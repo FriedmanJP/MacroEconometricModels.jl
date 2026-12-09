@@ -637,13 +637,13 @@ end
 
 Point structural shocks of the penalty-optimal rotation, in the same NamedTuple
 shape as the set-identified methods: `median`, `lower`, `upper`, and `quantiles`
-are the unique path `compute_structural_shocks(model, u.Q)`.
+are the unique path `structural_shocks(model, u.Q)`.
 """
 function structural_shocks(
     model::VARModel{T}, u::UhligSVARResult{T};
     quantiles::AbstractVector{<:Real}=[0.16, 0.5, 0.84],
 ) where {T<:AbstractFloat}
-    shocks = compute_structural_shocks(model, u.Q)
+    shocks = structural_shocks(model, u.Q)
     T_eff, n = size(shocks)
     nq = length(quantiles)
     qarr = Array{T}(undef, T_eff, n, nq)

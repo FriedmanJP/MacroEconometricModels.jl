@@ -382,7 +382,7 @@ end
 Balance a panel dataset by filling missing values (NaN) using DFM-based
 nowcasting to estimate missing observations.
 
-For each group with missing data, runs `nowcast_dfm` treating all variables
+For each group with missing data, runs `estimate_nowcast_dfm` treating all variables
 as monthly (nM = n_vars, nQ = 0) to obtain Kalman-smoothed estimates.
 
 # Arguments
@@ -423,7 +423,7 @@ function balance_panel(pd::PanelData{T}; method::Symbol=:dfm,
             p_use = min(p, size(gdata, 1) ÷ 3)
             p_use = max(p_use, 1)
 
-            dfm_result = nowcast_dfm(gdata, n_vars, 0; r=r_use, p=p_use,
+            dfm_result = estimate_nowcast_dfm(gdata, n_vars, 0; r=r_use, p=p_use,
                                       max_iter=50, tol=T(1e-3))
             new_data[mask, :] = dfm_result.X_sm
         end
@@ -631,7 +631,7 @@ function balance_series(ts::TimeSeriesData{T}; method::Symbol=:dfm,
     p_use = min(p, ts.T_obs ÷ 3)
     p_use = max(p_use, 1)
 
-    dfm_result = nowcast_dfm(ts.data, n_vars, 0; r=r_use, p=p_use,
+    dfm_result = estimate_nowcast_dfm(ts.data, n_vars, 0; r=r_use, p=p_use,
                               max_iter=50, tol=T(1e-3))
 
     TimeSeriesData{T}(dfm_result.X_sm, copy(ts.varnames), ts.frequency,

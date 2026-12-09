@@ -718,7 +718,7 @@ const _QFM_IC_PLOT_VIEWS = (:ic, :scree, :loss)
 """
     plot_result(ic::QFMICResult; view=:ic, ncols=0, title="", save_path=nothing)
 
-Plot quantile factor selection criteria from [`ic_criteria_qfm`](@ref).
+Plot quantile factor selection criteria from [`select_qfm_factors`](@ref).
 
 # Views
 - `:ic` — check-loss `IC1`, `IC2`, `IC3` curves across `k = 0:r_max` (with vertical
@@ -1155,14 +1155,14 @@ function plot_result(m::QuantileFAVAR{T}; view::Symbol=:factors,
 end
 
 """
-    plot_result(m::VBQuantileFAVAR; view=:factors, var=nothing, eq=1,
+    plot_result(m::VBQuantileFAVARPosterior; view=:factors, var=nothing, eq=1,
                 conf_level=DEFAULT_CI_MACRO, ncols=0, title="", save_path=nothing)
 
 Plot variational Bayes posterior mean factor paths (`:factors`, with credible bands
 when plotting a single quantile) or quantile-VAR coefficients (`:coefficients`) from a
-[`VBQuantileFAVAR`](@ref).
+[`VBQuantileFAVARPosterior`](@ref).
 """
-function plot_result(m::VBQuantileFAVAR{T}; view::Symbol=:factors,
+function plot_result(m::VBQuantileFAVARPosterior{T}; view::Symbol=:factors,
                      var::Union{Int,String,Nothing}=nothing, eq::Union{Int,String}=1,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}

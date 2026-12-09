@@ -263,7 +263,7 @@ end
                             dp_r[5] = -dp_r[5]
                         end
                         vcov_h, _ = MacroEconometricModels._nongaussian_vcov(
-                            vcat(ang_r, dp_r), m_r.U, L_r, 2, :mixture_normal_asym; cov_type=:hessian)
+                            vcat(ang_r, dp_r), m_r.U, L_r, 2, :mixture_normal_asym; vcov_type=:hessian)
                         se_h = sqrt(max(vcov_h[1, 1], 0.0))
 
                         push!(se_th_sand, se_s)
@@ -442,7 +442,7 @@ end
 
             @testset "Overidentification" begin
                 # ICA is just-identified; overid falls back to label-stability (no p-value)
-                result = test_overidentification(model, ica; n_bootstrap=(FAST ? 9 : 19),
+                result = test_overidentification(model, ica; n_boot=(FAST ? 9 : 19),
                                                  rng=Xoshiro(75101))
                 @test result isa IdentifiabilityTestResult{Float64}
                 @test result.test_name == :overidentification
@@ -454,13 +454,13 @@ end
 
             @testset "Label stability" begin
                 result = test_label_stability(model; method=:fastica,
-                                              n_bootstrap=(FAST ? 9 : 19),
+                                              n_boot=(FAST ? 9 : 19),
                                               rng=Xoshiro(75102))
                 @test result isa IdentifiabilityTestResult{Float64}
                 @test result.test_name == :label_stability
                 @test 0 <= result.statistic <= 1
                 @test isnan(result.pvalue)
-                @test haskey(result.details, :n_bootstrap)
+                @test haskey(result.details, :n_boot)
                 @test haskey(result.details, :match_fraction)
             end
         end
@@ -569,7 +569,7 @@ end
         _suppress_warnings() do
             for method in [:jade, :sobi]
                 result = test_label_stability(model; method=method,
-                                              n_bootstrap=(FAST ? 5 : 9),
+                                              n_boot=(FAST ? 5 : 9),
                                               rng=Xoshiro(75103))
                 @test result isa IdentifiabilityTestResult{Float64}
                 @test result.test_name == :label_stability
@@ -909,7 +909,7 @@ end
             rng = Xoshiro(88888)
             Y_lp = randn(rng, 200, 3)
             for method in [:fastica, :student_t]
-                slp = structural_lp(Y_lp, 8; method=method, lags=2)
+                slp = estimate_structural_lp(Y_lp, 8; method=method, lags=2)
                 @test slp isa MacroEconometricModels.StructuralLP
                 @test slp.method == method
 
@@ -1149,15 +1149,15 @@ end
             @testset "label-stability reports match fraction and no p-value" begin
                 Y2 = randn(Xoshiro(75110), 180, 2)
                 m2 = estimate_var(Y2, 1)
-                stab = test_label_stability(m2; method=:fastica, n_bootstrap=(FAST ? 7 : 15),
+                stab = test_label_stability(m2; method=:fastica, n_boot=(FAST ? 7 : 15),
                                             rng=Xoshiro(75111))
                 @test stab isa IdentifiabilityTestResult{Float64}
                 @test stab.test_name == :label_stability
                 @test 0 <= stab.statistic <= 1
                 @test isnan(stab.pvalue)
                 @test stab.details[:match_fraction] == stab.statistic
-                @test stab.details[:n_bootstrap] > 0
-                @test 0 <= stab.details[:n_identity] <= stab.details[:n_bootstrap]
+                @test stab.details[:n_boot] > 0
+                @test 0 <= stab.details[:n_identity] <= stab.details[:n_boot]
                 buf = IOBuffer()
                 show(buf, stab)
                 txt = String(take!(buf))
@@ -1178,7 +1178,7 @@ end
             @testset "canonical identifiability diagnostics: ICA / hetero / non-Gaussian" begin
                 Y2 = randn(Xoshiro(75120), 160, 2)
                 m2 = estimate_var(Y2, 1)
-                r = test_label_stability(m2; method=:fastica, n_bootstrap=5,
+                r = test_label_stability(m2; method=:fastica, n_boot=5,
                                          rng=Xoshiro(75121))
                 @test r.test_name == :label_stability
                 @test isnan(r.pvalue)
@@ -1289,7 +1289,7 @@ end
                 Y2 = randn(Xoshiro(75180), 150, 2)
                 m2 = estimate_var(Y2, 1)
                 ica2 = identify_fastica(m2; rng=Xoshiro(75181))
-                oid = test_overidentification(m2, ica2; n_bootstrap=5,
+                oid = test_overidentification(m2, ica2; n_boot=5,
                                               rng=Xoshiro(75182))
                 @test oid.details[:fallback] == :label_stability
                 @test isnan(oid.pvalue)

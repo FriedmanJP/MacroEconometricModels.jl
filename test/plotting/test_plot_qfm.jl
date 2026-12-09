@@ -134,7 +134,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     end
 
     @testset "QFMICResult" begin
-        ic = ic_criteria_qfm(X, 4, 0.25; warn_boundary=false, seed=31)
+        ic = select_qfm_factors(X, 4, 0.25; warn_boundary=false, seed=31)
         for v in (:ic, :scree, :loss)
             p = plot_result(ic; view=v)
             check_plot(p); assert_all_json_valid(p)
@@ -265,8 +265,8 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
         Y_qv = randn(rng, 100, 3)
         qv = estimate_qvar(Y_qv, 1, [0.10, 0.50, 0.90];
                            varnames=[HOSTILE_NAME, "CPI", "FFR"], cov_type=:none, seed=81)
-        ir_none = qirf(qv, 6; tau_profile=0.10)
-        ir_boot = qirf(qv, 6; tau_profile=[0.10, 0.25], ci_method=:bootstrap, n_boot=15, seed=82)
+        ir_none = irf(qv, 6; tau_profile=0.10)
+        ir_boot = irf(qv, 6; tau_profile=[0.10, 0.25], ci_method=:bootstrap, n_boot=15, seed=82)
 
         for ir in (ir_none, ir_boot)
             p = plot_result(ir)
@@ -297,8 +297,8 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
         # Wide QFAVAR panel IRF hits C7 max_vars cap cleanly
         dq = dgp_qfavar(rng; T=90, N=18, r=1, p=1)
         qf = estimate_qfavar(dq.X_panel, 1:dq.n_key, dq.r, dq.p, [0.10, 0.50, 0.90];
-                             method=:twostep, seed=83)
-        pir = qfavar_panel_irf(qf, 5; shock=2, tau_profile=0.10)
+                             method=:two_step, seed=83)
+        pir = irf(qf, 5; shock=2, tau_profile=0.10)
         p_wide = plot_result(pir; max_vars=6)
         check_plot(p_wide); assert_all_json_valid(p_wide)
         @test occursin("Showing 6 of 18", p_wide.html)

@@ -124,14 +124,14 @@ const MEM = MacroEconometricModels
         # Sign identification default shocks
         check_fn = irf -> irf[1, 1, 1] > 0 && irf[1, 2, 2] > 0
         s_sign = identify_sign(
-            m, 6, check_fn; max_draws=100, store_all=true, rng=Xoshiro(87808),
+            m, check_fn, 6; max_draws=100, store_all=true, rng=Xoshiro(87808),
         )
         @test s_sign.shocks == ["Shock 1", "Shock 2", "Shock 3"]
 
         # Narrative identification default shocks
         n_check = irf -> true
         s_narr = identify_narrative(
-            m, 6, check_fn, n_check; max_draws=100, store_all=true,
+            m, check_fn, n_check, 6; max_draws=100, store_all=true,
             rng=Xoshiro(87809),
         )
         @test s_narr.shocks == ["Shock 1", "Shock 2", "Shock 3"]
@@ -140,39 +140,32 @@ const MEM = MacroEconometricModels
     # =========================================================================
     # Dimension 3: Type Stability & Return Type Conformance
     # =========================================================================
-    @testset "D3: Type Stability & Bidirectional Dispatch" begin
+    @testset "D3: Type Stability & Canonical Dispatch" begin
         rng = Xoshiro(87810)
         m = estimate_var(dgp_var(rng; T=200).Y, 1)
         pat = recursive_pattern(3)
 
-        # M4-TYP-01: Bidirectional check_identification (Pattern)
+        # Canonical model/dimension-first check_identification (Pattern)
         st1 = check_identification(m, pat)
-        st2 = check_identification(pat, m)
         st3 = check_identification(3, pat)
-        st4 = check_identification(pat, 3)
         @test st1 isa IdentificationStatus
-        @test st1 == st2 == st3 == st4
+        @test st1 == st3
         @test Bool(st1)
 
-        # M4-TYP-02: Bidirectional check_identification (Restrictions)
+        # Canonical model/dimension-first check_identification (Restrictions)
         restr = SVARRestrictions(
             3;
             zeros=[zero_restriction(2, 1)],
             signs=[sign_restriction(1, 1, :positive)],
         )
         sr1 = check_identification(m, restr)
-        sr2 = check_identification(restr, m)
         sr3 = check_identification(3, restr)
-        sr4 = check_identification(restr, 3)
         @test sr1 isa IdentificationStatus
-        @test sr1 == sr2 == sr3 == sr4
+        @test sr1 == sr3
 
-        # M4-TYP-03: Bidirectional estimate_svar
+        # Canonical model-first estimate_svar
         sv1 = estimate_svar(m, pat; rng=Xoshiro(87811))
-        sv2 = estimate_svar(pat, m; rng=Xoshiro(87811))
         @test sv1 isa SVARModel{Float64}
-        @test sv2 isa SVARModel{Float64}
-        @test sv1.B ≈ sv2.B
 
         # M4-TYP-04: Proxy Keyword Entry Points
         z = randn(Xoshiro(87812), size(m.Y, 1))
@@ -221,7 +214,7 @@ const MEM = MacroEconometricModels
         # M4-ERR-03: Sign ID Shock Names Length Mismatch
         check_fn = irf -> true
         @test_throws ArgumentError identify_sign(
-            m, 6, check_fn; shock_names=["A", "B", "C", "D"],
+            m, check_fn, 6; shock_names=["A", "B", "C", "D"],
         )
 
         # M4-ERR-04: Arias ID Shock Names Length Mismatch

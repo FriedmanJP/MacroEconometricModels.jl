@@ -1040,7 +1040,7 @@ end
         v110_types = (
             QuantileFactorModel, QFMICResult, QuantileFactorGrid, QFMSpanningResult,
             QFMLoadingConstancyTest, QuantileFactorPanelModel, GrowthAtRiskResult,
-            QuantileVARModel, QuantileImpulseResponse, QuantileFAVAR, VBQuantileFAVAR,
+            QuantileVARModel, QuantileImpulseResponse, QuantileFAVAR, VBQuantileFAVARPosterior,
             FHLZModel, OnatskiQTestResult, AhnHorensteinResult, OnatskiEDResult,
             CointegratedGDFM, BandPassGDFMResult, EurocoinResult, SpectralFEVDResult,
             TimeVaryingGDFM, GDFMNowcastResult,
@@ -1062,7 +1062,7 @@ end
         # Live fixtures from every series (all RNG separated onto its own line)
         sim_q = dgp_quantile_factors(rng; T=80, N=15)
         qfm = estimate_qfm(sim_q.X, 2, 0.25; cov_type=:none, n_starts=1, max_iter=30, seed=11)
-        qfm_ic = ic_criteria_qfm(sim_q.X, 3, 0.25; n_starts=1, max_iter=30, seed=11)
+        qfm_ic = select_qfm_factors(sim_q.X, 3, 0.25; n_starts=1, max_iter=30, seed=11)
         qfm_grid = estimate_qfm(sim_q.X, 2, [0.25, 0.5, 0.75]; n_starts=1, max_iter=30, seed=11)
         qfm_span = test_qfm_spanning(qfm_grid, sim_q.X)
         qfm_const = test_qfm_loading_constancy(qfm_grid, 0.25, 0.75; n_boot=5, seed=11)
@@ -1073,16 +1073,16 @@ end
 
         Y_qv = randn(rng, 80, 2)
         qvar = estimate_qvar(Y_qv, 1, [0.25, 0.75]; cov_type=:asymptotic)
-        qr = qirf(qvar, 4; ci_method=:none)
+        qr = irf(qvar, 4; ci_method=:none)
         dq_fv = dgp_qfavar(rng; T=60, N=8, r=1, p=1)
         qfavar = estimate_qfavar(dq_fv.X_panel, 1:dq_fv.n_key, dq_fv.r, dq_fv.p, [0.5];
-                                 method=:twostep, seed=11)
+                                 method=:two_step, seed=11)
         vb_qfavar = estimate_qfavar(dq_fv.X_panel, 1:dq_fv.n_key, dq_fv.r, dq_fv.p, [0.5];
                                     method=:vb, vb_maxiter=10, n_draws=10, seed=11)
 
         sim_g = dgp_infinite_gdfm(rng; T=100, N=12, q=2)
         fhlz = estimate_gdfm_fhlz(sim_g.X, 2; p_max=2, n_perm=4, bandwidth=3, seed=11)
-        on_q = onatski_q_test(sim_g.X, 1, 3)
+        on_q = test_onatski_q(sim_g.X, 1, 3)
         ah = ahn_horenstein(sim_g.X, 4)
         ed = onatski_ed(sim_g.X, 4)
         sim_i1 = dgp_infinite_gdfm(rng; T=100, N=12, q=2, n_permanent=1)
@@ -1091,10 +1091,10 @@ end
         bp = bandpass_gdfm(gdfm_base, (0.0, π / 4))
         eur = eurocoin_indicator(sim_g.X, vec(sim_g.X[:, 1]), 2; cutoff=π / 4, r=3)
         sdfm_g = estimate_structural_dfm(gdfm_base; method=:fglr, r=3, p=1, H=8)
-        sf = spectral_fevd(sdfm_g; include_idiosyncratic=true)
+        sf = fevd(sdfm_g; view=:spectral, include_idiosyncratic=true)
         tvg = estimate_tv_gdfm(sim_g.X, 2; n_grid=4)
         X_nan = copy(sim_g.X); X_nan[end, 1] = NaN
-        nc = nowcast_gdfm(gdfm_base, X_nan, 0)
+        nc = nowcast(gdfm_base, X_nan, 0)
 
         sim_svarma = dgp_ssvarma(rng; T=120, Phi=[0.35 0.0; 0.0 0.3], Theta=zeros(2, 2, 0),
                                  C=[1.0 0.2; -0.15 0.9], dist=:student_t, nu=5.0)
@@ -1109,7 +1109,7 @@ end
         sim_svarma2 = dgp_ssvarma(rng; T=120, Phi=[0.35 0.0; 0.0 0.3],
                                   Theta=[-0.4 0.0; 0.0 0.3], C=[1.0 0.2; -0.15 0.9],
                                   dist=:student_t, nu=5.0)
-        ssv = estimate_ssvarma(sim_svarma2.Y, 1, 1; method=:gmm, seed=11)
+        ssv = estimate_svarma(sim_svarma2.Y, 1, 1; method=:gmm, seed=11)
         fund = test_fundamentalness(var_ng; max_lag=3, n_boot=19, seed=11)
         X_si = randn(rng, 120, 6)
         si_res = test_sufficient_information(var_ng, X_si; r_max=2, p_f=2)

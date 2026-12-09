@@ -26,7 +26,7 @@ end
         @test glp2.hyper.tau == glp.hyper.tau
     end
 
-    @testset "BayesianFAVAR" begin
+    @testset "BayesianFAVARPosterior" begin
         rng = Xoshiro(525)
         # Genuine dynamic-factor panel (DGP-03 #792) instead of white noise.
         X = dgp_dynamic_factors(rng; N=8, T=60).X

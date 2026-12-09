@@ -958,7 +958,7 @@ function _gdfm_onesided_stacked(
 end
 
 # =============================================================================
-# Ragged-Edge Wiener–Kolmogorov Nowcasting (`nowcast_gdfm`)
+# Ragged-Edge Wiener–Kolmogorov Nowcasting (`nowcast`)
 # =============================================================================
 
 """
@@ -1045,8 +1045,8 @@ report(io::IO, res::GDFMNowcastResult) = (show(io, res); nothing)
 report(res::GDFMNowcastResult) = report(stdout, res)
 
 """
-    nowcast_gdfm(gdfm::GeneralizedDynamicFactorModel{T}, X_ragged::AbstractMatrix{<:Real},
-                 h::Int=0; n_lags::Int=2) where {T<:AbstractFloat} -> GDFMNowcastResult{T}
+    nowcast(gdfm::GeneralizedDynamicFactorModel{T}, X_ragged::AbstractMatrix{<:Real},
+            h::Int=0; n_lags::Int=2) where {T<:AbstractFloat} -> GDFMNowcastResult{T}
 
 Compute exact minimum-MSE linear Wiener–Kolmogorov nowcasts (`h = 0`), backcasts (`h < 0`),
 or short-horizon forecasts (`h > 0`) on a ragged-edge panel `X_ragged` (`T_r × N`) using
@@ -1077,7 +1077,7 @@ where:
 [`GDFMNowcastResult`](@ref) storing unstandardized `nowcast`, `se`, conditional-expectation
 `panel_imputed`, `horizon`, `n_lags`, `observed_mask`, and `varnames`.
 """
-function nowcast_gdfm(
+function nowcast(
     gdfm::GeneralizedDynamicFactorModel{T},
     X_ragged::AbstractMatrix{<:Real},
     h::Int=0;
@@ -1377,7 +1377,7 @@ The **second** interval with ``S_c = 0`` is the estimate; the first plateau near
 - `penalty::Symbol=:p1`: `:p1`, `:p2`, or `:p3` (Hallin–Liška §4)
 - `spectral::Symbol=:lag_window`: Must be the FHLR lag-window for the theorem
 """
-function hallin_liska(X::AbstractMatrix{T}, q_max::Int;
+function _hallin_liska(X::AbstractMatrix{T}, q_max::Int;
     c_grid=range(zero(T), T(3); length=100),
     subpanels::Int=4,
     bandwidth::Int=0,
@@ -1423,7 +1423,7 @@ function hallin_liska(X::AbstractMatrix{T}, q_max::Int;
     HallinLiskaResult{T}(q_hat, q_full, c_vec, S, interval, var_q, q_sub, penalty)
 end
 
-@float_fallback hallin_liska X
+@float_fallback _hallin_liska X
 
 """
     bai_ng_q(X, r; p=1, δ=0.1, m=1, standardize=true) -> BaiNgQResult
@@ -1472,13 +1472,13 @@ end
 @float_fallback bai_ng_q X
 
 """
-    amengual_watson_q(X, r, p=1; standardize=true) -> AmengualWatsonResult
+    amengual_watson_q(X, r; p=1, standardize=true) -> AmengualWatsonResult
 
 Amengual–Watson (2007): project ``X_t`` on lags ``1,…,p`` of ``r`` static PCA
 factors and apply Bai–Ng (2002) IC to the residuals. ``\\hat q`` is IC2.
 """
-function amengual_watson_q(X::AbstractMatrix{T}, r::Int, p::Int=1;
-    standardize::Bool=true,
+function amengual_watson_q(X::AbstractMatrix{T}, r::Int;
+    p::Int=1, standardize::Bool=true,
 ) where {T<:AbstractFloat}
     T_obs, N = size(X)
     (r < 1 || r > min(T_obs, N)) && throw(ArgumentError("r must be in [1, min(T,N)]"))
@@ -1493,26 +1493,13 @@ function amengual_watson_q(X::AbstractMatrix{T}, r::Int, p::Int=1;
     E = Y - Zlag * B
     r_max = min(r, size(E, 1) - 1, size(E, 2))
     r_max < 1 && return AmengualWatsonResult(1, 1, 1, 1, p)
-    ic = ic_criteria(E, r_max; standardize=false)
+    ic = select_factors(E, r_max; standardize=false)
     AmengualWatsonResult(ic.r_IC2, ic.r_IC1, ic.r_IC2, ic.r_IC3, p)
 end
 
 @float_fallback amengual_watson_q X
 
-"""
-    ic_criteria_gdfm(X, max_q; standardize=true, bandwidth=0, kernel=:bartlett)
-
-Eigenvalue-ratio and 90%-variance heuristics for the number of dynamic factors.
-
-These are **not** consistent estimators of ``q``. Prefer [`hallin_liska`](@ref),
-[`bai_ng_q`](@ref), or [`amengual_watson_q`](@ref). When the 90% threshold is
-never reached, `q_variance == max_q` and `boundary=true`; a warning is emitted.
-
-# Returns
-Named tuple with `eigenvalue_ratios`, `cumulative_variance`, `avg_eigenvalues`,
-`q_ratio`, `q_variance`, and `boundary`.
-"""
-function ic_criteria_gdfm(X::AbstractMatrix{T}, max_q::Int;
+function _ic_criteria_gdfm(X::AbstractMatrix{T}, max_q::Int;
     standardize::Bool=true, bandwidth::Int=0, kernel::Symbol=:bartlett,
     spectral::Symbol=:lag_window,
 ) where {T<:AbstractFloat}
@@ -1535,11 +1522,49 @@ function ic_criteria_gdfm(X::AbstractMatrix{T}, max_q::Int;
     q_variance = something(findfirst(>=(T(0.9)), cum_var), max_q)
     boundary = q_variance == max_q && (max_q == 0 || cum_var[end] < T(0.9) - T(1e-14))
     if boundary
-        @warn "ic_criteria_gdfm: 90% variance threshold was not reached; q_variance=$q_variance equals max_q. Raise max_q, or use hallin_liska / bai_ng_q / amengual_watson_q."
+        @warn "select_gdfm_factors(method=:eigenvalue_ratio): 90% variance threshold was not reached; q_variance=$q_variance equals max_q. Raise max_q, or use method=:hallin_liska / :bai_ng / :amengual_watson."
     end
 
     (eigenvalue_ratios=ratios, cumulative_variance=cum_var, avg_eigenvalues=avg_eig[1:max_q],
      q_ratio=q_ratio, q_variance=q_variance, boundary=boundary)
+end
+
+"""
+    select_gdfm_factors(X, max_q=min(8, size(X, 2) - 2); method=:hallin_liska, kwargs...)
+
+Select the number of dynamic shocks ``q`` in a Generalized Dynamic Factor Model.
+
+# Keyword Arguments
+- `method::Symbol=:hallin_liska`: Selection method:
+  - `:hallin_liska` — Hallin & Liška (2007) subpanel IC stability (`HallinLiskaResult`)
+  - `:onatski` — Onatski (2009) sequential spectral eigenvalue test `(q_hat, tests)`
+  - `:bai_ng` — Bai & Ng (2007) residual-covariance rank test (`BaiNgQResult`, using `r = max_q`)
+  - `:amengual_watson` — Amengual & Watson (2007) (`AmengualWatsonResult`, using `r = max_q`)
+  - `:eigenvalue_ratio` — spectral eigenvalue-ratio / 90%-variance heuristic `NamedTuple`
+"""
+function select_gdfm_factors(X::AbstractMatrix{T},
+                             max_q::Int=min(8, size(X, 2) - 2);
+                             method::Symbol=:hallin_liska,
+                             kwargs...) where {T<:AbstractFloat}
+    validate_option(method, "method",
+        (:hallin_liska, :onatski, :bai_ng, :amengual_watson, :eigenvalue_ratio))
+    if method === :hallin_liska
+        return _hallin_liska(X, max_q; kwargs...)
+    elseif method === :onatski
+        return _onatski_q_select(X, max_q; kwargs...)
+    elseif method === :bai_ng
+        return bai_ng_q(X, max_q; kwargs...)
+    elseif method === :amengual_watson
+        return amengual_watson_q(X, max_q; kwargs...)
+    else
+        return _ic_criteria_gdfm(X, max_q; kwargs...)
+    end
+end
+
+function select_gdfm_factors(X::AbstractMatrix{<:Real},
+                             max_q::Int=min(8, size(X, 2) - 2);
+                             kwargs...)
+    select_gdfm_factors(Matrix{Float64}(X), max_q; kwargs...)
 end
 
 # =============================================================================

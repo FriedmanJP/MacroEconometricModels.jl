@@ -101,7 +101,7 @@ end
             @test r_a.statistic == r_b.statistic
             @test r_a.pvalue == r_b.pvalue
 
-            m_f32 = estimate_ssvarma(Float32.(sim1.Y), 1, 0; method=:gmm, seed=907503)
+            m_f32 = estimate_svarma(Float32.(sim1.Y), 1, 0; method=:gmm, seed=907503)
             r_f32 = test_fundamentalness(m_f32; max_lag=4, n_boot=99, seed=907504)
             @test r_f32 isa FundamentalnessTestResult{Float32}
             @test isfinite(r_f32.statistic) && 0.0f0 <= r_f32.pvalue <= 1.0f0
@@ -109,7 +109,7 @@ end
             # (d) SVARMAModel and AbstractARIMAModel dispatch
             sim_nf0 = dgp_ssvarma(; T=300, Phi=zeros(2, 2, 0), Theta=Theta_nf,
                                   C=C_nf, dist=:student_t, nu=5.0, seed=907510)
-            m_ss = estimate_ssvarma(sim_nf0.Y, 0, 1; method=:ml, distribution=:student_t, seed=907511)
+            m_ss = estimate_svarma(sim_nf0.Y, 0, 1; method=:ml, distribution=:student_t, seed=907511)
             r_ss = test_fundamentalness(m_ss; max_lag=6, n_boot=199, seed=907512)
             @test r_ss isa FundamentalnessTestResult{Float64}
             @test r_ss.model_type === :svarma
@@ -178,7 +178,7 @@ end
 
             sim_svar = dgp_ssvarma(; T=240, Phi=[0.4 0.0; 0.0 0.4], Theta=[-0.5 0.0; 1.0 -2.0],
                                    C=[1.0 0.4; 0.3 0.8], dist=:student_t, nu=5.0, seed=907610)
-            m_ssv = estimate_ssvarma(sim_svar.Y, 1, 1; method=:ml, seed=907611)
+            m_ssv = estimate_svarma(sim_svar.Y, 1, 1; method=:ml, seed=907611)
             Xp_svar = hcat(sim_svar.Y, randn(Xoshiro(907612), 240, 10))
             res_ssv = test_sufficient_information(m_ssv, Xp_svar; r_max=3, p_f=3)
             @test res_ssv isa SufficientInformationTestResult{Float64}

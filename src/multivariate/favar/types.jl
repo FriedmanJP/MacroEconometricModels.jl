@@ -70,11 +70,11 @@ struct FAVARModel{T<:AbstractFloat} <: AbstractVARModel
 end
 
 # =============================================================================
-# BayesianFAVAR
+# BayesianFAVARPosterior
 # =============================================================================
 
 """
-    BayesianFAVAR{T}
+    BayesianFAVARPosterior{T}
 
 Bayesian FAVAR with posterior draws of coefficients, covariances,
 factors, and loadings.
@@ -104,7 +104,7 @@ variation. The #525 double-counting concern applied to the OLD equation without
 purged, panel mappings MUST add the stored direct channel `Λ_y · y_irf` back, or
 responses of `Y_key`-loading series are understated. `favar_panel_irf` does this.
 """
-struct BayesianFAVAR{T<:AbstractFloat} <: AbstractBayesianResult
+struct BayesianFAVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}
     Sigma_draws::Array{T,3}
     factor_draws::Array{T,3}
@@ -122,10 +122,10 @@ struct BayesianFAVAR{T<:AbstractFloat} <: AbstractBayesianResult
     manifest::Union{ReproManifest,Nothing}
 end
 
-BayesianFAVAR{T}(B_draws, Sigma_draws, factor_draws, loadings_draws, lambda_y_draws,
+BayesianFAVARPosterior{T}(B_draws, Sigma_draws, factor_draws, loadings_draws, lambda_y_draws,
                  X_panel, panel_varnames, Y_key_indices, n_factors, n_key, n, p, data,
                  varnames; manifest=nothing) where {T<:AbstractFloat} =
-    BayesianFAVAR{T}(B_draws, Sigma_draws, factor_draws, loadings_draws, lambda_y_draws,
+    BayesianFAVARPosterior{T}(B_draws, Sigma_draws, factor_draws, loadings_draws, lambda_y_draws,
                      X_panel, panel_varnames, Y_key_indices, n_factors, n_key, n, p, data,
                      varnames, manifest)
 
@@ -217,7 +217,7 @@ function Base.show(io::IO, m::FAVARModel{T}) where {T}
     )
 end
 
-function _show_bayesian_favar(io::IO, post::BayesianFAVAR{T};
+function _show_bayesian_favar(io::IO, post::BayesianFAVARPosterior{T};
                               conf_level::Real=DEFAULT_CI_MACRO) where {T}
     lv = _validate_conf_level(conf_level)
     q_lo, q_med, q_hi = _conf_level_to_quantiles(lv)
@@ -274,4 +274,4 @@ function _show_bayesian_favar(io::IO, post::BayesianFAVAR{T};
     _manifest_footer(io, post.manifest)
 end
 
-Base.show(io::IO, post::BayesianFAVAR) = _show_bayesian_favar(io, post)
+Base.show(io::IO, post::BayesianFAVARPosterior) = _show_bayesian_favar(io, post)

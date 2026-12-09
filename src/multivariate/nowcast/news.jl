@@ -165,7 +165,7 @@ end
 # =============================================================================
 
 """
-    nowcast_news(X_new, X_old, model::NowcastDFM, target_period;
+    nowcast_news(model::NowcastDFM, X_old, X_new, target_period;
                  target_var=size(X_new,2), groups=nothing,
                  group_names=nothing) -> NowcastNews{T}
 
@@ -179,9 +179,9 @@ joint impact is the difference between the nowcast under `X_old` and the nowcast
 revision terms leave unexplained is attributed to parameter re-estimation.
 
 # Arguments
-- `X_new::AbstractMatrix` — new data vintage (T_obs × N)
-- `X_old::AbstractMatrix` — old data vintage (same size, more NaN)
 - `model::NowcastDFM` — estimated DFM model
+- `X_old::AbstractMatrix` — old data vintage (T_obs × N, more NaN)
+- `X_new::AbstractMatrix` — new data vintage (same size)
 - `target_period::Int` — time period for which to compute nowcast
 
 # Keyword Arguments
@@ -198,9 +198,9 @@ revision terms leave unexplained is attributed to parameter re-estimation.
   Models on Datasets with Arbitrary Pattern of Missing Data.
 """
 function nowcast_news(
-    X_new::AbstractMatrix,
-    X_old::AbstractMatrix,
     model::NowcastDFM{T},
+    X_old::AbstractMatrix,
+    X_new::AbstractMatrix,
     target_period::Int;
     target_var::Int=size(X_new, 2),
     groups::Union{Vector{Int},Nothing}=nothing,
@@ -228,7 +228,7 @@ function nowcast_news(
 end
 
 """
-    nowcast_news(X_new, X_old, model::NowcastBVAR, target_period;
+    nowcast_news(model::NowcastBVAR, X_old, X_new, target_period;
                  target_var=size(X_new,2), groups=nothing,
                  group_names=nothing) -> NowcastNews{T}
 
@@ -243,9 +243,9 @@ smoother fill uses — so quarterly columns observed every 3rd month are
 handled by the missing-data smoother exactly as monthly ones.
 
 # Arguments
-- `X_new::AbstractMatrix` — new data vintage (T_obs × N)
-- `X_old::AbstractMatrix` — old data vintage (same size, more NaN)
 - `model::NowcastBVAR` — estimated BVAR nowcast model
+- `X_old::AbstractMatrix` — old data vintage (T_obs × N, more NaN)
+- `X_new::AbstractMatrix` — new data vintage (same size)
 - `target_period::Int` — time period for which to compute nowcast
 
 # Keyword Arguments
@@ -262,9 +262,9 @@ handled by the missing-data smoother exactly as monthly ones.
   Models on Datasets with Arbitrary Pattern of Missing Data.
 """
 function nowcast_news(
-    X_new::AbstractMatrix,
-    X_old::AbstractMatrix,
     model::NowcastBVAR{T},
+    X_old::AbstractMatrix,
+    X_new::AbstractMatrix,
     target_period::Int;
     target_var::Int=size(X_new, 2),
     groups::Union{Vector{Int},Nothing}=nothing,

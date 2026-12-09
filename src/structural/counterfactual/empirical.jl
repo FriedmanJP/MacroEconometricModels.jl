@@ -254,7 +254,7 @@ end
 Single-shock LP variant (`n_s = 1`): point from `lpr.values`, draws sampled as
 `N(value, se)` (independent-normal approximation — see the
 [`StructuralLP`](@ref) method note). Convenience dispatches on `LPModel` /
-`LPIVModel` route through `lp_irf` / `lp_iv_irf`. Tagged `source = :lp`.
+`LPIVModel` route through `irf`. Tagged `source = :lp`.
 """
 function policy_causal_effects(lpr::LPImpulseResponse{T},
                                outcomes::AbstractVector{<:Pair},
@@ -275,11 +275,11 @@ end
 
 policy_causal_effects(m::LPModel, outcomes::AbstractVector{<:Pair},
                       instruments::AbstractVector{<:Pair}=Pair{Symbol,Int}[]; kwargs...) =
-    policy_causal_effects(lp_irf(m), outcomes, instruments; kwargs...)
+    policy_causal_effects(irf(m), outcomes, instruments; kwargs...)
 
 policy_causal_effects(m::LPIVModel, outcomes::AbstractVector{<:Pair},
                       instruments::AbstractVector{<:Pair}=Pair{Symbol,Int}[]; kwargs...) =
-    policy_causal_effects(lp_iv_irf(m), outcomes, instruments; kwargs...)
+    policy_causal_effects(irf(m), outcomes, instruments; kwargs...)
 
 # --- baseline paths -----------------------------------------------------------
 

@@ -1812,7 +1812,7 @@ end
         r_s = SVARRestrictions(2; signs=[
             sign_restriction(1, 1, :positive),
             sign_restriction(2, 1, :positive)])
-        s_s = identify_sign(m, 6, sign_check(r_s); store_all=true,
+        s_s = identify_sign(m, sign_check(r_s), 6; store_all=true,
                             max_draws=FAST ? 250 : 600, rng=Xoshiro(7433))
         @test s_s.n_accepted > 8
         elas = [s_s.irf_draws[i, 1, 1, 1] / s_s.irf_draws[i, 1, 2, 1] for i in 1:s_s.n_accepted]
@@ -1902,13 +1902,13 @@ end
         n, p = 3, 1
         model = estimate_var(randn(rng, 180, n), p)
         r = SVARRestrictions(n; zeros=recursive_zeros(n))
-        st = check_identification(r, model; n_points=8, rng=Xoshiro(752))
+        st = check_identification(model, r; n_points=8, rng=Xoshiro(752))
         @test st isa IdentificationStatus
         @test st.status === :exact
         @test st.ranks == [n - j for j in 1:n]
         @test st.orders == [n - j for j in 1:n]
         @test st.n_overidentifying == 0
-        st_o = check_identification(r, n)
+        st_o = check_identification(n, r)
         @test st_o.status === :exact
         @test st_o.orders == st.orders
         @test st_o.n_overidentifying == 0
@@ -1922,12 +1922,12 @@ end
         model = estimate_var(randn(rng, 180, n), p)
         # n(n-1)/2 impact zeros, all loaded on shock 1
         r = SVARRestrictions(n; zeros=[zero_restriction(i, 1) for i in 1:n])
-        st = check_identification(r, model; n_points=6, rng=Xoshiro(7522))
+        st = check_identification(model, r; n_points=6, rng=Xoshiro(7522))
         @test st.status === :under
         @test st.orders[1] == n
         @test all(st.orders[j] == 0 for j in 2:n)
         @test st.ranks[2] < n - 2 || st.ranks[3] < n - 3 || st.orders[2] < n - 2
-        st_o = check_identification(r, n)
+        st_o = check_identification(n, r)
         @test st_o.status === :under
         @test st_o.orders == [n, 0, 0]
         @test_throws IdentificationError identify_arias(model, r, 4; n_draws=1, n_rotations=5,
@@ -1947,12 +1947,12 @@ end
         model = estimate_var(randn(rng, 120, n), 1)
         r = SVARRestrictions(n; signs=[sign_restriction(1, 1, :positive),
                                        sign_restriction(2, 1, :negative)])
-        st = check_identification(r, model; rng=Xoshiro(7524))
+        st = check_identification(model, r; rng=Xoshiro(7524))
         @test st.status === :set
         @test st.orders == zeros(Int, n)
         @test st.ranks == zeros(Int, n)
         @test st.n_overidentifying == 0
-        @test check_identification(r, n).status === :set
+        @test check_identification(n, r).status === :set
         result = identify_arias(model, r, 4; n_draws=FAST ? 3 : 6, n_rotations=80,
                                 rng=Xoshiro(7525))
         @test length(result.Q_draws) >= 1
@@ -1969,10 +1969,10 @@ end
             zero_restriction(2, 1),
             zero_restriction(3, 2),
         ])
-        st_o = check_identification(r, n)
+        st_o = check_identification(n, r)
         @test st_o.orders == [2, 1, 0]
         @test st_o.status === :exact   # count passes
-        st = check_identification(r, model; n_points=8, rng=Xoshiro(7526))
+        st = check_identification(model, r; n_points=8, rng=Xoshiro(7526))
         @test st.orders == [2, 1, 0]
         @test st.ranks[1] < n - 1
         @test st.status === :under
@@ -1993,27 +1993,27 @@ end
         @test size(Z1, 1) == 2
         @test Z1[1, :] ≈ Z1[2, :] atol=1e-10
         @test rank(Z1) == 1
-        st_lr = check_identification(r_lr, n)
+        st_lr = check_identification(n, r_lr)
         @test st_lr.orders[1] == 2
         @test st_lr.status === :exact
     end
 
     @testset "show / order-condition dimension check" begin
         r = SVARRestrictions(2; signs=[sign_restriction(1, 1, :positive)])
-        st = check_identification(r, 2)
+        st = check_identification(2, r)
         shown = sprint(show, st)
         @test occursin("set", shown)
-        @test_throws ArgumentError check_identification(r, 3)
+        @test_throws ArgumentError check_identification(3, r)
     end
 
     @testset "independent extra zeros → :over and IdentificationError" begin
         n = 2
         model = estimate_var(randn(rng, 120, n), 1)
         r = SVARRestrictions(n; zeros=[zero_restriction(1, 1), zero_restriction(2, 1)])
-        st = check_identification(r, model; n_points=6, rng=Xoshiro(7528))
+        st = check_identification(model, r; n_points=6, rng=Xoshiro(7528))
         @test st.status === :over
         @test st.n_overidentifying >= 1
-        @test check_identification(r, n).status === :over
+        @test check_identification(n, r).status === :over
         err = try
             identify_arias(model, r, 4; n_draws=1, n_rotations=5, rng=Xoshiro(7529))
             nothing
@@ -2080,7 +2080,7 @@ end
     @testset "check evaluates shock-sign and Type A/B/least contribution" begin
         Q_I = identify_cholesky(model)
         irf_I = compute_irf(model, Q_I, 6)
-        ε_I = compute_structural_shocks(model, Q_I)
+        ε_I = structural_shocks(model, Q_I)
         r_pos = narrative_shock_restriction(1, dates, :positive)
         r_neg = narrative_shock_restriction(1, dates, :negative)
         @test MacroEconometricModels.check(r_pos, irf_I, nothing, nothing, nothing,
@@ -2108,7 +2108,7 @@ end
                                            ε_I, nothing)
         Q_mix = [0.0 -1.0; 1.0 0.0]
         irf_mix = compute_irf(model, Q_mix, 6)
-        ε_mix = compute_structural_shocks(model, Q_mix)
+        ε_mix = structural_shocks(model, Q_mix)
         @test !MacroEconometricModels.check(r_c, irf_mix, nothing, nothing, nothing,
                                             ε_mix, nothing)
         @test !MacroEconometricModels.check(r_ov, irf_mix, nothing, nothing, nothing,
@@ -2141,7 +2141,7 @@ end
         @test a_nar.ess_fraction < 1
         keep = [MacroEconometricModels._narrative_restrictions_hold(
                     r_nar, a_sign.irf_draws[i, :, :, :],
-                    compute_structural_shocks(model, a_sign.Q_draws[i]))
+                    structural_shocks(model, a_sign.Q_draws[i]))
                 for i in 1:length(a_sign.Q_draws)]
         n_keep = count(keep)
         @test 0 < n_keep < length(keep)
@@ -2192,8 +2192,8 @@ end
         @test wrapped isa AriasSVARResult
         @test wrapped.n_narrative_sims == n_sims
         @test wrapped.ess_fraction < 1
-        Q_f, irf_f, sh_f = identify_narrative(model, 4,
-            ir -> ir[1, 1, 1] > 0, s -> s[dates[1], 1] > 0;
+        Q_f, irf_f, sh_f = identify_narrative(model,
+            ir -> ir[1, 1, 1] > 0, s -> s[dates[1], 1] > 0, 4;
             max_draws=FAST ? 200 : 800, rng=Xoshiro(7445))
         @test irf_f[1, 1, 1] > 0
         @test sh_f[dates[1], 1] > 0
@@ -2209,7 +2209,7 @@ end
     @testset "contribution restriction through identify_arias" begin
         Q_I = identify_cholesky(model)
         irf_I = compute_irf(model, Q_I, 6)
-        ε_I = compute_structural_shocks(model, Q_I)
+        ε_I = structural_shocks(model, Q_I)
         win = dates[1]:dates[1]
         r_c = narrative_contribution_restriction(1, 1, win)
         @test MacroEconometricModels.check(r_c, irf_I, nothing, nothing, nothing,
@@ -2228,7 +2228,7 @@ end
         @test a_c.ess_fraction < a_sign.ess_fraction - 0.01
         keep = [MacroEconometricModels._narrative_restrictions_hold(
                     r_contrib, a_sign.irf_draws[i, :, :, :],
-                    compute_structural_shocks(model, a_sign.Q_draws[i]))
+                    structural_shocks(model, a_sign.Q_draws[i]))
                 for i in 1:length(a_sign.Q_draws)]
         @test any(keep)
         @test count(keep) < length(keep)

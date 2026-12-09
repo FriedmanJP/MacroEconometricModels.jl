@@ -29,9 +29,6 @@ const _API_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGret
 const _API06_PENDING_PLOT_LEVEL = Set([:plot_result])
 
 # --- Gate 2: Verb-first export naming ratchets ---
-const _API03_PENDING_TEST_SUFFIX = Set([
-    :onatski_q_test, :sargan_test, :weak_instrument_test,
-])
 const _API04_PENDING_TEST_SUFFIX = Set([
     :adf_2break_test, :adf_test, :anderson_rubin_test, :andrews_test,
     :anova_test, :arch_lm_test, :arellano_bond_ar_test, :bai_perron_test,
@@ -57,13 +54,6 @@ const _API05_PENDING_TEST_SUFFIX = Set([:den_haan_test])
 const _API04_PENDING_XT = Set([
     :estimate_xtcointreg, :estimate_xtiv, :estimate_xtlogit,
     :estimate_xtprobit, :estimate_xtqreg_factors, :estimate_xtreg,
-])
-const _API03_PENDING_BESPOKE = Set([
-    :lp_irf, :lp_iv_irf, :smooth_lp_irf, :state_irf, :propensity_irf,
-    :pvar_oirf, :pvar_girf, :pvar_irf, :pvar_bootstrap_irf, :qirf,
-    :favar_panel_irf, :sdfm_panel_irf, :qfavar_panel_irf,
-    :lp_fevd, :pvar_fevd, :pvar_fevd_result, :spectral_fevd,
-    :favar_panel_forecast, :qfavar_panel_forecast, :nowcast_gdfm,
 ])
 
 # --- Gate 3: Extended API-track banned kwargs ratchets ---
@@ -165,7 +155,6 @@ end
     @testset "Gate 2: Verb-first export naming (U1 ratchet)" begin
         found_test_suffix = Set(s for s in exp_funcs if endswith(string(s), "_test"))
         pending_test_suffix = union(
-            _API03_PENDING_TEST_SUFFIX,
             _API04_PENDING_TEST_SUFFIX,
             _API05_PENDING_TEST_SUFFIX,
         )
@@ -191,8 +180,7 @@ end
             :favar_panel_forecast, :qfavar_panel_forecast, :nowcast_gdfm,
         ])
         found_bespoke = intersect(Set(exp_funcs), bespoke_candidates)
-        @test isempty(setdiff(found_bespoke, _API03_PENDING_BESPOKE))
-        @test isempty(setdiff(_API03_PENDING_BESPOKE, found_bespoke))
+        @test isempty(found_bespoke)
     end
 
     # =========================================================================

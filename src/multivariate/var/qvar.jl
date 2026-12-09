@@ -472,7 +472,7 @@ has_uncertainty(r::QuantileImpulseResponse) = r.ci_type != :none
 uncertainty_bounds(r::QuantileImpulseResponse) = r.ci_type == :none ? nothing : (r.ci_lower, r.ci_upper)
 
 # =============================================================================
-# Quantile Impulse Response Functions (qirf)
+# Quantile Impulse Response Functions (irf)
 # =============================================================================
 
 """Normalize scalar or vector `tau_profile` into a length-`H` vector of quantiles."""
@@ -634,7 +634,7 @@ function _qirf_simulation(qvar::QuantileVARModel{T}, H::Int, tau_h::Vector{T},
 end
 
 """
-    qirf(qvar, H; shock=nothing, shock_size=1.0, tau_profile=0.10, baseline_tau=0.50,
+    irf(qvar::QuantileVARModel, horizon; shock=nothing, shock_size=1.0, tau_profile=0.10, baseline_tau=0.50,
          method=:analytical, ci_type=:none, n_boot=199, conf_level=DEFAULT_CI_MACRO,
          rng=Random.default_rng(), seed=nothing) -> QuantileImpulseResponse
 
@@ -682,10 +682,10 @@ A [`QuantileImpulseResponse`](@ref) object.
 # Example
 ```julia
 qv = estimate_qvar(randn(200, 3), 2, [0.10, 0.50, 0.90]; seed=1)
-ir = qirf(qv, 10; tau_profile=0.10)
+ir = irf(qv, 10; tau_profile=0.10)
 ```
 """
-function qirf(qvar::QuantileVARModel{T}, H::Int;
+function irf(qvar::QuantileVARModel{T}, H::Int;
               shock::Union{Int,Nothing}=nothing,
               shock_size::Real=1.0,
               tau_profile::Union{Real,AbstractVector{<:Real}}=0.10,

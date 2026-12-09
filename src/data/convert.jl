@@ -137,17 +137,20 @@ estimate_qfm(d::TimeSeriesData, r::Int, tau::Real=0.5; kwargs...) =
 estimate_qfm(d::TimeSeriesData, r::Symbol, tau::Real=0.5; kwargs...) =
     estimate_qfm(to_matrix(d), r, tau; varnames=d.varnames, kwargs...)
 
-ic_criteria_qfm(d::TimeSeriesData, r_max::Int, tau::Real=0.5; kwargs...) =
-    ic_criteria_qfm(to_matrix(d), r_max, tau; kwargs...)
+select_factors(d::TimeSeriesData, max_factors::Int; kwargs...) =
+    select_factors(to_matrix(d), max_factors; kwargs...)
 
-onatski_q_test(d::TimeSeriesData, k0::Int, k1::Int; kwargs...) =
-    onatski_q_test(to_matrix(d), k0, k1; kwargs...)
+select_dynamic_factors(d::TimeSeriesData, max_r::Int, max_p::Int; kwargs...) =
+    select_dynamic_factors(to_matrix(d), max_r, max_p; kwargs...)
 
-onatski_q_select(d::TimeSeriesData; kwargs...) =
-    onatski_q_select(to_matrix(d); kwargs...)
+select_qfm_factors(d::TimeSeriesData, r_max::Int, tau::Real=0.5; kwargs...) =
+    select_qfm_factors(to_matrix(d), r_max, tau; kwargs...)
 
-onatski_q_select(d::TimeSeriesData, k_max::Int; kwargs...) =
-    onatski_q_select(to_matrix(d), k_max; kwargs...)
+test_onatski_q(d::TimeSeriesData, k0::Int, k1::Int; kwargs...) =
+    test_onatski_q(to_matrix(d), k0, k1; kwargs...)
+
+select_gdfm_factors(d::TimeSeriesData, max_q::Int=min(8, d.n_vars - 2); kwargs...) =
+    select_gdfm_factors(to_matrix(d), max_q; kwargs...)
 
 ahn_horenstein(d::TimeSeriesData,
                k_max::Int=min(10, min(d.T_obs, d.n_vars) - 2); kwargs...) =
@@ -180,8 +183,11 @@ select_gmm_moments(d::TimeSeriesData, p::Union{Int,Nothing}=nothing; kwargs...) 
 estimate_lanne_luoto_gmm(d::TimeSeriesData, p::Union{Int,Nothing}=nothing; kwargs...) =
     estimate_lanne_luoto_gmm(to_matrix(d), p; varnames=Vector{String}(d.varnames), kwargs...)
 
-estimate_ssvarma(d::TimeSeriesData, p::Int, q::Int=1; kwargs...) =
-    estimate_ssvarma(to_matrix(d), p, q; varnames=d.varnames, kwargs...)
+estimate_svarma(d::TimeSeriesData, p::Int, q::Int=1; kwargs...) =
+    estimate_svarma(to_matrix(d), p, q; varnames=d.varnames, kwargs...)
+
+estimate_sv_svar(d::TimeSeriesData, p::Int; kwargs...) =
+    estimate_sv_svar(to_matrix(d), p; varnames=d.varnames, kwargs...)
 
 test_sufficient_information(
     first_arg::Union{VARModel,AbstractMatrix,AbstractNonGaussianSVAR,SVARMAModel,AbstractVector},
@@ -235,8 +241,8 @@ estimate_qfavar(d::TimeSeriesData, y_key::TimeSeriesData,
 estimate_tv_gdfm(d::TimeSeriesData, q::Int; kwargs...) =
     estimate_tv_gdfm(to_matrix(d), q; varnames=d.varnames, kwargs...)
 
-nowcast_gdfm(gdfm::GeneralizedDynamicFactorModel, d::TimeSeriesData, h::Int=0; kwargs...) =
-    nowcast_gdfm(gdfm, to_matrix(d), h; dates=_ts_dates(d), kwargs...)
+nowcast(gdfm::GeneralizedDynamicFactorModel, d::TimeSeriesData, h::Int=0; kwargs...) =
+    nowcast(gdfm, to_matrix(d), h; dates=_ts_dates(d), kwargs...)
 
 dsge_var_logml(prior::DSGEVARPrior, d::TimeSeriesData) =
     dsge_var_logml(prior, to_matrix(d))
@@ -253,17 +259,11 @@ estimate_dsge_var(sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution
                   d::TimeSeriesData, p::Int; kwargs...) =
     estimate_dsge_var(sol_or_sys, to_matrix(d), p; kwargs...)
 
-hallin_liska(d::TimeSeriesData, q_max::Int; kwargs...) =
-    hallin_liska(to_matrix(d), q_max; kwargs...)
-
 bai_ng_q(d::TimeSeriesData, r::Int; kwargs...) =
     bai_ng_q(to_matrix(d), r; kwargs...)
 
-amengual_watson_q(d::TimeSeriesData, r::Int, p::Int=1; kwargs...) =
-    amengual_watson_q(to_matrix(d), r, p; kwargs...)
-
-ic_criteria_gdfm(d::TimeSeriesData, max_q::Int; kwargs...) =
-    ic_criteria_gdfm(to_matrix(d), max_q; kwargs...)
+amengual_watson_q(d::TimeSeriesData, r::Int; p::Int=1, kwargs...) =
+    amengual_watson_q(to_matrix(d), r; p=p, kwargs...)
 
 estimate_structural_dfm(d::TimeSeriesData, q::Int; kwargs...) =
     estimate_structural_dfm(to_matrix(d), q; varnames=d.varnames, kwargs...)
@@ -290,8 +290,8 @@ estimate_smooth_lp(d::TimeSeriesData, shock_var::Int, horizon::Int; kwargs...) =
 estimate_state_lp(d::TimeSeriesData, shock_var::Int, state_var::AbstractVector, horizon::Int; kwargs...) =
     estimate_state_lp(to_matrix(d), shock_var, state_var, horizon; varnames=d.varnames, kwargs...)
 
-structural_lp(d::TimeSeriesData, horizon::Int; kwargs...) =
-    structural_lp(to_matrix(d), horizon; varnames=d.varnames, kwargs...)
+estimate_structural_lp(d::TimeSeriesData, horizon::Int; kwargs...) =
+    estimate_structural_lp(to_matrix(d), horizon; varnames=d.varnames, kwargs...)
 
 estimate_lp_cholesky(d::TimeSeriesData, horizon::Int; kwargs...) =
     estimate_lp_cholesky(to_matrix(d), horizon; varnames=d.varnames, kwargs...)
@@ -538,14 +538,14 @@ phillips_ouliaris_test(y::TimeSeriesData, X::AbstractVecOrMat; kwargs...) =
 # Nowcast dispatch wrappers (TimeSeriesData → Matrix)
 # =============================================================================
 
-nowcast_dfm(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
-    nowcast_dfm(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
+estimate_nowcast_dfm(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
+    estimate_nowcast_dfm(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
 
-nowcast_bvar(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
-    nowcast_bvar(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
+estimate_nowcast_bvar(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
+    estimate_nowcast_bvar(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
 
-nowcast_bridge(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
-    nowcast_bridge(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
+estimate_nowcast_bridge(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
+    estimate_nowcast_bridge(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
 
 # =============================================================================
 # DSGE / Bayesian DSGE dispatch wrappers (TimeSeriesData → Matrix)

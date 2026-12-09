@@ -37,7 +37,7 @@ using MacroEconometricModels
         @test size(model.Sigma_e) == (N, N)
         @test model.r == r
         @test model.p == p
-        @test model.method == :twostep
+        @test model.method == :two_step
         @test model.standardized == true
         @test model.converged == true
         @test isfinite(model.loglik)
@@ -442,7 +442,7 @@ using MacroEconometricModels
         A_true = [0.5 0.1; 0.1 0.5]
         X = dgp_dynamic_factors(rng; A=A_true, N=N, T=T_obs, idio_sd=0.3).X
 
-        ic = ic_criteria_dynamic(X, 4, 2)  # Reduced range to avoid edge case failures
+        ic = select_dynamic_factors(X, 4, 2)  # Reduced range to avoid edge case failures
 
         @test size(ic.AIC) == (4, 2)
         @test size(ic.BIC) == (4, 2)
@@ -499,7 +499,7 @@ using MacroEconometricModels
         A_true = [0.5 0.1; 0.1 0.5]
         X = dgp_dynamic_factors(rng; A=A_true, N=N, T=T_obs, idio_sd=0.25).X
 
-        model_twostep = estimate_dynamic_factors(X, r, p; method=:twostep)
+        model_twostep = estimate_dynamic_factors(X, r, p; method=:two_step)
         model_em = estimate_dynamic_factors(X, r, p; method=:em, max_iter=100)
 
         # Factors should span similar space

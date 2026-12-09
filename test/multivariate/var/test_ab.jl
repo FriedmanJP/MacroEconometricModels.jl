@@ -33,7 +33,7 @@ const MEM = MacroEconometricModels
         for i in 1:n, j in i+1:n
             @test pat.A[i, j] == 0
         end
-        st = check_identification(pat, n)
+        st = check_identification(n, pat)
         @test st isa IdentificationStatus
         @test st.status === :exact
         @test st.n_overidentifying == 0
@@ -53,7 +53,7 @@ const MEM = MacroEconometricModels
         @test bq.long_run !== nothing
         @test bq.long_run[1, 2] == 0
         @test isnan(bq.long_run[1, 1]) && isnan(bq.long_run[2, 1]) && isnan(bq.long_run[2, 2])
-        st = check_identification(bq, n)
+        st = check_identification(n, bq)
         @test st.status === :exact
     end
 
@@ -98,7 +98,7 @@ const MEM = MacroEconometricModels
                              Tobs=200, rng=rng)
         model = estimate_var(Y, 1)
         pat = ab_model_pattern(fill(NaN, 2, 2), Matrix{Float64}(I, 2, 2))
-        st = check_identification(pat, 2)
+        st = check_identification(2, pat)
         @test st.status === :under
         @test_throws IdentificationError estimate_svar(model, pat; rng=Xoshiro(1))
     end
@@ -168,7 +168,7 @@ const MEM = MacroEconometricModels
         B_pat = fill(0.0, n, n)
         B_pat[1, 1] = B_pat[2, 2] = B_pat[3, 3] = NaN
         pat = SVARPattern(A_pat, B_pat)
-        st = check_identification(pat, n)
+        st = check_identification(n, pat)
         @test st.status === :over
         @test st.n_overidentifying >= 1
         svar = estimate_svar(model, pat; rng=Xoshiro(74271), n_starts=FAST ? 2 : 5)
@@ -194,7 +194,7 @@ const MEM = MacroEconometricModels
         B_pat = fill(0.0, 2, 2)
         B_pat[1, 1] = B_pat[2, 2] = NaN
         pat = SVARPattern(A_pat, B_pat)
-        @test check_identification(pat, 2).status === :over
+        @test check_identification(2, pat).status === :over
         @test MEM._ab_nobs(model) == size(model.U, 1)
         T = eltype(model.Sigma)
         n = nvars(model)
@@ -230,13 +230,13 @@ const MEM = MacroEconometricModels
         pat_mix = SVARPattern(A_mix, B_mix; long_run=lr_mix)
         err = nothing
         try
-            check_identification(pat_mix, 2)
+            check_identification(2, pat_mix)
         catch e
             err = e
         end
         @test err isa ArgumentError
         @test occursin("Blanchard", sprint(showerror, err))
-        @test_throws ArgumentError check_identification(pat_mix, model)
+        @test_throws ArgumentError check_identification(model, pat_mix)
         @test_throws ArgumentError estimate_svar(model, pat_mix; rng=Xoshiro(1))
         @test_throws ArgumentError irf(model, 4; method=:ab, pattern=pat_mix)
         svar_bq = estimate_svar(model, blanchard_quah_pattern(2);

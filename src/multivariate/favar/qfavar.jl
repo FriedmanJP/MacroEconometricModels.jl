@@ -9,7 +9,7 @@ Quantile Factor-Augmented VAR (Quantile FAVAR) with Two-Step IQR and Variational
 estimation following Korobilis & Schröder (2025).
 
 Supports:
-- Two-step estimation (`method=:twostep`): quantile factor extraction via `estimate_qfm`,
+- Two-step estimation (`method=:two_step`): quantile factor extraction via `estimate_qfm`,
   BBE (#528) purging of `Y_key` from `F̂(τ)`, quantile measurement regression with exact
   unit-impact identity on `Y_key_indices`, and recursive structural QVAR via `estimate_qvar`.
 - Variational Bayes estimation (`method=:vb`): Asymmetric Laplace normal-exponential mixture
@@ -99,7 +99,7 @@ QuantileFAVAR{T}(qvar, factors_list, loadings_list, lambda_y_list, intercept_lis
                      p, standardize, panel_varnames, varnames, manifest)
 
 """
-    VBQuantileFAVAR{T<:AbstractFloat}
+    VBQuantileFAVARPosterior{T<:AbstractFloat}
 
 Variational Bayes Quantile Factor-Augmented VAR model (Korobilis & Schröder 2025)
 using the Asymmetric Laplace normal-exponential mixture representation:
@@ -144,7 +144,7 @@ where:
 - `varnames::Vector{String}` — augmented VAR variable names (length ``r + n_{\\text{key}}``)
 - `manifest::Union{ReproManifest,Nothing}` — reproducibility metadata
 """
-struct VBQuantileFAVAR{T<:AbstractFloat} <: AbstractBayesianResult
+struct VBQuantileFAVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     qvar::QuantileVARModel{T}
     factors_mean::Vector{Matrix{T}}
     loadings_mean::Vector{Matrix{T}}
@@ -171,12 +171,12 @@ struct VBQuantileFAVAR{T<:AbstractFloat} <: AbstractBayesianResult
     manifest::Union{ReproManifest,Nothing}
 end
 
-VBQuantileFAVAR{T}(qvar, factors_mean, loadings_mean, lambda_y_mean, intercept_mean,
+VBQuantileFAVARPosterior{T}(qvar, factors_mean, loadings_mean, lambda_y_mean, intercept_mean,
                    factor_cov, var_cov, A0_draws, B_draws, loadings_draws, lambda_y_draws,
                    taus, X_panel, Y_key, Y_key_indices, n_factors, n_key, p, standardize,
                    vb_converged, vb_iterations, panel_varnames, varnames;
                    manifest=nothing) where {T<:AbstractFloat} =
-    VBQuantileFAVAR{T}(qvar, factors_mean, loadings_mean, lambda_y_mean, intercept_mean,
+    VBQuantileFAVARPosterior{T}(qvar, factors_mean, loadings_mean, lambda_y_mean, intercept_mean,
                        factor_cov, var_cov, A0_draws, B_draws, loadings_draws, lambda_y_draws,
                        taus, X_panel, Y_key, Y_key_indices, n_factors, n_key, p, standardize,
                        vb_converged, vb_iterations, panel_varnames, varnames, manifest)
@@ -185,12 +185,12 @@ VBQuantileFAVAR{T}(qvar, factors_mean, loadings_mean, lambda_y_mean, intercept_m
 # Accessors
 # =============================================================================
 
-nvars(m::Union{QuantileFAVAR,VBQuantileFAVAR}) = m.n_factors + m.n_key
-nlags(m::Union{QuantileFAVAR,VBQuantileFAVAR}) = m.p
-ncoefs(m::Union{QuantileFAVAR,VBQuantileFAVAR}) = 1 + nvars(m) * m.p
-effective_nobs(m::Union{QuantileFAVAR,VBQuantileFAVAR}) = size(m.X_panel, 1) - m.p
-varnames(m::Union{QuantileFAVAR,VBQuantileFAVAR}) = m.varnames
-StatsAPI.nobs(m::Union{QuantileFAVAR,VBQuantileFAVAR}) = size(m.X_panel, 1)
+nvars(m::Union{QuantileFAVAR,VBQuantileFAVARPosterior}) = m.n_factors + m.n_key
+nlags(m::Union{QuantileFAVAR,VBQuantileFAVARPosterior}) = m.p
+ncoefs(m::Union{QuantileFAVAR,VBQuantileFAVARPosterior}) = 1 + nvars(m) * m.p
+effective_nobs(m::Union{QuantileFAVAR,VBQuantileFAVARPosterior}) = size(m.X_panel, 1) - m.p
+varnames(m::Union{QuantileFAVAR,VBQuantileFAVARPosterior}) = m.varnames
+StatsAPI.nobs(m::Union{QuantileFAVAR,VBQuantileFAVARPosterior}) = size(m.X_panel, 1)
 
 # =============================================================================
 # Internal Helpers: Scaling, Alignment & VB CAVI Kernels
@@ -879,7 +879,7 @@ function _estimate_qfavar_vb(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
                                taus_T, ord, Y_aug_ref, p, aug_varnames, mani)
     _qfavar_check_boundary_roots("estimate_qfavar", qvar)
 
-    return VBQuantileFAVAR{T}(
+    return VBQuantileFAVARPosterior{T}(
         qvar, factors_mean, loadings_mean, lambda_y_mean, intercept_mean,
         factor_cov, var_cov, A0_draws, B_draws, loadings_draws, lambda_y_draws,
         taus_T, X_mat, Y_key_mat, Y_key_indices, r, n_key, p, standardize,
@@ -924,10 +924,10 @@ end
 
 """
     estimate_qfavar(X_panel, Y_key, r, p, taus=[0.10, 0.50, 0.90];
-                    method=:twostep, standardize=true, panel_varnames=nothing,
+                    method=:two_step, standardize=true, panel_varnames=nothing,
                     key_names=nothing, se=:none, vb_maxiter=100, vb_tol=1e-4,
                     n_draws=200, rng=Random.default_rng(), seed=nothing)
-        -> Union{QuantileFAVAR, VBQuantileFAVAR}
+        -> Union{QuantileFAVAR, VBQuantileFAVARPosterior}
 
 Estimate a Quantile Factor-Augmented VAR (Korobilis & Schröder 2025) across quantile
 levels `taus`:
@@ -953,7 +953,7 @@ where:
 - `taus::AbstractVector{<:Real} = [0.10, 0.50, 0.90]` — quantile levels strictly in ``(0, 1)``
 
 # Keyword Arguments
-- `method::Symbol = :twostep` — `:twostep` (QFM + BBE purging + QVAR, returning [`QuantileFAVAR`](@ref)) or `:vb` (Asymmetric Laplace Variational Bayes with Minnesota-Horseshoe shrinkage, returning [`VBQuantileFAVAR`](@ref))
+- `method::Symbol = :two_step` — `:two_step` (QFM + BBE purging + QVAR, returning [`QuantileFAVAR`](@ref)) or `:vb` (Asymmetric Laplace Variational Bayes with Minnesota-Horseshoe shrinkage, returning [`VBQuantileFAVARPosterior`](@ref))
 - `standardize::Bool = true` — standardize panel series prior to factor extraction
 - `panel_varnames::Union{Nothing,AbstractVector{<:AbstractString}} = nothing` — names for the ``N`` panel series
 - `key_names::Union{Nothing,AbstractVector{<:AbstractString}} = nothing` — names for the ``n_{\\text{key}}`` key variables
@@ -965,12 +965,12 @@ where:
 - `seed::Union{Integer,Nothing} = nothing` — optional integer seed recorded in `manifest`
 
 # Returns
-A [`QuantileFAVAR`](@ref) when `method == :twostep` or [`VBQuantileFAVAR`](@ref) when `method == :vb`.
+A [`QuantileFAVAR`](@ref) when `method == :two_step` or [`VBQuantileFAVARPosterior`](@ref) when `method == :vb`.
 
 # Example
 ```julia
 X = randn(200, 30)
-qf = estimate_qfavar(X, [1], 2, 1, [0.10, 0.50, 0.90]; method=:twostep, seed=42)
+qf = estimate_qfavar(X, [1], 2, 1, [0.10, 0.50, 0.90]; method=:two_step, seed=42)
 ir = qfavar_panel_irf(qf, 10; tau_profile=0.10)
 ```
 
@@ -984,7 +984,7 @@ ir = qfavar_panel_irf(qf, 10; tau_profile=0.10)
 function estimate_qfavar(X_panel::AbstractMatrix{T}, Y_key::AbstractMatrix{T},
                          r::Int, p::Int,
                          taus::AbstractVector{<:Real}=T[T(0.10), T(0.50), T(0.90)];
-                         method::Symbol=:twostep,
+                         method::Symbol=:two_step,
                          standardize::Bool=true,
                          panel_varnames::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
                          key_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
@@ -1017,7 +1017,7 @@ function estimate_qfavar(X_panel::AbstractMatrix{T}, Y_key::AbstractMatrix{T},
         taus_T[m] = tm_T
     end
 
-    validate_option(method, "method", (:twostep, :vb))
+    validate_option(method, "method", (:two_step, :vb))
     validate_option(cov_type, "cov_type", (:none, :asymptotic, :bootstrap))
     vb_maxiter >= 1 || throw(ArgumentError("vb_maxiter must be >= 1, got $vb_maxiter"))
     (isfinite(vb_tol) && vb_tol > 0) || throw(ArgumentError("vb_tol must be > 0, got $vb_tol"))
@@ -1039,7 +1039,7 @@ end
 function estimate_qfavar(X_panel::AbstractMatrix{T}, Y_key::AbstractVector{<:Integer},
                          r::Int, p::Int,
                          taus::AbstractVector{<:Real}=T[T(0.10), T(0.50), T(0.90)];
-                         method::Symbol=:twostep,
+                         method::Symbol=:two_step,
                          standardize::Bool=true,
                          panel_varnames::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
                          key_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
@@ -1077,7 +1077,7 @@ function estimate_qfavar(X_panel::AbstractMatrix{T}, Y_key::AbstractVector{<:Int
         taus_T[m] = tm_T
     end
 
-    validate_option(method, "method", (:twostep, :vb))
+    validate_option(method, "method", (:two_step, :vb))
     validate_option(cov_type, "cov_type", (:none, :asymptotic, :bootstrap))
     vb_maxiter >= 1 || throw(ArgumentError("vb_maxiter must be >= 1, got $vb_maxiter"))
     (isfinite(vb_tol) && vb_tol > 0) || throw(ArgumentError("vb_tol must be > 0, got $vb_tol"))
@@ -1133,7 +1133,7 @@ function _estimate_qfavar_core(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
     aug_varnames = vcat(String["F$j" for j in 1:r], kn)
     rng_use = _resolve_repro_rng(rng, seed)
 
-    if method === :twostep
+    if method === :two_step
         return _estimate_qfavar_twostep(
             X_mat, Y_key_mat, Y_key_indices, r, p, taus_T,
             standardize, pvn, aug_varnames, se, n_draws, rng_use, seed
@@ -1181,7 +1181,7 @@ function _qfavar_interp_loadings(loadings_vec::Vector{Matrix{T}},
 end
 
 _qfavar_loadings_list(m::QuantileFAVAR) = (m.loadings_list, m.lambda_y_list, m.intercept_list, m.factors_list)
-_qfavar_loadings_list(m::VBQuantileFAVAR) = (m.loadings_mean, m.lambda_y_mean, m.intercept_mean, m.factors_mean)
+_qfavar_loadings_list(m::VBQuantileFAVARPosterior) = (m.loadings_mean, m.lambda_y_mean, m.intercept_mean, m.factors_mean)
 
 """Map factor-space QIRF values `(H × (r+n_key) × n_shocks)` to raw panel units `(H × N × n_shocks)`."""
 function _qfavar_map_irf_to_panel(aug_vals::Array{T,3},
@@ -1216,13 +1216,13 @@ function _qfavar_map_irf_to_panel(aug_vals::Array{T,3},
 end
 
 """
-    qfavar_panel_irf(m, H; shock=nothing, shock_size=1.0, tau_profile=0.10,
+    irf(m::Union{QuantileFAVAR,VBQuantileFAVARPosterior}, H; space=:panel, shock=nothing, shock_size=1.0, tau_profile=0.10,
                      baseline_tau=0.50, method=:analytical, ci_type=:none,
                      n_boot=199, conf_level=DEFAULT_CI_MACRO, rng=Random.default_rng(),
                      seed=nothing) -> QuantileImpulseResponse
 
 Compute panel-wide Quantile Impulse Response Functions across all ``N`` panel series
-from a [`QuantileFAVAR`](@ref) or [`VBQuantileFAVAR`](@ref) model, rescaled to raw
+from a [`QuantileFAVAR`](@ref) or [`VBQuantileFAVARPosterior`](@ref) model, rescaled to raw
 panel units so that `Y_key_indices` columns satisfy the exact `#528` unit-impact identity
 at impact ``h = 0``:
 
@@ -1234,10 +1234,10 @@ at impact ``h = 0``:
 where:
 - ``\\Lambda_{\\text{raw}}(\\tau_h)`` is the ``N \\times r`` loading matrix in raw panel units
 - ``\\Lambda_{y, \\text{raw}}(\\tau_h)`` is the ``N \\times n_{\\text{key}}`` direct key-variable loading matrix in raw panel units
-- ``\\theta_{h, F, j}(\\tau_h)`` and ``\\theta_{h, Y, j}(\\tau_h)`` are the factor and key-variable QIRFs from [`qirf`](@ref)
+- ``\\theta_{h, F, j}(\\tau_h)`` and ``\\theta_{h, Y, j}(\\tau_h)`` are the factor and key-variable QIRFs from [`irf`](@ref)
 
 # Arguments
-- `m::Union{QuantileFAVAR,VBQuantileFAVAR}` — estimated Quantile FAVAR model
+- `m::Union{QuantileFAVAR,VBQuantileFAVARPosterior}` — estimated Quantile FAVAR model
 - `H::Int` — IRF horizon length (``H \\ge 1``)
 
 # Keyword Arguments
@@ -1246,7 +1246,7 @@ where:
 - `tau_profile::Union{Real,AbstractVector{<:Real}} = 0.10` — scalar quantile or horizon-specific quantile vector
 - `baseline_tau::Real = 0.50` — baseline reference quantile
 - `method::Symbol = :analytical` — QIRF propagation method (`:analytical` or `:simulation`)
-- `ci_type::Symbol = :none` — interval type (`:none`, `:bootstrap`, or `:credible` for [`VBQuantileFAVAR`](@ref))
+- `ci_type::Symbol = :none` — interval type (`:none`, `:bootstrap`, or `:credible` for [`VBQuantileFAVARPosterior`](@ref))
 - `n_boot::Int = 199` — bootstrap replications when `ci_type == :bootstrap`
 - `conf_level::Real = 0.68` — confidence / credible level strictly in ``(0, 1)`` (`DEFAULT_CI_MACRO`)
 - `rng::AbstractRNG = Random.default_rng()` — random number generator
@@ -1255,24 +1255,72 @@ where:
 # Returns
 A [`QuantileImpulseResponse`](@ref) over all ``N`` panel series.
 """
-function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
-                          shock::Union{Int,Nothing}=nothing,
-                          shock_size::Real=1.0,
-                          tau_profile::Union{Real,AbstractVector{<:Real}}=0.10,
-                          baseline_tau::Real=0.50,
-                          method::Symbol=:analytical,
-                          ci_method::Symbol=:none,
-                          n_boot::Int=199,
-                          conf_level::Real=DEFAULT_CI_MACRO,
-                          rng::AbstractRNG=Random.default_rng(),
-                          seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+function irf(m::Union{QuantileFAVAR{T},VBQuantileFAVARPosterior{T}}, H::Int;
+             space::Symbol=:panel,
+             shock::Union{Int,Nothing}=nothing,
+             shock_size::Real=1.0,
+             tau_profile::Union{Real,AbstractVector{<:Real}}=0.10,
+             baseline_tau::Real=0.50,
+             method::Symbol=:analytical,
+             ci_method::Symbol=:none,
+             n_boot::Int=199,
+             conf_level::Real=DEFAULT_CI_MACRO,
+             rng::AbstractRNG=Random.default_rng(),
+             seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     H >= 1 || throw(ArgumentError("horizon H must be >= 1, got $H"))
+    validate_option(space, "space", (:panel, :factor))
     validate_option(method, "method", (:analytical, :simulation))
     validate_option(ci_method, "ci_method", (:none, :bootstrap, :credible))
-    if ci_method === :credible && !(m isa VBQuantileFAVAR)
-        throw(ArgumentError("ci_method=:credible is only supported for VBQuantileFAVAR; use :bootstrap or :none"))
+    if ci_method === :credible && !(m isa VBQuantileFAVARPosterior)
+        throw(ArgumentError("ci_method=:credible is only supported for VBQuantileFAVARPosterior; use :bootstrap or :none"))
     end
     conf_T = T(_validate_conf_level(conf_level))
+
+    if space === :factor
+        if ci_method === :credible && m isa VBQuantileFAVARPosterior
+            rng_use = _resolve_repro_rng(rng, seed)
+            aug_qirf = irf(m.qvar, H; shock=shock, shock_size=shock_size,
+                           tau_profile=tau_profile, baseline_tau=baseline_tau,
+                           method=method, ci_method=:none, n_boot=n_boot,
+                           conf_level=conf_level, rng=rng_use, seed=nothing)
+            n_dr = size(m.B_draws[1], 1)
+            M = length(m.taus)
+            n_aug = size(aug_qirf.values, 2)
+            n_shocks = size(aug_qirf.values, 3)
+            fac_draws = Array{T,4}(undef, n_dr, H, n_aug, n_shocks)
+            dr_seeds = rand(rng_use, UInt64, n_dr)
+            _parallel_for(n_dr; greedy=true) do d
+                local_rng = Random.Xoshiro(dr_seeds[d])
+                A0_d = [Matrix{T}(m.A0_draws[mi][d, :, :]) for mi in 1:M]
+                B_d = [Matrix{T}(m.B_draws[mi][d, :, :]) for mi in 1:M]
+                qv_d = QuantileVARModel{T}(A0_d, B_d, m.qvar.resid_list, m.qvar.se_list,
+                                           m.taus, m.qvar.ordering, m.qvar.Y, m.p, m.varnames, nothing)
+                @views fac_draws[d, :, :, :] .= if method === :analytical
+                    _qirf_analytical(qv_d, H, aug_qirf.tau_profile, shock, aug_qirf.shock_size)
+                else
+                    _qirf_simulation(qv_d, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
+                                     shock, aug_qirf.shock_size, 100, local_rng)
+                end
+            end
+            ci_lo_f = zeros(T, H, n_aug, n_shocks)
+            ci_hi_f = zeros(T, H, n_aug, n_shocks)
+            alpha = (one(T) - conf_T) / 2
+            @inbounds for h in 1:H, v in 1:n_aug, s in 1:n_shocks
+                dv = @view fac_draws[:, h, v, s]
+                ci_lo_f[h, v, s] = T(Statistics.quantile(dv, alpha))
+                ci_hi_f[h, v, s] = T(Statistics.quantile(dv, one(T) - alpha))
+            end
+            out_method = method === :analytical ? :vb : method
+            return QuantileImpulseResponse{T}(
+                aug_qirf.values, ci_lo_f, ci_hi_f, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
+                aug_qirf.shock_size, out_method, :credible, conf_T, copy(m.varnames), aug_qirf.shocks
+            )
+        end
+        return irf(m.qvar, H; shock=shock, shock_size=shock_size,
+                   tau_profile=tau_profile, baseline_tau=baseline_tau,
+                   method=method, ci_method=ci_method, n_boot=n_boot,
+                   conf_level=conf_level, rng=rng, seed=seed)
+    end
 
     r = m.n_factors
     n_key = m.n_key
@@ -1284,11 +1332,11 @@ function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
         (zeros(T, N), ones(T, N))
 
     load_vec, ly_vec, _, _ = _qfavar_loadings_list(m)
-    aug_qirf = qirf(m.qvar, H;
-                    shock=shock, shock_size=shock_size,
-                    tau_profile=tau_profile, baseline_tau=baseline_tau,
-                    method=method, ci_method=:none, n_boot=n_boot,
-                    conf_level=conf_level, rng=rng_use, seed=nothing)
+    aug_qirf = irf(m.qvar, H;
+                   shock=shock, shock_size=shock_size,
+                   tau_profile=tau_profile, baseline_tau=baseline_tau,
+                   method=method, ci_method=:none, n_boot=n_boot,
+                   conf_level=conf_level, rng=rng_use, seed=nothing)
 
     panel_vals = _qfavar_map_irf_to_panel(
         aug_qirf.values, load_vec, ly_vec, m.taus, aug_qirf.tau_profile,
@@ -1299,7 +1347,7 @@ function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
     ci_lo = zeros(T, H, N, n_shocks)
     ci_hi = zeros(T, H, N, n_shocks)
 
-    if ci_method === :credible && m isa VBQuantileFAVAR
+    if ci_method === :credible && m isa VBQuantileFAVARPosterior
         n_dr = size(m.B_draws[1], 1)
         M = length(m.taus)
         panel_draws = Array{T,4}(undef, n_dr, H, N, n_shocks)
@@ -1411,7 +1459,7 @@ function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
         end
     end
 
-    out_method = (m isa VBQuantileFAVAR && method === :analytical) ? :vb : method
+    out_method = (m isa VBQuantileFAVARPosterior && method === :analytical) ? :vb : method
     return QuantileImpulseResponse{T}(
         panel_vals, ci_lo, ci_hi, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
         aug_qirf.shock_size, out_method, ci_method, ci_method === :none ? zero(T) : conf_T,
@@ -1420,10 +1468,10 @@ function qfavar_panel_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, H::Int;
 end
 
 """
-    qfavar_panel_forecast(m, h; rearrange=true) -> NamedTuple
+    forecast(m::Union{QuantileFAVAR,VBQuantileFAVARPosterior}, h; space=:panel, rearrange=true) -> NamedTuple
 
 Compute multi-step panel quantile forecasts across all ``N`` panel series and all
-estimated quantiles `m.taus` from a [`QuantileFAVAR`](@ref) or [`VBQuantileFAVAR`](@ref).
+estimated quantiles `m.taus` from a [`QuantileFAVAR`](@ref) or [`VBQuantileFAVARPosterior`](@ref).
 
 For each quantile level ``\\tau_m``, iterates the quantile-specific reduced-form VAR forward
 ``h`` steps from the final ``p`` observations of ``[\\tilde{F}_t(\\tau_m), Y_{\\text{key}, t}]``
@@ -1435,7 +1483,7 @@ quantile rearrangement at each horizon and series so predicted quantiles are mon
 non-decreasing across `m.taus`.
 
 # Arguments
-- `m::Union{QuantileFAVAR,VBQuantileFAVAR}` — estimated Quantile FAVAR model
+- `m::Union{QuantileFAVAR,VBQuantileFAVARPosterior}` — estimated Quantile FAVAR model
 - `h::Int` — forecast horizon (``h \\ge 1``)
 
 # Keyword Arguments
@@ -1457,9 +1505,10 @@ A `NamedTuple` with fields:
 - Chernozhukov, V., Fernández-Val, I., & Galichon, A. (2010). Quantile and probability
   curves without crossing. *Econometrica*, 78(3), 1093-1125.
 """
-function qfavar_panel_forecast(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, h::Int;
-                               rearrange::Bool=true) where {T<:AbstractFloat}
+function forecast(m::Union{QuantileFAVAR{T},VBQuantileFAVARPosterior{T}}, h::Int;
+                  space::Symbol=:panel, rearrange::Bool=true) where {T<:AbstractFloat}
     h >= 1 || throw(ArgumentError("forecast horizon h must be >= 1, got $h"))
+    validate_option(space, "space", (:panel, :factor))
     r = m.n_factors
     n_key = m.n_key
     n_aug = r + n_key
@@ -1519,11 +1568,32 @@ function qfavar_panel_forecast(m::Union{QuantileFAVAR{T},VBQuantileFAVAR{T}}, h:
                 panel_q[step, i, p_idx] = sorted_vals[k]
             end
         end
+        @inbounds for step in 1:h, i in 1:r
+            sorted_vals = sort(@view(factor_q[step, i, :]))
+            for (k, p_idx) in enumerate(perm)
+                factor_q[step, i, p_idx] = sorted_vals[k]
+            end
+        end
     end
 
     idx_med = argmin(abs.(m.taus .- T(0.5)))
     idx_lo = argmin(m.taus)
     idx_hi = argmax(m.taus)
+
+    if space === :factor
+        fnames = m.varnames[1:r]
+        return (
+            quantiles = factor_q,
+            forecast = Matrix{T}(factor_q[:, :, idx_med]),
+            ci_lower = Matrix{T}(factor_q[:, :, idx_lo]),
+            ci_upper = Matrix{T}(factor_q[:, :, idx_hi]),
+            factors = factor_q,
+            taus = copy(m.taus),
+            horizon = h,
+            varnames = copy(fnames),
+            rearranged = rearrange,
+        )
+    end
 
     return (
         quantiles = panel_q,
@@ -1580,7 +1650,7 @@ function Base.show(io::IO, m::QuantileFAVAR{T}) where {T}
     return nothing
 end
 
-function Base.show(io::IO, m::VBQuantileFAVAR{T}) where {T}
+function Base.show(io::IO, m::VBQuantileFAVARPosterior{T}) where {T}
     T_obs, N = size(m.X_panel)
     ts = join([_fmt(t; digits=2) for t in m.taus], ", ")
     n_dr = size(m.B_draws[1], 1)
@@ -1634,14 +1704,14 @@ function report(io::IO, m::QuantileFAVAR; repro::Bool=false)
 end
 
 """
-    report(m::VBQuantileFAVAR; repro=false)
+    report(m::VBQuantileFAVARPosterior; repro=false)
 
-Print a comprehensive summary of the Variational Bayes [`VBQuantileFAVAR`](@ref)
+Print a comprehensive summary of the Variational Bayes [`VBQuantileFAVARPosterior`](@ref)
 estimation, CAVI convergence diagnostics, and posterior-mean [`QuantileVARModel`](@ref).
 Pass `repro=true` to include the reproducibility manifest footer.
 """
-report(m::VBQuantileFAVAR; repro::Bool=false) = report(stdout, m; repro=repro)
-function report(io::IO, m::VBQuantileFAVAR; repro::Bool=false)
+report(m::VBQuantileFAVARPosterior; repro::Bool=false) = report(stdout, m; repro=repro)
+function report(io::IO, m::VBQuantileFAVARPosterior; repro::Bool=false)
     show(IOContext(io, :repro => repro), m)
     println(io)
     show(IOContext(io, :repro => false), m.qvar)

@@ -373,7 +373,8 @@ const M_QF = MacroEconometricModels
         @test gar_s1.oos_crps == gar_s2.oos_crps
 
         gar_noseed = growth_at_risk(X, 1, 1; r=2, seed=nothing)
-        @test gar_noseed.manifest === nothing
+        @test gar_noseed.manifest isa ReproManifest
+        @test gar_noseed.manifest.seed === nothing
 
         # RSER-01 positional constructor & _generic_construct in exact fieldnames order
         fvals = Any[getfield(gar_s1, f) for f in fieldnames(GrowthAtRiskResult)]

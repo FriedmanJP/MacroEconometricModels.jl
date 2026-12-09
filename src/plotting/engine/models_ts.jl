@@ -775,17 +775,17 @@ function plot_result(m::FAVARModel{T};
 end
 
 # =============================================================================
-# BayesianFAVAR
+# BayesianFAVARPosterior
 # =============================================================================
 
 """
-    plot_result(m::BayesianFAVAR; title="", save_path=nothing)
+    plot_result(m::BayesianFAVARPosterior; title="", save_path=nothing)
 
 Plot Bayesian FAVAR: posterior mean factor series with 68% credible intervals.
 
 Caps `max_factors=5` factor panels; a figure note reports any truncation (C7).
 """
-function plot_result(m::BayesianFAVAR{T};
+function plot_result(m::BayesianFAVARPosterior{T};
                      max_factors::Int=5,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     r = m.n_factors

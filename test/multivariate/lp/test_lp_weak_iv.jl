@@ -134,7 +134,7 @@ end
     @test !any(band.is_empty)
 
     # Point estimates agree with lp_iv_irf, and the AR band brackets them
-    wald = lp_iv_irf(m; conf_level=0.95)
+    wald = irf(m; conf_level=0.95)
     @test band.point[:, 1] ≈ wald.values[:, 2] atol = 1e-12
     @test all(band.lower[:, 1] .< band.point[:, 1] .< band.upper[:, 1])
 
@@ -246,7 +246,7 @@ end
     rng = Random.Xoshiro(99)
     Z2 = 0.9 .* Z1 .+ 0.3 .* randn(rng, size(Z1, 1), 1)
     m = estimate_lp_iv(Y, 1, hcat(Z1, Z2), 2; lags=2)
-    sj = sargan_test(m, 0)
+    sj = test_sargan(m, 0)
     @test sj.valid
     @test sj.df == 1
     @test isfinite(sj.J_stat) && sj.J_stat >= 0
@@ -272,7 +272,7 @@ end
             rng = Random.Xoshiro(1000 + seed)
             Z2 = 0.9 .* Z1 .+ 0.3 .* randn(rng, size(Z1, 1), 1)
             m = estimate_lp_iv(Y, 1, hcat(Z1, Z2), 3; lags=2)
-            sj = sargan_test(m, h)
+            sj = test_sargan(m, h)
             @test sj.valid && isfinite(sj.J_stat) && sj.J_stat >= 0
             @test sj.p_value ≈ 1 - cdf(Chisq(sj.df), sj.J_stat) atol = 1e-12   # T159: exact p identity
             n_rej += sj.p_value < 0.01

@@ -143,7 +143,7 @@ end
         @test norm(Q' * Q - I) < 1e-6
         Q2 = MEM.compute_Q(m, :lewis_tvv; n_starts=3, rng=Xoshiro(119))
         @test Q == Q2  # determinism under explicit Xoshiro
-        S = MEM.compute_structural_shocks(m, Q)
+        S = MEM.structural_shocks(m, Q)
         @test size(S) == (1499, 2)
         IR = MEM.compute_irf(m, Q, 8)
         @test size(IR) == (8, 2, 2)

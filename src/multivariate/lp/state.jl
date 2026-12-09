@@ -99,16 +99,16 @@ function _state_lp_transition_ssr(state_var::AbstractVector{T}, Y::AbstractMatri
 end
 
 """
-    estimate_transition_params(state_var::AbstractVector{T}, Y::AbstractMatrix{T},
-                               shock_var::Int; method::Symbol=:nlls, lags::Int=4, ...) -> NamedTuple
+    estimate_transition_params(Y::AbstractMatrix{T}, shock_var::Int,
+                               state_var::AbstractVector{T}; method::Symbol=:nlls, lags::Int=4, ...) -> NamedTuple
 
 Estimate smooth transition parameters (γ, c) by minimizing the horizon-0 state-dependent LP
 SSR (`_state_lp_transition_ssr`) over `(γ, c)` via `:nlls` (Nelder–Mead in an
 unconstrained reparameterization) or `:grid_search`. `lags` should match the lag order of the
 downstream [`estimate_state_lp`](@ref) fit so the objective mirrors it.
 """
-function estimate_transition_params(state_var::AbstractVector{T}, Y::AbstractMatrix{T},
-                                    shock_var::Int; method::Symbol=:nlls,
+function estimate_transition_params(Y::AbstractMatrix{T}, shock_var::Int,
+                                    state_var::AbstractVector{T}; method::Symbol=:nlls,
                                     gamma_init::T=T(1.5), lags::Int=4,
                                     c_init::Union{T,Symbol}=:median) where {T<:AbstractFloat}
     length(state_var) == size(Y, 1) || throw(DimensionMismatch(
@@ -189,7 +189,7 @@ function estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::Abst
 
     # Estimate or set transition parameters
     gamma_val, c_val, F_values = if gamma == :estimate || threshold == :estimate
-        result = estimate_transition_params(state_var, Y, shock_var; lags=lags,
+        result = estimate_transition_params(Y, shock_var, state_var; lags=lags,
                                             c_init=threshold isa Symbol ? :median : threshold)
         (gamma == :estimate ? result.gamma : gamma,
          threshold == :estimate ? result.c : (threshold isa Symbol ? result.c : threshold),
@@ -292,14 +292,18 @@ estimate_state_lp(Y::AbstractMatrix, shock_var::Int, state_var::AbstractVector,
     estimate_state_lp(Float64.(Y), shock_var, Float64.(state_var), horizon; kwargs...)
 
 """
-    state_irf(model::StateLPModel{T}; regime::Symbol=:both, conf_level::Real=DEFAULT_CI_MACRO) -> NamedTuple
+    irf(model::StateLPModel{T}; regime::Symbol=:both, conf_level::Real=DEFAULT_CI_MACRO) -> NamedTuple
+    irf(model::StateLPModel{T}, horizon::Int; regime::Symbol=:both, conf_level::Real=DEFAULT_CI_MACRO) -> NamedTuple
 
 Extract state-dependent IRFs (default 68% CIs).
 """
-function state_irf(model::StateLPModel{T}; regime::Symbol=:both,
-                   conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+function irf(model::StateLPModel{T}, horizon::Int=model.horizon; regime::Symbol=:both,
+             conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
-    H = model.horizon
+    validate_option(regime, "regime", (:both, :expansion, :recession, :difference))
+    (0 <= horizon <= model.horizon) || throw(ArgumentError(
+        "horizon must be in 0:$(model.horizon), got $horizon"))
+    H = horizon
     n_response = length(model.response_vars)
     shock_coef_idx = 2
     k_per_regime = size(model.B_expansion[1], 1)

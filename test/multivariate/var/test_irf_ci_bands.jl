@@ -55,7 +55,7 @@ end
 
     # LP (Newey-West CI with auto bandwidth + h+1 floor)
     lp_model = estimate_lp(Y, 1, H; lags=2, cov_type=:newey_west)
-    lp_result = lp_irf(lp_model; conf_level=0.95)
+    lp_result = irf(lp_model; conf_level=0.95)
     lp_widths = lp_result.ci_upper .- lp_result.ci_lower
     @test size(lp_widths) == (H + 1, n)
     @test all(isfinite, lp_widths)

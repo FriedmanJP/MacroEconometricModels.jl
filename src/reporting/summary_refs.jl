@@ -307,7 +307,7 @@ refs(io::IO, ::AmengualWatsonResult; kw...) = refs(io, _TYPE_REFS[:AmengualWatso
 
 # FAVAR & Structural DFM
 refs(io::IO, ::FAVARModel; kw...) = refs(io, _TYPE_REFS[:FAVARModel]; kw...)
-refs(io::IO, ::BayesianFAVAR; kw...) = refs(io, _TYPE_REFS[:BayesianFAVAR]; kw...)
+refs(io::IO, ::BayesianFAVARPosterior; kw...) = refs(io, _TYPE_REFS[:BayesianFAVARPosterior]; kw...)
 refs(io::IO, m::StructuralDFM; kw...) =
     refs(io, m.method === :fhlz ? [:forni_hallin_lippi_zaffaroni2015, :forni_hallin_lippi_zaffaroni2017] :
              _TYPE_REFS[:StructuralDFM]; kw...)
@@ -678,7 +678,7 @@ refs(io::IO, ::GrowthAtRiskResult; kw...) = refs(io, _TYPE_REFS[:GrowthAtRiskRes
 refs(io::IO, ::QuantileVARModel; kw...) = refs(io, _TYPE_REFS[:QuantileVARModel]; kw...)
 refs(io::IO, ::QuantileImpulseResponse; kw...) = refs(io, _TYPE_REFS[:QuantileImpulseResponse]; kw...)
 refs(io::IO, ::QuantileFAVAR; kw...) = refs(io, _TYPE_REFS[:QuantileFAVAR]; kw...)
-refs(io::IO, ::VBQuantileFAVAR; kw...) = refs(io, _TYPE_REFS[:VBQuantileFAVAR]; kw...)
+refs(io::IO, ::VBQuantileFAVARPosterior; kw...) = refs(io, _TYPE_REFS[:VBQuantileFAVARPosterior]; kw...)
 refs(io::IO, ::TimeVaryingGDFM; kw...) = refs(io, _TYPE_REFS[:TimeVaryingGDFM]; kw...)
 refs(io::IO, ::GDFMNowcastResult; kw...) = refs(io, _TYPE_REFS[:GDFMNowcastResult]; kw...)
 refs(io::IO, ::DSGEVARPrior; kw...) = refs(io, _TYPE_REFS[:DSGEVARPrior]; kw...)

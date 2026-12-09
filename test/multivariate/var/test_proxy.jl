@@ -50,7 +50,7 @@ const MEM = MacroEconometricModels
         @test 0 < r.reliability < 1
         @test length(r.varnames) == 3
         @test length(r.shock_names) == 3
-        @test length(r.instruments_names) == 1
+        @test length(r.instrument_names) == 1
     end
 
     @testset "vector and matrix k=1 unit-effect agree" begin
@@ -186,7 +186,7 @@ const MEM = MacroEconometricModels
         m = estimate_var(Y, p; varnames=["ygap", "infl", "ffr"])
         r = identify_proxy(m, reshape(z, :, 1); normalize=:unit_effect, normalize_var=3)
         lp = estimate_lp_iv(Y, 3, reshape(z, :, 1), 0; lags=p, varnames=["ygap", "infl", "ffr"])
-        lir = lp_iv_irf(lp)
+        lir = irf(lp)
         b = r.B0[:, 1]
         # unit-effect on ffr: relative impacts should match LP-IV h=0 (PMW 2021)
         @test abs(b[3] - 1) < 1e-8

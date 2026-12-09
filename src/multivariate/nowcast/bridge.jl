@@ -16,7 +16,7 @@ to predict quarterly GDP) via median combination.
 # =============================================================================
 
 """
-    nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=1, lagY=1) -> NowcastBridge{T}
+    estimate_nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=1, lagY=1) -> NowcastBridge{T}
 
 Estimate bridge equation combination nowcast.
 
@@ -41,7 +41,7 @@ the target quarterly variable (last column).
 - Bańbura, M., Belousova, I., Bodnár, K. & Tóth, M. B. (2023).
   Nowcasting Employment in the Euro Area. ECB Working Paper No 2815.
 """
-function nowcast_bridge(Y::AbstractMatrix, nM::Int, nQ::Int;
+function estimate_nowcast_bridge(Y::AbstractMatrix, nM::Int, nQ::Int;
                         lagM::Int=1, lagQ::Int=1, lagY::Int=1,
                         dates::Union{Nothing,Vector{String}}=nothing)
     T_obs, N = size(Y)

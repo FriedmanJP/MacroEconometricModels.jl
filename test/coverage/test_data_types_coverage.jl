@@ -1044,7 +1044,7 @@ const _suppress_warnings = M._suppress_warnings
     end
 
     # =========================================================================
-    # 9. src/factor/generalized.jl — ic_criteria_gdfm, forecast CI, StatsAPI
+    # 9. src/factor/generalized.jl — select_gdfm_factors(:eigenvalue_ratio), forecast CI, StatsAPI
     # =========================================================================
     @testset "generalized.jl — GDFM StatsAPI" begin
         rng = Random.Xoshiro(7080)
@@ -1126,13 +1126,13 @@ const _suppress_warnings = M._suppress_warnings
         @test maximum(abs, fc_boot.observables) < 5  # T159: white-noise forecasts ≈ 0 (observed 0.16); blowup guard
     end
 
-    @testset "generalized.jl — ic_criteria_gdfm" begin
+    @testset "generalized.jl — select_gdfm_factors(:eigenvalue_ratio)" begin
         rng = Random.Xoshiro(7085)
         T_obs, N = 150, 12
         max_q = 4
         X = randn(rng, T_obs, N)
 
-        ic = ic_criteria_gdfm(X, max_q)
+        ic = select_gdfm_factors(X, max_q; method=:eigenvalue_ratio)
         @test length(ic.eigenvalue_ratios) >= 1
         @test length(ic.cumulative_variance) == max_q
         @test 1 <= ic.q_ratio <= max_q

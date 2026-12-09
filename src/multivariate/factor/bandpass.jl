@@ -605,33 +605,10 @@ function eurocoin_indicator(
 end
 
 # =============================================================================
-# Public API: spectral_fevd
+# Internal helper + Public API: fevd(::StructuralDFM; view=:spectral)
 # =============================================================================
 
-"""
-    spectral_fevd(sdfm::StructuralDFM, band=(2π/32, 2π/6); include_idiosyncratic=false) -> SpectralFEVDResult
-
-Compute the frequency-band forecast error variance decomposition for each variable in a
-[`StructuralDFM`](@ref) over angular frequencies
-``|\\omega| \\in [\\omega_{\\text{low}}, \\omega_{\\text{high}}] \\subseteq [0, \\pi]``
-(default `(2π/32, 2π/6)`, corresponding to monthly 6–32 period business-cycle frequencies).
-
-Supports all estimation paths of `StructuralDFM` (`:fglr` and `:fhlz`).
-When `include_idiosyncratic=false`, each row of `shares` (`N × q`) sums to `1.0`; when
-`include_idiosyncratic=true`, an `"Idiosyncratic"` column based on the residual band
-spectral density is appended (`N × (q + 1)`).
-
-# Arguments
-- `sdfm::StructuralDFM`: Estimated Structural Dynamic Factor Model
-- `band::Tuple{Real,Real}=(2π/32, 2π/6)`: Angular frequency band `(omega_low, omega_high)`
-
-# Keyword Arguments
-- `include_idiosyncratic::Bool=false`: Append idiosyncratic band variance share as final column
-
-# Returns
-[`SpectralFEVDResult`](@ref) with `shares`, `power_band`, `total_power_band`, and labels.
-"""
-function spectral_fevd(
+function _spectral_fevd(
     sdfm::StructuralDFM{T},
     band::Tuple{Real,Real}=(T(2π / 32), T(2π / 6));
     include_idiosyncratic::Bool=false,
@@ -701,6 +678,35 @@ function spectral_fevd(
     SpectralFEVDResult{T}(
         shares, power_band, total_power, (w_lo, w_hi),
         include_idiosyncratic, copy(sdfm.varnames), snames)
+end
+
+"""
+    fevd(sdfm::StructuralDFM; view=:spectral, band=(2π/32, 2π/6), include_idiosyncratic=false) -> SpectralFEVDResult
+    fevd(sdfm::StructuralDFM, band::Tuple{Real,Real}; view=:spectral, include_idiosyncratic=false) -> SpectralFEVDResult
+
+Compute the frequency-band (spectral) forecast error variance decomposition for a
+[`StructuralDFM`](@ref) over angular frequencies ``[\\omega_{\\text{low}}, \\omega_{\\text{high}}] \\subseteq [0, \\pi]``.
+"""
+function fevd(
+    sdfm::StructuralDFM{T};
+    view::Symbol=:spectral,
+    band::Tuple{Real,Real}=(T(2π / 32), T(2π / 6)),
+    include_idiosyncratic::Bool=false,
+) where {T<:AbstractFloat}
+    validate_option(view, "view", (:time, :spectral))
+    view === :spectral || throw(ArgumentError(
+        "horizon is required for view=:time; pass fevd(sdfm, horizon) or fevd(sdfm; view=:spectral)"))
+    return _spectral_fevd(sdfm, band; include_idiosyncratic=include_idiosyncratic)
+end
+
+function fevd(
+    sdfm::StructuralDFM{T},
+    band::Tuple{Real,Real};
+    view::Symbol=:spectral,
+    include_idiosyncratic::Bool=false,
+) where {T<:AbstractFloat}
+    validate_option(view, "view", (:spectral,))
+    return _spectral_fevd(sdfm, band; include_idiosyncratic=include_idiosyncratic)
 end
 
 # =============================================================================

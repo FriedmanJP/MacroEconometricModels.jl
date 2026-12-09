@@ -26,7 +26,7 @@ end
 
     # =========================================================================
     @testset "structural_lp with Cholesky" begin
-        slp = structural_lp(Y, 12; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y, 12; method=:cholesky, lags=4)
 
         @test slp isa StructuralLP{Float64}
         @test size(slp.irf.values) == (12, n, n)
@@ -61,7 +61,7 @@ end
 
     # =========================================================================
     @testset "structural_lp with var_lags" begin
-        slp = structural_lp(Y, 8; method=:cholesky, lags=2, var_lags=4)
+        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=2, var_lags=4)
 
         @test slp.lags == 2
         @test slp.var_model.p == 4
@@ -70,7 +70,7 @@ end
 
     # =========================================================================
     @testset "structural_lp with long_run" begin
-        slp = structural_lp(Y, 8; method=:long_run, lags=4)
+        slp = estimate_structural_lp(Y, 8; method=:long_run, lags=4)
 
         @test slp isa StructuralLP{Float64}
         @test slp.method == :long_run
@@ -88,7 +88,7 @@ end
         # Simple sign restriction: first shock has positive impact on first variable
         check_func = irf -> irf[1, 1, 1] > 0
 
-        slp = structural_lp(Y, 8; method=:sign, lags=4, check_func=check_func)
+        slp = estimate_structural_lp(Y, 8; method=:sign, lags=4, check_func=check_func)
 
         @test slp isa StructuralLP{Float64}
         @test slp.method == :sign
@@ -97,7 +97,7 @@ end
 
     # =========================================================================
     @testset "structural_lp with fastica" begin
-        slp = structural_lp(Y, 8; method=:fastica, lags=4)
+        slp = estimate_structural_lp(Y, 8; method=:fastica, lags=4)
 
         @test slp isa StructuralLP{Float64}
         @test slp.method == :fastica
@@ -109,7 +109,7 @@ end
 
     # =========================================================================
     @testset "structural_lp with bootstrap CIs" begin
-        slp = structural_lp(Y, 8; method=:cholesky, lags=4,
+        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4,
                             ci_method=:bootstrap, n_boot=(FAST ? 20 : 50))
 
         @test slp.irf.ci_type == :bootstrap
@@ -130,7 +130,7 @@ end
 
     # =========================================================================
     @testset "structural_lp with :white covariance" begin
-        slp = structural_lp(Y, 8; method=:cholesky, lags=4, cov_type=:white)
+        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4, cov_type=:white)
 
         @test slp.cov_type == :white
         @test all(isfinite, slp.se) && all(slp.se .> 0)   # T159: min 0.062; degenerate-zero SEs fail
@@ -138,7 +138,7 @@ end
 
     # =========================================================================
     @testset "irf accessor" begin
-        slp = structural_lp(Y, 8; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4)
 
         irf_result = irf(slp)
         @test irf_result isa ImpulseResponse{Float64}
@@ -147,7 +147,7 @@ end
 
     # =========================================================================
     @testset "fevd from structural LP (GL2019)" begin
-        slp = structural_lp(Y, 12; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y, 12; method=:cholesky, lags=4)
 
         f = fevd(slp, 12; n_boot=0)
         @test f isa LPFEVD{Float64}
@@ -163,7 +163,7 @@ end
 
     # =========================================================================
     @testset "historical_decomposition from structural LP" begin
-        slp = structural_lp(Y, 12; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y, 12; method=:cholesky, lags=4)
 
         T_hd = 50
         hd = historical_decomposition(slp, T_hd)
@@ -187,7 +187,7 @@ end
         A = [0.5 0.1 0.0; 0.1 0.4 0.1; 0.0 0.1 0.3]
         B0 = [0.6 0.0 0.0; 0.2 0.5 0.0; 0.1 0.15 0.4]
         Yb = dgp_var(Xoshiro(166); A=A, B0=B0, T=2000).Y
-        slp = structural_lp(Yb, 12; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Yb, 12; method=:cholesky, lags=4)
         var_model = estimate_var(Yb, 4)
         var_vals = irf(var_model, 12; method=:cholesky).values
         # Overlap window h = 1..11 (VAR rows are h = 0..11, LP rows h = 1..12).
@@ -203,7 +203,7 @@ end
     # =========================================================================
     @testset "n=2 edge case" begin
         Y2 = Y[:, 1:2]
-        slp = structural_lp(Y2, 8; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y2, 8; method=:cholesky, lags=4)
 
         @test size(slp.irf.values) == (8, 2, 2)
         @test size(slp.se) == (8, 2, 2)
@@ -215,7 +215,7 @@ end
 
     # =========================================================================
     @testset "large horizon" begin
-        slp = structural_lp(Y, 40; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y, 40; method=:cholesky, lags=4)
 
         @test size(slp.irf.values) == (40, n, n)
         # T159: truth at h=40 is 0.3^39 ≈ 0; LP noise se≈0.08 (observed max 0.128).
@@ -226,7 +226,7 @@ end
 
     # =========================================================================
     @testset "show method" begin
-        slp = structural_lp(Y, 8; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4)
 
         # Should not error
         buf = IOBuffer()
@@ -239,7 +239,7 @@ end
 
     # =========================================================================
     @testset "print_table for StructuralLP" begin
-        slp = structural_lp(Y, 8; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4)
 
         buf = IOBuffer()
         report(buf, slp)
@@ -250,7 +250,7 @@ end
 
     # =========================================================================
     @testset "point_estimate / has_uncertainty / uncertainty_bounds" begin
-        slp = structural_lp(Y, 8; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4)
 
         pe = point_estimate(slp)
         @test pe === slp.irf.values
@@ -262,7 +262,7 @@ end
         @test length(bounds) == 2
 
         # With bootstrap
-        slp_ci = structural_lp(Y, 8; method=:cholesky, lags=4,
+        slp_ci = estimate_structural_lp(Y, 8; method=:cholesky, lags=4,
                                ci_method=:bootstrap, n_boot=(FAST ? 15 : 30))
         @test has_uncertainty(slp_ci) == true
         bounds_boot = uncertainty_bounds(slp_ci)
@@ -273,30 +273,30 @@ end
     # =========================================================================
     @testset "Float32 input" begin
         Y32 = Float32.(Y)
-        slp = structural_lp(Y32, 8; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y32, 8; method=:cholesky, lags=4)
         @test slp isa StructuralLP{Float64}  # promoted via fallback
     end
 
     # =========================================================================
     @testset "nvars accessor" begin
-        slp = structural_lp(Y, 8; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4)
         @test nvars(slp) == n
     end
 
     # =========================================================================
     @testset "MC honesty counts (#244)" begin
         # bootstrap path: n_requested == reps, invariant holds
-        slp = structural_lp(Y, 6; method=:cholesky, lags=2, ci_method=:bootstrap,
+        slp = estimate_structural_lp(Y, 6; method=:cholesky, lags=2, ci_method=:bootstrap,
                             n_boot=30, rng=Xoshiro(1))
         @test slp.n_requested == 30
         @test slp.n_effective + slp.n_failed == slp.n_requested
         @test 0 <= slp.n_failed <= slp.n_requested
         # count is reproducible under a fixed seed (atomic total is thread-count invariant)
-        slp2 = structural_lp(Y, 6; method=:cholesky, lags=2, ci_method=:bootstrap,
+        slp2 = estimate_structural_lp(Y, 6; method=:cholesky, lags=2, ci_method=:bootstrap,
                              n_boot=30, rng=Xoshiro(1))
         @test slp.n_failed == slp2.n_failed
         # no bootstrap ⇒ zero counts
-        slp0 = structural_lp(Y, 6; method=:cholesky, lags=2, ci_method=:none)
+        slp0 = estimate_structural_lp(Y, 6; method=:cholesky, lags=2, ci_method=:none)
         @test (slp0.n_requested, slp0.n_effective, slp0.n_failed) == (0, 0, 0)
         # legacy 9-arg constructor removed in v2 (#993)
         @test_throws MethodError MacroEconometricModels.StructuralLP{Float64}(slp.irf, slp.structural_shocks,

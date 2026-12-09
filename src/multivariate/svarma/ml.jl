@@ -795,11 +795,11 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
 end
 
 # =============================================================================
-# Public API: estimate_ssvarma
+# Public API: estimate_svarma
 # =============================================================================
 
 """
-    estimate_ssvarma(Y::AbstractMatrix, p::Int, q::Int=1;
+    estimate_svarma(Y::AbstractMatrix, p::Int, q::Int=1;
                      method::Symbol=:pml, distribution::Symbol=:student_t,
                      k_iv::Int=p+3, se::Symbol=:auto, max_iter::Int=500,
                      tol::Real=1e-6, n_starts::Int=3,
@@ -849,7 +849,7 @@ Two estimation procedures (`method`) are supported:
 - Gouriéroux, C., Monfort, A., & Renne, J.-P. (2020). Identification and Estimation in
   Non-Fundamental Structural VARMA Models. *Review of Economic Studies*, 87(4), 1915–1953.
 """
-function estimate_ssvarma(Y::AbstractMatrix{T}, p::Int, q::Int=1;
+function estimate_svarma(Y::AbstractMatrix{T}, p::Int, q::Int=1;
                           method::Symbol=:pml,
                           distribution::Symbol=:student_t,
                           k_iv::Int=p + 3,
@@ -888,6 +888,6 @@ function estimate_ssvarma(Y::AbstractMatrix{T}, p::Int, q::Int=1;
                                shock_names=shock_names, rng=rng_eff)
 end
 
-function estimate_ssvarma(Y::AbstractMatrix{<:Real}, p::Int, q::Int=1; kwargs...)
-    return estimate_ssvarma(Float64.(Y), p, q; kwargs...)
+function estimate_svarma(Y::AbstractMatrix{<:Real}, p::Int, q::Int=1; kwargs...)
+    return estimate_svarma(Float64.(Y), p, q; kwargs...)
 end

@@ -13,30 +13,35 @@ Forecasting for FAVAR models via VAR conversion.
 # =============================================================================
 
 """
-    forecast(favar::FAVARModel, h; kwargs...) -> VARForecast
+    forecast(favar::FAVARModel, h; space=:factor, kwargs...) -> VARForecast
+    forecast(favar::FAVARModel, fc::VARForecast) -> VARForecast
 
-Forecast the augmented FAVAR system [F, Y_key] h steps ahead.
-
-This delegates to `forecast(to_var(favar), h; kwargs...)`.
-Use `favar_panel_forecast` to map factor forecasts to all N panel variables.
+Forecast the augmented FAVAR system `[F, Y_key]` (`space=:factor`, default) or all `N`
+panel variables (`space=:panel`) `h` steps ahead.
 
 # Arguments
 - `favar`: Estimated FAVAR model
 - `h`: Forecast horizon
 
 # Keyword Arguments
-Passed through to `forecast(::VARModel, h; ...)`:
-- `ci_method::Symbol=:bootstrap`: CI method (`:none` or `:bootstrap`)
-- `reps::Int=500`: Number of bootstrap replications
-- `conf_level::Real=0.68`: Confidence level (`DEFAULT_CI_MACRO`)
+- `space::Symbol=:factor`: Forecast space (`:factor` or `:panel`)
+- Remaining keyword arguments are passed through to `forecast(::VARModel, h; ...)`:
+  - `ci_method::Symbol=:bootstrap`: CI method (`:none` or `:bootstrap`)
+  - `n_boot::Int=500`: Number of bootstrap replications
+  - `conf_level::Real=0.68`: Confidence level (`DEFAULT_CI_MACRO`)
 
 # Example
 ```julia
 favar = estimate_favar(X, [1, 5], 3, 2)
-fc = forecast(favar, 12)                          # forecasts for [F1,F2,F3,Y1,Y5]
-panel_fc = favar_panel_forecast(favar, fc)          # forecasts for all 50 panel vars
+fc = forecast(favar, 12)                     # forecasts for [F1,F2,F3,Y1,Y5]
+panel_fc = forecast(favar, 12; space=:panel) # forecasts for all N panel vars
 ```
 """
-function forecast(favar::FAVARModel{T}, h::Int; kwargs...) where {T}
-    forecast(to_var(favar), h; kwargs...)
+function forecast(favar::FAVARModel{T}, h::Int; space::Symbol=:factor, kwargs...) where {T}
+    validate_option(space, "space", (:factor, :panel))
+    fc = forecast(to_var(favar), h; kwargs...)
+    space === :panel ? _favar_panel_forecast(favar, fc) : fc
 end
+
+forecast(favar::FAVARModel{T}, fc::VARForecast{T}) where {T} =
+    _favar_panel_forecast(favar, fc)

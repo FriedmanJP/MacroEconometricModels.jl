@@ -214,11 +214,11 @@ end
         fhlz = estimate_gdfm_fhlz(randn(Xoshiro(902), 80, 12), 2; n_perm=5, p_max=2, seed=1)
         @test fhlz isa FHLZModel
         _cover(fhlz)
-        qfm_ic = ic_criteria_qfm(X, 2, 0.5; max_iter=5, n_starts=1, seed=1)
+        qfm_ic = select_qfm_factors(X, 2, 0.5; max_iter=5, n_starts=1, seed=1)
         @test qfm_ic isa QFMICResult
         _cover(qfm_ic)
         X_sel = randn(Xoshiro(895), 80, 10)
-        oq = onatski_q_test(X_sel, 0, 2)
+        oq = test_onatski_q(X_sel, 0, 2)
         @test oq isa OnatskiQTestResult
         _cover(oq)
         ah = ahn_horenstein(X_sel, 3)
@@ -1206,7 +1206,7 @@ end
     @test ec_r2.indicator == ec_r.indicator && ec_r2.r2 == ec_r.r2
 
     sdfm_bp = estimate_structural_dfm(gdfm_bp; method=:fglr, r=3, p=2, H=12)
-    sfevd_r = spectral_fevd(sdfm_bp)
+    sfevd_r = fevd(sdfm_bp; view=:spectral)
     @test sfevd_r isa SpectralFEVDResult
     sfevd_r2 = _cover(sfevd_r)
     @test sfevd_r2.shares == sfevd_r.shares
@@ -1227,7 +1227,7 @@ end
 
     sim_sv = dgp_ssvarma(Xoshiro(906); T=120)
     m_sv = _MEM._suppress_warnings() do
-        estimate_ssvarma(sim_sv.Y, 0, 1; method=:pml, n_starts=1, max_iter=80, seed=6)
+        estimate_svarma(sim_sv.Y, 0, 1; method=:pml, n_starts=1, max_iter=80, seed=6)
     end
     @test m_sv isa SVARMAModel
     m_sv2 = _cover(m_sv)
@@ -1312,27 +1312,27 @@ end
     qfm_fc2 = _cover(qfm_fc)
     @test qfm_fc2.observables == qfm_fc.observables
 
-    # QFM-08 (#890): QuantileVARModel, QuantileImpulseResponse, QuantileFAVAR, VBQuantileFAVAR
+    # QFM-08 (#890): QuantileVARModel, QuantileImpulseResponse, QuantileFAVAR, VBQuantileFAVARPosterior
     Y_qv = randn(Xoshiro(890), 80, 2)
     qv_r = estimate_qvar(Y_qv, 1, [0.10, 0.50, 0.90]; cov_type=:none, seed=2)
     @test qv_r isa QuantileVARModel
     qv_r2 = _cover(qv_r)
     @test qv_r2.taus == qv_r.taus && qv_r2.B_list == qv_r.B_list
 
-    qirf_r = qirf(qv_r, 6; tau_profile=0.10, baseline_tau=0.50)
+    qirf_r = irf(qv_r, 6; tau_profile=0.10, baseline_tau=0.50)
     @test qirf_r isa QuantileImpulseResponse
     qirf_r2 = _cover(qirf_r)
     @test qirf_r2.values == qirf_r.values && qirf_r2.tau_profile == qirf_r.tau_profile
 
     X_qf = randn(Xoshiro(8901), 70, 10)
-    qf_2s = estimate_qfavar(X_qf, [10], 1, 1, [0.10, 0.50, 0.90]; method=:twostep, seed=3)
+    qf_2s = estimate_qfavar(X_qf, [10], 1, 1, [0.10, 0.50, 0.90]; method=:two_step, seed=3)
     @test qf_2s isa QuantileFAVAR
     qf_2s2 = _cover(qf_2s)
     @test qf_2s2.taus == qf_2s.taus && qf_2s2.Y_key_indices == qf_2s.Y_key_indices
 
     qf_vb = estimate_qfavar(X_qf, [10], 1, 1, [0.10, 0.50, 0.90];
                             method=:vb, vb_maxiter=25, n_draws=30, seed=4)
-    @test qf_vb isa VBQuantileFAVAR
+    @test qf_vb isa VBQuantileFAVARPosterior
     qf_vb2 = _cover(qf_vb)
     @test qf_vb2.vb_iterations == qf_vb.vb_iterations && qf_vb2.A0_draws == qf_vb.A0_draws
 
@@ -1347,7 +1347,7 @@ end
     gdfm_c = estimate_gdfm(X_tv, 2; r=3, spectral=:lag_window, bandwidth=6)
     X_rag = copy(X_tv)
     X_rag[end, 1:3] .= NaN
-    nc_r = nowcast_gdfm(gdfm_c, X_rag, 0; n_lags=2)
+    nc_r = nowcast(gdfm_c, X_rag, 0; n_lags=2)
     @test nc_r isa GDFMNowcastResult
     nc_r2 = _cover(nc_r)
     @test nc_r2.nowcast == nc_r.nowcast && nc_r2.observed_mask == nc_r.observed_mask

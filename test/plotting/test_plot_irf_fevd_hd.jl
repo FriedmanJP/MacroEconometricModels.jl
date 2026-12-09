@@ -64,7 +64,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
 
     @testset "LPImpulseResponse" begin
         lp = estimate_lp(randn(100, 3), 1, 10; lags=2)
-        r = lp_irf(lp)
+        r = irf(lp)
         p = plot_result(r)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("LP", p.html)
@@ -72,7 +72,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     end
 
     @testset "StructuralLP" begin
-        slp = structural_lp(randn(100, 3), 10; method=:cholesky, lags=2)
+        slp = estimate_structural_lp(randn(100, 3), 10; method=:cholesky, lags=2)
         p = plot_result(slp)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Structural LP", p.html)
@@ -105,8 +105,8 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     end
 
     @testset "LPFEVD" begin
-        slp = structural_lp(randn(100, 3), 10; method=:cholesky, lags=2)
-        f = lp_fevd(slp, 10)
+        slp = estimate_structural_lp(randn(100, 3), 10; method=:cholesky, lags=2)
+        f = fevd(slp, 10)
         p = plot_result(f)
         check_plot(p); assert_all_json_valid(p)
         # C3: Int or name selection, bounds-checked.

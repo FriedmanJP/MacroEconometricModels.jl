@@ -6,7 +6,7 @@
 
 """
 Factor-number selection tests and estimators for static and dynamic factor models:
-- Onatski (2009) dynamic factor test (`onatski_q_test`, `onatski_q_select`, `OnatskiQTestResult`)
+- Onatski (2009) dynamic factor test (`test_onatski_q`, `OnatskiQTestResult`)
 - Ahn & Horenstein (2013) static factor ER and GR estimators (`ahn_horenstein`, `AhnHorensteinResult`)
 - Onatski (2010) Edge Distribution (ED) estimator (`onatski_ed`, `OnatskiEDResult`)
 """
@@ -393,7 +393,7 @@ end
 # =============================================================================
 
 """
-    onatski_q_test(X, k0, k1; bandwidth=nothing, n_blocks=nothing,
+    test_onatski_q(X, k0, k1; bandwidth=nothing, n_blocks=nothing,
                    kernel=:bartlett, freq=nothing, standardize=true,
                    demean=true, n_sim=5000, rng=Random.default_rng(),
                    seed=nothing) -> OnatskiQTestResult
@@ -439,7 +439,7 @@ GUE tridiagonal simulation fallback for ``w > 15``.
 # References
 - Onatski, A. (2009). Testing hypotheses about the number of factors in large factor models. *Econometrica*, 77(5), 1447-1479.
 """
-function onatski_q_test(X::AbstractMatrix{T}, k0::Int, k1::Int;
+function test_onatski_q(X::AbstractMatrix{T}, k0::Int, k1::Int;
                         bandwidth::Union{Int,Nothing}=nothing,
                         n_blocks::Union{Int,Nothing}=nothing,
                         kernel::Symbol=:bartlett,
@@ -473,17 +473,17 @@ function onatski_q_test(X::AbstractMatrix{T}, k0::Int, k1::Int;
                                n_sim=n_sim, rng=rng, seed=seed)
 end
 
-function onatski_q_test(X::AbstractMatrix{<:Real}, k0::Int, k1::Int; kwargs...)
-    onatski_q_test(Matrix{Float64}(X), k0, k1; kwargs...)
+function test_onatski_q(X::AbstractMatrix{<:Real}, k0::Int, k1::Int; kwargs...)
+    test_onatski_q(Matrix{Float64}(X), k0, k1; kwargs...)
 end
 
 """
-    onatski_q_select(X; k_max=min(8, size(X, 2) - 2), alpha=0.05, kwargs...)
-    onatski_q_select(X, k_max; alpha=0.05, kwargs...)
+    _onatski_q_select(X; k_max=min(8, size(X, 2) - 2), alpha=0.05, kwargs...)
+    _onatski_q_select(X, k_max; alpha=0.05, kwargs...)
 
 Select the number of pervasive dynamic factors ``\\hat{q}`` sequentially upward
 from ``k_0 = 0`` to ``k_{\\max} - 1`` by testing ``H_0: q = k_0`` vs. ``H_1: k_0 < q \\le k_{\\max}``
-with [`onatski_q_test`](@ref) until ``H_0`` cannot be rejected at significance level `alpha`.
+with [`test_onatski_q`](@ref) until ``H_0`` cannot be rejected at significance level `alpha`.
 
 # Arguments
 - `X::AbstractMatrix`: Panel data matrix (`T x N`, observations by variables)
@@ -506,7 +506,7 @@ with [`onatski_q_test`](@ref) until ``H_0`` cannot be rejected at significance l
 # References
 - Onatski, A. (2009). Testing hypotheses about the number of factors in large factor models. *Econometrica*, 77(5), 1447-1479.
 """
-function onatski_q_select(X::AbstractMatrix{T};
+function _onatski_q_select(X::AbstractMatrix{T};
                           k_max::Int=min(8, size(X, 2) - 2),
                           alpha::Real=0.05,
                           bandwidth::Union{Int,Nothing}=nothing,
@@ -555,16 +555,16 @@ function onatski_q_select(X::AbstractMatrix{T};
     q_hat, tests
 end
 
-function onatski_q_select(X::AbstractMatrix{T}, k_max::Int; kwargs...) where {T<:AbstractFloat}
-    onatski_q_select(X; k_max=k_max, kwargs...)
+function _onatski_q_select(X::AbstractMatrix{T}, k_max::Int; kwargs...) where {T<:AbstractFloat}
+    _onatski_q_select(X; k_max=k_max, kwargs...)
 end
 
-function onatski_q_select(X::AbstractMatrix{<:Real}; kwargs...)
-    onatski_q_select(Matrix{Float64}(X); kwargs...)
+function _onatski_q_select(X::AbstractMatrix{<:Real}; kwargs...)
+    _onatski_q_select(Matrix{Float64}(X); kwargs...)
 end
 
-function onatski_q_select(X::AbstractMatrix{<:Real}, k_max::Int; kwargs...)
-    onatski_q_select(Matrix{Float64}(X); k_max=k_max, kwargs...)
+function _onatski_q_select(X::AbstractMatrix{<:Real}, k_max::Int; kwargs...)
+    _onatski_q_select(Matrix{Float64}(X); k_max=k_max, kwargs...)
 end
 
 # =============================================================================

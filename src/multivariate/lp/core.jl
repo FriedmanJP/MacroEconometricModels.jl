@@ -374,13 +374,13 @@ end
 # =============================================================================
 
 """
-    structural_lp(Y::AbstractMatrix{T}, horizon::Int;
-                  method=:cholesky, lags=4, var_lags=nothing,
-                  cov_type=:newey_west, conf_level=DEFAULT_CI_MACRO,
-                  ci_type=:none, reps=200,
-                  check_func=nothing, narrative_check=nothing,
-                  max_draws=1000,
-                  transition_var=nothing, regime_indicator=nothing) -> StructuralLP{T}
+    estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
+                           method=:cholesky, lags=4, var_lags=nothing,
+                           cov_type=:newey_west, conf_level=DEFAULT_CI_MACRO,
+                           ci_method=:none, n_boot=200,
+                           check_func=nothing, narrative_check=nothing,
+                           max_draws=1000,
+                           transition_var=nothing, regime_indicator=nothing) -> StructuralLP{T}
 
 Estimate structural LP impulse responses using VAR-based identification with LP estimation.
 
@@ -401,8 +401,8 @@ Algorithm:
 - `var_lags`: VAR lag order for identification (default: same as `lags`)
 - `cov_type`: HAC estimator (:newey_west, :white)
 - `conf_level`: Confidence level for CIs (default: `0.68`, `DEFAULT_CI_MACRO`)
-- `ci_type`: CI method (:none, :bootstrap)
-- `reps`: Number of bootstrap replications
+- `ci_method`: CI method (:none, :bootstrap)
+- `n_boot`: Number of bootstrap replications
 - `check_func`: Sign restriction check function (for :sign/:narrative)
 - `narrative_check`: Narrative check function (for :narrative)
 - `max_draws`: Maximum draws for sign/narrative identification
@@ -425,20 +425,20 @@ Note: `:smooth_transition` requires `transition_var` kwarg.
 Plagborg-Møller, M. & Wolf, C. K. (2021). "Local Projections and VARs Estimate the Same
 Impulse Responses." *Econometrica*, 89(2), 955–980.
 """
-function structural_lp(Y::AbstractMatrix{T}, horizon::Int;
-                       method::Symbol=:cholesky, lags::Int=4,
-                       var_lags::Union{Nothing,Int}=nothing,
-                       cov_type::Symbol=:newey_west,
-                       conf_level::Real=DEFAULT_CI_MACRO,
-                       ci_method::Symbol=:none, n_boot::Int=200,
-                       check_func=nothing, narrative_check=nothing,
-                       max_draws::Int=1000,
-                       transition_var::Union{Nothing,AbstractVector}=nothing,
-                       regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing,
-                       varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
-                       shock_names::Union{Nothing,Vector{String}}=nothing,
-                       seed::Union{Integer,Nothing}=nothing,
-                       rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
+                                method::Symbol=:cholesky, lags::Int=4,
+                                var_lags::Union{Nothing,Int}=nothing,
+                                cov_type::Symbol=:newey_west,
+                                conf_level::Real=DEFAULT_CI_MACRO,
+                                ci_method::Symbol=:none, n_boot::Int=200,
+                                check_func=nothing, narrative_check=nothing,
+                                max_draws::Int=1000,
+                                transition_var::Union{Nothing,AbstractVector}=nothing,
+                                regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing,
+                                varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)],
+                                shock_names::Union{Nothing,Vector{String}}=nothing,
+                                seed::Union{Integer,Nothing}=nothing,
+                                rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
     T_obs, n = size(Y)
@@ -449,8 +449,8 @@ function structural_lp(Y::AbstractMatrix{T}, horizon::Int;
         T_eff_H = T_obs - p - horizon
         n_params_H = 2 + n * lags
         throw(SpecificationError(
-            "structural_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with var_lags=$p, lags=$lags, n_params=$n_params_H) — need T_obs > $(p + horizon + 1); reduce horizon/lags or supply more observations.";
-            context="structural_lp"))
+            "estimate_structural_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with var_lags=$p, lags=$lags, n_params=$n_params_H) — need T_obs > $(p + horizon + 1); reduce horizon/lags or supply more observations.";
+            context="estimate_structural_lp"))
     end
 
     # Step 1: Estimate VAR for identification
@@ -462,12 +462,12 @@ function structural_lp(Y::AbstractMatrix{T}, horizon::Int;
                   transition_var=transition_var, regime_indicator=regime_indicator, rng=rng)
 
     # Step 3: Compute structural shocks
-    eps = compute_structural_shocks(var_model, Q)
+    eps = structural_shocks(var_model, Q)
 
     # Step 4: Run LP for each shock
     Y_eff = Y[(p+1):end, :]
     size(eps, 1) == size(Y_eff, 1) || throw(DimensionMismatch(
-        "structural_lp: structural shock row count ($(size(eps, 1))) must equal effective Y row count ($(size(Y_eff, 1))) for var_lags=$p."))
+        "estimate_structural_lp: structural shock row count ($(size(eps, 1))) must equal effective Y row count ($(size(Y_eff, 1))) for var_lags=$p."))
 
     response_vars_aug = collect(2:(n+1))
     # Name the augmented [ε_j Y] columns so forecast/report can map back to the
@@ -518,8 +518,8 @@ function structural_lp(Y::AbstractMatrix{T}, horizon::Int;
 end
 
 # Float fallback
-structural_lp(Y::AbstractMatrix, horizon::Int; kwargs...) =
-    structural_lp(Float64.(Y), horizon; kwargs...)
+estimate_structural_lp(Y::AbstractMatrix, horizon::Int; kwargs...) =
+    estimate_structural_lp(Float64.(Y), horizon; kwargs...)
 
 """Extract 3D IRF, SE, and analytical CI arrays from per-shock LP models."""
 function _build_structural_lp_arrays(lp_models::Vector{LPModel{T}}, n::Int,
@@ -576,7 +576,7 @@ function _structural_lp_bootstrap(Y::AbstractMatrix{T}, horizon::Int, n::Int, p:
                 Q_r = compute_Q(var_m, method; horizon=horizon, check_func=check_func,
                                 narrative_check=narrative_check, max_draws=max_draws,
                                 transition_var=transition_var, regime_indicator=regime_indicator, rng=local_rng)
-                eps_r = compute_structural_shocks(var_m, Q_r)
+                eps_r = structural_shocks(var_m, Q_r)
 
                 Y_eff_r = Y_boot[(p+1):end, :]
                 for shock in 1:n
@@ -642,7 +642,7 @@ function compare_var_lp(Y::AbstractMatrix{T}, horizon::Int; lags::Int=4) where {
     var_result = irf(var_model, horizon; method=:cholesky)
 
     lp_models = estimate_lp_cholesky(Y, horizon; lags=lags)
-    lp_results = [lp_irf(m) for m in lp_models]
+    lp_results = [irf(m) for m in lp_models]
 
     var_values = var_result.values
     lp_values = zeros(T, horizon, n, n)

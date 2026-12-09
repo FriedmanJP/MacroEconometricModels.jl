@@ -257,7 +257,7 @@ function StatsAPI.confint(m::FAVARModel{T}; level::Real=DEFAULT_CI_MACRO) where 
     return hcat(b .- crit .* se, b .+ crit .* se)
 end
 
-# --- Bayesian Posteriors (BVARPosterior, BayesianFAVAR, MFVARPosterior, DSGEVARPosterior, TVPVARPosterior, VBQuantileFAVAR) ---
+# --- Bayesian Posteriors (BVARPosterior, BayesianFAVARPosterior, MFVARPosterior, DSGEVARPosterior, TVPVARPosterior, VBQuantileFAVARPosterior) ---
 function _bdraws_matrix(B_draws::AbstractArray{T,3}, n::Int) where {T}
     # Normalize to (n_draws, n_params) matrix matching column-major vec(B) of (k, n)
     if size(B_draws, 3) == n
@@ -291,7 +291,7 @@ function _posterior_stats_from_draws(M::AbstractMatrix{T}, level::Real) where {T
     return hcat(lo, hi)
 end
 
-for PostT in (:BVARPosterior, :BayesianFAVAR, :MFVARPosterior)
+for PostT in (:BVARPosterior, :BayesianFAVARPosterior, :MFVARPosterior)
     @eval begin
         StatsAPI.nobs(m::$PostT) = size(m.data, 1)
         function StatsAPI.coef(m::$PostT)
@@ -365,9 +365,9 @@ StatsAPI.confint(m::BayesianDSGE; level::Real=DEFAULT_CI_MACRO) =
     _posterior_stats_from_draws(m.theta_draws, level)
 StatsAPI.nobs(m::DSGEEstimation) = length(m.theta)
 
-# --- QuantileFAVAR & VBQuantileFAVAR ---
+# --- QuantileFAVAR & VBQuantileFAVARPosterior ---
 StatsAPI.coef(m::QuantileFAVAR) = reduce(vcat, (vec(L) for L in m.loadings_list))
-StatsAPI.coef(m::VBQuantileFAVAR) = reduce(vcat, (vec(L) for L in m.loadings_mean))
+StatsAPI.coef(m::VBQuantileFAVARPosterior) = reduce(vcat, (vec(L) for L in m.loadings_mean))
 
 # --- SVARModel ---
 StatsAPI.coef(m::SVARModel) = vec(m.A \ m.B)
@@ -448,7 +448,7 @@ end
 
 StatsAPI.coefnames(m::VARModel) = _var_coefnames(nvars(m), m.p, m.varnames, size(m.B, 1))
 StatsAPI.coefnames(m::FAVARModel) = _var_coefnames(size(m.B, 2), m.p, m.varnames, size(m.B, 1))
-for PostT in (:BVARPosterior, :BayesianFAVAR, :MFVARPosterior)
+for PostT in (:BVARPosterior, :BayesianFAVARPosterior, :MFVARPosterior)
     @eval function StatsAPI.coefnames(m::$PostT)
         k = size(m.B_draws, 3) == m.n ? size(m.B_draws, 2) : size(m.B_draws, 1)
         return _var_coefnames(m.n, m.p, m.varnames, k)
@@ -583,7 +583,7 @@ StatsAPI.coefnames(m::NowcastDFM) = String["C[$i,$j]" for j in 1:size(m.C,2) for
 StatsAPI.coefnames(m::NowcastBVAR) = String["beta_$i" for i in eachindex(m.beta)]
 StatsAPI.coefnames(m::NowcastBridge) = String["bridge_$i" for i in eachindex(coef(m))]
 StatsAPI.coefnames(m::QuantileFAVAR) = String["qfavar_$i" for i in eachindex(coef(m))]
-StatsAPI.coefnames(m::VBQuantileFAVAR) = String["vbqfavar_$i" for i in eachindex(coef(m))]
+StatsAPI.coefnames(m::VBQuantileFAVARPosterior) = String["vbqfavar_$i" for i in eachindex(coef(m))]
 StatsAPI.coefnames(m::LPModel) = String["h=$(h-1)" for h in eachindex(m.B)]
 StatsAPI.coefnames(m::LPIVModel) = String["h=$(h-1)" for h in eachindex(m.B)]
 StatsAPI.coefnames(m::SmoothLPModel) = String["theta_$i" for i in eachindex(m.theta)]

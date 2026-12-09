@@ -92,7 +92,7 @@ oirf = pvar_oirf(model, 10)
 oirf[1, :, :]  # impact response (h=0)
 ```
 """
-function pvar_oirf(model::PVARModel{T}, H::Int) where {T}
+function _pvar_oirf(model::PVARModel{T}, H::Int) where {T}
     H < 0 && throw(ArgumentError("Horizon H must be non-negative"))
     m_dim = model.m
     P = safe_cholesky(model.Sigma)
@@ -121,7 +121,7 @@ where e_j is the j-th unit vector and σ_jj = Σ[j,j].
 
 Returns H+1 × m × m array: `girf[h+1, response, shock]`.
 """
-function pvar_girf(model::PVARModel{T}, H::Int) where {T}
+function _pvar_girf(model::PVARModel{T}, H::Int) where {T}
     H < 0 && throw(ArgumentError("Horizon H must be non-negative"))
     m_dim = model.m
     Sigma = model.Sigma
@@ -159,11 +159,11 @@ fv = pvar_fevd(model, 10)
 sum(fv[11, 1, :])  # ≈ 1.0 (all shocks for var 1 at h=10)
 ```
 """
-function pvar_fevd(model::PVARModel{T}, H::Int) where {T}
+function _pvar_fevd(model::PVARModel{T}, H::Int) where {T}
     H < 0 && throw(ArgumentError("Horizon H must be non-negative"))
     m_dim = model.m
 
-    oirf = pvar_oirf(model, H)
+    oirf = _pvar_oirf(model, H)
     Phi_h = _pvar_ma_coefficients(model, H)
     Sigma = model.Sigma
 
@@ -196,19 +196,19 @@ end
 # =============================================================================
 
 """
-    pvar_stability(model::PVARModel{T}) -> PVARStability{T}
+    check_stability(model::PVARModel{T}) -> PVARStability{T}
 
 Check stability of the PVAR by computing eigenvalues of the companion matrix.
 The system is stable if all eigenvalue moduli are strictly less than 1.
 
 # Examples
 ```julia
-stab = pvar_stability(model)
+stab = check_stability(model)
 stab.is_stable  # true if all |λ| < 1
 stab.moduli     # sorted eigenvalue moduli
 ```
 """
-function pvar_stability(model::PVARModel{T}) where {T}
+function check_stability(model::PVARModel{T}) where {T}
     F = _pvar_companion(model)
     eigenvals = eigvals(F)
     moduli = abs.(eigenvals)
@@ -222,23 +222,18 @@ function pvar_stability(model::PVARModel{T}) where {T}
     PVARStability{T}(eigenvals, moduli, is_stable)
 end
 
-# =============================================================================
-# Name-carrying wrappers (PLT-29): reuse the canonical VAR result types so PVAR
-# structural analysis flows into the existing IRF / FEVD plot dispatches. The
-# bare-array `pvar_oirf` / `pvar_girf` / `pvar_fevd` stay (non-breaking).
-# =============================================================================
-
 """
-    _pvar_fevd_decomp(model::PVARModel{T}, H::Int) -> Array{T,3}
+    is_stationary(model::PVARModel) -> Bool
 
-Raw (unnormalized) FEVD numerator — the cumulative squared orthogonalized-IRF
-contributions `Σ_{j=0}^{h} Ψ_j[l,k]²`, shape `(H+1, variable, shock)`. Paired with
-the normalized `pvar_fevd` proportions to populate a canonical `FEVD` result.
+Return `true` if all companion-matrix eigenvalues of `model` lie strictly inside
+the unit circle (`check_stability(model).is_stable`).
 """
+is_stationary(model::PVARModel) = check_stability(model).is_stable
+
 function _pvar_fevd_decomp(model::PVARModel{T}, H::Int) where {T}
     H < 0 && throw(ArgumentError("Horizon H must be non-negative"))
     m_dim = model.m
-    oirf = pvar_oirf(model, H)
+    oirf = _pvar_oirf(model, H)
     decomp = zeros(T, H + 1, m_dim, m_dim)
     for l in 1:m_dim, k in 1:m_dim
         contrib = zero(T)
@@ -251,51 +246,52 @@ function _pvar_fevd_decomp(model::PVARModel{T}, H::Int) where {T}
 end
 
 """
-    pvar_irf(model::PVARModel{T}, H::Int; irf_type=:oirf, ci=nothing) -> ImpulseResponse{T}
+    irf(model::PVARModel{T}, horizon::Int;
+        method::Symbol=:oirf, ci_method::Symbol=:none, n_boot::Int=500,
+        conf_level::Real=DEFAULT_CI_MACRO, seed::Union{Integer,Nothing}=nothing,
+        rng::AbstractRNG=Random.default_rng()) -> ImpulseResponse{T}
 
-Panel-VAR impulse responses as a canonical name-carrying [`ImpulseResponse`](@ref),
-so PVAR IRFs flow into the standard IRF plot / analysis dispatches.
+Compute Panel-VAR impulse response functions as a canonical [`ImpulseResponse`](@ref).
 
-- `irf_type` — `:oirf` (orthogonalized, Cholesky) or `:girf` (generalized,
-  Pesaran–Shin).
-- `ci` — the `NamedTuple` returned by [`pvar_bootstrap_irf`](@ref) (fields
-  `lower`/`upper`, shape `(H+1, m, m)`) to attach bootstrap bands; `nothing` ⇒ no
-  bands (`ci_type = :none`).
-
-# Examples
-```julia
-r  = pvar_irf(model, 20)                                # OIRF, no bands
-bs = pvar_bootstrap_irf(model, 20; irf_type=:oirf)
-rb = pvar_irf(model, 20; ci=bs)                         # with bootstrap bands
-```
+# Keywords
+- `method::Symbol=:oirf` — `:oirf` (orthogonalized, Cholesky) or `:girf` (generalized, Pesaran–Shin)
+- `ci_method::Symbol=:none` — `:none` or `:bootstrap` (group-level block bootstrap)
+- `n_boot::Int=500` — number of bootstrap replications when `ci_method=:bootstrap`
+- `conf_level::Real=DEFAULT_CI_MACRO` — confidence level in `(0, 1)` (default `0.68`)
+- `seed` / `rng` — reproducibility controls for bootstrap bands
 """
-function pvar_irf(model::PVARModel{T}, H::Int; irf_type::Symbol=:oirf,
-                  ci::Union{Nothing,NamedTuple}=nothing) where {T}
-    irf_type in (:oirf, :girf) ||
-        throw(ArgumentError("irf_type must be :oirf or :girf, got :$irf_type"))
-    raw = irf_type === :oirf ? pvar_oirf(model, H) : pvar_girf(model, H)
-    if ci === nothing
-        lo = zero(raw); hi = zero(raw); ci_type = :none
-    else
-        lo = convert(Array{T,3}, ci.lower)
-        hi = convert(Array{T,3}, ci.upper)
-        ci_type = :bootstrap
+function irf(model::PVARModel{T}, horizon::Int;
+             method::Symbol=:oirf,
+             ci_method::Symbol=:none,
+             n_boot::Int=500,
+             conf_level::Real=DEFAULT_CI_MACRO,
+             seed::Union{Integer,Nothing}=nothing,
+             rng::AbstractRNG=Random.default_rng()) where {T}
+    horizon < 0 && throw(ArgumentError("horizon must be non-negative, got $horizon"))
+    validate_option(method, "method", (:oirf, :girf))
+    validate_option(ci_method, "ci_method", (:none, :bootstrap))
+    lv = _validate_conf_level(conf_level)
+    if ci_method === :bootstrap
+        bs = _pvar_bootstrap_irf(model, horizon; method=method, n_boot=n_boot,
+                                 conf_level=lv, seed=seed, rng=rng)
+        return ImpulseResponse{T}(bs.irf, bs.lower, bs.upper, horizon + 1,
+                                  model.varnames, model.varnames, :bootstrap,
+                                  bs.draws, T(lv); manifest=bs.manifest)
     end
-    ImpulseResponse{T}(raw, lo, hi, H + 1, model.varnames, model.varnames, ci_type)
+    raw = method === :oirf ? _pvar_oirf(model, horizon) : _pvar_girf(model, horizon)
+    ImpulseResponse{T}(raw, zero(raw), zero(raw), horizon + 1,
+                       model.varnames, model.varnames, :none)
 end
 
 """
-    pvar_fevd_result(model::PVARModel{T}, H::Int) -> FEVD{T}
+    fevd(model::PVARModel{T}, horizon::Int) -> FEVD{T}
 
-Panel-VAR forecast-error variance decomposition as a canonical name-carrying
-[`FEVD`](@ref) (fields laid out `variable × shock × horizon`), so it flows into the
-standard stacked-area FEVD plot dispatch. Proportions come from [`pvar_fevd`](@ref)
-(rows already sum to 1); the `decomposition` field carries the raw cumulative
-squared-OIRF numerators.
+Compute Panel-VAR forecast-error variance decomposition as a canonical [`FEVD`](@ref)
+(laid out `variable × shock × horizon`, rows summing to 1).
 """
-function pvar_fevd_result(model::PVARModel{T}, H::Int) where {T}
-    props_raw  = pvar_fevd(model, H)          # (H+1, variable, shock)
-    decomp_raw = _pvar_fevd_decomp(model, H)  # (H+1, variable, shock)
+function fevd(model::PVARModel{T}, horizon::Int) where {T}
+    props_raw  = _pvar_fevd(model, horizon)          # (H+1, variable, shock)
+    decomp_raw = _pvar_fevd_decomp(model, horizon)   # (H+1, variable, shock)
     proportions   = permutedims(props_raw,  (2, 3, 1))   # (variable, shock, H+1)
     decomposition = permutedims(decomp_raw, (2, 3, 1))
     FEVD{T}(decomposition, proportions, model.varnames, model.varnames)

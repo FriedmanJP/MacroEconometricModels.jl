@@ -59,7 +59,7 @@ end
 # =============================================================================
 
 """
-    estimate_dynamic_factors(X, r, p; method=:twostep, standardize=true, max_iter=100, tol=1e-6)
+    estimate_dynamic_factors(X, r, p; method=:two_step, standardize=true, max_iter=100, tol=1e-6)
 
 Estimate dynamic factor model with VAR(p) factor dynamics.
 
@@ -69,7 +69,7 @@ Estimate dynamic factor model with VAR(p) factor dynamics.
 - `p`: Number of lags in factor VAR
 
 # Keyword Arguments
-- `method::Symbol=:twostep`: Estimation method (:twostep or :em)
+- `method::Symbol=:two_step`: Estimation method (:two_step or :em)
 - `standardize::Bool=true`: Standardize data
 - `max_iter::Int=100`: Maximum EM iterations (if method=:em)
 - `tol::Float64=1e-6`: Convergence tolerance (if method=:em)
@@ -85,15 +85,15 @@ forecast(dfm, 12)  # 12-step ahead forecast
 ```
 """
 function estimate_dynamic_factors(X::AbstractMatrix{T}, r::Int, p::Int;
-    method::Symbol=:twostep, standardize::Bool=true, max_iter::Int=100,
+    method::Symbol=:two_step, standardize::Bool=true, max_iter::Int=100,
     tol::Float64=1e-6, diagonal_idio::Bool=true
 ) where {T<:AbstractFloat}
 
     T_obs, N = size(X)
     validate_dynamic_factor_inputs(T_obs, N, r, p)
-    validate_option(method, "method", (:twostep, :em))
+    validate_option(method, "method", (:two_step, :em))
 
-    method == :twostep ?
+    method == :two_step ?
         _estimate_dfm_twostep(X, r, p; standardize, diagonal_idio) :
         _estimate_dfm_em(X, r, p; standardize, max_iter, tol, diagonal_idio)
 end
@@ -160,7 +160,7 @@ function _estimate_dfm_twostep(X::AbstractMatrix{T}, r::Int, p::Int;
 
     DynamicFactorModel{T}(copy(X), F, Λ, A, factor_residuals, Sigma_eta, Sigma_e,
         static.eigenvalues, static.explained_variance, static.cumulative_variance,
-        r, p, :twostep, standardize, true, 1, loglik)
+        r, p, :two_step, standardize, true, 1, loglik)
 end
 
 # =============================================================================
@@ -470,15 +470,15 @@ end
 # =============================================================================
 
 """
-    ic_criteria_dynamic(X, max_r, max_p; standardize=true, method=:twostep)
+    select_dynamic_factors(X, max_r, max_p; standardize=true, method=:two_step)
 
 Select (r, p) via AIC/BIC grid search over factor and lag combinations.
 
 # Returns
 Named tuple with AIC/BIC matrices and optimal (r, p) combinations.
 """
-function ic_criteria_dynamic(X::AbstractMatrix{T}, max_r::Int, max_p::Int;
-    standardize::Bool=true, method::Symbol=:twostep
+function select_dynamic_factors(X::AbstractMatrix{T}, max_r::Int, max_p::Int;
+    standardize::Bool=true, method::Symbol=:two_step
 ) where {T<:AbstractFloat}
     T_obs, N = size(X)
     1 <= max_r <= min(T_obs, N) || throw(ArgumentError("Invalid max_r"))

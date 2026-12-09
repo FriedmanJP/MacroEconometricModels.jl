@@ -55,7 +55,7 @@ where:
 - `n_perm::Int`: Number of cross-sectional permutations averaged
 - `bandwidth::Int`: Spectral lag-window truncation parameter `M`
 - `kernel::Symbol`: Spectral lag-window kernel (`:bartlett`, `:parzen`, or `:tukey`)
-- `det_trend::Symbol`: Deterministic trend specification (`:none`, `:constant`, or `:linear`)
+- `trend::Symbol`: Deterministic trend specification (`:none`, `:constant`, or `:linear`)
 - `identification::Symbol`: Structural identification scheme (`:permanent_transitory`, `:cholesky`, `:long_run`, `:sign`, or `:proxy`)
 - `irf_horizon::Int`: Maximum stored level IRF horizon `H`
 - `varnames::Vector{String}`: Panel variable names (length `N`)
@@ -77,7 +77,7 @@ struct CointegratedGDFM{T<:AbstractFloat} <: AbstractFactorModel
     n_perm::Int
     bandwidth::Int
     kernel::Symbol
-    det_trend::Symbol
+    trend::Symbol
     identification::Symbol
     irf_horizon::Int
     varnames::Vector{String}
@@ -96,7 +96,7 @@ Estimate a non-stationary ``I(1)`` cointegrated Generalized Dynamic Factor Model
 Barigozzi, Lippi & Luciani (2021) blockwise VECM estimator.
 
 The estimator proceeds in four stages:
-1. Detrend `X_levels` according to `det_trend` (`:none`, `:constant`, or `:linear`),
+1. Detrend `X_levels` according to `trend` (`:none`, `:constant`, or `:linear`),
    form stationary first differences ``\\Delta X_t``, estimate the lag-window spectral
    density ``\\hat{\\Sigma}_{\\Delta X}(\\theta)`` and dynamic PCA common spectrum, and
    reconstruct the initial level common component ``\\hat{\\chi}_t``.
@@ -121,7 +121,7 @@ The estimator proceeds in four stages:
 - `n_perm::Int=25`: Number of random cross-sectional permutations to average (`≥ 1`)
 - `bandwidth::Int=0`: Lag-window truncation `M` (`0` selects `max(3, round(0.5√T))`)
 - `kernel::Symbol=:bartlett`: Lag-window kernel (`:bartlett`, `:parzen`, or `:tukey`)
-- `det_trend::Symbol=:constant`: Deterministic trend (`:none`, `:constant`, or `:linear`)
+- `trend::Symbol=:constant`: Deterministic trend (`:none`, `:constant`, or `:linear`)
 - `irf_horizon::Int=40`: Maximum level IRF horizon `H` (`irf_matrices` stores `h = 0..H`)
 - `identification::Symbol=:permanent_transitory`: Identification (`:permanent_transitory`,
   `:cholesky`, `:long_run`, `:sign`, or `:proxy`)
@@ -158,7 +158,7 @@ function estimate_gdfm_i1(
     n_perm::Int=25,
     bandwidth::Int=0,
     kernel::Symbol=:bartlett,
-    det_trend::Symbol=:constant,
+    trend::Symbol=:constant,
     irf_horizon::Int=40,
     identification::Symbol=:permanent_transitory,
     sign_check::Union{Nothing,Function}=nothing,
@@ -181,7 +181,7 @@ function estimate_gdfm_i1(
     T_obs >= 6 || throw(ArgumentError("Need at least 6 observations, got $T_obs"))
     validate_factor_inputs(T_obs - 1, N, q; context="dynamic factors")
     validate_option(kernel, "kernel", (:bartlett, :parzen, :tukey))
-    validate_option(det_trend, "det_trend", (:none, :constant, :linear))
+    validate_option(trend, "trend", (:none, :constant, :linear))
     validate_option(identification, "identification",
         (:permanent_transitory, :cholesky, :long_run, :sign, :proxy))
     validate_option(lag_criterion, "lag_criterion", (:bic, :aic))
@@ -216,7 +216,7 @@ function estimate_gdfm_i1(
     X_orig = Matrix{T}(X_levels)
 
     # Step 1: Detrend levels, scale by first-difference SD, dynamic PCA on ΔX, reconstruct χ̂
-    X_d, trend_coef, tau_hat = _gdfmi1_detrend(X_orig, det_trend)
+    X_d, trend_coef, tau_hat = _gdfmi1_detrend(X_orig, trend)
     dX_raw = diff(X_d; dims=1)
     σ_Δ = standardize ? max.(vec(std(dX_raw; dims=1)), T(1e-10)) : ones(T, N)
     X_proc = X_d ./ σ_Δ'
@@ -235,7 +235,7 @@ function estimate_gdfm_i1(
         _gdfmi1_detect_n_permanent(X_proc, spectral_dX, evals_dX, q, p_max_use) :
         Int(n_permanent)
 
-    vecm_det = det_trend === :none ? :none : :constant
+    vecm_det = trend === :none ? :none : :constant
 
     # Step 2: Pre-generate per-permutation seeds sequentially (#243) and run blockwise VECMs
     seeds = rand(rng, UInt64, n_perm)
@@ -338,7 +338,7 @@ function estimate_gdfm_i1(
     model = CointegratedGDFM{T}(
         X_orig, common_levels, idiosyncratic, irf_matrices, long_run_impact,
         B0, shocks, trend_coef, p_blocks, q, n_perm_use, n_perm, M_bw,
-        kernel, det_trend, identification, irf_horizon, vn, default_sn, nothing,
+        kernel, trend, identification, irf_horizon, vn, default_sn, nothing,
     )
     return _with_manifest(model, capture_manifest(; seed=seed,
         settings=Dict{String,Any}(
@@ -348,7 +348,7 @@ function estimate_gdfm_i1(
             "n_perm" => n_perm,
             "bandwidth" => M_bw,
             "kernel" => String(kernel),
-            "det_trend" => String(det_trend),
+            "trend" => String(trend),
             "irf_horizon" => irf_horizon,
             "identification" => String(identification),
             "lag_criterion" => String(lag_criterion),
@@ -364,12 +364,12 @@ end
 # =============================================================================
 
 """Detrend levels matrix (`:none`, `:constant`, or `:linear`); returns `(X_detrended, trend_coef, tau_hat)`."""
-function _gdfmi1_detrend(X::Matrix{T}, det_trend::Symbol) where {T<:AbstractFloat}
+function _gdfmi1_detrend(X::Matrix{T}, trend::Symbol) where {T<:AbstractFloat}
     T_obs, N = size(X)
     trend_coef = zeros(T, 2, N)
-    if det_trend === :none
+    if trend === :none
         return copy(X), trend_coef, zeros(T, T_obs, N)
-    elseif det_trend === :constant
+    elseif trend === :constant
         μ = vec(mean(X; dims=1))
         trend_coef[1, :] .= μ
         tau = repeat(μ', T_obs, 1)
@@ -1166,7 +1166,7 @@ function Base.show(io::IO, m::CointegratedGDFM{T}) where {T}
         "Effective obs"          T_eff;
         "Permutations"           m.n_perm;
         "Block lag (mean/max)"   "$mean_p / $max_p";
-        "Deterministic trend"    string(m.det_trend);
+        "Deterministic trend"    string(m.trend);
         "Identification"         string(m.identification);
         "Kernel"                 string(m.kernel);
         "Bandwidth"              m.bandwidth;

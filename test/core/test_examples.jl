@@ -33,7 +33,7 @@ using StatsAPI
         # Local Projections
         lp_result = estimate_lp(Y, 1, 20; cov_type=:newey_west)
         @test lp_result isa LPModel
-        lp_irf_result = lp_irf(lp_result)
+        lp_irf_result = irf(lp_result)
         @test lp_irf_result isa LPImpulseResponse
 
         # Bayesian estimation (reduced draws for speed)
@@ -176,7 +176,7 @@ using StatsAPI
         lp_model = estimate_lp(Y, shock_var, H; lags=4, cov_type=:newey_west)
         @test lp_model isa LPModel
 
-        lp_result = lp_irf(lp_model; conf_level=0.95)
+        lp_result = irf(lp_model; conf_level=0.95)
         @test lp_result isa LPImpulseResponse
         @test size(lp_result.values, 1) == H + 1
 
@@ -217,14 +217,14 @@ using StatsAPI
 
         # Strong valid instrument: first-stage F clears 10 at every horizon
         # (realized min 758 — relevance is structural, not luck).
-        weak_test = weak_instrument_test(lpiv_model; threshold=10.0)
+        weak_test = test_weak_instruments(lpiv_model; threshold=10.0)
         @test hasfield(typeof(weak_test), :F_stats)
         @test hasfield(typeof(weak_test), :passes_threshold)
         @test weak_test.passes_threshold
         @test weak_test.min_F > 10.0
 
         # LP-IV IRF
-        lpiv_result = lp_iv_irf(lpiv_model)
+        lpiv_result = irf(lpiv_model)
         @test lpiv_result isa LPImpulseResponse
     end
 
@@ -285,7 +285,7 @@ using StatsAPI
         @test state_model isa StateLPModel
 
         # Regime-specific IRFs
-        irf_both = state_irf(state_model; regime=:both)
+        irf_both = irf(state_model; regime=:both)
         @test hasfield(typeof(irf_both), :expansion)
         @test hasfield(typeof(irf_both), :recession)
 
@@ -343,7 +343,7 @@ using StatsAPI
 
         # Information criteria
         max_factors = 10
-        ic = ic_criteria(X, max_factors)
+        ic = select_factors(X, max_factors)
         @test ic.r_IC1 >= 1
         @test ic.r_IC2 >= 1
         @test ic.r_IC3 >= 1
@@ -375,7 +375,7 @@ using StatsAPI
         X_macro = fsim.X
 
         # Determine optimal number of factors
-        ic_macro = ic_criteria(X_macro, 8)
+        ic_macro = select_factors(X_macro, 8)
         r_optimal = ic_macro.r_IC2
         @test r_optimal == 3
 
@@ -496,12 +496,12 @@ using StatsAPI
 
         # LP comparison
         lp_model = estimate_lp(Y, 1, H; lags=p, cov_type=:newey_west)
-        lp_result = lp_irf(lp_model)
+        lp_result = irf(lp_model)
         @test lp_result isa LPImpulseResponse
 
         # Smooth LP
         smooth_lp = estimate_smooth_lp(Y, 1, H; lambda=1.0, lags=p)
-        smooth_result = smooth_lp_irf(smooth_lp)
+        smooth_result = irf(smooth_lp)
         @test smooth_result isa LPImpulseResponse
     end
 
@@ -525,7 +525,7 @@ using StatsAPI
 
         # Basic LP
         lp_model = estimate_lp(Y, shock_var, horizon; lags=2, cov_type=:newey_west)
-        lp_irf_result = lp_irf(lp_model)
+        lp_irf_result = irf(lp_model)
 
         @test lp_irf_result isa LPImpulseResponse
         @test size(lp_irf_result.values, 1) == horizon + 1

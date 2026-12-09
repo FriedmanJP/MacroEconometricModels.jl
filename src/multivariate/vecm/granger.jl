@@ -10,7 +10,7 @@ VECM Granger causality tests: short-run, long-run, and strong (joint).
 
 
 """
-    granger_causality_vecm(vecm, cause, effect) -> VECMGrangerResult
+    test_granger(vecm::VECMModel, cause, effect) -> VECMGrangerResult
 
 Test Granger causality from variable `cause` to variable `effect` in a VECM.
 
@@ -27,7 +27,7 @@ Three tests are computed:
 # Returns
 `VECMGrangerResult` with test statistics, p-values, and degrees of freedom.
 """
-function granger_causality_vecm(vecm::VECMModel{T}, cause::Int, effect::Int) where {T}
+function test_granger(vecm::VECMModel{T}, cause::Int, effect::Int) where {T}
     n = nvars(vecm)
     r = vecm.rank
     p = vecm.p

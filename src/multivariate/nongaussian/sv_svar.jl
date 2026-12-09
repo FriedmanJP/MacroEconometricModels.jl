@@ -273,11 +273,11 @@ end
 E = randn(rng, T, 2) .* exp.(h ./ 2)
 B0 = [1.0 0.3; 0.2 1.0]
 Y = Matrix((B0 * E')')
-res = identify_sv_svar(Y, 1; maxiter=50, rng=Xoshiro(14))
+res = estimate_sv_svar(Y, 1; max_iter=50, rng=Xoshiro(14))
 res.B  # ≈ B0 up to signed permutation; check res.converged
 ```
 """
-function identify_sv_svar(
+function estimate_sv_svar(
     Y::AbstractMatrix, p::Int;
     varnames::Union{Nothing,Vector{String}}=nothing,
     shock_names::Union{Nothing,Vector{String}}=nothing,
@@ -476,4 +476,17 @@ function identify_sv_svar(
         B, A, cvec, mus, rhos, sigs, het, Hout, loglik,
         converged, iters, message, vnames, snames,
     )
+end
+
+"""
+    identify_sv_svar(model::VARModel; kwargs...) -> SVSVARResult
+
+Identify structural shocks of a fitted [`VARModel`](@ref) via stochastic-volatility
+SVAR (Bertsche & Braun 2022) by delegating to [`estimate_sv_svar`](@ref) on
+`(model.Y, model.p)`.
+"""
+function identify_sv_svar(model::VARModel;
+                          varnames::Union{Nothing,Vector{String}}=copy(model.varnames),
+                          kwargs...)
+    return estimate_sv_svar(model.Y, model.p; varnames=varnames, kwargs...)
 end

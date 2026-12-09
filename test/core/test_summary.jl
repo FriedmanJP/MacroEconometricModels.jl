@@ -461,7 +461,7 @@ import Tables
         @test true
 
         # --- LP IRF ---
-        lp_irf_r = lp_irf(lp_m)
+        lp_irf_r = irf(lp_m)
         redirect_stdout(devnull) do
             report(lp_irf_r)
         end
@@ -527,7 +527,7 @@ import Tables
         rng = Xoshiro(7121)  # DGP-01: explicit rng
         Y_lp = randn(rng, 100, 3)
         lp_m = estimate_lp(Y_lp, 1, 8)
-        lp_irf_r = lp_irf(lp_m)
+        lp_irf_r = irf(lp_m)
         df = long_table(lp_irf_r)
         @test nrow(df) == (lp_irf_r.horizon + 1) * length(lp_irf_r.response_vars)
         @test Tables.istable(lp_irf_r)
@@ -663,7 +663,7 @@ import Tables
     @testset "show/report for StructuralLP, LPForecast, LPFEVD" begin
         rng = Xoshiro(7128)  # DGP-01: explicit rng
         Y = randn(rng, 100, 3)
-        slp = structural_lp(Y, 8; method=:cholesky, lags=2)
+        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=2)
         # StructuralLP has show() but no report() — use show() directly
         io = IOBuffer()
         show(io, slp)
@@ -677,7 +677,7 @@ import Tables
         end
         @test true
 
-        lp_f = lp_fevd(slp, 8; n_boot=0)
+        lp_f = fevd(slp, 8; n_boot=0)
         # LPFEVD has show() but no report() — use show() directly
         io = IOBuffer()
         show(io, lp_f)
@@ -918,7 +918,7 @@ import Tables
         Y_nc[end, end] = NaN
 
         # NowcastDFM show
-        dfm = nowcast_dfm(Y_nc, nM, nQ; r=2, p=1)
+        dfm = estimate_nowcast_dfm(Y_nc, nM, nQ; r=2, p=1)
         io = IOBuffer()
         show(io, dfm)
         out = String(take!(io))
@@ -943,8 +943,8 @@ import Tables
         X_old[end, end] = NaN
         X_new = copy(X_old)
         X_new[end, end] = 0.5
-        dfm2 = nowcast_dfm(X_old, 4, 1; r=2, p=1)
-        nn = nowcast_news(X_new, X_old, dfm2, 5)
+        dfm2 = estimate_nowcast_dfm(X_old, 4, 1; r=2, p=1)
+        nn = nowcast_news(dfm2, X_old, X_new, 5)
         io = IOBuffer()
         show(io, nn)
         out = String(take!(io))
@@ -961,7 +961,7 @@ import Tables
     @testset "show(), report(), and long_table() for StructuralLP" begin
         rng = Xoshiro(7135)  # DGP-01: explicit rng
         Y = randn(rng, 100, 3)
-        slp = structural_lp(Y, 8; method=:cholesky, lags=2)
+        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=2)
         io = IOBuffer()
         show(io, slp)
         out = String(take!(io))
@@ -1003,8 +1003,8 @@ import Tables
     @testset "show(), report(), and long_table() for LPFEVD" begin
         rng = Xoshiro(7137)  # DGP-01: explicit rng
         Y = randn(rng, 100, 3)
-        slp = structural_lp(Y, 8; method=:cholesky, lags=2)
-        f = lp_fevd(slp, 8; n_boot=0)
+        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=2)
+        f = fevd(slp, 8; n_boot=0)
         io = IOBuffer()
         show(io, f)
         out = String(take!(io))
@@ -1016,7 +1016,7 @@ import Tables
         @test length(out) > 0
         @test nrow(long_table(f)) > 0
 
-        f2 = lp_fevd(slp, 8; n_boot=20)
+        f2 = fevd(slp, 8; n_boot=20)
         io = IOBuffer()
         report(io, f2)
         out = String(take!(io))
@@ -1089,7 +1089,7 @@ import Tables
         pvar = estimate_pvar(pd, 1)
         redirect_stdout(devnull) do
             report(pvar)
-            report(pvar_stability(pvar))
+            report(check_stability(pvar))
         end
         @test true
     end
@@ -1119,7 +1119,7 @@ import Tables
         m = estimate_var(randn(rng, 150, 2), 1)
         chk(irf) = irf[1, 1, 1] > 0
         buf = IOBuffer()
-        report(buf, identify_sign(m, 5, chk; store_all=true, max_draws=200, rng=Xoshiro(753)))
+        report(buf, identify_sign(m, chk, 5; store_all=true, max_draws=200, rng=Xoshiro(753)))
         txt = String(take!(buf))
         @test occursin("Accepted", txt) || occursin("sign", lowercase(txt))
         rfast = sprint(io -> refs(io, identify_fastica(m); format=:plain))
@@ -1251,7 +1251,7 @@ import Tables
         restr = SVARRestrictions([ZeroRestriction(1, 2, 0)], [SignRestriction(1, 1, 0, 1)], 2, 2)
         restr_empty = SVARRestrictions(2)
         m_var = estimate_var(randn(rng, 100, 2), 1)
-        sis = identify_sign(m_var, 4, ir -> ir[1, 1, 1] > 0; store_all=true, max_draws=50, rng=rng)
+        sis = identify_sign(m_var, ir -> ir[1, 1, 1] > 0, 4; store_all=true, max_draws=50, rng=rng)
         for obj in (restr, restr_empty, sis), be in (:text, :latex, :html)
             s = with_display_backend(be) do
                 sprint(show, obj)

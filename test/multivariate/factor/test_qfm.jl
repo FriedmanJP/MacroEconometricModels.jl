@@ -714,9 +714,9 @@ end
             X_ls = f1 * lam1' .+ (f2 * lam2') .* e
 
             ns_ic = FAST ? 1 : 2
-            ic_low = ic_criteria_qfm(X_ls, 5, 0.1; init=:quantile_svd, n_starts=ns_ic, seed=42)
-            ic_med = ic_criteria_qfm(X_ls, 5, 0.5; init=:quantile_svd, n_starts=ns_ic, seed=42)
-            ic_high = ic_criteria_qfm(X_ls, 5, 0.9; init=:quantile_svd, n_starts=ns_ic, seed=42)
+            ic_low = select_qfm_factors(X_ls, 5, 0.1; init=:quantile_svd, n_starts=ns_ic, seed=42)
+            ic_med = select_qfm_factors(X_ls, 5, 0.5; init=:quantile_svd, n_starts=ns_ic, seed=42)
+            ic_high = select_qfm_factors(X_ls, 5, 0.9; init=:quantile_svd, n_starts=ns_ic, seed=42)
 
             @test ic_low isa QFMICResult{Float64}
             @test ic_low.tau == 0.1
@@ -744,9 +744,9 @@ end
             lam2_t = 0.7 .+ 1.1 .* rand(rng, N2)
             X_t3 = f1_t * lam1_t' .+ (f2_t * lam2_t') .* (0.5 .* rand(rng, TDist(3), T2, N2))
 
-            ic_t_low = ic_criteria_qfm(X_t3, 5, 0.1; init=:quantile_svd, n_starts=ns_ic, seed=42)
-            ic_t_med = ic_criteria_qfm(X_t3, 5, 0.5; init=:quantile_svd, n_starts=ns_ic, seed=42)
-            ic_t_high = ic_criteria_qfm(X_t3, 5, 0.9; init=:quantile_svd, n_starts=ns_ic, seed=42)
+            ic_t_low = select_qfm_factors(X_t3, 5, 0.1; init=:quantile_svd, n_starts=ns_ic, seed=42)
+            ic_t_med = select_qfm_factors(X_t3, 5, 0.5; init=:quantile_svd, n_starts=ns_ic, seed=42)
+            ic_t_high = select_qfm_factors(X_t3, 5, 0.9; init=:quantile_svd, n_starts=ns_ic, seed=42)
             @test ic_t_low.r_rank == 2
             @test ic_t_med.r_rank == 1
             @test ic_t_high.r_rank == 2
@@ -760,19 +760,19 @@ end
             X_loc = F_true * L_true' .+ 0.35 .* randn(rng, T_obs, N)
 
             ns_ic = FAST ? 1 : 2
-            ic_loc = ic_criteria_qfm(X_loc, 5, 0.5; n_starts=ns_ic, seed=42)
+            ic_loc = select_qfm_factors(X_loc, 5, 0.5; n_starts=ns_ic, seed=42)
             @test ic_loc.r_rank == 2
             @test ic_loc.r_IC1 == 2
             @test ic_loc.r_IC2 == 2
             @test ic_loc.r_IC3 == 2
 
-            ic_sm = ic_criteria_qfm(X_loc, 4, 0.5; method=:smoothed_iqr, n_starts=ns_ic, seed=42)
+            ic_sm = select_qfm_factors(X_loc, 4, 0.5; method=:smoothed_iqr, n_starts=ns_ic, seed=42)
             @test ic_sm.r_rank == 2
             @test ic_sm.r_IC2 == 2
 
             # Pure Gaussian noise: Bai-Ng check-loss IC selects r=0
             X_noise = randn(rng, T_obs, N)
-            ic_noise = ic_criteria_qfm(X_noise, 4, 0.5; warn_boundary=false, n_starts=ns_ic, seed=42)
+            ic_noise = select_qfm_factors(X_noise, 4, 0.5; warn_boundary=false, n_starts=ns_ic, seed=42)
             @test ic_noise.r_IC1 == 0
             @test ic_noise.r_IC2 == 0
             @test ic_noise.r_IC3 == 0
@@ -788,15 +788,15 @@ end
 
             ns_ic = FAST ? 1 : 2
             # Upper boundary r_max < r_true emits @warn unless warn_boundary=false
-            ic_bnd = @test_logs (:warn, r"boundary|r_max") ic_criteria_qfm(X3, 2, 0.5; n_starts=ns_ic)
+            ic_bnd = @test_logs (:warn, r"boundary|r_max") select_qfm_factors(X3, 2, 0.5; n_starts=ns_ic)
             @test ic_bnd.r_rank == 2 || ic_bnd.r_IC1 == 2
-            ic_nowarn = @test_nowarn ic_criteria_qfm(X3, 2, 0.5; warn_boundary=false, n_starts=ns_ic)
+            ic_nowarn = @test_nowarn select_qfm_factors(X3, 2, 0.5; warn_boundary=false, n_starts=ns_ic)
             @test ic_nowarn.r_rank == ic_bnd.r_rank
 
             # threshold_scale proportionality & monotonicity
-            ic_s1 = ic_criteria_qfm(X3, 5, 0.5; threshold_scale=1.0, n_starts=ns_ic)
-            ic_s2 = ic_criteria_qfm(X3, 5, 0.5; threshold_scale=2.0, n_starts=ns_ic)
-            ic_big = ic_criteria_qfm(X3, 5, 0.5; threshold_scale=100.0, n_starts=ns_ic)
+            ic_s1 = select_qfm_factors(X3, 5, 0.5; threshold_scale=1.0, n_starts=ns_ic)
+            ic_s2 = select_qfm_factors(X3, 5, 0.5; threshold_scale=2.0, n_starts=ns_ic)
+            ic_big = select_qfm_factors(X3, 5, 0.5; threshold_scale=100.0, n_starts=ns_ic)
             @test ic_s2.threshold_PNT ≈ 2.0 * ic_s1.threshold_PNT rtol=1e-12
             @test ic_s2.r_rank <= ic_s1.r_rank
             @test ic_big.r_rank == 0
@@ -837,7 +837,7 @@ end
             X = F2 * L2' .+ 0.35 .* randn(rng, T_obs, N)
 
             ns_ic = FAST ? 1 : 2
-            ic = ic_criteria_qfm(X, 4, 0.25; n_starts=ns_ic)
+            ic = select_qfm_factors(X, 4, 0.25; n_starts=ns_ic)
 
             # Default positional constructor QFMICResult{T}(fields...) matching fieldnames order
             ic_copy = QFMICResult{Float64}(
@@ -860,7 +860,7 @@ end
 
             # Float32 precision preservation
             X32 = Float32.(X)
-            ic32 = ic_criteria_qfm(X32, 4, 0.25f0; n_starts=ns_ic)
+            ic32 = select_qfm_factors(X32, 4, 0.25f0; n_starts=ns_ic)
             @test ic32 isa QFMICResult{Float32}
             @test eltype(ic32.sigma_sq) === Float32
             @test eltype(ic32.IC1) === Float32
@@ -873,17 +873,17 @@ end
 
             # Integer input @float_fallback
             X_int = round.(Int, 10 .* X)
-            ic_int = ic_criteria_qfm(X_int, 4, 0.5; n_starts=ns_ic)
+            ic_int = select_qfm_factors(X_int, 4, 0.5; n_starts=ns_ic)
             @test ic_int isa QFMICResult{Float64}
 
             # Validation errors
-            @test_throws ArgumentError ic_criteria_qfm(X, 0, 0.5)
-            @test_throws ArgumentError ic_criteria_qfm(X, N + 1, 0.5)
-            @test_throws ArgumentError ic_criteria_qfm(X, 4, 0.0)
-            @test_throws ArgumentError ic_criteria_qfm(X, 4, 1.0)
-            @test_throws ArgumentError ic_criteria_qfm(X, 4, 0.5; threshold_scale=0.0)
-            @test_throws ArgumentError ic_criteria_qfm(X, 4, 0.5; threshold_scale=-1.0)
-            @test_throws ArgumentError ic_criteria_qfm(X, 4, 0.5; method=:invalid_method)
+            @test_throws ArgumentError select_qfm_factors(X, 0, 0.5)
+            @test_throws ArgumentError select_qfm_factors(X, N + 1, 0.5)
+            @test_throws ArgumentError select_qfm_factors(X, 4, 0.0)
+            @test_throws ArgumentError select_qfm_factors(X, 4, 1.0)
+            @test_throws ArgumentError select_qfm_factors(X, 4, 0.5; threshold_scale=0.0)
+            @test_throws ArgumentError select_qfm_factors(X, 4, 0.5; threshold_scale=-1.0)
+            @test_throws ArgumentError select_qfm_factors(X, 4, 0.5; method=:invalid_method)
             @test_throws ArgumentError estimate_qfm(X, :bogus, 0.5)
             @test_throws ArgumentError estimate_qfm(X, :auto, 0.5; criterion=:invalid_crit)
         end
@@ -1187,11 +1187,11 @@ end
 
         # IC rank recovery across quantiles (tail r=2 vs median r=1)
         rng = Random.Xoshiro(89104)
-        ic10 = ic_criteria_qfm(dq.X, 4, 0.10; standardize=false, n_starts=ns_dgp, threaded=false, rng=rng)
+        ic10 = select_qfm_factors(dq.X, 4, 0.10; standardize=false, n_starts=ns_dgp, threaded=false, rng=rng)
         rng = Random.Xoshiro(89105)
-        ic50 = ic_criteria_qfm(dq.X, 4, 0.50; standardize=false, n_starts=ns_dgp, threaded=false, rng=rng)
+        ic50 = select_qfm_factors(dq.X, 4, 0.50; standardize=false, n_starts=ns_dgp, threaded=false, rng=rng)
         rng = Random.Xoshiro(89106)
-        ic90 = ic_criteria_qfm(dq.X, 4, 0.90; standardize=false, n_starts=ns_dgp, threaded=false, rng=rng)
+        ic90 = select_qfm_factors(dq.X, 4, 0.90; standardize=false, n_starts=ns_dgp, threaded=false, rng=rng)
         @test ic10.r_IC1 == 2 || ic10.r_IC2 == 2
         @test ic50.r_IC1 == 1 || ic50.r_IC2 == 1
         @test ic90.r_IC1 == 2 || ic90.r_IC2 == 2

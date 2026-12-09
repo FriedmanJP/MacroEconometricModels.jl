@@ -116,11 +116,11 @@ end
         @test occursin("Variance Explained", output)
     end
 
-    @testset "BayesianFAVAR display" begin
-        # Construct a BayesianFAVAR manually to test display
+    @testset "BayesianFAVARPosterior display" begin
+        # Construct a BayesianFAVARPosterior manually to test display
         rng = Xoshiro(7101)  # DGP-01: explicit rng (display-only data)
         T_obs = 50; r = 2; n_key = 1; n_var = 3; p = 1; k = 1 + n_var * p; n_draws = 10
-        bfavar = BayesianFAVAR{Float64}(
+        bfavar = BayesianFAVARPosterior{Float64}(
             randn(rng, n_draws, k, n_var),        # B_draws
             randn(rng, n_draws, n_var, n_var),     # Sigma_draws
             randn(rng, n_draws, T_obs, r),         # factor_draws
@@ -334,7 +334,7 @@ end
         favar = estimate_favar(X, [1, 5], 2, 2)
         irf_aug = irf(favar, 10)
 
-        panel_irf = favar_panel_irf(favar, irf_aug)
+        panel_irf = irf(favar, irf_aug)
         @test panel_irf isa ImpulseResponse{Float64}
         @test size(panel_irf.values) == (10, 30, 4)  # H x N x n_shocks
         @test length(panel_irf.variables) == 30
@@ -363,7 +363,7 @@ end
         @test maximum(abs.(favar.Lambda_y)) > 1e-3     # implied direct Y-loading retained
 
         irf_aug = irf(favar, 8)
-        panel = favar_panel_irf(favar, irf_aug)
+        panel = irf(favar, irf_aug)
         Lam = favar.loadings
         nonkey = setdiff(1:N, favar.Y_key_indices)
         # For a shock to the key variable (augmented index r+1), the non-key panel rows must
@@ -386,7 +386,7 @@ end
         favar = estimate_favar(X, [1, 5], 2, 2)
         irf_aug = irf(favar, 10)
 
-        panel_irf = favar_panel_irf(favar, irf_aug)
+        panel_irf = irf(favar, irf_aug)
 
         # Key variable IRFs should match their direct VAR IRFs
         r = favar.n_factors
@@ -403,7 +403,7 @@ end
         favar = estimate_favar(X, [1, 5], 2, 2)
         irf_ci = irf(favar, 10; ci_method=:bootstrap, n_boot=20)
 
-        panel_irf = favar_panel_irf(favar, irf_ci)
+        panel_irf = irf(favar, irf_ci)
         @test panel_irf.ci_type == :bootstrap
         @test size(panel_irf.ci_lower) == (10, 30, 4)
         @test size(panel_irf.ci_upper) == (10, 30, 4)
@@ -414,7 +414,7 @@ end
         favar = estimate_favar(X, [1, 5], 2, 2)
         irf_aug = irf(favar, 10)
 
-        panel_irf = favar_panel_irf(favar, irf_aug)
+        panel_irf = irf(favar, irf_aug)
 
         # For non-key variables, IRF equals Lambda*factor_irf + Lambda_y*y_irf (the direct
         # Y-channel via the implied loadings; T099 #198).
@@ -443,7 +443,7 @@ end
         favar = estimate_favar(X, [1, 5], 2, 2)
         fc = forecast(favar, 5; ci_method=:none)
 
-        panel_fc = favar_panel_forecast(favar, fc)
+        panel_fc = forecast(favar, fc)
         @test panel_fc isa VARForecast{Float64}
         @test size(panel_fc.forecast) == (5, 30)
         @test panel_fc.varnames == favar.panel_varnames
@@ -454,7 +454,7 @@ end
         favar = estimate_favar(X, [1, 5], 2, 2)
         fc = forecast(favar, 5; ci_method=:none)
 
-        panel_fc = favar_panel_forecast(favar, fc)
+        panel_fc = forecast(favar, fc)
 
         r = favar.n_factors
         for (k_idx, panel_idx) in enumerate(favar.Y_key_indices)
@@ -470,7 +470,7 @@ end
         favar = estimate_favar(X, [1, 5], 2, 2)
         fc = forecast(favar, 5; ci_method=:bootstrap, n_boot=20)
 
-        panel_fc = favar_panel_forecast(favar, fc)
+        panel_fc = forecast(favar, fc)
         @test size(panel_fc.ci_lower) == (5, 30)
         @test size(panel_fc.ci_upper) == (5, 30)
     end
@@ -547,7 +547,7 @@ end
         X, _ = make_favar_data(T_obs=150, N=20, r_true=2)
         bfavar = estimate_favar(X, [1, 5], 2, 1; method=:bayesian, n_draws=50, burnin=20)
 
-        @test bfavar isa BayesianFAVAR{Float64}
+        @test bfavar isa BayesianFAVARPosterior{Float64}
         @test bfavar.n_factors == 2
         @test bfavar.n_key == 2
         @test bfavar.n == 4  # r + n_key
@@ -631,7 +631,7 @@ end
         X, _ = make_favar_data(T_obs=100, N=20)
         bfavar = estimate_favar(X, [3, 10], 2, 1; method=:bayesian, n_draws=30, burnin=10)
 
-        @test bfavar isa BayesianFAVAR{Float64}
+        @test bfavar isa BayesianFAVARPosterior{Float64}
         @test bfavar.Y_key_indices == [3, 10]
         @test bfavar.n_key == 2
     end
@@ -641,7 +641,7 @@ end
         Y_key = X[:, [2, 7]]
         bfavar = estimate_favar(X, Y_key, 2, 1; method=:bayesian, n_draws=30, burnin=10)
 
-        @test bfavar isa BayesianFAVAR{Float64}
+        @test bfavar isa BayesianFAVARPosterior{Float64}
         @test bfavar.n_factors == 2
         @test bfavar.n_key == 2
     end
@@ -663,7 +663,7 @@ end
         X, _ = make_favar_data(T_obs=100, N=15)
         # burnin=0 should default to 200 internally
         bfavar = estimate_favar(X, [1, 2], 2, 1; method=:bayesian, n_draws=30, burnin=0)
-        @test bfavar isa BayesianFAVAR{Float64}
+        @test bfavar isa BayesianFAVARPosterior{Float64}
         @test size(bfavar.B_draws, 1) == 30
     end
 
@@ -706,7 +706,7 @@ end
 
     @testset "Bayesian FAVAR panel IRF" begin
         irf_aug = irf(bfavar, 10)
-        panel_irf = favar_panel_irf(bfavar, irf_aug)
+        panel_irf = irf(bfavar, irf_aug)
 
         @test panel_irf isa BayesianImpulseResponse{Float64}
         @test size(panel_irf.point_estimate) == (10, 20, 4)  # H x N x n_shocks
@@ -725,7 +725,7 @@ end
 
     @testset "Bayesian FAVAR panel IRF key variable override" begin
         irf_aug = irf(bfavar, 10)
-        panel_irf = favar_panel_irf(bfavar, irf_aug)
+        panel_irf = irf(bfavar, irf_aug)
 
         r = bfavar.n_factors
         # Key variable IRFs should match their direct VAR IRFs
@@ -740,7 +740,7 @@ end
 
     @testset "Bayesian FAVAR panel IRF loadings mapping (#525 → #528)" begin
         irf_aug = irf(bfavar, 10)
-        panel_irf = favar_panel_irf(bfavar, irf_aug)
+        panel_irf = irf(bfavar, irf_aug)
 
         Lambda_mean = dropdims(mean(bfavar.loadings_draws, dims=1), dims=1)
         Lambda_y_mean = dropdims(mean(bfavar.lambda_y_draws, dims=1), dims=1)
@@ -774,10 +774,10 @@ end
         X, _ = make_favar_data(N=15, T_obs=120)
         favar = estimate_favar(X, [1, 5], 2, 1)
         irf_ci = irf(favar, 8; ci_method=:bootstrap, n_boot=30, seed=7)
-        panel = favar_panel_irf(favar, irf_ci)
+        panel = irf(favar, irf_ci)
         @test all(panel.ci_lower .<= panel.ci_upper)
         fc = forecast(favar, 4; ci_method=:bootstrap, n_boot=30)
-        panel_fc = favar_panel_forecast(favar, fc)
+        panel_fc = forecast(favar, fc)
         @test all(panel_fc.ci_lower .<= panel_fc.ci_upper)
     end
 

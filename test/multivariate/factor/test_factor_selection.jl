@@ -79,7 +79,7 @@ end
         end
 
         for w in 1:7
-            res = onatski_q_test(X_dummy, 0, w)
+            res = test_onatski_q(X_dummy, 0, w)
             cv_10, cv_05, cv_01 = res.crit_vals
             @test cv_10 < cv_05 < cv_01
             @test abs(cv_10 - table_i_10[w]) < 0.045
@@ -97,23 +97,23 @@ end
         end
 
         # Tabulated w = 15 boundary
-        res15 = onatski_q_test(X_dummy, 0, 15)
+        res15 = test_onatski_q(X_dummy, 0, 15)
         @test length(res15.crit_vals) == 3
         @test issorted(res15.crit_vals)
 
         # Deterministic GUE tridiagonal fallback for w > 15
-        res16_a = onatski_q_test(X_dummy, 0, 16; n_sim=1000)
-        res16_b = onatski_q_test(X_dummy, 0, 16; n_sim=1000)
+        res16_a = test_onatski_q(X_dummy, 0, 16; n_sim=1000)
+        res16_b = test_onatski_q(X_dummy, 0, 16; n_sim=1000)
         @test res16_a.crit_vals == res16_b.crit_vals
         @test res16_a.pvalue == res16_b.pvalue
         @test issorted(res16_a.crit_vals)
         @test res16_a.crit_vals[1] > res15.crit_vals[1] * 0.9
 
         # Explicit seed and rng reproducibility on fallback
-        res16_s1 = onatski_q_test(X_dummy, 0, 16; n_sim=800, seed=42)
-        res16_s2 = onatski_q_test(X_dummy, 0, 16; n_sim=800, seed=42)
-        res16_r1 = onatski_q_test(X_dummy, 0, 16; n_sim=800, rng=MersenneTwister(99))
-        res16_r2 = onatski_q_test(X_dummy, 0, 16; n_sim=800, rng=MersenneTwister(99))
+        res16_s1 = test_onatski_q(X_dummy, 0, 16; n_sim=800, seed=42)
+        res16_s2 = test_onatski_q(X_dummy, 0, 16; n_sim=800, seed=42)
+        res16_r1 = test_onatski_q(X_dummy, 0, 16; n_sim=800, rng=MersenneTwister(99))
+        res16_r2 = test_onatski_q(X_dummy, 0, 16; n_sim=800, rng=MersenneTwister(99))
         @test res16_s1.crit_vals == res16_s2.crit_vals
         @test res16_r1.crit_vals == res16_r2.crit_vals
     end
@@ -122,9 +122,9 @@ end
         rng = MersenneTwister(2009)
         X = _test_sim_dynamic_panel(rng, 300, 100, 2; lag_max=1, sigma_e=1.0)
 
-        t0 = onatski_q_test(X, 0, 6)
-        t1 = onatski_q_test(X, 1, 6)
-        t2 = onatski_q_test(X, 2, 6)
+        t0 = test_onatski_q(X, 0, 6)
+        t1 = test_onatski_q(X, 1, 6)
+        t2 = test_onatski_q(X, 2, 6)
 
         @test t0 isa OnatskiQTestResult{Float64}
         @test t0.rejected_05 == true
@@ -135,8 +135,8 @@ end
         @test t2.pvalue >= 0.05
 
         # Keyword vs positional selector signatures agree
-        q_kw, tests_kw = onatski_q_select(X; k_max=6, alpha=0.05)
-        q_pos, tests_pos = onatski_q_select(X, 6; alpha=0.05)
+        q_kw, tests_kw = select_gdfm_factors(X, 6; method=:onatski, alpha=0.05)
+        q_pos, tests_pos = select_gdfm_factors(X, 6; method=:onatski, alpha=0.05)
         @test q_kw == 2
         @test q_pos == 2
         @test length(tests_kw) == 3
@@ -144,15 +144,15 @@ end
         @test all(i -> tests_kw[i].statistic == tests_pos[i].statistic, 1:3)
 
         # Alternative options: n_blocks, single freq in (0, pi), Parzen kernel, unstandardized
-        t_blk = onatski_q_test(X, 2, 6; n_blocks=6)
+        t_blk = test_onatski_q(X, 2, 6; n_blocks=6)
         @test t_blk.n_blocks == 6
         @test isfinite(t_blk.statistic)
 
-        t_frq = onatski_q_test(X, 0, 6; freq=0.75)
+        t_frq = test_onatski_q(X, 0, 6; freq=0.75)
         @test t_frq.n_blocks == 1
         @test isfinite(t_frq.statistic)
 
-        t_prz = onatski_q_test(X, 2, 6; kernel=:parzen, bandwidth=14, standardize=false, demean=false)
+        t_prz = test_onatski_q(X, 2, 6; kernel=:parzen, bandwidth=14, standardize=false, demean=false)
         @test t_prz.bandwidth == 14
         @test isfinite(t_prz.statistic)
     end
@@ -167,7 +167,7 @@ end
 
         for _ in 1:n_reps
             X = _test_sim_dynamic_panel(rng, 250, 120, 2; lag_max=1, sigma_e=1.0)
-            q_hat, _ = onatski_q_select(X; k_max=6, alpha=0.05)
+            q_hat, _ = select_gdfm_factors(X, 6; method=:onatski, alpha=0.05)
             ah = ahn_horenstein(X, 10)
             ed = onatski_ed(X, 10)
 
@@ -194,7 +194,7 @@ end
         for rep in 1:n_reps
             rho_e = rep <= 10 ? 0.0 : 0.45
             X = _test_sim_dynamic_panel(rng, 200, 80, 0; sigma_e=1.0, rho_e=rho_e)
-            q_hat, _ = onatski_q_select(X; k_max=6, alpha=0.05)
+            q_hat, _ = select_gdfm_factors(X, 6; method=:onatski, alpha=0.05)
             ah = ahn_horenstein(X, 8)
             ed = onatski_ed(X, 8)
 
@@ -244,7 +244,7 @@ end
         X_clean = _test_sim_dynamic_panel(rng, 100, 40, 2; lag_max=0, sigma_e=0.0)
         ah_clean = ahn_horenstein(X_clean, 6)
         ed_clean = onatski_ed(X_clean, 6)
-        q_clean, _ = onatski_q_select(X_clean, 5)
+        q_clean, _ = select_gdfm_factors(X_clean, 5; method=:onatski)
         @test ah_clean.r_er == 2
         @test ah_clean.r_gr == 2
         @test ed_clean.r_ed == 2
@@ -254,7 +254,7 @@ end
         X_zero = zeros(Float64, 80, 30)
         ah_z = ahn_horenstein(X_zero, 5)
         ed_z = onatski_ed(X_zero, 5)
-        q_z, _ = onatski_q_select(X_zero, 5)
+        q_z, _ = select_gdfm_factors(X_zero, 5; method=:onatski)
         @test ah_z.r_er == 0 && ah_z.r_gr == 0
         @test ed_z.r_ed == 0
         @test q_z == 0
@@ -262,8 +262,8 @@ end
         # Float32 precision support
         X64 = _test_sim_dynamic_panel(rng, 200, 60, 2; lag_max=1, sigma_e=0.8)
         X32 = Float32.(X64)
-        q32 = onatski_q_test(X32, 0, 5)
-        qs32, tests32 = onatski_q_select(X32; k_max=5)
+        q32 = test_onatski_q(X32, 0, 5)
+        qs32, tests32 = select_gdfm_factors(X32, 5; method=:onatski)
         ah32 = ahn_horenstein(X32, 6)
         ed32 = onatski_ed(X32, 6)
 
@@ -289,8 +289,8 @@ end
 
         # Int fallback
         X_int = round.(Int, 100 .* X64)
-        @test onatski_q_test(X_int, 0, 5) isa OnatskiQTestResult{Float64}
-        @test onatski_q_select(X_int, 5)[1] == 2
+        @test test_onatski_q(X_int, 0, 5) isa OnatskiQTestResult{Float64}
+        @test select_gdfm_factors(X_int, 5; method=:onatski)[1] == 2
         @test ahn_horenstein(X_int, 6) isa AhnHorensteinResult{Float64}
         @test onatski_ed(X_int, 6) isa OnatskiEDResult{Float64}
     end
@@ -299,7 +299,7 @@ end
         rng = MersenneTwister(555)
         X = _test_sim_dynamic_panel(rng, 180, 50, 2; lag_max=1, sigma_e=0.9)
 
-        qres = onatski_q_test(X, 0, 5)
+        qres = test_onatski_q(X, 0, 5)
         ahres = ahn_horenstein(X, 6)
         edres = onatski_ed(X, 6)
 
@@ -332,31 +332,31 @@ end
 
         # Input validation
         X_nan = copy(X); X_nan[1, 1] = NaN
-        @test_throws DataValidationError onatski_q_test(X_nan, 0, 4)
+        @test_throws DataValidationError test_onatski_q(X_nan, 0, 4)
         @test_throws DataValidationError ahn_horenstein(X_nan, 4)
         @test_throws DataValidationError onatski_ed(X_nan, 4)
 
-        @test_throws ArgumentError onatski_q_test(X, -1, 4)
-        @test_throws ArgumentError onatski_q_test(X, 3, 3)
-        @test_throws ArgumentError onatski_q_test(X, 0, size(X, 2))
-        @test_throws ArgumentError onatski_q_test(X, 0, 4; bandwidth=1)
-        @test_throws ArgumentError onatski_q_test(X, 0, 4; freq=0.0)
-        @test_throws ArgumentError onatski_q_test(X, 0, 4; freq=Float64(pi))
-        @test_throws ArgumentError onatski_q_test(X, 0, 4; n_blocks=0)
-        @test_throws ArgumentError onatski_q_test(X, 0, 4; n_sim=10)
-        @test_throws ArgumentError onatski_q_test(X, 0, 4; kernel=:invalid_kernel)
+        @test_throws ArgumentError test_onatski_q(X, -1, 4)
+        @test_throws ArgumentError test_onatski_q(X, 3, 3)
+        @test_throws ArgumentError test_onatski_q(X, 0, size(X, 2))
+        @test_throws ArgumentError test_onatski_q(X, 0, 4; bandwidth=1)
+        @test_throws ArgumentError test_onatski_q(X, 0, 4; freq=0.0)
+        @test_throws ArgumentError test_onatski_q(X, 0, 4; freq=Float64(pi))
+        @test_throws ArgumentError test_onatski_q(X, 0, 4; n_blocks=0)
+        @test_throws ArgumentError test_onatski_q(X, 0, 4; n_sim=10)
+        @test_throws ArgumentError test_onatski_q(X, 0, 4; kernel=:invalid_kernel)
 
-        @test_throws ArgumentError onatski_q_select(X; k_max=0)
-        @test_throws ArgumentError onatski_q_select(X; k_max=size(X, 2))
-        @test_throws ArgumentError onatski_q_select(X; alpha=0.0)
-        @test_throws ArgumentError onatski_q_select(X; alpha=1.0)
+        @test_throws ArgumentError select_gdfm_factors(X, 0; method=:onatski)
+        @test_throws ArgumentError select_gdfm_factors(X, size(X, 2); method=:onatski)
+        @test_throws ArgumentError select_gdfm_factors(X; method=:onatski, alpha=0.0)
+        @test_throws ArgumentError select_gdfm_factors(X; method=:onatski, alpha=1.0)
 
         @test_throws ArgumentError ahn_horenstein(X, 0)
         @test_throws ArgumentError ahn_horenstein(X, size(X, 2))
         @test_throws ArgumentError onatski_ed(X, 0)
         @test_throws ArgumentError onatski_ed(X, size(X, 2))
         @test_throws ArgumentError onatski_ed(X, 4; max_iter=0)
-        @test_throws ArgumentError onatski_q_test(randn(rng, 3, 20), 0, 4)
+        @test_throws ArgumentError test_onatski_q(randn(rng, 3, 20), 0, 4)
         @test_throws ArgumentError ahn_horenstein(randn(rng, 2, 20), 1)
     end
 end

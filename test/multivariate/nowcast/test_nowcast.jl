@@ -200,7 +200,7 @@ end
     @testset "Basic estimation" begin
         Y, F, _, _ = _make_nowcast_data(T_obs=90, nM=4, nQ=1, r=2, seed=123)
 
-        m = nowcast_dfm(Y, 4, 1; r=2, p=1, max_iter=20, tol=1e-3)
+        m = estimate_nowcast_dfm(Y, 4, 1; r=2, p=1, max_iter=20, tol=1e-3)
 
         @test m isa NowcastDFM{Float64}
         @test size(m.X_sm) == size(Y)
@@ -217,7 +217,7 @@ end
     @testset "EM convergence" begin
         Y, _, _, _ = _make_nowcast_data(T_obs=120, nM=6, nQ=2, r=2, seed=456)
 
-        m = nowcast_dfm(Y, 6, 2; r=2, p=1, max_iter=50, tol=1e-4)
+        m = estimate_nowcast_dfm(Y, 6, 2; r=2, p=1, max_iter=50, tol=1e-4)
 
         @test m.n_iter <= 50
         @test m.loglik < 0  # T159: EM loglik on this DGP (observed -41.4)
@@ -228,7 +228,7 @@ end
         Y = randn(rng, 80, 5)
         Y[75:80, 3:5] .= NaN  # ragged edge
 
-        m = nowcast_dfm(Y, 5, 0; r=2, p=1, max_iter=20, tol=1e-3)
+        m = estimate_nowcast_dfm(Y, 5, 0; r=2, p=1, max_iter=20, tol=1e-3)
 
         @test size(m.X_sm) == (80, 5)
         @test !any(isnan, m.X_sm)
@@ -241,7 +241,7 @@ end
 
         # Count NaN in input vs output
         n_nan_in = count(isnan, Y)
-        m = nowcast_dfm(Y, 3, 1; r=1, p=1, max_iter=30, tol=1e-3)
+        m = estimate_nowcast_dfm(Y, 3, 1; r=1, p=1, max_iter=30, tol=1e-3)
         n_nan_out = count(isnan, m.X_sm)
 
         @test n_nan_in > 0
@@ -254,7 +254,7 @@ end
         Lambda = randn(rng, 4, 1)
         Y = F * Lambda' + 0.1 * randn(rng, 60, 4)
 
-        m = nowcast_dfm(Y, 4, 0; r=1, p=1, max_iter=20, tol=1e-3)
+        m = estimate_nowcast_dfm(Y, 4, 0; r=1, p=1, max_iter=20, tol=1e-3)
 
         @test m.r == 1
         @test size(m.F, 2) >= 1
@@ -270,7 +270,7 @@ end
         blocks[7, 1] = 1
         blocks[8, 2] = 1
 
-        m = nowcast_dfm(Y, 6, 2; r=1, p=1, blocks=blocks, max_iter=20, tol=1e-3)
+        m = estimate_nowcast_dfm(Y, 6, 2; r=1, p=1, blocks=blocks, max_iter=20, tol=1e-3)
 
         @test size(m.blocks) == (8, 2)
         @test !any(isnan, m.X_sm)
@@ -287,7 +287,7 @@ end
         blocks[2, 2] = 1
         blocks[3, 3] = 1
         blocks[4, 1] = 1
-        m = nowcast_dfm(Y, 3, 1; r=2, p=1, blocks=blocks, max_iter=15, tol=1e-3)
+        m = estimate_nowcast_dfm(Y, 3, 1; r=2, p=1, blocks=blocks, max_iter=15, tol=1e-3)
         @test size(m.blocks) == (4, 3)
         @test !any(isnan, m.X_sm)
     end
@@ -295,7 +295,7 @@ end
     @testset "IID idiosyncratic" begin
         Y, _, _, _ = _make_nowcast_data(T_obs=60, nM=4, nQ=1, r=1, seed=333)
 
-        m = nowcast_dfm(Y, 4, 1; r=1, p=1, idio=:iid, max_iter=20, tol=1e-3)
+        m = estimate_nowcast_dfm(Y, 4, 1; r=1, p=1, idio=:iid, max_iter=20, tol=1e-3)
 
         @test m.idio == :iid
         @test !any(isnan, m.X_sm)
@@ -312,7 +312,7 @@ end
             end
         end
 
-        m = nowcast_dfm(Y, nM, nQ; r=r, p=1, max_iter=30)
+        m = estimate_nowcast_dfm(Y, nM, nQ; r=r, p=1, max_iter=30)
 
         # State dimension: r*max(p,5) + nM(ar1) + 5*nQ = 2*5+3+10 = 23
         n_f = r
@@ -340,22 +340,22 @@ end
 
         # With nQ=0, state dim should use p not max(p,5)
         Y_monthly = randn(rng, 80, 4)
-        m0 = nowcast_dfm(Y_monthly, 4, 0; r=2, p=1, max_iter=10)
+        m0 = estimate_nowcast_dfm(Y_monthly, 4, 0; r=2, p=1, max_iter=10)
         @test size(m0.A, 1) == 2 * 1 + 4  # r*p + nM (ar1), no quarterly
     end
 
     @testset "Input validation" begin
         rng = Xoshiro(7203)  # DGP-01: explicit rng (throws-only data)
         Y = randn(rng, 50, 5)
-        @test_throws ArgumentError nowcast_dfm(Y, 3, 3)  # nM + nQ != N
-        @test_throws ArgumentError nowcast_dfm(Y, 5, 0; r=0)  # r < 1
-        @test_throws ArgumentError nowcast_dfm(Y, 5, 0; idio=:foo)  # invalid idio
+        @test_throws ArgumentError estimate_nowcast_dfm(Y, 3, 3)  # nM + nQ != N
+        @test_throws ArgumentError estimate_nowcast_dfm(Y, 5, 0; r=0)  # r < 1
+        @test_throws ArgumentError estimate_nowcast_dfm(Y, 5, 0; idio=:foo)  # invalid idio
     end
 
     @testset "Ragged edge filling" begin
         Y = _make_ragged_data(T_obs=90, nM=5, nQ=1, n_missing=5, seed=444)
 
-        m = nowcast_dfm(Y, 5, 1; r=2, p=1, max_iter=30, tol=1e-3)
+        m = estimate_nowcast_dfm(Y, 5, 1; r=2, p=1, max_iter=30, tol=1e-3)
 
         # Check that ragged edge is filled
         @test !any(isnan, m.X_sm[86:90, 1:3])
@@ -379,7 +379,7 @@ end
             truth = copy(d.Y)
             Y = copy(d.Y)
             Y[(T_obs-k+1):T_obs, 1:3] .= NaN   # ragged edge on three monthlies
-            m = nowcast_dfm(Y, nM, nQ; r=2, p=1, max_iter=50)
+            m = estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1, max_iter=50)
             rows = (T_obs-k+1):T_obs
             rmse_model = sqrt(mean((m.X_sm[rows, 1:3] .- truth[rows, 1:3]) .^ 2))
             naive = repeat(Y[T_obs-k, 1:3]', k, 1)
@@ -393,7 +393,7 @@ end
 
     @testset "StatsAPI interface" begin
         Y, _, _, _ = _make_nowcast_data(T_obs=60, nM=4, nQ=1, r=1, seed=555)
-        m = nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=10, tol=1e-2)
+        m = estimate_nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=10, tol=1e-2)
 
         @test loglikelihood(m) == m.loglik
         @test predict(m) == m.X_sm
@@ -412,14 +412,14 @@ end
         # and the NIW marginal likelihood are correct (#571/#572), so assert the detector's
         # invariant rather than one panel's outcome: pinned ⇔ !converged, and !converged
         # ⇒ show() carries the warning.
-        m = nowcast_bvar(randn(Random.Xoshiro(9), 50, 10), 6, 4; lags=5)
+        m = estimate_nowcast_bvar(randn(Random.Xoshiro(9), 50, 10), 6, 4; lags=5)
         log_pars = log.([m.lambda, m.theta, m.miu, m.alpha])
         @test m.converged == !any(x -> abs(x) >= 5 - 1e-3, log_pars)
         @test m.converged || occursin("WARNING", sprint(show, m))
         # T159: kept — the sentinel guard is already the strong form (finite + > -1e9).
         @test isfinite(m.loglik) && m.loglik > -1e9   # not the degenerate -1e10 sentinel
         # A well-conditioned interior fit converges and does NOT warn.
-        m2 = nowcast_bvar(randn(Random.Xoshiro(300), 100, 6), 4, 2; lags=3, max_iter=50)
+        m2 = estimate_nowcast_bvar(randn(Random.Xoshiro(300), 100, 6), 4, 2; lags=3, max_iter=50)
         @test m2.converged
         @test !occursin("WARNING", sprint(show, m2))
         # Display half of the detector: flag down ⇒ warning, whatever the fit produced.
@@ -500,7 +500,7 @@ end
             Yn[t, :] .+= 0.5 .* Yn[t-1, :]
         end
         Yn[68:70, 4] .= NaN
-        ml_fit = nowcast_bvar(Yn, 3, 1; lags=2, max_iter=120, prior=:litterman)
+        ml_fit = estimate_nowcast_bvar(Yn, 3, 1; lags=2, max_iter=120, prior=:litterman)
         @test ml_fit.prior == :litterman
         # T159: kept — positivity + sentinel guard are already the strong forms.
         @test isfinite(ml_fit.theta_cross) && ml_fit.theta_cross > 0
@@ -509,12 +509,12 @@ end
         @test occursin("Litterman", sprint(show, ml_fit))
 
         # (7) the conjugate prior must REFUSE theta_cross rather than silently ignore it
-        cj_fit = nowcast_bvar(Yn, 3, 1; lags=2, max_iter=120)
+        cj_fit = estimate_nowcast_bvar(Yn, 3, 1; lags=2, max_iter=120)
         @test cj_fit.prior == :conjugate
         @test isnan(cj_fit.theta_cross)
         @test occursin("fixed by", sprint(show, cj_fit))
-        @test_throws ArgumentError nowcast_bvar(Yn, 3, 1; lags=2, theta_cross0=0.5)
-        @test_throws ArgumentError nowcast_bvar(Yn, 3, 1; lags=2, prior=:bogus)
+        @test_throws ArgumentError estimate_nowcast_bvar(Yn, 3, 1; lags=2, theta_cross0=0.5)
+        @test_throws ArgumentError estimate_nowcast_bvar(Yn, 3, 1; lags=2, prior=:bogus)
 
         # (8) legacy 13-arg positional constructor removed in v2 (#993)
         @test_throws MethodError MEM.NowcastBVAR{Float64}(
@@ -545,7 +545,7 @@ end
         Y = randn(rng, 80, 5)
         Y[75:80, 4:5] .= NaN  # ragged edge
 
-        m = nowcast_bvar(Y, 3, 2; lags=2, max_iter=30)
+        m = estimate_nowcast_bvar(Y, 3, 2; lags=2, max_iter=30)
 
         @test m isa NowcastBVAR{Float64}
         @test size(m.X_sm) == (80, 5)
@@ -563,7 +563,7 @@ end
         Y = randn(rng, 60, 4)
         Y[56:60, 3:4] .= NaN
 
-        m = nowcast_bvar(Y, 2, 2; lags=2, max_iter=20)
+        m = estimate_nowcast_bvar(Y, 2, 2; lags=2, max_iter=20)
 
         @test !any(isnan, m.X_sm[56:60, 3:4])
     end
@@ -590,7 +590,7 @@ end
         rng = Random.Xoshiro(300)
         Y = randn(rng, 100, 6)
 
-        m = nowcast_bvar(Y, 4, 2; lags=3, max_iter=50)
+        m = estimate_nowcast_bvar(Y, 4, 2; lags=3, max_iter=50)
 
         # Optimized hyperparameters should be positive
         @test m.lambda > 0
@@ -602,8 +602,8 @@ end
     @testset "Input validation" begin
         rng = Xoshiro(7204)  # DGP-01: explicit rng (throws-only data)
         Y = randn(rng, 50, 5)
-        @test_throws ArgumentError nowcast_bvar(Y, 3, 3)  # nM + nQ != N
-        @test_throws ArgumentError nowcast_bvar(Y, 5, 0; lags=0)  # lags < 1
+        @test_throws ArgumentError estimate_nowcast_bvar(Y, 3, 3)  # nM + nQ != N
+        @test_throws ArgumentError estimate_nowcast_bvar(Y, 5, 0; lags=0)  # lags < 1
     end
 
     @testset "Minnesota dummy design is one-nonzero-per-row (#571/#572)" begin
@@ -676,7 +676,7 @@ end
         @test ml(0.2, 0.5) < ml(0.2, 1.1)   # monotone over this stretch, no spike at 1
 
         # The optimizer now reaches an interior optimum on this panel
-        m = nowcast_bvar(Y, 3, 1; lags=2)
+        m = estimate_nowcast_bvar(Y, 3, 1; lags=2)
         @test m.converged
         @test all(x -> abs(log(x)) < 5 - 1e-3, (m.lambda, m.theta, m.miu, m.alpha))
     end
@@ -684,7 +684,7 @@ end
     @testset "StatsAPI interface" begin
         rng = Random.Xoshiro(400)
         Y = randn(rng, 60, 4)
-        m = nowcast_bvar(Y, 2, 2; lags=2, max_iter=10)
+        m = estimate_nowcast_bvar(Y, 2, 2; lags=2, max_iter=10)
 
         @test loglikelihood(m) == m.loglik
         @test predict(m) == m.X_sm
@@ -699,7 +699,7 @@ end
                  base .+ 1e-8 * randn(rng, 80, 1))
         Y[75:80, 3] .= NaN
 
-        m = nowcast_bvar(Y, 2, 1; lags=2, max_iter=30)
+        m = estimate_nowcast_bvar(Y, 2, 1; lags=2, max_iter=30)
         @test m isa NowcastBVAR{Float64}
         # T159: loglik stays negative even on near-singular data (observed -8.3)
         @test m.loglik < 0
@@ -722,7 +722,7 @@ end
             end
         end
 
-        m = nowcast_bridge(Y, 3, 2; lagM=1, lagQ=1, lagY=1)
+        m = estimate_nowcast_bridge(Y, 3, 2; lagM=1, lagQ=1, lagY=1)
 
         @test m isa NowcastBridge{Float64}
         @test m.nM == 3
@@ -739,7 +739,7 @@ end
         for t in 1:T_obs
             mod(t, 3) != 0 && (Y[t, 4:5] .= NaN)
         end
-        m = nowcast_bridge(Y, 3, 2; lagM=1, lagQ=1, lagY=1)
+        m = estimate_nowcast_bridge(Y, 3, 2; lagM=1, lagQ=1, lagY=1)
         # ceil-division emits a row for the incomplete quarter (floor ÷ dropped it: 30 → 31)
         @test length(m.Y_nowcast) == cld(T_obs, 3)
         @test length(m.Y_nowcast) == 31
@@ -768,8 +768,8 @@ end
     @testset "Input validation" begin
         rng = Xoshiro(7205)  # DGP-01: explicit rng (throws-only data)
         Y = randn(rng, 60, 5)
-        @test_throws ArgumentError nowcast_bridge(Y, 3, 3)  # nM + nQ != N
-        @test_throws ArgumentError nowcast_bridge(Y, 5, 0)  # nQ < 1
+        @test_throws ArgumentError estimate_nowcast_bridge(Y, 3, 3)  # nM + nQ != N
+        @test_throws ArgumentError estimate_nowcast_bridge(Y, 5, 0)  # nQ < 1
     end
 
     @testset "Nowcast values reasonable" begin
@@ -782,7 +782,7 @@ end
             end
         end
 
-        m = nowcast_bridge(Y, 3, 2; lagM=1, lagQ=0, lagY=1)
+        m = estimate_nowcast_bridge(Y, 3, 2; lagM=1, lagQ=0, lagY=1)
 
         # Non-NaN nowcasts should be within reasonable range
         valid_nc = filter(!isnan, m.Y_nowcast)
@@ -799,8 +799,8 @@ end
 # Shared T=60/nM=4/nQ=1/r=1 DFM fit (seed=700, heavier max_iter=20/tol=1e-3 config
 # valid for all reused News/Dispatch/Display testsets). Deduplicates 13 redundant EM refits.
 const _NC_Y, _, _, _ = _make_nowcast_data(T_obs=60, nM=4, nQ=1, r=1, seed=700)
-const _NC_M = nowcast_dfm(_NC_Y, 4, 1; r=1, p=1, max_iter=20, tol=1e-3)
-const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
+const _NC_M = estimate_nowcast_dfm(_NC_Y, 4, 1; r=1, p=1, max_iter=20, tol=1e-3)
+const _NC_MB = estimate_nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
 
 @testset "News Decomposition" begin
     @testset "Basic news computation" begin
@@ -811,7 +811,7 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
         X_old = copy(Y)
         X_old[58:60, 2] .= NaN  # additional missing
 
-        news = nowcast_news(Y, X_old, m, 58; target_var=5)
+        news = nowcast_news(m, X_old, Y, 58; target_var=5)
 
         @test news isa NowcastNews{Float64}
         # T159: kept — decomposition identity (next testset) pins old/new/impacts jointly.
@@ -825,7 +825,7 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
         m = _NC_M
 
         # Same data → no news
-        news = nowcast_news(Y, Y, m, 30; target_var=5)
+        news = nowcast_news(m, Y, Y, 30; target_var=5)
 
         @test length(news.impact_news) == 0
         @test news.old_nowcast ≈ news.new_nowcast atol=1e-6
@@ -838,7 +838,7 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
         X_old = copy(Y)
         X_old[55:60, 1:2] .= NaN
 
-        news = nowcast_news(Y, X_old, m, 55; target_var=5)
+        news = nowcast_news(m, X_old, Y, 55; target_var=5)
 
         total = news.new_nowcast - news.old_nowcast
         decomp = sum(news.impact_news) + news.impact_revision + news.impact_reestimation
@@ -848,10 +848,10 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
 
     @testset "Joint news fully explains the revision (T094 #194)" begin
         Y, _, _, _ = _make_nowcast_data(T_obs=80, nM=4, nQ=1, r=1, seed=717)
-        m = nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=30, tol=1e-4)
+        m = estimate_nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=30, tol=1e-4)
         X_old = copy(Y)
         X_old[74:80, 1:3] .= NaN                 # withhold recent releases across periods
-        news = nowcast_news(Y, X_old, m, 78; target_var=5)
+        news = nowcast_news(m, X_old, Y, 78; target_var=5)
         @test length(news.impact_news) > 1
         # The joint weights B = Cov(F,I)·Var(I)^{-1} make news explain the ENTIRE smoothed
         # revision, so re-estimation residual is ~0. The old per-release scalar gains split
@@ -862,7 +862,7 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
 
     @testset "Revisions are not news (#573)" begin
         Y, _, _, _ = _make_nowcast_data(T_obs=80, nM=4, nQ=1, r=1, seed=717)
-        m = nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=30, tol=1e-4)
+        m = estimate_nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=30, tol=1e-4)
 
         # A pure revision: one cell observed in BOTH vintages changes value. The news
         # weights are derived for cells MISSING in the old vintage, so applying them here
@@ -871,7 +871,7 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
         X_old = copy(Y)
         X_new = copy(Y)
         X_new[79, 2] += 0.5
-        news = nowcast_news(X_new, X_old, m, 79; target_var=5)
+        news = nowcast_news(m, X_old, X_new, 79; target_var=5)
         delta = news.new_nowcast - news.old_nowcast
 
         @test length(news.impact_news) == 0
@@ -885,7 +885,7 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
         # Re-standardization noise (~1e-13) must not register as a revision — the exact
         # `!=` test flagged every observed cell and built a T·N-square revision system.
         X_noise = copy(Y) .+ 1e-13
-        news_noise = nowcast_news(X_noise, Y, m, 79; target_var=5)
+        news_noise = nowcast_news(m, Y, X_noise, 79; target_var=5)
         @test news_noise.impact_revision == 0.0
 
         # News and revisions together: the decomposition identity still holds
@@ -893,7 +893,7 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
         X_old2[76:80, 1:2] .= NaN
         X_new2 = copy(Y)
         X_new2[60, 3] += 0.3
-        news2 = nowcast_news(X_new2, X_old2, m, 78; target_var=5)
+        news2 = nowcast_news(m, X_old2, X_new2, 78; target_var=5)
         @test length(news2.impact_news) > 1
         decomp2 =
             sum(news2.impact_news) + news2.impact_revision + news2.impact_reestimation
@@ -940,11 +940,11 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
         Y = _NC_Y
         m = _NC_M
 
-        @test_throws ArgumentError nowcast_news(Y, Y[1:50, :], m, 30)  # size mismatch
-        @test_throws ArgumentError nowcast_news(Y, Y, m, 0)  # out of range
-        @test_throws ArgumentError nowcast_news(Y, Y, m, 30; target_var=0)  # out of range
+        @test_throws ArgumentError nowcast_news(m, Y[1:50, :], Y, 30)  # size mismatch
+        @test_throws ArgumentError nowcast_news(m, Y, Y, 0)  # out of range
+        @test_throws ArgumentError nowcast_news(m, Y, Y, 30; target_var=0)  # out of range
         @test_throws ArgumentError nowcast_news(
-            Y, Y, m, 30; groups=[1, 1, 2, 2, 3], group_names=["A", "B"])
+            m, Y, Y, 30; groups=[1, 1, 2, 2, 3], group_names=["A", "B"])
     end
 
     @testset "Group impacts" begin
@@ -955,7 +955,7 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
         X_old[58:60, 1:2] .= NaN
 
         groups = [1, 1, 2, 2, 3]  # 3 groups
-        news = nowcast_news(Y, X_old, m, 58; target_var=5, groups=groups)
+        news = nowcast_news(m, X_old, Y, 58; target_var=5, groups=groups)
 
         @test length(news.group_impacts) == 3
 
@@ -965,7 +965,7 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
         @test news.group_names[3] == "Group 3"
 
         # group_names explicit
-        news2 = nowcast_news(Y, X_old, m, 58; target_var=5, groups=groups,
+        news2 = nowcast_news(m, X_old, Y, 58; target_var=5, groups=groups,
                              group_names=["Ind. Prod.", "Retail", "GDP"])
         @test news2.group_names == ["Ind. Prod.", "Retail", "GDP"]
     end
@@ -977,7 +977,7 @@ const _NC_MB = nowcast_bvar(_NC_Y, 4, 1; lags=2, max_iter=30)
         X_old = copy(Y)
         X_old[58:60, 1:2] .= NaN
 
-        news = nowcast_news(Y, X_old, m, 58; target_var=5)
+        news = nowcast_news(m, X_old, Y, 58; target_var=5)
         @test length(news.group_names) == 5  # one per variable
         @test news.group_names[1] == "Var1"
         @test news.group_names[5] == "Var5"
@@ -992,7 +992,7 @@ end
         X_old = copy(Y)
         X_old[58:60, 2] .= NaN
 
-        news = nowcast_news(Y, X_old, m, 58; target_var=5)
+        news = nowcast_news(m, X_old, Y, 58; target_var=5)
 
         @test news isa NowcastNews{Float64}
         @test isfinite(news.old_nowcast)
@@ -1001,7 +1001,7 @@ end
     end
 
     @testset "No-news case" begin
-        news = nowcast_news(Y, Y, m, 30; target_var=5)
+        news = nowcast_news(m, Y, Y, 30; target_var=5)
 
         @test length(news.impact_news) == 0
         @test news.old_nowcast ≈ news.new_nowcast atol=1e-6
@@ -1011,7 +1011,7 @@ end
         X_old = copy(Y)
         X_old[55:60, 1:2] .= NaN
 
-        news = nowcast_news(Y, X_old, m, 55; target_var=5)
+        news = nowcast_news(m, X_old, Y, 55; target_var=5)
 
         total = news.new_nowcast - news.old_nowcast
         decomp = sum(news.impact_news) + news.impact_revision + news.impact_reestimation
@@ -1022,7 +1022,7 @@ end
     @testset "Joint news fully explains the revision" begin
         X_old = copy(Y)
         X_old[54:60, 1:3] .= NaN
-        news = nowcast_news(Y, X_old, m, 58; target_var=5)
+        news = nowcast_news(m, X_old, Y, 58; target_var=5)
         @test length(news.impact_news) > 1
         rev = news.new_nowcast - news.old_nowcast
         @test abs(news.impact_reestimation) <= 1e-6 * (abs(rev) + 1)
@@ -1033,7 +1033,7 @@ end
         X_old = copy(Y)
         X_new = copy(Y)
         X_new[59, 2] += 0.5
-        news = nowcast_news(X_new, X_old, m, 59; target_var=5)
+        news = nowcast_news(m, X_old, X_new, 59; target_var=5)
         delta = news.new_nowcast - news.old_nowcast
 
         @test length(news.impact_news) == 0
@@ -1043,7 +1043,7 @@ end
 
         # Sub-tolerance noise must not register as a revision.
         X_noise = copy(Y) .+ 1e-13
-        news_noise = nowcast_news(X_noise, Y, m, 59; target_var=5)
+        news_noise = nowcast_news(m, Y, X_noise, 59; target_var=5)
         @test news_noise.impact_revision == 0.0
 
         # News and revisions together: the identity still holds.
@@ -1051,7 +1051,7 @@ end
         X_old2[56:60, 1:2] .= NaN
         X_new2 = copy(Y)
         X_new2[50, 3] += 0.3
-        news2 = nowcast_news(X_new2, X_old2, m, 58; target_var=5)
+        news2 = nowcast_news(m, X_old2, X_new2, 58; target_var=5)
         @test length(news2.impact_news) > 1
         decomp2 =
             sum(news2.impact_news) + news2.impact_revision + news2.impact_reestimation
@@ -1063,22 +1063,22 @@ end
         X_old[58:60, 1:2] .= NaN
 
         groups = [1, 1, 2, 2, 3]
-        news = nowcast_news(Y, X_old, m, 58; target_var=5, groups=groups)
+        news = nowcast_news(m, X_old, Y, 58; target_var=5, groups=groups)
 
         @test length(news.group_impacts) == 3
         @test news.group_names == ["Group 1", "Group 2", "Group 3"]
 
-        news2 = nowcast_news(Y, X_old, m, 58; target_var=5, groups=groups,
+        news2 = nowcast_news(m, X_old, Y, 58; target_var=5, groups=groups,
                              group_names=["Ind. Prod.", "Retail", "GDP"])
         @test news2.group_names == ["Ind. Prod.", "Retail", "GDP"]
     end
 
     @testset "Input validation" begin
-        @test_throws ArgumentError nowcast_news(Y, Y[1:50, :], m, 30)
-        @test_throws ArgumentError nowcast_news(Y, Y, m, 0)
-        @test_throws ArgumentError nowcast_news(Y, Y, m, 30; target_var=0)
+        @test_throws ArgumentError nowcast_news(m, Y[1:50, :], Y, 30)
+        @test_throws ArgumentError nowcast_news(m, Y, Y, 0)
+        @test_throws ArgumentError nowcast_news(m, Y, Y, 30; target_var=0)
         @test_throws ArgumentError nowcast_news(
-            Y, Y, m, 30; groups=[1, 1, 2, 2, 3], group_names=["A", "B"])
+            m, Y, Y, 30; groups=[1, 1, 2, 2, 3], group_names=["A", "B"])
     end
 end
 
@@ -1107,7 +1107,7 @@ end
         Y = randn(rng, 60, 4)
         Y[55:60, 3:4] .= NaN
 
-        m = nowcast_bvar(Y, 2, 2; lags=2, max_iter=20)
+        m = estimate_nowcast_bvar(Y, 2, 2; lags=2, max_iter=20)
 
         result = nowcast(m)
         @test result isa NowcastResult{Float64}
@@ -1124,7 +1124,7 @@ end
             mod(t, 3) != 0 && (Y[t, 4] = NaN)
         end
 
-        m = nowcast_bridge(Y, 3, 1; lagM=1, lagQ=0, lagY=1)
+        m = estimate_nowcast_bridge(Y, 3, 1; lagM=1, lagQ=0, lagY=1)
 
         result = nowcast(m)
         @test result isa NowcastResult{Float64}
@@ -1147,7 +1147,7 @@ end
     @testset "forecast() BVAR" begin
         rng = Random.Xoshiro(1600)
         Y = randn(rng, 60, 4)
-        m = nowcast_bvar(Y, 2, 2; lags=2, max_iter=10)
+        m = estimate_nowcast_bvar(Y, 2, 2; lags=2, max_iter=10)
 
         fc = forecast(m, 6)
         @test size(fc) == (6, 4)
@@ -1253,7 +1253,7 @@ end
     @testset "NowcastBVAR show" begin
         rng = Random.Xoshiro(2300)
         Y = randn(rng, 60, 4)
-        m = nowcast_bvar(Y, 2, 2; lags=2, max_iter=10)
+        m = estimate_nowcast_bvar(Y, 2, 2; lags=2, max_iter=10)
 
         io = IOBuffer()
         show(io, m)
@@ -1269,7 +1269,7 @@ end
             mod(t, 3) != 0 && (Y[t, 4] = NaN)
         end
 
-        m = nowcast_bridge(Y, 3, 1; lagM=1, lagQ=0, lagY=1)
+        m = estimate_nowcast_bridge(Y, 3, 1; lagM=1, lagQ=0, lagY=1)
 
         io = IOBuffer()
         show(io, m)
@@ -1296,7 +1296,7 @@ end
         X_old = copy(Y)
         X_old[58:60, 1] .= NaN
 
-        news = nowcast_news(Y, X_old, m, 58; target_var=5)
+        news = nowcast_news(m, X_old, Y, 58; target_var=5)
 
         io = IOBuffer()
         show(io, news)
@@ -1332,7 +1332,7 @@ end
 
     @testset "Instance dispatch" begin
         Y, _, _, _ = _make_nowcast_data(T_obs=60, nM=4, nQ=1, r=1, seed=2800)
-        m = nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=10, tol=1e-2)
+        m = estimate_nowcast_dfm(Y, 4, 1; r=1, p=1, max_iter=10, tol=1e-2)
 
         io = IOBuffer()
         refs(io, m)
@@ -1364,7 +1364,7 @@ end
         Y[55:60, 3:4] .= NaN
         ts = TimeSeriesData(Y)
 
-        m = nowcast_dfm(ts, 3, 1; r=1, p=1, max_iter=10, tol=1e-2)
+        m = estimate_nowcast_dfm(ts, 3, 1; r=1, p=1, max_iter=10, tol=1e-2)
         @test m isa NowcastDFM{Float64}
         @test !any(isnan, m.X_sm)
     end
@@ -1374,7 +1374,7 @@ end
         Y = randn(rng, 60, 4)
         ts = TimeSeriesData(Y)
 
-        m = nowcast_bvar(ts, 2, 2; lags=2, max_iter=10)
+        m = estimate_nowcast_bvar(ts, 2, 2; lags=2, max_iter=10)
         @test m isa NowcastBVAR{Float64}
     end
 
@@ -1386,7 +1386,7 @@ end
         end
         ts = TimeSeriesData(Y)
 
-        m = nowcast_bridge(ts, 3, 1; lagM=1, lagQ=0, lagY=1)
+        m = estimate_nowcast_bridge(ts, 3, 1; lagM=1, lagQ=0, lagY=1)
         @test m isa NowcastBridge{Float64}
     end
 end
@@ -1404,7 +1404,7 @@ end
             rand(rng) < 0.5 && (Y[i, j] = NaN)
         end
 
-        m = nowcast_dfm(Y, 4, 0; r=1, p=1, max_iter=20, tol=1e-2)
+        m = estimate_nowcast_dfm(Y, 4, 0; r=1, p=1, max_iter=20, tol=1e-2)
         @test !any(isnan, m.X_sm)
     end
 
@@ -1413,7 +1413,7 @@ end
         Y = randn(rng, 15, 3)
         Y[13:15, 2] .= NaN
 
-        m = nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=20, tol=1e-2)
+        m = estimate_nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=20, tol=1e-2)
         @test size(m.X_sm) == (15, 3)
         @test !any(isnan, m.X_sm)
     end
@@ -1423,7 +1423,7 @@ end
         Y = randn(rng, 40, 2)
         Y[35:40, 2] .= NaN
 
-        m = nowcast_dfm(Y, 2, 0; r=1, p=1, max_iter=20, tol=1e-2)
+        m = estimate_nowcast_dfm(Y, 2, 0; r=1, p=1, max_iter=20, tol=1e-2)
         @test !any(isnan, m.X_sm)
     end
 
@@ -1432,7 +1432,7 @@ end
         Y = Float32.(randn(rng, 40, 3))
         Y[35:40, 2] .= NaN32
 
-        m = nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=10, tol=1e-2)
+        m = estimate_nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=10, tol=1e-2)
         @test m isa NowcastDFM{Float32}
         @test !any(isnan, m.X_sm)
     end
@@ -1441,7 +1441,7 @@ end
         rng = Random.Xoshiro(98102)
         for Y_bad in (zeros(40, 4), ones(40, 4))
             err = try
-                nowcast_dfm(Y_bad, 4, 0; r=2, p=1, max_iter=5)
+                estimate_nowcast_dfm(Y_bad, 4, 0; r=2, p=1, max_iter=5)
                 nothing
             catch e
                 e
@@ -1453,7 +1453,7 @@ end
         x = randn(rng, 40)
         Y_rank1 = hcat(x, 2 .* x, 3 .* x, 4 .* x)
         err_r2 = try
-            nowcast_dfm(Y_rank1, 4, 0; r=2, p=1, max_iter=5)
+            estimate_nowcast_dfm(Y_rank1, 4, 0; r=2, p=1, max_iter=5)
             nothing
         catch e
             e
@@ -1462,7 +1462,7 @@ end
         @test err_r2.cond !== nothing
 
         # r=1 on rank-1 panel remains valid
-        m_r1 = nowcast_dfm(Y_rank1, 4, 0; r=1, p=1, max_iter=5)
+        m_r1 = estimate_nowcast_dfm(Y_rank1, 4, 0; r=1, p=1, max_iter=5)
         @test m_r1 isa NowcastDFM{Float64}
     end
 
@@ -1472,13 +1472,13 @@ end
         Y[55:60, 3] .= NaN
 
         for _ in 1:5
-            m_nc = @test_logs (:warn, r"nowcast_dfm did not converge") match_mode=:any nowcast_dfm(
+            m_nc = @test_logs (:warn, r"nowcast_dfm did not converge") match_mode=:any estimate_nowcast_dfm(
                 Y, 3, 0; r=1, p=1, max_iter=2, tol=1e-12)
             @test !m_nc.converged
             @test m_nc.iterations == 2
         end
 
-        m_conv = nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=200, tol=1e-3)
+        m_conv = estimate_nowcast_dfm(Y, 3, 0; r=1, p=1, max_iter=200, tol=1e-3)
         @test m_conv.converged
         @test m_conv.iterations <= 200
 

@@ -63,7 +63,7 @@ export AbstractNowcastModel
 export NowcastDFM, NowcastBVAR, NowcastBridge, NowcastResult, NowcastNews, NowcastForecast
 
 # Nowcasting estimation
-export nowcast_dfm, nowcast_bvar, nowcast_bridge
+export estimate_nowcast_dfm, estimate_nowcast_bvar, estimate_nowcast_bridge
 
 # News decomposition
 export nowcast_news
@@ -378,7 +378,7 @@ export select_lag_order
 # =============================================================================
 
 export estimate_vecm, to_var, select_vecm_rank
-export cointegrating_rank, granger_causality_vecm
+export cointegrating_rank, test_granger
 export identify_svec, SVECResult, permanent_transitory
 # EV-38 (#446): Johansen LR restriction tests on the cointegrating structure
 export test_beta_restriction, test_alpha_restriction, test_weak_exogeneity
@@ -419,7 +419,7 @@ export estimate_svar, SVARPattern, SVARModel, recursive_pattern
 export identify_max_share, MaxShareResult
 export a_model_pattern, b_model_pattern, ab_model_pattern, blanchard_quah_pattern
 export compute_Q, generate_Q
-export compute_irf, compute_structural_shocks
+export compute_irf
 export IdentificationMethod, register_identification!
 
 # Arias et al. (2018) SVAR identification
@@ -455,7 +455,6 @@ export UhligSVARResult, identify_uhlig
 export irf
 export fevd
 export generalized_fevd
-export lp_fevd
 
 # =============================================================================
 # Exports - Historical Decomposition
@@ -488,29 +487,28 @@ export SpecificationError, DataValidationError, DSGESolveError, StochasticSingul
 # =============================================================================
 
 export estimate_factors
-export ic_criteria
+export select_factors
 export scree_plot_data
 
 # Dynamic Factor Model functions
 export estimate_dynamic_factors
-export ic_criteria_dynamic
+export select_dynamic_factors
 export forecast
 export companion_matrix_factors
 export is_stationary
 
 # Generalized Dynamic Factor Model functions
 export estimate_gdfm
-export GDFMNowcastResult, nowcast_gdfm
+export GDFMNowcastResult
 export FHLZModel, estimate_gdfm_fhlz
 export CointegratedGDFM, estimate_gdfm_i1
 export BandPassGDFMResult, EurocoinResult, SpectralFEVDResult
-export bandpass_gdfm, eurocoin_indicator, spectral_fevd
-export ic_criteria_gdfm
-export hallin_liska, HallinLiskaResult
+export bandpass_gdfm, eurocoin_indicator
+export select_gdfm_factors, HallinLiskaResult
 export bai_ng_q, BaiNgQResult
 export amengual_watson_q, AmengualWatsonResult
 export OnatskiQTestResult, AhnHorensteinResult, OnatskiEDResult
-export onatski_q_test, onatski_q_select, ahn_horenstein, onatski_ed
+export test_onatski_q, ahn_horenstein, onatski_ed
 export common_variance_share
 export spectral_eigenvalue_plot_data
 export TimeVaryingGDFM, estimate_tv_gdfm
@@ -519,14 +517,13 @@ export TimeVaryingGDFM, estimate_tv_gdfm
 export StructuralDFM, estimate_structural_dfm, varindex
 
 # FAVAR types and estimation
-export FAVARModel, BayesianFAVAR
+export FAVARModel, BayesianFAVARPosterior
 export estimate_favar
-export favar_panel_irf, favar_panel_forecast, sdfm_panel_irf
-export QuantileVARModel, QuantileImpulseResponse, QuantileFAVAR, VBQuantileFAVAR
-export estimate_qvar, qirf, estimate_qfavar, qfavar_panel_irf, qfavar_panel_forecast
+export QuantileVARModel, QuantileImpulseResponse, QuantileFAVAR, VBQuantileFAVARPosterior
+export estimate_qvar, estimate_qfavar
 
 # Quantile Factor Model types and estimation
-export QuantileFactorModel, QFMICResult, estimate_qfm, ic_criteria_qfm
+export QuantileFactorModel, QFMICResult, estimate_qfm, select_qfm_factors
 export QuantileFactorGrid, QFMSpanningResult, QFMLoadingConstancyTest
 export test_qfm_spanning, test_qfm_loading_constancy
 export QuantileFactorPanelModel, estimate_xtqreg_factors
@@ -552,9 +549,9 @@ export nvars, nlags, ncoefs, effective_nobs
 # =============================================================================
 
 # Core LP estimation (Jordà 2005)
-export estimate_lp, lp_irf, cumulative_irf
+export estimate_lp, cumulative_irf
 export estimate_lp_multi, estimate_lp_cholesky, compare_var_lp
-export structural_lp
+export estimate_structural_lp
 
 # HAC covariance estimators
 export newey_west, white_vcov, driscoll_kraay, optimal_bandwidth_andrews
@@ -569,23 +566,23 @@ export estimate_cointreg, CointRegModel
 export estimate_xtcointreg, PanelCointRegModel   # EV-22 (#430): panel FMOLS/DOLS
 
 # LP-IV (Stock & Watson 2018)
-export estimate_lp_iv, lp_iv_irf
+export estimate_lp_iv
 export montiel_olea_pflueger_f, lp_iv_ar_band, MontielOleaPfluegerF, LPIVARBand
-export weak_instrument_test, sargan_test
+export test_weak_instruments, test_sargan
 
 # Smooth LP (Barnichon & Brownlees 2019)
-export estimate_smooth_lp, smooth_lp_irf
+export estimate_smooth_lp
 export bspline_basis, cross_validate_lambda, compare_smooth_lp
 
 # State-dependent LP (Auerbach & Gorodnichenko 2013)
-export estimate_state_lp, state_irf
+export estimate_state_lp
 export logistic_transition, exponential_transition, indicator_transition
 export estimate_transition_params, test_regime_difference
 
 # Propensity score LP (Angrist et al. 2018)
-export estimate_propensity_lp, propensity_irf
+export estimate_propensity_lp
 export estimate_propensity_score, inverse_propensity_weights
-export doubly_robust_lp, propensity_diagnostics
+export estimate_doubly_robust_lp, propensity_diagnostics
 
 # =============================================================================
 # Exports - GMM Estimation
@@ -610,15 +607,10 @@ export PVARModel, PVARStability, PVARTestResult
 export estimate_pvar, estimate_pvar_feols
 
 # Analysis
-export pvar_oirf, pvar_girf, pvar_fevd, pvar_stability
-# Name-carrying wrappers for plotting (PLT-29)
-export pvar_irf, pvar_fevd_result
-
-# Bootstrap
-export pvar_bootstrap_irf
+export check_stability
 
 # Specification tests
-export pvar_hansen_j, pvar_mmsc, pvar_lag_selection, arellano_bond_ar_test
+export pvar_hansen_j, pvar_mmsc, select_pvar_lags, arellano_bond_ar_test
 
 # =============================================================================
 # Exports - Panel Regression
@@ -723,7 +715,7 @@ export LanneLuotoGMMResult, GMMMomentSelectionResult,
 export identify_lewis_tvv
 
 # Stochastic-volatility SVAR, EM-ML (Bertsche–Braun 2022)
-export identify_sv_svar
+export estimate_sv_svar, identify_sv_svar
 
 # Heteroskedasticity identification
 export identify_markov_switching, identify_garch
@@ -738,7 +730,7 @@ export test_gaussian_shock_count
 
 # Non-fundamental Strong SVARMA core & estimation (NGID-05 #905, NGID-06 #906, NGID-07 #907)
 export SVARMAModel, ssvarma_filter_shocks, fundamentalness_regime, blaschke_representations
-export estimate_ssvarma
+export estimate_svarma
 export FundamentalnessTestResult, SufficientInformationTestResult
 export test_fundamentalness, test_sufficient_information
 

@@ -38,8 +38,8 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     target_vec = vec(d_stat.X[:, 1])
     ec = eurocoin_indicator(d_stat.X, target_vec, 2; cutoff=π / 4, r=3)
     sdfm = estimate_structural_dfm(gdfm; method=:fglr, r=3, p=1, H=16)
-    sfevd = spectral_fevd(sdfm; include_idiosyncratic=true)
-    sfevd_noid = spectral_fevd(sdfm; include_idiosyncratic=false)
+    sfevd = fevd(sdfm; view=:spectral, include_idiosyncratic=true)
+    sfevd_noid = fevd(sdfm; view=:spectral, include_idiosyncratic=false)
 
     # 6. TimeVaryingGDFM
     tv = estimate_tv_gdfm(d_stat.X, 2; n_grid=8, varnames=vnames)
@@ -48,14 +48,14 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     X_rag = copy(d_stat.X)
     X_rag[end, 1:3] .= NaN
     X_rag[end - 1, 2] = NaN
-    gnc = nowcast_gdfm(gdfm, X_rag, 0)
-    gnc_fc = nowcast_gdfm(gdfm, X_rag, 2)
-    gnc_bc = nowcast_gdfm(gdfm, X_rag, -1)
-    gnc_1r = nowcast_gdfm(gdfm, X_rag[end:end, :], 0)
+    gnc = nowcast(gdfm, X_rag, 0)
+    gnc_fc = nowcast(gdfm, X_rag, 2)
+    gnc_bc = nowcast(gdfm, X_rag, -1)
+    gnc_1r = nowcast(gdfm, X_rag[end:end, :], 0)
 
     # 8..10. Selection tests: OnatskiQTestResult, AhnHorensteinResult, OnatskiEDResult
-    oq_rej = onatski_q_test(d_stat.X, 0, 4)
-    oq_norej = onatski_q_test(d_stat.X, 2, 5)
+    oq_rej = test_onatski_q(d_stat.X, 0, 4)
+    oq_norej = test_onatski_q(d_stat.X, 2, 5)
     ah = ahn_horenstein(d_stat.X, 6)
     oed = onatski_ed(d_stat.X, 6)
 
@@ -132,7 +132,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
             gdfm_i1.X, gdfm_i1.common_levels, gdfm_i1.idiosyncratic, gdfm_i1.irf_matrices,
             gdfm_i1.long_run_impact, gdfm_i1.B0, gdfm_i1.shocks, gdfm_i1.trend_coef,
             gdfm_i1.p_blocks, gdfm_i1.q, gdfm_i1.n_permanent, gdfm_i1.n_perm,
-            gdfm_i1.bandwidth, gdfm_i1.kernel, gdfm_i1.det_trend, gdfm_i1.identification,
+            gdfm_i1.bandwidth, gdfm_i1.kernel, gdfm_i1.trend, gdfm_i1.identification,
             gdfm_i1.irf_horizon, vcat([HOSTILE_NAME], vnames[2:end]),
             gdfm_i1.shock_names, gdfm_i1.manifest,
         )

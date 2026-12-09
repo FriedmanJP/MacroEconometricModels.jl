@@ -7,7 +7,7 @@
 # MacroEconometricModels.jl — PVAR & Non-Gaussian Identification Coverage Tests
 #
 # Targets uncovered branches in:
-#   src/pvar/estimation.jl  (90.0%, 36 missed) — :mstep, system GMM, Windmeijer, short Ti, predet
+#   src/pvar/estimation.jl  (90.0%, 36 missed) — :m_step, system GMM, Windmeijer, short Ti, predet
 #   src/pvar/types.jl       (93.6%, 3 missed)  — show() for System GMM model
 #   src/nongaussian/tests.jl (90.1%, 19 missed) — _procrustes_distance n>5, jade/sobi strength,
 #                                                   ML gaussianity/independence, overidentification
@@ -97,17 +97,17 @@ function _make_short_panel(; N=40, T_total=8, m=2, rng=Xoshiro(9005))
 end
 
 # =============================================================================
-# 1. PVAR Estimation: :mstep (iterated GMM) path
+# 1. PVAR Estimation: :m_step (iterated GMM) path
 # =============================================================================
 
-@testset "PVAR :mstep iterated GMM" begin
+@testset "PVAR :m_step iterated GMM" begin
     dgp = _make_panel(N=25, T_total=20, m=2, p=1, rng=Xoshiro(9010))
     pd = dgp.pd
 
     @testset "mstep converges" begin
-        model = estimate_pvar(pd, 1; steps=:mstep, max_iter=25)
+        model = estimate_pvar(pd, 1; steps=:m_step, max_iter=25)
         @test model isa PVARModel
-        @test model.steps == :mstep
+        @test model.steps == :m_step
         @test model.method == :fd_gmm
         @test size(model.Phi) == (2, 2)
         # T159: kept — nonnegativity below is the pin for SEs.
@@ -116,21 +116,21 @@ end
     end
 
     @testset "mstep with FOD transformation" begin
-        model = estimate_pvar(pd, 1; steps=:mstep, transformation=:fod, max_iter=15)
-        @test model.steps == :mstep
+        model = estimate_pvar(pd, 1; steps=:m_step, transformation=:fod, max_iter=15)
+        @test model.steps == :m_step
         @test model.transformation == :fod
         @test size(model.Phi) == (2, 2)
     end
 
     @testset "mstep with max_iter=1 (early exit)" begin
         # max_iter=1 means only one iteration of the two-step refinement loop
-        model = estimate_pvar(pd, 1; steps=:mstep, max_iter=1)
+        model = estimate_pvar(pd, 1; steps=:m_step, max_iter=1)
         @test model isa PVARModel
-        @test model.steps == :mstep
+        @test model.steps == :m_step
     end
 
     @testset "mstep with multiple lags" begin
-        model = estimate_pvar(pd, 2; steps=:mstep, max_iter=10)
+        model = estimate_pvar(pd, 2; steps=:m_step, max_iter=10)
         @test model.p == 2
         @test size(model.Phi) == (2, 4)  # 2 vars * 2 lags
     end
@@ -145,10 +145,10 @@ end
     pd = dgp.pd
 
     @testset "System GMM twostep" begin
-        model = estimate_pvar(pd, 1; system_instruments=true, steps=:twostep)
+        model = estimate_pvar(pd, 1; system_instruments=true, steps=:two_step)
         @test model isa PVARModel
         @test model.method == :system_gmm
-        @test model.steps == :twostep
+        @test model.steps == :two_step
         @test model.system_constant == true
         @test model.n_instruments > 0
         @test size(model.Phi) == (2, 2)
@@ -157,31 +157,31 @@ end
     end
 
     @testset "System GMM onestep" begin
-        model = estimate_pvar(pd, 1; system_instruments=true, steps=:onestep)
+        model = estimate_pvar(pd, 1; system_instruments=true, steps=:one_step)
         @test model.method == :system_gmm
-        @test model.steps == :onestep
+        @test model.steps == :one_step
     end
 
     @testset "System GMM mstep" begin
-        model = estimate_pvar(pd, 1; system_instruments=true, steps=:mstep, max_iter=10)
+        model = estimate_pvar(pd, 1; system_instruments=true, steps=:m_step, max_iter=10)
         @test model.method == :system_gmm
-        @test model.steps == :mstep
+        @test model.steps == :m_step
     end
 
     @testset "System GMM without constant" begin
-        model = estimate_pvar(pd, 1; system_instruments=true, system_constant=false, steps=:onestep)
+        model = estimate_pvar(pd, 1; system_instruments=true, system_constant=false, steps=:one_step)
         @test model.method == :system_gmm
         @test model.system_constant == false
     end
 
     @testset "System GMM with collapsed instruments" begin
-        model = estimate_pvar(pd, 1; system_instruments=true, collapse=true, steps=:twostep)
+        model = estimate_pvar(pd, 1; system_instruments=true, collapse=true, steps=:two_step)
         @test model isa PVARModel
         @test model.method == :system_gmm
     end
 
     @testset "System GMM Hansen J-test" begin
-        model = estimate_pvar(pd, 1; system_instruments=true, steps=:twostep)
+        model = estimate_pvar(pd, 1; system_instruments=true, steps=:two_step)
         j = pvar_hansen_j(model)
         @test j isa PVARTestResult
         @test j.statistic >= 0
@@ -197,7 +197,7 @@ end
     dgp = _make_panel(N=20, T_total=20, m=2, p=1, rng=Xoshiro(9030))
 
     @testset "show System GMM model includes 'System GMM'" begin
-        model = estimate_pvar(dgp.pd, 1; system_instruments=true, steps=:twostep)
+        model = estimate_pvar(dgp.pd, 1; system_instruments=true, steps=:two_step)
         s = sprint(show, model)
         @test occursin("System GMM", s)
         @test occursin("Panel VAR", s)
@@ -206,16 +206,16 @@ end
     end
 
     @testset "show System GMM with constant" begin
-        model = estimate_pvar(dgp.pd, 1; system_instruments=true, system_constant=true, steps=:twostep)
+        model = estimate_pvar(dgp.pd, 1; system_instruments=true, system_constant=true, steps=:two_step)
         s = sprint(show, model)
         @test occursin("System GMM", s)
     end
 
     @testset "show mstep model" begin
-        model = estimate_pvar(dgp.pd, 1; steps=:mstep, max_iter=10)
+        model = estimate_pvar(dgp.pd, 1; steps=:m_step, max_iter=10)
         s = sprint(show, model)
         @test occursin("FD-GMM", s)
-        @test occursin("mstep", s)
+        @test occursin("m_step", s)
     end
 end
 
@@ -228,15 +228,15 @@ end
     pd = dgp.pd
 
     @testset "twostep SEs differ from onestep" begin
-        m1 = estimate_pvar(pd, 1; steps=:onestep)
-        m2 = estimate_pvar(pd, 1; steps=:twostep)
+        m1 = estimate_pvar(pd, 1; steps=:one_step)
+        m2 = estimate_pvar(pd, 1; steps=:two_step)
         # Windmeijer-corrected SEs should generally differ from one-step
         @test !isapprox(m1.se, m2.se, atol=1e-10)
     end
 
     @testset "mstep SEs differ from twostep" begin
-        m2 = estimate_pvar(pd, 1; steps=:twostep)
-        m3 = estimate_pvar(pd, 1; steps=:mstep, max_iter=25)
+        m2 = estimate_pvar(pd, 1; steps=:two_step)
+        m3 = estimate_pvar(pd, 1; steps=:m_step, max_iter=25)
         # mstep iterates further — SEs may differ
         # T159: kept — nonnegativity below is the pin for SEs.
         @test all(isfinite.(m3.se))
@@ -252,7 +252,7 @@ end
     pd_short = _make_short_panel(N=40, T_total=8, m=2, rng=Xoshiro(9050))
 
     @testset "FD-GMM with short T" begin
-        model = estimate_pvar(pd_short, 1; steps=:onestep)
+        model = estimate_pvar(pd_short, 1; steps=:one_step)
         @test model isa PVARModel
         @test model.m == 2
         @test model.p == 1
@@ -260,14 +260,14 @@ end
     end
 
     @testset "FD-GMM twostep with short T" begin
-        model = estimate_pvar(pd_short, 1; steps=:twostep)
+        model = estimate_pvar(pd_short, 1; steps=:two_step)
         @test model isa PVARModel
         @test all(isfinite.(model.se))
         @test all(model.se .>= 0)  # T159: standard errors (exact, by construction; mirrors the mstep pin)
     end
 
     @testset "System GMM with short T" begin
-        model = estimate_pvar(pd_short, 1; system_instruments=true, steps=:onestep)
+        model = estimate_pvar(pd_short, 1; system_instruments=true, steps=:one_step)
         @test model.method == :system_gmm
         @test model.n_instruments > 0
     end
@@ -290,7 +290,7 @@ end
         model = estimate_pvar(pd, 1;
             dependent_vars=["y1", "y2"],
             predet_vars=["predet1"],
-            steps=:onestep)
+            steps=:one_step)
         @test model isa PVARModel
         @test model.m == 2
         @test model.n_predet == 1
@@ -302,7 +302,7 @@ end
         model = estimate_pvar(pd, 1;
             dependent_vars=["y1", "y2"],
             exog_vars=["exog1"],
-            steps=:onestep)
+            steps=:one_step)
         @test model.n_exog == 1
         @test model.exog_names == ["exog1"]
         @test size(model.Phi, 2) == 2 * 1 + 1  # m*p + n_exog
@@ -313,7 +313,7 @@ end
             dependent_vars=["y1", "y2"],
             predet_vars=["predet1"],
             exog_vars=["exog1"],
-            steps=:twostep)
+            steps=:two_step)
         @test model.n_predet == 1
         @test model.n_exog == 1
         @test size(model.Phi, 2) == 2 * 1 + 1 + 1  # m*p + n_predet + n_exog
@@ -423,18 +423,18 @@ end
 
     _suppress() do
         @testset "jade method" begin
-            result = test_label_stability(model; method=:jade, n_bootstrap=(FAST ? 5 : 15),
+            result = test_label_stability(model; method=:jade, n_boot=(FAST ? 5 : 15),
                                           rng=rng)
             @test result isa MEM.IdentifiabilityTestResult{Float64}
             @test result.test_name == :label_stability
             @test 0 <= result.statistic <= 1
             @test isnan(result.pvalue)
             @test result.details[:method] == :jade
-            @test result.details[:n_bootstrap] > 0
+            @test result.details[:n_boot] > 0
         end
 
         @testset "sobi method" begin
-            result = test_label_stability(model; method=:sobi, n_bootstrap=(FAST ? 5 : 15),
+            result = test_label_stability(model; method=:sobi, n_boot=(FAST ? 5 : 15),
                                           rng=rng)
             @test result isa MEM.IdentifiabilityTestResult{Float64}
             @test result.test_name == :label_stability
@@ -527,19 +527,19 @@ end
         @testset "with ICA result" begin
             ica = identify_fastica(model; rng=rng)
             nb = FAST ? 9 : 49
-            result = test_overidentification(model, ica; n_bootstrap=nb, rng=rng)
+            result = test_overidentification(model, ica; n_boot=nb, rng=rng)
             @test result isa MEM.IdentifiabilityTestResult{Float64}
             @test result.test_name == :overidentification
             @test result.statistic >= 0
             @test isnan(result.pvalue)
             @test result.details[:fallback] == :label_stability
             @test haskey(result.details, :match_fraction)
-            @test haskey(result.details, :n_bootstrap)
+            @test haskey(result.details, :n_boot)
         end
 
         @testset "with ML result" begin
             ml = identify_student_t(model)
-            result = test_overidentification(model, ml; n_bootstrap=(FAST ? 9 : 29), rng=rng)
+            result = test_overidentification(model, ml; n_boot=(FAST ? 9 : 29), rng=rng)
             @test result isa MEM.IdentifiabilityTestResult{Float64}
             @test result.test_name == :overidentification
             @test result.statistic >= 0
@@ -547,7 +547,7 @@ end
 
         @testset "with JADE result" begin
             jade_res = identify_jade(model)
-            result = test_overidentification(model, jade_res; n_bootstrap=(FAST ? 9 : 19), rng=rng)
+            result = test_overidentification(model, jade_res; n_boot=(FAST ? 9 : 19), rng=rng)
             @test result isa MEM.IdentifiabilityTestResult{Float64}
         end
     end
@@ -581,12 +581,12 @@ end
     pd = dgp.pd
 
     @testset "PCA reduction with auto components" begin
-        model = estimate_pvar(pd, 1; pca_instruments=true, pca_max_components=0, steps=:onestep)
+        model = estimate_pvar(pd, 1; pca_instruments=true, pca_max_components=0, steps=:one_step)
         @test model isa PVARModel
     end
 
     @testset "PCA reduction with fixed components" begin
-        model = estimate_pvar(pd, 1; pca_instruments=true, pca_max_components=5, steps=:onestep)
+        model = estimate_pvar(pd, 1; pca_instruments=true, pca_max_components=5, steps=:one_step)
         @test model isa PVARModel
         @test model.n_instruments > 0
     end
@@ -600,29 +600,30 @@ end
     dgp = _make_panel(N=25, T_total=20, m=2, p=1, rng=Xoshiro(9140))
     pd = dgp.pd
 
-    model = estimate_pvar(pd, 1; system_instruments=true, steps=:twostep)
+    model = estimate_pvar(pd, 1; system_instruments=true, steps=:two_step)
 
     @testset "OIRF from System GMM" begin
-        oirf = pvar_oirf(model, 5)
-        @test size(oirf) == (6, 2, 2)
+        oirf = irf(model, 5; method=:oirf)
+        @test size(oirf.values) == (6, 2, 2)
     end
 
     @testset "GIRF from System GMM" begin
-        girf = pvar_girf(model, 5)
-        @test size(girf) == (6, 2, 2)
+        girf = irf(model, 5; method=:girf)
+        @test size(girf.values) == (6, 2, 2)
     end
 
     @testset "FEVD from System GMM" begin
-        fv = pvar_fevd(model, 5)
-        @test size(fv) == (6, 2, 2)
+        fv = fevd(model, 5)
+        @test size(fv.proportions) == (2, 2, 6)
         for h in 1:6, v in 1:2
-            @test isapprox(sum(fv[h, v, :]), 1.0, atol=0.01)
+            @test isapprox(sum(fv.proportions[v, :, h]), 1.0, atol=0.01)
         end
     end
 
     @testset "stability from System GMM" begin
-        stab = pvar_stability(model)
+        stab = check_stability(model)
         @test stab isa PVARStability
         @test length(stab.moduli) == 2
+        @test is_stationary(model) == stab.is_stable
     end
 end

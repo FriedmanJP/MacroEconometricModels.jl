@@ -62,11 +62,19 @@ Unknown `view` throws an `ArgumentError` naming the four valid views.
 function plot_result(m::PVARModel{T}; view::Symbol=:oirf,
                      var::Union{Int,String,Nothing}=nothing,
                      shock::Union{Int,String,Nothing}=nothing,
-                     H::Int=20, ci::Union{Nothing,NamedTuple}=nothing,
+                     H::Int=20, ci::Union{Nothing,ImpulseResponse,NamedTuple}=nothing,
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     if view === :oirf || view === :girf
-        r = pvar_irf(m, H; irf_type=view, ci=ci)
+        r = if ci isa ImpulseResponse
+            ci
+        elseif ci isa NamedTuple
+            raw = view === :oirf ? _pvar_oirf(m, H) : _pvar_girf(m, H)
+            ImpulseResponse{T}(raw, convert(Array{T,3}, ci.lower), convert(Array{T,3}, ci.upper),
+                               H + 1, m.varnames, m.varnames, :bootstrap)
+        else
+            irf(m, H; method=view)
+        end
         if isempty(title)
             flavor = view === :oirf ? "Orthogonalized" : "Generalized"
             band = ci === nothing ? "" : " (bootstrap CI)"
@@ -77,14 +85,14 @@ function plot_result(m::PVARModel{T}; view::Symbol=:oirf,
     elseif view === :fevd
         shock === nothing ||
             throw(ArgumentError("shock does not apply to view=:fevd (all shocks are stacked)"))
-        f = pvar_fevd_result(m, H)
+        f = fevd(m, H)
         vsel = var === nothing ? nothing : _resolve_var(var, m.varnames)
         isempty(title) && (title = "Panel VAR Forecast Error Variance Decomposition")
         return plot_result(f; var=vsel, ncols=ncols, title=title, save_path=save_path)
     elseif view === :stability
         (var === nothing && shock === nothing) ||
             throw(ArgumentError("var/shock do not apply to view=:stability"))
-        return plot_result(pvar_stability(m); title=title, save_path=save_path)
+        return plot_result(check_stability(m); title=title, save_path=save_path)
     else
         throw(ArgumentError("Unknown view :$(view). Valid views: :oirf, :girf, :fevd, :stability"))
     end

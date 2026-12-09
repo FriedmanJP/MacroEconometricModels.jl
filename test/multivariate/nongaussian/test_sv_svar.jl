@@ -44,7 +44,7 @@ end
         @testset "recovers B (n=2)" begin
             for s in (2, 12, 22)
                 Y, B0t, _, _ = generate_sv_var(; n=2, Tobs=2000, rng=Xoshiro(s))
-                r = MEM.identify_sv_svar(Y, 1; rng=Xoshiro(s + 1))
+                r = MEM.estimate_sv_svar(Y, 1; rng=Xoshiro(s + 1))
                 @test r.converged == true
                 @test MEM._procrustes_distance(r.B, B0t) < 0.2
                 @test all(x -> -1 < x < 1, r.rhos)
@@ -54,7 +54,7 @@ end
                 @test all(isfinite, r.H_smooth)
             end
             Y, _, _, _ = generate_sv_var(; n=2, Tobs=2000, rng=Xoshiro(2))
-            r = MEM.identify_sv_svar(Y, 1; rng=Xoshiro(3))
+            r = MEM.estimate_sv_svar(Y, 1; rng=Xoshiro(3))
             @test occursin("SV-SVAR", sprint(show, r))
             @test length(r.loglik) == r.iters
             # T159: kept — the tail-boundedness pin below guards the MCEM path.
@@ -77,7 +77,7 @@ end
             # reports non-convergence), so only a ≥3/5 majority is required.
             for s in (4, 14)
                 Y, B0t, _, _ = generate_sv_var(; n=3, Tobs=3000, rng=Xoshiro(s))
-                runs = [MEM.identify_sv_svar(Y, 1; rng=Xoshiro(e))
+                runs = [MEM.estimate_sv_svar(Y, 1; rng=Xoshiro(e))
                         for e in (s + 1, s + 101, s + 201, s + 301, s + 401)]
                 @test count(r -> r.converged, runs) >= 3
                 conv = filter(r -> r.converged, runs)
@@ -89,7 +89,7 @@ end
         @testset "partial hetero flags homoskedastic shock" begin
             Yp, Bpt, _, _ = generate_sv_var(; n=2, Tobs=2000, rng=Xoshiro(30),
                 sigmas=[0.25, 0.0])
-            rp = MEM.identify_sv_svar(Yp, 1; hetero=[true, false], rng=Xoshiro(31))
+            rp = MEM.estimate_sv_svar(Yp, 1; hetero=[true, false], rng=Xoshiro(31))
             @test rp.converged == true
             @test rp.hetero == BitVector([true, false])
             b1 = rp.B[:, 1] / norm(rp.B[:, 1])
@@ -105,7 +105,7 @@ end
     @testset "partial hetero smoke (capped)" begin
         Yp, _, _, _ = generate_sv_var(; n=2, Tobs=FAST ? 400 : 800, rng=Xoshiro(30),
             sigmas=[0.25, 0.0])
-        rp = MEM.identify_sv_svar(Yp, 1; hetero=[true, false],
+        rp = MEM.estimate_sv_svar(Yp, 1; hetero=[true, false],
             max_iter=FAST ? 8 : 20, rng=Xoshiro(31))
         @test rp.hetero == BitVector([true, false])
         @test isnan(rp.sigmas[2]) && isnan(rp.rhos[2]) && isnan(rp.mus[2])
@@ -117,7 +117,7 @@ end
     @testset "misspecification smoke (GARCH DGP)" begin
         Yg, _ = simulate_garch_svar([1.0 0.3; 0.2 1.0],
             [0.4 * Matrix{Float64}(I, 2, 2)]; Tobs=FAST ? 400 : 1500, rng=Xoshiro(40))
-        rg = MEM.identify_sv_svar(Yg, 1; max_iter=FAST ? 8 : 50, rng=Xoshiro(41))
+        rg = MEM.estimate_sv_svar(Yg, 1; max_iter=FAST ? 8 : 50, rng=Xoshiro(41))
         # T159: kept — misspecified-model smoke; finiteness under the wrong DGP is the contract.
         @test all(isfinite, rg.B)
         @test all(isfinite, rg.H_smooth)
@@ -126,8 +126,8 @@ end
 
     @testset "determinism" begin
         Yd, _, _, _ = generate_sv_var(; n=2, Tobs=FAST ? 400 : 1000, rng=Xoshiro(50))
-        d1 = MEM.identify_sv_svar(Yd, 1; max_iter=FAST ? 8 : 20, rng=Xoshiro(51))
-        d2 = MEM.identify_sv_svar(Yd, 1; max_iter=FAST ? 8 : 20, rng=Xoshiro(51))
+        d1 = MEM.estimate_sv_svar(Yd, 1; max_iter=FAST ? 8 : 20, rng=Xoshiro(51))
+        d2 = MEM.estimate_sv_svar(Yd, 1; max_iter=FAST ? 8 : 20, rng=Xoshiro(51))
         @test d1.B == d2.B
     end
 
@@ -142,9 +142,13 @@ end
         Q = MEM.compute_Q(m, :sv_em; max_iter=5, rng=Xoshiro(71))
         @test size(Q) == (2, 2)
         @test norm(Q' * Q - I) < 1e-6
+        r_id = identify_sv_svar(m; max_iter=5, rng=Xoshiro(71))
+        @test r_id isa SVSVARResult
+        @test size(r_id.B) == (2, 2)
+        @test all(isfinite, r_id.B)
         Q2 = MEM.compute_Q(m, :sv_em; max_iter=5, rng=Xoshiro(71))
         @test Q == Q2  # determinism under explicit Xoshiro
-        S = MEM.compute_structural_shocks(m, Q)
+        S = MEM.structural_shocks(m, Q)
         @test size(S) == (size(Y, 1) - 1, 2)
         IR = MEM.compute_irf(m, Q, 8)
         @test size(IR) == (8, 2, 2)
@@ -156,19 +160,19 @@ end
 
     @testset "input validation" begin
         Yv, _, _, _ = generate_sv_var(; n=2, Tobs=500, rng=Xoshiro(60))
-        @test_throws ArgumentError MEM.identify_sv_svar(Yv, 1; smoother=:ekf)
-        @test_throws ArgumentError MEM.identify_sv_svar(Yv, 1; hetero=[false, false])
-        @test_throws ArgumentError MEM.identify_sv_svar(Yv, 1; hetero=[true])
-        @test_throws ArgumentError MEM.identify_sv_svar(Yv, 1; init=:bogus)
-        @test_throws ArgumentError MEM.identify_sv_svar(Yv, 1; max_iter=0)
-        @test_throws ArgumentError MEM.identify_sv_svar(Yv, 1; tol=0.0)
-        @test_throws ArgumentError MEM.identify_sv_svar(randn(Xoshiro(61), 50, 2), 1)
-        @test_throws ArgumentError MEM.identify_sv_svar(randn(Xoshiro(62), 500, 1), 1)
+        @test_throws ArgumentError MEM.estimate_sv_svar(Yv, 1; smoother=:ekf)
+        @test_throws ArgumentError MEM.estimate_sv_svar(Yv, 1; hetero=[false, false])
+        @test_throws ArgumentError MEM.estimate_sv_svar(Yv, 1; hetero=[true])
+        @test_throws ArgumentError MEM.estimate_sv_svar(Yv, 1; init=:bogus)
+        @test_throws ArgumentError MEM.estimate_sv_svar(Yv, 1; max_iter=0)
+        @test_throws ArgumentError MEM.estimate_sv_svar(Yv, 1; tol=0.0)
+        @test_throws ArgumentError MEM.estimate_sv_svar(randn(Xoshiro(61), 50, 2), 1)
+        @test_throws ArgumentError MEM.estimate_sv_svar(randn(Xoshiro(62), 500, 1), 1)
     end
 
     @testset "plot_result impact/volatility / refs" begin
         Y, _, _, _ = generate_sv_var(; n=2, Tobs=600, rng=Xoshiro(72))
-        r = MEM.identify_sv_svar(Y, 1; max_iter=5, rng=Xoshiro(73))
+        r = MEM.estimate_sv_svar(Y, 1; max_iter=5, rng=Xoshiro(73))
         @test occursin("SV-SVAR", sprint(show, r))
         @test length(r.loglik) == r.iters
         p = plot_result(r)

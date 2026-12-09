@@ -18,7 +18,7 @@ const M = MacroEconometricModels
         p = 1
         # Small residual scale truth (DGP-03 #792: shared simulator).
         Y = dgp_var(rng; A=[0.5 0.1; 0.0 0.4], Sigma=Matrix(1e-4 * I, 2, 2), T=80).Y
-        post = estimate_bvar(Y, p; n_draws=200, prior=:normal, seed=1)
+        post = estimate_bvar(Y, p; n_draws=200, prior=:diffuse, seed=1)
         Sigma_mean = dropdims(mean(post.Sigma_draws; dims=1), dims=1)
         # Posterior mean residual scale should be O(data scale²) ≈ 1e-4, not O(1)
         @test all(diag(Sigma_mean) .< 0.05)
@@ -152,7 +152,7 @@ const M = MacroEconometricModels
         # Genuine dynamic-factor panel (DGP-03 #792) instead of white noise.
         X = dgp_dynamic_factors(rng; N=N, T=100).X
         bf = estimate_favar(X, [1, 2], r, 1; method=:bayesian, n_draws=40, burnin=10)
-        # The mapping is Λ · factor_irf with no Λ_y channel, because `BayesianFAVAR`
+        # The mapping is Λ · factor_irf with no Λ_y channel, because `BayesianFAVARPosterior`
         # stores no Λ_y: the Gibbs sampler now carries one internally (#528) but treats
         # it as a nuisance parameter. NOTE: that makes the omission substantive rather
         # than a double-counting guard as originally argued here — the factors are no
@@ -161,7 +161,7 @@ const M = MacroEconometricModels
         # mapping is tracked as follow-up work.
         @test !hasproperty(bf, :Lambda_y)
         ir = irf(bf, 6)
-        panel = favar_panel_irf(bf, ir)
+        panel = irf(bf, ir)
         @test size(panel.point_estimate, 2) == N
         # T159: kept — exact Λ·factor_irf identity below (atol=1e-10) guards the values.
         @test all(isfinite, panel.point_estimate)
@@ -204,11 +204,11 @@ const M = MacroEconometricModels
         X = dgp_dynamic_factors(rng; N=12, T=100).X
         favar = estimate_favar(X, [1, 3], 2, 1)
         ir = irf(favar, 6; ci_method=:bootstrap, n_boot=25, seed=9)
-        panel = favar_panel_irf(favar, ir)
+        panel = irf(favar, ir)
         @test all(panel.ci_lower .<= panel.ci_upper)
         @test panel._draws !== nothing
         fc = forecast(favar, 4; ci_method=:bootstrap, n_boot=25)
-        pfc = favar_panel_forecast(favar, fc)
+        pfc = forecast(favar, fc)
         @test all(pfc.ci_lower .<= pfc.ci_upper)
     end
 end

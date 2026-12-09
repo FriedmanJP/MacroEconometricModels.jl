@@ -865,7 +865,7 @@ end
 
 function test_overidentification(model::VARModel{T}, res::LanneLuotoGMMResult{T};
                                  restrictions=nothing,
-                                 n_bootstrap::Int=999,
+                                 n_boot::Int=999,
                                  seed::Union{Integer,Nothing}=nothing,
                                  rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     _resolve_repro_rng(rng, seed)

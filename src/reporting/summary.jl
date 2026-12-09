@@ -235,7 +235,7 @@ function _posterior_draw_bounds(draws::AbstractArray{T,3}, draw_dim::Int, q_lo::
     end
 end
 
-for PostT in (:BVARPosterior, :BayesianFAVAR, :MFVARPosterior)
+for PostT in (:BVARPosterior, :BayesianFAVARPosterior, :MFVARPosterior)
     @eval begin
         function point_estimate(r::$PostT)
             dd = size(r.B_draws, 3) == r.n ? 1 : 3
@@ -254,9 +254,9 @@ point_estimate(r::TVPVARPosterior) = dropdims(mean(r.B_draws; dims=1); dims=1)
 has_uncertainty(r::TVPVARPosterior) = !isempty(r.B_draws)
 uncertainty_bounds(r::TVPVARPosterior) = has_uncertainty(r) ? _posterior_draw_bounds(r.B_draws, 1) : nothing
 
-point_estimate(r::VBQuantileFAVAR) = r.loadings_mean
-has_uncertainty(r::VBQuantileFAVAR) = !isempty(r.loadings_mean)
-function uncertainty_bounds(r::VBQuantileFAVAR)
+point_estimate(r::VBQuantileFAVARPosterior) = r.loadings_mean
+has_uncertainty(r::VBQuantileFAVARPosterior) = !isempty(r.loadings_mean)
+function uncertainty_bounds(r::VBQuantileFAVARPosterior)
     has_uncertainty(r) || return nothing
     return (r.loadings_mean[1], r.loadings_mean[end])
 end
@@ -939,9 +939,9 @@ report(x::GrangerCausalityResult) = report(stdout, x)
 report(io::IO, x::GrangerCausalityResult) = (show(io, x); nothing)
 report(x::FAVARModel) = report(stdout, x)
 report(io::IO, x::FAVARModel) = (show(io, x); nothing)
-report(io::IO, x::BayesianFAVAR; conf_level::Real=DEFAULT_CI_MACRO, repro::Bool=false) =
+report(io::IO, x::BayesianFAVARPosterior; conf_level::Real=DEFAULT_CI_MACRO, repro::Bool=false) =
     _show_bayesian_favar(IOContext(io, :repro => repro), x; conf_level=conf_level)
-report(x::BayesianFAVAR; conf_level::Real=DEFAULT_CI_MACRO, repro::Bool=false) =
+report(x::BayesianFAVARPosterior; conf_level::Real=DEFAULT_CI_MACRO, repro::Bool=false) =
     report(stdout, x; conf_level=conf_level, repro=repro)
 report(x::ACFResult) = report(stdout, x)
 report(io::IO, x::ACFResult) = (show(io, x); nothing)

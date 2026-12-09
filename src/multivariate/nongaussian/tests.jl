@@ -321,7 +321,7 @@ end
 # =============================================================================
 
 """
-    test_label_stability(model::VARModel; method=:fastica, n_bootstrap=999,
+    test_label_stability(model::VARModel; method=:fastica, n_boot=999,
                          rng) -> IdentifiabilityTestResult
 
 Residual-bootstrap diagnostic of shock **label stability**.
@@ -335,7 +335,7 @@ There is **no p-value**: this is a descriptive match-fraction, not a hypothesis 
 `identified` is `true` when the match fraction is at least 1/2.
 """
 function test_label_stability(model::VARModel{T}; method::Symbol=:fastica,
-                              n_bootstrap::Int=999,
+                              n_boot::Int=999,
                               rng::AbstractRNG=Random.default_rng(),
                               seed::Union{Integer,Nothing}=nothing,
                               transition_var=nothing,
@@ -350,7 +350,7 @@ function test_label_stability(model::VARModel{T}; method::Symbol=:fastica,
     n_id = 0
     n_ok = 0
     Y_init = model.Y[1:p, :]
-    for _ in 1:n_bootstrap
+    for _ in 1:n_boot
         try
             U_boot = _resample_residuals(model.U, :iid, rng)
             Y_boot = _simulate_var(Y_init, model.B, U_boot, T_eff + p)
@@ -367,12 +367,12 @@ function test_label_stability(model::VARModel{T}; method::Symbol=:fastica,
     end
     n_ok == 0 && return IdentifiabilityTestResult{T}(
         :label_stability, T(NaN), T(NaN), false,
-        Dict{Symbol, Any}(:method => method, :n_bootstrap => 0, :n_identity => 0,
+        Dict{Symbol, Any}(:method => method, :n_boot => 0, :n_identity => 0,
                           :match_fraction => T(NaN)))
     frac = T(n_id) / T(n_ok)
     IdentifiabilityTestResult{T}(:label_stability, frac, T(NaN), frac >= T(0.5),
                                   Dict{Symbol, Any}(:method => method,
-                                                     :n_bootstrap => n_ok,
+                                                     :n_boot => n_ok,
                                                      :n_identity => n_id,
                                                      :match_fraction => frac))
 end
@@ -1501,7 +1501,7 @@ function _nongaussian_restricted_lr(model::VARModel{T}, result::NonGaussianMLRes
 end
 
 """
-    test_overidentification(model, result; restrictions=nothing, n_bootstrap=999,
+    test_overidentification(model, result; restrictions=nothing, n_boot=999,
                             rng) -> IdentifiabilityTestResult
 
 Overidentification test for statistical and parametric SVARs.
@@ -1526,11 +1526,11 @@ With no extra restrictions a just-identified parametric fit returns p-value 1.
 """
 function test_overidentification(model::VARModel{T}, result::ICASVARResult{T};
                                   restrictions=nothing,
-                                  n_bootstrap::Int=999,
+                                  n_boot::Int=999,
                                   seed::Union{Integer,Nothing}=nothing,
                                   rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
-    stab = test_label_stability(model; method=result.method, n_bootstrap=n_bootstrap, rng=rng)
+    stab = test_label_stability(model; method=result.method, n_boot=n_boot, rng=rng)
     details = Dict{Symbol, Any}(stab.details)
     details[:fallback] = :label_stability
     details[:just_identified] = false
@@ -1542,7 +1542,7 @@ end
 
 function test_overidentification(model::VARModel{T}, result::NonGaussianMLResult{T};
                                   restrictions=nothing,
-                                  n_bootstrap::Int=999,
+                                  n_boot::Int=999,
                                   seed::Union{Integer,Nothing}=nothing,
                                   rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -1562,7 +1562,7 @@ end
 
 function test_overidentification(model::VARModel{T}, result::NonGaussianGMMResult{T};
                                   restrictions=nothing,
-                                  n_bootstrap::Int=999,
+                                  n_boot::Int=999,
                                   seed::Union{Integer,Nothing}=nothing,
                                   rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -1586,7 +1586,7 @@ end
 
 function test_overidentification(model::VARModel{T}, result::LewisTVVResult{T};
                                   restrictions=nothing,
-                                  n_bootstrap::Int=999,
+                                  n_boot::Int=999,
                                   seed::Union{Integer,Nothing}=nothing,
                                   rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -1614,7 +1614,7 @@ function test_overidentification(model::VARModel{T},
                                                 SmoothTransitionSVARResult{T},
                                                 ExternalVolatilitySVARResult{T}};
                                   restrictions=nothing,
-                                  n_bootstrap::Int=999,
+                                  n_boot::Int=999,
                                   seed::Union{Integer,Nothing}=nothing,
                                   rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -1632,7 +1632,7 @@ end
 
 function test_overidentification(model::VARModel{T}, result::SVARModel{T};
                                   restrictions=nothing,
-                                  n_bootstrap::Int=999,
+                                  n_boot::Int=999,
                                   seed::Union{Integer,Nothing}=nothing,
                                   rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -1641,7 +1641,7 @@ end
 
 function test_overidentification(model::VARModel{T}, result::SVECResult{T};
                                   restrictions=nothing,
-                                  n_bootstrap::Int=999,
+                                  n_boot::Int=999,
                                   seed::Union{Integer,Nothing}=nothing,
                                   rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -1670,7 +1670,7 @@ end
 
 function test_overidentification(result::SVARModel{T};
                                   restrictions=nothing,
-                                  n_bootstrap::Int=999,
+                                  n_boot::Int=999,
                                   seed::Union{Integer,Nothing}=nothing,
                                   rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)

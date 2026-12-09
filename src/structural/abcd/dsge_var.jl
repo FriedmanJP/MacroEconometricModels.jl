@@ -1954,7 +1954,7 @@ function historical_decomposition(
         m_s = VARModel(use_data, p, B_s, Matrix{T}(U_s), S_s, zero(T), zero(T), zero(T), post.varnames)
         L_u = Matrix{T}(safe_cholesky(Hermitian(S_s); silent=true))
         Q_s = Matrix{T}(robust_inv(L_u; silent=true) * B0_s)
-        shocks = compute_structural_shocks(m_s, Q_s)
+        shocks = structural_shocks(m_s, Q_s)
         Theta = _compute_structural_ma_coefficients(m_s, Q_s, h_eff)
         contrib = _compute_hd_contributions(shocks, Theta)
         init_c = _compute_initial_conditions(actual, contrib)

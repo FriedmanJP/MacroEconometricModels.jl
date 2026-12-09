@@ -78,7 +78,7 @@ function panic_test(X::AbstractMatrix{T};
         r_max = min(10, min(Td, N) - 1)
         r_max < 1 && throw(ArgumentError(
             "Panel too small for automatic factor selection"))
-        ic = ic_criteria(dX, r_max; standardize=true)
+        ic = select_factors(dX, r_max; standardize=true)
         max(1, ic.r_IC2)
     else
         r::Int

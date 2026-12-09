@@ -132,10 +132,10 @@ end
 
     @testset "LPImpulseResponse / LPFEVD / StructuralLP" begin
         lp = estimate_lp(Y, 1, FAST ? 4 : 6; lags=1)
-        lir = lp_irf(lp)
+        lir = irf(lp)
         _assert_consumers(lir, _assert_roundtrip(lir))
 
-        slp = structural_lp(Y, FAST ? 4 : 6; method=:cholesky, lags=1, var_lags=2)
+        slp = estimate_structural_lp(Y, FAST ? 4 : 6; method=:cholesky, lags=1, var_lags=2)
         slp2 = _assert_roundtrip(slp)
         _assert_consumers(slp, slp2)
         @test slp2.var_model isa VARModel{Float64}
@@ -143,14 +143,14 @@ end
         @test slp2.lp_models isa Vector{<:LPModel}
         @test length(slp2.lp_models) == length(slp.lp_models)
 
-        lf = lp_fevd(slp, FAST ? 4 : 6; method=:r2, n_boot=0)
+        lf = fevd(slp, FAST ? 4 : 6; method=:r2, n_boot=0)
         _assert_consumers(lf, _assert_roundtrip(lf))
     end
 
     @testset "VECM Granger + restriction test" begin
         Yci = cumsum(Y; dims=1)
         vecm = estimate_vecm(Yci, 2; rank=1)
-        vg = granger_causality_vecm(vecm, 1, 2)
+        vg = test_granger(vecm, 1, 2)
         @test vg isa VECMGrangerResult
         _assert_consumers(vg, _assert_roundtrip(vg))
 
@@ -166,8 +166,8 @@ end
 
     @testset "PVARStability / PVARTestResult" begin
         pd = _rser03_panel()
-        pv = estimate_pvar(pd, 1; steps=:twostep, collapse=true)
-        stab = pvar_stability(pv)
+        pv = estimate_pvar(pd, 1; steps=:two_step, collapse=true)
+        stab = check_stability(pv)
         _assert_consumers(stab, _assert_roundtrip(stab))
 
         j = pvar_hansen_j(pv)

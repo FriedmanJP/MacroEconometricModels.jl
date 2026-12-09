@@ -636,7 +636,7 @@ end
 
 _coef_nt(m::BVARPosterior; level::Real=default_ci_level(m)) =
     _bvar_posterior_nt(m.B_draws, m.p, m.n, m.varnames, level)
-_coef_nt(m::BayesianFAVAR; level::Real=default_ci_level(m)) =
+_coef_nt(m::BayesianFAVARPosterior; level::Real=default_ci_level(m)) =
     _bvar_posterior_nt(m.B_draws, m.p, m.n, m.varnames, level)
 _coef_nt(m::MFVARPosterior; level::Real=default_ci_level(m)) =
     _bvar_posterior_nt(m.B_draws, m.p, m.n, m.varnames, level)
@@ -1190,7 +1190,7 @@ const _V200_TABLE_TYPES = (
     ARCHModel, GARCHModel, EGARCHModel, GJRGARCHModel, IGARCHModel, APARCHModel,
     FIGARCHModel, FIEGARCHModel, CGARCHModel, GARCHMIDASModel, MGARCHModel, SVModel,
     MSModel, STARModel, ThresholdModel,
-    VECMModel, BVARPosterior, FAVARModel, BayesianFAVAR, TVPVARPosterior, MFVARPosterior,
+    VECMModel, BVARPosterior, FAVARModel, BayesianFAVARPosterior, TVPVARPosterior, MFVARPosterior,
     PVARModel, FactorModel, DynamicFactorModel, GeneralizedDynamicFactorModel,
     LPModel, LPIVModel, SmoothLPModel, StateLPModel, PropensityLPModel, StructuralLP,
     SVARModel, ProxySVARResult, GMMModel, SMMModel,

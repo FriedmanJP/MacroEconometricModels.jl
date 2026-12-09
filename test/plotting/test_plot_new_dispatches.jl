@@ -90,7 +90,7 @@ end
         _check_pdes06_plot(plot_result(qv; eq=2, conf_level=0.90))
 
         X_qf = randn(rng, 60, 8)
-        qf = estimate_qfavar(X_qf, [8], 1, 1, [0.25, 0.50, 0.75]; method=:twostep, seed=12)
+        qf = estimate_qfavar(X_qf, [8], 1, 1, [0.25, 0.50, 0.75]; method=:two_step, seed=12)
         _check_pdes06_plot(plot_result(qf))
         _check_pdes06_plot(plot_result(qf; view=:coefficients))
         @test_throws ArgumentError plot_result(qf; view=:bogus)

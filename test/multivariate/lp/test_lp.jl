@@ -36,7 +36,7 @@ using Random
         @test length(model.vcov) == horizon + 1
 
         # Extract IRF
-        result = lp_irf(model; conf_level=0.95)
+        result = irf(model; conf_level=0.95)
 
         @test result isa LPImpulseResponse
         @test size(result.values) == (horizon + 1, n)
@@ -65,7 +65,7 @@ using Random
         B0 = [0.5 0.0; 0.2 0.4]
         d = dgp_var(Xoshiro(11); A=A, B0=B0, T=2000)
         m = estimate_lp(d.Y, 1, 8; lags=4)
-        r = lp_irf(m)
+        r = irf(m)
         truth = true_var_irf(A, B0, 8)[:, :, 1] / B0[1, 1]
         @test maximum(abs, r.values - truth) < 0.1
         # Cumulative IRF tracks cumulative truth (sums amplify: bound 0.25).
@@ -143,13 +143,13 @@ using Random
         @test all(model.first_stage_F .> 100)
 
         # ... so every horizon passes the weak-IV threshold.
-        wk_test = weak_instrument_test(model; threshold=10.0)
+        wk_test = test_weak_instruments(model; threshold=10.0)
         @test haskey(wk_test, :F_stats)
         @test haskey(wk_test, :passes_threshold)
         @test all(wk_test[:passes_threshold])
 
         # Extract IRF: impact ≈ θ = 1 (probed 1.042).
-        result = lp_iv_irf(model)
+        result = irf(model)
         @test result isa LPImpulseResponse
         @test result.values[1, 2] ≈ 1.0 atol=0.2
     end
@@ -160,7 +160,7 @@ using Random
         # on this draw — LP-IV variance grows with h, hence h ≤ 2, atol 0.2).
         d = dgp_lp_iv(Xoshiro(21); T=2000)
         m = estimate_lp_iv(d.Y, 1, d.Z, 4; lags=2)
-        r = lp_iv_irf(m)
+        r = irf(m)
         @test [r.values[h + 1, 2] for h in 0:2] ≈ [1.0 * 0.5^h for h in 0:2] atol=0.2
         # First stage within a factor of the population F = (T−2)·π₁² ≈ 4495
         # (probed ≈ 5040; the lag controls shift it mildly).
@@ -223,7 +223,7 @@ using Random
 
         # Estimate standard LP for comparison
         std_model = estimate_lp(Y, 1, horizon; lags=4)
-        std_irf = lp_irf(std_model)
+        std_irf = irf(std_model)
 
         # Estimate smooth LP
         smooth_model = estimate_smooth_lp(Y, 1, horizon; degree=3, n_knots=4, lambda=1.0)
@@ -237,7 +237,7 @@ using Random
         @test size(basis.basis_matrix, 1) == horizon + 1
 
         # Smoothed IRF should have similar pattern but smoother
-        smooth_result = smooth_lp_irf(smooth_model)
+        smooth_result = irf(smooth_model)
         @test smooth_result isa LPImpulseResponse
 
         # Smooth SE should generally be smaller (variance reduction)
@@ -276,7 +276,7 @@ using Random
         @test all(0 .<= model.state.F_values .<= 1)
 
         # Extract regime-specific IRFs
-        irf_result = state_irf(model; regime=:both)
+        irf_result = irf(model; regime=:both)
         @test haskey(irf_result, :expansion)
         @test haskey(irf_result, :recession)
         @test haskey(irf_result, :difference)
@@ -300,7 +300,7 @@ using Random
         nrej_size = map(31:35) do s
             d = dgp_state_dependent_var(Xoshiro(s); T=1200)
             m = estimate_state_lp(d.Y, 1, d.z, 6; gamma=10.0, threshold=0.0, lags=2)
-            r = state_irf(m; regime=:both)
+            r = irf(m; regime=:both)
             @test all(r[:expansion].values[2:4, 1] .> r[:recession].values[2:4, 1])
             dt = test_regime_difference(m)
             # Power where the LP difference test has power: h = 1..2 (p ≈
@@ -371,11 +371,11 @@ using Random
         @test haskey(diag, :balance)
 
         # Extract IRF
-        result = propensity_irf(model)
+        result = irf(model)
         @test result isa LPImpulseResponse
 
         # Test doubly robust estimator
-        dr_model = doubly_robust_lp(Y, treatment, X, horizon; lags=2)
+        dr_model = estimate_doubly_robust_lp(Y, treatment, X, horizon; lags=2)
         @test dr_model isa PropensityLPModel
         @test dr_model.ate[1, 1] ≈ 0.5 atol=0.2
     end
@@ -395,8 +395,8 @@ using Random
         for t in 2:T_p
             Yp[t, 1] = 0.8 * Yp[t-1, 1] + 0.5 * Xp[t, 1] + Dp[t] * 1.0 + randn(rng)
         end
-        m_nw = doubly_robust_lp(Yp, Dp, Xp, H_p; lags=2, cov_type=:newey_west)
-        m_wh = doubly_robust_lp(Yp, Dp, Xp, H_p; lags=2, cov_type=:white)
+        m_nw = estimate_doubly_robust_lp(Yp, Dp, Xp, H_p; lags=2, cov_type=:newey_west)
+        m_wh = estimate_doubly_robust_lp(Yp, Dp, Xp, H_p; lags=2, cov_type=:white)
         # T159: kept — SE level is pinned by ≥0 plus the HAC-vs-White reldiff below
         # (which caught a real bug: pre-fix both paths returned identical SEs).
         @test all(isfinite, m_nw.ate_se)
@@ -442,7 +442,7 @@ using Random
 
         # Estimate both
         ipw_model = estimate_propensity_lp(Y_dr, D_dr, X_dr, h_dr; lags=2)
-        dr_model = doubly_robust_lp(Y_dr, D_dr, X_dr, h_dr; lags=2)
+        dr_model = estimate_doubly_robust_lp(Y_dr, D_dr, X_dr, h_dr; lags=2)
 
         @test ipw_model isa PropensityLPModel
         @test dr_model isa PropensityLPModel
@@ -563,12 +563,12 @@ using Random
         Y1 = dgp_var(Xoshiro(11111); A=A_rep, B0=Matrix{Float64}(I, 2, 2),
                      T=150).Y
         model1 = estimate_lp(Y1, 1, 10; lags=2)
-        irf1 = lp_irf(model1)
+        irf1 = irf(model1)
 
         Y2 = dgp_var(Xoshiro(11111); A=A_rep, B0=Matrix{Float64}(I, 2, 2),
                      T=150).Y
         model2 = estimate_lp(Y2, 1, 10; lags=2)
-        irf2 = lp_irf(model2)
+        irf2 = irf(model2)
 
         @test irf1.values ≈ irf2.values
         @test irf1.se ≈ irf2.se
@@ -590,7 +590,7 @@ using Random
         @test model_nc isa LPModel
         @test all(isfinite.(model_nc.B[1]))  # T159: (see note above)
 
-        irf_nc = lp_irf(model_nc)
+        irf_nc = irf(model_nc)
         @test all(isfinite.(irf_nc.values))  # T159: (see note above)
     end
 
@@ -604,14 +604,14 @@ using Random
         @test model_h1 isa LPModel
         @test model_h1.horizon == 1
 
-        irf_h1 = lp_irf(model_h1)
+        irf_h1 = irf(model_h1)
         @test size(irf_h1.values, 1) == 2  # h=0 and h=1
 
         # Larger horizon
         model_h20 = estimate_lp(Y_h, 1, 20; lags=2)
         @test model_h20 isa LPModel
 
-        irf_h20 = lp_irf(model_h20)
+        irf_h20 = irf(model_h20)
         @test size(irf_h20.values, 1) == 21
     end
 
@@ -622,7 +622,7 @@ using Random
                        T=T_ci).Y
 
         model_ci = estimate_lp(Y_ci, 1, 10; lags=2, cov_type=:newey_west)
-        irf_ci = lp_irf(model_ci; conf_level=0.95)
+        irf_ci = irf(model_ci; conf_level=0.95)
 
         # CI ordering: lower ≤ point ≤ upper
         @test all(irf_ci.ci_lower .<= irf_ci.values)
@@ -633,8 +633,8 @@ using Random
         @test all(ci_width .>= 0)
 
         # Different confidence levels should give different widths
-        irf_90 = lp_irf(model_ci; conf_level=0.90)
-        irf_68 = lp_irf(model_ci; conf_level=0.68)
+        irf_90 = irf(model_ci; conf_level=0.90)
+        irf_68 = irf(model_ci; conf_level=0.68)
 
         # 95% CI should be wider than 90%, which should be wider than 68%
         width_95 = mean(irf_ci.ci_upper - irf_ci.ci_lower)
@@ -652,7 +652,7 @@ using Random
                         T=T_cum).Y
 
         model_cum = estimate_lp(Y_cum, 1, 10; lags=2)
-        irf_std = lp_irf(model_cum)
+        irf_std = irf(model_cum)
         irf_cum = cumulative_irf(irf_std)
 
         # Cumulative IRF should have same size
@@ -673,7 +673,7 @@ using Random
         @test model_weak isa LPIVModel
 
         # Weak instrument test should detect weakness
-        wk_test = weak_instrument_test(model_weak; threshold=10.0)
+        wk_test = test_weak_instruments(model_weak; threshold=10.0)
         @test haskey(wk_test, :F_stats)
         @test haskey(wk_test, :passes_threshold)
         # passes_threshold is false at ALL horizons on the typical stream,
@@ -684,7 +684,7 @@ using Random
         maxFs = map(66666:66672) do s
             dd = dgp_lp_iv(Xoshiro(s); T=200, pi1=0.1)
             mm = estimate_lp_iv(dd.Y, 1, dd.Z, 5; lags=2)
-            maximum(weak_instrument_test(mm; threshold=10.0)[:F_stats])
+            maximum(test_weak_instruments(mm; threshold=10.0)[:F_stats])
         end
         @test median(maxFs) < 10.0
     end
@@ -713,7 +713,7 @@ using Random
         @test MacroEconometricModels.n_instruments(model_sar) == 2
 
         # Sargan test for overidentification
-        sargan_result = MacroEconometricModels.sargan_test(model_sar, 0)
+        sargan_result = MacroEconometricModels.test_sargan(model_sar, 0)
         @test haskey(sargan_result, :J_stat)
         @test haskey(sargan_result, :p_value)
         @test haskey(sargan_result, :df)
@@ -761,7 +761,7 @@ using Random
             Y_just[t, 2] = 0.3 * Y_just[t-1, 2] + 0.5 * shock_just[t] + randn(rng)
         end
         model_just = estimate_lp_iv(Y_just, 1, Z_just, 3; lags=2)
-        sargan_just = MacroEconometricModels.sargan_test(model_just, 0)
+        sargan_just = MacroEconometricModels.test_sargan(model_just, 0)
         @test sargan_just.valid == false
     end
 
@@ -815,7 +815,7 @@ using Random
         @test issymmetric(Sig)
 
         # (1) Consistency/degenerate: the diagonal reproduces the per-horizon LP beta_se^2.
-        lp_res = MacroEconometricModels.lp_irf(MacroEconometricModels.estimate_lp(Y_sc, 1, H; lags=2))
+        lp_res = MacroEconometricModels.irf(MacroEconometricModels.estimate_lp(Y_sc, 1, H; lags=2))
         bse = lp_res.se[:, 1]
         @test diag(Sig) ≈ bse .^ 2 atol=1e-10
 
@@ -927,8 +927,8 @@ using Random
             Y_lab[t, 1] = rho * Y_lab[t-1, 1] + randn(rng)
         end
         m_lab = estimate_state_lp(Y_lab, 1, z_lab, 6; gamma=3.0, threshold=0.0, lags=1)
-        irf_e = state_irf(m_lab; regime=:expansion)
-        irf_r = state_irf(m_lab; regime=:recession)
+        irf_e = irf(m_lab; regime=:expansion)
+        irf_r = irf(m_lab; regime=:recession)
         @test sum(irf_e.values) > sum(irf_r.values)
     end
 
@@ -945,7 +945,7 @@ using Random
 
         # Test NLLS method (now uses Optim.NelderMead)
         result_nlls = MacroEconometricModels.estimate_transition_params(
-            z_st, Y_st, 1; method=:nlls, c_init=:median
+            Y_st, 1, z_st; method=:nlls, c_init=:median
         )
         @test haskey(result_nlls, :gamma)
         @test haskey(result_nlls, :c)
@@ -956,7 +956,7 @@ using Random
 
         # Test grid search method
         result_grid = MacroEconometricModels.estimate_transition_params(
-            z_st, Y_st, 1; method=:grid_search, c_init=:mean
+            Y_st, 1, z_st; method=:grid_search, c_init=:mean
         )
         @test haskey(result_grid, :gamma)
         @test haskey(result_grid, :c)
@@ -997,7 +997,7 @@ using Random
         @test abs(ssr_lo - ssr_hi) > 1e-3 * abs(ssr_lo)
 
         # (ii) :grid_search actually minimizes that objective over its internal grid.
-        res_grid_dd = MacroEconometricModels.estimate_transition_params(z_dd, Y_dd, 1;
+        res_grid_dd = MacroEconometricModels.estimate_transition_params(Y_dd, 1, z_dd;
                                                                         method=:grid_search, lags=2)
         gamma_grid = collect(range(0.5, 5.0, length=20))
         c_grid = quantile(z_dd, range(0.1, 0.9, length=20))
@@ -1009,7 +1009,7 @@ using Random
         @test res_grid_dd.gamma == best_gamma
 
         # (iii) :nlls no longer returns gamma_init and is at least as good as the grid.
-        res_nlls_dd = MacroEconometricModels.estimate_transition_params(z_dd, Y_dd, 1;
+        res_nlls_dd = MacroEconometricModels.estimate_transition_params(Y_dd, 1, z_dd;
                                                                         method=:nlls, gamma_init=1.5, lags=2)
         @test res_nlls_dd.gamma != 1.5
         ssr_nlls_dd = MacroEconometricModels._state_lp_transition_ssr(z_dd, Y_dd, 1,
@@ -1020,7 +1020,7 @@ using Random
         # fit mechanically and (γ, c) is unidentified — this must error, not silently guess.
         Y_uni = reshape(Y_dd[:, 1], :, 1)
         @test_throws ArgumentError MacroEconometricModels.estimate_transition_params(
-            z_dd, Y_uni, 1; method=:nlls, lags=2)
+            Y_uni, 1, z_dd; method=:nlls, lags=2)
         @test_throws ArgumentError estimate_state_lp(Y_uni, 1, z_dd, 4)
     end
 
@@ -1103,14 +1103,14 @@ using Random
         model_reg = estimate_state_lp(Y_reg, 1, z_std, 8; gamma=1.5, threshold=0.0, lags=2)
 
         # Test individual regime IRF extraction
-        irf_exp = state_irf(model_reg; regime=:expansion)
+        irf_exp = irf(model_reg; regime=:expansion)
         @test haskey(irf_exp, :values)
         @test irf_exp.regime == :expansion
 
-        irf_rec = state_irf(model_reg; regime=:recession)
+        irf_rec = irf(model_reg; regime=:recession)
         @test irf_rec.regime == :recession
 
-        irf_diff = state_irf(model_reg; regime=:difference)
+        irf_diff = irf(model_reg; regime=:difference)
         @test irf_diff.regime == :difference
 
         # Test regime difference test across all horizons
@@ -1210,7 +1210,7 @@ using Random
         # Test with White covariance
         model_white = estimate_lp(Y_cov, 1, 8; lags=2, cov_type=:white)
         @test model_white isa LPModel
-        irf_white = lp_irf(model_white)
+        irf_white = irf(model_white)
         # T159: SEs are sqrt(diag) ≥ 0 (degenerate h=0 cell is ≈1e-17, hence ≥ not >);
         # analytical bands bracket the estimates.
         @test all(isfinite.(irf_white.se)) && all(irf_white.se .>= 0)
@@ -1219,7 +1219,7 @@ using Random
         # Test with Newey-West and custom bandwidth
         model_nw = estimate_lp(Y_cov, 1, 8; lags=2, cov_type=:newey_west, bandwidth=5)
         @test model_nw isa LPModel
-        irf_nw = lp_irf(model_nw)
+        irf_nw = irf(model_nw)
         @test all(isfinite.(irf_nw.se)) && all(irf_nw.se .>= 0)   # T159: sqrt(diag) ≥ 0 (degenerate cell ≈1e-17)
         @test all(irf_nw.ci_lower .<= irf_nw.values .<= irf_nw.ci_upper)
     end
@@ -1292,9 +1292,9 @@ using Random
         for model in models
             @test model isa LPModel
             @test model.horizon == horizon
-            irf = lp_irf(model)
-            @test irf isa LPImpulseResponse
-            @test size(irf.values, 1) == horizon + 1
+            ir = irf(model)
+            @test ir isa LPImpulseResponse
+            @test size(ir.values, 1) == horizon + 1
         end
     end
 
@@ -1317,10 +1317,10 @@ using Random
 
         # Compare with single-shock estimates
         model_single = estimate_lp(Y_multi, 1, horizon; lags=2)
-        irf_single = lp_irf(model_single)
+        irf_single = irf(model_single)
 
         # IRFs from multi should match single-shock estimates
-        irf_multi_first = lp_irf(models[1])
+        irf_multi_first = irf(models[1])
         @test size(irf_multi_first.values) == size(irf_single.values)
         # The IRFs should be identical since same shock variable
         @test irf_multi_first.values ≈ irf_single.values atol=1e-10
@@ -1546,7 +1546,7 @@ using Random
 
         model_dk = estimate_lp(Y_dk, 1, 8; lags=2, cov_type=:driscoll_kraay, bandwidth=5)
         @test model_dk isa LPModel
-        irf_dk = lp_irf(model_dk)
+        irf_dk = irf(model_dk)
         @test all(isfinite.(irf_dk.se)) && all(irf_dk.se .>= 0)   # T159: sqrt(diag) ≥ 0; bracketing below pins the bands
         @test all(irf_dk.ci_lower .<= irf_dk.values)
         @test all(irf_dk.values .<= irf_dk.ci_upper)
@@ -1583,7 +1583,7 @@ using Random
         model_h1 = estimate_lp(Y_edge, 1, 1; lags=2)
         @test model_h1.horizon == 1
         @test length(model_h1.B) == 2  # h=0 and h=1
-        irf_h1 = lp_irf(model_h1)
+        irf_h1 = irf(model_h1)
         @test size(irf_h1.values) == (2, 2)
 
         # Subset of response variables
@@ -1604,12 +1604,12 @@ using Random
 
         # Single-regime returns have :values key
         for regime in [:expansion, :recession, :difference]
-            irf_r = state_irf(state_model; regime=regime)
+            irf_r = irf(state_model; regime=regime)
             @test irf_r isa NamedTuple
             @test haskey(irf_r, :values)
         end
         # :both returns nested NamedTuple with :expansion, :recession, :difference
-        irf_both = state_irf(state_model; regime=:both)
+        irf_both = irf(state_model; regime=:both)
         @test irf_both isa NamedTuple
         @test haskey(irf_both, :expansion)
         @test haskey(irf_both, :recession)
@@ -1647,7 +1647,7 @@ using Random
         @test diag_result isa NamedTuple
 
         # Propensity IRF
-        irf_p = propensity_irf(model_p)
+        irf_p = irf(model_p)
         @test irf_p isa LPImpulseResponse
     end
 
@@ -1666,7 +1666,7 @@ using Random
         Y_sm = randn(rng, 200, 2)
         model_sm = estimate_smooth_lp(Y_sm, 1, 8; degree=3, n_knots=4, lambda=10.0)
         @test model_sm isa SmoothLPModel
-        irf_sm = smooth_lp_irf(model_sm)
+        irf_sm = irf(model_sm)
         @test irf_sm isa LPImpulseResponse
     end
 
@@ -1702,7 +1702,7 @@ using Random
 
         horizon = 15
         model_hab = estimate_lp(Y_hab, 1, horizon; lags=2, cov_type=:newey_west)
-        irf_hab = lp_irf(model_hab; conf_level=0.95)
+        irf_hab = irf(model_hab; conf_level=0.95)
 
         # SEs should be finite and positive
         @test all(irf_hab.se .> 0)
@@ -1725,17 +1725,17 @@ using Random
         # the floor's purpose (long-horizon coverage) is covered by the
         # no-collapse assertions above and the bootstrap-bands testset below.
         model_low_bw = estimate_lp(Y_hab, 1, horizon; lags=2, cov_type=:newey_west, bandwidth=2)
-        irf_low_bw = lp_irf(model_low_bw; conf_level=0.95)
+        irf_low_bw = irf(model_low_bw; conf_level=0.95)
         @test all(isfinite.(irf_low_bw.se)) && all(irf_low_bw.se .>= 0)   # T159: sqrt(diag) ≥ 0
 
         # With manual bandwidth, _lp_robust_vcov should pass through unchanged
         model_fixed = estimate_lp(Y_hab, 1, horizon; lags=2, cov_type=:newey_west, bandwidth=5)
-        irf_fixed = lp_irf(model_fixed; conf_level=0.95)
+        irf_fixed = irf(model_fixed; conf_level=0.95)
         @test all(isfinite.(irf_fixed.se)) && all(irf_fixed.se .>= 0)   # T159: sqrt(diag) ≥ 0
 
         # White estimator should still work (passthrough)
         model_white = estimate_lp(Y_hab, 1, horizon; lags=2, cov_type=:white)
-        irf_white = lp_irf(model_white; conf_level=0.95)
+        irf_white = irf(model_white; conf_level=0.95)
         @test all(isfinite.(irf_white.se)) && all(irf_white.se .>= 0)   # T159: sqrt(diag) ≥ 0 (degenerate cell ≈1e-17)
 
         # Cumulative IRF CI: cumsum of point estimates implies monotone growth of CI
@@ -1761,7 +1761,7 @@ using Random
 
         horizon = 10
         model_ivh = estimate_lp_iv(Y_ivh, 1, Z_ivh, horizon; lags=2)
-        irf_ivh = lp_iv_irf(model_ivh)
+        irf_ivh = irf(model_ivh)
 
         # SEs should be positive and finite
         @test all(irf_ivh.se .> 0)
@@ -1782,7 +1782,7 @@ using Random
 
         horizon = 8
         model_slh = estimate_state_lp(Y_slh, 1, state_slh, horizon; lags=2, gamma=1.5)
-        irf_slh = state_irf(model_slh; regime=:expansion)
+        irf_slh = irf(model_slh; regime=:expansion)
 
         # SEs should be finite and positive
         @test all(irf_slh.se .> 0)
@@ -1990,11 +1990,11 @@ end
     Y = dgp_var(rng; A=[0.6 0.1; 0.2 0.5], B0=Matrix{Float64}(I, 2, 2),
                 T=300).Y
     m = estimate_lp(Y, 1, 8; lags=2)
-    a = lp_irf(m)
+    a = irf(m)
 
     @testset "bands change, point estimates do not" begin
         for sch in (:wild, :block, :iid)
-            b = lp_irf(m; ci_method=:bootstrap, bootstrap=sch, n_boot=200, seed=1)
+            b = irf(m; ci_method=:bootstrap, bootstrap=sch, n_boot=200, seed=1)
             # Only the bands are bootstrapped — the reported IRF and SEs stay analytical, so
             # switching ci_type can never move the estimate itself.
             @test b.values == a.values
@@ -2009,7 +2009,7 @@ end
     @testset "bands bracket the point estimate and roughly match the analytical ones" begin
         # A correctly-centred fixed-design bootstrap should land in the same neighbourhood as
         # the HAC bands on well-behaved homoskedastic data — a sanity check, not an identity.
-        b = lp_irf(m; ci_method=:bootstrap, bootstrap=:wild, n_boot=500, seed=2)
+        b = irf(m; ci_method=:bootstrap, bootstrap=:wild, n_boot=500, seed=2)
         # The h=0 own-shock cell is a point mass: the response is mechanically 1, so
         # every bootstrap replicate returns it and the band collapses to a width of
         # 6.7e-16 around 1.0. Whether the ordering holds there is decided at 1 ulp
@@ -2024,12 +2024,12 @@ end
     end
 
     @testset "reproducibility and validation" begin
-        @test lp_irf(m; ci_method=:bootstrap, n_boot=100, seed=7).ci_lower ==
-              lp_irf(m; ci_method=:bootstrap, n_boot=100, seed=7).ci_lower
-        @test_throws ArgumentError lp_irf(m; ci_method=:bogus)
-        @test_throws ArgumentError lp_irf(m; ci_method=:bootstrap, bootstrap=:bogus, n_boot=10)
+        @test irf(m; ci_method=:bootstrap, n_boot=100, seed=7).ci_lower ==
+              irf(m; ci_method=:bootstrap, n_boot=100, seed=7).ci_lower
+        @test_throws ArgumentError irf(m; ci_method=:bogus)
+        @test_throws ArgumentError irf(m; ci_method=:bootstrap, bootstrap=:bogus, n_boot=10)
         # the convenience one-shot form forwards the options
-        c = lp_irf(Y, 1, 6; lags=2, ci_method=:bootstrap, bootstrap=:block, n_boot=100, seed=4)
+        c = irf(estimate_lp(Y, 1, 6; lags=2); ci_method=:bootstrap, bootstrap=:block, n_boot=100, seed=4)
         # T159: kept — the ordering passes a −Inf lower bound, so finiteness is meaningful.
         @test all(isfinite, c.ci_lower) && all(c.ci_lower .<= c.ci_upper)
         @test size(c.ci_lower, 1) == 7

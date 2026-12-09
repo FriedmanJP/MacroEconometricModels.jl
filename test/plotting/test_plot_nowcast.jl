@@ -22,7 +22,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     @testset "NowcastResult (default)" begin
         nM, nQ = 4, 1
         Y = randn(Random.Xoshiro(70), 100, nM + nQ); Y[end, end] = NaN
-        nr = nowcast(nowcast_dfm(Y, nM, nQ; r=2, p=1))
+        nr = nowcast(estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1))
         p = plot_result(nr)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Nowcast", p.html)
@@ -31,7 +31,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     @testset "NowcastResult view=:default with DFM factors" begin
         nM, nQ = 4, 1
         Y = randn(Random.Xoshiro(70), 100, nM + nQ); Y[end, end] = NaN
-        nr = nowcast(nowcast_dfm(Y, nM, nQ; r=2, p=1))
+        nr = nowcast(estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1))
         p = plot_result(nr; view=:default)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Factor 1", p.html) && occursin("Factor 2", p.html)
@@ -41,7 +41,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
         nM, nQ = 4, 1
         Y = randn(Random.Xoshiro(77), 100, nM + nQ)
         Y[end, end] = NaN; Y[end-1:end, 3] .= NaN
-        nr = nowcast(nowcast_dfm(Y, nM, nQ; r=2, p=1))
+        nr = nowcast(estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1))
         p = plot_result(nr; view=:heatmap)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("interpolateRdBu", p.html)        # diverging z-score ramp
@@ -51,7 +51,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     @testset "NowcastResult view=:contributions" begin
         nM, nQ = 4, 1
         Y = randn(Random.Xoshiro(71), 100, nM + nQ); Y[end, end] = NaN
-        nr = nowcast(nowcast_dfm(Y, nM, nQ; r=2, p=1))
+        nr = nowcast(estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1))
         p = plot_result(nr; view=:contributions)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Contribution", p.html) || occursin("contribution", p.html)
@@ -60,12 +60,12 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     @testset "NowcastResult view guards (C5)" begin
         rng = Random.Xoshiro(72)
         Y = randn(rng, 60, 4); Y[55:60, 3:4] .= NaN
-        nr_bvar = nowcast(nowcast_bvar(Y, 2, 2; lags=2, max_iter=20))
+        nr_bvar = nowcast(estimate_nowcast_bvar(Y, 2, 2; lags=2, max_iter=20))
         @test_throws ArgumentError plot_result(nr_bvar; view=:contributions)  # DFM-only view
 
         nM, nQ = 4, 1
         Y2 = randn(Random.Xoshiro(73), 100, nM + nQ); Y2[end, end] = NaN
-        nr = nowcast(nowcast_dfm(Y2, nM, nQ; r=2, p=1))
+        nr = nowcast(estimate_nowcast_dfm(Y2, nM, nQ; r=2, p=1))
         @test_throws ArgumentError plot_result(nr; view=:bad)
     end
 
@@ -75,7 +75,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     @testset "NowcastNews (default)" begin
         X_old = randn(100, 5); X_old[end, end] = NaN
         X_new = copy(X_old); X_new[end, end] = 0.5
-        nn = nowcast_news(X_new, X_old, nowcast_dfm(X_old, 4, 1; r=2, p=1), 5)
+        nn = nowcast_news(estimate_nowcast_dfm(X_old, 4, 1; r=2, p=1), X_old, X_new, 5)
         p = plot_result(nn)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("News", p.html) || occursin("news", p.html)
@@ -84,7 +84,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     @testset "NowcastNews view=:groups (group_names live)" begin
         X_old = randn(Random.Xoshiro(55), 100, 5); X_old[end, end] = NaN
         X_new = copy(X_old); X_new[end, end] = 0.5
-        nn = nowcast_news(X_new, X_old, nowcast_dfm(X_old, 4, 1; r=2, p=1), 5;
+        nn = nowcast_news(estimate_nowcast_dfm(X_old, 4, 1; r=2, p=1), X_old, X_new, 5;
                           groups=[1, 1, 2, 2, 3],
                           group_names=["Industry", "Retail", "GDP"])
         p = plot_result(nn; view=:groups)
@@ -95,7 +95,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     @testset "NowcastNews view=:individual" begin
         X_old = randn(Random.Xoshiro(56), 100, 5); X_old[98:100, 1:2] .= NaN
         X_new = copy(X_old); X_new[98:100, 1:2] .= randn(Random.Xoshiro(57), 3, 2)
-        nn = nowcast_news(X_new, X_old, nowcast_dfm(X_old, 4, 1; r=2, p=1), 5)
+        nn = nowcast_news(estimate_nowcast_dfm(X_old, 4, 1; r=2, p=1), X_old, X_new, 5)
         p = plot_result(nn; view=:individual)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Impact", p.html)
@@ -104,7 +104,7 @@ isdefined(@__MODULE__, :check_plot) || include(joinpath(@__DIR__, "plot_test_hel
     @testset "NowcastNews unknown view → ArgumentError (C5)" begin
         X_old = randn(Random.Xoshiro(58), 100, 5); X_old[end, end] = NaN
         X_new = copy(X_old); X_new[end, end] = 0.5
-        nn = nowcast_news(X_new, X_old, nowcast_dfm(X_old, 4, 1; r=2, p=1), 5)
+        nn = nowcast_news(estimate_nowcast_dfm(X_old, 4, 1; r=2, p=1), X_old, X_new, 5)
         @test_throws ArgumentError plot_result(nn; view=:nonexistent)
     end
 end

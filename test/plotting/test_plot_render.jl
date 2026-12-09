@@ -1494,7 +1494,7 @@ end
         @test occursin("2000Q1", p_x13.html)
 
         X_nc = randn(rng, 24, 4)
-        nc_mod = nowcast_dfm(X_nc, 3, 1; r=1, p=1)
+        nc_mod = estimate_nowcast_dfm(X_nc, 3, 1; r=1, p=1)
         nr = NowcastResult{Float64}(nc_mod, X_nc, 4, 0.5, 0.6, :dfm, qdates[1:24])
         p_nr = plot_result(nr)
         check_plot(p_nr); assert_all_json_valid(p_nr)

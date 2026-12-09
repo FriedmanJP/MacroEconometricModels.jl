@@ -212,8 +212,8 @@ function irf(model::VARModel{T}, horizon::Int;
             method === :narrative && isnothing(narrative_check) &&
                 throw(ArgumentError("Need check_func and narrative_check for narrative"))
             s = method === :sign ?
-                identify_sign(model, horizon, check_func; max_draws=max_draws, store_all=true, rng=rng) :
-                identify_narrative(model, horizon, check_func, narrative_check; max_draws=max_draws, store_all=true, rng=rng)
+                identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
+                identify_narrative(model, check_func, narrative_check, horizon; max_draws=max_draws, store_all=true, rng=rng)
             med = irf_median(s)
             lo, hi = irf_bounds(s; quantiles=((1 - conf_level)/2, 1 - (1 - conf_level)/2))
             draws = s.irf_draws
@@ -725,13 +725,40 @@ Extract the impulse response object from a structural LP result.
 """
 irf(slp::StructuralLP) = slp.irf
 
+function irf(slp::StructuralLP{T}, horizon::Int) where {T<:AbstractFloat}
+    H_max = slp.irf.horizon
+    (1 <= horizon <= H_max) || throw(ArgumentError(
+        "horizon must be in 1:$H_max for StructuralLP, got $horizon"))
+    horizon == H_max && return slp.irf
+    r = slp.irf
+    draws = r._draws === nothing ? nothing : r._draws[:, 1:horizon, :, :]
+    ImpulseResponse{T}(
+        r.values[1:horizon, :, :], r.ci_lower[1:horizon, :, :], r.ci_upper[1:horizon, :, :],
+        horizon, copy(r.variables), copy(r.shocks), r.ci_type, draws, r._conf_level;
+        manifest=r.manifest,
+    )
+end
+
 # =============================================================================
 # Local Projection IRF
 # =============================================================================
 
+function _slice_lp_irf(res::LPImpulseResponse{T}, horizon::Int) where {T<:AbstractFloat}
+    (0 <= horizon <= res.horizon) || throw(ArgumentError(
+        "horizon must be in 0:$(res.horizon), got $horizon"))
+    horizon == res.horizon && return res
+    idx = 1:(horizon + 1)
+    LPImpulseResponse{T}(
+        res.values[idx, :], res.ci_lower[idx, :], res.ci_upper[idx, :],
+        res.se[idx, :], horizon, copy(res.response_vars), res.shock_var,
+        res.cov_type, res.conf_level,
+    )
+end
+
 """
-    lp_irf(model::LPModel{T}; conf_level=DEFAULT_CI_MACRO, ci_method=:analytical, bootstrap=:wild, …)
+    irf(model::LPModel{T}; conf_level=DEFAULT_CI_MACRO, ci_method=:analytical, bootstrap=:wild, …)
         -> LPImpulseResponse{T}
+    irf(model::LPModel{T}, horizon::Int; ...) -> LPImpulseResponse{T}
 
 Extract impulse response functions with confidence intervals from an LP model.
 
@@ -754,11 +781,11 @@ Extract impulse response functions with confidence intervals from an LP model.
 The point estimates and standard errors are the analytical ones in both cases; only the
 bands change, so switching `ci_method` never moves the reported IRF.
 """
-function lp_irf(model::LPModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
-                ci_method::Symbol=:analytical, bootstrap::Symbol=:wild,
-                block_length::Int=0, wild_dist::Symbol=:rademacher,
-                n_boot::Int=500, seed::Union{Integer,Nothing}=nothing,
-                rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+function irf(model::LPModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
+             ci_method::Symbol=:analytical, bootstrap::Symbol=:wild,
+             block_length::Int=0, wild_dist::Symbol=:rademacher,
+             n_boot::Int=500, seed::Union{Integer,Nothing}=nothing,
+             rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
     ci_method in (:analytical, :bootstrap) || throw(ArgumentError(
         "ci_method must be :analytical or :bootstrap; got :$ci_method"))
@@ -785,6 +812,10 @@ function lp_irf(model::LPModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
     LPImpulseResponse{T}(irf_data.values, ci_lower, ci_upper,
                          irf_data.se, model.horizon, response_names, shock_name,
                          cov_type_sym, T(conf_level))
+end
+
+function irf(model::LPModel{T}, horizon::Int; kwargs...) where {T<:AbstractFloat}
+    _slice_lp_irf(irf(model; kwargs...), horizon)
 end
 
 """
@@ -834,23 +865,6 @@ function _lp_irf_bootstrap_bands(model::LPModel{T}, conf_level::T, reps::Int,
         end
     end
     return (ci_lower, ci_upper)
-end
-
-"""
-    lp_irf(Y::AbstractMatrix, shock_var::Int, horizon::Int; kwargs...) -> LPImpulseResponse
-
-Convenience function: estimate LP and extract IRF in one call.
-"""
-function lp_irf(Y::AbstractMatrix, shock_var::Int, horizon::Int;
-                conf_level::Real=DEFAULT_CI_MACRO,
-                ci_method::Symbol=:analytical, bootstrap::Symbol=:wild, block_length::Int=0,
-                wild_dist::Symbol=:rademacher, n_boot::Int=500,
-                seed::Union{Integer,Nothing}=nothing,
-                rng::AbstractRNG=Random.default_rng(), kwargs...)
-    _validate_conf_level(conf_level)
-    model = estimate_lp(Y, shock_var, horizon; kwargs...)
-    lp_irf(model; conf_level=conf_level, ci_method=ci_method, bootstrap=bootstrap,
-           block_length=block_length, wild_dist=wild_dist, n_boot=n_boot, seed=seed, rng=rng)
 end
 
 # =============================================================================

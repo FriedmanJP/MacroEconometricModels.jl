@@ -13,7 +13,7 @@ end
 
     @testset "LPImpulseResponse" begin
         lp = estimate_lp(Y, 1, 6; lags=1)
-        lir = lp_irf(lp)
+        lir = irf(lp)
         lir2 = _assert_roundtrip(lir)
         _assert_consumers(lir, lir2)
         @test lir2.shock_var == lir.shock_var
@@ -21,7 +21,7 @@ end
     end
 
     @testset "StructuralLP nested VARModel / LPModel / ImpulseResponse" begin
-        slp = structural_lp(Y, 6; method=:cholesky, lags=1, var_lags=2)
+        slp = estimate_structural_lp(Y, 6; method=:cholesky, lags=1, var_lags=2)
         slp2 = _assert_roundtrip(slp)
         _assert_consumers(slp, slp2)
         @test slp2.irf isa ImpulseResponse{Float64}
@@ -35,8 +35,8 @@ end
     end
 
     @testset "LPFEVD" begin
-        slp = structural_lp(Y, 6; method=:cholesky, lags=1, var_lags=2)
-        lf = lp_fevd(slp, 6; method=:r2, n_boot=0)
+        slp = estimate_structural_lp(Y, 6; method=:cholesky, lags=1, var_lags=2)
+        lf = fevd(slp, 6; method=:r2, n_boot=0)
         lf2 = _assert_roundtrip(lf)
         _assert_consumers(lf, lf2)
         @test lf2.method === :r2

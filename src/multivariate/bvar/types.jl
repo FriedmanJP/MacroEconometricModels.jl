@@ -27,7 +27,7 @@ Normal-Inverse-Wishart posterior directly.
 - `p::Int`: Number of VAR lags
 - `n::Int`: Number of variables
 - `data::Matrix{T}`: Original Y matrix (for residual computation downstream)
-- `prior::Symbol`: Prior used (:normal or :minnesota)
+- `prior::Symbol`: Prior used (`:diffuse` or `:minnesota`)
 - `sampler::Symbol`: Sampler used (:direct or :gibbs)
 - `varnames::Vector{String}`: Variable names
 - `manifest::Union{ReproManifest,Nothing}`: Provenance record when `estimate_bvar` was called with `seed=`; `reproduce(post)` re-runs from that seed

@@ -371,26 +371,28 @@ StatsAPI.dof(m::FactorModel) = size(m.X, 2) * m.r + size(m.X, 1) * m.r - m.r^2
 # =============================================================================
 
 """
-    ic_criteria(X, max_factors; standardize=true)
+    select_factors(X, max_factors; method=:bai_ng, standardize=true, kwargs...)
 
-Compute Bai-Ng (2002) information criteria IC1, IC2, IC3 for selecting the number of factors.
+Select the number of static factors in panel `X` (`T × N`).
 
-# Arguments
-- `X`: Data matrix (T × N)
-- `max_factors`: Maximum number of factors to consider
+# Keyword Arguments
+- `method::Symbol=:bai_ng`: Selection criterion (`:bai_ng` for Bai–Ng 2002 IC1/IC2/IC3,
+  `:ahn_horenstein` for Ahn–Horenstein 2013 ER/GR, or `:onatski_ed` for Onatski 2010 ED).
+- `standardize::Bool=true`: Standardize columns before PCA.
 
-# Returns
-Named tuple with IC values and optimal factor counts:
-- `IC1`, `IC2`, `IC3`: Information criteria vectors
-- `r_IC1`, `r_IC2`, `r_IC3`: Optimal factor counts
-
-# Example
-```julia
-result = ic_criteria(X, 10)
-println("Optimal factors: IC1=", result.r_IC1, ", IC2=", result.r_IC2, ", IC3=", result.r_IC3)
-```
+For `method=:bai_ng`, returns a `NamedTuple` with `IC1`, `IC2`, `IC3`, `r_IC1`, `r_IC2`, `r_IC3`.
 """
-function ic_criteria(X::AbstractMatrix{T}, max_factors::Int; standardize::Bool=true) where {T<:AbstractFloat}
+function select_factors(X::AbstractMatrix{T}, max_factors::Int;
+                        method::Symbol=:bai_ng, standardize::Bool=true,
+                        kwargs...) where {T<:AbstractFloat}
+    validate_option(method, "method", (:bai_ng, :ahn_horenstein, :onatski_ed))
+    if method === :ahn_horenstein
+        return ahn_horenstein(X, max_factors; standardize=standardize, kwargs...)
+    elseif method === :onatski_ed
+        return onatski_ed(X, max_factors; standardize=standardize, kwargs...)
+    end
+    isempty(kwargs) || throw(ArgumentError(
+        "select_factors(method=:bai_ng) does not accept extra keyword arguments: $(collect(keys(kwargs)))"))
     T_obs, N = size(X)
     1 <= max_factors <= min(T_obs, N) || throw(ArgumentError("max_factors must be in [1, min(T,N)]"))
 
@@ -410,6 +412,8 @@ function ic_criteria(X::AbstractMatrix{T}, max_factors::Int; standardize::Bool=t
 
     (IC1=IC1, IC2=IC2, IC3=IC3, r_IC1=argmin(IC1), r_IC2=argmin(IC2), r_IC3=argmin(IC3))
 end
+
+@float_fallback select_factors X
 
 # =============================================================================
 # Visualization Helpers

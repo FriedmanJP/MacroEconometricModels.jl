@@ -41,7 +41,7 @@ using Random
     horizon = 10
     check_func(irf) = irf[1, 1, 1] > 0
 
-    Q_sign, irf_sign = identify_sign(model, horizon, check_func)
+    Q_sign, irf_sign = identify_sign(model, check_func, horizon)
     @test irf_sign[1, 1, 1] > 0
     @test isapprox(Q_sign * Q_sign', I(n), atol=1e-10) # Q is orthogonal
 
@@ -49,7 +49,7 @@ using Random
     # Assume we know that at t=5, the shock 1 was positive.
     narrative_check(shocks) = shocks[5, 1] > 0
 
-    Q_nar, irf_nar, shocks_nar = identify_narrative(model, horizon, check_func, narrative_check)
+    Q_nar, irf_nar, shocks_nar = identify_narrative(model, check_func, narrative_check, horizon)
     @test irf_nar[1, 1, 1] > 0
     @test shocks_nar[5, 1] > 0
 
@@ -235,7 +235,7 @@ using Random
 
         # Sign restriction Q should be orthogonal
         check_func_q(irf) = irf[1, 1, 1] > 0
-        Q_sign_q, _ = identify_sign(model_q, 5, check_func_q)
+        Q_sign_q, _ = identify_sign(model_q, check_func_q, 5)
         @test norm(Q_sign_q' * Q_sign_q - I(n_q)) < 1e-10
         @test norm(Q_sign_q * Q_sign_q' - I(n_q)) < 1e-10
 
@@ -299,7 +299,7 @@ using Random
 
         # With identity Q (Cholesky identification)
         Q = Matrix{Float64}(I, n, n)
-        shocks = MacroEconometricModels.compute_structural_shocks(model, Q)
+        shocks = MacroEconometricModels.structural_shocks(model, Q)
 
         T_eff = size(model.U, 1)
         @test size(shocks) == (T_eff, n)
@@ -312,7 +312,7 @@ using Random
 
         # With a random orthogonal Q
         Q_rand = MacroEconometricModels.generate_Q(n)
-        shocks_rand = MacroEconometricModels.compute_structural_shocks(model, Q_rand)
+        shocks_rand = MacroEconometricModels.structural_shocks(model, Q_rand)
         @test size(shocks_rand) == (T_eff, n)
 
         # Structural shocks from random Q should also have approximately unit variance
@@ -397,7 +397,7 @@ using Random
 
         # Multiple draws should all satisfy constraint
         check_func = irf -> irf[1, 1, 1] > 0 && irf[1, 2, 1] > 0
-        Q, irf_result = identify_sign(model, 10, check_func; max_draws=5000)
+        Q, irf_result = identify_sign(model, check_func, 10; max_draws=5000)
 
         @test irf_result[1, 1, 1] > 0
         @test irf_result[1, 2, 1] > 0
@@ -843,7 +843,7 @@ end
     @testset "SID-17 SignIdentifiedSet fields and irf_percentiles" begin
         rng = Xoshiro(7462)  # DGP-02: explicit rng
         model = estimate_var(randn(rng, 80, 2), 1)
-        s = identify_sign(model, 4, ir -> ir[1, 1, 1] > 0; store_all=true,
+        s = identify_sign(model, ir -> ir[1, 1, 1] > 0, 4; store_all=true,
                           max_draws=40, rng=Xoshiro(7462))
         @test length(s.weights) == s.n_accepted
         @test s.ess_fraction == 1

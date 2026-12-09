@@ -123,7 +123,7 @@ end
 
     # =========================================================================
     @testset "Forecast from StructuralLP" begin
-        slp = structural_lp(Y, H; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y, H; method=:cholesky, lags=4)
 
         shock_path = ones(H)
         fc = forecast(slp, 1, shock_path; ci_method=:analytical)
@@ -143,7 +143,7 @@ end
 
     # =========================================================================
     @testset "Forecast from StructuralLP with bootstrap" begin
-        slp = structural_lp(Y, H; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y, H; method=:cholesky, lags=4)
 
         shock_path = ones(H)
         fc = forecast(slp, 1, shock_path; ci_method=:bootstrap, n_boot=(FAST ? 25 : 50))
@@ -158,7 +158,7 @@ end
 
     # =========================================================================
     @testset "Forecast shock_idx bounds check" begin
-        slp = structural_lp(Y, H; method=:cholesky, lags=4)
+        slp = estimate_structural_lp(Y, H; method=:cholesky, lags=4)
         shock_path = ones(H)
 
         @test_throws ArgumentError forecast(slp, 0, shock_path)

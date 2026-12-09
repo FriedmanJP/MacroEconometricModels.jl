@@ -8,7 +8,7 @@
 Weak-instrument-robust inference for LP-IV (T245 / #344).
 
 External instruments for macro shocks — narrative series, high-frequency surprises — are
-routinely weak, which invalidates the horizon-wise 2SLS confidence bands `lp_iv_irf`
+routinely weak, which invalidates the horizon-wise 2SLS confidence bands `irf(::LPIVModel)`
 reports. Two tools address this:
 
 - [`montiel_olea_pflueger_f`](@ref) — the effective first-stage `F`, the correct weak-
@@ -288,7 +288,7 @@ function lp_iv_ar_band(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
         "lp_iv_ar_band: responses=$resp_idx contains indices outside 1:$n_resp_all — choose indices in 1:$n_resp_all."))
     nr = length(resp_idx)
 
-    wald = lp_iv_irf(model; conf_level=lv)
+    wald = irf(model; conf_level=lv)
     q = n_instruments(model)
     crit = T(quantile(Chisq(q), lv) / q)
     z = T(quantile(Normal(), (1 + lv) / 2))

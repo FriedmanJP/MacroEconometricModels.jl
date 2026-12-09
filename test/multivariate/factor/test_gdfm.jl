@@ -294,7 +294,7 @@ end
         max_q = 5
         X = randn(rng, T_obs, N)
 
-        ic = ic_criteria_gdfm(X, max_q)
+        ic = select_gdfm_factors(X, max_q; method=:eigenvalue_ratio)
 
         # Check outputs exist
         @test length(ic.eigenvalue_ratios) >= 1
@@ -324,7 +324,7 @@ end
         # Generate data with clear 2-factor structure
         X = dgp_dynamic_factors(rng; N=N, T=T_obs, idio_sd=0.2).X
 
-        ic = ic_criteria_gdfm(X, max_q)
+        ic = select_gdfm_factors(X, max_q; method=:eigenvalue_ratio)
 
         # First two eigenvalues should dominate
         @test ic.avg_eigenvalues[1] > ic.avg_eigenvalues[3]
@@ -565,8 +565,8 @@ end
         X = randn(rng, T_obs, N)
 
         # Invalid max_q
-        @test_throws ArgumentError ic_criteria_gdfm(X, 0)
-        @test_throws ArgumentError ic_criteria_gdfm(X, N + 1)
+        @test_throws ArgumentError select_gdfm_factors(X, 0; method=:eigenvalue_ratio)
+        @test_throws ArgumentError select_gdfm_factors(X, N + 1; method=:eigenvalue_ratio)
     end
 
     @testset "Forecast Validation" begin
@@ -857,7 +857,7 @@ end
     @testset "ic_criteria_gdfm warns on 90% boundary" begin
         rng = Random.Xoshiro(71901)
         X = randn(rng, 80, 12)
-        ic = @test_logs (:warn, r"q_variance") ic_criteria_gdfm(X, 2)
+        ic = @test_logs (:warn, r"q_variance") select_gdfm_factors(X, 2; method=:eigenvalue_ratio)
         @test ic.boundary
         @test ic.q_variance == 2
         @test haskey(ic, :q_ratio)
@@ -882,7 +882,7 @@ end
             X = u * Λ0'
             X[2:end, :] .+= u[1:end-1, :] * Λ1'
             X .+= 0.5 .* randn(rng, T_obs, N)
-            hl = hallin_liska(X, 8)
+            hl = select_gdfm_factors(X, 8; method=:hallin_liska)
             @test hl isa HallinLiskaResult
             n_hl += (hl.q == q_true)
             bn = bai_ng_q(X, 4; p=1)
@@ -896,10 +896,10 @@ end
         X = u * randn(rng, N, q_true)'
         X[2:end, :] .+= u[1:end-1, :] * randn(rng, N, q_true)'
         X .+= 0.5 .* randn(rng, T_obs, N)
-        aw = amengual_watson_q(X, 4, 1)
+        aw = amengual_watson_q(X, 4; p=1)
         @test aw isa AmengualWatsonResult
         @test aw.q >= 1
-        @test sprint(show, hallin_liska(X[:, 1:20], 3; subpanels=2, c_grid=range(0, 2; length=20))) isa String
+        @test sprint(show, select_gdfm_factors(X[:, 1:20], 3; method=:hallin_liska, subpanels=2, c_grid=range(0, 2; length=20))) isa String
     end
 
     @testset "spectrum inverts to asymmetric lag-1 covariance (not the even part)" begin
@@ -1253,7 +1253,7 @@ end
         sdfm_fhlz = estimate_structural_dfm(gdfm; method=:fhlz, p=2, n_perm=6, H=24, seed=123)
 
         for (m, label) in ((sdfm_fglr, "fglr"), (sdfm_fhlz, "fhlz"))
-            s_no = spectral_fevd(m)
+            s_no = fevd(m; view=:spectral)
             @test s_no isa SpectralFEVDResult{Float64}
             @test s_no isa AbstractFEVD
             @test size(s_no.shares) == (18, 2)
@@ -1265,7 +1265,7 @@ end
             @test has_uncertainty(s_no) == false
             @test uncertainty_bounds(s_no) === nothing
 
-            s_id = spectral_fevd(m, (2π / 32, 2π / 6); include_idiosyncratic=true)
+            s_id = fevd(m, (2π / 32, 2π / 6); view=:spectral, include_idiosyncratic=true)
             @test size(s_id.shares) == (18, 3)
             @test s_id.include_idiosyncratic == true
             @test s_id.shock_names[end] == "Idiosyncratic"
@@ -1276,14 +1276,14 @@ end
 
         # Standardized units match and band differences (low-freq vs high-freq)
         sdfm_std = estimate_structural_dfm(gdfm; method=:fglr, r=3, p=2, units=:standardized)
-        s_lr = spectral_fevd(sdfm_std, (0.0, 2π / 24); include_idiosyncratic=true)
-        s_hf = spectral_fevd(sdfm_std, (2π / 4, π); include_idiosyncratic=true)
+        s_lr = fevd(sdfm_std, (0.0, 2π / 24); view=:spectral, include_idiosyncratic=true)
+        s_hf = fevd(sdfm_std, (2π / 4, π); view=:spectral, include_idiosyncratic=true)
         @test all(abs.(sum(s_lr.shares; dims=2) .- 1.0) .< 1e-11)
         @test all(abs.(sum(s_hf.shares; dims=2) .- 1.0) .< 1e-11)
         @test any(abs.(s_lr.shares .- s_hf.shares) .> 1e-3)
 
         # Display, report, RSER-01 positional constructor, Float32 & validation errors
-        s_show = spectral_fevd(sdfm_fglr; include_idiosyncratic=true)
+        s_show = fevd(sdfm_fglr; view=:spectral, include_idiosyncratic=true)
         buf = IOBuffer()
         show(buf, s_show)
         @test occursin("Spectral FEVD", String(take!(buf)))
@@ -1306,13 +1306,13 @@ end
             Float32(sdfm_fglr.acceptance_rate), sdfm_fglr.id_order,
             sdfm_fglr.lag_criterion, Float32(sdfm_fglr.max_eigenvalue_modulus),
             nothing, Float32(sdfm_fglr.first_stage_F), nothing)
-        s32 = spectral_fevd(sdfm32; include_idiosyncratic=true)
+        s32 = fevd(sdfm32; view=:spectral, include_idiosyncratic=true)
         @test s32 isa SpectralFEVDResult{Float32}
         @test all(abs.(sum(s32.shares; dims=2) .- 1.0f0) .< 1.0f-5)
 
-        @test_throws ArgumentError spectral_fevd(sdfm_fglr, (-0.1, 1.0))
-        @test_throws ArgumentError spectral_fevd(sdfm_fglr, (1.0, 1.0))
-        @test_throws ArgumentError spectral_fevd(sdfm_fglr, (0.5, π + 0.1))
+        @test_throws ArgumentError fevd(sdfm_fglr, (-0.1, 1.0); view=:spectral)
+        @test_throws ArgumentError fevd(sdfm_fglr, (1.0, 1.0); view=:spectral)
+        @test_throws ArgumentError fevd(sdfm_fglr, (0.5, π + 0.1); view=:spectral)
     end
 
     # ==========================================================================
@@ -1440,7 +1440,7 @@ end
         X_nan[T_obs, tail_idx] .= NaN
 
         gdfm_clean = estimate_gdfm(X, q; varnames=names)
-        nc = nowcast_gdfm(gdfm_clean, X_nan, 0)
+        nc = nowcast(gdfm_clean, X_nan, 0)
         @test nc isa GDFMNowcastResult{Float64}
         @test fieldnames(GDFMNowcastResult) == (
             :nowcast, :se, :panel_imputed, :horizon, :n_lags, :observed_mask, :varnames, :dates)
@@ -1462,7 +1462,7 @@ end
         for t_eval in (T_obs - 11):T_obs
             X_eval = copy(X_nan[1:t_eval, :])
             X_eval[t_eval, tail_idx] .= NaN
-            nc_eval = nowcast_gdfm(gdfm_clean, X_eval, 0)
+            nc_eval = nowcast(gdfm_clean, X_eval, 0)
             for (idx_pos, j) in enumerate(tail_idx)
                 push!(se_nc_sq, abs2(nc_eval.nowcast[j] - X[t_eval, j]))
                 y = X_eval[1:(t_eval - 1), j]
@@ -1479,22 +1479,22 @@ end
         @test rmse_nc < rmse_ar2
 
         # Multi-horizon (h > 0 forecast, h < 0 backcast), unstandardized
-        nc_h1 = nowcast_gdfm(gdfm_clean, X_nan, 1; n_lags=3)
-        nc_back = nowcast_gdfm(gdfm_clean, X_nan, -1; n_lags=2)
+        nc_h1 = nowcast(gdfm_clean, X_nan, 1; n_lags=3)
+        nc_back = nowcast(gdfm_clean, X_nan, -1; n_lags=2)
         @test nc_h1.horizon == 1 && nc_h1.n_lags == 3 && all(isfinite, nc_h1.nowcast)
         @test nc_back.horizon == -1 && all(isfinite, nc_back.nowcast)
         @test all(nc_h1.se .> 0) && all(nc_back.se .> 0)
 
         gdfm_nostd = estimate_gdfm(X, q; standardize=false, spectral=:lag_window)
-        nc_nostd = nowcast_gdfm(gdfm_nostd, X_nan, 0)
+        nc_nostd = nowcast(gdfm_nostd, X_nan, 0)
         @test all(isfinite, nc_nostd.nowcast) && all(>(0.0), nc_nostd.se)
 
         # Single-row ragged panel and all-NaN tail row edge cases
-        nc_1row = nowcast_gdfm(gdfm_clean, X_nan[end:end, :], 0)
+        nc_1row = nowcast(gdfm_clean, X_nan[end:end, :], 0)
         @test size(nc_1row.panel_imputed) == (1, N) && all(isfinite, nc_1row.nowcast)
         X_allnan_tail = copy(X_nan)
         X_allnan_tail[end, :] .= NaN
-        nc_allnan = nowcast_gdfm(gdfm_clean, X_allnan_tail, 0; n_lags=2)
+        nc_allnan = nowcast(gdfm_clean, X_allnan_tail, 0; n_lags=2)
         @test all(isfinite, nc_allnan.nowcast) && all(isfinite, nc_allnan.panel_imputed)
 
         # Display, report, RSER-01 _generic_construct & Float32
@@ -1513,7 +1513,7 @@ end
         gdfm32 = estimate_gdfm(Float32.(X_nan), q; allow_missing=true, n_lags_proj=2)
         @test gdfm32 isa GeneralizedDynamicFactorModel{Float32}
         @test size(gdfm32.Z) == (N * 3, q)
-        nc32 = nowcast_gdfm(gdfm32, Float32.(X_nan), 0)
+        nc32 = nowcast(gdfm32, Float32.(X_nan), 0)
         @test nc32 isa GDFMNowcastResult{Float32}
         @test eltype(nc32.nowcast) === Float32
         @test eltype(nc32.se) === Float32
@@ -1523,13 +1523,13 @@ end
 
         # Validation errors
         X_bad_inf = copy(X_nan); X_bad_inf[2, 2] = -Inf
-        @test_throws ArgumentError nowcast_gdfm(gdfm_clean, X_bad_inf, 0)
-        @test_throws ArgumentError nowcast_gdfm(gdfm_clean, X_nan[:, 1:(N - 1)], 0)
-        @test_throws ArgumentError nowcast_gdfm(gdfm_clean, zeros(0, N), 0)
-        @test_throws ArgumentError nowcast_gdfm(gdfm_clean, X_nan, 0; n_lags=-1)
+        @test_throws ArgumentError nowcast(gdfm_clean, X_bad_inf, 0)
+        @test_throws ArgumentError nowcast(gdfm_clean, X_nan[:, 1:(N - 1)], 0)
+        @test_throws ArgumentError nowcast(gdfm_clean, zeros(0, N), 0)
+        @test_throws ArgumentError nowcast(gdfm_clean, X_nan, 0; n_lags=-1)
     end
 
 end
 
 # Run all tests
-_tprint("Running GDFM tests...")
+isdefined(Main, :_tprint) && _tprint("Running GDFM tests...")

@@ -418,7 +418,7 @@ function _gk_check_Q(model::VARModel{T}, Q::Matrix{T}, restrictions::SVARRestric
     (has_zeros && !_check_zero_restrictions(irf_full, restrictions)) && return nothing
     !_check_rejections(restrictions, irf_full, A0, Aplus, fevd_props) && return nothing
     if _has_narrative(restrictions)
-        shocks = compute_structural_shocks(model, Q)
+        shocks = structural_shocks(model, Q)
         !_narrative_restrictions_hold(restrictions, irf_full, shocks) && return nothing
     end
     irf_full

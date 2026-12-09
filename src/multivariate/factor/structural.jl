@@ -262,7 +262,7 @@ end
 """
     estimate_structural_dfm(X, :auto; q_method=:hallin_liska, q_max=8, ...) -> StructuralDFM
 
-Select `q` with [`hallin_liska`](@ref) (`:hallin_liska`), [`bai_ng_q`](@ref)
+Select `q` with [`select_gdfm_factors`](@ref) (`:hallin_liska`), [`bai_ng_q`](@ref)
 (`:bai_ng`), or [`amengual_watson_q`](@ref) (`:amengual_watson`), then estimate
 as usual. `r` defaults to `max(q, r)` after selection.
 """
@@ -282,7 +282,7 @@ function estimate_structural_dfm(X::AbstractMatrix{T}, q::Symbol;
     T_obs, N = size(X)
     q_cap = min(q_max, max(1, N - 1), max(1, T_obs - 1))
     q_hat = if q_method === :hallin_liska
-        hallin_liska(X, q_cap; standardize=standardize, bandwidth=bandwidth,
+        select_gdfm_factors(X, q_cap; method=:hallin_liska, standardize=standardize, bandwidth=bandwidth,
             kernel=kernel, spectral=spectral).q
     elseif q_method === :bai_ng
         r_use = r > 0 ? r : min(2 * q_cap, N, T_obs)
@@ -292,7 +292,7 @@ function estimate_structural_dfm(X::AbstractMatrix{T}, q::Symbol;
     else
         r_use = r > 0 ? r : min(2 * q_cap, N, T_obs)
         p_bn = p isa Integer ? Int(p) : 1
-        max(amengual_watson_q(X, r_use, p_bn; standardize=standardize).q, 1)
+        max(amengual_watson_q(X, r_use; p=p_bn, standardize=standardize).q, 1)
     end
     q_hat = max(q_hat, 1)
     estimate_structural_dfm(X, q_hat; r=r, p=p, standardize=standardize,

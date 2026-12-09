@@ -263,7 +263,7 @@ function plot_result(m::StateLPModel{T};
         id = _next_plot_id("state_lp")
         rows = Vector{Pair{String,String}}[]
         if regime === :both
-            ir = state_irf(m; regime=:both, conf_level=lv)
+            ir = irf(m; regime=:both, conf_level=lv)
             for h in 1:H1
                 push!(rows, ["x" => _json(h - 1),
                              "exp" => _json(ir.expansion.values[h, vi]),
@@ -282,7 +282,7 @@ function plot_result(m::StateLPModel{T};
                     "{\"lo_key\":\"rec_lo\",\"hi_key\":\"rec_hi\",\"name\":\"Recession $(pct)% CI\"," *
                     "\"color\":\"$(_PLOT_SERIES[2])\",\"alpha\":$(_PLOT_CI_ALPHA)}]"
         else
-            ir = state_irf(m; regime=regime, conf_level=lv)
+            ir = irf(m; regime=regime, conf_level=lv)
             for h in 1:H1
                 push!(rows, ["x" => _json(h - 1),
                              "irf" => _json(ir.values[h, vi]),
@@ -341,7 +341,7 @@ end
     plot_result(m::LPModel; view=:irf, var=nothing, h=0, conf_level=DEFAULT_CI_MACRO, ncols=0,
                 title="", save_path=nothing)
 
-Plot a Local Projection. `view=:irf` (default) builds `lp_irf(m)` (default 68% CI) and delegates to the
+Plot a Local Projection. `view=:irf` (default) builds `irf(m)` (default 68% CI) and delegates to the
 `LPImpulseResponse` plot; `view=:diagnostics` draws the four-panel residual figure for
 horizon `h` and response variable `var` (PLT-24).
 """
@@ -350,7 +350,7 @@ function plot_result(m::LPModel{T}; view::Symbol=:irf,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0, acf_lags::Int=0,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     if view === :irf
-        return plot_result(lp_irf(m; conf_level=conf_level); var=var, ncols=ncols,
+        return plot_result(irf(m; conf_level=conf_level); var=var, ncols=ncols,
                            title=title, save_path=save_path)
     elseif view === :diagnostics
         resp_names = String[m.varnames[m.response_vars[j]] for j in 1:length(m.response_vars)]
@@ -363,7 +363,7 @@ end
     plot_result(m::LPIVModel; view=:irf, var=nothing, h=0, conf_level=DEFAULT_CI_MACRO, ncols=0,
                 title="", save_path=nothing)
 
-Plot an IV Local Projection. `view=:irf` (default) delegates to the `lp_iv_irf`
+Plot an IV Local Projection. `view=:irf` (default) delegates to the `irf`
 `LPImpulseResponse` plot (default 68% CI); `view=:diagnostics` draws the residual figure (PLT-24).
 """
 function plot_result(m::LPIVModel{T}; view::Symbol=:irf,
@@ -371,7 +371,7 @@ function plot_result(m::LPIVModel{T}; view::Symbol=:irf,
                      conf_level::Real=DEFAULT_CI_MACRO, ncols::Int=0, acf_lags::Int=0,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     if view === :irf
-        return plot_result(lp_iv_irf(m; conf_level=conf_level); var=var, ncols=ncols,
+        return plot_result(irf(m; conf_level=conf_level); var=var, ncols=ncols,
                            title=title, save_path=save_path)
     elseif view === :diagnostics
         resp_names = String[m.varnames[m.response_vars[j]] for j in 1:length(m.response_vars)]
@@ -383,14 +383,14 @@ end
 """
     plot_result(m::SmoothLPModel; var=nothing, conf_level=DEFAULT_CI_MACRO, ncols=0, title="", save_path=nothing)
 
-Plot a smooth (penalized) Local Projection — delegates to the `smooth_lp_irf`
+Plot a smooth (penalized) Local Projection — delegates to the `irf`
 `LPImpulseResponse` plot (default 68% CI, PLT-38).
 """
 function plot_result(m::SmoothLPModel{T};
                      var::Union{Int,String,Nothing}=nothing, conf_level::Real=DEFAULT_CI_MACRO,
                      ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
-    plot_result(smooth_lp_irf(m; conf_level=conf_level); var=var, ncols=ncols,
+    plot_result(irf(m; conf_level=conf_level); var=var, ncols=ncols,
                 title=title, save_path=save_path)
 end
 
@@ -398,13 +398,13 @@ end
     plot_result(m::PropensityLPModel; var=nothing, conf_level=DEFAULT_CI_MACRO, ncols=0, title="", save_path=nothing)
 
 Plot a propensity-score (doubly-robust) Local Projection — delegates to the
-`propensity_irf` `LPImpulseResponse` plot (default 68% CI, PLT-38).
+`irf` `LPImpulseResponse` plot (default 68% CI, PLT-38).
 """
 function plot_result(m::PropensityLPModel{T};
                      var::Union{Int,String,Nothing}=nothing, conf_level::Real=DEFAULT_CI_MACRO,
                      ncols::Int=0, title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
-    plot_result(propensity_irf(m; conf_level=conf_level); var=var, ncols=ncols,
+    plot_result(irf(m; conf_level=conf_level); var=var, ncols=ncols,
                 title=title, save_path=save_path)
 end
 

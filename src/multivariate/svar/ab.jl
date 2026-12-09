@@ -451,8 +451,8 @@ function _ab_classify(n_free::Int, n_lr::Int, n_cov::Int, rank_J::Int,
 end
 
 """
-    check_identification(pattern::SVARPattern, model::VARModel; n_points=10, rng)
-    check_identification(pattern::SVARPattern, n::Int)
+    check_identification(model::VARModel, pattern::SVARPattern; n_points=10, rng)
+    check_identification(n::Integer, pattern::SVARPattern)
 
 Amisano–Giannini (1997) order and local rank conditions for an AB-model
 pattern. The order condition is ``n_{\\mathrm{free}} \\le n(n+1)/2 + n_{\\mathrm{LR}}``.
@@ -462,20 +462,21 @@ with respect to the free parameters has full column rank at a generic point.
 `:under` means the pattern cannot identify ``(A, B)``. Overidentified patterns
 are `:over` and remain estimable (LR test).
 """
-function check_identification(pattern::SVARPattern, n::Int)
-    n >= 1 || throw(ArgumentError("n must be positive"))
-    size(pattern.A, 1) == n || throw(ArgumentError(
-        "Pattern dimension ($(size(pattern.A, 1))) must match n=$n"))
+function check_identification(n::Integer, pattern::SVARPattern)
+    n_int = Int(n)
+    n_int >= 1 || throw(ArgumentError("n must be positive"))
+    size(pattern.A, 1) == n_int || throw(ArgumentError(
+        "Pattern dimension ($(size(pattern.A, 1))) must match n=$n_int"))
     _ab_require_bq_long_run(pattern)
     n_free = _ab_n_free(pattern)
     n_lr = _ab_n_lr(pattern)
-    n_cov = n * (n + 1) ÷ 2
+    n_cov = n_int * (n_int + 1) ÷ 2
     # Order-only: treat restrictions as independent (rank = n_free when feasible).
     rank_J = min(n_free, n_cov + n_lr)
     _ab_classify(n_free, n_lr, n_cov, rank_J, _ab_orders(pattern))
 end
 
-function check_identification(pattern::SVARPattern, model::VARModel{T};
+function check_identification(model::VARModel{T}, pattern::SVARPattern;
                               n_points::Int=10,
                               rng::AbstractRNG=Random.default_rng(),
                               seed::Union{Integer,Nothing}=nothing,
@@ -532,25 +533,6 @@ function check_identification(pattern::SVARPattern, model::VARModel{T};
         rank_J = n_free
     end
     return _ab_classify(n_free, n_lr, n_cov, rank_J, orders)
-end
-
-"""
-    check_identification(model::VARModel, pattern::SVARPattern; kwargs...)
-        -> IdentificationStatus
-
-Bidirectional dispatch delegating to `check_identification(pattern, model; kwargs...)`.
-"""
-function check_identification(model::VARModel, pattern::SVARPattern; kwargs...)
-    return check_identification(pattern, model; kwargs...)
-end
-
-"""
-    check_identification(n::Integer, pattern::SVARPattern) -> IdentificationStatus
-
-Bidirectional dispatch delegating to `check_identification(pattern, n)`.
-"""
-function check_identification(n::Integer, pattern::SVARPattern)
-    return check_identification(pattern, Int(n))
 end
 
 # =============================================================================
@@ -658,7 +640,7 @@ function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
     size(pattern.A, 1) == n || throw(ArgumentError(
         "Pattern dimension ($(size(pattern.A, 1))) must match model ($n)"))
     long_run_matrix === nothing && _ab_require_bq_long_run(pattern)
-    st = check_identification(pattern, model; rng=copy(rng),
+    st = check_identification(model, pattern; rng=copy(rng),
                               long_run_matrix=long_run_matrix)
     if st.status === :under
         throw(IdentificationError(
@@ -763,15 +745,6 @@ function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
         A, B, Matrix{T}(Q), vcov, se, T(loglik), T(lr_stat), lr_df,
         T(lr_pvalue), pattern, st, copy(model.varnames), snames, model,
     )
-end
-
-"""
-    estimate_svar(pattern::SVARPattern, model::VARModel; kwargs...) -> SVARModel
-
-Bidirectional dispatch delegating to `estimate_svar(model, pattern; kwargs...)`.
-"""
-function estimate_svar(pattern::SVARPattern, model::VARModel; kwargs...)
-    return estimate_svar(model, pattern; kwargs...)
 end
 
 # =============================================================================

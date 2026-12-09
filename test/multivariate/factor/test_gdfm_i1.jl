@@ -111,7 +111,7 @@ using MacroEconometricModels
         @test size(m.p_blocks, 1) == 8
         @test m.q == 2
         @test m.n_perm == 8
-        @test m.det_trend === :constant
+        @test m.trend === :constant
         @test m.identification === :permanent_transitory
         @test m.irf_horizon == 20
         @test m.manifest !== nothing
@@ -150,7 +150,7 @@ using MacroEconometricModels
         @test_throws ArgumentError estimate_gdfm_i1(X_small, 0)
         @test_throws ArgumentError estimate_gdfm_i1(X_small, 11)
         @test_throws ArgumentError estimate_gdfm_i1(X_small, 2; kernel=:bad_kernel)
-        @test_throws ArgumentError estimate_gdfm_i1(X_small, 2; det_trend=:quadratic)
+        @test_throws ArgumentError estimate_gdfm_i1(X_small, 2; trend=:quadratic)
         @test_throws ArgumentError estimate_gdfm_i1(X_small, 2; identification=:bogus)
         @test_throws ArgumentError estimate_gdfm_i1(X_small, 2; lag_criterion=:hqic)
         @test_throws ArgumentError estimate_gdfm_i1(X_small, 2; p_max=0)
@@ -184,7 +184,7 @@ using MacroEconometricModels
             sim.X, 2;
             p_max=3,
             n_perm=25,
-            det_trend=:constant,
+            trend=:constant,
             irf_horizon=40,
             identification=:permanent_transitory,
             n_permanent=1,
@@ -229,7 +229,7 @@ using MacroEconometricModels
         @test norm(@view(m.long_run_impact[:, 2])) < 1e-6 * max(norm(@view(cum_fhlz[41, :, 2])), 1e-8)
 
         # Automatic Johansen n_permanent detection also detects 1 permanent trend
-        m_auto = estimate_gdfm_i1(sim.X, 2; p_max=3, n_perm=10, det_trend=:constant,
+        m_auto = estimate_gdfm_i1(sim.X, 2; p_max=3, n_perm=10, trend=:constant,
                                   irf_horizon=20, seed=89601)
         @test 1 <= m_auto.n_permanent <= 2
         @test m_auto.n_permanent == 1
@@ -241,15 +241,15 @@ using MacroEconometricModels
     @testset "Detrending (:none, :linear), kernels & identification schemes" begin
         sim_lin = make_i1_cointegrated_panel(;
             N=20, T_obs=150, q=2, drift_scale=0.45, const_scale=2.0, seed=303)
-        m_lin = estimate_gdfm_i1(sim_lin.X, 2; det_trend=:linear, n_perm=6,
+        m_lin = estimate_gdfm_i1(sim_lin.X, 2; trend=:linear, n_perm=6,
                                  p_max=2, irf_horizon=15, seed=303)
-        @test m_lin.det_trend === :linear
+        @test m_lin.trend === :linear
         @test mean(m_lin.trend_coef[2, :]) > 0.10
         @test cor(vec(m_lin.common_levels), vec(sim_lin.X)) > 0.90
 
         sim_none = make_i1_cointegrated_panel(;
             N=20, T_obs=140, q=2, const_scale=0.0, seed=304)
-        m_none = estimate_gdfm_i1(sim_none.X, 2; det_trend=:none, n_perm=6,
+        m_none = estimate_gdfm_i1(sim_none.X, 2; trend=:none, n_perm=6,
                                   p_max=2, kernel=:parzen, seed=304)
         @test iszero(m_none.trend_coef)
         @test m_none.kernel === :parzen
@@ -370,7 +370,7 @@ using MacroEconometricModels
         @test norm(@view(d_i1.irf_true[41, :, 2])) < 1e-6 * norm(@view(d_i1.irf_true[1, :, 2]))
 
         m_i1 = estimate_gdfm_i1(d_i1.X, 2; n_permanent=1, p_max=3, n_perm=15,
-                                irf_horizon=25, det_trend=:constant, seed=9002)
+                                irf_horizon=25, trend=:constant, seed=9002)
         @test m_i1.n_permanent == 1
         @test cor(vec(m_i1.common_levels), vec(d_i1.common)) > 0.90
         @test norm(@view(m_i1.long_run_impact[:, 1])) > 0.1
@@ -385,7 +385,7 @@ using MacroEconometricModels
         @test cor(vec(s2 .* @view(C_est[:, :, 2])), vec(@view(C_true[:, :, 2]))) > 0.75
 
         # Automatic Johansen detection identifies n_permanent == 1
-        m_auto = estimate_gdfm_i1(d_i1.X, 2; p_max=3, n_perm=10, det_trend=:constant,
+        m_auto = estimate_gdfm_i1(d_i1.X, 2; p_max=3, n_perm=10, trend=:constant,
                                   irf_horizon=15, seed=9002)
         @test m_auto.n_permanent == 1
     end

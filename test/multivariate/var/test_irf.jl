@@ -237,7 +237,7 @@ end
     model = estimate_var(Y, 1)
     Q = MacroEconometricModels.generate_Q(3)
     L = MacroEconometricModels.safe_cholesky(model.Sigma)
-    eps_shocks = MacroEconometricModels.compute_structural_shocks(model, Q)
+    eps_shocks = MacroEconometricModels.structural_shocks(model, Q)
     @test eps_shocks ≈ (Q' * inv(Matrix(L)) * model.U')' atol = 1e-9
     Q_lr = MacroEconometricModels.identify_long_run(model)
     @test Q_lr * Q_lr' ≈ I(3) atol = 1e-8
@@ -276,7 +276,7 @@ end
 
     check_some(irf_result) = irf_result[1, 1, 1] > 0.5
 
-    result = identify_sign(model, H, check_some; max_draws=50, store_all=true, rng=rng)
+    result = identify_sign(model, check_some, H; max_draws=50, store_all=true, rng=rng)
 
     @test result isa SignIdentifiedSet
     @test 0 < result.n_accepted < result.n_total
@@ -371,7 +371,7 @@ end
     m = estimate_var(randn(rng, 150, 2), 1)
     chk(irf) = irf[1, 1, 1] > 0
     rng = Xoshiro(1)
-    s = identify_sign(m, 5, chk; store_all=true, rng=Xoshiro(1), max_draws=200)
+    s = identify_sign(m, chk, 5; store_all=true, rng=Xoshiro(1), max_draws=200)
     r = irf(m, 5; method=:sign, check_func=chk, seed=1, max_draws=200)
     @test r.ci_type === :identified_set
     @test r.values ≈ irf_median(s)
@@ -385,7 +385,7 @@ end
     rng = Xoshiro(734)  # DGP-02: explicit rng
     m = estimate_var(randn(rng, 150, 2), 1)
     chk(irf) = irf[1, 1, 1] > 0
-    s = identify_narrative(m, 5, chk, _ -> true; store_all=true, max_draws=80, rng=Xoshiro(3))
+    s = identify_narrative(m, chk, _ -> true, 5; store_all=true, max_draws=80, rng=Xoshiro(3))
     @test s isa SignIdentifiedSet
     r = irf(m, 5; method=:narrative, check_func=chk, narrative_check=_ -> true, seed=3, max_draws=80)
     @test r.ci_type === :identified_set
@@ -469,7 +469,7 @@ end
     rng = Xoshiro(746)  # DGP-02: explicit rng
     m = estimate_var(randn(rng, 120, 2), 1)
     chk(irf) = irf[1, 1, 1] > 0
-    s = identify_sign(m, 6, chk; store_all=true, max_draws=80, rng=Xoshiro(746))
+    s = identify_sign(m, chk, 6; store_all=true, max_draws=80, rng=Xoshiro(746))
 
     @testset "SignIdentifiedSet weights" begin
         @test hasfield(typeof(s), :weights)
@@ -621,7 +621,7 @@ end
         hd = historical_decomposition(m, u)
         @test hd isa HistoricalDecomposition
         sh = structural_shocks(m, u)
-        point = MacroEconometricModels.compute_structural_shocks(m, u.Q)
+        point = MacroEconometricModels.structural_shocks(m, u.Q)
         @test sh.median == sh.lower == sh.upper
         @test sh.median ≈ point
         @test size(sh.quantiles, 3) == 3
@@ -680,7 +680,7 @@ end
 
     Q = identify_cholesky(m)
     sh_q = structural_shocks(m, Q)
-    @test sh_q ≈ MacroEconometricModels.compute_structural_shocks(m, Q)
+    @test sh_q ≈ MacroEconometricModels.structural_shocks(m, Q)
     @test size(sh_q) == (size(m.U, 1), n)
 
     post = estimate_bvar(Y, 1; n_draws=FAST ? 12 : 24, burnin=4)

@@ -344,7 +344,7 @@ end
         rng = Random.Xoshiro(9041)
         Y = cumsum(randn(rng, 150, 3), dims=1)
         vecm = estimate_vecm(Y, 2; rank=1)
-        gc = granger_causality_vecm(vecm, 1, 2)
+        gc = test_granger(vecm, 1, 2)
         @test !isempty(_capture_report(gc))
     end
 
@@ -530,7 +530,7 @@ end
         r = sprint(io -> refs(io, lp))
         @test occursin("Jord", r)
 
-        slp = structural_lp(Y, 8; method=:cholesky, lags=2)
+        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=2)
         r2 = sprint(io -> refs(io, slp))
         @test r2 isa String
     end
@@ -594,7 +594,7 @@ end
         nM = 4; nQ = 1
         Y_nc = randn(rng, 100, nM + nQ)
         Y_nc[end, end] = NaN
-        dfm_nc = nowcast_dfm(Y_nc, nM, nQ; r=2, p=1)
+        dfm_nc = estimate_nowcast_dfm(Y_nc, nM, nQ; r=2, p=1)
         r = sprint(io -> refs(io, dfm_nc))
         @test r isa String
         @test !isempty(r)

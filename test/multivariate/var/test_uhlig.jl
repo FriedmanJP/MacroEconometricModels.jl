@@ -816,7 +816,7 @@ end
 
     @testset "sign-only is :set and report notes the set" begin
         r = SVARRestrictions(n; signs=[sign_restriction(1, 1, :positive)])
-        @test check_identification(r, n).status === :set
+        @test check_identification(n, r).status === :set
         u = identify_uhlig(m, r, 4; n_starts=(FAST ? 3 : 6), n_refine=1,
                            max_iter_coarse=(FAST ? 40 : 80),
                            max_iter_fine=(FAST ? 80 : 160),
@@ -830,7 +830,7 @@ end
         r = SVARRestrictions(n;
             zeros=[zero_restriction(i, 1) for i in 1:n],
             signs=[sign_restriction(1, 2, :positive)])
-        @test check_identification(r, n).status === :under
+        @test check_identification(n, r).status === :under
         @test_throws IdentificationError identify_uhlig(m, r, 4; n_starts=1, n_refine=1)
     end
 
@@ -839,7 +839,7 @@ end
         r = SVARRestrictions(2;
             zeros=[zero_restriction(1, 1), zero_restriction(2, 1)],
             signs=[sign_restriction(1, 2, :positive)])
-        @test check_identification(r, 2).status === :over
+        @test check_identification(2, r).status === :over
         @test_throws IdentificationError identify_uhlig(m2, r, 4; n_starts=1, n_refine=1)
     end
 
@@ -849,8 +849,8 @@ end
             zero_restriction(2, 1),
             zero_restriction(3, 2),
         ], signs=[sign_restriction(1, 1, :positive)])
-        @test check_identification(r, n).status === :exact
-        st = check_identification(r, m; n_points=8, rng=Xoshiro(7531))
+        @test check_identification(n, r).status === :exact
+        st = check_identification(m, r; n_points=8, rng=Xoshiro(7531))
         @test st.status === :set
         uh = UhligSVARResult{Float64}(Matrix{Float64}(I, n, n), randn(rng, 4, n, n), -1.0,
                                       zeros(n), r, true, ["v$i" for i in 1:n],

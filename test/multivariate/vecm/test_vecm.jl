@@ -517,11 +517,11 @@ end
         # error-corrects, so the long-run channel rejects for effect = 1
         # (probed p ≈ 0.0) and not for effects 2, 3 (probed p ≈ 0.5, 0.66).
         md = estimate_vecm(_vecm_directional(Xoshiro(14), 400), 2; rank=1)
-        @test granger_causality_vecm(md, 2, 1).long_run_pvalue < 0.05
-        @test granger_causality_vecm(md, 1, 2).long_run_pvalue > 0.05
-        @test granger_causality_vecm(md, 1, 3).long_run_pvalue > 0.05
+        @test test_granger(md, 2, 1).long_run_pvalue < 0.05
+        @test test_granger(md, 1, 2).long_run_pvalue > 0.05
+        @test test_granger(md, 1, 3).long_run_pvalue > 0.05
 
-        g = granger_causality_vecm(m, 1, 2)
+        g = test_granger(m, 1, 2)
         @test g isa VECMGrangerResult{Float64}
         @test g.cause_var == 1
         @test g.effect_var == 2
@@ -546,7 +546,7 @@ end
     @testset "All variable pairs" begin
         for i in 1:3, j in 1:3
             if i != j
-                g = granger_causality_vecm(m, i, j)
+                g = test_granger(m, i, j)
                 @test g.cause_var == i
                 @test g.effect_var == j
                 @test 0 <= g.strong_pvalue <= 1   # T159: χ² p-value (src: 1−cdf); the range subsumes finiteness
@@ -555,17 +555,17 @@ end
     end
 
     @testset "Error for same variable" begin
-        @test_throws ArgumentError granger_causality_vecm(m, 1, 1)
+        @test_throws ArgumentError test_granger(m, 1, 1)
     end
 
     @testset "Error for out of range" begin
-        @test_throws ArgumentError granger_causality_vecm(m, 0, 1)
-        @test_throws ArgumentError granger_causality_vecm(m, 1, 4)
+        @test_throws ArgumentError test_granger(m, 0, 1)
+        @test_throws ArgumentError test_granger(m, 1, 4)
     end
 
     @testset "Rank 0 model" begin
         m0 = estimate_vecm(Y, 2; rank=0)
-        g = granger_causality_vecm(m0, 1, 2)
+        g = test_granger(m0, 1, 2)
         @test g.long_run_stat == 0.0
         @test g.long_run_pvalue == 1.0
         @test g.long_run_df == 0
@@ -698,7 +698,7 @@ end
     end
 
     @testset "VECMGrangerResult show" begin
-        g = granger_causality_vecm(m, 1, 2)
+        g = test_granger(m, 1, 2)
         buf = IOBuffer()
         show(buf, g)
         s = String(take!(buf))

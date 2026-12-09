@@ -17,14 +17,20 @@ following the same pattern as VECM delegation (see `vecm/analysis.jl`).
 # =============================================================================
 
 """
-    irf(favar::FAVARModel, horizon; kwargs...) -> ImpulseResponse
+    irf(favar::FAVARModel, horizon; space=:factor, kwargs...) -> ImpulseResponse
+    irf(favar::FAVARModel, irf_result::ImpulseResponse) -> ImpulseResponse
 
 Compute IRFs for a FAVAR by converting to VAR representation.
-All identification methods (Cholesky, sign, narrative, etc.) are supported.
+Pass `space=:panel` to project responses to all `N` panel variables via the factor loadings.
 """
-function irf(favar::FAVARModel{T}, horizon::Int; kwargs...) where {T}
-    irf(to_var(favar), horizon; kwargs...)
+function irf(favar::FAVARModel{T}, horizon::Int; space::Symbol=:factor, kwargs...) where {T}
+    validate_option(space, "space", (:factor, :panel))
+    res = irf(to_var(favar), horizon; kwargs...)
+    space === :panel ? _favar_panel_irf(favar, res) : res
 end
+
+irf(favar::FAVARModel{T}, irf_result::ImpulseResponse{T}) where {T} =
+    _favar_panel_irf(favar, irf_result)
 
 """
     fevd(favar::FAVARModel, horizon; kwargs...) -> FEVD
@@ -54,7 +60,7 @@ end
 Convert a BayesianFAVAR to a BVARPosterior for delegation to existing
 Bayesian structural analysis methods (IRF, FEVD, HD).
 """
-function _to_bvar_posterior(bfavar::BayesianFAVAR{T}) where {T}
+function _to_bvar_posterior(bfavar::BayesianFAVARPosterior{T}) where {T}
     BVARPosterior{T}(
         bfavar.B_draws,
         bfavar.Sigma_draws,
@@ -62,37 +68,44 @@ function _to_bvar_posterior(bfavar::BayesianFAVAR{T}) where {T}
         bfavar.p,
         bfavar.n,
         bfavar.data,
-        :normal,                    # prior (placeholder)
+        :diffuse,                   # prior (placeholder)
         :gibbs,                     # sampler
         bfavar.varnames
     )
 end
 
 """
-    irf(bfavar::BayesianFAVAR, horizon; kwargs...) -> BayesianImpulseResponse
+    irf(bfavar::BayesianFAVARPosterior, horizon; space=:factor, kwargs...) -> BayesianImpulseResponse
+    irf(bfavar::BayesianFAVARPosterior, irf_result::BayesianImpulseResponse) -> BayesianImpulseResponse
 
 Compute Bayesian IRFs for a Bayesian FAVAR by converting to BVARPosterior
 and delegating to the existing Bayesian IRF infrastructure.
+Pass `space=:panel` to map responses to all `N` panel variables via posterior loadings.
 """
-function irf(bfavar::BayesianFAVAR{T}, horizon::Int; kwargs...) where {T}
-    irf(_to_bvar_posterior(bfavar), horizon; kwargs...)
+function irf(bfavar::BayesianFAVARPosterior{T}, horizon::Int; space::Symbol=:factor, kwargs...) where {T}
+    validate_option(space, "space", (:factor, :panel))
+    res = irf(_to_bvar_posterior(bfavar), horizon; kwargs...)
+    space === :panel ? _favar_panel_irf(bfavar, res) : res
 end
 
+irf(bfavar::BayesianFAVARPosterior{T}, irf_result::BayesianImpulseResponse{T}) where {T} =
+    _favar_panel_irf(bfavar, irf_result)
+
 """
-    fevd(bfavar::BayesianFAVAR, horizon; kwargs...) -> BayesianFEVD
+    fevd(bfavar::BayesianFAVARPosterior, horizon; kwargs...) -> BayesianFEVD
 
 Compute Bayesian FEVD for a Bayesian FAVAR.
 """
-function fevd(bfavar::BayesianFAVAR{T}, horizon::Int; kwargs...) where {T}
+function fevd(bfavar::BayesianFAVARPosterior{T}, horizon::Int; kwargs...) where {T}
     fevd(_to_bvar_posterior(bfavar), horizon; kwargs...)
 end
 
 """
-    historical_decomposition(bfavar::BayesianFAVAR; kwargs...) -> BayesianHistoricalDecomposition
+    historical_decomposition(bfavar::BayesianFAVARPosterior; kwargs...) -> BayesianHistoricalDecomposition
 
 Compute Bayesian historical decomposition for a Bayesian FAVAR.
 """
-function historical_decomposition(bfavar::BayesianFAVAR{T}, horizon::Int=0; kwargs...) where {T}
+function historical_decomposition(bfavar::BayesianFAVARPosterior{T}, horizon::Int=0; kwargs...) where {T}
     historical_decomposition(_to_bvar_posterior(bfavar), horizon; kwargs...)
 end
 
@@ -128,7 +141,7 @@ irf_aug = irf(favar, 20)             # IRF in factor space (r + n_key vars)
 irf_panel = favar_panel_irf(favar, irf_aug)  # IRF for all N panel vars
 ```
 """
-function favar_panel_irf(favar::FAVARModel{T}, irf_result::ImpulseResponse{T}) where {T}
+function _favar_panel_irf(favar::FAVARModel{T}, irf_result::ImpulseResponse{T}) where {T}
     r = favar.n_factors
     n_key = favar.n_key
     N = size(favar.X_panel, 2)
@@ -271,7 +284,7 @@ panel space (#524) — never map quantile endpoints through Λ.
 # Returns
 `BayesianImpulseResponse{T}` with N panel variables as the response dimension.
 """
-function favar_panel_irf(bfavar::BayesianFAVAR{T}, irf_result::BayesianImpulseResponse{T}) where {T}
+function _favar_panel_irf(bfavar::BayesianFAVARPosterior{T}, irf_result::BayesianImpulseResponse{T}) where {T}
     r = bfavar.n_factors
     n_key = bfavar.n_key
     N = size(bfavar.X_panel, 2)
@@ -377,7 +390,7 @@ through Lambda * F_forecast.
 # Returns
 `VARForecast{T}` with N panel variable forecasts.
 """
-function favar_panel_forecast(favar::FAVARModel{T}, fc::VARForecast{T}) where {T}
+function _favar_panel_forecast(favar::FAVARModel{T}, fc::VARForecast{T}) where {T}
     r = favar.n_factors
     n_key = favar.n_key
     N = size(favar.X_panel, 2)
@@ -499,17 +512,18 @@ function _reject_sdfm_ident_kwargs(kwargs, fn::AbstractString)
 end
 
 """
-    irf(sdfm::StructuralDFM, horizon; kwargs...) -> ImpulseResponse
+    irf(sdfm::StructuralDFM, horizon; space=:panel, kwargs...) -> ImpulseResponse
+    irf(sdfm::StructuralDFM, irf_result::ImpulseResponse) -> ImpulseResponse
 
-Panel-wide structural IRFs from a Structural DFM, computed on demand for the
-requested horizon from the stored rotation `Q` and time-domain loadings.
-
-Dimensions: (H x N x q) where N = panel variables, q = structural shocks.
+Panel-wide (`space=:panel`, default) or factor-space (`space=:factor`) structural IRFs
+from a Structural DFM, computed on demand for the requested horizon from the stored
+rotation `Q` and time-domain loadings.
 
 Identification is fixed at estimation — `method` / `check_func` / `narrative_check`
-are rejected. Alias of [`sdfm_panel_irf`](@ref).
+are rejected.
 """
 function irf(sdfm::StructuralDFM{T}, horizon::Int;
+    space::Symbol=:panel,
     point::Symbol=:auto,
     ci_method::Symbol=:none,
     n_boot::Int=200,
@@ -522,10 +536,19 @@ function irf(sdfm::StructuralDFM{T}, horizon::Int;
     seed::Union{Integer,Nothing}=nothing,
     kwargs...) where {T}
     _reject_sdfm_ident_kwargs(kwargs, "irf(::StructuralDFM)")
+    validate_option(space, "space", (:panel, :factor))
     _validate_conf_level(conf_level)
     horizon >= 1 || throw(ArgumentError("horizon must be >= 1"))
     ci_method in (:none, :bootstrap) || throw(ArgumentError(
         "ci_method must be :none or :bootstrap, got :$ci_method"))
+    if space === :factor
+        ci_method === :none || throw(ArgumentError(
+            "ci_method=:bootstrap on StructuralDFM is only supported for space=:panel"))
+        fvals = _sdfm_factor_structural_irf(sdfm, horizon)
+        nf, ns = size(fvals, 2), size(fvals, 3)
+        return ImpulseResponse{T}(fvals, zeros(T, horizon, nf, ns), zeros(T, horizon, nf, ns),
+            horizon, copy(sdfm.factor_var.varnames), copy(sdfm.shock_names), :none, nothing, zero(T))
+    end
     if ci_method === :bootstrap
         rng = _resolve_repro_rng(rng, seed)
         return _sdfm_bootstrap_irf(sdfm, horizon; reps=n_boot, conf_level=T(conf_level),
@@ -535,8 +558,11 @@ function irf(sdfm::StructuralDFM{T}, horizon::Int;
     if sdfm.identified_set !== nothing && point !== :first
         return _sdfm_set_irf(sdfm, horizon)
     end
-    sdfm_panel_irf(sdfm, horizon)
+    _sdfm_panel_irf(sdfm, horizon)
 end
+
+irf(sdfm::StructuralDFM{T}, irf_result::ImpulseResponse{T}) where {T} =
+    _sdfm_panel_irf(sdfm, irf_result)
 
 """Residual bootstrap of panel IRFs: resample factor-VAR residuals, re-estimate
 the VAR and `K`, re-apply the stored identification rule, project through `Λ`,
@@ -549,7 +575,7 @@ function _sdfm_bootstrap_irf(sdfm::StructuralDFM{T}, horizon::Int;
     reps < 1 && throw(ArgumentError("reps must be ≥ 1"))
     bootstrap in (:iid, :wild, :block) || throw(ArgumentError(
         "bootstrap must be :iid, :wild, or :block, got :$bootstrap"))
-    point = sdfm_panel_irf(sdfm, horizon)
+    point = _sdfm_panel_irf(sdfm, horizon)
     fv = sdfm.factor_var
     U = fv.U
     T_eff = size(U, 1)
@@ -784,9 +810,15 @@ Identification is fixed at estimation — `method` / `check_func` / `narrative_c
 are rejected.
 """
 function fevd(sdfm::StructuralDFM{T}, horizon::Int;
-    space::Symbol=:factor, include_idiosyncratic::Bool=false,
+    space::Symbol=:factor, view::Symbol=:time,
+    band::Tuple{Real,Real}=(T(2π / 32), T(2π / 6)),
+    include_idiosyncratic::Bool=false,
     idio_model::Symbol=:white, kwargs...) where {T}
     _reject_sdfm_ident_kwargs(kwargs, "fevd(::StructuralDFM)")
+    validate_option(view, "view", (:time, :spectral))
+    if view === :spectral
+        return _spectral_fevd(sdfm, band; include_idiosyncratic=include_idiosyncratic)
+    end
     horizon >= 1 || throw(ArgumentError("horizon must be >= 1"))
     space in (:factor, :panel) || throw(ArgumentError("space must be :factor or :panel"))
     idio_model in (:white, :ar1) || throw(ArgumentError("idio_model must be :white or :ar1"))
@@ -799,7 +831,7 @@ function fevd(sdfm::StructuralDFM{T}, horizon::Int;
         decomp, props = _compute_fevd_rect(irf_vals, n_var, n_shock, horizon)
         return FEVD{T}(decomp, props, sdfm.factor_var.varnames, sdfm.shock_names)
     end
-    panel = sdfm_panel_irf(sdfm, horizon).values
+    panel = _sdfm_panel_irf(sdfm, horizon).values
     N, q = size(panel, 2), size(panel, 3)
     decomp_c, props_c = _compute_fevd_rect(panel, N, q, horizon)
     if !include_idiosyncratic
@@ -883,7 +915,7 @@ function historical_decomposition(sdfm::StructuralDFM{T},
         q = sdfm.gdfm.q
         p = sdfm.p_var
         actual = X[(p + 1):(p + horizon), :]
-        C_irf = sdfm_panel_irf(sdfm, horizon).values
+        C_irf = _sdfm_panel_irf(sdfm, horizon).values
         if sdfm.gdfm.standardized && sdfm.units === :standardized
             σ = max.(vec(std(X; dims=1)), T(1e-10))
             C_irf = C_irf .* reshape(σ, 1, N, 1)
@@ -1144,7 +1176,7 @@ rotation `Q`, then `Λ * factor_irf` at each horizon.
 # Returns
 `ImpulseResponse{T}` with dimensions (H, N, q) — N observable responses to q structural shocks.
 """
-function sdfm_panel_irf(sdfm::StructuralDFM{T}, H::Int) where {T}
+function _sdfm_panel_irf(sdfm::StructuralDFM{T}, H::Int) where {T}
     H >= 1 || throw(ArgumentError("horizon H must be >= 1"))
     if sdfm.method === :fhlz
         vals = _fhlz_panel_irf_values(sdfm, H)
@@ -1173,7 +1205,7 @@ with any identification) and maps them to observable space.
 # Returns
 `ImpulseResponse{T}` with dimensions (H, N, q).
 """
-function sdfm_panel_irf(sdfm::StructuralDFM{T}, irf_result::ImpulseResponse{T}) where {T}
+function _sdfm_panel_irf(sdfm::StructuralDFM{T}, irf_result::ImpulseResponse{T}) where {T}
     n_fac = sdfm.method === :fglr ? sdfm.r : sdfm.gdfm.q
     q = sdfm.gdfm.q
     n_vars = size(irf_result.values, 2)

@@ -53,17 +53,34 @@ function reproduce(post::TVPVARPosterior)
 end
 
 function reproduce(model::PVARModel)
-    man = _reproduce_or_decline(model, "pvar_bootstrap_irf(model, H; seed=N)")
+    man = _reproduce_or_decline(model, "irf(model, H; ci_method=:bootstrap, seed=N)")
     man isa ReproReport && return man
     model.boot_draws === nothing && return _no_manifest_report("PVARModel (no bootstrap draws)")
     s = man.settings
-    fresh = pvar_bootstrap_irf(model, Int(get(s, "H", size(model.boot_irf, 1) - 1));
-                               irf_type=Symbol(get(s, "irf_type", "oirf")),
-                               n_draws=Int(get(s, "n_draws", size(model.boot_draws, 1))),
-                               conf_level=get(s, "conf_level", get(s, "ci", DEFAULT_CI_MACRO)),
-                               seed=man.seed)
+    fresh = _pvar_bootstrap_irf(model, Int(get(s, "H", size(model.boot_irf, 1) - 1));
+                                method=Symbol(get(s, "method", get(s, "irf_type", "oirf"))),
+                                n_boot=Int(get(s, "n_boot", get(s, "n_draws", size(model.boot_draws, 1)))),
+                                conf_level=get(s, "conf_level", get(s, "ci", DEFAULT_CI_MACRO)),
+                                seed=man.seed)
     diffs = [_repro_field_diff("draws", model.boot_draws, fresh.draws),
              _repro_field_diff("irf", model.boot_irf, fresh.irf)]
+    return _finalize_repro(diffs, man)
+end
+
+function reproduce(ir::ImpulseResponse, model::PVARModel)
+    man = _reproduce_or_decline(ir, "irf(model, H; ci_method=:bootstrap, seed=N)")
+    man isa ReproReport && return man
+    s = man.settings
+    H = Int(get(s, "H", ir.horizon - 1))
+    fresh = irf(model, H;
+                method=Symbol(get(s, "method", get(s, "irf_type", "oirf"))),
+                ci_method=:bootstrap,
+                n_boot=Int(get(s, "n_boot", get(s, "n_draws", 500))),
+                conf_level=get(s, "conf_level", get(s, "ci", DEFAULT_CI_MACRO)),
+                seed=man.seed)
+    diffs = [_repro_field_diff("values", ir.values, fresh.values),
+             _repro_field_diff("ci_lower", ir.ci_lower, fresh.ci_lower),
+             _repro_field_diff("ci_upper", ir.ci_upper, fresh.ci_upper)]
     return _finalize_repro(diffs, man)
 end
 
@@ -254,7 +271,7 @@ function reproduce(b::WildClusterBootstrap)
         "wild_cluster_bootstrap(model, coefficient; seed=N) (source regression is not retained)")
 end
 
-function reproduce(post::BayesianFAVAR)
+function reproduce(post::BayesianFAVARPosterior)
     man = _reproduce_or_decline(post, "estimate_favar(X, Y_key, r, p; method=:bayesian, seed=N)")
     man isa ReproReport && return man
     s = man.settings
@@ -372,7 +389,7 @@ function reproduce(m::STARModel{T}) where {T}
 end
 
 function reproduce(::StructuralLP)
-    _needs_source_report("StructuralLP", "structural_lp(Y, H; seed=N)")
+    _needs_source_report("StructuralLP", "estimate_structural_lp(Y, H; seed=N)")
 end
 
 function reproduce(::ConditionalForecast)
@@ -514,7 +531,7 @@ function reproduce(m::CointegratedGDFM)
                              n_perm=m.n_perm,
                              bandwidth=m.bandwidth,
                              kernel=m.kernel,
-                             det_trend=m.det_trend,
+                             trend=m.trend,
                              irf_horizon=m.irf_horizon,
                              identification=m.identification,
                              n_permanent=m.n_permanent,
@@ -607,7 +624,7 @@ function reproduce(m::QuantileFAVAR)
     y_arg = isempty(m.Y_key_indices) ? m.Y_key : m.Y_key_indices
     knames = m.varnames[(m.n_factors + 1):end]
     fresh = estimate_qfavar(m.X_panel, y_arg, m.n_factors, m.p, m.taus;
-                            method=:twostep,
+                            method=:two_step,
                             standardize=m.standardize,
                             panel_varnames=m.panel_varnames,
                             key_names=knames,
@@ -622,7 +639,7 @@ function reproduce(m::QuantileFAVAR)
     return _finalize_repro(diffs, man)
 end
 
-function reproduce(m::VBQuantileFAVAR)
+function reproduce(m::VBQuantileFAVARPosterior)
     man = _reproduce_or_decline(m, "estimate_qfavar(X_panel, Y_key, r, p; method=:vb, seed=N)")
     man isa ReproReport && return man
     s = man.settings

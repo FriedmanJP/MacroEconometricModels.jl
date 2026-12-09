@@ -118,7 +118,7 @@ function estimate_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
     # Step 1: Standard LP estimates
     lp_model = estimate_lp(Y, shock_var, horizon; lags=lags, response_vars=response_vars,
                            cov_type=cov_type, bandwidth=bandwidth)
-    lp_result = lp_irf(lp_model)
+    lp_result = irf(lp_model)
 
     beta_hat = lp_result.values
     beta_se = lp_result.se
@@ -225,7 +225,7 @@ end
 
 k-fold cross-validation errors, one per λ in `lambda_grid`. For each fold the smooth LP is
 fit on the training rows and scored against the HELD-OUT unrestricted-LP point IRF (not
-against its own fit): `mean((lp_irf(estimate_lp(test)).values .- model.irf_values).^2)`.
+against its own fit): `mean((irf(estimate_lp(test)).values .- model.irf_values).^2)`.
 Folds too small to form the horizon regression score `Inf` and are excluded; a λ whose
 folds are all `Inf` gets `Inf`.
 """
@@ -268,8 +268,8 @@ function _smooth_lp_cv_errors(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int
 
             try
                 model = estimate_smooth_lp(Y[train_idx, :], shock_var, horizon; lambda=lam, kwargs...)
-                heldout = lp_irf(estimate_lp(Y[test_idx, :], shock_var, horizon;
-                                             lags=lags, response_vars=resp, cov_type=cvt, bandwidth=bw))
+                heldout = irf(estimate_lp(Y[test_idx, :], shock_var, horizon;
+                                          lags=lags, response_vars=resp, cov_type=cvt, bandwidth=bw))
                 fold_mse[k] = mean((heldout.values .- model.irf_values) .^ 2)
             catch
                 fold_mse[k] = T(Inf)
@@ -299,11 +299,12 @@ function cross_validate_lambda(Y::AbstractMatrix{T}, shock_var::Int, horizon::In
 end
 
 """
-    smooth_lp_irf(model::SmoothLPModel{T}; conf_level::Real=DEFAULT_CI_MACRO) -> LPImpulseResponse{T}
+    irf(model::SmoothLPModel{T}; conf_level::Real=DEFAULT_CI_MACRO) -> LPImpulseResponse{T}
+    irf(model::SmoothLPModel{T}, horizon::Int; conf_level::Real=DEFAULT_CI_MACRO) -> LPImpulseResponse{T}
 
 Extract smoothed IRF from SmoothLPModel (default 68% CIs).
 """
-function smooth_lp_irf(model::SmoothLPModel{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+function irf(model::SmoothLPModel{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
     z = T(_conf_z(lv))
     ci_lower = model.irf_values .- z .* model.irf_se
@@ -316,6 +317,10 @@ function smooth_lp_irf(model::SmoothLPModel{T}; conf_level::Real=DEFAULT_CI_MACR
                          response_names, model.varnames[model.shock_var], cov_type_sym, T(lv))
 end
 
+function irf(model::SmoothLPModel{T}, horizon::Int; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+    _slice_lp_irf(irf(model; conf_level=conf_level), horizon)
+end
+
 """
     compare_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                       lambda::T=T(1.0), kwargs...) -> NamedTuple
@@ -324,8 +329,8 @@ Compare standard LP and smooth LP.
 """
 function compare_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                            lambda::T=T(1.0), kwargs...) where {T<:AbstractFloat}
-    std_irf = lp_irf(estimate_lp(Y, shock_var, horizon; kwargs...))
-    sm_irf = smooth_lp_irf(estimate_smooth_lp(Y, shock_var, horizon; lambda=lambda, kwargs...))
+    std_irf = irf(estimate_lp(Y, shock_var, horizon; kwargs...))
+    sm_irf = irf(estimate_smooth_lp(Y, shock_var, horizon; lambda=lambda, kwargs...))
     (standard_irf=std_irf, smooth_irf=sm_irf,
      variance_reduction=mean(sm_irf.se.^2) / mean(std_irf.se.^2))
 end

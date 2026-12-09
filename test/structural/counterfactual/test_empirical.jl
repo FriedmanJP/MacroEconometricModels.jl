@@ -105,7 +105,7 @@ end
 
     @testset "sign-set route" begin
         check = irfarr -> irfarr[1, 1, 1] > 0
-        s = identify_sign(m, 12, check; max_draws=300, store_all=true,
+        s = identify_sign(m, check, 12; max_draws=300, store_all=true,
                           rng=Xoshiro(3))
         med = irf_median(s)
         ce = policy_causal_effects(s, [2], [:y1 => 1], [:rate => 3]; H=9)
@@ -117,7 +117,7 @@ end
 
     @testset "LP route" begin
         mlp = estimate_lp(Y, 1, 8)
-        lpr = lp_irf(mlp)
+        lpr = irf(mlp)
         nresp = length(lpr.response_vars)
         @test nresp >= 1
         ce = policy_causal_effects(lpr, [:resp1 => 1]; n_draws=4000,

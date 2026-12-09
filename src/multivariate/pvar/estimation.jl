@@ -42,7 +42,7 @@ Estimate Panel VAR(p) via GMM.
 - `predet_vars::Vector{String}=String[]` — predetermined variable names
 - `exog_vars::Vector{String}=String[]` — strictly exogenous variable names
 - `transformation::Symbol=:fd` — `:fd` (first-difference) or `:fod` (forward orthogonal deviations)
-- `steps::Symbol=:twostep` — `:onestep`, `:twostep`, or `:mstep` (iterated)
+- `steps::Symbol=:two_step` — `:one_step`, `:two_step`, or `:m_step` (iterated)
 - `system_instruments::Bool=false` — if true, use System GMM (Blundell-Bond)
 - `system_constant::Bool=true` — include constant in level equation (System GMM)
 - `min_lag_endo::Int=2` — minimum instrument lag for endogenous variables
@@ -63,8 +63,8 @@ Estimate Panel VAR(p) via GMM.
 # Examples
 ```julia
 pd = xtset(df, :id, :time)
-model = estimate_pvar(pd, 2; steps=:twostep)
-model = estimate_pvar(pd, 1; system_instruments=true, steps=:twostep)
+model = estimate_pvar(pd, 2; steps=:two_step)
+model = estimate_pvar(pd, 1; system_instruments=true, steps=:two_step)
 ```
 """
 function estimate_pvar(d::PanelData{T}, p::Int;
@@ -72,7 +72,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                        predet_vars::Vector{String}=String[],
                        exog_vars::Vector{String}=String[],
                        transformation::Symbol=:fd,
-                       steps::Symbol=:twostep,
+                       steps::Symbol=:two_step,
                        system_instruments::Bool=false,
                        system_constant::Bool=true,
                        min_lag_endo::Int=2,
@@ -84,7 +84,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
     # Validate inputs
     p < 1 && throw(ArgumentError("Number of lags p must be positive, got p=$p"))
     transformation ∈ (:fd, :fod) || throw(ArgumentError("transformation must be :fd or :fod"))
-    steps ∈ (:onestep, :twostep, :mstep) || throw(ArgumentError("steps must be :onestep, :twostep, or :mstep"))
+    validate_option(steps, "steps", (:one_step, :two_step, :m_step))
 
     # Resolve variable indices
     dep_names = something(dependent_vars, copy(d.varnames))
@@ -305,7 +305,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
         # Solve one-step
         phi1 = linear_gmm_solve(S_ZX, s_zy_eq, W1)
 
-        if steps == :onestep
+        if steps == :one_step
             # Robust sandwich variance
             D_e = zeros(T, n_inst, n_inst)
             for g in 1:N
@@ -330,7 +330,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
             phi_curr = phi1
             V1 = Matrix{T}(undef, 0, 0)  # first-step variance (for Windmeijer)
 
-            n_steps = steps == :mstep ? max_iter : 1
+            n_steps = steps == :m_step ? max_iter : 1
             for step in 1:n_steps
                 # Compute residuals and optimal weighting matrix
                 D_e = zeros(T, n_inst, n_inst)
@@ -357,7 +357,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                     V1 = gmm_sandwich_vcov(S_ZX, W1, D_e * N)
                 end
 
-                if steps == :mstep && norm(phi_new - phi_curr) < T(1e-8)
+                if steps == :m_step && norm(phi_new - phi_curr) < T(1e-8)
                     phi_curr = phi_new
                     W_final = W2
                     break
@@ -694,7 +694,7 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
         Phi, Sigma, SE, PVAL,
         m_dim, p, n_predet, n_exog,
         dep_names, predet_vars, exog_vars,
-        :fe_ols, :demean, :onestep, false,
+        :fe_ols, :demean, :one_step, false,
         2, 99, false, false, 0,   # instrument knobs unused for FE-OLS
         N, n_periods_max, total_obs,
         (min=minimum(eff_obs), avg=mean(eff_obs), max=maximum(eff_obs)),

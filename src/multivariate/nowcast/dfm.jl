@@ -16,8 +16,8 @@ variables use the Mariano-Murasawa [1 2 3 2 1] temporal aggregation.
 # =============================================================================
 
 """
-    nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:ar1, blocks=nothing,
-                max_iter=100, thresh=1e-4) -> NowcastDFM{T}
+    estimate_nowcast_dfm(Y, nM, nQ; r=2, p=1, idio=:ar1, blocks=nothing,
+                         max_iter=100, tol=nothing) -> NowcastDFM{T}
 
 Estimate a dynamic factor model on mixed-frequency data with missing values.
 
@@ -35,7 +35,7 @@ are quarterly variables (observed every 3rd month, NaN otherwise).
 - `idio::Symbol=:ar1` — idiosyncratic component (`:ar1` or `:iid`)
 - `blocks::Union{Matrix{Int},Nothing}=nothing` — block structure (N × n_blocks)
 - `max_iter::Int=100` — maximum EM iterations
-- `thresh::Real=1e-4` — convergence threshold (relative log-likelihood change)
+- `tol::Union{Nothing,Real}=nothing` — convergence threshold (relative log-likelihood change; default `1e-4`)
 
 # Returns
 `NowcastDFM{T}` with smoothed data, factors, and state-space parameters.
@@ -44,7 +44,7 @@ are quarterly variables (observed every 3rd month, NaN otherwise).
 - Bańbura, M. & Modugno, M. (2014). Maximum Likelihood Estimation of Factor
   Models on Datasets with Arbitrary Pattern of Missing Data.
 """
-function nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
+function estimate_nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
                      r::Int=2, p::Int=1, idio::Symbol=:ar1,
                      blocks::Union{Matrix{Int},Nothing}=nothing,
                      max_iter::Int=100, tol::Union{Nothing,Real}=nothing,

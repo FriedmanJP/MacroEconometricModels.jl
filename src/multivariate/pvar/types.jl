@@ -36,7 +36,7 @@ re-estimation.
 - `exog_names::Vector{String}` — exogenous variable names
 - `method::Symbol` — :fd_gmm, :system_gmm, :fe_ols
 - `transformation::Symbol` — :fd, :fod, :demean
-- `steps::Symbol` — :onestep, :twostep, :mstep
+- `steps::Symbol` — `:one_step`, `:two_step`, `:m_step`
 - `system_constant::Bool` — whether level equation includes a constant
 - `min_lag_endo::Int` — minimum instrument lag for endogenous variables
 - `max_lag_endo::Int` — maximum instrument lag
@@ -77,7 +77,7 @@ struct PVARModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     # Estimation details
     method::Symbol              # :fd_gmm, :system_gmm, :fe_ols
     transformation::Symbol      # :fd, :fod, :demean
-    steps::Symbol               # :onestep, :twostep, :mstep
+    steps::Symbol               # :one_step, :two_step, :m_step
     system_constant::Bool
     min_lag_endo::Int
     max_lag_endo::Int

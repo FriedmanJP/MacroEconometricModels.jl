@@ -32,7 +32,7 @@ Random.seed!(9001)
         @test vecm.p == 1
         @test length(vecm.Gamma) == 0  # p-1 = 0 Gamma matrices
 
-        g = granger_causality_vecm(vecm, 1, 2)
+        g = test_granger(vecm, 1, 2)
         # Short-run stat should be 0 (no Gamma matrices when p=1)
         @test g.short_run_stat == 0.0
         @test g.short_run_pvalue == 1.0
@@ -52,7 +52,7 @@ Random.seed!(9001)
         vecm = estimate_vecm(Y, 2; rank=0, deterministic=:constant)
         @test vecm.rank == 0
 
-        g = granger_causality_vecm(vecm, 1, 2)
+        g = test_granger(vecm, 1, 2)
         # Long-run stat should be 0 (rank=0 means no alpha)
         @test g.long_run_stat == 0.0
         @test g.long_run_pvalue == 1.0
@@ -74,7 +74,7 @@ Random.seed!(9001)
         vecm = estimate_vecm(Y, 2; rank=1, deterministic=:trend)
         @test vecm.deterministic == :trend
 
-        g = granger_causality_vecm(vecm, 1, 2)
+        g = test_granger(vecm, 1, 2)
         # Should complete without error when has_trend=true
         @test g.short_run_df == 1
         @test g.long_run_df == 1
@@ -91,7 +91,7 @@ Random.seed!(9001)
         @test vecm.p == 1
         @test vecm.rank == 0
 
-        g = granger_causality_vecm(vecm, 1, 2)
+        g = test_granger(vecm, 1, 2)
         @test g.short_run_stat == 0.0
         @test g.long_run_stat == 0.0
         @test g.strong_stat == 0.0

@@ -13,7 +13,7 @@ structures `λ_i(τ)' f_t(τ)`:
     Q_{Y_{it}}(τ | W_{it}, f_t(τ), λ_i(τ)) = W_{it}' β(τ) + λ_i(τ)' f_t(τ)
 
 supporting both homogeneous (`β(τ)`) and unit-heterogeneous (`β_i(τ)`) slope specifications,
-automatic quantile factor count selection via `ic_criteria_qfm`, split-panel jackknife
+automatic quantile factor count selection via `select_qfm_factors`, split-panel jackknife
 bias correction, Powell Schur-complement asymptotic covariance, and cross-sectional
 unit-bootstrap inference.
 
@@ -769,7 +769,7 @@ function _qfm_pan_estimate(Y_mat::Matrix{T}, W_arr::Array{T,3},
         R_nt = Matrix{T}(undef, N, T_obs)
         _qfm_pan_partial_resid!(R_nt, Y_mat, W_arr, b_init, bi_init, slope)
         R_tn = Matrix{T}(transpose(R_nt))
-        ic = _suppress_warnings(() -> ic_criteria_qfm(R_tn, r_cap, tau_T;
+        ic = _suppress_warnings(() -> select_qfm_factors(R_tn, r_cap, tau_T;
                              warn_boundary=false, init=:quantile_svd,
                              cov_type=:none, threaded=threaded, seed=seed))
         r_sel = min(r_cap, ic.r_rank >= 1 ? ic.r_rank : max(1, ic.r_IC2))
@@ -859,7 +859,7 @@ where:
 The estimator alternates interior-point check-loss updates of ``\\beta(\\tau)`` (via `_qreg_ipm!`
 with interactive factor offset) and quantile factor IQR updates of ``(\\Lambda(\\tau), F(\\tau))``
 on partial residuals ``Y_{it} - W_{it}' \\beta(\\tau)``. When `r === :auto`, the rank ``r(\\tau)``
-is selected on partial residuals via [`ic_criteria_qfm`](@ref) and the model is re-polished.
+is selected on partial residuals via [`select_qfm_factors`](@ref) and the model is re-polished.
 
 # Arguments
 - `pd::PanelData` — balanced (or balanceable) panel container from [`xtset`](@ref)
@@ -867,7 +867,7 @@ is selected on partial residuals via [`ic_criteria_qfm`](@ref) and the model is 
 - `x::AbstractVector{Symbol}` — names of the explanatory variables in `pd`
 - `Y_mat::AbstractMatrix{<:Real}` — raw `(N × T_obs)` dependent variable matrix
 - `W_arr::AbstractArray{<:Real,3}` — raw `(N × T_obs × p)` covariate array
-- `r::Union{Int,Symbol} = 1` — number of latent quantile factors, or `:auto` for selection via [`ic_criteria_qfm`](@ref)
+- `r::Union{Int,Symbol} = 1` — number of latent quantile factors, or `:auto` for selection via [`select_qfm_factors`](@ref)
 - `tau::Real = 0.5` — quantile level strictly in `(0, 1)`
 
 # Keyword Arguments

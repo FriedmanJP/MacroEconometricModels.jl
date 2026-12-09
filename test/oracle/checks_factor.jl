@@ -20,7 +20,7 @@ proj = Xs * Vr * Vr'                       # U_r U_r' Xs
 compare("predict vs true projection X·Vᵣ·Vᵣ'", chat_ours, proj)
 
 # --- Bai-Ng information criteria ---
-ic = MEM.ic_criteria(Xs, kmax; standardize=false)
+ic = MEM.select_factors(Xs, kmax; standardize=false)
 IC_ref = read_ref("factor_IC")             # kmax × 3
 compare("Bai-Ng IC1 vs baing jj=1", ic.IC1, IC_ref[:, 1])
 compare("Bai-Ng IC2 vs baing jj=2", ic.IC2, IC_ref[:, 2])

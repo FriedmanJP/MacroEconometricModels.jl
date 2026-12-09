@@ -234,7 +234,7 @@ rng = Xoshiro(12345)  # DGP-02: explicit rng
         lp_model = estimate_lp(Y, 1, 1; lags=2)
         @test lp_model.horizon == 1
 
-        lp_result = lp_irf(lp_model)
+        lp_result = irf(lp_model)
         @test size(lp_result.values, 1) == 2  # h=0 and h=1
     end
 
@@ -245,7 +245,7 @@ rng = Xoshiro(12345)  # DGP-02: explicit rng
         lp_model = estimate_lp(Y, 1, 50; lags=2)
         @test lp_model.horizon == 50
 
-        lp_result = lp_irf(lp_model)
+        lp_result = irf(lp_model)
         @test size(lp_result.values, 1) == 51  # h=0 to h=50
     end
 

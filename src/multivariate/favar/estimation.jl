@@ -193,7 +193,7 @@ end
 # =============================================================================
 
 """
-    estimate_favar(X, key_indices::Vector{Int}, r, p; kwargs...) -> FAVARModel or BayesianFAVAR
+    estimate_favar(X, key_indices::Vector{Int}, r, p; kwargs...) -> FAVARModel or BayesianFAVARPosterior
 
 Estimate FAVAR where key variables are specified as column indices of X.
 """
@@ -210,10 +210,10 @@ function estimate_favar(X::AbstractMatrix{T}, key_indices::Vector{Int}, r::Int, 
     # Pass panel_varnames if given in kwargs, and store key_indices
     result = estimate_favar(X, Y_key, r, p; kwargs...)
 
-    # For BayesianFAVAR, Y_key_indices are already set correctly from the main function
-    if result isa BayesianFAVAR
+    # For BayesianFAVARPosterior, Y_key_indices are already set correctly from the main function
+    if result isa BayesianFAVARPosterior
         # Override Y_key_indices with the explicit indices
-        return BayesianFAVAR{T}(
+        return BayesianFAVARPosterior{T}(
             result.B_draws,
             result.Sigma_draws,
             result.factor_draws,
@@ -422,7 +422,7 @@ function _favar_ffbs(X_std::AbstractMatrix{T}, Lambda::AbstractMatrix{T},
 end
 
 """
-    _estimate_favar_bayesian(X, Y_key, r, p, n_draws, burnin, pvn, Y_key_indices, aug_varnames) -> BayesianFAVAR
+    _estimate_favar_bayesian(X, Y_key, r, p, n_draws, burnin, pvn, Y_key_indices, aug_varnames) -> BayesianFAVARPosterior
 
 Bayesian FAVAR via Gibbs sampling (Bernanke, Boivin & Eliasz 2005, Section IV).
 
@@ -446,7 +446,7 @@ likelihood does not pin down; the zero block is BBE's "slow-moving" restriction.
 term is what keeps `F` from absorbing the key variables' own variation: without it `F`
 comes out nearly collinear with `Y_key` (correlation ≈ 0.9 on the docs panel), the VAR
 design matrix on `[F, Y_key]` is near-singular, and the coefficient posterior explodes.
-`Λ_y` draws are stored on `BayesianFAVAR.lambda_y_draws`, rescaled per draw to the
+`Λ_y` draws are stored on `BayesianFAVARPosterior.lambda_y_draws`, rescaled per draw to the
 VAR's original `Y_key` units so panel mappings can apply them to VAR responses
 directly.
 """
@@ -686,7 +686,7 @@ function _estimate_favar_bayesian(X::Matrix{T}, Y_key::Matrix{T}, r::Int, p::Int
     B_mean = dropdims(mean(B_draws; dims=1); dims=1)
     _favar_check_boundary_roots("estimate_favar", B_mean, n_var, p)
 
-    BayesianFAVAR{T}(
+    BayesianFAVARPosterior{T}(
         B_draws,
         Sigma_draws,
         factor_draws,

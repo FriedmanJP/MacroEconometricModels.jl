@@ -231,13 +231,13 @@ end
     pd = dgp.pd
 
     @testset "FD-GMM onestep" begin
-        model = estimate_pvar(pd, 1; steps=:onestep)
+        model = estimate_pvar(pd, 1; steps=:one_step)
         @test model isa PVARModel
         @test model.m == 3
         @test model.p == 1
         @test model.method == :fd_gmm
         @test model.transformation == :fd
-        @test model.steps == :onestep
+        @test model.steps == :one_step
         @test model.n_groups == 30
         @test size(model.Phi) == (3, 3)
         @test size(model.se) == (3, 3)
@@ -245,37 +245,37 @@ end
     end
 
     @testset "FD-GMM twostep" begin
-        model = estimate_pvar(pd, 1; steps=:twostep)
-        @test model.steps == :twostep
+        model = estimate_pvar(pd, 1; steps=:two_step)
+        @test model.steps == :two_step
         @test model.n_instruments > 0
         @test size(model.Phi) == (3, 3)
     end
 
     @testset "FOD transformation" begin
-        model = estimate_pvar(pd, 1; transformation=:fod, steps=:onestep)
+        model = estimate_pvar(pd, 1; transformation=:fod, steps=:one_step)
         @test model.transformation == :fod
         @test model.m == 3
     end
 
     @testset "System GMM" begin
-        model = estimate_pvar(pd, 1; system_instruments=true, steps=:twostep)
+        model = estimate_pvar(pd, 1; system_instruments=true, steps=:two_step)
         @test model.method == :system_gmm
         @test model.n_instruments > 0
     end
 
     @testset "Multiple lags" begin
-        model = estimate_pvar(pd, 2; steps=:onestep)
+        model = estimate_pvar(pd, 2; steps=:one_step)
         @test model.p == 2
         @test size(model.Phi) == (3, 6)  # 3 * 2 = 6 regressors
     end
 
     @testset "Collapsed instruments" begin
-        model = estimate_pvar(pd, 1; steps=:onestep, collapse=true)
+        model = estimate_pvar(pd, 1; steps=:one_step, collapse=true)
         @test model isa PVARModel
     end
 
     @testset "subset of dependent vars" begin
-        model = estimate_pvar(pd, 1; dependent_vars=["y1", "y2"], steps=:onestep)
+        model = estimate_pvar(pd, 1; dependent_vars=["y1", "y2"], steps=:one_step)
         @test model.m == 2
         @test model.varnames == ["y1", "y2"]
     end
@@ -301,7 +301,7 @@ end
         # difference-GMM lands within 2·se everywhere (probed tmax 1.2 on
         # this draw).
         d = _make_panel_dgp(N=200, T_total=25, m=2, p=1, rng=Xoshiro(1))
-        md = estimate_pvar(d.pd, 1; steps=:twostep)
+        md = estimate_pvar(d.pd, 1; steps=:two_step)
         @test maximum(abs, (md.Phi - d.A1) ./ md.se) < 2
     end
 
@@ -313,7 +313,7 @@ end
                             A1=[0.5 0.15; 0.05 0.4])
         fe = estimate_pvar_feols(d.pd, 1)
         @test (d.A1 - fe.Phi)[1, 1] > 0.04
-        md = estimate_pvar(d.pd, 1; steps=:twostep, collapse=true)
+        md = estimate_pvar(d.pd, 1; steps=:two_step, collapse=true)
         @test maximum(abs, (md.Phi - d.A1) ./ md.se) < 2
     end
 end
@@ -366,58 +366,62 @@ end
 
 @testset "Analysis" begin
     dgp = _make_panel_dgp(N=30, T_total=25, m=3, p=1)
-    model = estimate_pvar(dgp.pd, 1; steps=:onestep)
+    model = estimate_pvar(dgp.pd, 1; steps=:one_step)
     H = 10
 
     @testset "OIRF dimensions" begin
-        oirf = pvar_oirf(model, H)
-        @test size(oirf) == (H + 1, 3, 3)
+        oirf = irf(model, H; method=:oirf)
+        @test oirf isa ImpulseResponse
+        @test size(oirf.values) == (H + 1, 3, 3)
     end
 
     @testset "OIRF impact" begin
-        oirf = pvar_oirf(model, 0)
+        oirf = irf(model, 0; method=:oirf)
         # Impact matrix should be lower triangular (Cholesky)
         P = safe_cholesky(model.Sigma)
-        @test oirf[1, :, :] ≈ Matrix(P) atol=1e-10
+        @test oirf.values[1, :, :] ≈ Matrix(P) atol=1e-10
     end
 
     @testset "GIRF dimensions" begin
-        girf = pvar_girf(model, H)
-        @test size(girf) == (H + 1, 3, 3)
+        girf = irf(model, H; method=:girf)
+        @test girf isa ImpulseResponse
+        @test size(girf.values) == (H + 1, 3, 3)
     end
 
     @testset "GIRF vs OIRF first shock" begin
-        oirf = pvar_oirf(model, H)
-        girf = pvar_girf(model, H)
-        @test size(oirf) == size(girf)
+        oirf = irf(model, H; method=:oirf)
+        girf = irf(model, H; method=:girf)
+        @test size(oirf.values) == size(girf.values)
         # Cholesky's first column IS Σe_1/√σ_11, so shock-1 responses coincide
         # exactly — the proportionality the old test never checked (DGP-04
         # #793; probed max diff 1.4e-17).
-        @test maximum(abs, oirf[:, :, 1] - girf[:, :, 1]) < 1e-10
+        @test maximum(abs, oirf.values[:, :, 1] - girf.values[:, :, 1]) < 1e-10
     end
 
     @testset "FEVD dimensions" begin
-        fv = pvar_fevd(model, H)
-        @test size(fv) == (H + 1, 3, 3)
+        fv = fevd(model, H)
+        @test fv isa FEVD
+        @test size(fv.proportions) == (3, 3, H + 1)
     end
 
     @testset "FEVD sums to 1" begin
-        fv = pvar_fevd(model, H)
+        fv = fevd(model, H)
         for h in 1:(H+1)
             for l in 1:3
-                @test isapprox(sum(fv[h, l, :]), 1.0, atol=0.01)
+                @test isapprox(sum(fv.proportions[l, :, h]), 1.0, atol=0.01)
             end
         end
     end
 
     @testset "FEVD non-negative" begin
-        fv = pvar_fevd(model, H)
-        @test all(fv .>= -1e-10)
+        fv = fevd(model, H)
+        @test all(fv.proportions .>= -1e-10)
     end
 
     @testset "stability" begin
-        stab = pvar_stability(model)
+        stab = check_stability(model)
         @test stab isa PVARStability
+        @test is_stationary(model) == stab.is_stable
         @test length(stab.moduli) == 3  # m * p = 3 * 1
         @test stab.moduli == sort(stab.moduli, rev=true)
     end
@@ -428,21 +432,22 @@ end
         # `< 1.0` passed for anything stationary while truth sat at ≈ 0.39.
         dgp_large = _make_panel_dgp(N=100, T_total=50, m=3, p=1, rng=Xoshiro(999))
         model_large = estimate_pvar_feols(dgp_large.pd, 1)
-        stab = pvar_stability(model_large)
+        stab = check_stability(model_large)
+        @test is_stationary(model_large) == stab.is_stable
         @test maximum(stab.moduli) ≈ 0.84 rtol=0.15
     end
 
     @testset "negative horizon" begin
-        @test_throws ArgumentError pvar_oirf(model, -1)
-        @test_throws ArgumentError pvar_girf(model, -1)
-        @test_throws ArgumentError pvar_fevd(model, -1)
+        @test_throws ArgumentError irf(model, -1; method=:oirf)
+        @test_throws ArgumentError irf(model, -1; method=:girf)
+        @test_throws ArgumentError fevd(model, -1)
     end
 
     @testset "FE-OLS analysis" begin
         model2 = estimate_pvar_feols(dgp.pd, 1)
-        oirf2 = pvar_oirf(model2, 5)
-        @test size(oirf2) == (6, 3, 3)
-        stab2 = pvar_stability(model2)
+        oirf2 = irf(model2, 5; method=:oirf)
+        @test size(oirf2.values) == (6, 3, 3)
+        stab2 = check_stability(model2)
         @test stab2 isa PVARStability
     end
 end
@@ -453,7 +458,7 @@ end
 
 @testset "Specification Tests" begin
     dgp = _make_panel_dgp(N=30, T_total=25, m=3, p=1)
-    model = estimate_pvar(dgp.pd, 1; steps=:twostep)
+    model = estimate_pvar(dgp.pd, 1; steps=:two_step)
 
     @testset "Hansen J-test" begin
         j = pvar_hansen_j(model)
@@ -475,7 +480,7 @@ end
             for seed in 1:20
                 dd = _make_panel_dgp(N=200, T_total=25, m=2, p=1,
                                      rng=Xoshiro(300 + seed))
-                mm = estimate_pvar(dd.pd, 1; steps=:twostep, collapse=true)
+                mm = estimate_pvar(dd.pd, 1; steps=:two_step, collapse=true)
                 pvar_hansen_j(mm).pvalue < 0.05 && (n += 1)
             end
             n
@@ -491,7 +496,7 @@ end
             for seed in 1:10
                 dd = _make_panel_dgp(N=200, T_total=25, m=2, p=1,
                                      rng=Xoshiro(400 + seed))
-                mm = estimate_pvar(dd.pd, 1; steps=:twostep, collapse=true,
+                mm = estimate_pvar(dd.pd, 1; steps=:two_step, collapse=true,
                                    min_lag_endo=1)
                 pvar_hansen_j(mm).pvalue < 0.05 && (n += 1)
             end
@@ -519,7 +524,7 @@ end
     end
 
     @testset "lag selection" begin
-        sel = pvar_lag_selection(dgp.pd, 3; steps=:onestep)
+        sel = select_pvar_lags(dgp.pd, 3; steps=:one_step)
         # True order is p = 1 (DGP-04 #793) — the old `≥ 1` passed for anything.
         @test sel.best_bic == 1
         @test sel.best_aic == 1
@@ -534,31 +539,32 @@ end
 
 @testset "Bootstrap" begin
     dgp = _make_panel_dgp(N=20, T_total=15, m=2, p=1, rng=Xoshiro(444))
-    model = estimate_pvar(dgp.pd, 1; steps=:onestep, collapse=true)
+    model = estimate_pvar(dgp.pd, 1; steps=:one_step, collapse=true)
 
     @testset "bootstrap OIRF" begin
-        result = pvar_bootstrap_irf(model, 5; n_draws=(FAST ? 10 : 20), rng=Xoshiro(55))
-        @test size(result.irf) == (6, 2, 2)
-        @test size(result.lower) == (6, 2, 2)
-        @test size(result.upper) == (6, 2, 2)
-        @test size(result.draws) == ((FAST ? 10 : 20), 6, 2, 2)
+        result = irf(model, 5; ci_method=:bootstrap, n_boot=(FAST ? 10 : 20), rng=Xoshiro(55))
+        @test result isa ImpulseResponse
+        @test size(result.values) == (6, 2, 2)
+        @test size(result.ci_lower) == (6, 2, 2)
+        @test size(result.ci_upper) == (6, 2, 2)
+        @test size(result._draws) == ((FAST ? 10 : 20), 6, 2, 2)
     end
 
     @testset "bootstrap CI ordering" begin
-        result = pvar_bootstrap_irf(model, 3; n_draws=(FAST ? 10 : 20), rng=Xoshiro(66))
-        @test all(result.lower .<= result.upper)
+        result = irf(model, 3; ci_method=:bootstrap, n_boot=(FAST ? 10 : 20), rng=Xoshiro(66))
+        @test all(result.ci_lower .<= result.ci_upper)
         # Bands bracket the point estimate (DGP-04 #793).
-        @test all(result.lower .<= result.irf .<= result.upper)
+        @test all(result.ci_lower .<= result.values .<= result.ci_upper)
     end
 
     @testset "bootstrap GIRF" begin
-        result = pvar_bootstrap_irf(model, 3; irf_type=:girf, n_draws=(FAST ? 5 : 10), rng=Xoshiro(77))
-        @test size(result.irf) == (4, 2, 2)
+        result = irf(model, 3; method=:girf, ci_method=:bootstrap, n_boot=(FAST ? 5 : 10), rng=Xoshiro(77))
+        @test size(result.values) == (4, 2, 2)
     end
 
     @testset "bootstrap invalid args" begin
-        @test_throws ArgumentError pvar_bootstrap_irf(model, -1; n_draws=5)
-        @test_throws ArgumentError pvar_bootstrap_irf(model, 3; irf_type=:bad, n_draws=5)
+        @test_throws ArgumentError irf(model, -1; ci_method=:bootstrap, n_boot=5)
+        @test_throws ArgumentError irf(model, 3; method=:bad, ci_method=:bootstrap, n_boot=5)
     end
 end
 
@@ -570,13 +576,13 @@ end
     dgp = _make_panel_dgp(N=20, T_total=20, m=2, p=1, rng=Xoshiro(999))
 
     @testset "PanelData input" begin
-        model = estimate_pvar(dgp.pd, 1; steps=:onestep)
+        model = estimate_pvar(dgp.pd, 1; steps=:one_step)
         @test model.data === dgp.pd
         @test model.varnames == ["y1", "y2"]
     end
 
     @testset "StatsAPI interface" begin
-        model = estimate_pvar(dgp.pd, 1; steps=:onestep)
+        model = estimate_pvar(dgp.pd, 1; steps=:one_step)
         @test length(coef(model)) == 4  # 2 * 2
         @test nobs(model) > 0
         @test dof(model) == 4
@@ -584,7 +590,7 @@ end
     end
 
     @testset "refs dispatch" begin
-        model = estimate_pvar(dgp.pd, 1; steps=:onestep)
+        model = estimate_pvar(dgp.pd, 1; steps=:one_step)
         io = IOBuffer()
         refs(io, model)
         s = String(take!(io))
@@ -605,8 +611,8 @@ end
     end
 
     @testset "refs stability and test" begin
-        model = estimate_pvar(dgp.pd, 1; steps=:onestep)
-        stab = pvar_stability(model)
+        model = estimate_pvar(dgp.pd, 1; steps=:one_step)
+        stab = check_stability(model)
         io = IOBuffer()
         refs(io, stab)
         @test occursin("Holtz-Eakin", String(take!(io)))
@@ -626,7 +632,7 @@ end
     dgp = _make_panel_dgp(N=20, T_total=20, m=2, p=1, rng=Xoshiro(888))
 
     @testset "show PVARModel" begin
-        model = estimate_pvar(dgp.pd, 1; steps=:onestep)
+        model = estimate_pvar(dgp.pd, 1; steps=:one_step)
         io = IOBuffer()
         show(io, model)
         s = String(take!(io))
@@ -644,8 +650,8 @@ end
     end
 
     @testset "show PVARStability" begin
-        model = estimate_pvar(dgp.pd, 1; steps=:onestep)
-        stab = pvar_stability(model)
+        model = estimate_pvar(dgp.pd, 1; steps=:one_step)
+        stab = check_stability(model)
         io = IOBuffer()
         show(io, stab)
         s = String(take!(io))
@@ -653,7 +659,7 @@ end
     end
 
     @testset "show PVARTestResult" begin
-        model = estimate_pvar(dgp.pd, 1; steps=:twostep)
+        model = estimate_pvar(dgp.pd, 1; steps=:two_step)
         j = pvar_hansen_j(model)
         io = IOBuffer()
         show(io, j)
@@ -663,7 +669,7 @@ end
     end
 
     @testset "show System GMM" begin
-        model = estimate_pvar(dgp.pd, 1; system_instruments=true, steps=:onestep)
+        model = estimate_pvar(dgp.pd, 1; system_instruments=true, steps=:one_step)
         io = IOBuffer()
         show(io, model)
         s = String(take!(io))
@@ -689,7 +695,7 @@ end
     bs = Float64[]; ses = Float64[]
     for r in 1:nrep
         rng = Xoshiro(4321 + r); pd = _wm_panel(rng, 120, 8, 0.4)
-        m = estimate_pvar(pd, 1; steps=:twostep)
+        m = estimate_pvar(pd, 1; steps=:two_step)
         push!(bs, m.Phi[1, 1]); push!(ses, m.se[1, 1])
     end
     # T159: kept — the SE/sampling-SD ratio pin below guards SE accuracy.
@@ -716,7 +722,7 @@ end
         append!(ids, fill(g, Tg)); append!(times, 1:Tg); append!(ys, y)
     end
     pd = xtset(DataFrame(id=ids, t=times, y=ys), :id, :t)
-    m = estimate_pvar(pd, 1; steps=:onestep, min_lag_endo=2, max_lag_endo=99)
+    m = estimate_pvar(pd, 1; steps=:one_step, min_lag_endo=2, max_lag_endo=99)
 
     # Per-group AB-FD instrument widths, computed independently
     widths = [size(MacroEconometricModels._build_instruments_fd(gl, 1, 1;
@@ -751,7 +757,7 @@ end
         append!(ids, fill(i, Tt)); append!(times, 1:Tt); append!(ys, y)
     end
     pd = xtset(DataFrame(id=ids, t=times, y=ys), :id, :t)
-    m = estimate_pvar(pd, 1; steps=:onestep, min_lag_endo=2, max_lag_endo=99)
+    m = estimate_pvar(pd, 1; steps=:one_step, min_lag_endo=2, max_lag_endo=99)
 
     # (2) EXACT-EQUIVALENCE: reconstruct the one-step FD-GMM using the package's own
     # helpers, with the H weight (useH=true) or the old Z'Z weight (useH=false).
@@ -780,11 +786,11 @@ end
     @test !isapprox(phi_H[1], phi_ZZ[1]; atol=1e-6)      # H genuinely differs from Z'Z (the fix)
 
     # (3) FOD path: homoskedastic ⇒ H not applied; still finite
-    mf = estimate_pvar(pd, 1; steps=:onestep, transformation=:fod, min_lag_endo=2, max_lag_endo=99)
+    mf = estimate_pvar(pd, 1; steps=:one_step, transformation=:fod, min_lag_endo=2, max_lag_endo=99)
     @test all(isfinite, coef(mf))
     @test 0.1 < coef(mf)[1] < 0.4  # T159: FOD one-step in the same AB band (observed 0.238)
     # (4) two-step still produces finite estimates (regression guard)
-    m2 = estimate_pvar(pd, 1; steps=:twostep, min_lag_endo=2, max_lag_endo=99)
+    m2 = estimate_pvar(pd, 1; steps=:two_step, min_lag_endo=2, max_lag_endo=99)
     @test all(isfinite, coef(m2))
     @test 0.1 < coef(m2)[1] < 0.4  # T159: two-step in the same AB band (observed 0.250)
 end
@@ -798,11 +804,11 @@ end
     @test maximum(diag(mfe.Sigma)) < 0.05                      # α_i removed (old ≈1.01 fails this)
     @test norm(diag(mfe.Sigma) .- 0.01) / 0.01 < 0.20
     # (b) OIRF impact diagonal = innovation sd ≈ 0.1, NOT sqrt(Var(α_i)+Σ) ≈ 1.0
-    oirf = pvar_oirf(mfe, 4)
-    @test all(0.07 .< [oirf[1, j, j] for j in 1:2] .< 0.14)
+    oirf = irf(mfe, 4; method=:oirf)
+    @test all(0.07 .< [oirf.values[1, j, j] for j in 1:2] .< 0.14)
     # (c) FEVD rows sum to 1 (scale-invariant — a guard that shape is preserved)
-    fe = pvar_fevd(mfe, 4)
-    @test all(abs(sum(fe[end, l, :]) - 1) < 1e-6 for l in 1:2)
+    fe = fevd(mfe, 4)
+    @test all(abs(sum(fe.proportions[l, :, end]) - 1) < 1e-6 for l in 1:2)
 
     # (d) GMM FD (scale 0.5) and FOD (scale 1.0) both recover Σ_true ≈ 0.01. Capped
     # instrument lags keep the GMM tractable (full lags on a long panel explode n_inst).
@@ -821,7 +827,7 @@ end
     # (a) short-N / long-T ⇒ n_inst ≫ N ⇒ warning fires
     dgp = _make_panel_dgp(N=8, T_total=14, m=2, p=1, rng=Xoshiro(4084))
     tl = Test.TestLogger(respect_maxlog=false)
-    m = with_logger(() -> estimate_pvar(dgp.pd, 1; steps=:twostep), tl)
+    m = with_logger(() -> estimate_pvar(dgp.pd, 1; steps=:two_step), tl)
     @test any(r -> occursin("Too many instruments", r.message), tl.logs)
     @test m.n_instruments > m.n_groups
     @test m.n_groups == 8
@@ -841,7 +847,7 @@ end
     tl = Test.TestLogger()  # default respect_maxlog=true
     with_logger(tl) do
         for _ in 1:5
-            estimate_pvar(dgp.pd, 1; steps=:twostep)
+            estimate_pvar(dgp.pd, 1; steps=:two_step)
         end
     end
     @test count(r -> occursin("Too many instruments", r.message), tl.logs) == 5

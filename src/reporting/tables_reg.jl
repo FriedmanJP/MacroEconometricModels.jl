@@ -132,7 +132,7 @@ function _coef_nt(m::QuantileFAVAR)
     return NamedTuple{Tuple(Symbol.(names(df)))}(Tuple(df[!, col] for col in names(df)))
 end
 
-function _coef_nt(m::VBQuantileFAVAR)
+function _coef_nt(m::VBQuantileFAVARPosterior)
     df = long_table(m)
     return NamedTuple{Tuple(Symbol.(names(df)))}(Tuple(df[!, col] for col in names(df)))
 end
@@ -732,7 +732,7 @@ end
 const _V110_TABLE_TYPES = (
     QuantileFactorModel, QFMICResult, QuantileFactorGrid, QFMSpanningResult,
     QFMLoadingConstancyTest, GrowthAtRiskResult, QuantileVARModel,
-    QuantileImpulseResponse, QuantileFAVAR, VBQuantileFAVAR,
+    QuantileImpulseResponse, QuantileFAVAR, VBQuantileFAVARPosterior,
     FHLZModel, OnatskiQTestResult, AhnHorensteinResult, OnatskiEDResult,
     CointegratedGDFM, BandPassGDFMResult, EurocoinResult, SpectralFEVDResult,
     TimeVaryingGDFM, GDFMNowcastResult,
@@ -784,7 +784,7 @@ uniform across result types.
 | `QuantileImpulseResponse` | `horizon, variable, shock, tau, value, lower, upper` |
 | `QuantileFactorModel` / `QuantileFactorGrid` | `(tau), variable, factor, loading, std_error, pseudo_r2` |
 | `GrowthAtRiskResult` | `period, tau, fitted_quantile, gar, expected_shortfall, actual` |
-| `QuantileFAVAR` / `VBQuantileFAVAR` | `tau, variable, component, estimate` |
+| `QuantileFAVAR` / `VBQuantileFAVARPosterior` | `tau, variable, component, estimate` |
 | `FHLZModel` / `CointegratedGDFM` | `horizon, variable, shock, value` |
 | `BandPassGDFMResult` / `TimeVaryingGDFM` | `time, variable/factor, ...` |
 | `SpectralFEVDResult` | `variable, shock, share, power_band` |
@@ -1109,7 +1109,7 @@ function long_table(m::QuantileFAVAR)
     return DataFrame(; tau, variable, component, estimate)
 end
 
-function long_table(m::VBQuantileFAVAR)
+function long_table(m::VBQuantileFAVARPosterior)
     tau = Float64[]; variable = String[]; component = String[]; estimate = Float64[]
     N = size(m.X_panel, 2)
     pvn = _safe_labels(m.panel_varnames, N, "panel")

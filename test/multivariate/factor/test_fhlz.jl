@@ -266,7 +266,7 @@ using MacroEconometricModels
         @test size(ir12.values) == (12, N, q)
         @test abs(ir12.values[1, 1, 2]) < 1e-10
         @test irf(sdfm_chol, 80).horizon == 80
-        @test sdfm_panel_irf(sdfm_chol, 12).values ≈ ir12.values atol=1e-12
+        @test irf(sdfm_chol, 12; space=:panel).values ≈ ir12.values atol=1e-12
         @test_throws ArgumentError irf(sdfm_chol, 10; method=:cholesky)
 
         irb = irf(sdfm_chol, 10; ci_method=:bootstrap, n_boot=25, rng=Random.Xoshiro(9))

@@ -63,7 +63,7 @@ end
         end
 
         @testset "bootstrap CI bands" begin
-            bs = pvar_bootstrap_irf(mdl, 6; irf_type=:oirf, n_draws=20)
+            bs = irf(mdl, 6; method=:oirf, ci_method=:bootstrap, n_boot=20)
             p = plot_result(mdl; view=:oirf, H=6, ci=bs)
             check_plot(p)
             @test occursin("bootstrap CI", p.html)
@@ -90,16 +90,16 @@ end
             @test_throws ArgumentError plot_result(mdl; view=:stability, var=1)
         end
 
-        @testset "wrappers build canonical types" begin
-            r = pvar_irf(mdl, 6)
+        @testset "generic irf/fevd build canonical types" begin
+            r = irf(mdl, 6)
             @test r isa ImpulseResponse
             @test r.ci_type == :none
-            f = pvar_fevd_result(mdl, 6)
+            f = fevd(mdl, 6)
             @test f isa FEVD
             @test size(f.proportions) == (mdl.m, mdl.m, 7)
             # rows sum to 1 (proportions)
             @test all(isapprox.(sum(f.proportions[1, :, :], dims=1), 1; atol=1e-6))
-            @test_throws ArgumentError pvar_irf(mdl, 6; irf_type=:bad)
+            @test_throws ArgumentError irf(mdl, 6; method=:bad)
         end
 
         @testset "stability panel + escaping + save_path" begin
@@ -433,7 +433,7 @@ end
             m = estimate_var(Y, 2)
             check_plot(plot_result(granger_test(m, 2, 1)))
             v = estimate_vecm(Y, 2; rank=1)
-            check_plot(plot_result(granger_causality_vecm(v, 2, 1)))
+            check_plot(plot_result(test_granger(v, 2, 1)))
         end
 
         @testset "Spec/misc bars + stationarity scatter (#841 PR5)" begin
@@ -522,7 +522,7 @@ end
         uh = UhligSVARResult{Float64}(randn(n, n), randn(H, n, n), -1.5,
                                       Float64[-0.7, -0.8], restr, true,
                                       ["var1", "var2"], ["Shock 1", "Shock 2"],
-                                      check_identification(restr, n))
+                                      check_identification(n, restr))
 
         @testset "SignIdentifiedSet fan" begin
             p = plot_result(sis)

@@ -41,7 +41,7 @@ end
 
     Y = _rser05_data()
     nM, nQ = 4, 1
-    m_dfm = nowcast_dfm(Y, nM, nQ; r=1, p=1, max_iter=10, tol=1e-2)
+    m_dfm = estimate_nowcast_dfm(Y, nM, nQ; r=1, p=1, max_iter=10, tol=1e-2)
 
     @testset "NowcastDFM" begin
         @test _from_serializable_is_generic(NowcastDFM)
@@ -72,7 +72,7 @@ end
     @testset "NowcastBVAR" begin
         Yb = randn(Xoshiro(7781), 60, 4)
         Yb[55:60, 3:4] .= NaN
-        m = nowcast_bvar(Yb, 2, 2; lags=2, max_iter=10)
+        m = estimate_nowcast_bvar(Yb, 2, 2; lags=2, max_iter=10)
         @test _from_serializable_is_generic(NowcastBVAR)
         m2 = _assert_roundtrip(m)
         _assert_consumers(m, m2)
@@ -88,7 +88,7 @@ end
 
     @testset "NowcastBridge nested Vector{Vector{T}}" begin
         Yb = _rser05_data(T_obs=90, nM=3, nQ=2, seed=7782)
-        m = nowcast_bridge(Yb, 3, 2; lagM=1, lagQ=0, lagY=1)
+        m = estimate_nowcast_bridge(Yb, 3, 2; lagM=1, lagQ=0, lagY=1)
         @test _from_serializable_is_generic(NowcastBridge)
         args = Any[getfield(m, i) for i in 1:nfields(m)]
         @test _MEM._infer_float_param(args) === Float64
@@ -136,8 +136,8 @@ end
         X_old[58:60, 1:2] .= NaN
         groups = [1, 1, 2, 2, 3]
         gnames = ["Industry", "Retail", "GDP"]
-        m_old = nowcast_dfm(X_old, nM, nQ; r=1, p=1, max_iter=10, tol=1e-2)
-        news = nowcast_news(X_new, X_old, m_old, 58; target_var=5,
+        m_old = estimate_nowcast_dfm(X_old, nM, nQ; r=1, p=1, max_iter=10, tol=1e-2)
+        news = nowcast_news(m_old, X_old, X_new, 58; target_var=5,
                             groups=groups, group_names=gnames)
         @test _from_serializable_is_generic(NowcastNews)
         news2 = _assert_roundtrip(news)
@@ -149,7 +149,7 @@ end
         end
 
         m_old2 = _roundtrip(m_old)
-        news_rt = nowcast_news(X_new, X_old, m_old2, 58; target_var=5,
+        news_rt = nowcast_news(m_old2, X_old, X_new, 58; target_var=5,
                                groups=groups, group_names=gnames)
         @test _deep_equal(news, news_rt)
 
@@ -163,7 +163,7 @@ end
             new2 = load_model(p_new)
             @test old2 isa NowcastDFM{Float64}
             @test new2 isa NowcastDFM{Float64}
-            news_disk = nowcast_news(new2.data, old2.data, old2, 58; target_var=5,
+            news_disk = nowcast_news(old2, old2.data, new2.data, 58; target_var=5,
                                      groups=groups, group_names=gnames)
             @test _deep_equal(news, news_disk)
             @test _deep_equal(news_disk.group_impacts, news.group_impacts)

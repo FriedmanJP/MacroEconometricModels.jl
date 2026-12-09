@@ -18,7 +18,7 @@ log-likelihood maximization.
 # =============================================================================
 
 """
-    nowcast_bvar(Y, nM, nQ; lags=5, thresh=1e-6, max_iter=200,
+    estimate_nowcast_bvar(Y, nM, nQ; lags=5, tol=nothing, max_iter=200,
                 lambda0=0.2, theta0=1.0, miu0=1.0, alpha0=2.0) -> NowcastBVAR{T}
 
 Estimate a large BVAR for mixed-frequency nowcasting.
@@ -69,7 +69,7 @@ quarterly (observed every 3rd month). The BVAR is estimated on the complete
 - Kadiyala, K. R. & Karlsson, S. (1997). Numerical Methods for Estimation and Inference
   in Bayesian VAR-Models. *Journal of Applied Econometrics* 12(2), 99-132.
 """
-function nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
+function estimate_nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
                       lags::Int=5, tol::Union{Nothing,Real}=nothing,
                       max_iter::Union{Int,Nothing}=nothing,
                       lambda0::Real=0.2, theta0::Real=1.0,

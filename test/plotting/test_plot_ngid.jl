@@ -33,11 +33,11 @@ isdefined(Main, :check_plot) || include(joinpath(@__DIR__, "plot_test_helpers.jl
         sim2 = dgp_ssvarma(; T=180, Phi=[0.4 0.05; -0.05 0.35],
                            Theta=[-0.5 0.0; 1.0 -2.0], C=[0.6 1.0; 0.8 0.4],
                            dist=:student_t, nu=5.0, seed=90801)
-        m_ssv_ml = estimate_ssvarma(sim2.Y, 1, 1; method=:ml, distribution=:student_t,
+        m_ssv_ml = estimate_svarma(sim2.Y, 1, 1; method=:ml, distribution=:student_t,
                                     n_starts=2, max_iter=120,
                                     varnames=["Output", "Prices"],
                                     shock_names=["Supply", "Demand"], seed=90802)
-        m_ssv_gmm = estimate_ssvarma(sim2.Y, 1, 1; method=:gmm, max_iter=120,
+        m_ssv_gmm = estimate_svarma(sim2.Y, 1, 1; method=:gmm, max_iter=120,
                                      varnames=["Output", "Prices"],
                                      shock_names=["Supply", "Demand"], seed=90803)
 

@@ -307,7 +307,7 @@ end
 
     @testset "listed result types carry a trailing manifest field" begin
         types = (SVModel{Float64}, TVPVARPosterior{Float64}, MFVARPosterior{Float64},
-                 BayesianFAVAR{Float64}, StructuralDFM{Float64}, PVARModel{Float64},
+                 BayesianFAVARPosterior{Float64}, StructuralDFM{Float64}, PVARModel{Float64},
                  SMMModel{Float64}, QuantileRegModel{Float64}, RobustRegModel{Float64},
                  ThresholdModel{Float64}, STARModel{Float64}, MSForecast{Float64},
                  STARForecast{Float64}, ThresholdForecast{Float64},
@@ -372,20 +372,24 @@ end
                               rng=Xoshiro(1)) isa TVPVARPosterior
     end
 
-    @testset "pvar_bootstrap_irf: seed, manifest, reproduce, round-trip" begin
+    @testset "PVAR bootstrap irf: seed, manifest, reproduce, round-trip" begin
         model = _rser13_pvar()
-        boot = pvar_bootstrap_irf(model, 3; n_draws=6, seed=42)
-        @test boot.manifest isa ReproManifest
-        @test boot.manifest.seed == 42
-        @test boot.model isa PVARModel
-        @test boot.model.boot_draws == boot.draws
-        boot2 = pvar_bootstrap_irf(model, 3; n_draws=6, seed=42)
-        @test boot.draws == boot2.draws
+        ir1 = irf(model, 3; ci_method=:bootstrap, n_boot=6, seed=42)
+        @test ir1.manifest isa ReproManifest
+        @test ir1.manifest.seed == 42
+        @test ir1._draws isa Array
+        ir2 = irf(model, 3; ci_method=:bootstrap, n_boot=6, seed=42)
+        @test ir1._draws == ir2._draws
+        @test reproduce(ir1, model).matched === true
+        ir_loaded = _MEM._reconstruct_from_container(_MEM._build_container(ir1))
+        @test reproduce(ir_loaded, model).matched === true
+        @test irf(model, 3; ci_method=:bootstrap, n_boot=4,
+                  rng=Xoshiro(1))._draws isa Array
+        # Legacy PVARModel with stored boot_draws + manifest also reproduces via _pvar_bootstrap_irf
+        boot = _MEM._pvar_bootstrap_irf(model, 3; n_boot=6, seed=42)
         @test reproduce(boot.model).matched === true
         loaded = _MEM._reconstruct_from_container(_MEM._build_container(boot.model))
         @test reproduce(loaded).matched === true
-        @test pvar_bootstrap_irf(model, 3; n_draws=4,
-                                 rng=Xoshiro(1)).draws isa Array
     end
 
     @testset "PVARModel v2 payload requires boot_* and manifest keys" begin
@@ -701,7 +705,7 @@ end
         @test reproduce(sfc).matched === missing
         @test reproduce(sfc, star).matched === true
 
-        # 5. BayesianFAVAR
+        # 5. BayesianFAVARPosterior
         X_panel = randn(rng, 60, 8)
         Y_key = randn(rng, 60, 1)
         bfavar = estimate_favar(X_panel, Y_key, 2, 1; method=:bayesian,
@@ -737,10 +741,10 @@ end
         @test reproduce(qvar).matched === true
 
         # 11. QuantileFAVAR (two-step)
-        qfav = estimate_qfavar(X_panel, [1], 1, 1, [0.25, 0.5, 0.75]; method=:twostep, seed=113)
+        qfav = estimate_qfavar(X_panel, [1], 1, 1, [0.25, 0.5, 0.75]; method=:two_step, seed=113)
         @test reproduce(qfav).matched === true
 
-        # 12. VBQuantileFAVAR (variational Bayes)
+        # 12. VBQuantileFAVARPosterior (variational Bayes)
         vbqfav = estimate_qfavar(X_panel, [1], 1, 1, [0.25, 0.5]; method=:vb,
                                  vb_maxiter=15, n_draws=10, seed=114)
         @test reproduce(vbqfav).matched === true

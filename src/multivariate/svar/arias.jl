@@ -994,9 +994,9 @@ function _accumulate_zf_ranks!(ranks::Vector{Int}, restrictions::SVARRestriction
 end
 
 """
-    check_identification(restrictions::SVARRestrictions, model::VARModel;
+    check_identification(model::VARModel, restrictions::SVARRestrictions;
                          n_points=10, rng) -> IdentificationStatus
-    check_identification(restrictions::SVARRestrictions, n::Int) -> IdentificationStatus
+    check_identification(n::Integer, restrictions::SVARRestrictions) -> IdentificationStatus
 
 Rubio-Ramírez, Waggoner & Zha (2010) Theorem 1: with zeros ordered so shock
 ``j`` has ``q_j`` linear restrictions, the SVAR is globally identified almost
@@ -1018,7 +1018,7 @@ has more independent zeros than the null space admits; `identify_arias` and
 # Returns
 [`IdentificationStatus`](@ref) with `status ∈ (:exact, :over, :under, :set)`.
 """
-function check_identification(restrictions::SVARRestrictions, model::VARModel{T};
+function check_identification(model::VARModel{T}, restrictions::SVARRestrictions;
                               n_points::Int=10,
                               rng::AbstractRNG=Random.default_rng(),
                               seed::Union{Integer,Nothing}=nothing,
@@ -1054,33 +1054,15 @@ function check_identification(restrictions::SVARRestrictions, model::VARModel{T}
     return IdentificationStatus(status, ranks, orders, n_over)
 end
 
-function check_identification(restrictions::SVARRestrictions, n::Int)
-    n >= 1 || throw(ArgumentError("n must be positive"))
-    restrictions.n_vars == n || throw(ArgumentError(
-        "Restriction dimension ($(restrictions.n_vars)) must match n=$n"))
-    orders = _zeros_per_shock(restrictions, n)
-    ranks = copy(orders)
-    status, n_over = _rwz_classify(ranks, orders, n, !isempty(restrictions.signs))
-    return IdentificationStatus(status, ranks, orders, n_over)
-end
-
-"""
-    check_identification(model::VARModel, restrictions::SVARRestrictions; kwargs...)
-        -> IdentificationStatus
-
-Bidirectional dispatch delegating to `check_identification(restrictions, model; kwargs...)`.
-"""
-function check_identification(model::VARModel, restrictions::SVARRestrictions; kwargs...)
-    return check_identification(restrictions, model; kwargs...)
-end
-
-"""
-    check_identification(n::Integer, restrictions::SVARRestrictions) -> IdentificationStatus
-
-Bidirectional dispatch delegating to `check_identification(restrictions, n)`.
-"""
 function check_identification(n::Integer, restrictions::SVARRestrictions)
-    return check_identification(restrictions, Int(n))
+    n_int = Int(n)
+    n_int >= 1 || throw(ArgumentError("n must be positive"))
+    restrictions.n_vars == n_int || throw(ArgumentError(
+        "Restriction dimension ($(restrictions.n_vars)) must match n=$n_int"))
+    orders = _zeros_per_shock(restrictions, n_int)
+    ranks = copy(orders)
+    status, n_over = _rwz_classify(ranks, orders, n_int, !isempty(restrictions.signs))
+    return IdentificationStatus(status, ranks, orders, n_over)
 end
 
 """
@@ -1108,7 +1090,7 @@ end
 function _assert_rwz_identified(restrictions::SVARRestrictions, model::VARModel;
                                 rng::AbstractRNG=Random.default_rng())
     # Copy so generic (A₀, A₊) probes do not advance the caller's Q-draw stream.
-    st = check_identification(restrictions, model; rng=copy(rng))
+    st = check_identification(model, restrictions; rng=copy(rng))
     if st.status === :under || st.status === :over
         n = nvars(model)
         needed = [n - j for j in 1:n]
@@ -1546,7 +1528,7 @@ function identify_arias(model::VARModel{T}, restrictions::SVARRestrictions, hori
                     (has_zeros && !_check_zero_restrictions(irf_full, restrictions)) && continue
                     !_check_rejections(restrictions, irf_full, A0, Aplus, fevd_props) && continue
                     if has_narrative
-                        shocks = compute_structural_shocks(model, Q)
+                        shocks = structural_shocks(model, Q)
                         !_narrative_restrictions_hold(restrictions, irf_full, shocks) && continue
                     end
                     irf = irf_full[1:horizon, :, :]
@@ -1953,7 +1935,7 @@ end
     identify_narrative(model, restrictions::SVARRestrictions, horizon; kwargs...)
 
 Thin wrapper around [`identify_arias`](@ref) for ADRR narrative restrictions.
-Closure-based `identify_narrative(model, horizon, sign_check, narrative_check)`
+Closure-based `identify_narrative(model, sign_check, narrative_check, horizon)`
 remains the set-aware path used by `compute_Q(:narrative)`.
 """
 identify_narrative(model::VARModel, restrictions::SVARRestrictions, horizon::Int; kwargs...) =

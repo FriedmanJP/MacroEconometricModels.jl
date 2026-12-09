@@ -505,7 +505,7 @@ end
         rng = Xoshiro(734)  # DGP-02: explicit rng
         m = estimate_var(randn(rng, 150, 2), 1)
         chk(irf) = irf[1, 1, 1] > 0
-        s = identify_sign(m, effective_nobs(m), chk; store_all=true, rng=Xoshiro(1), max_draws=200)
+        s = identify_sign(m, chk, effective_nobs(m); store_all=true, rng=Xoshiro(1), max_draws=200)
         hd = historical_decomposition(m; method=:sign, check_func=chk, rng=Xoshiro(1), max_draws=200)
         @test hd.n_effective == s.n_accepted
         @test s.n_accepted > 1

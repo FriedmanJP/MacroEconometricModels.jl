@@ -264,9 +264,9 @@ const MEM = MacroEconometricModels
 
         # LP
         lp_m = estimate_lp(Y, 1, 4; lags=1)
-        ir68 = lp_irf(lp_m)
-        ir90 = lp_irf(lp_m; conf_level=0.90)
-        ir95 = lp_irf(lp_m; conf_level=0.95)
+        ir68 = irf(lp_m)
+        ir90 = irf(lp_m; conf_level=0.90)
+        ir95 = irf(lp_m; conf_level=0.95)
         @test ir68.conf_level == 0.68
         nz_lp_ir = findall(>(1e-10), ir68.se)
         @test !isempty(nz_lp_ir)

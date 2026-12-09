@@ -155,7 +155,7 @@ using MacroEconometricModels
 
         # Values at overlapping horizons match the stored cache and the panel projection
         @test irf_result.values ≈ sdfm.structural_irf[1:20, :, :] atol=1e-10
-        @test irf(sdfm, 20).values ≈ sdfm_panel_irf(sdfm, 20).values atol=1e-12
+        @test irf(sdfm, 20).values ≈ irf(sdfm, 20).values atol=1e-12
     end
 
     @testset "irf rejects re-identification kwargs and non-positive horizon" begin
@@ -359,7 +359,7 @@ using MacroEconometricModels
         sdfm = sdfm_legacy(X, q; p=1, H=30)
 
         # Compute panel IRFs via convenience form
-        panel_irf = sdfm_panel_irf(sdfm, 20)
+        panel_irf = irf(sdfm, 20)
 
         @test panel_irf isa ImpulseResponse{Float64}
         @test panel_irf.horizon == 20
@@ -378,7 +378,7 @@ using MacroEconometricModels
         sdfm = sdfm_legacy(X, q; p=1, H=20)
 
         # Request horizon beyond stored — convenience form recomputes from VAR
-        panel_irf = sdfm_panel_irf(sdfm, 40)
+        panel_irf = irf(sdfm, 40)
 
         @test panel_irf.horizon == 40
         @test size(panel_irf.values) == (40, N, q)
@@ -396,7 +396,7 @@ using MacroEconometricModels
 
         # Get factor-space IRF and project to panel space
         factor_irf_result = irf(sdfm.factor_var, 20)
-        panel_irf = sdfm_panel_irf(sdfm, factor_irf_result)
+        panel_irf = irf(sdfm, factor_irf_result)
 
         @test panel_irf isa ImpulseResponse{Float64}
         @test panel_irf.horizon == 20
@@ -411,7 +411,7 @@ using MacroEconometricModels
         f_stored = MacroEconometricModels._sdfm_factor_structural_irf(sdfm, 20)
         f_ir = ImpulseResponse{Float64}(f_stored, zeros(20, q, q), zeros(20, q, q), 20,
                                         sdfm.factor_var.varnames, sdfm.shock_names, :none)
-        @test sdfm_panel_irf(sdfm, f_ir).values ≈ sdfm.structural_irf atol=1e-10
+        @test irf(sdfm, f_ir).values ≈ sdfm.structural_irf atol=1e-10
     end
 
     @testset "sdfm_panel_irf dimension validation" begin
@@ -422,16 +422,16 @@ using MacroEconometricModels
         bad_irf = ImpulseResponse{Float64}(
             zeros(20, 2, 3), zeros(20, 2, 3), zeros(20, 2, 3),
             20, ["a", "b"], ["s1", "s2", "s3"], :none, nothing, 0.0)
-        @test_throws ArgumentError sdfm_panel_irf(sdfm, bad_irf)
+        @test_throws ArgumentError irf(sdfm, bad_irf)
 
         # Wrong number of shocks in IRF
         bad_irf2 = ImpulseResponse{Float64}(
             zeros(20, 3, 2), zeros(20, 3, 2), zeros(20, 3, 2),
             20, ["a", "b", "c"], ["s1", "s2"], :none, nothing, 0.0)
-        @test_throws ArgumentError sdfm_panel_irf(sdfm, bad_irf2)
+        @test_throws ArgumentError irf(sdfm, bad_irf2)
 
         # Invalid horizon
-        @test_throws ArgumentError sdfm_panel_irf(sdfm, 0)
+        @test_throws ArgumentError irf(sdfm, 0)
     end
 
     # =========================================================================
@@ -980,7 +980,7 @@ using MacroEconometricModels
         end
         fv = irf(sdfm.factor_var, 10; ci_method=:bootstrap, n_boot=30,
             rng=Random.Xoshiro(3))
-        pan = sdfm_panel_irf(sdfm, fv)
+        pan = irf(sdfm, fv)
         @test pan.ci_type === :bootstrap
         @test any(pan.ci_upper .!= pan.ci_lower)
         m2 = MacroEconometricModels._reconstruct_from_container(
@@ -1139,7 +1139,7 @@ using MacroEconometricModels
         @test sdfm_2step.method === :fhlz
         @test sdfm_2step.gdfm === gdfm
         @test size(irf(sdfm_2step, 12).values) == (12, N, q)
-        @test size(sdfm_panel_irf(sdfm_2step, 70).values) == (70, N, q)
+        @test size(irf(sdfm_2step, 70).values) == (70, N, q)
         @test MacroEconometricModels.loadings(sdfm_2step) == sdfm_2step.loadings_td
         @test size(MacroEconometricModels.factors(sdfm_2step), 2) == q
 

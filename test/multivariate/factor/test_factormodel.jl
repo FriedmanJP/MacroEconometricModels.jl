@@ -142,7 +142,7 @@ const _FM_A3 = [0.5 0.1 0.0; 0.05 0.5 0.1; 0.0 0.05 0.5]
         X = dgp_dynamic_factors(rng; A=_FM_A3, N=N, T=T, idio_sd=0.3).X
 
         max_r = 8
-        ic = ic_criteria(X, max_r)
+        ic = select_factors(X, max_r)
 
         @test length(ic.IC1) == max_r
         @test length(ic.IC2) == max_r
@@ -209,8 +209,8 @@ const _FM_A3 = [0.5 0.1 0.0; 0.05 0.5 0.1; 0.0 0.05 0.5]
         @test_throws ArgumentError estimate_factors(X, -1)
 
         # Test IC criteria with invalid max_factors
-        @test_throws ArgumentError ic_criteria(X, 0)
-        @test_throws ArgumentError ic_criteria(X, min(T, N) + 1)
+        @test_throws ArgumentError select_factors(X, 0)
+        @test_throws ArgumentError select_factors(X, min(T, N) + 1)
     end
 
     @testset "Edge Cases" begin
@@ -312,7 +312,7 @@ const _FM_A3 = [0.5 0.1 0.0; 0.05 0.5 0.1; 0.0 0.05 0.5]
     @testset "F-06 regression: PCA reconstruction == projection & correct Bai-Ng" begin
         # Reconstruction F·Λ' must equal the true PCA projection X·Vᵣ·Vᵣ', and
         # factors must be unit-variance (F'F/T = I). Mis-scaled factors (the F-06 bug)
-        # break predict/residuals/r2 and make ic_criteria pick the wrong factor count.
+        # break predict/residuals/r2 and make select_factors pick the wrong factor count.
         rng = Random.Xoshiro(20260623)
         T, N, rtrue = 200, 30, 3
         F0 = randn(rng, T, rtrue); Λ0 = randn(rng, N, rtrue)
@@ -327,7 +327,7 @@ const _FM_A3 = [0.5 0.1 0.0; 0.05 0.5 0.1; 0.0 0.05 0.5]
         # factors are unit-variance: F'F/T ≈ I
         @test isapprox(m.factors' * m.factors / T, Matrix(I, rtrue, rtrue); atol=1e-8)
         # Bai-Ng recovers the true number of factors on a clear factor structure
-        ic = ic_criteria(X, 8; standardize=false)
+        ic = select_factors(X, 8; standardize=false)
         @test ic.r_IC1 == rtrue
         @test ic.r_IC2 == rtrue
         @test ic.r_IC3 == rtrue

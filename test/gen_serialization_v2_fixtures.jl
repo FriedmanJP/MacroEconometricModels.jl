@@ -59,7 +59,7 @@ function _v2_nowcast_data(; T_obs=60, nM=4, nQ=1, r=1, seed=778)
     end
     return hcat(X_M, X_Q)
 end
-dfm = nowcast_dfm(_v2_nowcast_data(), 4, 1; r=1, p=1, max_iter=10, tol=1e-2)
+dfm = estimate_nowcast_dfm(_v2_nowcast_data(), 4, 1; r=1, p=1, max_iter=10, tol=1e-2)
 save_model(dfm, joinpath(_DIR, "nowcast_dfm.jld2"))
 
 # ── DiD event study ──────────────────────────────────────────────────────────

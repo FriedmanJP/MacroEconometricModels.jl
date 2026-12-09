@@ -165,27 +165,31 @@ estimate_lp_iv(Y::AbstractMatrix, shock_var::Int, instruments::AbstractMatrix,
     estimate_lp_iv(Float64.(Y), shock_var, Float64.(instruments), horizon; kwargs...)
 
 """
-    weak_instrument_test(model::LPIVModel{T}; threshold::T=T(10.0)) -> NamedTuple
+    test_weak_instruments(model::LPIVModel{T}; threshold::T=T(10.0)) -> NamedTuple
 
 Test for weak instruments using Stock-Yogo rule of thumb (F > 10).
 """
-function weak_instrument_test(model::LPIVModel{T}; threshold::T=T(10.0)) where {T<:AbstractFloat}
+function test_weak_instruments(model::LPIVModel{T}; threshold::Real=10.0) where {T<:AbstractFloat}
+    th = T(threshold)
     F_stats = model.first_stage_F
-    weak_horizons = findall(F_stats .< threshold)
+    weak_horizons = findall(F_stats .< th)
     (F_stats=F_stats, weak_horizons=weak_horizons, min_F=minimum(F_stats),
-     passes_threshold=isempty(weak_horizons), threshold=threshold)
+     passes_threshold=isempty(weak_horizons), threshold=th)
 end
 
-weak_instrument_test(F_stats::Vector{T}; threshold::T=T(10.0)) where {T<:AbstractFloat} =
-    (F_stats=F_stats, weak_horizons=findall(F_stats .< threshold),
-     min_F=minimum(F_stats), passes_threshold=all(F_stats .>= threshold), threshold=threshold)
+function test_weak_instruments(F_stats::Vector{T}; threshold::Real=10.0) where {T<:AbstractFloat}
+    th = T(threshold)
+    (F_stats=F_stats, weak_horizons=findall(F_stats .< th),
+     min_F=minimum(F_stats), passes_threshold=all(F_stats .>= th), threshold=th)
+end
 
 """
-    lp_iv_irf(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO) -> LPImpulseResponse{T}
+    irf(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO) -> LPImpulseResponse{T}
+    irf(model::LPIVModel{T}, horizon::Int; conf_level::Real=DEFAULT_CI_MACRO) -> LPImpulseResponse{T}
 
 Extract IRF from LP-IV model (default 68% CIs).
 """
-function lp_iv_irf(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+function irf(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
     irf_data = extract_shock_irf(model.B, model.vcov, model.response_vars, 2;
                                   conf_level=lv)
@@ -199,12 +203,16 @@ function lp_iv_irf(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO) where
                          cov_type_sym, T(lv))
 end
 
+function irf(model::LPIVModel{T}, horizon::Int; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+    _slice_lp_irf(irf(model; conf_level=conf_level), horizon)
+end
+
 """
-    sargan_test(model::LPIVModel{T}, h::Int) -> NamedTuple
+    test_sargan(model::LPIVModel{T}, h::Int) -> NamedTuple
 
 Sargan-Hansen J-test for overidentification at horizon h.
 """
-function sargan_test(model::LPIVModel{T}, h::Int) where {T<:AbstractFloat}
+function test_sargan(model::LPIVModel{T}, h::Int) where {T<:AbstractFloat}
     n_inst = n_instruments(model)
     n_inst <= 1 && return (J_stat=T(NaN), p_value=T(NaN), df=0, valid=false)
 

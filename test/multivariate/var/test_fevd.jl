@@ -159,7 +159,7 @@ end
     rng = Xoshiro(734)  # DGP-02: explicit rng
     m = estimate_var(randn(rng, 150, 2), 1)
     chk(irf) = irf[1, 1, 1] > 0
-    s = identify_sign(m, 5, chk; store_all=true, rng=Xoshiro(1), max_draws=200)
+    s = identify_sign(m, chk, 5; store_all=true, rng=Xoshiro(1), max_draws=200)
     f = fevd(m, 5; method=:sign, check_func=chk, rng=Xoshiro(1), max_draws=200)
     @test f.n_effective == s.n_accepted
     @test size(f.proportions) == (2, 2, 5)

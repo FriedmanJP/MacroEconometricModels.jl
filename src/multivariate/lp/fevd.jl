@@ -22,7 +22,10 @@ with Local Projections." *JBES*, 38(4), 921–933.
 # =============================================================================
 
 """
-    lp_fevd(slp::StructuralLP{T}, horizon::Int; kwargs...) -> LPFEVD{T}
+    fevd(slp::StructuralLP{T}, horizon::Int;
+         method::Symbol=:r2, bias_correct::Bool=true, n_boot::Int=500,
+         conf_level::Real=DEFAULT_CI_MACRO, var_lags::Union{Nothing,Int}=nothing,
+         seed::Union{Integer,Nothing}=nothing, rng::AbstractRNG=Random.default_rng()) -> LPFEVD{T}
 
 Compute LP-based FEVD using the R²-based estimator of Gorodnichenko & Lee (2019).
 
@@ -31,13 +34,13 @@ shock j is estimated by regressing LP forecast error residuals on structural
 shock leads z_{t+h}, z_{t+h-1}, ..., z_t and computing R².
 
 # Arguments
-- `slp`: Structural LP result from `structural_lp()`
+- `slp`: Structural LP result from `estimate_structural_lp()`
 - `horizon`: Maximum FEVD horizon (capped at IRF horizon)
 
 # Keyword Arguments
-- `method`: Estimator (:r2, :lp_a, :lp_b). Default: :r2
-- `bias_correct`: Apply VAR-based bootstrap bias correction. Default: true
-- `n_boot`: Number of bootstrap replications. Default: 500
+- `method`: Estimator (`:r2`, `:lp_a`, `:lp_b`). Default: `:r2`
+- `bias_correct`: Apply VAR-based bootstrap bias correction. Default: `true`
+- `n_boot`: Number of bootstrap replications. Default: `500`
 - `conf_level`: Confidence level for CIs. Default: `0.68` (`DEFAULT_CI_MACRO`)
 - `var_lags`: VAR lag order for bias correction (default: HQIC-selected)
 
@@ -48,21 +51,21 @@ shock leads z_{t+h}, z_{t+h-1}, ..., z_t and computing R².
 Gorodnichenko, Y. & Lee, B. (2019). "Forecast Error Variance Decompositions
 with Local Projections." *JBES*, 38(4), 921–933.
 """
-function lp_fevd(slp::StructuralLP{T}, horizon::Int;
-                 method::Symbol=:r2,
-                 bias_correct::Bool=true,
-                 n_boot::Int=500,
-                 conf_level::Real=DEFAULT_CI_MACRO,
-                 var_lags::Union{Nothing,Int}=nothing,
-                 seed::Union{Integer,Nothing}=nothing,
-                 rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+function fevd(slp::StructuralLP{T}, horizon::Int;
+              method::Symbol=:r2,
+              bias_correct::Bool=true,
+              n_boot::Int=500,
+              conf_level::Real=DEFAULT_CI_MACRO,
+              var_lags::Union{Nothing,Int}=nothing,
+              seed::Union{Integer,Nothing}=nothing,
+              rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
 
     # Reproducibility parity with irf(::VARModel; seed=) (#537): a seed owns the
     # RNG so the bootstrap bands are reproducible bit-for-bit.
     rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
     method ∈ (:r2, :lp_a, :lp_b) || throw(ArgumentError(
-        "lp_fevd: unknown FEVD method :$method — choose :r2, :lp_a, or :lp_b."))
+        "fevd(::StructuralLP): unknown FEVD method :$method — choose :r2, :lp_a, or :lp_b."))
 
     n = nvars(slp)
     H = min(horizon, size(slp.irf.values, 1))
@@ -124,16 +127,6 @@ function lp_fevd(slp::StructuralLP{T}, horizon::Int;
               slp.var_model.varnames, slp.irf.shocks,
               n_req_total, n_eff_total, n_fail_total)
 end
-
-"""
-    fevd(slp::StructuralLP{T}, horizon::Int; kwargs...) -> LPFEVD{T}
-
-Compute LP-based FEVD for structural LP results. Dispatches to `lp_fevd`.
-
-See `lp_fevd` for full documentation.
-"""
-fevd(slp::StructuralLP{T}, horizon::Int; kwargs...) where {T} =
-    lp_fevd(slp, horizon; kwargs...)
 
 # =============================================================================
 # Per-Horizon FEVD Computation

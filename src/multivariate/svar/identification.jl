@@ -40,39 +40,19 @@ struct ProxySVARResult{T<:AbstractFloat} <: AbstractAnalysisResult
     k::Int
     first_stage_F::T
     reliability::T
-    instruments_names::Vector{String}
+    instrument_names::Vector{String}
     varnames::Vector{String}
     shock_names::Vector{String}
     is_partial::Bool
 end
 
-function Base.getproperty(r::ProxySVARResult, s::Symbol)
-    s === :instrument_names && return getfield(r, :instruments_names)
-    return getfield(r, s)
-end
-
-function Base.propertynames(::ProxySVARResult, private::Bool=false)
-    return (fieldnames(ProxySVARResult)..., :instrument_names)
-end
-
-function Base.haskey(::ProxySVARResult, s::Symbol)
-    return s === :instrument_names || hasfield(ProxySVARResult, s)
-end
-
-function Base.getindex(r::ProxySVARResult, s::Symbol)
-    return getproperty(r, s)
-end
-
 function ProxySVARResult(Q::AbstractMatrix{T}, B0::AbstractMatrix{T}, k::Int,
                          first_stage_F::Real, reliability::Real,
-                         instruments_names::Vector{String}, varnames::Vector{String},
-                         shock_names::Vector{String}, is_partial::Bool;
-                         instrument_names::Union{Nothing,Vector{String}}=nothing,
-                         ) where {T<:AbstractFloat}
-    inames = instrument_names !== nothing ? instrument_names : instruments_names
+                         instrument_names::Vector{String}, varnames::Vector{String},
+                         shock_names::Vector{String}, is_partial::Bool) where {T<:AbstractFloat}
     return ProxySVARResult{T}(
         Matrix{T}(Q), Matrix{T}(B0), k, T(first_stage_F), T(reliability),
-        Vector{String}(inames), Vector{String}(varnames),
+        Vector{String}(instrument_names), Vector{String}(varnames),
         Vector{String}(shock_names), is_partial,
     )
 end
@@ -85,7 +65,7 @@ function Base.show(io::IO, r::ProxySVARResult{T}) where {T}
         "Partial"          r.is_partial ? "Yes" : "No";
         "First-stage F"    _fmt(r.first_stage_F; digits=2);
         "Reliability"      _fmt(r.reliability; digits=3);
-        "Instruments"      join(r.instruments_names, ", ")
+        "Instruments"      join(r.instrument_names, ", ")
     ]
     _pretty_table(io, spec;
         title = "Proxy SVAR Identification Result",
@@ -167,7 +147,6 @@ function identify_proxy(model::VARModel{T}, Z::AbstractMatrix;
                         align::Bool=true,
                         normalize_var::Int=1,
                         instrument_names::Union{Nothing,Vector{String}}=nothing,
-                        instruments_names::Union{Nothing,Vector{String}}=nothing,
                         shock_names::Union{Nothing,Vector{String}}=nothing,
                         kwargs...) where {T<:AbstractFloat}
     n = nvars(model)
@@ -232,8 +211,7 @@ function identify_proxy(model::VARModel{T}, Z::AbstractMatrix;
     end
     rel = _proxy_reliability(Suz, model.Sigma, Sigmaz)
 
-    inames_raw = instrument_names !== nothing ? instrument_names : instruments_names
-    inames = something(inames_raw, ["z$i" for i in 1:k])
+    inames = something(instrument_names, ["z$i" for i in 1:k])
     length(inames) == k || throw(ArgumentError("instrument_names must have length k=$k"))
     snames = something(shock_names, _default_proxy_shock_names(n, k, sh))
     length(snames) == n || throw(ArgumentError("shock_names must have length n=$n"))
@@ -247,8 +225,7 @@ end
 
 """
     identify_proxy(model::VARModel; instrument=nothing, instruments=nothing,
-                   instrument_names=nothing, instruments_names=nothing,
-                   shock_names=nothing, kwargs...) -> ProxySVARResult
+                   instrument_names=nothing, shock_names=nothing, kwargs...) -> ProxySVARResult
 
 Keyword dispatch for external-instrument SVAR identification. Accepts `instrument` or
 `instruments` (as a 1D vector or 2D matrix) and delegates to the matrix estimator.
@@ -257,7 +234,6 @@ function identify_proxy(model::VARModel{T};
                         instrument=nothing,
                         instruments=nothing,
                         instrument_names::Union{Nothing,Vector{String}}=nothing,
-                        instruments_names::Union{Nothing,Vector{String}}=nothing,
                         shock_names::Union{Nothing,Vector{String}}=nothing,
                         kwargs...) where {T<:AbstractFloat}
     inst = instruments !== nothing ? instruments : instrument
@@ -265,10 +241,9 @@ function identify_proxy(model::VARModel{T};
         "identify_proxy requires instrument or instruments keyword argument",
     ))
     Z = inst isa AbstractVector ? reshape(inst, :, 1) : inst
-    inames = instrument_names !== nothing ? instrument_names : instruments_names
     return identify_proxy(
         model, Z;
-        instrument_names=inames,
+        instrument_names=instrument_names,
         shock_names=shock_names,
         kwargs...,
     )
@@ -529,20 +504,21 @@ function compute_irf(model::VARModel{T}, Q::AbstractMatrix{T}, horizon::Int) whe
 end
 
 """
-    compute_structural_shocks(model, Q) -> Matrix
+    structural_shocks(model::VARModel, Q::AbstractMatrix) -> Matrix
 
 Recover structural shocks from reduced-form residuals `u`. When `Q` is orthogonal
 (`Q'Q = I`; Cholesky, sign, Arias) this is `ε = Q' L⁻¹ u` via a triangular
 backsolve. When `Q` is not orthogonal (proxy unit-effect scaling of identified
 columns) it is `ε = (L Q)⁻¹ u`, i.e. `B₀ \\ u`.
 """
-function compute_structural_shocks(model::VARModel{T}, Q::AbstractMatrix{T}) where {T<:AbstractFloat}
+function structural_shocks(model::VARModel{T}, Q::AbstractMatrix) where {T<:AbstractFloat}
+    Qm = Q isa AbstractMatrix{T} ? Q : Matrix{T}(Q)
     L = safe_cholesky(model.Sigma)
     U = model.U
-    if _q_is_orthogonal(Q)
-        (Q' * (L \ U'))'                      # orthogonal: Q' L⁻¹ u
+    if _q_is_orthogonal(Qm)
+        (Qm' * (L \ U'))'                      # orthogonal: Q' L⁻¹ u
     else
-        ((L * Q) \ U')'                       # B₀ \ u (unit-effect proxy)
+        ((L * Qm) \ U')'                       # B₀ \ u (unit-effect proxy)
     end
 end
 
@@ -558,7 +534,7 @@ end
 # =============================================================================
 
 """
-    identify_sign(model, horizon, check_func; max_draws=1000, store_all=false)
+    identify_sign(model, check_func, horizon; max_draws=1000, store_all=false)
 
 Find Q satisfying sign restrictions via random draws.
 
@@ -566,7 +542,7 @@ With `store_all=false` (default), returns `(Q, irf)` — the first valid rotatio
 With `store_all=true`, returns a `SignIdentifiedSet` containing ALL accepted
 rotations and their IRFs (Baumeister & Hamilton, 2015).
 """
-function identify_sign(model::VARModel{T}, horizon::Int, check_func::Function;
+function identify_sign(model::VARModel{T}, check_func::Function, horizon::Int;
                        max_draws::Int=1000, store_all::Bool=false,
                        shock_names::Union{Nothing,Vector{String}}=nothing,
                        seed::Union{Integer,Nothing}=nothing,
@@ -744,7 +720,7 @@ end
 # =============================================================================
 
 """
-    identify_narrative(model, horizon, sign_check, narrative_check; max_draws=1000, store_all=false)
+    identify_narrative(model, sign_check, narrative_check, horizon; max_draws=1000, store_all=false)
 
 Combine sign and narrative restrictions via closures (set-aware `compute_Q(:narrative)`).
 
@@ -755,8 +731,9 @@ as [`identify_sign`](@ref)).
 Typed ADRR restrictions belong on [`identify_arias`](@ref) / the
 `identify_narrative(model, restrictions::SVARRestrictions, horizon)` wrapper.
 """
-function identify_narrative(model::VARModel{T}, horizon::Int, sign_check::Function,
-                            narrative_check::Function; max_draws::Int=1000,
+function identify_narrative(model::VARModel{T}, sign_check::Function,
+                            narrative_check::Function, horizon::Int;
+                            max_draws::Int=1000,
                             store_all::Bool=false,
                             shock_names::Union{Nothing,Vector{String}}=nothing,
                             seed::Union{Integer,Nothing}=nothing,
@@ -777,7 +754,7 @@ function identify_narrative(model::VARModel{T}, horizon::Int, sign_check::Functi
             Q = generate_Q(n, T; rng=rng)
             irf_result = compute_irf(model, Q, horizon)
             if sign_check(irf_result)
-                shocks = compute_structural_shocks(model, Q)
+                shocks = structural_shocks(model, Q)
                 narrative_check(shocks) && return Q, irf_result, shocks
             end
         end
@@ -790,7 +767,7 @@ function identify_narrative(model::VARModel{T}, horizon::Int, sign_check::Functi
         Q = generate_Q(n, T; rng=rng)
         irf_result = compute_irf(model, Q, horizon)
         if sign_check(irf_result)
-            shocks = compute_structural_shocks(model, Q)
+            shocks = structural_shocks(model, Q)
             if narrative_check(shocks)
                 push!(accepted_Q, Q)
                 push!(accepted_irf_list, irf_result)
@@ -1042,11 +1019,11 @@ function compute_Q(model::VARModel{T}, method::Symbol;
         identify_cholesky(model)
     elseif method == :sign
         isnothing(check_func) && throw(ArgumentError("Need check_func for sign"))
-        identify_sign(model, horizon, check_func; max_draws, rng)[1]
+        identify_sign(model, check_func, horizon; max_draws, rng)[1]
     elseif method == :narrative
         (isnothing(check_func) || isnothing(narrative_check)) &&
             throw(ArgumentError("Need check_func and narrative_check for narrative"))
-        identify_narrative(model, horizon, check_func, narrative_check; max_draws, rng)[1]
+        identify_narrative(model, check_func, narrative_check, horizon; max_draws, rng)[1]
     elseif method == :long_run
         identify_long_run(model)
     elseif method == :arias
@@ -1092,8 +1069,8 @@ function compute_Q(model::VARModel{T}, method::Symbol;
         identify_lewis_tvv(model; rng=rng, kwargs...).Q
     elseif method == :sv_em
         # Q/B given model.Sigma; VAR-slope re-estimation inside the EM is
-        # ignored at this layer (full (A,B,SV) object via identify_sv_svar).
-        B_sv = identify_sv_svar(model.Y, model.p; rng=rng, kwargs...).B
+        # ignored at this layer (full (A,B,SV) object via estimate_sv_svar / identify_sv_svar).
+        B_sv = identify_sv_svar(model; rng=rng, kwargs...).B
         Matrix{T}(Matrix{T}(safe_cholesky(model.Sigma)) \ B_sv)
     # Heteroskedasticity methods (defined in heteroskedastic_id.jl)
     elseif method == :markov_switching
@@ -1417,12 +1394,12 @@ function _structural_shocks_from_Qs(model::VARModel{T}, Q_draws, weights;
                                     uniform_unweighted::Bool=true) where {T<:AbstractFloat}
     n_d = length(Q_draws)
     n_d == 0 && throw(ArgumentError("identified set has no draws"))
-    s1 = compute_structural_shocks(model, Q_draws[1])
+    s1 = structural_shocks(model, Q_draws[1])
     T_eff, n = size(s1)
     all_shocks = zeros(T, n_d, T_eff, n)
     all_shocks[1, :, :] = s1
     _parallel_for(2:n_d) do i
-        all_shocks[i, :, :] = compute_structural_shocks(model, Q_draws[i])
+        all_shocks[i, :, :] = structural_shocks(model, Q_draws[i])
     end
     qv = T.(quantiles)
     nq = length(qv)
@@ -1457,9 +1434,6 @@ function structural_shocks(model::VARModel{T}, s::AriasSVARResult{T};
     _structural_shocks_from_Qs(model, s.Q_draws, s.weights; quantiles=quantiles,
                                uniform_unweighted=false)
 end
-
-"""Point structural shocks `ε = B₀ \\ u` from a rotation `Q` (`B₀ = L Q`)."""
-structural_shocks(model::VARModel, Q::AbstractMatrix) = compute_structural_shocks(model, Q)
 
 """
     structural_shocks(result)

@@ -25,11 +25,11 @@ end
                 T=T_obs).Y
 
     H = 12
-    slp = structural_lp(Y, H; method=:cholesky, lags=4)
+    slp = estimate_structural_lp(Y, H; method=:cholesky, lags=4)
 
     # =========================================================================
     @testset "R² estimator — point estimates only" begin
-        f = lp_fevd(slp, H; method=:r2, n_boot=0)
+        f = fevd(slp, H; method=:r2, n_boot=0)
 
         @test f isa LPFEVD{Float64}
         @test size(f.proportions) == (n, n, H)
@@ -51,7 +51,7 @@ end
 
     # =========================================================================
     @testset "R² estimator — with bootstrap" begin
-        f = lp_fevd(slp, H; method=:r2, n_boot=(FAST ? 25 : 50), bias_correct=true, conf_level=0.90)
+        f = fevd(slp, H; method=:r2, n_boot=(FAST ? 25 : 50), bias_correct=true, conf_level=0.90)
 
         @test f isa LPFEVD{Float64}
         @test f.n_boot == (FAST ? 25 : 50)
@@ -72,7 +72,7 @@ end
 
     # =========================================================================
     @testset "No bias correction with bootstrap" begin
-        f = lp_fevd(slp, H; bias_correct=false, n_boot=(FAST ? 25 : 50))
+        f = fevd(slp, H; bias_correct=false, n_boot=(FAST ? 25 : 50))
 
         @test f.bias_correction == false
         # bias_corrected should equal proportions when no correction
@@ -84,7 +84,7 @@ end
 
     # =========================================================================
     @testset "LP-A estimator" begin
-        f = lp_fevd(slp, H; method=:lp_a, n_boot=0)
+        f = fevd(slp, H; method=:lp_a, n_boot=0)
 
         @test f.method == :lp_a
         @test all(0 .<= f.proportions .<= 1)
@@ -96,7 +96,7 @@ end
 
     # =========================================================================
     @testset "LP-B estimator" begin
-        f = lp_fevd(slp, H; method=:lp_b, n_boot=0)
+        f = fevd(slp, H; method=:lp_b, n_boot=0)
 
         @test f.method == :lp_b
         @test all(0 .<= f.proportions .<= 1)
@@ -108,18 +108,18 @@ end
 
     # =========================================================================
     @testset "R², LP-A, LP-B produce different values" begin
-        f_r2  = lp_fevd(slp, H; method=:r2,  n_boot=0)
-        f_lpa = lp_fevd(slp, H; method=:lp_a, n_boot=0)
-        f_lpb = lp_fevd(slp, H; method=:lp_b, n_boot=0)
+        f_r2  = fevd(slp, H; method=:r2,  n_boot=0)
+        f_lpa = fevd(slp, H; method=:lp_a, n_boot=0)
+        f_lpb = fevd(slp, H; method=:lp_b, n_boot=0)
 
         # Typically not identical (different estimators)
         @test f_r2.proportions != f_lpa.proportions || f_r2.proportions != f_lpb.proportions
     end
 
     # =========================================================================
-    @testset "fevd() dispatches to lp_fevd()" begin
+    @testset "fevd() dispatches to fevd()" begin
         f1 = fevd(slp, H; n_boot=0)
-        f2 = lp_fevd(slp, H; n_boot=0)
+        f2 = fevd(slp, H; n_boot=0)
 
         @test f1 isa LPFEVD{Float64}
         @test f1.proportions ≈ f2.proportions
@@ -127,14 +127,14 @@ end
 
     # =========================================================================
     @testset "Horizon capping" begin
-        f = lp_fevd(slp, H + 10; n_boot=0)
+        f = fevd(slp, H + 10; n_boot=0)
         @test f.horizon == H  # capped at IRF horizon
     end
 
     # =========================================================================
     @testset "Short horizon (H=2)" begin
-        slp_short = structural_lp(Y, 2; method=:cholesky, lags=4)
-        f = lp_fevd(slp_short, 2; n_boot=0)
+        slp_short = estimate_structural_lp(Y, 2; method=:cholesky, lags=4)
+        f = fevd(slp_short, 2; n_boot=0)
 
         @test f.horizon == 2
         @test size(f.proportions) == (n, n, 2)
@@ -145,8 +145,8 @@ end
     # =========================================================================
     @testset "n=2 system" begin
         Y2 = Y[:, 1:2]
-        slp2 = structural_lp(Y2, 8; method=:cholesky, lags=4)
-        f = lp_fevd(slp2, 8; n_boot=0)
+        slp2 = estimate_structural_lp(Y2, 8; method=:cholesky, lags=4)
+        f = fevd(slp2, 8; n_boot=0)
 
         @test size(f.proportions) == (2, 2, 8)
         @test all(0 .<= f.proportions .<= 1)
@@ -154,7 +154,7 @@ end
 
     # =========================================================================
     @testset "Bootstrap with explicit var_lags" begin
-        f = lp_fevd(slp, 8; n_boot=(FAST ? 15 : 30), var_lags=2)
+        f = fevd(slp, 8; n_boot=(FAST ? 15 : 30), var_lags=2)
 
         @test f.n_boot == (FAST ? 15 : 30)
         @test all(0 .<= f.bias_corrected .<= 1)   # T159: corrected shares stay probabilities (mirrors R²-bootstrap)
@@ -165,7 +165,7 @@ end
 
     # =========================================================================
     @testset "show method" begin
-        f = lp_fevd(slp, H; n_boot=0)
+        f = fevd(slp, H; n_boot=0)
         buf = IOBuffer()
         show(buf, f)
         output = String(take!(buf))
@@ -175,7 +175,7 @@ end
 
     # =========================================================================
     @testset "show method with bootstrap" begin
-        f = lp_fevd(slp, H; n_boot=(FAST ? 15 : 30))
+        f = fevd(slp, H; n_boot=(FAST ? 15 : 30))
         buf = IOBuffer()
         show(buf, f)
         output = String(take!(buf))
@@ -185,7 +185,7 @@ end
 
     # =========================================================================
     @testset "report and long_table method" begin
-        f = lp_fevd(slp, H; n_boot=0)
+        f = fevd(slp, H; n_boot=0)
         buf = IOBuffer()
         report(buf, f)
         output = String(take!(buf))
@@ -196,7 +196,7 @@ end
 
     # =========================================================================
     @testset "report and long_table with bootstrap CIs" begin
-        f = lp_fevd(slp, H; n_boot=(FAST ? 15 : 30))
+        f = fevd(slp, H; n_boot=(FAST ? 15 : 30))
         buf = IOBuffer()
         report(buf, f)
         output = String(take!(buf))
@@ -207,7 +207,7 @@ end
 
     # =========================================================================
     @testset "Own-shock FEVD is non-trivial" begin
-        f = lp_fevd(slp, H; n_boot=0)
+        f = fevd(slp, H; n_boot=0)
 
         # At impact (h=1), own-shock should explain some variance
         # (diagonal FEVD should not be all zeros)
@@ -223,8 +223,8 @@ end
         A = [0.5 0.1 0.0; 0.1 0.4 0.1; 0.0 0.1 0.3]
         B0 = [0.6 0.0 0.0; 0.2 0.5 0.0; 0.1 0.15 0.4]
         Yb = dgp_var(Xoshiro(205); A=A, B0=B0, T=2000).Y
-        slpb = structural_lp(Yb, 12; method=:cholesky, lags=4)
-        fb = lp_fevd(slpb, 12; n_boot=0)
+        slpb = estimate_structural_lp(Yb, 12; method=:cholesky, lags=4)
+        fb = fevd(slpb, 12; n_boot=0)
         truth = true_var_fevd(A, B0, 12)
         @test maximum(abs, fb.proportions - permutedims(truth[2:13, :, :], (2, 3, 1))) < 0.15
     end
@@ -234,8 +234,8 @@ end
         nb = FAST ? 25 : 50
         # Same rng ⇒ identical bootstrap draws ⇒ the 0.8 fudge is unnecessary:
         # wider quantiles of the SAME distribution are wider, exactly.
-        f_90 = lp_fevd(slp, 8; n_boot=nb, conf_level=0.90, rng=Xoshiro(7))
-        f_99 = lp_fevd(slp, 8; n_boot=nb, conf_level=0.99, rng=Xoshiro(7))
+        f_90 = fevd(slp, 8; n_boot=nb, conf_level=0.90, rng=Xoshiro(7))
+        f_99 = fevd(slp, 8; n_boot=nb, conf_level=0.99, rng=Xoshiro(7))
 
         width_90 = mean(f_90.ci_upper - f_90.ci_lower)
         width_99 = mean(f_99.ci_upper - f_99.ci_lower)
@@ -246,11 +246,11 @@ end
 @testset "LP-FEVD MC honesty counts (#244)" begin
     rng = Xoshiro(4244)
     Y = randn(rng, 120, 2)
-    slp = structural_lp(Y, 5; method=:cholesky, lags=2)
+    slp = estimate_structural_lp(Y, 5; method=:cholesky, lags=2)
 
     @testset "counts on a real bootstrap" begin
         nb = 30
-        f = lp_fevd(slp, 4; n_boot=nb)
+        f = fevd(slp, 4; n_boot=nb)
         n = length(f.variables)
         @test f.n_requested == nb * n * n            # one n_boot run per (shock, response)
         @test f.n_effective + f.n_failed == f.n_requested
@@ -259,7 +259,7 @@ end
     end
 
     @testset "no bootstrap ⇒ zero counts" begin
-        f0 = lp_fevd(slp, 4; n_boot=0)
+        f0 = fevd(slp, 4; n_boot=0)
         @test f0.n_requested == 0 && f0.n_effective == 0 && f0.n_failed == 0
     end
 

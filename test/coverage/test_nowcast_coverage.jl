@@ -40,7 +40,7 @@ Random.seed!(9002)
             Y[t, j] = NaN
         end
 
-        m = nowcast_bvar(Y, 2, 1; lags=2, max_iter=5)
+        m = estimate_nowcast_bvar(Y, 2, 1; lags=2, max_iter=5)
 
         @test m isa NowcastBVAR{Float64}
         @test !any(isnan, m.X_sm)
@@ -64,7 +64,7 @@ Random.seed!(9002)
             end
         end
 
-        m = nowcast_bvar(Y, 2, 1; lags=2, max_iter=5)
+        m = estimate_nowcast_bvar(Y, 2, 1; lags=2, max_iter=5)
 
         @test m isa NowcastBVAR{Float64}
         @test !any(isnan, m.X_sm)
@@ -84,7 +84,7 @@ Random.seed!(9002)
         # t_complete = 5 (row 5 is last clean row)
         # lags = 4, so lags + 2 = 6 > 5 -> fallback path triggers
 
-        m = nowcast_bvar(Y, 2, 1; lags=4, max_iter=5)
+        m = estimate_nowcast_bvar(Y, 2, 1; lags=4, max_iter=5)
 
         @test m isa NowcastBVAR{Float64}
         @test !any(isnan, m.X_sm)
@@ -105,7 +105,7 @@ Random.seed!(9002)
             Y[t, mod(t, N) + 1] = NaN
         end
 
-        m = nowcast_bvar(Y, 2, 1; lags=2, max_iter=5)
+        m = estimate_nowcast_bvar(Y, 2, 1; lags=2, max_iter=5)
 
         @test m isa NowcastBVAR{Float64}
         @test !any(isnan, m.X_sm)
@@ -128,7 +128,7 @@ Random.seed!(9002)
             Y[t, mod(t, N) + 1] = NaN
         end
 
-        m = nowcast_bvar(Y, 2, 1; lags=2, max_iter=5)
+        m = estimate_nowcast_bvar(Y, 2, 1; lags=2, max_iter=5)
 
         @test m isa NowcastBVAR{Float64}
         @test !any(isnan, m.X_sm)
@@ -151,7 +151,7 @@ Random.seed!(9002)
             end
         end
 
-        m = nowcast_bvar(Y, 2, 1; lags=2, max_iter=5)
+        m = estimate_nowcast_bvar(Y, 2, 1; lags=2, max_iter=5)
 
         @test m isa NowcastBVAR{Float64}
         @test !any(isnan, m.X_sm)
@@ -350,7 +350,7 @@ end
             end
         end
 
-        m = nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=1, lagY=1)
+        m = estimate_nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=1, lagY=1)
 
         @test m.n_equations == 15
         @test size(m.Y_individual, 2) == 15
@@ -399,7 +399,7 @@ end
         Y[30:32, 2] .= NaN     # block gap
         Y[1:2, 3] .= NaN       # beginning gap (backward fill)
 
-        m = nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=0, lagY=1)
+        m = estimate_nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=0, lagY=1)
 
         @test m isa NowcastBridge{Float64}
         @test !any(isnan, m.X_sm[1:T_obs, 1:nM])
@@ -418,7 +418,7 @@ end
 
         Y[58:60, 1] .= NaN
 
-        m = nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=0, lagY=1)
+        m = estimate_nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=0, lagY=1)
 
         @test !any(isnan, m.X_sm[:, 1:nM])
     end
@@ -436,7 +436,7 @@ end
 
         Y[:, 2] .= NaN
 
-        m = nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=0, lagY=1)
+        m = estimate_nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=0, lagY=1)
 
         @test m isa NowcastBridge{Float64}
         # T159: kept — all-NaN-indicator bridge smoke; finite fill is the contract.
@@ -457,7 +457,7 @@ end
             mod(t, 3) != 0 && (Y[t, nM + 1] = NaN)
         end
 
-        m = nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=0, lagY=1)
+        m = estimate_nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=0, lagY=1)
 
         @test m isa NowcastBridge{Float64}
         @test !all(isnan, m.Y_nowcast)
@@ -479,7 +479,7 @@ end
         Y[9, nM + 1] = NaN
         Y[12, nM + 1] = NaN
 
-        m = nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=0, lagY=1)
+        m = estimate_nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=0, lagY=1)
 
         @test m isa NowcastBridge{Float64}
     end
@@ -497,7 +497,7 @@ end
             end
         end
 
-        m = nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=1, lagY=1)
+        m = estimate_nowcast_bridge(Y, nM, nQ; lagM=1, lagQ=1, lagY=1)
 
         @test m.n_equations == 10  # C(4,2) + 4 = 10
         @test m.nQ == 3

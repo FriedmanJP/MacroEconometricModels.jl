@@ -7,7 +7,7 @@
 # PLT-39 domain lane — models.jl core dispatches + the genuinely-untested
 # dispatches this rebuild fills:
 #   Volatility: ARCH / GARCH / EGARCH / GJR-GARCH / SV  (+ FIGARCH / FIEGARCH ★)
-#   Factor:     FactorModel / DynamicFactorModel        (+ FAVAR / BayesianFAVAR ★ / StructuralDFM ★)
+#   Factor:     FactorModel / DynamicFactorModel        (+ FAVAR / BayesianFAVARPosterior ★ / StructuralDFM ★)
 #   Data:       TimeSeriesData / PanelData
 #   Infra:      _json helpers, _resolve_var, _make_plot, PlotOutput, save_plot
 # ★ = added by PLT-39 (no prior plot_result smoke test in the suite).
@@ -105,10 +105,10 @@ const _MEM_MODELS = MacroEconometricModels
         @test occursin("Custom Title", plot_result(m; title="Custom Title").html)
     end
 
-    @testset "BayesianFAVAR ★" begin
+    @testset "BayesianFAVARPosterior ★" begin
         X = randn(100, 10)
         bf = estimate_favar(X, [1, 5], 2, 1; method=:bayesian, n_draws=50, burnin=20)
-        @test bf isa BayesianFAVAR{Float64}
+        @test bf isa BayesianFAVARPosterior{Float64}
         p = plot_result(bf)
         check_plot(p); assert_all_json_valid(p)
         @test occursin("Bayesian FAVAR", p.html)

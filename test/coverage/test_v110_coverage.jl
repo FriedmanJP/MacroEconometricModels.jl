@@ -71,15 +71,15 @@ const _cov_suppress = _COV_M._suppress_warnings
         qfm_ts = estimate_qfm(ts_qf, 2, 0.25; method=:iqr, cov_type=:asymptotic, max_iter=25, seed=11)
         qfm_auto_ts = estimate_qfm(ts_qf, :auto, 0.5; r_max=3, max_iter=20, seed=11)
         qfm_grid_ts = estimate_qfm(ts_qf, 2, [0.25, 0.50, 0.75]; max_iter=20, seed=11)
-        qfm_ic_ts = ic_criteria_qfm(ts_qf, 3, 0.25; n_starts=1, max_iter=20, warn_boundary=false)
+        qfm_ic_ts = select_qfm_factors(ts_qf, 3, 0.25; n_starts=1, max_iter=20, warn_boundary=false)
         @test qfm_ts isa QuantileFactorModel
         @test qfm_auto_ts isa QuantileFactorModel
         @test qfm_grid_ts isa QuantileFactorGrid
         @test qfm_ic_ts isa QFMICResult
 
-        @test onatski_q_test(ts_gdfm, 1, 3) isa OnatskiQTestResult
-        @test onatski_q_select(ts_gdfm) isa Tuple{Int, <:AbstractVector}
-        @test onatski_q_select(ts_gdfm, 3) isa Tuple{Int, <:AbstractVector}
+        @test test_onatski_q(ts_gdfm, 1, 3) isa OnatskiQTestResult
+        @test select_gdfm_factors(ts_gdfm; method=:onatski) isa Tuple{Int, <:AbstractVector}
+        @test select_gdfm_factors(ts_gdfm, 3; method=:onatski) isa Tuple{Int, <:AbstractVector}
         @test ahn_horenstein(ts_gdfm, 4) isa AhnHorensteinResult
         @test onatski_ed(ts_gdfm, 4) isa OnatskiEDResult
 
@@ -89,7 +89,7 @@ const _cov_suppress = _COV_M._suppress_warnings
         tv_ts = estimate_tv_gdfm(ts_gdfm, 2; n_grid=4)
         gdfm_base = estimate_gdfm(ts_gdfm, 2; r=3)
         X_rag_ts = copy(sim_gdfm.X); X_rag_ts[end, 1] = NaN
-        nc_ts = nowcast_gdfm(gdfm_base, TimeSeriesData(X_rag_ts; varnames=ts_gdfm.varnames), 0)
+        nc_ts = nowcast(gdfm_base, TimeSeriesData(X_rag_ts; varnames=ts_gdfm.varnames), 0)
         @test fhlz_ts isa FHLZModel
         @test i1_ts isa CointegratedGDFM
         @test eur_ts isa EurocoinResult
@@ -100,7 +100,7 @@ const _cov_suppress = _COV_M._suppress_warnings
                                    method=:three_step, n_starts=1, max_iter=40, seed=11)
         ms_ts = select_gmm_moments(ts_sv, 1)
         ll_ts = estimate_lanne_luoto_gmm(ts_sv, 1; n_starts=1, max_iter=40, seed=11)
-        ssv_ts = estimate_ssvarma(ts_sv2, 1, 1; method=:ml, n_starts=1, max_iter=40, seed=11)
+        ssv_ts = estimate_svarma(ts_sv2, 1, 1; method=:ml, n_starts=1, max_iter=40, seed=11)
         @test lms_ts isa LMSSVARResult
         @test ms_ts isa GMMMomentSelectionResult
         @test ll_ts isa LanneLuotoGMMResult
@@ -235,13 +235,13 @@ const _cov_suppress = _COV_M._suppress_warnings
 
         qv_bt = estimate_qvar(sim_sv_t.Y, 1, [0.25, 0.75]; cov_type=:bootstrap, n_boot=6, seed=11)
         @test length(vcov(qv_bt)) == 2 && size(confint(qv_bt)) == (6, 2, 2)
-        qi_sim = qirf(qv_bt, 4; method=:simulation, ci_method=:bootstrap, n_boot=6, seed=11)
+        qi_sim = irf(qv_bt, 4; method=:simulation, ci_method=:bootstrap, n_boot=6, seed=11)
         @test qi_sim isa QuantileImpulseResponse
 
         qf_vb = estimate_qfavar(sim_qfv_p1.X_panel, [1], 1, 1, [0.25, 0.75];
                                 method=:vb, vb_maxiter=15, n_draws=12, seed=11)
-        qf_p_irf = qfavar_panel_irf(qf_vb, 4; ci_method=:credible)
-        qf_p_fc = qfavar_panel_forecast(qf_vb, 3)
+        qf_p_irf = irf(qf_vb, 4; ci_method=:credible)
+        qf_p_fc = forecast(qf_vb, 3)
         @test qf_p_irf isa QuantileImpulseResponse && qf_p_fc isa NamedTuple
 
         gdfm_1s = estimate_gdfm(sim_gdfm.X, 2; r=3, spectral=:lag_window, bandwidth=6)
@@ -251,7 +251,7 @@ const _cov_suppress = _COV_M._suppress_warnings
         fc_g_bt = forecast(gdfm_1s, 2; method=:one_sided, ci_method=:bootstrap, n_boot=6, seed=11)
         @test fc_g_1s isa FactorForecast && fc_g_bt isa FactorForecast
 
-        m_sv = estimate_ssvarma(sim_sv_ma.Y, 1, 1; method=:pml, distribution=:pearson_iv,
+        m_sv = estimate_svarma(sim_sv_ma.Y, 1, 1; method=:pml, distribution=:pearson_iv,
                                 cov_type=:opg, n_starts=1, max_iter=40, seed=11)
         @test length(blaschke_representations(m_sv.Theta, m_sv.C)) >= 1
         @test size(ssvarma_filter_shocks(m_sv).shocks) == (size(sim_sv_ma.Y, 1) - 1, 2)
@@ -275,7 +275,7 @@ const _cov_suppress = _COV_M._suppress_warnings
         # Full Tables / report / refs / reproduce / plot_result sweep on remaining new types
         bp = bandpass_gdfm(gdfm_1s, (0.0, Float64(π / 4)))
         sdfm_g = estimate_structural_dfm(gdfm_1s; method=:fglr, r=3, p=1, H=6)
-        sf = spectral_fevd(sdfm_g)
+        sf = fevd(sdfm_g; view=:spectral)
         qgrid = estimate_qfm(X_q, 2, [0.25, 0.75]; max_iter=15, seed=11)
         qsp = test_qfm_spanning(qgrid, X_q)
         qct = test_qfm_loading_constancy(qgrid, 0.25, 0.75; n_boot=5, seed=11)

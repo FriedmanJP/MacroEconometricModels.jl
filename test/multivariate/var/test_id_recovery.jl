@@ -345,7 +345,7 @@ end
     Y, _ = simulate_svar(_B_pos, _A2; Tobs=Tobs, rng=rng)
     m = estimate_var(Y, 1)
     chk = irf -> irf[1, 1, 1] > 0 && irf[1, 2, 1] > 0
-    s = identify_sign(m, 4, chk; max_draws=draws, store_all=true, rng=copy(rng))
+    s = identify_sign(m, chk, 4; max_draws=draws, store_all=true, rng=copy(rng))
     @test s.n_accepted > 0
     dmin = minimum(_pd(_Bhat(m, Q), _B_pos) for Q in s.Q_draws)
     @test dmin < 0.20
@@ -619,7 +619,7 @@ end
         @testset "SV DGP recovers B, Q, IRFs" begin
             Y, B0t, Q0t, A = generate_sv_var(; n=2, Tobs=2000, rng=Xoshiro(71))
             m = estimate_var(Y, 1)
-            r = identify_sv_svar(Y, 1; rng=Xoshiro(171))
+            r = estimate_sv_svar(Y, 1; rng=Xoshiro(171))
             @test r.converged == true
             @test _pd(r.B, B0t) < 0.2
             L = Matrix{Float64}(MacroEconometricModels.safe_cholesky(m.Sigma))
@@ -638,7 +638,7 @@ end
 
         @testset "misspecified GARCH DGP stays finite" begin
             Yg, _ = simulate_garch_svar(_B_rec, _A2; Tobs=1500, rng=Xoshiro(172))
-            rg = identify_sv_svar(Yg, 1; max_iter=50, rng=Xoshiro(173))
+            rg = estimate_sv_svar(Yg, 1; max_iter=50, rng=Xoshiro(173))
             # T159 [reworked for cross-platform CI]: recovery quality under GARCH/SV
             # misspecification is optimizer-basin-dependent (ubuntu CI maxdev 2.04 vs
             # 0.035 locally), so the portable contract is finiteness; SV detection of

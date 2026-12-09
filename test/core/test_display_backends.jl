@@ -561,7 +561,7 @@ end
 @testset "Missing report() dispatches (S3/T167)" begin
     MEM = MacroEconometricModels
     # every show-existing type now has a report() dispatch (no MethodError)
-    for T in (MEM.GrangerCausalityResult, MEM.FAVARModel, MEM.BayesianFAVAR,
+    for T in (MEM.GrangerCausalityResult, MEM.FAVARModel, MEM.BayesianFAVARPosterior,
               MEM.ACFResult, MEM.SpectralDensityResult, MEM.CrossSpectrumResult,
               MEM.TransferFunctionResult, MEM.LjungBoxResult, MEM.BoxPierceResult,
               MEM.DurbinWatsonResult, MEM.LRTestResult, MEM.LMTestResult,

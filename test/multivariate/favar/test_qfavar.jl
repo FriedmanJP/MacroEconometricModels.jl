@@ -117,8 +117,8 @@ const M_QF = MacroEconometricModels
         # Median QVAR IRF vs OLS VAR unit-effect IRF on Gaussian linear VAR
         ols_var = estimate_var(Y, p)
         ols_irf = irf(ols_var, 10; method=:cholesky, normalize=:unit_effect)
-        q_irf_ana = qirf(qv, 10; tau_profile=0.50, method=:analytical)
-        q_irf_sim = qirf(qv, 10; tau_profile=0.50, method=:simulation, n_boot=300, seed=12)
+        q_irf_ana = irf(qv, 10; tau_profile=0.50, method=:analytical)
+        q_irf_sim = irf(qv, 10; tau_profile=0.50, method=:simulation, n_boot=300, seed=12)
         @test q_irf_ana isa QuantileImpulseResponse{Float64}
         @test size(q_irf_ana.values) == (10, 3, 3)
         @test q_irf_ana.values[1, :, :] ≈ inv(qv.A0_list[2]) atol=1e-12
@@ -126,7 +126,7 @@ const M_QF = MacroEconometricModels
         @test cor(vec(q_irf_sim.values), vec(ols_irf.values)) > 0.95
 
         # Vector tau_profile, single shock, shock_size, and bootstrap CIs
-        q_irf_vec = qirf(qv, 8; shock=2, shock_size=2.0, tau_profile=[0.10, 0.25],
+        q_irf_vec = irf(qv, 8; shock=2, shock_size=2.0, tau_profile=[0.10, 0.25],
                          baseline_tau=0.50, ci_method=:bootstrap, n_boot=25, seed=99)
         @test size(q_irf_vec.values) == (8, 3, 1)
         @test q_irf_vec.values[1, 2, 1] ≈ 2.0 atol=1e-12
@@ -147,19 +147,19 @@ const M_QF = MacroEconometricModels
         key_idx = [1]
 
         favar = estimate_favar(X, key_idx, r, p)
-        ols_panel = favar_panel_irf(favar, irf(favar, H))
+        ols_panel = irf(favar, irf(favar, H))
 
         qf_2step = estimate_qfavar(X, key_idx, r, p, [0.10, 0.50, 0.90];
-                                   method=:twostep, standardize=true, seed=42)
+                                   method=:two_step, standardize=true, seed=42)
         @test qf_2step isa QuantileFAVAR{Float64}
-        qir_2step = qfavar_panel_irf(qf_2step, H; tau_profile=0.50, method=:analytical)
+        qir_2step = irf(qf_2step, H; tau_profile=0.50, method=:analytical)
         @test qir_2step isa QuantileImpulseResponse{Float64}
         @test size(qir_2step.values) == (H, N, r + 1)
 
         qf_vb = estimate_qfavar(X, key_idx, r, p, [0.10, 0.50, 0.90];
                                 method=:vb, standardize=true, vb_maxiter=80, n_draws=60, seed=42)
-        @test qf_vb isa VBQuantileFAVAR{Float64}
-        qir_vb = qfavar_panel_irf(qf_vb, H; tau_profile=0.50, method=:analytical)
+        @test qf_vb isa VBQuantileFAVARPosterior{Float64}
+        qir_vb = irf(qf_vb, H; tau_profile=0.50, method=:analytical)
         @test qir_vb isa QuantileImpulseResponse{Float64}
         @test size(qir_vb.values) == (H, N, r + 1)
 
@@ -170,14 +170,14 @@ const M_QF = MacroEconometricModels
         @test corr_vb_key > 0.92
 
         # Also check simulation QIRF at τ=0.50 matches closely
-        qir_2step_sim = qfavar_panel_irf(qf_2step, H; tau_profile=0.50, method=:simulation, n_boot=250, seed=10)
+        qir_2step_sim = irf(qf_2step, H; tau_profile=0.50, method=:simulation, n_boot=250, seed=10)
         @test cor(vec(qir_2step_sim.values[:, :, r + 1]), vec(ols_panel.values[:, :, r + 1])) > 0.92
 
         # Matrix Y_key dispatch matches column-index dispatch
         qf_mat = estimate_qfavar(X, X[:, key_idx], r, p, [0.10, 0.50, 0.90];
-                                 method=:twostep, standardize=true, seed=42)
+                                 method=:two_step, standardize=true, seed=42)
         @test qf_mat.Y_key_indices == key_idx
-        @test qfavar_panel_irf(qf_mat, H; tau_profile=0.50).values ≈ qir_2step.values atol=1e-10
+        @test irf(qf_mat, H; tau_profile=0.50).values ≈ qir_2step.values atol=1e-10
     end
 
     # =========================================================================
@@ -217,9 +217,9 @@ const M_QF = MacroEconometricModels
         # Direct QVAR on [F_true, Y_key]
         Y_var = hcat(F_true, Y_key)
         qv_tail = estimate_qvar(Y_var, p, [0.10, 0.50, 0.90]; cov_type=:none)
-        ir_10 = qirf(qv_tail, H; shock=2, tau_profile=0.10)
-        ir_50 = qirf(qv_tail, H; shock=2, tau_profile=0.50)
-        ir_90 = qirf(qv_tail, H; shock=2, tau_profile=0.90)
+        ir_10 = irf(qv_tail, H; shock=2, tau_profile=0.10)
+        ir_50 = irf(qv_tail, H; shock=2, tau_profile=0.50)
+        ir_90 = irf(qv_tail, H; shock=2, tau_profile=0.90)
 
         # At h=1 (index 2), factor 1 has strong negative response at τ=0.10, near-zero at τ=0.50/0.90
         @test ir_10.values[2, 1, 1] < -0.5
@@ -227,16 +227,16 @@ const M_QF = MacroEconometricModels
         @test abs(ir_90.values[2, 1, 1]) < 0.25
         @test ir_10.values[2, 1, 1] < ir_50.values[2, 1, 1] - 0.3
 
-        # Quantile FAVAR (:twostep and :vb) on full panel X_panel
+        # Quantile FAVAR (:two_step and :vb) on full panel X_panel
         qf_tail_2s = estimate_qfavar(X_panel, [1], r, p, [0.10, 0.50, 0.90];
-                                     method=:twostep, standardize=true, seed=101)
+                                     method=:two_step, standardize=true, seed=101)
         qf_tail_vb = estimate_qfavar(X_panel, [1], r, p, [0.10, 0.50, 0.90];
                                      method=:vb, standardize=true, vb_maxiter=80, n_draws=50, seed=101)
 
         for qfm_mod in (qf_tail_2s, qf_tail_vb)
-            pir_10 = qfavar_panel_irf(qfm_mod, H; shock=2, tau_profile=0.10)
-            pir_50 = qfavar_panel_irf(qfm_mod, H; shock=2, tau_profile=0.50)
-            pir_90 = qfavar_panel_irf(qfm_mod, H; shock=2, tau_profile=0.90)
+            pir_10 = irf(qfm_mod, H; shock=2, tau_profile=0.10)
+            pir_50 = irf(qfm_mod, H; shock=2, tau_profile=0.50)
+            pir_90 = irf(qfm_mod, H; shock=2, tau_profile=0.90)
 
             mean_resp_10 = mean(pir_10.values[2, 2:end, 1])
             mean_resp_50 = mean(pir_50.values[2, 2:end, 1])
@@ -265,11 +265,11 @@ const M_QF = MacroEconometricModels
 
         for std_flag in (true, false)
             qf_2s = estimate_qfavar(X, key_indices, r, p, [0.10, 0.50, 0.90];
-                                    method=:twostep, standardize=std_flag, seed=55)
+                                    method=:two_step, standardize=std_flag, seed=55)
             qf_vb = estimate_qfavar(X, key_indices, r, p, [0.10, 0.50, 0.90];
                                     method=:vb, standardize=std_flag, vb_maxiter=60, n_draws=40, seed=55)
 
-            # Purged factors in :twostep are orthogonal to Y_key
+            # Purged factors in :two_step are orthogonal to Y_key
             Y_k = X[:, key_indices]
             for m_idx in 1:3, f_j in 1:r, k_j in 1:length(key_indices)
                 @test abs(cor(qf_2s.factors_list[m_idx][:, f_j], Y_k[:, k_j])) < 1e-10
@@ -283,10 +283,10 @@ const M_QF = MacroEconometricModels
                 @test norm(qf_vb.lambda_y_mean[m_idx][anchor, :]) == 0.0
             end
 
-            # Exact 1-for-1 unit impact at h=0 (index 1) for both :twostep and :vb
+            # Exact 1-for-1 unit impact at h=0 (index 1) for both :two_step and :vb
             for mod in (qf_2s, qf_vb), tau_q in (0.10, 0.50, 0.90)
-                pir = qfavar_panel_irf(mod, H; tau_profile=tau_q)
-                aug_ir = qirf(mod.qvar, H; tau_profile=tau_q)
+                pir = irf(mod, H; tau_profile=tau_q)
+                aug_ir = irf(mod.qvar, H; tau_profile=tau_q)
                 for (k, panel_idx) in enumerate(key_indices)
                     shock_col = r + k
                     # Exact 1.0 unit impact on own shock at h=0
@@ -308,12 +308,12 @@ const M_QF = MacroEconometricModels
         key_idx = [2, 9]
 
         qf_2s = estimate_qfavar(X, key_idx, 2, 1, [0.10, 0.50, 0.90];
-                                method=:twostep, seed=31)
+                                method=:two_step, seed=31)
         qf_vb = estimate_qfavar(X, key_idx, 2, 1, [0.10, 0.50, 0.90];
                                 method=:vb, vb_maxiter=60, n_draws=40, seed=31)
 
         for mod in (qf_2s, qf_vb)
-            fc = qfavar_panel_forecast(mod, 6; rearrange=true)
+            fc = forecast(mod, 6; rearrange=true)
             @test size(fc.quantiles) == (6, 20, 3)
             @test size(fc.forecast) == (6, 20)
             @test size(fc.ci_lower) == (6, 20)
@@ -328,19 +328,19 @@ const M_QF = MacroEconometricModels
         end
 
         # Unsorted taus with rearrangement
-        qf_unsorted = estimate_qfavar(X, [1], 2, 1, [0.90, 0.10, 0.50]; method=:twostep, seed=32)
-        fc_u = qfavar_panel_forecast(qf_unsorted, 4; rearrange=true)
+        qf_unsorted = estimate_qfavar(X, [1], 2, 1, [0.90, 0.10, 0.50]; method=:two_step, seed=32)
+        fc_u = forecast(qf_unsorted, 4; rearrange=true)
         @test all(fc_u.quantiles[:, :, 2] .<= fc_u.quantiles[:, :, 3] .<= fc_u.quantiles[:, :, 1])
         @test fc_u.ci_lower == fc_u.quantiles[:, :, 2]
         @test fc_u.ci_upper == fc_u.quantiles[:, :, 1]
         @test fc_u.forecast == fc_u.quantiles[:, :, 3]
 
         # Bootstrap & Credible bands on qfavar_panel_irf
-        pir_boot = qfavar_panel_irf(qf_2s, 6; tau_profile=0.50, ci_method=:bootstrap, n_boot=20, seed=7)
+        pir_boot = irf(qf_2s, 6; tau_profile=0.50, ci_method=:bootstrap, n_boot=20, seed=7)
         @test pir_boot.ci_type === :bootstrap
         @test all(pir_boot.ci_lower .<= pir_boot.ci_upper)
 
-        pir_cred = qfavar_panel_irf(qf_vb, 6; tau_profile=0.10, ci_method=:credible, conf_level=0.90)
+        pir_cred = irf(qf_vb, 6; tau_profile=0.10, ci_method=:credible, conf_level=0.90)
         @test pir_cred.ci_type === :credible
         @test pir_cred.conf_level ≈ 0.90
         @test all(pir_cred.ci_lower .<= pir_cred.ci_upper)
@@ -355,8 +355,8 @@ const M_QF = MacroEconometricModels
         X = dgp_dynamic_factors(rng; A=[0.5 0.0; 0.0 0.5], N=15, T=120, idio_sd=0.4).X
 
         qv = estimate_qvar(X[:, 1:3], 1, [0.10, 0.50, 0.90]; cov_type=:asymptotic, seed=42)
-        qir = qirf(qv, 5; tau_profile=0.10)
-        qf = estimate_qfavar(X, [1], 2, 1, [0.10, 0.50, 0.90]; method=:twostep, seed=42)
+        qir = irf(qv, 5; tau_profile=0.10)
+        qf = estimate_qfavar(X, [1], 2, 1, [0.10, 0.50, 0.90]; method=:two_step, seed=42)
         vb = estimate_qfavar(X, [1], 2, 1, [0.10, 0.50, 0.90]; method=:vb, vb_maxiter=40, n_draws=25, seed=42)
 
         # RSER-01 positional constructor & _generic_construct check for all 4 structs
@@ -375,14 +375,14 @@ const M_QF = MacroEconometricModels
         X32 = Float32.(X)
         qv32 = estimate_qvar(X32[:, 1:3], 1, Float32[0.10, 0.50, 0.90]; cov_type=:asymptotic, seed=42)
         @test qv32 isa QuantileVARModel{Float32}
-        qir32 = qirf(qv32, 4; tau_profile=0.5f0)
+        qir32 = irf(qv32, 4; tau_profile=0.5f0)
         @test qir32 isa QuantileImpulseResponse{Float32}
-        qf32 = estimate_qfavar(X32, [1], 2, 1, Float32[0.10, 0.50, 0.90]; method=:twostep, seed=42)
+        qf32 = estimate_qfavar(X32, [1], 2, 1, Float32[0.10, 0.50, 0.90]; method=:two_step, seed=42)
         @test qf32 isa QuantileFAVAR{Float32}
         vb32 = estimate_qfavar(X32, [1], 2, 1, Float32[0.10, 0.50, 0.90]; method=:vb, vb_maxiter=30, n_draws=20, seed=42)
-        @test vb32 isa VBQuantileFAVAR{Float32}
-        @test qfavar_panel_irf(qf32, 4; tau_profile=0.5f0) isa QuantileImpulseResponse{Float32}
-        @test eltype(qfavar_panel_forecast(vb32, 3).quantiles) === Float32
+        @test vb32 isa VBQuantileFAVARPosterior{Float32}
+        @test irf(qf32, 4; tau_profile=0.5f0) isa QuantileImpulseResponse{Float32}
+        @test eltype(forecast(vb32, 3).quantiles) === Float32
 
         # _generic_construct preserves Float32
         for obj32 in (qv32, qir32, qf32, vb32)
@@ -411,7 +411,7 @@ const M_QF = MacroEconometricModels
         @test occursin("Reproducibility: seed=42", sprint(io -> report(io, vb; repro=true)))
 
         # Seed reproducibility
-        qf2 = estimate_qfavar(X, [1], 2, 1, [0.10, 0.50, 0.90]; method=:twostep, seed=42)
+        qf2 = estimate_qfavar(X, [1], 2, 1, [0.10, 0.50, 0.90]; method=:two_step, seed=42)
         vb2 = estimate_qfavar(X, [1], 2, 1, [0.10, 0.50, 0.90]; method=:vb, vb_maxiter=40, n_draws=25, seed=42)
         @test qf.qvar.B_list == qf2.qvar.B_list
         @test vb.B_draws == vb2.B_draws
@@ -427,15 +427,15 @@ const M_QF = MacroEconometricModels
         @test_throws ArgumentError estimate_qvar(X[:, 1:3], 1; cov_type=:bootstrap, n_boot=1)
         @test_throws ArgumentError estimate_qvar(X[:, 1:3], 1; varnames=["a"])
 
-        @test_throws ArgumentError qirf(qv, 0)
-        @test_throws ArgumentError qirf(qv, 5; shock=0)
-        @test_throws ArgumentError qirf(qv, 5; shock=10)
-        @test_throws ArgumentError qirf(qv, 5; tau_profile=0.0)
-        @test_throws ArgumentError qirf(qv, 5; tau_profile=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
-        @test_throws ArgumentError qirf(qv, 5; baseline_tau=1.0)
-        @test_throws ArgumentError qirf(qv, 5; method=:bogus)
-        @test_throws ArgumentError qirf(qv, 5; ci_method=:bogus)
-        @test_throws ArgumentError qirf(qv, 5; ci_method=:bootstrap, conf_level=1.5)
+        @test_throws ArgumentError irf(qv, 0)
+        @test_throws ArgumentError irf(qv, 5; shock=0)
+        @test_throws ArgumentError irf(qv, 5; shock=10)
+        @test_throws ArgumentError irf(qv, 5; tau_profile=0.0)
+        @test_throws ArgumentError irf(qv, 5; tau_profile=[0.1, 0.2, 0.3, 0.4, 0.5, 0.6])
+        @test_throws ArgumentError irf(qv, 5; baseline_tau=1.0)
+        @test_throws ArgumentError irf(qv, 5; method=:bogus)
+        @test_throws ArgumentError irf(qv, 5; ci_method=:bogus)
+        @test_throws ArgumentError irf(qv, 5; ci_method=:bootstrap, conf_level=1.5)
 
         @test_throws ArgumentError estimate_qfavar(X, Int[], 2, 1)
         @test_throws ArgumentError estimate_qfavar(X, [0], 2, 1)
@@ -451,9 +451,9 @@ const M_QF = MacroEconometricModels
         X_nan = copy(X); X_nan[1, 1] = NaN
         @test_throws DataValidationError estimate_qfavar(X_nan, [1], 2, 1)
 
-        @test_throws ArgumentError qfavar_panel_irf(qf, 0)
-        @test_throws ArgumentError qfavar_panel_irf(qf, 5; ci_method=:credible)
-        @test_throws ArgumentError qfavar_panel_forecast(qf, 0)
+        @test_throws ArgumentError irf(qf, 0)
+        @test_throws ArgumentError irf(qf, 5; ci_method=:credible)
+        @test_throws ArgumentError forecast(qf, 0)
     end
 
     @testset "dgp_qfavar recovery & tail amplification (#891, #892)" begin
@@ -492,8 +492,8 @@ const M_QF = MacroEconometricModels
         dq = dgp_qfavar(rng; T=250, N=40, r=2, p=1, n_key=1, tail_amplification=1.5)
         qv_dgp = estimate_qvar(hcat(dq.F, dq.Y_key), 1, [0.10, 0.50, 0.90]; seed=42)
         @test norm(qv_dgp.B_list[1][4, 1:2]) > norm(qv_dgp.B_list[2][4, 1:2])
-        ir_qv_10 = qirf(qv_dgp, 5; tau_profile=0.10, baseline_tau=0.50, shock=3)
-        ir_qv_50 = qirf(qv_dgp, 5; tau_profile=0.50, baseline_tau=0.50, shock=3)
+        ir_qv_10 = irf(qv_dgp, 5; tau_profile=0.10, baseline_tau=0.50, shock=3)
+        ir_qv_50 = irf(qv_dgp, 5; tau_profile=0.50, baseline_tau=0.50, shock=3)
         @test norm(ir_qv_10.values[2, 1:2, 1]) > norm(ir_qv_50.values[2, 1:2, 1])
 
         qf_dgp = estimate_qfavar(dq.X_panel, dq.Y_key_indices, 2, 1, [0.10, 0.50, 0.90]; seed=42)
@@ -503,9 +503,9 @@ const M_QF = MacroEconometricModels
             r2_f = sum(abs2, Q_est' * dq.F[:, j]) / sum(abs2, dq.F[:, j])
             @test r2_f > 0.85
         end
-        ir10 = qfavar_panel_irf(qf_dgp, 5; shock=3, tau_profile=0.10)
-        ir50 = qfavar_panel_irf(qf_dgp, 5; shock=3, tau_profile=0.50)
-        ir90 = qfavar_panel_irf(qf_dgp, 5; shock=3, tau_profile=0.90)
+        ir10 = irf(qf_dgp, 5; shock=3, tau_profile=0.10)
+        ir50 = irf(qf_dgp, 5; shock=3, tau_profile=0.50)
+        ir90 = irf(qf_dgp, 5; shock=3, tau_profile=0.90)
         @test ir10.values[1, 1, 1] ≈ 1.0 atol=1e-10
         @test ir50.values[1, 1, 1] ≈ 1.0 atol=1e-10
         @test sum(abs, ir10.values[2:4, 2:end, 1]) > sum(abs, ir50.values[2:4, 2:end, 1])

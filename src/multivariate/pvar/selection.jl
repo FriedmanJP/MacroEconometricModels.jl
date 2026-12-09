@@ -9,7 +9,7 @@ Lag order selection for Panel VAR via Andrews-Lu MMSC criteria.
 """
 
 """
-    pvar_lag_selection(d::PanelData{T}, max_p::Int; kwargs...) -> NamedTuple
+    select_pvar_lags(d::PanelData{T}, max_p::Int; kwargs...) -> NamedTuple
 
 Select optimal PVAR lag order by estimating models for p = 1, ..., max_p
 and comparing Andrews-Lu MMSC criteria.
@@ -18,17 +18,17 @@ and comparing Andrews-Lu MMSC criteria.
 NamedTuple with:
 - `table::Matrix` — comparison table (max_p × 4: p, BIC, AIC, HQIC)
 - `best_bic::Int`, `best_aic::Int`, `best_hqic::Int` — optimal lag orders
-- `models::Vector{PVARModel}` — estimated models
+- `models::Vector{Union{PVARModel{T},Nothing}}` — estimated models
 
 # Examples
 ```julia
-sel = pvar_lag_selection(pd, 4)
+sel = select_pvar_lags(pd, 4)
 sel.best_bic  # optimal lag by BIC
 ```
 """
-function pvar_lag_selection(d::PanelData{T}, max_p::Int;
-                            dependent_vars::Union{Vector{String},Nothing}=nothing,
-                            kwargs...) where {T}
+function select_pvar_lags(d::PanelData{T}, max_p::Int;
+                          dependent_vars::Union{Vector{String},Nothing}=nothing,
+                          kwargs...) where {T}
     max_p < 1 && throw(ArgumentError("max_p must be at least 1"))
 
     # Use Union{Nothing,...} so failed orders are `nothing` rather than

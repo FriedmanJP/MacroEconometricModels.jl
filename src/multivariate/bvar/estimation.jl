@@ -18,7 +18,7 @@ Two samplers:
 
 """
     estimate_bvar(Y, p; n_draws=1000, sampler=:direct, burnin=0, thin=1,
-                  prior=:normal, hyper=nothing) -> BVARPosterior
+                  prior=:diffuse, hyper=nothing) -> BVARPosterior
 
 Estimate Bayesian VAR via conjugate Normal-Inverse-Wishart posterior.
 
@@ -39,7 +39,7 @@ Estimate Bayesian VAR via conjugate Normal-Inverse-Wishart posterior.
 - `sampler::Symbol=:direct`: Sampling algorithm (`:direct` or `:gibbs`)
 - `burnin::Int=0`: Burnin period (only for `:gibbs`; defaults to 200 when sampler=:gibbs and burnin=0)
 - `thin::Int=1`: Thinning interval (only for `:gibbs`)
-- `prior::Symbol=:normal`: Prior type (`:normal` or `:minnesota`)
+- `prior::Symbol=:diffuse`: Prior type (`:diffuse` or `:minnesota`)
 - `hyper::Union{Nothing,MinnesotaHyperparameters}=nothing`: Minnesota hyperparameters.
   When `prior=:minnesota` and `hyper=nothing`, they are selected automatically (see
   `hyperopt`). Pass an explicit `MinnesotaHyperparameters(...)` to use fixed values instead.
@@ -63,13 +63,14 @@ post_mn = estimate_bvar(Y, 2; prior=:minnesota, n_draws=500)
 function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
     n_draws::Int=1000, sampler::Symbol=:direct,
     burnin::Int=0, thin::Int=1,
-    prior::Symbol=:normal,
+    prior::Symbol=:diffuse,
     hyper::Union{Nothing,MinnesotaHyperparameters}=nothing,
     hyperopt::Symbol=:glp,
     varnames::Union{Vector{String},Nothing}=nothing,
     seed::Union{Integer,Nothing}=nothing,
     rng::AbstractRNG=Random.default_rng()
 ) where {T<:AbstractFloat}
+    validate_option(prior, "prior", (:diffuse, :minnesota))
     hyperopt in (:glp, :grid) || throw(ArgumentError(
         "hyperopt must be :glp (joint GLP optimization, the default) or :grid " *
         "(tau-only grid); got :$hyperopt"))

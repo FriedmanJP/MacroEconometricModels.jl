@@ -75,8 +75,8 @@ function fevd(model::VARModel{T}, horizon::Int;
             method === :narrative && isnothing(narrative_check) &&
                 throw(ArgumentError("Need check_func and narrative_check for narrative"))
             s = method === :sign ?
-                identify_sign(model, horizon, check_func; max_draws=max_draws, store_all=true, rng=rng) :
-                identify_narrative(model, horizon, check_func, narrative_check;
+                identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
+                identify_narrative(model, check_func, narrative_check, horizon;
                                    max_draws=max_draws, store_all=true, rng=rng)
             s.irf_draws, s.n_accepted, nothing
         end

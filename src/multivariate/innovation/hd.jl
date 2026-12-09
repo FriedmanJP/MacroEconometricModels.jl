@@ -175,7 +175,7 @@ end
 """Per-Q historical decomposition: contributions, initial conditions, and structural shocks."""
 function _hd_from_Q(model::VARModel{T}, Q::AbstractMatrix{T}, horizon::Int,
                     actual::Matrix{T}) where {T<:AbstractFloat}
-    shocks = compute_structural_shocks(model, Q)
+    shocks = structural_shocks(model, Q)
     Theta = _compute_structural_ma_coefficients(model, Q, horizon)
     contributions = _compute_hd_contributions(shocks, Theta)
     initial_conditions = _compute_initial_conditions(actual, contributions)
@@ -297,8 +297,8 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
             method === :narrative && isnothing(narrative_check) &&
                 throw(ArgumentError("Need check_func and narrative_check for narrative"))
             s = method === :sign ?
-                identify_sign(model, horizon, check_func; max_draws=max_draws, store_all=true, rng=rng) :
-                identify_narrative(model, horizon, check_func, narrative_check;
+                identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
+                identify_narrative(model, check_func, narrative_check, horizon;
                                    max_draws=max_draws, store_all=true, rng=rng)
             s.Q_draws, s.n_accepted, nothing
         end
@@ -528,7 +528,7 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
             if apply_ue
                 Q = _apply_irf_scale(Q, m, _unit_effect_specs(Q, m, shock_size))
             end
-            shocks = compute_structural_shocks(m, Q)
+            shocks = structural_shocks(m, Q)
             Theta = _compute_structural_ma_coefficients(m, Q, horizon)
             contributions = _compute_hd_contributions(shocks, Theta)
             initial_cond = _compute_initial_conditions(actual, contributions)
@@ -708,7 +708,7 @@ function historical_decomposition(model::VARModel{T}, restrictions::SVARRestrict
     all_shocks = zeros(T, n_acc, T_eff, n)
 
     for (idx, Q) in enumerate(arias_result.Q_draws)
-        shocks = compute_structural_shocks(model, Q)
+        shocks = structural_shocks(model, Q)
         Theta = _compute_structural_ma_coefficients(model, Q, horizon)
         contributions = _compute_hd_contributions(shocks, Theta)
         initial_cond = _compute_initial_conditions(actual, contributions)

@@ -11,7 +11,7 @@
 """
     QFMICResult{T<:AbstractFloat}
 
-Result of quantile-specific factor count selection via [`ic_criteria_qfm`](@ref)
+Result of quantile-specific factor count selection via [`select_qfm_factors`](@ref)
 (Chen, Dolado & Gonzalo 2021, §3.2, Theorem 2).
 
 ```math
@@ -137,7 +137,7 @@ function _qfm_ic_zero_loss(X_proc::Matrix{T}, tau::T) where {T<:AbstractFloat}
 end
 
 """
-    ic_criteria_qfm(X, r_max, tau=0.5; method=:iqr, threshold_scale=1.0,
+    select_qfm_factors(X, r_max, tau=0.5; method=:iqr, threshold_scale=1.0,
                     warn_boundary=true, kwargs...) -> QFMICResult
 
 Select the quantile-specific factor count `r(τ)` using Chen, Dolado & Gonzalo (2021, §3.2,
@@ -176,7 +176,7 @@ A [`QFMICResult`](@ref) containing `r_rank`, `r_IC1`, `r_IC2`, `r_IC3`, `sigma_s
 # Example
 ```julia
 X = randn(200, 80)
-ic = ic_criteria_qfm(X, 5, 0.1; init=:quantile_svd, seed=42)
+ic = select_qfm_factors(X, 5, 0.1; init=:quantile_svd, seed=42)
 report(ic)
 ```
 
@@ -186,7 +186,7 @@ report(ic)
 - Bai, J., & Ng, S. (2002). Determining the number of factors in approximate factor models.
   *Econometrica*, 70(1), 191–221.
 """
-function ic_criteria_qfm(X::AbstractMatrix{T}, r_max::Int, tau::Real=0.5;
+function select_qfm_factors(X::AbstractMatrix{T}, r_max::Int, tau::Real=0.5;
                          method::Symbol=:iqr,
                          threshold_scale::Real=1.0,
                          warn_boundary::Bool=true,
@@ -327,19 +327,19 @@ function ic_criteria_qfm(X::AbstractMatrix{T}, r_max::Int, tau::Real=0.5;
     )
 end
 
-@float_fallback ic_criteria_qfm X
+@float_fallback select_qfm_factors X
 
 """
     estimate_qfm(X, :auto, tau=0.5; r_max=min(10, max(1, min(size(X)...) - 1)),
                  criterion=:rank, kwargs...) -> QuantileFactorModel
 
-Automatically select the quantile factor count `r(τ)` via [`ic_criteria_qfm`](@ref)
+Automatically select the quantile factor count `r(τ)` via [`select_qfm_factors`](@ref)
 and fit the [`QuantileFactorModel`](@ref) at the selected rank.
 
 # Keyword Arguments
 - `r_max::Int = min(10, max(1, min(size(X)...) - 1))` — maximum factor count considered
 - `criterion::Symbol = :rank` — selection rule (`:rank`, `:ic1`, `:ic2`, or `:ic3`)
-- `kwargs...` — forwarded to [`ic_criteria_qfm`](@ref) and [`estimate_qfm`](@ref)
+- `kwargs...` — forwarded to [`select_qfm_factors`](@ref) and [`estimate_qfm`](@ref)
 """
 function estimate_qfm(X::AbstractMatrix{T}, r::Symbol, tau::Real=0.5;
                       r_max::Int=min(10, max(1, min(size(X)...) - 1)),
@@ -352,7 +352,7 @@ function estimate_qfm(X::AbstractMatrix{T}, r::Symbol, tau::Real=0.5;
     ic_kw = merge(shared, ic_only)
     est_kw = merge(shared, est_only)
 
-    ic = ic_criteria_qfm(X, r_max, tau; ic_kw...)
+    ic = select_qfm_factors(X, r_max, tau; ic_kw...)
     r_sel = if criterion === :rank
         ic.r_rank
     elseif criterion === :ic1
@@ -492,7 +492,7 @@ where:
 # Arguments
 - `X::AbstractMatrix` — data panel (`T_obs × N`)
 - `r_or_auto::Union{Int,Symbol,AbstractVector{<:Integer}}` — fixed factor count `r`,
-  `:auto` (per-quantile selection via [`ic_criteria_qfm`](@ref)), or a vector of ranks
+  `:auto` (per-quantile selection via [`select_qfm_factors`](@ref)), or a vector of ranks
   aligned with `taus`
 - `taus::AbstractVector{<:Real}` — non-empty vector of quantile levels strictly in `(0, 1)`
 
@@ -803,7 +803,7 @@ function _qfm_grid_resolve_pca(X::AbstractMatrix{T}, r_pca::Union{Int,Symbol},
     r_sel = if r_pca === :auto
         validate_factor_inputs(T_obs, N, r_max; context="max PCA factors")
         validate_option(criterion, "criterion", (:ic1, :ic2, :ic3))
-        ic = ic_criteria(X_mat, r_max; standardize=standardize)
+        ic = select_factors(X_mat, r_max; standardize=standardize)
         criterion === :ic1 ? ic.r_IC1 : (criterion === :ic2 ? ic.r_IC2 : ic.r_IC3)
     elseif r_pca isa Int
         validate_factor_inputs(T_obs, N, r_pca; context="PCA factors")
@@ -845,7 +845,7 @@ where:
 # Keyword Arguments
 - `threshold::Real = 0.5` — OLS ``R^2`` cutoff below which a quantile factor is flagged as unspanned
 - `r_pca::Union{Int,Symbol} = :auto` — number of PCA factors when `pca_or_X` is a matrix (or omitted);
-  `:auto` selects via Bai–Ng [`ic_criteria`](@ref)
+  `:auto` selects via Bai–Ng [`select_factors`](@ref)
 - `r_max::Int` — upper bound for Bai–Ng PCA factor selection when `r_pca == :auto`
 - `criterion::Symbol = :ic2` — Bai–Ng criterion (`:ic1`, `:ic2`, or `:ic3`) when `r_pca == :auto`
 - `standardize::Union{Bool,Nothing} = nothing` — passed to [`estimate_factors`](@ref) when computing

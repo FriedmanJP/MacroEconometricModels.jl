@@ -43,15 +43,15 @@ NamedTuple with:
 - `upper::Array{T,3}` — upper CI bound
 - `draws::Array{T,4}` — all bootstrap draws (n_draws × H+1 × m × m)
 """
-function pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
-                             irf_type::Symbol=:oirf,
-                             n_draws::Int=500,
-                             conf_level::Real=DEFAULT_CI_MACRO,
-                             seed::Union{Integer,Nothing}=nothing,
-                             rng::AbstractRNG=Random.default_rng()) where {T}
+function _pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
+                              method::Symbol=:oirf,
+                              n_boot::Int=500,
+                              conf_level::Real=DEFAULT_CI_MACRO,
+                              seed::Union{Integer,Nothing}=nothing,
+                              rng::AbstractRNG=Random.default_rng()) where {T}
     rng = _resolve_repro_rng(rng, seed)
     H < 0 && throw(ArgumentError("Horizon H must be non-negative"))
-    irf_type ∈ (:oirf, :girf) || throw(ArgumentError("irf_type must be :oirf or :girf"))
+    validate_option(method, "method", (:oirf, :girf))
     ci = _validate_conf_level(conf_level)
 
     m_dim = model.m
@@ -59,10 +59,10 @@ function pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
     alpha = 1 - ci
 
     # Point estimate
-    irf_point = irf_type == :oirf ? pvar_oirf(model, H) : pvar_girf(model, H)
+    irf_point = method === :oirf ? _pvar_oirf(model, H) : _pvar_girf(model, H)
 
     # Collect bootstrap draws
-    draws = Array{T}(undef, n_draws, H + 1, m_dim, m_dim)
+    draws = Array{T}(undef, n_boot, H + 1, m_dim, m_dim)
 
     d = model.data
     dep_names = model.varnames
@@ -73,9 +73,9 @@ function pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
     group_rows = [findall(d.group_id .== g) for g in 1:N]
 
     # Pre-generate seeds for thread-safe RNG (must be done before threaded loop)
-    boot_seeds = rand(rng, UInt64, n_draws)
+    boot_seeds = rand(rng, UInt64, n_boot)
 
-    _parallel_for(n_draws) do b
+    _parallel_for(n_boot) do b
         local_rng = Random.Xoshiro(boot_seeds[b])
 
         # Resample groups with replacement
@@ -132,7 +132,7 @@ function pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
                                   pca_max_components=model.pca_max_components)
                 end
 
-                irf_b = irf_type == :oirf ? pvar_oirf(model_b, H) : pvar_girf(model_b, H)
+                irf_b = method === :oirf ? _pvar_oirf(model_b, H) : _pvar_girf(model_b, H)
                 draws[b, :, :, :] = irf_b
             end
         catch
@@ -152,7 +152,7 @@ function pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
     end
 
     manifest = capture_manifest(; seed=seed, settings=Dict{String,Any}(
-        "H" => H, "irf_type" => String(irf_type), "n_draws" => n_draws, "ci" => Float64(ci)))
+        "H" => H, "method" => String(method), "n_boot" => n_boot, "conf_level" => Float64(ci)))
     updated = PVARModel{T}(
         model.Phi, model.Sigma, model.se, model.pvalues,
         model.m, model.p, model.n_predet, model.n_exog,

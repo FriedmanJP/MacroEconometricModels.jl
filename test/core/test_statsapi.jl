@@ -26,7 +26,7 @@ const _MEM = MacroEconometricModels
             _MEM.ARDLModel, _MEM.NARDLModel, _MEM.PMGModel,
             _MEM.SURModel, _MEM.ThreeSLSModel,
             _MEM.BVARPosterior, _MEM.TVPVARPosterior, _MEM.MFVARPosterior,
-            _MEM.BayesianFAVAR, _MEM.QuantileFAVAR, _MEM.VBQuantileFAVAR,
+            _MEM.BayesianFAVARPosterior, _MEM.QuantileFAVAR, _MEM.VBQuantileFAVARPosterior,
             _MEM.EventStudyLP, _MEM.LPDiDResult, _MEM.RDDResult,
             _MEM.LeontiefModel, _MEM.GhoshModel, _MEM.SSJModel,
             _MEM.X13._X13ARIMAModel,
