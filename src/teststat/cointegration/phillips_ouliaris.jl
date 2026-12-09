@@ -104,7 +104,7 @@ residual AR(1) root, producing the normalized-bias `Ẑ_α` and the `t`-ratio `�
 
 # Keywords
 - `trend`: deterministics — `:none`, `:constant` (default), `:trend`.
-- `kernel`: HAC kernel for the residual long-run variance (forwarded to EV-12 `lrvar`).
+- `kernel`: HAC kernel for the residual long-run variance (forwarded to `lrvar`).
 - `bandwidth`: `:nw` (fixed `⌊4(T/100)^{1/4}⌋`, default), `:andrews`, `:nw94`, or a number.
 
 # p-values

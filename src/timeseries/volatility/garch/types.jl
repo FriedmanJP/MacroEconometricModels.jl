@@ -344,7 +344,7 @@ the fractional-difference operator:
         = ω* + Σ_{i≥1} λᵢ ε²_{t−i}
 
 The λ-weights are built by convolving the `(1−L)ᵈ` fractional-difference weights
-(EV-13's `_frac_diff_weights`) with `φ(L)` and the inverse of `(1−β(L))`, then
+(`_frac_diff_weights`) with `φ(L)` and the inverse of `(1−β(L))`, then
 truncating at `truncation` lags. The memory parameter `d ∈ (0,1)` gives the
 hyperbolic decay `λᵢ ∝ i^{−1−d}` characteristic of long-memory volatility. As
 `d → 0`, FIGARCH(1,0,1) collapses to GARCH(1,1) with `α = φ − β`.

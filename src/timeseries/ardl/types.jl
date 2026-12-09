@@ -220,7 +220,7 @@ x^{-}_{j,t} = \\sum_{s\\le t}\\min(\\Delta x_{j,s},0), \\qquad x^{+}_{j,0}=x^{-}
 ```
 
 and the pair `(x⁺_j, x⁻_j)` replaces `x_j` in an ARDL conditional error-correction
-model. The enlarged design is estimated by the reused EV-08 [`estimate_ardl`](@ref)
+model. The enlarged design is estimated via [`estimate_ardl`](@ref)
 machinery, so the long-run coefficients, the ECM re-parameterisation, and the
 [`test_bounds`](@ref) all operate on the split regressors. Crucially, an
 asymmetric regressor contributes **two** columns to the number-of-regressors `k`

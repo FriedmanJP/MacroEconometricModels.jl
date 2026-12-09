@@ -600,6 +600,16 @@ struct MultiBlockRISolution{T<:AbstractFloat} <: AbstractStructuralSolution
     iterations::Int
 end
 
+"""
+    MWAttentionResult{T<:AbstractFloat}
+
+Type alias for [`MultiBlockRISolution`](@ref), storing per-block multi-shock
+price and output impulse responses, equilibrium Shannon capacities, shadow
+information cost `omega`, and converged block Kalman solutions.
+
+# See Also
+[`MultiBlockRISolution`](@ref), [`MultiBlockRIProblem`](@ref), [`solve_mw_attention`](@ref)
+"""
 const MWAttentionResult = MultiBlockRISolution
 
 function Base.getproperty(r::MultiBlockRISolution, s::Symbol)

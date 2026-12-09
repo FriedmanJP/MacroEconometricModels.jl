@@ -136,30 +136,6 @@ end
 # ARCH Estimation
 # =============================================================================
 
-"""
-    estimate_arch(y, q; method=:mle) -> ARCHModel
-
-Estimate ARCH(q) model via Maximum Likelihood.
-
-σ²ₜ = ω + α₁ε²ₜ₋₁ + ... + αqε²ₜ₋q
-
-Uses two-stage optimization: NelderMead initialization → LBFGS refinement.
-
-# Arguments
-- `y`: Time series vector
-- `q`: ARCH order (≥ 1)
-- `method`: Estimation method (currently only `:mle`)
-
-# Returns
-`ARCHModel` with estimated parameters and conditional variances.
-
-# Example
-```julia
-y = randn(500)
-model = estimate_arch(y, 1)
-println("ω = ", model.omega, ", α₁ = ", model.alpha[1])
-```
-"""
 function _arch_loglik_contribs(params, y, q::Int)
     mu = params[1]
     omega = exp(params[2])
@@ -170,6 +146,34 @@ function _arch_loglik_contribs(params, y, q::Int)
     _volatility_loglik_contribs(h, eps_sq)
 end
 
+"""
+    estimate_arch(y, q; method=:mle, max_iter=500) -> ARCHModel
+
+Estimate an ARCH(``q``) model via Maximum Likelihood:
+
+```math
+\\sigma_t^2 = \\omega + \\sum_{i=1}^{q} \\alpha_i \\varepsilon_{t-i}^2.
+```
+
+Uses two-stage optimization: Nelder-Mead initialization followed by L-BFGS refinement.
+
+# Arguments
+- `y::AbstractVector`: Time series data vector.
+- `q::Int`: ARCH lag order (``q \\ge 1``).
+
+# Keyword Arguments
+- `method::Symbol=:mle`: Estimation method (must be `:mle`).
+- `max_iter::Int=500`: Maximum optimizer iterations (``\\ge 1``).
+
+# Returns
+- `ARCHModel{T}`: Estimated ARCH(``q``) model with conditional variances and diagnostics.
+
+# Examples
+```julia
+y = randn(500)
+model = estimate_arch(y, 1)
+```
+"""
 function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_iter::Int=500) where {T<:AbstractFloat}
     method === :mle || throw(ArgumentError("estimate_arch: method must be :mle; got :$method"))
     _validate_data(y, "y")

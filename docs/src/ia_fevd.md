@@ -166,7 +166,7 @@ The price is that the generalized shocks are **correlated**, so the shares of a 
 | `quantiles` | `Vector{<:Real}` | `[0.16, 0.5, 0.84]` | Posterior quantile levels (BVAR method) |
 | `point_estimate` | `Symbol` | `:mean` | Central tendency (BVAR method) |
 | `max_draws` | `Int` | `1000` | Cap on posterior draws used (BVAR method) |
-| `threaded` | `Bool` | `false` | Force threaded quantile computation (BVAR method) |
+| `threaded` | `Bool` | `true` | Force threaded quantile computation (BVAR method) |
 
 `generalized_fevd` accepts a `VARModel` (returning an [`FEVD`](@ref)) or a `BVARPosterior` (returning a [`BayesianFEVD`](@ref) with posterior bands). Since nothing is orthogonalized, the BVAR method has no `method`/`check_func` machinery — every draw contributes and there is no rotation to accept or reject.
 
@@ -225,7 +225,7 @@ All 200 posterior draws are usable here, so the bands rest on the full posterior
 | `quantiles` | `Vector{<:Real}` | `[0.16, 0.5, 0.84]` | Posterior quantile levels |
 | `point_estimate` | `Symbol` | `:mean` | Central tendency (`:mean` or `:median`) |
 | `max_draws` | `Int` | `1000` | Cap on rotation draws per posterior draw for set-identified methods |
-| `threaded` | `Bool` | `false` | Force threaded quantile computation (automatic above ``10^5`` cells) |
+| `threaded` | `Bool` | `true` | Force threaded quantile computation (automatic above ``10^5`` cells) |
 | `check_func` | `Function` | `nothing` | Sign restriction check function |
 | `narrative_check` | `Function` | `nothing` | Narrative restriction check function |
 | `data` | `AbstractMatrix` | `post.data` | Override the data used for narrative checks |

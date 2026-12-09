@@ -36,7 +36,7 @@ References:
     QuantileFAVAR{T<:AbstractFloat}
 
 Two-step Quantile Factor-Augmented VAR model combining quantile factor extraction
-(`estimate_qfm`), BBE (#528) purging of observed key variables `Y_key`, quantile
+(`estimate_qfm`), BBE purging of observed key variables `Y_key`, quantile
 measurement regressions, and a recursive structural [`QuantileVARModel`](@ref) on
 ``[\\tilde{F}_t(\\tau), Y_{\\text{key}, t}]``:
 

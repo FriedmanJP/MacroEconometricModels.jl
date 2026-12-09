@@ -637,8 +637,7 @@ report(io::IO, g::VECMGrangerResult) = (show(io, g); nothing)
     report(res::VECMRestrictionTest)
 
 Print a Johansen LR restriction-test summary: the statistic, degrees of freedom,
-p-value, restriction description, and the restricted vs. unrestricted eigenvalues
-(EV-38 / #446).
+p-value, restriction description, and the restricted vs. unrestricted eigenvalues.
 """
 report(res::VECMRestrictionTest) = report(stdout, res)
 function report(io::IO, res::VECMRestrictionTest{T}) where {T}
@@ -731,7 +730,7 @@ Print IRF summary with values at selected horizons.
 count, package and Julia versions, and the git revision of the working tree. It
 is opt-in because the revision goes stale on the next commit and carries a
 `+dirty` flag when the tree is dirty, which must not be baked into durable
-artifacts such as built documentation (#521). The footer appears only when the
+artifacts such as built documentation. The footer appears only when the
 IRF carries a manifest, which the bootstrap path attaches and `ci_type = :none`
 leaves as `nothing`; `irf.manifest` holds the same information and stays readable
 regardless of this keyword.

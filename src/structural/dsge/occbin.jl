@@ -717,7 +717,7 @@ looks up the defining equation by `defines` (or a `:binding` regime from
 Household-agent specs (`HouseholdSystem`) run OccBin on the named aggregate
 block (Taylor / NKPC) after stripping the household — never via
 `HADSGESolution.G1`. Shipped real-HANK (`n_endog==0` or real `r` only) and
-continuous-time HJB constraints throw `ArgumentError` citing #654.
+continuous-time HJB constraints throw an informative `ArgumentError`.
 """
 function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T};
                       shock_path::Matrix{T}=zeros(T, 40, spec.n_exog),

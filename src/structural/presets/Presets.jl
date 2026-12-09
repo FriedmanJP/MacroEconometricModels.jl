@@ -9,8 +9,7 @@
 
 Modular library of canonical macroeconomic model archetypes built on the unified
 v2.0 [`Economy`](@ref) / [`AbstractAgentBlock`](@ref) / [`EquationBlock`](@ref)
-architecture with shared aggregate blocks and unified parameter storage
-(`DSL-03`, #999).
+architecture with shared aggregate blocks and unified parameter storage.
 
 # Available Archetypes
 - Discrete-time HA / HANK / Firm / Intermediary / DCEGM:

@@ -61,7 +61,7 @@ or via block-restricted EM when `blocks` is provided.
   indices that load on that factor. Variables not in a block have zero loadings on that
   factor. The number of blocks must equal `r`.
 - `varnames::Union{Nothing, Vector{String}}=nothing`: Names for the N panel variables
-  (defaults to `"Var 1"`, …). Used by `report` / loadings tables (#538).
+  (defaults to `"Var 1"`, …). Used by `report` / loadings tables.
 
 # Returns
 `FactorModel` containing factors, loadings, eigenvalues, and explained variance.

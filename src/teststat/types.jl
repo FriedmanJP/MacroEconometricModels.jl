@@ -403,14 +403,14 @@ sup-Wald loading-instability test of Han-Inoue (2015).
 
 Fields:
 - `statistic`: Test statistic (a supremum or pooled supremum over candidate dates)
-- `pvalue`: P-value (simulated-null or Andrews/Hansen sup reference — never χ², #583)
+- `pvalue`: P-value (simulated-null or Andrews/Hansen sup reference — never χ²)
 - `break_date`: Estimated break date index (nothing if no break detected)
 - `method`: Test method (:breitung_eickmeier, :chen_dolado_gonzalo, :han_inoue)
 - `n_factors`: Number of factors in the model
 - `nobs`: Time dimension (T)
 - `n_vars`: Number of observed variables
 - `series_statistics`: Per-series sup statistics `Mᵢ = sup_τ LMᵢ(τ)` (length-N vector
-  for the two pooled tests; `nothing` for :chen_dolado_gonzalo, which pools nothing) (#606)
+  for the two pooled tests; `nothing` for `:chen_dolado_gonzalo`, which pools nothing)
 - `series_break_dates`: The date maximizing each series' own statistic path (same
   availability as `series_statistics`)
 """

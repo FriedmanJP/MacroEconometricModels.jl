@@ -23,6 +23,7 @@ Objective, weighting matrices, the estimator itself, overidentification testing,
 Modules = [MacroEconometricModels]
 Pages   = ["gmm/gmm.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ### Simulated Method of Moments
@@ -31,6 +32,7 @@ Order   = [:function]
 Modules = [MacroEconometricModels]
 Pages   = ["gmm/smm.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ### Parameter Transforms

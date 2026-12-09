@@ -75,18 +75,6 @@ end
 # Data container apply_tcode
 # =============================================================================
 
-"""
-    apply_tcode(d::TimeSeriesData, tcodes::Vector{Int}) -> TimeSeriesData
-
-Apply per-variable FRED transformation codes. Rows are trimmed consistently
-(to the shortest transformed series).
-
-# Examples
-```julia
-d = TimeSeriesData(rand(200, 3) .+ 1; varnames=["GDP","CPI","FFR"])
-d2 = apply_tcode(d, [5, 5, 1])  # log-diff GDP and CPI, leave FFR in levels
-```
-"""
 function _apply_tcode_ts(d::TimeSeriesData{T}, tcodes::Vector{Int}) where {T}
     n = d.n_vars
     length(tcodes) != n && throw(ArgumentError(
@@ -147,6 +135,28 @@ function _apply_tcode_ts(d::TimeSeriesData{T}, tcodes::Vector{Int}) where {T}
     return ts, fallback_labels
 end
 
+"""
+    apply_tcode(d::TimeSeriesData, tcodes::Vector{Int}) -> TimeSeriesData
+
+Apply per-variable FRED transformation codes to a `TimeSeriesData` container,
+trimming leading rows consistently to the shortest transformed series.
+
+# Arguments
+- `d::TimeSeriesData{T}`: Input time-series container.
+- `tcodes::Vector{Int}`: Per-variable FRED transformation codes (length `d.n_vars`).
+
+# Returns
+- `TimeSeriesData{T}`: Transformed time-series container with updated `tcode` metadata.
+
+# Examples
+```julia
+d = TimeSeriesData(rand(200, 3) .+ 1; varnames=["GDP","CPI","FFR"])
+d2 = apply_tcode(d, [5, 5, 1])
+```
+
+# See Also
+[`inverse_tcode`](@ref)
+"""
 function apply_tcode(d::TimeSeriesData{T}, tcodes::Vector{Int}) where {T}
     ts, fallback_labels = _apply_tcode_ts(d, tcodes)
     if !isempty(fallback_labels)

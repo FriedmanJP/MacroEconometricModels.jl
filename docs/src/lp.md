@@ -209,7 +209,7 @@ The two lower bands for `INDPRO` track each other closely over the first four ho
 | Keyword | Type | Default | Description |
 |---------|------|---------|-------------|
 | `conf_level` | `Real` | `0.68` | Confidence level for CIs |
-| `ci_type` | `Symbol` | `:analytical` | `:analytical` (HAC) or `:bootstrap` (percentile bands) |
+| `ci_method` | `Symbol` | `:analytical` | `:analytical` (HAC) or `:bootstrap` (percentile bands) |
 | `bootstrap` | `Symbol` | `:wild` | Resampling scheme: `:wild`, `:block`, `:iid` |
 | `block_length` | `Int` | `0` | Moving-block length; `0` selects ``\lceil T^{1/3} \rceil`` |
 | `wild_dist` | `Symbol` | `:rademacher` | `:rademacher` or `:mammen` |

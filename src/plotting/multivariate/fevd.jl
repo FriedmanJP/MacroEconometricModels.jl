@@ -65,7 +65,7 @@ Plot a Bayesian FEVD as nested posterior credible fans of each shock's contribut
 share, one panel per `(variable, shock)` (PLT-28). Unlike the old point-only stacked
 area, **all** quantile bands in `f.quantile_levels` render — the posterior uncertainty
 that was previously discarded (audit M23). `stat` selects the central line:
-- `:mean` (default) — `f.point_estimate` (n_vars × n_shocks × H; #527);
+- `:mean` (default) — `f.point_estimate` (n_vars × n_shocks × H);
 - `:median` — the 0.5 quantile from `f.quantiles` (requires that level in
   `f.quantile_levels`, else an `ArgumentError`).
 """

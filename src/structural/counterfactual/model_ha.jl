@@ -83,7 +83,7 @@ Two closures (`rule_closure`):
 
 `T_horizon` is the internal Jacobian length; require `T_horizon ≥ H` and keep
 `T_horizon ≥ H + 50` to avoid truncation-edge bias (warned otherwise; same
-tradeoff as SSJ estimation, T049).
+tradeoff as SSJ estimation).
 """
 function policy_causal_effects(spec::_CompiledSpec{T}, ss::HASteadyState{T};
                                outcomes::AbstractVector{<:Pair{Symbol,Symbol}},

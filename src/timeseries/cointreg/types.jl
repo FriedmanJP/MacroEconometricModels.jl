@@ -48,7 +48,7 @@ asymptotically efficient, mixed-normal long-run coefficient vector `θ = (δ, β
 # Block layout of `Omega`/`Lambda`/`Sigma`
 
 The three long-run-covariance matrices are stored in the **stacked `(u, Δx)` ordering**
-consumed by downstream stability/spurious tests (EV-11) and panel cointegration (EV-22):
+consumed by downstream stability/spurious tests and panel cointegration:
 row/column `1` is the equation residual `u`, and rows/columns `2:(k+1)` are `Δx`
 (the first differences of the `k` stochastic regressors). `Λ̂` is the one-sided sum
 `Σ_{j≥0} Γ_j` (**not** transposed), so `Λ̂ + Λ̂' − Γ̂₀ = Ω̂`.
@@ -149,7 +149,7 @@ end
 Panel cointegrating regression estimated by fully-modified OLS (FMOLS) or dynamic OLS
 (DOLS) across `N` heterogeneous units, in either a **group-mean** (between-dimension) or a
 **pooled** (within-dimension) construction. Each unit's single-equation cointegrating
-regression is estimated by [`estimate_cointreg`](@ref) (EV-10) and only the cross-unit
+regression is estimated by [`estimate_cointreg`](@ref) and only the cross-unit
 aggregation is added here.
 
 ## Group-mean (Pedroni 2001; Mark–Sul 2003)

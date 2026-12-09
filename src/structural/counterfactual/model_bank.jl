@@ -85,7 +85,7 @@ Estimate one model-bank member by limited-information IRF matching (CMW §4):
   `−½·logdet(V) − (m/2)·log 2π`, so marginal likelihoods are comparable
   across members.
 - Sampler: adaptive-then-frozen RWMH (proposal covariance from the adaptive
-  history, scaled by `proposal_scale`; frozen before burn-in — the #137
+  history, scaled by `proposal_scale`; frozen before burn-in — the standard
   discipline). Menu-build failures (indeterminacy, solver errors,
   `ArgumentError`s from the builder) score `−Inf` and are counted.
 - `T_store > 0` truncates the stored posterior menus to a `T_store×T_store`

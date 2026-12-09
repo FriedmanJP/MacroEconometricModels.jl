@@ -20,7 +20,7 @@ abstract type _AbstractFigureSpec end
     PlotOutput
 
 Self-contained HTML visualization with **vendored (inline) D3.js** and typed scene
-representation (`spec`) for static `.svg`, `.png`, and `.pdf` export (#955–#959).
+representation (`spec`) for static `.svg`, `.png`, and `.pdf` export.
 
 # Fields
 - `html::String`: complete standalone HTML document (used by `save_plot` /

@@ -135,7 +135,7 @@ Fields:
 - irf_values: Smoothed IRF point estimates (H+1 × n_response)
 - irf_se: Standard errors of smoothed IRF
 - residuals: Pooled residuals
-- T_eff: Pooled observation count Σ_h (T − h − p) across horizons (not an ESS; #536)
+- T_eff: Pooled observation count Σ_h (T − h − p) across horizons (not an ESS)
 - cov_estimator: Covariance estimator used
 """
 struct SmoothLPModel{T<:AbstractFloat} <: AbstractLPModel

@@ -63,7 +63,7 @@ one or two parameters.
 - `failures::Dict{Tuple{Int,Int},String}` — error message at each failed cell, keyed by
   grid index
 - `base_values::Dict{Symbol,T}` — the parameter vector the sweep varies around
-- `div::Float64` — the stable/unstable eigenvalue boundary used ([T123])
+- `div::Float64` — the stable/unstable eigenvalue boundary used
 - `method::Symbol` — the linear solver used at each grid point
 """
 struct DeterminacyMap{T<:AbstractFloat}
@@ -102,8 +102,8 @@ point.
 - `grids` — matching grid values: one vector for a single parameter, or a 2-element
   collection of vectors
 - `div::Real=1.0+1e-8` — stable/unstable eigenvalue boundary, forwarded to the solver so
-  knife-edge classification is controllable ([T123])
-- `rank_rtol::Real=1e-8` — relative tolerance of the Sims rank tests ([T267])
+  knife-edge classification is controllable
+- `rank_rtol::Real=1e-8` — relative tolerance of the Sims rank tests
 - `method::Symbol=:gensys` — linear solver (`:gensys`, `:klein`, `:blanchard_kahn`)
 - `threaded::Bool=true` — evaluate grid points on all available threads. Each point builds
   its own spec and solution, so there is no shared mutable state; results are written to

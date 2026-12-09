@@ -112,7 +112,7 @@ Note: `:smooth_transition` requires `transition_var` kwarg.
 - `set_inference::Symbol=:none` --- pass `:bootstrap_x_rotations` to opt into
   bootstrap×rotation bands with `ci_method=:bootstrap`.
 
-# Bootstrap options ([T271])
+# Bootstrap options
 - `bootstrap::Symbol=:iid` --- residual resampling scheme. `:iid` resamples rows with
   replacement (the historical default); `:wild` multiplies each residual ROW by one scalar
   draw, preserving the contemporaneous cross-equation covariance while randomising the
@@ -765,7 +765,7 @@ Extract impulse response functions with confidence intervals from an LP model.
 # Confidence intervals
 - `ci_method=:analytical` (default) — HAC (Newey-West or White) standard errors from the
   estimated `vcov`, unchanged from before.
-- `ci_method=:bootstrap` — percentile bands from a **fixed-design residual bootstrap** ([T271]).
+- `ci_method=:bootstrap` — percentile bands from a **fixed-design residual bootstrap**.
   At each horizon the regressor matrix is held fixed and only the errors are resampled:
   `y* = X_h·β̂_h + u*`, refit by OLS. Holding the design fixed is what makes this valid for
   LP, where the regressors are predetermined but the errors are MA(h)-correlated by

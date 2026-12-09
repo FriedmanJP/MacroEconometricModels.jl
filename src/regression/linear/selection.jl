@@ -390,7 +390,7 @@ holding the search path, the final selected column set, and a refit
 Standard errors, t-statistics, and p-values on `result.final` are **conditional
 on the selected specification** and ignore the search that produced it; they are
 not valid unconditional inference. For a shrinkage alternative with a single
-tuning path see [`estimate_lasso`](@ref) (EV-03).
+tuning path see [`estimate_lasso`](@ref).
 
 # References
 - Hoover, K. D. & Perez, S. J. (1999). *Econometrics Journal* 2(2), 167-191.

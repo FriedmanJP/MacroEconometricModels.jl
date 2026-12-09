@@ -222,9 +222,9 @@ so the battery can be composed, re-displayed, and inspected — not just printed
 
 Holds both the **second-generation** (cross-sectional-dependence-robust) tests —
 PANIC, Pesaran CIPS, Moon-Perron — and the **first-generation**
-(cross-sectional-independence) tests added in EV-20 (#428): Levin-Lin-Chu, IPS,
+(cross-sectional-independence) tests: Levin-Lin-Chu, IPS,
 Breitung, Fisher, and Hadri. Any sub-test that errors is recorded in `errors` and
-skipped. (S3/T167) Note Hadri flips the null to *stationarity* (right-tailed).
+skipped. Note Hadri flips the null to *stationarity* (right-tailed).
 """
 struct PanelUnitRootSummary
     panic::Union{PANICResult,Nothing}
@@ -289,7 +289,7 @@ end
 """
     panel_unit_root_summary(X; r=:auto, lags=:auto) -> PanelUnitRootSummary
 
-Run the full panel unit-root battery (eight tests since EV-20): first-generation
+Run the full panel unit-root battery (eight tests): first-generation
 LLC, IPS, Breitung, Fisher, Hadri; second-generation PANIC (Bai-Ng 2004),
 Pesaran CIPS (2007), and Moon-Perron (2004). Returns a
 [`PanelUnitRootSummary`](@ref). Pass an `io` first argument to also print the battery.

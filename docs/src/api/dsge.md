@@ -109,6 +109,7 @@ physical_nodes
 Modules = [MacroEconometricModels]
 Pages   = ["dsge/simulation.jl", "dsge/pruning.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ```@docs
@@ -142,6 +143,7 @@ Modules = [MacroEconometricModels]
 Pages   = ["dsge/analytical.jl"]
 Order   = [:function]
 Filter  = f -> f === MacroEconometricModels.analytical_moments
+Private = false
 ```
 
 ### Determinacy Regions
@@ -297,6 +299,7 @@ Modules = [MacroEconometricModels]
 Pages   = ["dsge/heterogeneous/display.jl"]
 Order   = [:function]
 Filter  = f -> f === MacroEconometricModels.report
+Private = false
 ```
 
 ### Sequence-Space Block Composition
@@ -321,6 +324,7 @@ Modules = [MacroEconometricModels]
 Pages   = ["dsge/heterogeneous/blocks.jl"]
 Order   = [:function]
 Filter  = f -> f === MacroEconometricModels.report
+Private = false
 ```
 
 ### Discrete-Continuous Choice (DCEGM)
@@ -352,6 +356,7 @@ Modules = [MacroEconometricModels]
 Pages   = ["dsge/heterogeneous/dcegm.jl"]
 Order   = [:function]
 Filter  = f -> f === MacroEconometricModels.report
+Private = false
 ```
 
 ---
@@ -391,6 +396,7 @@ Modules = [MacroEconometricModels]
 Pages   = ["olg/lifecycle.jl"]
 Order   = [:function]
 Filter  = f -> f === MacroEconometricModels.report
+Private = false
 ```
 
 ---

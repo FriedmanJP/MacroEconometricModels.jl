@@ -24,7 +24,7 @@ converters are the frozen helpers.jl converters plus lane-local `_`-prefixed hel
 Plot a multi-model forecast evaluation.
 
 - `view=:metrics` (default) — faceted per-metric ranked bars (independent y-axes), so
-  percentage metrics like MAPE are not collapsed by level metrics like RMSE (#592).
+  percentage metrics like MAPE are not collapsed by level metrics like RMSE.
   Pass `metric="RMSE"` to draw a single ranked metric instead.
 - `view=:theil` — a stacked bar of each model's Theil MSE decomposition (bias / variance
   / covariance proportions, summing to 1).

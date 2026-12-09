@@ -96,7 +96,7 @@ end
 """
     dgp_hac(rng; rho, T, k, x_first) -> NamedTuple
 
-HAC-covariance regression DGP (DGP-05 #794): AR(1) errors
+HAC-covariance regression DGP: AR(1) errors
 `u_t = ρ·u_{t-1} + ε_t` with `u_1 = 0` (exactly like the legacy inline
 loops it replaces) and iid regressors `X = [1 X̃]`, `X̃ ~ N(0, I_k)`.
 Returns `(X, u, rho, lrv)` with the population long-run variance

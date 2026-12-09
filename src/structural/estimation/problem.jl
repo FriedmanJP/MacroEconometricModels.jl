@@ -1949,6 +1949,27 @@ function identification_diagnostics(prob::EstimationProblem;
         copy(prob.param_names), th_v, r, d, n_m, n_lags, Vector{Float64}(sv), tol, Nsp, r == d)
 end
 
+"""
+    identify(prob::EstimationProblem; theta=prob.theta0, n_lags=5, tol_rel=1e-6) -> IdentificationDiagnostics{Float64}
+
+Compute Iskrev (2010) local identification rank diagnostics on `prob` using
+exact `ForwardDiff` differentiation of analytical autocovariance moments through
+the compiled `TapeKernel`. Alias for [`identification_diagnostics`](@ref).
+
+# Arguments
+- `prob::EstimationProblem`: Structural estimation problem combining an `Economy`, `ObservationModel`, and `PriorSpec`.
+
+# Keyword Arguments
+- `theta::AbstractVector{<:Real}=prob.theta0`: Parameter vector at which local identification is evaluated.
+- `n_lags::Int=5`: Number of autocovariance lags included in the moment vector.
+- `tol_rel::Real=1e-6`: Relative singular-value threshold for numerical rank determination.
+
+# Returns
+- `IdentificationDiagnostics{Float64}`: Rank test diagnostics, singular values, and nullspace basis.
+
+# See Also
+[`identification_diagnostics`](@ref), [`EstimationProblem`](@ref)
+"""
 const identify = identification_diagnostics
 
 """

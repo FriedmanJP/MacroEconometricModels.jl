@@ -512,7 +512,7 @@ STARForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, reps;
 """
     MSForecast{T} <: AbstractForecastResult{T}
 
-Multi-step forecast of a Markov-switching model (#510). See [`forecast`](@ref).
+Multi-step forecast of a Markov-switching model. See [`forecast`](@ref).
 
 Fields mirror [`ThresholdForecast`](@ref) — `forecast`, `ci_lower`, `ci_upper`, `se`,
 `horizon`, `conf_level`, `reps` — plus `regime_prob`, the `h × K` matrix of predicted

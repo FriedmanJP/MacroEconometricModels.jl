@@ -97,12 +97,11 @@ factors, and loadings.
 - `data::Matrix{T}`: Augmented VAR data [F, Y_key]
 - `varnames::Vector{String}`: VAR variable names
 
-Since the #528 fix, the Gibbs measurement equation is BBE (2005) eq. 3,
+The Gibbs measurement equation follows BBE (2005) eq. 3,
 `X = F Λ' + Y_key Λ_y' + e`, with the factors purged of the key variables' own
-variation. The #525 double-counting concern applied to the OLD equation without
-`Λ_y` (factors then absorbed the entire `Y_key` co-movement); with the factors
-purged, panel mappings MUST add the stored direct channel `Λ_y · y_irf` back, or
-responses of `Y_key`-loading series are understated. `favar_panel_irf` does this.
+variation. With the factors purged, panel mappings add the stored direct channel
+`Λ_y · y_irf` back so responses of `Y_key`-loading series are not understated
+(handled automatically by `irf(...; space=:panel)`).
 """
 struct BayesianFAVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}

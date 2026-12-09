@@ -71,6 +71,7 @@ estimate_sarima
 Modules = [MacroEconometricModels]
 Pages   = ["arima/forecast.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ```@docs
@@ -188,6 +189,7 @@ fractional-differencing standard errors.
 Modules = [MacroEconometricModels]
 Pages   = ["src/garch/figarch.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ### Extended GARCH Diagnostics
@@ -209,6 +211,7 @@ estimate_sv
 Modules = [MacroEconometricModels]
 Pages   = ["src/arch/forecast.jl", "src/garch/forecast.jl", "src/sv/forecast.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ### Volatility Accessors
@@ -290,6 +293,7 @@ Modules = [MacroEconometricModels]
 Pages   = ["src/arch/estimation.jl", "src/garch/estimation.jl", "src/garch/midas.jl"]
 Order   = [:function]
 Filter  = f -> f === MacroEconometricModels.StatsAPI.stderror
+Private = false
 ```
 
 `predict` returns the conditional variance series and `loglikelihood` the maximized
@@ -300,6 +304,7 @@ Modules = [MacroEconometricModels]
 Pages   = ["src/arch/types.jl", "src/garch/types.jl", "src/sv/types.jl", "src/nonlinear/types.jl"]
 Order   = [:function]
 Filter  = f -> f === MacroEconometricModels.StatsAPI.predict || f === MacroEconometricModels.StatsAPI.loglikelihood
+Private = false
 ```
 
 ---
@@ -368,6 +373,7 @@ fitted(::MSRegModel)
 ```@autodocs
 Modules = [MacroEconometricModels]
 Pages   = ["nonlinear/threshold.jl", "nonlinear/star.jl", "nonlinear/markov_switching.jl"]
+Private = false
 ```
 
 ---
@@ -397,6 +403,7 @@ lowess
 ```@autodocs
 Modules = [MacroEconometricModels]
 Pages   = ["midas/types.jl", "midas/weights.jl", "midas/estimation.jl", "midas/forecast.jl"]
+Private = false
 ```
 
 ---
@@ -412,6 +419,7 @@ LocalWhittleResult
 ```@autodocs
 Modules = [MacroEconometricModels]
 Pages   = ["arima/arfima.jl"]
+Private = false
 ```
 
 ---

@@ -105,12 +105,14 @@ AbstractFactorModel
 Modules = [MacroEconometricModels]
 Pages   = ["lp/types.jl"]
 Order   = [:type]
+Private = false
 ```
 
 ```@autodocs
 Modules = [MacroEconometricModels]
 Pages   = ["lp/types_variants.jl"]
 Order   = [:type]
+Private = false
 ```
 
 ---
@@ -236,6 +238,7 @@ upper_bound
 Modules = [MacroEconometricModels]
 Pages   = ["bvar/priors.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ### VECM Estimation
@@ -301,6 +304,7 @@ Private = false
 Modules = [MacroEconometricModels]
 Pages   = ["summary.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ---
@@ -313,6 +317,7 @@ Order   = [:function]
 Modules = [MacroEconometricModels]
 Pages   = ["lp/core.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ### LP-IV (Stock & Watson 2018)
@@ -321,6 +326,7 @@ Order   = [:function]
 Modules = [MacroEconometricModels]
 Pages   = ["lp/iv.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ### LP-IV Weak-Instrument-Robust Inference
@@ -338,6 +344,7 @@ LPIVARBand
 Modules = [MacroEconometricModels]
 Pages   = ["lp/smooth.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ### State-Dependent LP (Auerbach & Gorodnichenko 2013)
@@ -355,6 +362,7 @@ Private = false
 Modules = [MacroEconometricModels]
 Pages   = ["lp/propensity.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ### LP Forecasting
@@ -514,4 +522,5 @@ Private = false
 ```@autodocs
 Modules = [MacroEconometricModels]
 Pages   = ["ardl/types.jl", "ardl/estimation.jl", "ardl/bounds.jl", "ardl/nardl.jl", "ardl/pmg.jl"]
+Private = false
 ```

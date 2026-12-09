@@ -254,7 +254,7 @@ FEVD{T}(decomposition, proportions, variables, shocks) where {T} =
 """
 Bayesian FEVD with posterior quantiles.
 
-Axis order matches [`FEVD`](@ref) / [`LPFEVD`](@ref) (#527):
+Axis order matches [`FEVD`](@ref) / [`LPFEVD`](@ref):
 - `point_estimate`: (variable, shock, horizon)
 - `quantiles`: (variable, shock, horizon, quantile)
 """
@@ -292,7 +292,7 @@ Minnesota prior hyperparameters (Bańbura–Giannone–Reichlin stacked-dummy pa
              LARGER `omega` ⇒ TIGHTER (more informative) residual-covariance prior —
              opposite direction to `tau`. `omega ≤ 0` omits the covariance dummy block.
 
-Reference-naming caveat (audit F-03): in Ferroni–Canova `BVAR_`/`rfvar3`, `lambda` is
+Reference-naming caveat: in Ferroni–Canova `BVAR_`/`rfvar3`, `lambda` is
 co-persistence and `mu` is own/sum-of-coefficients — i.e. our `lambda`/`mu` roles are SWAPPED
 relative to that toolbox. The defaults `lambda=5, mu=2` reuse the reference's numeric guidance
 under our role assignment.

@@ -448,6 +448,22 @@ function sample_prior(rng::AbstractRNG, ps::PriorSpec{T}) where {T<:AbstractFloa
     return out
 end
 
+"""
+    prior_mean(ps::PriorSpec{T}) -> Vector{T}
+
+Compute the vector of marginal prior means for all parameters declared in `ps`,
+falling back to interval midpoints when a marginal distribution lacks a finite
+first moment.
+
+# Arguments
+- `ps::PriorSpec{T}`: Compiled structural prior specification from `@priors`.
+
+# Returns
+- `Vector{T}`: Prior mean vector aligned with `ps.param_names`.
+
+# See Also
+[`PriorSpec`](@ref), [`logprior`](@ref), [`sample_prior`](@ref)
+"""
 function prior_mean(ps::PriorSpec{T}) where {T<:AbstractFloat}
     n = length(ps.param_names)
     mu = Vector{T}(undef, n)

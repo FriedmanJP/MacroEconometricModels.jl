@@ -22,7 +22,7 @@ Hyperparameters (see [`MinnesotaHyperparameters`](@ref) for exact conventions): 
 (co-persistence), `omega` (residual-covariance prior weight — the number of
 replications of the `diag(σ̂)` dummy block; larger ⇒ more prior degrees of freedom
 ⇒ tighter around the same location `E[Σ] ∝ diag(σ̂²)`). Note `lambda`/`mu` roles are
-swapped relative to the reference `BVAR_`/`rfvar3` toolbox (audit F-03).
+swapped relative to the reference `BVAR_`/`rfvar3` toolbox.
 """
 function gen_dummy_obs(Y::AbstractMatrix{T}, p::Int, hyper::MinnesotaHyperparameters) where {T<:AbstractFloat}
     T_obs, n = size(Y)

@@ -301,7 +301,7 @@ sandwich `(X'(I−k·M_Z)X)⁻¹ · [Σ û_i² wᵢwᵢ'] · (X'(I−k·M_Z)X)�
 reduces exactly to the 2SLS sandwich at `k=1`.
 
 Weak-instrument **inference** (Anderson-Rubin, Kleibergen-Paap, Stock-Yogo critical values) is a
-separate layer — see issue #343; this entry point delivers the *estimators* those tests
+separate layer; this entry point delivers the *estimators* those tests
 condition on.
 
 # Examples

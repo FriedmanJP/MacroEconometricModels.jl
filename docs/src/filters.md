@@ -453,7 +453,7 @@ The ADF variant stops only because it hits the 20-iteration budget, and its fina
 | Keyword | Type | Default | Description |
 |---------|------|---------|-------------|
 | `lambda` | `Real` | `1600.0` | HP smoothing parameter (same frequency rules as standard HP) |
-| `stopping` | `Symbol` | `:BIC` | Stopping criterion (`:BIC`, `:ADF`, or `:fixed`) |
+| `stopping` | `Symbol` | `:bic` | Stopping criterion (`:bic`, `:adf`, or `:fixed`) |
 | `max_iter` | `Int` | `100` | Maximum number of boosting iterations |
 | `sig_p` | `Real` | `0.05` | Significance level for ADF stopping criterion |
 

@@ -32,7 +32,7 @@ inside the unit circle (`stationarity_summary(model).is_stationary`).
 """
 is_stationary(model::VARModel) = stationarity_summary(model).is_stationary
 
-"""Publication-style report for [`VARStationarityResult`](@ref) (issue #585)."""
+"""Publication-style report for [`VARStationarityResult`](@ref)."""
 function report(io::IO, r::VARStationarityResult)
     show(io, r)
     return r

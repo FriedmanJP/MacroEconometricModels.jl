@@ -422,7 +422,7 @@ end
 
 For small `n ≤ 16`, uses in-place pure-Julia re-orthogonalized modified Gram-Schmidt
 (exact Mezzadri 2007 Haar measure with positive `R` diagonal) to avoid OpenBLAS/LAPACK
-mutex contention inside multi-threaded BVAR sign-restriction loops (#945)."""
+mutex contention inside multi-threaded BVAR sign-restriction loops."""
 function generate_Q(n::Int, ::Type{T}=Float64; rng::AbstractRNG=Random.default_rng(),
                     seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -827,7 +827,7 @@ end
 Identify via long-run restrictions (Blanchard–Quah): the long-run cumulative impact matrix is
 lower triangular. Shocks are sign-normalized so each permanent shock has a non-negative long-run
 effect on its own variable (a positive diagonal of the long-run cumulative impact matrix) — the
-standard BQ normalization, applied explicitly so shock signs are deterministic (audit F-05; the
+standard BQ normalization, applied explicitly so shock signs are deterministic (the
 reference `iresponse_longrun.m` normalizes only the impact sign of the first shock).
 """
 function identify_long_run(model::VARModel{T}) where {T<:AbstractFloat}

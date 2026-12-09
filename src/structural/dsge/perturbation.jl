@@ -48,7 +48,7 @@ Compute a perturbation approximation to the policy functions of a DSGE model.
 - `sylvester_tol::T=1e-8` — relative residual the generalized-Schur solve must reach before it
   is accepted; above this, `:auto` falls back and `:kamenik` warns
 - `gmres_tol::T=1e-8` — relative tolerance for the matrix-free GMRES Sylvester solve, used only
-  on the `:gmres` path (a fallback since [T266]); a warning is emitted if it is not reached
+  on the `:gmres` fallback path; a warning is emitted if it is not reached
   within `gmres_max_outer` restarts
 - `gmres_max_outer::Int=20` — maximum GMRES outer (restart) iterations
 

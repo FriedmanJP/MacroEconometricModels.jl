@@ -302,7 +302,7 @@ SMC², or Random-Walk Metropolis-Hastings (RWMH).
   `yₜ = d + Z sₜ + trendₜ + vₜ`. A `Dict{Symbol}` keyed by observable whose values are a
   `Real`/`Symbol` (linear term), a `NamedTuple` of `constant`/`linear`/`quadratic`, or a
   tuple read in that order. `Symbol` coefficients name **declared model parameters** and are
-  therefore estimated whenever they are given a prior (Dynare's `observation_trends`).
+  therefore estimated whenever they are given a prior.
   Estimated (symbolic) trends require a Kalman method (`:smc`/`:rwmh`).
 - `warn_trends::Bool=true` — emit the [`detect_trend`](@ref) guidance warning when strongly
   trending observables are estimated with no prefilter and no observation trends
@@ -346,7 +346,7 @@ SMC², or Random-Walk Metropolis-Hastings (RWMH).
 `HouseholdSystem` models re-solve the HA steady state and linearize at each draw,
 then evaluate the Kalman filter on the reduced system (Auclert et al. 2021).
 Estimation requires exactly one `HouseholdSystem` and no other agent systems;
-multi-population estimation is out of scope (#651). Additional keywords (accepted
+multi-population estimation is out of scope. Additional keywords (accepted
 only for HA specs; RA specs reject them):
 
 - `ha_method::Symbol=:ssj` — HA solution method (`:ssj` or `:reiter`). Stored on
@@ -748,10 +748,10 @@ and `inv_hessian` falls back to a diagonal matrix.
 - `spec::_CompiledSpec{T}` — compiled model specification from `@model`
 - `data::AbstractMatrix` — observed data in the package `T×n` convention (time in rows).
   Orientation is resolved by matching a dimension to `n_obs`; ambiguous or mismatched
-  shapes throw an `ArgumentError` rather than being silently transposed (#142).
+  shapes throw an `ArgumentError` rather than being silently transposed.
 - `θ0` — initial guess. Preferred: a `Dict{Symbol}`/`NamedTuple` keyed by parameter name
   (order-independent). A positional `AbstractVector` must be in **sorted prior-key order**
-  and length-matched, else an informative `ArgumentError` is thrown (#136).
+  and length-matched, else an informative `ArgumentError` is thrown.
 
 # Keywords
 - `priors::Dict{Symbol,<:Distribution}` — prior distributions keyed by parameter name

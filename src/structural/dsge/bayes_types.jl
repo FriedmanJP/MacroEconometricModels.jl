@@ -696,9 +696,9 @@ BayesianDSGESimulation{T}(quantiles, point_estimate, T_periods, variables,
 """
     PosteriorMode{T}
 
-Posterior mode result for Bayesian DSGE estimation (Dynare-style mode finding).
+Posterior mode result for Bayesian DSGE estimation via gradient/Newton mode optimization.
 
-Fields:
+# Fields
 - `mode::Vector{T}` — posterior mode in the natural (constrained) parameter space
 - `inv_hessian::Matrix{T}` — inverse Hessian of the negative log posterior at the
   mode (asymptotic posterior covariance); diagonal fallback if the Hessian is not

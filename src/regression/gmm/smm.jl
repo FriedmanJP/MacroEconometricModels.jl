@@ -191,7 +191,7 @@ Returns: `[upper-triangle variance-covariance elements; diagonal autocovariances
 
 For k variables, lags L: `k*(k+1)/2 + k*L` moments total.
 
-When `standardize=true` (#562), variance-covariance elements become correlations
+When `standardize=true`, variance-covariance elements become correlations
 (diagonal → 1) and lag autocovariances become autocorrelations. This prevents
 level-scale variables (e.g. capital stock) from dominating the SMM objective.
 
@@ -262,7 +262,7 @@ the `/n` divisor of `autocovariance_moments` is reproduced by the column mean).
 # Arguments
 - `data` --- T_obs × k data matrix
 - `lags` --- number of autocovariance lags (default: 1)
-- `standardize` --- match `autocovariance_moments(...; standardize=true)` scaling (#562)
+- `standardize` --- match `autocovariance_moments(...; standardize=true)` scaling
 """
 function autocovariance_moment_contributions(data::AbstractMatrix{T}; lags::Int=1,
                                              standardize::Bool=false) where {T<:AbstractFloat}

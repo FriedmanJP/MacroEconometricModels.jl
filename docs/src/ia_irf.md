@@ -262,7 +262,7 @@ All 200 posterior draws are stationary on this sample, so the bands use the full
 | `quantiles` | `Vector{<:Real}` | `[0.16, 0.5, 0.84]` | Posterior quantile levels |
 | `point_estimate` | `Symbol` | `:mean` | Central tendency: `:mean` or `:median` |
 | `max_draws` | `Int` | `1000` | Cap on rotation draws per posterior draw for set-identified methods |
-| `threaded` | `Bool` | `false` | Force threaded quantile computation (automatic above ``10^5`` cells) |
+| `threaded` | `Bool` | `true` | Force threaded quantile computation (automatic above ``10^5`` cells) |
 | `data` | `AbstractMatrix` | `post.data` | Override the data used for narrative checks |
 | `shock_names` | `Vector{String}` | variable names | Labels for the shock dimension |
 

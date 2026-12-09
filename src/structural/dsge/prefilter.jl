@@ -261,8 +261,9 @@ y_t^{obs} = d + Z s_t + \\underbrace{(c_0 + c_1 t + c_2 t^2)}_{trend_t} + v_t
 
 with one `(c₀, c₁, c₂)` triple per observable. Each coefficient is either a fixed
 number or a `Symbol` naming a **model parameter** — in which case it is estimated
-like any other parameter simply by giving it a prior (Dynare's `observation_trends`
-semantics, where the trend is written in terms of declared model parameters).
+like any other parameter simply by giving it a prior (declared-parameter
+observation-trend semantics, where the trend is written in terms of declared
+model parameters).
 
 Build one with [`observation_trends`](@ref) rather than calling the constructor directly.
 """

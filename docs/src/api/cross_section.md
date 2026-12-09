@@ -76,6 +76,7 @@ Collinearity, classification accuracy, and the heteroskedasticity, serial-correl
 ```@autodocs
 Modules = [MacroEconometricModels]
 Pages   = ["reg/diagnostics.jl"]
+Private = false
 ```
 
 ### Stability and Influence Diagnostics
@@ -88,6 +89,7 @@ InfluenceStats
 ```@autodocs
 Modules = [MacroEconometricModels]
 Pages   = ["reg/stability.jl"]
+Private = false
 ```
 
 ---
@@ -127,6 +129,7 @@ SelectionResult
 Modules = [MacroEconometricModels]
 Pages   = ["reg/penalized.jl", "reg/robust.jl", "reg/tobit.jl", "reg/heckman.jl", "reg/count.jl", "reg/selection.jl"]
 Filter  = f -> f !== MacroEconometricModels.marginal_effects
+Private = false
 ```
 
 ### Prediction
@@ -138,4 +141,5 @@ Modules = [MacroEconometricModels]
 Pages   = ["src/reg/predict.jl", "reg/quantile.jl", "reg/ordered.jl", "reg/multinomial.jl"]
 Order   = [:function]
 Filter  = f -> f === MacroEconometricModels.StatsAPI.predict
+Private = false
 ```

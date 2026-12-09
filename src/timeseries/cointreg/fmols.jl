@@ -81,7 +81,7 @@ correlation. Returns a [`CointRegModel`](@ref).
   cointegrating regression), or `:dols` (Saikkonen / Stock–Watson dynamic OLS).
 - `trend`: deterministics appended to `X` — `:none`, `:const` (default), or `:linear`.
 - `kernel`: HAC kernel for the long-run covariance (`:bartlett`, `:parzen`, `:qs`,
-  `:tukey_hanning`); forwarded to the EV-12 `lrcov`/`lrcov_oneside` toolkit.
+  `:tukey_hanning`); forwarded to `lrcov`/`lrcov_oneside`.
 - `bandwidth`: `:andrews` (default), `:nw94`, or a fixed real truncation lag.
 - `leads`, `lags`: DOLS only — number of leads/lags of `Δx` (`:auto` selects by `ic`).
 - `ic`: DOLS lead/lag selection criterion, `:aic` (default) or `:bic`.

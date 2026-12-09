@@ -539,7 +539,7 @@ standard errors (with a warning).
     and a warning is issued. [`pretrend_test`](@ref) *does* include it, so the two report
     pre-period evidence on different coefficient sets by design. Re-run with
     `base_period=:universal` if you want the sensitivity analysis and the pre-trend test to
-    use the same pre-periods. (#599)
+    use the same pre-periods.
 
 # Example
 ```julia

@@ -299,7 +299,7 @@ end
 
 Render a `PlotOutput` figure (or sequence of figures) into a standalone,
 self-contained UTF-8 SVG 1.1 XML document using pure-Julia scales and bundled
-DejaVu Sans text metrics (#958).
+DejaVu Sans text metrics.
 
 # Keyword Arguments
 - `width::Int=0`: logical SVG width in pixels (`0` chooses responsive defaults:

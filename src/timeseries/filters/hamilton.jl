@@ -24,21 +24,20 @@ Reference: Hamilton, James D. 2018.
 
 Apply the Hamilton (2018) regression filter for trend-cycle decomposition.
 
-Regresses \$y_{t+h}\$ on \$[1, y_t, y_{t-1}, \\ldots, y_{t-p+1}]\$ by OLS.
+Regresses ``y_{t+h}`` on ``[1, y_t, y_{t-1}, \\ldots, y_{t-p+1}]`` by OLS.
 The residuals form the cyclical component and the fitted values form the trend.
 
 The filter loses `h + p - 1` observations at the start of the sample.
 
 # Arguments
-- `y::AbstractVector`: Time series data
+- `y::AbstractVector`: Time series data vector.
 
-# Keywords
-- `h::Int=8`: Forecast horizon (default 8 for quarterly data = 2 years)
-- `p::Int=4`: Number of lags in the regression (default 4 for quarterly data)
+# Keyword Arguments
+- `h::Int=8`: Forecast horizon (default 8 for quarterly data = 2 years).
+- `p::Int=4`: Number of lags in the regression (default 4 for quarterly data).
 
 # Returns
-- `HamiltonFilterResult{T}` with fields `trend`, `cycle`, `beta`, `h`, `p`,
-  `T_obs`, `valid_range`
+- `HamiltonFilterResult{T}`: Filter result with fields `trend`, `cycle`, `beta`, `h`, `p`, `T_obs`, and `valid_range`.
 
 # Examples
 ```julia
@@ -48,7 +47,11 @@ result = filter_hamilton(y; h=24, p=12)     # monthly data (2-year horizon)
 ```
 
 # References
-- Hamilton, J. D. (2018). *REStat* 100(5): 831–843.
+- Hamilton, J. D. (2018). Why you should never use the Hodrick-Prescott filter.
+  *Review of Economics and Statistics*, 100(5), 831–843.
+
+# See Also
+[`HamiltonFilterResult`](@ref), [`filter_hp`](@ref)
 """
 function filter_hamilton(y::AbstractVector{T}; h::Int=8, p::Int=4) where {T<:AbstractFloat}
     T_obs = length(y)

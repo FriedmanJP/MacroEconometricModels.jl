@@ -229,20 +229,6 @@ function _eval_ss_override(ce::CompiledEconomy, θ_full::Vector{Float64})
     return y_sol
 end
 
-"""
-    steady_state(econ::Economy; initial_guess=nothing, solver=nothing,
-                 validate=true, tol=1e-10) -> EconomySteadyState
-
-Compute and validate the deterministic steady state of `econ`.
-
-Supports:
-- analytical `@steady_state` overrides in original user variables (always
-  validated against `SS_RESIDUAL_TOL`, throwing `DSGESolveError` on mismatch),
-- joint `@calibrate` parameter targeting (`K / Y = 10.0 => β`),
-- unified `@constraints` (box bounds with parameter expressions and nonlinear
-  inequalities via built-in `MadNLPCore` / `Optim.Fminbox` / `NLopt`),
-- pure-Julia Powell Dogleg Trust-Region with exact `ForwardDiff` Jacobians.
-"""
 function _economy_has_agents(econ::Economy)::Bool
     return any(b -> b isa AbstractAgentBlock, econ.blocks)
 end
@@ -271,6 +257,39 @@ function _is_linear_ir(ir::EconomyIR)::Bool
     return false
 end
 
+"""
+    steady_state(econ::Economy; initial_guess=nothing, solver=nothing,
+                 constraints=nothing, algorithm=nothing, validate=true,
+                 tol=1e-10, kwargs...) -> EconomySteadyState
+
+Compute and validate the deterministic steady state of `econ`.
+
+Supports analytical `@steady_state` overrides validated against `SS_RESIDUAL_TOL`,
+joint `@calibrate` parameter targeting, unified `@constraints` via built-in
+`MadNLPCore` / `Optim` / `NLopt`, multi-block heterogeneous-agent DAG closing,
+and pure-Julia Powell Dogleg Trust-Region with exact `ForwardDiff` Jacobians.
+
+# Arguments
+- `econ::Economy`: Compiled structural economy specification.
+
+# Keyword Arguments
+- `initial_guess::Union{Nothing,AbstractVector{<:Real}}=nothing`: Optional initial steady-state guess.
+- `solver::Union{Nothing,Symbol,AbstractSolver}=nothing`: Solver backend (`:native`, `:madnlp`, `:optim`, `:nlopt`, `:ipopt`, `:path`, `:nonlinearsolve`, or multi-block solver object).
+- `constraints=nothing`: Optional additional equilibrium constraints.
+- `algorithm=nothing`: Optional solver-specific algorithm forwarded to an extension backend.
+- `validate::Bool=true`: Validate analytical or solved steady-state residuals against `tol`.
+- `tol::Real=1e-10`: Residual convergence tolerance.
+
+# Returns
+- `EconomySteadyState` (or `HASteadyState` for heterogeneous-agent economies): Converged deterministic steady state.
+
+# Throws
+- `SpecificationError`: If the equation count does not match the endogenous variable count.
+- `DSGESolveError`: If analytical steady-state validation or root finding fails.
+
+# See Also
+[`solve`](@ref), [`transition`](@ref), [`Economy`](@ref)
+"""
 function steady_state(
     econ::Economy;
     initial_guess::Union{Nothing,AbstractVector{<:Real}}=nothing,

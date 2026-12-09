@@ -54,7 +54,7 @@ Estimate the nonlinear ARDL (NARDL) of Shin, Yu & Greenwood-Nimmo (2014).
 Each regressor selected by `asymmetric` is split into its positive/negative
 partial sums `x⁺, x⁻` (levels, cumulated from `Δx`; see [`_partial_sums`](@ref)),
 and the pair replaces the original column in the ARDL design. The enlarged design
-is handed to the reused EV-08 [`estimate_ardl`](@ref); lag orders, long-run
+is handed to [`estimate_ardl`](@ref); lag orders, long-run
 coefficients, the ECM re-parameterisation and the [`test_bounds`](@ref) then all
 operate on the split regressors.
 

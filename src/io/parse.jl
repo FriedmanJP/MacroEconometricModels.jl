@@ -102,7 +102,7 @@ Accepts a path to a `.csv` (or `.CSV`) file, or a `.zip` archive containing one
 or more ICIO CSVs (requires `using ZipFile`). When `path` is a folder, `year`
 must be given and the matching `ICIO*_YYYY.*` file is selected.
 
-# Layout (pymrio / OECD convention)
+# Layout (OECD ICIO convention)
 
 - Row/column labels are `REGION_SECTOR` for intermediate flows (e.g. `AUS_D01T03`).
 - Final-demand columns match `HFCE|NPISH|GGFC|GFCF|INVNT|…` (optionally prefixed
@@ -110,7 +110,7 @@ must be given and the matching `ICIO*_YYYY.*` file is selected.
 - Value-added rows are `VA` / `TLS` / labels matching `VALU|TAX`.
 - Totals `OUT` / `TOTAL` / `OUTPUT` are dropped.
 - Optional CN1… / MX1… sub-national blocks are aggregated into `CHN` / `MEX`
-  when `aggregate_cn_mx=true` (default; matches pymrio). Destination
+  when `aggregate_cn_mx=true` (default; standard OECD aggregation). Destination
   final-demand columns (`CN1_HFCE` + `CN2_HFCE` → `CHN_HFCE`, and likewise
   for MX) are collapsed in the same pass so `Y` stays destination-blocked.
 
@@ -519,7 +519,7 @@ end
 Parse a WIOD 2013 release World Input-Output Table (WIOT) `.xlsx` into a labeled
 multi-region [`IOData`](@ref). Requires `using XLSX`.
 
-# Layout (WIOD November 2013 / pymrio convention)
+# Layout (WIOD November 2013 release convention)
 
 The first sheet carries overlapping metadata and a four-row / four-column header:
 

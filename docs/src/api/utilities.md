@@ -50,6 +50,7 @@ optimal_bandwidth_nw94
 Modules = [MacroEconometricModels]
 Pages   = ["core/display.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ```@docs
@@ -113,6 +114,7 @@ SERIALIZATION_FORMAT_VERSION
 Modules = [MacroEconometricModels]
 Pages   = ["core/utils.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ### Numerical Tolerances

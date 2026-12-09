@@ -43,7 +43,7 @@ initialized by PCA and drawn by Carter–Kohn FFBS. The measurement equation is 
 The direct loading `Λ_y` is the Bayesian counterpart of the two-step path's
 double-counting removal: it stops the factors from absorbing the key variables' own
 variation, which would otherwise leave `F` nearly collinear with `Y_key` and make the VAR
-coefficient posterior explode (#528). Its draws are stored as `lambda_y_draws`
+coefficient posterior explode. Its draws are stored as `lambda_y_draws`
 (rescaled to the VAR's original `Y_key` units) and `favar_panel_irf` adds the
 direct channel `Λ_y · y_irf` to the panel mapping.
 

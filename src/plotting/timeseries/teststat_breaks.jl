@@ -87,22 +87,34 @@ _andrews_label(t::Symbol) = t === :supwald ? "sup-Wald" :
 # AndrewsResult — sequential Wald path + break vline + CV reference
 # =============================================================================
 
-"""
-    plot_result(r::AndrewsResult; title="", save_path=nothing, level=5)
-
-Andrews (1993) / Andrews–Ploberger structural-break test: the full Wald
-`stat_sequence` over the candidate-break range (x = sample index), a solid vertical
-break line at the estimated `break_index`, and a dashed horizontal critical-value
-reference line (alert color) at the `level`% critical value (default 5; nearest
-stored level via `_cv_at`). The x-axis spans exactly the trimmed candidate range,
-so trimming is implicit. Integer x ticks.
-"""
 function _break_date_label(eff_dates, idx::Int)::String
     eff_dates !== nothing && 1 <= idx <= length(eff_dates) &&
         return "$(eff_dates[idx]) (obs $idx)"
     return "obs $idx"
 end
 
+"""
+    plot_result(r::AndrewsResult; title="", dates=nothing, save_path=nothing, alpha=0.05) -> PlotOutput
+
+Plot the Andrews (1993) / Andrews–Ploberger structural-break test Wald statistic sequence
+over the trimmed candidate break range, with a vertical break line at `r.break_index` and
+a horizontal critical-value reference line at significance level `alpha`.
+
+# Arguments
+- `r::AndrewsResult{T}`: Structural-break test result.
+
+# Keyword Arguments
+- `title::String=""`: Optional figure title override.
+- `dates::Union{AbstractVector,Nothing}=nothing`: Optional date labels aligned with the sample.
+- `save_path::Union{AbstractString,Nothing}=nothing`: Optional output file path.
+- `alpha::Real=0.05`: Significance level for the critical-value reference line (`0.01`, `0.05`, or `0.10`).
+
+# Returns
+- `PlotOutput`: Interactive HTML and pure-Julia SVG figure container.
+
+# See Also
+[`test_andrews`](@ref), [`save_plot`](@ref)
+"""
 function plot_result(r::AndrewsResult{T}; title::String="",
                      dates::Union{AbstractVector,Nothing}=nothing,
                      save_path::Union{AbstractString,Nothing}=nothing,

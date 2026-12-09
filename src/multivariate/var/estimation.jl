@@ -307,7 +307,7 @@ All candidates are estimated on the common sample `t = max_p+1, …, T` (Lütkep
 2005 §4.3): each candidate `p` drops the same `max_p` initial
 conditions, so the `log det Σ̃` terms are computed on identical data and the
 criteria are comparable across `p`. Ragged per-candidate samples bias the
-selection toward `max_p` on short samples (#522).
+selection toward `max_p` on short samples.
 """
 function select_lag_order(Y::AbstractMatrix{T}, max_p::Int; criterion::Symbol=:bic) where {T<:AbstractFloat}
     max_p < 1 && throw(ArgumentError("max_p must be positive"))

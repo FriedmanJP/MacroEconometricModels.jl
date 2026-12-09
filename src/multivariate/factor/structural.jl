@@ -42,7 +42,7 @@ Structural Dynamic Factor Model combining GDFM with structural identification.
 - `loadings_td::Matrix{T}`: Projection loadings (`N×r` FGLR)
 - `p_var::Int`: VAR lag order on factors
 - `shock_names::Vector{String}`: Names for structural shocks
-- `varnames::Vector{String}`: Panel variable names (length N; #538)
+- `varnames::Vector{String}`: Panel variable names (length N)
 - `K::Matrix{T}`: Rank-`q` loading of factor-VAR residuals (`r×q`)
 - `r::Int`: Number of static factors
 - `method::Symbol`: `:fglr` (default) or `:fhlz`

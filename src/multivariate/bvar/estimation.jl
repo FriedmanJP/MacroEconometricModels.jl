@@ -417,7 +417,7 @@ distribution of forecast paths across draws.
 - `point_estimate`: `:mean` (default) or `:median` for central tendency
 - `store_draws`: retain the raw posterior forecast draws in `_draws`
   (n_valid × h × n; default `false` — quantiles only). Consumed by
-  `policy_forecast` (CF-05/#385).
+  `policy_forecast`.
 
 # Returns
 `BVARForecast{T}` with posterior mean forecast and credible intervals.

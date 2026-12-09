@@ -380,7 +380,7 @@ Now no null is rejected: ``t(\pi_1) = -2.486`` against ``-3.47``, ``t(\pi_2) = -
 | Keyword | Type | Default | Description |
 |---------|------|---------|-------------|
 | `frequency` | `Int` | `4` | `4` (quarterly) or `12` (monthly); anything else throws an `ArgumentError` |
-| `deterministic` | `Symbol` | `:const_trend_seas` | `:none`, `:const`, `:const_seas`, `:const_trend`, or `:const_trend_seas`; seasonal dummies span the intercept, so they replace it when present |
+| `trend` | `Symbol` | `:const_trend_seas` | `:none`, `:constant`, `:const_seas`, `:const_trend`, or `:const_trend_seas`; seasonal dummies span the intercept, so they replace it when present |
 | `lags` | `Union{Int,Symbol}` | `:auto` | Augmenting lags of ``\Delta_s y``, or `:auto`/`:aic` for AIC selection and `:bic` for BIC, up to ``\lfloor 12(T/100)^{1/4} \rfloor`` |
 
 The series needs at least ``3s + 5`` observations, and an integer `lags` outside the feasible range throws.

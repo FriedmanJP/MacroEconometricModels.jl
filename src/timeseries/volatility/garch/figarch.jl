@@ -190,7 +190,7 @@ QMLE. The conditional variance is the truncated ARCH(∞)
            = \\omega^* + \\sum_{i=1}^{K} \\lambda_i \\varepsilon^2_{t-i},
 ```
 
-with the λ-weights built from EV-13's `(1-L)^d` fractional-difference weights and
+with the λ-weights built from `(1-L)^d` fractional-difference weights and
 truncated at `truncation` lags `K`. The memory parameter `d ∈ (0,1)` yields the
 hyperbolic decay `λ_i ∝ i^{-1-d}`.
 
@@ -448,7 +448,7 @@ conditional variance follows the long-memory MA(∞)
 
 with news function `g(z) = θz + γ(|z| − E|z|)` (θ the sign/leverage term, γ the
 magnitude term) and MA(∞) weights `ψ` built from the negative-order fractional
-weights `(1-L)^{-d}` (EV-13's `_frac_diff_weights(-d, ·)`). Because the log variance
+weights `(1-L)^{-d}` (`_frac_diff_weights(-d, ·)`). Because the log variance
 is unconstrained there is **no positivity constraint**; `d ∈ (0,1)` is
 logit-transformed and `truncation` fixes the MA(∞) lag.
 

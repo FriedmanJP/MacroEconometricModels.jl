@@ -90,7 +90,7 @@ Two priors are available, selected by `prior`:
   equations separate, which is what makes `theta_cross` possible: under the conjugate prior
   `Var(vec(B)) = Σ ⊗ (X_d'X_d)^{-1}`, so the own-versus-cross prior variance ratio for a
   given regressor is `Σ_mm/Σ_jj` whatever the dummy rows are, and no cross-variable
-  tightness parameter can exist. (#602)
+  tightness parameter can exist.
 
 # Fields
 - `X_sm::Matrix{T}` — smoothed data (NaN filled)

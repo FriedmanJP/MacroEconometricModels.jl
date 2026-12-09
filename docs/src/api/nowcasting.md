@@ -45,6 +45,7 @@ nowcast
 Modules = [MacroEconometricModels]
 Pages   = ["nowcast/forecast.jl"]
 Order   = [:function]
+Private = false
 ```
 
 ---
@@ -77,4 +78,5 @@ balance_panel
 Modules = [MacroEconometricModels]
 Pages   = ["summary_nowcast.jl"]
 Order   = [:function]
+Private = false
 ```

@@ -30,7 +30,7 @@ are zero is tested by the long-run-variance-corrected Wald statistic
     H(p, q) = γ̂' ( ω̂² · [(Z'Z)^{-1}]_{AA} )^{-1} γ̂  ~  χ²(q_add),
 
 where `A` indexes the added trends and `ω̂²` is the long-run variance of the augmented-
-regression residuals (EV-12 `lrvar`). A **large** `H` (small p-value) rejects the null of
+regression residuals (`lrvar`). A **large** `H` (small p-value) rejects the null of
 genuine cointegration in favour of a spurious relationship.
 
 # References

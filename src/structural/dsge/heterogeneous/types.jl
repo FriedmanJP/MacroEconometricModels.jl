@@ -900,7 +900,7 @@ Fields:
 - `converged::Bool` — whether the equilibrium computation converged
 - `iterations::Int` — number of iterations used
 - `euler_error::T` — maximum Euler equation error (log10 units), measured **off-node** at
-  the cell midpoints by default (#508). Evaluating at the grid nodes, where EGM solves the
+  the cell midpoints by default. Evaluating at the grid nodes, where EGM solves the
   Euler equation exactly, understates the approximation error by 2.5-3.8 log₁₀ units; pass
   `euler_points=:nodes` to `compute_steady_state` for the old convention.
 - `euler::Union{Nothing,NamedTuple}` — both statistics as

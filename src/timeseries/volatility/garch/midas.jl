@@ -306,7 +306,7 @@ elementwise optimization→natural transform (`α=exp·`, `β=exp·`, `w=1+exp·
 sandwich `H⁻¹(S'S)H⁻¹`; `:hessian` uses inverse observed information `H⁻¹`.
 
 !!! note
-    Until backlog #173 lands a first-class Bollerslev–Wooldridge routine, the
+    Until a dedicated Bollerslev–Wooldridge routine is implemented, the
     `:robust` covariance is the numerically-differentiated sandwich computed at
     estimation time.
 """

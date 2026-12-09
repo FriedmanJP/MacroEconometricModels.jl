@@ -8,6 +8,22 @@
 # Declarative Serialization Schema Protocol (INFRA-01 / #1008)
 # ─────────────────────────────────────────────────────────────────────────────
 
+"""
+    serial_fields(::Type{T}) -> Tuple{Vararg{Symbol}}
+
+Return the ordered tuple of struct field names serialized for type `T` by the
+JLD2 v2 serialization engine. Defaults to `fieldnames(T)` and may be specialized
+for types that omit transient caches (such as `Economy`).
+
+# Arguments
+- `::Type{T}`: Concrete or abstract model/result type.
+
+# Returns
+- `Tuple{Vararg{Symbol}}`: Field names written into and read from the JLD2 payload group.
+
+# See Also
+[`serial_construct`](@ref), [`save_result`](@ref), [`load_result`](@ref)
+"""
 serial_fields(::Type{T}) where {T} = fieldnames(T)
 serial_fields(::Type{<:Economy}) = (:name, :blocks, :ir)
 
@@ -104,6 +120,25 @@ function _generic_construct(T, args; type_params=nothing)
     return first(candidates)(vals...)
 end
 
+"""
+    serial_construct(::Type{T}, nt::NamedTuple; type_params=nothing) -> T
+
+Reconstruct an instance of `T` from the deserialized field `NamedTuple` `nt`
+and optional `type_params` metadata stored in a JLD2 v2 container.
+
+# Arguments
+- `::Type{T}`: Target struct type resolved from the serialization registry.
+- `nt::NamedTuple`: Deserialized field values keyed by `serial_fields(T)`.
+
+# Keyword Arguments
+- `type_params=nothing`: Optional serialized type parameter tags for `UnionAll` types.
+
+# Returns
+- `T`: Reconstructed model or result instance.
+
+# See Also
+[`serial_fields`](@ref), [`load_result`](@ref)
+"""
 serial_construct(::Type{T}, nt::NamedTuple; type_params=nothing) where {T} =
     _generic_construct(T, collect(Any, values(nt)); type_params=type_params)
 

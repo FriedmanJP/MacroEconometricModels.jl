@@ -133,7 +133,7 @@ through the weight function `weights`.
 - `p_ar::Int` — autoregressive lags of the target (ADL-MIDAS).
 - `poly_degree::Int` — polynomial degree for `:almon`.
 - `h::Int` — direct multi-step horizon: regress `y_{t+h-1}` on HF lags dated `t`
-  (`h=1` = nowcast of `y_t`; #574).
+  (`h=1` = nowcast of `y_t`).
 - `max_iter::Int` — LBFGS iteration cap per start.
 
 # Method

@@ -232,7 +232,7 @@ Adding the level equations doubles the effective sample from 1064 to 2128 observ
 | `predet_vars` | `Vector{String}` | `String[]` | Predetermined variable names |
 | `exog_vars` | `Vector{String}` | `String[]` | Strictly exogenous variable names |
 | `transformation` | `Symbol` | `:fd` | `:fd` (first-difference) or `:fod` (forward orthogonal deviations) |
-| `steps` | `Symbol` | `:twostep` | `:onestep`, `:twostep`, or `:mstep` (iterated) |
+| `steps` | `Symbol` | `:two_step` | `:one_step`, `:two_step`, or `:m_step` (iterated) |
 | `system_instruments` | `Bool` | `false` | Use System GMM (Blundell-Bond) |
 | `system_constant` | `Bool` | `true` | Include constant in level equation (System GMM) |
 | `min_lag_endo` | `Int` | `2` | Minimum instrument lag for endogenous variables |

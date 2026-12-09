@@ -24,7 +24,7 @@ direct stressor flows in final demand (defaults to zeros).
 
 `unit` accepts a single string (applied to every stressor row) or a vector with
 one entry per row; `stressors` accepts a vector of names, or a single string
-when `F` has one row (#520).
+when `F` has one row.
 """
 function add_extension!(io::IOData{T}, name::AbstractString, F::AbstractMatrix;
                         stressors, unit, F_Y=nothing) where {T}

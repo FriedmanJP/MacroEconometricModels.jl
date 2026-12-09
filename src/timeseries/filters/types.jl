@@ -42,17 +42,20 @@ end
 
 Result of the Hamilton (2018) regression filter.
 
-Regresses \$y_{t+h}\$ on \$[1, y_t, y_{t-1}, \\ldots, y_{t-p+1}]\$.
+Regresses ``y_{t+h}`` on ``[1, y_t, y_{t-1}, \\ldots, y_{t-p+1}]``.
 Residuals are the cyclical component; fitted values are the trend.
 
 # Fields
-- `trend::Vector{T}`: Fitted values (length T_obs - h - p + 1)
-- `cycle::Vector{T}`: Residuals (length T_obs - h - p + 1)
-- `beta::Vector{T}`: OLS coefficients [intercept; lag coefficients]
-- `h::Int`: Forecast horizon
-- `p::Int`: Number of lags
-- `T_obs::Int`: Original series length
-- `valid_range::UnitRange{Int}`: Indices into original series where results are valid
+- `trend::Vector{T}`: Fitted values (length `T_obs - h - p + 1`).
+- `cycle::Vector{T}`: Residuals (length `T_obs - h - p + 1`).
+- `beta::Vector{T}`: OLS coefficients `[intercept; lag coefficients]`.
+- `h::Int`: Forecast horizon.
+- `p::Int`: Number of lags.
+- `T_obs::Int`: Original series length.
+- `valid_range::UnitRange{Int}`: Indices into original series where results are valid.
+
+# See Also
+[`filter_hamilton`](@ref)
 """
 struct HamiltonFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     trend::Vector{T}

@@ -636,11 +636,11 @@ function _huggett_clearing()
 end
 
 # =============================================================================
-# compute_steady_state — public API (dispatch on _CompiledSpec)
+# _ha_compute_steady_state — internal steady-state solver on _CompiledSpec
 # =============================================================================
 
 """
-    compute_steady_state(spec::_CompiledSpec{T}; kwargs...) → HASteadyState{T}
+    _ha_compute_steady_state(spec::_CompiledSpec{T}; kwargs...) -> HASteadyState{T}
 
 Compute the stationary equilibrium of a heterogeneous agent DSGE model.
 
@@ -669,8 +669,8 @@ does not provide one, and delegates to `_ha_steady_state`.
 - `verbose::Bool` — print progress (default false)
 - `hh_solver::Symbol` — household solver: `:egm` (default) or `:vfi` (Bellman
   iteration, including GHH/separable labor and two-asset nested VFI). Writes
-  `ss.value_fn`. Two-asset specs use a nested-bisection `(K, r_b)` closer
-  (#709). Reiter finite-difference kernels honor `hh_solver`; SSJ fake-news
+  `ss.value_fn`. Two-asset specs use a nested-bisection `(K, r_b)` closer.
+  Reiter finite-difference kernels honor `hh_solver`; SSJ fake-news
   stays on EGM.
 - `price_fn::Function` — custom price function; if not supplied, uses Cobb-Douglas
 - `distribution::Symbol` — override `_hh(spec).distribution`: `:young` (default, the

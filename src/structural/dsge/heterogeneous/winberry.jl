@@ -198,7 +198,7 @@ so a family that is sharply peaked at the borrowing constraint never overflows.
   **relative to the target scale** `max(1, maximum(abs, μ))` (default 1e-10). The
   test is relative because an absolute one demands more precision the larger the
   moments are, which made `converged` platform-dependent on the ill-conditioned
-  four-moment basis (#514). A fit that reaches a stationary point the line search
+  four-moment basis. A fit that reaches a stationary point the line search
   cannot improve on is also accepted, provided its residual is below
   `sqrt(eps(T))` relative — an infeasible fit stalls at an `O(1)` residual and is
   still reported as not converged.
@@ -207,7 +207,7 @@ so a family that is sharply peaked at the borrowing constraint never overflows.
 # Returns
 A [`ParametricDensity`](@ref) carrying `lambda`, the target `moments`, the
 location/scale, `log_norm`, and a `converged` flag with the attained `residual`
-(#356/T257 — the `λ` solve never reports success silently).
+(the `λ` solve never reports success silently).
 
 # References
 - Winberry, T. (2018). A method for solving and estimating heterogeneous agent

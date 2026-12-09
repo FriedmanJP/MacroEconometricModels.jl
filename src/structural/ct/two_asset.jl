@@ -769,7 +769,7 @@ ceiling mass: a near-frictionless `:kinked` calibration (very large `χ₁`) mak
 asset strictly dominate and drives a corner portfolio, which piles mass on the ceiling for an
 economic reason rather than a numerical one. Read [`ceiling_mass`](@ref) as well.
 
-See issue #509.
+(stationary distribution convergence diagnostics).
 """
 function ct_two_asset_stationarity(m::CTTwoAsset{T};
                                    margin::Real=T(0.9),

@@ -1022,7 +1022,7 @@ end
 
 Identify SVAR by pseudo-maximum likelihood with Pearson Type IV structural shocks
 via multi-start `LBFGS()` with `ForwardDiff` gradients (genuine normalized density since
-#566; the `:pml` name is kept for API stability).
+the `:pml` name is kept for API stability).
 
 Allows both skewness and excess kurtosis in the structural shocks: per shock,
 `dist_params[:kappa]` is the Pearson-IV skewness parameter ν (sign flips the skew

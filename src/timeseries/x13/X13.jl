@@ -6,6 +6,16 @@
 
 # Pure-Julia X-13ARIMA-SEATS seasonal adjustment engine (isolated internal submodule).
 
+"""
+    X13
+
+Pure-Julia X-13ARIMA-SEATS seasonal adjustment submodule implementing regARIMA
+estimation, automatic model selection, outlier detection, X-11 moving-average
+filtering, and SEATS canonical ARIMA model-based decomposition.
+
+# See Also
+[`filter_x13`](@ref), [`X13FilterResult`](@ref)
+"""
 module X13
 
 using LinearAlgebra

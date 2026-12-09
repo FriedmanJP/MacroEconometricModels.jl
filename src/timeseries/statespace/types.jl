@@ -119,7 +119,7 @@ only when every direction is nonstationary, as in a pure local level.
 !!! warning "`a1` and `P1` go together"
     Supplying only one raises an `ArgumentError`. A half-specified initialization
     used to be silently discarded, which returned a different model from the one
-    written -- and the quieter one, so nothing signalled the loss (#512).
+    written -- and the quieter one, so nothing signalled the loss.
 """
 function StateSpaceModel(Z::AbstractMatrix, H::AbstractMatrix,
                          T_mat::AbstractMatrix, Q::AbstractMatrix;

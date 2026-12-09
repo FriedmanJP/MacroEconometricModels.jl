@@ -102,7 +102,7 @@ end
 Rasterize a `PlotOutput` (or vector/tuple of `PlotOutput`s) via the bundled
 `resvg_jll` binary with embedded DejaVu Sans fonts (`--skip-system-fonts`),
 returning PNG bytes with an RFC 2083 `pHYs` chunk recording exact physical
-`dpi` scaling (#959).
+`dpi` scaling.
 """
 function render_png(p::Union{PlotOutput,AbstractVector{PlotOutput},Tuple{Vararg{PlotOutput}}};
                     dpi::Real=300, width::Int=0, height::Int=0,
@@ -140,7 +140,7 @@ end
 
 Convert a `PlotOutput` (or vector/tuple of `PlotOutput`s) to a standalone vector
 PDF document via the bundled `svg2pdf_jll` converter using `XDG_DATA_HOME`
-pointed at the bundled DejaVu Sans font directory (#959).
+pointed at the bundled DejaVu Sans font directory.
 """
 function render_pdf(p::Union{PlotOutput,AbstractVector{PlotOutput},Tuple{Vararg{PlotOutput}}};
                     width::Int=0, height::Int=0,

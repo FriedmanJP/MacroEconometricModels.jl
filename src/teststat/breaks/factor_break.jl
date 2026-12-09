@@ -60,7 +60,7 @@ Test for structural breaks in factor models.
 # Returns
 `FactorBreakResult{T}` with test statistic, p-value, estimated break date, and
 method. For the two pooled methods, `series_statistics` and `series_break_dates`
-carry each series' own sup statistic and maximizing date (#606); `report`/`show`
+carry each series' own sup statistic and maximizing date; `report`/`show`
 list the largest ones. They identify the breaking series when a modest subset of
 the panel breaks — a break large enough to rotate the estimated factor space
 (e.g. half the panel flipping sign) elevates the stable series' statistics too,

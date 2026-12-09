@@ -8,6 +8,7 @@ Complete API reference for the policy-counterfactual module (`src/counterfactual
 Modules = [MacroEconometricModels]
 Pages   = ["counterfactual/types.jl", "counterfactual/rules.jl", "counterfactual/loss.jl"]
 Order   = [:type, :function]
+Private = false
 ```
 
 ---
@@ -20,6 +21,7 @@ Pages   = ["counterfactual/empirical.jl", "counterfactual/forecast.jl",
            "counterfactual/irf_target.jl", "counterfactual/model_dsge.jl",
            "counterfactual/model_ha.jl", "counterfactual/behavioral.jl"]
 Order   = [:type, :function]
+Private = false
 ```
 
 ---
@@ -32,6 +34,7 @@ Pages   = ["counterfactual/counterfactual.jl", "counterfactual/optimal_policy.jl
            "counterfactual/moments.jl", "counterfactual/opp.jl",
            "counterfactual/constrained.jl", "counterfactual/opp_sequence.jl"]
 Order   = [:type, :function]
+Private = false
 ```
 
 ---
@@ -43,4 +46,5 @@ Modules = [MacroEconometricModels]
 Pages   = ["counterfactual/model_bank.jl", "counterfactual/historical.jl",
            "counterfactual/diagnostics.jl", "counterfactual/show.jl"]
 Order   = [:type, :function]
+Private = false
 ```

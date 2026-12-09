@@ -459,7 +459,7 @@ report(proj)
 | `scale` | `Real` | `3.0` | State bounds as multiples of unconditional std |
 | `tol` | `Real` | ``10^{-8}`` | Newton convergence tolerance |
 | `max_iter` | `Int` | `100` | Maximum Newton iterations |
-| `threaded` | `Bool` | `false` | Compute Jacobian columns in parallel |
+| `threaded` | `Bool` | `true` | Compute Jacobian columns in parallel |
 | `verbose` | `Bool` | `false` | Print per-iteration residuals |
 | `initial_coeffs` | `Union{Nothing, Matrix}` | `nothing` | Warm-start coefficients from previous solve |
 | `adaptive` | `Bool` | `false` | Enable dimension-adaptive Smolyak refinement |
@@ -614,7 +614,7 @@ PFI reaches the ``10^{-8}`` sup-norm target in 223 iterations here — roughly f
 | `anderson_m` | `Int` | `0` | Anderson acceleration depth (0 = disabled; see [Anderson Acceleration](@ref anderson_accel)) |
 | `howard_steps` | `Int` | `0` | Extra Euler re-solves per outer iteration (0 = one pass) |
 | `next_state` | `Symbol` | `:linear` | `:linear` (policy + gensys impact), `:policy` (policy states only), or `:nonlinear` (Newton residual at the quadrature shock) |
-| `threaded` | `Bool` | `false` | Multi-threaded Euler solve and expectation quadrature |
+| `threaded` | `Bool` | `true` | Multi-threaded Euler solve and expectation quadrature |
 | `verbose` | `Bool` | `false` | Print per-iteration residuals |
 | `tol` | `Real` | ``10^{-8}`` | Sup-norm convergence tolerance |
 | `max_iter` | `Int` | `500` | Maximum iterations |
@@ -704,7 +704,7 @@ Without Howard steps the contraction is essentially ``\beta = 0.99`` per sweep. 
 | `howard_steps` | `Int` | `20` | Howard policy-evaluation steps per iteration |
 | `tol` | `Real` | ``10^{-8}`` | Sup-norm tolerance on ``V`` |
 | `max_iter` | `Int` | `500` | Maximum VFI iterations |
-| `threaded` | `Bool` | `false` | Multi-threaded per-node maximization |
+| `threaded` | `Bool` | `true` | Multi-threaded per-node maximization |
 
 ### Howard Policy Evaluation
 
