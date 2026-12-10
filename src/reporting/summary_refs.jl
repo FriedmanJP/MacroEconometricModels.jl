@@ -77,52 +77,156 @@ const _ML_DIST_REFS = Dict{Symbol, Vector{Symbol}}(
 
 function _delatex(s::String)
     out = s
-    out = replace(out, "\\\"u" => "\u00fc")  # ü
-    out = replace(out, "\\\"a" => "\u00e4")  # ä
-    out = replace(out, "\\\"o" => "\u00f6")  # ö
-    out = replace(out, "\\\"A" => "\u00c4")  # Ä
-    out = replace(out, "\\\\'\\i" => "\u00ed")  # í  (for Antolín-Díaz)
-    out = replace(out, "\\\\'i" => "\u00ed")   # í
-    out = replace(out, "\\`a" => "\u00e0")    # à
-    out = replace(out, "{\\'e}" => "\u00e9")  # é
-    out = replace(out, "\\'e" => "\u00e9")    # é
-    out = replace(out, "{\\o}" => "\u00f8")   # ø
-    out = replace(out, "\\o" => "\u00f8")     # ø
-    out = replace(out, "{\\c{c}}" => "\u00e7")  # ç
+    out = replace(out, "\\\"u" => "\u00fc")      # ü
+    out = replace(out, "\\\"a" => "\u00e4")      # ä
+    out = replace(out, "\\\"o" => "\u00f6")      # ö
+    out = replace(out, "\\\"A" => "\u00c4")      # Ä
+    out = replace(out, "{\\'a}" => "\u00e1")     # á
+    out = replace(out, "\\'a" => "\u00e1")       # á
+    out = replace(out, "{\\'c}" => "\u0107")     # ć
+    out = replace(out, "\\'c" => "\u0107")       # ć
+    out = replace(out, "{\\'e}" => "\u00e9")     # é
+    out = replace(out, "\\'e" => "\u00e9")       # é
+    out = replace(out, "{\\'\\i}" => "\u00ed")   # í
+    out = replace(out, "\\\\'\\i" => "\u00ed")   # í  (for Antolín-Díaz)
+    out = replace(out, "\\'\\i" => "\u00ed")     # í
+    out = replace(out, "{\\'i}" => "\u00ed")     # í
+    out = replace(out, "\\\\'i" => "\u00ed")     # í
+    out = replace(out, "\\'i" => "\u00ed")       # í
+    out = replace(out, "{\\'n}" => "\u0144")     # ń
+    out = replace(out, "\\'n" => "\u0144")       # ń
+    out = replace(out, "{\\'o}" => "\u00f3")     # ó
+    out = replace(out, "\\'o" => "\u00f3")       # ó
+    out = replace(out, "{\\'u}" => "\u00fa")     # ú
+    out = replace(out, "\\'u" => "\u00fa")       # ú
+    out = replace(out, "{\\`a}" => "\u00e0")     # à
+    out = replace(out, "\\`a" => "\u00e0")       # à
+    out = replace(out, "{\\`O}" => "\u00d2")     # Ò
+    out = replace(out, "\\`O" => "\u00d2")       # Ò
+    out = replace(out, "\\v{e}" => "\u011b")     # ě
+    out = replace(out, "{\\o}" => "\u00f8")      # ø
+    out = replace(out, r"\\o(?:\{\}|(?![A-Za-z]))" => "\u00f8")  # ø
+    out = replace(out, "{\\O}" => "\u00d8")      # Ø
+    out = replace(out, r"\\O(?:\{\}|(?![A-Za-z]))" => "\u00d8")  # Ø
+    out = replace(out, "{\\c{c}}" => "\u00e7")   # ç
+    out = replace(out, "\\c{c}" => "\u00e7")     # ç
     out = replace(out, "\\&" => "&")
-    out = replace(out, "---" => "\u2014")     # em-dash
-    out = replace(out, "--" => "\u2013")      # en-dash
-    out = replace(out, r"\{|\}" => "")        # strip remaining braces
+    out = replace(out, "---" => "\u2014")        # em-dash
+    out = replace(out, "--" => "\u2013")         # en-dash
+    out = replace(out, r"\{|\}" => "")           # strip remaining braces
     out
 end
 
+# Format BibTeX-style `"Last1, First1 and Last2, First2 and ..."` in AEA bibliography
+# style (R11): invert ONLY the first author (`Last1, First1`), format coauthors in normal
+# order (`First2 Last2`), join 2 authors with `" and "` and 3–10 authors with commas +
+# Oxford comma `", and "` (11+ authors: first 7 + `", et al."`).
+function _format_aea_authors(authors_raw::AbstractString; delatex::Bool=true)::String
+    raw_parts = strip.(split(String(authors_raw), " and "))
+    isempty(raw_parts) && return ""
+    formatted = Vector{String}(undef, length(raw_parts))
+    for (idx, part) in enumerate(raw_parts)
+        p = delatex ? _delatex(String(part)) : String(part)
+        if idx == 1
+            formatted[idx] = p
+        else
+            pieces = strip.(split(p, ","))
+            if length(pieces) == 1
+                formatted[idx] = String(pieces[1])
+            elseif length(pieces) == 2
+                formatted[idx] = "$(pieces[2]) $(pieces[1])"
+            else
+                formatted[idx] = "$(pieces[2]) $(pieces[1]), $(join(pieces[3:end], ", "))"
+            end
+        end
+    end
+    n = length(formatted)
+    if n == 1
+        return formatted[1]
+    elseif n == 2
+        return "$(formatted[1]) and $(formatted[2])"
+    elseif n <= 10
+        return string(join(formatted[1:end-1], ", "), ", and ", formatted[end])
+    else
+        return string(join(formatted[1:7], ", "), ", et al.")
+    end
+end
+
+_ensure_period(s::AbstractString) = endswith(s, '.') ? String(s) : string(s, ".")
+_quote_punct(s::AbstractString) = endswith(s, ('.', '?', '!')) ? String(s) : string(s, ".")
+
 function _format_ref_text(io::IO, r::_RefEntry)
-    a = _delatex(r.authors)
+    a = _ensure_period(_format_aea_authors(r.authors; delatex=true))
     t = _delatex(r.title)
+    tq = _quote_punct(t)
     if r.entry_type == :book
-        println(io, "$a $(r.year). $t. $(r.publisher).")
+        pub = _ensure_period(rstrip(_delatex(r.publisher), '.'))
+        println(io, "$a $(r.year). *$(rstrip(t, '.'))*. $pub")
         !isempty(r.isbn) && println(io, "  ISBN: $(r.isbn)")
+    elseif r.entry_type == :incollection
+        j = _delatex(r.journal)
+        pages = _delatex(r.pages)
+        pub = _delatex(r.publisher)
+        if !isempty(j)
+            in_str = !isempty(pages) ? "In *$(rstrip(j, '.'))*, $pages." : "In *$(rstrip(j, '.'))*."
+            pub_str = !isempty(pub) ? " $(_ensure_period(rstrip(pub, '.')))" : ""
+            println(io, "$a $(r.year). \"$tq\" $in_str$pub_str")
+        else
+            pg_str = !isempty(pages) ? "$pages. " : ""
+            pub_str = !isempty(pub) ? _ensure_period(rstrip(pub, '.')) : ""
+            println(io, "$a $(r.year). \"$tq\" $pg_str$pub_str")
+        end
+        !isempty(r.doi) && println(io, "  DOI: https://doi.org/$(r.doi)")
+    elseif r.entry_type == :techreport
+        j = _delatex(r.journal)
+        vol = _delatex(r.volume)
+        inst = strip(join(filter(!isempty, [j, vol]), " "))
+        isempty(inst) && (inst = _delatex(r.publisher))
+        println(io, "$a $(r.year). \"$tq\" $(_ensure_period(rstrip(inst, '.')))")
+        !isempty(r.doi) && println(io, "  DOI: https://doi.org/$(r.doi)")
     else
         j = _delatex(r.journal)
         vol_str = r.volume
         !isempty(r.issue) && (vol_str *= " ($(r.issue))")
         pages = _delatex(r.pages)
-        println(io, "$a $(r.year). \"$t.\" $j $vol_str: $pages.")
+        tail = !isempty(vol_str) && !isempty(pages) ? " $vol_str: $pages." :
+               !isempty(vol_str) ? " $vol_str." :
+               !isempty(pages) ? ": $pages." : "."
+        println(io, "$a $(r.year). \"$tq\" *$j*$tail")
         !isempty(r.doi) && println(io, "  DOI: https://doi.org/$(r.doi)")
     end
 end
 
 function _format_ref_latex(io::IO, r::_RefEntry)
     key = r.key
+    a = _ensure_period(_format_aea_authors(r.authors; delatex=false))
+    tq = _quote_punct(r.title)
+    doi_str = !isempty(r.doi) ? " \\url{https://doi.org/$(r.doi)}" : ""
     if r.entry_type == :book
-        println(io, "\\bibitem{$key} $(r.authors). $(r.year). \\textit{$(r.title)}. $(r.publisher).",
+        pub = _ensure_period(rstrip(r.publisher, '.'))
+        println(io, "\\bibitem{$key} $a $(r.year). \\textit{$(rstrip(r.title, '.'))}. $pub",
             !isempty(r.isbn) ? " ISBN: $(r.isbn)." : "")
+    elseif r.entry_type == :incollection
+        if !isempty(r.journal)
+            in_str = !isempty(r.pages) ? "In \\textit{$(rstrip(r.journal, '.'))}, $(r.pages)." : "In \\textit{$(rstrip(r.journal, '.'))}."
+            pub_str = !isempty(r.publisher) ? " $(_ensure_period(rstrip(r.publisher, '.')))" : ""
+            println(io, "\\bibitem{$key} $a $(r.year). ``$tq'' $in_str$pub_str$doi_str")
+        else
+            pg_str = !isempty(r.pages) ? "$(r.pages). " : ""
+            pub_str = !isempty(r.publisher) ? _ensure_period(rstrip(r.publisher, '.')) : ""
+            println(io, "\\bibitem{$key} $a $(r.year). ``$tq'' $pg_str$pub_str$doi_str")
+        end
+    elseif r.entry_type == :techreport
+        inst = strip(join(filter(!isempty, [r.journal, r.volume]), " "))
+        isempty(inst) && (inst = r.publisher)
+        println(io, "\\bibitem{$key} $a $(r.year). ``$tq'' $(_ensure_period(rstrip(inst, '.')))$doi_str")
     else
         vol_str = r.volume
         !isempty(r.issue) && (vol_str *= " ($(r.issue))")
-        pages = r.pages
-        doi_str = !isempty(r.doi) ? " \\url{https://doi.org/$(r.doi)}" : ""
-        println(io, "\\bibitem{$key} $(r.authors). $(r.year). ``$(r.title).'' \\textit{$(r.journal)} $vol_str: $pages.$doi_str")
+        tail = !isempty(vol_str) && !isempty(r.pages) ? " $vol_str: $(r.pages)." :
+               !isempty(vol_str) ? " $vol_str." :
+               !isempty(r.pages) ? ": $(r.pages)." : "."
+        println(io, "\\bibitem{$key} $a $(r.year). ``$tq'' \\textit{$(r.journal)}$tail$doi_str")
     end
 end
 
@@ -154,18 +258,42 @@ function _format_ref_bibtex(io::IO, r::_RefEntry)
 end
 
 function _format_ref_html(io::IO, r::_RefEntry)
-    a = _delatex(r.authors)
+    a = _ensure_period(_format_aea_authors(r.authors; delatex=true))
     t = _delatex(r.title)
+    tq = _quote_punct(t)
+    doi_link = !isempty(r.doi) ? " <a href=\"https://doi.org/$(r.doi)\">DOI</a>" : ""
     if r.entry_type == :book
-        doi_link = !isempty(r.isbn) ? " ISBN: $(r.isbn)." : ""
-        println(io, "<p>$a $(r.year). <em>$t</em>. $(r.publisher).$doi_link</p>")
+        isbn_str = !isempty(r.isbn) ? " ISBN: $(r.isbn)." : ""
+        pub = _ensure_period(rstrip(_delatex(r.publisher), '.'))
+        println(io, "<p>$a $(r.year). <em>$(rstrip(t, '.'))</em>. $pub$isbn_str$doi_link</p>")
+    elseif r.entry_type == :incollection
+        j = _delatex(r.journal)
+        pages = _delatex(r.pages)
+        pub = _delatex(r.publisher)
+        if !isempty(j)
+            in_str = !isempty(pages) ? "In <em>$(rstrip(j, '.'))</em>, $pages." : "In <em>$(rstrip(j, '.'))</em>."
+            pub_str = !isempty(pub) ? " $(_ensure_period(rstrip(pub, '.')))" : ""
+            println(io, "<p>$a $(r.year). &ldquo;$tq&rdquo; $in_str$pub_str$doi_link</p>")
+        else
+            pg_str = !isempty(pages) ? "$pages. " : ""
+            pub_str = !isempty(pub) ? _ensure_period(rstrip(pub, '.')) : ""
+            println(io, "<p>$a $(r.year). &ldquo;$tq&rdquo; $pg_str$pub_str$doi_link</p>")
+        end
+    elseif r.entry_type == :techreport
+        j = _delatex(r.journal)
+        vol = _delatex(r.volume)
+        inst = strip(join(filter(!isempty, [j, vol]), " "))
+        isempty(inst) && (inst = _delatex(r.publisher))
+        println(io, "<p>$a $(r.year). &ldquo;$tq&rdquo; $(_ensure_period(rstrip(inst, '.')))$doi_link</p>")
     else
         j = _delatex(r.journal)
         vol_str = r.volume
         !isempty(r.issue) && (vol_str *= " ($(r.issue))")
         pages = _delatex(r.pages)
-        doi_link = !isempty(r.doi) ? " <a href=\"https://doi.org/$(r.doi)\">DOI</a>" : ""
-        println(io, "<p>$a $(r.year). &ldquo;$t.&rdquo; <em>$j</em> $vol_str: $pages.$doi_link</p>")
+        tail = !isempty(vol_str) && !isempty(pages) ? " $vol_str: $pages." :
+               !isempty(vol_str) ? " $vol_str." :
+               !isempty(pages) ? ": $pages." : "."
+        println(io, "<p>$a $(r.year). &ldquo;$tq&rdquo; <em>$j</em>$tail$doi_link</p>")
     end
 end
 

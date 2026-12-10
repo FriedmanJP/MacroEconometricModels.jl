@@ -1,4 +1,4 @@
-# [Changelog / What's New](@id changelog)
+# [Changelog](@id changelog)
 
 Release highlights for MacroEconometricModels.jl, newest first. This is a highlights-level summary of
 each release, not a commit-by-commit log. Versions marked with correctness fixes changed numerical
@@ -11,10 +11,10 @@ output, not just documentation.
 Major architectural, DSL, API, test, and documentation overhaul (`#996`), elevating the package
 to **Julia 1.13+**, a clean **11-pillar source and test layout**, a **zero-`[weakdeps]` core
 solver guarantee**, a **domain-agnostic equilibrium DSL and compiler**, a **100% verb-first API
-grammar**, **isolated multi-process testing**, and a **53-page econometric manual with 11-pillar
+grammar**, **isolated multi-process testing**, and a **single-theme AEA econometric manual with 11-pillar
 API reference**. Breaking changes from `v1.x` are documented in full in
-[Upgrading to v2.0.0](@ref migration_v2) and
-[v1 to v2 Migration Cookbook](@ref dsge_migration_v2).
+[Release v2.0.0 Migration Guide](@ref migration_v2) and
+[Structural v2.0.0 Migration Cookbook](@ref dsge_migration_v2).
 
 **Julia 1.13+ Modernization, Concurrency & Zero-Weakdep Core (`#986`–`#995`)**
 
@@ -462,7 +462,7 @@ standard errors (`#901`).
   multi-block attention allocation and sequence-space RI Jacobian (`solve_mw_attention`,
   `rational_inattention_jacobian`, `#921`), Matějka–McKay (2015) and Caplin–Dean–Leahy
   (2019) discrete-choice RI (`solve_ri_discrete`, `ri_iia_diagnostic`, `estimate_ri_logit`,
-  `#922`), and the dedicated [Rational Inattention](@ref rational_inattention) documentation guide (`#923`).
+  `#922`), and dedicated Rational Inattention documentation ([Linear-Quadratic-Gaussian Attention](@ref lqg_rational_inattention), `#923`).
 - **Ecosystem Integration (`#891`, `#892`, `#900`, `#908`, `#915`, `#923`)**: 45 new
   1-arg `plot_result` interactive D3.js dispatches across all five series (277 total),
   complete `Tables.jl` / `long_table` support across all 48 new result structs, versioned
@@ -1114,9 +1114,9 @@ are now full dependencies.
 
 Documentation content and architecture, plus test-suite quality. No public API changes.
 
-- New [Getting Started](@ref getting_started) tutorial and [Choosing a Method](@ref
+- New [First Empirical Workflow](@ref first_workflow) tutorial and [Method Selection Guide](@ref
   choosing_a_model) decision-table router.
-- New narrative pages: [GMM & SMM](@ref gmm_smm), [Notation](@ref notation),
+- New narrative pages: [Generalized Method of Moments](@ref gmm), [Simulated Method of Moments](@ref smm), [Notation](@ref notation),
   [Bibliography](@ref bibliography),
   [How to Cite](@ref citation), and this changelog.
 - API reference split into per-domain pages with an auto-generated type hierarchy; every exported
@@ -1171,7 +1171,7 @@ the affected methods.
 
 ## v0.6.0
 
-[Input-Output Analysis](@ref io_classical_env) module (issue `#374`): the [`IOData`](@ref) container,
+[Input-Output Analysis](@ref leontief_demand) module (issue `#374`): the [`IOData`](@ref) container,
 Leontief/Ghosh models, multipliers/linkages/SDA/extraction, environmental extensions,
 Baqaee-Farhi (2019), and the `pymrio`-style MRIO downloaders.
 
@@ -1179,7 +1179,7 @@ Baqaee-Farhi (2019), and the `pymrio`-style MRIO downloaders.
 
 ## v0.5.1
 
-Continuous-time and life-cycle heterogeneous-agent methods: [OLG & Continuous Time](@ref olg_continuous_time)
+Continuous-time and life-cycle heterogeneous-agent methods: [Continuous-Time HJB-KFE Economies](@ref continuous_time_ha) and [Perpetual-Youth OLG Models](@ref perpetual_youth_olg)
 (HJB / Kolmogorov-Forward and Blanchard 1985 perpetual youth),
 and the Huggett (1993) pure-exchange example.
 
@@ -1189,12 +1189,12 @@ and the Huggett (1993) pure-exchange example.
 
 Heterogeneous-agent DSGE and higher-order analysis.
 
-- [Heterogeneous-Agent Economies](@ref heterogeneous_agents): SSJ (Auclert et al. 2021), Reiter (2009), and
+- [Sequence-Space General Equilibrium](@ref sequence_space_jacobian): SSJ (Auclert et al. 2021), Reiter (2009), and
   Krusell-Smith (1998) solvers; EGM/VFI individual solvers; Young (2010) histogram.
 - `Dynare` replication suite (22 models); order ``\geq 2`` unconditional FEVD.
-- Pre-linearized models via `model(linear=true)`; [Perturbation & Linear Solvers](@ref solvers_perturbation) rewrite
+- Pre-linearized models via `model(linear=true)`; [First-Order Linear Perturbation](@ref first_order_perturbation) rewrite
   on a companion-QZ core.
-- [X-13ARIMA-SEATS](@ref filters_seasonal) coverage.
+- [Seasonal Adjustment](@ref seasonal_adjustment) coverage.
 
 ---
 

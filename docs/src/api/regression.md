@@ -1,6 +1,6 @@
-# [Regression, Panel & Causal API](@id api_regression)
+# [Regression Econometrics API](@id api_regression)
 
-Cross-sectional OLS/WLS/IV/2SLS/SUR/3SLS, quantile, penalized, and robust regression; discrete-choice, limited-dependent-variable, count, and rational-inattention logit estimators; panel FE/RE/FD/CRE/AB/BB/IV/logit/probit models; DiD, event-study LP, LP-DiD, HonestDiD, and RDD causal estimators; GMM/SMM; and kernel/LOWESS nonparametrics. See [Linear, IV, Quantile & Systems](@ref linear_iv_systems), [Discrete Choice, LDV & Count](@ref discrete_ldv), [Panel Regression](@ref panel_models), [DiD, Event Studies & RDD](@ref causal_inference), [GMM & SMM](@ref gmm_smm), and [Binscatter & Nonparametrics](@ref nonparametric) for theory and examples.
+Cross-sectional OLS/WLS/IV/2SLS/SUR/3SLS, quantile, penalized, and robust regression; discrete-choice, limited-dependent-variable, count, and rational-inattention logit estimators; panel FE/RE/FD/CRE/AB/BB/IV/PMG/logit/probit models; DiD, event-study LP, LP-DiD, HonestDiD, and RDD causal estimators; GMM/SMM; and binscatter, kernel, LOWESS, and spline nonparametrics. See [Least Squares Regression](@ref ols_wls), [Instrumental Variables Regression](@ref instrumental_variables), [Binary Choice Models](@ref binary_choice), [Censored Regression Models](@ref censored_regression), [Static Linear Panel Models](@ref static_panel), [Dynamic Panel GMM](@ref dynamic_panel_gmm), [Staggered Difference-in-Differences](@ref difference_in_differences), [Generalized Method of Moments](@ref gmm), and [Covariate-Adjusted Binscatter](@ref binscatter) for theory and examples.
 
 ## Exported Public API
 

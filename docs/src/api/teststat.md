@@ -1,6 +1,6 @@
 # [Hypothesis Testing API](@id api_teststat)
 
-Verb-first `test_<name>` hypothesis and specification testing suite: unit roots, long-memory and explosive bubbles, system and residual cointegration, single/multiple/factor structural breaks, first- and second-generation panel tests, and causality, normality, EDF, variance-ratio, LR/LM, ARCH-LM, and regression diagnostics. See [Unit Root, Long Memory & Bubbles](@ref unit_root), [Cointegration Tests](@ref cointegration_tests), [Structural Break Tests](@ref structural_breaks), [Panel Tests](@ref panel_tests), and [Specification Diagnostics](@ref specification_diagnostics) for theory and examples.
+Verb-first `test_<name>` hypothesis and specification testing suite: unit roots, variance ratios, explosive bubbles, system and residual cointegration, parameter stability and multiple structural breaks, first- and second-generation panel tests, and serial correlation, heteroskedasticity, normality, and functional-form diagnostics. See [Classical Unit Root Tests](@ref classical_unit_root), [Explosive Bubble Detection](@ref explosive_bubbles), [System Cointegration Tests](@ref johansen_cointegration), [Multiple Structural Break Dating](@ref multiple_break_dating), [Panel Unit Root Tests](@ref panel_unit_root), [Panel Cointegration Tests](@ref panel_cointegration), and [Serial Correlation Diagnostics](@ref serial_correlation_tests) for theory and examples.
 
 ## Exported Public API
 

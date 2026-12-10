@@ -33,6 +33,8 @@ const LANDING_PAGES = Set(["index.md"])
 
 const GUIDE_PAGES = Set([
     "getting_started.md",
+    "installation.md",
+    "first_workflow.md",
     "choosing_a_model.md",
     "migration_v2.md",
     "dsge_migration_v2.md",
@@ -45,18 +47,19 @@ const GUIDE_PAGES = Set([
 
 const LINE_CAP_EXEMPT_GUIDES = Set(["bibliography.md", "changelog.md"])
 const MIGRATION_PAGES = Set(["migration_v2.md", "dsge_migration_v2.md", "changelog.md"])
-const GRAMMAR_PAGES = Set(["dsl_overview.md"])
+const GRAMMAR_PAGES = Set(["dsl_overview.md", "structural/dsl_overview.md"])
 const REFERENCE_PAGES = Set(["api.md"])
 
 # Legacy-only KWDEFAULT allowlist — emptied once all narrative pages are v2-rewritten.
 const _LEGACY_KWDEFAULT_ALLOW = Set{Tuple{String,String}}()
 
 function page_type(rel::String)
-    startswith(rel, "api/") && return :reference
-    rel in REFERENCE_PAGES  && return :reference
-    rel in LANDING_PAGES    && return :landing
-    rel in GUIDE_PAGES      && return :guide
-    rel in GRAMMAR_PAGES    && return :grammar
+    rn = replace(rel, '\\' => '/')
+    (rn in REFERENCE_PAGES || startswith(rn, "api/")) && return :reference
+    rn in LANDING_PAGES && return :landing
+    (rn in GRAMMAR_PAGES || basename(rn) == "dsl_overview.md") && return :grammar
+    startswith(rn, "getting_started/") && return :guide
+    (rn == "structural/extending_blocks.md" || rn in GUIDE_PAGES || basename(rn) in GUIDE_PAGES) && return :guide
     return :method
 end
 
@@ -94,13 +97,55 @@ function check_docrule!(V::Vector{Violation})
                 "docs/docrule.md must cross-link `docs/$(companion)`"))
         end
     end
+    fenced_dr = fenced_line_set(parse_code_blocks(lines))
     for (ln, l) in enumerate(lines)
         m_tm = match(TRADEMARK_RE, l)
         if m_tm !== nothing
             push!(V, Violation("docs/docrule.md", ln, "DOCRULE",
                 "third-party software trademark `$(m_tm.match)` forbidden in docs/docrule.md"))
         end
+        if !(ln in fenced_dr) && occursin(r"^#{1,3}(?!#)\s+.*&", l)
+            push!(V, Violation("docs/docrule.md", ln, "AMPERSAND_BAN",
+                "`&` forbidden in docs/docrule.md heading (R2)"))
+        end
     end
+end
+
+function check_make_pages_ampersand!(V::Vector{Violation};
+                                     make_path::String=joinpath(DOCS_DIR, "make.jl"))
+    isfile(make_path) || return
+    raw = read(make_path, String)
+    ast = try
+        Meta.parseall(raw; filename=make_path)
+    catch
+        return
+    end
+    function _walk_pages(ex, cur_ln::Int, in_pages::Bool)
+        ex isa Expr || return
+        if (ex.head === :kw || ex.head === :(=)) && !isempty(ex.args) && ex.args[1] === :pages
+            for a in ex.args[2:end]
+                _walk_pages(a, cur_ln, true)
+            end
+            return
+        end
+        if in_pages && ex.head === :call && length(ex.args) == 3 && ex.args[1] === :(=>)
+            lbl = ex.args[2]
+            if lbl isa String && occursin('&', lbl)
+                push!(V, Violation("docs/make.jl", cur_ln, "AMPERSAND_BAN",
+                    "sidebar label `$(lbl)` contains `&` — decompose or use single-theme title (R2)"))
+            end
+        end
+        ln = cur_ln
+        for a in ex.args
+            if a isa LineNumberNode
+                ln = a.line
+            else
+                _walk_pages(a, ln, in_pages)
+            end
+        end
+    end
+    _walk_pages(ast, 1, false)
+    return nothing
 end
 
 # ----------------------------------------------------------------- markdown block parsing
@@ -123,7 +168,7 @@ function parse_code_blocks(text_lines::Vector{String})
             header = strip(t[4:end])
             kind = :other
             name = ""
-            m_se = match(r"^@(setup|example)(?:\s+(\S+))?$", header)
+            m_se = match(r"^@(setup|example)(?:\s+([^\s;]+))?(?:\s*;.*)?$", header)
             if m_se !== nothing
                 kind = m_se.captures[1] == "setup" ? :setup : :example
                 name = m_se.captures[2] === nothing ? "" : String(m_se.captures[2])
@@ -175,7 +220,7 @@ function check_markdown_baseline!(V::Vector{Violation}, rel::String,
     pt = page_type(rel)
     fenced = fenced_line_set(blocks)
 
-    # [H1_ANCHOR] & [H4_BAN]
+    # [H1_ANCHOR], [H4_BAN] & [AMPERSAND_BAN]
     h1_lines = Int[]
     for (ln, l) in enumerate(lines)
         ln in fenced && continue
@@ -183,7 +228,14 @@ function check_markdown_baseline!(V::Vector{Violation}, rel::String,
             push!(h1_lines, ln)
         elseif pt !== :reference && occursin(r"^####+\s+\S", l)
             push!(V, Violation(fpath, ln, "H4_BAN",
-                "H4+ heading forbidden on narrative pages (R2) — flatten to H3 or bold"))
+                "H4+ heading forbidden on narrative pages (R3) — flatten to H3 or bold"))
+        end
+        if !is_legacy && occursin(r"^#{1,3}(?!#)\s+", l)
+            htxt = replace(l, r"^#{1,3}\s+" => "", r"\s*\(@id\s+[^)]+\)\s*$" => "")
+            if occursin('&', htxt)
+                push!(V, Violation(fpath, ln, "AMPERSAND_BAN",
+                    "heading `$(strip(htxt))` contains `&` — use single-theme heading without `&` (R2)"))
+            end
         end
     end
     if isempty(h1_lines)
@@ -223,18 +275,30 @@ function check_markdown_baseline!(V::Vector{Violation}, rel::String,
             "multiple @setup/@example groups: $(join(ug, ", ")) (R8: one group per page)"))
     end
 
-    # [PRINTLN] & [PLACEHOLDER]
+    # [PRINTLN], [PLACEHOLDER] & [NO_TUPLE_DUMP]
     for b in blocks
+        b_raw = join([p[2] for p in b.lines], "\n")
+        allow_warn = occursin(r"#\s*lint:\s*(?:allow-warn|ignore)\b", b_raw)
         for (ln, l) in b.lines
             if b.kind === :example && !occursin(r"#\s*lint:\s*ignore", l) &&
                occursin(r"\bprintln\s*\(", l)
                 push!(V, Violation(fpath, ln, "PRINTLN",
                     "`println` inside `@example` — use `report()` or field access (R8)"))
             end
+            if (b.kind === :example || b.kind === :setup) && !allow_warn &&
+               !occursin(r"#\s*lint:\s*(?:allow-warn|ignore)\b", l) &&
+               (occursin(r"\bwith_log_level\s*\([^)]*:error\b", l) ||
+                occursin(r"\bset_log_level\s*\(\s*:error\b", l))
+                push!(V, Violation(fpath, ln, "NO_TUPLE_DUMP",
+                    "log-level warning masking (`with_log_level(:error)` / `set_log_level(:error)`) forbidden in `@example`/`@setup` (R8)"))
+            end
             if occursin(r"\b(?:TODO|FIXME|XXX)\b", l) || occursin(r"^\s*\.\.\.\s*$", l)
                 push!(V, Violation(fpath, ln, "PLACEHOLDER",
                     "placeholder token inside fenced block (R8)"))
             end
+        end
+        if b.kind === :example && !is_legacy && !occursin(r"#\s*lint:\s*ignore\b", b_raw)
+            _check_no_tuple_dump!(V, fpath, b)
         end
     end
 
@@ -271,21 +335,77 @@ function check_markdown_baseline!(V::Vector{Violation}, rel::String,
     check_kwdefaults!(V, rel, fpath, lines, srcdefaults, is_legacy)
 end
 
+function _is_namedtuple_dump_expr(ex)::Bool
+    ex isa Expr || return false
+    if ex.head === :tuple
+        for a in ex.args
+            if a isa Expr && (a.head === :(=) || a.head === :kw || a.head === :parameters)
+                return true
+            end
+        end
+        return false
+    elseif ex.head === :(=) && length(ex.args) >= 2
+        return _is_namedtuple_dump_expr(ex.args[2])
+    elseif ex.head === :call && !isempty(ex.args)
+        fn = ex.args[1]
+        if fn === :NamedTuple || (fn isa Expr && fn.head === :curly && !isempty(fn.args) && fn.args[1] === :NamedTuple)
+            return true
+        end
+    end
+    return false
+end
+
+function _check_no_tuple_dump!(V::Vector{Violation}, fpath::String, b::CodeBlock)
+    code_lines = [replace(p[2], r"#.*$" => "") for p in b.lines]
+    code_stripped = rstrip(join(code_lines, "\n"))
+    isempty(code_stripped) && return nothing
+    # Trailing `;` suppresses return value display in Documenter `@example`
+    endswith(code_stripped, ';') && return nothing
+    raw_code = join([p[2] for p in b.lines], "\n")
+    parsed = try
+        Meta.parseall(raw_code; filename=fpath)
+    catch
+        return nothing
+    end
+    last_ex = nothing
+    last_ln = b.endline - 1
+    if parsed isa Expr && parsed.head === :toplevel
+        cur_ln = 1
+        for a in parsed.args
+            if a isa LineNumberNode
+                cur_ln = a.line
+            else
+                last_ex = a
+                last_ln = b.startline + max(cur_ln, 1) - 1
+            end
+        end
+    else
+        last_ex = parsed
+    end
+    if last_ex !== nothing && _is_namedtuple_dump_expr(last_ex)
+        push!(V, Violation(fpath, max(b.startline, last_ln), "NO_TUPLE_DUMP",
+            "trailing ad-hoc `NamedTuple` dump in `@example` — display results via `report(...)` (R8)"))
+    end
+    return nothing
+end
+
 const METHOD_SKELETON = [
     "Syntax",
     "Quick Start",
-    "Specification & Usage",
+    "Model Specification",
+    "Empirical Usage",
     "Options",
     "Stored Results",
-    "Methods & Formulas",
+    "Methodology",
     "References",
 ]
 
 const GRAMMAR_SKELETON = [
     "Syntax",
     "Declarations",
-    "Pipeline & Lowering Contract",
-    "Diagnostics & Example",
+    "Compilation Pipeline",
+    "Diagnostics",
+    "Worked Example",
     "References",
 ]
 
@@ -297,7 +417,7 @@ function check_markdown_v2_strict!(V::Vector{Violation}, rel::String,
     fenced = fenced_line_set(blocks)
 
     # [LINE_CAP] (R3)
-    if !(pt === :guide && rel in LINE_CAP_EXEMPT_GUIDES) && length(lines) > 450
+    if !(pt === :guide && basename(rel) in LINE_CAP_EXEMPT_GUIDES) && length(lines) > 450
         push!(V, Violation(fpath, length(lines), "LINE_CAP",
             "page has $(length(lines)) lines (exceeds 450-line cap, R3)"))
     end
@@ -374,8 +494,8 @@ function check_markdown_v2_strict!(V::Vector{Violation}, rel::String,
             push!(V, Violation(fpath, ln, "PAGE_MATH",
                 "bare `\$...\$` math syntax forbidden — use Documenter ``...`` or ```math (R9)"))
         end
-        if ln < ref_line && rel != "bibliography.md"
-            tm_target = (rel in MIGRATION_PAGES) ? stripped : l
+        if ln < ref_line && basename(rel) != "bibliography.md"
+            tm_target = (basename(rel) in MIGRATION_PAGES) ? stripped : l
             m_tm = match(TRADEMARK_RE, tm_target)
             if m_tm !== nothing
                 push!(V, Violation(fpath, ln, "PAGE_TRADEMARK",
@@ -387,7 +507,7 @@ function check_markdown_v2_strict!(V::Vector{Violation}, rel::String,
             push!(V, Violation(fpath, ln, "PAGE_TICKET",
                 "internal ticket/audit ID `$(m_tkt.match)` leaked into documentation (R5)"))
         end
-        if !(rel in MIGRATION_PAGES)
+        if !(basename(rel) in MIGRATION_PAGES)
             m_ver = match(VERSION_NOTE_RE, stripped)
             if m_ver !== nothing
                 push!(V, Violation(fpath, ln, "VERSION_NOTE",
@@ -1113,6 +1233,62 @@ function check_theme_assets!(
     return nothing
 end
 
+const _HTML_WARN_RE = r"(?:^|\n)\s*(?:┌\s*Warning:|Warning:)"
+const _HTML_UNCONVERGED_RE = r"^\s*Converged\s+No\s*$|(?:\s{2,}|^\s*)Converged:?\s+No(?:\s{2,}|\s*$)"m
+
+function _collect_allow_warn_pages()::Set{String}
+    allowed = Set{String}()
+    for rel in collect_pages()
+        fullp = joinpath(SRCDOCS, rel)
+        isfile(fullp) || continue
+        txt = read(fullp, String)
+        if occursin(r"#\s*lint:\s*allow-warn\b", txt)
+            stem = replace(replace(rel, '\\' => '/'), r"\.md$" => "")
+            push!(allowed, stem * ".html")
+            push!(allowed, stem * "/index.html")
+        end
+    end
+    return allowed
+end
+
+function check_built_example_outputs!(
+    V::Vector{Violation};
+    build_dir::String=joinpath(DOCS_DIR, "build"),
+)
+    isdir(build_dir) || return nothing
+    allow_html = _collect_allow_warn_pages()
+    for (root, _, files) in walkdir(build_dir), f in files
+        endswith(f, ".html") || continue
+        fullp = joinpath(root, f)
+        rel_html = replace(relpath(fullp, build_dir), '\\' => '/')
+        rel_html in allow_html && continue
+        frel = "docs/build/" * rel_html
+        html = read(fullp, String)
+        for m in eachmatch(r"<pre\s+class=\"[^\"]*\bdocumenter-example-output\b[^\"]*\"[^>]*>([\s\S]*?)</pre>", html)
+            txt = replace(
+                m.captures[1],
+                r"<[^>]+>" => "",
+                "&lt;" => "<",
+                "&gt;" => ">",
+                "&quot;" => "\"",
+                "&#39;" => "'",
+                "&amp;" => "&",
+            )
+            if occursin(_HTML_WARN_RE, txt)
+                mw = match(r"(?:^|\n)\s*((?:┌\s*Warning:|Warning:)[^\n]*)", txt)
+                wmsg = mw === nothing ? "Warning detected" : strip(mw.captures[1])
+                push!(V, Violation(frel, 1, "EXAMPLE_WARN",
+                    "rendered `.documenter-example-output` contains warning: $(wmsg) (R8)"))
+            end
+            if occursin(_HTML_UNCONVERGED_RE, txt)
+                push!(V, Violation(frel, 1, "EXAMPLE_WARN",
+                    "rendered `.documenter-example-output` contains unconverged table (`Converged  No`, R8)"))
+            end
+        end
+    end
+    return nothing
+end
+
 function run_lint(args::Vector{String}=String[])
     strict_mode = any(a -> a == "--strict", args)
     page_args = filter(a -> !startswith(a, "--"), args)
@@ -1127,7 +1303,9 @@ function run_lint(args::Vector{String}=String[])
     V = Violation[]
 
     !targeted && check_docrule!(V)
+    !targeted && check_make_pages_ampersand!(V)
     !targeted && check_theme_assets!(V)
+    !targeted && check_built_example_outputs!(V)
 
     pending_pages_violating = Set{String}()
     for rel in pages

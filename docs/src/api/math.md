@@ -1,6 +1,6 @@
-# [Numerical & Math Kernels API](@id api_math)
+# [Numerical Kernels API](@id api_math)
 
-Pure-Julia Kalman filter and RTS smoother kernels, Powell Dogleg trust-region root-finder, unified optimization facade, Gauss–Hermite and Gauss–Legendre quadrature, long-run variance and HAC covariance estimators, and rational-inattention linear algebra. See [Diagnostics, Logging & Math](@ref diagnostics_math) and [ARIMA & State-Space](@ref arima_statespace) for theory and examples.
+Pure-Julia Kalman filter and RTS smoother kernels, Powell Dogleg trust-region root-finder, unified optimization facade, Gauss–Hermite and Gauss–Legendre quadrature, long-run variance and HAC covariance estimators, and rational-inattention linear algebra. See [Linear Algebra Kernels](@ref linear_kalman_kernels), [Nonlinear Numerical Solvers](@ref nonlinear_optimization_quadrature), and [Unobserved Components Models](@ref unobserved_components) for theory and examples.
 
 ## Exported Public API
 

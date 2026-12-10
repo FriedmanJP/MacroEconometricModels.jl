@@ -311,6 +311,22 @@ function lp_iv_ar_band(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
         resid_h = model.residuals[i]
 
         for (jj, j) in enumerate(resp_idx)
+            # At h = 0 for the unit-normalized shock variable itself, Y_0[:, shock_var] === endog
+            # identically, so the structural impact response is deterministically 1 without
+            # grid inversion over a zero-residual auxiliary regression.
+            if h == 0 && model.response_vars[j] == model.shock_var
+                bws[i, jj] = bandwidth > 0 ? bandwidth : 1
+                point[i, jj] = one(T)
+                wlo[i, jj] = one(T)
+                whi[i, jj] = one(T)
+                lower[i, jj] = one(T)
+                upper[i, jj] = one(T)
+                sets[i, jj] = Tuple{T,T}[(one(T), one(T))]
+                bounded[i, jj] = true
+                empty_f[i, jj] = false
+                continue
+            end
+
             yv = Vector{T}(view(Y_h, :, j))
 
             # Horizon-scaled HAC lag, chosen PER RESPONSE from that equation's own LP-IV

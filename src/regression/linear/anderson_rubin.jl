@@ -221,9 +221,22 @@ function _ar_stat(y::Vector{T}, Xen::Matrix{T}, W::Matrix{T}, Zb::Matrix{T},
 
     if cov_type === :ols
         df2 > 0 || throw(ArgumentError("n − m must be positive for the homoskedastic AR test"))
+        if dot(gamma, gamma) <= eps(T)^2 && dot(resid, resid) <= eps(T)^2
+            return zero(T), df2, :F
+        end
         s2 = dot(resid, resid) / T(df2)
         stat = dot(gamma, gamma) / (T(q) * s2)
         return stat, df2, :F
+    end
+
+    if cov_type === :cluster
+        clusters === nothing && throw(ArgumentError(
+            "cov_type=:cluster requires the clusters keyword"))
+        length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
+    end
+
+    if dot(gamma, gamma) <= eps(T)^2 && dot(resid, resid) <= eps(T)^2
+        return zero(T), df2, :chisq
     end
 
     if cov_type === :hac
@@ -238,9 +251,6 @@ function _ar_stat(y::Vector{T}, Xen::Matrix{T}, W::Matrix{T}, Zb::Matrix{T},
 
     V = zeros(T, q, q)
     if cov_type === :cluster
-        clusters === nothing && throw(ArgumentError(
-            "cov_type=:cluster requires the clusters keyword"))
-        length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
         uc = unique(clusters)
         G = length(uc)
         G >= 2 || throw(ArgumentError("Need at least 2 clusters, got $G"))

@@ -25,7 +25,10 @@ const BC_DOCS_DIR  = @__DIR__
 const BC_ROOT_DIR  = normpath(joinpath(BC_DOCS_DIR, ".."))
 const BC_SRC_DOCS  = joinpath(BC_DOCS_DIR, "src")
 const BC_CACHE_DIR = joinpath(BC_DOCS_DIR, ".doccache")
-const BC_CACHE_VER = "v2.0-doccache-1"
+const BC_CACHE_VER = "v2.0-doccache-2"
+
+const _BC_WARN_RE = r"(?:^|\n)\s*(?:┌\s*Warning:|Warning:)"
+const _BC_UNCONVERGED_RE = r"^\s*Converged\s+No\s*$|(?:\s{2,}|^\s*)Converged:?\s+No(?:\s{2,}|\s*$)"m
 
 const BC_BLOCK_CAP_SEC = parse(Float64, get(ENV, "DOCS_BLOCK_CAP_SEC", "3.0"))
 
@@ -360,6 +363,8 @@ function evaluate_page_to_cache(
         elseif b.kind === :example
             result = nothing
             buffer = IOBuffer()
+            captured_io = IOBuffer()
+            code_to_run = b.code
             if b.continued
                 continued_buf[sym] = get(continued_buf, sym, "") * "\n" * b.code
             else
@@ -380,6 +385,7 @@ function evaluate_page_to_cache(
                         Core.eval(sandbox, Expr(:global, Expr(:(=), :ans, QuoteNode(c.value))))
                         result = c.value
                         print(buffer, c.output)
+                        print(captured_io, c.output)
                         if c.error
                             return (ok=false, page=rel_page, line=b.startline,
                                     err=sprint(showerror, c.value), slow=slow_blocks,
@@ -401,6 +407,24 @@ function evaluate_page_to_cache(
                 return (ok=false, page=rel_page, line=b.startline,
                         err=sprint(showerror, err), slow=slow_blocks,
                         n_blocks=length(results))
+            end
+            if !b.continued && !occursin(r"#\s*lint:\s*allow-warn\b", code_to_run)
+                cap_str = String(take!(captured_io))
+                plain_str = get(outputs, "text/plain", "")
+                for s_chk in (cap_str, plain_str)
+                    if occursin(_BC_WARN_RE, s_chk)
+                        m_w = match(r"(?:^|\n)\s*((?:┌\s*Warning:|Warning:)[^\n]*)", s_chk)
+                        w_msg = m_w === nothing ? "Warning detected" : strip(m_w.captures[1])
+                        return (ok=false, page=rel_page, line=b.startline,
+                                err="[EXAMPLE_WARN] @example block emitted warning (R8): $(w_msg)",
+                                slow=slow_blocks, n_blocks=length(results))
+                    end
+                    if occursin(_BC_UNCONVERGED_RE, s_chk)
+                        return (ok=false, page=rel_page, line=b.startline,
+                                err="[EXAMPLE_WARN] @example block rendered unconverged estimator (`Converged  No`, R8)",
+                                slow=slow_blocks, n_blocks=length(results))
+                    end
+                end
             end
             push!(results, CachedExampleOutput(b.code, input_code, outputs, dt))
         end
@@ -449,7 +473,7 @@ const _BC_LOOP_PAGES = Set{String}()
 
 function warm_doc_cache!(;
     pages::Union{Nothing,Vector{String}}=nothing,
-    n_workers::Int=parse(Int, get(ENV, "DOCS_WORKERS", string(min(4, max(2, Sys.CPU_THREADS >= 8 ? 4 : Sys.CPU_THREADS))))),
+    n_workers::Int=parse(Int, get(ENV, "DOCS_WORKERS", get(ENV, "CI", "false") == "true" ? "2" : "1")),
     force::Bool=false,
     verify_eval::Bool=false,
     strict_time::Bool=false,
@@ -489,12 +513,20 @@ function warm_doc_cache!(;
         sort!(jobs; by=j -> (j[3] in _BC_HEAVY_PAGES ? 0 : 1, -filesize(j[1])))
         nw = min(max(1, n_workers), length(jobs))
         if nw == 1
-            for (mdfile, cpath, rel) in jobs
+            if !isdefined(Main, :MacroEconometricModels)
+                Core.eval(Main, :(using MacroEconometricModels, DataFrames, Distributions, Random, LinearAlgebra, Statistics))
+            end
+            n_jobs = length(jobs)
+            for (jidx, (mdfile, cpath, rel)) in enumerate(jobs)
                 res = evaluate_page_to_cache(mdfile, cpath, rel; verify_eval=verify_eval)
                 append!(slow_all, res.slow)
                 if !res.ok
+                    @warn "build_cache [$(jidx)/$(n_jobs)] FAIL $(rel):$(res.line)"
                     push!(failures, (res.page, res.line, res.err))
+                elseif jidx % 10 == 0 || jidx == n_jobs
+                    @info "build_cache [$(jidx)/$(n_jobs)] OK ($(rel))"
                 end
+                GC.gc(false)
             end
         else
             loop_jobs = filter(j -> j[3] in _BC_LOOP_PAGES, jobs)
@@ -581,19 +613,34 @@ function warm_doc_cache!(;
         end
     end
 
+    # Load all cached pages into memory for O(1) Documenter ExpanderPipeline lookup
+    # and validate cached outputs against [EXAMPLE_WARN] so no stale cached warnings slip through.
+    empty!(_BC_ACTIVE_CACHE)
+    empty!(_BC_PAGE_CURSORS)
+    for (rel, cpath) in page_keys
+        isfile(cpath) || continue
+        entries = _load_cached_page(cpath)
+        for (bidx, ent) in enumerate(entries)
+            occursin(r"#\s*lint:\s*allow-warn\b", ent.raw_code) && continue
+            plain_str = get(ent.outputs, "text/plain", "")
+            if occursin(_BC_WARN_RE, plain_str)
+                m_w = match(r"(?:^|\n)\s*((?:┌\s*Warning:|Warning:)[^\n]*)", plain_str)
+                w_msg = m_w === nothing ? "Warning detected" : strip(m_w.captures[1])
+                rm(cpath; force=true)
+                push!(failures, (rel, bidx, "[EXAMPLE_WARN] cached @example block (#$(bidx)) emitted warning (R8): $(w_msg)"))
+            elseif occursin(_BC_UNCONVERGED_RE, plain_str)
+                rm(cpath; force=true)
+                push!(failures, (rel, bidx, "[EXAMPLE_WARN] cached @example block (#$(bidx)) rendered unconverged estimator (`Converged  No`, R8)"))
+            end
+        end
+        _BC_ACTIVE_CACHE[normpath(rel)] = entries
+    end
+
     if !isempty(failures)
         for (pg, ln, em) in failures
             @error "build_cache FAILED: docs/src/$(pg):$(ln)\n$(em)"
         end
         error("build_cache: $(length(failures)) page(s) failed execution")
-    end
-
-    # Load all cached pages into memory for O(1) Documenter ExpanderPipeline lookup
-    empty!(_BC_ACTIVE_CACHE)
-    empty!(_BC_PAGE_CURSORS)
-    for (rel, cpath) in page_keys
-        isfile(cpath) || continue
-        _BC_ACTIVE_CACHE[normpath(rel)] = _load_cached_page(cpath)
     end
 
     elapsed = round(time() - t0; digits=2)

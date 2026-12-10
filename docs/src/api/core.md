@@ -1,6 +1,6 @@
 # [Core Infrastructure API](@id api_core)
 
-Core abstract hierarchies, `MacroModelError` diagnostic exceptions, `ScopedValue` logging controls, `StatsAPI` conformance, JLD2 v2 serialization, `ReproManifest` v2 provenance, and `AbstractInformationStructure` primitives. See [Serialization v2 & Reproducibility](@ref serialization_repro) and [Diagnostics, Logging & Math](@ref diagnostics_math) for guides and examples.
+Core abstract hierarchies, `MacroModelError` diagnostic exceptions, `ScopedValue` logging controls, `StatsAPI` conformance, JLD2 v2 serialization, `ReproManifest` v2 provenance, and `AbstractInformationStructure` primitives. See [Model Serialization](@ref model_serialization), [Reproducibility Provenance](@ref reproducibility_provenance), and [Error Taxonomy](@ref error_diagnostics) for guides and examples.
 
 ## Exported Public API
 

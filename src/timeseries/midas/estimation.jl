@@ -218,12 +218,35 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
     # ---- Gauss-Newton SEs on full parameter vector [β; θ] ----
     # f_i(φ) = M_i·β ; ∂f/∂β = M, ∂f/∂θ_l = β₁·(Xlags·Jw)[:,l]
     Jw = _midas_weights_jac(theta, K, weights)
+    if weights === :beta3 && theta[3] <= zero(T)
+        Jw[:, 3] .= zero(T)
+    end
     Jtheta = beta[2] .* (Xlags * Jw)              # n×p
     Jfull = hcat(M, Jtheta)                        # n×(p_lin+p_theta)
     p = size(Jfull, 2)
     dofres = max(n - p, 1)
     sigma2 = ssr / T(dofres)
-    vcov = Matrix{T}(robust_inv(Hermitian(Jfull' * Jfull)) .* sigma2)
+    col_tol = sqrt(eps(T)) * max(norm(M), one(T))
+    active = Bool[norm(@view(Jfull[:, j])) > col_tol for j in 1:p]
+    if weights === :beta3 && theta[3] <= zero(T)
+        active[end] = false
+    end
+    vcov = zeros(T, p, p)
+    if any(active)
+        act_idx = findall(active)
+        Jact = Jfull[:, act_idx]
+        JtJ = Hermitian(Jact' * Jact)
+        # Spectral Gauss-Newton inverse on the identified subspace: projects out
+        # analytical gauge/boundary nullspaces (e.g. normalized `:almon` radial scale
+        # `Jw·θ == 0` or `:beta3` at `(θ₁, θ₂) = (1, 1)` where `base ≡ 1` coincides
+        # with the level floor) while matching `inv(J'J)` on full-rank problems.
+        eig = eigen(JtJ)
+        lam_max = isempty(eig.values) ? zero(T) : maximum(eig.values)
+        eig_tol = sqrt(eps(T)) * max(lam_max, eps(T))
+        inv_vals = T[lam > eig_tol ? one(T) / lam : zero(T) for lam in eig.values]
+        inv_act = eig.vectors * Diagonal(inv_vals) * eig.vectors'
+        vcov[act_idx, act_idx] .= Matrix{T}(Symmetric(inv_act)) .* sigma2
+    end
 
     fitted = M * beta
     best_conv || _warn_nonconvergence("estimate_midas", best_iters, max_iter; metric=best_ssr)

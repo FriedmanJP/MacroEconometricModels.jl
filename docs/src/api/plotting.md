@@ -1,6 +1,6 @@
-# [Visualization & Plotting API](@id api_plotting)
+# [Graphics Engine API](@id api_plotting)
 
-Unified `plot_result` dispatch emitting self-contained interactive HTML and pure-Julia static SVG (`render_svg`), PNG (`render_png`), and PDF (`render_pdf`) via extension-aware `save_plot` and `display_plot`. See [Visualization & PX Export](@ref visualization) for examples and theme options.
+Unified `plot_result` dispatch emitting self-contained interactive HTML and pure-Julia static SVG (`render_svg`), PNG (`render_png`), and PDF (`render_pdf`) via extension-aware `save_plot` and `display_plot`. See [Unified Result Plotting](@ref interactive_plotting) and [Publication Figure Export](@ref publication_figure_export) for examples and theme options.
 
 ## Exported Public API
 

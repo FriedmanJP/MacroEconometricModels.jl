@@ -1,0 +1,177 @@
+# [Parametric Distribution Dynamics](@id parametric_density_dynamics)
+
+Tracking the full cross-sectional wealth distribution dynamically along aggregate business cycles enables direct analysis of wealth inequality, distributional impulse responses, and approximate aggregation accuracy [krusell_smith1998, reiter2009, winberry2018](@cite). **MacroEconometricModels.jl** implements three complementary state-space distribution methods: Reiter's SVD projection over Young histograms (`Reiter(; distribution=:young)`), Winberry's smooth exponential-family parametric density compression (`Reiter(; distribution=:winberry)`, `estimate_winberry`, `fit_parametric_density`), and Krusell–Smith perceived-law-of-motion simulation audited by the Den Haan multi-step forecast accuracy test (`KrusellSmith`, `test_den_haan`).
+
+```@setup param_dist
+using MacroEconometricModels, LinearAlgebra, Random, Statistics
+rng = Xoshiro(2026)
+
+econ_ks = Presets.krusell_smith(; n_a=24, n_e=2, a_max=800.0)
+ss_ks = steady_state(econ_ks; tol=1e-4, max_iter=40)
+ha_ss = ss_ks.block_states[:household]
+```
+
+## Syntax
+
+```julia
+# Reiter histogram and Winberry parametric perturbation
+sol_r = solve(econ::Economy, Reiter(; n_reduced=30, hh_solver=:egm,
+                                    distribution=:young, n_moments=3, n_quad=4); ss=ss)
+dirf  = distribution_irf(sol_r::HADSGESolution, horizon; shock=1, shock_size=1.0)
+ineq  = inequality_irf(sol_r::HADSGESolution, horizon; shock=1, shock_size=1.0)
+
+# Standalone Winberry exponential-family density compression
+fam   = estimate_winberry(ha_ss::HASteadyState; n_moments=3, n_quad=4, max_iter=100, tol=1e-10)
+pd    = fit_parametric_density(moments; bounds=(a_min, a_max),
+                               n_segments=64, n_quad=5, max_iter=100, tol=1e-10)
+q_x, q_w = winberry_quadrature(grid::HAGrid; n_quad=4)
+m_hat = parametric_moments(pd::ParametricDensity, q_x, q_w)
+g_val = parametric_density(pd::ParametricDensity, a_point)
+
+# Krusell-Smith approximate aggregation and Den Haan accuracy audit
+ks    = solve(econ::Economy, KrusellSmith(; T_sim=11000, T_burn=1000,
+                                          max_outer=20, seed=1234); ss=ss)
+dh    = test_den_haan(ks::KrusellSmithSolution; T_sim=10000, burnin=1000,
+                      rho_z=0.95, sigma_z=0.007, seed=nothing, rng=nothing)
+dh    = test_den_haan(sol_r::HADSGESolution; T_sim=2000, burnin=200, T_fit=4000,
+                      rho_z=0.95, sigma_z=0.007, seed=nothing, rng=nothing)
+```
+
+## Quick Start
+
+Fit a Winberry exponential-family density to centered wealth moments over ``[0, 120]`` via globally convergent Newton optimization on the strictly convex log-normalizer:
+
+```@example param_dist
+pd = fit_parametric_density([12.0, 36.0, 40.0]; bounds=(0.0, 120.0), n_quad=5)
+report(pd)
+```
+
+Compress the stationary cross-sectional wealth distribution of the Krusell–Smith economy into a conditional exponential family across income states using `estimate_winberry`:
+
+```@example param_dist
+fam = estimate_winberry(ha_ss; n_moments=3, n_quad=4)
+report(fam)
+```
+
+## Model Specification
+
+In [reiter2009](@citet), linearizing the joint system of Bellman policy equations and Young histogram transition equations ``\mu_{t+1} = \Lambda_t \mu_t`` around the stationary equilibrium produces a high-dimensional linear rational-expectations system whose state vector includes every histogram bin. Projecting distribution deviations onto an ``n_{\text{reduced}}``-dimensional orthonormal SVD basis ``U_r`` preserves the dominant cross-sectional modes while retaining exact reconstruction of full distribution impulse responses ``\Delta \mu_t = U_r \hat{\xi}_t``.
+
+[winberry2018](@citet) replaces the discrete histogram with a low-dimensional smooth exponential-family density for each idiosyncratic productivity state ``j \in \{1, \dots, n_e\}``, pinned down by ``n_m`` conditional centered moments ``(m_{j,1}, m_{j,2}, \dots, m_{j,n_m})``:
+
+```math
+g_j(a) = \exp\!\left(\sum_{k=1}^{n_m} \lambda_{j,k}\,(z_j^k - \mu_{j,k}) - \log Z_j(\lambda_j)\right), \qquad z_j = \frac{a - m_{j,1}}{\sqrt{m_{j,2}}}
+```
+
+where:
+- ``m_{j,1}`` and ``m_{j,2}`` are the conditional mean and variance of assets in productivity state ``j``, with standardized higher moments ``\mu_{j,k} = m_{j,k} / m_{j,2}^{k/2}``,
+- ``\log Z_j(\lambda_j) = \log \int_{\underline{a}}^{\bar{a}} \exp(\sum_k \lambda_{j,k}(z_j^k - \mu_{j,k}))\,\mathrm{d}a`` is the strictly convex log-normalizer integrated via composite Gauss–Legendre quadrature,
+- ``\lambda_j \in \mathbb{R}^{n_m}`` is the unique Lagrange-multiplier vector matching every target moment identically.
+
+In contrast to perturbation around the stationary distribution, [krusell_smith1998](@citet) solves nonlinearly for a low-dimensional log-linear perceived law of motion (PLM) for aggregate capital and audits it with the unanchored multi-step simulation test of [den_haan2010](@citet):
+
+```math
+\log K_{t+1} = b_0 + b_1 \log K_t + b_2 z_t, \qquad \text{DH}_{\max} = 100 \max_{t} \left|\log K_t^{\text{ref}} - \log K_t^{\text{PLM}}\right|
+```
+
+where:
+- ``(b_0, b_1, b_2)`` are the iterated PLM regression coefficients estimated from non-stochastic cross-sectional simulation after discarding `T_burn` periods,
+- ``K_t^{\text{ref}}`` is aggregate capital simulated from the full cross-sectional distribution and ``K_t^{\text{PLM}}`` is generated strictly by iterating the PLM forward from ``K_0`` without re-anchoring to ``K_t^{\text{ref}}``.
+
+## Empirical Usage
+
+### Reiter Distribution Projection
+
+Solve the Krusell–Smith economy using Reiter's SVD projection (`Reiter(; n_reduced=8)`), display the reduced state-space summary, and compute aggregate impulse responses alongside distributional and inequality dynamics (`distribution_irf`, `inequality_irf`):
+
+```@example param_dist
+sol_r = solve(econ_ks, Reiter(; n_reduced=8); ss=ss_ks)
+report(sol_r)
+```
+
+```@example param_dist
+ir_r = irf(sol_r, 10)
+report(ir_r)
+```
+
+```julia
+dirf = distribution_irf(sol_r, 16)
+ineq = inequality_irf(sol_r, 16)
+plot_result(dirf)
+plot_result(ineq)
+```
+
+![Cross-sectional distribution dynamics after a TFP shock](../assets/plots/ha_distribution_dynamics.svg)
+![Cross-sectional distribution dynamics after a TFP shock (dark)](../assets/plots/ha_distribution_dynamics_dark.svg)
+
+![Wealth Gini and percentile impulse responses](../assets/plots/ha_inequality.svg)
+![Wealth Gini and percentile impulse responses (dark)](../assets/plots/ha_inequality_dark.svg)
+
+### Den Haan Forecast Accuracy Audit
+
+For global aggregate-risk accuracy checks, `solve(econ, KrusellSmith(...))` iterates the perceived law of motion against non-stochastic cross-sectional simulation, and `test_den_haan` evaluates the maximum and mean percentage forecast errors over an unanchored horizon (also dispatching directly on `HADSGESolution` to audit linear Reiter solutions):
+
+```@example param_dist
+dh_r = test_den_haan(sol_r; T_sim=400, burnin=80, T_fit=500, rng=rng)
+report(dh_r)
+```
+
+A small maximum Den Haan error ``\text{DH}_{\max}`` confirms that aggregate capital tracks the full cross-sectional wealth distribution closely without drift over hundreds of consecutive quarters [den_haan2010](@cite).
+
+## Options
+
+| Keyword | Type | Default | Description |
+|---|---|---|---|
+| `n_reduced` | `Int` | `30` | Retained state dimension in `Reiter` SVD distribution projection |
+| `hh_solver` | `Symbol` | `:egm` | Household policy solver inside `Reiter` (`:egm` or `:vfi`) |
+| `distribution` | `Symbol` | `:young` | Cross-sectional representation in `Reiter`: `:young` histogram or `:winberry` parametric family |
+| `n_moments` | `Int` | `3` | Conditional centered moments per income state in `estimate_winberry` and `Reiter` (`>= 2`) |
+| `n_quad` | `Int` | `4` (`estimate_winberry`/`Reiter`), `5` (`fit_parametric_density`) | Composite Gauss–Legendre nodes per grid segment |
+| `n_segments` | `Int` | `64` | Number of composite quadrature subintervals in `fit_parametric_density` |
+| `T_sim` | `Int` | `11000` (`KrusellSmith`), `10000` (`test_den_haan(::KrusellSmithSolution)`), `2000` (`test_den_haan(::HADSGESolution)`) | Simulation length for PLM estimation or Den Haan auditing |
+| `T_burn` | `Int` | `1000` | Burn-in periods discarded before PLM regression in `KrusellSmith` |
+| `burnin` | `Int` | `1000` (`KrusellSmithSolution`), `200` (`HADSGESolution`) | Burn-in periods discarded in `test_den_haan` |
+| `T_fit` | `Int` | `4000` | Simulation length used to fit an implied PLM in `test_den_haan(::HADSGESolution)` |
+| `max_outer` | `Int` | `20` | Maximum outer PLM fixed-point iterations in `KrusellSmith` |
+| `seed` | `Int` | `1234` (`KrusellSmith`) | Deterministic PRNG seed for aggregate TFP draws |
+| `rho_z` / `sigma_z` | `Real` | `0.95` / `0.007` | Aggregate productivity persistence and innovation volatility in `test_den_haan` |
+| `tol` | `Real` | `1e-10` (`fit_parametric_density`/`estimate_winberry`) | Moment-matching gradient tolerance |
+
+## Stored Results
+
+| Type | Key Fields | Accessors and Reporting |
+|---|---|---|
+| `HADSGESolution{T}` | `steady_state`, `linear_solution`, `method`, `reduction_basis`, `n_full_states`, `n_reduced`, `explained_variance`, `jacobians`, `C_obs`, `D_obs`, `obs_names` | `report`, `irf`, `fevd`, `simulate`, `distribution_irf`, `inequality_irf`, `test_den_haan` |
+| `WinberryFamily{T}` | `densities::Vector{ParametricDensity{T}}`, `mass::Vector{T}`, `n_moments::Int`, `nodes`, `weights`, `bounds`, `converged::Bool` | `report`, `winberry_histogram` |
+| `ParametricDensity{T}` | `lambda::Vector{T}`, `moments::Vector{T}`, `center::T`, `scale::T`, `log_norm::T`, `residual::T`, `converged::Bool` | `report`, `parametric_density`, `parametric_moments` |
+| `KrusellSmithSolution{T}` | `steady_state`, `plm_coefficients`, `r_squared`, `converged`, `iterations`, `manifest` | `report`, `test_den_haan` |
+| `DenHaanAccuracy{T}` | `aggregate`, `dh_max`, `dh_mean`, `sigma_ref`, `sigma_plm`, `ref_path`, `plm_path`, `T_sim`, `T_burn`, `source` | `report` |
+
+## Methodology
+
+### Convex Log-Normalizer Optimization
+
+Matching ``n_m`` conditional moments with an exponential family is the dual of maximum-entropy density estimation [winberry2018](@cite). Because ``\log Z_j(\lambda_j)`` is smooth and strictly convex with exact analytic gradient ``\nabla \log Z_j = \mathbb{E}_{g_j}[z_j^k] - \mu_{j,k}`` and positive-definite covariance Hessian ``\nabla^2 \log Z_j = \operatorname{Cov}_{g_j}(z_j^k, z_j^\ell)``, damped Newton steps with backtracking line search converge quadratically to machine-precision moment residuals while preserving strict positivity of ``g_j(a)`` everywhere on ``[\underline{a}, \bar{a}]``.
+
+### SVD Distribution Projection
+
+Reiter's method differentiates the coupled policy-distribution residual system around steady state, compresses the distribution perturbation subspace via truncated SVD (`n_reduced`), and solves the resulting reduced linear rational-expectations system by QZ decomposition [reiter2009](@cite). Because `reduction_basis` is stored explicitly on `HADSGESolution`, `distribution_irf` lifts reduced state responses back to the full ``n_a \times n_e \times H`` cross-sectional density and `inequality_irf` computes wealth Gini and quantile (`:p10` through `:p90`) paths analytically.
+
+### Unanchored Multi-Step Forecasting
+
+By contrast, `test_den_haan` evaluates nonlinear accuracy strictly out-of-sample without resetting the PLM state to the true distribution, exposing even tiny persistent drift errors that one-step ``R^2`` diagnostics mask [den_haan2010](@cite).
+
+### Error Diagnostics
+
+- **`SpecificationError`**: raised when invoking `solve(econ, Reiter())` on a multi-population or two-asset economy outside single-population Reiter scope.
+- **`ArgumentError`**: raised when calling `distribution_irf` or `inequality_irf` on an SSJ solution lacking a distribution reduction basis, when calling `test_den_haan` on pure-exchange `:huggett` models, or when `T_sim <= burnin + 10` or `T_fit <= 100`.
+- **`ConvergenceError`**: raised if linearized capital turns non-positive during unanchored simulation.
+
+## References
+
+```@bibliography
+Pages = [@__FILE__]
+Canonical = false
+```
+
+**See also:** [Idiosyncratic Agent Problems](@ref idiosyncratic_agent_blocks), [Sequence-Space General Equilibrium](@ref sequence_space_jacobian), [Continuous-Time HJB-KFE Economies](@ref continuous_time_ha), [First-Order Linear Perturbation](@ref first_order_perturbation), [Structural Macroeconomics API](@ref api_structural).

@@ -1,6 +1,6 @@
-# [Data & Simulation API](@id api_data)
+# [Data Architecture API](@id api_data)
 
-Observation-major data containers (`TimeSeriesData`, `PanelData`, `CrossSectionData`), validation and cleaning (`diagnose`, `fix`), FRED transformation codes, 13 bundled example datasets, and reproducible ground-truth simulators (`dgp_*`, `true_*`). See [Data Containers & Tables](@ref data_containers), [Datasets & Transformations](@ref datasets_transforms), and [Synthetic DGPs](@ref simulation_dgp) for guides and examples.
+Observation-major data containers (`TimeSeriesData`, `PanelData`, `CrossSectionData`), validation and cleaning (`diagnose`, `fix`), FRED transformation codes, 13 bundled example datasets, and reproducible ground-truth simulators (`dgp_*`, `true_*`). See [Time Series Containers](@ref time_series_data), [Panel Data Containers](@ref panel_data), [Cross-Section Containers](@ref cross_section_data), [Tabular Interoperability](@ref tables_interoperability), [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets), [Panel Benchmark Datasets](@ref panel_datasets), [Stationarity Transformations](@ref stationarity_transforms), [Missing Data Imputation](@ref missing_data_imputation), [Time Series Data Generators](@ref dgp_time_series), [Multivariate System Generators](@ref dgp_multivariate), and [Cross-Sectional Causal Generators](@ref dgp_cross_sectional) for guides and examples.
 
 ## Exported Public API
 

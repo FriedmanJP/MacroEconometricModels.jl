@@ -235,6 +235,46 @@ function run_tier1_tests(audit_mode::Bool=false)
                 @test count(v -> v.rule == "CSS_SELECTOR", V4) >= 2
             end
         end
+
+        @testset "1.7 Single-Theme Decomposition & Zero Ampersand Bundling (R1–R2)" begin
+            @test page_type("index.md") === :landing
+            @test page_type("getting_started/installation.md") === :guide
+            @test page_type("getting_started/migration_v2.md") === :guide
+            @test page_type("structural/dsl_overview.md") === :grammar
+            @test page_type("structural/extending_blocks.md") === :guide
+            @test page_type("notation.md") === :guide
+            @test page_type("bibliography.md") === :guide
+            @test page_type("api.md") === :reference
+            @test page_type("api/structural.md") === :reference
+            @test page_type("multivariate/var.md") === :method
+            @test page_type("timeseries/midas.md") === :method
+            @test METHOD_SKELETON == [
+                "Syntax", "Quick Start", "Model Specification", "Empirical Usage",
+                "Options", "Stored Results", "Methodology", "References",
+            ]
+            @test GRAMMAR_SKELETON == [
+                "Syntax", "Declarations", "Compilation Pipeline",
+                "Diagnostics", "Worked Example", "References",
+            ]
+
+            V_make = Violation[]
+            check_make_pages_ampersand!(V_make; make_path=MAKE_JL)
+            @test isempty(V_make)
+
+            amp_headings = Tuple{String,Int,String}[]
+            for rel in disk_pages
+                lines = readlines(joinpath(SRCDOCS, rel))
+                fenced = fenced_line_set(parse_code_blocks(lines))
+                for (idx, line) in enumerate(lines)
+                    idx in fenced && continue
+                    if occursin(r"^#{1,3}(?!#)\s+", line)
+                        htxt = replace(line, r"^#{1,3}\s+" => "", r"\s*\(@id\s+[^)]+\)\s*$" => "")
+                        occursin('&', htxt) && push!(amp_headings, (rel, idx, line))
+                    end
+                end
+            end
+            @test isempty(amp_headings)
+        end
     end
     return nothing
 end
@@ -327,6 +367,37 @@ function run_tier2_tests(audit_mode::Bool=false)
             @test isempty(multigroups)
             @test isempty(println_in_example)
             @test isempty(report_in_static_v2)
+
+            # Negative unit tests for [AMPERSAND_BAN], [NO_TUPLE_DUMP], and [EXAMPLE_WARN]
+            mktempdir() do tmpd
+                bad_make = joinpath(tmpd, "make.jl")
+                write(bad_make, "makedocs(pages = [\"VAR & BVAR\" => \"multivariate/var.md\"])\n")
+                Vm = Violation[]
+                check_make_pages_ampersand!(Vm; make_path=bad_make)
+                @test any(v -> v.rule == "AMPERSAND_BAN", Vm)
+
+                bad_lines = [
+                    "# [Linear & IV](@id bad_slug)",
+                    "```@example grp",
+                    "with_log_level(:error) do; 1 + 1; end",
+                    "(a = 1.0, b = 2.0)",
+                    "```",
+                ]
+                bad_blocks = parse_code_blocks(bad_lines)
+                Vb = Violation[]
+                check_markdown_baseline!(Vb, "regression/bad_slug.md", bad_lines, bad_blocks,
+                                         Dict{String,Set{String}}(), false)
+                @test any(v -> v.rule == "AMPERSAND_BAN", Vb)
+                @test count(v -> v.rule == "NO_TUPLE_DUMP", Vb) >= 2
+
+                bad_html_dir = joinpath(tmpd, "build")
+                mkpath(bad_html_dir)
+                write(joinpath(bad_html_dir, "bad.html"),
+                      "<pre class=\"documenter-example-output\">┌ Warning: Matrix singular\n</pre>")
+                Vh = Violation[]
+                check_built_example_outputs!(Vh; build_dir=bad_html_dir)
+                @test any(v -> v.rule == "EXAMPLE_WARN", Vh)
+            end
         end
     end
     return nothing

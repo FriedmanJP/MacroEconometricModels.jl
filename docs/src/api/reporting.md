@@ -1,6 +1,6 @@
-# [Reporting & Tables API](@id api_reporting)
+# [Publication Reporting API](@id api_reporting)
 
-Symmetric `report([io], x)` rendering across `:text`, `:latex`, and `:html` backends, universal `Tables.jl` sources, `long_table`, `write_csv`, `coef_table`, `point_estimate`/`uncertainty_bounds`, and programmatic academic citations via `refs([io], x)`. See [Reporting, Tables & Citations](@ref reporting_tables) and [How to Cite](@ref citation) for guides and examples.
+Symmetric `report([io], x)` rendering across `:text`, `:latex`, and `:html` backends, universal `Tables.jl` sources, `long_table`, `write_csv`, `coef_table`, `point_estimate`/`uncertainty_bounds`, and programmatic AEA academic citations via `refs([io], x)`. See [Formatted Estimation Tables](@ref estimation_reporting), [Result Table Extraction](@ref tidy_result_tables), [Runtime Method Citations](@ref runtime_citations), and [How to Cite](@ref citation) for guides and examples.
 
 ## Exported Public API
 

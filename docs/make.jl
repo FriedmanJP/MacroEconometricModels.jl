@@ -18,6 +18,7 @@ using DocumenterCitations
 using MacroEconometricModels
 
 include(joinpath(@__DIR__, "build_cache.jl"))
+include(joinpath(@__DIR__, "aea_citations.jl"))
 
 # Sync docs/src/references.bib programmatically from data/references.toml
 sync_references_bib!()
@@ -40,7 +41,7 @@ DocMeta.setdocmeta!(
 
 const BIB = CitationBibliography(
     joinpath(@__DIR__, "src", "references.bib");
-    style=:authoryear,
+    style=:aea,
 )
 
 makedocs(;
@@ -63,100 +64,322 @@ makedocs(;
         edit_link="main",
         assets=["assets/custom.css", "assets/theme-toggle.js"],
         size_threshold=900 * 1024,
-        size_threshold_ignore=["api/multivariate.md", "api/structural.md"],
+        size_threshold_ignore=["api/multivariate.md", "api/structural.md", "bibliography.md"],
         mathengine=Documenter.KaTeX(),
         repolink="https://github.com/FriedmanJP/MacroEconometricModels.jl",
     ),
     pages=[
         "Home" => "index.md",
         "I. Getting Started" => [
-            "Installation & First Workflow" => "getting_started.md",
-            "Choosing a Method" => "choosing_a_model.md",
-            "Upgrading to v2.0.0" => "migration_v2.md",
+            "Onboarding" => [
+                "Installation" => "getting_started/installation.md",
+                "First Empirical Workflow" => "getting_started/first_workflow.md",
+                "Method Selection Guide" => "getting_started/choosing_a_model.md",
+            ],
+            "Version Migration" => [
+                "Release v2.0.0 Migration Guide" => "getting_started/migration_v2.md",
+                "Structural v2.0.0 Migration Cookbook" => "getting_started/dsge_migration_v2.md",
+            ],
         ],
-        "II. Data & Simulation" => [
-            "Data Containers & Tables" => "data_containers.md",
-            "Datasets & Transformations" => "datasets_transforms.md",
-            "Synthetic DGPs" => "simulation_dgp.md",
+        "II. Data Architecture" => [
+            "Typed Data Containers" => [
+                "Time Series Containers" => "data/time_series_data.md",
+                "Panel Data Containers" => "data/panel_data.md",
+                "Cross-Section Containers" => "data/cross_section_data.md",
+                "Tabular Interoperability" => "data/tables_interoperability.md",
+            ],
+            "Benchmark Datasets" => [
+                "Macroeconomic Benchmark Datasets" => "data/macroeconomic_datasets.md",
+                "Panel Benchmark Datasets" => "data/panel_datasets.md",
+            ],
+            "Data Transformations" => [
+                "Stationarity Transformations" => "data/stationarity_transforms.md",
+                "Missing Data Imputation" => "data/missing_data_imputation.md",
+            ],
+            "Synthetic Data Generators" => [
+                "Time Series Data Generators" => "data/dgp_time_series.md",
+                "Multivariate System Generators" => "data/dgp_multivariate.md",
+                "Cross-Sectional Causal Generators" => "data/dgp_cross_sectional.md",
+            ],
         ],
         "III. Univariate Time Series" => [
-            "Filters & Seasonal Adjustment" => "filters_seasonal.md",
-            "Spectral Analysis" => "spectral.md",
-            "ARIMA & State-Space" => "arima_statespace.md",
-            "Univariate Volatility & SV" => "volatility.md",
-            "Nonlinear Time Series" => "nonlinear_ts.md",
-            "ARDL, MIDAS & Cointegrating Reg" => "ardl_midas_cointreg.md",
-            "Forecast Evaluation" => "forecast_evaluation.md",
+            "Trend-Cycle Decomposition" => [
+                "Hodrick-Prescott Filtering" => "timeseries/hp_filter.md",
+                "Band-Pass Filtering" => "timeseries/bandpass_filters.md",
+                "Hamilton Regression Filter" => "timeseries/hamilton_filter.md",
+                "Beveridge-Nelson Decomposition" => "timeseries/beveridge_nelson.md",
+                "Seasonal Adjustment" => "timeseries/seasonal_adjustment.md",
+            ],
+            "Frequency-Domain Analysis" => [
+                "Autocorrelation Analysis" => "timeseries/autocorrelation.md",
+                "Spectral Density Estimation" => "timeseries/spectral_density.md",
+                "Cross-Spectral Analysis" => "timeseries/cross_spectral.md",
+            ],
+            "Autoregressive State-Space Models" => [
+                "ARIMA Models" => "timeseries/arima.md",
+                "Seasonal ARIMA Models" => "timeseries/sarima.md",
+                "Fractional Integration Models" => "timeseries/arfima.md",
+                "Unobserved Components Models" => "timeseries/unobserved_components.md",
+            ],
+            "Conditional Volatility Models" => [
+                "Standard GARCH Models" => "timeseries/arch_garch.md",
+                "Asymmetric GARCH Models" => "timeseries/asymmetric_garch.md",
+                "Long-Memory Volatility Models" => "timeseries/long_memory_garch.md",
+                "GARCH-MIDAS Models" => "timeseries/garch_midas.md",
+                "Stochastic Volatility Models" => "timeseries/stochastic_volatility.md",
+            ],
+            "Regime-Switching Time Series" => [
+                "Threshold Autoregression" => "timeseries/threshold_ar.md",
+                "Smooth-Transition Autoregression" => "timeseries/smooth_transition_ar.md",
+                "Markov-Switching Autoregression" => "timeseries/markov_switching.md",
+            ],
+            "Single-Equation Dynamic Regressions" => [
+                "Autoregressive Distributed Lag Models" => "timeseries/ardl.md",
+                "Nonlinear ARDL Models" => "timeseries/nardl.md",
+                "MIDAS Regression" => "timeseries/midas.md",
+                "Single-Equation Cointegrating Regression" => "timeseries/cointegrating_regression.md",
+            ],
+            "Forecast Evaluation" => [
+                "Point Forecast Accuracy" => "timeseries/forecast_accuracy.md",
+                "Predictive Accuracy Comparison" => "timeseries/predictive_ability_tests.md",
+                "Forecast Calibration" => "timeseries/forecast_calibration.md",
+                "Forecast Combination" => "timeseries/forecast_combination.md",
+            ],
         ],
         "IV. Multivariate Time Series" => [
-            "VAR, BVAR, TVP & Quantile VAR" => "var_bvar.md",
-            "VECM & Panel VAR" => "vecm_pvar.md",
-            "SVAR Identification" => "svar_identification.md",
-            "Statistical & SVARMA Identification" => "statistical_identification.md",
-            "Innovation Accounting" => "innovation_accounting.md",
-            "Local Projections" => "local_projections.md",
-            "Factor Models & FAVAR" => "factor_favar.md",
-            "Mixed-Frequency Nowcasting" => "nowcasting.md",
-            "Multivariate GARCH" => "mgarch.md",
+            "Vector Autoregressions" => [
+                "Reduced-Form Vector Autoregression" => "multivariate/var.md",
+                "Bayesian Vector Autoregression" => "multivariate/bvar.md",
+                "Conditional VAR Forecasting" => "multivariate/conditional_forecasting.md",
+                "Time-Varying Parameter VAR" => "multivariate/tvp_var.md",
+                "Mixed-Frequency Bayesian VAR" => "multivariate/mf_var.md",
+                "Quantile Vector Autoregression" => "multivariate/quantile_var.md",
+            ],
+            "Cointegrated Vector Systems" => [
+                "Vector Error Correction Models" => "multivariate/vecm.md",
+                "Structural VECM" => "multivariate/svec.md",
+            ],
+            "Dynamic Panel Systems" => [
+                "Dynamic Panel VAR" => "multivariate/panel_var.md",
+            ],
+            "Structural Shock Identification" => [
+                "Zero-Restriction SVAR" => "multivariate/svar_zero_restrictions.md",
+                "Sign-Restricted SVAR" => "multivariate/svar_sign_restrictions.md",
+                "Narrative Sign Restrictions" => "multivariate/svar_narrative_restrictions.md",
+                "Proxy SVAR" => "multivariate/svar_proxy.md",
+                "Max-Share FEVD Identification" => "multivariate/svar_max_share.md",
+            ],
+            "Statistical Identification" => [
+                "Non-Gaussian SVAR" => "multivariate/svar_nongaussian.md",
+                "Heteroskedasticity-Based SVAR" => "multivariate/svar_heteroskedastic.md",
+                "Non-Fundamental SVARMA" => "multivariate/svarma.md",
+            ],
+            "Innovation Accounting" => [
+                "Impulse Response Analysis" => "multivariate/impulse_responses.md",
+                "Forecast Error Variance Decomposition" => "multivariate/variance_decomposition.md",
+                "Historical Shock Decomposition" => "multivariate/historical_decomposition.md",
+            ],
+            "Local Projections" => [
+                "Linear Local Projections" => "multivariate/lp_standard.md",
+                "Instrumental Variable Local Projections" => "multivariate/lp_iv.md",
+                "State-Dependent Local Projections" => "multivariate/lp_state_dependent.md",
+                "Smooth Local Projections" => "multivariate/lp_smooth.md",
+                "Propensity-Score Local Projections" => "multivariate/lp_propensity.md",
+                "Structural Local Projections" => "multivariate/lp_structural.md",
+            ],
+            "Factor Models" => [
+                "Static Factor Models" => "multivariate/static_factors.md",
+                "Dynamic Factor Models" => "multivariate/dynamic_factors.md",
+                "Generalized Dynamic Factor Models" => "multivariate/generalized_dfm.md",
+                "Quantile Factor Models" => "multivariate/quantile_factors.md",
+                "Factor-Augmented VAR" => "multivariate/favar.md",
+            ],
+            "Mixed-Frequency Nowcasting" => [
+                "Dynamic Factor Nowcasting" => "multivariate/nowcast_dfm.md",
+                "Mixed-Frequency BVAR Nowcasting" => "multivariate/nowcast_bvar.md",
+                "Bridge Equation Nowcasting" => "multivariate/nowcast_bridge.md",
+                "Nowcast News Decomposition" => "multivariate/nowcast_news.md",
+            ],
+            "Multivariate Volatility" => [
+                "Conditional Correlation GARCH" => "multivariate/dcc_garch.md",
+                "BEKK Covariance GARCH" => "multivariate/bekk_garch.md",
+            ],
         ],
-        "V. Regression, Panel & Causal" => [
-            "Linear, IV, Quantile & Systems" => "linear_iv_systems.md",
-            "Discrete Choice, LDV & Count" => "discrete_ldv.md",
-            "Panel Regression" => "panel_models.md",
-            "DiD, Event Studies & RDD" => "causal_inference.md",
-            "GMM & SMM" => "gmm_smm.md",
-            "Binscatter & Nonparametrics" => "nonparametric.md",
+        "V. Regression Econometrics" => [
+            "Linear Regression" => [
+                "Least Squares Regression" => "regression/ols_wls.md",
+                "Instrumental Variables Regression" => "regression/instrumental_variables.md",
+                "Quantile Regression" => "regression/quantile_regression.md",
+                "Penalized Regression" => "regression/penalized_regression.md",
+                "Outlier-Robust Regression" => "regression/robust_regression.md",
+                "Simultaneous Equation Systems" => "regression/equation_systems.md",
+            ],
+            "Discrete Choice Models" => [
+                "Binary Choice Models" => "regression/binary_choice.md",
+                "Ordered Choice Models" => "regression/ordered_choice.md",
+                "Multinomial Choice Models" => "regression/multinomial_choice.md",
+            ],
+            "Limited Dependent Variables" => [
+                "Censored Regression Models" => "regression/censored_regression.md",
+                "Truncated Regression Models" => "regression/truncated_regression.md",
+                "Sample Selection Models" => "regression/sample_selection.md",
+                "Count Data Regression" => "regression/count_regression.md",
+            ],
+            "Panel Data Regression" => [
+                "Static Linear Panel Models" => "regression/static_panel.md",
+                "Panel Instrumental Variables" => "regression/panel_iv.md",
+                "Dynamic Panel GMM" => "regression/dynamic_panel_gmm.md",
+                "Pooled Mean Group Models" => "regression/pooled_mean_group.md",
+                "Panel Binary Choice Models" => "regression/panel_binary_choice.md",
+            ],
+            "Causal Inference" => [
+                "Staggered Difference-in-Differences" => "regression/difference_in_differences.md",
+                "Event-Study Local Projections" => "regression/event_study_lp.md",
+                "Regression Discontinuity Designs" => "regression/regression_discontinuity.md",
+            ],
+            "Moment Estimation" => [
+                "Generalized Method of Moments" => "regression/gmm.md",
+                "Simulated Method of Moments" => "regression/smm.md",
+            ],
+            "Nonparametric Estimation" => [
+                "Covariate-Adjusted Binscatter" => "regression/binscatter.md",
+                "Kernel Density Estimation" => "regression/kernel_density.md",
+                "Local Polynomial Regression" => "regression/local_polynomial_regression.md",
+                "Spline Series Regression" => "regression/spline_regression.md",
+            ],
         ],
         "VI. Hypothesis Testing" => [
-            "Unit Root, Long Memory & Bubbles" => "unit_root.md",
-            "Cointegration Tests" => "cointegration_tests.md",
-            "Structural Break Tests" => "structural_breaks.md",
-            "Panel Tests" => "panel_tests.md",
-            "Specification Diagnostics" => "specification_diagnostics.md",
+            "Unit Root Testing" => [
+                "Classical Unit Root Tests" => "teststat/classical_unit_root.md",
+                "Break-Robust Unit Root Tests" => "teststat/break_unit_root.md",
+                "Variance Ratio Tests" => "teststat/variance_ratio.md",
+                "Explosive Bubble Detection" => "teststat/explosive_bubbles.md",
+            ],
+            "Cointegration Testing" => [
+                "System Cointegration Tests" => "teststat/johansen_cointegration.md",
+                "Single-Equation Cointegration Tests" => "teststat/residual_cointegration.md",
+                "Regime-Shift Cointegration Tests" => "teststat/regime_shift_cointegration.md",
+            ],
+            "Structural Break Testing" => [
+                "Parameter Instability Tests" => "teststat/parameter_stability.md",
+                "Multiple Structural Break Dating" => "teststat/multiple_break_dating.md",
+            ],
+            "Panel Specification Tests" => [
+                "Panel Unit Root Tests" => "teststat/panel_unit_root.md",
+                "Panel Cointegration Tests" => "teststat/panel_cointegration.md",
+                "Panel Regression Diagnostics" => "teststat/panel_dependence_diagnostics.md",
+            ],
+            "Residual Diagnostics" => [
+                "Serial Correlation Diagnostics" => "teststat/serial_correlation_tests.md",
+                "Heteroskedasticity Diagnostics" => "teststat/heteroskedasticity_tests.md",
+                "Distributional Goodness-of-Fit Tests" => "teststat/normality_tests.md",
+                "Functional Form Diagnostics" => "teststat/functional_form_tests.md",
+            ],
         ],
-        "VII. Structural Macro Models" => [
-            "Macro DSL & Economy IR" => "dsl_overview.md",
-            "Perturbation & Linear Solvers" => "solvers_perturbation.md",
-            "Global, Constrained & PF Solvers" => "solvers_global.md",
-            "Heterogeneous Agents" => "heterogeneous_agents.md",
-            "OLG & Continuous Time" => "olg_continuous_time.md",
-            "Structural Estimation & Filtering" => "structural_estimation.md",
-            "Rational Inattention" => "rational_inattention.md",
-            "Policy Counterfactuals" => "policy_counterfactuals.md",
-            "Extending Blocks & Agents" => "extending_blocks.md",
-            "v1 to v2 Migration Cookbook" => "dsge_migration_v2.md",
+        "VII. Structural Macroeconomics" => [
+            "Modeling Language" => [
+                "Macro Modeling Language" => "structural/dsl_overview.md",
+                "Custom Model Extensions" => "structural/extending_blocks.md",
+            ],
+            "Perturbation Solvers" => [
+                "First-Order Linear Perturbation" => "structural/first_order_perturbation.md",
+                "Higher-Order Pruned Perturbation" => "structural/higher_order_perturbation.md",
+                "State-Space Invertibility Diagnostics" => "structural/abcd_invertibility.md",
+            ],
+            "Global Nonlinear Solvers" => [
+                "Spectral Projection Solvers" => "structural/spectral_projection.md",
+                "Discrete Dynamic Programming" => "structural/discrete_dynamic_programming.md",
+                "Occasionally Binding Constraints" => "structural/occbin.md",
+                "Deterministic Perfect Foresight" => "structural/perfect_foresight.md",
+            ],
+            "Heterogeneous-Agent Economies" => [
+                "Idiosyncratic Agent Problems" => "structural/idiosyncratic_agent_blocks.md",
+                "Sequence-Space General Equilibrium" => "structural/sequence_space_jacobian.md",
+                "Parametric Distribution Dynamics" => "structural/parametric_density_dynamics.md",
+                "Continuous-Time HJB-KFE Economies" => "structural/continuous_time_ha.md",
+            ],
+            "Overlapping-Generations Economies" => [
+                "Perpetual-Youth OLG Models" => "structural/perpetual_youth_olg.md",
+                "Finite-Cohort Life-Cycle OLG" => "structural/lifecycle_olg.md",
+            ],
+            "Rational Inattention" => [
+                "Linear-Quadratic-Gaussian Attention" => "structural/lqg_rational_inattention.md",
+                "General-Equilibrium Attention" => "structural/equilibrium_attention.md",
+                "Dynamic Rational Inattention" => "structural/dynamic_attention.md",
+            ],
+            "Structural Estimation" => [
+                "State-Space Likelihood Estimation" => "structural/state_space_likelihood.md",
+                "Sequential Monte Carlo Estimation" => "structural/sequential_monte_carlo.md",
+                "DSGE-VAR Prior Estimation" => "structural/dsge_var.md",
+                "Impulse-Response Minimum-Distance Estimation" => "structural/impulse_response_matching.md",
+            ],
+            "Policy Counterfactuals" => [
+                "Sequence-Space Policy Counterfactuals" => "structural/sequence_space_counterfactuals.md",
+                "Optimal Policy Perturbations" => "structural/optimal_policy_perturbations.md",
+                "Multi-Model Robust Counterfactuals" => "structural/model_bank_counterfactuals.md",
+            ],
         ],
-        "VIII. Input-Output Analysis" => [
-            "Classical, Regional & Environmental" => "io_classical_env.md",
-            "MRIO & GVC Accounting" => "io_mrio.md",
-            "Production Networks (Baqaee-Farhi)" => "io_baqaee_farhi.md",
-            "Official IO Data & Balancing" => "io_data.md",
+        "VIII. Input-Output Economics" => [
+            "Classical Input-Output Models" => [
+                "Leontief Demand-Driven Analysis" => "io/leontief_demand.md",
+                "Supply-Side Price Pass-Through" => "io/ghosh_price_models.md",
+                "Sectoral Linkage Analysis" => "io/sectoral_linkages.md",
+                "Environmentally Extended Accounts" => "io/environmental_accounts.md",
+                "Structural Decomposition Analysis" => "io/structural_decomposition.md",
+            ],
+            "Multi-Regional Trade Accounting" => [
+                "Multi-Regional Input-Output Systems" => "io/mrio_systems.md",
+                "Global Value Chain Decomposition" => "io/gvc_decomposition.md",
+            ],
+            "Nonlinear Production Networks" => [
+                "Macroeconomic Production Networks" => "io/baqaee_farhi_aggregation.md",
+                "Nonlinear Network Equilibrium" => "io/nonlinear_network_equilibrium.md",
+                "Distorted Network Misallocation" => "io/network_misallocation.md",
+            ],
+            "Official Table Acquisition" => [
+                "Official Input-Output Databases" => "io/official_io_databases.md",
+                "Biproportional Matrix Balancing" => "io/matrix_balancing.md",
+            ],
         ],
-        "IX. Reporting, Plotting & Core" => [
-            "Reporting, Tables & Citations" => "reporting_tables.md",
-            "Visualization & PX Export" => "visualization.md",
-            "Serialization v2 & Reproducibility" => "serialization_repro.md",
-            "Diagnostics, Logging & Math" => "diagnostics_math.md",
+        "IX. Runtime Infrastructure" => [
+            "Publication Reporting" => [
+                "Formatted Estimation Tables" => "infrastructure/estimation_reporting.md",
+                "Result Table Extraction" => "infrastructure/tidy_result_tables.md",
+                "Runtime Method Citations" => "infrastructure/runtime_citations.md",
+            ],
+            "Graphics Engine" => [
+                "Unified Result Plotting" => "infrastructure/interactive_plotting.md",
+                "Publication Figure Export" => "infrastructure/publication_figure_export.md",
+            ],
+            "Core Runtime" => [
+                "Model Serialization" => "infrastructure/model_serialization.md",
+                "Reproducibility Provenance" => "infrastructure/reproducibility_provenance.md",
+                "Error Taxonomy" => "infrastructure/error_diagnostics.md",
+            ],
+            "Numerical Kernels" => [
+                "Linear Algebra Kernels" => "infrastructure/linear_kalman_kernels.md",
+                "Nonlinear Numerical Solvers" => "infrastructure/nonlinear_optimization_quadrature.md",
+            ],
         ],
-        "Project" => [
+        "X. Project Reference" => [
             "Notation" => "notation.md",
             "Bibliography" => "bibliography.md",
             "Changelog" => "changelog.md",
             "How to Cite" => "citation.md",
         ],
-        "API Reference" => [
+        "XI. API Reference" => [
             "Overview" => "api.md",
             "Core Infrastructure" => "api/core.md",
-            "Numerical & Math Kernels" => "api/math.md",
-            "Data & Simulation" => "api/data.md",
+            "Numerical Kernels" => "api/math.md",
+            "Data Architecture" => "api/data.md",
             "Univariate Time Series" => "api/timeseries.md",
             "Multivariate Time Series" => "api/multivariate.md",
-            "Regression, Panel & Causal" => "api/regression.md",
+            "Regression Econometrics" => "api/regression.md",
             "Hypothesis Testing" => "api/teststat.md",
-            "Structural Macro Models" => "api/structural.md",
+            "Structural Macroeconomics" => "api/structural.md",
             "Input-Output Analysis" => "api/io.md",
-            "Reporting & Tables" => "api/reporting.md",
-            "Visualization & Plotting" => "api/plotting.md",
+            "Publication Reporting" => "api/reporting.md",
+            "Graphics Engine" => "api/plotting.md",
         ],
     ],
     checkdocs=(IS_CI || DOCS_DRAFT) ? :exports : :none,
@@ -208,7 +431,7 @@ function _compact_search_index!(build_dir::AbstractString)
         isempty(txt) && continue
         txt = replace(txt, r"[─│┌┐└┘├┤┬┴┼═║╔╗╚╝╠╣╦╩╬]+" => " ")
         txt = strip(replace(txt, r"\s+" => " "))
-        max_chars = get(entry, "category", "") == "section" ? 240 : 280
+        max_chars = get(entry, "category", "") == "section" ? 180 : 220
         if length(txt) > max_chars
             cut = first(txt, max_chars)
             sp = findlast(' ', cut)
