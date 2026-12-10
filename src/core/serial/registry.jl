@@ -499,6 +499,11 @@ const _SERIALIZABLE_TYPES = Dict{String,Type}(
     "CTTwoAssetGE"                  => CTTwoAssetGE,
     "CTTwoAssetTransition"          => CTTwoAssetTransition,
     "EndogenousMarkovHAAgentBlock"  => EndogenousMarkovHAAgentBlock,
+    "EndogenousPricingBlock"        => EndogenousPricingBlock,
+    "SovereignDefaultSolution"      => SovereignDefaultSolution,
+    "SovereignMoments"              => SovereignMoments,
+    "DebtLafferCurve"               => DebtLafferCurve,
+    "SovereignEventStudy"           => SovereignEventStudy,
 )
 
 # Exported concrete structs that are not top-level `save_model` targets, with a
@@ -619,6 +624,12 @@ const _SERIALIZATION_EXCLUDED = Dict{String,String}(
     "UniformProcess" => "nested stochastic process config in AgentBlockIR, not a top-level save_model target",
     "TwoStateEmployment" => "nested endogenous stochastic process config, not a top-level save_model target",
     "MarkovTransition" => "nested endogenous stochastic process config, not a top-level save_model target",
+    "ArellanoCost" => "nested sovereign default primitive config in EndogenousPricingBlock, not a top-level save_model target",
+    "QuadraticCost" => "nested sovereign default primitive config in EndogenousPricingBlock, not a top-level save_model target",
+    "ProportionalCost" => "nested sovereign default primitive config in EndogenousPricingBlock, not a top-level save_model target",
+    "CallableDefaultCost" => "nested sovereign default primitive config in EndogenousPricingBlock, not a top-level save_model target",
+    "RiskNeutralLender" => "nested sovereign default primitive config in EndogenousPricingBlock, not a top-level save_model target",
+    "RiskAverseLender" => "nested sovereign default primitive config in EndogenousPricingBlock, not a top-level save_model target",
     "CompiledEconomy" => "transient compiled artifact rebuilt from EconomyIR on load",
     "PackedKernel" => "transient bytecode kernel rebuilt from EconomyIR on load",
     "PartitionedLikelihood" => "transient compiled likelihood evaluator holding runtime closures",

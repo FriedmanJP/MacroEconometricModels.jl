@@ -158,6 +158,18 @@ register_contract!(:structural_ha, "EndogenousMarkovHAAgentBlock", () -> begin
         ip, grid, proc, Dict{Symbol,Float64}(:r_ss => 0.005, :w_ss => 1.0),
         FullInformation(), 1e-4)
 end)
+
+const _CAT_SOV_BLK = Base.OncePerProcess() do
+    EndogenousPricingBlock(; name=:sov_cat, n_b=21, b_min=-0.4, b_max=0.05, n_y=5,
+                           max_iter=40, tol=1e-4, howard_steps=5)
+end
+const _CAT_SOV_SOL = Base.OncePerProcess(() -> solve(_CAT_SOV_BLK()))
+
+register_contract!(:structural_ha, "EndogenousPricingBlock", _CAT_SOV_BLK)
+register_contract!(:structural_ha, "SovereignDefaultSolution", _CAT_SOV_SOL)
+register_contract!(:structural_ha, "SovereignMoments", () -> sovereign_moments(_CAT_SOV_SOL(); T_sim=400, burnin=50, n_paths=1, seed=1))
+register_contract!(:structural_ha, "DebtLafferCurve", () -> debt_laffer_curve(_CAT_SOV_SOL()))
+register_contract!(:structural_ha, "SovereignEventStudy", () -> default_event_study(_CAT_SOV_SOL(); pre_window=4, post_window=4, T_sim=800, burnin=50, seed=1))
 register_contract!(:structural_ha, "CTTwoAsset", _CAT_CT2)
 register_contract!(:structural_ha, "CTTwoAssetSolution", () -> _CAT_CT2_GE().solution)
 register_contract!(:structural_ha, "CTTwoAssetGE", _CAT_CT2_GE; serial_mode=:full)

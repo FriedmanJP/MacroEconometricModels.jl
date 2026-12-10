@@ -135,6 +135,11 @@ export EndogenousMarkovHAAgentBlock
 export cobb_douglas_matching_block, drw_matching_block, check_matching_probabilities
 export dmp_labor_flow_block, dmp_job_creation_block
 export nash_wage_block, hall_wage_norm_block, gertler_trigari_wage_block, cet_alternating_offer_wage_block
+export AbstractDefaultCost, ArellanoCost, QuadraticCost, ProportionalCost, CallableDefaultCost, default_output
+export AbstractLenderKernel, RiskNeutralLender, RiskAverseLender
+export EndogenousPricingBlock, SovereignDefaultSolution
+export SovereignMoments, sovereign_moments, DebtLafferCurve, debt_laffer_curve
+export SovereignEventStudy, default_event_study
 export MultiBlockSteadyState, SSJEconomySolution, EconomyTransition
 export Presets
 # Pillar 8 Orthogonal Empirical Layer: @priors, @observe & EstimationProblem (DSL-04, #1000)

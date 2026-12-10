@@ -34,6 +34,9 @@ architecture with shared aggregate blocks and unified parameter storage.
 - Search-and-Matching & HANK-SAM Labor Markets:
   [`Presets.dmp_shimer_2005`](@ref), [`Presets.dmp_hagedorn_manovskii_2008`](@ref),
   [`Presets.cet_2016_sam`](@ref), [`Presets.hank_sam_gkn`](@ref)
+- Sovereign Default & Endogenous Bond Pricing:
+  [`Presets.arellano_2008`](@ref), [`Presets.chatterjee_eyigungor_2012`](@ref),
+  [`Presets.hatchondo_martinez_2009`](@ref)
 """
 module Presets
 
@@ -49,6 +52,8 @@ import ..MacroEconometricModels:
     EndogenousMarkovHAAgentBlock, TwoStateEmployment, discretize_process, block_steady_state,
     cobb_douglas_matching_block, drw_matching_block, dmp_labor_flow_block,
     dmp_job_creation_block, nash_wage_block, cet_alternating_offer_wage_block,
+    EndogenousPricingBlock, ArellanoCost, QuadraticCost, ProportionalCost,
+    RiskNeutralLender, RiskAverseLender, _build_sovereign_income,
     CTAiyagari, CTTwoAsset, LifeCycleOLG,
     _lc_cohort_mass, _lc_labor,
     DCEGMFirm, dcegm_retirement_model,
@@ -62,6 +67,7 @@ include("ez_presets.jl")
 include("sticky_info_presets.jl")
 include("ge_ri_presets.jl")
 include("sam_presets.jl")
+include("sovereign_presets.jl")
 
 export krusell_smith, one_asset_hank, two_asset_hank, huggett,
        khan_thomas, bewley_banks, dcegm_retirement,
@@ -71,6 +77,7 @@ export krusell_smith, one_asset_hank, two_asset_hank, huggett,
        mankiw_reis_2002, mankiw_reis_2007, trabandt_2007,
        mackowiak_wiederholt_2015, afrouzi_yang_2021, woodford_2003, hank_ri,
        dmp_shimer_2005, dmp_hagedorn_manovskii_2008, cet_2016_sam, hank_sam_gkn,
+       arellano_2008, chatterjee_eyigungor_2012, hatchondo_martinez_2009,
        cobb_douglas_firm_block, two_asset_firm_block,
        asset_market_block, bond_market_block, two_asset_market_block,
        kt_wage_clearing_block, credit_market_block
