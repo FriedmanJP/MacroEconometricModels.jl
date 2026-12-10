@@ -23,12 +23,15 @@ architecture with shared aggregate blocks and unified parameter storage.
 - Representative-Agent DSGE & Rational Inattention:
   [`Presets.smets_wouters_2007`](@ref), [`Presets.sims_2003`](@ref),
   [`Presets.luo_2008`](@ref), [`Presets.mackowiak_wiederholt_2009`](@ref)
+- Recursive Epstein–Zin & Macro-Finance:
+  [`Presets.caldara_ez_rbc`](@ref), [`Presets.bansal_yaron_2004`](@ref),
+  [`Presets.rudebusch_swanson_2012`](@ref), [`Presets.basu_bundick_2017`](@ref)
 """
 module Presets
 
 import ..MacroEconometricModels:
     AbstractInformationStructure, FullInformation, Shannon,
-    EquationBlock, Economy, InformationDecl, OptimizeIR, ConstraintIR,
+    EquationBlock, Economy, InformationDecl, OptimizeIR, EpsteinZinIR, ConstraintIR,
     SymExpr, parse_symexpr, sym_const, sym_ident,
     IndividualProblem, HAGrid, IncomeProcess,
     _crra_utility, _unit_mean_lognormal_income, _huggett_income,
@@ -44,11 +47,13 @@ include("common.jl")
 include("ha_presets.jl")
 include("ct_olg_presets.jl")
 include("ra_ri_presets.jl")
+include("ez_presets.jl")
 
 export krusell_smith, one_asset_hank, two_asset_hank, huggett,
        khan_thomas, bewley_banks, dcegm_retirement,
        continuous_aiyagari, kmv_two_asset, blanchard_olg, lifecycle_olg,
        smets_wouters_2007, sims_2003, luo_2008, mackowiak_wiederholt_2009,
+       caldara_ez_rbc, bansal_yaron_2004, rudebusch_swanson_2012, basu_bundick_2017,
        cobb_douglas_firm_block, two_asset_firm_block,
        asset_market_block, bond_market_block, two_asset_market_block,
        kt_wage_clearing_block, credit_market_block

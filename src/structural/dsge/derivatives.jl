@@ -73,32 +73,249 @@ function _stacked_residual(spec::_CompiledSpec{T}) where {T}
 end
 
 """
+    _equation_active_indices(spec::_CompiledSpec{T}) -> Vector{Vector{Int}}
+
+Return for each equation `i ∈ 1:n` the sorted active argument indices inside the
+stacked vector `v = [y_t; y_lag; y_lead; ε]` of length `N = 3n + n_ε`.
+
+When `spec` was compiled from a v2.0 `EconomyIR` (`spec.compiled !== nothing`),
+reads exact compile-time boolean incidence `(S_cur, S_lag, S_lead, S_shock)`
+propagated through `spec.shock_L`. For small uncompiled specs (`N <= 30`),
+retains all `1:N` indices to preserve exactness for arbitrary closures.
+"""
+function _equation_active_indices(spec::_CompiledSpec{T}) where {T}
+    n = spec.n_endog
+    n_ε = spec.n_exog
+    N = 3n + n_ε
+    ce = spec.compiled
+    if ce !== nothing && length(ce.endog) == n && length(ce.exog) == n_ε &&
+       size(ce.sparsity.S_cur) == (n, n)
+        sp = ce.sparsity
+        Lc = spec.shock_L
+        has_L = Lc !== nothing && size(Lc) == (n_ε, n_ε)
+        active = Vector{Vector{Int}}(undef, n)
+        for i in 1:n
+            act = Int[]
+            for j in 1:n
+                sp.S_cur[i, j] && push!(act, j)
+            end
+            for j in 1:n
+                sp.S_lag[i, j] && push!(act, n + j)
+            end
+            for j in 1:n
+                sp.S_lead[i, j] && push!(act, 2n + j)
+            end
+            for j in 1:n_ε
+                is_act = if !has_L
+                    sp.S_shock[i, j]
+                else
+                    any(m -> sp.S_shock[i, m] && !iszero(Lc[m, j]), 1:n_ε)
+                end
+                is_act && push!(act, 3n + j)
+            end
+            active[i] = act
+        end
+        return active
+    end
+    return [collect(1:N) for _ in 1:n]
+end
+
+struct _TapeEqEval{T<:AbstractFloat}
+    kernel::TapeKernel
+    θ::Vector{T}
+    L::Matrix{T}
+    is_id_L::Bool
+    n::Int
+    n_ε::Int
+end
+
+function (ev::_TapeEqEval{T})(v::AbstractVector{S}) where {T,S<:Real}
+    nn = ev.n
+    ne = ev.n_ε
+    y_t    = @view v[1:nn]
+    y_lag  = @view v[(nn + 1):(2nn)]
+    y_lead = @view v[(2nn + 1):(3nn)]
+    ε_raw  = @view v[(3nn + 1):(3nn + ne)]
+    ε_eff  = ev.is_id_L ? ε_raw : (ev.L * ε_raw)
+    F = Vector{S}(undef, 1)
+    regs = Vector{S}(undef, ev.kernel.n_regs)
+    residual!(F, ev.kernel, y_t, y_lag, y_lead, ε_eff, ev.θ; regs=regs)
+    return F[1]
+end
+
+struct _SliceEval{E,T<:AbstractFloat}
+    eval::E
+    act::Vector{Int}
+    v_base::Vector{T}
+end
+
+function (se::_SliceEval)(u::AbstractVector{S}) where {S<:Real}
+    v = Vector{S}(se.v_base)
+    act = se.act
+    @inbounds for m in eachindex(act)
+        v[act[m]] = u[m]
+    end
+    return se.eval(v)
+end
+
+struct _HessVecEval{E,T<:AbstractFloat}
+    slice::_SliceEval{E,T}
+end
+
+function (hv::_HessVecEval)(u::AbstractVector)
+    cfg = ForwardDiff.HessianConfig(hv.slice, u, ForwardDiff.Chunk{1}())
+    return vec(ForwardDiff.hessian(hv.slice, u, cfg))
+end
+
+"""
+    _per_eq_residual_evaluators(spec::_CompiledSpec{T}) -> Vector
+
+Build fast single-equation residual evaluators `eval_i(v)` where `v = [y_t; y_lag; y_lead; ε]`.
+When `spec.compiled !== nothing`, compiles an individual 1-output `TapeKernel` per equation
+wrapped in a single concrete `_TapeEqEval{T}` struct so nested `ForwardDiff` compiles only once.
+"""
+function _per_eq_residual_evaluators(spec::_CompiledSpec{T}) where {T}
+    n = spec.n_endog
+    n_ε = spec.n_exog
+    ce = spec.compiled
+    if ce !== nothing && length(ce.endog) == n && length(ce.exog) == n_ε
+        eqs_ir = ce.lowered_ir.blocks[1].equations
+        if length(eqs_ir) == n
+            θ_full = T[T(spec.param_values[p]) for p in ce.partition.all_params]
+            Lc = spec.shock_L === nothing ? Matrix{T}(I, n_ε, n_ε) : Matrix{T}(spec.shock_L)
+            is_id_L = (n_ε == 0) || (Lc == Matrix{T}(I, n_ε, n_ε))
+            np = length(θ_full)
+            evals = Vector{_TapeEqEval{T}}(undef, n)
+            for i in 1:n
+                ki = compile_tape(
+                    SymExpr[residual_expr(eqs_ir[i])],
+                    ce.endog_index, ce.exog_index, ce.param_index;
+                    n_endog=n, n_exog=n_ε, n_params=np,
+                )
+                evals[i] = _TapeEqEval{T}(ki, θ_full, Lc, is_id_L, n, n_ε)
+            end
+            return evals
+        end
+    end
+    θ = spec.param_values
+    fns = spec.residual_fns
+    return Function[
+        let f_i = fns[i], θ_loc = θ, nn = n, ne = n_ε
+            function (v)
+                y_t    = v[1:nn]
+                y_lag  = v[(nn + 1):(2nn)]
+                y_lead = v[(2nn + 1):(3nn)]
+                ε      = v[(3nn + 1):(3nn + ne)]
+                return f_i(y_t, y_lag, y_lead, ε, θ_loc)
+            end
+        end
+        for i in 1:n
+    ]
+end
+
+"""
+    _sparse_hessian_entries(spec::_CompiledSpec{T}, y_ss::AbstractVector{T}) -> Vector{Tuple{Int,Int,Int,T}}
+
+Compute all nonzero second-derivative entries `(eq, a, b, val)` of `∂²R_eq / ∂v_a ∂v_b`
+using per-equation active-slice `ForwardDiff.hessian` (`O(∑_i k_i²)` instead of `O(n·N²)`).
+"""
+function _sparse_hessian_entries(spec::_CompiledSpec{T}, y_ss::AbstractVector{T}) where {T}
+    n = spec.n_endog
+    n_ε = spec.n_exog
+    v0 = vcat(Vector{T}(y_ss), Vector{T}(y_ss), Vector{T}(y_ss), zeros(T, n_ε))
+    active = _equation_active_indices(spec)
+    evals = _per_eq_residual_evaluators(spec)
+    entries = Tuple{Int,Int,Int,T}[]
+
+    for i in 1:n
+        act = active[i]
+        k = length(act)
+        k == 0 && continue
+        u0 = v0[act]
+        sl = _SliceEval(evals[i], act, v0)
+        cfg = ForwardDiff.HessianConfig(sl, u0, ForwardDiff.Chunk{1}())
+        Hi = ForwardDiff.hessian(sl, u0, cfg)
+        @inbounds for a in 1:k
+            ga = act[a]
+            for b in 1:k
+                val = T(Hi[a, b])
+                iszero(val) && continue
+                push!(entries, (i, ga, act[b], val))
+            end
+        end
+    end
+    return entries
+end
+
+"""
+    _sparse_third_entries(spec::_CompiledSpec{T}, y_ss::AbstractVector{T}) -> Vector{Tuple{Int,Int,Int,Int,T}}
+
+Compute all nonzero third-derivative entries `(eq, a, b, c, val)` of `∂³R_eq / ∂v_a ∂v_b ∂v_c`
+using per-equation active-slice nested `ForwardDiff` (`O(∑_i k_i³)` instead of `O(n·N³)`).
+"""
+function _sparse_third_entries(spec::_CompiledSpec{T}, y_ss::AbstractVector{T}) where {T}
+    n = spec.n_endog
+    n_ε = spec.n_exog
+    v0 = vcat(Vector{T}(y_ss), Vector{T}(y_ss), Vector{T}(y_ss), zeros(T, n_ε))
+    active = _equation_active_indices(spec)
+    evals = _per_eq_residual_evaluators(spec)
+    entries = Tuple{Int,Int,Int,Int,T}[]
+
+    for i in 1:n
+        act = active[i]
+        k = length(act)
+        k == 0 && continue
+        u0 = v0[act]
+        sl = _SliceEval(evals[i], act, v0)
+        hv = _HessVecEval(sl)
+        jcfg = ForwardDiff.JacobianConfig(hv, u0, ForwardDiff.Chunk{1}())
+        D3flat = ForwardDiff.jacobian(hv, u0, jcfg)
+        D3i = reshape(D3flat, k, k, k)
+        @inbounds for a in 1:k
+            ga = act[a]
+            for b in 1:k
+                gb = act[b]
+                for c in 1:k
+                    val = T(D3i[a, b, c])
+                    iszero(val) && continue
+                    push!(entries, (i, ga, gb, act[c], val))
+                end
+            end
+        end
+    end
+    return entries
+end
+
+"""
     _full_hessian(spec, y_ss) → Array{T,3}    # n × N × N,  N = 3·n_endog + n_exog
 
-Exact second-derivative tensor `∂²R_i/∂v_a ∂v_b` of the stacked residual via nested ForwardDiff.
+Exact second-derivative tensor `∂²R_i/∂v_a ∂v_b` of the stacked residual via
+per-equation sparse active-slice `ForwardDiff`.
 """
 function _full_hessian(spec::_CompiledSpec{T}, y_ss::AbstractVector{T}) where {T}
     n = spec.n_endog
     N = 3n + spec.n_exog
-    R = _stacked_residual(spec)
-    v0 = vcat(y_ss, y_ss, y_ss, zeros(T, spec.n_exog))
-    Hflat = ForwardDiff.jacobian(v -> vec(ForwardDiff.jacobian(R, v)), v0)   # (n·N) × N
-    reshape(Hflat, n, N, N)
+    Hfull = zeros(T, n, N, N)
+    for (eq, a, b, val) in _sparse_hessian_entries(spec, y_ss)
+        @inbounds Hfull[eq, a, b] = val
+    end
+    return Hfull
 end
 
 """
     _full_third(spec, y_ss) → Array{T,4}      # n × N × N × N
 
-Exact third-derivative tensor `∂³R_i/∂v_a ∂v_b ∂v_c` via triply-nested ForwardDiff.
+Exact third-derivative tensor `∂³R_i/∂v_a ∂v_b ∂v_c` via per-equation sparse
+active-slice nested `ForwardDiff`.
 """
 function _full_third(spec::_CompiledSpec{T}, y_ss::AbstractVector{T}) where {T}
     n = spec.n_endog
     N = 3n + spec.n_exog
-    R = _stacked_residual(spec)
-    v0 = vcat(y_ss, y_ss, y_ss, zeros(T, spec.n_exog))
-    D3flat = ForwardDiff.jacobian(
-        v -> vec(ForwardDiff.jacobian(w -> vec(ForwardDiff.jacobian(R, w)), v)), v0)  # (n·N²) × N
-    reshape(D3flat, n, N, N, N)
+    D3full = zeros(T, n, N, N, N)
+    for (eq, a, b, c, val) in _sparse_third_entries(spec, y_ss)
+        @inbounds D3full[eq, a, b, c] = val
+    end
+    return D3full
 end
 
 """

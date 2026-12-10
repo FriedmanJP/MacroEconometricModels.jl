@@ -102,7 +102,7 @@ export ExpectationNode, SymExpr
 export sym_const, sym_var, sym_shock, sym_param, sym_ident, sym_ref, sym_call, sym_expect
 export parse_symexpr, to_expr
 export ParameterDecl, VariableDecl, ShockDecl, InformationDecl
-export EquationIR, ConstraintIR, CalibrationTargetIR, OptimizeIR, AgentStateDecl
+export EquationIR, ConstraintIR, CalibrationTargetIR, OptimizeIR, EpsteinZin, EpsteinZinIR, AgentStateDecl
 export BlockIR, AgentBlockIR, EconomyIR
 export EquationBlock, AgentBlock, Economy
 export AbstractResidualKernel, TapeOp, TapeKernel, PackedKernel
@@ -115,6 +115,8 @@ export economy_steady_state, economy_ssj_jacobian
 # Pillar 8 Structural DSL Macros, Symbolic FOCs & Unified Solvers (DSL-02, #998)
 export @block, @model, sym_diff, OptimizeFOCPass
 export EconomySteadyState, steady_state, steady_state_sensitivity
+export StochasticSteadyState, stochastic_steady_state
+export AssetPricingMoments, asset_pricing_moments
 export shock_covariance, transition, extract_lqg_ri
 # Pillar 8 Unified @agent Grammar, Pre-GE Information, Typed Solvers & Presets (DSL-03, #999)
 export @agent, apply_information, with_information, block_information

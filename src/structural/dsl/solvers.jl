@@ -229,7 +229,8 @@ function _eval_ss_override(ce::CompiledEconomy, θ_full::Vector{Float64})
     k_ss = ce.ss_override_kernel
     k_ss === nothing && return nothing
     ny = length(ce.endog)
-    y_nat = zeros(Float64, ny)
+    vars = ce.lowered_ir.blocks[1].variables
+    y_nat = Float64[isnan(vars[i].init) ? 0.0 : vars[i].init for i in 1:ny]
     empty_e = Float64[]
     regs = Vector{Float64}(undef, k_ss.n_regs)
     ops = k_ss.ops

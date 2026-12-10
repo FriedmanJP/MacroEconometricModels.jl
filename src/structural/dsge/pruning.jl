@@ -98,29 +98,44 @@ end
 
 """
     irf(sol::PerturbationSolution{T}, horizon::Int;
-        irf_type::Symbol=:analytical, n_draws::Int=500,
-        shock_size::Real=1.0, ci_type::Symbol=:none) -> ImpulseResponse{T}
+        irf_type::Symbol=:analytical, from::Symbol=:deterministic_ss,
+        sss_method::Symbol=:pruned, n_draws::Int=500,
+        shock_size::Real=1.0, ci_method::Symbol=:none) -> ImpulseResponse{T}
 
 Compute impulse responses from a perturbation solution.
 
-For `irf_type=:analytical` (default), computes the standard first-order analytical
-IRFs: `Phi_h[:,j] = hx_state^(h-1) * eta * e_j` (same as DSGESolution).
+For `irf_type=:analytical` and `from=:deterministic_ss` (default), computes the
+standard first-order analytical IRFs: `Phi_h[:,j] = hx_state^(h-1) * eta * e_j`.
 
-For `irf_type=:girf`, computes Generalized IRFs via Monte Carlo simulation,
-which captures second-order effects.
+For `from=:stochastic_ss` (or `irf_type=:stochastic_ss`), computes exact
+deterministic impulse responses initialized at the stochastic (risky) steady
+state ([`stochastic_steady_state`](@ref)), capturing higher-order risk and
+uncertainty-shock dynamics without Monte Carlo simulation noise.
+
+For `irf_type=:girf`, computes Generalized IRFs via Monte Carlo simulation.
 
 # Keyword Arguments
-- `irf_type::Symbol=:analytical`: `:analytical` for first-order, `:girf` for simulation-based
-- `n_draws::Int=500`: number of Monte Carlo draws for GIRF
-- `shock_size::Real=1.0`: size of the impulse (in standard deviations)
-- `ci_type::Symbol=:none`: confidence interval type
+- `irf_type::Symbol=:analytical`: `:analytical`, `:stochastic_ss`, or `:girf`.
+- `from::Symbol=:deterministic_ss`: starting point (`:deterministic_ss` or `:stochastic_ss`).
+- `sss_method::Symbol=:pruned`: stochastic steady-state fixed-point method (`:pruned` or `:fixed_point`).
+- `n_draws::Int=500`: number of Monte Carlo draws for `:girf`.
+- `shock_size::Real=1.0`: size of the impulse (in standard deviations).
+- `ci_method::Symbol=:none`: confidence interval method.
 """
 function irf(sol::PerturbationSolution{T}, horizon::Int;
-             irf_type::Symbol=:analytical, n_draws::Int=500,
+             irf_type::Symbol=:analytical, from::Symbol=:deterministic_ss,
+             sss_method::Symbol=:pruned, n_draws::Int=500,
              shock_size::Real=1.0, ci_method::Symbol=:none,
              kwargs...) where {T<:AbstractFloat}
-    irf_type in (:analytical, :girf) ||
-        throw(ArgumentError("irf_type must be :analytical or :girf; got $irf_type"))
+    irf_type in (:analytical, :girf, :stochastic_ss) ||
+        throw(ArgumentError("irf_type must be :analytical, :stochastic_ss, or :girf; got :$irf_type"))
+    from in (:deterministic_ss, :stochastic_ss) ||
+        throw(ArgumentError("from must be :deterministic_ss or :stochastic_ss; got :$from"))
+
+    if from === :stochastic_ss || irf_type === :stochastic_ss
+        return _sss_irf(sol, horizon; shock_size=T(shock_size),
+                        sss_method=sss_method, ci_method=ci_method)
+    end
 
     if irf_type == :girf
         return _girf(sol, horizon; n_draws=n_draws, shock_size=T(shock_size))

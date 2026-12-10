@@ -569,9 +569,81 @@ function _parse_constraint_stmt(stmt, idx::Int; allow_equality::Bool=false)
         "@constraints: unsupported constraint `$stmt`."; context="@constraints"))
 end
 
+function _parse_recursive_ez_call(call_ex, discount_se::Union{Nothing,SymExpr})
+    (call_ex isa Expr && call_ex.head === :call && call_ex.args[1] === :EpsteinZin) ||
+        throw(SpecificationError(
+            "@objective: `recursive=...` expects `EpsteinZin(β, γ, ψ)` or `EpsteinZin(beta=..., gamma=..., psi=...)`, got `$call_ex`.";
+            context="@optimize"))
+    pos_args = Any[]
+    kw_map = Dict{Symbol,Any}()
+    for arg in call_ex.args[2:end]
+        if arg isa Expr && (arg.head === :kw || arg.head === :(=)) && length(arg.args) == 2 && arg.args[1] isa Symbol
+            kw_map[arg.args[1]::Symbol] = arg.args[2]
+        elseif arg isa Expr && arg.head === :parameters
+            for kw in arg.args
+                if kw isa Expr && (kw.head === :kw || kw.head === :(=)) && length(kw.args) == 2 && kw.args[1] isa Symbol
+                    kw_map[kw.args[1]::Symbol] = kw.args[2]
+                end
+            end
+        else
+            push!(pos_args, arg)
+        end
+    end
+
+    beta_se = discount_se
+    gamma_se = nothing
+    psi_se = nothing
+    if length(pos_args) == 3
+        beta_se = parse_symexpr(pos_args[1])
+        gamma_se = parse_symexpr(pos_args[2])
+        psi_se = parse_symexpr(pos_args[3])
+    elseif length(pos_args) == 2
+        gamma_se = parse_symexpr(pos_args[1])
+        psi_se = parse_symexpr(pos_args[2])
+    elseif !isempty(pos_args)
+        throw(SpecificationError(
+            "@objective EpsteinZin: expected 2 or 3 positional arguments `(γ, ψ)` or `(β, γ, ψ)`, got $(length(pos_args)).";
+            context="@optimize"))
+    end
+
+    haskey(kw_map, :beta) && (beta_se = parse_symexpr(kw_map[:beta]))
+    haskey(kw_map, :discount) && (beta_se = parse_symexpr(kw_map[:discount]))
+    haskey(kw_map, :gamma) && (gamma_se = parse_symexpr(kw_map[:gamma]))
+    haskey(kw_map, :risk_aversion) && (gamma_se = parse_symexpr(kw_map[:risk_aversion]))
+    haskey(kw_map, :psi) && (psi_se = parse_symexpr(kw_map[:psi]))
+    haskey(kw_map, :ies) && (psi_se = parse_symexpr(kw_map[:ies]))
+
+    val_sym = nothing
+    if haskey(kw_map, :value) || haskey(kw_map, :value_var)
+        raw_v = get(kw_map, :value, get(kw_map, :value_var, nothing))
+        val_sym = raw_v isa QuoteNode ? raw_v.value::Symbol :
+                  (raw_v isa Symbol ? raw_v : throw(SpecificationError(
+                      "@objective EpsteinZin: `value` must be a Symbol, got `$raw_v`."; context="@optimize")))
+    end
+    ce_sym = nothing
+    if haskey(kw_map, :ce) || haskey(kw_map, :ce_var)
+        raw_c = get(kw_map, :ce, get(kw_map, :ce_var, nothing))
+        ce_sym = raw_c isa QuoteNode ? raw_c.value::Symbol :
+                 (raw_c isa Symbol ? raw_c : throw(SpecificationError(
+                     "@objective EpsteinZin: `ce` must be a Symbol, got `$raw_c`."; context="@optimize")))
+    end
+
+    beta_se === nothing && throw(SpecificationError(
+        "@objective EpsteinZin requires a discount factor `β` (either positional or via `discount=...`).";
+        context="@optimize"))
+    gamma_se === nothing && throw(SpecificationError(
+        "@objective EpsteinZin requires risk aversion `γ`."; context="@optimize"))
+    psi_se === nothing && throw(SpecificationError(
+        "@objective EpsteinZin requires elasticity of intertemporal substitution `ψ`.";
+        context="@optimize"))
+
+    return beta_se, EpsteinZinIR(beta_se, gamma_se, psi_se, val_sym, ce_sym)
+end
+
 function _parse_optimize_block(body, mod, info_exprs)
     discount_se = nothing
     flow_se = nothing
+    recursive_ex = nothing
     choices = Symbol[]
     cons = ConstraintIR[]
     opt_info = nothing
@@ -586,9 +658,11 @@ function _parse_optimize_block(body, mod, info_exprs)
                         discount_se = parse_symexpr(_unwrap_single_block(a.args[2]))
                     elseif a isa Expr && a.head === :(=) && a.args[1] === :flow
                         flow_se = parse_symexpr(_unwrap_single_block(a.args[2]))
+                    elseif a isa Expr && a.head === :(=) && a.args[1] === :recursive
+                        recursive_ex = _unwrap_single_block(a.args[2])
                     else
                         throw(SpecificationError(
-                            "@objective: expected `discount=...` and `flow=...`, got `$a`.";
+                            "@objective: expected `discount=...`, `recursive=EpsteinZin(...)`, and `flow=...`, got `$a`.";
                             context="@optimize"))
                     end
                 end
@@ -630,14 +704,20 @@ function _parse_optimize_block(body, mod, info_exprs)
         end
     end
 
+    recursive_ir = nothing
+    if recursive_ex !== nothing
+        discount_se, recursive_ir = _parse_recursive_ez_call(recursive_ex, discount_se)
+    end
+
     discount_se === nothing && throw(SpecificationError(
-        "@optimize requires `@objective discount=... flow=...`."; context="@optimize"))
+        "@optimize requires `@objective discount=... flow=...` or `@objective recursive=EpsteinZin(...) flow=...`.";
+        context="@optimize"))
     flow_se === nothing && throw(SpecificationError(
-        "@optimize requires `@objective discount=... flow=...`."; context="@optimize"))
+        "@optimize requires `@objective ... flow=...`."; context="@optimize"))
     isempty(choices) && throw(SpecificationError(
         "@optimize requires `@choose ...` with at least one choice variable."; context="@optimize"))
 
-    return OptimizeIR(discount_se, flow_se, choices, cons; info=opt_info)
+    return OptimizeIR(discount_se, flow_se, choices, cons; info=opt_info, recursive=recursive_ir)
 end
 
 function _lower_block_ast(bname::Symbol, body, mod)

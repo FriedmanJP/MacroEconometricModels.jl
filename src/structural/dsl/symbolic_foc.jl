@@ -64,6 +64,7 @@ function _simplify_sym(se::SymExpr)::SymExpr
             op === :* && return sym_const(va * vb)
             op === :/ && vb != 0.0 && return sym_const(va / vb)
             op === :^ && (va > 0.0 || isinteger(vb)) && return sym_const(va ^ vb)
+            op === :expm1_div && return sym_const(_expm1_div(va, vb))
         end
         if op === :+
             _is_zero_const(a) && return b
@@ -100,6 +101,9 @@ function _simplify_sym(se::SymExpr)::SymExpr
             _is_one_const(b) && return a
             _is_one_const(a) && return sym_const(1.0)
             (_is_zero_const(a) && b.kind === :const && (b.val::Float64) > 0.0) && return sym_const(0.0)
+        elseif op === :expm1_div
+            _is_zero_const(a) && return sym_const(0.0)
+            _is_zero_const(b) && return a
         end
         return sym_call(op, a, b)
     end
@@ -222,6 +226,12 @@ function _sym_diff_raw(se::SymExpr, target::SymExpr)::SymExpr
                                     sym_call(:/, sym_call(:*, b, da), a))
                     return sym_call(:*, se, term)
                 end
+            elseif op === :expm1_div
+                term_x = _is_zero_const(da) ? sym_const(0.0) :
+                    sym_call(:*, sym_call(:exp, sym_call(:*, b, a)), da)
+                _is_zero_const(db) && return term_x
+                dp_expr = sym_call(:/, sym_call(:-, sym_call(:*, a, sym_call(:exp, sym_call(:*, b, a))), se), b)
+                return sym_call(:+, term_x, sym_call(:*, dp_expr, db))
             else
                 throw(SpecificationError(
                     "sym_diff: symbolic differentiation is not supported for binary operator `:$op`.";
@@ -264,6 +274,7 @@ end
 function _derive_optimize_focs(
     opt::OptimizeIR,
     existing_eq_labels::Set{Symbol},
+    existing_vars::Set{Symbol}=Set{Symbol}(),
 )
     aux_vars = VariableDecl[]
     new_eqs = EquationIR[]
@@ -288,6 +299,58 @@ function _derive_optimize_focs(
 
     β = opt.discount
     is_ri = opt.info !== nothing
+    ez = opt.recursive
+
+    # Overflow-free log-normalized Epstein-Zin value, certainty-equivalent & SDF kernel
+    K_ez_1 = nothing
+    if ez !== nothing
+        lv_sym = :__ez_lv
+        lce_sym = :__ez_lce
+        push!(aux_vars, VariableDecl(lv_sym; auxiliary=true))
+        push!(aux_vars, VariableDecl(lce_sym; auxiliary=true))
+
+        # 0 = E_t[expm1_div(lv[t+1] - lce[t], 1 - γ)]  <=>  μ_t = (E_t[V_{t+1}^{1-γ}])^{1/(1-γ)}
+        p_rra = _simplify_sym(sym_call(:-, sym_const(1.0), ez.risk_aversion))
+        ce_rhs = sym_call(:expm1_div, sym_call(:-, sym_var(lv_sym, 1), sym_var(lce_sym, 0)), p_rra)
+        push!(new_eqs, EquationIR(:__eq_ez_lce, sym_const(0.0), ce_rhs; defines=lce_sym, auxiliary=true))
+
+        # 0 = (1-β)*expm1_div(log(flow_t) - lv[t], 1-1/ψ) + β*expm1_div(lce[t] - lv[t], 1-1/ψ)
+        inv_psi = sym_call(:/, sym_const(1.0), ez.ies)
+        q_ies = _simplify_sym(sym_call(:-, sym_const(1.0), inv_psi))
+        v_t1 = sym_call(:*, sym_call(:-, sym_const(1.0), ez.discount),
+                        sym_call(:expm1_div, sym_call(:-, sym_call(:log, opt.flow), sym_var(lv_sym, 0)), q_ies))
+        v_t2 = sym_call(:*, ez.discount,
+                        sym_call(:expm1_div, sym_call(:-, sym_var(lce_sym, 0), sym_var(lv_sym, 0)), q_ies))
+        push!(new_eqs, EquationIR(:__eq_ez_lv, sym_const(0.0), sym_call(:+, v_t1, v_t2);
+                                  defines=lv_sym, auxiliary=true))
+
+        if ez.value_var !== nothing
+            if !(ez.value_var in existing_vars)
+                push!(aux_vars, VariableDecl(ez.value_var; auxiliary=false))
+            end
+            push!(new_eqs, EquationIR(Symbol("__eq_ez_val_", ez.value_var),
+                                      sym_var(ez.value_var, 0), sym_call(:exp, sym_var(lv_sym, 0));
+                                      defines=ez.value_var, auxiliary=false))
+        end
+        if ez.ce_var !== nothing
+            if !(ez.ce_var in existing_vars)
+                push!(aux_vars, VariableDecl(ez.ce_var; auxiliary=false))
+            end
+            push!(new_eqs, EquationIR(Symbol("__eq_ez_ce_", ez.ce_var),
+                                      sym_var(ez.ce_var, 0), sym_call(:exp, sym_var(lce_sym, 0));
+                                      defines=ez.ce_var, auxiliary=false))
+        end
+
+        # 1-step EZ intertemporal kernel in flow units:
+        # K_{t,t+1} = β * exp(-(1/ψ)*(log(flow_{t+1}) - log(flow_t)) + (1/ψ - γ)*(lv_{t+1} - lce_t))
+        flow_lead = _shift_symexpr(opt.flow, 1; zero_future_shocks=true)
+        log_flow_growth = sym_call(:-, sym_call(:log, flow_lead), sym_call(:log, opt.flow))
+        log_v_innov = sym_call(:-, sym_var(lv_sym, 1), sym_var(lce_sym, 0))
+        ez_exp = sym_call(:+,
+                          sym_call(:*, sym_call(:-, inv_psi), log_flow_growth),
+                          sym_call(:*, sym_call(:-, inv_psi, ez.risk_aversion), log_v_innov))
+        K_ez_1 = sym_call(:*, ez.discount, sym_call(:exp, ez_exp))
+    end
 
     for choice in opt.choices
         offsets = sort!(collect(_collect_var_offsets!(Set{Int}(), L_t, choice)); rev=true)
@@ -308,10 +371,22 @@ function _derive_optimize_focs(
                     dL
                 elseif s == -1
                     shifted = _shift_symexpr(dL, 1; zero_future_shocks=true)
-                    sym_call(:*, β, sym_expect(shifted))
+                    if K_ez_1 !== nothing
+                        sym_expect(sym_call(:*, K_ez_1, shifted))
+                    else
+                        sym_call(:*, β, sym_expect(shifted))
+                    end
                 elseif s < -1
                     shifted = _shift_symexpr(dL, -s; zero_future_shocks=true)
-                    sym_call(:*, sym_call(:^, β, sym_const(Float64(-s))), sym_expect(shifted))
+                    if K_ez_1 !== nothing
+                        K_prod = K_ez_1
+                        for m in 1:(-s - 1)
+                            K_prod = sym_call(:*, K_prod, _shift_symexpr(K_ez_1, m; zero_future_shocks=true))
+                        end
+                        sym_expect(sym_call(:*, K_prod, shifted))
+                    else
+                        sym_call(:*, sym_call(:^, β, sym_const(Float64(-s))), sym_expect(shifted))
+                    end
                 else
                     # Rare s > 0: shifted backward by -s, weighted by β^(-s)
                     shifted = _shift_symexpr(dL, -s; zero_future_shocks=true)

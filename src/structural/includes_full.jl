@@ -7,6 +7,7 @@
 include("dsge/simulation.jl")
 include("dsge/analytical.jl")
 include("dsge/pruning.jl")
+include("dsge/epstein_zin.jl")
 include("dsge/estimation.jl")
 include("dsge/prefilter.jl")
 include("dsge/bayes_types.jl")
