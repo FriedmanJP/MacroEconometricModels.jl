@@ -1459,9 +1459,11 @@ end
 function simulate(sol::_GEInfoSolution{T}, T_periods::Int;
                   burnin::Int=200,
                   rng::AbstractRNG=Random.Xoshiro(42),
+                  seed::Union{Nothing,Integer}=nothing,
                   levels::Bool=true) where {T<:AbstractFloat}
     T_periods >= 1 || throw(ArgumentError("simulate: T_periods must be >= 1, got $T_periods."))
     burnin >= 0 || throw(ArgumentError("simulate: burnin must be >= 0, got $burnin."))
+    rng_eff = _resolve_repro_rng(rng, seed)
     n_state = size(sol.T_joint, 1)
     n_shk = size(sol.R_joint, 2)
     n_out = length(sol.orig_indices)
@@ -1471,7 +1473,7 @@ function simulate(sol::_GEInfoSolution{T}, T_periods::Int;
     s = zeros(T, n_state)
     sim = Matrix{T}(undef, T_periods, n_out)
     T_tot = burnin + T_periods
-    shocks = n_shk > 0 ? randn(rng, T, n_shk, T_tot) : zeros(T, 0, T_tot)
+    shocks = n_shk > 0 ? randn(rng_eff, T, n_shk, T_tot) : zeros(T, 0, T_tot)
 
     for t in 1:T_tot
         e_t = n_shk > 0 ? @view(shocks[:, t]) : zeros(T, 0)

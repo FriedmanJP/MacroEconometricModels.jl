@@ -671,7 +671,7 @@ end
                           consumption_growth=nothing, dividend_growth=nothing,
                           inflation=nothing, leverage=1.0, maturities=1:40,
                           annualization=4, n_gh=5, n_periods=10_000,
-                          burnin=500, rng=Random.Xoshiro(42)) -> AssetPricingMoments{T}
+                          burnin=500, rng=Random.Xoshiro(42), seed=nothing) -> AssetPricingMoments{T}
     asset_pricing_moments(econ::Economy; order=3, ss=nothing, kwargs...) -> AssetPricingMoments
 
 Compute macro-finance asset-pricing moments (risk-free rate, equity risk premium,
@@ -695,6 +695,7 @@ zero-coupon yield curves and term premia from a higher-order perturbation soluti
 - `n_periods::Int=10_000`: ergodic simulation length for unconditional moments.
 - `burnin::Int=500`: burn-in periods discarded before computing moments.
 - `rng::AbstractRNG=Random.Xoshiro(42)`: random number generator for antithetic ergodic simulation.
+- `seed::Union{Nothing,Integer}=nothing`: optional integer seed overriding `rng` with `Random.Xoshiro(seed)` when provided.
 - `order::Int=3`: perturbation approximation order used when solving an [`Economy`](@ref) directly.
 - `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) forwarded to `solve(econ, Perturbation(; order=order))`.
 
@@ -719,10 +720,12 @@ function asset_pricing_moments(
     n_periods::Int=10_000,
     burnin::Int=500,
     rng::AbstractRNG=Random.Xoshiro(42),
+    seed::Union{Nothing,Integer}=nothing,
 ) where {T<:AbstractFloat}
     annualization >= 1 || throw(ArgumentError("asset_pricing_moments: `annualization` must be >= 1."))
     n_periods >= 20 || throw(ArgumentError("asset_pricing_moments: `n_periods` must be >= 20."))
     burnin >= 0 || throw(ArgumentError("asset_pricing_moments: `burnin` must be >= 0."))
+    rng_eff = _resolve_repro_rng(rng, seed)
     mats = Int[Int(m) for m in maturities]
     all(>=(1), mats) || throw(ArgumentError("asset_pricing_moments: all `maturities` must be >= 1."))
 
@@ -770,13 +773,13 @@ function asset_pricing_moments(
     shocks = zeros(T, T_tot, n_eps)
     if n_eps > 0
         half = div(T_tot, 2)
-        raw_e = randn(rng, T, max(half, 1), n_eps)
+        raw_e = randn(rng_eff, T, max(half, 1), n_eps)
         for t in 1:half
             shocks[t, :] = view(raw_e, t, :)
             shocks[half + t, :] = -view(raw_e, t, :)
         end
         if isodd(T_tot)
-            shocks[T_tot, :] = randn(rng, T, n_eps)
+            shocks[T_tot, :] = randn(rng_eff, T, n_eps)
         end
     end
 
@@ -950,6 +953,7 @@ function asset_pricing_moments(
     n_periods::Int=10_000,
     burnin::Int=500,
     rng::AbstractRNG=Random.Xoshiro(42),
+    seed::Union{Nothing,Integer}=nothing,
 ) where {T<:AbstractFloat}
     return asset_pricing_moments(
         _dsge_to_order1_perturbation(sol);
@@ -957,7 +961,7 @@ function asset_pricing_moments(
         consumption_growth=consumption_growth, dividend_growth=dividend_growth,
         inflation=inflation, leverage=leverage, maturities=maturities,
         annualization=annualization, n_gh=n_gh, n_periods=n_periods,
-        burnin=burnin, rng=rng,
+        burnin=burnin, rng=rng, seed=seed,
     )
 end
 
@@ -978,6 +982,7 @@ function asset_pricing_moments(
     n_periods::Int=10_000,
     burnin::Int=500,
     rng::AbstractRNG=Random.Xoshiro(42),
+    seed::Union{Nothing,Integer}=nothing,
     kwargs...,
 )
     sol = solve(econ; method=:perturbation, order=order, ss=ss, kwargs...)
@@ -987,6 +992,6 @@ function asset_pricing_moments(
         consumption_growth=consumption_growth, dividend_growth=dividend_growth,
         inflation=inflation, leverage=leverage, maturities=maturities,
         annualization=annualization, n_gh=n_gh, n_periods=n_periods,
-        burnin=burnin, rng=rng,
+        burnin=burnin, rng=rng, seed=seed,
     )
 end

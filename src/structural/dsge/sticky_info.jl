@@ -739,16 +739,18 @@ end
 function simulate(sol::StickyInfoSolution{T}, T_periods::Int;
                   burnin::Int=200,
                   rng::AbstractRNG=Random.Xoshiro(42),
+                  seed::Union{Nothing,Integer}=nothing,
                   levels::Bool=true) where {T<:AbstractFloat}
     T_periods >= 1 || throw(ArgumentError("simulate: T_periods must be >= 1, got $T_periods."))
     burnin >= 0 || throw(ArgumentError("simulate: burnin must be >= 0, got $burnin."))
+    rng_eff = _resolve_repro_rng(rng, seed)
     n_out = length(sol.orig_indices)
     n_eps = nshocks(sol)
     M = sol.max_lag
     L_eff = M + 1
     T_tot = burnin + T_periods + M
 
-    eps_mat = n_eps > 0 ? randn(rng, T, n_eps, T_tot) : zeros(T, 0, T_tot)
+    eps_mat = n_eps > 0 ? randn(rng_eff, T, n_eps, T_tot) : zeros(T, 0, T_tot)
     th_orig = [Matrix{T}(sol.thetas[k][sol.orig_indices, :]) for k in 1:L_eff]
 
     sim = zeros(T, T_periods, n_out)

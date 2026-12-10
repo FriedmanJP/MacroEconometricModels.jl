@@ -2981,3 +2981,30 @@ end
 report(ev::SovereignEventStudy; digits::Int=3, repro::Bool=false) =
     report(stdout, ev; digits=digits, repro=repro)
 Base.show(io::IO, ev::SovereignEventStudy) = report(io, ev; repro=get(io, :repro, false))
+
+# =============================================================================
+# 9. AbstractAnalysisResult Interface (point_estimate / uncertainty_bounds)
+# =============================================================================
+
+point_estimate(m::SovereignMoments{T}) where {T} = T[
+    m.default_rate_ann,
+    m.mean_spread_bps,
+    m.std_spread_bps,
+    m.mean_debt_to_gdp,
+    m.mean_debt_to_annual_gdp,
+    m.corr_spread_y,
+    m.corr_tby_y,
+    m.rel_std_c_y,
+    m.exclusion_share,
+]
+has_uncertainty(::SovereignMoments) = false
+uncertainty_bounds(::SovereignMoments) = nothing
+
+point_estimate(lc::DebtLafferCurve) = lc.revenue
+has_uncertainty(::DebtLafferCurve) = false
+uncertainty_bounds(::DebtLafferCurve) = nothing
+
+point_estimate(ev::SovereignEventStudy) =
+    hcat(ev.output, ev.consumption, ev.debt_to_gdp, ev.spread_bps, ev.trade_balance_gdp)
+has_uncertainty(::SovereignEventStudy) = false
+uncertainty_bounds(::SovereignEventStudy) = nothing
