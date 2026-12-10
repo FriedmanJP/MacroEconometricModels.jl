@@ -330,7 +330,7 @@ function StatsAPI.stderror(m::GARCHMIDASModel{T}; cov_type::Symbol=:robust) wher
                 S = ForwardDiff.jacobian(θ_ -> _garch_midas_loglik_contribs(θ_, r_ret, Z, m.K), p_opt)
                 _qmle_sandwich_cov(H, S)
             else
-                robust_inv(H)
+                _hessian_cov_inv(H)
             end
         catch
             return fill(T(NaN), 6)

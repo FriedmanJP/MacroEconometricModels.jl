@@ -102,6 +102,10 @@ jobs:
           - true
         check_bounds:
           - 'yes'
+        jobs:
+          - 'auto'
+        max_rss_mb:
+          - '3800'
         include:
           - version: '1'
             os: macos-latest
@@ -109,48 +113,64 @@ jobs:
             suite: structural-ra
             coverage: false
             check_bounds: 'yes'
+            jobs: '1'
+            max_rss_mb: '3000'
           - version: '1'
             os: macos-latest
             arch: arm64
             suite: structural-ha
             coverage: false
             check_bounds: 'yes'
+            jobs: '1'
+            max_rss_mb: '3000'
           - version: '1'
             os: macos-latest
             arch: arm64
             suite: multivariate
             coverage: false
             check_bounds: 'yes'
+            jobs: '1'
+            max_rss_mb: '3000'
           - version: '1'
             os: macos-latest
             arch: arm64
             suite: econometrics
             coverage: false
             check_bounds: 'yes'
+            jobs: '1'
+            max_rss_mb: '3000'
           - version: '1'
             os: windows-latest
             arch: x64
             suite: structural-ra
             coverage: false
             check_bounds: 'auto'
+            jobs: 'auto'
+            max_rss_mb: '3800'
           - version: '1'
             os: windows-latest
             arch: x64
             suite: structural-ha
             coverage: false
             check_bounds: 'auto'
+            jobs: 'auto'
+            max_rss_mb: '3800'
           - version: '1'
             os: windows-latest
             arch: x64
             suite: multivariate
             coverage: false
             check_bounds: 'auto'
+            jobs: 'auto'
+            max_rss_mb: '3800'
           - version: '1'
             os: windows-latest
             arch: x64
             suite: econometrics
             coverage: false
             check_bounds: 'auto'
+            jobs: 'auto'
+            max_rss_mb: '3800'
 
     steps:
       - uses: actions/checkout@v7
@@ -188,10 +208,11 @@ jobs:
           # Julia 1.13 Pkg.test() inherits --check-bounds=auto; explicitly pin
           # --check-bounds=yes on Ubuntu & macOS, auto on Windows NTFS (#995).
           check_bounds: ${{ matrix.check_bounds }}
-          test_args: --suite=${{ matrix.suite }} --jobs=auto
+          test_args: --suite=${{ matrix.suite }} --jobs=${{ matrix.jobs }}
         env:
           JULIA_NUM_THREADS: auto
           OPENBLAS_NUM_THREADS: "1"
+          JULIA_TEST_MAXRSS_MB: ${{ matrix.max_rss_mb }}
 
       - uses: julia-actions/julia-processcoverage@v1
         if: matrix.coverage

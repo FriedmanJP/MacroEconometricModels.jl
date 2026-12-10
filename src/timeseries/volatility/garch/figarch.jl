@@ -308,7 +308,7 @@ function StatsAPI.stderror(m::FIGARCHModel{T}; cov_type::Symbol=:robust) where {
                 S = _fd_jacobian(θ -> _figarch_loglik_contribs(θ, m.y, p, q, m.truncation), p_opt)
                 _qmle_sandwich_cov(H, S)
             else
-                robust_inv(H)
+                _hessian_cov_inv(H)
             end
         catch
             return fill(T(NaN), k)
@@ -557,7 +557,7 @@ function StatsAPI.stderror(m::FIEGARCHModel{T}; cov_type::Symbol=:robust) where 
                 S = _fd_jacobian(θ -> _fiegarch_loglik_contribs(θ, m.y, p, q, m.truncation), p_opt)
                 _qmle_sandwich_cov(H, S)
             else
-                robust_inv(H)
+                _hessian_cov_inv(H)
             end
         catch
             return fill(T(NaN), k)

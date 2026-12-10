@@ -379,7 +379,7 @@ function StatsAPI.stderror(m::GARCHModel{T}; cov_type::Symbol=:robust) where {T}
                 S = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, m.y, p, q), params_opt)
                 _qmle_sandwich_cov(H, S)
             else
-                robust_inv(H)
+                _hessian_cov_inv(H)
             end
         catch
             return fill(T(NaN), n_params)
@@ -518,7 +518,7 @@ function StatsAPI.stderror(m::EGARCHModel{T}; cov_type::Symbol=:robust) where {T
                 S = ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, m.y, p, q), params_opt)
                 _qmle_sandwich_cov(H, S)
             else
-                robust_inv(H)
+                _hessian_cov_inv(H)
             end
         catch
             return fill(T(NaN), n_params)
@@ -648,7 +648,7 @@ function StatsAPI.stderror(m::GJRGARCHModel{T}; cov_type::Symbol=:robust) where 
                 S = ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, m.y, p, q), params_opt)
                 _qmle_sandwich_cov(H, S)
             else
-                robust_inv(H)
+                _hessian_cov_inv(H)
             end
         catch
             return fill(T(NaN), n_params)
@@ -865,7 +865,7 @@ function _volatility_delta_se(m, ncoef::Int, cov_type::Symbol,
                 S = ForwardDiff.jacobian(contribs, free)
                 _qmle_sandwich_cov(H, S)
             else
-                robust_inv(H)
+                _hessian_cov_inv(H)
             end
         catch
             return fill(T(NaN), ncoef)

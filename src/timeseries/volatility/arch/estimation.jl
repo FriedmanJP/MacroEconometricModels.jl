@@ -70,18 +70,42 @@ function _volatility_loglik_contribs(h, resid_sq)
 end
 
 """
+    _hessian_cov_inv(H) -> Matrix
+
+Spectral Moore–Penrose inverse of a numerical observed-information Hessian `H`
+on its positive-curvature identified subspace (`λ > √ε · λ_max`). Matches
+`inv(Symmetric(H))` on full-rank interior optima while projecting out flat
+transformed-boundary or ridge nullspaces without amplifying finite-difference
+noise or emitting near-singular `robust_inv` warnings.
+"""
+function _hessian_cov_inv(H::AbstractMatrix{T}) where {T<:Real}
+    TF = float(T)
+    n = size(H, 1)
+    size(H, 2) == n || throw(DimensionMismatch("Hessian must be square, got $(size(H))"))
+    all(isfinite, H) || return fill(TF(NaN), n, n)
+    eig = eigen(Symmetric(Matrix{TF}(H)))
+    lam_max = isempty(eig.values) ? zero(TF) : maximum(eig.values)
+    if !(lam_max > zero(TF)) || !isfinite(lam_max)
+        return fill(TF(NaN), n, n)
+    end
+    eig_tol = sqrt(eps(TF)) * lam_max
+    inv_vals = TF[lam > eig_tol ? one(TF) / lam : zero(TF) for lam in eig.values]
+    return Matrix{TF}(Symmetric(eig.vectors * Diagonal(inv_vals) * eig.vectors'))
+end
+
+"""
     _qmle_sandwich_cov(H, S) -> Matrix
 
 Bollerslev–Wooldridge (1992) QMLE sandwich covariance in the optimization (transform)
 parameterization: `V = H⁻¹ (S'S) H⁻¹`, where `H` is the observed-information Hessian of
 the NEGATIVE log-likelihood (`A = -Σ∇²ℓ_t`) and `S` is the `n × k` matrix of per-obs
-scores `s_t = ∇_θ ℓ_t` (so `B = Σ s_t s_t' = S'S`). Robust to a near-singular `H` via
-`robust_inv`.
+scores `s_t = ∇_θ ℓ_t` (so `B = Σ s_t s_t' = S'S`). Projects out flat transformed-boundary
+nullspaces via `_hessian_cov_inv`.
 """
 function _qmle_sandwich_cov(H, S)
-    Hinv = robust_inv(H)
+    Hinv = _hessian_cov_inv(H)
     B = S' * S
-    Hinv * B * Hinv
+    return Matrix{eltype(Hinv)}(Symmetric(Hinv * B * Hinv))
 end
 
 # =============================================================================
@@ -244,7 +268,7 @@ function StatsAPI.stderror(m::ARCHModel{T}) where {T}
 
     # Invert Hessian for covariance in optimization space
     C_opt = try
-        robust_inv(H)
+        _hessian_cov_inv(H)
     catch
         return fill(T(NaN), 2 + q)
     end

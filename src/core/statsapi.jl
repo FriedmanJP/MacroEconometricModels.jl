@@ -62,6 +62,9 @@ function Base.show(io::IO, ct::ModelCoefTable)
 end
 Base.show(io::IO, ::MIME"text/plain", ct::ModelCoefTable) = show(io, ct)
 
+report(ct::ModelCoefTable) = report(stdout, ct)
+report(io::IO, ct::ModelCoefTable) = _report_via_show(io, ct)
+
 Tables.istable(::Type{ModelCoefTable}) = true
 Tables.columnaccess(::Type{ModelCoefTable}) = true
 Tables.rowaccess(::Type{ModelCoefTable}) = true

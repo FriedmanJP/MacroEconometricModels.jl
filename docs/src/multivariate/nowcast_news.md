@@ -28,7 +28,7 @@ Y_old[end - 2, 4:6] .= NaN
 Y_old[end - 3, 1] += 0.15
 
 m_dfm  = estimate_nowcast_dfm(Y_new, 6, 1; r=2, p=1, idio=:ar1, max_iter=100)
-m_bvar = estimate_nowcast_bvar(Y_new, 6, 1; lags=3, prior=:conjugate)
+m_bvar = estimate_nowcast_bvar(Y_new, 6, 1; lags=3, prior=:conjugate, max_iter=1000, tol=1e-4)
 ```
 
 Decompose the current-quarter target nowcast revision between `Y_old` and `Y_new` at the series level on the Dynamic Factor Model and verify the exact accounting identity:

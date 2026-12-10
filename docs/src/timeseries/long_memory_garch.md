@@ -48,8 +48,8 @@ y_fi = let T_tot = 600, K = 50, omega_s = 0.15, d = 0.45, phi = 0.22, beta = 0.4
     out[101:end]
 end
 
-# Strictly interior FIEGARCH(1, d, 1) with leverage theta < 0
-y_fie = let T_tot = 600, K = 50, omega = -0.20, theta = -0.18, gamma = 0.25, phi = 0.25, beta = 0.45, d = 0.42
+# Strictly interior FIEGARCH(1, d, 1) with leverage theta < 0 and separated MA/AR roots
+y_fie = let rng_fie = Xoshiro(2026), T_tot = 750, K = 50, omega = -0.20, theta = -0.22, gamma = 0.32, phi = 0.72, beta = 0.25, d = 0.42
     delta = ones(K + 1)
     for k in 1:K
         delta[k + 1] = delta[k] * (k - 1 + d) / k
@@ -68,11 +68,11 @@ y_fie = let T_tot = 600, K = 50, omega = -0.20, theta = -0.18, gamma = 0.25, phi
             idx = t - 1 - j
             idx >= 1 && (lh += psi[j + 1] * gz[idx])
         end
-        zt = randn(rng)
+        zt = randn(rng_fie)
         out[t] = exp(0.5 * clamp(lh, -10.0, 10.0)) * zt
         gz[t] = theta * zt + gamma * (abs(zt) - E_abs)
     end
-    out[101:end]
+    out[151:end]
 end
 ```
 

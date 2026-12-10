@@ -1271,16 +1271,6 @@ for _RT in (
     end
 end
 
-# Late-included types (e.g. ModelCoefTable in src/core/statsapi.jl)
-function report(x)
-    nameof(typeof(x)) === :ModelCoefTable && return report(stdout, x)
-    throw(MethodError(report, (x,)))
-end
-function report(io::IO, x)
-    nameof(typeof(x)) === :ModelCoefTable && return _report_via_show(io, x)
-    throw(MethodError(report, (io, x)))
-end
-
 # Structured NamedTuple return types from package routines (e.g. ordered choice
 # marginal_effects, regime covariance tests, Sargan-J / weak-IV horizon summaries)
 report(nt::NamedTuple) = report(stdout, nt)

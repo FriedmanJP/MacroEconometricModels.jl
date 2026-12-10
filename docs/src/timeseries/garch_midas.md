@@ -4,26 +4,26 @@ Mixed-data sampling conditional heteroskedasticity (`estimate_garch_midas`) link
 
 ```@setup gmidas
 using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
+rng = Xoshiro(202603)
 
-# 60 low-frequency macro blocks, m = 5 high-frequency returns per block (300 HF obs)
-n_blk = 60
-m_hf  = 5
+# 72 low-frequency macro blocks, m = 10 high-frequency returns per block (720 HF obs)
+n_blk = 72
+m_hf  = 10
 x_lf  = zeros(n_blk)
 for t in 2:n_blk
-    x_lf[t] = 0.65 * x_lf[t - 1] + 0.6 * randn(rng)
+    x_lf[t] = 0.75 * x_lf[t - 1] + 0.6 * randn(rng)
 end
 
 w_true = midas_weights([1.0, 3.0], 6; kind=:beta2)
 r_hf = let g_cur = 1.0, out = Float64[]
     for t in 1:n_blk
         xlag = t > 6 ? sum(w_true[k] * x_lf[t - k] for k in 1:6) : 0.0
-        tau_t = exp(-0.6 + 0.9 * xlag)
+        tau_t = exp(-0.4 + 0.85 * xlag)
         for _ in 1:m_hf
             sig2 = tau_t * g_cur
             rt = sqrt(sig2) * randn(rng)
             push!(out, rt)
-            g_cur = 0.12 + 0.08 * (rt^2 / tau_t) + 0.80 * g_cur
+            g_cur = 0.10 + 0.12 * (rt^2 / tau_t) + 0.78 * g_cur
         end
     end
     out
