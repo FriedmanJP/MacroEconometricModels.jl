@@ -6,6 +6,106 @@ output, not just documentation.
 
 ---
 
+## v2.0.0
+
+Major architectural, DSL, API, test, and documentation overhaul (`#996`), elevating the package
+to **Julia 1.13+**, a clean **11-pillar source and test layout**, a **zero-`[weakdeps]` core
+solver guarantee**, a **domain-agnostic equilibrium DSL and compiler**, a **100% verb-first API
+grammar**, **isolated multi-process testing**, and a **53-page econometric manual with 11-pillar
+API reference**. Breaking changes from `v1.x` are documented in full in
+[Upgrading to v2.0.0](docs/src/migration_v2.md) and
+[v1 to v2 Migration Cookbook](docs/src/dsge_migration_v2.md).
+
+**Julia 1.13+ Modernization, Concurrency & Zero-Weakdep Core (`#986`–`#995`)**
+
+- **Minimum Julia `1.13` & Native Primitives**: Raised `[compat] julia = "1.13"`, adopted
+  `Base.ScopedValues` for nested-parallelism (`_IN_PARALLEL_REGION`) and structured logging
+  guards, `:greedy` dynamic work-stealing with thread-count-invariant `Xoshiro` sub-seeding
+  (`1T == NT`), `Base.OncePerProcess` and `Base.Lockable` caches, and Julia `public` contract
+  declarations (`MacroEconometricModels.serial_fields`, `MacroEconometricModels.serial_construct`,
+  `MacroEconometricModels.X13`).
+- **Zero-`[weakdeps]` Core Solver Guarantee**: Built-in pure-Julia Powell Dogleg trust-region
+  steady-state solver (`_dogleg_solve` with OpenBLAS column-pivoted QR) and modular
+  `MadNLPCore` (`0.12+`) + `SuiteSparse` `UmfpackSolver` ensure every core econometric and
+  structural solver runs out of the box with zero optional weak dependencies installed.
+  `NonlinearSolve`, `JuMP` + `Ipopt`, `JuMP` + `PATHSolver`, `XLSX`, and `ZipFile` live
+  strictly in `[weakdeps]` + `ext/`.
+
+**11-Pillar Architecture, Math Kernels, Serialization v2 & Infrastructure (`#994`, `#1008`–`#1012`)**
+
+- **11-Pillar `src/` Taxonomy**: Reorganized `src/` into 11 domain pillars: `core`, `math`,
+  `data`, `timeseries`, `multivariate`, `regression`, `teststat`, `structural`, `io`,
+  `reporting`, and `plotting`, with centralized `src/exports.jl` and explicit cross-pillar
+  include ordering.
+- **Unified `src/math/` Kernels**: Consolidated pure-Julia Kalman filter/RTS smoother, Dogleg
+  nonlinear root-finder, `Optim` facade, Gauss–Hermite/Gauss–Legendre quadrature, HAC/LRV
+  estimators, and rational-inattention linear algebra.
+- **JLD2 Serialization Format v2 & `ReproManifest` v2**: Upgraded `save_model`/`load_model` to
+  `SERIALIZATION_FORMAT_VERSION = 2` with per-payload SHA-256 digests and `ReproManifest` v2
+  provenance metadata; standardized symmetric `report([io], x)` across `:text`, `:latex`, and
+  `:html` alongside universal `Tables.jl` sources.
+
+**Unified Verb-First API Grammar & Breaking Removals (`#993`, `#1012`, `#1023`–`#1028`)**
+
+- **Verb-First Naming Across All Action Families**: Standardized estimation (`estimate_*`),
+  identification (`identify_*`), selection (`select_*`), hypothesis testing (`test_*`),
+  time-series filtering (`filter_*`), panel models (`estimate_panel_*`), count regression
+  (`estimate_negbin`), simulators (`dgp_*`), and input-output operations (`io_*`).
+- **Pure Generic Post-Estimation Dispatch**: Replaced model-prefixed post-estimation wrappers
+  with multiple-dispatch generics `irf`, `fevd`, `historical_decomposition`, `forecast`, and
+  `nowcast`, standardized lowercase `Symbol` option tokens and canonical keyword names (`alpha`,
+  `lags`, `horizon`, `reps`, `rng`, `cov_type`, `max_iter`, `tol`), and removed deprecated
+  `v1.x` aliases (see [Upgrading to v2.0.0](docs/src/migration_v2.md)).
+
+**Domain-Agnostic Structural Macro DSL, Compiler & Empirical Layer (`#997`–`#1002`, `#1031`)**
+
+- **Dual-Surface Grammar & Zero-`eval` Compiler**: Replaced the legacy v1 `@dsge` / `ModelSpec`
+  pipeline with `@block`, `@model`, `@agent`, and `Economy` DAG composition, symbolic auto-FOCs
+  via `@optimize`, mathematical expectations (`𝔼[...]`), complementarity (`⟂`), pre-GE
+  information structures (`FullInformation`, `Shannon`, `StickyInformation`,
+  `CognitiveDiscounting`, `NoisyChannel`), open capability traits (`has_capability`), and
+  closure-free `TapeKernel` / `PackedKernel` bytecode lowering.
+- **Typed Solvers, `Presets` Library & Orthogonal Empirical Layer**: Unified `steady_state`,
+  `solve`, and `transition` across perturbation, global, constrained, OccBin, HA (SSJ, Reiter,
+  Krusell–Smith, DCEGM, Winberry), OLG, continuous-time HJB–KFE, and Rational Inattention
+  models; shipped canonical archetypes in `MacroEconometricModels.Presets`; and introduced
+  orthogonal `@observe`, `@priors`, and `EstimationProblem` workflows (see
+  [v1 to v2 Migration Cookbook](docs/src/dsge_migration_v2.md)).
+
+**Isolated Multi-Process Test Architecture (`#1018`–`#1022`)**
+
+- Migrated the entire test suite to `ParallelTestRunner.jl` per-file sandboxed workers mirroring
+  all 11 `src/` pillars across `:unit`, `:integration`, and `:slow` tiers, backed by a shared
+  synthetic fixture library and automated `testrule.md` hygiene lint (`hygiene_lint.jl`).
+
+**Documentation Manual, Theme, Build Pipeline & Audit Fixes (`#1013`–`#1017`, `#1032`–`#1039`)**
+
+- **53-Page Manual & 11-Pillar API Reference**: Rewrote the documentation into Parts I–IX
+  aligned with the 11 pillars, replaced legacy API files with a 1-to-1 11-pillar API reference
+  (`Private = false` on 100% of `@autodocs` plus explicit `public` sections), and completed a
+  site-wide docstring constitution sweep across all `src/` pillars (`docs/lint_docs.jl --strict`
+  = `0` violations).
+- **Minimalist C1 Theme, Native `PX` SVGs & Content-Addressed Cache**: Replaced inline D3 plots
+  with lossless light/dark pure-Julia `PX` SVGs (`< 3 MB` total), shipped a WCAG 2.1 AA/AAA
+  CSS-variable light/dark theme (`< 250` lines, zero `!important`), added `docs/build_cache.jl`
+  parallel incremental caching (`< 90 s` cold, `< 20 s` incremental), and restored automated
+  `Docs.yml` CI verification.
+- **Plotting Engine/Domain Audit & Structural LP Bootstrap Fixes (`#1032`–`#1039`)**: Hardened
+  all 12 D3 `showTip` tooltips with `escHtml`, JSON-escaped keys/string literals, and normalized
+  control whitespace in SVG `<text>` (`#1039`); added per-panel SVG `<clipPath>` guards and
+  histogram KDE/`:x` reference-line domains (`#1032`); fixed near-zero/tight-baseline/scientific
+  ticks, tick density, and integer bar categories (`#1033`); added wrapped plot-box-centered
+  panel titles and rotated y-label overflow guards (`#1034`); overhauled heatmaps (conditional
+  missing swatch, compact aspect ratios, row striding, discrete `DeterminacyMap`, dark
+  sequential LUT, `#1035`); unified mixed multi-panel frames, 4-sided `:box` inward ticks,
+  figure/per-column legend deduplication, dark-mode title contrast, and stacked-area gridline
+  z-order (`#1036`); eliminated literal `NaN` and raw snake_case tokens across domain plotters
+  (`#1037`); and replaced `estimate_structural_lp`'s raw-`Y` moving-block splice with a
+  dependence-preserving VAR residual sieve/wild bootstrap excluding failed draws from quantiles
+  (`#1038`).
+
+---
+
 ## v1.1.5
 
 Static publication-quality plot export, plot-design overhaul, unified estimation reporting, and

@@ -16,7 +16,7 @@ API reference**. Breaking changes from `v1.x` are documented in full in
 [Upgrading to v2.0.0](@ref migration_v2) and
 [v1 to v2 Migration Cookbook](@ref dsge_migration_v2).
 
-**Julia 1.13+ Modernization, Concurrency & Zero-Weakdep Core (`#1023`–`#1032`)**
+**Julia 1.13+ Modernization, Concurrency & Zero-Weakdep Core (`#986`–`#995`)**
 
 - **Minimum Julia `1.13` & Native Primitives**: Raised `[compat] julia = "1.13"`, adopted
   `Base.ScopedValues` for nested-parallelism (`_IN_PARALLEL_REGION`) and structured logging
@@ -31,7 +31,7 @@ API reference**. Breaking changes from `v1.x` are documented in full in
   `NonlinearSolve`, `JuMP` + `Ipopt`, `JuMP` + `PATHSolver`, `XLSX`, and `ZipFile` live
   strictly in `[weakdeps]` + `ext/`.
 
-**11-Pillar Architecture, Math Kernels, Serialization v2 & Reporting (`#1003`–`#1007`)**
+**11-Pillar Architecture, Math Kernels, Serialization v2 & Infrastructure (`#994`, `#1008`–`#1012`)**
 
 - **11-Pillar `src/` Taxonomy**: Reorganized `src/` into 11 domain pillars: `core`, `math`,
   `data`, `timeseries`, `multivariate`, `regression`, `teststat`, `structural`, `io`,
@@ -45,7 +45,7 @@ API reference**. Breaking changes from `v1.x` are documented in full in
   provenance metadata; standardized symmetric `report([io], x)` across `:text`, `:latex`, and
   `:html` alongside universal `Tables.jl` sources.
 
-**Unified Verb-First API Grammar & Breaking Removals (`#1008`–`#1012`, `#1033`)**
+**Unified Verb-First API Grammar & Breaking Removals (`#993`, `#1012`, `#1023`–`#1028`)**
 
 - **Verb-First Naming Across All Action Families**: Standardized estimation (`estimate_*`),
   identification (`identify_*`), selection (`select_*`), hypothesis testing (`test_*`),
@@ -57,7 +57,7 @@ API reference**. Breaking changes from `v1.x` are documented in full in
   `lags`, `horizon`, `reps`, `rng`, `cov_type`, `max_iter`, `tol`), and removed deprecated
   `v1.x` aliases (see [Upgrading to v2.0.0](@ref migration_v2)).
 
-**Domain-Agnostic Structural Macro DSL, Compiler & Empirical Layer (`#997`–`#1002`, `#1034`)**
+**Domain-Agnostic Structural Macro DSL, Compiler & Empirical Layer (`#997`–`#1002`, `#1031`)**
 
 - **Dual-Surface Grammar & Zero-`eval` Compiler**: Replaced the legacy v1 `@dsge` / `ModelSpec`
   pipeline with `@block`, `@model`, `@agent`, and `Economy` DAG composition, symbolic auto-FOCs
@@ -78,7 +78,7 @@ API reference**. Breaking changes from `v1.x` are documented in full in
   all 11 `src/` pillars across `:unit`, `:integration`, and `:slow` tiers, backed by a shared
   synthetic fixture library and automated `testrule.md` hygiene lint (`hygiene_lint.jl`).
 
-**Documentation Manual, Theme & Build Pipeline (`#1013`–`#1017`)**
+**Documentation Manual, Theme, Build Pipeline & Audit Fixes (`#1013`–`#1017`, `#1032`–`#1039`)**
 
 - **53-Page Manual & 11-Pillar API Reference**: Rewrote the documentation into Parts I–IX
   aligned with the 11 pillars, replaced legacy API files with a 1-to-1 11-pillar API reference
@@ -90,6 +90,19 @@ API reference**. Breaking changes from `v1.x` are documented in full in
   CSS-variable light/dark theme (`< 250` lines, zero `!important`), added `docs/build_cache.jl`
   parallel incremental caching (`< 90 s` cold, `< 20 s` incremental), and restored automated
   `Docs.yml` CI verification.
+- **Plotting Engine/Domain Audit & Structural LP Bootstrap Fixes (`#1032`–`#1039`)**: Hardened
+  all 12 D3 `showTip` tooltips with `escHtml`, JSON-escaped keys/string literals, and normalized
+  control whitespace in SVG `<text>` (`#1039`); added per-panel SVG `<clipPath>` guards and
+  histogram KDE/`:x` reference-line domains (`#1032`); fixed near-zero/tight-baseline/scientific
+  ticks, tick density, and integer bar categories (`#1033`); added wrapped plot-box-centered
+  panel titles and rotated y-label overflow guards (`#1034`); overhauled heatmaps (conditional
+  missing swatch, compact aspect ratios, row striding, discrete `DeterminacyMap`, dark
+  sequential LUT, `#1035`); unified mixed multi-panel frames, 4-sided `:box` inward ticks,
+  figure/per-column legend deduplication, dark-mode title contrast, and stacked-area gridline
+  z-order (`#1036`); eliminated literal `NaN` and raw snake_case tokens across domain plotters
+  (`#1037`); and replaced `estimate_structural_lp`'s raw-`Y` moving-block splice with a
+  dependence-preserving VAR residual sieve/wild bootstrap excluding failed draws from quantiles
+  (`#1038`).
 
 ---
 
