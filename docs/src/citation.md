@@ -21,7 +21,7 @@ BibTeX:
 }
 ```
 
-This entry is also kept at the repository root as `CITATION.bib`. The DOI resolves to the Zenodo record for the software; cite the version-specific DOI listed there for the exact release you used (see [Changelog](@ref changelog) for the release history).
+Citation metadata is kept at the repository root in both `CITATION.cff` (Citation File Format 1.2.0 for GitHub and Zenodo) and `CITATION.bib`. The DOI resolves to the Zenodo concept record for the software; cite the version-specific DOI listed there for the exact release you used (see [Changelog](@ref changelog) for the release history).
 
 ## Methodological Citations
 

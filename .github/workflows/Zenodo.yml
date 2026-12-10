@@ -1,0 +1,402 @@
+name: Zenodo Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Git tag to archive on Zenodo (e.g. v2.0.0)"
+        required: true
+        type: string
+      dry_run:
+        description: "Create/update Zenodo draft without publishing"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: zenodo-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish-zenodo:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      DRY_RUN: ${{ inputs.dry_run || false }}
+      ZENODO_CONCEPT_ID: "18439170"
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_TAG }}
+          fetch-depth: 1
+
+      - name: Install Python dependencies
+        run: python3 -m pip install --quiet pyyaml requests markdown-it-py
+
+      - name: Build deterministic release source archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="${RELEASE_TAG#v}"
+          archive="${RUNNER_TEMP}/MacroEconometricModels.jl-${ver}.zip"
+          git archive --format=zip --prefix="MacroEconometricModels.jl-${ver}/" HEAD -o "${archive}"
+          ls -lh "${archive}"
+          echo "ARCHIVE_PATH=${archive}" >> "${GITHUB_ENV}"
+
+      - name: Publish new version to Zenodo under Concept DOI 10.5281/zenodo.18439170
+        env:
+          ZENODO_TOKEN: ${{ secrets.ZENODO_TOKEN }}
+        shell: python3 {0}
+        run: |
+          import datetime
+          import html
+          import os
+          import re
+          import sys
+          from markdown_it import MarkdownIt
+          import requests
+          import yaml
+
+          API = "https://zenodo.org/api"
+          TIMEOUT = 60
+
+
+          def normalize_ver(v: str) -> str:
+              return (v or "").strip().lstrip("vV")
+
+
+          def readme_to_zenodo_html(readme_path: str, tag: str, repo: str) -> str | None:
+              if not os.path.isfile(readme_path):
+                  return None
+              with open(readme_path, encoding="utf-8") as fp:
+                  md = fp.read()
+
+              blob_base = f"https://github.com/{repo}/blob/{tag}/"
+              release_url = f"https://github.com/{repo}/releases/tag/{tag}"
+
+              # 1. Strip top banner HTML/Markdown and duplicate H1 title (Zenodo displays title at top)
+              md = re.sub(
+                  r'(?is)^\s*(?:<p[^>]*>\s*<img\b[^>]*>\s*</p>|<img\b[^>]*>|!\[[^\]]*\]\([^)]*\))\s*',
+                  "",
+                  md,
+                  count=1,
+              )
+              md = re.sub(r'(?m)^#\s+MacroEconometricModels\.jl\s*\n+', "", md, count=1)
+
+              # 2. Strip badge image links (Zenodo's bleach sanitizer strips <img>, leaving empty <a>)
+              md = re.sub(r'(?m)^\s*(?:\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)\s*)+\n?', "", md)
+
+              # 3. Convert <details>/<summary> blocks into clean H3 headings (bleach strips <details>)
+              md = re.sub(
+                  r'(?m)^Click any workflow below to expand its runnable Julia script, console output, and figures:\s*\n+',
+                  "",
+                  md,
+              )
+              md = re.sub(
+                  r'(?is)<details[^>]*>\s*<summary>\s*(?:<strong>)?(.*?)(?:</strong>)?\s*</summary>\s*',
+                  lambda m: f"### {m.group(1).strip()}\n\n",
+                  md,
+              )
+              md = re.sub(r'(?is)\s*</details>\s*', "\n\n", md)
+
+              # 4. Convert <picture> figure blocks to clickable GitHub SVG links (bleach strips <img>)
+              def _picture_to_link(match: re.Match) -> str:
+                  block = match.group(0)
+                  src_m = re.search(r'<img\b[^>]*\bsrc="([^"]+)"', block)
+                  alt_m = re.search(r'<img\b[^>]*\balt="([^"]+)"', block)
+                  if not src_m:
+                      return ""
+                  src = src_m.group(1)
+                  url = src if src.startswith(("http://", "https://")) else blob_base + src.lstrip("./")
+                  alt = alt_m.group(1) if alt_m else os.path.basename(src)
+                  return f"\n*Figure: [{alt}]({url})*\n"
+
+              md = re.sub(r'(?is)<picture\b.*?</picture>', _picture_to_link, md)
+
+              # 5. Strip horizontal rules (<hr> is stripped by Zenodo's sanitizer)
+              md = re.sub(r'(?m)^\s*---\s*$', "", md)
+
+              # 6. Rewrite relative Markdown links to tag-pinned GitHub blob URLs
+              def _abs_link(match: re.Match) -> str:
+                  label, target = match.group(1), match.group(2).strip()
+                  if target.startswith(("http://", "https://", "mailto:", "#")):
+                      return match.group(0)
+                  return f"[{label}]({blob_base}{target.lstrip('./')})"
+
+              md = re.sub(r'(?<!\!)\[([^\]]+)\]\(([^)\s]+)\)', _abs_link, md)
+
+              # 7. Render CommonMark + GFM tables to clean HTML compliant with Zenodo's bleach policy
+              rendered = MarkdownIt("commonmark").enable("table").render(md)
+              rendered = re.sub(r'<code class="[^"]+">', "<code>", rendered)
+              rendered += (
+                  f'\n<p><strong>GitHub Release:</strong> '
+                  f'<a href="{release_url}">{repo} ({tag})</a></p>\n'
+              )
+              return rendered.strip()
+
+
+          def build_metadata(
+              cff_path: str,
+              tag: str,
+              repo: str,
+              fallback_meta: dict,
+              readme_path: str = "README.md",
+          ) -> dict:
+              today_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+              repo_url = f"https://github.com/{repo}"
+              tree_url = f"{repo_url}/tree/{tag}"
+              release_url = f"{repo_url}/releases/tag/{tag}"
+
+              if os.path.isfile(cff_path):
+                  with open(cff_path, encoding="utf-8") as fp:
+                      cff = yaml.safe_load(fp)
+                  title = cff.get("title", "MacroEconometricModels.jl")
+                  lic = str(cff.get("license", "GPL-3.0-only")).strip().lower()
+                  creators = []
+                  for a in cff.get("authors", []):
+                      if "family-names" in a and "given-names" in a:
+                          name = f"{a['family-names']}, {a['given-names']}"
+                      else:
+                          name = a.get("name", "Chung, Wookyung")
+                      entry = {"name": name}
+                      if a.get("affiliation"):
+                          entry["affiliation"] = a["affiliation"]
+                      if a.get("orcid"):
+                          entry["orcid"] = (
+                              str(a["orcid"])
+                              .replace("https://orcid.org/", "")
+                              .replace("http://orcid.org/", "")
+                              .strip()
+                          )
+                      creators.append(entry)
+                  abstract = html.escape(str(cff.get("abstract", "")).strip())
+                  docs_url = cff.get("url", "https://api.friedman.jp/MacroEconometricModels.jl/stable/")
+                  fallback_desc = (
+                      f"<p>{abstract}</p>"
+                      f'<p>GitHub: <a href="{repo_url}">{repo_url}</a> | '
+                      f'Documentation: <a href="{docs_url}">{docs_url}</a> | '
+                      f'Release: <a href="{release_url}">{tag}</a></p>'
+                  )
+                  keywords = [str(k) for k in cff.get("keywords", []) if k]
+              else:
+                  title = fallback_meta.get("title", "MacroEconometricModels.jl")
+                  lic = "gpl-3.0-only"
+                  creators = fallback_meta.get(
+                      "creators",
+                      [
+                          {
+                              "name": "Chung, Wookyung",
+                              "affiliation": "Kanto Gakuen University",
+                              "orcid": "0000-0002-7693-0250",
+                          }
+                      ],
+                  )
+                  fallback_desc = fallback_meta.get(
+                      "description",
+                      f'<p>MacroEconometricModels.jl {tag}. GitHub: <a href="{repo_url}">{repo_url}</a></p>',
+                  )
+                  keywords = fallback_meta.get("keywords", [])
+
+              description = readme_to_zenodo_html(readme_path, tag, repo) or fallback_desc
+
+              meta = {
+                  "upload_type": "software",
+                  "title": title,
+                  "version": tag,
+                  "publication_date": today_utc,
+                  "access_right": "open",
+                  "license": lic,
+                  "language": "eng",
+                  "creators": creators,
+                  "description": description,
+                  "related_identifiers": [
+                      {
+                          "identifier": tree_url,
+                          "relation": "isSupplementTo",
+                          "resource_type": "software",
+                      }
+                  ],
+              }
+              if keywords:
+                  meta["keywords"] = keywords
+              return meta
+
+
+          def require_ok(resp: requests.Response, action: str) -> dict | list | None:
+              if not (200 <= resp.status_code < 300):
+                  raise RuntimeError(
+                      f"Zenodo API error during {action} (HTTP {resp.status_code}): {resp.text}"
+                  )
+              if resp.status_code == 204 or not resp.text.strip():
+                  return None
+              return resp.json()
+
+
+          def main() -> None:
+              token = os.environ.get("ZENODO_TOKEN", "").strip()
+              if not token:
+                  raise RuntimeError("ZENODO_TOKEN secret is empty or not configured.")
+
+              concept_id = os.environ["ZENODO_CONCEPT_ID"].strip()
+              tag = os.environ["RELEASE_TAG"].strip()
+              repo = os.environ["GITHUB_REPOSITORY"].strip()
+              archive_path = os.environ["ARCHIVE_PATH"].strip()
+              dry_run = os.environ.get("DRY_RUN", "false").lower() == "true"
+
+              session = requests.Session()
+              session.headers.update({"Authorization": f"Bearer {token}"})
+
+              # 1. Resolve latest published record under the Concept ID
+              latest = require_ok(
+                  session.get(f"{API}/records/{concept_id}", timeout=TIMEOUT),
+                  f"resolve concept {concept_id}",
+              )
+              latest_id = str(latest["id"])
+              latest_ver = latest.get("metadata", {}).get("version", "")
+              print(f"Latest published Zenodo record: id={latest_id}, version={latest_ver}")
+
+              # 2. Idempotency check across published versions
+              versions_resp = session.get(
+                  f"{API}/records/{latest_id}/versions",
+                  params={"size": 100, "sort": "version"},
+                  timeout=TIMEOUT,
+              )
+              if versions_resp.ok:
+                  hits = versions_resp.json().get("hits", {}).get("hits", [])
+                  for rec in hits:
+                      rec_ver = rec.get("metadata", {}).get("version", "")
+                      if normalize_ver(rec_ver) == normalize_ver(tag):
+                          doi = rec.get("doi", "")
+                          msg = f"Zenodo version {tag} is already published ({doi}); skipping."
+                          print(msg)
+                          summary = os.environ.get("GITHUB_STEP_SUMMARY")
+                          if summary:
+                              with open(summary, "a", encoding="utf-8") as sf:
+                                  sf.write(f"### Zenodo Release ({tag})\n\n{msg}\n")
+                          return
+
+              # 3. Create new-version draft (or resume existing open draft for this concept)
+              nv_resp = session.post(
+                  f"{API}/deposit/depositions/{latest_id}/actions/newversion",
+                  timeout=TIMEOUT,
+              )
+              draft = None
+              if nv_resp.status_code in (200, 201):
+                  nv_data = nv_resp.json()
+                  latest_draft_url = nv_data.get("links", {}).get("latest_draft")
+                  if latest_draft_url and str(nv_data.get("id")) == latest_id:
+                      draft = require_ok(
+                          session.get(latest_draft_url, timeout=TIMEOUT),
+                          "fetch latest_draft",
+                      )
+                  else:
+                      draft = nv_data
+              else:
+                  drafts = require_ok(
+                      session.get(
+                          f"{API}/deposit/depositions",
+                          params={"status": "draft", "size": 50},
+                          timeout=TIMEOUT,
+                      ),
+                      f"list drafts after newversion HTTP {nv_resp.status_code}: {nv_resp.text}",
+                  )
+                  for cand in drafts:
+                      if str(cand.get("conceptrecid", "")) == concept_id:
+                          draft = cand
+                          break
+                  if draft is None:
+                      raise RuntimeError(
+                          f"Failed to create newversion draft (HTTP {nv_resp.status_code}): {nv_resp.text}"
+                      )
+
+              draft_id = str(draft["id"])
+              print(f"Using Zenodo draft id={draft_id} under concept={concept_id}")
+
+              # 4. Delete files auto-imported from the previous published version
+              existing_files = require_ok(
+                  session.get(f"{API}/deposit/depositions/{draft_id}/files", timeout=TIMEOUT),
+                  f"list draft {draft_id} files",
+              )
+              for fobj in existing_files or []:
+                  fid = fobj["id"]
+                  fname = fobj.get("filename", fid)
+                  print(f"Removing inherited file {fname} ({fid}) from draft {draft_id}")
+                  require_ok(
+                      session.delete(
+                          f"{API}/deposit/depositions/{draft_id}/files/{fid}",
+                          timeout=TIMEOUT,
+                      ),
+                      f"delete inherited file {fname}",
+                  )
+
+              # 5. Upload the new release zip archive
+              zip_name = os.path.basename(archive_path)
+              print(f"Uploading {zip_name} to draft {draft_id}...")
+              with open(archive_path, "rb") as fp:
+                  require_ok(
+                      session.post(
+                          f"{API}/deposit/depositions/{draft_id}/files",
+                          data={"name": zip_name},
+                          files={"file": (zip_name, fp)},
+                          timeout=300,
+                      ),
+                      f"upload {zip_name}",
+                  )
+
+              # 6. Update draft metadata from CITATION.cff
+              metadata = build_metadata("CITATION.cff", tag, repo, latest.get("metadata", {}))
+              require_ok(
+                  session.put(
+                      f"{API}/deposit/depositions/{draft_id}",
+                      json={"metadata": metadata},
+                      timeout=TIMEOUT,
+                  ),
+                  f"update metadata for draft {draft_id}",
+              )
+              print(f"Updated draft {draft_id} metadata (version={tag}, license={metadata['license']}).")
+
+              summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              if dry_run:
+                  draft_url = f"https://zenodo.org/uploads/{draft_id}"
+                  print(f"DRY RUN enabled — draft left unpublished at {draft_url}")
+                  if summary:
+                      with open(summary, "a", encoding="utf-8") as sf:
+                          sf.write(
+                              f"### Zenodo Dry Run ({tag})\n\n"
+                              f"- Draft URL: {draft_url}\n"
+                              f"- Concept DOI: `10.5281/zenodo.{concept_id}`\n"
+                              f"- Archive: `{zip_name}`\n"
+                          )
+                  return
+
+              # 7. Publish the new version
+              published = require_ok(
+                  session.post(
+                      f"{API}/deposit/depositions/{draft_id}/actions/publish",
+                      timeout=TIMEOUT,
+                  ),
+                  f"publish draft {draft_id}",
+              )
+              version_doi = published.get("doi", f"10.5281/zenodo.{draft_id}")
+              record_url = published.get("links", {}).get("html", f"https://zenodo.org/records/{draft_id}")
+              print(f"Published Zenodo {tag}: Version DOI = {version_doi} (Concept DOI = 10.5281/zenodo.{concept_id})")
+              if summary:
+                  with open(summary, "a", encoding="utf-8") as sf:
+                      sf.write(
+                          f"### Zenodo Release Published ({tag})\n\n"
+                          f"- Record URL: {record_url}\n"
+                          f"- Version DOI: `https://doi.org/{version_doi}`\n"
+                          f"- Concept DOI: `https://doi.org/10.5281/zenodo.{concept_id}`\n"
+                          f"- Archive: `{zip_name}`\n"
+                      )
+
+
+          if __name__ == "__main__":
+              main()
