@@ -150,15 +150,19 @@ function plot_result(fc::VolatilityForecast{T};
                      title::String="",
                      save_path::Union{String,Nothing}=nothing) where {T}
     id = _next_plot_id("vol_fc")
+    has_vol_ci = any(i -> isfinite(fc.ci_lower[i]) && isfinite(fc.ci_upper[i]) &&
+                          abs(fc.ci_upper[i] - fc.ci_lower[i]) > 1e-12 * max(abs(fc.forecast[i]), 1.0),
+                     eachindex(fc.forecast))
     js = _forecast_panel_js(id, fc.forecast, fc.ci_lower, fc.ci_upper;
-                            has_ci=true, fc_name="Forecast σ²",
+                            has_ci=has_vol_ci, fc_name="Forecast σ²",
                             history=history, n_history=n_history,
                             dates=dates, shade=shade,
                             fc_color=_PLOT_SERIES[2],
                             xlabel="Horizon", ylabel="Conditional Variance")
     ci_pct = round(Int, 100 * fc.conf_level)
     ftitle = isempty(title) ? "Volatility Forecast ($(fc.model_type))" : title
-    sub = "Horizon h = $(fc.horizon), $(ci_pct)% confidence interval"
+    sub = has_vol_ci ? "Horizon h = $(fc.horizon), $(ci_pct)% confidence interval" :
+                       "Horizon h = $(fc.horizon)"
 
     p = _make_plot([_PanelSpec(id, "", js)]; title=ftitle, subtitle=sub)
     save_path !== nothing && save_plot(p, save_path)

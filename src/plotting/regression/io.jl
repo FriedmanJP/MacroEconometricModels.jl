@@ -158,9 +158,9 @@ function plot_result(lk::LinkageResult; title::String="",
             "color" => _json("#999"), "dash" => _json("4,3")]) * "]"
     js = _render_scatter_js(id, data_json, groups_json;
                             ref_lines_json=ref,
-                            xlabel="U_i (backward)", ylabel="U_j (forward)")
+                            xlabel="Uᵢ (backward)", ylabel="Uⱼ (forward)")
     fttl = isempty(title) ? "Rasmussen linkages" : title
-    sub = "Backward (U_i) vs forward (U_j) dispersion indices ($(length(lk.sectors)) sectors)"
+    sub = "Backward (Uᵢ) vs forward (Uⱼ) dispersion indices ($(length(lk.sectors)) sectors)"
     panel = _PanelSpec(id, "", js)
     p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)

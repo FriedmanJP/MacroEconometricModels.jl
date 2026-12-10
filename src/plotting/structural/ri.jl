@@ -200,7 +200,7 @@ function _plot_ri_water_filling(sol::SimsKalmanSolution{T}; title::String) where
                             curve_overlays_json=curves_json,
                             integer_x=true,
                             xlabel="Mode", ylabel="Marginal Value of Precision")
-    ptitle = "Water-Filling Spectrum (ω/2 = $(_fmt(thresh; digits=4)), active rank = $(sol.signal_rank)/$(n))"
+    ptitle = "Water-Filling Spectrum (dashed: ω/2 = $(_fmt(thresh; digits=4)), active rank = $(sol.signal_rank)/$(n))"
     ftitle = isempty(title) ? "RI Water-Filling Precision Eigenvalues" : title
     _make_plot([_PanelSpec(id, ptitle, js)]; title=ftitle, ncols=1)
 end

@@ -59,6 +59,9 @@ end
 function _pj_str(v, default::String="")::String
     v === nothing && return default
     v isa AbstractString && return String(v)
+    if v isa AbstractFloat && isfinite(v) && v == trunc(v) && abs(v) < 1.0e15
+        return string(Int64(v))
+    end
     return string(v)
 end
 
@@ -176,7 +179,9 @@ function _render_line_js(id::String, data_json::String, series_json::String;
     const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
     const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
 
-    const x = d3.scaleLinear().domain(d3.extent(xVals)).range([0,w]);
+    const xDomVals = xVals.slice();
+    refLines.forEach(r => { if((r.axis||'y') === 'x' && r.value !== null && r.value !== undefined) xDomVals.push(r.value); });
+    const x = d3.scaleLinear().domain(d3.extent(xDomVals)).range([0,w]);
     const y = d3.scaleLinear().domain(yDom).range([h,0]);
 
     // Grid
@@ -259,8 +264,8 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
             const x0 = x.invert(mx);
             const idx = d3.minIndex(data, d => Math.abs(d.x - x0));
             const d = data[idx];
-            let html = '<b>'+((typeof _xtm !== 'undefined' && _xtm.has(d.x)) ? _xtm.get(d.x) : 'x='+fmt(d.x))+'</b>';
-            series.forEach(s => { if(d[s.key]!==null) html += '<br>'+s.name+': '+fmt(d[s.key]); });
+            let html = '<b>'+escHtml((typeof _xtm !== 'undefined' && _xtm.has(d.x)) ? _xtm.get(d.x) : 'x='+fmt(d.x))+'</b>';
+            series.forEach(s => { if(d[s.key]!==null) html += '<br>'+escHtml(s.name)+': '+fmt(d[s.key]); });
             showTip(evt, html);
         })
         .on('mouseout', hideTip);
@@ -344,13 +349,14 @@ function _render_area_js(id::String, data_json::String, series_json::String;
         .y0(d => y(d[0]))
         .y1(d => y(d[1]));
 
+    g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
+
     g.selectAll('.layer').data(stacked).join('path')
         .attr('class','layer')
         .attr('d', area)
         .attr('fill', (d,i) => seriesColor(series[i].color))
         .attr('opacity', 0.85);
 
-    g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
     $(xaxis_js)
     g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('.0%')).tickSize(tickSz).tickSizeOuter(0));
     window.__mem_core.drawBoxFrame(g, w, h, $(x_ticks_json == "null" ? "x" : "null"), y, frame);
@@ -371,8 +377,8 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
             const idx = d3.minIndex(data, d => Math.abs(d.x - x0));
             const d = data[idx];
             const xl = (typeof _xtm !== 'undefined' && _xtm.has(d.x)) ? _xtm.get(d.x) : d.x;
-            let html = '<b>'+(tipLabel ? tipLabel+' ' : '')+xl+'</b>';
-            series.forEach(s => { html += '<br>'+s.name+': '+(d[s.key]*100).toFixed(1)+'%'; });
+            let html = '<b>'+(tipLabel ? escHtml(tipLabel)+' ' : '')+escHtml(xl)+'</b>';
+            series.forEach(s => { html += '<br>'+escHtml(s.name)+': '+(d[s.key]*100).toFixed(1)+'%'; });
             showTip(evt, html);
         })
         .on('mouseout', hideTip);
@@ -412,8 +418,8 @@ function _render_bar_js(id::String, data_json::String, series_json::String;
 (function() {
     const data = $(data_json);
     const series = $(series_json);
-    const mode = '$(mode)';
-    const orientation = '$(orientation)';
+    const mode = $(_json(mode));
+    const orientation = $(_json(orientation));
     const logscale = $(logscale ? "true" : "false");
     const frame = $(_json(String(eff_frame)));
     const tickSz = frame === 'box' ? -3.5 : 4;
@@ -513,8 +519,8 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
                 const idx = Math.min(Math.max(0,Math.floor(my / (h / cats.length))), cats.length-1);
                 const d = data[idx];
                 if(!d) return;
-                let html = '<b>'+d.x+'</b>';
-                series.forEach(s => { if(d[s.key]!==undefined) html += '<br>'+s.name+': '+fmt(d[s.key]); });
+                let html = '<b>'+escHtml(d.x)+'</b>';
+                series.forEach(s => { if(d[s.key]!==undefined) html += '<br>'+escHtml(s.name)+': '+fmt(d[s.key]); });
                 showTip(evt, html);
             })
             .on('mouseout', hideTip);
@@ -610,8 +616,8 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
             const idx = Math.min(Math.floor(mx / (w / bands.length)), bands.length-1);
             const d = data[Math.max(0,idx)];
             if(!d) return;
-            let html = '<b>'+d.x+'</b>';
-            series.forEach(s => { if(d[s.key]!==undefined) html += '<br>'+s.name+': '+fmt(d[s.key]); });
+            let html = '<b>'+escHtml(d.x)+'</b>';
+            series.forEach(s => { if(d[s.key]!==undefined) html += '<br>'+escHtml(s.name)+': '+fmt(d[s.key]); });
             showTip(evt, html);
         })
         .on('mouseout', hideTip);
@@ -658,7 +664,8 @@ function _render_heatmap_js(id::String, data_json::String,
                             xlabel::String="", ylabel::String="", tip_label::String="",
                             color_domain::Union{Nothing,Vector{<:Real}}=nothing,
                             scale::Symbol=:diverging, midpoint::Real=0,
-                            best_cell_json::String="null")
+                            best_cell_json::String="null",
+                            discrete_json::String="null")
     scale in (:sequential, :diverging) ||
         throw(ArgumentError("scale must be :sequential or :diverging, got :$scale"))
     tip = isempty(tip_label) ? xlabel : tip_label
@@ -674,6 +681,7 @@ function _render_heatmap_js(id::String, data_json::String,
     const midpoint = $(_json(float(midpoint)));
     const providedDomain = $(provided);
     const bestCell = $(best_cell_json);
+    const discrete = $(discrete_json);
 
     const container = d3.select('#$(id)');
     const W = Math.max(container.node().clientWidth - 24, 280);
@@ -708,17 +716,36 @@ function _render_heatmap_js(id::String, data_json::String,
         d3.interpolate$(_PLOT_SEQUENTIAL) : (t => d3.interpolate$(_PLOT_DIVERGING)(1 - t));
     const color = d3.scaleSequential(interp).domain([cmin, cmax]);
     const grey = '#d9d9d9';
+    const hasDiscrete = Array.isArray(discrete) && discrete.length > 0;
+    function cellFill(v) {
+        if (v === null || v === undefined) return grey;
+        if (hasDiscrete) {
+            for (let i = 0; i < discrete.length; i++) {
+                if (Math.abs(v - discrete[i].value) < 1e-6) return seriesColor(discrete[i].color);
+            }
+        }
+        return color(Math.max(cmin, Math.min(cmax, v)));
+    }
+    function cellLabel(v) {
+        if (v === null || v === undefined) return 'Missing';
+        if (hasDiscrete) {
+            for (let i = 0; i < discrete.length; i++) {
+                if (Math.abs(v - discrete[i].value) < 1e-6) return discrete[i].label;
+            }
+        }
+        return fmt(v);
+    }
 
     g.selectAll('rect.cell').data(data).join('rect').attr('class','cell')
         .attr('x', d => x(d.x))
         .attr('y', d => y(d.y))
         .attr('width', x.bandwidth())
         .attr('height', y.bandwidth())
-        .attr('fill', d => d.v === null ? grey : color(Math.max(cmin, Math.min(cmax, d.v))))
+        .attr('fill', d => cellFill(d.v))
         .attr('rx', 1)
         .on('mouseover', function(evt, d) {
-            const val = d.v === null ? 'Missing' : fmt(d.v);
-            showTip(evt, '<b>'+d.y+'</b><br>'+(tipLabel ? tipLabel+' ' : '')+d.x+': '+val);
+            const val = cellLabel(d.v);
+            showTip(evt, '<b>'+escHtml(d.y)+'</b><br>'+(tipLabel ? escHtml(tipLabel)+' ' : '')+escHtml(d.x)+': '+escHtml(val));
         })
         .on('mouseout', hideTip);
 
@@ -741,32 +768,52 @@ function _render_heatmap_js(id::String, data_json::String,
 
 $(_axis_labels_js(xlabel, ylabel; yl_y="-maxLabelW+10"))
 
-    // Color-scale legend: vertical gradient bar (min/mid/max ticks) + missing swatch
+    // Color-scale legend: discrete swatches or vertical gradient bar + conditional missing swatch
     const legW = 12, legH = Math.max(Math.min(h, 150), 40);
     const legX = w + 20;
-    const defs = svg.append('defs');
-    const gradId = 'grad_$(id)';
-    const grad = defs.append('linearGradient').attr('id', gradId)
-        .attr('x1','0%').attr('y1','100%').attr('x2','0%').attr('y2','0%');   // bottom=cmin, top=cmax
-    const nstop = 12;
-    for(let s = 0; s <= nstop; s++) {
-        const tt = s / nstop;
-        grad.append('stop').attr('offset', (tt*100)+'%')
-            .attr('stop-color', color(cmin + tt*(cmax - cmin)));
+    const hasMissing = data.some(d => d.v === null || d.v === undefined);
+    if (hasDiscrete) {
+        discrete.forEach((it, idx) => {
+            const ly = idx * 16;
+            g.append('rect').attr('x', legX).attr('y', ly).attr('width', 10).attr('height', 10)
+                .attr('fill', seriesColor(it.color)).attr('stroke','#ccc').attr('stroke-width',0.5);
+            g.append('text').attr('x', legX + 14).attr('y', ly + 9)
+                .attr('class','plot-note').attr('font-size','9px').text(it.label);
+        });
+        if (hasMissing) {
+            const my = discrete.length * 16 + 4;
+            g.append('rect').attr('x', legX).attr('y', my).attr('width', 10).attr('height', 10)
+                .attr('fill', grey).attr('stroke','#ccc').attr('stroke-width',0.5);
+            g.append('text').attr('x', legX + 14).attr('y', my + 9)
+                .attr('class','plot-note').attr('font-size','9px').text('missing');
+        }
+    } else {
+        const defs = svg.append('defs');
+        const gradId = 'grad_$(id)';
+        const grad = defs.append('linearGradient').attr('id', gradId)
+            .attr('x1','0%').attr('y1','100%').attr('x2','0%').attr('y2','0%');   // bottom=cmin, top=cmax
+        const nstop = 12;
+        for(let s = 0; s <= nstop; s++) {
+            const tt = s / nstop;
+            grad.append('stop').attr('offset', (tt*100)+'%')
+                .attr('stop-color', color(cmin + tt*(cmax - cmin)));
+        }
+        g.append('rect').attr('class','legend-gradient')
+            .attr('x', legX).attr('y', 0).attr('width', legW).attr('height', legH)
+            .attr('fill', 'url(#'+gradId+')').attr('stroke','#ccc').attr('stroke-width',0.5);
+        const legScale = d3.scaleLinear().domain([cmin, cmax]).range([legH, 0]);
+        [cmin, (cmin+cmax)/2, cmax].forEach(tv => {
+            g.append('text').attr('x', legX + legW + 4).attr('y', legScale(tv)+3)
+                .attr('class','plot-note').attr('font-size','9px').text(fmt(tv));
+        });
+        // Missing swatch + legend entry shown only when data contains missing cells
+        if (hasMissing) {
+            g.append('rect').attr('x', legX).attr('y', legH + 14).attr('width', 10).attr('height', 10)
+                .attr('fill', grey).attr('stroke','#ccc').attr('stroke-width',0.5);
+            g.append('text').attr('x', legX + 14).attr('y', legH + 23)
+                .attr('class','plot-note').attr('font-size','9px').text('missing');
+        }
     }
-    g.append('rect').attr('class','legend-gradient')
-        .attr('x', legX).attr('y', 0).attr('width', legW).attr('height', legH)
-        .attr('fill', 'url(#'+gradId+')').attr('stroke','#ccc').attr('stroke-width',0.5);
-    const legScale = d3.scaleLinear().domain([cmin, cmax]).range([legH, 0]);
-    [cmin, (cmin+cmax)/2, cmax].forEach(tv => {
-        g.append('text').attr('x', legX + legW + 4).attr('y', legScale(tv)+3)
-            .attr('class','plot-note').attr('font-size','9px').text(fmt(tv));
-    });
-    // Missing swatch + legend entry (plotrule Heatmaps rule 2)
-    g.append('rect').attr('x', legX).attr('y', legH + 14).attr('width', 10).attr('height', 10)
-        .attr('fill', grey).attr('stroke','#ccc').attr('stroke-width',0.5);
-    g.append('text').attr('x', legX + 14).attr('y', legH + 23)
-        .attr('class','plot-note').attr('font-size','9px').text('missing');
 })();
 """
     raw_rl = _parse_plot_json(row_labels_json)
@@ -794,8 +841,23 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-maxLabelW+10"))
             bcell = (_pj_str(get(bc, "x", ""), ""), _pj_str(get(bc, "y", ""), ""))
         end
     end
+    disc_vec = Tuple{Float64,String,String}[]
+    disc_s = strip(discrete_json)
+    if !isempty(disc_s) && disc_s != "null"
+        raw_disc = _parse_plot_json(disc_s)
+        if raw_disc isa AbstractVector
+            for item in raw_disc
+                item isa AbstractDict || continue
+                dv = _pj_float(get(item, "value", nothing))
+                isfinite(dv) || continue
+                dlbl = _pj_str(get(item, "label", string(dv)), string(dv))
+                dcol = _pj_str(get(item, "color", _PLOT_SERIES[1]), _PLOT_SERIES[1])
+                push!(disc_vec, (dv, dlbl, dcol))
+            end
+        end
+    end
     spec = _HeatmapPanelSpec(id, rlabels, clabels, vals, scale, Float64(midpoint),
-                             cdom, bcell, xlabel, ylabel)
+                             cdom, bcell, xlabel, ylabel, disc_vec)
     return _RenderedJS(js, spec)
 end
 
@@ -962,7 +1024,7 @@ function _render_scatter_js(id::String, data_json::String, groups_json::String;
         .attr('stroke-width', 0.6)
         .on('mouseover', function(evt, d) {
             d3.select(this).attr('r', 6.5).attr('opacity', 1);
-            showTip(evt, '<b>'+d.group+'</b><br>x: '+fmt(d.x)+'<br>y: '+fmt(d.y));
+            showTip(evt, '<b>'+escHtml(d.group)+'</b><br>x: '+fmt(d.x)+'<br>y: '+fmt(d.y));
         })
         .on('mouseout', function() {
             d3.select(this).attr('r', 4.5).attr('opacity', 0.8);
@@ -1139,7 +1201,8 @@ function _render_vbar_js(id::String, data_json::String;
     });
 
     // Bars
-    const barW = Math.max(1, Math.min(6, w / data.length * 0.6));
+    const maxBarW = data.length <= 12 ? 26 : (data.length <= 25 ? 12 : 6);
+    const barW = Math.max(1, Math.min(maxBarW, w / Math.max(data.length, 1) * 0.6));
     data.forEach(d => {
         const yTop = d.y >= 0 ? y(d.y) : y(0);
         const yBot = d.y >= 0 ? y(0) : y(d.y);
@@ -1148,7 +1211,7 @@ function _render_vbar_js(id::String, data_json::String;
             .attr('y', yTop)
             .attr('width', barW)
             .attr('height', Math.max(0.5, yBot - yTop))
-            .attr('fill', seriesColor('$(bar_color)'))
+            .attr('fill', seriesColor($(_json(bar_color))))
             .attr('opacity', 0.85);
     });
 
@@ -1167,7 +1230,7 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
             const x0 = x.invert(mx);
             const idx = d3.minIndex(data, d => Math.abs(d.x - x0));
             const d = data[idx];
-            showTip(evt, '<b>'+(tipLabel ? tipLabel+' ' : '')+d.x+'</b><br>Value: '+fmt(d.y));
+            showTip(evt, '<b>'+(tipLabel ? escHtml(tipLabel)+' ' : '')+escHtml(d.x)+'</b><br>Value: '+fmt(d.y));
         })
         .on('mouseout', hideTip);
 })();
@@ -1211,8 +1274,15 @@ function _render_histogram_js(id::String, bins_json::String, series_json::String
     const frame = $(_json(String(frame)));
     const tickSz = frame === 'box' ? -3.5 : 4;
 
-    const xLo = d3.min(bins, d => d.x0);
-    const xHi = d3.max(bins, d => d.x1);
+    const xAll = [];
+    bins.forEach(d => {
+        if(d.x0 !== null && d.x0 !== undefined) xAll.push(d.x0);
+        if(d.x1 !== null && d.x1 !== undefined) xAll.push(d.x1);
+    });
+    density.forEach(d => { if(d.x !== null && d.x !== undefined) xAll.push(d.x); });
+    refLines.forEach(r => { if((r.axis||'y') === 'x' && r.value !== null && r.value !== undefined) xAll.push(r.value); });
+    const xLo = d3.min(xAll);
+    const xHi = d3.max(xAll);
     const yVals = [0];
     bins.forEach(d => { if(d.y !== null) yVals.push(d.y); });
     density.forEach(d => { if(d.d !== null) yVals.push(d.d); });
@@ -1247,7 +1317,7 @@ function _render_histogram_js(id::String, bins_json::String, series_json::String
         .attr('height', d => Math.max(0, y(0) - y(d.y !== null ? d.y : 0)))
         .attr('fill', barColor).attr('opacity', 0.75)
         .on('mouseover', function(evt, d) {
-            showTip(evt, '<b>['+fmt(d.x0)+', '+fmt(d.x1)+')</b><br>'+fmt(d.y));
+            showTip(evt, '<b>['+escHtml(fmt(d.x0))+', '+escHtml(fmt(d.x1))+')</b><br>'+escHtml(fmt(d.y)));
         })
         .on('mouseout', hideTip);
 
@@ -1351,7 +1421,7 @@ function _render_box_js(id::String, boxes_json::String;
     const vFmt = window.__mem_core.uniformTickFormat(_vT);
 
     function boxTip(evt, b) {
-        showTip(evt, '<b>'+(tipLabel ? tipLabel+' ' : '')+b.group+'</b>'
+        showTip(evt, '<b>'+(tipLabel ? escHtml(tipLabel)+' ' : '')+escHtml(b.group)+'</b>'
             +'<br>median: '+fmt(b.med)+'<br>IQR: ['+fmt(b.q1)+', '+fmt(b.q3)+']');
     }
 
@@ -1506,7 +1576,9 @@ function _render_fan_js(id::String, data_json::String, fan_json::String;
     const svg = container.append('svg').attr('width', W).attr('height', h + margin.top + margin.bottom);
     const g = svg.append('g').attr('transform', 'translate('+margin.left+','+margin.top+')');
 
-    const x = d3.scaleLinear().domain(d3.extent(xVals)).range([0,w]);
+    const xDomVals = xVals.slice();
+    refLines.forEach(r => { if((r.axis||'y') === 'x' && r.value !== null && r.value !== undefined) xDomVals.push(r.value); });
+    const x = d3.scaleLinear().domain(d3.extent(xDomVals)).range([0,w]);
     const y = d3.scaleLinear().domain(yDom).range([h,0]);
 
     // Grid
@@ -1581,11 +1653,11 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
             const x0 = x.invert(mx);
             const idx = d3.minIndex(data, d => Math.abs(d.x - x0));
             const d = data[idx];
-            let html = '<b>'+((typeof _xtm !== 'undefined' && _xtm.has(d.x)) ? _xtm.get(d.x) : 'x='+fmt(d.x))+'</b>';
-            if(d[medKey]!==null && d[medKey]!==undefined) html += '<br>'+centralLabel+': '+fmt(d[medKey]);
+            let html = '<b>'+escHtml((typeof _xtm !== 'undefined' && _xtm.has(d.x)) ? _xtm.get(d.x) : 'x='+fmt(d.x))+'</b>';
+            if(d[medKey]!==null && d[medKey]!==undefined) html += '<br>'+escHtml(centralLabel)+': '+fmt(d[medKey]);
             fan.forEach(b => {
                 if(d[b.lo_key]!==null && d[b.hi_key]!==null && d[b.lo_key]!==undefined && d[b.hi_key]!==undefined)
-                    html += '<br>'+b.label+': ['+fmt(d[b.lo_key])+', '+fmt(d[b.hi_key])+']';
+                    html += '<br>'+escHtml(b.label)+': ['+fmt(d[b.lo_key])+', '+fmt(d[b.hi_key])+']';
             });
             showTip(evt, html);
         })
@@ -1694,7 +1766,7 @@ function _render_whisker_js(id::String, data_json::String;
 
     // Whiskers (+ caps) — skipped at the reference period (no CI there)
     const capW = Math.min(6, Math.max(3, w / Math.max(data.length,1) * 0.3));
-    const wcol = seriesColor('$(color)');
+    const wcol = seriesColor($(_json(color)));
     data.forEach(d => {
         if(d.ref === 1 || d.lo===null || d.hi===null) return;
         g.append('line').attr('x1',x(d.x)).attr('x2',x(d.x)).attr('y1',y(d.lo)).attr('y2',y(d.hi))
@@ -1732,7 +1804,7 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
             const x0 = x.invert(mx);
             const idx = d3.minIndex(data, d => Math.abs(d.x - x0));
             const d = data[idx];
-            let html = '<b>'+(pointLabel ? pointLabel : 'x')+' @ '+d.x+'</b>';
+            let html = '<b>'+escHtml(pointLabel ? pointLabel : 'x')+' @ '+escHtml(d.x)+'</b>';
             if(d.y!==null) html += '<br>'+fmt(d.y);
             if(d.ref === 1) html += '<br>(reference period)';
             else if(d.lo!==null && d.hi!==null) html += '<br>CI: ['+fmt(d.lo)+', '+fmt(d.hi)+']';
@@ -1823,7 +1895,8 @@ function _render_coef_plot_js(id::String, data_json::String;
             .attr('stroke', 'var(--mem-grid)').attr('stroke-width', 0.5);
     });
 
-    const ccol = seriesColor('$(color)');
+    const ccol = seriesColor($(_json(color)));
+    const itemCol = d => d.color ? seriesColor(d.color) : ccol;
 
     // Reference line (0 for effects, 1 for ratios) — the reserved alert color
     g.append('line')
@@ -1839,7 +1912,7 @@ function _render_coef_plot_js(id::String, data_json::String;
         .attr('x2', d => x(d.ci_hi))
         .attr('y1', d => y(d.name) + y.bandwidth()/2)
         .attr('y2', d => y(d.name) + y.bandwidth()/2)
-        .attr('stroke', ccol)
+        .attr('stroke', itemCol)
         .attr('stroke-width', 1.4);
 
     // CI caps (vertical lines at ends)
@@ -1849,13 +1922,13 @@ function _render_coef_plot_js(id::String, data_json::String;
         .attr('x1', d => x(d.ci_lo)).attr('x2', d => x(d.ci_lo))
         .attr('y1', d => y(d.name) + y.bandwidth()/2 - capH/2)
         .attr('y2', d => y(d.name) + y.bandwidth()/2 + capH/2)
-        .attr('stroke', ccol).attr('stroke-width', 1.4);
+        .attr('stroke', itemCol).attr('stroke-width', 1.4);
     g.selectAll('.ci-cap-hi').data(data).join('line')
         .attr('class', 'ci-cap-hi')
         .attr('x1', d => x(d.ci_hi)).attr('x2', d => x(d.ci_hi))
         .attr('y1', d => y(d.name) + y.bandwidth()/2 - capH/2)
         .attr('y2', d => y(d.name) + y.bandwidth()/2 + capH/2)
-        .attr('stroke', ccol).attr('stroke-width', 1.4);
+        .attr('stroke', itemCol).attr('stroke-width', 1.4);
 
     // Effect dots (clean dot-and-whisker markers without translucent bar overlay)
     g.selectAll('.effect-dot').data(data).join('circle')
@@ -1863,7 +1936,7 @@ function _render_coef_plot_js(id::String, data_json::String;
         .attr('cx', d => x(d.effect))
         .attr('cy', d => y(d.name) + y.bandwidth()/2)
         .attr('r', 3.8)
-        .attr('fill', ccol)
+        .attr('fill', itemCol)
         .attr('stroke', 'var(--mem-panel-bg)')
         .attr('stroke-width', 0.9);
 
@@ -1887,7 +1960,7 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
             const idx = Math.min(Math.floor(my / bandY), data.length-1);
             const d = data[Math.max(0,idx)];
             if(!d) return;
-            showTip(evt, '<b>'+d.name+'</b><br>Effect: '+fmt(d.effect)+'<br>CI: ['+fmt(d.ci_lo)+', '+fmt(d.ci_hi)+']');
+            showTip(evt, '<b>'+escHtml(d.name)+'</b><br>Effect: '+fmt(d.effect)+'<br>CI: ['+fmt(d.ci_lo)+', '+fmt(d.ci_hi)+']');
         })
         .on('mouseout', hideTip);
 })();
@@ -1900,6 +1973,7 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
             _pj_float(get(d, "effect", nothing)),
             _pj_float(get(d, "ci_lo", nothing)),
             _pj_float(get(d, "ci_hi", nothing)),
+            _pj_str(get(d, "color", ""), ""),
         ) for d in dvec if d isa AbstractDict
     ]
     spec = _CoefPanelSpec(id, items, color, logx, Float64(ref_value), xlabel, ylabel, frame)
@@ -1969,9 +2043,9 @@ function _render_occbin_panel_js(id::String, data_json::String;
     // Grid
     g.append('g').attr('class','grid').call(d3.axisLeft(y).tickSize(-w).tickFormat(''));
 
-    const bcol = seriesColor('$(bind_color)');
-    const lcol = seriesColor('$(lin_color)');
-    const pcol = seriesColor('$(pw_color)');
+    const bcol = seriesColor($(_json(bind_color)));
+    const lcol = seriesColor($(_json(lin_color)));
+    const pcol = seriesColor($(_json(pw_color)));
 
     // Binding-period shaded rectangles
     const xStep = w / Math.max(xVals.length - 1, 1);
@@ -2012,9 +2086,9 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
     // External centered bottom legend — shared width-aware engine (PLT-16)
     const legY = h + ($(_json(xlabel)) ? 42 : 28);
     const legH = window.__mem_core.legend(g, [
-        {label:linLabel, color:'$(lin_color)', type:'line', dash:'6,3'},
-        {label:pwLabel, color:'$(pw_color)', type:'line'},
-        {label:bindLabel, color:'$(bind_color)', type:'rect', alpha:0.15}
+        {label:linLabel, color:$(_json(lin_color)), type:'line', dash:'6,3'},
+        {label:pwLabel, color:$(_json(pw_color)), type:'line'},
+        {label:bindLabel, color:$(_json(bind_color)), type:'rect', alpha:0.15}
     ], w, 0, legY);
     if(legH > 0) svg.attr('height', h + margin.top + margin.bottom + legH + 4);
 
@@ -2026,10 +2100,10 @@ $(_axis_labels_js(xlabel, ylabel; yl_y="-(margin.left-14)"))
             const x0 = x.invert(mx);
             const idx = d3.minIndex(data, d => Math.abs(d.h - x0));
             const d = data[idx];
-            let html = '<b>'+(tipLabel ? tipLabel+' ' : '')+d.h+'</b>';
-            if(d.lin!==null) html += '<br>'+linLabel+': '+fmt(d.lin);
-            if(d.pw!==null) html += '<br>'+pwLabel+': '+fmt(d.pw);
-            if(d.bind===1) html += '<br><span style="color:'+bcol+'">'+bindLabel+'</span>';
+            let html = '<b>'+(tipLabel ? escHtml(tipLabel)+' ' : '')+escHtml(d.h)+'</b>';
+            if(d.lin!==null) html += '<br>'+escHtml(linLabel)+': '+fmt(d.lin);
+            if(d.pw!==null) html += '<br>'+escHtml(pwLabel)+': '+fmt(d.pw);
+            if(d.bind===1) html += '<br><span style="color:'+escHtml(bcol)+'">'+escHtml(bindLabel)+'</span>';
             showTip(evt, html);
         })
         .on('mouseout', hideTip);

@@ -106,22 +106,58 @@ using Statistics
     # =========================================================================
     @testset "structural_lp with bootstrap CIs" begin
         slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4,
-                            ci_method=:bootstrap, n_boot=50)
+                            ci_method=:bootstrap, conf_level=0.90, n_boot=120,
+                            rng=Xoshiro(123))
 
         @test slp.irf.ci_type == :bootstrap
         @test size(slp.irf.ci_lower) == (8, n, n)
         @test size(slp.irf.ci_upper) == (8, n, n)
 
-        # CI bounds should be finite
-        # T159: kept — bootstrap percentile bands need not bracket the point estimate
-        # (verified: bracketing FAILS on this seed), so ordering below carries the weight.
         @test all(isfinite, slp.irf.ci_lower)
-        @test all(isfinite, slp.irf.ci_upper)  # T159: (see note above)
+        @test all(isfinite, slp.irf.ci_upper)
+        @test all(slp.irf.ci_lower .<= slp.irf.ci_upper)
 
-        # Lower <= Upper (generally)
-        for h in 1:8, v in 1:n, s in 1:n
-            @test slp.irf.ci_lower[h, v, s] <= slp.irf.ci_upper[h, v, s]
-        end
+        # Residual sieve bootstrap bands bracket point estimates cleanly (#1038)
+        brack = mean((slp.irf.ci_lower .<= slp.irf.values) .&
+                     (slp.irf.values .<= slp.irf.ci_upper))
+        @test brack >= 0.85
+    end
+
+    # =========================================================================
+    @testset "structural_lp persistent DGP bootstrap, ci_method=:none & plot x-axis (#1038)" begin
+        A_pers = diagm([0.92, 0.85, 0.96])
+        B0_pers = [1.0 0.0 0.0; 0.2 0.8 0.0; 0.1 0.15 0.7]
+        Y_pers = dgp_var(Xoshiro(1038); A=A_pers, B0=B0_pers, T=240).Y
+
+        slp_boot = estimate_structural_lp(Y_pers, 20; method=:cholesky, lags=4,
+                                          ci_method=:bootstrap, conf_level=0.90,
+                                          n_boot=120, rng=Xoshiro(1038))
+        @test slp_boot.irf.ci_type == :bootstrap
+        @test all(isfinite, slp_boot.irf.ci_lower)
+        @test all(isfinite, slp_boot.irf.ci_upper)
+        @test all(slp_boot.irf.ci_lower .<= slp_boot.irf.ci_upper)
+
+        # Bootstrap bands bracket point estimates across h = 1..20 without cliff at T^(1/3) = 6
+        brack_pers = mean((slp_boot.irf.ci_lower .<= slp_boot.irf.values) .&
+                          (slp_boot.irf.values .<= slp_boot.irf.ci_upper))
+        @test brack_pers > 0.80
+        @test slp_boot.irf.ci_lower[10, 3, 3] > 0.0
+
+        # ci_method=:none produces :none ci_type and has_uncertainty == false
+        slp0 = estimate_structural_lp(Y_pers, 8; method=:cholesky, lags=4, ci_method=:none)
+        @test slp0.irf.ci_type == :none
+        @test !has_uncertainty(slp0)
+        @test all(iszero, slp0.irf.ci_lower)
+        @test all(iszero, slp0.irf.ci_upper)
+        @test (slp0.n_requested, slp0.n_effective, slp0.n_failed) == (0, 0, 0)
+
+        # Invalid ci_method throws ArgumentError
+        @test_throws ArgumentError estimate_structural_lp(Y_pers, 4; ci_method=:invalid)
+
+        # plot_result(::StructuralLP) aligns x-axis to h = 1..H (not 0..H-1)
+        p_slp = plot_result(slp_boot; var=1, shock=1)
+        @test occursin("\"x\":1,", p_slp.html)
+        @test !occursin("\"x\":0,", p_slp.html)
     end
 
     # =========================================================================

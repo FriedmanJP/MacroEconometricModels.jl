@@ -27,7 +27,8 @@ function plot_result(r::ImpulseResponse{T};
                      var::Union{Int,String,AbstractVector,Nothing}=nothing,
                      shock::Union{Int,String,AbstractVector,Nothing}=nothing,
                      share_y::Symbol=:row, ncols::Int=0, title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{String,Nothing}=nothing,
+                     _x_offset::Int=0) where {T}
     H = r.horizon
     n_vars = length(r.variables)
     n_shocks = length(r.shocks)
@@ -72,7 +73,7 @@ function plot_result(r::ImpulseResponse{T};
             vals = r.values[1:H, vi, si]
             ci_lo = r.ci_lower[1:H, vi, si]
             ci_hi = r.ci_upper[1:H, vi, si]
-            data_json = _irf_data_json(vals, ci_lo, ci_hi, H)
+            data_json = _irf_data_json(vals, ci_lo, ci_hi, H; x_offset=_x_offset)
 
             s_json = _series_json(["IRF"], [_PLOT_SERIES[1]]; keys=["irf"])
             bands = has_ci ?
@@ -263,7 +264,7 @@ function plot_result(slp::StructuralLP{T}; title::String="",
     if isempty(title)
         title = "Structural LP IRF ($(slp.method))"
     end
-    return plot_result(slp.irf; title=title, save_path=save_path, kwargs...)
+    return plot_result(slp.irf; title=title, save_path=save_path, _x_offset=1, kwargs...)
 end
 
 # =============================================================================

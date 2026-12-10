@@ -346,7 +346,7 @@ _json(x::Dates.DateTime) = _json(string(x))
 _json(x::AbstractVector) = "[" * join([_json(v) for v in x], ",") * "]"
 
 function _json_obj(pairs::Vector{Pair{String,String}})
-    "{" * join(["\"$(k)\":$(v)" for (k, v) in pairs], ",") * "}"
+    "{" * join(["$(_json(k)):$(v)" for (k, v) in pairs], ",") * "}"
 end
 
 function _json_array_of_objects(rows::Vector{Vector{Pair{String,String}}})

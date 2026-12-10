@@ -371,7 +371,7 @@ end
         glp = GLPHyperparameters{Float64}(mh, -120.4, -122.1, true, false, 18, -130.0)
         p_glp = plot_result(glp)
         svg_glp = _check_mv_svg(p_glp; expect_single=true)
-        @test occursin("const orientation = 'h';", p_glp.html)
+        @test occursin("const orientation = \"h\";", p_glp.html)
         @test occursin("log ML = -120.4", svg_glp)
 
         Y_qv = randn(rng, 80, 2)

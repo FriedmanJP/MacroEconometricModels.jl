@@ -57,11 +57,14 @@ function plot_result(ev::ForecastEvaluation{T};
         save_path !== nothing && save_plot(p, save_path)
         return p
     elseif view === :metrics
-        # Facet per metric with independent axes (#592) — avoids incommensurable metrics
-        # (e.g. MAPE vs RMSE) collapsing on a single linear scale.
+        # Facet per metric with independent axes (#592) and consistent model row order
+        # across facets (#1037) — ranked by RMSE (or |ME| if RMSE absent).
+        ref_idx = findfirst(==("RMSE"), ev.metrics)
+        ref_idx === nothing && (ref_idx = findfirst(==("ME"), ev.metrics))
+        ord = ref_idx === nothing ? collect(1:M) :
+              sortperm(_rank_key(ev.metrics[ref_idx], ev.values[:, ref_idx]))
         panels = _PanelSpec[]
         for (mi, mname) in enumerate(ev.metrics)
-            ord = sortperm(_rank_key(mname, ev.values[:, mi]))
             id = _next_plot_id("fceval_m$mi")
             rows = Vector{Pair{String,String}}[]
             for j in ord

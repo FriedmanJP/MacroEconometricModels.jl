@@ -680,7 +680,9 @@ function plot_result(r::GDFMNowcastResult{T};
                              xlabel=(x_ticks_json == "null" ? "Period" : "Date"),
                              ylabel=r.varnames[vi])
         status = r.observed_mask[end, vi] ? "" : " [missing at T]"
-        ptitle = "$(r.varnames[vi])$(status): $(_fmt(nc; digits=3)) (±$(_fmt(z_val * se; digits=3)))"
+        nc_str = isfinite(nc) ? _fmt(nc; digits=3) : "n/a"
+        ci_str = (isfinite(nc) && isfinite(se)) ? " (±$(_fmt(z_val * se; digits=3)))" : ""
+        ptitle = "$(r.varnames[vi])$(status): $(nc_str)$(ci_str)"
         push!(panels, _PanelSpec(id, ptitle, js))
     end
 

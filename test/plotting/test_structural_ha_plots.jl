@@ -295,7 +295,7 @@ end
                                          1e-6, 1e-6, true)
         p_hdg = plot_result(hdg)
         _check_ha_svg(p_hdg; expect_single=true)
-        @test occursin("const orientation = 'h';", p_hdg.html)
+        @test occursin("const orientation = \"h\";", p_hdg.html)
 
         prob_d = dcegm_retirement_model(; n_a=15, n_periods=4, a_max=30.0)
         firm_d = DCEGMFirm()

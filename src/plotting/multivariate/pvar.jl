@@ -131,9 +131,10 @@ function plot_result(s::PVARStability{T}; title::String="",
                             ref_lines_json=ref_lines, ref_shapes_json=ref_shapes,
                             aspect=:equal, xlabel="Real", ylabel="Imaginary")
 
-    mx = isempty(s.moduli) ? zero(T) : maximum(s.moduli)
+    fin_mod = Float64[Float64(m) for m in s.moduli if isfinite(m)]
+    mx_str = isempty(fin_mod) ? "n/a" : _fmt(maximum(fin_mod); digits=3)
     status = s.is_stable ? "STABLE" : "UNSTABLE"
-    ptitle = "Companion eigenvalues ($(status) — max |λ| = $(_fmt(mx; digits=3)))"
+    ptitle = "Companion eigenvalues ($(status) — max |λ| = $(mx_str))"
 
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
     save_path !== nothing && save_plot(p, save_path)

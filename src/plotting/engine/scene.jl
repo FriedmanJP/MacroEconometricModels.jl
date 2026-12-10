@@ -101,7 +101,10 @@ struct _CoefItem
     effect::Float64
     ci_lo::Float64
     ci_hi::Float64
+    color::String
 end
+_CoefItem(name::String, effect::Float64, ci_lo::Float64, ci_hi::Float64) =
+    _CoefItem(name, effect, ci_lo, ci_hi, "")
 
 struct _FanBandSpec
     lo_key::String
@@ -169,7 +172,16 @@ struct _HeatmapPanelSpec <: _AbstractPanelSpec
     best_cell::Union{Nothing,Tuple{String,String}}
     xlabel::String
     ylabel::String
+    discrete::Vector{Tuple{Float64,String,String}}
 end
+_HeatmapPanelSpec(id::String, row_labels::Vector{String}, col_labels::Vector{String},
+                  values::Matrix{Float64}, scale::Symbol, midpoint::Float64,
+                  color_domain::Union{Nothing,Tuple{Float64,Float64}},
+                  best_cell::Union{Nothing,Tuple{String,String}},
+                  xlabel::String, ylabel::String) =
+    _HeatmapPanelSpec(id, row_labels, col_labels, values, scale, midpoint,
+                      color_domain, best_cell, xlabel, ylabel,
+                      Tuple{Float64,String,String}[])
 
 struct _ScatterPanelSpec <: _AbstractPanelSpec
     id::String

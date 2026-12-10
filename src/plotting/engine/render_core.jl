@@ -29,8 +29,8 @@ const _MEM_DARK_VARS = """
         --mem-panel-bg: #171d24;
         --mem-panel-border: #2c333d;
         --mem-ink: #d6d9de;
-        --mem-ink-strong: #e8eaed;
-        --mem-ink-title: #c3c7cc;
+        --mem-ink-strong: #e5e7eb;
+        --mem-ink-title: #f3f4f6;
         --mem-ink-muted: #9aa0a8;
         --mem-ink-faint: #7f858d;
         --mem-axis: #6b7280;
@@ -250,6 +250,10 @@ if (typeof window.__mem_core === 'undefined') {
             if (v === null || v === undefined) return '';
             return Math.abs(v) >= 1000 ? v.toFixed(1) : (Math.abs(v) >= 1 ? v.toFixed(3) : v.toFixed(4));
         },
+        escHtml: function escHtml(s) {
+            return s == null ? '' : String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+                .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+        },
         showTip: function showTip(evt, html) {
             window.__mem_core.tip.html(html).style('opacity',1)
                 .style('left',(evt.pageX+12)+'px').style('top',(evt.pageY-28)+'px');
@@ -261,19 +265,43 @@ if (typeof window.__mem_core === 'undefined') {
             for (var i = 0; i < ticks.length; i++) {
                 var av = Math.abs(ticks[i]);
                 if (av > maxAbs) maxAbs = av;
-                if (av > 1e-15 && av < minNz) minNz = av;
+                if (av > 0 && av < minNz) minNz = av;
+            }
+            var uvals = Array.from(new Set(ticks)).sort(function(a, b) { return a - b; });
+            var minDiff = maxAbs;
+            if (uvals.length >= 2) {
+                minDiff = Infinity;
+                for (var j = 1; j < uvals.length; j++) {
+                    var df = uvals[j] - uvals[j - 1];
+                    if (df > 0 && df < minDiff) minDiff = df;
+                }
             }
             if (maxAbs >= 1e6 || (minNz < Infinity && maxAbs < 1e-3)) {
-                return function(v) { return (Math.abs(v) < 1e-15 ? 0 : v).toExponential(2); };
+                var sciD = (minDiff > 0 && maxAbs > 0 && minDiff / maxAbs < 1e-2) ? 4 : 2;
+                return function(v) { return (Math.abs(v) < 1e-15 * Math.max(maxAbs, 1) ? 0 : v).toExponential(sciD); };
             }
-            var dec = 0;
-            var allInt = ticks.every(function(v) { return Math.abs(v - Math.round(v)) < 1e-9; });
-            if (!allInt) {
-                for (var d = 0; d <= 4; d++) {
+            var dec = -1;
+            var allInt = (uvals.length <= 1 || minDiff >= 0.5) &&
+                ticks.every(function(v) { return Math.abs(v - Math.round(v)) < 1e-9; });
+            if (allInt) {
+                dec = 0;
+            } else {
+                for (var d = 0; d <= 8; d++) {
                     var sc = Math.pow(10, d);
-                    var ok = ticks.every(function(v) { return Math.abs(v * sc - Math.round(v * sc)) < 0.05; });
-                    dec = d;
-                    if (ok) break;
+                    var rset = new Set(uvals.map(function(v) { return Math.round(v * sc); }));
+                    var ok = rset.size === uvals.length &&
+                        ticks.every(function(v) { return Math.abs(v * sc - Math.round(v * sc)) < 0.05; });
+                    if (ok) { dec = d; break; }
+                }
+                if (dec < 0) {
+                    var sc8 = Math.pow(10, 8);
+                    var r8 = new Set(uvals.map(function(v) { return Math.round(v * sc8); }));
+                    if (r8.size === uvals.length) {
+                        dec = 8;
+                    } else {
+                        var sciD2 = Math.min(10, Math.max(4, Math.ceil(-Math.log10(Math.max(minDiff / Math.max(maxAbs, 1e-30), 1e-12))) + 1));
+                        return function(v) { return Number(v).toExponential(sciD2); };
+                    }
                 }
             }
             return function(v) {
@@ -363,6 +391,7 @@ if (typeof window.__mem_core === 'undefined') {
 // var aliases are redeclaration-safe across concatenated fragments (unlike const),
 // so renderer call sites keep using fmt()/showTip()/hideTip()/seriesColor() unchanged.
 var fmt = window.__mem_core.fmt;
+var escHtml = window.__mem_core.escHtml;
 var showTip = window.__mem_core.showTip;
 var hideTip = window.__mem_core.hideTip;
 var seriesColor = window.__mem_core.seriesColor;

@@ -100,10 +100,14 @@ function _render_scatter_svg(spec::_ScatterPanelSpec, rect::_PanelRect, theme::_
         cmap[gs.name] = _resolve_svg_color(gs.color, theme)
     end
 
+    cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
+    pt_r = rect.w < 200.0 ? 2.4 : (rect.w < 280.0 ? 3.2 : 4.2)
+
     io = IOBuffer()
     write(io, "<g transform=\"translate(", _svg_num(rect.x + left_m + xshift), ",",
           _svg_num(rect.y + top_m + yshift), ")\">\n")
     _svg_grid_h(io, ytick_vals, sy, w, theme)
+    write(io, "<g clip-path=\"url(#", _esc_xml(cid), ")\">\n")
     _svg_ref_lines(io, spec.ref_lines, sx, sy, w, h, theme)
 
     for rs in spec.ref_shapes
@@ -134,7 +138,7 @@ function _render_scatter_svg(spec::_ScatterPanelSpec, rect::_PanelRect, theme::_
         gname = idx <= length(spec.groups) ? spec.groups[idx] : ""
         col = get(cmap, gname, theme.series[1])
         write(io, "<circle cx=\"", _svg_num(sx(xv)), "\" cy=\"", _svg_num(sy(yv)),
-              "\" r=\"4.2\" fill=\"", col, "\" fill-opacity=\"0.8\" stroke=\"",
+              "\" r=\"", _svg_num(pt_r), "\" fill=\"", col, "\" fill-opacity=\"0.8\" stroke=\"",
               theme.panel_bg, "\" stroke-width=\"0.6\"/>\n")
     end
 
@@ -156,6 +160,7 @@ function _render_scatter_svg(spec::_ScatterPanelSpec, rect::_PanelRect, theme::_
         end
     end
 
+    write(io, "</g>\n")
     _svg_axes_and_frame(io, xtick_vals, xtick_lbls, sx, ytick_vals, ytick_lbls, sy,
                         w, h, eff_frame, spec.xlabel, spec.ylabel, left_m, theme)
 
@@ -171,24 +176,68 @@ function _render_scatter_svg(spec::_ScatterPanelSpec, rect::_PanelRect, theme::_
         _SVGLegendItem(gs.name, _resolve_svg_color(gs.color, theme), :circle, "", 1.0)
         for gs in spec.group_specs
     ] : _SVGLegendItem[]
-    return _RenderedPanelSVG(String(take!(io)), "", leg, top_m + h + bot_m + 2.0 * yshift)
+    return _RenderedPanelSVG(String(take!(io)), clip_def, leg, top_m + h + bot_m + 2.0 * yshift,
+                             left_m + xshift, w)
 end
 
 # =============================================================================
 # Heatmap SVG Renderer
 # =============================================================================
 
+function _heatmap_right_margin(discrete::Vector{Tuple{Float64,String,String}})::Float64
+    isempty(discrete) && return 78.0
+    max_lbl = maximum(_measure_text_px(lbl, 9.0) for (_, lbl, _) in discrete)
+    return clamp(ceil(max_lbl + 38.0), 78.0, 150.0)
+end
+
+function _heatmap_geometry(nr::Int, nc::Int, avail_w::Float64)
+    aw = max(avail_w, 48.0)
+    if nr <= 8 && nc <= 8
+        max_cell_w = nr == 1 ? 68.0 : 88.0
+        w = min(aw, max(nc * max_cell_w, 120.0))
+        xshift = max(0.0, 0.5 * (aw - w))
+        cell_h = nr == 1 ? 36.0 : clamp((w / max(nc, 1)) * 0.72, 28.0, 52.0)
+        inner_h = clamp(nr * cell_h, 36.0, 260.0)
+        return (w, inner_h, xshift)
+    else
+        inner_h = clamp(nr * 14.0, 120.0, 260.0)
+        return (aw, inner_h, 0.0)
+    end
+end
+
+function _svg_hex_luminance(hex::AbstractString)::Float64
+    s = strip(String(hex))
+    (length(s) == 7 && s[1] == '#') || return 0.5
+    r = tryparse(Int, s[2:3]; base=16)
+    g = tryparse(Int, s[4:5]; base=16)
+    b = tryparse(Int, s[6:7]; base=16)
+    (r === nothing || g === nothing || b === nothing) && return 0.5
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+end
+
+function _svg_hm_cell_text(v::Float64)::String
+    av = abs(v)
+    av < 1e-12 && return "0"
+    av >= 1000.0 && return Printf.@sprintf("%.0f", v)
+    av >= 100.0 && return Printf.@sprintf("%.1f", v)
+    return Printf.@sprintf("%.2f", v)
+end
+
 function _render_heatmap_svg(spec::_HeatmapPanelSpec, rect::_PanelRect, theme::_SVGTheme;
                              frame_override::Symbol=:auto, ci_override::Symbol=:auto,
                              id_prefix::String="")::_RenderedPanelSVG
     nr = length(spec.row_labels)
     nc = length(spec.col_labels)
+    is_discrete = !isempty(spec.discrete)
+    has_missing = any(!isfinite, spec.values)
+
     left_m = _svg_band_left_margin(spec.row_labels, spec.ylabel; min_m=64.0, max_m=130.0)
     top_m = 10.0
-    right_m = 78.0
+    right_m = _heatmap_right_margin(spec.discrete)
     bot_m = isempty(strip(spec.xlabel)) ? 26.0 : 40.0
-    w = max(rect.w - left_m - right_m, 48.0)
-    h = max(rect.h - top_m - bot_m, max(nr * 12.0, 48.0))
+    avail_w = max(rect.w - left_m - right_m, 48.0)
+    w, nat_h, xshift = _heatmap_geometry(nr, nc, avail_w)
+    h = max(rect.h - top_m - bot_m, nat_h)
 
     finite_vals = Float64[]
     for v in spec.values
@@ -208,29 +257,33 @@ function _render_heatmap_svg(spec::_HeatmapPanelSpec, rect::_PanelRect, theme::_
             cmax += 0.5
         end
     end
-    lut = spec.scale === :sequential ? _BLUES_LUT : _RDBU_LUT
+    lut = spec.scale === :sequential ? (theme.name === :dark ? _BLUES_DARK_LUT : _BLUES_LUT) : _RDBU_LUT
 
-    safe_id = replace(spec.id, r"[^A-Za-z0-9_-]" => "_")
-    grad_id = "$(id_prefix)mem_grad_$(safe_id)"
     defs_io = IOBuffer()
-    write(defs_io, "<linearGradient id=\"", _esc_xml(grad_id),
-          "\" x1=\"0%\" y1=\"100%\" x2=\"0%\" y2=\"0%\">\n")
-    for s in 0:12
-        tt = s / 12.0
-        col = _lut_color(lut, tt)
-        write(defs_io, "  <stop offset=\"", _svg_num(tt * 100.0), "%\" stop-color=\"",
-              col, "\"/>\n")
+    grad_id = ""
+    if !is_discrete
+        safe_id = replace(spec.id, r"[^A-Za-z0-9_-]" => "_")
+        grad_id = "$(id_prefix)mg_$(safe_id)"
+        write(defs_io, "<linearGradient id=\"", _esc_xml(grad_id),
+              "\" x1=\"0%\" y1=\"100%\" x2=\"0%\" y2=\"0%\">\n")
+        for s in 0:12
+            tt = s / 12.0
+            col = _lut_color(lut, tt)
+            write(defs_io, "  <stop offset=\"", _svg_num(tt * 100.0), "%\" stop-color=\"",
+                  col, "\"/>\n")
+        end
+        write(defs_io, "</linearGradient>\n")
     end
-    write(defs_io, "</linearGradient>\n")
 
     bx = _BandScale(spec.col_labels, 0.0, w, 0.02)
     by = _BandScale(spec.row_labels, 0.0, h, 0.02)
     cw = _bandwidth(bx)
     ch = _bandwidth(by)
     span = max(cmax - cmin, eps(Float64))
+    show_cell_vals = !is_discrete && 2 <= nr <= 5 && 2 <= nc <= 5 && cw >= 42.0 && ch >= 24.0
 
     io = IOBuffer()
-    write(io, "<g transform=\"translate(", _svg_num(rect.x + left_m), ",",
+    write(io, "<g transform=\"translate(", _svg_num(rect.x + left_m + xshift), ",",
           _svg_num(rect.y + top_m), ")\">\n")
 
     for (ri, rlbl) in enumerate(spec.row_labels), (ci, clbl) in enumerate(spec.col_labels)
@@ -238,21 +291,47 @@ function _render_heatmap_svg(spec::_HeatmapPanelSpec, rect::_PanelRect, theme::_
             spec.values[ri, ci] : NaN
         fill_c = if !isfinite(v)
             theme.missing_fill
+        elseif is_discrete
+            matched = ""
+            for (dv, _, dcol) in spec.discrete
+                if abs(v - dv) < 1e-6
+                    matched = _resolve_svg_color(dcol, theme)
+                    break
+                end
+            end
+            isempty(matched) ? _lut_color(lut, clamp((v - cmin) / span, 0.0, 1.0)) : matched
         else
             t = clamp((v - cmin) / span, 0.0, 1.0)
             _lut_color(lut, t)
         end
-        write(io, "<rect x=\"", _svg_num(bx(clbl)), "\" y=\"", _svg_num(by(rlbl)),
+        cx0 = bx(clbl); cy0 = by(rlbl)
+        write(io, "<rect x=\"", _svg_num(cx0), "\" y=\"", _svg_num(cy0),
               "\" width=\"", _svg_num(cw), "\" height=\"", _svg_num(ch),
               "\" rx=\"1\" fill=\"", fill_c, "\"/>\n")
+        if show_cell_vals && isfinite(v)
+            is_best = spec.best_cell !== nothing &&
+                      spec.best_cell[1] == clbl && spec.best_cell[2] == rlbl
+            if !is_best
+                ct = _svg_hm_cell_text(v)
+                if _measure_text_px(ct, 9.0) <= cw - 4.0
+                    ink_c = _svg_hex_luminance(fill_c) < 0.52 ? "#f8fafc" : "#111827"
+                    write(io, "<text x=\"", _svg_num(cx0 + 0.5 * cw), "\" y=\"",
+                          _svg_num(cy0 + 0.5 * ch + 3.0),
+                          "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"9\" fill=\"",
+                          ink_c, "\">", _esc_xml(ct), "</text>\n")
+                end
+            end
+        end
     end
 
     if spec.best_cell !== nothing
         bcol_lbl, brow_lbl = spec.best_cell
         if haskey(bx.index, bcol_lbl) && haskey(by.index, brow_lbl)
             rx = bx(bcol_lbl); ry = by(brow_lbl)
-            write(io, "<rect x=\"", _svg_num(rx), "\" y=\"", _svg_num(ry),
-                  "\" width=\"", _svg_num(cw), "\" height=\"", _svg_num(ch),
+            inset = min(1.25, 0.25 * min(cw, ch))
+            write(io, "<rect x=\"", _svg_num(rx + inset), "\" y=\"", _svg_num(ry + inset),
+                  "\" width=\"", _svg_num(max(1.0, cw - 2.0 * inset)), "\" height=\"",
+                  _svg_num(max(1.0, ch - 2.0 * inset)),
                   "\" rx=\"1\" fill=\"none\" stroke=\"", theme.alert, "\" stroke-width=\"2.5\"/>\n")
             write(io, "<text x=\"", _svg_num(rx + 0.5 * cw), "\" y=\"",
                   _svg_num(ry + 0.5 * ch + 4.0),
@@ -261,7 +340,7 @@ function _render_heatmap_svg(spec::_HeatmapPanelSpec, rect::_PanelRect, theme::_
         end
     end
 
-    # Column and row axes
+    # Column and row axes (with dynamic striding on both axes)
     c_stride = max(1, cld(max(nc, 1), 10))
     for i in 1:c_stride:nc
         clbl = spec.col_labels[i]
@@ -272,7 +351,9 @@ function _render_heatmap_svg(spec::_HeatmapPanelSpec, rect::_PanelRect, theme::_
               "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
               theme.ink_muted, "\">", _esc_xml(_svg_trunc_label(clbl, 14)), "</text>\n")
     end
-    for rlbl in spec.row_labels
+    r_stride = max(1, cld(max(nr, 1), max(2, floor(Int, h / 14.0))))
+    for i in 1:r_stride:nr
+        rlbl = spec.row_labels[i]
         py = _svg_num(_band_center(by, rlbl))
         write(io, "<line x1=\"0\" y1=\"", py, "\" x2=\"-4\" y2=\"", py,
               "\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
@@ -291,38 +372,65 @@ function _render_heatmap_svg(spec::_HeatmapPanelSpec, rect::_PanelRect, theme::_
               theme.ink_muted, "\">", _esc_xml(spec.xlabel), "</text>\n")
     end
     if !isempty(strip(spec.ylabel))
-        write(io, "<text transform=\"rotate(-90)\" x=\"", _svg_num(-0.5 * h), "\" y=\"",
-              _svg_num(-(left_m - 13.0)),
-              "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"11\" fill=\"",
-              theme.ink_muted, "\">", _esc_xml(spec.ylabel), "</text>\n")
+        _svg_write_ylabel(io, spec.ylabel, h, left_m, theme)
     end
 
-    # Vertical colorbar + min/mid/max tick labels + missing swatch
-    leg_w = 12.0
-    leg_h = clamp(h, 40.0, 150.0)
+    # Right-side legend: discrete swatches OR vertical colorbar + conditional missing swatch
     leg_x = w + 18.0
-    write(io, "<rect x=\"", _svg_num(leg_x), "\" y=\"0\" width=\"", _svg_num(leg_w),
-          "\" height=\"", _svg_num(leg_h), "\" fill=\"url(#", _esc_xml(grad_id),
-          ")\" stroke=\"", theme.grid, "\" stroke-width=\"0.6\"/>\n")
-    lscale = _LinearScale(cmin, cmax, leg_h, 0.0)
-    lvals = Float64[cmin, 0.5 * (cmin + cmax), cmax]
-    llbls = _format_uniform_ticks(lvals)
-    for (tv, tl) in zip(lvals, llbls)
-        write(io, "<text x=\"", _svg_num(leg_x + leg_w + 4.0), "\" y=\"",
-              _svg_num(lscale(tv) + 3.0),
-              "\" font-family=\"DejaVu Sans\" font-size=\"9\" fill=\"", theme.ink_faint,
-              "\">", _esc_xml(tl), "</text>\n")
+    extra_leg_h = 0.0
+    if is_discrete
+        for (di, (_, dlbl, dcol)) in enumerate(spec.discrete)
+            ly = (di - 1) * 16.0
+            rc = _resolve_svg_color(dcol, theme)
+            write(io, "<rect x=\"", _svg_num(leg_x), "\" y=\"", _svg_num(ly),
+                  "\" width=\"10\" height=\"10\" fill=\"", rc,
+                  "\" stroke=\"", theme.grid, "\" stroke-width=\"0.6\"/>\n")
+            write(io, "<text x=\"", _svg_num(leg_x + 14.0), "\" y=\"", _svg_num(ly + 8.5),
+                  "\" font-family=\"DejaVu Sans\" font-size=\"9\" fill=\"", theme.ink_muted,
+                  "\">", _esc_xml(dlbl), "</text>\n")
+        end
+        extra_leg_h = length(spec.discrete) * 16.0
+        if has_missing
+            my = extra_leg_h + 4.0
+            write(io, "<rect x=\"", _svg_num(leg_x), "\" y=\"", _svg_num(my),
+                  "\" width=\"10\" height=\"10\" fill=\"", theme.missing_fill,
+                  "\" stroke=\"", theme.grid, "\" stroke-width=\"0.6\"/>\n")
+            write(io, "<text x=\"", _svg_num(leg_x + 14.0), "\" y=\"", _svg_num(my + 8.5),
+                  "\" font-family=\"DejaVu Sans\" font-size=\"9\" fill=\"", theme.ink_faint,
+                  "\">missing</text>\n")
+            extra_leg_h = my + 14.0
+        end
+    else
+        leg_w = 12.0
+        leg_h = clamp(h, 40.0, 150.0)
+        write(io, "<rect x=\"", _svg_num(leg_x), "\" y=\"0\" width=\"", _svg_num(leg_w),
+              "\" height=\"", _svg_num(leg_h), "\" fill=\"url(#", _esc_xml(grad_id),
+              ")\" stroke=\"", theme.grid, "\" stroke-width=\"0.6\"/>\n")
+        lscale = _LinearScale(cmin, cmax, leg_h, 0.0)
+        lvals = Float64[cmin, 0.5 * (cmin + cmax), cmax]
+        llbls = _format_uniform_ticks(lvals)
+        for (tv, tl) in zip(lvals, llbls)
+            write(io, "<text x=\"", _svg_num(leg_x + leg_w + 4.0), "\" y=\"",
+                  _svg_num(lscale(tv) + 3.0),
+                  "\" font-family=\"DejaVu Sans\" font-size=\"9\" fill=\"", theme.ink_faint,
+                  "\">", _esc_xml(tl), "</text>\n")
+        end
+        extra_leg_h = leg_h + 4.0
+        if has_missing
+            write(io, "<rect x=\"", _svg_num(leg_x), "\" y=\"", _svg_num(leg_h + 14.0),
+                  "\" width=\"10\" height=\"10\" fill=\"", theme.missing_fill,
+                  "\" stroke=\"", theme.grid, "\" stroke-width=\"0.6\"/>\n")
+            write(io, "<text x=\"", _svg_num(leg_x + 14.0), "\" y=\"", _svg_num(leg_h + 23.0),
+                  "\" font-family=\"DejaVu Sans\" font-size=\"9\" fill=\"", theme.ink_faint,
+                  "\">missing</text>\n")
+            extra_leg_h = leg_h + 28.0
+        end
     end
-    write(io, "<rect x=\"", _svg_num(leg_x), "\" y=\"", _svg_num(leg_h + 14.0),
-          "\" width=\"10\" height=\"10\" fill=\"", theme.missing_fill,
-          "\" stroke=\"", theme.grid, "\" stroke-width=\"0.6\"/>\n")
-    write(io, "<text x=\"", _svg_num(leg_x + 14.0), "\" y=\"", _svg_num(leg_h + 23.0),
-          "\" font-family=\"DejaVu Sans\" font-size=\"9\" fill=\"", theme.ink_faint,
-          "\">missing</text>\n")
     write(io, "</g>\n")
 
+    used_h = max(top_m + h + bot_m, top_m + extra_leg_h + 6.0)
     return _RenderedPanelSVG(String(take!(io)), String(take!(defs_io)),
-                             _SVGLegendItem[], top_m + h + bot_m)
+                             _SVGLegendItem[], used_h, left_m + xshift, w)
 end
 
 # =============================================================================
@@ -333,8 +441,8 @@ function _render_histogram_svg(spec::_HistogramPanelSpec, rect::_PanelRect, them
                                frame_override::Symbol=:auto, ci_override::Symbol=:auto,
                                id_prefix::String="")::_RenderedPanelSVG
     eff_frame = _svg_resolve_frame(spec.frame, frame_override, theme)
-    xlo_raw, _ = _svg_finite_extent(spec.x0s)
-    _, xhi_raw = _svg_finite_extent(spec.x1s)
+    ref_x = Float64[r.value for r in spec.ref_lines if r.axis === :x && isfinite(r.value)]
+    xlo_raw, xhi_raw = _svg_finite_extent(spec.x0s, spec.x1s, spec.density_xs, ref_x)
     xlo, xhi = xlo_raw == xhi_raw ? (xlo_raw - 0.5, xhi_raw + 0.5) : (xlo_raw, xhi_raw)
 
     ref_y = Float64[r.value for r in spec.ref_lines if r.axis !== :x]
@@ -353,11 +461,13 @@ function _render_histogram_svg(spec::_HistogramPanelSpec, rect::_PanelRect, them
     sx = _LinearScale(xlo, xhi, 0.0, w)
     sy = _LinearScale(ylo, yhi, h, 0.0)
     xtick_vals, xtick_lbls = _svg_x_ticks_for_spec(_TickSpec[], xlo, xhi, w, false)
+    cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
 
     io = IOBuffer()
     write(io, "<g transform=\"translate(", _svg_num(rect.x + left_m), ",",
           _svg_num(rect.y + top_m), ")\">\n")
     _svg_grid_h(io, ytick_vals, sy, w, theme)
+    write(io, "<g clip-path=\"url(#", _esc_xml(cid), ")\">\n")
 
     bcol = _resolve_svg_color(spec.bar_color, theme)
     y0_px = sy(0.0)
@@ -384,6 +494,7 @@ function _render_histogram_svg(spec::_HistogramPanelSpec, rect::_PanelRect, them
     end
 
     _svg_ref_lines(io, spec.ref_lines, sx, sy, w, h, theme)
+    write(io, "</g>\n")
     _svg_axes_and_frame(io, xtick_vals, xtick_lbls, sx, ytick_vals, ytick_lbls, sy,
                         w, h, eff_frame, spec.xlabel, spec.ylabel, left_m, theme)
     write(io, "</g>\n")
@@ -396,7 +507,7 @@ function _render_histogram_svg(spec::_HistogramPanelSpec, rect::_PanelRect, them
     else
         _SVGLegendItem[]
     end
-    return _RenderedPanelSVG(String(take!(io)), "", leg, top_m + h + bot_m)
+    return _RenderedPanelSVG(String(take!(io)), clip_def, leg, top_m + h + bot_m, left_m, w)
 end
 
 # =============================================================================
@@ -428,17 +539,23 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
     box_col = theme.series[1]
 
     io = IOBuffer()
+    clip_def = ""
+    plot_x = 0.0
+    plot_w = 0.0
     if horiz
         left_m = _svg_band_left_margin(groups, spec.ylabel)
         w = max(rect.w - left_m - right_m, 40.0)
         h = max(rect.h - top_m - bot_m, max(length(groups) * 32.0, 56.0))
+        plot_x = left_m; plot_w = w
         bs = _BandScale(groups, 0.0, h, 0.3)
         sx = _LinearScale(vlo, vhi, 0.0, w)
         bw = _bandwidth(bs)
+        cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
 
         write(io, "<g transform=\"translate(", _svg_num(rect.x + left_m), ",",
               _svg_num(rect.y + top_m), ")\">\n")
         _svg_grid_v(io, vtick_vals, sx, h, theme)
+        write(io, "<g clip-path=\"url(#", _esc_xml(cid), ")\">\n")
 
         for b in spec.boxes
             yc = bs(b.group); mid = yc + 0.5 * bw
@@ -477,6 +594,7 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
             end
         end
 
+        write(io, "</g>\n")
         inward = (eff_frame === :box)
         for i in eachindex(vtick_vals)
             px = sx(vtick_vals[i])
@@ -485,6 +603,10 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
             write(io, "<line x1=\"", pxs, "\" y1=\"", _svg_num(h), "\" x2=\"", pxs,
                   "\" y2=\"", _svg_num(inward ? h - 3.5 : h + 4.0), "\" stroke=\"",
                   theme.spine, "\" stroke-width=\"1\"/>\n")
+            if inward
+                write(io, "<line x1=\"", pxs, "\" y1=\"0\" x2=\"", pxs,
+                      "\" y2=\"3.5\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
+            end
             write(io, "<text x=\"", pxs, "\" y=\"", _svg_num(h + 15.0),
                   "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
                   theme.ink_muted, "\">", _esc_xml(vtick_lbls[i]), "</text>\n")
@@ -493,6 +615,11 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
             py = _svg_num(_band_center(bs, grp))
             write(io, "<line x1=\"0\" y1=\"", py, "\" x2=\"", inward ? "3.5" : "-4",
                   "\" y2=\"", py, "\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
+            if inward
+                write(io, "<line x1=\"", _svg_num(w), "\" y1=\"", py, "\" x2=\"",
+                      _svg_num(w - 3.5), "\" y2=\"", py, "\" stroke=\"", theme.spine,
+                      "\" stroke-width=\"1\"/>\n")
+            end
             write(io, "<text x=\"-8\" y=\"", py,
                   "\" dy=\"0.32em\" text-anchor=\"end\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
                   theme.ink_muted, "\">", _esc_xml(_svg_trunc_label(grp, 20)), "</text>\n")
@@ -512,10 +639,7 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
                   theme.ink_muted, "\">", _esc_xml(spec.xlabel), "</text>\n")
         end
         if !isempty(strip(spec.ylabel))
-            write(io, "<text transform=\"rotate(-90)\" x=\"", _svg_num(-0.5 * h), "\" y=\"",
-                  _svg_num(-(left_m - 13.0)),
-                  "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"11\" fill=\"",
-                  theme.ink_muted, "\">", _esc_xml(spec.ylabel), "</text>\n")
+            _svg_write_ylabel(io, spec.ylabel, h, left_m, theme)
         end
         write(io, "</g>\n")
         used_h = top_m + h + bot_m
@@ -523,13 +647,16 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
         left_m = _svg_left_margin(vtick_lbls, spec.ylabel)
         w = max(rect.w - left_m - right_m, 40.0)
         h = max(rect.h - top_m - bot_m, 40.0)
+        plot_x = left_m; plot_w = w
         bs = _BandScale(groups, 0.0, w, 0.3)
         sy = _LinearScale(vlo, vhi, h, 0.0)
         bw = _bandwidth(bs)
+        cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
 
         write(io, "<g transform=\"translate(", _svg_num(rect.x + left_m), ",",
               _svg_num(rect.y + top_m), ")\">\n")
         _svg_grid_h(io, vtick_vals, sy, w, theme)
+        write(io, "<g clip-path=\"url(#", _esc_xml(cid), ")\">\n")
 
         for b in spec.boxes
             xc = bs(b.group); mid = xc + 0.5 * bw
@@ -568,6 +695,7 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
             end
         end
 
+        write(io, "</g>\n")
         inward = (eff_frame === :box)
         stride = max(1, cld(max(length(groups), 1), 8))
         for i in 1:stride:length(groups)
@@ -576,6 +704,10 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
             write(io, "<line x1=\"", px, "\" y1=\"", _svg_num(h), "\" x2=\"", px,
                   "\" y2=\"", _svg_num(inward ? h - 3.5 : h + 4.0), "\" stroke=\"",
                   theme.spine, "\" stroke-width=\"1\"/>\n")
+            if inward
+                write(io, "<line x1=\"", px, "\" y1=\"0\" x2=\"", px,
+                      "\" y2=\"3.5\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
+            end
             write(io, "<text x=\"", px, "\" y=\"", _svg_num(h + 15.0),
                   "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
                   theme.ink_muted, "\">", _esc_xml(_svg_trunc_label(grp, 14)), "</text>\n")
@@ -586,6 +718,11 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
             pys = _svg_num(clamp(py, 0.0, h))
             write(io, "<line x1=\"0\" y1=\"", pys, "\" x2=\"", inward ? "3.5" : "-4",
                   "\" y2=\"", pys, "\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
+            if inward
+                write(io, "<line x1=\"", _svg_num(w), "\" y1=\"", pys, "\" x2=\"",
+                      _svg_num(w - 3.5), "\" y2=\"", pys, "\" stroke=\"", theme.spine,
+                      "\" stroke-width=\"1\"/>\n")
+            end
             write(io, "<text x=\"-8\" y=\"", pys,
                   "\" dy=\"0.32em\" text-anchor=\"end\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
                   theme.ink_muted, "\">", _esc_xml(vtick_lbls[i]), "</text>\n")
@@ -605,16 +742,13 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
                   theme.ink_muted, "\">", _esc_xml(spec.xlabel), "</text>\n")
         end
         if !isempty(strip(spec.ylabel))
-            write(io, "<text transform=\"rotate(-90)\" x=\"", _svg_num(-0.5 * h), "\" y=\"",
-                  _svg_num(-(left_m - 13.0)),
-                  "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"11\" fill=\"",
-                  theme.ink_muted, "\">", _esc_xml(spec.ylabel), "</text>\n")
+            _svg_write_ylabel(io, spec.ylabel, h, left_m, theme)
         end
         write(io, "</g>\n")
         used_h = top_m + h + bot_m
     end
 
-    return _RenderedPanelSVG(String(take!(io)), "", _SVGLegendItem[], used_h)
+    return _RenderedPanelSVG(String(take!(io)), clip_def, _SVGLegendItem[], used_h, plot_x, plot_w)
 end
 
 # =============================================================================
@@ -656,10 +790,13 @@ function _render_whisker_svg(spec::_WhiskerPanelSpec, rect::_PanelRect, theme::_
     xtick_vals, xtick_lbls = _svg_x_ticks_for_spec(_TickSpec[], xlo_raw, xhi_raw, w, spec.integer_x;
                                                    max_int_ticks=12)
 
+    cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
+
     io = IOBuffer()
     write(io, "<g transform=\"translate(", _svg_num(rect.x + left_m), ",",
           _svg_num(rect.y + top_m), ")\">\n")
     _svg_grid_h(io, ytick_vals, sy, w, theme)
+    write(io, "<g clip-path=\"url(#", _esc_xml(cid), ")\">\n")
     _svg_ref_lines(io, spec.ref_lines, sx, sy, w, h, theme; stroke_width=1.05)
 
     col = _resolve_svg_color(spec.color, theme)
@@ -695,10 +832,11 @@ function _render_whisker_svg(spec::_WhiskerPanelSpec, rect::_PanelRect, theme::_
         end
     end
 
+    write(io, "</g>\n")
     _svg_axes_and_frame(io, xtick_vals, xtick_lbls, sx, ytick_vals, ytick_lbls, sy,
                         w, h, eff_frame, spec.xlabel, spec.ylabel, left_m, theme)
     write(io, "</g>\n")
-    return _RenderedPanelSVG(String(take!(io)), "", _SVGLegendItem[], top_m + h + bot_m)
+    return _RenderedPanelSVG(String(take!(io)), clip_def, _SVGLegendItem[], top_m + h + bot_m, left_m, w)
 end
 
 # =============================================================================
@@ -738,6 +876,7 @@ function _render_coef_plot_svg(spec::_CoefPanelSpec, rect::_PanelRect, theme::_S
     end
     by = _BandScale(names, 0.0, h, 0.3)
     bw = _bandwidth(by)
+    cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
 
     io = IOBuffer()
     write(io, "<g transform=\"translate(", _svg_num(rect.x + left_m), ",",
@@ -748,6 +887,7 @@ function _render_coef_plot_svg(spec::_CoefPanelSpec, rect::_PanelRect, theme::_S
         write(io, "<line x1=\"0\" y1=\"", _svg_num(ym), "\" x2=\"", _svg_num(w),
               "\" y2=\"", _svg_num(ym), "\" stroke=\"", theme.grid, "\" stroke-width=\"0.5\"/>\n")
     end
+    write(io, "<g clip-path=\"url(#", _esc_xml(cid), ")\">\n")
 
     if isfinite(spec.ref_value) && (!spec.logx || spec.ref_value > 0.0)
         rx = sx(spec.ref_value)
@@ -763,25 +903,27 @@ function _render_coef_plot_svg(spec::_CoefPanelSpec, rect::_PanelRect, theme::_S
     cap_h = min(6.0, 0.4 * bw)
     for it in spec.items
         ym = _band_center(by, it.name)
+        icol = isempty(strip(it.color)) ? ccol : _resolve_svg_color(it.color, theme)
         if isfinite(it.ci_lo) && isfinite(it.ci_hi) &&
            (!spec.logx || (it.ci_lo > 0.0 && it.ci_hi > 0.0))
             x1 = sx(it.ci_lo); x2 = sx(it.ci_hi)
             write(io, "<line x1=\"", _svg_num(x1), "\" y1=\"", _svg_num(ym),
                   "\" x2=\"", _svg_num(x2), "\" y2=\"", _svg_num(ym),
-                  "\" stroke=\"", ccol, "\" stroke-width=\"1.4\"/>\n")
+                  "\" stroke=\"", icol, "\" stroke-width=\"1.4\"/>\n")
             for xv in (x1, x2)
                 write(io, "<line x1=\"", _svg_num(xv), "\" y1=\"", _svg_num(ym - 0.5 * cap_h),
                       "\" x2=\"", _svg_num(xv), "\" y2=\"", _svg_num(ym + 0.5 * cap_h),
-                      "\" stroke=\"", ccol, "\" stroke-width=\"1.4\"/>\n")
+                      "\" stroke=\"", icol, "\" stroke-width=\"1.4\"/>\n")
             end
         end
         if isfinite(it.effect) && (!spec.logx || it.effect > 0.0)
             write(io, "<circle cx=\"", _svg_num(sx(it.effect)), "\" cy=\"", _svg_num(ym),
-                  "\" r=\"3.8\" fill=\"", ccol, "\" stroke=\"", theme.panel_bg,
+                  "\" r=\"3.8\" fill=\"", icol, "\" stroke=\"", theme.panel_bg,
                   "\" stroke-width=\"0.9\"/>\n")
         end
     end
 
+    write(io, "</g>\n")
     inward = (eff_frame === :box)
     for i in eachindex(xtick_vals)
         px = sx(xtick_vals[i])
@@ -790,6 +932,10 @@ function _render_coef_plot_svg(spec::_CoefPanelSpec, rect::_PanelRect, theme::_S
         write(io, "<line x1=\"", pxs, "\" y1=\"", _svg_num(h), "\" x2=\"", pxs,
               "\" y2=\"", _svg_num(inward ? h - 3.5 : h + 4.0), "\" stroke=\"",
               theme.spine, "\" stroke-width=\"1\"/>\n")
+        if inward
+            write(io, "<line x1=\"", pxs, "\" y1=\"0\" x2=\"", pxs,
+                  "\" y2=\"3.5\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
+        end
         write(io, "<text x=\"", pxs, "\" y=\"", _svg_num(h + 15.0),
               "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
               theme.ink_muted, "\">", _esc_xml(xtick_lbls[i]), "</text>\n")
@@ -798,6 +944,11 @@ function _render_coef_plot_svg(spec::_CoefPanelSpec, rect::_PanelRect, theme::_S
         py = _svg_num(_band_center(by, nm))
         write(io, "<line x1=\"0\" y1=\"", py, "\" x2=\"", inward ? "3.5" : "-4",
               "\" y2=\"", py, "\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
+        if inward
+            write(io, "<line x1=\"", _svg_num(w), "\" y1=\"", py, "\" x2=\"",
+                  _svg_num(w - 3.5), "\" y2=\"", py, "\" stroke=\"", theme.spine,
+                  "\" stroke-width=\"1\"/>\n")
+        end
         write(io, "<text x=\"-8\" y=\"", py,
               "\" dy=\"0.32em\" text-anchor=\"end\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
               theme.ink_muted, "\">", _esc_xml(_svg_trunc_label(nm, 20)), "</text>\n")
@@ -817,11 +968,8 @@ function _render_coef_plot_svg(spec::_CoefPanelSpec, rect::_PanelRect, theme::_S
               theme.ink_muted, "\">", _esc_xml(spec.xlabel), "</text>\n")
     end
     if !isempty(strip(spec.ylabel))
-        write(io, "<text transform=\"rotate(-90)\" x=\"", _svg_num(-0.5 * h), "\" y=\"",
-              _svg_num(-(left_m - 13.0)),
-              "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"11\" fill=\"",
-              theme.ink_muted, "\">", _esc_xml(spec.ylabel), "</text>\n")
+        _svg_write_ylabel(io, spec.ylabel, h, left_m, theme)
     end
     write(io, "</g>\n")
-    return _RenderedPanelSVG(String(take!(io)), "", _SVGLegendItem[], top_m + h + bot_m)
+    return _RenderedPanelSVG(String(take!(io)), clip_def, _SVGLegendItem[], top_m + h + bot_m, left_m, w)
 end

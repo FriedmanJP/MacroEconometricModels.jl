@@ -129,12 +129,16 @@ cap in the figure title (C7). Unknown `view` throws `ArgumentError` (C5).
 """
 function _plot_mcmc(labels::Vector{String}, drawfun, view::Symbol, params,
                     thin::Int, title::String, ncols::Int, save_path,
-                    figbase::String; density_panels)
+                    figbase::String; density_panels,
+                    density_label::String="Prior vs Posterior",
+                    density_subtitle::String="")
     thin >= 1 || throw(ArgumentError("thin must be >= 1, got $(thin)"))
     sel, total, capped = _resolve_mcmc_params(labels, params)
+    sub = ""
     if view === :density
         panels = density_panels(sel)
-        vlabel = "Prior vs Posterior"
+        vlabel = density_label
+        sub = density_subtitle
     elseif view === :trace
         panels = _PanelSpec[_mcmc_trace_panel(labels[i], drawfun(i), thin) for i in sel]
         vlabel = "Trace"
@@ -149,7 +153,7 @@ function _plot_mcmc(labels::Vector{String}, drawfun, view::Symbol, params,
     end
     capnote = capped ? " (showing $(length(sel)) of $(total) parameters)" : ""
     ft = isempty(title) ? "$(figbase) — $(vlabel)$(capnote)" : title * capnote
-    p = _make_plot(panels; title=ft, ncols=ncols)
+    p = _make_plot(panels; title=ft, subtitle=sub, ncols=ncols)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -184,7 +188,7 @@ function _bayesdsge_density_panels(result::BayesianDSGE, sel::Vector{Int}, label
             "{\"name\":$(_json("Prior")),\"color\":$(_json(_PLOT_SERIES[2])),\"key\":\"prior\",\"dash\":\"6,3\"}]"
         refs = "[{\"value\":$(_json(pm)),\"axis\":\"x\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
         id = _next_plot_id("bayes_dens")
-        js = _render_line_js(id, data, s; ref_lines_json=refs, xlabel=labels[i], ylabel="Density")
+        js = _render_line_js(id, data, s; ref_lines_json=refs, xlabel="Coefficient value", ylabel="Density")
         push!(panels, _PanelSpec(id, labels[i], js))
     end
     panels
@@ -255,7 +259,7 @@ function _bvar_density_panels(sel::Vector{Int}, drawfun, labels::Vector{String})
         s = "[{\"name\":$(_json("Posterior")),\"color\":$(_json(_PLOT_SERIES[1])),\"key\":\"post\",\"dash\":\"\"}]"
         refs = "[{\"value\":$(_json(pm)),\"axis\":\"x\",\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"}]"
         id = _next_plot_id("bvar_dens")
-        js = _render_line_js(id, data, s; ref_lines_json=refs, xlabel=labels[i], ylabel="Density")
+        js = _render_line_js(id, data, s; ref_lines_json=refs, xlabel="Coefficient value", ylabel="Density")
         push!(panels, _PanelSpec(id, labels[i], js))
     end
     panels
@@ -281,7 +285,9 @@ function plot_result(post::BVARPosterior{T}; view::Symbol=:trace, params=nothing
     end
     dpan = sel -> _bvar_density_panels(sel, drawfun, labels)
     _plot_mcmc(labels, drawfun, view, params, thin, title, ncols, save_path,
-               "Bayesian VAR"; density_panels=dpan)
+               "Bayesian VAR"; density_panels=dpan,
+               density_label="Posterior Density",
+               density_subtitle="Posterior KDE with dashed posterior mean")
 end
 
 # -----------------------------------------------------------------------------
@@ -306,13 +312,15 @@ function _threshold_coef_panel(prefix::String, ptitle::String, labels::Vector{St
     nflag = 0
     for i in eachindex(labels)
         e = Float64(effects[i])
-        if flag === :above && isfinite(e) && e > ref_value
-            nflag += 1
-        elseif flag === :below && isfinite(e) && e < ref_value
-            nflag += 1
-        end
-        push!(rows, ["name" => _json(labels[i]), "effect" => _json(e),
-                     "ci_lo" => _json(Float64(ci_lo[i])), "ci_hi" => _json(Float64(ci_hi[i]))])
+        is_flagged = (flag === :above && isfinite(e) && e > ref_value) ||
+                     (flag === :below && isfinite(e) && e < ref_value)
+        is_flagged && (nflag += 1)
+        row = Pair{String,String}[
+            "name" => _json(labels[i]), "effect" => _json(e),
+            "ci_lo" => _json(Float64(ci_lo[i])), "ci_hi" => _json(Float64(ci_hi[i])),
+        ]
+        is_flagged && push!(row, "color" => _json(_PLOT_ALERT))
+        push!(rows, row)
     end
     data = _json_array_of_objects(rows)
     id = _next_plot_id(prefix)

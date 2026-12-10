@@ -58,23 +58,29 @@ function _panel_natural_height(spec::Union{Nothing,_AbstractPanelSpec}, col_w::F
     spec === nothing && return 200.0
     bot_m = (spec isa _HeatmapPanelSpec) ? (isempty(strip(spec.xlabel)) ? 26.0 : 40.0) :
         (hasproperty(spec, :xlabel) && !isempty(strip(getproperty(spec, :xlabel))) ? 40.0 : 26.0)
-    top_m = 8.0
-    if spec isa _BarPanelSpec && spec.orientation === :h
-        return top_m + max(length(spec.categories) * 24.0, 48.0) + bot_m
+    top_m = (spec isa _HeatmapPanelSpec) ? 10.0 : 8.0
+    yl_str = hasproperty(spec, :ylabel) ? strip(String(getproperty(spec, :ylabel))) : ""
+    min_yl_h = isempty(yl_str) ? 0.0 : min(_measure_text_px(yl_str, 11.0) + 6.0, 130.0)
+    inner_h = if spec isa _BarPanelSpec && spec.orientation === :h
+        max(length(spec.categories) * 24.0, 48.0)
     elseif spec isa _BoxPanelSpec && spec.orientation === :h
-        return top_m + max(length(spec.boxes) * 32.0, 56.0) + bot_m
+        max(length(spec.boxes) * 32.0, 56.0)
     elseif spec isa _CoefPanelSpec
-        return top_m + max(length(spec.items) * 28.0, 90.0) + bot_m
+        max(length(spec.items) * 28.0, 90.0)
     elseif spec isa _HeatmapPanelSpec
-        return 10.0 + clamp(length(spec.row_labels) * 18.0, 60.0, 260.0) + bot_m
+        lm = _svg_band_left_margin(spec.row_labels, spec.ylabel; min_m=64.0, max_m=130.0)
+        rm = _heatmap_right_margin(spec.discrete)
+        _, hm_h, _ = _heatmap_geometry(length(spec.row_labels), length(spec.col_labels), col_w - lm - rm)
+        hm_h
     elseif spec isa _ScatterPanelSpec && spec.aspect === :equal
-        side = clamp(col_w - 74.0, 180.0, 310.0)
-        return top_m + side + bot_m
+        clamp(col_w - 74.0, 180.0, 310.0)
+    elseif spec isa _ScatterPanelSpec && col_w < 200.0
+        clamp(0.85 * max(col_w - 60.0, 70.0), 90.0, 160.0)
     else
         inner_est = max(col_w - 72.0, 120.0)
-        plot_h = clamp(0.62 * inner_est, 160.0, 250.0)
-        return top_m + plot_h + bot_m
+        clamp(0.62 * inner_est, 160.0, 250.0)
     end
+    return top_m + max(inner_h, min_yl_h) + bot_m
 end
 
 function _wrap_svg_lines(text::AbstractString, max_w::Float64, font_size::Real;
@@ -84,17 +90,44 @@ function _wrap_svg_lines(text::AbstractString, max_w::Float64, font_size::Real;
     words = split(s)
     lines = String[]
     cur = ""
-    for w in words
-        cand = isempty(cur) ? String(w) : cur * " " * String(w)
+    for w_sub in words
+        w = String(w_sub)
+        if _measure_text_px(w, font_size; bold=bold) > max_w
+            !isempty(cur) && (push!(lines, cur); cur = "")
+            chunk = ""
+            for ch in w
+                cand_c = chunk * string(ch)
+                if !isempty(chunk) && _measure_text_px(cand_c, font_size; bold=bold) > max_w
+                    push!(lines, chunk)
+                    chunk = string(ch)
+                else
+                    chunk = cand_c
+                end
+            end
+            cur = chunk
+            continue
+        end
+        cand = isempty(cur) ? w : cur * " " * w
         if !isempty(cur) && _measure_text_px(cand, font_size; bold=bold) > max_w
             push!(lines, cur)
-            cur = String(w)
+            cur = w
         else
             cur = cand
         end
     end
     !isempty(cur) && push!(lines, cur)
     return lines
+end
+
+function _panel_default_frame(spec::Union{Nothing,_AbstractPanelSpec}, theme::_SVGTheme)::Symbol
+    spec === nothing && return :none
+    spec isa _HeatmapPanelSpec && return :none
+    hasproperty(spec, :frame) || return :none
+    pf = getproperty(spec, :frame)::Symbol
+    if spec isa _BarPanelSpec && pf === :auto
+        pf = spec.orientation === :h ? :open : :box
+    end
+    return pf in (:open, :box) ? pf : theme.frame
 end
 
 # =============================================================================
@@ -151,9 +184,26 @@ function _compose_figure_body(fig::_FigureSpec, W::Float64, target_H::Float64,
         row_scale = clamp(avail / max(sum(raw_row_hs), 1.0), 0.35, 3.0)
     end
 
+    # Unify mixed :open / :box panel frames within the same multi-panel figure (#1036)
+    eff_frame_override = frame_override
+    if n_panels > 1 && frame_override === :auto
+        n_open = 0
+        n_box = 0
+        for p in fig.panels
+            pf = _panel_default_frame(p.spec, theme)
+            pf === :open && (n_open += 1)
+            pf === :box && (n_box += 1)
+        end
+        if n_open > 0 && n_box > 0
+            eff_frame_override = n_open > n_box ? :open : (n_box > n_open ? :box : theme.frame)
+        end
+    end
+
     # First pass at target row heights to measure dynamic heights & legends
     rendered = Vector{_RenderedPanelSVG}(undef, n_panels)
     show_ptitles = fill(false, n_panels)
+    pt_lines = Vector{Vector{String}}(undef, n_panels)
+    pt_max_w = max(col_w - 8.0, 80.0)
     for idx in 1:n_panels
         r = cld(idx, ncols)
         p = fig.panels[idx]
@@ -163,18 +213,19 @@ function _compose_figure_body(fig::_FigureSpec, W::Float64, target_H::Float64,
             !isempty(strip(p.title))
         end
         show_ptitles[idx] = show_pt
+        pt_lines[idx] = show_pt ? _wrap_svg_lines(strip(p.title), pt_max_w, 11.5; bold=true) : String[]
         rect = _PanelRect(0.0, 0.0, col_w, raw_row_hs[r] * row_scale)
         rendered[idx] = _render_panel_svg(p.spec, rect, theme;
-                                          frame_override=frame_override,
+                                          frame_override=eff_frame_override,
                                           ci_override=ci_override,
                                           id_prefix="$(id_prefix)p$(idx)_")
     end
 
-    # Deduplicate figure-level external legend if multi-panel panels share identical non-empty legend
+    # Deduplicate figure-level or per-column bottom-row legends (#1036)
     shared_legend = _SVGLegendItem[]
     non_empty_legs = Vector{_SVGLegendItem}[rp.legend for rp in rendered if !isempty(rp.legend)]
     use_fig_legend = false
-    if n_panels > 1 && length(non_empty_legs) == n_panels &&
+    if n_panels > 1 && length(non_empty_legs) >= 2 &&
        all(l -> l == non_empty_legs[1], non_empty_legs)
         use_fig_legend = true
         shared_legend = non_empty_legs[1]
@@ -183,13 +234,26 @@ function _compose_figure_body(fig::_FigureSpec, W::Float64, target_H::Float64,
         shared_legend = rendered[1].legend
     end
 
+    col_dedup = fill(false, ncols)
+    col_last_row = fill(0, ncols)
+    if !use_fig_legend && nrows >= 2 && ncols >= 2
+        for c in 1:ncols
+            c_idxs = Int[(r - 1) * ncols + c for r in 1:nrows if (r - 1) * ncols + c <= n_panels]
+            if length(c_idxs) >= 2 && all(i -> !isempty(rendered[i].legend), c_idxs) &&
+               all(i -> rendered[i].legend == rendered[c_idxs[1]].legend, c_idxs)
+                col_dedup[c] = true
+                col_last_row[c] = cld(c_idxs[end], ncols)
+            end
+        end
+    end
+
     body = IOBuffer()
     defs = IOBuffer()
     y_cursor = top_pad
 
-    # Band 1: Title + Subtitle
-    t_anchor = ncols <= 1 ? "start" : "middle"
-    t_x = ncols <= 1 ? pad_x : 0.5 * W
+    # Band 1: Title + Subtitle (centered consistently on 1-column and multi-column figures)
+    t_anchor = "middle"
+    t_x = 0.5 * W
     for ln in title_lines
         y_cursor += 15.0
         write(body, "<text x=\"", _svg_num(t_x), "\" y=\"", _svg_num(y_cursor),
@@ -208,18 +272,20 @@ function _compose_figure_body(fig::_FigureSpec, W::Float64, target_H::Float64,
     end
     (!isempty(title_lines) || !isempty(sub_lines)) && (y_cursor += 10.0)
 
-    # Band 2: Panel Grid (with per-panel legends when not deduplicated to figure-level)
+    # Band 2: Panel Grid (with wrapped plot-box-centered titles & per-column deduplicated legends)
     for r in 1:nrows
         i0 = (r - 1) * ncols + 1
         i1 = min(r * ncols, n_panels)
-        row_ptitle_h = (i0 <= i1 && any(idx -> show_ptitles[idx], i0:i1)) ? 18.0 : 0.0
+        max_pt_lines = i0 <= i1 ? maximum(length(pt_lines[idx]) for idx in i0:i1) : 0
+        row_ptitle_h = max_pt_lines > 0 ? (max_pt_lines * 14.5 + 4.0) : 0.0
         row_panel_h = i0 <= i1 ? maximum(rendered[idx].used_height for idx in i0:i1) : 0.0
 
         row_leg_svg = fill("", i1 >= i0 ? (i1 - i0 + 1) : 0)
         row_leg_h = 0.0
         if !use_fig_legend
             for (k, idx) in enumerate(i0:i1)
-                if !isempty(rendered[idx].legend)
+                emit_leg = !isempty(rendered[idx].legend) && (!col_dedup[k] || r == col_last_row[k])
+                if emit_leg
                     l_str, lh = _svg_layout_legend(rendered[idx].legend, col_w - 20.0;
                                                    font_size=9.5, theme=theme)
                     row_leg_svg[k] = l_str
@@ -232,12 +298,22 @@ function _compose_figure_body(fig::_FigureSpec, W::Float64, target_H::Float64,
             c = k - 1
             px = pad_x + c * (col_w + col_gap)
             py = y_cursor + row_ptitle_h
-            if show_ptitles[idx]
-                ptitle_x = px + 0.5 * col_w
-                write(body, "<text x=\"", _svg_num(ptitle_x), "\" y=\"",
-                      _svg_num(y_cursor + 12.0),
-                      "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"11.5\" font-weight=\"bold\" fill=\"",
-                      theme.ink_strong, "\">", _esc_xml(strip(fig.panels[idx].title)), "</text>\n")
+            if show_ptitles[idx] && !isempty(pt_lines[idx])
+                lines_p = pt_lines[idx]
+                box_cx = rendered[idx].plot_w > 0.0 ?
+                    (px + rendered[idx].plot_x + 0.5 * rendered[idx].plot_w) :
+                    (px + 0.5 * col_w)
+                y_start = py - 5.0 - (length(lines_p) - 1) * 14.5
+                for (li, ln) in enumerate(lines_p)
+                    half_lw = 0.5 * _measure_text_px(ln, 11.5; bold=true)
+                    lo_cx = px + 2.0 + half_lw
+                    hi_cx = px + col_w - 2.0 - half_lw
+                    ptitle_x = lo_cx <= hi_cx ? clamp(box_cx, lo_cx, hi_cx) : (px + 0.5 * col_w)
+                    write(body, "<text x=\"", _svg_num(ptitle_x), "\" y=\"",
+                          _svg_num(y_start + (li - 1) * 14.5),
+                          "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"11.5\" font-weight=\"bold\" fill=\"",
+                          theme.ink_strong, "\">", _esc_xml(ln), "</text>\n")
+                end
             end
             write(body, "<g transform=\"translate(", _svg_num(px), ",", _svg_num(py), ")\">\n",
                   rendered[idx].body, "</g>\n")

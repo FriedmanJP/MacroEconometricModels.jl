@@ -418,7 +418,7 @@ end
     estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
                            method=:cholesky, lags=4, var_lags=nothing,
                            cov_type=:newey_west, conf_level=DEFAULT_CI_MACRO,
-                           ci_method=:none, n_boot=200,
+                           ci_method=:analytical, n_boot=200,
                            check_func=nothing, narrative_check=nothing,
                            max_draws=1000,
                            transition_var=nothing, regime_indicator=nothing) -> StructuralLP{T}
@@ -442,7 +442,7 @@ Algorithm:
 - `var_lags`: VAR lag order for identification (default: same as `lags`)
 - `cov_type`: HAC estimator (:newey_west, :white)
 - `conf_level`: Confidence level for CIs (default: `0.68`, `DEFAULT_CI_MACRO`)
-- `ci_method`: CI method (:none, :bootstrap)
+- `ci_method::Symbol=:analytical`: Confidence interval method (`:analytical`, `:bootstrap`, or `:none`).
 - `n_boot`: Number of bootstrap replications
 - `check_func`: Sign restriction check function (for :sign/:narrative)
 - `narrative_check`: Narrative check function (for :narrative)
@@ -475,7 +475,7 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
                                 var_lags::Union{Nothing,Int}=nothing,
                                 cov_type::Symbol=:newey_west,
                                 conf_level::Real=DEFAULT_CI_MACRO,
-                                ci_method::Symbol=:none, n_boot::Int=200,
+                                ci_method::Symbol=:analytical, n_boot::Int=200,
                                 check_func=nothing, narrative_check=nothing,
                                 max_draws::Int=1000,
                                 transition_var::Union{Nothing,AbstractVector}=nothing,
@@ -486,6 +486,8 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
                                 rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
+    ci_method in (:analytical, :bootstrap, :none) || throw(ArgumentError(
+        "ci_method must be :analytical, :bootstrap, or :none, got :$ci_method"))
     T_obs, n = size(Y)
     p = isnothing(var_lags) ? lags : var_lags
 
@@ -537,12 +539,16 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
         lp_models, n, horizon, ET; conf_level=conf_level)
     ci_sym = :analytical
 
-    # Step 6: Bootstrap CIs if requested (overrides analytical). MC honesty counts (#244):
+    # Step 6: CI dispatch (:analytical, :bootstrap, or :none). MC honesty counts (#244):
     # only the bootstrap path draws; :none/:analytical leave the counts at zero.
     n_req = 0
     n_fail = 0
-    if ci_method == :bootstrap
-        ci_lower, ci_upper, n_fail = _structural_lp_bootstrap(Matrix{ET}(Y), horizon, n, p, method,
+    if ci_method === :none
+        ci_lower = zeros(ET, horizon, n, n)
+        ci_upper = zeros(ET, horizon, n, n)
+        ci_sym = :none
+    elseif ci_method === :bootstrap
+        ci_lower, ci_upper, n_fail = _structural_lp_bootstrap(Matrix{ET}(Y), var_model, horizon, n, p, method,
                                                        lags, cov_type, n_boot, ET(conf_level),
                                                        check_func, narrative_check, max_draws;
                                                        transition_var=transition_var,
@@ -592,8 +598,9 @@ function _build_structural_lp_arrays(lp_models::Vector{LPModel{T}}, n::Int,
     irfs, se_arr, ci_lower, ci_upper
 end
 
-"""Block bootstrap for structural LP confidence intervals."""
-function _structural_lp_bootstrap(Y::AbstractMatrix{T}, horizon::Int, n::Int, p::Int,
+"""VAR residual sieve/wild bootstrap for structural LP confidence intervals."""
+function _structural_lp_bootstrap(Y::AbstractMatrix{T}, var_model::VARModel,
+                                   horizon::Int, n::Int, p::Int,
                                    method::Symbol, lags::Int, cov_type::Symbol,
                                    reps::Int, conf_level::T,
                                    check_func, narrative_check,
@@ -603,18 +610,37 @@ function _structural_lp_bootstrap(Y::AbstractMatrix{T}, horizon::Int, n::Int, p:
                                    rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     T_obs = size(Y, 1)
     sim_irfs = zeros(T, reps, horizon, n, n)
-    block_size = max(1, round(Int, T_obs^(1/3)))
+    ok = fill(false, reps)
+
+    Y_init = Matrix{T}(@view Y[1:p, :])
+    B_base = Matrix{T}(var_model.B)
+    U_cent = Matrix{T}(var_model.residuals .- mean(var_model.residuals; dims=1))
+    T_eff = size(U_cent, 1)
+    use_wild = method in (:markov_switching, :garch, :smooth_transition, :external_volatility)
 
     # Pre-seed one Xoshiro per replication so bootstrap CIs are reproducible and
     # thread-count invariant: each fixed r-slot draws only on its own local_rng, threaded
-    # into BOTH the block resample and the sign/narrative rejection sampler (#243).
+    # into BOTH the residual bootstrap simulation and the sign/narrative sampler (#243).
     seeds = rand(rng, UInt64, reps)
-    n_failed = Threads.Atomic{Int}(0)     # dropped draws (#244 MC honesty count; atomic total
-                                          # is thread-count invariant like the seeded slots)
     _parallel_for(reps) do r
         local_rng = Random.Xoshiro(seeds[r])
-        # Block bootstrap on Y
-        Y_boot = _block_bootstrap(Y, block_size, local_rng)
+        U_boot = Matrix{T}(undef, T_eff, n)
+        if use_wild
+            @inbounds for t in 1:T_eff
+                w = ifelse(rand(local_rng, Bool), one(T), -one(T))
+                for j in 1:n
+                    U_boot[t, j] = w * U_cent[t, j]
+                end
+            end
+        else
+            @inbounds for t in 1:T_eff
+                idx_t = rand(local_rng, 1:T_eff)
+                for j in 1:n
+                    U_boot[t, j] = U_cent[idx_t, j]
+                end
+            end
+        end
+        Y_boot = _simulate_var(Y_init, B_base, U_boot, T_obs)
         try
             _suppress_warnings() do
                 var_m = estimate_var(Y_boot, p; check_stability=false)
@@ -623,52 +649,41 @@ function _structural_lp_bootstrap(Y::AbstractMatrix{T}, horizon::Int, n::Int, p:
                                 transition_var=transition_var, regime_indicator=regime_indicator, rng=local_rng)
                 eps_r = structural_shocks(var_m, Q_r)
 
-                Y_eff_r = Y_boot[(p+1):end, :]
+                Y_eff_r = @view Y_boot[(p+1):end, :]
                 for shock in 1:n
-                    Y_aug = hcat(eps_r[:, shock], Y_eff_r)
+                    Y_aug = hcat(@view(eps_r[:, shock]), Y_eff_r)
                     lp_r = estimate_lp(Y_aug, 1, horizon; lags=lags,
                                         response_vars=collect(2:(n+1)), cov_type=cov_type)
                     irf_data = extract_shock_irf(lp_r.B, lp_r.vcov, lp_r.response_vars, 2)
-                    for h in 1:horizon, resp in 1:n
+                    @inbounds for h in 1:horizon, resp in 1:n
                         sim_irfs[r, h, resp, shock] = irf_data.values[h+1, resp]
                     end
                 end
+                ok[r] = true
             end
         catch e
             # A recoverable failed bootstrap draw (e.g. singular matrix) is skipped; a
             # programming error (MethodError/BoundsError/…) propagates (T145/#244).
             _is_recoverable_draw_error(e) || rethrow(e)
-            Threads.atomic_add!(n_failed, 1)
             return nothing
         end
     end
+
+    valid_idx = findall(ok)
+    n_fail = reps - length(valid_idx)
+    isempty(valid_idx) && throw(ConvergenceError(
+        "estimate_structural_lp: all $reps bootstrap replications failed";
+        context="estimate_structural_lp"))
 
     alpha = (1 - conf_level) / 2
     ci_lower = zeros(T, horizon, n, n)
     ci_upper = zeros(T, horizon, n, n)
     @inbounds for h in 1:horizon, v in 1:n, s in 1:n
-        d = @view sim_irfs[:, h, v, s]
+        d = @view sim_irfs[valid_idx, h, v, s]
         ci_lower[h, v, s] = quantile(d, alpha)
         ci_upper[h, v, s] = quantile(d, 1 - alpha)
     end
-    ci_lower, ci_upper, n_failed[]
-end
-
-"""Generate a block bootstrap sample from matrix Y."""
-function _block_bootstrap(Y::AbstractMatrix{T}, block_size::Int,
-                          rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
-    T_obs, n = size(Y)
-    n_blocks = ceil(Int, T_obs / block_size)
-    Y_boot = Matrix{T}(undef, n_blocks * block_size, n)
-
-    idx = 1
-    for _ in 1:n_blocks
-        start = rand(rng, 1:max(1, T_obs - block_size + 1))
-        len = min(block_size, T_obs - start + 1)
-        Y_boot[idx:idx+len-1, :] = Y[start:start+len-1, :]
-        idx += len
-    end
-    Y_boot[1:T_obs, :]
+    ci_lower, ci_upper, n_fail
 end
 
 # =============================================================================

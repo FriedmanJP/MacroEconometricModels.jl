@@ -314,7 +314,7 @@ function plot_result(r::NonGaussianMLResult{T};
                                scale=:diverging, xlabel="Shock", ylabel="Variable",
                                tip_label="")
     lr = max(2 * (r.loglik - r.loglik_gaussian), zero(T))
-    ptitle = "Impact Matrix (B₀) — non-Gaussian MLE ($(r.distribution)); LR vs Gaussian = $(_fmt(lr; digits=3))"
+    ptitle = "Impact Matrix (B₀) — non-Gaussian MLE ($(_humanize_plot_token(r.distribution))); LR vs Gaussian = $(_fmt(lr; digits=3))"
     panel = _PanelSpec(id, ptitle, js)
     ftitle = isempty(title) ? "Non-Gaussian ML SVAR — impact matrix" : title
     p = _make_plot([panel]; title=ftitle, ncols=1)
@@ -343,7 +343,7 @@ function plot_result(r::NonGaussianGMMResult{T};
                                tip_label="")
     panel = _PanelSpec(id, "Mixing Matrix (B₀)", js)
     ftitle = isempty(title) ?
-             "Moment-based GMM SVAR — mixing matrix ($(r.moments), $(r.weighting))" :
+             "Moment-based GMM SVAR — mixing matrix ($(_humanize_plot_token(r.moments)), $(_humanize_plot_token(r.weighting)))" :
              title
     p = _make_plot([panel]; title=ftitle, ncols=1)
     save_path !== nothing && save_plot(p, save_path)
@@ -371,7 +371,7 @@ function plot_result(r::LewisTVVResult{T};
                                tip_label="")
     panel = _PanelSpec(id, "Mixing Matrix (B₀)", js)
     ftitle = isempty(title) ?
-             "Lewis TVV-ID — mixing matrix ($(r.weighting))" :
+             "Lewis TVV-ID — mixing matrix ($(_humanize_plot_token(r.weighting)))" :
              title
     p = _make_plot([panel]; title=ftitle, ncols=1)
     save_path !== nothing && save_plot(p, save_path)
@@ -663,6 +663,7 @@ function _ngid_density_line_panels(shocks::AbstractMatrix, shock_names::Vector{S
         has_nonfinite = length(fin) < length(col)
         id = _next_plot_id(id_prefix)
         dist = distributions[j]
+        dname = _humanize_plot_token(dist)
         dp = dist_params[j]
         if length(fin) < 2
             data_json = "[{\"x\":0,\"kde\":null,\"norm\":null}]"
@@ -671,7 +672,7 @@ function _ngid_density_line_panels(shocks::AbstractMatrix, shock_names::Vector{S
                                   keys=["kde", "norm"], dash=["", "3,3"])
             js = _render_line_js(id, data_json, s_json;
                                  xlabel=shock_names[j], ylabel="Density")
-            push!(panels, _PanelSpec(id, "$(shock_names[j]) — $(dist)", js))
+            push!(panels, _PanelSpec(id, "$(shock_names[j]) — $(dname)", js))
             continue
         end
         bw = std(fin) > 1e-8 ? 0 : 0.5
@@ -700,7 +701,7 @@ function _ngid_density_line_panels(shocks::AbstractMatrix, shock_names::Vector{S
             push!(rows, row_na)
         end
         s_json = if has_fit
-            _series_json(["Empirical KDE", "Fitted ($(dist))", "N(0,1)"],
+            _series_json(["Empirical KDE", "Fitted ($(dname))", "N(0,1)"],
                          [_PLOT_SERIES[1], _PLOT_SERIES[2], _PLOT_ALERT];
                          keys=["kde", "fit", "norm"], dash=["", "6,3", "3,3"])
         else
@@ -710,7 +711,7 @@ function _ngid_density_line_panels(shocks::AbstractMatrix, shock_names::Vector{S
         end
         js = _render_line_js(id, _json_array_of_objects(rows), s_json;
                              xlabel="Standardized shock", ylabel="Density")
-        ptitle = has_fit ? "$(shock_names[j]) ($(dist))" : "$(shock_names[j]) (nonparametric)"
+        ptitle = has_fit ? "$(shock_names[j]) ($(dname))" : "$(shock_names[j]) (nonparametric)"
         push!(panels, _PanelSpec(id, ptitle, js))
     end
     panels
@@ -769,7 +770,7 @@ function _plot_svarma_regime_map(m::SVARMAModel{T}; title::String="", ncols::Int
     refs = "[{\"value\":0,\"axis\":\"x\",\"color\":\"#bbb\",\"dash\":\"2,2\"}," *
            "{\"value\":0,\"axis\":\"y\",\"color\":\"#bbb\",\"dash\":\"2,2\"}]"
 
-    grp = "Region $(m.gmr_region) ($(m.regime))"
+    grp = "Region $(m.gmr_region) ($(_humanize_plot_token(m.regime)))"
     pt_color = m.regime === :fundamental ? _PLOT_SERIES[1] :
                m.regime === :unit_root ? _PLOT_ALERT : _PLOT_SERIES[4]
     # Keep bounds well-formed even when point is NaN
@@ -861,7 +862,7 @@ function _plot_svarma_roots(m::SVARMAModel{T}; title::String="", ncols::Int=0) w
     js = _render_scatter_js(id, _json_array_of_objects(rows), groups_json;
                             ref_lines_json=refs, ref_shapes_json=shapes,
                             aspect=:equal, xlabel="Real", ylabel="Imaginary")
-    ptitle = "AR & MA Companion Eigenvalues — $(m.regime) (nonfund=$(m.nonfundamental_order))"
+    ptitle = "AR & MA Companion Eigenvalues — $(_humanize_plot_token(m.regime)) (nonfund=$(m.nonfundamental_order))"
     ft = isempty(title) ? "SVARMA($(m.p), $(m.q)) — Companion Roots" : title
     _make_plot([_PanelSpec(id, ptitle, js)]; title=ft, ncols=ncols)
 end
@@ -922,7 +923,7 @@ function _plot_lms_qq(r::LMSSVARResult{T};
                       shock::Union{Int,String,Nothing}=nothing,
                       title::String="", ncols::Int=0) where {T}
     sel, n, _ = _ngid_select_shocks(shock, r.shock_names)
-    dlabels = String[string(d) for d in r.distributions]
+    dlabels = String[_humanize_plot_token(d) for d in r.distributions]
     panels = _ngid_qq_panels(r.shocks, r.shock_names, sel;
                              dist_labels=dlabels, id_prefix="lms_qq")
     note = _cap_note("shocks", length(sel), n, "shock")
@@ -1012,7 +1013,7 @@ function _plot_llgmm_densities(r::LanneLuotoGMMResult{T};
         push!(panels, _PanelSpec(id, r.shock_names[j], js))
     end
     note = _cap_note("shocks", length(sel), n, "shock")
-    ft = isempty(title) ? "Lanne–Luoto GMM SVAR — Shock Densities ($(r.weighting))" : title
+    ft = isempty(title) ? "Lanne–Luoto GMM SVAR — Shock Densities ($(_humanize_plot_token(r.weighting)))" : title
     _make_plot(panels; title=ft, ncols=ncols, note=note)
 end
 

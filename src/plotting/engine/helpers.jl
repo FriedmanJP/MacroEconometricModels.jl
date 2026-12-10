@@ -22,16 +22,43 @@ Returns `base` unchanged when everything is shown.
 _cap_title(base::AbstractString, shown::Integer, total::Integer) =
     shown < total ? "$(base) ($(shown) of $(total))" : String(base)
 
+const _CAP_SELECTOR_KWS = Set(["shock", "eq", "var", "vars", "params"])
+
 """
     _cap_note(kind, shown, total, kw) -> String
 
 Figure-level note for a truncation (plotrule C7): `"Showing <shown> of <total>
-<kind> (raise with <kw>=)."` — used when the cap applies across every panel of a
-multi-panel figure rather than to one panel's title. Empty when nothing is capped.
+<kind> (raise with <kw>=)."` for cap kwargs, or `"(select with <kw>=)."` for
+selector kwargs (`shock`, `eq`, `var`, `vars`, `params`). Empty when nothing is capped.
 """
-_cap_note(kind::AbstractString, shown::Integer, total::Integer, kw::AbstractString="") =
-    shown < total ? (isempty(kw) ? "Showing $(shown) of $(total) $(kind)." :
-                                   "Showing $(shown) of $(total) $(kind) (raise with $(kw)=).") : ""
+function _cap_note(kind::AbstractString, shown::Integer, total::Integer, kw::AbstractString="")
+    shown < total || return ""
+    isempty(kw) && return "Showing $(shown) of $(total) $(kind)."
+    verb = String(kw) in _CAP_SELECTOR_KWS ? "select with" : "raise with"
+    return "Showing $(shown) of $(total) $(kind) ($(verb) $(kw)=)."
+end
+
+const _PLOT_TOKEN_MAP = Dict{String,String}(
+    "student_t" => "Student-t",
+    "skewed_t" => "Skewed-t",
+    "skew_normal" => "Skew-normal",
+    "pearson_iv" => "Pearson IV",
+    "ged" => "GED",
+    "two_step" => "two-step",
+    "one_step" => "one-step",
+    "best_rotation" => "best rotation",
+    "purely_nonfundamental" => "purely non-fundamental",
+    "partially_nonfundamental" => "partially non-fundamental",
+    "unit_root" => "unit root",
+    "mixture_normal" => "Mixture normal",
+    "nongaussian_ml" => "Non-Gaussian ML",
+)
+
+function _humanize_plot_token(tok::Union{Symbol,AbstractString})::String
+    s = String(tok)
+    haskey(_PLOT_TOKEN_MAP, s) && return _PLOT_TOKEN_MAP[s]
+    return replace(s, "_" => " ")
+end
 
 """Resolve a variable name, symbol, or index to an integer index."""
 function _resolve_var(var::Union{Int,String,Symbol,Nothing}, names::Vector{String}, default::Int=1)
@@ -85,11 +112,11 @@ end
 
 """Convert IRF arrays to JSON data array with x, irf, ci_lower, ci_upper, zero."""
 function _irf_data_json(values::AbstractVector, ci_lo::AbstractVector,
-                        ci_up::AbstractVector, H::Int)
+                        ci_up::AbstractVector, H::Int; x_offset::Int=0)
     rows = Vector{Pair{String,String}}[]
     for h in 1:H
         push!(rows, [
-            "x" => _json(h - 1),
+            "x" => _json(h - 1 + x_offset),
             "irf" => _json(values[h]),
             "ci_lo" => _json(ci_lo[h]),
             "ci_hi" => _json(ci_up[h]),
@@ -787,7 +814,7 @@ function _residual_diagnostics_panels(resid::AbstractVector, fitted::AbstractVec
     end
     js4 = _render_vbar_js(id4, data4;
                           bar_color=_PLOT_SERIES[1], ref_lines_json=ci4,
-                          xlabel="Lag", ylabel="Residual ACF")
+                          xlabel="Lag (dashed: ±1.96/√T)", ylabel="Residual ACF")
     push!(panels, _PanelSpec(id4, "Residual ACF", js4))
 
     panels

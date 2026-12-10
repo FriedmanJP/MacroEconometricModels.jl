@@ -68,7 +68,7 @@ function _svg_theme(theme::Symbol=:default;
     else
         return _SVGTheme(
             :dark, profile, eff_frame, eff_ci,
-            "#0f1419", "#171d24", "#d6d9de", "#e8eaed", "#c3c7cc",
+            "#0f1419", "#171d24", "#d6d9de", "#e5e7eb", "#f3f4f6",
             "#9aa0a8", "#7f858d", "#6b7280", "#262c34", "#8a919b",
             _PLOT_ALERT_DARK, "#1e2630", "#3a4149", copy(_PLOT_SERIES_DARK),
         )
@@ -116,27 +116,47 @@ end
 """
     _esc_xml(s) -> String
 
-Escape `& < > " '` for XML attributes and text nodes, stripping illegal XML 1.0
-control characters below `0x20` (preserving `\\t`, `\\n`, `\\r`).
+Escape `& < > " '` for XML attributes and text nodes, normalizing `\\t`, `\\n`,
+and `\\r` (collapsing `\\r\\n`) to single spaces and stripping illegal XML 1.0
+control characters below `0x20`.
 """
 function _esc_xml(s::AbstractString)::String
     io = IOBuffer()
+    prev_cr = false
     for c in String(s)
         cp = UInt32(c)
-        if cp < 0x20 && c != '\t' && c != '\n' && c != '\r'
+        if c == '\r'
+            write(io, ' ')
+            prev_cr = true
+        elseif c == '\n'
+            if !prev_cr
+                write(io, ' ')
+            end
+            prev_cr = false
+        elseif c == '\t'
+            write(io, ' ')
+            prev_cr = false
+        elseif cp < 0x20
+            prev_cr = false
             continue
         elseif c == '&'
             write(io, "&amp;")
+            prev_cr = false
         elseif c == '<'
             write(io, "&lt;")
+            prev_cr = false
         elseif c == '>'
             write(io, "&gt;")
+            prev_cr = false
         elseif c == '"'
             write(io, "&quot;")
+            prev_cr = false
         elseif c == '\''
             write(io, "&#39;")
+            prev_cr = false
         else
             write(io, c)
+            prev_cr = false
         end
     end
     return String(take!(io))
@@ -292,25 +312,37 @@ end
 function _format_uniform_ticks(vals::Vector{Float64})::Vector{String}
     isempty(vals) && return String[]
     max_abs = maximum(abs, vals)
-    min_nonzero = minimum((abs(v) for v in vals if abs(v) > 1e-15); init=0.0)
+    min_nonzero = minimum((abs(v) for v in vals if abs(v) > 0.0); init=0.0)
+    uvals = sort(unique(vals))
+    min_diff = length(uvals) >= 2 ? minimum(diff(uvals)) : max_abs
     if max_abs >= 1e6 || (min_nonzero > 0.0 && max_abs < 1e-3)
-        return String[Printf.@sprintf("%.2e", abs(v) < 1e-15 ? 0.0 : v) for v in vals]
+        sci_d = (min_diff > 0.0 && max_abs > 0.0 && min_diff / max_abs < 1e-2) ? 4 : 2
+        fmt_sci = Printf.Format("%.$(sci_d)e")
+        return String[Printf.format(fmt_sci, abs(v) < 1e-15 * max(max_abs, 1.0) ? 0.0 : v) for v in vals]
     end
     # Determine minimum shared decimal count so every adjacent distinct tick differs cleanly
-    decimals = 0
-    for d in 0:4
+    decimals = -1
+    for d in 0:8
         scale = 10.0^d
-        rounded = [round(v * scale) for v in vals]
-        if length(unique(rounded)) == length(vals) || d == 4
-            # Check max residual vs 10^-d
-            if all(v -> abs(v * scale - round(v * scale)) < 0.05, vals) || d == 4
-                decimals = d
-                break
-            end
+        rounded = [round(v * scale) for v in uvals]
+        if length(unique(rounded)) == length(uvals) &&
+           all(v -> abs(v * scale - round(v * scale)) < 0.05, vals)
+            decimals = d
+            break
         end
     end
-    # If all values are whole integers within tolerance, force 0 decimals
-    if all(v -> abs(v - round(v)) < 1e-9, vals)
+    if decimals < 0
+        scale8 = 10.0^8
+        if length(unique([round(v * scale8) for v in uvals])) == length(uvals)
+            decimals = 8
+        else
+            sci_d = clamp(ceil(Int, -log10(max(min_diff / max(max_abs, 1e-30), 1e-12))) + 1, 4, 10)
+            fmt_sci = Printf.Format("%.$(sci_d)e")
+            return String[Printf.format(fmt_sci, v) for v in vals]
+        end
+    end
+    # If all values are whole integers within tolerance and ticks are at least 0.5 apart, force 0 decimals
+    if (length(uvals) <= 1 || min_diff >= 0.5) && all(v -> abs(v - round(v)) < 1e-9, vals)
         decimals = 0
     end
     fmt_str = Printf.Format("%.$(decimals)f")
@@ -366,16 +398,22 @@ function _svg_nice_ticks(lo::Real, hi::Real, target_n::Int=6; integer::Bool=fals
         pad = abs(l) > 0 ? 0.1 * abs(l) : 1.0
         l -= pad; h += pad
     end
-    span = _nice_step(h - l, false)
-    step = _nice_step(span / max(tn - 1, 1), true)
+    raw_span = h - l
+    step = _nice_step(raw_span / max(tn - 1, 1), true)
     step <= 0 && (step = 1.0)
-    t_lo = ceil((l - 1e-9 * step) / step) * step
-    t_hi = floor((h + 1e-9 * step) / step) * step
     vals = Float64[]
-    n_steps = clamp(round(Int, (t_hi - t_lo) / step), 0, 32)
-    for k in 0:n_steps
-        v = t_lo + k * step
-        v >= l - 1e-9 * step && v <= h + 1e-9 * step && push!(vals, v)
+    for attempt in 1:2
+        empty!(vals)
+        t_lo = ceil((l - 1e-9 * step) / step) * step
+        t_hi = floor((h + 1e-9 * step) / step) * step
+        n_steps = clamp(round(Int, (t_hi - t_lo) / step), 0, 32)
+        for k in 0:n_steps
+            v = t_lo + k * step
+            v >= l - 1e-9 * step && v <= h + 1e-9 * step && push!(vals, v)
+        end
+        length(vals) >= 3 && break
+        step = _nice_step(raw_span / max(2 * tn - 1, 2), true)
+        step <= 0 && break
     end
     if isempty(vals)
         vals = Float64[l, h]
@@ -391,6 +429,12 @@ const _BLUES_9 = NTuple{3,Int}[
     (0xf7, 0xfb, 0xff), (0xde, 0xeb, 0xf7), (0xc6, 0xdb, 0xef),
     (0x9e, 0xca, 0xe1), (0x6b, 0xae, 0xd6), (0x42, 0x92, 0xc6),
     (0x21, 0x71, 0xb5), (0x08, 0x51, 0x9c), (0x08, 0x30, 0x6b),
+]
+
+const _BLUES_DARK_9 = NTuple{3,Int}[
+    (0x1a, 0x26, 0x36), (0x1c, 0x35, 0x4d), (0x1e, 0x46, 0x67),
+    (0x21, 0x5b, 0x84), (0x29, 0x73, 0xa2), (0x3c, 0x8f, 0xc0),
+    (0x5c, 0xae, 0xdb), (0x88, 0xcc, 0xee), (0xba, 0xe6, 0xfd),
 ]
 
 const _RDBU_REV_11 = NTuple{3,Int}[
@@ -417,6 +461,7 @@ function _build_33_lut(stops::Vector{NTuple{3,Int}})::Vector{NTuple{3,Int}}
 end
 
 const _BLUES_LUT = _build_33_lut(_BLUES_9)
+const _BLUES_DARK_LUT = _build_33_lut(_BLUES_DARK_9)
 const _RDBU_LUT = _build_33_lut(_RDBU_REV_11)
 
 function _lut_color(lut::Vector{NTuple{3,Int}}, t::Real)::String

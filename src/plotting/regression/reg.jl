@@ -95,7 +95,7 @@ function _plot_binary_choice(y::AbstractVector{T}, fitted_probs::AbstractVector{
         push!(bar_rows, ["x" => _json(label), "s0" => _json(bin_counts_0[b]), "s1" => _json(bin_counts_1[b])])
     end
     data2 = _json_array_of_objects(bar_rows)
-    s2 = _series_json(["y = 0", "y = 1"], [_PLOT_SERIES[2], _PLOT_SERIES[1]]; keys=["s0", "s1"])
+    s2 = _series_json(["y = 1", "y = 0"], [_PLOT_SERIES[1], _PLOT_SERIES[2]]; keys=["s1", "s0"])
     js2 = _render_bar_js(id2, data2, s2; mode="grouped",
                          xlabel="Predicted Probability", ylabel="Count")
     p2 = _PanelSpec(id2, "Distribution by Outcome", js2)
@@ -332,7 +332,7 @@ function plot_result(s::InfluenceStats{T};
               "{\"name\":\"High leverage\",\"color\":\"$(_PLOT_ALERT)\"}]"
     refs1 = "[{\"value\":$(_json(hi_cut)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"6,3\"}]"
     js1 = _render_scatter_js(id1, data1, groups1; ref_lines_json = refs1,
-                             xlabel = "Observation", ylabel = "Leverage (h_ii)")
+                             xlabel = "Observation", ylabel = "Leverage (hᵢᵢ)")
     p1 = _PanelSpec(id1, "Leverage (2k/n cutoff)", js1)
 
     # Panel 2: Cook's distance bar panel.

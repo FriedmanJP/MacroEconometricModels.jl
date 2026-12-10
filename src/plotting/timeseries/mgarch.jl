@@ -63,7 +63,7 @@ function _mgarch_corr_plot(m::MGARCHModel{T}, title::String) where {T}
                          ref_lines_json=refs, integer_x=true,
                          xlabel="Time", ylabel="Conditional correlation")
     sub = "Pairwise dynamic conditional correlations (n=$(m.n), T=$Tn)"
-    isempty(title) && (title = "Conditional Correlations ($(m.kind))")
+    isempty(title) && (title = "Conditional Correlations ($(uppercase(string(m.kind))))")
     _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
 end
 
@@ -94,6 +94,6 @@ function _mgarch_cov_heatmap(m::MGARCHModel{T}, at::Union{Int,Nothing}, title::S
     js = _render_heatmap_js(id, data_json, row_labels_json, col_labels_json;
                             xlabel="series", ylabel="series", scale=:diverging,
                             color_domain=[-Float64(vmax), Float64(vmax)])
-    isempty(title) && (title = "Conditional Covariance Hₜ at t=$t ($(m.kind))")
+    isempty(title) && (title = "Conditional Covariance Hₜ at t=$t ($(uppercase(string(m.kind))))")
     _make_plot([_PanelSpec(id, "Covariance Hₜ (t=$t)", js)]; title=title)
 end

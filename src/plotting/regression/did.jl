@@ -234,7 +234,7 @@ function plot_result(bd::BaconDecomposition{T};
                             ref_lines_json=refs,
                             xlabel="2x2 DiD Estimate", ylabel="Weight")
 
-    ptitle = "Estimate vs Weight"
+    ptitle = "Estimate vs Weight (dashed: TWFE = $(_fmt(bd.overall_att; digits=3)))"
     panel = _PanelSpec(id, ptitle, js)
 
     if isempty(title)
@@ -293,8 +293,8 @@ function plot_result(hd::HonestDiDResult{T};
                          xlabel="Event Time", ylabel="ATT")
 
     ptitle = hd.restriction == :sd ?
-        "Honest DiD Sensitivity (\u0394^SD, M = $(_fmt(hd.M; digits=3)))" :
-        "Honest DiD Sensitivity (\u0394^RM, M\u0305 = $(_fmt(hd.Mbar; digits=3)))"
+        "Honest DiD Sensitivity (\u0394\u02E2\u1D48, M = $(_fmt(hd.M; digits=3)))" :
+        "Honest DiD Sensitivity (\u0394\u1D3F\u1D39, M\u0305 = $(_fmt(hd.Mbar; digits=3)))"
     panel = _PanelSpec(id, ptitle, js)
 
     if isempty(title)

@@ -158,7 +158,7 @@ const M = MacroEconometricModels
         # PLT-09 coef renderer: color + logx + ref_value options (forest plots)
         cdj = "[{\"name\":\"x1\",\"effect\":0.5,\"ci_lo\":0.1,\"ci_hi\":0.9}]"
         jc = M._render_coef_plot_js("cf1", cdj; color="#2ca02c")
-        @test occursin("'#2ca02c'", jc)                            # color threaded
+        @test occursin("\"#2ca02c\"", jc)                            # color threaded
         @test occursin("const logx = false", jc)
         jcl = M._render_coef_plot_js("cf2", cdj; logx=true, ref_value=1)
         @test occursin("const logx = true", jcl)

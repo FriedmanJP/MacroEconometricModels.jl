@@ -247,11 +247,11 @@ end
         jh = M._render_bar_js("p_h", dj, sj; mode="grouped", orientation="h", xlabel="Impact")
         @test occursin("d3.scaleBand().domain(data.map(d=>d.x)).range([0,h])", jh)  # y = band(names)
         @test occursin("d3.axisLeft(y)", jh)                                        # names on y-axis
-        @test occursin("orientation = 'h'", jh)
+        @test occursin("orientation = \"h\"", jh)
         # default vertical: categories on the x-band (unchanged)
         jv = M._render_bar_js("p_v", dj, sj; mode="grouped")
         @test occursin("d3.scaleBand().domain(data.map(d=>d.x)).range([0,w])", jv)  # x = band(names)
-        @test occursin("orientation = 'v'", jv)                                     # default vertical
+        @test occursin("orientation = \"v\"", jv)                                     # default vertical
         # log-scale value axis (for singular-value bars)
         jl = M._render_bar_js("p_l", dj, sj; mode="grouped", orientation="h", logscale=true)
         @test occursin("d3.scaleLog()", jl)
@@ -628,8 +628,25 @@ end
         js = M._render_js_core()
         @test occursin("tooltip", js)
         @test occursin("fmt(v)", js)
+        @test occursin("escHtml", js)
         @test occursin("showTip", js)
         @test occursin("hideTip", js)
+    end
+
+    @testset "Security & escaping primitives (#1039)" begin
+        # _json_obj escapes keys via _json(k)
+        obj_s = M._json_obj(["a\"b<c>" => "1"])
+        @test obj_s == "{\"a\\\"b\\u003cc>\":1}"
+        assert_strict_json(obj_s)
+
+        # _esc_xml & _measure_text_px normalize \r\n, \n, \r, \t consistently
+        @test M._esc_xml("A\r\nB\tC\nD\x07") == "A B C D"
+        @test M._measure_text_px("A\r\nB\tC\nD\x07", 11.0) ≈ M._measure_text_px("A B C D", 11.0)
+
+        # Whole-number floats format without .0 in _pj_str (#1033.4)
+        @test M._pj_str(1.0) == "1"
+        @test M._pj_str(34.0) == "34"
+        @test M._pj_str(1.25) == "1.25"
     end
 
     @testset "render.jl — show methods for PlotOutput" begin

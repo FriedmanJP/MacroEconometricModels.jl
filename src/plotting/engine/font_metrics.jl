@@ -404,8 +404,26 @@ using vendored TrueType `hmtx` glyph metrics. Zero allocation for ASCII strings.
 """
 function _measure_text_px(text::AbstractString, font_size::Real; bold::Bool=false)::Float64
     total = 0.0
+    prev_cr = false
     for c in text
-        total += _char_advance(c, bold)
+        cp = UInt32(c)
+        if c == '\r'
+            total += _char_advance(' ', bold)
+            prev_cr = true
+        elseif c == '\n'
+            if !prev_cr
+                total += _char_advance(' ', bold)
+            end
+            prev_cr = false
+        elseif c == '\t'
+            total += _char_advance(' ', bold)
+            prev_cr = false
+        elseif cp < 0x20
+            prev_cr = false
+        else
+            total += _char_advance(c, bold)
+            prev_cr = false
+        end
     end
     return total * Float64(font_size)
 end

@@ -100,9 +100,10 @@ const M = MacroEconometricModels
         @test M._bandwidth(bs) > 0
         @test M._band_center(bs, "A") < M._band_center(bs, "B") < M._band_center(bs, "C")
 
-        # XML escaping & NaN-splitting path builders
+        # XML escaping & control-whitespace normalization (#1039)
         escaped = M._esc_xml("a & b < c > \"d\" 'e'\x01\t\n")
-        @test escaped == "a &amp; b &lt; c &gt; &quot;d&quot; &#39;e&#39;\t\n"
+        @test escaped == "a &amp; b &lt; c &gt; &quot;d&quot; &#39;e&#39;  "
+        @test M._esc_xml("x\r\ny\tz") == "x y z"
 
         slin = M._LinearScale(1.0, 5.0, 0.0, 40.0)
         sy = M._LinearScale(0.0, 4.0, 40.0, 0.0)
@@ -297,7 +298,7 @@ const M = MacroEconometricModels
         check_plot(pm); assert_all_json_valid(pm)
         @test !occursin("<div class=\"panel-title\">", pm.html)
         @test occursin("<div class=\"figure-title\">", pm.html)
-        @test occursin("const orientation = 'h';", pm.html)
+        @test occursin("const orientation = \"h\";", pm.html)
 
         pras = plot_result(ras([2.0 1.0; 1.0 2.0], [4.0, 5.0], [3.0, 6.0]))
         check_plot(pras); assert_all_json_valid(pras)
@@ -321,7 +322,7 @@ const M = MacroEconometricModels
         nwr = NegativeWeightResult{Float64}(true, 1, -0.1, [0.4, -0.1, 0.7], [(1, 2), (2, 3), (3, 4)])
         p_nwr = plot_result(nwr)
         check_plot(p_nwr); assert_all_json_valid(p_nwr)
-        @test occursin("const orientation = 'h';", p_nwr.html)
+        @test occursin("const orientation = \"h\";", p_nwr.html)
         @test p_nwr.spec.profile === :cross_section
 
         actual = randn(rng, 50)
@@ -329,7 +330,7 @@ const M = MacroEconometricModels
                                             actual .+ 0.5 .* randn(rng, 50)))
         p_ev = plot_result(ev)
         check_plot(p_ev); assert_all_json_valid(p_ev)
-        @test occursin("const orientation = 'h';", p_ev.html)
+        @test occursin("const orientation = \"h\";", p_ev.html)
 
         I3 = [1.0 0.0 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
         cm = CounterfactualMoments{Float64}([:y, :pi, :r], I3, I3,
@@ -338,7 +339,7 @@ const M = MacroEconometricModels
                                             "Taylor Rule", 4, 0.001, nothing)
         p_cm = plot_result(cm; view=:sd)
         check_plot(p_cm); assert_all_json_valid(p_cm)
-        @test occursin("const orientation = 'h';", p_cm.html)
+        @test occursin("const orientation = \"h\";", p_cm.html)
 
         did = M.DIDResult{Float64}(
             [0.1, 0.5, 0.4, 0.3], [0.1, 0.1, 0.1, 0.1],

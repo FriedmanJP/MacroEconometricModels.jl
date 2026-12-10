@@ -223,19 +223,24 @@ function plot_result(r::NgPerronResult{T}; title::String="",
                      alpha::Real=0.05) where {T}
     a = _validate_plot_alpha(alpha)
     albl = _alpha_label(a)
-    id = _next_plot_id("ngp")
-    labels = ["MZa", "MZt", "MSB", "MPT"]
     stats = [r.MZa, r.MZt, r.MSB, r.MPT]
     cvs = [_cv_at(r.critical_values[k], a) for k in (:MZa, :MZt, :MSB, :MPT)]
-    data_json = _grouped_stat_cv_json(labels, stats, cvs)
     s_json = _series_json(["Statistic", "$(albl) CV"], [_PLOT_SERIES[1], _PLOT_ALERT];
                           keys=["stat", "cv"])
-    js = _render_bar_js(id, data_json, s_json; mode="grouped", orientation="v",
-                        xlabel="Statistic", ylabel="Value")
+    # Split negative-scale (MZa, MZt) and positive-scale (MSB, MPT) into separate panels (#1037)
+    id1 = _next_plot_id("ngp_mz")
+    js1 = _render_bar_js(id1, _grouped_stat_cv_json(["MZa", "MZt"], stats[1:2], cvs[1:2]),
+                         s_json; mode="grouped", orientation="v",
+                         xlabel="Statistic", ylabel="Value")
+    id2 = _next_plot_id("ngp_ms")
+    js2 = _render_bar_js(id2, _grouped_stat_cv_json(["MSB", "MPT"], stats[3:4], cvs[3:4]),
+                         s_json; mode="grouped", orientation="v",
+                         xlabel="Statistic", ylabel="Value")
     nrej = count(i -> cvs[i] !== nothing && stats[i] < cvs[i], eachindex(stats))
     isempty(title) && (title = "Ng–Perron Unit-Root Tests")
-    ptitle = "$(r.regression) — $(nrej)/4 reject H₀ at $(albl)"
-    p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
+    p1 = _PanelSpec(id1, "MZa & MZt ($(r.regression) — $(nrej)/4 reject H₀ at $(albl))", js1)
+    p2 = _PanelSpec(id2, "MSB & MPT", js2)
+    p = _make_plot([p1, p2]; title=title, ncols=2)
     save_path !== nothing && save_plot(p, save_path)
     p
 end
@@ -956,7 +961,8 @@ function plot_result(r::VARStationarityResult{T,E}; title::String="",
                             ref_lines_json=ref_lines, ref_shapes_json=ref_shapes,
                             aspect=:equal, xlabel="Real", ylabel="Imaginary")
     status = r.is_stationary ? "STATIONARY" : "NON-STATIONARY"
-    ptitle = "Companion eigenvalues ($(status) — max |λ| = $(_fmt(r.max_modulus; digits=3)))"
+    mx_str = isfinite(r.max_modulus) ? _fmt(r.max_modulus; digits=3) : "n/a"
+    ptitle = "Companion eigenvalues ($(status) — max |λ| = $(mx_str))"
     isempty(title) && (title = "VAR Stationarity Check")
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
     save_path !== nothing && save_plot(p, save_path)

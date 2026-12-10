@@ -146,7 +146,8 @@ function plot_result(r::AndrewsResult{T}; title::String="",
                          x_ticks_json=x_ticks_json, integer_x=!use_dates,
                          xlabel=xlabel, ylabel="Wald statistic")
     isempty(title) && (title = "Andrews Structural-Break Test ($(_andrews_label(r.test_type)))")
-    ptitle = "Break at $(_break_date_label(eff_dates, r.break_index)) (fraction $(_fmt(r.break_fraction; digits=3)))"
+    cv_note = cv === nothing ? "" : " — dashed: $(_alpha_label(a)) CV = $(_fmt(cv; digits=2))"
+    ptitle = "Break at $(_break_date_label(eff_dates, r.break_index)) (fraction $(_fmt(r.break_fraction; digits=3)))$(cv_note)"
     p = _make_plot([_PanelSpec(id, ptitle, js)]; title=title)
     save_path !== nothing && save_plot(p, save_path)
     p
@@ -202,8 +203,14 @@ function plot_result(r::BaiPerronResult{T}; view::Symbol=:criteria,
         use_dates = eff_dates !== nothing && length(eff_dates) >= n
         x_ticks_json = use_dates ? _x_ticks_json(xs, eff_dates[1:n]) : "null"
         xlabel = use_dates ? "Date" : "Observation"
-        data_json = "[{\"x\":$(_json(1)),\"base\":0},{\"x\":$(_json(n)),\"base\":0}]"
-        s_json = _series_json(["Sample"], ["#bbb"]; keys=["base"])
+        data_json = "[{\"x\":$(_json(1)),\"base\":0.5,\"brk\":null,\"ci_lo\":null,\"ci_hi\":null}," *
+                    "{\"x\":$(_json(n)),\"base\":0.5,\"brk\":null,\"ci_lo\":null,\"ci_hi\":null}]"
+        s_json = isempty(r.break_dates) ?
+            _series_json(["Sample span"], ["#94A3B8"]; keys=["base"]) :
+            _series_json(["Sample span", "Break date"], ["#94A3B8", _PLOT_ALERT]; keys=["base", "brk"])
+        bands_json = isempty(r.break_cis) ? "[]" :
+            "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"name\":\"$(_ci_pct(r.conf_level))% Break CI\"," *
+            "\"color\":$(_json(_PLOT_ALERT)),\"alpha\":0.16}]"
         reflist = String[]; regionlist = String[]
         for (k, bd) in enumerate(r.break_dates)
             push!(reflist,
@@ -211,15 +218,16 @@ function plot_result(r::BaiPerronResult{T}; view::Symbol=:criteria,
             if k <= length(r.break_cis)
                 lo, hi = r.break_cis[k]
                 push!(regionlist,
-                    "{\"x0\":$(_json(lo)),\"x1\":$(_json(hi)),\"color\":$(_json(_PLOT_ALERT)),\"alpha\":0.12}")
+                    "{\"x0\":$(_json(lo)),\"x1\":$(_json(hi)),\"color\":$(_json(_PLOT_ALERT)),\"alpha\":0.16}")
             end
         end
         refs = "[" * join(reflist, ",") * "]"
         regions = "[" * join(regionlist, ",") * "]"
-        js = _render_line_js(id, data_json, s_json; ref_lines_json=refs,
-                             regions_json=regions, x_ticks_json=x_ticks_json,
-                             integer_x=!use_dates,
-                             xlabel=xlabel, ylabel="")
+        js = _render_line_js(id, data_json, s_json; bands_json=bands_json,
+                             ref_lines_json=refs, regions_json=regions,
+                             x_ticks_json=x_ticks_json, integer_x=!use_dates,
+                             y_domain=(0.0, 1.0),
+                             xlabel=xlabel, ylabel="Timeline")
         isempty(title) && (title = "Bai–Perron Estimated Break Dates")
         bd_str = isempty(r.break_dates) ? "" :
             " (" * join([_break_date_label(eff_dates, bd) for bd in r.break_dates], ", ") * ")"

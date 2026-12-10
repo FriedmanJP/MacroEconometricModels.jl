@@ -38,7 +38,7 @@ diag  = propensity_diagnostics(ps_lp)
 
 # 4. Structural LP, LP-FEVD & Direct Multi-Step LP Forecasting
 slp   = estimate_structural_lp(Y, horizon; method=:cholesky, lags=4, var_lags=nothing,
-                               cov_type=:newey_west, conf_level=0.68, ci_method=:none, n_boot=200)
+                               cov_type=:newey_west, conf_level=0.68, ci_method=:analytical, n_boot=200)
 ir_s  = irf(slp, horizon)
 fv_lp = fevd(slp, horizon; method=:r2, bias_correct=true, n_boot=500, conf_level=0.68, var_lags=nothing)
 hd_lp = historical_decomposition(slp, T_hd)

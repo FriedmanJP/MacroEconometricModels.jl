@@ -292,6 +292,10 @@ function _panel_groups(d::PanelData{T}, vars, dates, max_vars::Int, max_groups::
     x_ticks_json, xlabel = _panel_date_axis(dates, unique_times)
     vnames = String[d.varnames[vi] for vi in var_idxs]
     vcolors = _colors_for(vnames)
+    eff_ncols = max(1, ncols <= 0 ? (n_groups_plot <= 2 ? 1 : min(n_groups_plot, 3)) : ncols)
+    eff_ncols = min(eff_ncols, max(n_groups_plot, 1))
+    eff_nrows = cld(max(n_groups_plot, 1), eff_ncols)
+    col1_ylab = length(vnames) == 1 ? vnames[1] : "Value"
 
     panels = _PanelSpec[]
     for (gi, gid) in enumerate(groups_to_plot)
@@ -307,9 +311,15 @@ function _panel_groups(d::PanelData{T}, vars, dates, max_vars::Int, max_groups::
         end
         data_json = _json_array_of_objects(rows)
         s_json = _series_json(vnames, vcolors; keys=["v$j" for j in 1:length(var_idxs)])
-        js = _render_line_js(id, data_json, s_json; xlabel=xlabel, ylabel="",
+        r_idx = cld(gi, eff_ncols)
+        c_idx = mod1(gi, eff_ncols)
+        is_bottom = (r_idx == eff_nrows) || (gi + eff_ncols > n_groups_plot)
+        xlab_p = is_bottom ? xlabel : ""
+        ylab_p = c_idx == 1 ? col1_ylab : ""
+        js = _render_line_js(id, data_json, s_json; xlabel=xlab_p, ylabel=ylab_p,
                              x_ticks_json=x_ticks_json)
-        gname = gi <= length(d.group_names) ? d.group_names[gi] : "Group $gid"
+        raw_gn = gi <= length(d.group_names) ? strip(String(d.group_names[gi])) : ""
+        gname = (isempty(raw_gn) || all(isdigit, raw_gn)) ? "Group $(isempty(raw_gn) ? gid : raw_gn)" : raw_gn
         push!(panels, _PanelSpec(id, gname, js))
     end
 

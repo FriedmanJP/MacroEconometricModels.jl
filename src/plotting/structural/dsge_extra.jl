@@ -271,14 +271,19 @@ function plot_result(m::DeterminacyMap{T};
     data_json = _json_array_of_objects(rows)
 
     xlab = _dm_is_1d(m) ? "" : string(m.params[2])
+    disc_json = "[{\"value\":1.0,\"label\":\"Determinate\",\"color\":$(_json(_PLOT_SERIES[1]))}," *
+                "{\"value\":0.0,\"label\":\"Indeterminate\",\"color\":$(_json(_PLOT_SERIES[2]))}," *
+                "{\"value\":-1.0,\"label\":\"No stable solution\",\"color\":$(_json(_PLOT_ALERT))}]"
     js = _render_heatmap_js(id, data_json, _json(reverse(row_labels_asc)), _json(col_labels);
                             xlabel=xlab, ylabel=string(m.params[1]),
                             tip_label=isempty(xlab) ? string(m.params[1]) : xlab,
-                            scale=:sequential, color_domain=[-1.0, 1.0])
+                            scale=:sequential, color_domain=[-1.0, 1.0],
+                            discrete_json=disc_json)
     ptitle = "1 = determinate, 0 = indeterminate, -1 = no stable solution"
     panel = _PanelSpec(id, ptitle, js)
 
-    ftitle = isempty(title) ? "Determinacy Region (" * join(string.(m.params), " × ") * ")" :
+    pretty_params = String[replace(string(p), "_" => "") for p in m.params]
+    ftitle = isempty(title) ? "Determinacy Region (" * join(pretty_params, " × ") * ")" :
              title
     p = _make_plot([panel]; title=ftitle, ncols=1)
     save_path !== nothing && save_plot(p, save_path)
@@ -856,7 +861,7 @@ function plot_result(audit::DSGEVARIRFAudit{T};
             sdash = String["", "6,3"]
             if include_id
                 push!(cols, "wold_id" => Float64.(audit.irf_wold_id[:, vi, si]))
-                push!(snames, "Wold ($(audit.identification))")
+                push!(snames, "Wold ($(_humanize_plot_token(audit.identification)))")
                 push!(scols, _PLOT_SERIES[4])
                 push!(skeys, "wold_id")
                 push!(sdash, "2,2")
@@ -878,7 +883,7 @@ function plot_result(audit::DSGEVARIRFAudit{T};
             min(length(vars_to_plot), 3) :
             (shown == n_total ? length(shocks_to_plot) : min(length(shocks_to_plot), 3))
         ftitle = isempty(title) ?
-            "DSGE vs SVAR($(audit.p)) IRF Comparison ($(audit.identification), $(inv_str))" : title
+            "DSGE vs SVAR($(audit.p)) IRF Comparison ($(_humanize_plot_token(audit.identification)), $(inv_str))" : title
         p = _make_plot(panels; title=ftitle, ncols=ncols <= 0 ? auto_ncols : ncols, note=note)
     elseif view === :wedges
         (var === nothing && shock === nothing) ||
@@ -904,7 +909,7 @@ function plot_result(audit::DSGEVARIRFAudit{T};
                  "trunc=$(_abcd_fmt_num(audit.truncation_wedge)), " *
                  "id=$(_abcd_fmt_num(audit.identification_wedge))"
         ftitle = isempty(title) ?
-            "Ravenna (2007) IRF Distortion Wedges (p=$(audit.p), $(audit.identification))" : title
+            "Ravenna (2007) IRF Distortion Wedges (p=$(audit.p), $(_humanize_plot_token(audit.identification)))" : title
         p = _make_plot([_PanelSpec(id, ptitle, js)]; title=ftitle, ncols=ncols <= 0 ? 1 : ncols)
     else
         throw(ArgumentError("Unknown view :$view. Valid views: :irf_comparison, :wedges"))
