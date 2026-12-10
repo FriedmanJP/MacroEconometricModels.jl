@@ -10,11 +10,11 @@
 # GRAS — sign-preserving generalized RAS (Junius & Oosterhaven 2003; target
 #         function corrected by Lenzen, Wood & Gallego 2007 / Temurshoev et al.).
 #
-# Orientation: operates on an arbitrary flow matrix; when used via `balance(io)`
+# Orientation: operates on an arbitrary flow matrix; when used via `io_balance(io)`
 # the intermediate block Z is treated in the package's column orientation.
 
 """
-    RASResult{T}
+    RASResult{T<:AbstractFloat} <: AbstractIOResult
 
 Result of a biproportional matrix update ([`ras`](@ref) or [`gras`](@ref)).
 
@@ -26,7 +26,7 @@ Result of a biproportional matrix update ([`ras`](@ref) or [`gras`](@ref)).
 - `method` — `:ras` or `:gras`
 - `residual_u`, `residual_v` — final row- and column-sum residuals
 """
-struct RASResult{T<:AbstractFloat}
+struct RASResult{T<:AbstractFloat} <: AbstractIOResult
     X::Matrix{T}
     r::Vector{T}
     s::Vector{T}
@@ -42,7 +42,7 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    ras(A0, u, v; tol=1e-10, maxiter=1000) -> RASResult
+    ras(A0, u, v; tol=1e-10, max_iter=1000) -> RASResult
 
 Biproportional (RAS) update of a non-negative prior matrix `A0` to target row
 sums `u` and column sums `v` (Bacharach 1970; Stone 1961).
@@ -60,13 +60,19 @@ until margin residuals fall below `tol`. Zero cells in `A0` stay zero
 (structure-preserving). Requires ``\\sum u = \\sum v`` (up to `tol`) and
 non-negative `A0`, `u`, `v`.
 
+# Keyword Arguments
+- `tol::Union{Nothing,Real}=nothing`: convergence tolerance on row and column margin
+  residuals (defaults to `1e-10` for `Float64`, or `default_abstol(T)` otherwise).
+- `max_iter::Integer=1000`: maximum number of alternating row/column scaling iterations.
+
 # Orientation
 Generic flow-matrix operator; no IO orientation is implied. For intermediate
-flows of an [`IOData`](@ref), see [`balance`](@ref).
+flows of an [`IOData`](@ref), see [`io_balance`](@ref).
 """
 function ras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
-             tol::Real=1e-10, maxiter::Integer=1000)
-    T = promote_type(eltype(A0), eltype(u), eltype(v), Float64)
+             tol::Union{Nothing,Real}=nothing, max_iter::Integer=1000)
+    T = float(promote_type(eltype(A0), eltype(u), eltype(v)))
+    tol_T = tol === nothing ? (T === Float64 ? T(1e-10) : default_abstol(T)) : T(tol)
     A = Matrix{T}(A0)
     uv = Vector{T}(u)
     vv = Vector{T}(v)
@@ -77,7 +83,7 @@ function ras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
         "ras requires a non-negative prior; use gras for matrices with negatives"))
     any(<(zero(T)), uv) && throw(ArgumentError("u must be non-negative for ras"))
     any(<(zero(T)), vv) && throw(ArgumentError("v must be non-negative for ras"))
-    abs(sum(uv) - sum(vv)) ≤ max(T(tol), eps(T) * max(one(T), abs(sum(uv)))) ||
+    abs(sum(uv) - sum(vv)) ≤ max(tol_T, eps(T) * max(one(T), abs(sum(uv)))) ||
         throw(ArgumentError("sum(u)=$(sum(uv)) ≠ sum(v)=$(sum(vv)); " *
                             "row and column margins must agree"))
 
@@ -86,7 +92,7 @@ function ras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
     s_tot = ones(T, n)
     converged = false
     iter = 0
-    for it in 1:Int(maxiter)
+    for it in 1:Int(max_iter)
         iter = it
         # Row scaling
         rs = vec(sum(X, dims=2))
@@ -101,8 +107,8 @@ function ras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
         # Check residuals
         ru = uv .- vec(sum(X, dims=2))
         rv = vv .- vec(sum(X, dims=1))
-        if maximum(abs, ru; init=zero(T)) ≤ T(tol) &&
-           maximum(abs, rv; init=zero(T)) ≤ T(tol)
+        if maximum(abs, ru; init=zero(T)) ≤ tol_T &&
+           maximum(abs, rv; init=zero(T)) ≤ tol_T
             converged = true
             break
         end
@@ -134,7 +140,7 @@ end
 # ---------------------------------------------------------------------------
 
 """
-    gras(A0, u, v; tol=1e-10, maxiter=1000) -> RASResult
+    gras(A0, u, v; tol=1e-10, max_iter=1000) -> RASResult
 
 Sign-preserving biproportional update of a prior matrix that may contain
 **negative** entries (Junius & Oosterhaven 2003; algorithm with the Lenzen,
@@ -160,20 +166,26 @@ and the analogous column update. Zeros in `A0` remain zero. Requires
 
 When `A0 ≥ 0`, GRAS reduces to (a reparameterization of) classical RAS.
 
+# Keyword Arguments
+- `tol::Union{Nothing,Real}=nothing`: convergence tolerance on row and column margin
+  residuals (defaults to `1e-10` for `Float64`, or `default_abstol(T)` otherwise).
+- `max_iter::Integer=1000`: maximum number of alternating row/column scaling iterations.
+
 # Orientation
 Generic flow-matrix operator. For intermediate flows of an [`IOData`](@ref),
-see [`balance`](@ref).
+see [`io_balance`](@ref).
 """
 function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
-              tol::Real=1e-10, maxiter::Integer=1000)
-    T = promote_type(eltype(A0), eltype(u), eltype(v), Float64)
+              tol::Union{Nothing,Real}=nothing, max_iter::Integer=1000)
+    T = float(promote_type(eltype(A0), eltype(u), eltype(v)))
+    tol_T = tol === nothing ? (T === Float64 ? T(1e-10) : default_abstol(T)) : T(tol)
     A = Matrix{T}(A0)
     uv = Vector{T}(u)
     vv = Vector{T}(v)
     m, n = size(A)
     length(uv) == m || throw(ArgumentError("length(u)=$(length(uv)) ≠ nrows=$m"))
     length(vv) == n || throw(ArgumentError("length(v)=$(length(vv)) ≠ ncols=$n"))
-    abs(sum(uv) - sum(vv)) ≤ max(T(tol), eps(T) * max(one(T), abs(sum(uv)))) ||
+    abs(sum(uv) - sum(vv)) ≤ max(tol_T, eps(T) * max(one(T), abs(sum(uv)))) ||
         throw(ArgumentError("sum(u)=$(sum(uv)) ≠ sum(v)=$(sum(vv)); " *
                             "row and column margins must agree"))
 
@@ -187,7 +199,7 @@ function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
 
     converged = false
     iter = 0
-    for it in 1:Int(maxiter)
+    for it in 1:Int(max_iter)
         iter = it
         r_old = copy(r)
         s_old = copy(s)
@@ -207,8 +219,8 @@ function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
         end
 
         # Convergence on multipliers (and, periodically, on margins)
-        if maximum(abs, r .- r_old; init=zero(T)) ≤ T(tol) &&
-           maximum(abs, s .- s_old; init=zero(T)) ≤ T(tol)
+        if maximum(abs, r .- r_old; init=zero(T)) ≤ tol_T &&
+           maximum(abs, s .- s_old; init=zero(T)) ≤ tol_T
             converged = true
             break
         end
@@ -225,8 +237,8 @@ function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
     rv = vv .- vec(sum(X, dims=1))
     if !converged
         # Also accept if margins are already within tol
-        if maximum(abs, ru; init=zero(T)) ≤ T(tol) &&
-           maximum(abs, rv; init=zero(T)) ≤ T(tol)
+        if maximum(abs, ru; init=zero(T)) ≤ tol_T &&
+           maximum(abs, rv; init=zero(T)) ≤ tol_T
             converged = true
         end
     end
@@ -257,11 +269,11 @@ function _gras_mult(t::T, p::T, n::T) where {T<:AbstractFloat}
 end
 
 # ---------------------------------------------------------------------------
-# balance — repair IOData intermediate flows
+# io_balance — repair IOData intermediate flows
 # ---------------------------------------------------------------------------
 
 """
-    balance(io; method=:ras, tol=1e-10, maxiter=1000) -> IOData
+    io_balance(io; method=:ras, tol=1e-10, max_iter=1000) -> IOData
 
 Repair an [`IOData`](@ref) whose intermediate block fails the accounting
 identities, by biproportionally adjusting ``Z`` to the intermediate margins
@@ -276,7 +288,7 @@ so that after balancing, ``\\mathrm{rowsum}(Z) + \\mathrm{rowsum}(Y) = x`` and
 
 # Arguments
 - `method` — `:ras` (default; non-negative ``Z``) or `:gras` (sign-preserving)
-- `tol`, `maxiter` — passed to [`ras`](@ref) / [`gras`](@ref)
+- `tol`, `max_iter` — passed to [`ras`](@ref) / [`gras`](@ref)
 
 Labels, extensions, and metadata are copied through. The returned table is
 constructed with `check=true`. If the prior is already balanced, it is a fixed
@@ -286,10 +298,10 @@ point of the procedure (returned essentially unchanged).
 Column orientation: ``Z_{ij}`` is the flow of ``i`` into ``j``; ``u`` are
 intermediate *sales* by row, ``v`` intermediate *purchases* by column.
 """
-function balance(io::IOData{T};
+function io_balance(io::IOData{T};
                  method::Symbol=:ras,
-                 tol::Real=1e-10,
-                 maxiter::Integer=1000) where {T<:AbstractFloat}
+                 tol::Real=(T === Float64 ? T(1e-10) : default_abstol(T)),
+                 max_iter::Integer=1000) where {T<:AbstractFloat}
     method in (:ras, :gras) ||
         throw(ArgumentError("method must be :ras or :gras; got :$method"))
 
@@ -318,10 +330,10 @@ function balance(io::IOData{T};
     end
 
     res = method === :ras ?
-        ras(io.Z, u, v; tol=tol, maxiter=maxiter) :
-        gras(io.Z, u, v; tol=tol, maxiter=maxiter)
+        ras(io.Z, u, v; tol=tol, max_iter=max_iter) :
+        gras(io.Z, u, v; tol=tol, max_iter=max_iter)
 
-    res.converged || _warn_nonconvergence("balance ($method)", res.iterations, Int(maxiter))
+    res.converged || _warn_nonconvergence("balance ($method)", res.iterations, Int(max_iter))
 
     # Rebuild: Z meets intermediate margins of the original x, so both
     # accounting identities hold with the original Y, va, and x.

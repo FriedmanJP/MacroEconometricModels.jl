@@ -1,0 +1,5 @@
+[FFTW]
+provider = "fftw"
+
+[LinearSolve]
+LoadMKL_JLL = false

@@ -1,0 +1,150 @@
+name: Documentation
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+    tags: ['v*']
+    paths:
+      - 'docs/**'
+      - 'src/**'
+      - 'data/**'
+      - 'Project.toml'
+      - '.github/workflows/Docs.yml'
+  pull_request:
+    paths:
+      - 'docs/**'
+      - 'src/**'
+      - 'data/**'
+      - 'Project.toml'
+      - '.github/workflows/Docs.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+
+jobs:
+  docs:
+    name: Docs Build, Lint & Deploy (Julia 1.13+)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+      OPENBLAS_NUM_THREADS: "1"
+      JULIA_NUM_THREADS: auto
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+          arch: x64
+
+      - name: Detect Julia CPU name
+        id: cpu
+        shell: bash
+        run: |
+          cpu=$(julia --startup-file=no -e 'print(Sys.CPU_NAME)')
+          cpu=${cpu:-unknown}
+          cpu=${cpu//[^-a-zA-Z0-9_.]/_}
+          echo "name=${cpu}" >> "$GITHUB_OUTPUT"
+
+      - uses: julia-actions/cache@v3
+        with:
+          include-matrix: false
+          cache-name: julia-docs-depot;os=ubuntu-latest;julia=1;arch=x64;cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml', 'docs/Project.toml') }}
+
+      - name: Restore content-hashed docs block cache (.doccache)
+        uses: actions/cache@v4
+        with:
+          path: docs/.doccache
+          key: doccache-v2-${{ runner.os }}-${{ hashFiles('src/**', 'data/**') }}-${{ hashFiles('docs/src/**') }}
+          restore-keys: |
+            doccache-v2-${{ runner.os }}-${{ hashFiles('src/**', 'data/**') }}-
+            doccache-v2-${{ runner.os }}-
+
+      - name: Instantiate docs environment
+        shell: bash
+        run: |
+          julia --project=docs -e '
+            using Pkg
+            Pkg.develop(PackageSpec(path=pwd()))
+            Pkg.instantiate()
+            Pkg.precompile()
+          '
+          git checkout -- docs/Project.toml
+
+      - name: Mechanical docrule & docstring AST lint gate
+        shell: bash
+        run: |
+          julia --project=docs docs/lint_docs.jl
+          julia --project=docs docs/test/test_docrule_suite.jl
+
+      - name: Build documentation (cached parallel execution, DOCS_DRAFT=false)
+        env:
+          CI: "true"
+          DOCS_DRAFT: "false"
+          DOCS_CACHE: "true"
+        shell: bash
+        run: |
+          julia -O0 --project=docs docs/make.jl
+
+      - name: Verify build size budgets & zero 404 plot embeds
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re, glob, sys
+
+          build_dir = "docs/build"
+          plots_dir = os.path.join(build_dir, "assets", "plots")
+          plots_bytes = sum(
+              os.path.getsize(os.path.join(r, f))
+              for r, _, fs in os.walk(plots_dir)
+              for f in fs
+          )
+          search_bytes = os.path.getsize(os.path.join(build_dir, "search_index.js"))
+          print(f"assets/plots size: {plots_bytes / 1e6:.2f} MB (limit 3.00 MB)")
+          print(f"search_index.js size: {search_bytes / 1e6:.2f} MB (limit 2.00 MB)")
+          assert plots_bytes < 3_145_728, f"assets/plots too large: {plots_bytes}"
+          assert search_bytes < 2_097_152, f"search_index.js too large: {search_bytes}"
+
+          # Verify zero Catppuccin theme bloat
+          catp = glob.glob(os.path.join(build_dir, "assets", "themes", "catppuccin-*.css"))
+          assert not catp, f"Unused Catppuccin themes present: {catp}"
+
+          # Verify zero 404 plot embeds across all built HTML pages
+          broken = []
+          for html in glob.glob(os.path.join(build_dir, "**", "*.html"), recursive=True):
+              txt = open(html, encoding="utf-8", errors="ignore").read()
+              for m in re.finditer(r'<img[^>]+src="([^"]*assets/plots/[^"]+)"', txt):
+                  target = os.path.normpath(os.path.join(os.path.dirname(html), m.group(1)))
+                  if not os.path.isfile(target) or os.path.getsize(target) == 0:
+                      broken.append((html, m.group(1)))
+          assert not broken, f"Broken plot embeds ({len(broken)}): {broken[:10]}"
+          print("All docs build budgets & asset link checks PASSED.")
+          PY
+          julia --project=docs docs/lint_docs.jl
+
+      - name: Deploy documentation to gh-pages (main -> dev/, tag v* -> release)
+        if: >-
+          github.event_name == 'push' &&
+          (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            julia --project=docs docs/deploy_local.jl --skip-build --version "${TAG}"
+          else
+            julia --project=docs docs/deploy_local.jl --skip-build
+          fi

@@ -7,9 +7,9 @@
 # price.jl — Leontief cost-push price model (and Ghosh dual)
 
 """
-    PriceModelResult
+    PriceModelResult{T<:AbstractFloat} <: AbstractIOResult
 
-Output of [`price_model`](@ref): sectoral price responses to primary-cost shocks.
+Output of [`io_price_model`](@ref): sectoral price responses to primary-cost shocks.
 
 # Fields
 - `dp` — ``n \\times 1`` price changes ``\\Delta p``
@@ -18,16 +18,16 @@ Output of [`price_model`](@ref): sectoral price responses to primary-cost shocks
 - `mode` — `:leontief` (cost-push dual) or `:ghosh` (supply-side dual)
 - `sectors` — sector labels
 """
-struct PriceModelResult
-    dp::Vector{Float64}
-    p::Vector{Float64}
-    dv::Vector{Float64}
+struct PriceModelResult{T<:AbstractFloat} <: AbstractIOResult
+    dp::Vector{T}
+    p::Vector{T}
+    dv::Vector{T}
     mode::Symbol
     sectors::Vector{String}
 end
 
 """
-    price_model(io; dva=nothing, dtax=nothing, mode=:leontief) -> PriceModelResult
+    io_price_model(io; dva=nothing, dtax=nothing, mode=:leontief) -> PriceModelResult{T}
 
 Leontief **cost-push price model** (column orientation): pass-through of
 primary-cost shocks into sectoral prices
@@ -60,41 +60,41 @@ The dual multiplies on the left by ``(I - A')^{-1} = L'``.
     is the one Oosterhaven (1988) finds implausible. Prefer `:leontief` for
     cost-push analysis.
 """
-function price_model(io::IOData;
-                     dva=nothing, dtax=nothing, mode::Symbol=:leontief)
+function io_price_model(io::IOData{T};
+                        dva=nothing, dtax=nothing, mode::Symbol=:leontief) where {T<:AbstractFloat}
     n = length(io.x)
     dv = _price_shock_vector(io, dva, n) .+ _price_shock_vector(io, dtax, n)
     if mode === :leontief
         A = technical_coefficients(io)
         # Δp = (I − A')⁻¹ Δv  = L' Δv  (column dual)
-        M = Matrix{Float64}(robust_inv(Matrix(I - A')))
+        M = Matrix{T}(robust_inv(Matrix{T}(I - A')))
         dp = M * dv
     elseif mode === :ghosh
         B = allocation_coefficients(io)
         # Descriptive Ghosh dual: Δp = (I − B)⁻¹ Δv
-        M = Matrix{Float64}(robust_inv(Matrix(I - B)))
+        M = Matrix{T}(robust_inv(Matrix{T}(I - B)))
         dp = M * dv
     else
         throw(ArgumentError("mode must be :leontief or :ghosh; got :$mode"))
     end
-    p = ones(Float64, n) .+ dp
-    PriceModelResult(dp, p, dv, mode, copy(io.sectors))
+    p = ones(T, n) .+ dp
+    PriceModelResult{T}(Vector{T}(dp), Vector{T}(p), Vector{T}(dv), mode, copy(io.sectors))
 end
 
-# Resolve a shock specification into a length-n Float64 vector.
-function _price_shock_vector(io::IOData, shock, n::Int)
-    shock === nothing && return zeros(Float64, n)
+# Resolve a shock specification into a length-n Vector{T}.
+function _price_shock_vector(io::IOData{T}, shock, n::Int) where {T<:AbstractFloat}
+    shock === nothing && return zeros(T, n)
     if shock isa AbstractDict
-        v = zeros(Float64, n)
+        v = zeros(T, n)
         for (k, val) in shock
             idx = _sector_indices(io, k)
             length(idx) == 1 || throw(ArgumentError(
                 "price shock key must identify a single sector; got $k → $idx"))
-            v[idx[1]] = Float64(val)
+            v[idx[1]] = T(val)
         end
         return v
     end
-    v = Float64.(vec(collect(shock)))
+    v = T.(vec(collect(shock)))
     length(v) == n || throw(ArgumentError(
         "shock vector length $(length(v)) must equal n=$n"))
     return v

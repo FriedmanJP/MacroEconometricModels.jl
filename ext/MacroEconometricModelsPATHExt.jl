@@ -20,7 +20,7 @@ import MacroEconometricModels: _build_ss_residual_i, _build_pf_equation, _extrac
 # =============================================================================
 
 function MacroEconometricModels._path_compute_steady_state(
-        spec::MacroEconometricModels.ModelSpec{T},
+        spec::MacroEconometricModels._CompiledSpec{T},
         constraints::Vector;
         initial_guess::Union{Nothing,AbstractVector}=nothing) where {T}
 
@@ -73,7 +73,7 @@ end
 # =============================================================================
 
 function MacroEconometricModels._path_perfect_foresight(
-        spec::MacroEconometricModels.ModelSpec{FT},
+        spec::MacroEconometricModels._CompiledSpec{FT},
         T_periods::Int,
         shocks::Matrix{FT},
         constraints::Vector) where {FT}

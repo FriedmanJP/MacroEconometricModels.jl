@@ -21,14 +21,14 @@ losses from removing (or partially removing) one or more sectors.
 - `loss_pct_go` — `total_loss` as a fraction of baseline gross output
 - `loss_pct_gdp` — `total_loss` as a fraction of baseline GDP (total value added)
 """
-struct ExtractionResult
-    total_loss::Float64
-    sector_loss::Vector{Float64}
+struct ExtractionResult{T<:AbstractFloat} <: AbstractIOResult
+    total_loss::T
+    sector_loss::Vector{T}
     extracted::Vector{Int}
     mode::Symbol
-    share::Float64
-    loss_pct_go::Float64
-    loss_pct_gdp::Float64
+    share::T
+    loss_pct_go::T
+    loss_pct_gdp::T
 end
 
 # ── sector / region index resolution ─────────────────────────────────────────
@@ -105,13 +105,13 @@ Column orientation: ``A = Z\\hat{x}^{-1}``, ``x = (I - A)^{-1} y``.
 `mode=:complete, share=1.0` (the defaults) reproduces the pre-IO2 complete
 extraction exactly.
 """
-function hypothetical_extraction(io::IOData, sectors;
+function hypothetical_extraction(io::IOData{T}, sectors;
                                  mode::Symbol=:complete,
                                  share::Real=1.0,
-                                 region=nothing)
+                                 region=nothing) where {T<:AbstractFloat}
     (0.0 < share <= 1.0 + 1e-15) || throw(ArgumentError(
         "share must be in (0, 1]; got $share"))
-    share_f = Float64(min(share, 1.0))
+    share_T = T(min(share, 1.0))
     idx = _extraction_target(io, sectors; region=region)
     isempty(idx) && throw(ArgumentError("no sectors to extract"))
     all(1 .<= idx .<= length(io.x)) || throw(ArgumentError(
@@ -121,24 +121,24 @@ function hypothetical_extraction(io::IOData, sectors;
     y = vec(sum(io.Y, dims=2))
     x_base = (I - A) \ y
 
-    Ae, ye = _extract_coefficients(A, y, idx, mode, share_f)
+    Ae, ye = _extract_coefficients(A, y, idx, mode, share_T)
     x_red = (I - Ae) \ ye
-    loss = x_base .- x_red
-    total = sum(loss)
-    go = sum(x_base)
-    gdp = sum(io.va)
-    ExtractionResult(Float64(total), Float64.(loss), idx, mode, share_f,
-                     Float64(total / max(go, eps(Float64))),
-                     Float64(total / max(gdp, eps(Float64))))
+    loss = Vector{T}(x_base .- x_red)
+    total = T(sum(loss))
+    go = T(sum(x_base))
+    gdp = T(sum(io.va))
+    ExtractionResult{T}(total, loss, idx, mode, share_T,
+                        T(total / max(go, eps(T))),
+                        T(total / max(gdp, eps(T))))
 end
 
 # Apply the Dietzenbacher–Lahr extraction to A and y.
-function _extract_coefficients(A::AbstractMatrix, y::AbstractVector,
+function _extract_coefficients(A::AbstractMatrix{T}, y::AbstractVector{T},
                                idx::AbstractVector{<:Integer},
-                               mode::Symbol, share::Float64)
-    Ae = float.(copy(A))
-    ye = float.(copy(y))
-    keep = 1.0 - share                             # residual weight on extracted links
+                               mode::Symbol, share::T) where {T<:AbstractFloat}
+    Ae = Matrix{T}(copy(A))
+    ye = Vector{T}(copy(y))
+    keep = one(T) - share                          # residual weight on extracted links
     if mode === :complete || mode === :partial
         # Scale extracted rows AND columns of A, and extracted final demand.
         # Own-block A[idx,idx] must be scaled once (not keep²): stash, restore.

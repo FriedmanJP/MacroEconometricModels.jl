@@ -1,470 +1,184 @@
-# Documentation Style Guide
+# MacroEconometricModels.jl v2.0.0 Documentation Constitution (`docrule.md`)
 
-This guide defines the writing standards for all MacroEconometricModels.jl documentation pages. Every page must follow these rules. The target quality is Stata/EViews manual level — professional econometrics software documentation that reads like a textbook.
-
----
-
-## Page Anatomy
-
-Every documentation page follows this skeleton:
-
-```
-# Page Title
-
-[1-3 sentence introduction stating what this page covers and why it matters]
-
-[Bulleted feature list if the page covers multiple capabilities]
-
-## Quick Start
-
-[3-6 progressive recipes: simple → intermediate → advanced]
+This constitution establishes the reference anatomy, docstring standards, and mechanical verification gates for `MacroEconometricModels.jl` `v2.0.0`. It sits alongside `docs/apirule.md` (API grammar and canonical keywords), `docs/plotrule.md` (pure-Julia `PX` graphics), `docs/diagnosticrule.md` (`MacroModelError` taxonomy and logging), and `docs/testrule.md` (test suite hygiene), and is enforced automatically by `docs/lint_docs.jl` and `docs/test/test_docrule_suite.jl`.
 
 ---
 
-## Section Title
+## 1. Pillar Hierarchy and Single-Theme Taxonomy (`R1`–`R5`)
 
-[Section content: intro → math → theory note → code → interpretation → return values]
+### R1 — Five Page Classifications and Pillar Subchapters
 
----
+Every page under `docs/src/` belongs to one classification and lives inside a three-level navigation hierarchy (`Chapter (Pillar) => Subchapter => Single-Theme Page`) in `docs/make.jl`:
 
-## Next Section
+| Class | Scope | Skeleton and Line Cap |
+|---|---|---|
+| **Landing** | Site front page (`index.md`): 11-pillar overview table plus `@contents` tree | Bespoke; `<= 450` lines |
+| **Guide** | Single-theme onboarding, routing, migration, extensibility, or front-matter page (`installation.md`, `first_workflow.md`, `choosing_a_model.md`, `migration_v2.md`, `dsge_migration_v2.md`, `extending_blocks.md`, `notation.md`, `bibliography.md`, `changelog.md`, `citation.md`) | Focused prose/tables; `<= 450` lines (exempt: `bibliography.md`, `changelog.md`) |
+| **Method** | Dedicated page for **one** econometric estimator, filter, test, solver, input-output model, or runtime subsystem grouped under a cohesive pillar subchapter (`docs/src/<pillar>/<topic>.md`) | 8-section Method skeleton (`R6`); `<= 450` lines |
+| **Grammar** | Dedicated DSL or model-specification language reference (`docs/src/structural/dsl_overview.md`) | 6-section Grammar skeleton (`R7`); `<= 450` lines |
+| **Reference** | `api.md` overview plus 11 single-pillar pages `docs/src/api/<pillar>.md` | `@autodocs` / `@docs` only (`R15`) |
 
-...
+### R2 — Single-Theme Decomposition (Zero Ampersand Bundling)
 
----
+- **Zero `&` or multi-theme bundling**: Never use `&` (or multi-topic lists such as `"A, B & C"` or `"A and B"` joining distinct methods) in `docs/make.jl` sidebar labels, `.md` page H1 titles (`#`), section headings (`##`), or subsection headings (`###`).
+- **Decompose and deepen**: Never combine two or more distinct themes, estimators, filters, tests, or solvers into a single `.md` file, `##` section, or `###` subsection. Split each theme into its own dedicated unit and provide a deeper, self-contained treatment (full mathematical specification, dedicated `report(...)` workflow, complete keyword/result tables, and substantive interpretation).
+- **Subchapter grouping for decomposed `.md` files**: Whenever a multi-theme `.md` file is decomposed into single-theme `.md` files, group those files under a natural, single-concept **Subchapter** beneath the parent **Chapter (Pillar)** in `docs/make.jl` (e.g., `"IV. Multivariate Time Series" => ["Vector Autoregressions" => ["Reduced-Form VAR" => "multivariate/var.md", "Bayesian VAR" => "multivariate/bvar.md", ...]]`).
 
-## Complete Example
+### R3 — Heading Hierarchy, Anchors, and 450-Line Cap
 
-[Full end-to-end workflow combining everything on this page]
+- Exactly one H1 per page carrying an explicit anchor: `# Page Title (@id slug)`.
+- Use single-theme H2 (`##`) headings for canonical sections and single-theme H3 (`###`) headings for sub-workflows or derivations; **zero `H4+` (`####`) headings** on narrative pages.
+- Every narrative page (`Landing`, `Guide`, `Method`, `Grammar`, excluding `bibliography.md` and `changelog.md`) MUST stay at or below **450 lines**, achieved through single-theme subchapter decomposition (`R2`) rather than truncating coverage.
 
----
+### R4 — Terminal Section Discipline
 
-## Common Pitfalls
+Every `Method` and `Grammar` page ends with `## References` (containing `[key](@cite)` citations and a **See also** `@ref` list). Nothing may be bolted after `## References`.
 
-[Numbered troubleshooting items]
+### R5 — Timeless, Trademark-Clean Prose
 
----
-
-## References
-
-[Full bibliography with DOIs]
-```
-
-**Rules:**
-- H1 for page title only (one per page)
-- H2 for major sections (separated by `---` horizontal rules)
-- H3 for subsections within an H2
-- **Never use H4 or deeper** — flatten the hierarchy instead
-- Quick Start appears immediately after the introduction, before the first `---`
-- Complete Example appears near the end, before Common Pitfalls and References
-- Every page ends with a References section listing all cited works
-
----
-
-## Page Types
-
-Every page is one of four types. The type determines which skeleton applies. Classify a page before writing it.
-
-| Type | Purpose | Examples |
-|------|---------|----------|
-| **Landing** | Site front page: feature overview, package structure, navigation | `index.md` |
-| **Hub** | Section overview fronting a family of child pages | `dsge.md`, `tests.md`, `innovation_accounting.md`, `nongaussian.md`, `io.md`, `nowcast.md` |
-| **Method** | Full documentation of one module or method family | `manual.md`, `did.md`, `dsge_linear.md`, `structural_identification.md` |
-| **Reference** | Auto-generated API and type catalogs; minimal prose | `api.md`, `api_types.md`, `plotting.md` |
-
-**Method pages** follow the standard Page Anatomy skeleton in full: intro → Quick Start (3-6 recipes) → H2 method sections → Complete Example → Common Pitfalls → References.
-
-**Hub pages** use a distinct skeleton:
-
-```
-# Hub Title
-
-[Intro: what this family of methods does and how the children divide the work]
-
-## Quick Start
-
-[ONE representative recipe — the simplest end-to-end use of the family]
+- **Zero version archaeology**: Never write `"Added in v0.x"`, `"New in v1.x"`, or `"Since v0.x"` outside `changelog.md` and dedicated `*migration_v2.md` guides.
+- **Zero internal ticket leaks**: Never mention issue numbers, audit IDs, or tracking tags (`EV-12`, `T123`, `(#508)`, `audit F-03`) in narrative pages or docstrings.
+- **Zero third-party software trademarks**: Never name proprietary econometric or external software products in identifiers, prose, or non-bibliographic docstrings. Peer-reviewed academic journal and book titles in `## References` / `# References` / `references.bib` are preserved verbatim.
+- **Zero hardcoded dynamic counts**: Never hardcode volatile dispatch or result-type counts in prose; generate them inside `@eval` or omit the numeral.
 
 ---
 
-## Choosing a Method
+## 2. Narrative Reference Skeletons (`R6`–`R7`)
 
-[A decision or method-comparison table routing the reader to the right child page]
+### R6 — Method Entry Skeleton (Eight Single-Theme Sections)
 
----
+Every `Method` page documents **one** cohesive method family and follows this exact top-level H2 order (zero `&` headings):
 
-## Child Pages
+1. `# Title (@id slug)` — single-theme title and 1–2 sentence scope statement.
+2. `## Syntax` — canonical Julia call signature(s) matching `docs/apirule.md`.
+3. `## Quick Start` — 2–3 terse runnable calls (each 2–4 lines) covering standard invocation.
+4. `## Model Specification` — mathematical model (```` ```math ```` followed immediately by a `where:` symbol list) and identifying assumptions.
+5. `## Empirical Usage` — detailed runnable `@example <grp>` workflow(s) displaying visible `report(...)` output (decomposed into single-theme `###` subsections per stage; never ad-hoc `NamedTuple`/tuple field dumps) and substantive interpretation.
+6. `## Options` — AST-verified markdown table (`| Keyword | Type | Default | Description |`) using canonical `docs/apirule.md` keywords and exact live defaults.
+7. `## Stored Results` — markdown table of returned struct type(s), field names, element types, and `StatsAPI` / `Tables.jl` accessors.
+8. `## Methodology` — estimator/solver algorithm, asymptotic or convergence properties, and typed `MacroModelError` diagnostics (`docs/diagnosticrule.md`), organized into single-theme `###` subsections when multiple derivations apply.
+9. `## References` — AEA `[key](@cite)` bibliographic entries (`R11`) and **See also** `@ref` links to sibling subchapter pages and `docs/src/api/<pillar>.md`.
 
-- [Child A](@ref child_a) — one-line description
-- [Child B](@ref child_b) — one-line description
-- ...
+### R7 — Grammar Entry Skeleton (Six Single-Theme Sections)
 
----
+Every `Grammar` page follows this exact top-level H2 order (zero `&` headings):
 
-## [Shared theory sections]   (only if not duplicated by any child)
-
----
-
-## References
-```
-
-**Hub rules:**
-- A hub links **every** child page in its child list, each with a one-line description. A hub that omits any child is broken.
-- A hub carries a decision or method-comparison table so the reader can pick a child.
-- A hub has exactly **one** Quick Start recipe (not the 3-6 of a method page).
-- A hub has **no** Complete Example — worked examples live on the child pages.
-- Shared-theory H2 sections appear on a hub only when they are not duplicated by any child (see Anti-Pattern 10).
-
-**Landing** (`index.md`) is the site front page: a feature list, a package-structure table, and a `@contents` block spanning the full navigation. It has no Quick Start, Complete Example, or Common Pitfalls.
-
-**Reference** pages (`api*.md`) are built from `@docs`, `@autodocs`, and `@eval` blocks with only enough prose to orient the reader. Every export is documented on exactly one reference page.
-
-### Cross-Reference Requirements
-
-- **Every child back-links its hub** in the intro: e.g. `[DSGE Models](@ref dsge_page)`.
-- **Every hub links every child** in its child list (per the hub skeleton above).
-- **Siblings cross-link** where the reader would naturally move between them.
-- Sidebar sections with a hub keep children **≤ 6**; beyond that, split the hub.
-- Anchors are `(@id target)` on the H1 title; references are `[Text](@ref target)`.
-- Prefer a cross-reference over duplicated content (Anti-Pattern 10).
+1. `# Title (@id slug)` — single-theme title and 1–2 sentence scope statement.
+2. `## Syntax` — formal EBNF grammar block.
+3. `## Declarations` — semantics of `@block`, `@model`, `@agent`, `@information`, `Economy`, `@optimize`, `@calibrate`, `@constraints`, `@observe`, and `@priors` (decomposed into single-theme `###` subsections).
+4. `## Compilation Pipeline` — IR stages (`EconomyIR`, `ExpectationLiftPass`, `TapeKernel`), perturbation/global/SSJ lowering, and open capability traits.
+5. `## Diagnostics` — compile-time and solve-time `MacroModelError` checks (`SpecificationError`, `DSGESolveError`, determinacy).
+6. `## Worked Example` — complete runnable `@example <grp>` workflow rendering visible `report(...)` output.
+7. `## References` — AEA `[key](@cite)` entries (`R11`) and **See also** `@ref` links.
 
 ---
 
-## Writing Voice
+## 3. Executable Blocks, Mathematics, Figures, and Citations (`R8`–`R11`)
 
-**Register:** Professional econometrics textbook. The reader is a PhD student or applied researcher who knows economics but may not know this specific Julia package.
+### R8 — Fast Deterministic `@example` Sandboxes
 
-**Tense:** Present tense, active voice.
-- YES: "The solver computes the QZ decomposition"
-- NO: "The solver will compute the QZ decomposition"
-- NO: "The QZ decomposition is computed by the solver"
+- Use **one named sandbox group** (`@setup <grp>` / `@example <grp>`) per page.
+- Seed all random generation explicitly with `rng = Xoshiro(seed)` inside `@setup`.
+- **Realistic empirical datasets and calibrated structural models**: Every `@example` block MUST showcase a realistic empirical dataset (`load_example`) or an economically calibrated structural model tailored to that estimator, test, or solver that genuinely works, identifies the target parameters, and converges cleanly for that case (never degenerate, trivial, or unconverged toy inputs).
+- Every `@example` block MUST execute in **`<= 3.0` seconds** while sizing synthetic samples and solver budgets so every showcased estimator converges cleanly (e.g., well-conditioned DGPs with `T = 150–250`, unchoked `max_iter`, sufficient MCMC `n_draws`/`burnin`, or explicit `n_boot` on small-sample tests).
+- **Mandatory `report(...)` output — zero ad-hoc `NamedTuple` / field-extraction dumps**: Always present estimation, identification, test, filter, forecast, solver, and counterfactual outputs via `report(result)` (or multi-model `report(m1, m2, ...)`) inside runnable `@example` blocks (never inside static ```` ```julia ```` fences). **Never** return ad-hoc `NamedTuple`, `Tuple`, `Dict`, or array dumps of manually extracted/rounded fields (e.g., `(lr_status=svar_ab.identification.status, lr_pval=round(svar_ab.lr_pvalue; digits=4), ...)` or `(beta=round.(coef(m); digits=3), ...)`) in place of `report(...)`, and never use `println(...)` or `@printf` to print tables inside `@example`. If a public result or diagnostic type lacks a `report(...)` dispatch, implement `report` in `src/reporting/` rather than working around it with manual field dumps in `docs/src/`.
+- **Zero warnings and mandatory convergence in rendered outputs (`[EXAMPLE_WARN]`)**: Captured `@example` outputs MUST contain **zero** `@warn` / `Warning:` log lines (no `"Matrix singular"`, `"Matrix near-singular"`, `"did not converge"`, MCMC poor-mixing, or small-sample asymptotic warnings) and zero unconverged (`Converged: No`) estimation tables, unless a dedicated `## Diagnostics` block carries an explicit `# lint: allow-warn` annotation. Never choke `max_iter`, `n_draws`, or `T` below convergence, and **never** wrap narrative `@example` code in `with_log_level(:error)` / `set_log_level(:error)` to mask warnings.
+- **Analytical boundary and loop singularity hygiene in `src/`**: Handle deterministic structural identities (e.g., unit-normalized `h = 0` own-shock responses) and active inequality boundaries (e.g., inactive floor parameters with zero Jacobian columns) analytically in `src/` rather than falling into `robust_inv` warning fallbacks; internal grid-search and bootstrap loops must never emit `O(N)` per-iteration `@warn` lines (handle rank deficiency silently per draw and emit at most one post-loop summary `@warn` when degradation is genuine).
+- Zero `TODO`, `FIXME`, `XXX`, or bare `...` placeholders inside code or math fences.
+- `.documenter-example-output` MUST remain visible in site CSS (`display != none`, `0` `!important` rules, WCAG 2.1 AA contrast `>= 4.5:1`).
 
-**Precision:** Every claim is backed by an equation, a citation, or a code example. No hedging.
-- YES: "Pruning prevents explosive sample paths"
-- NO: "Pruning attempts to prevent explosive sample paths"
-- NO: "Pruning can help prevent explosive sample paths"
+### R9 — KaTeX Math Rendering
 
-**Brevity:** Say it once, say it precisely, move on.
-- YES: "The Blanchard-Kahn condition requires n_unstable = n_forward."
-- NO: "It is important to note that the Blanchard-Kahn condition, which is a key requirement for the existence and uniqueness of a rational expectations solution, requires that the number of unstable eigenvalues equals the number of forward-looking variables."
+- Configure Documenter with `Documenter.KaTeX()`.
+- Use ```` ```math ```` for display equations and double-backtick `` ``...`` `` for inline math. Bare `$...$` math syntax is **forbidden** in both markdown pages and `src/` docstrings.
+- Every non-chained ```` ```math ```` block on `Method` and `Grammar` pages is followed immediately by a `where:` symbol definition list.
 
-**Econometric terminology:** Use standard terms from Lutkepohl (2005), Hamilton (1994), Woodford (2003). Define terms on first use with **bold**.
+### R10 — Pure-Julia `PX` Light/Dark SVG Figures
+
+- Embed narrative plots via `.plot-frame` referencing native pure-Julia `PX` SVG light/dark pairs (`assets/plots/<name>.svg` and `<name>_dark.svg`) generated by `docs/generate_plots.jl`.
+- Never embed duplicated inline-D3 `<iframe>` files on rewritten narrative pages, never embed the same figure twice on one page, and verify every referenced asset exists on disk under both `prettyurls=true` and `prettyurls=false`.
+
+### R11 — AEA Bibliographic Citations with Hyperlink Preservation (`DocumenterCitations.jl`)
+
+All citations and reference lists follow the **American Economic Association (AEA)** author–date style backed by `docs/src/references.bib` (generated programmatically from `data/references.toml`) while preserving full `DocumenterCitations.jl` hyperlink navigation:
+
+- **In-text citations (AEA author–date)**: Use `[key](@cite)` for parenthetical citations — `(Sims 1980)`, `(Blanchard and Quah 1989)`, `(Sims 1980; Litterman 1986)` — with **no comma** before the year and `"and"` (never `"&"`), and `[key](@citet)` for narrative citations — `Sims (1980)`. List all surnames for 1–3 authors (with an Oxford comma before `"and"` for 3 authors, e.g., `Arias, Rubio-Ramírez, and Waggoner (2018)`); for 4+ authors, use the first surname followed by plain (non-italicized) `et al.` (`Acemoglu et al. (2019)`).
+- **Bibliography & reference entries (AEA format)**: Invert only the first author (`Last, First M.`) and write subsequent coauthors in normal order (`First M. Last`) with an Oxford comma before `"and"` (list all authors up to 10; for 11+, list the first 7 followed by `, et al.`). Follow with the unparenthesized year (`YYYY.`), quoted article/chapter/working-paper title (`"Title."`), and italicized container:
+  - *Article*: `Last, First M., and First M. Last. YYYY. "Article Title." *Journal Title* Volume (Issue): Start–End.`
+  - *Book*: `Last, First M. YYYY. *Book Title*. Publisher.`
+  - *Chapter*: `Last, First M. YYYY. "Chapter Title." In *Book Title*, Start–End. Publisher.`
+  - *Working paper*: `Last, First M. YYYY. "Paper Title." Institution Working Paper Number.`
+- **Hyperlink preservation**: Every in-text `[key](@cite)` / `[key](@citet)` reference and per-page `## References` entry MUST remain a live link resolving to its canonical `#key` anchor on `docs/src/bibliography.md` (rendered via `@bibliography`), retaining DOI/URL links and citation backlinks (`↩`) to citing sections. Never replace `@cite` / `@bibliography` links with unlinked plain text.
 
 ---
 
-## Section Pattern
+## 4. Canonical Docstring Constitution and Eleven-Pillar API Reference (`R12`–`R16`)
 
-Every H2 section follows this internal structure:
+### R12 — Complete Public Coverage and Adjacent Placement
 
-1. **Introduction** (2-4 sentences): What this section covers and why it matters economically
-2. **Model specification** (display math): The key equation(s) defining the method
-3. **"where" bullet list**: Define every symbol in the equation
-4. **Theory note** (optional `!!! note "Technical Note"`): Implementation details, algorithm steps, or mathematical subtleties
-5. **Code example**: Complete, runnable Julia code showing the method in action
-6. **Output display**: Use `report()`, `print_table()`, or show the result object — **never raw `println` for results**
-7. **Interpretation paragraph** (3-4 sentences): What the output means economically. Use concrete numbers from the example.
-8. **Keyword table** (if applicable): Keyword | Type | Default | Description
-9. **Return value table**: Field | Type | Description
+Every `export` and Julia 1.11+ `public` binding in `MacroEconometricModels` (including `Presets` exports) MUST carry a substantive docstring (`>= 4` lines) placed **immediately above** its definition. Never insert a helper function between a docstring and the public symbol it documents.
 
-Not every section needs all 9 elements. Scale to complexity. A simple utility function may need only steps 1, 5, 6, 8, 9. A major estimation method needs all of them.
+### R13 — Function and Macro Docstring Constitution
 
----
+All `export` and `public` functions and macros follow one canonical section order and exact heading spellings:
 
-## Quick Start Recipes
+```markdown
+    verb_name(arg1, arg2; kw1=default1, ...) -> ReturnType
 
-Each page has a `@setup` block (hidden) followed by `@example` blocks (visible with output):
+One-sentence econometric or computational specification.
 
-````markdown
-```@setup var
-using MacroEconometricModels, Random
-Random.seed!(42)
-fred = load_example(:fred_md)
-Y = to_matrix(apply_tcode(fred[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]]))
-Y = Y[all.(isfinite, eachrow(Y)), :]
-Y = Y[end-59:end, :]  # fast build
+# Arguments
+- `arg1::Type`: description, dimensions, and domain constraints.
+
+# Keyword Arguments
+- `kw1::Type=default1`: description and valid lowercase `Symbol` tokens (`apirule.md`).
+
+# Returns
+- `ReturnType{T}`: concise summary of returned value or struct.
+
+# Throws
+- `ArgumentError` / `<SubType <: MacroModelError>`: failure condition (`diagnosticrule.md`).
+
+# References
+- Last, First M., and First M. Last. YYYY. "Article Title." *Journal Title* Volume (Issue): Start–End.
+
+# See Also
+[`related_fn`](@ref), [`RelatedType`](@ref)
 ```
 
-**Recipe 1: Estimate VAR(p)**
+Omit `# Arguments`, `# Keyword Arguments`, `# Throws`, or `# References` only when empty. Format every entry under `# References` in AEA style matching `R11` (first author `Last, First M.`, coauthors `First M. Last` with Oxford comma before `"and"`, unparenthesized `YYYY.`, quoted article/chapter/working-paper title, and italicized `*Journal Title* Volume (Issue): Start–End.` or `*Book Title*. Publisher.`). Every keyword declared in any public method signature MUST appear in `# Keyword Arguments` with its exact default. Never use non-canonical headings (`# Keywords`, `# Keyword arguments`, `# Example`, `# Reference`, `**Reference**`).
 
-```@example var
-model = estimate_var(Y, 4)
-report(model)
+### R14 — Struct and Abstract Type Docstring Constitution
+
+All `export` and `public` types follow:
+
+```markdown
+    StructName{T<:AbstractFloat} <: AbstractSupertype{T}
+
+One-sentence role in the model or result hierarchy.
+
+# Fields
+- `field1::Type1`: description and dimensions.
+
+# Accessors
+- Primary constructors or `StatsAPI` / `Tables.jl` accessors (when applicable).
+
+# See Also
+[`estimate_fn`](@ref)
 ```
 
-```julia
-plot_result(model)
-```
+`# Fields` is **mandatory** for every non-empty concrete struct and MUST document every struct field.
 
-```@raw html
-<iframe src="../assets/plots/irf_freq.html" ...></iframe>
-```
-````
+### R15 — Zero-Leak `@autodocs` Eleven-Pillar Partition
 
-**Rules:**
-- `@setup` loads the package, seeds RNG, prepares data with reduced sizes — never shown to reader
-- `@example` blocks contain only computation + `report()` — visible code + captured output
-- `plot_result()` stays in static `julia` blocks (iframe shows the plot)
-- All blocks on a page share the same group name
-- Inline comments explain the "what", not the "how"
-- Use `report(result)` or field access to display results — **not `println`**
-- Each recipe is 3-10 lines (shorter than before since setup handles boilerplate)
-- Progressive complexity: Recipe 1 is the simplest possible usage, Recipe 6 is an advanced configuration
-- Recipe titles use **bold**: `**Recipe 1: Solve and plot IRFs**`
+- **100% of `@autodocs` blocks MUST specify `Private = false`.**
+- Narrative pages MUST NOT contain `@docs` blocks; every exported and `public` symbol renders on exactly one of the 11 pillar API pages (`docs/src/api/{core,math,data,timeseries,multivariate,regression,teststat,structural,io,reporting,plotting}.md`), cleanly partitioned into **Exported Public API** and **Module-Public (`public`) API** with zero `_`-prefixed internal leaks and zero duplicate docstring renders.
 
----
+### R16 — Automated Mechanical Enforcement
 
-## Code Block Types
-
-Documentation uses four block types. Choosing the right one is critical for correct rendering.
-
-| Block type | Syntax | Shown to reader? | Executed? | Use for |
-|---|---|---|---|---|
-| Setup | `` ```@setup name `` | No | Yes | Package loading, data prep, reduced problem sizes |
-| Example | `` ```@example name `` | Code + output | Yes | All `report()`, field access, `println` calls |
-| Static Julia | `` ```julia `` | Code only | No | `plot_result()` calls (output via iframe below) |
-| Raw HTML | `` ```@raw html `` | HTML output | No | Iframe plot embeds |
-
-**Rules:**
-1. **One named group per page** — all `@setup` and `@example` blocks on a page share state via the same name (e.g., `var`, `bvar`, `filters`)
-2. **`@setup` reduces problem sizes silently** — smaller samples, fewer draws, shorter horizons. The reader never sees these reductions.
-3. **Visible `@example` code looks realistic** — no `Y[1:10, :]` in shown code
-4. **`plot_result()` stays static** — use `` ```julia `` (not `@example`) for `plot_result()` calls, since the iframe below shows the actual visualization
-5. **Every `@example` block must run without error** — if a block depends on prior state, it must be in the same named group
-6. **`report()` output is the primary goal** — formatted tables appear directly in the documentation
-
-### Setup Reduction Guidelines
-
-| Parameter | Realistic value | Setup value | Rationale |
-|---|---|---|---|
-| Sample size | `Y[end-99:end, :]` | `Y[end-59:end, :]` | 60 obs sufficient for all estimators |
-| `n_draws` (BVAR) | 1000-5000 | 100 | Posterior tables still meaningful |
-| `reps` (bootstrap) | 200-500 | 50 | CI bands still visible |
-| IRF horizon | 20-40 | 20 | No reduction needed |
-| DSGE `max_iter` | 1000 | 200 | Usually converges in <50 |
-| `n_particles` (SMC) | 1000 | 100 | Fastest SMC setting |
-| Nowcast panel | 100 obs | 60 obs | Sufficient for EM convergence |
-
----
-
-## Code Examples
-
-**Completeness:** Every code block must be runnable as-is and **must execute without error**. No fragments, no `...` ellipsis, no "add your data here" placeholders. Before committing documentation, verify that all example code actually runs.
-
-**Output display:** Use the package's built-in display infrastructure:
-- `report(result)` — for estimation results, model summaries
-- `print_table(stdout, result)` — for tabular output
-- `plot_result(result)` — for visualization
-- Direct field access (`result.theta`, `result.J_stat`) only when showing specific values for interpretation
-- **Never use `println` to display model results, estimation output, or test statistics.** Use `report(result)` for model output, `plot_result(result)` for visualizations, `print_table(stdout, result)` for tabular data, and direct field access with `round()` for specific values in interpretation paragraphs. Reserve `println` only for simple scalar diagnostics like convergence flags or iteration counts.
-
-**Block type selection:**
-- Every code block that calls `report()` or prints output **must** be an `@example` block
-- `plot_result()` calls use static `julia` blocks, not `@example`
-- Pure API signature examples (no output) can use static `julia` blocks
-
-**Comments:** Inline comments explain intent, not mechanics:
-- YES: `# Large negative demand shock pushes economy to ZLB`
-- NO: `# Set shocks[1,1] to -3.0`
-
-**Data examples:** Use built-in datasets whenever possible: `load_example(:fred_md)`, `load_example(:fred_qd)`, `load_example(:pwt)`, `load_example(:ddcg)`, `load_example(:mpdta)`. Fall back to synthetic data from model simulation only when no built-in dataset fits. Never reference external files.
-
-**Progressive complexity:**
-1. Minimal example with defaults
-2. Example with key keyword arguments
-3. Advanced example combining multiple features
-
----
-
-## Mathematics
-
-**Display equations:** Use fenced math blocks:
-
-````
-```math
-y_t = G_1 \, y_{t-1} + C + \text{impact} \cdot \varepsilon_t
-```
-````
-
-**Inline math:** Use double backtick notation: ``` ``\theta`` ```, ``` ``n \times n`` ```
-
-**"where" bullet lists:** Every display equation is followed immediately by a bullet list defining each symbol:
-
-```
-where:
-- ``y_t`` is the ``n \times 1`` vector of endogenous variables
-- ``G_1`` is the ``n \times n`` state transition matrix
-- ``\varepsilon_t \sim N(0, I)`` are structural shocks
-```
-
-**Consistent notation dictionary:**
-
-| Symbol | Meaning |
-|--------|---------|
-| ``y_t`` | Endogenous variables at time t |
-| ``x_t`` | State variables at time t |
-| ``\varepsilon_t`` | Structural shocks |
-| ``\theta`` | Deep structural parameters |
-| ``\Sigma`` | Covariance matrix |
-| ``T`` | Sample size / number of periods |
-| ``n`` | Number of endogenous variables |
-| ``n_x`` | Number of state variables |
-| ``n_y`` | Number of control variables |
-| ``H`` | IRF/forecast horizon |
-| ``p`` | Lag order |
-| ``\phi`` | Tempering parameter (SMC) |
-| ``\sigma`` | Perturbation scaling parameter |
-
-**Operators:** Use `\cdot` for matrix-vector products, `\otimes` for Kronecker products, `\text{tr}()` for trace.
-
----
-
-## Tables
-
-**Keyword argument tables:**
-
-| Keyword | Type | Default | Description |
-|---------|------|---------|-------------|
-| `degree` | `Int` | `5` | Chebyshev polynomial degree |
-| `tol` | `Real` | ``10^{-8}`` | Newton convergence tolerance |
-
-- Type column uses backtick code formatting
-- Default column uses backtick code formatting or math notation for powers of 10
-- Description is a sentence fragment (no period), starts with capital letter
-
-**Return value tables:**
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `G1` | `Matrix{T}` | ``n \times n`` state transition matrix |
-| `impact` | `Matrix{T}` | ``n \times n_{shocks}`` impact matrix |
-
-- Same formatting rules as keyword tables
-
-**Comparison tables** (for choosing between methods):
-
-| Feature needed | Recommended | Why |
-|----------------|-------------|-----|
-| Standard IRFs | `:gensys` | Robust, handles singularity |
-| Risk premia | `:perturbation` (order=2) | Captures precautionary effects |
-
-- "Why" column is 3-8 words, not a full sentence
-
----
-
-## Admonitions
-
-**Technical notes** explain implementation details, algorithm subtleties, or mathematical background that an advanced user would want:
-
-```
-!!! note "Technical Note"
-    The matrices are computed via central differences with step size
-    ``h = \max(10^{-7}, 10^{-7} |y_j|)``. No analytical derivatives are required.
-```
-
-**Warnings** alert users to common mistakes, gotchas, or critical requirements:
-
-```
-!!! warning "Common cause of indeterminacy"
-    The Taylor principle requires ``\phi_\pi > 1``. With ``\phi_\pi < 1``,
-    the New Keynesian model is typically indeterminate.
-```
-
-**Rules:**
-- Admonitions appear **before** the code they relate to (not after)
-- Title is descriptive: "Technical Note", "Common cause of indeterminacy", "Treatment Timing Encoding"
-- Body is 2-5 lines
-- Never more than 2 admonitions per H2 section
-
----
-
-## References
-
-**Inline citations:** Author (Year) format in running text:
-- "The Gensys algorithm (Sims 2002) solves the linearized system..."
-- "Following Schmitt-Grohe & Uribe (2004), the second-order decision rule..."
-
-**Reference section:** Full bibliographic entries at the bottom of each page:
-
-```
-## References
-
-- Author, A. B., & Author, C. D. (Year). Title of Paper.
-  *Journal Name*, Volume(Issue), Pages. [DOI](https://doi.org/...)
-```
-
-**Rules:**
-- Every method, algorithm, or technique gets a citation on first mention
-- Full reference list at the bottom of every page (not just a master list)
-- DOI links for all journal articles
-- Book references include publisher and ISBN
-- **Verify all DOIs and ISBNs before committing.** Every DOI must resolve to the correct publication. Every ISBN must match the cited edition. Do not fabricate or guess DOIs — look up the actual DOI from the publisher or CrossRef. If a DOI is not available (e.g., working papers), use the direct URL instead.
-
----
-
-## Formatting
-
-- **Bold** for key terms on first use and for emphasis in lists
-- *Italics* for book titles only (never for emphasis)
-- `backticks` for code: function names, variable names, file names, keyword arguments
-- Double backticks for inline math: ``` ``\theta`` ```
-- `---` horizontal rules separate H2 sections
-- Cross-references: `[Section Name](@ref target)` with page anchors `(@id target)` on H1 titles
-- Visualization: `plot_result(obj)` followed by a fenced `@raw html` block for iframe embedding (see below)
-
-### Embedding Plot Iframes
-
-**CRITICAL:** Documenter.jl requires the fenced code block syntax for raw HTML. A bare `@raw html` line is **not valid** and renders as literal text.
-
-**Correct** (fenced — always use this):
-````
-```@raw html
-<iframe src="../assets/plots/my_plot.html" width="100%" height="500" frameborder="0" style="border:1px solid #ddd;border-radius:4px;"></iframe>
-```
-````
-
-**Wrong** (bare — never use this):
-```
-@raw html
-<iframe src="../assets/plots/my_plot.html" ...></iframe>
-```
-
-The fenced block must have blank lines before and after it. The `src` path uses `../assets/plots/` because Documenter with `prettyurls=true` renders each page as `page_name/index.html`.
-
----
-
-## Anti-Patterns
-
-**Never do these:**
-
-1. **`println` for results** — Use `report()`, `print_table()`, or field access with interpretation
-2. **Code fragments or broken examples** — Every code block must be complete, runnable, and execute without error
-3. **Undefined symbols** — Every variable in a math block must be defined in the "where" list
-4. **Orphan equations** — Every display equation needs context (intro sentence + "where" list + interpretation)
-5. **H4 or deeper** — Flatten hierarchy; use bold text for sub-subsections if needed
-6. **Hedging language** — "attempts to", "can help", "may be useful" — state what it does
-7. **Passive voice for actions** — "The model is solved by" → "The solver computes"
-8. **Missing references** — Every algorithm needs Author (Year) on first mention
-9. **Raw output without interpretation** — After every code output, explain what the numbers mean
-10. **Duplicated content** — Cross-reference other pages instead of repeating material
-11. **Bare `@raw html`** — Always use the fenced `` ```@raw html `` ... `` ``` `` block syntax. Bare `@raw html` renders as literal text, not HTML.
-12. **Static `julia` block for code that produces output the reader should see** — Use `@example` instead so the output appears in the documentation. Static blocks are only for `plot_result()` calls and pure API signatures.
-
----
-
-## Verification
-
-**Mandatory after every documentation change.** Run verification whenever you:
-- Create a new documentation `.md` file
-- Edit any `@setup` or `@example` code block in an existing file
-- Change API function signatures, return types, or keyword arguments that examples depend on
-
-```bash
-julia --project=docs docs/verify_examples.jl docs/src/<changed_file>.md
-```
-
-**Rules:**
-1. Run verification **before** reporting the task as complete — never skip this step
-2. Report the result (OK or FAIL with error details) explicitly in your response
-3. If verification fails, fix the code block and re-run until all examples pass
-4. Do not commit documentation with failing examples
-5. When editing source code that examples depend on (types, function signatures, return values), re-verify all affected documentation pages
+| Rule(s) | Linter Rule ID(s) (`docs/lint_docs.jl`, `docs/build_cache.jl`) | Gate Scope |
+|---|---|---|
+| `R1`–`R4`, `R6`–`R7` | `[DOCRULE]`, `[AMPERSAND_BAN]`, `[H1_ANCHOR]`, `[H4_BAN]`, `[LINE_CAP]`, `[SKELETON_V2]` | `docs/docrule.md`, `docs/make.jl`, `docs/src/**/*.md` |
+| `R5` | `[COUNT]`, `[PAGE_TRADEMARK]`, `[PAGE_TICKET]`, `[VERSION_NOTE]`, `[DOC_TRADEMARK]`, `[DOC_TICKET]` | `docs/src/**/*.md`, `src/**/*.jl` |
+| `R8`–`R10` | `[GROUP]`, `[EXAMPLE_WARN]`, `[NO_TUPLE_DUMP]`, `[PRINTLN]`, `[STATIC_REPORT]`, `[PLACEHOLDER]`, `[MATH_WHERE]`, `[PAGE_MATH]`, `[PLOT_ASSET]`, `[DUP_FIGURE]`, `[NO_IFRAME]`, `[KWDEFAULT]` | `docs/src/**/*.md`, `docs/build/**/*.html`, `src/**/*.jl` |
+| `R12`–`R15` | `[AUTODOCS_PRIVATE]`, `[NARRATIVE_DOCS]`, `[DOC_ATTACHED]`, `[DOC_DETACHED]`, `[DOC_MATH]`, `[DOC_STUB]`, `[DOC_HEADINGS]`, `[DOC_FIELDS]`, `[DOC_KWARGS]` | `docs/src/api/*.md`, `src/**/*.jl` |

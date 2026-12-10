@@ -49,7 +49,7 @@ is zero to first order (Hulten / Corollary 1).
 - `dlog_Lambda` — change in revenue factor shares (length `F`).
 - `sectors` — real-sector labels.
 """
-struct BFWedgeDecomp{T<:AbstractFloat}
+struct BFWedgeDecomp{T<:AbstractFloat} <: AbstractIOResult
     dlogY::T
     technology::T
     allocative::T
@@ -69,7 +69,7 @@ struct BFWedgeDecomp{T<:AbstractFloat}
 end
 
 """
-    bf_wedge_decomp(net::ProductionNetwork; dlogA=0, dlogmu=0, dlogL=0,
+    bf_wedge_decomp(net::ProductionNetwork; dlogA=nothing, dlogL=nothing, dlogmu=nothing,
                     kwargs...) -> BFWedgeDecomp
 
 Solve the exact equilibrium under the given shocks via [`bf_equilibrium`](@ref)
@@ -82,13 +82,19 @@ factor shares. `factor_supply = Λ̃' dlogL` is the Hulten factor-supply term
 exact nonlinear change. For infinitesimal shocks
 `dlogY ≈ technology + allocative + factor_supply`.
 
+# Keyword Arguments
+- `dlogA=nothing`: length-`n` log productivity shock vector (zeros when `nothing`).
+- `dlogL=nothing`: length-`F` log factor-supply shock vector (zeros when `nothing`).
+- `dlogmu=nothing`: length-`n` log markup/wedge shock vector (zeros when `nothing`).
+- `kwargs...`: solver options forwarded to [`bf_equilibrium`](@ref) (`method`, `tol`, `max_iter`, `damping`).
+
 # Orientation
 Row (B&F). See [`BFWedgeDecomp`](@ref).
 """
 function bf_wedge_decomp(net::ProductionNetwork{T};
                          dlogA=nothing,
-                         dlogmu=nothing,
                          dlogL=nothing,
+                         dlogmu=nothing,
                          kwargs...) where {T<:AbstractFloat}
     eq = bf_equilibrium(net; dlogA=dlogA, dlogL=dlogL, dlogmu=dlogmu, kwargs...)
     n, M, F = net.n, net.M, net.F
@@ -113,7 +119,17 @@ end
 """
     cost_based_domar(net::ProductionNetwork) -> Vector
 
-Cost-based Domar weights `λ̃` on real-sector outer nodes (length `n`).
+Return the cost-based Domar weights ``\\tilde{\\lambda}`` evaluated on the real-sector
+outer nodes of a [`ProductionNetwork`](@ref).
+
+# Arguments
+- `net::ProductionNetwork`: calibrated Baqaee–Farhi production network.
+
+# Returns
+- `Vector{T}`: length-`n` vector of cost-based Domar weights.
+
+# See Also
+[`revenue_based_domar`](@ref), [`domar_weights`](@ref), [`ProductionNetwork`](@ref)
 """
 cost_based_domar(net::ProductionNetwork) =
     [net.lambda[g] for g in net.outer_nodes]
@@ -121,8 +137,18 @@ cost_based_domar(net::ProductionNetwork) =
 """
     revenue_based_domar(net::ProductionNetwork) -> Vector
 
-Revenue-based Domar weights `λ` on real-sector outer nodes (length `n`).
-Equals [`cost_based_domar`](@ref) when `μ ≡ 1`.
+Return the revenue-based Domar weights ``\\lambda`` evaluated on the real-sector outer
+nodes of a [`ProductionNetwork`](@ref). Equals [`cost_based_domar`](@ref) when markups
+satisfy ``\\mu \\equiv 1``.
+
+# Arguments
+- `net::ProductionNetwork`: calibrated Baqaee–Farhi production network.
+
+# Returns
+- `Vector{T}`: length-`n` vector of revenue-based Domar weights.
+
+# See Also
+[`cost_based_domar`](@ref), [`domar_weights`](@ref), [`ProductionNetwork`](@ref)
 """
 revenue_based_domar(net::ProductionNetwork) =
     [net.lambda_rev[g] for g in net.outer_nodes]

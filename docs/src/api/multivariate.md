@@ -1,517 +1,116 @@
-# [Multivariate Models API](@id api_multivariate)
+# [Multivariate Time Series API](@id api_multivariate)
 
-Multi-equation models: VAR, VECM, BVAR (including time-varying-parameter and mixed-frequency variants), Local Projections, factor models, FAVAR, and Structural DFM, plus innovation accounting (IRF/FEVD/historical decomposition), multivariate GARCH, cointegrating regression, systems of equations, and ARDL. See [VAR](@ref var_page), [VECM](@ref vecm_page), [BVAR](@ref bvar_page), [Local Projections](@ref lp_page), [Factor Models](@ref factor_page), [FAVAR](@ref favar_page), [ARDL](@ref ardl_page), and [Cointegrating Regression](@ref cointreg_page) for theory and examples.
+Multi-equation time-series systems: VAR, Quantile VAR, BVAR/TVP-VAR/MF-VAR, VECM and Panel VAR, SVARMA, economic and statistical SVAR identification, generic innovation accounting (`irf`, `fevd`, `historical_decomposition`, `forecast`, `nowcast`), Local Projections, static/dynamic/spectral/quantile factor models and FAVAR, mixed-frequency nowcasting, and multivariate GARCH. See [Reduced-Form Vector Autoregression](@ref var), [Bayesian Vector Autoregression](@ref bvar), [Vector Error Correction Models](@ref vecm), [Dynamic Panel VAR](@ref panel_var), [Zero-Restriction SVAR](@ref svar_zero_restrictions), [Non-Gaussian SVAR](@ref svar_nongaussian), [Impulse Response Analysis](@ref impulse_responses), [Linear Local Projections](@ref lp_standard), [Static Factor Models](@ref static_factors), [Factor-Augmented VAR](@ref favar), [Dynamic Factor Nowcasting](@ref nowcast_dfm), and [Conditional Correlation GARCH](@ref dcc_garch) for theory and examples.
 
----
-
-## VAR Models
-
-```@docs
-VARModel
-SVARMAModel
-QuantileVARModel
-QuantileImpulseResponse
-AbstractVARModel
-effective_nobs(::VARModel)
-```
-
-### Non-Fundamental SSVARMA
+## Exported Public API
 
 ```@autodocs
 Modules = [MacroEconometricModels]
-Pages   = ["svarma/types.jl", "svarma/schur_filter.jl", "svarma/blaschke.jl", "svarma/gmm_2sls.jl", "svarma/ml.jl"]
-Order   = [:function]
+Pages   = [
+    "src/multivariate/bvar/estimation.jl",
+    "src/multivariate/bvar/glp.jl",
+    "src/multivariate/bvar/mfvar.jl",
+    "src/multivariate/bvar/priors.jl",
+    "src/multivariate/bvar/tvpvar.jl",
+    "src/multivariate/bvar/types.jl",
+    "src/multivariate/bvar/utils.jl",
+    "src/multivariate/factor/bandpass.jl",
+    "src/multivariate/factor/dynamic.jl",
+    "src/multivariate/factor/fhlz.jl",
+    "src/multivariate/factor/gdfm_i1.jl",
+    "src/multivariate/factor/generalized.jl",
+    "src/multivariate/factor/kalman.jl",
+    "src/multivariate/factor/quantile_estimation.jl",
+    "src/multivariate/factor/quantile_forecast.jl",
+    "src/multivariate/factor/quantile_inference.jl",
+    "src/multivariate/factor/quantile_panel.jl",
+    "src/multivariate/factor/quantile_types.jl",
+    "src/multivariate/factor/selection.jl",
+    "src/multivariate/factor/static.jl",
+    "src/multivariate/factor/structural.jl",
+    "src/multivariate/factor/tv_gdfm.jl",
+    "src/multivariate/favar/analysis.jl",
+    "src/multivariate/favar/estimation.jl",
+    "src/multivariate/favar/forecast.jl",
+    "src/multivariate/favar/qfavar.jl",
+    "src/multivariate/favar/types.jl",
+    "src/multivariate/includes_factor_ext.jl",
+    "src/multivariate/includes_innovation.jl",
+    "src/multivariate/includes_lp.jl",
+    "src/multivariate/includes_nowcast.jl",
+    "src/multivariate/includes_pvar.jl",
+    "src/multivariate/includes_svar_factors.jl",
+    "src/multivariate/includes_var.jl",
+    "src/multivariate/includes_vecm.jl",
+    "src/multivariate/innovation/fevd.jl",
+    "src/multivariate/innovation/hd.jl",
+    "src/multivariate/innovation/irf.jl",
+    "src/multivariate/lp/core.jl",
+    "src/multivariate/lp/fevd.jl",
+    "src/multivariate/lp/forecast.jl",
+    "src/multivariate/lp/gmm.jl",
+    "src/multivariate/lp/iv.jl",
+    "src/multivariate/lp/propensity.jl",
+    "src/multivariate/lp/smooth.jl",
+    "src/multivariate/lp/state.jl",
+    "src/multivariate/lp/types.jl",
+    "src/multivariate/lp/types_variants.jl",
+    "src/multivariate/lp/weak_iv.jl",
+    "src/multivariate/nongaussian/gmm.jl",
+    "src/multivariate/nongaussian/heteroskedastic.jl",
+    "src/multivariate/nongaussian/hypothesis.jl",
+    "src/multivariate/nongaussian/ica.jl",
+    "src/multivariate/nongaussian/lanne_luoto_gmm.jl",
+    "src/multivariate/nongaussian/lanne_luoto_moments.jl",
+    "src/multivariate/nongaussian/lewis_tvv.jl",
+    "src/multivariate/nongaussian/lms.jl",
+    "src/multivariate/nongaussian/ml.jl",
+    "src/multivariate/nongaussian/shared.jl",
+    "src/multivariate/nongaussian/sv_svar.jl",
+    "src/multivariate/nongaussian/tests.jl",
+    "src/multivariate/nongaussian/tvv_common.jl",
+    "src/multivariate/nowcast/bridge.jl",
+    "src/multivariate/nowcast/bvar_nowcast.jl",
+    "src/multivariate/nowcast/dfm.jl",
+    "src/multivariate/nowcast/forecast.jl",
+    "src/multivariate/nowcast/kalman_missing.jl",
+    "src/multivariate/nowcast/news.jl",
+    "src/multivariate/nowcast/types.jl",
+    "src/multivariate/pvar/analysis.jl",
+    "src/multivariate/pvar/bootstrap.jl",
+    "src/multivariate/pvar/estimation.jl",
+    "src/multivariate/pvar/instruments.jl",
+    "src/multivariate/pvar/selection.jl",
+    "src/multivariate/pvar/transforms.jl",
+    "src/multivariate/pvar/types.jl",
+    "src/multivariate/svar/ab.jl",
+    "src/multivariate/svar/arias.jl",
+    "src/multivariate/svar/identification.jl",
+    "src/multivariate/svar/maxshare.jl",
+    "src/multivariate/svar/robust_bayes.jl",
+    "src/multivariate/svar/uhlig.jl",
+    "src/multivariate/svarma/blaschke.jl",
+    "src/multivariate/svarma/gmm_2sls.jl",
+    "src/multivariate/svarma/ml.jl",
+    "src/multivariate/svarma/schur_filter.jl",
+    "src/multivariate/svarma/tests.jl",
+    "src/multivariate/svarma/types.jl",
+    "src/multivariate/var/conditional_forecast.jl",
+    "src/multivariate/var/estimation.jl",
+    "src/multivariate/var/qvar.jl",
+    "src/multivariate/var/types.jl",
+    "src/multivariate/var/utils.jl",
+    "src/multivariate/vecm/analysis.jl",
+    "src/multivariate/vecm/estimation.jl",
+    "src/multivariate/vecm/forecast.jl",
+    "src/multivariate/vecm/granger.jl",
+    "src/multivariate/vecm/svec.jl",
+    "src/multivariate/vecm/types.jl",
+]
+Order   = [:module, :constant, :type, :function, :macro]
 Private = false
 ```
 
----
+## Module-Public API
 
-## VECM Models
-
-`VECMModel` stores estimated Vector Error Correction Model parameters (``\alpha``, ``\beta``, ``\Gamma``, ``\mu``, ``\Sigma``), cointegrating rank, and test diagnostics. It supports the dynamic property `m.eigenvalues`, which delegates to `m.johansen_result.eigenvalues` to expose the ordered eigenvalues from Johansen reduced-rank regression.
-
-`VECMRestrictionTest` holds log-likelihood ratio test statistics, degrees of freedom, and refitted models under restrictions on ``\beta`` (`test_beta_restriction`), ``\alpha`` (`test_alpha_restriction`), weak exogeneity (`test_weak_exogeneity`), known ``\beta`` (`test_known_beta`), and joint restrictions (`test_joint_restriction`). For Johansen Cases 2 and 4, restrictions on ``\beta`` automatically embed into ``(n+1)``-space via ``H^* = [H \; 0; 0 \; 1]``, leaving restricted deterministic terms unconstrained and preserving ``\mathrm{df} = r(n-s)``.
-
-```@docs
-VECMModel
-VECMForecast
-VECMGrangerResult
-VECMRestrictionTest
-```
-
----
-
-## Analysis Result Types
-
-```@docs
-AbstractAnalysisResult
-AbstractFrequentistResult
-AbstractBayesianResult
-```
-
----
-
-## Impulse Response and FEVD
-
-```@docs
-ImpulseResponse
-BayesianImpulseResponse
-AbstractImpulseResponse
-FEVD
-BayesianFEVD
-AbstractFEVD
-```
-
----
-
-## Historical Decomposition
-
-```@docs
-HistoricalDecomposition
-BayesianHistoricalDecomposition
-AbstractHistoricalDecomposition
-```
-
----
-
-## Factor Model Types
-
-```@docs
-FactorModel
-DynamicFactorModel
-GeneralizedDynamicFactorModel
-QuantileFactorModel
-QFMICResult
-QuantileFactorGrid
-QFMSpanningResult
-QFMLoadingConstancyTest
-GrowthAtRiskResult
-CointegratedGDFM
-BandPassGDFMResult
-EurocoinResult
-SpectralFEVDResult
-TimeVaryingGDFM
-GDFMNowcastResult
-FHLZModel
-FactorForecast
-AbstractFactorModel
-```
-
----
-
-## Local Projection Types
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["lp/types.jl"]
-Order   = [:type]
-```
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["lp/types_variants.jl"]
-Order   = [:type]
-```
-
----
-
-## Prior Types
-
-```@docs
-MinnesotaHyperparameters
-AbstractPrior
-```
-
----
-
-## Bayesian Posterior Types
-
-```@docs
-BVARPosterior
-TVPVARPosterior
-MFVARPosterior
-GLPHyperparameters
-```
-
-### Time-Varying Parameter VAR
-
-```@docs
-estimate_tvpvar
-volatility_path
-irf(::TVPVARPosterior{T}, ::Int) where {T<:AbstractFloat}
-```
-
-### Mixed-Frequency VAR
-
-```@docs
-estimate_mfvar
-latent_path
-irf(::MFVARPosterior, ::Int)
-forecast(::MFVARPosterior, ::Int)
-```
-
-### Hyperparameter Selection
-
-```@docs
-optimize_hyperparameters_glp
-```
-
----
-
-## Forecast Types
-
-```@docs
-AbstractForecastResult
-VARForecast
-BVARForecast
-ConditionalForecast
-ForecastCondition
-```
-
-### Conditional Forecasting
-
-```@docs
-conditional_forecast
-forecast_condition
-```
-
----
-
-## FAVAR Models
-
-```@docs
-FAVARModel
-BayesianFAVAR
-QuantileFAVAR
-VBQuantileFAVAR
-```
-
----
-
-## Structural DFM
-
-```@docs
-StructuralDFM
-```
-
----
-
-## VAR Estimation
-
-### Frequentist Estimation
-
-Reduced-form estimation, lag-order selection, forecasting, and the `StatsAPI` accessors
-defined for `VARModel`.
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["src/var/estimation.jl"]
-Order   = [:function]
-Private = false
-```
-
-### Bayesian Estimation
-
-Posterior sampling, posterior summary models, and predictive simulation for the BVAR.
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["src/bvar/estimation.jl"]
-Order   = [:function]
-Private = false
-```
-
-### Forecast Accessors
-
-```@docs
-point_forecast
-forecast_horizon
-lower_bound
-upper_bound
-```
-
-### Prior Specification
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["bvar/priors.jl"]
-Order   = [:function]
-```
-
-### VECM Estimation
-
-`estimate_vecm` supports automatic rank selection via the Johansen trace test (`rank=:auto`) or explicit rank specification, and all five Johansen (1995) deterministic specifications via integer IDs (`1:5`) or symbols:
-- Case 1: `1` or `:none` (no deterministic terms)
-- Case 2: `2`, `:constant`, or `:restricted_constant` (restricted intercept in ``\beta``; default)
-- Case 3: `3`, `:unrestricted_constant`, or `:drift` (unrestricted constant in VAR)
-- Case 4: `4`, `:trend`, or `:restricted_trend` (restricted linear trend in ``\beta``)
-- Case 5: `5` or `:unrestricted_trend` (unrestricted trend in VAR)
-
-```@docs
-estimate_vecm
-to_var
-select_vecm_rank
-cointegrating_rank
-granger_causality_vecm
-```
-
-### VECM Analysis and Forecasting
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["vecm/analysis.jl", "vecm/forecast.jl"]
-Order   = [:function]
-Private = false
-```
-
----
-
-## Innovation Accounting
-
-### Impulse Response Functions
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["core/irf.jl"]
-Order   = [:function]
-Private = false
-```
-
-### Forecast Error Variance Decomposition
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["core/fevd.jl"]
-Order   = [:function]
-Private = false
-```
-
-### Historical Decomposition
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["core/hd.jl"]
-Order   = [:function]
-Private = false
-```
-
-### Summary Tables
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["summary.jl"]
-Order   = [:function]
-```
-
----
-
-## Local Projections
-
-### Core LP Estimation and Covariance
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["lp/core.jl"]
-Order   = [:function]
-```
-
-### LP-IV (Stock & Watson 2018)
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["lp/iv.jl"]
-Order   = [:function]
-```
-
-### LP-IV Weak-Instrument-Robust Inference
-
-```@docs
-montiel_olea_pflueger_f
-lp_iv_ar_band
-MontielOleaPfluegerF
-LPIVARBand
-```
-
-### Smooth LP (Barnichon & Brownlees 2019)
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["lp/smooth.jl"]
-Order   = [:function]
-```
-
-### State-Dependent LP (Auerbach & Gorodnichenko 2013)
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["lp/state.jl"]
-Order   = [:function]
-Private = false
-```
-
-### Propensity Score LP (Angrist et al. 2018)
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["lp/propensity.jl"]
-Order   = [:function]
-```
-
-### LP Forecasting
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["lp/forecast.jl"]
-Order   = [:function]
-Private = false
-```
-
-### LP-FEVD (Gorodnichenko & Lee 2019)
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["lp/fevd.jl"]
-Order   = [:function]
-Private = false
-```
-
----
-
-## Factor Models
-
-### Static Factor Model
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["factor/static.jl"]
-Order   = [:function]
-Private = false
-```
-
-### Dynamic Factor Model
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["factor/dynamic.jl"]
-Order   = [:function]
-Private = false
-```
-
-### Generalized Dynamic Factor Model
-
-```@docs
-HallinLiskaResult
-BaiNgQResult
-AmengualWatsonResult
-OnatskiQTestResult
-AhnHorensteinResult
-OnatskiEDResult
-```
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["factor/generalized.jl", "factor/fhlz.jl", "factor/selection.jl", "factor/gdfm_i1.jl", "factor/bandpass.jl", "factor/tv_gdfm.jl"]
-Order   = [:function]
-Private = false
-```
-
-### Quantile Factor Model
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["factor/quantile.jl", "factor/quantile_forecast.jl"]
-Order   = [:function]
-Private = false
-```
-
----
-
-## FAVAR
-
-```@docs
-estimate_favar
-favar_panel_irf
-favar_panel_forecast
-```
-
-### FAVAR/SDFM Structural Analysis
-
-```@docs
-irf(::FAVARModel{T}, ::Int) where {T}
-irf(::BayesianFAVAR{T}, ::Int) where {T}
-irf(::StructuralDFM{T}, ::Int) where {T}
-fevd(::FAVARModel{T}, ::Int) where {T}
-fevd(::BayesianFAVAR{T}, ::Int) where {T}
-fevd(::StructuralDFM{T}, ::Int) where {T}
-historical_decomposition(::StructuralDFM{T}) where {T}
-historical_decomposition(::GeneralizedDynamicFactorModel{T}) where {T}
-forecast(::FAVARModel{T}, ::Int) where {T}
-```
-
-### Quantile VAR and Quantile FAVAR
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["var/qvar.jl", "favar/qfavar.jl"]
-Order   = [:function]
-Private = false
-```
-
----
-
-## Structural Dynamic Factor Models
-
-```@docs
-estimate_structural_dfm
-sdfm_panel_irf
-varindex
-structural_shocks
-forecast(::StructuralDFM{T}, ::Int) where {T<:AbstractFloat}
-is_stable(::StructuralDFM)
-MacroEconometricModels.StatsAPI.predict(::StructuralDFM)
-MacroEconometricModels.StatsAPI.residuals(::StructuralDFM)
-MacroEconometricModels.StatsAPI.coef(::StructuralDFM)
-```
-
----
-
-## Multivariate GARCH
-
-```@docs
-AbstractMGARCHModel
-```
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["mgarch/types.jl", "mgarch/ccc.jl", "mgarch/dcc.jl", "mgarch/bekk.jl", "mgarch/forecast.jl"]
-Private = false
-```
-
----
-
-## Cointegrating Regression
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["cointreg/types.jl", "cointreg/fmols.jl", "cointreg/ccr.jl", "cointreg/dols.jl", "cointreg/panel.jl"]
-Private = false
-```
-
----
-
-## Systems of Equations (SUR / 3SLS)
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["system/types.jl", "system/sur.jl", "system/threesls.jl"]
-Private = false
-```
-
----
-
-## Autoregressive Distributed Lag (ARDL)
-
-```@autodocs
-Modules = [MacroEconometricModels]
-Pages   = ["ardl/types.jl", "ardl/estimation.jl", "ardl/bounds.jl", "ardl/nardl.jl", "ardl/pmg.jl"]
-```
+All public bindings in `src/multivariate/` are exported into `MacroEconometricModels` and documented under **Exported Public API** above.

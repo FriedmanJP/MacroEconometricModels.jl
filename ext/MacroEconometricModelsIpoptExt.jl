@@ -23,7 +23,7 @@ import MacroEconometricModels: _build_ss_objective, _build_ss_nlcon,
 # =============================================================================
 
 function MacroEconometricModels._jump_compute_steady_state(
-        spec::MacroEconometricModels.ModelSpec{T},
+        spec::MacroEconometricModels._CompiledSpec{T},
         constraints::Vector;
         initial_guess::Union{Nothing,AbstractVector}=nothing) where {T}
 
@@ -90,7 +90,7 @@ end
 # =============================================================================
 
 function MacroEconometricModels._jump_perfect_foresight(
-        spec::MacroEconometricModels.ModelSpec{FT},
+        spec::MacroEconometricModels._CompiledSpec{FT},
         T_periods::Int,
         shocks::Matrix{FT},
         constraints::Vector) where {FT}

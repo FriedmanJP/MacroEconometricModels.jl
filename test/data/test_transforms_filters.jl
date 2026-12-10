@@ -1,0 +1,324 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
+using DataFrames
+using MacroEconometricModels
+using Random
+using Statistics
+using Test
+
+const _MEM_TF = MacroEconometricModels
+
+@testset "Data Transformations & Filters" begin
+
+    # =========================================================================
+    # 1. apply_tcode & inverse_tcode (Codes 1-7)
+    # =========================================================================
+    @testset "Transformations (apply_tcode & inverse_tcode)" begin
+        @testset "Vector apply_tcode codes 1-7 & validation" begin
+            y = [100.0, 102.0, 105.0, 103.0, 108.0, 110.0, 115.0, 112.0, 120.0, 125.0]
+            @test apply_tcode(y, 1) == y
+            d2 = apply_tcode(y, 2)
+            @test length(d2) == 9 && d2[1] ≈ 2.0
+            @test apply_tcode([1.0, 3.0, 6.0, 10.0], 2) ≈ [2.0, 3.0, 4.0]
+            @test length(apply_tcode(y, 3)) == 8
+            @test apply_tcode([1.0, 3.0, 6.0, 10.0, 15.0], 3) ≈ [1.0, 1.0, 1.0]
+            @test apply_tcode(y, 4) ≈ log.(y)
+            @test apply_tcode([1.0, exp(1.0), exp(2.0)], 4) ≈ [0.0, 1.0, 2.0]
+            d5 = apply_tcode(y, 5)
+            @test length(d5) == 9 && d5[1] ≈ log(102.0) - log(100.0)
+            @test apply_tcode([100.0, 110.0, 121.0], 5) ≈ [log(110 / 100), log(121 / 110)]
+            @test length(apply_tcode(y, 6)) == 8
+            @test length(apply_tcode(exp.([1.0, 2.0, 4.0, 7.0, 11.0]), 6)) == 3
+            @test length(apply_tcode(y, 7)) == 8
+            @test length(apply_tcode([100.0, 105.0, 112.0, 115.0], 7)) == 2
+
+            @test_throws ArgumentError apply_tcode(y, 0)
+            @test_throws ArgumentError apply_tcode(y, 8)
+            @test_throws DataValidationError apply_tcode([-1.0, 2.0, 3.0], 4)
+            @test_throws DataValidationError apply_tcode([0.0, 2.0], 5)
+        end
+
+        @testset "TimeSeriesData apply_tcode (per-var, uniform, convenience, demotion #588)" begin
+            rng = Xoshiro(7030)
+            d = TimeSeriesData(rand(rng, 50, 3) .+ 1.0; varnames=["a", "b", "c"])
+            d2 = apply_tcode(d, [5, 5, 1])
+            @test nobs(d2) == 49
+            @test nvars(d2) == 3
+            @test d2.tcode == [5, 5, 1]
+
+            d_u = apply_tcode(TimeSeriesData(rand(rng, 50, 2) .+ 1.0), 5)
+            @test nobs(d_u) == 49 && d_u.tcode == [5, 5]
+
+            d_noop = apply_tcode(d)  # default stored tcode = [1, 1, 1]
+            @test nobs(d_noop) == nobs(d)
+
+            @test_throws ArgumentError apply_tcode(TimeSeriesData(randn(rng, 50, 2)), [1])
+
+            # Convenience method using stored d.tcode (Issue #14)
+            tcodes = [5, 5, 1]
+            d_c = TimeSeriesData(rand(rng, 200, 3) .+ 1.0;
+                                 varnames=["GDP", "CPI", "FFR"], tcode=tcodes)
+            d_c1 = apply_tcode(d_c)
+            d_c2 = apply_tcode(d_c, tcodes)
+            @test d_c1 isa TimeSeriesData && d_c1.n_vars == 3 && d_c1.T_obs < d_c.T_obs
+            @test d_c1.data ≈ d_c2.data
+            @test d_c1.varnames == d_c2.varnames
+
+            # Non-positive column demoted from tcode 4 (#588)
+            X = hcat(rand(rng, 20) .+ 1.0, rand(rng, 20) .+ 1.0, rand(rng, 20) .+ 1.0)
+            X[7, 2] = 0.0   # kills tcode 4 on column 2
+            X[3, 3] = -1.5  # and on column 3
+            d_dem = TimeSeriesData(X; varnames=["a", "b", "c"], tcode=[1, 4, 4])
+            d_dem2 = _MEM_TF._suppress_warnings() do
+                apply_tcode(d_dem)
+            end
+            @test nobs(d_dem2) == 19
+            @test d_dem2.tcode == [1, 2, 2]
+            @test d_dem2.data[:, 1] ≈ X[2:end, 1]
+            @test d_dem2.data[:, 2] ≈ diff(X[:, 2])
+            @test all(isfinite, d_dem2.data)
+
+            d_dem3 = _MEM_TF._suppress_warnings() do
+                apply_tcode(TimeSeriesData(X; tcode=[1, 1, 1]), 4)
+            end
+            @test nobs(d_dem3) == 19 && d_dem3.tcode == [4, 2, 2]
+            @test d_dem3.data[:, 1] ≈ log.(X[2:end, 1])
+            d_dem4 = _MEM_TF._suppress_warnings() do
+                apply_tcode(TimeSeriesData(X[:, 2:3]; tcode=[1, 1]), [4, 1])
+            end
+            @test nobs(d_dem4) == 19 && d_dem4.tcode == [2, 1]
+        end
+
+        @testset "PanelData apply_tcode (per-var, uniform, mixed, second diff, metadata)" begin
+            rng = Xoshiro(7031)
+            df = DataFrame(id=repeat(1:3; inner=50), t=repeat(1:50, 3),
+                           x=rand(rng, 150) .+ 1.0, y=rand(rng, 150) .+ 1.0)
+            pd = xtset(df, :id, :t; desc="Test panel",
+                       vardesc=Dict("x" => "X variable", "y" => "Y variable"))
+            pd2 = apply_tcode(pd, [5, 5])
+            @test pd2 isa PanelData
+            @test ngroups(pd2) == 3 && nvars(pd2) == 2
+            @test pd2.tcode == [5, 5]
+            @test nobs(pd2) == 147 && isbalanced(pd2)
+
+            pd_u = apply_tcode(pd, 2)
+            @test pd_u isa PanelData && nobs(pd_u) == 147
+
+            pd_m = apply_tcode(pd, [5, 1])
+            @test nobs(pd_m) == 147 && pd_m.tcode == [5, 1]
+            @test desc(pd_m) == "Test panel"
+            @test vardesc(pd_m, "x") == "X variable"
+            @test vardesc(pd_m, "y") == "Y variable"
+            @test groups(pd_m) == ["1", "2", "3"]
+
+            pd_d2 = apply_tcode(pd, [6, 5])  # max_lost = 2 per group -> 3 * 48 = 144
+            @test nobs(pd_d2) == 144
+
+            @test_throws ArgumentError apply_tcode(pd, [1])
+        end
+
+        @testset "inverse_tcode round-trips (codes 1-7) & error paths" begin
+            y = [100.0, 102.0, 105.0, 103.0, 108.0]
+            @test inverse_tcode(y, 1) == y
+            @test inverse_tcode(apply_tcode(y, 2), 2; x_prev=[y[1]]) ≈ y[2:end]
+            @test inverse_tcode(apply_tcode(y, 3), 3; x_prev=y[1:2]) ≈ y[3:end]
+            @test inverse_tcode(apply_tcode(y, 4), 4) ≈ y
+            @test inverse_tcode(apply_tcode(y, 5), 5; x_prev=[y[1]]) ≈ y[2:end] atol=1e-10
+            @test inverse_tcode(apply_tcode(y, 6), 6; x_prev=y[1:2]) ≈ y[3:end] atol=1e-10
+            @test inverse_tcode(apply_tcode(y, 7), 7; x_prev=y[1:2]) ≈ y[3:end] atol=1e-10
+
+            @test_throws ArgumentError inverse_tcode(y, 0)
+            @test_throws ArgumentError inverse_tcode(y, 8)
+            for tc in (2, 3, 5, 6, 7)
+                @test_throws ArgumentError inverse_tcode([1.0, 2.0], tc)
+            end
+            @test_throws ArgumentError inverse_tcode(y, 2; x_prev=Float64[])
+            @test_throws ArgumentError inverse_tcode(y, 5; x_prev=Float64[])
+            for tc in (3, 6, 7)
+                @test_throws ArgumentError inverse_tcode([1.0], tc; x_prev=[1.0])
+            end
+        end
+
+        @testset "Float32 precision & PanelData effective_tcodes" begin
+            rng = Xoshiro(1013)
+            v32 = Float32.(abs.(randn(rng, 20)) .+ 2.0f0)
+            @test eltype(apply_tcode(v32, 5)) == Float32
+            @test eltype(inverse_tcode(apply_tcode(v32, 2), 2; x_prev=v32[1:1])) == Float32
+
+            ts32 = TimeSeriesData(Float32.(abs.(randn(rng, 30, 2)) .+ 2.0f0); varnames=["a", "b"])
+            @test eltype(apply_tcode(ts32, [5, 2]).data) == Float32
+            @test eltype(apply_filter(ts32, :hp).data) == Float32
+
+            mat32 = Float32.(abs.(randn(rng, 40, 2)) .+ 2.0f0)
+            mat32[5, 1] = Float32(-1.0)  # forces fallback 5 -> 2 on col 1
+            pd32 = PanelData{Float32}(mat32, ["a", "b"], Quarterly, [5, 1],
+                repeat(1:2; inner=20), repeat(1:20, 2), nothing, ["g1", "g2"],
+                2, 2, 40, true, "f32", Dict{String,String}(), Symbol[], nothing)
+            pd32_tc = _MEM_TF._suppress_warnings() do
+                apply_tcode(pd32, [5, 1])
+            end
+            @test eltype(pd32_tc.data) == Float32
+            @test pd32_tc.tcode == [2, 1]
+            @test eltype(apply_filter(pd32, :hp).data) == Float32
+        end
+    end
+
+    # =========================================================================
+    # 2. apply_filter & _filter_valid_range
+    # =========================================================================
+    @testset "apply_filter & _filter_valid_range" begin
+        @testset "TimeSeriesData single symbol filters" begin
+            rng = Xoshiro(42)
+            d = TimeSeriesData(cumsum(randn(rng, 200, 3); dims=1);
+                               varnames=["GDP", "CPI", "FFR"])
+
+            d_hp = apply_filter(d, :hp; component=:cycle)
+            @test d_hp isa TimeSeriesData
+            @test nobs(d_hp) == 200 && nvars(d_hp) == 3
+            @test varnames(d_hp) == ["GDP", "CPI", "FFR"]
+            @test abs(mean(d_hp.data[:, 1])) < 30.0
+
+            d_trend = apply_filter(d, :hp; component=:trend)
+            @test nobs(d_trend) == 200 && nvars(d_trend) == 3
+
+            d_ham = apply_filter(d, :hamilton; component=:cycle)
+            @test 150 < nobs(d_ham) < 200 && nvars(d_ham) == 3
+
+            d_bk = apply_filter(d, :baxter_king; component=:cycle)
+            @test nobs(d_bk) < 200 && nvars(d_bk) == 3
+
+            d_bhp = apply_filter(d, :boosted_hp; component=:cycle)
+            @test nobs(d_bhp) == 200 && nvars(d_bhp) == 3
+        end
+
+        @testset "Per-variable specs, pass-through, tuples & vars keyword" begin
+            rng = Xoshiro(43)
+            d = TimeSeriesData(cumsum(randn(rng, 200, 3); dims=1);
+                               varnames=["GDP", "CPI", "FFR"])
+
+            d_all = apply_filter(d, [:hp, :hp, :hp]; component=:cycle)
+            @test nobs(d_all) == 200 && nvars(d_all) == 3
+
+            d_pass = apply_filter(d, [:hp, nothing, :hp]; component=:cycle)
+            @test d_pass.data[:, 2] ≈ d.data[:, 2]
+
+            d_none = apply_filter(d, [nothing, nothing, nothing])
+            @test d_none.data ≈ d.data && nobs(d_none) == 200
+
+            d_tup = apply_filter(d, [(:hp, :trend), (:hp, :cycle), nothing])
+            @test nobs(d_tup) == 200 && nvars(d_tup) == 3
+
+            d_mixed = apply_filter(d, [:hp, :hamilton, nothing])
+            @test d_mixed isa TimeSeriesData && nvars(d_mixed) == 3
+
+            # vars keyword (String and Int)
+            d_vs = apply_filter(d, :hp; vars=["GDP", "CPI"], component=:cycle)
+            @test nobs(d_vs) == 200 && d_vs.data[:, 3] ≈ d.data[:, 3]
+
+            d_vi = apply_filter(d, :hp; vars=[1, 3], component=:cycle)
+            @test nobs(d_vi) == 200 && d_vi.data[:, 2] ≈ d.data[:, 2]
+
+            @test_throws ArgumentError apply_filter(d, :hp; vars=["nonexistent"])
+            @test_throws BoundsError apply_filter(d, :hp; vars=[0])
+            @test_throws BoundsError apply_filter(d, :hp; vars=[4])
+        end
+
+        @testset "Pre-computed results, common-range trimming, metadata & kwargs" begin
+            rng = Xoshiro(44)
+            vd = Dict("GDP" => "Real GDP", "CPI" => "Consumer prices")
+            d = TimeSeriesData(cumsum(randn(rng, 200, 2); dims=1);
+                               varnames=["GDP", "CPI"], frequency=Quarterly,
+                               time_index=collect(1:200), desc="Test data",
+                               vardesc=vd, source_refs=[:mccracken_ng2016])
+
+            # Pre-computed HP and Hamilton results
+            r_hp = filter_hp(d.data[:, 1])
+            d_pre1 = apply_filter(d, [r_hp, :hp]; component=:cycle)
+            @test nobs(d_pre1) == 200 && nvars(d_pre1) == 2
+
+            r_ham = filter_hamilton(d.data[:, 1])
+            d_pre2 = apply_filter(d, [r_ham, nothing])
+            @test nobs(d_pre2) < 200
+
+            # Mixed HP + Hamilton / HP + BK common range trimming
+            d_mh = apply_filter(d, [:hp, :hamilton]; component=:cycle)
+            @test nobs(d_mh) == length(filter_hamilton(d.data[:, 2]).valid_range)
+
+            d_mbk = apply_filter(d, [:hp, :baxter_king]; component=:cycle)
+            @test nobs(d_mbk) == length(filter_baxter_king(d.data[:, 2]).valid_range)
+
+            # Metadata propagation & time_index trimming
+            d_meta = apply_filter(d, :hp; component=:cycle)
+            @test desc(d_meta) == "Test data"
+            @test vardesc(d_meta, "GDP") == "Real GDP"
+            @test vardesc(d_meta, "CPI") == "Consumer prices"
+            @test d_meta.source_refs == [:mccracken_ng2016]
+            @test frequency(d_meta) == Quarterly
+            @test varnames(d_meta) == ["GDP", "CPI"]
+
+            d_tidx = apply_filter(d, :hamilton; component=:cycle)
+            @test d_tidx.time_index[1] > 1
+            @test d_tidx.time_index[end] == 200
+            @test length(d_tidx.time_index) == nobs(d_tidx)
+
+            # Single variable & kwargs forwarding
+            d1 = TimeSeriesData(cumsum(randn(rng, 200)); varname="GDP")
+            d1_f = apply_filter(d1, :hp; component=:cycle)
+            @test nobs(d1_f) == 200 && nvars(d1_f) == 1
+
+            d_def = apply_filter(d, :hp; component=:cycle)
+            d_sm = apply_filter(d, :hp; component=:cycle, lambda=100.0)
+            @test !(d_def.data[:, 1] ≈ d_sm.data[:, 1])
+
+            # Error cases
+            @test_throws ArgumentError apply_filter(d, :invalid_filter)
+            @test_throws ArgumentError apply_filter(d, [:hp])
+            @test_throws ArgumentError apply_filter(d, [:hp, :hp]; component=:invalid)
+        end
+
+        @testset "PanelData apply_filter" begin
+            rng = Xoshiro(45)
+            df = DataFrame(id=repeat(1:3; inner=100), t=repeat(1:100, 3),
+                           x=cumsum(randn(rng, 300)), y=cumsum(randn(rng, 300)))
+            pd = xtset(df, :id, :t; desc="Test panel",
+                       vardesc=Dict("x" => "X variable", "y" => "Y variable"))
+
+            pd_hp = apply_filter(pd, :hp; component=:cycle)
+            @test pd_hp isa PanelData
+            @test ngroups(pd_hp) == 3 && nvars(pd_hp) == 2
+            @test nobs(pd_hp) == 300 && isbalanced(pd_hp)
+            @test desc(pd_hp) == "Test panel"
+            @test vardesc(pd_hp, "x") == "X variable"
+            @test groups(pd_hp) == ["1", "2", "3"]
+
+            pd_ham = apply_filter(pd, :hamilton; component=:cycle)
+            @test pd_ham isa PanelData && nobs(pd_ham) < 300 && ngroups(pd_ham) == 3
+
+            pd_v = apply_filter(pd, :hp; vars=["x"], component=:cycle)
+            @test nvars(pd_v) == 2 && nobs(pd_v) == 300
+
+            pd_pv = apply_filter(pd, [:hp, nothing]; component=:cycle)
+            @test nvars(pd_pv) == 2 && nobs(pd_pv) == 300
+        end
+
+        @testset "_filter_valid_range dispatches" begin
+            rng = Xoshiro(7023)
+            y = cumsum(randn(rng, 200))
+
+            hp_r = filter_hp(y)
+            @test _MEM_TF._filter_valid_range(hp_r) == 1:hp_r.T_obs
+            ham_r = filter_hamilton(y)
+            @test _MEM_TF._filter_valid_range(ham_r) == ham_r.valid_range
+            bn_r = filter_beveridge_nelson(y)
+            @test _MEM_TF._filter_valid_range(bn_r) == 1:bn_r.T_obs
+            bk_r = filter_baxter_king(y)
+            @test _MEM_TF._filter_valid_range(bk_r) == bk_r.valid_range
+            bhp_r = filter_boosted_hp(y)
+            @test _MEM_TF._filter_valid_range(bhp_r) == 1:bhp_r.T_obs
+        end
+    end
+end

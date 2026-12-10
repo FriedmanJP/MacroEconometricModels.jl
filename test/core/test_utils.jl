@@ -9,7 +9,8 @@ using Test
 using LinearAlgebra
 using Statistics
 using Random
-using ForwardDiff
+
+const _MEM_U = MacroEconometricModels
 
 @testset "Utility Functions" begin
     rng = Xoshiro(12345)  # DGP-02: explicit rng
@@ -20,180 +21,85 @@ using ForwardDiff
 
     @testset "VAR Input Validation" begin
         # Valid inputs return false (short-circuit && evaluation)
-        @test MacroEconometricModels.validate_var_inputs(100, 3, 2) == false
+        @test _MEM_U.validate_var_inputs(100, 3, 2) == false
 
         # Invalid lag order (p < 1)
-        @test_throws ArgumentError MacroEconometricModels.validate_var_inputs(100, 3, 0)
-        @test_throws ArgumentError MacroEconometricModels.validate_var_inputs(100, 3, -1)
+        @test_throws ArgumentError _MEM_U.validate_var_inputs(100, 3, 0)
+        @test_throws ArgumentError _MEM_U.validate_var_inputs(100, 3, -1)
 
         # Not enough observations
-        @test_throws ArgumentError MacroEconometricModels.validate_var_inputs(5, 3, 10)
-        @test_throws ArgumentError MacroEconometricModels.validate_var_inputs(3, 3, 2)
+        @test_throws ArgumentError _MEM_U.validate_var_inputs(5, 3, 10)
+        @test_throws ArgumentError _MEM_U.validate_var_inputs(5, 3, 5)
+        @test_throws ArgumentError _MEM_U.validate_var_inputs(3, 3, 2)
 
         # Invalid number of variables
-        @test_throws ArgumentError MacroEconometricModels.validate_var_inputs(100, 0, 2)
-        @test_throws ArgumentError MacroEconometricModels.validate_var_inputs(100, -1, 2)
+        @test_throws ArgumentError _MEM_U.validate_var_inputs(100, 0, 2)
+        @test_throws ArgumentError _MEM_U.validate_var_inputs(100, -1, 2)
 
         # Edge case: minimum valid
-        @test MacroEconometricModels.validate_var_inputs(4, 1, 2; min_obs_factor=1) == false
+        @test _MEM_U.validate_var_inputs(4, 1, 2; min_obs_factor=1) == false
     end
 
     @testset "Factor Model Input Validation" begin
         # Valid inputs return false (short-circuit && evaluation)
-        @test MacroEconometricModels.validate_factor_inputs(100, 50, 5) == false
+        @test _MEM_U.validate_factor_inputs(100, 50, 5) == false
+        @test _MEM_U.validate_factor_inputs(100, 10, 5) == false
 
         # Invalid r (too small)
-        @test_throws ArgumentError MacroEconometricModels.validate_factor_inputs(100, 50, 0)
+        @test_throws ArgumentError _MEM_U.validate_factor_inputs(100, 50, 0)
+        @test_throws ArgumentError _MEM_U.validate_factor_inputs(100, 10, 0)
 
         # Invalid r (too large)
-        @test_throws ArgumentError MacroEconometricModels.validate_factor_inputs(100, 50, 60)
-        @test_throws ArgumentError MacroEconometricModels.validate_factor_inputs(50, 100, 60)
+        @test_throws ArgumentError _MEM_U.validate_factor_inputs(100, 50, 60)
+        @test_throws ArgumentError _MEM_U.validate_factor_inputs(50, 100, 60)
+        @test_throws ArgumentError _MEM_U.validate_factor_inputs(100, 10, 11)
 
         # Edge case: r = min(T, N)
-        @test MacroEconometricModels.validate_factor_inputs(100, 50, 50) == false
+        @test _MEM_U.validate_factor_inputs(100, 50, 50) == false
     end
 
     @testset "Dynamic Factor Model Input Validation" begin
         # Valid inputs return false (short-circuit && evaluation)
-        @test MacroEconometricModels.validate_dynamic_factor_inputs(100, 50, 5, 2) == false
+        @test _MEM_U.validate_dynamic_factor_inputs(100, 50, 5, 2) == false
 
         # Invalid p (too small)
-        @test_throws ArgumentError MacroEconometricModels.validate_dynamic_factor_inputs(100, 50, 5, 0)
+        @test_throws ArgumentError _MEM_U.validate_dynamic_factor_inputs(100, 50, 5, 0)
+        @test_throws ArgumentError _MEM_U.validate_dynamic_factor_inputs(100, 10, 5, 0)
 
         # Invalid p (too large relative to T - r)
-        @test_throws ArgumentError MacroEconometricModels.validate_dynamic_factor_inputs(20, 50, 5, 15)
+        @test_throws ArgumentError _MEM_U.validate_dynamic_factor_inputs(20, 50, 5, 15)
+        @test_throws ArgumentError _MEM_U.validate_dynamic_factor_inputs(100, 10, 5, 96)
     end
 
     @testset "Generic Validators" begin
         # validate_positive - returns false when valid (short-circuit && with false condition)
-        @test MacroEconometricModels.validate_positive(1.0, "test") == false
-        @test MacroEconometricModels.validate_positive(0.001, "test") == false
-        @test_throws ArgumentError MacroEconometricModels.validate_positive(0.0, "test")
-        @test_throws ArgumentError MacroEconometricModels.validate_positive(-1.0, "test")
+        @test _MEM_U.validate_positive(1.0, "test") == false
+        @test _MEM_U.validate_positive(0.001, "test") == false
+        @test_throws ArgumentError _MEM_U.validate_positive(0.0, "test")
+        @test_throws ArgumentError _MEM_U.validate_positive(-1.0, "test")
 
         # validate_in_range - returns false when valid
-        @test MacroEconometricModels.validate_in_range(0.5, "test", 0.0, 1.0) == false
-        @test MacroEconometricModels.validate_in_range(0.0, "test", 0.0, 1.0) == false
-        @test MacroEconometricModels.validate_in_range(1.0, "test", 0.0, 1.0) == false
-        @test_throws ArgumentError MacroEconometricModels.validate_in_range(-0.1, "test", 0.0, 1.0)
-        @test_throws ArgumentError MacroEconometricModels.validate_in_range(1.1, "test", 0.0, 1.0)
+        @test _MEM_U.validate_in_range(0.5, "test", 0.0, 1.0) == false
+        @test _MEM_U.validate_in_range(0.0, "test", 0.0, 1.0) == false
+        @test _MEM_U.validate_in_range(1.0, "test", 0.0, 1.0) == false
+        @test_throws ArgumentError _MEM_U.validate_in_range(-0.1, "test", 0.0, 1.0)
+        @test_throws ArgumentError _MEM_U.validate_in_range(1.1, "test", 0.0, 1.0)
+        @test_throws ArgumentError _MEM_U.validate_in_range(2.0, "test", 0.0, 1.0)
 
         # validate_option - returns false when valid
-        @test MacroEconometricModels.validate_option(:foo, "test", (:foo, :bar, :baz)) == false
-        @test_throws ArgumentError MacroEconometricModels.validate_option(:invalid, "test", (:foo, :bar))
+        @test _MEM_U.validate_option(:foo, "test", (:foo, :bar, :baz)) == false
+        @test_throws ArgumentError _MEM_U.validate_option(:invalid, "test", (:foo, :bar))
+        @test_throws ArgumentError _MEM_U.validate_option(:bad, "test", (:a, :b, :c))
     end
 
-    # ==========================================================================
-    # Matrix Utility Tests
-    # ==========================================================================
-
-    @testset "Robust Inverse" begin
-        # Regular invertible matrix
-        A = [1.0 0.5; 0.5 1.0]
-        A_inv = MacroEconometricModels.robust_inv(A)
-        @test A * A_inv ≈ I(2) atol=1e-10
-
-        # Near-singular matrix (should use pseudo-inverse)
-        B = [1.0 1.0; 1.0 1.0 + 1e-12]
-        B_inv = MacroEconometricModels.robust_inv(B)
-        # T159: kept — near-singular fallback smoke; exact-inverse pins live in well-conditioned testsets.
-        @test all(isfinite.(B_inv))
-
-        # Integer matrix (should convert to float)
-        C = [2 1; 1 2]
-        C_inv = MacroEconometricModels.robust_inv(C)
-        @test C_inv isa Matrix{Float64}
-        @test Float64.(C) * C_inv ≈ I(2) atol=1e-10
-    end
-
-    @testset "robust_inv near-singular guard + narrowed catch (T056)" begin
-        # (1) benign matrix ⇒ returns the raw inverse, emits no warning
-        A = [2.0 1.0; 1.0 2.0]
-        @test_nowarn MacroEconometricModels.robust_inv(A)
-        @test MacroEconometricModels.robust_inv(A) == inv(A)
-
-        # (2) invertible-but-near-singular (κ≈4e14 ≫ 1/sqrt(eps)) ⇒ pinv at rtol=sqrt(eps)
-        B = [1.0 1.0; 1.0 1.0 + 1e-14]
-        @test MacroEconometricModels.robust_inv(B; silent=true) == pinv(B; rtol=sqrt(eps(Float64)))
-
-        # (3) rcond_tol=0 disables the guard ⇒ raw inverse even when near-singular
-        @test MacroEconometricModels.robust_inv(B; rcond_tol=0.0) == inv(B)
-
-        # (4) exactly singular ⇒ narrowed catch path ⇒ finite pinv
-        C = [1.0 2.0; 2.0 4.0]
-        @test all(isfinite, MacroEconometricModels.robust_inv(C; silent=true))
-        @test MacroEconometricModels.robust_inv(C; silent=true) ≈ [0.04 0.08; 0.08 0.16]  # T159: pinv of [1 2; 2 4] = C/25 (exact)
-    end
-
-    @testset "Safe Cholesky Decomposition" begin
-        # Positive definite matrix
-        A_pd = [4.0 2.0; 2.0 3.0]
-        L = MacroEconometricModels.safe_cholesky(A_pd)
-        @test L * L' ≈ A_pd atol=1e-10
-        @test istril(L)
-
-        # Nearly positive semi-definite (needs jitter)
-        eigenvals = [1.0, 1e-14]  # One very small eigenvalue
-        Q = qr(randn(rng, 2, 2)).Q
-        A_npsd = Q * Diagonal(eigenvals) * Q'
-        A_npsd = (A_npsd + A_npsd') / 2  # Ensure symmetric
-        L_npsd = MacroEconometricModels.safe_cholesky(A_npsd)
-        # T159: kept — jitter-path smoke on indefinite input; exact-Cholesky pins in well-conditioned testsets.
-        @test all(isfinite.(L_npsd))
-
-        # Custom jitter
-        A_custom = [1.0 0.9999; 0.9999 1.0]
-        L_custom = MacroEconometricModels.safe_cholesky(A_custom; jitter=1e-6)
-        # T159: kept — custom-jitter smoke; see above.
-        @test all(isfinite.(L_custom))
-    end
-
-    @testset "safe_cholesky scale-relative jitter (T057)" begin
-        # (1) small-magnitude rank-1 matrix ⇒ jitter ∝ scale (~1e-16), NOT the old fixed 1e-8
-        A = 1e-6 .* [1.0 1.0; 1.0 1.0]
-        L, j = MacroEconometricModels.safe_cholesky_jitter(A; silent=true)
-        @test 0 < j < 1e-12
-        @test j < 1e-8
-        @test norm(L * L' - A) < 1e-12
-        @test istril(L)
-
-        # (2) PD matrix ⇒ zero jitter, exact factor, wrapper agrees
-        B = [4.0 2.0; 2.0 3.0]
-        L2, j2 = MacroEconometricModels.safe_cholesky_jitter(B)
-        @test j2 == 0.0
-        @test L2 == cholesky(Hermitian(B)).L
-        @test MacroEconometricModels.safe_cholesky(B) == L2
-
-        # (3) equivariance: applied jitter scales with the matrix, j(c·M) == c·j(M)
-        M = [1.0 1.0; 1.0 1.0]
-        _, jM = MacroEconometricModels.safe_cholesky_jitter(M; silent=true)
-        c = 1e6
-        _, jcM = MacroEconometricModels.safe_cholesky_jitter(c .* M; silent=true)
-        @test jM > 0
-        @test jcM ≈ c * jM rtol = 1e-8
-    end
-
-    @testset "Safe Log Determinant" begin
-        # Regular positive definite matrix
-        A_pd = [4.0 2.0; 2.0 3.0]
-        ld = MacroEconometricModels.logdet_safe(A_pd)
-        @test ld ≈ log(det(A_pd)) atol=1e-10
-
-        # Nearly singular matrix
-        A_sing = [1.0 1.0; 1.0 1.0 + 1e-15]
-        ld_sing = MacroEconometricModels.logdet_safe(A_sing)
-        # T159: kept — disjunctive contract (finite, else honest -Inf) already encodes the fallback.
-        @test isfinite(ld_sing) || ld_sing == -Inf
-    end
-
-    @testset "logdet_safe pseudo-fallback warns (T062 C-13)" begin
-        # Indefinite matrix: logdet throws (log of negative), fallback keeps only the
-        # positive eigenvalue (+1) ⇒ log(1) = 0, and warns that the result is a pseudo-logdet.
-        A = [1.0 0.0; 0.0 -1.0]
-        @test MacroEconometricModels.logdet_safe(A) == 0.0
-        @test_logs (:warn,) match_mode = :any MacroEconometricModels.logdet_safe(A)
-        # PD matrix: exact logdet, no warning.
-        @test @test_nowarn(MacroEconometricModels.logdet_safe(Matrix{Float64}(I, 3, 3))) == 0.0
+    @testset "_validate_var_shock_indices" begin
+        vars = ["GDP", "CPI", "FFR"]
+        shocks = ["Shock 1", "Shock 2", "Shock 3"]
+        vi, si = _MEM_U._validate_var_shock_indices("GDP", "Shock 1", vars, shocks)
+        @test vi == 1
+        @test si == 1
+        @test_throws ArgumentError _MEM_U._validate_var_shock_indices("UNKNOWN", "Shock 1", vars, shocks)
+        @test_throws ArgumentError _MEM_U._validate_var_shock_indices("GDP", "UNKNOWN", vars, shocks)
     end
 
     # ==========================================================================
@@ -206,7 +112,7 @@ using ForwardDiff
         p = 2
         Y = randn(rng, T_obs, n)
 
-        Y_eff, X = MacroEconometricModels.construct_var_matrices(Y, p)
+        Y_eff, X = _MEM_U.construct_var_matrices(Y, p)
 
         # Check dimensions
         T_eff = T_obs - p
@@ -226,12 +132,17 @@ using ForwardDiff
 
         # Test with non-Float64 input
         Y_int = rand(rng, 1:10, 50, 2)
-        Y_eff_int, X_int = MacroEconometricModels.construct_var_matrices(Y_int, 1)
+        Y_eff_int, X_int = _MEM_U.construct_var_matrices(Y_int, 1)
         @test eltype(Y_eff_int) == Float64
         @test eltype(X_int) == Float64
 
+        Y_ones = ones(Int, 50, 3)
+        Y_eff_o, _ = _MEM_U.construct_var_matrices(Y_ones, 1)
+        @test eltype(Y_eff_o) == Float64
+
         # Test error for insufficient observations
-        @test_throws ArgumentError MacroEconometricModels.construct_var_matrices(Y[1:2, :], 3)
+        @test_throws ArgumentError _MEM_U.construct_var_matrices(Y[1:2, :], 3)
+        @test_throws ArgumentError _MEM_U.construct_var_matrices(randn(rng, 3, 2), 5)
     end
 
     @testset "AR Coefficient Extraction" begin
@@ -246,7 +157,7 @@ using ForwardDiff
         A3 = [0.0 0.05; 0.0 0.0]
         B = vcat([0.1 0.2], A1', A2', A3')
 
-        A_coeffs = MacroEconometricModels.extract_ar_coefficients(B, n, p)
+        A_coeffs = _MEM_U.extract_ar_coefficients(B, n, p)
 
         @test length(A_coeffs) == p
         for i in 1:p
@@ -255,6 +166,16 @@ using ForwardDiff
         @test A_coeffs[1] == A1
         @test A_coeffs[2] == A2
         @test A_coeffs[3] == A3
+
+        # Estimated 3-variable VAR(2) block recovery
+        Y3 = dgp_var(Xoshiro(8041); A=[0.5 0.1 0.0; 0.0 0.5 0.1; 0.0 0.0 0.5],
+                     B0=Matrix{Float64}(I, 3, 3), T=200).Y
+        m3 = estimate_var(Y3, 2)
+        c3 = _MEM_U.extract_ar_coefficients(m3.B, 3, 2)
+        @test length(c3) == 2
+        @test all(size(A) == (3, 3) for A in c3)
+        @test c3[1] == m3.B[2:4, :]'
+        @test c3[2] == m3.B[5:7, :]'
     end
 
     @testset "Companion Matrix Construction" begin
@@ -266,7 +187,7 @@ using ForwardDiff
              0.2 0.0;    # A2 row 1
              0.0 0.2]    # A2 row 2
 
-        F = MacroEconometricModels.companion_matrix(B, n, p)
+        F = _MEM_U.companion_matrix(B, n, p)
 
         @test size(F) == (n*p, n*p)
 
@@ -280,8 +201,18 @@ using ForwardDiff
 
         # Test VAR(1)
         B1 = [0.1 0.2; 0.5 0.3; 0.2 0.6]
-        F1 = MacroEconometricModels.companion_matrix(B1, 2, 1)
+        F1 = _MEM_U.companion_matrix(B1, 2, 1)
         @test size(F1) == (2, 2)
+
+        # 3-variable stable VAR(2) and VAR(1)
+        Y3 = dgp_var(Xoshiro(8040); A=[0.5 0.1 0.0; 0.0 0.5 0.1; 0.0 0.0 0.5],
+                     B0=Matrix{Float64}(I, 3, 3), T=200).Y
+        m2 = estimate_var(Y3, 2)
+        F2 = _MEM_U.companion_matrix(m2.B, 3, 2)
+        @test size(F2) == (6, 6)
+        @test all(abs.(eigvals(F2)) .< 1.0)
+        m1 = estimate_var(Y3, 1)
+        @test size(_MEM_U.companion_matrix(m1.B, 3, 1)) == (3, 3)
     end
 
     # ==========================================================================
@@ -295,14 +226,15 @@ using ForwardDiff
         sigma = 1.0
         y = dgp_arima(rng; phi=[rho], sigma=sigma, T=T_ar).y  # DGP-02 #791
 
-        ar_std = MacroEconometricModels.univariate_ar_variance(y)
+        ar_std = _MEM_U.univariate_ar_variance(y)
         @test ar_std > 0
         @test isapprox(ar_std, sigma, atol=0.3)  # Should be close to innovation std
 
         # Short series (< 3 observations) should return std
         y_short = [1.0, 2.0]
-        ar_std_short = MacroEconometricModels.univariate_ar_variance(y_short)
+        ar_std_short = _MEM_U.univariate_ar_variance(y_short)
         @test ar_std_short ≈ std(y_short)
+        @test ar_std_short > 0
     end
 
     # ==========================================================================
@@ -310,16 +242,19 @@ using ForwardDiff
     # ==========================================================================
 
     @testset "Default Name Generation" begin
-        var_names = MacroEconometricModels.default_var_names(3)
+        @test _MEM_U._default_names(3, "Var") == ["Var 1", "Var 2", "Var 3"]
+
+        var_names = _MEM_U.default_var_names(3)
         @test var_names == ["Var 1", "Var 2", "Var 3"]
 
-        var_names_custom = MacroEconometricModels.default_var_names(2; prefix="GDP")
+        var_names_custom = _MEM_U.default_var_names(2; prefix="GDP")
         @test var_names_custom == ["GDP 1", "GDP 2"]
+        @test _MEM_U.default_var_names(2; prefix="X") == ["X 1", "X 2"]
 
-        shock_names = MacroEconometricModels.default_shock_names(2)
+        shock_names = _MEM_U.default_shock_names(2)
         @test shock_names == ["Shock 1", "Shock 2"]
 
-        shock_names_custom = MacroEconometricModels.default_shock_names(3; prefix="MP")
+        shock_names_custom = _MEM_U.default_shock_names(3; prefix="MP")
         @test shock_names_custom == ["MP 1", "MP 2", "MP 3"]
     end
 
@@ -342,13 +277,12 @@ using ForwardDiff
         @test model isa VARModel
 
         # The estimated A1 block recovers the truth: max coefficient error bound
-        # 0.15 ≈ 5× the asymptotic SE ≈ 0.03 at T=800 (at T=200 the SE ≈ 0.06
-        # made the bound a 2.5σ coin flip); the lag-2 block is ≈ 0 (bound 0.2).
+        # 0.15 ≈ 5× the asymptotic SE ≈ 0.03 at T=800; lag-2 block is ≈ 0 (bound 0.2).
         @test maximum(abs, model.B[2:3, :]' - A1) < 0.15
         @test maximum(abs, model.B[4:5, :]) < 0.2
 
         # Check that the companion matrix is stable (eigenvalues < 1)
-        F = MacroEconometricModels.companion_matrix(model.B, n_int, p_int)
+        F = _MEM_U.companion_matrix(model.B, n_int, p_int)
         eigenvalues = eigvals(F)
         @test all(abs.(eigenvalues) .< 1.0)
     end
@@ -358,74 +292,53 @@ using ForwardDiff
 
         # Very small values
         Y_small = 1e-10 * randn(rng, 100, 2)
-        Y_eff, X = MacroEconometricModels.construct_var_matrices(Y_small, 2)
+        Y_eff, X = _MEM_U.construct_var_matrices(Y_small, 2)
         @test all(isfinite.(Y_eff))
         @test Y_eff == Y_small[3:end, :]  # T159: p=2 drops exactly 2 rows (exact slice identity)
-        @test all(isfinite.(X))  # T159: kept (lag/intercept block; shape covered by the slice identity)
+        @test all(isfinite.(X))
 
         # Very large values
         Y_large = 1e10 * randn(rng, 100, 2)
-        Y_eff_l, X_l = MacroEconometricModels.construct_var_matrices(Y_large, 2)
+        Y_eff_l, X_l = _MEM_U.construct_var_matrices(Y_large, 2)
         @test all(isfinite.(Y_eff_l))
-        @test Y_eff_l == Y_large[3:end, :]  # T159: exact slice identity (see above)
-        @test all(isfinite.(X_l))  # T159: kept (see above)
+        @test Y_eff_l == Y_large[3:end, :]
+        @test all(isfinite.(X_l))
 
         # Mixed scales
         Y_mixed = hcat(1e-8 * randn(rng, 100), 1e8 * randn(rng, 100))
-        Y_eff_m, X_m = MacroEconometricModels.construct_var_matrices(Y_mixed, 2)
+        Y_eff_m, X_m = _MEM_U.construct_var_matrices(Y_mixed, 2)
         @test all(isfinite.(Y_eff_m))
-        @test Y_eff_m == Y_mixed[3:end, :]  # T159: exact slice identity (see above)
-        @test all(isfinite.(X_m))  # T159: kept (see above)
+        @test Y_eff_m == Y_mixed[3:end, :]
+        @test all(isfinite.(X_m))
     end
 
-    # =================================================================
-    # NaN/Inf Validation (Issue #22)
-    # =================================================================
-    @testset "NaN/Inf Validation" begin
-        # Matrix with NaN
+    # ==========================================================================
+    # NaN/Inf & Constant-Series Validation (Issue #22, DIAG-04 #981)
+    # ==========================================================================
+
+    @testset "NaN/Inf and Constant-Series Validation" begin
         Y_nan = [1.0 2.0; NaN 4.0; 5.0 6.0]
-        @test_throws DataValidationError MacroEconometricModels._validate_data(Y_nan)
+        @test_throws DataValidationError _MEM_U._validate_data(Y_nan)
 
-        # Matrix with Inf
         Y_inf = [1.0 2.0; Inf 4.0; 5.0 6.0]
-        @test_throws DataValidationError MacroEconometricModels._validate_data(Y_inf)
+        @test_throws DataValidationError _MEM_U._validate_data(Y_inf)
 
-        # Vector with NaN
         y_nan = [1.0, NaN, 3.0]
-        @test_throws DataValidationError MacroEconometricModels._validate_data(y_nan)
+        @test_throws DataValidationError _MEM_U._validate_data(y_nan)
 
-        # Vector with Inf
         y_inf = [1.0, Inf, 3.0]
-        @test_throws DataValidationError MacroEconometricModels._validate_data(y_inf)
+        @test_throws DataValidationError _MEM_U._validate_data(y_inf)
 
-        # Clean data should pass without error
         Y_clean = randn(rng, 10, 3)
-        @test MacroEconometricModels._validate_data(Y_clean) === nothing
+        @test _MEM_U._validate_data(Y_clean) === nothing
 
         y_clean = randn(rng, 10)
-        @test MacroEconometricModels._validate_data(y_clean) === nothing
-    end
+        @test _MEM_U._validate_data(y_clean) === nothing
 
-    # =================================================================
-    # safe_cholesky Warning (Issue #23)
-    # =================================================================
-    @testset "safe_cholesky Warning" begin
-        # Nearly singular matrix that needs jitter
-        A = [1.0 1.0; 1.0 1.0]  # singular, rank-1
-        # @test_logs (not @test_warn): the jitter warning carries maxlog=3 on
-        # the shared global logger, and earlier warnings from anywhere in the
-        # threaded suite exhaust that budget, after which fd-capture sees
-        # nothing. @test_logs installs a fresh logger, so it always matches.
-        L = @test_logs (:warn, r"required jitter") MacroEconometricModels.safe_cholesky(A)
-        @test size(L) == (2, 2)
-        # T159: kept — jitter-warning-path smoke; finiteness is the contract.
-        @test all(isfinite.(L))
-
-        # Well-conditioned matrix — no warning
-        B = [2.0 0.5; 0.5 2.0]
-        L2 = MacroEconometricModels.safe_cholesky(B)
-        @test size(L2) == (2, 2)
-        @test L2 * L2' ≈ B atol=1e-10
+        # _validate_nonconstant_series (DIAG-04 #981)
+        @test _MEM_U._validate_nonconstant_series([1.0, 2.0, 3.0], "test_fn") === nothing
+        @test_throws DataValidationError _MEM_U._validate_nonconstant_series(ones(50), "test_fn")
+        @test_throws DataValidationError _MEM_U._validate_nonconstant_series(fill(-3.5, 20), "test_fn")
     end
 
     @testset "#758 @float_fallback MethodError instead of StackOverflow" begin
@@ -435,39 +348,87 @@ using ForwardDiff
         m = estimate_var(Yi, 1)
         @test m isa VARModel
         @test eltype(m.Y) === Float64
+
+        Y_int = [1 2; 3 4; 5 6; 7 8; 9 10; 11 12; 13 14; 15 16; 17 18; 19 20]
+        Y_big = vcat(Y_int, Y_int, Y_int, Y_int, Y_int)
+        m2 = estimate_var(Y_big, 1)
+        @test m2 isa VARModel{Float64}
     end
 
-    @testset "DIAG-04 (#981) ForwardDiff Dual safe_cholesky + _validate_nonconstant_series" begin
-        # 1. Positive-definite Dual matrix: exact Jacobian vs central finite differences
-        f_chol(v) = vec(MacroEconometricModels.safe_cholesky([v[1] v[2]; v[2] v[3]]))
-        x0 = [4.0, 1.2, 3.0]
-        J_ad = ForwardDiff.jacobian(f_chol, x0)
-        h = 1e-6
-        J_fd = hcat([(f_chol(x0 .+ h .* e) .- f_chol(x0 .- h .* e)) ./ (2h) for e in ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0])]...)
-        @test J_ad ≈ J_fd atol = 1e-8
+    # ==========================================================================
+    # Display Formatting & Backend Helpers (src/core/display.jl)
+    # ==========================================================================
 
-        # 2. Rank-deficient PSD Dual matrix succeeds with dual-preserving jitter
-        f_psd(v) = MacroEconometricModels.safe_cholesky([v[1]^2 v[1]*v[2]; v[1]*v[2] v[2]^2]; silent=true)
-        res_dual = ForwardDiff.jacobian(v -> vec(f_psd(v)), [1.0, 1.0])
-        @test all(isfinite, res_dual)
-        L_psd = @test_logs (:warn, r"required jitter") MacroEconometricModels.safe_cholesky(
-            ForwardDiff.Dual.(Float64[1.0 1.0; 1.0 1.0], Ref(ForwardDiff.Partials((1.0, 0.0)))); silent=false)
-        @test all(x -> isfinite(ForwardDiff.value(x)) && all(isfinite, ForwardDiff.partials(x)), L_psd)
-
-        # 3. Indefinite Dual matrix throws SingularSystemError with cond
-        A_bad = ForwardDiff.Dual.(Float64[-10.0 0.0; 0.0 -10.0], Ref(ForwardDiff.Partials((1.0,))))
-        err = try
-            MacroEconometricModels.safe_cholesky(A_bad; silent=true)
-            nothing
-        catch e
-            e
+    @testset "Display formatting helpers" begin
+        # _fmt returns a fixed-decimal String (S2/T163)
+        @test _MEM_U._fmt(3.14159) isa String
+        @test _MEM_U._fmt(3.14159) == "3.1416"
+        @test _MEM_U._fmt(3.14159; digits=2) == "3.14"
+        # fixed decimals + -0.0 normalization (aligned columns, no signed zero)
+        @test _MEM_U._fmt(-0.0) == "0.0000"
+        @test _MEM_U._fmt(1.0) == "1.0000"
+        @test _MEM_U._fmt(0.973) == "0.9730"
+        @test _MEM_U._fmt(0.07) == "0.0700"
+        @test _MEM_U._fmt(-0.001; digits=2) == "0.00"      # signed sub-threshold zero stripped
+        # scientific fallback for tiny/huge magnitudes (never collapse to 0.0000 or a raw run)
+        @test occursin("e", _MEM_U._fmt(1e-9))
+        @test _MEM_U._fmt(1e-9) != "0.0000"
+        let bignum = _MEM_U._fmt(4.72533e114)
+            @test length(bignum) < 12 && occursin("e+11", bignum)
+            @test bignum != "4.72533e114"
         end
-        @test err isa SingularSystemError
-        @test err.cond !== nothing && err.cond ≈ 1.0
+        # non-finite
+        @test _MEM_U._fmt(NaN) == "NaN"
+        @test _MEM_U._fmt(Inf) == "Inf"
+        @test _MEM_U._fmt(-Inf) == "-Inf"
 
-        # 4. _validate_nonconstant_series
-        @test MacroEconometricModels._validate_nonconstant_series([1.0, 2.0, 3.0], "test_fn") === nothing
-        @test_throws DataValidationError MacroEconometricModels._validate_nonconstant_series(ones(50), "test_fn")
-        @test_throws DataValidationError MacroEconometricModels._validate_nonconstant_series(fill(-3.5, 20), "test_fn")
+        # _fmt_pct returns a string with %
+        @test occursin("%", _MEM_U._fmt_pct(0.5))
+
+        # _format_pvalue (fixed 4-decimal thresholds: <0.0001 and >0.9999)
+        @test _MEM_U._format_pvalue(0.00005) == "<0.0001"
+        @test _MEM_U._format_pvalue(0.0001) == "0.0001"
+        @test _MEM_U._format_pvalue(0.5) == "0.5000"
+        @test _MEM_U._format_pvalue(0.9999) == "0.9999"
+        @test _MEM_U._format_pvalue(0.99999) == ">0.9999"
+
+        # _significance_stars
+        @test _MEM_U._significance_stars(0.001) == "***"
+        @test _MEM_U._significance_stars(0.04) == "**"
+        @test _MEM_U._significance_stars(0.08) == "*"
+        @test _MEM_U._significance_stars(0.5) == ""
+    end
+
+    @testset "Display backend management" begin
+        orig = _MEM_U.get_display_backend()
+        @test orig == :text
+
+        _MEM_U.with_display_backend(:latex) do
+            @test _MEM_U.get_display_backend() == :latex
+        end
+        _MEM_U.with_display_backend(:html) do
+            @test _MEM_U.get_display_backend() == :html
+        end
+
+        @test _MEM_U.get_display_backend() == :text
+    end
+
+    @testset "_select_horizons and _matrix_table" begin
+        h_default = _MEM_U._select_horizons(20)
+        @test h_default isa Vector{Int}
+        @test all(h <= 20 for h in h_default)
+
+        h_small = _MEM_U._select_horizons(3)
+        @test h_small == [1, 2, 3]
+
+        h_large = _MEM_U._select_horizons(30)
+        @test 24 in h_large
+        @test 30 in h_large
+
+        buf = IOBuffer()
+        M = [1.0 2.0; 3.0 4.0]
+        _MEM_U._matrix_table(buf, M, "Test Matrix")
+        output = String(take!(buf))
+        @test !isempty(output)
     end
 end

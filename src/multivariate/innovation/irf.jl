@@ -1,0 +1,996 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
+"""
+Impulse Response Functions for frequentist and Bayesian VAR models.
+"""
+
+
+# =============================================================================
+# Shared MA / structural-IRF kernels (SID-19)
+# =============================================================================
+
+"""
+    ma_coefficients(B, n, p, H) -> Vector{Matrix{T}}
+
+Reduced-form moving-average coefficients `Φ_0 = I, Φ_1, …, Φ_{H-1}` of a VAR(p).
+"""
+function ma_coefficients(B::AbstractMatrix{T}, n::Int, p::Int, H::Int) where {T}
+    H >= 1 || throw(ArgumentError("H must be positive, got $H"))
+    A = extract_ar_coefficients(B, n, p)
+    Phi = [zeros(T, n, n) for _ in 1:H]
+    copyto!(Phi[1], I(n))
+    scratch = zeros(T, n, n)
+    @inbounds for h in 2:H
+        for j in 1:min(p, h - 1)
+            mul!(scratch, A[j], Phi[h-j])
+            Phi[h] .+= scratch
+        end
+    end
+    Phi
+end
+
+ma_coefficients(model::VARModel, H::Int) = ma_coefficients(model.B, nvars(model), model.p, H)
+
+"""Stacked MA coefficients as an `H × n × n` array (`Φ_0` in slice 1)."""
+function _ma_array(model::VARModel{T}, H::Int) where {T<:AbstractFloat}
+    Phi = ma_coefficients(model, H)
+    n = nvars(model)
+    out = zeros(T, H, n, n)
+    @inbounds for h in 1:H
+        out[h, :, :] = Phi[h]
+    end
+    out
+end
+
+"""
+    structural_irf(Phi, L, Q, H) -> Array{T,3}
+
+Structural IRFs `Θ_h = Φ_h L Q` for `h = 0,…,H-1`. `Phi` is length ≥ `H`.
+"""
+function structural_irf(Phi::Vector{<:AbstractMatrix{T}}, L::AbstractMatrix{T},
+                        Q::AbstractMatrix{T}, H::Int) where {T<:AbstractFloat}
+    n = size(L, 1)
+    P = L * Q
+    irf = zeros(T, H, n, n)
+    @inbounds for h in 1:H
+        irf[h, :, :] = Phi[h] * P
+    end
+    irf
+end
+
+# =============================================================================
+# Frequentist IRF
+# =============================================================================
+
+"""
+    irf(model::VARModel, horizon; method=:cholesky, ci_method=:none, n_boot=200,
+        conf_level=DEFAULT_CI_MACRO, ...) -> ImpulseResponse
+
+Compute impulse response functions (IRFs) with optional confidence intervals.
+
+# Arguments
+- `model::VARModel{T}`: Estimated VAR model.
+- `horizon::Int`: Maximum impulse response horizon.
+
+# Keyword Arguments
+- `method::Symbol=:cholesky`: Identification method (`:cholesky`, `:sign`, `:narrative`, `:long_run`, `:proxy`, `:ab`, `:max_share`, `:svec`, `:arias`, `:fastica`, `:jade`, `:sobi`, `:dcov`, `:hsic`, `:student_t`, `:mixture_normal`, `:pml`, `:skew_normal`, `:nongaussian_ml`, `:markov_switching`, `:garch`, `:smooth_transition`, or `:external_volatility`).
+- `check_func=nothing`: Sign restriction predicate required for `:sign` or `:narrative`.
+- `narrative_check=nothing`: Narrative restriction predicate required for `:narrative`.
+- `ci_method::Symbol=:none`: Confidence interval method (`:none`, `:bootstrap`, `:theoretical`, or automatic `:identified_set` for `:sign`/`:narrative`).
+- `n_boot::Int=200`: Number of bootstrap replications when `ci_method=:bootstrap`.
+- `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence interval level (default `0.68`).
+- `stationary_only::Bool=false`: Reject and redraw bootstrap replications whose companion matrix has `|λmax| ≥ 1`.
+- `bootstrap::Symbol=:iid`: Residual resampling scheme (`:iid`, `:wild` Gonçalves & Kilian 2004, or `:block` Brüggemann et al. 2016).
+- `block_length::Int=0`: Moving-block length for `bootstrap=:block` (`0` selects `⌈T^{1/3}⌉`).
+- `wild_dist::Symbol=:rademacher`: Wild bootstrap weight distribution (`:rademacher` or `:mammen`).
+- `bias_correct::Bool=false`: Enable Kilian (1998) bootstrap-after-bootstrap small-sample bias correction.
+- `bias_reps::Int=0`: Inner bootstrap replications for bias correction (`0` defaults to `n_boot`).
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional labels for the structural shocks.
+- `transition_var::Union{Nothing,AbstractVector}=nothing`: Transition variable required for `method=:smooth_transition`.
+- `regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing`: Regime indicator required for `method=:external_volatility`.
+- `restrictions=nothing`: Structured zero/sign restrictions (`SVARRestrictions`) for `method=:arias`.
+- `max_draws::Int=1000`: Maximum Haar rotation draws for `:sign`/`:narrative` (forwarded to `compute_Q`).
+- `set_inference::Symbol=:none`: Pass `:bootstrap_x_rotations` to opt into bootstrap-by-rotation bands when `ci_method=:bootstrap` under `:sign`/`:narrative`.
+- `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
+- `rng::AbstractRNG=Random.default_rng()`: Random number generator for bootstrap and rotation draws.
+- `normalize::Union{Nothing,Symbol}=nothing`: Shock normalization (`:unit_variance` default, or `:unit_effect` scaling the impact on `shock_size`).
+- `shock_size::Union{Nothing,Pair}=nothing`: Target `(variable => value)` impact scale when `normalize=:unit_effect`.
+
+Note: `:proxy` requires `instruments` (length `T` or `T_eff`) and is partial when `k < n`
+(with `ci_method=:bootstrap`, jointly resamples `(u_t, z_t)` using `:block`, Jentsch & Lunsford 2019);
+`:ab` requires `pattern::SVARPattern`; `:max_share` requires `target` and `horizons` (default `0:20`) or `band=(ω₁, ω₂)`;
+`:svec` is the structural-VECM route (`identify_svec`).
+"""
+function irf(model::VARModel{T}, horizon::Int;
+    method::Symbol=:cholesky, check_func=nothing, narrative_check=nothing,
+    ci_method::Symbol=:none, n_boot::Int=200, conf_level::Real=DEFAULT_CI_MACRO,
+    stationary_only::Bool=false,
+    bootstrap::Symbol=:iid, block_length::Int=0, wild_dist::Symbol=:rademacher,
+    bias_correct::Bool=false, bias_reps::Int=0,
+    shock_names::Union{Nothing,Vector{String}}=nothing,
+    transition_var::Union{Nothing,AbstractVector}=nothing,
+    regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing,
+    restrictions=nothing,
+    max_draws::Int=1000,
+    set_inference::Symbol=:none,
+    seed::Union{Integer,Nothing}=nothing,
+    rng::AbstractRNG=Random.default_rng(),
+    normalize::Union{Nothing,Symbol}=nothing,
+    shock_size::Union{Nothing,Pair}=nothing,
+    kwargs...
+) where {T<:AbstractFloat}
+
+    # Reproducibility (T246/#345): a `seed` owns the RNG so bootstrap bands can be
+    # reproduced bit-for-bit (the per-replication sub-seeding is thread-invariant).
+    rng = _resolve_repro_rng(rng, seed)
+    _validate_conf_level(conf_level)
+    _validate_data(model.Sigma, "Sigma")
+    _validate_data(model.B, "B")
+    user_norm = normalize
+    eff_norm = user_norm === nothing ? :unit_variance : user_norm
+    eff_norm in (:unit_variance, :unit_effect) || throw(ArgumentError(
+        "normalize must be :unit_variance or :unit_effect, got :$eff_norm"))
+    apply_unit_effect = (eff_norm === :unit_effect) &&
+                        (method !== :proxy || shock_size !== nothing)
+    # Kilian bias correction needs the bootstrap machinery to estimate Psi; with
+    # any other ci_method it used to be silently ignored, returning the uncorrected
+    # point under a kwarg that promised correction (#564).
+    if bias_correct && ci_method != :bootstrap
+        throw(ArgumentError(
+            "bias_correct=true requires ci_method=:bootstrap (Kilian 1998 estimates " *
+            "the coefficient bias by bootstrap); got ci_method=:$ci_method"))
+    end
+    # SID-05/19: set-identified methods return the pointwise median IRF with
+    # identified-set bands. Bootstrap×rotations requires an explicit opt-in.
+    if _is_set_identified(method)
+        ci_method === :bootstrap && set_inference !== :bootstrap_x_rotations &&
+            throw(ArgumentError("ci_method=:bootstrap with method=:$method mixes rotations; " *
+                                "pass set_inference=:bootstrap_x_rotations to opt in"))
+        ci_method === :theoretical &&
+            throw(ArgumentError("ci_method=:theoretical with method=:$method: identified-set methods " *
+                                "do not have theoretical residual-free coefficient bands; " *
+                                "use the default identified-set bands or set_inference=:bootstrap_x_rotations"))
+        if ci_method !== :bootstrap
+            snames = if shock_names !== nothing
+                length(shock_names) == nvars(model) || throw(ArgumentError(
+                    "shock_names length ($(length(shock_names))) must match " *
+                    "nvars ($(nvars(model)))",
+                ))
+                Vector{String}(shock_names)
+            else
+                _default_shock_names(nvars(model))
+            end
+            if method === :arias
+                isnothing(restrictions) && throw(ArgumentError("arias requires restrictions"))
+                s = identify_arias(model, restrictions, horizon;
+                                   _arias_freq_kwargs(max_draws; rng=rng, kwargs...)...)
+                alpha = (1 - T(conf_level)) / 2
+                pct = irf_percentiles(s; quantiles=Float64[alpha, 0.5, 1 - alpha])
+                med = pct[:, :, :, 2]
+                lo, hi = pct[:, :, :, 1], pct[:, :, :, 3]
+                draws = s.irf_draws
+                if apply_unit_effect
+                    specs = _unit_effect_specs_from_irf(med, model, shock_size)
+                    med, lo, hi, draws = _scale_setid_irf(med, lo, hi, draws, specs)
+                end
+                return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
+                                          :identified_set, draws, T(conf_level);
+                                          manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
+                                              "method" => String(method), "ci_type" => "identified_set",
+                                              "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate)))
+            end
+            isnothing(check_func) && throw(ArgumentError(
+                method === :narrative ? "Need check_func and narrative_check for narrative" :
+                                        "Need check_func for sign"))
+            method === :narrative && isnothing(narrative_check) &&
+                throw(ArgumentError("Need check_func and narrative_check for narrative"))
+            s = method === :sign ?
+                identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
+                identify_narrative(model, check_func, narrative_check, horizon; max_draws=max_draws, store_all=true, rng=rng)
+            med = irf_median(s)
+            lo, hi = irf_bounds(s; quantiles=((1 - conf_level)/2, 1 - (1 - conf_level)/2))
+            draws = s.irf_draws
+            if apply_unit_effect
+                specs = _unit_effect_specs_from_irf(med, model, shock_size)
+                med, lo, hi, draws = _scale_setid_irf(med, lo, hi, draws, specs)
+            end
+            return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
+                                      :identified_set, draws, T(conf_level);
+                                      manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
+                                          "method" => String(method), "ci_type" => "identified_set",
+                                          "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate)))
+        end
+    end
+    if ci_method === :theoretical && _needs_residuals(method)
+        throw(ArgumentError(
+            "ci_method=:theoretical draws only the VAR coefficients; method=:$method " *
+            "identifies from residuals — use ci_method=:bootstrap"))
+    end
+    n = nvars(model)
+    p = model.p
+    Q = if method === :proxy && user_norm !== nothing
+        compute_Q(model, method; horizon=horizon, check_func=check_func,
+                  narrative_check=narrative_check, restrictions=restrictions,
+                  max_draws=max_draws, transition_var=transition_var,
+                  regime_indicator=regime_indicator, rng=rng, kwargs...,
+                  normalize=user_norm)
+    else
+        compute_Q(model, method; horizon=horizon, check_func=check_func,
+                  narrative_check=narrative_check, restrictions=restrictions,
+                  max_draws=max_draws, transition_var=transition_var,
+                  regime_indicator=regime_indicator, rng=rng, kwargs...)
+    end
+
+    # Jentsch & Lunsford (2019): i.i.d. residual bootstrap is invalid for proxy SVARs.
+    # Rewrite before bands *and* the manifest so recorded `bootstrap` is `:block`.
+    if method === :proxy && ci_method === :bootstrap && bootstrap === :iid
+        bootstrap = :block
+    end
+
+    # Kilian (1998) bias-corrects the coefficient estimate itself, so the reported
+    # point IRF must also use the bias-corrected B when bias_correct=true (#564).
+    # Psi is estimated once here and reused for the outer bootstrap DGP/corrections.
+    model_point = model
+    Psi_point = nothing
+    if bias_correct && ci_method == :bootstrap
+        nb = bias_reps > 0 ? bias_reps : n_boot
+        Psi_point = _estimate_var_bias(model, nb, bootstrap, rng;
+                                       block_length=block_length, wild_dist=wild_dist)
+        B_bc, _ = _kilian_bias_correction(model.B, Psi_point, n, p)
+        model_point = VARModel(model.Y, p, B_bc, model.U, model.Sigma,
+                               model.aic, model.bic, model.hqic, model.varnames)
+        # Re-identify at the bias-corrected coefficients so the point Q matches.
+        Q = if method === :proxy && user_norm !== nothing
+            compute_Q(model_point, method; horizon=horizon, check_func=check_func,
+                      narrative_check=narrative_check, restrictions=restrictions,
+                      max_draws=max_draws, transition_var=transition_var,
+                      regime_indicator=regime_indicator, rng=rng, kwargs...,
+                      normalize=user_norm)
+        else
+            compute_Q(model_point, method; horizon=horizon, check_func=check_func,
+                      narrative_check=narrative_check, restrictions=restrictions,
+                      max_draws=max_draws, transition_var=transition_var,
+                      regime_indicator=regime_indicator, rng=rng, kwargs...)
+        end
+    end
+    Q_match = Q
+    scale_specs = apply_unit_effect ? _unit_effect_specs(Q, model_point, shock_size) : nothing
+    Q = _apply_irf_scale(Q, model_point, scale_specs)
+    point_irf = compute_irf(model_point, Q, horizon)
+
+    ci_lower, ci_upper = zeros(T, horizon, n, n), zeros(T, horizon, n, n)
+    sim_irfs = nothing
+    if ci_method != :none
+        sim_irfs, relabeled_frac = _simulate_irfs(model, method, horizon, check_func, narrative_check, ci_method, n_boot;
+                                  stationary_only=stationary_only,
+                                  transition_var=transition_var, regime_indicator=regime_indicator,
+                                  restrictions=restrictions,
+                                  rng=rng, bootstrap=bootstrap, block_length=block_length,
+                                  wild_dist=wild_dist, bias_correct=bias_correct,
+                                  bias_reps=bias_reps, Psi_precomputed=Psi_point, Q_ref=Q_match,
+                                  max_draws=max_draws, irf_scale=scale_specs, kwargs...)
+        alpha = (1 - T(conf_level)) / 2
+        @inbounds for h in 1:horizon, v in 1:n, s in 1:n
+            d = @view sim_irfs[:, h, v, s]
+            ci_lower[h, v, s], ci_upper[h, v, s] = quantile(d, alpha), quantile(d, 1 - alpha)
+        end
+    end
+
+    snames = if shock_names !== nothing
+        length(shock_names) == nvars(model) || throw(ArgumentError(
+            "shock_names length ($(length(shock_names))) must match " *
+            "nvars ($(nvars(model)))",
+        ))
+        Vector{String}(shock_names)
+    else
+        model.varnames
+    end
+    cl = ci_method == :none ? zero(T) : T(conf_level)
+    # Attach a reproducibility manifest whenever the bands consume randomness.
+    manifest = ci_method == :none ? nothing :
+        capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
+            "method" => String(method), "ci_method" => String(ci_method),
+            "n_boot" => n_boot, "stationary_only" => stationary_only,
+            "bootstrap" => String(bootstrap), "block_length" => block_length,
+            "wild_dist" => String(wild_dist), "bias_correct" => bias_correct,
+            "bias_reps" => bias_reps, "relabeled_fraction" => relabeled_frac))
+    ImpulseResponse{T}(point_irf, ci_lower, ci_upper, horizon,
+                       model.varnames, snames, ci_method, sim_irfs, cl; manifest=manifest)
+end
+
+"""Skip a proxy bootstrap draw on identification failure, not genuine bugs."""
+function _is_skippable_proxy_boot_error(e::Exception)
+    e isa IdentificationError && return true
+    e isa ArgumentError && return occursin("too few finite observations", sprint(showerror, e))
+    false
+end
+
+"""Simulate IRFs for confidence intervals (bootstrap or asymptotic).
+
+`Psi_precomputed` optionally supplies a bias matrix already estimated by the caller
+(so the point IRF and bands share the same Ψ under `bias_correct=true`; #564).
+`Q_ref` is the point-estimate rotation; statistical-ID columns are matched to
+`chol(Σ) * Q_ref` before `compute_irf` (SID-04). Returns `(sim_irfs, relabeled_fraction)`.
+"""
+function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
+    check_func, narrative_check, ci_type::Symbol, reps::Int;
+    stationary_only::Bool=false,
+    transition_var::Union{Nothing,AbstractVector}=nothing,
+    regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing,
+    restrictions=nothing,
+    rng::AbstractRNG=Random.default_rng(),
+    bootstrap::Symbol=:iid, block_length::Int=0, wild_dist::Symbol=:rademacher,
+    bias_correct::Bool=false, bias_reps::Int=0,
+    Psi_precomputed::Union{Nothing,AbstractMatrix}=nothing,
+    Q_ref::Union{Nothing,AbstractMatrix}=nothing,
+    max_draws::Int=1000,
+    irf_scale=nothing,
+    kwargs...
+) where {T<:AbstractFloat}
+    n, p = nvars(model), model.p
+    bootstrap in (:iid, :wild, :block) || throw(ArgumentError(
+        "bootstrap must be :iid, :wild, or :block; got :$bootstrap"))
+    P_ref = (Q_ref !== nothing && _should_match_columns(method)) ?
+        Matrix{T}(safe_cholesky(model.Sigma) * Q_ref) : nothing
+
+    if ci_type == :bootstrap
+        U, T_eff = model.U, size(model.U, 1)
+        Y_init = model.Y[1:p, :]
+        Z_eff = nothing
+        if method === :proxy
+            inst = get(kwargs, :instruments, get(kwargs, :instrument, nothing))
+            inst === nothing && throw(ArgumentError(":proxy requires instruments"))
+            Z_eff = inst isa AbstractVector ?
+                reshape(collect(_align_instrument(inst, size(model.Y, 1), p, T_eff)), :, 1) :
+                Matrix{T}(_align_instrument(inst, size(model.Y, 1), p, T_eff))
+            Z_eff = Matrix{T}(Z_eff)
+            bootstrap === :iid && (bootstrap = :block)
+        end
+
+        # Kilian (1998) bootstrap-after-bootstrap: estimate the bias once, re-centre the DGP
+        # at the corrected coefficients, and correct every outer draw by the same Ψ.
+        B_dgp = model.B
+        Psi = zeros(T, size(model.B))
+        if bias_correct
+            if Psi_precomputed !== nothing
+                Psi = Matrix{T}(Psi_precomputed)
+            else
+                nb = bias_reps > 0 ? bias_reps : reps
+                Psi = _estimate_var_bias(model, nb, bootstrap, rng;
+                                         block_length=block_length, wild_dist=wild_dist)
+            end
+            B_dgp, _ = _kilian_bias_correction(model.B, Psi, n, p)
+        end
+
+        if stationary_only
+            # Batched rejection sampling with DETERMINISTIC slot assignment (C-02, #990):
+            # pre-draw all `max_iter` seeds upfront, evaluate in batches in ascending index
+            # order, and stop as soon as `reps` stationary draws are collected. Bit-identical
+            # across JULIA_NUM_THREADS without doing 10x wasted work.
+            max_iter = 10 * reps
+            seeds = rand(rng, UInt64, max_iter)
+            sim_irfs = zeros(T, reps, horizon, n, n)
+            n_valid = 0
+            n_relabeled = 0
+            start_idx = 1
+            while n_valid < reps && start_idx <= max_iter
+                remaining = reps - n_valid
+                b_len = min(max_iter - start_idx + 1,
+                            max(ceil(Int, 1.25 * remaining), min(32, max_iter - start_idx + 1)))
+                batch_irfs = zeros(T, b_len, horizon, n, n)
+                batch_passed = fill(false, b_len)
+                batch_relabeled = fill(false, b_len)
+                let start_idx = start_idx, batch_irfs = batch_irfs,
+                    batch_passed = batch_passed, batch_relabeled = batch_relabeled
+                    _parallel_for(b_len; greedy=true) do bi
+                        it = start_idx + bi - 1
+                        local_rng = Random.Xoshiro(seeds[it])
+                        _suppress_warnings() do
+                            U_boot, kw_boot = _resample_for_method(U, Z_eff, bootstrap, local_rng, kwargs;
+                                                                   block_length=block_length, wild_dist=wild_dist)
+                            Y_boot = _simulate_var(Y_init, B_dgp, U_boot, T_eff + p)
+                            m = estimate_var(Y_boot, p; check_stability=false)
+                            m = _apply_boot_bias_correction(m, Psi, n, p, bias_correct)
+                            F = companion_matrix(m.B, n, p)
+                            maximum(abs.(eigvals(F))) >= one(T) && return  # reject non-stationary draw
+                            try
+                                Q = compute_Q(m, method; horizon=horizon, check_func=check_func,
+                                              narrative_check=narrative_check, restrictions=restrictions,
+                                              max_draws=max_draws, transition_var=transition_var,
+                                              regime_indicator=regime_indicator, rng=local_rng, kw_boot...)
+                                Q, was_relabeled = _maybe_match_Q(Q, m, P_ref)
+                                Q = _apply_irf_scale(Q, m, irf_scale)
+                                batch_irfs[bi, :, :, :] = compute_irf(m, Q, horizon)
+                                batch_relabeled[bi] = was_relabeled
+                                batch_passed[bi] = true
+                            catch e
+                                method === :proxy && _is_skippable_proxy_boot_error(e) && return
+                                rethrow()
+                            end
+                        end
+                    end
+                end
+                @inbounds for bi in 1:b_len
+                    batch_passed[bi] || continue
+                    n_valid += 1
+                    sim_irfs[n_valid, :, :, :] = @view batch_irfs[bi, :, :, :]
+                    n_relabeled += batch_relabeled[bi]
+                    n_valid == reps && break
+                end
+                start_idx += b_len
+            end
+            n_valid < reps && @warn "Only $n_valid/$reps stationary bootstrap draws obtained after $max_iter iterations"
+            if n_valid == 0
+                sim_irfs = zeros(T, 1, horizon, n, n)
+            elseif n_valid < reps
+                sim_irfs = sim_irfs[1:n_valid, :, :, :]
+            end
+            frac = n_valid == 0 ? zero(T) : T(n_relabeled) / T(n_valid)
+            return sim_irfs, frac
+        else
+            sim_irfs = zeros(T, reps, horizon, n, n)
+            relabeled = fill(false, reps)
+            passed = method === :proxy ? fill(false, reps) : nothing
+            seeds = rand(rng, UInt64, reps)
+            _parallel_for(reps; greedy=true) do r
+                local_rng = Random.Xoshiro(seeds[r])
+                _suppress_warnings() do
+                    U_boot, kw_boot = _resample_for_method(U, Z_eff, bootstrap, local_rng, kwargs;
+                                                           block_length=block_length, wild_dist=wild_dist)
+                    Y_boot = _simulate_var(Y_init, B_dgp, U_boot, T_eff + p)
+                    m = estimate_var(Y_boot, p; check_stability=false)
+                    m = _apply_boot_bias_correction(m, Psi, n, p, bias_correct)
+                    try
+                        Q = compute_Q(m, method; horizon=horizon, check_func=check_func,
+                                      narrative_check=narrative_check, restrictions=restrictions,
+                                      max_draws=max_draws, transition_var=transition_var,
+                                      regime_indicator=regime_indicator, rng=local_rng, kw_boot...)
+                        Q, was_relabeled = _maybe_match_Q(Q, m, P_ref)
+                        Q = _apply_irf_scale(Q, m, irf_scale)
+                        sim_irfs[r, :, :, :] = compute_irf(m, Q, horizon)
+                        relabeled[r] = was_relabeled
+                        passed !== nothing && (passed[r] = true)
+                    catch e
+                        method === :proxy && _is_skippable_proxy_boot_error(e) && return
+                        rethrow()
+                    end
+                end
+            end
+            if passed !== nothing
+                kept = findall(passed)
+                n_valid = length(kept)
+                n_valid == 0 && throw(IdentificationError(
+                    "All $reps proxy bootstrap draws failed identification"))
+                n_valid < reps && @warn "Only $n_valid/$reps proxy bootstrap draws obtained"
+                sim_irfs = sim_irfs[kept, :, :, :]
+                return sim_irfs, T(count(relabeled[k] for k in kept)) / T(n_valid)
+            end
+            return sim_irfs, T(count(relabeled)) / T(reps)
+        end
+    elseif ci_type == :theoretical
+        _, X = construct_var_matrices(model.Y, p)
+        L_V, L_S = safe_cholesky(robust_inv(X'X)), safe_cholesky(model.Sigma)
+        k = ncoefs(model)
+
+        if stationary_only
+            max_iter = 10 * reps
+            seeds = rand(rng, UInt64, max_iter)
+            sim_irfs = zeros(T, reps, horizon, n, n)
+            n_valid = 0
+            n_relabeled = 0
+            start_idx = 1
+            while n_valid < reps && start_idx <= max_iter
+                remaining = reps - n_valid
+                b_len = min(max_iter - start_idx + 1,
+                            max(ceil(Int, 1.25 * remaining), min(32, max_iter - start_idx + 1)))
+                batch_irfs = zeros(T, b_len, horizon, n, n)
+                batch_passed = fill(false, b_len)
+                batch_relabeled = fill(false, b_len)
+                let start_idx = start_idx, batch_irfs = batch_irfs,
+                    batch_passed = batch_passed, batch_relabeled = batch_relabeled
+                    _parallel_for(b_len; greedy=true) do bi
+                        it = start_idx + bi - 1
+                        local_rng = Random.Xoshiro(seeds[it])
+                        _suppress_warnings() do
+                            B_star = model.B + L_V * randn(local_rng, T, k, n) * L_S'
+                            F = companion_matrix(B_star, n, p)
+                            maximum(abs.(eigvals(F))) >= one(T) && return  # reject non-stationary draw
+                            # Keep Y so residual-free ID (e.g. :ab) can recover effective_nobs; U stays empty.
+                            m = VARModel(model.Y, p, B_star, zeros(T, 0, n), model.Sigma, zero(T), zero(T), zero(T))
+                            Q = compute_Q(m, method; horizon=horizon, check_func=check_func,
+                                          narrative_check=narrative_check, restrictions=restrictions,
+                                          max_draws=max_draws, transition_var=transition_var,
+                                          regime_indicator=regime_indicator, rng=local_rng, kwargs...)
+                            Q, was_relabeled = _maybe_match_Q(Q, m, P_ref)
+                            Q = _apply_irf_scale(Q, m, irf_scale)
+                            batch_irfs[bi, :, :, :] = compute_irf(m, Q, horizon)
+                            batch_relabeled[bi] = was_relabeled
+                            batch_passed[bi] = true
+                        end
+                    end
+                end
+                @inbounds for bi in 1:b_len
+                    batch_passed[bi] || continue
+                    n_valid += 1
+                    sim_irfs[n_valid, :, :, :] = @view batch_irfs[bi, :, :, :]
+                    n_relabeled += batch_relabeled[bi]
+                    n_valid == reps && break
+                end
+                start_idx += b_len
+            end
+            n_valid < reps && @warn "Only $n_valid/$reps stationary theoretical draws obtained after $max_iter iterations"
+            if n_valid == 0
+                sim_irfs = zeros(T, 1, horizon, n, n)
+            elseif n_valid < reps
+                sim_irfs = sim_irfs[1:n_valid, :, :, :]
+            end
+            frac = n_valid == 0 ? zero(T) : T(n_relabeled) / T(n_valid)
+            return sim_irfs, frac
+        else
+            sim_irfs = zeros(T, reps, horizon, n, n)
+            relabeled = fill(false, reps)
+            seeds = rand(rng, UInt64, reps)
+            _parallel_for(reps; greedy=true) do r
+                local_rng = Random.Xoshiro(seeds[r])
+                _suppress_warnings() do
+                    B_star = model.B + L_V * randn(local_rng, T, k, n) * L_S'
+                    # Keep Y so residual-free ID (e.g. :ab) can recover effective_nobs; U stays empty.
+                    m = VARModel(model.Y, p, B_star, zeros(T, 0, n), model.Sigma, zero(T), zero(T), zero(T))
+                    Q = compute_Q(m, method; horizon=horizon, check_func=check_func,
+                                  narrative_check=narrative_check, restrictions=restrictions,
+                                  max_draws=max_draws, transition_var=transition_var,
+                                  regime_indicator=regime_indicator, rng=local_rng, kwargs...)
+                    Q, was_relabeled = _maybe_match_Q(Q, m, P_ref)
+                    Q = _apply_irf_scale(Q, m, irf_scale)
+                    sim_irfs[r, :, :, :] = compute_irf(m, Q, horizon)
+                    relabeled[r] = was_relabeled
+                end
+            end
+            return sim_irfs, T(count(relabeled)) / T(reps)
+        end
+    end
+    zeros(T, reps, horizon, n, n), zero(T)
+end
+
+"""Simulate VAR data from initial conditions and innovations."""
+function _simulate_var(Y_init::AbstractMatrix{T}, B::AbstractMatrix{T},
+                       U::AbstractMatrix{T}, T_total::Int) where {T<:AbstractFloat}
+    p, n = size(Y_init)
+    Y = zeros(T, T_total, n)
+    Y[1:p, :] = Y_init
+
+    A = extract_ar_coefficients(B, n, p)
+    intercept = @view B[1, :]
+
+    @inbounds for t in (p+1):T_total
+        Y[t, :] = intercept
+        for i in 1:p
+            Y[t, :] .+= A[i] * @view(Y[t-i, :])
+        end
+        Y[t, :] .+= @view(U[t-p, :])
+    end
+    Y
+end
+
+# =============================================================================
+# Bayesian IRF
+# =============================================================================
+
+"""
+    irf(post::BVARPosterior, horizon; method=:cholesky, data=Matrix{Float64}(undef, 0, 0),
+        quantiles=[0.16, 0.5, 0.84], point_estimate=:mean, ...) -> BayesianImpulseResponse
+
+Compute Bayesian IRFs from posterior draws with posterior quantiles.
+Uses posterior mean as central tendency by default (pass `point_estimate=:median` for median).
+
+# Arguments
+- `post::BVARPosterior`: Posterior draws from [`estimate_bvar`](@ref).
+- `horizon::Int`: Maximum impulse response horizon.
+
+# Keyword Arguments
+- `method::Symbol=:cholesky`: Identification method (`:cholesky`, `:sign`, `:narrative`, `:long_run`, `:proxy`, `:ab`, `:arias`, `:fastica`, `:jade`, `:sobi`, `:dcov`, `:hsic`, `:student_t`, `:mixture_normal`, `:pml`, `:skew_normal`, `:nongaussian_ml`, `:markov_switching`, `:garch`, `:smooth_transition`, or `:external_volatility`).
+- `data::AbstractMatrix=Matrix{Float64}(undef, 0, 0)`: Optional override data matrix (defaults to `post.data`).
+- `check_func=nothing`: Sign restriction predicate for `:sign` or `:narrative`.
+- `narrative_check=nothing`: Narrative restriction predicate for `:narrative`.
+- `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Posterior quantile levels for credible bands.
+- `threaded::Bool=true`: Parallelize across posterior draws when `Threads.nthreads() > 1`.
+- `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`).
+- `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional labels for structural shocks.
+- `max_draws::Int=1000`: Maximum Haar rotation draws for set-identified methods.
+- `transition_var::Union{Nothing,AbstractVector}=nothing`: Transition variable required for `method=:smooth_transition`.
+- `regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing`: Regime indicator required for `method=:external_volatility`.
+- `restrictions=nothing`: Structured zero/sign restrictions (`SVARRestrictions`) for `method=:arias`.
+- `normalize::Union{Nothing,Symbol}=nothing`: Shock normalization (`:unit_variance` or `:unit_effect`).
+- `shock_size::Union{Nothing,Pair}=nothing`: Target `(variable => value)` impact scale when `normalize=:unit_effect`.
+
+Uses `process_posterior_samples` and `compute_posterior_quantiles` from bayesian_utils.jl.
+"""
+function irf(post::BVARPosterior, horizon::Int;
+    method::Symbol=:cholesky, data::AbstractMatrix=Matrix{Float64}(undef, 0, 0),
+    check_func=nothing, narrative_check=nothing, quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
+    threaded::Bool=true, point_estimate::Symbol=:mean,
+    shock_names::Union{Nothing,Vector{String}}=nothing,
+    max_draws::Int=1000,
+    transition_var::Union{Nothing,AbstractVector}=nothing,
+    regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing,
+    restrictions=nothing,
+    normalize::Union{Nothing,Symbol}=nothing,
+    shock_size::Union{Nothing,Pair}=nothing,
+    kwargs...
+)
+    use_data = isempty(data) ? post.data : data
+    _validate_narrative_data(method, use_data)
+    apply_ue = _unit_effect_requested(normalize)
+
+    n = post.n
+    ET = eltype(use_data)
+
+    # Weighted identified-set summary; do not fall through to compute_Q (n_draws=1, unweighted).
+    if method === :arias
+        rng, n_rot, cw, n_nar = _arias_posterior_kwargs(max_draws; kwargs...)
+        use_data_a = isempty(data) ? nothing : data
+        rset = _arias_from_bvar_posterior(post, restrictions, horizon;
+            data=use_data_a, n_rotations=n_rot, quantiles=quantiles,
+            rng=rng, compute_weights=cw, n_narrative_sims=n_nar)
+        bir = irf(rset; quantiles=collect(quantiles))
+        shock_names === nothing && return bir
+        return BayesianImpulseResponse{ET}(bir.quantiles, bir.point_estimate, bir.horizon,
+            bir.variables, shock_names, bir.quantile_levels, bir._draws,
+            bir.n_requested, bir.n_effective, bir.n_failed)
+    end
+
+    # Process posterior samples using shared utility
+    results, samples = process_posterior_samples(post,
+        (m, Q, h) -> compute_irf(m, Q, h);
+        data=use_data, method=method, horizon=horizon,
+        check_func=check_func, narrative_check=narrative_check,
+        max_draws=max_draws,
+        transition_var=transition_var, regime_indicator=regime_indicator,
+        restrictions=restrictions, threaded=threaded, kwargs...
+    )
+
+    # Stack results into single array
+    all_irfs = stack_posterior_results(results, (horizon, n, n), ET)
+    if apply_ue
+        irf_ref = dropdims(mean(all_irfs; dims=1), dims=1)
+        specs = _unit_effect_specs_from_irf(irf_ref, post.varnames, shock_size)
+        _scale_irf_draws!(all_irfs, specs)
+    end
+
+    # Compute quantiles using shared utility (threaded for large arrays)
+    q_vec = ET.(quantiles)
+    use_threaded = threaded || (samples * horizon * n * n > 100000)
+    irf_q, irf_m = compute_posterior_quantiles(all_irfs, q_vec; threaded=use_threaded, central=point_estimate)
+
+    snames = isnothing(shock_names) ? post.varnames : shock_names
+    # MC honesty (#244): process_posterior_samples drops non-stationary / unidentified draws.
+    n_req = post.n_draws
+    BayesianImpulseResponse{ET}(irf_q, irf_m, horizon, post.varnames, snames, q_vec, all_irfs,
+                                n_req, samples, n_req - samples)
+end
+
+"""
+    irf(r::BayesianSetIdentifiedSVAR; quantiles=[0.16, 0.5, 0.84]) -> BayesianImpulseResponse
+
+IRF view of a [`BayesianSetIdentifiedSVAR`](@ref).
+
+Quantiles are always recomputed from draws and importance weights (same as
+[`fevd`](@ref)), so requested levels are honored even when they differ from the
+stored `irf_quantiles`.
+
+# Keyword Arguments
+- `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Credible-band quantile levels.
+"""
+function irf(r::BayesianSetIdentifiedSVAR{T}; quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]) where {T<:AbstractFloat}
+    H = size(r.irf_draws, 2)
+    n_acc = size(r.irf_draws, 1)
+    q_vec = T.(quantiles)
+    n1, n2 = size(r.irf_draws, 3), size(r.irf_draws, 4)
+    qarr = zeros(T, H, n1, n2, length(q_vec))
+    mean_irf = zeros(T, H, n1, n2)
+    w = r.weights
+    for h in 1:H, i in axes(r.irf_draws, 3), j in axes(r.irf_draws, 4)
+        vals = @view r.irf_draws[:, h, i, j]
+        mean_irf[h, i, j] = sum(w .* vals)
+        for (qi, q) in enumerate(q_vec)
+            qarr[h, i, j, qi] = _weighted_quantile(vals, w, q)
+        end
+    end
+    n_req = n_acc + r.n_unidentified
+    BayesianImpulseResponse{T}(qarr, mean_irf, H, r.varnames, r.varnames, q_vec, r.irf_draws,
+                               n_req, n_acc, r.n_unidentified)
+end
+
+# =============================================================================
+# Structural LP IRF Accessor
+# =============================================================================
+
+"""
+    irf(slp::StructuralLP) -> ImpulseResponse
+
+Extract the impulse response object from a structural LP result.
+"""
+irf(slp::StructuralLP) = slp.irf
+
+function irf(slp::StructuralLP{T}, horizon::Int) where {T<:AbstractFloat}
+    H_max = slp.irf.horizon
+    (1 <= horizon <= H_max) || throw(ArgumentError(
+        "horizon must be in 1:$H_max for StructuralLP, got $horizon"))
+    horizon == H_max && return slp.irf
+    r = slp.irf
+    draws = r._draws === nothing ? nothing : r._draws[:, 1:horizon, :, :]
+    ImpulseResponse{T}(
+        r.values[1:horizon, :, :], r.ci_lower[1:horizon, :, :], r.ci_upper[1:horizon, :, :],
+        horizon, copy(r.variables), copy(r.shocks), r.ci_type, draws, r._conf_level;
+        manifest=r.manifest,
+    )
+end
+
+# =============================================================================
+# Local Projection IRF
+# =============================================================================
+
+function _slice_lp_irf(res::LPImpulseResponse{T}, horizon::Int) where {T<:AbstractFloat}
+    (0 <= horizon <= res.horizon) || throw(ArgumentError(
+        "horizon must be in 0:$(res.horizon), got $horizon"))
+    horizon == res.horizon && return res
+    idx = 1:(horizon + 1)
+    LPImpulseResponse{T}(
+        res.values[idx, :], res.ci_lower[idx, :], res.ci_upper[idx, :],
+        res.se[idx, :], horizon, copy(res.response_vars), res.shock_var,
+        res.cov_type, res.conf_level,
+    )
+end
+
+"""
+    irf(model::LPModel{T}; conf_level=DEFAULT_CI_MACRO, ci_method=:analytical, bootstrap=:wild, …)
+        -> LPImpulseResponse{T}
+    irf(model::LPModel{T}, horizon::Int; ...) -> LPImpulseResponse{T}
+
+Extract impulse response functions with confidence intervals from an LP model.
+
+# Confidence intervals
+- `ci_method=:analytical` (default) — HAC (Newey-West or White) standard errors from the
+  estimated `vcov`, unchanged from before.
+- `ci_method=:bootstrap` — percentile bands from a **fixed-design residual bootstrap**.
+  At each horizon the regressor matrix is held fixed and only the errors are resampled:
+  `y* = X_h·β̂_h + u*`, refit by OLS. Holding the design fixed is what makes this valid for
+  LP, where the regressors are predetermined but the errors are MA(h)-correlated by
+  construction.
+
+# Bootstrap options
+- `bootstrap::Symbol=:wild` — `:wild` (default here, unlike the VAR, because LP residuals are
+  serially correlated *and* often heteroskedastic), `:block`, or `:iid`.
+- `block_length::Int=0` — moving-block length; `0` selects `⌈T^{1/3}⌉`.
+- `wild_dist::Symbol=:rademacher` — or `:mammen`.
+- `n_boot::Int=500`, `rng`/`seed` for reproducibility.
+
+The point estimates and standard errors are the analytical ones in both cases; only the
+bands change, so switching `ci_method` never moves the reported IRF.
+"""
+function irf(model::LPModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
+             ci_method::Symbol=:analytical, bootstrap::Symbol=:wild,
+             block_length::Int=0, wild_dist::Symbol=:rademacher,
+             n_boot::Int=500, seed::Union{Integer,Nothing}=nothing,
+             rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+    _validate_conf_level(conf_level)
+    ci_method in (:analytical, :bootstrap) || throw(ArgumentError(
+        "ci_method must be :analytical or :bootstrap; got :$ci_method"))
+    # Validate BEFORE the threaded bootstrap loop: an ArgumentError raised inside
+    # `Threads.@threads` surfaces as a TaskFailedException, which is a worse diagnostic.
+    bootstrap in (:iid, :wild, :block) || throw(ArgumentError(
+        "bootstrap must be :iid, :wild, or :block; got :$bootstrap"))
+    wild_dist in (:rademacher, :mammen) || throw(ArgumentError(
+        "wild_dist must be :rademacher or :mammen; got :$wild_dist"))
+    irf_data = extract_shock_irf(model.B, model.vcov, model.response_vars, 2;
+                                  conf_level=conf_level)
+
+    ci_lower, ci_upper = irf_data.ci_lower, irf_data.ci_upper
+    if ci_method == :bootstrap
+        rng = _resolve_repro_rng(rng, seed)
+        ci_lower, ci_upper = _lp_irf_bootstrap_bands(model, T(conf_level), n_boot, bootstrap,
+                                                     block_length, wild_dist, rng)
+    end
+
+    response_names = model.varnames[model.response_vars]
+    shock_name = model.varnames[model.shock_var]
+    cov_type_sym = model.cov_estimator isa NeweyWestEstimator ? :newey_west : :white
+
+    LPImpulseResponse{T}(irf_data.values, ci_lower, ci_upper,
+                         irf_data.se, model.horizon, response_names, shock_name,
+                         cov_type_sym, T(conf_level))
+end
+
+function irf(model::LPModel{T}, horizon::Int; kwargs...) where {T<:AbstractFloat}
+    _slice_lp_irf(irf(model; kwargs...), horizon)
+end
+
+"""
+    _lp_irf_bootstrap_bands(model, conf_level, reps, scheme, block_length, wild_dist, rng)
+        → (ci_lower, ci_upper)
+
+Percentile bands for the LP shock coefficient by a fixed-design residual bootstrap, run
+horizon by horizon.
+
+The design `X_h` is rebuilt from the model's own data and reused across replications, so the
+only randomness is in the resampled errors. Replication seeds are drawn up front and each
+result written to its own slot, making the bands invariant to thread scheduling ([T144]).
+"""
+function _lp_irf_bootstrap_bands(model::LPModel{T}, conf_level::T, reps::Int,
+                                 scheme::Symbol, block_length::Int, wild_dist::Symbol,
+                                 rng::AbstractRNG) where {T<:AbstractFloat}
+    H = model.horizon
+    nr = length(model.response_vars)
+    ci_lower = Matrix{T}(undef, H + 1, nr)
+    ci_upper = Matrix{T}(undef, H + 1, nr)
+    alpha = (1 - conf_level) / 2
+
+    for h in 0:H
+        _, X_h, _ = construct_lp_matrices(model.Y, model.shock_var, h, model.lags;
+                                          response_vars=model.response_vars)
+        B_h = model.B[h+1]
+        U_h = model.residuals[h+1]
+        fitted = X_h * B_h
+        XtX_inv = robust_inv(X_h' * X_h)
+        draws = zeros(T, reps, nr)
+        seeds = rand(rng, UInt64, reps)
+        let X_h = X_h, U_h = U_h, fitted = fitted, XtX_inv = XtX_inv, draws = draws, seeds = seeds
+            _parallel_for(reps; greedy=true) do r
+                local_rng = Random.Xoshiro(seeds[r])
+                U_star = _resample_residuals(U_h, scheme, local_rng;
+                                             block_length=block_length, wild_dist=wild_dist)
+                B_star = XtX_inv * (X_h' * (fitted + U_star))
+                @inbounds for j in 1:nr
+                    draws[r, j] = B_star[2, j]     # row 2 is the shock coefficient
+                end
+            end
+        end
+        @inbounds for j in 1:nr
+            d = @view draws[:, j]
+            ci_lower[h+1, j] = quantile(d, alpha)
+            ci_upper[h+1, j] = quantile(d, 1 - alpha)
+        end
+    end
+    return (ci_lower, ci_upper)
+end
+
+# =============================================================================
+# Cumulative IRF
+# =============================================================================
+
+"""
+    cumulative_irf(irf::LPImpulseResponse{T}) -> LPImpulseResponse{T}
+
+Compute cumulative impulse response: Σₛ₌₀ʰ β_s.
+"""
+function cumulative_irf(irf::LPImpulseResponse{T}) where {T<:AbstractFloat}
+    cum_values = cumsum(irf.values, dims=1)
+    cum_se = sqrt.(cumsum(irf.se.^2, dims=1))
+
+    z = T(quantile(Normal(), 1 - (1 - irf.conf_level) / 2))
+    cum_ci_lower = cum_values .- z .* cum_se
+    cum_ci_upper = cum_values .+ z .* cum_se
+
+    LPImpulseResponse{T}(cum_values, cum_ci_lower, cum_ci_upper, cum_se, irf.horizon,
+                         irf.response_vars, irf.shock_var, irf.cov_type, irf.conf_level)
+end
+
+"""
+    cumulative_irf(irf_result::ImpulseResponse{T}) -> ImpulseResponse{T}
+
+Compute cumulative impulse response for VAR models: Σₛ₌₀ʰ IRF_s.
+
+When raw bootstrap/simulation draws are available, cumulates each draw first
+then extracts quantiles — the statistically correct approach since quantiles
+are NOT additive: Q_α(A+B) ≠ Q_α(A) + Q_α(B).
+"""
+function cumulative_irf(irf_result::ImpulseResponse{T}) where {T<:AbstractFloat}
+    cum_values = cumsum(irf_result.values, dims=1)
+
+    if irf_result._draws !== nothing && irf_result._conf_level > zero(T)
+        # Correct approach: cumulate each draw, then extract quantiles
+        cum_draws = cumsum(irf_result._draws, dims=2)
+        alpha = (one(T) - irf_result._conf_level) / 2
+        horizon, nv, ns = size(cum_values)
+        cum_lower = zeros(T, horizon, nv, ns)
+        cum_upper = zeros(T, horizon, nv, ns)
+        @inbounds for h in 1:horizon, v in 1:nv, s in 1:ns
+            d = @view cum_draws[:, h, v, s]
+            cum_lower[h, v, s] = quantile(d, alpha)
+            cum_upper[h, v, s] = quantile(d, 1 - alpha)
+        end
+    else
+        # Fallback for no-CI case (ci_lower/ci_upper are zeros)
+        cum_lower = cumsum(irf_result.ci_lower, dims=1)
+        cum_upper = cumsum(irf_result.ci_upper, dims=1)
+    end
+
+    ImpulseResponse{T}(cum_values, cum_lower, cum_upper, irf_result.horizon,
+                       irf_result.variables, irf_result.shocks, irf_result.ci_type)
+end
+
+"""
+    cumulative_irf(irf_result::BayesianImpulseResponse{T}) -> BayesianImpulseResponse{T}
+
+Compute cumulative Bayesian impulse response: Σₛ₌₀ʰ IRF_s.
+
+When raw posterior draws are available, cumulates each draw first then
+extracts quantiles — the statistically correct approach.
+"""
+function cumulative_irf(irf_result::BayesianImpulseResponse{T}) where {T<:AbstractFloat}
+    cum_pe = cumsum(irf_result.point_estimate, dims=1)
+
+    if irf_result._draws !== nothing
+        # Correct approach: cumulate each draw, then extract quantiles
+        cum_draws = cumsum(irf_result._draws, dims=2)
+        q_vec = irf_result.quantile_levels
+        horizon, nv, ns = size(cum_pe)
+        nq = length(q_vec)
+        cum_quantiles = zeros(T, horizon, nv, ns, nq)
+        @inbounds for h in 1:horizon, v in 1:nv, s in 1:ns
+            d = @view cum_draws[:, h, v, s]
+            for (qi, q) in enumerate(q_vec)
+                cum_quantiles[h, v, s, qi] = quantile(d, q)
+            end
+        end
+    else
+        cum_quantiles = cumsum(irf_result.quantiles, dims=1)
+    end
+
+    # Cumulation is a deterministic transform of the same draws — propagate the MC counts.
+    BayesianImpulseResponse{T}(cum_quantiles, cum_pe, irf_result.horizon,
+                               irf_result.variables, irf_result.shocks, irf_result.quantile_levels,
+                               nothing, irf_result.n_requested, irf_result.n_effective, irf_result.n_failed)
+end
+
+# =============================================================================
+# Reproducibility (T246 / #345)
+# =============================================================================
+
+"""
+    reproduce(ir::ImpulseResponse, model::VARModel) -> ReproReport
+
+Re-run the bootstrap that produced `ir`'s confidence bands from the manifest's
+recorded seed and settings and check the point IRF and bands match bit-for-bit.
+The source `model` is passed explicitly — a large object deliberately not retained
+on the IRF result. Requires `ir` to have been produced by
+`irf(model, H; ci_method=:bootstrap, seed=N)`.
+
+```julia
+model = estimate_var(Y, 2)
+ir = irf(model, 20; ci_method=:bootstrap, n_boot=200, seed=20260717)
+reproduce(ir, model)   # ReproReport: PASS
+```
+"""
+function reproduce(ir::ImpulseResponse, model::VARModel)
+    m = ir.manifest
+    m === nothing && return _no_manifest_report("ImpulseResponse")
+    m.seed === nothing && return _no_seed_report(m, "irf(model, H; ci_method=:bootstrap, seed=N)")
+    hchk = _verify_repro_source_hash(m, model, "VARModel")
+    hchk !== nothing && return hchk
+    s = m.settings
+    fresh = irf(model, ir.horizon;
+                method = Symbol(get(s, "method", "cholesky")),
+                ci_method = Symbol(get(s, "ci_method", get(s, "ci_type", "bootstrap"))),
+                n_boot = Int(get(s, "n_boot", get(s, "reps", ir._draws === nothing ? 0 : size(ir._draws, 1)))),
+                conf_level = ir._conf_level,
+                stationary_only = Bool(get(s, "stationary_only", false)),
+                bootstrap = Symbol(get(s, "bootstrap", "iid")),
+                block_length = Int(get(s, "block_length", 0)),
+                wild_dist = Symbol(get(s, "wild_dist", "rademacher")),
+                bias_correct = Bool(get(s, "bias_correct", false)),
+                bias_reps = Int(get(s, "bias_reps", 0)),
+                seed = m.seed)
+    diffs = [_repro_field_diff("values", ir.values, fresh.values),
+             _repro_field_diff("ci_lower", ir.ci_lower, fresh.ci_lower),
+             _repro_field_diff("ci_upper", ir.ci_upper, fresh.ci_upper)]
+    return _finalize_repro(diffs, m)
+end
+
+# Single-argument form: the source model is required (not retained on the result).
+reproduce(::ImpulseResponse) =
+    _needs_source_report("bootstrap ImpulseResponse", "reproduce(ir, model)")

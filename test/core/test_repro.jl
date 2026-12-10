@@ -8,7 +8,7 @@ using MacroEconometricModels
 using Test
 using Random
 using LinearAlgebra
-using Distributions
+import TOML
 
 const _MEM = MacroEconometricModels
 
@@ -89,10 +89,10 @@ const _MEM = MacroEconometricModels
     @testset "bootstrap IRF carries a manifest and reproduces via reproduce(ir, model)" begin
         Y = randn(Xoshiro(3), 100, 2)
         model = estimate_var(Y, 2)
-        ir = irf(model, 10; ci_type=:bootstrap, reps=80, seed=123)
+        ir = irf(model, 10; ci_method=:bootstrap, n_boot=80, seed=123)
         @test ir.manifest isa ReproManifest
         @test ir.manifest.seed == 123
-        @test ir.manifest.settings["reps"] == 80
+        @test ir.manifest.settings["n_boot"] == 80
         @test ir.manifest.settings["method"] == "cholesky"
 
         rep = reproduce(ir, model)
@@ -111,9 +111,9 @@ const _MEM = MacroEconometricModels
     @testset "thread-count caveat wording in the report note" begin
         # A fabricated manifest whose thread count differs from the current one
         # exercises both caveat branches deterministically.
-        m = _MEM.ReproManifest(1, Threads.nthreads() + 1, "v", "p",
-                               Dict{String,String}(), "os", "mach", "ts", "sha", false,
-                               Dict{String,Any}())
+        m = _MEM.ReproManifest(1, "Xoshiro", Threads.nthreads() + 1, "OpenBLAS", 1,
+                               "v", "p", Dict{String,String}(), "os", "mach", "ts",
+                               "sha", false, nothing, nothing, Dict{String,Any}())
         matched = _MEM._finalize_repro([_MEM.ReproFieldDiff("x", true, 0.0)], m)
         @test matched.matched === true
         @test occursin("thread-count-invariant", matched.note)
@@ -133,7 +133,7 @@ const _MEM = MacroEconometricModels
         Y = randn(Xoshiro(4), 80, 2)
         post = estimate_bvar(Y, 2; n_draws=50, seed=5)
         model = estimate_var(Y, 2)
-        boot = irf(model, 10; ci_type=:bootstrap, reps=20, seed=5)
+        boot = irf(model, 10; ci_method=:bootstrap, n_boot=20, seed=5)
 
         # Off by default, so no git revision is baked into built docs or any
         # other durable artifact that captures `show`/`report` output.
@@ -195,114 +195,9 @@ const _MEM = MacroEconometricModels
         @test occursin("ReproReport", sprint(show, reproduce(post)))
     end
 
-    @testset "DSER-11 Bayesian DSGE seed=/manifest/reproduce" begin
-        spec = @dsge begin
-            parameters: ρ = 0.9, σ = 0.01
-            endogenous: y
-            exogenous: ε
-            y[t] = ρ * y[t-1] + σ * ε[t]
-            steady_state: [0.0]
-        end
-        sol = solve(spec)
-        @test simulate(sol, 20; seed=3) == simulate(sol, 20; seed=3)
-        @test simulate(sol, 20; seed=3) != simulate(sol, 20; seed=4)
-        rng_path = simulate(sol, 20; rng=Xoshiro(9))
-        @test simulate(sol, 20; rng=Xoshiro(9)) == rng_path
-
-        spec_ss = compute_steady_state(spec)
-        psol = perturbation_solver(spec_ss; order=2)
-        @test simulate(psol, 16; seed=5) == simulate(psol, 16; seed=5)
-
-        data = simulate(sol, 40; seed=1)
-        priors = Dict(:ρ => Beta(2, 2))
-        b = _MEM._suppress_warnings() do
-            estimate_dsge_bayes(spec, data, [0.5];
-                priors=priors, method=:smc, observables=[:y],
-                n_smc=20, n_mh_steps=1, ess_target=0.5,
-                measurement_error=[0.01], seed=7)
-        end
-        @test b.manifest isa ReproManifest
-        @test b.manifest.seed == 7
-        @test b.manifest.settings["method"] == "smc"
-        @test b.manifest.settings["n_smc"] == 20
-        c = _MEM._build_container(b)
-        @test c["manifest"] isa AbstractDict
-        @test c["manifest"]["seed"] == 7
-        b2 = _MEM._reconstruct_from_container(c)
-        @test b2.manifest.seed == 7
-        @test b2.manifest.settings["n_smc"] == 20
-        rep = reproduce(b2)
-        @test rep isa ReproReport
-        @test rep.matched === true
-
-        pp1 = posterior_predictive(b, 8; T_periods=10, seed=2)
-        pp2 = posterior_predictive(b, 8; T_periods=10, seed=2)
-        @test pp1 == pp2
-        bsim = simulate(b, 12; n_draws=5, seed=11)
-        @test bsim isa BayesianDSGESimulation
-        @test bsim.manifest isa ReproManifest
-        @test bsim.manifest.seed == 11
-    end
-end
-
-# =============================================================================
-# RSER-13 / #786 — seed=/manifest/reproduce for rng-only estimators
-# =============================================================================
-
-function _rser13_did_panel(; n_units=12, n_periods=10, seed=42)
-    rng = Xoshiro(seed)
-    n_cohorts = 2
-    units_per = n_units ÷ (n_cohorts + 1)
-    treat_times = zeros(Int, n_units)
-    for c in 1:n_cohorts
-        for u in ((c - 1) * units_per + 1):(c * units_per)
-            treat_times[u] = 4 + 2 * (c - 1)
-        end
-    end
-    N_obs = n_units * n_periods
-    data = Matrix{Float64}(undef, N_obs, 2)
-    group_id = Vector{Int}(undef, N_obs)
-    time_id = Vector{Int}(undef, N_obs)
-    row = 1
-    for i in 1:n_units
-        a = randn(rng)
-        for t in 1:n_periods
-            te = (treat_times[i] > 0 && t >= treat_times[i]) ? 1.5 : 0.0
-            data[row, 1] = a + 0.1 * t + te + 0.4 * randn(rng)
-            data[row, 2] = Float64(treat_times[i])
-            group_id[row] = i
-            time_id[row] = t
-            row += 1
-        end
-    end
-    PanelData{Float64}(data, ["outcome", "treat_time"], Quarterly, [1, 1],
-                       group_id, time_id, nothing, ["u$i" for i in 1:n_units],
-                       n_units, 2, N_obs, true, String[], Dict{String,String}(), Symbol[])
-end
-
-function _rser13_pvar(; N=8, T_total=14, m=2, seed=11)
-    rng = Xoshiro(seed)
-    data_mat = zeros(N * T_total, m)
-    for i in 1:N
-        mu = randn(rng, m)
-        off = (i - 1) * T_total
-        data_mat[off + 1, :] = mu + 0.1 * randn(rng, m)
-        for t in 2:T_total
-            data_mat[off + t, :] = mu + 0.3 * data_mat[off + t - 1, :] + 0.1 * randn(rng, m)
-        end
-    end
-    pd = PanelData{Float64}(data_mat, ["y1", "y2"], Quarterly, [1, 1],
-                            repeat(1:N, inner=T_total), repeat(1:T_total, outer=N),
-                            nothing, ["g$i" for i in 1:N],
-                            N, 2, N * T_total, true, ["pvar test panel"], Dict{String,String}(), Symbol[])
-    estimate_pvar_feols(pd, 1; dependent_vars=["y1", "y2"])
-end
-
-@testset "RSER-13 seed=/manifest/reproduce (#786)" begin
-
     @testset "listed result types carry a trailing manifest field" begin
         types = (SVModel{Float64}, TVPVARPosterior{Float64}, MFVARPosterior{Float64},
-                 BayesianFAVAR{Float64}, StructuralDFM{Float64}, PVARModel{Float64},
+                 BayesianFAVARPosterior{Float64}, StructuralDFM{Float64}, PVARModel{Float64},
                  SMMModel{Float64}, QuantileRegModel{Float64}, RobustRegModel{Float64},
                  ThresholdModel{Float64}, STARModel{Float64}, MSForecast{Float64},
                  STARForecast{Float64}, ThresholdForecast{Float64},
@@ -335,158 +230,10 @@ end
         @test generate_Q(3; rng=Xoshiro(99), seed=17) == Q1
     end
 
-    @testset "estimate_sv: seed, manifest, reproduce, round-trip" begin
-        y = randn(Xoshiro(3), 40)
-        m = estimate_sv(y; n_samples=12, burnin=6, seed=20260717)
-        @test m.manifest isa ReproManifest
-        @test m.manifest.seed == 20260717
-        @test estimate_sv(y; n_samples=12, burnin=6, seed=20260717).h_draws == m.h_draws
-        @test estimate_sv(y; n_samples=12, burnin=6, seed=9).h_draws != m.h_draws
-        @test reproduce(m).matched === true
-        m2 = _MEM._reconstruct_from_container(_MEM._build_container(m))
-        @test m2.manifest.seed == 20260717
-        @test reproduce(m2).matched === true
-        m_ns = estimate_sv(y; n_samples=8, burnin=4)
-        @test m_ns.manifest isa ReproManifest
-        @test m_ns.manifest.seed === nothing
-        @test reproduce(m_ns).matched === missing
-        # rng= still works
-        @test estimate_sv(y; n_samples=8, burnin=4, rng=Xoshiro(1)) isa SVModel
-    end
-
-    @testset "estimate_tvpvar: seed, manifest, reproduce, round-trip" begin
-        Y = randn(Xoshiro(4), 40, 2)
-        post = estimate_tvpvar(Y, 1; tvp=true, sv=true, n_draws=6, n_burn=6,
-                               n_train=8, seed=314)
-        @test post.manifest isa ReproManifest
-        @test post.manifest.seed == 314
-        @test reproduce(post).matched === true
-        post2 = _MEM._reconstruct_from_container(_MEM._build_container(post))
-        @test reproduce(post2).matched === true
-        @test estimate_tvpvar(Y, 1; n_draws=6, n_burn=6, n_train=8,
-                              rng=Xoshiro(1)) isa TVPVARPosterior
-    end
-
-    @testset "pvar_bootstrap_irf: seed, manifest, reproduce, round-trip" begin
-        model = _rser13_pvar()
-        boot = pvar_bootstrap_irf(model, 3; n_draws=6, seed=42)
-        @test boot.manifest isa ReproManifest
-        @test boot.manifest.seed == 42
-        @test boot.model isa PVARModel
-        @test boot.model.boot_draws == boot.draws
-        boot2 = pvar_bootstrap_irf(model, 3; n_draws=6, seed=42)
-        @test boot.draws == boot2.draws
-        @test reproduce(boot.model).matched === true
-        loaded = _MEM._reconstruct_from_container(_MEM._build_container(boot.model))
-        @test reproduce(loaded).matched === true
-        @test pvar_bootstrap_irf(model, 3; n_draws=4,
-                                 rng=Xoshiro(1)).draws isa Array
-    end
-
-    @testset "PVARModel v1 payload without boot_* keys still loads" begin
-        @test SERIALIZATION_FORMAT_VERSION == 1
-        model = _rser13_pvar()
-        c = _MEM._build_container(model)
-        @test c["format_version"] == 1
-        payload = c["payload"]
-        for k in ("boot_irf", "boot_lower", "boot_upper", "boot_draws", "manifest")
-            @test haskey(payload, k)
-            delete!(payload, k)
-        end
-        loaded = _MEM._reconstruct_from_container(c)
-        @test loaded isa PVARModel
-        @test loaded.boot_irf === nothing
-        @test loaded.boot_lower === nothing
-        @test loaded.boot_upper === nothing
-        @test loaded.boot_draws === nothing
-        @test loaded.manifest === nothing
-        @test loaded.Phi == model.Phi
-    end
-
-    @testset "estimate_structural_dfm: seed, manifest on both methods" begin
-        X = randn(Xoshiro(1), 80, 8)
-        sdfm = estimate_structural_dfm(X, 2; r=2, p=1, H=4, seed=1)
-        @test sdfm.manifest isa ReproManifest
-        @test sdfm.manifest.seed == 1
-        @test sdfm.manifest.settings["method"] == "fglr"
-        sdfm_g = estimate_structural_dfm(X, 2; r=2, p=1, H=4, method=:gdfm_var, seed=7)
-        @test sdfm_g.manifest isa ReproManifest
-        @test sdfm_g.manifest.seed == 7
-        @test sdfm_g.manifest.settings["method"] == "gdfm_var"
-        gdfm = estimate_gdfm(X, 2)
-        sdfm2 = estimate_structural_dfm(gdfm; r=2, p=1, H=4, seed=3)
-        @test sdfm2.manifest.seed == 3
-        sdfm_ns = estimate_structural_dfm(X, 2; r=2, p=1, H=4)
-        @test sdfm_ns.manifest isa ReproManifest
-        @test sdfm_ns.manifest.seed === nothing
-    end
-
-    @testset "estimate_did bootstrap SEs: seed, manifest, reproduce, round-trip" begin
-        pd = _rser13_did_panel()
-        r = estimate_did(pd, :outcome, :treat_time; method=:did_multiplegt,
-                         leads=1, horizon=2, n_boot=8, seed=1234)
-        @test r.manifest isa ReproManifest
-        @test r.manifest.seed == 1234
-        r_same = estimate_did(pd, :outcome, :treat_time; method=:did_multiplegt,
-                              leads=1, horizon=2, n_boot=8, seed=1234)
-        @test r.att == r_same.att
-        @test r.se == r_same.se
-        @test reproduce(r).matched === true
-        r2 = _MEM._reconstruct_from_container(_MEM._build_container(r))
-        @test reproduce(r2).matched === true
-        @test estimate_did(pd, :outcome, :treat_time; method=:did_multiplegt,
-                           leads=1, horizon=2, n_boot=6,
-                           rng=Xoshiro(1)) isa DIDResult
-    end
-
-    @testset "forecast(::MSRegModel): seed, manifest, reproduce, round-trip" begin
-        rng = Xoshiro(510)
-        n = 120
-        y = zeros(n)
-        s = 1
-        P = [0.9 0.1; 0.2 0.8]
-        mu = (-0.5, 1.0)
-        for t in 1:n
-            s = rand(rng) < P[s, 1] ? 1 : 2
-            y[t] = mu[s] + 0.4 * (t == 1 ? 0.0 : y[t-1]) + 0.3 * randn(rng)
-        end
-        ms = estimate_ms_ar(y, 1; k_regimes=2)
-        fc = forecast(ms, 4; reps=30, seed=77)
-        @test fc isa MSForecast
-        @test fc.manifest isa ReproManifest
-        @test fc.manifest.seed == 77
-        @test forecast(ms, 4; reps=30, seed=77).forecast == fc.forecast
-        @test reproduce(fc).matched === true
-        fc2 = _MEM._reconstruct_from_container(_MEM._build_container(fc))
-        @test reproduce(fc2).matched === true
-        @test forecast(ms, 3; reps=10, rng=Xoshiro(2)) isa MSForecast
-    end
-
-    @testset "estimate_opp: seed, manifest, reproduce, round-trip" begin
-        H, n_s = 6, 2
-        Tx0 = randn(Xoshiro(8), H, n_s)
-        v0 = randn(Xoshiro(9), H)
-        noises = 0.05 .* randn(Xoshiro(2), 12)
-        D = cat((Tx0 .* (1 + e) for e in noises)...; dims=3)
-        ce = PolicyCausalEffects(outcomes=[:u], Theta_x=[Tx0], Theta_x_draws=[D])
-        d = [hcat((v0 .* (1 + e) for e in noises)...)]
-        fc = PolicyForecast{Float64}([:u], [v0], d, H, "t")
-        loss = policy_loss([:u], H; lambda=[1.0])
-        r = estimate_opp(fc, ce, loss; n_sim=24, seed=5)
-        @test r.manifest isa ReproManifest
-        @test r.manifest.seed == 5
-        @test estimate_opp(fc, ce, loss; n_sim=24, seed=5).delta_draws == r.delta_draws
-        @test reproduce(r).matched === true
-        r2 = _MEM._reconstruct_from_container(_MEM._build_container(r))
-        @test reproduce(r2).matched === true
-        @test estimate_opp(fc, ce, loss; n_sim=16,
-                           rng=Xoshiro(3)) isa OPPResult
-    end
-
     @testset "two-arg reproduce(ir, model) is unchanged" begin
         Y = randn(Xoshiro(3), 80, 2)
         model = estimate_var(Y, 2)
-        ir = irf(model, 8; ci_type=:bootstrap, reps=40, seed=123)
+        ir = irf(model, 8; ci_method=:bootstrap, n_boot=40, seed=123)
         @test reproduce(ir, model).matched === true
         @test reproduce(ir).matched === missing
     end
@@ -496,9 +243,9 @@ end
         post = estimate_bvar(Y, 2; n_draws=40, seed=99)
         m = post.manifest
         rep_ok = reproduce(post)
-        m_diff = _MEM.ReproManifest(1, Threads.nthreads() + 1, "1.11.0", "2.0.0",
-                                    Dict{String,String}(), "os", "mach", "ts", "sha", false,
-                                    Dict{String,Any}())
+        m_diff = _MEM.ReproManifest(1, "Xoshiro", Threads.nthreads() + 1, "OpenBLAS", 1,
+                                    "1.11.0", "2.0.0", Dict{String,String}(), "os", "mach",
+                                    "ts", "sha", false, nothing, nothing, Dict{String,Any}())
         rep_fail = _MEM._finalize_repro([_MEM.ReproFieldDiff("B_draws", false, 0.12345678901234)], m_diff)
 
         for obj in (m, rep_ok, rep_fail), be in (:text, :latex, :html)
@@ -515,3 +262,135 @@ end
     end
 end
 
+# =============================================================================
+# INFRA-02 (#1009) — Reproducibility v2 provenance engine & reflection gates
+# =============================================================================
+
+@testset "INFRA-02: Reproducibility v2 provenance engine (#1009)" begin
+
+    @testset "v2 ReproManifest schema, auto-discovered deps & primitive-only settings" begin
+        rng = Xoshiro(1009)
+        Y = randn(rng, 40, 2)
+        m = capture_manifest(; seed=42, data=Y, spec=(p=2, trend=:const),
+                             settings=Dict{String,Any}("reps" => 10, "tags" => ["a", "b"]))
+        @test m.seed == 42
+        @test m.rng_type == "Xoshiro"
+        @test !isempty(m.blas_config)
+        @test m.blas_threads >= 1
+        @test m.data_sha256 isa String && length(m.data_sha256) == 64
+        @test m.spec_sha256 isa String && length(m.spec_sha256) == 64
+        # Auto-discovered active [deps]
+        for pkg in ("Distributions", "StatsAPI", "JLD2", "MadNLPCore", "SuiteSparse", "NLopt")
+            @test haskey(m.dependency_versions, pkg)
+        end
+
+        # rng_type captured when seed=nothing and rng is passed
+        m_mt = capture_manifest(; rng=MersenneTwister(1))
+        @test m_mt.seed === nothing
+        @test m_mt.rng_type == "MersenneTwister"
+
+        # Primitive-only guard rejects matrices, oversized vectors, containers & model structs
+        @test_throws ArgumentError capture_manifest(; settings=Dict{String,Any}("X" => randn(rng, 5, 2)))
+        @test_throws ArgumentError capture_manifest(; settings=Dict{String,Any}("v" => zeros(300)))
+        pd = PanelData{Float64}(randn(rng, 8, 2), ["y1", "y2"], Quarterly, [1, 1],
+                                repeat(1:2, inner=4), repeat(1:4, outer=2),
+                                nothing, ["u1", "u2"], 2, 2, 8, true, String[],
+                                Dict{String,String}(), Symbol[])
+        @test_throws ArgumentError capture_manifest(; settings=Dict{String,Any}("pd" => pd))
+        vm = estimate_var(Y, 1)
+        @test_throws ArgumentError capture_manifest(; settings=Dict{String,Any}("m" => vm))
+    end
+
+    @testset "manifest, has_manifest, export_manifest, diff_manifests, repro_script" begin
+        rng = Xoshiro(1010)
+        Y = randn(rng, 60, 2)
+        post1 = estimate_bvar(Y, 1; n_draws=20, seed=11)
+        post2 = estimate_bvar(Y, 1; n_draws=20, seed=22)
+
+        @test has_manifest(post1)
+        @test manifest(post1) === post1.manifest
+        @test manifest(post1.manifest) === post1.manifest
+        @test !has_manifest(42)
+        @test manifest(42) === nothing
+
+        d_same = diff_manifests(post1, post1)
+        @test isempty(d_same)
+        d_diff = diff_manifests(post1, post2)
+        @test haskey(d_diff, "seed")
+        @test d_diff["seed"] == (11, 22)
+
+        mktempdir() do dir
+            toml_path = joinpath(dir, "m.toml")
+            json_path = joinpath(dir, "m.json")
+            @test export_manifest(post1, toml_path) == toml_path
+            @test export_manifest(post1, json_path) == json_path
+            parsed_toml = TOML.parsefile(toml_path)
+            @test parsed_toml["seed"] == 11
+            @test parsed_toml["rng_type"] == "Xoshiro"
+            @test haskey(parsed_toml, "data_sha256")
+            json_txt = read(json_path, String)
+            @test startswith(strip(json_txt), "{") && endswith(strip(json_txt), "}")
+            @test occursin("\"seed\": 11", json_txt)
+            @test occursin("\"rng_type\": \"Xoshiro\"", json_txt)
+            @test_throws ArgumentError export_manifest(42, toml_path)
+            @test_throws ArgumentError export_manifest(post1, toml_path; format=:xml)
+        end
+
+        scr = repro_script(post1; path="bvar_out.jld2")
+        @test occursin("using MacroEconometricModels", scr)
+        @test occursin("load_model(\"bvar_out.jld2\")", scr)
+        @test occursin("reproduce(res)", scr)
+        @test occursin("seed=11", scr)
+        @test_throws ArgumentError repro_script(42)
+    end
+
+    @testset "Universal report(; repro=true) & symmetric (rng, seed) reflection gates" begin
+        M = MacroEconometricModels
+        manifest_types = DataType[]
+        for n in names(M; all=false)
+            v = getfield(M, n)
+            ub = v isa UnionAll ? Base.unwrap_unionall(v) : v
+            if ub isa DataType && isconcretetype(ub) && hasfield(ub, :manifest)
+                push!(manifest_types, ub)
+            elseif v isa UnionAll && ub isa DataType && hasfield(ub, :manifest)
+                push!(manifest_types, ub)
+            end
+        end
+        unique!(manifest_types)
+        @test length(manifest_types) >= 47
+        missing_report = Symbol[]
+        for T in manifest_types
+            ms2 = methods(report, Tuple{IO, T})
+            ms1 = methods(report, Tuple{T})
+            ok2 = any(m -> :repro in Base.kwarg_decl(m), ms2)
+            ok1 = any(m -> :repro in Base.kwarg_decl(m), ms1)
+            (ok2 && ok1) || push!(missing_report, nameof(T))
+        end
+        @test isempty(missing_report)
+
+        # Zero asymmetric keyword (rng, seed) exported functions
+        # (positional-AbstractRNG functions like dgp_*(rng) / sample_prior(rng, p) follow Base.rand(rng, ...);
+        #  any method accepting keyword `rng` must also accept `seed`, and any method accepting keyword
+        #  `seed` must also accept either keyword `rng` or a positional `AbstractRNG`.)
+        asym_fns = Symbol[]
+        for n in names(M; all=false)
+            v = getfield(M, n)
+            v isa Function || continue
+            n === :capture_manifest && continue
+            for m in methods(v)
+                kws = Base.kwarg_decl(m)
+                any(k -> startswith(string(k), "..."), kws) && continue
+                has_kw_r = :rng in kws
+                has_kw_s = :seed in kws
+                (has_kw_r || has_kw_s) || continue
+                sig_params = Base.unwrap_unionall(m.sig).parameters
+                pos_rng = any(p -> p isa Type && p <: Random.AbstractRNG, sig_params[2:end])
+                if (has_kw_r && !has_kw_s) || (has_kw_s && !(has_kw_r || pos_rng))
+                    push!(asym_fns, n)
+                    break
+                end
+            end
+        end
+        @test isempty(asym_fns)
+    end
+end

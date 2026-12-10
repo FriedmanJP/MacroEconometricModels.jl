@@ -8,13 +8,21 @@
 Abstract type and result structs for unit root and stationarity tests.
 """
 
-using StatsAPI
 
 # =============================================================================
 # Abstract Type
 # =============================================================================
 
-"""Abstract supertype for all unit root test results."""
+"""
+    AbstractUnitRootTest <: StatsAPI.HypothesisTest
+
+Abstract supertype for unit root, stationarity, cointegration, structural break,
+and panel specification test results in `MacroEconometricModels`.
+
+Subtypes implement the `StatsAPI` hypothesis test interface (`StatsAPI.pvalue`,
+`StatsAPI.nobs`, and `StatsAPI.dof` where applicable) and formatted reporting via
+`report`.
+"""
 abstract type AbstractUnitRootTest <: StatsAPI.HypothesisTest end
 
 # =============================================================================
@@ -26,13 +34,13 @@ abstract type AbstractUnitRootTest <: StatsAPI.HypothesisTest end
 
 Augmented Dickey-Fuller test result.
 
-Fields:
-- `statistic`: ADF test statistic (t-ratio on γ)
-- `pvalue`: Approximate p-value (MacKinnon 1994, 2010)
-- `lags`: Number of augmenting lags used
-- `regression`: Regression specification (:none, :constant, :trend)
-- `critical_values`: Critical values at 1%, 5%, 10% levels
-- `nobs`: Effective number of observations
+# Fields
+- `statistic::T`: ADF test statistic (t-ratio on γ)
+- `pvalue::T`: Approximate p-value (MacKinnon 1994, 2010)
+- `lags::Int`: Number of augmenting lags used
+- `regression::Symbol`: Regression specification (`:none`, `:constant`, `:trend`)
+- `critical_values::Dict{Int,T}`: Critical values at 1%, 5%, 10% levels
+- `nobs::Int`: Effective number of observations
 """
 struct ADFResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -48,13 +56,13 @@ end
 
 KPSS stationarity test result.
 
-Fields:
-- `statistic`: KPSS test statistic
-- `pvalue`: Approximate p-value
-- `regression`: Regression specification (:constant, :trend)
-- `critical_values`: Critical values at 1%, 5%, 10% levels
-- `bandwidth`: Bartlett kernel bandwidth used
-- `nobs`: Number of observations
+# Fields
+- `statistic::T`: KPSS test statistic
+- `pvalue::T`: Approximate p-value
+- `regression::Symbol`: Regression specification (`:constant`, `:trend`)
+- `critical_values::Dict{Int,T}`: Critical values at 1%, 5%, 10% levels
+- `bandwidth::Int`: Bartlett kernel bandwidth used
+- `nobs::Int`: Number of observations
 """
 struct KPSSResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -70,13 +78,13 @@ end
 
 Phillips-Perron test result.
 
-Fields:
-- `statistic`: PP test statistic (Zt or Zα)
-- `pvalue`: Approximate p-value
-- `regression`: Regression specification (:none, :constant, :trend)
-- `critical_values`: Critical values at 1%, 5%, 10% levels
-- `bandwidth`: Newey-West bandwidth used
-- `nobs`: Effective number of observations
+# Fields
+- `statistic::T`: PP test statistic (Zt or Zα)
+- `pvalue::T`: Approximate p-value
+- `regression::Symbol`: Regression specification (`:none`, `:constant`, `:trend`)
+- `critical_values::Dict{Int,T}`: Critical values at 1%, 5%, 10% levels
+- `bandwidth::Int`: Newey-West bandwidth used
+- `nobs::Int`: Effective number of observations
 """
 struct PPResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -92,15 +100,16 @@ end
 
 Zivot-Andrews structural break unit root test result.
 
-Fields:
-- `statistic`: Minimum t-statistic across all break points
-- `pvalue`: Approximate p-value
-- `break_index`: Index of estimated structural break
-- `break_fraction`: Break point as fraction of sample
-- `regression`: Break specification (:constant, :trend, :both)
-- `critical_values`: Critical values at 1%, 5%, 10% levels
-- `lags`: Number of augmenting lags
-- `nobs`: Effective number of observations
+# Fields
+- `statistic::T`: Minimum t-statistic across all break points
+- `pvalue::T`: Approximate p-value
+- `break_index::Int`: Index of estimated structural break
+- `break_fraction::T`: Break point as fraction of sample
+- `regression::Symbol`: Break specification (`:constant`, `:trend`, `:both`)
+- `critical_values::Dict{Int,T}`: Critical values at 1%, 5%, 10% levels
+- `lags::Int`: Number of augmenting lags
+- `nobs::Int`: Effective number of observations
+- `dates::Union{Nothing,Vector{String}}`: Optional observation date labels
 """
 struct ZAResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -129,14 +138,14 @@ ZAResult(statistic::T, pvalue::T, break_index::Int, break_fraction::T,
 
 Ng-Perron unit root test result (MZα, MZt, MSB, MPT).
 
-Fields:
-- `MZa`: Modified Zα statistic
-- `MZt`: Modified Zt statistic
-- `MSB`: Modified Sargan-Bhargava statistic
-- `MPT`: Modified Point-optimal statistic
-- `regression`: Regression specification (:constant, :trend)
-- `critical_values`: Dict mapping statistic name to critical values
-- `nobs`: Effective number of observations
+# Fields
+- `MZa::T`: Modified Zα statistic
+- `MZt::T`: Modified Zt statistic
+- `MSB::T`: Modified Sargan-Bhargava statistic
+- `MPT::T`: Modified Point-optimal statistic
+- `regression::Symbol`: Regression specification (`:constant`, `:trend`)
+- `critical_values::Dict{Symbol,Dict{Int,T}}`: Dict mapping statistic name to critical values
+- `nobs::Int`: Effective number of observations
 """
 struct NgPerronResult{T<:AbstractFloat} <: AbstractUnitRootTest
     MZa::T
@@ -153,20 +162,20 @@ end
 
 Johansen cointegration test result.
 
-Fields:
-- `trace_stats`: Trace test statistics for each rank
-- `trace_pvalues`: P-values for trace tests
-- `max_eigen_stats`: Maximum eigenvalue test statistics
-- `max_eigen_pvalues`: P-values for max eigenvalue tests
-- `rank`: Estimated cointegration rank (at 5% level)
-- `eigenvectors`: Cointegrating vectors (β), columns are vectors
-- `adjustment`: Adjustment coefficients (α)
-- `eigenvalues`: Eigenvalues from reduced rank regression
-- `critical_values_trace`: Critical values for trace test (rows: ranks, cols: 10%, 5%, 1%)
-- `critical_values_max`: Critical values for max eigenvalue test
-- `deterministic`: Deterministic specification
-- `lags`: Number of lags in VECM
-- `nobs`: Effective number of observations
+# Fields
+- `trace_stats::Vector{T}`: Trace test statistics for each rank
+- `trace_pvalues::Vector{T}`: P-values for trace tests
+- `max_eigen_stats::Vector{T}`: Maximum eigenvalue test statistics
+- `max_eigen_pvalues::Vector{T}`: P-values for max eigenvalue tests
+- `rank::Int`: Estimated cointegration rank (at 5% level)
+- `eigenvectors::Matrix{T}`: Cointegrating vectors (β), columns are vectors
+- `adjustment::Matrix{T}`: Adjustment coefficients (α)
+- `eigenvalues::Vector{T}`: Eigenvalues from reduced rank regression
+- `critical_values_trace::Matrix{T}`: Critical values for trace test (rows: ranks, cols: 10%, 5%, 1%)
+- `critical_values_max::Matrix{T}`: Critical values for max eigenvalue test
+- `deterministic::Symbol`: Deterministic specification
+- `lags::Int`: Number of lags in VECM
+- `nobs::Int`: Effective number of observations
 """
 struct JohansenResult{T<:AbstractFloat} <: AbstractUnitRootTest
     trace_stats::Vector{T}
@@ -185,15 +194,15 @@ struct JohansenResult{T<:AbstractFloat} <: AbstractUnitRootTest
 end
 
 """
-    VARStationarityResult{T}
+    VARStationarityResult{T,E}
 
 VAR model stationarity check result.
 
-Fields:
-- `is_stationary`: true if all eigenvalues have modulus < 1
-- `eigenvalues`: Eigenvalues of companion matrix (may be real or complex)
-- `max_modulus`: Maximum eigenvalue modulus
-- `companion_matrix`: The companion form matrix F
+# Fields
+- `is_stationary::Bool`: `true` if all eigenvalues have modulus < 1
+- `eigenvalues::Vector{E}`: Eigenvalues of companion matrix (may be real or complex)
+- `max_modulus::T`: Maximum eigenvalue modulus
+- `companion_matrix::Matrix{T}`: The companion form matrix F
 """
 struct VARStationarityResult{T<:AbstractFloat, E<:Union{T, Complex{T}}}
     is_stationary::Bool
@@ -215,17 +224,18 @@ Tests for a single unknown structural break point in a linear regression
 by computing sup-Wald, exp-Wald, or mean-Wald statistics over a trimmed
 range of candidate break dates.
 
-Fields:
-- `statistic`: Test statistic (sup-Wald, exp-Wald, or mean-Wald)
-- `pvalue`: Approximate p-value from Hansen (1997) critical values
-- `break_index`: Index of estimated break date (for sup-Wald)
-- `break_fraction`: Break date as fraction of sample
-- `test_type`: Type of test (:supwald, :expwald, :meanwald)
-- `critical_values`: Critical values at 1%, 5%, 10% levels
-- `stat_sequence`: Full sequence of Wald statistics across candidate breaks
-- `trimming`: Trimming fraction (e.g., 0.15)
-- `nobs`: Number of observations
-- `n_params`: Number of parameters tested for instability
+# Fields
+- `statistic::T`: Test statistic (sup-Wald, exp-Wald, or mean-Wald)
+- `pvalue::T`: Approximate p-value from Hansen (1997) critical values
+- `break_index::Int`: Index of estimated break date (for sup-Wald)
+- `break_fraction::T`: Break date as fraction of sample
+- `test_type::Symbol`: Type of test (`:supwald`, `:expwald`, `:meanwald`)
+- `critical_values::Dict{Int,T}`: Critical values at 1%, 5%, 10% levels
+- `stat_sequence::Vector{T}`: Full sequence of Wald statistics across candidate breaks
+- `trimming::T`: Trimming fraction (e.g., 0.15)
+- `nobs::Int`: Number of observations
+- `n_params::Int`: Number of parameters tested for instability
+- `dates::Union{Nothing,Vector{String}}`: Optional observation date labels
 """
 struct AndrewsResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -261,21 +271,22 @@ Tests for multiple unknown structural break points using sequential and
 simultaneous procedures, with BIC/LWZ information criteria for break
 number selection.
 
-Fields:
-- `n_breaks`: Estimated number of breaks
-- `break_dates`: Estimated break date indices
-- `break_cis`: Confidence intervals for break dates as (lower, upper) tuples
-- `regime_coefs`: Coefficient estimates for each regime
-- `regime_ses`: Standard errors for each regime
-- `supf_stats`: sup-F(l) statistics for l = 1, ..., max_breaks
-- `supf_pvalues`: P-values for sup-F tests
-- `sequential_stats`: Sequential sup-F(l+1|l) statistics
-- `sequential_pvalues`: P-values for sequential tests
-- `bic_values`: BIC for each number of breaks (0, 1, ..., max_breaks)
-- `lwz_values`: LWZ (modified Schwarz) for each number of breaks
-- `trimming`: Trimming fraction (e.g., 0.15)
-- `nobs`: Number of observations
-- `conf_level`: Confidence level used for break-date confidence intervals (default `0.68`, `DEFAULT_CI_MACRO`)
+# Fields
+- `n_breaks::Int`: Estimated number of breaks
+- `break_dates::Vector{Int}`: Estimated break date indices
+- `break_cis::Vector{Tuple{Int,Int}}`: Confidence intervals for break dates as `(lower, upper)` tuples
+- `regime_coefs::Vector{Vector{T}}`: Coefficient estimates for each regime
+- `regime_ses::Vector{Vector{T}}`: Standard errors for each regime
+- `supf_stats::Vector{T}`: sup-F(l) statistics for l = 1, ..., max_breaks
+- `supf_pvalues::Vector{T}`: P-values for sup-F tests
+- `sequential_stats::Vector{T}`: Sequential sup-F(l+1|l) statistics
+- `sequential_pvalues::Vector{T}`: P-values for sequential tests
+- `bic_values::Vector{T}`: BIC for each number of breaks (0, 1, ..., max_breaks)
+- `lwz_values::Vector{T}`: LWZ (modified Schwarz) for each number of breaks
+- `trimming::T`: Trimming fraction (e.g., 0.15)
+- `nobs::Int`: Number of observations
+- `conf_level::T`: Confidence level used for break-date confidence intervals (default `0.68`, `DEFAULT_CI_MACRO`)
+- `dates::Union{Nothing,Vector{String}}`: Optional observation date labels
 """
 struct BaiPerronResult{T<:AbstractFloat} <: AbstractUnitRootTest
     n_breaks::Int
@@ -295,41 +306,6 @@ struct BaiPerronResult{T<:AbstractFloat} <: AbstractUnitRootTest
     dates::Union{Nothing,Vector{String}}
 end
 
-# Backward-compatible 13-arg and 14-arg positional constructors
-BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
-                   supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                   bic_values, lwz_values, trimming, nobs) where {T<:AbstractFloat} =
-    BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
-                       supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                       bic_values, lwz_values, trimming, nobs, T(DEFAULT_CI_MACRO), nothing)
-
-BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
-                   supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                   bic_values, lwz_values, trimming, nobs, conf_level) where {T<:AbstractFloat} =
-    BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
-                       supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                       bic_values, lwz_values, trimming, nobs, conf_level, nothing)
-
-BaiPerronResult(n_breaks::Int, break_dates::Vector{Int}, break_cis::Vector{Tuple{Int,Int}},
-                regime_coefs::Vector{Vector{T}}, regime_ses::Vector{Vector{T}},
-                supf_stats::Vector{T}, supf_pvalues::Vector{T},
-                sequential_stats::Vector{T}, sequential_pvalues::Vector{T},
-                bic_values::Vector{T}, lwz_values::Vector{T},
-                trimming::T, nobs::Int) where {T<:AbstractFloat} =
-    BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
-                       supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                       bic_values, lwz_values, trimming, nobs, T(DEFAULT_CI_MACRO), nothing)
-
-BaiPerronResult(n_breaks::Int, break_dates::Vector{Int}, break_cis::Vector{Tuple{Int,Int}},
-                regime_coefs::Vector{Vector{T}}, regime_ses::Vector{Vector{T}},
-                supf_stats::Vector{T}, supf_pvalues::Vector{T},
-                sequential_stats::Vector{T}, sequential_pvalues::Vector{T},
-                bic_values::Vector{T}, lwz_values::Vector{T},
-                trimming::T, nobs::Int, conf_level::T) where {T<:AbstractFloat} =
-    BaiPerronResult{T}(n_breaks, break_dates, break_cis, regime_coefs, regime_ses,
-                       supf_stats, supf_pvalues, sequential_stats, sequential_pvalues,
-                       bic_values, lwz_values, trimming, nobs, conf_level, nothing)
-
 # =============================================================================
 # Panel Unit Root Test Types
 # =============================================================================
@@ -343,17 +319,17 @@ Idiosyncratic and Common components) test result.
 Decomposes panel data into common factors and idiosyncratic components
 via principal components, then tests each for unit roots separately.
 
-Fields:
-- `factor_adf_stats`: ADF statistics for each estimated common factor
-- `factor_adf_pvalues`: P-values for factor ADF tests
-- `pooled_statistic`: Pooled test statistic for idiosyncratic components
-- `pooled_pvalue`: P-value for pooled test
-- `individual_stats`: Individual unit ADF statistics on defactored data
-- `individual_pvalues`: Individual unit p-values
-- `n_factors`: Number of common factors used
-- `method`: Pooling method (:pooled, :modified)
-- `nobs`: Time dimension (T)
-- `n_units`: Cross-section dimension (N)
+# Fields
+- `factor_adf_stats::Vector{T}`: ADF statistics for each estimated common factor
+- `factor_adf_pvalues::Vector{T}`: P-values for factor ADF tests
+- `pooled_statistic::T`: Pooled test statistic for idiosyncratic components
+- `pooled_pvalue::T`: P-value for pooled test
+- `individual_stats::Vector{T}`: Individual unit ADF statistics on defactored data
+- `individual_pvalues::Vector{T}`: Individual unit p-values
+- `n_factors::Int`: Number of common factors used
+- `method::Symbol`: Pooling method (`:pooled`, `:modified`)
+- `nobs::Int`: Time dimension (T)
+- `n_units::Int`: Cross-section dimension (N)
 """
 struct PANICResult{T<:AbstractFloat} <: AbstractUnitRootTest
     factor_adf_stats::Vector{T}
@@ -378,15 +354,15 @@ Augments individual ADF regressions with cross-section averages to account
 for cross-sectional dependence. The CIPS statistic is the average of
 individual CADF statistics.
 
-Fields:
-- `cips_statistic`: Cross-sectionally augmented IPS statistic (average of CADF)
-- `pvalue`: Approximate p-value from Pesaran (2007) critical value tables
-- `individual_cadf_stats`: CADF statistics for each cross-section unit
-- `critical_values`: Critical values at 1%, 5%, 10% levels
-- `lags`: Number of augmenting lags
-- `deterministic`: Deterministic specification (:none, :constant, :trend)
-- `nobs`: Time dimension (T)
-- `n_units`: Cross-section dimension (N)
+# Fields
+- `cips_statistic::T`: Cross-sectionally augmented IPS statistic (average of CADF)
+- `pvalue::T`: Approximate p-value from Pesaran (2007) critical value tables
+- `individual_cadf_stats::Vector{T}`: CADF statistics for each cross-section unit
+- `critical_values::Dict{Int,T}`: Critical values at 1%, 5%, 10% levels
+- `lags::Int`: Number of augmenting lags
+- `deterministic::Symbol`: Deterministic specification (`:none`, `:constant`, `:trend`)
+- `nobs::Int`: Time dimension (T)
+- `n_units::Int`: Cross-section dimension (N)
 """
 struct PesaranCIPSResult{T<:AbstractFloat} <: AbstractUnitRootTest
     cips_statistic::T
@@ -408,14 +384,14 @@ Uses factor-adjusted t-statistics for testing the unit root null in
 panels with cross-sectional dependence. Reports two test statistics
 (t_a and t_b) with different bias corrections.
 
-Fields:
-- `t_a_statistic`: First modified t-statistic (t_a^*)
-- `t_b_statistic`: Second modified t-statistic (t_b^*)
-- `pvalue_a`: P-value for t_a^* (standard normal under H0)
-- `pvalue_b`: P-value for t_b^* (standard normal under H0)
-- `n_factors`: Number of common factors estimated
-- `nobs`: Time dimension (T)
-- `n_units`: Cross-section dimension (N)
+# Fields
+- `t_a_statistic::T`: First modified t-statistic (t_a^*)
+- `t_b_statistic::T`: Second modified t-statistic (t_b^*)
+- `pvalue_a::T`: P-value for t_a^* (standard normal under H0)
+- `pvalue_b::T`: P-value for t_b^* (standard normal under H0)
+- `n_factors::Int`: Number of common factors estimated
+- `nobs::Int`: Time dimension (T)
+- `n_units::Int`: Cross-section dimension (N)
 """
 struct MoonPerronResult{T<:AbstractFloat} <: AbstractUnitRootTest
     t_a_statistic::T
@@ -437,18 +413,16 @@ date: the pooled per-series loading-break LM test of Breitung-Eickmeier (2011),
 the big-break regression sup-LM test of Chen-Dolado-Gonzalo (2014), or the
 sup-Wald loading-instability test of Han-Inoue (2015).
 
-Fields:
-- `statistic`: Test statistic (a supremum or pooled supremum over candidate dates)
-- `pvalue`: P-value (simulated-null or Andrews/Hansen sup reference — never χ², #583)
-- `break_date`: Estimated break date index (nothing if no break detected)
-- `method`: Test method (:breitung_eickmeier, :chen_dolado_gonzalo, :han_inoue)
-- `n_factors`: Number of factors in the model
-- `nobs`: Time dimension (T)
-- `n_vars`: Number of observed variables
-- `series_statistics`: Per-series sup statistics `Mᵢ = sup_τ LMᵢ(τ)` (length-N vector
-  for the two pooled tests; `nothing` for :chen_dolado_gonzalo, which pools nothing) (#606)
-- `series_break_dates`: The date maximizing each series' own statistic path (same
-  availability as `series_statistics`)
+# Fields
+- `statistic::T`: Test statistic (a supremum or pooled supremum over candidate dates)
+- `pvalue::T`: P-value (simulated-null or Andrews/Hansen sup reference — never χ²)
+- `break_date::Union{Int,Nothing}`: Estimated break date index (`nothing` if no break detected)
+- `method::Symbol`: Test method (`:breitung_eickmeier`, `:chen_dolado_gonzalo`, `:han_inoue`)
+- `n_factors::Int`: Number of factors in the model
+- `nobs::Int`: Time dimension (T)
+- `n_vars::Int`: Number of observed variables
+- `series_statistics::Union{Vector{T},Nothing}`: Per-series sup statistics `Mᵢ = sup_τ LMᵢ(τ)` (length-N vector for the two pooled tests; `nothing` for `:chen_dolado_gonzalo`, which pools nothing)
+- `series_break_dates::Union{Vector{Int},Nothing}`: The date maximizing each series' own statistic path (same availability as `series_statistics`)
 """
 struct FactorBreakResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -480,6 +454,18 @@ end
     FourierADFResult{T} <: AbstractUnitRootTest
 
 Fourier ADF unit root test result (Enders & Lee 2012).
+
+# Fields
+- `statistic::T`: Fourier ADF unit root test statistic
+- `pvalue::T`: Approximate p-value for the unit root statistic
+- `frequency::Int`: Optimal integer Fourier frequency `k` selected by minimizing SSR
+- `f_statistic::T`: Joint F-statistic testing significance of the trigonometric terms
+- `f_pvalue::T`: Approximate p-value for the trigonometric F-test
+- `lags::Int`: Number of augmenting lags used
+- `regression::Symbol`: Deterministic specification (`:constant`, `:trend`)
+- `critical_values::Dict{Int,T}`: Unit root critical values at 1%, 5%, 10% levels
+- `f_critical_values::Dict{Int,T}`: Trigonometric F-test critical values at 1%, 5%, 10% levels
+- `nobs::Int`: Effective number of observations
 """
 struct FourierADFResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -498,6 +484,18 @@ end
     FourierKPSSResult{T} <: AbstractUnitRootTest
 
 Fourier KPSS stationarity test result (Becker, Enders & Lee 2006).
+
+# Fields
+- `statistic::T`: Fourier KPSS stationarity test statistic
+- `pvalue::T`: Approximate p-value for the stationarity statistic
+- `frequency::Int`: Optimal integer Fourier frequency `k` selected by minimizing SSR
+- `f_statistic::T`: Joint F-statistic testing significance of the trigonometric terms
+- `f_pvalue::T`: Approximate p-value for the trigonometric F-test
+- `regression::Symbol`: Deterministic specification (`:constant`, `:trend`)
+- `critical_values::Dict{Int,T}`: Stationarity critical values at 1%, 5%, 10% levels
+- `f_critical_values::Dict{Int,T}`: Trigonometric F-test critical values at 1%, 5%, 10% levels
+- `bandwidth::Int`: Bartlett kernel bandwidth used for long-run variance estimation
+- `nobs::Int`: Number of observations
 """
 struct FourierKPSSResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -516,7 +514,23 @@ end
     DFGLSResult{T} <: AbstractUnitRootTest
 
 DF-GLS unit root test result (Elliott, Rothenberg & Stock 1996).
-Also reports ERS Pt statistic and Ng-Perron MGLS statistics.
+Also reports the ERS ``P_T`` point-optimal statistic and Ng-Perron MGLS statistics.
+
+# Fields
+- `statistic::T`: DF-GLS t-statistic on GLS-detrended data
+- `pvalue::T`: Approximate p-value for the DF-GLS statistic
+- `pt_statistic::T`: ERS feasible point-optimal ``P_T`` statistic
+- `pt_pvalue::T`: Approximate p-value for ``P_T``
+- `MZa::T`: Modified Ng-Perron ``MZ_\\alpha`` statistic
+- `MZt::T`: Modified Ng-Perron ``MZ_t`` statistic
+- `MSB::T`: Modified Sargan-Bhargava ``MSB`` statistic
+- `MPT::T`: Modified point-optimal ``MP_T`` statistic
+- `lags::Int`: Number of augmenting lags used
+- `regression::Symbol`: Deterministic specification (`:constant`, `:trend`)
+- `critical_values::Dict{Int,T}`: DF-GLS critical values at 1%, 5%, 10% levels
+- `pt_critical_values::Dict{Int,T}`: ERS ``P_T`` critical values at 1%, 5%, 10% levels
+- `mgls_critical_values::Dict{Symbol,Dict{Int,T}}`: Critical values for MGLS statistics (`:MZa`, `:MZt`, `:MSB`, `:MPT`)
+- `nobs::Int`: Effective number of observations
 """
 struct DFGLSResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -539,6 +553,17 @@ end
     LMUnitRootResult{T} <: AbstractUnitRootTest
 
 LM unit root test result (Schmidt-Phillips 1992; Lee-Strazicich 2003, 2013).
+
+# Fields
+- `statistic::T`: LM unit root t-statistic (minimum over break grids when `breaks > 0`)
+- `pvalue::T`: Approximate p-value
+- `breaks::Int`: Number of structural breaks allowed (`0`, `1`, or `2`)
+- `break_dates::Vector{Int}`: Estimated structural break observation indices
+- `break_fractions::Vector{T}`: Estimated break fractions relative to sample size
+- `lags::Int`: Number of augmenting lags used
+- `regression::Symbol`: Break model specification (`:level`, `:trend`)
+- `critical_values::Dict{Int,T}`: Critical values at 1%, 5%, 10% levels
+- `nobs::Int`: Effective number of observations
 """
 struct LMUnitRootResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -556,6 +581,19 @@ end
     ADF2BreakResult{T} <: AbstractUnitRootTest
 
 ADF unit root test with two structural breaks (Narayan & Popp 2010).
+
+# Fields
+- `statistic::T`: ADF t-statistic at the selected pair of break dates
+- `pvalue::T`: Approximate p-value
+- `break1::Int`: Observation index of the first estimated structural break
+- `break2::Int`: Observation index of the second estimated structural break
+- `break1_fraction::T`: First break point as fraction of sample size
+- `break2_fraction::T`: Second break point as fraction of sample size
+- `lags::Int`: Number of augmenting lags used
+- `model::Symbol`: Break model specification (`:level`, `:both`)
+- `critical_values::Dict{Int,T}`: Critical values at 1%, 5%, 10% levels
+- `nobs::Int`: Effective number of observations
+- `dates::Union{Nothing,Vector{String}}`: Optional observation date labels
 """
 struct ADF2BreakResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -586,6 +624,23 @@ ADF2BreakResult(statistic::T, pvalue::T, break1::Int, break2::Int,
     GregoryHansenResult{T} <: AbstractUnitRootTest
 
 Gregory-Hansen cointegration test with structural break (Gregory & Hansen 1996).
+
+# Fields
+- `adf_statistic::T`: Minimum ADF residual test statistic over candidate break dates (`ADF*`)
+- `adf_pvalue::T`: Approximate p-value for `adf_statistic`
+- `zt_statistic::T`: Minimum Phillips ``Z_t`` residual test statistic (`Z_t*`)
+- `zt_pvalue::T`: Approximate p-value for `zt_statistic`
+- `za_statistic::T`: Minimum Phillips ``Z_\\alpha`` residual test statistic (`Z_\\alpha*`)
+- `za_pvalue::T`: Approximate p-value for `za_statistic`
+- `adf_break::Int`: Estimated break index minimizing the ADF statistic
+- `zt_break::Int`: Estimated break index minimizing the ``Z_t`` statistic
+- `za_break::Int`: Estimated break index minimizing the ``Z_\\alpha`` statistic
+- `model::Symbol`: Regime shift model (`:const`, `:trend`, `:regime`, `:regime_trend`)
+- `n_regressors::Int`: Number of `I(1)` regressors
+- `adf_critical_values::Dict{Int,T}`: Critical values for `ADF*` and `Z_t*` at 1%, 5%, 10% levels
+- `za_critical_values::Dict{Int,T}`: Critical values for `Z_\\alpha*` at 1%, 5%, 10% levels
+- `nobs::Int`: Number of observations
+- `dates::Union{Nothing,Vector{String}}`: Optional observation date labels
 """
 struct GregoryHansenResult{T<:AbstractFloat} <: AbstractUnitRootTest
     adf_statistic::T
@@ -710,20 +765,21 @@ StatsAPI.pvalue(r::GregoryHansenResult) = r.adf_pvalue
 Levin-Lin-Chu (2002) pooled panel unit root test result (unit-root null).
 
 The bias-adjusted statistic `t*_δ` is asymptotically N(0,1); very negative
-values reject H0 (panel unit root). See [`llc_test`](@ref).
+values reject H0 (panel unit root). See [`test_llc`](@ref).
 
-Fields:
-- `statistic`: bias-adjusted `t*_δ` (N(0,1) under H0)
-- `pvalue`: left-tailed normal p-value
-- `t_unadjusted`: unadjusted pooled t-statistic `t_δ`
-- `delta`: pooled OLS coefficient `δ̂` (≈ ρ̂ − 1)
-- `S_N`: mean long-run/short-run standard-deviation ratio S̄_N
-- `mu_star`, `sigma_star`: LLC (2002) Table 2 mean/std adjustments at T̃
-- `T_tilde`: adjusted per-unit sample T̃ = T − p̄ − 1
-- `lags`: per-unit ADF augmentation lags
-- `deterministic`: `:none`, `:constant`, or `:trend`
-- `nobs`: time dimension T
-- `n_units`: cross-section dimension N
+# Fields
+- `statistic::T`: bias-adjusted `t*_δ` (N(0,1) under H0)
+- `pvalue::T`: left-tailed normal p-value
+- `t_unadjusted::T`: unadjusted pooled t-statistic `t_δ`
+- `delta::T`: pooled OLS coefficient `δ̂` (≈ ρ̂ − 1)
+- `S_N::T`: mean long-run/short-run standard-deviation ratio S̄_N
+- `mu_star::T`: LLC (2002) Table 2 mean adjustment at T̃
+- `sigma_star::T`: LLC (2002) Table 2 standard-deviation adjustment at T̃
+- `T_tilde::T`: adjusted per-unit sample T̃ = T − p̄ − 1
+- `lags::Vector{Int}`: per-unit ADF augmentation lags
+- `deterministic::Symbol`: `:none`, `:constant`, or `:trend`
+- `nobs::Int`: time dimension T
+- `n_units::Int`: cross-section dimension N
 """
 struct LLCResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -747,18 +803,19 @@ Im-Pesaran-Shin (2003) `W_tbar` panel unit root test result (unit-root null).
 
 Averages the per-unit ADF t-statistics and standardizes with the finite-sample
 moments of IPS (2003, Table 3). `W_tbar` is asymptotically N(0,1); very negative
-values reject H0. See [`ips_test`](@ref).
+values reject H0. See [`test_ips`](@ref).
 
-Fields:
-- `statistic`: standardized `W_tbar` (N(0,1) under H0)
-- `pvalue`: left-tailed normal p-value
-- `tbar`: mean of the per-unit ADF t-statistics
-- `individual_t`: per-unit ADF t-statistics
-- `E_mean`, `V_mean`: averaged Table-3 E[t_iT] / Var[t_iT]
-- `lags`: per-unit ADF augmentation lags
-- `deterministic`: `:constant` or `:trend`
-- `nobs`: time dimension T
-- `n_units`: cross-section dimension N
+# Fields
+- `statistic::T`: standardized `W_tbar` (N(0,1) under H0)
+- `pvalue::T`: left-tailed normal p-value
+- `tbar::T`: mean of the per-unit ADF t-statistics
+- `individual_t::Vector{T}`: per-unit ADF t-statistics
+- `E_mean::T`: averaged Table-3 E[t_iT]
+- `V_mean::T`: averaged Table-3 Var[t_iT]
+- `lags::Vector{Int}`: per-unit ADF augmentation lags
+- `deterministic::Symbol`: `:constant` or `:trend`
+- `nobs::Int`: time dimension T
+- `n_units::Int`: cross-section dimension N
 """
 struct IPSResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -780,17 +837,15 @@ Breitung (2000) pooled panel unit root test result (unit-root null).
 
 The `λ` statistic uses a bias-free forward-orthogonal-deviations construction, so
 it needs no moment table — it is asymptotically N(0,1) under H0, with very
-negative values rejecting. Named `breitung_panel_test`/`BreitungPanelResult` to
-avoid collision with the unrelated Breitung-Eickmeier factor break test. See
-[`breitung_panel_test`](@ref).
+negative values rejecting. See [`test_breitung`](@ref).
 
-Fields:
-- `statistic`: Breitung `λ` (N(0,1) under H0)
-- `pvalue`: left-tailed normal p-value
-- `lags`: prewhitening lag order p
-- `deterministic`: `:none`, `:constant`, or `:trend`
-- `nobs`: time dimension T
-- `n_units`: cross-section dimension N
+# Fields
+- `statistic::T`: Breitung `λ` (N(0,1) under H0)
+- `pvalue::T`: left-tailed normal p-value
+- `lags::Int`: prewhitening lag order p
+- `deterministic::Symbol`: `:none`, `:constant`, or `:trend`
+- `nobs::Int`: time dimension T
+- `n_units::Int`: cross-section dimension N
 """
 struct BreitungPanelResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -807,17 +862,22 @@ end
 Fisher-type (Maddala-Wu 1999 / Choi 2001) combination panel unit root test
 result (unit-root null). Combines per-unit ADF/PP p-values four ways.
 
-Fields:
-- `statistic`, `pvalue`: the combination selected by `combine` (primary)
-- `P`, `P_pvalue`: Maddala-Wu `P = −2Σln p_i ~ χ²(2N)` (upper-tailed)
-- `Z`, `Z_pvalue`: Choi inverse-normal `Z = N^{-1/2}Σ Φ⁻¹(p_i) ~ N(0,1)`
-- `Lstar`, `Lstar_pvalue`: Choi logit `L* ~ t(5N+4)`
-- `Pm`, `Pm_pvalue`: Choi modified `Pm ~ N(0,1)` (upper-tailed)
-- `individual_pvalues`: per-unit p-values
-- `base`: `:adf` or `:pp`
-- `combine`: `:mw`, `:choi`, `:logit`, or `:pm`
-- `nobs`: time dimension T
-- `n_units`: cross-section dimension N
+# Fields
+- `statistic::T`: primary combined statistic selected by `combine`
+- `pvalue::T`: primary p-value selected by `combine`
+- `P::T`: Maddala-Wu `P = −2Σln p_i ~ χ²(2N)` (upper-tailed)
+- `P_pvalue::T`: p-value for `P`
+- `Z::T`: Choi inverse-normal `Z = N^{-1/2}Σ Φ⁻¹(p_i) ~ N(0,1)`
+- `Z_pvalue::T`: p-value for `Z`
+- `Lstar::T`: Choi logit `L* ~ t(5N+4)`
+- `Lstar_pvalue::T`: p-value for `Lstar`
+- `Pm::T`: Choi modified `Pm ~ N(0,1)` (upper-tailed)
+- `Pm_pvalue::T`: p-value for `Pm`
+- `individual_pvalues::Vector{T}`: per-unit p-values
+- `base::Symbol`: `:adf` or `:pp`
+- `combine::Symbol`: `:mw`, `:choi`, `:logit`, or `:pm`
+- `nobs::Int`: time dimension T
+- `n_units::Int`: cross-section dimension N
 """
 struct FisherPanelResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -842,17 +902,18 @@ end
 
 Hadri (2000) LM panel STATIONARITY test result. Unlike the other four
 first-generation tests, H0 is *stationarity* (trend/level stationary) and the
-statistic is RIGHT-tailed: very positive `Z` rejects. See [`hadri_test`](@ref).
+statistic is RIGHT-tailed: very positive `Z` rejects. See [`test_hadri`](@ref).
 
-Fields:
-- `statistic`: standardized `Z = √N(LM̄ − ξ)/ζ` (N(0,1) under H0)
-- `pvalue`: right-tailed normal p-value
-- `LM`: mean per-unit LM statistic LM̄
-- `xi`, `zeta`: Hadri (2000) standardization constants (ξ, ζ = √ζ²)
-- `hetero`: whether per-unit (heteroskedastic) σ̂² was used
-- `deterministic`: `:constant` or `:trend`
-- `nobs`: time dimension T
-- `n_units`: cross-section dimension N
+# Fields
+- `statistic::T`: standardized `Z = √N(LM̄ − ξ)/ζ` (N(0,1) under H0)
+- `pvalue::T`: right-tailed normal p-value
+- `LM::T`: mean per-unit LM statistic LM̄
+- `xi::T`: Hadri (2000) standardization mean constant ξ
+- `zeta::T`: Hadri (2000) standardization scale constant ζ = √ζ²
+- `hetero::Bool`: whether per-unit (heteroskedastic) σ̂² was used
+- `deterministic::Symbol`: `:constant` or `:trend`
+- `nobs::Int`: time dimension T
+- `n_units::Int`: cross-section dimension N
 """
 struct HadriResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -895,20 +956,21 @@ StatsAPI.pvalue(r::HadriResult) = r.pvalue
 
 Pedroni (1999, 2004) residual-based panel cointegration test result. Seven
 statistics; **`panel-v` (index 1) is right-tailed**, the other six are
-left-tailed. See [`pedroni_test`](@ref).
+left-tailed. See [`test_pedroni`](@ref).
 
-Fields:
-- `names`: the seven statistic names, in order
-- `raw`: raw (empirical) statistics
-- `statistics`: standardized `(raw − μ√N)/√v` (N(0,1) under H0)
-- `pvalues`: per-statistic p-values (right-tailed for `panel-v`, else left)
-- `mu`, `v`: Pedroni (1999) Table 2 (μ, v) moments for this (trend, k)
-- `trend`: `:none`, `:constant`, or `:trend`
-- `n_regressors`: number of regressors k
-- `bandwidth`: Newey-West bandwidth used for the residual LRVs
-- `adf_lags`: augmentation order of the parametric statistics
-- `nobs`: time dimension T
-- `n_units`: cross-section dimension N
+# Fields
+- `names::Vector{String}`: the seven statistic names, in order
+- `raw::Vector{T}`: raw (empirical) statistics
+- `statistics::Vector{T}`: standardized `(raw − μ√N)/√v` (N(0,1) under H0)
+- `pvalues::Vector{T}`: per-statistic p-values (right-tailed for `panel-v`, else left)
+- `mu::Vector{T}`: Pedroni (1999) Table 2 mean moments μ for this `(trend, k)`
+- `v::Vector{T}`: Pedroni (1999) Table 2 variance moments v for this `(trend, k)`
+- `trend::Symbol`: `:none`, `:constant`, or `:trend`
+- `n_regressors::Int`: number of regressors k
+- `bandwidth::Int`: Newey-West bandwidth used for the residual LRVs
+- `adf_lags::Int`: augmentation order of the parametric statistics
+- `nobs::Int`: time dimension T
+- `n_units::Int`: cross-section dimension N
 """
 struct PedroniResult{T<:AbstractFloat} <: AbstractUnitRootTest
     names::Vector{String}
@@ -930,21 +992,22 @@ end
 
 Kao (1999) residual-based panel cointegration test result (homogeneous
 cointegrating vector). Five DF-type statistics, all N(0,1) and left-tailed. See
-[`kao_test`](@ref).
+[`test_kao`](@ref).
 
-Fields:
-- `names`: statistic names (`DFrho`, `DFt`, `DFrho_star`, `DFt_star`, `ADF`)
-- `statistics`: standardized statistics (N(0,1) under H0)
-- `pvalues`: left-tailed normal p-values
-- `rho`: pooled AR(1) coefficient ρ̂ of the residuals
-- `t_rho`: DF t-statistic for H0: ρ = 1
-- `t_adf`: ADF t-statistic for H0: ρ = 1
-- `sigma_v2`, `omega_v2`: short-run σ̂²_ν and long-run ω̂²_ν conditional variances
-- `lags`: ADF lag order p
-- `kernel_lags`: Bartlett bandwidth for ω̂²_ν
-- `n_regressors`: number of regressors k
-- `nobs`: time dimension T
-- `n_units`: cross-section dimension N
+# Fields
+- `names::Vector{String}`: statistic names (`DFrho`, `DFt`, `DFrho_star`, `DFt_star`, `ADF`)
+- `statistics::Vector{T}`: standardized statistics (N(0,1) under H0)
+- `pvalues::Vector{T}`: left-tailed normal p-values
+- `rho::T`: pooled AR(1) coefficient ρ̂ of the residuals
+- `t_rho::T`: DF t-statistic for H0: ρ = 1
+- `t_adf::T`: ADF t-statistic for H0: ρ = 1
+- `sigma_v2::T`: short-run conditional variance σ̂²_ν
+- `omega_v2::T`: long-run conditional variance ω̂²_ν
+- `lags::Int`: ADF lag order p
+- `kernel_lags::Int`: Bartlett bandwidth for ω̂²_ν
+- `n_regressors::Int`: number of regressors k
+- `nobs::Int`: time dimension T
+- `n_units::Int`: cross-section dimension N
 """
 struct KaoResult{T<:AbstractFloat} <: AbstractUnitRootTest
     names::Vector{String}
@@ -966,22 +1029,23 @@ end
     WesterlundResult{T} <: AbstractUnitRootTest
 
 Westerlund (2007) ECM panel cointegration test result. Four statistics (`Gt`,
-`Ga`, `Pt`, `Pa`), all N(0,1) and left-tailed. See [`westerlund_test`](@ref).
+`Ga`, `Pt`, `Pa`), all N(0,1) and left-tailed. See [`test_westerlund`](@ref).
 
-Fields:
-- `names`: `["Gt", "Ga", "Pt", "Pa"]`
-- `raw`: raw statistics
-- `statistics`: standardized Z-scores (N(0,1) under H0)
-- `pvalues`: asymptotic left-tailed p-values
-- `bootstrap_pvalues`: seeded-bootstrap p-values (`NaN` if `bootstrap == 0`)
-- `trend`: `:none`, `:constant`, or `:trend`
-- `n_regressors`: number of regressors k
-- `lags`, `leads`: short-run lag/lead orders p, q
-- `lrwindow`: Bartlett window for the long-run variances
-- `bootstrap`: number of bootstrap replications (0 ⇒ none)
-- `seed`: bootstrap RNG seed
-- `nobs`: time dimension T
-- `n_units`: cross-section dimension N
+# Fields
+- `names::Vector{String}`: `["Gt", "Ga", "Pt", "Pa"]`
+- `raw::Vector{T}`: raw statistics
+- `statistics::Vector{T}`: standardized Z-scores (N(0,1) under H0)
+- `pvalues::Vector{T}`: asymptotic left-tailed p-values
+- `bootstrap_pvalues::Vector{T}`: seeded-bootstrap p-values (`NaN` if `bootstrap == 0`)
+- `trend::Symbol`: `:none`, `:constant`, or `:trend`
+- `n_regressors::Int`: number of regressors k
+- `lags::Int`: short-run lag order p
+- `leads::Int`: short-run lead order q
+- `lrwindow::Int`: Bartlett window for the long-run variances
+- `bootstrap::Int`: number of bootstrap replications (0 ⇒ none)
+- `seed::Int`: bootstrap RNG seed
+- `nobs::Int`: time dimension T
+- `n_units::Int`: cross-section dimension N
 """
 struct WesterlundResult{T<:AbstractFloat} <: AbstractUnitRootTest
     names::Vector{String}
@@ -1005,19 +1069,22 @@ end
 
 Fisher-type (Maddala-Wu / Choi) combination of per-unit Johansen cointegration
 tests. Combined trace and max-eigenvalue statistics per rank hypothesis. See
-[`fisher_johansen_test`](@ref).
+[`test_fisher_johansen`](@ref).
 
-Fields:
-- `ranks`: rank hypotheses tested (`0, 1, …, n-1`)
-- `trace_statistics`, `trace_pvalues`: combined trace statistic and p-value per rank
-- `max_statistics`, `max_pvalues`: combined max-eigenvalue statistic and p-value per rank
-- `individual_trace_pvalues`, `individual_max_pvalues`: N×n per-unit p-values
-- `combine`: `:mw` (χ²) or `:choi` (Z)
-- `deterministic`: passed to the per-unit Johansen tests
-- `lags`: per-unit VAR lag order
-- `rank`: estimated cointegration rank (first non-rejected combined trace test)
-- `n_units`: cross-section dimension N
-- `n_series`: number of series n
+# Fields
+- `ranks::Vector{Int}`: rank hypotheses tested (`0, 1, …, n-1`)
+- `trace_statistics::Vector{T}`: combined trace statistic per rank
+- `trace_pvalues::Vector{T}`: combined trace p-value per rank
+- `max_statistics::Vector{T}`: combined max-eigenvalue statistic per rank
+- `max_pvalues::Vector{T}`: combined max-eigenvalue p-value per rank
+- `individual_trace_pvalues::Matrix{T}`: N×n per-unit trace p-values
+- `individual_max_pvalues::Matrix{T}`: N×n per-unit max-eigenvalue p-values
+- `combine::Symbol`: `:mw` (χ²) or `:choi` (Z)
+- `deterministic::Symbol`: deterministic specification passed to per-unit Johansen tests
+- `lags::Int`: per-unit VAR lag order
+- `rank::Int`: estimated cointegration rank (first non-rejected combined trace test)
+- `n_units::Int`: cross-section dimension N
+- `n_series::Int`: number of series n
 """
 struct FisherJohansenResult{T<:AbstractFloat} <: AbstractUnitRootTest
     ranks::Vector{Int}
@@ -1043,21 +1110,24 @@ end
     DumitrescuHurlinResult{T} <: AbstractUnitRootTest
 
 Result from the Dumitrescu-Hurlin (2012) heterogeneous-panel Granger
-non-causality test. See [`dh_causality_test`](@ref).
+non-causality test. See [`test_dh_causality`](@ref).
 
-Fields:
-- `Wbar`: average individual Wald statistic `W̄ = N⁻¹ Σ W_i` (χ²(p) convention)
-- `Zbar`, `Zbar_pvalue`: asymptotic standardized statistic `Z̄` (right-tailed) and p-value
-- `Ztilde`, `Ztilde_pvalue`: small-`T` standardized statistic `Z̃` (right-tailed) and p-value
-- `W_i`: per-unit Wald statistics (retained units only)
-- `p`: lag order
-- `N`: number of units retained (satisfying `T_i > 2p+5`)
-- `nobs`: representative effective regression sample (mean `T_i`)
-- `n_skipped`: units dropped for insufficient observations
-- `bootstrap`: number of block-bootstrap replications (0 if none)
-- `seed`: bootstrap RNG seed
-- `bootstrap_pvalue`: CSD-robust bootstrap p-value on `Z̄` (`NaN` if `bootstrap == 0`)
-- `cause`, `effect`: variable names (`x` Granger-causes `y`?)
+# Fields
+- `Wbar::T`: average individual Wald statistic `W̄ = N⁻¹ Σ W_i` (χ²(p) convention)
+- `Zbar::T`: asymptotic standardized statistic `Z̄` (right-tailed)
+- `Zbar_pvalue::T`: right-tailed p-value for `Zbar`
+- `Ztilde::T`: small-`T` standardized statistic `Z̃` (right-tailed)
+- `Ztilde_pvalue::T`: right-tailed p-value for `Ztilde`
+- `W_i::Vector{T}`: per-unit Wald statistics (retained units only)
+- `p::Int`: lag order
+- `N::Int`: number of units retained (satisfying `T_i > 2p+5`)
+- `nobs::Int`: representative effective regression sample (mean `T_i`)
+- `n_skipped::Int`: units dropped for insufficient observations
+- `bootstrap::Int`: number of block-bootstrap replications (0 if none)
+- `seed::Int`: bootstrap RNG seed
+- `bootstrap_pvalue::T`: CSD-robust bootstrap p-value on `Z̄` (`NaN` if `bootstrap == 0`)
+- `cause::Symbol`: candidate causal variable name
+- `effect::Symbol`: candidate effect variable name
 """
 struct DumitrescuHurlinResult{T<:AbstractFloat} <: AbstractUnitRootTest
     Wbar::T
@@ -1219,30 +1289,26 @@ StatsAPI.pvalue(r::DumitrescuHurlinResult) = r.Ztilde_pvalue
 # EDF goodness-of-fit battery (EV-26, #434)
 # KS / Lilliefors / Cramér–von Mises / Anderson–Darling / Watson against a
 # specified or ML-estimated continuous distribution. Right-tailed: large
-# statistic ⇒ reject the null of good fit. See [`edf_test`](@ref).
+# statistic ⇒ reject the null of good fit. See [`test_edf`](@ref).
 # =============================================================================
 
 """
     EDFTestResult{T} <: AbstractUnitRootTest
 
 Result from the empirical-distribution-function goodness-of-fit battery
-[`edf_test`](@ref). `H₀`: the data follow `dist`; `H₁`: they do not.
+[`test_edf`](@ref). `H₀`: the data follow `dist`; `H₁`: they do not.
 
-Fields:
-- `test`: EDF statistic — `:ks`, `:lilliefors`, `:cvm`, `:ad`, `:watson`
-- `dist`: null family (`:normal`, `:exponential`, `:logistic`, `:gumbel`,
-  `:gamma`, `:weibull`, `:chisq`)
-- `params`: `:estimate` (ML-fit θ) or `:specified`
-- `statistic`: the value compared to the critical values (modified statistic for
-  the estimated-normal AD/CvM/Watson routes; raw EDF statistic otherwise)
-- `raw_statistic`: the unmodified EDF statistic
-- `pvalue`: p-value (`NaN` when no published null table exists for the requested
-  estimated-parameter family)
-- `nobs`: number of observations
-- `theta`: fitted or specified distribution parameters
-- `critical_values`: `Dict` of `1/5/10 (%) => critical value` (empty when
-  unavailable)
-- `case`: human-readable label of the null-distribution case used
+# Fields
+- `test::Symbol`: EDF statistic — `:ks`, `:lilliefors`, `:cvm`, `:ad`, `:watson`
+- `dist::Symbol`: null family (`:normal`, `:exponential`, `:logistic`, `:gumbel`, `:gamma`, `:weibull`, `:chisq`)
+- `params::Symbol`: `:estimate` (ML-fit θ) or `:specified`
+- `statistic::T`: the value compared to the critical values (modified statistic for the estimated-normal AD/CvM/Watson routes; raw EDF statistic otherwise)
+- `raw_statistic::T`: the unmodified EDF statistic
+- `pvalue::T`: p-value (`NaN` when no published null table exists for the requested estimated-parameter family)
+- `nobs::Int`: number of observations
+- `theta::Vector{T}`: fitted or specified distribution parameters
+- `critical_values::Dict{Int,T}`: `Dict` of `1/5/10 (%) => critical value` (empty when unavailable)
+- `case::String`: human-readable label of the null-distribution case used
 """
 struct EDFTestResult{T<:AbstractFloat} <: AbstractUnitRootTest
     test::Symbol
@@ -1268,7 +1334,7 @@ StatsAPI.pvalue(r::EDFTestResult) = r.pvalue
 """
     VarianceRatioResult{T} <: AbstractUnitRootTest
 
-Result from [`variance_ratio_test`](@ref): Lo–MacKinlay (1988) overlapping variance
+Result from [`test_variance_ratio`](@ref): Lo–MacKinlay (1988) overlapping variance
 ratios with Chow–Denning (1993) joint testing, optional Wright (2000) rank/sign
 statistics and Kim (2006) wild-bootstrap p-values. `H₀`: the level series is a
 random walk (`VR(q) = 1` ∀ `q`).
@@ -1339,19 +1405,19 @@ The statistic `w_m = √T (C_m(ε) − C_1(ε)^m) / σ_m(ε) → N(0,1)` is repo
 each embedding dimension `m` and distance threshold `ε` (a table with one row per
 `(m, ε)` pair). Two-sided p-values (departures from iid in either direction reject).
 
-Fields:
-- `m::Vector{Int}` — embedding dimensions tested (rows of the statistic table).
-- `eps::Vector{T}` — distance thresholds `ε` (columns; `ε = eps_frac · sd`).
-- `eps_frac::Vector{T}` — the `ε`-multipliers of the sample sd.
-- `sd::T` — sample standard deviation of the input series.
-- `statistic::Matrix{T}` — `w_m` statistics, `length(m) × length(eps)`.
-- `pvalue::Matrix{T}` — asymptotic two-sided N(0,1) p-values, same shape.
-- `boot_pvalue::Matrix{T}` — permutation-bootstrap p-values (`NaN` if `bootstrap==0`).
-- `C::Matrix{T}` — correlation integrals `C_m(ε)`, same shape (diagnostic).
-- `nobs::Int` — series length `T`.
-- `small_sample::Bool` — `true` when `T < 200` (asymptotic distribution unreliable).
-- `bootstrap::Int` — number of permutation replications (0 = none).
-- `seed::Int` — RNG seed used for the bootstrap.
+# Fields
+- `m::Vector{Int}`: embedding dimensions tested (rows of the statistic table).
+- `eps::Vector{T}`: distance thresholds `ε` (columns; `ε = eps_frac · sd`).
+- `eps_frac::Vector{T}`: the `ε`-multipliers of the sample sd.
+- `sd::T`: sample standard deviation of the input series.
+- `statistic::Matrix{T}`: `w_m` statistics, `length(m) × length(eps)`.
+- `pvalue::Matrix{T}`: asymptotic two-sided N(0,1) p-values, same shape.
+- `boot_pvalue::Matrix{T}`: permutation-bootstrap p-values (`NaN` if `bootstrap==0`).
+- `C::Matrix{T}`: correlation integrals `C_m(ε)`, same shape (diagnostic).
+- `nobs::Int`: series length `T`.
+- `small_sample::Bool`: `true` when `T < 200` (asymptotic distribution unreliable).
+- `bootstrap::Int`: number of permutation replications (0 = none).
+- `seed::Int`: RNG seed used for the bootstrap.
 """
 struct BDSResult{T<:AbstractFloat} <: AbstractUnitRootTest
     m::Vector{Int}
@@ -1379,22 +1445,19 @@ StatsAPI.pvalue(r::BDSResult) = minimum(r.pvalue)
 """
     EqualityTestResult{T} <: StatsAPI.HypothesisTest
 
-Result of a grouped equality-of-distribution test (`equality_test`, `ttest`,
-`anova_test`).
+Result of a grouped equality-of-distribution test ([`test_equality`](@ref),
+[`test_t`](@ref), [`test_anova`](@ref)).
 
-Fields:
-- `test_name::Symbol` — e.g. `:two_sample_t`, `:welch_t`, `:anova`, `:welch_anova`,
-  `:mann_whitney`, `:wilcoxon_signed_rank`, `:kruskal_wallis`, `:van_der_waerden`,
-  `:median_chisq`, `:variance_f`, `:bartlett`, `:levene`, `:brown_forsythe`,
-  `:siegel_tukey`
-- `statistic::T` — the reported statistic (t / F / U / V / H / χ² / rank sum)
-- `pvalue::T` — two-sided p-value
-- `df1::T` — degrees of freedom (numerator df for F; χ²/t df; fractional for Welch)
-- `df2::T` — denominator df for F tests, `NaN` otherwise
-- `n_groups::Int` — number of groups
-- `group_sizes::Vector{Int}` — per-group sample sizes
-- `exact::Bool` — whether the exact null (vs an asymptotic approximation) was used
-- `detail::String` — method annotation (pooled/Welch, tie-corrected, …)
+# Fields
+- `test_name::Symbol`: e.g. `:two_sample_t`, `:welch_t`, `:anova`, `:welch_anova`, `:mann_whitney`, `:wilcoxon_signed_rank`, `:kruskal_wallis`, `:van_der_waerden`, `:median_chisq`, `:variance_f`, `:bartlett`, `:levene`, `:brown_forsythe`, `:siegel_tukey`
+- `statistic::T`: the reported statistic (t / F / U / V / H / χ² / rank sum)
+- `pvalue::T`: two-sided p-value
+- `df1::T`: degrees of freedom (numerator df for F; χ²/t df; fractional for Welch)
+- `df2::T`: denominator df for F tests, `NaN` otherwise
+- `n_groups::Int`: number of groups
+- `group_sizes::Vector{Int}`: per-group sample sizes
+- `exact::Bool`: whether the exact null (vs an asymptotic approximation) was used
+- `detail::String`: method annotation (pooled/Welch, tie-corrected, …)
 """
 struct EqualityTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     test_name::Symbol
@@ -1411,19 +1474,20 @@ end
 """
     CorTestResult{T} <: StatsAPI.HypothesisTest
 
-Result of a rank/association test (`cor_test`).
+Result of a rank/association test ([`test_cor`](@ref)).
 
-Fields:
-- `method::Symbol` — `:pearson`, `:spearman`, or `:kendall`
-- `estimate::T` — the coefficient (`r`, `ρ`, or `τ_a`/`τ_b`)
-- `statistic::T` — test statistic (`t`, `S`, `z`, or concordant count `T`)
-- `pvalue::T` — two-sided p-value
-- `n::Int` — number of paired observations
-- `df::T` — `n − 2` for Pearson/Spearman, `NaN` for Kendall
-- `ci_lower::T`, `ci_upper::T` — Fisher-z CI (Pearson only; `NaN` otherwise)
-- `exact::Bool` — whether the exact null was used
-- `detail::String` — method annotation
-- `conf_level::T` — confidence level for the Fisher-z CI (`1 - alpha` by default)
+# Fields
+- `method::Symbol`: `:pearson`, `:spearman`, or `:kendall`
+- `estimate::T`: the coefficient (`r`, `ρ`, or `τ_a`/`τ_b`)
+- `statistic::T`: test statistic (`t`, `S`, `z`, or concordant count `T`)
+- `pvalue::T`: two-sided p-value
+- `n::Int`: number of paired observations
+- `df::T`: `n − 2` for Pearson/Spearman, `NaN` for Kendall
+- `ci_lower::T`: lower bound of the Fisher-z CI (Pearson only; `NaN` otherwise)
+- `ci_upper::T`: upper bound of the Fisher-z CI (Pearson only; `NaN` otherwise)
+- `exact::Bool`: whether the exact null was used
+- `detail::String`: method annotation
+- `conf_level::T`: confidence level for the Fisher-z CI (`1 - alpha` by default)
 """
 struct CorTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     method::Symbol
@@ -1438,17 +1502,6 @@ struct CorTestResult{T<:AbstractFloat} <: StatsAPI.HypothesisTest
     detail::String
     conf_level::T
 end
-
-# Backward-compatible 10-arg positional constructors
-CorTestResult{T}(method, estimate, statistic, pvalue, n, df, ci_lower, ci_upper,
-                 exact, detail) where {T<:AbstractFloat} =
-    CorTestResult{T}(method, estimate, statistic, pvalue, n, df, ci_lower, ci_upper,
-                     exact, detail, T(0.95))
-
-CorTestResult(method::Symbol, estimate::T, statistic::T, pvalue::T, n::Int, df::T,
-              ci_lower::T, ci_upper::T, exact::Bool, detail::String) where {T<:AbstractFloat} =
-    CorTestResult{T}(method, estimate, statistic, pvalue, n, df, ci_lower, ci_upper,
-                     exact, detail, T(0.95))
 
 # --- StatsAPI interface (EV-34) ---
 StatsAPI.nobs(r::EqualityTestResult) = sum(r.group_sizes)
@@ -1469,25 +1522,25 @@ StatsAPI.pvalue(r::CorTestResult) = r.pvalue
 """
     BubbleResult{T} <: AbstractUnitRootTest
 
-Result of a sup-ADF explosive-behaviour test ([`sadf_test`](@ref) /
-[`gsadf_test`](@ref)). **Right-tailed**: reject the unit-root null for a large
+Result of a sup-ADF explosive-behaviour test ([`test_sadf`](@ref) /
+[`test_gsadf`](@ref)). **Right-tailed**: reject the unit-root null for a large
 statistic using upper simulated critical values.
 
-Fields:
-- `kind::Symbol` — `:sadf` (fixed-start) or `:gsadf` (double-sup)
-- `statistic::T` — the sup statistic (SADF or GSADF)
-- `pvalue::T` — right-tailed MC p-value (fraction of null draws ≥ statistic)
-- `critical_values::Dict{Int,T}` — simulated upper CVs at percent keys `10/5/1`
-- `bsadf::Vector{T}` — the r₂-indexed date-stamping sequence (backward sup-ADF
-  for `:gsadf`; fixed-start recursive ADF for `:sadf`)
-- `cv_seq::Vector{T}` — per-r₂ 95% critical-value sequence (same length as `bsadf`)
-- `r2_index::Vector{Int}` — the level index of `y` for each sequence position
-- `episodes::Vector{Tuple{Int,Int}}` — stamped bubble `(start, end)` index pairs
-- `r0::T` — minimum window fraction actually used
-- `adflag::Int` — augmenting-lag order of the window ADF regressions
-- `cv_method::Symbol` — `:asymptotic` or `:wildboot`
-- `mc_reps::Int` — null Monte-Carlo replications
-- `nobs::Int` — sample length T
+# Fields
+- `kind::Symbol`: `:sadf` (fixed-start) or `:gsadf` (double-sup)
+- `statistic::T`: the sup statistic (SADF or GSADF)
+- `pvalue::T`: right-tailed MC p-value (fraction of null draws ≥ statistic)
+- `critical_values::Dict{Int,T}`: simulated upper CVs at percent keys `10/5/1`
+- `bsadf::Vector{T}`: the r₂-indexed date-stamping sequence (backward sup-ADF for `:gsadf`; fixed-start recursive ADF for `:sadf`)
+- `cv_seq::Vector{T}`: per-r₂ 95% critical-value sequence (same length as `bsadf`)
+- `r2_index::Vector{Int}`: the level index of `y` for each sequence position
+- `episodes::Vector{Tuple{Int,Int}}`: stamped bubble `(start, end)` index pairs
+- `r0::T`: minimum window fraction actually used
+- `adflag::Int`: augmenting-lag order of the window ADF regressions
+- `cv_method::Symbol`: `:asymptotic` or `:wildboot`
+- `mc_reps::Int`: null Monte-Carlo replications
+- `nobs::Int`: sample length T
+- `dates::Union{Nothing,Vector{String}}`: optional observation date labels
 """
 struct BubbleResult{T<:AbstractFloat} <: AbstractUnitRootTest
     kind::Symbol
@@ -1535,20 +1588,21 @@ StatsAPI.dof(r::BubbleResult) = r.adflag + 2
 Hylleberg-Engle-Granger-Yoo (1990, quarterly) / Beaulieu-Miron (1993, monthly)
 seasonal unit-root test result. H₀ at each frequency: a unit root is present.
 
-Fields:
-- `frequency::Int` — data periodicity (`4` quarterly, `12` monthly)
-- `deterministic::Symbol` — deterministic case (e.g. `:const_trend_seas`)
-- `lags::Int` — number of augmenting lags of Δ_s y
-- `pi_coefs::Vector{T}` — the π coefficients (`π₁, π₂, …`)
-- `t_zero::T` — t(π₁): zero-frequency statistic (left-tailed)
-- `t_nyquist::T` — t(π₂): Nyquist (π) statistic (left-tailed)
-- `t_zero_cv::Dict{Int,T}`, `t_nyquist_cv::Dict{Int,T}` — (1%,5%,10%) CVs
-- `pair_freqs::Vector{T}` — angular frequencies of the harmonic pairs (radians)
-- `pair_F::Vector{T}` — joint F statistic for each conjugate pair (right-tailed)
-- `pair_F_cv::Dict{Int,T}` — common (1%,5%,10%) paired-F CVs
-- `F_seasonal::T` — joint F over all seasonal frequencies (Nyquist + pairs)
-- `F_all::T` — joint F over all frequencies (zero + seasonal)
-- `nobs::Int` — effective observations in the auxiliary regression
+# Fields
+- `frequency::Int`: data periodicity (`4` quarterly, `12` monthly)
+- `deterministic::Symbol`: deterministic case (e.g. `:const_trend_seas`)
+- `lags::Int`: number of augmenting lags of Δ_s y
+- `pi_coefs::Vector{T}`: the π coefficients (`π₁, π₂, …`)
+- `t_zero::T`: t(π₁): zero-frequency statistic (left-tailed)
+- `t_nyquist::T`: t(π₂): Nyquist (π) statistic (left-tailed)
+- `t_zero_cv::Dict{Int,T}`: zero-frequency (1%, 5%, 10%) critical values
+- `t_nyquist_cv::Dict{Int,T}`: Nyquist (1%, 5%, 10%) critical values
+- `pair_freqs::Vector{T}`: angular frequencies of the harmonic pairs (radians)
+- `pair_F::Vector{T}`: joint F statistic for each conjugate pair (right-tailed)
+- `pair_F_cv::Dict{Int,T}`: common (1%, 5%, 10%) paired-F critical values
+- `F_seasonal::T`: joint F over all seasonal frequencies (Nyquist + pairs)
+- `F_all::T`: joint F over all frequencies (zero + seasonal)
+- `nobs::Int`: effective observations in the auxiliary regression
 """
 struct HEGYResult{T<:AbstractFloat} <: AbstractUnitRootTest
     frequency::Int
@@ -1573,12 +1627,12 @@ end
 Elliott-Rothenberg-Stock (1996) feasible point-optimal `P_T` test result.
 Small `P_T` rejects the unit-root null.
 
-Fields:
-- `P_T::T` — feasible point-optimal statistic
-- `pvalue::T` — interpolated p-value
-- `regression::Symbol` — `:constant` (demean) or `:trend` (detrend)
-- `critical_values::Dict{Int,T}` — (1%,5%,10%) CVs (ERS 1996, Table 1)
-- `nobs::Int` — number of observations
+# Fields
+- `P_T::T`: feasible point-optimal statistic
+- `pvalue::T`: interpolated p-value
+- `regression::Symbol`: `:constant` (demean) or `:trend` (detrend)
+- `critical_values::Dict{Int,T}`: (1%, 5%, 10%) critical values (ERS 1996, Table 1)
+- `nobs::Int`: number of observations
 """
 struct ERSResult{T<:AbstractFloat} <: AbstractUnitRootTest
     P_T::T

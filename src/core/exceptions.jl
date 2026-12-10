@@ -32,8 +32,23 @@ abstract type MacroModelError <: Exception end
 """
     ConvergenceError(msg; iters=nothing, max_iter=nothing, residual=nothing, tol=nothing) <: MacroModelError
 
-An iterative solver failed to converge. Optional `iters`, `max_iter`,
-`residual`, and `tol` carry the stopping diagnostics.
+Typed exception raised when an iterative numerical solver fails to converge.
+
+# Fields
+- `msg::String`: human-readable failure description.
+- `iters::Union{Int,Nothing}`: iteration count completed before termination.
+- `max_iter::Union{Int,Nothing}`: configured iteration budget.
+- `residual::Union{Float64,Nothing}`: final convergence criterion or residual norm.
+- `tol::Union{Float64,Nothing}`: target convergence tolerance.
+
+# Keyword Arguments
+- `iters::Union{Integer,Nothing}=nothing`: iteration count reached before stopping.
+- `max_iter::Union{Integer,Nothing}=nothing`: maximum allowed iterations.
+- `residual::Union{Real,Nothing}=nothing`: final residual or step norm at termination.
+- `tol::Union{Real,Nothing}=nothing`: convergence tolerance that was not satisfied.
+
+# See Also
+[`MacroModelError`](@ref), [`DSGESolveError`](@ref)
 """
 struct ConvergenceError <: MacroModelError
     msg::String
@@ -60,9 +75,21 @@ ConvergenceError(msg::AbstractString, iters, residual) =
 """
     IdentificationError(msg; rank=nothing, required_rank=nothing) <: MacroModelError
 
-A structural model, IV/GMM system, or identification scheme is not identified —
-no rotation satisfies the sign or zero restrictions, the restrictions
+Typed exception raised when a structural model, IV/GMM system, or identification scheme is
+not identified — no rotation satisfies the sign or zero restrictions, restrictions
 over-constrain the system, or rank/order conditions fail.
+
+# Fields
+- `msg::String`: human-readable failure description.
+- `rank::Union{Int,Nothing}`: observed numerical rank of the identifying Jacobian or system.
+- `required_rank::Union{Int,Nothing}`: minimum rank required for identification.
+
+# Keyword Arguments
+- `rank::Union{Integer,Nothing}=nothing`: observed numerical rank of the system.
+- `required_rank::Union{Integer,Nothing}=nothing`: required rank for identification.
+
+# See Also
+[`MacroModelError`](@ref), [`SingularSystemError`](@ref)
 """
 struct IdentificationError <: MacroModelError
     msg::String
@@ -81,9 +108,20 @@ IdentificationError(msg::AbstractString;
 """
     SingularSystemError(msg; cond=nothing, collinear_vars=nothing) <: MacroModelError
 
-A linear system or matrix factorization is (numerically) singular. Optional
-`cond` carries the estimated condition number and `collinear_vars` lists any
-identified collinear variable names.
+Typed exception raised when a linear system or matrix factorization is numerically singular.
+
+# Fields
+- `msg::String`: human-readable failure description.
+- `cond::Union{Float64,Nothing}`: estimated condition number of the singular matrix.
+- `collinear_vars::Union{Vector{String},Nothing}`: names of detected collinear variables, if known.
+
+# Keyword Arguments
+- `cond::Union{Real,Nothing}=nothing`: estimated condition number of the system matrix.
+- `collinear_vars::Union{AbstractVector{<:AbstractString},Nothing}=nothing`: variable names
+  implicated in collinearity.
+
+# See Also
+[`MacroModelError`](@ref), [`IdentificationError`](@ref)
 """
 struct SingularSystemError <: MacroModelError
     msg::String
@@ -104,11 +142,18 @@ SingularSystemError(msg::AbstractString, cond) =
 """
     SerializationError(msg) <: MacroModelError
 
-A model file cannot be read back — an unrecognized on-disk `format_version`, an
-unknown or unsupported result type, or a corrupted/missing container. Raised by
-[`save_model`](@ref), [`load_model`](@ref), and [`model_info`](@ref); the
-message names the expected versus found version so an upgrade path is
-discoverable.
+Typed exception raised when a saved model container cannot be serialized or read back —
+for example, an unrecognized on-disk `format_version`, an unknown or unsupported result type,
+or a corrupted or missing container.
+
+Raised by [`save_model`](@ref), [`load_model`](@ref), and [`model_info`](@ref); the
+message names the expected versus found version so an upgrade path is discoverable.
+
+# Fields
+- `msg::String`: human-readable serialization or version-mismatch description.
+
+# See Also
+[`MacroModelError`](@ref), [`save_model`](@ref), [`load_model`](@ref)
 """
 struct SerializationError <: MacroModelError
     msg::String
@@ -118,9 +163,20 @@ SerializationError(msg::AbstractString) = SerializationError(String(msg))
 """
     SpecificationError(msg; context=nothing) <: MacroModelError
 
-A model specification is structurally invalid — malformed `@dsge` or HA model
-DSL syntax, incompatible estimator options, or insufficient effective degrees of
-freedom (`T_eff <= k`).
+Typed exception raised when a model specification is structurally invalid — malformed
+`@model` or `@agent` DSL syntax, incompatible estimator options, or insufficient effective
+degrees of freedom (`T_eff <= k`).
+
+# Fields
+- `msg::String`: human-readable specification error description.
+- `context::Union{String,Nothing}`: optional DSL block, equation, or estimator context string.
+
+# Keyword Arguments
+- `context::Union{AbstractString,Nothing}=nothing`: optional context identifying where the
+  invalid specification occurred.
+
+# See Also
+[`MacroModelError`](@ref), [`DataValidationError`](@ref)
 """
 struct SpecificationError <: MacroModelError
     msg::String
@@ -133,9 +189,22 @@ SpecificationError(msg::AbstractString;
 """
     DataValidationError(msg; n_missing=nothing, columns=nothing) <: MacroModelError
 
-Input data failed validation — non-finite (`NaN`/`Inf`) entries, empty sample
-after filtering or lag trimming, constant series where variation is required, or
-invalid panel `(id, time)` structure.
+Typed exception raised when input data fail validation — non-finite (`NaN`/`Inf`) entries,
+an empty sample after filtering or lag trimming, constant series where variation is required,
+or an invalid panel `(id, time)` structure.
+
+# Fields
+- `msg::String`: human-readable validation failure description.
+- `n_missing::Union{Int,Nothing}`: count of missing or non-finite entries detected.
+- `columns::Union{Vector{String},Nothing}`: names of columns failing validation.
+
+# Keyword Arguments
+- `n_missing::Union{Integer,Nothing}=nothing`: number of missing or non-finite values found.
+- `columns::Union{AbstractVector{<:AbstractString},Nothing}=nothing`: column names involved
+  in the validation failure.
+
+# See Also
+[`MacroModelError`](@ref), [`SpecificationError`](@ref)
 """
 struct DataValidationError <: MacroModelError
     msg::String
@@ -154,9 +223,15 @@ DataValidationError(msg::AbstractString;
 """
     DSGESolveError(msg) <: MacroModelError
 
-DSGE solve or steady-state failure that implies zero posterior mass during
-sampling (indeterminacy, no-solution, or steady-state non-convergence), as
+Typed exception raised on a DSGE solve or steady-state failure that implies zero posterior
+mass during sampling (indeterminacy, no-solution, or steady-state non-convergence), as
 opposed to a code bug or structural misspecification.
+
+# Fields
+- `msg::String`: human-readable description of the DSGE solution failure.
+
+# See Also
+[`MacroModelError`](@ref), [`StochasticSingularityError`](@ref), [`ConvergenceError`](@ref)
 """
 struct DSGESolveError <: MacroModelError
     msg::String
@@ -166,12 +241,19 @@ DSGESolveError(msg::AbstractString) = DSGESolveError(String(msg))
 """
     StochasticSingularityError(msg) <: MacroModelError
 
-Raised when a DSGE observation equation is stochastically singular — more
-observables than structural shocks (`n_obs > n_shocks`) with no measurement
-error — so the model-implied observation covariance is singular and the
-likelihood is ill-defined. Distinct from a per-θ numeric failure: it is a
-model/data misspecification the user must fix (add measurement error or reduce
-observables), so it is NOT swallowed by resampling loops.
+Typed exception raised when a DSGE observation equation is stochastically singular — more
+observables than structural shocks (`n_obs > n_shocks`) with no measurement error — so the
+model-implied observation covariance is singular and the likelihood is ill-defined.
+
+Distinct from a per-parameter numeric failure: it indicates a model/data misspecification
+that the caller must fix (add measurement error or reduce observables), so it is not
+swallowed by resampling loops.
+
+# Fields
+- `msg::String`: human-readable description of the stochastic singularity condition.
+
+# See Also
+[`MacroModelError`](@ref), [`DSGESolveError`](@ref)
 """
 struct StochasticSingularityError <: MacroModelError
     msg::String

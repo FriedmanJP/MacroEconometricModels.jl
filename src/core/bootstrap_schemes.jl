@@ -199,7 +199,7 @@ function _estimate_var_bias(model::VARModel{T}, reps::Int, scheme::Symbol, rng::
     acc = [zeros(T, size(model.B)) for _ in 1:reps]
     ok = fill(false, reps)
     seeds = rand(rng, UInt64, reps)
-    Threads.@threads for r in 1:reps
+    _parallel_for(reps) do r
         local_rng = Random.Xoshiro(seeds[r])
         _suppress_warnings() do
             U_boot = _resample_residuals(U, scheme, local_rng;

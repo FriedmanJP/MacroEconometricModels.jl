@@ -75,7 +75,7 @@ end
 const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGretl\b|\bOxMetrics\b|\bSPSS\b|\bMicrofit\b|\bPcGive\b|\bMinitab\b|\bSHAZAM\b|\bLIMDEP\b|\bNLOGIT\b"i
 
 @testset "DIAG-06 (#983): Diagnostic & Codebase Hygiene Gate" begin
-    repo_root = normpath(joinpath(@__DIR__, "..", ".."))
+    repo_root = dirname(TEST_ROOT)
     src_files = _collect_jl_files(joinpath(repo_root, "src"))
     ext_files = isdir(joinpath(repo_root, "ext")) ? _collect_jl_files(joinpath(repo_root, "ext")) : String[]
     all_files = vcat(src_files, ext_files)
@@ -124,8 +124,8 @@ const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGre
                                 startswith(arg, "io") || startswith(arg, "buf") ||
                                 startswith(arg, "stdout") || startswith(arg, "stderr") ||
                                 startswith(arg, "\"\"")
-                    # Interactive GPL warranty/conditions/startup notices in module entrypoint
-                    if !is_stream && rel != "src/MacroEconometricModels.jl"
+                    # Interactive GPL warranty/conditions/startup notices in module entrypoint / license_notices.jl
+                    if !is_stream && !(rel in ("src/MacroEconometricModels.jl", "src/license_notices.jl"))
                         push!(println_hits, "$rel:$lineno")
                     end
                 end
@@ -157,13 +157,13 @@ const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGre
         X_lc = hcat(ones(n), randn(rng, n))
         y_bin = Float64.(X_lc[:, 2] .> 0)
         for call_idx in 1:5
-            m_nc = @test_logs (:warn, r"did not converge") match_mode = :any estimate_logit(y_bin, X_lc; maxiter=1)
+            m_nc = @test_logs (:warn, r"did not converge") match_mode = :any estimate_logit(y_bin, X_lc; max_iter=1)
             @test !m_nc.converged
         end
 
         # 2. Non-convergent QuantileRegModel show()/report() emit 0 @warn while displaying banner
         y_cont = 1.0 .+ 2.0 .* X_lc[:, 2] .+ 0.3 .* randn(rng, n)
-        mq_nc = @test_logs (:warn, r"did not converge") estimate_qreg(y_cont, X_lc, 0.5; maxiter=1)
+        mq_nc = @test_logs (:warn, r"did not converge") estimate_qreg(y_cont, X_lc, 0.5; max_iter=1)
         @test !all(mq_nc.converged)
         show_str = @test_nowarn sprint(show, mq_nc)
         rep_str = @test_nowarn sprint(report, mq_nc)
@@ -185,9 +185,9 @@ const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGre
         px1 = randn(rng, np); px2 = randn(rng, np)
         py = 0.5 .* ids .+ 1.2 .* px1 .- 0.8 .* px2 .+ 0.2 .* randn(rng, np)
         pd_col = xtset(DataFrame(id=ids, t=ts, y=py, x1=px1, x2=px2, x3=px1 .+ px2), :id, :t)
-        m_fe = @test_logs (:info, r"Note: .* omitted due to collinearity") estimate_xtreg(pd_col, :y, [:x1, :x2, :x3]; model=:fe)
+        m_fe = @test_logs (:info, r"Note: .* omitted due to collinearity") estimate_panel_reg(pd_col, :y, [:x1, :x2, :x3]; model=:fe)
         @test m_fe.omitted == [false, false, true]
-        @test_throws SingularSystemError estimate_xtreg(pd_col, :y, [:x1, :x2, :x3]; model=:fe, collinearity=:error)
+        @test_throws SingularSystemError estimate_panel_reg(pd_col, :y, [:x1, :x2, :x3]; model=:fe, collinearity=:error)
 
         tr_col = [ids[i] <= 5 ? 4.0 : 0.0 for i in 1:np]
         pd_did = xtset(DataFrame(id=ids, t=ts, y=py, tr=tr_col, tr_dup=2.0 .* tr_col), :id, :t)
@@ -203,9 +203,9 @@ const _DIAG_TRADEMARK_RE = r"\bStata\b(?!\s+Journal)|\bEViews\b|\bMATLAB\b|\bGre
 
         # 5. Constant-series unit-root DataValidationError
         cvec = ones(60)
-        @test_throws DataValidationError adf_test(cvec)
-        @test_throws DataValidationError pp_test(cvec)
-        @test_throws DataValidationError kpss_test(cvec)
+        @test_throws DataValidationError test_adf(cvec)
+        @test_throws DataValidationError test_pp(cvec)
+        @test_throws DataValidationError test_kpss(cvec)
 
         # 6. Recoverable draw classifier & concrete MacroModelError subtypes
         rde = _DIAG_MEM._is_recoverable_draw_error

@@ -8,22 +8,23 @@
 Convenience functions: unit_root_summary(), test_all_variables().
 """
 
-using Statistics
 
 """
-    unit_root_summary(y; tests=[:adf, :kpss, :pp], kwargs...) -> NamedTuple
+    unit_root_summary(y; tests=[:adf, :kpss, :pp], trend=:constant) -> NamedTuple
 
 Run multiple unit root tests and return summary with PrettyTables output.
 
 # Arguments
-- `y`: Time series vector
-- `tests`: Vector of test symbols to run (default: [:adf, :kpss, :pp])
-- `kwargs...`: Additional arguments passed to individual tests
+- `y::AbstractVector`: Time series vector
+
+# Keyword Arguments
+- `tests::Vector{Symbol}=[:adf, :kpss, :pp]`: Vector of test symbols to run (`:adf`, `:kpss`, `:pp`, `:za`, `:ng_perron`, `:fourier_adf`, `:dfgls`)
+- `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, `:trend`) passed to each test
 
 # Returns
 NamedTuple with test results, conclusion, and summary table.
 
-# Example
+# Examples
 ```julia
 y = cumsum(randn(200))
 summary = unit_root_summary(y)
@@ -32,30 +33,30 @@ summary.conclusion  # Overall conclusion
 """
 function unit_root_summary(y::AbstractVector{T};
                            tests::Vector{Symbol}=[:adf, :kpss, :pp],
-                           regression::Symbol=:constant) where {T<:AbstractFloat}
+                           trend::Symbol=:constant) where {T<:AbstractFloat}
 
     results = Dict{Symbol,AbstractUnitRootTest}()
 
     for test in tests
         if test == :adf
-            results[:adf] = adf_test(y; regression=regression)
+            results[:adf] = test_adf(y; trend=trend)
         elseif test == :kpss
-            reg = regression == :none ? :constant : regression
-            results[:kpss] = kpss_test(y; regression=reg)
+            reg = trend == :none ? :constant : trend
+            results[:kpss] = test_kpss(y; trend=reg)
         elseif test == :pp
-            results[:pp] = pp_test(y; regression=regression)
+            results[:pp] = test_pp(y; trend=trend)
         elseif test == :za
-            reg = regression == :none ? :constant : regression
-            results[:za] = za_test(y; regression=reg)
-        elseif test == :ngperron
-            reg = regression == :none ? :constant : regression
-            results[:ngperron] = ngperron_test(y; regression=reg)
+            reg = trend == :none ? :constant : trend
+            results[:za] = test_za(y; trend=reg)
+        elseif test == :ng_perron || test == :ngperron
+            reg = trend == :none ? :constant : trend
+            results[test] = test_ng_perron(y; trend=reg)
         elseif test == :fourier_adf
-            reg = regression == :none ? :constant : regression
-            results[:fourier_adf] = fourier_adf_test(y; regression=reg)
+            reg = trend == :none ? :constant : trend
+            results[:fourier_adf] = test_fourier_adf(y; trend=reg)
         elseif test == :dfgls
-            reg = regression == :none ? :constant : regression
-            results[:dfgls] = dfgls_test(y; regression=reg)
+            reg = trend == :none ? :constant : trend
+            results[:dfgls] = test_dfgls(y; trend=reg)
         end
     end
 
@@ -111,14 +112,16 @@ unit_root_summary(y::AbstractVector; kwargs...) = unit_root_summary(Float64.(y);
 Apply unit root test to each column of Y.
 
 # Arguments
-- `Y`: Data matrix (T × n)
-- `test`: Test to apply (:adf, :kpss, :pp, :za, :ngperron)
-- `kwargs...`: Additional arguments passed to the test
+- `Y::AbstractMatrix`: Data matrix (T × n)
+
+# Keyword Arguments
+- `test::Symbol=:adf`: Test to apply (`:adf`, `:kpss`, `:pp`, `:za`, `:ng_perron`, `:fourier_adf`, `:dfgls`, `:lm_unitroot`)
+- `kwargs...`: Additional keyword arguments forwarded to the selected test
 
 # Returns
 Vector of test results, one per variable.
 
-# Example
+# Examples
 ```julia
 Y = randn(200, 3)
 Y[:, 1] = cumsum(Y[:, 1])  # Make first column non-stationary
@@ -134,23 +137,23 @@ function test_all_variables(Y::AbstractMatrix{T};
     results = Vector{AbstractUnitRootTest}(undef, n)
 
     test_func = if test == :adf
-        adf_test
+        test_adf
     elseif test == :kpss
-        kpss_test
+        test_kpss
     elseif test == :pp
-        pp_test
+        test_pp
     elseif test == :za
-        za_test
-    elseif test == :ngperron
-        ngperron_test
+        test_za
+    elseif test == :ng_perron || test == :ngperron
+        test_ng_perron
     elseif test == :fourier_adf
-        fourier_adf_test
+        test_fourier_adf
     elseif test == :dfgls
-        dfgls_test
+        test_dfgls
     elseif test == :lm_unitroot
-        lm_unitroot_test
+        test_lm_unitroot
     else
-        throw(ArgumentError("Unknown test: $test. Use :adf, :kpss, :pp, :za, :ngperron, :fourier_adf, :dfgls, or :lm_unitroot"))
+        throw(ArgumentError("Unknown test: $test. Use :adf, :kpss, :pp, :za, :ng_perron, :fourier_adf, :dfgls, or :lm_unitroot"))
     end
 
     for i in 1:n

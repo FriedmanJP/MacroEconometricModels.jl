@@ -36,7 +36,7 @@ function Base.show(io::IO, m::IOMultipliers)
     end
     data = hcat(m.sectors, _fmt.(m.values))
     _pretty_table(io, data;
-        title="$(m.type) $(_label(m.kind)) Multipliers",
+        title="$(_label(m.type)) $(_label(m.kind)) Multipliers",
         column_labels=["Sector", "Multiplier"], alignment=[:l, :r])
 end
 
@@ -133,7 +133,7 @@ function Base.show(io::IO, r::ImpactResult)
         return
     end
     spec = Any[
-        "Type"         string(r.type);
+        "Type"         _label(r.type);
         "Kind"         _label(r.kind);
         "Total impact" _fmt(r.total);
     ]
@@ -265,19 +265,6 @@ function Base.show(io::IO, r::RASResult)
         title="RAS / Matrix Balancing Result",
         column_labels=["", ""],
         alignment=[:l, :r])
-end
-
-function Base.show(io::IO, bf::BaqaeeFarhiResult)
-    if get(io, :compact, false)
-        print(io, "BaqaeeFarhiResult($(length(bf.sectors)) sectors)")
-        return
-    end
-    data = hcat(bf.sectors, _fmt.(bf.domar), _fmt.(bf.influence),
-                _fmt.(bf.upstreamness))
-    _pretty_table(io, data;
-        title="Baqaee & Farhi (2019) IO Decomposition",
-        column_labels=["Sector", "Domar λ", "Influence", "Upstreamness"],
-        alignment=[:l, :r, :r, :r])
 end
 
 function Base.show(io::IO, net::ProductionNetwork)

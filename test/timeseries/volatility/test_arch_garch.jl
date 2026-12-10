@@ -1,0 +1,391 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
+using Test
+using MacroEconometricModels
+using Random
+using Statistics
+using LinearAlgebra
+using StatsAPI
+
+# =============================================================================
+# ARCH Estimation Tests
+# =============================================================================
+
+@testset "ARCH estimation" begin
+    y_arch = simulate_arch1(; n=1000, omega=0.2, alpha1=0.4, seed=123)
+    m_arch = estimate_arch(y_arch, 1)
+
+    @testset "ARCH(1) basic" begin
+        m = m_arch
+        @test m isa ARCHModel{Float64}
+        @test m.q == 1
+        @test m.omega > 0
+        @test all(m.alpha .> 0)
+        @test length(m.conditional_variance) == length(y_arch)
+        @test length(m.standardized_residuals) == length(y_arch)
+        @test all(m.conditional_variance .> 0)
+        @test isfinite(m.loglik) && m.loglik < 0
+        @test m.aic ≈ -2 * m.loglik + 2 * dof(m) atol = 1e-8
+        @test m.bic ≈ -2 * m.loglik + dof(m) * log(length(y_arch)) atol = 1e-8
+    end
+
+    @testset "ARCH(1) stationarity, unconditional variance & halflife" begin
+        m = m_arch
+        @test 0.0 < persistence(m) < 1.0
+        uv = unconditional_variance(m)
+        @test isfinite(uv) && uv > 0 && uv < var(y_arch) * 5
+        @test uv ≈ m.omega / (1 - sum(m.alpha)) rtol = 1e-12
+
+        hl = halflife(m)
+        @test isfinite(hl) && hl > 0
+        @test hl ≈ log(0.5) / log(sum(m.alpha)) rtol = 1e-12
+    end
+
+    @testset "ARCH(2)" begin
+        m2 = estimate_arch(y_arch, 2)
+        @test m2.q == 2
+        @test length(m2.alpha) == 2
+        @test all(m2.alpha .> 0)
+    end
+
+    @testset "ARCH input validation & Integer fallback" begin
+        @test_throws ArgumentError estimate_arch(randn(Xoshiro(11), 10), 1)
+        @test_throws ArgumentError estimate_arch(randn(Xoshiro(12), 100), 0)
+
+        y_int = round.(Int, y_arch .* 100)
+        @test estimate_arch(y_int, 1) isa ARCHModel{Float64}
+    end
+end
+
+# =============================================================================
+# GARCH Estimation Tests
+# =============================================================================
+
+@testset "GARCH estimation" begin
+    y_garch = simulate_garch11(; n=1000, omega=0.01, alpha1=0.05, beta1=0.90, seed=456)
+    m_garch = estimate_garch(y_garch, 1, 1)
+
+    @testset "GARCH(1,1) basic, persistence & unconditional variance" begin
+        m = m_garch
+        @test m isa GARCHModel{Float64}
+        @test m.p == 1 && m.q == 1
+        @test m.omega > 0 && all(m.alpha .> 0) && all(m.beta .> 0)
+        @test length(m.conditional_variance) == length(y_garch)
+        @test all(m.conditional_variance .> 0)
+        @test 0.5 < persistence(m) < 1.0
+        uv = unconditional_variance(m)
+        @test isfinite(uv) && uv > 0
+        @test uv ≈ m.omega / (1 - (sum(m.alpha) + sum(m.beta))) rtol = 1e-12
+        @test arch_order(m) == 1
+        @test garch_order(m) == 1
+    end
+
+    @testset "GARCH(2,1), GARCH(1,2) & Integer fallback" begin
+        m21 = estimate_garch(y_garch, 2, 1)
+        @test m21.p == 2 && length(m21.beta) == 2
+
+        m12 = estimate_garch(y_garch, 1, 2)
+        @test m12.q == 2 && length(m12.alpha) == 2
+
+        y_int = round.(Int, y_garch .* 1000)
+        @test estimate_garch(y_int) isa GARCHModel{Float64}
+    end
+end
+
+# =============================================================================
+# EGARCH Estimation Tests
+# =============================================================================
+
+@testset "EGARCH estimation" begin
+    rng = Xoshiro(789)
+    y_lev = dgp_garch_family(rng; kind=:egarch, omega=-0.3, alpha=0.15,
+                             gamma=-0.08, beta=0.95, T=1000).y
+    m_egarch = estimate_egarch(y_lev, 1, 1)
+
+    @test m_egarch isa EGARCHModel{Float64}
+    @test m_egarch.p == 1 && m_egarch.q == 1
+    @test length(m_egarch.gamma) == 1
+    @test all(m_egarch.conditional_variance .> 0)
+    @test m_egarch.gamma[1] < 0.1
+    @test 0.0 < persistence(m_egarch) < 1.0
+    uv = unconditional_variance(m_egarch)
+    @test isfinite(uv) && uv > 0
+    @test uv ≈ exp(m_egarch.omega / (1 - sum(m_egarch.beta))) rtol = 1e-12
+    @test dof(m_egarch) == 5
+end
+
+# =============================================================================
+# GJR-GARCH Estimation Tests
+# =============================================================================
+
+@testset "GJR-GARCH estimation" begin
+    rng = Xoshiro(101)
+    y_gjr = dgp_garch_family(rng; kind=:gjr, omega=0.01, alpha=0.03,
+                             gamma=0.07, beta=0.85, T=1000).y
+    m_gjr = estimate_gjr_garch(y_gjr, 1, 1)
+
+    @test m_gjr isa GJRGARCHModel{Float64}
+    @test m_gjr.p == 1 && m_gjr.q == 1
+    @test length(m_gjr.gamma) == 1
+    @test m_gjr.omega > 0 && all(m_gjr.conditional_variance .> 0)
+    @test m_gjr.gamma[1] > 0
+    @test 0.0 < persistence(m_gjr) < 1.0
+    uv = unconditional_variance(m_gjr)
+    @test isfinite(uv) && uv > 0
+    @test uv ≈ m_gjr.omega / (1 - (sum(m_gjr.alpha) + sum(m_gjr.gamma) / 2 + sum(m_gjr.beta))) rtol = 1e-12
+end
+
+# =============================================================================
+# Volatility Forecasting Tests
+# =============================================================================
+
+@testset "Volatility forecasting" begin
+    y = simulate_garch11(; n=500, omega=0.01, alpha1=0.05, beta1=0.90, seed=202)
+
+    @testset "ARCH forecast" begin
+        m = estimate_arch(y, 1)
+        fc = forecast(m, 10; n_sim=500)
+        @test fc isa VolatilityForecast{Float64}
+        @test fc.horizon == 10
+        @test fc.model_type == :arch
+        @test length(fc.forecast) == 10
+        @test all(fc.forecast .> 0)
+        @test all(fc.ci_lower .> 0)
+        @test all(fc.ci_upper .>= fc.ci_lower)
+        @test all(fc.se .>= 0)
+        @test_throws ArgumentError forecast(m, 0)
+        @test_throws ArgumentError forecast(m, -1)
+    end
+
+    @testset "GARCH forecast, accessors & mean reversion" begin
+        m = estimate_garch(y, 1, 1)
+        fc = forecast(m, 10; n_sim=500)
+        @test fc isa VolatilityForecast{Float64}
+        @test fc.model_type == :garch
+        @test length(fc.forecast) == 10
+        @test all(fc.forecast .> 0)
+        @test all(fc.ci_upper .>= fc.ci_lower)
+        @test point_forecast(fc) === fc.forecast
+        @test lower_bound(fc) === fc.ci_lower
+        @test upper_bound(fc) === fc.ci_upper
+        @test forecast_horizon(fc) == 10
+
+        fc_long = forecast(m, 100; n_sim=500)
+        uv = unconditional_variance(m)
+        if isfinite(uv) && uv > 0
+            @test abs(fc_long.forecast[end] - uv) < abs(fc_long.forecast[1] - uv) + uv * 0.5
+        end
+    end
+
+    @testset "EGARCH & GJR-GARCH forecast" begin
+        me = estimate_egarch(y, 1, 1)
+        fce = forecast(me, 5; n_sim=500)
+        @test fce isa VolatilityForecast{Float64} && fce.model_type == :egarch
+        @test length(fce.forecast) == 5 && all(fce.forecast .> 0)
+
+        mj = estimate_gjr_garch(y, 1, 1)
+        fcj = forecast(mj, 5; n_sim=500)
+        @test fcj isa VolatilityForecast{Float64} && fcj.model_type == :gjr_garch
+        @test all(fcj.forecast .> 0)
+    end
+end
+
+# =============================================================================
+# StatsAPI Compliance, Accessors & Types Coverage
+# =============================================================================
+
+@testset "StatsAPI compliance & accessors" begin
+    y500 = simulate_garch11(; n=500, omega=0.01, alpha1=0.05, beta1=0.90, seed=505)
+
+    @testset "ARCH StatsAPI" begin
+        m = estimate_arch(y500, 1)
+        @test nobs(m) == 500
+        @test length(coef(m)) == 3
+        @test length(residuals(m)) == 500
+        @test length(predict(m)) == 500
+        ll_arch = loglikelihood(m)
+        @test isfinite(ll_arch) && ll_arch < 0
+        @test aic(m) ≈ -2 * ll_arch + 2 * dof(m) atol = 1e-8
+        @test bic(m) ≈ -2 * ll_arch + dof(m) * log(nobs(m)) atol = 1e-8
+        @test dof(m) == 3
+        @test StatsAPI.dof_residual(m) > 0
+        @test islinear(m) == false
+        V = vcov(m)
+        @test size(V, 1) == length(coef(m))
+        ci = confint(m)
+        @test size(ci, 2) == 2
+    end
+
+    @testset "GARCH/EGARCH/GJR StatsAPI & accessors" begin
+        y400 = simulate_garch11(; n=400, seed=7064)
+        garch = estimate_garch(y400)
+        egarch = estimate_egarch(y400)
+        gjr = estimate_gjr_garch(y400)
+
+        @test arch_order(garch) == 1 && garch_order(garch) == 1
+        @test persistence(garch) ≈ sum(garch.alpha) + sum(garch.beta)
+        @test halflife(garch) > 0 && unconditional_variance(garch) > 0
+        @test length(coef(garch)) == 4 && dof(garch) == 4
+
+        @test arch_order(egarch) == 1 && garch_order(egarch) == 1
+        @test persistence(egarch) ≈ sum(egarch.beta)
+        @test unconditional_variance(egarch) > 0
+        @test length(coef(egarch)) == 5 && dof(egarch) == 5
+
+        @test arch_order(gjr) == 1 && garch_order(gjr) == 1
+        @test persistence(gjr) ≈ sum(gjr.alpha) + sum(gjr.gamma) / 2 + sum(gjr.beta)
+        @test unconditional_variance(gjr) > 0
+        @test length(coef(gjr)) == 5 && dof(gjr) == 5
+
+        for mod in (garch, egarch, gjr)
+            @test nobs(mod) == 400
+            @test length(residuals(mod)) == 400
+            @test length(predict(mod)) == 400
+            ll = loglikelihood(mod)
+            @test isfinite(ll) && ll < 0
+            @test aic(mod) ≈ -2 * ll + 2 * dof(mod) atol = 1e-8
+            @test bic(mod) ≈ -2 * ll + dof(mod) * log(nobs(mod)) atol = 1e-8
+            @test bic(mod) > aic(mod)
+            @test StatsAPI.dof_residual(mod) > 0
+            @test islinear(mod) == false
+        end
+    end
+
+    @testset "GARCHModel show / StatsAPI (white noise)" begin
+        rng = Xoshiro(11)
+        y = randn(rng, 200)
+        m = estimate_garch(y, 1, 1)
+        @test m isa GARCHModel
+        s = sprint(show, m)
+        @test occursin("GARCH", s)
+        @test length(m.fitted) == length(y)
+        @test length(m.residuals) == length(y)
+    end
+end
+
+# =============================================================================
+# High-Persistence & Zero-Persistence Edge Cases
+# =============================================================================
+
+@testset "Volatility edge cases: persistence boundaries" begin
+    rng = Xoshiro(5099)
+    y300 = randn(rng, 300)
+    garch300 = estimate_garch(y300, 1, 1)
+    egarch300 = estimate_egarch(y300, 1, 1)
+    gjr300 = estimate_gjr_garch(y300, 1, 1)
+    arch300 = estimate_arch(y300, 1)
+
+    @testset "GARCH persistence >= 1 and <= 0" begin
+        m = garch300
+        m_high = GARCHModel(
+            m.y, m.p, m.q, m.mu, m.omega, [0.6], [0.5],
+            m.conditional_variance, m.standardized_residuals,
+            m.residuals, m.fitted, m.loglik, m.aic, m.bic,
+            m.method, m.converged, m.iterations, m.param_vcov, m.dist, m.shape
+        )
+        @test persistence(m_high) >= 1.0
+        @test halflife(m_high) == Inf
+        @test unconditional_variance(m_high) == Inf
+
+        m_zero = GARCHModel(
+            m.y, m.p, m.q, m.mu, m.omega, [0.0], [0.0],
+            m.conditional_variance, m.standardized_residuals,
+            m.residuals, m.fitted, m.loglik, m.aic, m.bic,
+            m.method, m.converged, m.iterations, m.param_vcov, m.dist, m.shape
+        )
+        @test persistence(m_zero) <= 0.0
+        @test halflife(m_zero) == Inf
+    end
+
+    @testset "EGARCH persistence >= 1" begin
+        m = egarch300
+        m_high = EGARCHModel(
+            m.y, m.p, m.q, m.mu, m.omega, m.alpha, m.gamma, [1.1],
+            m.conditional_variance, m.standardized_residuals,
+            m.residuals, m.fitted, m.loglik, m.aic, m.bic,
+            m.method, m.converged, m.iterations, m.param_vcov, m.dist, m.shape
+        )
+        @test persistence(m_high) >= 1.0
+        @test halflife(m_high) == Inf
+        @test unconditional_variance(m_high) == Inf
+    end
+
+    @testset "GJR-GARCH persistence >= 1" begin
+        m = gjr300
+        m_high = GJRGARCHModel(
+            m.y, m.p, m.q, m.mu, m.omega, [0.4], [0.3], [0.5],
+            m.conditional_variance, m.standardized_residuals,
+            m.residuals, m.fitted, m.loglik, m.aic, m.bic,
+            m.method, m.converged, m.iterations, m.param_vcov, m.dist, m.shape
+        )
+        @test persistence(m_high) >= 1.0
+        @test halflife(m_high) == Inf
+        @test unconditional_variance(m_high) == Inf
+    end
+
+    @testset "ARCH persistence <= 0, >= 1, and high-alpha halflife" begin
+        m = arch300
+        m_zero = ARCHModel(
+            m.y, m.q, m.mu, m.omega, [0.0],
+            m.conditional_variance, m.standardized_residuals,
+            m.residuals, m.fitted, m.loglik, m.aic, m.bic,
+            m.method, m.converged, m.iterations
+        )
+        @test persistence(m_zero) <= 0.0
+        @test halflife(m_zero) == Inf
+
+        m_high = ARCHModel(
+            m.y, m.q, m.mu, m.omega, [1.1],
+            m.conditional_variance, m.standardized_residuals,
+            m.residuals, m.fitted, m.loglik, m.aic, m.bic,
+            m.method, m.converged, m.iterations
+        )
+        @test persistence(m_high) >= 1.0
+        @test halflife(m_high) == Inf
+        @test unconditional_variance(m_high) == Inf
+
+        y_hp = simulate_arch1(; n=500, seed=7065, omega=0.1, alpha1=0.99)
+        hl = halflife(estimate_arch(y_hp, 1))
+        @test hl >= 0 || hl == Inf
+    end
+end
+
+# =============================================================================
+# Display Tests
+# =============================================================================
+
+@testset "Volatility display methods" begin
+    y = simulate_garch11(; n=300, omega=0.01, alpha1=0.05, beta1=0.90, seed=1212)
+
+    m_arch = estimate_arch(y, 1)
+    s_arch = sprint(show, m_arch)
+    @test occursin("ARCH(1)", s_arch) && occursin("ω", s_arch) && occursin("α[1]", s_arch)
+    @test occursin("Persistence", s_arch)
+
+    m_garch = estimate_garch(y, 1, 1)
+    s_garch = sprint(show, m_garch)
+    @test occursin("GARCH(1,1)", s_garch) && occursin("β[1]", s_garch)
+
+    m_egarch = estimate_egarch(y, 1, 1)
+    s_egarch = sprint(show, m_egarch)
+    @test occursin("EGARCH(1,1)", s_egarch) && occursin("γ[1]", s_egarch)
+
+    m_gjr = estimate_gjr_garch(y, 1, 1)
+    @test occursin("GJR-GARCH(1,1)", sprint(show, m_gjr))
+
+    fc_short = forecast(m_garch, 5; n_sim=500)
+    s_fc = sprint(show, fc_short)
+    @test occursin("Volatility Forecast", s_fc) && occursin("garch", s_fc)
+
+    fc_arch = forecast(m_arch, 10; n_sim=500)
+    s_fca = sprint(show, fc_arch)
+    @test occursin("Volatility Forecast", s_fca) && occursin("arch", s_fca)
+
+    fc_long = forecast(m_garch, 15; n_sim=500)
+    s_fcl = sprint(show, fc_long)
+    @test occursin("...", s_fcl) && occursin("5 more", s_fcl)
+end

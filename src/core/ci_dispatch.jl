@@ -46,6 +46,7 @@ const _MICRO_CI_TYPES = (
     SMMModel,
     DIDResult,
     EventStudyLP,
+    LPDiDResult,
     HonestDiDResult,
     PretrendTestResult,
 )

@@ -5,20 +5,97 @@ on:
     branches:
       - main
     tags: ['*']
-    paths-ignore: ['docs/**', '**.md', '.claude/**']
+    paths-ignore: ['docs/**', '**.md', '.claude/**', '.agents/**']
   pull_request:
-    paths-ignore: ['docs/**', '**.md', '.claude/**']
+    paths-ignore: ['docs/**', '**.md', '.claude/**', '.agents/**']
+  schedule:
+    - cron: '0 4 * * *'
   workflow_dispatch:
+    inputs:
+      run_slow:
+        description: 'Run nightly/pre-release :slow Monte Carlo & convergence studies'
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
 jobs:
-  test:
-    name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.suite || 'all' }}
+  # Fast PR gate (< 3 min): deterministic :unit tests, DSL/IR checks, contract
+  # smoke, and all hygiene/API/DGP static lint gates (#1018, #1022). Runs on both
+  # ubuntu-latest (x64) and macos-latest (arm64, 7 GB RAM — minimal fast check
+  # with --jobs=1 and --check-bounds=yes instead of the heavy 4-shard integration suite).
+  unit:
+    name: Unit & Smoke Gate (${{ matrix.os }})
+    if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 20
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    permissions:
+      actions: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x64
+            jobs: 'auto'
+            max_rss_mb: '3800'
+          - os: macos-latest
+            arch: arm64
+            jobs: '1'
+            max_rss_mb: '3000'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+          arch: ${{ matrix.arch }}
+
+      - name: Detect Julia CPU name
+        id: cpu
+        shell: bash
+        run: |
+          cpu=$(julia --startup-file=no -e 'print(Sys.CPU_NAME)')
+          cpu=${cpu:-unknown}
+          cpu=${cpu//[^-a-zA-Z0-9_.]/_}
+          echo "name=${cpu}" >> "$GITHUB_OUTPUT"
+          echo "Julia CPU_NAME=${cpu}"
+
+      # Shared core depot cache keyed by (OS, Julia, arch, CPU SKU, Project.toml).
+      # include-matrix: false shares compiled pkgimages across unit, all 4
+      # integration shards, and slow (#1022).
+      - uses: julia-actions/cache@v3
+        with:
+          include-matrix: false
+          cache-name: julia-cache;workflow=${{ github.workflow }};julia=1;arch=${{ matrix.arch }};cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml') }}
+
+      - uses: julia-actions/julia-buildpkg@v1
+
+      - uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: false
+          check_bounds: 'yes'
+          test_args: --unit --jobs=${{ matrix.jobs }}
+        env:
+          JULIA_NUM_THREADS: auto
+          OPENBLAS_NUM_THREADS: "1"
+          JULIA_TEST_MAXRSS_MB: ${{ matrix.max_rss_mb }}
+
+  # Full :integration suite partitioned into 4 balanced pillar shards under
+  # ParallelTestRunner.jl with zero weakdeps in root [targets].test (#1022):
+  #   structural-ra | structural-ha | multivariate | econometrics
+  # Runs on 16 GB ubuntu-latest & windows-latest runners (7 GB macos-latest runs
+  # the fast minimal --unit gate in `unit` above).
+  test:
+    name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.suite }}
+    if: github.event_name != 'schedule'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
     permissions:
@@ -28,78 +105,45 @@ jobs:
       fail-fast: false
       matrix:
         version:
-          - '1'      # current Julia 1.x stable; default cells resolve Optim v2
+          - '1'      # Julia 1.13+ stable; Optim v2
         os:
           - ubuntu-latest
         arch:
           - x64
         suite:
-          - dsge
-          - empirical
-          - empirical2
-          - serialization
+          - structural-ra
+          - structural-ha
+          - multivariate
+          - econometrics
+        coverage:
+          - true
+        check_bounds:
+          - 'yes'
         include:
           - version: '1'
-            os: macos-latest
-            arch: arm64
-            suite: dsge
-          - version: '1'
-            os: macos-latest
-            arch: arm64
-            suite: empirical
-          - version: '1'
-            os: macos-latest
-            arch: arm64
-            suite: empirical2
-          - version: '1'
-            os: macos-latest
-            arch: arm64
-            suite: serialization
-          # Windows FAST: four suites. One combined cell ran 48–56 min and
-          # raced serialization helpers with DSER in the same process (#708).
+            os: windows-latest
+            arch: x64
+            suite: structural-ra
+            coverage: false
+            check_bounds: 'auto'
           - version: '1'
             os: windows-latest
             arch: x64
-            suite: dsge
-            fast: true
+            suite: structural-ha
+            coverage: false
+            check_bounds: 'auto'
           - version: '1'
             os: windows-latest
             arch: x64
-            suite: empirical
-            fast: true
+            suite: multivariate
+            coverage: false
+            check_bounds: 'auto'
           - version: '1'
             os: windows-latest
             arch: x64
-            suite: empirical2
-            fast: true
-          - version: '1'
-            os: windows-latest
-            arch: x64
-            suite: serialization
-            fast: true
-          # Dual-major Optim compat (T153/#252): Julia 1.10, Optim@1,
-          # MACRO_NUMERICAL_CI. Split like the other full-sampling cells so
-          # no job sits near the 60 min timeout.
-          - version: '1.10'
-            os: ubuntu-latest
-            arch: x64
-            optim_v1: true
-            suite: dsge
-          - version: '1.10'
-            os: ubuntu-latest
-            arch: x64
-            optim_v1: true
-            suite: empirical
-          - version: '1.10'
-            os: ubuntu-latest
-            arch: x64
-            optim_v1: true
-            suite: empirical2
-          - version: '1.10'
-            os: ubuntu-latest
-            arch: x64
-            optim_v1: true
-            suite: serialization
+            suite: econometrics
+            coverage: false
+            check_bounds: 'auto'
 
     steps:
       - uses: actions/checkout@v7
@@ -109,11 +153,123 @@ jobs:
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
 
-      # Native pkgimages (#708): do not set JULIA_CPU_TARGET. GitHub-hosted
-      # SKUs differ (westus vs eastus vs northcentralus), so a cache from
-      # one CPU is rejected on another. Key compiled/ by Sys.CPU_NAME so
-      # each SKU keeps its own native cache instead of a fat multi-target
-      # compile. First hit per SKU is a cold miss; later hits are native.
+      # Native pkgimages (#708): do not set JULIA_CPU_TARGET. Key compiled/ by
+      # Sys.CPU_NAME so each GitHub-hosted CPU SKU reuses native pkgimages.
+      - name: Detect Julia CPU name
+        id: cpu
+        shell: bash
+        run: |
+          cpu=$(julia --startup-file=no -e 'print(Sys.CPU_NAME)')
+          cpu=${cpu:-unknown}
+          cpu=${cpu//[^-a-zA-Z0-9_.]/_}
+          echo "name=${cpu}" >> "$GITHUB_OUTPUT"
+          echo "Julia CPU_NAME=${cpu}"
+
+      # Shared depot cache per (OS, Julia, arch, CPU SKU, Project.toml hash):
+      # include-matrix: false shares compiled pkgimages across all 4 pillar shards (#1022).
+      - uses: julia-actions/cache@v3
+        with:
+          include-matrix: false
+          cache-artifacts: ${{ matrix.os != 'windows-latest' }}
+          cache-name: julia-cache;workflow=${{ github.workflow }};julia=${{ matrix.version }};arch=${{ matrix.arch }};cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml') }}
+
+      - uses: julia-actions/julia-buildpkg@v1
+
+      - uses: julia-actions/julia-runtest@v1
+        with:
+          coverage: ${{ matrix.coverage }}
+          # Julia 1.13 Pkg.test() inherits --check-bounds=auto; explicitly pin
+          # --check-bounds=yes on Ubuntu & macOS, auto on Windows NTFS (#995).
+          check_bounds: ${{ matrix.check_bounds }}
+          test_args: --suite=${{ matrix.suite }} --jobs=auto
+        env:
+          JULIA_NUM_THREADS: auto
+          OPENBLAS_NUM_THREADS: "1"
+
+      - uses: julia-actions/julia-processcoverage@v1
+        if: matrix.coverage
+
+      - uses: codecov/codecov-action@v7
+        if: matrix.coverage
+        with:
+          files: lcov.info
+          disable_search: true
+          slug: FriedmanJP/MacroEconometricModels.jl
+          fail_ci_if_error: false
+          flags: ${{ matrix.suite }}
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  # Isolated optional [weakdeps] extension job (JuMP/Ipopt, PATHSolver,
+  # NonlinearSolve, LinearSolve, KLU, ParU_jll, XLSX, ZipFile) in test/ext/ (#1022).
+  ext:
+    name: Weakdep Extensions (test/ext, ubuntu-latest)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+          arch: x64
+
+      - name: Detect Julia CPU name
+        id: cpu
+        shell: bash
+        run: |
+          cpu=$(julia --startup-file=no -e 'print(Sys.CPU_NAME)')
+          cpu=${cpu:-unknown}
+          cpu=${cpu//[^-a-zA-Z0-9_.]/_}
+          echo "name=${cpu}" >> "$GITHUB_OUTPUT"
+          echo "Julia CPU_NAME=${cpu}"
+
+      # Dedicated cache for test/ext so optional weakdep JLLs never pollute core cache.
+      - uses: julia-actions/cache@v3
+        with:
+          include-matrix: false
+          cache-name: julia-ext-cache;workflow=${{ github.workflow }};julia=1;arch=x64;cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml', 'test/ext/Project.toml', 'test/ext/LocalPreferences.toml') }}
+
+      - name: Instantiate & precompile test/ext sub-project
+        run: |
+          julia --startup-file=no --project=test/ext -e '
+            using Pkg
+            Pkg.instantiate()
+            Pkg.precompile()
+          '
+
+      - name: Run isolated weakdep extension tests (--check-bounds=yes)
+        run: |
+          julia --startup-file=no --project=test/ext --check-bounds=yes test/ext/runtests.jl
+        env:
+          JULIA_NUM_THREADS: auto
+          OPENBLAS_NUM_THREADS: "1"
+
+  # Nightly, release-tag, and on-demand :slow Monte Carlo / convergence studies (#1022).
+  slow:
+    name: Slow Monte Carlo & Convergence Studies (ubuntu-latest)
+    if: github.event_name == 'schedule' || startsWith(github.ref, 'refs/tags/') || inputs.run_slow == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: julia-actions/setup-julia@v3
+        with:
+          version: '1'
+          arch: x64
+
       - name: Detect Julia CPU name
         id: cpu
         shell: bash
@@ -126,71 +282,25 @@ jobs:
 
       - uses: julia-actions/cache@v3
         with:
-          # Windows depot artifacts are ~1.5 GB (3× Linux) and dominate the
-          # 4-minute cache upload. compiled/ is what Pkg.test reuse needs.
-          cache-artifacts: ${{ matrix.os != 'windows-latest' }}
-          # include-matrix (default true) puts matrix.suite in the key, so the
-          # dsge, empirical, and serialization jobs do not share compiled/.
-          # Intra-job pidfile races are handled by _warm_compile_cache in
-          # test/runtests.jl, not by splitting this cache further.
-          # cpu= splits native pkgimages across GitHub-hosted CPU SKUs.
-          cache-name: julia-cache;workflow=${{ github.workflow }};job=${{ github.job }};cpu=${{ steps.cpu.outputs.name }}
-
-      # Optim v1 dual-major compat cell (T153/#252): pin Optim to the v1 major before
-      # instantiate/precompile so the suite runs against Optim v1 (default cells resolve v2).
-      - name: Pin Optim to the v1 major
-        if: matrix.optim_v1
-        run: julia --project=. -e 'using Pkg; Pkg.add(Pkg.PackageSpec(name="Optim", version="1"))'
+          include-matrix: false
+          cache-name: julia-cache;workflow=${{ github.workflow }};julia=1;arch=x64;cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml') }}
 
       - uses: julia-actions/julia-buildpkg@v1
 
-      # Cell roles:
-      #   ubuntu stable  — full suite, split dsge | empirical | serialization; Optim v2; no coverage
-      #   ubuntu 1.10    — numerical profile, same three suites, Optim v1 pin, --check-bounds=yes
-      #   macos          — FAST=1 smoke, split dsge | empirical | serialization; Codecov every run
-      #   ubuntu stable serialization — also Codecov (full sampling + Coverage-A/B/C)
-      #   windows        — FAST=1 smoke, split dsge | empirical | serialization (#708)
-      #
-      # Default cells use the threaded single-process runner (package loaded
-      # once). Julia 1.12 compile is 2–3× 1.10; multiprocess paid that per
-      # child. HA-DSGE still gets 2 OpenBLAS threads via the runner; every
-      # other group stays at 1. The 1.10 numerical cell stays multiprocess
-      # (smaller set, cheaper compile).
       - uses: julia-actions/julia-runtest@v1
         with:
-          coverage: ${{ matrix.os == 'macos-latest' || (matrix.os == 'ubuntu-latest' && matrix.version == '1' && matrix.suite == 'serialization') }}
-          # Pkg.test / julia-runtest default is --check-bounds=yes, which
-          # re-precompiles the depot vs julia-buildpkg and honors no @inbounds.
-          # Windows: auto (REPL default) so NTFS does not pay that wave.
-          # 1.10 Optim-v1 cell: yes (MACRO_CHECK_BOUNDS also forces children).
-          check_bounds: ${{ matrix.os == 'windows-latest' && 'auto' || 'yes' }}
+          coverage: false
+          check_bounds: 'yes'
+          test_args: --slow-only --jobs=auto
         env:
-          JULIA_NUM_THREADS: ${{ matrix.version == '1.10' && '1' || 'auto' }}
+          JULIA_NUM_THREADS: auto
           OPENBLAS_NUM_THREADS: "1"
-          MACRO_MULTIPROCESS_TESTS: ${{ matrix.version == '1.10' && '1' || '0' }}
-          # Windows (`fast: true`) and macOS: reduced-sampling smoke. Ubuntu: full.
-          MACRO_FAST_TESTS: ${{ (matrix.fast || matrix.os == 'macos-latest') && '1' || '0' }}
-          MACRO_NUMERICAL_CI: ${{ matrix.optim_v1 && '1' || '0' }}
-          MACRO_CHECK_BOUNDS: ${{ matrix.optim_v1 && '1' || '0' }}
-          MACRO_CI_SUITE: ${{ matrix.suite }}
-
-      - uses: julia-actions/julia-processcoverage@v1
-        if: matrix.os == 'macos-latest' || (matrix.os == 'ubuntu-latest' && matrix.version == '1' && matrix.suite == 'serialization')
-
-      - uses: codecov/codecov-action@v7
-        if: matrix.os == 'macos-latest' || (matrix.os == 'ubuntu-latest' && matrix.version == '1' && matrix.suite == 'serialization')
-        with:
-          files: lcov.info
-          slug: FriedmanJP/MacroEconometricModels.jl
-          fail_ci_if_error: false
-          flags: ${{ matrix.suite }}
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   # RNG-everywhere lint (#243): every drawing function must thread an rng; no bare
   # rand/randn on the global RNG in src/. Dependency-free (no Julia), so it runs fast.
   rng-lint:
     name: RNG-everywhere lint (#243)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -224,11 +334,13 @@ jobs:
           fi
           echo "rng-lint OK — no bare rand/randn in src/"
 
-  # GPL-3.0-only license compliance lint (#930-#933): verifies no GPL-incompatible
-  # solver JLLs in default [deps], no MKL dispatch in src/test, FFTW defaults to
-  # GPL-compatible fftw provider, and bundled datasets are strict UTF-8 & clean.
+  # GPL-3.0-only license compliance lint (#930-#933, #1022): verifies no GPL-incompatible
+  # solver JLLs in default [deps] or root [targets].test, no MKL dispatch in src/ext/test,
+  # FFTW defaults to GPL-compatible fftw provider, test/ext/LocalPreferences.toml blocks
+  # MKL_jll, and bundled datasets are strict UTF-8 & public-domain clean.
   license-compliance:
-    name: License compliance (#930-#933)
+    name: License compliance (#930-#933, #1022)
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -241,12 +353,12 @@ jobs:
             echo "::error::Forbidden proprietary MKL invocation found in src/, ext/, or test/ (#931)"
             exit 1
           fi
-          if git grep -n -E '(^|[^A-Za-z])GPL-3\.0-or-later' -- src/ ext/ test/ README.md CONTRIBUTING.md DATA_LICENSES.md THIRD_PARTY_LICENSES.md docs/src/index.md docs/src/citation.md; then
+          if git grep -n -E '(^|[^A-Za-z])GPL-3\.0-or-later' -- src/ ext/ test/ docs/ README.md CONTRIBUTING.md DATA_LICENSES.md THIRD_PARTY_LICENSES.md; then
             echo "::error::Stale GPL-3.0-or-later header found (package is GPL-3.0-only)"
             exit 1
           fi
           echo "Static source checks OK"
-      - name: Verify default dependency graph, FFTW/LinearSolve non-MKL, and dataset UTF-8/provenance
+      - name: Verify default dependency graph, zero-weakdep [targets].test, FFTW/LinearSolve non-MKL, and dataset UTF-8/provenance
         run: |
           julia --startup-file=no -e '
             using Pkg, TOML
@@ -256,9 +368,16 @@ jobs:
             @assert !haskey(proj["deps"], "PATHSolver") "PATHSolver must remain in [weakdeps], not [deps]"
             @assert haskey(proj["weakdeps"], "PATHSolver") "PATHSolver must be declared in [weakdeps]"
             @assert !haskey(proj["deps"], "MadNLP") "MadNLP umbrella package must not be in [deps]; use MadNLPCore + SuiteSparse (#944)"
+            @assert !haskey(proj["deps"], "ScopedValues") "Use Base.ScopedValues stdlib on Julia 1.13+ (#986)"
             @assert haskey(proj["deps"], "MadNLPCore") "MadNLPCore must be declared in [deps] (#944)"
             @assert haskey(proj["deps"], "SuiteSparse") "SuiteSparse must be declared in [deps] to activate MadCoreSuiteSparseExt (#944)"
             @assert haskey(proj["deps"], "NLPModels") "NLPModels must be declared in [deps] (#930)"
+            expected_test_deps = Set(["Aqua", "ParallelTestRunner", "Test"])
+            @assert Set(keys(proj["extras"])) == expected_test_deps "Root [extras] must stay lightweight & zero-weakdep (#1022): got $(keys(proj["extras"]))"
+            @assert Set(proj["targets"]["test"]) == expected_test_deps "Root [targets].test must stay lightweight & zero-weakdep (#1022): got $(proj["targets"]["test"])"
+            ext_prefs = TOML.parsefile("test/ext/LocalPreferences.toml")
+            @assert ext_prefs["LinearSolve"]["LoadMKL_JLL"] === false "test/ext/LocalPreferences.toml must pin LinearSolve.LoadMKL_JLL = false (#931, #1022)"
+            @assert ext_prefs["FFTW"]["provider"] == "fftw" "test/ext/LocalPreferences.toml must pin FFTW.provider = fftw (#931, #1022)"
             isempty(Pkg.Registry.reachable_registries()) && Pkg.Registry.add("General")
             mktempdir() do dir
                 # 1. Resolve the exact unmodified Project.toml and verify zero GPL-incompatible
@@ -269,40 +388,23 @@ jobs:
                 m = Pkg.Types.read_manifest(joinpath(dir, "Manifest.toml"))
                 forbidden = Set(["MadNLP", "Ipopt", "Ipopt_jll", "MUMPS_seq_jll", "MUMPS_jll",
                                  "SPRAL_jll", "METIS_jll", "ASL_jll", "HSL", "HSL_jll",
-                                 "OpenBLAS32_jll", "PATHSolver", "PATH_jll"])
+                                 "OpenBLAS32_jll", "PATHSolver", "PATH_jll",
+                                 "LinearSolve", "JuMP", "MathOptInterface", "NonlinearSolve"])
                 hits = [p.second.name for p in m.deps if p.second.name in forbidden]
-                @assert isempty(hits) "GPL-incompatible packages found in default Manifest: $hits (#930, #944)"
-                # 2. Verify downstream LocalPreferences.toml pins disable MKL_jll and keep FFTW on
-                #    GPL-compatible fftw. Preferences.jl only reads [LinearSolve] when LinearSolve
-                #    is listed in [deps] or [extras] of the active Project.toml, so add it to
-                #    [extras] in the temp copy and verify in a fresh Julia subprocess (avoiding
-                #    world-age issues and skipping precompilation of unrelated deps).
-                ls_entry = only([p for p in m.deps if p.second.name == "LinearSolve"])
-                ls_uuid = string(ls_entry.first)
-                ptxt = read(joinpath(dir, "Project.toml"), String)
-                ptxt = replace(ptxt, "[extras]\n" => "[extras]\nLinearSolve = \"$ls_uuid\"\n")
-                write(joinpath(dir, "Project.toml"), ptxt)
-                write(joinpath(dir, "LocalPreferences.toml"), """
-                [LinearSolve]
-                LoadMKL_JLL = false
-
-                [FFTW]
-                provider = "fftw"
-                """)
+                @assert isempty(hits) "Forbidden/weakdep packages found in default Manifest: $hits (#930, #944, #987)"
+                # Only FFTW (lazy MKL provider option; defaults to fftw) may reference MKL_jll
+                mkl_dependents = [e.name for (_, e) in m.deps if haskey(e.deps, "MKL_jll")]
+                @assert isempty(setdiff(mkl_dependents, ["FFTW"])) "Unexpected MKL_jll dependents in Manifest: $mkl_dependents (#931, #987)"
+                # 2. Verify FFTW defaults to GPL-compatible fftw and MKL_jll is never loaded
+                #    in a clean default installation (#931, #987).
                 withenv("JULIA_PKG_PRECOMPILE_AUTO" => "0") do
                     Pkg.instantiate()
                 end
                 check_code = """
-                    prefs = Base.get_preferences(Base.UUID("$ls_uuid"))
-                    @assert get(prefs, "LoadMKL_JLL", nothing) === false "LinearSolve LoadMKL_JLL preference was not active: \$prefs (#931)"
-                    import FFTW, NonlinearSolve
-                    ls_pkg = Base.PkgId(NonlinearSolve.LinearSolve)
-                    @assert string(ls_pkg.uuid) == "$ls_uuid" "LinearSolve UUID mismatch: \$(ls_pkg.uuid) vs $ls_uuid (#931)"
-                    @assert NonlinearSolve.LinearSolve.Preferences.load_preference(NonlinearSolve.LinearSolve, "LoadMKL_JLL", nothing) === false "LinearSolve did not observe LoadMKL_JLL = false (#931)"
+                    import FFTW
                     @assert FFTW.fftw_provider == "fftw" "FFTW provider must default to fftw (#931)"
-                    @assert !NonlinearSolve.LinearSolve.usemkl "LinearSolve.usemkl must be false when LoadMKL_JLL = false (#931)"
-                    @assert !any(k -> k.name == "MKL_jll", keys(Base.loaded_modules)) "MKL_jll must not be loaded when LoadMKL_JLL = false (#931)"
-                    println("Runtime FFTW/LinearSolve non-MKL verification PASSED")
+                    @assert !any(k -> k.name == "MKL_jll", keys(Base.loaded_modules)) "MKL_jll must not be loaded in default installs (#931, #987)"
+                    println("Runtime FFTW non-MKL verification PASSED")
                 """
                 run(`$(Base.julia_cmd()) --startup-file=no --project=$dir -e $check_code`)
             end

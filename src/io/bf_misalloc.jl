@@ -32,7 +32,7 @@ the Hessian of log real output in log markups (`H_μ`).
 # Orientation
 Row (B&F).
 """
-struct BFMisallocation{T<:AbstractFloat}
+struct BFMisallocation{T<:AbstractFloat} <: AbstractIOResult
     distance::T                 # exact L = log(Y*/Y) from bf_equilibrium
     first_order::T              # 0 at :efficient; eq. 14 g'Δlogμ at :observed
     second_order::T             # −½ Δlogμ' H Δlogμ (Harberger of L only at :efficient)
@@ -346,16 +346,23 @@ function bf_wedge_quadratic(net::ProductionNetwork{T}, v::AbstractVector;
 
     # Ψ_P v via one solve at the evaluation-point Ω
     IΩ = sparse(T(1) * I, N, N) - Ω_eval
+    Fct = factorize(IΩ)
     rhs = zeros(T, N)
     @inbounds for (k, g) in enumerate(outer)
         rhs[g] += vv[k]
     end
-    z = IΩ \ rhs                                # z = Ψ_P v
+    z = Fct \ rhs                               # z = Ψ_P v
     q = -dot(z, K * z)
     if F > 1
         D = _bf_dlogLambda_dlogmu(net, point)
         fac_idx = collect(M + 2:N)
-        Ψ_F = _bf_leontief_columns(Ω_eval, fac_idx)
+        Ψ_F = Matrix{T}(undef, N, F)
+        e_col = zeros(T, N)
+        @inbounds for (k, g) in enumerate(fac_idx)
+            e_col[g] = one(T)
+            Ψ_F[:, k] = Fct \ e_col
+            e_col[g] = zero(T)
+        end
         q -= dot(z, K * (Ψ_F * (D * vv)))
     end
     return q
@@ -380,9 +387,9 @@ This is local curvature at current ``μ``. The Taylor of ``L`` for a
 read ``L ≈ -½ v'H v`` at `:observed`. `first_order` is the eq. 14
 linear term ``g'Δlogμ``.
 
-# Keyword arguments
-- `point` — `:efficient` (default) or `:observed`.
-- `hessian` — `:full` form the `n×n` matrix; `:none` skip it (quadratic
+# Keyword Arguments
+- `point::Symbol=:efficient` — `:efficient` (default) or `:observed`.
+- `hessian::Symbol=:auto` — `:full` form the `n×n` matrix; `:none` skip it (quadratic
   form still via [`bf_wedge_quadratic`](@ref)); `:auto` (default) uses
   `:full` when `n ≤ 500` and `:none` otherwise.
 

@@ -1,0 +1,284 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
+"""
+ARCH(q) estimation via MLE (Engle 1982).
+
+Shared helpers for volatility model estimation are defined here and
+reused by GARCH, EGARCH, GJR-GARCH, and SV modules.
+"""
+
+
+# =============================================================================
+# Shared Helpers
+# =============================================================================
+
+"""Validate inputs for volatility model estimation."""
+function _validate_volatility_inputs(y::AbstractVector, p::Int, q::Int)
+    n = length(y)
+    n < 20 && throw(ArgumentError("Need at least 20 observations for volatility models, got $n"))
+    q < 1 && throw(ArgumentError("ARCH order q must be ≥ 1, got $q"))
+    p < 0 && throw(ArgumentError("GARCH order p must be ≥ 0, got $p"))
+end
+
+"""Sanitize initial parameters for NelderMead: clamp to finite range, replace NaN."""
+function _sanitize_init_params(params::Vector{T}) where {T}
+    out = copy(params)
+    @inbounds for i in eachindex(out)
+        if !isfinite(out[i])
+            out[i] = zero(T)
+        else
+            out[i] = clamp(out[i], T(-30), T(30))
+        end
+    end
+    out
+end
+
+"""
+    _volatility_negloglik(h, eps_sq, n)
+
+Gaussian log-likelihood for conditional variance models:
+ℓ = -n/2 log(2π) - 1/2 Σ[log(hₜ) + ε²ₜ/hₜ]
+
+Returns negative log-likelihood (for minimization).
+"""
+function _volatility_negloglik(h::AbstractVector, eps_sq::AbstractVector, n::Int)
+    T = promote_type(eltype(h), eltype(eps_sq))
+    ll = -T(n) / 2 * log(T(2π))
+    @inbounds for t in 1:n
+        ll -= (log(h[t]) + eps_sq[t] / h[t]) / 2
+    end
+    -ll
+end
+
+"""
+    _volatility_loglik_contribs(h, resid_sq) -> Vector
+
+Per-observation Gaussian log-likelihood contributions
+`ℓ_t = -0.5*(log(2π) + log(h_t) + resid_sq_t/h_t)`. Element type follows `h` so
+`ForwardDiff.Dual`s propagate — used to build the QMLE score matrix `S = ∇_θ ℓ`.
+"""
+function _volatility_loglik_contribs(h, resid_sq)
+    ll = similar(h)
+    @inbounds for t in eachindex(h)
+        ll[t] = -(log(oftype(h[t], 2π)) + log(h[t]) + resid_sq[t] / h[t]) / 2
+    end
+    ll
+end
+
+"""
+    _hessian_cov_inv(H) -> Matrix
+
+Spectral Moore–Penrose inverse of a numerical observed-information Hessian `H`
+on its positive-curvature identified subspace (`λ > √ε · λ_max`). Matches
+`inv(Symmetric(H))` on full-rank interior optima while projecting out flat
+transformed-boundary or ridge nullspaces without amplifying finite-difference
+noise or emitting near-singular `robust_inv` warnings.
+"""
+function _hessian_cov_inv(H::AbstractMatrix{T}) where {T<:Real}
+    TF = float(T)
+    n = size(H, 1)
+    size(H, 2) == n || throw(DimensionMismatch("Hessian must be square, got $(size(H))"))
+    all(isfinite, H) || return fill(TF(NaN), n, n)
+    eig = eigen(Symmetric(Matrix{TF}(H)))
+    lam_max = isempty(eig.values) ? zero(TF) : maximum(eig.values)
+    if !(lam_max > zero(TF)) || !isfinite(lam_max)
+        return fill(TF(NaN), n, n)
+    end
+    eig_tol = sqrt(eps(TF)) * lam_max
+    inv_vals = TF[lam > eig_tol ? one(TF) / lam : zero(TF) for lam in eig.values]
+    return Matrix{TF}(Symmetric(eig.vectors * Diagonal(inv_vals) * eig.vectors'))
+end
+
+"""
+    _qmle_sandwich_cov(H, S) -> Matrix
+
+Bollerslev–Wooldridge (1992) QMLE sandwich covariance in the optimization (transform)
+parameterization: `V = H⁻¹ (S'S) H⁻¹`, where `H` is the observed-information Hessian of
+the NEGATIVE log-likelihood (`A = -Σ∇²ℓ_t`) and `S` is the `n × k` matrix of per-obs
+scores `s_t = ∇_θ ℓ_t` (so `B = Σ s_t s_t' = S'S`). Projects out flat transformed-boundary
+nullspaces via `_hessian_cov_inv`.
+"""
+function _qmle_sandwich_cov(H, S)
+    Hinv = _hessian_cov_inv(H)
+    B = S' * S
+    return Matrix{eltype(Hinv)}(Symmetric(Hinv * B * Hinv))
+end
+
+# =============================================================================
+# ARCH Filter
+# =============================================================================
+
+"""
+    _arch_filter(omega, alpha, eps_sq)
+
+Compute ARCH conditional variances: h_t = ω + Σα_i ε²_{t-i}
+"""
+function _arch_filter(omega::T, alpha::Vector{T}, eps_sq::Vector{T}) where {T}
+    n = length(eps_sq)
+    q = length(alpha)
+    h = Vector{T}(undef, n)
+    backcast = mean(eps_sq)
+
+    @inbounds for t in 1:n
+        h[t] = omega
+        for i in 1:q
+            eps2_lag = t - i >= 1 ? eps_sq[t-i] : backcast
+            h[t] += alpha[i] * eps2_lag
+        end
+        h[t] = max(h[t], eps(T))
+    end
+    h
+end
+
+# =============================================================================
+# ARCH Negative Log-Likelihood
+# =============================================================================
+
+function _arch_negloglik(params::AbstractVector{S}, y::AbstractVector, q::Int) where {S<:Real}
+    n = length(y)
+
+    # Unpack: mu, log(omega), log(alpha_1), ..., log(alpha_q)
+    mu = params[1]
+    omega = exp(params[2])
+    alpha = exp.(params[3:2+q])
+
+    # Stationarity check
+    sum(alpha) >= one(S) && return S(1e10)
+
+    resid = y .- mu
+    resid_sq = resid .^ 2
+    h = _arch_filter(omega, alpha, resid_sq)
+
+    _volatility_negloglik(h, resid_sq, n)
+end
+
+# =============================================================================
+# ARCH Estimation
+# =============================================================================
+
+function _arch_loglik_contribs(params, y, q::Int)
+    mu = params[1]
+    omega = exp(params[2])
+    alpha = exp.(params[3:2+q])
+    eps = y .- mu
+    eps_sq = eps .^ 2
+    h = _arch_filter(omega, alpha, eps_sq)
+    _volatility_loglik_contribs(h, eps_sq)
+end
+
+"""
+    estimate_arch(y, q; method=:mle, max_iter=500) -> ARCHModel
+
+Estimate an ARCH(``q``) model via Maximum Likelihood:
+
+```math
+\\sigma_t^2 = \\omega + \\sum_{i=1}^{q} \\alpha_i \\varepsilon_{t-i}^2.
+```
+
+Uses two-stage optimization: Nelder-Mead initialization followed by L-BFGS refinement.
+
+# Arguments
+- `y::AbstractVector`: Time series data vector.
+- `q::Int`: ARCH lag order (``q \\ge 1``).
+
+# Keyword Arguments
+- `method::Symbol=:mle`: Estimation method (must be `:mle`).
+- `max_iter::Int=500`: Maximum optimizer iterations (``\\ge 1``).
+
+# Returns
+- `ARCHModel{T}`: Estimated ARCH(``q``) model with conditional variances and diagnostics.
+
+# Examples
+```julia
+y = randn(500)
+model = estimate_arch(y, 1)
+```
+"""
+function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_iter::Int=500) where {T<:AbstractFloat}
+    method === :mle || throw(ArgumentError("estimate_arch: method must be :mle; got :$method"))
+    _validate_data(y, "y")
+    _validate_volatility_inputs(y, 0, q)
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
+    y_vec = Vector{T}(y)
+    n = length(y_vec)
+
+    # Initial parameters (log-transformed for positivity)
+    mu_init = mean(y_vec)
+    eps_init = y_vec .- mu_init
+    var_init = var(eps_init; corrected=false)
+    omega_init = var_init * T(0.05)
+    alpha_init = fill(T(0.9) / q, q)
+
+    params_init = _sanitize_init_params(vcat(mu_init, log(omega_init), log.(alpha_init)))
+
+    # Stage 1: NelderMead
+    nm_iters = max_iter >= 500 ? 2 * max_iter : max_iter
+    obj = p -> _arch_negloglik(p, y_vec, q)
+    result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
+
+    # Stage 2: LBFGS refinement (single-pass ForwardDiff + DiffResults)
+    result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
+
+    params_opt = result.minimizer
+    mu = params_opt[1]
+    omega = exp(params_opt[2])
+    alpha = exp.(params_opt[3:2+q])
+
+    resid = y_vec .- mu
+    resid_sq = resid .^ 2
+    h = _arch_filter(omega, alpha, resid_sq)
+    z = resid ./ sqrt.(h)
+
+    negll = result.minimum
+    loglik = -negll
+    k = 2 + q  # mu + omega + q alphas
+    aic_val, bic_val = _compute_aic_bic(loglik, k, n)
+
+    converged = result.converged
+    iterations = result.iterations
+    converged || _warn_nonconvergence("estimate_arch", iterations, max_iter; metric=loglik)
+
+    ARCHModel(y_vec, q, mu, omega, alpha, h, z, resid, fill(mu, n), loglik,
+              aic_val, bic_val, method, converged, iterations)
+end
+
+estimate_arch(y::AbstractVector, q::Int; kwargs...) = estimate_arch(Float64.(y), q; kwargs...)
+
+# =============================================================================
+# Standard Errors for ARCH
+# =============================================================================
+
+"""
+    StatsAPI.stderror(m::ARCHModel{T}) -> Vector{T}
+
+MLE standard errors for ARCH model via numerical Hessian.
+Returns SE vector matching `coef(m)` = [μ, ω, α₁, ..., αq].
+"""
+function StatsAPI.stderror(m::ARCHModel{T}) where {T}
+    q = m.q
+    # Reconstruct optimization-space parameters: [mu, log(omega), log(alpha)...]
+    params_opt = vcat(m.mu, log(m.omega), log.(m.alpha))
+
+    obj = p -> _arch_negloglik(p, m.y, q)
+    H = _numerical_hessian(obj, params_opt)
+
+    # Invert Hessian for covariance in optimization space
+    C_opt = try
+        _hessian_cov_inv(H)
+    catch
+        return fill(T(NaN), 2 + q)
+    end
+
+    # Delta method: SE(exp(x)) = exp(x) * SE(x)
+    se = Vector{T}(undef, 2 + q)
+    se[1] = sqrt(max(C_opt[1, 1], zero(T)))             # mu (untransformed)
+    se[2] = m.omega * sqrt(max(C_opt[2, 2], zero(T)))   # omega = exp(log_omega)
+    for i in 1:q
+        se[2+i] = m.alpha[i] * sqrt(max(C_opt[2+i, 2+i], zero(T)))  # alpha_i = exp(log_alpha_i)
+    end
+    se
+end

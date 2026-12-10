@@ -38,7 +38,11 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 3. Add tests in the appropriate `test/` subdirectory (mirror the `src/` structure)
 4. Run the test suite and confirm all tests pass:
    ```bash
-   julia --project=. -e 'using Pkg; Pkg.test()'
+   # Fast local unit & lint loop (< 60 s)
+   julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["--unit"])'
+
+   # Full default suite
+   julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"])'
    ```
 5. Submit a pull request against `main`
 
@@ -52,32 +56,40 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 
 ### Test Architecture
 
-The test suite contains ~7,739 tests organized into 7 parallel groups (run by default):
+Tests run via `ParallelTestRunner.jl` in isolated per-file sandbox modules across
+persistent multi-process workers, organized into three tiers (`:unit`, `:integration`,
+`:slow`) and four CI suite partitions (`dsge`, `empirical`, `empirical2`, `serialization`).
+See [`docs/testrule.md`](docs/testrule.md) for the full test constitution, fixture
+library, and hygiene rules.
 
-| Group | Contents |
-|-------|----------|
-| **Core & Bayesian** | core/{aqua,coverage_gaps}, var/core_var, bvar/{bayesian,samplers,utils,minnesota,bgr} |
-| **IRF & FEVD + PVAR** | var/{irf,irf_ci,statsapi,fevd,hd}, core/summary, vecm/test_vecm, pvar/test_pvar |
-| **Factor Models** | factor/{factormodel,dynamicfactormodel,gdfm,factor_forecast} |
-| **Local Projections** | lp/{lp,lp_structural,lp_forecast,lp_fevd} |
-| **ARIMA & Utilities** | teststat/unitroot, arima/{arima,arima_coverage}, core/{utils,edge_cases,examples}, gmm/gmm, core/covariance, filters/filters, teststat/{model_comparison,granger}, data/test_data |
-| **Non-Gaussian & Display** | teststat/normality, nongaussian/{svar,internals}, core/{display_backends,error_paths,internal_helpers}, var/{arias2018,uhlig} |
-| **Volatility** | volatility/{volatility,volatility_coverage} — bottleneck group (SV Gibbs sampler) |
-
-For sequential execution (useful for debugging):
+Common invocations:
 ```bash
-MACRO_SERIAL_TESTS=1 julia --project=. -e 'using Pkg; Pkg.test()'
+# Run a single file or directory prefix sequentially for debugging
+julia --project=. -e 'using Pkg; Pkg.test(; julia_args=["--check-bounds=yes"], test_args=["core/test_kalman", "--jobs=1"])'
+
+# List all discovered tests
+julia --project=. -e 'using Pkg; Pkg.test(; test_args=["--list"])'
+
+# Run the standalone DGP white-noise lint after editing test files
+julia --project=. test/data/dgp/test_dgp_lint.jl
 ```
 
 ### Code Architecture
 
+`src/` and `test/` share an identical **11-pillar layout**: `core`, `math`, `data`,
+`timeseries`, `multivariate`, `regression`, `teststat`, `structural`, `io`, `reporting`,
+and `plotting`. Governance contracts live in [`docs/apirule.md`](docs/apirule.md),
+[`docs/docrule.md`](docs/docrule.md), [`docs/plotrule.md`](docs/plotrule.md),
+[`docs/diagnosticrule.md`](docs/diagnosticrule.md), and [`docs/testrule.md`](docs/testrule.md).
+
 Key conventions to follow when contributing:
 
-- **Include order matters**: Source files have strict dependency ordering in `MacroEconometricModels.jl` — see `CLAUDE.md` for the full chain
-- **`@float_fallback` macro**: Generates `Float64` conversion methods for `AbstractMatrix` arguments. Write manual fallbacks for `AbstractVector` inputs
-- **Optim qualification**: `Optim` is `import`ed, not `using`; always qualify calls as `Optim.optimize`, `Optim.LBFGS()`, etc.
+- **Include order matters**: Source files follow explicit dependency ordering in `src/MacroEconometricModels.jl` across the 11 pillars
+- **Zero-`[weakdeps]` core**: Every core solver must run without optional weak dependencies (`NonlinearSolve`, `JuMP`/`Ipopt`/`PATHSolver`, `XLSX`, `ZipFile`) installed
+- **Verb-first API grammar**: Use `estimate_*`, `identify_*`, `select_*`, `test_*`, `filter_*`, `dgp_*`, and `io_*`, and pure generic verbs (`irf`, `fevd`, `historical_decomposition`, `forecast`, `nowcast`, `report`, `plot_result`) for post-estimation dispatch
+- **Qualified optimization imports**: `Optim`, `NLopt`, and `ForwardDiff` are `import`ed; always qualify calls (`Optim.optimize`, `Optim.LBFGS()`, `NLopt.Opt`, `ForwardDiff.gradient`)
 - **Numerical safety**: Use `robust_inv(A)` instead of `inv(A)`, `safe_cholesky(A)` instead of `cholesky(A)`
-- **Internal helpers**: Prefix with `_` (e.g., `_unpack_arma_params`, `_numerical_hessian`)
+- **Internal helpers**: Prefix with `_` (e.g., `_unpack_arma_params`, `_numerical_hessian`) and never place helpers between a public docstring and its target definition
 - **Type parameters**: Use `T<:AbstractFloat` throughout; accept `AbstractMatrix`/`AbstractVector` in public APIs
 - **Variable naming**: Never use `eps` (shadows `Base.eps`) — use `resid` instead
 
@@ -85,15 +97,24 @@ Key conventions to follow when contributing:
 
 - Development happens on the `dev` branch
 - Pull requests target `main`
-- Always run the full test suite before submitting a PR
-- The CI pipeline runs on Ubuntu, macOS, and Windows with Julia 1.12+
+- Always run the relevant test tier and lint gates before submitting a PR
+- The CI pipeline runs on Ubuntu, macOS, and Windows with **Julia 1.13+**
 
 ### Running Documentation Locally
 
 ```bash
-julia --project=docs -e 'using Pkg; Pkg.develop(path="."); Pkg.instantiate()'
-julia --project=docs docs/make.jl
+# Mechanical docrule + AST docstring lint (zero package load, < 2 s)
+julia --project=docs docs/lint_docs.jl --strict
+julia --project=docs docs/test/test_docrule_suite.jl
+
+# Fast draft build checking @ref, @cite, and checkdocs=:exports (~35 s)
+DOCS_DRAFT=true julia -O0 --project=docs docs/make.jl
+
+# Full cached build (content-addressed build_cache.jl; < 90 s cold, < 20 s incremental)
+julia -O0 --project=docs docs/make.jl
 ```
+
+> **Note (Julia 1.13)**: If you run `Pkg.develop(path=".")` inside `docs/`, Julia 1.13 writes a machine-local `[sources]` section into `docs/Project.toml`. Revert it with `git checkout -- docs/Project.toml` before committing.
 
 ## Code of Conduct
 

@@ -8,7 +8,6 @@
 Utility functions for MacroEconometricModels.jl - numerical routines, matrix operations, helpers.
 """
 
-using LinearAlgebra
 
 # =============================================================================
 # Input Validation
@@ -114,7 +113,7 @@ end
 # =============================================================================
 # Warning Suppression / structured logging
 # =============================================================================
-# `_MinLevelLogger`, `_suppress_warnings`, `with_min_level`, and `set_log_level`
+# `_MinLevelLogger`, `_suppress_warnings`, `with_log_level`, and `set_log_level`
 # live in `core/logging.jl` (included immediately after this file). See T249/#348.
 
 # =============================================================================
@@ -129,20 +128,21 @@ matrices that `inv` factors "successfully" into garbage. Pass `rcond_tol=0` to d
 guard (hot loops), `silent=true` to suppress the warning. The caught exception set is
 narrowed to genuine singularity types (no bare `ErrorException`)."""
 function robust_inv(A::AbstractMatrix{T}; silent::Bool=false,
-                    rcond_tol::T=sqrt(eps(T))) where {T<:AbstractFloat}
+                    rcond_tol::Real=sqrt(eps(T))) where {T<:AbstractFloat}
+    rt = T(rcond_tol)
     try
         Ai = inv(A)
         # Near-singularity guard: reuse Ai for a cheap 1-norm condition estimate.
         kappa = opnorm(A, 1) * opnorm(Ai, 1)
-        if !isfinite(kappa) || kappa > one(T) / rcond_tol
+        if !isfinite(kappa) || (rt > zero(T) && kappa > one(T) / rt)
             silent || @warn "Matrix near-singular (1-norm cond ≈ $(kappa)). Using pseudo-inverse."
-            return pinv(A; rtol=rcond_tol)
+            return pinv(A; rtol=rt)
         end
         return Ai   # preserves the inverse's type (e.g. inv(Hermitian)::Hermitian)
     catch e
         if e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException
             silent || @warn "Matrix singular. Using pseudo-inverse."
-            return pinv(A; rtol=rcond_tol)
+            return pinv(A; rtol=rt)
         else
             rethrow(e)
         end
@@ -152,7 +152,7 @@ robust_inv(A::AbstractMatrix; kwargs...) = robust_inv(float.(A); kwargs...)
 
 # ForwardDiff.Dual is not AbstractFloat; `float.(Dual)` would strip partials.
 function robust_inv(A::AbstractMatrix{D}; silent::Bool=false,
-                    kwargs...) where {D<:ForwardDiff.Dual}
+                    rcond_tol::Real=0) where {D<:ForwardDiff.Dual}
     try
         return inv(A)
     catch e
@@ -174,14 +174,15 @@ the matrix's magnitude rather than a fixed absolute constant — escalating by �
 factors. Returns the factor together with the actual jitter applied (`0` when none was
 needed). For a degenerate (non-positive mean-diagonal) input, falls back to an absolute
 `rel_jitter` floor. Pass `silent=true` to suppress the warning."""
-function safe_cholesky_jitter(A::AbstractMatrix{T}; rel_jitter::T=T(1e-10),
+function safe_cholesky_jitter(A::AbstractMatrix{T}; rel_jitter::Real=1e-10,
                               silent::Bool=false) where {T<:AbstractFloat}
+    rj = T(rel_jitter)
     try
         return cholesky(Hermitian(A)).L, zero(T)
     catch
         n = size(A, 1)
         s = tr(A) / n                                   # mean diagonal = matrix scale
-        base = s > zero(T) ? rel_jitter * s : rel_jitter
+        base = s > zero(T) ? rj * s : rj
         s_ref = s > zero(T) ? s : one(T)
         # Escalate up to 1e5·base so the worst-case ceiling matches the old absolute path
         # (old: 1e-8·[1..1000] = 1e-5 for a scale-1 matrix; new: 1e-10·[1..1e5] = 1e-5).
@@ -199,18 +200,20 @@ function safe_cholesky_jitter(A::AbstractMatrix{T}; rel_jitter::T=T(1e-10),
         throw(SingularSystemError("safe_cholesky_jitter: Cholesky decomposition failed even with scale-relative regularization (max_jitter=$(T(100_000) * base))."; cond=c))
     end
 end
+safe_cholesky_jitter(A::AbstractMatrix; kwargs...) = safe_cholesky_jitter(float.(A); kwargs...)
 
 """Cholesky decomposition with automatic scale-relative jitter for numerical stability.
-Returns the lower factor `L`; the `jitter` kwarg is the relative coefficient (∝ tr(A)/n).
+Returns the lower factor `L`; the `rel_jitter` kwarg is the relative coefficient (∝ tr(A)/n).
 Use [`safe_cholesky_jitter`](@ref) to also obtain the applied jitter. Pass `silent=true`
 to suppress the warning."""
-function safe_cholesky(A::AbstractMatrix{T}; jitter::T=T(1e-10), silent::Bool=false) where {T<:AbstractFloat}
-    L, _ = safe_cholesky_jitter(A; rel_jitter=jitter, silent=silent)
+function safe_cholesky(A::AbstractMatrix{T}; rel_jitter::Real=1e-10, silent::Bool=false) where {T<:AbstractFloat}
+    L, _ = safe_cholesky_jitter(A; rel_jitter=rel_jitter, silent=silent)
     return L
 end
+safe_cholesky(A::AbstractMatrix; kwargs...) = safe_cholesky(float.(A); kwargs...)
 
-function safe_cholesky(A::AbstractMatrix{D}; jitter=nothing,
-                       silent::Bool=false, kwargs...) where {D<:ForwardDiff.Dual}
+function safe_cholesky(A::AbstractMatrix{D}; rel_jitter::Union{Nothing,Real}=nothing,
+                       silent::Bool=false) where {D<:ForwardDiff.Dual}
     try
         return cholesky(Symmetric(A)).L
     catch
@@ -218,7 +221,7 @@ function safe_cholesky(A::AbstractMatrix{D}; jitter=nothing,
         A_val = ForwardDiff.value.(A)
         T_val = float(eltype(A_val))
         s = T_val(tr(A_val)) / n
-        rel = jitter === nothing ? T_val(1e-10) : T_val(jitter)
+        rel = rel_jitter === nothing ? T_val(1e-10) : T_val(rel_jitter)
         base = s > zero(T_val) ? rel * s : rel
         s_ref = s > zero(T_val) ? s : one(T_val)
         for scale in (1, 10, 100, 1_000, 10_000, 100_000, 1_000_000)
@@ -294,53 +297,7 @@ function logdet_safe(A::AbstractMatrix{T}) where {T<:AbstractFloat}
     end
 end
 
-# =============================================================================
-# VAR Matrix Construction
-# =============================================================================
-
-"""
-Construct VAR design matrices: Y_eff = X * B + U.
-Returns (Y_eff, X) where X = [1, Y_{t-1}, ..., Y_{t-p}].
-"""
-function construct_var_matrices(Y::AbstractMatrix{T}, p::Int) where {T<:AbstractFloat}
-    T_obs, n = size(Y)
-    T_obs <= p && throw(ArgumentError("Not enough observations (T=$T_obs) for p=$p lags"))
-
-    T_eff = T_obs - p
-    Y_eff = Y[(p+1):end, :]
-    X = Matrix{T}(undef, T_eff, 1 + n*p)
-    @views X[:, 1] .= one(T)
-
-    @inbounds for lag in 1:p
-        cols = (2 + (lag-1)*n):(1 + lag*n)
-        rows = (p+1-lag):(T_obs-lag)
-        @views X[:, cols] .= Y[rows, :]
-    end
-    Y_eff, X
-end
-construct_var_matrices(Y::AbstractMatrix, p::Int) = construct_var_matrices(float.(Y), p)
-
-"""Extract AR coefficient matrices [A₁, ..., Aₚ] from stacked B matrix."""
-function extract_ar_coefficients(B::AbstractMatrix{T}, n::Int, p::Int) where {T}
-    [Matrix{T}(B[(2 + (i-1)*n):(1 + i*n), :]') for i in 1:p]
-end
-
-"""Construct companion matrix F for VAR(p) → VAR(1) representation."""
-function companion_matrix(B::AbstractMatrix{T}, n::Int, p::Int) where {T<:AbstractFloat}
-    np = n * p
-    F = zeros(T, np, np)
-    A_coeffs = extract_ar_coefficients(B, n, p)
-
-    @inbounds for i in 1:p
-        F[1:n, ((i-1)*n+1):(i*n)] .= A_coeffs[i]
-    end
-    if p > 1
-        @inbounds for i in 1:(p-1)
-            F[(i*n+1):((i+1)*n), ((i-1)*n+1):(i*n)] .= I(n)
-        end
-    end
-    F
-end
+# VAR matrix construction helpers live in `src/multivariate/var/utils.jl` (#1024).
 
 # =============================================================================
 # Statistical Utilities
@@ -442,76 +399,201 @@ function _weights_are_uniform(w::AbstractVector)
 end
 
 # =============================================================================
-# Scoped Single-Thread BLAS & Dynamic Work-Stealing Pool (#945, #947, #948)
+# Lazy Process-Scoped Dictionaries (OncePerProcess-backed, #988)
 # =============================================================================
 
-const _BLAS_PIN_LOCK = ReentrantLock()
-const _BLAS_PIN_DEPTH = Ref(0)
-const _BLAS_PREV_THREADS = Ref(1)
+"""
+    _LazyDict{K,V,F} <: AbstractDict{K,V}
+
+Read-only dictionary backed by a `Base.OncePerProcess{Dict{K,V},F}` loader so
+large static lookup tables (bibliographic references, critical values) live in
+`data/*.toml` and are parsed on first access without bloating pkgimage `.dylib`.
+"""
+struct _LazyDict{K,V,F} <: AbstractDict{K,V}
+    loader::Base.OncePerProcess{Dict{K,V},F}
+end
+_LazyDict{K,V}(f::F) where {K,V,F} = _LazyDict{K,V,F}(Base.OncePerProcess{Dict{K,V}}(f))
+
+@inline _materialize(d::_LazyDict) = d.loader()
+Base.getindex(d::_LazyDict, k) = _materialize(d)[k]
+Base.get(d::_LazyDict, k, default) = get(_materialize(d), k, default)
+Base.get(f::Base.Callable, d::_LazyDict, k) = get(f, _materialize(d), k)
+Base.haskey(d::_LazyDict, k) = haskey(_materialize(d), k)
+Base.keys(d::_LazyDict) = keys(_materialize(d))
+Base.values(d::_LazyDict) = values(_materialize(d))
+Base.length(d::_LazyDict) = length(_materialize(d))
+Base.isempty(d::_LazyDict) = isempty(_materialize(d))
+Base.iterate(d::_LazyDict) = iterate(_materialize(d))
+Base.iterate(d::_LazyDict, state) = iterate(_materialize(d), state)
+Base.pairs(d::_LazyDict) = pairs(_materialize(d))
+Base.copy(d::_LazyDict) = copy(_materialize(d))
+
+# =============================================================================
+# Scoped Single-Thread BLAS & Dynamic Work-Stealing Pool (#945, #947, #948, #988)
+# =============================================================================
+
+mutable struct _BlasPinState
+    depth::Int
+    prev_threads::Int
+end
+const _BLAS_PIN_STATE = Base.Lockable(_BlasPinState(0, 1), ReentrantLock())
 
 """
     _with_single_blas_thread(f)
 
-Execute `f()` with `BLAS.set_num_threads(1)` whenever `Threads.nthreads() > 1`,
+Execute `f()` with `BLAS.set_num_threads(1)` whenever `BLAS.get_num_threads() > 1`,
 restoring the previous BLAS thread count on exit. Reentrant and safe under
-concurrent tasks (refcounted behind a lock) so nested or parallel callers never
-race on `BLAS.set_num_threads`.
+concurrent tasks (refcounted behind `Base.Lockable`) so nested or parallel
+callers never race on `BLAS.set_num_threads`.
 """
 function _with_single_blas_thread(f::F) where {F}
-    lock(_BLAS_PIN_LOCK)
-    try
-        if _BLAS_PIN_DEPTH[] == 0
+    lock(_BLAS_PIN_STATE) do st
+        if st.depth == 0
             prev = BLAS.get_num_threads()
-            _BLAS_PREV_THREADS[] = prev
+            st.prev_threads = prev
             prev > 1 && BLAS.set_num_threads(1)
         end
-        _BLAS_PIN_DEPTH[] += 1
-    finally
-        unlock(_BLAS_PIN_LOCK)
+        st.depth += 1
     end
     try
         return f()
     finally
-        lock(_BLAS_PIN_LOCK)
-        try
-            _BLAS_PIN_DEPTH[] -= 1
-            if _BLAS_PIN_DEPTH[] == 0 && _BLAS_PREV_THREADS[] > 1
-                BLAS.set_num_threads(_BLAS_PREV_THREADS[])
+        lock(_BLAS_PIN_STATE) do st
+            st.depth -= 1
+            if st.depth == 0 && st.prev_threads > 1
+                BLAS.set_num_threads(st.prev_threads)
             end
-        finally
-            unlock(_BLAS_PIN_LOCK)
+        end
+    end
+end
+
+const _IN_PARALLEL_REGION = Base.ScopedValues.ScopedValue(false)
+
+"""
+    _should_thread(threaded::Bool=true) -> Bool
+
+Return `true` when outer parallelism should be used: `threaded` is requested,
+multiple Julia threads are available, and the current task is not already
+inside a parallel region (`_IN_PARALLEL_REGION[] == false`).
+"""
+@inline _should_thread(threaded::Bool=true) =
+    threaded && Threads.nthreads() > 1 && !_IN_PARALLEL_REGION[]
+
+"""
+    _with_parallel_region(f)
+
+Execute `f()` with `BLAS.set_num_threads(1)` and `_IN_PARALLEL_REGION => true`
+(propagated dynamically via `Base.ScopedValues` to all child tasks), preventing
+BLAS oversubscription and nested thread-pool contention.
+"""
+function _with_parallel_region(f::F) where {F}
+    _with_single_blas_thread() do
+        Base.ScopedValues.with(_IN_PARALLEL_REGION => true) do
+            f()
         end
     end
 end
 
 """
-    _parallel_for_worksteal(f, N::Int; n_workers::Int=Threads.nthreads())
+    _parallel_for(f, indices; threaded=true, greedy=false)
+    _parallel_for(f, N::Int; threaded=true, greedy=false)
 
-Julia 1.10+-compatible dynamic work-stealing loop over `1:N`. Calls `f(j, w)`
+Execute `f(idx)` for each `idx` in `indices` (or `1:N`). Runs serially whenever
+`!_should_thread(threaded)` or `length(indices) <= 1`; otherwise wraps execution
+in `_with_parallel_region()` using `Threads.@threads :greedy` (for skewed /
+variable-cost iterations) or `Threads.@threads :dynamic`.
+"""
+function _parallel_for(f::F, indices::AbstractVector;
+                       threaded::Bool=true, greedy::Bool=false) where {F}
+    if !_should_thread(threaded) || length(indices) <= 1
+        for idx in indices
+            f(idx)
+        end
+        return nothing
+    end
+    _with_parallel_region() do
+        if greedy
+            Threads.@threads :greedy for idx in indices
+                f(idx)
+            end
+        else
+            Threads.@threads :dynamic for idx in indices
+                f(idx)
+            end
+        end
+    end
+    return nothing
+end
+
+@inline _parallel_for(f::F, N::Int; threaded::Bool=true, greedy::Bool=false) where {F} =
+    _parallel_for(f, 1:N; threaded=threaded, greedy=greedy)
+
+"""
+    _parallel_for_worksteal(f, N::Int; n_workers::Int=Threads.nthreads(), threaded::Bool=true)
+
+Dynamic work-stealing loop over `1:N`. Calls `f(j, w)`
 where `j ∈ 1:N` is the item index and `w ∈ 1:nw` is a stable worker-slot index
 owned exclusively by one task for the entire run (never `Threads.threadid()`),
-eliminating static-chunk stragglers and `threadid()` migration hazards.
+eliminating static-chunk stragglers and `threadid()` migration hazards. Respects
+`_should_thread(threaded)` and wraps worker execution in `_with_parallel_region()`.
 """
-function _parallel_for_worksteal(f::F, N::Int; n_workers::Int=Threads.nthreads()) where {F}
+function _parallel_for_worksteal(f::F, N::Int;
+                                 n_workers::Int=Threads.nthreads(),
+                                 threaded::Bool=true) where {F}
     N <= 0 && return nothing
     nw = min(max(n_workers, 1), N)
-    if nw <= 1
+    if !_should_thread(threaded) || nw <= 1
         for j in 1:N
             f(j, 1)
         end
         return nothing
     end
-    next_j = Threads.Atomic{Int}(1)
-    @sync for w in 1:nw
-        Threads.@spawn begin
-            while true
-                j = Threads.atomic_add!(next_j, 1)
-                j > N && break
-                f(j, w)
+    _with_parallel_region() do
+        next_j = Threads.Atomic{Int}(1)
+        @sync for w in 1:nw
+            Threads.@spawn begin
+                while true
+                    j = Threads.atomic_add!(next_j, 1)
+                    j > N && break
+                    f(j, w)
+                end
             end
         end
     end
     return nothing
+end
+
+# =============================================================================
+# Sparse LU Factorization Reuse Helper (#992)
+# =============================================================================
+
+"""
+    _sparse_lu_reuse!(F_ref, cp_ref, rv_ref, B::SparseMatrixCSC{T,Int})
+
+Return a factorization of sparse matrix `B`, reusing UMFPACK's symbolic
+factorization via `SparseArrays.lu!(F, B)` when `T === Float64` and `B`'s CSC
+sparsity pattern (`colptr`, `rowval`) matches the previous call. Falls back to
+a fresh `SparseArrays.lu(B)` when the sparsity pattern changes (e.g., upwind
+drift flips in HJB iterations) and to `LinearAlgebra.factorize(B)` for
+non-`Float64` element types.
+"""
+function _sparse_lu_reuse!(F_ref::Base.RefValue{Any},
+                           cp_ref::Base.RefValue{Vector{Int}},
+                           rv_ref::Base.RefValue{Vector{Int}},
+                           B::SparseMatrixCSC{T,Int}) where {T<:AbstractFloat}
+    if T === Float64
+        F = F_ref[]
+        if F !== nothing && B.colptr == cp_ref[] && B.rowval == rv_ref[]
+            SparseArrays.lu!(F, B)
+            return F
+        end
+        F_new = SparseArrays.lu(B)
+        F_ref[] = F_new
+        cp_ref[] = copy(B.colptr)
+        rv_ref[] = copy(B.rowval)
+        return F_new
+    end
+    return LinearAlgebra.factorize(B)
 end
 
 # =============================================================================

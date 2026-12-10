@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+message: "If you use this software in academic work, please cite it using the metadata from this file."
+title: "MacroEconometricModels.jl"
+type: software
+authors:
+  - family-names: "Chung"
+    given-names: "Wookyung"
+    email: "chung@friedman.jp"
+    affiliation: "Kanto Gakuen University"
+    orcid: "https://orcid.org/0000-0002-7693-0250"
+version: "2.0.0"
+date-released: "2026-12-10"
+doi: "10.5281/zenodo.18439170"
+license: "GPL-3.0-only"
+repository-code: "https://github.com/FriedmanJP/MacroEconometricModels.jl"
+url: "https://api.friedman.jp/MacroEconometricModels.jl/stable/"
+abstract: >-
+  MacroEconometricModels.jl is a pure-Julia econometric and structural
+  macroeconomic modeling environment spanning univariate and multivariate time
+  series, structural shock identification, local projections, factor models and
+  nowcasting, structural equilibrium and heterogeneous-agent macroeconomics,
+  policy counterfactuals, regression and causal inference, hypothesis testing,
+  and input-output production networks.
+keywords:
+  - "macroeconometrics"
+  - "econometrics"
+  - "time-series"
+  - "structural-macroeconomics"
+  - "dsge"
+  - "hank"
+  - "svar"
+  - "local-projections"
+  - "julia"

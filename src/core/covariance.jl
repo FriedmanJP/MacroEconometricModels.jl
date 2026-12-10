@@ -25,13 +25,22 @@ References:
   Spatially Dependent Panel Data.
 """
 
-using LinearAlgebra, Statistics
 
 # =============================================================================
 # Abstract Types
 # =============================================================================
 
-"""Abstract supertype for covariance estimators."""
+"""
+    AbstractCovarianceEstimator
+
+Abstract supertype for robust regression covariance matrix estimators.
+
+Concrete subtypes configure heteroskedasticity-consistent, autocorrelation-robust (HAC),
+and spatial-panel covariance computations dispatched through [`robust_vcov`](@ref).
+
+# See Also
+[`NeweyWestEstimator`](@ref), [`WhiteEstimator`](@ref), [`DriscollKraayEstimator`](@ref), [`robust_vcov`](@ref)
+"""
 abstract type AbstractCovarianceEstimator end
 
 # =============================================================================
@@ -39,22 +48,27 @@ abstract type AbstractCovarianceEstimator end
 # =============================================================================
 
 """
-    NeweyWestEstimator{T} <: AbstractCovarianceEstimator
+    NeweyWestEstimator <: AbstractCovarianceEstimator
 
-Newey-West HAC covariance estimator configuration.
+Newey–West HAC covariance estimator configuration.
 
-Fields:
-- bandwidth: Truncation lag (0 = automatic via Newey-West 1994 formula)
-- kernel: Kernel function (:bartlett, :parzen, :quadratic_spectral, :tukey_hanning)
-- prewhiten: Use AR(1) prewhitening
+# Fields
+- `bandwidth::Int`: truncation lag (`0` selects the automatic Andrews 1991 plug-in bandwidth).
+- `kernel::Symbol`: kernel function (`:bartlett`, `:parzen`, `:quadratic_spectral`, or `:tukey_hanning`).
+- `prewhiten::Bool`: whether to apply Andrews–Monahan (1992) AR(1)/VAR(1) prewhitening.
+
+# Constructors
+- `NeweyWestEstimator(; bandwidth::Int=0, kernel::Symbol=:bartlett, prewhiten::Bool=false)`
+
+# See Also
+[`newey_west`](@ref), [`robust_vcov`](@ref), [`AbstractCovarianceEstimator`](@ref)
 """
-struct NeweyWestEstimator{T<:AbstractFloat} <: AbstractCovarianceEstimator
+struct NeweyWestEstimator <: AbstractCovarianceEstimator
     bandwidth::Int
     kernel::Symbol
     prewhiten::Bool
 
-    function NeweyWestEstimator{T}(bandwidth::Int=0, kernel::Symbol=:bartlett,
-                                    prewhiten::Bool=false) where {T<:AbstractFloat}
+    function NeweyWestEstimator(bandwidth::Int, kernel::Symbol, prewhiten::Bool)
         bandwidth < 0 && throw(ArgumentError("bandwidth must be non-negative"))
         # Normalize the :qs short alias shared with cointreg (#535). Deliberately
         # NOT aliased: :newey_west / :nw are covariance-TYPE symbols (and :nw94 a
@@ -65,38 +79,79 @@ struct NeweyWestEstimator{T<:AbstractFloat} <: AbstractCovarianceEstimator
             throw(ArgumentError(
                 "kernel must be :bartlett, :parzen, :qs/:quadratic_spectral, " *
                 "or :tukey_hanning; got :$kernel"))
-        new{T}(bandwidth, k, prewhiten)
+        new(bandwidth, k, prewhiten)
     end
 end
 
 NeweyWestEstimator(; bandwidth::Int=0, kernel::Symbol=:bartlett, prewhiten::Bool=false) =
-    NeweyWestEstimator{Float64}(bandwidth, kernel, prewhiten)
+    NeweyWestEstimator(bandwidth, kernel, prewhiten)
+NeweyWestEstimator(bandwidth::Int; kernel::Symbol=:bartlett, prewhiten::Bool=false) =
+    NeweyWestEstimator(bandwidth, kernel, prewhiten)
+NeweyWestEstimator(bandwidth::Int, kernel::Symbol; prewhiten::Bool=false) =
+    NeweyWestEstimator(bandwidth, kernel, prewhiten)
 
 """
     WhiteEstimator <: AbstractCovarianceEstimator
 
-White heteroscedasticity-robust covariance estimator (HC0).
-Does not correct for serial correlation.
+White heteroskedasticity-consistent covariance estimator configuration (`:hc0`, `:hc1`,
+`:hc2`, or `:hc3`). Does not adjust for serial correlation.
+
+# Fields
+- `variant::Symbol`: heteroskedasticity-consistent weighting variant (`:hc0`, `:hc1`, `:hc2`, or `:hc3`; default `:hc0`).
+
+# Constructors
+- `WhiteEstimator(; variant::Symbol=:hc0)`
+
+# See Also
+[`white_vcov`](@ref), [`robust_vcov`](@ref), [`AbstractCovarianceEstimator`](@ref)
 """
-struct WhiteEstimator <: AbstractCovarianceEstimator end
+struct WhiteEstimator <: AbstractCovarianceEstimator
+    variant::Symbol
+
+    function WhiteEstimator(variant::Symbol)
+        variant ∉ (:hc0, :hc1, :hc2, :hc3) &&
+            throw(ArgumentError("variant must be :hc0, :hc1, :hc2, or :hc3; got :$variant"))
+        new(variant)
+    end
+end
+
+WhiteEstimator(; variant::Symbol=:hc0) = WhiteEstimator(variant)
 
 """
-    DriscollKraayEstimator{T} <: AbstractCovarianceEstimator
+    DriscollKraayEstimator <: AbstractCovarianceEstimator
 
-Driscoll-Kraay standard errors for panel data with cross-sectional dependence.
+Driscoll–Kraay covariance estimator configuration for panel data with cross-sectional and
+temporal dependence.
+
+# Fields
+- `bandwidth::Int`: truncation lag (`0` selects the automatic Andrews 1991 plug-in bandwidth).
+- `kernel::Symbol`: kernel function (`:bartlett`, `:parzen`, `:quadratic_spectral`, or `:tukey_hanning`).
+
+# Constructors
+- `DriscollKraayEstimator(; bandwidth::Int=0, kernel::Symbol=:bartlett)`
+
+# See Also
+[`driscoll_kraay`](@ref), [`robust_vcov`](@ref), [`AbstractCovarianceEstimator`](@ref)
 """
-struct DriscollKraayEstimator{T<:AbstractFloat} <: AbstractCovarianceEstimator
+struct DriscollKraayEstimator <: AbstractCovarianceEstimator
     bandwidth::Int
     kernel::Symbol
 
-    function DriscollKraayEstimator{T}(bandwidth::Int=0, kernel::Symbol=:bartlett) where {T<:AbstractFloat}
+    function DriscollKraayEstimator(bandwidth::Int, kernel::Symbol)
         bandwidth < 0 && throw(ArgumentError("bandwidth must be non-negative"))
-        new{T}(bandwidth, kernel)
+        k = kernel === :qs ? :quadratic_spectral : kernel
+        k ∉ (:bartlett, :parzen, :quadratic_spectral, :tukey_hanning) &&
+            throw(ArgumentError(
+                "kernel must be :bartlett, :parzen, :qs/:quadratic_spectral, " *
+                "or :tukey_hanning; got :$kernel"))
+        new(bandwidth, k)
     end
 end
 
 DriscollKraayEstimator(; bandwidth::Int=0, kernel::Symbol=:bartlett) =
-    DriscollKraayEstimator{Float64}(bandwidth, kernel)
+    DriscollKraayEstimator(bandwidth, kernel)
+DriscollKraayEstimator(bandwidth::Int; kernel::Symbol=:bartlett) =
+    DriscollKraayEstimator(bandwidth, kernel)
 
 # =============================================================================
 # Kernel Functions
@@ -143,7 +198,7 @@ end
 # =============================================================================
 
 """
-    optimal_bandwidth_nw(residuals::AbstractVector{T}; kernel::Symbol=:bartlett) -> Int
+    optimal_bandwidth_andrews(residuals::AbstractVector{T}; kernel::Symbol=:bartlett) -> Int
 
 Automatic HAC truncation-lag selection via the Andrews (1991) parametric AR(1)
 plug-in:
@@ -167,32 +222,36 @@ bandwidths on near-integrated series; this replaces the earlier degenerate
 
 Reference: Andrews, D.W.K. (1991), *Econometrica* 59(3):817–858, Table I.
 """
-function optimal_bandwidth_nw(residuals::AbstractVector{T};
-                              kernel::Symbol=:bartlett) where {T<:AbstractFloat}
+function optimal_bandwidth_andrews(residuals::AbstractVector{T};
+                                   kernel::Symbol=:bartlett) where {T<:AbstractFloat}
+    k_norm = kernel === :qs ? :quadratic_spectral : kernel
+    k_norm in (:bartlett, :parzen, :quadratic_spectral, :tukey_hanning) ||
+        throw(ArgumentError("Unknown kernel: $kernel"))
     n = length(residuals)
     n < 4 && return 0
 
     # AR(1) coefficient (same estimator the prewhitening path uses)
     r_lag = @view residuals[1:end-1]
     r_lead = @view residuals[2:end]
-    rho = dot(r_lag, r_lead) / dot(r_lag, r_lag)
+    denom = dot(r_lag, r_lag)
+    (denom == zero(T) || !isfinite(denom)) && return 0
+    rho = dot(r_lag, r_lead) / denom
+    isfinite(rho) || return 0
     rho_abs = min(abs(rho), T(0.99))
 
     # Andrews (1991) plug-in: kernel-specific constant + characteristic exponent q
-    m = if kernel == :bartlett
+    m = if k_norm == :bartlett
         alpha = 4rho_abs^2 / (1 - rho_abs^2)^2                # α(1), q=1
         ceil(Int, T(1.1447) * (alpha * n)^(one(T) / 3))
-    elseif kernel == :parzen
+    elseif k_norm == :parzen
         alpha = 4rho_abs^2 / (1 - rho_abs)^4                  # α(2), q=2
         ceil(Int, T(2.6614) * (alpha * n)^(one(T) / 5))
-    elseif kernel == :quadratic_spectral
+    elseif k_norm == :quadratic_spectral
         alpha = 4rho_abs^2 / (1 - rho_abs)^4
         ceil(Int, T(1.3221) * (alpha * n)^(one(T) / 5))
-    elseif kernel == :tukey_hanning
+    else # :tukey_hanning
         alpha = 4rho_abs^2 / (1 - rho_abs)^4
         ceil(Int, T(1.7462) * (alpha * n)^(one(T) / 5))
-    else
-        throw(ArgumentError("Unknown kernel: $kernel"))
     end
 
     m = max(m, 0)
@@ -202,15 +261,15 @@ function optimal_bandwidth_nw(residuals::AbstractVector{T};
 end
 
 """
-    optimal_bandwidth_nw(residuals::AbstractMatrix{T}; kernel::Symbol=:bartlett) -> Int
+    optimal_bandwidth_andrews(residuals::AbstractMatrix{T}; kernel::Symbol=:bartlett) -> Int
 
 Multivariate version: average the kernel-consistent optimal bandwidth across columns.
 """
-function optimal_bandwidth_nw(residuals::AbstractMatrix{T};
-                              kernel::Symbol=:bartlett) where {T<:AbstractFloat}
+function optimal_bandwidth_andrews(residuals::AbstractMatrix{T};
+                                   kernel::Symbol=:bartlett) where {T<:AbstractFloat}
     n_vars = size(residuals, 2)
     n_vars == 0 && return 0
-    round(Int, mean(optimal_bandwidth_nw(@view residuals[:, j]; kernel=kernel) for j in 1:n_vars))
+    round(Int, mean(optimal_bandwidth_andrews(@view residuals[:, j]; kernel=kernel) for j in 1:n_vars))
 end
 
 # =============================================================================
@@ -279,21 +338,28 @@ end
     optimal_bandwidth_nw94(U::AbstractVecOrMat{T}; kernel::Symbol=:bartlett,
                            prewhiten::Bool=false) -> Int
 
-Newey & West (1994) automatic bandwidth selection (the data-dependent nonparametric
-plug-in, distinct from the Andrews (1991) parametric AR(1) plug-in in
-`optimal_bandwidth_nw`). Multivariate input is aggregated to a scalar series by equal
-weights `h_t = Σᵢ Uₜᵢ` (the `sandwich::bwNeweyWest` convention with unit weights).
+Compute the Newey & West (1994) data-dependent nonparametric plug-in bandwidth for HAC
+estimation (distinct from the parametric AR(1) plug-in in [`optimal_bandwidth_andrews`](@ref)).
 
-Procedure: a pilot lag `n = ⌊c·(T/100)^{mrate}⌋` (c = 4, or 3 when `prewhiten=true`), the
-weighted autocovariance sums `s0 = g_0 + 2*sum(sigma_j)`, `sq = 2*sum(j^q * sigma_j)`, then
+Multivariate inputs are aggregated to a scalar series by equal weights
+``h_t = \\sum_i U_{ti}``. Uses a pilot lag ``n = \\lfloor c (T/100)^{m} \\rfloor``
+(``c = 4``, or ``3`` when `prewhiten=true`), weighted autocovariance sums
+``s^{(0)} = \\gamma_0 + 2 \\sum_j \\sigma_j`` and
+``s^{(q)} = 2 \\sum_j j^q \\sigma_j``, and kernel-specific constants
+``b = \\gamma ((s^{(q)} / s^{(0)})^2 T)^{1/(2q+1)}`` rounded to an integer truncation lag.
 
-    b = γ · ((s^{(q)}/s^{(0)})² · T)^{1/(2q+1)}
+# Arguments
+- `U::AbstractVecOrMat{T}`: vector or `T × k` matrix of score or residual series.
 
-with kernel-specific `(γ, q, mrate)`: Bartlett `(1.1447, 1, 2/9)`, Parzen `(2.6614, 2, 4/25)`,
-quadratic-spectral `(1.3221, 2, 2/25)`, Tukey–Hanning `(1.7462, 2, 1/5)`. Returned rounded to
-an integer truncation lag for use with `kernel_weight`.
+# Keyword Arguments
+- `kernel::Symbol=:bartlett`: kernel weighting scheme (`:bartlett`, `:parzen`, `:quadratic_spectral`/`:qs`, or `:tukey_hanning`).
+- `prewhiten::Bool=false`: whether `U` has been VAR(1)-prewhitened (adjusts the pilot lag constant from `4` to `3`).
 
-Reference: Newey, W.K. and West, K.D. (1994), *Review of Economic Studies* 61(4):631–653.
+# Returns
+- `Int`: non-negative integer truncation lag for use with [`lrvar`](@ref).
+
+# References
+- Newey, W. K., & West, K. D. (1994). Automatic Lag Selection in Covariance Matrix Estimation. *Review of Economic Studies*, 61(4), 631–653.
 """
 function optimal_bandwidth_nw94(U::AbstractMatrix{T}; kernel::Symbol=:bartlett,
                                 prewhiten::Bool=false) where {T<:AbstractFloat}
@@ -370,7 +436,7 @@ function newey_west(X::AbstractMatrix{T}, residuals::AbstractVector{T};
     length(residuals) == n || throw(DimensionMismatch(
         "newey_west: X row count ($n) must match residuals length ($(length(residuals)))."))
 
-    bw = bandwidth == 0 ? optimal_bandwidth_nw(residuals; kernel=kernel) : bandwidth
+    bw = bandwidth == 0 ? optimal_bandwidth_andrews(residuals; kernel=kernel) : bandwidth
 
     # Bread uses the ORIGINAL design matrix — moment prewhitening does not change X'X.
     XtX_inv_use = isnothing(XtX_inv) ? robust_inv(X' * X) : XtX_inv
@@ -413,7 +479,7 @@ end
 
 Symmetrize and project a HAC meat matrix onto the PSD cone (zero out negative
 eigenvalues). Bartlett is PSD by construction; Parzen/QS/Tukey–Hanning may not be.
-Mirrors the projection used in `long_run_covariance`.
+Mirrors the projection used in `lrcov`.
 """
 function _psd_project(S::AbstractMatrix{T}) where {T<:AbstractFloat}
     S_sym = Hermitian((S + S') / 2)
@@ -424,7 +490,9 @@ function _psd_project(S::AbstractMatrix{T}) where {T<:AbstractFloat}
 end
 
 """
-    newey_west(X::AbstractMatrix{T}, residuals::AbstractMatrix{T}; ...) -> Matrix{T}
+    newey_west(X::AbstractMatrix{T}, residuals::AbstractMatrix{T};
+               bandwidth::Int=0, kernel::Symbol=:bartlett, prewhiten::Bool=false,
+               XtX_inv::Union{Nothing,AbstractMatrix{T}}=nothing) -> Matrix{T}
 
 Multivariate ("system") Newey-West for a set of equations that share the design `X`.
 Cross-equation (off-diagonal) blocks are populated via the stacked moment vector
@@ -434,12 +502,16 @@ system bandwidth is used, so a diagonal block may differ slightly from the corre
 single-equation call that selects its own bandwidth. The bread is `I(n_eq) ⊗ (X'X)^{-1}`.
 """
 function newey_west(X::AbstractMatrix{T}, residuals::AbstractMatrix{T};
-                    bandwidth::Int=0, kernel::Symbol=:bartlett) where {T<:AbstractFloat}
+                    bandwidth::Int=0, kernel::Symbol=:bartlett,
+                    prewhiten::Bool=false,
+                    XtX_inv::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
     n, n_eq = size(residuals)
-    n_eq == 1 && return newey_west(X, vec(residuals); bandwidth, kernel)
+    size(X, 1) == n || throw(DimensionMismatch(
+        "newey_west: X row count ($(size(X, 1))) must match residuals row count ($n)."))
+    n_eq == 1 && return newey_west(X, vec(residuals); bandwidth, kernel, prewhiten, XtX_inv)
 
     k = size(X, 2)
-    bw = bandwidth == 0 ? optimal_bandwidth_nw(residuals; kernel=kernel) : bandwidth
+    bw = bandwidth == 0 ? optimal_bandwidth_andrews(residuals; kernel=kernel) : bandwidth
 
     # Stacked moment matrix: column block eq holds x_t·u_{eq,t}.
     Xu = zeros(T, n, k * n_eq)
@@ -448,18 +520,28 @@ function newey_west(X::AbstractMatrix{T}, residuals::AbstractMatrix{T};
         @views Xu[:, idx] .= X .* residuals[:, eq]
     end
 
-    S = Xu' * Xu
-    jmax = kernel == :quadratic_spectral ? (n - 1) : bw
-    @inbounds for j in 1:jmax
-        w = kernel_weight(j, bw, kernel, T)
-        w == 0 && continue
-        Gamma_j = @view(Xu[(j+1):n, :])' * @view(Xu[1:(n-j), :])
-        S .+= w * (Gamma_j + Gamma_j')
+    M = Xu
+    recolor_A = nothing
+    if prewhiten
+        Ghat, A = _prewhiten_moments(Xu)
+        if Ghat === nothing
+            @warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening."
+        else
+            M = Ghat
+            recolor_A = A
+        end
+    end
+
+    S = _hac_meat(M, bw, kernel)
+    if recolor_A !== nothing
+        D = robust_inv(Matrix{T}(I, k * n_eq, k * n_eq) - recolor_A)
+        S = D * S * D'
+        S = (S + S') / 2
     end
     S = _psd_project(S)
 
-    XtX_inv = robust_inv(X' * X)
-    Bread = kron(Matrix{T}(I, n_eq, n_eq), XtX_inv)
+    XtX_inv_use = isnothing(XtX_inv) ? robust_inv(X' * X) : XtX_inv
+    Bread = kron(Matrix{T}(I, n_eq, n_eq), XtX_inv_use)
     V = Bread * S * Bread
     (V + V') / 2
 end
@@ -622,7 +704,8 @@ function driscoll_kraay(X::AbstractMatrix{T}, u::AbstractVector{T};
     XtX_inv_use = isnothing(XtX_inv) ? robust_inv(X' * X) : XtX_inv
 
     # Compute long-run covariance of moment conditions
-    S = long_run_covariance(G; bandwidth=bandwidth, kernel=kernel)
+    bw_arg = bandwidth == 0 ? :andrews : bandwidth
+    S = lrcov(G; bandwidth=bw_arg, kernel=kernel, demean=true)
 
     # Sandwich formula: V = n * (X'X)^(-1) * S * (X'X)^(-1)
     V = n * XtX_inv_use * S * XtX_inv_use
@@ -636,7 +719,7 @@ end
                    bandwidth::Int=0, kernel::Symbol=:bartlett) -> Matrix{T}
 
 Driscoll-Kraay standard errors for a multi-equation system. Cross-equation blocks are
-populated via the stacked moment `g_t=[x_t·u_{1,t};…]`; `S=long_run_covariance(G)` and
+populated via the stacked moment `g_t=[x_t·u_{1,t};…]`; `S=lrcov(G)` and
 `V = n · (I(n_eq)⊗(X'X)^{-1}) S (I(n_eq)⊗(X'X)^{-1})`. Supports cross-equation Wald tests.
 """
 function driscoll_kraay(X::AbstractMatrix{T}, U::AbstractMatrix{T};
@@ -649,7 +732,8 @@ function driscoll_kraay(X::AbstractMatrix{T}, U::AbstractMatrix{T};
         idx = ((eq-1)*k + 1):(eq*k)
         @views G[:, idx] .= X .* U[:, eq]
     end
-    S = long_run_covariance(G; bandwidth=bandwidth, kernel=kernel)  # /n + PSD-projected internally
+    bw_arg = bandwidth == 0 ? :andrews : bandwidth
+    S = lrcov(G; bandwidth=bw_arg, kernel=kernel, demean=true)  # /n + PSD-projected internally
     XtX_inv = robust_inv(X' * X)
     Bread = kron(Matrix{T}(I, n_eq, n_eq), XtX_inv)
     V = n * Bread * S * Bread
@@ -664,7 +748,20 @@ end
     robust_vcov(X::AbstractMatrix{T}, residuals::AbstractVecOrMat{T},
                 estimator::AbstractCovarianceEstimator) -> Matrix{T}
 
-Dispatch to appropriate covariance estimator based on estimator type.
+Compute a robust parameter covariance matrix by dispatching on the concrete
+[`AbstractCovarianceEstimator`](@ref) configuration.
+
+# Arguments
+- `X::AbstractMatrix{T}`: `T × k` regression design matrix.
+- `residuals::AbstractVecOrMat{T}`: length-`T` residual vector or `T × m` multivariate residual matrix.
+- `estimator::AbstractCovarianceEstimator`: estimator specification (`NeweyWestEstimator`,
+  `WhiteEstimator`, or `DriscollKraayEstimator`).
+
+# Returns
+- `Matrix{T}`: estimated parameter covariance matrix.
+
+# See Also
+[`newey_west`](@ref), [`white_vcov`](@ref), [`driscoll_kraay`](@ref), [`AbstractCovarianceEstimator`](@ref)
 """
 function robust_vcov(X::AbstractMatrix{T}, residuals::AbstractVector{T},
                      estimator::NeweyWestEstimator) where {T<:AbstractFloat}
@@ -674,7 +771,7 @@ end
 
 function robust_vcov(X::AbstractMatrix{T}, residuals::AbstractVector{T},
                      estimator::WhiteEstimator) where {T<:AbstractFloat}
-    white_vcov(X, residuals)
+    white_vcov(X, residuals; variant=estimator.variant)
 end
 
 function robust_vcov(X::AbstractMatrix{T}, residuals::AbstractVector{T},
@@ -684,12 +781,13 @@ end
 
 function robust_vcov(X::AbstractMatrix{T}, residuals::AbstractMatrix{T},
                      estimator::NeweyWestEstimator) where {T<:AbstractFloat}
-    newey_west(X, residuals; bandwidth=estimator.bandwidth, kernel=estimator.kernel)
+    newey_west(X, residuals; bandwidth=estimator.bandwidth, kernel=estimator.kernel,
+               prewhiten=estimator.prewhiten)
 end
 
 function robust_vcov(X::AbstractMatrix{T}, residuals::AbstractMatrix{T},
                      estimator::WhiteEstimator) where {T<:AbstractFloat}
-    white_vcov(X, residuals)
+    white_vcov(X, residuals; variant=estimator.variant)
 end
 
 function robust_vcov(X::AbstractMatrix{T}, residuals::AbstractMatrix{T},
@@ -709,7 +807,7 @@ Pre-compute (X'X)^{-1} for use with covariance estimators.
 When calling `newey_west`, `white_vcov`, or `driscoll_kraay` multiple times with
 the same design matrix X, pre-computing XtX_inv avoids redundant matrix inversions.
 
-# Example
+# Examples
 ```julia
 X = randn(100, 5)
 XtX_inv = precompute_XtX_inv(X)
@@ -722,102 +820,6 @@ V3 = white_vcov(X, residuals3; XtX_inv=XtX_inv)
 """
 function precompute_XtX_inv(X::AbstractMatrix{T}) where {T<:AbstractFloat}
     robust_inv(X' * X)
-end
-
-# =============================================================================
-# Long-Run Variance Estimation
-# =============================================================================
-
-"""
-    long_run_variance(x::AbstractVector{T}; bandwidth::Int=0, kernel::Symbol=:bartlett) -> T
-
-Estimate long-run variance: S = Σⱼ₌₋∞^∞ γⱼ
-
-Used for unit root tests, cointegration tests, and other applications requiring
-consistent variance estimation under serial correlation.
-
-# Arguments
-- `x`: Time series vector
-- `bandwidth`: Truncation lag (0 = automatic)
-- `kernel`: Kernel function
-
-# Returns
-Long-run variance estimate (scalar)
-"""
-function long_run_variance(x::AbstractVector{T}; bandwidth::Int=0,
-                           kernel::Symbol=:bartlett) where {T<:AbstractFloat}
-    n = length(x)
-    n < 2 && return var(x)
-
-    bw = bandwidth == 0 ? optimal_bandwidth_nw(x; kernel=kernel) : bandwidth
-    x_demean = x .- mean(x)
-    S = sum(x_demean.^2) / n
-
-    # QS kernel has infinite support → sum all lags to n-1; compact kernels truncate at bw.
-    jmax = kernel == :quadratic_spectral ? (n - 1) : bw
-    @inbounds for j in 1:jmax
-        w = kernel_weight(j, bw, kernel, T)
-        w == 0 && continue
-        gamma_j = sum(x_demean[j+1:n] .* x_demean[1:n-j]) / n
-        S += 2w * gamma_j
-    end
-
-    max(S, zero(T))
-end
-
-"""
-    long_run_covariance(X::AbstractMatrix{T}; bandwidth::Int=0, kernel::Symbol=:bartlett) -> Matrix{T}
-
-Estimate long-run covariance matrix of multivariate time series.
-
-# Arguments
-- `X`: Multivariate time series (T × k)
-- `bandwidth`: Truncation lag (0 = automatic)
-- `kernel`: Kernel function
-
-# Returns
-Long-run covariance matrix (k × k)
-
-# Performance
-Uses BLAS matrix operations for lag autocovariance computation.
-"""
-function long_run_covariance(X::AbstractMatrix{T}; bandwidth::Int=0,
-                             kernel::Symbol=:bartlett) where {T<:AbstractFloat}
-    n, k = size(X)
-    n < 2 && return cov(X)
-
-    bw = bandwidth == 0 ? optimal_bandwidth_nw(X; kernel=kernel) : bandwidth
-    X_demean = X .- mean(X, dims=1)
-
-    # Lag-0 autocovariance using BLAS
-    S = (X_demean' * X_demean) / n
-
-    # Pre-allocate for weighted lag autocovariances. Using views into X_demean for
-    # efficient BLAS operations. QS kernel has infinite support → sum all lags to n-1;
-    # compact kernels truncate at bw.
-    jmax = kernel == :quadratic_spectral ? (n - 1) : bw
-    @inbounds for j in 1:jmax
-        w = kernel_weight(j, bw, kernel, T)
-        w == 0 && continue
-        # Γⱼ = (1/n) X[j+1:n,:]' * X[1:n-j,:]
-        X_t = @view X_demean[(j+1):n, :]
-        X_tj = @view X_demean[1:(n-j), :]
-        Gamma_j = (X_t' * X_tj) / n  # BLAS gemm
-        # S += w * (Γⱼ + Γⱼ')
-        @. S += w * (Gamma_j + Gamma_j')
-    end
-
-    # Ensure positive semi-definite. Only run the O(n³) eigendecomposition when the
-    # symmetrized meat is not already PD (cheap Cholesky gate); on the PD path S is
-    # returned unchanged (raw accumulator), matching the previous behavior exactly.
-    S_sym = Hermitian((S + S') / 2)
-    if !isposdef(S_sym)
-        F = eigen(S_sym)
-        D = max.(F.values, zero(T))
-        S = F.vectors * Diagonal(D) * F.vectors'
-    end
-
-    Matrix(S)
 end
 
 # =============================================================================
@@ -841,7 +843,7 @@ const _COV_REGISTRY = Dict{Symbol, Type}(
 
 Register a custom covariance estimator type for use in LP and other estimators.
 
-# Example
+# Examples
 ```julia
 struct MyCovEstimator <: AbstractCovarianceEstimator end
 register_cov_estimator!(:my_cov, MyCovEstimator)

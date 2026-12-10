@@ -10,7 +10,6 @@ Example dataset loader for MacroEconometricModels.jl.
 Loads built-in datasets stored as TOML files in the `data/` directory.
 """
 
-using TOML
 
 # Data directory (package root / data), resolved at RUNTIME on every call — never
 # frozen at precompile time. Baking the depot path into a sysimage breaks
@@ -307,5 +306,5 @@ function _load_panel_example(d::Dict)
     return PanelData{Float64}(mat, varnames, freq, ones(Int, n_vars),
                               group_id, time_id, nothing, country_codes,
                               n_countries, n_vars, n_total, true,
-                              [ds], vardesc_dict, sr)
+                              ds, vardesc_dict, sr, nothing)
 end

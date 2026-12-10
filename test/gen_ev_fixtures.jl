@@ -5,7 +5,7 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 #
 # =============================================================================
-# EViews-parity fixture generator (provenance / regeneration record).
+# External-oracle parity fixture generator (provenance / regeneration record).
 #
 # Julia's `MersenneTwister` stream is NOT stable across Julia minor versions
 # (e.g. `rand(MersenneTwister(0))` == 0.8236475079774124 on Julia 1.10 but
@@ -31,8 +31,15 @@
 using Random, LinearAlgebra, DelimitedFiles
 
 const TESTDIR = @__DIR__
-_datadir(sub) = (d = joinpath(TESTDIR, sub, "data"); mkpath(d); d)
-_write(sub, name, M) = (writedlm(joinpath(_datadir(sub), name), M, ','); println("wrote $sub/data/$name  size=", size(M)))
+const _SUBDIR_MAP = Dict(
+    "reg" => "regression",
+    "teststat" => "teststat",
+    "ardl" => "timeseries",
+    "cointreg" => "timeseries",
+    "nonlinear" => "timeseries",
+)
+_datadir(sub) = (d = joinpath(TESTDIR, "fixtures_data", get(_SUBDIR_MAP, sub, sub)); mkpath(d); d)
+_write(sub, name, M) = (writedlm(joinpath(_datadir(sub), name), M, ','); println("wrote fixtures_data/$(get(_SUBDIR_MAP, sub, sub))/$name  size=", size(M)))
 
 # --- reg/test_reg_diagnostics.jl : _diag_oracle_dgp() -----------------------
 let

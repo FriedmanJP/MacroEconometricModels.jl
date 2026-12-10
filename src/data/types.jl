@@ -101,6 +101,39 @@ Other
 
 
 # =============================================================================
+# Date Vector Type Aliases & Helpers
+# =============================================================================
+
+const _DateVector = Union{Vector{String}, Vector{Dates.Date}, Vector{Dates.DateTime}}
+const _OptionalDateVector = Union{Vector{String}, Vector{Dates.Date}, Vector{Dates.DateTime}, Nothing}
+const _DateInput = Union{AbstractVector{<:AbstractString}, AbstractVector{Dates.Date}, AbstractVector{Dates.DateTime}, Nothing}
+
+function _normalize_dates(dates::Nothing, T_obs::Int)
+    return String[]
+end
+
+function _normalize_dates(dates::AbstractVector{Dates.Date}, T_obs::Int)
+    dt = Vector{Dates.Date}(dates)
+    !isempty(dt) && length(dt) != T_obs && throw(ArgumentError(
+        "dates length ($(length(dt))) must match T_obs ($T_obs)"))
+    return dt
+end
+
+function _normalize_dates(dates::AbstractVector{Dates.DateTime}, T_obs::Int)
+    dt = Vector{Dates.DateTime}(dates)
+    !isempty(dt) && length(dt) != T_obs && throw(ArgumentError(
+        "dates length ($(length(dt))) must match T_obs ($T_obs)"))
+    return dt
+end
+
+function _normalize_dates(dates::AbstractVector{<:AbstractString}, T_obs::Int)
+    dt = String[String(x) for x in dates]
+    !isempty(dt) && length(dt) != T_obs && throw(ArgumentError(
+        "dates length ($(length(dt))) must match T_obs ($T_obs)"))
+    return dt
+end
+
+# =============================================================================
 # TimeSeriesData
 # =============================================================================
 
@@ -117,17 +150,34 @@ Container for time series data with metadata.
 - `time_index::Vector{Int}` — integer time identifiers (default: 1:T)
 - `T_obs::Int` — number of observations
 - `n_vars::Int` — number of variables
-- `desc::Vector{String}` — dataset description (length-1 vector for mutability)
+- `desc::String` — dataset description (use [`with_desc`](@ref) to update)
 - `vardesc::Dict{String,String}` — per-variable descriptions keyed by variable name
 - `source_refs::Vector{Symbol}` — reference keys for bibliographic citations (see `refs()`)
-- `dates::Vector{String}` — date labels (default: empty; use `set_dates!` to populate)
+- `dates::Union{Vector{String},Vector{Dates.Date},Vector{Dates.DateTime}}` — date labels or typed calendar dates (default: empty `String[]`; use [`with_dates`](@ref) or [`set_dates!`](@ref) to populate)
 
 # Constructors
 ```julia
-TimeSeriesData(data::Matrix; varnames, frequency=Other, tcode, time_index, desc, vardesc, source_refs, dates)
-TimeSeriesData(data::Vector; varname="x1", frequency=Other, desc, vardesc, source_refs, dates)
-TimeSeriesData(df::DataFrame; frequency=Other, varnames, desc, vardesc, source_refs, dates)
+TimeSeriesData(data::Matrix; varnames=nothing, frequency=Other, tcode=nothing,
+               time_index=nothing, desc="", vardesc=nothing,
+               source_refs=Symbol[], dates=nothing)
+TimeSeriesData(data::Vector; varname="x1", frequency=Other, tcode=1,
+               time_index=nothing, desc="", vardesc=nothing,
+               source_refs=Symbol[], dates=nothing)
+TimeSeriesData(df::DataFrame; frequency=Other, varnames=nothing, tcode=nothing,
+               time_index=nothing, desc="", vardesc=nothing,
+               source_refs=Symbol[], dates=nothing)
 ```
+
+# Keyword Arguments
+- `varname::String="x1"`: variable name for the univariate vector constructor.
+- `varnames::Union{Vector{String},Nothing}=nothing`: variable names for matrix or `DataFrame` constructors.
+- `frequency::Frequency=Other`: observation frequency enum value.
+- `tcode::Union{Int,Vector{Int},Nothing}=nothing`: FRED transformation code(s) in `1:7` (defaults to `1` for levels).
+- `time_index::Union{Vector{Int},Nothing}=nothing`: integer time identifiers (defaults to `1:T_obs`).
+- `desc::AbstractString=""`: dataset description.
+- `vardesc::Union{Dict{String,String},Nothing}=nothing`: per-variable descriptions keyed by variable name.
+- `source_refs::Vector{Symbol}=Symbol[]`: bibliographic citation keys.
+- `dates=nothing`: date labels (`Vector{String}`) or typed calendar dates (`Vector{Dates.Date}` / `Vector{Dates.DateTime}`).
 """
 struct TimeSeriesData{T<:AbstractFloat} <: AbstractMacroData
     data::Matrix{T}
@@ -137,10 +187,24 @@ struct TimeSeriesData{T<:AbstractFloat} <: AbstractMacroData
     time_index::Vector{Int}
     T_obs::Int
     n_vars::Int
-    desc::Vector{String}
+    desc::String
     vardesc::Dict{String,String}
     source_refs::Vector{Symbol}
-    dates::Vector{String}
+    dates::_DateVector
+
+    function TimeSeriesData{T}(data, varnames, frequency, tcode, time_index,
+                               T_obs, n_vars, desc::AbstractString, vardesc,
+                               source_refs, dates::_DateVector) where {T<:AbstractFloat}
+        new{T}(data, varnames, frequency, tcode, time_index, T_obs, n_vars,
+               String(desc), vardesc, source_refs, dates)
+    end
+end
+
+function TimeSeriesData{T}(data, varnames, frequency, tcode, time_index,
+                           T_obs, n_vars, desc::AbstractVector{<:AbstractString},
+                           vardesc, source_refs, dates::_DateVector) where {T<:AbstractFloat}
+    TimeSeriesData{T}(data, varnames, frequency, tcode, time_index, T_obs, n_vars,
+                      isempty(desc) ? "" : String(first(desc)), vardesc, source_refs, dates)
 end
 
 # Matrix constructor
@@ -149,13 +213,13 @@ function TimeSeriesData(data::AbstractMatrix{T};
                         frequency::Frequency=Other,
                         tcode::Union{Vector{Int},Nothing}=nothing,
                         time_index::Union{Vector{Int},Nothing}=nothing,
-                        desc::String="",
+                        desc::AbstractString="",
                         vardesc::Union{Dict{String,String},Nothing}=nothing,
                         source_refs::Vector{Symbol}=Symbol[],
-                        dates::Union{Vector{String},Nothing}=nothing) where {T<:AbstractFloat}
+                        dates::_DateInput=nothing) where {T<:AbstractFloat}
     T_obs, n_vars = size(data)
-    T_obs < 1 && throw(ArgumentError("Data must have at least 1 observation, got $T_obs"))
-    n_vars < 1 && throw(ArgumentError("Data must have at least 1 variable, got $n_vars"))
+    T_obs < 1 && throw(DataValidationError("Data must have at least 1 observation, got $T_obs"))
+    n_vars < 1 && throw(DataValidationError("Data must have at least 1 variable, got $n_vars"))
     vn = something(varnames, ["x$i" for i in 1:n_vars])
     length(vn) != n_vars && throw(ArgumentError("varnames length ($(length(vn))) must match n_vars ($n_vars)"))
     tc = something(tcode, ones(Int, n_vars))
@@ -163,10 +227,9 @@ function TimeSeriesData(data::AbstractMatrix{T};
     all(t -> 1 <= t <= 7, tc) || throw(ArgumentError("tcode values must be in 1:7"))
     ti = something(time_index, collect(1:T_obs))
     length(ti) != T_obs && throw(ArgumentError("time_index length ($(length(ti))) must match T_obs ($T_obs)"))
-    dt = something(dates, String[])
-    !isempty(dt) && length(dt) != T_obs && throw(ArgumentError("dates length ($(length(dt))) must match T_obs ($T_obs)"))
+    dt = _normalize_dates(dates, T_obs)
     vd = something(vardesc, Dict{String,String}())
-    TimeSeriesData{T}(Matrix{T}(data), vn, frequency, tc, ti, T_obs, n_vars, [desc], vd, source_refs, dt)
+    TimeSeriesData{T}(Matrix{T}(data), vn, frequency, tc, ti, T_obs, n_vars, String(desc), vd, source_refs, dt)
 end
 
 # Non-float matrix fallback
@@ -180,10 +243,10 @@ function TimeSeriesData(data::AbstractVector{T};
                         frequency::Frequency=Other,
                         tcode::Int=1,
                         time_index::Union{Vector{Int},Nothing}=nothing,
-                        desc::String="",
+                        desc::AbstractString="",
                         vardesc::Union{Dict{String,String},Nothing}=nothing,
                         source_refs::Vector{Symbol}=Symbol[],
-                        dates::Union{Vector{String},Nothing}=nothing) where {T<:AbstractFloat}
+                        dates::_DateInput=nothing) where {T<:AbstractFloat}
     TimeSeriesData(reshape(data, :, 1); varnames=[varname], frequency=frequency,
                    tcode=[tcode], time_index=time_index, desc=desc, vardesc=vardesc,
                    source_refs=source_refs, dates=dates)
@@ -200,13 +263,36 @@ function TimeSeriesData(df::DataFrame;
                         varnames::Union{Vector{String},Nothing}=nothing,
                         tcode::Union{Vector{Int},Nothing}=nothing,
                         time_index::Union{Vector{Int},Nothing}=nothing,
-                        desc::String="",
+                        desc::AbstractString="",
                         vardesc::Union{Dict{String,String},Nothing}=nothing,
                         source_refs::Vector{Symbol}=Symbol[],
-                        dates::Union{Vector{String},Nothing}=nothing)
+                        dates::_DateInput=nothing)
     # Select numeric columns
     num_cols = [n for n in names(df) if eltype(df[!, n]) <: Union{Missing, Number}]
-    isempty(num_cols) && throw(ArgumentError("DataFrame has no numeric columns"))
+    isempty(num_cols) && throw(DataValidationError("DataFrame has no numeric columns"))
+
+    # Auto-detect typed Date/DateTime column (or string "date" column) when dates === nothing
+    dt = dates
+    if dt === nothing
+        for n in names(df)
+            col = df[!, n]
+            et = Base.nonmissingtype(eltype(col))
+            if et <: Dates.Date && !any(ismissing, col)
+                dt = Dates.Date[Dates.Date(x) for x in col]
+                break
+            elseif et <: Dates.DateTime && !any(ismissing, col)
+                dt = Dates.DateTime[Dates.DateTime(x) for x in col]
+                break
+            end
+        end
+        if dt === nothing && "date" in names(df)
+            col = df[!, "date"]
+            et = Base.nonmissingtype(eltype(col))
+            if et <: AbstractString && !any(ismissing, col)
+                dt = String[String(x) for x in col]
+            end
+        end
+    end
 
     # Convert to matrix, replacing missing with NaN
     mat = Matrix{Float64}(undef, nrow(df), length(num_cols))
@@ -220,7 +306,7 @@ function TimeSeriesData(df::DataFrame;
     vn = something(varnames, num_cols)
     TimeSeriesData(mat; varnames=vn, frequency=frequency, tcode=tcode,
                    time_index=time_index, desc=desc, vardesc=vardesc,
-                   source_refs=source_refs, dates=dates)
+                   source_refs=source_refs, dates=dt)
 end
 
 # =============================================================================
@@ -245,9 +331,10 @@ Container for panel (longitudinal) data with group and time identifiers.
 - `n_vars::Int` — number of variables
 - `T_obs::Int` — total number of rows
 - `balanced::Bool` — true if all groups have same number of observations
-- `desc::Vector{String}` — dataset description (length-1 vector for mutability)
+- `desc::String` — dataset description (use [`with_desc`](@ref) to update)
 - `vardesc::Dict{String,String}` — per-variable descriptions keyed by variable name
 - `source_refs::Vector{Symbol}` — reference keys for bibliographic citations (see `refs()`)
+- `time_labels::Union{Vector{String},Vector{Dates.Date},Vector{Dates.DateTime},Nothing}` — original non-integer time labels preserved from `xtset` (or `nothing` when integer time IDs were supplied)
 """
 struct PanelData{T<:AbstractFloat} <: AbstractMacroData
     data::Matrix{T}
@@ -262,18 +349,44 @@ struct PanelData{T<:AbstractFloat} <: AbstractMacroData
     n_vars::Int
     T_obs::Int
     balanced::Bool
-    desc::Vector{String}
+    desc::String
     vardesc::Dict{String,String}
     source_refs::Vector{Symbol}
+    time_labels::_OptionalDateVector
 
     function PanelData{T}(data, varnames, frequency, tcode, group_id, time_id,
                           cohort_id, group_names, n_groups, n_vars, T_obs, balanced,
-                          desc, vardesc, source_refs) where {T<:AbstractFloat}
+                          desc::AbstractString, vardesc, source_refs,
+                          time_labels::_OptionalDateVector) where {T<:AbstractFloat}
         all(t -> 1 <= t <= 7, tcode) || throw(ArgumentError("tcode values must be in 1:7"))
+        if time_labels !== nothing && length(time_labels) != T_obs
+            throw(ArgumentError(
+                "time_labels length ($(length(time_labels))) must match T_obs ($T_obs)"))
+        end
         new{T}(data, varnames, frequency, tcode, group_id, time_id,
                cohort_id, group_names, n_groups, n_vars, T_obs, balanced,
-               desc, vardesc, source_refs)
+               String(desc), vardesc, source_refs, time_labels)
     end
+end
+
+function PanelData{T}(data, varnames, frequency, tcode, group_id, time_id,
+                      cohort_id, group_names, n_groups, n_vars, T_obs, balanced,
+                      desc::AbstractVector{<:AbstractString}, vardesc, source_refs,
+                      time_labels::_OptionalDateVector) where {T<:AbstractFloat}
+    PanelData{T}(data, varnames, frequency, tcode, group_id, time_id,
+                 cohort_id, group_names, n_groups, n_vars, T_obs, balanced,
+                 isempty(desc) ? "" : String(first(desc)), vardesc, source_refs,
+                 time_labels)
+end
+
+function PanelData{T}(data, varnames, frequency, tcode, group_id, time_id,
+                      cohort_id, group_names, n_groups, n_vars, T_obs, balanced,
+                      desc::Union{AbstractString,AbstractVector{<:AbstractString}},
+                      vardesc, source_refs) where {T<:AbstractFloat}
+    d_str = desc isa AbstractString ? String(desc) : (isempty(desc) ? "" : String(first(desc)))
+    PanelData{T}(data, varnames, frequency, tcode, group_id, time_id,
+                 cohort_id, group_names, n_groups, n_vars, T_obs, balanced,
+                 d_str, vardesc, source_refs, nothing)
 end
 
 # =============================================================================
@@ -291,7 +404,7 @@ Container for cross-sectional data (single time point, multiple observations).
 - `obs_id::Vector{Int}` — observation identifiers
 - `N_obs::Int` — number of observations
 - `n_vars::Int` — number of variables
-- `desc::Vector{String}` — dataset description (length-1 vector for mutability)
+- `desc::String` — dataset description (use [`with_desc`](@ref) to update)
 - `vardesc::Dict{String,String}` — per-variable descriptions keyed by variable name
 - `source_refs::Vector{Symbol}` — reference keys for bibliographic citations (see `refs()`)
 """
@@ -301,26 +414,39 @@ struct CrossSectionData{T<:AbstractFloat} <: AbstractMacroData
     obs_id::Vector{Int}
     N_obs::Int
     n_vars::Int
-    desc::Vector{String}
+    desc::String
     vardesc::Dict{String,String}
     source_refs::Vector{Symbol}
+
+    function CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars,
+                                 desc::AbstractString, vardesc,
+                                 source_refs) where {T<:AbstractFloat}
+        new{T}(data, varnames, obs_id, N_obs, n_vars, String(desc), vardesc, source_refs)
+    end
+end
+
+function CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars,
+                             desc::AbstractVector{<:AbstractString}, vardesc,
+                             source_refs) where {T<:AbstractFloat}
+    CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars,
+                        isempty(desc) ? "" : String(first(desc)), vardesc, source_refs)
 end
 
 function CrossSectionData(data::AbstractMatrix{T};
                           varnames::Union{Vector{String},Nothing}=nothing,
                           obs_id::Union{Vector{Int},Nothing}=nothing,
-                          desc::String="",
+                          desc::AbstractString="",
                           vardesc::Union{Dict{String,String},Nothing}=nothing,
                           source_refs::Vector{Symbol}=Symbol[]) where {T<:AbstractFloat}
     N_obs, n_vars = size(data)
-    N_obs < 1 && throw(ArgumentError("Data must have at least 1 observation"))
-    n_vars < 1 && throw(ArgumentError("Data must have at least 1 variable"))
+    N_obs < 1 && throw(DataValidationError("Data must have at least 1 observation"))
+    n_vars < 1 && throw(DataValidationError("Data must have at least 1 variable"))
     vn = something(varnames, ["x$i" for i in 1:n_vars])
     length(vn) != n_vars && throw(ArgumentError("varnames length must match n_vars"))
     oid = something(obs_id, collect(1:N_obs))
     length(oid) != N_obs && throw(ArgumentError("obs_id length must match N_obs"))
     vd = something(vardesc, Dict{String,String}())
-    CrossSectionData{T}(Matrix{T}(data), vn, oid, N_obs, n_vars, [desc], vd, source_refs)
+    CrossSectionData{T}(Matrix{T}(data), vn, oid, N_obs, n_vars, String(desc), vd, source_refs)
 end
 
 function CrossSectionData(data::AbstractMatrix; kwargs...)
@@ -330,11 +456,11 @@ end
 function CrossSectionData(df::DataFrame;
                           varnames::Union{Vector{String},Nothing}=nothing,
                           obs_id::Union{Vector{Int},Nothing}=nothing,
-                          desc::String="",
+                          desc::AbstractString="",
                           vardesc::Union{Dict{String,String},Nothing}=nothing,
                           source_refs::Vector{Symbol}=Symbol[])
     num_cols = [n for n in names(df) if eltype(df[!, n]) <: Union{Missing, Number}]
-    isempty(num_cols) && throw(ArgumentError("DataFrame has no numeric columns"))
+    isempty(num_cols) && throw(DataValidationError("DataFrame has no numeric columns"))
     mat = Matrix{Float64}(undef, nrow(df), length(num_cols))
     for (j, col) in enumerate(num_cols)
         for i in 1:nrow(df)
@@ -370,39 +496,85 @@ nvars(d::PanelData) = d.n_vars
 nvars(d::CrossSectionData) = d.n_vars
 
 """
-    varnames(d::AbstractMacroData)
+    varnames(d::AbstractMacroData) -> Vector{String}
 
-Return variable names.
+Return the variable names stored in data container `d`.
+
+# Arguments
+- `d::AbstractMacroData`: a [`TimeSeriesData`](@ref), [`PanelData`](@ref), or [`CrossSectionData`](@ref) container.
+
+# Returns
+- `Vector{String}`: ordered variable names matching the columns of `d.data`.
 """
 varnames(d::AbstractMacroData) = d.varnames
 
 """
-    frequency(d::TimeSeriesData)
-    frequency(d::PanelData)
+    frequency(d::TimeSeriesData) -> Frequency
+    frequency(d::PanelData) -> Frequency
 
-Return the data frequency.
+Return the sampling [`Frequency`](@ref) metadata of container `d`.
+
+# Arguments
+- `d::Union{TimeSeriesData,PanelData}`: time-series or panel data container.
+
+# Returns
+- `Frequency`: data frequency enum value (e.g., `Quarterly`, `Monthly`, `Annual`, `Other`).
 """
 frequency(d::TimeSeriesData) = d.frequency
 frequency(d::PanelData) = d.frequency
 
 """
-    time_index(d::TimeSeriesData)
+    time_index(d::TimeSeriesData) -> Vector{Int}
 
-Return the integer time index vector.
+Return the integer time index vector of `d`.
+
+# Arguments
+- `d::TimeSeriesData`: time-series data container.
+
+# Returns
+- `Vector{Int}`: integer time identifiers of length `d.T_obs`.
 """
 time_index(d::TimeSeriesData) = d.time_index
 
 """
-    dates(d::TimeSeriesData) -> Vector{String}
+    dates(d::TimeSeriesData) -> Union{Vector{String},Vector{Dates.Date},Vector{Dates.DateTime}}
 
-Return the date labels vector. Returns empty vector if no dates are set.
+Return the date labels or typed calendar dates attached to `d`.
+
+# Arguments
+- `d::TimeSeriesData`: time-series data container.
+
+# Returns
+- `Vector{String}`, `Vector{Dates.Date}`, or `Vector{Dates.DateTime}`: calendar dates of length `d.T_obs`, or an empty `String[]` if unset.
+
+# See Also
+[`with_dates`](@ref), [`set_dates!`](@ref)
 """
 dates(d::TimeSeriesData) = d.dates
 
 """
-    obs_id(d::CrossSectionData)
+    time_labels(d::PanelData) -> Union{Vector{String},Vector{Dates.Date},Vector{Dates.DateTime},Nothing}
 
-Return the observation identifier vector.
+Return the original non-integer time labels preserved by [`xtset`](@ref).
+
+# Arguments
+- `d::PanelData`: panel data container.
+
+# Returns
+- `Vector{String}`, `Vector{Dates.Date}`, `Vector{Dates.DateTime}`, or `nothing`: original time labels when non-integer time values were supplied to [`xtset`](@ref), or `nothing` for integer time IDs.
+"""
+time_labels(d::PanelData) = d.time_labels
+
+"""
+    obs_id(d::CrossSectionData) -> Vector{Int}
+
+Return the observation identifier vector of cross-sectional container `d`.
+
+# Arguments
+- `d::CrossSectionData`: cross-sectional data container.
+
+# Returns
+- `Vector{Int}`: integer observation identifiers of length `d.N_obs`.
 """
 obs_id(d::CrossSectionData) = d.obs_id
 
@@ -417,7 +589,7 @@ d = TimeSeriesData(randn(100, 3); desc="US macro quarterly data")
 desc(d)  # "US macro quarterly data"
 ```
 """
-desc(d::AbstractMacroData) = d.desc[1]
+desc(d::AbstractMacroData) = d.desc
 
 """
     vardesc(d::AbstractMacroData) -> Dict{String,String}
@@ -434,20 +606,22 @@ vardesc(d)  # Dict("GDP" => "Real GDP growth", "CPI" => "Consumer prices")
 vardesc(d::AbstractMacroData) = d.vardesc
 
 """
-    vardesc(d::AbstractMacroData, name::String) -> String
+    vardesc(d::AbstractMacroData, name::Union{Int,Symbol,AbstractString}) -> String
 
-Return the description for variable `name`. Throws `ArgumentError` if no
-description exists for that variable.
+Return the description for variable `name` (by column index, `Symbol`, or `String`).
+Throws `ArgumentError` if no description exists for that variable.
 
 # Examples
 ```julia
 vardesc(d, "GDP")  # "Real GDP growth"
+vardesc(d, :GDP)   # "Real GDP growth"
 ```
 """
-function vardesc(d::AbstractMacroData, name::String)
-    haskey(d.vardesc, name) || throw(ArgumentError(
-        "No description for variable '$name'. Available: $(collect(keys(d.vardesc)))"))
-    d.vardesc[name]
+function vardesc(d::AbstractMacroData, name::Union{Int,Symbol,AbstractString})
+    key = name isa Integer ? d.varnames[_resolve_col_index(d, name)] : String(name)
+    haskey(d.vardesc, key) || throw(ArgumentError(
+        "No description for variable '$key'. Available: $(collect(keys(d.vardesc)))"))
+    d.vardesc[key]
 end
 
 # =============================================================================
@@ -512,13 +686,15 @@ function Base.size(d::TimeSeriesData, dim::Integer)
 end
 
 # Internal index category aliases
-const _TSRowScalar = Union{Integer, AbstractString}
+const _TSRowScalar = Union{Integer, AbstractString, Dates.Date, Dates.DateTime}
 const _TSColScalar = Union{Integer, Symbol, AbstractString}
 const _TSRowColl = Union{
     Colon,
     AbstractVector{<:Integer},
     AbstractVector{Bool},
     AbstractVector{<:AbstractString},
+    AbstractVector{Dates.Date},
+    AbstractVector{Dates.DateTime},
 }
 const _TSColColl = Union{
     Colon,
@@ -527,19 +703,25 @@ const _TSColColl = Union{
     AbstractVector{Symbol},
     AbstractVector{<:AbstractString},
 }
+const _PlainRowScalar = Integer
+const _PlainRowColl = Union{
+    Colon,
+    AbstractVector{<:Integer},
+    AbstractVector{Bool},
+}
 
-# --- Column Resolvers ---
+# --- Shared Column Resolvers (TimeSeriesData / PanelData / CrossSectionData) ---
 
-function _resolve_ts_col_index(d::TimeSeriesData, col::Bool)
+function _resolve_col_index(d::AbstractMacroData, col::Bool)
     throw(ArgumentError("invalid index: $col of type Bool"))
 end
 
-function _resolve_ts_col_index(d::TimeSeriesData, col::Integer)
+function _resolve_col_index(d::AbstractMacroData, col::Integer)
     (1 <= col <= d.n_vars) || throw(BoundsError(d, (:, col)))
     return Int(col)
 end
 
-function _resolve_ts_col_index(d::TimeSeriesData, col::Symbol)
+function _resolve_col_index(d::AbstractMacroData, col::Symbol)
     col_str = String(col)
     idx = findfirst(==(col_str), d.varnames)
     idx === nothing && throw(ArgumentError(
@@ -548,7 +730,7 @@ function _resolve_ts_col_index(d::TimeSeriesData, col::Symbol)
     return idx
 end
 
-function _resolve_ts_col_index(d::TimeSeriesData, col::AbstractString)
+function _resolve_col_index(d::AbstractMacroData, col::AbstractString)
     idx = findfirst(==(col), d.varnames)
     idx === nothing && throw(ArgumentError(
         "Variable '$col' not found. Available: $(d.varnames)",
@@ -556,13 +738,13 @@ function _resolve_ts_col_index(d::TimeSeriesData, col::AbstractString)
     return idx
 end
 
-function _resolve_ts_col_index(d::TimeSeriesData, col)
+function _resolve_col_index(d::AbstractMacroData, col)
     throw(ArgumentError("Unsupported column index type: $(typeof(col))"))
 end
 
-_resolve_ts_col_indices(d::TimeSeriesData, ::Colon) = 1:d.n_vars
+_resolve_col_indices(d::AbstractMacroData, ::Colon) = 1:d.n_vars
 
-function _resolve_ts_col_indices(d::TimeSeriesData, cols::AbstractVector{Bool})
+function _resolve_col_indices(d::AbstractMacroData, cols::AbstractVector{Bool})
     length(cols) == d.n_vars || throw(ArgumentError(
         "boolean column mask length ($(length(cols))) must match n_vars ($(d.n_vars))",
     ))
@@ -571,7 +753,7 @@ function _resolve_ts_col_indices(d::TimeSeriesData, cols::AbstractVector{Bool})
     return idxs
 end
 
-function _resolve_ts_col_indices(d::TimeSeriesData, cols::AbstractVector{<:Integer})
+function _resolve_col_indices(d::AbstractMacroData, cols::AbstractVector{<:Integer})
     isempty(cols) && throw(ArgumentError("No columns selected"))
     idxs = Vector{Int}(undef, length(cols))
     @inbounds for (i, j) in enumerate(cols)
@@ -581,7 +763,7 @@ function _resolve_ts_col_indices(d::TimeSeriesData, cols::AbstractVector{<:Integ
     return idxs
 end
 
-function _resolve_ts_col_indices(d::TimeSeriesData, cols::AbstractVector{Symbol})
+function _resolve_col_indices(d::AbstractMacroData, cols::AbstractVector{Symbol})
     isempty(cols) && throw(ArgumentError("No columns selected"))
     idxs = Vector{Int}(undef, length(cols))
     @inbounds for (i, s) in enumerate(cols)
@@ -595,7 +777,7 @@ function _resolve_ts_col_indices(d::TimeSeriesData, cols::AbstractVector{Symbol}
     return idxs
 end
 
-function _resolve_ts_col_indices(d::TimeSeriesData, cols::AbstractVector{<:AbstractString})
+function _resolve_col_indices(d::AbstractMacroData, cols::AbstractVector{<:AbstractString})
     isempty(cols) && throw(ArgumentError("No columns selected"))
     idxs = Vector{Int}(undef, length(cols))
     @inbounds for (i, s) in enumerate(cols)
@@ -608,11 +790,50 @@ function _resolve_ts_col_indices(d::TimeSeriesData, cols::AbstractVector{<:Abstr
     return idxs
 end
 
-function _resolve_ts_col_indices(d::TimeSeriesData, cols)
+function _resolve_col_indices(d::AbstractMacroData, cols)
     throw(ArgumentError("Unsupported column index type: $(typeof(cols))"))
 end
 
-# --- Row Resolvers ---
+# Keep legacy helper aliases for internal callers
+_resolve_ts_col_index(d::TimeSeriesData, col) = _resolve_col_index(d, col)
+_resolve_ts_col_indices(d::TimeSeriesData, cols) = _resolve_col_indices(d, cols)
+
+# --- Plain Row Resolvers (PanelData / CrossSectionData) ---
+
+function _resolve_plain_row_index(d::AbstractMacroData, row::Bool)
+    throw(ArgumentError("invalid index: $row of type Bool"))
+end
+
+function _resolve_plain_row_index(d::AbstractMacroData, row::Integer)
+    nr = nobs(d)
+    (1 <= row <= nr) || throw(BoundsError(d, (row, :)))
+    return Int(row)
+end
+
+_resolve_plain_row_indices(d::AbstractMacroData, ::Colon) = 1:nobs(d)
+
+function _resolve_plain_row_indices(d::AbstractMacroData, rows::AbstractVector{Bool})
+    nr = nobs(d)
+    length(rows) == nr || throw(ArgumentError(
+        "boolean row mask length ($(length(rows))) must match nobs ($nr)",
+    ))
+    idxs = findall(rows)
+    isempty(idxs) && throw(ArgumentError("No rows selected"))
+    return idxs
+end
+
+function _resolve_plain_row_indices(d::AbstractMacroData, rows::AbstractVector{<:Integer})
+    isempty(rows) && throw(ArgumentError("No rows selected"))
+    nr = nobs(d)
+    idxs = Vector{Int}(undef, length(rows))
+    @inbounds for (i, r) in enumerate(rows)
+        (1 <= r <= nr) || throw(BoundsError(d, (rows, :)))
+        idxs[i] = Int(r)
+    end
+    return idxs
+end
+
+# --- TimeSeriesData Row Resolvers ---
 
 function _resolve_ts_row_index(d::TimeSeriesData, row::Bool)
     throw(ArgumentError("invalid index: $row of type Bool"))
@@ -623,9 +844,26 @@ function _resolve_ts_row_index(d::TimeSeriesData, row::Integer)
     return Int(row)
 end
 
-function _resolve_ts_row_index(d::TimeSeriesData, row::AbstractString)
-    isempty(d.dates) && throw(ArgumentError("No dates set. Use `set_dates!` first."))
-    idx = findfirst(==(row), d.dates)
+function _find_date_index(dts::_DateVector, target::AbstractString)
+    if dts isa Vector{String}
+        return findfirst(==(target), dts)
+    else
+        return findfirst(x -> string(x) == target, dts)
+    end
+end
+
+function _find_date_index(dts::_DateVector, target::Union{Dates.Date, Dates.DateTime})
+    if dts isa Vector{String}
+        tstr = string(target)
+        return findfirst(==(tstr), dts)
+    else
+        return findfirst(==(target), dts)
+    end
+end
+
+function _resolve_ts_row_index(d::TimeSeriesData, row::Union{AbstractString, Dates.Date, Dates.DateTime})
+    isempty(d.dates) && throw(ArgumentError("No dates set. Use `with_dates` or `set_dates!` first."))
+    idx = _find_date_index(d.dates, row)
     idx === nothing && throw(ArgumentError(
         "Date '$row' not found. Available: $(d.dates[1]):$(d.dates[end])",
     ))
@@ -657,12 +895,15 @@ function _resolve_ts_row_indices(d::TimeSeriesData, rows::AbstractVector{<:Integ
     return idxs
 end
 
-function _resolve_ts_row_indices(d::TimeSeriesData, rows::AbstractVector{<:AbstractString})
-    isempty(d.dates) && throw(ArgumentError("No dates set. Use `set_dates!` first."))
+function _resolve_ts_row_indices(d::TimeSeriesData,
+                                 rows::Union{AbstractVector{<:AbstractString},
+                                             AbstractVector{Dates.Date},
+                                             AbstractVector{Dates.DateTime}})
+    isempty(d.dates) && throw(ArgumentError("No dates set. Use `with_dates` or `set_dates!` first."))
     isempty(rows) && throw(ArgumentError("No rows selected"))
     idxs = Vector{Int}(undef, length(rows))
     @inbounds for (i, dt) in enumerate(rows)
-        idx = findfirst(==(dt), d.dates)
+        idx = _find_date_index(d.dates, dt)
         idx === nothing && throw(ArgumentError("Date '$dt' not found."))
         idxs[i] = idx
     end
@@ -673,7 +914,7 @@ function _resolve_ts_row_indices(d::TimeSeriesData, rows)
     throw(ArgumentError("Unsupported row index type: $(typeof(rows))"))
 end
 
-# --- 2D getindex Methods ---
+# --- 2D getindex Methods: TimeSeriesData ---
 
 """
     Base.getindex(d::TimeSeriesData, rows, cols)
@@ -690,14 +931,14 @@ function Base.getindex(
     cols::_TSColColl,
 ) where {T}
     row_idxs = _resolve_ts_row_indices(d, rows)
-    col_idxs = _resolve_ts_col_indices(d, cols)
+    col_idxs = _resolve_col_indices(d, cols)
     isempty(row_idxs) && throw(ArgumentError("No rows selected"))
     isempty(col_idxs) && throw(ArgumentError("No columns selected"))
     sub_varnames = d.varnames[col_idxs]
     sub_vd = Dict{String,String}(
         k => d.vardesc[k] for k in sub_varnames if haskey(d.vardesc, k)
     )
-    sub_dates = isempty(d.dates) ? String[] : d.dates[row_idxs]
+    sub_dates = isempty(d.dates) ? similar(d.dates, 0) : d.dates[row_idxs]
     return TimeSeriesData{T}(
         d.data[row_idxs, col_idxs],
         sub_varnames,
@@ -706,7 +947,7 @@ function Base.getindex(
         d.time_index[row_idxs],
         length(row_idxs),
         length(col_idxs),
-        copy(d.desc),
+        d.desc,
         sub_vd,
         copy(d.source_refs),
         sub_dates,
@@ -719,7 +960,7 @@ function Base.getindex(
     col::_TSColScalar,
 ) where {T}
     row_idxs = _resolve_ts_row_indices(d, rows)
-    col_idx = _resolve_ts_col_index(d, col)
+    col_idx = _resolve_col_index(d, col)
     return d.data[row_idxs, col_idx]
 end
 
@@ -729,7 +970,7 @@ function Base.getindex(
     cols::_TSColColl,
 ) where {T}
     row_idx = _resolve_ts_row_index(d, row)
-    col_idxs = _resolve_ts_col_indices(d, cols)
+    col_idxs = _resolve_col_indices(d, cols)
     return d.data[row_idx, col_idxs]
 end
 
@@ -739,14 +980,206 @@ function Base.getindex(
     col::_TSColScalar,
 ) where {T}
     row_idx = _resolve_ts_row_index(d, row)
-    col_idx = _resolve_ts_col_index(d, col)
+    col_idx = _resolve_col_index(d, col)
     return d.data[row_idx, col_idx]
 end
 
-function Base.getindex(d::CrossSectionData{T}, ::Colon, col::String) where {T}
-    idx = findfirst(==(col), d.varnames)
-    idx === nothing && throw(ArgumentError("Variable '$col' not found. Available: $(d.varnames)"))
-    d.data[:, idx]
+# --- Array interface & 2D getindex Methods: CrossSectionData ---
+
+Base.axes(d::CrossSectionData) = (Base.OneTo(d.N_obs), Base.OneTo(d.n_vars))
+
+function Base.axes(d::CrossSectionData, dim::Integer)
+    dim >= 1 || throw(BoundsError((Base.OneTo(d.N_obs), Base.OneTo(d.n_vars)), dim))
+    return dim == 1 ? Base.OneTo(d.N_obs) : dim == 2 ? Base.OneTo(d.n_vars) : Base.OneTo(1)
+end
+
+Base.firstindex(d::CrossSectionData) = 1
+
+function Base.firstindex(d::CrossSectionData, dim::Integer)
+    dim >= 1 || throw(BoundsError((Base.OneTo(d.N_obs), Base.OneTo(d.n_vars)), dim))
+    return 1
+end
+
+Base.lastindex(d::CrossSectionData) = d.N_obs * d.n_vars
+
+function Base.lastindex(d::CrossSectionData, dim::Integer)
+    dim >= 1 || throw(BoundsError((Base.OneTo(d.N_obs), Base.OneTo(d.n_vars)), dim))
+    return dim == 1 ? d.N_obs : dim == 2 ? d.n_vars : 1
+end
+
+function Base.size(d::CrossSectionData, dim::Integer)
+    return dim == 1 ? d.N_obs : dim == 2 ? d.n_vars : 1
+end
+
+"""
+    Base.getindex(d::CrossSectionData, rows, cols)
+
+2D indexing on `CrossSectionData` supporting 4 combinations of row and column selectors:
+1. `(collection, collection)` -> returns a sub-`CrossSectionData` preserving metadata
+2. `(collection, single)`     -> returns `Vector{T}` across rows for selected column
+3. `(single, collection)`     -> returns `Vector{T}` across columns for selected row
+4. `(single, single)`         -> returns scalar `T` element
+"""
+function Base.getindex(
+    d::CrossSectionData{T},
+    rows::_PlainRowColl,
+    cols::_TSColColl,
+) where {T}
+    row_idxs = _resolve_plain_row_indices(d, rows)
+    col_idxs = _resolve_col_indices(d, cols)
+    sub_varnames = d.varnames[col_idxs]
+    sub_vd = Dict{String,String}(
+        k => d.vardesc[k] for k in sub_varnames if haskey(d.vardesc, k)
+    )
+    return CrossSectionData{T}(
+        d.data[row_idxs, col_idxs],
+        sub_varnames,
+        d.obs_id[row_idxs],
+        length(row_idxs),
+        length(col_idxs),
+        d.desc,
+        sub_vd,
+        copy(d.source_refs),
+    )
+end
+
+function Base.getindex(
+    d::CrossSectionData{T},
+    rows::_PlainRowColl,
+    col::_TSColScalar,
+) where {T}
+    row_idxs = _resolve_plain_row_indices(d, rows)
+    col_idx = _resolve_col_index(d, col)
+    return d.data[row_idxs, col_idx]
+end
+
+function Base.getindex(
+    d::CrossSectionData{T},
+    row::_PlainRowScalar,
+    cols::_TSColColl,
+) where {T}
+    row_idx = _resolve_plain_row_index(d, row)
+    col_idxs = _resolve_col_indices(d, cols)
+    return d.data[row_idx, col_idxs]
+end
+
+function Base.getindex(
+    d::CrossSectionData{T},
+    row::_PlainRowScalar,
+    col::_TSColScalar,
+) where {T}
+    row_idx = _resolve_plain_row_index(d, row)
+    col_idx = _resolve_col_index(d, col)
+    return d.data[row_idx, col_idx]
+end
+
+# --- Array interface & 2D getindex Methods: PanelData ---
+
+Base.axes(d::PanelData) = (Base.OneTo(d.T_obs), Base.OneTo(d.n_vars))
+
+function Base.axes(d::PanelData, dim::Integer)
+    dim >= 1 || throw(BoundsError((Base.OneTo(d.T_obs), Base.OneTo(d.n_vars)), dim))
+    return dim == 1 ? Base.OneTo(d.T_obs) : dim == 2 ? Base.OneTo(d.n_vars) : Base.OneTo(1)
+end
+
+Base.firstindex(d::PanelData) = 1
+
+function Base.firstindex(d::PanelData, dim::Integer)
+    dim >= 1 || throw(BoundsError((Base.OneTo(d.T_obs), Base.OneTo(d.n_vars)), dim))
+    return 1
+end
+
+Base.lastindex(d::PanelData) = d.T_obs * d.n_vars
+
+function Base.lastindex(d::PanelData, dim::Integer)
+    dim >= 1 || throw(BoundsError((Base.OneTo(d.T_obs), Base.OneTo(d.n_vars)), dim))
+    return dim == 1 ? d.T_obs : dim == 2 ? d.n_vars : 1
+end
+
+function Base.size(d::PanelData, dim::Integer)
+    return dim == 1 ? d.T_obs : dim == 2 ? d.n_vars : 1
+end
+
+"""
+    Base.getindex(d::PanelData, rows, cols)
+
+2D indexing on `PanelData` supporting 4 combinations of row and column selectors:
+1. `(collection, collection)` -> returns a sub-`PanelData` with densely re-indexed groups
+   and preserved `time_id`, `time_labels`, `cohort_id`, and variable metadata
+2. `(collection, single)`     -> returns `Vector{T}` across rows for selected column
+3. `(single, collection)`     -> returns `Vector{T}` across columns for selected row
+4. `(single, single)`         -> returns scalar `T` element
+"""
+function Base.getindex(
+    d::PanelData{T},
+    rows::_PlainRowColl,
+    cols::_TSColColl,
+) where {T}
+    row_idxs = _resolve_plain_row_indices(d, rows)
+    col_idxs = _resolve_col_indices(d, cols)
+    sub_varnames = d.varnames[col_idxs]
+    sub_vd = Dict{String,String}(
+        k => d.vardesc[k] for k in sub_varnames if haskey(d.vardesc, k)
+    )
+    old_gid = d.group_id[row_idxs]
+    kept_orig_groups = sort(unique(old_gid))
+    gid_map = Dict{Int,Int}(g => j for (j, g) in enumerate(kept_orig_groups))
+    new_gid = Int[gid_map[g] for g in old_gid]
+    new_gnames = String[1 <= g <= length(d.group_names) ? d.group_names[g] : string(g)
+                        for g in kept_orig_groups]
+    n_groups_new = length(kept_orig_groups)
+    obs_per_group = [count(==(g), new_gid) for g in 1:n_groups_new]
+    balanced = n_groups_new > 0 && all(==(obs_per_group[1]), obs_per_group)
+    new_cid = d.cohort_id === nothing ? nothing : d.cohort_id[row_idxs]
+    new_tl = d.time_labels === nothing ? nothing : d.time_labels[row_idxs]
+    return PanelData{T}(
+        d.data[row_idxs, col_idxs],
+        sub_varnames,
+        d.frequency,
+        d.tcode[col_idxs],
+        new_gid,
+        d.time_id[row_idxs],
+        new_cid,
+        new_gnames,
+        n_groups_new,
+        length(col_idxs),
+        length(row_idxs),
+        balanced,
+        d.desc,
+        sub_vd,
+        copy(d.source_refs),
+        new_tl,
+    )
+end
+
+function Base.getindex(
+    d::PanelData{T},
+    rows::_PlainRowColl,
+    col::_TSColScalar,
+) where {T}
+    row_idxs = _resolve_plain_row_indices(d, rows)
+    col_idx = _resolve_col_index(d, col)
+    return d.data[row_idxs, col_idx]
+end
+
+function Base.getindex(
+    d::PanelData{T},
+    row::_PlainRowScalar,
+    cols::_TSColColl,
+) where {T}
+    row_idx = _resolve_plain_row_index(d, row)
+    col_idxs = _resolve_col_indices(d, cols)
+    return d.data[row_idx, col_idxs]
+end
+
+function Base.getindex(
+    d::PanelData{T},
+    row::_PlainRowScalar,
+    col::_TSColScalar,
+) where {T}
+    row_idx = _resolve_plain_row_index(d, row)
+    col_idx = _resolve_col_index(d, col)
+    return d.data[row_idx, col_idx]
 end
 
 # =============================================================================
@@ -755,71 +1188,34 @@ end
 
 """
     rename_vars!(d::AbstractMacroData, old => new)
-    rename_vars!(d::AbstractMacroData, names::Vector{String})
+    rename_vars!(d::AbstractMacroData, names::AbstractVector)
 
-Rename variables in a data container. With a `Pair`, renames a single variable.
-With a `Vector{String}`, replaces all variable names. Also updates `vardesc` keys.
+Rename variables in a data container. With a `Pair`, renames a single variable
+selected by index (`Int`), `Symbol`, or `AbstractString` to `String(new)`.
+With an `AbstractVector` of `Symbol`/`AbstractString`, replaces all variable names.
+Also updates `vardesc` keys.
 """
-function rename_vars!(d::TimeSeriesData, pair::Pair{String,String})
-    idx = findfirst(==(pair.first), d.varnames)
-    idx === nothing && throw(ArgumentError("Variable '$(pair.first)' not found"))
-    d.varnames[idx] = pair.second
-    if haskey(d.vardesc, pair.first)
-        d.vardesc[pair.second] = pop!(d.vardesc, pair.first)
+function rename_vars!(d::AbstractMacroData,
+                      pair::Pair{<:Union{Int,Symbol,AbstractString},<:Union{Symbol,AbstractString}})
+    idx = _resolve_col_index(d, pair.first)
+    old_name = d.varnames[idx]
+    new_name = String(pair.second)
+    d.varnames[idx] = new_name
+    if old_name != new_name && haskey(d.vardesc, old_name)
+        d.vardesc[new_name] = pop!(d.vardesc, old_name)
     end
     d
 end
 
-function rename_vars!(d::TimeSeriesData, names::Vector{String})
+function rename_vars!(d::AbstractMacroData, names::AbstractVector{<:Union{Symbol,AbstractString}})
     length(names) != d.n_vars && throw(ArgumentError("names length must match n_vars"))
-    for (old, new) in zip(d.varnames, names)
+    new_names = String[String(nm) for nm in names]
+    for (old, new) in zip(d.varnames, new_names)
         if old != new && haskey(d.vardesc, old)
             d.vardesc[new] = pop!(d.vardesc, old)
         end
     end
-    copy!(d.varnames, names)
-    d
-end
-
-function rename_vars!(d::PanelData, pair::Pair{String,String})
-    idx = findfirst(==(pair.first), d.varnames)
-    idx === nothing && throw(ArgumentError("Variable '$(pair.first)' not found"))
-    d.varnames[idx] = pair.second
-    if haskey(d.vardesc, pair.first)
-        d.vardesc[pair.second] = pop!(d.vardesc, pair.first)
-    end
-    d
-end
-
-function rename_vars!(d::PanelData, names::Vector{String})
-    length(names) != d.n_vars && throw(ArgumentError("names length must match n_vars"))
-    for (old, new) in zip(d.varnames, names)
-        if old != new && haskey(d.vardesc, old)
-            d.vardesc[new] = pop!(d.vardesc, old)
-        end
-    end
-    copy!(d.varnames, names)
-    d
-end
-
-function rename_vars!(d::CrossSectionData, pair::Pair{String,String})
-    idx = findfirst(==(pair.first), d.varnames)
-    idx === nothing && throw(ArgumentError("Variable '$(pair.first)' not found"))
-    d.varnames[idx] = pair.second
-    if haskey(d.vardesc, pair.first)
-        d.vardesc[pair.second] = pop!(d.vardesc, pair.first)
-    end
-    d
-end
-
-function rename_vars!(d::CrossSectionData, names::Vector{String})
-    length(names) != d.n_vars && throw(ArgumentError("names length must match n_vars"))
-    for (old, new) in zip(d.varnames, names)
-        if old != new && haskey(d.vardesc, old)
-            d.vardesc[new] = pop!(d.vardesc, old)
-        end
-    end
-    copy!(d.varnames, names)
+    copy!(d.varnames, new_names)
     d
 end
 
@@ -828,9 +1224,16 @@ end
 # =============================================================================
 
 """
-    set_time_index!(d::TimeSeriesData, idx::Vector{Int})
+    set_time_index!(d::TimeSeriesData, idx::Vector{Int}) -> TimeSeriesData
 
-Set the time index for a TimeSeriesData container.
+Overwrite the integer time index of `d` in place and return `d`.
+
+# Arguments
+- `d::TimeSeriesData`: time-series data container to update.
+- `idx::Vector{Int}`: replacement integer time identifiers of length `d.T_obs`.
+
+# Throws
+- `ArgumentError`: if `length(idx) != d.T_obs`.
 """
 function set_time_index!(d::TimeSeriesData, idx::Vector{Int})
     length(idx) != d.T_obs && throw(ArgumentError("time_index length must match T_obs"))
@@ -839,9 +1242,16 @@ function set_time_index!(d::TimeSeriesData, idx::Vector{Int})
 end
 
 """
-    set_obs_id!(d::CrossSectionData, ids::Vector{Int})
+    set_obs_id!(d::CrossSectionData, ids::Vector{Int}) -> CrossSectionData
 
-Set observation identifiers for a CrossSectionData container.
+Overwrite the observation identifiers of `d` in place and return `d`.
+
+# Arguments
+- `d::CrossSectionData`: cross-sectional data container to update.
+- `ids::Vector{Int}`: replacement integer observation identifiers of length `d.N_obs`.
+
+# Throws
+- `ArgumentError`: if `length(ids) != d.N_obs`.
 """
 function set_obs_id!(d::CrossSectionData, ids::Vector{Int})
     length(ids) != d.N_obs && throw(ArgumentError("obs_id length must match N_obs"))
@@ -850,10 +1260,39 @@ function set_obs_id!(d::CrossSectionData, ids::Vector{Int})
 end
 
 """
-    set_dates!(d::TimeSeriesData, dates::Vector{String})
+    with_dates(d::TimeSeriesData{T}, dates) -> TimeSeriesData{T}
 
-Set the date labels for a TimeSeriesData container. Length must match T_obs,
-or pass an empty vector to clear dates.
+Return a new [`TimeSeriesData`](@ref) with updated date labels or typed calendar dates
+(`Vector{String}`, `Vector{Dates.Date}`, `Vector{Dates.DateTime}`, or empty vector to clear).
+Unlike [`set_dates!`](@ref), `with_dates` works across date element types (e.g., upgrading
+from empty `String[]` to `Vector{Dates.Date}`) without mutating the original container.
+
+# Examples
+```julia
+using Dates
+d = TimeSeriesData(randn(4, 2))
+d2 = with_dates(d, Date(2020, 1, 1):Month(3):Date(2020, 10, 1))
+dates(d2)
+```
+"""
+function with_dates(d::TimeSeriesData{T}, dt::_DateInput) where {T}
+    new_dt = _normalize_dates(dt, d.T_obs)
+    return TimeSeriesData{T}(
+        d.data, copy(d.varnames), d.frequency, copy(d.tcode), copy(d.time_index),
+        d.T_obs, d.n_vars, d.desc, copy(d.vardesc), copy(d.source_refs), new_dt,
+    )
+end
+
+"""
+    set_dates!(d::TimeSeriesData, dates::AbstractVector{<:AbstractString})
+    set_dates!(d::TimeSeriesData, dates::AbstractVector{Dates.Date})
+    set_dates!(d::TimeSeriesData, dates::AbstractVector{Dates.DateTime})
+
+Set the date labels for a `TimeSeriesData` container in place when the element type
+matches the existing `d.dates` storage (`Vector{String}`, `Vector{Date}`, or
+`Vector{DateTime}`). Length must match `T_obs`, or pass an empty vector to clear dates.
+To switch date element types (for example, assigning `Vector{Date}` to a container with
+empty `String[]`), use [`with_dates`](@ref).
 
 # Examples
 ```julia
@@ -862,53 +1301,104 @@ set_dates!(d, ["2020Q1", "2020Q2", "2020Q3", "2020Q4"])
 dates(d)  # ["2020Q1", "2020Q2", "2020Q3", "2020Q4"]
 ```
 """
-function set_dates!(d::TimeSeriesData, dt::Vector{String})
-    if !isempty(dt)
-        length(dt) != d.T_obs && throw(ArgumentError("dates length ($(length(dt))) must match T_obs ($(d.T_obs))"))
+function set_dates!(d::TimeSeriesData, dt::AbstractVector{<:AbstractString})
+    dt_norm = _normalize_dates(dt, d.T_obs)
+    if !(d.dates isa Vector{String})
+        throw(ArgumentError(
+            "Cannot mutate $(typeof(d.dates)) in place with Vector{String}; use `with_dates(d, dt)` instead."))
     end
-    if isempty(d.dates)
-        append!(d.dates, dt)
-    else
-        resize!(d.dates, length(dt))
-        copy!(d.dates, dt)
+    resize!(d.dates, length(dt_norm))
+    copy!(d.dates, dt_norm)
+    d
+end
+
+function set_dates!(d::TimeSeriesData, dt::AbstractVector{Dates.Date})
+    dt_norm = _normalize_dates(dt, d.T_obs)
+    if !(d.dates isa Vector{Dates.Date})
+        throw(ArgumentError(
+            "Cannot mutate $(typeof(d.dates)) in place with Vector{Date}; use `with_dates(d, dt)` instead."))
     end
+    resize!(d.dates, length(dt_norm))
+    copy!(d.dates, dt_norm)
+    d
+end
+
+function set_dates!(d::TimeSeriesData, dt::AbstractVector{Dates.DateTime})
+    dt_norm = _normalize_dates(dt, d.T_obs)
+    if !(d.dates isa Vector{Dates.DateTime})
+        throw(ArgumentError(
+            "Cannot mutate $(typeof(d.dates)) in place with Vector{DateTime}; use `with_dates(d, dt)` instead."))
+    end
+    resize!(d.dates, length(dt_norm))
+    copy!(d.dates, dt_norm)
     d
 end
 
 """
-    set_desc!(d::AbstractMacroData, text::String)
+    with_desc(d::AbstractMacroData, text::AbstractString) -> AbstractMacroData
 
-Set the dataset description.
+Return a new data container of the same type with its dataset description replaced
+by `String(text)`. Does not mutate the original container.
 
 # Examples
 ```julia
 d = TimeSeriesData(randn(100, 3))
-set_desc!(d, "US macroeconomic quarterly data 1959-2024")
-desc(d)  # "US macroeconomic quarterly data 1959-2024"
+d2 = with_desc(d, "US macroeconomic quarterly data 1959-2024")
+desc(d2)  # "US macroeconomic quarterly data 1959-2024"
 ```
 """
-function set_desc!(d::AbstractMacroData, text::String)
-    d.desc[1] = text
-    d
+function with_desc(d::TimeSeriesData{T}, text::AbstractString) where {T}
+    TimeSeriesData{T}(d.data, copy(d.varnames), d.frequency, copy(d.tcode),
+                      copy(d.time_index), d.T_obs, d.n_vars, String(text),
+                      copy(d.vardesc), copy(d.source_refs), copy(d.dates))
+end
+
+function with_desc(d::PanelData{T}, text::AbstractString) where {T}
+    PanelData{T}(d.data, copy(d.varnames), d.frequency, copy(d.tcode),
+                 copy(d.group_id), copy(d.time_id),
+                 d.cohort_id === nothing ? nothing : copy(d.cohort_id),
+                 copy(d.group_names), d.n_groups, d.n_vars, d.T_obs, d.balanced,
+                 String(text), copy(d.vardesc), copy(d.source_refs),
+                 d.time_labels === nothing ? nothing : copy(d.time_labels))
+end
+
+function with_desc(d::CrossSectionData{T}, text::AbstractString) where {T}
+    CrossSectionData{T}(d.data, copy(d.varnames), copy(d.obs_id), d.N_obs, d.n_vars,
+                        String(text), copy(d.vardesc), copy(d.source_refs))
 end
 
 """
-    set_vardesc!(d::AbstractMacroData, name::String, text::String)
+    set_desc!(d::AbstractMacroData, text::AbstractString) -> AbstractMacroData
 
-Set the description for a single variable. The variable must exist in the data.
+Return a new container with updated dataset description `text` (delegates to
+[`with_desc`](@ref) since `desc` is an immutable `String` field in v2.0+).
+
+# Examples
+```julia
+d = TimeSeriesData(randn(100, 3))
+d = set_desc!(d, "US macroeconomic quarterly data 1959-2024")
+desc(d)  # "US macroeconomic quarterly data 1959-2024"
+```
+"""
+set_desc!(d::AbstractMacroData, text::AbstractString) = with_desc(d, text)
+
+"""
+    set_vardesc!(d::AbstractMacroData, name::Union{Int,Symbol,AbstractString}, text::AbstractString)
+
+Set the description for a single variable (by column index, `Symbol`, or `String`).
+The variable must exist in the data.
 
 # Examples
 ```julia
 d = TimeSeriesData(randn(100, 2); varnames=["GDP", "CPI"])
 set_vardesc!(d, "GDP", "Real Gross Domestic Product, seasonally adjusted")
-set_vardesc!(d, "CPI", "Consumer Price Index for All Urban Consumers")
+set_vardesc!(d, :CPI, "Consumer Price Index for All Urban Consumers")
 vardesc(d, "GDP")  # "Real Gross Domestic Product, seasonally adjusted"
 ```
 """
-function set_vardesc!(d::AbstractMacroData, name::String, text::String)
-    name ∈ d.varnames || throw(ArgumentError(
-        "Variable '$name' not found. Available: $(d.varnames)"))
-    d.vardesc[name] = text
+function set_vardesc!(d::AbstractMacroData, name::Union{Int,Symbol,AbstractString}, text::AbstractString)
+    idx = _resolve_col_index(d, name)
+    d.vardesc[d.varnames[idx]] = String(text)
     d
 end
 
@@ -943,8 +1433,8 @@ function Base.show(io::IO, d::TimeSeriesData{T}) where {T}
     if d.n_vars <= 10
         print(io, " [", join(d.varnames, ", "), "]")
     end
-    if !isempty(d.desc[1])
-        print(io, "\n  ", d.desc[1])
+    if !isempty(d.desc)
+        print(io, "\n  ", d.desc)
     end
 end
 
@@ -962,8 +1452,8 @@ function Base.show(io::IO, d::PanelData{T}) where {T}
         n_cohorts = length(unique(d.cohort_id))
         print(io, ", $n_cohorts cohorts")
     end
-    if !isempty(d.desc[1])
-        print(io, "\n  ", d.desc[1])
+    if !isempty(d.desc)
+        print(io, "\n  ", d.desc)
     end
 end
 
@@ -976,8 +1466,8 @@ function Base.show(io::IO, d::CrossSectionData{T}) where {T}
     if d.n_vars <= 10
         print(io, " [", join(d.varnames, ", "), "]")
     end
-    if !isempty(d.desc[1])
-        print(io, "\n  ", d.desc[1])
+    if !isempty(d.desc)
+        print(io, "\n  ", d.desc)
     end
 end
 

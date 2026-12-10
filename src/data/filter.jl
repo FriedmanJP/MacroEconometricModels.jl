@@ -17,22 +17,26 @@ cycle components, aligns output to a common valid range, and preserves metadata.
 # =============================================================================
 
 const _FILTER_MAP = Dict{Symbol, Function}(
-    :hp         => hp_filter,
-    :hamilton   => hamilton_filter,
-    :bn         => beveridge_nelson,
-    :bk         => baxter_king,
-    :boosted_hp => boosted_hp,
+    :hp               => filter_hp,
+    :hamilton         => filter_hamilton,
+    :beveridge_nelson => filter_beveridge_nelson,
+    :baxter_king      => filter_baxter_king,
+    :boosted_hp       => filter_boosted_hp,
+    :x13              => filter_x13,
+    :bandpass         => filter_bandpass,
 )
 
 # =============================================================================
 # Valid range helpers — determine which indices into the original series are valid
 # =============================================================================
 
-_filter_valid_range(r::HPFilterResult)         = 1:r.T_obs
-_filter_valid_range(r::HamiltonFilterResult)    = r.valid_range
-_filter_valid_range(r::BeveridgeNelsonResult)   = 1:r.T_obs
-_filter_valid_range(r::BaxterKingResult)        = r.valid_range
-_filter_valid_range(r::BoostedHPResult)         = 1:r.T_obs
+_filter_valid_range(r::HPFilterResult)              = 1:r.T_obs
+_filter_valid_range(r::HamiltonFilterResult)        = r.valid_range
+_filter_valid_range(r::BeveridgeNelsonFilterResult) = 1:r.T_obs
+_filter_valid_range(r::BaxterKingFilterResult)      = r.valid_range
+_filter_valid_range(r::BoostedHPFilterResult)       = 1:r.T_obs
+_filter_valid_range(r::X13FilterResult)             = 1:r.T_obs
+_filter_valid_range(r::BandpassFilterResult)        = 1:r.T_obs
 
 # =============================================================================
 # Extract component from a filter result
@@ -96,7 +100,7 @@ end
 Apply per-variable filter specifications to a `TimeSeriesData` container.
 
 Each element of `specs` can be:
-- `Symbol` — filter name (`:hp`, `:hamilton`, `:bn`, `:bk`, `:boosted_hp`)
+- `Symbol` — filter name (`:hp`, `:hamilton`, `:beveridge_nelson`, `:baxter_king`, `:boosted_hp`, `:x13`, `:bandpass`)
 - `AbstractFilterResult` — a pre-computed filter result
 - `Tuple{filter, Symbol}` — filter with per-variable component override (e.g., `(:hp, :trend)`)
 - `nothing` — pass-through (no filtering for this variable)
@@ -165,12 +169,12 @@ function apply_filter(d::TimeSeriesData{T}, specs::AbstractVector;
     # Compute common valid range intersection
     common_start = maximum(r.start for r in valid_ranges)
     common_end = minimum(r.stop for r in valid_ranges)
-    common_start > common_end && throw(ArgumentError(
+    common_start > common_end && throw(DataValidationError(
         "No common valid range after filtering. Ranges: $valid_ranges"))
     new_T = common_end - common_start + 1
 
-    # Build aligned data matrix
-    new_data = Matrix{Float64}(undef, new_T, n)
+    # Build aligned data matrix preserving element type T
+    new_data = Matrix{T}(undef, new_T, n)
     for j in 1:n
         if components[j] === nothing
             # Pass-through: use raw data in common range
@@ -180,7 +184,7 @@ function apply_filter(d::TimeSeriesData{T}, specs::AbstractVector;
             vr = valid_ranges[j]
             offset_start = common_start - vr.start + 1
             offset_end = offset_start + new_T - 1
-            new_data[:, j] = components[j][offset_start:offset_end]
+            new_data[:, j] = T.(components[j][offset_start:offset_end])
         end
     end
 
@@ -213,7 +217,7 @@ Variables not in `vars` are passed through unchanged.
 
 # Arguments
 - `d::TimeSeriesData` — input data
-- `spec` — filter symbol (`:hp`, `:hamilton`, `:bn`, `:bk`, `:boosted_hp`) or pre-computed result
+- `spec` — filter symbol (`:hp`, `:hamilton`, `:beveridge_nelson`, `:baxter_king`, `:boosted_hp`, `:x13`, `:bandpass`) or pre-computed result
 
 # Keyword Arguments
 - `component::Symbol=:cycle` — component to extract (`:cycle` or `:trend`)
@@ -233,7 +237,7 @@ d_sel = apply_filter(d, :hp; vars=["GDP", "CPI"], component=:trend)
 """
 function apply_filter(d::TimeSeriesData, spec::Union{Symbol, AbstractFilterResult};
                       component::Symbol=:cycle,
-                      vars::Union{Nothing, Vector{String}, Vector{Int}}=nothing,
+                      vars::Union{Nothing, AbstractVector}=nothing,
                       kwargs...)
     if vars === nothing
         # Apply to all variables
@@ -241,18 +245,9 @@ function apply_filter(d::TimeSeriesData, spec::Union{Symbol, AbstractFilterResul
     else
         # Build specs vector with nothing for non-selected vars
         specs = Vector{Any}(nothing, d.n_vars)
-        if vars isa Vector{String}
-            for v in vars
-                idx = findfirst(==(v), d.varnames)
-                idx === nothing && throw(ArgumentError(
-                    "Variable '$v' not found. Available: $(d.varnames)"))
-                specs[idx] = spec
-            end
-        else  # Vector{Int}
-            for idx in vars
-                1 <= idx <= d.n_vars || throw(BoundsError(d, idx))
-                specs[idx] = spec
-            end
+        for v in vars
+            idx = _resolve_col_index(d, v)
+            specs[idx] = spec
         end
     end
     apply_filter(d, specs; component=component, kwargs...)
@@ -291,10 +286,10 @@ pd_sel = apply_filter(pd, :hp; vars=["GDP"], component=:trend)
 """
 function apply_filter(d::PanelData{T}, spec;
                       component::Symbol=:cycle,
-                      vars::Union{Nothing, Vector{String}, Vector{Int}}=nothing,
+                      vars::Union{Nothing, AbstractVector}=nothing,
                       kwargs...) where {T}
     # Collect filtered group data
-    group_datas = Vector{TimeSeriesData}(undef, d.n_groups)
+    group_datas = Vector{TimeSeriesData{T}}(undef, d.n_groups)
     for g in 1:d.n_groups
         gd = group_data(d, g)
         if spec isa AbstractVector
@@ -304,12 +299,14 @@ function apply_filter(d::PanelData{T}, spec;
         end
     end
 
-    # Reassemble into PanelData
+    # Reassemble into PanelData preserving element type T and time_labels
     total_rows = sum(nobs(gd) for gd in group_datas)
     n_v = d.n_vars
-    new_data = Matrix{Float64}(undef, total_rows, n_v)
+    new_data = Matrix{T}(undef, total_rows, n_v)
     new_group_id = Vector{Int}(undef, total_rows)
     new_time_id = Vector{Int}(undef, total_rows)
+    new_time_labels = d.time_labels === nothing ? nothing :
+        similar(d.time_labels, total_rows)
 
     row = 1
     for g in 1:d.n_groups
@@ -318,6 +315,9 @@ function apply_filter(d::PanelData{T}, spec;
         new_data[row:row+nr-1, :] = gd.data
         new_group_id[row:row+nr-1] .= g
         new_time_id[row:row+nr-1] = gd.time_index
+        if new_time_labels !== nothing
+            new_time_labels[row:row+nr-1] = gd.dates
+        end
         row += nr
     end
 
@@ -342,8 +342,8 @@ function apply_filter(d::PanelData{T}, spec;
         nothing
     end
 
-    PanelData{Float64}(new_data, copy(d.varnames), d.frequency, copy(d.tcode),
-                        new_group_id, new_time_id, new_cohort_id, copy(d.group_names),
-                        d.n_groups, n_v, total_rows, balanced,
-                        copy(d.desc), copy(d.vardesc), copy(d.source_refs))
+    PanelData{T}(new_data, copy(d.varnames), d.frequency, copy(d.tcode),
+                 new_group_id, new_time_id, new_cohort_id, copy(d.group_names),
+                 d.n_groups, n_v, total_rows, balanced,
+                 d.desc, copy(d.vardesc), copy(d.source_refs), new_time_labels)
 end

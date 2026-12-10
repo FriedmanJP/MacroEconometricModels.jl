@@ -1,0 +1,56 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
+"""
+    Presets
+
+Modular library of canonical macroeconomic model archetypes built on the unified
+v2.0 [`Economy`](@ref) / [`AbstractAgentBlock`](@ref MacroEconometricModels.AbstractAgentBlock) / [`EquationBlock`](@ref)
+architecture with shared aggregate blocks and unified parameter storage.
+
+# Available Archetypes
+- Discrete-time HA / HANK / Firm / Intermediary / DCEGM:
+  [`Presets.krusell_smith`](@ref), [`Presets.one_asset_hank`](@ref),
+  [`Presets.two_asset_hank`](@ref), [`Presets.huggett`](@ref),
+  [`Presets.khan_thomas`](@ref), [`Presets.bewley_banks`](@ref),
+  [`Presets.dcegm_retirement`](@ref)
+- Continuous-time HJB-KFE & OLG:
+  [`Presets.continuous_aiyagari`](@ref), [`Presets.kmv_two_asset`](@ref),
+  [`Presets.blanchard_olg`](@ref), [`Presets.lifecycle_olg`](@ref)
+- Representative-Agent DSGE & Rational Inattention:
+  [`Presets.smets_wouters_2007`](@ref), [`Presets.sims_2003`](@ref),
+  [`Presets.luo_2008`](@ref), [`Presets.mackowiak_wiederholt_2009`](@ref)
+"""
+module Presets
+
+import ..MacroEconometricModels:
+    AbstractInformationStructure, FullInformation, Shannon,
+    EquationBlock, Economy, InformationDecl, OptimizeIR, ConstraintIR,
+    SymExpr, parse_symexpr, sym_const, sym_ident,
+    IndividualProblem, HAGrid, IncomeProcess,
+    _crra_utility, _unit_mean_lognormal_income, _huggett_income,
+    _ks_budget, _hank1_budget, _hank2_budget, _hank2_adjustment_cost,
+    DiscreteHAAgentBlock, ContinuousTimeAgentBlock, LifeCycleAgentBlock,
+    DCEGMAgentBlock, LumpyFirmAgentBlock, IntermediaryAgentBlock,
+    CTAiyagari, CTTwoAsset, LifeCycleOLG,
+    _lc_cohort_mass, _lc_labor,
+    DCEGMFirm, dcegm_retirement_model,
+    khan_thomas_example, IntermediarySystem, rouwenhorst, lifecycle_income
+
+include("common.jl")
+include("ha_presets.jl")
+include("ct_olg_presets.jl")
+include("ra_ri_presets.jl")
+
+export krusell_smith, one_asset_hank, two_asset_hank, huggett,
+       khan_thomas, bewley_banks, dcegm_retirement,
+       continuous_aiyagari, kmv_two_asset, blanchard_olg, lifecycle_olg,
+       smets_wouters_2007, sims_2003, luo_2008, mackowiak_wiederholt_2009,
+       cobb_douglas_firm_block, two_asset_firm_block,
+       asset_market_block, bond_market_block, two_asset_market_block,
+       kt_wage_clearing_block, credit_market_block
+
+end # module Presets

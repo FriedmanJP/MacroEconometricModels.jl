@@ -27,6 +27,7 @@ can be overridden without editing source.
 """
 default_abstol(::Type{T}) where {T<:AbstractFloat} = sqrt(eps(T))
 default_abstol(::Type{Float64}) = 1.0e-8
+default_abstol(::Type{T}) where {T<:Integer} = default_abstol(float(T))
 default_abstol(x::AbstractFloat) = default_abstol(typeof(x))
 default_abstol() = default_abstol(Float64)
 
@@ -40,5 +41,6 @@ converges on `abstol` only; NLopt pins `xtol_rel`/`ftol_rel` as documented local
 so this is a documented default for solvers that accept a relative tolerance.
 """
 default_reltol(::Type{T}) where {T<:AbstractFloat} = sqrt(eps(T))
+default_reltol(::Type{T}) where {T<:Integer} = default_reltol(float(T))
 default_reltol(x::AbstractFloat) = default_reltol(typeof(x))
 default_reltol() = default_reltol(Float64)

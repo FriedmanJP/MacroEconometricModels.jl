@@ -40,9 +40,23 @@ function _region_range(io::IOData, r::Integer)
 end
 
 """
-    region_indices(io, region) -> Vector{Int}
+    region_indices(io::IOData, region) -> Vector{Int}
 
-Industry indices belonging to `region` (name or 1-based index).
+Return the 1-based row/column industry indices belonging to `region` in a multi-regional
+Input-Output table.
+
+# Arguments
+- `io::IOData`: single-region or multi-regional Input-Output table container.
+- `region::Union{AbstractString,Integer}`: region name in `io.regions` or 1-based region index.
+
+# Returns
+- `Vector{Int}`: contiguous vector of industry indices for the requested region.
+
+# Throws
+- `ArgumentError`: if `region` is out of bounds or not present in `io.regions`.
+
+# See Also
+[`nregions`](@ref), [`nsectors`](@ref), [`IOData`](@ref)
 """
 function region_indices(io::IOData, region::AbstractString)
     _region_indices(io, region)
@@ -216,15 +230,25 @@ function bilateral_trade(io::IOData{T}, exporter, importer;
         fin = sum(final_by_sec)
         tot = inter + fin
     end
-    (intermediate=Float64(inter), final=Float64(fin), total=Float64(tot),
-     by_sector=Float64.(by_sec))
+    (intermediate=T(inter), final=T(fin), total=T(tot),
+     by_sector=Vector{T}(by_sec))
 end
 
 """
-    gross_exports(io, region) -> Vector
+    gross_exports(io::IOData, region) -> Vector
 
-N-vector of sectoral gross exports of `region` to all other regions
-(intermediate + final). For a single-region table returns zeros.
+Compute the length-`N` vector of sectoral gross exports (intermediate plus final) from
+`region` to all other regions in an MRIO table. Returns a zero vector for single-region tables.
+
+# Arguments
+- `io::IOData`: multi-regional Input-Output table container.
+- `region::Union{AbstractString,Integer}`: exporting region name or 1-based region index.
+
+# Returns
+- `Vector{T}`: sectoral gross exports summed across all destination regions.
+
+# See Also
+[`bilateral_trade`](@ref), [`export_decomposition`](@ref), [`region_indices`](@ref)
 """
 function gross_exports(io::IOData{T}, region) where {T}
     ri = _resolve_region(io, region)
@@ -244,7 +268,7 @@ end
 # ══════════════════════════════════════════════════════════════════════════════
 
 """
-    aggregate(io; region_map=nothing, sector_map=nothing) -> IOData
+    io_aggregate(io; region_map=nothing, sector_map=nothing) -> IOData
 
 Aggregate an [`IOData`](@ref) table over regions and/or sectors.
 
@@ -263,15 +287,15 @@ Column orientation. Aggregation sums flows; coefficients are *not* averaged.
 # Examples
 ```julia
 # Collapse two sectors into one across all regions
-aggregate(io; sector_map=Dict("Agriculture" => "Primary",
-                              "Mining" => "Primary"))
+io_aggregate(io; sector_map=Dict("Agriculture" => "Primary",
+                                 "Mining" => "Primary"))
 # Collapse EU members into one "EU" region
-aggregate(io; region_map=Dict("DEU" => "EU", "FRA" => "EU", "ITA" => "EU"))
+io_aggregate(io; region_map=Dict("DEU" => "EU", "FRA" => "EU", "ITA" => "EU"))
 ```
 """
-function aggregate(io::IOData{T};
-                   region_map=nothing,
-                   sector_map=nothing) where {T}
+function io_aggregate(io::IOData{T};
+                      region_map=nothing,
+                      sector_map=nothing) where {T<:AbstractFloat}
     G = nregions(io)
     ns = _ns_per_region(io)
     n = length(io.x)
@@ -458,15 +482,15 @@ multi-country generalisation.
 - `region` — region name
 - `by_sector` — N-vector of sectoral foreign content in that sector's exports
 """
-struct VerticalSpecialization
-    vs::Float64
-    vs_share::Float64
-    vs1::Float64
-    domestic_content::Float64
-    dc_share::Float64
-    gross_exports::Float64
+struct VerticalSpecialization{T<:AbstractFloat} <: AbstractIOResult
+    vs::T
+    vs_share::T
+    vs1::T
+    domestic_content::T
+    dc_share::T
+    gross_exports::T
     region::String
-    by_sector::Vector{Float64}
+    by_sector::Vector{T}
 end
 
 """
@@ -499,9 +523,9 @@ function vertical_specialization(io::IOData{T}, region=nothing) where {T}
     ge = sum(E)
     if ge == zero(T) || G == 1
         # Single-region: no foreign block in Z → VS = 0
-        return VerticalSpecialization(0.0, 0.0, 0.0, Float64(ge),
-                                      ge == 0 ? 0.0 : 1.0, Float64(ge),
-                                      rname, zeros(Float64, ns))
+        return VerticalSpecialization{T}(zero(T), zero(T), zero(T), T(ge),
+                                         ge == zero(T) ? zero(T) : one(T), T(ge),
+                                         rname, zeros(T, ns))
     end
 
     A = technical_coefficients(io)
@@ -538,14 +562,14 @@ function vertical_specialization(io::IOData{T}, region=nothing) where {T}
     end
 
     dc = ge - vs_total
-    VerticalSpecialization(Float64(vs_total),
-                           ge == 0 ? 0.0 : Float64(vs_total / ge),
-                           Float64(vs1),
-                           Float64(dc),
-                           ge == 0 ? 0.0 : Float64(dc / ge),
-                           Float64(ge),
-                           rname,
-                           Float64.(vs_by_sec))
+    VerticalSpecialization{T}(T(vs_total),
+                              ge == zero(T) ? zero(T) : T(vs_total / ge),
+                              T(vs1),
+                              T(dc),
+                              ge == zero(T) ? zero(T) : T(dc / ge),
+                              T(ge),
+                              rname,
+                              Vector{T}(vs_by_sec))
 end
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -566,24 +590,28 @@ aggregates that sum to gross exports:
 | `pdc` | Pure double counting (two-way intermediate trade) | 6, 9 |
 
 # Fields
-- `dva`, `rdv`, `fva`, `pdc` — scalars
-- `gross_exports` — `dva + rdv + fva + pdc`
-- `vax_ratio` — `dva / gross_exports` (Johnson–Noguera VAX ratio)
-- `region` — region name
-- `terms` — 9-vector of the individual KWW (36) terms (zeros when G < 3 for
-  third-country routes that cannot arise)
-- `by_sector` — `N × 4` matrix of (DVA, RDV, FVA, PDC) by sector of export
+- `dva::T`: domestic value-added absorbed abroad (value-added exports).
+- `rdv::T`: domestic value-added returning home.
+- `fva::T`: foreign value-added embodied in gross exports.
+- `pdc::T`: pure double counting from two-way intermediate trade.
+- `gross_exports::T`: total gross exports (`dva + rdv + fva + pdc`).
+- `vax_ratio::T`: Johnson–Noguera ratio `dva / gross_exports`.
+- `region::String`: exporting region name.
+- `terms::Vector{T}`: 9-vector of individual KWW (36) terms (zeros when `G < 3` for
+  third-country routes that cannot arise).
+- `by_sector::Matrix{T}`: `N × 4` matrix of `(DVA, RDV, FVA, PDC)` by exporting sector.
+- `sectors::Vector{String}`: length-`N` sector labels corresponding to the rows of `by_sector`.
 """
-struct ExportDecomposition
-    dva::Float64
-    rdv::Float64
-    fva::Float64
-    pdc::Float64
-    gross_exports::Float64
-    vax_ratio::Float64
+struct ExportDecomposition{T<:AbstractFloat} <: AbstractIOResult
+    dva::T
+    rdv::T
+    fva::T
+    pdc::T
+    gross_exports::T
+    vax_ratio::T
     region::String
-    terms::Vector{Float64}
-    by_sector::Matrix{Float64}   # N × 4
+    terms::Vector{T}
+    by_sector::Matrix{T}   # N × 4
     sectors::Vector{String}
 end
 
@@ -625,8 +653,8 @@ function export_decomposition(io::IOData{T}, region=nothing) where {T}
     sec_types = _sector_types(io)
 
     if G == 1
-        return ExportDecomposition(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, rname,
-                                   zeros(9), zeros(ns, 4), sec_types)
+        return ExportDecomposition{T}(zero(T), zero(T), zero(T), zero(T), zero(T), zero(T), rname,
+                                      zeros(T, 9), zeros(T, ns, 4), sec_types)
     end
 
     A = technical_coefficients(io)
@@ -806,13 +834,13 @@ function export_decomposition(io::IOData{T}, region=nothing) where {T}
     fva = t[7] + t[8]
     pdc = t[6] + t[9]
 
-    by_sec = hcat(Float64.(dva_sec), Float64.(rdv_sec),
-                  Float64.(fva_sec), Float64.(pdc_sec))
+    by_sec = hcat(Vector{T}(dva_sec), Vector{T}(rdv_sec),
+                  Vector{T}(fva_sec), Vector{T}(pdc_sec))
 
-    ExportDecomposition(Float64(dva), Float64(rdv), Float64(fva), Float64(pdc),
-                        Float64(ge),
-                        ge == 0 ? 0.0 : Float64(dva / ge),
-                        rname, Float64.(t), by_sec, sec_types)
+    ExportDecomposition{T}(T(dva), T(rdv), T(fva), T(pdc),
+                           T(ge),
+                           ge == zero(T) ? zero(T) : T(dva / ge),
+                           rname, Vector{T}(t), by_sec, sec_types)
 end
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -831,29 +859,29 @@ satellite extension.
   (``M · Y^{\\cdot r} + F_Y^{\\cdot r}``)
 - `stressors`, `regions`, `name`
 """
-struct RegionalFootprintResult
-    production::Matrix{Float64}
-    consumption::Matrix{Float64}
+struct RegionalFootprintResult{T<:AbstractFloat} <: AbstractIOResult
+    production::Matrix{T}
+    consumption::Matrix{T}
     stressors::Vector{String}
     regions::Vector{String}
     name::String
 end
 
-# `footprint(io, name; by=:region)` lives in environmental.jl and dispatches here.
-function _footprint_by_region(io::IOData{T}, name::AbstractString) where {T}
+# `io_footprint(io, name; by=:region)` lives in environmental.jl and dispatches here.
+function _footprint_by_region(io::IOData{T}, name::AbstractString) where {T<:AbstractFloat}
     ext = _get_ext(io, name)
     G = nregions(io)
     n_s = size(ext.F, 1)
     L = leontief_inverse(io)
     M = ext.S * L                                 # stressor × industry
 
-    production = zeros(Float64, n_s, G)
-    consumption = zeros(Float64, n_s, G)
+    production = zeros(T, n_s, G)
+    consumption = zeros(T, n_s, G)
 
     for r in 1:G
         Ir = _region_range(io, r)
         # Production-based: direct F on industries of region r
-        production[:, r] .= Float64.(vec(sum(ext.F[:, Ir]; dims=2)))
+        production[:, r] .= T.(vec(sum(ext.F[:, Ir]; dims=2)))
 
         # Consumption-based: M · (final demand absorbed in r) + F_Y for dest r
         y_r = zeros(T, length(io.x))
@@ -867,25 +895,19 @@ function _footprint_by_region(io::IOData{T}, name::AbstractString) where {T}
             # (no true destination split). Global sum still matches.
             y_r[Ir] .= vec(sum(io.Y[Ir, :]; dims=2))
             if size(ext.F_Y, 2) == size(io.Y, 2)
-                # Split F_Y proportional to region's share of total FD mass
-                # — for single-region this is exact; for multi without block
-                # we put all F_Y on region 1 only if G>1? Better: split by
-                # producer region's FD row mass.
                 FY_r = zeros(T, n_s)
-                # Approximate: attribute F_Y columns proportionally to each
-                # region's share of total final demand.
                 tot_fd = sum(io.Y)
                 reg_fd = sum(io.Y[Ir, :])
-                share = tot_fd == 0 ? zero(T) : reg_fd / tot_fd
+                share = tot_fd == zero(T) ? zero(T) : reg_fd / tot_fd
                 FY_r .= vec(sum(ext.F_Y; dims=2)) .* share
             else
                 FY_r = zeros(T, n_s)
             end
         end
-        consumption[:, r] .= Float64.(vec(M * y_r) .+ FY_r)
+        consumption[:, r] .= T.(vec(M * y_r) .+ FY_r)
     end
 
-    RegionalFootprintResult(production, consumption,
-                            copy(ext.stressors), copy(io.regions),
-                            String(name))
+    RegionalFootprintResult{T}(production, consumption,
+                               copy(ext.stressors), copy(io.regions),
+                               String(name))
 end

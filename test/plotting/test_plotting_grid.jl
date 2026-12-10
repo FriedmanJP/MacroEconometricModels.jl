@@ -29,7 +29,7 @@ const MEM = MacroEconometricModels
         rng = Xoshiro(8801)
         sim = dgp_var(rng; T=150)
         m = estimate_var(sim.Y, 1)
-        r = irf(m, 8; ci_type=:none)
+        r = irf(m, 8; ci_method=:none)
 
         # 3 variables, 1 shock: default ncols = min(3, 3) = 3 -> 33%
         p_1shock = plot_result(r; shock=1)
@@ -68,7 +68,7 @@ const MEM = MacroEconometricModels
         rng = Xoshiro(8803)
         sim = dgp_var(rng; T=150)
         m = estimate_var(sim.Y, 1)
-        r = irf(m, 8; ci_type=:none, shock_names=["Shock 1", "Shock 2", "Shock 3"])
+        r = irf(m, 8; ci_method=:none, shock_names=["Shock 1", "Shock 2", "Shock 3"])
 
         p = plot_result(r)
         check_plot(p)
@@ -157,8 +157,9 @@ const MEM = MacroEconometricModels
         oirf = OccBinIRF{Float64}(
             zeros(15, 3),
             zeros(15, 3),
-            falses(15),
+            zeros(Int, 15, 1),
             ["output", "inflation", "rate"],
+            "shock",
         )
 
         # 3 variables default to min(3, 3) = 3 columns
@@ -187,12 +188,32 @@ const MEM = MacroEconometricModels
         @test_throws ArgumentError plot_result(oirf; var="nonexistent")
         @test_throws ArgumentError plot_result(oirf; var=99)
 
-        # OccBinSolution contract
+        # OccBinSolution contract (canonical constructor)
+        osol_vars = ["c", "k"]
+        osol_syms = Symbol[:c, :k]
+        osol_spec = MacroEconometricModels._CompiledSpec{Float64,MacroEconometricModels._NoAgents}(
+            osol_syms, Symbol[], Symbol[], Dict{Symbol,Float64}(),
+            2, 0, 0,
+            MacroEconometricModels._NamedEquation[], Function[],
+            0, Int[],
+            osol_syms, MacroEconometricModels._NamedEquation[],
+            2, 0,
+            false, 0, 0, false,
+            nothing, zeros(Float64, 2), osol_vars,
+            nothing, nothing, nothing, Symbol[],
+            NamedTuple(),
+            nothing, nothing, nothing,
+        )
         osol = OccBinSolution{Float64}(
             zeros(20, 2),
             zeros(20, 2),
-            falses(20),
-            ["c", "k"],
+            zeros(2),
+            zeros(Int, 20, 1),
+            true,
+            1,
+            osol_spec,
+            osol_vars,
+            OccBinConstraint{Float64}[],
         )
 
         # 2 variables default to 2 columns
@@ -215,7 +236,7 @@ const MEM = MacroEconometricModels
         rng = Xoshiro(8807)
         sim = dgp_var(rng; T=150)
         m = estimate_var(sim.Y, 1)
-        r = irf(m, 8; ci_type=:none)
+        r = irf(m, 8; ci_method=:none)
 
         p3 = plot_result(r; ncols=3)
         p1 = plot_result(r; ncols=1)
@@ -258,7 +279,7 @@ const MEM = MacroEconometricModels
         rng = Xoshiro(8808)
         sim = dgp_var(rng; T=150)
         m = estimate_var(sim.Y, 1)
-        r = irf(m, 8; ci_type=:none)
+        r = irf(m, 8; ci_method=:none)
         p = plot_result(r)
 
         # Fragment must guard D3 load against duplicate re-evaluation
@@ -287,7 +308,7 @@ const MEM = MacroEconometricModels
         rng = Xoshiro(8809)
         sim = dgp_var(rng; T=150)
         m = estimate_var(sim.Y, 1)
-        r = irf(m, 8; ci_type=:none)
+        r = irf(m, 8; ci_method=:none)
 
         p1 = plot_result(r; var=1, shock=1, title="Plot 1")
         p2 = plot_result(r; var=2, shock=2, title="Plot 2")

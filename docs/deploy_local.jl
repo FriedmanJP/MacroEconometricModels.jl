@@ -1,7 +1,12 @@
 #!/usr/bin/env julia
-# Manual gh-pages deployment. Since v0.6.x the docs are NOT built in GitHub Actions
-# (Documentation.yml was removed 2026-07-10 — remote compilation was too slow); this
-# script builds the site locally and pushes it to gh-pages.
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+#
+# gh-pages documentation deployment (used locally and by .github/workflows/Docs.yml
+# with --skip-build for automated main -> dev/ and tag v* -> release deployment).
 #
 # Usage:
 #   julia --project=docs docs/deploy_local.jl                    # build + deploy dev/
@@ -11,7 +16,7 @@
 #
 # Before deploying:
 #   julia --project=docs docs/generate_plots.jl            # if plotting code changed
-#   julia --project=docs docs/verify_examples.jl --all     # CI no longer verifies examples
+#   julia --project=docs docs/build_cache.jl --verify      # verify all executable blocks
 
 const DOCS = @__DIR__
 const ROOT = normpath(joinpath(DOCS, ".."))

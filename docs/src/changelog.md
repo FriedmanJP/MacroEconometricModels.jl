@@ -1,8 +1,108 @@
-# [Changelog / What's New](@id changelog)
+# [Changelog](@id changelog)
 
 Release highlights for MacroEconometricModels.jl, newest first. This is a highlights-level summary of
 each release, not a commit-by-commit log. Versions marked with correctness fixes changed numerical
 output, not just documentation.
+
+---
+
+## v2.0.0
+
+Major architectural, DSL, API, test, and documentation overhaul (`#996`), elevating the package
+to **Julia 1.13+**, a clean **11-pillar source and test layout**, a **zero-`[weakdeps]` core
+solver guarantee**, a **domain-agnostic equilibrium DSL and compiler**, a **100% verb-first API
+grammar**, **isolated multi-process testing**, and a **single-theme AEA econometric manual with 11-pillar
+API reference**. Breaking changes from `v1.x` are documented in full in
+[Release v2.0.0 Migration Guide](@ref migration_v2) and
+[Structural v2.0.0 Migration Cookbook](@ref dsge_migration_v2).
+
+**Julia 1.13+ Modernization, Concurrency & Zero-Weakdep Core (`#986`–`#995`)**
+
+- **Minimum Julia `1.13` & Native Primitives**: Raised `[compat] julia = "1.13"`, adopted
+  `Base.ScopedValues` for nested-parallelism (`_IN_PARALLEL_REGION`) and structured logging
+  guards, `:greedy` dynamic work-stealing with thread-count-invariant `Xoshiro` sub-seeding
+  (`1T == NT`), `Base.OncePerProcess` and `Base.Lockable` caches, and Julia `public` contract
+  declarations (`MacroEconometricModels.serial_fields`, `MacroEconometricModels.serial_construct`,
+  `MacroEconometricModels.X13`).
+- **Zero-`[weakdeps]` Core Solver Guarantee**: Built-in pure-Julia Powell Dogleg trust-region
+  steady-state solver (`_dogleg_solve` with OpenBLAS column-pivoted QR) and modular
+  `MadNLPCore` (`0.12+`) + `SuiteSparse` `UmfpackSolver` ensure every core econometric and
+  structural solver runs out of the box with zero optional weak dependencies installed.
+  `NonlinearSolve`, `JuMP` + `Ipopt`, `JuMP` + `PATHSolver`, `XLSX`, and `ZipFile` live
+  strictly in `[weakdeps]` + `ext/`.
+
+**11-Pillar Architecture, Math Kernels, Serialization v2 & Infrastructure (`#994`, `#1008`–`#1012`)**
+
+- **11-Pillar `src/` Taxonomy**: Reorganized `src/` into 11 domain pillars: `core`, `math`,
+  `data`, `timeseries`, `multivariate`, `regression`, `teststat`, `structural`, `io`,
+  `reporting`, and `plotting`, with centralized `src/exports.jl` and explicit cross-pillar
+  include ordering.
+- **Unified `src/math/` Kernels**: Consolidated pure-Julia Kalman filter/RTS smoother, Dogleg
+  nonlinear root-finder, `Optim` facade, Gauss–Hermite/Gauss–Legendre quadrature, HAC/LRV
+  estimators, and rational-inattention linear algebra.
+- **JLD2 Serialization Format v2 & `ReproManifest` v2**: Upgraded `save_model`/`load_model` to
+  `SERIALIZATION_FORMAT_VERSION = 2` with per-payload SHA-256 digests and `ReproManifest` v2
+  provenance metadata; standardized symmetric `report([io], x)` across `:text`, `:latex`, and
+  `:html` alongside universal `Tables.jl` sources.
+
+**Unified Verb-First API Grammar & Breaking Removals (`#993`, `#1012`, `#1023`–`#1028`)**
+
+- **Verb-First Naming Across All Action Families**: Standardized estimation (`estimate_*`),
+  identification (`identify_*`), selection (`select_*`), hypothesis testing (`test_*`),
+  time-series filtering (`filter_*`), panel models (`estimate_panel_*`), count regression
+  (`estimate_negbin`), simulators (`dgp_*`), and input-output operations (`io_*`).
+- **Pure Generic Post-Estimation Dispatch**: Replaced model-prefixed post-estimation wrappers
+  with multiple-dispatch generics `irf`, `fevd`, `historical_decomposition`, `forecast`, and
+  `nowcast`, standardized lowercase `Symbol` option tokens and canonical keyword names (`alpha`,
+  `lags`, `horizon`, `reps`, `rng`, `cov_type`, `max_iter`, `tol`), and removed deprecated
+  `v1.x` aliases (see [Upgrading to v2.0.0](@ref migration_v2)).
+
+**Domain-Agnostic Structural Macro DSL, Compiler & Empirical Layer (`#997`–`#1002`, `#1031`)**
+
+- **Dual-Surface Grammar & Zero-`eval` Compiler**: Replaced the legacy v1 `@dsge` / `ModelSpec`
+  pipeline with `@block`, `@model`, `@agent`, and `Economy` DAG composition, symbolic auto-FOCs
+  via `@optimize`, mathematical expectations (`𝔼[...]`), complementarity (`⟂`), pre-GE
+  information structures (`FullInformation`, `Shannon`, `StickyInformation`,
+  `CognitiveDiscounting`, `NoisyChannel`), open capability traits (`has_capability`), and
+  closure-free `TapeKernel` / `PackedKernel` bytecode lowering.
+- **Typed Solvers, `Presets` Library & Orthogonal Empirical Layer**: Unified `steady_state`,
+  `solve`, and `transition` across perturbation, global, constrained, OccBin, HA (SSJ, Reiter,
+  Krusell–Smith, DCEGM, Winberry), OLG, continuous-time HJB–KFE, and Rational Inattention
+  models; shipped canonical archetypes in `MacroEconometricModels.Presets`; and introduced
+  orthogonal `@observe`, `@priors`, and `EstimationProblem` workflows (see
+  [v1 to v2 Migration Cookbook](@ref dsge_migration_v2)).
+
+**Isolated Multi-Process Test Architecture (`#1018`–`#1022`)**
+
+- Migrated the entire test suite to `ParallelTestRunner.jl` per-file sandboxed workers mirroring
+  all 11 `src/` pillars across `:unit`, `:integration`, and `:slow` tiers, backed by a shared
+  synthetic fixture library and automated `testrule.md` hygiene lint (`hygiene_lint.jl`).
+
+**Documentation Manual, Theme, Build Pipeline & Audit Fixes (`#1013`–`#1017`, `#1032`–`#1039`)**
+
+- **53-Page Manual & 11-Pillar API Reference**: Rewrote the documentation into Parts I–IX
+  aligned with the 11 pillars, replaced legacy API files with a 1-to-1 11-pillar API reference
+  (`Private = false` on 100% of `@autodocs` plus explicit `public` sections), and completed a
+  site-wide docstring constitution sweep across all `src/` pillars (`docs/lint_docs.jl --strict`
+  = `0` violations).
+- **Minimalist C1 Theme, Native `PX` SVGs & Content-Addressed Cache**: Replaced inline D3 plots
+  with lossless light/dark pure-Julia `PX` SVGs (`< 3 MB` total), shipped a WCAG 2.1 AA/AAA
+  CSS-variable light/dark theme (`< 250` lines, zero `!important`), added `docs/build_cache.jl`
+  parallel incremental caching (`< 90 s` cold, `< 20 s` incremental), and restored automated
+  `Docs.yml` CI verification.
+- **Plotting Engine/Domain Audit & Structural LP Bootstrap Fixes (`#1032`–`#1039`)**: Hardened
+  all 12 D3 `showTip` tooltips with `escHtml`, JSON-escaped keys/string literals, and normalized
+  control whitespace in SVG `<text>` (`#1039`); added per-panel SVG `<clipPath>` guards and
+  histogram KDE/`:x` reference-line domains (`#1032`); fixed near-zero/tight-baseline/scientific
+  ticks, tick density, and integer bar categories (`#1033`); added wrapped plot-box-centered
+  panel titles and rotated y-label overflow guards (`#1034`); overhauled heatmaps (conditional
+  missing swatch, compact aspect ratios, row striding, discrete `DeterminacyMap`, dark
+  sequential LUT, `#1035`); unified mixed multi-panel frames, 4-sided `:box` inward ticks,
+  figure/per-column legend deduplication, dark-mode title contrast, and stacked-area gridline
+  z-order (`#1036`); eliminated literal `NaN` and raw snake_case tokens across domain plotters
+  (`#1037`); and replaced `estimate_structural_lp`'s raw-`Y` moving-block splice with a
+  dependence-preserving VAR residual sieve/wild bootstrap excluding failed draws from quantiles
+  (`#1038`).
 
 ---
 
@@ -254,13 +354,13 @@ econometric conventions while making every interval across estimators, `confint`
 ## v1.1.1
 
 License compliance and solver dependency release (closes `#930`–`#933`), updating the package
-license from `GPL-3.0-or-later` to `GPL-3.0-only` and removing GPL-incompatible binaries and
+license from the `-or-later` GPL-3.0 variant to `GPL-3.0-only` and removing GPL-incompatible binaries and
 commercial dataset series from default redistribution with zero performance regression.
 
 **Changed**
 
 - **License (`GPL-3.0-only`)**: Updated package license notices and source headers from
-  `GPL-3.0-or-later` to GNU General Public License v3.0 (`GPL-3.0-only`).
+  the `-or-later` GPL-3.0 variant to GNU General Public License v3.0 (`GPL-3.0-only`).
 - **Constrained DSGE NLP Solver (`#930`)**: Demoted `Ipopt` (`Ipopt_jll` EPL-2.0 without active
   Exhibit A Secondary Licenses; `MUMPS_seq_jll` CeCILL-C) from `[deps]` to `[weakdeps]`
   (`ext/MacroEconometricModelsIpoptExt.jl`), removing 10 transitive C/Fortran JLLs from default
@@ -362,7 +462,7 @@ standard errors (`#901`).
   multi-block attention allocation and sequence-space RI Jacobian (`solve_mw_attention`,
   `rational_inattention_jacobian`, `#921`), Matějka–McKay (2015) and Caplin–Dean–Leahy
   (2019) discrete-choice RI (`solve_ri_discrete`, `ri_iia_diagnostic`, `estimate_ri_logit`,
-  `#922`), and the dedicated [Rational Inattention](@ref rational_inattention_page) documentation guide (`#923`).
+  `#922`), and dedicated Rational Inattention documentation ([Linear-Quadratic-Gaussian Attention](@ref lqg_rational_inattention), `#923`).
 - **Ecosystem Integration (`#891`, `#892`, `#900`, `#908`, `#915`, `#923`)**: 45 new
   1-arg `plot_result` interactive D3.js dispatches across all five series (277 total),
   complete `Tables.jl` / `long_table` support across all 48 new result structs, versioned
@@ -646,7 +746,7 @@ Patch on the `0.9` series: `save_model` / `load_model` for every result type (DS
 
 - `@float_fallback` throws `MethodError` instead of overflowing when no concrete method exists (`#758`).
 - Persistence documentation, the executed-code caveat, the named-function / `CRRAUtility` requirement, and the saveable-type table (`#771`, `#788`).
-- Dynare/HA solve-equality serialization suite and committed v1 fixtures (`#770`).
+- `Dynare`/HA solve-equality serialization suite and committed v1 fixtures (`#770`).
 - Module-split serialization tests, report/plot equivalence helpers, and the completeness flip (`#787`).
 
 ---
@@ -919,7 +1019,7 @@ numbers change** --- see the correctness notes below.
 
 **New**
 
-- **Count-data regression** (`#427`, EV-19): `estimate_poisson` (IRLS on the log link,
+- **Count-data regression** (`#427`, `EV-19`): `estimate_poisson` (IRLS on the log link,
   Gourieroux--Monfort--Trognon pseudo-ML sandwich standard errors by default) and
   `estimate_nbreg` (Negative-Binomial-2, fit jointly in ``(\beta, \log\alpha)``), with
   `dispersion_test` (Cameron--Trivedi 1990), `incidence_rate_ratio`, marginal effects,
@@ -974,7 +1074,7 @@ numbers change** --- see the correctness notes below.
 Documentation-only patch. No public API or numerical changes.
 
 - **API reference completed**: added `@docs`/`@autodocs` coverage for the v0.7.0
-  EViews-parity and new-module exports --- extended GARCH (IGARCH/CGARCH/APARCH/FIGARCH/
+  `EViews`-parity and new-module exports --- extended GARCH (IGARCH/CGARCH/APARCH/FIGARCH/
   FIEGARCH, GARCH-MIDAS diagnostics), multivariate GARCH, single-equation & panel
   cointegrating regression, SUR/3SLS, ARDL/NARDL/PMG, penalized/robust/Tobit/Heckman
   regression, MIDAS, ARFIMA, nonlinear & state-space forecast methods, and the
@@ -989,7 +1089,7 @@ Documentation-only patch. No public API or numerical changes.
 Major feature release. Breaking (0.6 to 0.7): a large new exported API surface, and `JuMP` + `Ipopt`
 are now full dependencies.
 
-- **EViews-parity series** (EV-01--EV-40): nine new modules --- MIDAS (`src/midas`), ARDL/NARDL + panel
+- **`EViews`-parity series** (`EV-01`--`EV-40`): nine new modules --- MIDAS (`src/midas`), ARDL/NARDL + panel
   ARDL (`src/ardl`), single-equation & panel cointegrating regression (`src/cointreg`), SUR/3SLS
   (`src/system`), multivariate GARCH CCC/DCC/BEKK (`src/mgarch`), nonlinear time series
   (threshold/SETAR, STAR/LSTR, Markov-switching; `src/nonlinear`), nonparametric density/regression
@@ -1001,7 +1101,7 @@ are now full dependencies.
   root, Dumitrescu-Hurlin, long-run variance).
 - **DSGE Bayesian diagnostics**: posterior mode + Laplace/bridge-sampling marginal likelihood, MCMC
   convergence diagnostics (rank-normalized R-hat, bulk/tail ESS, Geweke), Iskrev identification
-  tests, prior/posterior predictive checks, sampler parameter transforms, and Dynare prior shims.
+  tests, prior/posterior predictive checks, sampler parameter transforms, and `Dynare` prior shims.
 - **Reproducibility & serialization**: `ReproManifest`/`reproduce` and versioned
   `save_model`/`load_model` (JLD2 weak-dependency backend).
 - **Tables.jl integration** for result types and **structured logging** replacing bare `println`.
@@ -1014,9 +1114,9 @@ are now full dependencies.
 
 Documentation content and architecture, plus test-suite quality. No public API changes.
 
-- New [Getting Started](@ref getting_started_page) tutorial and [Choosing a Method](@ref
-  method_guide_page) decision-table router.
-- New narrative pages: [GMM & SMM](@ref gmm_page), [Notation](@ref notation),
+- New [First Empirical Workflow](@ref first_workflow) tutorial and [Method Selection Guide](@ref
+  choosing_a_model) decision-table router.
+- New narrative pages: [Generalized Method of Moments](@ref gmm), [Simulated Method of Moments](@ref smm), [Notation](@ref notation),
   [Bibliography](@ref bibliography),
   [How to Cite](@ref citation), and this changelog.
 - API reference split into per-domain pages with an auto-generated type hierarchy; every exported
@@ -1039,48 +1139,48 @@ Display quality: publication-grade `report()`/`table()` output.
 
 ## v0.6.5
 
-Heterogeneous-agent DSGE rebuild plus reliability and QA hardening (issue #380).
+Heterogeneous-agent DSGE rebuild plus reliability and QA hardening (issue `#380`).
 
 ---
 
 ## v0.6.4
 
-Solver and filter correctness fixes (issue #378). Numerical output changed for affected estimators.
+Solver and filter correctness fixes (issue `#378`). Numerical output changed for affected estimators.
 
 ---
 
 ## v0.6.3
 
-README and plotting-asset refresh (issue #377).
+README and plotting-asset refresh (issue `#377`).
 
 ---
 
 ## v0.6.2
 
-Stage-4 Bayesian DSGE estimation validity (issues #128--#150, #376). Correctness fixes to the
+Stage-4 Bayesian DSGE estimation validity (issues `#128`--`#150`, `#376`). Correctness fixes to the
 posterior samplers, not documentation only.
 
 ---
 
 ## v0.6.1
 
-Phase-0 correctness criticals and test-runner restructure (issue #375). Numerical output changed for
+Phase-0 correctness criticals and test-runner restructure (issue `#375`). Numerical output changed for
 the affected methods.
 
 ---
 
 ## v0.6.0
 
-[Input-Output Analysis](@ref io_page) module (issue #374): the [`IOData`](@ref) container,
+[Input-Output Analysis](@ref leontief_demand) module (issue `#374`): the [`IOData`](@ref) container,
 Leontief/Ghosh models, multipliers/linkages/SDA/extraction, environmental extensions,
-Baqaee-Farhi (2019), and the pymrio-style MRIO downloaders.
+Baqaee-Farhi (2019), and the `pymrio`-style MRIO downloaders.
 
 ---
 
 ## v0.5.1
 
-Continuous-time and life-cycle heterogeneous-agent methods: [Continuous Time](@ref dsge_continuous)
-(HJB / Kolmogorov-Forward), [Overlapping Generations](@ref dsge_olg) (Blanchard 1985 perpetual youth),
+Continuous-time and life-cycle heterogeneous-agent methods: [Continuous-Time HJB-KFE Economies](@ref continuous_time_ha) and [Perpetual-Youth OLG Models](@ref perpetual_youth_olg)
+(HJB / Kolmogorov-Forward and Blanchard 1985 perpetual youth),
 and the Huggett (1993) pure-exchange example.
 
 ---
@@ -1089,12 +1189,12 @@ and the Huggett (1993) pure-exchange example.
 
 Heterogeneous-agent DSGE and higher-order analysis.
 
-- [Heterogeneous Agent DSGE](@ref dsge_ha): SSJ (Auclert et al. 2021), Reiter (2009), and
+- [Sequence-Space General Equilibrium](@ref sequence_space_jacobian): SSJ (Auclert et al. 2021), Reiter (2009), and
   Krusell-Smith (1998) solvers; EGM/VFI individual solvers; Young (2010) histogram.
-- Dynare replication suite (22 models); order ``\geq 2`` unconditional FEVD.
-- Pre-linearized models via `model(linear=true)`; [Linear Solution Methods](@ref dsge_linear) rewrite
+- `Dynare` replication suite (22 models); order ``\geq 2`` unconditional FEVD.
+- Pre-linearized models via `model(linear=true)`; [First-Order Linear Perturbation](@ref first_order_perturbation) rewrite
   on a companion-QZ core.
-- [X-13ARIMA-SEATS](@ref x13_page) coverage.
+- [Seasonal Adjustment](@ref seasonal_adjustment) coverage.
 
 ---
 

@@ -1,3 +1,9 @@
+# MacroEconometricModels.jl
+# Copyright (C) 2025-2026 Wookyung Chung <chung@friedman.jp>
+#
+# This file is part of MacroEconometricModels.jl.
+# Licensed under GPL-3.0-only. See LICENSE for details.
+
 using Test, MacroEconometricModels, LinearAlgebra
 using MacroEconometricModels: nsectors, nregions, _parse_icio_csv_text, _parse_wiod_matrix
 
@@ -77,42 +83,15 @@ end
 end
 
 @testset "parse_icio directory selection + errors" begin
-    dir = mktempdir()
-    cp(joinpath(FIX, "icio_toy_2010.csv"), joinpath(dir, "ICIO2016_2010.csv"))
-    io = parse_icio(dir; year=2010, check=false)
-    @test io.year == 2010
-    @test nregions(io) == 2
-
-    @test_throws ArgumentError parse_icio(dir)  # year required
-    @test_throws ArgumentError parse_icio(joinpath(dir, "missing.csv"))
-    @test_throws ArgumentError parse_icio(joinpath(dir, "x.foo"))
-end
-
-@testset "parse_icio zip (ZipFile extension)" begin
-    if Base.find_package("ZipFile") === nothing
-        @test_broken false
-    else
-        @eval using ZipFile
-        ext = Base.get_extension(MacroEconometricModels, :MacroEconometricModelsZipFileExt)
-        @test ext !== nothing
-
-        dir = mktempdir()
-        zp = joinpath(dir, "ICIO_v2016_2010.zip")
-        csv = read(joinpath(FIX, "icio_toy_2010.csv"), String)
-        w = ZipFile.Writer(zp)
-        f = ZipFile.addfile(w, "ICIO2016_2010.csv")
-        print(f, csv)
-        close(w)
-
-        io = parse_icio(zp; year=2010, check=true)
+    mktempdir() do dir
+        cp(joinpath(FIX, "icio_toy_2010.csv"), joinpath(dir, "ICIO2016_2010.csv"))
+        io = parse_icio(dir; year=2010, check=false)
+        @test io.year == 2010
         @test nregions(io) == 2
-        @test io.x ≈ [38.0, 45.0, 48.0, 36.0]
 
-        # Explicit member=
-        io2 = parse_icio(zp; member="ICIO2016_2010.csv", check=false)
-        @test io2.Z ≈ io.Z
-
-        @test_throws ArgumentError parse_icio(zp; member="nope.csv")
+        @test_throws ArgumentError parse_icio(dir)  # year required
+        @test_throws ArgumentError parse_icio(joinpath(dir, "missing.csv"))
+        @test_throws ArgumentError parse_icio(joinpath(dir, "x.foo"))
     end
 end
 
@@ -197,56 +176,35 @@ end
     @test occursin("million", lowercase(io.unit)) || occursin("US", io.unit)
 
     @test region_block(io, "USA", "CHN") ≈ [1.0 0.0; 0.0 1.0] atol=1e-12
+
+    # Invalid names= throws ArgumentError (API-05)
+    @test_throws ArgumentError _parse_wiod_matrix(A; year=2010, last_interind_code="c2", names=:bogus)
+    @test MacroEconometricModels._wiod_year_from_name("wiot09_row_apr12.xlsx") == 2009
+    @test MacroEconometricModels._wiod_year_from_name("wiot10.xlsx") == 2010
 end
 
-@testset "parse_wiod xlsx (XLSX extension)" begin
-    if Base.find_package("XLSX") === nothing
-        @test_broken false
-    else
-        @eval using XLSX
-        ext = Base.get_extension(MacroEconometricModels, :MacroEconometricModelsXLSXExt)
-        @test ext !== nothing
-
-        dir = mktempdir()
-        xp = joinpath(dir, "wiot10_row_toy.xlsx")
-        A = _wiod_toy_matrix()
-        XLSX.openxlsx(xp, mode="w") do xf
-            s = xf[1]
-            XLSX.rename!(s, "WIOT")
-            for i in 1:size(A, 1), j in 1:size(A, 2)
-                v = A[i, j]
-                (v === missing || v === nothing) && continue
-                s[i, j] = v
-            end
-        end
-
-        io = parse_wiod(xp; year=2010, last_interind_code="c2", check=true)
-        @test nregions(io) == 2
-        @test io.x ≈ [38.0, 45.0, 48.0, 36.0] atol=1e-12
-
-        # Directory + year selection
-        io2 = parse_wiod(dir; year=2010, last_interind_code="c2", check=false)
-        @test io2.Z ≈ io.Z
-
-        @test MacroEconometricModels._wiod_year_from_name("wiot09_row_apr12.xlsx") == 2009
-        @test MacroEconometricModels._wiod_year_from_name("wiot10.xlsx") == 2010
-
-        @test_throws ArgumentError parse_wiod(dir)  # year required
-        @test_throws ArgumentError parse_wiod(joinpath(dir, "nope.xlsx"))
-    end
-end
-
-@testset "parse_wiod / parse_icio error stubs without optional packages" begin
-    # Zip path without ZipFile loaded → actionable error from _zip_member_names
-    # (only when the extension is not already active from a prior testset).
-    if Base.get_extension(MacroEconometricModels, :MacroEconometricModelsZipFileExt) === nothing
-        dir = mktempdir(); zp = joinpath(dir, "t.zip"); touch(zp)
-        err = try
+@testset "parse_wiod / parse_icio error stubs without optional packages (#1022)" begin
+    @test Base.get_extension(MacroEconometricModels, :MacroEconometricModelsZipFileExt) === nothing
+    @test Base.get_extension(MacroEconometricModels, :MacroEconometricModelsXLSXExt) === nothing
+    mktempdir() do dir
+        zp = joinpath(dir, "t.zip"); touch(zp)
+        err_zip = try
             parse_icio(zp)
+            nothing
         catch e
             e
         end
-        @test err isa ArgumentError
-        @test occursin("ZipFile", sprint(showerror, err))
+        @test err_zip isa ArgumentError
+        @test occursin("ZipFile", sprint(showerror, err_zip))
+
+        xp = joinpath(dir, "t.xlsx"); touch(xp)
+        err_xlsx = try
+            parse_wiod(xp)
+            nothing
+        catch e
+            e
+        end
+        @test err_xlsx isa ArgumentError
+        @test occursin("XLSX", sprint(showerror, err_xlsx))
     end
 end

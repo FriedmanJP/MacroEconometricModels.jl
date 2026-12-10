@@ -30,7 +30,7 @@ function _lint_plot_source(filename::AbstractString, text::AbstractString)::Vect
 
     for (lineno, line) in enumerate(eachsplit(text, '\n'))
         code_part = replace(line, r"#.*$" => "")
-        if bname != "render.jl"
+        if !(bname in ("render.jl", "render_core.jl", "render_charts.jl"))
             if occursin(r"\bfunction\s+_render_[A-Za-z0-9_]*_js\b", code_part)
                 push!(violations, "$bname:$lineno: _render_*_js defined outside render.jl")
             end
@@ -113,14 +113,21 @@ end
 @testset "PDES-07 plotrule.md Lint Gate (#969)" begin
     rng = Xoshiro(969)
 
-    @testset "Source invariants across all src/plotting/*.jl" begin
-        plot_dir = normpath(joinpath(@__DIR__, "..", "..", "src", "plotting"))
-        jl_files = sort([f for f in readdir(plot_dir) if endswith(f, ".jl")])
+    @testset "Source invariants across all src/plotting/**/*.jl" begin
+        plot_dir = joinpath(dirname(TEST_ROOT), "src", "plotting")
+        jl_files = String[]
+        for (root, _, files) in walkdir(plot_dir)
+            for f in files
+                endswith(f, ".jl") && push!(jl_files, joinpath(root, f))
+            end
+        end
+        sort!(jl_files)
         @test !isempty(jl_files)
         all_violations = String[]
-        for f in jl_files
-            txt = read(joinpath(plot_dir, f), String)
-            append!(all_violations, _lint_plot_source(f, txt))
+        for path in jl_files
+            rel = replace(relpath(path, plot_dir), '\\' => '/')
+            txt = read(path, String)
+            append!(all_violations, _lint_plot_source(rel, txt))
         end
         @test isempty(all_violations)
     end
@@ -137,8 +144,8 @@ end
             [0.1, 0.5, 0.4, 0.3], [0.1, 0.1, 0.1, 0.1],
             [-0.1, 0.3, 0.2, 0.1], [0.3, 0.7, 0.6, 0.5], [-2, 0, 1, 2], -1,
             nothing, nothing, 0.35, 0.05, 500, 50, 25, 25, :twfe,
-            "y", "d", :notyettreated, :unit, 0.95, nothing)
-        nc_mod = nowcast_dfm(randn(rng, 20, 3), 2, 1; r=1, p=1)
+            "y", "d", :notyettreated, :unit, 0.95, nothing, :universal, fill(false, 4), "y", nothing)
+        nc_mod = estimate_nowcast_dfm(randn(rng, 20, 3), 2, 1; r=1, p=1)
         nr = nowcast(nc_mod)
         tvp = TVPVARPosterior{Float64}(
             0.05 .* randn(rng, 6, 20, 6), 0.05 .* randn(rng, 6, 20, 1),
@@ -154,10 +161,10 @@ end
             plot_result(fevd(vd, 6)),
             plot_result(historical_decomposition(vd, 20); var=1),
             plot_result(forecast(vd, 4); history=vd.Y, n_history=10),
-            plot_result(hp_filter(Y[:, 1])),
+            plot_result(filter_hp(Y[:, 1])),
             plot_result(reg; view=:diagnostics),
             plot_result(did),
-            plot_result(multipliers(io_w)),
+            plot_result(io_multipliers(io_w)),
             plot_result(ras([2.0 1.0; 1.0 2.0], [4.0, 5.0], [3.0, 6.0])),
             plot_result(ar; view=:roots),
             plot_result(g),
@@ -194,5 +201,27 @@ end
         </script>
         """
         @test !isempty(_lint_rendered_plot(PlotOutput(bad_band)))
+    end
+
+    @testset "API-06 (#1028) plot_result contract" begin
+        banned_plot_kws = Set([
+            :level, :acf_lags, :max_pts, :max_eig, :shock_index,
+            :variable_names, :varnames, :n_periods, :max_bins, :qs,
+            :ci, :H, :h, :mode, :type, :bins,
+        ])
+        bad_kw = String[]
+        missing_core = String[]
+        for m in methods(plot_result)
+            kws = Set(Symbol(replace(string(k), "..." => "")) for k in Base.kwarg_decl(m))
+            for b in banned_plot_kws
+                b in kws && push!(bad_kw, "$(m.file):$(m.line) -> :$b")
+            end
+            if !(:kwargs in kws)
+                (:title in kws && :save_path in kws) ||
+                    push!(missing_core, "$(m.file):$(m.line) missing title/save_path: $(sort(collect(kws)))")
+            end
+        end
+        @test isempty(bad_kw)
+        @test isempty(missing_core)
     end
 end

@@ -28,7 +28,7 @@ base point (Baqaee–Farhi 2019 §4).
 - `factor_names` — length-`F` labels
 - `sectors` — length-`n` real-sector labels
 """
-struct BFElasticities{T<:AbstractFloat}
+struct BFElasticities{T<:AbstractFloat} <: AbstractIOResult
     dlogw_dlogA::Matrix{T}
     dlogp_dlogA::Matrix{T}
     dlambda_dlogA::Matrix{T}
@@ -41,7 +41,7 @@ end
 
 Generalized local (Hulten + second-order) approximation for a
 [`ProductionNetwork`](@ref). Prefer this over the legacy scalar-θ
-[`BaqaeeFarhiResult`](@ref) when elasticities are heterogeneous, multi-factor,
+Output of [`baqaee_farhi`](@ref) on a [`ProductionNetwork`](@ref) with heterogeneous elasticities, multi-factor production, or endogenous factor prices.
 or nested.
 
 # Fields
@@ -54,7 +54,7 @@ or nested.
 - `sectors` — real-sector labels
 - `nests` — nesting scheme of the source network
 """
-struct BFLocal{T<:AbstractFloat}
+struct BFLocal{T<:AbstractFloat} <: AbstractIOResult
     first_order::Vector{T}
     second_order::Matrix{T}
     lambda::Vector{T}
@@ -78,7 +78,7 @@ against Hulten's first-order line and the local second-order Taylor curve.
 - `sector` — shocked sector label
 - `sector_index` — 1-based real-sector index
 """
-struct BFShockCurve{T<:AbstractFloat}
+struct BFShockCurve{T<:AbstractFloat} <: AbstractIOResult
     shocks::Vector{T}
     exact::Vector{T}
     hulten::Vector{T}
@@ -242,22 +242,18 @@ Generalized Baqaee–Farhi (2019) local approximation on a standard-form
 
 First order is Hulten's theorem on real-sector outer nodes. Second order is the
 full multi-factor Hessian with heterogeneous elasticities and endogenous factor
-prices (B&F §4). Factors sit inside the CES aggregator, so this Hessian
-**differs** from the legacy intermediate-only `baqaee_farhi(io)` formula;
-first-order Domar weights match. Multi-factor systems correct via
+prices (B&F §4). Multi-factor systems correct via
 ``[diag(Λ̃)+Γ] dlog w = X dlog A``. The formula is the efficient-economy
 (2019) expansion: if `net.mu` is not identically 1 a warning is emitted.
 
-# Keyword arguments
-- `hessian` — `:full` form the `n×n` matrix; `:none` skip it; `:auto` (default)
+# Keyword Arguments
+- `hessian::Symbol=:auto` — `:full` form the `n×n` matrix; `:none` skip it; `:auto` (default)
   uses `:full` when `n ≤ 500` and `:none` otherwise.
-- `elasticities` — if `true` (default), attach a [`BFElasticities`](@ref) block
+- `elasticities::Bool=true` — if `true` (default), attach a [`BFElasticities`](@ref) block
   (`dlog w/dlogA`, `dlog p/dlogA`, `dλ/dlogA`).
 
 For large shocks use [`bf_equilibrium`](@ref). For large `n` without forming `H`
 use [`bf_quadratic`](@ref).
-
-See also [`BaqaeeFarhiResult`](@ref) for the legacy scalar-θ `IOData` API.
 """
 function baqaee_farhi(net::ProductionNetwork{T};
                       hessian::Symbol=:auto,
@@ -326,18 +322,25 @@ function bf_quadratic(net::ProductionNetwork{T}, v::AbstractVector) where {T<:Ab
     K = _bf_assemble_K(net)
     # Ψ_P v via one solve: (I−Ω) z = e_outer · v  (linear combo of columns)
     IΩ = sparse(T(1) * I, N, N) - net.Omega
+    Fct = factorize(IΩ)
     rhs = zeros(T, N)
     @inbounds for (k, g) in enumerate(outer)
         rhs[g] += vv[k]
     end
-    z = IΩ \ rhs                                # z = Ψ_P v
+    z = Fct \ rhs                               # z = Ψ_P v
     Kz = K * z
     base_q = dot(z, Kz)
 
     if F == 0 || F == 1
         return base_q
     end
-    Ψ_F = _bf_psi_columns(net, fac_idx)
+    Ψ_F = Matrix{T}(undef, N, F)
+    e_col = zeros(T, N)
+    @inbounds for (k, g) in enumerate(fac_idx)
+        e_col[g] = one(T)
+        Ψ_F[:, k] = Fct \ e_col
+        e_col[g] = zero(T)
+    end
     # X v = Ψ_F' K Ψ_P v = Ψ_F' K z
     Xv = transpose(Ψ_F) * Kz
     # Γ = Ψ_F' K Ψ_F
@@ -364,7 +367,7 @@ function bf_elasticities(net::ProductionNetwork{T}) where {T<:AbstractFloat}
 end
 
 """
-    bf_shock_curve(net, sector; range=(-0.5, 0.5), points=41, kwargs...) -> BFShockCurve
+    bf_shock_curve(net, sector; range=(-0.5, 0.5), n_points=41, kwargs...) -> BFShockCurve
 
 Sweep a single real-sector productivity shock over a grid and compare
 
@@ -373,15 +376,18 @@ Sweep a single real-sector productivity shock over a grid and compare
 3. second-order Taylor ``λ_i · Δ log A + ½ H_{ii} (Δ log A)²``.
 
 `sector` is a 1-based index or a sector name matching `net.io.sectors`.
-`range` is a `(lo, hi)` tuple for ``Δ log A`` (keyword name matches the plan API;
-does not shadow `Base.range` inside the body).
-Additional `kwargs` are forwarded to `bf_equilibrium` (e.g. `tol`, `method`).
+
+# Keyword Arguments
+- `range::Tuple{<:Real,<:Real}=(-0.5, 0.5)`: `(lo, hi)` interval endpoints for the
+  productivity shock ``\\Delta \\log A``.
+- `n_points::Int=41`: number of evenly spaced shock grid points (`>= 2`).
+- `kwargs...`: additional solver options forwarded to [`bf_equilibrium`](@ref) (e.g. `tol`, `method`).
 """
 function bf_shock_curve(net::ProductionNetwork{T}, sector;
                         range::Tuple{<:Real,<:Real}=(-0.5, 0.5),
-                        points::Int=41,
+                        n_points::Int=41,
                         kwargs...) where {T<:AbstractFloat}
-    points >= 2 || throw(ArgumentError("points must be ≥ 2"))
+    n_points >= 2 || throw(ArgumentError("n_points must be ≥ 2"))
     lo, hi = T(range[1]), T(range[2])
     lo < hi || throw(ArgumentError("range must be increasing"))
 
@@ -393,10 +399,10 @@ function bf_shock_curve(net::ProductionNetwork{T}, sector;
     sys = _bf_local_system(net)
     H_ii = sys.H[idx, idx]
 
-    shocks = collect(Base.range(lo, hi; length=points))
-    exact = Vector{T}(undef, points)
-    hult = Vector{T}(undef, points)
-    so = Vector{T}(undef, points)
+    shocks = collect(Base.range(lo, hi; length=n_points))
+    exact = Vector{T}(undef, n_points)
+    hult = Vector{T}(undef, n_points)
+    so = Vector{T}(undef, n_points)
     dA = zeros(T, net.n)
     for (t, s) in enumerate(shocks)
         dA[idx] = s

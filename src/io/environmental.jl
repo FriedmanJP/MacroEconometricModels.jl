@@ -6,11 +6,24 @@
 
 # environmental.jl — satellite accounts, intensities, multipliers, footprints
 
-"Consumption-based footprint of a stressor account: total (stressor × fd_cat)
-and the per-sector contribution (stressor × sector)."
-struct FootprintResult
-    total::Matrix{Float64}        # stressor × fd_cat (consumption-based)
-    by_sector::Matrix{Float64}    # stressor × sector
+"""
+    FootprintResult{T<:AbstractFloat} <: AbstractIOResult
+
+Container for consumption-based environmental or satellite footprint accounts returned by
+[`io_footprint`](@ref) when `by=:sector`.
+
+# Fields
+- `total::Matrix{T}`: total consumption-based footprint matrix (`n_stressor × n_fd`).
+- `by_sector::Matrix{T}`: per-sector footprint contribution matrix (`n_stressor × n`).
+- `stressors::Vector{String}`: stressor row labels from the extension account.
+- `name::String`: name of the satellite extension account.
+
+# See Also
+[`io_footprint`](@ref), [`IOExtension`](@ref), [`add_extension!`](@ref)
+"""
+struct FootprintResult{T<:AbstractFloat} <: AbstractIOResult
+    total::Matrix{T}              # stressor × fd_cat (consumption-based)
+    by_sector::Matrix{T}          # stressor × sector
     stressors::Vector{String}
     name::String
 end
@@ -24,7 +37,7 @@ direct stressor flows in final demand (defaults to zeros).
 
 `unit` accepts a single string (applied to every stressor row) or a vector with
 one entry per row; `stressors` accepts a vector of names, or a single string
-when `F` has one row (#520).
+when `F` has one row.
 """
 function add_extension!(io::IOData{T}, name::AbstractString, F::AbstractMatrix;
                         stressors, unit, F_Y=nothing) where {T}
@@ -65,16 +78,53 @@ end
 _get_ext(io, name) = haskey(io.extensions, name) ? io.extensions[name] :
     throw(ArgumentError("no extension '$name'; available: $(collect(keys(io.extensions)))"))
 
-"Per-unit-output intensities `S = F x̂⁻¹` of extension `name`."
+"""
+    intensities(io::IOData, name::AbstractString) -> Matrix
+
+Return the direct per-unit-output stressor intensity matrix ``S = F \\hat{x}^{-1}`` for
+satellite extension `name` attached to `io`.
+
+# Arguments
+- `io::IOData`: Input-Output table containing the named extension.
+- `name::AbstractString`: key of the extension in `io.extensions`.
+
+# Returns
+- `Matrix`: `n_stressor × n` direct intensity matrix `S`.
+
+# Throws
+- `ArgumentError`: if extension `name` is not registered on `io`.
+
+# See Also
+[`add_extension!`](@ref), [`emission_multipliers`](@ref), [`io_footprint`](@ref)
+"""
 intensities(io::IOData, name::AbstractString) = _get_ext(io, name).S
 
-"Consumption-based emission multipliers `M = S L` of extension `name`."
+"""
+    emission_multipliers(io::IOData, name::AbstractString) -> Matrix
+
+Compute the total (direct plus indirect) consumption-based stressor multiplier matrix
+``M = S L`` for satellite extension `name`, where `S` is the intensity matrix and `L` is
+the Leontief inverse.
+
+# Arguments
+- `io::IOData`: Input-Output table containing the named extension.
+- `name::AbstractString`: key of the extension in `io.extensions`.
+
+# Returns
+- `Matrix`: `n_stressor × n` total multiplier matrix `M`.
+
+# Throws
+- `ArgumentError`: if extension `name` is not registered on `io`.
+
+# See Also
+[`intensities`](@ref), [`leontief_inverse`](@ref), [`io_footprint`](@ref)
+"""
 emission_multipliers(io::IOData, name::AbstractString) =
     _get_ext(io, name).S * leontief_inverse(io)
 
 """
-    footprint(io, name; by=:sector) -> FootprintResult
-    footprint(io, name; by=:region) -> RegionalFootprintResult
+    io_footprint(io, name; by=:sector) -> FootprintResult{T}
+    io_footprint(io, name; by=:region) -> RegionalFootprintResult{T}
 
 Consumption-based account of extension `name`.
 
@@ -84,7 +134,7 @@ Consumption-based account of extension `name`.
 - `by=:region` — production-based vs consumption-based totals per region. Returns
   [`RegionalFootprintResult`](@ref) (defined in the MRIO trade-accounting layer).
 """
-function footprint(io::IOData, name::AbstractString; by::Symbol=:sector)
+function io_footprint(io::IOData{T}, name::AbstractString; by::Symbol=:sector) where {T<:AbstractFloat}
     if by === :region
         return _footprint_by_region(io, name)
     elseif by !== :sector
@@ -93,8 +143,8 @@ function footprint(io::IOData, name::AbstractString; by::Symbol=:sector)
     ext = _get_ext(io, name)
     L = leontief_inverse(io)
     M = ext.S * L                                  # stressor × sector
-    total = M * io.Y .+ ext.F_Y                    # stressor × fd_cat
+    total = Matrix{T}(M * io.Y .+ ext.F_Y)         # stressor × fd_cat
     y = vec(sum(io.Y, dims=2))
-    by_sector = M .* reshape(y, 1, :)              # stressor × sector contribution
-    FootprintResult(total, by_sector, ext.stressors, String(name))
+    by_sector = Matrix{T}(M .* reshape(y, 1, :))   # stressor × sector contribution
+    FootprintResult{T}(total, by_sector, ext.stressors, String(name))
 end

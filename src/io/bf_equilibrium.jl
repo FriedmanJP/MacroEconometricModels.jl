@@ -41,7 +41,7 @@ markup/wedge shocks `dlogmu` (Baqaee–Farhi 2019; wedges B&F 2020).
 - `converged`, `iterations`, `residual` — solver diagnostics.
 - `sectors` — real-sector labels length `n`.
 """
-struct BFEquilibrium{T<:AbstractFloat}
+struct BFEquilibrium{T<:AbstractFloat} <: AbstractIOResult
     dlogY::T
     p::Vector{T}
     w::Vector{T}
@@ -67,7 +67,7 @@ end
 
 """
     bf_equilibrium(net::ProductionNetwork; dlogA, dlogL, dlogmu,
-                   method=:newton, tol=1e-10, maxiter=500,
+                   method=:newton, tol=1e-10, max_iter=500,
                    damping=0.5) -> BFEquilibrium
 
 Solve the exact nested-CES equilibrium of `net` under productivity shocks
@@ -97,6 +97,16 @@ Returns [`BFEquilibrium`](@ref) including the B&F (2020) Theorem 1 first-order
 decomposition (`technology`, `allocative`). Unconverged solves `@warn` and set
 `converged=false`.
 
+# Keyword Arguments
+- `dlogA=nothing`: length-`n` log productivity shock vector (zeros when `nothing`).
+- `dlogL=nothing`: length-`F` log factor-supply shock vector (zeros when `nothing`).
+- `dlogmu=nothing`: length-`n` log markup/wedge shock vector (zeros when `nothing`).
+- `method::Symbol=:newton`: inner producer-price fixed-point solver (`:newton` or `:fixedpoint`).
+- `tol::Real=(T === Float64 ? T(1e-10) : default_abstol(T))`: convergence tolerance on
+  price and factor-market clearing residuals.
+- `max_iter::Int=500`: maximum number of equilibrium solver iterations.
+- `damping::Real=0.5`: step damping factor in `(0, 1]` used for quasi-Newton / Picard updates.
+
 # Orientation
 Row orientation throughout (B&F).
 """
@@ -105,8 +115,8 @@ function bf_equilibrium(net::ProductionNetwork{T};
                         dlogL=nothing,
                         dlogmu=nothing,
                         method::Symbol=:newton,
-                        tol::Real=1e-10,
-                        maxiter::Int=500,
+                        tol::Real=(T === Float64 ? T(1e-10) : default_abstol(T)),
+                        max_iter::Int=500,
                         damping::Real=0.5) where {T<:AbstractFloat}
     method in (:newton, :fixedpoint) || throw(ArgumentError(
         "method must be :newton or :fixedpoint; got $method"))
@@ -163,7 +173,7 @@ function bf_equilibrium(net::ProductionNetwork{T};
         log_w[1] = -log(L[1])
         log_p, ok_inner, _ = _bf_solve_prices(log_p, log_w, Ω̃, θ, log_A, log_μ, M, F;
                                               method=method, tol=tolT,
-                                              maxiter=maxiter, damping=damp)
+                                              maxiter=max_iter, damping=damp)
         Ω_cost, λ_rev, λ_cost, log_Pc = _bf_shares_and_domar(
             log_p, log_w, Ω̃, θ, log_A, μ_eq, M, F)
         Λ = λ_rev[M+2:N]
@@ -176,7 +186,7 @@ function bf_equilibrium(net::ProductionNetwork{T};
         log_w[1] = -log(L[1])   # initial guess as if no profits; refined below
         log_p, log_w, converged, iters, residual =
             _bf_outer_loop!(log_p, log_w, L, Ω̃, θ, log_A, log_μ, μ_eq, M, F;
-                            method=method, tol=tolT, maxiter=maxiter,
+                            method=method, tol=tolT, maxiter=max_iter,
                             damping=damp)
         Ω_cost, λ_rev, λ_cost, log_Pc = _bf_shares_and_domar(
             log_p, log_w, Ω̃, θ, log_A, μ_eq, M, F)
@@ -184,7 +194,7 @@ function bf_equilibrium(net::ProductionNetwork{T};
     else
         log_p, log_w, converged, iters, residual =
             _bf_outer_loop!(log_p, log_w, L, Ω̃, θ, log_A, log_μ, μ_eq, M, F;
-                            method=method, tol=tolT, maxiter=maxiter,
+                            method=method, tol=tolT, maxiter=max_iter,
                             damping=damp)
         Ω_cost, λ_rev, λ_cost, log_Pc = _bf_shares_and_domar(
             log_p, log_w, Ω̃, θ, log_A, μ_eq, M, F)
@@ -324,6 +334,10 @@ function _bf_solve_prices(log_p0::Vector{T}, log_w::Vector{T},
     prev_res = T(Inf)
     use_newton = method === :newton
     ok = false
+    I_M = M > 256 ? sparse(T(1) * I, M, M) : nothing
+    F_bf_ref = Ref{Any}(nothing)
+    cp_bf_ref = Ref{Vector{Int}}(Int[])
+    rv_bf_ref = Ref{Vector{Int}}(Int[])
 
     for it in 1:maxiter
         log_pall = _bf_log_pall(log_p, log_w, M, F)
@@ -372,7 +386,9 @@ function _bf_solve_prices(log_p0::Vector{T}, log_w::Vector{T},
                     end
                 end
                 Ω_PP = sparse(Ir, Ic, Iv, M, M)
-                δ = (sparse(T(1) * I, M, M) - Ω_PP) \ resid
+                B_bf = I_M - Ω_PP
+                F_bf = _sparse_lu_reuse!(F_bf_ref, cp_bf_ref, rv_bf_ref, B_bf)
+                δ = F_bf \ resid
             end
 
             log_p_trial = log_p .+ δ

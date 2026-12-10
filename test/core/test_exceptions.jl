@@ -60,9 +60,9 @@ const MEM_EX = MacroEconometricModels
     xe = SerializationError("bad version")
     @test sprint(showerror, xe) == "SerializationError: bad version"
 
-    spe = SpecificationError("invalid DSL equation"; context="@dsge")
-    @test spe isa MacroModelError && spe.context == "@dsge"
-    @test occursin("context=@dsge", sprint(showerror, spe))
+    spe = SpecificationError("invalid DSL equation"; context="@model")
+    @test spe isa MacroModelError && spe.context == "@model"
+    @test occursin("context=@model", sprint(showerror, spe))
 
     dve = DataValidationError("missing values"; n_missing=4, columns=["gdp", "cpi"])
     @test dve isa MacroModelError && dve.n_missing == 4 && dve.columns == ["gdp", "cpi"]
@@ -118,4 +118,21 @@ end
     @test !bse(StochasticSingularityError("too many obs"))
     @test !bse(SpecificationError("bad spec"))
     @test !bse(DataValidationError("nan"))
+end
+
+@testset "typed exception showerror" begin
+    ce = MEM_EX.ConvergenceError("nope"; iters=3, residual=1.2)
+    ie = MEM_EX.IdentificationError("unid")
+    se = MEM_EX.SingularSystemError("sing"; cond=1e16)
+    xe = MEM_EX.SerializationError("bad file")
+    @test sprint(showerror, ce) == "ConvergenceError: nope (iters=3) (residual=1.2)"
+    @test sprint(showerror, ie) == "IdentificationError: unid"
+    @test occursin("cond≈", sprint(showerror, se))
+    @test sprint(showerror, xe) == "SerializationError: bad file"
+    @test MEM_EX._is_recoverable_draw_error(ce)
+    @test MEM_EX._is_recoverable_draw_error(ie)
+    @test MEM_EX._is_recoverable_draw_error(se)
+    @test MEM_EX._is_recoverable_draw_error(LinearAlgebra.SingularException(1))
+    @test MEM_EX._is_recoverable_draw_error(DomainError(0.0, "x"))
+    @test !MEM_EX._is_recoverable_draw_error(MethodError(sin, (1,)))
 end
