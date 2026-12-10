@@ -64,5 +64,5 @@ Rules:
 
 ## 4. License Header & Trademark Hygiene
 
-- Every `.jl` file in `src/`, `ext/`, and `test/` must carry `# Licensed under GPL-3.0-only. See LICENSE for details.` (never `GPL-3.0-or-later`). Files adapted from public-domain sources (e.g., `src/x13/`) preserve their upstream attribution alongside the package `GPL-3.0-only` header.
+- Every `.jl` file in `src/`, `ext/`, and `test/` must carry `# Licensed under GPL-3.0-only. See LICENSE for details.` (never the `-or-later` variant). Files adapted from public-domain sources (e.g., `src/x13/`) preserve their upstream attribution alongside the package `GPL-3.0-only` header.
 - Identifiers, symbol literals, error/warning messages, comments, and non-bibliographic docstrings must remain free of third-party proprietary software trademarks. Peer-reviewed academic journal titles (e.g., *The Stata Journal*) in bibliographic references (`src/summary_refs.jl` and `# References` sections) are preserved verbatim.

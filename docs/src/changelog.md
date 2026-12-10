@@ -354,13 +354,13 @@ econometric conventions while making every interval across estimators, `confint`
 ## v1.1.1
 
 License compliance and solver dependency release (closes `#930`–`#933`), updating the package
-license from `GPL-3.0-or-later` to `GPL-3.0-only` and removing GPL-incompatible binaries and
+license from the `-or-later` GPL-3.0 variant to `GPL-3.0-only` and removing GPL-incompatible binaries and
 commercial dataset series from default redistribution with zero performance regression.
 
 **Changed**
 
 - **License (`GPL-3.0-only`)**: Updated package license notices and source headers from
-  `GPL-3.0-or-later` to GNU General Public License v3.0 (`GPL-3.0-only`).
+  the `-or-later` GPL-3.0 variant to GNU General Public License v3.0 (`GPL-3.0-only`).
 - **Constrained DSGE NLP Solver (`#930`)**: Demoted `Ipopt` (`Ipopt_jll` EPL-2.0 without active
   Exhibit A Secondary Licenses; `MUMPS_seq_jll` CeCILL-C) from `[deps]` to `[weakdeps]`
   (`ext/MacroEconometricModelsIpoptExt.jl`), removing 10 transitive C/Fortran JLLs from default

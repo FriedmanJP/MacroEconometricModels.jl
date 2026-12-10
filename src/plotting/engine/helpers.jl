@@ -812,9 +812,10 @@ function _residual_diagnostics_panels(resid::AbstractVector, fitted::AbstractVec
         ci4 = "[{\"value\":$(_json(ar.ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}," *
               "{\"value\":$(_json(-ar.ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}]"
     end
+    xlab4 = ci4 == "[]" ? "Lag" : "Lag (dashed: ±$(round(Int, 100 * DEFAULT_CI_MACRO))% CI)"
     js4 = _render_vbar_js(id4, data4;
                           bar_color=_PLOT_SERIES[1], ref_lines_json=ci4,
-                          xlabel="Lag (dashed: ±1.96/√T)", ylabel="Residual ACF")
+                          xlabel=xlab4, ylabel="Residual ACF")
     push!(panels, _PanelSpec(id4, "Residual ACF", js4))
 
     panels

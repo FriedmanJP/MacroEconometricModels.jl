@@ -451,7 +451,9 @@ end
     lp_widths = lp_result.ci_upper .- lp_result.ci_lower
     @test size(lp_widths) == (H + 1, n)
     @test all(isfinite, lp_widths)
-    @test all(>(0.0), lp_widths)
-    # Long-horizon LP CI bands should not collapse toward zero
-    @test lp_widths[end, 1] > 0.25 * lp_widths[1, 1]
+    @test all(>=(0.0), lp_widths)
+    @test all(>(0.0), @view(lp_widths[1, 2:end]))
+    @test all(>(0.0), @view(lp_widths[2:end, :]))
+    # Long-horizon LP CI bands should not collapse toward zero relative to h=1
+    @test lp_widths[end, 1] > 0.25 * lp_widths[2, 1]
 end

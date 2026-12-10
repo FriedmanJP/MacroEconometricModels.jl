@@ -129,7 +129,7 @@ function _correlogram_vbar_panel(prefix::String, lags::AbstractVector,
         "[{\"value\":$(_json(ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}," *
         "{\"value\":$(_json(-ci)),\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"5,4\"}]" : "[]"
     id = _next_plot_id(prefix)
-    xlab = ci > 0 ? "Lag (dashed: ±1.96/√T)" : "Lag"
+    xlab = ci > 0 ? "Lag (dashed: ±$(round(Int, 100 * DEFAULT_CI_MACRO))% CI)" : "Lag"
     js = _render_vbar_js(id, data_json; bar_color=_PLOT_SERIES[1], ref_lines_json=refs,
                          integer_x=true, xlabel=xlab, ylabel=ylabel)
     _PanelSpec(id, ptitle, js)

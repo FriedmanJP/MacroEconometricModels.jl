@@ -118,7 +118,7 @@ Discovery walks `test/`, skipping out-of-suite directories (`ext/`, `fixtures/`,
 1. **100% `GPL-3.0-only` Headers**: Every `.jl` file under `test/` (including
    helper, oracle, and replication scripts) must contain the standard 5-line header
    with `# Licensed under GPL-3.0-only. See LICENSE for details.` and must never
-   reference `GPL-3.0-or-later`.
+   use the `-or-later` variant.
 2. **Zero `Main.` Namespace Coupling**: Never access `Main.*` or call
    `isdefined(Main, ...)` inside test files. Use the sandbox-injected `TEST_ROOT`
    constant (or `@isdefined(TEST_ROOT)` in standalone-runnable lint scripts).
