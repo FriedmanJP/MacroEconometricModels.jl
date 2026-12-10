@@ -284,6 +284,7 @@ makedocs(;
             "Perturbation Solvers" => [
                 "First-Order Linear Perturbation" => "structural/first_order_perturbation.md",
                 "Higher-Order Pruned Perturbation" => "structural/higher_order_perturbation.md",
+                "Recursive Preference Perturbation" => "structural/epstein_zin_perturbation.md",
                 "State-Space Invertibility Diagnostics" => "structural/abcd_invertibility.md",
             ],
             "Global Nonlinear Solvers" => [
@@ -297,6 +298,8 @@ makedocs(;
                 "Sequence-Space General Equilibrium" => "structural/sequence_space_jacobian.md",
                 "Parametric Distribution Dynamics" => "structural/parametric_density_dynamics.md",
                 "Continuous-Time HJB-KFE Economies" => "structural/continuous_time_ha.md",
+                "Labor Search Economies" => "structural/search_matching_labor.md",
+                "Sovereign Default Pricing" => "structural/sovereign_default.md",
             ],
             "Overlapping-Generations Economies" => [
                 "Perpetual-Youth OLG Models" => "structural/perpetual_youth_olg.md",
@@ -306,6 +309,8 @@ makedocs(;
                 "Linear-Quadratic-Gaussian Attention" => "structural/lqg_rational_inattention.md",
                 "General-Equilibrium Attention" => "structural/equilibrium_attention.md",
                 "Dynamic Rational Inattention" => "structural/dynamic_attention.md",
+                "Sticky-Information Dynamics" => "structural/sticky_information.md",
+                "Dispersed-Information Equilibrium" => "structural/dispersed_information.md",
             ],
             "Structural Estimation" => [
                 "State-Space Likelihood Estimation" => "structural/state_space_likelihood.md",

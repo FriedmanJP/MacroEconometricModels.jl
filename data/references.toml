@@ -5875,7 +5875,415 @@ title = "The Visual Display of Quantitative Information"
 volume = ""
 year = 2001
 
+[references.epstein_zin1989]
+authors = "Epstein, Larry G. and Zin, Stanley E."
+doi = "10.2307/1913778"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "937--969"
+publisher = ""
+title = "Substitution, Risk Aversion, and the Temporal Behavior of Consumption and Asset Returns: A Theoretical Framework"
+volume = "57"
+year = 1989
+
+[references.weil1989]
+authors = "Weil, Philippe"
+doi = "10.1016/0304-3932(89)90028-7"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Monetary Economics"
+pages = "401--421"
+publisher = ""
+title = "The Equity Premium Puzzle and the Risk-Free Rate Puzzle"
+volume = "24"
+year = 1989
+
+[references.bansal_yaron2004]
+authors = "Bansal, Ravi and Yaron, Amir"
+doi = "10.1111/j.1540-6261.2004.00670.x"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Journal of Finance"
+pages = "1481--1509"
+publisher = ""
+title = "Risks for the Long Run: A Potential Resolution of Asset Pricing Puzzles"
+volume = "59"
+year = 2004
+
+[references.caldara_etal2012]
+authors = "Caldara, Dario and Fern\\'andez-Villaverde, Jes\\'us and Rubio-Ram\\'irez, Juan F. and Yao, Wen"
+doi = "10.1016/j.red.2011.10.001"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Review of Economic Dynamics"
+pages = "188--206"
+publisher = ""
+title = "Computing DSGE Models with Recursive Preferences and Stochastic Volatility"
+volume = "15"
+year = 2012
+
+[references.rudebusch_swanson2012]
+authors = "Rudebusch, Glenn D. and Swanson, Eric T."
+doi = "10.1257/mac.4.1.105"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "American Economic Journal: Macroeconomics"
+pages = "105--143"
+publisher = ""
+title = "The Bond Premium in a DSGE Model with Long-Run Real and Nominal Risks"
+volume = "4"
+year = 2012
+
+[references.basu_bundick2017]
+authors = "Basu, Susanto and Bundick, Brent"
+doi = "10.3982/ECTA13960"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "937--958"
+publisher = ""
+title = "Uncertainty Shocks in a Model of Effective Demand"
+volume = "85"
+year = 2017
+
+[references.mankiw_reis2007]
+authors = "Mankiw, N. Gregory and Reis, Ricardo"
+doi = "10.1162/jeea.2007.5.2-3.603"
+entry_type = "article"
+isbn = ""
+issue = "2-3"
+journal = "Journal of the European Economic Association"
+pages = "603--613"
+publisher = ""
+title = "Sticky Information in General Equilibrium"
+volume = "5"
+year = 2007
+
+[references.meyer_gohde2010]
+authors = "Meyer-Gohde, Alexander"
+doi = "10.1016/j.jedc.2010.01.007"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "Journal of Economic Dynamics and Control"
+pages = "984--1002"
+publisher = ""
+title = "Linear Rational-Expectations Models with Lagged Expectations: A Synthetic Method"
+volume = "34"
+year = 2010
+
+[references.trabandt2007]
+authors = "Trabandt, Mathias"
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "Sveriges Riksbank Working Paper Series"
+pages = ""
+publisher = "Sveriges Riksbank"
+title = "Sticky Information vs. Sticky Prices: A Horse Race in a DSGE Framework"
+volume = "209"
+year = 2007
+
+[references.woodford2003]
+authors = "Woodford, Michael"
+doi = ""
+entry_type = "incollection"
+isbn = ""
+issue = ""
+journal = "Knowledge, Information, and Expectations in Modern Macroeconomics"
+pages = "25--58"
+publisher = "Princeton University Press"
+title = "Imperfect Common Knowledge and the Effects of Monetary Policy"
+volume = ""
+year = 2003
+
+[references.lorenzoni2009]
+authors = "Lorenzoni, Guido"
+doi = "10.1257/aer.99.5.2050"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "American Economic Review"
+pages = "2050--2084"
+publisher = ""
+title = "A Theory of Demand Shocks"
+volume = "99"
+year = 2009
+
+[references.nimark2008]
+authors = "Nimark, Kristoffer P."
+doi = "10.1016/j.jmoneco.2007.12.003"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Monetary Economics"
+pages = "365--382"
+publisher = ""
+title = "Dynamic Pricing and Imperfect Common Knowledge"
+volume = "55"
+year = 2008
+
+[references.shimer2005]
+authors = "Shimer, Robert"
+doi = "10.1257/0002828053828572"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "American Economic Review"
+pages = "25--49"
+publisher = ""
+title = "The Cyclical Behavior of Equilibrium Unemployment and Vacancies"
+volume = "95"
+year = 2005
+
+[references.hagedorn_manovskii2008]
+authors = "Hagedorn, Marcus and Manovskii, Iourii"
+doi = "10.1257/aer.98.4.1692"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "American Economic Review"
+pages = "1692--1706"
+publisher = ""
+title = "The Cyclical Behavior of Equilibrium Unemployment and Vacancies Revisited"
+volume = "98"
+year = 2008
+
+[references.den_haan_ramey_watson2000]
+authors = "Den Haan, Wouter J. and Ramey, Garey and Watson, Joel"
+doi = "10.1257/aer.90.3.482"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "American Economic Review"
+pages = "482--498"
+publisher = ""
+title = "Job Destruction and Propagation of Shocks"
+volume = "90"
+year = 2000
+
+[references.hall2005]
+authors = "Hall, Robert E."
+doi = "10.1257/0002828053828482"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "American Economic Review"
+pages = "50--65"
+publisher = ""
+title = "Employment Fluctuations with Equilibrium Wage Stickiness"
+volume = "95"
+year = 2005
+
+[references.hall_milgrom2008]
+authors = "Hall, Robert E. and Milgrom, Paul R."
+doi = "10.1257/aer.98.4.1653"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "American Economic Review"
+pages = "1653--1674"
+publisher = ""
+title = "The Limited Influence of Unemployment on the Wage Bargain"
+volume = "98"
+year = 2008
+
+[references.gertler_trigari2009]
+authors = "Gertler, Mark and Trigari, Antonella"
+doi = "10.1086/597302"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Political Economy"
+pages = "38--86"
+publisher = ""
+title = "Unemployment Fluctuations with Staggered Nash Wage Bargaining"
+volume = "117"
+year = 2009
+
+[references.christiano_eichenbaum_trabandt2016]
+authors = "Christiano, Lawrence J. and Eichenbaum, Martin S. and Trabandt, Mathias"
+doi = "10.3982/ECTA11776"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Econometrica"
+pages = "1523--1569"
+publisher = ""
+title = "Unemployment and Business Cycles"
+volume = "84"
+year = 2016
+
+[references.gornemann_kuester_nakajima2021]
+authors = "Gornemann, Nils and Kuester, Keith and Nakajima, Makoto"
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "Federal Reserve Bank of Philadelphia Working Paper"
+pages = ""
+publisher = "Federal Reserve Bank of Philadelphia"
+title = "Doves for the Rich, Hawks for the Poor? Distributional Consequences of Systematic Monetary Policy"
+volume = "21-15"
+year = 2021
+
+[references.ravn_sterk2017]
+authors = "Ravn, Morten O. and Sterk, Vincent"
+doi = "10.1016/j.jmoneco.2017.07.003"
+entry_type = "article"
+isbn = ""
+issue = ""
+journal = "Journal of Monetary Economics"
+pages = "125--141"
+publisher = ""
+title = "Job Uncertainty and Deep Recessions"
+volume = "90"
+year = 2017
+
+[references.petrosky_nadeau_zhang2017]
+authors = "Petrosky-Nadeau, Nicolas and Zhang, Lu"
+doi = "10.3982/QE452"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Quantitative Economics"
+pages = "611--650"
+publisher = ""
+title = "Solving the Diamond-Mortensen-Pissarides Model Accurately"
+volume = "8"
+year = 2017
+
+[references.eaton_gersovitz1981]
+authors = "Eaton, Jonathan and Gersovitz, Mark"
+doi = "10.2307/2296886"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Review of Economic Studies"
+pages = "289--309"
+publisher = ""
+title = "Debt with Potential Repudiation: Theoretical and Empirical Analysis"
+volume = "48"
+year = 1981
+
+[references.aguiar_gopinath2006]
+authors = "Aguiar, Mark and Gopinath, Gita"
+doi = "10.1016/j.jinteco.2005.05.005"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of International Economics"
+pages = "64--83"
+publisher = ""
+title = "Defaultable Debt, Interest Rates and the Current Account"
+volume = "69"
+year = 2006
+
+[references.arellano2008]
+authors = "Arellano, Cristina"
+doi = "10.1257/aer.98.3.690"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "American Economic Review"
+pages = "690--712"
+publisher = ""
+title = "Default Risk and Income Fluctuations in Emerging Economies"
+volume = "98"
+year = 2008
+
+[references.hatchondo_martinez2009]
+authors = "Hatchondo, Juan Carlos and Martinez, Leonardo"
+doi = "10.1016/j.jinteco.2009.07.002"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of International Economics"
+pages = "117--125"
+publisher = ""
+title = "Long-Duration Bonds and Sovereign Defaults"
+volume = "79"
+year = 2009
+
+[references.hatchondo_martinez_sapriza2010]
+authors = "Hatchondo, Juan Carlos and Martinez, Leonardo and Sapriza, Horacio"
+doi = "10.1016/j.red.2010.07.002"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economic Dynamics"
+pages = "919--933"
+publisher = ""
+title = "Quantitative Properties of Sovereign Default Models: Solution Methods Matter"
+volume = "13"
+year = 2010
+
+[references.chatterjee_eyigungor2012]
+authors = "Chatterjee, Satyajit and Eyigungor, Burcu"
+doi = "10.1257/aer.102.6.2674"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "American Economic Review"
+pages = "2674--2699"
+publisher = ""
+title = "Maturity, Indebtedness, and Default Risk"
+volume = "102"
+year = 2012
+
+[references.bianchi_hatchondo_martinez2018]
+authors = "Bianchi, Javier and Hatchondo, Juan Carlos and Martinez, Leonardo"
+doi = "10.1257/aer.20140443"
+entry_type = "article"
+isbn = ""
+issue = "9"
+journal = "American Economic Review"
+pages = "2629--2670"
+publisher = ""
+title = "International Reserves and Rollover Risk"
+volume = "108"
+year = 2018
+
+[references.dvorkin_etal2021]
+authors = "Dvorkin, Maximiliano and S\\'anchez, Juan M. and Sapriza, Horacio and Yurdagul, Emircan"
+doi = "10.1257/mac.20180203"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "American Economic Journal: Macroeconomics"
+pages = "26--77"
+publisher = ""
+title = "Sovereign Debt Restructurings"
+volume = "13"
+year = 2021
+
 [type_refs]
+AssetPricingMoments = ["epstein_zin1989", "bansal_yaron2004", "rudebusch_swanson2012", "basu_bundick2017"]
+DebtLafferCurve = ["arellano2008", "chatterjee_eyigungor2012"]
+DispersedInfoSolution = ["woodford2003", "lorenzoni2009", "nimark2008"]
+GERISolution = ["sims2003", "mackowiak_wiederholt2015", "afrouzi_yang2021"]
+SovereignDefaultSolution = ["eaton_gersovitz1981", "arellano2008", "hatchondo_martinez2009", "chatterjee_eyigungor2012"]
+SovereignEventStudy = ["arellano2008", "aguiar_gopinath2006", "chatterjee_eyigungor2012"]
+SovereignMoments = ["arellano2008", "chatterjee_eyigungor2012", "hatchondo_martinez_sapriza2010"]
+StickyInfoSolution = ["mankiw_reis2002", "mankiw_reis2007", "meyer_gohde2010", "trabandt2007"]
+StochasticSteadyState = ["epstein_zin1989", "caldara_etal2012", "andreasen_etal2018", "basu_bundick2017"]
+asset_pricing_moments = ["epstein_zin1989", "bansal_yaron2004", "rudebusch_swanson2012", "basu_bundick2017"]
+debt_laffer_curve = ["arellano2008", "chatterjee_eyigungor2012"]
+default_event_study = ["arellano2008", "aguiar_gopinath2006", "chatterjee_eyigungor2012"]
+solve_dispersed_info = ["woodford2003", "lorenzoni2009", "nimark2008"]
+solve_ge_ri = ["sims2003", "mackowiak_wiederholt2015", "afrouzi_yang2021"]
+solve_sticky_info = ["mankiw_reis2002", "mankiw_reis2007", "meyer_gohde2010", "trabandt2007"]
+sovereign_moments = ["arellano2008", "chatterjee_eyigungor2012", "hatchondo_martinez_sapriza2010"]
+stochastic_steady_state = ["epstein_zin1989", "caldara_etal2012", "andreasen_etal2018", "basu_bundick2017"]
+whittle_loglikelihood = ["mankiw_reis2002", "meyer_gohde2010"]
 ABCDSystem = ["fernandez_villaverde_rubio_ramirez_sargent_watson2007"]
 ADFResult = ["dickey_fuller1979"]
 APARCHModel = ["ding_granger_engle1993", "glosten_jagannathan_runkle1993"]

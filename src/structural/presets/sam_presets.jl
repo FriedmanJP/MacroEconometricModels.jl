@@ -503,7 +503,7 @@ aggregate consumption downturn relative to the fixed-risk benchmark
 
 # See Also
 [`EndogenousMarkovHAAgentBlock`](@ref), [`TwoStateEmployment`](@ref),
-[`SSJ`](@ref), [`Presets.cet_2016_sam`](@ref)
+[`MacroEconometricModels.SSJ`](@ref), [`Presets.cet_2016_sam`](@ref)
 """
 function hank_sam_gkn(;
     endogenous_risk::Bool=true,
