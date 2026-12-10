@@ -2301,6 +2301,8 @@ median and quantile bands.
 - `threaded::Bool=true`: evaluate draws across threads with thread-count-invariant per-draw RNG streams.
 - `seed::Union{Nothing,Integer}=nothing`: owns the RNG when given (overrides `rng`) and is recorded on `result.manifest`.
 - `rng::AbstractRNG=Random.default_rng()`: random number generator for draw selection and shock simulation.
+- `burnin::Int=0`: optional initial burn-in periods discarded on deterministic/nonlinear solution `simulate` dispatches.
+- `levels::Bool=false`: return simulated series in levels rather than steady-state deviations on sticky-information and general-equilibrium information solution dispatches.
 
 # Returns
 - `BayesianDSGESimulation{T}`: posterior predictive simulation paths, median, and credible bands.

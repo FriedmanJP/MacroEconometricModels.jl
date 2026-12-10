@@ -4,17 +4,11 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-"""
-Macro-finance and recursive Epstein–Zin DSGE presets (`V2X-01`, #1003):
-- [`Presets.caldara_ez_rbc`](@ref): Caldara et al. (2012) EZ-RBC model built via
-  `@optimize` (`EpsteinZinIR`) supporting high risk aversion and global projection.
-- [`Presets.bansal_yaron_2004`](@ref): Bansal & Yaron (2004) long-run risks
-  endowment economy with stochastic volatility and equity/consumption claims.
-- [`Presets.rudebusch_swanson_2012`](@ref): Rudebusch & Swanson (2012) sticky-price
-  New Keynesian bond-pricing economy with high Epstein–Zin risk aversion.
-- [`Presets.basu_bundick_2017`](@ref): Full 33-variable Basu & Bundick (2017)
-  sticky-price New Keynesian DSGE with Epstein–Zin utility and demand uncertainty.
-"""
+# Macro-finance and recursive Epstein–Zin DSGE presets:
+# - Presets.caldara_ez_rbc: Caldara et al. (2012) EZ-RBC model built via OptimizeIR + EpsteinZinIR.
+# - Presets.bansal_yaron_2004: Bansal & Yaron (2004) long-run risks endowment economy.
+# - Presets.rudebusch_swanson_2012: Rudebusch & Swanson (2012) sticky-price NK bond-pricing economy.
+# - Presets.basu_bundick_2017: Basu & Bundick (2017) sticky-price NK DSGE with demand uncertainty.
 
 """
     Presets.caldara_ez_rbc(; beta=0.99, gamma=40.0, psi=1.5, alpha=0.36,

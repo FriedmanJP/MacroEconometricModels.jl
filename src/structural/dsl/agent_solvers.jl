@@ -137,10 +137,13 @@ struct LifeCycleEGM <: AbstractSolver
 end
 
 """
-    SSJ(; T_horizon=300, n_reduced=30, unknowns=Symbol[], targets=Symbol[], shocks=Symbol[], eps=1e-4) <: AbstractSolver
+    SSJ(; T_horizon=300, n_reduced=30, unknowns=Symbol[], targets=Symbol[],
+          shocks=Symbol[], eps=1e-4, endogenous_gain=true,
+          ri_tol=1e-6, ri_max_iter=25) <: AbstractSolver
 
 Sequence-Space Jacobian general-equilibrium dynamics solver (Auclert et al.
-2021) with Ho-Kalman state-space realization.
+2021) with Ho-Kalman state-space realization and endogenous-gain rational
+inattention fixed-point closure.
 
 # Fields
 - `T_horizon::Int`: sequence-space truncation horizon (`T_horizon >= 2`, `default = 300`).
@@ -149,6 +152,9 @@ Sequence-Space Jacobian general-equilibrium dynamics solver (Auclert et al.
 - `targets::Vector{Symbol}`: market-clearing target output ports driven to zero (`default = Symbol[]`).
 - `shocks::Vector{Symbol}`: exogenous aggregate shock input ports (`default = Symbol[]`).
 - `eps::Float64`: finite-difference step size passed to [`economy_ssj_jacobian`](@ref) (`default = 1e-4`).
+- `endogenous_gain::Bool`: iterate the endogenous-gain general-equilibrium rational-inattention fixed point when a block carries [`Shannon`](@ref) (`default = true`).
+- `ri_tol::Float64`: convergence tolerance for the endogenous-gain outer fixed point (`default = 1e-6`).
+- `ri_max_iter::Int`: maximum outer iterations for the endogenous-gain fixed point (`default = 25`).
 
 # See Also
 [`AbstractSolver`](@ref), [`SSJEconomySolution`](@ref), [`economy_ssj_jacobian`](@ref)

@@ -67,13 +67,16 @@ Columns of Λ sum to 1.
 - `grid::HAGrid{T}` — one-asset grid
 - `income::IncomeProcess{T}` — idiosyncratic income process (row-stochastic)
 """
-function _build_transition_matrix(a_policy::Matrix{T}, grid::HAGrid{T},
-                                   income::IncomeProcess{T}) where {T<:AbstractFloat}
+function _build_transition_matrix(a_policy::AbstractMatrix{T}, grid::HAGrid{T},
+                                   Pi::AbstractMatrix{T}) where {T<:AbstractFloat}
     a_grid = grid.grids[1]
     n_a = length(a_grid)
-    n_e = length(income.states)
+    n_e = size(Pi, 1)
+    size(Pi, 2) == n_e || throw(DimensionMismatch(
+        "_build_transition_matrix: transition matrix Pi must be square, got $(size(Pi))."))
+    size(a_policy) == (n_a, n_e) || throw(DimensionMismatch(
+        "_build_transition_matrix: a_policy has size $(size(a_policy)), expected ($n_a, $n_e)."))
     N = n_a * n_e
-    Pi = income.transition  # row-stochastic: Pi[j, jp] = P(e' = e_jp | e = e_j)
 
     # Pre-allocate COO vectors — upper bound on nonzeros: 2 * n_e * n_a * n_e
     max_nnz = 2 * n_e * N
@@ -138,6 +141,11 @@ function _build_transition_matrix(a_policy::Matrix{T}, grid::HAGrid{T},
 
     Lambda = sparse(rows, cols, vals, N, N)
     return Lambda
+end
+
+function _build_transition_matrix(a_policy::Matrix{T}, grid::HAGrid{T},
+                                   income::IncomeProcess{T}) where {T<:AbstractFloat}
+    return _build_transition_matrix(a_policy, grid, income.transition)
 end
 
 """

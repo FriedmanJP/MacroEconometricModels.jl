@@ -4,12 +4,10 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-"""
-Canonical Sticky-Information macro presets (`V2X-02`, #1004):
-- [`Presets.mankiw_reis_2002`](@ref): Mankiw & Reis (2002) Sticky-Information Phillips Curve (SIPC).
-- [`Presets.mankiw_reis_2007`](@ref): Mankiw & Reis (2007) 3-sector pervasive sticky-information DSGE.
-- [`Presets.trabandt_2007`](@ref): Trabandt (2007) New Keynesian sticky-information DSGE with Taylor rule.
-"""
+# Canonical Sticky-Information macro presets:
+# - Presets.mankiw_reis_2002: Mankiw & Reis (2002) Sticky-Information Phillips Curve (SIPC).
+# - Presets.mankiw_reis_2007: Mankiw & Reis (2007) 3-sector pervasive sticky-information DSGE.
+# - Presets.trabandt_2007: Trabandt (2007) New Keynesian sticky-information DSGE with Taylor rule.
 
 """
     Presets.mankiw_reis_2002(; lambda=0.25, alpha=0.1, rho_m=0.5,

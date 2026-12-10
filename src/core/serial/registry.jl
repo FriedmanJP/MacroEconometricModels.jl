@@ -498,6 +498,7 @@ const _SERIALIZABLE_TYPES = Dict{String,Type}(
     "CTTwoAssetSolution"            => CTTwoAssetSolution,
     "CTTwoAssetGE"                  => CTTwoAssetGE,
     "CTTwoAssetTransition"          => CTTwoAssetTransition,
+    "EndogenousMarkovHAAgentBlock"  => EndogenousMarkovHAAgentBlock,
 )
 
 # Exported concrete structs that are not top-level `save_model` targets, with a
@@ -616,6 +617,8 @@ const _SERIALIZATION_EXCLUDED = Dict{String,String}(
     "PoissonJump" => "nested stochastic process config in AgentBlockIR, not a top-level save_model target",
     "DiscreteMarkov" => "nested stochastic process config in AgentBlockIR, not a top-level save_model target",
     "UniformProcess" => "nested stochastic process config in AgentBlockIR, not a top-level save_model target",
+    "TwoStateEmployment" => "nested endogenous stochastic process config, not a top-level save_model target",
+    "MarkovTransition" => "nested endogenous stochastic process config, not a top-level save_model target",
     "CompiledEconomy" => "transient compiled artifact rebuilt from EconomyIR on load",
     "PackedKernel" => "transient bytecode kernel rebuilt from EconomyIR on load",
     "PartitionedLikelihood" => "transient compiled likelihood evaluator holding runtime closures",

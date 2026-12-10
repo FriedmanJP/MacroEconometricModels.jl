@@ -4,28 +4,10 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-"""
-Stochastic / risky steady state (`stochastic_steady_state`), deterministic
-stochastic-steady-state impulse response functions (`irf(...; from=:stochastic_ss)`),
-and macro-finance asset-pricing & term-structure diagnostics (`asset_pricing_moments`)
-for higher-order perturbation and Epstein–Zin recursive-preference DSGE models
-(`V2X-01`, #1003).
-
-# References
-- Andreasen, M. M., Fernández-Villaverde, J., & Rubio-Ramírez, J. F. (2018).
-  The pruned state-space system for non-linear DSGE models: theory and empirical
-  applications. *Review of Economic Studies*, 85(1), 1–49.
-- Bansal, R., & Yaron, A. (2004). Risks for the long run: a potential resolution
-  of asset pricing puzzles. *Journal of Finance*, 59(4), 1481–1509.
-- Basu, S., & Bundick, B. (2017). Uncertainty shocks in a model of effective
-  demand. *Econometrica*, 85(3), 937–958.
-- Caldara, D., Fernández-Villaverde, J., Rubio-Ramírez, J. F., & Yao, W. (2012).
-  Computing DSGE models with recursive preferences and stochastic volatility.
-  *Review of Economic Dynamics*, 15(2), 188–206.
-- Rudebusch, G. D., & Swanson, E. T. (2012). The bond premium in a DSGE model
-  with long-run real and nominal risks. *American Economic Journal:
-  Macroeconomics*, 4(1), 105–143.
-"""
+# Stochastic / risky steady state (`stochastic_steady_state`), deterministic
+# stochastic-steady-state impulse response functions (`irf(...; from=:stochastic_ss)`),
+# and macro-finance asset-pricing & term-structure diagnostics (`asset_pricing_moments`)
+# for higher-order perturbation and Epstein–Zin recursive-preference DSGE models.
 
 # =============================================================================
 # Stochastic / Risky Steady State
@@ -713,6 +695,8 @@ zero-coupon yield curves and term premia from a higher-order perturbation soluti
 - `n_periods::Int=10_000`: ergodic simulation length for unconditional moments.
 - `burnin::Int=500`: burn-in periods discarded before computing moments.
 - `rng::AbstractRNG=Random.Xoshiro(42)`: random number generator for antithetic ergodic simulation.
+- `order::Int=3`: perturbation approximation order used when solving an [`Economy`](@ref) directly.
+- `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) forwarded to `solve(econ, Perturbation(; order=order))`.
 
 # Returns
 - [`AssetPricingMoments{T}`](@ref): annualized asset-pricing moments and yield/term-premium curves.

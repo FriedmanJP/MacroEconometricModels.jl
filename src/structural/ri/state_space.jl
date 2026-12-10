@@ -197,6 +197,7 @@ fundamental and RI processing-noise shocks.
 - `observables::Symbol=:all`: observable selection mode (`:all`, `:actions`, `:states`, or `:beliefs`).
 - `init_mode::Union{Nothing,Symbol}=nothing`: state initialization mode forwarded to [`StateSpaceModel`](@ref) (`nothing` auto-selects stationary vs diffuse initialization).
 - `kappa::Real=1e6`: diffuse prior variance multiplier used when nonstationary modes require diffuse initialization.
+- `state_trunc::Int`: finite moving-average state-space truncation horizon for [`StickyInfoSolution`](@ref) dispatches.
 """
 function to_state_space(
     sol::SimsKalmanSolution{T};

@@ -467,6 +467,8 @@ function _agent_eval_aggregates_1d(
     return out
 end
 
+_eval_proc_transition(::Any, ::AbstractDict, default_Pi::Matrix{Float64}) = default_Pi
+
 function _agent_solve_discrete_1d_ss(b::AgentBlock, inputs::AbstractDict, params::AbstractDict;
                                      max_iter::Int=400, tol::Float64=1e-7, howard_steps::Int=15)
     ir = b.ir
@@ -476,7 +478,8 @@ function _agent_solve_discrete_1d_ss(b::AgentBlock, inputs::AbstractDict, params
     inc = proc_disc isa IncomeProcess ? proc_disc :
           IncomeProcess{Float64}(ones(1, 1), [1.0], [1.0], :trivial)
     e_vals = inc.states
-    Pi = inc.transition
+    raw_proc = isempty(ir.processes) ? nothing : ir.processes[1].second
+    Pi = _eval_proc_transition(raw_proc, inputs, inc.transition)
     n_a, n_e = length(a_grid), length(e_vals)
 
     _, pidx, θ, _ = _agent_param_vector(ir, params)
@@ -1478,20 +1481,27 @@ function block_transition(b::AgentBlock, input_paths::AbstractDict, ss,
     # Fast exact backward-forward pass for discrete 1D infinite-horizon HA
     if !has_disc && ir.clock === :discrete && ir.horizon === :infinite && n_cont == 1
         n_a, n_e = length(full_ss.a_grid), length(full_ss.inc.states)
+        raw_proc = isempty(ir.processes) ? nothing : ir.processes[1].second
+        Pi_store = Vector{Matrix{Float64}}(undef, T)
         c_store = Vector{Matrix{Float64}}(undef, T)
         a_store = Vector{Matrix{Float64}}(undef, T)
         V_next = copy(full_ss.V)
         V_cur = similar(V_next)
         pol_idx = ones(Int, n_a, n_e)
         v_t = zeros(Float64, length(full_ss.vnames))
+        inp_t = Dict{Symbol,Float64}()
         for t in T:-1:1
             for inp in ir.inputs
-                v_t[full_ss.vidx[inp]] = haskey(input_paths, inp) ? Float64(input_paths[inp][t]) : in_ss[inp]
+                val = haskey(input_paths, inp) ? Float64(input_paths[inp][t]) : in_ss[inp]
+                v_t[full_ss.vidx[inp]] = val
+                inp_t[inp] = val
             end
+            Pi_t = _eval_proc_transition(raw_proc, inp_t, full_ss.inc.transition)
+            Pi_store[t] = Pi_t
             c_now = zeros(Float64, n_a, n_e)
             a_now = zeros(Float64, n_a, n_e)
             _agent_solve_1d_bellman_step!(V_cur, pol_idx, c_now, a_now, V_next,
-                                          full_ss.a_grid, full_ss.inc.states, full_ss.inc.transition,
+                                          full_ss.a_grid, full_ss.inc.states, Pi_t,
                                           full_ss.beta, full_ss.k_flow, full_ss.k_trans,
                                           v_t, full_ss.θ, full_ss.idx_a, full_ss.idx_e, full_ss.idx_c,
                                           full_ss.c_in_trans)
@@ -1513,7 +1523,7 @@ function block_transition(b::AgentBlock, input_paths::AbstractDict, ss,
                 out[o][t] = aggs_t[o]
             end
             if t < T
-                Lam = _agent_young_matrix_1d(a_store[t], full_ss.a_grid, full_ss.inc.transition)
+                Lam = _agent_young_matrix_1d(a_store[t], full_ss.a_grid, Pi_store[t])
                 D = Lam * D
             end
         end

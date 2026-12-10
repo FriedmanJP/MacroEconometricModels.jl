@@ -880,8 +880,15 @@ overflow-free log-normalized certainty-equivalent equations.
 - `beta::T`: subjective discount factor in ``(0, 1)``.
 - `gamma::T`: coefficient of relative risk aversion (``> 0``).
 - `psi::T`: elasticity of intertemporal substitution (``> 0``).
-- `value_var::Union{Nothing,Symbol}`: optional user variable bound to recursive value ``V_t``.
-- `ce_var::Union{Nothing,Symbol}`: optional user variable bound to certainty equivalent ``\\mu_t``.
+- `value_var::Union{Nothing,Symbol}`: optional user variable bound to recursive value ``V_t`` (set via constructor keyword `value=nothing`).
+- `ce_var::Union{Nothing,Symbol}`: optional user variable bound to certainty equivalent ``\\mu_t`` (set via constructor keyword `ce=nothing`).
+
+# Keyword Arguments
+- `beta::Real=0.99`: subjective discount factor in ``(0, 1)``.
+- `gamma::Real=10.0`: relative risk aversion parameter (``> 0``).
+- `psi::Real=1.5`: elasticity of intertemporal substitution (``> 0``).
+- `value::Union{Nothing,Symbol}=nothing`: optional variable name bound to ``V_t``.
+- `ce::Union{Nothing,Symbol}=nothing`: optional variable name bound to ``\\mu_t``.
 
 # See Also
 [`EpsteinZinIR`](@ref), [`OptimizeIR`](@ref), [`OptimizeFOCPass`](@ref)

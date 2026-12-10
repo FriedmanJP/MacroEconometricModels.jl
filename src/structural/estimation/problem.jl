@@ -2408,6 +2408,7 @@ slope `β_CG`:
 
 # Keyword Arguments
 - `info::AbstractInformationStructure=FullInformation()`: information-friction structure applied to evaluate the implied Coibion–Gorodnichenko slope.
+- `channel::Union{Nothing,Symbol}=nothing`: optional named information channel selector when querying multi-channel [`GERISolution`](@ref) or [`DispersedInfoSolution`](@ref) results.
 """
 function implied_cg_slope(sol::AbstractStructuralSolution;
                           info::AbstractInformationStructure=FullInformation())

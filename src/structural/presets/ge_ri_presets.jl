@@ -4,14 +4,12 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-"""
-Canonical General-Equilibrium Rational Inattention, Exogenous Dispersed
-Information, and Endogenous-Gain HANK-RI presets (`V2X-05`, #1030):
-- [`Presets.mackowiak_wiederholt_2015`](@ref): Maćkowiak & Wiederholt (2015) GE business-cycle RI DSGE.
-- [`Presets.afrouzi_yang_2021`](@ref): Afrouzi & Yang (2021) GE dynamic RI Phillips curve.
-- [`Presets.woodford_2003`](@ref): Woodford (2003) exogenous dispersed-information beauty contest.
-- [`Presets.hank_ri`](@ref): Heterogeneous-agent economy with rationally inattentive households.
-"""
+# Canonical General-Equilibrium Rational Inattention, Exogenous Dispersed
+# Information, and Endogenous-Gain HANK-RI presets:
+# - Presets.mackowiak_wiederholt_2015: Maćkowiak & Wiederholt (2015) GE business-cycle RI DSGE.
+# - Presets.afrouzi_yang_2021: Afrouzi & Yang (2021) GE dynamic RI Phillips curve.
+# - Presets.woodford_2003: Woodford (2003) exogenous dispersed-information beauty contest.
+# - Presets.hank_ri: Heterogeneous-agent economy with rationally inattentive households.
 
 """
     Presets.mackowiak_wiederholt_2015(; capacity=3.0, r=0.85, beta=0.99,

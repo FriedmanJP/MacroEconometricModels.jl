@@ -130,6 +130,11 @@ export EGM, TwoAssetEGM, DCEGM, HowardVFI, UpwindHJB, LifeCycleEGM
 export SSJ, Reiter, KrusellSmith, Perturbation, Projection, PFI, VFI, RationalInattention
 export StickyInfo, StickyInfoSolution, solve_sticky_info, lower_sticky_truncation, whittle_loglikelihood, autocovariance
 export DispersedInfo, GERISolution, DispersedInfoSolution, solve_ge_ri, solve_dispersed_info
+export AbstractEndogenousProcess, TwoStateEmployment, MarkovTransition, evaluate_transition
+export EndogenousMarkovHAAgentBlock
+export cobb_douglas_matching_block, drw_matching_block, check_matching_probabilities
+export dmp_labor_flow_block, dmp_job_creation_block
+export nash_wage_block, hall_wage_norm_block, gertler_trigari_wage_block, cet_alternating_offer_wage_block
 export MultiBlockSteadyState, SSJEconomySolution, EconomyTransition
 export Presets
 # Pillar 8 Orthogonal Empirical Layer: @priors, @observe & EstimationProblem (DSL-04, #1000)

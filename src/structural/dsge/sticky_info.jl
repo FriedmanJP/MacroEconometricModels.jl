@@ -4,31 +4,13 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-"""
-Sticky Information (`V2X-02`, #1004):
-- Declarative `@information :cohort => StickyInformation(λ)` + `𝔼[expr | :cohort]`
-  and lagged vintage `𝔼[expr | :cohort, t - k]` support;
-- Exact infinite-horizon MA(∞) linear solver (Meyer-Gohde 2010 *JEDC*) via
-  backward Riccati / block-tridiagonal elimination anchored to the full-information
-  QZ saddle path;
-- Common-subexpression-deduplicated ``O(J)`` diagonal-accumulator finite truncation
-  (`lower_sticky_truncation`) enabling nonlinear perturbation, perfect foresight
-  (`transition`), and OccBin (`occbin_solve`);
-- Exact MA + FIRE-tail state-space Kalman adapter and frequency-domain Gaussian
-  Whittle log-likelihood (`whittle_loglikelihood`) plugging seamlessly into
-  `EstimationProblem`.
-
-# References
-- Mankiw, N. G., & Reis, R. (2002). Sticky information versus sticky prices.
-  *Quarterly Journal of Economics*, 117(4), 1295–1328.
-- Mankiw, N. G., & Reis, R. (2007). Sticky information in general equilibrium.
-  *Journal of the European Economic Association*, 5(2–3), 603–613.
-- Meyer-Gohde, A. (2010). Linear rational-expectations models with lagged
-  expectations: A synthetic method. *Journal of Economic Dynamics and Control*,
-  34(5), 984–1002.
-- Trabandt, M. (2007). Sticky information vs. sticky prices: A horse race in a
-  DSGE framework. *Sveriges Riksbank Working Paper* No. 209.
-"""
+# Sticky Information solvers and diagnostics:
+# - Declarative `@information :cohort => StickyInformation(λ)` + `𝔼[expr | :cohort]`
+#   and lagged vintage `𝔼[expr | :cohort, t - k]` support;
+# - Exact infinite-horizon MA(∞) linear solver (Meyer-Gohde 2010) via backward
+#   Riccati / block-tridiagonal elimination anchored to the FIRE QZ saddle path;
+# - CSE-deduplicated O(J) diagonal-accumulator truncation (`lower_sticky_truncation`);
+# - Exact MA + FIRE-tail state-space Kalman adapter and Gaussian Whittle log-likelihood.
 
 # =============================================================================
 # Solver Configuration & Solution Struct
@@ -798,6 +780,9 @@ end
 Compute exact population autocovariances ``\\Gamma_y(h) = \\sum_{k=0}^M \\Theta_{k+h} \\Theta_k'``
 (`n_vars × n_vars × (max_lag + 1)`, indexed `h + 1` for lag `h = 0:max_lag`)
 from the Meyer-Gohde MA(∞) representation of `sol`.
+
+# Keyword Arguments
+- `max_lag::Int=20`: maximum autocovariance lag horizon (`max_lag >= 0`).
 """
 function autocovariance(sol::StickyInfoSolution{T}; max_lag::Int=20) where {T<:AbstractFloat}
     max_lag >= 0 || throw(ArgumentError("autocovariance: max_lag must be >= 0, got $max_lag."))

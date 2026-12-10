@@ -4,28 +4,10 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-"""
-General-Equilibrium Rational Inattention (`GERISolution`) and Exogenous
-Dispersed-Information (`DispersedInfo`, `DispersedInfoSolution`) solvers
-coupling forward-looking QZ FIRE blocks with multi-block water-filling
-(`Shannon`) and Kalman-filtered higher-order belief dynamics (`NoisyChannel`)
-(`V2X-05`, #1030).
-
-# References
-- Afrouzi, H., & Yang, C. (2021). Dynamic rational inattention and the Phillips
-  curve. Working Paper.
-- Lorenzoni, G. (2009). A theory of demand shocks. *American Economic Review*,
-  99(5), 2050–2084.
-- Maćkowiak, B., & Wiederholt, M. (2015). Business cycle dynamics under
-  rational inattention. *Review of Economic Studies*, 82(4), 1502–1532.
-- Miao, J., Wu, J., & Young, E. R. (2022). Multivariate rational inattention.
-  *Econometrica*, 90(2), 907–945.
-- Nimark, K. P. (2008). Dynamic pricing and imperfect common knowledge.
-  *Journal of Monetary Economics*, 55(2), 365–382.
-- Woodford, M. (2003). Imperfect common knowledge and the effects of monetary
-  policy. In *Knowledge, Information, and Expectations in Modern Macroeconomics*,
-  25–58.
-"""
+# General-Equilibrium Rational Inattention (`GERISolution`) and Exogenous
+# Dispersed-Information (`DispersedInfo`, `DispersedInfoSolution`) solvers
+# coupling forward-looking QZ FIRE blocks with multi-block water-filling
+# (`Shannon`) and Kalman-filtered higher-order belief dynamics (`NoisyChannel`).
 
 # =============================================================================
 # DispersedInfo Solver Struct & Solution Containers
@@ -721,6 +703,9 @@ equations (`𝔼[...]`) and endogenous Rational Inattention channels
 (`@information :ch => Shannon(...)` or multi-block `@information :ch begin ... end`)
 via Anderson-accelerated MA(`L`) fixed-point iteration coupling QZ FIRE closure
 with multi-block water-filling / Kalman filtering.
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); computed automatically when `nothing`.
 """
 function solve_ge_ri(
     econ::Economy,
@@ -1111,6 +1096,9 @@ Solve a linear general-equilibrium [`Economy`](@ref) with exogenous dispersed
 information (`@information :ch => NoisyChannel(...)`) and higher-order belief
 dynamics via Anderson-accelerated MA(`L`) Kalman-filtering fixed-point
 iteration (Woodford 2003; Lorenzoni 2009; Nimark 2008).
+
+# Keyword Arguments
+- `ss::Union{Nothing,EconomySteadyState}=nothing`: optional precomputed [`EconomySteadyState`](@ref); computed automatically when `nothing`.
 """
 function solve_dispersed_info(
     econ::Economy,

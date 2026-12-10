@@ -552,6 +552,7 @@ Extract a canonical [`ABCDSystem`](@ref) from a solved model (`DSGESolution`,
   jump variables; `:minimal` applies orthogonal controllability/observability Kalman staircase
   deflation; `:none` (default for `StateSpaceModel`) keeps all state coordinates
 - `tol::Real=1e-10`: tolerance for predetermined-column detection and staircase SVD rank cutoff
+- `state_trunc::Int`: finite moving-average state-space truncation horizon used when extracting `ABCDSystem` from a [`StickyInfoSolution`](@ref)
 """
 function to_abcd(sol::DSGESolution{T},
                              observables::AbstractVector=Symbol[];

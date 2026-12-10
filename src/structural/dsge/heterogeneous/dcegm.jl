@@ -207,7 +207,8 @@ where `M` is cash-on-hand, `j` the income state, and `d_-` last period's option.
 
     DCEGMProblem(; beta, R, utility, utility_prime, utility_prime_inv, income,
                    options, absorbing, asset_grid, income_process,
-                   n_periods=0, taste_shock_scale=0.0, credit_limit=0.0)
+                   n_periods=0, taste_shock_scale=0.0, credit_limit=0.0,
+                   information=FullInformation())
 
 # Fields
 
@@ -226,6 +227,10 @@ where `M` is cash-on-hand, `j` the income state, and `d_-` last period's option.
 | `n_periods` | `Int` | Life-cycle length; `0` ⇒ infinite horizon (stationary policy) |
 | `taste_shock_scale` | `T` | Extreme-value taste-shock scale `λ`; `0` ⇒ deterministic upper envelope |
 | `credit_limit` | `T` | Lower bound on end-of-period assets |
+| `information` | `AbstractInformationStructure` | Information structure (`FullInformation()` default or [`Shannon`](@ref) for rationally inattentive discrete choice) |
+
+# Keyword Arguments
+- `information::AbstractInformationStructure=FullInformation()`: optional [`Shannon`](@ref) information structure activating Blahut–Arimoto discrete-choice rational inattention (`DCEGM-RI`).
 
 The utility functions take the option **index**, not its symbol, so they stay
 allocation-free inside the backward loop.
@@ -423,6 +428,9 @@ non-uniform and generally different across options.
 | `converged` | `Bool` | Finite horizon: always `true` (backward induction is exact). Infinite horizon: whether the policy fixed point met `tol` |
 | `iterations` | `Int` | Infinite-horizon iterations used (`0` for finite horizon) |
 | `sup_diff` | `T` | Final sup-norm policy change (infinite horizon) |
+| `uncond_probs` | `Union{Nothing,Array{T,3}}` | Unconditional discrete-choice probabilities under [`Shannon`](@ref) rational inattention (`nothing` under `FullInformation`) |
+| `consideration_set` | `Union{Nothing,Array{Bool,3}}` | Active discrete-choice consideration-set indicators under [`Shannon`](@ref) (`nothing` under `FullInformation`) |
+| `ri_omega_nat` | `T` | Marginal information cost in nats per decision (`0` under `FullInformation`) |
 """
 struct DCEGMSolution{T<:AbstractFloat}
     M::Array{Vector{T},3}

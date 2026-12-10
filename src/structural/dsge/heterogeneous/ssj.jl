@@ -100,16 +100,20 @@ price change).
 function _egm_backward_step(ip::IndividualProblem{T}, grid::HAGrid{T},
                             income::IncomeProcess{T}, prices::Dict{Symbol,T},
                             c_next::AbstractMatrix{T};
-                            prices_next::Dict{Symbol,T}=prices) where {T<:AbstractFloat}
+                            prices_next::Dict{Symbol,T}=prices,
+                            Pi::AbstractMatrix{T}=income.transition) where {T<:AbstractFloat}
     a_grid = grid.grids[1]
     n_a = length(a_grid)
     n_e = length(income.states)
+    size(Pi) == (n_e, n_e) || throw(DimensionMismatch(
+        "_egm_backward_step: transition matrix Pi has size $(size(Pi)), expected ($n_e, $n_e)."))
+    size(c_next) == (n_a, n_e) || throw(DimensionMismatch(
+        "_egm_backward_step: c_next has size $(size(c_next)), expected ($n_a, $n_e)."))
     a_min = ip.borrowing_constraint[1]
 
     beta = ip.beta
     u_prime = ip.utility_prime
     u_prime_inv = ip.utility_prime_inv
-    Pi = income.transition
     e_vals = income.states
     r = prices[:r]
     w = get(prices, :w, one(T))
@@ -268,7 +272,9 @@ Because both `Λ(a^{(s)})` and `Λ*` are column-stochastic, `dD[s]` conserves ma
 function _ssj_jacobian(ss::HASteadyState{T}, ip::IndividualProblem{T},
                         grid::HAGrid{T}, income::IncomeProcess{T},
                         input_var::Symbol, output_var::Symbol;
-                        T_horizon::Int=300, dx::Real=T(1e-4)) where {T<:AbstractFloat}
+                        T_horizon::Int=300, dx::Real=T(1e-4),
+                        transition_fn=nothing,
+                        central::Bool=(transition_fn !== nothing)) where {T<:AbstractFloat}
     if grid.n_dims == 2
         return _ssj_jacobian_two_asset(ss, ip, grid, income, input_var, output_var;
                                        T_horizon=T_horizon, dx=dx)
@@ -291,7 +297,8 @@ function _ssj_jacobian(ss::HASteadyState{T}, ip::IndividualProblem{T},
     sD = sum(D_ss)
     sD > zero(T) && (D_ss = D_ss ./ sD)          # keep a probability vector
 
-    Lambda_ss = _build_transition_matrix(a_pol_ss, grid, income)
+    Pi_ss = transition_fn === nothing ? income.transition : Matrix{T}(transition_fn(prices_ss))
+    Lambda_ss = _build_transition_matrix(a_pol_ss, grid, Pi_ss)
 
     # Outcome vector aggregated to output_var (savings for asset aggregates).
     # Labor aggregates additionally need the hours policy, which responds to the
@@ -308,25 +315,58 @@ function _ssj_jacobian(ss::HASteadyState{T}, ip::IndividualProblem{T},
     end
 
     # ── Backward iteration: policy + distribution response per horizon ───────
-    # For anticipation horizon s-1 (1-indexed s = 1..Th):
-    #   dY[s] = Σ (y(a^{(s)}) − y*)·D*/dx   (date-0 aggregate response, dist held at D*)
-    #   dD[s] = (Λ(a^{(s)}) − Λ*)·D*/dx     (one-step distribution change)
+    # Supports both standard price shocks and endogenous aggregate-driven
+    # Markov transitions Π_t(I_t) (Auclert et al. 2021 Appendix B).
     dY = zeros(T, Th)
     dD = Vector{Vector{T}}(undef, Th)
-    prices_shocked = copy(prices_ss)
-    prices_shocked[input_var] = prices_ss[input_var] + dx_T
-    c_cont = c_pol_ss                            # perturbed continuation policy
-    for s in 1:Th
-        prices_step = s == 1 ? prices_shocked : prices_ss
-        prices_next_step = s == 2 ? prices_shocked : prices_ss
-        c_now, a_now = _egm_backward_step(ip, grid, income, prices_step, c_cont;
-                                          prices_next=prices_next_step)
-        n_now = want_labor ? labor_policy(ip, grid, income, prices_step, c_now) : nothing
-        y_now = _ssj_outcome_vector(output_var, c_now, a_now, n_now, income)
-        dY[s] = dot(y_now .- y_out_ss, D_ss) / dx_T
-        Lambda_now = _build_transition_matrix(a_now, grid, income)
-        dD[s] = (Lambda_now * D_ss .- Lambda_ss * D_ss) ./ dx_T
-        c_cont = c_now
+    prices_plus = copy(prices_ss)
+    prices_plus[input_var] = prices_ss[input_var] + dx_T
+    Pi_plus = transition_fn === nothing ? Pi_ss : Matrix{T}(transition_fn(prices_plus))
+
+    if central
+        prices_minus = copy(prices_ss)
+        prices_minus[input_var] = prices_ss[input_var] - dx_T
+        Pi_minus = transition_fn === nothing ? Pi_ss : Matrix{T}(transition_fn(prices_minus))
+        inv2dx = inv(T(2) * dx_T)
+        c_cont_p = c_pol_ss
+        c_cont_m = c_pol_ss
+        for s in 1:Th
+            pr_p = s == 1 ? prices_plus : prices_ss
+            pr_m = s == 1 ? prices_minus : prices_ss
+            pr_next_p = s == 2 ? prices_plus : prices_ss
+            pr_next_m = s == 2 ? prices_minus : prices_ss
+            Pi_p = s == 1 ? Pi_plus : Pi_ss
+            Pi_m = s == 1 ? Pi_minus : Pi_ss
+            c_p, a_p = _egm_backward_step(ip, grid, income, pr_p, c_cont_p;
+                                          prices_next=pr_next_p, Pi=Pi_p)
+            c_m, a_m = _egm_backward_step(ip, grid, income, pr_m, c_cont_m;
+                                          prices_next=pr_next_m, Pi=Pi_m)
+            n_p = want_labor ? labor_policy(ip, grid, income, pr_p, c_p) : nothing
+            n_m = want_labor ? labor_policy(ip, grid, income, pr_m, c_m) : nothing
+            y_p = _ssj_outcome_vector(output_var, c_p, a_p, n_p, income)
+            y_m = _ssj_outcome_vector(output_var, c_m, a_m, n_m, income)
+            dY[s] = dot(y_p .- y_m, D_ss) * inv2dx
+            Lam_p = _build_transition_matrix(a_p, grid, Pi_p)
+            Lam_m = _build_transition_matrix(a_m, grid, Pi_m)
+            dD[s] = (Lam_p * D_ss .- Lam_m * D_ss) .* inv2dx
+            c_cont_p = c_p
+            c_cont_m = c_m
+        end
+    else
+        c_cont = c_pol_ss                            # perturbed continuation policy
+        for s in 1:Th
+            prices_step = s == 1 ? prices_plus : prices_ss
+            prices_next_step = s == 2 ? prices_plus : prices_ss
+            Pi_step = s == 1 ? Pi_plus : Pi_ss
+            c_now, a_now = _egm_backward_step(ip, grid, income, prices_step, c_cont;
+                                              prices_next=prices_next_step, Pi=Pi_step)
+            n_now = want_labor ? labor_policy(ip, grid, income, prices_step, c_now) : nothing
+            y_now = _ssj_outcome_vector(output_var, c_now, a_now, n_now, income)
+            dY[s] = dot(y_now .- y_out_ss, D_ss) / dx_T
+            Lambda_now = _build_transition_matrix(a_now, grid, Pi_step)
+            dD[s] = (Lambda_now * D_ss .- Lambda_ss * D_ss) ./ dx_T
+            c_cont = c_now
+        end
     end
 
     # ── Fake-news matrix F ───────────────────────────────────────────────────
