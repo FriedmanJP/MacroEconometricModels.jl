@@ -230,7 +230,7 @@ where `M` is cash-on-hand, `j` the income state, and `d_-` last period's option.
 The utility functions take the option **index**, not its symbol, so they stay
 allocation-free inside the backward loop.
 """
-struct DCEGMProblem{T<:AbstractFloat,FU,FUP,FUPI,FY}
+struct DCEGMProblem{T<:AbstractFloat,FU,FUP,FUPI,FY,I<:AbstractInformationStructure}
     beta::T
     R::T
     utility::FU
@@ -244,6 +244,19 @@ struct DCEGMProblem{T<:AbstractFloat,FU,FUP,FUPI,FY}
     n_periods::Int
     taste_shock_scale::T
     credit_limit::T
+    information::I
+end
+
+function DCEGMProblem{T,FU,FUP,FUPI,FY}(
+    beta::T, R::T, utility::FU, utility_prime::FUP, utility_prime_inv::FUPI, income::FY,
+    options::Vector{Symbol}, absorbing::Vector{Bool}, asset_grid::Vector{T},
+    income_process::IncomeProcess{T}, n_periods::Int, taste_shock_scale::T, credit_limit::T,
+) where {T<:AbstractFloat,FU,FUP,FUPI,FY}
+    return DCEGMProblem{T,FU,FUP,FUPI,FY,FullInformation}(
+        beta, R, utility, utility_prime, utility_prime_inv, income,
+        options, absorbing, asset_grid, income_process, n_periods,
+        taste_shock_scale, credit_limit, FullInformation(),
+    )
 end
 
 solve(prob::DCEGMProblem; kwargs...) = dcegm_solve(prob; kwargs...)
@@ -303,7 +316,8 @@ function DCEGMProblem(; beta::Real, R::Real, utility, utility_prime,
                         income_process::IncomeProcess{T},
                         n_periods::Int=0,
                         taste_shock_scale::Real=0.0,
-                        credit_limit::Real=0.0) where {T<:AbstractFloat}
+                        credit_limit::Real=0.0,
+                        information::AbstractInformationStructure=FullInformation()) where {T<:AbstractFloat}
     opts = collect(Symbol, options)
     abs_ = collect(Bool, absorbing)
     ag = collect(T, asset_grid)
@@ -320,9 +334,10 @@ function DCEGMProblem(; beta::Real, R::Real, utility, utility_prime,
     isapprox(ag[1], T(credit_limit); atol=sqrt(eps(T))) || throw(ArgumentError(
         "`asset_grid` must start at the credit limit $(credit_limit), got $(ag[1])"))
     return DCEGMProblem{T,typeof(utility),typeof(utility_prime),
-                        typeof(utility_prime_inv),typeof(income)}(
+                        typeof(utility_prime_inv),typeof(income),typeof(information)}(
         T(beta), T(R), utility, utility_prime, utility_prime_inv, income,
-        opts, abs_, ag, income_process, n_periods, T(taste_shock_scale), T(credit_limit))
+        opts, abs_, ag, income_process, n_periods, T(taste_shock_scale), T(credit_limit),
+        information)
 end
 
 """
@@ -420,6 +435,22 @@ struct DCEGMSolution{T<:AbstractFloat}
     converged::Bool
     iterations::Int
     sup_diff::T
+    uncond_probs::Matrix{T}
+    consideration_set::Vector{Int}
+    ri_omega_nat::T
+end
+
+function DCEGMSolution{T}(
+    M::Array{Vector{T},3}, c::Array{Vector{T},3}, v::Array{Vector{T},3},
+    ev_constrained::Array{T,3}, n_kinks::Array{Int,3}, prob::DCEGMProblem{T},
+    n_periods::Int, converged::Bool, iterations::Int, sup_diff::T,
+) where {T<:AbstractFloat}
+    n_d = length(prob.options)
+    up = fill(one(T) / T(n_d), n_periods, n_d)
+    return DCEGMSolution{T}(
+        M, c, v, ev_constrained, n_kinks, prob, n_periods,
+        converged, iterations, sup_diff, up, collect(1:n_d), zero(T),
+    )
 end
 
 """
@@ -465,7 +496,93 @@ function dcegm_choice_probabilities(sol::DCEGMSolution{T}, t::Int, d_prev::Int,
     for d in feas
         vals[d] = dcegm_policy(sol, t, d, j, M)[2]
     end
+    if prob.information isa Shannon
+        return _dcegm_ri_softmax(vals, @view(sol.uncond_probs[t, :]), sol.ri_omega_nat, feas)
+    end
     return _dcegm_softmax(vals, prob.taste_shock_scale)
+end
+
+"Prior-weighted rational-inattention choice probabilities P(d|s) ∝ P(d) exp(v_d / ω)."
+function _dcegm_ri_softmax(vals::Vector{T}, prior_p::AbstractVector{T},
+                           omega::T, feas) where {T<:AbstractFloat}
+    n = length(vals)
+    p = zeros(T, n)
+    if length(feas) == 1
+        p[first(feas)] = one(T)
+        return p
+    end
+    if omega <= zero(T)
+        return _dcegm_softmax(vals, zero(T))
+    end
+    if isinf(omega)
+        s = zero(T)
+        for d in feas
+            s += prior_p[d]
+        end
+        if s > zero(T)
+            for d in feas; p[d] = prior_p[d] / s; end
+        else
+            p[first(feas)] = one(T)
+        end
+        return p
+    end
+    # Log-sum-exp with endogenous prior P(d) (options with P(d) == 0 are pruned)
+    lmax = T(-Inf)
+    for d in feas
+        if prior_p[d] > zero(T) && isfinite(vals[d])
+            lv = vals[d] / omega + log(prior_p[d])
+            lv > lmax && (lmax = lv)
+        end
+    end
+    if !isfinite(lmax)
+        return _dcegm_softmax(vals, zero(T))
+    end
+    s = zero(T)
+    @inbounds for d in feas
+        if prior_p[d] > zero(T) && isfinite(vals[d])
+            w = exp(vals[d] / omega + log(prior_p[d]) - lmax)
+            p[d] = w
+            s += w
+        end
+    end
+    s > zero(T) ? (p ./= s) : (p[argmax(vals)] = one(T))
+    return p
+end
+
+"Prior-weighted inclusive value V(s) = ω log Σ P(d) exp(v_d / ω) under Shannon RI."
+function _dcegm_ri_inclusive_value(vals::Vector{T}, prior_p::AbstractVector{T},
+                                   omega::T, feas) where {T<:AbstractFloat}
+    if length(feas) == 1
+        return vals[first(feas)]
+    end
+    if omega <= zero(T)
+        return maximum(vals[d] for d in feas)
+    end
+    if isinf(omega)
+        s = zero(T); acc = zero(T)
+        for d in feas
+            if prior_p[d] > zero(T) && isfinite(vals[d])
+                s += prior_p[d]
+                acc += prior_p[d] * vals[d]
+            end
+        end
+        return s > zero(T) ? (acc / s) : maximum(vals[d] for d in feas)
+    end
+    lmax = T(-Inf)
+    for d in feas
+        if prior_p[d] > zero(T) && isfinite(vals[d])
+            lv = vals[d] / omega + log(prior_p[d])
+            lv > lmax && (lmax = lv)
+        end
+    end
+    !isfinite(lmax) && return maximum(vals[d] for d in feas)
+    s = zero(T)
+    for d in feas
+        if prior_p[d] > zero(T) && isfinite(vals[d])
+            s += exp(vals[d] / omega + log(prior_p[d]) - lmax)
+        end
+    end
+    return s > zero(T) ? omega * (lmax + log(s)) : maximum(vals[d] for d in feas)
 end
 
 "Multinomial-logit weights over `vals` at scale `lambda` (`lambda = 0` ⇒ argmax)."
@@ -518,11 +635,15 @@ function _dcegm_value_and_slope(sol::DCEGMSolution{T}, t::Int, d_prev::Int,
         cs[d] = cd
         vals[d] = vd
     end
+    is_ri = prob.information isa Shannon
     lambda = prob.taste_shock_scale
-    p = _dcegm_softmax(vals, lambda)
+    p = is_ri ? _dcegm_ri_softmax(vals, @view(sol.uncond_probs[t, :]), sol.ri_omega_nat, feas) :
+                _dcegm_softmax(vals, lambda)
 
     vmax = maximum(vals)
-    V = if !isfinite(vmax) || lambda <= zero(T)
+    V = if is_ri
+        _dcegm_ri_inclusive_value(vals, @view(sol.uncond_probs[t, :]), sol.ri_omega_nat, feas)
+    elseif !isfinite(vmax) || lambda <= zero(T)
         vmax
     else
         s = zero(T)
@@ -595,12 +716,31 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
     finite = prob.n_periods > 0
     n_store = finite ? prob.n_periods : 1
 
+    is_ri = prob.information isa Shannon
+    om_init = if is_ri
+        sh = prob.information::Shannon
+        if sh.cost !== nothing
+            T(information_cost_per_nat(sh))
+        elseif sh.capacity !== nothing && isinf(sh.capacity)
+            zero(T)
+        elseif sh.capacity !== nothing && sh.capacity == zero(T)
+            T(Inf)
+        else
+            one(T)
+        end
+    else
+        zero(T)
+    end
+
     M = Array{Vector{T},3}(undef, n_store, n_d, n_e)
     c = Array{Vector{T},3}(undef, n_store, n_d, n_e)
     v = Array{Vector{T},3}(undef, n_store, n_d, n_e)
     ev_c = zeros(T, n_store, n_d, n_e)
     kinks = zeros(Int, n_store, n_d, n_e)
-    sol = DCEGMSolution{T}(M, c, v, ev_c, kinks, prob, n_store, true, 0, zero(T))
+    uncond_p = fill(one(T) / T(n_d), n_store, n_d)
+    cset = collect(1:n_d)
+    sol = DCEGMSolution{T}(M, c, v, ev_c, kinks, prob, n_store, true, 0, zero(T),
+                           uncond_p, cset, om_init)
 
     # ── Terminal period (or the infinite-horizon seed): consume everything ───
     # Assets are run down to the credit limit, so c = M − ā on every grid point and
@@ -624,41 +764,189 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
     iters = 0
     diff = zero(T)
 
-    if finite
-        for t in (prob.n_periods - 1):-1:1
-            _dcegm_backward!(sol, t, t + 1, Pi)
-        end
-    else
-        converged = false
-        prev_c = [copy(c[1, d, j]) for d in 1:n_d, j in 1:n_e]
-        prev_M = [copy(M[1, d, j]) for d in 1:n_d, j in 1:n_e]
-        for it in 1:max_iter
-            iters = it
-            _dcegm_backward!(sol, 1, 1, Pi)
-            diff = zero(T)
-            for d in 1:n_d, j in 1:n_e
-                # Compare on the previous grid: the envelope changes the grid itself.
-                for (k, m) in enumerate(prev_M[d, j])
-                    diff = max(diff, abs(dcegm_policy(sol, 1, d, j, m)[1] - prev_c[d, j][k]))
+    function _run_inner_egm!(s::DCEGMSolution{T}, inner_max::Int, inner_tol::T)
+        conv_i = true
+        it_i = 0
+        df_i = zero(T)
+        if finite
+            for t in (prob.n_periods - 1):-1:1
+                _dcegm_backward!(s, t, t + 1, Pi)
+            end
+        else
+            conv_i = false
+            prev_c = [copy(s.c[1, d, j]) for d in 1:n_d, j in 1:n_e]
+            prev_M = [copy(s.M[1, d, j]) for d in 1:n_d, j in 1:n_e]
+            for it in 1:inner_max
+                it_i = it
+                _dcegm_backward!(s, 1, 1, Pi)
+                df_i = zero(T)
+                for d in 1:n_d, j in 1:n_e
+                    for (k, m) in enumerate(prev_M[d, j])
+                        df_i = max(df_i, abs(dcegm_policy(s, 1, d, j, m)[1] - prev_c[d, j][k]))
+                    end
+                    prev_M[d, j] = copy(s.M[1, d, j])
+                    prev_c[d, j] = copy(s.c[1, d, j])
                 end
-                prev_M[d, j] = copy(M[1, d, j])
-                prev_c[d, j] = copy(c[1, d, j])
+                if verbose
+                    @info "DCEGM iter $it: sup|Δc| = $df_i"
+                elseif get_log_level() <= Logging.Debug
+                    with_log_level(() -> @debug("DCEGM iter $it: sup|Δc| = $df_i"), Logging.Debug)
+                else
+                    @debug "DCEGM iter $it: sup|Δc| = $df_i"
+                end
+                if df_i < inner_tol
+                    conv_i = true
+                    break
+                end
             end
-            if verbose
-                @info "DCEGM iter $it: sup|Δc| = $diff"
-            elseif get_log_level() <= Logging.Debug
-                with_log_level(() -> @debug("DCEGM iter $it: sup|Δc| = $diff"), Logging.Debug)
-            else
-                @debug "DCEGM iter $it: sup|Δc| = $diff"
+        end
+        return conv_i, it_i, df_i
+    end
+
+    if !is_ri
+        converged, iters, diff = _run_inner_egm!(sol, max_iter, T(tol))
+        return DCEGMSolution{T}(M, c, v, ev_c, kinks, prob, n_store, converged, iters, diff,
+                                uncond_p, cset, zero(T))
+    end
+
+    # ── Rational Inattention DCEGM-RI (Steiner, Stewart & Matějka 2017) ─────
+    # Alternate inner EGM Bellman solves with Blahut–Arimoto endogenous prior
+    # P(d) = E[P(d | s)] updates over the stationary / simulated distribution Λ.
+    sh = prob.information::Shannon
+    cap_nats = sh.capacity === nothing ? nothing : T(information_capacity_nats(sh))
+    fixed_om = sh.cost === nothing ? nothing : T(information_cost_per_nat(sh))
+    cur_om = om_init
+
+    # Build reference cash-on-hand evaluation grid for Blahut–Arimoto prior updates
+    max_inc = maximum(T(prob.income(d, j)) for d in 1:n_d, j in 1:n_e)
+    min_inc = minimum(T(prob.income(d, j)) for d in 1:n_d, j in 1:n_e)
+    m_lo = max(prob.credit_limit + T(1e-3), prob.R * a_grid[1] + min_inc)
+    m_hi = max(m_lo + one(T), prob.R * a_grid[end] + max_inc)
+    n_m_ri = min(max(length(a_grid), 25), 60)
+    m_grid = collect(T, range(m_lo, m_hi; length=n_m_ri))
+    nonabs = findall(!, prob.absorbing)
+
+    function _ba_update_slice(s::DCEGMSolution{T}, t_sl::Int, weights_mj::Matrix{T},
+                              om_in::T)
+        S_cnt = n_m_ri * n_e
+        U_mat = Matrix{T}(undef, n_d, S_cnt)
+        mu_vec = Vector{T}(undef, S_cnt)
+        col = 0
+        for j in 1:n_e, i in 1:n_m_ri
+            col += 1
+            mu_vec[col] = max(weights_mj[i, j], zero(T))
+            for d in 1:n_d
+                vd = dcegm_policy(s, t_sl, d, j, m_grid[i])[2]
+                U_mat[d, col] = isfinite(vd) ? vd : T(-1e12)
             end
-            if diff < T(tol)
-                converged = true
-                break
+        end
+        wt_sum = sum(mu_vec)
+        if wt_sum <= T(1e-15)
+            fill!(mu_vec, one(T) / T(S_cnt))
+        else
+            mu_vec ./= wt_sum
+        end
+        # Keep only positive-weight states for _solve_ri_discrete_kernel
+        pos = findall(>(T(1e-15)), mu_vec)
+        U_pos = U_mat[:, pos]
+        mu_pos = mu_vec[pos]
+        mu_pos ./= sum(mu_pos)
+
+        om_use = om_in
+        if cap_nats !== nothing && isfinite(cap_nats) && cap_nats > zero(T)
+            # Bisect ω_nat so mutual information matches cap_nats
+            lo_o = T(1e-5); hi_o = T(1e3)
+            for _ in 1:35
+                mid_o = sqrt(lo_o * hi_o)
+                res_m = _solve_ri_discrete_kernel(U_pos, mu_pos, mid_o; tol=T(1e-10), max_iter=2000)
+                if abs(res_m.mutual_info_nats - cap_nats) < T(1e-6) * max(one(T), cap_nats)
+                    om_use = mid_o
+                    break
+                elseif res_m.mutual_info_nats > cap_nats
+                    lo_o = mid_o
+                else
+                    hi_o = mid_o
+                end
+                om_use = mid_o
             end
+        end
+        ba = _solve_ri_discrete_kernel(U_pos, mu_pos, om_use; tol=T(1e-11), max_iter=3000)
+        return ba.uncond_probs, om_use
+    end
+
+    ri_outer_max = 25
+    for outer in 1:ri_outer_max
+        sol = DCEGMSolution{T}(M, c, v, ev_c, kinks, prob, n_store, true, 0, zero(T),
+                               uncond_p, cset, cur_om)
+        converged, iters, diff = _run_inner_egm!(sol, max_iter, T(tol))
+
+        # No discrete choice possible if all states absorbing or single option
+        if n_d <= 1 || isempty(nonabs) || (fixed_om !== nothing && fixed_om == zero(T)) ||
+           (cap_nats !== nothing && isinf(cap_nats))
+            break
+        end
+
+        max_dp = zero(T)
+        if !finite
+            # Compute stationary Young distribution over (m_grid, j, d_prev)
+            Λ = _dcegm_transition(sol, m_grid)
+            distv, _ = _stationary_dist_young(Λ; max_iter=5000, tol=T(1e-9))
+            w_mj = zeros(T, n_m_ri, n_e)
+            for d0 in nonabs, j in 1:n_e, i in 1:n_m_ri
+                w_mj[i, j] += distv[i + (j - 1) * n_m_ri + (d0 - 1) * n_m_ri * n_e]
+            end
+            if sum(w_mj) <= T(1e-12)
+                # Fall back to income stationary weights across cash-on-hand grid
+                for j in 1:n_e, i in 1:n_m_ri
+                    w_mj[i, j] = prob.income_process.stationary_dist[j] / T(n_m_ri)
+                end
+            end
+            p_new, om_new = _ba_update_slice(sol, 1, w_mj, cur_om)
+            for d in 1:n_d
+                max_dp = max(max_dp, abs(p_new[d] - uncond_p[1, d]))
+                uncond_p[1, d] = T(0.8) * p_new[d] + T(0.2) * uncond_p[1, d]
+            end
+            uncond_p[1, :] ./= sum(@view uncond_p[1, :])
+            cur_om = om_new
+        else
+            # Finite horizon: simulate forward distribution and update per-period priors
+            start_opt = prob.options[nonabs[end]]
+            sim_d = dcegm_simulate(sol; grid=m_grid, start_option=start_opt)
+            for t in 1:(n_store - 1)
+                w_mj = zeros(T, n_m_ri, n_e)
+                for d0 in nonabs, j in 1:n_e, i in 1:n_m_ri
+                    w_mj[i, j] += sim_d.density[t, i, j, d0]
+                end
+                p_new, om_new = _ba_update_slice(sol, t, w_mj, cur_om)
+                for d in 1:n_d
+                    max_dp = max(max_dp, abs(p_new[d] - uncond_p[t, d]))
+                    uncond_p[t, d] = T(0.8) * p_new[d] + T(0.2) * uncond_p[t, d]
+                end
+                uncond_p[t, :] ./= sum(@view uncond_p[t, :])
+                t == 1 && (cur_om = om_new)
+            end
+        end
+        if max_dp < T(1e-7)
+            # One final clean inner EGM solve with converged uncond_p
+            sol = DCEGMSolution{T}(M, c, v, ev_c, kinks, prob, n_store, true, 0, zero(T),
+                                   uncond_p, cset, cur_om)
+            converged, iters, diff = _run_inner_egm!(sol, max_iter, T(tol))
+            break
         end
     end
 
-    return DCEGMSolution{T}(M, c, v, ev_c, kinks, prob, n_store, converged, iters, diff)
+    # Threshold pruned options cleanly to exact zero
+    for t in 1:n_store
+        for d in 1:n_d
+            uncond_p[t, d] < T(1e-7) && (uncond_p[t, d] = zero(T))
+        end
+        s_t = sum(@view uncond_p[t, :])
+        s_t > zero(T) && (uncond_p[t, :] ./= s_t)
+    end
+    mean_p = vec(mean(uncond_p; dims=1))
+    cset = Int[d for d in 1:n_d if mean_p[d] > zero(T)]
+    return DCEGMSolution{T}(M, c, v, ev_c, kinks, prob, n_store, converged, iters, diff,
+                            uncond_p, cset, cur_om)
 end
 
 """
@@ -1439,11 +1727,12 @@ function _dcegm_source_problem(prob::DCEGMProblem{T}, R, w;
 end
 
 "Copy a [`DCEGMProblem`](@ref) at a new gross return, optionally replacing `income`."
-function _dcegm_with_R(prob::DCEGMProblem{T,FU,FUP,FUPI}, R::T, income) where {T,FU,FUP,FUPI}
-    return DCEGMProblem{T,FU,FUP,FUPI,typeof(income)}(
+function _dcegm_with_R(prob::DCEGMProblem{T,FU,FUP,FUPI,FY,I}, R::T, income;
+                       information::AbstractInformationStructure=prob.information) where {T,FU,FUP,FUPI,FY,I}
+    return DCEGMProblem{T,FU,FUP,FUPI,typeof(income),typeof(information)}(
         prob.beta, R, prob.utility, prob.utility_prime, prob.utility_prime_inv, income,
         prob.options, prob.absorbing, prob.asset_grid, prob.income_process,
-        prob.n_periods, prob.taste_shock_scale, prob.credit_limit)
+        prob.n_periods, prob.taste_shock_scale, prob.credit_limit, information)
 end
 
 function _dcegm_ge_init(prob::DCEGMProblem{T}, grid::Vector{T}, init, work_d) where {T<:AbstractFloat}

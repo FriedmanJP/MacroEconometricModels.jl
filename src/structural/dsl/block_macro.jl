@@ -294,6 +294,7 @@ function _parse_info_call_to_decl(
     end
 
     bindings = copy(extra_bindings)
+    blocks_out = copy(blocks_pairs)
     noise_sym = kind === :sticky || kind === :noisy ? :idiosyncratic : :common
     units_sym = :bits
     all_literal = true
@@ -310,6 +311,9 @@ function _parse_info_call_to_decl(
             elseif k === :units && v isa QuoteNode && v.value isa Symbol
                 units_sym = v.value
                 push!(literal_kw_exprs, Expr(:kw, k, v))
+            elseif k === :signal && v isa QuoteNode && v.value isa Symbol
+                all_literal = false
+                push!(blocks_out, :__signal => sym_var(v.value, 0))
             else
                 num = _eval_const_number(v)
                 if num !== nothing
@@ -331,6 +335,9 @@ function _parse_info_call_to_decl(
                     elseif k === :units && v isa QuoteNode && v.value isa Symbol
                         units_sym = v.value
                         push!(literal_kw_exprs, Expr(:kw, k, v))
+                    elseif k === :signal && v isa QuoteNode && v.value isa Symbol
+                        all_literal = false
+                        push!(blocks_out, :__signal => sym_var(v.value, 0))
                     else
                         num = _eval_const_number(v)
                         if num !== nothing
@@ -378,7 +385,7 @@ function _parse_info_call_to_decl(
         $(QuoteNode(bindings)),
         $(QuoteNode(noise_sym)),
         $(QuoteNode(disc_se)),
-        $(QuoteNode(blocks_pairs)),
+        $(QuoteNode(blocks_out)),
     ))
 end
 

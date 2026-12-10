@@ -133,6 +133,20 @@ register_contract!(:structural_dsl_ra, "ShockDecl", () -> _CAT_RBC.ir.blocks[1].
 register_contract!(:structural_dsl_ra, "ConstraintIR", () -> _CAT_BELLMAN.ir.blocks[1].optimize.constraints[1])
 register_contract!(:structural_dsl_ra, "CalibrationTargetIR", () -> CalibrationTargetIR(SymExpr(:var, (:k, 0), SymExpr[]), :β))
 register_contract!(:structural_dsl_ra, "OptimizeIR", () -> _CAT_BELLMAN.ir.blocks[1].optimize)
+register_contract!(:structural_dsl_ra, "EpsteinZin", () -> EpsteinZin(0.99, 10.0, 1.5))
+register_contract!(:structural_dsl_ra, "EpsteinZinIR", () -> EpsteinZinIR(
+    SymExpr(:param, :beta, SymExpr[]), SymExpr(:param, :gamma, SymExpr[]), SymExpr(:param, :psi, SymExpr[])))
+register_contract!(:structural_dsl_ra, "StochasticSteadyState", () -> stochastic_steady_state(_CAT_RBC_PERT2()))
+register_contract!(:structural_dsl_ra, "AssetPricingMoments", () -> begin
+    sol_by = solve(Presets.bansal_yaron_2004(); order=2)
+    asset_pricing_moments(sol_by; n_periods=300, burnin=100, rng=Xoshiro(1003))
+end)
+register_contract!(:structural_dsl_ra, "StickyInfoSolution", () -> solve(
+    Presets.mankiw_reis_2002(; lambda=0.35), StickyInfo(; max_lag=60, state_trunc=15)))
+register_contract!(:structural_dsl_ra, "GERISolution", () -> solve(
+    Presets.afrouzi_yang_2021(; omega=1e-6), RationalInattention(; ma_trunc=16, tol=1e-6)))
+register_contract!(:structural_dsl_ra, "DispersedInfoSolution", () -> solve(
+    Presets.woodford_2003(; precision=50.0), DispersedInfo(; ma_trunc=18, tol=1e-7)))
 register_contract!(:structural_dsl_ra, "InformationDecl", () -> InformationDecl(
     :firms, :sticky, StickyInformation(0.25), Pair{Symbol,SymExpr}[], :common, nothing, Pair{Symbol,SymExpr}[]))
 register_contract!(:structural_dsl_ra, "SymExpr", () -> _CAT_RBC.ir.blocks[1].equations[1].lhs)

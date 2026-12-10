@@ -128,6 +128,8 @@ export DiscreteHAAgentBlock, ContinuousTimeAgentBlock, LifeCycleAgentBlock
 export DCEGMAgentBlock, LumpyFirmAgentBlock, IntermediaryAgentBlock
 export EGM, TwoAssetEGM, DCEGM, HowardVFI, UpwindHJB, LifeCycleEGM
 export SSJ, Reiter, KrusellSmith, Perturbation, Projection, PFI, VFI, RationalInattention
+export StickyInfo, StickyInfoSolution, solve_sticky_info, lower_sticky_truncation, whittle_loglikelihood, autocovariance
+export DispersedInfo, GERISolution, DispersedInfoSolution, solve_ge_ri, solve_dispersed_info
 export MultiBlockSteadyState, SSJEconomySolution, EconomyTransition
 export Presets
 # Pillar 8 Orthogonal Empirical Layer: @priors, @observe & EstimationProblem (DSL-04, #1000)

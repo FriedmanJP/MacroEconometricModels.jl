@@ -1151,6 +1151,21 @@ function solve(
     if _economy_is_multi_block_dag(econ)
         return _multi_block_solve(econ; method=method, ss=ss, kwargs...)
     end
+    # Automatic sticky-information, GE RI, and dispersed-information dispatch
+    if (method === :auto || method === :sticky_info) && _has_sticky_info_spec(econ)
+        if order > 1
+            econ_tr = lower_sticky_truncation(econ; trunc=40)
+            return solve(econ_tr; method=:perturbation, order=order, kwargs...)
+        end
+        return solve_sticky_info(econ, StickyInfo(); ss=ss)
+    end
+    if (method === :auto || method === :ri) && _has_ge_ri_spec(econ)
+        return solve_ge_ri(econ, RationalInattention(; strategic_complementarity=strategic_complementarity,
+                                                     horizon=horizon); ss=ss)
+    end
+    if (method === :auto || method === :dispersed_info) && _has_dispersed_info_spec(econ)
+        return solve_dispersed_info(econ, DispersedInfo(); ss=ss)
+    end
     # Automatic LQG RI dispatch when @optimize + @information Shannon or multi-block Shannon is present
     if (method === :auto || method === :ri) && _has_ri_spec(econ)
         ri = extract_lqg_ri(econ; ss=ss)

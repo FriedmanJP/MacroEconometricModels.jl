@@ -480,8 +480,12 @@ function _default_solver_for_model(model)
     if model isa Economy
         if _economy_has_agents(model)
             return SSJ()
-        elseif _has_ri_spec(model)
+        elseif _has_sticky_info_spec(model)
+            return StickyInfo()
+        elseif _has_ge_ri_spec(model) || _has_ri_spec(model)
             return RationalInattention()
+        elseif _has_dispersed_info_spec(model)
+            return DispersedInfo()
         else
             return Perturbation(; order=1)
         end
@@ -1220,15 +1224,21 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}) where {S<:Real}
         end
 
         sol === nothing && (Threads.atomic_add!(pl.failures, 1); return Float64(-Inf))
-        if (sol isa DSGESolution || sol isa HADSGESolution) && !is_determined(sol)
+        if (sol isa DSGESolution || sol isa HADSGESolution || sol isa StickyInfoSolution ||
+            sol isa GERISolution || sol isa DispersedInfoSolution) && !is_determined(sol)
             Threads.atomic_add!(pl.failures, 1)
             return Float64(-Inf)
         end
 
-        comp = compile_observation(prob.observation, sol, pdict;
-                                   T_obs=T_obs, econ=econ_eff, data=prob.data)
-        data_eff = comp.trend_mat === nothing ? prob.data : (prob.data .- comp.trend_mat)
-        ll = _kalman_loglikelihood(comp.state_space, Matrix{Float64}(data_eff))
+        if sol isa StickyInfoSolution && prob.solver isa StickyInfo && prob.solver.likelihood === :whittle
+            ll = whittle_loglikelihood(sol, prob.observation, prob.data;
+                                       theta_obs=pdict, econ=econ_eff)
+        else
+            comp = compile_observation(prob.observation, sol, pdict;
+                                       T_obs=T_obs, econ=econ_eff, data=prob.data)
+            data_eff = comp.trend_mat === nothing ? prob.data : (prob.data .- comp.trend_mat)
+            ll = _kalman_loglikelihood(comp.state_space, Matrix{Float64}(data_eff))
+        end
         if isfinite(ll)
             return ll
         else
