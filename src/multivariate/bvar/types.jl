@@ -186,3 +186,19 @@ function _show_bvar_posterior(io::IO, post::BVARPosterior{T};
 end
 
 Base.show(io::IO, post::BVARPosterior) = _show_bvar_posterior(io, post)
+
+# Resolve `central` (Law U3 canonical) alongside legacy `point_estimate` on BVARPosterior
+# methods without silently swallowing `central=:median` via variadic `kwargs...` (#1045).
+function _resolve_bvar_central(point_estimate::Symbol, central::Union{Nothing,Symbol})::Symbol
+    est = if central === nothing
+        point_estimate
+    elseif point_estimate === :mean || point_estimate === central
+        central
+    else
+        throw(ArgumentError(
+            "Conflicting central=:$central and point_estimate=:$point_estimate; pass only one."))
+    end
+    est in (:mean, :median) ||
+        throw(ArgumentError("central/point_estimate must be :mean or :median, got :$est"))
+    return est
+end

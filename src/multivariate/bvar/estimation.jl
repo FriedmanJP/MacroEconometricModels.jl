@@ -445,6 +445,7 @@ distribution of forecast paths across draws.
 # Keyword Arguments
 - `n_draws::Union{Nothing,Int}=nothing`: Number of posterior draws to use (`nothing` uses all available draws).
 - `conf_level::Real=DEFAULT_CI_MACRO`: Credible interval level (default `0.68`, `DEFAULT_CI_MACRO`).
+- `central::Union{Nothing,Symbol}=nothing`: Canonical central tendency estimator (`:mean` or `:median`, overrides `point_estimate` when specified).
 - `point_estimate::Symbol=:mean`: Central tendency estimator (`:mean` or `:median`).
 - `store_draws::Bool=false`: Retain the raw posterior forecast draws in `_draws`
   (`n_valid × h × n`; default `false` — quantiles only). Consumed by `policy_forecast`.
@@ -464,9 +465,11 @@ function forecast(post::BVARPosterior{T}, h::Int;
                   n_draws::Union{Nothing,Int}=nothing,
                   conf_level::Real=DEFAULT_CI_MACRO,
                   point_estimate::Symbol=:mean,
+                  central::Union{Nothing,Symbol}=nothing,
                   store_draws::Bool=false,
                   rng::AbstractRNG=Random.default_rng(),
                   seed::Union{Integer,Nothing}=nothing) where {T}
+    est_central = _resolve_bvar_central(point_estimate, central)
     rng = _resolve_repro_rng(rng, seed)
     h < 1 && throw(ArgumentError("Forecast horizon must be positive"))
     _validate_conf_level(conf_level)
@@ -538,7 +541,7 @@ function forecast(post::BVARPosterior{T}, h::Int;
     # Compute posterior central tendency and credible intervals from valid draws
     sim_valid = @view sim[valid_idx, :, :]
     alpha_half = (1 - T(conf_level)) / 2
-    _central = point_estimate == :median ? median : mean
+    _central = est_central == :median ? median : mean
 
     point = Matrix{T}(undef, h, n)
     ci_lower = Matrix{T}(undef, h, n)
@@ -551,7 +554,7 @@ function forecast(post::BVARPosterior{T}, h::Int;
         ci_upper[hi, j] = quantile(d, 1 - alpha_half)
     end
 
-    BVARForecast{T}(point, ci_lower, ci_upper, h, T(conf_level), point_estimate, post.varnames,
+    BVARForecast{T}(point, ci_lower, ci_upper, h, T(conf_level), est_central, post.varnames,
                     store_draws ? copy(sim_valid) : nothing)
 end
 

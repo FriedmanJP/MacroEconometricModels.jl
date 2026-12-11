@@ -456,6 +456,7 @@ Compute Bayesian historical decomposition from posterior draws with posterior qu
 - `data::AbstractMatrix`: Override data matrix (defaults to `post.data`)
 - `method::Symbol=:cholesky`: Identification method
 - `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Posterior quantile levels
+- `central::Union{Nothing,Symbol}=nothing`: Canonical central tendency summary (`:mean` or `:median`, overrides `point_estimate` when specified)
 - `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`)
 - `check_func=nothing`: Sign restriction check function
 - `narrative_check=nothing`: Narrative restriction check function
@@ -497,6 +498,7 @@ hd = historical_decomposition(post, 198)
 function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     data::AbstractMatrix=Matrix{Float64}(undef, 0, 0), method::Symbol=:cholesky,
     quantiles::Vector{<:Real}=[0.16, 0.5, 0.84], point_estimate::Symbol=:mean,
+    central::Union{Nothing,Symbol}=nothing,
     check_func=nothing, narrative_check=nothing,
     shock_names::Union{Nothing,Vector{String}}=nothing,
     max_draws::Int=1000,
@@ -510,6 +512,7 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     rng::AbstractRNG=Random.default_rng(),
     kwargs...
 )
+    est_central = _resolve_bvar_central(point_estimate, central)
     rng = _resolve_repro_rng(rng, seed)
     pass_kwargs = (; pairs(kwargs)...)
     use_data = isempty(data) ? post.data : data
@@ -618,7 +621,7 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     initial_m = zeros(ET, T_eff, n)
     shocks_m = zeros(ET, T_eff, n)
 
-    _central = point_estimate == :median ? median : mean
+    _central = est_central == :median ? median : mean
     if _should_thread(threaded) && T_eff * n * n > 1000
         ti_pairs = [(t, i) for t in 1:T_eff for i in 1:n]
         _with_parallel_region() do

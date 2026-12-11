@@ -284,4 +284,16 @@ using Test
             @test aus isa TimeSeriesData{Float64} && nobs(aus) == 74
         end
     end
+
+    @testset "Relocated MEMS_DATA_DIR override (#1044)" begin
+        real_dir = MacroEconometricModels._data_dir()
+        withenv("MEMS_DATA_DIR" => real_dir) do
+            @test MacroEconometricModels._data_dir() == real_dir
+            nile = load_example(:nile)
+            @test nile isa TimeSeriesData{Float64}
+        end
+        withenv("MEMS_DATA_DIR" => joinpath(tempdir(), "mems_nonexistent_data_dir_1044")) do
+            @test_throws DataValidationError MacroEconometricModels._data_dir()
+        end
+    end
 end

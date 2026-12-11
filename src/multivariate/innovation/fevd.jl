@@ -39,6 +39,7 @@ h-step forecast error variance attributable to each structural shock.
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
 - `data::AbstractMatrix=Matrix{Float64}(undef, 0, 0)`: Optional override data matrix for Bayesian (`BVARPosterior`) dispatches.
 - `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Posterior quantile levels for Bayesian and set-identified dispatches.
+- `central::Union{Nothing,Symbol}=nothing`: Canonical central tendency summary (`:mean` or `:median`) for Bayesian dispatches (overrides `point_estimate` when specified).
 - `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`) for Bayesian dispatches.
 - `threaded::Bool=true`: Parallelize across posterior draws for Bayesian dispatches.
 - `normalize::Union{Nothing,Symbol}=nothing`: Optional shock normalization (`:unit_variance` or `:unit_effect`).
@@ -219,6 +220,7 @@ function fevd(post::BVARPosterior, horizon::Int;
     method::Symbol=:cholesky, data::AbstractMatrix=Matrix{Float64}(undef, 0, 0),
     check_func=nothing, narrative_check=nothing, quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
     threaded::Bool=true, point_estimate::Symbol=:mean,
+    central::Union{Nothing,Symbol}=nothing,
     shock_names::Union{Nothing,Vector{String}}=nothing,
     max_draws::Int=1000,
     transition_var::Union{Nothing,AbstractVector}=nothing,
@@ -228,6 +230,7 @@ function fevd(post::BVARPosterior, horizon::Int;
     shock_size::Union{Nothing,Pair}=nothing,
     kwargs...
 )
+    est_central = _resolve_bvar_central(point_estimate, central)
     use_data = isempty(data) ? post.data : data
     _validate_narrative_data(method, use_data)
 
@@ -241,7 +244,7 @@ function fevd(post::BVARPosterior, horizon::Int;
         rset = _arias_from_bvar_posterior(post, restrictions, horizon;
             data=use_data_a, n_rotations=n_rot, quantiles=quantiles,
             rng=rng, compute_weights=cw, n_narrative_sims=n_nar)
-        fv = fevd(rset; quantiles=collect(quantiles))
+        fv = fevd(rset; quantiles=collect(quantiles), central=est_central)
         shock_names === nothing && return fv
         return BayesianFEVD{ET}(fv.quantiles, fv.point_estimate, fv.horizon,
             fv.variables, shock_names, fv.quantile_levels,
@@ -274,7 +277,7 @@ function fevd(post::BVARPosterior, horizon::Int;
     # Compute quantiles using shared utility → (n, n, horizon, nq) and (n, n, horizon)
     q_vec = ET.(quantiles)
     use_threaded = threaded || (samples * horizon * n * n > 100000)
-    fevd_q, fevd_m = compute_posterior_quantiles(all_fevds, q_vec; threaded=use_threaded, central=point_estimate)
+    fevd_q, fevd_m = compute_posterior_quantiles(all_fevds, q_vec; threaded=use_threaded, central=est_central)
 
     snames = if shock_names !== nothing
         length(shock_names) == n || throw(ArgumentError(
@@ -301,8 +304,12 @@ Compute the weighted per-draw FEVD of a [`BayesianSetIdentifiedSVAR`](@ref).
 
 # Keyword Arguments
 - `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Quantile levels for weighted credible bands.
+- `central::Symbol=:mean`: Weighted central tendency summary (`:mean` or `:median`).
 """
-function fevd(r::BayesianSetIdentifiedSVAR{T}; quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]) where {T<:AbstractFloat}
+function fevd(r::BayesianSetIdentifiedSVAR{T}; quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
+              central::Symbol=:mean) where {T<:AbstractFloat}
+    central in (:mean, :median) ||
+        throw(ArgumentError("central must be :mean or :median, got :$central"))
     n_acc, H, n, _ = size(r.irf_draws)
     all_props = zeros(T, n_acc, n, n, H)
     for i in 1:n_acc
@@ -316,7 +323,7 @@ function fevd(r::BayesianSetIdentifiedSVAR{T}; quantiles::Vector{<:Real}=[0.16, 
     w = r.weights
     for v in 1:n, sh in 1:n, h in 1:H
         vals = @view all_props[:, v, sh, h]
-        fevd_m[v, sh, h] = sum(w .* vals)
+        fevd_m[v, sh, h] = central === :median ? _weighted_quantile(vals, w, T(0.5)) : sum(w .* vals)
         for (qi, q) in enumerate(q_vec)
             fevd_q[v, sh, h, qi] = _weighted_quantile(vals, w, q)
         end
@@ -530,6 +537,7 @@ contributes, and there is no rotation to accept or reject.
 # Keyword Arguments
 - `normalize::Bool=false`: Rescale each variable's shares to sum to one at each horizon.
 - `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Posterior quantile levels for credible bands.
+- `central::Union{Nothing,Symbol}=nothing`: Canonical central tendency summary (`:mean` or `:median`, overrides `point_estimate` when specified).
 - `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`).
 - `shock_names::Union{Nothing,Vector{String}}=nothing`: Labels for the shock dimension (defaults to `post.varnames`).
 - `max_draws::Int=1000`: Maximum number of posterior draws processed.
@@ -545,8 +553,10 @@ function generalized_fevd(post::BVARPosterior, horizon::Int;
                           normalize::Bool=false,
                           quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
                           point_estimate::Symbol=:mean,
+                          central::Union{Nothing,Symbol}=nothing,
                           shock_names::Union{Nothing,Vector{String}}=nothing,
                           max_draws::Int=1000, threaded::Bool=true)
+    est_central = _resolve_bvar_central(point_estimate, central)
     horizon > 0 || throw(ArgumentError("horizon must be positive, got $horizon"))
     n = post.n
     p = post.p
@@ -572,7 +582,7 @@ function generalized_fevd(post::BVARPosterior, horizon::Int;
     q_vec = ET.(quantiles)
     use_threaded = threaded || (n_use * horizon * n * n > 100000)
     fevd_q, fevd_m = compute_posterior_quantiles(all_fevds, q_vec;
-                                                 threaded=use_threaded, central=point_estimate)
+                                                 threaded=use_threaded, central=est_central)
     snames = isnothing(shock_names) ? post.varnames : shock_names
     return BayesianFEVD{ET}(fevd_q, fevd_m, horizon, post.varnames, snames, q_vec,
                             n_draws, n_use, n_draws - n_use)
