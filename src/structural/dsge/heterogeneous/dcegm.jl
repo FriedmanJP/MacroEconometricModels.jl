@@ -119,15 +119,26 @@ function _upper_envelope(M::AbstractVector{T}, c::AbstractVector{T},
     n >= 2 || return (collect(T, M), collect(T, c), collect(T, v), 0)
 
     segs = _monotone_segments(M)
-    isempty(segs) && return (collect(T, M), collect(T, c), collect(T, v), 0)
-    if length(segs) == 1
+
+    # Identify isolated 1-point peaks that _monotone_segments drops so a single
+    # dominating point is never discarded silently (#1077).
+    covered_idx = falses(n)
+    for r in segs
+        @inbounds for idx in r
+            covered_idx[idx] = true
+        end
+    end
+    singletons = Int[i for i in 1:n if !covered_idx[i]]
+
+    isempty(segs) && isempty(singletons) && return (collect(T, M), collect(T, c), collect(T, v), 0)
+    if length(segs) == 1 && isempty(singletons)
         r = segs[1]
         return (collect(T, M[r]), collect(T, c[r]), collect(T, v[r]), 0)
     end
 
     lo = T[M[r[1]] for r in segs]
     hi = T[M[r[end]] for r in segs]
-    covers(s, x) = lo[s] <= x <= hi[s]
+    covers(s, x) = s > 0 && lo[s] <= x <= hi[s]
 
     grid = sort!(unique(collect(T, M)))
     M_env = T[]; c_env = T[]; v_env = T[]
@@ -146,33 +157,79 @@ function _upper_envelope(M::AbstractVector{T}, c::AbstractVector{T},
                 best = s
             end
         end
+        # Check isolated 1-point peaks sitting at m (encoded as negative index -p).
+        for p in singletons
+            M[p] == m || continue
+            if v[p] > best_v
+                best_v = v[p]
+                best_c = c[p]
+                best = -p
+            end
+        end
         best == 0 && continue
 
-        if prev != 0 && best != prev && covers(prev, m) && covers(best, prev_m)
-            rp = segs[prev]; rq = segs[best]
-            f_lo = _seg_interp(view(M, rp), view(v, rp), prev_m) -
-                   _seg_interp(view(M, rq), view(v, rq), prev_m)
-            f_hi = _seg_interp(view(M, rp), view(v, rp), m) -
-                   _seg_interp(view(M, rq), view(v, rq), m)
-            den = f_lo - f_hi
-            if den != zero(T)
-                m_star = prev_m + (m - prev_m) * f_lo / den
-                if m_star <= prev_m
-                    # The branches tie exactly at the previous knot, which is already
-                    # in the envelope carrying the left branch. Consumption jumps
-                    # immediately above it, so one point completes the kink.
-                    push!(M_env, nextfloat(prev_m))
-                    push!(c_env, _seg_interp(view(M, rq), view(c, rq), prev_m))
-                    push!(v_env, _seg_interp(view(M, rq), view(v, rq), prev_m))
-                    kinks += 1
-                elseif m_star < m
-                    push!(M_env, m_star)
-                    push!(c_env, _seg_interp(view(M, rp), view(c, rp), m_star))
-                    push!(v_env, _seg_interp(view(M, rp), view(v, rp), m_star))
-                    push!(M_env, nextfloat(m_star))
-                    push!(c_env, _seg_interp(view(M, rq), view(c, rq), m_star))
-                    push!(v_env, _seg_interp(view(M, rq), view(v, rq), m_star))
-                    kinks += 1
+        if prev != 0 && best != prev
+            if covers(prev, m) && covers(best, prev_m)
+                rp = segs[prev]; rq = segs[best]
+                f_lo = _seg_interp(view(M, rp), view(v, rp), prev_m) -
+                       _seg_interp(view(M, rq), view(v, rq), prev_m)
+                f_hi = _seg_interp(view(M, rp), view(v, rp), m) -
+                       _seg_interp(view(M, rq), view(v, rq), m)
+                den = f_lo - f_hi
+                if den != zero(T)
+                    m_star = prev_m + (m - prev_m) * f_lo / den
+                    if m_star <= prev_m
+                        # The branches tie exactly at the previous knot, which is already
+                        # in the envelope carrying the left branch. Consumption jumps
+                        # immediately above it, so one point completes the kink.
+                        push!(M_env, nextfloat(prev_m))
+                        push!(c_env, _seg_interp(view(M, rq), view(c, rq), prev_m))
+                        push!(v_env, _seg_interp(view(M, rq), view(v, rq), prev_m))
+                        kinks += 1
+                    elseif m_star < m
+                        push!(M_env, m_star)
+                        push!(c_env, _seg_interp(view(M, rp), view(c, rp), m_star))
+                        push!(v_env, _seg_interp(view(M, rp), view(v, rp), m_star))
+                        push!(M_env, nextfloat(m_star))
+                        push!(c_env, _seg_interp(view(M, rq), view(c, rq), m_star))
+                        push!(v_env, _seg_interp(view(M, rq), view(v, rq), m_star))
+                        kinks += 1
+                    end
+                end
+            elseif !covers(prev, m) && covers(best, prev_m)
+                # Segment `prev` ended at `prev_m` while `best` covers `[prev_m, m]`:
+                # insert an immediate right-hand limit point so the consumption jump at
+                # `prev_m` is not smeared into a linear ramp across `[prev_m, m]` (#1077).
+                rq = segs[best]
+                c_q = _seg_interp(view(M, rq), view(c, rq), prev_m)
+                v_q = _seg_interp(view(M, rq), view(v, rq), prev_m)
+                v_p = v_env[end]
+                c_p = c_env[end]
+                if isapprox(v_p, v_q; rtol=T(1e-8), atol=T(1e-10)) && abs(c_p - c_q) > T(1e-6)
+                    m_jump = nextfloat(prev_m)
+                    if m_jump < m
+                        push!(M_env, m_jump); push!(c_env, c_q); push!(v_env, v_q)
+                        kinks += 1
+                    end
+                else
+                    # Value-discontinuous endpoint drop: step 2 ULPs past prev_m so the
+                    # jump is sharp without falsely flagging a continuous-value kink.
+                    m_after = nextfloat(nextfloat(prev_m))
+                    if m_after < m
+                        push!(M_env, m_after)
+                        push!(c_env, _seg_interp(view(M, rq), view(c, rq), m_after))
+                        push!(v_env, _seg_interp(view(M, rq), view(v, rq), m_after))
+                    end
+                end
+            elseif covers(prev, m) && !covers(best, prev_m)
+                # Segment `best` starts at `m` already dominating `prev` (support boundary):
+                # keep `prev` active right up to `m` so `[prev_m, m)` does not ramp toward `best`.
+                rp = segs[prev]
+                m_before = prev_m + (one(T) - T(1e-6)) * (m - prev_m)
+                if prev_m < m_before < m && !isapprox(m_before, m)
+                    push!(M_env, m_before)
+                    push!(c_env, _seg_interp(view(M, rp), view(c, rp), m_before))
+                    push!(v_env, _seg_interp(view(M, rp), view(v, rp), m_before))
                 end
             end
         end
@@ -481,7 +538,44 @@ function dcegm_policy(sol::DCEGMSolution{T}, t::Int, d::Int, j::Int, M::Real) wh
         c <= zero(T) && return (zero(T), T(-Inf))
         return (c, prob.utility(c, d) + prob.beta * sol.ev_constrained[t, d, j])
     end
-    return (_seg_interp(Mv, sol.c[t, d, j], m), _seg_interp(Mv, sol.v[t, d, j], m))
+    cv = sol.c[t, d, j]
+    vv = sol.v[t, d, j]
+    nv = length(Mv)
+    if m > Mv[nv]
+        # Linear consumption extrapolation (MPC ∈ [0, 1]) + concave envelope-theorem
+        # value integral v(m) = v(M_end) + ∫ u'(c(x), d) dx above Mv[end] (#1077).
+        m_end = Mv[nv]
+        c_end = cv[nv]
+        v_end = vv[nv]
+        dm = m - m_end
+        dc_dm = zero(T)
+        dv_dm = zero(T)
+        span_tol = sqrt(eps(T)) * max(one(T), abs(m_end))
+        k = nv - 1
+        @inbounds while k >= 1 && (m_end - Mv[k]) <= span_tol
+            k -= 1
+        end
+        if k >= 1
+            dx = m_end - Mv[k]
+            dc_dm = clamp((c_end - cv[k]) / dx, zero(T), one(T))
+            dv_dm = max((v_end - vv[k]) / dx, zero(T))
+        end
+        c_ext = max(c_end + dc_dm * dm, T(1e-12))
+        # 3-point Gauss-Legendre integral of marginal utility u'(c(x), d) on [m_end, m].
+        s3 = T(0.7745966692414834)
+        w1 = T(5) / T(18); w2 = T(4) / T(9)
+        half = dm / T(2)
+        mid_c = c_end + dc_dm * half
+        c_l = max(mid_c - dc_dm * half * s3, T(1e-12))
+        c_r = max(mid_c + dc_dm * half * s3, T(1e-12))
+        up_l = T(prob.utility_prime(c_l, d))
+        up_m = T(prob.utility_prime(max(mid_c, T(1e-12)), d))
+        up_r = T(prob.utility_prime(c_r, d))
+        dv_env = dm * (w1 * up_l + w2 * up_m + w1 * up_r)
+        v_ext = (isfinite(v_end) && isfinite(dv_env)) ? (v_end + dv_env) : (v_end + dv_dm * dm)
+        return (c_ext, v_ext)
+    end
+    return (_seg_interp(Mv, cv, m), _seg_interp(Mv, vv, m))
 end
 
 """
@@ -510,115 +604,188 @@ function dcegm_choice_probabilities(sol::DCEGMSolution{T}, t::Int, d_prev::Int,
     return _dcegm_softmax(vals, prob.taste_shock_scale)
 end
 
-"Prior-weighted rational-inattention choice probabilities P(d|s) ∝ P(d) exp(v_d / ω)."
-function _dcegm_ri_softmax(vals::Vector{T}, prior_p::AbstractVector{T},
-                           omega::T, feas) where {T<:AbstractFloat}
-    n = length(vals)
-    p = zeros(T, n)
-    if length(feas) == 1
-        p[first(feas)] = one(T)
-        return p
-    end
-    if omega <= zero(T)
-        return _dcegm_softmax(vals, zero(T))
-    end
-    if isinf(omega)
-        s = zero(T)
-        for d in feas
-            s += prior_p[d]
-        end
-        if s > zero(T)
-            for d in feas; p[d] = prior_p[d] / s; end
-        else
-            p[first(feas)] = one(T)
-        end
-        return p
-    end
-    # Log-sum-exp with endogenous prior P(d) (options with P(d) == 0 are pruned)
-    lmax = T(-Inf)
-    for d in feas
-        if prior_p[d] > zero(T) && isfinite(vals[d])
-            lv = vals[d] / omega + log(prior_p[d])
-            lv > lmax && (lmax = lv)
+"In-place multinomial-logit choice probabilities `p` and inclusive value `V` (zero allocations)."
+function _dcegm_softmax!(p::Vector{T}, vals::Vector{T}, lambda::T, feas) where {T<:AbstractFloat}
+    fill!(p, zero(T))
+    vmax = T(-Inf)
+    best = first(feas)
+    @inbounds for d in feas
+        vd = vals[d]
+        if vd > vmax
+            vmax = vd
+            best = d
         end
     end
-    if !isfinite(lmax)
-        return _dcegm_softmax(vals, zero(T))
+    if !isfinite(vmax) || lambda <= zero(T)
+        p[best] = one(T)
+        return vmax
     end
     s = zero(T)
+    inv_lam = one(T) / lambda
     @inbounds for d in feas
-        if prior_p[d] > zero(T) && isfinite(vals[d])
-            w = exp(vals[d] / omega + log(prior_p[d]) - lmax)
+        vd = vals[d]
+        if isfinite(vd)
+            w = exp((vd - vmax) * inv_lam)
             p[d] = w
             s += w
         end
     end
-    s > zero(T) ? (p ./= s) : (p[argmax(vals)] = one(T))
+    if s > zero(T)
+        inv_s = one(T) / s
+        @inbounds for d in feas
+            p[d] *= inv_s
+        end
+        return vmax + lambda * log(s)
+    else
+        p[best] = one(T)
+        return vmax
+    end
+end
+
+"In-place prior-weighted Shannon RI choice probabilities `p` and inclusive value `V` (zero allocations)."
+function _dcegm_ri_softmax!(p::Vector{T}, vals::Vector{T}, prior_p::AbstractVector{T},
+                            omega::T, feas) where {T<:AbstractFloat}
+    fill!(p, zero(T))
+    if length(feas) == 1
+        d1 = first(feas)
+        p[d1] = one(T)
+        return vals[d1]
+    end
+    if omega <= zero(T)
+        return _dcegm_softmax!(p, vals, zero(T), feas)
+    end
+    if isinf(omega)
+        s = zero(T); acc = zero(T)
+        @inbounds for d in feas
+            pd = prior_p[d]
+            vd = vals[d]
+            if pd > zero(T) && isfinite(vd)
+                s += pd
+                acc += pd * vd
+            end
+        end
+        if s > zero(T)
+            inv_s = one(T) / s
+            @inbounds for d in feas
+                if prior_p[d] > zero(T) && isfinite(vals[d])
+                    p[d] = prior_p[d] * inv_s
+                end
+            end
+            return acc * inv_s
+        else
+            return _dcegm_softmax!(p, vals, zero(T), feas)
+        end
+    end
+    lmax = T(-Inf)
+    inv_om = one(T) / omega
+    @inbounds for d in feas
+        pd = prior_p[d]
+        vd = vals[d]
+        if pd > zero(T) && isfinite(vd)
+            lv = vd * inv_om + log(pd)
+            lv > lmax && (lmax = lv)
+        end
+    end
+    if !isfinite(lmax)
+        return _dcegm_softmax!(p, vals, zero(T), feas)
+    end
+    s = zero(T)
+    @inbounds for d in feas
+        pd = prior_p[d]
+        vd = vals[d]
+        if pd > zero(T) && isfinite(vd)
+            w = exp(vd * inv_om + log(pd) - lmax)
+            p[d] = w
+            s += w
+        end
+    end
+    if s > zero(T)
+        inv_s = one(T) / s
+        @inbounds for d in feas
+            p[d] *= inv_s
+        end
+        return omega * (lmax + log(s))
+    else
+        return _dcegm_softmax!(p, vals, zero(T), feas)
+    end
+end
+
+"In-place choice probabilities `p` at `(t, d_prev, j, M)` using caller scratch buffers `vals`, `p`."
+function _dcegm_choice_probabilities!(p::Vector{T}, vals::Vector{T},
+                                      sol::DCEGMSolution{T}, t::Int, d_prev::Int,
+                                      j::Int, M::T) where {T<:AbstractFloat}
+    prob = sol.prob
+    feas = _dcegm_feasible(prob, d_prev)
+    fill!(vals, T(-Inf))
+    @inbounds for d in feas
+        vals[d] = dcegm_policy(sol, t, d, j, M)[2]
+    end
+    if prob.information isa Shannon
+        _dcegm_ri_softmax!(p, vals, @view(sol.uncond_probs[t, :]), sol.ri_omega_nat, feas)
+    else
+        _dcegm_softmax!(p, vals, prob.taste_shock_scale, feas)
+    end
+    return p
+end
+
+"Prior-weighted rational-inattention choice probabilities P(d|s) ∝ P(d) exp(v_d / ω)."
+function _dcegm_ri_softmax(vals::Vector{T}, prior_p::AbstractVector{T},
+                           omega::T, feas) where {T<:AbstractFloat}
+    p = zeros(T, length(vals))
+    _dcegm_ri_softmax!(p, vals, prior_p, omega, feas)
     return p
 end
 
 "Prior-weighted inclusive value V(s) = ω log Σ P(d) exp(v_d / ω) under Shannon RI."
 function _dcegm_ri_inclusive_value(vals::Vector{T}, prior_p::AbstractVector{T},
                                    omega::T, feas) where {T<:AbstractFloat}
-    if length(feas) == 1
-        return vals[first(feas)]
-    end
-    if omega <= zero(T)
-        return maximum(vals[d] for d in feas)
-    end
-    if isinf(omega)
-        s = zero(T); acc = zero(T)
-        for d in feas
-            if prior_p[d] > zero(T) && isfinite(vals[d])
-                s += prior_p[d]
-                acc += prior_p[d] * vals[d]
-            end
-        end
-        return s > zero(T) ? (acc / s) : maximum(vals[d] for d in feas)
-    end
-    lmax = T(-Inf)
-    for d in feas
-        if prior_p[d] > zero(T) && isfinite(vals[d])
-            lv = vals[d] / omega + log(prior_p[d])
-            lv > lmax && (lmax = lv)
-        end
-    end
-    !isfinite(lmax) && return maximum(vals[d] for d in feas)
-    s = zero(T)
-    for d in feas
-        if prior_p[d] > zero(T) && isfinite(vals[d])
-            s += exp(vals[d] / omega + log(prior_p[d]) - lmax)
-        end
-    end
-    return s > zero(T) ? omega * (lmax + log(s)) : maximum(vals[d] for d in feas)
+    p = zeros(T, length(vals))
+    return _dcegm_ri_softmax!(p, vals, prior_p, omega, feas)
 end
 
 "Multinomial-logit weights over `vals` at scale `lambda` (`lambda = 0` ⇒ argmax)."
 function _dcegm_softmax(vals::Vector{T}, lambda::T) where {T<:AbstractFloat}
     n = length(vals)
     p = zeros(T, n)
-    vmax = maximum(vals)
-    if !isfinite(vmax)
-        p[argmax(vals)] = one(T)
-        return p
-    end
-    if lambda <= zero(T)
-        best = 1; bv = T(-Inf)
-        for k in 1:n
-            vals[k] > bv && (bv = vals[k]; best = k)
-        end
-        p[best] = one(T)
-        return p
-    end
-    s = zero(T)
-    @inbounds for k in 1:n
-        if isfinite(vals[k])
-            p[k] = exp((vals[k] - vmax) / lambda)
-            s += p[k]
-        end
-    end
-    s > zero(T) ? (p ./= s) : (p[argmax(vals)] = one(T))
+    _dcegm_softmax!(p, vals, lambda, 1:n)
     return p
+end
+
+"""
+    _dcegm_value_and_slope!(vals, cs, p, sol, t, d_prev, j, M) -> (V, dV_dM)
+
+Allocation-free kernel computing smoothed value `V_t(M, j, d_prev)` and its derivative
+`dV/dM = Σ_d P(d) · u_c(c_d(M), d)` into caller-supplied length-`n_d` scratch vectors
+`vals`, `cs`, `p` (#1077).
+"""
+function _dcegm_value_and_slope!(vals::Vector{T}, cs::Vector{T}, p::Vector{T},
+                                 sol::DCEGMSolution{T}, t::Int, d_prev::Int,
+                                 j::Int, M::T) where {T<:AbstractFloat}
+    prob = sol.prob
+    feas = _dcegm_feasible(prob, d_prev)
+    fill!(vals, T(-Inf))
+    fill!(cs, zero(T))
+    @inbounds for d in feas
+        cd, vd = dcegm_policy(sol, t, d, j, M)
+        cs[d] = cd
+        vals[d] = vd
+    end
+    V = if prob.information isa Shannon
+        _dcegm_ri_softmax!(p, vals, @view(sol.uncond_probs[t, :]), sol.ri_omega_nat, feas)
+    else
+        _dcegm_softmax!(p, vals, prob.taste_shock_scale, feas)
+    end
+    dV = zero(T)
+    @inbounds for d in feas
+        pd = p[d]
+        pd > zero(T) || continue
+        cd = cs[d]
+        if cd <= zero(T)
+            return (V, T(Inf))
+        end
+        dV += pd * T(prob.utility_prime(cd, d))
+    end
+    return (V, dV)
 end
 
 """
@@ -633,47 +800,11 @@ next EGM step use an ordinary Euler equation (Iskhakov et al. 2017, §4).
 """
 function _dcegm_value_and_slope(sol::DCEGMSolution{T}, t::Int, d_prev::Int,
                                 j::Int, M::T) where {T<:AbstractFloat}
-    prob = sol.prob
-    n_d = length(prob.options)
-    feas = _dcegm_feasible(prob, d_prev)
-    vals = fill(T(-Inf), n_d)
-    cs = zeros(T, n_d)
-    for d in feas
-        cd, vd = dcegm_policy(sol, t, d, j, M)
-        cs[d] = cd
-        vals[d] = vd
-    end
-    is_ri = prob.information isa Shannon
-    lambda = prob.taste_shock_scale
-    p = is_ri ? _dcegm_ri_softmax(vals, @view(sol.uncond_probs[t, :]), sol.ri_omega_nat, feas) :
-                _dcegm_softmax(vals, lambda)
-
-    vmax = maximum(vals)
-    V = if is_ri
-        _dcegm_ri_inclusive_value(vals, @view(sol.uncond_probs[t, :]), sol.ri_omega_nat, feas)
-    elseif !isfinite(vmax) || lambda <= zero(T)
-        vmax
-    else
-        s = zero(T)
-        for d in feas
-            isfinite(vals[d]) && (s += exp((vals[d] - vmax) / lambda))
-        end
-        vmax + lambda * log(s)
-    end
-
-    dV = zero(T)
-    for d in feas
-        p[d] > zero(T) || continue
-        if cs[d] <= zero(T)
-            # Cash-on-hand has hit the credit limit: consumption goes to zero and the
-            # marginal value of a further unit of wealth diverges. Returning 0 here
-            # (the opposite limit) inverts the Euler equation into c = ∞ and poisons
-            # the whole backward recursion with Inf/NaN.
-            return (V, T(Inf))
-        end
-        dV += p[d] * prob.utility_prime(cs[d], d)
-    end
-    return (V, dV)
+    n_d = length(sol.prob.options)
+    vals = Vector{T}(undef, n_d)
+    cs = Vector{T}(undef, n_d)
+    p = Vector{T}(undef, n_d)
+    return _dcegm_value_and_slope!(vals, cs, p, sol, t, d_prev, j, M)
 end
 
 # =============================================================================
@@ -681,7 +812,7 @@ end
 # =============================================================================
 
 """
-    dcegm_solve(prob; max_iter=500, tol=1e-8, verbose=false) -> DCEGMSolution
+    dcegm_solve(prob; max_iter=500, tol=1e-8, verbose=false, init_sol=nothing) -> DCEGMSolution
 
 Solve a [`DCEGMProblem`](@ref) by the endogenous grid method with an upper
 envelope (Iskhakov, Jørgensen, Rust & Schjerning 2017).
@@ -699,8 +830,11 @@ resulting `M` sequence is non-monotone; `_upper_envelope` deletes the
 suboptimal branches and inserts the exact switching thresholds.
 
 With `n_periods > 0` the solver runs backward induction from a terminal period in
-which the household consumes all cash-on-hand. With `n_periods == 0` it iterates
-the same backward step to a stationary fixed point and reports convergence.
+which the household consumes all cash-on-hand. With `n_periods == 0` it accelerates
+the stationary fixed point via safeguarded Anderson acceleration on the exogenous
+post-decision `(EV, log(EdV))` expectations (while keeping exact upper-envelope
+kinks on every iterate) and certifies the returned solution on the unaccelerated
+Bellman operator.
 
 # Arguments
 | Keyword | Type | Default | Description |
@@ -708,6 +842,7 @@ the same backward step to a stationary fixed point and reports convergence.
 | `max_iter` | `Int` | `500` | Infinite-horizon iteration cap |
 | `tol` | `Real` | ``10^{-8}`` | Sup-norm policy tolerance (infinite horizon) |
 | `verbose` | `Bool` | `false` | Emit per-iteration `@info` diagnostics (`@debug` when `false`) |
+| `init_sol` | `Union{Nothing,DCEGMSolution}` | `nothing` | Optional infinite-horizon warm-start solution |
 
 # Returns
 [`DCEGMSolution{T}`](@ref).
@@ -718,7 +853,8 @@ the same backward step to a stationary fixed point and reports convergence.
   (or without) taste shocks. *Quantitative Economics*, 8(2), 317–365.
 """
 function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
-                     verbose::Bool=false) where {T<:AbstractFloat}
+                     verbose::Bool=false,
+                     init_sol::Union{Nothing,DCEGMSolution{T}}=nothing) where {T<:AbstractFloat}
     n_d = length(prob.options)
     n_e = length(prob.income_process.states)
     finite = prob.n_periods > 0
@@ -747,30 +883,59 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
     kinks = zeros(Int, n_store, n_d, n_e)
     uncond_p = fill(one(T) / T(n_d), n_store, n_d)
     cset = collect(1:n_d)
+
+    # ── Terminal period (or infinite-horizon seed / warm start) ───
+    a_grid = prob.asset_grid
+    n_a = length(a_grid)
+    term = n_store
+    use_warm = !finite && init_sol !== nothing &&
+               init_sol.n_periods == 1 &&
+               size(init_sol.M) == (1, n_d, n_e)
+    if use_warm
+        ws = init_sol::DCEGMSolution{T}
+        for d in 1:n_d, j in 1:n_e
+            M[1, d, j] = copy(ws.M[1, d, j])
+            c[1, d, j] = copy(ws.c[1, d, j])
+            v[1, d, j] = copy(ws.v[1, d, j])
+            ev_c[1, d, j] = ws.ev_constrained[1, d, j]
+            kinks[1, d, j] = ws.n_kinks[1, d, j]
+        end
+        if is_ri && size(ws.uncond_probs) == (1, n_d)
+            uncond_p .= ws.uncond_probs
+            ws.ri_omega_nat > zero(T) && isfinite(ws.ri_omega_nat) && (om_init = ws.ri_omega_nat)
+        end
+    else
+        Mgrid = collect(T, a_grid)
+        ct = Mgrid .- prob.credit_limit
+        ct[1] = max(ct[1], eps(T))      # the grid starts at ā, where c = 0 is not loggable
+        for d in 1:n_d, j in 1:n_e
+            M[term, d, j] = copy(Mgrid)
+            c[term, d, j] = copy(ct)
+            v[term, d, j] = T[prob.utility(x, d) for x in ct]
+            ev_c[term, d, j] = zero(T)
+            kinks[term, d, j] = 0
+        end
+    end
     sol = DCEGMSolution{T}(M, c, v, ev_c, kinks, prob, n_store, true, 0, zero(T),
                            uncond_p, cset, om_init)
-
-    # ── Terminal period (or the infinite-horizon seed): consume everything ───
-    # Assets are run down to the credit limit, so c = M − ā on every grid point and
-    # the value is the flow utility alone. `ev_constrained = 0` makes the analytic
-    # constrained branch of `dcegm_policy` agree with this exactly below the grid.
-    a_grid = prob.asset_grid
-    term = n_store
-    Mgrid = collect(T, a_grid)
-    ct = Mgrid .- prob.credit_limit
-    ct[1] = max(ct[1], eps(T))          # the grid starts at ā, where c = 0 is not loggable
-    for d in 1:n_d, j in 1:n_e
-        M[term, d, j] = copy(Mgrid)
-        c[term, d, j] = copy(ct)
-        v[term, d, j] = T[prob.utility(x, d) for x in ct]
-        ev_c[term, d, j] = zero(T)
-        kinks[term, d, j] = 0
-    end
 
     Pi = prob.income_process.transition
     converged = true
     iters = 0
     diff = zero(T)
+
+    function _policy_sup_diff(s::DCEGMSolution{T}, prev_M::Matrix{Vector{T}},
+                              prev_c::Matrix{Vector{T}})
+        df = zero(T)
+        for d in 1:n_d, j in 1:n_e
+            pm = prev_M[d, j]; pc = prev_c[d, j]
+            @inbounds for k in eachindex(pm)
+                d_k = abs(dcegm_policy(s, 1, d, j, pm[k])[1] - pc[k])
+                d_k > df && (df = d_k)
+            end
+        end
+        return df
+    end
 
     function _run_inner_egm!(s::DCEGMSolution{T}, inner_max::Int, inner_tol::T)
         conv_i = true
@@ -784,17 +949,115 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
             conv_i = false
             prev_c = [copy(s.c[1, d, j]) for d in 1:n_d, j in 1:n_e]
             prev_M = [copy(s.M[1, d, j]) for d in 1:n_d, j in 1:n_e]
+
+            # Safeguarded Anderson acceleration on exogenous-grid (EV, log(EdV)) (#1077).
+            # Fixed dimension 2 * n_a * n_d * n_e regardless of kink counts; every iterate
+            # runs exact _upper_envelope and final convergence is certified unaccelerated.
+            EV_last = Array{T,3}(undef, n_a, n_d, n_e)
+            EdV_last = Array{T,3}(undef, n_a, n_d, n_e)
+            EV_img = Array{T,3}(undef, n_a, n_d, n_e)
+            EdV_img = Array{T,3}(undef, n_a, n_d, n_e)
+            EV_use = Array{T,3}(undef, n_a, n_d, n_e)
+            EdV_use = Array{T,3}(undef, n_a, n_d, n_e)
+            aa_m = 5
+            aa_hist = Vector{Vector{T}}()
+            aa_res = Vector{Vector{T}}()
+            prev_mask = Int[]
+            prev_df = T(Inf)
+            has_last = false
+            last_was_aa = false
+
             for it in 1:inner_max
                 it_i = it
-                _dcegm_backward!(s, 1, 1, Pi)
-                df_i = zero(T)
-                for d in 1:n_d, j in 1:n_e
-                    for (k, m) in enumerate(prev_M[d, j])
-                        df_i = max(df_i, abs(dcegm_policy(s, 1, d, j, m)[1] - prev_c[d, j][k]))
+                _dcegm_eval_expectations!(EV_img, EdV_img, s, 1, Pi)
+
+                used_aa = false
+                if has_last && it < inner_max
+                    # Collect indices where both last and image expectations are finite & positive EdV
+                    n_tot = n_a * n_d * n_e
+                    mask = Int[]
+                    sizehint!(mask, n_tot)
+                    @inbounds for idx in 1:n_tot
+                        if isfinite(EV_last[idx]) && isfinite(EV_img[idx]) &&
+                           isfinite(EdV_last[idx]) && isfinite(EdV_img[idx]) &&
+                           EdV_last[idx] > zero(T) && EdV_img[idx] > zero(T)
+                            push!(mask, idx)
+                        end
                     end
+                    if mask != prev_mask
+                        empty!(aa_hist); empty!(aa_res)
+                        prev_mask = mask
+                    end
+                    nm = length(mask)
+                    if nm > 0
+                        x_k = Vector{T}(undef, 2 * nm)
+                        g_k = Vector{T}(undef, 2 * nm)
+                        @inbounds for l in 1:nm
+                            idx = mask[l]
+                            x_k[l] = EV_last[idx]
+                            x_k[nm + l] = log(EdV_last[idx])
+                            g_k[l] = EV_img[idx]
+                            g_k[nm + l] = log(EdV_img[idx])
+                        end
+                        r_k = g_k .- x_k
+                        push!(aa_hist, x_k)
+                        push!(aa_res, r_k)
+                        if length(aa_hist) > aa_m + 1
+                            popfirst!(aa_hist); popfirst!(aa_res)
+                        end
+                        if length(aa_hist) >= 2
+                            x_aa = _anderson_accelerate(aa_hist, aa_res, aa_m)
+                            rk_inf = maximum(abs, r_k)
+                            if all(isfinite, x_aa) &&
+                               maximum(abs.(x_aa .- g_k); init=zero(T)) <= T(10) * max(rk_inf, T(1e-8))
+                                copyto!(EV_use, EV_img)
+                                copyto!(EdV_use, EdV_img)
+                                @inbounds for l in 1:nm
+                                    idx = mask[l]
+                                    EV_use[idx] = x_aa[l]
+                                    EdV_use[idx] = exp(clamp(x_aa[nm + l], T(-500), T(500)))
+                                end
+                                ok_aa = _dcegm_egm_from_expectations!(s, 1, EV_use, EdV_use;
+                                                                       throw_on_error=false)
+                                if ok_aa
+                                    used_aa = true
+                                else
+                                    empty!(aa_hist); empty!(aa_res)
+                                end
+                            else
+                                empty!(aa_hist); empty!(aa_res)
+                            end
+                        end
+                    end
+                end
+
+                if !used_aa
+                    copyto!(EV_use, EV_img)
+                    copyto!(EdV_use, EdV_img)
+                    _dcegm_egm_from_expectations!(s, 1, EV_use, EdV_use; throw_on_error=true)
+                end
+
+                df_i = _policy_sup_diff(s, prev_M, prev_c)
+                if used_aa && df_i > T(3) * prev_df
+                    # Anderson overshot across a kink: reset and take a clean plain EGM step
+                    empty!(aa_hist); empty!(aa_res)
+                    copyto!(EV_use, EV_img)
+                    copyto!(EdV_use, EdV_img)
+                    _dcegm_egm_from_expectations!(s, 1, EV_use, EdV_use; throw_on_error=true)
+                    df_i = _policy_sup_diff(s, prev_M, prev_c)
+                    used_aa = false
+                end
+
+                for d in 1:n_d, j in 1:n_e
                     prev_M[d, j] = copy(s.M[1, d, j])
                     prev_c[d, j] = copy(s.c[1, d, j])
                 end
+                copyto!(EV_last, EV_use)
+                copyto!(EdV_last, EdV_use)
+                has_last = true
+                last_was_aa = used_aa
+                prev_df = df_i
+
                 if verbose
                     @info "DCEGM iter $it: sup|Δc| = $df_i"
                 elseif get_log_level() <= Logging.Debug
@@ -802,9 +1065,28 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
                 else
                     @debug "DCEGM iter $it: sup|Δc| = $df_i"
                 end
+
                 if df_i < inner_tol
-                    conv_i = true
-                    break
+                    if !last_was_aa
+                        conv_i = true
+                        break
+                    else
+                        # Certify exact unaccelerated fixed point so returned policy is never
+                        # an Anderson extrapolate.
+                        _dcegm_backward!(s, 1, 1, Pi)
+                        df_cert = _policy_sup_diff(s, prev_M, prev_c)
+                        df_i = df_cert
+                        for d in 1:n_d, j in 1:n_e
+                            prev_M[d, j] = copy(s.M[1, d, j])
+                            prev_c[d, j] = copy(s.c[1, d, j])
+                        end
+                        if df_cert < inner_tol
+                            conv_i = true
+                            break
+                        end
+                        empty!(aa_hist); empty!(aa_res)
+                        has_last = false
+                    end
                 end
             end
         end
@@ -904,7 +1186,6 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
                 w_mj[i, j] += distv[i + (j - 1) * n_m_ri + (d0 - 1) * n_m_ri * n_e]
             end
             if sum(w_mj) <= T(1e-12)
-                # Fall back to income stationary weights across cash-on-hand grid
                 for j in 1:n_e, i in 1:n_m_ri
                     w_mj[i, j] = prob.income_process.stationary_dist[j] / T(n_m_ri)
                 end
@@ -917,13 +1198,13 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
             uncond_p[1, :] ./= sum(@view uncond_p[1, :])
             cur_om = om_new
         else
-            # Finite horizon: simulate forward distribution and update per-period priors
+            # Finite horizon: simulate forward distribution and update per-period priors (#1077).
             start_opt = prob.options[nonabs[end]]
-            sim_d = dcegm_simulate(sol; grid=m_grid, start_option=start_opt)
-            for t in 1:(n_store - 1)
+            sim_d = dcegm_simulate(sol, m_grid; init_option=start_opt)
+            for t in 1:n_store
                 w_mj = zeros(T, n_m_ri, n_e)
                 for d0 in nonabs, j in 1:n_e, i in 1:n_m_ri
-                    w_mj[i, j] += sim_d.density[t, i, j, d0]
+                    w_mj[i, j] += sim_d.dist[t, i, j, d0]
                 end
                 p_new, om_new = _ba_update_slice(sol, t, w_mj, cur_om)
                 for d in 1:n_d
@@ -957,19 +1238,53 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
                             uncond_p, cset, cur_om)
 end
 
-"""
-    _dcegm_backward!(sol, t, t_next, Pi)
+# Evaluate continuation expectations (EV, EdV) on `prob.asset_grid` from `sol_src` slice `t_src`
+# with zero per-call heap allocations in the inner (i, jp) loop (#1077).
+function _dcegm_eval_expectations!(EV_out::Array{T,3}, EdV_out::Array{T,3},
+                                   sol_src::DCEGMSolution{T}, t_src::Int,
+                                   Pi::AbstractMatrix{T};
+                                   prob::DCEGMProblem{T}=sol_src.prob) where {T<:AbstractFloat}
+    n_d = length(prob.options)
+    n_e = length(prob.income_process.states)
+    a_grid = prob.asset_grid
+    n_a = length(a_grid)
+    R = prob.R
+    n_pairs = n_d * n_e
+    nw = min(n_pairs, max(1, Threads.nthreads()))
+    vals_pool = [Vector{T}(undef, n_d) for _ in 1:nw]
+    cs_pool = [Vector{T}(undef, n_d) for _ in 1:nw]
+    p_pool = [Vector{T}(undef, n_d) for _ in 1:nw]
 
-One DCEGM backward step: fill period `t`'s policies from period `t_next`'s, for
-every discrete option and income state. Writes in place into `sol`.
+    _parallel_for_worksteal(n_pairs; n_workers=nw, threaded=(n_pairs > 1)) do idx, w_slot
+        j = (idx - 1) ÷ n_d + 1
+        d = (idx - 1) % n_d + 1
+        vals = vals_pool[w_slot]
+        cs = cs_pool[w_slot]
+        p = p_pool[w_slot]
+        @inbounds for i in 1:n_a
+            a = a_grid[i]
+            EV = zero(T); EdV = zero(T)
+            for jp in 1:n_e
+                w = Pi[j, jp]
+                w == zero(T) && continue
+                Mp = R * a + T(prob.income(d, jp))
+                Vp, dVp = _dcegm_value_and_slope!(vals, cs, p, sol_src, t_src, d, jp, Mp)
+                EV += w * Vp
+                EdV += w * dVp
+            end
+            EV_out[i, d, j] = EV
+            EdV_out[i, d, j] = EdV
+        end
+        return nothing
+    end
+    return EV_out, EdV_out
+end
 
-Reading and writing the same slice (`t == t_next`) is the infinite-horizon fixed
-point; the candidate arrays are built in full before any slice is overwritten, so
-the update is well defined.
-"""
-function _dcegm_backward!(sol::DCEGMSolution{T}, t::Int, t_next::Int,
-                          Pi::AbstractMatrix{T}) where {T<:AbstractFloat}
-    prob = sol.prob
+# Invert Euler equation + apply exact _upper_envelope from precomputed (EV, EdV) on `a_grid`.
+function _dcegm_egm_from_expectations!(sol_dst::DCEGMSolution{T}, t_dst::Int,
+                                       EV_in::Array{T,3}, EdV_in::Array{T,3};
+                                       throw_on_error::Bool=true) where {T<:AbstractFloat}
+    prob = sol_dst.prob
     n_d = length(prob.options)
     n_e = length(prob.income_process.states)
     a_grid = prob.asset_grid
@@ -995,28 +1310,22 @@ function _dcegm_backward!(sol::DCEGMSolution{T}, t::Int, t_next::Int,
         Mc = Mc_pool[w_slot]
         cc = cc_pool[w_slot]
         vc = vc_pool[w_slot]
-        for (i, a) in enumerate(a_grid)
-            EV = zero(T); EdV = zero(T)
-            for jp in 1:n_e
-                w = Pi[j, jp]
-                w == zero(T) && continue
-                Mp = R * a + T(prob.income(d, jp))
-                Vp, dVp = _dcegm_value_and_slope(sol, t_next, d, jp, Mp)
-                EV += w * Vp
-                EdV += w * dVp
-            end
+        @inbounds for i in 1:n_a
+            a = a_grid[i]
+            EV = EV_in[i, d, j]
+            EdV = EdV_in[i, d, j]
             rhs = beta * R * EdV
             ci = rhs > zero(T) ? T(prob.utility_prime_inv(rhs, d)) : T(Inf)
             cc[i] = ci
             Mc[i] = a + ci
             vc[i] = prob.utility(ci, d) + beta * EV
-            i == 1 && (new_ev[d, j] = EV)     # continuation at the credit limit
+            i == 1 && (new_ev[d, j] = EV)
         end
         keep = [i for i in 1:n_a if isfinite(Mc[i]) && isfinite(cc[i]) && isfinite(vc[i])]
         if length(keep) < 2
             err_slot[idx] = ConvergenceError(
-                "dcegm_solve: option :$(prob.options[d]) in income state $j at period $t left $(length(keep)) usable grid point(s) (need ≥ 2) — widen asset_grid, relax credit_limit, or give the option a positive income floor.";
-                iters=t, max_iter=prob.n_periods)
+                "dcegm_solve: option :$(prob.options[d]) in income state $j at period $t_dst left $(length(keep)) usable grid point(s) (need ≥ 2) — widen asset_grid, relax credit_limit, or give the option a positive income floor.";
+                iters=t_dst, max_iter=prob.n_periods)
             return nothing
         end
         Me, ce, ve, nk = _upper_envelope(Mc[keep], cc[keep], vc[keep])
@@ -1025,17 +1334,56 @@ function _dcegm_backward!(sol::DCEGMSolution{T}, t::Int, t_next::Int,
     end
 
     for idx in 1:n_pairs
-        err_slot[idx] !== nothing && throw(err_slot[idx])
+        if err_slot[idx] !== nothing
+            throw_on_error && throw(err_slot[idx])
+            return false
+        end
     end
 
     for d in 1:n_d, j in 1:n_e
-        sol.M[t, d, j] = new_M[d, j]
-        sol.c[t, d, j] = new_c[d, j]
-        sol.v[t, d, j] = new_v[d, j]
-        sol.ev_constrained[t, d, j] = new_ev[d, j]
-        sol.n_kinks[t, d, j] = new_k[d, j]
+        sol_dst.M[t_dst, d, j] = new_M[d, j]
+        sol_dst.c[t_dst, d, j] = new_c[d, j]
+        sol_dst.v[t_dst, d, j] = new_v[d, j]
+        sol_dst.ev_constrained[t_dst, d, j] = new_ev[d, j]
+        sol_dst.n_kinks[t_dst, d, j] = new_k[d, j]
     end
-    return sol
+    return true
+end
+
+"""
+    _dcegm_backward_from!(sol_dst, t_dst, sol_src, t_src, Pi)
+
+One DCEGM backward step writing period `t_dst` of `sol_dst` (using `sol_dst.prob`) from
+continuation slice `t_src` of `sol_src`. Supports cross-period perfect-foresight MIT
+transitions as well as in-place stationary/finite-horizon solves (`sol_dst === sol_src`).
+"""
+function _dcegm_backward_from!(sol_dst::DCEGMSolution{T}, t_dst::Int,
+                               sol_src::DCEGMSolution{T}, t_src::Int,
+                               Pi::AbstractMatrix{T}) where {T<:AbstractFloat}
+    prob = sol_dst.prob
+    n_a = length(prob.asset_grid)
+    n_d = length(prob.options)
+    n_e = length(prob.income_process.states)
+    EV = Array{T,3}(undef, n_a, n_d, n_e)
+    EdV = Array{T,3}(undef, n_a, n_d, n_e)
+    _dcegm_eval_expectations!(EV, EdV, sol_src, t_src, Pi; prob=prob)
+    _dcegm_egm_from_expectations!(sol_dst, t_dst, EV, EdV; throw_on_error=true)
+    return sol_dst
+end
+
+"""
+    _dcegm_backward!(sol, t, t_next, Pi)
+
+One DCEGM backward step: fill period `t`'s policies from period `t_next`'s, for
+every discrete option and income state. Writes in place into `sol`.
+
+Reading and writing the same slice (`t == t_next`) is the infinite-horizon fixed
+point; the candidate arrays are built in full before any slice is overwritten, so
+the update is well defined.
+"""
+function _dcegm_backward!(sol::DCEGMSolution{T}, t::Int, t_next::Int,
+                          Pi::AbstractMatrix{T}) where {T<:AbstractFloat}
+    return _dcegm_backward_from!(sol, t, sol, t_next, Pi)
 end
 
 """
@@ -1204,6 +1552,8 @@ function dcegm_simulate(sol::DCEGMSolution{T}, grid::AbstractVector{<:Real};
     shares = zeros(T, n_periods, n_d)
     cons = zeros(T, n_periods)
     assets = zeros(T, n_periods)
+    vals_buf = Vector{T}(undef, n_d)
+    p_buf = Vector{T}(undef, n_d)
 
     for t in 1:n_periods
         t_pol = stationary ? 1 : t
@@ -1211,9 +1561,9 @@ function dcegm_simulate(sol::DCEGMSolution{T}, grid::AbstractVector{<:Real};
             mass = dist[t, i, j, dp]
             mass <= zero(T) && continue
             m = g[i]
-            p = dcegm_choice_probabilities(sol, t_pol, dp, j, m)
+            _dcegm_choice_probabilities!(p_buf, vals_buf, sol, t_pol, dp, j, m)
             for d in 1:n_d
-                w = mass * p[d]
+                w = mass * p_buf[d]
                 w <= zero(T) && continue
                 shares[t, d] += w
                 cval, _ = dcegm_policy(sol, t_pol, d, j, m)
@@ -1263,27 +1613,37 @@ function _dcegm_transition(sol::DCEGMSolution{T}, grid::AbstractVector{<:Real}) 
     Pi = prob.income_process.transition
     idx(i, j, d) = i + (j - 1) * n_m + (d - 1) * n_m * n_e
     rows = Int[]; cols = Int[]; vals = T[]
-    buf = zeros(T, n_m)
-    for d0 in 1:n_d, j0 in 1:n_e, i0 in 1:n_m
+    sizehint!(rows, 2 * N * n_e)
+    sizehint!(cols, 2 * N * n_e)
+    sizehint!(vals, 2 * N * n_e)
+    vals_buf = Vector{T}(undef, n_d)
+    p_buf = Vector{T}(undef, n_d)
+    tol_nz = T(1e-16)
+    @inbounds for d0 in 1:n_d, j0 in 1:n_e, i0 in 1:n_m
         col = idx(i0, j0, d0)
         m = g[i0]
-        p = dcegm_choice_probabilities(sol, 1, d0, j0, m)
+        _dcegm_choice_probabilities!(p_buf, vals_buf, sol, 1, d0, j0, m)
         for d in 1:n_d
-            w = p[d]
-            w <= T(1e-16) && continue
+            w = p_buf[d]
+            w <= tol_nz && continue
             cval, _ = dcegm_policy(sol, 1, d, j0, m)
             a = max(m - cval, prob.credit_limit)
             for jp in 1:n_e
                 wj = w * Pi[j0, jp]
-                wj <= T(1e-16) && continue
+                wj <= tol_nz && continue
                 mp = prob.R * a + T(prob.income(d, jp))
-                fill!(buf, zero(T))
-                _young_push!(buf, g, mp, wj)
-                @inbounds for i in 1:n_m
-                    buf[i] <= T(1e-16) && continue
-                    push!(rows, idx(i, jp, d))
+                k, w_lo, w_hi = _young_bracket(g, mp)
+                v_lo = wj * w_lo
+                v_hi = wj * w_hi
+                if v_lo > tol_nz
+                    push!(rows, idx(k, jp, d))
                     push!(cols, col)
-                    push!(vals, buf[i])
+                    push!(vals, v_lo)
+                end
+                if v_hi > tol_nz
+                    push!(rows, idx(k + 1, jp, d))
+                    push!(cols, col)
+                    push!(vals, v_hi)
                 end
             end
         end
@@ -1291,25 +1651,60 @@ function _dcegm_transition(sol::DCEGMSolution{T}, grid::AbstractVector{<:Real}) 
     return sparse(rows, cols, vals, N, N)
 end
 
-function _dcegm_stationary_assets(sol::DCEGMSolution{T}, grid::AbstractVector{<:Real};
-                                  tol_dist::Real=1e-9, max_iter::Int=10_000) where {T<:AbstractFloat}
+# Compute stationary distribution, choice-probability-integrated assets, consumption,
+# choice shares, and selection-adjusted labor directly from `distv` (#1077).
+function _dcegm_stationary_aggregates(sol::DCEGMSolution{T}, grid::AbstractVector{<:Real};
+                                      work_d::Union{Nothing,Int}=nothing,
+                                      tol_dist::Real=1e-9, max_iter::Int=10_000) where {T<:AbstractFloat}
     g = collect(T, grid)
     Λ = _dcegm_transition(sol, g)
     distv, ok = _stationary_dist_young(Λ; max_iter=max_iter, tol=T(tol_dist))
     ok || @warn "dcegm_steady_state: distribution iteration did not reach " *
                 "‖Δ‖∞ < $tol_dist; increase the iteration cap."
+    prob = sol.prob
     n_m = length(g)
-    n_d = length(sol.prob.options)
-    n_e = length(sol.prob.income_process.states)
+    n_d = length(prob.options)
+    n_e = length(prob.income_process.states)
+    states = prob.income_process.states
     A = zero(T)
-    @inbounds for od in 1:n_d, j in 1:n_e, i in 1:n_m
-        mass = distv[i + (j - 1) * n_m + (od - 1) * n_m * n_e]
-        mass <= zero(T) && continue
-        cval, _ = dcegm_policy(sol, 1, od, j, g[i])
-        a = max(g[i] - cval, sol.prob.credit_limit)
-        A += mass * a
+    C = zero(T)
+    L_meas = zero(T)
+    shares = zeros(T, 1, n_d)
+    dist_arr = zeros(T, 1, n_m, n_e, n_d)
+    vals_buf = Vector{T}(undef, n_d)
+    p_buf = Vector{T}(undef, n_d)
+    @inbounds for od in 1:n_d, j in 1:n_e
+        ej = T(states[j])
+        for i in 1:n_m
+            mass = distv[i + (j - 1) * n_m + (od - 1) * n_m * n_e]
+            dist_arr[1, i, j, od] = mass
+            mass <= zero(T) && continue
+            m = g[i]
+            # State (i, j, od) carries lagged option od = d_{t-1}; integrate over today's
+            # discrete choice probabilities P(d | m, j, od) (#1077).
+            _dcegm_choice_probabilities!(p_buf, vals_buf, sol, 1, od, j, m)
+            if work_d !== nothing && 1 <= work_d <= n_d
+                L_meas += mass * ej * p_buf[work_d]
+            end
+            for d in 1:n_d
+                w = mass * p_buf[d]
+                w <= zero(T) && continue
+                shares[1, d] += w
+                cval, _ = dcegm_policy(sol, 1, d, j, m)
+                a = max(m - cval, prob.credit_limit)
+                C += w * cval
+                A += w * a
+            end
+        end
     end
-    return A, ok
+    dist = DCEGMDistribution{T}(g, dist_arr, shares, T[C], T[A], 1)
+    return (A=A, C=C, L=L_meas, dist=dist, distv=distv, converged=ok)
+end
+
+function _dcegm_stationary_assets(sol::DCEGMSolution{T}, grid::AbstractVector{<:Real};
+                                  tol_dist::Real=1e-9, max_iter::Int=10_000) where {T<:AbstractFloat}
+    res = _dcegm_stationary_aggregates(sol, grid; tol_dist=tol_dist, max_iter=max_iter)
+    return res.A, res.converged
 end
 
 # =============================================================================
@@ -1644,69 +2039,71 @@ function dcegm_steady_state(source::Union{DCEGMProblem,Function,_CompiledSpec},
             "dcegm_steady_state: work_option :$work_option is not one of $(probe.options)"))
     end
 
-    function evaluate(rv)
+    tol_T = FT(tol)
+    warm_sol = Ref{Union{Nothing,DCEGMSolution{FT}}}(nothing)
+    best_ref = Ref{Any}(nothing)
+    best_abs = Ref{FT}(FT(Inf))
+    iters_ref = Ref{Int}(0)
+
+    function evaluate(rv::FT; log_it::Bool=false)
         w = dcegm_firm_wage(firmT, rv)
         R = one(FT) + rv
         prob = _dcegm_source_problem(source, R, w; reprice_wage, work_option)
-        sol = dcegm_solve(prob; max_iter=hh_max_iter, tol=hh_tol, verbose=false)
+        sol = dcegm_solve(prob; max_iter=hh_max_iter, tol=hh_tol, verbose=false,
+                          init_sol=warm_sol[])
+        prob.n_periods == 0 && sol.converged && (warm_sol[] = sol)
         g = grid === nothing ? copy(prob.asset_grid) : collect(FT, grid)
-        init_mat, init_opt = _dcegm_ge_init(prob, g, init, work_d)
         if prob.n_periods == 0
-            A, _ = _dcegm_stationary_assets(sol, g)
-            dist = dcegm_simulate(sol, g; init=init_mat, init_option=init_opt, n_periods=2)
+            st = _dcegm_stationary_aggregates(sol, g; work_d=work_d)
+            A = st.A
+            dist = st.dist
+            ell = labor === :measured ? st.L : firmT.L
         else
+            init_mat, init_opt = _dcegm_ge_init(prob, g, init, work_d)
             nper = sol.n_periods
             dist = dcegm_simulate(sol, g; init=init_mat, init_option=init_opt, n_periods=nper)
             A = _dcegm_mean_assets(dist, false)
+            ell = labor === :measured ? _dcegm_measured_labor(sol, dist, work_d, false) : firmT.L
         end
-        ell = labor === :measured ?
-            _dcegm_measured_labor(dist, work_d, prob.income_process.states, prob.n_periods == 0) :
-            firmT.L
         Kd = dcegm_capital_demand(firmT, rv, ell)
-        return (r=rv, w=w, A=A, L=ell, Kd=Kd, excess=A - Kd, sol=sol, dist=dist)
+        excess = A - Kd
+        res = (r=rv, w=w, A=A, L=ell, Kd=Kd, excess=excess, sol=sol, dist=dist)
+        if abs(excess) < best_abs[]
+            best_abs[] = abs(excess)
+            best_ref[] = res
+        end
+        if log_it
+            iters_ref[] += 1
+            it = iters_ref[]
+            if verbose
+                @info "DCEGM GE $it: r = $rv, A = $A, K^d = $Kd, excess = $excess"
+            elseif get_log_level() <= Logging.Debug
+                with_log_level(() -> @debug("DCEGM GE $it: r = $rv, A = $A, K^d = $Kd, excess = $excess"), Logging.Debug)
+            else
+                @debug "DCEGM GE $it: r = $rv, A = $A, K^d = $Kd, excess = $excess"
+            end
+        end
+        return res
     end
 
     res_lo = evaluate(FT(r_lo))
     res_hi = evaluate(FT(r_hi))
     f_lo, f_hi = res_lo.excess, res_hi.excess
-    best = abs(f_lo) <= abs(f_hi) ? res_lo : res_hi
-    iters = 0
-    converged = false
+    converged = best_abs[] < tol_T
 
-    if f_lo * f_hi <= zero(FT)
-        a, b = FT(r_lo), FT(r_hi)
-        fa = f_lo
-        for it in 1:max_iter
-            iters = it
-            mid = (a + b) / 2
-            res = evaluate(mid)
-            fm = res.excess
-            if abs(fm) < abs(best.excess)
-                best = res
-            end
-            if verbose
-                @info "DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"
-            elseif get_log_level() <= Logging.Debug
-                with_log_level(() -> @debug("DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"), Logging.Debug)
-            else
-                @debug "DCEGM GE $it: r = $mid, A = $(res.A), K^d = $(res.Kd), excess = $fm"
-            end
-            if abs(fm) < FT(tol)
-                converged = true
-                best = res
-                break
-            end
-            if fa * fm <= zero(FT)
-                b = mid
-            else
-                a = mid; fa = fm
-            end
-        end
-    else
+    if !converged && f_lo * f_hi <= zero(FT)
+        # Warm-started Brent root-finding on the sign-changing bracket (#1077).
+        _brent_root(rv -> evaluate(rv; log_it=true).excess,
+                    FT(r_lo), FT(r_hi), f_lo, f_hi;
+                    tol=FT(1e-12), ftol=tol_T, max_eval=max_iter)
+        converged = best_abs[] < tol_T
+    elseif !converged
         @warn "dcegm_steady_state: excess capital supply does not change sign on the " *
               "requested bracket; returning the closest endpoint" r_bounds=r_bounds excess_lo=f_lo excess_hi=f_hi
     end
 
+    best = best_ref[]
+    iters = iters_ref[]
     K = best.A
     Y = firmT.Z * K^firmT.alpha * best.L^(one(FT) - firmT.alpha)
     return DCEGMEquilibrium{FT}(best.r, best.w, K, best.L, Y, best.Kd, best.excess,
@@ -1777,26 +2174,49 @@ _dcegm_mean_assets(dist::DCEGMDistribution{T}, last_only::Bool) where {T<:Abstra
     last_only ? dist.assets[end] : sum(dist.assets) / T(length(dist.assets))
 
 """
-    _dcegm_measured_labor(dist, work_d, states, last_only) → T
+    _dcegm_measured_labor(sol, dist, work_d, last_only) → T
 
-Participation-weighted unconditional efficiency units.
-
-Returns the work-option share (last period if `last_only`, otherwise the
-equal-weighted mean across periods) times the **unconditional unweighted**
-mean of `states`. `shares` is the period-`t` choice, not the lagged option
-stored in `dist`.
-
-This is **not** a selection-adjusted labor aggregate: participation is not
-computed conditional on the income state, so the result is not
-``\\int e\\,\\mathbf{1}[\\mathrm{work}]\\,d\\mu``. `DCEGMEquilibrium.L`
-under `labor=:measured` stores this quantity.
+Selection-adjusted aggregate efficiency labor
+``\\sum_{i, j, d_{\\text{prev}}} \\mu[t, i, j, d_{\\text{prev}}] \\, e_j \\, P_t(\\text{work} \\mid m_i, j, d_{\\text{prev}})``
+evaluated on the last period (`last_only=true`) or equal-weighted across cohorts
+(`last_only=false`) (#1077).
 """
+function _dcegm_measured_labor(sol::DCEGMSolution{T}, dist::DCEGMDistribution{T},
+                               work_d, last_only::Bool) where {T<:AbstractFloat}
+    work_d === nothing && return zero(T)
+    prob = sol.prob
+    n_d = length(prob.options)
+    (1 <= work_d <= n_d) || return zero(T)
+    states = prob.income_process.states
+    g = dist.grid
+    n_m = length(g)
+    n_e = length(states)
+    nper = dist.n_periods
+    stationary = sol.n_periods == 1 && prob.n_periods == 0
+    t_range = last_only ? (nper:nper) : (1:nper)
+    vals_buf = Vector{T}(undef, n_d)
+    p_buf = Vector{T}(undef, n_d)
+    total_L = zero(T)
+    @inbounds for t in t_range
+        t_pol = stationary ? 1 : t
+        for d_prev in 1:n_d, j in 1:n_e
+            ej = T(states[j])
+            for i in 1:n_m
+                mass = dist.dist[t, i, j, d_prev]
+                mass <= zero(T) && continue
+                _dcegm_choice_probabilities!(p_buf, vals_buf, sol, t_pol, d_prev, j, g[i])
+                total_L += mass * ej * p_buf[work_d]
+            end
+        end
+    end
+    return total_L / T(length(t_range))
+end
+
 function _dcegm_measured_labor(dist::DCEGMDistribution{T}, work_d,
                                states::AbstractVector, last_only::Bool) where {T<:AbstractFloat}
     work_d === nothing && return zero(T)
     n_d = size(dist.shares, 2)
     (1 <= work_d <= n_d) || return zero(T)
-    # `shares` is the period-t choice, not the lagged option stored in `dist`.
     share = last_only ? dist.shares[end, work_d] :
             sum(@view dist.shares[:, work_d]) / T(size(dist.shares, 1))
     n_e = length(states)
@@ -1806,18 +2226,20 @@ function _dcegm_measured_labor(dist::DCEGMDistribution{T}, work_d,
 end
 
 # =============================================================================
-# MIT / temporary-equilibrium path (G-11 / #645)
+# MIT perfect-foresight transition path (G-11 / #645, #1077)
 # =============================================================================
 
 """
     DCEGMTransition{T}
 
-Myopic MIT path of a DCEGM economy after a deterministic TFP sequence.
+Perfect-foresight MIT transition path of a DCEGM economy after a deterministic TFP sequence.
 Discrete-choice kinks make a sequence-space Jacobian ill-defined (the upper
-envelope jumps), so aggregate dynamics are `method = :mit`, not fake-news SSJ.
+envelope jumps), so aggregate dynamics are computed by backward-policy / forward-distribution
+MIT shooting (`method = :mit`), not fake-news SSJ.
 
-`K` is predetermined: `r_t` is the firm FOC at `(K_t, Z_t)`, households re-solve
-at `R_t = 1 + r_t`, and `K_{t+1} = A_t`.
+`K` is predetermined (`K[1] = eq.K`, `K[t+1] = A[t]`), policies are solved backward from the
+terminal steady state `eq.solution`, and the cross-sectional distribution is evolved forward
+period-by-period from `eq.distribution`.
 
 # Fields
 - `Z::Vector{T}`: exogenous aggregate TFP sequence.
@@ -1828,7 +2250,7 @@ at `R_t = 1 + r_t`, and `K_{t+1} = A_t`.
 - `Y::Vector{T}`: aggregate output path.
 - `equilibrium::DCEGMEquilibrium{T}`: initial stationary general equilibrium.
 - `method::Symbol`: solution tag (`:mit`).
-- `converged::Bool`: `true` if all period household solves converged.
+- `converged::Bool`: `true` if MIT shooting converged with finite paths.
 
 # See Also
 [`dcegm_mit`](@ref), [`DCEGMEquilibrium`](@ref)
@@ -1845,17 +2267,123 @@ struct DCEGMTransition{T<:AbstractFloat}
     converged::Bool
 end
 
+# Allocate a DCEGMSolution shell for date `t` with terminal slice `n_store` filled.
+function _dcegm_mit_sol_shell(prob_t::DCEGMProblem{T}, n_store::Int,
+                              ref_sol::DCEGMSolution{T}) where {T<:AbstractFloat}
+    n_d = length(prob_t.options)
+    n_e = length(prob_t.income_process.states)
+    M = Array{Vector{T},3}(undef, n_store, n_d, n_e)
+    c = Array{Vector{T},3}(undef, n_store, n_d, n_e)
+    v = Array{Vector{T},3}(undef, n_store, n_d, n_e)
+    ev_c = zeros(T, n_store, n_d, n_e)
+    kinks = zeros(Int, n_store, n_d, n_e)
+    if prob_t.n_periods > 0
+        Mgrid = collect(T, prob_t.asset_grid)
+        ct = Mgrid .- prob_t.credit_limit
+        ct[1] = max(ct[1], eps(T))
+        for d in 1:n_d, j in 1:n_e
+            M[n_store, d, j] = copy(Mgrid)
+            c[n_store, d, j] = copy(ct)
+            v[n_store, d, j] = T[prob_t.utility(x, d) for x in ct]
+            ev_c[n_store, d, j] = zero(T)
+            kinks[n_store, d, j] = 0
+        end
+    end
+    return DCEGMSolution{T}(M, c, v, ev_c, kinks, prob_t, n_store, true, 0, zero(T),
+                            copy(ref_sol.uncond_probs), copy(ref_sol.consideration_set),
+                            ref_sol.ri_omega_nat)
+end
+
+# Integrate period aggregates (A, L) on distribution slice `D_cur` (`n_m × n_e × n_d`)
+# under policy `(sol, t_pol)` and optionally push one period forward into `D_next`.
+function _dcegm_step_dist!(D_next::Union{Nothing,Array{T,3}},
+                           sol::DCEGMSolution{T}, t_pol::Int,
+                           D_cur::Array{T,3}, g::Vector{T},
+                           Pi::AbstractMatrix{T},
+                           vals_buf::Vector{T}, p_buf::Vector{T};
+                           work_d::Union{Nothing,Int}=nothing) where {T<:AbstractFloat}
+    prob = sol.prob
+    n_m, n_e, n_d = size(D_cur)
+    states = prob.income_process.states
+    D_next !== nothing && fill!(D_next, zero(T))
+    A_t = zero(T)
+    L_t = zero(T)
+    @inbounds for dp in 1:n_d, j in 1:n_e
+        ej = T(states[j])
+        for i in 1:n_m
+            mass = D_cur[i, j, dp]
+            mass <= zero(T) && continue
+            m = g[i]
+            _dcegm_choice_probabilities!(p_buf, vals_buf, sol, t_pol, dp, j, m)
+            if work_d !== nothing && 1 <= work_d <= n_d
+                L_t += mass * ej * p_buf[work_d]
+            end
+            for d in 1:n_d
+                w = mass * p_buf[d]
+                w <= zero(T) && continue
+                cval, _ = dcegm_policy(sol, t_pol, d, j, m)
+                a = max(m - cval, prob.credit_limit)
+                A_t += w * a
+                D_next === nothing && continue
+                for jp in 1:n_e
+                    wj = w * Pi[j, jp]
+                    wj <= zero(T) && continue
+                    mp = prob.R * a + T(prob.income(d, jp))
+                    k, w_lo, w_hi = _young_bracket(g, mp)
+                    D_next[k, jp, d] += wj * w_lo
+                    D_next[k + 1, jp, d] += wj * w_hi
+                end
+            end
+        end
+    end
+    return A_t, L_t
+end
+
+# Build initial newborn slice `(n_m × n_e × n_d)` for age-1 OLG entry.
+function _dcegm_newborn_slice(prob::DCEGMProblem{T}, g::Vector{T}, init, work_d) where {T<:AbstractFloat}
+    n_m = length(g)
+    n_e = length(prob.income_process.states)
+    n_d = length(prob.options)
+    D1 = zeros(T, n_m, n_e, n_d)
+    init_mat, init_opt = _dcegm_ge_init(prob, g, init, work_d)
+    d0 = if init_opt === nothing
+        k = findfirst(!, prob.absorbing)
+        k === nothing ? 1 : k
+    else
+        k = findfirst(==(init_opt), prob.options)
+        k === nothing ? 1 : k
+    end
+    if init_mat === nothing
+        i0 = cld(n_m, 2)
+        for j in 1:n_e
+            D1[i0, j, d0] = T(prob.income_process.stationary_dist[j])
+        end
+    else
+        for i in 1:n_m, j in 1:n_e
+            D1[i, j, d0] = T(init_mat[i, j])
+        end
+    end
+    s = sum(D1)
+    s > zero(T) && (D1 ./= s)
+    return D1
+end
+
 """
     dcegm_mit(eq::DCEGMEquilibrium{T}, Z_path::AbstractVector;
               source=eq.solution.prob, labor=:exogenous, reprice_wage=false,
               work_option=:work, grid=nothing, init=:newborn, n_sim=40,
-              hh_max_iter=200, hh_tol=1e-8) -> DCEGMTransition{T}
+              hh_max_iter=200, hh_tol=1e-8, max_iter=60, tol=1e-5,
+              damping=0.4) -> DCEGMTransition{T}
 
-Compute a deterministic TFP transition path around a [`DCEGMEquilibrium`](@ref).
+Compute a deterministic perfect-foresight MIT transition path around a
+[`DCEGMEquilibrium`](@ref) via backward-policy / forward-distribution shooting (#1077).
 
-This is `method=:mit`: each date households take current `r_t` as given (myopic /
-temporary equilibrium). SSJ / fake-news is not offered because the discrete-choice
-upper envelope is non-differentiable at switching thresholds.
+Given a candidate capital path `K_t` (with `K_1 = eq.K` predetermined by the initial
+distribution), household policies are solved **backward** from the terminal steady state
+`eq.solution`, and the **actual** cross-sectional distribution (single ergodic distribution
+for infinite-horizon models, or the `J`-cohort OLG age distribution for finite-horizon
+models) is evolved **forward** period-by-period from `eq.distribution`. Shooting iterates
+until `K_{t+1} = A_t` (and `L_t` when `labor === :measured`) converges.
 
 # Arguments
 - `eq::DCEGMEquilibrium{T}`: initial stationary general equilibrium (`K_1` is pinned at `eq.K`).
@@ -1863,14 +2391,17 @@ upper envelope is non-differentiable at switching thresholds.
 
 # Keyword Arguments
 - `source::Union{DCEGMProblem,Function,_CompiledSpec}=eq.solution.prob`: household problem source or `(R, w) -> DCEGMProblem` factory.
-- `labor::Symbol=:exogenous`: `:exogenous` holds firm labor at `eq.firm.L`; `:measured` updates labor from participation-weighted efficiency units.
+- `labor::Symbol=:exogenous`: `:exogenous` holds firm labor at `eq.firm.L`; `:measured` updates selection-adjusted labor endogenously along the path.
 - `reprice_wage::Bool=false`: when `true`, updates the household wage income using the period competitive wage `w_t`.
 - `work_option::Symbol=:work`: discrete option symbol counted as working when `labor === :measured` or `reprice_wage=true`.
 - `grid::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional cash-on-hand histogram grid.
-- `init::Union{Symbol,AbstractMatrix{<:Real}}=:newborn`: initial distribution specification for per-period household simulation.
-- `n_sim::Int=40`: simulation periods for infinite-horizon household snapshots.
-- `hh_max_iter::Int=200`: maximum household DC-EGM iterations per period.
-- `hh_tol::Real=1e-8`: household DC-EGM convergence tolerance.
+- `init::Union{Symbol,AbstractMatrix{<:Real}}=:newborn`: newborn distribution specification for finite-horizon OLG cohort entry.
+- `n_sim::Int=40`: retained for backwards API compatibility.
+- `hh_max_iter::Int=200`: retained for backwards API compatibility.
+- `hh_tol::Real=1e-8`: retained for backwards API compatibility.
+- `max_iter::Int=60`: maximum outer MIT shooting iterations.
+- `tol::Real=1e-5`: sup-norm convergence tolerance on the capital (and measured labor) path.
+- `damping::Real=0.4`: relaxation weight in `(0, 1]` for safeguarded shooting updates.
 
 # Returns
 - `DCEGMTransition{T}`: aggregate transition paths and convergence status.
@@ -1884,7 +2415,10 @@ function dcegm_mit(eq::DCEGMEquilibrium{T}, Z_path::AbstractVector;
                    init::Union{Symbol,AbstractMatrix{<:Real}}=:newborn,
                    n_sim::Int=40,
                    hh_max_iter::Int=200,
-                   hh_tol::Real=1e-8) where {T<:AbstractFloat}
+                   hh_tol::Real=1e-8,
+                   max_iter::Int=60,
+                   tol::Real=1e-5,
+                   damping::Real=0.4) where {T<:AbstractFloat}
     labor in (:exogenous, :measured) || throw(ArgumentError(
         "dcegm_mit: `labor` must be :exogenous or :measured, got :$labor"))
     Z = collect(T, Z_path)
@@ -1893,53 +2427,234 @@ function dcegm_mit(eq::DCEGMEquilibrium{T}, Z_path::AbstractVector;
     eq.K > zero(T) || throw(ArgumentError("dcegm_mit: equilibrium capital must be positive"))
 
     firm = eq.firm
-    L0 = labor === :measured ? eq.L : firm.L
-    L0 = max(L0, T(1e-12))
+    L_ss = max(labor === :measured ? eq.L : firm.L, T(1e-12))
     probe = _dcegm_source_problem(source, one(T) + eq.r, eq.w; reprice_wage, work_option)
     work_d = findfirst(==(work_option), probe.options)
+    n_d = length(probe.options)
+    n_e = length(probe.income_process.states)
+    Pi = probe.income_process.transition
+    finite = probe.n_periods > 0
+    J = finite ? probe.n_periods : 1
+
+    g = grid === nothing ? copy(eq.distribution.grid) : collect(T, grid)
+    n_m = length(g)
+
+    # Initial cross-sectional distribution entering t = 1 (predetermined at eq).
+    D0_inf = Array{T,3}(undef, 0, 0, 0)
+    D0_olg = Vector{Array{T,3}}()
+    if !finite
+        if eq.distribution.n_periods == 1 && eq.distribution.grid == g &&
+           size(eq.distribution.dist) == (1, n_m, n_e, n_d)
+            D0_inf = copy(eq.distribution.dist[1, :, :, :])
+        else
+            st0 = _dcegm_stationary_aggregates(eq.solution, g; work_d=work_d)
+            D0_inf = copy(st0.dist.dist[1, :, :, :])
+        end
+    else
+        dist_eq = if eq.distribution.n_periods == J && eq.distribution.grid == g &&
+                     size(eq.distribution.dist) == (J, n_m, n_e, n_d)
+            eq.distribution
+        else
+            im0, io0 = _dcegm_ge_init(eq.solution.prob, g, init, work_d)
+            dcegm_simulate(eq.solution, g; init=im0, init_option=io0, n_periods=J)
+        end
+        D0_olg = [copy(dist_eq.dist[a, :, :, :]) for a in 1:J]
+    end
 
     Np1 = length(Z)
-    K = zeros(T, Np1)
+    K = fill(eq.K, Np1)
+    L = fill(L_ss, Np1)
     r = zeros(T, Np1)
     w = zeros(T, Np1)
     A = zeros(T, Np1)
     Y = zeros(T, Np1)
-    K[1] = eq.K
+    L_new = fill(L_ss, Np1)
 
-    for t in 1:Np1
-        Kt = max(K[t], T(1e-10))
-        Zt = Z[t]
-        r[t] = firm.alpha * Zt * (Kt / L0)^(firm.alpha - one(T)) - firm.delta
-        w[t] = (one(T) - firm.alpha) * Zt * (Kt / L0)^firm.alpha
-        snap = _dcegm_household_snapshot(source, one(T) + r[t], w[t];
-                                         reprice_wage, work_option, grid, init,
-                                         n_sim, hh_max_iter, hh_tol, work_d)
-        A[t] = snap.A
-        if labor === :measured
-            L0 = max(_dcegm_measured_labor(snap.dist, work_d,
-                                           snap.prob.income_process.states,
-                                           snap.prob.n_periods == 0), T(1e-12))
+    tol_T = T(tol)
+    rel_T = clamp(T(damping), T(0.05), one(T))
+    vals_buf = Vector{T}(undef, n_d)
+    p_buf = Vector{T}(undef, n_d)
+    sols = Vector{DCEGMSolution{T}}(undef, Np1)
+    probs = Vector{DCEGMProblem{T}}(undef, Np1)
+
+    function _mit_sweep!(K_cur::Vector{T}, L_cur::Vector{T})
+        # 1. Prices and period household problems along the candidate path
+        @inbounds for t in 1:Np1
+            Kt = max(K_cur[t], T(1e-10))
+            Lt = max(L_cur[t], T(1e-12))
+            Zt = Z[t]
+            r[t] = firm.alpha * Zt * (Kt / Lt)^(firm.alpha - one(T)) - firm.delta
+            w[t] = (one(T) - firm.alpha) * Zt * (Kt / Lt)^firm.alpha
+            probs[t] = _dcegm_source_problem(source, one(T) + r[t], w[t]; reprice_wage, work_option)
         end
-        Y[t] = Zt * Kt^firm.alpha * L0^(one(T) - firm.alpha)
-        if t < Np1
-            K[t + 1] = max(A[t], T(1e-10))
+
+        # 2. Backward perfect-foresight policy sweep from terminal steady state `eq.solution`
+        for t in Np1:-1:1
+            sol_t = _dcegm_mit_sol_shell(probs[t], J, eq.solution)
+            next_sol = t == Np1 ? eq.solution : sols[t + 1]
+            if !finite
+                _dcegm_backward_from!(sol_t, 1, next_sol, 1, Pi)
+            else
+                for a in (J - 1):-1:1
+                    _dcegm_backward_from!(sol_t, a, next_sol, a + 1, Pi)
+                end
+            end
+            sols[t] = sol_t
+        end
+
+        # 3. Forward cross-sectional distribution evolution from actual t = 1 distribution
+        if !finite
+            D_cur = copy(D0_inf)
+            D_next = zeros(T, n_m, n_e, n_d)
+            for t in 1:Np1
+                At, Lt = _dcegm_step_dist!(t < Np1 ? D_next : nothing,
+                                           sols[t], 1, D_cur, g, Pi, vals_buf, p_buf;
+                                           work_d=work_d)
+                A[t] = At
+                L_new[t] = labor === :measured ? max(Lt, T(1e-12)) : firm.L
+                if t < Np1
+                    D_cur, D_next = D_next, D_cur
+                end
+            end
+        else
+            D_age = [copy(D0_olg[a]) for a in 1:J]
+            D_next_age = [zeros(T, n_m, n_e, n_d) for _ in 1:J]
+            inv_J = one(T) / T(J)
+            for t in 1:Np1
+                At_sum = zero(T)
+                Lt_sum = zero(T)
+                for a in 1:J
+                    dst = (t < Np1 && a < J) ? D_next_age[a + 1] : nothing
+                    Aa, La = _dcegm_step_dist!(dst, sols[t], a, D_age[a], g, Pi,
+                                               vals_buf, p_buf; work_d=work_d)
+                    At_sum += Aa
+                    Lt_sum += La
+                end
+                A[t] = At_sum * inv_J
+                L_new[t] = labor === :measured ? max(Lt_sum * inv_J, T(1e-12)) : firm.L
+                if t < Np1
+                    D_next_age[1] = reprice_wage ?
+                        _dcegm_newborn_slice(probs[t + 1], g, init, work_d) :
+                        copy(D0_olg[1])
+                    D_age, D_next_age = D_next_age, D_age
+                end
+            end
+        end
+
+        @inbounds for t in 1:Np1
+            Kt = max(K_cur[t], T(1e-10))
+            Lt = max(L_cur[t], T(1e-12))
+            Y[t] = Z[t] * Kt^firm.alpha * Lt^(one(T) - firm.alpha)
         end
     end
-    ok = all(isfinite, K) && all(isfinite, r) && all(isfinite, A)
-    return DCEGMTransition{T}(Z, K, r, w, A, Y, eq, :mit, ok)
-end
 
-function _dcegm_household_snapshot(source, R, w; reprice_wage, work_option, grid, init,
-                                   n_sim, hh_max_iter, hh_tol, work_d)
-    prob = _dcegm_source_problem(source, R, w; reprice_wage, work_option)
-    sol = dcegm_solve(prob; max_iter=hh_max_iter, tol=hh_tol, verbose=false)
-    FT = typeof(prob.beta)
-    g = grid === nothing ? copy(prob.asset_grid) : collect(FT, grid)
-    init_mat, init_opt = _dcegm_ge_init(prob, g, init, work_d)
-    nper = prob.n_periods > 0 ? sol.n_periods : n_sim
-    dist = dcegm_simulate(sol, g; init=init_mat, init_option=init_opt, n_periods=nper)
-    A = _dcegm_mean_assets(dist, prob.n_periods == 0)
-    return (sol=sol, dist=dist, A=A, prob=prob)
+    # Outer shooting loop with safeguarded Anderson acceleration + adaptive damping
+    aa_m = 4
+    aa_hist = Vector{Vector{T}}()
+    aa_res = Vector{Vector{T}}()
+    prev_diff = T(Inf)
+    best_diff = T(Inf)
+    best_K = copy(K)
+    best_L = copy(L)
+    rel_cur = rel_T
+    shoot_converged = false
+    updated_after_sweep = true
+    n_k_free = Np1 - 1
+    meas_L = labor === :measured
+    n_vec = meas_L ? (n_k_free + Np1) : n_k_free
+
+    for _ in 1:max_iter
+        _mit_sweep!(K, L)
+        diff = zero(T)
+        @inbounds for t in 2:Np1
+            dk = abs(max(A[t - 1], T(1e-10)) - K[t])
+            dk > diff && (diff = dk)
+        end
+        if meas_L
+            @inbounds for t in 1:Np1
+                dl = abs(L_new[t] - L[t])
+                dl > diff && (diff = dl)
+            end
+        end
+
+        if diff < best_diff
+            best_diff = diff
+            copyto!(best_K, K)
+            copyto!(best_L, L)
+        end
+
+        if diff < tol_T
+            shoot_converged = true
+            updated_after_sweep = false
+            break
+        end
+
+        if diff > prev_diff
+            if !isempty(aa_hist)
+                empty!(aa_hist); empty!(aa_res)
+            end
+            rel_cur = max(rel_cur * T(0.75), T(0.05))
+        end
+        prev_diff = diff
+
+        x_cur = Vector{T}(undef, n_vec)
+        r_cur = Vector{T}(undef, n_vec)
+        @inbounds for t in 1:n_k_free
+            x_cur[t] = K[t + 1]
+            r_cur[t] = rel_cur * (max(A[t], T(1e-10)) - K[t + 1])
+        end
+        if meas_L
+            @inbounds for t in 1:Np1
+                x_cur[n_k_free + t] = L[t]
+                r_cur[n_k_free + t] = rel_cur * (L_new[t] - L[t])
+            end
+        end
+
+        push!(aa_hist, x_cur)
+        push!(aa_res, r_cur)
+        if length(aa_hist) > aa_m + 1
+            popfirst!(aa_hist); popfirst!(aa_res)
+        end
+
+        x_cand = _anderson_accelerate(aa_hist, aa_res, aa_m)
+        k_floor = max(T(1e-8), T(0.05) * eq.K)
+        k_ceil = T(10) * eq.K
+        use_aa = all(isfinite, x_cand) &&
+                 all(i -> k_floor < x_cand[i] < k_ceil, 1:n_k_free) &&
+                 (!meas_L || all(i -> T(1e-8) < x_cand[n_k_free + i] < T(10) * max(L_ss, one(T)), 1:Np1)) &&
+                 maximum(abs.(x_cand .- x_cur); init=zero(T)) <= T(10) * max(diff, T(1e-6))
+
+        if use_aa
+            @inbounds for t in 2:Np1
+                K[t] = x_cand[t - 1]
+            end
+            if meas_L
+                @inbounds for t in 1:Np1
+                    L[t] = x_cand[n_k_free + t]
+                end
+            end
+        else
+            empty!(aa_hist); empty!(aa_res)
+            @inbounds for t in 2:Np1
+                K[t] = max(k_floor, x_cur[t - 1] + r_cur[t - 1])
+            end
+            if meas_L
+                @inbounds for t in 1:Np1
+                    L[t] = max(T(1e-12), x_cur[n_k_free + t] + r_cur[n_k_free + t])
+                end
+            end
+        end
+        updated_after_sweep = true
+    end
+
+    if updated_after_sweep
+        copyto!(K, best_K)
+        copyto!(L, best_L)
+        _mit_sweep!(K, L)
+    end
+
+    ok = shoot_converged && all(isfinite, K) && all(isfinite, r) && all(isfinite, A)
+    return DCEGMTransition{T}(Z, K, r, w, A, Y, eq, :mit, ok)
 end
 
 function Base.show(io::IO, tr::DCEGMTransition{T}) where {T}
