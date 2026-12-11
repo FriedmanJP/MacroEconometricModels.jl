@@ -42,11 +42,11 @@ report(ss_ct_econ.block_states[:household])
 Solve a two-asset continuous-time HANK household with kinked adjustment costs and display its portfolio aggregates, inaction behavior, and hand-to-mouth shares:
 
 ```@example ct_ha
-m_kink = CTTwoAsset(; r_a=0.04, r_b=0.01, rho=0.07, a_max=35.0, b_max=5.0,
+m_kink = CTTwoAsset(; r_a=0.04, r_b=0.01, rho=0.08, a_max=25.0, b_max=5.0,
                     z=[0.5, 1.5], lambda=[0.3, 0.3], cost=:kinked,
                     chi0=0.05, chi1=1.0, chi2=2.0, a_kink=1.0,
                     a_power=0.5, b_power=0.5, Ib=18, Ia=18)
-sol_k = ct_two_asset_solve(m_kink; tol=1e-5, max_iter=80)
+sol_k = ct_two_asset_solve(m_kink; tol=1e-5, max_iter=120, Delta=1.0)
 report(sol_k)
 ```
 
