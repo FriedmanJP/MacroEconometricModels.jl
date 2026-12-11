@@ -379,7 +379,7 @@ export select_lag_order
 # =============================================================================
 
 export estimate_vecm, to_var, select_vecm_rank
-export cointegrating_rank, test_granger
+export cointegrating_rank
 export identify_svec, SVECResult, permanent_transitory
 # EV-38 (#446): Johansen LR restriction tests on the cointegrating structure
 export test_beta_restriction, test_alpha_restriction, test_weak_exogeneity

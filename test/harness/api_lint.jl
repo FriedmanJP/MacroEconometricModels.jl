@@ -243,4 +243,29 @@ end
         end
         @test !occursin(_API_TRADEMARK_RE, txt)
     end
+
+    # =========================================================================
+    # Gate 9: Zero Duplicate Exports in src/exports.jl (#1048)
+    # =========================================================================
+    @testset "Gate 9: Zero duplicate export identifiers in src/exports.jl" begin
+        repo_root = _api_repo_root()
+        exports_path = joinpath(repo_root, "src", "exports.jl")
+        seen = Set{Symbol}()
+        dups = Symbol[]
+        for line in eachline(exports_path)
+            s = strip(first(split(line, '#'; limit=2)))
+            startswith(s, "export ") || continue
+            for tok in split(s[8:end], ',')
+                sym_str = strip(tok)
+                isempty(sym_str) && continue
+                sym = Symbol(sym_str)
+                if sym in seen
+                    push!(dups, sym)
+                else
+                    push!(seen, sym)
+                end
+            end
+        end
+        @test isempty(dups)
+    end
 end

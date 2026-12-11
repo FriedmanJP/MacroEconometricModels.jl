@@ -1044,8 +1044,6 @@ report(io::IO, x::PerfectForesightPath) = show(io, x)
 report(x::PerfectForesightPath) = report(stdout, x)
 report(io::IO, x::_CompiledSpec) = show(io, x)
 report(x::_CompiledSpec) = report(stdout, x)
-report(io::IO, x::Economy) = show(io, x)
-report(x::Economy) = report(stdout, x)
 report(x::DSGEEstimation) = report(stdout, x)
 function report(io::IO, x::DSGEEstimation)
     show(io, x)
@@ -1613,6 +1611,29 @@ function report(io::IO, ext::IOExtension{T}) where {T}
 end
 
 # --- Structural DSL IR & Compiler Outputs ---
+report(econ::Economy) = report(stdout, econ)
+function report(io::IO, econ::Economy)
+    ir = econ.ir
+    n_eq = sum(length(b.equations) for b in ir.blocks; init=0)
+    n_agents = max(length(ir.agents), count(b -> b isa AbstractAgentBlock, econ.blocks))
+    block_names = sort!(String[string(block_name(b)) for b in econ.blocks])
+    spec = Pair[
+        "Economy"              => string(econ.name),
+        "Blocks"               => isempty(block_names) ? "0" : "$(length(block_names)) ($(join(block_names, ", ")))",
+        "Equation blocks"      => length(ir.blocks),
+        "Agent blocks"         => n_agents,
+        "Equations"            => n_eq,
+        "Endogenous variables" => length(ir.variables),
+        "Exogenous shocks"     => length(ir.shocks),
+        "Parameters"           => length(ir.parameters),
+        "Information channels" => length(ir.information),
+        "Constraints"          => length(ir.constraints),
+        "Compiled"             => _yesno(econ.compiled !== nothing),
+    ]
+    _show_spec_table(io, "Structural Economy", spec)
+    return nothing
+end
+
 report(ir::EconomyIR) = report(stdout, ir)
 function report(io::IO, ir::EconomyIR)
     n_eq = sum(length(b.equations) for b in ir.blocks; init=0)

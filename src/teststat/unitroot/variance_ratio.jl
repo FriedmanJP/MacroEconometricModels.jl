@@ -120,7 +120,10 @@ end
 # rank/sign nulls depend only on the sample size, the aggregation, and the score
 # type — never on the data — so they are computed once and reused. The cap bounds
 # memory when a batch sweeps many odd sample sizes.
-const _WRIGHT_NULL_CACHE = Dict{Tuple{Int,Int,Symbol},Vector{Float64}}()
+const _WRIGHT_NULL_CACHE = Base.Lockable(
+    Dict{Tuple{Int,Int,Symbol},Vector{Float64}}(),
+    ReentrantLock(),
+)
 const _WRIGHT_CACHE_CAP = 128
 const _WRIGHT_NDRAWS = 10_000
 const _WRIGHT_BASE_SEED = 0x57524947   # "WRIG"
@@ -133,8 +136,8 @@ Deterministically seeded from `(N, q, kind)`; cached (size-capped) by `(N, q, ki
 """
 function _wright_null(N::Int, q::Int, kind::Symbol)
     key = (N, q, kind)
-    haskey(_WRIGHT_NULL_CACHE, key) && return _WRIGHT_NULL_CACHE[key]
-    length(_WRIGHT_NULL_CACHE) >= _WRIGHT_CACHE_CAP && empty!(_WRIGHT_NULL_CACHE)
+    cached = lock(d -> get(d, key, nothing), _WRIGHT_NULL_CACHE)
+    cached !== nothing && return cached
     seed = (UInt64(_WRIGHT_BASE_SEED) ⊻ (UInt64(N) * 0x9E3779B1) ⊻
             (UInt64(q) << 17) ⊻ (UInt64(hash(kind)))) % typemax(UInt32)
     rng = Random.Xoshiro(Int(seed))
@@ -162,8 +165,13 @@ function _wright_null(N::Int, q::Int, kind::Symbol)
         draws[b] = _wright_stat(z, q, N)
     end
     sort!(draws)
-    _WRIGHT_NULL_CACHE[key] = draws
-    return draws
+    return lock(_WRIGHT_NULL_CACHE) do d
+        existing = get(d, key, nothing)
+        existing !== nothing && return existing
+        length(d) >= _WRIGHT_CACHE_CAP && empty!(d)
+        d[key] = draws
+        return draws
+    end
 end
 
 """Two-sided simulated p-value: fraction of |null draws| ≥ |obs| (with a +1 guard)."""

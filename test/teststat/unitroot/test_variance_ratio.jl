@@ -216,10 +216,10 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
         d1 = MEM._wright_null(N, 4, :r1)
         d2 = MEM._wright_null(N, 4, :r1)
         @test d1 === d2                              # served from the cache
-        @test haskey(MEM._WRIGHT_NULL_CACHE, (N, 4, :r1))
+        @test lock(d -> haskey(d, (N, 4, :r1)), MEM._WRIGHT_NULL_CACHE)
         @test length(d1) == MEM._WRIGHT_NDRAWS
         # cache is bounded
-        @test length(MEM._WRIGHT_NULL_CACHE) <= MEM._WRIGHT_CACHE_CAP
+        @test lock(length, MEM._WRIGHT_NULL_CACHE) <= MEM._WRIGHT_CACHE_CAP
 
         # Re-running the whole test is reproducible (deterministic seeds)
         r_again = test_variance_ratio(y; q=[2, 4, 8], method=:wright)

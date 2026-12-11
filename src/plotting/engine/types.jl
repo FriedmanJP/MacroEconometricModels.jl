@@ -259,10 +259,28 @@ _set_plot_counter!(n::Int) = lock(c -> (c[] = n), _PLOT_COUNTER)
 # Vendored D3.js (self-contained output — plotrule A12)
 # =============================================================================
 
+# Runtime plotting assets directory (`d3.v7.min.js` + `fonts/DejaVuSans*.ttf`).
+# Checks `MEMS_ASSETS_DIR` (for relocated PackageCompiler standalone apps, #1044),
+# then live `pkgdir(@__MODULE__)`, falling back to `dirname(@__DIR__)/assets`.
+function _plot_assets_dir()
+    override = strip(get(ENV, "MEMS_ASSETS_DIR", ""))
+    if !isempty(override)
+        isdir(override) || throw(DataValidationError(
+            "MEMS_ASSETS_DIR points to a non-existent directory: $override"))
+        return override
+    end
+    root = pkgdir(@__MODULE__)
+    if root !== nothing
+        cand = joinpath(root, "src", "plotting", "assets")
+        isdir(cand) && return cand
+    end
+    return joinpath(dirname(@__DIR__), "assets")
+end
+
 # Lazily read the vendored D3.js runtime once per process (never serialized into
 # pkgimage codegen; thread-safe and precompile-safe via Base.OncePerProcess, #988).
 const _D3_SOURCE_CACHE = Base.OncePerProcess{String}() do
-    read(joinpath(dirname(@__DIR__), "assets", "d3.v7.min.js"), String)
+    read(joinpath(_plot_assets_dir(), "d3.v7.min.js"), String)
 end
 
 """
@@ -280,7 +298,7 @@ _d3_source() = _D3_SOURCE_CACHE()
 Return the path to the vendored DejaVu Sans TrueType font directory
 (`src/plotting/assets/fonts/`) for deterministic headless SVG→PNG/PDF rendering.
 """
-_plot_fonts_dir() = joinpath(dirname(@__DIR__), "assets", "fonts")
+_plot_fonts_dir() = joinpath(_plot_assets_dir(), "fonts")
 
 """
     _plot_xdg_dir() -> String
@@ -288,7 +306,7 @@ _plot_fonts_dir() = joinpath(dirname(@__DIR__), "assets", "fonts")
 Return an `XDG_DATA_HOME`-compatible parent directory whose `fonts/` subdirectory
 contains the vendored DejaVu Sans `.ttf` files (for headless `svg2pdf` font discovery).
 """
-_plot_xdg_dir() = joinpath(dirname(@__DIR__), "assets")
+_plot_xdg_dir() = _plot_assets_dir()
 
 # =============================================================================
 # HTML / JSON escaping (plotrule A7/A8)

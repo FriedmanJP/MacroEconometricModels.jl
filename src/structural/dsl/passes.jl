@@ -2003,6 +2003,14 @@ struct Economy{B<:Tuple, C<:Union{Nothing,CompiledEconomy}} <: AbstractStructura
     compiled::C
 end
 
+function Base.show(io::IO, econ::Economy)
+    n_eq = sum(length(b.equations) for b in econ.ir.blocks; init=0)
+    print(io, "Economy(:", econ.name, ", blocks=", length(econ.blocks),
+          ", eqs=", n_eq, ", vars=", length(econ.ir.variables),
+          ", shocks=", length(econ.ir.shocks),
+          ", compiled=", econ.compiled !== nothing, ")")
+end
+
 function Economy(
     blocks::AbstractBlock...;
     name::Symbol=:economy,

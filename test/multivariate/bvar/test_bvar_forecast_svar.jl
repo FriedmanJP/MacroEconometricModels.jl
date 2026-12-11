@@ -300,3 +300,46 @@ end
         @test mass >= res.level - 1e-12
     end
 end
+
+@testset "BVARPosterior central= keyword support (#1045)" begin
+    rng = Xoshiro(1045)
+    Y = dgp_var(rng; T=90).Y
+    post = estimate_bvar(Y, 2; n_draws=120, burnin=40, rng=rng)
+
+    # irf: central=:median matches point_estimate=:median and differs from :mean
+    ir_mean = irf(post, 6; point_estimate=:mean, threaded=false)
+    ir_pe   = irf(post, 6; point_estimate=:median, threaded=false)
+    ir_cen  = irf(post, 6; central=:median, threaded=false)
+    @test ir_cen.point_estimate == ir_pe.point_estimate
+    @test maximum(abs.(ir_cen.point_estimate .- ir_mean.point_estimate)) > 0
+
+    # fevd & generalized_fevd
+    fv_pe  = fevd(post, 6; point_estimate=:median, threaded=false)
+    fv_cen = fevd(post, 6; central=:median, threaded=false)
+    @test fv_cen.point_estimate == fv_pe.point_estimate
+
+    gfv_pe  = generalized_fevd(post, 6; point_estimate=:median, threaded=false)
+    gfv_cen = generalized_fevd(post, 6; central=:median, threaded=false)
+    @test gfv_cen.point_estimate == gfv_pe.point_estimate
+
+    # historical_decomposition
+    hd_pe  = historical_decomposition(post; point_estimate=:median, threaded=false, seed=77)
+    hd_cen = historical_decomposition(post; central=:median, threaded=false, seed=77)
+    @test hd_cen.point_estimate == hd_pe.point_estimate
+
+    # forecast & conditional_forecast
+    fc_pe  = forecast(post, 4; point_estimate=:median, seed=88)
+    fc_cen = forecast(post, 4; central=:median, seed=88)
+    @test fc_cen.forecast == fc_pe.forecast
+    @test fc_cen.point_estimate === :median
+
+    conds = [forecast_condition(1, 1, 0.0)]
+    cf_pe  = conditional_forecast(post, conds, 4; point_estimate=:median, seed=99)
+    cf_cen = conditional_forecast(post, conds, 4; central=:median, seed=99)
+    @test cf_cen.forecast == cf_pe.forecast
+
+    # Conflict & invalid token validation
+    @test_throws ArgumentError irf(post, 4; central=:mean, point_estimate=:median)
+    @test_throws ArgumentError irf(post, 4; central=:mode)
+    @test_throws ArgumentError forecast(post, 4; central=:mode)
+end

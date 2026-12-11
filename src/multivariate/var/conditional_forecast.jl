@@ -543,6 +543,7 @@ Non-stationary posterior draws are skipped (as in `forecast(::BVARPosterior, h)`
   affects the reported `shocks` (the forecast itself is rotation-invariant, see above).
 - `n_draws::Union{Nothing,Int}=nothing`: Number of posterior draws used (`nothing` uses all).
 - `conf_level::Real=DEFAULT_CI_MACRO`: Credible-band coverage level (default `0.68`).
+- `central::Union{Nothing,Symbol}=nothing`: Canonical central tendency summary across draws (`:mean` or `:median`, overrides `point_estimate` when specified).
 - `point_estimate::Symbol=:mean`: Central tendency summary across draws (`:mean` or `:median`).
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator.
@@ -552,13 +553,13 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
                               n_draws::Union{Nothing,Int}=nothing,
                               conf_level::Real=DEFAULT_CI_MACRO,
                               point_estimate::Symbol=:mean,
+                              central::Union{Nothing,Symbol}=nothing,
                               seed::Union{Integer,Nothing}=nothing,
                               rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     h < 1 && throw(ArgumentError("Forecast horizon must be positive"))
     _validate_conf_level(conf_level)
-    point_estimate ∈ (:mean, :median) ||
-        throw(ArgumentError("point_estimate must be :mean or :median"))
+    est_central = _resolve_bvar_central(point_estimate, central)
 
     n, p = post.n, post.p
     varnames = post.varnames
@@ -625,7 +626,7 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
     point = Matrix{T}(undef, h, n)
     @inbounds for v in 1:n, s in 1:h
         col = @view sim[:, s, v]
-        point[s, v] = point_estimate == :median ? median(col) : mean(col)
+        point[s, v] = est_central == :median ? median(col) : mean(col)
     end
     lo, hi = _cf_bands(sim, conf_level)
 

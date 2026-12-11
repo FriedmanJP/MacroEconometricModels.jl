@@ -27,9 +27,12 @@ without re-running the (expensive) double-sup null loop. Only the analytic
 residuals and is recomputed every call.
 """
 # Cache: (sup_stats, bsadf_matrix, adf0_matrix) so SADF date-stamping can use
-# the matching fixed-start null sequence (issue #578).
-const _BUBBLE_CV_CACHE = Dict{Tuple{Symbol,Int,Int,Int,Symbol,Int,Int},
-                              Tuple{Vector{Float64},Matrix{Float64},Matrix{Float64}}}()
+# the matching fixed-start null sequence (issue #578); Base.Lockable-protected (#1048).
+const _BUBBLE_CV_CACHE = Base.Lockable(
+    Dict{Tuple{Symbol,Int,Int,Int,Symbol,Int,Int},
+         Tuple{Vector{Float64},Matrix{Float64},Matrix{Float64}}}(),
+    ReentrantLock(),
+)
 const _BUBBLE_CV_CACHE_CAP = 64
 
 # -----------------------------------------------------------------------------
@@ -162,15 +165,19 @@ function _bubble_null_arrays(kind::Symbol, Tn::Int, swindow0::Int, p::Int,
                              y_sample::Vector{Float64}; cache::Bool=true)
     if cv_method == :asymptotic && cache
         key = (kind, Tn, swindow0, p, cv_method, mc_reps, seed)
-        cached = get(_BUBBLE_CV_CACHE, key, nothing)
+        cached = lock(d -> get(d, key, nothing), _BUBBLE_CV_CACHE)
         cached !== nothing && return cached
         arrays = _simulate_bubble_null(kind, Tn, swindow0, p, mc_reps, seed;
                                        cv_method=:asymptotic)
-        if length(_BUBBLE_CV_CACHE) >= _BUBBLE_CV_CACHE_CAP
-            delete!(_BUBBLE_CV_CACHE, first(keys(_BUBBLE_CV_CACHE)))
+        return lock(_BUBBLE_CV_CACHE) do d
+            existing = get(d, key, nothing)
+            existing !== nothing && return existing
+            if length(d) >= _BUBBLE_CV_CACHE_CAP
+                delete!(d, first(keys(d)))
+            end
+            d[key] = arrays
+            return arrays
         end
-        _BUBBLE_CV_CACHE[key] = arrays
-        return arrays
     elseif cv_method == :asymptotic
         return _simulate_bubble_null(kind, Tn, swindow0, p, mc_reps, seed;
                                      cv_method=:asymptotic)

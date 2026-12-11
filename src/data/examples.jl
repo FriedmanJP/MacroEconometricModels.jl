@@ -13,12 +13,19 @@ Loads built-in datasets stored as TOML files in the `data/` directory.
 
 # Data directory (package root / data), resolved at RUNTIME on every call — never
 # frozen at precompile time. Baking the depot path into a sysimage breaks
-# `load_example` in installed sysimages (#869); `pkgdir` reads the live path.
+# `load_example` in installed sysimages (#869); `MEMS_DATA_DIR` lets relocated
+# PackageCompiler standalone bundles stage `data/` explicitly (#1044).
 function _data_dir()
+    override = strip(get(ENV, "MEMS_DATA_DIR", ""))
+    if !isempty(override)
+        isdir(override) || throw(DataValidationError(
+            "MEMS_DATA_DIR points to a non-existent directory: $override"))
+        return override
+    end
     root = pkgdir(@__MODULE__)
     if root === nothing
         throw(DataValidationError(
-            "load_example: package data directory unavailable (pkgdir returned nothing)."))
+            "load_example: package data directory unavailable (pkgdir returned nothing; set MEMS_DATA_DIR in relocated standalone builds)."))
     end
     return joinpath(root, "data")
 end

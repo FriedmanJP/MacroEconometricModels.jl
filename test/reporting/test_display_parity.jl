@@ -289,4 +289,37 @@ const _TRADEMARK_PATTERN = Regex("\\b(?:" * join([
             @test filesize(path) == 0
         end
     end
+
+    @testset "Economy report() tri-backend & concise Base.show (#1047)" begin
+        hug = Presets.huggett(; n_a=15)
+        s_show = sprint(show, hug)
+        @test startswith(s_show, "Economy(:huggett,")
+        @test !occursin("DiscreteHAAgentBlock{", s_show)
+
+        s_txt = with_display_backend(:text) do
+            sprint(io -> report(io, hug))
+        end
+        @test occursin("Structural Economy", s_txt)
+        @test occursin("huggett", s_txt)
+        @test occursin("Agent blocks", s_txt)
+        @test !occursin("DiscreteHAAgentBlock{", s_txt)
+
+        s_tex = with_display_backend(:latex) do
+            sprint(io -> report(io, hug))
+        end
+        @test occursin("\\begin{tabular}", s_tex)
+
+        s_html = with_display_backend(:html) do
+            sprint(io -> report(io, hug))
+        end
+        @test occursin("<table", s_html) && occursin("</table>", s_html)
+
+        # Deterministic across JLD2 round-trip
+        mktempdir() do d
+            p = joinpath(d, "hug.jld2")
+            save_model(hug, p)
+            hug2 = load_model(p)
+            @test sprint(io -> report(io, hug2)) == s_txt
+        end
+    end
 end
