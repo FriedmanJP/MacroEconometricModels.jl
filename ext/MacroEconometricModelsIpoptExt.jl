@@ -93,30 +93,40 @@ function MacroEconometricModels._jump_perfect_foresight(
         spec::MacroEconometricModels._CompiledSpec{FT},
         T_periods::Int,
         shocks::Matrix{FT},
-        constraints::Vector) where {FT}
+        constraints::Vector;
+        initial_state::Union{Nothing,AbstractVector}=nothing,
+        terminal_state::Union{Nothing,AbstractVector}=nothing,
+        initial_path::Union{Nothing,AbstractMatrix}=nothing) where {FT}
 
     n = spec.n_endog
     n_ε = spec.n_exog
     θ = spec.param_values
     y_ss = spec.steady_state
+    y_init = initial_state === nothing ? y_ss : FT.(initial_state)
+    y_term = terminal_state === nothing ? y_ss : FT.(terminal_state)
 
     model = JuMP.Model(Ipopt.Optimizer)
     JuMP.set_silent(model)
     JuMP.set_optimizer_attribute(model, "max_iter", 3000)
 
     # Variables: x[var, period] for t = 0, 1, ..., T+1
-    # t=0 and t=T+1 are boundary conditions (fixed to SS)
+    # t=0 fixed to y_init and t=T+1 fixed to y_term (#1058)
     JuMP.@variable(model, x[1:n, 0:T_periods+1])
 
     # Fix boundary conditions
     for i in 1:n
-        JuMP.fix(x[i, 0], y_ss[i]; force=true)
-        JuMP.fix(x[i, T_periods + 1], y_ss[i]; force=true)
+        JuMP.fix(x[i, 0], y_init[i]; force=true)
+        JuMP.fix(x[i, T_periods + 1], y_term[i]; force=true)
     end
 
-    # Initial guess: all periods at SS
-    for t in 1:T_periods, i in 1:n
-        JuMP.set_start_value(x[i, t], y_ss[i])
+    # Initial guess: explicit initial_path or linear interpolation between y_init and y_term
+    for t in 1:T_periods
+        w = FT(t) / FT(T_periods + 1)
+        for i in 1:n
+            val = initial_path !== nothing ? FT(initial_path[t, i]) :
+                  (one(FT) - w) * y_init[i] + w * y_term[i]
+            JuMP.set_start_value(x[i, t], val)
+        end
     end
 
     # Apply variable bounds at each interior period
@@ -180,7 +190,7 @@ function MacroEconometricModels._jump_perfect_foresight(
     for t in 1:T_periods, i in 1:n
         path_full[t, i] = FT(JuMP.value(x[i, t]))
     end
-    deviations_full = path_full .- y_ss'
+    deviations_full = path_full .- y_term'
 
     # Filter to original variables if augmented
     if spec.augmented

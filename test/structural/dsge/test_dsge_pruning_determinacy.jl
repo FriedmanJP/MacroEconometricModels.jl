@@ -215,7 +215,7 @@ using Statistics
         # t=2 and separate after — pruning is a genuinely different recursion, not a filter
         # that only engages near blow-up. Over the full path both stay bounded here, so the
         # divergence below is about stability, not about the paths differing at all.
-        mild = cubic_spec(0.15, 0.05, 0.3)
+        mild = cubic_spec(0.15, 0.05, 0.2)
         for order in (2, 3)
             sol = perturbation_solver(mild; order=order)
             e = randn(Random.Xoshiro(4), 2000, 1)

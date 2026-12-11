@@ -1145,15 +1145,36 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}) where {S<:Real}
                 Threads.atomic_add!(pl.dyn_solves, 1)
                 sol = solve(econ_eff, prob.solver; ss=ss_obj)
 
-                # Cache unit-shock impact matrix for θ_shock-only skipping on DSGESolution
+                # Cache unit-shock impact matrix for θ_shock-only skipping on DSGESolution (#1052).
+                # Recover unit_imp directly from sol.impact / L_eps when L_eps is well-conditioned,
+                # falling back to sparse-colored dynamic Jacobians only when L_eps is singular.
                 unit_imp = nothing
-                if sol isa DSGESolution && is_determined(sol)
-                    ε0 = zeros(Float64, length(ce_eff.exog))
-                    jacs = kernel_jacobians(ce_eff, ss_obj.values, ε0, ss_obj.params)
-                    P_mat = Matrix{Float64}(jacs.J_lead) * sol.G1 + Matrix{Float64}(jacs.J_cur)
-                    Pf = lu(P_mat; check=false)
-                    if issuccess(Pf)
-                        unit_imp = -(Pf \ Matrix{Float64}(jacs.J_shock))
+                if sol isa DSGESolution && is_determined(sol) && !isempty(part.shock_idx)
+                    L_eps = sol.spec.shock_L
+                    ne_s = size(sol.impact, 2)
+                    if ne_s == 0 || L_eps === nothing
+                        unit_imp = Matrix{Float64}(sol.impact)
+                    elseif size(L_eps) == (ne_s, ne_s)
+                        Lf = lu(L_eps; check=false)
+                        if issuccess(Lf)
+                            dU = abs.(diag(Lf.U))
+                            dmax = maximum(dU; init=0.0)
+                            dmin = minimum(dU; init=0.0)
+                            if dmax > 0.0 && dmin > 1e-10 * dmax
+                                unit_imp = Matrix{Float64}(sol.impact / Lf)
+                            end
+                        end
+                    end
+                    if unit_imp === nothing
+                        ε0 = zeros(Float64, length(ce_eff.exog))
+                        θ_full_u = Float64.(_build_full_params(ce_eff, ss_obj.params))
+                        _, J_cur_u, J_lead_u, J_shock_u = _colored_kernel_jacobians_dyn(
+                            ce_eff, ss_obj.values, ε0, θ_full_u)
+                        P_mat = J_lead_u * sol.G1 + J_cur_u
+                        Pf = lu(P_mat; check=false)
+                        if issuccess(Pf)
+                            unit_imp = -(Pf \ J_shock_u)
+                        end
                     end
                 end
 

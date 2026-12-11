@@ -4,59 +4,33 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-# MacroEconometricModels.jl — sparse/structured linear DSGE solution ([T270])
+# MacroEconometricModels.jl — sparse/structured linear DSGE solution ([T270], #1055)
 #
-# The linear solvers reach the stable solvent `G` of
+# Solves the quadratic matrix equation
 #
 #     f_lead·G² + f_0·G + f_1 = 0
 #
-# through a dense complex QZ of the `2n × 2n` companion pencil. That is `O(n³)` with a large
-# constant and `O(n²)` memory, and it ignores the fact that each equation of a medium-large
-# model touches only a handful of variables: a 400-sector system has `n = 800` with a density
-# of 0.2%, and its companion QZ takes ~8 s.
+# via left-preconditioned Newton-GMRES restricted to the lagged-state columns `L_idx`
+# (`G[:, j] = 0` identically whenever `f_1[:, j] = 0`). At iterate `G_k`, the Newton step
 #
-# This file adds a path that never forms a QZ decomposition. Newton's method on the quadratic
-# gives, for an iterate `G_k` with residual `R_k = f_lead·G_k² + f_0·G_k + f_1`,
+#     A_k·ΔG_L + f_lead[:, F_idx]·(ΔG_L[F_idx, :]·G_LL) = −R_L,    A_k = f_0 + f_lead·G_k
 #
-#     (f_lead·G_k + f_0)·ΔG + f_lead·ΔG·G_k = −R_k
+# is left-preconditioned by `F_A = lu(A_k)`, yielding
 #
-# — a generalized Sylvester equation `A·X + B·X·C = D` — solved matrix-free by GMRES. Newton
-# converges quadratically: 7 iterations on the benchmark below, independent of `n`.
+#     ΔG_L + B_F·(ΔG_L[F_idx, :]·G_LL) = −F_A⁻¹·R_L,    B_F = F_A⁻¹·f_lead[:, F_idx].
 #
-# ## Where the speedup actually comes from
-#
-# Not from `O(nnz)` matvecs. The solvent `G` is dense even when the model is sparse, so
-# `A = f_lead·G + f_0` is dense and the matvec `A·X + f_lead·(X·G)` is dominated by dense
-# `O(n³)` matrix products. The win is that those are a handful of BLAS-3 REAL matmuls, whereas
-# the dense route runs a COMPLEX QZ on the `2n × 2n` companion pencil — far more flops per
-# dimension and no BLAS-3 efficiency. Sparsity helps second-order, by making the `f_0·X` and
-# `f_lead·(·)` products cheap.
-#
-# Because the cost is set by how quickly GMRES converges, the speedup is **model-dependent**.
-# Measured end-to-end against the dense core on a multi-sector benchmark:
-#
-# | n | density | speedup |
-# |---|---|---|
-# | 100 | 0.017 | 0.21× (slower — routed to dense) |
-# | 400 | 0.004 | 1.15× |
-# | 800 | 0.002 | 1.67-1.84× |
-# | 1600 | 0.001 | 2.68× |
-#
-# On a FULLY DENSE model of the same size the advantage is 1.8× at `n = 400` but gone by
-# `n = 800`, which is why the routing heuristic requires sparsity as well as size.
-#
-# It does **not** make the determinacy verdict cheaper: `eu` still comes from the Sims (2002)
-# rank test ([T267]), which decomposes the `(n + k)` canonical pencil and is ~22% of the dense
-# cost. The figures above are end-to-end and already include it; the solvent step alone looks
-# better than the model as a whole gets.
+# For any well-separated determinate model (`|λ_stable| < 1 < |λ_unstable|`), the eigenvalues
+# of the preconditioned operator lie in the disk `|z − 1| ≤ ρ_stable / ρ_unstable < 1`, so
+# Krylov convergence takes only a handful of BLAS-3 matvecs per Newton step. When a model has
+# unit roots or near-unit-circle eigenvalues that stall GMRES or Newton, tight stagnation and
+# matvec budgets abort quickly and hand off to the dense QZ core instead of hanging (#1055).
 #
 # ## Why this is safe
 #
 # Newton finds *a* solvent, not necessarily the stable one, and its basin depends on the
 # starting point (`G = 0` here). So the result is only accepted when it is certified: the
 # residual must be small AND `G` must be stable (`max|eig(G)| < div`). Otherwise the dense
-# companion-QZ core runs and its answer is used. The determinacy verdict is never taken from
-# this path. A model that the sparse route cannot solve is therefore slower, never wrong.
+# QZ core runs and its answer is used. The determinacy verdict is never taken from this path.
 #
 # References:
 #   Klein, P. (2000). Using the generalized Schur form to solve a multivariate linear rational
@@ -85,11 +59,8 @@ end
     _should_use_sparse_klein(f_0, f_1, f_lead; min_n=400, max_density=0.05) → Bool
 
 Routing heuristic for the `:auto` sparse path: take it only when the model is both **large
-enough** for the dense QZ to hurt and **sparse enough** for the matrix-free matvecs to pay off.
-
-The thresholds come from the benchmark in this file's header, not from taste: below `n ≈ 400`
-the dense companion QZ is as fast or faster, and a dense operator makes the GMRES matvec
-`O(n³)` per iteration, which is strictly worse than decomposing once.
+enough** for the dense QZ to hurt and **sparse enough** for the structured Newton-GMRES path
+to pay off.
 """
 function _should_use_sparse_klein(f_0::AbstractMatrix, f_1::AbstractMatrix,
                                   f_lead::AbstractMatrix;
@@ -100,70 +71,340 @@ function _should_use_sparse_klein(f_0::AbstractMatrix, f_1::AbstractMatrix,
 end
 
 """
-    _newton_solvent(f_0, f_1, f_lead; div, tol=1e-11, maxiter=50, gmres_tol=1e-10) → (G, info)
+    _sparse_klein_gmres!(matvec!, rhs, total; tol, restart, max_outer, max_matvecs)
+        → (x, ok, rel_resid, matvecs)
 
-Stable solvent of `f_lead·G² + f_0·G + f_1 = 0` by Newton's method, each step a matrix-free
-GMRES solve of the generalized Sylvester equation
+Silent, stagnation-guarded restarted GMRES dedicated to `_newton_solvent` (#1055).
+Never emits perturbation `@warn` messages and exits immediately on breakdown, non-finite
+residuals, insufficient outer residual reduction (`> 0.7×` over a full restart cycle), or
+matvec-budget exhaustion so callers can cleanly fall back to the dense QZ core.
+"""
+function _sparse_klein_gmres!(matvec!, rhs::AbstractVector{T}, total::Int;
+                              tol::T=T(1e-8), restart::Int=min(30, total),
+                              max_outer::Int=4, max_matvecs::Int=120) where {T<:AbstractFloat}
+    rhs_norm = norm(rhs)
+    rhs_norm == 0 && return (zeros(T, total), true, zero(T), 0)
+    isfinite(rhs_norm) || return (zeros(T, total), false, T(Inf), 0)
 
-```
-(f_lead·G_k + f_0)·ΔG + f_lead·ΔG·G_k = −R_k
-```
+    m = max(1, min(restart, total))
+    x = zeros(T, total)
+    r = copy(rhs)
+    buf = similar(r)
+    V = Matrix{T}(undef, total, m + 1)
+    H = zeros(T, m + 1, m)
+    cs = Vector{T}(undef, m)
+    sn = Vector{T}(undef, m)
+    g = Vector{T}(undef, m + 1)
+    y = Vector{T}(undef, m)
 
-with the operator applied through sparse products, so no dense `n × n` factorization is ever
-formed. Starts from `G = 0`.
+    abs_tol = tol * rhs_norm
+    beta_prev = rhs_norm
+    matvecs = 0
+
+    for outer in 1:max_outer
+        if outer == 1
+            beta = rhs_norm
+        else
+            matvec!(buf, x)
+            matvecs += 1
+            r .= rhs .- buf
+            beta = norm(r)
+            isfinite(beta) || return (x, false, T(Inf), matvecs)
+            beta <= abs_tol && return (x, true, beta / rhs_norm, matvecs)
+            # Stagnation / divergence guard: abort if a full restart cycle did not meaningfully
+            # reduce the residual (characteristic of unit-root / near-singular pencils).
+            if beta > T(2) * beta_prev || (outer >= 2 && beta > T(0.75) * beta_prev)
+                return (x, false, beta / rhs_norm, matvecs)
+            end
+            beta_prev = beta
+        end
+
+        matvecs >= max_matvecs && return (x, false, beta / rhs_norm, matvecs)
+
+        fill!(H, zero(T))
+        fill!(g, zero(T))
+        @views V[:, 1] .= r ./ beta
+        g[1] = beta
+
+        k = 0
+        for j in 1:m
+            matvecs >= max_matvecs && break
+            k = j
+            vj1 = view(V, :, j + 1)
+            matvec!(vj1, view(V, :, j))
+            matvecs += 1
+
+            for i in 1:j
+                vi = view(V, :, i)
+                hij = dot(vi, vj1)
+                H[i, j] = hij
+                @. vj1 -= hij * vi
+            end
+            hnext = norm(vj1)
+            H[j + 1, j] = hnext
+            if !isfinite(hnext)
+                return (x, false, T(Inf), matvecs)
+            end
+            if hnext > eps(T) * max(one(T), beta)
+                vj1 ./= hnext
+            end
+
+            for i in 1:(j - 1)
+                tmp = cs[i] * H[i, j] + sn[i] * H[i + 1, j]
+                H[i + 1, j] = -sn[i] * H[i, j] + cs[i] * H[i + 1, j]
+                H[i, j] = tmp
+            end
+
+            denom = hypot(H[j, j], H[j + 1, j])
+            if !(denom > eps(T) * max(one(T), beta))
+                k = j - 1
+                break
+            end
+            cs[j] = H[j, j] / denom
+            sn[j] = H[j + 1, j] / denom
+            H[j, j] = denom
+            H[j + 1, j] = zero(T)
+            g[j + 1] = -sn[j] * g[j]
+            g[j] = cs[j] * g[j]
+
+            abs(g[j + 1]) <= abs_tol && break
+        end
+
+        k == 0 && return (x, false, beta / rhs_norm, matvecs)
+
+        @inbounds for i in k:-1:1
+            acc = g[i]
+            for l in (i + 1):k
+                acc -= H[i, l] * y[l]
+            end
+            piv = H[i, i]
+            if !(abs(piv) > eps(T) * max(one(T), beta))
+                return (x, false, beta / rhs_norm, matvecs)
+            end
+            y[i] = acc / piv
+        end
+
+        mul!(x, view(V, :, 1:k), view(y, 1:k), one(T), one(T))
+
+        if abs(g[k + 1]) <= abs_tol
+            matvec!(buf, x)
+            matvecs += 1
+            r .= rhs .- buf
+            beta_chk = norm(r)
+            isfinite(beta_chk) || return (x, false, T(Inf), matvecs)
+            rel = beta_chk / rhs_norm
+            rel <= tol && return (x, true, rel, matvecs)
+            beta_prev = beta_chk
+        end
+    end
+
+    matvec!(buf, x)
+    matvecs += 1
+    rel = norm(rhs .- buf) / rhs_norm
+    return (x, isfinite(rel) && rel <= tol, isfinite(rel) ? rel : T(Inf), matvecs)
+end
+
+"""
+    _newton_solvent(f_0, f_1, f_lead; div, tol=1e-11, maxiter=25, gmres_tol=1e-10,
+                    max_matvecs=250) → (G, info)
+
+Stable solvent of `f_lead·G² + f_0·G + f_1 = 0` by left-preconditioned Newton-GMRES restricted
+to the lagged-state columns of `G`, starting from `G = 0`.
 
 Returns `(G, info)` with `info` carrying `:ok`, `:residual`, `:iterations`, `:spectral_radius`
 and `:reason`. `G` is `nothing` unless the solve **certifies**: the relative residual must
 reach `tol` and the spectral radius must be below `div`, because Newton converges to whichever
-solvent its basin contains and only the stable one is the model's solution. The caller falls
-back to the dense core when it does not certify.
+solvent its basin contains and only the stable one is the model's solution. Stagnation,
+singular Jacobians, or matvec-budget exhaustion abort promptly so the caller falls back to
+the dense QZ core without hanging (#1055).
 """
 function _newton_solvent(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
                          f_lead::AbstractMatrix{T};
-                         div::Real=1.0 + 1e-8, tol::Real=1e-11, maxiter::Int=50,
-                         gmres_tol::Real=1e-10) where {T<:AbstractFloat}
+                         div::Real=1.0 + 1e-8, tol::Real=1e-11, maxiter::Int=25,
+                         gmres_tol::Real=1e-10, max_matvecs::Int=250) where {T<:AbstractFloat}
     n = size(f_0, 1)
     n == 0 && return (zeros(T, 0, 0),
                       (ok=true, residual=zero(T), iterations=0, spectral_radius=zero(T),
                        reason=:empty))
 
-    f0s = sparse(f_0)
-    f1s = sparse(f_1)
-    fls = sparse(f_lead)
     scale = max(norm(f_1, Inf), norm(f_0, Inf), one(T))
 
-    G = zeros(T, n, n)
-    resid = T(Inf)
-    iters = 0
-    for it in 1:maxiter
-        iters = it
-        R = fls * (G * G) + f0s * G + f1s
-        resid = norm(R, Inf) / scale
-        resid <= tol && break
-        all(isfinite, R) || return (nothing, (ok=false, residual=T(Inf), iterations=it,
-                                              spectral_radius=T(Inf), reason=:diverged))
+    # G[:, j] == 0 identically whenever column j of f_1 is zero (non-predetermined variables),
+    # and f_lead * X only reads rows F_idx where f_lead has nonzero columns.
+    L_idx = Int[j for j in 1:n if any(!iszero, view(f_1, :, j))]
+    n_lag = length(L_idx)
+    if n_lag == 0
+        # Purely forward-looking / static: G = 0 is the exact unique stable solvent.
+        return (zeros(T, n, n),
+                (ok=true, residual=zero(T), iterations=0, spectral_radius=zero(T),
+                 reason=:converged))
+    end
 
-        A = fls * G + f0s          # sparse + sparse*dense ⇒ dense, but never factorized
-        matvec! = function (y::AbstractVector, x::AbstractVector)
-            X = reshape(x, n, n)
-            copyto!(y, vec(A * X + fls * (X * G)))
+    F_idx = Int[j for j in 1:n if any(!iszero, view(f_lead, :, j))]
+    n_fwd = length(F_idx)
+
+    f0s = sparse(f_0)
+    f1_L = Matrix{T}(f_1[:, L_idx])
+
+    # Step 1 (G = 0): exact linear solve f_0 * G_L = -f_1[:, L_idx] (0 GMRES iterations).
+    F0 = T === Float64 ? lu(f0s; check=false) : lu(Matrix{T}(f_0); check=false)
+    if !issuccess(F0)
+        return (nothing, (ok=false, residual=T(Inf), iterations=1,
+                          spectral_radius=T(NaN), reason=:singular_jacobian))
+    end
+    G_L = -(F0 \ f1_L)
+    if !all(isfinite, G_L) || norm(G_L, Inf) > T(1e8) * scale
+        return (nothing, (ok=false, residual=T(Inf), iterations=1,
+                          spectral_radius=T(Inf), reason=:diverged))
+    end
+
+    if n_fwd == 0
+        # Purely backward-looking: one linear solve yields the exact solvent.
+        resid0 = norm(f0s * G_L + f1_L, Inf) / scale
+        if !(resid0 <= tol)
+            return (nothing, (ok=false, residual=resid0, iterations=1,
+                              spectral_radius=T(NaN), reason=:not_converged))
+        end
+        G_LL = G_L[L_idx, :]
+        rho = maximum(abs, eigvals(G_LL); init=zero(T))
+        rho < div || return (nothing, (ok=false, residual=resid0, iterations=1,
+                                       spectral_radius=rho, reason=:unstable_solvent))
+        G = zeros(T, n, n)
+        G[:, L_idx] .= G_L
+        return (G, (ok=true, residual=resid0, iterations=1, spectral_radius=rho,
+                    reason=:converged))
+    end
+
+    fl_F = Matrix{T}(f_lead[:, F_idx])
+    G_LL = Matrix{T}(undef, n_lag, n_lag)
+    G_FL = Matrix{T}(undef, n_fwd, n_lag)
+    R_L = Matrix{T}(undef, n, n_lag)
+    A_dense = Matrix{T}(undef, n, n)
+    X_F_buf = Matrix{T}(undef, n_fwd, n_lag)
+    W_buf = Matrix{T}(undef, n_fwd, n_lag)
+    Y_buf = Matrix{T}(undef, n, n_lag)
+    total_sub = n * n_lag
+
+    resid = T(Inf)
+    best_resid = T(Inf)
+    prev_resid = T(Inf)
+    stagnant_steps = 0
+    total_matvecs = 0
+    iters = 1
+
+    for it in 2:maxiter
+        iters = it
+        @inbounds for c in 1:n_lag
+            for r in 1:n_lag
+                G_LL[r, c] = G_L[L_idx[r], c]
+            end
+            for r in 1:n_fwd
+                G_FL[r, c] = G_L[F_idx[r], c]
+            end
+        end
+        mul!(W_buf, G_FL, G_LL)
+        mul!(R_L, fl_F, W_buf)
+        R_L .+= f0s * G_L
+        R_L .+= f1_L
+
+        all(isfinite, R_L) || return (nothing, (ok=false, residual=T(Inf), iterations=it,
+                                                spectral_radius=T(Inf), reason=:diverged))
+        resid = norm(R_L, Inf) / scale
+        resid <= tol && break
+
+        if resid < best_resid
+            best_resid = resid
+        end
+        if it > 2
+            if resid > T(100) * max(best_resid, one(T))
+                return (nothing, (ok=false, residual=resid, iterations=it,
+                                  spectral_radius=T(Inf), reason=:diverged))
+            end
+            if resid >= T(0.8) * prev_resid
+                stagnant_steps += 1
+                if stagnant_steps >= 2
+                    return (nothing, (ok=false, residual=resid, iterations=it,
+                                      spectral_radius=T(NaN), reason=:stagnated))
+                end
+            else
+                stagnant_steps = 0
+            end
+        end
+        prev_resid = resid
+
+        rem_budget = max_matvecs - total_matvecs
+        rem_budget <= 0 && return (nothing, (ok=false, residual=resid, iterations=it,
+                                             spectral_radius=T(NaN), reason=:budget_exhausted))
+
+        # Left preconditioner: A = f_0 + f_lead * G (only columns L_idx change).
+        copyto!(A_dense, f_0)
+        mul!(view(A_dense, :, L_idx), fl_F, G_FL, one(T), one(T))
+        F_A = lu!(A_dense; check=false)
+        if !issuccess(F_A)
+            return (nothing, (ok=false, residual=resid, iterations=it,
+                              spectral_radius=T(NaN), reason=:singular_jacobian))
+        end
+
+        rhs_pre = F_A \ (-R_L)
+        B_F = F_A \ fl_F
+        if !all(isfinite, rhs_pre) || !all(isfinite, B_F)
+            return (nothing, (ok=false, residual=resid, iterations=it,
+                              spectral_radius=T(Inf), reason=:diverged))
+        end
+
+        matvec! = function (y::AbstractVector{T}, x::AbstractVector{T})
+            X = reshape(x, n, n_lag)
+            @inbounds for c in 1:n_lag
+                for r in 1:n_fwd
+                    X_F_buf[r, c] = X[F_idx[r], c]
+                end
+            end
+            mul!(W_buf, X_F_buf, G_LL)
+            mul!(Y_buf, B_F, W_buf)
+            Y_buf .+= X
+            copyto!(y, vec(Y_buf))
             return y
         end
-        step = _gmres_solve!(matvec!, -vec(R), n * n;
-                             gmres_tol=T(gmres_tol), gmres_max_outer=30)
-        all(isfinite, step) || return (nothing, (ok=false, residual=T(Inf), iterations=it,
-                                                 spectral_radius=T(Inf), reason=:diverged))
-        G .+= reshape(step, n, n)
+
+        # Adaptive inexact-Newton Krylov tolerance: loose while far from solution, tight near it.
+        inner_tol = clamp(T(0.1) * resid, T(gmres_tol), T(1e-3))
+        step, gmres_ok, gmres_rel, mv = _sparse_klein_gmres!(
+            matvec!, vec(rhs_pre), total_sub;
+            tol=inner_tol, restart=min(30, total_sub),
+            max_outer=4, max_matvecs=min(120, rem_budget))
+        total_matvecs += mv
+
+        if !all(isfinite, step)
+            return (nothing, (ok=false, residual=resid, iterations=it,
+                              spectral_radius=T(Inf), reason=:diverged))
+        end
+        if !gmres_ok && gmres_rel > T(0.05)
+            return (nothing, (ok=false, residual=resid, iterations=it,
+                              spectral_radius=T(NaN), reason=:gmres_stagnated))
+        end
+
+        G_L .+= reshape(step, n, n_lag)
+        if !all(isfinite, G_L) || norm(G_L, Inf) > T(1e8) * scale
+            return (nothing, (ok=false, residual=T(Inf), iterations=it,
+                              spectral_radius=T(Inf), reason=:diverged))
+        end
     end
 
     if !(resid <= tol)
         return (nothing, (ok=false, residual=resid, iterations=iters,
                           spectral_radius=T(NaN), reason=:not_converged))
     end
+
     # Newton finds A solvent; only the stable one is the model's solution.
-    rho = maximum(abs, eigvals(G); init=zero(T))
+    # Because G[:, j] == 0 outside L_idx, the nonzero eigenvalues of G equal eigvals(G_LL).
+    @inbounds for c in 1:n_lag, r in 1:n_lag
+        G_LL[r, c] = G_L[L_idx[r], c]
+    end
+    rho = maximum(abs, eigvals(G_LL); init=zero(T))
     rho < div || return (nothing, (ok=false, residual=resid, iterations=iters,
                                    spectral_radius=rho, reason=:unstable_solvent))
+    G = zeros(T, n, n)
+    G[:, L_idx] .= G_L
     return (G, (ok=true, residual=resid, iterations=iters, spectral_radius=rho,
                 reason=:converged))
 end

@@ -101,19 +101,38 @@ end
 function MacroEconometricModels._nonlinearsolve_perfect_foresight(
         spec::_CompiledSpec{FT}, T_periods::Int, shocks::Matrix{FT};
         max_iter::Int=100, tol::Real=1e-8, abstol::Real=tol, algorithm=nothing,
-        sparsity::Symbol=:auto) where {FT<:AbstractFloat}
+        sparsity::Symbol=:auto,
+        initial_state::Union{Nothing,AbstractVector}=nothing,
+        terminal_state::Union{Nothing,AbstractVector}=nothing,
+        initial_path::Union{Nothing,AbstractMatrix}=nothing) where {FT<:AbstractFloat}
 
     n = spec.n_endog
-    x0 = repeat(spec.steady_state, T_periods)
+    y_init = initial_state === nothing ? spec.steady_state : FT.(initial_state)
+    y_term = terminal_state === nothing ? spec.steady_state : FT.(terminal_state)
+    x0 = if initial_path !== nothing
+        vec(Matrix{FT}(initial_path'))
+    elseif y_init != y_term
+        buf = Vector{FT}(undef, T_periods * n)
+        for t in 1:T_periods
+            w = FT(t) / FT(T_periods + 1)
+            off = (t - 1) * n
+            for i in 1:n
+                buf[off + i] = (one(FT) - w) * y_init[i] + w * y_term[i]
+            end
+        end
+        buf
+    else
+        repeat(y_term, T_periods)
+    end
     cache = _pf_make_cache(spec, T_periods; sparsity=sparsity)
 
     function pf_residual!(F, x, p)
-        _pf_residual_packed!(F, x, spec, shocks, T_periods)
+        _pf_residual_packed!(F, x, spec, shocks, T_periods; y_init=y_init, y_term=y_term)
         return nothing
     end
 
     function pf_jacobian!(J, x, p)
-        _pf_assemble_jacobian!(J, x, spec, shocks, T_periods, cache)
+        _pf_assemble_jacobian!(J, x, spec, shocks, T_periods, cache; y_init=y_init, y_term=y_term)
         return nothing
     end
 
@@ -145,7 +164,7 @@ function MacroEconometricModels._nonlinearsolve_perfect_foresight(
 
     x = Vector{FT}(sol.u)
     path_full = reshape(copy(x), n, T_periods)'
-    deviations_full = path_full .- spec.steady_state'
+    deviations_full = path_full .- y_term'
 
     if spec.augmented
         orig_idx = _original_var_indices(spec)

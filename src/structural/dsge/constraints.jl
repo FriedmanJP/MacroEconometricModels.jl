@@ -29,15 +29,19 @@ Box constraint on an endogenous variable: `lower <= var <= upper`.
 - `var_name::Symbol` — endogenous variable name (must exist in `spec.endog`)
 - `lower::Union{T, Nothing}` — lower bound (nothing = unbounded below)
 - `upper::Union{T, Nothing}` — upper bound (nothing = unbounded above)
+- `target_eq::Union{Nothing, Symbol}` — optional label of the equilibrium equation paired
+  with `var_name` for complementarity solvers (`_projected_newton_pf`, `:path`; #1056)
 """
 struct VariableBound{T} <: DSGEConstraint{T}
     var_name::Symbol
     lower::Union{T, Nothing}
     upper::Union{T, Nothing}
+    target_eq::Union{Nothing, Symbol}
     # Inner constructor only — suppresses auto outer constructor with unbound T
     function VariableBound{T}(var_name::Symbol, lower::Union{T, Nothing},
-                               upper::Union{T, Nothing}) where {T}
-        new{T}(var_name, lower, upper)
+                               upper::Union{T, Nothing},
+                               target_eq::Union{Nothing, Symbol}=nothing) where {T}
+        new{T}(var_name, lower, upper, target_eq)
     end
 end
 
@@ -65,7 +69,7 @@ struct NonlinearConstraint{T,F} <: DSGEConstraint{T}
 end
 
 """
-    variable_bound(var::Symbol; lower=nothing, upper=nothing) -> VariableBound{Float64}
+    variable_bound(var::Symbol; lower=nothing, upper=nothing, target_eq=nothing) -> VariableBound{Float64}
 
 Create a box bound constraint ``\\text{lower} \\le \\text{var} \\le \\text{upper}`` on an endogenous variable.
 
@@ -75,6 +79,8 @@ Create a box bound constraint ``\\text{lower} \\le \\text{var} \\le \\text{upper
 # Keyword Arguments
 - `lower::Union{Real,Nothing}=nothing`: lower bound on `var` (`nothing` for unbounded below).
 - `upper::Union{Real,Nothing}=nothing`: upper bound on `var` (`nothing` for unbounded above).
+- `target_eq::Union{Nothing,Symbol}=nothing`: optional label of the equilibrium equation
+  complementary to `var` when the bound binds (e.g. `:taylor` for a ZLB on `:R`).
 
 # Returns
 - `VariableBound{Float64}`: box constraint object for constrained steady-state or perfect-foresight solvers.
@@ -85,12 +91,13 @@ Create a box bound constraint ``\\text{lower} \\le \\text{var} \\le \\text{upper
 # Examples
 ```julia
 variable_bound(:i, lower=0.0)                    # ZLB: i_t >= 0
-variable_bound(:c, lower=0.0)                    # positivity
+variable_bound(:R, lower=1.0, target_eq=:taylor) # ZLB paired explicitly to :taylor
 variable_bound(:h, lower=0.0, upper=1.0)         # hours in [0, 1]
 ```
 """
 function variable_bound(var::Symbol; lower::Union{Real,Nothing}=nothing,
-                         upper::Union{Real,Nothing}=nothing)
+                         upper::Union{Real,Nothing}=nothing,
+                         target_eq::Union{Nothing,Symbol}=nothing)
     lower === nothing && upper === nothing &&
         throw(ArgumentError("At least one of lower or upper must be specified"))
     T = Float64
@@ -98,7 +105,7 @@ function variable_bound(var::Symbol; lower::Union{Real,Nothing}=nothing,
     hi = upper === nothing ? nothing : T(upper)
     lo !== nothing && hi !== nothing && lo > hi &&
         throw(ArgumentError("lower ($lo) must be <= upper ($hi)"))
-    VariableBound{T}(var, lo, hi)
+    VariableBound{T}(var, lo, hi, target_eq)
 end
 
 """
@@ -234,6 +241,12 @@ function _validate_constraints(spec::_CompiledSpec{T}, constraints::Vector) wher
             idx = findfirst(==(c.var_name), spec.endog)
             idx === nothing && throw(ArgumentError(
                 "Variable :$(c.var_name) not found in endogenous variables $(spec.endog)"))
+            if c.target_eq !== nothing
+                eq_idx = findfirst(eq -> eq.name === c.target_eq, spec.equations)
+                eq_idx === nothing && throw(ArgumentError(
+                    "Constraint target equation :$(c.target_eq) for variable :$(c.var_name) " *
+                    "not found in model equations $([eq.name for eq in spec.equations])."))
+            end
         elseif c isa NonlinearConstraint
             try
                 y_test = ones(T, spec.n_endog)
@@ -365,6 +378,142 @@ function _extract_bounds(spec::_CompiledSpec{T}, constraints::Vector) where {T}
     return lower, upper
 end
 
+"""
+    _resolve_mcp_pairing(spec, constraints, lower, upper; y_ref=spec.steady_state)
+        -> NamedTuple{(:var_to_eq, :eq_to_var, :eq_orient, :eq_scale, :bounded_pairs)}
+
+Resolve explicit variable ↔ equation complementarity pairing and sign orientation for
+box-constrained MCP solvers (`_projected_newton_pf` and `PATHExt`; #1056).
+
+For each bounded variable `j` (`isfinite(lower[j]) || isfinite(upper[j])`):
+1. Uses `VariableBound.target_eq` if supplied (including `@constraints` complementarity metadata).
+2. Otherwise pairs uniquely when a single equation declares `defines === spec.endog[j]` or
+   when a single equation has a nonzero contemporaneous derivative `∂F_i/∂x_j` at `y_ref`.
+3. Falls back to `j ↔ j` only when `n == 1` or on legacy unnamed specs where `defines === nothing`
+   and `|∂F_j/∂x_j| > 1e-12`; otherwise throws an actionable `ArgumentError`.
+4. Computes `orient = sign(∂F_eq/∂x_var) ∈ {+1, -1}` and `scale = max(|∂F_eq/∂x_var|, 1e-6)`
+   so `orient * F_eq >= 0` at lower bounds and `orient * F_eq <= 0` at upper bounds regardless
+   of whether the user wrote `R[t] = R_taylor` or `R_taylor = R[t]`.
+
+Also constructs a complete bijection `(var_to_eq, eq_to_var)` over `1:n` for PATH MCP.
+"""
+function _resolve_mcp_pairing(spec::_CompiledSpec{T}, constraints::Vector,
+                              lower::AbstractVector, upper::AbstractVector;
+                              y_ref::AbstractVector=spec.steady_state) where {T<:AbstractFloat}
+    n = spec.n_endog
+    target_by_var = Dict{Int,Symbol}()
+    for c in constraints
+        if c isa VariableBound && c.target_eq !== nothing
+            v_idx = findfirst(==(c.var_name), spec.endog)
+            if v_idx !== nothing
+                if haskey(target_by_var, v_idx) && target_by_var[v_idx] !== c.target_eq
+                    throw(ArgumentError(
+                        "Conflicting target_eq (:$(target_by_var[v_idx]) vs :$(c.target_eq)) " *
+                        "for bounded variable :$(c.var_name)."))
+                end
+                target_by_var[v_idx] = c.target_eq
+            end
+        end
+    end
+
+    # Compute contemporaneous steady-state Jacobian once for unique-appearance inference & sign orientation
+    y_eval = length(y_ref) == n ? Vector{T}(y_ref) : ones(T, n)
+    J0 = try
+        _dsge_jacobian(spec, y_eval, :current)
+    catch
+        zeros(T, n, n)
+    end
+    J_lag = nothing
+    J_lead = nothing
+
+    bounded_vars = Int[j for j in 1:n if isfinite(lower[j]) || isfinite(upper[j])]
+    var_to_eq = zeros(Int, n)
+    eq_to_var = zeros(Int, n)
+    eq_orient = ones(Float64, n)
+    eq_scale = ones(Float64, n)
+    bounded_pairs = NamedTuple{(:var_idx, :eq_idx, :orient, :scale), Tuple{Int,Int,Float64,Float64}}[]
+
+    for j in bounded_vars
+        vname = spec.endog[j]
+        eq_i = 0
+        if haskey(target_by_var, j)
+            tlabel = target_by_var[j]
+            found = findfirst(eq -> eq.name === tlabel, spec.equations)
+            found === nothing && throw(ArgumentError(
+                "MCP pairing: target_eq :$tlabel for variable :$vname not found in model equations."))
+            eq_i = found
+        else
+            # 1. Check unique `defines === vname` from DSL equations
+            def_matches = Int[i for i in 1:n if spec.equations[i].defines === vname]
+            if length(def_matches) == 1
+                eq_i = def_matches[1]
+            else
+                # 2. Check unique contemporaneous Jacobian dependence
+                jac_matches = Int[i for i in 1:n if isfinite(J0[i, j]) && abs(J0[i, j]) > T(1e-12)]
+                if length(jac_matches) == 1
+                    eq_i = jac_matches[1]
+                elseif n == 1
+                    eq_i = 1
+                elseif spec.compiled === nothing && spec.equations[j].defines === nothing &&
+                       isfinite(J0[j, j]) && abs(J0[j, j]) > T(1e-12)
+                    # Legacy hand-built _CompiledSpec without DSL IR / equation `defines`
+                    eq_i = j
+                else
+                    throw(ArgumentError(
+                        "Cannot uniquely pair bounded variable :$vname to a complementary " *
+                        "equilibrium equation (matches: defines=$(def_matches), " *
+                        "contemporaneous=$(jac_matches)). Pass `target_eq=:eq_label` to " *
+                        "`variable_bound` or declare `@constraints :eq_label => ...` (#1056)."))
+                end
+            end
+        end
+
+        if eq_to_var[eq_i] != 0
+            other_v = spec.endog[eq_to_var[eq_i]]
+            throw(ArgumentError(
+                "MCP pairing conflict: both :$other_v and :$vname map to equation " *
+                "#$(eq_i) (:$(spec.equations[eq_i].name))."))
+        end
+        var_to_eq[j] = eq_i
+        eq_to_var[eq_i] = j
+
+        # Sign orientation & scale from ∂F_{eq_i}/∂x_j (checking lag/lead if contemporaneous slope is 0)
+        dF = Float64(J0[eq_i, j])
+        if !(isfinite(dF) && abs(dF) > 1e-12)
+            J_lag === nothing && (J_lag = try _dsge_jacobian(spec, y_eval, :lag) catch; zeros(T, n, n) end)
+            dF_l = Float64(J_lag[eq_i, j])
+            if isfinite(dF_l) && abs(dF_l) > 1e-12
+                dF = dF_l
+            else
+                J_lead === nothing && (J_lead = try _dsge_jacobian(spec, y_eval, :lead) catch; zeros(T, n, n) end)
+                dF_f = Float64(J_lead[eq_i, j])
+                if isfinite(dF_f) && abs(dF_f) > 1e-12
+                    dF = dF_f
+                end
+            end
+        end
+        orient = (isfinite(dF) && dF < 0.0) ? -1.0 : 1.0
+        scale = (isfinite(dF) && abs(dF) > 1e-6) ? abs(dF) : 1.0
+        eq_orient[eq_i] = orient
+        eq_scale[eq_i] = scale
+        push!(bounded_pairs, (var_idx=j, eq_idx=eq_i, orient=orient, scale=scale))
+    end
+
+    # Complete bijection for unbounded variables/equations (required by PATH MCP)
+    free_eqs = Int[i for i in 1:n if eq_to_var[i] == 0]
+    free_vars = Int[j for j in 1:n if var_to_eq[j] == 0]
+    @inbounds for k in eachindex(free_vars)
+        vj = free_vars[k]
+        ei = free_eqs[k]
+        var_to_eq[vj] = ei
+        eq_to_var[ei] = vj
+    end
+
+    return (var_to_eq=var_to_eq, eq_to_var=eq_to_var,
+            eq_orient=eq_orient, eq_scale=eq_scale,
+            bounded_pairs=bounded_pairs)
+end
+
 # =============================================================================
 # Adapter wrappers: splatted-scalar closures → vector interfaces
 # =============================================================================
@@ -402,16 +551,17 @@ Arguments:
 - `shocks` — T_periods × n_ε shock matrix
 """
 function _pf_nlopt_wrap(f, t::Int, n::Int, n_ε::Int, T_periods::Int,
-                         y_ss::Vector, shocks::Matrix)
+                         y_init::Vector, shocks::Matrix,
+                         y_term::Vector=y_init)
     function pf_nlopt_cb(x::Vector, grad::Vector)
         # Extract y_t from stacked vector
         y_t = x[(t-1)*n+1 : t*n]
 
         # y_{t-1}: boundary at t=1
-        y_lag = t == 1 ? y_ss : x[(t-2)*n+1 : (t-1)*n]
+        y_lag = t == 1 ? y_init : x[(t-2)*n+1 : (t-1)*n]
 
         # y_{t+1}: boundary at t=T
-        y_lead = t == T_periods ? y_ss : x[t*n+1 : (t+1)*n]
+        y_lead = t == T_periods ? y_term : x[t*n+1 : (t+1)*n]
 
         ε_t = shocks[t, :]
 

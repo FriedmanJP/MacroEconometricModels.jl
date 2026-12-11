@@ -231,7 +231,7 @@ end # Linear model support
 
     # 1. Non-convergence @warn decoupled from verbose in PFI and Projection
     logs_pfi_nc, _ = Test.collect_test_logs() do
-        pfi_solver(spec_ar; degree=3, max_iter=1, tol=1e-20, verbose=false)
+        pfi_solver(spec_ar; degree=3, max_iter=0, tol=1e-20, verbose=false)
     end
     @test any(l -> l.level == Logging.Warn && occursin("did not converge", string(l.message)), logs_pfi_nc)
 

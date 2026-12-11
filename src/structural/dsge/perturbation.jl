@@ -90,19 +90,27 @@ function perturbation_solver(spec::_CompiledSpec{T};
     # Reuse first-order Jacobians computed once in _linearize_with_lead (#998)
     f_0 = ld.Gamma0
     f_1 = -ld.Gamma1
-    qz_result = _solve_qz_quadratic(f_0, f_1, f_lead, -ld.Psi)
+    f_eps = -ld.Psi
+    qz_result = _solve_qz_quadratic(f_0, f_1, f_lead, f_eps)
+
+    div_pert = T(1) + T(1e-8)
+    g_finite = all(isfinite, qz_result.G)
+    qz_ok = g_finite && all(isfinite, qz_result.impact) &&
+            qz_result.residual < T(1e-8) &&
+            maximum(abs, eigvals(qz_result.G); init=zero(T)) < div_pert
 
     uc_ok = false
     local uc_result
-    if method === :gensys
+    if method === :gensys && !qz_ok && qz_result.eu[1] == 1
         try
-            # Reuse the first-order Jacobians already computed above (#225).
-            uc_result = _solve_undetermined_coefficients(spec; f_0=f_0, f_1=f_1, f_lead=f_lead)
+            # Reuse the first-order Jacobians already computed above (#225, #1054).
+            uc_result = _solve_undetermined_coefficients(spec; f_0=f_0, f_1=f_1,
+                                                         f_lead=f_lead, f_eps=f_eps)
             resid_uc = (f_0 + f_lead * uc_result.G1) * uc_result.G1 + f_1
             # Accept the UC solvent only if it is also stable — a converged-but-explosive G1
             # must fall back to the stable QZ solvent (#213).
             uc_ok = maximum(abs.(resid_uc)) < T(1e-8) && uc_result.converged &&
-                    maximum(abs.(eigvals(uc_result.G1)); init=zero(T)) < T(1) + T(1e-8)
+                    maximum(abs.(uc_result.eigenvalues); init=zero(T)) < div_pert
         catch
         end
     end
@@ -280,13 +288,54 @@ function perturbation_solver(spec::_CompiledSpec{T};
 
     nv2 = nv * nv
 
+    # Precompute pure-state Kamenik factors & LU(f_c_eff) once for reuse across Order 2,
+    # Order 3, and σ²v (#1053). Because M = [M_x M_ε; 0 0] has zero bottom shock rows,
+    # the Sylvester coupling lives purely on the nx-dimensional state subspace; all
+    # state-shock and shock-shock blocks follow by direct BLAS-3 back-substitution.
+    use_state_compress = (sylvester_method === :auto || sylvester_method === :kamenik) && nv > 0
+    M_x = nx > 0 ? Matrix{T}(hx[:, 1:nx]) : zeros(T, 0, 0)
+    M_eps = (nx > 0 && n_eps > 0) ? Matrix{T}(hx[:, nx+1:nv]) : zeros(T, nx, n_eps)
+    F_A_eff = nothing
+    kamenik_state_fac = nothing
+    if use_state_compress
+        if n_eps > 0
+            F_try = lu(f_c_eff; check=false)
+            if issuccess(F_try)
+                dU = abs.(diag(F_try.U))
+                dmax = maximum(dU; init=zero(T))
+                dmin = minimum(dU; init=zero(T))
+                if dmax > zero(T) && dmin > T(1e-12) * dmax
+                    F_A_eff = F_try
+                else
+                    use_state_compress = false
+                end
+            else
+                use_state_compress = false
+            end
+        end
+        if use_state_compress && nx > 0
+            kamenik_state_fac = _kamenik_factors(f_c_eff, f_f, M_x)
+            if kamenik_state_fac === nothing
+                use_state_compress = false
+            end
+        end
+    end
+
     if nv > 0
-        # Matrix-free Kronecker power: never forms kron(M,M) (nv²×nv²) on the GMRES path (#225).
-        # Exact SGU (2004) eq. (25) LHS: (f_c + f_f * G_state) * fvv + f_f * fvv * (M ⊗ M) = -RHS
-        fvv = _solve_kronecker_sylvester(f_c_eff, f_f, M, RHS, n, nv2, 2;
-                                         gmres_tol=gmres_tol, gmres_max_outer=gmres_max_outer,
-                                         sylvester_method=sylvester_method,
-                                         sylvester_tol=sylvester_tol)
+        fvv_c = use_state_compress ?
+                _solve_order2_compressed(f_c_eff, f_f, M_x, M_eps, RHS, nx, n_eps,
+                                         kamenik_state_fac, F_A_eff, sylvester_tol) :
+                nothing
+        if fvv_c !== nothing
+            fvv = fvv_c
+        else
+            # Matrix-free Kronecker power: never forms kron(M,M) (nv²×nv²) on the GMRES path (#225).
+            # Exact SGU (2004) eq. (25) LHS: (f_c + f_f * G_state) * fvv + f_f * fvv * (M ⊗ M) = -RHS
+            fvv = _solve_kronecker_sylvester(f_c_eff, f_f, M, RHS, n, nv2, 2;
+                                             gmres_tol=gmres_tol, gmres_max_outer=gmres_max_outer,
+                                             sylvester_method=sylvester_method,
+                                             sylvester_tol=sylvester_tol)
+        end
     else
         fvv = zeros(T, n, 0)
     end
@@ -490,10 +539,18 @@ function perturbation_solver(spec::_CompiledSpec{T};
     # Step 9: Solve the third-order Kronecker system for fvvv
     # -------------------------------------------------------------------------
     if nv > 0
-        fvvv = _solve_kronecker_sylvester(f_c_eff, f_f, M, RHS_3, n, nv3, 3;
-                                          gmres_tol=gmres_tol, gmres_max_outer=gmres_max_outer,
-                                          sylvester_method=sylvester_method,
-                                          sylvester_tol=sylvester_tol)
+        fvvv_c = use_state_compress ?
+                 _solve_order3_compressed(f_c_eff, f_f, M_x, M_eps, RHS_3, nx, n_eps,
+                                          kamenik_state_fac, F_A_eff, sylvester_tol) :
+                 nothing
+        if fvvv_c !== nothing
+            fvvv = fvvv_c
+        else
+            fvvv = _solve_kronecker_sylvester(f_c_eff, f_f, M, RHS_3, n, nv3, 3;
+                                              gmres_tol=gmres_tol, gmres_max_outer=gmres_max_outer,
+                                              sylvester_method=sylvester_method,
+                                              sylvester_tol=sylvester_tol)
+        end
     else
         fvvv = zeros(T, n, 0)
     end
@@ -612,10 +669,18 @@ function perturbation_solver(spec::_CompiledSpec{T};
 
     # Solve: [I_nv ⊗ (f_c + f_f*G_state) + M' ⊗ f_f] vec(f_σσv) = -vec(RHS_σσv) via Kamenik / dense Sylvester
     if nv > 0
-        f_sigma_v = _solve_kronecker_sylvester(f_c_eff, f_f, M, RHS_sigma_v, n, nv, 1;
-                                               gmres_tol=gmres_tol, gmres_max_outer=gmres_max_outer,
-                                               sylvester_method=sylvester_method,
-                                               sylvester_tol=sylvester_tol)
+        f_sv_c = use_state_compress ?
+                 _solve_order1_compressed(f_c_eff, f_f, M_x, M_eps, RHS_sigma_v, nx, n_eps,
+                                          kamenik_state_fac, F_A_eff, sylvester_tol) :
+                 nothing
+        if f_sv_c !== nothing
+            f_sigma_v = f_sv_c
+        else
+            f_sigma_v = _solve_kronecker_sylvester(f_c_eff, f_f, M, RHS_sigma_v, n, nv, 1;
+                                                   gmres_tol=gmres_tol, gmres_max_outer=gmres_max_outer,
+                                                   sylvester_method=sylvester_method,
+                                                   sylvester_tol=sylvester_tol)
+        end
     else
         f_sigma_v = zeros(T, n, 0)
     end
@@ -1020,6 +1085,338 @@ function _apply_kron_power(X::AbstractMatrix{T}, M::AbstractMatrix{T}, d::Int) w
     C  = reshape(XM, n * nv, p)
     CP = _apply_kron_power(C, M, d - 1)   # (n·nv) × p  ==  C * kron(M,…,M)[d-1 factors]
     return reshape(CP, n, p * nv)
+end
+
+"""
+    _apply_kron_2(X, M1, M2) → Matrix{T}
+
+Compute `X * kron(M1, M2)` without forming `kron(M1, M2)`, for `X` of size `n × (r1·r2)`,
+`M1` of size `r1 × c1`, and `M2` of size `r2 × c2` (#1053).
+"""
+function _apply_kron_2(X::AbstractMatrix{T}, M1::AbstractMatrix{T},
+                       M2::AbstractMatrix{T}) where {T<:Number}
+    n = size(X, 1)
+    r1, c1 = size(M1)
+    r2, c2 = size(M2)
+    (n == 0 || c1 == 0 || c2 == 0) && return zeros(T, n, c1 * c2)
+    XM = Matrix{T}(undef, n, r1 * c2)
+    @inbounds for i in 1:r1
+        mul!(view(XM, :, ((i - 1) * c2 + 1):(i * c2)),
+             view(X, :, ((i - 1) * r2 + 1):(i * r2)), M2)
+    end
+    Y = reshape(XM, n * c2, r1) * M1
+    return reshape(Y, n, c1 * c2)
+end
+
+"""
+    _apply_kron_3(X, M1, M2, M3) → Matrix{T}
+
+Compute `X * kron(M1, kron(M2, M3))` without forming the Kronecker product (#1053).
+"""
+function _apply_kron_3(X::AbstractMatrix{T}, M1::AbstractMatrix{T},
+                       M2::AbstractMatrix{T}, M3::AbstractMatrix{T}) where {T<:Number}
+    n = size(X, 1)
+    r1, c1 = size(M1)
+    r2, c2 = size(M2)
+    r3, c3 = size(M3)
+    (n == 0 || c1 == 0 || c2 == 0 || c3 == 0) && return zeros(T, n, c1 * c2 * c3)
+    p = r1 * r2
+    X3 = Matrix{T}(undef, n, p * c3)
+    @inbounds for i in 1:p
+        mul!(view(X3, :, ((i - 1) * c3 + 1):(i * c3)),
+             view(X, :, ((i - 1) * r3 + 1):(i * r3)), M3)
+    end
+    Y = _apply_kron_2(reshape(X3, n * c3, p), M1, M2)
+    return reshape(Y, n, c1 * c2 * c3)
+end
+
+"""
+    _solve_order1_compressed(f_c_eff, f_f, M_x, M_eps, RHS, nx, n_eps, fac, F_A, tol)
+
+Solve `f_c_eff·X + f_f·X·M = -RHS` (`M = [M_x M_ε; 0 0]`) by solving the `nx`-col state
+block via reused Kamenik factors and recovering the `n_eps`-col shock block via `F_A` (#1053).
+"""
+function _solve_order1_compressed(f_c_eff::Matrix{T}, f_f::Matrix{T},
+                                  M_x::Matrix{T}, M_eps::Matrix{T},
+                                  RHS::Matrix{T}, nx::Int, n_eps::Int,
+                                  fac, F_A, sylvester_tol::T) where {T<:AbstractFloat}
+    n = size(f_c_eff, 1)
+    nv = nx + n_eps
+    X = zeros(T, n, nv)
+
+    if nx > 0
+        D_x = -Matrix{T}(view(RHS, :, 1:nx))
+        X_x, info = _kamenik_sylvester(f_c_eff, f_f, M_x, D_x, 1; factors=fac)
+        (X_x !== nothing && info.ok && info.residual <= sylvester_tol) || return nothing
+        X[:, 1:nx] .= X_x
+        if n_eps > 0
+            rhs_e = -Matrix{T}(view(RHS, :, (nx + 1):nv)) - f_f * (X_x * M_eps)
+            X_e = F_A \ rhs_e
+            all(isfinite, X_e) || return nothing
+            X[:, (nx + 1):nv] .= X_e
+        end
+    elseif n_eps > 0
+        X_e = F_A \ (-RHS)
+        all(isfinite, X_e) || return nothing
+        X .= X_e
+    end
+    return X
+end
+
+"""
+    _solve_order2_compressed(f_c_eff, f_f, M_x, M_eps, RHS, nx, n_eps, fac, F_A, tol)
+
+Solve the symmetric order-2 system `f_c_eff·X + f_f·X·(M ⊗ M) = -RHS` on the `nx`-state
+subspace (exploiting `nx·(nx+1)/2` symmetry) and recover `(x, ε)`, `(ε, x)`, `(ε, ε)` blocks
+analytically via `F_A = lu(f_c_eff)` (#1053).
+"""
+function _solve_order2_compressed(f_c_eff::Matrix{T}, f_f::Matrix{T},
+                                  M_x::Matrix{T}, M_eps::Matrix{T},
+                                  RHS::Matrix{T}, nx::Int, n_eps::Int,
+                                  fac, F_A, sylvester_tol::T) where {T<:AbstractFloat}
+    n = size(f_c_eff, 1)
+    nv = nx + n_eps
+    nv2 = nv * nv
+
+    if nx == 0
+        X = F_A \ (-RHS)
+        return all(isfinite, X) ? X : nothing
+    end
+
+    # Extract pure-state RHS block D_xx (n × nx²), explicitly symmetrized for numerical hygiene
+    D_xx = Matrix{T}(undef, n, nx * nx)
+    @inbounds for p in 1:nx, q in 1:nx
+        col_full = (p - 1) * nv + q
+        col_sym  = (q - 1) * nv + p
+        col_xx   = (p - 1) * nx + q
+        for i in 1:n
+            D_xx[i, col_xx] = -T(0.5) * (RHS[i, col_full] + RHS[i, col_sym])
+        end
+    end
+
+    X_xx, info = _kamenik_sylvester(f_c_eff, f_f, M_x, D_xx, 2; factors=fac, symmetric=true)
+    (X_xx !== nothing && info.ok && info.residual <= sylvester_tol) || return nothing
+
+    n_eps == 0 && return X_xx
+
+    X = Matrix{T}(undef, n, nv2)
+    @inbounds for p in 1:nx, q in 1:nx
+        copyto!(view(X, :, (p - 1) * nv + q), view(X_xx, :, (p - 1) * nx + q))
+    end
+
+    # (x, ε) block: A·X_xε = -RHS_xε - B·(X_xx·(M_x ⊗ M_ε)); mirror to (ε, x)
+    T_xe = _apply_kron_2(X_xx, M_x, M_eps)
+    rhs_xe = Matrix{T}(undef, n, nx * n_eps)
+    @inbounds for p in 1:nx, e in 1:n_eps
+        c_xe = (p - 1) * n_eps + e
+        c_f1 = (p - 1) * nv + (nx + e)
+        c_f2 = (nx + e - 1) * nv + p
+        for i in 1:n
+            rhs_xe[i, c_xe] = -T(0.5) * (RHS[i, c_f1] + RHS[i, c_f2])
+        end
+    end
+    mul!(rhs_xe, f_f, T_xe, -one(T), one(T))
+    X_xe = F_A \ rhs_xe
+    all(isfinite, X_xe) || return nothing
+    @inbounds for p in 1:nx, e in 1:n_eps
+        src = view(X_xe, :, (p - 1) * n_eps + e)
+        copyto!(view(X, :, (p - 1) * nv + (nx + e)), src)
+        copyto!(view(X, :, (nx + e - 1) * nv + p), src)
+    end
+
+    # (ε, ε) block: solve only upper-triangle e1 <= e2 and mirror
+    T_ee = _apply_kron_2(X_xx, M_eps, M_eps)
+    n_ee_sym = (n_eps * (n_eps + 1)) ÷ 2
+    rhs_ee = Matrix{T}(undef, n, n_ee_sym)
+    T_ee_sym = Matrix{T}(undef, n, n_ee_sym)
+    k = 0
+    @inbounds for e1 in 1:n_eps, e2 in e1:n_eps
+        k += 1
+        c_f1 = (nx + e1 - 1) * nv + (nx + e2)
+        c_f2 = (nx + e2 - 1) * nv + (nx + e1)
+        c_t  = (e1 - 1) * n_eps + e2
+        for i in 1:n
+            rhs_ee[i, k] = -T(0.5) * (RHS[i, c_f1] + RHS[i, c_f2])
+            T_ee_sym[i, k] = T_ee[i, c_t]
+        end
+    end
+    mul!(rhs_ee, f_f, T_ee_sym, -one(T), one(T))
+    X_ee = F_A \ rhs_ee
+    all(isfinite, X_ee) || return nothing
+    k = 0
+    @inbounds for e1 in 1:n_eps, e2 in e1:n_eps
+        k += 1
+        src = view(X_ee, :, k)
+        copyto!(view(X, :, (nx + e1 - 1) * nv + (nx + e2)), src)
+        if e2 != e1
+            copyto!(view(X, :, (nx + e2 - 1) * nv + (nx + e1)), src)
+        end
+    end
+    return X
+end
+
+"""
+    _solve_order3_compressed(f_c_eff, f_f, M_x, M_eps, RHS_3, nx, n_eps, fac, F_A, tol)
+
+Solve the symmetric order-3 system `f_c_eff·X + f_f·X·(M ⊗ M ⊗ M) = -RHS_3` on the `nx`-state
+subspace (exploiting `nx·(nx+1)·(nx+2)/6` symmetry and reusing `fac`) and recover all
+state-shock and shock-shock blocks analytically via `F_A = lu(f_c_eff)` (#1053).
+"""
+function _solve_order3_compressed(f_c_eff::Matrix{T}, f_f::Matrix{T},
+                                  M_x::Matrix{T}, M_eps::Matrix{T},
+                                  RHS_3::Matrix{T}, nx::Int, n_eps::Int,
+                                  fac, F_A, sylvester_tol::T) where {T<:AbstractFloat}
+    n = size(f_c_eff, 1)
+    nv = nx + n_eps
+    nv3 = nv * nv * nv
+
+    @inline c3v(a, b, c) = ((a - 1) * nv + (b - 1)) * nv + c
+    @inline c3x(a, b, c) = ((a - 1) * nx + (b - 1)) * nx + c
+
+    if nx == 0
+        X = F_A \ (-RHS_3)
+        return all(isfinite, X) ? X : nothing
+    end
+
+    # Extract pure-state RHS block D_xxx (n × nx³)
+    D_xxx = Matrix{T}(undef, n, nx * nx * nx)
+    @inbounds for p in 1:nx, q in 1:nx, r in 1:nx
+        cf = c3v(p, q, r)
+        cx = c3x(p, q, r)
+        for i in 1:n
+            D_xxx[i, cx] = -RHS_3[i, cf]
+        end
+    end
+
+    X_xxx, info = _kamenik_sylvester(f_c_eff, f_f, M_x, D_xxx, 3; factors=fac, symmetric=true)
+    (X_xxx !== nothing && info.ok && info.residual <= sylvester_tol) || return nothing
+
+    n_eps == 0 && return X_xxx
+
+    X = Matrix{T}(undef, n, nv3)
+    @inbounds for p in 1:nx, q in 1:nx, r in 1:nx
+        copyto!(view(X, :, c3v(p, q, r)), view(X_xxx, :, c3x(p, q, r)))
+    end
+
+    # Shared mode-3 contraction by M_ε: W1_e = X_xxx * kron(I_{nx²}, M_ε), n × (nx²·n_eps)
+    nx2 = nx * nx
+    W1_e = Matrix{T}(undef, n, nx2 * n_eps)
+    @inbounds for i in 1:nx2
+        mul!(view(W1_e, :, ((i - 1) * n_eps + 1):(i * n_eps)),
+             view(X_xxx, :, ((i - 1) * nx + 1):(i * nx)), M_eps)
+    end
+    W1_e_mat = reshape(W1_e, n * n_eps, nx2)
+
+    # 1) (x, x, ε) block: unique p <= q, e in 1:n_eps -> mirror all 3 or 6 permutations
+    T_xxe = reshape(_apply_kron_2(W1_e_mat, M_x, M_x), n, nx2 * n_eps)
+    n_xx_sym = (nx * (nx + 1)) ÷ 2
+    n_xxe = n_xx_sym * n_eps
+    rhs_xxe = Matrix{T}(undef, n, n_xxe)
+    T_xxe_s = Matrix{T}(undef, n, n_xxe)
+    k = 0
+    @inbounds for p in 1:nx, q in p:nx, e in 1:n_eps
+        k += 1
+        cf = c3v(p, q, nx + e)
+        ct = ((p - 1) * nx + (q - 1)) * n_eps + e
+        for i in 1:n
+            rhs_xxe[i, k] = -RHS_3[i, cf]
+            T_xxe_s[i, k] = T_xxe[i, ct]
+        end
+    end
+    mul!(rhs_xxe, f_f, T_xxe_s, -one(T), one(T))
+    X_xxe = F_A \ rhs_xxe
+    all(isfinite, X_xxe) || return nothing
+    k = 0
+    @inbounds for p in 1:nx, q in p:nx, e in 1:n_eps
+        k += 1
+        src = view(X_xxe, :, k)
+        ee = nx + e
+        copyto!(view(X, :, c3v(p, q, ee)), src)
+        copyto!(view(X, :, c3v(p, ee, q)), src)
+        copyto!(view(X, :, c3v(ee, p, q)), src)
+        if p != q
+            copyto!(view(X, :, c3v(q, p, ee)), src)
+            copyto!(view(X, :, c3v(q, ee, p)), src)
+            copyto!(view(X, :, c3v(ee, q, p)), src)
+        end
+    end
+
+    # 2) (x, ε, ε) block: unique p in 1:nx, e1 <= e2 -> mirror all 3 or 6 permutations
+    T_xee = reshape(_apply_kron_2(W1_e_mat, M_x, M_eps), n, nx * n_eps * n_eps)
+    n_ee_sym = (n_eps * (n_eps + 1)) ÷ 2
+    n_xee = nx * n_ee_sym
+    rhs_xee = Matrix{T}(undef, n, n_xee)
+    T_xee_s = Matrix{T}(undef, n, n_xee)
+    k = 0
+    @inbounds for p in 1:nx, e1 in 1:n_eps, e2 in e1:n_eps
+        k += 1
+        cf = c3v(p, nx + e1, nx + e2)
+        ct = ((p - 1) * n_eps + (e1 - 1)) * n_eps + e2
+        for i in 1:n
+            rhs_xee[i, k] = -RHS_3[i, cf]
+            T_xee_s[i, k] = T_xee[i, ct]
+        end
+    end
+    mul!(rhs_xee, f_f, T_xee_s, -one(T), one(T))
+    X_xee = F_A \ rhs_xee
+    all(isfinite, X_xee) || return nothing
+    k = 0
+    @inbounds for p in 1:nx, e1 in 1:n_eps, e2 in e1:n_eps
+        k += 1
+        src = view(X_xee, :, k)
+        ee1 = nx + e1
+        ee2 = nx + e2
+        copyto!(view(X, :, c3v(p, ee1, ee2)), src)
+        copyto!(view(X, :, c3v(ee1, p, ee2)), src)
+        copyto!(view(X, :, c3v(ee1, ee2, p)), src)
+        if e1 != e2
+            copyto!(view(X, :, c3v(p, ee2, ee1)), src)
+            copyto!(view(X, :, c3v(ee2, p, ee1)), src)
+            copyto!(view(X, :, c3v(ee2, ee1, p)), src)
+        end
+    end
+
+    # 3) (ε, ε, ε) block: unique e1 <= e2 <= e3 -> mirror all distinct permutations
+    T_eee = reshape(_apply_kron_2(W1_e_mat, M_eps, M_eps), n, n_eps * n_eps * n_eps)
+    n_eee = (n_eps * (n_eps + 1) * (n_eps + 2)) ÷ 6
+    rhs_eee = Matrix{T}(undef, n, n_eee)
+    T_eee_s = Matrix{T}(undef, n, n_eee)
+    k = 0
+    @inbounds for e1 in 1:n_eps, e2 in e1:n_eps, e3 in e2:n_eps
+        k += 1
+        cf = c3v(nx + e1, nx + e2, nx + e3)
+        ct = ((e1 - 1) * n_eps + (e2 - 1)) * n_eps + e3
+        for i in 1:n
+            rhs_eee[i, k] = -RHS_3[i, cf]
+            T_eee_s[i, k] = T_eee[i, ct]
+        end
+    end
+    mul!(rhs_eee, f_f, T_eee_s, -one(T), one(T))
+    X_eee = F_A \ rhs_eee
+    all(isfinite, X_eee) || return nothing
+    k = 0
+    @inbounds for e1 in 1:n_eps, e2 in e1:n_eps, e3 in e2:n_eps
+        k += 1
+        src = view(X_eee, :, k)
+        a = nx + e1; b = nx + e2; c = nx + e3
+        copyto!(view(X, :, c3v(a, b, c)), src)
+        if e1 == e2 && e2 == e3
+            # 1 permutation
+        elseif e1 == e2
+            copyto!(view(X, :, c3v(a, c, a)), src)
+            copyto!(view(X, :, c3v(c, a, a)), src)
+        elseif e2 == e3
+            copyto!(view(X, :, c3v(b, a, b)), src)
+            copyto!(view(X, :, c3v(b, b, a)), src)
+        else
+            copyto!(view(X, :, c3v(a, c, b)), src)
+            copyto!(view(X, :, c3v(b, a, c)), src)
+            copyto!(view(X, :, c3v(b, c, a)), src)
+            copyto!(view(X, :, c3v(c, a, b)), src)
+            copyto!(view(X, :, c3v(c, b, a)), src)
+        end
+    end
+    return X
 end
 
 """

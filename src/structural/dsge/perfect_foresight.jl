@@ -7,27 +7,206 @@
 """
 Perfect foresight (deterministic) solver for DSGE models.
 
-Newton solver on the stacked system with block-tridiagonal sparse Jacobian.
+Newton solver on the stacked system with compiled sparse-colored AD Jacobian,
+Block-Thomas / SuiteSparse UMFPACK sparse LU linear solves, explicit-pairing
+semismooth projected Newton MCP for binding box constraints, boundary-condition
+support (`initial_state` / `terminal_state`), trajectory warm-starting, and
+adaptive homotopy continuation (#1056, #1057, #1058).
 
 For a model `f(y_t, y_{t-1}, y_{t+1}, ε_t, θ) = 0`:
 1. Stack T periods of unknowns: `x = [y_1; y_2; ...; y_T]` (T*n unknowns)
-2. Initial condition: `y_0 = y_ss` (steady state)
-3. Terminal condition: `y_{T+1} = y_ss` (steady state)
+2. Initial condition: `y_0 = initial_state` (defaults to `y_ss`)
+3. Terminal condition: `y_{T+1} = terminal_state` (defaults to `y_ss`)
 4. Shock path: `ε_1, ..., ε_T` (given)
 5. Newton iteration: `J * Δx = -F(x)` with block-tridiagonal sparse Jacobian
 """
 
+# =============================================================================
+# Boundary conditions, initial trajectory & warm-start helpers (#1058)
+# =============================================================================
+
+function _pf_resolve_state(spec::_CompiledSpec{FT}, state, label::String) where {FT<:AbstractFloat}
+    state === nothing && return copy(spec.steady_state)
+    n = spec.n_endog
+    v = FT.(state)
+    if length(v) == n
+        return Vector{FT}(v)
+    elseif spec.augmented && length(v) == spec.n_original_endog
+        out = copy(spec.steady_state)
+        orig_idx = _original_var_indices(spec)
+        @inbounds for (k, idx) in enumerate(orig_idx)
+            out[idx] = v[k]
+        end
+        return out
+    else
+        throw(DimensionMismatch(
+            "perfect_foresight: $label has length $(length(v)), expected n_endog = $n" *
+            (spec.augmented ? " (or n_original_endog = $(spec.n_original_endog))" : "") * "."))
+    end
+end
+
+function _pf_build_initial_x(spec::_CompiledSpec{FT}, T_periods::Int, shocks::Matrix{FT},
+                             y_init::Vector{FT}, y_term::Vector{FT};
+                             initial_path::Union{Nothing,AbstractMatrix}=nothing,
+                             warm_start::Symbol=:auto) where {FT<:AbstractFloat}
+    n = spec.n_endog
+    N = T_periods * n
+
+    if initial_path !== nothing
+        size(initial_path, 1) == T_periods || throw(DimensionMismatch(
+            "perfect_foresight: initial_path has $(size(initial_path, 1)) rows, expected n_periods = $T_periods."))
+        ncols = size(initial_path, 2)
+        if ncols == n
+            x = Vector{FT}(undef, N)
+            @inbounds for t in 1:T_periods
+                off = (t - 1) * n
+                for i in 1:n
+                    x[off + i] = FT(initial_path[t, i])
+                end
+            end
+            return x
+        elseif spec.augmented && ncols == spec.n_original_endog
+            x = _pf_build_initial_x(spec, T_periods, shocks, y_init, y_term;
+                                    initial_path=nothing, warm_start=:auto)
+            orig_idx = _original_var_indices(spec)
+            @inbounds for t in 1:T_periods
+                off = (t - 1) * n
+                for (k, idx) in enumerate(orig_idx)
+                    x[off + idx] = FT(initial_path[t, k])
+                end
+            end
+            return x
+        else
+            throw(DimensionMismatch(
+                "perfect_foresight: initial_path has $ncols columns, expected n_endog = $n" *
+                (spec.augmented ? " (or n_original_endog = $(spec.n_original_endog))" : "") * "."))
+        end
+    end
+
+    if warm_start === :linear
+        try
+            spec_lin = _copy_compiled_spec(spec; steady_state=y_term)
+            ld, f_lead = _linearize_with_lead(spec_lin)
+            qz = _solve_qz_quadratic(ld.Gamma0, -ld.Gamma1, f_lead, -ld.Psi)
+            if qz.eu[1] == 1 && all(isfinite, qz.G) && all(isfinite, qz.impact) &&
+               qz.residual < FT(1e-6)
+                x = Vector{FT}(undef, N)
+                dy = y_init .- y_term
+                n_ε = spec.n_exog
+                for t in 1:T_periods
+                    dy_next = qz.G * dy
+                    if n_ε > 0
+                        mul!(dy_next, qz.impact, view(shocks, t, :), one(FT), one(FT))
+                    end
+                    off = (t - 1) * n
+                    @inbounds for i in 1:n
+                        x[off + i] = y_term[i] + dy_next[i]
+                    end
+                    dy = dy_next
+                end
+                if all(isfinite, x)
+                    return x
+                end
+            end
+        catch
+            # Fall back cleanly to interpolated/flat start if linear RE warm-start fails
+        end
+    end
+
+    if warm_start !== :flat && y_init != y_term
+        x = Vector{FT}(undef, N)
+        @inbounds for t in 1:T_periods
+            w = FT(t) / FT(T_periods + 1)
+            omw = one(FT) - w
+            off = (t - 1) * n
+            for i in 1:n
+                x[off + i] = omw * y_init[i] + w * y_term[i]
+            end
+        end
+        return x
+    end
+
+    return repeat(y_term, T_periods)
+end
+
+function _pf_unpack_result(x::Vector{FT}, spec::_CompiledSpec{FT}, T_periods::Int,
+                           y_term::Vector{FT}, converged::Bool, iter::Int, tol::Real;
+                           warn_terminal::Bool=true) where {FT<:AbstractFloat}
+    n = spec.n_endog
+    path_full = Matrix{FT}(reshape(copy(x), n, T_periods)')
+    deviations_full = path_full .- y_term'
+
+    if spec.augmented
+        orig_idx = _original_var_indices(spec)
+        path = Matrix{FT}(path_full[:, orig_idx])
+        deviations = Matrix{FT}(deviations_full[:, orig_idx])
+    else
+        path = path_full
+        deviations = Matrix{FT}(deviations_full)
+    end
+
+    warn_terminal && _pf_terminal_warn(deviations_full, tol)
+    return PerfectForesightPath{FT}(path, deviations, converged, iter, spec)
+end
+
+function _pf_homotopy_continue(step_fn, T_periods::Int, n::Int,
+                               shocks::Matrix{FT}, y_init::Vector{FT}, y_term::Vector{FT};
+                               max_steps::Int=64) where {FT<:AbstractFloat}
+    λ = zero(FT)
+    Δλ = FT(0.25)
+    min_step = FT(1) / FT(256)
+    x_curr = repeat(y_term, T_periods)
+    total_iters = 0
+    easy_streak = 0
+    last_pf = nothing
+    dy_boundary = y_init .- y_term
+
+    steps = 0
+    while λ < one(FT) && steps < max_steps
+        steps += 1
+        λ_next = min(one(FT), λ + Δλ)
+        shocks_λ = λ_next .* shocks
+        y_init_λ = y_term .+ λ_next .* dy_boundary
+        pf_step, x_step = step_fn(shocks_λ, y_init_λ, x_curr)
+        last_pf = pf_step
+        total_iters += pf_step.iterations
+        if pf_step.converged
+            λ = λ_next
+            x_curr = x_step
+            if pf_step.iterations <= 8
+                easy_streak += 1
+                if easy_streak >= 2
+                    Δλ = min(FT(0.5), FT(2) * Δλ)
+                    easy_streak = 0
+                end
+            else
+                easy_streak = 0
+            end
+        else
+            easy_streak = 0
+            Δλ *= FT(0.5)
+            Δλ < min_step && break
+        end
+    end
+
+    return last_pf, x_curr, λ >= one(FT), total_iters
+end
 
 """
     perfect_foresight(spec::_CompiledSpec{FT}; n_periods=100, shock_path=nothing,
                        max_iter=100, tol=1e-8, constraints=DSGEConstraint[],
-                       solver=nothing, algorithm=nothing) → PerfectForesightPath{FT}
+                       solver=nothing, algorithm=nothing, linear_solver=nothing,
+                       sparsity=:auto, initial_state=nothing, terminal_state=nothing,
+                       initial_path=nothing, warm_start=:auto, homotopy=false) → PerfectForesightPath{FT}
 
-Solve for the deterministic perfect foresight path given a sequence of shocks.
+Solve for the deterministic perfect foresight path given a sequence of shocks and
+optional boundary conditions (`initial_state` at ``t = 0`` and `terminal_state` at
+``t = T + 1``).
 
-Uses a built-in pure-Julia damped Newton solver with block-tridiagonal sparse Jacobian
-and O(T n³) Thomas kernel by default (optional NonlinearSolve.jl extension available via
-`solver=:nonlinearsolve` or caller-supplied SciML `algorithm=`).
+Uses a built-in pure-Julia damped Newton solver over exact compile-time sparsity and
+`TapeKernel` automatic differentiation when available, routing small/dense models to
+the O(T n³) Block-Thomas kernel and large sparse models (`n ≥ 40`) directly to
+SuiteSparse UMFPACK sparse LU with symbolic factorization reuse (#1057).
 
 # Keyword Arguments
 - `n_periods::Int=100`: number of simulation periods.
@@ -36,10 +215,15 @@ and O(T n³) Thomas kernel by default (optional NonlinearSolve.jl extension avai
 - `tol::Real=default_abstol(Float64)`: convergence tolerance (max abs residual).
 - `abstol::Real=tol`: absolute residual gate passed to the solver; overrides `tol` for the convergence test.
 - `constraints::Vector=DSGEConstraint[]`: variable bounds and nonlinear inequalities.
-- `solver::Union{Nothing,Symbol}=nothing`: `:native` (default pure-Julia damped Newton; escalates to projected Newton on binding box bounds), `:nlopt` (SLSQP), `:madnlp` (built-in sparse IPM, default for nonlinear inequalities), or optional weakdeps `:nonlinearsolve` / `:ipopt` (NLP) / `:path` (MCP); auto-detected when `nothing`.
+- `solver::Union{Nothing,Symbol}=nothing`: `:native` (default pure-Julia damped Newton; escalates to projected Newton MCP on binding box bounds), `:nlopt` (SLSQP), `:madnlp` (built-in sparse IPM, default for nonlinear inequalities), or optional weakdeps `:nonlinearsolve` / `:ipopt` (NLP) / `:path` (MCP); auto-detected when `nothing`.
 - `algorithm=nothing`: optional algorithm passed to chosen backend (passing a SciML `NonlinearSolve` algorithm routes to the optional `NonlinearSolve` extension).
 - `linear_solver=nothing`: optional linear solver passed to the Newton / nonlinear backend.
 - `sparsity::Symbol=:auto`: Jacobian assembly mode (`:auto` for sparse block-tridiagonal or `:dense`).
+- `initial_state::Union{Nothing,AbstractVector}=nothing`: boundary state `y_0` at `t = 0` (defaults to `spec.steady_state`; #1058).
+- `terminal_state::Union{Nothing,AbstractVector}=nothing`: boundary state `y_{T+1}` at `t = T + 1` (defaults to `spec.steady_state`, enabling permanent shifts; #1058).
+- `initial_path::Union{Nothing,AbstractMatrix}=nothing`: optional `n_periods × n_endog` initial trajectory guess (#1058).
+- `warm_start::Symbol=:auto`: initial trajectory strategy when `initial_path === nothing` (`:auto` interpolates between `initial_state` and `terminal_state`; `:linear` simulates the first-order perturbation solution; `:flat` starts at `terminal_state`; #1058).
+- `homotopy::Union{Bool,Symbol}=false`: homotopy continuation mode (`false` = single-shot Newton, `true` = adaptive continuation scaling shocks and boundary gap from `λ = 0` to `1`, `:auto` = direct Newton with automatic homotopy fallback on failure; #1058).
 """
 function perfect_foresight(spec::_CompiledSpec{FT};
         n_periods::Int=100,
@@ -51,20 +235,31 @@ function perfect_foresight(spec::_CompiledSpec{FT};
         solver::Union{Nothing,Symbol}=nothing,
         algorithm=nothing,
         linear_solver=nothing,
-        sparsity::Symbol=:auto) where {FT<:AbstractFloat}
+        sparsity::Symbol=:auto,
+        initial_state::Union{Nothing,AbstractVector}=nothing,
+        terminal_state::Union{Nothing,AbstractVector}=nothing,
+        initial_path::Union{Nothing,AbstractMatrix}=nothing,
+        warm_start::Symbol=:auto,
+        homotopy::Union{Bool,Symbol}=false) where {FT<:AbstractFloat}
     sparsity in (:auto, :dense) || throw(ArgumentError(
         "perfect_foresight: sparsity must be :auto or :dense, got :$sparsity"))
+    warm_start in (:auto, :linear, :flat) || throw(ArgumentError(
+        "perfect_foresight: warm_start must be :auto, :linear, or :flat, got :$warm_start"))
+    homotopy in (false, true, :auto) || throw(ArgumentError(
+        "perfect_foresight: homotopy must be false, true, or :auto, got $homotopy"))
     T_periods = n_periods
 
     n = spec.n_endog
     n_ε = spec.n_exog
-    θ = spec.param_values
     y_ss = spec.steady_state
 
     isempty(y_ss) &&
         throw(ArgumentError("Must compute steady state first (call compute_steady_state)"))
 
-    # Default shock path: zeros (return to SS)
+    y_init = _pf_resolve_state(spec, initial_state, "initial_state")
+    y_term = _pf_resolve_state(spec, terminal_state, "terminal_state")
+
+    # Default shock path: zeros (return to terminal state)
     shocks = if shock_path === nothing
         zeros(FT, T_periods, n_ε)
     else
@@ -73,6 +268,50 @@ function perfect_foresight(spec::_CompiledSpec{FT};
         size(shock_path, 2) == n_ε || throw(DimensionMismatch(
             "perfect_foresight: shock_path has $(size(shock_path, 2)) columns, expected n_exog = $n_ε — pass an n_periods × n_exog shock matrix."))
         FT.(shock_path)
+    end
+
+    x0 = _pf_build_initial_x(spec, T_periods, shocks, y_init, y_term;
+                             initial_path=initial_path, warm_start=warm_start)
+    init_path_mat = (initial_path !== nothing || warm_start === :linear) ?
+                    Matrix{FT}(reshape(copy(x0), n, T_periods)') : nothing
+
+    # Helper to run unconstrained native PF (with optional homotopy continuation)
+    function _run_native_with_homotopy(emit_warn::Bool)
+        if homotopy === true
+            pf_h, x_h, ok_h, it_h = _pf_homotopy_continue(
+                T_periods, n, shocks, y_init, y_term) do sh_λ, yi_λ, x_prev
+                    _native_perfect_foresight_core(spec, T_periods, sh_λ, yi_λ, y_term, x_prev;
+                        max_iter=max_iter, tol=tol, abstol=abstol, sparsity=sparsity,
+                        emit_warn=false, warn_terminal=false)
+                end
+            if !ok_h && emit_warn
+                @warn "Perfect foresight homotopy continuation did not reach λ = 1 after $it_h Newton iterations."
+            end
+            return _pf_unpack_result(x_h, spec, T_periods, y_term, ok_h, it_h, tol;
+                                     warn_terminal=emit_warn)
+        end
+
+        pf, _ = _native_perfect_foresight_core(spec, T_periods, shocks, y_init, y_term, x0;
+            max_iter=max_iter, tol=tol, abstol=abstol, sparsity=sparsity,
+            emit_warn=(emit_warn && homotopy === false),
+            warn_terminal=(emit_warn && homotopy === false))
+        if !pf.converged && homotopy === :auto
+            _, x_h, ok_h, it_h = _pf_homotopy_continue(
+                T_periods, n, shocks, y_init, y_term) do sh_λ, yi_λ, x_prev
+                    _native_perfect_foresight_core(spec, T_periods, sh_λ, yi_λ, y_term, x_prev;
+                        max_iter=max_iter, tol=tol, abstol=abstol, sparsity=sparsity,
+                        emit_warn=false, warn_terminal=false)
+                end
+            if !ok_h && emit_warn
+                @warn "Perfect foresight solver (with :auto homotopy fallback) did not converge after $(pf.iterations + it_h) Newton iterations."
+            end
+            return _pf_unpack_result(x_h, spec, T_periods, y_term, ok_h, pf.iterations + it_h, tol;
+                                     warn_terminal=emit_warn)
+        end
+        if emit_warn && homotopy === :auto && pf.converged
+            _pf_terminal_warn(pf.deviations, tol)
+        end
+        return pf
     end
 
     # If constraints are provided, dispatch to appropriate solver
@@ -90,47 +329,82 @@ function perfect_foresight(spec::_CompiledSpec{FT};
                 _check_nonlinearsolve_loaded()
                 pf = _nonlinearsolve_perfect_foresight(spec, T_periods, shocks;
                             max_iter=max_iter, tol=tol, abstol=abstol,
-                            algorithm=algorithm, sparsity=sparsity)
+                            algorithm=algorithm, sparsity=sparsity,
+                            initial_state=y_init, terminal_state=y_term,
+                            initial_path=init_path_mat)
             else
-                pf = _native_perfect_foresight(spec, T_periods, shocks;
-                            max_iter=max_iter, tol=tol, abstol=abstol,
-                            sparsity=sparsity)
+                pf = _run_native_with_homotopy(false)
             end
-            # Check if bounds are violated in the unconstrained solution
-            bounds_ok = true
-            check_indices = spec.augmented ? _original_var_indices(spec) : collect(1:n)
-            for t in 1:T_periods, (col, i) in enumerate(check_indices)
-                v = pf.path[t, col]
-                if !isfinite(v) || (isfinite(lower[i]) && v < lower[i] - FT(1e-6)) ||
-                   (isfinite(upper[i]) && v > upper[i] + FT(1e-6))
-                    bounds_ok = false
-                    break
+            # Check if bounds are satisfied in the converged unconstrained solution
+            bounds_ok = pf.converged
+            if bounds_ok
+                check_indices = spec.augmented ? _original_var_indices(spec) : collect(1:n)
+                for t in 1:T_periods, (col, i) in enumerate(check_indices)
+                    v = pf.path[t, col]
+                    if !isfinite(v) || (isfinite(lower[i]) && v < lower[i] - FT(1e-6)) ||
+                       (isfinite(upper[i]) && v > upper[i] + FT(1e-6))
+                        bounds_ok = false
+                        break
+                    end
                 end
             end
-            bounds_ok && return pf
-            # Escalate to the semismooth projected Newton (always available).
-            # Hard-equality NLP solvers (:madnlp / :ipopt) are NOT valid
-            # escalation targets here because a binding box constraint is a
-            # complementarity problem (#556).
-            return _projected_newton_pf(spec, T_periods, shocks, lower, upper;
-                        max_iter=max_iter, tol=tol, abstol=abstol)
+            if bounds_ok
+                _pf_terminal_warn(pf.deviations, tol)
+                return pf
+            end
+            # Escalate to semismooth projected Newton MCP (#556, #1056)
+            if homotopy === true
+                _, x_h, ok_h, it_h = _pf_homotopy_continue(
+                    T_periods, n, shocks, y_init, y_term) do sh_λ, yi_λ, x_prev
+                        _projected_newton_pf_core(spec, T_periods, sh_λ, lower, upper, constraints,
+                            yi_λ, y_term, x_prev; max_iter=max_iter, tol=tol, abstol=abstol,
+                            sparsity=sparsity, emit_warn=false, warn_terminal=false)
+                    end
+                if !ok_h
+                    @warn "Perfect foresight projected Newton homotopy did not reach λ = 1 after $it_h iterations."
+                end
+                return _pf_unpack_result(x_h, spec, T_periods, y_term, ok_h, it_h, tol)
+            end
+            pf_pn, _ = _projected_newton_pf_core(spec, T_periods, shocks, lower, upper, constraints,
+                y_init, y_term, x0; max_iter=max_iter, tol=tol, abstol=abstol, sparsity=sparsity,
+                emit_warn=(homotopy === false), warn_terminal=(homotopy === false))
+            if !pf_pn.converged && homotopy === :auto
+                _, x_h, ok_h, it_h = _pf_homotopy_continue(
+                    T_periods, n, shocks, y_init, y_term) do sh_λ, yi_λ, x_prev
+                        _projected_newton_pf_core(spec, T_periods, sh_λ, lower, upper, constraints,
+                            yi_λ, y_term, x_prev; max_iter=max_iter, tol=tol, abstol=abstol,
+                            sparsity=sparsity, emit_warn=false, warn_terminal=false)
+                    end
+                if !ok_h
+                    @warn "Perfect foresight projected Newton (with :auto homotopy fallback) did not converge after $(pf_pn.iterations + it_h) iterations."
+                end
+                return _pf_unpack_result(x_h, spec, T_periods, y_term, ok_h, pf_pn.iterations + it_h, tol)
+            end
+            homotopy === :auto && pf_pn.converged && _pf_terminal_warn(pf_pn.deviations, tol)
+            return pf_pn
         elseif chosen == :nlopt
             return _nlopt_perfect_foresight(spec, T_periods, shocks, constraints;
-                        algorithm=algorithm)
+                        algorithm=algorithm, initial_state=y_init, terminal_state=y_term,
+                        initial_path=init_path_mat)
         elseif chosen == :madnlp
             ls = linear_solver === nothing ? MadNLPCore.UmfpackSolver : linear_solver
             return _madnlp_perfect_foresight(spec, T_periods, shocks, constraints;
-                        linear_solver=ls)
+                        linear_solver=ls, initial_state=y_init, terminal_state=y_term,
+                        initial_path=init_path_mat)
         elseif chosen == :path
             _check_path_loaded()
             any(c -> c isa NonlinearConstraint, constraints) &&
                 throw(ArgumentError(
                     "PATH solver cannot handle NonlinearConstraint. " *
                     "Use solver=:madnlp, solver=:nlopt, or optional solver=:ipopt."))
-            return _path_perfect_foresight(spec, T_periods, shocks, constraints)
+            return _path_perfect_foresight(spec, T_periods, shocks, constraints;
+                        initial_state=y_init, terminal_state=y_term,
+                        initial_path=init_path_mat)
         elseif chosen == :ipopt
             _check_jump_loaded()
-            return _jump_perfect_foresight(spec, T_periods, shocks, constraints)
+            return _jump_perfect_foresight(spec, T_periods, shocks, constraints;
+                        initial_state=y_init, terminal_state=y_term,
+                        initial_path=init_path_mat)
         else
             throw(ArgumentError("Unknown solver :$chosen. " *
                 "Valid options: :native, :nonlinearsolve, :nlopt, :madnlp, :path, :ipopt"))
@@ -142,17 +416,17 @@ function perfect_foresight(spec::_CompiledSpec{FT};
         _check_nonlinearsolve_loaded()
         return _nonlinearsolve_perfect_foresight(spec, T_periods, shocks;
                     max_iter=max_iter, tol=tol, abstol=abstol, algorithm=algorithm,
-                    sparsity=sparsity)
+                    sparsity=sparsity, initial_state=y_init, terminal_state=y_term,
+                    initial_path=init_path_mat)
     elseif solver === nothing || solver === :native
-        return _native_perfect_foresight(spec, T_periods, shocks;
-                    max_iter=max_iter, tol=tol, abstol=abstol, sparsity=sparsity)
+        return _run_native_with_homotopy(true)
     else
         throw(ArgumentError("Unknown or unsupported unconstrained perfect-foresight solver :$solver. " *
             "Use solver=:native (default) or optional solver=:nonlinearsolve."))
     end
 end
 
-"""Warn when a perfect-foresight path has not returned to the steady state by the terminal
+"""Warn when a perfect-foresight path has not returned to the terminal state by the terminal
 period (`‖deviations[end,:]‖∞` ≫ tol), which signals the horizon `T_periods` is too short (S-20 / #224)."""
 function _pf_terminal_warn(deviations_full::AbstractMatrix{T}, tol::Real) where {T<:AbstractFloat}
     isempty(deviations_full) && return nothing
@@ -167,25 +441,19 @@ end
 # Built-in pure-Julia damped Newton perfect foresight solver
 # =============================================================================
 
-"""
-    _native_perfect_foresight(spec, T_periods, shocks;
-                              max_iter=100, tol=1e-8, abstol=tol, sparsity=:auto)
-
-Solve the stacked perfect foresight system using a built-in pure-Julia damped
-Newton solver over the cached colored block-tridiagonal Jacobian (`_PFStackedJac`)
-and the O(T n³) Thomas kernel (`_pf_bt_solve!`), with CSC sparse LU fallback.
-"""
-function _native_perfect_foresight(spec::_CompiledSpec{FT}, T_periods::Int,
-        shocks::Matrix{FT};
+function _native_perfect_foresight_core(spec::_CompiledSpec{FT}, T_periods::Int,
+        shocks::Matrix{FT}, y_init::Vector{FT}, y_term::Vector{FT}, x_start::Vector{FT};
         max_iter::Int=100, tol::Real=1e-8, abstol::Real=tol,
-        sparsity::Symbol=:auto) where {FT<:AbstractFloat}
+        sparsity::Symbol=:auto, emit_warn::Bool=true,
+        warn_terminal::Bool=true) where {FT<:AbstractFloat}
 
     n = spec.n_endog
     N = T_periods * n
 
-    x = repeat(spec.steady_state, T_periods)
+    x = copy(x_start)
     cache = _pf_make_cache(spec, T_periods; sparsity=sparsity)
     J_mat = _PFStackedJac{FT}(cache.J, cache)
+    shocks_eff = _pf_effective_shocks(spec, shocks)
 
     F = Vector{FT}(undef, N)
     F_trial = Vector{FT}(undef, N)
@@ -193,20 +461,33 @@ function _native_perfect_foresight(spec::_CompiledSpec{FT}, T_periods::Int,
     negF = Vector{FT}(undef, N)
     dx = Vector{FT}(undef, N)
 
-    _pf_residual_packed!(F, x, spec, shocks, T_periods)
+    eval_ok = true
+    try
+        _pf_residual_packed!(F, x, spec, shocks, T_periods;
+                             y_init=y_init, y_term=y_term, shocks_eff=shocks_eff)
+        eval_ok = all(isfinite, F)
+    catch e
+        (e isa DomainError || e isa InexactError) ? (eval_ok = false) : rethrow(e)
+    end
     abstol_FT = FT(abstol)
-    resnorm = isempty(F) ? zero(FT) : maximum(abs, F)
-    converged = isfinite(resnorm) && resnorm <= abstol_FT
+    resnorm = !eval_ok ? FT(Inf) : (isempty(F) ? zero(FT) : maximum(abs, F))
+    converged = eval_ok && isfinite(resnorm) && resnorm <= abstol_FT
     iter = 0
 
     for k in 1:max_iter
-        converged && break
+        (converged || !eval_ok) && break
         iter = k
 
-        _pf_assemble_jacobian!(J_mat, x, spec, shocks, T_periods, cache)
+        _pf_assemble_jacobian!(J_mat, x, spec, shocks, T_periods, cache;
+                               y_init=y_init, y_term=y_term, shocks_eff=shocks_eff)
         @. negF = -F
-        ldiv!(dx, J_mat, negF)
-        if !all(isfinite, dx)
+        solved = true
+        try
+            ldiv!(dx, J_mat, negF)
+        catch e
+            (e isa SingularException || e isa LinearAlgebra.LAPACKException) ? (solved = false) : rethrow(e)
+        end
+        if !solved || !all(isfinite, dx)
             break
         end
 
@@ -217,7 +498,8 @@ function _native_perfect_foresight(spec::_CompiledSpec{FT}, T_periods::Int,
             @. x_trial = x + α * dx
             ok = true
             try
-                _pf_residual_packed!(F_trial, x_trial, spec, shocks, T_periods)
+                _pf_residual_packed!(F_trial, x_trial, spec, shocks, T_periods;
+                                     y_init=y_init, y_term=y_term, shocks_eff=shocks_eff)
                 ok = all(isfinite, F_trial)
             catch e
                 (e isa DomainError || e isa InexactError) ? (ok = false) : rethrow(e)
@@ -242,171 +524,331 @@ function _native_perfect_foresight(spec::_CompiledSpec{FT}, T_periods::Int,
         converged = resnorm <= abstol_FT
     end
 
-    if !converged
-        extra = sparsity === :auto ?
+    if !converged && emit_warn
+        extra = (sparsity === :auto && !_can_use_compiled_kernel(spec)) ?
             "; sparsity detection may have dropped a kinked entry. Retry with sparsity=:dense" : ""
         @warn "Perfect foresight solver did not converge (‖F‖∞ = $resnorm after $iter iterations)$extra"
     end
 
-    path_full = reshape(copy(x), n, T_periods)'
-    deviations_full = path_full .- spec.steady_state'
+    pf = _pf_unpack_result(x, spec, T_periods, y_term, converged, iter, tol;
+                           warn_terminal=warn_terminal)
+    return pf, x
+end
 
-    if spec.augmented
-        orig_idx = _original_var_indices(spec)
-        path = Matrix{FT}(path_full[:, orig_idx])
-        deviations = Matrix{FT}(deviations_full[:, orig_idx])
-    else
-        path = Matrix{FT}(path_full)
-        deviations = Matrix{FT}(deviations_full)
-    end
+"""
+    _native_perfect_foresight(spec, T_periods, shocks;
+                              max_iter=100, tol=1e-8, abstol=tol, sparsity=:auto,
+                              initial_state=nothing, terminal_state=nothing, initial_path=nothing)
 
-    _pf_terminal_warn(deviations_full, tol)
-    return PerfectForesightPath{FT}(path, deviations, converged, iter, spec)
+Solve the stacked perfect foresight system using a built-in pure-Julia damped
+Newton solver over the cached colored block-tridiagonal Jacobian (`_PFStackedJac`),
+routing small/dense models to Block-Thomas and large sparse models to SuiteSparse LU (#1057).
+"""
+function _native_perfect_foresight(spec::_CompiledSpec{FT}, T_periods::Int,
+        shocks::Matrix{FT};
+        max_iter::Int=100, tol::Real=1e-8, abstol::Real=tol,
+        sparsity::Symbol=:auto,
+        initial_state::Union{Nothing,AbstractVector}=nothing,
+        terminal_state::Union{Nothing,AbstractVector}=nothing,
+        initial_path::Union{Nothing,AbstractMatrix}=nothing) where {FT<:AbstractFloat}
+    y_init = _pf_resolve_state(spec, initial_state, "initial_state")
+    y_term = _pf_resolve_state(spec, terminal_state, "terminal_state")
+    x0 = _pf_build_initial_x(spec, T_periods, shocks, y_init, y_term;
+                             initial_path=initial_path, warm_start=:auto)
+    pf, _ = _native_perfect_foresight_core(spec, T_periods, shocks, y_init, y_term, x0;
+                                           max_iter=max_iter, tol=tol, abstol=abstol,
+                                           sparsity=sparsity)
+    return pf
 end
 
 # =============================================================================
-# Projected Newton solver for box-constrained perfect foresight
+# Projected Newton MCP solver for box-constrained perfect foresight (#1056)
 # =============================================================================
 
 """
-    _projected_newton_pf(spec, T_periods, shocks, lower, upper;
-                          max_iter=100, tol=1e-8)
+    _pf_build_active_set_matrix(J, row_pinned, pinned_col_of_row, n_pinned) -> SparseMatrixCSC
 
-Box-constrained perfect foresight via semismooth (min-map) Newton with NCP
-backtracking.
-
-Solves the mixed complementarity system: at interior points the equation in the
-variable's slot holds (`F_j = 0`); at a binding lower bound `F_j ≥ 0`; at a
-binding upper bound `F_j ≤ 0`. Each iteration estimates the active set from the
-min-map `x - F` and replaces the Jacobian rows of pinned variables with identity
-rows (the bound replaces the equation), so the reduced Newton step is consistent
-with complementarity — a full step `-(J \\ F)` followed by clamping stalls as
-soon as a bound genuinely binds (#556). Preserves the block-tridiagonal
-sparsity of `_pf_jacobian`.
+Replace every pinned equation row `r` of sparse matrix `J` with the unit row `e_{col}'`
+where `col = pinned_col_of_row[r]`. Performs a single in-place CSC pass over a copy of `J`
+when every `(r, col)` slot already lies in `J`'s sparsity pattern, avoiding `findnz` + `sparse`
+reallocation on every Newton step (#1056, #1057).
 """
-function _projected_newton_pf(spec::_CompiledSpec{FT}, T_periods::Int,
-        shocks::Matrix{FT}, lower::Vector{FT}, upper::Vector{FT};
-        max_iter::Int=100, tol::Real=1e-8, abstol::Real=tol) where {FT<:AbstractFloat}
+function _pf_build_active_set_matrix(J::SparseMatrixCSC{FT,Int},
+                                     row_pinned::Vector{Bool},
+                                     pinned_col_of_row::Vector{Int},
+                                     n_pinned::Int) where {FT<:AbstractFloat}
+    N = size(J, 1)
+    n_pinned == 0 && return J
+
+    M = SparseMatrixCSC{FT,Int}(N, N, copy(J.colptr), copy(J.rowval), copy(J.nzval))
+    nz = nonzeros(M)
+    rv = rowvals(M)
+    hits = 0
+    @inbounds for col in 1:N
+        for p in nzrange(M, col)
+            r = rv[p]
+            if row_pinned[r]
+                if col == pinned_col_of_row[r]
+                    nz[p] = one(FT)
+                    hits += 1
+                else
+                    nz[p] = zero(FT)
+                end
+            end
+        end
+    end
+    hits == n_pinned && return M
+
+    # Rare fallback: a paired (eq_row, var_col) slot was not structurally present in J
+    hit_row = fill(false, N)
+    @inbounds for col in 1:N
+        for p in nzrange(M, col)
+            r = rv[p]
+            if row_pinned[r] && col == pinned_col_of_row[r]
+                hit_row[r] = true
+            end
+        end
+    end
+    extra_r = Int[]
+    extra_c = Int[]
+    @inbounds for r in 1:N
+        if row_pinned[r] && !hit_row[r]
+            push!(extra_r, r)
+            push!(extra_c, pinned_col_of_row[r])
+        end
+    end
+    return M + sparse(extra_r, extra_c, ones(FT, length(extra_r)), N, N)
+end
+
+function _projected_newton_pf_core(spec::_CompiledSpec{FT}, T_periods::Int,
+        shocks::Matrix{FT}, lower::Vector{FT}, upper::Vector{FT}, constraints::Vector,
+        y_init::Vector{FT}, y_term::Vector{FT}, x_start::Vector{FT};
+        max_iter::Int=100, tol::Real=1e-8, abstol::Real=tol,
+        sparsity::Symbol=:auto, emit_warn::Bool=true,
+        warn_terminal::Bool=true) where {FT<:AbstractFloat}
 
     n = spec.n_endog
     N = T_periods * n
+
+    # Resolve explicit complementarity pairing (var_idx ↔ eq_idx) and sign orientation (#1056)
+    pairing = _resolve_mcp_pairing(spec, constraints, lower, upper; y_ref=y_term)
+    bounded_pairs = pairing.bounded_pairs
+
+    # Precompute equation-level pairing lookup across all periods
+    eq_is_paired = fill(false, n)
+    for bp in bounded_pairs
+        eq_is_paired[bp.eq_idx] = true
+    end
+    unpaired_eqs = Int[i for i in 1:n if !eq_is_paired[i]]
 
     # Stack bounds: repeat per-variable bounds across all periods
     lower_stacked = repeat(lower, T_periods)
     upper_stacked = repeat(upper, T_periods)
 
-    # Initial guess: steady state, clamped to bounds
-    x = repeat(spec.steady_state, T_periods)
-    x .= clamp.(x, lower_stacked, upper_stacked)
+    # Initial guess clamped to bounds
+    x = clamp.(copy(x_start), lower_stacked, upper_stacked)
 
     F = zeros(FT, N)
-    cache = _pf_make_cache(spec, T_periods)
-    _pf_residual_packed!(F, x, spec, shocks, T_periods)
+    cache = _pf_make_cache(spec, T_periods; sparsity=sparsity)
+    shocks_eff = _pf_effective_shocks(spec, shocks)
 
-    # NCP natural residual: at interior points F=0; at lower bound F>=0; at upper bound F<=0
+    eval_ok = true
+    try
+        _pf_residual_packed!(F, x, spec, shocks, T_periods;
+                             y_init=y_init, y_term=y_term, shocks_eff=shocks_eff)
+        eval_ok = all(isfinite, F)
+    catch e
+        (e isa DomainError || e isa InexactError) ? (eval_ok = false) : rethrow(e)
+    end
+
+    # NCP natural residual using explicit (var_idx ↔ eq_idx, orient) pairing (#1056):
+    # - Unpaired equations hold as strict equalities: F_eq == 0.
+    # - Paired (var, eq, orient): interior ⇒ F_eq == 0;
+    #   at lower bound ⇒ orient * F_eq >= 0; at upper bound ⇒ orient * F_eq <= 0.
     bound_tol = FT(1e-10)
-    function _ncp_residual(x_v, F_v)
-        ncp = FT(0)
-        for j in 1:N
-            at_lower = isfinite(lower_stacked[j]) && x_v[j] <= lower_stacked[j] + bound_tol
-            at_upper = isfinite(upper_stacked[j]) && x_v[j] >= upper_stacked[j] - bound_tol
-            if at_lower
-                ncp = max(ncp, max(FT(0), -F_v[j]))  # F should be >= 0
-            elseif at_upper
-                ncp = max(ncp, max(FT(0), F_v[j]))   # F should be <= 0
-            else
-                ncp = max(ncp, abs(F_v[j]))           # F should be = 0
+    function _ncp_residual(x_v::Vector{FT}, F_v::Vector{FT})
+        ncp = zero(FT)
+        @inbounds for t in 1:T_periods
+            off = (t - 1) * n
+            for ei in unpaired_eqs
+                v = abs(F_v[off + ei])
+                v > ncp && (ncp = v)
+            end
+            for bp in bounded_pairs
+                vc = off + bp.var_idx
+                er = off + bp.eq_idx
+                lo = lower[bp.var_idx]
+                hi = upper[bp.var_idx]
+                f_ori = FT(bp.orient) * F_v[er]
+                at_lower = isfinite(lo) && x_v[vc] <= lo + bound_tol
+                at_upper = isfinite(hi) && x_v[vc] >= hi - bound_tol
+                r = if at_lower
+                    max(zero(FT), -f_ori)
+                elseif at_upper
+                    max(zero(FT), f_ori)
+                else
+                    abs(f_ori)
+                end
+                r > ncp && (ncp = r)
             end
         end
         return ncp
     end
 
-    converged = _ncp_residual(x, F) < FT(abstol)
+    abstol_FT = FT(abstol)
+    ncp_curr = eval_ok ? _ncp_residual(x, F) : FT(Inf)
+    converged = eval_ok && isfinite(ncp_curr) && ncp_curr < abstol_FT
     iter = 0
 
     x_trial = similar(x)
     F_trial = similar(F)
+    rhs = Vector{FT}(undef, N)
+    row_pinned = fill(false, N)
+    pinned_col_of_row = zeros(Int, N)
 
     for k in 1:max_iter
-        converged && break
+        (converged || !eval_ok) && break
         iter = k
 
-        _pf_assemble_jacobian!(cache.J, x, spec, shocks, T_periods, cache)
+        _pf_assemble_jacobian!(cache.J, x, spec, shocks, T_periods, cache;
+                               y_init=y_init, y_term=y_term, shocks_eff=shocks_eff)
         J = cache.J
 
-        # Min-map active set: variable j is pinned at a bound when x_j - F_j
-        # crosses it. Pinned rows are replaced by identity rows so the step
-        # drives x_j exactly onto the bound while the remaining equations are
-        # solved on the reduced system (complementarity: bound replaces equation).
-        pinned_at = fill(FT(NaN), N)   # NaN = free; otherwise the bound value
-        for j in 1:N
-            z = x[j] - F[j]
-            if isfinite(lower_stacked[j]) && z <= lower_stacked[j]
-                pinned_at[j] = lower_stacked[j]
-            elseif isfinite(upper_stacked[j]) && z >= upper_stacked[j]
-                pinned_at[j] = upper_stacked[j]
+        # Semismooth min-map active set using paired (var_col ↔ eq_row, orient, scale) (#1056):
+        # z = x[var_col] - (orient * F[eq_row]) / scale. When pinned, replace row `eq_row`
+        # (NOT row `var_col`) with the bound equation `Δx[var_col] = bound - x[var_col]`.
+        fill!(row_pinned, false)
+        fill!(pinned_col_of_row, 0)
+        @. rhs = -F
+        n_pinned = 0
+        @inbounds for t in 1:T_periods
+            off = (t - 1) * n
+            for bp in bounded_pairs
+                vc = off + bp.var_idx
+                er = off + bp.eq_idx
+                lo = lower[bp.var_idx]
+                hi = upper[bp.var_idx]
+                z = x[vc] - (FT(bp.orient) * F[er]) / FT(bp.scale)
+                if isfinite(lo) && z <= lo
+                    row_pinned[er] = true
+                    pinned_col_of_row[er] = vc
+                    rhs[er] = lo - x[vc]
+                    n_pinned += 1
+                elseif isfinite(hi) && z >= hi
+                    row_pinned[er] = true
+                    pinned_col_of_row[er] = vc
+                    rhs[er] = hi - x[vc]
+                    n_pinned += 1
+                end
             end
         end
 
-        rows, cols, vals = findnz(J)
-        keep = [isnan(pinned_at[r]) for r in rows]
-        pin_idx = findall(!isnan, pinned_at)
-        M = sparse(vcat(rows[keep], pin_idx), vcat(cols[keep], pin_idx),
-                   vcat(vals[keep], ones(FT, length(pin_idx))), N, N)
-        rhs = [isnan(pinned_at[j]) ? -F[j] : pinned_at[j] - x[j] for j in 1:N]
-
+        M = _pf_build_active_set_matrix(J, row_pinned, pinned_col_of_row, n_pinned)
         d = try
             M \ rhs
         catch err
-            err isa SingularException || rethrow()
-            -(J \ F)  # fall back to the full (clamped) Newton direction
+            (err isa SingularException || err isa LinearAlgebra.LAPACKException) || rethrow()
+            try
+                -(J \ F)
+            catch err2
+                (err2 isa SingularException || err2 isa LinearAlgebra.LAPACKException) || rethrow()
+                fill(FT(NaN), N)
+            end
+        end
+        if !all(isfinite, d)
+            break
         end
 
-        # Damped step with backtracking on NCP residual
-        α = FT(1.0)
-        ncp_old = _ncp_residual(x, F)
+        # Domain-guarded backtracking on the NCP residual (#1056)
+        α = one(FT)
+        ncp_old = ncp_curr
+        step_accepted = false
+        best_ncp = FT(Inf)
+        best_x = nothing
+        best_F = nothing
 
         for _ls in 1:20
-            x_trial .= clamp.(x .+ α .* d, lower_stacked, upper_stacked)
-            _pf_residual_packed!(F_trial, x_trial, spec, shocks, T_periods)
-            ncp_new = _ncp_residual(x_trial, F_trial)
-            if ncp_new < ncp_old || ncp_new < FT(abstol)
-                break
+            @. x_trial = clamp(x + α * d, lower_stacked, upper_stacked)
+            ok = true
+            try
+                _pf_residual_packed!(F_trial, x_trial, spec, shocks, T_periods;
+                                     y_init=y_init, y_term=y_term, shocks_eff=shocks_eff)
+                ok = all(isfinite, F_trial)
+            catch e
+                (e isa DomainError || e isa InexactError) ? (ok = false) : rethrow(e)
+            end
+            if ok
+                ncp_new = _ncp_residual(x_trial, F_trial)
+                if ncp_new < best_ncp
+                    best_ncp = ncp_new
+                    best_x = copy(x_trial)
+                    best_F = copy(F_trial)
+                end
+                if ncp_new < ncp_old || ncp_new < abstol_FT
+                    copyto!(x, x_trial)
+                    copyto!(F, F_trial)
+                    ncp_curr = ncp_new
+                    step_accepted = true
+                    break
+                end
             end
             α *= FT(0.5)
         end
 
-        x .= clamp.(x .+ α .* d, lower_stacked, upper_stacked)
-        _pf_residual_packed!(F, x, spec, shocks, T_periods)
+        if !step_accepted
+            # Take smallest valid trial step if one succeeded (allows active-set switching),
+            # otherwise stop cleanly instead of corrupting x with a DomainError step.
+            if best_x !== nothing && isfinite(best_ncp)
+                copyto!(x, best_x)
+                copyto!(F, best_F)
+                ncp_curr = best_ncp
+            else
+                break
+            end
+        end
 
-        if _ncp_residual(x, F) < FT(abstol)
+        if ncp_curr < abstol_FT
             converged = true
             break
         end
     end
 
-    if !converged
-        final_resid = _ncp_residual(x, F)
-        throw(ConvergenceError(
-            "perfect_foresight: projected Newton solver did not converge within max_iter=$max_iter iterations (||F||_NCP = $(final_resid) > tol=$(abstol)) — increase max_iter or try solver=:path for binding complementarity constraints.";
-            iters=max_iter, max_iter=max_iter, residual=final_resid, tol=abstol))
+    if !converged && emit_warn
+        @warn "Perfect foresight projected Newton solver did not converge within max_iter=$max_iter " *
+              "iterations (‖F‖_NCP = $ncp_curr > tol=$abstol) — increase max_iter, try homotopy=true, " *
+              "or use solver=:path for binding complementarity constraints."
     end
 
-    # Reshape solution
-    path_full = reshape(copy(x), n, T_periods)'
-    deviations_full = path_full .- spec.steady_state'
+    pf = _pf_unpack_result(x, spec, T_periods, y_term, converged, iter, tol;
+                           warn_terminal=warn_terminal)
+    return pf, x
+end
 
-    if spec.augmented
-        orig_idx = _original_var_indices(spec)
-        path = Matrix{FT}(path_full[:, orig_idx])
-        deviations = Matrix{FT}(deviations_full[:, orig_idx])
-    else
-        path = Matrix{FT}(path_full)
-        deviations = Matrix{FT}(deviations_full)
-    end
+"""
+    _projected_newton_pf(spec, T_periods, shocks, lower, upper;
+                         constraints=DSGEConstraint[], max_iter=100, tol=1e-8, abstol=tol,
+                         sparsity=:auto, initial_state=nothing, terminal_state=nothing,
+                         initial_path=nothing)
 
-    _pf_terminal_warn(deviations_full, tol)
-    PerfectForesightPath{FT}(path, deviations, converged, iter, spec)
+Box-constrained perfect foresight via semismooth (min-map) projected Newton with explicit
+`(var_idx ↔ eq_idx, orient)` complementarity pairing and domain-guarded backtracking (#1056).
+"""
+function _projected_newton_pf(spec::_CompiledSpec{FT}, T_periods::Int,
+        shocks::Matrix{FT}, lower::Vector{FT}, upper::Vector{FT};
+        constraints::Vector=DSGEConstraint[],
+        max_iter::Int=100, tol::Real=1e-8, abstol::Real=tol,
+        sparsity::Symbol=:auto,
+        initial_state::Union{Nothing,AbstractVector}=nothing,
+        terminal_state::Union{Nothing,AbstractVector}=nothing,
+        initial_path::Union{Nothing,AbstractMatrix}=nothing) where {FT<:AbstractFloat}
+    y_init = _pf_resolve_state(spec, initial_state, "initial_state")
+    y_term = _pf_resolve_state(spec, terminal_state, "terminal_state")
+    x0 = _pf_build_initial_x(spec, T_periods, shocks, y_init, y_term;
+                             initial_path=initial_path, warm_start=:auto)
+    pf, _ = _projected_newton_pf_core(spec, T_periods, shocks, lower, upper, constraints,
+                                      y_init, y_term, x0; max_iter=max_iter, tol=tol,
+                                      abstol=abstol, sparsity=sparsity)
+    return pf
 end
 
 # =============================================================================
@@ -414,7 +856,8 @@ end
 # =============================================================================
 
 """
-    _nlopt_perfect_foresight(spec, T_periods, shocks, constraints; algorithm=nothing)
+    _nlopt_perfect_foresight(spec, T_periods, shocks, constraints; algorithm=nothing,
+                             initial_state=nothing, terminal_state=nothing, initial_path=nothing)
 
 Perfect foresight with nonlinear inequality constraints via NLopt LD_SLSQP.
 
@@ -423,13 +866,17 @@ and inequality constraints (NonlinearConstraint). Box bounds from VariableBound.
 """
 function _nlopt_perfect_foresight(spec::_CompiledSpec{FT}, T_periods::Int,
         shocks::Matrix{FT}, constraints::Vector;
-        algorithm=nothing) where {FT<:AbstractFloat}
+        algorithm=nothing,
+        initial_state::Union{Nothing,AbstractVector}=nothing,
+        terminal_state::Union{Nothing,AbstractVector}=nothing,
+        initial_path::Union{Nothing,AbstractMatrix}=nothing) where {FT<:AbstractFloat}
 
     n = spec.n_endog
     n_ε = spec.n_exog
     N = T_periods * n
     θ = spec.param_values
-    y_ss = Float64.(spec.steady_state)
+    y_init = Float64.(_pf_resolve_state(spec, initial_state, "initial_state"))
+    y_term = Float64.(_pf_resolve_state(spec, terminal_state, "terminal_state"))
     shocks_f = Float64.(shocks)
 
     # Warn for large problems
@@ -458,7 +905,7 @@ function _nlopt_perfect_foresight(spec::_CompiledSpec{FT}, T_periods::Int,
     for t in 1:T_periods
         for i in 1:n
             pf_eq = _build_pf_equation(spec.residual_fns[i], n, n_ε, θ)
-            cb = _pf_nlopt_wrap(pf_eq, t, n, n_ε, T_periods, y_ss, shocks_f)
+            cb = _pf_nlopt_wrap(pf_eq, t, n, n_ε, T_periods, y_init, shocks_f, y_term)
             NLopt.equality_constraint!(opt, cb, 1e-8)
         end
     end
@@ -468,7 +915,7 @@ function _nlopt_perfect_foresight(spec::_CompiledSpec{FT}, T_periods::Int,
         if c isa NonlinearConstraint
             for t in 1:T_periods
                 pf_nlcon = _build_pf_nlcon(c.fn, n, n_ε, θ)
-                cb = _pf_nlopt_wrap(pf_nlcon, t, n, n_ε, T_periods, y_ss, shocks_f)
+                cb = _pf_nlopt_wrap(pf_nlcon, t, n, n_ε, T_periods, y_init, shocks_f, y_term)
                 NLopt.inequality_constraint!(opt, cb, 1e-8)
             end
         end
@@ -479,65 +926,52 @@ function _nlopt_perfect_foresight(spec::_CompiledSpec{FT}, T_periods::Int,
     NLopt.ftol_rel!(opt, 1e-10)
     NLopt.maxeval!(opt, 10000)
 
-    # Initial guess: steady state, clamped to bounds
-    x0 = repeat(y_ss, T_periods)
+    # Initial guess clamped to bounds
+    x0 = Float64.(_pf_build_initial_x(spec, T_periods, shocks, FT.(y_init), FT.(y_term);
+                                      initial_path=initial_path, warm_start=:auto))
     lo_stacked = repeat(Float64.(lower), T_periods)
     hi_stacked = repeat(Float64.(upper), T_periods)
     x0 .= clamp.(x0, lo_stacked, hi_stacked)
 
     (min_val, min_x, ret) = NLopt.optimize(opt, x0)
 
-    # Check solution quality: evaluate residual and verify equations are approximately satisfied
+    # Check solution quality: evaluate residual and verify equations are satisfied
     x_sol = Vector{FT}(min_x)
     F_check = zeros(FT, N)
-    _pf_residual!(F_check, x_sol, spec, shocks, N ÷ n)
+    _pf_residual_packed!(F_check, x_sol, spec, shocks, T_periods;
+                         y_init=FT.(y_init), y_term=FT.(y_term))
     max_resid = maximum(abs, F_check)
 
-    if ret ∉ (:SUCCESS, :FTOL_REACHED, :XTOL_REACHED, :STOPVAL_REACHED, :MAXEVAL_REACHED, :ROUNDOFF_LIMITED)
-        throw(ConvergenceError(
-            "perfect_foresight: NLopt solver terminated with status :$ret (max |F| = $max_resid) — check initial guess/constraints or try solver=:madnlp.";
-            residual=max_resid))
+    ok_ret = ret ∈ (:SUCCESS, :FTOL_REACHED, :XTOL_REACHED, :STOPVAL_REACHED,
+                    :MAXEVAL_REACHED, :ROUNDOFF_LIMITED)
+    converged = ok_ret && isfinite(max_resid) && max_resid < FT(1e-6)
+    if !converged
+        @warn "Perfect foresight NLopt solver did not converge (status = :$ret, max |F| = $max_resid) — check initial guess/constraints or try solver=:madnlp."
     end
 
-    if max_resid > 1e-4
-        throw(ConvergenceError(
-            "perfect_foresight: NLopt solver failed to find a feasible transition path (max |F| = $max_resid > 1e-4, status=:$ret) — relax constraints or try solver=:madnlp.";
-            residual=max_resid, tol=1e-4))
-    end
-
-    converged = max_resid < FT(1e-6)
-    x = Vector{FT}(min_x)
-
-    # Reshape solution
-    path_full = reshape(copy(x), n, T_periods)'
-    deviations_full = path_full .- spec.steady_state'
-
-    if spec.augmented
-        orig_idx = _original_var_indices(spec)
-        path = Matrix{FT}(path_full[:, orig_idx])
-        deviations = Matrix{FT}(deviations_full[:, orig_idx])
-    else
-        path = Matrix{FT}(path_full)
-        deviations = Matrix{FT}(deviations_full)
-    end
-
-    _pf_terminal_warn(deviations_full, FT(1e-6))
-    PerfectForesightPath{FT}(path, deviations, converged, 0, spec)
+    return _pf_unpack_result(x_sol, spec, T_periods, FT.(y_term), converged, 0, FT(1e-6))
 end
 
 # =============================================================================
-# Stacked residual evaluation
+# Stacked residual evaluation (#1057, #1058)
 # =============================================================================
 
 _pf_use_threads(n::Int) = Threads.nthreads() > 1 && n > 1
 
 _pf_fd_step(x::T) where {T<:AbstractFloat} = max(T(1e-7), T(1e-7) * abs(x))
 
-"""Views of `(y_t, y_{t-1}, y_{t+1})` into the stacked path (`y_0 = y_{T+1} = y_ss`)."""
-function _pf_period_states(x::AbstractVector, t::Int, n::Int, Tp::Int, y_ss)
+@inline function _pf_effective_shocks(spec::_CompiledSpec{T}, shocks::AbstractMatrix) where {T}
+    if _can_use_compiled_kernel(spec) && spec.shock_L !== nothing && spec.n_exog > 0
+        return Matrix{T}(shocks * Matrix{T}(spec.shock_L)')
+    end
+    return shocks
+end
+
+"""Views of `(y_t, y_{t-1}, y_{t+1})` into the stacked path (`y_0 = y_init`, `y_{T+1} = y_term`)."""
+function _pf_period_states(x::AbstractVector, t::Int, n::Int, Tp::Int, y_init, y_term=y_init)
     y_t = view(x, (t - 1) * n + 1:t * n)
-    y_lag = t == 1 ? y_ss : view(x, (t - 2) * n + 1:(t - 1) * n)
-    y_lead = t == Tp ? y_ss : view(x, t * n + 1:(t + 1) * n)
+    y_lag = t == 1 ? y_init : view(x, (t - 2) * n + 1:(t - 1) * n)
+    y_lead = t == Tp ? y_term : view(x, t * n + 1:(t + 1) * n)
     return y_t, y_lag, y_lead
 end
 
@@ -549,8 +983,8 @@ function _pf_eval_eqs!(F::AbstractVector, fns, y_t, y_lag, y_lead, ε_t, θ)
 end
 
 function _pf_residual_at!(F::AbstractVector, x::AbstractVector, t::Int, n::Int, Tp::Int,
-                          y_ss, θ, fns, shocks::AbstractMatrix)
-    y_t, y_lag, y_lead = _pf_period_states(x, t, n, Tp, y_ss)
+                          y_init, y_term, θ, fns, shocks::AbstractMatrix)
+    y_t, y_lag, y_lead = _pf_period_states(x, t, n, Tp, y_init, y_term)
     ε_t = view(shocks, t, :)
     off = (t - 1) * n
     @inbounds for i in 1:n
@@ -559,41 +993,59 @@ function _pf_residual_at!(F::AbstractVector, x::AbstractVector, t::Int, n::Int, 
     return nothing
 end
 
-"""
-    _pf_residual_packed!(F, x, spec, shocks, T_periods)
+# Backwards-compatible 9-arg helper (y_init == y_term == y_ss)
+_pf_residual_at!(F::AbstractVector, x::AbstractVector, t::Int, n::Int, Tp::Int,
+                 y_ss, θ, fns, shocks::AbstractMatrix) =
+    _pf_residual_at!(F, x, t, n, Tp, y_ss, y_ss, θ, fns, shocks)
 
-Stacked residual using views into `x` (no per-period n-vector copies). Threads
-over `t` when `Threads.nthreads() > 1`.
 """
-function _pf_residual_packed!(F::AbstractVector, x::AbstractVector, spec::_CompiledSpec,
-                              shocks::AbstractMatrix, Tp::Int)
+    _pf_residual_packed!(F, x, spec, shocks, T_periods; y_init=spec.steady_state,
+                         y_term=spec.steady_state, shocks_eff=nothing)
+
+Stacked residual using views into `x` (no per-period n-vector copies). Dispatches
+directly to `ce.kernel` (1 tape pass per period instead of `n` closures) whenever
+`spec.compiled isa CompiledEconomy` (#1057). Threads over `t` when `Threads.nthreads() > 1`.
+"""
+function _pf_residual_packed!(F::AbstractVector, x::AbstractVector, spec::_CompiledSpec{T},
+                              shocks::AbstractMatrix, Tp::Int;
+                              y_init=spec.steady_state,
+                              y_term=spec.steady_state,
+                              shocks_eff=nothing) where {T}
     n = spec.n_endog
-    y_ss = spec.steady_state
+    if _can_use_compiled_kernel(spec)
+        ce = spec.compiled::CompiledEconomy
+        kernel = ce.kernel
+        θ_full = _spec_theta_full(spec, ce)
+        sh_eff = shocks_eff === nothing ? _pf_effective_shocks(spec, shocks) : shocks_eff
+        _parallel_for(Tp; threaded=_pf_use_threads(Tp)) do t
+            y_t, y_lag, y_lead = _pf_period_states(x, t, n, Tp, y_init, y_term)
+            ε_t = view(sh_eff, t, :)
+            off = (t - 1) * n
+            residual!(view(F, (off + 1):(off + n)), kernel, y_t, y_lag, y_lead, ε_t, θ_full)
+        end
+        return nothing
+    end
     θ = spec.param_values
     fns = spec.residual_fns
     _parallel_for(Tp; threaded=_pf_use_threads(Tp)) do t
-        _pf_residual_at!(F, x, t, n, Tp, y_ss, θ, fns, shocks)
+        _pf_residual_at!(F, x, t, n, Tp, y_init, y_term, θ, fns, shocks)
     end
     return nothing
 end
 
 """
-    _pf_residual!(F, x, spec, shocks, T_periods)
+    _pf_residual!(F, x, spec, shocks, T_periods; y_init=spec.steady_state, y_term=spec.steady_state)
 
 Evaluate the stacked residual vector in-place.
-
-For each period t = 1, ..., T_periods:
-  F[(t-1)*n+1 : t*n] = [f_i(y_t, y_{t-1}, y_{t+1}, ε_t, θ) for i in 1:n]
-
-where y_0 = y_ss (initial) and y_{T+1} = y_ss (terminal).
 """
 function _pf_residual!(F::AbstractVector, x::AbstractVector, spec::_CompiledSpec,
-                       shocks::AbstractMatrix, Tp::Int)
-    _pf_residual_packed!(F, x, spec, shocks, Tp)
+                       shocks::AbstractMatrix, Tp::Int;
+                       y_init=spec.steady_state, y_term=spec.steady_state)
+    _pf_residual_packed!(F, x, spec, shocks, Tp; y_init=y_init, y_term=y_term)
 end
 
 # =============================================================================
-# Structural sparsity, coloring, cached CSC
+# Structural sparsity, coloring, cached CSC & sparse-LU / Block-Thomas cache (#1057)
 # =============================================================================
 
 """Per-thread workspace for colored finite differences of one intra-period block."""
@@ -616,22 +1068,31 @@ function _pf_thread_ws(n::Int, ::Type{T}) where {T}
 end
 
 """
-Cached PF Jacobian: intra-period sparsity + coloring, one CSC pattern, and the
-`n × n` block arrays used by the Thomas solve.
+Cached PF Jacobian: intra-period sparsity + coloring, one CSC pattern, compiled `TapeKernel`
+AD metadata, lazy Block-Thomas workspaces (allocated only for small/dense models), and
+SuiteSparse LU symbolic-factorization reuse for large sparse models (#1057).
 """
 struct _PFJacCache{T}
     n::Int
     Tp::Int
+    use_sparse_lu::Bool
+    use_kernel_ad::Bool
+    ce::Union{Nothing,CompiledEconomy}
+    θ_full::Vector{T}
     pat_lag::BitMatrix
     pat_t::BitMatrix
     pat_lead::BitMatrix
     colors_lag::Vector{Vector{Int}}
     colors_t::Vector{Vector{Int}}
     colors_lead::Vector{Vector{Int}}
+    colors_joint::Vector{Int}
+    n_colors_joint::Int
     rows_lag::Vector{Vector{Int}}
     rows_t::Vector{Vector{Int}}
     rows_lead::Vector{Vector{Int}}
     J::SparseMatrixCSC{T,Int}
+    # Per-period disjoint CSC entry list `(nz_idx, row_i, col_j, slot)` for zero-dense-block scatter
+    period_csc::Vector{Vector{Tuple{Int,Int,Int,Int}}}
     A_blocks::Vector{Matrix{T}}
     B_blocks::Vector{Matrix{T}}
     C_blocks::Vector{Matrix{T}}
@@ -641,13 +1102,16 @@ struct _PFJacCache{T}
     W::Matrix{T}
     vtmp::Vector{T}
     workspaces::Vector{_PFThreadWS{T}}
+    csc_valid::Base.RefValue{Bool}
+    lu_factor::Base.RefValue{Any}
 end
 
 """
     _PFStackedJac{T}
 
-Block-tridiagonal stacked Jacobian. `ldiv!` runs the Thomas kernel; `J` is the
-cached CSC used as a LU fallback and as the NonlinearSolve prototype.
+Block-tridiagonal stacked Jacobian. `ldiv!` runs Block-Thomas for small/dense models
+(scattering into `J` lazily only on fallback) or cached SuiteSparse UMFPACK sparse LU
+for large sparse models (`n ≥ 40`; #1057).
 """
 struct _PFStackedJac{T} <: AbstractMatrix{T}
     J::SparseMatrixCSC{T,Int}
@@ -657,8 +1121,6 @@ end
 Base.size(A::_PFStackedJac) = size(A.J)
 Base.getindex(A::_PFStackedJac, i::Integer, j::Integer) = A.J[i, j]
 Base.eltype(::Type{_PFStackedJac{T}}) where {T} = T
-# similar/zero share the cache (NonlinearSolve calls similar at init).
-# copy is refused: two wrappers would alias the same block arrays (MSR-30).
 Base.similar(A::_PFStackedJac{T}) where {T} = _PFStackedJac{T}(similar(A.J), A.cache)
 Base.similar(A::_PFStackedJac, ::Type{S}) where {S} = _PFStackedJac{S}(similar(A.J, S), A.cache)
 Base.zero(A::_PFStackedJac{T}) where {T} = _PFStackedJac{T}(zero(A.J), A.cache)
@@ -672,9 +1134,45 @@ function Base.fill!(A::_PFStackedJac, x)
     return A
 end
 
+function _pf_sparse_lu_solve!(u::AbstractVector{T}, J::SparseMatrixCSC{T,Int},
+                              cache::_PFJacCache{T}, b::AbstractVector) where {T}
+    if T === Float64
+        F_prev = cache.lu_factor[]
+        F = if F_prev === nothing
+            F0 = lu(J; check=false)
+            issuccess(F0) && (cache.lu_factor[] = F0)
+            F0
+        else
+            F1 = try
+                lu!(F_prev, J; check=false)
+            catch
+                lu(J; check=false)
+            end
+            if !issuccess(F1)
+                F1 = lu(J; check=false)
+                issuccess(F1) && (cache.lu_factor[] = F1)
+            end
+            F1
+        end
+        if issuccess(F)
+            ldiv!(u, F, b)
+            return u
+        end
+    end
+    u .= J \ b
+    return u
+end
+
 function LinearAlgebra.ldiv!(u::AbstractVector, A::_PFStackedJac, b::AbstractVector)
+    if A.cache.use_sparse_lu
+        return _pf_sparse_lu_solve!(u, A.J, A.cache, b)
+    end
     if !_pf_bt_solve!(u, A.cache, b)
-        u .= A.J \ b
+        if !A.cache.csc_valid[]
+            _pf_scatter_blocks!(A.J, A.cache)
+            A.cache.csc_valid[] = true
+        end
+        _pf_sparse_lu_solve!(u, A.J, A.cache, b)
     end
     return u
 end
@@ -754,8 +1252,19 @@ function _pf_mark_pattern!(pat::AbstractMatrix{Bool}, F0::AbstractVector{T},
     return nothing
 end
 
-"""Union structural sparsity of ∂F/∂y_lag, ∂F/∂y_t, ∂F/∂y_lead at several probes."""
+"""
+    _pf_detect_sparsity(spec::_CompiledSpec) -> (pat_lag, pat_t, pat_lead)
+
+Return intra-period sparsity patterns of `(∂F/∂y_{t-1}, ∂F/∂y_t, ∂F/∂y_{t+1})`.
+Uses exact compile-time `ce.sparsity` with zero numeric probes when `spec.compiled isa CompiledEconomy`
+(#1057); falls back to multi-probe numeric detection for hand-built specs.
+"""
 function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
+    if _can_use_compiled_kernel(spec)
+        sp = (spec.compiled::CompiledEconomy).sparsity
+        return (copy(sp.S_lag), copy(sp.S_cur), copy(sp.S_lead))
+    end
+
     n = spec.n_endog
     n_ε = spec.n_exog
     fns = spec.residual_fns
@@ -836,7 +1345,6 @@ function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
     end
     @label done_probes
 
-    # Degenerate probe (all-zero pattern): fall back to dense intra-period blocks.
     if !any(pat_t) && !any(pat_lag) && !any(pat_lead)
         fill!(pat_t, true)
         fill!(pat_lag, true)
@@ -879,8 +1387,25 @@ function _pf_build_csc_pattern(n::Int, Tp::Int, pat_lag, pat_t, pat_lead, ::Type
             end
         end
     end
-    # Structural ones: keep every probed (i,j) even if a later FD value is ~0.
     return sparse(rows, cols, ones(T, length(rows)), N, N)
+end
+
+function _pf_index_period_csc(J::SparseMatrixCSC{T,Int}, n::Int, Tp::Int) where {T}
+    per = [Tuple{Int,Int,Int,Int}[] for _ in 1:Tp]
+    rv = rowvals(J)
+    @inbounds for col in 1:size(J, 2)
+        t_col = (col - 1) ÷ n + 1
+        j = (col - 1) % n + 1
+        for p in nzrange(J, col)
+            row = rv[p]
+            t_row = (row - 1) ÷ n + 1
+            i = (row - 1) % n + 1
+            Δt = t_row - t_col
+            slot = Δt == 1 ? 1 : (Δt == 0 ? 2 : 3)  # 1=lag, 2=cur, 3=lead
+            push!(per[t_row], (p, i, j, slot))
+        end
+    end
+    return per
 end
 
 function _pf_make_cache(spec::_CompiledSpec{T}, Tp::Int; sparsity::Symbol=:auto) where {T}
@@ -892,29 +1417,83 @@ function _pf_make_cache(spec::_CompiledSpec{T}, Tp::Int; sparsity::Symbol=:auto)
     else
         pat_lag, pat_t, pat_lead = _pf_detect_sparsity(spec)
     end
-    colors_lag = _pf_greedy_color(pat_lag)
-    colors_t = _pf_greedy_color(pat_t)
-    colors_lead = _pf_greedy_color(pat_lead)
+
+    use_kernel_ad = _can_use_compiled_kernel(spec)
+    ce = use_kernel_ad ? spec.compiled::CompiledEconomy : nothing
+    θ_full = use_kernel_ad ? _spec_theta_full(spec, ce) : T[]
+    colors_joint, n_colors_joint = use_kernel_ad ?
+        _greedy_column_coloring(hcat(pat_lag, pat_t, pat_lead)) : (Int[], 0)
+
+    nnz_intra = count(pat_lag) + count(pat_t) + count(pat_lead)
+    intra_density = n == 0 ? 1.0 : nnz_intra / (3.0 * n * n)
+    use_sparse_lu = (sparsity !== :dense) && (n >= 40) && (intra_density <= 0.15)
+
+    colors_lag = use_kernel_ad ? Vector{Int}[] : _pf_greedy_color(pat_lag)
+    colors_t = use_kernel_ad ? Vector{Int}[] : _pf_greedy_color(pat_t)
+    colors_lead = use_kernel_ad ? Vector{Int}[] : _pf_greedy_color(pat_lead)
+    rows_lag = _pf_pattern_rows(pat_lag)
+    rows_t = _pf_pattern_rows(pat_t)
+    rows_lead = _pf_pattern_rows(pat_lead)
+
     J = _pf_build_csc_pattern(n, Tp, pat_lag, pat_t, pat_lead, T)
+    period_csc = use_sparse_lu ? _pf_index_period_csc(J, n, Tp) : Vector{Tuple{Int,Int,Int,Int}}[]
+
+    # Skip allocating 4 * Tp dense n×n Block-Thomas matrices on large sparse models (#1057)
+    A_blocks = use_sparse_lu ? Matrix{T}[] : [zeros(T, n, n) for _ in 1:Tp]
+    B_blocks = use_sparse_lu ? Matrix{T}[] : [zeros(T, n, n) for _ in 1:Tp]
+    C_blocks = use_sparse_lu ? Matrix{T}[] : [zeros(T, n, n) for _ in 1:Tp]
+    Y_blocks = use_sparse_lu ? Matrix{T}[] : [zeros(T, n, n) for _ in 1:Tp]
+    d_blocks = use_sparse_lu ? Vector{T}[] : [zeros(T, n) for _ in 1:Tp]
+    Lwork = use_sparse_lu ? zeros(T, 0, 0) : zeros(T, n, n)
+    W = use_sparse_lu ? zeros(T, 0, 0) : zeros(T, n, n)
+    vtmp = use_sparse_lu ? zeros(T, 0) : zeros(T, n)
+
     nth = max(1, Threads.nthreads())
+    workspaces = (use_kernel_ad && use_sparse_lu) ? _PFThreadWS{T}[] : [_pf_thread_ws(n, T) for _ in 1:nth]
+
     _PFJacCache{T}(
-        n, Tp, pat_lag, pat_t, pat_lead,
+        n, Tp, use_sparse_lu, use_kernel_ad, ce, θ_full,
+        pat_lag, pat_t, pat_lead,
         colors_lag, colors_t, colors_lead,
-        _pf_pattern_rows(pat_lag), _pf_pattern_rows(pat_t), _pf_pattern_rows(pat_lead),
-        J,
-        [zeros(T, n, n) for _ in 1:Tp],
-        [zeros(T, n, n) for _ in 1:Tp],
-        [zeros(T, n, n) for _ in 1:Tp],
-        [zeros(T, n, n) for _ in 1:Tp],
-        [zeros(T, n) for _ in 1:Tp],
-        zeros(T, n, n), zeros(T, n, n), zeros(T, n),
-        [_pf_thread_ws(n, T) for _ in 1:nth],
+        colors_joint, n_colors_joint,
+        rows_lag, rows_t, rows_lead,
+        J, period_csc,
+        A_blocks, B_blocks, C_blocks, Y_blocks, d_blocks,
+        Lwork, W, vtmp, workspaces,
+        Ref(false), Ref{Any}(nothing),
     )
 end
 
 # =============================================================================
-# Colored intra-period FD + in-place CSC write
+# Compiled colored AD + FD fallback + direct CSC / block fill (#1057)
 # =============================================================================
+
+function _pf_eval_period_ad(cache::_PFJacCache{T}, t::Int, y_t, y_lag, y_lead, ε_eff) where {T}
+    n = cache.n
+    Tp = cache.Tp
+    n_col = cache.n_colors_joint
+    kernel = (cache.ce::CompiledEconomy).kernel
+    θ_full = cache.θ_full
+    c_lag = view(cache.colors_joint, 1:n)
+    c_cur = view(cache.colors_joint, (n + 1):(2n))
+    c_lead = view(cache.colors_joint, (2n + 1):(3n))
+
+    return ForwardDiff.jacobian(zeros(T, n_col)) do dv
+        D = eltype(dv)
+        yl = Vector{D}(undef, n)
+        yc = Vector{D}(undef, n)
+        yf = Vector{D}(undef, n)
+        @inbounds for j in 1:n
+            cl = (t > 1)  ? c_lag[j]  : 0
+            cc = c_cur[j]
+            cf = (t < Tp) ? c_lead[j] : 0
+            yl[j] = cl == 0 ? D(y_lag[j])  : y_lag[j]  + dv[cl]
+            yc[j] = cc == 0 ? D(y_t[j])    : y_t[j]    + dv[cc]
+            yf[j] = cf == 0 ? D(y_lead[j]) : y_lead[j] + dv[cf]
+        end
+        residual(kernel, yc, yl, yf, ε_eff, θ_full)
+    end
+end
 
 function _pf_color_fd!(Jblock::AbstractMatrix{T}, groups, rows_of,
                        y_slot, y_t, y_lag, y_lead, ε_t, fns, θ, ws::_PFThreadWS{T},
@@ -952,25 +1531,75 @@ end
 
 function _pf_period_blocks!(cache::_PFJacCache{T}, x::AbstractVector, t::Int,
                             spec::_CompiledSpec{T}, shocks::AbstractMatrix,
-                            ws::_PFThreadWS{T}) where {T}
+                            ws::_PFThreadWS{T}, y_init, y_term, shocks_eff) where {T}
     n = cache.n
     Tp = cache.Tp
+    y_t, y_lag, y_lead = _pf_period_states(x, t, n, Tp, y_init, y_term)
+
+    if cache.use_kernel_ad && cache.n_colors_joint > 0
+        ε_eff = view(shocks_eff, t, :)
+        ad_ok = false
+        try
+            J_comp = _pf_eval_period_ad(cache, t, y_t, y_lag, y_lead, ε_eff)
+            if all(isfinite, J_comp)
+                A_t = cache.A_blocks[t]
+                B_t = cache.B_blocks[t]
+                C_t = cache.C_blocks[t]
+                fill!(A_t, zero(T))
+                fill!(B_t, zero(T))
+                fill!(C_t, zero(T))
+                c_lag = view(cache.colors_joint, 1:n)
+                c_cur = view(cache.colors_joint, (n + 1):(2n))
+                c_lead = view(cache.colors_joint, (2n + 1):(3n))
+                @inbounds for j in 1:n
+                    cc = c_cur[j]
+                    if cc > 0
+                        for i in cache.rows_t[j]
+                            A_t[i, j] = T(J_comp[i, cc])
+                        end
+                    end
+                    if t >= 2
+                        cl = c_lag[j]
+                        if cl > 0
+                            for i in cache.rows_lag[j]
+                                B_t[i, j] = T(J_comp[i, cl])
+                            end
+                        end
+                    end
+                    if t <= Tp - 1
+                        cf = c_lead[j]
+                        if cf > 0
+                            for i in cache.rows_lead[j]
+                                C_t[i, j] = T(J_comp[i, cf])
+                            end
+                        end
+                    end
+                end
+                ad_ok = true
+            end
+        catch e
+            (e isa DomainError || e isa InexactError || e isa MethodError) || rethrow(e)
+        end
+        ad_ok && return nothing
+    end
+
     fns = spec.residual_fns
     θ = spec.param_values
-    y_ss = spec.steady_state
-    y_t, y_lag, y_lead = _pf_period_states(x, t, n, Tp, y_ss)
     ε_t = view(shocks, t, :)
+    cl_g = isempty(cache.colors_lag) ? _pf_greedy_color(cache.pat_lag) : cache.colors_lag
+    ct_g = isempty(cache.colors_t) ? _pf_greedy_color(cache.pat_t) : cache.colors_t
+    cf_g = isempty(cache.colors_lead) ? _pf_greedy_color(cache.pat_lead) : cache.colors_lead
 
-    _pf_color_fd!(cache.A_blocks[t], cache.colors_t, cache.rows_t,
+    _pf_color_fd!(cache.A_blocks[t], ct_g, cache.rows_t,
                   y_t, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :t)
     if t >= 2
-        _pf_color_fd!(cache.B_blocks[t], cache.colors_lag, cache.rows_lag,
+        _pf_color_fd!(cache.B_blocks[t], cl_g, cache.rows_lag,
                       y_lag, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :lag)
     else
         fill!(cache.B_blocks[t], zero(T))
     end
     if t <= Tp - 1
-        _pf_color_fd!(cache.C_blocks[t], cache.colors_lead, cache.rows_lead,
+        _pf_color_fd!(cache.C_blocks[t], cf_g, cache.rows_lead,
                       y_lead, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :lead)
     else
         fill!(cache.C_blocks[t], zero(T))
@@ -979,12 +1608,69 @@ function _pf_period_blocks!(cache::_PFJacCache{T}, x::AbstractVector, t::Int,
 end
 
 function _pf_compute_blocks!(cache::_PFJacCache{T}, x::AbstractVector, spec::_CompiledSpec{T},
-                             shocks::AbstractMatrix, Tp::Int) where {T}
-    _parallel_for_worksteal(Tp; n_workers=length(cache.workspaces),
+                             shocks::AbstractMatrix, Tp::Int;
+                             y_init=spec.steady_state, y_term=spec.steady_state,
+                             shocks_eff=nothing) where {T}
+    sh_eff = shocks_eff === nothing ? _pf_effective_shocks(spec, shocks) : shocks_eff
+    _parallel_for_worksteal(Tp; n_workers=max(1, length(cache.workspaces)),
                             threaded=_pf_use_threads(Tp)) do t, w
-        _pf_period_blocks!(cache, x, t, spec, shocks, cache.workspaces[w])
+        _pf_period_blocks!(cache, x, t, spec, shocks, cache.workspaces[w], y_init, y_term, sh_eff)
     end
+    cache.csc_valid[] = false
     return nothing
+end
+
+"""Direct parallel fill into `J.nzval` for large sparse models (zero dense `n × n` blocks; #1057)."""
+function _pf_fill_csc_direct!(J::SparseMatrixCSC{T,Int}, cache::_PFJacCache{T},
+                              x::AbstractVector, spec::_CompiledSpec{T},
+                              shocks::AbstractMatrix, Tp::Int,
+                              y_init, y_term, shocks_eff) where {T}
+    n = cache.n
+    nz = nonzeros(J)
+    fill!(nz, zero(T))
+
+    if cache.use_kernel_ad && cache.n_colors_joint > 0
+        c_joint = cache.colors_joint
+        per_csc = cache.period_csc
+        _parallel_for(Tp; threaded=_pf_use_threads(Tp)) do t
+            entries = per_csc[t]
+            isempty(entries) && return nothing
+            y_t, y_lag, y_lead = _pf_period_states(x, t, n, Tp, y_init, y_term)
+            ε_eff = view(shocks_eff, t, :)
+            J_comp = _pf_eval_period_ad(cache, t, y_t, y_lag, y_lead, ε_eff)
+            @inbounds for (p, i, j, slot) in entries
+                c = c_joint[(slot - 1) * n + j]
+                c > 0 && (nz[p] = T(J_comp[i, c]))
+            end
+        end
+        cache.csc_valid[] = true
+        return J
+    end
+
+    # FD fallback for large non-IR specs
+    fns = spec.residual_fns
+    θ = spec.param_values
+    per_csc = cache.period_csc
+    nw = max(1, length(cache.workspaces))
+    ws_list = isempty(cache.workspaces) ? [_pf_thread_ws(n, T) for _ in 1:nw] : cache.workspaces
+    _parallel_for_worksteal(Tp; n_workers=nw, threaded=_pf_use_threads(Tp)) do t, w
+        entries = per_csc[t]
+        isempty(entries) && return nothing
+        ws = ws_list[w]
+        y_t, y_lag, y_lead = _pf_period_states(x, t, n, Tp, y_init, y_term)
+        ε_t = view(shocks, t, :)
+        A_t = zeros(T, n, n)
+        B_t = t >= 2 ? zeros(T, n, n) : zeros(T, 0, 0)
+        C_t = t <= Tp - 1 ? zeros(T, n, n) : zeros(T, 0, 0)
+        _pf_color_fd!(A_t, cache.colors_t, cache.rows_t, y_t, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :t)
+        t >= 2 && _pf_color_fd!(B_t, cache.colors_lag, cache.rows_lag, y_lag, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :lag)
+        t <= Tp - 1 && _pf_color_fd!(C_t, cache.colors_lead, cache.rows_lead, y_lead, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :lead)
+        @inbounds for (p, i, j, slot) in entries
+            nz[p] = slot == 1 ? B_t[i, j] : (slot == 2 ? A_t[i, j] : C_t[i, j])
+        end
+    end
+    cache.csc_valid[] = true
+    return J
 end
 
 function _pf_scatter_blocks!(J::SparseMatrixCSC{T}, cache::_PFJacCache{T}) where {T}
@@ -1013,16 +1699,30 @@ function _pf_scatter_blocks!(J::SparseMatrixCSC{T}, cache::_PFJacCache{T}) where
 end
 
 function _pf_assemble_jacobian!(J::SparseMatrixCSC, x::AbstractVector, spec::_CompiledSpec,
-                                shocks::AbstractMatrix, Tp::Int, cache::_PFJacCache)
-    _pf_compute_blocks!(cache, x, spec, shocks, Tp)
+                                shocks::AbstractMatrix, Tp::Int, cache::_PFJacCache;
+                                y_init=spec.steady_state, y_term=spec.steady_state,
+                                shocks_eff=nothing)
+    sh_eff = shocks_eff === nothing ? _pf_effective_shocks(spec, shocks) : shocks_eff
+    if cache.use_sparse_lu
+        return _pf_fill_csc_direct!(J, cache, x, spec, shocks, Tp, y_init, y_term, sh_eff)
+    end
+    _pf_compute_blocks!(cache, x, spec, shocks, Tp; y_init=y_init, y_term=y_term, shocks_eff=sh_eff)
     _pf_scatter_blocks!(J, cache)
+    cache.csc_valid[] = true
     return J
 end
 
 function _pf_assemble_jacobian!(J::_PFStackedJac, x::AbstractVector, spec::_CompiledSpec,
-                                shocks::AbstractMatrix, Tp::Int, cache::_PFJacCache)
-    _pf_compute_blocks!(cache, x, spec, shocks, Tp)
-    _pf_scatter_blocks!(J.J, cache)
+                                shocks::AbstractMatrix, Tp::Int, cache::_PFJacCache;
+                                y_init=spec.steady_state, y_term=spec.steady_state,
+                                shocks_eff=nothing)
+    sh_eff = shocks_eff === nothing ? _pf_effective_shocks(spec, shocks) : shocks_eff
+    if cache.use_sparse_lu
+        _pf_fill_csc_direct!(J.J, cache, x, spec, shocks, Tp, y_init, y_term, sh_eff)
+        return J
+    end
+    # Block-Thomas path: skip redundant CSC scatter unless _pf_bt_solve! falls back (#1057)
+    _pf_compute_blocks!(cache, x, spec, shocks, Tp; y_init=y_init, y_term=y_term, shocks_eff=sh_eff)
     return J
 end
 
@@ -1034,10 +1734,12 @@ end
     _pf_bt_solve!(u, cache, b) → Bool
 
 Block Thomas algorithm on the `T` n×n blocks stored in `cache`. Returns `false`
-if a diagonal block is singular (caller should fall back to sparse LU).
+if `cache` is in direct sparse-LU mode or a diagonal block is singular (caller falls
+back to sparse LU).
 """
 function _pf_bt_solve!(u::AbstractVector{T}, cache::_PFJacCache{T},
                        b::AbstractVector) where {T}
+    cache.use_sparse_lu && return false
     n = cache.n
     Tp = cache.Tp
     A = cache.A_blocks
@@ -1094,22 +1796,14 @@ end
 # =============================================================================
 
 """
-    _pf_jacobian(x, spec, shocks, T_periods) → SparseMatrixCSC
+    _pf_jacobian(x, spec, shocks, T_periods; y_init=spec.steady_state, y_term=spec.steady_state) → SparseMatrixCSC
 
 Build the block-tridiagonal sparse Jacobian of the stacked system.
-
-Each period t contributes three n×n blocks:
-- ∂F_t/∂y_{t-1} (sub-diagonal block, except t=1)
-- ∂F_t/∂y_t     (diagonal block)
-- ∂F_t/∂y_{t+1} (super-diagonal block, except t=T_periods)
-
-Uses colored central differences on the probed intra-period sparsity; the CSC
-pattern is allocated once and `nonzeros` are written in place.
 """
 function _pf_jacobian(x::AbstractVector{FT}, spec::_CompiledSpec{FT},
-                      shocks::AbstractMatrix{FT}, Tp::Int) where {FT}
+                      shocks::AbstractMatrix{FT}, Tp::Int;
+                      y_init=spec.steady_state, y_term=spec.steady_state) where {FT}
     cache = _pf_make_cache(spec, Tp)
-    _pf_assemble_jacobian!(cache.J, x, spec, shocks, Tp, cache)
+    _pf_assemble_jacobian!(cache.J, x, spec, shocks, Tp, cache; y_init=y_init, y_term=y_term)
     return cache.J
 end
-

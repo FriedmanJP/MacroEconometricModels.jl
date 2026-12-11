@@ -10,9 +10,9 @@ Sims (2002) gensys solver for linear rational expectations models.
 Solves: Gamma0 * y_t = Gamma1 * y_{t-1} + C + Psi * eps_t + Pi * eta_t
 Returns: y_t = G1 * y_{t-1} + impact * eps_t + C_sol
 
-Solution approach in `solve(:gensys)`: undetermined coefficients (primary G1/impact,
-robust to many static variables), with the companion-QZ core (`_solve_qz_quadratic`)
-supplying determinacy (`eu`) and a fallback G1/impact when UC does not converge.
+Solution approach in `solve(:gensys)`: QZ core (`_solve_qz_quadratic`) supplies both
+determinacy (`eu`) and the certified stable solvent `(G1, impact)`, with undetermined
+coefficients retained strictly as a fallback when QZ does not certify (#1054).
 """
 
 """
@@ -208,28 +208,38 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
         div = T(get(kwargs, :div, 1 + 1e-8))
         cluster_tol = T(get(kwargs, :cluster_tol, 1e-6))
 
-        # Companion-QZ for correct determinacy + a robust solution fallback
+        # QZ core supplies determinacy and the primary stable solvent (#1054).
         qz_core = _solve_qz_quadratic(f_0, f_1, f_lead, f_ε; div=div, cluster_tol=cluster_tol,
                                       rank_rtol=get(kwargs, :rank_rtol, 1e-8),
                                       sparse=get(kwargs, :sparse, :auto))
 
-        # Primary solution via undetermined coefficients (robust to many static vars). Accept
-        # it only if the residual/convergence AND stability hold: a converged-but-explosive
-        # solvent (max|eigvals(G1)| ≥ div) must fall back to the stable QZ solvent (#213).
+        g_finite = all(isfinite, qz_core.G)
+        ev_qz = g_finite ? Vector{ComplexF64}(eigvals(qz_core.G)) :
+                           fill(ComplexF64(NaN), spec.n_endog)
+        qz_ok = g_finite && all(isfinite, qz_core.impact) &&
+                qz_core.residual < T(1e-8) &&
+                maximum(abs, ev_qz; init=zero(T)) < div
+
+        # Undetermined coefficients fallback ONLY when QZ fails to certify an existent
+        # equilibrium (skips the 10,000-iter dense LU loop on every already-certified solve
+        # and on non-existent equilibria; #1054).
         uc_ok = false
         local uc_result
-        try
-            uc_result = _solve_undetermined_coefficients(spec; f_0=f_0, f_1=f_1,
-                                                         f_lead=f_lead, f_eps=f_ε)
-            resid = (f_0 + f_lead * uc_result.G1) * uc_result.G1 + f_1
-            uc_ok = maximum(abs.(resid)) < T(1e-8) && uc_result.converged &&
-                    maximum(abs.(eigvals(uc_result.G1)); init=zero(T)) < div
-        catch
-            # UC failed (SingularException or non-convergence) — fall through to qz_core
+        if !qz_ok && qz_core.eu[1] == 1
+            try
+                uc_result = _solve_undetermined_coefficients(spec; f_0=f_0, f_1=f_1,
+                                                             f_lead=f_lead, f_eps=f_ε)
+                resid = (f_0 + f_lead * uc_result.G1) * uc_result.G1 + f_1
+                uc_ok = maximum(abs.(resid)) < T(1e-8) && uc_result.converged &&
+                        maximum(abs.(uc_result.eigenvalues); init=zero(T)) < div
+            catch
+                # UC failed (SingularException or non-convergence) — fall through to qz_core
+            end
         end
 
         G1 = uc_ok ? uc_result.G1 : qz_core.G
         impact = uc_ok ? uc_result.impact : qz_core.impact
+        eigenvalues = uc_ok ? Vector{ComplexF64}(uc_result.eigenvalues) : ev_qz
 
         # Constants: C_sol = (I - G1)·y_ss, y_ss = (f₀+f₁+f_lead)⁻¹·C. Include the lead
         # block (Γ0-Γ1 = f₀+f₁ omits it) or the SS is wrong for forward models (S-06 / #114).
@@ -240,7 +250,6 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
             C_sol = zeros(T, spec.n_endog)
         end
 
-        eigenvalues = Vector{ComplexF64}(eigvals(G1))
         return DSGESolution{T}(
             G1, impact, Vector{T}(C_sol), qz_core.eu,
             :gensys, eigenvalues, spec, ld

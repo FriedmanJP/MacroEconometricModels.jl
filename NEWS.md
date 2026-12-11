@@ -9,9 +9,10 @@ output, not just documentation.
 ## v2.1.0
 
 Minor feature release completing the post-`v2.0.0` structural macroeconomics roadmap (`#1007`:
-`#1003`, `#1004`, `#1005`, `#1006`, `#1030`), expanding the DSL, perturbation, information-friction,
-search-and-matching, and heterogeneous-agent sovereign default libraries with 18 new pre-calibrated
-`Presets` and five new manual chapters.
+`#1003`, `#1004`, `#1005`, `#1006`, `#1030`) alongside major DSGE steady-state, perturbation,
+and perfect-foresight solver correctness and performance upgrades (`#1051`–`#1058`), expanding
+the DSL, perturbation, information-friction, search-and-matching, and heterogeneous-agent
+sovereign default libraries with 18 new pre-calibrated `Presets` and five new manual chapters.
 
 - **Epstein–Zin Recursive Preferences, Sparse Order-3 Perturbation & Macro-Finance (`#1003`, correctness fix)**:
   - Added `@optimize recursive=EpsteinZin` and inline certainty-equivalent lifting with smooth
@@ -52,6 +53,32 @@ search-and-matching, and heterogeneous-agent sovereign default libraries with 18
     and risk-averse lenders (`RiskNeutralLender`, `RiskAverseLender`), thread-invariant (`1T == NT`)
     simulation, `sovereign_moments`, `debt_laffer_curve`, `default_event_study`, and 3 presets
     (`Presets.arellano_2008`, `Presets.hatchondo_martinez_2009`, `Presets.chatterjee_eyigungor_2012`).
+- **DSGE Solver Correctness, Performance & Perfect-Foresight Overhaul (`#1051`–`#1058`, correctness fix)**:
+  - **Dulmage–Mendelsohn Block-Triangular `steady_state` (`#1051`)**: Added fast 1-step sparse-LU
+    affine detection, two-probe steady-state cancellation pruning, and bottom-up paired Tarjan SCC
+    decomposition with 1D safeguarded Newton/log-Newton/bisection and automatic domain-preserving
+    transforms for medium-to-large nonlinear models without `@steady_state` or `initial_guess`.
+  - **Compiled Sparse-Colored Linearization & `PartitionedLikelihood` (`#1052`)**: Routed
+    `_linearize_with_lead`, `_dsge_jacobian`, and `_dsge_jacobian_shocks` directly through compiled
+    `TapeKernel` with joint greedy column coloring (eliminating `O(n³)` per-equation closure
+    overhead), automatically invalidated `spec.compiled` on regime mutation, and recovered
+    `PartitionedLikelihood` unit-shock impacts via `sol.impact / L_eps`.
+  - **Static Elimination, Single Real QZ & Symmetric Compressed Perturbation (`#1053`)**: Replaced
+    the dual `2n × 2n` complex companion QZ + `(n + k)` real QZ with pivoted QR static-variable
+    elimination and a single real QZ on the reduced Sims canonical pencil; compressed Order-2/3
+    Kamenik Sylvester solves onto the symmetric pure-state subspace with factor reuse and analytic
+    `lu(f_c_eff)` shock-block recovery.
+  - **QZ Certification First & Preconditioned Anti-Hang Sparse Klein (`#1054`, `#1055`)**:
+    Skipped the unconditional 10,000-iteration undetermined-coefficients loop whenever QZ already
+    certifies; upgraded `_newton_solvent` with lagged-column restriction, left LU preconditioning,
+    and silent stagnation/matvec-budget guards so unit-root/deep-lag sparse models never hang.
+  - **Explicit Complementarity Pairing, Compiled PF Pipeline & Boundary/Homotopy Support
+    (`#1056`–`#1058`)**: Carried explicit `target_eq` pairing and Jacobian sign orientation into
+    `_projected_newton_pf` and `PATHExt`, guarded projected-Newton line search against
+    `DomainError`, unified non-convergence reporting, routed `perfect_foresight` and `MadNLP` PF
+    through compile-time `ce.sparsity`, single-pass `TapeKernel` AD, direct UMFPACK sparse LU with
+    symbolic reuse (`n ≥ 40`), and cached `jtprod!`, and added `initial_state`, `terminal_state`,
+    `initial_path`, `warm_start`, and adaptive `homotopy` continuation.
 - **Documentation, Bibliography & Zenodo Release Hygiene**:
   - Added five single-theme structural manual pages (`docs/src/structural/epstein_zin_perturbation.md`,
     `sticky_information.md`, `dispersed_information.md`, `search_matching_labor.md`,
