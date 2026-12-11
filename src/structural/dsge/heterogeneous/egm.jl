@@ -958,12 +958,16 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
             end
         end
 
-        # Count discrete deposit-choice changes (for a policy-stability stop).
+        # Count discrete deposit-choice changes and continuous consumption change
+        # (for a policy-stability stop: require both discrete a' AND continuous c to settle).
         policy_changes = 0
+        c_diff = zero(T)
         @inbounds for idx in eachindex(iap_new)
             iap_new[idx] != iap_opt[idx] && (policy_changes += 1)
+            dc = abs(c_new[idx] - c_opt[idx])
+            dc > c_diff && (c_diff = dc)
         end
-        stable_count = policy_changes == 0 ? stable_count + 1 : 0
+        stable_count = (policy_changes == 0 && c_diff <= max(tol, T(1e-4))) ? stable_count + 1 : 0
 
         copyto!(c_opt, c_new)
         copyto!(b_opt, b_new)
@@ -981,7 +985,7 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
         final_resid = max_diff
         copyto!(V, V_new)
 
-        if max_diff < tol
+        if max_diff < tol || (stable_count >= stable_iters && iter > 1)
             converged = true
             break
         end
@@ -1015,11 +1019,6 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
                 end
                 copyto!(V, V_hnew)
             end
-        end
-
-        if stable_count >= stable_iters && iter > 1
-            converged = true
-            break
         end
     end
 

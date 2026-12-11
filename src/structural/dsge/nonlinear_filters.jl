@@ -612,7 +612,7 @@ end
 # =============================================================================
 
 # Extract compressed symmetric 2nd-order blocks from nv^2-column matrix M (nrow × nv^2)
-function _qkf_split_xx(M::Union{Nothing,Matrix{T}}, nrow::Int, nx::Int, n_eps::Int,
+function _qkf_split_xx(::Type{T}, M::Union{Nothing,Matrix{T}}, nrow::Int, nx::Int, n_eps::Int,
                        pi_x::Vector{Int}, pj_x::Vector{Int}) where {T<:AbstractFloat}
     nv = nx + n_eps
     n_xx = length(pi_x)
@@ -728,8 +728,8 @@ function quadratic_kalman_loglik(nlss::NonlinearStateSpace{T},
     hss = (nlss.order >= 2 && nlss.hsigmasigma !== nothing) ? nlss.hsigmasigma : zeros(T, nx)
     gss = (nlss.order >= 2 && nlss.gsigmasigma !== nothing) ? nlss.gsigmasigma : zeros(T, ny)
 
-    hxx_xx, hxx_xe, hxx_ee, hxx_ee_mean = _qkf_split_xx(hxx_in, nx, nx, n_eps, pi_x, pj_x)
-    gxx_xx, gxx_xe, gxx_ee, gxx_ee_mean = _qkf_split_xx(gxx_in, ny, nx, n_eps, pi_x, pj_x)
+    hxx_xx, hxx_xe, hxx_ee, hxx_ee_mean = _qkf_split_xx(T, hxx_in, nx, nx, n_eps, pi_x, pj_x)
+    gxx_xx, gxx_xe, gxx_ee, gxx_ee_mean = _qkf_split_xx(T, gxx_in, ny, nx, n_eps, pi_x, pj_x)
 
     r1 = 1:nx
     r2 = (nx + 1):(2 * nx)
@@ -1300,8 +1300,8 @@ function cubic_kalman_loglik(nlss::NonlinearStateSpace{T},
     n_xxx = length(ti3)
     nz = 3 * nx + n_xx + nx * nx + n_xxx
 
-    hxx_xx, hxx_xe, hxx_ee, _ = _qkf_split_xx(nlss.hxx, nx, nx, n_eps, pi2, pj2)
-    gxx_xx, gxx_xe, gxx_ee, _ = _qkf_split_xx(nlss.gxx, ny, nx, n_eps, pi2, pj2)
+    hxx_xx, hxx_xe, hxx_ee, _ = _qkf_split_xx(T, nlss.hxx, nx, nx, n_eps, pi2, pj2)
+    gxx_xx, gxx_xe, gxx_ee, _ = _qkf_split_xx(T, nlss.gxx, ny, nx, n_eps, pi2, pj2)
 
     nodes, weights = _ckf_shock_quadrature(T, n_eps, filter.n_gh)
     n_q = length(weights)
@@ -1611,8 +1611,8 @@ function _tpf_step_one_proj(pss::ProjectionStateSpace{T},
 end
 
 """
-    tempered_particle_filter_loglik(ss, data; filter=TemperedParticleFilter(), rng=Random.default_rng()) -> T
-    tempered_particle_filter_loglik(sol, data, observables; measurement_error, filter=TemperedParticleFilter(), rng=Random.default_rng()) -> T
+    tempered_particle_filter_loglik(ss, data; filter=TemperedParticleFilter(), rng=Random.default_rng(), seed=nothing) -> T
+    tempered_particle_filter_loglik(sol, data, observables; measurement_error, filter=TemperedParticleFilter(), rng=Random.default_rng(), seed=nothing) -> T
 
 Compute an unbiased log-likelihood estimate via the Herbst & Schorfheide (2019)
 adaptive Tempered Particle Filter for `DSGEStateSpace`, `NonlinearStateSpace`,
@@ -1625,11 +1625,14 @@ Requires strictly positive-definite measurement error `H`.
 - `filter::TemperedParticleFilter=TemperedParticleFilter()`: particle count, tempering ratio, and RWMH mutation settings.
 - `measurement_error=nothing`: observation measurement-error specification for solution dispatches.
 - `rng::AbstractRNG=Random.default_rng()`: random number generator for particle resampling and shock mutation.
+- `seed::Union{Nothing,Integer}=nothing`: optional integer seed overriding `rng` for deterministic replay.
 """
 function tempered_particle_filter_loglik(ss::Union{DSGEStateSpace{T}, NonlinearStateSpace{T}, ProjectionStateSpace{T}},
                                          data::AbstractMatrix;
                                          filter::TemperedParticleFilter=TemperedParticleFilter(),
-                                         rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+                                         rng::AbstractRNG=Random.default_rng(),
+                                         seed::Union{Nothing,Integer}=nothing) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     data_m = Matrix{T}(data)
     n_obs, T_obs = size(data_m)
     size(ss.Z, 1) == n_obs || throw(DimensionMismatch(
@@ -1848,7 +1851,8 @@ function tempered_particle_filter_loglik(sol::Union{DSGESolution{T}, Perturbatio
                                          observables::Vector{Symbol};
                                          measurement_error,
                                          filter::TemperedParticleFilter=TemperedParticleFilter(),
-                                         rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+                                         rng::AbstractRNG=Random.default_rng(),
+                                         seed::Union{Nothing,Integer}=nothing) where {T<:AbstractFloat}
     data_m = _orient_data(data, length(observables), T)
     me = _resolve_measurement_error(measurement_error, data_m, observables)
     Z, d, H = _build_observation_equation(sol.spec, observables, me)
@@ -1860,5 +1864,5 @@ function tempered_particle_filter_loglik(sol::Union{DSGESolution{T}, Perturbatio
     else
         _build_state_space(sol, Z, d, H)
     end
-    return tempered_particle_filter_loglik(ss, data_m; filter=filter, rng=rng)
+    return tempered_particle_filter_loglik(ss, data_m; filter=filter, rng=rng, seed=seed)
 end

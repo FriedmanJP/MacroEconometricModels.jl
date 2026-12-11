@@ -196,7 +196,7 @@ Return `true` if `nstates(sys) == 0` or all eigenvalues of `sys.A` lie strictly 
 the unit circle (`maximum(abs.(eigvals(sys.A))) < 1`).
 """
 is_stable(sys::ABCDSystem{T}) where {T} =
-    size(sys.A, 1) == 0 || maximum(abs.(eigvals(sys.A))) < one(T)
+    size(sys.A, 1) == 0 || maximum(abs.(eigvals(sys.A))) < one(T) - T(1e-12)
 
 """
     irf(sys::ABCDSystem{T}, horizon::Int; ci_method::Symbol=:none) -> ImpulseResponse{T}
@@ -278,6 +278,8 @@ function analytical_moments(
     k = nobservables(sys)
     max_lag = isempty(lag_vec) ? 0 : maximum(lag_vec)
 
+    is_stable(sys) || throw(ArgumentError(
+        "analytical_moments: ABCDSystem is non-stationary (max |eigval(A)| >= 1)"))
     Sigma_x = n == 0 ? zeros(T, 0, 0) : solve_lyapunov(sys.A, sys.B)
     G0_raw = sys.C * Sigma_x * sys.C' + sys.D * sys.D'
     Gamma0 = Matrix{T}((G0_raw + G0_raw') / 2)

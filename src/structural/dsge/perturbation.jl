@@ -1558,7 +1558,10 @@ function _solve_kronecker_sylvester(f_c::Matrix{T}, f_f::Matrix{T},
     dense_solve() = begin
         Mkd = _kron_power(M, order)   # nvd × nvd — affordable only when small
         LHS = kron(Matrix{T}(I, nvd, nvd), f_c) + kron(Mkd', f_f)
-        reshape(LHS \ (-vec(RHS)), n, nvd)
+        rhs_vec = -vec(RHS)
+        F = lu(LHS; check=false)
+        sol = issuccess(F) ? (F \ rhs_vec) : (pinv(LHS) * rhs_vec)
+        reshape(sol, n, nvd)
     end
 
     gmres_solve() = begin

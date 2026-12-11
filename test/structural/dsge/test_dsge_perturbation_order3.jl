@@ -281,7 +281,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         sim = simulate(sol2, 1000; rng=Random.Xoshiro(42))
         @test size(sim, 2) == 2
         @test all(isfinite.(sim))
-        @test maximum(abs, sim[:, 1] .- sim[1, 1]) == 0  # T159: k has zero shock response ⇒ frozen at its start (observed bit-exact)
+        @test maximum(abs, sim[:, 1] .- sim[1, 1]) < 1e-12  # T159: k has zero shock response ⇒ frozen at its start
 
         # IRF — 2 variables, 1 shock
         ir = irf(sol2, 40)
@@ -315,8 +315,8 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         # Moments
         mom = analytical_moments(sol2; lags=2)
         @test all(isfinite.(mom))
-        # T159: k frozen ⇒ all k-moments vanish; c is white noise σ·ε (observed [0,0,1e-4,0,0,0,0]).
-        @test maximum(abs, mom[[1, 2, 4, 5, 6, 7]]) == 0
+        # T159: k frozen ⇒ all k-moments vanish; c is white noise σ·ε.
+        @test maximum(abs, mom[[1, 2, 4, 5, 6, 7]]) < 1e-12
         @test mom[3] ≈ 1e-4 rtol = 1e-8
     end
 

@@ -129,10 +129,10 @@ end
     end
     spec = compute_steady_state(spec)
 
-    sol_proj = solve(spec; method=:projection, degree=4, n_quad=5, tol=1e-7, max_iter=50, verbose=false)
-    sol_pfi = solve(spec; method=:pfi, degree=4, n_quad=5, damping=0.8, howard_steps=5,
+    sol_proj = solve(spec; method=:projection, degree=6, n_quad=5, tol=1e-7, max_iter=50, verbose=false)
+    sol_pfi = solve(spec; method=:pfi, degree=6, n_quad=5, damping=0.8, howard_steps=5,
                     tol=1e-7, max_iter=200, verbose=false)
-    sol_ce = solve(spec; method=:pfi, degree=4, n_quad=5, next_state=:policy, damping=0.8,
+    sol_ce = solve(spec; method=:pfi, degree=6, n_quad=5, next_state=:policy, damping=0.8,
                    howard_steps=5, tol=1e-7, max_iter=200, verbose=false)
     sol_pert2 = solve(spec; method=:perturbation, order=2)
 

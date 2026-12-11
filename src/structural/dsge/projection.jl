@@ -945,6 +945,176 @@ function _compute_state_bounds(spec::_CompiledSpec{T}, linear::LinearDSGE{T},
 end
 
 # =============================================================================
+# Nonlinear Period-(t+1) Shock Lead Resolution (Shared by Collocation & PFI)
+# =============================================================================
+
+"""
+    _pfi_euler_step_status(y_guess, y_lag, y_lead, spec; ε, newton_tol, newton_max, ctx) -> (y, converged)
+
+Solve `F(y_t, y_lag, y_lead, ε, θ) = 0` for `y_t` at one point via damped Newton
+using `TapeKernel` + exact ForwardDiff Jacobian + `lu!` (with column-pivoted QR
+fallback) and backtracking line search (#1059).
+"""
+function _pfi_euler_step_status(y_guess::AbstractVector{T}, y_lag::AbstractVector{T},
+                                y_lead::AbstractVector{T}, spec::_CompiledSpec{T};
+                                ε::AbstractVector{T}=zeros(T, spec.n_exog),
+                                newton_tol::Real=1e-10, newton_max::Int=50,
+                                ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing) where {T<:AbstractFloat}
+    n_eq = spec.n_endog
+    ctx_use = ctx === nothing ? _build_dsge_kernel_ctx(spec) : ctx
+    ε_use = Vector{T}(ε)
+
+    y = Vector{T}(y_guess)
+    R = Vector{T}(undef, n_eq)
+    R_trial = Vector{T}(undef, n_eq)
+    y_trial = Vector{T}(undef, n_eq)
+    J = Matrix{T}(undef, n_eq, n_eq)
+    regs = Vector{T}(undef, ctx_use.n_regs)
+
+    ok_r = _eval_residual_ctx!(R, ctx_use, spec, y, y_lag, y_lead, ε_use, regs)
+    (!ok_r || !all(isfinite, R)) && return (y, false)
+    max_r = maximum(abs, R)
+    max_r < newton_tol && return (y, true)
+    curr_norm = norm(R)
+
+    for _ in 1:newton_max
+        _eval_jac_cur_lead_ctx!(J, nothing, ctx_use, spec, y, y_lag, y_lead, ε_use; want_lead=false)
+        all(isfinite, J) || return (y, false)
+
+        delta = if n_eq == 1
+            abs(J[1, 1]) > eps(T) || return (y, false)
+            T[-R[1] / J[1, 1]]
+        else
+            F_lu = lu(J; check=false)
+            if issuccess(F_lu)
+                -(F_lu \ R)
+            else
+                -(qr(J, ColumnNorm()) \ R)
+            end
+        end
+        all(isfinite, delta) || return (y, false)
+
+        # Backtracking line search
+        alpha = one(T)
+        accepted = false
+        for _ls in 1:10
+            @inbounds for i in 1:n_eq
+                y_trial[i] = y[i] + alpha * delta[i]
+            end
+            ok_t = _eval_residual_ctx!(R_trial, ctx_use, spec, y_trial, y_lag, y_lead, ε_use, regs)
+            if ok_t && all(isfinite, R_trial)
+                t_norm = norm(R_trial)
+                if isfinite(t_norm) && t_norm < curr_norm
+                    copyto!(y, y_trial)
+                    copyto!(R, R_trial)
+                    curr_norm = t_norm
+                    accepted = true
+                    break
+                end
+            end
+            alpha *= T(0.5)
+        end
+        accepted || return (y, false)
+
+        if maximum(abs, R) < newton_tol
+            return (y, true)
+        end
+    end
+
+    return (y, maximum(abs, R) < newton_tol)
+end
+
+"""
+    _pfi_euler_step(y_guess, y_lag, E_y_lead, spec; ε) -> Vector{T}
+
+Solve the Euler equation at one grid point via safeguarded AD Newton iteration.
+
+Given lagged state `y_lag` (levels) and next-period variables `E_y_lead` (levels),
+find `y_t` (levels) such that `F(y_t, y_lag, E_y_lead, ε, θ) = 0`.
+"""
+function _pfi_euler_step(y_guess::Vector{T}, y_lag::Vector{T},
+                          E_y_lead::Vector{T}, spec::_CompiledSpec{T};
+                          ε::AbstractVector{T}=zeros(T, spec.n_exog),
+                          newton_tol::Real=1e-10, newton_max::Int=50,
+                          ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing) where {T}
+    y, _ = _pfi_euler_step_status(y_guess, y_lag, E_y_lead, spec;
+                                  ε=ε, newton_tol=newton_tol, newton_max=newton_max,
+                                  ctx=ctx)
+    return y
+end
+
+"""
+    _pfi_nonlinear_leads(y_t, coeffs, state_idx, spec, quad_nodes, quad_weights,
+                         state_bounds, multi_indices, ss, impact, ctx, max_deg) -> Matrix{T}
+
+For `next_state=:nonlinear`, solve the period-(t+1) equilibrium residual
+`F(y_{t+1}^{(q)}, y_lag=y_t, y_{t+2}^{(q)}, ε_q, θ) = 0` at each active quadrature
+node `q`, warm-started at `y_lead0 + impact * ε_q` (zero Newton iterations when the
+linear guess already clears the residual, falling back to the linear impact
+perturbation if the nonlinear shock solve fails to converge; #1061).
+"""
+function _pfi_nonlinear_leads(y_t::AbstractVector{T},
+                              coeffs::Matrix{T},
+                              state_idx::Vector{Int},
+                              spec::_CompiledSpec{T},
+                              quad_nodes::Matrix{T},
+                              quad_weights::Vector{T},
+                              state_bounds::Matrix{T},
+                              multi_indices::Matrix{Int},
+                              ss::Vector{T},
+                              impact::Matrix{T},
+                              ctx::_DSGEKernelCtx{T},
+                              max_deg::Int) where {T<:AbstractFloat}
+    n_eq = spec.n_endog
+    n_eps = spec.n_exog
+    nx = length(state_idx)
+    n_basis = size(multi_indices, 1)
+    n_quad = length(quad_weights)
+
+    b_buf = Vector{T}(undef, n_basis)
+    t_buf = Matrix{T}(undef, max_deg + 1, nx)
+    z_buf = Vector{T}(undef, nx)
+    x_t = Vector{T}(undef, nx)
+    @inbounds for d in 1:nx
+        x_t[d] = clamp(y_t[state_idx[d]], state_bounds[d, 1], state_bounds[d, 2])
+    end
+
+    y_lead0 = Vector{T}(undef, n_eq)
+    _proj_eval!(y_lead0, b_buf, t_buf, z_buf, coeffs, multi_indices,
+                state_bounds, ss, x_t, max_deg)
+
+    Y_leads = Matrix{T}(undef, n_eq, n_quad)
+    y_guess = Vector{T}(undef, n_eq)
+    x_next2 = Vector{T}(undef, nx)
+    y_lead2 = Vector{T}(undef, n_eq)
+
+    for q in 1:n_quad
+        iszero(quad_weights[q]) && continue
+        @inbounds for v in 1:n_eq
+            val = y_lead0[v]
+            for k in 1:n_eps
+                val += impact[v, k] * quad_nodes[q, k]
+            end
+            y_guess[v] = val
+        end
+        @inbounds for d in 1:nx
+            x_next2[d] = clamp(y_guess[state_idx[d]], state_bounds[d, 1], state_bounds[d, 2])
+        end
+        _proj_eval!(y_lead2, b_buf, t_buf, z_buf, coeffs, multi_indices,
+                    state_bounds, ss, x_next2, max_deg)
+        ε_q = n_eps == 0 ? T[] : Vector{T}(@view quad_nodes[q, :])
+        y_sh, ok = _pfi_euler_step_status(y_guess, y_t, y_lead2, spec;
+                                          ε=ε_q, newton_tol=1e-9, newton_max=25, ctx=ctx)
+        if ok && all(isfinite, y_sh)
+            Y_leads[:, q] .= y_sh
+        else
+            Y_leads[:, q] .= y_guess
+        end
+    end
+    return Y_leads
+end
+
+# =============================================================================
 # Collocation Residual (#1061: integrate residuals, uncorrupted x_t + impact*ε_q)
 # =============================================================================
 
@@ -973,7 +1143,8 @@ function _collocation_residual(coeffs_vec::AbstractVector{T},
                                 steady_state::Vector{T},
                                 impact::Matrix{T};
                                 ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing,
-                                threaded::Bool=false) where {T}
+                                threaded::Bool=false,
+                                next_state::Symbol=:linear) where {T}
 
     coeffs = reshape(coeffs_vec, n_vars, n_basis)
     n_nodes = size(basis_matrix, 1)
@@ -1049,46 +1220,61 @@ function _collocation_residual(coeffs_vec::AbstractVector{T},
                 static_done = false
                 θ = spec.param_values
 
-                for q in 1:n_quad
-                    wq = quad_weights[q]
-                    iszero(wq) && continue
-                    @inbounds for v in 1:n_eq
-                        val = y_lead0[v]
-                        for k in 1:n_eps
-                            val += impact[v, k] * quad_nodes[q, k]
-                        end
-                        y_lead_q[v] = val
-                    end
-                    if use_kernel
-                        _eval_residual_ctx!(F_buf, ctx_use, spec, y_t, y_lag, y_lead_q, ε_zero, regs)
-                        @inbounds for i in 1:n_eq
-                            if has_lead[i]
-                                R_j[i] += wq * F_buf[i]
-                            elseif !static_done
-                                R_j[i] = F_buf[i]
+                if next_state === :policy
+                    _eval_residual_ctx!(R_j, ctx_use, spec, y_t, y_lag, y_lead0, ε_zero, regs)
+                else
+                    Y_leads_nl = (next_state === :nonlinear && n_eps > 0) ?
+                                 _pfi_nonlinear_leads(y_t, coeffs, state_idx, spec,
+                                                      quad_nodes, quad_weights, state_bounds,
+                                                      multi_indices, steady_state, impact,
+                                                      ctx_use, max_deg) : nothing
+                    for q in 1:n_quad
+                        wq = quad_weights[q]
+                        iszero(wq) && continue
+                        if Y_leads_nl !== nothing
+                            @inbounds for v in 1:n_eq
+                                y_lead_q[v] = Y_leads_nl[v, q]
+                            end
+                        else
+                            @inbounds for v in 1:n_eq
+                                val = y_lead0[v]
+                                for k in 1:n_eps
+                                    val += impact[v, k] * quad_nodes[q, k]
+                                end
+                                y_lead_q[v] = val
                             end
                         end
-                        static_done = true
-                    else
-                        @inbounds for i in 1:n_eq
-                            if !has_lead[i]
-                                static_done && continue
-                                try
-                                    R_j[i] = spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
-                                catch e
-                                    (e isa DomainError || e isa InexactError) || rethrow(e)
-                                    R_j[i] = T(1e10)
-                                end
-                            else
-                                try
-                                    R_j[i] += wq * spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
-                                catch e
-                                    (e isa DomainError || e isa InexactError) || rethrow(e)
-                                    R_j[i] += wq * T(1e10)
+                        if use_kernel
+                            _eval_residual_ctx!(F_buf, ctx_use, spec, y_t, y_lag, y_lead_q, ε_zero, regs)
+                            @inbounds for i in 1:n_eq
+                                if has_lead[i]
+                                    R_j[i] += wq * F_buf[i]
+                                elseif !static_done
+                                    R_j[i] = F_buf[i]
                                 end
                             end
+                            static_done = true
+                        else
+                            @inbounds for i in 1:n_eq
+                                if !has_lead[i]
+                                    static_done && continue
+                                    try
+                                        R_j[i] = spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                                    catch e
+                                        (e isa DomainError || e isa InexactError) || rethrow(e)
+                                        R_j[i] = T(1e10)
+                                    end
+                                else
+                                    try
+                                        R_j[i] += wq * spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                                    catch e
+                                        (e isa DomainError || e isa InexactError) || rethrow(e)
+                                        R_j[i] += wq * T(1e10)
+                                    end
+                                end
+                            end
+                            static_done = true
                         end
-                        static_done = true
                     end
                 end
 
@@ -1130,7 +1316,8 @@ function _collocation_jacobian_blocks(coeffs_vec::AbstractVector{T},
                                       steady_state::Vector{T},
                                       impact::Matrix{T},
                                       ctx::_DSGEKernelCtx{T};
-                                      threaded::Bool=true) where {T<:AbstractFloat}
+                                      threaded::Bool=true,
+                                      next_state::Symbol=:linear) where {T<:AbstractFloat}
     coeffs = reshape(coeffs_vec, n_vars, n_basis)
     n_nodes = size(basis_matrix, 1)
     n_eq = spec.n_endog
@@ -1213,21 +1400,37 @@ function _collocation_jacobian_blocks(coeffs_vec::AbstractVector{T},
                 Jc_q = Matrix{T}(undef, n_eq, n_vars)
                 Jl_q = Matrix{T}(undef, n_eq, n_vars)
                 y_lead_q = Vector{T}(undef, n_eq)
-                for q in 1:n_quad
-                    wq = quad_weights[q]
-                    iszero(wq) && continue
-                    @inbounds for v in 1:n_eq
-                        val = y_lead0[v]
-                        for k in 1:n_eps
-                            val += impact[v, k] * quad_nodes[q, k]
-                        end
-                        y_lead_q[v] = val
-                    end
-                    _eval_jac_cur_lead_ctx!(Jc_q, Jl_q, ctx, spec, y_t, y_lag, y_lead_q, ε_zero;
+                if next_state === :policy
+                    _eval_jac_cur_lead_ctx!(Jc, Jl, ctx, spec, y_t, y_lag, y_lead0, ε_zero;
                                             want_lead=true)
-                    @inbounds for col in 1:n_vars, row in 1:n_eq
-                        Jc[row, col] += wq * Jc_q[row, col]
-                        Jl[row, col] += wq * Jl_q[row, col]
+                else
+                    Y_leads_nl = (next_state === :nonlinear && n_eps > 0) ?
+                                 _pfi_nonlinear_leads(y_t, coeffs, state_idx, spec,
+                                                      quad_nodes, quad_weights, state_bounds,
+                                                      multi_indices, steady_state, impact,
+                                                      ctx, max_deg) : nothing
+                    for q in 1:n_quad
+                        wq = quad_weights[q]
+                        iszero(wq) && continue
+                        if Y_leads_nl !== nothing
+                            @inbounds for v in 1:n_eq
+                                y_lead_q[v] = Y_leads_nl[v, q]
+                            end
+                        else
+                            @inbounds for v in 1:n_eq
+                                val = y_lead0[v]
+                                for k in 1:n_eps
+                                    val += impact[v, k] * quad_nodes[q, k]
+                                end
+                                y_lead_q[v] = val
+                            end
+                        end
+                        _eval_jac_cur_lead_ctx!(Jc_q, Jl_q, ctx, spec, y_t, y_lag, y_lead_q, ε_zero;
+                                                want_lead=true)
+                        @inbounds for col in 1:n_vars, row in 1:n_eq
+                            Jc[row, col] += wq * Jc_q[row, col]
+                            Jl[row, col] += wq * Jl_q[row, col]
+                        end
                     end
                 end
 
@@ -1446,7 +1649,8 @@ function _collocation_newton(coeffs_vec::Vector{T}, n_vars::Int, n_basis::Int,
                              tol::Real, max_iter::Int, threaded::Bool,
                              verbose::Bool,
                              ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing,
-                             F_basis=nothing) where {T}
+                             F_basis=nothing,
+                             next_state::Symbol=:linear) where {T}
     ctx_use = ctx === nothing ? _build_dsge_kernel_ctx(spec) : ctx
     n_nodes = size(basis_matrix, 1)
     n_eq = spec.n_endog
@@ -1470,7 +1674,7 @@ function _collocation_newton(coeffs_vec::Vector{T}, n_vars::Int, n_basis::Int,
         J_cur_eff, J_lead_blocks, B_prime = _collocation_jacobian_blocks(
             cv, n_vars, n_basis, basis_matrix, nodes_phys, state_idx, spec,
             quad_nodes, quad_weights, state_bounds, multi_indices, ss,
-            impact_mat, ctx_use; threaded=threaded)
+            impact_mat, ctx_use; threaded=threaded, next_state=next_state)
         if use_gmres
             # Build block-diagonal local LU preconditioners for J_cur_eff[j]
             F_locs = Vector{Any}(undef, n_nodes)
@@ -1565,7 +1769,7 @@ function _collocation_newton(coeffs_vec::Vector{T}, n_vars::Int, n_basis::Int,
                                             state_idx, control_idx, spec,
                                             quad_nodes, quad_weights,
                                             state_bounds, multi_indices, ss, impact_mat;
-                                            ctx=ctx_use, threaded=threaded)
+                                            ctx=ctx_use, threaded=threaded, next_state=next_state)
             trial_norm = norm(R_trial)
             if isfinite(trial_norm) && trial_norm < best_norm
                 best_norm = trial_norm
@@ -1590,7 +1794,7 @@ function _collocation_newton(coeffs_vec::Vector{T}, n_vars::Int, n_basis::Int,
                               state_idx, control_idx, spec,
                               quad_nodes, quad_weights,
                               state_bounds, multi_indices, ss, impact_mat;
-                              ctx=ctx_use, threaded=threaded)
+                              ctx=ctx_use, threaded=threaded, next_state=next_state)
 
     for k in 1:max_iter
         iter = k
@@ -1686,6 +1890,9 @@ Solve DSGE model via Chebyshev collocation (projection method).
 - `scale::Real=3.0`: state bounds = SS +/- scale * sigma
 - `tol::Real=1e-8`: Newton convergence tolerance
 - `max_iter::Int=100`: maximum Newton iterations
+- `next_state::Symbol=:nonlinear`: period-(t+1) shock response convention
+  (`:nonlinear` = nonlinear period-(t+1) solve at `y_lag = y_t, ε = ε_q`;
+  `:linear` = `g(x_t) + impact * ε_q`; `:policy` = deterministic `g(x_t)`)
 - `threaded::Bool=true`: enable multi-threaded Jacobian evaluation
 - `verbose::Bool=false`: emit per-iteration `@info` progress when `true` (`@debug` otherwise)
 - `initial_coeffs::Union{Nothing,AbstractMatrix{<:Real}}=nothing`: warm-start coefficients (n_vars x n_basis)
@@ -1715,6 +1922,7 @@ function collocation_solver(spec::_CompiledSpec{T};
                             scale::Real=3.0,
                             tol::Real=1e-8,
                             max_iter::Int=100,
+                            next_state::Symbol=:nonlinear,
                             threaded::Bool=true,
                             verbose::Bool=false,
                             initial_coeffs::Union{Nothing,AbstractMatrix{<:Real}}=nothing,
@@ -1725,6 +1933,8 @@ function collocation_solver(spec::_CompiledSpec{T};
                             n_euler_test::Int=200,
                             rng=Random.default_rng(),
                             seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    next_state in (:linear, :policy, :nonlinear) || throw(ArgumentError(
+        "next_state must be :linear, :policy, or :nonlinear, got :$next_state"))
     rng = _resolve_repro_rng(rng, seed)
 
     n_eq = spec.n_endog
@@ -1850,7 +2060,7 @@ function collocation_solver(spec::_CompiledSpec{T};
             state_idx, control_idx, spec, quad_nodes, quad_weights,
             state_bounds_T, multi_indices, ss, impact_mat;
             tol=tol, max_iter=max_iter, threaded=threaded, verbose=verbose,
-            ctx=ctx, F_basis=F_basis)
+            ctx=ctx, F_basis=F_basis, next_state=next_state)
 
         coeffs_final = reshape(coeffs_vec, n_vars, n_basis)
 
@@ -2140,16 +2350,27 @@ function _euler_residuals_at(spec::_CompiledSpec{T}, coeffs::Matrix{T},
     has_lead = ctx_use.has_lead
     static_done = false
     θ = spec.param_values
+    Y_leads_nl = n_eps > 0 ?
+                 _pfi_nonlinear_leads(y_t, coeffs, state_idx, spec,
+                                      quad_nodes, quad_weights, state_bounds,
+                                      multi_indices, steady_state, impact,
+                                      ctx_use, max_deg) : nothing
 
     for q in 1:size(quad_nodes, 1)
         wq = quad_weights[q]
         iszero(wq) && continue
-        @inbounds for v in 1:n_eq
-            val = y_lead0[v]
-            for k in 1:n_eps
-                val += impact[v, k] * quad_nodes[q, k]
+        if Y_leads_nl !== nothing
+            @inbounds for v in 1:n_eq
+                y_lead_q[v] = Y_leads_nl[v, q]
             end
-            y_lead_q[v] = val
+        else
+            @inbounds for v in 1:n_eq
+                val = y_lead0[v]
+                for k in 1:n_eps
+                    val += impact[v, k] * quad_nodes[q, k]
+                end
+                y_lead_q[v] = val
+            end
         end
         if ctx_use.use_kernel
             _eval_residual_ctx!(F_buf, ctx_use, spec, y_t, y_lag, y_lead_q, ε_zero, regs)

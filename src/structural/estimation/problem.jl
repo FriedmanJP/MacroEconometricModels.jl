@@ -2477,7 +2477,7 @@ function _estimate_economy_smc2(prob::EstimationProblem, algo::SMC2,
 
         _with_single_blas_thread() do
             _parallel_for_worksteal(N; n_workers=n_workers) do j, w
-                jrng = Xoshiro(mut_seeds[j])
+                j_rng = Xoshiro(mut_seeds[j])
                 ws_w = pool[w]
                 th_cur = Vector{Float64}(@view tp_ref[:, j])
                 ll_cur = ll_ref[j]
@@ -2490,7 +2490,7 @@ function _estimate_economy_smc2(prob::EstimationProblem, algo::SMC2,
                         I_b = blocks[b]
                         L_b = block_Ls[b]
                         th_prop = copy(th_cur)
-                        z_b = randn(jrng, length(I_b))
+                        z_b = randn(j_rng, length(I_b))
                         step_b = c_sc_val .* (L_b * z_b)
                         for (ii, idx) in enumerate(I_b)
                             th_prop[idx] += step_b[ii]
@@ -2499,22 +2499,22 @@ function _estimate_economy_smc2(prob::EstimationProblem, algo::SMC2,
                         isfinite(lp_prop) || continue
 
                         if da
-                            lc_prop = _eval_pf_at_theta(th_prop, screen_pool[w], jrng, w)
+                            lc_prop = _eval_pf_at_theta(th_prop, screen_pool[w], j_rng, w)
                             isfinite(lc_prop) || continue
                             log_a1 = phi_cur * (lc_prop - lc_cur) + (lp_prop - lp_cur)
-                            log(rand(jrng)) < log_a1 || continue
-                            ll_prop = _eval_pf_at_theta(th_prop, ws_w, jrng, w)
+                            log(rand(j_rng)) < log_a1 || continue
+                            ll_prop = _eval_pf_at_theta(th_prop, ws_w, j_rng, w)
                             isfinite(ll_prop) || continue
                             log_a2 = phi_cur * ((ll_prop - ll_cur) - (lc_prop - lc_cur))
-                            if log(rand(jrng)) < log_a2
+                            if log(rand(j_rng)) < log_a2
                                 th_cur = th_prop; ll_cur = ll_prop; lp_cur = lp_prop; lc_cur = lc_prop
                                 n_acc_j += 1
                             end
                         else
-                            ll_prop = _eval_pf_at_theta(th_prop, ws_w, jrng, w)
+                            ll_prop = _eval_pf_at_theta(th_prop, ws_w, j_rng, w)
                             isfinite(ll_prop) || continue
                             log_a = phi_cur * (ll_prop - ll_cur) + (lp_prop - lp_cur)
-                            if log(rand(jrng)) < log_a
+                            if log(rand(j_rng)) < log_a
                                 th_cur = th_prop; ll_cur = ll_prop; lp_cur = lp_prop
                                 n_acc_j += 1
                             end
@@ -3157,6 +3157,16 @@ function Distributions.estimate(prob::EstimationProblem, algo::SMM;
     n_st0 = size(comp0.G1, 1)
     n_shk = size(comp0.impact, 2)
     n_obs = size(comp0.Z, 1)
+    # Decide stationary Cholesky vs CRN burn-in ONCE at theta0 so rank-deficient models
+    # (jump variables with zero P_∞ eigenvalues) never flip branches on ±1e-20 noise
+    # mid-optimization and create jump discontinuities for Nelder-Mead/L-BFGS (#1063).
+    use_stationary_init = false
+    if n_st0 > 0 && maximum(abs, eigvals(Matrix{Float64}(comp0.G1))) < 1.0 - 1e-6
+        RQR0 = Matrix{Float64}(comp0.impact) * Matrix{Float64}(comp0.Q) * Matrix{Float64}(comp0.impact)'
+        P_inf0 = _dlyap(Matrix{Float64}(comp0.G1), RQR0)
+        eigs0 = eigvals(Symmetric(0.5 .* (P_inf0 .+ P_inf0')))
+        use_stationary_init = !isempty(eigs0) && eigs0[end] > 0.0 && eigs0[1] > 1e-8 * eigs0[end]
+    end
     crn_x0 = [randn(rng_eff, n_st0) for _ in 1:algo.n_sim]
     crn_burn = [randn(rng_eff, n_shk, algo.burn) for _ in 1:algo.n_sim]
     crn_shocks = [randn(rng_eff, n_shk, algo.T_sim) for _ in 1:algo.n_sim]
@@ -3199,10 +3209,10 @@ function Distributions.estimate(prob::EstimationProblem, algo::SMM;
         end
 
         n_st = size(G1_e, 1)
-        # Attempt exact stationary initial state draw x_0 ~ N(0, P_∞); fall back to burn-in if
-        # P_∞ is rank-deficient or non-stationary (both paths are CRN & Dual-differentiable; #1063).
+        # Use exact stationary initial state draw x_0 ~ N(0, P_∞) only when P_∞ is
+        # strictly positive definite at theta0 (fixed branch across θ for smooth CRN; #1063).
         Lp_init = nothing
-        if n_st == n_st0
+        if use_stationary_init && n_st == n_st0
             G1_val = Matrix{Float64}(ForwardDiff.value.(G1_e))
             if maximum(abs, eigvals(G1_val)) < 1.0 - 1e-6
                 RQR = B_e * Q_e * B_e'

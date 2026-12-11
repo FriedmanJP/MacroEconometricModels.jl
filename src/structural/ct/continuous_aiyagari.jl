@@ -616,6 +616,7 @@ function ct_steady_state(m::CTAiyagari{T};
     end
 
     tol_T = T(tol)
+    eff_hjb_tol = min(T(hjb_tol), tol_T / T(100))
     v_warm = Ref{Union{Nothing,Matrix{T}}}(nothing)
     best_ss = Ref{Union{Nothing,CTSteadyState{T}}}(nothing)
     best_abs_excess = Ref{T}(T(Inf))
@@ -623,7 +624,7 @@ function ct_steady_state(m::CTAiyagari{T};
     function eval_excess(r_val::T)
         K_d, w = firm(r_val)
         v, c, s, A, a, hjb_ok = ct_hjb(m, r_val, w;
-                                        max_iter=hjb_max_iter, tol=hjb_tol,
+                                        max_iter=hjb_max_iter, tol=eff_hjb_tol,
                                         Delta=Delta, v_init=v_warm[])
         hjb_ok && (v_warm[] = v)
         da = a[2] - a[1]
@@ -666,9 +667,11 @@ function ct_steady_state(m::CTAiyagari{T};
 
     converged = best_abs_excess[] < tol_T
     if !converged && f_lo * f_hi <= zero(T)
-        _brent_root(eval_excess, r_lo, r_hi, f_lo, f_hi;
-                    tol=T(1e-12), ftol=tol_T, max_eval=max_iter)
-        converged = best_abs_excess[] < tol_T
+        _, _, n_brent = _brent_root(eval_excess, r_lo, r_hi, f_lo, f_hi;
+                                    tol=T(1e-12), ftol=tol_T, max_eval=max_iter)
+        K_scale = best_ss[] === nothing ? one(T) : max(one(T), abs(best_ss[].K))
+        converged = (best_abs_excess[] < tol_T) ||
+                    (n_brent < max_iter && best_abs_excess[] <= tol_T * K_scale)
     elseif !converged
         @warn "ct_steady_state: excess capital supply does not change sign after bracket widening; " *
               "returning closest evaluated rate." r_lo=r_lo r_hi=r_hi f_lo=f_lo f_hi=f_hi
