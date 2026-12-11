@@ -171,7 +171,7 @@ end
 
 const _KALMAN_SMALL_DIM = 16
 
-@inline function _small_mul!(C::Matrix{T}, A::Matrix{T}, B::Matrix{T}) where {T<:AbstractFloat}
+@inline function _small_mul!(C::Matrix{T}, A::Matrix{T}, B::Matrix{T}) where {T<:Real}
     m, k_dim = size(A)
     n = size(B, 2)
     fill!(C, zero(T))
@@ -184,7 +184,7 @@ const _KALMAN_SMALL_DIM = 16
     return C
 end
 
-@inline function _small_mul_Bt!(C::Matrix{T}, A::Matrix{T}, B::Matrix{T}) where {T<:AbstractFloat}
+@inline function _small_mul_Bt!(C::Matrix{T}, A::Matrix{T}, B::Matrix{T}) where {T<:Real}
     m, k_dim = size(A)
     n = size(B, 1)
     fill!(C, zero(T))
@@ -197,7 +197,7 @@ end
     return C
 end
 
-@inline function _small_mul_vec!(y::Vector{T}, A::Matrix{T}, x::Vector{T}) where {T<:AbstractFloat}
+@inline function _small_mul_vec!(y::Vector{T}, A::Matrix{T}, x::Vector{T}) where {T<:Real}
     m, n = size(A)
     fill!(y, zero(T))
     @inbounds for j in 1:n
@@ -209,7 +209,7 @@ end
     return y
 end
 
-@inline function _small_cholesky!(L::Matrix{T}, A::Matrix{T}) where {T<:AbstractFloat}
+@inline function _small_cholesky!(L::Matrix{T}, A::Matrix{T}) where {T<:Real}
     n = size(A, 1)
     log_det = zero(T)
     @inbounds for j in 1:n
@@ -218,7 +218,8 @@ end
             ljk = L[j, k]
             s -= ljk * ljk
         end
-        if !(s > zero(T)) || !isfinite(s)
+        sv = ForwardDiff.value(s)
+        if !(sv > zero(sv)) || !isfinite(sv)
             return false, T(-Inf)
         end
         ljj = sqrt(s)
@@ -236,7 +237,7 @@ end
     return true, T(2) * log_det
 end
 
-@inline function _small_chol_solve_vec!(x::Vector{T}, L::Matrix{T}, b::Vector{T}) where {T<:AbstractFloat}
+@inline function _small_chol_solve_vec!(x::Vector{T}, L::Matrix{T}, b::Vector{T}) where {T<:Real}
     n = length(b)
     @inbounds for i in 1:n
         s = b[i]
@@ -255,7 +256,7 @@ end
     return x
 end
 
-@inline function _small_chol_rdiv!(K::Matrix{T}, PZ::Matrix{T}, L::Matrix{T}) where {T<:AbstractFloat}
+@inline function _small_chol_rdiv!(K::Matrix{T}, PZ::Matrix{T}, L::Matrix{T}) where {T<:Real}
     m, p = size(PZ)
     @inbounds for j in 1:p
         inv_ljj = one(T) / L[j, j]
@@ -285,6 +286,277 @@ end
         end
     end
     return K
+end
+
+# =============================================================================
+# Minimal State-Space Reduction (drop zero-lag jump columns; #1066)
+# =============================================================================
+
+"""
+    _reduce_state_space_minimal(ss::DSGEStateSpace{T}) -> DSGEStateSpace{T}
+
+Eliminate redundant non-predetermined (zero-lag) columns of `ss.G1` while
+preserving the exact joint Gaussian observation distribution to machine
+precision (`< 1e-12`):
+- Identifies active predetermined state indices `P = {j : any(!iszero, G1[:, j])}`.
+- If all observed jump variables `c_t` satisfy `Z_c c_t = M x_t` (zero
+  independent shock component: `M [G_xx R_x] == [Z_c G_cx Z_c R_c]`), folds
+  them into `Z_eff = Z_x + M` on the minimal `n_x`-dimensional state space.
+- Otherwise drops all unobserved zero-lag variables (`G1[:, j] == 0` and
+  `Z[:, j] == 0`), keeping only `P ∪ C_obs`.
+"""
+function _reduce_state_space_minimal(ss::DSGEStateSpace{T}) where {T<:AbstractFloat}
+    n_states = size(ss.G1, 1)
+    n_states <= 1 && return ss
+
+    # Identify active predetermined columns (columns of G1 with any nonzero entry)
+    P = Int[]
+    is_pred = falses(n_states)
+    @inbounds for j in 1:n_states
+        active = false
+        for i in 1:n_states
+            if !iszero(ss.G1[i, j])
+                active = true
+                break
+            end
+        end
+        if active
+            push!(P, j)
+            is_pred[j] = true
+        end
+    end
+    nx = length(P)
+    (nx == 0 || nx == n_states) && return ss
+
+    # Identify observed jump columns (not in P, but nonzero in Z)
+    n_obs = size(ss.Z, 1)
+    C_obs = Int[]
+    @inbounds for j in 1:n_states
+        is_pred[j] && continue
+        obs_active = false
+        for i in 1:n_obs
+            if !iszero(ss.Z[i, j])
+                obs_active = true
+                break
+            end
+        end
+        obs_active && push!(C_obs, j)
+    end
+
+    if isempty(C_obs)
+        # All observables depend strictly on P: exact drop of all non-predetermined states
+        return DSGEStateSpace{T}(
+            ss.G1[P, P], ss.impact[P, :], ss.Z[:, P], ss.d, ss.H, ss.Q)
+    end
+
+    # Test exact linear fold Z_c * c_t = M * x_t  <=>  M * [G_xx R_x] = [Z_c G_cx  Z_c R_c]
+    G_xx = ss.G1[P, P]
+    R_x = ss.impact[P, :]
+    Z_c = ss.Z[:, C_obs]
+    G_cx = ss.G1[C_obs, P]
+    R_c = ss.impact[C_obs, :]
+
+    A_P = hcat(G_xx, R_x)
+    B_obs = hcat(Z_c * G_cx, Z_c * R_c)
+    b_norm = norm(B_obs)
+    if b_norm == zero(T)
+        # Observed jumps are identically zero
+        return DSGEStateSpace{T}(G_xx, R_x, ss.Z[:, P], ss.d, ss.H, ss.Q)
+    end
+    M = try
+        Matrix{T}(B_obs / A_P)
+    catch
+        nothing
+    end
+    if M !== nothing && all(isfinite, M) &&
+       norm(M * A_P - B_obs) <= T(1e-11) * max(one(T), b_norm)
+        Z_eff = ss.Z[:, P] + M
+        return DSGEStateSpace{T}(G_xx, R_x, Z_eff, ss.d, ss.H, ss.Q)
+    end
+
+    # Fallback: keep P ∪ C_obs (still drops all unobserved zero-lag variables with zero error)
+    if nx + length(C_obs) < n_states
+        K = sort!(vcat(P, C_obs))
+        return DSGEStateSpace{T}(
+            ss.G1[K, K], ss.impact[K, :], ss.Z[:, K], ss.d, ss.H, ss.Q)
+    end
+    return ss
+end
+
+# =============================================================================
+# Chandrasekhar Recursions (Herbst 2015, JAE; #1066)
+# =============================================================================
+
+"""
+    _kalman_loglikelihood_chandrasekhar(ss, data, P0, log2pi) -> Union{Nothing,T}
+
+Evaluate the exact linear Gaussian Kalman log-likelihood via Chandrasekhar
+recursions (Morf, Sidhu & Kailath 1974; Herbst 2015, *JAE*) for stationary
+state spaces without missing data when `n_obs < n_states`. Reduces per-step
+complexity from `O(n_states^3)` to `O(n_states^2 * n_obs)` with automatic
+steady-state Riccati freeze. Returns `nothing` if a Cholesky failure requires
+fallback to the standard Riccati recursion.
+"""
+function _kalman_loglikelihood_chandrasekhar(
+    ss::DSGEStateSpace{T}, data::Matrix{T}, P0::Matrix{T}, log2pi::T
+) where {T<:AbstractFloat}
+    n_obs, T_obs = size(data)
+    n_states = size(ss.G1, 1)
+
+    x = zeros(T, n_states)
+    x_pred = zeros(T, n_states)
+    v = zeros(T, n_obs)
+    Zx = zeros(T, n_obs)
+    F_inv_v = zeros(T, n_obs)
+    Kv = zeros(T, n_states)
+
+    # t = 1 initialization from stationary P_{1|0} = P0
+    S = P0 * ss.Z'                         # n_states × n_obs
+    F = ss.Z * S + ss.H                    # n_obs × n_obs
+    @inbounds for j in 1:n_obs, i in 1:j-1
+        avg = (F[i, j] + F[j, i]) / 2
+        F[i, j] = avg
+        F[j, i] = avg
+    end
+    F_work = copy(F)
+    F_chol = cholesky!(Hermitian(F_work); check=false)
+    issuccess(F_chol) || return nothing
+    log_det_F = logdet(F_chol)
+
+    # W_1 = G1 * S_1, M_1 = -F_1^{-1}
+    W = ss.G1 * S                          # n_states × n_obs
+    M = zeros(T, n_obs, n_obs)
+    @inbounds for i in 1:n_obs
+        M[i, i] = -one(T)
+    end
+    ldiv!(F_chol, M)
+    @inbounds for j in 1:n_obs, i in 1:j-1
+        avg = (M[i, j] + M[j, i]) / 2
+        M[i, j] = avg
+        M[j, i] = avg
+    end
+
+    # Pre-allocated Chandrasekhar workspaces
+    K = Matrix{T}(undef, n_states, n_obs)
+    Kt = Matrix{T}(undef, n_obs, n_states)
+    A = Matrix{T}(undef, n_obs, n_obs)       # Z * W
+    MAt = Matrix{T}(undef, n_obs, n_obs)     # M * A'
+    AM = Matrix{T}(undef, n_obs, n_obs)      # A * M
+    W_tmp = Matrix{T}(undef, n_states, n_obs)
+    W_next = Matrix{T}(undef, n_states, n_obs)
+    dF = Matrix{T}(undef, n_obs, n_obs)
+    dS = Matrix{T}(undef, n_states, n_obs)
+
+    ll = zero(T)
+    frozen = false
+
+    @inbounds for t in 1:T_obs
+        # State prediction
+        mul!(x_pred, ss.G1, x)
+
+        # Innovation v = y_t - Z * x_pred - d
+        mul!(Zx, ss.Z, x_pred)
+        y_t = @view data[:, t]
+        for i in 1:n_obs
+            v[i] = y_t[i] - Zx[i] - ss.d[i]
+        end
+
+        # Quadratic form using current F_chol
+        copyto!(F_inv_v, v)
+        ldiv!(F_chol, F_inv_v)
+        ll += -T(0.5) * (n_obs * log2pi + log_det_F + dot(v, F_inv_v))
+
+        # Kalman gain K = S * F^{-1} = (F^{-1} * S')' (reused when Riccati is frozen)
+        if !frozen
+            for j in 1:n_states, i in 1:n_obs
+                Kt[i, j] = S[j, i]
+            end
+            ldiv!(F_chol, Kt)
+            for j in 1:n_obs, i in 1:n_states
+                K[i, j] = Kt[j, i]
+            end
+        end
+
+        # State update: x = x_pred + K * v
+        mul!(Kv, K, v)
+        for i in 1:n_states
+            x[i] = x_pred[i] + Kv[i]
+        end
+
+        (frozen || t == T_obs) && continue
+
+        # Chandrasekhar update: (S, F, W, M)_{t} -> (S, F, W, M)_{t+1}
+        mul!(A, ss.Z, W)                     # A = Z * W
+        mul!(MAt, M, A')                     # M * A'
+
+        # S_{t+1} = S_t + W_t * M_t * A_t'
+        mul!(dS, W, MAt)
+        max_ds = zero(T)
+        max_s = zero(T)
+        for j in 1:n_obs, i in 1:n_states
+            ds_ij = dS[i, j]
+            abs(ds_ij) > max_ds && (max_ds = abs(ds_ij))
+            s_new = S[i, j] + ds_ij
+            abs(s_new) > max_s && (max_s = abs(s_new))
+            S[i, j] = s_new
+        end
+
+        # F_{t+1} = F_t + A_t * M_t * A_t'
+        mul!(dF, A, MAt)
+        max_df = zero(T)
+        max_f = zero(T)
+        for j in 1:n_obs, i in 1:n_obs
+            df_ij = dF[i, j]
+            abs(df_ij) > max_df && (max_df = abs(df_ij))
+            f_new = F[i, j] + df_ij
+            abs(f_new) > max_f && (max_f = abs(f_new))
+            F[i, j] = f_new
+        end
+        for j in 1:n_obs, i in 1:j-1
+            avg = (F[i, j] + F[j, i]) / 2
+            F[i, j] = avg
+            F[j, i] = avg
+        end
+
+        # Cholesky of F_{t+1} (reused at t+1!)
+        copyto!(F_work, F)
+        F_chol = cholesky!(Hermitian(F_work); check=false)
+        issuccess(F_chol) || return nothing
+        log_det_F = logdet(F_chol)
+
+        # Check steady-state convergence: when ΔS and ΔF vanish, freeze K, F_chol, log_det_F
+        tol_s = T(1e-13) * (max_s > zero(T) ? min(one(T), max_s) : one(T))
+        tol_f = T(1e-13) * (max_f > zero(T) ? min(one(T), max_f) : one(T))
+        if t >= 2 && max_ds <= tol_s && max_df <= tol_f
+            for j in 1:n_states, i in 1:n_obs
+                Kt[i, j] = S[j, i]
+            end
+            ldiv!(F_chol, Kt)
+            for j in 1:n_obs, i in 1:n_states
+                K[i, j] = Kt[j, i]
+            end
+            frozen = true
+            continue
+        end
+
+        # W_{t+1} = G1 * (W_t - K_t * A_t)
+        copyto!(W_tmp, W)
+        mul!(W_tmp, K, A, -one(T), one(T))
+        mul!(W_next, ss.G1, W_tmp)
+        copyto!(W, W_next)
+
+        # M_{t+1} = M_t - (M_t * A_t') * F_{t+1}^{-1} * (A_t * M_t)
+        mul!(AM, A, M)
+        ldiv!(F_chol, AM)                    # AM <- F_{t+1}^{-1} * A_t * M_t
+        mul!(M, MAt, AM, -one(T), one(T))
+        for j in 1:n_obs, i in 1:j-1
+            avg = (M[i, j] + M[j, i]) / 2
+            M[i, j] = avg
+            M[j, i] = avg
+        end
+    end
+
+    return ll
 end
 
 # =============================================================================
@@ -322,152 +594,215 @@ Scalar log-likelihood (sum over t of log p(y_t | y_{1:t-1})).
   dimension for that time step (rows with NaN are dropped).
 - **Symmetry**: P is symmetrized after each update to prevent numerical drift.
 """
-function _kalman_loglikelihood(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T<:AbstractFloat}
+function _kalman_loglikelihood(ss::DSGEStateSpace{T}, data::Matrix{T};
+                               is_stationary::Union{Nothing,Bool}=nothing,
+                               chandrasekhar::Bool=false,
+                               reduce_state::Bool=true) where {T<:AbstractFloat}
     n_obs, T_obs = size(data)
     size(ss.Z, 1) == n_obs || throw(DimensionMismatch(
         "data has $n_obs rows, expected $(size(ss.Z, 1)) observables"))
-    n_states = size(ss.G1, 1)
-    size(ss.G1, 2) == n_states || throw(ArgumentError(
+    n_states_in = size(ss.G1, 1)
+    size(ss.G1, 2) == n_states_in || throw(ArgumentError(
         "G1 must be square, got $(size(ss.G1))"))
-    size(ss.impact, 1) == n_states || throw(ArgumentError(
-        "impact has $(size(ss.impact, 1)) rows, expected n_states=$n_states"))
-    size(ss.Z, 2) == n_states || throw(DimensionMismatch(
-        "Z has $(size(ss.Z, 2)) columns, expected n_states=$n_states"))
+    size(ss.impact, 1) == n_states_in || throw(ArgumentError(
+        "impact has $(size(ss.impact, 1)) rows, expected n_states=$n_states_in"))
+    size(ss.Z, 2) == n_states_in || throw(DimensionMismatch(
+        "Z has $(size(ss.Z, 2)) columns, expected n_states=$n_states_in"))
     n_shocks = size(ss.impact, 2)
     size(ss.Q) == (n_shocks, n_shocks) || throw(DimensionMismatch(
         "Q must be $(n_shocks)×$(n_shocks), got $(size(ss.Q))"))
 
-    # --- Initialization ---
-    x = zeros(T, n_states)  # initial state mean (deviation from SS = 0)
+    # Determine stationarity without full-dim eigvals when cached or after isolating active columns
+    is_stat = if is_stationary !== nothing
+        is_stationary
+    else
+        # Non-zero eigenvalues of G1 depend solely on columns of G1 that are nonzero
+        P_eig = Int[]
+        @inbounds for j in 1:n_states_in
+            for i in 1:n_states_in
+                if !iszero(ss.G1[i, j])
+                    push!(P_eig, j)
+                    break
+                end
+            end
+        end
+        if isempty(P_eig)
+            true
+        elseif length(P_eig) < n_states_in
+            maximum(abs, eigvals(ss.G1[P_eig, P_eig])) < one(T) - T(1e-6)
+        else
+            maximum(abs, eigvals(ss.G1)) < one(T) - T(1e-6)
+        end
+    end
 
-    # Stationary covariance via Lyapunov equation; eigenvalue-partitioned diffuse
-    # initialization for unit roots (never a silent P0=10I; non-stability errors propagate).
+    # Reduce stationary state space to minimal predetermined states when exact (#1066)
+    ss_eff = (reduce_state && is_stat) ? _reduce_state_space_minimal(ss) : ss
+    n_states = size(ss_eff.G1, 1)
+
+    # --- Initialization ---
+    x = zeros(T, n_states)
+
     use_small = (n_states <= _KALMAN_SMALL_DIM) && (n_obs <= _KALMAN_SMALL_DIM) &&
                 (n_shocks <= _KALMAN_SMALL_DIM)
     RQR = if use_small
         RQ = Matrix{T}(undef, n_states, n_shocks)
-        _small_mul!(RQ, ss.impact, ss.Q)
+        _small_mul!(RQ, ss_eff.impact, ss_eff.Q)
         out = Matrix{T}(undef, n_states, n_states)
-        _small_mul_Bt!(out, RQ, ss.impact)
+        _small_mul_Bt!(out, RQ, ss_eff.impact)
         out
     else
-        ss.impact * ss.Q * ss.impact'
+        ss_eff.impact * ss_eff.Q * ss_eff.impact'
     end
-    P = if maximum(abs, eigvals(ss.G1)) >= one(T) - T(1e-6)
-        _diffuse_initial_covariance(ss.G1, RQR)
+    P = if !is_stat
+        _diffuse_initial_covariance(ss_eff.G1, RQR)
     else
-        _dlyap(ss.G1, RQR)
+        _dlyap(ss_eff.G1, RQR)
+    end
+
+    has_nan = any(isnan, data)
+    log2pi = T(log(2 * T(pi)))
+
+    # Optional Chandrasekhar recursions (Herbst 2015, JAE): O(n_x^2 * n_obs) when n_obs < n_states
+    if chandrasekhar && !has_nan && is_stat && n_obs < n_states && T_obs >= 2
+        ll_ch = _kalman_loglikelihood_chandrasekhar(ss_eff, data, P, log2pi)
+        ll_ch !== nothing && return ll_ch
     end
 
     # --- Pre-allocate workspace (zero inner-loop allocation for full obs) ---
-    # Prediction step
     x_pred = zeros(T, n_states)
     P_pred = zeros(T, n_states, n_states)
-    G1P    = zeros(T, n_states, n_states)  # G1 * P
+    G1P    = zeros(T, n_states, n_states)
 
-    # Innovation
-    v = zeros(T, n_obs)          # innovation y_t - Z*x_pred - d
-    Zx = zeros(T, n_obs)        # Z * x_pred
+    v = zeros(T, n_obs)
+    Zx = zeros(T, n_obs)
 
-    # Innovation covariance F = Z * P_pred * Z' + H
     F = zeros(T, n_obs, n_obs)
-    F_L = zeros(T, n_obs, n_obs)        # lower Cholesky factor for small-matrix path
-    ZP = zeros(T, n_obs, n_states)   # Z * P_pred
-    PZ = zeros(T, n_states, n_obs)   # P_pred * Z'
+    F_work = zeros(T, n_obs, n_obs)
+    F_L = zeros(T, n_obs, n_obs)
+    ZP = zeros(T, n_obs, n_states)
+    PZ = zeros(T, n_states, n_obs)
 
-    # Kalman gain K = P_pred * Z' * F^{-1}
     K = zeros(T, n_states, n_obs)
-    F_inv = zeros(T, n_obs, n_obs)
+    Kt = zeros(T, n_obs, n_states)
     F_inv_v = zeros(T, n_obs)
 
-    # Update temporaries
-    Kv = zeros(T, n_states)     # K * v
-    KZP = zeros(T, n_states, n_states)  # K * Z * P_pred
-
-    # Check if data has any NaN
-    has_nan = any(isnan, data)
+    Kv = zeros(T, n_states)
+    KZP = zeros(T, n_states, n_states)
 
     ll = zero(T)
-    log2pi = T(log(2 * T(pi)))
+    riccati_frozen = false
+    frozen_log_det_F = zero(T)
+    frozen_F_chol = nothing
 
     @inbounds for t in 1:T_obs
+        if riccati_frozen
+            # --- Steady-state Riccati fast path: O(n_states^2) per period (#1066) ---
+            if use_small
+                _small_mul_vec!(x_pred, ss_eff.G1, x)
+                _small_mul_vec!(Zx, ss_eff.Z, x_pred)
+                y_t = @view data[:, t]
+                for i in 1:n_obs
+                    v[i] = y_t[i] - Zx[i] - ss_eff.d[i]
+                end
+                _small_chol_solve_vec!(F_inv_v, F_L, v)
+                quad = zero(T)
+                @simd for i in 1:n_obs
+                    quad += v[i] * F_inv_v[i]
+                end
+                ll += -T(0.5) * (n_obs * log2pi + frozen_log_det_F + quad)
+                _small_mul_vec!(Kv, K, v)
+                @simd for i in 1:n_states
+                    x[i] = x_pred[i] + Kv[i]
+                end
+            else
+                mul!(x_pred, ss_eff.G1, x)
+                mul!(Zx, ss_eff.Z, x_pred)
+                y_t = @view data[:, t]
+                for i in 1:n_obs
+                    v[i] = y_t[i] - Zx[i] - ss_eff.d[i]
+                end
+                copyto!(F_inv_v, v)
+                ldiv!(frozen_F_chol, F_inv_v)
+                ll += -T(0.5) * (n_obs * log2pi + frozen_log_det_F + dot(v, F_inv_v))
+                mul!(Kv, K, v)
+                for i in 1:n_states
+                    x[i] = x_pred[i] + Kv[i]
+                end
+            end
+            continue
+        end
+
         # --- Prediction step ---
         if use_small
-            _small_mul_vec!(x_pred, ss.G1, x)
-            _small_mul!(G1P, ss.G1, P)
-            _small_mul_Bt!(P_pred, G1P, ss.G1)
+            _small_mul_vec!(x_pred, ss_eff.G1, x)
+            _small_mul!(G1P, ss_eff.G1, P)
+            _small_mul_Bt!(P_pred, G1P, ss_eff.G1)
         else
-            mul!(x_pred, ss.G1, x)
-            mul!(G1P, ss.G1, P)
-            mul!(P_pred, G1P, ss.G1')
+            mul!(x_pred, ss_eff.G1, x)
+            mul!(G1P, ss_eff.G1, P)
+            mul!(P_pred, G1P, ss_eff.G1')
         end
-        @inbounds for j in 1:n_states, i in 1:n_states
+        for j in 1:n_states, i in 1:n_states
             P_pred[i, j] += RQR[i, j]
         end
+        for j in 1:n_states, i in 1:j-1
+            avg = (P_pred[i, j] + P_pred[j, i]) / 2
+            P_pred[i, j] = avg
+            P_pred[j, i] = avg
+        end
 
-        # Get observation for this time step
         y_t = @view data[:, t]
 
-        # Check for missing data in this period
         if has_nan && any(isnan, y_t)
             # --- Partial observation path ---
             obs_mask = .!isnan.(y_t)
             n_obs_t = count(obs_mask)
 
             if n_obs_t == 0
-                # All missing: just propagate prediction, no likelihood contribution
                 copyto!(x, x_pred)
                 copyto!(P, P_pred)
                 continue
             end
 
-            # Extract observed subset
             obs_idx = findall(obs_mask)
-            Z_t = ss.Z[obs_idx, :]
-            d_t = ss.d[obs_idx]
-            H_t = ss.H[obs_idx, obs_idx]
+            Z_t = ss_eff.Z[obs_idx, :]
+            d_t = ss_eff.d[obs_idx]
+            H_t = ss_eff.H[obs_idx, obs_idx]
             y_obs = y_t[obs_idx]
 
-            # Innovation
             v_t = y_obs - Z_t * x_pred - d_t
+            ZP_t = Z_t * P_pred
+            F_t = ZP_t * Z_t' + H_t
+            F_t = (F_t + F_t') / 2
 
-            # Innovation covariance
-            F_t = Z_t * P_pred * Z_t' + H_t
-            F_t = (F_t + F_t') / 2  # symmetrize
-
-            # Log-likelihood contribution
             F_chol = cholesky(Hermitian(F_t); check=false)
             if !issuccess(F_chol)
-                # Fallback: add jitter
                 F_t += T(1e-8) * I
                 F_chol = cholesky(Hermitian(F_t))
             end
             log_det_F = logdet(F_chol)
-            F_inv_t = inv(F_chol)
-            F_inv_v_t = F_inv_t * v_t
+            F_inv_v_t = F_chol \ v_t
 
             ll += -T(0.5) * (n_obs_t * log2pi + log_det_F + dot(v_t, F_inv_v_t))
 
-            # Kalman gain
-            K_t = P_pred * Z_t' * F_inv_t
+            K_t = Matrix{T}((F_chol \ ZP_t)')
 
-            # Update
             x .= x_pred .+ K_t * v_t
-            P .= P_pred .- K_t * Z_t * P_pred
-            P .= (P .+ P') ./ 2  # symmetrize
+            P .= P_pred .- K_t * ZP_t
+            P .= (P .+ P') ./ 2
         elseif use_small
             # --- Lock-free pure-Julia small-matrix full observation path (#947) ---
-            _small_mul_vec!(Zx, ss.Z, x_pred)
-            @inbounds for i in 1:n_obs
-                v[i] = y_t[i] - Zx[i] - ss.d[i]
+            _small_mul_vec!(Zx, ss_eff.Z, x_pred)
+            for i in 1:n_obs
+                v[i] = y_t[i] - Zx[i] - ss_eff.d[i]
             end
 
-            _small_mul!(ZP, ss.Z, P_pred)
-            _small_mul_Bt!(F, ZP, ss.Z)
-            @inbounds for j in 1:n_obs, i in 1:n_obs
-                F[i, j] += ss.H[i, j]
+            _small_mul!(ZP, ss_eff.Z, P_pred)
+            _small_mul_Bt!(F, ZP, ss_eff.Z)
+            for j in 1:n_obs, i in 1:n_obs
+                F[i, j] += ss_eff.H[i, j]
             end
-            @inbounds for j in 1:n_obs, i in 1:j-1
+            for j in 1:n_obs, i in 1:j-1
                 avg = (F[i, j] + F[j, i]) / 2
                 F[i, j] = avg
                 F[j, i] = avg
@@ -475,7 +810,7 @@ function _kalman_loglikelihood(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T<
 
             ok, log_det_F = _small_cholesky!(F_L, F)
             if !ok
-                @inbounds for i in 1:n_obs
+                for i in 1:n_obs
                     F[i, i] += T(1e-8)
                 end
                 ok, log_det_F = _small_cholesky!(F_L, F)
@@ -488,91 +823,113 @@ function _kalman_loglikelihood(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T<
 
             _small_chol_solve_vec!(F_inv_v, F_L, v)
             quad = zero(T)
-            @inbounds @simd for i in 1:n_obs
+            @simd for i in 1:n_obs
                 quad += v[i] * F_inv_v[i]
             end
             ll += -T(0.5) * (n_obs * log2pi + log_det_F + quad)
 
-            # Kalman gain: PZ = P_pred * Z', K = PZ * F^{-1}
-            _small_mul_Bt!(PZ, P_pred, ss.Z)
+            _small_mul_Bt!(PZ, P_pred, ss_eff.Z)
             _small_chol_rdiv!(K, PZ, F_L)
 
-            # State update: x = x_pred + K * v
             _small_mul_vec!(Kv, K, v)
-            @inbounds @simd for i in 1:n_states
+            @simd for i in 1:n_states
                 x[i] = x_pred[i] + Kv[i]
             end
 
-            # Covariance update: P = P_pred - K * ZP
             _small_mul!(KZP, K, ZP)
-            @inbounds for j in 1:n_states, i in 1:n_states
-                P[i, j] = P_pred[i, j] - KZP[i, j]
+            max_pdiff = zero(T)
+            max_pabs = zero(T)
+            for j in 1:n_states, i in 1:n_states
+                p_new = P_pred[i, j] - KZP[i, j]
+                diff = abs(p_new - P[i, j])
+                diff > max_pdiff && (max_pdiff = diff)
+                ap = abs(p_new)
+                ap > max_pabs && (max_pabs = ap)
+                P[i, j] = p_new
             end
-            @inbounds for j in 1:n_states, i in 1:j-1
+            for j in 1:n_states, i in 1:j-1
                 avg = (P[i, j] + P[j, i]) / 2
                 P[i, j] = avg
                 P[j, i] = avg
             end
+
+            if !has_nan && t >= 2
+                tol_p = max_pabs > zero(T) ? T(1e-13) * min(one(T), max_pabs) : T(1e-13)
+                if max_pdiff <= tol_p
+                    riccati_frozen = true
+                    frozen_log_det_F = log_det_F
+                end
+            end
         else
-            # --- Full observation path (BLAS/LAPACK for larger systems) ---
-
-            # Innovation: v = y_t - Z * x_pred - d
-            mul!(Zx, ss.Z, x_pred)
-            @inbounds for i in 1:n_obs
-                v[i] = y_t[i] - Zx[i] - ss.d[i]
+            # --- Full observation path (BLAS/LAPACK, triangular solves — zero inv(F_chol); #1066) ---
+            mul!(Zx, ss_eff.Z, x_pred)
+            for i in 1:n_obs
+                v[i] = y_t[i] - Zx[i] - ss_eff.d[i]
             end
 
-            # Innovation covariance: F = Z * P_pred * Z' + H
-            mul!(ZP, ss.Z, P_pred)
-            mul!(F, ZP, ss.Z')
-            @inbounds for j in 1:n_obs, i in 1:n_obs
-                F[i, j] += ss.H[i, j]
+            mul!(ZP, ss_eff.Z, P_pred)
+            mul!(F, ZP, ss_eff.Z')
+            for j in 1:n_obs, i in 1:n_obs
+                F[i, j] += ss_eff.H[i, j]
             end
-            # Symmetrize F
-            @inbounds for j in 1:n_obs, i in 1:j-1
+            for j in 1:n_obs, i in 1:j-1
                 avg = (F[i, j] + F[j, i]) / 2
                 F[i, j] = avg
                 F[j, i] = avg
             end
 
-            # Cholesky of F for stable inversion + log determinant
-            F_chol = cholesky(Hermitian(F); check=false)
+            copyto!(F_work, F)
+            F_chol = cholesky!(Hermitian(F_work); check=false)
             if !issuccess(F_chol)
-                @inbounds for i in 1:n_obs
+                for i in 1:n_obs
                     F[i, i] += T(1e-8)
                 end
-                F_chol = cholesky(Hermitian(F))
+                copyto!(F_work, F)
+                F_chol = cholesky!(Hermitian(F_work))
             end
             log_det_F = logdet(F_chol)
-            # F_inv = inv(F_chol) into pre-allocated buffer
-            copyto!(F_inv, inv(F_chol))
 
-            # F_inv * v
-            mul!(F_inv_v, F_inv, v)
-
-            # Log-likelihood contribution
+            # In-place triangular solve: F_inv_v = F^{-1} v
+            copyto!(F_inv_v, v)
+            ldiv!(F_chol, F_inv_v)
             ll += -T(0.5) * (n_obs * log2pi + log_det_F + dot(v, F_inv_v))
 
-            # Kalman gain: K = P_pred * Z' * F_inv
-            mul!(PZ, P_pred, ss.Z')
-            mul!(K, PZ, F_inv)
+            # Kalman gain: K = P_pred * Z' * F^{-1} = (F^{-1} * Z * P_pred)' via in-place ldiv!
+            copyto!(Kt, ZP)
+            ldiv!(F_chol, Kt)
+            for j in 1:n_obs, i in 1:n_states
+                K[i, j] = Kt[j, i]
+            end
 
-            # State update: x = x_pred + K * v
             mul!(Kv, K, v)
-            @inbounds for i in 1:n_states
+            for i in 1:n_states
                 x[i] = x_pred[i] + Kv[i]
             end
 
-            # Covariance update: P = P_pred - K * Z * P_pred
-            mul!(KZP, K, ZP)   # K * (Z * P_pred) — ZP already computed above
-            @inbounds for j in 1:n_states, i in 1:n_states
-                P[i, j] = P_pred[i, j] - KZP[i, j]
+            mul!(KZP, K, ZP)
+            max_pdiff = zero(T)
+            max_pabs = zero(T)
+            for j in 1:n_states, i in 1:n_states
+                p_new = P_pred[i, j] - KZP[i, j]
+                diff = abs(p_new - P[i, j])
+                diff > max_pdiff && (max_pdiff = diff)
+                ap = abs(p_new)
+                ap > max_pabs && (max_pabs = ap)
+                P[i, j] = p_new
             end
-            # Symmetrize P
-            @inbounds for j in 1:n_states, i in 1:j-1
+            for j in 1:n_states, i in 1:j-1
                 avg = (P[i, j] + P[j, i]) / 2
                 P[i, j] = avg
                 P[j, i] = avg
+            end
+
+            if !has_nan && t >= 2
+                tol_p = max_pabs > zero(T) ? T(1e-13) * min(one(T), max_pabs) : T(1e-13)
+                if max_pdiff <= tol_p
+                    riccati_frozen = true
+                    frozen_log_det_F = log_det_F
+                    frozen_F_chol = F_chol
+                end
             end
         end
     end
@@ -581,15 +938,204 @@ function _kalman_loglikelihood(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T<
 end
 
 # =============================================================================
-# Dual-Compatible Generic Linear Gaussian Kalman Kernel & State-Space Adapters
+# Single-Schur Real Bartels-Stewart Helper & Dual-Compatible Kalman Kernel
 # =============================================================================
+
+"""
+    _schur_blocks(S::Matrix{T}) -> Vector{Tuple{Int,Int}}
+
+Identify the `(start_idx, block_size)` (1×1 or 2×2) diagonal blocks of a real
+quasi-upper-triangular Schur matrix `S`.
+"""
+function _schur_blocks(S::Matrix{T}) where {T<:AbstractFloat}
+    n = size(S, 1)
+    blocks = Tuple{Int,Int}[]
+    sizehint!(blocks, n)
+    i = 1
+    @inbounds while i <= n
+        if i < n && !iszero(S[i + 1, i])
+            push!(blocks, (i, 2))
+            i += 2
+        else
+            push!(blocks, (i, 1))
+            i += 1
+        end
+    end
+    return blocks
+end
+
+"""
+    _solve_dlyap_real_schur!(Y, S, blocks, C, U_q, SU_q, M4, b4; pivot_tol=1e-12) -> Bool
+
+Solve `Y - S * Y * S' = C` in-place for real quasi-upper-triangular `S` and
+symmetric `C` via real Bartels-Stewart back-substitution (`O(n^3)`). Returns
+`false` if any 1×1, 2×2, or 4×4 diagonal block is near-singular.
+"""
+function _solve_dlyap_real_schur!(
+    Y::Matrix{T},
+    S::Matrix{T},
+    blocks::Vector{Tuple{Int,Int}},
+    C::Matrix{T},
+    U_q::Matrix{T},
+    SU_q::Matrix{T},
+    M4::Matrix{T},
+    b4::Vector{T};
+    pivot_tol::T=T(1e-12),
+) where {T<:AbstractFloat}
+    n = size(S, 1)
+    m = length(blocks)
+    fill!(Y, zero(T))
+
+    @inbounds for q in m:-1:1
+        jq, sq = blocks[q]
+        q_end = jq + sq - 1
+
+        # Compute B_q = C[:, jq:q_end] + S * (Y[:, (q_end+1):n] * S[jq:q_end, (q_end+1):n]')
+        if q_end < n
+            Uq_v = @view U_q[:, 1:sq]
+            SUq_v = @view SU_q[:, 1:sq]
+            mul!(Uq_v, @view(Y[:, (q_end + 1):n]), transpose(@view(S[jq:q_end, (q_end + 1):n])))
+            mul!(SUq_v, S, Uq_v)
+            for b in 1:sq, i in 1:n
+                SU_q[i, b] += C[i, jq + b - 1]
+            end
+        else
+            for b in 1:sq, i in 1:n
+                SU_q[i, b] = C[i, jq + b - 1]
+            end
+        end
+
+        for p in q:-1:1
+            ip, sp = blocks[p]
+            p_end = ip + sp - 1
+
+            # rhs = B_q[ip:p_end, 1:sq] + (S[ip:p_end, (p_end+1):n] * Y[(p_end+1):n, jq:q_end]) * S_qq'
+            if sp == 1 && sq == 1
+                r11 = SU_q[ip, 1]
+                if p_end < n
+                    acc = zero(T)
+                    for k in (p_end + 1):n
+                        acc += S[ip, k] * Y[k, jq]
+                    end
+                    r11 += acc * S[jq, jq]
+                end
+                denom = one(T) - S[ip, ip] * S[jq, jq]
+                abs(denom) <= pivot_tol && return false
+                y11 = r11 / denom
+                Y[ip, jq] = y11
+                p < q && (Y[jq, ip] = y11)
+
+            elseif sp == 2 && sq == 1
+                r1 = SU_q[ip, 1]
+                r2 = SU_q[ip + 1, 1]
+                sqq = S[jq, jq]
+                if p_end < n
+                    t1 = zero(T); t2 = zero(T)
+                    for k in (p_end + 1):n
+                        yk = Y[k, jq]
+                        t1 += S[ip, k] * yk
+                        t2 += S[ip + 1, k] * yk
+                    end
+                    r1 += t1 * sqq
+                    r2 += t2 * sqq
+                end
+                m11 = one(T) - sqq * S[ip, ip]
+                m12 = -sqq * S[ip, ip + 1]
+                m21 = -sqq * S[ip + 1, ip]
+                m22 = one(T) - sqq * S[ip + 1, ip + 1]
+                det2 = m11 * m22 - m12 * m21
+                abs(det2) <= pivot_tol && return false
+                inv_d = one(T) / det2
+                y1 = (m22 * r1 - m12 * r2) * inv_d
+                y2 = (-m21 * r1 + m11 * r2) * inv_d
+                Y[ip, jq] = y1
+                Y[ip + 1, jq] = y2
+                if p < q
+                    Y[jq, ip] = y1
+                    Y[jq, ip + 1] = y2
+                end
+
+            elseif sp == 1 && sq == 2
+                r1 = SU_q[ip, 1]
+                r2 = SU_q[ip, 2]
+                if p_end < n
+                    t1 = zero(T); t2 = zero(T)
+                    for k in (p_end + 1):n
+                        sik = S[ip, k]
+                        t1 += sik * Y[k, jq]
+                        t2 += sik * Y[k, jq + 1]
+                    end
+                    r1 += t1 * S[jq, jq] + t2 * S[jq, jq + 1]
+                    r2 += t1 * S[jq + 1, jq] + t2 * S[jq + 1, jq + 1]
+                end
+                spp = S[ip, ip]
+                m11 = one(T) - spp * S[jq, jq]
+                m12 = -spp * S[jq, jq + 1]
+                m21 = -spp * S[jq + 1, jq]
+                m22 = one(T) - spp * S[jq + 1, jq + 1]
+                det2 = m11 * m22 - m12 * m21
+                abs(det2) <= pivot_tol && return false
+                inv_d = one(T) / det2
+                y1 = (m22 * r1 - m12 * r2) * inv_d
+                y2 = (-m21 * r1 + m11 * r2) * inv_d
+                Y[ip, jq] = y1
+                Y[ip, jq + 1] = y2
+                if p < q
+                    Y[jq, ip] = y1
+                    Y[jq + 1, ip] = y2
+                end
+
+            else # sp == 2 && sq == 2
+                r11 = SU_q[ip, 1];     r12 = SU_q[ip, 2]
+                r21 = SU_q[ip + 1, 1]; r22 = SU_q[ip + 1, 2]
+                q11 = S[jq, jq];       q12 = S[jq, jq + 1]
+                q21 = S[jq + 1, jq];   q22 = S[jq + 1, jq + 1]
+                if p_end < n
+                    t11 = zero(T); t12 = zero(T); t21 = zero(T); t22 = zero(T)
+                    for k in (p_end + 1):n
+                        s1k = S[ip, k]; s2k = S[ip + 1, k]
+                        yk1 = Y[k, jq]; yk2 = Y[k, jq + 1]
+                        t11 += s1k * yk1; t12 += s1k * yk2
+                        t21 += s2k * yk1; t22 += s2k * yk2
+                    end
+                    r11 += t11 * q11 + t12 * q12
+                    r12 += t11 * q21 + t12 * q22
+                    r21 += t21 * q11 + t22 * q12
+                    r22 += t21 * q21 + t22 * q22
+                end
+                p11 = S[ip, ip];       p12 = S[ip, ip + 1]
+                p21 = S[ip + 1, ip];   p22 = S[ip + 1, ip + 1]
+                # I_4 - kron(S_qq, S_pp)
+                M4[1, 1] = one(T) - q11 * p11; M4[1, 2] = -q11 * p12; M4[1, 3] = -q12 * p11; M4[1, 4] = -q12 * p12
+                M4[2, 1] = -q11 * p21; M4[2, 2] = one(T) - q11 * p22; M4[2, 3] = -q12 * p21; M4[2, 4] = -q12 * p22
+                M4[3, 1] = -q21 * p11; M4[3, 2] = -q21 * p12; M4[3, 3] = one(T) - q22 * p11; M4[3, 4] = -q22 * p12
+                M4[4, 1] = -q21 * p21; M4[4, 2] = -q21 * p22; M4[4, 3] = -q22 * p21; M4[4, 4] = one(T) - q22 * p22
+                b4[1] = r11; b4[2] = r21; b4[3] = r12; b4[4] = r22
+                F4 = lu!(M4; check=false)
+                issuccess(F4) || return false
+                for d_i in 1:4
+                    abs(F4.factors[d_i, d_i]) <= pivot_tol && return false
+                end
+                ldiv!(F4, b4)
+                Y[ip, jq] = b4[1];     Y[ip + 1, jq] = b4[2]
+                Y[ip, jq + 1] = b4[3]; Y[ip + 1, jq + 1] = b4[4]
+                if p < q
+                    Y[jq, ip] = b4[1];     Y[jq, ip + 1] = b4[2]
+                    Y[jq + 1, ip] = b4[3]; Y[jq + 1, ip + 1] = b4[4]
+                end
+            end
+        end
+    end
+    return true
+end
 
 """
     _dlyap_generic(A, Qm) -> Matrix
 
 Discrete Lyapunov solver `P = A * P * A' + Qm` supporting both `AbstractFloat`
 (delegating to `_dlyap`) and `ForwardDiff.Dual` (via exact implicit differentiation
-of `P - A * P * A' = Qm`: `dP - A * dP * A' = dQm + dA * P * A' + A * P * dA'`).
+of `P - A * P * A' = Qm`: `dP - A * dP * A' = dQm + dA * P * A' + A * P * dA'`,
+factoring real Schur `schur(A0)` ONCE across primal `P0` and all `N` partials; #1066).
 """
 function _dlyap_generic(A::AbstractMatrix{T}, Qm::AbstractMatrix{T}) where {T<:AbstractFloat}
     return _dlyap(Matrix{T}(A), Matrix{T}(Qm))
@@ -600,17 +1146,90 @@ function _dlyap_generic(A::AbstractMatrix{D}, Qm::AbstractMatrix{D}) where {D<:F
     T = ForwardDiff.valtype(D)
     Tag = ForwardDiff.tagtype(D)
     N = ForwardDiff.npartials(D)
-    A0 = ForwardDiff.value.(A)
-    Q0 = ForwardDiff.value.(Qm)
-    P0 = _dlyap(Matrix{T}(A0), Matrix{T}(Q0))
-    dP = Vector{Matrix{T}}(undef, N)
-    for k in 1:N
-        dAk = Matrix{T}(ForwardDiff.partials.(A, k))
-        dQk = Matrix{T}(ForwardDiff.partials.(Qm, k))
-        rhs = dQk + dAk * P0 * A0' + A0 * P0 * dAk'
-        rhs = (rhs + rhs') / 2
-        dP[k] = _dlyap(Matrix{T}(A0), rhs)
+    A0 = Matrix{T}(ForwardDiff.value.(A))
+    Q0 = Matrix{T}(ForwardDiff.value.(Qm))
+
+    # Factor real Schur of A0 ONCE for P0 and all N partials (#1066)
+    SA = try
+        schur(A0)
+    catch
+        nothing
     end
+
+    local P0::Matrix{T}
+    dP = Vector{Matrix{T}}(undef, N)
+
+    if SA !== nothing
+        S = Matrix{T}(SA.T)
+        U = Matrix{T}(SA.Z)
+        blocks = _schur_blocks(S)
+        C_buf = Matrix{T}(undef, n, n)
+        Y_buf = Matrix{T}(undef, n, n)
+        Tmp_buf = Matrix{T}(undef, n, n)
+        U_q = Matrix{T}(undef, n, 2)
+        SU_q = Matrix{T}(undef, n, 2)
+        M4 = Matrix{T}(undef, 4, 4)
+        b4 = Vector{T}(undef, 4)
+
+        function _solve_with_schur(rhs::Matrix{T})
+            mul!(Tmp_buf, U', rhs)
+            mul!(C_buf, Tmp_buf, U)
+            @inbounds for j in 1:n, i in 1:j-1
+                avg = (C_buf[i, j] + C_buf[j, i]) / 2
+                C_buf[i, j] = avg
+                C_buf[j, i] = avg
+            end
+            ok = _solve_dlyap_real_schur!(Y_buf, S, blocks, C_buf, U_q, SU_q, M4, b4)
+            if ok
+                mul!(Tmp_buf, U, Y_buf)
+                res = Tmp_buf * U'
+                @inbounds for j in 1:n, i in 1:j-1
+                    avg = (res[i, j] + res[j, i]) / 2
+                    res[i, j] = avg
+                    res[j, i] = avg
+                end
+                if all(isfinite, res)
+                    return res
+                end
+            end
+            return _dlyap(A0, rhs)
+        end
+
+        P0 = _solve_with_schur(Q0)
+        P0A0t = P0 * A0'
+        dAk = Matrix{T}(undef, n, n)
+        rhs_buf = Matrix{T}(undef, n, n)
+        dAP = Matrix{T}(undef, n, n)
+
+        for k in 1:N
+            @inbounds for j in 1:n, i in 1:n
+                dAk[i, j] = T(ForwardDiff.partials(A[i, j], k))
+                rhs_buf[i, j] = T(ForwardDiff.partials(Qm[i, j], k))
+            end
+            mul!(dAP, dAk, P0A0t)
+            @inbounds for j in 1:n, i in 1:n
+                rhs_buf[i, j] += dAP[i, j] + dAP[j, i]
+            end
+            @inbounds for j in 1:n, i in 1:j-1
+                avg = (rhs_buf[i, j] + rhs_buf[j, i]) / 2
+                rhs_buf[i, j] = avg
+                rhs_buf[j, i] = avg
+            end
+            dP[k] = _solve_with_schur(rhs_buf)
+        end
+    else
+        P0 = _dlyap(A0, Q0)
+        P0A0t = P0 * A0'
+        for k in 1:N
+            dAk = Matrix{T}(ForwardDiff.partials.(A, k))
+            dQk = Matrix{T}(ForwardDiff.partials.(Qm, k))
+            dAP = dAk * P0A0t
+            rhs = dQk + dAP + dAP'
+            rhs = (rhs + rhs') / 2
+            dP[k] = _dlyap(A0, rhs)
+        end
+    end
+
     out = Matrix{D}(undef, n, n)
     @inbounds for j in 1:n, i in 1:n
         pt = ForwardDiff.Partials{N,T}(ntuple(k -> dP[k][i, j], Val(N)))
@@ -620,26 +1239,30 @@ function _dlyap_generic(A::AbstractMatrix{D}, Qm::AbstractMatrix{D}) where {D<:F
 end
 
 """
-    _kalman_loglikelihood_generic(G1, impact, Z, d, H, Q, data) -> Real
+    _kalman_loglikelihood_generic(G1, impact, Z, d, H, Q, data;
+                                  is_stationary=nothing) -> Real
 
 Generic prediction-error-decomposition Kalman log-likelihood over `T<:Real`
 (including `ForwardDiff.Dual` for exact parameter AD in `posterior_mode` and
 `identify`), sharing the exact Lyapunov stationary initialization and NaN
-missing-data semantics of [`_kalman_loglikelihood`](@ref).
+missing-data semantics of [`_kalman_loglikelihood`](@ref). Uses in-place
+Cholesky factorization (`_small_cholesky!`), triangular solves, and
+pre-allocated Dual workspaces (`#1066`).
 """
 function _kalman_loglikelihood_generic(G1::AbstractMatrix, impact::AbstractMatrix,
                                        Z::AbstractMatrix, d::AbstractVector,
                                        H::AbstractMatrix, Q::AbstractMatrix,
-                                       data::AbstractMatrix)
+                                       data::AbstractMatrix;
+                                       is_stationary::Union{Nothing,Bool}=nothing)
     T = promote_type(eltype(G1), eltype(impact), eltype(Z), eltype(d),
                      eltype(H), eltype(Q), float(eltype(data)))
     if T <: AbstractFloat
         ss = DSGEStateSpace{T}(Matrix{T}(G1), Matrix{T}(impact), Matrix{T}(Z),
                                Vector{T}(d), Matrix{T}(H), Matrix{T}(Q))
-        return _kalman_loglikelihood(ss, Matrix{T}(data))
+        return _kalman_loglikelihood(ss, Matrix{T}(data); is_stationary=is_stationary)
     end
 
-    # Dual / generic Real path
+    # Dual / generic Real path with pre-allocated workspaces & in-place Cholesky (#1066)
     G1_T = Matrix{T}(G1)
     R_T = Matrix{T}(impact)
     Z_T = Matrix{T}(Z)
@@ -648,62 +1271,191 @@ function _kalman_loglikelihood_generic(G1::AbstractMatrix, impact::AbstractMatri
     Q_T = Matrix{T}(Q)
 
     n_obs, T_obs = size(data)
+    n_states_in = size(G1_T, 1)
+
+    # Drop strictly zero (value AND all partials == 0) unobserved columns exactly
+    keep_idx = Int[]
+    @inbounds for j in 1:n_states_in
+        active = false
+        for i in 1:n_states_in
+            if !iszero(G1_T[i, j])
+                active = true
+                break
+            end
+        end
+        if !active
+            for i in 1:n_obs
+                if !iszero(Z_T[i, j])
+                    active = true
+                    break
+                end
+            end
+        end
+        active && push!(keep_idx, j)
+    end
+    if !isempty(keep_idx) && length(keep_idx) < n_states_in
+        G1_T = G1_T[keep_idx, keep_idx]
+        R_T = R_T[keep_idx, :]
+        Z_T = Z_T[:, keep_idx]
+    end
+
     n_states = size(G1_T, 1)
     RQR = R_T * Q_T * R_T'
-    G1_val = ForwardDiff.value.(G1_T)
-    P = if maximum(abs, eigvals(Matrix{Float64}(G1_val))) >= 1.0 - 1e-6
-        T.(_diffuse_initial_covariance(Matrix{Float64}(G1_val),
+    G1_val = Matrix{Float64}(ForwardDiff.value.(G1_T))
+    is_stat = is_stationary !== nothing ? is_stationary :
+              (maximum(abs, eigvals(G1_val)) < 1.0 - 1e-6)
+    P = if !is_stat
+        T.(_diffuse_initial_covariance(G1_val,
                                        Matrix{Float64}(ForwardDiff.value.(RQR))))
     else
         _dlyap_generic(G1_T, RQR)
     end
+
+    # Pre-allocate Dual workspaces (zero inner-loop matrix allocations on full-obs path)
     x = zeros(T, n_states)
+    x_pred = zeros(T, n_states)
+    P_pred = zeros(T, n_states, n_states)
+    G1P = zeros(T, n_states, n_states)
+    v = zeros(T, n_obs)
+    Zx = zeros(T, n_obs)
+    F = zeros(T, n_obs, n_obs)
+    F_L = zeros(T, n_obs, n_obs)
+    ZP = zeros(T, n_obs, n_states)
+    PZ = zeros(T, n_states, n_obs)
+    K = zeros(T, n_states, n_obs)
+    F_inv_v = zeros(T, n_obs)
+    Kv = zeros(T, n_states)
+    KZP = zeros(T, n_states, n_states)
+
     ll = zero(T)
     log2pi = T(log(2 * pi))
     has_nan = any(isnan, data)
+    half_T = T(0.5)
 
-    for t in 1:T_obs
-        x_pred = G1_T * x
-        P_pred = G1_T * P * G1_T' + RQR
+    @inbounds for t in 1:T_obs
+        _small_mul_vec!(x_pred, G1_T, x)
+        _small_mul!(G1P, G1_T, P)
+        _small_mul_Bt!(P_pred, G1P, G1_T)
+        for j in 1:n_states, i in 1:n_states
+            P_pred[i, j] += RQR[i, j]
+        end
+
         y_t = @view data[:, t]
         if has_nan && any(isnan, y_t)
             mask = .!isnan.(y_t)
             k = count(mask)
             if k == 0
-                x = x_pred
-                P = (P_pred + P_pred') / 2
+                copyto!(x, x_pred)
+                for j in 1:n_states, i in 1:n_states
+                    P[i, j] = half_T * (P_pred[i, j] + P_pred[j, i])
+                end
                 continue
             end
-            Z_sub = Z_T[mask, :]
-            H_sub = H_T[mask, mask]
-            v = T.(y_t[mask]) .- Z_sub * x_pred .- d_T[mask]
-            F = Z_sub * P_pred * Z_sub' + H_sub
-            F = (F + F') / 2
-            F_inv = inv(F)
-            ld = log(det(F))
-            ll += -T(0.5) * (k * log2pi + ld + dot(v, F_inv * v))
-            K = P_pred * Z_sub' * F_inv
-            x = x_pred + K * v
-            P = P_pred - K * Z_sub * P_pred
-            P = (P + P') / 2
+            obs_idx = findall(mask)
+            Z_sub = Z_T[obs_idx, :]
+            H_sub = H_T[obs_idx, obs_idx]
+            v_sub = Vector{T}(undef, k)
+            Zx_sub = Z_sub * x_pred
+            for ii in 1:k
+                oi = obs_idx[ii]
+                v_sub[ii] = T(y_t[oi]) - Zx_sub[ii] - d_T[oi]
+            end
+            ZP_sub = Z_sub * P_pred
+            F_sub = ZP_sub * Z_sub' + H_sub
+            for j in 1:k, i in 1:j-1
+                avg = half_T * (F_sub[i, j] + F_sub[j, i])
+                F_sub[i, j] = avg
+                F_sub[j, i] = avg
+            end
+            FL_sub = zeros(T, k, k)
+            ok, ld = _small_cholesky!(FL_sub, F_sub)
+            if !ok
+                for i in 1:k
+                    F_sub[i, i] += T(1e-8)
+                end
+                ok, ld = _small_cholesky!(FL_sub, F_sub)
+                ok || return T(-Inf)
+            end
+            Finv_v_sub = Vector{T}(undef, k)
+            _small_chol_solve_vec!(Finv_v_sub, FL_sub, v_sub)
+            quad = zero(T)
+            for i in 1:k
+                quad += v_sub[i] * Finv_v_sub[i]
+            end
+            ll += -half_T * (k * log2pi + ld + quad)
+            PZ_sub = P_pred * Z_sub'
+            K_sub = Matrix{T}(undef, n_states, k)
+            _small_chol_rdiv!(K_sub, PZ_sub, FL_sub)
+            x .= x_pred .+ K_sub * v_sub
+            P .= P_pred .- K_sub * ZP_sub
+            for j in 1:n_states, i in 1:j-1
+                avg = half_T * (P[i, j] + P[j, i])
+                P[i, j] = avg
+                P[j, i] = avg
+            end
         else
-            v = T.(y_t) .- Z_T * x_pred .- d_T
-            F = Z_T * P_pred * Z_T' + H_T
-            F = (F + F') / 2
+            _small_mul_vec!(Zx, Z_T, x_pred)
+            for i in 1:n_obs
+                v[i] = T(y_t[i]) - Zx[i] - d_T[i]
+            end
+            _small_mul!(ZP, Z_T, P_pred)
+            _small_mul_Bt!(F, ZP, Z_T)
+            for j in 1:n_obs, i in 1:n_obs
+                F[i, j] += H_T[i, j]
+            end
+            for j in 1:n_obs, i in 1:j-1
+                avg = half_T * (F[i, j] + F[j, i])
+                F[i, j] = avg
+                F[j, i] = avg
+            end
+
             if n_obs == 1
                 f11 = F[1, 1]
+                f11v = ForwardDiff.value(f11)
+                if !(f11v > zero(f11v)) || !isfinite(f11v)
+                    f11 += T(1e-8)
+                    f11v = ForwardDiff.value(f11)
+                    (!(f11v > zero(f11v)) || !isfinite(f11v)) && return T(-Inf)
+                end
+                inv_f11 = one(T) / f11
                 ld = log(f11)
-                ll += -T(0.5) * (log2pi + ld + v[1] * v[1] / f11)
-                K = (P_pred * Z_T') ./ f11
+                ll += -half_T * (log2pi + ld + v[1] * v[1] * inv_f11)
+                _small_mul_Bt!(PZ, P_pred, Z_T)
+                for i in 1:n_states
+                    K[i, 1] = PZ[i, 1] * inv_f11
+                end
             else
-                F_inv = inv(F)
-                ld = log(det(F))
-                ll += -T(0.5) * (n_obs * log2pi + ld + dot(v, F_inv * v))
-                K = P_pred * Z_T' * F_inv
+                ok, ld = _small_cholesky!(F_L, F)
+                if !ok
+                    for i in 1:n_obs
+                        F[i, i] += T(1e-8)
+                    end
+                    ok, ld = _small_cholesky!(F_L, F)
+                    ok || return T(-Inf)
+                end
+                _small_chol_solve_vec!(F_inv_v, F_L, v)
+                quad = zero(T)
+                for i in 1:n_obs
+                    quad += v[i] * F_inv_v[i]
+                end
+                ll += -half_T * (n_obs * log2pi + ld + quad)
+                _small_mul_Bt!(PZ, P_pred, Z_T)
+                _small_chol_rdiv!(K, PZ, F_L)
             end
-            x = x_pred + K * v
-            P = P_pred - K * Z_T * P_pred
-            P = (P + P') / 2
+
+            _small_mul_vec!(Kv, K, v)
+            for i in 1:n_states
+                x[i] = x_pred[i] + Kv[i]
+            end
+            _small_mul!(KZP, K, ZP)
+            for j in 1:n_states, i in 1:n_states
+                P[i, j] = P_pred[i, j] - KZP[i, j]
+            end
+            for j in 1:n_states, i in 1:j-1
+                avg = half_T * (P[i, j] + P[j, i])
+                P[i, j] = avg
+                P[j, i] = avg
+            end
         end
     end
     return ll

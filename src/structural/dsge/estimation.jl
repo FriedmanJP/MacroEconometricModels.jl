@@ -393,39 +393,140 @@ function _estimate_euler_gmm(spec::_CompiledSpec{T}, data::Matrix{T},
     n_eq = spec.n_endog
     n_inst = n_vars * n_lags
 
-    function moment_fn(theta, _data)
-        new_pv = copy(spec.param_values)
-        for (i, pn) in enumerate(param_names)
-            new_pv[pn] = theta[i]
-        end
-
-        moments = zeros(T, T_eff, n_eq * n_inst)
-
-        for (idx, t) in enumerate(t_start:(T_obs-1))
-            y_t = _data[t, :]
-            y_lag = _data[t-1, :]
-            y_lead = _data[t+1, :]
-            eps_zero = zeros(T, spec.n_exog)
-
-            resids = zeros(T, n_eq)
-            for i in 1:n_eq
-                resids[i] = spec.residual_fns[i](y_t, y_lag, y_lead, eps_zero, new_pv)
+    # Pre-transpose data (contiguous column views per period) and precompute
+    # instrument matrix Z_mat (T_eff × n_inst) once outside the GMM loop (#1063).
+    data_cols_base = Matrix{T}(permutedims(data))
+    Z_mat_base = Matrix{T}(undef, T_eff, n_inst)
+    @inbounds for (idx, t) in enumerate(t_start:(T_obs - 1))
+        col = 1
+        for lag in 1:n_lags
+            for v in 1:n_vars
+                Z_mat_base[idx, col] = data[t - lag, v]
+                col += 1
             end
+        end
+    end
 
-            # Instrument vector: lagged values
-            Z = zeros(T, n_inst)
-            col = 1
-            for lag in 1:n_lags
-                for v in 1:n_vars
-                    Z[col] = _data[t-lag, v]
-                    col += 1
+    use_kernel = _can_use_compiled_kernel(spec)
+    ce = use_kernel ? spec.compiled::CompiledEconomy : nothing
+    nfree = use_kernel ? length(ce.partition.free_params) : 0
+    base_θ_free = if use_kernel
+        v = Vector{T}(undef, nfree)
+        @inbounds for i in 1:nfree
+            p = ce.partition.free_params[i]
+            v[i] = haskey(spec.param_values, p) ? spec.param_values[p] : T(ce.param_values[i])
+        end
+        v
+    else
+        T[]
+    end
+    free_map = if use_kernel
+        Int[something(findfirst(==(pn), ce.partition.free_params), 0) for pn in param_names]
+    else
+        Int[]
+    end
+    full_map = if use_kernel
+        Int[get(ce.param_index, pn, 0) for pn in param_names]
+    else
+        Int[]
+    end
+    has_nonfree = use_kernel && any(iszero, free_map)
+
+    function moment_fn(theta, _data)
+        S = promote_type(T, eltype(theta))
+        data_cols, Z_mat = if _data === data
+            (data_cols_base, Z_mat_base)
+        else
+            dc = Matrix{T}(permutedims(_data))
+            zm = Matrix{T}(undef, T_eff, n_inst)
+            @inbounds for (idx, t) in enumerate(t_start:(T_obs - 1))
+                col = 1
+                for lag in 1:n_lags
+                    for v in 1:n_vars
+                        zm[idx, col] = _data[t - lag, v]
+                        col += 1
+                    end
                 end
             end
-
-            # Moment conditions: kron(residuals, instruments)
-            moments[idx, :] = kron(resids, Z)
+            (dc, zm)
         end
-        moments
+
+        moments = Matrix{S}(undef, T_eff, n_eq * n_inst)
+        eps_zero = zeros(S, spec.n_exog)
+        resids = Vector{S}(undef, n_eq)
+
+        if use_kernel
+            θ_free = Vector{S}(undef, nfree)
+            @inbounds for i in 1:nfree
+                θ_free[i] = S(base_θ_free[i])
+            end
+            @inbounds for i in eachindex(param_names)
+                fi = free_map[i]
+                fi > 0 && (θ_free[fi] = S(theta[i]))
+            end
+            θ_full = _build_full_params(ce, θ_free)
+            if has_nonfree
+                θ_full = S.(θ_full)
+                @inbounds for i in eachindex(param_names)
+                    if free_map[i] == 0
+                        ai = full_map[i]
+                        ai > 0 && (θ_full[ai] = S(theta[i]))
+                    end
+                end
+            end
+            kernel = ce.kernel
+            if kernel isa TapeKernel
+                regs = Vector{S}(undef, kernel.n_regs)
+                @inbounds for (idx, t) in enumerate(t_start:(T_obs - 1))
+                    y_t = @view data_cols[:, t]
+                    y_lag = @view data_cols[:, t - 1]
+                    y_lead = @view data_cols[:, t + 1]
+                    residual!(resids, kernel, y_t, y_lag, y_lead, eps_zero, θ_full; regs=regs)
+                    for i in 1:n_eq
+                        ri = resids[i]
+                        off = (i - 1) * n_inst
+                        for j in 1:n_inst
+                            moments[idx, off + j] = ri * Z_mat[idx, j]
+                        end
+                    end
+                end
+            else
+                @inbounds for (idx, t) in enumerate(t_start:(T_obs - 1))
+                    y_t = @view data_cols[:, t]
+                    y_lag = @view data_cols[:, t - 1]
+                    y_lead = @view data_cols[:, t + 1]
+                    residual!(resids, kernel, y_t, y_lag, y_lead, eps_zero, θ_full)
+                    for i in 1:n_eq
+                        ri = resids[i]
+                        off = (i - 1) * n_inst
+                        for j in 1:n_inst
+                            moments[idx, off + j] = ri * Z_mat[idx, j]
+                        end
+                    end
+                end
+            end
+        else
+            new_pv = Dict{Symbol,S}(k => S(v) for (k, v) in spec.param_values)
+            for (i, pn) in enumerate(param_names)
+                new_pv[pn] = S(theta[i])
+            end
+            @inbounds for (idx, t) in enumerate(t_start:(T_obs - 1))
+                y_t = @view data_cols[:, t]
+                y_lag = @view data_cols[:, t - 1]
+                y_lead = @view data_cols[:, t + 1]
+                for i in 1:n_eq
+                    resids[i] = spec.residual_fns[i](y_t, y_lag, y_lead, eps_zero, new_pv)
+                end
+                for i in 1:n_eq
+                    ri = resids[i]
+                    off = (i - 1) * n_inst
+                    for j in 1:n_inst
+                        moments[idx, off + j] = ri * Z_mat[idx, j]
+                    end
+                end
+            end
+        end
+        return moments
     end
 
     gmm_result = estimate_gmm(moment_fn, theta0, data; weighting=weighting)
@@ -470,11 +571,30 @@ function _estimate_dsge_smm(spec::_CompiledSpec{T}, data::Matrix{T},
     # The burn-in is handled here (using the captured `burn` kwarg from the outer
     # scope), so we pass burn=0 to estimate_smm below.
     #
-    # When the model does not solve (e.g. explosive parameters), return a large-
-    # variance random matrix instead of NaN.  NaN moments cause NaN objective
-    # values which break Nelder-Mead simplex comparisons.  A large-variance draw
-    # produces moments far from the data, yielding a high (but finite) objective
-    # that the optimizer can move away from.
+    # Deterministic finite penalty matrix for solver/determinacy failures (#1063):
+    # non-constant multi-frequency columns give large finite O(1e8) variance under
+    # both demeaned and raw moment functions without injecting random noise.
+    function _smm_penalty_matrix(T_periods::Int, n_endog::Int)
+        M = Matrix{T}(undef, T_periods, n_endog)
+        @inbounds for j in 1:n_endog
+            w1 = T(0.7) * T(j) + T(1.3)
+            w2 = T(0.31) * T(j) + T(0.5)
+            for t in 1:T_periods
+                M[t, j] = T(1e4) * (sin(w1 * T(t)) + cos(w2 * T(t)))
+            end
+        end
+        return M
+    end
+    penalty_cache = Ref{Matrix{T}}(Matrix{T}(undef, 0, 0))
+    function _get_smm_penalty(T_periods::Int)
+        mat = penalty_cache[]
+        if size(mat, 1) != T_periods || size(mat, 2) != spec.n_endog
+            mat = _smm_penalty_matrix(T_periods, spec.n_endog)
+            penalty_cache[] = mat
+        end
+        return mat
+    end
+
     dsge_burn = burn
     function dsge_simulator(theta, T_periods, _burn_in; rng=Random.default_rng())
         new_pv = copy(spec.param_values)
@@ -486,13 +606,12 @@ function _estimate_dsge_smm(spec::_CompiledSpec{T}, data::Matrix{T},
             new_spec = compute_steady_state(new_spec)
             sol = solve(new_spec; method=:gensys)
             if !is_determined(sol)
-                # Return large-variance noise so objective is finite but penalized
-                return T(1e4) .* randn(copy(rng), T, T_periods, spec.n_endog)
+                return _get_smm_penalty(T_periods)
             end
             sim_full = simulate(sol, T_periods + dsge_burn; rng=rng)
             sim_full[(dsge_burn+1):end, :]
         catch
-            T(1e4) .* randn(copy(rng), T, T_periods, spec.n_endog)
+            _get_smm_penalty(T_periods)
         end
     end
 

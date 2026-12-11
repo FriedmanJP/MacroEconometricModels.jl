@@ -226,6 +226,68 @@ function _build_ha_state_space(sol::HADSGESolution{T},
 end
 
 # =============================================================================
+# HA Parameter Partitioning & Per-Worker SSJ Jacobian Cache (#1067)
+# =============================================================================
+
+# Aggregate-dynamics and aggregate-shock parameters that do NOT enter the HA
+# household steady state (EGM, stationary wealth distribution, market clearing)
+# or the household HetBlock sequence-space Jacobians. Idiosyncratic income params
+# (:rho_e, :sigma_e), preference/constraint params (:beta, :sigma, :b_min), and
+# SS technology/factor-price params (:alpha, :delta, :Z, :L) are intentionally
+# excluded so they always trigger a fresh household steady-state and Jacobian solve.
+const _HA_NON_HH_SS_PARAMS = Set{Symbol}([
+    :rho_z, :sigma_z, :rho_a, :sigma_a, :rho_m, :sigma_m, :rho_mp, :sigma_mp,
+    :rho_r, :sigma_r, :rho_i, :sigma_i, :rho_g, :sigma_g, :rho_b, :sigma_b,
+    :phi_pi, :phi_y, :phi_dy, :kappa, :kappa_p, :kappa_w,
+    :theta_p, :theta_w, :psi_k, :phi_k, :xi_p, :xi_w,
+])
+
+@inline function _ha_param_affects_hh_ss(pn::Symbol)
+    return !(pn in _HA_NON_HH_SS_PARAMS)
+end
+
+mutable struct _HAWorkerCache
+    last_hh_key::Union{Nothing,Vector{Float64}}
+    last_ss::Any
+    last_block_jacs::Union{Nothing,Dict{Symbol,Any}}
+end
+_HAWorkerCache() = _HAWorkerCache(nothing, nothing, nothing)
+
+const _HA_SS_KWARG_KEYS = (
+    :K_init, :r_bounds, :max_iter, :tol, :verbose, :price_fn,
+    :n_moments, :n_quad, :grid_check, :winberry_tol, :hh_solver,
+)
+
+function _ha_extract_ss_kwargs(ha_kwargs::NamedTuple)
+    ss_kw = Dict{Symbol,Any}()
+    for k in _HA_SS_KWARG_KEYS
+        if haskey(ha_kwargs, k)
+            ss_kw[k] = ha_kwargs[k]
+        end
+    end
+    return ss_kw
+end
+
+function _ha_build_partition_blocks(param_names::Vector{Symbol}, n_blocks::Int)
+    d = length(param_names)
+    (n_blocks <= 1 || d <= 1) && return (:random, nothing)
+    hh_idx = Int[i for (i, pn) in enumerate(param_names) if _ha_param_affects_hh_ss(pn)]
+    agg_idx = Int[i for (i, pn) in enumerate(param_names) if !_ha_param_affects_hh_ss(pn)]
+    (isempty(hh_idx) || isempty(agg_idx)) && return (:random, nothing)
+    blocks = Vector{Int}[hh_idx, agg_idx]
+    target_B = min(n_blocks, d)
+    while length(blocks) < target_B
+        # Subdivide the largest block without ever mixing household-SS and aggregate tiers
+        bi = argmax(length.(blocks))
+        length(blocks[bi]) <= 1 && break
+        blk = blocks[bi]
+        mid = cld(length(blk), 2)
+        splice!(blocks, bi, [blk[1:mid], blk[(mid + 1):end]])
+    end
+    return (:partitioned, blocks)
+end
+
+# =============================================================================
 # _build_ha_likelihood_fn — HA-specific likelihood closure
 # =============================================================================
 
@@ -235,12 +297,12 @@ end
 
 Build a closure `θ → log p(Y|θ)` for Bayesian HA-DSGE estimation.
 
-For each parameter vector:
-1. Update the `_CompiledSpec` parameters via `_update_ha_params`.
-2. Solve the HA model (steady state + linearize via SSJ/Reiter).
-3. Extract the reduced linear system from `HADSGESolution.linear_solution`.
-4. Build the observation equation mapping observables to the reduced states.
-5. Evaluate the Kalman log-likelihood on the reduced linear state space.
+Partitions parameters into household steady-state parameters (`_ha_param_affects_hh_ss`)
+vs aggregate-dynamics/shock parameters. Under `ha_method === :ssj`, caches the
+household steady state `ss` and household `HetBlock` sequence-space Jacobians
+`cached_block_jacs` per worker task (lock-free, migration-safe), skipping
+both EGM steady-state solves and fake-news Jacobian passes whenever only aggregate/shock
+parameters change (`#1067`).
 
 Returns `-Inf` on any failure (non-convergence, singular matrices, etc.).
 """
@@ -249,8 +311,28 @@ function _build_ha_likelihood_fn(spec::_CompiledSpec{T}, param_names::Vector{Sym
                                   measurement_error, ha_method::Symbol,
                                   ha_kwargs::NamedTuple;
                                   failures::Threads.Atomic{Int}=Threads.Atomic{Int}(0),
-                                  evals::Threads.Atomic{Int}=Threads.Atomic{Int}(0)) where {T<:AbstractFloat}
+                                  evals::Threads.Atomic{Int}=Threads.Atomic{Int}(0),
+                                  cache_hits::Threads.Atomic{Int}=Threads.Atomic{Int}(0)) where {T<:AbstractFloat}
     data_mat = Matrix{T}(data)
+    hh_ss_idx = Int[i for (i, pn) in enumerate(param_names) if _ha_param_affects_hh_ss(pn)]
+    has_explicit_ss = haskey(ha_kwargs, :ss)
+    ss_kw = _ha_extract_ss_kwargs(ha_kwargs)
+    main_cache = _HAWorkerCache()
+    owner_task = current_task()
+    tls_key = gensym(:_ha_ll_worker_cache)
+
+    function _get_ha_worker_cache()
+        if current_task() === owner_task
+            return main_cache
+        end
+        tls = task_local_storage()
+        wc = get(tls, tls_key, nothing)
+        if wc === nothing
+            wc = _HAWorkerCache()
+            tls[tls_key] = wc
+        end
+        return wc::_HAWorkerCache
+    end
 
     function ll_fn(theta::Vector{T})
         Threads.atomic_add!(evals, 1)
@@ -258,8 +340,39 @@ function _build_ha_likelihood_fn(spec::_CompiledSpec{T}, param_names::Vector{Sym
             # Update parameters in both aggregate_spec and het_params
             new_spec = _update_ha_params(spec, param_names, theta)
 
-            # Solve the HA model (steady state + linearize)
-            sol = solve(new_spec; method=ha_method, ha_kwargs...)
+            # Solve the HA model, reusing cached (ss, cached_block_jacs) on aggregate/shock-only moves
+            local sol
+            if (ha_method === :ssj || ha_method === :reiter) && !has_explicit_ss
+                wc = _get_ha_worker_cache()
+                hh_key = Float64[Float64(theta[i]) for i in hh_ss_idx]
+                if wc.last_ss !== nothing && wc.last_hh_key == hh_key
+                    Threads.atomic_add!(cache_hits, 1)
+                    if ha_method === :ssj
+                        sol = solve(new_spec; method=:ssj, ss=wc.last_ss,
+                                    cached_block_jacs=wc.last_block_jacs, ha_kwargs...)
+                    else
+                        sol = solve(new_spec; method=:reiter, ss=wc.last_ss, ha_kwargs...)
+                    end
+                else
+                    ss_new = isempty(ss_kw) ? compute_steady_state(new_spec) :
+                                              compute_steady_state(new_spec; ss_kw...)
+                    if ha_method === :ssj
+                        jac_cache = Dict{Symbol,Any}()
+                        sol = solve(new_spec; method=:ssj, ss=ss_new,
+                                    cached_block_jacs=jac_cache, ha_kwargs...)
+                        wc.last_hh_key = hh_key
+                        wc.last_ss = ss_new
+                        wc.last_block_jacs = jac_cache
+                    else
+                        sol = solve(new_spec; method=:reiter, ss=ss_new, ha_kwargs...)
+                        wc.last_hh_key = hh_key
+                        wc.last_ss = ss_new
+                        wc.last_block_jacs = nothing
+                    end
+                end
+            else
+                sol = solve(new_spec; method=ha_method, ha_kwargs...)
+            end
 
             # Validate solution
             if !(sol isa HADSGESolution)
@@ -396,7 +509,8 @@ function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T
                              n_draws::Int, burnin::Int, proposal_scale::Float64,
                              adapt_interval::Int, chain_rng::AbstractRNG,
                              perturb_init::Bool;
-                             transform::Bool=true) where {T<:AbstractFloat}
+                             transform::Bool=true,
+                             init_proposal_cov::Union{Nothing,Matrix{T}}=nothing) where {T<:AbstractFloat}
     n_params = length(theta0_sorted)
     theta_current = copy(theta0_sorted)
 
@@ -481,11 +595,19 @@ function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T
     walk_draws = zeros(T, n_draws, n_params)
     log_posterior = zeros(T, n_draws)
 
-    # Proposal covariance: scale * I, adapted during sampling
+    # Proposal covariance: mode-based inverse Hessian if provided, else scale * I
     c2 = T(2.38)^2 / T(n_params)
-    proposal_cov = T(proposal_scale)^2 * Matrix{T}(I, n_params, n_params)
+    proposal_cov = if init_proposal_cov !== nothing
+        copy(init_proposal_cov)
+    else
+        T(proposal_scale)^2 * Matrix{T}(I, n_params, n_params)
+    end
     scale_factor = one(T)
-    proposal_L = cholesky(Hermitian(proposal_cov)).L
+    proposal_L = try
+        cholesky(Hermitian(T(0.5) * (proposal_cov + proposal_cov'))).L
+    catch
+        Matrix{T}(safe_cholesky(Hermitian(T(0.5) * (proposal_cov + proposal_cov')); silent=true))
+    end
 
     total_accepted = 0
     window_accepted = 0
@@ -578,6 +700,64 @@ steady state and linearizes at each draw; Kalman filter on the reduced system.
 Public HA keywords (`ha_method`, `ha_kwargs`, `proposal_scale`, `adapt_interval`)
 and measurement-error semantics are documented on the public entry.
 """
+function _ha_estimate_mode(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T};
+                           transform::Bool=true, max_iter::Int=200) where {T<:AbstractFloat}
+    d = length(theta0_sorted)
+    penalty = T(1e10)
+    theta_start = copy(theta0_sorted)
+    for i in 1:d
+        lo, hi = prior.lower[i], prior.upper[i]
+        span = isfinite(lo) && isfinite(hi) ? hi - lo : one(T)
+        margin = T(1e-6) * span
+        isfinite(lo) && theta_start[i] <= lo && (theta_start[i] = lo + margin)
+        isfinite(hi) && theta_start[i] >= hi && (theta_start[i] = hi - margin)
+    end
+
+    function neg_logpost(th::AbstractVector)
+        th_v = Vector{T}(th)
+        lp = _log_prior(th_v, prior)
+        isfinite(lp) || return penalty
+        ll = ll_fn(th_v)
+        isfinite(ll) || return penalty
+        return -(ll + lp)
+    end
+
+    pt = ParameterTransform(prior.lower, prior.upper)
+    has_bounds = any(i -> isfinite(prior.lower[i]) || isfinite(prior.upper[i]), 1:d)
+    local theta_mode::Vector{T}
+    if transform && has_bounds
+        phi0 = to_unconstrained(pt, theta_start)
+        obj_phi = phi -> neg_logpost(to_constrained(pt, phi))
+        res = _minimize_unconstrained(obj_phi, phi0; method=:nelder_mead,
+                                      f_reltol=T(1e-6), iterations=max_iter)
+        theta_mode = Vector{T}(to_constrained(pt, res.minimizer))
+    else
+        res = _minimize_unconstrained(neg_logpost, theta_start; method=:nelder_mead,
+                                      f_reltol=T(1e-6), iterations=max_iter)
+        theta_mode = Vector{T}(res.minimizer)
+    end
+
+    # Compute threaded central-FD Hessian around mode (zero lock contention via per-task HA cache)
+    H = _numerical_hessian(neg_logpost, theta_mode; eps_step=T(1e-4), threaded=true)
+    H = Matrix{T}(T(0.5) .* (H .+ H'))
+    inv_H = if all(isfinite, H) && isposdef(Hermitian(H))
+        Matrix{T}(robust_inv(Hermitian(H)))
+    else
+        diag_fb = T[(isfinite(H[i, i]) && H[i, i] > zero(T)) ? one(T) / H[i, i] : T(1e-4) for i in 1:d]
+        Matrix{T}(Diagonal(diag_fb))
+    end
+    c2 = T(2.38)^2 / T(d)
+    prop_cov = c2 .* inv_H
+    if transform
+        y_m = to_unconstrained(pt, theta_mode)
+        D_m = transform_jacobian(pt, y_m)
+        Dinv = Diagonal(T[D_m[i, i] != zero(T) ? one(T) / D_m[i, i] : one(T) for i in 1:d])
+        prop_cov = Matrix{T}(Dinv * prop_cov * Dinv)
+    end
+    prop_cov = Matrix{T}(T(0.5) .* (prop_cov .+ prop_cov'))
+    return theta_mode, prop_cov
+end
+
 function _ha_estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                               theta0::Union{AbstractVector{<:Real},
                                             AbstractDict{Symbol,<:Real},NamedTuple};
@@ -594,6 +774,7 @@ function _ha_estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                               measurement_error::Union{Nothing,Symbol,Vector{<:Real}}=nothing,
                               ha_method::Symbol=:ssj,
                               ha_kwargs::NamedTuple=(T_horizon=_HA_DEFAULT_T_HORIZON, n_reduced=15),
+                              proposal::Symbol=:adaptive,
                               proposal_scale::Float64=0.01,
                               adapt_interval::Int=100,
                               transform::Bool=true,
@@ -604,6 +785,8 @@ function _ha_estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
             "HA Bayesian estimation supports only method=:rwmh (RWMH) and method=:smc; " *
             "got :$method. SMC², HA GMM/SMM, and CT Bayes are out of scope (#649)."))
     end
+    proposal in (:adaptive, :mode) || throw(ArgumentError(
+        "HA Bayesian estimation: proposal must be :adaptive or :mode; got :$proposal"))
     n_chains >= 1 || throw(ArgumentError("n_chains must be >= 1, got $n_chains"))
     n_blocks >= 1 || throw(ArgumentError("n_blocks must be >= 1, got $n_blocks"))
     if n_chains > 1 && method !== :rwmh
@@ -657,13 +840,13 @@ function _ha_estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
 
     # ── 4. Resolve theta0 against sorted prior keys ──────────────────────
     # Dict/NamedTuple resolved by name (order-independent); a positional vector must be
-    # in sorted prior-key order and is length-validated (E-12 / H-12 / #136). (The old
-    # comment claimed a reordering that never happened — it only cast T.(theta0).)
+    # in sorted prior-key order and is length-validated (E-12 / H-12 / #136).
     theta0_sorted = _resolve_theta0(theta0, param_names, T)
     manifest = _dsge_bayes_manifest(; seed=seed, method=method,
         n_particles=0, n_draws=n_draws, n_mh_steps=n_mh_steps,
         burnin=burnin, ess_target=ess_target, solver=ha_method,
         solver_kwargs=ha_kwargs, theta0=theta0_sorted, transform=transform,
+        proposal=proposal,
         extra=Dict{String,Any}("ha_method" => String(ha_method),
                                "ha_kwargs" => _plain_nt_settings(ha_kwargs),
                                "n_blocks" => n_blocks,
@@ -679,9 +862,12 @@ function _ha_estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                                      failures=lik_failures, evals=lik_evals)
 
     if method === :smc
+        blk_strat, fixed_blks = _ha_build_partition_blocks(param_names, n_blocks)
         state = _smc_from_likelihood(ll_fn, param_names, prior, theta0_sorted;
                                      n_smc=n_draws, n_mh_steps=n_mh_steps,
                                      ess_target=ess_target, n_blocks=n_blocks,
+                                     block_strategy=blk_strat,
+                                     fixed_blocks=fixed_blks,
                                      max_stages=max_stages,
                                      min_dphi=min_dphi, rng=rng)
         state.n_lik_failures = lik_failures[]
@@ -697,11 +883,19 @@ function _ha_estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
     end
 
     # ── 6. Random-Walk Metropolis-Hastings (single or parallel multi-chain) ──
+    theta_start = theta0_sorted
+    init_prop_cov = nothing
+    if proposal === :mode
+        theta_start, init_prop_cov = _ha_estimate_mode(ll_fn, prior, theta0_sorted;
+                                                       transform=transform)
+    end
+
     local post_draws, post_log_posterior, acceptance_rate
     if n_chains == 1
         post_draws, post_log_posterior, acceptance_rate = _ha_mh_single_chain(
-            ll_fn, prior, theta0_sorted, n_draws, burnin,
-            proposal_scale, adapt_interval, rng, false; transform=transform)
+            ll_fn, prior, theta_start, n_draws, burnin,
+            proposal_scale, adapt_interval, rng, false;
+            transform=transform, init_proposal_cov=init_prop_cov)
     else
         chain_seeds = rand(rng, UInt64, n_chains)
         chain_draws = Vector{Matrix{T}}(undef, n_chains)
@@ -710,8 +904,9 @@ function _ha_estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
         _parallel_for(n_chains) do c
             local_rng = Xoshiro(chain_seeds[c])
             d_c, lp_c, acc_c = _ha_mh_single_chain(
-                ll_fn, prior, theta0_sorted, n_draws, burnin,
-                proposal_scale, adapt_interval, local_rng, c > 1; transform=transform)
+                ll_fn, prior, theta_start, n_draws, burnin,
+                proposal_scale, adapt_interval, local_rng, c > 1;
+                transform=transform, init_proposal_cov=init_prop_cov)
             chain_draws[c] = d_c
             chain_lp[c] = lp_c
             chain_acc[c] = acc_c
