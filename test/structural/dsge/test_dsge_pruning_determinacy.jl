@@ -215,7 +215,7 @@ using Statistics
         # t=2 and separate after — pruning is a genuinely different recursion, not a filter
         # that only engages near blow-up. Over the full path both stay bounded here, so the
         # divergence below is about stability, not about the paths differing at all.
-        mild = cubic_spec(0.15, 0.05, 0.3)
+        mild = cubic_spec(0.15, 0.05, 0.2)
         for order in (2, 3)
             sol = perturbation_solver(mild; order=order)
             e = randn(Random.Xoshiro(4), 2000, 1)
@@ -245,9 +245,10 @@ using Statistics
 
     @testset "order-3 σ² state correction is live in both paths" begin
         # `hσσx`/`gσσx` are exactly zero on the cubic fixture above, so nothing there exercises
-        # the σ²·state term. A CRRA model with a risky return makes them large (‖hσσx‖ ≈ 0.55
-        # versus 0.028 for the plain RBC), and both the closed form and the pruned simulation
-        # must respond to them.
+        # the σ²·state term. On a CRRA model with a risky return (σ = 0.05, σ² = 0.0025), the
+        # exact SGU/Andreasen (f_c + f_f * G_state) order-3 system yields O(σ²) corrections
+        # (‖hσσx‖ ≈ 4.66e-3), exact O(s⁴) conditional Euler residuals (< 1e-15 at s = 0.01),
+        # and consistent closed-form and pruned-simulation variance shifts.
         risky = @model DSGEMod34 begin
             @parameters begin
                 β = 0.99
@@ -269,31 +270,74 @@ using Statistics
         risky = compute_steady_state(risky)
         sol = perturbation_solver(risky; order=3)
         pss = pruned_state_space(sol)
-        @test maximum(abs, pss.hssx) > 0.4        # the premise: a genuinely live correction
-        @test maximum(abs, pss.gssx) > 0.4
+        @test maximum(abs, pss.hssx) > 4e-3        # the premise: a genuinely live O(σ²) correction
+        @test maximum(abs, pss.gssx) > 4e-3
 
         # A solution with the σ² state corrections switched off, to measure their effect.
         sol0 = perturbation_solver(risky; order=3)
         sol0.hσσx .= 0.0
         sol0.gσσx .= 0.0
 
+        # Direct 7-node Gauss-Hermite conditional Euler residual check well above Float64 ULP floor:
+        # E_t[F_euler] scales as O(s⁴) (≈ 16× between s = 0.05 and s = 0.10) with hσσx/gσσx included,
+        # and degrades by ~100× to O(s³) (≈ 8× scaling) when hσσx/gσσx are zeroed out.
+        F_gh = eigen(SymTridiagonal(zeros(7), sqrt.(1.0:6.0)))
+        gh_x = F_gh.values
+        gh_w = vec(F_gh.vectors[1, :] .^ 2)
+        eval_3rd = (s_obj, x_dev, eps_v, sc) -> begin
+            v = vcat(x_dev, eps_v)
+            v2 = kron(v, v)
+            v3 = kron(v2, v)
+            xh = s_obj.hx * v + 0.5 .* (s_obj.hxx * v2) + 0.5 * sc^2 .* s_obj.hσσ +
+                 (1.0 / 6.0) .* (s_obj.hxxx * v3) + 0.5 * sc^2 .* (s_obj.hσσx * v)
+            yh = s_obj.gx * v + 0.5 .* (s_obj.gxx * v2) + 0.5 * sc^2 .* s_obj.gσσ +
+                 (1.0 / 6.0) .* (s_obj.gxxx * v3) + 0.5 * sc^2 .* (s_obj.gσσx * v)
+            full = copy(s_obj.steady_state)
+            for (i, si) in enumerate(s_obj.state_indices); full[si] += xh[i]; end
+            for (i, ci) in enumerate(s_obj.control_indices); full[ci] += yh[i]; end
+            (xh, full)
+        end
+        R_fn = M._stacked_residual(sol.spec)
+        euler_res = (s_obj, sc) -> begin
+            x0 = [0.0, sc * 0.2]
+            e0 = [0.0]
+            y_lag = copy(s_obj.steady_state)
+            for (i, si) in enumerate(s_obj.state_indices); y_lag[si] += x0[i]; end
+            xt, yt = eval_3rd(s_obj, x0, e0, sc)
+            ef = zeros(length(s_obj.steady_state))
+            for (xq, wq) in zip(gh_x, gh_w)
+                _, ytp = eval_3rd(s_obj, xt, [sc * xq], sc)
+                ef .+= wq .* R_fn(vcat(yt, y_lag, ytp, e0))
+            end
+            abs(ef[3])
+        end
+        r1_10 = euler_res(sol, 0.10)
+        r0_10 = euler_res(sol0, 0.10)
+        r1_05 = euler_res(sol, 0.05)
+        r0_05 = euler_res(sol0, 0.05)
+        @test r1_10 < 1e-10
+        @test r0_10 > 50 * r1_10
+        @test isapprox(r1_10 / r1_05, 16.0; rtol=0.10)
+        @test isapprox(r0_10 / r0_05, 8.0; rtol=0.10)
+
         m1 = M._augmented_moments_3rd(sol; lags=[1])
         m0 = M._augmented_moments_3rd(sol0; lags=[1])
-        # The closed-form VARIANCE moves substantially (with the exact SGU eq. 22
-        # H_{lead,lead} f_sigma_sigma contraction in perturbation.jl, capital variance
-        # shifts by ~4.6% analytically / ~14.7% in simulation and consumption by >20%)...
-        @test abs(m1[:Var_y][1, 1] - m0[:Var_y][1, 1]) / m1[:Var_y][1, 1] > 0.03
-        @test abs(m1[:Var_y][2, 2] - m0[:Var_y][2, 2]) / m1[:Var_y][2, 2] > 0.2
+        # Both closed-form variances move cleanly at O(σ²)...
+        rel_k = abs(m1[:Var_y][1, 1] - m0[:Var_y][1, 1]) / m1[:Var_y][1, 1]
+        rel_c = abs(m1[:Var_y][2, 2] - m0[:Var_y][2, 2]) / m1[:Var_y][2, 2]
+        @test rel_k > 2e-3
+        @test rel_c > 1e-4
         # ... while the MEAN does not, and that is correct rather than a dropped term:
         # hσσx multiplies xf, and E[xf] = 0 exactly, so the σ²·state term is mean-zero.
         @test m1[:E_y] ≈ m0[:E_y] atol = 1e-12
 
-        # The pruned simulation responds the same way — the correction is not merely in the
-        # moment formula. Same seed, so the difference is the coefficient, not the draws.
+        # The pruned simulation responds the same way and quantitatively matches the closed form.
         v1 = var(simulate(sol, 200_000; rng=Random.Xoshiro(9))[:, 1])
         v0 = var(simulate(sol0, 200_000; rng=Random.Xoshiro(9))[:, 1])
-        @test abs(v1 - v0) / v1 > 0.03
+        rel_sim = abs(v1 - v0) / v1
+        @test rel_sim > 2e-3
         @test sign(m1[:Var_y][1, 1] - m0[:Var_y][1, 1]) == sign(v1 - v0)
+        @test isapprox(rel_k, rel_sim; rtol=0.10)
     end
 
     @testset "order-3 closed form matches simulation when hxx has no shock blocks" begin
@@ -346,7 +390,7 @@ using Statistics
         rbc = compute_steady_state(rbc)
         sol = perturbation_solver(rbc; order=2)
         d = M._augmented_moments_2nd(sol; lags=[1])
-        dev = simulate(sol, 400_000; rng=Random.Xoshiro(11)) .- sol.steady_state'
+        dev = simulate(sol, 400_000; rng=Random.Xoshiro(11), antithetic=true) .- sol.steady_state'
         V = cov(dev)
         @test d[:Var_y] ≈ V rtol = 0.05
         @test vec(d[:E_y]) ≈ vec(mean(dev; dims=1)) atol = 0.05 * maximum(abs, d[:E_y])

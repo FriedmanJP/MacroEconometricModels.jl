@@ -93,10 +93,15 @@ const MEM = MacroEconometricModels
             "structural/dsge/heterogeneous/types.jl",
             "structural/dsge/heterogeneous/ssj.jl",
             "structural/dsge/heterogeneous/steady_state.jl",
+            "structural/dsge/heterogeneous/sovereign_default.jl",
             "structural/dsl/agent_solvers.jl",
             "structural/presets/common.jl",
+            "structural/presets/ez_presets.jl",
+            "structural/presets/ge_ri_presets.jl",
             "structural/presets/ha_presets.jl",
             "structural/presets/ra_ri_presets.jl",
+            "structural/presets/sam_presets.jl",
+            "structural/presets/sovereign_presets.jl",
         ])
 
         offenders_196 = String[]

@@ -6,7 +6,7 @@ If you use **MacroEconometricModels.jl** in published research, please cite the 
 
 Plain-text (AEA style):
 
-> Chung, Wookyung. 2026. *MacroEconometricModels.jl*, version 2.0.1. Zenodo. [https://doi.org/10.5281/zenodo.18439170](https://doi.org/10.5281/zenodo.18439170).
+> Chung, Wookyung. 2026. *MacroEconometricModels.jl*, version 2.1.0. Zenodo. [https://doi.org/10.5281/zenodo.18439170](https://doi.org/10.5281/zenodo.18439170).
 
 BibTeX:
 
@@ -42,7 +42,7 @@ See [Runtime Method Citations](@ref runtime_citations) and [Publication Reportin
 | Field | Value |
 |---|---|
 | Author | Wookyung Chung (`chung@friedman.jp`) |
-| Version | 2.0.1 |
+| Version | 2.1.0 |
 | Repository | [github.com/FriedmanJP/MacroEconometricModels.jl](https://github.com/FriedmanJP/MacroEconometricModels.jl) |
 | License | GPL-3.0-only |
 | Software DOI | [10.5281/zenodo.18439170](https://doi.org/10.5281/zenodo.18439170) |

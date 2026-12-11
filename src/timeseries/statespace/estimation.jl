@@ -25,24 +25,72 @@ _ss_data(td::TimeSeriesData) = Matrix{Float64}(td.data)
 # Log-likelihood-only kernel run (used inside the optimizer; zero storage alloc).
 # `ykern` is n_obs × T_obs; state intercept c → kernel `b`; RQR pre-formed.
 # -----------------------------------------------------------------------------
-function _ss_loglik(Z::Matrix{T}, Hobs::Matrix{T}, Tt::Matrix{T}, Q::Matrix{T},
-                    d::Vector{T}, c::Vector{T}, R::Matrix{T},
-                    a1::Vector{T}, P1::Matrix{T}, ykern::Matrix{T};
-                    G::Union{Nothing,Matrix{T}}=nothing) where {T<:AbstractFloat}
-    RQR = Matrix{T}(Hermitian(R * Q * R'))
-    Hh  = Matrix{T}(Hermitian(Hobs))
-    dvec = all(iszero, d) ? nothing : d
-    cvec = all(iszero, c) ? nothing : c
-    G_kern = G === nothing ? nothing : Matrix{T}(R * G)
-    return _kalman_filter!(nothing, ykern, Z, Tt, RQR, Hh; d=dvec, b=cvec, a0=a1, P0=P1, G=G_kern)
+function _ss_loglik(Z::AbstractMatrix, Hobs::AbstractMatrix, Tt::AbstractMatrix, Q::AbstractMatrix,
+                    d::AbstractVector, c::AbstractVector, R::AbstractMatrix,
+                    a1::AbstractVector, P1::AbstractMatrix, ykern::AbstractMatrix;
+                    G::Union{Nothing,AbstractMatrix}=nothing)
+    S = float(promote_type(eltype(ykern), eltype(Z), eltype(Hobs), eltype(Tt), eltype(Q),
+                           eltype(d), eltype(c), eltype(R), eltype(a1), eltype(P1),
+                           G === nothing ? Bool : eltype(G)))
+    Zm = Matrix{S}(Z)
+    Hm = Matrix{S}(Hobs)
+    _symmetrize!(Hm)
+    Tm = Matrix{S}(Tt)
+    Qm = Matrix{S}(Q)
+    Rm = Matrix{S}(R)
+    RQR = Matrix{S}(Rm * Qm * Rm')
+    _symmetrize!(RQR)
+    dvec = all(iszero, d) ? nothing : Vector{S}(d)
+    cvec = all(iszero, c) ? nothing : Vector{S}(c)
+    G_kern = G === nothing ? nothing : Matrix{S}(Rm * Matrix{S}(G))
+    return _kalman_filter!(nothing, ykern, Zm, Tm, RQR, Hm;
+                           d=dvec, b=cvec, a0=Vector{S}(a1), P0=Matrix{S}(P1), G=G_kern)
 end
 
-# Build a spec from a builder θ and return its per-θ log-likelihood (optimizer hot loop).
+# Build system matrices from builder θ (supporting ForwardDiff.Dual without constructing
+# StateSpaceModel{T<:AbstractFloat}) and evaluate its prediction-error log-likelihood.
 function _ss_loglik_from_build(build::Function, θ::AbstractVector, ykern::Matrix{T};
                                init_mode::Symbol, kappa::Real) where {T<:AbstractFloat}
-    spec = _ss_from_namedtuple(build(θ); init_mode=init_mode, kappa=kappa)
-    return _ss_loglik(spec.Z, spec.H, spec.Tt, spec.Q, spec.d, spec.c, spec.R,
-                      spec.a1, spec.P1, ykern; G=spec.G)
+    nt = build(θ)
+    haskey(nt, :Z) && haskey(nt, :H) && haskey(nt, :T) && haskey(nt, :Q) ||
+        throw(ArgumentError("state-space builder must return a NamedTuple with fields Z, H, T, Q"))
+    d_in = get(nt, :d, nothing)
+    c_in = get(nt, :c, nothing)
+    R_in = get(nt, :R, nothing)
+    G_in = get(nt, :G, nothing)
+    a1_in = get(nt, :a1, nothing)
+    P1_in = get(nt, :P1, nothing)
+    if (a1_in === nothing) != (P1_in === nothing)
+        given, missing_one = a1_in === nothing ? ("P1", "a1") : ("a1", "P1")
+        throw(ArgumentError(
+            "StateSpaceModel: a1 and P1 must be supplied together (got $given without $missing_one)."))
+    end
+    S = float(promote_type(T, eltype(nt.Z), eltype(nt.H), eltype(nt.T), eltype(nt.Q),
+                           d_in === nothing ? Bool : eltype(d_in),
+                           c_in === nothing ? Bool : eltype(c_in),
+                           R_in === nothing ? Bool : eltype(R_in),
+                           G_in === nothing ? Bool : eltype(G_in),
+                           a1_in === nothing ? Bool : eltype(a1_in),
+                           P1_in === nothing ? Bool : eltype(P1_in)))
+    Zm = Matrix{S}(nt.Z)
+    Hm = Matrix{S}(nt.H)
+    _symmetrize!(Hm)
+    Tm = Matrix{S}(nt.T)
+    Qm = Matrix{S}(nt.Q)
+    n_obs, n_state = size(Zm)
+    Rm = R_in === nothing ? Matrix{S}(I, n_state, size(Qm, 1)) : Matrix{S}(R_in)
+    RQR = Matrix{S}(Rm * Qm * Rm')
+    _symmetrize!(RQR)
+    dvec = (d_in === nothing || all(iszero, d_in)) ? nothing : Vector{S}(d_in)
+    cvec = (c_in === nothing || all(iszero, c_in)) ? nothing : Vector{S}(c_in)
+    G_kern = G_in === nothing ? nothing : Matrix{S}(Rm * Matrix{S}(G_in))
+    a_init, P_init = if a1_in !== nothing && P1_in !== nothing
+        Vector{S}(a1_in), Matrix{S}(P1_in)
+    else
+        _kalman_init(init_mode, Tm, RQR, n_state; kappa=kappa)
+    end
+    return _kalman_filter!(nothing, ykern, Zm, Tm, RQR, Hm;
+                           d=dvec, b=cvec, a0=a_init, P0=P_init, G=G_kern)
 end
 
 # -----------------------------------------------------------------------------
@@ -283,31 +331,75 @@ function estimate_tvp_reg(y, X::AbstractMatrix; include_intercept::Bool=true,
     return _ss_assemble(spec, ydat, fit, θ_disp, names, nothing, converged, :mle)
 end
 
-# Time-varying-Z Kalman: reuse the scalar kernel update logic per step.
-function _tvp_loglik(y::AbstractVector{T}, X::Matrix{T}, θ::AbstractVector,
-                     Tt::Matrix{T}, R::Matrix{T}; kappa::Real) where {T<:AbstractFloat}
+# Time-varying-Z Kalman: type-generic in θ (supporting ForwardDiff.Dual for exact AD)
+# with pre-allocated buffers and O(k^2) exact Joseph covariance updates.
+function _tvp_loglik(y::AbstractVector{T}, X::Matrix{T}, θ::AbstractVector{S},
+                     Tt::Matrix{T}, R::Matrix{T}; kappa::Real) where {T<:AbstractFloat,S<:Real}
+    W = promote_type(T, float(S))
     k = size(X, 2)
-    H = exp(T(θ[1]))
-    Qd = exp.(T.(θ[2:end]))
-    RQR = Matrix{T}(R * Diagonal(Qd) * R')
-    a = zeros(T, k)
-    P = Matrix{T}(T(kappa) * Matrix{T}(I, k, k))
-    ll = zero(T); log2pi = T(log(2π))
-    @inbounds for t in 1:length(y)
-        a_pred = Tt * a
-        P_pred = Tt * P * Tt' + RQR; P_pred = (P_pred + P_pred') / 2
-        yt = y[t]
-        (isnan(yt)) && (a = a_pred; P = P_pred; continue)
-        Zt = @view X[t, :]
-        PZ = P_pred * Zt
-        f = dot(Zt, PZ) + H
-        f = f > 0 ? f : eps(T)
-        v = yt - dot(Zt, a_pred)
-        Kk = PZ ./ f
-        a = a_pred + Kk * v
-        IKH = I - Kk * Zt'
-        P = IKH * P_pred * IKH' + H * (Kk * Kk'); P = (P + P') / 2
-        ll += -T(0.5) * (log2pi + log(f) + v^2 / f)
+    H = exp(W(θ[1]))
+    Qd = Vector{W}(undef, k)
+    @inbounds for j in 1:k
+        Qd[j] = exp(W(θ[j + 1]))
+    end
+    Tm = Matrix{W}(Tt)
+    Rm = Matrix{W}(R)
+    RQR = Matrix{W}(Rm * Diagonal(Qd) * Rm')
+    _symmetrize!(RQR)
+    a = zeros(W, k)
+    a_pred = Vector{W}(undef, k)
+    P = Matrix{W}(W(kappa) * Matrix{W}(I, k, k))
+    P_pred = Matrix{W}(undef, k, k)
+    P_tmp = Matrix{W}(undef, k, k)
+    PZ = Vector{W}(undef, k)
+    Kk = Vector{W}(undef, k)
+    w_vec = Vector{W}(undef, k)
+    Zt_vec = Vector{W}(undef, k)
+    ll = zero(W)
+    log2pi = W(log(2π))
+    eps_W = W(_kalman_eps(W))
+    for t in 1:length(y)
+        mul!(a_pred, Tm, a)
+        mul!(P_tmp, Tm, P)
+        mul!(P_pred, P_tmp, Tm')
+        @inbounds for i in eachindex(P_pred, RQR)
+            P_pred[i] += RQR[i]
+        end
+        _symmetrize!(P_pred)
+        yt = @inbounds y[t]
+        if isnan(yt)
+            copyto!(a, a_pred)
+            copyto!(P, P_pred)
+            continue
+        end
+        @inbounds for j in 1:k
+            Zt_vec[j] = W(X[t, j])
+        end
+        mul!(PZ, P_pred, Zt_vec)
+        f = dot(Zt_vec, PZ) + H
+        f = f > zero(W) ? f : eps_W
+        inv_f = one(W) / f
+        v = W(yt) - dot(Zt_vec, a_pred)
+        @inbounds for j in 1:k
+            Kk[j] = PZ[j] * inv_f
+            a[j] = a_pred[j] + Kk[j] * v
+        end
+        # O(k^2) exact Joseph update
+        copyto!(P, P_pred)
+        @inbounds for j in 1:k, i in 1:k
+            P[i, j] -= Kk[i] * PZ[j]
+        end
+        mul!(w_vec, P, Zt_vec)
+        @inbounds for j in 1:k
+            kj = Kk[j]
+            wj = w_vec[j]
+            for i in 1:j
+                val = P[i, j] - W(0.5) * (w_vec[i] * kj + Kk[i] * wj) + H * Kk[i] * kj
+                P[i, j] = val
+                P[j, i] = val
+            end
+        end
+        ll += -W(0.5) * (log2pi + log(f) + (v * v) * inv_f)
     end
     return ll
 end

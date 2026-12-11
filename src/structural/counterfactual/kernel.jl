@@ -11,6 +11,182 @@
 # reduces to this single weighted projection with a different (M, b, W, c).
 # Matrices in, NamedTuple out: no RNG, no globals, no CF-01 type dependencies.
 
+# Prepared factorization for repeated policy projections with invariant (M, W).
+# Stores read-only thin-Q, R, and column-permutation arrays rather than `QRPivoted`
+# directly because `ldiv!(::QRPivoted, b)` mutates `jpvt` internally and is not
+# thread-safe under concurrent `_apply_projection` calls.
+struct _PreparedProjection{T<:AbstractFloat, FE}
+    M::Matrix{T}
+    W::Union{Nothing,Matrix{T}}
+    C::Union{Nothing,Matrix{T}}
+    A::Union{Nothing,Matrix{T}}
+    F_exact::FE
+    Q_thin::Union{Nothing,Matrix{T}}
+    R_mat::Union{Nothing,Matrix{T}}
+    qr_p::Union{Nothing,Vector{Int}}
+    Uk::Union{Nothing,Matrix{T}}
+    Vk::Union{Nothing,Matrix{T}}
+    Sk::Union{Nothing,Vector{T}}
+    rank::Int
+    deficient::Bool
+    mode::Symbol
+    method::Symbol
+    rank_rtol::T
+end
+
+"""
+    _prepare_projection(M; W=nothing, method=:auto, rank_rtol=0.0, has_c=false)
+        -> _PreparedProjection
+
+Precompute the weight factor `C` (`W = C'C`) and the LU, column-pivoted QR, or
+minimum-norm SVD factorization of `A = C * M` once for reuse across multiple
+baseline vectors `b` (and optional linear terms `c`) via [`_apply_projection`](@ref).
+"""
+function _prepare_projection(M::AbstractMatrix{T};
+                             W::Union{Nothing,AbstractMatrix{T}}=nothing,
+                             method::Symbol=:auto,
+                             rank_rtol::Real=0.0,
+                             has_c::Bool=false) where {T<:AbstractFloat}
+    m, n_s = size(M)
+    W === nothing || size(W) == (m, m) || throw(ArgumentError(
+        "W: expected size ($m, $m), got $(size(W))"))
+    method in (:auto, :ls, :exact) || throw(ArgumentError(
+        "method: expected :auto, :ls or :exact, got :$method"))
+    if method == :exact
+        has_c && throw(ArgumentError(
+            "method = :exact is incompatible with a linear term c (the exact solve ignores W and c); use :auto or :ls"))
+        m == n_s || throw(ArgumentError(
+            "method = :exact requires a square M, got ($m, $n_s)"))
+    end
+
+    M_mat = Matrix{T}(M)
+    rtol_T = T(rank_rtol)
+
+    # --- exact square solve (W-independent: M ν = −b holds exactly) ---
+    if !has_c && (method == :exact || (method == :auto && m == n_s))
+        kappa = try
+            cond(M_mat, 1)
+        catch
+            T(Inf)
+        end
+        if isfinite(kappa) && kappa <= 1 / sqrt(eps(T))
+            F_ex = lu(M_mat; check=false)
+            if issuccess(F_ex)
+                W_mat = W === nothing ? nothing : Matrix{T}(W)
+                return _PreparedProjection{T,typeof(F_ex)}(
+                    M_mat, W_mat, nothing, nothing, F_ex, nothing, nothing, nothing,
+                    nothing, nothing, nothing, n_s, false, :exact, method, rtol_T)
+            end
+        else
+            @warn "policy projection: square M is ill-conditioned (cond ≈ $(round(kappa, sigdigits=3)) > 1/sqrt(eps)); falling back to least squares. Consider capping the news-shock horizon (truncation-edge columns are the usual culprit)."
+        end
+    end
+
+    # --- whiten by W = C'C ---
+    C = W === nothing ? nothing : _pp_weight_factor(W)
+    A = C === nothing ? M_mat : C * M_mat
+
+    # --- rank detection via column-pivoted QR ---
+    F_qr = qr(A, ColumnNorm())   # ColumnNorm() is the pivoted form on Julia >= 1.10
+    Rdiag = abs.(diag(F_qr.R))
+    dmax = isempty(Rdiag) ? zero(T) : maximum(Rdiag)
+    tol = (rtol_T > 0 ? rtol_T : T(maximum(size(A))) * eps(T)) * dmax
+    r = dmax == zero(T) ? 0 : count(>(tol), Rdiag)
+
+    if r == n_s
+        Q_thin = Matrix{T}(F_qr.Q)
+        R_mat = Matrix{T}(F_qr.R)
+        qr_p = Vector{Int}(F_qr.p)
+        return _PreparedProjection{T,Nothing}(
+            M_mat, nothing, C, A, nothing, Q_thin, R_mat, qr_p,
+            nothing, nothing, nothing, n_s, false, :ls, method, rtol_T)
+    else
+        deficient_cols = sort(F_qr.p[r+1:end])
+        @warn "policy projection: M is rank-deficient (rank $r < $n_s columns; near-collinear shock columns $(deficient_cols)); returning the minimum-norm solution. Near-collinear identified shocks (e.g. two transitory policy-shock paths) are the usual cause."
+        SV = svd(A)
+        smax = isempty(SV.S) ? zero(T) : SV.S[1]
+        stol = (rtol_T > 0 ? rtol_T : T(maximum(size(A))) * eps(T)) * smax
+        keep = findall(>(stol), SV.S)
+        r_svd = length(keep)
+        Uk = Matrix{T}(SV.U[:, keep])
+        Vk = Matrix{T}(SV.V[:, keep])
+        Sk = Vector{T}(SV.S[keep])
+        return _PreparedProjection{T,Nothing}(
+            M_mat, nothing, C, A, nothing, nothing, nothing, nothing,
+            Uk, Vk, Sk, r_svd, true, :ls_minnorm, method, rtol_T)
+    end
+end
+
+"""
+    _apply_projection(prep::_PreparedProjection, b; c=nothing)
+        -> (; nu, error_path, rel_residual, rank, deficient, method_used)
+
+Apply a prepared policy projection `prep` (from [`_prepare_projection`](@ref)) to
+baseline vector `b` and optional linear term `c`, reusing the cached weight and
+QR/LU/SVD factorizations.
+"""
+function _apply_projection(prep::_PreparedProjection{T}, b::AbstractVector{T};
+                           c::Union{Nothing,AbstractVector{T}}=nothing) where {T<:AbstractFloat}
+    m, n_s = size(prep.M)
+    length(b) == m || throw(ArgumentError(
+        "b: expected length $m (= rows of M), got $(length(b))"))
+    c === nothing || length(c) == n_s || throw(ArgumentError(
+        "c: expected length $n_s (= columns of M), got $(length(c))"))
+    if prep.method == :exact && c !== nothing
+        throw(ArgumentError(
+            "method = :exact is incompatible with a linear term c (the exact solve ignores W and c); use :auto or :ls"))
+    end
+
+    if prep.mode === :exact
+        if c !== nothing
+            return _policy_projection(prep.M, b; W=prep.W, c=c, method=:ls, rank_rtol=prep.rank_rtol)
+        end
+        nu = prep.F_exact \ (-b)
+        error_path = prep.M * nu + b
+        return (nu=nu, error_path=error_path,
+                rel_residual=_pp_rel_residual(error_path, b),
+                rank=prep.rank, deficient=false, method_used=:exact)
+    end
+
+    btil = prep.C === nothing ? Vector{T}(b) : prep.C * b
+    local nu::Vector{T}
+    if prep.mode === :ls
+        R_mat = prep.R_mat::Matrix{T}
+        p = prep.qr_p::Vector{Int}
+        if c === nothing
+            Q_thin = prep.Q_thin::Matrix{T}
+            v = UpperTriangular(R_mat) \ (Q_thin' * (-btil))
+        else
+            # FOC (A'A) ν = −(A'b̃ + c) through the R factor: A'A = Π R'R Π'
+            rhs2 = -(prep.A' * btil + c)
+            y = LowerTriangular(R_mat') \ rhs2[p]
+            v = UpperTriangular(R_mat) \ y
+        end
+        nu = Vector{T}(undef, n_s)
+        @inbounds for j in 1:n_s
+            nu[p[j]] = v[j]
+        end
+    else
+        Sk = prep.Sk::Vector{T}
+        if isempty(Sk)
+            nu = zeros(T, n_s)
+        elseif c === nothing
+            Uk = prep.Uk::Matrix{T}
+            Vk = prep.Vk::Matrix{T}
+            nu = Vk * ((Uk' * (-btil)) ./ Sk)
+        else
+            Vk = prep.Vk::Matrix{T}
+            rhs2 = -(prep.A' * btil + c)
+            nu = Vk * ((Vk' * rhs2) ./ (Sk .^ 2))
+        end
+    end
+
+    error_path = prep.M * nu + b
+    return (nu=nu, error_path=error_path,
+            rel_residual=_pp_rel_residual(error_path, b),
+            rank=prep.rank, deficient=prep.deficient, method_used=prep.mode)
+end
+
 """
     _policy_projection(M, b; W=nothing, c=nothing, method=:auto, rank_rtol=0.0)
         -> (; nu, error_path, rel_residual, rank, deficient, method_used)
@@ -71,91 +247,10 @@ function _policy_projection(M::AbstractMatrix{T}, b::AbstractVector{T};
     m, n_s = size(M)
     length(b) == m || throw(ArgumentError(
         "b: expected length $m (= rows of M), got $(length(b))"))
-    W === nothing || size(W) == (m, m) || throw(ArgumentError(
-        "W: expected size ($m, $m), got $(size(W))"))
     c === nothing || length(c) == n_s || throw(ArgumentError(
         "c: expected length $n_s (= columns of M), got $(length(c))"))
-    method in (:auto, :ls, :exact) || throw(ArgumentError(
-        "method: expected :auto, :ls or :exact, got :$method"))
-    if method == :exact
-        c === nothing || throw(ArgumentError(
-            "method = :exact is incompatible with a linear term c (the exact solve ignores W and c); use :auto or :ls"))
-        m == n_s || throw(ArgumentError(
-            "method = :exact requires a square M, got ($m, $n_s)"))
-    end
-
-    # --- exact square solve (W-independent: M ν = −b holds exactly) ---
-    if c === nothing && (method == :exact || (method == :auto && m == n_s))
-        kappa = try
-            cond(M, 1)
-        catch
-            T(Inf)
-        end
-        if isfinite(kappa) && kappa <= 1 / sqrt(eps(T))
-            nu = M \ (-b)
-            error_path = M * nu + b
-            return (nu=nu, error_path=error_path,
-                    rel_residual=_pp_rel_residual(error_path, b),
-                    rank=n_s, deficient=false, method_used=:exact)
-        else
-            @warn "policy projection: square M is ill-conditioned (cond ≈ $(round(kappa, sigdigits=3)) > 1/sqrt(eps)); falling back to least squares. Consider capping the news-shock horizon (truncation-edge columns are the usual culprit)."
-        end
-    end
-
-    # --- whiten by W = C'C ---
-    A, btil = W === nothing ? (Matrix{T}(M), Vector{T}(b)) :
-              begin
-                  C = _pp_weight_factor(W)
-                  (C * M, C * b)
-              end
-
-    # --- rank detection via column-pivoted QR ---
-    F = qr(A, ColumnNorm())   # ColumnNorm() is the pivoted form on Julia >= 1.10
-    Rdiag = abs.(diag(F.R))
-    dmax = isempty(Rdiag) ? zero(T) : maximum(Rdiag)
-    tol = (rank_rtol > 0 ? T(rank_rtol) : T(maximum(size(A))) * eps(T)) * dmax
-    r = dmax == zero(T) ? 0 : count(>(tol), Rdiag)
-
-    local nu::Vector{T}
-    if r == n_s
-        # full column rank
-        if c === nothing
-            nu = F \ (-btil)
-        else
-            # FOC (A'A) ν = −(A'b̃ + c) through the R factor: A'A = Π R'R Π'
-            rhs2 = -(A' * btil + c)
-            y = LowerTriangular(F.R') \ rhs2[F.p]
-            v = UpperTriangular(F.R) \ y
-            nu = zeros(T, n_s)
-            nu[F.p] = v
-        end
-        method_used = :ls
-        deficient = false
-    else
-        deficient_cols = sort(F.p[r+1:end])
-        @warn "policy projection: M is rank-deficient (rank $r < $n_s columns; near-collinear shock columns $(deficient_cols)); returning the minimum-norm solution. Near-collinear identified shocks (e.g. two transitory policy-shock paths) are the usual cause."
-        SV = svd(A)
-        smax = isempty(SV.S) ? zero(T) : SV.S[1]
-        stol = (rank_rtol > 0 ? T(rank_rtol) : T(maximum(size(A))) * eps(T)) * smax
-        keep = findall(>(stol), SV.S)
-        r = length(keep)
-        if isempty(keep)
-            nu = zeros(T, n_s)
-        elseif c === nothing
-            nu = SV.V[:, keep] * ((SV.U[:, keep]' * (-btil)) ./ SV.S[keep])
-        else
-            rhs2 = -(A' * btil + c)
-            Vk = SV.V[:, keep]
-            nu = Vk * ((Vk' * rhs2) ./ (SV.S[keep] .^ 2))
-        end
-        method_used = :ls_minnorm
-        deficient = true
-    end
-
-    error_path = M * nu + b
-    return (nu=nu, error_path=error_path,
-            rel_residual=_pp_rel_residual(error_path, b),
-            rank=r, deficient=deficient, method_used=method_used)
+    prep = _prepare_projection(M; W=W, method=method, rank_rtol=rank_rtol, has_c=(c !== nothing))
+    return _apply_projection(prep, b; c=c)
 end
 
 # Relative implementation-error residual; 0 when the baseline violation is ~0.

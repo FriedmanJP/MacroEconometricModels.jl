@@ -202,10 +202,12 @@ using Statistics
         # Not determinate on EITHER side of the knife edge.
         @test M._solve_qz_quadratic(f0, f1, fl, fe; div=0.99, cluster_tol=1e-12).eu == [0, 0]
         @test M._solve_qz_quadratic(f0, f1, fl, fe; div=1.01, cluster_tol=1e-12).eu == [1, 0]
-        # ... and so also at the default div, where the root count is fooled into [1,1].
+        # ... and so also at the default div (under the single real QZ on the Sims pencil,
+        # the conjugate-split double unit root is no longer split across div, so eu_count
+        # agrees with Sims's rank verdict [1, 0]).
         r = M._solve_qz_quadratic(f0, f1, fl, fe; cluster_tol=1e-12)
         @test r.eu == [1, 0]
-        @test r.eu_count == [1, 1]              # the artifact this test pins down
+        @test r.eu_count == [1, 0]
         @test r.sims.n_loose == 1               # eta is unconstrained: a sunspot
     end
 

@@ -26,21 +26,147 @@ function _chebyshev_nodes(n::Int)
 end
 
 """
+    _chebyshev_eval!(out::AbstractVector{T}, x::T, degree::Int) -> out
+
+In-place evaluation of Chebyshev polynomials `T_0(x), ..., T_degree(x)` into `out`
+(length >= `degree + 1`). Zero heap allocations.
+"""
+@inline function _chebyshev_eval!(out::AbstractVector{T}, x::T,
+                                  degree::Int) where {T<:AbstractFloat}
+    @inbounds begin
+        out[1] = one(T)
+        if degree >= 1
+            out[2] = x
+        end
+        two_x = T(2) * x
+        for k in 2:degree
+            out[k + 1] = two_x * out[k] - out[k - 1]
+        end
+    end
+    return out
+end
+
+"""
+    _chebyshev_eval_and_deriv!(t_out, dt_out, x::T, degree::Int)
+
+In-place evaluation of Chebyshev polynomials `T_0(x)..T_degree(x)` and their
+first derivatives `T'_0(x)..T'_degree(x)` into `t_out` and `dt_out`. Zero allocations.
+"""
+@inline function _chebyshev_eval_and_deriv!(t_out::AbstractVector{T},
+                                            dt_out::AbstractVector{T},
+                                            x::T, degree::Int) where {T<:AbstractFloat}
+    @inbounds begin
+        t_out[1] = one(T)
+        dt_out[1] = zero(T)
+        if degree >= 1
+            t_out[2] = x
+            dt_out[2] = one(T)
+        end
+        two_x = T(2) * x
+        for k in 2:degree
+            t_out[k + 1] = two_x * t_out[k] - t_out[k - 1]
+            dt_out[k + 1] = T(2) * t_out[k] + two_x * dt_out[k] - dt_out[k - 1]
+        end
+    end
+    return nothing
+end
+
+"""
     _chebyshev_eval(x::Real, degree::Int) -> Vector{Float64}
 
 Evaluate Chebyshev polynomials T_0(x), T_1(x), ..., T_degree(x) at scalar x.
 Uses the recurrence T_{n+1}(x) = 2x T_n(x) - T_{n-1}(x).
 """
 function _chebyshev_eval(x::Real, degree::Int)
-    vals = zeros(degree + 1)
-    vals[1] = 1.0       # T_0 = 1
-    if degree >= 1
-        vals[2] = Float64(x)  # T_1 = x
+    vals = Vector{Float64}(undef, degree + 1)
+    return _chebyshev_eval!(vals, Float64(x), degree)
+end
+
+"""
+    _chebyshev_basis_point!(b_out, t_buf, z, multi_indices, max_deg) -> b_out
+
+Zero-allocation evaluation of the tensor/Smolyak Chebyshev basis at a single
+unit-box point `z` (length `nx`) into `b_out` (length `n_basis`), using
+scratch matrix `t_buf` of size `(max_deg + 1) × nx`.
+"""
+function _chebyshev_basis_point!(b_out::AbstractVector{T},
+                                 t_buf::AbstractMatrix{T},
+                                 z::AbstractVector{T},
+                                 multi_indices::AbstractMatrix{Int},
+                                 max_deg::Int) where {T<:AbstractFloat}
+    n_basis, nx = size(multi_indices)
+    @inbounds for d in 1:nx
+        zd = z[d]
+        t_buf[1, d] = one(T)
+        if max_deg >= 1
+            t_buf[2, d] = zd
+        end
+        two_z = T(2) * zd
+        for k in 2:max_deg
+            t_buf[k + 1, d] = two_z * t_buf[k, d] - t_buf[k - 1, d]
+        end
     end
-    @inbounds for k in 2:degree
-        vals[k + 1] = 2.0 * Float64(x) * vals[k] - vals[k - 1]
+    @inbounds for k in 1:n_basis
+        acc = one(T)
+        for d in 1:nx
+            acc *= t_buf[multi_indices[k, d] + 1, d]
+        end
+        b_out[k] = acc
     end
-    return vals
+    return b_out
+end
+
+"""
+    _chebyshev_basis_and_deriv_point!(b_out, db_dx_out, t_buf, dt_buf, z, scale_fac, multi_indices, max_deg)
+
+Zero-allocation evaluation of the Chebyshev basis vector `b_out` (length `n_basis`)
+and its physical-state Jacobian `db_dx_out` (`n_basis × nx`, scaled by `scale_fac[d] = dz_d/dx_d`)
+at a single unit-box point `z`.
+"""
+function _chebyshev_basis_and_deriv_point!(b_out::AbstractVector{T},
+                                           db_dx_out::AbstractMatrix{T},
+                                           t_buf::AbstractMatrix{T},
+                                           dt_buf::AbstractMatrix{T},
+                                           z::AbstractVector{T},
+                                           scale_fac::AbstractVector{T},
+                                           multi_indices::AbstractMatrix{Int},
+                                           max_deg::Int) where {T<:AbstractFloat}
+    n_basis, nx = size(multi_indices)
+    @inbounds for d in 1:nx
+        zd = z[d]
+        t_buf[1, d] = one(T)
+        dt_buf[1, d] = zero(T)
+        if max_deg >= 1
+            t_buf[2, d] = zd
+            dt_buf[2, d] = one(T)
+        end
+        two_z = T(2) * zd
+        for k in 2:max_deg
+            t_buf[k + 1, d] = two_z * t_buf[k, d] - t_buf[k - 1, d]
+            dt_buf[k + 1, d] = T(2) * t_buf[k, d] + two_z * dt_buf[k, d] - dt_buf[k - 1, d]
+        end
+    end
+    @inbounds for k in 1:n_basis
+        acc = one(T)
+        for d in 1:nx
+            acc *= t_buf[multi_indices[k, d] + 1, d]
+        end
+        b_out[k] = acc
+        for d in 1:nx
+            sf = scale_fac[d]
+            if iszero(sf)
+                db_dx_out[k, d] = zero(T)
+            else
+                prod_other = dt_buf[multi_indices[k, d] + 1, d] * sf
+                for r in 1:nx
+                    r == d && continue
+                    prod_other *= t_buf[multi_indices[k, r] + 1, r]
+                end
+                db_dx_out[k, d] = prod_other
+            end
+        end
+    end
+    return nothing
 end
 
 """
@@ -53,23 +179,20 @@ Returns n_points x n_basis basis matrix.
 function _chebyshev_basis_multi(X::AbstractMatrix, multi_indices::AbstractMatrix{Int})
     n_points, nx = size(X)
     n_basis = size(multi_indices, 1)
-    max_deg = maximum(multi_indices)
+    max_deg = isempty(multi_indices) ? 0 : maximum(multi_indices)
 
-    # Pre-compute 1D evaluations for each dimension
-    T_vals = [zeros(n_points, max_deg + 1) for _ in 1:nx]
-    for d in 1:nx
-        for i in 1:n_points
-            tv = _chebyshev_eval(X[i, d], max_deg)
-            T_vals[d][i, :] = tv
-        end
-    end
+    B = Matrix{Float64}(undef, n_points, n_basis)
+    t_buf = Matrix{Float64}(undef, max_deg + 1, nx)
+    z_row = Vector{Float64}(undef, nx)
+    b_row = Vector{Float64}(undef, n_basis)
 
-    # Build basis matrix via tensor products
-    B = ones(n_points, n_basis)
-    @inbounds for k in 1:n_basis
+    @inbounds for i in 1:n_points
         for d in 1:nx
-            deg = multi_indices[k, d]
-            B[:, k] .*= T_vals[d][:, deg + 1]
+            z_row[d] = Float64(X[i, d])
+        end
+        _chebyshev_basis_point!(b_row, t_buf, z_row, multi_indices, max_deg)
+        for k in 1:n_basis
+            B[i, k] = b_row[k]
         end
     end
 
@@ -402,19 +525,394 @@ function _smolyak_grid(nx::Int, mu)
 end
 
 # =============================================================================
+# Shared DSGE Structure & TapeKernel Evaluation Helpers (#1059, #1061, #1062)
+# =============================================================================
+
+"""
+    _equation_has_lead(spec::_CompiledSpec) -> Vector{Bool}
+
+Determine for each equation `i in 1:n_endog` whether it depends on next-period
+variables `y_{t+1}` (using compiled sparsity when available, else timing metadata).
+"""
+function _equation_has_lead(spec::_CompiledSpec)
+    n_eq = spec.n_endog
+    if _can_use_compiled_kernel(spec)
+        S_lead = (spec.compiled::CompiledEconomy).sparsity.S_lead
+        return Bool[any(@view S_lead[i, :]) for i in 1:n_eq]
+    end
+    hl = Bool[(spec.equations[i].timing.max_lead > 0 || spec.equations[i].timing.has_expectation)
+              for i in 1:n_eq]
+    if !any(hl) && spec.n_expect > 0
+        fill!(hl, true)
+    end
+    return hl
+end
+
+"""
+    _partition_state_indices(spec, ld, state_idx) -> NamedTuple
+
+Partition state variables into **endogenous predetermined states** (e.g., capital
+`k_{t-1}`) and **purely exogenous Markov states** (e.g., AR(1)/VAR(1) shock states
+`a_t` whose laws of motion contain no leads and no control variables).
+
+Returns `(endo_pos, exog_pos, endo_idx, exog_idx, exog_eq_idx)` where `endo_pos`
+and `exog_pos` index `1:length(state_idx)`, `endo_idx`/`exog_idx` index `1:n_endog`,
+and `exog_eq_idx` lists the corresponding exogenous law-of-motion equations.
+"""
+function _partition_state_indices(spec::_CompiledSpec{T}, ld::LinearDSGE{T},
+                                  state_idx::Vector{Int}) where {T<:AbstractFloat}
+    n = spec.n_endog
+    nx = length(state_idx)
+    tol = eps(T) * T(100)
+    state_set = Set{Int}(state_idx)
+    has_lead = _equation_has_lead(spec)
+
+    # Candidate exogenous equations: no leads, and all active Gamma0/Gamma1 vars are in state_set
+    cand_eqs = Int[]
+    eq_vars = Dict{Int,Vector{Int}}()
+    for r in 1:n
+        has_lead[r] && continue
+        only_states = true
+        has_g0_state = false
+        vlist = Int[]
+        for j in 1:n
+            g0 = abs(ld.Gamma0[r, j]) > tol
+            g1 = abs(ld.Gamma1[r, j]) > tol
+            if g0 || g1
+                if !(j in state_set)
+                    only_states = false
+                    break
+                end
+                push!(vlist, j)
+                g0 && (has_g0_state = true)
+            end
+        end
+        if only_states && has_g0_state && !isempty(vlist)
+            push!(cand_eqs, r)
+            eq_vars[r] = vlist
+        end
+    end
+
+    # Iteratively prune equations that reference any variable not defined by Gamma0 in active_eqs
+    active_eqs = copy(cand_eqs)
+    changed = true
+    while changed && !isempty(active_eqs)
+        changed = false
+        def_vars = Set{Int}()
+        for r in active_eqs
+            for j in eq_vars[r]
+                abs(ld.Gamma0[r, j]) > tol && push!(def_vars, j)
+            end
+        end
+        kept = Int[]
+        for r in active_eqs
+            if all(v -> v in def_vars, eq_vars[r])
+                push!(kept, r)
+            else
+                changed = true
+            end
+        end
+        active_eqs = kept
+    end
+
+    # Connected components over surviving equations/variables; keep only square nonsingular blocks
+    exog_var_set = Set{Int}()
+    exog_eq_set = Set{Int}()
+    if !isempty(active_eqs)
+        var_to_eqs = Dict{Int,Vector{Int}}()
+        for r in active_eqs, v in eq_vars[r]
+            push!(get!(var_to_eqs, v, Int[]), r)
+        end
+        visited_eq = Set{Int}()
+        for r0 in active_eqs
+            r0 in visited_eq && continue
+            comp_eqs = Int[]
+            comp_vars = Set{Int}()
+            queue = Int[r0]
+            push!(visited_eq, r0)
+            while !isempty(queue)
+                r = popfirst!(queue)
+                push!(comp_eqs, r)
+                for v in eq_vars[r]
+                    if !(v in comp_vars)
+                        push!(comp_vars, v)
+                        for r2 in get(var_to_eqs, v, Int[])
+                            if !(r2 in visited_eq)
+                                push!(visited_eq, r2)
+                                push!(queue, r2)
+                            end
+                        end
+                    end
+                end
+            end
+            cv = sort!(collect(comp_vars))
+            sort!(comp_eqs)
+            if length(comp_eqs) == length(cv)
+                G0_sub = ld.Gamma0[comp_eqs, cv]
+                # Full-rank check via QR diagonal
+                F_sub = qr(G0_sub, ColumnNorm())
+                R_sub = F_sub.R
+                dmin = minimum(abs(R_sub[i, i]) for i in 1:length(cv))
+                dmax = maximum(abs(R_sub[i, i]) for i in 1:length(cv))
+                if dmax > tol && dmin > tol * dmax
+                    for v in cv
+                        push!(exog_var_set, v)
+                    end
+                    for r in comp_eqs
+                        push!(exog_eq_set, r)
+                    end
+                end
+            end
+        end
+    end
+
+    endo_pos = Int[]
+    exog_pos = Int[]
+    endo_idx = Int[]
+    exog_idx = Int[]
+    for ii in 1:nx
+        si = state_idx[ii]
+        if si in exog_var_set
+            push!(exog_pos, ii)
+            push!(exog_idx, si)
+        else
+            push!(endo_pos, ii)
+            push!(endo_idx, si)
+        end
+    end
+    exog_eq_idx = sort!(collect(exog_eq_set))
+    return (endo_pos=endo_pos, exog_pos=exog_pos, endo_idx=endo_idx,
+            exog_idx=exog_idx, exog_eq_idx=exog_eq_idx)
+end
+
+"""Read-only `TapeKernel` + sparse-coloring context shared across threads in global solvers."""
+struct _DSGEKernelCtx{T<:AbstractFloat}
+    use_kernel::Bool
+    kernel::Union{Nothing,AbstractResidualKernel}
+    θ_full::Vector{T}
+    L_ε::Union{Nothing,Matrix{T}}
+    is_identity_L::Bool
+    has_lead::Vector{Bool}
+    any_lead::Bool
+    n_regs::Int
+    S_cur::Matrix{Bool}
+    colors_cur::Vector{Int}
+    n_colors_cur::Int
+    S_lead::Matrix{Bool}
+    colors_cl::Vector{Int}
+    n_colors_cl::Int
+end
+
+function _build_dsge_kernel_ctx(spec::_CompiledSpec{T}) where {T<:AbstractFloat}
+    n = spec.n_endog
+    n_eps = spec.n_exog
+    has_lead = _equation_has_lead(spec)
+    any_lead = any(has_lead)
+    L_raw = spec.shock_L
+    L_ε = L_raw === nothing ? nothing : Matrix{T}(L_raw)
+    is_id_L = (L_ε === nothing) || (n_eps == 0) || (L_ε == Matrix{T}(I, n_eps, n_eps))
+
+    if _can_use_compiled_kernel(spec)
+        ce = spec.compiled::CompiledEconomy
+        θ_full = _spec_theta_full(spec, ce)
+        sp = ce.sparsity
+        S_cur = Matrix{Bool}(sp.S_cur)
+        S_lead = Matrix{Bool}(sp.S_lead)
+        colors_cur, n_colors_cur = _greedy_column_coloring(S_cur)
+        colors_cl, n_colors_cl = any_lead ? _greedy_column_coloring(hcat(S_cur, S_lead)) :
+                                            (Int[], 0)
+        n_regs = ce.kernel isa TapeKernel ? ce.kernel.n_regs : 0
+        return _DSGEKernelCtx{T}(true, ce.kernel, θ_full, L_ε, is_id_L,
+                                 has_lead, any_lead, n_regs,
+                                 S_cur, colors_cur, n_colors_cur,
+                                 S_lead, colors_cl, n_colors_cl)
+    end
+    empty_S = Matrix{Bool}(undef, 0, 0)
+    return _DSGEKernelCtx{T}(false, nothing, T[], L_ε, is_id_L,
+                             has_lead, any_lead, 0,
+                             empty_S, Int[], 0, empty_S, Int[], 0)
+end
+
+@inline function _eval_residual_ctx!(F::AbstractVector{T}, ctx::_DSGEKernelCtx{T},
+                                     spec::_CompiledSpec{T},
+                                     y_t::AbstractVector{T}, y_lag::AbstractVector{T},
+                                     y_lead::AbstractVector{T}, ε::AbstractVector{T},
+                                     regs::AbstractVector{T}) where {T<:AbstractFloat}
+    if ctx.use_kernel
+        ε_eff = (ctx.is_identity_L || isempty(ε)) ? ε : (ctx.L_ε * ε)
+        try
+            k = ctx.kernel
+            if k isa TapeKernel
+                residual!(F, k, y_t, y_lag, y_lead, ε_eff, ctx.θ_full; regs=regs)
+            else
+                residual!(F, k, y_t, y_lag, y_lead, ε_eff, ctx.θ_full)
+            end
+            return true
+        catch e
+            if e isa DomainError || e isa InexactError
+                fill!(F, T(1e10))
+                return false
+            end
+            rethrow(e)
+        end
+    else
+        θ = spec.param_values
+        ok = true
+        @inbounds for i in 1:spec.n_endog
+            try
+                F[i] = spec.residual_fns[i](y_t, y_lag, y_lead, ε, θ)
+            catch e
+                if e isa DomainError || e isa InexactError
+                    F[i] = T(1e10)
+                    ok = false
+                else
+                    rethrow(e)
+                end
+            end
+        end
+        return ok
+    end
+end
+
+"""
+    _eval_jac_cur_lead_ctx!(J_cur, J_lead, ctx, spec, y_t, y_lag, y_lead, ε; want_lead=true)
+
+Compute `J_cur = ∂F/∂y_t` (and `J_lead = ∂F/∂y_{t+1}` when `want_lead && ctx.any_lead`)
+using sparse-colored ForwardDiff directly on `ctx.kernel`, falling back gracefully
+to local finite differences on non-kernel specs or domain errors.
+"""
+function _eval_jac_cur_lead_ctx!(J_cur::Matrix{T},
+                                 J_lead::Union{Nothing,Matrix{T}},
+                                 ctx::_DSGEKernelCtx{T},
+                                 spec::_CompiledSpec{T},
+                                 y_t::AbstractVector{T},
+                                 y_lag::AbstractVector{T},
+                                 y_lead::AbstractVector{T},
+                                 ε::AbstractVector{T};
+                                 want_lead::Bool=true) where {T<:AbstractFloat}
+    n = spec.n_endog
+    fill!(J_cur, zero(T))
+    J_lead !== nothing && fill!(J_lead, zero(T))
+    do_lead = want_lead && ctx.any_lead && J_lead !== nothing
+
+    if ctx.use_kernel
+        k = ctx.kernel
+        θ_full = ctx.θ_full
+        ε_eff = (ctx.is_identity_L || isempty(ε)) ? ε : (ctx.L_ε * ε)
+        try
+            if do_lead
+                nc = ctx.n_colors_cl
+                nc == 0 && return true
+                c_cur = @view ctx.colors_cl[1:n]
+                c_lead = @view ctx.colors_cl[(n + 1):(2n)]
+                J_comp = ForwardDiff.jacobian(zeros(T, nc)) do t
+                    D = eltype(t)
+                    yc = Vector{D}(undef, n)
+                    yf = Vector{D}(undef, n)
+                    @inbounds for j in 1:n
+                        cc = c_cur[j];  yc[j] = cc == 0 ? D(y_t[j]) : y_t[j] + t[cc]
+                        cf = c_lead[j]; yf[j] = cf == 0 ? D(y_lead[j]) : y_lead[j] + t[cf]
+                    end
+                    residual(k, yc, y_lag, yf, ε_eff, θ_full)
+                end
+                if all(isfinite, J_comp)
+                    S_cur = ctx.S_cur
+                    S_lead = ctx.S_lead
+                    @inbounds for j in 1:n
+                        cc = c_cur[j]
+                        if cc > 0
+                            for i in 1:n
+                                S_cur[i, j] && (J_cur[i, j] = T(J_comp[i, cc]))
+                            end
+                        end
+                        cf = c_lead[j]
+                        if cf > 0
+                            for i in 1:n
+                                S_lead[i, j] && (J_lead[i, j] = T(J_comp[i, cf]))
+                            end
+                        end
+                    end
+                    return true
+                end
+            else
+                nc = ctx.n_colors_cur
+                nc == 0 && return true
+                colors = ctx.colors_cur
+                J_comp = ForwardDiff.jacobian(zeros(T, nc)) do t
+                    D = eltype(t)
+                    yc = Vector{D}(undef, n)
+                    @inbounds for j in 1:n
+                        cc = colors[j]; yc[j] = cc == 0 ? D(y_t[j]) : y_t[j] + t[cc]
+                    end
+                    residual(k, yc, y_lag, y_lead, ε_eff, θ_full)
+                end
+                if all(isfinite, J_comp)
+                    S_cur = ctx.S_cur
+                    @inbounds for j in 1:n
+                        cc = colors[j]
+                        if cc > 0
+                            for i in 1:n
+                                S_cur[i, j] && (J_cur[i, j] = T(J_comp[i, cc]))
+                            end
+                        end
+                    end
+                    return true
+                end
+            end
+        catch e
+            (e isa DomainError || e isa InexactError || e isa MethodError || e isa TypeError) || rethrow(e)
+        end
+    end
+
+    # Local FD fallback (still O(n) local, never O(n_vars * n_basis * N))
+    h = max(T(1e-7), sqrt(eps(T)))
+    regs = Vector{T}(undef, ctx.n_regs)
+    F0 = Vector{T}(undef, n)
+    Fp = Vector{T}(undef, n)
+    _eval_residual_ctx!(F0, ctx, spec, y_t, y_lag, y_lead, ε, regs)
+    y_work = Vector{T}(y_t)
+    @inbounds for j in 1:n
+        yj = y_work[j]
+        hj = h * max(one(T), abs(yj))
+        y_work[j] = yj + hj
+        _eval_residual_ctx!(Fp, ctx, spec, y_work, y_lag, y_lead, ε, regs)
+        for i in 1:n
+            J_cur[i, j] = (Fp[i] - F0[i]) / hj
+        end
+        y_work[j] = yj
+    end
+    if do_lead
+        yf_work = Vector{T}(y_lead)
+        @inbounds for j in 1:n
+            yj = yf_work[j]
+            hj = h * max(one(T), abs(yj))
+            yf_work[j] = yj + hj
+            _eval_residual_ctx!(Fp, ctx, spec, y_t, y_lag, yf_work, ε, regs)
+            for i in 1:n
+                ctx.has_lead[i] && (J_lead[i, j] = (Fp[i] - F0[i]) / hj)
+            end
+            yf_work[j] = yj
+        end
+    end
+    return true
+end
+
+# =============================================================================
 # State Bounds Computation
 # =============================================================================
 
 """
-    _compute_state_bounds(spec, linear, state_idx, scale) -> Matrix
+    _compute_state_bounds(spec, linear, state_idx, scale; result_1st=nothing) -> Matrix
 
 Compute ergodic state bounds: SS_i +/- scale * sigma_i using first-order solution.
+Pass precomputed `result_1st = _gensys_qz(spec, linear)` to avoid duplicate QZ solves (#1059).
 Returns nx x 2 matrix with [lower upper] per state.
 """
 function _compute_state_bounds(spec::_CompiledSpec{T}, linear::LinearDSGE{T},
-                                state_idx::Vector{Int}, scale::Real) where {T}
+                                state_idx::Vector{Int}, scale::Real;
+                                result_1st=nothing) where {T}
     nx = length(state_idx)
-    result = _gensys_qz(spec, linear)
+    result = result_1st === nothing ? _gensys_qz(spec, linear) : result_1st
     G1 = result.G
     impact = result.impact
 
@@ -447,15 +945,189 @@ function _compute_state_bounds(spec::_CompiledSpec{T}, linear::LinearDSGE{T},
 end
 
 # =============================================================================
-# Collocation Residual
+# Nonlinear Period-(t+1) Shock Lead Resolution (Shared by Collocation & PFI)
 # =============================================================================
 
 """
-    _collocation_residual(coeffs_vec, args...) -> Vector{T}
+    _pfi_euler_step_status(y_guess, y_lag, y_lead, spec; ε, newton_tol, newton_max, ctx) -> (y, converged)
 
-Compute residual vector R(c) for the collocation system.
-At each node j, evaluates equilibrium equations using current policy (from coefficients),
-quadrature-based expectations for next period, and model residual functions.
+Solve `F(y_t, y_lag, y_lead, ε, θ) = 0` for `y_t` at one point via damped Newton
+using `TapeKernel` + exact ForwardDiff Jacobian + `lu!` (with column-pivoted QR
+fallback) and backtracking line search (#1059).
+"""
+function _pfi_euler_step_status(y_guess::AbstractVector{T}, y_lag::AbstractVector{T},
+                                y_lead::AbstractVector{T}, spec::_CompiledSpec{T};
+                                ε::AbstractVector{T}=zeros(T, spec.n_exog),
+                                newton_tol::Real=1e-10, newton_max::Int=50,
+                                ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing) where {T<:AbstractFloat}
+    n_eq = spec.n_endog
+    ctx_use = ctx === nothing ? _build_dsge_kernel_ctx(spec) : ctx
+    ε_use = Vector{T}(ε)
+
+    y = Vector{T}(y_guess)
+    R = Vector{T}(undef, n_eq)
+    R_trial = Vector{T}(undef, n_eq)
+    y_trial = Vector{T}(undef, n_eq)
+    J = Matrix{T}(undef, n_eq, n_eq)
+    regs = Vector{T}(undef, ctx_use.n_regs)
+
+    ok_r = _eval_residual_ctx!(R, ctx_use, spec, y, y_lag, y_lead, ε_use, regs)
+    (!ok_r || !all(isfinite, R)) && return (y, false)
+    max_r = maximum(abs, R)
+    max_r < newton_tol && return (y, true)
+    curr_norm = norm(R)
+
+    for _ in 1:newton_max
+        _eval_jac_cur_lead_ctx!(J, nothing, ctx_use, spec, y, y_lag, y_lead, ε_use; want_lead=false)
+        all(isfinite, J) || return (y, false)
+
+        delta = if n_eq == 1
+            abs(J[1, 1]) > eps(T) || return (y, false)
+            T[-R[1] / J[1, 1]]
+        else
+            F_lu = lu(J; check=false)
+            if issuccess(F_lu)
+                -(F_lu \ R)
+            else
+                -(qr(J, ColumnNorm()) \ R)
+            end
+        end
+        all(isfinite, delta) || return (y, false)
+
+        # Backtracking line search
+        alpha = one(T)
+        accepted = false
+        for _ls in 1:10
+            @inbounds for i in 1:n_eq
+                y_trial[i] = y[i] + alpha * delta[i]
+            end
+            ok_t = _eval_residual_ctx!(R_trial, ctx_use, spec, y_trial, y_lag, y_lead, ε_use, regs)
+            if ok_t && all(isfinite, R_trial)
+                t_norm = norm(R_trial)
+                if isfinite(t_norm) && t_norm < curr_norm
+                    copyto!(y, y_trial)
+                    copyto!(R, R_trial)
+                    curr_norm = t_norm
+                    accepted = true
+                    break
+                end
+            end
+            alpha *= T(0.5)
+        end
+        accepted || return (y, false)
+
+        if maximum(abs, R) < newton_tol
+            return (y, true)
+        end
+    end
+
+    return (y, maximum(abs, R) < newton_tol)
+end
+
+"""
+    _pfi_euler_step(y_guess, y_lag, E_y_lead, spec; ε) -> Vector{T}
+
+Solve the Euler equation at one grid point via safeguarded AD Newton iteration.
+
+Given lagged state `y_lag` (levels) and next-period variables `E_y_lead` (levels),
+find `y_t` (levels) such that `F(y_t, y_lag, E_y_lead, ε, θ) = 0`.
+"""
+function _pfi_euler_step(y_guess::Vector{T}, y_lag::Vector{T},
+                          E_y_lead::Vector{T}, spec::_CompiledSpec{T};
+                          ε::AbstractVector{T}=zeros(T, spec.n_exog),
+                          newton_tol::Real=1e-10, newton_max::Int=50,
+                          ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing) where {T}
+    y, _ = _pfi_euler_step_status(y_guess, y_lag, E_y_lead, spec;
+                                  ε=ε, newton_tol=newton_tol, newton_max=newton_max,
+                                  ctx=ctx)
+    return y
+end
+
+"""
+    _pfi_nonlinear_leads(y_t, coeffs, state_idx, spec, quad_nodes, quad_weights,
+                         state_bounds, multi_indices, ss, impact, ctx, max_deg) -> Matrix{T}
+
+For `next_state=:nonlinear`, solve the period-(t+1) equilibrium residual
+`F(y_{t+1}^{(q)}, y_lag=y_t, y_{t+2}^{(q)}, ε_q, θ) = 0` at each active quadrature
+node `q`, warm-started at `y_lead0 + impact * ε_q` (zero Newton iterations when the
+linear guess already clears the residual, falling back to the linear impact
+perturbation if the nonlinear shock solve fails to converge; #1061).
+"""
+function _pfi_nonlinear_leads(y_t::AbstractVector{T},
+                              coeffs::Matrix{T},
+                              state_idx::Vector{Int},
+                              spec::_CompiledSpec{T},
+                              quad_nodes::Matrix{T},
+                              quad_weights::Vector{T},
+                              state_bounds::Matrix{T},
+                              multi_indices::Matrix{Int},
+                              ss::Vector{T},
+                              impact::Matrix{T},
+                              ctx::_DSGEKernelCtx{T},
+                              max_deg::Int) where {T<:AbstractFloat}
+    n_eq = spec.n_endog
+    n_eps = spec.n_exog
+    nx = length(state_idx)
+    n_basis = size(multi_indices, 1)
+    n_quad = length(quad_weights)
+
+    b_buf = Vector{T}(undef, n_basis)
+    t_buf = Matrix{T}(undef, max_deg + 1, nx)
+    z_buf = Vector{T}(undef, nx)
+    x_t = Vector{T}(undef, nx)
+    @inbounds for d in 1:nx
+        x_t[d] = clamp(y_t[state_idx[d]], state_bounds[d, 1], state_bounds[d, 2])
+    end
+
+    y_lead0 = Vector{T}(undef, n_eq)
+    _proj_eval!(y_lead0, b_buf, t_buf, z_buf, coeffs, multi_indices,
+                state_bounds, ss, x_t, max_deg)
+
+    Y_leads = Matrix{T}(undef, n_eq, n_quad)
+    y_guess = Vector{T}(undef, n_eq)
+    x_next2 = Vector{T}(undef, nx)
+    y_lead2 = Vector{T}(undef, n_eq)
+
+    for q in 1:n_quad
+        iszero(quad_weights[q]) && continue
+        @inbounds for v in 1:n_eq
+            val = y_lead0[v]
+            for k in 1:n_eps
+                val += impact[v, k] * quad_nodes[q, k]
+            end
+            y_guess[v] = val
+        end
+        @inbounds for d in 1:nx
+            x_next2[d] = clamp(y_guess[state_idx[d]], state_bounds[d, 1], state_bounds[d, 2])
+        end
+        _proj_eval!(y_lead2, b_buf, t_buf, z_buf, coeffs, multi_indices,
+                    state_bounds, ss, x_next2, max_deg)
+        ε_q = n_eps == 0 ? T[] : Vector{T}(@view quad_nodes[q, :])
+        y_sh, ok = _pfi_euler_step_status(y_guess, y_t, y_lead2, spec;
+                                          ε=ε_q, newton_tol=1e-9, newton_max=25, ctx=ctx)
+        if ok && all(isfinite, y_sh)
+            Y_leads[:, q] .= y_sh
+        else
+            Y_leads[:, q] .= y_guess
+        end
+    end
+    return Y_leads
+end
+
+# =============================================================================
+# Collocation Residual (#1061: integrate residuals, uncorrupted x_t + impact*ε_q)
+# =============================================================================
+
+"""
+    _collocation_residual(coeffs_vec, args...; ctx=nothing, threaded=false) -> Vector{T}
+
+Compute residual vector `R(c)` for the collocation system.
+At each node `j`, evaluates the zero-shock lagged-state policy `y_t = g(x_{t-1})`,
+forms the uncorrupted next-period state `x_t = clamp(y_t[state_idx], lo, hi)`,
+evaluates `y_{t+1}^{(0)} = g(x_t)` ONCE, adds period-(t+1) shock response
+`y_{t+1}^{(q)} = y_{t+1}^{(0)} + impact * ε_q`, and integrates equilibrium
+**residuals** `Σ_q w_q F(y_t, y_lag, y_{t+1}^{(q)}, 0, θ)` (preserving Jensen's
+inequality and skipping non-lead equations across quadrature nodes; #1061).
 """
 function _collocation_residual(coeffs_vec::AbstractVector{T},
                                 n_vars::Int, n_basis::Int,
@@ -469,7 +1141,10 @@ function _collocation_residual(coeffs_vec::AbstractVector{T},
                                 state_bounds::Matrix{T},
                                 multi_indices::Matrix{Int},
                                 steady_state::Vector{T},
-                                impact::Matrix{T}) where {T}
+                                impact::Matrix{T};
+                                ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing,
+                                threaded::Bool=false,
+                                next_state::Symbol=:linear) where {T}
 
     coeffs = reshape(coeffs_vec, n_vars, n_basis)
     n_nodes = size(basis_matrix, 1)
@@ -477,82 +1152,137 @@ function _collocation_residual(coeffs_vec::AbstractVector{T},
     n_quad = length(quad_weights)
     n_eps = spec.n_exog
     nx = length(state_idx)
-    θ = spec.param_values
+    max_deg = isempty(multi_indices) ? 0 : maximum(multi_indices)
+    ctx_use = ctx === nothing ? _build_dsge_kernel_ctx(spec) : ctx
 
-    R = zeros(T, n_eq * n_nodes)
-
-    for j in 1:n_nodes
-        # Current policy at this node: deviations from SS
-        y_dev = zeros(T, n_eq)
-        for v in 1:n_vars
-            y_dev[v] = dot(@view(basis_matrix[j, :]), @view(coeffs[v, :]))
-        end
-        y_t = y_dev .+ steady_state  # levels
-
-        # y_lag: the node represents the lagged state
-        y_lag = copy(steady_state)
-        for (ii, si) in enumerate(state_idx)
-            y_lag[si] = nodes_phys[j, ii]
-        end
-
-        # Compute expected next-period variables via quadrature
-        y_lead_expected = zeros(T, n_eq)
-        for q in 1:n_quad
-            iszero(quad_weights[q]) && continue   # center node contributes 0 (S-19 / #224)
-            # Next-period states = current policy state components (deviation)
-            x_next_dev = zeros(T, nx)
-            for (ii, si) in enumerate(state_idx)
-                x_next_dev[ii] = y_dev[si]
-            end
-            x_next_level = x_next_dev .+ steady_state[state_idx]
-
-            # Integrate over the next-period shock at this quadrature node: add the linear
-            # shock impact so E_t[y_{t+1}] is a genuine quadrature, not n_quad identical
-            # deterministic evaluations (the certainty-equivalent bug — audit S-02 / #120).
-            for (ii, si) in enumerate(state_idx)
-                for k in 1:n_eps
-                    x_next_level[ii] += impact[si, k] * quad_nodes[q, k]
-                end
-            end
-
-            # Clamp to state bounds
-            for d in 1:nx
-                x_next_level[d] = clamp(x_next_level[d], state_bounds[d, 1], state_bounds[d, 2])
-            end
-
-            # Map to [-1,1] and evaluate basis
-            z_next = _scale_to_unit(x_next_level, state_bounds)
-            z_next = clamp.(z_next, T(-1), T(1))
-            B_next = _chebyshev_basis_multi(reshape(z_next, 1, nx), multi_indices)
-
-            y_next = zeros(T, n_eq)
-            for v in 1:n_vars
-                y_next[v] = dot(@view(B_next[1, :]), @view(coeffs[v, :]))
-            end
-            y_next_level = y_next .+ steady_state
-
-            y_lead_expected .+= quad_weights[q] .* y_next_level
-        end
-
-        # Evaluate equilibrium residuals (with domain error protection)
-        ε_zero = zeros(T, n_eps)
-        for i in 1:n_eq
-            try
-                R[(j - 1) * n_eq + i] = spec.residual_fns[i](y_t, y_lag, y_lead_expected, ε_zero, θ)
-            catch e
-                if e isa DomainError || e isa InexactError
-                    R[(j - 1) * n_eq + i] = T(1e10)  # large penalty
-                else
-                    rethrow(e)
-                end
-            end
+    # Precompute current nodal policy Y_t = basis_matrix * coeffs' + ss' (single BLAS GEMM)
+    Y_t = Matrix{T}(undef, n_nodes, n_vars)
+    mul!(Y_t, basis_matrix, transpose(coeffs))
+    @inbounds for v in 1:n_vars
+        ss_v = steady_state[v]
+        for j in 1:n_nodes
+            Y_t[j, v] += ss_v
         end
     end
 
-    # Replace NaN/Inf with large penalty for robustness
-    for i in eachindex(R)
-        if !isfinite(R[i])
-            R[i] = T(1e10)
+    R = Vector{T}(undef, n_eq * n_nodes)
+    ε_zero = zeros(T, n_eps)
+    has_lead = ctx_use.has_lead
+    any_lead = ctx_use.any_lead
+    use_kernel = ctx_use.use_kernel
+    n_regs = ctx_use.n_regs
+
+    let coeffs = coeffs, Y_t = Y_t, R = R, ε_zero = ε_zero, has_lead = has_lead,
+        any_lead = any_lead, use_kernel = use_kernel, n_regs = n_regs,
+        ctx_use = ctx_use, max_deg = max_deg
+        _parallel_for(n_nodes; threaded=(threaded && n_nodes >= 16), greedy=true) do j
+            y_t = Vector{T}(undef, n_eq)
+            @inbounds for v in 1:n_vars
+                y_t[v] = Y_t[j, v]
+            end
+            y_lag = copy(steady_state)
+            @inbounds for ii in 1:nx
+                y_lag[state_idx[ii]] = nodes_phys[j, ii]
+            end
+
+            F_buf = Vector{T}(undef, n_eq)
+            regs = Vector{T}(undef, n_regs)
+            offset = (j - 1) * n_eq
+
+            if !any_lead
+                _eval_residual_ctx!(F_buf, ctx_use, spec, y_t, y_lag, y_t, ε_zero, regs)
+                @inbounds for i in 1:n_eq
+                    v = F_buf[i]
+                    R[offset + i] = isfinite(v) ? v : T(1e10)
+                end
+            else
+                # Evaluate g at UNCORRUPTED x_t = clamp(y_t[state_idx], lo, hi) ONCE (#1061)
+                z_next = Vector{T}(undef, nx)
+                @inbounds for d in 1:nx
+                    lo = state_bounds[d, 1]
+                    hi = state_bounds[d, 2]
+                    xc = clamp(y_t[state_idx[d]], lo, hi)
+                    span = hi - lo
+                    z_next[d] = span > zero(T) ? clamp(T(2) * (xc - lo) / span - one(T), T(-1), T(1)) : zero(T)
+                end
+                b_next = Vector{T}(undef, n_basis)
+                t_buf = Matrix{T}(undef, max_deg + 1, nx)
+                _chebyshev_basis_point!(b_next, t_buf, z_next, multi_indices, max_deg)
+
+                y_lead0 = Vector{T}(undef, n_eq)
+                mul!(y_lead0, coeffs, b_next)
+                @inbounds for v in 1:n_eq
+                    y_lead0[v] += steady_state[v]
+                end
+
+                R_j = zeros(T, n_eq)
+                y_lead_q = Vector{T}(undef, n_eq)
+                static_done = false
+                θ = spec.param_values
+
+                if next_state === :policy
+                    _eval_residual_ctx!(R_j, ctx_use, spec, y_t, y_lag, y_lead0, ε_zero, regs)
+                else
+                    Y_leads_nl = (next_state === :nonlinear && n_eps > 0) ?
+                                 _pfi_nonlinear_leads(y_t, coeffs, state_idx, spec,
+                                                      quad_nodes, quad_weights, state_bounds,
+                                                      multi_indices, steady_state, impact,
+                                                      ctx_use, max_deg) : nothing
+                    for q in 1:n_quad
+                        wq = quad_weights[q]
+                        iszero(wq) && continue
+                        if Y_leads_nl !== nothing
+                            @inbounds for v in 1:n_eq
+                                y_lead_q[v] = Y_leads_nl[v, q]
+                            end
+                        else
+                            @inbounds for v in 1:n_eq
+                                val = y_lead0[v]
+                                for k in 1:n_eps
+                                    val += impact[v, k] * quad_nodes[q, k]
+                                end
+                                y_lead_q[v] = val
+                            end
+                        end
+                        if use_kernel
+                            _eval_residual_ctx!(F_buf, ctx_use, spec, y_t, y_lag, y_lead_q, ε_zero, regs)
+                            @inbounds for i in 1:n_eq
+                                if has_lead[i]
+                                    R_j[i] += wq * F_buf[i]
+                                elseif !static_done
+                                    R_j[i] = F_buf[i]
+                                end
+                            end
+                            static_done = true
+                        else
+                            @inbounds for i in 1:n_eq
+                                if !has_lead[i]
+                                    static_done && continue
+                                    try
+                                        R_j[i] = spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                                    catch e
+                                        (e isa DomainError || e isa InexactError) || rethrow(e)
+                                        R_j[i] = T(1e10)
+                                    end
+                                else
+                                    try
+                                        R_j[i] += wq * spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                                    catch e
+                                        (e isa DomainError || e isa InexactError) || rethrow(e)
+                                        R_j[i] += wq * T(1e10)
+                                    end
+                                end
+                            end
+                            static_done = true
+                        end
+                    end
+                end
+
+                @inbounds for i in 1:n_eq
+                    v = R_j[i]
+                    R[offset + i] = isfinite(v) ? v : T(1e10)
+                end
+            end
         end
     end
 
@@ -560,12 +1290,355 @@ function _collocation_residual(coeffs_vec::AbstractVector{T},
 end
 
 # =============================================================================
+# Analytical Collocation Jacobian & Matrix-Free GMRES (#1062)
+# =============================================================================
+
+"""
+    _collocation_jacobian_blocks(...) -> (J_cur_eff, J_lead, B_prime)
+
+Compute per-node analytical Jacobian blocks via `TapeKernel` AD + Chebyshev chain rule
+in `O(N)` node evaluations (instead of `O(n_vars * n_basis * N)` finite differences; #1062).
+
+At each node `j`:
+`∂R_j / ∂C_{v,k} = J_cur_eff[j][:, v] * B[j, k] + J_lead[j][:, v] * B_prime[j, k]`
+where `J_cur_eff[j] = J_cur[j] + J_lead[j] * (C * ∂B'/∂x_t)`.
+"""
+function _collocation_jacobian_blocks(coeffs_vec::AbstractVector{T},
+                                      n_vars::Int, n_basis::Int,
+                                      basis_matrix::Matrix{T},
+                                      nodes_phys::Matrix{T},
+                                      state_idx::Vector{Int},
+                                      spec::_CompiledSpec{T},
+                                      quad_nodes::Matrix{T},
+                                      quad_weights::Vector{T},
+                                      state_bounds::Matrix{T},
+                                      multi_indices::Matrix{Int},
+                                      steady_state::Vector{T},
+                                      impact::Matrix{T},
+                                      ctx::_DSGEKernelCtx{T};
+                                      threaded::Bool=true,
+                                      next_state::Symbol=:linear) where {T<:AbstractFloat}
+    coeffs = reshape(coeffs_vec, n_vars, n_basis)
+    n_nodes = size(basis_matrix, 1)
+    n_eq = spec.n_endog
+    n_quad = length(quad_weights)
+    n_eps = spec.n_exog
+    nx = length(state_idx)
+    max_deg = isempty(multi_indices) ? 0 : maximum(multi_indices)
+
+    Y_t = Matrix{T}(undef, n_nodes, n_vars)
+    mul!(Y_t, basis_matrix, transpose(coeffs))
+    @inbounds for v in 1:n_vars
+        ss_v = steady_state[v]
+        for j in 1:n_nodes
+            Y_t[j, v] += ss_v
+        end
+    end
+
+    J_cur_eff = Vector{Matrix{T}}(undef, n_nodes)
+    J_lead_blocks = Vector{Matrix{T}}(undef, n_nodes)
+    B_prime = zeros(T, n_nodes, n_basis)
+    ε_zero = zeros(T, n_eps)
+    any_lead = ctx.any_lead
+
+    let coeffs = coeffs, Y_t = Y_t, J_cur_eff = J_cur_eff, J_lead_blocks = J_lead_blocks,
+        B_prime = B_prime, ε_zero = ε_zero, any_lead = any_lead, max_deg = max_deg, ctx = ctx
+        _parallel_for(n_nodes; threaded=(threaded && n_nodes >= 8), greedy=true) do j
+            y_t = Vector{T}(undef, n_eq)
+            @inbounds for v in 1:n_vars
+                y_t[v] = Y_t[j, v]
+            end
+            y_lag = copy(steady_state)
+            @inbounds for ii in 1:nx
+                y_lag[state_idx[ii]] = nodes_phys[j, ii]
+            end
+
+            Jc = zeros(T, n_eq, n_vars)
+            Jl = zeros(T, n_eq, n_vars)
+
+            if !any_lead
+                _eval_jac_cur_lead_ctx!(Jc, nothing, ctx, spec, y_t, y_lag, y_t, ε_zero;
+                                        want_lead=false)
+                J_cur_eff[j] = Jc
+                J_lead_blocks[j] = Jl
+            else
+                z_next = Vector{T}(undef, nx)
+                scale_fac = Vector{T}(undef, nx)
+                @inbounds for d in 1:nx
+                    lo = state_bounds[d, 1]
+                    hi = state_bounds[d, 2]
+                    x_raw = y_t[state_idx[d]]
+                    xc = clamp(x_raw, lo, hi)
+                    span = hi - lo
+                    if span > zero(T)
+                        z_next[d] = clamp(T(2) * (xc - lo) / span - one(T), T(-1), T(1))
+                        scale_fac[d] = (lo < x_raw < hi) ? (T(2) / span) : zero(T)
+                    else
+                        z_next[d] = zero(T)
+                        scale_fac[d] = zero(T)
+                    end
+                end
+
+                b_next = Vector{T}(undef, n_basis)
+                db_dx = Matrix{T}(undef, n_basis, nx)
+                t_buf = Matrix{T}(undef, max_deg + 1, nx)
+                dt_buf = Matrix{T}(undef, max_deg + 1, nx)
+                _chebyshev_basis_and_deriv_point!(b_next, db_dx, t_buf, dt_buf,
+                                                  z_next, scale_fac, multi_indices, max_deg)
+                @inbounds for k in 1:n_basis
+                    B_prime[j, k] = b_next[k]
+                end
+
+                y_lead0 = Vector{T}(undef, n_eq)
+                mul!(y_lead0, coeffs, b_next)
+                @inbounds for v in 1:n_eq
+                    y_lead0[v] += steady_state[v]
+                end
+
+                dy_lead_dx = coeffs * db_dx   # n_vars × nx
+
+                Jc_q = Matrix{T}(undef, n_eq, n_vars)
+                Jl_q = Matrix{T}(undef, n_eq, n_vars)
+                y_lead_q = Vector{T}(undef, n_eq)
+                if next_state === :policy
+                    _eval_jac_cur_lead_ctx!(Jc, Jl, ctx, spec, y_t, y_lag, y_lead0, ε_zero;
+                                            want_lead=true)
+                else
+                    Y_leads_nl = (next_state === :nonlinear && n_eps > 0) ?
+                                 _pfi_nonlinear_leads(y_t, coeffs, state_idx, spec,
+                                                      quad_nodes, quad_weights, state_bounds,
+                                                      multi_indices, steady_state, impact,
+                                                      ctx, max_deg) : nothing
+                    for q in 1:n_quad
+                        wq = quad_weights[q]
+                        iszero(wq) && continue
+                        if Y_leads_nl !== nothing
+                            @inbounds for v in 1:n_eq
+                                y_lead_q[v] = Y_leads_nl[v, q]
+                            end
+                        else
+                            @inbounds for v in 1:n_eq
+                                val = y_lead0[v]
+                                for k in 1:n_eps
+                                    val += impact[v, k] * quad_nodes[q, k]
+                                end
+                                y_lead_q[v] = val
+                            end
+                        end
+                        _eval_jac_cur_lead_ctx!(Jc_q, Jl_q, ctx, spec, y_t, y_lag, y_lead_q, ε_zero;
+                                                want_lead=true)
+                        @inbounds for col in 1:n_vars, row in 1:n_eq
+                            Jc[row, col] += wq * Jc_q[row, col]
+                            Jl[row, col] += wq * Jl_q[row, col]
+                        end
+                    end
+                end
+
+                # Chain-rule term: J_cur_eff = J_cur + J_lead * (C * ∂B'/∂x_t)
+                J_lead_dx = Jl * dy_lead_dx   # n_eq × nx
+                @inbounds for d in 1:nx
+                    si = state_idx[d]
+                    for row in 1:n_eq
+                        Jc[row, si] += J_lead_dx[row, d]
+                    end
+                end
+                J_cur_eff[j] = Jc
+                J_lead_blocks[j] = Jl
+            end
+        end
+    end
+
+    return J_cur_eff, J_lead_blocks, B_prime
+end
+
+"""Assemble dense collocation Jacobian `(n_eq * N) × (n_vars * n_basis)` from per-node blocks."""
+function _assemble_collocation_jacobian(J_cur_eff::Vector{Matrix{T}},
+                                        J_lead_blocks::Vector{Matrix{T}},
+                                        basis_matrix::Matrix{T},
+                                        B_prime::Matrix{T},
+                                        any_lead::Bool) where {T<:AbstractFloat}
+    n_nodes, n_basis = size(basis_matrix)
+    n_eq, n_vars = size(J_cur_eff[1])
+    J = Matrix{T}(undef, n_eq * n_nodes, n_vars * n_basis)
+    @inbounds for j in 1:n_nodes
+        Jc = J_cur_eff[j]
+        Jl = J_lead_blocks[j]
+        row0 = (j - 1) * n_eq
+        if any_lead
+            for k in 1:n_basis
+                b_jk = basis_matrix[j, k]
+                bp_jk = B_prime[j, k]
+                col0 = (k - 1) * n_vars
+                for v in 1:n_vars, i in 1:n_eq
+                    J[row0 + i, col0 + v] = Jc[i, v] * b_jk + Jl[i, v] * bp_jk
+                end
+            end
+        else
+            for k in 1:n_basis
+                b_jk = basis_matrix[j, k]
+                col0 = (k - 1) * n_vars
+                for v in 1:n_vars, i in 1:n_eq
+                    J[row0 + i, col0 + v] = Jc[i, v] * b_jk
+                end
+            end
+        end
+    end
+    return J
+end
+
+"""
+    _gmres_solve!(x, apply_A!, b; apply_M_inv!=nothing, restart=40, max_restarts=5, rtol=1e-8)
+
+Matrix-free restarted right-preconditioned GMRES(m) solver (Saad & Schultz 1986)
+with re-orthogonalized Modified Gram–Schmidt for large collocation systems
+(`n_residuals > 500`; #1062). Solves `A * x = b` in-place into `x`.
+"""
+function _gmres_solve!(x::Vector{T}, apply_A!, b::AbstractVector{T};
+                       apply_M_inv! = nothing,
+                       restart::Int=40,
+                       max_restarts::Int=5,
+                       rtol::Real=T(1e-8)) where {T<:AbstractFloat}
+    n = length(b)
+    fill!(x, zero(T))
+    b_norm = norm(b)
+    (b_norm == zero(T) || !isfinite(b_norm)) && return (x, true)
+
+    tol_abs = T(rtol) * b_norm
+    m = min(restart, n)
+    V = Matrix{T}(undef, n, m + 1)
+    H = zeros(T, m + 1, m)
+    cs = Vector{T}(undef, m)
+    sn = Vector{T}(undef, m)
+    g = Vector{T}(undef, m + 1)
+    r = Vector{T}(undef, n)
+    w = Vector{T}(undef, n)
+    z_tmp = Vector{T}(undef, n)
+    y_comb = Vector{T}(undef, n)
+
+    for _cycle in 1:max_restarts
+        apply_A!(w, x)
+        @inbounds for i in 1:n
+            r[i] = b[i] - w[i]
+        end
+        beta = norm(r)
+        (!isfinite(beta)) && return (x, false)
+        beta <= tol_abs && return (x, true)
+
+        fill!(H, zero(T))
+        fill!(g, zero(T))
+        g[1] = beta
+        inv_beta = inv(beta)
+        @inbounds for i in 1:n
+            V[i, 1] = r[i] * inv_beta
+        end
+
+        k_done = 0
+        converged = false
+        for k in 1:m
+            k_done = k
+            vk = @view V[:, k]
+            if apply_M_inv! !== nothing
+                apply_M_inv!(z_tmp, vk)
+                apply_A!(w, z_tmp)
+            else
+                apply_A!(w, vk)
+            end
+
+            # Modified Gram–Schmidt with one re-orthogonalization pass
+            for _orth in 1:2
+                @inbounds for j in 1:k
+                    vj = @view V[:, j]
+                    hij = dot(vj, w)
+                    H[j, k] += hij
+                    axpy!(-hij, vj, w)
+                end
+            end
+
+            h_next = norm(w)
+            H[k + 1, k] = h_next
+            if h_next > eps(T) * b_norm
+                inv_h = inv(h_next)
+                @inbounds for i in 1:n
+                    V[i, k + 1] = w[i] * inv_h
+                end
+            end
+
+            # Apply previous Givens rotations to column k of H
+            @inbounds for j in 1:(k - 1)
+                tmp = cs[j] * H[j, k] + sn[j] * H[j + 1, k]
+                H[j + 1, k] = -sn[j] * H[j, k] + cs[j] * H[j + 1, k]
+                H[j, k] = tmp
+            end
+
+            # New Givens rotation eliminating H[k + 1, k]
+            h1 = H[k, k]
+            h2 = H[k + 1, k]
+            denom = hypot(h1, h2)
+            if denom > zero(T)
+                c_k = h1 / denom
+                s_k = h2 / denom
+            else
+                c_k = one(T)
+                s_k = zero(T)
+            end
+            cs[k] = c_k
+            sn[k] = s_k
+            H[k, k] = c_k * h1 + s_k * h2
+            H[k + 1, k] = zero(T)
+            g_k = g[k]
+            g[k] = c_k * g_k
+            g[k + 1] = -s_k * g_k
+
+            if abs(g[k + 1]) <= tol_abs || h_next <= eps(T) * b_norm
+                converged = abs(g[k + 1]) <= tol_abs
+                break
+            end
+        end
+
+        # Back-substitute upper triangular H[1:k_done, 1:k_done] * y_h = g[1:k_done]
+        y_h = Vector{T}(undef, k_done)
+        ok_tri = true
+        @inbounds for i in k_done:-1:1
+            s = g[i]
+            for j in (i + 1):k_done
+                s -= H[i, j] * y_h[j]
+            end
+            diag_i = H[i, i]
+            if abs(diag_i) <= eps(T) * max(b_norm, one(T))
+                ok_tri = false
+                break
+            end
+            y_h[i] = s / diag_i
+        end
+        ok_tri || return (x, false)
+
+        mul!(y_comb, @view(V[:, 1:k_done]), y_h)
+        if apply_M_inv! !== nothing
+            apply_M_inv!(z_tmp, y_comb)
+            axpy!(one(T), z_tmp, x)
+        else
+            axpy!(one(T), y_comb, x)
+        end
+
+        converged && return (x, true)
+    end
+
+    apply_A!(w, x)
+    @inbounds for i in 1:n
+        r[i] = b[i] - w[i]
+    end
+    return (x, isfinite(norm(r)) && norm(r) <= tol_abs * T(10))
+end
+
+# =============================================================================
 # Collocation Solver
 # =============================================================================
 
-# Gauss-Newton solve of the collocation system on a FIXED grid/basis. Returns
-# `(coeffs_vec, converged, iterations, residual_norm)`. Factored out of `collocation_solver`
-# so the adaptive-refinement loop can re-solve on each grown grid.
+# Gauss-Newton / Newton-Krylov solve of the collocation system on a FIXED grid/basis.
+# Uses analytical `TapeKernel` AD chain-rule Jacobians, column-pivoted QR for small/medium
+# systems (`n_residuals <= 500`), right-preconditioned matrix-free GMRES for large systems
+# (`n_residuals > 500`), and immediate Jacobian refresh / clean abort (never uphill steps)
+# when line search finds no descent (#1062).
 function _collocation_newton(coeffs_vec::Vector{T}, n_vars::Int, n_basis::Int,
                              basis_matrix::Matrix{T}, nodes_phys::Matrix{T},
                              state_idx::Vector{Int}, control_idx::Vector{Int},
@@ -574,28 +1647,157 @@ function _collocation_newton(coeffs_vec::Vector{T}, n_vars::Int, n_basis::Int,
                              multi_indices::Matrix{Int}, ss::Vector{T},
                              impact_mat::Matrix{T};
                              tol::Real, max_iter::Int, threaded::Bool,
-                             verbose::Bool) where {T}
+                             verbose::Bool,
+                             ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing,
+                             F_basis=nothing,
+                             next_state::Symbol=:linear) where {T}
+    ctx_use = ctx === nothing ? _build_dsge_kernel_ctx(spec) : ctx
+    n_nodes = size(basis_matrix, 1)
+    n_eq = spec.n_endog
+    n_residuals = n_eq * n_nodes
+    n_unknowns = n_vars * n_basis
+    use_gmres = (n_residuals > 500) && (n_residuals == n_unknowns)
+    F_basis_use = (F_basis === nothing && n_nodes == n_basis) ? factorize(basis_matrix) : F_basis
+    basis_t = Matrix{T}(transpose(basis_matrix))
+
     converged = false
     iter = 0
     residual_norm = T(Inf)
 
-    # The per-iteration finite-difference Jacobian costs one residual evaluation per unknown
-    # and dominates the solve. Reuse it as a chord (modified-Newton) step, recomputing only on
-    # a fresh start, periodically, or when a reused step stalls. The QR least-squares step below
-    # (column-pivoted, rank-revealing) replaces the former J'J normal equations. (#225 part 2)
-    J = Matrix{T}(undef, 0, 0)
+    # Cached Jacobian state (dense QR factorization or matrix-free GMRES blocks)
+    J_qr = nothing
+    gmres_state = nothing
     jac_stale = true
     jac_refresh_period = 5
 
+    function _refresh_jacobian!(cv::Vector{T})
+        J_cur_eff, J_lead_blocks, B_prime = _collocation_jacobian_blocks(
+            cv, n_vars, n_basis, basis_matrix, nodes_phys, state_idx, spec,
+            quad_nodes, quad_weights, state_bounds, multi_indices, ss,
+            impact_mat, ctx_use; threaded=threaded, next_state=next_state)
+        if use_gmres
+            # Build block-diagonal local LU preconditioners for J_cur_eff[j]
+            F_locs = Vector{Any}(undef, n_nodes)
+            precond_ok = (F_basis_use !== nothing)
+            if precond_ok
+                for j in 1:n_nodes
+                    F_j = lu(J_cur_eff[j]; check=false)
+                    if issuccess(F_j)
+                        F_locs[j] = F_j
+                    else
+                        F_locs[j] = qr(J_cur_eff[j], ColumnNorm())
+                    end
+                end
+            end
+            B_prime_t = Matrix{T}(transpose(B_prime))
+            gmres_state = (J_cur_eff=J_cur_eff, J_lead_blocks=J_lead_blocks,
+                           B_prime_t=B_prime_t, F_locs=F_locs, precond_ok=precond_ok)
+        else
+            J_dense = _assemble_collocation_jacobian(
+                J_cur_eff, J_lead_blocks, basis_matrix, B_prime, ctx_use.any_lead)
+            J_qr = qr(J_dense, ColumnNorm())
+        end
+        return nothing
+    end
+
+    function _compute_step(R_vec::Vector{T})
+        if use_gmres
+            st = gmres_state
+            any_lead = ctx_use.any_lead
+            Y_cur_buf = Matrix{T}(undef, n_vars, n_nodes)
+            Y_next_buf = Matrix{T}(undef, n_vars, n_nodes)
+            U_buf = Matrix{T}(undef, n_eq, n_nodes)
+            Ut_buf = Matrix{T}(undef, n_nodes, n_eq)
+
+            function apply_J!(out::Vector{T}, v::AbstractVector{T})
+                dC = reshape(v, n_vars, n_basis)
+                mul!(Y_cur_buf, dC, basis_t)
+                if any_lead
+                    mul!(Y_next_buf, dC, st.B_prime_t)
+                end
+                @inbounds for j in 1:n_nodes
+                    r_range = ((j - 1) * n_eq + 1):(j * n_eq)
+                    out_j = @view out[r_range]
+                    mul!(out_j, st.J_cur_eff[j], @view(Y_cur_buf[:, j]))
+                    if any_lead
+                        mul!(out_j, st.J_lead_blocks[j], @view(Y_next_buf[:, j]), one(T), one(T))
+                    end
+                end
+                return out
+            end
+
+            apply_M_inv! = if st.precond_ok
+                v_loc = Vector{T}(undef, n_eq)
+                (z::Vector{T}, v::AbstractVector{T}) -> begin
+                    @inbounds for j in 1:n_nodes
+                        r_range = ((j - 1) * n_eq + 1):(j * n_eq)
+                        copyto!(v_loc, @view(v[r_range]))
+                        U_buf[:, j] = st.F_locs[j] \ v_loc
+                    end
+                    transpose!(Ut_buf, U_buf)
+                    dC_t = F_basis_use \ Ut_buf
+                    dC_out = reshape(z, n_vars, n_basis)
+                    transpose!(dC_out, dC_t)
+                    return z
+                end
+            else
+                nothing
+            end
+
+            delta = Vector{T}(undef, n_unknowns)
+            neg_R = .-R_vec
+            _gmres_solve!(delta, apply_J!, neg_R; apply_M_inv! = apply_M_inv!,
+                          restart=min(50, n_unknowns), max_restarts=5, rtol=T(1e-8))
+            return delta
+        else
+            return -(J_qr \ R_vec)
+        end
+    end
+
+    function _line_search(cv::Vector{T}, delta::Vector{T}, curr_norm::T)
+        if !all(isfinite, delta) || norm(delta) == zero(T)
+            return zero(T), curr_norm, nothing
+        end
+        alpha = one(T)
+        best_norm = curr_norm
+        best_alpha = zero(T)
+        best_R = nothing
+        for step_idx in 1:12
+            c_trial = cv .+ alpha .* delta
+            R_trial = _collocation_residual(c_trial, n_vars, n_basis,
+                                            basis_matrix, nodes_phys,
+                                            state_idx, control_idx, spec,
+                                            quad_nodes, quad_weights,
+                                            state_bounds, multi_indices, ss, impact_mat;
+                                            ctx=ctx_use, threaded=threaded, next_state=next_state)
+            trial_norm = norm(R_trial)
+            if isfinite(trial_norm) && trial_norm < best_norm
+                best_norm = trial_norm
+                best_alpha = alpha
+                best_R = R_trial
+                # Accept full Newton step immediately on strong descent (saves ~10 evals/iter)
+                if step_idx == 1 && trial_norm < T(0.9) * curr_norm
+                    break
+                end
+                # Sufficient Armijo decrease during backtracking
+                if step_idx > 1 && trial_norm < (one(T) - T(1e-4) * alpha) * curr_norm
+                    break
+                end
+            end
+            alpha *= T(0.5)
+        end
+        return best_alpha, best_norm, best_R
+    end
+
+    R = _collocation_residual(coeffs_vec, n_vars, n_basis,
+                              basis_matrix, nodes_phys,
+                              state_idx, control_idx, spec,
+                              quad_nodes, quad_weights,
+                              state_bounds, multi_indices, ss, impact_mat;
+                              ctx=ctx_use, threaded=threaded, next_state=next_state)
+
     for k in 1:max_iter
         iter = k
-
-        R = _collocation_residual(coeffs_vec, n_vars, n_basis,
-                                   basis_matrix, nodes_phys,
-                                   state_idx, control_idx, spec,
-                                   quad_nodes, quad_weights,
-                                   state_bounds, multi_indices, ss, impact_mat)
-
         residual_norm = norm(R)
 
         if verbose
@@ -606,66 +1808,51 @@ function _collocation_newton(coeffs_vec::Vector{T}, n_vars::Int, n_basis::Int,
             @debug "Iteration $k: ||R|| = $(residual_norm)"
         end
 
-        if residual_norm < tol
+        if isfinite(residual_norm) && residual_norm < tol
             converged = true
             break
         end
 
-        # (Re)compute the finite-difference Jacobian only when needed (chord-step reuse — #225).
+        jac_was_fresh = false
         if jac_stale || (k % jac_refresh_period == 0)
-            n_unknowns = length(coeffs_vec)
-            n_residuals = length(R)
-            J = zeros(T, n_residuals, n_unknowns)
-            h_fd = max(T(1e-7), sqrt(eps(T)))
-
-            let coeffs_vec = coeffs_vec, R = R, J = J, h_fd = h_fd
-                _parallel_for(n_unknowns; threaded=threaded, greedy=true) do i
-                    c_plus = copy(coeffs_vec)
-                    c_plus[i] += h_fd
-                    R_plus = _collocation_residual(c_plus, n_vars, n_basis,
-                                                    basis_matrix, nodes_phys,
-                                                    state_idx, control_idx, spec,
-                                                    quad_nodes, quad_weights,
-                                                    state_bounds, multi_indices, ss, impact_mat)
-                    J[:, i] = (R_plus .- R) ./ h_fd
-                end
-            end
+            _refresh_jacobian!(coeffs_vec)
             jac_stale = false
+            jac_was_fresh = true
         end
 
-        # Gauss-Newton step via column-pivoted QR least squares (solves min‖J·δ + R‖; avoids
-        # squaring cond(J) through the former J'J normal equations — #225 part 2).
-        delta = -(qr(J, ColumnNorm()) \ R)
+        delta = _compute_step(R)
+        best_alpha, best_norm, best_R = _line_search(coeffs_vec, delta, residual_norm)
 
-        # Line search
-        alpha = one(T)
-        best_norm = residual_norm
-        best_alpha = zero(T)
-        for _ in 1:8
-            c_trial = coeffs_vec .+ alpha .* delta
-            R_trial = _collocation_residual(c_trial, n_vars, n_basis,
-                                             basis_matrix, nodes_phys,
-                                             state_idx, control_idx, spec,
-                                             quad_nodes, quad_weights,
-                                             state_bounds, multi_indices, ss, impact_mat)
-            trial_norm = norm(R_trial)
-            if trial_norm < best_norm
-                best_norm = trial_norm
-                best_alpha = alpha
-            end
-            alpha *= T(0.5)
+        # On no descent with a stale chord Jacobian, refresh J immediately and retry;
+        # NEVER take a blind uphill `+0.01 * delta` step — abort cleanly if fresh J also stalls (#1062).
+        if best_alpha == zero(T) && !jac_was_fresh
+            _refresh_jacobian!(coeffs_vec)
+            jac_stale = false
+            jac_was_fresh = true
+            delta = _compute_step(R)
+            best_alpha, best_norm, best_R = _line_search(coeffs_vec, delta, residual_norm)
         end
 
-        if best_alpha > 0
+        if best_alpha > zero(T)
+            prev_norm = residual_norm
             coeffs_vec .+= best_alpha .* delta
+            R = best_R
+            residual_norm = best_norm
+            if isfinite(residual_norm) && residual_norm < tol
+                converged = true
+                break
+            end
+            if best_norm > T(0.9) * prev_norm || best_alpha < T(0.5)
+                jac_stale = true
+            end
         else
-            coeffs_vec .+= T(0.01) .* delta
-            jac_stale = true      # no descent with the reused Jacobian ⇒ refresh next iteration
+            # Fresh Jacobian failed to produce any descent step — abort cleanly (#1062)
+            break
         end
-        # A reused (chord) step that barely reduces the residual signals a stale Jacobian.
-        if best_norm > T(0.9) * residual_norm
-            jac_stale = true
-        end
+    end
+
+    if !converged && isfinite(residual_norm) && residual_norm < tol
+        converged = true
     end
 
     return coeffs_vec, converged, iter, residual_norm
@@ -703,6 +1890,9 @@ Solve DSGE model via Chebyshev collocation (projection method).
 - `scale::Real=3.0`: state bounds = SS +/- scale * sigma
 - `tol::Real=1e-8`: Newton convergence tolerance
 - `max_iter::Int=100`: maximum Newton iterations
+- `next_state::Symbol=:nonlinear`: period-(t+1) shock response convention
+  (`:nonlinear` = nonlinear period-(t+1) solve at `y_lag = y_t, ε = ε_q`;
+  `:linear` = `g(x_t) + impact * ε_q`; `:policy` = deterministic `g(x_t)`)
 - `threaded::Bool=true`: enable multi-threaded Jacobian evaluation
 - `verbose::Bool=false`: emit per-iteration `@info` progress when `true` (`@debug` otherwise)
 - `initial_coeffs::Union{Nothing,AbstractMatrix{<:Real}}=nothing`: warm-start coefficients (n_vars x n_basis)
@@ -732,6 +1922,7 @@ function collocation_solver(spec::_CompiledSpec{T};
                             scale::Real=3.0,
                             tol::Real=1e-8,
                             max_iter::Int=100,
+                            next_state::Symbol=:nonlinear,
                             threaded::Bool=true,
                             verbose::Bool=false,
                             initial_coeffs::Union{Nothing,AbstractMatrix{<:Real}}=nothing,
@@ -742,6 +1933,8 @@ function collocation_solver(spec::_CompiledSpec{T};
                             n_euler_test::Int=200,
                             rng=Random.default_rng(),
                             seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    next_state in (:linear, :policy, :nonlinear) || throw(ArgumentError(
+        "next_state must be :linear, :policy, or :nonlinear, got :$next_state"))
     rng = _resolve_repro_rng(rng, seed)
 
     n_eq = spec.n_endog
@@ -776,8 +1969,14 @@ function collocation_solver(spec::_CompiledSpec{T};
         @warn "Tensor grid with nx=$nx states is expensive. Consider grid=:smolyak."
     end
 
+    # First-order QZ solve computed ONCE and shared with _compute_state_bounds (#1059)
+    result_1st = _gensys_qz(spec, ld)
+    G1 = result_1st.G
+    impact_mat = result_1st.impact
+    ctx = _build_dsge_kernel_ctx(spec)
+
     # Step 2: Compute state bounds
-    state_bounds = _compute_state_bounds(spec, ld, state_idx, scale)
+    state_bounds = _compute_state_bounds(spec, ld, state_idx, scale; result_1st=result_1st)
     state_bounds_T = Matrix{T}(state_bounds)
 
     # Step 3: Smolyak level set (anisotropic when `smolyak_mu` is a vector)
@@ -785,21 +1984,21 @@ function collocation_solver(spec::_CompiledSpec{T};
     levels = grid == :smolyak ? _smolyak_admissible_levels(mu_vec) : Vector{Vector{Int}}()
 
     # Step 4: Set up quadrature
-    Sigma_e = Matrix{T}(I, n_eps, n_eps)
-    if quadrature == :gauss_hermite
-        quad_nodes, quad_weights = _gauss_hermite_scaled(n_quad, Sigma_e)
-    elseif quadrature == :monomial
-        quad_nodes, quad_weights = _monomial_nodes_weights(n_eps)
+    if n_eps == 0
+        quad_nodes = zeros(T, 1, 0)
+        quad_weights = T[one(T)]
     else
-        throw(ArgumentError("quadrature must be :gauss_hermite, :monomial, or :auto"))
+        Sigma_e = Matrix{T}(I, n_eps, n_eps)
+        if quadrature == :gauss_hermite
+            qn, qw = _gauss_hermite_scaled(n_quad, Sigma_e)
+        elseif quadrature == :monomial
+            qn, qw = _monomial_nodes_weights(n_eps)
+        else
+            throw(ArgumentError("quadrature must be :gauss_hermite, :monomial, or :auto"))
+        end
+        quad_nodes = Matrix{T}(qn)
+        quad_weights = Vector{T}(qw)
     end
-    quad_nodes = Matrix{T}(quad_nodes)
-    quad_weights = Vector{T}(quad_weights)
-
-    # First-order shock-impact matrix for genuine quadrature over next-period shocks (S-02 / #120)
-    result_1st = _gensys_qz(spec, ld)
-    G1 = result_1st.G
-    impact_mat = result_1st.impact
 
     n_vars = n_eq
 
@@ -832,6 +2031,7 @@ function collocation_solver(spec::_CompiledSpec{T};
         n_basis = size(multi_indices, 1)
         nodes_phys_T = Matrix{T}(_scale_from_unit(nodes_unit, state_bounds))
         basis_matrix = Matrix{T}(_chebyshev_basis_multi(nodes_unit, multi_indices))
+        F_basis = factorize(basis_matrix)
 
         # Step 6: Initial guess — refined-grid warm start, user warm start, or first order
         coeffs = if warm_mi !== nothing
@@ -840,16 +2040,18 @@ function collocation_solver(spec::_CompiledSpec{T};
         elseif warm_coeffs !== nothing && size(warm_coeffs) == (n_vars, n_basis)
             copy(warm_coeffs)
         else
-            c0 = zeros(T, n_vars, n_basis)
-            for v in 1:n_vars
-                y_nodes = zeros(T, n_nodes)
-                for j in 1:n_nodes
-                    x_dev = nodes_phys_T[j, :] .- ss[state_idx]
-                    y_nodes[j] = dot(G1[v, state_idx], x_dev)
+            Y_init = Matrix{T}(undef, n_nodes, n_vars)
+            G1_x = G1[:, state_idx]
+            @inbounds for j in 1:n_nodes
+                for v in 1:n_vars
+                    acc = zero(T)
+                    for ii in 1:nx
+                        acc += G1_x[v, ii] * (nodes_phys_T[j, ii] - ss[state_idx[ii]])
+                    end
+                    Y_init[j, v] = acc
                 end
-                c0[v, :] = basis_matrix \ y_nodes
             end
-            c0
+            Matrix{T}(transpose(F_basis \ Y_init))
         end
 
         # Step 7: Newton iteration on this grid
@@ -857,7 +2059,8 @@ function collocation_solver(spec::_CompiledSpec{T};
             vec(coeffs), n_vars, n_basis, basis_matrix, nodes_phys_T,
             state_idx, control_idx, spec, quad_nodes, quad_weights,
             state_bounds_T, multi_indices, ss, impact_mat;
-            tol=tol, max_iter=max_iter, threaded=threaded, verbose=verbose)
+            tol=tol, max_iter=max_iter, threaded=threaded, verbose=verbose,
+            ctx=ctx, F_basis=F_basis, next_state=next_state)
 
         coeffs_final = reshape(coeffs_vec, n_vars, n_basis)
 
@@ -868,7 +2071,7 @@ function collocation_solver(spec::_CompiledSpec{T};
         # Step 8: Achieved accuracy on the fixed test set
         euler_err = _max_euler_error_at(spec, coeffs_final, multi_indices, state_bounds_T,
                                         state_idx, ss, euler_qn, euler_qw, impact_mat,
-                                        test_points)
+                                        test_points; ctx=ctx)
         if verbose
             @info "Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
                   "max Euler error = $euler_err"
@@ -897,7 +2100,8 @@ function collocation_solver(spec::_CompiledSpec{T};
             for p in new_pts
                 x_phys = Vector{T}(_scale_from_unit(Vector{T}(p), state_bounds))
                 r = _euler_residuals_at(spec, coeffs_final, multi_indices, state_bounds_T,
-                                        state_idx, ss, euler_qn, euler_qw, impact_mat, x_phys)
+                                        state_idx, ss, euler_qn, euler_qw, impact_mat, x_phys;
+                                        ctx=ctx)
                 score = max(score, maximum(r))
             end
             if score > best_score
@@ -978,6 +2182,33 @@ end
 # Policy Evaluation
 # =============================================================================
 
+# Zero-allocation Chebyshev policy evaluation at a single physical state point.
+function _proj_eval!(y_out::AbstractVector{T},
+                     b_buf::AbstractVector{T},
+                     t_buf::AbstractMatrix{T},
+                     z_buf::AbstractVector{T},
+                     coeffs::Matrix{T},
+                     multi_indices::Matrix{Int},
+                     state_bounds::Matrix{T},
+                     steady_state::Vector{T},
+                     x_level::AbstractVector,
+                     max_deg::Int) where {T<:AbstractFloat}
+    nx = size(state_bounds, 1)
+    @inbounds for d in 1:nx
+        lo = state_bounds[d, 1]
+        hi = state_bounds[d, 2]
+        span = hi - lo
+        z_buf[d] = span > zero(T) ?
+            clamp(T(2) * (T(x_level[d]) - lo) / span - one(T), T(-1), T(1)) : zero(T)
+    end
+    _chebyshev_basis_point!(b_buf, t_buf, z_buf, multi_indices, max_deg)
+    mul!(y_out, coeffs, b_buf)
+    @inbounds for v in eachindex(y_out)
+        y_out[v] += steady_state[v]
+    end
+    return y_out
+end
+
 # Evaluate the Chebyshev policy approximation at a physical state vector, given the raw
 # coefficient/basis pieces. Shared by `evaluate_policy` and by the residual diagnostics that
 # run before a `ProjectionSolution` exists (the adaptive-refinement loop).
@@ -985,10 +2216,14 @@ function _proj_eval(coeffs::Matrix{T}, multi_indices::Matrix{Int},
                     state_bounds::Matrix{T}, steady_state::Vector{T},
                     x_level::AbstractVector) where {T}
     nx = size(state_bounds, 1)
-    z = _scale_to_unit(Vector{T}(x_level), state_bounds)
-    z = clamp.(z, T(-1), T(1))
-    B = _chebyshev_basis_multi(reshape(z, 1, nx), multi_indices)
-    return coeffs * Vector{T}(@view B[1, :]) .+ steady_state
+    n_basis = size(multi_indices, 1)
+    max_deg = isempty(multi_indices) ? 0 : maximum(multi_indices)
+    y_out = Vector{T}(undef, size(coeffs, 1))
+    b_buf = Vector{T}(undef, n_basis)
+    t_buf = Matrix{T}(undef, max_deg + 1, nx)
+    z_buf = Vector{T}(undef, nx)
+    return _proj_eval!(y_out, b_buf, t_buf, z_buf, coeffs, multi_indices,
+                       state_bounds, steady_state, x_level, max_deg)
 end
 
 """
@@ -1058,56 +2293,122 @@ end
 # =============================================================================
 
 # Absolute equilibrium-equation residuals of a Chebyshev policy approximation at one physical
-# state point. The expectation is a genuine quadrature over the next-period shock (S-02 /
-# #120): the first-order impact matrix moves the next-period state at every quadrature node.
-# Shared by `max_euler_error` (random test points) and by the adaptive-refinement error
-# indicator (candidate nodes), so refinement is driven by exactly the metric that is reported.
+# state point. Integrates equilibrium RESIDUALS across quadrature nodes (not leads) with
+# uncorrupted next-period state x_t and period-(t+1) shock y_{t+1}^{(q)} = g(x_t) + impact*ε_q
+# (#1061). Shared by `max_euler_error` and adaptive Smolyak refinement.
 function _euler_residuals_at(spec::_CompiledSpec{T}, coeffs::Matrix{T},
                              multi_indices::Matrix{Int}, state_bounds::Matrix{T},
                              state_idx::Vector{Int}, steady_state::Vector{T},
                              quad_nodes::Matrix{T}, quad_weights::Vector{T},
-                             impact::Matrix{T}, x_level::AbstractVector{T}) where {T}
+                             impact::Matrix{T}, x_level::AbstractVector{T};
+                             ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing) where {T}
     n_eq = spec.n_endog
     n_eps = spec.n_exog
     nx = length(state_idx)
-    θ = spec.param_values
+    n_basis = size(multi_indices, 1)
+    max_deg = isempty(multi_indices) ? 0 : maximum(multi_indices)
+    ctx_use = ctx === nothing ? _build_dsge_kernel_ctx(spec) : ctx
 
-    y_t = _proj_eval(coeffs, multi_indices, state_bounds, steady_state, x_level)
+    b_buf = Vector{T}(undef, n_basis)
+    t_buf = Matrix{T}(undef, max_deg + 1, nx)
+    z_buf = Vector{T}(undef, nx)
+
+    y_t = Vector{T}(undef, n_eq)
+    _proj_eval!(y_t, b_buf, t_buf, z_buf, coeffs, multi_indices,
+                state_bounds, steady_state, x_level, max_deg)
 
     y_lag = copy(steady_state)
-    for (ii, si) in enumerate(state_idx)
-        y_lag[si] = x_level[ii]
-    end
-
-    y_lead_exp = zeros(T, n_eq)
-    for q in 1:size(quad_nodes, 1)
-        iszero(quad_weights[q]) && continue   # center node contributes 0 (S-19 / #224)
-        x_next_level = Vector{T}(y_t[state_idx])
-        for (ii, si) in enumerate(state_idx)
-            for k in 1:n_eps
-                x_next_level[ii] += impact[si, k] * quad_nodes[q, k]
-            end
-        end
-        for d in 1:nx
-            x_next_level[d] = clamp(x_next_level[d], state_bounds[d, 1], state_bounds[d, 2])
-        end
-        y_lead_exp .+= quad_weights[q] .*
-            _proj_eval(coeffs, multi_indices, state_bounds, steady_state, x_next_level)
+    @inbounds for ii in 1:nx
+        y_lag[state_idx[ii]] = x_level[ii]
     end
 
     ε_zero = zeros(T, n_eps)
-    out = zeros(T, n_eq)
-    for i in 1:n_eq
-        val = try
-            abs(spec.residual_fns[i](y_t, y_lag, y_lead_exp, ε_zero, θ))
-        catch e
-            if e isa DomainError || e isa InexactError
-                T(1e10)
-            else
-                rethrow(e)
+    F_buf = Vector{T}(undef, n_eq)
+    regs = Vector{T}(undef, ctx_use.n_regs)
+
+    if !ctx_use.any_lead
+        _eval_residual_ctx!(F_buf, ctx_use, spec, y_t, y_lag, y_t, ε_zero, regs)
+        out = Vector{T}(undef, n_eq)
+        @inbounds for i in 1:n_eq
+            v = abs(F_buf[i])
+            out[i] = isfinite(v) ? v : T(1e10)
+        end
+        return out
+    end
+
+    # Evaluate g at UNCORRUPTED x_t = clamp(y_t[state_idx], lo, hi) ONCE (#1061)
+    x_next = Vector{T}(undef, nx)
+    @inbounds for d in 1:nx
+        x_next[d] = clamp(y_t[state_idx[d]], state_bounds[d, 1], state_bounds[d, 2])
+    end
+    y_lead0 = Vector{T}(undef, n_eq)
+    _proj_eval!(y_lead0, b_buf, t_buf, z_buf, coeffs, multi_indices,
+                state_bounds, steady_state, x_next, max_deg)
+
+    R_acc = zeros(T, n_eq)
+    y_lead_q = Vector{T}(undef, n_eq)
+    has_lead = ctx_use.has_lead
+    static_done = false
+    θ = spec.param_values
+    Y_leads_nl = n_eps > 0 ?
+                 _pfi_nonlinear_leads(y_t, coeffs, state_idx, spec,
+                                      quad_nodes, quad_weights, state_bounds,
+                                      multi_indices, steady_state, impact,
+                                      ctx_use, max_deg) : nothing
+
+    for q in 1:size(quad_nodes, 1)
+        wq = quad_weights[q]
+        iszero(wq) && continue
+        if Y_leads_nl !== nothing
+            @inbounds for v in 1:n_eq
+                y_lead_q[v] = Y_leads_nl[v, q]
+            end
+        else
+            @inbounds for v in 1:n_eq
+                val = y_lead0[v]
+                for k in 1:n_eps
+                    val += impact[v, k] * quad_nodes[q, k]
+                end
+                y_lead_q[v] = val
             end
         end
-        out[i] = isfinite(val) ? val : T(1e10)
+        if ctx_use.use_kernel
+            _eval_residual_ctx!(F_buf, ctx_use, spec, y_t, y_lag, y_lead_q, ε_zero, regs)
+            @inbounds for i in 1:n_eq
+                if has_lead[i]
+                    R_acc[i] += wq * F_buf[i]
+                elseif !static_done
+                    R_acc[i] = F_buf[i]
+                end
+            end
+            static_done = true
+        else
+            @inbounds for i in 1:n_eq
+                if !has_lead[i]
+                    static_done && continue
+                    try
+                        R_acc[i] = spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                    catch e
+                        (e isa DomainError || e isa InexactError) || rethrow(e)
+                        R_acc[i] = T(1e10)
+                    end
+                else
+                    try
+                        R_acc[i] += wq * spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                    catch e
+                        (e isa DomainError || e isa InexactError) || rethrow(e)
+                        R_acc[i] += wq * T(1e10)
+                    end
+                end
+            end
+            static_done = true
+        end
+    end
+
+    out = Vector{T}(undef, n_eq)
+    @inbounds for i in 1:n_eq
+        v = abs(R_acc[i])
+        out[i] = isfinite(v) ? v : T(1e10)
     end
     return out
 end
@@ -1118,12 +2419,14 @@ function _max_euler_error_at(spec::_CompiledSpec{T}, coeffs::Matrix{T},
                              multi_indices::Matrix{Int}, state_bounds::Matrix{T},
                              state_idx::Vector{Int}, steady_state::Vector{T},
                              quad_nodes::Matrix{T}, quad_weights::Vector{T},
-                             impact::Matrix{T}, points::AbstractMatrix{T}) where {T}
+                             impact::Matrix{T}, points::AbstractMatrix{T};
+                             ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing) where {T}
+    ctx_use = ctx === nothing ? _build_dsge_kernel_ctx(spec) : ctx
     max_err = zero(T)
     for j in 1:size(points, 1)
         r = _euler_residuals_at(spec, coeffs, multi_indices, state_bounds, state_idx,
                                 steady_state, quad_nodes, quad_weights, impact,
-                                Vector{T}(@view points[j, :]))
+                                Vector{T}(@view points[j, :]); ctx=ctx_use)
         max_err = max(max_err, maximum(r))
     end
     return max_err
@@ -1143,6 +2446,7 @@ end
 
 # Quadrature rule matching a solution's `quadrature` symbol, as used by the Euler diagnostic.
 function _euler_quadrature(::Type{T}, quadrature::Symbol, n_eps::Int) where {T}
+    n_eps == 0 && return zeros(T, 1, 0), T[one(T)]
     Sigma_e = Matrix{T}(I, n_eps, n_eps)
     qn, qw = quadrature == :gauss_hermite ? _gauss_hermite_scaled(5, Sigma_e) :
                                             _monomial_nodes_weights(n_eps)

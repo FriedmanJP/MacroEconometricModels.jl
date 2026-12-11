@@ -229,14 +229,14 @@ struct IRFMatching <: AbstractEstimator
     function IRFMatching(; horizon::Int=20, weighting::Symbol=:diagonal,
                          optimizer::Symbol=:lbfgs, max_iter::Int=500)
         horizon >= 1 || throw(ArgumentError("IRFMatching: horizon must be >= 1."))
-        weighting in (:identity, :diagonal, :optimal) || throw(ArgumentError(
-            "IRFMatching: weighting must be :identity, :diagonal, or :optimal."))
+        weighting in (:identity, :diagonal, :two_step, :optimal, :efficient) || throw(ArgumentError(
+            "IRFMatching: weighting must be :identity, :diagonal, :two_step, :optimal, or :efficient."))
         new(horizon, weighting, optimizer, max_iter)
     end
 end
 
 """
-    SMM(; n_sim=5, T_sim=500, n_lags=2, weighting=:two_step,
+    SMM(; n_sim=5, T_sim=500, n_lags=2, burn=100, weighting=:two_step,
           optimizer=:nelder_mead, max_iter=500) <: AbstractEstimator
 
 Simulated Method of Moments estimator for structural economies.
@@ -245,7 +245,8 @@ Simulated Method of Moments estimator for structural economies.
 - `n_sim::Int`: number of simulated paths averaged per objective evaluation (default `5`).
 - `T_sim::Int`: length of each simulated time series (default `500`).
 - `n_lags::Int`: number of autocovariance lags included in default moment targets (default `2`).
-- `weighting::Symbol`: GMM weighting strategy (default `:two_step`).
+- `burn::Int`: burn-in periods used if stationary Lyapunov initialization is unavailable (default `100`).
+- `weighting::Symbol`: GMM weighting strategy (`:identity`, `:diagonal`, `:two_step`, `:optimal`, or `:efficient`; default `:two_step`).
 - `optimizer::Symbol`: numerical optimization algorithm (default `:nelder_mead`).
 - `max_iter::Int`: maximum number of optimizer iterations (default `500`).
 """
@@ -253,17 +254,21 @@ struct SMM <: AbstractEstimator
     n_sim::Int
     T_sim::Int
     n_lags::Int
+    burn::Int
     weighting::Symbol
     optimizer::Symbol
     max_iter::Int
 
-    function SMM(; n_sim::Int=5, T_sim::Int=500, n_lags::Int=2,
+    function SMM(; n_sim::Int=5, T_sim::Int=500, n_lags::Int=2, burn::Int=100,
                  weighting::Symbol=:two_step, optimizer::Symbol=:nelder_mead,
                  max_iter::Int=500)
         n_sim >= 1 || throw(ArgumentError("SMM: n_sim must be >= 1."))
         T_sim >= 10 || throw(ArgumentError("SMM: T_sim must be >= 10."))
         n_lags >= 0 || throw(ArgumentError("SMM: n_lags must be >= 0."))
-        new(n_sim, T_sim, n_lags, weighting, optimizer, max_iter)
+        burn >= 0 || throw(ArgumentError("SMM: burn must be >= 0."))
+        weighting in (:identity, :diagonal, :two_step, :optimal, :efficient) || throw(ArgumentError(
+            "SMM: weighting must be :identity, :diagonal, :two_step, :optimal, or :efficient."))
+        new(n_sim, T_sim, n_lags, burn, weighting, optimizer, max_iter)
     end
 end
 
@@ -276,7 +281,7 @@ simulation noise.
 
 # Fields
 - `n_lags::Int`: number of autocovariance lags included in the analytical moment vector (default `2`).
-- `weighting::Symbol`: GMM weighting matrix choice (default `:identity`).
+- `weighting::Symbol`: GMM weighting matrix choice (`:identity`, `:diagonal`, `:two_step`, `:optimal`, or `:efficient`; default `:identity`).
 - `optimizer::Symbol`: numerical optimization algorithm (default `:lbfgs`).
 - `max_iter::Int`: maximum number of optimizer iterations (default `500`).
 """
@@ -289,6 +294,8 @@ struct AnalyticalGMM <: AbstractEstimator
     function AnalyticalGMM(; n_lags::Int=2, weighting::Symbol=:identity,
                            optimizer::Symbol=:lbfgs, max_iter::Int=500)
         n_lags >= 0 || throw(ArgumentError("AnalyticalGMM: n_lags must be >= 0."))
+        weighting in (:identity, :diagonal, :two_step, :optimal, :efficient) || throw(ArgumentError(
+            "AnalyticalGMM: weighting must be :identity, :diagonal, :two_step, :optimal, or :efficient."))
         new(n_lags, weighting, optimizer, max_iter)
     end
 end
@@ -500,8 +507,12 @@ function _default_solver_for_model(model)
     if model isa Economy
         if _economy_has_agents(model)
             return SSJ()
-        elseif _has_ri_spec(model)
+        elseif _has_sticky_info_spec(model)
+            return StickyInfo()
+        elseif _has_ge_ri_spec(model) || _has_ri_spec(model)
             return RationalInattention()
+        elseif _has_dispersed_info_spec(model)
+            return DispersedInfo()
         else
             return Perturbation(; order=1)
         end
@@ -605,8 +616,38 @@ function _compute_est_partition(model, obs::ObservationModel, param_names::Vecto
                 push!(dyn_idx, i)
             end
         end
+    elseif model isa Economy && _economy_has_agents(model)
+        # Multi-block HA Economy: partition into (θ_hh_ss, θ_agg_dyn, θ_obs) (#1067)
+        agent_params = Set{Symbol}()
+        for b in model.blocks
+            if b isa AgentBlock
+                for (k, _) in block_parameters(b)
+                    push!(agent_params, Symbol(k))
+                end
+            end
+        end
+        for (i, pn) in enumerate(param_names)
+            if pn in obs_p_set
+                push!(obs_idx, i)
+            elseif pn in agent_params || _ha_param_affects_hh_ss(pn)
+                push!(ss_idx, i)
+            else
+                push!(dyn_idx, i)
+            end
+        end
+    elseif model isa _CompiledSpec && _spec_has_household(model)
+        # Single-spec HA _CompiledSpec: partition into (θ_hh_ss, θ_agg_dyn, θ_obs) (#1067)
+        for (i, pn) in enumerate(param_names)
+            if pn in obs_p_set
+                push!(obs_idx, i)
+            elseif _ha_param_affects_hh_ss(pn)
+                push!(ss_idx, i)
+            else
+                push!(dyn_idx, i)
+            end
+        end
     else
-        # Multi-block HA Economy or legacy _CompiledSpec: obs params -> θ_obs, others -> θ_ss
+        # Multi-block non-HA Economy or legacy RA _CompiledSpec
         for (i, pn) in enumerate(param_names)
             if pn in obs_p_set
                 push!(obs_idx, i)
@@ -757,48 +798,250 @@ end
 # Exact AD Linearized Solution for Flat RA Economy (Implicit Differentiation!)
 # =============================================================================
 
-"""
-    _solve_sylvester_general(P, F_lead, G1, R) -> dG1
+struct _SylvesterGeneralFactors
+    P_fact::LU{Float64,Matrix{Float64},Vector{Int}}
+    TA::Matrix{Float64}
+    UA::Matrix{Float64}
+    blocks_A::Vector{Tuple{Int,Int}}
+    TB::Matrix{Float64}
+    UB::Matrix{Float64}
+    blocks_B::Vector{Tuple{Int,Int}}
+    A::Matrix{Float64}
+    G1::Matrix{Float64}
+end
 
-Solve the linear matrix equation `P * X + F_lead * X * G1 = R` for `X = dG1`
-(the exact Fréchet derivative of the first-order RE transition matrix `G1`
-satisfying `(F_lead * G1 + F_cur) * G1 + F_lag = 0`). Uses exact Kronecker
-LU for small systems (`n <= 24`) and Schur-triangular back-substitution for
-larger systems.
 """
-function _solve_sylvester_general(P::Matrix{Float64}, F_lead::Matrix{Float64},
-                                  G1::Matrix{Float64}, R::Matrix{Float64})
-    n = size(P, 1)
-    # Transform to X + A * X * B = C where A = P \ F_lead, B = G1, C = P \ R
-    P_fact = lu(P)
-    A = P_fact \ F_lead
-    C = P_fact \ R
-    if n <= 24
-        # (I_{n^2} + B' ⊗ A) vec(X) = vec(C)
-        M = Matrix{Float64}(I, n * n, n * n) + kron(Matrix{Float64}(G1'), A)
-        return reshape(M \ vec(C), n, n)
+    _sylvester_general_factors(P, F_lead, G1; P_fact=nothing) -> _SylvesterGeneralFactors
+
+Pre-factor `P` (LU) and compute real Schur decompositions of `A = P \\ F_lead`
+and `G1` ONCE so multiple right-hand sides `P * X + F_lead * X * G1 = R_k`
+(across all `N` parameter partials in `_economy_ad_base_ss`) reuse the exact
+same factorizations (`#1066`).
+"""
+function _sylvester_general_factors(P::Matrix{Float64}, F_lead::Matrix{Float64},
+                                    G1::Matrix{Float64};
+                                    P_fact=nothing)
+    Pf = P_fact === nothing ? lu(P) : P_fact
+    A = Pf \ F_lead
+    SA = schur(A)
+    SB = schur(G1)
+    TA = Matrix{Float64}(SA.T)
+    UA = Matrix{Float64}(SA.Z)
+    TB = Matrix{Float64}(SB.T)
+    UB = Matrix{Float64}(SB.Z)
+    return _SylvesterGeneralFactors(
+        Pf, TA, UA, _schur_blocks(TA), TB, UB, _schur_blocks(TB), A, G1)
+end
+
+"""
+    _solve_sylvester_real_schur!(Y, TA, blocks_A, TB, blocks_B, CS, W_q, R_q, M4, b4; pivot_tol=1e-12) -> Bool
+
+Solve `Y + TA * Y * TB = CS` in-place for real quasi-upper-triangular `TA` and `TB`
+via real Bartels-Stewart back-substitution (`O(n^3)`). Returns `false` if any
+1×1, 2×2, or 4×4 diagonal block is near-singular.
+"""
+function _solve_sylvester_real_schur!(
+    Y::Matrix{Float64},
+    TA::Matrix{Float64},
+    blocks_A::Vector{Tuple{Int,Int}},
+    TB::Matrix{Float64},
+    blocks_B::Vector{Tuple{Int,Int}},
+    CS::Matrix{Float64},
+    W_q::Matrix{Float64},
+    R_q::Matrix{Float64},
+    M4::Matrix{Float64},
+    b4::Vector{Float64};
+    pivot_tol::Float64=1e-12,
+)
+    n = size(TA, 1)
+    mA = length(blocks_A)
+    mB = length(blocks_B)
+    fill!(Y, 0.0)
+
+    @inbounds for q in 1:mB
+        jq, sq = blocks_B[q]
+        q_end = jq + sq - 1
+
+        # R_q = CS[:, jq:q_end] - TA * (Y[:, 1:(jq-1)] * TB[1:(jq-1), jq:q_end])
+        if jq > 1
+            Wq_v = @view W_q[:, 1:sq]
+            Rq_v = @view R_q[:, 1:sq]
+            mul!(Wq_v, @view(Y[:, 1:(jq - 1)]), @view(TB[1:(jq - 1), jq:q_end]))
+            mul!(Rq_v, TA, Wq_v)
+            for b in 1:sq, i in 1:n
+                R_q[i, b] = CS[i, jq + b - 1] - R_q[i, b]
+            end
+        else
+            for b in 1:sq, i in 1:n
+                R_q[i, b] = CS[i, jq + b - 1]
+            end
+        end
+
+        for p in mA:-1:1
+            ip, sp = blocks_A[p]
+            p_end = ip + sp - 1
+
+            # Y_blk + A_pp * Y_blk * B_qq = R_q[ip:p_end, 1:sq] - (TA[ip:p_end, (p_end+1):n] * Y[(p_end+1):n, jq:q_end]) * B_qq
+            if sp == 1 && sq == 1
+                r11 = R_q[ip, 1]
+                b11 = TB[jq, jq]
+                if p_end < n
+                    acc = 0.0
+                    for k in (p_end + 1):n
+                        acc += TA[ip, k] * Y[k, jq]
+                    end
+                    r11 -= acc * b11
+                end
+                denom = 1.0 + TA[ip, ip] * b11
+                abs(denom) <= pivot_tol && return false
+                Y[ip, jq] = r11 / denom
+
+            elseif sp == 2 && sq == 1
+                r1 = R_q[ip, 1]
+                r2 = R_q[ip + 1, 1]
+                b11 = TB[jq, jq]
+                if p_end < n
+                    t1 = 0.0; t2 = 0.0
+                    for k in (p_end + 1):n
+                        yk = Y[k, jq]
+                        t1 += TA[ip, k] * yk
+                        t2 += TA[ip + 1, k] * yk
+                    end
+                    r1 -= t1 * b11
+                    r2 -= t2 * b11
+                end
+                m11 = 1.0 + b11 * TA[ip, ip]
+                m12 = b11 * TA[ip, ip + 1]
+                m21 = b11 * TA[ip + 1, ip]
+                m22 = 1.0 + b11 * TA[ip + 1, ip + 1]
+                det2 = m11 * m22 - m12 * m21
+                abs(det2) <= pivot_tol && return false
+                inv_d = 1.0 / det2
+                Y[ip, jq] = (m22 * r1 - m12 * r2) * inv_d
+                Y[ip + 1, jq] = (-m21 * r1 + m11 * r2) * inv_d
+
+            elseif sp == 1 && sq == 2
+                r1 = R_q[ip, 1]
+                r2 = R_q[ip, 2]
+                b11 = TB[jq, jq];     b12 = TB[jq, jq + 1]
+                b21 = TB[jq + 1, jq]; b22 = TB[jq + 1, jq + 1]
+                if p_end < n
+                    t1 = 0.0; t2 = 0.0
+                    for k in (p_end + 1):n
+                        ak = TA[ip, k]
+                        t1 += ak * Y[k, jq]
+                        t2 += ak * Y[k, jq + 1]
+                    end
+                    r1 -= t1 * b11 + t2 * b21
+                    r2 -= t1 * b12 + t2 * b22
+                end
+                a11 = TA[ip, ip]
+                # (I_2 + a11 * B_qq') * [y1; y2] = [r1; r2]
+                m11 = 1.0 + a11 * b11
+                m12 = a11 * b21
+                m21 = a11 * b12
+                m22 = 1.0 + a11 * b22
+                det2 = m11 * m22 - m12 * m21
+                abs(det2) <= pivot_tol && return false
+                inv_d = 1.0 / det2
+                Y[ip, jq] = (m22 * r1 - m12 * r2) * inv_d
+                Y[ip, jq + 1] = (-m21 * r1 + m11 * r2) * inv_d
+
+            else # sp == 2 && sq == 2
+                r11 = R_q[ip, 1];     r12 = R_q[ip, 2]
+                r21 = R_q[ip + 1, 1]; r22 = R_q[ip + 1, 2]
+                b11 = TB[jq, jq];     b12 = TB[jq, jq + 1]
+                b21 = TB[jq + 1, jq]; b22 = TB[jq + 1, jq + 1]
+                if p_end < n
+                    t11 = 0.0; t12 = 0.0; t21 = 0.0; t22 = 0.0
+                    for k in (p_end + 1):n
+                        a1k = TA[ip, k]; a2k = TA[ip + 1, k]
+                        yk1 = Y[k, jq];  yk2 = Y[k, jq + 1]
+                        t11 += a1k * yk1; t12 += a1k * yk2
+                        t21 += a2k * yk1; t22 += a2k * yk2
+                    end
+                    r11 -= t11 * b11 + t12 * b21
+                    r12 -= t11 * b12 + t12 * b22
+                    r21 -= t21 * b11 + t22 * b21
+                    r22 -= t21 * b12 + t22 * b22
+                end
+                a11 = TA[ip, ip];     a12 = TA[ip, ip + 1]
+                a21 = TA[ip + 1, ip]; a22 = TA[ip + 1, ip + 1]
+                # I_4 + kron(B_qq', A_pp)
+                M4[1, 1] = 1.0 + b11 * a11; M4[1, 2] = b11 * a12;       M4[1, 3] = b21 * a11;       M4[1, 4] = b21 * a12
+                M4[2, 1] = b11 * a21;       M4[2, 2] = 1.0 + b11 * a22; M4[2, 3] = b21 * a21;       M4[2, 4] = b21 * a22
+                M4[3, 1] = b12 * a11;       M4[3, 2] = b12 * a12;       M4[3, 3] = 1.0 + b22 * a11; M4[3, 4] = b22 * a12
+                M4[4, 1] = b12 * a21;       M4[4, 2] = b12 * a22;       M4[4, 3] = b22 * a21;       M4[4, 4] = 1.0 + b22 * a22
+                b4[1] = r11; b4[2] = r21; b4[3] = r12; b4[4] = r22
+                F4 = lu!(M4; check=false)
+                issuccess(F4) || return false
+                for d_i in 1:4
+                    abs(F4.factors[d_i, d_i]) <= pivot_tol && return false
+                end
+                ldiv!(F4, b4)
+                Y[ip, jq] = b4[1];     Y[ip + 1, jq] = b4[2]
+                Y[ip, jq + 1] = b4[3]; Y[ip + 1, jq + 1] = b4[4]
+            end
+        end
     end
-    # Complex Schur decomposition of A and G1' for O(n^3) direct solve
-    SA = schur(ComplexF64.(A))
-    SB = schur(ComplexF64.(G1))
-    TA, UA = SA.T, SA.Z
-    TB, UB = SB.T, SB.Z
-    # Y + TA * Y * TB = UA' * C * UB, with X = real(UA * Y * UB')
-    RHS = UA' * ComplexF64.(C) * UB
-    Y = zeros(ComplexF64, n, n)
+    return true
+end
+
+function _solve_sylvester_general_factored(
+    fac::_SylvesterGeneralFactors,
+    R::Matrix{Float64};
+    Y_buf::Matrix{Float64}=Matrix{Float64}(undef, size(R, 1), size(R, 2)),
+    CS_buf::Matrix{Float64}=Matrix{Float64}(undef, size(R, 1), size(R, 2)),
+    Tmp_buf::Matrix{Float64}=Matrix{Float64}(undef, size(R, 1), size(R, 2)),
+    W_q::Matrix{Float64}=Matrix{Float64}(undef, size(R, 1), 2),
+    R_q::Matrix{Float64}=Matrix{Float64}(undef, size(R, 1), 2),
+    M4::Matrix{Float64}=Matrix{Float64}(undef, 4, 4),
+    b4::Vector{Float64}=Vector{Float64}(undef, 4),
+)
+    C = fac.P_fact \ R
+    mul!(Tmp_buf, fac.UA', C)
+    mul!(CS_buf, Tmp_buf, fac.UB)
+    ok = _solve_sylvester_real_schur!(
+        Y_buf, fac.TA, fac.blocks_A, fac.TB, fac.blocks_B, CS_buf, W_q, R_q, M4, b4)
+    if ok
+        mul!(Tmp_buf, fac.UA, Y_buf)
+        X = Tmp_buf * fac.UB'
+        all(isfinite, X) && return X
+    end
+    # Rare fallback when a real Schur diagonal block is near-singular: complex Schur
+    n = size(R, 1)
+    SA = schur(ComplexF64.(fac.A))
+    SB = schur(ComplexF64.(fac.G1))
+    TAc, UAc = SA.T, SA.Z
+    TBc, UBc = SB.T, SB.Z
+    RHS = UAc' * ComplexF64.(C) * UBc
+    Yc = zeros(ComplexF64, n, n)
     rhs_col = Vector{ComplexF64}(undef, n)
     In = Matrix{ComplexF64}(I, n, n)
     for j in 1:n
         copyto!(rhs_col, view(RHS, :, j))
         for k in 1:(j - 1)
-            bkj = TB[k, j]
+            bkj = TBc[k, j]
             iszero(bkj) && continue
-            rhs_col .-= bkj .* (TA * view(Y, :, k))
+            rhs_col .-= bkj .* (TAc * view(Yc, :, k))
         end
-        # (I + TB[j,j] * TA) * Y[:, j] = rhs_col (upper-triangular!)
-        Y[:, j] = UpperTriangular(In + TB[j, j] * TA) \ rhs_col
+        Yc[:, j] = UpperTriangular(In + TBc[j, j] * TAc) \ rhs_col
     end
-    return real.(UA * Y * UB')
+    return real.(UAc * Yc * UBc')
+end
+
+"""
+    _solve_sylvester_general(P, F_lead, G1, R) -> dG1
+
+Solve the linear matrix equation `P * X + F_lead * X * G1 = R` for `X = dG1`
+(the exact Fréchet derivative of the first-order RE transition matrix `G1`
+satisfying `(F_lead * G1 + F_cur) * G1 + F_lag = 0`) using real-Schur
+Bartels-Stewart back-substitution (`O(n^3)`; `#1066`).
+"""
+function _solve_sylvester_general(P::Matrix{Float64}, F_lead::Matrix{Float64},
+                                  G1::Matrix{Float64}, R::Matrix{Float64})
+    fac = _sylvester_general_factors(P, F_lead, G1)
+    return _solve_sylvester_general_factored(fac, R)
 end
 
 """
@@ -878,31 +1121,110 @@ function _economy_ad_base_ss(econ::Economy, param_names::Vector{Symbol},
     end
 
     # Step 2: Exact directional derivatives (dJ_cur, dJ_lag, dJ_lead, dJ_shk) along each partial k
-    # Compute Jacobian of residual w.r.t. z = [y_t; y_lag; y_lead; ε] evaluated at Dual (y_ss_d, θ_full_d)!
-    # Using nested ForwardDiff on z with outer Dual D in (y_ss_d, θ_full_d) gives EXACT second derivatives!
-    z0_d = vcat(y_ss_d, y_ss_d, y_ss_d, zeros(D, ne))
-    function _res_z_dual(z)
-        yt = @view z[1:ny]
-        yl = @view z[(ny + 1):(2 * ny)]
-        yld = @view z[(2 * ny + 1):(3 * ny)]
-        ev = @view z[(3 * ny + 1):(3 * ny + ne)]
-        R_el = promote_type(eltype(z), D)
-        out = Vector{R_el}(undef, ny)
-        residual!(out, ce_val.kernel, yt, yl, yld, ev, θ_full_d)
-        return out
+    # Sparse-colored nested ForwardDiff on z = [y_t; y_lag; y_lead; ε] using ce_val.sparsity
+    # evaluates only n_colors passes instead of 3*ny + ne dense columns (#1066).
+    J_cur_d = zeros(D, ny, ny)
+    J_lag_d = zeros(D, ny, ny)
+    J_lead_d = zeros(D, ny, ny)
+    J_shk_d = zeros(D, ny, ne)
+    sp = ce_val.sparsity
+    if sp !== nothing
+        S_cur = sp.S_cur
+        S_lag = sp.S_lag
+        S_lead = sp.S_lead
+        S_shk = sp.S_shock
+        S_all = hcat(S_cur, S_lag, S_lead, S_shk)
+        colors, n_colors = _greedy_column_coloring(S_all)
+        if n_colors > 0
+            c_cur = view(colors, 1:ny)
+            c_lag = view(colors, (ny + 1):(2 * ny))
+            c_lead = view(colors, (2 * ny + 1):(3 * ny))
+            c_shk = view(colors, (3 * ny + 1):(3 * ny + ne))
+            kernel_val = ce_val.kernel
+            function _res_colored_dual(t_vec)
+                R_el = promote_type(eltype(t_vec), D)
+                yc = Vector{R_el}(undef, ny)
+                yl = Vector{R_el}(undef, ny)
+                yld = Vector{R_el}(undef, ny)
+                ev = Vector{R_el}(undef, ne)
+                @inbounds for j in 1:ny
+                    yj = R_el(y_ss_d[j])
+                    cc = c_cur[j];  yc[j] = cc == 0 ? yj : yj + t_vec[cc]
+                    cl = c_lag[j];  yl[j] = cl == 0 ? yj : yj + t_vec[cl]
+                    cf = c_lead[j]; yld[j] = cf == 0 ? yj : yj + t_vec[cf]
+                end
+                @inbounds for j in 1:ne
+                    cs = c_shk[j]
+                    ev[j] = cs == 0 ? zero(R_el) : R_el(t_vec[cs])
+                end
+                out = Vector{R_el}(undef, ny)
+                residual!(out, kernel_val, yc, yl, yld, ev, θ_full_d)
+                return out
+            end
+            J_comp_d = ForwardDiff.jacobian(_res_colored_dual, zeros(D, n_colors))
+            @inbounds for j in 1:ny
+                cc = c_cur[j]
+                if cc > 0
+                    for i in 1:ny
+                        S_cur[i, j] && (J_cur_d[i, j] = J_comp_d[i, cc])
+                    end
+                end
+                cl = c_lag[j]
+                if cl > 0
+                    for i in 1:ny
+                        S_lag[i, j] && (J_lag_d[i, j] = J_comp_d[i, cl])
+                    end
+                end
+                cf = c_lead[j]
+                if cf > 0
+                    for i in 1:ny
+                        S_lead[i, j] && (J_lead_d[i, j] = J_comp_d[i, cf])
+                    end
+                end
+            end
+            @inbounds for j in 1:ne
+                cs = c_shk[j]
+                if cs > 0
+                    for i in 1:ny
+                        S_shk[i, j] && (J_shk_d[i, j] = J_comp_d[i, cs])
+                    end
+                end
+            end
+        end
+    else
+        z0_d = vcat(y_ss_d, y_ss_d, y_ss_d, zeros(D, ne))
+        function _res_z_dual(z)
+            yt = @view z[1:ny]
+            yl = @view z[(ny + 1):(2 * ny)]
+            yld = @view z[(2 * ny + 1):(3 * ny)]
+            ev = @view z[(3 * ny + 1):(3 * ny + ne)]
+            R_el = promote_type(eltype(z), D)
+            out = Vector{R_el}(undef, ny)
+            residual!(out, ce_val.kernel, yt, yl, yld, ev, θ_full_d)
+            return out
+        end
+        J_all_d = ForwardDiff.jacobian(_res_z_dual, z0_d)
+        J_cur_d = J_all_d[:, 1:ny]
+        J_lag_d = J_all_d[:, (ny + 1):(2 * ny)]
+        J_lead_d = J_all_d[:, (2 * ny + 1):(3 * ny)]
+        J_shk_d = J_all_d[:, (3 * ny + 1):(3 * ny + ne)]
     end
-    J_all_d = ForwardDiff.jacobian(_res_z_dual, z0_d)
-    J_cur_d = J_all_d[:, 1:ny]
-    J_lag_d = J_all_d[:, (ny + 1):(2 * ny)]
-    J_lead_d = J_all_d[:, (2 * ny + 1):(3 * ny)]
-    J_shk_d = J_all_d[:, (3 * ny + 1):(3 * ny + ne)]
 
     # Step 3: Implicit differentiation of (J_lead * G1 + J_cur) * G1 + J_lag = 0
+    # Factor P0, A = P0 \ J_lead0 (real Schur), and G1_0 (real Schur) ONCE for all N partials (#1066).
     P0 = J_lead0 * G1_0 + J_cur0
     P0_fact = lu(P0; check=false)
     issuccess(P0_fact) || return nothing
     M_unit0 = -(P0_fact \ J_shk0)
     G1_sq = G1_0 * G1_0
+    sylv_fac = _sylvester_general_factors(P0, J_lead0, G1_0; P_fact=P0_fact)
+    Y_buf = Matrix{Float64}(undef, ny, ny)
+    CS_buf = Matrix{Float64}(undef, ny, ny)
+    Tmp_buf = Matrix{Float64}(undef, ny, ny)
+    W_q = Matrix{Float64}(undef, ny, 2)
+    R_q = Matrix{Float64}(undef, ny, 2)
+    M4 = Matrix{Float64}(undef, 4, 4)
+    b4 = Vector{Float64}(undef, 4)
 
     dG1_list = Vector{Matrix{Float64}}(undef, N)
     dM_unit_list = Vector{Matrix{Float64}}(undef, N)
@@ -913,7 +1235,10 @@ function _economy_ad_base_ss(econ::Economy, param_names::Vector{Symbol},
         dJs = Float64.(ForwardDiff.partials.(J_shk_d, k))
 
         rhs_G = -(dJld * G1_sq + dJc * G1_0 + dJl)
-        dG1_k = _solve_sylvester_general(P0, J_lead0, G1_0, rhs_G)
+        dG1_k = _solve_sylvester_general_factored(
+            sylv_fac, rhs_G;
+            Y_buf=Y_buf, CS_buf=CS_buf, Tmp_buf=Tmp_buf,
+            W_q=W_q, R_q=R_q, M4=M4, b4=b4)
         dG1_list[k] = dG1_k
 
         rhs_M = -(dJs + (dJld * G1_0 + J_lead0 * dG1_k + dJc) * M_unit0)
@@ -972,23 +1297,37 @@ mutable struct _PartitionCache
     last_dyn_key::Union{Nothing,Vector{Float64}}
     last_sol::Any
     last_unit_impact::Union{Nothing,Matrix{Float64}}
+    last_block_jacs::Union{Nothing,Dict{Symbol,Any}}
 end
+_PartitionCache() = _PartitionCache(nothing, nothing, nothing, nothing, nothing, nothing)
+_PartitionCache(a, b, c, d, e) = _PartitionCache(a, b, c, d, e, nothing)
 
 """
     PartitionedLikelihood{P<:EstimationProblem}
+    PartitionedLikelihood(prob::EstimationProblem; n_slots=max(Threads.nthreads(), 1))
 
-Thread-safe callable likelihood evaluator `ll(θ) -> log p(Y | θ)` wiring
+Thread-safe callable likelihood evaluator `ll(θ; slot=0) -> log p(Y | θ)` wiring
 `EconomyIR`'s static parameter partition `(θ_ss | θ_dyn | θ_shock | θ_obs)`:
 - Skips steady-state solves when only `(θ_dyn, θ_shock, θ_obs)` change
-  (including RI/behavioral parameters `κ, ω, λ, m`).
+  (including RI/behavioral parameters `κ, ω, λ, m` and HA aggregate/shock parameters).
 - Skips RE/SSJ/RI solves when only `(θ_shock, θ_obs)` change.
+- Caches HA household steady state and household `HetBlock` SSJ Jacobians across
+  aggregate/shock-only draws.
+- Lock-free per-worker / per-task partition caches eliminate `ReentrantLock`
+  thrashing under parallel SMC, multi-chain RWMH, and threaded Hessians.
 - Warm-starts steady states from the last converged solution when `θ_ss` moves.
 - Uses exact `ForwardDiff` AD via `_economy_ad_base_ss` +
   `_kalman_loglikelihood_generic` whenever `θ` is a `Vector{<:ForwardDiff.Dual}`!
 
+# Keyword Arguments
+- `n_slots::Int=max(Threads.nthreads(), 1)`: number of pre-allocated lock-free worker cache slots.
+
 # Fields
 - `prob::P`: underlying [`EstimationProblem`](@ref).
-- `cache::Base.Lockable{_PartitionCache,ReentrantLock}`: thread-safe partition cache storing last steady state and dynamic solution.
+- `cache::Base.Lockable{_PartitionCache,ReentrantLock}`: backwards-compatible accessor wrapping slot 1.
+- `caches::Vector{_PartitionCache}`: pre-allocated lock-free per-slot partition caches.
+- `owner_task::Task`: task that constructed the evaluator (uses `caches[1]` directly).
+- `slot_key::Symbol`: task-local storage key for spawned worker tasks.
 - `ss_solves::Threads.Atomic{Int}`: cumulative count of steady-state solves performed.
 - `dyn_solves::Threads.Atomic{Int}`: cumulative count of dynamic RE/SSJ/RI solves performed.
 - `total_evals::Threads.Atomic{Int}`: total number of likelihood evaluations performed.
@@ -997,17 +1336,47 @@ Thread-safe callable likelihood evaluator `ll(θ) -> log p(Y | θ)` wiring
 struct PartitionedLikelihood{P<:EstimationProblem}
     prob::P
     cache::Base.Lockable{_PartitionCache,ReentrantLock}
+    caches::Vector{_PartitionCache}
+    owner_task::Task
+    slot_key::Symbol
     ss_solves::Threads.Atomic{Int}
     dyn_solves::Threads.Atomic{Int}
     total_evals::Threads.Atomic{Int}
     failures::Threads.Atomic{Int}
 end
 
-function PartitionedLikelihood(prob::P) where {P<:EstimationProblem}
-    c = Base.Lockable(_PartitionCache(nothing, nothing, nothing, nothing, nothing), ReentrantLock())
+function PartitionedLikelihood(prob::P; n_slots::Int=max(Threads.nthreads(), 1)) where {P<:EstimationProblem}
+    ns = max(n_slots, 1)
+    caches = _PartitionCache[_PartitionCache() for _ in 1:ns]
+    c1 = Base.Lockable(caches[1], ReentrantLock())
     return PartitionedLikelihood{P}(
-        prob, c, Threads.Atomic{Int}(0), Threads.Atomic{Int}(0),
+        prob, c1, caches, current_task(), gensym(:_pl_task_cache),
+        Threads.Atomic{Int}(0), Threads.Atomic{Int}(0),
         Threads.Atomic{Int}(0), Threads.Atomic{Int}(0))
+end
+
+@inline function _pl_worker_cache(pl::PartitionedLikelihood, slot::Int)
+    if slot >= 1 && slot <= length(pl.caches)
+        return pl.caches[slot]
+    elseif slot == 0 && current_task() === pl.owner_task
+        return pl.caches[1]
+    end
+    # Spawned worker task (e.g., _parallel_for_worksteal in SMC or threaded Hessian):
+    # strictly task-private cache, lock-free and migration-safe.
+    tls = task_local_storage()
+    c = get(tls, pl.slot_key, nothing)
+    if c === nothing
+        c = _PartitionCache()
+        tls[pl.slot_key] = c
+    end
+    return c::_PartitionCache
+end
+
+@inline function _pl_supports_ad(prob::EstimationProblem)
+    return prob.model isa Economy &&
+           !_economy_is_multi_block_dag(prob.model) &&
+           !_has_ri_spec(prob.model) &&
+           (prob.solver isa Perturbation && prob.solver.order == 1)
 end
 
 function _update_ri_problem(base_prob::RationalInattentionProblem{T},
@@ -1065,7 +1434,7 @@ function _update_ri_problem(base_prob::RationalInattentionProblem{T},
     return rp
 end
 
-function (pl::PartitionedLikelihood)(theta::AbstractVector{S}) where {S<:Real}
+function (pl::PartitionedLikelihood)(theta::AbstractVector{S}; slot::Int=0) where {S<:Real}
     Threads.atomic_add!(pl.total_evals, 1)
     prob = pl.prob
     pnames = prob.param_names
@@ -1073,9 +1442,7 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}) where {S<:Real}
         "PartitionedLikelihood: expected $(length(pnames)) parameters, got $(length(theta))."))
 
     # Exact Dual AD path for flat RA Economy (Perturbation order 1)
-    if S <: ForwardDiff.Dual && prob.model isa Economy &&
-       !_economy_is_multi_block_dag(prob.model) && !_has_ri_spec(prob.model) &&
-       (prob.solver isa Perturbation && prob.solver.order == 1)
+    if S <: ForwardDiff.Dual && _pl_supports_ad(prob)
         pdict_d = Dict{Symbol,S}(pnames[i] => theta[i] for i in eachindex(pnames))
         base_d = _economy_ad_base_ss(prob.model, pnames, theta)
         base_d === nothing && return S(-Inf)
@@ -1091,6 +1458,7 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}) where {S<:Real}
     pdict = Dict{Symbol,Float64}(pnames[i] => theta_f[i] for i in eachindex(pnames))
     part = prob.partition
     T_obs = size(prob.data, 2)
+    c = _pl_worker_cache(pl, slot)
 
     try
         sol = nothing
@@ -1102,13 +1470,10 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}) where {S<:Real}
             econ_eff = _economy_with_params(prob.model, pdict)
             ce_eff = _ensure_compiled(econ_eff)
 
-            # Check partition cache under lock
-            cached_ss, cached_sol, cached_unit = @lock pl.cache begin
-                c = pl.cache[]
-                ss_hit = (c.last_ss !== nothing && c.last_ss_key == ss_key) ? c.last_ss : nothing
-                dyn_hit = (c.last_sol !== nothing && c.last_dyn_key == dyn_key) ? c.last_sol : nothing
-                (ss_hit, dyn_hit, c.last_unit_impact)
-            end
+            # Lock-free per-worker partition cache lookup (#1067)
+            cached_ss = (c.last_ss !== nothing && c.last_ss_key == ss_key) ? c.last_ss : nothing
+            cached_sol = (c.last_sol !== nothing && c.last_dyn_key == dyn_key) ? c.last_sol : nothing
+            cached_unit = c.last_unit_impact
 
             if cached_sol !== nothing && cached_sol isa DSGESolution && !isempty(part.shock_idx) &&
                cached_unit !== nothing
@@ -1125,114 +1490,147 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}) where {S<:Real}
             else
                 # Compute or reuse steady state
                 ss_obj = if cached_ss !== nothing
-                    # Reuse cached steady-state values with updated free parameter vector (ZERO SS solve!)
                     EconomySteadyState{Float64,typeof(econ_eff)}(
                         cached_ss.values, cached_ss.original,
                         copy(ce_eff.param_values[1:length(ce_eff.partition.free_params)]), cached_ss.residual_norm,
                         cached_ss.converged, econ_eff)
                 else
                     Threads.atomic_add!(pl.ss_solves, 1)
-                    guess = @lock pl.cache begin
-                        pl.cache[].last_ss isa EconomySteadyState ? pl.cache[].last_ss.values : nothing
-                    end
+                    guess = c.last_ss isa EconomySteadyState ? c.last_ss.values : nothing
                     steady_state(econ_eff; initial_guess=guess)
                 end
 
                 Threads.atomic_add!(pl.dyn_solves, 1)
                 sol = solve(econ_eff, prob.solver; ss=ss_obj)
 
-                # Cache unit-shock impact matrix for θ_shock-only skipping on DSGESolution
+                # Cache unit-shock impact matrix for θ_shock-only skipping on DSGESolution (#1052).
                 unit_imp = nothing
-                if sol isa DSGESolution && is_determined(sol)
-                    ε0 = zeros(Float64, length(ce_eff.exog))
-                    jacs = kernel_jacobians(ce_eff, ss_obj.values, ε0, ss_obj.params)
-                    P_mat = Matrix{Float64}(jacs.J_lead) * sol.G1 + Matrix{Float64}(jacs.J_cur)
-                    Pf = lu(P_mat; check=false)
-                    if issuccess(Pf)
-                        unit_imp = -(Pf \ Matrix{Float64}(jacs.J_shock))
+                if sol isa DSGESolution && is_determined(sol) && !isempty(part.shock_idx)
+                    L_eps = sol.spec.shock_L
+                    ne_s = size(sol.impact, 2)
+                    if ne_s == 0 || L_eps === nothing
+                        unit_imp = Matrix{Float64}(sol.impact)
+                    elseif size(L_eps) == (ne_s, ne_s)
+                        Lf = lu(L_eps; check=false)
+                        if issuccess(Lf)
+                            dU = abs.(diag(Lf.U))
+                            dmax = maximum(dU; init=0.0)
+                            dmin = minimum(dU; init=0.0)
+                            if dmax > 0.0 && dmin > 1e-10 * dmax
+                                unit_imp = Matrix{Float64}(sol.impact / Lf)
+                            end
+                        end
+                    end
+                    if unit_imp === nothing
+                        ε0 = zeros(Float64, length(ce_eff.exog))
+                        θ_full_u = Float64.(_build_full_params(ce_eff, ss_obj.params))
+                        _, J_cur_u, J_lead_u, J_shock_u = _colored_kernel_jacobians_dyn(
+                            ce_eff, ss_obj.values, ε0, θ_full_u)
+                        P_mat = J_lead_u * sol.G1 + J_cur_u
+                        Pf = lu(P_mat; check=false)
+                        if issuccess(Pf)
+                            unit_imp = -(Pf \ J_shock_u)
+                        end
                     end
                 end
 
-                @lock pl.cache begin
-                    c = pl.cache[]
-                    c.last_ss_key = copy(ss_key)
-                    c.last_ss = ss_obj
-                    c.last_dyn_key = copy(dyn_key)
-                    c.last_sol = sol
-                    c.last_unit_impact = unit_imp
-                end
+                c.last_ss_key = copy(ss_key)
+                c.last_ss = ss_obj
+                c.last_dyn_key = copy(dyn_key)
+                c.last_sol = sol
+                c.last_unit_impact = unit_imp
             end
 
         elseif prob.model isa Economy
-            # Multi-block / HA Economy
-            ss_key = Float64[theta_f[i] for i in vcat(part.ss_idx, part.dyn_idx, part.shock_idx)]
+            # Multi-block / HA Economy with (θ_hh_ss, θ_agg_dyn, θ_obs) partitioning (#1067)
+            ss_key = Float64[theta_f[i] for i in part.ss_idx]
+            dyn_key = Float64[theta_f[i] for i in vcat(part.ss_idx, part.dyn_idx, part.shock_idx)]
             econ_eff = _economy_with_params(prob.model, pdict)
-            cached_sol = @lock pl.cache begin
-                c = pl.cache[]
-                (c.last_sol !== nothing && c.last_dyn_key == ss_key) ? c.last_sol : nothing
-            end
-            if cached_sol !== nothing
-                sol = cached_sol
+            if c.last_sol !== nothing && c.last_dyn_key == dyn_key
+                sol = c.last_sol
             else
-                Threads.atomic_add!(pl.ss_solves, 1)
-                Threads.atomic_add!(pl.dyn_solves, 1)
-                ss_obj = steady_state(econ_eff; params=pdict)
-                sol = solve(econ_eff, prob.solver; ss=ss_obj, params=pdict)
-                @lock pl.cache begin
-                    c = pl.cache[]
-                    c.last_ss_key = copy(ss_key)
-                    c.last_ss = ss_obj
-                    c.last_dyn_key = copy(ss_key)
-                    c.last_sol = sol
+                ss_obj = if c.last_ss !== nothing && c.last_ss_key == ss_key
+                    c.last_ss
+                else
+                    Threads.atomic_add!(pl.ss_solves, 1)
+                    steady_state(econ_eff; params=pdict)
                 end
+                Threads.atomic_add!(pl.dyn_solves, 1)
+                sol = solve(econ_eff, prob.solver; ss=ss_obj, params=pdict)
+                c.last_ss_key = copy(ss_key)
+                c.last_ss = ss_obj
+                c.last_dyn_key = copy(dyn_key)
+                c.last_sol = sol
             end
 
         elseif prob.model isa RationalInattentionProblem
             dyn_key = Float64[theta_f[i] for i in part.dyn_idx]
-            cached_sol = @lock pl.cache begin
-                c = pl.cache[]
-                (c.last_sol !== nothing && c.last_dyn_key == dyn_key) ? c.last_sol : nothing
-            end
-            if cached_sol !== nothing
-                sol = cached_sol
+            if c.last_sol !== nothing && c.last_dyn_key == dyn_key
+                sol = c.last_sol
             else
                 Threads.atomic_add!(pl.dyn_solves, 1)
                 rp = _update_ri_problem(prob.model, pnames, theta_f,
                                         prob.ri_estimate_param, prob.ri_param_builder)
                 sol = solve_ri_kalman(rp)
-                @lock pl.cache begin
-                    c = pl.cache[]
-                    c.last_dyn_key = copy(dyn_key)
-                    c.last_sol = sol
-                end
+                c.last_dyn_key = copy(dyn_key)
+                c.last_sol = sol
             end
 
         elseif prob.model isa _CompiledSpec
+            ss_key = Float64[theta_f[i] for i in part.ss_idx]
             dyn_key = Float64[theta_f[i] for i in vcat(part.ss_idx, part.dyn_idx, part.shock_idx)]
-            cached_sol = @lock pl.cache begin
-                c = pl.cache[]
-                (c.last_sol !== nothing && c.last_dyn_key == dyn_key) ? c.last_sol : nothing
-            end
-            if cached_sol !== nothing
-                sol = cached_sol
+            if c.last_sol !== nothing && c.last_dyn_key == dyn_key
+                sol = c.last_sol
             else
-                Threads.atomic_add!(pl.ss_solves, 1)
-                Threads.atomic_add!(pl.dyn_solves, 1)
                 if _spec_has_household(prob.model)
                     ns = _update_ha_params(prob.model, pnames, theta_f)
-                    sol = solve(ns; method=:ssj,
-                                T_horizon=(prob.solver isa SSJ ? prob.solver.T_horizon : 40),
-                                n_reduced=(prob.solver isa SSJ ? prob.solver.n_reduced : 10))
+                    Th = prob.solver isa SSJ ? prob.solver.T_horizon : _HA_DEFAULT_T_HORIZON
+                    nred = prob.solver isa SSJ ? prob.solver.n_reduced : 15
+                    if c.last_ss !== nothing && c.last_ss_key == ss_key
+                        # Reuse household SS + cached HetBlock SSJ Jacobians (#1067)
+                        Threads.atomic_add!(pl.dyn_solves, 1)
+                        sol = solve(ns; method=:ssj, ss=c.last_ss,
+                                    cached_block_jacs=c.last_block_jacs,
+                                    T_horizon=Th, n_reduced=nred)
+                        c.last_dyn_key = copy(dyn_key)
+                        c.last_sol = sol
+                    else
+                        Threads.atomic_add!(pl.ss_solves, 1)
+                        Threads.atomic_add!(pl.dyn_solves, 1)
+                        ss_obj = compute_steady_state(ns)
+                        jac_cache = Dict{Symbol,Any}()
+                        sol = solve(ns; method=:ssj, ss=ss_obj,
+                                    cached_block_jacs=jac_cache,
+                                    T_horizon=Th, n_reduced=nred)
+                        c.last_ss_key = copy(ss_key)
+                        c.last_ss = ss_obj
+                        c.last_block_jacs = jac_cache
+                        c.last_dyn_key = copy(dyn_key)
+                        c.last_sol = sol
+                    end
                 else
+                    Threads.atomic_add!(pl.ss_solves, 1)
+                    Threads.atomic_add!(pl.dyn_solves, 1)
                     npv = copy(prob.model.param_values)
                     for (i, pn) in enumerate(pnames)
                         haskey(npv, pn) && (npv[pn] = theta_f[i])
                     end
-                    ns = compute_steady_state(_respec(prob.model, npv))
+                    ns_raw = _respec(prob.model, npv)
+                    guess = (c.last_ss isa Vector{Float64} && length(c.last_ss) == ns_raw.n_endog) ?
+                            c.last_ss : nothing
+                    ns = if guess !== nothing
+                        try
+                            compute_steady_state(ns_raw; initial_guess=guess)
+                        catch
+                            compute_steady_state(ns_raw)
+                        end
+                    else
+                        compute_steady_state(ns_raw)
+                    end
                     sol = solve(ns; method=:gensys)
-                end
-                @lock pl.cache begin
-                    c = pl.cache[]
+                    if !isempty(ns.steady_state) && all(isfinite, ns.steady_state)
+                        c.last_ss = copy(ns.steady_state)
+                    end
                     c.last_dyn_key = copy(dyn_key)
                     c.last_sol = sol
                 end
@@ -1240,15 +1638,29 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}) where {S<:Real}
         end
 
         sol === nothing && (Threads.atomic_add!(pl.failures, 1); return Float64(-Inf))
-        if (sol isa DSGESolution || sol isa HADSGESolution) && !is_determined(sol)
+        if (sol isa DSGESolution || sol isa HADSGESolution || sol isa StickyInfoSolution ||
+            sol isa GERISolution || sol isa DispersedInfoSolution) && !is_determined(sol)
             Threads.atomic_add!(pl.failures, 1)
             return Float64(-Inf)
         end
 
-        comp = compile_observation(prob.observation, sol, pdict;
-                                   T_obs=T_obs, econ=econ_eff, data=prob.data)
-        data_eff = comp.trend_mat === nothing ? prob.data : (prob.data .- comp.trend_mat)
-        ll = _kalman_loglikelihood(comp.state_space, Matrix{Float64}(data_eff))
+        if sol isa StickyInfoSolution && prob.solver isa StickyInfo && prob.solver.likelihood === :whittle
+            ll = whittle_loglikelihood(sol, prob.observation, prob.data;
+                                       theta_obs=pdict, econ=econ_eff)
+        else
+            comp = compile_observation(prob.observation, sol, pdict;
+                                       T_obs=T_obs, econ=econ_eff, data=prob.data)
+            data_eff = comp.trend_mat === nothing ? prob.data : (prob.data .- comp.trend_mat)
+            # Reuse cached eigenvalues on DSGESolution when state transition was not augmented (#1066)
+            is_stat_cached = if sol isa DSGESolution && !isempty(sol.eigenvalues) &&
+                                comp.state_space.G1 === sol.G1
+                maximum(abs, sol.eigenvalues) < 1.0 - 1e-6
+            else
+                nothing
+            end
+            ll = _kalman_loglikelihood(comp.state_space, Matrix{Float64}(data_eff);
+                                       is_stationary=is_stat_cached)
+        end
         if isfinite(ll)
             return ll
         else
@@ -1290,8 +1702,8 @@ function _solve_problem_at_theta(prob::EstimationProblem, theta::AbstractVector{
         if _spec_has_household(prob.model)
             ns = _update_ha_params(prob.model, pnames, Float64.(theta))
             sol = solve(ns; method=:ssj,
-                        T_horizon=(prob.solver isa SSJ ? prob.solver.T_horizon : 40),
-                        n_reduced=(prob.solver isa SSJ ? prob.solver.n_reduced : 10))
+                        T_horizon=(prob.solver isa SSJ ? prob.solver.T_horizon : _HA_DEFAULT_T_HORIZON),
+                        n_reduced=(prob.solver isa SSJ ? prob.solver.n_reduced : 15))
         else
             npv = copy(prob.model.param_values)
             for (i, pn) in enumerate(pnames)
@@ -1371,16 +1783,17 @@ function estimate_mode(prob::EstimationProblem;
     end
 
     local res, theta_star
+    ad_mode = _pl_supports_ad(prob) ? :auto : :fd
     if transform && any(i -> isfinite(lb[i]) || isfinite(ub[i]), 1:d)
         pt = ParameterTransform(lb, ub)
         phi0 = to_unconstrained(pt, theta_start)
         obj_phi = phi -> -logpost(to_constrained(pt, phi))
-        res = _minimize_unconstrained(obj_phi, phi0; method=optimizer, ad=:auto,
+        res = _minimize_unconstrained(obj_phi, phi0; method=optimizer, ad=ad_mode,
                                       f_reltol=Float64(f_reltol), iterations=max_iter)
         theta_star = to_constrained(pt, res.minimizer)
     else
         obj = theta -> -logpost(theta)
-        res = _minimize_unconstrained(obj, theta_start; method=optimizer, ad=:auto,
+        res = _minimize_unconstrained(obj, theta_start; method=optimizer, ad=ad_mode,
                                       f_reltol=Float64(f_reltol), iterations=max_iter)
         theta_star = Float64.(res.minimizer)
     end
@@ -1389,11 +1802,46 @@ function estimate_mode(prob::EstimationProblem;
     lpost_star = logpost(theta_star)
     negpost = theta -> -logpost(theta)
 
-    # Exact ForwardDiff Hessian when Dual path succeeds (e.g. flat RA Economy), else central FD
-    H = try
-        ForwardDiff.hessian(negpost, theta_star)
-    catch
-        _numerical_hessian(negpost, theta_star; eps_step=1e-4, threaded=false)
+    # Compute Hessian via threaded central FD of exact ForwardDiff.gradient (avoiding
+    # triple-nested Dual{Dual{Dual}} in ForwardDiff.hessian), falling back to threaded
+    # central FD of negpost (#1066).
+    H = nothing
+    if _pl_supports_ad(prob)
+        try
+            th_star_val = copy(theta_star)
+            H_ad = Matrix{Float64}(undef, d, d)
+            cols_ok = fill(true, d)
+            _parallel_for(d; threaded=true) do j
+                h_j = 1e-6 * max(1.0, abs(th_star_val[j]))
+                if isfinite(lb[j])
+                    h_j = min(h_j, 0.25 * max(th_star_val[j] - lb[j], 1e-10))
+                end
+                if isfinite(ub[j])
+                    h_j = min(h_j, 0.25 * max(ub[j] - th_star_val[j], 1e-10))
+                end
+                h_j = max(h_j, 1e-9)
+                th_p = copy(th_star_val); th_p[j] += h_j
+                th_m = copy(th_star_val); th_m[j] -= h_j
+                gp = ForwardDiff.gradient(negpost, th_p)
+                gm = ForwardDiff.gradient(negpost, th_m)
+                if all(isfinite, gp) && all(isfinite, gm)
+                    col_j = (gp .- gm) ./ (2.0 * h_j)
+                    @inbounds for i in 1:d
+                        H_ad[i, j] = col_j[i]
+                    end
+                else
+                    cols_ok[j] = false
+                end
+            end
+            if all(cols_ok) && all(isfinite, H_ad)
+                H = H_ad
+            end
+        catch
+            H = nothing
+        end
+    end
+    if H === nothing
+        H = _numerical_hessian(negpost, theta_star; eps_step=1e-4, threaded=true)
     end
     H = Matrix{Float64}((H + H') / 2)
     Hh = Hermitian(H)
@@ -1520,6 +1968,34 @@ function _build_prob_bayes_result(prob::EstimationProblem,
         n_chains=n_chains, manifest=manifest)
 end
 
+function _prob_smc_partition_blocks(prob::EstimationProblem, n_blocks::Int)
+    d = length(prob.param_names)
+    (n_blocks <= 1 || d <= 1) && return (:random, nothing)
+    part = prob.partition
+    struct_idx = vcat(part.ss_idx, part.dyn_idx)
+    fast_idx = vcat(part.shock_idx, part.obs_idx)
+    # Build tier-aligned blocks that NEVER mix structural (SS/dyn) with fast-path (shock/obs) params
+    tiers = Vector{Int}[]
+    if n_blocks == 2
+        !isempty(struct_idx) && push!(tiers, copy(struct_idx))
+        !isempty(fast_idx) && push!(tiers, copy(fast_idx))
+    else
+        !isempty(part.ss_idx) && push!(tiers, copy(part.ss_idx))
+        !isempty(part.dyn_idx) && push!(tiers, copy(part.dyn_idx))
+        !isempty(fast_idx) && push!(tiers, copy(fast_idx))
+    end
+    length(tiers) <= 1 && return (:random, nothing)
+    target_B = min(n_blocks, d)
+    while length(tiers) < target_B
+        bi = argmax(length.(tiers))
+        length(tiers[bi]) <= 1 && break
+        blk = tiers[bi]
+        mid = cld(length(blk), 2)
+        splice!(tiers, bi, [blk[1:mid], blk[(mid + 1):end]])
+    end
+    return (:partitioned, tiers)
+end
+
 function Distributions.estimate(prob::EstimationProblem, algo::SMC;
                   rng::AbstractRNG=Random.default_rng(),
                   seed::Union{Nothing,Integer}=nothing)
@@ -1527,6 +2003,7 @@ function Distributions.estimate(prob::EstimationProblem, algo::SMC;
     ps = _prior_for_prob(prob)
     pl = PartitionedLikelihood(prob)
     ll_fn = th -> pl(th)
+    blk_strat, fixed_blks = _prob_smc_partition_blocks(prob, algo.n_blocks)
 
     # Support BOTH independent and joint PriorSpec via generic _smc_from_likelihood
     dp = isempty(ps.joints) ? to_dsge_prior(ps) :
@@ -1537,6 +2014,7 @@ function Distributions.estimate(prob::EstimationProblem, algo::SMC;
         state = _smc_from_likelihood(ll_fn, copy(prob.param_names), dp, copy(prob.theta0);
                                      n_smc=algo.n_smc, n_mh_steps=algo.n_mh_steps,
                                      ess_target=algo.ess_target, n_blocks=algo.n_blocks,
+                                     block_strategy=blk_strat, fixed_blocks=fixed_blks,
                                      max_stages=algo.max_stages, min_dphi=algo.min_dphi,
                                      rng=rng_eff)
         draws = Matrix{Float64}(state.theta_particles')
@@ -1557,6 +2035,7 @@ function Distributions.estimate(prob::EstimationProblem, algo::SMC;
         state = _smc_from_likelihood(eff_ll, copy(prob.param_names), dp, copy(prob.theta0);
                                      n_smc=algo.n_smc, n_mh_steps=algo.n_mh_steps,
                                      ess_target=algo.ess_target, n_blocks=algo.n_blocks,
+                                     block_strategy=blk_strat, fixed_blocks=fixed_blks,
                                      max_stages=algo.max_stages, min_dphi=algo.min_dphi,
                                      rng=rng_eff)
         draws = Matrix{Float64}(state.theta_particles')
@@ -1572,7 +2051,7 @@ function Distributions.estimate(prob::EstimationProblem, algo::RWMH;
                   seed::Union{Nothing,Integer}=nothing)
     rng_eff = _resolve_repro_rng(rng, seed)
     ps = _prior_for_prob(prob)
-    pl = PartitionedLikelihood(prob)
+    pl = PartitionedLikelihood(prob; n_slots=max(algo.n_chains, Threads.nthreads(), 1))
     d = length(prob.param_names)
 
     theta_init = copy(prob.theta0)
@@ -1590,7 +2069,7 @@ function Distributions.estimate(prob::EstimationProblem, algo::RWMH;
         end
     end
 
-    function _run_one_chain(c_rng::AbstractRNG, perturb::Bool)
+    function _run_one_chain(c_rng::AbstractRNG, perturb::Bool, chain_slot::Int)
         th_cur = copy(theta_init)
         for i in 1:d
             lo, hi = ps.lower[i], ps.upper[i]
@@ -1602,13 +2081,13 @@ function Distributions.estimate(prob::EstimationProblem, algo::RWMH;
         if perturb
             for _ in 1:30
                 cand = th_cur .+ max(algo.proposal_scale, 0.01) .* randn(c_rng, d)
-                if isfinite(logprior(ps, cand)) && isfinite(pl(cand))
+                if isfinite(logprior(ps, cand)) && isfinite(pl(cand; slot=chain_slot))
                     th_cur = cand
                     break
                 end
             end
         end
-        ll_cur = pl(th_cur)
+        ll_cur = pl(th_cur; slot=chain_slot)
         lp_cur = logprior(ps, th_cur)
         y_cur = algo.transform ? to_unconstrained(ps.transform, th_cur) : copy(th_cur)
         lj_cur = algo.transform ? log_jacobian(ps.transform, y_cur) : 0.0
@@ -1630,7 +2109,7 @@ function Distributions.estimate(prob::EstimationProblem, algo::RWMH;
             lj_star = algo.transform ? log_jacobian(ps.transform, y_star) : 0.0
             lp_star = all(isfinite, th_star) && isfinite(lj_star) ? logprior(ps, th_star) : -Inf
             if isfinite(lp_star)
-                ll_star = pl(th_star)
+                ll_star = pl(th_star; slot=chain_slot)
                 if isfinite(ll_star)
                     la = (ll_star + lp_star + lj_star) - (ll_cur + lp_cur + lj_cur)
                     if log(rand(c_rng)) < la
@@ -1672,14 +2151,14 @@ function Distributions.estimate(prob::EstimationProblem, algo::RWMH;
 
     local all_draws, all_lp, acc_rate
     if algo.n_chains == 1
-        all_draws, all_lp, acc_rate = _run_one_chain(rng_eff, false)
+        all_draws, all_lp, acc_rate = _run_one_chain(rng_eff, false, 1)
     else
         seeds = rand(rng_eff, UInt64, algo.n_chains)
         cd = Vector{Matrix{Float64}}(undef, algo.n_chains)
         cl = Vector{Vector{Float64}}(undef, algo.n_chains)
         ca = Vector{Float64}(undef, algo.n_chains)
         _parallel_for(algo.n_chains) do c
-            d_c, l_c, a_c = _run_one_chain(Xoshiro(seeds[c]), c > 1)
+            d_c, l_c, a_c = _run_one_chain(Xoshiro(seeds[c]), c > 1, c)
             cd[c] = d_c
             cl[c] = l_c
             ca[c] = a_c
@@ -1694,13 +2173,383 @@ function Distributions.estimate(prob::EstimationProblem, algo::RWMH;
                                     n_chains=algo.n_chains)
 end
 
+function _smc2_economy_build_blocks(proposal_cov::Matrix{Float64},
+                                    prob::EstimationProblem,
+                                    n_blocks::Int,
+                                    rng::AbstractRNG)
+    n_params = size(proposal_cov, 1)
+    strat, fixed_blks = _prob_smc_partition_blocks(prob, n_blocks)
+    blocks = if strat === :partitioned && fixed_blks !== nothing
+        fixed_blks
+    else
+        B = min(n_blocks, n_params)
+        perm = randperm(rng, n_params)
+        ranges = _chunk_ranges(n_params, B)
+        Vector{Int}[perm[ranges[b]] for b in 1:B]
+    end
+    B = length(blocks)
+    block_Ls = Vector{LowerTriangular{Float64,Matrix{Float64}}}(undef, B)
+    for b in 1:B
+        I_b = blocks[b]
+        if B == 1 || length(I_b) == n_params
+            block_Ls[b] = safe_cholesky(Hermitian(0.5 * (proposal_cov + proposal_cov')); silent=true)
+        else
+            I_neg = setdiff(1:n_params, I_b)
+            S_bb = proposal_cov[I_b, I_b]
+            S_bn = proposal_cov[I_b, I_neg]
+            S_nn = 0.5 * (proposal_cov[I_neg, I_neg] + proposal_cov[I_neg, I_neg]')
+            C_nn = cholesky(Hermitian(S_nn); check=false)
+            S_cond = if issuccess(C_nn)
+                S_bb - S_bn * (C_nn \ S_bn')
+            else
+                S_bb - S_bn * (robust_inv(Hermitian(S_nn)) * S_bn')
+            end
+            S_cond = 0.5 * (S_cond + S_cond')
+            block_Ls[b] = safe_cholesky(Hermitian(S_cond); silent=true)
+        end
+    end
+    return blocks, block_Ls
+end
+
+function _estimate_economy_smc2(prob::EstimationProblem, algo::SMC2,
+                                sol0, comp0, rng::AbstractRNG)
+    ps = _prior_for_prob(prob)
+    pnames = prob.param_names
+    d = length(pnames)
+    N = algo.n_smc
+    N_x = algo.n_particles
+    n_obs, T_obs = size(prob.data)
+    part = prob.partition
+
+    n_workers = max(Threads.nthreads(), 1)
+    pl = PartitionedLikelihood(prob; n_slots=n_workers)
+
+    # Size PF workspace from baseline solution sol0 / comp0
+    n_states_pf = if sol0 isa PerturbationSolution || sol0 isa ProjectionSolution
+        length(sol0.steady_state)
+    else
+        size(comp0.G1, 1)
+    end
+    n_shocks_pf = if sol0 isa PerturbationSolution
+        size(sol0.eta, 2)
+    elseif sol0 isa ProjectionSolution
+        size(sol0.impact, 2)
+    else
+        size(comp0.impact, 2)
+    end
+    pf_nx = sol0 isa PerturbationSolution ? length(sol0.state_indices) : 0
+    pf_nv = sol0 isa PerturbationSolution ? pf_nx + n_shocks_pf : 0
+    pf_order = sol0 isa PerturbationSolution ? sol0.order : 1
+    pf_proj_nx = sol0 isa ProjectionSolution ? length(sol0.state_indices) : 0
+    pf_proj_n_basis = sol0 isa ProjectionSolution ? sol0.n_basis : 0
+    pf_proj_max_deg = sol0 isa ProjectionSolution ? maximum(sol0.multi_indices) : 0
+    pf_proj_n_vars = sol0 isa ProjectionSolution ? length(sol0.steady_state) : 0
+
+    pool = [_allocate_pf_workspace(Float64, n_states_pf, n_obs, n_shocks_pf, N_x;
+                                   nv=pf_nv, nx=pf_nx, order=pf_order, T_obs=T_obs,
+                                   proj_nx=pf_proj_nx, proj_n_basis=pf_proj_n_basis,
+                                   proj_max_degree=pf_proj_max_deg,
+                                   proj_n_vars=pf_proj_n_vars)
+            for _ in 1:n_workers]
+
+    da = algo.delayed_acceptance
+    n_screen_eff = algo.n_screen === nothing ? max(min(div(N_x, 5), 50), 10) : algo.n_screen
+    screen_pool = da ? [_allocate_pf_workspace(Float64, n_states_pf, n_obs, n_shocks_pf, n_screen_eff;
+                                               nv=pf_nv, nx=pf_nx, order=pf_order, T_obs=T_obs,
+                                               proj_nx=pf_proj_nx, proj_n_basis=pf_proj_n_basis,
+                                               proj_max_degree=pf_proj_max_deg,
+                                               proj_n_vars=pf_proj_n_vars)
+                        for _ in 1:n_workers] : PFWorkspace{Float64}[]
+
+    # Solve Economy at theta reusing per-worker lock-free _PartitionCache (NO _CompiledSpec downgrade!)
+    function _eval_pf_at_theta(th::AbstractVector{Float64}, ws::PFWorkspace{Float64},
+                               pf_rng::AbstractRNG, w::Int)
+        Threads.atomic_add!(pl.total_evals, 1)
+        pdict = Dict{Symbol,Float64}(pnames[i] => th[i] for i in 1:d)
+        ss_key = Float64[th[i] for i in part.ss_idx]
+        dyn_key = Float64[th[i] for i in vcat(part.ss_idx, part.dyn_idx)]
+        c = _pl_worker_cache(pl, w)
+        try
+            econ_eff = _economy_with_params(prob.model, pdict)
+            ce_eff = _ensure_compiled(econ_eff)
+
+            cached_ss = (c.last_ss !== nothing && c.last_ss_key == ss_key) ? c.last_ss : nothing
+            cached_sol = (c.last_sol !== nothing && c.last_dyn_key == dyn_key) ? c.last_sol : nothing
+            cached_unit = c.last_unit_impact
+
+            local sol
+            if cached_sol !== nothing && cached_sol isa DSGESolution && !isempty(part.shock_idx) &&
+               cached_unit !== nothing
+                _, L_eps = shock_covariance(econ_eff; θ_free=ce_eff.param_values[1:length(ce_eff.partition.free_params)])
+                impact_new = isempty(L_eps) ? cached_unit : Matrix{Float64}(cached_unit * L_eps)
+                sol = DSGESolution{Float64}(
+                    cached_sol.G1, impact_new, cached_sol.C_sol, cached_sol.eu,
+                    cached_sol.method, cached_sol.eigenvalues, cached_sol.spec,
+                    cached_sol.linear)
+            elseif cached_sol !== nothing && isempty(part.shock_idx)
+                sol = cached_sol
+            else
+                ss_obj = if cached_ss !== nothing
+                    EconomySteadyState{Float64,typeof(econ_eff)}(
+                        cached_ss.values, cached_ss.original,
+                        copy(ce_eff.param_values[1:length(ce_eff.partition.free_params)]),
+                        cached_ss.residual_norm, cached_ss.converged, econ_eff)
+                else
+                    Threads.atomic_add!(pl.ss_solves, 1)
+                    guess = c.last_ss isa EconomySteadyState ? c.last_ss.values : nothing
+                    steady_state(econ_eff; initial_guess=guess)
+                end
+                Threads.atomic_add!(pl.dyn_solves, 1)
+                sol = solve(econ_eff, prob.solver; ss=ss_obj)
+                if (sol isa DSGESolution || sol isa PerturbationSolution) && !is_determined(sol)
+                    Threads.atomic_add!(pl.failures, 1)
+                    return -Inf
+                end
+                unit_imp = nothing
+                if sol isa DSGESolution && !isempty(part.shock_idx)
+                    L_eps = sol.spec.shock_L
+                    ne_s = size(sol.impact, 2)
+                    if ne_s == 0 || L_eps === nothing
+                        unit_imp = Matrix{Float64}(sol.impact)
+                    elseif size(L_eps) == (ne_s, ne_s)
+                        Lf = lu(L_eps; check=false)
+                        if issuccess(Lf)
+                            dU = abs.(diag(Lf.U))
+                            dmax = maximum(dU; init=0.0)
+                            dmin = minimum(dU; init=0.0)
+                            if dmax > 0.0 && dmin > 1e-10 * dmax
+                                unit_imp = Matrix{Float64}(sol.impact / Lf)
+                            end
+                        end
+                    end
+                end
+                c.last_ss_key = copy(ss_key)
+                c.last_ss = ss_obj
+                c.last_dyn_key = copy(dyn_key)
+                c.last_sol = sol
+                c.last_unit_impact = unit_imp
+            end
+
+            if (sol isa DSGESolution || sol isa PerturbationSolution) && !is_determined(sol)
+                Threads.atomic_add!(pl.failures, 1)
+                return -Inf
+            end
+
+            comp = compile_observation(prob.observation, sol, pdict;
+                                       T_obs=T_obs, econ=econ_eff, data=prob.data)
+            data_eff = comp.trend_mat === nothing ? prob.data : Matrix{Float64}(prob.data .- comp.trend_mat)
+            pf_ss = if sol isa PerturbationSolution && size(comp.Z, 2) == length(sol.steady_state)
+                _build_nonlinear_state_space(sol, Matrix{Float64}(comp.Z),
+                                             Vector{Float64}(comp.d), Matrix{Float64}(comp.H))
+            elseif sol isa ProjectionSolution && size(comp.Z, 2) == length(sol.steady_state)
+                _build_projection_state_space(sol, Matrix{Float64}(comp.Z),
+                                              Vector{Float64}(comp.d), Matrix{Float64}(comp.H))
+            else
+                comp.state_space
+            end
+            ll = _bootstrap_particle_filter!(ws, pf_ss, data_eff, T_obs; rng=pf_rng)
+            if isfinite(ll)
+                return ll
+            else
+                Threads.atomic_add!(pl.failures, 1)
+                return -Inf
+            end
+        catch e
+            if _benign_solve_error(e) || e isa DomainError || e isa SpecificationError
+                Threads.atomic_add!(pl.failures, 1)
+                return -Inf
+            end
+            rethrow(e)
+        end
+    end
+
+    # Initialize particles from PriorSpec
+    theta_particles = Matrix{Float64}(undef, d, N)
+    log_priors = Vector{Float64}(undef, N)
+    for j in 1:N
+        th_j = sample_prior(rng, ps)
+        theta_particles[:, j] .= th_j
+        log_priors[j] = logprior(ps, th_j)
+    end
+    log_weights = fill(-log(Float64(N)), N)
+    log_likelihoods = fill(-Inf, N)
+    ll_cheap = fill(-Inf, N)
+
+    init_seeds = UInt64[hash((j, rand(rng, UInt64))) for j in 1:N]
+    screen_seeds = da ? UInt64[hash((j, UInt64(0xDA), rand(rng, UInt64))) for j in 1:N] : UInt64[]
+    _with_single_blas_thread() do
+        _parallel_for_worksteal(N; n_workers=n_workers) do j, w
+            th_j = Vector{Float64}(@view theta_particles[:, j])
+            log_likelihoods[j] = _eval_pf_at_theta(th_j, pool[w], Xoshiro(init_seeds[j]), w)
+            if da
+                ll_cheap[j] = _eval_pf_at_theta(th_j, screen_pool[w], Xoshiro(screen_seeds[j]), w)
+            end
+        end
+    end
+    if all(!isfinite, log_likelihoods)
+        throw(ConvergenceError(
+            "estimate(prob, SMC2()): initialization failed because all $N prior particles produced -Inf log-likelihood.";
+            iters=0))
+    end
+
+    phi_sched = Float64[0.0]
+    ess_hist = Float64[]
+    acc_rates = Float64[]
+    log_ml = 0.0
+    c_scale = 2.38 / sqrt(Float64(max(d, 1)))
+    prop_cov = Matrix{Float64}(I, d, d)
+
+    weights_norm = fill(1.0 / N, N)
+    ancestors = collect(1:N)
+    cumweights = zeros(Float64, N)
+    phi = 0.0
+    stage = 0
+    min_step = algo.min_dphi
+
+    while phi < 1.0
+        stage += 1
+        all(!isfinite, log_likelihoods) && throw(ConvergenceError(
+            "estimate(prob, SMC2()): all particles became non-finite at stage $stage.";
+            iters=stage, max_iter=algo.max_stages))
+
+        phi_new = _adaptive_tempering(log_likelihoods, log_weights, phi, algo.ess_target, N)
+        _check_tempering_progress(stage, algo.max_stages, phi, phi_new, min_step)
+        delta_phi = phi_new - phi
+
+        inc_log_w = Float64[_safe_temper_inc(delta_phi, log_likelihoods[j]) for j in 1:N]
+        lse_before = _logsumexp(log_weights)
+        log_weights .+= inc_log_w
+        lse_after = _logsumexp(log_weights)
+        log_ml += lse_after - lse_before
+
+        _normalize_log_weights!(weights_norm, log_weights)
+        ess = _effective_sample_size(weights_norm)
+        push!(ess_hist, ess)
+
+        if ess < algo.ess_target * N
+            _systematic_resample!(ancestors, weights_norm, cumweights, N, rng)
+            theta_particles .= theta_particles[:, ancestors]
+            log_likelihoods .= log_likelihoods[ancestors]
+            log_priors .= log_priors[ancestors]
+            da && (ll_cheap .= ll_cheap[ancestors])
+            fill!(log_weights, -log(Float64(N)))
+            fill!(weights_norm, 1.0 / N)
+        end
+
+        # Compute weighted empirical covariance of θ particles for block proposals
+        mu_p = zeros(Float64, d)
+        @inbounds for j in 1:N
+            wj = weights_norm[j]
+            for i in 1:d
+                mu_p[i] += wj * theta_particles[i, j]
+            end
+        end
+        fill!(prop_cov, 0.0)
+        @inbounds for j in 1:N
+            wj = weights_norm[j]
+            for p_i in 1:d
+                dp_i = theta_particles[p_i, j] - mu_p[p_i]
+                for q_i in 1:d
+                    prop_cov[p_i, q_i] += wj * dp_i * (theta_particles[q_i, j] - mu_p[q_i])
+                end
+            end
+        end
+        @inbounds for j in 1:d, i in 1:(j - 1)
+            avg = 0.5 * (prop_cov[i, j] + prop_cov[j, i])
+            prop_cov[i, j] = avg
+            prop_cov[j, i] = avg
+        end
+        @inbounds for i in 1:d
+            prop_cov[i, i] < 1e-10 && (prop_cov[i, i] = 1e-10)
+        end
+        blocks, block_Ls = _smc2_economy_build_blocks(prop_cov, prob, algo.n_blocks, rng)
+        B = length(blocks)
+
+        mut_seeds = UInt64[hash((stage, j, rand(rng, UInt64))) for j in 1:N]
+        acc_counts = zeros(Int, N)
+        n_mh = algo.n_mh_steps
+        c_sc_val = c_scale
+        phi_cur = phi_new
+        tp_ref = theta_particles
+        ll_ref = log_likelihoods
+        lp_ref = log_priors
+        lc_ref = ll_cheap
+
+        _with_single_blas_thread() do
+            _parallel_for_worksteal(N; n_workers=n_workers) do j, w
+                j_rng = Xoshiro(mut_seeds[j])
+                ws_w = pool[w]
+                th_cur = Vector{Float64}(@view tp_ref[:, j])
+                ll_cur = ll_ref[j]
+                lp_cur = lp_ref[j]
+                lc_cur = da ? lc_ref[j] : -Inf
+                n_acc_j = 0
+
+                for _ in 1:n_mh
+                    for b in 1:B
+                        I_b = blocks[b]
+                        L_b = block_Ls[b]
+                        th_prop = copy(th_cur)
+                        z_b = randn(j_rng, length(I_b))
+                        step_b = c_sc_val .* (L_b * z_b)
+                        for (ii, idx) in enumerate(I_b)
+                            th_prop[idx] += step_b[ii]
+                        end
+                        lp_prop = logprior(ps, th_prop)
+                        isfinite(lp_prop) || continue
+
+                        if da
+                            lc_prop = _eval_pf_at_theta(th_prop, screen_pool[w], j_rng, w)
+                            isfinite(lc_prop) || continue
+                            log_a1 = phi_cur * (lc_prop - lc_cur) + (lp_prop - lp_cur)
+                            log(rand(j_rng)) < log_a1 || continue
+                            ll_prop = _eval_pf_at_theta(th_prop, ws_w, j_rng, w)
+                            isfinite(ll_prop) || continue
+                            log_a2 = phi_cur * ((ll_prop - ll_cur) - (lc_prop - lc_cur))
+                            if log(rand(j_rng)) < log_a2
+                                th_cur = th_prop; ll_cur = ll_prop; lp_cur = lp_prop; lc_cur = lc_prop
+                                n_acc_j += 1
+                            end
+                        else
+                            ll_prop = _eval_pf_at_theta(th_prop, ws_w, j_rng, w)
+                            isfinite(ll_prop) || continue
+                            log_a = phi_cur * (ll_prop - ll_cur) + (lp_prop - lp_cur)
+                            if log(rand(j_rng)) < log_a
+                                th_cur = th_prop; ll_cur = ll_prop; lp_cur = lp_prop
+                                n_acc_j += 1
+                            end
+                        end
+                    end
+                end
+                tp_ref[:, j] .= th_cur
+                ll_ref[j] = ll_cur
+                lp_ref[j] = lp_cur
+                da && (lc_ref[j] = lc_cur)
+                acc_counts[j] = n_acc_j
+            end
+        end
+
+        stage_acc = sum(acc_counts) / Float64(N * n_mh * B)
+        push!(acc_rates, stage_acc)
+        c_scale = clamp(c_scale * (0.95 + 0.10 / (1.0 + exp(-16.0 * (stage_acc - 0.25)))), 0.05, 5.0)
+        phi = phi_new
+        push!(phi_sched, phi)
+    end
+
+    draws = Matrix{Float64}(theta_particles')
+    log_post = log_likelihoods .+ log_priors
+    acc_final = isempty(acc_rates) ? 0.0 : last(acc_rates)
+    return _build_prob_bayes_result(prob, draws, log_post, log_ml, :smc2,
+                                    acc_final, ess_hist, phi_sched, pl)
+end
+
 function Distributions.estimate(prob::EstimationProblem, algo::SMC2;
                   rng::AbstractRNG=Random.default_rng(),
                   seed::Union{Nothing,Integer}=nothing)
     rng_eff = _resolve_repro_rng(rng, seed)
     ps = _prior_for_prob(prob)
     # Require strictly positive measurement error on SMC2 particle filter (#1000)
-    _, _, comp0 = _solve_problem_at_theta(prob, prob.theta0)
+    _, sol0, comp0 = _solve_problem_at_theta(prob, prob.theta0)
     if all(iszero, comp0.H) || !isposdef(Symmetric(Matrix{Float64}(comp0.H)))
         throw(ArgumentError(
             "estimate(prob, SMC2()): particle filter requires strictly positive-definite H (measurement error) even when n_obs <= n_exog."))
@@ -1720,31 +2569,174 @@ function Distributions.estimate(prob::EstimationProblem, algo::SMC2;
                                    max_stages=algo.max_stages, min_dphi=algo.min_dphi,
                                    rng=rng_eff)
     end
-    # Economy -> _CompiledSpec adapter for nonlinear Perturbation/Projection SMC2
+    # Direct Economy SMC² keeping _economy_with_params + per-worker partition cache (#1067)
     if prob.model isa Economy && !_economy_is_multi_block_dag(prob.model)
-        ss0 = steady_state(prob.model)
-        spec0 = _economy_to_compiled_spec(prob.model, ss0)
-        priors_d = Dict{Symbol,Distribution}(ps.param_names[i] => ps.marginals[i] for i in eachindex(ps.param_names))
-        me = sqrt.(diag(comp0.H))
-        slv_sym = prob.solver isa Perturbation ? :perturbation :
-                  (prob.solver isa Projection ? :projection : :gensys)
-        slv_kw = prob.solver isa Perturbation ? (order=prob.solver.order,) : NamedTuple()
-        return estimate_dsge_bayes(spec0, Matrix{Float64}(prob.data'), prob.theta0;
-                                   priors=priors_d, method=:smc2,
-                                   observables=prob.observation.obs_names,
-                                   measurement_error=me,
-                                   solver=slv_sym, solver_kwargs=slv_kw,
-                                   n_smc=algo.n_smc, n_particles=algo.n_particles,
-                                   n_mh_steps=algo.n_mh_steps, ess_target=algo.ess_target,
-                                   n_blocks=algo.n_blocks,
-                                   delayed_acceptance=algo.delayed_acceptance,
-                                   n_screen=algo.n_screen,
-                                   max_stages=algo.max_stages, min_dphi=algo.min_dphi,
-                                   rng=rng_eff)
+        return _estimate_economy_smc2(prob, algo, sol0, comp0, rng_eff)
     end
     throw(SpecificationError(
         "estimate(prob, SMC2()): SMC² requires a flat RA Economy or _CompiledSpec.";
         context="estimate"))
+end
+
+function _estimate_economy_dsgevar(prob::EstimationProblem, algo::DSGEVAR,
+                                   Y_Tn::Matrix{Float64}, dp::DSGEPrior{Float64},
+                                   rng::AbstractRNG, seed)
+    p = algo.p
+    T_raw, n = size(Y_Tn)
+    T_raw > p + 1 || throw(ArgumentError("Not enough observations (T=$T_raw) for p=$p lags"))
+    T_eff = T_raw - p
+    k = algo.include_intercept ? 1 + n * p : n * p
+    lmin = Float64(n + k + 1) / Float64(T_eff)
+
+    pnames = dp.param_names
+    d = length(pnames)
+    part = prob.partition
+    obs_names_str = string.(prob.observation.obs_names)
+    Y_eff, X, _, XtY, XtX, _ = _dsgevar_data_stats(Float64, Y_Tn, p, n, algo.include_intercept)
+
+    # Lock-free per-task _PartitionCache reusing _economy_with_params & warm-started SS (#1067)
+    main_cache = _PartitionCache()
+    owner_task = current_task()
+    tls_key = gensym(:_econ_dsgevar_cache)
+    function _get_cache()
+        if current_task() === owner_task
+            return main_cache
+        end
+        tls = task_local_storage()
+        c = get(tls, tls_key, nothing)
+        if c === nothing
+            c = _PartitionCache()
+            tls[tls_key] = c
+        end
+        return c::_PartitionCache
+    end
+
+    function _solve_abcd_econ(th::AbstractVector)
+        th_f = Float64[Float64(x) for x in th]
+        pdict = Dict{Symbol,Float64}(pnames[i] => th_f[i] for i in 1:d)
+        ss_key = Float64[th_f[i] for i in part.ss_idx]
+        dyn_key = Float64[th_f[i] for i in vcat(part.ss_idx, part.dyn_idx)]
+        c = _get_cache()
+        try
+            econ_eff = _economy_with_params(prob.model, pdict)
+            ce_eff = _ensure_compiled(econ_eff)
+
+            cached_ss = (c.last_ss !== nothing && c.last_ss_key == ss_key) ? c.last_ss : nothing
+            cached_sol = (c.last_sol !== nothing && c.last_dyn_key == dyn_key) ? c.last_sol : nothing
+            cached_unit = c.last_unit_impact
+
+            local sol
+            if cached_sol !== nothing && cached_sol isa DSGESolution && !isempty(part.shock_idx) &&
+               cached_unit !== nothing
+                _, L_eps = shock_covariance(econ_eff; θ_free=ce_eff.param_values[1:length(ce_eff.partition.free_params)])
+                impact_new = isempty(L_eps) ? cached_unit : Matrix{Float64}(cached_unit * L_eps)
+                sol = DSGESolution{Float64}(
+                    cached_sol.G1, impact_new, cached_sol.C_sol, cached_sol.eu,
+                    cached_sol.method, cached_sol.eigenvalues, cached_sol.spec,
+                    cached_sol.linear)
+            elseif cached_sol !== nothing && isempty(part.shock_idx)
+                sol = cached_sol
+            else
+                ss_obj = if cached_ss !== nothing
+                    EconomySteadyState{Float64,typeof(econ_eff)}(
+                        cached_ss.values, cached_ss.original,
+                        copy(ce_eff.param_values[1:length(ce_eff.partition.free_params)]),
+                        cached_ss.residual_norm, cached_ss.converged, econ_eff)
+                else
+                    guess = c.last_ss isa EconomySteadyState ? c.last_ss.values : nothing
+                    steady_state(econ_eff; initial_guess=guess)
+                end
+                sol = solve(econ_eff, prob.solver; ss=ss_obj)
+                (sol isa DSGESolution && is_determined(sol)) || return nothing
+                unit_imp = nothing
+                if !isempty(part.shock_idx)
+                    L_eps = sol.spec.shock_L
+                    ne_s = size(sol.impact, 2)
+                    if ne_s == 0 || L_eps === nothing
+                        unit_imp = Matrix{Float64}(sol.impact)
+                    elseif size(L_eps) == (ne_s, ne_s)
+                        Lf = lu(L_eps; check=false)
+                        if issuccess(Lf)
+                            dU = abs.(diag(Lf.U))
+                            dmax = maximum(dU; init=0.0)
+                            dmin = minimum(dU; init=0.0)
+                            if dmax > 0.0 && dmin > 1e-10 * dmax
+                                unit_imp = Matrix{Float64}(sol.impact / Lf)
+                            end
+                        end
+                    end
+                end
+                c.last_ss_key = copy(ss_key)
+                c.last_ss = ss_obj
+                c.last_dyn_key = copy(dyn_key)
+                c.last_sol = sol
+                c.last_unit_impact = unit_imp
+            end
+
+            (sol isa DSGESolution && is_determined(sol)) || return nothing
+            comp = compile_observation(prob.observation, sol, pdict;
+                                       T_obs=0, econ=econ_eff)
+            A = Matrix{Float64}(comp.G1)
+            B = Matrix{Float64}(comp.impact)
+            Z = Matrix{Float64}(comp.Z)
+            n_st = size(A, 1)
+            n_shk = size(B, 2)
+            shk_names = length(ce_eff.exog) == n_shk ? string.(ce_eff.exog) : ["e_$j" for j in 1:n_shk]
+            return ABCDSystem{Float64}(A, B, Z * A, Z * B;
+                                       state_names=["s_$i" for i in 1:n_st],
+                                       obs_names=obs_names_str,
+                                       shock_names=shk_names)
+        catch e
+            if _benign_solve_error(e) || e isa DomainError || e isa SpecificationError
+                return nothing
+            end
+            rethrow(e)
+        end
+    end
+
+    # Resolve lambda (:auto or finite positive / Inf)
+    lam_w = if algo.lambda isa Symbol
+        algo.lambda === :auto || throw(ArgumentError("lambda Symbol must be :auto; got :$(algo.lambda)"))
+        abcd0 = _solve_abcd_econ(prob.theta0)
+        abcd0 === nothing && throw(ArgumentError(
+            "Cannot resolve lambda=:auto: baseline Economy failed to solve or is indeterminate"))
+        Float64(select_dsge_var_lambda(abcd0, Y_Tn, p;
+                                       include_intercept=algo.include_intercept,
+                                       measurement_jitter=algo.measurement_jitter).lambda_hat)
+    else
+        lv = Float64(algo.lambda)
+        isnan(lv) && throw(ArgumentError("lambda cannot be NaN"))
+        (lv > 0 || isinf(lv)) || throw(ArgumentError("lambda must be positive (or Inf); got $lv"))
+        if !isinf(lv) && lv < lmin * (1.0 - 2.0 * eps(Float64))
+            throw(ArgumentError(
+                "lambda=$lv is below the proper-prior minimum lambda_min = (n + k + 1) / T_obs = $lmin"))
+        end
+        lv
+    end
+
+    function eval_theta_econ(th::AbstractVector)
+        abcd = _solve_abcd_econ(th)
+        abcd === nothing && return nothing
+        if nstates(abcd) > 0
+            max_eig = maximum(abs, eigvals(abcd.A); init=0.0)
+            max_eig > 1.0 + 1e-4 && return nothing
+        end
+        Gyy, Gxy, Gxx, Pstar, Sstar, Ostar, sn =
+            _dsgevar_moments(abcd, p, algo.include_intercept, algo.measurement_jitter)
+        lml = _dsgevar_logml_eval(Gyy, Gxy, Gxx, Pstar, Sstar, T_eff, lam_w,
+                                  Y_eff, X, XtY, XtX, T_eff)
+        isfinite(lml) || return nothing
+        return (Gyy=Gyy, Gxy=Gxy, Gxx=Gxx, Phi_star=Pstar, Sigma_u_star=Sstar,
+                Omega_star=Ostar, obs_names=abcd.obs_names, shock_names=sn, logml=lml)
+    end
+
+    return _dsgevar_joint_from_evaluator(
+        eval_theta_econ, copy(prob.theta0), dp, copy(pnames),
+        Y_Tn, Y_eff, X, XtY, XtX, T_eff, p, n, k, lam_w, lmin, Float64;
+        method=algo.method, include_intercept=algo.include_intercept,
+        n_draws=algo.n_draws, burnin=algo.burnin, n_particles=algo.n_particles,
+        step_scale=algo.step_scale, solver_name=string(typeof(prob.solver).name.name),
+        rng=rng, seed=seed, threaded=true)
 end
 
 function Distributions.estimate(prob::EstimationProblem, algo::DSGEVAR;
@@ -1764,16 +2756,8 @@ function Distributions.estimate(prob::EstimationProblem, algo::DSGEVAR;
                                  n_particles=algo.n_particles, step_scale=algo.step_scale,
                                  rng=rng_eff)
     elseif prob.model isa Economy && !_economy_is_multi_block_dag(prob.model)
-        ss0 = steady_state(prob.model)
-        spec0 = _economy_to_compiled_spec(prob.model, ss0)
-        return estimate_dsge_var(spec0, Y_Tn, algo.p;
-                                 priors=dp, lambda=algo.lambda, method=algo.method,
-                                 observables=prob.observation.obs_names,
-                                 include_intercept=algo.include_intercept,
-                                 measurement_jitter=algo.measurement_jitter,
-                                 n_draws=algo.n_draws, burnin=algo.burnin,
-                                 n_particles=algo.n_particles, step_scale=algo.step_scale,
-                                 rng=rng_eff)
+        # Direct zero-downgrade Economy DSGE-VAR path using _economy_with_params + partition cache (#1067)
+        return _estimate_economy_dsgevar(prob, algo, Y_Tn, dp, rng_eff, seed)
     else
         # Multi-block / HA Economy or RI: compute DSGE-VAR posterior directly via to_abcd(prob)
         abcd0 = to_abcd(prob; theta=prob.theta0)
@@ -1843,17 +2827,19 @@ function _extract_moments_at_theta(prob::EstimationProblem, theta::AbstractVecto
     return moms
 end
 
-function _sample_autocov_moments(data::Matrix{Float64}, n_lags::Int)
+function _sample_autocov_moments(data::AbstractMatrix{S}, n_lags::Int) where {S<:Real}
     n_obs, T_obs = size(data)
-    mu = vec(mean(data; dims=2))
+    inv_T = one(S) / S(T_obs)
+    mu = vec(sum(data; dims=2)) .* inv_T
     Xc = data .- mu
-    moms = Float64[]
-    G0 = (Xc * Xc') / T_obs
-    for j in 1:n_obs, i in j:n_obs
+    moms = S[]
+    sizehint!(moms, div(n_obs * (n_obs + 1), 2) + n_lags * n_obs * n_obs)
+    G0 = (Xc * Xc') .* inv_T
+    @inbounds for j in 1:n_obs, i in j:n_obs
         push!(moms, G0[i, j])
     end
-    for k in 1:n_lags
-        Gk = (Xc[:, (k + 1):end] * Xc[:, 1:(end - k)]') / T_obs
+    @inbounds for k in 1:n_lags
+        Gk = (Xc[:, (k + 1):end] * Xc[:, 1:(end - k)]') .* inv_T
         for j in 1:n_obs, i in 1:n_obs
             push!(moms, Gk[i, j])
         end
@@ -1861,29 +2847,80 @@ function _sample_autocov_moments(data::Matrix{Float64}, n_lags::Int)
     return moms
 end
 
+"""
+    _sample_autocov_contributions(data::AbstractMatrix{Float64}, n_lags::Int) -> Matrix{Float64}
+
+Compute per-observation moment contributions `H` (`T_obs × m_dim`) whose column
+means match [`_sample_autocov_moments`](@ref) identically, enabling valid
+Newey-West HAC long-run covariance estimation `Ω_hat` for GMM/SMM (`#1063`, `#1065`).
+"""
+function _sample_autocov_contributions(data::AbstractMatrix{Float64}, n_lags::Int)
+    n_obs, T_obs = size(data)
+    mu = vec(mean(data; dims=2))
+    Xc = data .- mu
+    m_dim = div(n_obs * (n_obs + 1), 2) + n_lags * n_obs * n_obs
+    H = zeros(Float64, T_obs, m_dim)
+    @inbounds for t in 1:T_obs
+        col = 1
+        for j in 1:n_obs, i in j:n_obs
+            H[t, col] = Xc[i, t] * Xc[j, t]
+            col += 1
+        end
+        for k in 1:n_lags
+            if t > k
+                for j in 1:n_obs, i in 1:n_obs
+                    H[t, col] = Xc[i, t] * Xc[j, t - k]
+                    col += 1
+                end
+            else
+                col += n_obs * n_obs
+            end
+        end
+    end
+    return H
+end
+
+function _hac_moment_covariance(data::AbstractMatrix{Float64}, n_lags::Int)
+    H = _sample_autocov_contributions(data, n_lags)
+    H_c = H .- mean(H; dims=1)
+    Om = Matrix{Float64}(lrcov(H_c; kernel=:bartlett, bandwidth=:andrews))
+    return 0.5 * (Om + Om')
+end
+
 function _estimate_frequentist_gmm(prob::EstimationProblem,
                                    target_m::Vector{Float64},
                                    model_moment_fn::Function,
                                    method_sym::Symbol,
                                    optimizer::Symbol,
-                                   max_iter::Int)
+                                   max_iter::Int;
+                                   weighting::Symbol=:identity,
+                                   Omega_hat::Union{Nothing,Matrix{Float64}}=nothing,
+                                   T_scale::Float64=Float64(size(prob.data, 2)),
+                                   sim_infl::Float64=1.0,
+                                   ad_capable::Bool=_pl_supports_ad(prob))
     d = length(prob.param_names)
     m_dim = length(target_m)
-    W = Matrix{Float64}(I, m_dim, m_dim)
     lb, ub = _problem_bounds(prob)
     has_b = any(i -> isfinite(lb[i]) || isfinite(ub[i]), 1:d)
     pt = has_b ? ParameterTransform(lb, ub) : nothing
+    ad_mode = ad_capable ? :auto : :fd
 
-    function obj_theta(th::AbstractVector{S}) where {S<:Real}
-        mt = try
-            model_moment_fn(th)
-        catch
-            nothing
+    function _make_obj(W_mat::Matrix{Float64})
+        return function obj_theta(th::AbstractVector{S}) where {S<:Real}
+            mt = try
+                model_moment_fn(th)
+            catch
+                nothing
+            end
+            mt === nothing && return S(1e12)
+            diff = mt .- target_m
+            Wdiff = W_mat * diff
+            val = zero(promote_type(eltype(diff), Float64))
+            @inbounds for i in eachindex(diff)
+                val += diff[i] * Wdiff[i]
+            end
+            return isfinite(ForwardDiff.value(val)) ? val : S(1e12)
         end
-        mt === nothing && return S(1e12)
-        diff = mt .- target_m
-        val = dot(diff, W * diff)
-        return isfinite(ForwardDiff.value(val)) ? val : S(1e12)
     end
 
     th0 = copy(prob.theta0)
@@ -1893,42 +2930,98 @@ function _estimate_frequentist_gmm(prob::EstimationProblem,
         isfinite(ub[i]) && th0[i] >= ub[i] && (th0[i] = ub[i] - 1e-6 * span)
     end
 
-    local res, th_hat
-    if has_b
-        phi0 = to_unconstrained(pt, th0)
-        res = _minimize_unconstrained(phi -> obj_theta(to_constrained(pt, phi)), phi0;
-                                      method=optimizer, ad=:auto, iterations=max_iter)
-        th_hat = to_constrained(pt, res.minimizer)
-    else
-        res = _minimize_unconstrained(obj_theta, th0; method=optimizer, ad=:auto,
-                                      iterations=max_iter)
-        th_hat = Float64.(res.minimizer)
+    function _run_opt(W_mat::Matrix{Float64}, th_start::Vector{Float64})
+        obj_fn = _make_obj(W_mat)
+        if has_b
+            phi0 = to_unconstrained(pt, th_start)
+            r = _minimize_unconstrained(phi -> obj_fn(to_constrained(pt, phi)), phi0;
+                                        method=optimizer, ad=ad_mode, iterations=max_iter)
+            return r, Vector{Float64}(to_constrained(pt, r.minimizer))
+        else
+            r = _minimize_unconstrained(obj_fn, th_start; method=optimizer, ad=ad_mode,
+                                        iterations=max_iter)
+            return r, Float64.(r.minimizer)
+        end
     end
 
-    # Compute numerical/AD Jacobian of moments for asymptotic VCV
-    J = try
-        ForwardDiff.jacobian(model_moment_fn, th_hat)
-    catch
-        step = 1e-5 * max(1.0, maximum(abs, th_hat))
-        numerical_gradient(th -> Float64.(model_moment_fn(th)), th_hat; step=step)
+    # Step 1 weighting matrix
+    W = Matrix{Float64}(I, m_dim, m_dim)
+    is_efficient = false
+    if weighting === :diagonal && Omega_hat !== nothing
+        d_om = diag(Omega_hat)
+        d_max = maximum(abs, d_om; init=1.0)
+        floor_v = max(1e-12 * d_max, eps(Float64))
+        W = Matrix{Float64}(Diagonal([x > floor_v ? 1.0 / x : 1.0 / floor_v for x in d_om]))
     end
-    T_obs = size(prob.data, 2)
+
+    res, th_hat = _run_opt(W, th0)
+
+    # Step 2 efficient weighting under :two_step / :optimal / :efficient (#1063, #1065)
+    if weighting in (:two_step, :optimal, :efficient) && Omega_hat !== nothing
+        sv = svdvals(Omega_hat)
+        well_cond = !isempty(sv) && sv[1] > 0.0 && sv[end] >= sqrt(eps(Float64)) * sv[1]
+        if well_cond
+            W2 = Matrix{Float64}(robust_inv(Hermitian(Omega_hat)))
+            W2 = 0.5 * (W2 + W2')
+            is_efficient = true
+        else
+            d_om = diag(Omega_hat)
+            d_max = maximum(abs, d_om; init=1.0)
+            floor_v = max(1e-12 * d_max, eps(Float64))
+            W2 = Matrix{Float64}(Diagonal([x > floor_v ? 1.0 / x : 1.0 / floor_v for x in d_om]))
+            is_efficient = false
+        end
+        W = W2
+        res, th_hat = _run_opt(W, th_hat)
+    end
+
+    # Compute numerical/AD Jacobian of moments for valid sandwich asymptotic VCV (#1065)
+    J = nothing
+    if ad_capable
+        J_ad = try
+            ForwardDiff.jacobian(model_moment_fn, th_hat)
+        catch
+            nothing
+        end
+        if J_ad !== nothing && all(isfinite, J_ad)
+            J = Matrix{Float64}(J_ad)
+        end
+    end
+    if J === nothing
+        step = 1e-5 * max(1.0, maximum(abs, th_hat))
+        J = numerical_gradient(th -> Float64.(model_moment_fn(th)), th_hat; step=step)
+    end
     m_hat = Float64.(model_moment_fn(th_hat))
     g_hat = m_hat .- target_m
-    JtWJ = J' * W * J
-    vcov_mat = try
-        Matrix{Float64}(robust_inv(JtWJ) ./ T_obs)
-    catch
-        Matrix{Float64}(I, d, d) ./ T_obs
+
+    # Full sandwich covariance: sim_infl * (J'WJ)^{-1} (J' W Ω_hat W J) (J'WJ)^{-1} / T_scale
+    vcov_mat = if Omega_hat !== nothing
+        try
+            JtWJ = J' * W * J
+            bread = Matrix{Float64}(robust_inv(Hermitian(0.5 * (JtWJ + JtWJ'))))
+            meat = J' * W * Omega_hat * W * J
+            V = (sim_infl / T_scale) .* (bread * meat * bread)
+            0.5 * (V + V')
+        catch
+            fill(NaN, d, d)
+        end
+    else
+        fill(NaN, d, d)
     end
-    J_stat = T_obs * dot(g_hat, W * g_hat)
-    df = max(0, m_dim - d)
-    J_pval = df > 0 ? ccdf(Chisq(df), max(J_stat, 0.0)) : NaN
+
+    # χ² J-statistic is statistically valid ONLY under efficient weighting W = Ω_hat^{-1} (#1065)
+    df = m_dim - d
+    J_stat, J_pval = if is_efficient && df > 0
+        js = (T_scale / sim_infl) * dot(g_hat, W * g_hat)
+        (Float64(js), Float64(ccdf(Chisq(df), max(js, 0.0))))
+    else
+        (NaN, NaN)
+    end
+
     _, sol_hat, _ = _solve_problem_at_theta(prob, th_hat)
     sol_dsge = sol_hat isa DSGESolution ? sol_hat :
                (sol_hat isa HADSGESolution ? sol_hat.linear_solution : nothing)
     if sol_dsge === nothing
-        # Wrap into a lightweight DSGESolution for DSGEEstimation container
         _, _, comp_hat = _solve_problem_at_theta(prob, th_hat)
         ny = size(comp_hat.G1, 1)
         ne = size(comp_hat.impact, 2)
@@ -1956,82 +3049,260 @@ end
 function Distributions.estimate(prob::EstimationProblem, algo::AnalyticalGMM;
                   rng::AbstractRNG=Random.default_rng(),
                   seed::Union{Nothing,Integer}=nothing)
-    target_m = prob.moments isa AbstractVector ? Float64.(prob.moments) :
+    custom_m = prob.moments isa AbstractVector
+    target_m = custom_m ? Float64.(prob.moments) :
                _sample_autocov_moments(prob.data, algo.n_lags)
+    Omega_hat = custom_m ? nothing : _hac_moment_covariance(prob.data, algo.n_lags)
     mfn = th -> _extract_moments_at_theta(prob, th, algo.n_lags)
-    return _estimate_frequentist_gmm(prob, target_m, mfn, :analytical_gmm, algo.optimizer, algo.max_iter)
+    return _estimate_frequentist_gmm(prob, target_m, mfn, :analytical_gmm,
+                                     algo.optimizer, algo.max_iter;
+                                     weighting=algo.weighting, Omega_hat=Omega_hat)
 end
 
 function Distributions.estimate(prob::EstimationProblem, algo::IRFMatching;
                   rng::AbstractRNG=Random.default_rng(),
                   seed::Union{Nothing,Integer}=nothing)
-    target_irf = if prob.moments isa ImpulseResponse
-        vec(Float64.(prob.moments.values[1:min(algo.horizon, size(prob.moments.values, 1)), :, :]))
-    elseif prob.moments isa AbstractArray
-        vec(Float64.(prob.moments))
-    else
-        # Fallback: match lag-0..horizon autocovariance impulse profile of the data
-        _sample_autocov_moments(prob.data, min(algo.horizon, 4))
-    end
     if prob.moments === nothing
-        mfn = th -> _extract_moments_at_theta(prob, th, min(algo.horizon, 4))
-    else
-        H = algo.horizon
-        mfn = th -> begin
-            _, sol, comp = _solve_problem_at_theta(prob, Float64.(th))
-            n_obs = size(comp.Z, 1)
-            n_shk = size(comp.impact, 2)
-            vals = zeros(Float64, H, n_obs, n_shk)
-            X = comp.impact
-            for h in 1:H
-                vals[h, :, :] = comp.Z * X
-                X = comp.G1 * X
-            end
-            vec(vals)
-        end
+        n_lags_fb = min(algo.horizon, 4)
+        target_irf = _sample_autocov_moments(prob.data, n_lags_fb)
+        Omega_hat = _hac_moment_covariance(prob.data, n_lags_fb)
+        mfn = th -> _extract_moments_at_theta(prob, th, n_lags_fb)
+        return _estimate_frequentist_gmm(prob, target_irf, mfn, :irf_matching,
+                                         algo.optimizer, algo.max_iter;
+                                         weighting=algo.weighting, Omega_hat=Omega_hat)
     end
-    return _estimate_frequentist_gmm(prob, target_irf, mfn, :irf_matching, algo.optimizer, algo.max_iter)
+
+    target_irf = if prob.moments isa ImpulseResponse
+        H_use = min(algo.horizon, size(prob.moments.values, 1))
+        vec(Float64.(prob.moments.values[1:H_use, :, :]))
+    else
+        vec(Float64.(prob.moments))
+    end
+    n_mom = length(target_irf)
+    Omega_hat = if prob.moments isa ImpulseResponse && prob.moments._draws !== nothing &&
+                   size(prob.moments._draws, 1) >= 2
+        H_use = min(algo.horizon, size(prob.moments.values, 1))
+        R_b = size(prob.moments._draws, 1)
+        D_b = Matrix{Float64}(undef, n_mom, R_b)
+        for r in 1:R_b
+            D_b[:, r] = vec(@view prob.moments._draws[r, 1:H_use, :, :])
+        end
+        Om = cov(D_b; dims=2)
+        0.5 * (Om + Om')
+    else
+        nothing
+    end
+    H = algo.horizon
+    mfn = th -> begin
+        _, sol, comp = _solve_problem_at_theta(prob, Float64.(th))
+        n_obs = size(comp.Z, 1)
+        n_shk = size(comp.impact, 2)
+        vals = zeros(Float64, H, n_obs, n_shk)
+        X = comp.impact
+        for h in 1:H
+            vals[h, :, :] = comp.Z * X
+            X = comp.G1 * X
+        end
+        vec(vals)
+    end
+    return _estimate_frequentist_gmm(prob, target_irf, mfn, :irf_matching,
+                                     algo.optimizer, algo.max_iter;
+                                     weighting=algo.weighting, Omega_hat=Omega_hat,
+                                     T_scale=(Omega_hat !== nothing ? 1.0 : Float64(size(prob.data, 2))),
+                                     ad_capable=false)
+end
+
+function _generic_chol_factor(M::AbstractMatrix{S}) where {S<:Real}
+    n = size(M, 1)
+    n == 0 && return zeros(S, 0, 0), true
+    all(iszero, M) && return zeros(S, n, n), true
+    # Diagonal fast path (Dual-safe even with zero diagonal entries)
+    if isdiag(M)
+        L = zeros(S, n, n)
+        @inbounds for i in 1:n
+            dii = M[i, i]
+            v = ForwardDiff.value(dii)
+            if v > zero(v)
+                L[i, i] = sqrt(dii)
+            elseif v < -1e-12
+                return L, false
+            end
+        end
+        return L, true
+    end
+    if S <: AbstractFloat
+        C = cholesky(Hermitian(S(0.5) .* (Matrix{S}(M) .+ Matrix{S}(M)')); check=false)
+        issuccess(C) && return Matrix{S}(C.L), true
+        return zeros(S, n, n), false
+    end
+    Ms = Matrix{S}(S(0.5) .* (M .+ M'))
+    L = zeros(S, n, n)
+    ok, _ = _small_cholesky!(L, Ms)
+    return L, ok
 end
 
 function Distributions.estimate(prob::EstimationProblem, algo::SMM;
                   rng::AbstractRNG=Random.default_rng(),
                   seed::Union{Nothing,Integer}=nothing)
     rng_eff = _resolve_repro_rng(rng, seed)
-    target_m = prob.moments isa AbstractVector ? Float64.(prob.moments) :
+    custom_m = prob.moments isa AbstractVector
+    target_m = custom_m ? Float64.(prob.moments) :
                _sample_autocov_moments(prob.data, algo.n_lags)
-    # Common random numbers for smooth SMM objective (zero global RNG)
+    Omega_hat = custom_m ? nothing : _hac_moment_covariance(prob.data, algo.n_lags)
+    T_obs = size(prob.data, 2)
+    sim_infl = 1.0 + Float64(T_obs) / Float64(algo.n_sim * algo.T_sim)
+
+    # Common random numbers for smooth, AD-differentiable SMM objective (zero global RNG; #1063)
     _, _, comp0 = _solve_problem_at_theta(prob, prob.theta0)
+    n_st0 = size(comp0.G1, 1)
     n_shk = size(comp0.impact, 2)
     n_obs = size(comp0.Z, 1)
+    # Decide stationary Cholesky vs CRN burn-in ONCE at theta0 so rank-deficient models
+    # (jump variables with zero P_∞ eigenvalues) never flip branches on ±1e-20 noise
+    # mid-optimization and create jump discontinuities for Nelder-Mead/L-BFGS (#1063).
+    use_stationary_init = false
+    if n_st0 > 0 && maximum(abs, eigvals(Matrix{Float64}(comp0.G1))) < 1.0 - 1e-6
+        RQR0 = Matrix{Float64}(comp0.impact) * Matrix{Float64}(comp0.Q) * Matrix{Float64}(comp0.impact)'
+        P_inf0 = _dlyap(Matrix{Float64}(comp0.G1), RQR0)
+        eigs0 = eigvals(Symmetric(0.5 .* (P_inf0 .+ P_inf0')))
+        use_stationary_init = !isempty(eigs0) && eigs0[end] > 0.0 && eigs0[1] > 1e-8 * eigs0[end]
+    end
+    crn_x0 = [randn(rng_eff, n_st0) for _ in 1:algo.n_sim]
+    crn_burn = [randn(rng_eff, n_shk, algo.burn) for _ in 1:algo.n_sim]
     crn_shocks = [randn(rng_eff, n_shk, algo.T_sim) for _ in 1:algo.n_sim]
     crn_me = [randn(rng_eff, n_obs, algo.T_sim) for _ in 1:algo.n_sim]
+    pnames = prob.param_names
+    ad_ok = _pl_supports_ad(prob)
 
-    function sim_mfn(th::AbstractVector)
-        _, sol, comp = _solve_problem_at_theta(prob, Float64.(th))
-        if (sol isa DSGESolution || sol isa HADSGESolution) && !is_determined(sol)
-            return nothing
+    function sim_mfn(th::AbstractVector{S}) where {S<:Real}
+        local comp
+        if S <: ForwardDiff.Dual && ad_ok
+            pdict_d = Dict{Symbol,S}(pnames[i] => th[i] for i in eachindex(pnames))
+            base_d = _economy_ad_base_ss(prob.model, pnames, th)
+            base_d === nothing && return nothing
+            comp = compile_observation(prob.observation, base_d, pdict_d;
+                                       T_obs=0, econ=prob.model)
+        else
+            _, sol, comp_f = _solve_problem_at_theta(prob, Float64[Float64(ForwardDiff.value(x)) for x in th])
+            if (sol isa DSGESolution || sol isa HADSGESolution) && !is_determined(sol)
+                return nothing
+            end
+            comp = comp_f
         end
+
         G1, B, Z, d_v, H_m, Q_m = comp.G1, comp.impact, comp.Z, comp.d, comp.H, comp.Q
-        Lq = all(iszero, Q_m) ? zeros(Float64, n_shk, n_shk) :
-             Matrix{Float64}(safe_cholesky(0.5 * (Q_m + Q_m'); silent=true))
-        Lh = all(iszero, H_m) ? zeros(Float64, n_obs, n_obs) :
-             Matrix{Float64}(safe_cholesky(0.5 * (H_m + H_m'); silent=true))
-        n_st = size(G1, 1)
-        acc = zeros(Float64, length(target_m))
+        ET = promote_type(eltype(G1), eltype(B), eltype(Z), eltype(d_v), eltype(H_m), eltype(Q_m))
+        G1_e = Matrix{ET}(G1)
+        B_e = Matrix{ET}(B)
+        Z_e = Matrix{ET}(Z)
+        d_e = Vector{ET}(d_v)
+        H_e = Matrix{ET}(H_m)
+        Q_e = Matrix{ET}(Q_m)
+
+        Lq, ok_q = _generic_chol_factor(Q_e)
+        ok_q || return nothing
+        has_me = !all(iszero, H_e)
+        Lh = zeros(ET, n_obs, n_obs)
+        if has_me
+            Lh, ok_h = _generic_chol_factor(H_e)
+            ok_h || return nothing
+        end
+
+        n_st = size(G1_e, 1)
+        # Use exact stationary initial state draw x_0 ~ N(0, P_∞) only when P_∞ is
+        # strictly positive definite at theta0 (fixed branch across θ for smooth CRN; #1063).
+        Lp_init = nothing
+        if use_stationary_init && n_st == n_st0
+            G1_val = Matrix{Float64}(ForwardDiff.value.(G1_e))
+            if maximum(abs, eigvals(G1_val)) < 1.0 - 1e-6
+                RQR = B_e * Q_e * B_e'
+                P_inf = ET <: ForwardDiff.Dual ? _dlyap_generic(G1_e, RQR) :
+                        _dlyap(Matrix{Float64}(G1_e), Matrix{Float64}(RQR))
+                Lp_cand, ok_p = _generic_chol_factor(P_inf)
+                ok_p && (Lp_init = Lp_cand)
+            end
+        end
+
+        # Pre-allocate all simulation buffers outside the inner time loop (#1063)
+        Y_sim = Matrix{ET}(undef, n_obs, algo.T_sim)
+        x = Vector{ET}(undef, n_st)
+        x_next = Vector{ET}(undef, n_st)
+        x0_buf = Vector{ET}(undef, n_st)
+        y_buf = Vector{ET}(undef, n_obs)
+        BLq = B_e * Lq
+        Bsh = Matrix{ET}(undef, n_st, algo.T_sim)
+        me_mat = has_me ? Matrix{ET}(undef, n_obs, algo.T_sim) : Matrix{ET}(undef, 0, 0)
+        Bburn = (Lp_init === nothing && algo.burn > 0) ? Matrix{ET}(undef, n_st, algo.burn) : Matrix{ET}(undef, 0, 0)
+        use_small_sim = !(ET <: AbstractFloat) || n_st <= _KALMAN_SMALL_DIM
+
+        acc = zeros(ET, length(target_m))
         for s in 1:algo.n_sim
-            Y_sim = Matrix{Float64}(undef, n_obs, algo.T_sim)
-            x = zeros(Float64, n_st)
-            sh = Lq * crn_shocks[s]
-            me = Lh * crn_me[s]
-            for t in 1:algo.T_sim
-                x = G1 * x + B * @view(sh[:, t])
-                Y_sim[:, t] = Z * x .+ d_v .+ @view(me[:, t])
+            if Lp_init !== nothing
+                @inbounds for i in 1:n_st
+                    x0_buf[i] = ET(crn_x0[s][i])
+                end
+                _small_mul_vec!(x, Lp_init, x0_buf)
+            else
+                fill!(x, zero(ET))
+                if algo.burn > 0
+                    if ET <: AbstractFloat
+                        mul!(Bburn, BLq, crn_burn[s])
+                    else
+                        Bburn .= BLq * crn_burn[s]
+                    end
+                    @inbounds for t in 1:algo.burn
+                        if use_small_sim
+                            _small_mul_vec!(x_next, G1_e, x)
+                        else
+                            mul!(x_next, G1_e, x)
+                        end
+                        for i in 1:n_st
+                            x[i] = x_next[i] + Bburn[i, t]
+                        end
+                    end
+                end
+            end
+
+            if ET <: AbstractFloat
+                mul!(Bsh, BLq, crn_shocks[s])
+                has_me && mul!(me_mat, Lh, crn_me[s])
+            else
+                Bsh .= BLq * crn_shocks[s]
+                has_me && (me_mat .= Lh * crn_me[s])
+            end
+
+            @inbounds for t in 1:algo.T_sim
+                if use_small_sim
+                    _small_mul_vec!(x_next, G1_e, x)
+                else
+                    mul!(x_next, G1_e, x)
+                end
+                for i in 1:n_st
+                    x[i] = x_next[i] + Bsh[i, t]
+                end
+                if use_small_sim
+                    _small_mul_vec!(y_buf, Z_e, x)
+                else
+                    mul!(y_buf, Z_e, x)
+                end
+                if has_me
+                    for i in 1:n_obs
+                        Y_sim[i, t] = y_buf[i] + d_e[i] + me_mat[i, t]
+                    end
+                else
+                    for i in 1:n_obs
+                        Y_sim[i, t] = y_buf[i] + d_e[i]
+                    end
+                end
             end
             acc .+= _sample_autocov_moments(Y_sim, algo.n_lags)
         end
-        return acc ./ algo.n_sim
+        return acc ./ ET(algo.n_sim)
     end
-    return _estimate_frequentist_gmm(prob, target_m, sim_mfn, :smm, algo.optimizer, algo.max_iter)
+    return _estimate_frequentist_gmm(prob, target_m, sim_mfn, :smm,
+                                     algo.optimizer, algo.max_iter;
+                                     weighting=algo.weighting, Omega_hat=Omega_hat,
+                                     sim_infl=sim_infl)
 end
 
 # =============================================================================
@@ -2418,6 +3689,7 @@ slope `β_CG`:
 
 # Keyword Arguments
 - `info::AbstractInformationStructure=FullInformation()`: information-friction structure applied to evaluate the implied Coibion–Gorodnichenko slope.
+- `channel::Union{Nothing,Symbol}=nothing`: optional named information channel selector when querying multi-channel [`GERISolution`](@ref) or [`DispersedInfoSolution`](@ref) results.
 """
 function implied_cg_slope(sol::AbstractStructuralSolution;
                           info::AbstractInformationStructure=FullInformation())

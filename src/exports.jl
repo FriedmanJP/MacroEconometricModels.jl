@@ -102,7 +102,7 @@ export ExpectationNode, SymExpr
 export sym_const, sym_var, sym_shock, sym_param, sym_ident, sym_ref, sym_call, sym_expect
 export parse_symexpr, to_expr
 export ParameterDecl, VariableDecl, ShockDecl, InformationDecl
-export EquationIR, ConstraintIR, CalibrationTargetIR, OptimizeIR, AgentStateDecl
+export EquationIR, ConstraintIR, CalibrationTargetIR, OptimizeIR, EpsteinZin, EpsteinZinIR, AgentStateDecl
 export BlockIR, AgentBlockIR, EconomyIR
 export EquationBlock, AgentBlock, Economy
 export AbstractResidualKernel, TapeOp, TapeKernel, PackedKernel
@@ -115,6 +115,8 @@ export economy_steady_state, economy_ssj_jacobian
 # Pillar 8 Structural DSL Macros, Symbolic FOCs & Unified Solvers (DSL-02, #998)
 export @block, @model, sym_diff, OptimizeFOCPass
 export EconomySteadyState, steady_state, steady_state_sensitivity
+export StochasticSteadyState, stochastic_steady_state
+export AssetPricingMoments, asset_pricing_moments
 export shock_covariance, transition, extract_lqg_ri
 # Pillar 8 Unified @agent Grammar, Pre-GE Information, Typed Solvers & Presets (DSL-03, #999)
 export @agent, apply_information, with_information, block_information
@@ -126,6 +128,18 @@ export DiscreteHAAgentBlock, ContinuousTimeAgentBlock, LifeCycleAgentBlock
 export DCEGMAgentBlock, LumpyFirmAgentBlock, IntermediaryAgentBlock
 export EGM, TwoAssetEGM, DCEGM, HowardVFI, UpwindHJB, LifeCycleEGM
 export SSJ, Reiter, KrusellSmith, Perturbation, Projection, PFI, VFI, RationalInattention
+export StickyInfo, StickyInfoSolution, solve_sticky_info, lower_sticky_truncation, whittle_loglikelihood, autocovariance
+export DispersedInfo, GERISolution, DispersedInfoSolution, solve_ge_ri, solve_dispersed_info
+export AbstractEndogenousProcess, TwoStateEmployment, MarkovTransition, evaluate_transition
+export EndogenousMarkovHAAgentBlock
+export cobb_douglas_matching_block, drw_matching_block, check_matching_probabilities
+export dmp_labor_flow_block, dmp_job_creation_block
+export nash_wage_block, hall_wage_norm_block, gertler_trigari_wage_block, cet_alternating_offer_wage_block
+export AbstractDefaultCost, ArellanoCost, QuadraticCost, ProportionalCost, CallableDefaultCost, default_output
+export AbstractLenderKernel, RiskNeutralLender, RiskAverseLender
+export EndogenousPricingBlock, SovereignDefaultSolution
+export SovereignMoments, sovereign_moments, DebtLafferCurve, debt_laffer_curve
+export SovereignEventStudy, default_event_study
 export MultiBlockSteadyState, SSJEconomySolution, EconomyTransition
 export Presets
 # Pillar 8 Orthogonal Empirical Layer: @priors, @observe & EstimationProblem (DSL-04, #1000)
@@ -133,7 +147,7 @@ export NormalMS, BetaMS, GammaMS, InvGamma1MS, InvGamma2MS, UniformMS
 export JointPrior, PriorSpec, @priors, logprior, sample_prior, prior_mean, to_dsge_prior
 export ObsEquationIR, ObservationModel, @observe, bind_data, compile_observation, observation_param_defaults
 export EstimationProblem, PartitionedLikelihood
-export MLE, SMC, SMC2, RWMH, DSGEVAR, IRFMatching, SMM, AnalyticalGMM
+export MLE, SMC, SMC2, RWMH, HMC, NUTS, DSGEVAR, IRFMatching, SMM, AnalyticalGMM
 export estimate, estimate_mode, identify, check_invertibility, smoother, particle_smoother
 export to_dsge_state_space
 
@@ -161,6 +175,9 @@ export posterior_predictive_check, PosteriorPredictiveCheck
 export InverseGamma1
 export PrefilterSpec, apply_prefilter, invert_prefilter
 export ObservationTrends, observation_trends, detect_trend
+export kalman_loglik_gradient
+export InversionFilter, QuadraticKalmanFilter, CubicKalmanFilter, TemperedParticleFilter
+export inversion_filter_loglik, quadratic_kalman_loglik, cubic_kalman_loglik, tempered_particle_filter_loglik
 
 # Functions
 export compute_steady_state, linearize, solve, gensys, blanchard_kahn, klein, perturbation_solver
@@ -215,7 +232,7 @@ export dcegm_steady_state, dcegm_capital_demand, dcegm_firm_wage, dcegm_mit
 # Winberry (2018) parametric distribution dynamics
 export ParametricDensity, WinberryFamily
 export fit_parametric_density, parametric_density, parametric_moments
-export estimate_winberry, winberry_moments, winberry_histogram, winberry_quadrature
+export estimate_winberry, winberry_moments, winberry_moments_with_atom, winberry_histogram, winberry_quadrature
 
 # Overlapping generations (Blanchard 1985 perpetual youth)
 export BlanchardOLG, BlanchardOLGSteadyState, BlanchardOLGSolution

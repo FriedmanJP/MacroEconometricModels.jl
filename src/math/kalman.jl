@@ -40,21 +40,22 @@ the iteration does not converge within `max_iter`.
 function _solve_discrete_lyapunov(T_mat::AbstractMatrix{T}, Q::AbstractMatrix{T};
                                    max_iter::Int=1000, tol::Real=1e-10) where {T<:AbstractFloat}
     n = size(T_mat, 1)
-    rho = maximum(abs, eigvals(Matrix(T_mat)))
-    rho >= one(T) && @warn "Discrete Lyapunov: transition matrix not stable (spectral radius $(rho) ≥ 1); P = T·P·T'+Q has no finite stationary solution. Consider diffuse initialization."
-    P = Matrix{T}(I(n))
-    P_new = P
-    delta = T(Inf)
-    for _ in 1:max_iter
-        P_new = T_mat * P * T_mat' + Q
-        delta = norm(P_new - P)
-        if delta < tol * max(norm(P), one(T))
-            return Hermitian(P_new)
+    n == 0 && return Hermitian(zeros(T, 0, 0))
+    Tm = Matrix{T}(T_mat)
+    Qm = Matrix{T}(Q)
+    rho = maximum(abs, eigvals(Tm))
+    if rho >= one(T)
+        @warn "Discrete Lyapunov: transition matrix not stable (spectral radius $(rho) ≥ 1); P = T·P·T'+Q has no finite stationary solution. Consider diffuse initialization."
+        P = Matrix{T}(I, n, n)
+        for _ in 1:min(max_iter, 10)
+            P = Tm * P * Tm' + Qm
+            P = T(0.5) * (P + P')
         end
-        P = P_new
+        return Hermitian(P)
     end
-    @warn "Discrete Lyapunov iteration did not converge to tol=$(tol) in $(max_iter) iterations (last change $(delta))."
-    return Hermitian(P_new)
+    P = Matrix{T}(_dlyap(Tm, Qm; tol=tol, warn_label="_solve_discrete_lyapunov"))
+    P = T(0.5) * (P + P')
+    return Hermitian(P)
 end
 
 # =============================================================================
@@ -126,6 +127,26 @@ Returns `J = P_filt * F' * P_pred^{-1}`.
 """
 function _rts_smoother_gain(P_filt::AbstractMatrix{T}, F::AbstractMatrix{T},
                             P_pred::AbstractMatrix{T}) where {T<:AbstractFloat}
+    n = size(P_pred, 1)
+    Psym = Matrix{T}(undef, n, n)
+    @inbounds for j in 1:n, i in 1:n
+        Psym[i, j] = T(0.5) * (P_pred[i, j] + P_pred[j, i])
+    end
+    cf = cholesky!(Symmetric(Psym); check=false)
+    if issuccess(cf)
+        dmin = T(Inf)
+        dmax = zero(T)
+        @inbounds for i in 1:n
+            di = abs(cf.factors[i, i])
+            di < dmin && (dmin = di)
+            di > dmax && (dmax = di)
+        end
+        if dmin > T(1e-6) * max(dmax, zero(T)) && dmin > zero(T)
+            rhs = Matrix{T}(F * P_filt')
+            ldiv!(cf, rhs)
+            return Matrix{T}(rhs')
+        end
+    end
     P_pred_inv = robust_inv(Hermitian(P_pred); silent=true)
     return P_filt * F' * Matrix{T}(P_pred_inv)
 end
@@ -362,10 +383,10 @@ function _solve_dare(A::AbstractMatrix, Q::AbstractMatrix,
                      zeros(T, n, n)  Am              zeros(T, n, m);
                      zeros(T, m, n)  -Cm             zeros(T, m, m)]
             qrB = qr(M_ext[:, (2n+1):(2n+m)])
-            Qfull = qrB.Q * Matrix{T}(I, 2n + m, 2n + m)
-            Qt = Qfull'
-            M_red = (Qt * M_ext)[(m+1):(2n+m), 1:2n]
-            L_red = (Qt * L_ext)[(m+1):(2n+m), 1:2n]
+            lmul!(qrB.Q', M_ext)
+            lmul!(qrB.Q', L_ext)
+            M_red = Matrix{T}(@view M_ext[(m+1):(2n+m), 1:2n])
+            L_red = Matrix{T}(@view L_ext[(m+1):(2n+m), 1:2n])
             F_ext = LinearAlgebra.schur(M_red, L_red)
             P_ext = _dare_extract_schur(F_ext, n, rtol)
             if P_ext !== nothing

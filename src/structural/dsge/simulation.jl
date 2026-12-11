@@ -186,17 +186,35 @@ function fevd(sol::DSGESolution{T}, horizon::Int) where {T<:AbstractFloat}
 end
 
 # =============================================================================
-# ProjectionSolution simulation and IRF
+# ProjectionSolution simulation and IRF (#1061)
 # =============================================================================
+
+# Exogenous-state transition matrices for post-shock VFI state spaces `(k_{t-1}, a_t)`.
+function _vfi_exog_transition(sol::ProjectionSolution{T}) where {T<:AbstractFloat}
+    part = _partition_state_indices(sol.spec, sol.linear, sol.state_indices)
+    if isempty(part.exog_idx)
+        return part, zeros(T, 0, 0)
+    end
+    G0_sub = sol.linear.Gamma0[part.exog_eq_idx, part.exog_idx]
+    G1_sub = sol.linear.Gamma1[part.exog_eq_idx, part.exog_idx]
+    Phi_exog = Matrix{T}(G0_sub \ G1_sub)
+    return part, Phi_exog
+end
 
 """
     simulate(sol::ProjectionSolution{T}, T_periods::Int; kwargs...) -> Matrix{T}
 
-Simulate using the global policy function from projection solution.
+Simulate using the global policy function from a projection, PFI, or VFI solution.
 Returns `T_periods x n_vars` matrix of levels.
 
+For `:projection` and `:pfi` solutions (whose policy represents the zero-shock lagged-state
+map `g(x_{t-1})`), applies `y_t = g(x_{t-1}) + impact * e_t` at every period `t = 1..T_periods`,
+matching `simulate(::DSGESolution)` exactly on linear models (including i.i.d. `ρ = 0` shocks).
+For `:vfi` solutions (post-shock `(k_{t-1}, a_t)` state space), propagates predetermined
+endogenous states directly from `y_t` and exogenous states via their Markov law of motion.
+
 # Arguments
-- `sol`: projection solution from Chebyshev collocation
+- `sol`: projection, PFI, or VFI solution
 - `T_periods`: number of periods to simulate
 
 # Keyword Arguments
@@ -212,6 +230,8 @@ function simulate(sol::ProjectionSolution{T}, T_periods::Int;
     n_eps = nshocks(sol)
     nx = nstates(sol)
     ss = sol.steady_state
+    state_idx = sol.state_indices
+    bounds = sol.state_bounds
 
     if shock_draws !== nothing
         size(shock_draws) == (T_periods, n_eps) || throw(DimensionMismatch(
@@ -222,32 +242,87 @@ function simulate(sol::ProjectionSolution{T}, T_periods::Int;
     end
 
     levels = zeros(T, T_periods, n)
-    x_state = copy(ss[sol.state_indices])
-
-    # Cached first-order shock-impact matrix (companion-QZ); no per-call re-solve (#225).
     impact = sol.impact
-
     warned = Ref(false)
-    for t in 1:T_periods
-        # Evaluate policy at current state
-        y_t = _evaluate_policy(sol, x_state, warned)
-        levels[t, :] = y_t
 
-        # Next-period state: policy state components + linear shock propagation
-        x_next = y_t[sol.state_indices]
-        # Add shock effect through the impact matrix (state rows)
-        for (ii, si) in enumerate(sol.state_indices)
-            for k in 1:n_eps
-                x_next[ii] += impact[si, k] * e[t, k]
+    if sol.method === :vfi
+        part, Phi_exog = _vfi_exog_transition(sol)
+        x_state = copy(ss[state_idx])
+        if !isempty(part.exog_pos)
+            # Period-1 exogenous state incorporates e[1, :]; predetermined capital stays at k_ss
+            if T_periods >= 1
+                @inbounds for (r, ii) in enumerate(part.exog_pos)
+                    si = part.exog_idx[r]
+                    val = ss[si]
+                    for k in 1:n_eps
+                        val += impact[si, k] * e[1, k]
+                    end
+                    x_state[ii] = clamp(val, bounds[ii, 1], bounds[ii, 2])
+                end
+            end
+            n_ex = length(part.exog_pos)
+            ex_dev = Vector{T}(undef, n_ex)
+            x_next = Vector{T}(undef, nx)
+            for t in 1:T_periods
+                y_t = _evaluate_policy(sol, x_state, warned)
+                @inbounds for i in 1:n
+                    levels[t, i] = y_t[i]
+                end
+                if t < T_periods
+                    @inbounds for (r, ii) in enumerate(part.endo_pos)
+                        x_next[ii] = clamp(y_t[part.endo_idx[r]], bounds[ii, 1], bounds[ii, 2])
+                    end
+                    @inbounds for r in 1:n_ex
+                        ex_dev[r] = x_state[part.exog_pos[r]] - ss[part.exog_idx[r]]
+                    end
+                    @inbounds for r in 1:n_ex
+                        ii = part.exog_pos[r]
+                        si = part.exog_idx[r]
+                        val = ss[si]
+                        for c in 1:n_ex
+                            val += Phi_exog[r, c] * ex_dev[c]
+                        end
+                        for k in 1:n_eps
+                            val += impact[si, k] * e[t + 1, k]
+                        end
+                        x_next[ii] = clamp(val, bounds[ii, 1], bounds[ii, 2])
+                    end
+                    copyto!(x_state, x_next)
+                end
+            end
+        else
+            for t in 1:T_periods
+                y_t = _evaluate_policy(sol, x_state, warned)
+                @inbounds for i in 1:n
+                    levels[t, i] = y_t[i]
+                end
+                @inbounds for (ii, si) in enumerate(state_idx)
+                    val = y_t[si]
+                    for k in 1:n_eps
+                        val += impact[si, k] * e[t, k]
+                    end
+                    x_state[ii] = clamp(val, bounds[ii, 1], bounds[ii, 2])
+                end
             end
         end
+        return levels
+    end
 
-        # Clamp to state bounds for stability
-        for d in 1:nx
-            x_next[d] = clamp(x_next[d], sol.state_bounds[d, 1], sol.state_bounds[d, 2])
+    # :projection / :pfi — zero-shock lagged-state policy y_t = g(x_{t-1}) + impact * e_t (#1061)
+    x_state = copy(ss[state_idx])
+    for t in 1:T_periods
+        y_t = _evaluate_policy(sol, x_state, warned)
+        @inbounds for i in 1:n
+            val = y_t[i]
+            for k in 1:n_eps
+                val += impact[i, k] * e[t, k]
+            end
+            y_t[i] = val
+            levels[t, i] = val
         end
-
-        x_state = x_next
+        @inbounds for (ii, si) in enumerate(state_idx)
+            x_state[ii] = clamp(y_t[si], bounds[ii, 1], bounds[ii, 2])
+        end
     end
 
     return levels
@@ -257,20 +332,20 @@ end
     irf(sol::ProjectionSolution{T}, horizon::Int; kwargs...) -> ImpulseResponse{T}
 
 Generalized IRF (Koop-Pesaran-Potter). For each shock and replication, draw a SHARED future
-shock path and simulate a baseline and an impulse-shocked path over it; the impulse is applied
-to the INITIAL state (`impact[·,j]·shock_size`, preserving the h=0 convention) and the two
-paths share the same future shocks, so their difference isolates the impulse on the nonlinear
-policy. Averaging over `n_sim` replications gives the GIRF. For a linear policy the shared
-future shocks cancel exactly and the GIRF reduces to the deterministic IRF.
+shock path `e[2:horizon, :]` and simulate a baseline path (`e[1, :] = 0`) and an impulse-shocked
+path (`e[1, j] = shock_size`) over it, so horizon `h = 1` is deterministic and matches the
+exact contemporaneous impact `impact[:, j] * shock_size` on linear models (including `ρ = 0`).
+Averaging over `n_sim` replications gives the GIRF; for a linear policy the shared
+future shocks cancel identically and the GIRF reduces to the analytical `DSGESolution` IRF.
 
 # Arguments
-- `sol`: projection solution from Chebyshev collocation
+- `sol`: projection, PFI, or VFI solution
 - `horizon`: number of IRF periods
 
 # Keyword Arguments
 - `n_sim::Int=500`: number of GIRF replications to average
 - `shock_size::Real=1.0`: impulse size in standard deviations
-- `ci_type::Symbol=:none`: confidence interval type (bands are zero unless `:none`)
+- `ci_method::Symbol=:none`: confidence interval type (bands are zero unless `:none`)
 - `rng`: random number generator; results are reproducible for a fixed `rng`
 """
 function irf(sol::ProjectionSolution{T}, horizon::Int;
@@ -282,59 +357,143 @@ function irf(sol::ProjectionSolution{T}, horizon::Int;
     n_eps = nshocks(sol)
     nx = nstates(sol)
     ss = sol.steady_state
-
-    # Cached first-order shock-impact matrix (companion-QZ); no per-call re-solve (#225, #211).
+    state_idx = sol.state_indices
+    bounds = sol.state_bounds
     impact = sol.impact
 
     point_irf = zeros(T, horizon, n, n_eps)
     base_seed = rand(rng, UInt64)          # one entropy draw ⇒ reproducible per (shock, rep)
-
-    # Simulate the policy `horizon` periods from initial state `x0`, propagating the shared
-    # future shocks `e` through the linear impact rows (mirrors `simulate`).
-    function _girf_path(x0, e, local_warned)
-        x = copy(x0)
-        path = zeros(T, horizon, n)
-        for t in 1:horizon
-            y = _evaluate_policy(sol, x, local_warned)
-            path[t, :] = y
-            x = y[sol.state_indices]
-            for (ii, si) in enumerate(sol.state_indices), k in 1:n_eps
-                x[ii] += impact[si, k] * e[t, k]
-            end
-            for d in 1:nx
-                x[d] = clamp(x[d], sol.state_bounds[d, 1], sol.state_bounds[d, 2])
-            end
-        end
-        path
-    end
-
     warned = Threads.Atomic{Bool}(false)
+    shock_size_T = T(shock_size)
 
-    for j in 1:n_eps
-        diffs = Vector{Matrix{T}}(undef, n_sim)
-        let j = j
-            _parallel_for(n_sim) do s
-                rep_rng = Random.Xoshiro(hash((j, s, base_seed)))
-                e = randn(rep_rng, T, horizon, n_eps)   # shared future shocks for this replication
+    if sol.method === :vfi
+        part, Phi_exog = _vfi_exog_transition(sol)
+        has_exog = !isempty(part.exog_pos)
+        n_ex = length(part.exog_pos)
 
-                x_base = copy(ss[sol.state_indices])
-                # Impulse to shock j on the INITIAL state (h=0 convention), same future shocks.
-                x_shock = copy(ss[sol.state_indices])
-                for (ii, si) in enumerate(sol.state_indices)
-                    x_shock[ii] += impact[si, j] * T(shock_size)
+        function _girf_path_vfi(x0::Vector{T}, e_mat::Matrix{T}, local_warned)
+            x = copy(x0)
+            path = zeros(T, horizon, n)
+            ex_dev = Vector{T}(undef, n_ex)
+            x_next = Vector{T}(undef, nx)
+            for t in 1:horizon
+                y = _evaluate_policy(sol, x, local_warned)
+                @inbounds for i in 1:n
+                    path[t, i] = y[i]
                 end
-                for d in 1:nx
-                    x_shock[d] = clamp(x_shock[d], sol.state_bounds[d, 1], sol.state_bounds[d, 2])
+                if t < horizon
+                    if has_exog
+                        @inbounds for (r, ii) in enumerate(part.endo_pos)
+                            x_next[ii] = clamp(y[part.endo_idx[r]], bounds[ii, 1], bounds[ii, 2])
+                        end
+                        @inbounds for r in 1:n_ex
+                            ex_dev[r] = x[part.exog_pos[r]] - ss[part.exog_idx[r]]
+                        end
+                        @inbounds for r in 1:n_ex
+                            ii = part.exog_pos[r]
+                            si = part.exog_idx[r]
+                            val = ss[si]
+                            for c in 1:n_ex
+                                val += Phi_exog[r, c] * ex_dev[c]
+                            end
+                            for k in 1:n_eps
+                                val += impact[si, k] * e_mat[t + 1, k]
+                            end
+                            x_next[ii] = clamp(val, bounds[ii, 1], bounds[ii, 2])
+                        end
+                        copyto!(x, x_next)
+                    else
+                        @inbounds for (ii, si) in enumerate(state_idx)
+                            val = y[si]
+                            for k in 1:n_eps
+                                val += impact[si, k] * e_mat[t + 1, k]
+                            end
+                            x[ii] = clamp(val, bounds[ii, 1], bounds[ii, 2])
+                        end
+                    end
                 end
-
-                diffs[s] = _girf_path(x_shock, e, warned) .- _girf_path(x_base, e, warned)
             end
+            return path
         end
-        irf_sum = zeros(T, horizon, n)
-        for s in 1:n_sim
-            irf_sum .+= diffs[s]
+
+        for j in 1:n_eps
+            diffs = Vector{Matrix{T}}(undef, n_sim)
+            x_base0 = copy(ss[state_idx])
+            x_shock0 = copy(ss[state_idx])
+            if has_exog
+                @inbounds for (r, ii) in enumerate(part.exog_pos)
+                    si = part.exog_idx[r]
+                    x_shock0[ii] = clamp(x_shock0[ii] + impact[si, j] * shock_size_T,
+                                         bounds[ii, 1], bounds[ii, 2])
+                end
+            else
+                @inbounds for (ii, si) in enumerate(state_idx)
+                    x_shock0[ii] = clamp(x_shock0[ii] + impact[si, j] * shock_size_T,
+                                         bounds[ii, 1], bounds[ii, 2])
+                end
+            end
+            let j = j, x_base0 = x_base0, x_shock0 = x_shock0, diffs = diffs,
+                base_seed = base_seed, horizon = horizon, n_eps = n_eps,
+                warned = warned, _girf_path_vfi = _girf_path_vfi
+                _parallel_for(n_sim) do s
+                    rep_rng = Random.Xoshiro(hash((j, s, base_seed)))
+                    e = randn(rep_rng, T, horizon, n_eps)
+                    horizon >= 1 && (e[1, :] .= zero(T))
+                    diffs[s] = _girf_path_vfi(x_shock0, e, warned) .- _girf_path_vfi(x_base0, e, warned)
+                end
+            end
+            irf_sum = zeros(T, horizon, n)
+            for s in 1:n_sim
+                irf_sum .+= diffs[s]
+            end
+            point_irf[:, :, j] = irf_sum ./ n_sim
         end
-        point_irf[:, :, j] = irf_sum ./ n_sim
+    else
+        # :projection / :pfi — y_t = g(x_{t-1}) + impact * e_t; deterministic impact at t = 1 (#1061)
+        function _girf_path_proj(e_mat::Matrix{T}, local_warned)
+            x = copy(ss[state_idx])
+            path = zeros(T, horizon, n)
+            for t in 1:horizon
+                y = _evaluate_policy(sol, x, local_warned)
+                @inbounds for i in 1:n
+                    val = y[i]
+                    for k in 1:n_eps
+                        val += impact[i, k] * e_mat[t, k]
+                    end
+                    y[i] = val
+                    path[t, i] = val
+                end
+                @inbounds for (ii, si) in enumerate(state_idx)
+                    x[ii] = clamp(y[si], bounds[ii, 1], bounds[ii, 2])
+                end
+            end
+            return path
+        end
+
+        for j in 1:n_eps
+            diffs = Vector{Matrix{T}}(undef, n_sim)
+            let j = j, diffs = diffs, base_seed = base_seed, horizon = horizon,
+                n_eps = n_eps, shock_size_T = shock_size_T, warned = warned,
+                _girf_path_proj = _girf_path_proj
+                _parallel_for(n_sim) do s
+                    rep_rng = Random.Xoshiro(hash((j, s, base_seed)))
+                    e_base = randn(rep_rng, T, horizon, n_eps)
+                    if horizon >= 1
+                        e_base[1, :] .= zero(T)   # h = 1 deterministic (no random shock at t = 1)
+                    end
+                    e_shock = copy(e_base)
+                    if horizon >= 1
+                        e_shock[1, j] += shock_size_T
+                    end
+                    diffs[s] = _girf_path_proj(e_shock, warned) .- _girf_path_proj(e_base, warned)
+                end
+            end
+            irf_sum = zeros(T, horizon, n)
+            for s in 1:n_sim
+                irf_sum .+= diffs[s]
+            end
+            point_irf[:, :, j] = irf_sum ./ n_sim
+        end
     end
 
     var_names = sol.spec.varnames

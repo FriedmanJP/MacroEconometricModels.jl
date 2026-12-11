@@ -274,69 +274,113 @@ end
 # =============================================================================
 
 """
-    _anderson_accelerate(history, residuals, m) -> Vector{T}
+    _anderson_accelerate(history, residuals, m; beta=1.0, cond_max=1e10, safeguard_factor=10.0) -> Vector{T}
 
-Compute an Anderson-accelerated iterate from the last `m` iterates.
+Compute a safeguarded thin-QR Anderson-accelerated iterate from the last `m` iterates
+(Walker & Ni 2011; Pollock et al. 2019).
+
 Given iterates `x_k` and residuals `r_k = g(x_k) - x_k`, solves
-`min ‖Σ αᵢ rᵢ‖² s.t. Σ αᵢ = 1` and returns `x_new = Σ αᵢ (xᵢ + rᵢ)`.
+`min ‖r_last - DR · γ‖₂` via thin QR factorization of `DR` (avoiding normal-equation
+condition squaring `DR' * DR`), dropping oldest columns whenever the condition estimate
+of `R` exceeds `cond_max`, and returns `x_new = Σ αᵢ (xᵢ + β rᵢ)` with fallback to the
+damped Picard step `x_last + β r_last` if weights are ill-behaved or non-finite.
 """
 function _anderson_accelerate(
     history::Vector{Vector{T}},
     residuals::Vector{Vector{T}},
-    m::Int,
+    m::Int;
+    beta::Real=one(T),
+    cond_max::Real=T(1e10),
+    safeguard_factor::Real=T(10),
 ) where {T<:AbstractFloat}
     n_hist = length(history)
     m_eff = min(m, n_hist)
+    β = T(beta)
 
+    picard = history[end] .+ β .* residuals[end]
     if m_eff <= 1
-        return history[end] .+ residuals[end]
+        return picard
     end
 
     start_idx = n_hist - m_eff + 1
-    R = hcat(residuals[start_idx:end]...)
     r_last = residuals[end]
+    n_dim = length(r_last)
 
     if m_eff == 2
-        dr = R[:, 2] .- R[:, 1]
+        dr = residuals[end] .- residuals[start_idx]
         dr_norm_sq = dot(dr, dr)
-        if dr_norm_sq < eps(T)
-            return history[end] .+ r_last
+        if !isfinite(dr_norm_sq) || dr_norm_sq <= eps(T) * max(dot(r_last, r_last), one(T))
+            return picard
         end
         gamma1 = dot(dr, r_last) / dr_norm_sq
         alpha = T[gamma1, one(T) - gamma1]
+        if !all(isfinite, alpha) || sum(abs, alpha) > T(safeguard_factor) * T(2)
+            return picard
+        end
     else
-        n_col = m_eff - 1
-        n_dim = length(r_last)
-        DR = zeros(T, n_dim, n_col)
-        for j in 1:n_col
-            DR[:, j] = R[:, j + 1] .- R[:, j]
+        # Build difference matrix DR[:, j] = r_{j+1} - r_j and solve via thin QR,
+        # dropping oldest columns while cond(R) > cond_max (Walker & Ni 2011).
+        cmax = T(cond_max)
+        local alpha::Vector{T}
+        solved = false
+        while m_eff >= 2
+            n_col = m_eff - 1
+            DR = Matrix{T}(undef, n_dim, n_col)
+            @inbounds for j in 1:n_col
+                r_prev = residuals[start_idx + j - 1]
+                r_next = residuals[start_idx + j]
+                for i in 1:n_dim
+                    DR[i, j] = r_next[i] - r_prev[i]
+                end
+            end
+
+            F = qr(DR)
+            R_mat = F.R
+            n_diag = min(size(R_mat, 1), size(R_mat, 2))
+            if n_diag == n_col && n_diag > 0
+                dmax = zero(T)
+                dmin = T(Inf)
+                @inbounds for i in 1:n_diag
+                    av = abs(R_mat[i, i])
+                    av > dmax && (dmax = av)
+                    av < dmin && (dmin = av)
+                end
+                if isfinite(dmax) && dmax > eps(T) && dmin * cmax >= dmax
+                    qtr = Matrix{T}(F.Q)' * r_last
+                    gamma = UpperTriangular(R_mat[1:n_col, 1:n_col]) \ qtr[1:n_col]
+                    if all(isfinite, gamma)
+                        alpha = Vector{T}(undef, m_eff)
+                        alpha[1] = gamma[1]
+                        @inbounds for j in 2:n_col
+                            alpha[j] = gamma[j] - gamma[j - 1]
+                        end
+                        alpha[m_eff] = one(T) - gamma[n_col]
+                        if all(isfinite, alpha) && sum(abs, alpha) <= T(safeguard_factor) * T(m_eff)
+                            solved = true
+                            break
+                        end
+                    end
+                end
+            end
+            # Drop oldest column and retry with a smaller well-conditioned window
+            start_idx += 1
+            m_eff -= 1
         end
-
-        DRtDR = DR' * DR
-        DRtr = DR' * r_last
-
-        reg = max(eps(T) * T(1e4), eps(T) * norm(DRtDR))
-        for i in 1:n_col
-            DRtDR[i, i] += reg
-        end
-
-        gamma = DRtDR \ DRtr
-
-        alpha = zeros(T, m_eff)
-        alpha[1] = gamma[1]
-        for j in 2:n_col
-            alpha[j] = gamma[j] - gamma[j - 1]
-        end
-        alpha[m_eff] = one(T) - gamma[n_col]
+        solved || return picard
     end
 
-    x_new = zeros(T, length(r_last))
-    for j in 1:m_eff
+    x_new = zeros(T, n_dim)
+    @inbounds for j in 1:m_eff
         idx = start_idx + j - 1
-        x_new .+= alpha[j] .* (history[idx] .+ residuals[idx])
+        aj = alpha[j]
+        hj = history[idx]
+        rj = residuals[idx]
+        for i in 1:n_dim
+            x_new[i] += aj * (hj[i] + β * rj[i])
+        end
     end
 
-    return x_new
+    return all(isfinite, x_new) ? x_new : picard
 end
 
 # =============================================================================

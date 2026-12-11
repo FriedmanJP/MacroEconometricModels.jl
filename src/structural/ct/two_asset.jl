@@ -17,11 +17,13 @@ mechanism). The household solves
     ρ V(b,a,z) = max_{c,d} u(c)
                  + V_b·(w z − τ + r_b b − d − χ(d,a) − c)
                  + V_a·(r_a a + d)
-                 + Σ_{z'} λ_{z→z'}[V(b,a,z') − V(b,a,z)]
+                 + Σ_{z'} Q_{z,z'} V(b,a,z')
 
 with first-order conditions `c = (V_b)^{-1/σ}` and `∂χ/∂d = V_a/V_b − 1`. The stationary
-joint density of `(b, a, z)` solves the Kolmogorov-Forward equation `Aᵀ g = 0`, sharing the
-generator `A` with the HJB.
+cell probability mass `m` of `(b, a, z)` solves the Kolmogorov-Forward equation `Aᵀ m = 0`
+(`Σ m = 1`), sharing the generator `A` with the HJB, and the density is recovered as
+`g = m ./ (bdelta ⊗ adelta)` so `g[i,j,k] * bdelta[i] * adelta[j] == m[i,j,k]` on arbitrary
+non-uniform power grids.
 
 Two adjustment-cost specifications are available (`cost=`):
 
@@ -29,12 +31,12 @@ Two adjustment-cost specifications are available (`cost=`):
   Smooth ⇒ **no inaction region**: every household with `V_a ≠ V_b` adjusts, so the model
   cannot generate wealthy hand-to-mouth households.
 - `:kinked` — the KMV linear-plus-quadratic `χ(d,a) = χ₀|d| + (χ₁/2)(d/ā)² ā`, with
-  `ā = a + a_kink`. The `|d|` term makes the cost non-differentiable at `d = 0`, so the
+  `ā = max(a, a_kink)`. The `|d|` term makes the cost non-differentiable at `d = 0`, so the
   first-order condition holds only outside a band and the deposit policy is
 
-      d = ā(V_a/V_b − 1 − χ₀)/χ₁   if V_a/V_b − 1 >  χ₀   (deposit)
-      d = ā(V_a/V_b − 1 + χ₀)/χ₁   if V_a/V_b − 1 < −χ₀   (withdrawal)
-      d = 0                        otherwise               (INACTION)
+      d =  χ₁(V_a/V_b − 1 − χ₀)^{1/χ₂} ā   if V_a/V_b − 1 >  χ₀   (deposit)
+      d = −χ₁(1 − V_a/V_b − χ₀)^{1/χ₂} ā   if V_a/V_b − 1 < −χ₀   (withdrawal)
+      d = 0                                  otherwise               (INACTION)
 
   The kink is resolved, not smoothed: the sign of the candidate deposit selects the upwind
   direction in `a`, and when neither sign condition holds the household is inactive. The
@@ -78,7 +80,7 @@ Solve stationary equilibrium directly via [`ct_two_asset_ge`](@ref) or
 - `r_b::T`: return on the liquid asset.
 - `chi::T`: quadratic adjustment-cost scale (`cost === :quadratic`).
 - `w::T`: wage rate.
-- `income::CTPoissonIncome{T}`: two-state Poisson labor-productivity process.
+- `income::CTPoissonIncome{T}`: `n_y`-state (`n_y ≥ 2`) continuous-time Markov labor-productivity process.
 - `b_max::T`: upper bound of the liquid asset grid `[0, b_max]`.
 - `a_max::T`: upper bound of the illiquid asset grid `[0, a_max]`.
 - `Ib::Int`: number of liquid asset grid points.
@@ -87,7 +89,7 @@ Solve stationary equilibrium directly via [`ct_two_asset_ge`](@ref) or
 - `chi0::T`: linear kinked adjustment-cost parameter (`cost === :kinked`).
 - `chi1::T`: convex scale parameter of the kinked adjustment cost (`cost === :kinked`).
 - `chi2::T`: convex exponent parameter of the kinked adjustment cost (`cost === :kinked`).
-- `a_kink::T`: illiquid-asset regularization offset `ā = a + a_kink` (`cost === :kinked`).
+- `a_kink::T`: illiquid-asset regularization offset `ā = max(a, a_kink)` (`cost === :kinked`).
 - `dmax::T`: maximum absolute deposit rate cap for numerical stability.
 - `a_power::T`: power-grid curvature exponent in `(0, 1]` for the illiquid grid (`1` is uniform).
 - `b_power::T`: power-grid curvature exponent in `(0, 1]` for the liquid grid (`1` is uniform).
@@ -104,8 +106,8 @@ Solve stationary equilibrium directly via [`ct_two_asset_ge`](@ref) or
 - `r_b::Real=0.02`: liquid asset return.
 - `chi::Real=2.0`: quadratic adjustment-cost parameter.
 - `w::Real=1.0`: wage rate.
-- `z::AbstractVector=[0.8, 1.2]`: two-state labor productivity levels passed to [`CTPoissonIncome`](@ref).
-- `lambda::AbstractVector=[0.5, 0.5]`: two-state Poisson switching intensities passed to [`CTPoissonIncome`](@ref).
+- `z::AbstractVector=[0.8, 1.2]`: labor productivity levels (`n_y ≥ 2`) passed to [`CTPoissonIncome`](@ref).
+- `lambda::AbstractVecOrMat=[0.5, 0.5]`: length-`n_y` Poisson exit intensities or `n_y × n_y` intensity matrix `Q` passed to [`CTPoissonIncome`](@ref).
 - `b_max::Real=20.0`: upper liquid grid bound.
 - `a_max::Real=20.0`: upper illiquid grid bound.
 - `Ib::Int=40`: number of liquid grid points.
@@ -153,7 +155,7 @@ end
 
 function CTTwoAsset(; sigma::Real=2.0, rho::Real=0.06, r_a::Real=0.05, r_b::Real=0.02,
                       chi::Real=2.0, w::Real=1.0, z::AbstractVector=[0.8, 1.2],
-                      lambda::AbstractVector=[0.5, 0.5],
+                      lambda::AbstractVecOrMat=[0.5, 0.5],
                       b_max::Real=20.0, a_max::Real=20.0, Ib::Int=40, Ia::Int=40,
                       cost::Symbol=:quadratic, chi0::Real=0.04383, chi1::Real=0.48236,
                       chi2::Real=0.40176, a_kink::Real=0.0219, dmax::Real=0.0,
@@ -180,7 +182,9 @@ function CTTwoAsset(; sigma::Real=2.0, rho::Real=0.06, r_a::Real=0.05, r_b::Real
                      typeof(chi0), typeof(chi1), typeof(chi2), typeof(a_kink), typeof(dmax),
                      typeof(a_power), typeof(b_power), typeof(tau),
                      typeof(alpha), typeof(delta), typeof(Z), typeof(B_supply), Float64)
-    inc = CTPoissonIncome{T}(collect(T, z), collect(T, lambda))
+    inc = lambda isa AbstractMatrix ?
+        CTPoissonIncome{T}(collect(T, z), Matrix{T}(lambda)) :
+        CTPoissonIncome{T}(collect(T, z), collect(T, lambda))
     return CTTwoAsset{T}(T(sigma), T(rho), T(r_a), T(r_b), T(chi), T(w), inc,
                           T(b_max), T(a_max), Ib, Ia, cost, T(chi0), T(chi1), T(chi2),
                           T(a_kink), T(dmax > 0 ? dmax : a_max + b_max),
@@ -214,13 +218,6 @@ inactive — the band that generates wealthy hand-to-mouth households.
 @inline function _ct2_deposit(m::CTTwoAsset{T}, R::T, a_eff::T) where {T<:AbstractFloat}
     x = R - one(T)
     if m.cost === :kinked
-        # KMV `adjcostfn1inv`: the inverse marginal adjustment cost. The band
-        # -chi0 <= x <= chi0 has NO solution to the FOC, so the deposit is exactly zero —
-        # this is the inaction region, resolved rather than smoothed.
-        # KMV cap the deposit at `dmax` ("maximum deposit rate, for numerical stability
-        # while converging"). It matters: the inverse exponent is 1/chi2 = 2.49 at their
-        # calibration, so a locally flat V_b (hence a large V_a/V_b) sends the raw FOC
-        # deposit to ~1e9 and destroys the next HJB iterate.
         if x > m.chi0
             return min(m.chi1 * (x - m.chi0)^(one(T) / m.chi2) * a_eff, m.dmax)
         elseif x < -m.chi0
@@ -241,8 +238,6 @@ Adjustment cost paid on a deposit `d` at illiquid holdings `a`.
 @inline function _ct2_adj_cost(m::CTTwoAsset{T}, d::T, a_eff::T) where {T<:AbstractFloat}
     d == zero(T) && return zero(T)
     if m.cost === :kinked
-        # KMV `adjcostfn`: chi0*|x| + |x|^(1+chi2) * chi1^(-chi2) / (1+chi2), scaled by a_eff,
-        # where x = d / a_eff is the deposit RATE.
         x = abs(d) / a_eff
         return (m.chi0 * x + x^(one(T) + m.chi2) * m.chi1^(-m.chi2) / (one(T) + m.chi2)) * a_eff
     else
@@ -256,24 +251,24 @@ end
 Stationary partial-equilibrium solution of a continuous-time two-asset household model.
 
 `hjb_converged` is `true` only when **both** the HJB and the stationary KFE converged;
-`kfe_residual` reports the true stationarity residual `‖Aᵀg‖_∞` and `hjb_iterations` the
-number of implicit HJB steps taken, so a non-converged solve is diagnosable rather than
-silent.
+`kfe_residual` reports the true discrete mass stationarity residual `‖Aᵀm‖_∞` and
+`hjb_iterations` the number of implicit HJB steps taken, so a non-converged solve is
+diagnosable rather than silent.
 
 # Fields
 - `b::Vector{T}`: liquid asset grid (`Ib` points).
 - `a::Vector{T}`: illiquid asset grid (`Ia` points).
-- `V::Array{T,3}`: value function on `(b, a, z)` (`Ib × Ia × 2`).
-- `c::Array{T,3}`: consumption policy (`Ib × Ia × 2`).
-- `d::Array{T,3}`: illiquid deposit/withdrawal policy (`Ib × Ia × 2`).
-- `sb::Array{T,3}`: liquid asset saving drift (`Ib × Ia × 2`).
-- `sa::Array{T,3}`: illiquid asset saving drift (`Ib × Ia × 2`).
-- `g::Array{T,3}`: stationary joint density (`Ib × Ia × 2`).
+- `V::Array{T,3}`: value function on `(b, a, z)` (`Ib × Ia × n_y`).
+- `c::Array{T,3}`: consumption policy (`Ib × Ia × n_y`).
+- `d::Array{T,3}`: illiquid deposit/withdrawal policy (`Ib × Ia × n_y`).
+- `sb::Array{T,3}`: liquid asset saving drift (`Ib × Ia × n_y`).
+- `sa::Array{T,3}`: illiquid asset saving drift (`Ib × Ia × n_y`).
+- `g::Array{T,3}`: stationary joint density (`Ib × Ia × n_y`), satisfying `g[i,j,k] * bdelta[i] * adelta[j] == m[i,j,k]`.
 - `B::T`: aggregate liquid wealth holdings.
 - `A::T`: aggregate illiquid wealth holdings.
-- `gen::SparseMatrixCSC{T,Int}`: sparse infinitesimal generator (`2·Ib·Ia × 2·Ib·Ia`).
+- `gen::SparseMatrixCSC{T,Int}`: sparse infinitesimal generator (`(n_y·Ib·Ia) × (n_y·Ib·Ia)`).
 - `hjb_converged::Bool`: combined HJB and KFE convergence flag.
-- `kfe_residual::T`: stationarity residual `‖Aᵀg‖_∞` (keyword default `T(NaN)`).
+- `kfe_residual::T`: stationarity residual `‖Aᵀm‖_∞` (keyword default `T(NaN)`).
 - `hjb_iterations::Int`: number of implicit HJB iterations performed (keyword default `0`).
 - `bdelta::Vector{T}`: quadrature weights along the liquid grid `b`.
 - `adelta::Vector{T}`: quadrature weights along the illiquid grid `a`.
@@ -316,17 +311,29 @@ end
 # Linear index for (i_b, j_a, k_z), column-major: b fastest, then a, then z.
 @inline _idx2(i, j, k, Ib, Ia) = i + (j - 1) * Ib + (k - 1) * Ib * Ia
 
-# Income switching block for the two-asset state space (2·Ib·Ia square).
+# Income switching block for the two-asset state space ((n_y·Ib·Ia) square).
 function _ct2_aswitch(m::CTTwoAsset{T}) where {T<:AbstractFloat}
-    Ib = m.Ib; Ia = m.Ia; la = m.income.lambda
-    n = 2 * Ib * Ia
+    Ib = m.Ib; Ia = m.Ia
+    Q = m.income.Q
+    n_y = length(m.income.z)
+    n_ba = Ib * Ia
+    n = n_y * n_ba
     rows = Int[]; cols = Int[]; vals = T[]
-    for j in 1:Ia, i in 1:Ib
-        k1 = _idx2(i, j, 1, Ib, Ia); k2 = _idx2(i, j, 2, Ib, Ia)
-        push!(rows, k1); push!(cols, k1); push!(vals, -la[1])
-        push!(rows, k1); push!(cols, k2); push!(vals, la[1])
-        push!(rows, k2); push!(cols, k2); push!(vals, -la[2])
-        push!(rows, k2); push!(cols, k1); push!(vals, la[2])
+    sizehint!(rows, n_y * n_y * n_ba)
+    sizehint!(cols, n_y * n_y * n_ba)
+    sizehint!(vals, n_y * n_y * n_ba)
+    @inbounds for k in 1:n_y
+        off_k = (k - 1) * n_ba
+        for kp in 1:n_y
+            q = Q[k, kp]
+            q == zero(T) && continue
+            off_kp = (kp - 1) * n_ba
+            for idx_ba in 1:n_ba
+                push!(rows, off_k + idx_ba)
+                push!(cols, off_kp + idx_ba)
+                push!(vals, q)
+            end
+        end
     end
     return sparse(rows, cols, vals, n, n)
 end
@@ -358,7 +365,7 @@ end
 
 Node spacings `dg[i] = g[i+1] - g[i]` (length `n-1`) and the trapezoidal integration weights
 `delta` (length `n`) attached to each node, matching KMV's `dagrid`/`adelta`. On a uniform
-grid `delta` is constant at the step, so every mass integral reduces to the old `db*da` form.
+grid `delta` is constant at the step in the interior and half-width at the boundaries.
 """
 function _ct2_deltas(g::Vector{T}) where {T<:AbstractFloat}
     n = length(g)
@@ -379,6 +386,14 @@ Illiquid scale in the KMV adjustment cost, `ā = max(κ₃, a)` (their `max(kapp
 keeps the deposit *rate* `d/ā` finite at the borrowing constraint.
 """
 @inline _ct2_adj_scale(m::CTTwoAsset{T}, a::T) where {T<:AbstractFloat} = max(a, m.a_kink)
+
+# Consistent liquid return bounds: r_b ∈ [-rho, min(r_a - 1e-4, rho - 1e-4)],
+# always maintaining r_b < r_a strictly even if r_a dips below -rho.
+@inline function _ct2_rb_bounds(rho::T, r_a::T) where {T<:AbstractFloat}
+    hi = min(r_a - T(1e-4), rho - T(1e-4))
+    lo = min(-rho, hi - T(1e-4))
+    return lo, hi
+end
 
 """
     _ct2_policy_and_generator(m, V, b, a, dbg, dag, Aswitch) → (c, d, sb, sa, A)
@@ -411,26 +426,22 @@ The scheme makes **two separate** upwind decisions, each with its own Hamiltonia
 
    At most one is admissible; if none is, `d = 0`.
 
-Comparing *full* Hamiltonians for the deposit (mixing in `u(c)` and the saving term) is what
-made earlier attempts oscillate: it compares objectives built from different derivative
-approximations, and the winner then flips with tiny changes in `V`.
-
 Finally `s_b = s − d − χ(d,a)` and `s_a = r_a·a + d`. The generator is upwinded on those
 drift signs with reflecting boundaries, so every row sums to zero and mass is conserved.
 """
-function _ct2_policy_and_generator(m::CTTwoAsset{T}, V::Array{T,3}, b::Vector{T},
+function _ct2_policy_and_generator(m::CTTwoAsset{T}, V::AbstractArray{T,3}, b::Vector{T},
                                     a::Vector{T}, dbg::Vector{T}, dag::Vector{T},
                                     Aswitch::SparseMatrixCSC{T,Int}) where {T<:AbstractFloat}
     Ib = m.Ib; Ia = m.Ia; z = m.income.z; σ = m.sigma
-    n = 2 * Ib * Ia
-    c = zeros(T, Ib, Ia, 2); d = zeros(T, Ib, Ia, 2)
-    sb = zeros(T, Ib, Ia, 2); sa = zeros(T, Ib, Ia, 2)
-    rows = Int[]; cols = Int[]; vals = T[]
+    n_y = length(z)
+    n = n_y * Ib * Ia
+    c = zeros(T, Ib, Ia, n_y); d = zeros(T, Ib, Ia, n_y)
+    sb = zeros(T, Ib, Ia, n_y); sa = zeros(T, Ib, Ia, n_y)
 
     c_min = T(1e-10)
     NEG = T(-1e12)
 
-    n_slices = 2 * Ia
+    n_slices = n_y * Ia
     rows_slices = [Int[] for _ in 1:n_slices]
     cols_slices = [Int[] for _ in 1:n_slices]
     vals_slices = [T[] for _ in 1:n_slices]
@@ -560,10 +571,12 @@ end
 
 Solve the two-asset household problem at the given returns/wage and compute the stationary
 joint distribution. The HJB is iterated by the implicit upwind scheme; the stationary
-density solves `Aᵀ g = 0` with `∫ g = 1`. Returns the value, policies, distribution,
-aggregate liquid (`B`) and illiquid (`A`) holdings, and the generator.
+cell probability mass solves `Aᵀ m = 0` with `Σ m = 1`, and the density is recovered as
+`g = m ./ (bdelta ⊗ adelta)` so `∫ g db da = Σ m = 1` exactly on both uniform and power
+grids. Returns the value, policies, distribution, aggregate liquid (`B`) and illiquid (`A`)
+holdings, and the generator.
 
-Pass `V_init` (an `Ib×Ia×2` array, e.g. the value function from a nearby price vector) to
+Pass `V_init` (an `Ib×Ia×n_y` array, e.g. the value function from a nearby price vector) to
 warm-start the HJB. The general-equilibrium loop uses this to cut the cost of re-solving the
 household block at each candidate price.
 
@@ -572,72 +585,73 @@ household block at each candidate price.
 - `tol::Real=1e-6`: sup-norm convergence tolerance on successive value iterates.
 - `Delta::Real=1000.0`: implicit HJB time step size.
 - `check_stationarity::Bool=true`: run [`ct_two_asset_stationarity`](@ref) before solving and warn on excessive illiquid ceiling mass afterward.
-- `V_init::Union{Nothing,AbstractArray}=nothing`: optional `Ib × Ia × 2` initial value function for warm starting.
+- `V_init::Union{Nothing,AbstractArray}=nothing`: optional `Ib × Ia × n_y` initial value function for warm starting.
 """
 function ct_two_asset_solve(m::CTTwoAsset{T}; max_iter::Int=200, tol::Real=1e-6,
                              Delta::Real=1000.0,
                              check_stationarity::Bool=true,
                              V_init::Union{Nothing,AbstractArray}=nothing) where {T<:AbstractFloat}
-    # #509: a calibration on the wrong side of the stationarity condition returns a grid
-    # artifact with converged = true. Say so before spending the solve, rather than letting
-    # the caller read a number that is really "where the grid ends".
     if check_stationarity
         st = ct_two_asset_stationarity(m)
         st.ok || @warn "ct_two_asset_solve: illiquid wealth diverges on this calibration; " *
                        "the stationary distribution will be an artifact of a_max. " * st.message
     end
     Ib = m.Ib; Ia = m.Ia; z = m.income.z; σ = m.sigma; ρ = m.rho
-    n = 2 * Ib * Ia
+    n_y = length(z)
+    n = n_y * Ib * Ia
     b = _ct2_power_grid(T, zero(T), m.b_max, Ib, m.b_power)
     a = _ct2_power_grid(T, zero(T), m.a_max, Ia, m.a_power)
     dbg, bdelta = _ct2_deltas(b)
     dag, adelta = _ct2_deltas(a)
-    # Mass weight per linear index, matching `_idx2` (b fastest, then a, then z).
-    wvec = zeros(T, n)
-    for kk in 1:2, jj in 1:Ia, ii in 1:Ib
+    # Cell area weight per linear index, matching `_idx2` (b fastest, then a, then z).
+    wvec = Vector{T}(undef, n)
+    @inbounds for kk in 1:n_y, jj in 1:Ia, ii in 1:Ib
         wvec[_idx2(ii, jj, kk, Ib, Ia)] = bdelta[ii] * adelta[jj]
     end
     Δ = T(Delta)
+    inv_Δ = one(T) / Δ
     Aswitch = _ct2_aswitch(m)
 
     # Initial guess: warm start, or consume liquid income plus both asset returns.
     V = if V_init !== nothing
-        size(V_init) == (Ib, Ia, 2) || throw(ArgumentError(
-            "ct_two_asset_solve: V_init must be $((Ib, Ia, 2)), got $(size(V_init))"))
+        size(V_init) == (Ib, Ia, n_y) || throw(ArgumentError(
+            "ct_two_asset_solve: V_init must be $((Ib, Ia, n_y)), got $(size(V_init))"))
         Array{T,3}(V_init)
     else
-        V0 = zeros(T, Ib, Ia, 2)
-        for k in 1:2, j in 1:Ia, i in 1:Ib
+        V0 = zeros(T, Ib, Ia, n_y)
+        @inbounds for k in 1:n_y, j in 1:Ia, i in 1:Ib
             flow = m.w * z[k] - m.tau + m.r_b * b[i] + m.r_a * a[j]
             V0[i, j, k] = _ct_u(max(flow, T(1e-10)), σ) / ρ
         end
         V0
     end
 
-    c = zeros(T, Ib, Ia, 2); d = similar(c); sb = similar(c); sa = similar(c)
+    c = zeros(T, Ib, Ia, n_y); d = similar(c); sb = similar(c); sa = similar(c)
     converged = false
     hjb_iters = 0
     F_hjb_ref = Ref{Any}(nothing)
     cp_hjb_ref = Ref{Vector{Int}}(Int[])
     rv_hjb_ref = Ref{Vector{Int}}(Int[])
     v_buf = Vector{T}(undef, n)
+    rhs = Vector{T}(undef, n)
     for it in 1:max_iter
         hjb_iters = it
         c, d, sb, sa, A = _ct2_policy_and_generator(m, V, b, a, dbg, dag, Aswitch)
-        u_vec = vec([_ct_u(c[i, j, k], σ) for i in 1:Ib, j in 1:Ia, k in 1:2])
-        B = (one(T) / Δ + ρ) * LinearAlgebra.I - A
+        @inbounds for k in 1:n_y, j in 1:Ia, i in 1:Ib
+            idx = _idx2(i, j, k, Ib, Ia)
+            rhs[idx] = _ct_u(c[i, j, k], σ) + V[i, j, k] * inv_Δ
+        end
+        B = (inv_Δ + ρ) * LinearAlgebra.I - A
         F_hjb = _sparse_lu_reuse!(F_hjb_ref, cp_hjb_ref, rv_hjb_ref, B)
-        LinearAlgebra.ldiv!(v_buf, F_hjb, u_vec .+ vec(V) ./ Δ)
-        V_new = reshape(copy(v_buf), Ib, Ia, 2)
-        dist = maximum(abs.(V_new - V))
-        V = V_new
-        # Strict sup-norm only (#558): on ceiling-pressed calibrations the upwind
-        # policy chatters at the illiquid-ceiling corner and ‖ΔV‖_∞ stalls well
-        # above tol while the aggregates are stable (the stationary distribution
-        # carries ~0 mass there). That is genuine pointwise non-convergence, so
-        # the flag must say so — read `kfe_residual` and aggregate stability
-        # alongside it. Per-iteration-change criteria (policy change, change of
-        # ‖ΔV‖) declare the chatter converged at a platform-dependent iteration.
+        LinearAlgebra.ldiv!(v_buf, F_hjb, rhs)
+        dist = zero(T)
+        @inbounds for k in 1:n_y, j in 1:Ia, i in 1:Ib
+            idx = _idx2(i, j, k, Ib, Ia)
+            vn = v_buf[idx]
+            dv = abs(vn - V[i, j, k])
+            dv > dist && (dist = dv)
+            V[i, j, k] = vn
+        end
         if dist < tol
             converged = true
             break
@@ -645,56 +659,54 @@ function ct_two_asset_solve(m::CTTwoAsset{T}; max_iter::Int=200, tol::Real=1e-6,
     end
     c, d, sb, sa, A = _ct2_policy_and_generator(m, V, b, a, dbg, dag, Aswitch)
 
-    # Stationary distribution via the implicit KFE iterated to stationarity. This avoids a
-    # near-singular direct solve of Aᵀ g = 0: (I − dt·Aᵀ) is strictly diagonally dominant
-    # (hence nonsingular), and iterating drives g to the dominant (stationary) eigenvector.
-    # Bk is invariant across KFE iterations — factorize once outside the loop (#992).
+    # Stationary cell probability mass via implicit KFE iterated to stationarity.
+    # Every row of A sums to zero (1ᵀ Aᵀ = 0), so (I - dt·Aᵀ) m^{n+1} = m^n conserves
+    # unweighted cell mass m (Σ m = 1), NOT density g (Achdou et al. 2022; KMV KFEquation.f90).
+    # Density is recovered once after convergence via g = m ./ wvec so g * wvec == m exactly.
     AT = copy(transpose(A))
-    dt_kfe = T(1e4)                                # large step ⟹ fast projection
-    Bk = LinearAlgebra.I - dt_kfe * AT             # nonsingular for any dt > 0
+    dt_kfe = T(1e4)
+    Bk = LinearAlgebra.I - dt_kfe * AT
     Fk = T === Float64 ? SparseArrays.lu(Bk) : LinearAlgebra.factorize(Bk)
-    g_vec = fill(one(T) / sum(wvec), n)            # uniform start, ∫ = 1
-    g_new = Vector{T}(undef, n)
+    m_vec = fill(one(T) / T(n), n)                 # uniform cell mass start, Σ m = 1
+    m_new = Vector{T}(undef, n)
     for _ in 1:5000
-        LinearAlgebra.ldiv!(g_new, Fk, g_vec)
+        LinearAlgebra.ldiv!(m_new, Fk, m_vec)
+        norm_m = zero(T)
         @inbounds for idx in 1:n
-            g_new[idx] = max(g_new[idx], zero(T))
+            v_i = max(m_new[idx], zero(T))
+            m_new[idx] = v_i
+            norm_m += v_i
         end
-        norm_g = zero(T)
-        @inbounds for idx in 1:n
-            norm_g += g_new[idx] * wvec[idx]
-        end
-        inv_norm = one(T) / norm_g
+        inv_norm = one(T) / norm_m
         delta = zero(T)
         @inbounds for idx in 1:n
-            val = g_new[idx] * inv_norm
-            g_new[idx] = val
-            d_i = abs(val - g_vec[idx])
+            val = m_new[idx] * inv_norm
+            m_new[idx] = val
+            d_i = abs(val - m_vec[idx])
             d_i > delta && (delta = d_i)
         end
-        g_vec, g_new = g_new, g_vec
+        m_vec, m_new = m_new, m_vec
         delta < T(1e-12) && break
     end
-    kfe_res = maximum(abs.(AT * g_vec))            # true stationarity residual ‖Aᵀg‖
+    kfe_res = maximum(abs, AT * m_vec)             # true stationarity residual ‖Aᵀm‖_∞
     converged = converged && (kfe_res < T(1e-6))
-    g = reshape(g_vec, Ib, Ia, 2)
 
-    # Aggregates.
+    # Recover density g = m ./ wvec so g[i,j,k] * bdelta[i] * adelta[j] == m[i,j,k] exactly.
+    g_vec = m_vec ./ wvec
+    g = reshape(g_vec, Ib, Ia, n_y)
+
+    # Aggregates: exact integration against cell mass m (no double-weighting by wvec).
     Bagg = zero(T); Aagg = zero(T)
-    for k in 1:2, j in 1:Ia, i in 1:Ib
-        w = bdelta[i] * adelta[j]
-        Bagg += b[i] * g[i, j, k] * w
-        Aagg += a[j] * g[i, j, k] * w
+    @inbounds for k in 1:n_y, j in 1:Ia, i in 1:Ib
+        m_ijk = m_vec[_idx2(i, j, k, Ib, Ia)]
+        Bagg += b[i] * m_ijk
+        Aagg += a[j] * m_ijk
     end
 
     sol = CTTwoAssetSolution{T}(b, a, V, c, d, sb, sa, g, Bagg, Aagg, A, converged;
                                 kfe_residual=kfe_res, hjb_iterations=hjb_iters,
                                 bdelta=bdelta, adelta=adelta)
 
-    # #559: the pre-solve stationarity check is necessary but not sufficient —
-    # a calibration can pass it and still pile stationary mass on the illiquid
-    # ceiling (a* just above a_max). Diagnose it from the solved distribution
-    # so the reported aggregate A is not silently "where the grid ends".
     if check_stationarity
         cm_ill = ceiling_mass(sol).illiquid
         cm_ill > T(0.05) && @warn "ct_two_asset_solve: $(round(100 * cm_ill; digits=1))% " *
@@ -762,12 +774,6 @@ and exists only under an adjustment cost with an **inaction region** — see `co
 Defaults put `b_threshold` at one liquid grid step and `a_threshold` at one illiquid grid
 step, i.e. "on the first grid cell". Supply explicit thresholds (e.g. a fraction of average
 income `w·E[z]`) for a calibration-based definition.
-
-# Examples
-```julia
-htm = hand_to_mouth(sol)
-htm.wealthy      # share with illiquid wealth and no liquid buffer
-```
 """
 function hand_to_mouth(s::CTTwoAssetSolution{T};
                        b_threshold::Union{Nothing,Real}=nothing,
@@ -806,7 +812,7 @@ function ceiling_mass(s::CTTwoAssetSolution{T}) where {T<:AbstractFloat}
 end
 
 """
-    ct_two_asset_stationarity(m::CTTwoAsset) → (ok, bound, a_star, message)
+    ct_two_asset_stationarity(m::CTTwoAsset) → (ok, bound, a_star, message, ceiling_mass)
 
 Check whether the calibration can support a **bounded** illiquid-wealth distribution.
 
@@ -818,7 +824,7 @@ specification. With `V_a/V_b ≥ 0` the largest withdrawal is the one at `V_a/V_
   `1/χ`, independent of how much illiquid wealth the household holds. A constant cannot
   offset a return that scales with `a`, so illiquid wealth diverges above
   `a* = 1/(χ·r_a)`; the model is usable only on a grid with `a_max < a*`.
-- `cost = :kinked` — `|d| = χ₁(|V_a/V_b − 1| − χ₀)^{1/χ₂}·(a + a_kink)`, capped at `dmax`.
+- `cost = :kinked` — `|d| = χ₁(|V_a/V_b − 1| − χ₀)^{1/χ₂}·max(a, a_kink)`, capped at `dmax`.
   The withdrawal **rate** is therefore bounded by `χ₁(1 − χ₀)^{1/χ₂}`, and illiquid wealth
   is stationary iff that rate exceeds `r_a`. Note `χ₁` *multiplies* the withdrawal in this
   (KMV) parameterization, so a **larger** `χ₁` is more stationary, not less. Once
@@ -828,39 +834,20 @@ specification. With `V_a/V_b ≥ 0` the largest withdrawal is the one at `V_a/V_
 - `margin::Real=T(0.9)`: safety factor in `(0, 1]` requiring `a_max <= margin * a*` under `:quadratic` adjustment costs.
 - `max_ceiling_mass::Union{Nothing,Real}=nothing`: optional upper threshold on illiquid ceiling mass (requires `solution`; defaults to `0.05` when `solution` is supplied).
 - `solution::Union{Nothing,CTTwoAssetSolution}=nothing`: optional solved stationary distribution evaluated for ceiling-mass pile-up.
-
-# Returns
-- `NamedTuple` with fields `ok`, `bound` (`a*` for `:quadratic`, maximum withdrawal rate for `:kinked`), `a_star` (divergence threshold, or `Inf`), `message`, and `ceiling_mass`.
-
-# Caveat
-A failing check implies a grid artifact, but a *passing* check does not guarantee a small
-ceiling mass: a near-frictionless `:kinked` calibration (very large `χ₁`) makes the illiquid
-asset strictly dominate and drives a corner portfolio, which piles mass on the ceiling for an
-economic reason rather than a numerical one. Read [`ceiling_mass`](@ref) as well.
-
-(stationary distribution convergence diagnostics).
 """
 function ct_two_asset_stationarity(m::CTTwoAsset{T};
                                    margin::Real=T(0.9),
                                    max_ceiling_mass::Union{Nothing,Real}=nothing,
                                    solution::Union{Nothing,CTTwoAssetSolution}=nothing) where {T<:AbstractFloat}
-    # `margin` (#559): require a_max ≤ margin · a* so the natural bound is not pressed
-    # against the grid ceiling (a* just above a_max still dumps mass on the illiquid ceiling).
-    # When a solution is provided (or max_ceiling_mass is set), also flag excessive ceiling mass.
     mgn = T(margin)
     (zero(T) < mgn ≤ one(T)) || throw(ArgumentError(
         "ct_two_asset_stationarity: margin must be in (0, 1]; got $margin"))
 
     if m.cost === :kinked
-        # Maximum withdrawal RATE, from the implemented FOC at V_a/V_b = 0.
         rate = m.chi1 * (one(T) - m.chi0)^(one(T) / m.chi2)
-        a_star_dmax = m.dmax / m.r_a          # where the absolute dmax cap re-binds
+        a_star_dmax = m.dmax / m.r_a
         ok_rate = rate > m.r_a
-        # With infinite a* (rate ok and dmax never binds on the grid), treat as unbounded.
         a_star = ok_rate ? (m.a_max < a_star_dmax ? T(Inf) : a_star_dmax) : zero(T)
-        # No margin requirement here (#559): below a_star_dmax the withdrawal RATE
-        # strictly exceeds r_a, so the drift at the ceiling is strictly inward —
-        # the near-boundary mass pile-up is specific to the level-quadratic cost.
         ok = ok_rate && m.a_max < a_star_dmax
         msg = if !ok_rate
             "kinked cost: the maximum withdrawal rate chi1*(1-chi0)^(1/chi2) = " *
@@ -901,9 +888,6 @@ function ct_two_asset_stationarity(m::CTTwoAsset{T};
         base = (ok=ok, bound=bound, a_star=bound, message=msg)
     end
 
-    # Ceiling-mass diagnostic (#559) — only computable from a solved distribution.
-    # The return always carries the same 5 fields (ceiling_mass = nothing when no
-    # solution is supplied) so the NamedTuple shape is caller-stable.
     if max_ceiling_mass !== nothing && solution === nothing
         throw(ArgumentError(
             "ct_two_asset_stationarity: max_ceiling_mass requires solution=<CTTwoAssetSolution> " *
@@ -971,11 +955,9 @@ struct CTTwoAssetGE{T<:AbstractFloat}
     iterations::Int
 end
 
-# Effective aggregate labor supply: the stationary mean of the two-state Poisson process.
+# Effective aggregate labor supply: stationary mean of the continuous-time income chain.
 function _ct2_labor(m::CTTwoAsset{T}) where {T<:AbstractFloat}
-    la = m.income.lambda; z = m.income.z
-    π1 = la[2] / (la[1] + la[2])
-    return z[1] * π1 + z[2] * (one(T) - π1)
+    return dot(m.income.z, _ct_income_stationary(m.income))
 end
 
 """
@@ -998,17 +980,16 @@ and liquid government bonds are in fixed net supply `B_supply`, financed by the 
 - **labor market**: `L` is the stationary mean of the income process (labor is supplied
   inelastically), which the wage equation clears by construction
 
-The solver iterates both conditions simultaneously with damped updates — `K ← K + relax_K(A − K)`
-and `r_b ← r_b + relax_rb(B_supply − B)` — re-solving the household block at each step and
-**warm-starting** it from the previous value function, which is what makes the loop
-affordable. At fixed prices the household block reduces exactly to
-[`ct_two_asset_solve`](@ref).
+The solver clears `(K, r_b)` using **2-D damped Broyden** with backtracking line search and
+automatic **nested-Brent** fallback (`r_b` inner Brent at fixed `K`, outer Brent on `K`),
+warm-starting the household value function across evaluations. This eliminates the
+oscillatory fixed-step tâtonnement instability on steep liquid bond demand curves.
 
 # Keyword Arguments
-- `K_init`, `rb_init` — starting guesses (defaults: the representative-agent capital stock
-  implied by `rho`, and `r_b = r_a/2`)
-- `max_iter::Int=60`, `tol::Real=1e-4` — market-clearing iterations and tolerance
-- `relax_K::Real=0.3`, `relax_rb::Real=0.02` — damping on the two updates
+- `K_init`, `rb_init` — starting guesses (defaults: representative-agent capital capped to
+  the illiquid grid interior, and `r_b = r_a/2`)
+- `max_iter::Int=60`, `tol::Real=1e-4` — outer GE iterations and clearing tolerance
+- `relax_K::Real=0.3`, `relax_rb::Real=0.02` — retained for backwards API compatibility
 - `hjb_max_iter`, `hjb_tol`, `Delta` — passed to [`ct_two_asset_solve`](@ref)
 - `verbose::Bool=false` — emit per-iteration `@info` progress when `true` (and `@debug` otherwise)
 
@@ -1025,85 +1006,312 @@ function ct_two_asset_ge(m::CTTwoAsset{T};
                          verbose::Bool=false) where {T<:AbstractFloat}
     L = _ct2_labor(m)
     α = m.alpha; δ = m.delta; Z = m.Z
+    tol_T = T(tol)
 
     firm_ra(K) = α * Z * (K / L)^(α - one(T)) - δ
     firm_w(K)  = (one(T) - α) * Z * (K / L)^α
     firm_Y(K)  = Z * K^α * L^(one(T) - α)
 
-    # Representative-agent capital: r_a = rho ⟹ K/L = (αZ/(ρ+δ))^{1/(1-α)}. Households are
-    # risk-averse and face uninsurable risk, so equilibrium K exceeds this; it is a safe
-    # lower starting point.
-    K = T(something(K_init, (α * Z / (m.rho + δ))^(one(T) / (one(T) - α)) * L))
-    r_b = T(something(rb_init, max(firm_ra(K) / 2, T(1e-4))))
+    K_ra = (α * Z / (m.rho + δ))^(one(T) / (one(T) - α)) * L
+    K0 = K_init === nothing ? min(K_ra, T(0.85) * m.a_max) : max(T(K_init), T(1e-4))
+    ra0 = firm_ra(K0)
+    lo0, hi0 = _ct2_rb_bounds(m.rho, ra0)
+    rb0 = clamp(T(something(rb_init, max(ra0 / T(2), T(1e-4)))), lo0, hi0)
 
-    local sol
-    V_warm = nothing
-    cleared = false
-    iters = 0
-    resid_a = T(Inf); resid_b = T(Inf)
-    # The prices that produced the RETURNED solution. They must be tracked separately from
-    # the running iterates, which are advanced after the solve: returning the post-update
-    # values breaks the contract that `ct_two_asset_solve` at the reported prices reproduces
-    # the reported allocation, and makes the reported `r_a`, `w` inconsistent with `K`.
-    K_used = K; ra_used = firm_ra(K); rb_used = r_b
-    w_used = firm_w(K); tau_used = r_b * m.B_supply
+    V_warm = Ref{Union{Nothing,Array{T,3}}}(nothing)
+    best_pt = Ref{Any}(nothing)
+    best_err = Ref{T}(T(Inf))
 
-    for it in 1:max_iter
-        iters = it
-        K = max(K, T(1e-6))
-        r_a = firm_ra(K)
-        w = firm_w(K)
-        # Keep the model well posed: the illiquidity premium must be positive and the liquid
-        # return below the discount rate (else liquid wealth itself diverges).
-        # The liquid return must stay below the illiquid one (a positive illiquidity premium
-        # is what makes the two-asset problem meaningful) and below the discount rate (else
-        # liquid wealth itself diverges). The lower bound has to be generous: household
-        # liquid demand can exceed any plausible bond supply, and a tight floor silently
-        # pins `r_b` at the clamp and leaves the bond market uncleared.
-        r_b = clamp(r_b, -m.rho, min(r_a - T(1e-4), m.rho - T(1e-4)))
+    function eval_ge(K_val::T, rb_val::T)
+        Kc = max(K_val, T(1e-6))
+        r_a = firm_ra(Kc)
+        w = firm_w(Kc)
+        rb_lo, rb_hi = _ct2_rb_bounds(m.rho, r_a)
+        r_b = clamp(rb_val, rb_lo, rb_hi)
         tau = r_b * m.B_supply
-        K_used = K; ra_used = r_a; rb_used = r_b; w_used = w; tau_used = tau
-
         mk = _ct2_reprice(m, r_a, r_b, w, tau)
         sol = ct_two_asset_solve(mk; max_iter=hjb_max_iter, tol=hjb_tol, Delta=Delta,
-                                 V_init=V_warm)
-        V_warm = sol.V
-
-        resid_a = sol.A - K
-        resid_b = sol.B - m.B_supply
-
-        if verbose
-            @info "GE iteration $it: r_a=$(round(r_a; sigdigits=5)) r_b=$(round(r_b; sigdigits=5)) " *
-                  "K=$(round(K; sigdigits=6)) A−K=$(round(resid_a; sigdigits=3)) " *
-                  "B−B̄=$(round(resid_b; sigdigits=3))"
-        elseif get_log_level() <= Logging.Debug
-            with_log_level(() -> @debug("GE iteration $it: r_a=$(round(r_a; sigdigits=5)) r_b=$(round(r_b; sigdigits=5)) " *
-                  "K=$(round(K; sigdigits=6)) A−K=$(round(resid_a; sigdigits=3)) " *
-                  "B−B̄=$(round(resid_b; sigdigits=3))"), Logging.Debug)
-        else
-            @debug "GE iteration $it: r_a=$(round(r_a; sigdigits=5)) r_b=$(round(r_b; sigdigits=5)) " *
-                   "K=$(round(K; sigdigits=6)) A−K=$(round(resid_a; sigdigits=3)) " *
-                   "B−B̄=$(round(resid_b; sigdigits=3))"
+                                 check_stationarity=false, V_init=V_warm[])
+        V_warm[] = sol.V
+        ra_res = sol.A - Kc
+        rb_res = sol.B - m.B_supply
+        pt = (K=Kc, r_a=r_a, r_b=r_b, w=w, tau=tau, sol=sol,
+              resid_a=ra_res, resid_b=rb_res)
+        err = max(abs(ra_res), abs(rb_res))
+        if err < best_err[]
+            best_err[] = err
+            best_pt[] = pt
         end
-
-        if abs(resid_a) < tol && abs(resid_b) < tol
-            cleared = true
-            break
-        end
-
-        K += T(relax_K) * resid_a          # excess illiquid demand raises the capital stock
-        r_b += T(relax_rb) * (-resid_b)    # too little liquid held ⇒ the bond return must rise
+        return pt
     end
 
-    converged = cleared && sol.hjb_converged
+    function log_ge(it::Int, pt)
+        msg = "GE iteration $it: r_a=$(round(pt.r_a; sigdigits=5)) r_b=$(round(pt.r_b; sigdigits=5)) " *
+              "K=$(round(pt.K; sigdigits=6)) A−K=$(round(pt.resid_a; sigdigits=3)) " *
+              "B−B̄=$(round(pt.resid_b; sigdigits=3))"
+        if verbose
+            @info msg
+        elseif get_log_level() <= Logging.Debug
+            with_log_level(() -> @debug(msg), Logging.Debug)
+        else
+            @debug msg
+        end
+    end
+
+    function fd_jacobian(pt)
+        dK = max(T(1e-3) * pt.K, T(1e-4))
+        K_p = pt.K + dK > T(0.99) * m.a_max ? max(pt.K - dK, T(1e-4)) : pt.K + dK
+        pt_K = eval_ge(K_p, pt.r_b)
+        step_K = pt_K.K - pt.K
+
+        rb_lo, rb_hi = _ct2_rb_bounds(m.rho, pt.r_a)
+        drb = min(T(2e-4), T(0.25) * (rb_hi - rb_lo))
+        rb_p = pt.r_b + drb <= rb_hi ? pt.r_b + drb : max(pt.r_b - drb, rb_lo)
+        pt_rb = eval_ge(pt.K, rb_p)
+        step_rb = pt_rb.r_b - pt.r_b
+
+        J = zeros(T, 2, 2)
+        if abs(step_K) > eps(T)
+            J[1, 1] = (pt_K.resid_a - pt.resid_a) / step_K
+            J[2, 1] = (pt_K.resid_b - pt.resid_b) / step_K
+        else
+            J[1, 1] = -one(T)
+        end
+        if abs(step_rb) > eps(T)
+            J[1, 2] = (pt_rb.resid_a - pt.resid_a) / step_rb
+            J[2, 2] = (pt_rb.resid_b - pt.resid_b) / step_rb
+        else
+            J[2, 2] = one(T)
+        end
+        return J
+    end
+
+    iters = 0
+    cleared = false
+    pt = eval_ge(K0, rb0)
+    iters = 1
+    log_ge(iters, pt)
+    if max(abs(pt.resid_a), abs(pt.resid_b)) < tol_T
+        cleared = true
+    end
+
+    # ── Phase 1: 2-D Damped Broyden with backtracking line search ──
+    if !cleared && iters < max_iter
+        J = fd_jacobian(pt)
+        if best_err[] < tol_T
+            cleared = true
+            pt = best_pt[]
+        end
+        stalls = 0
+        K_ceil = max(T(1.5) * m.a_max, T(2) * K_ra)
+        while !cleared && iters < max_iter && stalls < 2
+            F_cur = T[pt.resid_a, pt.resid_b]
+            norm_cur = hypot(pt.resid_a, pt.resid_b)
+            # Solve J * dx = -F_cur (regularized 2×2 fallback if near-singular)
+            detJ = J[1, 1] * J[2, 2] - J[1, 2] * J[2, 1]
+            dx = if isfinite(detJ) && abs(detJ) > T(1e-14) * max(norm(J)^2, one(T))
+                T[-(J[2, 2] * F_cur[1] - J[1, 2] * F_cur[2]) / detJ,
+                  -(-J[2, 1] * F_cur[1] + J[1, 1] * F_cur[2]) / detJ]
+            else
+                reg = T(1e-4) * max(norm(J), one(T))
+                -(transpose(J) * J + reg * Matrix{T}(I, 2, 2)) \ (transpose(J) * F_cur)
+            end
+            if !all(isfinite, dx)
+                stalls += 1
+                stalls < 2 && (J = fd_jacobian(pt))
+                continue
+            end
+
+            # Trust-region scaling so neither K nor r_b jumps wildly across bounds.
+            max_dK = T(0.5) * max(pt.K, T(0.5))
+            max_drb = T(0.05)
+            scale = one(T)
+            abs(dx[1]) > max_dK && (scale = min(scale, max_dK / abs(dx[1])))
+            abs(dx[2]) > max_drb && (scale = min(scale, max_drb / abs(dx[2])))
+            dx .*= scale
+
+            accepted = false
+            local pt_try
+            step_frac = one(T)
+            for _ in 1:6
+                K_try = clamp(pt.K + step_frac * dx[1], T(1e-4), K_ceil)
+                lo_t, hi_t = _ct2_rb_bounds(m.rho, firm_ra(K_try))
+                rb_try = clamp(pt.r_b + step_frac * dx[2], lo_t, hi_t)
+                pt_try = eval_ge(K_try, rb_try)
+                norm_try = hypot(pt_try.resid_a, pt_try.resid_b)
+                if max(abs(pt_try.resid_a), abs(pt_try.resid_b)) < tol_T ||
+                   norm_try < (one(T) - T(1e-4) * step_frac) * norm_cur
+                    accepted = true
+                    break
+                end
+                step_frac *= T(0.5)
+            end
+
+            iters += 1
+            if accepted
+                s1 = pt_try.K - pt.K
+                s2 = pt_try.r_b - pt.r_b
+                s_sq = s1 * s1 + s2 * s2
+                if s_sq > T(1e-22)
+                    y1 = pt_try.resid_a - pt.resid_a
+                    y2 = pt_try.resid_b - pt.resid_b
+                    r1 = y1 - (J[1, 1] * s1 + J[1, 2] * s2)
+                    r2 = y2 - (J[2, 1] * s1 + J[2, 2] * s2)
+                    inv_s2 = one(T) / s_sq
+                    J[1, 1] += r1 * s1 * inv_s2
+                    J[1, 2] += r1 * s2 * inv_s2
+                    J[2, 1] += r2 * s1 * inv_s2
+                    J[2, 2] += r2 * s2 * inv_s2
+                end
+                pt = pt_try
+                stalls = 0
+                log_ge(iters, pt)
+                if max(abs(pt.resid_a), abs(pt.resid_b)) < tol_T
+                    cleared = true
+                    break
+                end
+            else
+                log_ge(iters, pt_try)
+                stalls += 1
+                if stalls < 2 && iters < max_iter
+                    J = fd_jacobian(pt)
+                    if best_err[] < tol_T
+                        cleared = true
+                        pt = best_pt[]
+                        break
+                    end
+                end
+            end
+        end
+    end
+
+    # ── Phase 2: Nested Brent fallback (inner Brent on r_b, outer Brent on K) ──
+    if !cleared && iters < max_iter
+        inner_tol = min(tol_T * T(0.5), T(1e-4))
+        rb_last = Ref{T}(best_pt[].r_b)
+
+        function solve_inner_rb(K_val::T)
+            r_a = firm_ra(K_val)
+            rb_lo, rb_hi = _ct2_rb_bounds(m.rho, r_a)
+            rb_g = clamp(rb_last[], rb_lo, rb_hi)
+            p_best = eval_ge(K_val, rb_g)
+            if abs(p_best.resid_b) <= inner_tol
+                rb_last[] = p_best.r_b
+                return p_best
+            end
+            # B(K, r_b) is increasing in r_b: search toward the sign-changing endpoint.
+            local a_r::T, b_r::T, fa_r::T, fb_r::T
+            bracketed = false
+            f_g = p_best.resid_b
+            if f_g > zero(T)
+                p_lo = eval_ge(K_val, rb_lo)
+                abs(p_lo.resid_b) < abs(p_best.resid_b) && (p_best = p_lo)
+                if p_lo.resid_b <= zero(T)
+                    a_r, b_r, fa_r, fb_r = p_lo.r_b, rb_g, p_lo.resid_b, f_g
+                    bracketed = fa_r * fb_r <= zero(T)
+                end
+            else
+                p_hi = eval_ge(K_val, rb_hi)
+                abs(p_hi.resid_b) < abs(p_best.resid_b) && (p_best = p_hi)
+                if p_hi.resid_b >= zero(T)
+                    a_r, b_r, fa_r, fb_r = rb_g, p_hi.r_b, f_g, p_hi.resid_b
+                    bracketed = fa_r * fb_r <= zero(T)
+                end
+            end
+            if bracketed && abs(p_best.resid_b) > inner_tol
+                p_inner = Ref{Any}(p_best)
+                inner_f(rv::T) = begin
+                    pr = eval_ge(K_val, rv)
+                    if abs(pr.resid_b) < abs(p_inner[].resid_b)
+                        p_inner[] = pr
+                    end
+                    return pr.resid_b
+                end
+                _brent_root(inner_f, a_r, b_r, fa_r, fb_r;
+                            tol=T(1e-10), ftol=inner_tol, max_eval=15)
+                p_best = p_inner[]
+            end
+            rb_last[] = p_best.r_b
+            return p_best
+        end
+
+        function eval_outer_K(K_val::T)
+            pk = solve_inner_rb(K_val)
+            iters += 1
+            log_ge(iters, pk)
+            return pk
+        end
+
+        K_lo = max(T(1e-3), min(best_pt[].K, T(0.25) * m.a_max))
+        K_hi = min(m.a_max, max(best_pt[].K, T(0.95) * m.a_max))
+        p_cur = eval_outer_K(best_pt[].K)
+        if max(abs(p_cur.resid_a), abs(p_cur.resid_b)) < tol_T
+            cleared = true
+        elseif iters < max_iter
+            # Bracket A(K, r_b*(K)) - K = 0 (decreasing in K)
+            local Ka::T, Kb::T, fKa::T, fKb::T
+            has_bracket = false
+            if p_cur.resid_a > zero(T)
+                Ka, fKa = p_cur.K, p_cur.resid_a
+                K_try = min(max(p_cur.K * T(1.5), K_hi), T(1.5) * m.a_max)
+                while iters < max_iter
+                    p_try = eval_outer_K(K_try)
+                    if max(abs(p_try.resid_a), abs(p_try.resid_b)) < tol_T
+                        cleared = true; break
+                    end
+                    if p_try.resid_a <= zero(T)
+                        Kb, fKb = p_try.K, p_try.resid_a
+                        has_bracket = true
+                        break
+                    end
+                    Ka, fKa = p_try.K, p_try.resid_a
+                    K_next = min(K_try * T(1.5), T(2) * m.a_max)
+                    K_next <= K_try + T(1e-6) && break
+                    K_try = K_next
+                end
+            else
+                Kb, fKb = p_cur.K, p_cur.resid_a
+                K_try = max(p_cur.K * T(0.5), K_lo)
+                while iters < max_iter
+                    p_try = eval_outer_K(K_try)
+                    if max(abs(p_try.resid_a), abs(p_try.resid_b)) < tol_T
+                        cleared = true; break
+                    end
+                    if p_try.resid_a >= zero(T)
+                        Ka, fKa = p_try.K, p_try.resid_a
+                        has_bracket = true
+                        break
+                    end
+                    Kb, fKb = p_try.K, p_try.resid_a
+                    K_next = max(K_try * T(0.5), T(1e-3))
+                    K_next >= K_try - T(1e-6) && break
+                    K_try = K_next
+                end
+            end
+
+            if !cleared && has_bracket && iters < max_iter
+                rem_budget = max(max_iter - iters, 1)
+                outer_f(Kv::T) = eval_outer_K(Kv).resid_a
+                _brent_root(outer_f, Ka, Kb, fKa, fKb;
+                            tol=T(1e-10), ftol=tol_T, max_eval=rem_budget)
+                cleared = best_err[] < tol_T
+            end
+        end
+    end
+
+    final_pt = best_pt[]
+    cleared = cleared || (max(abs(final_pt.resid_a), abs(final_pt.resid_b)) < tol_T)
+    converged = cleared && final_pt.sol.hjb_converged
     if !converged
         @warn "ct_two_asset_ge did not fully converge in $iters iterations: markets cleared = " *
-              "$cleared (illiquid residual A−K = $resid_a, liquid residual B−B_supply = " *
-              "$resid_b), household block converged = $(sol.hjb_converged)."
+              "$cleared (illiquid residual A−K = $(final_pt.resid_a), liquid residual B−B_supply = " *
+              "$(final_pt.resid_b)), household block converged = $(final_pt.sol.hjb_converged)."
     end
 
-    return CTTwoAssetGE{T}(ra_used, rb_used, w_used, tau_used, K_used, sol.B, L,
-                           firm_Y(K_used), sol, resid_a, resid_b, cleared, converged, iters)
+    return CTTwoAssetGE{T}(final_pt.r_a, final_pt.r_b, final_pt.w, final_pt.tau,
+                           final_pt.K, final_pt.sol.B, L, firm_Y(final_pt.K),
+                           final_pt.sol, final_pt.resid_a, final_pt.resid_b,
+                           cleared, converged, iters)
 end
 
 # =============================================================================
@@ -1146,16 +1354,18 @@ end
 
 Perfect-foresight transition after an unanticipated aggregate TFP shock (an "MIT shock").
 
-The economy starts at the stationary equilibrium `ge0` — so the joint distribution at `t = 0`
-is `ge0.solution.g` — and, given a deterministic TFP path `Z_path` that returns to `m.Z`,
-converges back to `ge0`. The algorithm shoots on **both** aggregate paths, mirroring the
-one-asset [`ct_mit_shock`](@ref):
+The economy starts at the stationary equilibrium `ge0` — so the initial cell probability
+mass at `t = 0` is `m_0 = vec(ge0.solution.g) .* wvec` — and, given a deterministic TFP
+path `Z_path` that returns to `m.Z`, converges back to `ge0`. The algorithm shoots on
+**both** aggregate paths `(K_t, r_{b,t})` using safeguarded Anderson acceleration and
+hoisted sparse LU symbolic factorizations:
 
-1. Given `{K_t, r_{b,t}, Z_t}`, set `r_{a,t} = αZ_t(K_t/L)^{α−1} − δ` and `w_t = (1−α)Z_t(K_t/L)^α`.
+1. Given `{K_t, r_{b,t}, Z_t}`, set `r_{a,t} = αZ_t(K_t/L)^{α−1} − δ`, `w_t = (1−α)Z_t(K_t/L)^α`,
+   clamping `r_{b,t} ∈ [−ρ, min(r_{a,t} − 10⁻⁴, ρ − 10⁻⁴)]`.
 2. Solve the HJB **backward** from the terminal value `V(·,T) = ge0.solution.V`.
-3. Solve the KFE **forward** from `g(·,0) = ge0.solution.g` with the time-`t` generators.
-4. Update `K_t` toward household illiquid wealth and `r_{b,t}` toward liquid market clearing,
-   by relaxation, until both paths converge.
+3. Solve the KFE **forward** on the cell mass vector `m_t` from `m_0` under `(I - dt·A_tᵀ)`.
+4. Update `(K_t, r_{b,t})` by Anderson acceleration (falling back to damped relaxation on
+   non-smooth jumps) until both paths converge.
 
 `K_0` and `B_0` are pinned by the predetermined distribution and cannot move on impact.
 
@@ -1173,9 +1383,13 @@ function ct_two_asset_mit(m::CTTwoAsset{T}, ge0::CTTwoAssetGE{T}, Z_path::Abstra
     Np1 >= 2 || throw(ArgumentError("ct_two_asset_mit: Z_path needs at least 2 points"))
     N = Np1 - 1
     Z = collect(T, Z_path)
-    dt_T = T(dt)
+    dt_T = T(dt); inv_dt = one(T) / dt_T
+    tol_T = T(tol)
+    rel_K = T(relax_K); rel_rb = T(relax_rb)
 
     Ib = m.Ib; Ia = m.Ia; σ = m.sigma; ρ = m.rho
+    n_y = length(m.income.z)
+    n_st = n_y * Ib * Ia
     L = ge0.L; α = m.alpha; δ = m.delta
     b = ge0.solution.b; a = ge0.solution.a
     dbg, bdelta = _ct2_deltas(b)
@@ -1190,65 +1404,108 @@ function ct_two_asset_mit(m::CTTwoAsset{T}, ge0::CTTwoAssetGE{T}, Z_path::Abstra
     g0 = vec(ge0.solution.g)
     VT = vec(ge0.solution.V)
 
-    # Asset value per linear index, matching `_idx2` (b fastest, then a, then z).
-    bvec = zeros(T, 2 * Ib * Ia); avec = zeros(T, 2 * Ib * Ia); wvec = zeros(T, 2 * Ib * Ia)
-    for k in 1:2, j in 1:Ia, i in 1:Ib
+    # Asset values and cell area weights per linear index, matching `_idx2`.
+    bvec = Vector{T}(undef, n_st)
+    avec = Vector{T}(undef, n_st)
+    wvec = Vector{T}(undef, n_st)
+    @inbounds for k in 1:n_y, j in 1:Ia, i in 1:Ib
         idx = _idx2(i, j, k, Ib, Ia)
         bvec[idx] = b[i]; avec[idx] = a[j]; wvec[idx] = bdelta[i] * adelta[j]
     end
+    # Initial cell probability mass m_0 = g_0 .* wvec (Σ m_0 == 1).
+    m0 = g0 .* wvec
+    s_m0 = sum(m0)
+    s_m0 > zero(T) && (m0 ./= s_m0)
 
     Avec = Vector{SparseMatrixCSC{T,Int}}(undef, Np1)
-    cvec = [zeros(T, Ib, Ia, 2) for _ in 1:Np1]
-    converged = false
-    iters = 0
+    cvec = [zeros(T, Ib, Ia, n_y) for _ in 1:Np1]
+    ra_path = Vector{T}(undef, Np1)
+    w_path = Vector{T}(undef, Np1)
+    rb_path = Vector{T}(undef, Np1)
+    rhs = Vector{T}(undef, n_st)
+    K_new = Vector{T}(undef, Np1)
+    B_new = Vector{T}(undef, Np1)
 
-    for outer_it in 1:max_iter
-        iters = outer_it
-        ra_path = [firm_ra(Z[n], K[n]) for n in 1:Np1]
-        w_path  = [firm_w(Z[n], K[n]) for n in 1:Np1]
-        rb_path = [clamp(r_b[n], T(-0.5) * abs(ra_path[n]),
-                         min(ra_path[n] - T(1e-4), ρ - T(1e-4))) for n in 1:Np1]
+    # Hoist sparse LU symbolic factorizations OUTSIDE the outer shooting loop (#1076).
+    F_hjb_ref = Ref{Any}(nothing)
+    cp_hjb_ref = Ref{Vector{Int}}(Int[])
+    rv_hjb_ref = Ref{Vector{Int}}(Int[])
+    F_kfe_ref = Ref{Any}(nothing)
+    cp_kfe_ref = Ref{Vector{Int}}(Int[])
+    rv_kfe_ref = Ref{Vector{Int}}(Int[])
 
-        # ── Backward HJB from the terminal steady-state value ──
+    function _run_hjb_sweep!(K_cur::Vector{T}, rb_cur::Vector{T})
+        @inbounds for n in 1:Np1
+            ra_n = firm_ra(Z[n], K_cur[n])
+            ra_path[n] = ra_n
+            w_path[n] = firm_w(Z[n], K_cur[n])
+            rb_lo, rb_hi = _ct2_rb_bounds(ρ, ra_n)
+            rb_path[n] = clamp(rb_cur[n], rb_lo, rb_hi)
+        end
+        # Terminal slice at (ra_path[Np1], rb_path[Np1], w_path[Np1]) with VT
+        mk_end = _ct2_reprice(m, ra_path[Np1], rb_path[Np1], w_path[Np1], rb_path[Np1] * m.B_supply)
+        c_end, _, _, _, A_end = _ct2_policy_and_generator(mk_end, reshape(VT, Ib, Ia, n_y),
+                                                          b, a, dbg, dag, Aswitch)
+        Avec[Np1] = A_end
+        cvec[Np1] = c_end
+
         V = copy(VT)
-        F_hjb_ref = Ref{Any}(nothing)
-        cp_hjb_ref = Ref{Vector{Int}}(Int[])
-        rv_hjb_ref = Ref{Vector{Int}}(Int[])
         for n in N:-1:1
             mk = _ct2_reprice(m, ra_path[n], rb_path[n], w_path[n], rb_path[n] * m.B_supply)
-            Varr = reshape(V, Ib, Ia, 2)
+            Varr = reshape(V, Ib, Ia, n_y)
             c, _, _, _, A = _ct2_policy_and_generator(mk, Varr, b, a, dbg, dag, Aswitch)
             Avec[n] = A
             cvec[n] = c
-            u_vec = vec([_ct_u(c[i, j, k], σ) for i in 1:Ib, j in 1:Ia, k in 1:2])
-            B_hjb = (one(T) / dt_T + ρ) * LinearAlgebra.I - A
+            @inbounds for k in 1:n_y, j in 1:Ia, i in 1:Ib
+                idx = _idx2(i, j, k, Ib, Ia)
+                rhs[idx] = _ct_u(c[i, j, k], σ) + V[idx] * inv_dt
+            end
+            B_hjb = (inv_dt + ρ) * LinearAlgebra.I - A
             F_hjb = _sparse_lu_reuse!(F_hjb_ref, cp_hjb_ref, rv_hjb_ref, B_hjb)
-            V = F_hjb \ (u_vec + V / dt_T)
+            V = F_hjb \ rhs
         end
-        Avec[Np1] = Avec[max(N, 1)]
-        cvec[Np1] = cvec[max(N, 1)]
+    end
 
-        # ── Forward KFE from the initial steady-state distribution ──
-        gcur = copy(g0)
-        K_new = similar(K); B_new = similar(K)
-        K_new[1] = sum(avec .* gcur .* wvec)
-        B_new[1] = sum(bvec .* gcur .* wvec)
-        F_kfe_ref = Ref{Any}(nothing)
-        cp_kfe_ref = Ref{Vector{Int}}(Int[])
-        rv_kfe_ref = Ref{Vector{Int}}(Int[])
+    aa_m = 5
+    aa_hist = Vector{Vector{T}}()
+    aa_res = Vector{Vector{T}}()
+    scale_rb = max(one(T), rel_K / max(rel_rb, T(1e-3)))
+    prev_err = T(Inf)
+    converged = false
+    iters = 0
+    updated_after_sweep = true
+
+    for outer_it in 1:max_iter
+        iters = outer_it
+        _run_hjb_sweep!(K, r_b)
+
+        # ── Forward KFE on cell probability mass m_t (Σ m_t == 1) ──
+        mcur = copy(m0)
+        K_new[1] = dot(avec, mcur)
+        B_new[1] = dot(bvec, mcur)
         for n in 1:N
             Bk = LinearAlgebra.I - dt_T * copy(transpose(Avec[n]))
             F_kfe = _sparse_lu_reuse!(F_kfe_ref, cp_kfe_ref, rv_kfe_ref, Bk)
-            gnext = F_kfe \ gcur
-            gnext = max.(gnext, zero(T))
-            gnext ./= sum(gnext .* wvec)
-            gcur = gnext
-            K_new[n+1] = sum(avec .* gcur .* wvec)
-            B_new[n+1] = sum(bvec .* gcur .* wvec)
+            mnext = F_kfe \ mcur
+            s_m = zero(T)
+            @inbounds for idx in 1:n_st
+                v_i = max(mnext[idx], zero(T))
+                mnext[idx] = v_i
+                s_m += v_i
+            end
+            s_m > zero(T) && (mnext ./= s_m)
+            mcur = mnext
+            K_new[n + 1] = dot(avec, mcur)
+            B_new[n + 1] = dot(bvec, mcur)
         end
 
-        diff_K = maximum(abs.(K_new .- K))
-        diff_B = maximum(abs.(B_new .- m.B_supply))
+        diff_K = zero(T); diff_B = zero(T)
+        @inbounds for n in 2:Np1
+            dK = abs(K_new[n] - K[n])
+            dB = abs(B_new[n] - m.B_supply)
+            dK > diff_K && (diff_K = dK)
+            dB > diff_B && (diff_B = dB)
+        end
         if verbose
             @info "MIT iteration $outer_it: ‖ΔK‖∞ = $(round(diff_K; sigdigits=3)), " *
                   "‖B − B̄‖∞ = $(round(diff_B; sigdigits=3))"
@@ -1260,37 +1517,87 @@ function ct_two_asset_mit(m::CTTwoAsset{T}, ge0::CTTwoAssetGE{T}, Z_path::Abstra
                    "‖B − B̄‖∞ = $(round(diff_B; sigdigits=3))"
         end
 
-        # K_0 and B_0 are pinned by the predetermined distribution; relax the rest.
-        for n in 2:Np1
-            K[n] += T(relax_K) * (K_new[n] - K[n])
-            r_b[n] += T(relax_rb) * (m.B_supply - B_new[n])
-        end
-
-        if diff_K < tol && diff_B < tol
+        if diff_K < tol_T && diff_B < tol_T
             converged = true
+            updated_after_sweep = false
             break
         end
+
+        # Safeguarded Anderson acceleration on joint path [K[2:Np1]; scale_rb * r_b[2:Np1]].
+        cur_err = max(diff_K, diff_B)
+        if cur_err > T(2) * prev_err && !isempty(aa_hist)
+            empty!(aa_hist); empty!(aa_res)
+        end
+        prev_err = cur_err
+
+        x_cur = Vector{T}(undef, 2 * N)
+        r_cur = Vector{T}(undef, 2 * N)
+        @inbounds for n in 1:N
+            x_cur[n] = K[n + 1]
+            x_cur[N + n] = scale_rb * r_b[n + 1]
+            r_cur[n] = rel_K * (K_new[n + 1] - K[n + 1])
+            r_cur[N + n] = scale_rb * rel_rb * (m.B_supply - B_new[n + 1])
+        end
+        push!(aa_hist, x_cur)
+        push!(aa_res, r_cur)
+        if length(aa_hist) > aa_m + 1
+            popfirst!(aa_hist); popfirst!(aa_res)
+        end
+
+        x_cand = _anderson_accelerate(aa_hist, aa_res, aa_m)
+        k_floor = max(T(1e-6), T(0.1) * ge0.K)
+        k_ceil = max(T(5) * ge0.K, T(2) * m.a_max)
+        use_aa = all(isfinite, x_cand)
+        if use_aa
+            @inbounds for n in 1:N
+                kn = x_cand[n]
+                rbn = x_cand[N + n] / scale_rb
+                if !(k_floor < kn < k_ceil) || abs(kn - K[n + 1]) > T(10) * max(diff_K, T(1e-6)) ||
+                   abs(rbn - r_b[n + 1]) > max(T(0.1), T(10) * rel_rb * max(diff_B, T(1e-6)))
+                    use_aa = false
+                    break
+                end
+            end
+        end
+
+        if use_aa
+            @inbounds for n in 2:Np1
+                K[n] = x_cand[n - 1]
+                r_b[n] = x_cand[N + n - 1] / scale_rb
+            end
+        else
+            empty!(aa_hist); empty!(aa_res)
+            @inbounds for n in 2:Np1
+                K[n] = max(k_floor, K[n] + rel_K * (K_new[n] - K[n]))
+                r_b[n] += rel_rb * (m.B_supply - B_new[n])
+            end
+        end
+        updated_after_sweep = true
     end
 
-    # Final pass: prices, liquid holdings and aggregate consumption along the converged path.
-    ra_path = [firm_ra(Z[n], K[n]) for n in 1:Np1]
-    w_path  = [firm_w(Z[n], K[n]) for n in 1:Np1]
-    rb_path = [clamp(r_b[n], T(-0.5) * abs(ra_path[n]),
-                     min(ra_path[n] - T(1e-4), ρ - T(1e-4))) for n in 1:Np1]
+    # Ensure Avec, cvec, ra_path, rb_path, w_path match the final (K, r_b) consistently.
+    if updated_after_sweep
+        _run_hjb_sweep!(K, r_b)
+    end
+
+    # Final KFE pass on cell probability mass m_t using consistent final Avec / cvec.
     Cpath = zeros(T, Np1); Bpath = zeros(T, Np1)
-    gcur = copy(g0)
-    F_fin_ref = Ref{Any}(nothing)
-    cp_fin_ref = Ref{Vector{Int}}(Int[])
-    rv_fin_ref = Ref{Vector{Int}}(Int[])
+    mcur = copy(m0)
     for n in 1:Np1
-        Bpath[n] = sum(bvec .* gcur .* wvec)
-        Cpath[n] = sum(vec(cvec[n]) .* gcur .* wvec)
+        Bpath[n] = dot(bvec, mcur)
+        Cpath[n] = dot(vec(cvec[n]), mcur)
         if n <= N
             Bk = LinearAlgebra.I - dt_T * copy(transpose(Avec[n]))
-            F_fin = _sparse_lu_reuse!(F_fin_ref, cp_fin_ref, rv_fin_ref, Bk)
-            gnext = F_fin \ gcur
-            gnext = max.(gnext, zero(T)); gnext ./= sum(gnext .* wvec)
-            gcur = gnext
+            F_kfe = _sparse_lu_reuse!(F_kfe_ref, cp_kfe_ref, rv_kfe_ref, Bk)
+            mnext = F_kfe \ mcur
+            s_m = zero(T)
+            @inbounds for idx in 1:n_st
+                v_i = max(mnext[idx], zero(T))
+                mnext[idx] = v_i
+                s_m += v_i
+            end
+            s_m > zero(T) && (mnext ./= s_m)
+            mcur = mnext
         end
     end
 
@@ -1356,4 +1663,3 @@ function MitBlock(::CTTwoAsset, ::CTTwoAssetGE; kwargs...)
 end
 
 HetBlock(m::CTTwoAsset, ss::CTTwoAssetGE; kwargs...) = MitBlock(m, ss; kwargs...)
-

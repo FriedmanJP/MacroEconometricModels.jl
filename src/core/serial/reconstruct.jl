@@ -163,7 +163,8 @@ end
 
 const _SYMEXPR_ALLOWED_KINDS = (:const, :var, :shock, :param, :ident, :ref, :call, :expect)
 const _SYMEXPR_ALLOWED_CALLS = (
-    :+, :-, :*, :/, :^, :exp, :log, :sqrt, :abs, :sin, :cos, :tan, :tanh, :sinh, :cosh,
+    :+, :-, :*, :/, :^, :exp, :expm1, :expm1_div, :log, :sqrt, :abs,
+    :sin, :cos, :tan, :tanh, :sinh, :cosh,
     :max, :min, :<, :<=, :>, :>=, :(==), :ifelse, :clamp,
 )
 

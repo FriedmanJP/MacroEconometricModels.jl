@@ -664,16 +664,22 @@ function block_jacobian(b::SimpleBlock{T}, T_horizon::Int) where {T<:AbstractFlo
 end
 
 function block_jacobian(b::HetBlock{T}, T_horizon::Int) where {T<:AbstractFloat}
-    pairs = [(o, i) for o in b.outputs for i in b.inputs]
-    mats = Vector{Matrix{T}}(undef, length(pairs))
-    _parallel_for(length(pairs); greedy=true) do idx
-        o, i = pairs[idx]
-        mats[idx] = _ssj_jacobian(b.steady_state, b.individual, b.grid, b.income,
-                                  i, o; T_horizon=T_horizon, dx=b.dx)
+    # Deduplicate fake-news backward passes per input_var (#1068): the backward
+    # EGM sweep and dD[s] depend ONLY on input_var, not output_var.
+    n_in = length(b.inputs)
+    per_in = Vector{Dict{Symbol,Matrix{T}}}(undef, n_in)
+    _parallel_for(n_in; greedy=true) do idx
+        inp = b.inputs[idx]
+        per_in[idx] = _ssj_jacobian_multi(b.steady_state, b.individual, b.grid,
+                                          b.income, inp, b.outputs;
+                                          T_horizon=T_horizon, dx=b.dx)
     end
     out = Dict{Tuple{Symbol,Symbol},Matrix{T}}()
-    for (idx, oi) in enumerate(pairs)
-        out[oi] = mats[idx]
+    for (idx, inp) in enumerate(b.inputs)
+        jmap = per_in[idx]
+        for o in b.outputs
+            out[(o, inp)] = jmap[o]
+        end
     end
     return out
 end
@@ -757,6 +763,7 @@ function _block_evaluate(b::HetBlock{T}, input_paths::Dict{Symbol,Vector{T}},
     Th = T_horizon
     ss = b.steady_state
     D = _normalized_distribution(ss)
+    D_next = similar(D)
 
     if b.grid.n_dims == 2
         c_store = Vector{Array{T,3}}(undef, Th)
@@ -777,43 +784,85 @@ function _block_evaluate(b::HetBlock{T}, input_paths::Dict{Symbol,Vector{T}},
             V_next = V_now
         end
         out = Dict{Symbol,Vector{T}}(o => zeros(T, Th) for o in b.outputs)
+        Pi = b.income.transition
         for t in 1:Th
             for o in b.outputs
                 out[o][t] = dot(_ssj_outcome_vector_two_asset(o, c_store[t], b_store[t], a_store[t]), D)
             end
             if t < Th
-                D = _build_transition_matrix(b_store[t], a_store[t], b.grid, b.income) * D
+                _young_push!(D_next, D, b_store[t], a_store[t], b.grid, Pi)
+                D, D_next = D_next, D
             end
         end
         return out
     end
 
     c_ss = ss.policies[:consumption]
+    n_a = b.grid.n_points[1]
+    n_e = length(b.income.states)
+    ws = _EGMBackwardWorkspace{T}(n_a, n_e)
+    ex_ante = (_infer_return_timing(ss) === :ex_ante) && haskey(input_paths, :r)
+
     # ── Backward pass: policies from the terminal steady state back to date 1 ─
     c_store = Vector{Matrix{T}}(undef, Th)
     a_store = Vector{Matrix{T}}(undef, Th)
     c_next = c_ss
     prices_next = copy(ss.prices)
-    for t in Th:-1:1
-        prices_t = copy(ss.prices)
-        for i in b.inputs
-            prices_t[i] = input_paths[i][t]
+
+    if ex_ante
+        r_path = input_paths[:r]
+        if r_path[Th] != ss.prices[:r]
+            p_term = copy(ss.prices)
+            p_term[:r] = r_path[Th]
+            c_next, _ = _egm_backward_step(b.individual, b.grid, b.income,
+                                           p_term, c_ss;
+                                           prices_next=ss.prices,
+                                           prices_euler=ss.prices, ws=ws)
         end
-        c_now, a_now = _egm_backward_step(b.individual, b.grid, b.income,
-                                          prices_t, c_next; prices_next=prices_next)
-        c_store[t] = c_now
-        a_store[t] = a_now
-        c_next = c_now
-        prices_next = prices_t
+        for t in Th:-1:1
+            prices_t = copy(ss.prices)
+            prices_eul = copy(ss.prices)
+            for i in b.inputs
+                if i === :r
+                    prices_t[:r] = t > 1 ? r_path[t - 1] : ss.prices[:r]
+                    prices_eul[:r] = r_path[t]
+                else
+                    prices_t[i] = input_paths[i][t]
+                    prices_eul[i] = input_paths[i][t]
+                end
+            end
+            c_now, a_now = _egm_backward_step(b.individual, b.grid, b.income,
+                                              prices_t, c_next;
+                                              prices_next=prices_next,
+                                              prices_euler=prices_eul, ws=ws)
+            c_store[t] = c_now
+            a_store[t] = a_now
+            c_next = c_now
+            prices_next = prices_t
+        end
+    else
+        for t in Th:-1:1
+            prices_t = copy(ss.prices)
+            for i in b.inputs
+                prices_t[i] = input_paths[i][t]
+            end
+            c_now, a_now = _egm_backward_step(b.individual, b.grid, b.income,
+                                              prices_t, c_next;
+                                              prices_next=prices_next, ws=ws)
+            c_store[t] = c_now
+            a_store[t] = a_now
+            c_next = c_now
+            prices_next = prices_t
+        end
     end
 
-    # ── Forward pass: distribution from the initial stationary distribution ──
+    # ── Forward pass: direct zero-alloc Young push from stationary D_ss ────
     out = Dict{Symbol,Vector{T}}(o => zeros(T, Th) for o in b.outputs)
+    want_lab = any(_ssj_needs_labor, b.outputs)
+    Pi = b.income.transition
     for t in 1:Th
         n_t = nothing
-        if any(_ssj_needs_labor, b.outputs)
-            # Hours respond to the wage, so they must be evaluated at date t's
-            # prices, not the steady-state ones.
+        if want_lab
             p_t = copy(ss.prices)
             for i in b.inputs
                 p_t[i] = input_paths[i][t]
@@ -824,7 +873,8 @@ function _block_evaluate(b::HetBlock{T}, input_paths::Dict{Symbol,Vector{T}},
             out[o][t] = dot(_ssj_outcome_vector(o, c_store[t], a_store[t], n_t, b.income), D)
         end
         if t < Th
-            D = _build_transition_matrix(a_store[t], b.grid, b.income) * D
+            _young_push!(D_next, D, a_store[t], b.grid, Pi)
+            D, D_next = D_next, D
         end
     end
     return out
@@ -930,6 +980,9 @@ once and reused by [`ssj_irf`](@ref).
   set `Inf` to silence when a target is deliberately centred on a nonzero
   constant). A non-clearing steady state invalidates the whole linearization, and
   nothing downstream can detect it.
+- `cached_block_jacs::Union{Nothing,AbstractDict}` — optional dictionary caching
+  precomputed `HetBlock` fake-news Jacobians keyed by block name across repeated
+  aggregate-parameter evaluations (default `nothing`).
 
 # Returns
 [`SSJGEJacobian{T}`](@ref).
@@ -946,7 +999,8 @@ function ssj_jacobian(model::SSJModel{T};
                       targets::AbstractVector{Symbol},
                       shocks::AbstractVector{Symbol},
                       T_horizon::Int=300,
-                      target_tol::Real=1e-6) where {T<:AbstractFloat}
+                      target_tol::Real=1e-6,
+                      cached_block_jacs::Union{Nothing,AbstractDict}=nothing) where {T<:AbstractFloat}
     U = collect(Symbol, unknowns)
     G = collect(Symbol, targets)
     Z = collect(Symbol, shocks)
@@ -987,7 +1041,25 @@ function ssj_jacobian(model::SSJModel{T};
     end
 
     for b in model.blocks
-        Jb = block_jacobian(b, Th)
+        # #1067: reuse cached HetBlock Jacobians across estimation draws when
+        # household steady-state parameters are unchanged. Never cache
+        # SimpleBlock/MitBlock/SSJInformationBlock entries because they depend
+        # on aggregate/policy/information parameters.
+        Jb = if cached_block_jacs !== nothing && b isa HetBlock
+            entry = get(cached_block_jacs, b.name, nothing)
+            valid = entry isa AbstractDict &&
+                    all(haskey(entry, (o, i)) && size(entry[(o, i)]) == (Th, Th)
+                        for o in b.outputs for i in b.inputs)
+            if valid
+                entry
+            else
+                computed = block_jacobian(b, Th)
+                cached_block_jacs[b.name] = computed
+                computed
+            end
+        else
+            block_jacobian(b, Th)
+        end
         for o in b.outputs
             acc = Dict{Symbol,Matrix{T}}()
             for i in b.inputs

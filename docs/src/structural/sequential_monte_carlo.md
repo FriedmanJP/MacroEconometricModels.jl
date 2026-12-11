@@ -146,7 +146,7 @@ report(ppo_nk)
 For unimodal regular posteriors, `RWMH(; proposal=:mode)` initializes the random-walk proposal covariance directly from the `ForwardDiff` inverse Hessian at the Laplace posterior mode (`estimate_mode`), accelerating burn-in relative to uncalibrated random walks:
 
 ```@example smc_est
-fit_rwmh = estimate(prob_nk, RWMH(; n_draws=3600, burnin=600, n_chains=2,
+fit_rwmh = estimate(prob_nk, RWMH(; n_draws=5000, burnin=600, n_chains=2,
                                     adapt_interval=50, proposal=:mode);
                     rng=Xoshiro(303))
 report(fit_rwmh)

@@ -14,7 +14,7 @@ Implements dual fixed-point solvers with full LQG Separation Principle support
 `:bits`/`:nats` conversion on both capacity and cost, and public `warm_state`:
 - `:water_filling`: exact whitened water-filling operator with Anderson acceleration.
 - `:logdet_barrier`: Cholesky precision-factorization barrier solved via
-  `src/math/optimize.jl` (`_minimize_unconstrained` with `ForwardDiff` + `DiffResults`).
+  `src/math/optimize.jl` (`_minimize_unconstrained` with exact analytical gradient).
 """
 
 # =============================================================================
@@ -170,6 +170,171 @@ function _ri_wf_step(Sp::Matrix{T}, Oeff::Matrix{T}, omega::T) where {T<:Abstrac
     return Spost_psd, Xi_sym, Inats
 end
 
+# Dual-compatible scalar barrier objective (exact reference for tests & validation).
+function _ri_lb_barrier_value(
+    theta::AbstractVector{E},
+    Sp_hat::Matrix{T},
+    Oeff_hat::Matrix{T},
+    omega_hat::T,
+    base_loss_hat::T,
+    tie::T,
+) where {E,T<:AbstractFloat}
+    n = size(Sp_hat, 1)
+    L = _ri_unpack_tril(theta, n)
+    P = Sp_hat * L
+    W = L' * P
+    @inbounds for i in 1:n
+        W[i, i] += one(E)
+    end
+    W_sym = (W + W') / 2
+    Cw_L = safe_cholesky(Symmetric(W_sym); silent=true)
+    logdetW = T(2) * sum(i -> log(Cw_L[i, i]), 1:n)
+    Z = Cw_L \ P'
+    return base_loss_hat - sum(Z .* (Z * Oeff_hat)) +
+           (omega_hat / T(2)) * logdetW + tie * sum(abs2, theta)
+end
+
+# Closed-form analytical value & gradient of the RI log-barrier objective:
+#   f(L) = tr(Ω Σ_post) + (ω/2) log det(W) + tie ‖L‖_F²,
+#   P = Σ L, W = I + L' P = Cw_L Cw_L', Z = Cw_L \ P', Σ_post = Σ - Z' Z,
+#   X = P W⁻¹ = Σ_post L = (Cw_L' \ Z)',
+#   ∇_L f(L) = ω X - 2 Σ_post Ω X + 2 tie L   (packed on lower triangle i >= j).
+function _ri_lb_barrier_fg!(
+    Fv,
+    G,
+    theta::AbstractVector{T},
+    Sp_hat::Matrix{T},
+    Oeff_hat::Matrix{T},
+    SpO::Matrix{T},
+    omega_hat::T,
+    base_loss_hat::T,
+    tie::T,
+    L_buf::Matrix{T},
+    P_buf::Matrix{T},
+    W_buf::Matrix{T},
+    W_fac::Matrix{T},
+    Z_buf::Matrix{T},
+    ZO_buf::Matrix{T},
+    M_buf::Matrix{T},
+    X_buf::Matrix{T},
+    Tmp_buf::Matrix{T},
+    G_buf::Matrix{T},
+) where {T<:AbstractFloat}
+    n = size(Sp_hat, 1)
+    if !all(isfinite, theta)
+        G !== nothing && fill!(G, zero(T))
+        return Fv === nothing ? nothing : T(Inf)
+    end
+
+    fill!(L_buf, zero(T))
+    idx = 0
+    @inbounds for j in 1:n, i in j:n
+        idx += 1
+        L_buf[i, j] = theta[idx]
+    end
+
+    mul!(P_buf, Sp_hat, L_buf)
+    mul!(W_buf, L_buf', P_buf)
+    @inbounds for i in 1:n
+        W_buf[i, i] += one(T)
+    end
+    @inbounds for j in 1:n, i in (j + 1):n
+        avg = T(0.5) * (W_buf[i, j] + W_buf[j, i])
+        W_buf[i, j] = avg
+        W_buf[j, i] = avg
+    end
+
+    copyto!(W_fac, W_buf)
+    Fc = cholesky!(Symmetric(W_fac); check=false)
+    Cw_L = if issuccess(Fc)
+        Fc.L
+    else
+        try
+            safe_cholesky(Symmetric(W_buf); silent=true)
+        catch e
+            (e isa SingularSystemError || e isa PosDefException || e isa DomainError) || rethrow(e)
+            G !== nothing && fill!(G, zero(T))
+            return Fv === nothing ? nothing : T(Inf)
+        end
+    end
+
+    @inbounds for j in 1:n, i in 1:n
+        Z_buf[i, j] = P_buf[j, i]
+    end
+    ldiv!(Cw_L, Z_buf)
+    mul!(ZO_buf, Z_buf, Oeff_hat)
+
+    f_out = nothing
+    if Fv !== nothing
+        logdetW = zero(T)
+        @inbounds for i in 1:n
+            dii = Cw_L[i, i]
+            if !(dii > zero(T) && isfinite(dii))
+                G !== nothing && fill!(G, zero(T))
+                return T(Inf)
+            end
+            logdetW += log(dii)
+        end
+        logdetW *= T(2)
+        f_val = base_loss_hat - dot(Z_buf, ZO_buf) +
+                (omega_hat / T(2)) * logdetW + tie * sum(abs2, theta)
+        if !isfinite(f_val)
+            G !== nothing && fill!(G, zero(T))
+            return T(Inf)
+        end
+        f_out = f_val
+    end
+
+    if G !== nothing
+        copyto!(M_buf, Z_buf)
+        ldiv!(Cw_L', M_buf)
+        @inbounds for j in 1:n, i in 1:n
+            X_buf[i, j] = M_buf[j, i]
+        end
+
+        # G_buf = Σ_post Ω X = (Sp_hat - Z' Z) Oeff_hat X = SpO * X - Z' * (ZO * X)
+        mul!(G_buf, SpO, X_buf)
+        mul!(Tmp_buf, ZO_buf, X_buf)
+        mul!(G_buf, Z_buf', Tmp_buf, -one(T), one(T))
+
+        two = T(2)
+        two_tie = two * tie
+        idx = 0
+        @inbounds for j in 1:n, i in j:n
+            idx += 1
+            g_ij = omega_hat * X_buf[i, j] - two * G_buf[i, j] + two_tie * L_buf[i, j]
+            if !isfinite(g_ij)
+                fill!(G, zero(T))
+                return Fv === nothing ? nothing : T(Inf)
+            end
+            G[idx] = g_ij
+        end
+    end
+
+    return f_out
+end
+
+# Standalone analytical gradient helper (used by tests to verify ForwardDiff parity).
+function _ri_lb_barrier_grad!(
+    G::AbstractVector{T},
+    theta::AbstractVector{T},
+    Sp_hat::Matrix{T},
+    Oeff_hat::Matrix{T},
+    omega_hat::T,
+    tie::T,
+) where {T<:AbstractFloat}
+    n = size(Sp_hat, 1)
+    SpO = Sp_hat * Oeff_hat
+    _ri_lb_barrier_fg!(
+        nothing, G, theta, Sp_hat, Oeff_hat, SpO, omega_hat, zero(T), tie,
+        Matrix{T}(undef, n, n), Matrix{T}(undef, n, n), Matrix{T}(undef, n, n),
+        Matrix{T}(undef, n, n), Matrix{T}(undef, n, n), Matrix{T}(undef, n, n),
+        Matrix{T}(undef, n, n), Matrix{T}(undef, n, n), Matrix{T}(undef, n, n),
+        Matrix{T}(undef, n, n),
+    )
+    return G
+end
+
 function _ri_lb_step(
     Sp::Matrix{T},
     Oeff::Matrix{T},
@@ -182,31 +347,38 @@ function _ri_lb_step(
     o_scale = max(tr(Oeff * Sp) / n, omega)
     Sp_hat = _symmetrize(Sp / (s_scale * s_scale))
     Oeff_hat = _symmetrize(Oeff * (s_scale * s_scale) / o_scale)
+    SpO = Sp_hat * Oeff_hat
     omega_hat = omega / o_scale
-    base_loss_hat = tr(Oeff_hat * Sp_hat)
+    base_loss_hat = tr(SpO)
     tie = T(1e-16)
 
-    function f_barrier(theta::AbstractVector{E}) where {E}
-        L = _ri_unpack_tril(theta, n)
-        P = Sp_hat * L
-        W = L' * P
-        @inbounds for i in 1:n
-            W[i, i] += one(E)
-        end
-        W_sym = (W + W') / 2
-        Cw_L = safe_cholesky(Symmetric(W_sym); silent=true)
-        logdetW = T(2) * sum(i -> log(Cw_L[i, i]), 1:n)
-        Z = Cw_L \ P'
-        return base_loss_hat - sum(Z .* (Z * Oeff_hat)) +
-               (omega_hat / T(2)) * logdetW + tie * sum(abs2, theta)
-    end
+    # Preallocate reusable n×n scratch matrices for zero-alloc analytical fg!
+    L_buf = Matrix{T}(undef, n, n)
+    P_buf = Matrix{T}(undef, n, n)
+    W_buf = Matrix{T}(undef, n, n)
+    W_fac = Matrix{T}(undef, n, n)
+    Z_buf = Matrix{T}(undef, n, n)
+    ZO_buf = Matrix{T}(undef, n, n)
+    M_buf = Matrix{T}(undef, n, n)
+    X_buf = Matrix{T}(undef, n, n)
+    Tmp_buf = Matrix{T}(undef, n, n)
+    G_buf = Matrix{T}(undef, n, n)
 
-    L0_hat = L_init === nothing ? (T(0.5) * Matrix{T}(I, n, n)) : (L_init * s_scale)
+    f_barrier(theta) = _ri_lb_barrier_value(theta, Sp_hat, Oeff_hat, omega_hat, base_loss_hat, tie)
+    fg_barrier!(Fv, G, theta) = _ri_lb_barrier_fg!(
+        Fv, G, theta, Sp_hat, Oeff_hat, SpO, omega_hat, base_loss_hat, tie,
+        L_buf, P_buf, W_buf, W_fac, Z_buf, ZO_buf, M_buf, X_buf, Tmp_buf, G_buf,
+    )
+
+    is_warm = L_init !== nothing && norm(L_init) > T(1e-12)
+    L0_hat = is_warm ? (L_init * s_scale) : (T(0.5) * Matrix{T}(I, n, n))
     th0 = _ri_pack_tril(L0_hat)
     lbfgs_m = min(max(12, 2 * n), 30)
+    warm_iters = min(150, max(80, 12 * n))
+    iters_first = is_warm ? warm_iters : 600
 
     res = _minimize_unconstrained(f_barrier, th0;
-        method=:lbfgs, m=lbfgs_m, ad=:forward, g_tol=g_tol, iterations=600)
+        method=:lbfgs, m=lbfgs_m, fg! = fg_barrier!, g_tol=g_tol, iterations=iters_first)
 
     if res.minimum >= base_loss_hat - T(1e-15)
         zeros_mat = zeros(T, n, n)
@@ -230,7 +402,7 @@ function _ri_lb_step(
     if lam_max > (omega / T(2)) * (one(T) + T(1e-7))
         th_fresh = _ri_pack_tril(Lstar * s_scale + T(0.25) * Matrix{T}(I, n, n))
         res2 = _minimize_unconstrained(f_barrier, th_fresh;
-            method=:lbfgs, m=lbfgs_m, ad=:forward, g_tol=g_tol, iterations=600)
+            method=:lbfgs, m=lbfgs_m, fg! = fg_barrier!, g_tol=g_tol, iterations=600)
         if res2.minimum < res.minimum
             Lstar = _ri_unpack_tril(res2.minimizer, n) / s_scale
             Wstar = Lstar' * Sp * Lstar

@@ -75,8 +75,14 @@ function _euler_error_stats(c_pol::Matrix{T}, a_pol::Matrix{T},
 
     beta = ip.beta
     u_prime = ip.utility_prime
-    r = prices[:r]
     Pi = income.transition
+
+    # After-tax gross asset return per income state from budget_fn (#1069)
+    gross_R = Vector{T}(undef, n_e)
+    @inbounds for j in 1:n_e
+        e_j = income.states[j]
+        gross_R[j] = ip.budget_fn(one(T), e_j, prices) - ip.budget_fn(zero(T), e_j, prices)
+    end
 
     # Under GHH preferences marginal utility is U'(x) with x = c − v(n), not
     # U'(c): the Euler equation holds in the composite good. `shift[j]` is v(n_j),
@@ -123,12 +129,12 @@ function _euler_error_stats(c_pol::Matrix{T}, a_pol::Matrix{T},
             for jp in 1:n_e
                 c_tomorrow = _linear_interp(a_grid, view(c_pol, :, jp), a_next)
                 c_tomorrow = max(c_tomorrow - shift[jp], T(1e-15))
-                emu += Pi[j, jp] * u_prime(c_tomorrow)
+                emu += Pi[j, jp] * gross_R[jp] * u_prime(c_tomorrow)
             end
 
             up_today = u_prime(max(c_here - shift[j], T(1e-15)))
             if up_today > zero(T) && isfinite(emu)
-                euler_resid = abs(one(T) - beta * (one(T) + r) * emu / up_today)
+                euler_resid = abs(one(T) - beta * emu / up_today)
                 euler_resid > max_err && (max_err = euler_resid)
                 sum_err += euler_resid
                 n_checked += 1
@@ -360,26 +366,121 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
             "compute_steady_state (HA): could not bracket a market-clearing interest rate after $widen expansions to ($r_lo, $r_hi) (excess(r_lo)=$(res_lo.excess), excess(r_hi)=$(res_hi.excess)) — widen r_bounds or verify calibration admits an interior stationary equilibrium.";
             iters=widen, max_iter=60))
     end
-    warm_c = res_lo.c_pol !== nothing ? res_lo.c_pol : res_hi.c_pol
-    warm_V = res_lo.value_fn !== nothing ? res_lo.value_fn :
-             res_hi.value_fn
+    # Track best endpoint from the bracket check before entering Brent's method.
+    for ep in (res_lo, res_hi)
+        if ep.c_pol !== nothing && isfinite(ep.excess) && abs(ep.excess) < abs(best_excess)
+            best_excess = ep.excess
+            copyto!(best_c_pol, ep.c_pol)
+            copyto!(best_a_pol, ep.a_pol)
+            copyto!(best_dist, ep.dist)
+            best_prices = copy(ep.prices)
+            best_K_s = ep.K_s
+            best_K_d = ep.K_d
+            best_L = ep.L
+            best_n_pol === nothing || copyto!(best_n_pol, ep.n_pol)
+            if best_V !== nothing && ep.value_fn !== nothing
+                copyto!(best_V, ep.value_fn)
+            end
+        end
+    end
+    warm_c = (res_lo.c_pol !== nothing && (res_hi.c_pol === nothing || abs(res_lo.excess) <= abs(res_hi.excess))) ?
+             res_lo.c_pol : res_hi.c_pol
+    warm_V = (res_lo.value_fn !== nothing && (res_hi.value_fn === nothing || abs(res_lo.excess) <= abs(res_hi.excess))) ?
+             res_lo.value_fn : res_hi.value_fn
+
+    if isfinite(best_excess) && abs(best_excess) <= max(tol_T, T(rtol) * max(one(T), abs(best_K_d)))
+        converged = true
+    end
+
+    # Safeguarded Brent's method (Brent 1973; #1068): inverse quadratic / secant
+    # interpolation whenever both bracket endpoints are finite and the step lies
+    # strictly inside the bracket with sufficient contraction, falling back to
+    # bisection otherwise. Converges in ~6-10 evaluations vs 35-45 for pure bisection.
+    f_lo = res_lo.excess
+    f_hi = res_hi.excess
+    brent_ready = isfinite(f_lo) && isfinite(f_hi)
+    a_br = r_lo; fa_br = f_lo
+    b_br = r_hi; fb_br = f_hi
+    c_br = r_lo; fc_br = f_lo
+    d_step = b_br - a_br
+    e_step = d_step
+    if brent_ready
+        if abs(f_lo) <= abs(f_hi)
+            b_br = r_lo; fb_br = f_lo
+            c_br = r_hi; fc_br = f_hi
+        else
+            b_br = r_hi; fb_br = f_hi
+            c_br = r_lo; fc_br = f_lo
+        end
+        a_br = c_br; fa_br = fc_br
+        d_step = b_br - a_br
+        e_step = d_step
+    end
 
     for iter in 1:max_iter
+        converged && break
         final_iter = iter
 
-        # Bisection midpoint
-        r_mid = (r_lo + r_hi) / T(2)
+        # Propose trial rate via Brent (when both bracket values are finite) or bisection
+        if !brent_ready
+            r_mid = (r_lo + r_hi) / T(2)
+        else
+            if abs(fc_br) < abs(fb_br)
+                a_br = b_br; fa_br = fb_br
+                b_br = c_br; fb_br = fc_br
+                c_br = a_br; fc_br = fa_br
+            end
+            tol_step = T(2) * eps(T) * abs(b_br) + T(0.5) * T(r_atol)
+            xm = T(0.5) * (c_br - b_br)
+            if abs(xm) <= tol_step || fb_br == zero(T)
+                break
+            end
+            if abs(e_step) >= tol_step && abs(fa_br) > abs(fb_br)
+                s = fb_br / fa_br
+                if a_br == c_br
+                    p_num = T(2) * xm * s
+                    q_den = one(T) - s
+                else
+                    q_r = fa_br / fc_br
+                    r_r = fb_br / fc_br
+                    p_num = s * (T(2) * xm * q_r * (q_r - r_r) - (b_br - a_br) * (r_r - one(T)))
+                    q_den = (q_r - one(T)) * (r_r - one(T)) * (s - one(T))
+                end
+                if p_num > zero(T)
+                    q_den = -q_den
+                else
+                    p_num = -p_num
+                end
+                if isfinite(p_num) && isfinite(q_den) && !iszero(q_den) &&
+                   T(2) * p_num < min(T(3) * xm * q_den - abs(tol_step * q_den), abs(e_step * q_den))
+                    e_step = d_step
+                    d_step = p_num / q_den
+                else
+                    d_step = xm
+                    e_step = d_step
+                end
+            else
+                d_step = xm
+                e_step = d_step
+            end
+            a_br = b_br; fa_br = fb_br
+            r_mid = abs(d_step) > tol_step ? b_br + d_step : b_br + copysign(tol_step, xm)
+            # Strict interior bracket safeguard
+            lo_cur = min(b_br, c_br)
+            hi_cur = max(b_br, c_br)
+            if !(lo_cur < r_mid < hi_cur)
+                r_mid = (lo_cur + hi_cur) / T(2)
+                d_step = r_mid - b_br
+                e_step = d_step
+            end
+        end
 
         # Aiyagari (1994) existence: with β(1+r) ≥ 1 an infinite-horizon household's
         # wealth diverges, so no stationary distribution exists and such a rate can
-        # never clear. Solving there anyway yields a K_s that is a pure artifact of
-        # the grid ceiling (every household saves to a_max), and — worse — that
-        # divergent policy then propagates as the EGM warm start (#238), corrupting
-        # the excess-demand evaluations at the *next*, admissible rates and letting
-        # the bracket collapse on a spurious sign change. Shrink the bracket without
-        # solving and leave `warm_c` untouched.
+        # never clear. Shrink the bracket without solving and leave `warm_c` untouched.
         if ip.beta * (one(T) + r_mid) >= one(T)
-            r_hi = r_mid
+            r_hi = min(r_hi, r_mid)
+            brent_ready = false
             r_hi - r_lo <= T(r_atol) && break
             continue
         end
@@ -387,7 +488,10 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
         res = eval_excess(r_mid, warm_c, warm_V)
         if res.c_pol === nothing
             # Demand diverges (e.g. r below the marginal-product floor) → raise r.
-            r_lo = r_mid
+            r_lo = max(r_lo, r_mid)
+            f_lo = T(-Inf)
+            brent_ready = false
+            r_hi - r_lo <= T(r_atol) && break
             continue
         end
         warm_c = res.c_pol
@@ -395,15 +499,15 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
         excess = res.excess
 
         if verbose
-            @info "Bisection iter $iter: r = $(round(r_mid; digits=6)), " *
+            @info "Brent iter $iter: r = $(round(r_mid; digits=6)), " *
                   "K_s = $(round(res.K_s; digits=4)), K_d = $(round(res.K_d; digits=4)), " *
                   "excess = $(round(excess; digits=6))"
         elseif get_log_level() <= Logging.Debug
-            with_log_level(() -> @debug("Bisection iter $iter: r = $(round(r_mid; digits=6)), " *
+            with_log_level(() -> @debug("Brent iter $iter: r = $(round(r_mid; digits=6)), " *
                   "K_s = $(round(res.K_s; digits=4)), K_d = $(round(res.K_d; digits=4)), " *
                   "excess = $(round(excess; digits=6))"), Logging.Debug)
         else
-            @debug "Bisection iter $iter: r = $(round(r_mid; digits=6)), " *
+            @debug "Brent iter $iter: r = $(round(r_mid; digits=6)), " *
                    "K_s = $(round(res.K_s; digits=4)), K_d = $(round(res.K_d; digits=4)), " *
                    "excess = $(round(excess; digits=6))"
         end
@@ -424,25 +528,44 @@ function _ha_steady_state(ip::IndividualProblem{T}, grid::HAGrid{T},
             end
         end
 
-        # Check convergence. The threshold is scale-free: an absolute tolerance on
-        # K_s − K_d is unmeetable for an economy whose capital stock is O(10-100),
-        # because the residual floor is set by the discreteness of the asset grid
-        # (~1e-8 absolute), not by the bisection. Scaling by |K_d| makes the same
-        # tolerance mean the same thing at any calibration.
+        # Check convergence (scale-free threshold).
         if abs(excess) <= max(tol_T, T(rtol) * max(one(T), abs(res.K_d)))
             converged = true
             break
         end
 
-        # Bisection update: excess is increasing in r, so excess > 0 ⇒ r too high.
-        if excess > zero(T)
-            r_hi = r_mid
+        # Update safeguarded bracket / Brent contrapoint
+        if !brent_ready
+            if excess > zero(T)
+                r_hi = r_mid; f_hi = excess
+            else
+                r_lo = r_mid; f_lo = excess
+            end
+            if isfinite(f_lo) && isfinite(f_hi)
+                brent_ready = true
+                if abs(f_lo) <= abs(f_hi)
+                    b_br = r_lo; fb_br = f_lo
+                    c_br = r_hi; fc_br = f_hi
+                else
+                    b_br = r_hi; fb_br = f_hi
+                    c_br = r_lo; fc_br = f_lo
+                end
+                a_br = c_br; fa_br = fc_br
+                d_step = b_br - a_br
+                e_step = d_step
+            end
         else
-            r_lo = r_mid
+            b_br = r_mid; fb_br = excess
+            if (fb_br > zero(T) && fc_br > zero(T)) || (fb_br < zero(T) && fc_br < zero(T))
+                c_br = a_br; fc_br = fa_br
+                d_step = b_br - a_br
+                e_step = d_step
+            end
+            r_lo = min(b_br, c_br)
+            r_hi = max(b_br, c_br)
         end
 
-        # The bracket has collapsed to floating-point width — further bisection
-        # cannot move r, so iterating to max_iter only burns solves.
+        # The bracket has collapsed to floating-point width — stop iterating.
         r_hi - r_lo <= T(r_atol) && break
     end
 

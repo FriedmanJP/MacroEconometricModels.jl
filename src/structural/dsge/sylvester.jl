@@ -186,6 +186,224 @@ function _sylv_triangular!(X::AbstractMatrix{C}, D::AbstractMatrix{C},
 end
 
 """
+    _sylv_triangular_sym2!(X, D, S, Tm, Tc, nv, piv_min)
+
+Symmetric order-2 triangular back-substitution for `S·X + Tm·X·(Tc ⊗ Tc) = D` where `D` is
+symmetric across the two Kronecker modes (`D[:, (i, j)] == D[:, (j, i)]`). Solves only the
+`nv·(nv + 1) / 2` canonical pairs `m1 <= m2` and mirrors `(m2, m1)` immediately (#1053).
+"""
+function _sylv_triangular_sym2!(X::AbstractMatrix{C}, D::AbstractMatrix{C},
+                                S::AbstractMatrix{C}, Tm::AbstractMatrix{C},
+                                Tc::AbstractMatrix{C}, nv::Int,
+                                piv_min::Base.RefValue{R}) where {C<:Complex,R<:Real}
+    n = size(X, 1)
+    Acc1 = Matrix{C}(undef, n, nv)
+    acc2 = Vector{C}(undef, n)
+    rhs = Vector{C}(undef, n)
+    tma = Vector{C}(undef, n)
+
+    for m1 in 1:nv
+        base1 = (m1 - 1) * nv
+        tail_len = nv - m1 + 1
+        Rm1 = Matrix{C}(view(D, :, (base1 + m1):(base1 + nv)))
+
+        # Accumulate Σ_{l1 < m1} Tc[l1, m1] · X[:, (l1, 1:nv)]
+        has_acc1 = false
+        for l1 in 1:(m1 - 1)
+            t = Tc[l1, m1]
+            iszero(t) && continue
+            src = view(X, :, ((l1 - 1) * nv + 1):(l1 * nv))
+            if !has_acc1
+                @. Acc1 = t * src
+                has_acc1 = true
+            else
+                @. Acc1 += t * src
+            end
+        end
+        if has_acc1
+            W1 = Acc1 * view(Tc, :, m1:nv)
+            mul!(Rm1, Tm, W1, -one(C), one(C))
+        end
+
+        tc11 = Tc[m1, m1]
+        for m2 in m1:nv
+            col12 = base1 + m2
+            copyto!(rhs, view(Rm1, :, m2 - m1 + 1))
+
+            has_acc2 = false
+            for l2 in 1:(m2 - 1)
+                t = Tc[l2, m2]
+                iszero(t) && continue
+                src = view(X, :, base1 + l2)
+                if !has_acc2
+                    @. acc2 = t * src
+                    has_acc2 = true
+                else
+                    @. acc2 += t * src
+                end
+            end
+            if has_acc2 && !iszero(tc11)
+                mul!(tma, Tm, acc2)
+                @. rhs -= tc11 * tma
+            end
+
+            xcol = view(X, :, col12)
+            p = _tri_pencil_solve!(xcol, S, Tm, tc11 * Tc[m2, m2], rhs)
+            p < piv_min[] && (piv_min[] = p)
+
+            if m2 != m1
+                copyto!(view(X, :, (m2 - 1) * nv + m1), xcol)
+            end
+        end
+    end
+    return X
+end
+
+"""
+    _sylv_triangular_sym3!(X, D, S, Tm, Tc, nv, piv_min)
+
+Symmetric order-3 triangular back-substitution for `S·X + Tm·X·(Tc ⊗ Tc ⊗ Tc) = D` where `D`
+is totally symmetric across all 3 Kronecker modes. Solves only the `nv·(nv + 1)·(nv + 2) / 6`
+canonical triples `m1 <= m2 <= m3` and mirrors all distinct permutations immediately (#1053).
+"""
+function _sylv_triangular_sym3!(X::AbstractMatrix{C}, D::AbstractMatrix{C},
+                                S::AbstractMatrix{C}, Tm::AbstractMatrix{C},
+                                Tc::AbstractMatrix{C}, nv::Int,
+                                piv_min::Base.RefValue{R}) where {C<:Complex,R<:Real}
+    n = size(X, 1)
+    nv2 = nv * nv
+    Acc1 = Matrix{C}(undef, n, nv2)
+    Acc2 = Matrix{C}(undef, n, nv)
+    acc3 = Vector{C}(undef, n)
+    rhs = Vector{C}(undef, n)
+    tma = Vector{C}(undef, n)
+
+    @inline col3(a, b, c) = ((a - 1) * nv + (b - 1)) * nv + c
+
+    for m1 in 1:nv
+        off1 = (m1 - 1) * nv2
+        Rm1 = Matrix{C}(view(D, :, (off1 + 1):(off1 + nv2)))
+
+        # Level 1: Σ_{l1 < m1} Tc[l1, m1] · X[:, (l1, :, :)]
+        has_acc1 = false
+        for l1 in 1:(m1 - 1)
+            t = Tc[l1, m1]
+            iszero(t) && continue
+            src = view(X, :, ((l1 - 1) * nv2 + 1):(l1 * nv2))
+            if !has_acc1
+                @. Acc1 = t * src
+                has_acc1 = true
+            else
+                @. Acc1 += t * src
+            end
+        end
+        if has_acc1
+            W1 = _apply_kron_power(Acc1, Tc, 2)
+            mul!(Rm1, Tm, W1, -one(C), one(C))
+        end
+
+        tc11 = Tc[m1, m1]
+        for m2 in m1:nv
+            off2_local = (m2 - 1) * nv
+            Rm2 = Matrix{C}(view(Rm1, :, (off2_local + m2):(off2_local + nv)))
+
+            # Level 2: Σ_{l2 < m2} Tc[l2, m2] · X[:, (m1, l2, :)]
+            has_acc2 = false
+            for l2 in 1:(m2 - 1)
+                t = Tc[l2, m2]
+                iszero(t) && continue
+                base_l2 = off1 + (l2 - 1) * nv
+                src = view(X, :, (base_l2 + 1):(base_l2 + nv))
+                if !has_acc2
+                    @. Acc2 = t * src
+                    has_acc2 = true
+                else
+                    @. Acc2 += t * src
+                end
+            end
+            if has_acc2 && !iszero(tc11)
+                W2 = Acc2 * view(Tc, :, m2:nv)
+                mul!(Rm2, Tm, W2, -tc11, one(C))
+            end
+
+            tc12 = tc11 * Tc[m2, m2]
+            base12 = off1 + off2_local
+            for m3 in m2:nv
+                copyto!(rhs, view(Rm2, :, m3 - m2 + 1))
+
+                # Level 3: Σ_{l3 < m3} Tc[l3, m3] · X[:, (m1, m2, l3)]
+                has_acc3 = false
+                for l3 in 1:(m3 - 1)
+                    t = Tc[l3, m3]
+                    iszero(t) && continue
+                    src = view(X, :, base12 + l3)
+                    if !has_acc3
+                        @. acc3 = t * src
+                        has_acc3 = true
+                    else
+                        @. acc3 += t * src
+                    end
+                end
+                if has_acc3 && !iszero(tc12)
+                    mul!(tma, Tm, acc3)
+                    @. rhs -= tc12 * tma
+                end
+
+                c123 = base12 + m3
+                xcol = view(X, :, c123)
+                p = _tri_pencil_solve!(xcol, S, Tm, tc12 * Tc[m3, m3], rhs)
+                p < piv_min[] && (piv_min[] = p)
+
+                # Mirror to all distinct permutations of (m1, m2, m3)
+                if m1 == m2 && m2 == m3
+                    # 1 permutation
+                elseif m1 == m2
+                    # (a, a, c) with a < c -> (a, c, a), (c, a, a)
+                    copyto!(view(X, :, col3(m1, m3, m1)), xcol)
+                    copyto!(view(X, :, col3(m3, m1, m1)), xcol)
+                elseif m2 == m3
+                    # (a, b, b) with a < b -> (b, a, b), (b, b, a)
+                    copyto!(view(X, :, col3(m2, m1, m2)), xcol)
+                    copyto!(view(X, :, col3(m2, m2, m1)), xcol)
+                else
+                    # 3 distinct indices -> 5 remaining permutations
+                    copyto!(view(X, :, col3(m1, m3, m2)), xcol)
+                    copyto!(view(X, :, col3(m2, m1, m3)), xcol)
+                    copyto!(view(X, :, col3(m2, m3, m1)), xcol)
+                    copyto!(view(X, :, col3(m3, m1, m2)), xcol)
+                    copyto!(view(X, :, col3(m3, m2, m1)), xcol)
+                end
+            end
+        end
+    end
+    return X
+end
+
+"""
+    _kamenik_factors(A, B, C) → Union{Nothing, NamedTuple}
+
+Precompute the complex QZ factorization of `(A, B)` and complex Schur factorization of `C`
+once for reuse across Order-2 (`d=2`), Order-3 (`d=3`), and `σ²v` (`d=1`) Sylvester solves
+(#1053). Returns `nothing` if LAPACK decomposition fails.
+"""
+function _kamenik_factors(A::AbstractMatrix{T}, B::AbstractMatrix{T},
+                          C::AbstractMatrix{T}) where {T<:AbstractFloat}
+    CT = Complex{T}
+    try
+        F = LinearAlgebra.schur(Matrix{CT}(A), Matrix{CT}(B))
+        S, Tm, Q, Z = F.S, F.T, F.Q, F.Z
+        CF = LinearAlgebra.schur(Matrix{CT}(C))
+        Tc, Zc = CF.T, CF.Z
+        scale = max(opnorm(S, 1), opnorm(Tm, 1), one(T))
+        return (S=S, Tm=Tm, Q=Q, Z=Z, Tc=Tc, Zc=Zc, Zc_adj=Matrix{CT}(Zc'), scale=scale)
+    catch err
+        err isa LinearAlgebra.LAPACKException || err isa LinearAlgebra.SingularException ||
+            rethrow()
+        return nothing
+    end
+end
+
+"""
     _sylvester_residual(A, B, C, X, D, d) → relative residual
 
 Relative Frobenius residual of `A·X + B·X·C^{⊗d} − D`, computed matrix-free through
@@ -201,7 +419,7 @@ function _sylvester_residual(A::AbstractMatrix{T}, B::AbstractMatrix{T}, C::Abst
 end
 
 """
-    _kamenik_sylvester(A, B, C, D, d) → (X, info)
+    _kamenik_sylvester(A, B, C, D, d; pivot_tol=1e-12, factors=nothing, symmetric=false) → (X, info)
 
 Solve the generalized Sylvester equation
 
@@ -213,40 +431,19 @@ for `X` (`n × nv^d`), where `A, B` are `n × n` and `C` is `nv × nv`, by the g
 method of Kamenik (2005). At `d = 1` this is the ordinary generalized Sylvester equation
 `A·X + B·X·C = D`.
 
+Optional keyword `factors` accepts a precomputed `_kamenik_factors(A, B, C)` tuple to avoid
+repeating the QZ and Schur decompositions across orders; `symmetric=true` skips redundant
+permuted columns at `d = 2, 3` when `D` is symmetric across Kronecker modes (#1053).
+
 Returns `(X, info)` where `info` is a `NamedTuple` with `:ok`, `:residual`, `:min_pivot` and
 `:reason`. `X` is `nothing` when `info.ok` is `false`; the caller decides whether to fall back.
 This never throws on a numerically hopeless problem — it reports.
-
-## Method
-
-1. Generalized Schur (QZ) of the pencil: `A = Q·S·Zᴴ`, `B = Q·Tm·Zᴴ` with `S`, `Tm` upper
-   triangular. Working on the PENCIL rather than on `A⁻¹B` is what lets a **singular `A`** through
-   — and `f_c` is singular for any model with a purely static or purely forward-looking equation,
-   even though the full Sylvester operator stays invertible.
-2. Complex Schur of the other operator: `C = Z_c·T_c·Z_cᴴ`, `T_c` upper triangular.
-3. Change variables to `Ỹ = Zᴴ·X·Z_c^{⊗d}`. Since `(Z_cᴴ)^{⊗d}·C^{⊗d} = T_c^{⊗d}·(Z_cᴴ)^{⊗d}`,
-   the equation becomes `S·Ỹ + Tm·Ỹ·T_c^{⊗d} = D̃` with `D̃ = Qᴴ·D·Z_c^{⊗d}`, in which ALL
-   THREE operators are triangular.
-4. Back-substitute (`_sylv_triangular!`).
-5. Transform back: `X = Z·Ỹ·(Z_cᴴ)^{⊗d}`.
-
-The Kronecker powers in steps 3 and 5 are applied through `_apply_kron_power`, so the
-`nv^d × nv^d` operator is never materialized at any point.
-
-The equation is solvable exactly when no generalized eigenvalue `−S[i,i]/Tm[i,i]` of the pencil
-coincides with a `d`-fold product of eigenvalues of `C`; `info.min_pivot` (scaled by the pencil
-norm) measures the distance to that failure.
-
-## Cost
-
-`O(n³ + nv³)` for the two decompositions, then `O(n²·nv^d)` triangular solves and
-`O(d²·n·nv^{d+1})` Kronecker applications — against `O(n³·nv^{3d})` time and `O(n²·nv^{2d})`
-memory for the vectorized dense solve. For a model with `n = 60` states at order 3 the dense
-operator alone would not fit in memory.
 """
 function _kamenik_sylvester(A::AbstractMatrix{T}, B::AbstractMatrix{T}, C::AbstractMatrix{T},
                             D::AbstractMatrix{T}, d::Int;
-                            pivot_tol::Real=1e-12) where {T<:AbstractFloat}
+                            pivot_tol::Real=1e-12,
+                            factors=nothing,
+                            symmetric::Bool=false) where {T<:AbstractFloat}
     n = size(A, 1)
     nv = size(C, 1)
     size(A) == (n, n) || throw(ArgumentError("A must be square, got $(size(A))"))
@@ -262,36 +459,34 @@ function _kamenik_sylvester(A::AbstractMatrix{T}, B::AbstractMatrix{T}, C::Abstr
 
     CT = Complex{T}
 
-    # Steps 1-2 — QZ of the (A, B) pencil and Schur of C; all factors upper triangular.
-    local S, Tm, Q, Z, Tc, Zc
-    try
-        F = LinearAlgebra.schur(Matrix{CT}(A), Matrix{CT}(B))
-        S, Tm, Q, Z = F.S, F.T, F.Q, F.Z
-        CF = LinearAlgebra.schur(Matrix{CT}(C))
-        Tc, Zc = CF.T, CF.Z
-    catch err
-        err isa LinearAlgebra.LAPACKException || err isa LinearAlgebra.SingularException ||
-            rethrow()
-        return fail(:decomposition_failed)
-    end
+    # Steps 1-2 — QZ of the (A, B) pencil and Schur of C (reused when supplied).
+    fac = factors === nothing ? _kamenik_factors(A, B, C) : factors
+    fac === nothing && return fail(:decomposition_failed)
+    S, Tm, Q, Z, Tc, Zc, Zc_adj, scale = fac.S, fac.Tm, fac.Q, fac.Z, fac.Tc, fac.Zc, fac.Zc_adj, fac.scale
 
     # Step 3 — D̃ = Qᴴ·D·Z_c^{⊗d}
     Dt = _apply_kron_power(Q' * Matrix{CT}(D), Zc, d)
 
-    # Step 4 — triangular back-substitution
+    # Step 4 — triangular back-substitution (exploiting symmetry at d = 2, 3 when requested)
     Xt = zeros(CT, n, nv^d)
     piv_min = Ref(typemax(T))
-    _sylv_triangular!(Xt, Dt, S, Tm, Tc, one(CT), d, nv, piv_min)
+    if symmetric && d == 2
+        _sylv_triangular_sym2!(Xt, Dt, S, Tm, Tc, nv, piv_min)
+    elseif symmetric && d == 3
+        _sylv_triangular_sym3!(Xt, Dt, S, Tm, Tc, nv, piv_min)
+    else
+        _sylv_triangular!(Xt, Dt, S, Tm, Tc, one(CT), d, nv, piv_min)
+    end
+
     # A vanishing pivot IS the singular case, so report that rather than the non-finite entries
     # it produces downstream. Measured relative to the pencil scale, since Q and Z are unitary
     # and hence ‖S‖ ~ ‖A‖, ‖Tm‖ ~ ‖B‖ — an absolute threshold would be units-dependent.
-    scale = max(opnorm(S, 1), opnorm(Tm, 1), one(T))
     piv_min[] > pivot_tol * scale || return (nothing, (ok=false, residual=T(Inf),
                                                        min_pivot=piv_min[], reason=:near_singular))
     all(isfinite, Xt) || return fail(:nonfinite)
 
     # Step 5 — X = Z·Ỹ·(Z_cᴴ)^{⊗d}; the original system is real, so the imaginary part is roundoff.
-    Xc = Z * _apply_kron_power(Xt, Matrix(Zc'), d)
+    Xc = Z * _apply_kron_power(Xt, Zc_adj, d)
     X = real.(Xc)
 
     resid = _sylvester_residual(Matrix{T}(A), Matrix{T}(B), Matrix{T}(C), X, Matrix{T}(D), d)

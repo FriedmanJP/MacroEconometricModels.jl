@@ -858,6 +858,120 @@ Base.:(==)(a::CalibrationTargetIR, b::CalibrationTargetIR) =
     a.expr == b.expr && a.param === b.param
 
 """
+    EpsteinZin{T<:AbstractFloat}
+    EpsteinZin(beta, gamma, psi; value=nothing, ce=nothing)
+    EpsteinZin(; beta=0.99, gamma=10.0, psi=1.5, value=nothing, ce=nothing)
+
+Recursive Epstein–Zin–Weil utility descriptor for `@optimize` objectives and
+structural model configuration.
+
+Represents the recursive aggregator
+
+```math
+V_t = \\Big[(1-\\beta)\\, u_t^{1-1/\\psi} + \\beta\\, \\mu_t(V_{t+1})^{1-1/\\psi}\\Big]^{\\frac{1}{1-1/\\psi}},
+\\qquad
+\\mu_t(V_{t+1}) = \\big(\\mathbb{E}_t[V_{t+1}^{1-\\gamma}]\\big)^{\\frac{1}{1-\\gamma}}
+```
+
+with smooth limits as ``\\psi \\to 1`` and ``\\gamma \\to 1`` lowered into
+overflow-free log-normalized certainty-equivalent equations.
+
+# Fields
+- `beta::T`: subjective discount factor in ``(0, 1)``.
+- `gamma::T`: coefficient of relative risk aversion (``> 0``).
+- `psi::T`: elasticity of intertemporal substitution (``> 0``).
+- `value_var::Union{Nothing,Symbol}`: optional user variable bound to recursive value ``V_t`` (set via constructor keyword `value=nothing`).
+- `ce_var::Union{Nothing,Symbol}`: optional user variable bound to certainty equivalent ``\\mu_t`` (set via constructor keyword `ce=nothing`).
+
+# Keyword Arguments
+- `beta::Real=0.99`: subjective discount factor in ``(0, 1)``.
+- `gamma::Real=10.0`: relative risk aversion parameter (``> 0``).
+- `psi::Real=1.5`: elasticity of intertemporal substitution (``> 0``).
+- `value::Union{Nothing,Symbol}=nothing`: optional variable name bound to ``V_t``.
+- `ce::Union{Nothing,Symbol}=nothing`: optional variable name bound to ``\\mu_t``.
+
+# See Also
+[`EpsteinZinIR`](@ref), [`OptimizeIR`](@ref), [`OptimizeFOCPass`](@ref)
+"""
+struct EpsteinZin{T<:AbstractFloat}
+    beta::T
+    gamma::T
+    psi::T
+    value_var::Union{Nothing,Symbol}
+    ce_var::Union{Nothing,Symbol}
+
+    function EpsteinZin{T}(
+        beta::T,
+        gamma::T,
+        psi::T,
+        value_var::Union{Nothing,Symbol},
+        ce_var::Union{Nothing,Symbol},
+    ) where {T<:AbstractFloat}
+        (isfinite(beta) && zero(T) < beta < one(T)) || throw(ArgumentError(
+            "EpsteinZin: `beta` must lie in (0, 1), got $beta."))
+        (isfinite(gamma) && gamma > zero(T)) || throw(ArgumentError(
+            "EpsteinZin: `gamma` must be strictly positive, got $gamma."))
+        (isfinite(psi) && psi > zero(T)) || throw(ArgumentError(
+            "EpsteinZin: `psi` must be strictly positive, got $psi."))
+        new{T}(beta, gamma, psi, value_var, ce_var)
+    end
+end
+
+EpsteinZin(beta::T, gamma::T, psi::T, value_var::Union{Nothing,Symbol},
+           ce_var::Union{Nothing,Symbol}) where {T<:AbstractFloat} =
+    EpsteinZin{T}(beta, gamma, psi, value_var, ce_var)
+
+function EpsteinZin(
+    beta::Real,
+    gamma::Real,
+    psi::Real;
+    value::Union{Nothing,Symbol}=nothing,
+    ce::Union{Nothing,Symbol}=nothing,
+)
+    T = float(promote_type(typeof(beta), typeof(gamma), typeof(psi)))
+    return EpsteinZin{T}(T(beta), T(gamma), T(psi), value, ce)
+end
+
+EpsteinZin(; beta::Real=0.99, gamma::Real=10.0, psi::Real=1.5,
+           value::Union{Nothing,Symbol}=nothing,
+           ce::Union{Nothing,Symbol}=nothing) =
+    EpsteinZin(beta, gamma, psi; value=value, ce=ce)
+
+"""
+    EpsteinZinIR
+
+Pure-data symbolic IR descriptor for recursive Epstein–Zin–Weil preferences
+inside [`OptimizeIR`](@ref).
+
+# Fields
+- `discount::SymExpr`: symbolic discount factor expression ``\\beta``.
+- `risk_aversion::SymExpr`: symbolic relative risk aversion expression ``\\gamma``.
+- `ies::SymExpr`: symbolic elasticity of intertemporal substitution expression ``\\psi``.
+- `value_var::Union{Nothing,Symbol}`: optional model variable name bound to ``V_t``.
+- `ce_var::Union{Nothing,Symbol}`: optional model variable name bound to ``\\mu_t``.
+
+# See Also
+[`EpsteinZin`](@ref), [`OptimizeIR`](@ref), [`OptimizeFOCPass`](@ref)
+"""
+struct EpsteinZinIR
+    discount::SymExpr
+    risk_aversion::SymExpr
+    ies::SymExpr
+    value_var::Union{Nothing,Symbol}
+    ce_var::Union{Nothing,Symbol}
+end
+
+EpsteinZinIR(discount::SymExpr, risk_aversion::SymExpr, ies::SymExpr;
+             value_var::Union{Nothing,Symbol}=nothing,
+             ce_var::Union{Nothing,Symbol}=nothing) =
+    EpsteinZinIR(discount, risk_aversion, ies, value_var, ce_var)
+
+function Base.:(==)(a::EpsteinZinIR, b::EpsteinZinIR)
+    return a.discount == b.discount && a.risk_aversion == b.risk_aversion &&
+           a.ies == b.ies && a.value_var === b.value_var && a.ce_var === b.ce_var
+end
+
+"""
     OptimizeIR
 
 Pure-data representation of an intertemporal optimization problem (`@optimize`)
@@ -867,13 +981,14 @@ lowering.
 
 # Fields
 - `discount::SymExpr`: symbolic intertemporal discount factor expression.
-- `flow::SymExpr`: symbolic per-period objective (utility or profit) expression.
+- `flow::SymExpr`: symbolic per-period objective (utility, flow bundle, or profit) expression.
 - `choices::Vector{Symbol}`: endogenous control variable symbols chosen by the optimizer.
 - `constraints::Vector{ConstraintIR}`: equality or inequality constraints attached to the optimization problem.
 - `info::Union{Nothing,Symbol}`: optional [`InformationDecl`](@ref) name conditioning expectations in the objective (`nothing` for full information).
+- `recursive::Union{Nothing,EpsteinZinIR}`: optional recursive preference specification (`nothing` for standard time-additive expected utility).
 
 # See Also
-[`OptimizeFOCPass`](@ref), [`BlockIR`](@ref), [`extract_lqg_ri`](@ref)
+[`OptimizeFOCPass`](@ref), [`EpsteinZinIR`](@ref), [`BlockIR`](@ref), [`extract_lqg_ri`](@ref)
 """
 struct OptimizeIR
     discount::SymExpr
@@ -881,6 +996,18 @@ struct OptimizeIR
     choices::Vector{Symbol}
     constraints::Vector{ConstraintIR}
     info::Union{Nothing,Symbol}
+    recursive::Union{Nothing,EpsteinZinIR}
+
+    function OptimizeIR(
+        discount::SymExpr,
+        flow::SymExpr,
+        choices::Vector{Symbol},
+        constraints::Vector{ConstraintIR},
+        info::Union{Nothing,Symbol},
+        recursive::Union{Nothing,EpsteinZinIR},
+    )
+        new(discount, flow, choices, constraints, info, recursive)
+    end
 
     function OptimizeIR(
         discount::SymExpr,
@@ -888,15 +1015,16 @@ struct OptimizeIR
         choices::Vector{Symbol},
         constraints::Vector{ConstraintIR};
         info::Union{Nothing,Symbol}=nothing,
+        recursive::Union{Nothing,EpsteinZinIR}=nothing,
     )
-        new(discount, flow, choices, constraints, info)
+        new(discount, flow, choices, constraints, info, recursive)
     end
 end
 
 function Base.:(==)(a::OptimizeIR, b::OptimizeIR)
     return a.discount == b.discount && a.flow == b.flow &&
            a.choices == b.choices && a.constraints == b.constraints &&
-           a.info === b.info
+           a.info === b.info && a.recursive == b.recursive
 end
 
 """

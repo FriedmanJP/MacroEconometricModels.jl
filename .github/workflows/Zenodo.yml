@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Git tag to archive on Zenodo (e.g. v2.0.0)"
+        description: "Git tag to archive on Zenodo (e.g. v2.1.0)"
         required: true
         type: string
       dry_run:
@@ -93,7 +93,16 @@ jobs:
               # 2. Strip badge image links (Zenodo's bleach sanitizer strips <img>, leaving empty <a>)
               md = re.sub(r'(?m)^\s*(?:\[!\[[^\]]*\]\([^)]*\)\]\([^)]*\)\s*)+\n?', "", md)
 
-              # 3. Convert <details>/<summary> blocks into clean H3 headings (bleach strips <details>)
+              # 3. Strip the entire "## Quick Start" section from the Zenodo description HTML
+              #    (GitHub's collapsed <details> workflows and <picture> figures would otherwise
+              #    expand into long raw code/console dumps on Zenodo where bleach strips both tags)
+              md = re.sub(
+                  r'(?ms)^##\s+Quick\s+Start\b[^\n]*\n.*?(?=^##\s+|\Z)',
+                  "",
+                  md,
+              )
+
+              # 4. Convert any remaining <details>/<summary> blocks into clean H3 headings (bleach strips <details>)
               md = re.sub(
                   r'(?m)^Click any workflow below to expand its runnable Julia script, console output, and figures:\s*\n+',
                   "",
@@ -106,7 +115,7 @@ jobs:
               )
               md = re.sub(r'(?is)\s*</details>\s*', "\n\n", md)
 
-              # 4. Convert <picture> figure blocks to clickable GitHub SVG links (bleach strips <img>)
+              # 5. Convert any remaining <picture> figure blocks to clickable GitHub SVG links (bleach strips <img>)
               def _picture_to_link(match: re.Match) -> str:
                   block = match.group(0)
                   src_m = re.search(r'<img\b[^>]*\bsrc="([^"]+)"', block)
@@ -120,10 +129,11 @@ jobs:
 
               md = re.sub(r'(?is)<picture\b.*?</picture>', _picture_to_link, md)
 
-              # 5. Strip horizontal rules (<hr> is stripped by Zenodo's sanitizer)
+              # 6. Strip horizontal rules (<hr> is stripped by Zenodo's sanitizer) and collapse excess blanks
               md = re.sub(r'(?m)^\s*---\s*$', "", md)
+              md = re.sub(r'\n{3,}', "\n\n", md)
 
-              # 6. Rewrite relative Markdown links to tag-pinned GitHub blob URLs
+              # 7. Rewrite relative Markdown links to tag-pinned GitHub blob URLs
               def _abs_link(match: re.Match) -> str:
                   label, target = match.group(1), match.group(2).strip()
                   if target.startswith(("http://", "https://", "mailto:", "#")):
@@ -132,7 +142,7 @@ jobs:
 
               md = re.sub(r'(?<!\!)\[([^\]]+)\]\(([^)\s]+)\)', _abs_link, md)
 
-              # 7. Render CommonMark + GFM tables to clean HTML compliant with Zenodo's bleach policy
+              # 8. Render CommonMark + GFM tables to clean HTML compliant with Zenodo's bleach policy
               rendered = MarkdownIt("commonmark").enable("table").render(md)
               rendered = re.sub(r'<code class="[^"]+">', "<code>", rendered)
               rendered += (

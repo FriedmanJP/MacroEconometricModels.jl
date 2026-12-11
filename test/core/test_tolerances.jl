@@ -113,9 +113,23 @@ const _TOL_MEM = MacroEconometricModels
     # Wiring the default through default_abstol(Float64) is byte-identical to the literal 1e-8.
     @test pf_default.path == pf_explicit.path
 
-    # A sub-roundoff abstol the linear solve can never satisfy proves the kwarg genuinely
-    # reaches the solver's convergence test (it would converge if abstol were ignored).
-    pf_tight = solve(spec; method=:perfect_foresight, n_periods=T_periods, shock_path=shocks,
-                     abstol=1e-30, max_iter=3)
+    # A sub-roundoff abstol on a nonlinear model proves the kwarg genuinely
+    # reaches the solver's convergence test (a linear AR(1) can hit exact 0.0
+    # in 1 step under exact TapeKernel AD + Block-Thomas, whereas a nonlinear
+    # step cannot satisfy abstol=1e-30 in max_iter=1).
+    spec_nl = @model TolTestNL begin
+        @parameters ρ = 0.9 σ = 1.0
+        @variables y
+        @shocks ε
+        @equations begin
+            y[t] = ρ * y[t-1] + 0.05 * y[t]^2 + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
+    end
+    spec_nl = compute_steady_state(spec_nl)
+    pf_tight = solve(spec_nl; method=:perfect_foresight, n_periods=T_periods, shock_path=shocks,
+                     abstol=1e-30, max_iter=1)
     @test !pf_tight.converged
 end

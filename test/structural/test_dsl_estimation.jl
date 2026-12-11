@@ -558,7 +558,7 @@ const M = MacroEconometricModels
             params=[:alpha, :delta, :rho_z, :sigma_z],
             param_values=Dict(:alpha => 0.36, :delta => 0.025, :rho_z => 0.9, :sigma_z => 0.007))
         ss_ks_f = compute_steady_state(spec_ks_f; max_iter=50, tol=1e-3)
-        sol_ks_f = solve(spec_ks_f; method=:ssj, ss=ss_ks_f, T_horizon=12, n_reduced=4)
+        sol_ks_f = solve(spec_ks_f; method=:ssj, ss=ss_ks_f, T_horizon=80, n_reduced=4)
         ss_ha_Y = M._build_ha_state_space(sol_ks_f, [:Y], [0.01])
         # Y has non-zero D_obs[Y], so augmented state space has n_reduced + 1 states!
         @test size(ss_ha_Y.G1, 1) == size(sol_ks_f.linear_solution.G1, 1) + 1
@@ -569,7 +569,7 @@ const M = MacroEconometricModels
             spec_hug, y_hug, Dict(:rho_z => 0.85);
             priors=Dict(:rho_z => BetaMS(0.85, 0.08)),
             method=:rwmh, n_draws=6, burnin=2, transform=false,
-            ha_kwargs=(T_horizon=10, n_reduced=3),
+            ha_kwargs=(T_horizon=80, n_reduced=3),
             seed=6002)
         @test res_ha_nt isa BayesianDSGE{Float64}
         @test M._spec_has_household(res_ha_nt.spec) # REAL HA spec, NOT dummy_spec!
@@ -628,7 +628,7 @@ const M = MacroEconometricModels
             priors=Dict(:rho_z => BetaMS(0.85, 0.08)),
             lambda=2.0, method=:rwmh, observables=[:r],
             n_draws=6, burnin=2, solver=:ssj,
-            solver_kwargs=(T_horizon=10, n_reduced=3),
+            solver_kwargs=(T_horizon=80, n_reduced=3),
             rng=Random.Xoshiro(6009))
         @test res_dv_ha isa DSGEVARPosterior
 

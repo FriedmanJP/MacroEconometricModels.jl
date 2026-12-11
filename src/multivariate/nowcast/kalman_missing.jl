@@ -78,7 +78,8 @@ function _kalman_filter_missing(y::AbstractMatrix{T}, A::AbstractMatrix{T},
     # Byte-stable vs the old filter (Joseph replaces (I-KC)P; safe_cholesky + triangular solves
     # replace robust_inv; the always-add likelihood is unchanged).
     store = KalmanFilterStore{T}(state_dim, T_obs)
-    loglik = _kalman_filter!(store, y, C, A, Q, Matrix{T}(R);
+    R_arg = R isa Diagonal ? R : Matrix{T}(R)
+    loglik = _kalman_filter!(store, y, C, A, Q, R_arg;
                              a0=x0, P0=Matrix{T}(P0), scalar=false)
     return store.a_pred, store.P_pred, store.a_filt, store.P_filt, loglik
 end
@@ -110,7 +111,8 @@ function _kalman_smoother_missing(y::AbstractMatrix{T}, A::AbstractMatrix{T},
     # Forward filter (kernel) + RTS smoother with lag-1 cross-cov (T147/#246). Byte-stable vs
     # the old smoother; kernel store fields stay in this filter's time-last [:,:,t] layout.
     store = KalmanFilterStore{T}(state_dim, T_obs)
-    loglik = _kalman_filter!(store, y, C, A, Q, Matrix{T}(R);
+    R_arg = R isa Diagonal ? R : Matrix{T}(R)
+    loglik = _kalman_filter!(store, y, C, A, Q, R_arg;
                              a0=x0, P0=Matrix{T}(P0), scalar=false)
     x_smooth, P_smooth, Plag = _rts_smoother(store, A; nlag=1)
 
@@ -121,7 +123,7 @@ function _kalman_smoother_missing(y::AbstractMatrix{T}, A::AbstractMatrix{T},
     for t in 2:T_obs
         PP_smooth[:, :, t] = Plag[1][:, :, t] + x_smooth[:, t] * x_smooth[:, t-1]'
     end
-    J_0 = Matrix{T}(P0) * A' * robust_inv(store.P_pred[:, :, 1]; silent=true)
+    J_0 = _rts_smoother_gain(Matrix{T}(P0), A, @view(store.P_pred[:, :, 1]))
     PP_smooth[:, :, 1] = P_smooth[:, :, 1] * J_0' + x_smooth[:, 1] * x0'
 
     return x_smooth, P_smooth, PP_smooth, loglik
@@ -155,7 +157,8 @@ function _kalman_smoother_lag(y::AbstractMatrix{T}, A::AbstractMatrix{T},
     # kernel's _rts_smoother returns exactly the centered Cov(x_t, x_{t-j}|Y_T) this news
     # decomposition (Bańbura & Modugno 2014) consumes. Byte-stable vs the old smoother.
     store = KalmanFilterStore{T}(state_dim, T_obs)
-    loglik = _kalman_filter!(store, y, C, A, Q, Matrix{T}(R);
+    R_arg = R isa Diagonal ? R : Matrix{T}(R)
+    loglik = _kalman_filter!(store, y, C, A, Q, R_arg;
                              a0=x0, P0=Matrix{T}(P0), scalar=false)
     x_smooth, P_smooth, Plag = _rts_smoother(store, A; nlag=k)
 

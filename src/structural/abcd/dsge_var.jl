@@ -1147,19 +1147,50 @@ end
 # Joint (θ, Φ, Σ_u) Hierarchical Bayes Mode on _CompiledSpec
 # -----------------------------------------------------------------------------
 
-"""Solve `spec` at `theta` catching only benign numerical/solve errors."""
+mutable struct _DSGEVARWorkerCache{Ts<:AbstractFloat}
+    last_ss_guess::Union{Nothing,Vector{Ts}}
+    ha_cache::_HAWorkerCache
+end
+_DSGEVARWorkerCache(::Type{Ts}) where {Ts<:AbstractFloat} = _DSGEVARWorkerCache{Ts}(nothing, _HAWorkerCache())
+
+"""Solve `spec` at `theta` catching only benign numerical/solve errors, with optional warm-start & HA SSJ cache."""
 function _dsgevar_solve_at_theta(
     spec::_CompiledSpec{Ts},
     param_names::Vector{Symbol},
     theta::AbstractVector,
     solver::Symbol,
-    solver_kwargs::NamedTuple,
+    solver_kwargs::NamedTuple;
+    worker_cache::Union{Nothing,_DSGEVARWorkerCache{Ts}}=nothing,
+    hh_ss_idx::Union{Nothing,Vector{Int}}=nothing,
 ) where {Ts<:AbstractFloat}
     if _spec_has_household(spec)
         new_spec = _update_ha_params(spec, param_names, Ts[Ts(x) for x in theta])
         ha_m = solver === :gensys ? :ssj : solver
         sol = try
-            solve(new_spec; method=ha_m, solver_kwargs...)
+            if worker_cache !== nothing && ha_m === :ssj && !haskey(solver_kwargs, :ss)
+                hc = worker_cache.ha_cache
+                idx_use = hh_ss_idx === nothing ?
+                    Int[i for (i, pn) in enumerate(param_names) if _ha_param_affects_hh_ss(pn)] :
+                    hh_ss_idx
+                hh_key = Float64[Float64(theta[i]) for i in idx_use]
+                if hc.last_ss !== nothing && hc.last_hh_key == hh_key
+                    solve(new_spec; method=:ssj, ss=hc.last_ss,
+                          cached_block_jacs=hc.last_block_jacs, solver_kwargs...)
+                else
+                    ss_kw = _ha_extract_ss_kwargs(solver_kwargs)
+                    ss_new = isempty(ss_kw) ? compute_steady_state(new_spec) :
+                                              compute_steady_state(new_spec; ss_kw...)
+                    jac_cache = Dict{Symbol,Any}()
+                    s_new = solve(new_spec; method=:ssj, ss=ss_new,
+                                  cached_block_jacs=jac_cache, solver_kwargs...)
+                    hc.last_hh_key = hh_key
+                    hc.last_ss = ss_new
+                    hc.last_block_jacs = jac_cache
+                    s_new
+                end
+            else
+                solve(new_spec; method=ha_m, solver_kwargs...)
+            end
         catch e
             if _benign_solve_error(e)
                 return nothing
@@ -1176,8 +1207,20 @@ function _dsgevar_solve_at_theta(
         new_pv[pn] = Ts(theta[i])
     end
     new_spec = _respec(spec, new_pv)
+    ss_guess = worker_cache !== nothing ? worker_cache.last_ss_guess : nothing
     sol = try
-        ss_spec = compute_steady_state(new_spec)
+        ss_spec = if ss_guess !== nothing && length(ss_guess) == new_spec.n_endog
+            try
+                compute_steady_state(new_spec; initial_guess=ss_guess)
+            catch
+                compute_steady_state(new_spec)
+            end
+        else
+            compute_steady_state(new_spec)
+        end
+        if worker_cache !== nothing && !isempty(ss_spec.steady_state) && all(isfinite, ss_spec.steady_state)
+            worker_cache.last_ss_guess = copy(ss_spec.steady_state)
+        end
         solve(ss_spec; method=solver, solver_kwargs...)
     catch e
         if e isa DSGESolveError || e isa LinearAlgebra.SingularException ||
@@ -1208,9 +1251,12 @@ function _dsgevar_eval_theta(
     XtX::Matrix{WT},
     T_eff::Int,
     solver::Symbol,
-    solver_kwargs::NamedTuple,
+    solver_kwargs::NamedTuple;
+    worker_cache::Union{Nothing,_DSGEVARWorkerCache{Ts}}=nothing,
+    hh_ss_idx::Union{Nothing,Vector{Int}}=nothing,
 ) where {Ts<:AbstractFloat,WT<:AbstractFloat}
-    sol = _dsgevar_solve_at_theta(spec, param_names, theta, solver, solver_kwargs)
+    sol = _dsgevar_solve_at_theta(spec, param_names, theta, solver, solver_kwargs;
+                                  worker_cache=worker_cache, hh_ss_idx=hh_ss_idx)
     sol === nothing && return nothing
     abcd = _dsgevar_to_abcd(sol; observables=obs_syms)
     if nstates(abcd) > 0
@@ -1260,6 +1306,317 @@ function _dsgevar_param_value(spec::_CompiledSpec{Ts}, pn::Symbol) where {Ts<:Ab
             return hh.individual.borrowing_constraint[1]
     end
     throw(KeyError(pn))
+end
+
+"""
+    _dsgevar_joint_from_evaluator(eval_theta_fn, theta_init, prior_W, ...) -> DSGEVARPosterior{T}
+
+Shared hierarchical Bayes DSGE-VAR(λ) sampler given a thread-safe evaluator
+`eval_theta_fn(theta) -> Union{Nothing, NamedTuple}` returning `(Gyy, Gxy, Gxx,
+Phi_star, Sigma_u_star, Omega_star, obs_names, shock_names, logml)`. Used by both
+`estimate_dsge_var(::_CompiledSpec, ...)` and the direct zero-downgrade `Economy`
+path in `estimate(::EstimationProblem, ::DSGEVAR)` (`#1067`).
+"""
+function _dsgevar_joint_from_evaluator(
+    eval_theta_fn::Function,
+    theta_init_in::Vector{WT},
+    prior_W::DSGEPrior{WT},
+    param_names::Vector{Symbol},
+    Y::AbstractMatrix,
+    Y_eff::Matrix{WT},
+    X::Matrix{WT},
+    XtY::Matrix{WT},
+    XtX::Matrix{WT},
+    T_eff::Int,
+    p::Int,
+    n::Int,
+    k::Int,
+    lam_w::WT,
+    lmin_w::WT,
+    ::Type{T};
+    method::Symbol=:rwmh,
+    include_intercept::Bool=true,
+    n_draws::Int=400,
+    burnin::Int=150,
+    n_particles::Int=150,
+    step_scale::Real=0.05,
+    solver_name::String="gensys",
+    rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing,
+    threaded::Bool=true,
+) where {T<:AbstractFloat,WT<:AbstractFloat}
+    d = length(param_names)
+
+    function ll_fn(theta::AbstractVector)
+        res = eval_theta_fn(theta)
+        return res === nothing ? WT(-Inf) : WT(res.logml)
+    end
+
+    # Initial theta inside prior support and determinacy region
+    theta_init = copy(theta_init_in)
+    pt = ParameterTransform(prior_W.lower, prior_W.upper)
+    for i in 1:d
+        lo, hi = prior_W.lower[i], prior_W.upper[i]
+        span = isfinite(lo) && isfinite(hi) ? hi - lo : one(WT)
+        margin = WT(1e-8) * span
+        isfinite(lo) && theta_init[i] <= lo && (theta_init[i] = lo + margin)
+        isfinite(hi) && theta_init[i] >= hi && (theta_init[i] = hi - margin)
+    end
+    lp_init = _log_prior(theta_init, prior_W)
+    ll_init = isfinite(lp_init) ? ll_fn(theta_init) : WT(-Inf)
+
+    if !isfinite(ll_init) || !isfinite(lp_init)
+        found = false
+        for _ in 1:100
+            cand = WT[WT(rand(rng, prior_W.distributions[i])) for i in 1:d]
+            lp_c = _log_prior(cand, prior_W)
+            isfinite(lp_c) || continue
+            ll_c = ll_fn(cand)
+            if isfinite(ll_c)
+                theta_init = cand
+                lp_init = lp_c
+                ll_init = ll_c
+                found = true
+                break
+            end
+        end
+        found || throw(ArgumentError(
+            "Initial parameters and 100 prior draws all failed to yield a finite DSGE-VAR log posterior"))
+    end
+
+    # Sample θ | Y, λ
+    theta_draws_w = Matrix{WT}(undef, n_draws, d)
+    log_post_w = Vector{WT}(undef, n_draws)
+    acc_rate_w = zero(WT)
+    logml_est_w = zero(WT)
+
+    if method === :rwmh
+        prop_sd = Vector{WT}(undef, d)
+        for i in 1:d
+            lo, hi = prior_W.lower[i], prior_W.upper[i]
+            if isfinite(lo) || isfinite(hi)
+                prop_sd[i] = WT(step_scale)
+            else
+                sd_i = try
+                    WT(std(prior_W.distributions[i]))
+                catch
+                    one(WT)
+                end
+                prop_sd[i] = WT(step_scale) * (isfinite(sd_i) && sd_i > 0 ? sd_i : one(WT))
+            end
+        end
+
+        y_curr = to_unconstrained(pt, theta_init)
+        theta_curr = copy(theta_init)
+        ll_curr = ll_init
+        lp_curr = lp_init
+        lj_curr = log_jacobian(pt, y_curr)
+
+        total_iters = burnin + n_draws
+        accepted_post = 0
+
+        for it in 1:total_iters
+            y_star = y_curr .+ prop_sd .* randn(rng, WT, d)
+            theta_star = to_constrained(pt, y_star)
+            lp_star = _log_prior(theta_star, prior_W)
+            if isfinite(lp_star)
+                ll_star = ll_fn(theta_star)
+                if isfinite(ll_star)
+                    lj_star = log_jacobian(pt, y_star)
+                    log_alpha = (ll_star + lp_star + lj_star) - (ll_curr + lp_curr + lj_curr)
+                    if log(rand(rng, WT)) < log_alpha
+                        y_curr = y_star
+                        theta_curr = theta_star
+                        ll_curr = ll_star
+                        lp_curr = lp_star
+                        lj_curr = lj_star
+                        it > burnin && (accepted_post += 1)
+                    end
+                end
+            end
+
+            if it > burnin
+                idx = it - burnin
+                theta_draws_w[idx, :] = theta_curr
+                log_post_w[idx] = ll_curr + lp_curr
+            end
+        end
+
+        acc_rate_w = WT(accepted_post) / WT(n_draws)
+        logml_est_w = _suppress_warnings() do
+            _geweke_mhm(theta_draws_w, log_post_w)
+        end
+        if !isfinite(logml_est_w)
+            logml_est_w = _logsumexp(log_post_w) - log(WT(n_draws))
+        end
+    else # :smc
+        smc_state = _smc_from_likelihood(ll_fn, param_names, prior_W, theta_init;
+                                         n_smc=n_particles, n_mh_steps=1,
+                                         ess_target=0.5, max_stages=500,
+                                         min_dphi=1e-10, rng=rng)
+        acc_rate_w = isempty(smc_state.acceptance_rates) ? zero(WT) : last(smc_state.acceptance_rates)
+        logml_est_w = smc_state.log_marginal_likelihood
+        lp_smc = smc_state.log_likelihoods .+ smc_state.log_priors
+
+        if n_draws == n_particles
+            theta_draws_w .= transpose(smc_state.theta_particles)
+            log_post_w .= lp_smc
+        elseif n_draws < n_particles
+            sel = randperm(rng, n_particles)[1:n_draws]
+            for (i, idx) in enumerate(sel)
+                theta_draws_w[i, :] = @view smc_state.theta_particles[:, idx]
+                log_post_w[i] = lp_smc[idx]
+            end
+        else
+            sel = rand(rng, 1:n_particles, n_draws)
+            for (i, idx) in enumerate(sel)
+                theta_draws_w[i, :] = @view smc_state.theta_particles[:, idx]
+                log_post_w[i] = lp_smc[idx]
+            end
+        end
+    end
+
+    # Conditional draws (Φ^(s), Σ_u^(s), B0^(s)) | θ^(s), Y, λ
+    uniq_thetas = Vector{Vector{WT}}()
+    theta_to_uid = Dict{Vector{WT},Int}()
+    draw_to_uid = Vector{Int}(undef, n_draws)
+    for s in 1:n_draws
+        th_vec = Vector{WT}(@view theta_draws_w[s, :])
+        uid = get!(theta_to_uid, th_vec) do
+            push!(uniq_thetas, th_vec)
+            length(uniq_thetas)
+        end
+        draw_to_uid[s] = uid
+    end
+    n_uniq = length(uniq_thetas)
+
+    uniq_evals = Vector{Any}(nothing, n_uniq)
+    uniq_params = Vector{Any}(nothing, n_uniq)
+
+    function _eval_unique_theta!(u::Int)
+        ev = eval_theta_fn(uniq_thetas[u])
+        ev === nothing && return nothing
+        uniq_evals[u] = ev
+        if isinf(lam_w)
+            L_u = Matrix{WT}(safe_cholesky(Hermitian(ev.Sigma_u_star); silent=true))
+            uniq_params[u] = (Phi_T=Matrix{T}(ev.Phi_star),
+                              Sigma_T=Matrix{T}(ev.Sigma_u_star),
+                              B0_T=Matrix{T}(L_u * ev.Omega_star))
+        else
+            Bp, Vp, _, _, _, Sp, _, nup, _, _ =
+                _dsgevar_posterior_params(
+                    ev.Gyy, ev.Gxy, ev.Gxx, ev.Phi_star, ev.Sigma_u_star,
+                    T_eff, lam_w, Y_eff, X, XtY, XtX, T_eff,
+                )
+            uniq_params[u] = (B_post=Bp,
+                              L_V=Matrix{WT}(safe_cholesky(Hermitian(Vp); silent=true)),
+                              L_S=Matrix{WT}(safe_cholesky(Hermitian(Sp); silent=true)),
+                              nu_post=nup,
+                              Omega=ev.Omega_star)
+        end
+        return nothing
+    end
+
+    _parallel_for(_eval_unique_theta!, n_uniq; threaded=threaded)
+
+    first_eval = uniq_evals[1]
+    first_eval === nothing && throw(ArgumentError(
+        "Unexpected solve failure at accepted posterior draw"))
+    m = size(first_eval.Omega_star, 2)
+
+    resolved_uid = Vector{Int}(undef, n_draws)
+    last_valid_uid = 1
+    for s in 1:n_draws
+        u = draw_to_uid[s]
+        if uniq_params[u] !== nothing
+            last_valid_uid = u
+        end
+        resolved_uid[s] = last_valid_uid
+    end
+
+    B_draws = Array{T,3}(undef, n_draws, k, n)
+    Sigma_draws = Array{T,3}(undef, n_draws, n, n)
+    B0_draws = Array{T,3}(undef, n_draws, n, m)
+
+    if isinf(lam_w)
+        @inbounds for s in 1:n_draws
+            par = uniq_params[resolved_uid[s]]
+            B_draws[s, :, :] = par.Phi_T
+            Sigma_draws[s, :, :] = par.Sigma_T
+            B0_draws[s, :, :] = par.B0_T
+        end
+    else
+        draw_seeds = rand(rng, UInt64, n_draws)
+        use_threads_draw = threaded && Threads.nthreads() > 1 && n_draws > 1
+        n_workers = use_threads_draw ? min(Threads.nthreads(), n_draws) : 1
+        Z_bufs = [Matrix{WT}(undef, k, n) for _ in 1:n_workers]
+
+        function _draw_joint_niw!(s::Int, w::Int)
+            local_rng = Xoshiro(draw_seeds[s])
+            Z_buf = Z_bufs[w]
+            par = uniq_params[resolved_uid[s]]
+            Sigma_s = _dsgevar_draw_iw(par.nu_post, par.L_S, local_rng)
+            L_Sigma = Matrix{WT}(safe_cholesky(Hermitian(Sigma_s); silent=true))
+            randn!(local_rng, Z_buf)
+            Phi_s = par.B_post + par.L_V * Z_buf * transpose(L_Sigma)
+            B0_s = L_Sigma * par.Omega
+            @inbounds begin
+                B_draws[s, :, :] = Matrix{T}(Phi_s)
+                Sigma_draws[s, :, :] = Matrix{T}(Sigma_s)
+                B0_draws[s, :, :] = Matrix{T}(B0_s)
+            end
+            return nothing
+        end
+
+        _with_single_blas_thread() do
+            if use_threads_draw
+                _parallel_for_worksteal(_draw_joint_niw!, n_draws; n_workers=n_workers)
+            else
+                for s in 1:n_draws
+                    _draw_joint_niw!(s, 1)
+                end
+            end
+        end
+    end
+
+    # Reference DSGEVARPrior at posterior mean (fallback to highest-posterior draw)
+    theta_mean = vec(mean(theta_draws_w; dims=1))
+    ref_eval = eval_theta_fn(theta_mean)
+    if ref_eval === nothing
+        hpd_idx = argmax(log_post_w)
+        ref_eval = eval_theta_fn(theta_draws_w[hpd_idx, :])
+        ref_eval === nothing && (ref_eval = first_eval)
+    end
+
+    ref_prior = DSGEVARPrior{T}(
+        Matrix{T}(ref_eval.Gyy), Matrix{T}(ref_eval.Gxy), Matrix{T}(ref_eval.Gxx),
+        Matrix{T}(ref_eval.Phi_star), Matrix{T}(ref_eval.Sigma_u_star),
+        Matrix{T}(ref_eval.Omega_star),
+        T(lam_w), T(lmin_w), T_eff, p,
+        copy(ref_eval.obs_names), copy(ref_eval.shock_names),
+    )
+
+    manifest = capture_manifest(; seed=seed, settings=Dict{String,Any}(
+        "mode" => "joint",
+        "method" => String(method),
+        "lambda" => Float64(lam_w),
+        "n_draws" => n_draws,
+        "burnin" => burnin,
+        "n_particles" => n_particles,
+        "step_scale" => Float64(step_scale),
+        "p" => p,
+        "include_intercept" => include_intercept,
+        "solver" => solver_name,
+    ))
+
+    return DSGEVARPosterior{T}(
+        B_draws, Sigma_draws, B0_draws,
+        T(lam_w), T(logml_est_w),
+        n_draws, p, n, Matrix{T}(Y),
+        method, copy(ref_prior.obs_names), copy(ref_prior.shock_names),
+        Matrix{T}(theta_draws_w), copy(param_names), Vector{T}(log_post_w),
+        T(acc_rate_w), ref_prior, manifest,
+    )
 end
 
 function estimate_dsge_var(
@@ -1341,10 +1698,36 @@ function estimate_dsge_var(
     k = include_intercept ? 1 + n * p : n * p
     lmin_w = WT(n + k + 1) / WT(T_eff)
 
+    # Per-task warm-start & HA SSJ cache (lock-free, migration-safe; #1067)
+    hh_ss_idx = _spec_has_household(spec) ?
+        Int[i for (i, pn) in enumerate(param_names) if _ha_param_affects_hh_ss(pn)] : Int[]
+    main_cache = _DSGEVARWorkerCache(Ts)
+    if !_spec_has_household(spec) && !isempty(spec.steady_state) && all(isfinite, spec.steady_state)
+        main_cache.last_ss_guess = copy(spec.steady_state)
+    end
+    owner_task = current_task()
+    tls_key = gensym(:_dsgevar_wcache)
+    function _get_dv_cache()
+        if current_task() === owner_task
+            return main_cache
+        end
+        tls = task_local_storage()
+        wc = get(tls, tls_key, nothing)
+        if wc === nothing
+            wc = _DSGEVARWorkerCache(Ts)
+            if main_cache.last_ss_guess !== nothing
+                wc.last_ss_guess = copy(main_cache.last_ss_guess)
+            end
+            tls[tls_key] = wc
+        end
+        return wc::_DSGEVARWorkerCache{Ts}
+    end
+
     # Resolve lambda
     if lambda isa Symbol
         lambda === :auto || throw(ArgumentError("lambda Symbol must be :auto; got :$lambda"))
-        sol0 = _dsgevar_solve_at_theta(spec, param_names, [_dsgevar_param_value(spec, pn) for pn in param_names], solver, solver_kwargs)
+        sol0 = _dsgevar_solve_at_theta(spec, param_names, [_dsgevar_param_value(spec, pn) for pn in param_names],
+                                       solver, solver_kwargs; worker_cache=main_cache, hh_ss_idx=hh_ss_idx)
         sol0 === nothing && throw(ArgumentError(
             "Cannot resolve lambda=:auto: baseline _CompiledSpec failed to solve or is indeterminate"))
         lam_w = WT(select_dsge_var_lambda(sol0, Y, p;
@@ -1362,290 +1745,21 @@ function estimate_dsge_var(
     end
 
     Y_eff, X, _, XtY, XtX, _ = _dsgevar_data_stats(WT, Y, p, n, include_intercept)
-
-    function ll_fn(theta::AbstractVector)
-        res = _dsgevar_eval_theta(spec, param_names, theta, obs_syms, p, lam_w,
-                                  include_intercept, measurement_jitter,
-                                  Y_eff, X, XtY, XtX, T_eff, solver, solver_kwargs)
-        return res === nothing ? WT(-Inf) : res.logml
-    end
-
-    # Initial theta inside prior support and determinacy region
     theta_init = WT[WT(_dsgevar_param_value(spec, pn)) for pn in param_names]
-    pt = ParameterTransform(prior_W.lower, prior_W.upper)
-    for i in 1:d
-        lo, hi = prior_W.lower[i], prior_W.upper[i]
-        span = isfinite(lo) && isfinite(hi) ? hi - lo : one(WT)
-        margin = WT(1e-8) * span
-        isfinite(lo) && theta_init[i] <= lo && (theta_init[i] = lo + margin)
-        isfinite(hi) && theta_init[i] >= hi && (theta_init[i] = hi - margin)
-    end
-    lp_init = _log_prior(theta_init, prior_W)
-    ll_init = isfinite(lp_init) ? ll_fn(theta_init) : WT(-Inf)
 
-    if !isfinite(ll_init) || !isfinite(lp_init)
-        found = false
-        for _ in 1:100
-            cand = WT[WT(rand(rng, prior_W.distributions[i])) for i in 1:d]
-            lp_c = _log_prior(cand, prior_W)
-            isfinite(lp_c) || continue
-            ll_c = ll_fn(cand)
-            if isfinite(ll_c)
-                theta_init = cand
-                lp_init = lp_c
-                ll_init = ll_c
-                found = true
-                break
-            end
-        end
-        found || throw(ArgumentError(
-            "Initial parameters and 100 prior draws all failed to yield a finite DSGE-VAR log posterior"))
-    end
+    eval_fn = theta -> _dsgevar_eval_theta(
+        spec, param_names, theta, obs_syms, p, lam_w,
+        include_intercept, measurement_jitter,
+        Y_eff, X, XtY, XtX, T_eff, solver, solver_kwargs;
+        worker_cache=_get_dv_cache(), hh_ss_idx=hh_ss_idx)
 
-    # Sample θ | Y, λ
-    theta_draws_w = Matrix{WT}(undef, n_draws, d)
-    log_post_w = Vector{WT}(undef, n_draws)
-    acc_rate_w = zero(WT)
-    logml_est_w = zero(WT)
-
-    if method === :rwmh
-        # Unconstrained-space proposal scaled by step_scale (and prior SD on unbounded coords)
-        prop_sd = Vector{WT}(undef, d)
-        for i in 1:d
-            lo, hi = prior_W.lower[i], prior_W.upper[i]
-            if isfinite(lo) || isfinite(hi)
-                prop_sd[i] = WT(step_scale)
-            else
-                sd_i = try
-                    WT(std(prior_W.distributions[i]))
-                catch
-                    one(WT)
-                end
-                prop_sd[i] = WT(step_scale) * (isfinite(sd_i) && sd_i > 0 ? sd_i : one(WT))
-            end
-        end
-
-        y_curr = to_unconstrained(pt, theta_init)
-        theta_curr = copy(theta_init)
-        ll_curr = ll_init
-        lp_curr = lp_init
-        lj_curr = log_jacobian(pt, y_curr)
-
-        total_iters = burnin + n_draws
-        accepted_post = 0
-        accepted_all = 0
-
-        for it in 1:total_iters
-            y_star = y_curr .+ prop_sd .* randn(rng, WT, d)
-            theta_star = to_constrained(pt, y_star)
-            lp_star = _log_prior(theta_star, prior_W)
-            if isfinite(lp_star)
-                ll_star = ll_fn(theta_star)
-                if isfinite(ll_star)
-                    lj_star = log_jacobian(pt, y_star)
-                    log_alpha = (ll_star + lp_star + lj_star) - (ll_curr + lp_curr + lj_curr)
-                    if log(rand(rng, WT)) < log_alpha
-                        y_curr = y_star
-                        theta_curr = theta_star
-                        ll_curr = ll_star
-                        lp_curr = lp_star
-                        lj_curr = lj_star
-                        accepted_all += 1
-                        it > burnin && (accepted_post += 1)
-                    end
-                end
-            end
-
-            if it > burnin
-                idx = it - burnin
-                theta_draws_w[idx, :] = theta_curr
-                log_post_w[idx] = ll_curr + lp_curr
-            end
-        end
-
-        acc_rate_w = WT(accepted_post) / WT(n_draws)
-        logml_est_w = _suppress_warnings() do
-            _geweke_mhm(theta_draws_w, log_post_w)
-        end
-        if !isfinite(logml_est_w)
-            logml_est_w = _logsumexp(log_post_w) - log(WT(n_draws))
-        end
-    else # :smc
-        smc_state = _smc_from_likelihood(ll_fn, param_names, prior_W, theta_init;
-                                         n_smc=n_particles, n_mh_steps=1,
-                                         ess_target=0.5, max_stages=500,
-                                         min_dphi=1e-10, rng=rng)
-        acc_rate_w = isempty(smc_state.acceptance_rates) ? zero(WT) : last(smc_state.acceptance_rates)
-        logml_est_w = smc_state.log_marginal_likelihood
-        lp_smc = smc_state.log_likelihoods .+ smc_state.log_priors
-
-        if n_draws == n_particles
-            theta_draws_w .= transpose(smc_state.theta_particles)
-            log_post_w .= lp_smc
-        elseif n_draws < n_particles
-            sel = randperm(rng, n_particles)[1:n_draws]
-            for (i, idx) in enumerate(sel)
-                theta_draws_w[i, :] = @view smc_state.theta_particles[:, idx]
-                log_post_w[i] = lp_smc[idx]
-            end
-        else
-            sel = rand(rng, 1:n_particles, n_draws)
-            for (i, idx) in enumerate(sel)
-                theta_draws_w[i, :] = @view smc_state.theta_particles[:, idx]
-                log_post_w[i] = lp_smc[idx]
-            end
-        end
-    end
-
-    # Conditional draws (Φ^(s), Σ_u^(s), B0^(s)) | θ^(s), Y, λ
-    # Deduplicate unique θ^(s) rows in first-seen order and evaluate them in parallel.
-    uniq_thetas = Vector{Vector{WT}}()
-    theta_to_uid = Dict{Vector{WT},Int}()
-    draw_to_uid = Vector{Int}(undef, n_draws)
-    for s in 1:n_draws
-        th_vec = Vector{WT}(@view theta_draws_w[s, :])
-        uid = get!(theta_to_uid, th_vec) do
-            push!(uniq_thetas, th_vec)
-            length(uniq_thetas)
-        end
-        draw_to_uid[s] = uid
-    end
-    n_uniq = length(uniq_thetas)
-
-    uniq_evals = Vector{Any}(nothing, n_uniq)
-    uniq_params = Vector{Any}(nothing, n_uniq)
-
-    function _eval_unique_theta!(u::Int)
-        ev = _dsgevar_eval_theta(spec, param_names, uniq_thetas[u], obs_syms, p, lam_w,
-                                 include_intercept, measurement_jitter,
-                                 Y_eff, X, XtY, XtX, T_eff, solver, solver_kwargs)
-        ev === nothing && return nothing
-        uniq_evals[u] = ev
-        if isinf(lam_w)
-            L_u = Matrix{WT}(safe_cholesky(Hermitian(ev.Sigma_u_star); silent=true))
-            uniq_params[u] = (Phi_T=Matrix{T}(ev.Phi_star),
-                              Sigma_T=Matrix{T}(ev.Sigma_u_star),
-                              B0_T=Matrix{T}(L_u * ev.Omega_star))
-        else
-            Bp, Vp, _, _, _, Sp, _, nup, _, _ =
-                _dsgevar_posterior_params(
-                    ev.Gyy, ev.Gxy, ev.Gxx, ev.Phi_star, ev.Sigma_u_star,
-                    T_eff, lam_w, Y_eff, X, XtY, XtX, T_eff,
-                )
-            uniq_params[u] = (B_post=Bp,
-                              L_V=Matrix{WT}(safe_cholesky(Hermitian(Vp); silent=true)),
-                              L_S=Matrix{WT}(safe_cholesky(Hermitian(Sp); silent=true)),
-                              nu_post=nup,
-                              Omega=ev.Omega_star)
-        end
-        return nothing
-    end
-
-    _parallel_for(_eval_unique_theta!, n_uniq; threaded=threaded)
-
-    first_eval = uniq_evals[1]
-    first_eval === nothing && throw(ArgumentError(
-        "Unexpected solve failure at accepted posterior draw"))
-    m = size(first_eval.Omega_star, 2)
-
-    # Map any failed draw deterministically to the most recent prior valid draw (or draw 1)
-    resolved_uid = Vector{Int}(undef, n_draws)
-    last_valid_uid = 1
-    for s in 1:n_draws
-        u = draw_to_uid[s]
-        if uniq_params[u] !== nothing
-            last_valid_uid = u
-        end
-        resolved_uid[s] = last_valid_uid
-    end
-
-    B_draws = Array{T,3}(undef, n_draws, k, n)
-    Sigma_draws = Array{T,3}(undef, n_draws, n, n)
-    B0_draws = Array{T,3}(undef, n_draws, n, m)
-
-    if isinf(lam_w)
-        @inbounds for s in 1:n_draws
-            par = uniq_params[resolved_uid[s]]
-            B_draws[s, :, :] = par.Phi_T
-            Sigma_draws[s, :, :] = par.Sigma_T
-            B0_draws[s, :, :] = par.B0_T
-        end
-    else
-        draw_seeds = rand(rng, UInt64, n_draws)
-        use_threads_draw = threaded && Threads.nthreads() > 1 && n_draws > 1
-        n_workers = use_threads_draw ? min(Threads.nthreads(), n_draws) : 1
-        Z_bufs = [Matrix{WT}(undef, k, n) for _ in 1:n_workers]
-
-        function _draw_joint_niw!(s::Int, w::Int)
-            local_rng = Xoshiro(draw_seeds[s])
-            Z_buf = Z_bufs[w]
-            par = uniq_params[resolved_uid[s]]
-            Sigma_s = _dsgevar_draw_iw(par.nu_post, par.L_S, local_rng)
-            L_Sigma = Matrix{WT}(safe_cholesky(Hermitian(Sigma_s); silent=true))
-            randn!(local_rng, Z_buf)
-            Phi_s = par.B_post + par.L_V * Z_buf * transpose(L_Sigma)
-            B0_s = L_Sigma * par.Omega
-            @inbounds begin
-                B_draws[s, :, :] = Matrix{T}(Phi_s)
-                Sigma_draws[s, :, :] = Matrix{T}(Sigma_s)
-                B0_draws[s, :, :] = Matrix{T}(B0_s)
-            end
-            return nothing
-        end
-
-        _with_single_blas_thread() do
-            if use_threads_draw
-                _parallel_for_worksteal(_draw_joint_niw!, n_draws; n_workers=n_workers)
-            else
-                for s in 1:n_draws
-                    _draw_joint_niw!(s, 1)
-                end
-            end
-        end
-    end
-
-    # Reference DSGEVARPrior at posterior mean (fallback to highest-posterior draw)
-    theta_mean = vec(mean(theta_draws_w; dims=1))
-    ref_eval = _dsgevar_eval_theta(spec, param_names, theta_mean, obs_syms, p, lam_w,
-                                   include_intercept, measurement_jitter,
-                                   Y_eff, X, XtY, XtX, T_eff, solver, solver_kwargs)
-    if ref_eval === nothing
-        hpd_idx = argmax(log_post_w)
-        ref_eval = _dsgevar_eval_theta(spec, param_names, theta_draws_w[hpd_idx, :], obs_syms, p, lam_w,
-                                       include_intercept, measurement_jitter,
-                                       Y_eff, X, XtY, XtX, T_eff, solver, solver_kwargs)
-        ref_eval === nothing && (ref_eval = first_eval)
-    end
-
-    ref_prior = DSGEVARPrior{T}(
-        Matrix{T}(ref_eval.Gyy), Matrix{T}(ref_eval.Gxy), Matrix{T}(ref_eval.Gxx),
-        Matrix{T}(ref_eval.Phi_star), Matrix{T}(ref_eval.Sigma_u_star),
-        Matrix{T}(ref_eval.Omega_star),
-        T(lam_w), T(lmin_w), T_eff, p,
-        copy(ref_eval.obs_names), copy(ref_eval.shock_names),
-    )
-
-    manifest = capture_manifest(; seed=seed, settings=Dict{String,Any}(
-        "mode" => "joint",
-        "method" => String(method),
-        "lambda" => Float64(lam_w),
-        "n_draws" => n_draws,
-        "burnin" => burnin,
-        "n_particles" => n_particles,
-        "step_scale" => Float64(step_scale),
-        "p" => p,
-        "include_intercept" => include_intercept,
-        "solver" => String(solver),
-    ))
-
-    return DSGEVARPosterior{T}(
-        B_draws, Sigma_draws, B0_draws,
-        T(lam_w), T(logml_est_w),
-        n_draws, p, n, Matrix{T}(Y),
-        method, copy(ref_prior.obs_names), copy(ref_prior.shock_names),
-        Matrix{T}(theta_draws_w), copy(param_names), Vector{T}(log_post_w),
-        T(acc_rate_w), ref_prior, manifest,
-    )
+    return _dsgevar_joint_from_evaluator(
+        eval_fn, theta_init, prior_W, param_names,
+        Y, Y_eff, X, XtY, XtX, T_eff, p, n, k, lam_w, lmin_w, T;
+        method=method, include_intercept=include_intercept,
+        n_draws=n_draws, burnin=burnin, n_particles=n_particles,
+        step_scale=step_scale, solver_name=String(solver),
+        rng=rng, seed=seed, threaded=threaded)
 end
 
 # =============================================================================

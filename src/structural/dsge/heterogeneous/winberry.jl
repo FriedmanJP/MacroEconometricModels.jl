@@ -425,6 +425,15 @@ function _psd_solve(H::AbstractMatrix{T}, g::AbstractVector{T}) where {T<:Abstra
     end
 end
 
+function _psd_solve(H::AbstractMatrix{T}, G::AbstractMatrix{T}) where {T<:AbstractFloat}
+    try
+        L, _ = safe_cholesky_jitter(H; silent=true)
+        return L' \ (L \ G)
+    catch
+        return Matrix{T}(robust_inv(Symmetric(H); silent=true)) * G
+    end
+end
+
 # =============================================================================
 # Density evaluation and the inverse (λ → moments) map
 # =============================================================================
@@ -566,6 +575,71 @@ function winberry_moments(distribution::AbstractArray{T}, grid::HAGrid{T};
 end
 
 """
+    winberry_moments_with_atom(distribution, grid; n_moments=3)
+        -> (M_int::Matrix{T}, mass::Vector{T}, atom::Vector{T})
+
+Decompose a Young (2010) histogram into an explicit point-mass atom `atom[j]`
+at the borrowing constraint `a_min = grid.grids[1][1]` plus the centered moments
+`M_int[j, 1:n_moments]` of the smooth interior distribution on `grid.grids[1][2:end]`
+(Winberry 2018; Algan, Allais & Den Haan 2008).
+
+For each income state `j` with total ergodic mass `mass[j]`:
+- `atom[j] = d[1, j] / mass[j]` is the conditional probability mass pinned at `a_min`.
+- `1 - atom[j]` is the conditional interior mass, whose centered moments are stored
+  in `M_int[j, :]`.
+
+Total conditional mean assets equal `atom[j] * a_min + (1 - atom[j]) * M_int[j, 1]`.
+
+# Arguments
+- `distribution::AbstractArray{T}`: stationary Young histogram (matrix or flat vector).
+- `grid::HAGrid{T}`: one-asset heterogeneous-agent grid.
+
+# Keyword Arguments
+- `n_moments::Int=3`: number of smooth interior moments to extract per income state (`>= 2`).
+"""
+function winberry_moments_with_atom(distribution::AbstractArray{T}, grid::HAGrid{T};
+                                    n_moments::Int=3) where {T<:AbstractFloat}
+    n_moments >= 2 || throw(ArgumentError(
+        "winberry_moments_with_atom: need at least 2 moments (mean and variance), got $n_moments."))
+    a_grid = grid.grids[1]
+    n_a = length(a_grid)
+    n_a >= 2 || throw(ArgumentError(
+        "winberry_moments_with_atom: asset grid must have at least 2 points, got $n_a."))
+    d = reshape(collect(T, vec(distribution)), n_a, :)
+    n_e = size(d, 2)
+    M_int = zeros(T, n_e, n_moments)
+    mass = zeros(T, n_e)
+    atom = zeros(T, n_e)
+    var_floor = (a_grid[2] - a_grid[1])^2
+    a_int = view(a_grid, 2:n_a)
+    @inbounds for j in 1:n_e
+        mj = sum(view(d, :, j))
+        mass[j] = mj
+        if mj <= zero(T)
+            M_int[j, 1] = a_grid[2]
+            M_int[j, 2] = max(var_floor, one(T))
+            continue
+        end
+        d0 = max(d[1, j], zero(T))
+        aj = clamp(d0 / mj, zero(T), one(T))
+        q_mass = sum(view(d, 2:n_a, j))
+        if q_mass <= T(1e-12) * mj
+            atom[j] = min(aj, one(T) - T(1e-6))
+            M_int[j, 1] = a_grid[2]
+            M_int[j, 2] = max(var_floor, eps(T))
+            continue
+        end
+        atom[j] = aj
+        p_int = view(d, 2:n_a, j) ./ q_mass
+        M_int[j, :] .= _central_moments(a_int, p_int, n_moments)
+        if M_int[j, 2] <= zero(T)
+            M_int[j, 2] = max(var_floor, eps(T))
+        end
+    end
+    return M_int, mass, atom
+end
+
+"""
     winberry_histogram(family::WinberryFamily{T}, grid::HAGrid{T}; n_quad=4) -> Vector{T}
 
 Histogram representation of a fitted parametric family: the mass the family
@@ -584,15 +658,22 @@ Young histogram.
 
 # Keyword Arguments
 - `n_quad::Int=4`: Gauss–Legendre quadrature nodes per histogram cell.
+- `atom::Union{Nothing,AbstractVector}=nothing`: optional per-income-state point-mass
+  weights pinned at the borrowing constraint `a_min`.
 
 # Returns
 - `Vector{T}`: normalized length-`n_a * n_e` histogram weights summing to one.
 """
 function winberry_histogram(family::WinberryFamily{T}, grid::HAGrid{T};
-                             n_quad::Int=4) where {T<:AbstractFloat}
+                             n_quad::Int=4,
+                             atom::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     a_grid = grid.grids[1]
     n_a = length(a_grid)
     n_e = length(family.densities)
+    if atom !== nothing
+        length(atom) == n_e || throw(DimensionMismatch(
+            "winberry_histogram: atom vector has length $(length(atom)), expected $n_e."))
+    end
     edges = _cell_edges(a_grid, family.bounds)
     nodes, weights = _composite_quadrature(edges, n_quad)
     out = zeros(T, n_a * n_e)
@@ -608,7 +689,17 @@ function winberry_histogram(family::WinberryFamily{T}, grid::HAGrid{T};
             cell[s] = max(acc, zero(T))
         end
         tot = sum(cell)
-        tot > zero(T) && (cell .*= family.mass[j] / tot)
+        if atom === nothing
+            tot > zero(T) && (cell .*= family.mass[j] / tot)
+        else
+            aj = clamp(T(atom[j]), zero(T), one(T))
+            qj = one(T) - aj
+            if tot > zero(T)
+                cell .*= qj / tot
+            end
+            cell[1] += aj
+            cell .*= family.mass[j]
+        end
         out[((j - 1) * n_a + 1):(j * n_a)] .= cell
     end
     s = sum(out)
@@ -707,11 +798,207 @@ function _density_weights(pd::ParametricDensity{T}, nodes::Vector{T},
 end
 
 # =============================================================================
+# Analytic exponential-family Fisher-information derivatives
+# =============================================================================
+
+"""
+    _winberry_preinterp_policy(a_pol, a_grid, nodes) → (A_pre, a0_pre)
+
+Pre-interpolate the savings policy `a_pol` (`n_a × n_e`) at all quadrature
+`nodes` once, clamping to `[a_grid[1], a_grid[end]]`. `a0_pre[j]` holds the
+clamped policy evaluated at the borrowing limit `a_grid[1]`.
+"""
+function _winberry_preinterp_policy(a_pol::AbstractMatrix{T},
+                                    a_grid::AbstractVector{T},
+                                    nodes::AbstractVector{T}) where {T<:AbstractFloat}
+    lo, hi = a_grid[1], a_grid[end]
+    nq = length(nodes)
+    n_e = size(a_pol, 2)
+    A_pre = Matrix{T}(undef, nq, n_e)
+    a0_pre = Vector{T}(undef, n_e)
+    @inbounds for j in 1:n_e
+        pol = view(a_pol, :, j)
+        a0_pre[j] = clamp(pol[1], lo, hi)
+        for k in 1:nq
+            A_pre[k, j] = clamp(_linear_interp(a_grid, pol, nodes[k]), lo, hi)
+        end
+    end
+    return A_pre, a0_pre
+end
+
+"""
+    _winberry_prob_derivs(nodes, p, center, scale, mu) → D
+
+Exact analytic derivative `D[k, r] = ∂p_k / ∂x_r` (`nq × n_m`) of the fitted
+exponential-family node probabilities `p` with respect to the standardized
+centered-moment state `x_r = (m_r - m̄_r) / scale^r`.
+
+Uses thin QR whitening of `W = √p ⊙ (B - E_p[B])` so the Fisher information
+matrix `H = W'W` is never formed explicitly (avoiding squaring `cond(W)`),
+together with the exact lower-triangular moving-mean Jacobian `S⁻¹` for central
+moments `i ≥ 3`. Every column sums to zero to machine precision (`1' D = 0`).
+"""
+function _winberry_prob_derivs(nodes::AbstractVector{T}, p::AbstractVector{T},
+                               center::T, scale::T,
+                               mu::AbstractVector{T}) where {T<:AbstractFloat}
+    nq = length(nodes)
+    n = length(mu)
+    B = _winberry_basis(nodes, center, scale, mu)
+    b_bar = transpose(B) * p
+    dB = B .- transpose(b_bar)
+
+    # S_inv maps ∂/∂x (centered moments) to ∂/∂(raw standardized moments about fixed center):
+    #   ∂x_i / ∂λ = H_{i,:} - i · E_p[z^{i-1}] · H_{1,:}  (i ≥ 3)  ⇒  S⁻¹_{i,1} = +i · E_p[z^{i-1}].
+    S_inv = Matrix{T}(I, n, n)
+    @inbounds for i in 3:n
+        S_inv[i, 1] = T(i) * (b_bar[i - 1] + mu[i - 1])
+    end
+
+    sqrt_p = sqrt.(max.(p, zero(T)))
+    if nq >= n
+        W = sqrt_p .* dB
+        try
+            F = qr(W)
+            R = Matrix{T}(F.R)
+            dR = abs.(diag(R))
+            if all(isfinite, R) && minimum(dR) > eps(T) * max(maximum(dR), one(T))
+                Y = UpperTriangular(R)' \ S_inv
+                Q_thin = Matrix{T}(F.Q)
+                D = sqrt_p .* (Q_thin * Y)
+                if all(isfinite, D)
+                    return D
+                end
+            end
+        catch
+        end
+    end
+
+    H = transpose(dB) * (dB .* p)
+    lam_dx = _psd_solve(H, S_inv)
+    return (dB .* p) * lam_dx
+end
+
+"""
+    _winberry_cell_prob_derivs(nodes_main, p_main, nodes_cell, p_cell, center, scale, mu) → D_cell
+
+Exact analytic derivative `∂p_cell / ∂x` of cell-quadrature probabilities `p_cell`
+when the natural parameters `λ` are pinned by the main quadrature `(nodes_main, p_main)`.
+Uses thin QR of `W_main` so `H_main` is never squared, and guarantees `sum(D_cell; dims=1) == 0`.
+"""
+function _winberry_cell_prob_derivs(nodes_main::AbstractVector{T}, p_main::AbstractVector{T},
+                                    nodes_cell::AbstractVector{T}, p_cell::AbstractVector{T},
+                                    center::T, scale::T,
+                                    mu::AbstractVector{T}) where {T<:AbstractFloat}
+    nq = length(nodes_main)
+    n = length(mu)
+    B_m = _winberry_basis(nodes_main, center, scale, mu)
+    b_bar_m = transpose(B_m) * p_main
+    dB_m = B_m .- transpose(b_bar_m)
+
+    B_c = _winberry_basis(nodes_cell, center, scale, mu)
+    b_bar_c = transpose(B_c) * p_cell
+    dB_c = B_c .- transpose(b_bar_c)
+
+    S_inv = Matrix{T}(I, n, n)
+    @inbounds for i in 3:n
+        S_inv[i, 1] = T(i) * (b_bar_m[i - 1] + mu[i - 1])
+    end
+
+    if nq >= n
+        W_m = sqrt.(max.(p_main, zero(T))) .* dB_m
+        try
+            F = qr(W_m)
+            R = Matrix{T}(F.R)
+            dR = abs.(diag(R))
+            if all(isfinite, R) && minimum(dR) > eps(T) * max(maximum(dR), one(T))
+                U_R = UpperTriangular(R)
+                Y = U_R' \ S_inv
+                Z_c = dB_c / U_R
+                D_c = p_cell .* (Z_c * Y)
+                if all(isfinite, D_c)
+                    return D_c
+                end
+            end
+        catch
+        end
+    end
+
+    H_m = transpose(dB_m) * (dB_m .* p_main)
+    lam_dx = _psd_solve(H_m, S_inv)
+    return (dB_c .* p_cell) * lam_dx
+end
+
+"""
+    _winberry_analytic_JM(M, mass, A_pre, P_mat, M_next, nodes, income, s_scale) → J_M
+
+Exact analytic Jacobian `J_M = ∂x'/∂x` (`(n_e·n_m) × (n_e·n_m)`) of the smooth
+Winberry moment law of motion in standardized coordinates, computed via the
+exact exponential-family Fisher-information derivatives [`_winberry_prob_derivs`](@ref)
+with zero finite differences and zero Newton re-fits.
+"""
+function _winberry_analytic_JM(M::AbstractMatrix{T}, mass::AbstractVector{T},
+                               A_pre::AbstractMatrix{T}, P_mat::AbstractMatrix{T},
+                               M_next::AbstractMatrix{T}, nodes::AbstractVector{T},
+                               income::IncomeProcess{T},
+                               s_scale::AbstractVector{T}) where {T<:AbstractFloat}
+    n_e, n_m = size(M)
+    nq = length(nodes)
+    n_dist = n_e * n_m
+    Pi = income.transition
+    mass_next = transpose(Pi) * mass
+    J = zeros(T, n_dist, n_dist)
+
+    D_list = Vector{Matrix{T}}(undef, n_e)
+    for j in 1:n_e
+        center, scale, mu = _standardized_targets(collect(T, view(M, j, :)))
+        D_list[j] = _winberry_prob_derivs(nodes, view(P_mat, :, j), center, scale, mu)
+    end
+
+    dm1_col = zeros(T, n_m)
+    @inbounds for jp in 1:n_e
+        mass_next[jp] <= zero(T) && continue
+        m1_p = M_next[jp, 1]
+        s_jp = s_scale[jp]
+        for j in 1:n_e
+            w = Pi[j, jp] * mass[j] / mass_next[jp]
+            w <= zero(T) && continue
+            Dj = D_list[j]
+            # Row i = 1: ∂m'_{jp,1} / ∂x_{j,r}
+            for r in 1:n_m
+                acc = zero(T)
+                for k in 1:nq
+                    acc += A_pre[k, j] * Dj[k, r]
+                end
+                dm1 = w * acc
+                dm1_col[r] = dm1
+                J[_win_index(jp, 1, n_e), _win_index(j, r, n_e)] = dm1 / s_jp
+            end
+            # Rows i = 2..n_m: ∂m'_{jp,i} / ∂x_{j,r}
+            for i in 2:n_m
+                cm_prev = i == 2 ? zero(T) : M_next[jp, i - 1]
+                s_pow = s_jp^i
+                row = _win_index(jp, i, n_e)
+                for r in 1:n_m
+                    acc = zero(T)
+                    for k in 1:nq
+                        acc += (A_pre[k, j] - m1_p)^i * Dj[k, r]
+                    end
+                    dmi = w * acc - T(i) * cm_prev * dm1_col[r]
+                    J[row, _win_index(j, r, n_e)] = dmi / s_pow
+                end
+            end
+        end
+    end
+    return J
+end
+
+# =============================================================================
 # _winberry_forward — one step of the moment law of motion
 # =============================================================================
 
 """
-    _winberry_forward(M, mass, a_pol, grid, income, nodes, weights; lambda_warm, …)
+    _winberry_forward(M, mass, a_pol, grid, income, nodes, weights;
+                      A_pre=nothing, lambda_warm=nothing, max_iter=100, tol=1e-11)
         → (M_next, lambdas, converged)
 
 One period of the Winberry law of motion on the moment state.
@@ -723,25 +1010,23 @@ the income transition, and read off the next period's centered moments:
     m'_{j',1} = Σ_j Π_{jj'} mass_j E_j[a'] / mass'_{j'}
     m'_{j',i} = Σ_j Π_{jj'} mass_j E_j[(a' − m'_{j',1})^i] / mass'_{j'},  i ≥ 2
 
-The mean is computed first and the central moments in a second pass, so no raw
-power sums are formed.  The policy is evaluated by the same flat-extrapolating
-linear interpolation the Young transition uses and clamped to the grid, keeping
-the two representations comparable.
+Pass pre-interpolated `A_pre` from [`_winberry_preinterp_policy`](@ref) to avoid
+re-interpolating a fixed policy across stationary or linearization sweeps.
 """
-function _winberry_forward(M::AbstractMatrix{T}, mass::AbstractVector{T},
-                            a_pol::AbstractMatrix{T}, grid::HAGrid{T},
-                            income::IncomeProcess{T}, nodes::Vector{T},
-                            weights::Vector{T};
-                            lambda_warm::Union{Nothing,Vector{Vector{T}}}=nothing,
-                            max_iter::Int=100, tol::T=T(1e-11)) where {T<:AbstractFloat}
+function _winberry_forward_with_P(M::AbstractMatrix{T}, mass::AbstractVector{T},
+                                  a_pol::AbstractMatrix{T}, grid::HAGrid{T},
+                                  income::IncomeProcess{T}, nodes::Vector{T},
+                                  weights::Vector{T};
+                                  A_pre::Union{Nothing,AbstractMatrix{T}}=nothing,
+                                  lambda_warm::Union{Nothing,Vector{Vector{T}}}=nothing,
+                                  max_iter::Int=100, tol::T=T(1e-11)) where {T<:AbstractFloat}
     a_grid = grid.grids[1]
-    lo, hi = a_grid[1], a_grid[end]
     n_e, n_m = size(M)
     nq = length(nodes)
     Pi = income.transition
 
-    P = Matrix{T}(undef, nq, n_e)      # node probabilities per income state
-    A = Matrix{T}(undef, nq, n_e)      # next-period assets per node/state
+    A = A_pre === nothing ? first(_winberry_preinterp_policy(a_pol, a_grid, nodes)) : A_pre
+    P = Matrix{T}(undef, nq, n_e)
     lambdas = Vector{Vector{T}}(undef, n_e)
     ok = true
 
@@ -752,10 +1037,6 @@ function _winberry_forward(M::AbstractMatrix{T}, mass::AbstractVector{T},
         ok &= pd.converged
         lambdas[j] = pd.lambda
         P[:, j] .= _density_weights(pd, nodes, weights)
-        pol = view(a_pol, :, j)
-        @inbounds for k in 1:nq
-            A[k, j] = clamp(_linear_interp(a_grid, pol, nodes[k]), lo, hi)
-        end
     end
 
     mass_next = transpose(Pi) * mass
@@ -800,7 +1081,278 @@ function _winberry_forward(M::AbstractMatrix{T}, mass::AbstractVector{T},
         M_next[jp, 2] <= zero(T) && (M_next[jp, 2] = eps(T))
     end
 
+    return M_next, lambdas, P, ok
+end
+
+function _winberry_forward(M::AbstractMatrix{T}, mass::AbstractVector{T},
+                            a_pol::AbstractMatrix{T}, grid::HAGrid{T},
+                            income::IncomeProcess{T}, nodes::Vector{T},
+                            weights::Vector{T};
+                            A_pre::Union{Nothing,AbstractMatrix{T}}=nothing,
+                            lambda_warm::Union{Nothing,Vector{Vector{T}}}=nothing,
+                            max_iter::Int=100, tol::T=T(1e-11)) where {T<:AbstractFloat}
+    M_next, lambdas, _, ok = _winberry_forward_with_P(
+        M, mass, a_pol, grid, income, nodes, weights;
+        A_pre=A_pre, lambda_warm=lambda_warm, max_iter=max_iter, tol=tol)
     return M_next, lambdas, ok
+end
+
+# =============================================================================
+# Mixed atom + interior Winberry pushforward & exact Fisher-information Jacobian
+# =============================================================================
+
+@inline function _winberry_pin_tol(a_grid::AbstractVector{T}) where {T<:AbstractFloat}
+    return max(T(1e-8) * (a_grid[end] - a_grid[1]), T(1e-10))
+end
+
+"""
+    _winberry_forward_atom(M_int, atom, mass, a_pol, grid, income, nodes, weights; ...)
+        → (M_next, atom_next, lambdas, P_mat, ok)
+
+One period of the Winberry (2018) / Algan–Allais–Den Haan (2008) law of motion
+carrying an explicit borrowing-constraint point-mass atom `atom[j]` at `a_min`
+alongside the smooth interior exponential-family density with centered moments
+`M_int[j, :]`.
+"""
+function _winberry_forward_atom(M_int::AbstractMatrix{T}, atom::AbstractVector{T},
+                                mass::AbstractVector{T}, a_pol::AbstractMatrix{T},
+                                grid::HAGrid{T}, income::IncomeProcess{T},
+                                nodes::Vector{T}, weights::Vector{T};
+                                A_pre::Union{Nothing,AbstractMatrix{T}}=nothing,
+                                a0_pre::Union{Nothing,AbstractVector{T}}=nothing,
+                                lambda_warm::Union{Nothing,Vector{Vector{T}}}=nothing,
+                                max_iter::Int=100, tol::T=T(1e-11)) where {T<:AbstractFloat}
+    a_grid = grid.grids[1]
+    a_min = a_grid[1]
+    eps_pin = _winberry_pin_tol(a_grid)
+    n_e, n_m = size(M_int)
+    nq = length(nodes)
+    Pi = income.transition
+
+    A, a0 = if A_pre === nothing || a0_pre === nothing
+        _winberry_preinterp_policy(a_pol, a_grid, nodes)
+    else
+        A_pre, a0_pre
+    end
+
+    P = Matrix{T}(undef, nq, n_e)
+    lambdas = Vector{Vector{T}}(undef, n_e)
+    ok = true
+    for j in 1:n_e
+        warm = lambda_warm === nothing ? nothing : lambda_warm[j]
+        pd = _fit_parametric_density(collect(T, view(M_int, j, :)), nodes, weights;
+                                     max_iter=max_iter, tol=tol, lambda_init=warm)
+        ok &= pd.converged
+        lambdas[j] = pd.lambda
+        P[:, j] .= _density_weights(pd, nodes, weights)
+    end
+
+    mass_next = transpose(Pi) * mass
+    atom_next = zeros(T, n_e)
+    M_next = zeros(T, n_e, n_m)
+    var_floor = (a_grid[2] - a_grid[1])^2
+
+    # Pass 1 — next-period atom mass and interior mean.
+    @inbounds for jp in 1:n_e
+        mass_next[jp] <= zero(T) && continue
+        pin_acc = zero(T)
+        int_mass = zero(T)
+        int_m1 = zero(T)
+        for j in 1:n_e
+            w = Pi[j, jp] * mass[j] / mass_next[jp]
+            w <= zero(T) && continue
+            aj = clamp(atom[j], zero(T), one(T))
+            qj = one(T) - aj
+            # Source atom at a_min
+            if a0[j] <= a_min + eps_pin
+                pin_acc += w * aj
+            else
+                int_mass += w * aj
+                int_m1 += w * aj * a0[j]
+            end
+            # Source smooth interior
+            s_pin = zero(T)
+            s_int = zero(T)
+            s_a = zero(T)
+            for k in 1:nq
+                pk = P[k, j]
+                if A[k, j] <= a_min + eps_pin
+                    s_pin += pk
+                else
+                    s_int += pk
+                    s_a += pk * A[k, j]
+                end
+            end
+            pin_acc += w * qj * s_pin
+            int_mass += w * qj * s_int
+            int_m1 += w * qj * s_a
+        end
+        atom_next[jp] = clamp(pin_acc, zero(T), one(T))
+        if int_mass <= T(1e-12)
+            atom_next[jp] = min(atom_next[jp], one(T) - T(1e-6))
+            M_next[jp, :] .= view(M_int, jp, :)
+            M_next[jp, 2] = max(M_next[jp, 2], var_floor)
+        else
+            M_next[jp, 1] = int_m1 / int_mass
+        end
+    end
+
+    # Pass 2 — interior central moments about M_next[jp, 1].
+    @inbounds for jp in 1:n_e
+        mass_next[jp] <= zero(T) && (M_next[jp, 2] = max(var_floor, one(T)); continue)
+        q_next = one(T) - atom_next[jp]
+        q_next <= T(1e-12) && continue
+        m1 = M_next[jp, 1]
+        for j in 1:n_e
+            w = Pi[j, jp] * mass[j] / mass_next[jp]
+            w <= zero(T) && continue
+            aj = clamp(atom[j], zero(T), one(T))
+            qj = one(T) - aj
+            if a0[j] > a_min + eps_pin
+                dev = a0[j] - m1
+                dp = dev
+                wa = w * aj
+                for i in 2:n_m
+                    dp *= dev
+                    M_next[jp, i] += wa * dp
+                end
+            end
+            wq = w * qj
+            for k in 1:nq
+                A[k, j] <= a_min + eps_pin && continue
+                dev = A[k, j] - m1
+                dp = dev
+                pk = wq * P[k, j]
+                for i in 2:n_m
+                    dp *= dev
+                    M_next[jp, i] += pk * dp
+                end
+            end
+        end
+        for i in 2:n_m
+            M_next[jp, i] /= q_next
+        end
+        M_next[jp, 2] <= zero(T) && (M_next[jp, 2] = max(var_floor, eps(T)))
+    end
+
+    return M_next, atom_next, lambdas, P, ok
+end
+
+"""
+    _winberry_analytic_JM_atom(M_int, atom, mass, A_pre, a0_pre, P_mat,
+                               M_next, atom_next, nodes, a_grid, income, s_scale) → J
+
+Exact analytic Jacobian (`n_e·(n_m+1) × n_e·(n_m+1)`) of the mixed atom +
+interior Winberry law of motion in state `[x_int; π^0]`, with zero finite
+differences and zero Newton re-fits.
+"""
+function _winberry_analytic_JM_atom(M_int::AbstractMatrix{T}, atom::AbstractVector{T},
+                                    mass::AbstractVector{T}, A_pre::AbstractMatrix{T},
+                                    a0_pre::AbstractVector{T}, P_mat::AbstractMatrix{T},
+                                    M_next::AbstractMatrix{T}, atom_next::AbstractVector{T},
+                                    nodes::AbstractVector{T}, a_grid::AbstractVector{T},
+                                    income::IncomeProcess{T},
+                                    s_scale::AbstractVector{T}) where {T<:AbstractFloat}
+    n_e, n_m = size(M_int)
+    nq = length(nodes)
+    n_mom = n_e * n_m
+    n_dist = n_e * (n_m + 1)
+    a_min = a_grid[1]
+    eps_pin = _winberry_pin_tol(a_grid)
+    Pi = income.transition
+    mass_next = transpose(Pi) * mass
+    J = zeros(T, n_dist, n_dist)
+
+    D_list = Vector{Matrix{T}}(undef, n_e)
+    for j in 1:n_e
+        center, scale, mu = _standardized_targets(collect(T, view(M_int, j, :)))
+        D_list[j] = _winberry_prob_derivs(nodes, view(P_mat, :, j), center, scale, mu)
+    end
+
+    dm1_col = zeros(T, n_m)
+    @inbounds for jp in 1:n_e
+        mass_next[jp] <= zero(T) && continue
+        q_p = max(one(T) - atom_next[jp], T(1e-12))
+        m1_p = M_next[jp, 1]
+        s_jp = s_scale[jp]
+        row_a = n_mom + jp
+
+        for j in 1:n_e
+            w = Pi[j, jp] * mass[j] / mass_next[jp]
+            w <= zero(T) && continue
+            aj = clamp(atom[j], zero(T), one(T))
+            qj = one(T) - aj
+            Dj = D_list[j]
+            col_a = n_mom + j
+            psi0 = a0_pre[j] > a_min + eps_pin ? one(T) : zero(T)
+            pin0 = one(T) - psi0
+
+            # Columns for interior moments x_{j, 1..n_m}
+            for r in 1:n_m
+                col = _win_index(j, r, n_e)
+                d_pin = zero(T)
+                d_m1_num = zero(T)
+                for k in 1:nq
+                    dkr = Dj[k, r]
+                    if A_pre[k, j] <= a_min + eps_pin
+                        d_pin += dkr
+                    else
+                        d_m1_num += (A_pre[k, j] - m1_p) * dkr
+                    end
+                end
+                J[row_a, col] = w * qj * d_pin
+                dm1 = (w * qj / q_p) * d_m1_num
+                dm1_col[r] = dm1
+                J[_win_index(jp, 1, n_e), col] = dm1 / s_jp
+            end
+
+            for i in 2:n_m
+                cm_prev = i == 2 ? zero(T) : M_next[jp, i - 1]
+                mi_p = M_next[jp, i]
+                s_pow = s_jp^i
+                row = _win_index(jp, i, n_e)
+                for r in 1:n_m
+                    col = _win_index(j, r, n_e)
+                    acc = zero(T)
+                    for k in 1:nq
+                        A_pre[k, j] <= a_min + eps_pin && continue
+                        acc += ((A_pre[k, j] - m1_p)^i - mi_p) * Dj[k, r]
+                    end
+                    dmi = (w * qj / q_p) * acc - T(i) * cm_prev * dm1_col[r]
+                    J[row, col] = dmi / s_pow
+                end
+            end
+
+            # Column for atom state π^0_j
+            p_pin_int = zero(T)
+            p_m1_int = zero(T)
+            for k in 1:nq
+                pk = P_mat[k, j]
+                if A_pre[k, j] <= a_min + eps_pin
+                    p_pin_int += pk
+                else
+                    p_m1_int += pk * (A_pre[k, j] - m1_p)
+                end
+            end
+            J[row_a, col_a] = w * (pin0 - p_pin_int)
+            dm1_a = (w / q_p) * (psi0 * (a0_pre[j] - m1_p) - p_m1_int)
+            J[_win_index(jp, 1, n_e), col_a] = dm1_a / s_jp
+            for i in 2:n_m
+                cm_prev = i == 2 ? zero(T) : M_next[jp, i - 1]
+                mi_p = M_next[jp, i]
+                s_pow = s_jp^i
+                p_mi_int = zero(T)
+                for k in 1:nq
+                    A_pre[k, j] <= a_min + eps_pin && continue
+                    p_mi_int += P_mat[k, j] * ((A_pre[k, j] - m1_p)^i - mi_p)
+                end
+                t0 = psi0 * ((a0_pre[j] - m1_p)^i - mi_p)
+                dmi_a = (w / q_p) * (t0 - p_mi_int) - T(i) * cm_prev * dm1_a
+                J[_win_index(jp, i, n_e), col_a] = dmi_a / s_pow
+            end
+        end
+    end
+    return J
 end
 
 # =============================================================================
@@ -809,27 +1361,20 @@ end
 
 """
     _winberry_stationary(a_pol, grid, income; n_moments=3, n_quad=4, M_init=nothing,
-                         n_picard=30, newton_rounds=12, tol=1e-10)
-        → (; moments, mass, lambdas, converged, iterations, jacobian)
+                         point_mass=false, atom_init=nothing,
+                         n_picard=30, newton_rounds=40, tol=1e-9)
+        → (; moments, mass, lambdas, converged, iterations, jacobian, atom)
 
 Stationary distribution in *moment space*: the fixed point of
-`_winberry_forward`, `M = F(M)`, at a fixed savings policy.  This is
-the parametric analogue of `_stationary_dist_young`, and is computed
-independently of the histogram — so comparing the two is a genuine accuracy
-test of the reduction, not a tautology.
+`_winberry_forward` (`point_mass=false`) or `_winberry_forward_atom`
+(`point_mass=true`, carrying an explicit borrowing-constraint point-mass atom
+`π_j^0` at `a_min`) at a fixed savings policy.
 
 Solved in two phases: `n_picard` plain sweeps to reach the basin and warm the
-`λ` solves, then Newton on the residual `F(M) − M` with a finite-difference
-Jacobian (see the inline note — the Picard rate is the income persistence, so
-iteration alone is not viable).
-
-Income-state masses are the ergodic distribution of the income chain, which is
-invariant because the idiosyncratic transition matrix does not move with
-aggregates.  Convergence is measured on *standardized* moments
-`(m_1, sd, skew, …)`, which share a scale; raw central moments do not.  The
-default `tol = 1e-9` sits above the map's own noise floor: `λ` is recovered to
-about `1e-12` in standardized moment units and the pushforward amplifies that
-to `~1e-10`, so a tighter target would report failure on a converged solve.
+`λ` solves, then Newton on the residual `F(x) − x` using the exact analytic
+Fisher-information Jacobian ([`_winberry_analytic_JM`](@ref) or
+[`_winberry_analytic_JM_atom`](@ref)) with pre-interpolated policy `A_pre` —
+zero finite differences and zero redundant Newton re-fits.
 """
 function _winberry_stationary(a_pol::AbstractMatrix{T}, grid::HAGrid{T},
                                income::IncomeProcess{T};
@@ -839,141 +1384,223 @@ function _winberry_stationary(a_pol::AbstractMatrix{T}, grid::HAGrid{T},
                                n_picard::Int=30, newton_rounds::Int=40,
                                newton_max_step::Real=1.0, tol::Real=1e-9,
                                fit_tol::Real=1e-11,
-                               J_warm::Union{Nothing,AbstractMatrix{T}}=nothing
+                               J_warm::Union{Nothing,AbstractMatrix{T}}=nothing,
+                               point_mass::Bool=false,
+                               atom_init::Union{Nothing,AbstractVector{T}}=nothing
                                ) where {T<:AbstractFloat}
+    a_grid = grid.grids[1]
     nodes, weights = winberry_quadrature(grid; n_quad=n_quad)
     n_e = length(income.states)
     mass_v = mass === nothing ? _ergodic_income_mass(income) : collect(T, mass)
+    A_pre, a0_pre = _winberry_preinterp_policy(a_pol, a_grid, nodes)
+    tol_T = T(tol)
+    fit_tol_T = T(fit_tol)
 
-    # Starting guess. Absent an explicit `M_init`, take the moments of the Young
-    # histogram for this policy — one sparse solve. This matters: the parametric map
-    # has spurious fixed points well outside the ergodic set, and a start chosen
-    # without reference to the model finds them. A diffuse family covering the
-    # reference interval converges at two moments but strands at three; seeding each
-    # income state at its own deterministic policy fixed point collapses the
-    # conditional densities (stationary standard deviations of 0.03 against a true
-    # 29); continuation from a lower moment order fixes four moments but breaks
-    # three. The histogram guess works at every order tested (#356/T257).
-    # It is only a guess: the returned point is the fixed point of the MOMENT map,
-    # verified stationary to `tol`, and is a different object from the histogram it
-    # started from.
-    M = if M_init === nothing
-        Lambda0 = _build_transition_matrix(collect(T, a_pol), grid, income)
-        d0, _ = _stationary_dist_young(Lambda0)
-        first(winberry_moments(d0, grid; n_moments=n_moments))
-    else
-        collect(T, M_init)
+    if !point_mass
+        M = if M_init === nothing
+            Lambda0 = _build_transition_matrix(collect(T, a_pol), grid, income)
+            d0, _ = _stationary_dist_young(Lambda0)
+            first(winberry_moments(d0, grid; n_moments=n_moments))
+        else
+            collect(T, M_init)
+        end
+
+        fwd(Mx, warm) = _winberry_forward_with_P(
+            Mx, mass_v, a_pol, grid, income, nodes, weights;
+            A_pre=A_pre, lambda_warm=warm, tol=fit_tol_T)
+
+        # ── Phase 1: Picard ──────────────────────────────────────────────────
+        lambdas = nothing
+        converged = false
+        iters = 0
+        fits_ok = true
+        for it in 1:n_picard
+            iters = it
+            M_new, lam, P_cur, ok = fwd(M, lambdas)
+            fits_ok = ok
+            err = _moment_distance(M, M_new)
+            lambdas = lam
+            M = M_new
+            if err < tol_T
+                J_out = _winberry_analytic_JM(M, mass_v, A_pre, P_cur, M_new, nodes,
+                                              income, _winberry_scales(M))
+                return (moments=M, mass=mass_v, lambdas=lambdas, converged=fits_ok,
+                        iterations=iters, jacobian=J_out, atom=zeros(T, n_e))
+            end
+        end
+
+        # ── Phase 2: Exact Analytic Fisher-Newton ────────────────────────────
+        n_dist = n_e * n_moments
+        Mp = similar(M)
+        radius = T(newton_max_step)
+        J = J_warm === nothing ? nothing : copy(J_warm)
+        stalls = 0
+        for _ in 1:newton_rounds
+            s = _winberry_scales(M)
+            M_img, lam, P_cur, ok = fwd(M, lambdas)
+            lambdas = lam
+            fits_ok = ok
+            r = _winberry_to_state(M_img .- M, s)
+            if maximum(abs, r) < tol_T
+                J = _winberry_analytic_JM(M, mass_v, A_pre, P_cur, M_img, nodes, income, s)
+                converged = true
+                break
+            end
+
+            J = _winberry_analytic_JM(M, mass_v, A_pre, P_cur, M_img, nodes, income, s)
+            all(isfinite, J) || break
+
+            A_mat = J - Matrix{T}(I, n_dist, n_dist)
+            dx = try
+                A_mat \ (-r)
+            catch
+                -(Matrix{T}(robust_inv(A_mat; silent=true)) * r)
+            end
+            all(isfinite, dx) || break
+            big = maximum(abs, dx)
+            big > radius && (dx .*= radius / big)
+
+            base = norm(r)
+            t = one(T)
+            accepted = false
+            for _ in 1:40
+                copyto!(Mp, M)
+                for i in 1:n_moments, j in 1:n_e
+                    Mp[j, i] += t * dx[_win_index(j, i, n_e)] * s[j]^i
+                end
+                if all(k -> Mp[k, 2] > zero(T), 1:n_e)
+                    M_try, lam_try, _, _ = fwd(Mp, lambdas)
+                    r_try = _winberry_to_state(M_try .- Mp, _winberry_scales(Mp))
+                    if all(isfinite, r_try) && norm(r_try) <= (one(T) - T(1e-4) * t) * base
+                        copyto!(M, Mp)
+                        lambdas = lam_try
+                        accepted = true
+                        break
+                    end
+                end
+                t /= T(2)
+            end
+            iters += 1
+            if accepted
+                radius = min(radius * T(2), T(1e4))
+            else
+                radius /= T(4)
+                if radius < T(1e-8)
+                    stalls += 1
+                    stalls > 6 && break
+                    for _ in 1:100
+                        M_new, lam, _, ok = fwd(M, lambdas)
+                        lambdas = lam; fits_ok = ok; M = M_new
+                    end
+                    radius = T(newton_max_step)
+                end
+            end
+        end
+
+        if !converged
+            s = _winberry_scales(M)
+            M_img, lam, P_cur, ok = fwd(M, lambdas)
+            lambdas = lam
+            fits_ok = ok
+            converged = maximum(abs, _winberry_to_state(M_img .- M, s)) < tol_T
+            J = _winberry_analytic_JM(M, mass_v, A_pre, P_cur, M_img, nodes, income, s)
+        end
+        return (moments=M, mass=mass_v, lambdas=lambdas,
+                converged=(converged && fits_ok), iterations=iters, jacobian=J,
+                atom=zeros(T, n_e))
     end
 
-    tol_T = T(tol)
-    fwd(Mx, warm) = _winberry_forward(Mx, mass_v, a_pol, grid, income, nodes,
-                                       weights; lambda_warm=warm, tol=T(fit_tol))
+    # ── Point-mass atom mode (point_mass=true) ───────────────────────────────
+    M_int, atom_v = if M_init === nothing || atom_init === nothing
+        Lambda0 = _build_transition_matrix(collect(T, a_pol), grid, income)
+        d0, _ = _stationary_dist_young(Lambda0)
+        M0, _, a0_y = winberry_moments_with_atom(d0, grid; n_moments=n_moments)
+        (M_init === nothing ? M0 : collect(T, M_init),
+         atom_init === nothing ? a0_y : collect(T, atom_init))
+    else
+        (collect(T, M_init), collect(T, atom_init))
+    end
 
-    # ── Phase 1: Picard, to reach the basin and warm every λ solve ───────────
+    fwd_a(Mx, ax, warm) = _winberry_forward_atom(
+        Mx, ax, mass_v, a_pol, grid, income, nodes, weights;
+        A_pre=A_pre, a0_pre=a0_pre, lambda_warm=warm, tol=fit_tol_T)
+
     lambdas = nothing
     converged = false
     iters = 0
     fits_ok = true
     for it in 1:n_picard
         iters = it
-        M_new, lam, ok = fwd(M, lambdas)
+        M_new, a_new, lam, P_cur, ok = fwd_a(M_int, atom_v, lambdas)
         fits_ok = ok
-        err = _moment_distance(M, M_new)
+        err = max(_moment_distance(M_int, M_new), maximum(abs, a_new .- atom_v))
         lambdas = lam
-        M = M_new
+        M_int = M_new
+        atom_v = a_new
         if err < tol_T
-            return (moments=M, mass=mass_v, lambdas=lambdas, converged=fits_ok,
-                    iterations=iters, jacobian=J_warm)
+            J_out = _winberry_analytic_JM_atom(
+                M_int, atom_v, mass_v, A_pre, a0_pre, P_cur, M_new, a_new,
+                nodes, a_grid, income, _winberry_scales(M_int))
+            return (moments=M_int, mass=mass_v, lambdas=lambdas, converged=fits_ok,
+                    iterations=iters, jacobian=J_out, atom=atom_v)
         end
     end
 
-    # ── Phase 2: Newton on the fixed-point residual ──────────────────────────
-    # Plain iteration on the moment map inherits the persistence of the income
-    # process: on the calibrated Krusell–Smith example (ρ_e = 0.966) successive
-    # Picard errors shrink by a factor of ~0.97, so ten digits would take ~700
-    # sweeps and the λ warm-start chain has that many chances to drift. The moment
-    # state is small (n_e · n_moments ≤ 40), so one finite-difference Jacobian of
-    # `x ↦ state(F(M(x)))` costs less than 100 Picard sweeps and converges
-    # quadratically instead (#356/T257).
-    n_dist = n_e * n_moments
-    Mp = similar(M)
+    n_mom = n_e * n_moments
+    n_dist = n_e * (n_moments + 1)
+    Mp = similar(M_int)
+    ap = similar(atom_v)
     radius = T(newton_max_step)
-    # Chord/Newton hybrid. Re-differencing the map costs 2·n_dist forward
-    # evaluations, which dominates everything else, and the Jacobian barely moves
-    # between nearby iterates — or between successive trial rates of an outer
-    # market-clearing bisection. So reuse `J` until a step it proposes fails, and
-    # only then refresh (#356/T257).
-    J = J_warm === nothing ? nothing : copy(J_warm)
-    J_is_stale = J !== nothing
+    J = nothing
     stalls = 0
     for _ in 1:newton_rounds
-        s = _winberry_scales(M)
-        M_img, lam, ok = fwd(M, lambdas)
+        s = _winberry_scales(M_int)
+        M_img, a_img, lam, P_cur, ok = fwd_a(M_int, atom_v, lambdas)
         lambdas = lam
         fits_ok = ok
-        r = _winberry_to_state(M_img .- M, s)
+        r = vcat(_winberry_to_state(M_img .- M_int, s), a_img .- atom_v)
         if maximum(abs, r) < tol_T
+            J = _winberry_analytic_JM_atom(
+                M_int, atom_v, mass_v, A_pre, a0_pre, P_cur, M_img, a_img,
+                nodes, a_grid, income, s)
             converged = true
             break
         end
 
-        if J === nothing
-            J = zeros(T, n_dist, n_dist)
-            ok_jac = true
-            for i in 1:n_moments, j in 1:n_e
-                step = T(1e-4) * s[j]^i
-                copyto!(Mp, M); Mp[j, i] += step
-                M_up, _, _ = fwd(Mp, lambdas)
-                copyto!(Mp, M); Mp[j, i] -= step
-                M_dn, _, _ = fwd(Mp, lambdas)
-                col = _win_index(j, i, n_e)
-                J[:, col] .= _winberry_to_state((M_up .- M_dn) .* (s[j]^i / (T(2) * step)), s)
-                ok_jac &= all(isfinite, view(J, :, col))
-            end
-            J_is_stale = false
-            ok_jac || break
-        end
+        J = _winberry_analytic_JM_atom(
+            M_int, atom_v, mass_v, A_pre, a0_pre, P_cur, M_img, a_img,
+            nodes, a_grid, income, s)
+        all(isfinite, J) || break
 
-        A = J - Matrix{T}(I, n_dist, n_dist)
+        A_mat = J - Matrix{T}(I, n_dist, n_dist)
         dx = try
-            A \ (-r)
+            A_mat \ (-r)
         catch
-            -(Matrix{T}(robust_inv(A; silent=true)) * r)
+            -(Matrix{T}(robust_inv(A_mat; silent=true)) * r)
         end
         all(isfinite, dx) || break
-        # Adaptive trust region. The moment map has a near-unit eigenvalue
-        # (ρ(J) ≈ 0.992 on the calibrated Krusell–Smith example — it inherits the
-        # income persistence), so I − J is nearly singular along the slow mode and an
-        # unrestrained Newton step can jump clean out of the ergodic region into a
-        # *different*, economically meaningless fixed point of the parametric map
-        # (measured: mean assets 371 against a true 42). The radius therefore starts
-        # at `newton_max_step` in standardized units and doubles after every accepted
-        # step, so the guard binds only while the iterate is still far away
-        # (#356/T257).
         big = maximum(abs, dx)
         big > radius && (dx .*= radius / big)
 
-        # Backtrack on the EUCLIDEAN residual norm with an Armijo-style sufficient
-        # decrease. The ∞-norm is the wrong merit here: it is attained by a single
-        # moment coordinate, and a Newton step that improves the state overall while
-        # temporarily worsening that one coordinate gets rejected, after which the
-        # shrinking trust region strands the solve short of its tolerance (measured:
-        # stalls at a residual of 4e-4 on the two-moment Krusell–Smith fixed point).
-        # A full step can also leave the feasible moment cone (a negative variance),
-        # which the fit would reject outright — hence the explicit guard.
         base = norm(r)
         t = one(T)
         accepted = false
         for _ in 1:40
-            copyto!(Mp, M)
+            copyto!(Mp, M_int)
             for i in 1:n_moments, j in 1:n_e
                 Mp[j, i] += t * dx[_win_index(j, i, n_e)] * s[j]^i
             end
-            if all(k -> Mp[k, 2] > zero(T), 1:n_e)
-                M_try, lam_try, _ = fwd(Mp, lambdas)
-                r_try = _winberry_to_state(M_try .- Mp, _winberry_scales(Mp))
+            for j in 1:n_e
+                ap[j] = atom_v[j] + t * dx[n_mom + j]
+            end
+            if all(k -> Mp[k, 2] > zero(T), 1:n_e) &&
+               all(k -> zero(T) <= ap[k] <= one(T) - T(1e-6), 1:n_e)
+                M_try, a_try, lam_try, _, _ = fwd_a(Mp, ap, lambdas)
+                r_try = vcat(_winberry_to_state(M_try .- Mp, _winberry_scales(Mp)),
+                             a_try .- ap)
                 if all(isfinite, r_try) && norm(r_try) <= (one(T) - T(1e-4) * t) * base
-                    copyto!(M, Mp)
+                    copyto!(M_int, Mp)
+                    copyto!(atom_v, ap)
                     lambdas = lam_try
                     accepted = true
                     break
@@ -984,37 +1611,34 @@ function _winberry_stationary(a_pol::AbstractMatrix{T}, grid::HAGrid{T},
         iters += 1
         if accepted
             radius = min(radius * T(2), T(1e4))
-        elseif J_is_stale
-            J = nothing              # the reused Jacobian is no longer good enough
-            J_is_stale = false
         else
             radius /= T(4)
             if radius < T(1e-8)
-                # Neither a fresh Jacobian nor a short step helps: fall back to plain
-                # Picard sweeps, which are globally convergent (just slow), then
-                # re-linearize from wherever they land. Giving up here instead would
-                # return a point that is not stationary at all.
                 stalls += 1
                 stalls > 6 && break
                 for _ in 1:100
-                    M_new, lam, ok = fwd(M, lambdas)
-                    lambdas = lam; fits_ok = ok; M = M_new
+                    M_new, a_new, lam, _, ok = fwd_a(M_int, atom_v, lambdas)
+                    lambdas = lam; fits_ok = ok; M_int = M_new; atom_v = a_new
                 end
-                J = nothing
                 radius = T(newton_max_step)
             end
         end
     end
 
     if !converged
-        M_img, lam, ok = fwd(M, lambdas)
+        s = _winberry_scales(M_int)
+        M_img, a_img, lam, P_cur, ok = fwd_a(M_int, atom_v, lambdas)
         lambdas = lam
         fits_ok = ok
-        converged = maximum(abs, _winberry_to_state(M_img .- M,
-                                                    _winberry_scales(M))) < tol_T
+        r_fin = vcat(_winberry_to_state(M_img .- M_int, s), a_img .- atom_v)
+        converged = maximum(abs, r_fin) < tol_T
+        J = _winberry_analytic_JM_atom(
+            M_int, atom_v, mass_v, A_pre, a0_pre, P_cur, M_img, a_img,
+            nodes, a_grid, income, s)
     end
-    return (moments=M, mass=mass_v, lambdas=lambdas,
-            converged=(converged && fits_ok), iterations=iters, jacobian=J)
+    return (moments=M_int, mass=mass_v, lambdas=lambdas,
+            converged=(converged && fits_ok), iterations=iters, jacobian=J,
+            atom=atom_v)
 end
 
 """
@@ -1117,45 +1741,159 @@ function _winberry_to_state(dM::AbstractMatrix{T}, s::AbstractVector{T}) where {
 end
 
 # =============================================================================
-# _winberry_linearize — moment-space linearization (Winberry 2018 + Reiter GE)
+# Chebyshev policy/Euler helpers for rational-expectations Winberry (2018)
+# =============================================================================
+
+@inline function _winberry_u_double_prime(u::CRRAMarginalUtility{T}, c::T) where {T<:AbstractFloat}
+    cf = max(c, T(1e-15))
+    σ = u.sigma
+    return -σ * cf^(-σ - one(T))
+end
+
+@inline function _winberry_u_double_prime(u_prime::F, c::T) where {T<:AbstractFloat, F}
+    cf = max(c, T(1e-12))
+    h = max(T(1e-6) * cf, T(1e-8))
+    c_lo = max(cf - h, T(1e-15))
+    return (T(u_prime(cf + h)) - T(u_prime(c_lo))) / (cf + h - c_lo)
+end
+
+@inline function _winberry_kappa(u_prime::F, c::T) where {T<:AbstractFloat, F}
+    cf = max(c, T(1e-12))
+    up = T(u_prime(cf))
+    upp = _winberry_u_double_prime(u_prime, cf)
+    return max(-upp / max(up, T(1e-30)), T(1e-12))
+end
+
+function _linear_interp_slope(x::AbstractVector{T}, y::AbstractVector{T}, xi::T) where {T<:AbstractFloat}
+    n = length(x)
+    xc = clamp(xi, x[1], x[end])
+    k = clamp(searchsortedfirst(x, xc) - 1, 1, n - 1)
+    dx = x[k + 1] - x[k]
+    dx <= zero(T) && return zero(T)
+    return max((y[k + 1] - y[k]) / dx, zero(T))
+end
+
+# Stretched log-coordinate mapping [a_lo, a_max] ↔ [-1, 1] for Chebyshev collocation.
+@inline function _winberry_cheb_u(a::T, a_lo::T, piv::T, log_span::T) where {T<:AbstractFloat}
+    s = (log(max(a - a_lo, zero(T)) + piv) - log(piv)) / log_span
+    return clamp(T(2) * s - one(T), -one(T), one(T))
+end
+
+@inline function _winberry_cheb_a(u::T, a_lo::T, piv::T, log_span::T) where {T<:AbstractFloat}
+    s = (u + one(T)) / T(2)
+    return a_lo + piv * (exp(s * log_span) - one(T))
+end
+
+function _winberry_cheb_eval!(out::AbstractVector{T}, u::T) where {T<:AbstractFloat}
+    n = length(out)
+    n == 0 && return out
+    uc = clamp(u, -one(T), one(T))
+    @inbounds begin
+        out[1] = one(T)
+        if n >= 2
+            out[2] = uc
+            for k in 3:n
+                out[k] = T(2) * uc * out[k - 1] - out[k - 2]
+            end
+        end
+    end
+    return out
+end
+
+function _winberry_budget_derivs(ip::IndividualProblem{T}, a::T, e_j::T,
+                                 prices::Dict{Symbol,T}, model::Symbol,
+                                 a_pol_val::T, c_ss_val::T,
+                                 p_rp::Dict{Symbol,T}, p_rm::Dict{Symbol,T},
+                                 p_wp::Dict{Symbol,T}, p_wm::Dict{Symbol,T},
+                                 dr_fd::T, dw_fd::T) where {T<:AbstractFloat}
+    w_ss = get(prices, :w, one(T))
+    b0_ss = ip.budget_fn(zero(T), e_j, prices)
+    R_ss = ip.budget_fn(one(T), e_j, prices) - b0_ss
+    R_rp = ip.budget_fn(one(T), e_j, p_rp) - ip.budget_fn(zero(T), e_j, p_rp)
+    R_rm = ip.budget_fn(one(T), e_j, p_rm) - ip.budget_fn(zero(T), e_j, p_rm)
+    R_r_raw = (R_rp - R_rm) / (T(2) * dr_fd)
+
+    b_r_raw = (ip.budget_fn(a, e_j, p_rp) - ip.budget_fn(a, e_j, p_rm)) / (T(2) * dr_fd)
+    b_w_raw = (ip.budget_fn(a, e_j, p_wp) - ip.budget_fn(a, e_j, p_wm)) / (T(2) * dw_fd)
+
+    # Huggett ex-ante risk-free discount bond: c_t + (R_ss/(1+r_t)) a'_t = R_ss a_{t-1} + w_t e_j
+    # Aiyagari ex-post physical capital return: c_t + a'_t = budget_fn(a_{t-1}, e_j, r_t, w_t)
+    R_euler_r = model === :huggett ? one(T) : R_r_raw
+    m_r = model === :huggett ? (a_pol_val / R_ss) : b_r_raw
+    m_w = b_w_raw
+
+    ls = ip.labor
+    if ls === nothing
+        c_tilde = max(c_ss_val, T(1e-12))
+        eta_c = zero(T)
+        dc_dw_ghh = zero(T)
+        dn_dw = zero(T)
+        dn_dc = zero(T)
+    elseif ls.kind === :ghh
+        we = w_ss * e_j
+        _, n_ss, d_ss = _ghh_net_income(ls, we)
+        c_tilde = max(c_ss_val - d_ss, T(1e-12))
+        at_cap = n_ss >= ls.n_max - T(1e-12) || w_ss <= zero(T)
+        dn_dw = at_cap ? zero(T) : ls.frisch * n_ss / w_ss
+        dn_dc = zero(T)
+        dc_dw_ghh = we * dn_dw
+        m_w = (m_w - e_j) + e_j * n_ss
+        eta_c = zero(T)
+    else
+        c_tilde = max(c_ss_val, T(1e-12))
+        we = w_ss * e_j
+        up_c = T(ip.utility_prime(c_tilde))
+        n_ss = labor_supply(ls, we, up_c)
+        at_cap = n_ss >= ls.n_max - T(1e-12) || n_ss <= zero(T)
+        kappa_c = _winberry_kappa(ip.utility_prime, c_tilde)
+        dn_dw = (at_cap || w_ss <= zero(T)) ? zero(T) : ls.frisch * n_ss / w_ss
+        dn_dc = at_cap ? zero(T) : -ls.frisch * kappa_c * n_ss
+        eta_c = max(-we * dn_dc, zero(T))
+        m_w = (m_w - e_j) + e_j * n_ss + we * dn_dw
+        dc_dw_ghh = zero(T)
+    end
+    denom = one(T) + eta_c
+    c_constr_r = m_r / denom
+    c_constr_w = m_w / denom
+    return (R_ss=R_ss, R_euler_r=R_euler_r, m_r=m_r, m_w=m_w, c_tilde=c_tilde,
+            eta_c=eta_c, c_constr_r=c_constr_r, c_constr_w=c_constr_w,
+            dc_dw_ghh=dc_dw_ghh, dn_dw=dn_dw, dn_dc=dn_dc)
+end
+
+# =============================================================================
+# _winberry_linearize — Rational-Expectations Winberry (2018) linearization
 # =============================================================================
 
 """
     _winberry_linearize(ss, ip, grid, income; n_moments=3, n_quad=4, model=:aiyagari,
-                        het_params=Dict(), n_sim=200, rng=nothing)
-        → (G1, impact, n_dist, explained, basis)
+                        het_params=Dict(), point_mass=false, n_cheb=0,
+                        n_sim=200, rng=nothing, hh_solver=:egm)
+        → (G1, impact, n_dist, explained, basis, C_obs, D_obs, obs_names)
 
-Linearize a heterogeneous agent model whose distribution is carried by the
-Winberry (2018) parametric family instead of the Young histogram.
+Rational-expectations Winberry (2018) linearization pairing the parametric
+exponential-family moment block (optionally with an explicit point-mass atom
+`π_j^0` at `a_min` when `point_mass=true`) with a Chebyshev-collocation
+household policy/Euler block, solved jointly via [`_solve_qz_quadratic`](@ref).
 
-The distribution state is the standardized moment vector — `n_income ×
-n_moments` coordinates rather than `n_a × n_income`.  Its law of motion is
-`_winberry_forward`, differentiated by central finite differences in
-standardized units; the general-equilibrium closure is identical to the one
-`_reiter_linearize` uses, because only the *representation* of the
-distribution changes, not the economics:
-
-- **Aiyagari** — state `[x_t; K_t; Z_t]`, prices from the firm FOC at a
-  predetermined `K` (see `_aiyagari_foc_derivatives`).
-- **Huggett** — state `[x_t; w_t]`, the rate pinned every period by bond market
-  clearing `∫a′ = 0`.
-
-Aggregate capital is *exactly* linear in the state, `K = Σ_j mass_j m_{j,1}`,
-so — unlike the SVD reduction — the aggregator carries no approximation error
-at all; the whole error sits in the density's shape.
-
-# Returns
-- `G1::Matrix{T}` — `(n_dist + n_agg)²` transition
-- `impact::Matrix{T}` — `(n_dist + n_agg) × 1` shock loading
-- `n_dist::Int` — number of distribution states, `n_income × n_moments`
-- `explained::T` — fraction of the aggregate-capital response to random
-  histogram perturbations that the moment state reproduces
-- `basis::Matrix{T}` — `N × n_dist` map from moment deviations back to a
-  histogram deviation (`N = n_a·n_e`), so `distribution_irf` works unchanged
+- **Analytic exponential-family derivatives**: `J_M` and the histogram `basis`
+  are computed directly via QR-whitened Fisher-information derivatives
+  ([`_winberry_analytic_JM`](@ref), [`_winberry_basis_matrix`](@ref)) with zero
+  finite-difference Newton re-fits.
+- **Rational-expectations state space** (length `n_dist + 1`, no collinear
+  redundant `K` state): `s_t = [x_t; Z_{t-1}]` (or `[x_t; w_{t-1}]` for Huggett)
+  with `s_{t+1} = G1 s_t + impact ε_t`, `y_t = C_obs s_t + D_obs ε_t`.
+  Predetermined capital `K_t = K_load' x_t` has exact zero impact jump
+  (`D_obs[1, 1] == 0`).
+- **Aggregate observables (`obs_names`)**:
+  - Aiyagari: `["K", "r", "w", "Y", "C"]` (plus `"L"` when `ip.labor !== nothing`).
+  - Huggett: `["r", "C"]`.
 
 # References
 - Winberry, T. (2018). A method for solving and estimating heterogeneous agent
   macro models. *Quantitative Economics*, 9(3), 1123–1151.
+- Algan, Y., Allais, O., & Den Haan, W. J. (2008). Parameterized expectations
+  algorithm: How to solve for labor easily. *Journal of Economic Dynamics and
+  Control*, 32(7), 2069–2100.
 """
 function _winberry_linearize(ss::HASteadyState{T}, ip::IndividualProblem{T},
                               grid::HAGrid{T}, income::IncomeProcess{T};
@@ -1165,236 +1903,929 @@ function _winberry_linearize(ss::HASteadyState{T}, ip::IndividualProblem{T},
                               dm_step::Real=1e-4, dr_step::Real=1e-5,
                               dw_step::Real=1e-5, n_sim::Int=200,
                               rng::Union{Nothing,AbstractRNG}=nothing,
-                              hh_solver::Symbol=:egm) where {T<:AbstractFloat}
+                              hh_solver::Symbol=:egm,
+                              point_mass::Bool=false,
+                              n_cheb::Int=0) where {T<:AbstractFloat}
     grid.n_dims == 1 || throw(ArgumentError(
         "Winberry linearization requires a one-asset grid (got n_dims = $(grid.n_dims))."))
     ip.n_asset_dims == 1 || throw(ArgumentError(
         "Winberry linearization requires a one-asset individual problem."))
 
+    if model !== :huggett
+        for k in (:alpha, :delta, :rho_z)
+            haskey(het_params, k) || throw(SpecificationError(
+                "solve (Winberry Aiyagari): model specification missing required parameter :$k (present keys: $(sort!(collect(keys(het_params))))) — declare :$k in model parameters.";
+                context="winberry"))
+        end
+    end
+
     a_pol_ss = ss.policies[:savings]
+    c_pol_ss = if haskey(ss.policies, :consumption)
+        ss.policies[:consumption]
+    else
+        a_g = grid.grids[1]
+        c_tmp = Matrix{T}(undef, length(a_g), grid.n_income)
+        @inbounds for j in 1:grid.n_income, i in eachindex(a_g)
+            c_tmp[i, j] = max(ip.budget_fn(a_g[i], income.states[j], ss.prices) - a_pol_ss[i, j], T(1e-10))
+        end
+        c_tmp
+    end
+
     a_grid = grid.grids[1]
+    a_min, a_max = a_grid[1], a_grid[end]
     n_a = length(a_grid)
     n_e = grid.n_income
-    N = n_a * n_e
+    nq = (n_a - 1) * n_quad
     nodes, weights = winberry_quadrature(grid; n_quad=n_quad)
-
-    # ── Step 1: moment steady state ──────────────────────────────────────────
-    # The linearization point must be a fixed point of the MOMENT map, not merely
-    # the moments of the Young histogram: linearizing around a non-stationary point
-    # leaves a constant drift in every IRF. Warm-start from whatever the steady
-    # state already carries, then re-converge.
-    fam0 = ss.parametric
-    M_init = if fam0 !== nothing && fam0.n_moments == n_moments
-        reduce(vcat, transpose(pd.moments) for pd in fam0.densities)
-    else
-        first(winberry_moments(ss.distribution, grid; n_moments=n_moments))
+    A_pre, a0_pre = _winberry_preinterp_policy(a_pol_ss, a_grid, nodes)
+    C_pre = Matrix{T}(undef, nq, n_e)
+    c0_pre = Vector{T}(undef, n_e)
+    @inbounds for j in 1:n_e
+        cpol_j = view(c_pol_ss, :, j)
+        c0_pre[j] = max(cpol_j[1], T(1e-12))
+        for k in 1:nq
+            C_pre[k, j] = max(_linear_interp(a_grid, cpol_j, nodes[k]), T(1e-12))
+        end
     end
-    stat = _winberry_stationary(a_pol_ss, grid, income; n_moments=n_moments,
-                                 n_quad=n_quad, M_init=M_init)
-    M_ss, mass, lam_ss = stat.moments, stat.mass, stat.lambdas
+
+    # ── Step 1: Stationary moment (and optional atom) fixed point ────────────
+    if !point_mass
+        fam0 = ss.parametric
+        M_init = if fam0 !== nothing && fam0.n_moments == n_moments
+            reduce(vcat, transpose(pd.moments) for pd in fam0.densities)
+        else
+            first(winberry_moments(ss.distribution, grid; n_moments=n_moments))
+        end
+        stat = _winberry_stationary(a_pol_ss, grid, income; n_moments=n_moments,
+                                     n_quad=n_quad, M_init=M_init, point_mass=false)
+        M_ss, mass, lam_ss = stat.moments, stat.mass, stat.lambdas
+        atom_ss = zeros(T, n_e)
+    else
+        M0_int, _, a0_y = winberry_moments_with_atom(ss.distribution, grid; n_moments=n_moments)
+        stat = _winberry_stationary(a_pol_ss, grid, income; n_moments=n_moments,
+                                     n_quad=n_quad, M_init=M0_int, atom_init=a0_y,
+                                     point_mass=true)
+        M_ss, mass, lam_ss, atom_ss = stat.moments, stat.mass, stat.lambdas, stat.atom
+    end
     stat.converged ||
         @warn "Winberry linearization: the moment steady state did not fully " *
               "converge; the linearization point carries residual drift."
 
     s_scale = _winberry_scales(M_ss)
-    n_dist = n_e * n_moments
+    n_mom = n_e * n_moments
+    n_dist = point_mass ? n_e * (n_moments + 1) : n_mom
 
-    # Baseline forward image (equal to M_ss up to the fixed-point tolerance; using
-    # the COMPUTED image rather than M_ss itself keeps every finite difference a
-    # difference of two evaluations of the same map, cancelling that residual).
-    M_base, _, _ = _winberry_forward(M_ss, mass, a_pol_ss, grid, income, nodes,
-                                     weights; lambda_warm=lam_ss)
-
-    # ── Step 2: ∂M′/∂M by central differences in standardized units ──────────
-    h = T(dm_step)
-    J_M = zeros(T, n_dist, n_dist)
-    Mp = similar(M_ss)
-    for i in 1:n_moments, j in 1:n_e
-        col = _win_index(j, i, n_e)
-        step = h * s_scale[j]^i
-        copyto!(Mp, M_ss); Mp[j, i] += step
-        M_up, _, _ = _winberry_forward(Mp, mass, a_pol_ss, grid, income, nodes,
-                                        weights; lambda_warm=lam_ss)
-        copyto!(Mp, M_ss); Mp[j, i] -= step
-        M_dn, _, _ = _winberry_forward(Mp, mass, a_pol_ss, grid, income, nodes,
-                                        weights; lambda_warm=lam_ss)
-        # (M_up − M_dn)/(2·step) is ∂M′/∂m_{j,i}; multiplying by the input scale
-        # s_j^i converts the DENOMINATOR to standardized units, and
-        # _winberry_to_state converts the NUMERATOR. Both are needed.
-        J_M[:, col] .= _winberry_to_state((M_up .- M_dn) .* (s_scale[j]^i /
-                                          (T(2) * step)), s_scale)
+    # Fitted steady-state densities and probabilities on main quadrature (0 extra fits).
+    fam_ss = _build_family(M_ss, mass, nodes, weights, grid; lambda_warm=lam_ss)
+    P_ss = Matrix{T}(undef, nq, n_e)
+    D_list = Vector{Matrix{T}}(undef, n_e)
+    for j in 1:n_e
+        pd_j = fam_ss.densities[j]
+        p_j = _density_weights(pd_j, nodes, weights)
+        P_ss[:, j] .= p_j
+        D_list[j] = _winberry_prob_derivs(nodes, p_j, pd_j.center, pd_j.scale, _implied_mu(pd_j))
     end
 
-    # ── Step 3: ∂M′/∂prices via re-solved policies ───────────────────────────
-    prices_r = copy(ss.prices); prices_r[:r] = ss.prices[:r] + T(dr_step)
-    a_pol_r = _hh_a_policy(ip, grid, income, prices_r; hh_solver=hh_solver,
-                           max_iter=1000, tol=T(1e-10))
-    M_r, _, _ = _winberry_forward(M_ss, mass, a_pol_r, grid, income, nodes, weights;
-                                   lambda_warm=lam_ss)
+    # ── Step 2: Exact analytic Fisher-information distribution Jacobian J_M ──
+    if !point_mass
+        M_base, _, _, _ = _winberry_forward_with_P(
+            M_ss, mass, a_pol_ss, grid, income, nodes, weights;
+            A_pre=A_pre, lambda_warm=lam_ss)
+        J_M = _winberry_analytic_JM(M_ss, mass, A_pre, P_ss, M_base, nodes, income, s_scale)
+        atom_base = zeros(T, n_e)
+    else
+        M_base, atom_base, _, _, _ = _winberry_forward_atom(
+            M_ss, atom_ss, mass, a_pol_ss, grid, income, nodes, weights;
+            A_pre=A_pre, a0_pre=a0_pre, lambda_warm=lam_ss)
+        J_M = _winberry_analytic_JM_atom(
+            M_ss, atom_ss, mass, A_pre, a0_pre, P_ss, M_base, atom_base,
+            nodes, a_grid, income, s_scale)
+    end
 
-    prices_w = copy(ss.prices); prices_w[:w] = ss.prices[:w] + T(dw_step)
-    a_pol_w = _hh_a_policy(ip, grid, income, prices_w; hh_solver=hh_solver,
-                           max_iter=1000, tol=T(1e-10))
-    M_w, _, _ = _winberry_forward(M_ss, mass, a_pol_w, grid, income, nodes, weights;
-                                   lambda_warm=lam_ss)
-
-    J_r = _winberry_to_state((M_r .- M_base) ./ T(dr_step), s_scale)
-    J_w = _winberry_to_state((M_w .- M_base) ./ T(dw_step), s_scale)
-
-    # ── Step 4: aggregate loading (exact) ────────────────────────────────────
-    # K = Σ_j mass_j m_{j,1} = Σ_j mass_j (m̄_{j,1} + s_j x_{j,1}).
+    # ── Step 3: Exact capital loading K_load ─────────────────────────────────
     K_load = zeros(T, n_dist)
     @inbounds for j in 1:n_e
-        K_load[_win_index(j, 1, n_e)] = mass[j] * s_scale[j]
+        if !point_mass
+            K_load[_win_index(j, 1, n_e)] = mass[j] * s_scale[j]
+        else
+            K_load[_win_index(j, 1, n_e)] = mass[j] * (one(T) - atom_ss[j]) * s_scale[j]
+            K_load[n_mom + j] = mass[j] * (a_min - M_ss[j, 1])
+        end
     end
 
-    # ── Step 5: histogram basis (for distribution_irf) ───────────────────────
+    # ── Step 4: Analytic histogram basis (for distribution_irf) ──────────────
     basis = _winberry_basis_matrix(M_ss, mass, grid, nodes, weights, s_scale;
-                                    dm_step=h, lambda_warm=lam_ss)
+                                    lambda_warm=lam_ss,
+                                    atom=(point_mass ? atom_ss : nothing),
+                                    n_quad=n_quad, family_pre=fam_ss, P_pre=P_ss)
 
-    # ── Step 6: accuracy of the moment reduction ─────────────────────────────
+    # ── Step 5: Explained variance diagnostic ────────────────────────────────
     explained = _winberry_explained(ss, grid, income, M_ss, mass, s_scale, J_M,
-                                     K_load, a_pol_ss; n_sim=n_sim, rng=rng)
+                                     K_load, a_pol_ss; n_sim=n_sim, rng=rng,
+                                     atom=(point_mass ? atom_ss : nothing))
 
-    # ── Step 7: general-equilibrium closure ──────────────────────────────────
+    # ── Step 6: Chebyshev collocation setup on unconstrained domain per state ─
+    eps_pin = max(T(1e-7) * (a_max - a_min), T(1e-9))
+    nc_default = clamp(max(2 * n_moments + 4, 10), 6, min(14, n_a - 1))
+    nc_target = n_cheb > 0 ? clamp(n_cheb, 4, max(n_a - 1, 4)) : nc_default
+
+    a_lo_v = Vector{T}(undef, n_e)
+    piv_v = Vector{T}(undef, n_e)
+    lspan_v = Vector{T}(undef, n_e)
+    nc_v = zeros(Int, n_e)
+    has_cutoff = falses(n_e)
+    cutoff_slope = zeros(T, n_e)
+
+    @inbounds for j in 1:n_e
+        k_first = findfirst(i -> a_pol_ss[i, j] > a_min + eps_pin, 1:n_a)
+        if k_first === nothing
+            a_lo_v[j] = a_max
+            piv_v[j] = one(T)
+            lspan_v[j] = one(T)
+            nc_v[j] = 0
+        else
+            if k_first == 1
+                a_lo_v[j] = a_min
+                has_cutoff[j] = false
+            else
+                a_lo_v[j] = a_grid[k_first - 1]
+                has_cutoff[j] = true
+                da_seg = a_grid[k_first] - a_grid[k_first - 1]
+                cutoff_slope[j] = da_seg > zero(T) ?
+                    max((a_pol_ss[k_first, j] - a_min) / da_seg, T(1e-6)) : one(T)
+            end
+            span = max(a_max - a_lo_v[j], T(1e-8))
+            piv_v[j] = max(T(0.05) * span, T(0.25))
+            lspan_v[j] = log(span + piv_v[j]) - log(piv_v[j])
+            nc_v[j] = k_first == n_a ? min(nc_target, 4) : nc_target
+        end
+    end
+
+    th_offsets = Vector{Int}(undef, n_e + 1)
+    th_offsets[1] = 1
+    for j in 1:n_e
+        th_offsets[j + 1] = th_offsets[j] + nc_v[j]
+    end
+    n_th = th_offsets[n_e + 1] - 1
+    n_th > 0 || throw(SingularSystemError(
+        "solve (Winberry): all income states are borrowing-constrained everywhere on the grid — cannot build unconstrained Euler block."))
+
+    # Pre-built perturbed price dicts for budget derivatives (zero loop allocs).
+    dr_fd = T(1e-6)
+    dw_fd = T(1e-6)
+    p_rp = copy(ss.prices); p_rp[:r] = ss.prices[:r] + dr_fd
+    p_rm = copy(ss.prices); p_rm[:r] = ss.prices[:r] - dr_fd
+    w_ss_val = get(ss.prices, :w, one(T))
+    p_wp = copy(ss.prices); p_wp[:w] = w_ss_val + dw_fd
+    p_wm = copy(ss.prices); p_wm[:w] = w_ss_val - dw_fd
+
+    Pi = income.transition
+    mass_next = transpose(Pi) * mass
+    ls = ip.labor
+    has_labor = ls !== nothing
+    phi_buf = Vector{T}(undef, maximum(nc_v))
+
+    # ── Step 7: Analytic policy-to-distribution derivatives (J_th, J_r, J_w) ──
+    # plus aggregate consumption loadings (C_x, C_th, C_r, C_w) and optional labor
+    # loadings (L_x, L_th, L_r, L_w).
+    J_th = zeros(T, n_dist, n_th)
+    J_r = zeros(T, n_dist)
+    J_w = zeros(T, n_dist)
+
+    C_x = zeros(T, n_dist)
+    C_th = zeros(T, n_th)
+    C_r = zero(T)
+    C_w = zero(T)
+
+    L_x = zeros(T, n_dist)
+    L_th = zeros(T, n_th)
+    L_r = zero(T)
+    L_w = zero(T)
+
+    # Precompute steady-state labor on quadrature nodes if endogenous labor.
+    n_quad_ss = has_labor ? Matrix{T}(undef, nq, n_e) : zeros(T, 0, 0)
+    n0_ss = has_labor ? Vector{T}(undef, n_e) : zeros(T, 0)
+    if has_labor
+        @inbounds for j in 1:n_e
+            we = w_ss_val * income.states[j]
+            if ls.kind === :ghh
+                nj = labor_supply(ls, we)
+                n0_ss[j] = nj
+                for k in 1:nq
+                    n_quad_ss[k, j] = nj
+                end
+            else
+                n0_ss[j] = labor_supply(ls, we, T(ip.utility_prime(c0_pre[j])))
+                for k in 1:nq
+                    n_quad_ss[k, j] = labor_supply(ls, we, T(ip.utility_prime(C_pre[k, j])))
+                end
+            end
+        end
+    end
+
+    # Aggregate consumption & labor sensitivities wrt entering distribution x_{t-1}.
+    @inbounds for j in 1:n_e
+        mj = mass[j]
+        mj <= zero(T) && continue
+        qj = point_mass ? (one(T) - atom_ss[j]) : one(T)
+        Dj = D_list[j]
+        e_j = income.states[j]
+        for r in 1:n_moments
+            col = _win_index(j, r, n_e)
+            acc_c = zero(T)
+            acc_l = zero(T)
+            for k in 1:nq
+                dkr = Dj[k, r]
+                acc_c += C_pre[k, j] * dkr
+                if has_labor
+                    acc_l += n_quad_ss[k, j] * dkr
+                end
+            end
+            C_x[col] = mj * qj * acc_c
+            if has_labor
+                L_x[col] = mj * qj * e_j * acc_l
+            end
+        end
+        if point_mass
+            c_int_mean = zero(T)
+            l_int_mean = zero(T)
+            for k in 1:nq
+                pk = P_ss[k, j]
+                c_int_mean += pk * C_pre[k, j]
+                if has_labor
+                    l_int_mean += pk * n_quad_ss[k, j]
+                end
+            end
+            C_x[n_mom + j] = mj * (c0_pre[j] - c_int_mean)
+            if has_labor
+                L_x[n_mom + j] = mj * e_j * (n0_ss[j] - l_int_mean)
+            end
+        end
+    end
+
+    # Helper accumulating a single point's savings perturbation da' = a_r dr + a_w dw + a_th' θ
+    # into J_th, J_r, J_w (both smooth interior nodes and unconstrained atom).
+    @inline function _accum_da_push!(j::Int, weight_j::T, a_next_val::T,
+                                     da_r::T, da_w::T, da_c_scale::T,
+                                     phi_j::AbstractVector{T}, nc_j::Int, th0::Int)
+        @inbounds for jp in 1:n_e
+            mass_next[jp] <= zero(T) && continue
+            q_p = point_mass ? max(one(T) - atom_base[jp], T(1e-12)) : one(T)
+            w_eff = (Pi[j, jp] * mass[j] / mass_next[jp]) * weight_j / q_p
+            w_eff == zero(T) && continue
+            m1_p = M_base[jp, 1]
+            s_jp = s_scale[jp]
+            dev = a_next_val - m1_p
+
+            # i = 1
+            row1 = _win_index(jp, 1, n_e)
+            c1 = w_eff / s_jp
+            J_r[row1] += c1 * da_r
+            J_w[row1] += c1 * da_w
+            for l in 1:nc_j
+                J_th[row1, th0 + l - 1] += c1 * da_c_scale * phi_j[l]
+            end
+
+            # i = 2..n_moments
+            dev_p = one(T)
+            for i in 2:n_moments
+                dev_p *= dev               # dev^(i-1)
+                cm_prev = i == 2 ? zero(T) : M_base[jp, i - 1]
+                ci = w_eff * T(i) * (dev_p - cm_prev) / s_jp^i
+                rowi = _win_index(jp, i, n_e)
+                J_r[rowi] += ci * da_r
+                J_w[rowi] += ci * da_w
+                for l in 1:nc_j
+                    J_th[rowi, th0 + l - 1] += ci * da_c_scale * phi_j[l]
+                end
+            end
+        end
+    end
+
+    # Quadrature-node policy pushforward + consumption/labor policy integrals.
+    @inbounds for j in 1:n_e
+        e_j = income.states[j]
+        mj = mass[j]
+        qj = point_mass ? (one(T) - atom_ss[j]) : one(T)
+        nc_j = nc_v[j]
+        th0 = th_offsets[j]
+        phi_j = view(phi_buf, 1:nc_j)
+
+        # (a) Interior quadrature nodes
+        for k in 1:nq
+            pk = P_ss[k, j]
+            pk <= zero(T) && continue
+            ak = nodes[k]
+            a_nxt = A_pre[k, j]
+            c_val = C_pre[k, j]
+            bd = _winberry_budget_derivs(ip, ak, e_j, ss.prices, model,
+                                         a_nxt, c_val, p_rp, p_rm, p_wp, p_wm,
+                                         dr_fd, dw_fd)
+            unconstr = nc_j > 0 && a_nxt > a_min + eps_pin && ak >= a_lo_v[j]
+            w_tot = mj * qj * pk
+
+            if unconstr
+                uk = _winberry_cheb_u(ak, a_lo_v[j], piv_v[j], lspan_v[j])
+                _winberry_cheb_eval!(phi_j, uk)
+                # Consumption: dc_t = Φ' θ_t + dc_dw_ghh dw_t
+                C_w += w_tot * bd.dc_dw_ghh
+                for l in 1:nc_j
+                    C_th[th0 + l - 1] += w_tot * phi_j[l]
+                end
+                # Labor: dn_t = dn_dw dw_t + dn_dc Φ' θ_t
+                if has_labor
+                    L_w += w_tot * e_j * bd.dn_dw
+                    if bd.dn_dc != zero(T)
+                        for l in 1:nc_j
+                            L_th[th0 + l - 1] += w_tot * e_j * bd.dn_dc * phi_j[l]
+                        end
+                    end
+                end
+                # Savings pushforward (skip upper-ceiling clamped nodes)
+                if a_nxt < a_max - eps_pin
+                    _accum_da_push!(j, qj * pk, a_nxt, bd.m_r, bd.m_w,
+                                    -(one(T) + bd.eta_c), phi_j, nc_j, th0)
+                end
+            else
+                # Constrained node: da'_t = 0, dc_t = c_constr_r dr_t + (c_constr_w + dc_dw_ghh) dw_t
+                C_r += w_tot * bd.c_constr_r
+                C_w += w_tot * (bd.c_constr_w + bd.dc_dw_ghh)
+                if has_labor
+                    L_r += w_tot * e_j * bd.dn_dc * bd.c_constr_r
+                    L_w += w_tot * e_j * (bd.dn_dw + bd.dn_dc * bd.c_constr_w)
+                end
+            end
+        end
+
+        # (b) Explicit point-mass atom at a_min (when point_mass=true)
+        if point_mass
+            aj = atom_ss[j]
+            if aj > zero(T)
+                bd0 = _winberry_budget_derivs(ip, a_min, e_j, ss.prices, model,
+                                              a0_pre[j], c0_pre[j], p_rp, p_rm,
+                                              p_wp, p_wm, dr_fd, dw_fd)
+                w0_tot = mj * aj
+                unconstr0 = nc_j > 0 && a0_pre[j] > a_min + eps_pin
+                if unconstr0
+                    u0 = _winberry_cheb_u(a_min, a_lo_v[j], piv_v[j], lspan_v[j])
+                    _winberry_cheb_eval!(phi_j, u0)
+                    C_w += w0_tot * bd0.dc_dw_ghh
+                    for l in 1:nc_j
+                        C_th[th0 + l - 1] += w0_tot * phi_j[l]
+                    end
+                    if has_labor
+                        L_w += w0_tot * e_j * bd0.dn_dw
+                        if bd0.dn_dc != zero(T)
+                            for l in 1:nc_j
+                                L_th[th0 + l - 1] += w0_tot * e_j * bd0.dn_dc * phi_j[l]
+                            end
+                        end
+                    end
+                    if a0_pre[j] < a_max - eps_pin
+                        _accum_da_push!(j, aj, a0_pre[j], bd0.m_r, bd0.m_w,
+                                        -(one(T) + bd0.eta_c), phi_j, nc_j, th0)
+                    end
+                else
+                    C_r += w0_tot * bd0.c_constr_r
+                    C_w += w0_tot * (bd0.c_constr_w + bd0.dc_dw_ghh)
+                    if has_labor
+                        L_r += w0_tot * e_j * bd0.dn_dc * bd0.c_constr_r
+                        L_w += w0_tot * e_j * (bd0.dn_dw + bd0.dn_dc * bd0.c_constr_w)
+                    end
+                end
+            end
+
+            # (c) Leibniz boundary term at moving borrowing-constraint cutoff a*_j
+            if has_cutoff[j] && nc_j > 0 && qj > zero(T)
+                a_star = a_lo_v[j]
+                g_star = parametric_density(fam_ss.densities[j], a_star)
+                if isfinite(g_star) && g_star > zero(T)
+                    c_star = -qj * g_star / cutoff_slope[j]
+                    c_star_val = max(_linear_interp(a_grid, view(c_pol_ss, :, j), a_star), T(1e-12))
+                    bds = _winberry_budget_derivs(ip, a_star, e_j, ss.prices, model,
+                                                  a_min, c_star_val, p_rp, p_rm,
+                                                  p_wp, p_wm, dr_fd, dw_fd)
+                    _winberry_cheb_eval!(phi_j, -one(T))
+                    da_s_r = bds.m_r
+                    da_s_w = bds.m_w
+                    da_s_c = -(one(T) + bds.eta_c)
+
+                    for jp in 1:n_e
+                        mass_next[jp] <= zero(T) && continue
+                        w_tr = Pi[j, jp] * mass[j] / mass_next[jp]
+                        w_tr <= zero(T) && continue
+                        q_p = max(one(T) - atom_base[jp], T(1e-12))
+                        m1_p = M_base[jp, 1]
+                        s_jp = s_scale[jp]
+                        coeff_pin = w_tr * c_star
+
+                        # Atom row
+                        row_a = n_mom + jp
+                        J_r[row_a] += coeff_pin * da_s_r
+                        J_w[row_a] += coeff_pin * da_s_w
+                        for l in 1:nc_j
+                            J_th[row_a, th0 + l - 1] += coeff_pin * da_s_c * phi_j[l]
+                        end
+
+                        # Interior mean row (exact capital-conserving quotient term)
+                        dm1_factor = (m1_p - a_min) * coeff_pin / q_p
+                        row1 = _win_index(jp, 1, n_e)
+                        J_r[row1] += (dm1_factor / s_jp) * da_s_r
+                        J_w[row1] += (dm1_factor / s_jp) * da_s_w
+                        for l in 1:nc_j
+                            J_th[row1, th0 + l - 1] += (dm1_factor / s_jp) * da_s_c * phi_j[l]
+                        end
+
+                        # Interior higher central moment rows
+                        dev0 = a_min - m1_p
+                        dev_p = dev0
+                        for i in 2:n_moments
+                            dev_p *= dev0
+                            cm_prev = i == 2 ? zero(T) : M_base[jp, i - 1]
+                            mi_p = M_base[jp, i]
+                            dmi_factor = -((dev_p - mi_p) * coeff_pin / q_p) -
+                                         T(i) * cm_prev * dm1_factor
+                            rowi = _win_index(jp, i, n_e)
+                            s_pow = s_jp^i
+                            J_r[rowi] += (dmi_factor / s_pow) * da_s_r
+                            J_w[rowi] += (dmi_factor / s_pow) * da_s_w
+                            for l in 1:nc_j
+                                J_th[rowi, th0 + l - 1] += (dmi_factor / s_pow) * da_s_c * phi_j[l]
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    # ── Step 8: Assemble joint Chebyshev-Euler + Winberry-moment QZ system ───
+    # Solve f_lead * E_t[y_{t+1}] + f_0 * y_t + f_1 * y_{t-1} + f_eps * eps_t = 0
+    # where x_t is end-of-period-t distribution (x_{t-1} enters period t!).
+    idx_x = 1:n_dist
+    idx_shock = n_dist + 1
+    idx_th = (n_dist + 2):(n_dist + 1 + n_th)
+
     if model === :huggett
-        rho = T(get(het_params, :rho_e, 0.9))
-        A_r = dot(K_load, J_r)
-        A_w = dot(K_load, J_w)
-        sav_load = transpose(J_M) * K_load          # ∂(∫a′)/∂x at fixed prices
+        rho_e = T(get(het_params, :rho_e, get(het_params, :rho_z, T(0.9))))
+        sigma_e = T(get(het_params, :sigma_e, get(het_params, :sigma_z, one(T))))
+        idx_r = n_dist + 2 + n_th
+        n_y = idx_r
 
-        abs(A_r) > eps(T) || throw(SingularSystemError(
-            "solve (Winberry Huggett): asset demand sensitivity ∂(asset demand)/∂r = $A_r is numerically zero (|∂A/∂r| ≤ $(eps(T))) — cannot pin equilibrium interest rate; check grid bounds or discount factor.";
-            cond=(A_r == zero(T) ? Inf : abs(one(T) / A_r))))
+        f_0 = zeros(T, n_y, n_y)
+        f_1 = zeros(T, n_y, n_y)
+        f_lead = zeros(T, n_y, n_y)
+        f_eps = zeros(T, n_y, 1)
 
-        channel_w = J_w .- J_r .* (A_w / A_r)
-        n_total = n_dist + 1
-        G1 = zeros(T, n_total, n_total)
-        G1[1:n_dist, 1:n_dist] .= J_M .- (J_r ./ A_r) * transpose(sav_load)
-        G1[1:n_dist, n_dist + 1] .= channel_w
-        G1[n_dist + 1, n_dist + 1] = rho
+        # (1) Distribution law of motion: x_t - J_M x_{t-1} - J_th θ_t - J_r r_t - J_w w_t = 0
+        for i in 1:n_dist
+            f_0[i, i] = one(T)
+        end
+        f_1[idx_x, idx_x] .= -J_M
+        f_0[idx_x, idx_th] .= -J_th
+        f_0[idx_x, idx_r] .= -J_r
+        f_0[idx_x, idx_shock] .= -J_w
 
-        impact_vec = zeros(T, n_total, 1)
-        impact_vec[n_dist + 1, 1] = one(T)
-        impact_vec[1:n_dist, 1] .= channel_w
+        # (2) Exogenous endowment shock: w_t - rho_e w_{t-1} - sigma_e eps_t = 0
+        f_0[idx_shock, idx_shock] = one(T)
+        f_1[idx_shock, idx_shock] = -rho_e
+        f_eps[idx_shock, 1] = -sigma_e
 
-        C_agg = zeros(T, 1, n_total)
-        C_agg[1, 1:n_dist] .= -sav_load ./ A_r
-        C_agg[1, n_total] = -A_w / A_r
-        D_obs = Matrix{T}(C_agg * impact_vec)
-        C_obs = Matrix{T}(C_agg * G1)
+        # (3) Chebyshev collocation Euler block (ex-ante risk-free bond rate r_t)
+        phi_next = Vector{T}(undef, maximum(nc_v))
+        for j in 1:n_e
+            nc_j = nc_v[j]
+            nc_j == 0 && continue
+            e_j = income.states[j]
+            th0 = th_offsets[j]
+            phi_j = view(phi_buf, 1:nc_j)
+            for i in 1:nc_j
+                row = n_dist + 1 + th0 + i - 1
+                ui = -cos(T(2 * i - 1) * T(pi) / T(2 * nc_j))
+                ai = _winberry_cheb_a(ui, a_lo_v[j], piv_v[j], lspan_v[j])
+                _winberry_cheb_eval!(phi_j, ui)
+
+                a_nxt = clamp(_linear_interp(a_grid, view(a_pol_ss, :, j), ai), a_min, a_max)
+                c_val = max(_linear_interp(a_grid, view(c_pol_ss, :, j), ai), T(1e-12))
+                bd = _winberry_budget_derivs(ip, ai, e_j, ss.prices, model,
+                                             a_nxt, c_val, p_rp, p_rm, p_wp, p_wm,
+                                             dr_fd, dw_fd)
+                kappa0 = _winberry_kappa(ip.utility_prime, bd.c_tilde)
+
+                # Normalized Euler weights q_tilde[jp] summing to 1 at steady state
+                q_w = zeros(T, n_e)
+                kappa_p = zeros(T, n_e)
+                ca_p = zeros(T, n_e)
+                c_next_v = zeros(T, n_e)
+                q_sum = zero(T)
+                for jp in 1:n_e
+                    p_tr = Pi[j, jp]
+                    p_tr <= zero(T) && continue
+                    c_np = max(_linear_interp(a_grid, view(c_pol_ss, :, jp), a_nxt), T(1e-12))
+                    c_next_v[jp] = c_np
+                    c_np_tilde = c_np
+                    if has_labor && ls.kind === :ghh
+                        _, _, d_np = _ghh_net_income(ls, w_ss_val * income.states[jp])
+                        c_np_tilde = max(c_np - d_np, T(1e-12))
+                    end
+                    qw = p_tr * T(ip.utility_prime(c_np_tilde))
+                    q_w[jp] = qw
+                    q_sum += qw
+                    kappa_p[jp] = _winberry_kappa(ip.utility_prime, c_np_tilde)
+                    ca_p[jp] = _linear_interp_slope(a_grid, view(c_pol_ss, :, jp), a_nxt)
+                end
+                q_sum > zero(T) && (q_w ./= q_sum)
+
+                gamma_fut = zero(T)
+                c_lead_r = zero(T)
+                c_lead_w = zero(T)
+                for jp in 1:n_e
+                    qw = q_w[jp]
+                    qw <= zero(T) && continue
+                    gamma_fut += qw * kappa_p[jp] * ca_p[jp]
+                    nc_jp = nc_v[jp]
+                    if nc_jp > 0 && a_nxt >= a_lo_v[jp]
+                        u_np = _winberry_cheb_u(a_nxt, a_lo_v[jp], piv_v[jp], lspan_v[jp])
+                        phi_np = view(phi_next, 1:nc_jp)
+                        _winberry_cheb_eval!(phi_np, u_np)
+                        col0 = n_dist + 1 + th_offsets[jp]
+                        for l in 1:nc_jp
+                            f_lead[row, col0 + l - 1] += qw * kappa_p[jp] * phi_np[l]
+                        end
+                    else
+                        a_nxt_jp = clamp(_linear_interp(a_grid, view(a_pol_ss, :, jp), a_nxt), a_min, a_max)
+                        bd_np = _winberry_budget_derivs(ip, a_nxt, income.states[jp], ss.prices, model,
+                                                        a_nxt_jp, c_next_v[jp], p_rp, p_rm, p_wp, p_wm,
+                                                        dr_fd, dw_fd)
+                        c_lead_r += qw * kappa_p[jp] * bd_np.c_constr_r
+                        c_lead_w += qw * kappa_p[jp] * bd_np.c_constr_w
+                    end
+                end
+
+                # Current policy coefficient
+                col0_j = n_dist + 1 + th0
+                c_th_coeff = -(kappa0 + gamma_fut * (one(T) + bd.eta_c))
+                for l in 1:nc_j
+                    f_0[row, col0_j + l - 1] += c_th_coeff * phi_j[l]
+                end
+                # Rate r_t (contemporaneous in ex-ante bond Euler & budget) and lead r_{t+1} (if constrained tomorrow)
+                f_0[row, idx_r] += gamma_fut * bd.m_r - bd.R_euler_r / bd.R_ss
+                if c_lead_r != zero(T)
+                    f_lead[row, idx_r] += c_lead_r
+                end
+                # Endowment w_t (contemporaneous + E_t[w_{t+1}] = rho_e w_t)
+                f_0[row, idx_shock] += gamma_fut * bd.m_w + c_lead_w * rho_e
+            end
+        end
+
+        # (4) Bond market clearing: ∫a'_t dμ_t = 0  ⇔  K_load' x_t = 0
+        f_0[idx_r, idx_x] .= K_load
+
+        qz = _solve_qz_quadratic(f_0, f_1, f_lead, f_eps; sparse=false)
+        (qz.eu == [1, 1] && all(isfinite, qz.G) && all(isfinite, qz.impact)) ||
+            @warn "Winberry (Huggett): QZ solve returned eu=$(qz.eu), residual=$(qz.residual)."
+
+        n_state = n_dist + 1
+        G1 = zeros(T, n_state, n_state)
+        G1[1:n_dist, 1:n_dist] .= view(qz.G, idx_x, idx_x)
+        G1[1:n_dist, n_state] .= view(qz.G, idx_x, idx_shock)
+        G1[n_state, n_state] = rho_e
+
+        impact_vec = zeros(T, n_state, 1)
+        impact_vec[1:n_dist, 1] .= view(qz.impact, idx_x, 1)
+        impact_vec[n_state, 1] = sigma_e
+
+        # Observables: ["r", "C"] with y_t = C_obs s_t + D_obs ε_t, s_t = [x_{t-1}; w_{t-1}]
+        obs_names = String["r", "C"]
+        C_obs = zeros(T, 2, n_state)
+        D_obs = zeros(T, 2, 1)
+
+        # Row 1: r_t
+        C_obs[1, 1:n_dist] .= view(qz.G, idx_r, idx_x)
+        C_obs[1, n_state] = qz.G[idx_r, idx_shock]
+        D_obs[1, 1] = qz.impact[idx_r, 1]
+
+        # Row 2: C_t = C_x' x_{t-1} + C_th' θ_t + C_r r_t + C_w w_t
+        G_th_x = view(qz.G, idx_th, idx_x)
+        G_th_w = view(qz.G, idx_th, idx_shock)
+        M_th = view(qz.impact, idx_th, 1)
+        C_obs[2, 1:n_dist] .= C_x .+ transpose(G_th_x) * C_th .+ C_r .* view(C_obs, 1, 1:n_dist)
+        C_obs[2, n_state] = dot(C_th, G_th_w) + C_r * C_obs[1, n_state] + C_w * rho_e
+        D_obs[2, 1] = dot(C_th, M_th) + C_r * D_obs[1, 1] + C_w * sigma_e
 
         _reiter_warn_unstable(G1, "Huggett/Winberry")
-        return G1, impact_vec, n_dist, explained, basis, C_obs, D_obs
+        return G1, impact_vec, n_dist, explained, basis, C_obs, D_obs, obs_names
     end
 
-    for k in (:alpha, :delta, :rho_z)
-        haskey(het_params, k) || throw(SpecificationError(
-            "solve (Winberry Aiyagari): model specification missing required parameter :$k (present keys: $(sort!(collect(keys(het_params))))) — declare :$k in model parameters.";
-            context="winberry"))
-    end
+    # ── Aiyagari (Production Economy) ────────────────────────────────────────
     alpha_val = T(het_params[:alpha])
     delta_val = T(het_params[:delta])
     Z_val     = T(get(het_params, :Z, one(T)))
     rho_z     = T(het_params[:rho_z])
+    sigma_z   = T(get(het_params, :sigma_z, one(T)))
     K_ss      = ss.aggregates[:K]
+    r_ss      = ss.prices[:r]
+    w_ss      = ss.prices[:w]
+    L_ss      = has_labor ? ss.aggregates[:L] : T(get(het_params, :L, one(T)))
+    Y_ss      = get(ss.aggregates, :Y, Z_val * K_ss^alpha_val * L_ss^(one(T) - alpha_val))
 
     dr_dK, dw_dK, dr_dZ, dw_dZ =
-        _aiyagari_foc_derivatives(ss.prices[:r], ss.prices[:w], K_ss,
-                                  alpha_val, delta_val, Z_val)
+        _aiyagari_foc_derivatives(r_ss, w_ss, K_ss, alpha_val, delta_val, Z_val)
+    dr_dL = has_labor ? (one(T) - alpha_val) * (r_ss + delta_val) / L_ss : zero(T)
+    dw_dL = has_labor ? -alpha_val * w_ss / L_ss : zero(T)
+    dY_dK = alpha_val * Y_ss / K_ss
+    dY_dZ = Y_ss / Z_val
+    dY_dL = has_labor ? (one(T) - alpha_val) * Y_ss / L_ss : zero(T)
 
-    K_column = J_r .* dr_dK .+ J_w .* dw_dK
-    Z_column = J_r .* dr_dZ .+ J_w .* dw_dZ
+    idx_L = has_labor ? (n_dist + 2 + n_th) : 0
+    n_y = has_labor ? idx_L : (n_dist + 1 + n_th)
 
-    n_total = n_dist + 2
-    G1 = zeros(T, n_total, n_total)
-    G1[1:n_dist, 1:n_dist] .= J_M
-    G1[1:n_dist, n_dist + 1] .= K_column
-    G1[1:n_dist, n_dist + 2] .= Z_column
-    G1[n_dist + 1, 1:n_dist] .= vec(transpose(J_M) * K_load)
-    G1[n_dist + 1, n_dist + 1] = dot(K_load, K_column)
-    G1[n_dist + 1, n_dist + 2] = dot(K_load, Z_column)
-    G1[n_dist + 2, n_dist + 2] = rho_z
+    f_0 = zeros(T, n_y, n_y)
+    f_1 = zeros(T, n_y, n_y)
+    f_lead = zeros(T, n_y, n_y)
+    f_eps = zeros(T, n_y, 1)
 
-    impact_vec = zeros(T, n_total, 1)
-    impact_vec[n_dist + 2, 1] = one(T)
-    impact_vec[1:n_dist, 1] .= Z_column
-    impact_vec[n_dist + 1, 1] = dot(K_load, Z_column)
+    # (1) Distribution law of motion:
+    #     x_t - J_M x_{t-1} - J_th θ_t - J_r dr_t - J_w dw_t = 0
+    #     with dr_t = dr_dK K_load' x_{t-1} + dr_dZ Z_t + dr_dL L_t,
+    #          dw_t = dw_dK K_load' x_{t-1} + dw_dZ Z_t + dw_dL L_t.
+    for i in 1:n_dist
+        f_0[i, i] = one(T)
+    end
+    J_K_col = J_r .* dr_dK .+ J_w .* dw_dK
+    J_Z_col = J_r .* dr_dZ .+ J_w .* dw_dZ
+    f_1[idx_x, idx_x] .= -J_M .- J_K_col * transpose(K_load)
+    f_0[idx_x, idx_shock] .= -J_Z_col
+    f_0[idx_x, idx_th] .= -J_th
+    if has_labor
+        f_0[idx_x, idx_L] .= -(J_r .* dr_dL .+ J_w .* dw_dL)
+    end
 
-    C_agg = zeros(T, 1, n_total)
-    C_agg[1, n_dist + 1] = one(T)
-    D_obs = Matrix{T}(C_agg * impact_vec)
-    C_obs = Matrix{T}(C_agg * G1)
+    # (2) TFP AR(1) shock: Z_t - rho_z Z_{t-1} - sigma_z eps_t = 0
+    f_0[idx_shock, idx_shock] = one(T)
+    f_1[idx_shock, idx_shock] = -rho_z
+    f_eps[idx_shock, 1] = -sigma_z
+
+    # (3) Chebyshev collocation Euler block (ex-post capital return E_t[dr_{t+1}])
+    phi_next = Vector{T}(undef, maximum(nc_v))
+    for j in 1:n_e
+        nc_j = nc_v[j]
+        nc_j == 0 && continue
+        e_j = income.states[j]
+        th0 = th_offsets[j]
+        phi_j = view(phi_buf, 1:nc_j)
+        for i in 1:nc_j
+            row = n_dist + 1 + th0 + i - 1
+            ui = -cos(T(2 * i - 1) * T(pi) / T(2 * nc_j))
+            ai = _winberry_cheb_a(ui, a_lo_v[j], piv_v[j], lspan_v[j])
+            _winberry_cheb_eval!(phi_j, ui)
+
+            a_nxt = clamp(_linear_interp(a_grid, view(a_pol_ss, :, j), ai), a_min, a_max)
+            c_val = max(_linear_interp(a_grid, view(c_pol_ss, :, j), ai), T(1e-12))
+            bd = _winberry_budget_derivs(ip, ai, e_j, ss.prices, model,
+                                         a_nxt, c_val, p_rp, p_rm, p_wp, p_wm,
+                                         dr_fd, dw_fd)
+            kappa0 = _winberry_kappa(ip.utility_prime, bd.c_tilde)
+
+            q_w = zeros(T, n_e)
+            kappa_p = zeros(T, n_e)
+            ca_p = zeros(T, n_e)
+            c_next_v = zeros(T, n_e)
+            q_sum = zero(T)
+            for jp in 1:n_e
+                p_tr = Pi[j, jp]
+                p_tr <= zero(T) && continue
+                c_np = max(_linear_interp(a_grid, view(c_pol_ss, :, jp), a_nxt), T(1e-12))
+                c_next_v[jp] = c_np
+                c_np_tilde = c_np
+                if has_labor && ls.kind === :ghh
+                    _, _, d_np = _ghh_net_income(ls, w_ss * income.states[jp])
+                    c_np_tilde = max(c_np - d_np, T(1e-12))
+                end
+                qw = p_tr * T(ip.utility_prime(c_np_tilde))
+                q_w[jp] = qw
+                q_sum += qw
+                kappa_p[jp] = _winberry_kappa(ip.utility_prime, c_np_tilde)
+                ca_p[jp] = _linear_interp_slope(a_grid, view(c_pol_ss, :, jp), a_nxt)
+            end
+            q_sum > zero(T) && (q_w ./= q_sum)
+
+            gamma_fut = zero(T)
+            c_lead_r = -bd.R_euler_r / bd.R_ss
+            c_lead_w = zero(T)
+            for jp in 1:n_e
+                qw = q_w[jp]
+                qw <= zero(T) && continue
+                gamma_fut += qw * kappa_p[jp] * ca_p[jp]
+                nc_jp = nc_v[jp]
+                if nc_jp > 0 && a_nxt >= a_lo_v[jp]
+                    u_np = _winberry_cheb_u(a_nxt, a_lo_v[jp], piv_v[jp], lspan_v[jp])
+                    phi_np = view(phi_next, 1:nc_jp)
+                    _winberry_cheb_eval!(phi_np, u_np)
+                    col0 = n_dist + 1 + th_offsets[jp]
+                    for l in 1:nc_jp
+                        f_lead[row, col0 + l - 1] += qw * kappa_p[jp] * phi_np[l]
+                    end
+                else
+                    a_nxt_jp = clamp(_linear_interp(a_grid, view(a_pol_ss, :, jp), a_nxt), a_min, a_max)
+                    bd_np = _winberry_budget_derivs(ip, a_nxt, income.states[jp], ss.prices, model,
+                                                    a_nxt_jp, c_next_v[jp], p_rp, p_rm, p_wp, p_wm,
+                                                    dr_fd, dw_fd)
+                    c_lead_r += qw * kappa_p[jp] * bd_np.c_constr_r
+                    c_lead_w += qw * kappa_p[jp] * bd_np.c_constr_w
+                end
+            end
+
+            # Current policy coefficient
+            col0_j = n_dist + 1 + th0
+            c_th_coeff = -(kappa0 + gamma_fut * (one(T) + bd.eta_c))
+            for l in 1:nc_j
+                f_0[row, col0_j + l - 1] += c_th_coeff * phi_j[l]
+            end
+
+            # Current prices dr_t, dw_t (depend on predetermined K_t = K_load' x_{t-1}, Z_t, L_t)
+            c_cur_r = gamma_fut * bd.m_r
+            c_cur_w = gamma_fut * bd.m_w
+            c_cur_K = c_cur_r * dr_dK + c_cur_w * dw_dK
+            c_cur_Z = c_cur_r * dr_dZ + c_cur_w * dw_dZ
+            @inbounds for d in 1:n_dist
+                f_1[row, d] += c_cur_K * K_load[d]
+            end
+            f_0[row, idx_shock] += c_cur_Z
+            if has_labor
+                f_0[row, idx_L] += c_cur_r * dr_dL + c_cur_w * dw_dL
+            end
+
+            # Next-period prices E_t[dr_{t+1}], E_t[dw_{t+1}]
+            #   K_{t+1} = K_load' x_t (contemporaneous in y_t!)
+            #   E_t[Z_{t+1}] = rho_z Z_t (contemporaneous in y_t!)
+            c_nxt_K = c_lead_r * dr_dK + c_lead_w * dw_dK
+            c_nxt_Z = (c_lead_r * dr_dZ + c_lead_w * dw_dZ) * rho_z
+            @inbounds for d in 1:n_dist
+                f_0[row, d] += c_nxt_K * K_load[d]
+            end
+            f_0[row, idx_shock] += c_nxt_Z
+            if has_labor
+                f_lead[row, idx_L] += c_lead_r * dr_dL + c_lead_w * dw_dL
+            end
+        end
+    end
+
+    # (4) Endogenous labor market clearing (if applicable)
+    if has_labor
+        f_0[idx_L, idx_L] = one(T) - (L_r * dr_dL + L_w * dw_dL)
+        f_0[idx_L, idx_shock] = -(L_r * dr_dZ + L_w * dw_dZ)
+        f_0[idx_L, idx_th] .= -L_th
+        f_1[idx_L, idx_x] .= -L_x .- (L_r * dr_dK + L_w * dw_dK) .* K_load
+    end
+
+    qz = _solve_qz_quadratic(f_0, f_1, f_lead, f_eps; sparse=false)
+    (qz.eu == [1, 1] && all(isfinite, qz.G) && all(isfinite, qz.impact)) ||
+        @warn "Winberry (Aiyagari): QZ solve returned eu=$(qz.eu), residual=$(qz.residual)."
+
+    # ── Step 9: Reduced state space s_t = [x_{t-1}; Z_{t-1}] (size n_dist + 1) ─
+    n_state = n_dist + 1
+    G1 = zeros(T, n_state, n_state)
+    G1[1:n_dist, 1:n_dist] .= view(qz.G, idx_x, idx_x)
+    G1[1:n_dist, n_state] .= view(qz.G, idx_x, idx_shock)
+    G1[n_state, n_state] = rho_z
+
+    impact_vec = zeros(T, n_state, 1)
+    impact_vec[1:n_dist, 1] .= view(qz.impact, idx_x, 1)
+    impact_vec[n_state, 1] = sigma_z
+
+    # Observables: ["K", "r", "w", "Y", "C"] (+ "L" if endogenous labor)
+    obs_names = has_labor ? String["K", "r", "w", "Y", "C", "L"] :
+                            String["K", "r", "w", "Y", "C"]
+    n_obs = length(obs_names)
+    C_obs = zeros(T, n_obs, n_state)
+    D_obs = zeros(T, n_obs, 1)
+
+    # Row 1: predetermined K_t = K_load' x_{t-1} (EXACT zero impact jump!)
+    C_obs[1, 1:n_dist] .= K_load
+    D_obs[1, 1] = zero(T)
+
+    # Labor row (row 6 if present), needed for r, w, Y
+    GL_x = has_labor ? vec(view(qz.G, idx_L, idx_x)) : zeros(T, n_dist)
+    GL_Z = has_labor ? qz.G[idx_L, idx_shock] : zero(T)
+    ML_1 = has_labor ? qz.impact[idx_L, 1] : zero(T)
+
+    # Row 2: r_t
+    C_obs[2, 1:n_dist] .= dr_dK .* K_load .+ dr_dL .* GL_x
+    C_obs[2, n_state] = dr_dZ * rho_z + dr_dL * GL_Z
+    D_obs[2, 1] = dr_dZ * sigma_z + dr_dL * ML_1
+
+    # Row 3: w_t
+    C_obs[3, 1:n_dist] .= dw_dK .* K_load .+ dw_dL .* GL_x
+    C_obs[3, n_state] = dw_dZ * rho_z + dw_dL * GL_Z
+    D_obs[3, 1] = dw_dZ * sigma_z + dw_dL * ML_1
+
+    # Row 4: Y_t
+    C_obs[4, 1:n_dist] .= dY_dK .* K_load .+ dY_dL .* GL_x
+    C_obs[4, n_state] = dY_dZ * rho_z + dY_dL * GL_Z
+    D_obs[4, 1] = dY_dZ * sigma_z + dY_dL * ML_1
+
+    # Row 5: C_t = C_x' x_{t-1} + C_th' θ_t + C_r r_t + C_w w_t
+    G_th_x = view(qz.G, idx_th, idx_x)
+    G_th_Z = view(qz.G, idx_th, idx_shock)
+    M_th = view(qz.impact, idx_th, 1)
+    C_obs[5, 1:n_dist] .= C_x .+ transpose(G_th_x) * C_th .+
+                          C_r .* view(C_obs, 2, 1:n_dist) .+
+                          C_w .* view(C_obs, 3, 1:n_dist)
+    C_obs[5, n_state] = dot(C_th, G_th_Z) + C_r * C_obs[2, n_state] + C_w * C_obs[3, n_state]
+    D_obs[5, 1] = dot(C_th, M_th) + C_r * D_obs[2, 1] + C_w * D_obs[3, 1]
+
+    if has_labor
+        C_obs[6, 1:n_dist] .= GL_x
+        C_obs[6, n_state] = GL_Z
+        D_obs[6, 1] = ML_1
+    end
 
     _reiter_warn_unstable(G1, "Aiyagari/Winberry")
-    return G1, impact_vec, n_dist, explained, basis, C_obs, D_obs
+    return G1, impact_vec, n_dist, explained, basis, C_obs, D_obs, obs_names
 end
 
 """
-    _winberry_basis_matrix(M_ss, mass, grid, nodes, weights, s_scale; dm_step, lambda_warm)
-        → Matrix{T}
+    _winberry_basis_matrix(M_ss, mass, grid, nodes, weights, s_scale;
+                           dm_step=1e-4, lambda_warm=nothing, atom=nothing,
+                           n_quad=4, family_pre=nothing, P_pre=nothing) → Matrix{T}
 
-`N × n_dist` map from a standardized moment deviation to the corresponding
-histogram deviation, `d_dev = basis · x`.  Column `(j, i)` is a central finite
-difference of [`winberry_histogram`](@ref) in moment coordinate `(j, i)`.
+Exact analytic `N × n_dist` map from a standardized moment (and optional
+borrowing-constraint atom) deviation to the corresponding Young histogram
+deviation `d_dev = basis · x`.
 
-This is the parametric counterpart of the Reiter SVD basis `U_k`, and having it
-in the same `N × n_reduced` shape is what lets `distribution_irf` and
-`inequality_irf` work on a Winberry solution without a special case.
+Computed directly via the QR-whitened Fisher-information exponential-family
+derivatives ([`_winberry_cell_prob_derivs`](@ref)) with zero finite differences
+and zero Newton re-fits. Every column sums to zero to machine precision.
 """
 function _winberry_basis_matrix(M_ss::AbstractMatrix{T}, mass::AbstractVector{T},
                                  grid::HAGrid{T}, nodes::Vector{T}, weights::Vector{T},
                                  s_scale::AbstractVector{T};
                                  dm_step::T=T(1e-4),
-                                 lambda_warm::Union{Nothing,Vector{Vector{T}}}=nothing
+                                 lambda_warm::Union{Nothing,Vector{Vector{T}}}=nothing,
+                                 atom::Union{Nothing,AbstractVector{T}}=nothing,
+                                 n_quad::Int=4,
+                                 family_pre::Union{Nothing,WinberryFamily{T}}=nothing,
+                                 P_pre::Union{Nothing,AbstractMatrix{T}}=nothing
                                  ) where {T<:AbstractFloat}
     n_e, n_m = size(M_ss)
-    n_a = grid.n_points[1]
-    basis = zeros(T, n_a * n_e, n_e * n_m)
-    Mp = similar(M_ss)
-    for i in 1:n_m, j in 1:n_e
-        step = dm_step * s_scale[j]^i
-        copyto!(Mp, M_ss); Mp[j, i] += step
-        h_up = winberry_histogram(_build_family(Mp, mass, nodes, weights, grid;
-                                                lambda_warm=lambda_warm), grid)
-        copyto!(Mp, M_ss); Mp[j, i] -= step
-        h_dn = winberry_histogram(_build_family(Mp, mass, nodes, weights, grid;
-                                                lambda_warm=lambda_warm), grid)
-        # Denominator in standardized units: Δx = step / s_j^i = dm_step.
-        basis[:, _win_index(j, i, n_e)] .= (h_up .- h_dn) ./ (T(2) * dm_step)
+    a_grid = grid.grids[1]
+    n_a = length(a_grid)
+    n_mom = n_e * n_m
+    has_atom = atom !== nothing
+    n_dist = has_atom ? n_e * (n_m + 1) : n_mom
+    basis = zeros(T, n_a * n_e, n_dist)
+
+    fam = family_pre === nothing ?
+          _build_family(M_ss, mass, nodes, weights, grid; lambda_warm=lambda_warm) :
+          family_pre
+    edges = _cell_edges(a_grid, fam.bounds)
+    nodes_c, weights_c = _composite_quadrature(edges, n_quad)
+
+    for j in 1:n_e
+        mj = mass[j]
+        mj <= zero(T) && continue
+        pd = fam.densities[j]
+        p_main = P_pre === nothing ? _density_weights(pd, nodes, weights) : view(P_pre, :, j)
+        p_cell = _density_weights(pd, nodes_c, weights_c)
+        D_cell = _winberry_cell_prob_derivs(nodes, p_main, nodes_c, p_cell,
+                                            pd.center, pd.scale, _implied_mu(pd))
+        qj = has_atom ? (one(T) - clamp(atom[j], zero(T), one(T))) : one(T)
+        row_off = (j - 1) * n_a
+
+        @inbounds for r in 1:n_m
+            col = _win_index(j, r, n_e)
+            for s in 1:n_a
+                acc = zero(T)
+                base_q = (s - 1) * n_quad
+                for q in 1:n_quad
+                    acc += D_cell[base_q + q, r]
+                end
+                basis[row_off + s, col] = mj * qj * acc
+            end
+        end
+
+        if has_atom
+            col_a = n_mom + j
+            @inbounds for s in 1:n_a
+                cell_p = zero(T)
+                base_q = (s - 1) * n_quad
+                for q in 1:n_quad
+                    cell_p += p_cell[base_q + q]
+                end
+                basis[row_off + s, col_a] = s == 1 ? mj * (one(T) - cell_p) : -mj * cell_p
+            end
+        end
     end
     return basis
 end
 
 """
-    _winberry_explained(ss, grid, income, M_ss, mass, s_scale, J_M, K_load, a_pol; n_sim, rng)
-        → T
+    _winberry_explained(ss, grid, income, M_ss, mass, s_scale, J_M, K_load, a_pol;
+                        n_sim=200, rng=nothing, atom=nothing) → T
 
-Fraction of the aggregate-capital response that the moment state reproduces.
-
-For random, per-income-state mass-preserving histogram perturbations `δ`, the
-full model's one-period capital response is `a' Λ_ss δ`, while the Winberry
-system only sees the induced moment deviation `x = P δ` and predicts
-`K_load' J_M x`.  The reported number is `1 − Var(residual)/Var(full)`, the same
-form `_reiter_linearize` reports for the SVD basis.
-
-The probe directions are *mass-weighted* (`δ ∝ d_ss ⊙ noise`) rather than
-uniform.  Uniform noise puts as much probe mass on an empty cell at the top of
-the asset grid as on the mode, and the higher-moment rows of `P` scale like
-`((a − μ)/σ)^i` — of order `10^6` at `a_max` on the calibrated Krusell–Smith
-grid — so the statistic ends up reporting the reduction's response to
-perturbations the model can never experience (measured: 0.40 at three moments
-against 0.9999 at two, while the three-moment IRFs are the *more* accurate of
-the pair).  Mass weighting confines the probes to where the stationary
-distribution actually lives.
-
-`P = ∂x/∂d` is exact, not a finite difference: for a histogram with mass
-`mass_j` and mean `μ_j`,
-
-    ∂μ_j/∂d_{jk}   = (a_k − μ_j) / mass_j
-    ∂m_{j,i}/∂d_{jk} = [(a_k − μ_j)^i − i·m_{j,i−1}(a_k − μ_j) − m_{j,i}] / mass_j
-
-with `m_{j,1} ≡ 0` (the first *central* moment).
+Fraction of the aggregate-capital response that the moment (and optional atom)
+state reproduces against random mass-weighted histogram perturbations.
 """
 function _winberry_explained(ss::HASteadyState{T}, grid::HAGrid{T},
                               income::IncomeProcess{T}, M_ss::AbstractMatrix{T},
@@ -1402,12 +2833,16 @@ function _winberry_explained(ss::HASteadyState{T}, grid::HAGrid{T},
                               J_M::AbstractMatrix{T}, K_load::AbstractVector{T},
                               a_pol::AbstractMatrix{T};
                               n_sim::Int=200,
-                              rng::Union{Nothing,AbstractRNG}=nothing) where {T<:AbstractFloat}
+                              rng::Union{Nothing,AbstractRNG}=nothing,
+                              atom::Union{Nothing,AbstractVector{T}}=nothing) where {T<:AbstractFloat}
     a_grid = grid.grids[1]
     n_a = length(a_grid)
     n_e = grid.n_income
     N = n_a * n_e
     n_e_m = size(M_ss, 2)
+    n_mom = n_e * n_e_m
+    has_atom = atom !== nothing
+    n_dist = has_atom ? n_e * (n_e_m + 1) : n_mom
     rng_actual = isnothing(rng) ? Random.Xoshiro(1234) : rng
 
     Lambda = _build_transition_matrix(collect(T, a_pol), grid, income)
@@ -1416,21 +2851,39 @@ function _winberry_explained(ss::HASteadyState{T}, grid::HAGrid{T},
         a_vec[(j - 1) * n_a + i] = a_grid[i]
     end
 
-    # P = ∂x/∂d, exact (see docstring).
-    P = zeros(T, n_e * n_e_m, N)
+    # P = ∂x/∂d, exact.
+    P = zeros(T, n_dist, N)
     @inbounds for j in 1:n_e
         mass[j] <= zero(T) && continue
         mu = M_ss[j, 1]
-        for k in 1:n_a
-            dev = a_grid[k] - mu
-            col = (j - 1) * n_a + k
-            P[_win_index(j, 1, n_e), col] = dev / (mass[j] * s_scale[j])
-            dp = dev
-            for i in 2:n_e_m
-                dp *= dev
-                cm_prev = i == 2 ? zero(T) : M_ss[j, i - 1]
-                raw = (dp - T(i) * cm_prev * dev - M_ss[j, i]) / mass[j]
-                P[_win_index(j, i, n_e), col] = raw / s_scale[j]^i
+        if !has_atom
+            for k in 1:n_a
+                dev = a_grid[k] - mu
+                col = (j - 1) * n_a + k
+                P[_win_index(j, 1, n_e), col] = dev / (mass[j] * s_scale[j])
+                dp = dev
+                for i in 2:n_e_m
+                    dp *= dev
+                    cm_prev = i == 2 ? zero(T) : M_ss[j, i - 1]
+                    raw = (dp - T(i) * cm_prev * dev - M_ss[j, i]) / mass[j]
+                    P[_win_index(j, i, n_e), col] = raw / s_scale[j]^i
+                end
+            end
+        else
+            qj = max(one(T) - clamp(atom[j], zero(T), one(T)), T(1e-12))
+            q_mass = qj * mass[j]
+            P[n_mom + j, (j - 1) * n_a + 1] = one(T) / mass[j]
+            for k in 2:n_a
+                dev = a_grid[k] - mu
+                col = (j - 1) * n_a + k
+                P[_win_index(j, 1, n_e), col] = dev / (q_mass * s_scale[j])
+                dp = dev
+                for i in 2:n_e_m
+                    dp *= dev
+                    cm_prev = i == 2 ? zero(T) : M_ss[j, i - 1]
+                    raw = (dp - T(i) * cm_prev * dev - M_ss[j, i]) / q_mass
+                    P[_win_index(j, i, n_e), col] = raw / s_scale[j]^i
+                end
             end
         end
     end
@@ -1441,8 +2894,6 @@ function _winberry_explained(ss::HASteadyState{T}, grid::HAGrid{T},
     d_ss = vec(ss.distribution)
     for _ in 1:n_test
         delta = randn(rng_actual, T, N) .* d_ss
-        # The Winberry state holds income-state masses fixed (the idiosyncratic
-        # chain is exogenous), so probe only mass-preserving directions.
         @inbounds for j in 1:n_e
             blk = view(delta, ((j - 1) * n_a + 1):(j * n_a))
             blk .-= mean(blk)

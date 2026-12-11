@@ -39,15 +39,13 @@ ss_ct_econ = steady_state(econ_ct; tol=1e-4, max_iter=50)
 report(ss_ct_econ.block_states[:household])
 ```
 
-Solve a two-asset continuous-time HANK household with kinked adjustment costs and display its portfolio aggregates, inaction behavior, and hand-to-mouth shares:
+Solve a two-asset continuous-time HANK household inside the stationary boundary (`a_max < a*`) and display its converged portfolio aggregates, ceiling mass, and hand-to-mouth shares:
 
 ```@example ct_ha
-m_kink = CTTwoAsset(; r_a=0.05, r_b=0.01, rho=0.07, a_max=10.0, b_max=5.0,
-                    z=[0.5, 1.5], lambda=[0.3, 0.3], cost=:kinked,
-                    chi0=0.05, chi1=1.0, chi2=2.0, a_kink=1.0,
-                    a_power=0.5, b_power=0.5, Ib=18, Ia=18)
-sol_k = ct_two_asset_solve(m_kink; tol=1e-5, max_iter=80)
-report(sol_k)
+m_2a = CTTwoAsset(; Ib=20, Ia=20, r_a=0.05, r_b=0.02, chi=2.0, rho=0.10,
+                  a_max=6.0, b_max=6.0, z=[0.6, 1.4], lambda=[0.4, 0.4])
+sol_2a = ct_two_asset_solve(m_2a; tol=1e-6, max_iter=300)
+report(sol_2a)
 ```
 
 ## Model Specification

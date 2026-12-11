@@ -341,16 +341,18 @@ function _favar_state_chol(M::AbstractMatrix{T}) where {T<:AbstractFloat}
 end
 
 """
-    _favar_ffbs(X_std, Lambda, A_lags, Sigma_eta, sigma2_e, r, p) -> Matrix
+    _favar_ffbs(X_std, Lambda, A_lags, Sigma_eta, sigma2_e, r, p, drift, rng) -> Matrix
 
-Carter–Kohn forward-filter / backward-sample of the FAVAR factor path. Casts the factors in
-companion state-space form — state `s_t = [F_t; …; F_{t-p+1}]`, transition from the F→F VAR
-blocks `A_lags` with innovation covariance `Sigma_eta` (rank `r`) plus a known per-t `drift`
-(the intercept and lagged-Y_key feedback of the augmented VAR), observation
-`X_std[t] = Lambda·F_t + e_t`, `e_t ~ N(0, diag(sigma2_e))` — runs the Kalman filter, then
-draws the path backward. Because the companion state noise is singular (only the top `r`
-rows carry innovations), each backward step conditions on the top-`r` block `F_{t+1}` of the
-next state only (Kim–Nelson). Returns the sampled factors (T_obs × r).
+Exact Durbin–Koopman (2002) simulation smoother for the FAVAR factor path
+`F_{1:T} | X_std, Λ, A_{1:p}, Σ_η, σ²_e, drift`, handling arbitrary lag order `p ≥ 1`
+and singular companion state noise `Q` exactly in O(T).
+
+Uses Jungbacker–Koopman (2015) diagonal-`H` observation collapse onto the `r`-dimensional
+sufficient statistic `y_red_t = L_M⁻¹ (Λ' diag(σ²_e⁻¹) y_t)` (reducing per-step innovation
+factorizations from O(N³) SVDs to O(r³) Cholesky on `F_t = Z_r P_{11} Z_r' + I_r`),
+Joseph-stabilized covariance updates, and the Durbin–Koopman disturbance smoother (zero
+`P_{t+1|t}` inversions). Falls back to an exact banded precision-matrix sampler
+(Chan & Jeliazkov 2009) only if an explosive VAR draw overflows unconditional simulation.
 """
 function _favar_ffbs(X_std::AbstractMatrix{T}, Lambda::AbstractMatrix{T},
                      A_lags::Vector{Matrix{T}}, Sigma_eta::AbstractMatrix{T},
@@ -360,67 +362,406 @@ function _favar_ffbs(X_std::AbstractMatrix{T}, Lambda::AbstractMatrix{T},
     T_obs, N = size(X_std)
     sd = r * p
 
-    # Companion state-space matrices
-    Z = zeros(T, N, sd); Z[:, 1:r] = Lambda
+    # Companion transition matrix & state covariance
     T_mat = zeros(T, sd, sd)
-    for l in 1:p
-        T_mat[1:r, ((l-1)*r+1):(l*r)] = A_lags[l]
+    @inbounds for l in 1:p
+        T_mat[1:r, ((l - 1) * r + 1):(l * r)] = A_lags[l]
     end
-    p > 1 && (T_mat[(r+1):sd, 1:(sd-r)] = Matrix{T}(I, sd - r, sd - r))
-    Q = zeros(T, sd, sd); Q[1:r, 1:r] = Sigma_eta
+    if p > 1
+        @inbounds for i in 1:(sd - r)
+            T_mat[r + i, i] = one(T)
+        end
+    end
+    Sigma_eta_sym = Matrix{T}(T(0.5) * (Sigma_eta + Sigma_eta'))
+    Q = zeros(T, sd, sd)
+    Q[1:r, 1:r] = Sigma_eta_sym
 
-    # Forward Kalman filter (store filtered mean/cov)
-    a_filt = zeros(T, T_obs, sd)
-    P_filt = Array{T,3}(undef, T_obs, sd, sd)
-    a_t = zeros(T, sd)
     P0 = _compute_unconditional_covariance(T_mat, Q, sd)
-    P_t = all(isfinite, P0) ? Matrix{T}(P0) : Matrix{T}(I, sd, sd) * T(1e6)
-    for t in 1:T_obs
-        a_pred = T_mat * a_t
-        @inbounds for i in 1:r
-            a_pred[i] += drift[t, i]      # known intercept + Y_key feedback in the top-r rows
+    P_init = all(isfinite, P0) ? Matrix{T}(T(0.5) * (P0 + P0')) : Matrix{T}(I, sd, sd) * T(1e6)
+
+    # Diagonal-H sufficient-statistic collapse (O(N r^2) once, zero N × N matrices):
+    #   M_obs = Λ' diag(σ²_e⁻¹) Λ = L_M L_M'  (or rank-revealed eigen if Λ is rank-deficient)
+    inv_sig2 = Vector{T}(undef, N)
+    sd_e = Vector{T}(undef, N)
+    @inbounds for j in 1:N
+        s2 = max(sigma2_e[j], T(1e-12))
+        inv_sig2[j] = one(T) / s2
+        sd_e[j] = sqrt(s2)
+    end
+    Lam_inve = Matrix{T}(undef, N, r)
+    @inbounds for k in 1:r, j in 1:N
+        Lam_inve[j, k] = Lambda[j, k] * inv_sig2[j]
+    end
+    M_obs = Matrix{T}(Lambda' * Lam_inve)
+    _symmetrize!(M_obs)
+
+    cf_M = cholesky(Symmetric(M_obs); check=false)
+    use_chol_M = issuccess(cf_M)
+    r_eff = r
+    Z_r = Matrix{T}(undef, 0, r)
+    M_proj = Matrix{T}(undef, 0, r)   # maps Λ' D⁻¹ y -> y_red (r_eff × r)
+    if use_chol_M
+        dmin = minimum(abs, diag(cf_M.factors))
+        dmax = maximum(abs, diag(cf_M.factors))
+        use_chol_M = dmin > T(1e-7) * max(dmax, zero(T)) && dmin > zero(T)
+    end
+    if use_chol_M
+        L_M = cf_M.L
+        Z_r = Matrix{T}(L_M')
+        # M_proj = L_M⁻¹ so y_red = M_proj * (Lam_inve' * y)
+        M_proj = Matrix{T}(I, r, r)
+        ldiv!(L_M, M_proj)
+    else
+        E_M = eigen(Symmetric(M_obs))
+        lmax = isempty(E_M.values) ? zero(T) : maximum(E_M.values)
+        pos = lmax > zero(T) ? findall(>(T(1e-12) * lmax), E_M.values) : Int[]
+        r_eff = length(pos)
+        if r_eff > 0
+            V_pos = E_M.vectors[:, pos]
+            s_pos = sqrt.(E_M.values[pos])
+            Z_r = Matrix{T}(Diagonal(s_pos) * V_pos')
+            M_proj = Matrix{T}(Diagonal(one(T) ./ s_pos) * V_pos')
         end
-        P_pred = T_mat * P_t * T_mat' + Q
-        ZP = Z * P_pred                       # N × sd
-        F_obs = ZP * Z'                       # N × N
-        @inbounds for j in 1:N
-            F_obs[j, j] += sigma2_e[j]
-        end
-        F_obs = T(0.5) * (F_obs + F_obs')
-        F_inv = robust_inv(F_obs)
-        K = P_pred * Z' * F_inv               # sd × N
-        v = @view(X_std[t, :]) .- Z * a_pred
-        a_t = a_pred + K * v
-        P_t = P_pred - K * ZP
-        P_t = T(0.5) * (P_t + P_t')
-        a_filt[t, :] = a_t
-        P_filt[t, :, :] = P_t
     end
 
-    # Backward sampling: F_t | F_{t+1}, data_{1:t}, conditioning on the top-r block only
-    F_samp = Matrix{T}(undef, T_obs, r)
-    Fstar = Matrix{T}(T_mat[1:r, :])          # r × sd (top rows of the transition)
-    CT = Matrix{T}(P_filt[T_obs, 1:r, 1:r])
-    # Reused per-step standard-normal shock buffer; `randn!` draws from the same global stream
-    # as `randn(T, r)`, so the sampled path is unchanged. (#210 box D)
-    z_state = Vector{T}(undef, r)
-    randn!(rng, z_state)
-    F_samp[T_obs, :] = a_filt[T_obs, 1:r] + _favar_state_chol(CT) * z_state
-    for t in (T_obs - 1):-1:1
-        af = a_filt[t, :]
-        Pf = Matrix{T}(P_filt[t, :, :])
-        FPf = Fstar * Pf                      # r × sd
-        Fbk = FPf * Fstar' + Sigma_eta        # r × r  (= top-r block of P_pred[t+1])
-        Fbk = T(0.5) * (Fbk + Fbk')
-        gain = Pf * Fstar' * robust_inv(Fbk)  # sd × r
-        # predicted top-r mean of s_{t+1} includes the known drift at t+1
-        m_full = af + gain * (F_samp[t+1, :] - (drift[t+1, :] + Fstar * af))
-        C_full = Pf - gain * FPf              # sd × sd
-        CF = Matrix{T}(C_full[1:r, 1:r])
-        randn!(rng, z_state)
-        F_samp[t, :] = m_full[1:r] + _favar_state_chol(CF) * z_state
+    # Step 1: Unconditional simulation (a_plus, y_plus) with zero drift and a_0 = 0
+    cf_P0 = cholesky(Symmetric(P_init); check=false)
+    L0 = issuccess(cf_P0) ? Matrix{T}(cf_P0.L) : _favar_state_chol(P_init)
+    cf_eta = cholesky(Symmetric(Sigma_eta_sym); check=false)
+    L_eta = issuccess(cf_eta) ? Matrix{T}(cf_eta.L) : _favar_state_chol(Sigma_eta_sym)
+
+    z_sd = Vector{T}(undef, sd)
+    z_r = Vector{T}(undef, r)
+    eta_r = Vector{T}(undef, r)
+    z_N = Vector{T}(undef, N)
+    s_cur = Vector{T}(undef, sd)
+    top_r = Vector{T}(undef, r)
+
+    randn!(rng, z_sd)
+    mul!(s_cur, L0, z_sd)
+
+    a_plus = Matrix{T}(undef, r, T_obs)
+    Y_star = Matrix{T}(undef, N, T_obs)
+    max_aplus = zero(T)
+    sim_ok = true
+
+    for t in 1:T_obs
+        fill!(top_r, zero(T))
+        for l in 1:p
+            s_block = @view s_cur[((l - 1) * r + 1):(l * r)]
+            mul!(top_r, A_lags[l], s_block, one(T), one(T))
+        end
+        randn!(rng, z_r)
+        mul!(eta_r, L_eta, z_r)
+        @inbounds for i in 1:r
+            top_r[i] += eta_r[i]
+        end
+        @inbounds for i in sd:-1:(r + 1)
+            s_cur[i] = s_cur[i - r]
+        end
+        @inbounds for i in 1:r
+            val = top_r[i]
+            s_cur[i] = val
+            a_plus[i, t] = val
+            av = abs(val)
+            if !isfinite(av)
+                sim_ok = false
+            elseif av > max_aplus
+                max_aplus = av
+            end
+        end
+        randn!(rng, z_N)
+        @views mul!(Y_star[:, t], Lambda, s_cur[1:r])
+        @inbounds for j in 1:N
+            Y_star[j, t] = X_std[t, j] - (Y_star[j, t] + sd_e[j] * z_N[j])
+        end
     end
-    F_samp
+
+    # Explosive-draw guard: fall back to exact banded precision-matrix sampling if
+    # unconditional simulation overflowed or would lose floating-point precision.
+    if !sim_ok || max_aplus > T(1e7) || !all(isfinite, Y_star)
+        return _favar_precision_sample(X_std, Lam_inve, M_obs, A_lags, Sigma_eta_sym,
+                                       P_init, r, p, drift, rng)
+    end
+
+    # Degenerate zero-loading case: no observation information, smooth = prior mean
+    if r_eff == 0
+        F_samp = Matrix{T}(undef, T_obs, r)
+        a_t = zeros(T, sd)
+        a_pred = Vector{T}(undef, sd)
+        for t in 1:T_obs
+            mul!(a_pred, T_mat, a_t)
+            @inbounds for i in 1:r
+                a_pred[i] += drift[t, i]
+            end
+            copyto!(a_t, a_pred)
+            @inbounds for i in 1:r
+                F_samp[t, i] = a_plus[i, t] + a_t[i]
+            end
+        end
+        return F_samp
+    end
+
+    # Collapse Y_star (N × T_obs) -> y_red (r_eff × T_obs) via a single BLAS3 GEMM
+    y_red = M_proj * (Lam_inve' * Y_star)
+
+    # Step 2: Forward Kalman filter on collapsed r_eff-dimensional system (H_red = I)
+    # with pre-allocated buffers and Joseph covariance updates.
+    a_filt = Matrix{T}(undef, sd, T_obs)
+    P_filt = Array{T,3}(undef, sd, sd, T_obs)
+    finv_v = Matrix{T}(undef, r_eff, T_obs)
+    K_store = Array{T,3}(undef, sd, r_eff, T_obs)
+
+    a_t = zeros(T, sd)
+    P_t = copy(P_init)
+    a_pred = Vector{T}(undef, sd)
+    P_pred = Matrix{T}(undef, sd, sd)
+    P_tmp = Matrix{T}(undef, sd, sd)
+    PZt = Matrix{T}(undef, sd, r_eff)
+    F_obs = Matrix{T}(undef, r_eff, r_eff)
+    v_t = Vector{T}(undef, r_eff)
+    fv_t = Vector{T}(undef, r_eff)
+    rhs_K = Matrix{T}(undef, r_eff, sd)
+    K_t = Matrix{T}(undef, sd, r_eff)
+    IKZ = Matrix{T}(undef, sd, sd)
+    KZr = Matrix{T}(undef, sd, r)
+
+    for t in 1:T_obs
+        mul!(a_pred, T_mat, a_t)
+        @inbounds for i in 1:r
+            a_pred[i] += drift[t, i]
+        end
+        mul!(P_tmp, T_mat, P_t)
+        mul!(P_pred, P_tmp, T_mat')
+        @inbounds for j in 1:r, i in 1:r
+            P_pred[i, j] += Sigma_eta_sym[i, j]
+        end
+        _symmetrize!(P_pred)
+
+        # Innovation: v_t = y_red[:, t] - Z_r * a_pred[1:r]
+        @views mul!(v_t, Z_r, a_pred[1:r])
+        @inbounds for i in 1:r_eff
+            v_t[i] = y_red[i, t] - v_t[i]
+        end
+
+        # Innovation covariance F_obs = Z_r * P_pred[1:r, 1:r] * Z_r' + I_{r_eff} (λ_min ≥ 1)
+        @views mul!(PZt, P_pred[:, 1:r], Z_r')
+        @views mul!(F_obs, Z_r, PZt[1:r, :])
+        @inbounds for i in 1:r_eff
+            F_obs[i, i] += one(T)
+        end
+        _symmetrize!(F_obs)
+        L_F = safe_cholesky(F_obs; silent=true)
+
+        # Solve F_obs⁻¹ v_t and K_t = PZt * F_obs⁻¹ via triangular solves
+        copyto!(fv_t, v_t)
+        ldiv!(L_F, fv_t)
+        ldiv!(L_F', fv_t)
+        @inbounds finv_v[:, t] = fv_t
+
+        @inbounds for j in 1:sd, i in 1:r_eff
+            rhs_K[i, j] = PZt[j, i]
+        end
+        ldiv!(L_F, rhs_K)
+        ldiv!(L_F', rhs_K)
+        @inbounds for j in 1:r_eff, i in 1:sd
+            K_t[i, j] = rhs_K[j, i]
+        end
+        @inbounds K_store[:, :, t] = K_t
+
+        # State & Joseph covariance update: P_t = (I - K Z) P_pred (I - K Z)' + K K'
+        copyto!(a_t, a_pred)
+        mul!(a_t, K_t, v_t, one(T), one(T))
+
+        mul!(KZr, K_t, Z_r)
+        fill!(IKZ, zero(T))
+        @inbounds for i in 1:sd
+            IKZ[i, i] = one(T)
+        end
+        @inbounds for j in 1:r, i in 1:sd
+            IKZ[i, j] -= KZr[i, j]
+        end
+        mul!(P_tmp, IKZ, P_pred)
+        mul!(P_t, P_tmp, IKZ')
+        mul!(P_t, K_t, K_t', one(T), one(T))
+        _symmetrize!(P_t)
+
+        @inbounds a_filt[:, t] = a_t
+        @inbounds P_filt[:, :, t] = P_t
+    end
+
+    # Step 3: Durbin–Koopman disturbance smoother (zero P_pred inversions!)
+    #   a_{t|T} = a_{t|t} + P_{t|t} r_t^{filt}
+    #   r_t^{pred} = r_t^{filt} + Z' (F_t⁻¹ v_t - K_t' r_t^{filt})
+    #   r_{t-1}^{filt} = T_mat' r_t^{pred}
+    F_samp = Matrix{T}(undef, T_obs, r)
+    r_vec = zeros(T, sd)
+    r_next = Vector{T}(undef, sd)
+    e_t = Vector{T}(undef, r_eff)
+    Pr_top = Vector{T}(undef, r)
+
+    for t in T_obs:-1:1
+        # Top-r smoothed state of y* added to unconditional draw a_plus
+        @views mul!(Pr_top, P_filt[1:r, :, t], r_vec)
+        @inbounds for i in 1:r
+            F_samp[t, i] = a_plus[i, t] + a_filt[i, t] + Pr_top[i]
+        end
+        if t > 1
+            @views mul!(e_t, K_store[:, :, t]', r_vec)
+            @inbounds for i in 1:r_eff
+                e_t[i] = finv_v[i, t] - e_t[i]
+            end
+            @views mul!(r_vec[1:r], Z_r', e_t, one(T), one(T))
+            mul!(r_next, T_mat', r_vec)
+            copyto!(r_vec, r_next)
+        end
+    end
+
+    return F_samp
+end
+
+# Exact Chan–Jeliazkov (2009) banded precision-matrix fallback for explosive VAR draws
+# where unconditional forward simulation would overflow. Uses pure-Julia lower-banded
+# Cholesky (column-contiguous) so it works for all AbstractFloat types with zero LAPACK risk.
+function _favar_precision_sample(X_std::AbstractMatrix{T}, Lam_inve::Matrix{T},
+                                 M_obs::Matrix{T}, A_lags::Vector{Matrix{T}},
+                                 Sigma_eta_sym::Matrix{T}, P_init::Matrix{T},
+                                 r::Int, p::Int, drift::AbstractMatrix{T},
+                                 rng::AbstractRNG) where {T<:AbstractFloat}
+    T_obs = size(X_std, 1)
+    n_blocks = T_obs + p
+    N_z = n_blocks * r
+    kd = (p + 1) * r - 1
+    LB = zeros(T, kd + 1, N_z)   # lower-band storage: LB[1 + i - j, j] = K[i, j] for i >= j
+    rhs = zeros(T, N_z)
+
+    @inline function _add_lower_band!(LB::Matrix{T}, i::Int, j::Int, val::T) where {T}
+        if i >= j
+            @inbounds LB[1 + i - j, j] += val
+        end
+    end
+
+    # Prior precision on s_0 = [F_0; F_{-1}; ...; F_{1-p}]; block b ∈ 1:p holds F_{b-p},
+    # so companion lag l ∈ 1:p maps to block (p + 1 - l).
+    P0_inv = Matrix{T}(robust_inv(Hermitian(P_init); silent=true))
+    _symmetrize!(P0_inv)
+    for l2 in 1:p, l1 in 1:p
+        b1 = p + 1 - l1
+        b2 = p + 1 - l2
+        r1 = (b1 - 1) * r
+        r2 = (b2 - 1) * r
+        c1 = (l1 - 1) * r
+        c2 = (l2 - 1) * r
+        @inbounds for j in 1:r, i in 1:r
+            _add_lower_band!(LB, r1 + i, r2 + j, P0_inv[c1 + i, c2 + j])
+        end
+    end
+
+    # State transitions: F_t - ∑_{l=1}^p A_l F_{t-l} = d_t + η_t, η_t ~ N(0, Σ_η)
+    L_eta = safe_cholesky(Sigma_eta_sym; silent=true)
+    Sinv = Matrix{T}(I, r, r)
+    ldiv!(L_eta, Sinv)
+    Sinv = Sinv' * Sinv
+    _symmetrize!(Sinv)
+
+    C_blocks = Vector{Matrix{T}}(undef, p + 1)
+    C_blocks[1] = Matrix{T}(I, r, r)
+    for l in 1:p
+        C_blocks[l + 1] = -A_lags[l]
+    end
+    CtSC = [Matrix{T}(C_blocks[a]' * Sinv * C_blocks[b]) for a in 1:(p + 1), b in 1:(p + 1)]
+    CtS = [Matrix{T}(C_blocks[a]' * Sinv) for a in 1:(p + 1)]
+    dt_vec = Vector{T}(undef, r)
+    rhs_blk = Vector{T}(undef, r)
+
+    for t in 1:T_obs
+        @inbounds for i in 1:r
+            dt_vec[i] = drift[t, i]
+        end
+        for a in 0:p
+            ba = p + t - a
+            oa = (ba - 1) * r
+            mul!(rhs_blk, CtS[a + 1], dt_vec)
+            @inbounds for i in 1:r
+                rhs[oa + i] += rhs_blk[i]
+            end
+            for b in 0:p
+                bb = p + t - b
+                ob = (bb - 1) * r
+                Mab = CtSC[a + 1, b + 1]
+                @inbounds for j in 1:r, i in 1:r
+                    _add_lower_band!(LB, oa + i, ob + j, Mab[i, j])
+                end
+            end
+        end
+    end
+
+    # Observation likelihood: Λ' D⁻¹ Λ on diagonal block p+t, Λ' D⁻¹ X_t on rhs
+    obs_rhs = Lam_inve' * X_std'   # r × T_obs
+    for t in 1:T_obs
+        o = (p + t - 1) * r
+        @inbounds for j in 1:r
+            rhs[o + j] += obs_rhs[j, t]
+            for i in j:r
+                _add_lower_band!(LB, o + i, o + j, M_obs[i, j])
+            end
+        end
+    end
+
+    # In-place lower-banded Cholesky L L' = K_prec
+    diag_floor = T(1e-12)
+    @inbounds for j in 1:N_z
+        d_jj = LB[1, j]
+        l_jj = d_jj > diag_floor ? sqrt(d_jj) : sqrt(diag_floor)
+        LB[1, j] = l_jj
+        inv_l = one(T) / l_jj
+        m = min(kd, N_z - j)
+        for d in 1:m
+            LB[1 + d, j] *= inv_l
+        end
+        for c in 1:m
+            l_kj = LB[1 + c, j]
+            k = j + c
+            for d in c:m
+                LB[1 + d - c, k] -= LB[1 + d, j] * l_kj
+            end
+        end
+    end
+
+    # Forward solve L * y = rhs
+    y = copy(rhs)
+    @inbounds for j in 1:N_z
+        yj = y[j] / LB[1, j]
+        y[j] = yj
+        m = min(kd, N_z - j)
+        for d in 1:m
+            y[j + d] -= LB[1 + d, j] * yj
+        end
+    end
+
+    # Single backward solve L' * x = y + z, z ~ N(0, I) => x ~ N(K_prec⁻¹ rhs, K_prec⁻¹)
+    x = Vector{T}(undef, N_z)
+    randn!(rng, x)
+    @inbounds for i in 1:N_z
+        x[i] += y[i]
+    end
+    @inbounds for j in N_z:-1:1
+        s = x[j]
+        m = min(kd, N_z - j)
+        for d in 1:m
+            s -= LB[1 + d, j] * x[j + d]
+        end
+        x[j] = s / LB[1, j]
+    end
+
+    F_samp = Matrix{T}(undef, T_obs, r)
+    @inbounds for t in 1:T_obs
+        o = (p + t - 1) * r
+        for i in 1:r
+            F_samp[t, i] = x[o + i]
+        end
+    end
+    return F_samp
 end
 
 """

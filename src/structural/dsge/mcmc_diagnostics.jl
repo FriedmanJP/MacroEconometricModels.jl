@@ -338,7 +338,7 @@ diag.rhat, diag.ess_bulk
 - Geweke, J. (1992). In *Bayesian Statistics 4*.
 """
 function mcmc_diagnostics(result::BayesianDSGE{T}) where {T<:AbstractFloat}
-    if result.method != :rwmh
+    if !(result.method in (:rwmh, :hmc, :nuts))
         @warn "mcmc_diagnostics: draws come from method=$(result.method) (weighted " *
               "particles, not a Markov chain); autocorrelation-based diagnostics " *
               "are approximate"

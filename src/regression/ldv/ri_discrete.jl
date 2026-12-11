@@ -4,28 +4,8 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-"""
-Pillar 6 discrete-choice Rational Inattention (RI) solver, consideration-set
-KKT certificate, IIA breakdown diagnostic, and econometric RI logit estimator.
-
-Implements:
-- `solve_ri_discrete`: Safeguarded SQUAREM Blahut–Arimoto + active-set Newton
-  with KKT revival (Matějka & McKay 2015; Caplin, Dean & Leahy 2019), accepting
-  [`Shannon`](@ref) directly as well as `omega`/`capacity` (including `0.0`/`Inf`).
-- `_solve_ri_discrete_kernel`: internal low-overhead kernel for DCEGM-RI (#1030).
-- `test_ri_iia`: Independence of Irrelevant Alternatives (IIA) breakdown
-  diagnostic under menu expansion (Red-Bus / Blue-Bus benchmark).
-- `estimate_ri_logit`: Maximum-likelihood econometric estimator for state-dependent
-  and unconditional RI discrete choice across multiple environments.
-
-# References
-- Matějka, F., & McKay, A. (2015). "Rational Inattention to Discrete Choices:
-  A New Foundation for the Multinomial Logit Model." *American Economic Review*,
-  105(1), 272–298.
-- Caplin, A., Dean, M., & Leahy, J. (2019). "Rational Inattention, Optimal
-  Consideration Sets, and Stochastic Choice." *Review of Economic Studies*,
-  86(3), 1061–1094.
-"""
+# Pillar 6 discrete-choice Rational Inattention (RI) solver, consideration-set
+# KKT certificate, IIA breakdown diagnostic, and econometric RI logit estimator.
 
 # =============================================================================
 # Types
@@ -323,7 +303,7 @@ end
     _solve_ri_discrete_kernel(U_mat, mu_norm, ω_nat; tol=1e-12, max_iter=5000) -> NamedTuple
 
 Internal allocation-light Matějka–McKay / Caplin–Dean–Leahy kernel exposed for
-downstream discrete-continuous structural solvers (`DCEGM-RI`, #1030).
+downstream discrete-continuous structural solvers (`DCEGM-RI`).
 Returns `(cond_probs, uncond_probs, consideration_set, kkt_multipliers,
 expected_utility, mutual_info_nats, net_welfare, converged, iterations)`.
 """

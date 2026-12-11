@@ -467,6 +467,8 @@ function _agent_eval_aggregates_1d(
     return out
 end
 
+_eval_proc_transition(::Any, ::AbstractDict, default_Pi::Matrix{Float64}) = default_Pi
+
 function _agent_solve_discrete_1d_ss(b::AgentBlock, inputs::AbstractDict, params::AbstractDict;
                                      max_iter::Int=400, tol::Float64=1e-7, howard_steps::Int=15)
     ir = b.ir
@@ -476,7 +478,8 @@ function _agent_solve_discrete_1d_ss(b::AgentBlock, inputs::AbstractDict, params
     inc = proc_disc isa IncomeProcess ? proc_disc :
           IncomeProcess{Float64}(ones(1, 1), [1.0], [1.0], :trivial)
     e_vals = inc.states
-    Pi = inc.transition
+    raw_proc = isempty(ir.processes) ? nothing : ir.processes[1].second
+    Pi = _eval_proc_transition(raw_proc, inputs, inc.transition)
     n_a, n_e = length(a_grid), length(e_vals)
 
     _, pidx, θ, _ = _agent_param_vector(ir, params)
@@ -1127,7 +1130,33 @@ function _agent_solve_dcegm_ss(b::AgentBlock, inputs::AbstractDict, params::Abst
     is_finite = ir.horizon === :finite && ir.ages !== nothing
     J = is_finite ? length(ir.ages) : 1
 
-    function _dcegm_step(V_next_all::Array{Float64,3})
+    # Resolve optional @information Shannon(...) for DCEGM-RI (Steiner, Stewart & Matějka 2017)
+    pdict_info = block_parameters(b)
+    for (k, v) in params
+        pdict_info[Symbol(k)] = Float64(v)
+    end
+    blk_info = block_information(b, pdict_info)
+    is_ri_dc = blk_info isa Shannon
+    ri_omega = if is_ri_dc
+        sh = blk_info::Shannon
+        if sh.cost !== nothing
+            Float64(information_cost_per_nat(sh))
+        elseif sh.capacity !== nothing && isinf(sh.capacity)
+            0.0
+        elseif sh.capacity !== nothing && sh.capacity == 0.0
+            Inf
+        else
+            1.0
+        end
+    else
+        0.0
+    end
+    ri_cap_nats = (is_ri_dc && (blk_info::Shannon).capacity !== nothing) ?
+                  Float64(information_capacity_nats(blk_info::Shannon)) : nothing
+
+    function _dcegm_step(V_next_all::Array{Float64,3},
+                         prior_p::Vector{Float64}=fill(1.0 / n_d, n_d),
+                         om_nat::Float64=ri_omega)
         # V_next_all is (n_a, n_e, n_d): value entering next period in discrete state d'
         V_choice = zeros(Float64, n_a, n_e, n_d)
         c_choice = zeros(Float64, n_a, n_e, n_d)
@@ -1150,23 +1179,50 @@ function _agent_solve_dcegm_ss(b::AgentBlock, inputs::AbstractDict, params::Abst
             a_choice[:, :, d_idx] .= ac
         end
 
-        # Upper discrete-choice envelope respecting absorbing states
+        # Upper discrete-choice envelope respecting absorbing states & Shannon RI priors
         V_out = zeros(Float64, n_a, n_e, n_d)
         choice_prob = zeros(Float64, n_a, n_e, n_d, n_d) # (a, e, cur_d, chosen_d)
         @inbounds for d_cur in 1:n_d, j in 1:n_e, i in 1:n_a
             if absorbing_mask[d_cur]
                 V_out[i, j, d_cur] = V_choice[i, j, d_cur]
                 choice_prob[i, j, d_cur, d_cur] = 1.0
-            elseif sigma_taste <= 0.0
-                best_v = -Inf; best_d = 1
+            elseif is_ri_dc && om_nat > 0.0 && isfinite(om_nat)
+                lmax = -Inf
                 for dc in 1:n_d
-                    if V_choice[i, j, dc] > best_v
-                        best_v = V_choice[i, j, dc]; best_d = dc
+                    if prior_p[dc] > 0.0 && isfinite(V_choice[i, j, dc])
+                        lv = V_choice[i, j, dc] / om_nat + log(prior_p[dc])
+                        lv > lmax && (lmax = lv)
                     end
                 end
-                V_out[i, j, d_cur] = best_v
-                choice_prob[i, j, d_cur, best_d] = 1.0
-            else
+                if isfinite(lmax)
+                    s_exp = 0.0
+                    for dc in 1:n_d
+                        if prior_p[dc] > 0.0 && isfinite(V_choice[i, j, dc])
+                            w = exp(V_choice[i, j, dc] / om_nat + log(prior_p[dc]) - lmax)
+                            choice_prob[i, j, d_cur, dc] = w
+                            s_exp += w
+                        end
+                    end
+                    V_out[i, j, d_cur] = om_nat * (lmax + log(s_exp))
+                    for dc in 1:n_d
+                        choice_prob[i, j, d_cur, dc] /= s_exp
+                    end
+                else
+                    best_v = -Inf; best_d = 1
+                    for dc in 1:n_d
+                        V_choice[i, j, dc] > best_v && (best_v = V_choice[i, j, dc]; best_d = dc)
+                    end
+                    V_out[i, j, d_cur] = best_v
+                    choice_prob[i, j, d_cur, best_d] = 1.0
+                end
+            elseif is_ri_dc && isinf(om_nat)
+                acc_v = 0.0
+                for dc in 1:n_d
+                    choice_prob[i, j, d_cur, dc] = prior_p[dc]
+                    acc_v += prior_p[dc] * V_choice[i, j, dc]
+                end
+                V_out[i, j, d_cur] = acc_v
+            elseif !is_ri_dc && sigma_taste > 0.0
                 vmax = maximum(V_choice[i, j, dc] for dc in 1:n_d)
                 s_exp = 0.0
                 for dc in 1:n_d
@@ -1176,6 +1232,15 @@ function _agent_solve_dcegm_ss(b::AgentBlock, inputs::AbstractDict, params::Abst
                 for dc in 1:n_d
                     choice_prob[i, j, d_cur, dc] = exp((V_choice[i, j, dc] - vmax) / sigma_taste) / s_exp
                 end
+            else
+                best_v = -Inf; best_d = 1
+                for dc in 1:n_d
+                    if V_choice[i, j, dc] > best_v
+                        best_v = V_choice[i, j, dc]; best_d = dc
+                    end
+                end
+                V_out[i, j, d_cur] = best_v
+                choice_prob[i, j, d_cur, best_d] = 1.0
             end
         end
         return V_out, V_choice, c_choice, a_choice, choice_prob
@@ -1244,40 +1309,104 @@ function _agent_solve_dcegm_ss(b::AgentBlock, inputs::AbstractDict, params::Abst
                 vnames=vnames, vidx=vidx, pidx=pidx, θ=θ, beta=beta)
     else
         V = zeros(Float64, n_a, n_e, n_d)
+        V_ch = zeros(Float64, n_a, n_e, n_d)
         c_ch = zeros(Float64, n_a, n_e, n_d)
         a_ch = zeros(Float64, n_a, n_e, n_d)
         p_ch = zeros(Float64, n_a, n_e, n_d, n_d)
-        for _ in 1:max_iter
-            V_new, _, c_ch, a_ch, p_ch = _dcegm_step(V)
-            diff = maximum(abs, V_new .- V)
-            V = V_new
-            diff < tol && break
-        end
-        # Joint stationary distribution over (a, e, d)
+        prior_p = fill(1.0 / n_d, n_d)
+        cur_om = ri_omega
         N = n_a * n_e * n_d
-        rows = Int[]; cols = Int[]; vals = Float64[]
-        for d_cur in 1:n_d, j in 1:n_e, i in 1:n_a
-            col = ((d_cur - 1) * n_e + (j - 1)) * n_a + i
-            for dc in 1:n_d
-                prob = p_ch[i, j, d_cur, dc]
-                prob == 0.0 && continue
-                ap = clamp(a_ch[i, j, dc], a_grid[1], a_grid[end])
-                idx = clamp(searchsortedlast(a_grid, ap), 1, n_a - 1)
-                i_lo, i_hi = idx, min(idx + 1, n_a)
-                denom = a_grid[i_hi] - a_grid[i_lo]
-                w_hi = denom > 0.0 ? clamp((ap - a_grid[i_lo]) / denom, 0.0, 1.0) : 0.0
-                w_lo = 1.0 - w_hi
-                for jp in 1:n_e
-                    p = prob * Pi[j, jp]
-                    p == 0.0 && continue
-                    base = ((dc - 1) * n_e + (jp - 1)) * n_a
-                    push!(rows, base + i_lo); push!(cols, col); push!(vals, p * w_lo)
-                    push!(rows, base + i_hi); push!(cols, col); push!(vals, p * w_hi)
+        D = fill(1.0 / N, N)
+        nonabs = findall(!, absorbing_mask)
+
+        n_outer = (is_ri_dc && n_d > 1 && !isempty(nonabs) && cur_om > 0.0) ? 25 : 1
+        for outer in 1:n_outer
+            for _ in 1:max_iter
+                V_new, V_ch, c_ch, a_ch, p_ch = _dcegm_step(V, prior_p, cur_om)
+                diff = maximum(abs, V_new .- V)
+                V = V_new
+                diff < tol && break
+            end
+            # Joint stationary distribution over (a, e, d)
+            rows = Int[]; cols = Int[]; vals = Float64[]
+            for d_cur in 1:n_d, j in 1:n_e, i in 1:n_a
+                col = ((d_cur - 1) * n_e + (j - 1)) * n_a + i
+                for dc in 1:n_d
+                    prob = p_ch[i, j, d_cur, dc]
+                    prob == 0.0 && continue
+                    ap = clamp(a_ch[i, j, dc], a_grid[1], a_grid[end])
+                    idx = clamp(searchsortedlast(a_grid, ap), 1, n_a - 1)
+                    i_lo, i_hi = idx, min(idx + 1, n_a)
+                    denom = a_grid[i_hi] - a_grid[i_lo]
+                    w_hi = denom > 0.0 ? clamp((ap - a_grid[i_lo]) / denom, 0.0, 1.0) : 0.0
+                    w_lo = 1.0 - w_hi
+                    for jp in 1:n_e
+                        p = prob * Pi[j, jp]
+                        p == 0.0 && continue
+                        base = ((dc - 1) * n_e + (jp - 1)) * n_a
+                        push!(rows, base + i_lo); push!(cols, col); push!(vals, p * w_lo)
+                        push!(rows, base + i_hi); push!(cols, col); push!(vals, p * w_hi)
+                    end
                 end
             end
+            Lambda = sparse(rows, cols, vals, N, N)
+            D, _ = _stationary_dist_young(Lambda; max_iter=10_000, tol=1e-12)
+            if !is_ri_dc || n_outer == 1
+                break
+            end
+            # Blahut–Arimoto endogenous prior P(d) = E[P(d | s)] update over stationary D
+            S_cnt = n_a * n_e
+            U_mat = Matrix{Float64}(undef, n_d, S_cnt)
+            mu_vec = zeros(Float64, S_cnt)
+            col_s = 0
+            for j in 1:n_e, i in 1:n_a
+                col_s += 1
+                for d0 in nonabs
+                    mu_vec[col_s] += D[((d0 - 1) * n_e + (j - 1)) * n_a + i]
+                end
+                for dc in 1:n_d
+                    U_mat[dc, col_s] = isfinite(V_ch[i, j, dc]) ? V_ch[i, j, dc] : -1e12
+                end
+            end
+            wt_s = sum(mu_vec)
+            if wt_s <= 1e-15
+                fill!(mu_vec, 1.0 / S_cnt)
+            else
+                mu_vec ./= wt_s
+            end
+            pos = findall(>(1e-15), mu_vec)
+            U_pos = U_mat[:, pos]
+            mu_pos = mu_vec[pos]
+            mu_pos ./= sum(mu_pos)
+            if ri_cap_nats !== nothing && isfinite(ri_cap_nats) && ri_cap_nats > 0.0
+                lo_o, hi_o = 1e-5, 1e3
+                for _ in 1:30
+                    mid_o = sqrt(lo_o * hi_o)
+                    rm = _solve_ri_discrete_kernel(U_pos, mu_pos, mid_o; tol=1e-10, max_iter=2000)
+                    if abs(rm.mutual_info_nats - ri_cap_nats) < 1e-6 * max(1.0, ri_cap_nats)
+                        cur_om = mid_o; break
+                    elseif rm.mutual_info_nats > ri_cap_nats
+                        lo_o = mid_o
+                    else
+                        hi_o = mid_o
+                    end
+                    cur_om = mid_o
+                end
+            end
+            ba = _solve_ri_discrete_kernel(U_pos, mu_pos, cur_om; tol=1e-11, max_iter=3000)
+            p_new = ba.uncond_probs
+            dp = maximum(abs, p_new .- prior_p)
+            prior_p .= 0.8 .* p_new .+ 0.2 .* prior_p
+            prior_p ./= sum(prior_p)
+            dp < 1e-7 && break
         end
-        Lambda = sparse(rows, cols, vals, N, N)
-        D, _ = _stationary_dist_young(Lambda; max_iter=10_000, tol=1e-12)
+        if is_ri_dc
+            for dc in 1:n_d
+                prior_p[dc] < 1e-7 && (prior_p[dc] = 0.0)
+            end
+            sum(prior_p) > 0.0 && (prior_p ./= sum(prior_p))
+        end
+        cset = Int[dc for dc in 1:n_d if prior_p[dc] > 0.0]
         out = Dict{Symbol,Float64}()
         for (oname, agg_se) in ir.aggregates
             k_agg = _compile_agent_scalar_tape(agg_se, vidx, pidx)
@@ -1301,6 +1430,7 @@ function _agent_solve_dcegm_ss(b::AgentBlock, inputs::AbstractDict, params::Abst
         end
         return (outputs=out, finite=false, V=V, c_ch=c_ch, a_ch=a_ch, p_ch=p_ch,
                 dist=D, a_grid=a_grid, inc=inc, opts=opts,
+                uncond_probs=prior_p, consideration_set=cset, ri_omega_nat=cur_om,
                 vnames=vnames, vidx=vidx, pidx=pidx, θ=θ, beta=beta)
     end
 end
@@ -1351,20 +1481,27 @@ function block_transition(b::AgentBlock, input_paths::AbstractDict, ss,
     # Fast exact backward-forward pass for discrete 1D infinite-horizon HA
     if !has_disc && ir.clock === :discrete && ir.horizon === :infinite && n_cont == 1
         n_a, n_e = length(full_ss.a_grid), length(full_ss.inc.states)
+        raw_proc = isempty(ir.processes) ? nothing : ir.processes[1].second
+        Pi_store = Vector{Matrix{Float64}}(undef, T)
         c_store = Vector{Matrix{Float64}}(undef, T)
         a_store = Vector{Matrix{Float64}}(undef, T)
         V_next = copy(full_ss.V)
         V_cur = similar(V_next)
         pol_idx = ones(Int, n_a, n_e)
         v_t = zeros(Float64, length(full_ss.vnames))
+        inp_t = Dict{Symbol,Float64}()
         for t in T:-1:1
             for inp in ir.inputs
-                v_t[full_ss.vidx[inp]] = haskey(input_paths, inp) ? Float64(input_paths[inp][t]) : in_ss[inp]
+                val = haskey(input_paths, inp) ? Float64(input_paths[inp][t]) : in_ss[inp]
+                v_t[full_ss.vidx[inp]] = val
+                inp_t[inp] = val
             end
+            Pi_t = _eval_proc_transition(raw_proc, inp_t, full_ss.inc.transition)
+            Pi_store[t] = Pi_t
             c_now = zeros(Float64, n_a, n_e)
             a_now = zeros(Float64, n_a, n_e)
             _agent_solve_1d_bellman_step!(V_cur, pol_idx, c_now, a_now, V_next,
-                                          full_ss.a_grid, full_ss.inc.states, full_ss.inc.transition,
+                                          full_ss.a_grid, full_ss.inc.states, Pi_t,
                                           full_ss.beta, full_ss.k_flow, full_ss.k_trans,
                                           v_t, full_ss.θ, full_ss.idx_a, full_ss.idx_e, full_ss.idx_c,
                                           full_ss.c_in_trans)
@@ -1386,7 +1523,7 @@ function block_transition(b::AgentBlock, input_paths::AbstractDict, ss,
                 out[o][t] = aggs_t[o]
             end
             if t < T
-                Lam = _agent_young_matrix_1d(a_store[t], full_ss.a_grid, full_ss.inc.transition)
+                Lam = _agent_young_matrix_1d(a_store[t], full_ss.a_grid, Pi_store[t])
                 D = Lam * D
             end
         end
@@ -1843,6 +1980,9 @@ function block_steady_state(b::DCEGMAgentBlock{T}, inputs::AbstractDict,
     work_opt = :work in b.problem.options ? :work : b.problem.options[end]
     prob_rw = _dcegm_source_problem(b.problem, one(T) + r, w;
                                     reprice_wage=true, work_option=work_opt)
+    if b.information isa Shannon && !(prob_rw.information isa Shannon)
+        prob_rw = _dcegm_with_R(prob_rw, prob_rw.R, prob_rw.income; information=b.information)
+    end
     sol = dcegm_solve(prob_rw)
     dist = dcegm_simulate(sol; start_option=work_opt)
     A_val = Float64(dist.aggregates[:A])

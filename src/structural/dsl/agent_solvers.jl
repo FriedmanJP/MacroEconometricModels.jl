@@ -137,10 +137,13 @@ struct LifeCycleEGM <: AbstractSolver
 end
 
 """
-    SSJ(; T_horizon=300, n_reduced=30, unknowns=Symbol[], targets=Symbol[], shocks=Symbol[], eps=1e-4) <: AbstractSolver
+    SSJ(; T_horizon=300, n_reduced=30, unknowns=Symbol[], targets=Symbol[],
+          shocks=Symbol[], eps=1e-4, endogenous_gain=true,
+          ri_tol=1e-6, ri_max_iter=25) <: AbstractSolver
 
 Sequence-Space Jacobian general-equilibrium dynamics solver (Auclert et al.
-2021) with Ho-Kalman state-space realization.
+2021) with Ho-Kalman state-space realization and endogenous-gain rational
+inattention fixed-point closure.
 
 # Fields
 - `T_horizon::Int`: sequence-space truncation horizon (`T_horizon >= 2`, `default = 300`).
@@ -149,6 +152,9 @@ Sequence-Space Jacobian general-equilibrium dynamics solver (Auclert et al.
 - `targets::Vector{Symbol}`: market-clearing target output ports driven to zero (`default = Symbol[]`).
 - `shocks::Vector{Symbol}`: exogenous aggregate shock input ports (`default = Symbol[]`).
 - `eps::Float64`: finite-difference step size passed to [`economy_ssj_jacobian`](@ref) (`default = 1e-4`).
+- `endogenous_gain::Bool`: iterate the endogenous-gain general-equilibrium rational-inattention fixed point when a block carries [`Shannon`](@ref) (`default = true`).
+- `ri_tol::Float64`: convergence tolerance for the endogenous-gain outer fixed point (`default = 1e-6`).
+- `ri_max_iter::Int`: maximum outer iterations for the endogenous-gain fixed point (`default = 25`).
 
 # See Also
 [`AbstractSolver`](@ref), [`SSJEconomySolution`](@ref), [`economy_ssj_jacobian`](@ref)
@@ -160,6 +166,9 @@ struct SSJ <: AbstractSolver
     targets::Vector{Symbol}
     shocks::Vector{Symbol}
     eps::Float64
+    endogenous_gain::Bool
+    ri_tol::Float64
+    ri_max_iter::Int
     function SSJ(;
         T_horizon::Int=300,
         n_reduced::Int=30,
@@ -167,11 +176,16 @@ struct SSJ <: AbstractSolver
         targets::AbstractVector{Symbol}=Symbol[],
         shocks::AbstractVector{Symbol}=Symbol[],
         eps::Real=1e-4,
+        endogenous_gain::Bool=true,
+        ri_tol::Real=1e-6,
+        ri_max_iter::Int=25,
     )
         T_horizon >= 2 || throw(ArgumentError("SSJ: T_horizon must be >= 2, got $T_horizon."))
         n_reduced >= 1 || throw(ArgumentError("SSJ: n_reduced must be >= 1, got $n_reduced."))
+        ri_tol > 0 || throw(ArgumentError("SSJ: ri_tol must be > 0."))
+        ri_max_iter >= 1 || throw(ArgumentError("SSJ: ri_max_iter must be >= 1."))
         new(T_horizon, n_reduced, collect(Symbol, unknowns), collect(Symbol, targets),
-            collect(Symbol, shocks), Float64(eps))
+            collect(Symbol, shocks), Float64(eps), endogenous_gain, Float64(ri_tol), ri_max_iter)
     end
 end
 
@@ -317,23 +331,53 @@ struct VFI <: AbstractSolver
 end
 
 """
-    RationalInattention(; strategic_complementarity=0.85, horizon=40) <: AbstractSolver
+    RationalInattention(; strategic_complementarity=0.85, horizon=40,
+                          method=:water_filling, ma_trunc=40,
+                          tol=1e-8, max_iter=200, anderson_m=5) <: AbstractSolver
 
-Linear-quadratic-Gaussian Rational Inattention solver (Sims 2003,
-Maćkowiak & Wiederholt 2009, and Miao, Wu & Young 2022).
+Linear-quadratic-Gaussian and general-equilibrium Rational Inattention solver
+(Sims 2003; Maćkowiak & Wiederholt 2009, 2015; Afrouzi & Yang 2021; Miao, Wu &
+Young 2022).
 
 # Fields
-- `strategic_complementarity::Float64`: general-equilibrium strategic complementarity parameter (`default = 0.85`).
+- `strategic_complementarity::Float64`: general-equilibrium strategic complementarity parameter for standalone multi-block RI problems (`default = 0.85`).
 - `horizon::Int`: impulse-response truncation horizon (`default = 40`).
+- `method::Symbol`: inner RI Kalman algorithm (`:water_filling` or `:logdet_barrier`, `default = :water_filling`).
+- `ma_trunc::Int`: moving-average horizon ``L`` for multivariate general-equilibrium RI economies (`default = 40`).
+- `tol::Float64`: outer GE fixed-point convergence tolerance (`default = 1e-8`).
+- `max_iter::Int`: maximum outer GE fixed-point iterations (`default = 200`).
+- `anderson_m::Int`: Anderson acceleration history depth (`default = 5`).
 
 # See Also
-[`AbstractSolver`](@ref), [`HasRationalInattention`](@ref), [`extract_lqg_ri`](@ref)
+[`AbstractSolver`](@ref), [`HasRationalInattention`](@ref), [`extract_lqg_ri`](@ref),
+[`GERISolution`](@ref), [`DispersedInfo`](@ref)
 """
 struct RationalInattention <: AbstractSolver
     strategic_complementarity::Float64
     horizon::Int
-    RationalInattention(; strategic_complementarity::Real=0.85, horizon::Int=40) =
-        new(Float64(strategic_complementarity), horizon)
+    method::Symbol
+    ma_trunc::Int
+    tol::Float64
+    max_iter::Int
+    anderson_m::Int
+    function RationalInattention(;
+        strategic_complementarity::Real=0.85,
+        horizon::Int=40,
+        method::Symbol=:water_filling,
+        ma_trunc::Int=40,
+        tol::Real=1e-8,
+        max_iter::Int=200,
+        anderson_m::Int=5,
+    )
+        method in (:water_filling, :logdet_barrier) || throw(ArgumentError(
+            "RationalInattention: `method` must be :water_filling or :logdet_barrier, got :$method."))
+        ma_trunc >= 8 || throw(ArgumentError("RationalInattention: `ma_trunc` must be >= 8."))
+        tol > 0 || throw(ArgumentError("RationalInattention: `tol` must be > 0."))
+        max_iter >= 1 || throw(ArgumentError("RationalInattention: `max_iter` must be >= 1."))
+        anderson_m >= 0 || throw(ArgumentError("RationalInattention: `anderson_m` must be >= 0."))
+        new(Float64(strategic_complementarity), horizon, method, ma_trunc,
+            Float64(tol), max_iter, anderson_m)
+    end
 end
 
 solve(prob::RationalInattentionProblem, ::RationalInattention; kwargs...) =
@@ -1063,12 +1107,262 @@ function solve(econ::Economy, solver::VFI; ss=nothing, kwargs...)
 end
 
 function solve(econ::Economy, solver::RationalInattention; ss=nothing, kwargs...)
+    if _has_ge_ri_spec(econ)
+        return solve_ge_ri(econ, solver; ss=ss)
+    end
     _has_ri_spec(econ) || throw(SpecificationError(
         "solve(econ, RationalInattention()): economy `:$(econ.name)` has no `@information Shannon(...)` specification.";
         context="solve"))
     return solve(econ; method=:ri, ss=ss,
                  strategic_complementarity=solver.strategic_complementarity,
                  horizon=solver.horizon, kwargs...)
+end
+
+# Strip pre-GE information decoration to compute the base FIRE block Jacobian ONCE
+function _block_fire_jacobian(blk::AbstractBlock, T_horizon::Int;
+                              inputs, params, ss, eps)
+    if blk isa _AnyInfoBlock
+        return _block_fire_jacobian(blk.block, T_horizon;
+                                    inputs=inputs, params=params, ss=ss, eps=eps)
+    elseif blk isa DiscreteHAAgentBlock{T} where {T}
+        b_fi = DiscreteHAAgentBlock{eltype(blk.dx),FullInformation}(
+            blk.name, blk.inputs, blk.outputs, blk.individual, blk.grid, blk.income,
+            blk.params, blk.model, blk.distribution, FullInformation(), blk.dx)
+        return block_jacobian(b_fi, T_horizon; inputs=inputs, params=params, ss=ss, eps=eps)
+    elseif blk isa AgentBlock
+        return invoke(block_jacobian, Tuple{AbstractBlock,Int}, blk, T_horizon;
+                      inputs=inputs, params=params, ss=ss, eps=eps)
+    elseif blk isa EquationBlock && !isempty(blk.ir.information)
+        b_fi = EquationBlock(BlockIR(
+            blk.ir.name; inputs=blk.ir.inputs, outputs=blk.ir.outputs,
+            parameters=blk.ir.parameters, variables=blk.ir.variables,
+            shocks=blk.ir.shocks, information=InformationDecl[],
+            equations=blk.ir.equations, constraints=blk.ir.constraints,
+            steady_state_exprs=blk.ir.steady_state_exprs,
+            calibrations=blk.ir.calibrations, optimize=blk.ir.optimize))
+        return block_jacobian(b_fi, T_horizon; inputs=inputs, params=params, ss=ss, eps=eps)
+    end
+    return block_jacobian(blk, T_horizon; inputs=inputs, params=params, ss=ss, eps=eps)
+end
+
+# Propagate precomputed per-block Jacobians through the DAG and solve H_U * dU = -H_Z * dZ
+function _assemble_ssj_from_block_jacs(
+    econ::Economy,
+    order::Vector{Int},
+    blk_jacs::Vector{Dict{Tuple{Symbol,Symbol},Matrix{Float64}}},
+    T_horizon::Int,
+    unknowns::Vector{Symbol},
+    targets::Vector{Symbol},
+    shocks::Vector{Symbol},
+)
+    roots = Symbol[unknowns...; shocks...]
+    total_J = Dict{Tuple{Symbol,Symbol},Matrix{Float64}}()
+    IT = Matrix{Float64}(I, T_horizon, T_horizon)
+    for r in roots
+        total_J[(r, r)] = IT
+    end
+    for idx in order
+        blk = econ.blocks[idx]
+        ports = block_ports(blk)
+        J_blk = blk_jacs[idx]
+        for out in ports.outputs
+            for r in roots
+                acc = zeros(Float64, T_horizon, T_horizon)
+                any_nz = false
+                for inp in ports.inputs
+                    J_inp_r = get(total_J, (inp, r), nothing)
+                    J_inp_r === nothing && continue
+                    J_out_inp = get(J_blk, (out, inp), nothing)
+                    J_out_inp === nothing && continue
+                    mul!(acc, J_out_inp, J_inp_r, 1.0, 1.0)
+                    any_nz = true
+                end
+                if any_nz
+                    total_J[(out, r)] = acc
+                end
+            end
+        end
+    end
+    nU = length(unknowns)
+    nZ = length(shocks)
+    H_U = zeros(Float64, nU * T_horizon, nU * T_horizon)
+    H_Z = zeros(Float64, nU * T_horizon, nZ * T_horizon)
+    for (ti, tgt) in enumerate(targets)
+        r_slice = ((ti - 1) * T_horizon + 1):(ti * T_horizon)
+        for (ui, unk) in enumerate(unknowns)
+            c_slice = ((ui - 1) * T_horizon + 1):(ui * T_horizon)
+            Jmat = get(total_J, (tgt, unk), nothing)
+            Jmat === nothing || (H_U[r_slice, c_slice] .= Jmat)
+        end
+        for (zi, shk) in enumerate(shocks)
+            c_slice = ((zi - 1) * T_horizon + 1):(zi * T_horizon)
+            Jmat = get(total_J, (tgt, shk), nothing)
+            Jmat === nothing || (H_Z[r_slice, c_slice] .= Jmat)
+        end
+    end
+    G_U = -(H_U \ H_Z)
+    return (H_U=H_U, H_Z=H_Z, G_U=G_U, total_J=total_J)
+end
+
+# Endogenous-gain HANK-RI outer GE fixed point (Auclert, Rognlie & Straub 2020; Pfäuti 2024):
+# Computes unattenuated FIRE block Jacobians ONCE, then iterates each Shannon block's
+# optimal `solve_ri_kalman` signal structure against the endogenous GE input impulse paths.
+function _endogenous_gain_ssj_jacobian(
+    econ::Economy,
+    T_horizon::Int,
+    unknowns::Vector{Symbol},
+    targets::Vector{Symbol},
+    shocks::Vector{Symbol},
+    exogenous::AbstractDict,
+    all_p::AbstractDict,
+    eps::Float64,
+    rho_def::Float64,
+    sig_def::Float64,
+    ri_tol::Float64,
+    ri_max_iter::Int,
+)
+    order = validate_block_dag(econ.blocks)
+    ss_vals = economy_steady_state(econ; exogenous=exogenous, params=all_p)
+    n_blk = length(econ.blocks)
+    shannon_blks = Int[]
+    shannon_infos = Dict{Int,Shannon}()
+    for idx in 1:n_blk
+        info = block_information(econ.blocks[idx], all_p)
+        if info isa Shannon
+            push!(shannon_blks, idx)
+            shannon_infos[idx] = info
+        end
+    end
+
+    # Compute unattenuated FIRE block Jacobians ONCE for Shannon blocks; normal for others
+    fire_jacs = Vector{Dict{Tuple{Symbol,Symbol},Matrix{Float64}}}(undef, n_blk)
+    cur_jacs = Vector{Dict{Tuple{Symbol,Symbol},Matrix{Float64}}}(undef, n_blk)
+    for idx in 1:n_blk
+        blk = econ.blocks[idx]
+        if haskey(shannon_infos, idx)
+            J_fi = _block_fire_jacobian(blk, T_horizon;
+                                        inputs=ss_vals, params=all_p, ss=ss_vals, eps=eps)
+            fire_jacs[idx] = J_fi
+            info = shannon_infos[idx]
+            cur_jacs[idx] = Dict{Tuple{Symbol,Symbol},Matrix{Float64}}(
+                k => Matrix{Float64}(apply_information(M, info)) for (k, M) in J_fi
+            )
+        else
+            J_b = block_jacobian(blk, T_horizon;
+                                 inputs=ss_vals, params=all_p, ss=ss_vals, eps=eps)
+            fire_jacs[idx] = J_b
+            cur_jacs[idx] = J_b
+        end
+    end
+
+    # Build unit AR(1) aggregate shock stacks (nZ columns of length nZ * T_horizon)
+    nZ = length(shocks)
+    nU = length(unknowns)
+    dZ_mat = zeros(Float64, nZ * T_horizon, nZ)
+    for iz in 1:nZ, t in 1:T_horizon
+        dZ_mat[(iz - 1) * T_horizon + t, iz] = sig_def * (rho_def^(t - 1))
+    end
+
+    # Fast path if every Shannon block is at a boundary (full info or zero info)
+    all_boundary = all(idx -> begin
+        sh = shannon_infos[idx]
+        (sh.capacity !== nothing && (isinf(sh.capacity) || sh.capacity == 0.0)) ||
+        (sh.cost !== nothing && (sh.cost == 0.0 || isinf(sh.cost)))
+    end, shannon_blks)
+
+    res = _assemble_ssj_from_block_jacs(econ, order, cur_jacs, T_horizon, unknowns, targets, shocks)
+    if all_boundary
+        return (H_U=res.H_U, H_Z=res.H_Z, G_U=res.G_U, steady_state=ss_vals, total_J=res.total_J)
+    end
+
+    dU_prev = res.G_U * dZ_mat
+    X_hist = Vector{Vector{Float64}}()
+    F_hist = Vector{Vector{Float64}}()
+    x_cur = vec(copy(dU_prev))
+
+    for _ in 1:ri_max_iter
+        # Update each Shannon block's endogenous RI Kalman operator against current GE input paths
+        for idx in shannon_blks
+            sh = shannon_infos[idx]
+            if (sh.capacity !== nothing && (isinf(sh.capacity) || sh.capacity == 0.0)) ||
+               (sh.cost !== nothing && (sh.cost == 0.0 || isinf(sh.cost)))
+                continue
+            end
+            blk = econ.blocks[idx]
+            ports = block_ports(blk)
+            inps = ports.inputs
+            n_in = length(inps)
+            n_in == 0 && continue
+            J_fi = fire_jacs[idx]
+
+            # Build n_in × nZ × T_horizon perceived aggregate input impulse tensor
+            irf_in = [zeros(Float64, n_in, nZ) for _ in 1:T_horizon]
+            M_diag = zeros(Float64, n_in)
+            for (ii, inp) in enumerate(inps)
+                # Payoff weight proportional to squared sequence-space Jacobian norm on input `inp`
+                w_sq = 0.0
+                for out in ports.outputs
+                    M_oi = get(J_fi, (out, inp), nothing)
+                    M_oi === nothing || (w_sq += sum(abs2, M_oi) / T_horizon)
+                end
+                M_diag[ii] = max(w_sq, 1e-8)
+
+                for iz in 1:nZ
+                    # Equilibrium path of `inp` following shock `iz`
+                    vec_in = zeros(Float64, T_horizon)
+                    u_pos = findfirst(==(inp), unknowns)
+                    if u_pos !== nothing
+                        vec_in .= @view dU_prev[((u_pos - 1) * T_horizon + 1):(u_pos * T_horizon), iz]
+                    elseif inp == shocks[iz]
+                        vec_in .= @view dZ_mat[((iz - 1) * T_horizon + 1):(iz * T_horizon), iz]
+                    else
+                        for (iu, u) in enumerate(unknowns)
+                            J_iu = get(res.total_J, (inp, u), nothing)
+                            J_iu === nothing || mul!(vec_in, J_iu,
+                                @view(dU_prev[((iu - 1) * T_horizon + 1):(iu * T_horizon), iz]), 1.0, 1.0)
+                        end
+                        J_iz = get(res.total_J, (inp, shocks[iz]), nothing)
+                        J_iz === nothing || mul!(vec_in, J_iz,
+                            @view(dZ_mat[((iz - 1) * T_horizon + 1):(iz * T_horizon), iz]), 1.0, 1.0)
+                    end
+                    for t in 1:T_horizon
+                        irf_in[t][ii, iz] = vec_in[t]
+                    end
+                end
+            end
+
+            rl = _ge_ri_realize_ma(irf_in; max_rank=min(6, max(2, div(T_horizon, 3))))
+            if rl.zero_target
+                continue
+            end
+            beta_blk = Float64(get(all_p, :beta, get(all_p, :beta_hh, 0.96)))
+            beta_blk = clamp(beta_blk, 0.5, 0.999)
+            prob_ri = RationalInattentionProblem(
+                rl.A, rl.B, rl.H;
+                M=Matrix{Float64}(Diagonal(M_diag)),
+                beta=beta_blk,
+                channel=sh,
+            )
+            sk = solve_ri_kalman(prob_ri)
+            cur_jacs[idx] = Dict{Tuple{Symbol,Symbol},Matrix{Float64}}(
+                k => Matrix{Float64}(apply_information(M, sk)) for (k, M) in J_fi
+            )
+        end
+
+        res_new = _assemble_ssj_from_block_jacs(econ, order, cur_jacs, T_horizon, unknowns, targets, shocks)
+        dU_new = res_new.G_U * dZ_mat
+        g_cur = vec(dU_new)
+        diff = maximum(abs, g_cur .- x_cur; init=0.0)
+        res = res_new
+        if diff < ri_tol
+            break
+        end
+        x_next = _ge_anderson_step!(X_hist, F_hist, x_cur, g_cur, 4, 0.75)
+        x_cur = x_next
+        dU_prev = reshape(copy(x_cur), nU * T_horizon, nZ)
+    end
+
+    return (H_U=res.H_U, H_Z=res.H_Z, G_U=res.G_U, steady_state=ss_vals, total_J=res.total_J)
 end
 
 """
@@ -1153,14 +1447,30 @@ function solve(econ::Economy, solver::SSJ;
     end
 
     Th = solver.T_horizon
-    # Compute block Jacobians via economy_ssj_jacobian (pre-GE apply_information runs inside block_jacobian!)
-    ssj_res = economy_ssj_jacobian(econ, Th;
-                                   unknowns=ge.unknowns,
-                                   targets=ge.targets,
-                                   shocks=ge.shocks,
-                                   exogenous=exog_ss,
-                                   params=all_p,
-                                   eps=solver.eps)
+    rho_def = rho !== nothing ? Float64(rho) :
+              Float64(get(ge.meta, :shock_rho, get(all_p, :rho_z, get(all_p, :rho_e, 0.9))))
+    sig_def = sigma !== nothing ? Float64(sigma) :
+              Float64(get(ge.meta, :shock_sigma, get(all_p, :sigma_z, get(all_p, :sigma_e, 1.0))))
+
+    has_shannon_blk = solver.endogenous_gain &&
+                      any(b -> block_information(b, all_p) isa Shannon, econ.blocks)
+
+    # Compute block Jacobians via endogenous-gain HANK-RI fixed point or single-pass SSJ
+    ssj_res = if has_shannon_blk
+        _endogenous_gain_ssj_jacobian(
+            econ, Th, ge.unknowns, ge.targets, ge.shocks,
+            exog_ss, all_p, solver.eps, rho_def, sig_def,
+            solver.ri_tol, solver.ri_max_iter,
+        )
+    else
+        economy_ssj_jacobian(econ, Th;
+                             unknowns=ge.unknowns,
+                             targets=ge.targets,
+                             shocks=ge.shocks,
+                             exogenous=exog_ss,
+                             params=all_p,
+                             eps=solver.eps)
+    end
 
     # Determine observable list (all non-target, non-shock aggregate DAG variables in canonical order)
     tgt_set = Set{Symbol}(ge.targets)
@@ -1189,10 +1499,6 @@ function solve(econ::Economy, solver::SSJ;
     # Propagate AR(1) impulse for each shock
     nZ = length(ge.shocks)
     nU = length(ge.unknowns)
-    rho_def = rho !== nothing ? Float64(rho) :
-              Float64(get(ge.meta, :shock_rho, get(all_p, :rho_z, get(all_p, :rho_e, 0.9))))
-    sig_def = sigma !== nothing ? Float64(sigma) :
-              Float64(get(ge.meta, :shock_sigma, get(all_p, :sigma_z, get(all_p, :sigma_e, 1.0))))
 
     irf_paths = Dict{Symbol,Dict{Symbol,Vector{Float64}}}()
     irf_tensor = zeros(Float64, length(obs_syms), nZ, Th)

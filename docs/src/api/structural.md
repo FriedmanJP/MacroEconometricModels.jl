@@ -1,6 +1,6 @@
 # [Structural Macroeconomics API](@id api_structural)
 
-Domain-agnostic equilibrium DSL (`@block`, `@model`, `@agent`, `Economy`) and zero-`eval` `TapeKernel` compiler; perturbation, global collocation/PFI/VFI, perfect foresight, and OccBin solvers; heterogeneous-agent (SSJ, Reiter, Krusell–Smith, DCEGM, Winberry), continuous-time HJB–KFE, and OLG solvers; orthogonal `@observe`/`@priors`/`EstimationProblem` estimation and ABCD invertibility; Rational Inattention; policy counterfactuals; and the `MacroEconometricModels.Presets` model library. See [Macro Modeling Language](@ref dsl_overview), [First-Order Linear Perturbation](@ref first_order_perturbation), [Spectral Projection Solvers](@ref spectral_projection), [Sequence-Space General Equilibrium](@ref sequence_space_jacobian), [Continuous-Time HJB-KFE Economies](@ref continuous_time_ha), [Perpetual-Youth OLG Models](@ref perpetual_youth_olg), [Linear-Quadratic-Gaussian Attention](@ref lqg_rational_inattention), [State-Space Likelihood Estimation](@ref state_space_likelihood), [Sequence-Space Policy Counterfactuals](@ref sequence_space_counterfactuals), and [Custom Model Extensions](@ref extending_blocks) for guides and examples.
+Domain-agnostic equilibrium DSL (`@block`, `@model`, `@agent`, `Economy`) and zero-`eval` `TapeKernel` compiler; perturbation, recursive Epstein–Zin, global collocation/PFI/VFI, perfect foresight, and OccBin solvers; heterogeneous-agent (SSJ, Reiter, Krusell–Smith, DCEGM, Winberry, HANK-SAM), sovereign default bond pricing, continuous-time HJB–KFE, and OLG solvers; orthogonal `@observe`/`@priors`/`EstimationProblem` estimation and ABCD invertibility; Rational Inattention, sticky information, and dispersed information; policy counterfactuals; and the `MacroEconometricModels.Presets` model library. See [Macro Modeling Language](@ref dsl_overview), [First-Order Linear Perturbation](@ref first_order_perturbation), [Recursive Preference Perturbation](@ref epstein_zin_perturbation), [Spectral Projection Solvers](@ref spectral_projection), [Sequence-Space General Equilibrium](@ref sequence_space_jacobian), [Labor Search Economies](@ref search_matching_labor), [Sovereign Default Pricing](@ref sovereign_default), [Continuous-Time HJB-KFE Economies](@ref continuous_time_ha), [Perpetual-Youth OLG Models](@ref perpetual_youth_olg), [Linear-Quadratic-Gaussian Attention](@ref lqg_rational_inattention), [Sticky-Information Dynamics](@ref sticky_information), [Dispersed-Information Equilibrium](@ref dispersed_information), [State-Space Likelihood Estimation](@ref state_space_likelihood), [Sequence-Space Policy Counterfactuals](@ref sequence_space_counterfactuals), and [Custom Model Extensions](@ref extending_blocks) for guides and examples.
 
 ## Exported Public API
 
@@ -34,6 +34,7 @@ Pages   = [
     "src/structural/counterfactual/types.jl",
     "src/structural/ct/continuous_aiyagari.jl",
     "src/structural/ct/two_asset.jl",
+    "src/structural/dsge/adjoint_kalman.jl",
     "src/structural/dsge/analytical.jl",
     "src/structural/dsge/anderson.jl",
     "src/structural/dsge/bayes_estimation.jl",
@@ -43,10 +44,12 @@ Pages   = [
     "src/structural/dsge/derivatives.jl",
     "src/structural/dsge/determinacy.jl",
     "src/structural/dsge/display.jl",
+    "src/structural/dsge/epstein_zin.jl",
     "src/structural/dsge/estimation.jl",
     "src/structural/dsge/family_facades.jl",
     "src/structural/dsge/gensys.jl",
     "src/structural/dsge/hd.jl",
+    "src/structural/dsge/hmc_nuts.jl",
     "src/structural/dsge/heterogeneous/adaptive_grid.jl",
     "src/structural/dsge/heterogeneous/analysis.jl",
     "src/structural/dsge/heterogeneous/blocks.jl",
@@ -62,6 +65,8 @@ Pages   = [
     "src/structural/dsge/heterogeneous/intermediary.jl",
     "src/structural/dsge/heterogeneous/krusell_smith.jl",
     "src/structural/dsge/heterogeneous/reiter.jl",
+    "src/structural/dsge/heterogeneous/search_matching.jl",
+    "src/structural/dsge/heterogeneous/sovereign_default.jl",
     "src/structural/dsge/heterogeneous/ssj.jl",
     "src/structural/dsge/heterogeneous/steady_state.jl",
     "src/structural/dsge/heterogeneous/two_asset_ge.jl",
@@ -74,6 +79,7 @@ Pages   = [
     "src/structural/dsge/linearize.jl",
     "src/structural/dsge/madnlp_solvers.jl",
     "src/structural/dsge/mcmc_diagnostics.jl",
+    "src/structural/dsge/nonlinear_filters.jl",
     "src/structural/dsge/occbin.jl",
     "src/structural/dsge/particle_filter.jl",
     "src/structural/dsge/perfect_foresight.jl",
@@ -90,6 +96,7 @@ Pages   = [
     "src/structural/dsge/smoother.jl",
     "src/structural/dsge/sparse_klein.jl",
     "src/structural/dsge/steady_state.jl",
+    "src/structural/dsge/sticky_info.jl",
     "src/structural/dsge/sylvester.jl",
     "src/structural/dsge/types.jl",
     "src/structural/dsge/vfi.jl",
@@ -113,6 +120,7 @@ Pages   = [
     "src/structural/olg/lifecycle.jl",
     "src/structural/ri/diagnostics.jl",
     "src/structural/ri/dynamic.jl",
+    "src/structural/ri/ge_solver.jl",
     "src/structural/ri/lqg_solver.jl",
     "src/structural/ri/multiblock.jl",
     "src/structural/ri/state_space.jl",

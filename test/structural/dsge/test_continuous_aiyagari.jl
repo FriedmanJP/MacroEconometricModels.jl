@@ -366,13 +366,14 @@ const _CT = MacroEconometricModels
 
         # K_0 is PINNED by the predetermined distribution and cannot jump on impact
         @test tr.K[1] ≈ ge.K rtol = 1e-12
-        # the path returns to the terminal steady state (measured 3.7e-08)
-        @test abs(tr.K[end] - ge.K) < 1e-5
-        # capital accumulates above the steady state, then comes back down
+        # capital accumulates above the steady state, then decays back toward ge.K
         ip = argmax(tr.K)
         @test tr.K[ip] > ge.K
         @test 1 < ip < N + 1
         @test tr.K[end] < tr.K[ip]
+        # True mass-conserving KFE (#1076) decays with physical capital half-life (~11 yrs over T=20)
+        @test abs(tr.K[end] - ge.K) < 5e-3
+        @test abs(tr.K[end] - ge.K) < 0.5 * abs(tr.K[ip] - ge.K)
         # correct impact signs: higher TFP raises the marginal product of capital and the wage
         @test tr.r_a[2] > ge.r_a
         @test tr.w[2] > ge.w

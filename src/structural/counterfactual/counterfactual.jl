@@ -14,6 +14,29 @@
 # with fresh shocks would be Sims-Zha, NOT Lucas-robust — the API deliberately
 # has no such path.
 
+# Detect whether all causal-effect draws in `ce` are identical (so M is draw-invariant).
+function _cf_ce_draws_invariant(ce::PolicyCausalEffects{T}) where {T<:AbstractFloat}
+    nd = n_draws(ce)
+    nd <= 1 && return true
+    if ce.Theta_x_draws !== nothing
+        for arr in ce.Theta_x_draws
+            ref = @view arr[:, :, 1]
+            for d in 2:nd
+                @view(arr[:, :, d]) == ref || return false
+            end
+        end
+    end
+    if ce.Theta_z_draws !== nothing
+        for arr in ce.Theta_z_draws
+            ref = @view arr[:, :, 1]
+            for d in 2:nd
+                @view(arr[:, :, d]) == ref || return false
+            end
+        end
+    end
+    return true
+end
+
 # Shared draw-propagation loop (CF-10 rule counterfactuals, CF-11 optimal
 # policy, CF-13 OPP). `solve_fn(Tx_d, Tz_d, xb_d, zb_d)` returns the kernel
 # NamedTuple (needs .nu and .rel_residual) or throws; non-finite/errored
@@ -34,9 +57,12 @@ function _cf_draw_bands(ce::PolicyCausalEffects{T}, base::BaselinePath{T},
     zd = [Matrix{T}(undef, H, nd) for _ in ce.instruments]
     rrd = Vector{T}(undef, nd)
     keep = fill(false, nd)
+    ce_const = _cf_ce_draws_invariant(ce)
+    Tx_const = ce_const ? [Matrix{T}(@view(ce.Theta_x_draws[i][:, :, 1])) for i in eachindex(ce.outcomes)] : Matrix{T}[]
+    Tz_const = ce_const ? [Matrix{T}(@view(ce.Theta_z_draws[k][:, :, 1])) for k in eachindex(ce.instruments)] : Matrix{T}[]
     _parallel_for(nd) do d
-        Tx_d = [Matrix{T}(@view(ce.Theta_x_draws[i][:, :, d])) for i in eachindex(ce.outcomes)]
-        Tz_d = [Matrix{T}(@view(ce.Theta_z_draws[k][:, :, d])) for k in eachindex(ce.instruments)]
+        Tx_d = ce_const ? Tx_const : [Matrix{T}(@view(ce.Theta_x_draws[i][:, :, d])) for i in eachindex(ce.outcomes)]
+        Tz_d = ce_const ? Tz_const : [Matrix{T}(@view(ce.Theta_z_draws[k][:, :, d])) for k in eachindex(ce.instruments)]
         xb_d = baseline_draws == :fixed ? xb :
                [Vector{T}(base.x_draws[findfirst(==(s), base.outcomes)][:, d]) for s in ce.outcomes]
         zb_d = baseline_draws == :fixed ? zb :
@@ -100,6 +126,22 @@ function _mw_assemble(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
         b .+= rule.A_z[k] * z_base[bk]
     end
     return M, b
+end
+
+# Assemble only the baseline violation vector `b` when M is pre-factored.
+# `x_base` / `z_base` are aligned to `ce.outcomes` / `ce.instruments` (as passed by `_cf_draw_bands`).
+function _mw_assemble_b(ce::PolicyCausalEffects{T}, rule::PolicyRule{T};
+                        x_base, z_base) where {T<:AbstractFloat}
+    b = -copy(rule.wedge)
+    for (i, sym) in enumerate(rule.outcomes)
+        ci = findfirst(==(sym), ce.outcomes)
+        b .+= rule.A_x[i] * x_base[ci]
+    end
+    for (k, sym) in enumerate(rule.instruments)
+        ck = findfirst(==(sym), ce.instruments)
+        b .+= rule.A_z[k] * z_base[ck]
+    end
+    return b
 end
 
 """
@@ -208,11 +250,32 @@ function counterfactual_rule(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
     n_used = 0
     n_failed = 0
     if use_draws
-        solve_d = (Tx_d, Tz_d, xb_d, zb_d) -> begin
-            M_d, b_d = _mw_assemble(base, ce, rule;
-                                    Theta_x=Tx_d, Theta_z=Tz_d,
-                                    x_base=xb_d, z_base=zb_d)
-            _policy_projection(M_d, b_d; method=method)
+        prep_hoisted = if _cf_ce_draws_invariant(ce)
+            Tx_1 = [Matrix{T}(@view(ce.Theta_x_draws[i][:, :, 1])) for i in eachindex(ce.outcomes)]
+            Tz_1 = [Matrix{T}(@view(ce.Theta_z_draws[k][:, :, 1])) for k in eachindex(ce.instruments)]
+            M_1, _ = _mw_assemble(base, ce, rule; Theta_x=Tx_1, Theta_z=Tz_1, x_base=xb, z_base=zb)
+            _suppress_warnings() do
+                try
+                    _prepare_projection(M_1; method=method)
+                catch
+                    nothing
+                end
+            end
+        else
+            nothing
+        end
+        solve_d = if prep_hoisted !== nothing
+            (_Tx_d, _Tz_d, xb_d, zb_d) -> begin
+                b_d = _mw_assemble_b(ce, rule; x_base=xb_d, z_base=zb_d)
+                _apply_projection(prep_hoisted, b_d)
+            end
+        else
+            (Tx_d, Tz_d, xb_d, zb_d) -> begin
+                M_d, b_d = _mw_assemble(base, ce, rule;
+                                        Theta_x=Tx_d, Theta_z=Tz_d,
+                                        x_base=xb_d, z_base=zb_d)
+                _policy_projection(M_d, b_d; method=method)
+            end
         end
         x_bands, z_bands, rr_bands, n_used, n_failed =
             _cf_draw_bands(ce, base, baseline_draws, xb, zb, qlev, solve_d)

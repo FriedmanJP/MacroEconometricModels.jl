@@ -85,119 +85,202 @@ function _ssj_outcome_vector(output_var::Symbol, c_pol::AbstractMatrix{T},
 end
 
 """
-    _egm_backward_step(ip, grid, income, prices, c_next) → (c_now, a_now)
+    _infer_return_timing(ss::HASteadyState) → Symbol
+
+Infer the interest-rate timing convention from the steady state:
+- `:ex_ante` for pure-exchange zero-net-supply risk-free bond economies
+  (Huggett, where `ss.aggregates[:K_demand] == 0`): `r_t` is quoted at date `t`
+  on savings `a_t` (entering date-`t` Euler) and paid at date `t+1`.
+- `:ex_post` for production/capital economies (`K_demand > 0`): `r_t` is the
+  realized marginal product paid at date `t` on predetermined capital `a_{t-1}`
+  (entering date-`t` budget), so savings `a_t` earn `r_{t+1}` (entering date-`t` Euler).
+"""
+@inline function _infer_return_timing(ss::HASteadyState{T}) where {T<:AbstractFloat}
+    if haskey(ss.aggregates, :K_demand) && iszero(ss.aggregates[:K_demand])
+        return :ex_ante
+    end
+    return :ex_post
+end
+
+"""
+    _EGMBackwardWorkspace{T}
+
+Preallocated scratch buffers for `_egm_backward_step` (#1068), avoiding
+per-horizon array allocations across fake-news backward sweeps.
+"""
+struct _EGMBackwardWorkspace{T<:AbstractFloat}
+    gross_R::Vector{T}
+    gross_R_euler::Vector{T}
+    net_inc::Vector{T}
+    ghh_disutil_now::Vector{T}
+    ghh_disutil_next::Vector{T}
+    emu::Vector{T}
+    c_endo::Vector{T}
+    a_endo::Vector{T}
+end
+
+function _EGMBackwardWorkspace{T}(n_a::Int, n_e::Int) where {T<:AbstractFloat}
+    return _EGMBackwardWorkspace{T}(
+        zeros(T, n_e), zeros(T, n_e), zeros(T, n_e),
+        zeros(T, n_e), zeros(T, n_e),
+        zeros(T, n_a), zeros(T, n_a), zeros(T, n_a),
+    )
+end
+
+"""
+    _egm_backward_step(ip, grid, income, prices, c_next;
+                       prices_next=prices, prices_euler=prices_next,
+                       Pi=income.transition, ws=nothing) → (c_now, a_now)
 
 Perform ONE Endogenous Grid Method backward step: given the *continuation*
-consumption policy `c_next` (`n_a × n_e`, the policy in force next period) and the
-*current* prices, return the current-period consumption and savings policies.
+consumption policy `c_next` (`n_a × n_e`, the policy in force next period),
+current budget `prices`, and Euler-return prices `prices_euler` (defaulting to
+`prices_next`, i.e. `r_{t+1}` under ex-post production timing; #1069), return
+the current-period consumption and savings policies.
 
-This is the single-iteration kernel of `_egm_solve`; iterating it to a fixed point
-reproduces `_egm_solve`, while applying it a fixed number of times backward from
-the terminal steady state produces the anticipation effects the fake-news
-sequence-space Jacobian needs (households respond *before* an announced future
-price change).
+Uses after-tax gross returns `gross_R[j] = budget_fn(1, e_j, p) - budget_fn(0, e_j, p)`
+for both budget inversion (at `prices`) and Euler inversion (at `prices_euler`),
+an `O(n_a)` two-pointer merge over sorted `a_endo -> a_grid`, and optional
+preallocated scratch buffers `ws` (#1068).
 """
 function _egm_backward_step(ip::IndividualProblem{T}, grid::HAGrid{T},
                             income::IncomeProcess{T}, prices::Dict{Symbol,T},
                             c_next::AbstractMatrix{T};
-                            prices_next::Dict{Symbol,T}=prices) where {T<:AbstractFloat}
+                            prices_next::Dict{Symbol,T}=prices,
+                            prices_euler::Dict{Symbol,T}=prices_next,
+                            Pi::AbstractMatrix{T}=income.transition,
+                            ws::Union{Nothing,_EGMBackwardWorkspace{T}}=nothing) where {T<:AbstractFloat}
     a_grid = grid.grids[1]
     n_a = length(a_grid)
     n_e = length(income.states)
+    size(Pi) == (n_e, n_e) || throw(DimensionMismatch(
+        "_egm_backward_step: transition matrix Pi has size $(size(Pi)), expected ($n_e, $n_e)."))
+    size(c_next) == (n_a, n_e) || throw(DimensionMismatch(
+        "_egm_backward_step: c_next has size $(size(c_next)), expected ($n_a, $n_e)."))
     a_min = ip.borrowing_constraint[1]
 
     beta = ip.beta
     u_prime = ip.utility_prime
     u_prime_inv = ip.utility_prime_inv
-    Pi = income.transition
     e_vals = income.states
-    r = prices[:r]
     w = get(prices, :w, one(T))
     w_next = get(prices_next, :w, w)
 
     ls = ip.labor
     has_labor = ls !== nothing
     ghh = has_labor && ls.kind === :ghh
-    gross_R = zeros(T, n_e)
-    net_inc = zeros(T, n_e)
-    ghh_disutil_now = zeros(T, n_e)
-    ghh_disutil_next = zeros(T, n_e)
+
+    buf = ws === nothing ? _EGMBackwardWorkspace{T}(n_a, n_e) : ws
+    gross_R = buf.gross_R
+    gross_R_euler = buf.gross_R_euler
+    net_inc = buf.net_inc
+    ghh_disutil_now = buf.ghh_disutil_now
+    ghh_disutil_next = buf.ghh_disutil_next
+    emu = buf.emu
+    c_endo = buf.c_endo
+    a_endo = buf.a_endo
+
+    same_euler = (prices_euler === prices)
     @inbounds for j in 1:n_e
-        b0 = ip.budget_fn(zero(T), e_vals[j], prices)
-        gross_R[j] = ip.budget_fn(one(T), e_vals[j], prices) - b0
+        ej = e_vals[j]
+        b0 = ip.budget_fn(zero(T), ej, prices)
+        gross_R[j] = ip.budget_fn(one(T), ej, prices) - b0
+        if same_euler
+            gross_R_euler[j] = gross_R[j]
+        else
+            b0_e = ip.budget_fn(zero(T), ej, prices_euler)
+            gross_R_euler[j] = ip.budget_fn(one(T), ej, prices_euler) - b0_e
+        end
         if !has_labor
             net_inc[j] = b0
         elseif ghh
-            ytil, _, dj = _ghh_net_income(ls, w * e_vals[j])
-            _, _, dj_next = _ghh_net_income(ls, w_next * e_vals[j])
-            net_inc[j] = (b0 - w * e_vals[j]) + ytil
+            ytil, _, dj = _ghh_net_income(ls, w * ej)
+            _, _, dj_next = _ghh_net_income(ls, w_next * ej)
+            net_inc[j] = (b0 - w * ej) + ytil
             ghh_disutil_now[j] = dj
             ghh_disutil_next[j] = dj_next
         else
-            net_inc[j] = b0 - w * e_vals[j]
+            net_inc[j] = b0 - w * ej
         end
     end
 
-    c_now = zeros(T, n_a, n_e)
-    a_now = zeros(T, n_a, n_e)
-    emu = zeros(T, n_a)
-    c_endo = zeros(T, n_a)
-    a_endo = zeros(T, n_a)
+    c_now = Matrix{T}(undef, n_a, n_e)
+    a_now = Matrix{T}(undef, n_a, n_e)
 
     @inbounds for j in 1:n_e
         fill!(emu, zero(T))
         for jp in 1:n_e
-            p_j = Pi[j, jp]
+            wgt = Pi[j, jp] * gross_R_euler[jp]
             if ghh
                 dj_p = ghh_disutil_next[jp]
                 for i in 1:n_a
-                    emu[i] += p_j * u_prime(max(c_next[i, jp] - dj_p, T(1e-12)))
+                    emu[i] += wgt * u_prime(max(c_next[i, jp] - dj_p, T(1e-12)))
                 end
             else
                 for i in 1:n_a
-                    emu[i] += p_j * u_prime(c_next[i, jp])
+                    emu[i] += wgt * u_prime(c_next[i, jp])
                 end
             end
         end
         for i in 1:n_a
-            c_endo[i] = u_prime_inv(beta * (one(T) + r) * emu[i])
+            c_endo[i] = u_prime_inv(beta * emu[i])
         end
+        inv_R = inv(gross_R[j])
         if has_labor && !ghh
             we = w * e_vals[j]
             for i in 1:n_a
                 lab_inc = we * labor_supply(ls, we, u_prime(c_endo[i]))
-                a_endo[i] = (c_endo[i] + a_grid[i] - net_inc[j] - lab_inc) / gross_R[j]
+                a_endo[i] = (c_endo[i] + a_grid[i] - net_inc[j] - lab_inc) * inv_R
             end
         else
             for i in 1:n_a
-                a_endo[i] = (c_endo[i] + a_grid[i] - net_inc[j]) / gross_R[j]
+                a_endo[i] = (c_endo[i] + a_grid[i] - net_inc[j]) * inv_R
             end
         end
+
+        # O(n_a) two-pointer merge over sorted a_endo -> a_grid (#1068)
+        p_merge = 1
+        a_endo_1 = a_endo[1]
+        a_endo_end = a_endo[n_a]
+        ej = e_vals[j]
         for i in 1:n_a
             a_val = a_grid[i]
-            if a_val < a_endo[1]
+            if a_val < a_endo_1
                 if has_labor && !ghh
                     c_now[i, j] = _solve_constrained_c(ls, u_prime, a_val, j,
                                                        gross_R, net_inc, w,
-                                                       e_vals[j], a_min)
+                                                       ej, a_min)
                 else
                     coh = has_labor ? (gross_R[j] * a_val + net_inc[j]) :
-                                      ip.budget_fn(a_val, e_vals[j], prices)
+                                      ip.budget_fn(a_val, ej, prices)
                     c_now[i, j] = max(coh - a_min, T(1e-10))
                 end
                 a_now[i, j] = a_min
             else
-                c_now[i, j] = _linear_interp(a_endo, c_endo, a_val)
+                if a_val >= a_endo_end
+                    c_val = c_endo[n_a]
+                elseif a_val < a_endo[p_merge]
+                    c_val = _linear_interp(a_endo, c_endo, a_val)
+                else
+                    while p_merge < n_a - 1 && a_endo[p_merge + 1] < a_val
+                        p_merge += 1
+                    end
+                    denom = a_endo[p_merge + 1] - a_endo[p_merge]
+                    c_val = denom <= zero(T) ? c_endo[p_merge] :
+                            c_endo[p_merge] + ((a_val - a_endo[p_merge]) / denom) *
+                            (c_endo[p_merge + 1] - c_endo[p_merge])
+                end
+                c_now[i, j] = c_val
                 coh = if has_labor && !ghh
-                    we = w * e_vals[j]
+                    we = w * ej
                     gross_R[j] * a_val + net_inc[j] +
-                        we * labor_supply(ls, we, u_prime(c_now[i, j]))
+                        we * labor_supply(ls, we, u_prime(c_val))
                 elseif has_labor
                     gross_R[j] * a_val + net_inc[j]
                 else
-                    ip.budget_fn(a_val, e_vals[j], prices)
+                    ip.budget_fn(a_val, ej, prices)
                 end
-                a_now[i, j] = max(coh - c_now[i, j], a_min)
+                a_now[i, j] = max(coh - c_val, a_min)
             end
             if ghh
                 c_now[i, j] += ghh_disutil_now[j]
@@ -212,66 +295,32 @@ end
 # =============================================================================
 
 """
-    _ssj_jacobian(ss, ip, grid, income, input_var, output_var; T_horizon=300, dx=1e-4)
-        → Matrix{T}
+    _ssj_jacobian_multi(ss, ip, grid, income, input_var, output_vars;
+                        T_horizon=300, dx=1e-4, transition_fn=nothing,
+                        central=(transition_fn !== nothing),
+                        return_timing=_infer_return_timing(ss)) → Dict{Symbol,Matrix{T}}
 
-Compute the `T×T` sequence-space Jacobian `J[t,s] = ∂O_t/∂I_s` of aggregate output
-`output_var` with respect to the price sequence `input_var` using the **fake-news
-algorithm** of Auclert, Bardóczy, Rognlie & Straub (2021).
+Compute the `T×T` fake-news sequence-space Jacobians `J_o[t, s] = ∂O_t / ∂I_s`
+for ALL `o in output_vars` in a **single** backward EGM pass and shared `dD[s]`
+sequence per `input_var` (#1068), using zero-allocation `_young_push!` instead
+of per-horizon `SparseMatrixCSC` construction and preallocated `_EGMBackwardWorkspace`.
 
-The aggregate output at date `t` is `O_t = Σ_{a,e} y_t(a,e)·D_t(a,e)`, where `y_t`
-is the individual policy in force at date `t` (the savings policy `a'` for asset
-aggregates, the consumption policy for consumption aggregates) and `D_t` is the
-distribution entering date `t`. A one-date-`s` MIT price shock affects `O_t`
-through two channels: the **policy** channel (households at every date `t ≤ s`
-respond to the anticipated shock) and the **distribution** channel (perturbed
-past policies shift `D_t` for `t ≥ 1`). The resulting Jacobian is therefore
-**dense** — in particular `J[t,s] ≠ 0` for `t < s` (anticipation of a future
-price change) — not the lower-triangular Toeplitz matrix a naive brute force with
-`t<s` zeroed would produce.
-
-# Algorithm (fake news)
-1. **Backward** — for anticipation horizon `s = 0, …, T-1`, iterate the household
-   problem one EGM step backward from the terminal steady state (perturbing the
-   current price only at horizon 0, otherwise carrying the perturbed continuation)
-   to obtain the date-0 policy response. Record the aggregate-output response `dY[s]`
-   (policy channel, distribution held at `D*`) and the induced one-step distribution
-   change `dD[s] = (Λ(a^{(s)}) − Λ*)·D*`. This is `O(T)` backward steps, not `T`
-   full re-solves.
-2. **Expectation vectors** — `curlyE[u] = (Λ*')^u · y*` propagate the steady-state
-   outcome vector under the steady-state dynamics.
-3. **Fake-news matrix** — `F[0,s] = dY[s]`, `F[t,s] = curlyE[t-1]'·dD[s]` for `t ≥ 1`.
-4. **Jacobian** — the cumulative-sum recursion `J[t,s] = J[t-1,s-1] + F[t,s]`
-   (base `J[t,s] = F[t,s]` on the first row/column).
-
-Because both `Λ(a^{(s)})` and `Λ*` are column-stochastic, `dD[s]` conserves mass
-(`sum(dD[s]) ≈ 0`) and the forward push needs no renormalization.
-
-# Arguments
-- `ss::HASteadyState{T}` — stationary equilibrium
-- `ip::IndividualProblem{T}` — household problem
-- `grid::HAGrid{T}` — asset grid
-- `income::IncomeProcess{T}` — income process
-- `input_var::Symbol` — price to perturb (e.g., `:r`, `:w`)
-- `output_var::Symbol` — aggregate to measure (`:K`/`:A`/`:B` → savings, `:C` → consumption)
-- `T_horizon::Int` — sequence length (default 300)
-- `dx::Real` — finite-difference step (default 1e-4)
-
-# Returns
-- `J::Matrix{T}` — `T_horizon × T_horizon` dense Jacobian matrix
-
-# References
-- Auclert, A., Bardóczy, B., Rognlie, M., & Straub, L. (2021). Using the
-  sequence-space Jacobian to solve and estimate heterogeneous-agent models.
-  *Econometrica*, 89(5), 2375–2408.
+When `return_timing === :ex_ante` and `input_var === :r` (pure-exchange risk-free
+bond models such as Huggett where `r_t` is quoted at `t` and paid at `t+1`), runs
+the ex-post pass at horizon `T_horizon + 1` and slices columns `2:(T_horizon + 1)`
+so `J_ante[t, s] = J_post[t, s + 1]` matches `_block_evaluate` identically (#1069).
 """
-function _ssj_jacobian(ss::HASteadyState{T}, ip::IndividualProblem{T},
-                        grid::HAGrid{T}, income::IncomeProcess{T},
-                        input_var::Symbol, output_var::Symbol;
-                        T_horizon::Int=300, dx::Real=T(1e-4)) where {T<:AbstractFloat}
+function _ssj_jacobian_multi(ss::HASteadyState{T}, ip::IndividualProblem{T},
+                             grid::HAGrid{T}, income::IncomeProcess{T},
+                             input_var::Symbol, output_vars::AbstractVector{Symbol};
+                             T_horizon::Int=300, dx::Real=T(1e-4),
+                             transition_fn=nothing,
+                             central::Bool=(transition_fn !== nothing),
+                             return_timing::Symbol=_infer_return_timing(ss)) where {T<:AbstractFloat}
+    outs = collect(Symbol, output_vars)
     if grid.n_dims == 2
-        return _ssj_jacobian_two_asset(ss, ip, grid, income, input_var, output_var;
-                                       T_horizon=T_horizon, dx=dx)
+        return _ssj_jacobian_two_asset_multi(ss, ip, grid, income, input_var, outs;
+                                             T_horizon=T_horizon, dx=dx)
     end
     grid.n_dims == 1 || throw(ArgumentError(
         "SSJ Jacobian: one-asset SSJ requires a 1-D or 2-D grid, got grid.n_dims = $(grid.n_dims) — pass a 1-D or 2-D HAGrid."))
@@ -281,95 +330,196 @@ function _ssj_jacobian(ss::HASteadyState{T}, ip::IndividualProblem{T},
         "SSJ Jacobian: input variable :$input_var not found in steady-state prices $(sort!(collect(keys(ss.prices)))) — pass a valid steady-state price key."))
 
     dx_T = T(dx)
-    Th = T_horizon
+    shift_cols = (return_timing === :ex_ante && input_var === :r) ? 1 : 0
+    Th = T_horizon + shift_cols
 
     # ── Steady-state objects ────────────────────────────────────────────────
     prices_ss = copy(ss.prices)
-    c_pol_ss = ss.policies[:consumption]         # continuation seed for backward iteration
+    c_pol_ss = ss.policies[:consumption]
     a_pol_ss = ss.policies[:savings]
-    D_ss = vec(ss.distribution)                  # N-vector (column-major: income slowest)
+    D_ss = vec(ss.distribution)
     sD = sum(D_ss)
-    sD > zero(T) && (D_ss = D_ss ./ sD)          # keep a probability vector
+    sD > zero(T) && (D_ss = D_ss ./ sD)
+    N = length(D_ss)
 
-    Lambda_ss = _build_transition_matrix(a_pol_ss, grid, income)
+    Pi_ss = transition_fn === nothing ? income.transition : Matrix{T}(transition_fn(prices_ss))
+    Lambda_ss = _build_transition_matrix(a_pol_ss, grid, Pi_ss)
+    d_base = Lambda_ss * D_ss
 
-    # Outcome vector aggregated to output_var (savings for asset aggregates).
-    # Labor aggregates additionally need the hours policy, which responds to the
-    # wage — so it is recomputed at the perturbed prices inside the loop below.
-    want_labor = _ssj_needs_labor(output_var)
+    n_outs = length(outs)
+    want_labor = any(_ssj_needs_labor, outs)
     n_pol_ss = want_labor ? labor_policy(ip, grid, income, prices_ss, c_pol_ss) : nothing
-    y_out_ss = _ssj_outcome_vector(output_var, c_pol_ss, a_pol_ss, n_pol_ss, income)
 
-    # ── Expectation vectors: curlyE[u] = (Λ*')^{u-1} y_out_ss ────────────────
-    curlyE = Vector{Vector{T}}(undef, Th)
-    curlyE[1] = copy(y_out_ss)
-    for u in 2:Th
-        curlyE[u] = Lambda_ss' * curlyE[u-1]
+    # ── Expectation vectors per output: curlyE[o][u] = (Λ*')^{u-1} y_out_ss ─
+    y_ss_list = Vector{Vector{T}}(undef, n_outs)
+    curlyE_list = Vector{Vector{Vector{T}}}(undef, n_outs)
+    Lambda_ssT = copy(transpose(Lambda_ss))
+    for io in 1:n_outs
+        y0 = collect(T, _ssj_outcome_vector(outs[io], c_pol_ss, a_pol_ss, n_pol_ss, income))
+        y_ss_list[io] = y0
+        cE = Vector{Vector{T}}(undef, Th)
+        cE[1] = copy(y0)
+        for u in 2:Th
+            v_next = Vector{T}(undef, N)
+            mul!(v_next, Lambda_ssT, cE[u - 1])
+            cE[u] = v_next
+        end
+        curlyE_list[io] = cE
     end
 
-    # ── Backward iteration: policy + distribution response per horizon ───────
-    # For anticipation horizon s-1 (1-indexed s = 1..Th):
-    #   dY[s] = Σ (y(a^{(s)}) − y*)·D*/dx   (date-0 aggregate response, dist held at D*)
-    #   dD[s] = (Λ(a^{(s)}) − Λ*)·D*/dx     (one-step distribution change)
-    dY = zeros(T, Th)
+    # ── Single backward iteration per input_var using _young_push! + ws ─────
+    dY_list = [zeros(T, Th) for _ in 1:n_outs]
     dD = Vector{Vector{T}}(undef, Th)
-    prices_shocked = copy(prices_ss)
-    prices_shocked[input_var] = prices_ss[input_var] + dx_T
-    c_cont = c_pol_ss                            # perturbed continuation policy
-    for s in 1:Th
-        prices_step = s == 1 ? prices_shocked : prices_ss
-        prices_next_step = s == 2 ? prices_shocked : prices_ss
-        c_now, a_now = _egm_backward_step(ip, grid, income, prices_step, c_cont;
-                                          prices_next=prices_next_step)
-        n_now = want_labor ? labor_policy(ip, grid, income, prices_step, c_now) : nothing
-        y_now = _ssj_outcome_vector(output_var, c_now, a_now, n_now, income)
-        dY[s] = dot(y_now .- y_out_ss, D_ss) / dx_T
-        Lambda_now = _build_transition_matrix(a_now, grid, income)
-        dD[s] = (Lambda_now * D_ss .- Lambda_ss * D_ss) ./ dx_T
-        c_cont = c_now
-    end
+    prices_plus = copy(prices_ss)
+    prices_plus[input_var] = prices_ss[input_var] + dx_T
+    Pi_plus = transition_fn === nothing ? Pi_ss : Matrix{T}(transition_fn(prices_plus))
 
-    # ── Fake-news matrix F ───────────────────────────────────────────────────
-    F = zeros(T, Th, Th)
-    @inbounds for s in 1:Th
-        F[1, s] = dY[s]
-    end
-    @inbounds for t in 2:Th
-        e = curlyE[t-1]
+    n_a = grid.n_points[1]
+    n_e = length(income.states)
+    ws = _EGMBackwardWorkspace{T}(n_a, n_e)
+    d_tmp = Vector{T}(undef, N)
+
+    if central
+        prices_minus = copy(prices_ss)
+        prices_minus[input_var] = prices_ss[input_var] - dx_T
+        Pi_minus = transition_fn === nothing ? Pi_ss : Matrix{T}(transition_fn(prices_minus))
+        inv2dx = inv(T(2) * dx_T)
+        d_tmp2 = Vector{T}(undef, N)
+        c_cont_p = c_pol_ss
+        c_cont_m = c_pol_ss
         for s in 1:Th
-            F[t, s] = dot(e, dD[s])
+            pr_p = s == 1 ? prices_plus : prices_ss
+            pr_m = s == 1 ? prices_minus : prices_ss
+            pr_next_p = s == 2 ? prices_plus : prices_ss
+            pr_next_m = s == 2 ? prices_minus : prices_ss
+            Pi_p = s == 1 ? Pi_plus : Pi_ss
+            Pi_m = s == 1 ? Pi_minus : Pi_ss
+            c_p, a_p = _egm_backward_step(ip, grid, income, pr_p, c_cont_p;
+                                          prices_next=pr_next_p, Pi=Pi_p, ws=ws)
+            c_m, a_m = _egm_backward_step(ip, grid, income, pr_m, c_cont_m;
+                                          prices_next=pr_next_m, Pi=Pi_m, ws=ws)
+            n_p = want_labor ? labor_policy(ip, grid, income, pr_p, c_p) : nothing
+            n_m = want_labor ? labor_policy(ip, grid, income, pr_m, c_m) : nothing
+            for io in 1:n_outs
+                y_p = _ssj_outcome_vector(outs[io], c_p, a_p, n_p, income)
+                y_m = _ssj_outcome_vector(outs[io], c_m, a_m, n_m, income)
+                acc = zero(T)
+                @inbounds for k in 1:N
+                    acc += (y_p[k] - y_m[k]) * D_ss[k]
+                end
+                dY_list[io][s] = acc * inv2dx
+            end
+            _young_push!(d_tmp, D_ss, a_p, grid, Pi_p)
+            _young_push!(d_tmp2, D_ss, a_m, grid, Pi_m)
+            dd_s = Vector{T}(undef, N)
+            @inbounds for k in 1:N
+                dd_s[k] = (d_tmp[k] - d_tmp2[k]) * inv2dx
+            end
+            dD[s] = dd_s
+            c_cont_p = c_p
+            c_cont_m = c_m
+        end
+    else
+        inv_dx = inv(dx_T)
+        c_cont = c_pol_ss
+        for s in 1:Th
+            prices_step = s == 1 ? prices_plus : prices_ss
+            prices_next_step = s == 2 ? prices_plus : prices_ss
+            Pi_step = s == 1 ? Pi_plus : Pi_ss
+            c_now, a_now = _egm_backward_step(ip, grid, income, prices_step, c_cont;
+                                              prices_next=prices_next_step, Pi=Pi_step, ws=ws)
+            n_now = want_labor ? labor_policy(ip, grid, income, prices_step, c_now) : nothing
+            for io in 1:n_outs
+                y_now = _ssj_outcome_vector(outs[io], c_now, a_now, n_now, income)
+                y_ss = y_ss_list[io]
+                acc = zero(T)
+                @inbounds for k in 1:N
+                    acc += (y_now[k] - y_ss[k]) * D_ss[k]
+                end
+                dY_list[io][s] = acc * inv_dx
+            end
+            _young_push!(d_tmp, D_ss, a_now, grid, Pi_step)
+            dd_s = Vector{T}(undef, N)
+            @inbounds for k in 1:N
+                dd_s[k] = (d_tmp[k] - d_base[k]) * inv_dx
+            end
+            dD[s] = dd_s
+            c_cont = c_now
         end
     end
 
-    # ── Jacobian via the cumulative-sum recursion ────────────────────────────
-    J = zeros(T, Th, Th)
-    @inbounds for s in 1:Th
-        J[1, s] = F[1, s]
-    end
-    @inbounds for t in 2:Th
-        J[t, 1] = F[t, 1]
-        for s in 2:Th
-            J[t, s] = J[t-1, s-1] + F[t, s]
+    # ── Contract curlyE_o against shared dD and cumsum to J_o ───────────────
+    result = Dict{Symbol,Matrix{T}}()
+    F = Matrix{T}(undef, Th, Th)
+    for io in 1:n_outs
+        dY = dY_list[io]
+        cE = curlyE_list[io]
+        @inbounds for s in 1:Th
+            F[1, s] = dY[s]
         end
+        @inbounds for t in 2:Th
+            e = cE[t - 1]
+            for s in 1:Th
+                F[t, s] = dot(e, dD[s])
+            end
+        end
+        J_full = Matrix{T}(undef, Th, Th)
+        @inbounds for s in 1:Th
+            J_full[1, s] = F[1, s]
+        end
+        @inbounds for t in 2:Th
+            J_full[t, 1] = F[t, 1]
+            for s in 2:Th
+                J_full[t, s] = J_full[t - 1, s - 1] + F[t, s]
+            end
+        end
+        result[outs[io]] = shift_cols == 0 ? J_full :
+                           Matrix{T}(J_full[1:T_horizon, (1 + shift_cols):(T_horizon + shift_cols)])
     end
-
-    return J
+    return result
 end
 
 """
-    _ssj_jacobian_two_asset(...) → Matrix
+    _ssj_jacobian(ss, ip, grid, income, input_var, output_var; T_horizon=300, dx=1e-4)
+        → Matrix{T}
 
-Fake-news Jacobian for a two-asset household. The one-step backward operator
-is a single nested-EGM policy improvement given continuation `V`.
+Compute the `T×T` sequence-space Jacobian `J[t,s] = ∂O_t/∂I_s` of aggregate output
+`output_var` with respect to the price sequence `input_var` using the **fake-news
+algorithm** of Auclert, Bardóczy, Rognlie & Straub (2021).
 """
-function _ssj_jacobian_two_asset(ss::HASteadyState{T}, ip::IndividualProblem{T},
-                                  grid::HAGrid{T}, income::IncomeProcess{T},
-                                  input_var::Symbol, output_var::Symbol;
-                                  T_horizon::Int=300, dx::Real=T(1e-4)) where {T<:AbstractFloat}
+function _ssj_jacobian(ss::HASteadyState{T}, ip::IndividualProblem{T},
+                        grid::HAGrid{T}, income::IncomeProcess{T},
+                        input_var::Symbol, output_var::Symbol;
+                        T_horizon::Int=300, dx::Real=T(1e-4),
+                        transition_fn=nothing,
+                        central::Bool=(transition_fn !== nothing),
+                        return_timing::Symbol=_infer_return_timing(ss)) where {T<:AbstractFloat}
+    return _ssj_jacobian_multi(ss, ip, grid, income, input_var, Symbol[output_var];
+                               T_horizon=T_horizon, dx=dx,
+                               transition_fn=transition_fn, central=central,
+                               return_timing=return_timing)[output_var]
+end
+
+"""
+    _ssj_jacobian_two_asset_multi(...) → Dict{Symbol,Matrix}
+
+Multi-output fake-news Jacobian for a two-asset household: runs ONE backward
+nested-EGM sweep per `input_var`, uses zero-allocation 2-asset `_young_push!`,
+and contracts `curlyE_o` for every `o in output_vars` against shared `dD[s]`.
+"""
+function _ssj_jacobian_two_asset_multi(ss::HASteadyState{T}, ip::IndividualProblem{T},
+                                       grid::HAGrid{T}, income::IncomeProcess{T},
+                                       input_var::Symbol, output_vars::AbstractVector{Symbol};
+                                       T_horizon::Int=300, dx::Real=T(1e-4),
+                                       shift_cols::Int=0) where {T<:AbstractFloat}
     haskey(ss.prices, input_var) || throw(ArgumentError(
         "SSJ input :$input_var is not a steady-state price"))
+    outs = collect(Symbol, output_vars)
+    n_outs = length(outs)
     dx_T = T(dx)
-    Th = T_horizon
+    inv_dx = inv(dx_T)
+    Th = T_horizon + shift_cols
+
     prices_ss = copy(ss.prices)
     c_ss = ss.policies[:consumption]
     b_ss = ss.policies[:liquid_savings]
@@ -378,58 +528,96 @@ function _ssj_jacobian_two_asset(ss::HASteadyState{T}, ip::IndividualProblem{T},
     D_ss = vec(ss.distribution)
     sD = sum(D_ss)
     sD > zero(T) && (D_ss = D_ss ./ sD)
-    Lambda_ss = _build_transition_matrix(b_ss, a_ss, grid, income)
-    y_ss = _ssj_outcome_vector_two_asset(output_var, c_ss, b_ss, a_ss)
+    N = length(D_ss)
 
-    curlyE = Vector{Vector{T}}(undef, Th)
-    curlyE[1] = copy(y_ss)
-    for u in 2:Th
-        curlyE[u] = Lambda_ss' * curlyE[u-1]
+    Lambda_ss = _build_transition_matrix(b_ss, a_ss, grid, income)
+    d_base = Lambda_ss * D_ss
+    Lambda_ssT = copy(transpose(Lambda_ss))
+
+    y_ss_list = Vector{Vector{T}}(undef, n_outs)
+    curlyE_list = Vector{Vector{Vector{T}}}(undef, n_outs)
+    for io in 1:n_outs
+        y0 = collect(T, _ssj_outcome_vector_two_asset(outs[io], c_ss, b_ss, a_ss))
+        y_ss_list[io] = y0
+        cE = Vector{Vector{T}}(undef, Th)
+        cE[1] = copy(y0)
+        for u in 2:Th
+            v_next = Vector{T}(undef, N)
+            mul!(v_next, Lambda_ssT, cE[u - 1])
+            cE[u] = v_next
+        end
+        curlyE_list[io] = cE
     end
 
-    dY = zeros(T, Th)
+    dY_list = [zeros(T, Th) for _ in 1:n_outs]
     dD = Vector{Vector{T}}(undef, Th)
+    d_tmp = Vector{T}(undef, N)
+    Pi = income.transition
     V_cont = V_ss
+    prices_plus = copy(prices_ss)
+    prices_plus[input_var] = prices_ss[input_var] + dx_T
+
     for s in 1:Th
-        prices_step = copy(prices_ss)
-        if s == 1
-            prices_step[input_var] = prices_ss[input_var] + dx_T
-        end
+        prices_step = s == 1 ? prices_plus : prices_ss
         c_now, b_now, a_now, _, V_now = _two_asset_hh_solve(
             ip, grid, income, prices_step; hh_solver=:egm,
             max_iter=1, tol=T(1e-8), howard_steps=0, init_value=V_cont)
-        y_now = _ssj_outcome_vector_two_asset(output_var, c_now, b_now, a_now)
-        dY[s] = dot(y_now .- y_ss, D_ss) / dx_T
-        isfinite(dY[s]) || (dY[s] = zero(T))
-        Lambda_now = _build_transition_matrix(b_now, a_now, grid, income)
-        dD[s] = (Lambda_now * D_ss .- Lambda_ss * D_ss) ./ dx_T
-        @inbounds for i in eachindex(dD[s])
-            isfinite(dD[s][i]) || (dD[s][i] = zero(T))
+        for io in 1:n_outs
+            y_now = _ssj_outcome_vector_two_asset(outs[io], c_now, b_now, a_now)
+            y_ss = y_ss_list[io]
+            acc = zero(T)
+            @inbounds for k in 1:N
+                acc += (y_now[k] - y_ss[k]) * D_ss[k]
+            end
+            val = acc * inv_dx
+            dY_list[io][s] = isfinite(val) ? val : zero(T)
         end
+        _young_push!(d_tmp, D_ss, b_now, a_now, grid, Pi)
+        dd_s = Vector{T}(undef, N)
+        @inbounds for k in 1:N
+            v = (d_tmp[k] - d_base[k]) * inv_dx
+            dd_s[k] = isfinite(v) ? v : zero(T)
+        end
+        dD[s] = dd_s
         V_cont = V_now
     end
 
-    F = zeros(T, Th, Th)
-    @inbounds for s in 1:Th
-        F[1, s] = dY[s]
-    end
-    @inbounds for t in 2:Th
-        e = curlyE[t-1]
-        for s in 1:Th
-            F[t, s] = dot(e, dD[s])
+    result = Dict{Symbol,Matrix{T}}()
+    F = Matrix{T}(undef, Th, Th)
+    for io in 1:n_outs
+        dY = dY_list[io]
+        cE = curlyE_list[io]
+        @inbounds for s in 1:Th
+            F[1, s] = dY[s]
         end
-    end
-    J = zeros(T, Th, Th)
-    @inbounds for s in 1:Th
-        J[1, s] = F[1, s]
-    end
-    @inbounds for t in 2:Th
-        J[t, 1] = F[t, 1]
-        for s in 2:Th
-            J[t, s] = J[t-1, s-1] + F[t, s]
+        @inbounds for t in 2:Th
+            e = cE[t - 1]
+            for s in 1:Th
+                F[t, s] = dot(e, dD[s])
+            end
         end
+        J_full = Matrix{T}(undef, Th, Th)
+        @inbounds for s in 1:Th
+            J_full[1, s] = F[1, s]
+        end
+        @inbounds for t in 2:Th
+            J_full[t, 1] = F[t, 1]
+            for s in 2:Th
+                J_full[t, s] = J_full[t - 1, s - 1] + F[t, s]
+            end
+        end
+        result[outs[io]] = shift_cols == 0 ? J_full :
+                           Matrix{T}(J_full[1:T_horizon, (1 + shift_cols):(T_horizon + shift_cols)])
     end
-    return J
+    return result
+end
+
+function _ssj_jacobian_two_asset(ss::HASteadyState{T}, ip::IndividualProblem{T},
+                                  grid::HAGrid{T}, income::IncomeProcess{T},
+                                  input_var::Symbol, output_var::Symbol;
+                                  T_horizon::Int=300, dx::Real=T(1e-4)) where {T<:AbstractFloat}
+    return _ssj_jacobian_two_asset_multi(ss, ip, grid, income, input_var, Symbol[output_var];
+                                         T_horizon=T_horizon, dx=dx)[output_var]
 end
 
 function _ssj_outcome_vector_two_asset(output_var::Symbol,
@@ -658,61 +846,221 @@ drop of `:two_asset_hank`.
 """
 function _ssj_solve(spec::_CompiledSpec{T}, ss::HASteadyState{T};
                      T_horizon::Int=300,
-                     n_reduced::Int=30) where {T<:AbstractFloat}
+                     n_reduced::Int=30,
+                     cached_block_jacs::Union{Nothing,AbstractDict}=nothing) where {T<:AbstractFloat}
     if count(a -> a isa HouseholdSystem, values(spec.agents)) > 1
-        return _ssj_solve_multipop(spec; ss=ss, T_horizon=T_horizon, n_reduced=n_reduced)
+        return _ssj_solve_multipop(spec; ss=ss, T_horizon=T_horizon, n_reduced=n_reduced,
+                                   cached_block_jacs=cached_block_jacs)
     end
     hh = _hh(spec)
     if hh.grid.n_dims == 2
-        return _ssj_solve_two_asset(spec, ss; T_horizon=T_horizon, n_reduced=n_reduced)
+        return _ssj_solve_two_asset(spec, ss; T_horizon=T_horizon, n_reduced=n_reduced,
+                                    cached_block_jacs=cached_block_jacs)
     elseif hh.model === :huggett
-        return _ssj_solve_huggett(spec, ss; T_horizon=T_horizon, n_reduced=n_reduced)
+        return _ssj_solve_huggett(spec, ss; T_horizon=T_horizon, n_reduced=n_reduced,
+                                  cached_block_jacs=cached_block_jacs)
     else
-        return _ssj_solve_production(spec, ss; T_horizon=T_horizon, n_reduced=n_reduced)
+        return _ssj_solve_production(spec, ss; T_horizon=T_horizon, n_reduced=n_reduced,
+                                     cached_block_jacs=cached_block_jacs)
     end
 end
 
 function _ssj_solve_two_asset(spec::_CompiledSpec{T}, ss::HASteadyState{T};
-                              T_horizon::Int, n_reduced::Int) where {T<:AbstractFloat}
-    # Two-asset GE needs two unknowns (r_a, r_b). HetBlock + a one-unknown
-    # capital DAG cannot close both markets; keep the fake-news helper.
-    jacobians = Dict{Symbol,Matrix{T}}()
-    in_var = haskey(ss.prices, :r_a) ? :r_a : :r
-    J_r_A = _ssj_jacobian(ss, _hh(spec).individual, _hh(spec).grid, _hh(spec).income,
-                          in_var, :A; T_horizon=T_horizon)
+                              T_horizon::Int, n_reduced::Int,
+                              cached_block_jacs::Union{Nothing,AbstractDict}=nothing) where {T<:AbstractFloat}
+    # Genuine two-unknown (K, r_b) general-equilibrium SSJ solve (#1069):
+    # closes BOTH illiquid capital (asset_mkt: A - K = 0) and liquid bond
+    # (bond_mkt: B - B_supply = 0) markets with Cobb-Douglas firm FOCs
+    # (r_a, w, Y with K[t-1] lag), government budget (tau = r_b * B_supply),
+    # and an aggregate AR(1) TFP shock Z.
+    hh = _hh(spec)
+    hh_name = only(keys(spec.agents))
+    Th = T_horizon
+    hp = hh.het_params
+
+    in_ra = haskey(ss.prices, :r_a) ? :r_a : :r
+    has_rb = haskey(ss.prices, :r_b)
+    has_w = haskey(ss.prices, :w)
+    has_tau = haskey(ss.prices, :tau)
+    B_supply = T(get(ss.aggregates, :B_supply, get(hp, :B_supply, zero(T))))
+    hh_outs = Symbol[:A, :B, :C]
+
+    # Compute or reuse cached two-asset household fake-news Jacobians
+    hh_jacs = nothing
+    if cached_block_jacs !== nothing
+        entry = get(cached_block_jacs, hh_name, nothing)
+        req_ok = entry isa AbstractDict &&
+                 haskey(entry, (:A, in_ra)) && size(entry[(:A, in_ra)]) == (Th, Th) &&
+                 (!has_rb || (haskey(entry, (:B, :r_b)) && size(entry[(:B, :r_b)]) == (Th, Th)))
+        req_ok && (hh_jacs = entry)
+    end
+    if hh_jacs === nothing
+        hh_jacs = Dict{Tuple{Symbol,Symbol},Matrix{T}}()
+        j_ra = _ssj_jacobian_two_asset_multi(ss, hh.individual, hh.grid, hh.income,
+                                             in_ra, hh_outs; T_horizon=Th, shift_cols=0)
+        for o in hh_outs
+            hh_jacs[(o, in_ra)] = j_ra[o]
+        end
+        if has_w
+            j_w = _ssj_jacobian_two_asset_multi(ss, hh.individual, hh.grid, hh.income,
+                                                :w, hh_outs; T_horizon=Th, shift_cols=0)
+            for o in hh_outs
+                hh_jacs[(o, :w)] = j_w[o]
+            end
+        end
+        if has_rb
+            # Ex-ante liquid bond rate r_b[t] quoted at t and paid at t+1
+            j_rb = _ssj_jacobian_two_asset_multi(ss, hh.individual, hh.grid, hh.income,
+                                                 :r_b, hh_outs; T_horizon=Th, shift_cols=1)
+            for o in hh_outs
+                hh_jacs[(o, :r_b)] = j_rb[o]
+            end
+            if has_tau && !iszero(B_supply)
+                j_tau = _ssj_jacobian_two_asset_multi(ss, hh.individual, hh.grid, hh.income,
+                                                      :tau, hh_outs; T_horizon=Th, shift_cols=1)
+                for o in hh_outs
+                    hh_jacs[(o, :tau)] = j_tau[o]
+                end
+            end
+        end
+        if cached_block_jacs !== nothing
+            cached_block_jacs[hh_name] = hh_jacs
+        end
+    end
+
+    # Sanitize non-finite entries in household Jacobians
     n_bad = 0
-    @inbounds for i in eachindex(J_r_A)
-        if !isfinite(J_r_A[i])
-            J_r_A[i] = zero(T)
-            n_bad += 1
+    for (_, M) in hh_jacs
+        @inbounds for idx in eachindex(M)
+            if !isfinite(M[idx])
+                M[idx] = zero(T)
+                n_bad += 1
+            end
         end
     end
-    n_bad > 0 && @warn "two-asset SSJ: zeroed $n_bad non-finite J_r_A entries"
-    jacobians[:J_r_A] = J_r_A
-    col1 = _ssj_require_jrA_column(J_r_A)
-    irf_seq = [reshape([col1[t]], 1, 1) for t in 1:T_horizon]
-    k = max(min(n_reduced, div(T_horizon, 2) - 1), 1)
-    local G1, impact, C_sol, eu, eig, C_mat, D
-    try
-        G1, impact, C_sol, eu, eig, C_mat, D = _ho_kalman(irf_seq, 1, 1, k)
-        all(isfinite, G1) || throw(ArgumentError("non-finite Ho-Kalman G1"))
-        max_eig = maximum(abs.(eig))
-        if max_eig > one(T)
-            @warn "two-asset SSJ: Ho-Kalman spectral radius $(max_eig) > 1; " *
-                  "returning the unscaled realization"
-            eig = ComplexF64.(eig)
-        else
-            eig = ComplexF64.(eig)
-        end
-    catch err
-        throw(ArgumentError(
-            "two-asset SSJ: Ho-Kalman realization failed: $(sprint(showerror, err)). " *
-            "Check that J_r_A decays before T_horizon and that the SS cleared."))
+    n_bad > 0 && @warn "two-asset SSJ: zeroed $n_bad non-finite household Jacobian entries"
+
+    J_r_A = hh_jacs[(:A, in_ra)]
+    _ssj_require_jrA_column(J_r_A)
+
+    alpha = T(get(spec.param_values, :alpha, get(hp, :alpha, T(0.36))))
+    delta = T(get(spec.param_values, :delta, get(hp, :delta, T(0.025))))
+    Z_ss  = T(get(ss.aggregates, :Z, get(hp, :Z, one(T))))
+    L_ss  = T(get(ss.aggregates, :L, get(hp, :L, one(T))))
+    K_ss  = T(get(ss.aggregates, :K, get(ss.aggregates, :A, one(T))))
+    r_a_ss = ss.prices[in_ra]
+    w_ss = has_w ? ss.prices[:w] : (one(T) - alpha) * Z_ss * (K_ss / L_ss)^alpha
+    Y_ss = T(get(ss.aggregates, :Y, Z_ss * K_ss^alpha * L_ss^(one(T) - alpha)))
+    rho_z = T(get(spec.param_values, :rho_z, get(hp, :rho_z, T(0.95))))
+    sigma_z = T(get(spec.param_values, :sigma_z, get(hp, :sigma_z, one(T))))
+
+    # Firm FOC Toeplitz Jacobians with K[t-1] lag (matches _ssj_production_blocks)
+    dr_dK = (alpha - one(T)) * (r_a_ss + delta) / max(K_ss, T(1e-8))
+    dw_dK = alpha * w_ss / max(K_ss, T(1e-8))
+    dY_dK = alpha * Y_ss / max(K_ss, T(1e-8))
+    dr_dZ = (r_a_ss + delta) / max(Z_ss, T(1e-8))
+    dw_dZ = w_ss / max(Z_ss, T(1e-8))
+    dY_dZ = Y_ss / max(Z_ss, T(1e-8))
+
+    S_lag = zeros(T, Th, Th)
+    @inbounds for t in 2:Th
+        S_lag[t, t - 1] = one(T)
     end
-    ev = _ssj_explained_variance(J_r_A, k)
-    return _wrap_hadsge_solution(spec, ss, G1, impact, C_sol, eu, eig,
-                                 C_mat, D, jacobians, T_horizon, :ssj;
-                                 explained_variance=ev)
+    Id = Matrix{T}(I, Th, Th)
+    J_ra_K = dr_dK .* S_lag
+    J_w_K  = dw_dK .* S_lag
+    J_Y_K  = dY_dK .* S_lag
+    J_ra_Z = dr_dZ .* Id
+    J_w_Z  = dw_dZ .* Id
+    J_Y_Z  = dY_dZ .* Id
+
+    J_A_w = has_w ? hh_jacs[(:A, :w)] : zeros(T, Th, Th)
+    J_B_ra = hh_jacs[(:B, in_ra)]
+    J_B_w = has_w ? hh_jacs[(:B, :w)] : zeros(T, Th, Th)
+    J_C_ra = hh_jacs[(:C, in_ra)]
+    J_C_w = has_w ? hh_jacs[(:C, :w)] : zeros(T, Th, Th)
+
+    dA_dK = J_r_A * J_ra_K .+ J_A_w * J_w_K .- Id
+    dA_dZ = J_r_A * J_ra_Z .+ J_A_w * J_w_Z
+    dB_dK = J_B_ra * J_ra_K .+ J_B_w * J_w_K
+    dB_dZ = J_B_ra * J_ra_Z .+ J_B_w * J_w_Z
+
+    dZ = T[sigma_z * rho_z^(t - 1) for t in 1:Th]
+    jacobians = Dict{Symbol,Matrix{T}}(:J_r_A => J_r_A)
+
+    # Attempt genuine two-unknown (K, r_b) GE solve closing BOTH asset_mkt & bond_mkt
+    ge_solved = false
+    local irf_mat::Matrix{T}, obs_names::Vector{String}, ev::T
+    if has_rb
+        J_A_rb = copy(hh_jacs[(:A, :r_b)])
+        J_B_rb = copy(hh_jacs[(:B, :r_b)])
+        J_C_rb = copy(hh_jacs[(:C, :r_b)])
+        if has_tau && !iszero(B_supply) && haskey(hh_jacs, (:A, :tau))
+            J_A_rb .+= B_supply .* hh_jacs[(:A, :tau)]
+            J_B_rb .+= B_supply .* hh_jacs[(:B, :tau)]
+            J_C_rb .+= B_supply .* hh_jacs[(:C, :tau)]
+        end
+        H_U = [dA_dK J_A_rb; dB_dK J_B_rb]
+        H_Z = [dA_dZ; dB_dZ]
+        fact2 = lu(H_U; check=false)
+        if issuccess(fact2)
+            du = -(fact2 \ (H_Z * dZ))
+            if all(isfinite, du)
+                dK = du[1:Th]
+                dr_b = du[(Th + 1):(2 * Th)]
+                dr_a = J_ra_K * dK .+ J_ra_Z * dZ
+                dw   = J_w_K * dK .+ J_w_Z * dZ
+                dY   = J_Y_K * dK .+ J_Y_Z * dZ
+                dB   = J_B_ra * dr_a .+ J_B_w * dw .+ J_B_rb * dr_b
+                dC   = J_C_ra * dr_a .+ J_C_w * dw .+ J_C_rb * dr_b
+                obs_names = String["K", "B", "r_a", "r_b", "w", "Y", "C"]
+                irf_mat = Matrix{T}(undef, 7, Th)
+                irf_mat[1, :] .= dK
+                irf_mat[2, :] .= dB
+                irf_mat[3, :] .= dr_a
+                irf_mat[4, :] .= dr_b
+                irf_mat[5, :] .= dw
+                irf_mat[6, :] .= dY
+                irf_mat[7, :] .= dC
+                jacobians[:H_U] = H_U
+                jacobians[:H_Z] = H_Z
+                ev = _ssj_explained_variance(H_U, n_reduced)
+                ge_solved = true
+            end
+        end
+    end
+
+    # Graceful 1-unknown (K) GE fallback if liquid bond market is unspecified or
+    # singular on an unconverged coarse grid.
+    if !ge_solved
+        fact1 = lu(dA_dK; check=false)
+        if issuccess(fact1)
+            dK = -(fact1 \ (dA_dZ * dZ))
+            if all(isfinite, dK)
+                dr_a = J_ra_K * dK .+ J_ra_Z * dZ
+                dw   = J_w_K * dK .+ J_w_Z * dZ
+                dY   = J_Y_K * dK .+ J_Y_Z * dZ
+                dC   = J_C_ra * dr_a .+ J_C_w * dw
+                obs_names = String["K", "r_a", "w", "Y", "C"]
+                irf_mat = Matrix{T}(undef, 5, Th)
+                irf_mat[1, :] .= dK
+                irf_mat[2, :] .= dr_a
+                irf_mat[3, :] .= dw
+                irf_mat[4, :] .= dY
+                irf_mat[5, :] .= dC
+                jacobians[:H_U] = dA_dK
+                jacobians[:H_Z] = dA_dZ
+                ev = _ssj_explained_variance(dA_dK, n_reduced)
+                ge_solved = true
+            end
+        end
+    end
+
+    ge_solved || throw(ArgumentError(
+        "two-asset SSJ: clearing Jacobian H_U is singular — check that J_r_A and liquid bond demand respond to prices and that the steady state cleared."))
+
+    return _ssj_realize(spec, ss, irf_mat, obs_names, jacobians, Th, n_reduced;
+                        explained_variance=ev)
 end
 
 function _ssj_require_jrA_column(J::AbstractMatrix{T}) where {T<:AbstractFloat}
@@ -727,7 +1075,8 @@ end
 
 function _ssj_solve_huggett(spec::_CompiledSpec{T}, ss::HASteadyState{T};
                             T_horizon::Int, n_reduced::Int,
-                            observables::Union{Nothing,AbstractVector{Symbol}}=nothing) where {T<:AbstractFloat}
+                            observables::Union{Nothing,AbstractVector{Symbol}}=nothing,
+                            cached_block_jacs::Union{Nothing,AbstractDict}=nothing) where {T<:AbstractFloat}
     hh_name = only(keys(spec.agents))
     want_c = observables !== nothing && any(o -> o in (:C, :c, :consumption), observables)
     hh_outs = want_c ? Symbol[:A, :C] : Symbol[:A]
@@ -738,7 +1087,8 @@ function _ssj_solve_huggett(spec::_CompiledSpec{T}, ss::HASteadyState{T};
                               name=:bond_market)
     dag = combine_blocks(household, bond_market; name=:huggett)
     gej = ssj_jacobian(dag; unknowns=[:r], targets=[:bond_mkt], shocks=[:w],
-                       T_horizon=T_horizon, target_tol=Inf)
+                       T_horizon=T_horizon, target_tol=Inf,
+                       cached_block_jacs=cached_block_jacs)
     jacobians = Dict{Symbol,Matrix{T}}(
         :H_U => gej.curlyJ[:bond_mkt][:r],
         :H_Z => gej.curlyJ[:bond_mkt][:w],
@@ -759,7 +1109,8 @@ function _ssj_solve_huggett(spec::_CompiledSpec{T}, ss::HASteadyState{T};
 end
 
 function _ssj_solve_production(spec::_CompiledSpec{T}, ss::HASteadyState{T};
-                               T_horizon::Int, n_reduced::Int) where {T<:AbstractFloat}
+                               T_horizon::Int, n_reduced::Int,
+                               cached_block_jacs::Union{Nothing,AbstractDict}=nothing) where {T<:AbstractFloat}
     household, firm, mkt, has_labor = _ssj_production_blocks(spec, ss)
     # Household prices are the SS prices; firm residuals are evaluated at the
     # same K_ss. Estimation at off-equilibrium θ can leave a wedge — do not
@@ -768,7 +1119,8 @@ function _ssj_solve_production(spec::_CompiledSpec{T}, ss::HASteadyState{T};
     unknowns = has_labor ? Symbol[:K, :L] : Symbol[:K]
     targets = has_labor ? Symbol[:asset_mkt, :labor_mkt] : Symbol[:asset_mkt]
     gej = ssj_jacobian(dag; unknowns=unknowns, targets=targets, shocks=[:Z],
-                       T_horizon=T_horizon, target_tol=Inf)
+                       T_horizon=T_horizon, target_tol=Inf,
+                       cached_block_jacs=cached_block_jacs)
     jacobians = Dict{Symbol,Matrix{T}}(
         :H_U => gej.H_U,
         :H_Z => gej.H_Z,
@@ -791,6 +1143,61 @@ function _ssj_solve_production(spec::_CompiledSpec{T}, ss::HASteadyState{T};
                         explained_variance=ev)
 end
 
+function _ssj_realize_recon_relerr(G1::AbstractMatrix{T}, impact::AbstractMatrix{T},
+                                   C_mat::AbstractMatrix{T}, D::AbstractMatrix{T},
+                                   irf_mat::AbstractMatrix{T}) where {T<:AbstractFloat}
+    n_obs, Th = size(irf_mat)
+    ref_norm = norm(irf_mat)
+    ref_norm <= zero(T) && return zero(T)
+    err_sq = zero(T)
+    x = zeros(T, size(G1, 1))
+    @inbounds for t in 1:Th
+        if t == 1
+            for i in 1:n_obs
+                diff = D[i, 1] - irf_mat[i, 1]
+                err_sq += diff * diff
+            end
+            x .= @view impact[:, 1]
+        else
+            y_t = C_mat * x
+            for i in 1:n_obs
+                diff = y_t[i] - irf_mat[i, t]
+                err_sq += diff * diff
+            end
+            x = G1 * x
+        end
+    end
+    return sqrt(err_sq) / ref_norm
+end
+
+function _ssj_schur_stable_projection(G1::AbstractMatrix{T},
+                                      impact::AbstractMatrix{T},
+                                      C_mat::AbstractMatrix{T},
+                                      stab_tol::T) where {T<:AbstractFloat}
+    n = size(G1, 1)
+    n <= 1 && return nothing
+    S = try
+        schur(Matrix{T}(G1))
+    catch
+        return nothing
+    end
+    sel = abs.(S.values) .<= stab_tol
+    ns = count(sel)
+    (ns == 0 || ns == n) && return nothing
+    So = try
+        ordschur(S, sel)
+    catch
+        return nothing
+    end
+    Qs = So.Z[:, 1:ns]
+    G1_s = Matrix{T}(So.T[1:ns, 1:ns])
+    imp_s = Matrix{T}(Qs' * impact)
+    Cm_s = Matrix{T}(C_mat * Qs)
+    eig_s = Complex{T}.(So.values[1:ns])
+    C_sol_s = zeros(T, ns)
+    return (G1=G1_s, impact=imp_s, C_sol=C_sol_s, eu=[1, 1], eig=eig_s, C_mat=Cm_s)
+end
+
 function _ssj_realize(spec::_CompiledSpec{T}, ss::HASteadyState{T},
                       irf_mat::AbstractMatrix{T},
                       obs_names::Vector{String},
@@ -801,11 +1208,60 @@ function _ssj_realize(spec::_CompiledSpec{T}, ss::HASteadyState{T},
     irf_seq = [reshape(T[irf_mat[i, t] for i in 1:n_obs], n_obs, 1) for t in 1:T_horizon]
     k = max(min(n_reduced, div(T_horizon, 2) - 1), 1)
     G1, impact, C_sol, eu, eig, C_mat, D = _ho_kalman(irf_seq, n_obs, 1, k)
+    stab_tol = one(T) + T(1e-6)
     max_eig = maximum(abs.(eig))
-    if max_eig > one(T)
-        G1 .*= T(0.999) / max_eig
-        eig = ComplexF64.(eigvals(ComplexF64.(G1)))
-        eu = [1, 1]
+
+    # No silent eigenvalue rescaling (#234, #1069): finite-horizon SSJ truncation
+    # (imposing dX_{T+1} = 0 at T_horizon) excites an O(β^T) forward turnpike mode
+    # (|λ| ≈ 1/β > 1) that over-parameterized Ho-Kalman ranks capture faithfully.
+    # Search unscaled lower Hankel ranks k_try < k AND exact stable-subspace Schur
+    # projections (ordschur keeping strictly |λ| <= 1 modes without rescaling any
+    # eigenvalue) and accept the lowest-error stable candidate ONLY if it faithfully
+    # reconstructs irf_mat. On genuinely explosive IRFs no stable candidate passes,
+    # so G1 is returned unscaled with @warn and eu = [0, 0].
+    if max_eig > stab_tol
+        recon_tol = T_horizon < 80 ? T(0.05) : T(0.02)
+        best_err = T(Inf)
+        best_cand = nothing
+
+        # Candidate 1: exact stable Schur-subspace projection of rank-k Ho-Kalman
+        proj0 = _ssj_schur_stable_projection(G1, impact, C_mat, stab_tol)
+        if proj0 !== nothing
+            rel0 = _ssj_realize_recon_relerr(proj0.G1, proj0.impact, proj0.C_mat, D, irf_mat)
+            if rel0 < best_err
+                best_err = rel0
+                best_cand = (proj0.G1, proj0.impact, proj0.C_sol, proj0.eu, proj0.eig, proj0.C_mat, D)
+            end
+        end
+
+        # Candidate 2: lower Hankel ranks k_try < k (and their stable Schur projections)
+        for k_try in (min(size(G1, 1), k) - 1):-1:1
+            G1_t, imp_t, Cs_t, eu_t, eig_t, Cm_t, D_t = _ho_kalman(irf_seq, n_obs, 1, k_try)
+            if maximum(abs.(eig_t)) <= stab_tol
+                rel_err = _ssj_realize_recon_relerr(G1_t, imp_t, Cm_t, D_t, irf_mat)
+                if rel_err < best_err
+                    best_err = rel_err
+                    best_cand = (G1_t, imp_t, Cs_t, eu_t, eig_t, Cm_t, D_t)
+                end
+            else
+                proj_t = _ssj_schur_stable_projection(G1_t, imp_t, Cm_t, stab_tol)
+                if proj_t !== nothing
+                    rel_t = _ssj_realize_recon_relerr(proj_t.G1, proj_t.impact, proj_t.C_mat, D_t, irf_mat)
+                    if rel_t < best_err
+                        best_err = rel_t
+                        best_cand = (proj_t.G1, proj_t.impact, proj_t.C_sol, proj_t.eu, proj_t.eig, proj_t.C_mat, D_t)
+                    end
+                end
+            end
+        end
+
+        if best_cand !== nothing && best_err < recon_tol
+            G1, impact, C_sol, eu, eig, C_mat, D = best_cand
+        else
+            @warn "SSJ realization: Ho-Kalman spectral radius $(round(max_eig; digits=6)) > 1; " *
+                  "returning the unscaled realization with eu = [0, 0] (#234, #1069)."
+            eu = [0, 0]
+        end
     end
     return _wrap_hadsge_solution(spec, ss, G1, impact, C_sol, eu, eig,
                                  C_mat, D, jacobians, T_horizon, :ssj;
@@ -1052,6 +1508,9 @@ function _household_ss_from_pe(hh::HouseholdSystem{T}, prices::Dict{Symbol,T},
         :A_policy => gdiag.assets_desired,
         :A_residual => gdiag.clearing_residual,
     )
+    if hh.model === :huggett
+        aggregates[:K_demand] = zero(T)
+    end
     value_fn = _policy_value_fn(pe.c_pol, pe.a_pol, hh.individual, hh.grid, hh.income)
     return HASteadyState{T}(
         policies, dist_r, value_fn, copy(prices), aggregates,
@@ -1262,6 +1721,7 @@ function _ssj_solve_multipop(spec::_CompiledSpec{T};
                              n_reduced::Int=30,
                              ss=nothing,
                              method::Symbol=:ssj,
+                             cached_block_jacs::Union{Nothing,AbstractDict}=nothing,
                              kwargs...) where {T<:AbstractFloat}
     named = _multipop_named_households(spec)
     ss_map, ss_rep, huggett = _multipop_steady_states(spec, named; ss=ss, kwargs...)
@@ -1275,7 +1735,8 @@ function _ssj_solve_multipop(spec::_CompiledSpec{T};
         mkt = _ssj_multipop_market(aliases, masses, ss_in_A, zero(T), true)
         dag = combine_blocks(het_blocks..., mkt; name=:multipop, ss_tol=T(Inf))
         gej = ssj_jacobian(dag; unknowns=[:r], targets=[:bond_mkt], shocks=[:w],
-                           T_horizon=T_horizon, target_tol=Inf)
+                           T_horizon=T_horizon, target_tol=Inf,
+                           cached_block_jacs=cached_block_jacs)
         rho = T(get(named[1][2].het_params, :rho_e,
                     get(spec.param_values, :rho_z, 0.9)))
         sigma_e = T(get(spec.param_values, :sigma_z,
@@ -1296,7 +1757,8 @@ function _ssj_solve_multipop(spec::_CompiledSpec{T};
         mkt = _ssj_multipop_market(aliases, masses, ss_in_A, K_ss, false)
         dag = combine_blocks(firm, het_blocks..., mkt; name=:multipop, ss_tol=T(Inf))
         gej = ssj_jacobian(dag; unknowns=[:K], targets=[:asset_mkt], shocks=[:Z],
-                           T_horizon=T_horizon, target_tol=Inf)
+                           T_horizon=T_horizon, target_tol=Inf,
+                           cached_block_jacs=cached_block_jacs)
         rho = T(get(spec.param_values, :rho_z,
                     get(named[1][2].het_params, :rho_z, 0.95)))
         sigma_z = T(get(spec.param_values, :sigma_z,

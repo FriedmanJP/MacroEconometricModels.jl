@@ -174,74 +174,113 @@ function _solve_nonlinear_dogleg(f!::F, x0::AbstractVector{T};
     iters = 0
     r_tol_factor = sqrt(eps(T))
 
+    # Cached step quantities refreshed only when (x, F_curr, J_hat) changes (accepted step)
+    jac_dirty = true
+    g_hat = Vector{T}(undef, n)
+    Jg = Vector{T}(undef, n)
+    p_U = Vector{T}(undef, n)
+    p_N = Vector{T}(undef, n)
+    p_hat = Vector{T}(undef, n)
+    p = Vector{T}(undef, n)
+    diff_p = Vector{T}(undef, n)
+    QR_buf = Matrix{T}(undef, n, n)
+    neg_F = Vector{T}(undef, n)
+    g_norm2 = zero(T)
+    g_norm = zero(T)
+    f_norm2 = zero(T)
+    f_norm = zero(T)
+    has_cauchy = false
+    p_U_norm = zero(T)
+    p_N_norm = zero(T)
+    r_max = zero(T)
+    well_cond = false
+    use_dogleg = false
+
     for k in 1:maxiters
         iters = k
 
-        g_hat = J_hat' * F_curr
-        g_norm2 = dot(g_hat, g_hat)
-        g_norm = sqrt(g_norm2)
-        f_norm2 = dot(F_curr, F_curr)
-        f_norm = sqrt(f_norm2)
+        if jac_dirty
+            mul!(g_hat, J_hat', F_curr)
+            g_norm2 = dot(g_hat, g_hat)
+            g_norm = sqrt(g_norm2)
+            f_norm2 = dot(F_curr, F_curr)
+            f_norm = sqrt(f_norm2)
 
-        if !isfinite(g_norm) || g_norm <= max(T(1e-15), eps(T)) * max(one(T), f_norm)
-            retcode = resnorm <= abstol_T ? :Success : :Stalled
-            break
-        end
-
-        # Cauchy (steepest descent) step in scaled coordinates
-        Jg = J_hat * g_hat
-        Jg_norm2 = dot(Jg, Jg)
-        if Jg_norm2 > zero(T) && isfinite(Jg_norm2)
-            p_U = -(g_norm2 / Jg_norm2) .* g_hat
-        else
-            p_U = -(Δ / g_norm) .* g_hat
-        end
-        p_U_norm = norm(p_U)
-
-        # OpenBLAS column-pivoted QR on J_hat (zero MKL_jll, singular-safe)
-        F_qr = LinearAlgebra.qr!(copy(J_hat), LinearAlgebra.ColumnNorm())
-        R = F_qr.R
-        r_max = zero(T)
-        r_min = T(Inf)
-        @inbounds for i in 1:n
-            ai = abs(R[i, i])
-            ai > r_max && (r_max = ai)
-            ai < r_min && (r_min = ai)
-        end
-
-        well_cond = r_max > zero(T) && isfinite(r_max) && isfinite(r_min) &&
-                    r_min > r_tol_factor * r_max
-
-        use_dogleg = false
-        local p_N::Vector{T}
-        if well_cond
-            p_N = F_qr \ (-F_curr)
-            if all(isfinite, p_N) && dot(g_hat, p_N) < zero(T)
-                use_dogleg = true
+            if !isfinite(g_norm) || g_norm <= max(T(1e-15), eps(T)) * max(one(T), f_norm)
+                retcode = resnorm <= abstol_T ? :Success : :Stalled
+                break
             end
+
+            # Cauchy (steepest descent) step in scaled coordinates
+            mul!(Jg, J_hat, g_hat)
+            Jg_norm2 = dot(Jg, Jg)
+            has_cauchy = Jg_norm2 > zero(T) && isfinite(Jg_norm2)
+            if has_cauchy
+                scale_u = -(g_norm2 / Jg_norm2)
+                @. p_U = scale_u * g_hat
+                p_U_norm = norm(p_U)
+            end
+
+            # OpenBLAS column-pivoted QR on J_hat (zero MKL_jll, singular-safe)
+            copyto!(QR_buf, J_hat)
+            F_qr = LinearAlgebra.qr!(QR_buf, LinearAlgebra.ColumnNorm())
+            R = F_qr.R
+            r_max = zero(T)
+            r_min = T(Inf)
+            @inbounds for i in 1:n
+                ai = abs(R[i, i])
+                ai > r_max && (r_max = ai)
+                ai < r_min && (r_min = ai)
+            end
+
+            well_cond = r_max > zero(T) && isfinite(r_max) && isfinite(r_min) &&
+                        r_min > r_tol_factor * r_max
+
+            use_dogleg = false
+            if well_cond
+                @. neg_F = -F_curr
+                p_N_sol = F_qr \ neg_F
+                copyto!(p_N, p_N_sol)
+                if all(isfinite, p_N) && dot(g_hat, p_N) < zero(T)
+                    use_dogleg = true
+                    p_N_norm = norm(p_N)
+                end
+            end
+
+            jac_dirty = false
         end
 
-        local p_hat::Vector{T}
+        if !has_cauchy
+            scale_u = -(Δ / g_norm)
+            @. p_U = scale_u * g_hat
+            p_U_norm = norm(p_U)
+        end
+
         if use_dogleg
-            p_N_norm = norm(p_N)
             if p_N_norm <= Δ
-                p_hat = p_N
+                copyto!(p_hat, p_N)
             elseif p_U_norm >= Δ
-                p_hat = -(Δ / g_norm) .* g_hat
+                scale_c = -(Δ / g_norm)
+                @. p_hat = scale_c * g_hat
             else
-                diff = p_N .- p_U
-                a = dot(diff, diff)
-                b = dot(p_U, diff)
+                @. diff_p = p_N - p_U
+                a = dot(diff_p, diff_p)
+                b = dot(p_U, diff_p)
                 c = p_U_norm^2 - Δ^2
                 disc = max(zero(T), b * b - a * c)
                 τ = a > zero(T) ? clamp((-b + sqrt(disc)) / a, zero(T), one(T)) : zero(T)
-                p_hat = p_U .+ τ .* diff
+                @. p_hat = p_U + τ * diff_p
             end
         else
             # Rank-deficient or non-descent fallback: Levenberg–Marquardt via
             # stacked (2n × n) column-pivoted QR
             λ = max(T(1e-6) * max(r_max * r_max, one(T)), T(1e-8))
-            p_hat = p_U_norm <= Δ ? p_U : -(Δ / g_norm) .* g_hat
+            if p_U_norm <= Δ
+                copyto!(p_hat, p_U)
+            else
+                scale_c = -(Δ / g_norm)
+                @. p_hat = scale_c * g_hat
+            end
             for _lm in 1:8
                 @inbounds begin
                     for j in 1:n, i in 1:n
@@ -255,14 +294,15 @@ function _solve_nonlinear_dogleg(f!::F, x0::AbstractVector{T};
                         b_aug[n + i] = zero(T)
                     end
                 end
-                cand = LinearAlgebra.qr!(copy(A_aug), LinearAlgebra.ColumnNorm()) \ b_aug
+                cand = LinearAlgebra.qr!(A_aug, LinearAlgebra.ColumnNorm()) \ b_aug
                 if all(isfinite, cand) && dot(g_hat, cand) < zero(T)
                     cnorm = norm(cand)
                     if cnorm <= Δ
-                        p_hat = cand
+                        copyto!(p_hat, cand)
                         break
                     else
-                        p_hat = cand .* (Δ / cnorm)
+                        scale_lm = Δ / cnorm
+                        @. p_hat = cand * scale_lm
                     end
                 end
                 λ *= T(4)
@@ -275,7 +315,7 @@ function _solve_nonlinear_dogleg(f!::F, x0::AbstractVector{T};
             break
         end
 
-        p = p_hat ./ d
+        @. p = p_hat / d
         @. x_trial = x + p
 
         if !_safe_eval_residual!(f!, F_trial, x_trial)
@@ -329,6 +369,7 @@ function _solve_nonlinear_dogleg(f!::F, x0::AbstractVector{T};
                     J_hat[i, j] = J[i, j] * inv_dj
                 end
             end
+            jac_dirty = true
         end
 
         @. dx_buf = d * x

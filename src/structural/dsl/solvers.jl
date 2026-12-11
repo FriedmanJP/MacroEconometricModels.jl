@@ -193,10 +193,11 @@ function _constraints_to_dsge(
             vname = (c.lhs.val::Tuple{Symbol,Int})[1]
             # Handle log-scaled box bound: if c.lhs was transformed to exp(v[t]), check below
             bval = _eval_param_symexpr(c.rhs, ce, θ_full)
+            teq = c.target_eq
             if c.op === :>=
-                push!(out, variable_bound(vname; lower=bval))
+                push!(out, variable_bound(vname; lower=bval, target_eq=teq))
             elseif c.op === :<=
-                push!(out, variable_bound(vname; upper=bval))
+                push!(out, variable_bound(vname; upper=bval, target_eq=teq))
             end
         elseif c.lhs.kind === :call && c.lhs.val === :exp && length(c.lhs.args) == 1 &&
                c.lhs.args[1].kind === :var && (c.lhs.args[1].val::Tuple{Symbol,Int})[2] == 0 &&
@@ -204,12 +205,13 @@ function _constraints_to_dsge(
             # Log-scaled variable box bound: exp(v[t]) >= b  <=>  v[t] >= log(b)
             vname = (c.lhs.args[1].val::Tuple{Symbol,Int})[1]
             bval = _eval_param_symexpr(c.rhs, ce, θ_full)
+            teq = c.target_eq
             if bval > 0.0
                 lb = log(bval)
                 if c.op === :>=
-                    push!(out, variable_bound(vname; lower=lb))
+                    push!(out, variable_bound(vname; lower=lb, target_eq=teq))
                 elseif c.op === :<=
-                    push!(out, variable_bound(vname; upper=lb))
+                    push!(out, variable_bound(vname; upper=lb, target_eq=teq))
                 end
             end
         else
@@ -229,7 +231,8 @@ function _eval_ss_override(ce::CompiledEconomy, θ_full::Vector{Float64})
     k_ss = ce.ss_override_kernel
     k_ss === nothing && return nothing
     ny = length(ce.endog)
-    y_nat = zeros(Float64, ny)
+    vars = ce.lowered_ir.blocks[1].variables
+    y_nat = Float64[isnan(vars[i].init) ? 0.0 : vars[i].init for i in 1:ny]
     empty_e = Float64[]
     regs = Vector{Float64}(undef, k_ss.n_regs)
     ops = k_ss.ops
@@ -281,6 +284,770 @@ function _is_linear_ir(ir::EconomyIR)::Bool
         k === :linear && return v === true
     end
     return false
+end
+
+# =============================================================================
+# Block-Triangular (Dulmage-Mendelsohn / Tarjan SCC) Steady-State Engine (#1051)
+# =============================================================================
+
+"""
+    _ss_sparse_jacobian(ce, y, ε0, θ_full; S=ce.sparsity.S_ss) -> Union{Nothing,SparseMatrixCSC{Float64,Int}}
+
+Compute the steady-state Jacobian `∂F(y, y, y, 0, θ)/∂y` as a sparse matrix using
+distance-2 column coloring of `S` (default `ce.sparsity.S_ss`). Returns `nothing` on
+domain errors or non-finite entries.
+"""
+function _ss_sparse_jacobian(
+    ce::CompiledEconomy,
+    y::AbstractVector{Float64},
+    ε0::AbstractVector{Float64},
+    θ_full::AbstractVector{Float64};
+    S::BitMatrix=ce.sparsity.S_ss,
+)
+    n = length(ce.endog)
+    colors, n_colors = _greedy_column_coloring(S)
+    n_colors == 0 && return spzeros(Float64, n, n)
+    kernel = ce.kernel
+    J_comp = try
+        ForwardDiff.jacobian(zeros(Float64, n_colors)) do t
+            D = eltype(t)
+            yv = Vector{D}(undef, n)
+            @inbounds for j in 1:n
+                c = colors[j]
+                yv[j] = c == 0 ? D(y[j]) : y[j] + t[c]
+            end
+            residual(kernel, yv, yv, yv, ε0, θ_full)
+        end
+    catch e
+        (e isa DomainError || e isa InexactError || e isa MethodError) && return nothing
+        rethrow(e)
+    end
+    all(isfinite, J_comp) || return nothing
+
+    I_idx = Int[]
+    J_idx = Int[]
+    V_val = Float64[]
+    @inbounds for j in 1:n
+        c = colors[j]
+        c == 0 && continue
+        for i in 1:n
+            if S[i, j]
+                v = Float64(J_comp[i, c])
+                if !iszero(v)
+                    push!(I_idx, i)
+                    push!(J_idx, j)
+                    push!(V_val, v)
+                end
+            end
+        end
+    end
+    return sparse(I_idx, J_idx, V_val, n, n)
+end
+
+"""
+    _ss_sparse_newton_step(ce, x0, ε0, θ_full, tol; max_steps=1) -> Union{Nothing,Tuple{Vector{Float64},Float64}}
+
+Attempt up to `max_steps` sparse-LU Newton steps on the full steady-state system.
+For linear/affine models declared without `linear=true`, a single step solves an
+`n = 400+` model to machine precision in milliseconds (#1051).
+"""
+function _ss_sparse_newton_step(
+    ce::CompiledEconomy,
+    x0::AbstractVector{Float64},
+    ε0::AbstractVector{Float64},
+    θ_full::AbstractVector{Float64},
+    tol::Float64;
+    max_steps::Int=3,
+)
+    y = copy(x0)
+    F = try
+        residual(ce.kernel, y, y, y, ε0, θ_full)
+    catch e
+        (e isa DomainError || e isa InexactError) && return nothing
+        rethrow(e)
+    end
+    all(isfinite, F) || return nothing
+    rnorm = isempty(F) ? 0.0 : maximum(abs, F)
+    rnorm <= tol && return (y, rnorm)
+
+    for step in 1:max_steps
+        J_sp = _ss_sparse_jacobian(ce, y, ε0, θ_full)
+        J_sp === nothing && return nothing
+        FJ = lu(J_sp; check=false)
+        issuccess(FJ) || return nothing
+        dy = try
+            FJ \ F
+        catch
+            return nothing
+        end
+        all(isfinite, dy) || return nothing
+        y_new = y .- dy
+        F_new = try
+            residual(ce.kernel, y_new, y_new, y_new, ε0, θ_full)
+        catch e
+            (e isa DomainError || e isa InexactError) && return nothing
+            rethrow(e)
+        end
+        all(isfinite, F_new) || return nothing
+        rnorm_new = maximum(abs, F_new)
+        rnorm_new <= tol && return (y_new, rnorm_new)
+        # Only continue sparse Newton if it is contracting rapidly (affine / near-linear basin)
+        if rnorm_new > 0.1 * rnorm
+            return nothing
+        end
+        y = y_new
+        F = F_new
+        rnorm = rnorm_new
+    end
+    return nothing
+end
+
+"""
+    _ss_effective_incidence(ce, ε0, θ_full) -> BitMatrix
+
+Prune structural edges in `ce.sparsity.S_ss` that identically cancel in steady state
+(e.g. `C[t+1] / C[t] == 1` or `(I[t]/I[t-1] - 1)^2 == 0`) by evaluating the colored
+steady-state Jacobian at two generic strictly-positive probe points (#1051).
+"""
+function _ss_effective_incidence(
+    ce::CompiledEconomy,
+    ε0::AbstractVector{Float64},
+    θ_full::AbstractVector{Float64},
+)::BitMatrix
+    S_ss = ce.sparsity.S_ss
+    n = length(ce.endog)
+    n <= 1 && return copy(S_ss)
+    vars = ce.lowered_ir.blocks[1].variables
+
+    # Probe points safely inside (0.25, 0.75) for level vars (avoids domain errors in both
+    # x^α and (1 - L)^(-η)) and exp ∈ (0.45, 0.70) for :log-scaled vars.
+    function _make_probes(hi::Bool)
+        y1 = Vector{Float64}(undef, n)
+        y2 = Vector{Float64}(undef, n)
+        @inbounds for j in 1:n
+            v = vars[j]
+            if v.scale === :log
+                y1[j] = hi ? (0.23 + 0.09 * abs(sin(1.3 * j))) : (-0.71 + 0.09 * sin(1.3 * j))
+                y2[j] = hi ? (0.51 + 0.11 * abs(cos(1.7 * j))) : (-0.43 + 0.07 * cos(1.7 * j))
+            else
+                lb, ub = v.bounds
+                if isfinite(lb) && isfinite(ub) && ub > lb
+                    y1[j] = lb + (0.31 + 0.07 * abs(sin(1.3 * j))) * (ub - lb)
+                    y2[j] = lb + (0.59 + 0.07 * abs(cos(1.7 * j))) * (ub - lb)
+                elseif isfinite(lb) && lb > 0.0
+                    y1[j] = lb + 0.31 + 0.07 * abs(sin(1.3 * j))
+                    y2[j] = lb + 0.67 + 0.09 * abs(cos(1.7 * j))
+                elseif hi
+                    y1[j] = 1.27 + 0.13 * abs(sin(1.3 * j))
+                    y2[j] = 1.83 + 0.17 * abs(cos(1.7 * j))
+                else
+                    y1[j] = 0.31 + 0.07 * abs(sin(1.3 * j))
+                    y2[j] = 0.53 + 0.09 * abs(cos(1.7 * j))
+                end
+            end
+        end
+        return (y1, y2)
+    end
+
+    J1 = nothing
+    J2 = nothing
+    for hi in (false, true)
+        p1, p2 = _make_probes(hi)
+        t1 = _ss_sparse_jacobian(ce, p1, ε0, θ_full; S=S_ss)
+        t2 = _ss_sparse_jacobian(ce, p2, ε0, θ_full; S=S_ss)
+        if t1 !== nothing && t2 !== nothing
+            J1 = t1
+            J2 = t2
+            break
+        end
+    end
+    (J1 === nothing || J2 === nothing) && return copy(S_ss)
+
+    S_eff = falses(n, n)
+    # Row-scale relative cutoff so genuine tiny entries aren't dropped while exact cancellations are
+    row_max = zeros(Float64, n)
+    for J in (J1, J2)
+        rows = rowvals(J)
+        vals = nonzeros(J)
+        for col in 1:n
+            for idx in nzrange(J, col)
+                r = rows[idx]
+                av = abs(vals[idx])
+                av > row_max[r] && (row_max[r] = av)
+            end
+        end
+    end
+    for J in (J1, J2)
+        rows = rowvals(J)
+        vals = nonzeros(J)
+        for col in 1:n
+            for idx in nzrange(J, col)
+                r = rows[idx]
+                cutoff = 1e-13 * max(1.0, row_max[r])
+                if S_ss[r, col] && abs(vals[idx]) > cutoff
+                    S_eff[r, col] = true
+                end
+            end
+        end
+    end
+    # Preserve any row that had zero nonzero Jacobian entries at both probes (e.g. quadratic at vertex)
+    @inbounds for i in 1:n
+        if !any(view(S_eff, i, :))
+            for j in 1:n
+                S_eff[i, j] = S_ss[i, j]
+            end
+        end
+    end
+    return S_eff
+end
+
+"""
+    _dm_scc_pairs(S::BitMatrix) -> Vector{Tuple{Vector{Int}, Vector{Int}}}
+
+Compute paired `(v_blk, e_blk)` Dulmage-Mendelsohn / Tarjan SCC blocks in exact reverse
+topological (bottom-up solve) order from square incidence matrix `S` (`n × n`).
+Falls back to a single monolithic `(1:n, 1:n)` block if `S` has no perfect matching.
+"""
+function _dm_scc_pairs(S::BitMatrix)::Vector{Tuple{Vector{Int}, Vector{Int}}}
+    n_eq, n_var = size(S)
+    n_var == 0 && return Tuple{Vector{Int}, Vector{Int}}[]
+    n_eq == n_var || return [(collect(1:n_var), collect(1:n_eq))]
+
+    match_var = _bipartite_match(S)
+    if any(==(0), match_var)
+        return [(collect(1:n_var), collect(1:n_var))]
+    end
+
+    deps = [Int[] for _ in 1:n_var]
+    @inbounds for v in 1:n_var
+        eq = match_var[v]
+        for u in 1:n_var
+            if u != v && S[eq, u]
+                push!(deps[v], u)
+            end
+        end
+    end
+
+    index_counter = Ref(0)
+    indices = zeros(Int, n_var)
+    lowlink = zeros(Int, n_var)
+    on_stack = fill(false, n_var)
+    stack = Int[]
+    pairs = Tuple{Vector{Int}, Vector{Int}}[]
+
+    function strongconnect(v::Int)
+        index_counter[] += 1
+        indices[v] = index_counter[]
+        lowlink[v] = index_counter[]
+        push!(stack, v)
+        on_stack[v] = true
+
+        for w in deps[v]
+            if indices[w] == 0
+                strongconnect(w)
+                lowlink[v] = min(lowlink[v], lowlink[w])
+            elseif on_stack[w]
+                lowlink[v] = min(lowlink[v], indices[w])
+            end
+        end
+
+        if lowlink[v] == indices[v]
+            v_blk = Int[]
+            e_blk = Int[]
+            while true
+                w = pop!(stack)
+                on_stack[w] = false
+                push!(v_blk, w)
+                push!(e_blk, match_var[w])
+                w == v && break
+            end
+            sort!(v_blk)
+            sort!(e_blk)
+            push!(pairs, (v_blk, e_blk))
+        end
+    end
+
+    for v in 1:n_var
+        if indices[v] == 0
+            strongconnect(v)
+        end
+    end
+    return pairs
+end
+
+"""Safeguarded scalar solver for a `1 × 1` SCC block (`f(x) = 0`) with linear check,
+native Newton, log-space positive Newton, and adaptive bracketed bisection/secant (#1051)."""
+function _solve_ss_block_1d(
+    k_blk::TapeKernel,
+    y_work::Vector{Float64},
+    vi::Int,
+    x_init::Float64,
+    is_log_var::Bool,
+    bounds::Tuple{Float64,Float64},
+    ε0::Vector{Float64},
+    θ_full::Vector{Float64},
+    tol::Float64,
+)::Tuple{Float64, Bool}
+    n = length(y_work)
+    F_buf = Vector{Float64}(undef, 1)
+
+    function eval_f(x::Float64)::Float64
+        isfinite(x) || return NaN
+        y_work[vi] = x
+        try
+            residual!(F_buf, k_blk, y_work, y_work, y_work, ε0, θ_full)
+            return F_buf[1]
+        catch e
+            (e isa DomainError || e isa InexactError) && return NaN
+            rethrow(e)
+        end
+    end
+
+    function eval_f_df(x::Float64)::Tuple{Float64,Float64}
+        isfinite(x) || return (NaN, NaN)
+        D = ForwardDiff.Dual{Nothing,Float64,1}
+        p1 = ForwardDiff.Partials{1,Float64}((1.0,))
+        p0 = ForwardDiff.Partials{1,Float64}((0.0,))
+        yd = Vector{D}(undef, n)
+        @inbounds for j in 1:n
+            yd[j] = j == vi ? D(x, p1) : D(y_work[j], p0)
+        end
+        try
+            res = residual(k_blk, yd, yd, yd, ε0, θ_full)[1]
+            return (ForwardDiff.value(res), ForwardDiff.partials(res, 1))
+        catch e
+            (e isa DomainError || e isa InexactError) && return (NaN, NaN)
+            rethrow(e)
+        end
+    end
+
+    # Check whether variable is domain-positive (negative probe invalid) or (0, 1)-bounded
+    pos_only = !is_log_var && ((isfinite(bounds[1]) && bounds[1] >= 0.0) ||
+                               (!isfinite(eval_f(-0.5)) && isfinite(eval_f(0.5))))
+    unit_only = pos_only && ((isfinite(bounds[2]) && bounds[2] <= 1.0) ||
+                             (!isfinite(eval_f(1.5)) && isfinite(eval_f(0.5))))
+
+    # 1. Fast linear / initial check
+    starts = Float64[]
+    isfinite(x_init) && push!(starts, x_init)
+    if unit_only
+        append!(starts, (0.33, 0.5, 0.25, 0.7))
+    elseif pos_only
+        append!(starts, (1.0, 0.5, 2.0, 0.1, 10.0))
+    else
+        append!(starts, (0.0, 1.0, 0.5, -0.5))
+    end
+
+    for x0 in starts
+        f0, df0 = eval_f_df(x0)
+        if isfinite(f0) && abs(f0) <= tol
+            return (x0, true)
+        end
+        if isfinite(f0) && isfinite(df0) && abs(df0) > 1e-14
+            x_lin = x0 - f0 / df0
+            if (!pos_only || x_lin > 0.0) && (!unit_only || (0.0 < x_lin < 1.0))
+                f_lin = eval_f(x_lin)
+                if isfinite(f_lin) && abs(f_lin) <= tol
+                    return (x_lin, true)
+                end
+            end
+        end
+    end
+
+    # 2. Safeguarded Newton in transformed space (logistic for (0,1), log for (0,∞), native otherwise)
+    function _newton_1d(mode::Symbol, u0::Float64)
+        u = u0
+        to_x(z) = mode === :unit ? (1.0 / (1.0 + exp(-clamp(z, -35.0, 35.0)))) :
+                  mode === :log  ? exp(clamp(z, -35.0, 35.0)) : z
+        dx_du(z, xv) = mode === :unit ? (xv * (1.0 - xv)) :
+                       mode === :log  ? xv : 1.0
+        x = to_x(u)
+        f, df = eval_f_df(x)
+        (isfinite(f) && isfinite(df)) || return (x, false)
+        abs(f) <= tol && return (x, true)
+
+        for _ in 1:50
+            gprime = df * dx_du(u, x)
+            if !(isfinite(gprime) && abs(gprime) > 1e-15)
+                return (x, abs(f) <= tol)
+            end
+            step = clamp(-f / gprime, -8.0, 8.0)
+            α = 1.0
+            accepted = false
+            while α >= 2.0^(-12)
+                u_try = u + α * step
+                x_try = to_x(u_try)
+                f_try = eval_f(x_try)
+                if isfinite(f_try) && (abs(f_try) < abs(f) || abs(f_try) <= tol)
+                    u = u_try
+                    x = x_try
+                    f = f_try
+                    accepted = true
+                    break
+                end
+                α *= 0.5
+            end
+            accepted || return (x, abs(f) <= tol)
+            abs(f) <= tol && return (x, true)
+            _, df = eval_f_df(x)
+        end
+        return (x, isfinite(f) && abs(f) <= tol)
+    end
+
+    if unit_only
+        u_starts = (0.0, -0.7, 0.7, -2.0, 2.0)
+        for u0 in u_starts
+            x_sol, ok = _newton_1d(:unit, u0)
+            ok && return (x_sol, true)
+        end
+    elseif pos_only
+        u_starts = Float64[]
+        (isfinite(x_init) && x_init > 0.0) && push!(u_starts, log(x_init))
+        append!(u_starts, (0.0, -1.0, 1.0, -3.0, 3.0))
+        for u0 in u_starts
+            x_sol, ok = _newton_1d(:log, u0)
+            ok && return (x_sol, true)
+        end
+    else
+        for x0 in starts
+            x_sol, ok = _newton_1d(:native, x0)
+            ok && return (x_sol, true)
+        end
+        # Also try log-space in case variable has an implicit positive branch
+        for u0 in (0.0, -1.0, 1.0, 3.0)
+            x_sol, ok = _newton_1d(:log, u0)
+            ok && return (x_sol, true)
+        end
+    end
+
+    # 3. Bracket scan + safeguarded secant/bisection fallback
+    grid = if unit_only
+        Float64[1e-6, 1e-4, 1e-2, 0.05, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.99, 1.0 - 1e-5]
+    elseif pos_only
+        Float64[1e-8, 1e-6, 1e-4, 1e-2, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 5.0, 10.0, 25.0, 100.0, 1e3, 1e5]
+    else
+        Float64[-1e3, -100.0, -10.0, -2.0, -1.0, -0.5, -0.1, 0.0, 0.1, 0.5, 1.0, 2.0, 10.0, 100.0, 1e3]
+    end
+    prev_x = NaN
+    prev_f = NaN
+    for gx in grid
+        gf = eval_f(gx)
+        isfinite(gf) || continue
+        abs(gf) <= tol && return (gx, true)
+        if isfinite(prev_f) && sign(gf) != sign(prev_f)
+            a, fa = prev_x, prev_f
+            b, fb = gx, gf
+            for _ in 1:100
+                # Secant candidate safeguarded inside (a, b)
+                mid = 0.5 * (a + b)
+                c = if abs(fb - fa) > 1e-15
+                    s = b - fb * (b - a) / (fb - fa)
+                    (min(a, b) < s < max(a, b)) ? s : mid
+                else
+                    mid
+                end
+                fc = eval_f(c)
+                if !isfinite(fc)
+                    c = mid
+                    fc = eval_f(c)
+                    isfinite(fc) || break
+                end
+                abs(fc) <= tol && return (c, true)
+                if sign(fc) == sign(fa)
+                    a, fa = c, fc
+                else
+                    b, fb = c, fc
+                end
+                abs(b - a) <= 1e-14 * (1.0 + abs(c)) && return (c, abs(fc) <= max(tol, 1e-9))
+            end
+        end
+        prev_x = gx
+        prev_f = gf
+    end
+    return (x_init, false)
+end
+
+"""Solve a coupled `k × k` (`k >= 2`) SCC block in native space and, if needed, under
+automatic domain-preserving transforms (`exp(u)` for positive vars, `logistic(u)` for `(0,1)` vars) (#1051)."""
+function _solve_ss_block_nd(
+    k_blk::TapeKernel,
+    y_work::Vector{Float64},
+    v_blk::Vector{Int},
+    x_init::Vector{Float64},
+    vars,
+    S_sub::BitMatrix,
+    ε0::Vector{Float64},
+    θ_full::Vector{Float64},
+    tol::Float64,
+)::Tuple{Vector{Float64}, Bool}
+    k = length(v_blk)
+    n = length(y_work)
+
+    # Use colored sparse ForwardDiff when block is large and sparse
+    use_colored = k > 24
+    colors_sub, n_colors_sub = use_colored ? _greedy_column_coloring(S_sub) : (Int[], 0)
+    use_colored = use_colored && n_colors_sub > 0 && n_colors_sub < k
+
+    function eval_blk!(F::AbstractVector{Float64}, x::AbstractVector{Float64})
+        @inbounds for j in 1:k
+            y_work[v_blk[j]] = x[j]
+        end
+        residual!(F, k_blk, y_work, y_work, y_work, ε0, θ_full)
+        return F
+    end
+
+    function eval_blk_ad(x::AbstractVector{D}) where {D<:Real}
+        yd = Vector{D}(undef, n)
+        @inbounds for i in 1:n
+            yd[i] = D(y_work[i])
+        end
+        @inbounds for j in 1:k
+            yd[v_blk[j]] = x[j]
+        end
+        return residual(k_blk, yd, yd, yd, ε0, θ_full)
+    end
+
+    function jac_blk!(J::AbstractMatrix{Float64}, x::AbstractVector{Float64})
+        if use_colored
+            J_comp = ForwardDiff.jacobian(zeros(Float64, n_colors_sub)) do t
+                D = eltype(t)
+                xd = Vector{D}(undef, k)
+                @inbounds for j in 1:k
+                    c = colors_sub[j]
+                    xd[j] = c == 0 ? D(x[j]) : x[j] + t[c]
+                end
+                eval_blk_ad(xd)
+            end
+            fill!(J, 0.0)
+            @inbounds for j in 1:k
+                c = colors_sub[j]
+                c == 0 && continue
+                for i in 1:k
+                    S_sub[i, j] && (J[i, j] = Float64(J_comp[i, c]))
+                end
+            end
+        else
+            J .= ForwardDiff.jacobian(eval_blk_ad, x)
+        end
+        return J
+    end
+
+    # 1. Fast 1-step linear check
+    F_try = Vector{Float64}(undef, k)
+    J_try = Matrix{Float64}(undef, k, k)
+    try
+        eval_blk!(F_try, x_init)
+        if all(isfinite, F_try)
+            maximum(abs, F_try) <= tol && return (copy(x_init), true)
+            jac_blk!(J_try, x_init)
+            if all(isfinite, J_try)
+                FJ = lu(J_try; check=false)
+                if issuccess(FJ)
+                    x_lin = x_init .- (FJ \ F_try)
+                    if all(isfinite, x_lin)
+                        eval_blk!(F_try, x_lin)
+                        if all(isfinite, F_try) && maximum(abs, F_try) <= tol
+                            return (x_lin, true)
+                        end
+                    end
+                end
+            end
+        end
+    catch e
+        (e isa DomainError || e isa InexactError) || rethrow(e)
+    end
+
+    # 2. Native Dogleg Trust-Region from x_init
+    res = _solve_nonlinear_dogleg(eval_blk!, x_init; jac! = jac_blk!, abstol=tol, maxiters=300)
+    res.converged && return (res.u, true)
+
+    # 3. Auto-detect domain-positive (0, ∞) and unit-interval (0, 1) variables in this block
+    # Probe around a safe positive baseline x_base (0.5 where init isn't valid)
+    x_base = Float64[(isfinite(x_init[j]) && x_init[j] > 0.0 && x_init[j] < 1.0) ? x_init[j] : 0.5 for j in 1:k]
+    function _probe_ok(x_vec::Vector{Float64})::Bool
+        try
+            eval_blk!(F_try, x_vec)
+            return all(isfinite, F_try)
+        catch e
+            (e isa DomainError || e isa InexactError) && return false
+            rethrow(e)
+        end
+    end
+    base_ok = _probe_ok(x_base)
+    if !base_ok
+        x_base .= 1.0
+        base_ok = _probe_ok(x_base)
+    end
+
+    modes = fill(:native, k) # :native, :log, or :unit
+    if base_ok
+        x_probe = copy(x_base)
+        for j in 1:k
+            v = vars[v_blk[j]]
+            v.scale === :log && continue  # already log-transformed by DSL
+            lb, ub = v.bounds
+            x_probe[j] = -0.5
+            neg_ok = _probe_ok(x_probe)
+            x_probe[j] = 1.5
+            hi_ok = _probe_ok(x_probe)
+            x_probe[j] = x_base[j]
+            if (isfinite(lb) && lb >= 0.0 && isfinite(ub) && ub <= 1.0) || (!neg_ok && !hi_ok)
+                modes[j] = :unit
+            elseif (isfinite(lb) && lb >= 0.0) || !neg_ok
+                modes[j] = :log
+            end
+        end
+    end
+
+    if any(!=(:native), modes)
+        @inline function _u_to_x(u::AbstractVector{D}) where {D<:Real}
+            x = Vector{D}(undef, k)
+            @inbounds for j in 1:k
+                m = modes[j]
+                if m === :log
+                    x[j] = exp(clamp(u[j], -30.0, 30.0))
+                elseif m === :unit
+                    x[j] = inv(one(D) + exp(-clamp(u[j], -30.0, 30.0)))
+                else
+                    x[j] = u[j]
+                end
+            end
+            return x
+        end
+        function _x_to_u(x::AbstractVector{Float64})
+            u = Vector{Float64}(undef, k)
+            @inbounds for j in 1:k
+                m = modes[j]
+                if m === :log
+                    u[j] = log(max(x[j], 1e-4))
+                elseif m === :unit
+                    xc = clamp(x[j], 1e-4, 1.0 - 1e-4)
+                    u[j] = log(xc / (1.0 - xc))
+                else
+                    u[j] = x[j]
+                end
+            end
+            return u
+        end
+        f_u! = (F, u) -> eval_blk!(F, _u_to_x(u))
+        j_u! = (J, u) -> (J .= ForwardDiff.jacobian(uv -> eval_blk_ad(_u_to_x(uv)), u); J)
+
+        for u_start in (_x_to_u(x_base), zeros(Float64, k), fill(-0.5, k))
+            res_u = _solve_nonlinear_dogleg(f_u!, u_start; jac! = j_u!, abstol=tol, maxiters=400)
+            if res_u.converged
+                return (_u_to_x(res_u.u), true)
+            end
+        end
+    end
+
+    # 4. Native multi-start retry (zeros for linear deviation blocks, 0.5 for interior blocks)
+    for x_alt in (zeros(Float64, k), fill(0.5, k))
+        res_a = _solve_nonlinear_dogleg(eval_blk!, x_alt; jac! = jac_blk!, abstol=tol, maxiters=300)
+        if res_a.converged
+            return (res_a.u, true)
+        end
+        if res_a.resnorm < res.resnorm
+            res = res_a
+        end
+    end
+    return (res.u, false)
+end
+
+"""
+    _solve_steady_state_dm(ce, x0, ε0, θ_full, tol) -> Union{Nothing,Tuple{Vector{Float64},Float64}}
+
+Block-triangular Dulmage-Mendelsohn + Tarjan SCC steady-state solver (#1051):
+1. Fast 1-step sparse-LU affine solve (handles large linear/affine models without `linear=true`).
+2. 2-probe steady-state cancellation pruning on `ce.sparsity.S_ss`.
+3. Paired Tarjan SCC bottom-up decomposition `(v_blk, e_blk)` with compact per-block
+   `TapeKernel`, scalar 1D Newton/log-Newton/bisection for `1 × 1` blocks, and
+   native + domain-transformed Dogleg Trust-Region for coupled `k × k` blocks.
+4. Full-system residual verification with optional sparse Newton polish.
+"""
+function _solve_steady_state_dm(
+    ce::CompiledEconomy,
+    x0::Vector{Float64},
+    ε0::Vector{Float64},
+    θ_full::Vector{Float64},
+    tol::Float64;
+    prefer_initial_guess::Bool=false,
+)
+    ny = length(ce.endog)
+    ny == 0 && return (Float64[], 0.0)
+
+    # Step 1: Fast 1-step sparse-LU affine check (tries x0, and zeros when no user guess)
+    r_lin = _ss_sparse_newton_step(ce, x0, ε0, θ_full, tol; max_steps=3)
+    r_lin !== nothing && return r_lin
+    if !prefer_initial_guess && any(!iszero, x0)
+        r_lin0 = _ss_sparse_newton_step(ce, zeros(Float64, ny), ε0, θ_full, tol; max_steps=3)
+        r_lin0 !== nothing && return r_lin0
+    end
+
+    # Step 2: Steady-state cancellation pruning + paired Tarjan SCC decomposition
+    S_eff = _ss_effective_incidence(ce, ε0, θ_full)
+    pairs = _dm_scc_pairs(S_eff)
+    if length(pairs) == 1 && length(pairs[1][1]) == ny && S_eff != ce.sparsity.S_ss
+        pairs_raw = _dm_scc_pairs(ce.sparsity.S_ss)
+        if length(pairs_raw) > 1
+            pairs = pairs_raw
+            S_eff = ce.sparsity.S_ss
+        end
+    end
+
+    # If the system is a single monolithic block and no user guess failed, skip per-block
+    # recompilation overhead if ny <= 12 (let block_nd run for positivity transform when ny > 0).
+    eqs_ir = ce.lowered_ir.blocks[1].equations
+    vars = ce.lowered_ir.blocks[1].variables
+    ne = length(ce.exog)
+    np = length(ce.param_index)
+    y_work = copy(x0)
+    blk_tol = min(tol, 1e-11)
+
+    all_ok = true
+    for (v_blk, e_blk) in pairs
+        k = length(v_blk)
+        k_blk = if k == ny
+            ce.kernel
+        else
+            exprs_blk = SymExpr[residual_expr(eqs_ir[ei]) for ei in e_blk]
+            compile_tape(exprs_blk, ce.endog_index, ce.exog_index, ce.param_index;
+                         n_endog=ny, n_exog=ne, n_params=np)
+        end
+        if k == 1
+            vi = v_blk[1]
+            v = vars[vi]
+            x_sol, ok = _solve_ss_block_1d(k_blk, y_work, vi, y_work[vi],
+                                           v.scale === :log, v.bounds, ε0, θ_full, blk_tol)
+            y_work[vi] = x_sol
+            ok || (all_ok = false)
+        else
+            S_sub = BitMatrix(S_eff[e_blk, v_blk])
+            x_sol, ok = _solve_ss_block_nd(k_blk, y_work, v_blk, y_work[v_blk],
+                                           vars, S_sub, ε0, θ_full, blk_tol)
+            @inbounds for j in 1:k
+                y_work[v_blk[j]] = x_sol[j]
+            end
+            ok || (all_ok = false)
+        end
+        all_ok || break
+    end
+
+    # Step 4: Verify full-system residual (with optional sparse Newton polish)
+    F_chk = try
+        residual(ce.kernel, y_work, y_work, y_work, ε0, θ_full)
+    catch e
+        (e isa DomainError || e isa InexactError) && return nothing
+        rethrow(e)
+    end
+    all(isfinite, F_chk) || return nothing
+    rnorm = maximum(abs, F_chk)
+    rnorm <= tol && return (y_work, rnorm)
+
+    if rnorm <= 1e-3
+        r_pol = _ss_sparse_newton_step(ce, y_work, ε0, θ_full, tol; max_steps=6)
+        r_pol !== nothing && return r_pol
+    end
+    return nothing
 end
 
 """
@@ -490,25 +1257,54 @@ function steady_state(
         end
     end
 
-    # Case 4: Unconstrained steady state via pure-Julia Dogleg-TR + exact ForwardDiff Jacobian
+    # Case 4: Unconstrained steady state via Dulmage-Mendelsohn block-triangular solver
+    # (#1051) with monolithic Dogleg-TR fallback
     f_ss! = (F, y) -> residual!(F, ce.kernel, y, y, y, ε0, θ_full)
     j_ss! = (J, y) -> (J .= ForwardDiff.jacobian(yv -> residual(ce.kernel, yv, yv, yv, ε0, θ_full), y); J)
 
-    res = _solve_nonlinear_dogleg(f_ss!, x0; jac! = j_ss!, abstol=tol)
-    if !res.converged
-        # Retry with zeros guess (common for linear deviation models) and safe FD Jacobian
-        res0 = _solve_nonlinear_dogleg(f_ss!, zeros(Float64, ny); abstol=tol)
-        if res0.resnorm < res.resnorm
-            res = res0
+    y_ss = x0
+    rnorm = Inf
+    converged = false
+
+    # When the caller passed an explicit initial_guess for a small model, try local Dogleg
+    # first to preserve branch selection before invoking block-triangular decomposition.
+    if initial_guess !== nothing && ny <= 40
+        res_g = _solve_nonlinear_dogleg(f_ss!, x0; jac! = j_ss!, abstol=tol)
+        if res_g.converged
+            y_ss = res_g.u
+            rnorm = res_g.resnorm
+            converged = true
         end
     end
-    y_ss = res.u
-    rnorm = res.resnorm
+
+    if !converged
+        dm_res = _solve_steady_state_dm(ce, x0, ε0, θ_full, Float64(tol);
+                                        prefer_initial_guess=(initial_guess !== nothing))
+        if dm_res !== nothing
+            y_ss, rnorm = dm_res
+            converged = true
+        end
+    end
+
+    if !converged
+        res = _solve_nonlinear_dogleg(f_ss!, x0; jac! = j_ss!, abstol=tol)
+        if !res.converged
+            # Retry with zeros guess (common for linear deviation models) and safe FD Jacobian
+            res0 = _solve_nonlinear_dogleg(f_ss!, zeros(Float64, ny); abstol=tol)
+            if res0.resnorm < res.resnorm
+                res = res0
+            end
+        end
+        y_ss = res.u
+        rnorm = res.resnorm
+        converged = res.converged
+    end
+
     if validate && (!isfinite(rnorm) || rnorm > SS_RESIDUAL_TOL)
         throw(DSGESolveError(
             "steady_state: numerical solve did not converge for `:$(econ.name)` (‖F‖∞ = $rnorm > $(SS_RESIDUAL_TOL))."))
     end
-    return EconomySteadyState(y_ss, _extract_original_levels(ce, y_ss), θ_free, rnorm, res.converged, econ)
+    return EconomySteadyState(y_ss, _extract_original_levels(ce, y_ss), θ_free, rnorm, converged, econ)
 end
 
 compute_steady_state(econ::Economy; kwargs...) = steady_state(econ; kwargs...)
@@ -1150,6 +1946,21 @@ function solve(
     if _economy_is_multi_block_dag(econ)
         return _multi_block_solve(econ; method=method, ss=ss, kwargs...)
     end
+    # Automatic sticky-information, GE RI, and dispersed-information dispatch
+    if (method === :auto || method === :sticky_info) && _has_sticky_info_spec(econ)
+        if order > 1
+            econ_tr = lower_sticky_truncation(econ; trunc=40)
+            return solve(econ_tr; method=:perturbation, order=order, kwargs...)
+        end
+        return solve_sticky_info(econ, StickyInfo(); ss=ss)
+    end
+    if (method === :auto || method === :ri) && _has_ge_ri_spec(econ)
+        return solve_ge_ri(econ, RationalInattention(; strategic_complementarity=strategic_complementarity,
+                                                     horizon=horizon); ss=ss)
+    end
+    if (method === :auto || method === :dispersed_info) && _has_dispersed_info_spec(econ)
+        return solve_dispersed_info(econ, DispersedInfo(); ss=ss)
+    end
     # Automatic LQG RI dispatch when @optimize + @information Shannon or multi-block Shannon is present
     if (method === :auto || method === :ri) && _has_ri_spec(econ)
         ri = extract_lqg_ri(econ; ss=ss)
@@ -1206,6 +2017,8 @@ parameter expressions, nonlinear inequalities, and complementarity bounds).
 - `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); solved automatically when `nothing`.
 - `n_periods::Int=size(shock_path, 1)`: number of transition periods (defaults to `100` on `RationalInattentionProblem` dispatches).
 - `solver::Union{Nothing,Symbol}=nothing`: nonlinear perfect-foresight backend selector forwarded to `perfect_foresight`.
+- `initial_state=nothing`: optional initial boundary state `y_0` (vector or [`EconomySteadyState`](@ref)) at `t = 0`.
+- `terminal_state=nothing`: optional terminal boundary state `y_{T+1}` (vector or [`EconomySteadyState`](@ref)) at `t = T + 1` for permanent-shift transitions.
 - `omega_path=nothing`: time-varying shadow-cost path on `RationalInattentionProblem` dispatches.
 - `capacity_path=nothing`: time-varying information-capacity path on `RationalInattentionProblem` dispatches.
 - `tol::Real=1e-10`: convergence tolerance forwarded via `kwargs...` to iterative transition solvers (including `RationalInattentionProblem` dispatches).
@@ -1224,6 +2037,8 @@ function transition(
     ss=nothing,
     n_periods::Int=size(shock_path, 1),
     solver::Union{Nothing,Symbol}=nothing,
+    initial_state=nothing,
+    terminal_state=nothing,
     kwargs...,
 )
     if _economy_is_multi_block_dag(econ)
@@ -1235,8 +2050,12 @@ function transition(
     θ_full = Float64.(_build_full_params(ce, ss_use.params))
     cons = _constraints_to_dsge(ce, θ_full; include_complementarity_as_bound=true)
     sp = shock_path isa AbstractVector ? reshape(Float64.(shock_path), :, 1) : Matrix{Float64}(shock_path)
+    y_init_arg = initial_state isa EconomySteadyState ? initial_state.values : initial_state
+    y_term_arg = terminal_state isa EconomySteadyState ? terminal_state.values : terminal_state
     return perfect_foresight(spec; n_periods=n_periods, shock_path=sp,
-                             constraints=cons, solver=solver, kwargs...)
+                             constraints=cons, solver=solver,
+                             initial_state=y_init_arg, terminal_state=y_term_arg,
+                             kwargs...)
 end
 
 """
@@ -1358,6 +2177,7 @@ function vfi_solver(
     consumption=nothing,
     controls=nothing,
     transition=nothing,
+    outcome=nothing,
     constraints=nothing,
     kwargs...,
 )
@@ -1374,6 +2194,7 @@ function vfi_solver(
     β_val = beta
     ctrl_list = controls
     trans_fn = transition
+    out_fn = outcome
     cons_use = constraints === nothing ? _constraints_to_dsge(ce, θ_full; include_complementarity_as_bound=true) : constraints
 
     if ce.optimize !== nothing
@@ -1392,12 +2213,24 @@ function vfi_solver(
                                   n_endog=length(ce.endog), n_exog=length(ce.exog),
                                   n_params=length(ce.param_index))
             θ_c = copy(θ_full)
-            u_fn = (y, y_lag, ε, _θ) -> residual(k_flow, y, y_lag, y, ε, θ_c)[1]
+            n_regs_u = k_flow.n_regs
+            u_fn = (y, y_lag, ε, _θ) -> begin
+                F_u = Vector{Float64}(undef, 1)
+                regs_u = Vector{Float64}(undef, n_regs_u)
+                try
+                    residual!(F_u, k_flow, y, y_lag, y, ε, θ_c; regs=regs_u)
+                    return F_u[1]
+                catch e
+                    (e isa DomainError || e isa InexactError) && return -Inf
+                    rethrow(e)
+                end
+            end
         end
 
         ld = linearize(spec)
         state_idx, _ = _state_control_indices(ld)
         state_set = Set{Int}(state_idx)
+        part = _partition_state_indices(spec, ld, state_idx)
 
         if ctrl_list === nothing
             non_state_choices = Symbol[c for c in opt.choices if !(ce.endog_index[c] in state_set)]
@@ -1405,46 +2238,245 @@ function vfi_solver(
         end
 
         if trans_fn === nothing
-            # Direct Bellman transition from non-FOC structural equations (zero Euler-deletion hack)
+            # Direct Bellman transition from non-FOC structural equations with exact TapeKernel AD
+            # Newton (+ AD Dogleg fallback), convergence check, and post-shock (k_{t-1}, a_t)
+            # exogenous state timing (#1059, #1060).
             eqs_ir = ce.lowered_ir.blocks[1].equations
-            keep_eqs = EquationIR[eq for eq in eqs_ir if !(eq.label in ce.foc_labels) && !eq.auxiliary]
+            keep_eq_indices = Int[i for (i, eq) in enumerate(eqs_ir) if !(eq.label in ce.foc_labels) && !eq.auxiliary]
+            keep_eqs = EquationIR[eqs_ir[i] for i in keep_eq_indices]
             ctrl_idx = Int[ce.endog_index[c] for c in ctrl_list]
             ctrl_set = Set{Int}(ctrl_idx)
             free_idx = Int[i for i in eachindex(ce.endog) if !ce.is_auxiliary[i] && !(i in ctrl_set)]
+
             if length(keep_eqs) == length(free_idx) && !isempty(keep_eqs)
-                k_tr = compile_tape(
-                    SymExpr[residual_expr(eq) for eq in keep_eqs],
-                    ce.endog_index, ce.exog_index, ce.param_index;
-                    n_endog=length(ce.endog), n_exog=length(ce.exog),
-                    n_params=length(ce.param_index),
-                )
+                if any(i -> any(@view ce.sparsity.S_lead[i, :]), keep_eq_indices)
+                    @warn "vfi_solver(::Economy): non-FOC transition equation(s) contain forward-looking " *
+                          "lead variables (approximated at y_lead = y); pass an explicit `transition=` " *
+                          "or use `pfi_solver` for forward-looking transitions."
+                end
+
+                # Pure thread-safe TapeKernel AD Newton helper with AD Dogleg fallback
+                function _solve_sub_ad!(k_sub::TapeKernel, y_cur::Vector{Float64},
+                                        y_lag::Vector{Float64}, ε_eff::Vector{Float64},
+                                        θ_c::Vector{Float64}, fr_idx::Vector{Int})
+                    nf = length(fr_idx)
+                    nf == 0 && return true
+                    ny = length(y_cur)
+                    F = Vector{Float64}(undef, nf)
+                    F_try = Vector{Float64}(undef, nf)
+                    regs = Vector{Float64}(undef, k_sub.n_regs)
+                    y_try = copy(y_cur)
+
+                    function _eval_f!(F_out::Vector{Float64}, y_pt::Vector{Float64})
+                        try
+                            residual!(F_out, k_sub, y_pt, y_lag, y_pt, ε_eff, θ_c; regs=regs)
+                            return all(isfinite, F_out)
+                        catch e
+                            (e isa DomainError || e isa InexactError) && return false
+                            rethrow(e)
+                        end
+                    end
+
+                    function _eval_jac(y_pt::Vector{Float64})
+                        xf0 = Float64[y_pt[fi] for fi in fr_idx]
+                        try
+                            J = ForwardDiff.jacobian(xf0) do xf
+                                D = eltype(xf)
+                                yc = Vector{D}(undef, ny)
+                                @inbounds for i in 1:ny
+                                    yc[i] = D(y_pt[i])
+                                end
+                                @inbounds for (j, fi) in enumerate(fr_idx)
+                                    yc[fi] = xf[j]
+                                end
+                                residual(k_sub, yc, y_lag, yc, ε_eff, θ_c)
+                            end
+                            return all(isfinite, J) ? J : nothing
+                        catch e
+                            (e isa DomainError || e isa InexactError) && return nothing
+                            rethrow(e)
+                        end
+                    end
+
+                    if _eval_f!(F, y_cur)
+                        maximum(abs, F) <= 1e-10 && return true
+                        curr_norm = norm(F)
+                        for _ in 1:30
+                            J = _eval_jac(y_cur)
+                            J === nothing && break
+                            delta = if nf == 1
+                                abs(J[1, 1]) > eps(Float64) || break
+                                Float64[-F[1] / J[1, 1]]
+                            else
+                                F_lu = lu(J; check=false)
+                                issuccess(F_lu) ? -(F_lu \ F) : -(qr(J, ColumnNorm()) \ F)
+                            end
+                            all(isfinite, delta) || break
+                            alpha = 1.0
+                            accepted = false
+                            for _ls in 1:10
+                                copyto!(y_try, y_cur)
+                                @inbounds for (j, fi) in enumerate(fr_idx)
+                                    y_try[fi] = y_cur[fi] + alpha * delta[j]
+                                end
+                                if _eval_f!(F_try, y_try)
+                                    t_norm = norm(F_try)
+                                    if isfinite(t_norm) && t_norm < curr_norm
+                                        copyto!(y_cur, y_try)
+                                        copyto!(F, F_try)
+                                        curr_norm = t_norm
+                                        accepted = true
+                                        break
+                                    end
+                                end
+                                alpha *= 0.5
+                            end
+                            accepted || break
+                            maximum(abs, F) <= 1e-10 && return true
+                        end
+                    end
+
+                    # AD-Jacobian Dogleg fallback
+                    x0_f = Float64[y_cur[fi] for fi in fr_idx]
+                    f_sub! = (F_out, xf) -> begin
+                        @inbounds for (k, fi) in enumerate(fr_idx)
+                            y_cur[fi] = xf[k]
+                        end
+                        residual!(F_out, k_sub, y_cur, y_lag, y_cur, ε_eff, θ_c; regs=regs)
+                    end
+                    jac_sub! = (J_out, xf) -> begin
+                        @inbounds for (k, fi) in enumerate(fr_idx)
+                            y_cur[fi] = xf[k]
+                        end
+                        J_ad = _eval_jac(y_cur)
+                        J_ad === nothing && throw(DomainError(xf, "AD Jacobian failed"))
+                        copyto!(J_out, J_ad)
+                    end
+                    res_tr = _solve_nonlinear_dogleg(f_sub!, x0_f; jac! = jac_sub!,
+                                                     abstol=1e-10, maxiters=60)
+                    @inbounds for (k, fi) in enumerate(fr_idx)
+                        y_cur[fi] = res_tr.u[k]
+                    end
+                    return res_tr.converged && all(isfinite, res_tr.u)
+                end
+
                 y_ss_base = copy(ss_use.values)
                 θ_c = copy(θ_full)
                 st_idx_c = copy(state_idx)
                 ct_idx_c = copy(ctrl_idx)
-                fr_idx_c = copy(free_idx)
-                trans_fn = (x, a, ε, _θ) -> begin
-                    y_lag = copy(y_ss_base)
-                    @inbounds for (k, si) in enumerate(st_idx_c)
-                        y_lag[si] = x[k]
-                    end
-                    y_cur = copy(y_ss_base)
-                    @inbounds for (k, ci) in enumerate(ct_idx_c)
-                        y_cur[ci] = a[k]
-                    end
-                    ε_eff = is_id_L ? Float64.(ε) : (L_const * Float64.(ε))
-                    x0_f = y_cur[fr_idx_c]
-                    f_tr! = (F, xf) -> begin
-                        @inbounds for (k, fi) in enumerate(fr_idx_c)
-                            y_cur[fi] = xf[k]
+                n_exog_shk = length(ce.exog)
+                ε_zero_c = zeros(Float64, n_exog_shk)
+
+                can_split = !isempty(part.exog_idx) &&
+                            all(r -> r in keep_eq_indices, part.exog_eq_idx) &&
+                            all(v -> v in free_idx, part.exog_idx) &&
+                            length(keep_eq_indices) > length(part.exog_eq_idx) &&
+                            length(free_idx) > length(part.exog_idx)
+
+                if can_split
+                    exog_eq_set = Set{Int}(part.exog_eq_idx)
+                    exog_var_set = Set{Int}(part.exog_idx)
+                    endo_keep_eqs = EquationIR[eqs_ir[i] for i in keep_eq_indices if !(i in exog_eq_set)]
+                    endo_free_c = Int[i for i in free_idx if !(i in exog_var_set)]
+                    exog_keep_eqs = EquationIR[eqs_ir[i] for i in part.exog_eq_idx]
+                    exog_free_c = copy(part.exog_idx)
+                    endo_pos_c = copy(part.endo_pos)
+                    endo_idx_c = copy(part.endo_idx)
+                    exog_pos_c = copy(part.exog_pos)
+                    exog_idx_c = copy(part.exog_idx)
+
+                    k_endo = compile_tape(
+                        SymExpr[residual_expr(eq) for eq in endo_keep_eqs],
+                        ce.endog_index, ce.exog_index, ce.param_index;
+                        n_endog=length(ce.endog), n_exog=n_exog_shk,
+                        n_params=length(ce.param_index),
+                    )
+                    k_exog = compile_tape(
+                        SymExpr[residual_expr(eq) for eq in exog_keep_eqs],
+                        ce.endog_index, ce.exog_index, ce.param_index;
+                        n_endog=length(ce.endog), n_exog=n_exog_shk,
+                        n_params=length(ce.param_index),
+                    )
+
+                    # Period-t endogenous outcome (k_t given k_{t-1}, realized a_t, control c_t)
+                    if out_fn === nothing
+                        out_fn = (x, a, _θ) -> begin
+                            y_lag = copy(y_ss_base)
+                            y_cur = copy(y_ss_base)
+                            @inbounds for (r, ii) in enumerate(endo_pos_c)
+                                y_lag[endo_idx_c[r]] = x[ii]
+                                y_cur[endo_idx_c[r]] = x[ii]
+                            end
+                            @inbounds for (r, ii) in enumerate(exog_pos_c)
+                                y_cur[exog_idx_c[r]] = x[ii]
+                            end
+                            @inbounds for (k, ci) in enumerate(ct_idx_c)
+                                y_cur[ci] = a[k]
+                            end
+                            ok = _solve_sub_ad!(k_endo, y_cur, y_lag, ε_zero_c, θ_c, endo_free_c)
+                            return ok ? y_cur : fill(NaN, length(y_ss_base))
                         end
-                        residual!(F, k_tr, y_cur, y_lag, y_cur, ε_eff, θ_c)
                     end
-                    res_tr = _solve_nonlinear_dogleg(f_tr!, x0_f; abstol=1e-10, maxiters=80)
-                    @inbounds for (k, fi) in enumerate(fr_idx_c)
-                        y_cur[fi] = res_tr.u[k]
+
+                    trans_fn = (x, a, ε, _θ) -> begin
+                        # Step 1: period-t endogenous state transition k_t(k_{t-1}, a_t, c_t)
+                        y_lag = copy(y_ss_base)
+                        y_cur = copy(y_ss_base)
+                        @inbounds for (r, ii) in enumerate(endo_pos_c)
+                            y_lag[endo_idx_c[r]] = x[ii]
+                            y_cur[endo_idx_c[r]] = x[ii]
+                        end
+                        @inbounds for (r, ii) in enumerate(exog_pos_c)
+                            y_cur[exog_idx_c[r]] = x[ii]
+                        end
+                        @inbounds for (k, ci) in enumerate(ct_idx_c)
+                            y_cur[ci] = a[k]
+                        end
+                        ok_endo = _solve_sub_ad!(k_endo, y_cur, y_lag, ε_zero_c, θ_c, endo_free_c)
+                        ok_endo || return fill(NaN, length(st_idx_c))
+
+                        # Step 2: period-(t+1) exogenous state transition a_{t+1}(a_t, ε_{t+1})
+                        y_lag_ex = copy(y_ss_base)
+                        y_next_ex = copy(y_ss_base)
+                        @inbounds for (r, ii) in enumerate(exog_pos_c)
+                            y_lag_ex[exog_idx_c[r]] = x[ii]
+                            y_next_ex[exog_idx_c[r]] = x[ii]
+                        end
+                        ε_eff = isempty(ε) ? Float64[] : (is_id_L ? Float64.(ε) : (L_const * Float64.(ε)))
+                        ok_exog = _solve_sub_ad!(k_exog, y_next_ex, y_lag_ex, ε_eff, θ_c, exog_free_c)
+                        ok_exog || return fill(NaN, length(st_idx_c))
+
+                        x_next = Vector{Float64}(undef, length(st_idx_c))
+                        @inbounds for (r, ii) in enumerate(endo_pos_c)
+                            x_next[ii] = y_cur[endo_idx_c[r]]
+                        end
+                        @inbounds for (r, ii) in enumerate(exog_pos_c)
+                            x_next[ii] = y_next_ex[exog_idx_c[r]]
+                        end
+                        return x_next
                     end
-                    return y_cur[st_idx_c]
+                else
+                    k_tr = compile_tape(
+                        SymExpr[residual_expr(eq) for eq in keep_eqs],
+                        ce.endog_index, ce.exog_index, ce.param_index;
+                        n_endog=length(ce.endog), n_exog=n_exog_shk,
+                        n_params=length(ce.param_index),
+                    )
+                    fr_idx_c = copy(free_idx)
+                    trans_fn = (x, a, ε, _θ) -> begin
+                        y_lag = copy(y_ss_base)
+                        y_cur = copy(y_ss_base)
+                        @inbounds for (k, si) in enumerate(st_idx_c)
+                            y_lag[si] = x[k]
+                            y_cur[si] = x[k]
+                        end
+                        @inbounds for (k, ci) in enumerate(ct_idx_c)
+                            y_cur[ci] = a[k]
+                        end
+                        ε_eff = isempty(ε) ? Float64[] : (is_id_L ? Float64.(ε) : (L_const * Float64.(ε)))
+                        ok = _solve_sub_ad!(k_tr, y_cur, y_lag, ε_eff, θ_c, fr_idx_c)
+                        return ok ? y_cur[st_idx_c] : fill(NaN, length(st_idx_c))
+                    end
                 end
             end
         end
@@ -1461,6 +2493,7 @@ function vfi_solver(
                       consumption=consumption,
                       controls=ctrl_list,
                       transition=trans_fn,
+                      outcome=out_fn,
                       constraints=cons_use,
                       kwargs...)
 end

@@ -653,7 +653,19 @@ function run_pass(::ScopePortCheckPass, st::_CompileState)
             )
             for c in opt.constraints
         ]
-        st.optimize = OptimizeIR(rdisc, rflow, opt.choices, ropt_cons; info=opt.info)
+        rrec = if opt.recursive === nothing
+            nothing
+        else
+            ez = opt.recursive
+            ez_d = _resolve_symexpr(ez.discount, var_set, shock_set, param_set, info_set;
+                                    timeless=true, params_only=true, ctx="@optimize recursive discount")
+            ez_g = _resolve_symexpr(ez.risk_aversion, var_set, shock_set, param_set, info_set;
+                                    timeless=true, params_only=true, ctx="@optimize recursive gamma")
+            ez_p = _resolve_symexpr(ez.ies, var_set, shock_set, param_set, info_set;
+                                    timeless=true, params_only=true, ctx="@optimize recursive psi")
+            EpsteinZinIR(ez_d, ez_g, ez_p, ez.value_var, ez.ce_var)
+        end
+        st.optimize = OptimizeIR(rdisc, rflow, opt.choices, ropt_cons; info=opt.info, recursive=rrec)
     end
 
     st.original_endog = Symbol[v.name for v in st.variables if !v.auxiliary]
@@ -663,8 +675,14 @@ end
 function run_pass(::OptimizeFOCPass, st::_CompileState)
     st.optimize === nothing && return st
     existing = Set{Symbol}(eq.label for eq in st.equations)
-    res = _derive_optimize_focs(st.optimize, existing)
+    existing_vars = Set{Symbol}(v.name for v in st.variables)
+    res = _derive_optimize_focs(st.optimize, existing, existing_vars)
     append!(st.variables, res.aux_vars)
+    for v in res.aux_vars
+        if !v.auxiliary && !(v.name in st.original_endog)
+            push!(st.original_endog, v.name)
+        end
+    end
     append!(st.equations, res.new_eqs)
     append!(st.constraints, res.forwarded_cons)
     append!(st.foc_labels, res.foc_labels)
@@ -703,6 +721,40 @@ function _lower_expectations_expr!(
     if k === :call
         op = se.val::Symbol
         nargs = length(se.args)
+        # Overflow-free log-normalized certainty-equivalent lowering for 𝔼[X^p]^(1/p)
+        if op === :^ && nargs == 2 && se.args[1].kind === :expect
+            exp_node = se.args[1].val::ExpectationNode
+            inner = se.args[1].args[1]
+            inv_p = se.args[2]
+            if exp_node.info === :full && exp_node.vintage == 0 &&
+               inner.kind === :call && inner.val === :^ && length(inner.args) == 2
+                X_raw = inner.args[1]
+                p_se = inner.args[2]
+                inv_p_s = _simplify_sym(inv_p)
+                p_s = _simplify_sym(p_se)
+                is_recip = (inv_p_s == _simplify_sym(sym_call(:/, sym_const(1.0), p_s))) ||
+                           (inv_p_s == _simplify_sym(sym_call(:^, p_s, sym_const(-1.0)))) ||
+                           (p_s == _simplify_sym(sym_call(:/, sym_const(1.0), inv_p_s))) ||
+                           _is_one_const(_simplify_sym(sym_call(:*, p_s, inv_p_s))) ||
+                           (p_s.kind === :const && inv_p_s.kind === :const &&
+                            abs((p_s.val::Float64) * (inv_p_s.val::Float64) - 1.0) < 1e-12)
+                if is_recip && _has_lead(X_raw)
+                    X_t = _lower_expectations_expr!(X_raw, false, info_map, aux_vars, aux_eqs, exp_aux, counter)
+                    counter[] += 1
+                    idx = counter[]
+                    aux_name = Symbol("__ez_lce_", idx)
+                    push!(aux_vars, VariableDecl(aux_name; auxiliary=true))
+                    ce_rhs = sym_call(:expm1_div,
+                                      sym_call(:-, sym_call(:log, X_t), sym_var(aux_name, 0)),
+                                      p_se)
+                    push!(aux_eqs, EquationIR(Symbol("__eq_", aux_name),
+                                              sym_const(0.0), ce_rhs;
+                                              defines=aux_name, auxiliary=true))
+                    push!(exp_aux, (aux_name, exp_node, X_t))
+                    return sym_call(:exp, sym_var(aux_name, 0))
+                end
+            end
+        end
         if op === :+ || op === :-
             new_args = SymExpr[
                 _lower_expectations_expr!(a, linear_ctx, info_map, aux_vars, aux_eqs, exp_aux, counter)

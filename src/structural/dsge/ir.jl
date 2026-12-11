@@ -195,7 +195,12 @@ function _copy_compiled_spec(spec::_CompiledSpec{T};
                              agents=spec.agents,
                              ir=spec.ir,
                              shock_L=spec.shock_L,
-                             compiled=spec.compiled,
+                             compiled=(equations === spec.equations &&
+                                       residual_fns === spec.residual_fns &&
+                                       endog === spec.endog &&
+                                       exog === spec.exog &&
+                                       param_values === spec.param_values ?
+                                       spec.compiled : nothing),
                              varnames=spec.varnames) where {T<:AbstractFloat}
     n = length(endog)
     if varnames !== nothing && length(varnames) < n

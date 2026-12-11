@@ -58,6 +58,7 @@ const OP_COS         = UInt8(25)
 const OP_TANH        = UInt8(26)
 const OP_SINH        = UInt8(27)
 const OP_COSH        = UInt8(28)
+const OP_EXPM1_DIV   = UInt8(29)
 
 const OP_MAX         = UInt8(30)
 const OP_MIN         = UInt8(31)
@@ -96,7 +97,8 @@ const _SUPPORTED_BINARY_OPS = Dict{Symbol,UInt8}(
     :<=   => OP_LE,
     :>    => OP_GT,
     :>=   => OP_GE,
-    :(==) => OP_EQ,
+    :(==)      => OP_EQ,
+    :expm1_div => OP_EXPM1_DIV,
 )
 
 const _SUPPORTED_TERNARY_OPS = Dict{Symbol,UInt8}(
@@ -374,6 +376,24 @@ end
 # Dual-Safe, Bounds-Validated Evaluation
 # =============================================================================
 
+@inline _primal_float(x::ForwardDiff.Dual) = _primal_float(ForwardDiff.value(x))
+@inline _primal_float(x::Real) = Float64(x)
+
+@inline function _expm1_div(x::T, p::T) where {T<:Real}
+    u = p * x
+    if abs(_primal_float(u)) < 1e-4
+        c6 = one(T) / T(7)
+        c5 = (one(T) + u * c6) / T(6)
+        c4 = (one(T) + u * c5) / T(5)
+        c3 = (one(T) + u * c4) / T(4)
+        c2 = (one(T) + u * c3) / T(3)
+        c1 = (one(T) + u * c2) / T(2)
+        return x * (one(T) + u * c1)
+    else
+        return expm1(u) / p
+    end
+end
+
 @inline function _exec_tape_op!(
     regs::AbstractVector{T},
     op::TapeOp,
@@ -429,6 +449,8 @@ end
         regs[op.dst] = sinh(regs[op.arg1])
     elseif code == OP_COSH
         regs[op.dst] = cosh(regs[op.arg1])
+    elseif code == OP_EXPM1_DIV
+        regs[op.dst] = _expm1_div(regs[op.arg1], regs[op.arg2])
     elseif code == OP_MAX
         regs[op.dst] = max(regs[op.arg1], regs[op.arg2])
     elseif code == OP_MIN

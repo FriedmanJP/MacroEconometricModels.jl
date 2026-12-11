@@ -192,4 +192,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [Linear-Quadratic-Gaussian Attention](@ref lqg_rational_inattention), [Dynamic Rational Inattention](@ref dynamic_attention), [ABCD Representation and Invertibility](@ref abcd_invertibility), [Multi-Model Robust Counterfactuals](@ref model_bank_counterfactuals), [Structural Macroeconomics API](@ref api_structural).
+**See also:** [Linear-Quadratic-Gaussian Attention](@ref lqg_rational_inattention), [Dynamic Rational Inattention](@ref dynamic_attention), [Sticky-Information Dynamics](@ref sticky_information), [Dispersed-Information Equilibrium](@ref dispersed_information), [ABCD Representation and Invertibility](@ref abcd_invertibility), [Multi-Model Robust Counterfactuals](@ref model_bank_counterfactuals), [Structural Macroeconomics API](@ref api_structural).

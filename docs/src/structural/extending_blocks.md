@@ -43,7 +43,7 @@ where:
 - ``H_U`` and ``H_Z`` are the accumulated total sequence-space Jacobians of market-clearing targets with respect to unknowns and shocks along the validated block DAG,
 - ``G_U`` is the linear general-equilibrium impulse-response operator returned by `economy_ssj_jacobian` and embedded inside `solve(econ, SSJ(...))`.
 
-For blocks that compute analytical or fake-news Jacobians faster than central differences, override `MacroEconometricModels.block_jacobian` directly and include `HasFakeNewsSSJ()` in `block_capabilities`. Conversely, if a block contains non-differentiable discrete-choice kinks [iskhakov_etal2017](@cite), advertise only `(HasMITTransition(),)`: `steady_state` and `transition` continue to work while `solve(econ, SSJ())` raises a `SpecificationError`.
+For blocks that compute analytical or fake-news Jacobians faster than central differences, override `MacroEconometricModels.block_jacobian` directly and include `HasFakeNewsSSJ()` in `block_capabilities`. Conversely, if a block contains non-differentiable discrete-choice kinks [iskhakov_etal2017](@cite), advertise only `(HasMITTransition(),)`: `steady_state` and `transition` continue to work while `solve(econ, SSJ())` raises a `SpecificationError`. For a full built-in open-world `AbstractBlock` plug-in advertising `(HasMITTransition(), HasGlobalVFI())`, see `EndogenousPricingBlock` in [Sovereign Default Pricing](@ref sovereign_default).
 
 ### General-Equilibrium Plug-In
 
@@ -318,4 +318,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [Macro Modeling Language](@ref dsl_overview), [Idiosyncratic Agent Problems](@ref idiosyncratic_agent_blocks), [Sequence-Space General Equilibrium](@ref sequence_space_jacobian), [Continuous-Time HJB-KFE Economies](@ref continuous_time_ha), [Linear-Quadratic-Gaussian Attention](@ref lqg_rational_inattention), [Structural Macroeconomics API](@ref api_structural).
+**See also:** [Macro Modeling Language](@ref dsl_overview), [Idiosyncratic Agent Problems](@ref idiosyncratic_agent_blocks), [Sequence-Space General Equilibrium](@ref sequence_space_jacobian), [Labor Search Economies](@ref search_matching_labor), [Sovereign Default Pricing](@ref sovereign_default), [Continuous-Time HJB-KFE Economies](@ref continuous_time_ha), [Linear-Quadratic-Gaussian Attention](@ref lqg_rational_inattention), [Structural Macroeconomics API](@ref api_structural).

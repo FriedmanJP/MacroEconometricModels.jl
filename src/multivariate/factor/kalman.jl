@@ -146,7 +146,8 @@ function _kalman_smoother_dfm(Y::AbstractMatrix{T}, Λ::AbstractMatrix{T}, A::Ve
     # Kernel outputs are time-last [:,:,t]; transpose them back to the EM's time-first [t,:,:]
     # layout at the wrapper boundary so `_em_mstep` is unchanged.
     store = KalmanFilterStore{T}(state_dim, T_obs)
-    loglik = _kalman_filter!(store, permutedims(Y), Z, T_mat, Q, Matrix{T}(H);
+    H_arg = H isa Diagonal ? H : Matrix{T}(H)
+    loglik = _kalman_filter!(store, permutedims(Y), Z, T_mat, Q, H_arg;
                              a0=a0, P0=P0, scalar=false)
     a_sm, P_sm, Plag = _rts_smoother(store, T_mat; nlag=1)
 

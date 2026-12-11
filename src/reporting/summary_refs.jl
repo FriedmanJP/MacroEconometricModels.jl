@@ -817,6 +817,17 @@ refs(io::IO, ::DSGEVARPosterior; kw...) = refs(io, _TYPE_REFS[:DSGEVARPosterior]
 # --- Wave-6 v1.1.0 (#923) ---
 refs(io::IO, ::SteadyStateKalman; kw...) = refs(io, _TYPE_REFS[:SteadyStateKalman]; kw...)
 
+# --- Structural Macroeconomics Extensions (Epstein-Zin, Sticky/Dispersed Info, Sovereign Default) ---
+refs(io::IO, ::StochasticSteadyState; kw...) = refs(io, _TYPE_REFS[:StochasticSteadyState]; kw...)
+refs(io::IO, ::AssetPricingMoments; kw...) = refs(io, _TYPE_REFS[:AssetPricingMoments]; kw...)
+refs(io::IO, ::StickyInfoSolution; kw...) = refs(io, _TYPE_REFS[:StickyInfoSolution]; kw...)
+refs(io::IO, ::GERISolution; kw...) = refs(io, _TYPE_REFS[:GERISolution]; kw...)
+refs(io::IO, ::DispersedInfoSolution; kw...) = refs(io, _TYPE_REFS[:DispersedInfoSolution]; kw...)
+refs(io::IO, ::SovereignDefaultSolution; kw...) = refs(io, _TYPE_REFS[:SovereignDefaultSolution]; kw...)
+refs(io::IO, ::SovereignMoments; kw...) = refs(io, _TYPE_REFS[:SovereignMoments]; kw...)
+refs(io::IO, ::DebtLafferCurve; kw...) = refs(io, _TYPE_REFS[:DebtLafferCurve]; kw...)
+refs(io::IO, ::SovereignEventStudy; kw...) = refs(io, _TYPE_REFS[:SovereignEventStudy]; kw...)
+
 # --- Convenience: stdout fallback ---
 # One-arg form prints to stdout (matching report()), so bare `refs(m)` in the
 # REPL or Documenter @example renders the bibliography rather than an escaped
