@@ -29,7 +29,7 @@ jobs:
   docs:
     name: Docs Build, Lint & Deploy (Julia 1.13+)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
       OPENBLAS_NUM_THREADS: "1"

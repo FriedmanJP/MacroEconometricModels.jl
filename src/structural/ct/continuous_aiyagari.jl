@@ -337,14 +337,37 @@ function _ct_policy_and_generator(m::CTAiyagari{T}, v::AbstractMatrix{T}, r::T, 
         off = (j - 1) * I
         wzj = w * z[j]
         for i in 1:I
-            dVf = i < I ? (v[i+1, j] - v[i, j]) * inv_da : _ct_uprime(max(wzj + r * a[I], T(1e-10)), σ)
-            dVb = i > 1 ? (v[i, j] - v[i-1, j]) * inv_da : _ct_uprime(max(wzj + r * a[1], T(1e-10)), σ)
-            cf = _ct_uprime_inv(max(dVf, T(1e-12)), σ)
-            cb = _ct_uprime_inv(max(dVb, T(1e-12)), σ)
             c0 = wzj + r * a[i]
-            sf = c0 - cf; sb = c0 - cb
+            if i < I
+                dVf = (v[i+1, j] - v[i, j]) * inv_da
+                cf = _ct_uprime_inv(max(dVf, T(1e-12)), σ)
+                sf = c0 - cf
+            else
+                dVf = _ct_uprime(max(c0, T(1e-10)), σ)
+                cf = max(c0, T(1e-10))
+                sf = zero(T)
+            end
+            if i > 1
+                dVb = (v[i, j] - v[i-1, j]) * inv_da
+                cb = _ct_uprime_inv(max(dVb, T(1e-12)), σ)
+                sb = c0 - cb
+            else
+                dVb = _ct_uprime(max(c0, T(1e-10)), σ)
+                cb = max(c0, T(1e-10))
+                sb = zero(T)
+            end
             If = sf > zero(T); Ib = sb < zero(T)
-            If && Ib && (Ib = false)
+            if If && Ib
+                # Achdou et al. (2022) Online Appendix eq. (A.6): break upwind ties by
+                # maximizing the Hamiltonian H(c) = u(c) + v_a * (c0 - c).
+                Hf = _ct_u(max(cf, T(1e-10)), σ) + dVf * sf
+                Hb = _ct_u(max(cb, T(1e-10)), σ) + dVb * sb
+                if Hf >= Hb
+                    Ib = false
+                else
+                    If = false
+                end
+            end
             I0 = !(If || Ib)
             ci = max(cf * If + cb * Ib + c0 * I0, T(1e-10))
             c[i, j] = ci
