@@ -140,7 +140,7 @@ end
 
 """
     _vfi_solve(ip, grid, income, prices; max_iter=1000, tol=1e-8, howard_steps=20,
-               init_value=nothing, init_policy=nothing)
+               monotone=false, init_value=nothing, init_policy=nothing)
         -> (V, c_policy, a_policy, converged)
 
 Solve a one-asset household savings problem via Value Function Iteration with
@@ -152,13 +152,15 @@ matrices on the exogenous asset grid.
 # Algorithm
 1. Initialize value function: `V[i,j] = u(coh * 0.5) / (1 - beta)`.
 2. Each iteration:
-   a. **Maximize**: discrete search over the savings grid (global, so
-      non-convex payoffs stay well-defined), then golden-section refine
-      between neighboring nodes so `a'` is continuous. Continuation is
-      linearly interpolated. Labor (GHH composite or separable hours)
-      enters through [`_vfi_flow`](@ref).
-   b. **Howard steps**: Fix the (continuous) policy, iterate the value
-      function forward `howard_steps` times.
+   a. **Maximize**: discrete search over the savings grid (global by default so
+      non-convex payoffs, discrete choices, and adjustment costs never miss a
+      downward jump; opt-in monotonicity pruning via `monotone=true`), then
+      golden-section refine between neighboring nodes so `a'` is continuous.
+      Continuation is linearly interpolated. Labor (GHH composite or separable
+      hours) enters through [`_vfi_flow`](@ref).
+   b. **Howard steps**: Precompute flow utility and interpolation brackets once
+      for the fixed continuous policy, then iterate `V` forward `howard_steps`
+      times via BLAS `EV = V * Pi'`.
 3. Convergence: `max|V_new - V_old| < tol`.
 4. Return value function, consumption policy, and savings policy.
 
@@ -170,11 +172,13 @@ matrices on the exogenous asset grid.
 - `max_iter::Int` — maximum number of VFI iterations (default 1000)
 - `tol::T` — convergence tolerance on the sup-norm of value function changes (default 1e-8)
 - `howard_steps::Int` — number of Howard policy-evaluation steps per iteration (default 20)
+- `monotone::Bool` — restrict discrete scan to `a'(a_i) >= a'(a_{i-1})` (default `false`; set `true` only on known convex/monotone problems)
 """
 function _vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
                      income::IncomeProcess{T}, prices::Dict{Symbol,T};
                      max_iter::Int=1000, tol::T=T(1e-8),
                      howard_steps::Int=20,
+                     monotone::Bool=false,
                      init_value::Union{Nothing,AbstractMatrix{T}}=nothing,
                      init_policy::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
     ip.n_asset_dims == 1 || throw(ArgumentError(
@@ -234,21 +238,17 @@ function _vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
 
     # Buffers
     V_new = zeros(T, n_a, n_e)
+    u_howard = zeros(T, n_a, n_e)
+    idx_howard = ones(Int, n_a, n_e)
+    wgt_howard = zeros(T, n_a, n_e)
+    Pi_t = Matrix{T}(Pi')
     converged = false
     final_iter = 0
 
     for iter in 1:max_iter
         final_iter = iter
-        # Compute expected continuation value
-        for j in 1:n_e
-            for i in 1:n_a
-                ev = zero(T)
-                for jp in 1:n_e
-                    ev += Pi[j, jp] * V[i, jp]
-                end
-                EV[i, j] = ev
-            end
-        end
+        # Compute expected continuation value: EV = V * Pi' (BLAS GEMM; #1059)
+        mul!(EV, V, Pi_t)
 
         # ── Maximization step ─────────────────────────────────────────────
         _parallel_for(n_e; greedy=true) do j
@@ -260,9 +260,10 @@ function _vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
                 e_j = e_vals[j]
                 hi_feas = _vfi_a_hi(ip, prices, a_i, e_j, a_min, a_grid[end])
 
-                # Discrete global scan; start at the previous row's index
-                # (monotonicity) so non-convex payoffs still see the best node.
-                lo = i > 1 ? pol_idx[i-1, j] : 1
+                # Monotonicity pruning is opt-in (`monotone=true`) so non-convex
+                # problems, discrete choices, and adjustment costs always run a full
+                # global scan (#1060).
+                lo = (monotone && i > 1) ? pol_idx[i-1, j] : 1
                 for k in lo:n_a
                     u_flow, _ = _vfi_flow(ip, prices, a_i, e_j, a_grid[k])
                     if !isfinite(u_flow)
@@ -313,28 +314,40 @@ function _vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
             end
         end
 
-        # ── Howard improvement steps ──────────────────────────────────────
-        # Fix the continuous policy and iterate V without re-optimizing.
-        for _h in 1:howard_steps
-            for j in 1:n_e
-                for i in 1:n_a
-                    ev = zero(T)
-                    for jp in 1:n_e
-                        ev += Pi[j, jp] * V_new[i, jp]
+        # ── Howard improvement steps (#1059) ──────────────────────────────
+        # Precompute flow utility and linear-interpolation brackets ONCE for the
+        # fixed continuous policy before iterating V forward `howard_steps` times.
+        if howard_steps > 0
+            _parallel_for(n_e) do j
+                e_j = e_vals[j]
+                @inbounds for i in 1:n_a
+                    ap = a_choice[i, j]
+                    uf, _ = _vfi_flow(ip, prices, a_grid[i], e_j, ap)
+                    u_howard[i, j] = isfinite(uf) ? uf : u(T(1e-10))
+                    if ap <= a_grid[1]
+                        idx_howard[i, j] = 1
+                        wgt_howard[i, j] = zero(T)
+                    elseif ap >= a_grid[n_a]
+                        idx_howard[i, j] = max(n_a - 1, 1)
+                        wgt_howard[i, j] = n_a > 1 ? one(T) : zero(T)
+                    else
+                        k = clamp(searchsortedlast(a_grid, ap), 1, max(n_a - 1, 1))
+                        idx_howard[i, j] = k
+                        den = a_grid[k + 1] - a_grid[k]
+                        wgt_howard[i, j] = den > zero(T) ? (ap - a_grid[k]) / den : zero(T)
                     end
-                    EV[i, j] = ev
                 end
             end
 
-            _parallel_for(n_e) do j
-                ev_j = view(EV, :, j)
-                for i in 1:n_a
-                    ap = a_choice[i, j]
-                    u_flow, _ = _vfi_flow(ip, prices, a_grid[i], e_vals[j], ap)
-                    if !isfinite(u_flow)
-                        u_flow = u(T(1e-10))
+            for _h in 1:howard_steps
+                mul!(EV, V_new, Pi_t)
+                _parallel_for(n_e) do j
+                    @inbounds for i in 1:n_a
+                        k = idx_howard[i, j]
+                        w = wgt_howard[i, j]
+                        ev_ap = n_a > 1 ? ((one(T) - w) * EV[k, j] + w * EV[k + 1, j]) : EV[1, j]
+                        V_new[i, j] = u_howard[i, j] + beta * ev_ap
                     end
-                    V_new[i, j] = u_flow + beta * _linear_interp(a_grid, ev_j, ap)
                 end
             end
         end
@@ -393,25 +406,44 @@ function _policy_value_fn(c_pol::AbstractMatrix{T}, a_pol::AbstractMatrix{T},
     n_e = length(income.states)
     beta = ip.beta
     u = ip.utility
-    Pi = income.transition
+    Pi_t = Matrix{T}(income.transition')
 
+    u_pol = zeros(T, n_a, n_e)
+    idx_pol = ones(Int, n_a, n_e)
+    wgt_pol = zeros(T, n_a, n_e)
     V = zeros(T, n_a, n_e)
-    for j in 1:n_e
+    inv_1mb = inv(one(T) - beta)
+    @inbounds for j in 1:n_e
         for i in 1:n_a
-            V[i, j] = u(max(c_pol[i, j], T(1e-10))) / (one(T) - beta)
+            uf = u(max(c_pol[i, j], T(1e-10)))
+            u_pol[i, j] = uf
+            V[i, j] = uf * inv_1mb
+            ap = a_pol[i, j]
+            if ap <= a_grid[1]
+                idx_pol[i, j] = 1
+                wgt_pol[i, j] = zero(T)
+            elseif ap >= a_grid[n_a]
+                idx_pol[i, j] = max(n_a - 1, 1)
+                wgt_pol[i, j] = n_a > 1 ? one(T) : zero(T)
+            else
+                k = clamp(searchsortedlast(a_grid, ap), 1, max(n_a - 1, 1))
+                idx_pol[i, j] = k
+                den = a_grid[k + 1] - a_grid[k]
+                wgt_pol[i, j] = den > zero(T) ? (ap - a_grid[k]) / den : zero(T)
+            end
         end
     end
+    EV = zeros(T, n_a, n_e)
     V_new = similar(V)
     for _ in 1:max_iter
+        mul!(EV, V, Pi_t)
         max_diff = zero(T)
-        for j in 1:n_e
+        @inbounds for j in 1:n_e
             for i in 1:n_a
-                ev = zero(T)
-                ap = a_pol[i, j]
-                for jp in 1:n_e
-                    ev += Pi[j, jp] * _linear_interp(a_grid, view(V, :, jp), ap)
-                end
-                V_new[i, j] = u(max(c_pol[i, j], T(1e-10))) + beta * ev
+                k = idx_pol[i, j]
+                w = wgt_pol[i, j]
+                ev = n_a > 1 ? ((one(T) - w) * EV[k, j] + w * EV[k + 1, j]) : EV[1, j]
+                V_new[i, j] = u_pol[i, j] + beta * ev
                 d = abs(V_new[i, j] - V[i, j])
                 if !isfinite(d)
                     max_diff = T(Inf)
@@ -495,19 +527,18 @@ function _two_asset_vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
 
     EV = zeros(T, n_b, n_a, n_e)
     V_new = zeros(T, n_b, n_a, n_e)
+    u_howard2 = zeros(T, n_b, n_a, n_e)
+    kb_howard2 = ones(Int, n_b, n_a, n_e)
+    wb_howard2 = zeros(T, n_b, n_a, n_e)
+    Pi_t = Matrix{T}(Pi')
+    n_ba = n_b * n_a
     converged = false
     final_iter = 0
     final_resid = T(Inf)
 
     for iter in 1:max_iter
         final_iter = iter
-        fill!(EV, zero(T))
-        for je in 1:n_e, jep in 1:n_e
-            wgt = Pi[je, jep]
-            @inbounds for ia in 1:n_a, ib in 1:n_b
-                EV[ib, ia, je] += wgt * V[ib, ia, jep]
-            end
-        end
+        mul!(reshape(EV, n_ba, n_e), reshape(V, n_ba, n_e), Pi_t)
 
         n_ae = n_a * n_e
         _parallel_for(n_ae; greedy=true) do idx
@@ -542,11 +573,20 @@ function _two_asset_vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
                     end
                 end
                 if best == NEG
-                    resources = coh
-                    best_c = max(resources - b_min, T(1e-10))
-                    best_bp = b_min
+                    # Infeasible fallback: pick lowest total deposit+adjustment cost
+                    # node (respecting chi_tab and b_min instead of assuming ia is free; #1060)
                     best_iap = ia
-                    best = u(best_c) + beta * EV[1, ia, je]
+                    min_cost = d_tab[ia, ia] + chi_tab[ia, ia]
+                    for iap in 1:n_a
+                        ctry = d_tab[iap, ia] + chi_tab[iap, ia]
+                        if ctry < min_cost
+                            min_cost = ctry
+                            best_iap = iap
+                        end
+                    end
+                    best_bp = clamp(b_min, b_grid[1], b_grid[end])
+                    best_c = max(coh - best_bp - min_cost, T(1e-10))
+                    best = u(best_c) + beta * _linear_interp(b_grid, view(EV, :, best_iap, je), best_bp)
                 end
                 V_new[ib, ia, je] = best
                 iap_opt[ib, ia, je] = best_iap
@@ -555,22 +595,40 @@ function _two_asset_vfi_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
             end
         end
 
-        for _h in 1:howard_steps
-            fill!(EV, zero(T))
-            for je in 1:n_e, jep in 1:n_e
-                wgt = Pi[je, jep]
-                @inbounds for ia in 1:n_a, ib in 1:n_b
-                    EV[ib, ia, je] += wgt * V_new[ib, ia, jep]
-                end
-            end
+        if howard_steps > 0
+            # Precompute flow utility and liquid-grid interpolation brackets once (#1059)
             _parallel_for(n_ae) do idx
                 je = (idx - 1) ÷ n_a + 1
                 ia = (idx - 1) % n_a + 1
                 @inbounds for ib in 1:n_b
-                    iap = iap_opt[ib, ia, je]
+                    u_howard2[ib, ia, je] = u(max(c_opt[ib, ia, je], T(1e-10)))
                     bp = b_opt[ib, ia, je]
-                    V_new[ib, ia, je] = u(max(c_opt[ib, ia, je], T(1e-10))) +
-                        beta * _linear_interp(b_grid, view(EV, :, iap, je), bp)
+                    if bp <= b_grid[1]
+                        kb_howard2[ib, ia, je] = 1
+                        wb_howard2[ib, ia, je] = zero(T)
+                    elseif bp >= b_grid[n_b]
+                        kb_howard2[ib, ia, je] = max(n_b - 1, 1)
+                        wb_howard2[ib, ia, je] = n_b > 1 ? one(T) : zero(T)
+                    else
+                        k = clamp(searchsortedlast(b_grid, bp), 1, max(n_b - 1, 1))
+                        kb_howard2[ib, ia, je] = k
+                        den = b_grid[k + 1] - b_grid[k]
+                        wb_howard2[ib, ia, je] = den > zero(T) ? (bp - b_grid[k]) / den : zero(T)
+                    end
+                end
+            end
+            for _h in 1:howard_steps
+                mul!(reshape(EV, n_ba, n_e), reshape(V_new, n_ba, n_e), Pi_t)
+                _parallel_for(n_ae) do idx
+                    je = (idx - 1) ÷ n_a + 1
+                    ia = (idx - 1) % n_a + 1
+                    @inbounds for ib in 1:n_b
+                        iap = iap_opt[ib, ia, je]
+                        k = kb_howard2[ib, ia, je]
+                        w = wb_howard2[ib, ia, je]
+                        ev_bp = n_b > 1 ? ((one(T) - w) * EV[k, iap, je] + w * EV[k + 1, iap, je]) : EV[1, iap, je]
+                        V_new[ib, ia, je] = u_howard2[ib, ia, je] + beta * ev_bp
+                    end
                 end
             end
         end

@@ -2175,6 +2175,7 @@ function vfi_solver(
     consumption=nothing,
     controls=nothing,
     transition=nothing,
+    outcome=nothing,
     constraints=nothing,
     kwargs...,
 )
@@ -2191,6 +2192,7 @@ function vfi_solver(
     β_val = beta
     ctrl_list = controls
     trans_fn = transition
+    out_fn = outcome
     cons_use = constraints === nothing ? _constraints_to_dsge(ce, θ_full; include_complementarity_as_bound=true) : constraints
 
     if ce.optimize !== nothing
@@ -2209,12 +2211,24 @@ function vfi_solver(
                                   n_endog=length(ce.endog), n_exog=length(ce.exog),
                                   n_params=length(ce.param_index))
             θ_c = copy(θ_full)
-            u_fn = (y, y_lag, ε, _θ) -> residual(k_flow, y, y_lag, y, ε, θ_c)[1]
+            n_regs_u = k_flow.n_regs
+            u_fn = (y, y_lag, ε, _θ) -> begin
+                F_u = Vector{Float64}(undef, 1)
+                regs_u = Vector{Float64}(undef, n_regs_u)
+                try
+                    residual!(F_u, k_flow, y, y_lag, y, ε, θ_c; regs=regs_u)
+                    return F_u[1]
+                catch e
+                    (e isa DomainError || e isa InexactError) && return -Inf
+                    rethrow(e)
+                end
+            end
         end
 
         ld = linearize(spec)
         state_idx, _ = _state_control_indices(ld)
         state_set = Set{Int}(state_idx)
+        part = _partition_state_indices(spec, ld, state_idx)
 
         if ctrl_list === nothing
             non_state_choices = Symbol[c for c in opt.choices if !(ce.endog_index[c] in state_set)]
@@ -2222,46 +2236,245 @@ function vfi_solver(
         end
 
         if trans_fn === nothing
-            # Direct Bellman transition from non-FOC structural equations (zero Euler-deletion hack)
+            # Direct Bellman transition from non-FOC structural equations with exact TapeKernel AD
+            # Newton (+ AD Dogleg fallback), convergence check, and post-shock (k_{t-1}, a_t)
+            # exogenous state timing (#1059, #1060).
             eqs_ir = ce.lowered_ir.blocks[1].equations
-            keep_eqs = EquationIR[eq for eq in eqs_ir if !(eq.label in ce.foc_labels) && !eq.auxiliary]
+            keep_eq_indices = Int[i for (i, eq) in enumerate(eqs_ir) if !(eq.label in ce.foc_labels) && !eq.auxiliary]
+            keep_eqs = EquationIR[eqs_ir[i] for i in keep_eq_indices]
             ctrl_idx = Int[ce.endog_index[c] for c in ctrl_list]
             ctrl_set = Set{Int}(ctrl_idx)
             free_idx = Int[i for i in eachindex(ce.endog) if !ce.is_auxiliary[i] && !(i in ctrl_set)]
+
             if length(keep_eqs) == length(free_idx) && !isempty(keep_eqs)
-                k_tr = compile_tape(
-                    SymExpr[residual_expr(eq) for eq in keep_eqs],
-                    ce.endog_index, ce.exog_index, ce.param_index;
-                    n_endog=length(ce.endog), n_exog=length(ce.exog),
-                    n_params=length(ce.param_index),
-                )
+                if any(i -> any(@view ce.sparsity.S_lead[i, :]), keep_eq_indices)
+                    @warn "vfi_solver(::Economy): non-FOC transition equation(s) contain forward-looking " *
+                          "lead variables (approximated at y_lead = y); pass an explicit `transition=` " *
+                          "or use `pfi_solver` for forward-looking transitions."
+                end
+
+                # Pure thread-safe TapeKernel AD Newton helper with AD Dogleg fallback
+                function _solve_sub_ad!(k_sub::TapeKernel, y_cur::Vector{Float64},
+                                        y_lag::Vector{Float64}, ε_eff::Vector{Float64},
+                                        θ_c::Vector{Float64}, fr_idx::Vector{Int})
+                    nf = length(fr_idx)
+                    nf == 0 && return true
+                    ny = length(y_cur)
+                    F = Vector{Float64}(undef, nf)
+                    F_try = Vector{Float64}(undef, nf)
+                    regs = Vector{Float64}(undef, k_sub.n_regs)
+                    y_try = copy(y_cur)
+
+                    function _eval_f!(F_out::Vector{Float64}, y_pt::Vector{Float64})
+                        try
+                            residual!(F_out, k_sub, y_pt, y_lag, y_pt, ε_eff, θ_c; regs=regs)
+                            return all(isfinite, F_out)
+                        catch e
+                            (e isa DomainError || e isa InexactError) && return false
+                            rethrow(e)
+                        end
+                    end
+
+                    function _eval_jac(y_pt::Vector{Float64})
+                        xf0 = Float64[y_pt[fi] for fi in fr_idx]
+                        try
+                            J = ForwardDiff.jacobian(xf0) do xf
+                                D = eltype(xf)
+                                yc = Vector{D}(undef, ny)
+                                @inbounds for i in 1:ny
+                                    yc[i] = D(y_pt[i])
+                                end
+                                @inbounds for (j, fi) in enumerate(fr_idx)
+                                    yc[fi] = xf[j]
+                                end
+                                residual(k_sub, yc, y_lag, yc, ε_eff, θ_c)
+                            end
+                            return all(isfinite, J) ? J : nothing
+                        catch e
+                            (e isa DomainError || e isa InexactError) && return nothing
+                            rethrow(e)
+                        end
+                    end
+
+                    if _eval_f!(F, y_cur)
+                        maximum(abs, F) <= 1e-10 && return true
+                        curr_norm = norm(F)
+                        for _ in 1:30
+                            J = _eval_jac(y_cur)
+                            J === nothing && break
+                            delta = if nf == 1
+                                abs(J[1, 1]) > eps(Float64) || break
+                                Float64[-F[1] / J[1, 1]]
+                            else
+                                F_lu = lu(J; check=false)
+                                issuccess(F_lu) ? -(F_lu \ F) : -(qr(J, ColumnNorm()) \ F)
+                            end
+                            all(isfinite, delta) || break
+                            alpha = 1.0
+                            accepted = false
+                            for _ls in 1:10
+                                copyto!(y_try, y_cur)
+                                @inbounds for (j, fi) in enumerate(fr_idx)
+                                    y_try[fi] = y_cur[fi] + alpha * delta[j]
+                                end
+                                if _eval_f!(F_try, y_try)
+                                    t_norm = norm(F_try)
+                                    if isfinite(t_norm) && t_norm < curr_norm
+                                        copyto!(y_cur, y_try)
+                                        copyto!(F, F_try)
+                                        curr_norm = t_norm
+                                        accepted = true
+                                        break
+                                    end
+                                end
+                                alpha *= 0.5
+                            end
+                            accepted || break
+                            maximum(abs, F) <= 1e-10 && return true
+                        end
+                    end
+
+                    # AD-Jacobian Dogleg fallback
+                    x0_f = Float64[y_cur[fi] for fi in fr_idx]
+                    f_sub! = (F_out, xf) -> begin
+                        @inbounds for (k, fi) in enumerate(fr_idx)
+                            y_cur[fi] = xf[k]
+                        end
+                        residual!(F_out, k_sub, y_cur, y_lag, y_cur, ε_eff, θ_c; regs=regs)
+                    end
+                    jac_sub! = (J_out, xf) -> begin
+                        @inbounds for (k, fi) in enumerate(fr_idx)
+                            y_cur[fi] = xf[k]
+                        end
+                        J_ad = _eval_jac(y_cur)
+                        J_ad === nothing && throw(DomainError(xf, "AD Jacobian failed"))
+                        copyto!(J_out, J_ad)
+                    end
+                    res_tr = _solve_nonlinear_dogleg(f_sub!, x0_f; jac! = jac_sub!,
+                                                     abstol=1e-10, maxiters=60)
+                    @inbounds for (k, fi) in enumerate(fr_idx)
+                        y_cur[fi] = res_tr.u[k]
+                    end
+                    return res_tr.converged && all(isfinite, res_tr.u)
+                end
+
                 y_ss_base = copy(ss_use.values)
                 θ_c = copy(θ_full)
                 st_idx_c = copy(state_idx)
                 ct_idx_c = copy(ctrl_idx)
-                fr_idx_c = copy(free_idx)
-                trans_fn = (x, a, ε, _θ) -> begin
-                    y_lag = copy(y_ss_base)
-                    @inbounds for (k, si) in enumerate(st_idx_c)
-                        y_lag[si] = x[k]
-                    end
-                    y_cur = copy(y_ss_base)
-                    @inbounds for (k, ci) in enumerate(ct_idx_c)
-                        y_cur[ci] = a[k]
-                    end
-                    ε_eff = is_id_L ? Float64.(ε) : (L_const * Float64.(ε))
-                    x0_f = y_cur[fr_idx_c]
-                    f_tr! = (F, xf) -> begin
-                        @inbounds for (k, fi) in enumerate(fr_idx_c)
-                            y_cur[fi] = xf[k]
+                n_exog_shk = length(ce.exog)
+                ε_zero_c = zeros(Float64, n_exog_shk)
+
+                can_split = !isempty(part.exog_idx) &&
+                            all(r -> r in keep_eq_indices, part.exog_eq_idx) &&
+                            all(v -> v in free_idx, part.exog_idx) &&
+                            length(keep_eq_indices) > length(part.exog_eq_idx) &&
+                            length(free_idx) > length(part.exog_idx)
+
+                if can_split
+                    exog_eq_set = Set{Int}(part.exog_eq_idx)
+                    exog_var_set = Set{Int}(part.exog_idx)
+                    endo_keep_eqs = EquationIR[eqs_ir[i] for i in keep_eq_indices if !(i in exog_eq_set)]
+                    endo_free_c = Int[i for i in free_idx if !(i in exog_var_set)]
+                    exog_keep_eqs = EquationIR[eqs_ir[i] for i in part.exog_eq_idx]
+                    exog_free_c = copy(part.exog_idx)
+                    endo_pos_c = copy(part.endo_pos)
+                    endo_idx_c = copy(part.endo_idx)
+                    exog_pos_c = copy(part.exog_pos)
+                    exog_idx_c = copy(part.exog_idx)
+
+                    k_endo = compile_tape(
+                        SymExpr[residual_expr(eq) for eq in endo_keep_eqs],
+                        ce.endog_index, ce.exog_index, ce.param_index;
+                        n_endog=length(ce.endog), n_exog=n_exog_shk,
+                        n_params=length(ce.param_index),
+                    )
+                    k_exog = compile_tape(
+                        SymExpr[residual_expr(eq) for eq in exog_keep_eqs],
+                        ce.endog_index, ce.exog_index, ce.param_index;
+                        n_endog=length(ce.endog), n_exog=n_exog_shk,
+                        n_params=length(ce.param_index),
+                    )
+
+                    # Period-t endogenous outcome (k_t given k_{t-1}, realized a_t, control c_t)
+                    if out_fn === nothing
+                        out_fn = (x, a, _θ) -> begin
+                            y_lag = copy(y_ss_base)
+                            y_cur = copy(y_ss_base)
+                            @inbounds for (r, ii) in enumerate(endo_pos_c)
+                                y_lag[endo_idx_c[r]] = x[ii]
+                                y_cur[endo_idx_c[r]] = x[ii]
+                            end
+                            @inbounds for (r, ii) in enumerate(exog_pos_c)
+                                y_cur[exog_idx_c[r]] = x[ii]
+                            end
+                            @inbounds for (k, ci) in enumerate(ct_idx_c)
+                                y_cur[ci] = a[k]
+                            end
+                            ok = _solve_sub_ad!(k_endo, y_cur, y_lag, ε_zero_c, θ_c, endo_free_c)
+                            return ok ? y_cur : fill(NaN, length(y_ss_base))
                         end
-                        residual!(F, k_tr, y_cur, y_lag, y_cur, ε_eff, θ_c)
                     end
-                    res_tr = _solve_nonlinear_dogleg(f_tr!, x0_f; abstol=1e-10, maxiters=80)
-                    @inbounds for (k, fi) in enumerate(fr_idx_c)
-                        y_cur[fi] = res_tr.u[k]
+
+                    trans_fn = (x, a, ε, _θ) -> begin
+                        # Step 1: period-t endogenous state transition k_t(k_{t-1}, a_t, c_t)
+                        y_lag = copy(y_ss_base)
+                        y_cur = copy(y_ss_base)
+                        @inbounds for (r, ii) in enumerate(endo_pos_c)
+                            y_lag[endo_idx_c[r]] = x[ii]
+                            y_cur[endo_idx_c[r]] = x[ii]
+                        end
+                        @inbounds for (r, ii) in enumerate(exog_pos_c)
+                            y_cur[exog_idx_c[r]] = x[ii]
+                        end
+                        @inbounds for (k, ci) in enumerate(ct_idx_c)
+                            y_cur[ci] = a[k]
+                        end
+                        ok_endo = _solve_sub_ad!(k_endo, y_cur, y_lag, ε_zero_c, θ_c, endo_free_c)
+                        ok_endo || return fill(NaN, length(st_idx_c))
+
+                        # Step 2: period-(t+1) exogenous state transition a_{t+1}(a_t, ε_{t+1})
+                        y_lag_ex = copy(y_ss_base)
+                        y_next_ex = copy(y_ss_base)
+                        @inbounds for (r, ii) in enumerate(exog_pos_c)
+                            y_lag_ex[exog_idx_c[r]] = x[ii]
+                            y_next_ex[exog_idx_c[r]] = x[ii]
+                        end
+                        ε_eff = isempty(ε) ? Float64[] : (is_id_L ? Float64.(ε) : (L_const * Float64.(ε)))
+                        ok_exog = _solve_sub_ad!(k_exog, y_next_ex, y_lag_ex, ε_eff, θ_c, exog_free_c)
+                        ok_exog || return fill(NaN, length(st_idx_c))
+
+                        x_next = Vector{Float64}(undef, length(st_idx_c))
+                        @inbounds for (r, ii) in enumerate(endo_pos_c)
+                            x_next[ii] = y_cur[endo_idx_c[r]]
+                        end
+                        @inbounds for (r, ii) in enumerate(exog_pos_c)
+                            x_next[ii] = y_next_ex[exog_idx_c[r]]
+                        end
+                        return x_next
                     end
-                    return y_cur[st_idx_c]
+                else
+                    k_tr = compile_tape(
+                        SymExpr[residual_expr(eq) for eq in keep_eqs],
+                        ce.endog_index, ce.exog_index, ce.param_index;
+                        n_endog=length(ce.endog), n_exog=n_exog_shk,
+                        n_params=length(ce.param_index),
+                    )
+                    fr_idx_c = copy(free_idx)
+                    trans_fn = (x, a, ε, _θ) -> begin
+                        y_lag = copy(y_ss_base)
+                        y_cur = copy(y_ss_base)
+                        @inbounds for (k, si) in enumerate(st_idx_c)
+                            y_lag[si] = x[k]
+                            y_cur[si] = x[k]
+                        end
+                        @inbounds for (k, ci) in enumerate(ct_idx_c)
+                            y_cur[ci] = a[k]
+                        end
+                        ε_eff = isempty(ε) ? Float64[] : (is_id_L ? Float64.(ε) : (L_const * Float64.(ε)))
+                        ok = _solve_sub_ad!(k_tr, y_cur, y_lag, ε_eff, θ_c, fr_idx_c)
+                        return ok ? y_cur[st_idx_c] : fill(NaN, length(st_idx_c))
+                    end
                 end
             end
         end
@@ -2278,6 +2491,7 @@ function vfi_solver(
                       consumption=consumption,
                       controls=ctrl_list,
                       transition=trans_fn,
+                      outcome=out_fn,
                       constraints=cons_use,
                       kwargs...)
 end

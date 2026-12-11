@@ -79,10 +79,12 @@ function _vfi_compile_utility(spec::_CompiledSpec{T}, utility, consumption) wher
                            n_endog=1, n_exog=0, n_params=length(spec.params))
         θ_vec = T[spec.param_values[p] for p in spec.params]
         empty_e = T[]
+        n_regs = k_u.n_regs
         return (c -> begin
             cv = T[T(c)]
             F = Vector{T}(undef, 1)
-            residual!(F, k_u, cv, cv, cv, empty_e, θ_vec)
+            regs = Vector{T}(undef, n_regs)
+            residual!(F, k_u, cv, cv, cv, empty_e, θ_vec; regs=regs)
             F[1]
         end), cons
     else
@@ -106,12 +108,15 @@ This is not Euler time iteration; that algorithm is [`pfi_solver`](@ref).
 - `transition`: `(x, a, ε, θ) → x′`. When omitted, inferred from `next_state`
 - `control_bounds`: `(x, θ) → (a_lo, a_hi)`. When omitted, inferred from
   `constraints` / `variable_bound` or an SS collar of width `scale`
+- `state_bounds::Union{Nothing,AbstractMatrix{<:Real}}=nothing`: explicit `nx × 2`
+  per-state `[lower upper]` box overriding automatic bounds
 - `next_state::Symbol=:auto`: how to infer `transition` when it is omitted.
   `:auto` uses `:residual` when control FOCs can be dropped (square leftover
   system), otherwise `:linear`. `:linear` = `G1`/`impact` after packing
   `y[states]=x`, `y[controls]=a` — this is rejected when those `G1` columns
   are numerically zero. `:residual` = drop residuals with `defines ∈ controls`
-  — or a named `euler:` — and Newton-solve the leftover.
+  — or a named `euler:` — and AD-Newton-solve the leftover with post-shock
+  `(k_{t-1}, a_t)` state timing.
 - `constraints`: `VariableBound`s used when inferring `control_bounds`
 - `consumption::Union{Nothing,Symbol}=nothing`: if set, `utility` is `u(c::Real)`
 - `controls`: choice-variable names; default is the non-state endogenous variables
@@ -123,34 +128,28 @@ This is not Euler time iteration; that algorithm is [`pfi_solver`](@ref).
   (sparse nodes + Chebyshev-collocation `V̂`). `:auto` → `:tensor` for `nx ≤ 3`,
   `:smolyak` for `nx ≥ 4` (uniform `n_grid^nx` is intractable there)
 - `smolyak_mu=2`: Smolyak level — scalar (isotropic `|l|₁ ≤ μ`) or `nx`-vector
-  (anisotropic `Σ l_k/μ_k ≤ 1`). μ=2 (41 nodes at `nx=4`) is the VFI default:
-  PFI's μ=3 is too rich per-iteration for VFI's refit-every-sweep cost
+  (anisotropic `Σ l_k/μ_k ≤ 1`).
 - `quadrature::Symbol=:auto`: `:gauss_hermite`, `:monomial`, or `:auto`
 - `n_quad::Int=5`: quadrature nodes per shock dimension
 - `n_choice::Int=41`: line-search points on the control box (`:grid1d` only)
-- `optimizer::Symbol=:auto`: Bellman RHS maximizer. `:auto` → `:grid1d` for one
-  control, `:fminbox_nm` for a control vector. `:grid1d` is the legacy 1-D scan +
-  golden-section refine (one control only); `:fminbox_nm` is derivative-free
-  `Optim.Fminbox(NelderMead())` (any `m ≥ 1`, kink-robust); `:fminbox_lbfgs` is
-  `Optim.Fminbox(LBFGS())` with central finite-difference gradients (any `m ≥ 1`,
-  smooth problems). Unknown symbols throw `ArgumentError`. `:fminbox_nm` needs
-  Optim ≥ 2 for full accuracy: Optim v1's `Fminbox(NelderMead())` stalls at
-  boundary optima, which poisons early VFI iterations.
+- `optimizer::Symbol=:auto`: Bellman RHS maximizer (`:auto`, `:grid1d`, `:fminbox_nm`, `:fminbox_lbfgs`)
 - `optimizer_opts::NamedTuple=(;)`: options forwarded to `Optim.Options`
-  (`iterations`, `x_tol`, `f_tol`, `g_tol`, `show_trace`)
-- `scale::Real=3.0`: state bounds = SS ± scale × σ (capital is widened further)
+- `scale::Real=3.0`: state bounds = SS ± scale × σ (endogenous states widened further)
 - `tol::Real=1e-8`: sup-norm tolerance on ``V``
 - `max_iter::Int=500`: maximum VFI iterations
 - `damping::Real=1.0`: mixing factor on ``V`` (1 = no damping)
-- `howard_steps::Int=20`: Howard policy-evaluation steps per iteration
-- `threaded::Bool=true`: multi-thread the per-node maximization
+- `anderson_m::Int=0`: optional safeguarded thin-QR Anderson acceleration depth on ``V``
+- `howard_steps::Int=20`: parallel precomputed Howard policy-evaluation steps per iteration
+- `threaded::Bool=true`: multi-thread the per-node maximization and Howard sweeps
 - `verbose::Bool=false`: emit per-iteration `@info` progress when `true` (`@debug` otherwise)
+- `initial_coeffs`: optional `n_vars × n_basis` warm-start policy coefficients (initializes `a_pol`)
 """
 function vfi_solver(spec::_CompiledSpec{T};
                     utility=nothing,
                     beta=nothing,
                     transition=nothing,
                     control_bounds=nothing,
+                    state_bounds::Union{Nothing,AbstractMatrix{<:Real}}=nothing,
                     next_state::Symbol=:auto,
                     constraints::Vector=Any[],
                     consumption::Union{Nothing,Symbol}=nothing,
@@ -169,6 +168,7 @@ function vfi_solver(spec::_CompiledSpec{T};
                     tol::Real=default_abstol(T),
                     max_iter::Int=500,
                     damping::Real=1.0,
+                    anderson_m::Int=0,
                     howard_steps::Int=20,
                     threaded::Bool=true,
                     verbose::Bool=false,
@@ -192,6 +192,7 @@ function vfi_solver(spec::_CompiledSpec{T};
     n_choice >= 3 || throw(ArgumentError("n_choice must be ≥ 3, got $n_choice"))
     n_grid >= 3 || throw(ArgumentError("n_grid must be ≥ 3, got $n_grid"))
     howard_steps >= 0 || throw(ArgumentError("howard_steps must be ≥ 0"))
+    anderson_m >= 0 || throw(ArgumentError("anderson_m must be ≥ 0"))
 
     grid in (:auto, :tensor, :smolyak) || throw(ArgumentError(
         "grid must be :tensor, :smolyak, or :auto, got :$grid"))
@@ -207,13 +208,17 @@ function vfi_solver(spec::_CompiledSpec{T};
     nx = length(state_idx)
     nx > 0 || throw(ArgumentError("Model has no state variables — VFI requires at least one"))
 
+    # Single _gensys_qz solve shared across state bounds, transition, and control bounds (#1059)
+    result_1st = _gensys_qz(spec, ld)
+    G1 = result_1st.G
+    impact = result_1st.impact
+    part = _partition_state_indices(spec, ld, state_idx)
+
     if grid === :auto
         grid = nx <= 3 ? :tensor : :smolyak
     end
     use_smolyak = grid === :smolyak
     if use_smolyak
-        # Smolyak levels are validated here so a bad smolyak_mu throws before
-        # any iteration work (tensor path ignores smolyak_mu, as before).
         _smolyak_level_vector(nx, smolyak_mu)
     else
         _ = smolyak_mu
@@ -223,7 +228,6 @@ function vfi_solver(spec::_CompiledSpec{T};
     n_ctrl = length(ctrl_names)
     optimizer = _vfi_resolve_optimizer(optimizer, n_ctrl)
     if optimizer !== :grid1d
-        # Fail fast on unknown optimizer_opts keys (also validated per solve).
         _vfi_optimizer_options(optimizer, optimizer_opts)
     end
     ctrl_idx = [findfirst(==(nm), spec.endog) for nm in ctrl_names]
@@ -239,11 +243,19 @@ function vfi_solver(spec::_CompiledSpec{T};
     θ = spec.param_values
     ε_zero = zeros(T, n_eps)
 
-    state_bounds = _vfi_state_bounds(spec, ld, state_idx, scale)
-    state_bounds_T = Matrix{T}(state_bounds)
+    state_bounds_T = if state_bounds !== nothing
+        size(state_bounds) == (nx, 2) || throw(ArgumentError(
+            "vfi_solver: state_bounds must have size ($nx, 2), got $(size(state_bounds))"))
+        sb = Matrix{T}(state_bounds)
+        all(d -> isfinite(sb[d, 1]) && isfinite(sb[d, 2]) && sb[d, 1] < sb[d, 2], 1:nx) ||
+            throw(ArgumentError("vfi_solver: each row of state_bounds must satisfy finite lo < hi"))
+        sb
+    else
+        Matrix{T}(_vfi_state_bounds(spec, ld, state_idx, scale;
+                                    result_1st=result_1st, part=part))
+    end
+
     if use_smolyak
-        # Sparse collocation nodes ARE the Bellman grid; V is a Vector over
-        # nodes and the cached factorization refits the interpolant each sweep.
         smolyak_cache = _vfi_build_smolyak_grid(state_bounds_T, nx, smolyak_mu)
         nodes_phys = smolyak_cache.nodes
         n_nodes = size(nodes_phys, 1)
@@ -260,7 +272,6 @@ function vfi_solver(spec::_CompiledSpec{T};
         n_nodes = size(nodes_phys, 1)
         V_shape = ntuple(_ -> n_grid, nx)
 
-        # Chebyshev basis used only to export the policy / a Chebyshev copy of V
         nodes_unit_cheb, multi_indices = _tensor_grid(nx, degree)
         n_basis = size(multi_indices, 1)
         basis_cheb = Matrix{T}(_chebyshev_basis_multi(nodes_unit_cheb, multi_indices))
@@ -285,10 +296,6 @@ function vfi_solver(spec::_CompiledSpec{T};
         throw(ArgumentError("quadrature must be :gauss_hermite, :monomial, or :auto"))
     end
 
-    result_1st = _gensys_qz(spec, ld)
-    G1 = result_1st.G
-    impact = result_1st.impact
-
     if next_state === :auto
         next_state = try
             foc = _vfi_foc_indices(spec, collect(Symbol, ctrl_names))
@@ -309,7 +316,8 @@ function vfi_solver(spec::_CompiledSpec{T};
     end
 
     if transition === nothing
-        transition = _vfi_infer_transition(spec, state_idx, ctrl_idx, G1, impact, next_state)
+        transition = _vfi_infer_transition(spec, state_idx, ctrl_idx, G1, impact, next_state;
+                                           part=part)
     end
     if control_bounds === nothing
         control_bounds = _vfi_infer_control_bounds(spec, ctrl_idx, scale, constraints,
@@ -318,17 +326,60 @@ function vfi_solver(spec::_CompiledSpec{T};
 
     V = fill(_vfi_init_value(spec, utility, consumption, β), V_shape)
     V_new = similar(V)
+    V_raw = use_smolyak ? Vector{T}(undef, n_nodes) : Vector{T}(undef, 0)
+    Vh = similar(V)
+
+    # Wire initial_coeffs to warm-start a_pol (fallback to first-order linear policy; #1060)
     a_pol = zeros(T, n_nodes, n_ctrl)
+    use_init_coeffs = initial_coeffs !== nothing && size(initial_coeffs) == (n_eq, n_basis)
+    init_c_mat = use_init_coeffs ? Matrix{T}(initial_coeffs) : Matrix{T}(undef, 0, 0)
+    max_deg_init = isempty(multi_indices) ? 0 : maximum(multi_indices)
+    b_init_buf = Vector{T}(undef, n_basis)
+    t_init_buf = Matrix{T}(undef, max_deg_init + 1, nx)
+    z_init_buf = Vector{T}(undef, nx)
+    y_init_buf = Vector{T}(undef, n_eq)
+
     for j in 1:n_nodes
-        x_dev = nodes_phys[j, :] .- ss[state_idx]
-        y_lin = ss + G1[:, state_idx] * x_dev
-        for k in 1:n_ctrl
-            a_pol[j, k] = y_lin[ctrl_idx[k]]
+        used_warm = false
+        if use_init_coeffs
+            _proj_eval!(y_init_buf, b_init_buf, t_init_buf, z_init_buf,
+                        init_c_mat, multi_indices, state_bounds_T, ss,
+                        @view(nodes_phys[j, :]), max_deg_init)
+            if all(k -> isfinite(y_init_buf[ctrl_idx[k]]), 1:n_ctrl)
+                @inbounds for k in 1:n_ctrl
+                    a_pol[j, k] = y_init_buf[ctrl_idx[k]]
+                end
+                used_warm = true
+            end
+        end
+        if !used_warm
+            x_dev = nodes_phys[j, :] .- ss[state_idx]
+            y_lin = ss + G1[:, state_idx] * x_dev
+            @inbounds for k in 1:n_ctrl
+                a_pol[j, k] = y_lin[ctrl_idx[k]]
+            end
         end
     end
 
+    # Preallocate Howard evaluation buffers ONCE before outer VFI loop (#1059)
+    active_q = Int[q for q in eachindex(quad_weights) if !iszero(quad_weights[q])]
+    n_qa = length(active_q)
+    u_howard = Vector{T}(undef, howard_steps > 0 ? n_nodes : 0)
+    finite_howard = Vector{Bool}(undef, howard_steps > 0 ? n_nodes : 0)
+    xp_howard = Array{T,3}(undef, nx, n_qa, howard_steps > 0 ? n_nodes : 0)
+    B_howard = (use_smolyak && howard_steps > 0) ? Matrix{T}(undef, n_nodes, n_basis) : Matrix{T}(undef, 0, 0)
+    pen_howard = (use_smolyak && howard_steps > 0) ? Vector{T}(undef, n_nodes) : Vector{T}(undef, 0)
+    V_h_out = (use_smolyak && howard_steps > 0) ? Vector{T}(undef, n_nodes) : Vector{T}(undef, 0)
+
+    # Safeguarded Anderson acceleration history on vec(V) (#1060)
+    aa_history = anderson_m > 0 ? Vector{T}[] : nothing
+    aa_residuals = anderson_m > 0 ? Vector{T}[] : nothing
+
     tol_T = T(tol)
     damp = T(damping)
+    eff_damp = damp
+    prev_sup_norm = T(Inf)
+    consecutive_grow = 0
     converged = false
     iter = 0
     sup_norm = T(Inf)
@@ -336,47 +387,181 @@ function vfi_solver(spec::_CompiledSpec{T};
     for k in 1:max_iter
         iter = k
 
-        # Continuation-value evaluator over the current V iterate, rebuilt
-        # BEFORE the threaded node loop (collocation refit on the Smolyak
-        # path, read-only multilinear closure on the tensor path).
+        # Continuation-value evaluator over current V iterate, rebuilt BEFORE threaded loop
         Veval = _vfi_make_veval(smolyak_cache, V, grids, state_bounds_T)
-        let Veval = Veval
+        let Veval = Veval, V_new = V_new, a_pol = a_pol, part = part,
+            nodes_phys = nodes_phys, spec = spec, utility = utility,
+            consumption = consumption, transition = transition,
+            control_bounds = control_bounds, outcome = outcome,
+            ctrl_idx = ctrl_idx, state_idx = state_idx, β = β, θ = θ,
+            ε_zero = ε_zero, quad_nodes = quad_nodes, quad_weights = quad_weights,
+            n_choice = n_choice, optimizer = optimizer,
+            optimizer_opts = optimizer_opts, n_ctrl = n_ctrl
             _parallel_for(n_nodes; threaded=threaded, greedy=true) do j
-                V_new[j], a_pol[j, :] = _vfi_maximize(
+                vj, aj = _vfi_maximize(
                     nodes_phys[j, :], a_pol[j, :], spec, utility, consumption,
                     transition, control_bounds, outcome, ctrl_idx, state_idx,
                     β, θ, ε_zero, Veval,
                     quad_nodes, quad_weights, n_choice;
-                    optimizer=optimizer, optimizer_opts=optimizer_opts)
+                    optimizer=optimizer, optimizer_opts=optimizer_opts, part=part)
+                V_new[j] = vj
+                @inbounds for ci in 1:n_ctrl
+                    a_pol[j, ci] = aj[ci]
+                end
             end
         end
 
-        for _h in 1:howard_steps
-            Vh = copy(V_new)
-            Vheval = _vfi_make_veval(smolyak_cache, Vh, grids, state_bounds_T)
-            for j in 1:n_nodes
-                V_new[j] = _vfi_eval_action(
-                    nodes_phys[j, :], a_pol[j, :], spec, utility, consumption,
-                    transition, outcome, ctrl_idx, state_idx, β, θ, ε_zero,
-                    Vheval, quad_nodes, quad_weights)
+        # Precomputed parallel Howard policy evaluation (#1059):
+        # Evaluate u_j and transition(x_j, a_pol[j], ε_q, θ) ONCE before the howard_steps loop.
+        if howard_steps > 0
+            let u_howard = u_howard, finite_howard = finite_howard, xp_howard = xp_howard,
+                B_howard = B_howard, pen_howard = pen_howard, a_pol = a_pol,
+                active_q = active_q, part = part, smolyak_cache = smolyak_cache,
+                nodes_phys = nodes_phys, spec = spec, utility = utility,
+                consumption = consumption, outcome = outcome, ctrl_idx = ctrl_idx,
+                state_idx = state_idx, transition = transition, θ = θ, ε_zero = ε_zero,
+                n_qa = n_qa, n_eps = n_eps, quad_nodes = quad_nodes,
+                quad_weights = quad_weights, nx = nx, use_smolyak = use_smolyak,
+                n_basis = n_basis
+                _parallel_for(n_nodes; threaded=threaded, greedy=true) do j
+                    xj = Vector{T}(@view nodes_phys[j, :])
+                    aj = Vector{T}(@view a_pol[j, :])
+                    uj = _vfi_reward(xj, aj, spec, utility, consumption, outcome,
+                                     ctrl_idx, state_idx, transition, θ, ε_zero; part=part)
+                    ok = isfinite(uj)
+                    u_howard[j] = uj
+                    if ok
+                        for aq in 1:n_qa
+                            q = active_q[aq]
+                            ε_q = n_eps == 0 ? T[] : Vector{T}(@view quad_nodes[q, :])
+                            xp = Vector{T}(transition(xj, aj, ε_q, θ))
+                            if !all(isfinite, xp)
+                                ok = false
+                                break
+                            end
+                            @inbounds for d in 1:nx
+                                xp_howard[d, aq, j] = xp[d]
+                            end
+                        end
+                    end
+                    finite_howard[j] = ok
+                    if use_smolyak
+                        if ok
+                            b_acc = zeros(T, n_basis)
+                            b_tmp = Vector{T}(undef, n_basis)
+                            t_tmp = Matrix{T}(undef, smolyak_cache.max_deg + 1, nx)
+                            pen_acc = zero(T)
+                            for aq in 1:n_qa
+                                wq = quad_weights[active_q[aq]]
+                                pen_q = _smolyak_basis_and_penalty!(
+                                    b_tmp, t_tmp, smolyak_cache, @view(xp_howard[:, aq, j]))
+                                pen_acc += wq * pen_q
+                                @inbounds for bi in 1:n_basis
+                                    b_acc[bi] += wq * b_tmp[bi]
+                                end
+                            end
+                            @inbounds for bi in 1:n_basis
+                                B_howard[j, bi] = b_acc[bi]
+                            end
+                            pen_howard[j] = pen_acc
+                        else
+                            @inbounds for bi in 1:n_basis
+                                B_howard[j, bi] = zero(T)
+                            end
+                            pen_howard[j] = zero(T)
+                        end
+                    end
+                end
+            end
+
+            if use_smolyak
+                for _h in 1:howard_steps
+                    c_h = smolyak_cache.F \ vec(V_new)
+                    all(isfinite, c_h) || break
+                    mul!(V_h_out, B_howard, c_h)
+                    @inbounds for j in 1:n_nodes
+                        if finite_howard[j]
+                            V_new[j] = u_howard[j] + β * (V_h_out[j] - pen_howard[j])
+                        end
+                    end
+                end
+            else
+                for _h in 1:howard_steps
+                    copyto!(Vh, V_new)
+                    let Vh = Vh, V_new = V_new, u_howard = u_howard,
+                        finite_howard = finite_howard, xp_howard = xp_howard,
+                        active_q = active_q, n_qa = n_qa, quad_weights = quad_weights,
+                        grids = grids, state_bounds_T = state_bounds_T, β = β
+                        _parallel_for(n_nodes; threaded=threaded) do j
+                            finite_howard[j] || return nothing
+                            ev = zero(T)
+                            @inbounds for aq in 1:n_qa
+                                wq = quad_weights[active_q[aq]]
+                                ev += wq * _vfi_multilinear_scalar(
+                                    grids, Vh, @view(xp_howard[:, aq, j]), state_bounds_T)
+                            end
+                            V_new[j] = u_howard[j] + β * ev
+                            return nothing
+                        end
+                    end
+                end
             end
         end
 
-        if damp < one(T)
-            @. V_new = (one(T) - damp) * V + damp * V_new
+        if use_smolyak
+            copyto!(V_raw, V_new)
         end
 
-        sup_norm = zero(T)
-        @inbounds for i in eachindex(V)
-            d = abs(V_new[i] - V[i])
-            if !isfinite(d)
-                sup_norm = T(Inf)
-                break
-            elseif d > sup_norm
-                sup_norm = d
+        if eff_damp < one(T)
+            @. V_new = (one(T) - eff_damp) * V + eff_damp * V_new
+        end
+
+        sup_norm = _vfi_sup_diff(V_new, V)
+
+        # Smolyak Lebesgue non-contraction safeguard: automatic damping backoff on sustained growth (#1060)
+        if use_smolyak && k > 2 && isfinite(sup_norm) && isfinite(prev_sup_norm)
+            if sup_norm > T(1.5) * prev_sup_norm
+                consecutive_grow += 1
+                if consecutive_grow >= 2
+                    eff_damp = max(T(0.25), T(0.5) * eff_damp)
+                    @. V_new = (one(T) - eff_damp) * V + eff_damp * V_raw
+                    sup_norm = _vfi_sup_diff(V_new, V)
+                    consecutive_grow = 0
+                    if aa_history !== nothing
+                        empty!(aa_history)
+                        empty!(aa_residuals)
+                    end
+                end
+            elseif sup_norm < prev_sup_norm
+                consecutive_grow = 0
             end
         end
+
+        # Optional safeguarded thin-QR Anderson acceleration on V (#1060)
+        if anderson_m > 0 && isfinite(sup_norm)
+            v_old_vec = copy(vec(V))
+            r_vec = vec(V_new) .- v_old_vec
+            push!(aa_history, v_old_vec)
+            push!(aa_residuals, r_vec)
+            if length(aa_history) >= 2
+                v_mix = _anderson_step(aa_history, aa_residuals, anderson_m)
+                if all(isfinite, v_mix) &&
+                   maximum(abs, v_mix .- v_old_vec) <= T(10) * max(sup_norm, tol_T)
+                    copyto!(vec(V_new), v_mix)
+                    sup_norm = _vfi_sup_diff(V_new, V)
+                else
+                    empty!(aa_history)
+                    empty!(aa_residuals)
+                end
+            end
+            while length(aa_history) > anderson_m + 1
+                popfirst!(aa_history)
+                popfirst!(aa_residuals)
+            end
+        end
+
         copyto!(V, V_new)
+        prev_sup_norm = sup_norm
 
         if verbose
             @info "VFI iteration $k: ||ΔV||_∞ = $sup_norm"
@@ -397,46 +582,36 @@ function vfi_solver(spec::_CompiledSpec{T};
     end
 
     if use_smolyak
-        # Policy + value fitted directly on the Smolyak nodes with the cached
-        # collocation factorization (the nodes ARE the collocation points, one
-        # interpolant per control for m > 1 over the same basis).
         y_nodes = zeros(T, n_nodes, n_eq)
         for j in 1:n_nodes
             x = nodes_phys[j, :]
             y_nodes[j, :] = _vfi_pack_y(x, a_pol[j, :], spec, outcome, ctrl_idx,
-                                       state_idx, transition, θ, ε_zero)
+                                       state_idx, transition, θ, ε_zero; part=part)
         end
-        coeffs = zeros(T, n_eq, n_basis)
-        for v in 1:n_eq
-            coeffs[v, :] = smolyak_cache.F \ (y_nodes[:, v] .- ss[v])
-        end
-        V_coeffs = smolyak_cache.F \ vec(V)
+        coeffs = Matrix{T}(transpose(smolyak_cache.F \ (y_nodes .- transpose(ss))))
+        V_coeffs = Vector{T}(smolyak_cache.F \ vec(V))
         smolyak_levels = smolyak_cache.levels
         grid_out = :smolyak
         degree_out = maximum(smolyak_levels)
     else
-        # Export a Chebyshev policy (and a Chebyshev copy of V) on the degree-grid
-        y_cheb = zeros(T, size(nodes_phys_cheb, 1), n_eq)
-        V_cheb = zeros(T, size(nodes_phys_cheb, 1))
-        for j in 1:size(nodes_phys_cheb, 1)
-            x = nodes_phys_cheb[j, :]
-            a = Vector{T}(undef, n_ctrl)
-            for k in 1:n_ctrl
-                a[k] = _vfi_multilinear_scalar(grids, reshape(a_pol[:, k], V_shape),
-                                               x, state_bounds_T)
+        # Export Chebyshev policy (and Chebyshev copy of V) using single factorization of basis_cheb
+        n_cheb = size(nodes_phys_cheb, 1)
+        y_cheb = zeros(T, n_cheb, n_eq)
+        V_cheb = zeros(T, n_cheb)
+        a_pol_views = [reshape(@view(a_pol[:, kc]), V_shape) for kc in 1:n_ctrl]
+        a_tmp = Vector{T}(undef, n_ctrl)
+        for j in 1:n_cheb
+            x = Vector{T}(@view nodes_phys_cheb[j, :])
+            for kc in 1:n_ctrl
+                a_tmp[kc] = _vfi_multilinear_scalar(grids, a_pol_views[kc], x, state_bounds_T)
             end
-            y_cheb[j, :] = _vfi_pack_y(x, a, spec, outcome, ctrl_idx, state_idx,
-                                       transition, θ, ε_zero)
+            y_cheb[j, :] = _vfi_pack_y(x, a_tmp, spec, outcome, ctrl_idx, state_idx,
+                                       transition, θ, ε_zero; part=part)
             V_cheb[j] = _vfi_interp_V(V, grids, state_bounds_T, x)
         end
-        coeffs = zeros(T, n_eq, n_basis)
-        if initial_coeffs !== nothing && size(initial_coeffs) == (n_eq, n_basis)
-            coeffs = Matrix{T}(initial_coeffs)
-        end
-        for v in 1:n_eq
-            coeffs[v, :] = basis_cheb \ (y_cheb[:, v] .- ss[v])
-        end
-        V_coeffs = basis_cheb \ V_cheb
+        F_cheb = factorize(basis_cheb)
+        coeffs = Matrix{T}(transpose(F_cheb \ (y_cheb .- transpose(ss))))
+        V_coeffs = Vector{T}(F_cheb \ V_cheb)
         smolyak_levels = zeros(Int, 0, 0)
         grid_out = :tensor
         degree_out = degree
@@ -465,6 +640,19 @@ function vfi_solver(spec::_CompiledSpec{T};
         value_coefficients=V_coeffs,
         smolyak_levels=smolyak_levels,
     )
+end
+
+function _vfi_sup_diff(A::AbstractArray{T}, B::AbstractArray{T}) where {T<:AbstractFloat}
+    sup_norm = zero(T)
+    @inbounds for i in eachindex(A)
+        d = abs(A[i] - B[i])
+        if !isfinite(d)
+            return T(Inf)
+        elseif d > sup_norm
+            sup_norm = d
+        end
+    end
+    return sup_norm
 end
 
 function _vfi_resolve_beta(spec::_CompiledSpec{T}, beta) where {T}
@@ -497,17 +685,29 @@ function _vfi_init_value(spec::_CompiledSpec{T}, utility, consumption, β::T) wh
 end
 
 """
-State box for Bellman VFI.
+State box for Bellman VFI (scale-aware, exogenous-safe; #1060).
 
-`_compute_state_bounds` uses a 10%–of–SS floor, a thin collar around the
-deterministic SS. Clamping k′ into that collar makes “consume everything”
-costless. Expand positive-SS states so k can fall to 20% of SS and rise to 2× SS.
+`_compute_state_bounds` uses a 10%-of-SS floor around the deterministic SS.
+Widens **endogenous predetermined states** (such as capital) to `[0.2 * ss, 2.0 * ss]`
+(or `[ss + log(0.2), ss + log(2.0)]` for log-scaled variables) while keeping
+**exogenous states** (such as level-form TFP with `z_ss = 1.0`) at their ergodic
+`SS ± scale × σ` bounds instead of blowing them up via `ss > 0.5`.
 """
-function _vfi_state_bounds(spec::_CompiledSpec{T}, ld, state_idx, scale) where {T}
-    bounds = _compute_state_bounds(spec, ld, state_idx, scale)
+function _vfi_state_bounds(spec::_CompiledSpec{T}, ld, state_idx, scale;
+                           result_1st=nothing, part=nothing) where {T}
+    bounds = _compute_state_bounds(spec, ld, state_idx, scale; result_1st=result_1st)
+    part_use = part === nothing ? _partition_state_indices(spec, ld, state_idx) : part
+    endo_set = Set{Int}(part_use.endo_idx)
     ss = spec.steady_state
+    scales = (spec.compiled !== nothing && length(spec.compiled.scale) == spec.n_endog) ?
+             spec.compiled.scale : nothing
     for (i, si) in enumerate(state_idx)
-        if ss[si] > T(0.5)
+        si in endo_set || continue
+        is_log = scales !== nothing && scales[si] === :log
+        if is_log
+            bounds[i, 1] = min(bounds[i, 1], ss[si] + log(T(0.2)))
+            bounds[i, 2] = max(bounds[i, 2], ss[si] + log(T(2.0)))
+        elseif ss[si] > zero(T)
             bounds[i, 1] = min(bounds[i, 1], T(0.2) * ss[si])
             bounds[i, 2] = max(bounds[i, 2], T(2.0) * ss[si])
         end
@@ -562,9 +762,6 @@ function evaluate_value(sol::ProjectionSolution{T}, x_state::AbstractVector) whe
     nx = nstates(sol)
     n_nodes = size(sol.value_fn, 1)
     if sol.grid_type === :smolyak
-        # Sparse-grid solutions store the collocation coefficients of V; reuse
-        # the (clamp + penalty) Smolyak interpolant — node counts are not
-        # tensor powers here, so the tensor reconstruction below must not run.
         length(sol.value_coefficients) == size(sol.multi_indices, 1) ||
             throw(ArgumentError(
                 "evaluate_value: Smolyak solution is missing value_coefficients"))
@@ -591,9 +788,7 @@ end
     _vfi_make_veval(cache, V, grids, state_bounds) -> evaluator
 
 Build the continuation-value evaluator over the current `V` iterate, fresh
-every outer VFI iteration (and every Howard sub-step) BEFORE the threaded node
-loop. Tensor path (`cache === nothing`): read-only multilinear closure.
-Smolyak path: immutable Chebyshev-collocation refit (`build_V_interpolant`).
+every outer VFI iteration BEFORE the threaded node loop.
 """
 function _vfi_make_veval(::Nothing, V::AbstractArray{T}, grids::Vector{Vector{T}},
                          state_bounds::AbstractMatrix{T}) where {T}
@@ -605,45 +800,124 @@ function _vfi_make_veval(cache::VFISmolyakCache{T}, V::AbstractArray{T},
     return build_V_interpolant(cache, V)
 end
 
+@inline function _vfi_bracket_1d(g::Vector{T}, xd::T) where {T<:AbstractFloat}
+    n = length(g)
+    @inbounds begin
+        g1 = g[1]
+        gn = g[n]
+        if xd < g1
+            span = gn - g1
+            return 1, zero(T), T(50) * (g1 - xd) / max(span, eps(T))
+        elseif xd > gn
+            span = gn - g1
+            return max(n - 1, 1), (n > 1 ? one(T) : zero(T)), T(50) * (xd - gn) / max(span, eps(T))
+        else
+            i = clamp(searchsortedlast(g, xd), 1, max(n - 1, 1))
+            w = if n > 1
+                den = g[i + 1] - g[i]
+                den > zero(T) ? (xd - g[i]) / den : zero(T)
+            else
+                zero(T)
+            end
+            return i, w, zero(T)
+        end
+    end
+end
+
+"""
+Zero-allocation strided linear-index multilinear interpolator with boundary penalty
+(eliminates `2^nx` `Vector{Int}` allocations and dynamic `V[I...]` splats; #1059).
+"""
 function _vfi_multilinear_scalar(grids::Vector{Vector{T}}, V::AbstractArray{T},
                                  x::AbstractVector{T},
                                  state_bounds::AbstractMatrix{T}) where {T}
     nx = length(grids)
-    idx0 = Vector{Int}(undef, nx)
+    @inbounds if nx == 1
+        i1, w1, p1 = _vfi_bracket_1d(grids[1], x[1])
+        return (one(T) - w1) * V[i1] + w1 * V[i1 + 1] - p1
+    elseif nx == 2
+        i1, w1, p1 = _vfi_bracket_1d(grids[1], x[1])
+        i2, w2, p2 = _vfi_bracket_1d(grids[2], x[2])
+        s2 = length(grids[1])
+        b = i1 + (i2 - 1) * s2
+        om1 = one(T) - w1
+        v0 = om1 * V[b] + w1 * V[b + 1]
+        v1 = om1 * V[b + s2] + w1 * V[b + s2 + 1]
+        return (one(T) - w2) * v0 + w2 * v1 - (p1 + p2)
+    elseif nx == 3
+        i1, w1, p1 = _vfi_bracket_1d(grids[1], x[1])
+        i2, w2, p2 = _vfi_bracket_1d(grids[2], x[2])
+        i3, w3, p3 = _vfi_bracket_1d(grids[3], x[3])
+        s2 = length(grids[1])
+        s3 = s2 * length(grids[2])
+        b0 = i1 + (i2 - 1) * s2 + (i3 - 1) * s3
+        b1 = b0 + s3
+        om1 = one(T) - w1
+        om2 = one(T) - w2
+        v00 = om1 * V[b0] + w1 * V[b0 + 1]
+        v10 = om1 * V[b0 + s2] + w1 * V[b0 + s2 + 1]
+        v01 = om1 * V[b1] + w1 * V[b1 + 1]
+        v11 = om1 * V[b1 + s2] + w1 * V[b1 + s2 + 1]
+        v0 = om2 * v00 + w2 * v10
+        v1 = om2 * v01 + w2 * v11
+        return (one(T) - w3) * v0 + w3 * v1 - (p1 + p2 + p3)
+    elseif nx == 4
+        i1, w1, p1 = _vfi_bracket_1d(grids[1], x[1])
+        i2, w2, p2 = _vfi_bracket_1d(grids[2], x[2])
+        i3, w3, p3 = _vfi_bracket_1d(grids[3], x[3])
+        i4, w4, p4 = _vfi_bracket_1d(grids[4], x[4])
+        s2 = length(grids[1])
+        s3 = s2 * length(grids[2])
+        s4 = s3 * length(grids[3])
+        b00 = i1 + (i2 - 1) * s2 + (i3 - 1) * s3 + (i4 - 1) * s4
+        om1 = one(T) - w1
+        om2 = one(T) - w2
+        om3 = one(T) - w3
+        # Face i4
+        b = b00
+        v000 = om1 * V[b] + w1 * V[b + 1]
+        v100 = om1 * V[b + s2] + w1 * V[b + s2 + 1]
+        v010 = om1 * V[b + s3] + w1 * V[b + s3 + 1]
+        v110 = om1 * V[b + s2 + s3] + w1 * V[b + s2 + s3 + 1]
+        f0 = om3 * (om2 * v000 + w2 * v100) + w3 * (om2 * v010 + w2 * v110)
+        # Face i4 + 1
+        b = b00 + s4
+        v001 = om1 * V[b] + w1 * V[b + 1]
+        v101 = om1 * V[b + s2] + w1 * V[b + s2 + 1]
+        v011 = om1 * V[b + s3] + w1 * V[b + s3 + 1]
+        v111 = om1 * V[b + s2 + s3] + w1 * V[b + s2 + s3 + 1]
+        f1 = om3 * (om2 * v001 + w2 * v101) + w3 * (om2 * v011 + w2 * v111)
+        return (one(T) - w4) * f0 + w4 * f1 - (p1 + p2 + p3 + p4)
+    end
+
+    # General strided linear-index path for nx >= 5 (zero V[I...] splatting)
     wgt = Vector{T}(undef, nx)
+    st = Vector{Int}(undef, nx)
+    base_idx = 1
+    stride_cur = 1
     pen = zero(T)
     @inbounds for d in 1:nx
-        g = grids[d]
-        xd = x[d]
-        if xd < g[1]
-            span = g[end] - g[1]
-            pen += T(50) * (g[1] - xd) / max(span, eps(T))
-            idx0[d] = 1
-            wgt[d] = zero(T)
-        elseif xd > g[end]
-            span = g[end] - g[1]
-            pen += T(50) * (xd - g[end]) / max(span, eps(T))
-            idx0[d] = length(g) - 1
-            wgt[d] = one(T)
-        else
-            i = searchsortedlast(g, xd)
-            i = clamp(i, 1, length(g) - 1)
-            idx0[d] = i
-            den = g[i + 1] - g[i]
-            wgt[d] = den > zero(T) ? (xd - g[i]) / den : zero(T)
-        end
+        i_d, w_d, p_d = _vfi_bracket_1d(grids[d], x[d])
+        wgt[d] = w_d
+        st[d] = stride_cur
+        base_idx += (i_d - 1) * stride_cur
+        stride_cur *= length(grids[d])
+        pen += p_d
     end
     val = zero(T)
     ncorn = 1 << nx
     @inbounds for mask in 0:(ncorn - 1)
         wt = one(T)
-        I = Vector{Int}(undef, nx)
+        lin = base_idx
         for d in 1:nx
-            bit = (mask >> (d - 1)) & 1
-            I[d] = idx0[d] + bit
-            wt *= bit == 1 ? wgt[d] : (one(T) - wgt[d])
+            if ((mask >> (d - 1)) & 1) == 1
+                lin += st[d]
+                wt *= wgt[d]
+            else
+                wt *= (one(T) - wgt[d])
+            end
         end
-        val += wt * V[I...]
+        val += wt * V[lin]
     end
     return val - pen
 end
@@ -651,52 +925,101 @@ end
 function _vfi_expected_V(x::AbstractVector{T}, a::AbstractVector{T},
                          transition, θ, Veval,
                          quad_nodes::AbstractMatrix{T},
-                         quad_weights::AbstractVector{T}) where {T}
+                         quad_weights::AbstractVector{T};
+                         t_buf::Union{Nothing,Matrix{T}}=nothing) where {T}
     ev = zero(T)
     nq = length(quad_weights)
     n_eps = size(quad_nodes, 2)
+    is_smol = Veval isa VSmolyakInterpolant{T}
+    buf = (is_smol && t_buf === nothing) ?
+          Matrix{T}(undef, Veval.max_deg + 1, size(Veval.state_bounds, 1)) : t_buf
     for q in 1:nq
         w = quad_weights[q]
         iszero(w) && continue
         ε = n_eps == 0 ? T[] : vec(@view quad_nodes[q, :])
         xp = Vector{T}(transition(x, a, ε, θ))
-        ev += w * T(Veval(xp))
+        # Unconverged or out-of-domain transition yields -Inf (#1060)
+        all(isfinite, xp) || return T(-Inf)
+        vq = is_smol ? Veval(xp, buf) : T(Veval(xp))
+        isfinite(vq) || return vq
+        ev += w * vq
     end
     return ev
 end
 
 function _vfi_reward(x, a, spec::_CompiledSpec{T}, utility, consumption,
                      outcome, ctrl_idx, state_idx, transition, θ,
-                     ε::AbstractVector{T}) where {T}
+                     ε::AbstractVector{T}; part=nothing) where {T}
     if consumption !== nothing
-        c = if length(a) == 1 && spec.endog[ctrl_idx[1]] === consumption
-            a[1]
+        # Direct control lookup even when n_ctrl > 1 (avoids redundant transition call; #1059)
+        c_pos = nothing
+        @inbounds for (k, ci) in enumerate(ctrl_idx)
+            if spec.endog[ci] === consumption && k <= length(a)
+                c_pos = k
+                break
+            end
+        end
+        c = if c_pos !== nothing
+            a[c_pos]
         else
             y = _vfi_pack_y(x, a, spec, outcome, ctrl_idx, state_idx,
-                            transition, θ, ε)
+                            transition, θ, ε; part=part)
+            all(isfinite, y) || return T(-Inf)
             i = findfirst(==(consumption), spec.endog)
             i === nothing ? a[1] : y[i]
         end
-        c = max(T(c), T(1e-12))
-        return T(utility(c))
+        c_T = T(c)
+        # Infeasible consumption returns -Inf instead of flat u(1e-12) floor (#1060)
+        (!isfinite(c_T) || c_T <= zero(T)) && return T(-Inf)
+        val = try
+            T(utility(c_T))
+        catch e
+            (e isa DomainError || e isa InexactError) && return T(-Inf)
+            rethrow(e)
+        end
+        return val
     end
-    y = _vfi_pack_y(x, a, spec, outcome, ctrl_idx, state_idx, transition, θ, ε)
+    y = _vfi_pack_y(x, a, spec, outcome, ctrl_idx, state_idx, transition, θ, ε; part=part)
+    all(isfinite, y) || return T(-Inf)
     y_lag = copy(spec.steady_state)
-    y_lag[state_idx] = x
-    return T(utility(y, y_lag, ε, θ))
+    @inbounds for (i, si) in enumerate(state_idx)
+        i <= length(x) && (y_lag[si] = x[i])
+    end
+    val = try
+        T(utility(y, y_lag, ε, θ))
+    catch e
+        (e isa DomainError || e isa InexactError) && return T(-Inf)
+        rethrow(e)
+    end
+    return val
 end
 
 function _vfi_pack_y(x, a, spec::_CompiledSpec{T}, outcome, ctrl_idx, state_idx,
-                     transition, θ, ε::AbstractVector{T}) where {T}
+                     transition, θ, ε::AbstractVector{T}; part=nothing) where {T}
     if outcome !== nothing
         return Vector{T}(outcome(x, a, θ))
     end
     y = copy(spec.steady_state)
-    for (i, ci) in enumerate(ctrl_idx)
+    @inbounds for (i, ci) in enumerate(ctrl_idx)
         i <= length(a) && (y[ci] = a[i])
     end
+    if part !== nothing && !isempty(part.exog_pos)
+        # Exogenous state is observed post-shock in period t: y[exog] = x[exog_pos] (#1060)
+        @inbounds for (r, ii) in enumerate(part.exog_pos)
+            ii <= length(x) && (y[part.exog_idx[r]] = x[ii])
+        end
+        if !isempty(part.endo_pos)
+            xp = transition(x, a, ε, θ)
+            all(isfinite, xp) || return fill(T(NaN), spec.n_endog)
+            @inbounds for (r, ii) in enumerate(part.endo_pos)
+                ii <= length(xp) && (y[part.endo_idx[r]] = xp[ii])
+            end
+        end
+        return y
+    end
     xp = transition(x, a, ε, θ)
-    for (i, si) in enumerate(state_idx)
+    all(isfinite, xp) || return fill(T(NaN), spec.n_endog)
+    @inbounds for (i, si) in enumerate(state_idx)
         i <= length(xp) && (y[si] = xp[i])
     end
     return y
@@ -704,10 +1027,14 @@ end
 
 function _vfi_eval_action(x, a, spec, utility, consumption, transition, outcome,
                           ctrl_idx, state_idx, β, θ, ε_zero, Veval,
-                          quad_nodes, quad_weights)
+                          quad_nodes, quad_weights;
+                          part=nothing, t_buf=nothing)
     u = _vfi_reward(x, a, spec, utility, consumption, outcome, ctrl_idx,
-                    state_idx, transition, θ, ε_zero)
-    ev = _vfi_expected_V(x, a, transition, θ, Veval, quad_nodes, quad_weights)
+                    state_idx, transition, θ, ε_zero; part=part)
+    # Short-circuit infeasible / non-finite period reward before running quadrature (#1059, #1060)
+    isfinite(u) || return u
+    ev = _vfi_expected_V(x, a, transition, θ, Veval, quad_nodes, quad_weights; t_buf=t_buf)
+    isfinite(ev) || return ev
     return u + β * ev
 end
 
@@ -734,9 +1061,7 @@ end
 """
     _vfi_optimizer_options(optimizer, optimizer_opts) -> NamedTuple
 
-Map user `optimizer_opts` onto `_minimize_box` keyword options. Recognized keys:
-`iterations`, `x_tol`, `f_tol`, `g_tol`, `show_trace`; anything else throws
-`ArgumentError`. Defaults: 200 iterations for `:fminbox_nm`, 100 for `:fminbox_lbfgs`.
+Map user `optimizer_opts` onto `_minimize_box` keyword options.
 """
 function _vfi_optimizer_options(optimizer::Symbol, optimizer_opts::NamedTuple)
     allowed = (:iterations, :x_tol, :f_tol, :g_tol, :show_trace)
@@ -754,10 +1079,7 @@ function _vfi_optimizer_options(optimizer::Symbol, optimizer_opts::NamedTuple)
     )
 end
 
-"""
-Nudge a warm-start vector into the strict interior of `[lo, hi]`, as `Fminbox`
-requires. Per-node locals only — no shared mutable scratch.
-"""
+"""Nudge a warm-start vector into the strict interior of `[lo, hi]`, as `Fminbox` requires."""
 function _vfi_nudge_interior(a_start::AbstractVector{T}, lo::AbstractVector{T},
                              hi::AbstractVector{T}) where {T}
     x0 = Vector{T}(undef, length(lo))
@@ -770,17 +1092,7 @@ function _vfi_nudge_interior(a_start::AbstractVector{T}, lo::AbstractVector{T},
     return x0
 end
 
-"""
-    _vfi_best_seed(a_start, rhs, lo, hi) -> Vector
-
-Best of a small deterministic seed set for the single Fminbox run: the
-warm-start `a_start` first, then the box midpoint, then box corners (all
-interior-nudged; corners capped at 8 for `m ≥ 4`). Each seed costs one RHS
-eval; the winner starts the optimizer. Pure warm-started local search tracks
-kink-induced local basins across VFI iterations (diagnosed #818: iteration-2
-corner node stuck 2.36 below the global max); best-of-seeds keeps the solve on
-the global basin while the warm seed still wins once the policy settles.
-"""
+"""Best of a small deterministic seed set for the single Fminbox run."""
 function _vfi_best_seed(a_start::AbstractVector{T}, rhs,
                         lo::AbstractVector{T}, hi::AbstractVector{T}) where {T}
     m = length(lo)
@@ -808,12 +1120,12 @@ function _vfi_best_seed(a_start::AbstractVector{T}, rhs,
     best_v = rhs(best_seed)
     for s in seeds[2:end]
         v = rhs(s)
-        if isfinite(v) && v > best_v
+        if isfinite(v) && (!isfinite(best_v) || v > best_v)
             best_v = v
             best_seed = s
         end
     end
-    return best_seed
+    return best_seed, best_v
 end
 
 function _vfi_maximize(x, a_guess, spec::_CompiledSpec{T}, utility, consumption,
@@ -821,7 +1133,8 @@ function _vfi_maximize(x, a_guess, spec::_CompiledSpec{T}, utility, consumption,
                        β, θ, ε_zero, Veval,
                        quad_nodes, quad_weights, n_choice;
                        optimizer::Symbol=:auto,
-                       optimizer_opts::NamedTuple=(;)) where {T}
+                       optimizer_opts::NamedTuple=(;),
+                       part=nothing) where {T}
     lo_hi = control_bounds(x, θ)
     lo = T.(_vfi_bound_vector(lo_hi[1], length(ctrl_idx)))
     hi = T.(_vfi_bound_vector(lo_hi[2], length(ctrl_idx)))
@@ -829,49 +1142,54 @@ function _vfi_maximize(x, a_guess, spec::_CompiledSpec{T}, utility, consumption,
         hi[i] < lo[i] && ((lo[i], hi[i]) = (hi[i], lo[i]))
         hi[i] == lo[i] && (hi[i] = lo[i] + T(1e-8))
     end
+    t_buf = Veval isa VSmolyakInterpolant{T} ?
+            Matrix{T}(undef, Veval.max_deg + 1, size(Veval.state_bounds, 1)) : nothing
     opt = _vfi_resolve_optimizer(optimizer, length(ctrl_idx))
     if opt === :grid1d
         return _vfi_maximize_grid1d(x, a_guess, spec, utility, consumption,
                                     transition, outcome, ctrl_idx, state_idx,
                                     β, θ, ε_zero, Veval,
                                     quad_nodes, quad_weights, n_choice,
-                                    lo[1], hi[1])
+                                    lo[1], hi[1]; part=part, t_buf=t_buf)
     end
     return _vfi_maximize_fminbox(x, a_guess, spec, utility, consumption,
                                  transition, outcome, ctrl_idx, state_idx,
                                  β, θ, ε_zero, Veval,
                                  quad_nodes, quad_weights,
-                                 lo, hi, opt, optimizer_opts)
+                                 lo, hi, opt, optimizer_opts; part=part, t_buf=t_buf)
 end
 
 function _vfi_maximize_grid1d(x, a_guess, spec::_CompiledSpec{T}, utility, consumption,
                               transition, outcome, ctrl_idx, state_idx,
                               β, θ, ε_zero, Veval,
                               quad_nodes, quad_weights, n_choice,
-                              lo::T, hi::T) where {T}
+                              lo::T, hi::T; part=nothing, t_buf=nothing) where {T}
     hi < lo && ((lo, hi) = (hi, lo))
     hi == lo && (hi = lo + T(1e-8))
 
     best_val = T(-Inf)
     best_a = T[clamp(length(a_guess) >= 1 ? a_guess[1] : (lo + hi) / 2, lo, hi)]
+    a_buf = Vector{T}(undef, 1)
 
     @inbounds for i in 1:n_choice
         t = n_choice == 1 ? T(0.5) : T(i - 1) / T(n_choice - 1)
-        a = T[lo + t * (hi - lo)]
-        val = _vfi_eval_action(x, a, spec, utility, consumption, transition,
+        a_buf[1] = lo + t * (hi - lo)
+        val = _vfi_eval_action(x, a_buf, spec, utility, consumption, transition,
                                outcome, ctrl_idx, state_idx, β, θ, ε_zero,
-                               Veval, quad_nodes, quad_weights)
+                               Veval, quad_nodes, quad_weights;
+                               part=part, t_buf=t_buf)
         if isfinite(val) && val > best_val
             best_val = val
-            best_a = a
+            best_a[1] = a_buf[1]
         end
     end
 
     if !isfinite(best_val)
-        best_a = T[(lo + hi) / 2]
+        best_a[1] = (lo + hi) / 2
         best_val = _vfi_eval_action(x, best_a, spec, utility, consumption,
                                     transition, outcome, ctrl_idx, state_idx,
-                                    β, θ, ε_zero, Veval, quad_nodes, quad_weights)
+                                    β, θ, ε_zero, Veval, quad_nodes, quad_weights;
+                                    part=part, t_buf=t_buf)
         return best_val, best_a
     end
 
@@ -881,78 +1199,81 @@ function _vfi_maximize_grid1d(x, a_guess, spec::_CompiledSpec{T}, utility, consu
     φ = T(0.5) * (sqrt(T(5)) - one(T))
     a1 = ghi - φ * (ghi - glo)
     a2 = glo + φ * (ghi - glo)
-    f1 = _vfi_eval_action(x, T[a1], spec, utility, consumption, transition,
+    a_buf[1] = a1
+    f1 = _vfi_eval_action(x, a_buf, spec, utility, consumption, transition,
                           outcome, ctrl_idx, state_idx, β, θ, ε_zero,
-                          Veval, quad_nodes, quad_weights)
-    f2 = _vfi_eval_action(x, T[a2], spec, utility, consumption, transition,
+                          Veval, quad_nodes, quad_weights; part=part, t_buf=t_buf)
+    a_buf[1] = a2
+    f2 = _vfi_eval_action(x, a_buf, spec, utility, consumption, transition,
                           outcome, ctrl_idx, state_idx, β, θ, ε_zero,
-                          Veval, quad_nodes, quad_weights)
+                          Veval, quad_nodes, quad_weights; part=part, t_buf=t_buf)
     for _ in 1:20
         (ghi - glo) < T(1e-8) * max(one(T), abs(best_a[1])) && break
-        if f1 < f2
+        if !isfinite(f1) && isfinite(f2)
+            glo = a1; a1 = a2; f1 = f2
+            a2 = glo + φ * (ghi - glo)
+            a_buf[1] = a2
+            f2 = _vfi_eval_action(x, a_buf, spec, utility, consumption, transition,
+                                  outcome, ctrl_idx, state_idx, β, θ, ε_zero,
+                                  Veval, quad_nodes, quad_weights; part=part, t_buf=t_buf)
+        elseif isfinite(f1) && !isfinite(f2)
+            ghi = a2; a2 = a1; f2 = f1
+            a1 = ghi - φ * (ghi - glo)
+            a_buf[1] = a1
+            f1 = _vfi_eval_action(x, a_buf, spec, utility, consumption, transition,
+                                  outcome, ctrl_idx, state_idx, β, θ, ε_zero,
+                                  Veval, quad_nodes, quad_weights; part=part, t_buf=t_buf)
+        elseif f1 < f2
             glo = a1
             a1 = a2
             f1 = f2
             a2 = glo + φ * (ghi - glo)
-            f2 = _vfi_eval_action(x, T[a2], spec, utility, consumption,
+            a_buf[1] = a2
+            f2 = _vfi_eval_action(x, a_buf, spec, utility, consumption,
                                   transition, outcome, ctrl_idx, state_idx,
-                                  β, θ, ε_zero, Veval, quad_nodes, quad_weights)
+                                  β, θ, ε_zero, Veval, quad_nodes, quad_weights;
+                                  part=part, t_buf=t_buf)
         else
             ghi = a2
             a2 = a1
             f2 = f1
             a1 = ghi - φ * (ghi - glo)
-            f1 = _vfi_eval_action(x, T[a1], spec, utility, consumption,
+            a_buf[1] = a1
+            f1 = _vfi_eval_action(x, a_buf, spec, utility, consumption,
                                   transition, outcome, ctrl_idx, state_idx,
-                                  β, θ, ε_zero, Veval, quad_nodes, quad_weights)
+                                  β, θ, ε_zero, Veval, quad_nodes, quad_weights;
+                                  part=part, t_buf=t_buf)
         end
     end
-    if f1 >= f2 && f1 > best_val
+    if isfinite(f1) && (!isfinite(f2) || f1 >= f2) && f1 > best_val
         best_val = f1
-        best_a = T[a1]
-    elseif f2 > best_val
+        best_a[1] = a1
+    elseif isfinite(f2) && f2 > best_val
         best_val = f2
-        best_a = T[a2]
+        best_a[1] = a2
     end
     return best_val, best_a
 end
 
-"""
-    _vfi_maximize_fminbox(...) -> (best_val, best_a)
-
-Maximize the Bellman RHS over the control box `a ∈ [lo, hi] ⊂ R^m` with
-`Optim.Fminbox`: derivative-free Nelder-Mead (`:fminbox_nm`, kink-robust) or
-LBFGS (`:fminbox_lbfgs`, smooth opt-in; Garch-style two-stage NM→LBFGS is
-available by chaining solves). LBFGS uses Optim's built-in central
-finite-difference gradients rather than ForwardDiff: the Bellman RHS threads
-through user-supplied `transition`/`outcome`/`utility` closures (plus the
-tensor-path multilinear interpolant), which are not Dual-generic, so AD would
-be fragile here. The single Optim run starts from the best of a small
-deterministic seed set (warm-start previous-iteration policy first): pure
-warm-started local search tracks kink-induced local basins across iterations
-(the multilinear interpolant kinks at every grid line), while best-of-seeds
-globalization keeps the solve on the global basin at ~10 extra RHS evals per
-node. All seeds and optimizer temporaries are per-node locals, so the threaded
-node loop stays data-race free.
-"""
 function _vfi_maximize_fminbox(x, a_guess, spec, utility, consumption,
                                transition, outcome, ctrl_idx, state_idx,
                                β, θ, ε_zero, Veval,
                                quad_nodes, quad_weights,
                                lo::AbstractVector{T}, hi::AbstractVector{T},
-                               opt::Symbol, optimizer_opts::NamedTuple) where {T}
+                               opt::Symbol, optimizer_opts::NamedTuple;
+                               part=nothing, t_buf=nothing) where {T}
     m = length(lo)
     rhs(a) = try
         _vfi_eval_action(x, a, spec, utility, consumption, transition,
                          outcome, ctrl_idx, state_idx, β, θ, ε_zero,
-                         Veval, quad_nodes, quad_weights)
+                         Veval, quad_nodes, quad_weights; part=part, t_buf=t_buf)
     catch e
-        (e isa DomainError || e isa InexactError) && return T(-1e10)
+        (e isa DomainError || e isa InexactError) && return T(-Inf)
         rethrow(e)
     end
     obj(a) = begin
         v = rhs(a)
-        (!isfinite(v) || v < T(-1e10)) ? T(1e10) : -v
+        isfinite(v) ? -v : T(Inf)
     end
     a_start = length(a_guess) >= m ? Vector{T}(a_guess[1:m]) :
               fill(T(0.5) * (lo[1] + hi[1]), m)
@@ -962,17 +1283,20 @@ function _vfi_maximize_fminbox(x, a_guess, spec, utility, consumption,
     (all(isfinite, lo) && all(isfinite, hi)) || throw(ArgumentError(
         "optimizer=:$opt needs finite control bounds (got lo=$lo, hi=$hi); " *
         "pass control_bounds= explicitly with finite box."))
-    x0 = _vfi_best_seed(a_start, rhs, lo, hi)
+    x0, seed_val = _vfi_best_seed(a_start, rhs, lo, hi)
+    if !isfinite(seed_val)
+        return seed_val, x0
+    end
     options = _vfi_optimizer_options(opt, optimizer_opts)
-    # LBFGS gradients use central finite differences (ad=:fd) for robustness to
-    # non-Dual-generic user closures.
-    result = _minimize_box(obj, Vector{Float64}(lo), Vector{Float64}(hi),
-                           Vector{Float64}(x0); method=opt, ad=:fd, options...)
-    best_a = T.(result.minimizer)
-    best_val = -T(result.minimum)
-    if !isfinite(best_val)
-        best_a = T.(0.5 .* (lo .+ hi))
-        best_val = rhs(best_a)
+    best_a, best_val = try
+        result = _minimize_box(obj, Vector{Float64}(lo), Vector{Float64}(hi),
+                               Vector{Float64}(x0); method=opt, ad=:fd, options...)
+        cand_a = T.(result.minimizer)
+        cand_v = -T(result.minimum)
+        (isfinite(cand_v) && cand_v >= seed_val) ? (cand_a, cand_v) : (x0, seed_val)
+    catch e
+        (e isa DomainError || e isa InexactError) || rethrow(e)
+        (x0, seed_val)
     end
     return best_val, best_a
 end
@@ -980,12 +1304,7 @@ end
 _vfi_bound_scalar(x::Number) = x
 _vfi_bound_scalar(x::AbstractArray) = x[1]
 
-"""
-    _vfi_bound_vector(x, m) -> Vector
-
-Normalize one side of `control_bounds` output to a length-`m` vector: scalars
-broadcast, length-1 containers repeat, length-`m` containers pass through.
-"""
+"""Normalize one side of `control_bounds` output to a length-`m` vector."""
 function _vfi_bound_vector(x::Number, m::Integer)
     return fill(x, Int(m))
 end
@@ -998,7 +1317,7 @@ function _vfi_bound_vector(x::AbstractArray, m::Integer)
 end
 
 # =============================================================================
-# Infer transition / control_bounds from _CompiledSpec (#658)
+# Infer transition / control_bounds from _CompiledSpec (#658, #1059, #1060)
 # =============================================================================
 
 """Indices of FOC residuals to drop for `next_state=:residual`."""
@@ -1030,52 +1349,163 @@ function _vfi_foc_indices(spec::_CompiledSpec, ctrl_names::Vector{Symbol})
 end
 
 """
+    _vfi_newton_keep_status(y, y_lag, spec, ε, keep, free; ...) -> (y_sol, converged)
+
+Solve the leftover subset `keep` of structural residuals for `y[free]` via damped
+Newton using `TapeKernel` + exact ForwardDiff Jacobian + `lu!` (with column-pivoted QR
+fallback) and backtracking line search (#1059, #1060).
+"""
+function _vfi_newton_keep_status(y_in::Vector{T}, y_lag::Vector{T}, spec::_CompiledSpec{T},
+                                 ε::AbstractVector{T}, keep::Vector{Int},
+                                 free::Vector{Int};
+                                 y_lead::Union{Nothing,Vector{T}}=nothing,
+                                 ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing,
+                                 newton_tol::Real=1e-10, newton_max::Int=50) where {T}
+    ctx_use = ctx === nothing ? _build_dsge_kernel_ctx(spec) : ctx
+    n_eq = spec.n_endog
+    n_k = length(keep)
+    n_f = length(free)
+    y = copy(y_in)
+    n_f == 0 && return (y, true)
+
+    R = Vector{T}(undef, n_k)
+    R_trial = Vector{T}(undef, n_k)
+    F_full = Vector{T}(undef, n_eq)
+    regs = Vector{T}(undef, ctx_use.n_regs)
+    J = Matrix{T}(undef, n_k, n_f)
+    y_trial = copy(y)
+    ε_use = Vector{T}(ε)
+    ε_eff = (ctx_use.use_kernel && !ctx_use.is_identity_L && !isempty(ε_use)) ?
+            (ctx_use.L_ε * ε_use) : ε_use
+
+    function _eval_keep!(R_out::Vector{T}, y_pt::Vector{T})
+        yl_pt = y_lead === nothing ? y_pt : y_lead
+        if ctx_use.use_kernel
+            ok = _eval_residual_ctx!(F_full, ctx_use, spec, y_pt, y_lag, yl_pt, ε_use, regs)
+            ok || return false
+            @inbounds for (i, ieq) in enumerate(keep)
+                v = F_full[ieq]
+                isfinite(v) || return false
+                R_out[i] = v
+            end
+            return true
+        else
+            θ = spec.param_values
+            @inbounds for (i, ieq) in enumerate(keep)
+                v = try
+                    spec.residual_fns[ieq](y_pt, y_lag, yl_pt, ε_use, θ)
+                catch e
+                    (e isa DomainError || e isa InexactError) && return false
+                    rethrow(e)
+                end
+                isfinite(v) || return false
+                R_out[i] = v
+            end
+            return true
+        end
+    end
+
+    function _eval_keep_jac!(J_out::Matrix{T}, y_pt::Vector{T}, R_curr::Vector{T})
+        if ctx_use.use_kernel
+            k = ctx_use.kernel
+            θ_full = ctx_use.θ_full
+            try
+                xf0 = T[y_pt[fi] for fi in free]
+                J_ad = ForwardDiff.jacobian(xf0) do xf
+                    D = eltype(xf)
+                    yc = Vector{D}(undef, n_eq)
+                    @inbounds for idx in 1:n_eq
+                        yc[idx] = D(y_pt[idx])
+                    end
+                    @inbounds for (j, fi) in enumerate(free)
+                        yc[fi] = xf[j]
+                    end
+                    yf = y_lead === nothing ? yc : y_lead
+                    F_all = residual(k, yc, y_lag, yf, ε_eff, θ_full)
+                    D[F_all[ieq] for ieq in keep]
+                end
+                if all(isfinite, J_ad)
+                    copyto!(J_out, J_ad)
+                    return true
+                end
+            catch e
+                (e isa DomainError || e isa InexactError || e isa MethodError || e isa TypeError) || rethrow(e)
+            end
+        end
+        # Local FD fallback
+        h = max(T(1e-7), sqrt(eps(T)))
+        y_fd = copy(y_pt)
+        Fp_k = Vector{T}(undef, n_k)
+        @inbounds for j in 1:n_f
+            fi = free[j]
+            yj = y_fd[fi]
+            hj = h * max(one(T), abs(yj))
+            y_fd[fi] = yj + hj
+            ok_fd = _eval_keep!(Fp_k, y_fd)
+            y_fd[fi] = yj
+            ok_fd || return false
+            for i in 1:n_k
+                J_out[i, j] = (Fp_k[i] - R_curr[i]) / hj
+            end
+        end
+        return all(isfinite, J_out)
+    end
+
+    _eval_keep!(R, y) || return (y, false)
+    maximum(abs, R) < newton_tol && return (y, true)
+    curr_norm = norm(R)
+
+    for _ in 1:newton_max
+        _eval_keep_jac!(J, y, R) || return (y, false)
+        delta = if n_f == 1 && n_k == 1
+            abs(J[1, 1]) > eps(T) || return (y, false)
+            T[-R[1] / J[1, 1]]
+        else
+            F_lu = lu(J; check=false)
+            issuccess(F_lu) ? -(F_lu \ R) : -(qr(J, ColumnNorm()) \ R)
+        end
+        all(isfinite, delta) || return (y, false)
+
+        alpha = one(T)
+        accepted = false
+        for _ls in 1:10
+            copyto!(y_trial, y)
+            @inbounds for j in 1:n_f
+                y_trial[free[j]] = y[free[j]] + alpha * delta[j]
+            end
+            if _eval_keep!(R_trial, y_trial)
+                t_norm = norm(R_trial)
+                if isfinite(t_norm) && t_norm < curr_norm
+                    copyto!(y, y_trial)
+                    copyto!(R, R_trial)
+                    curr_norm = t_norm
+                    accepted = true
+                    break
+                end
+            end
+            alpha *= T(0.5)
+        end
+        accepted || return (y, false)
+        maximum(abs, R) < newton_tol && return (y, true)
+    end
+
+    return (y, maximum(abs, R) < newton_tol)
+end
+
+"""
 Newton-solve leftover residuals, holding `y[fixed]` and updating `y[free]`.
-`y_lead` is the current `y` (certainty-equivalent, same as PFI `:nonlinear`).
+Upgraded to `TapeKernel` + ForwardDiff + `lu!` + line search (#1059).
 """
 function _vfi_newton_keep(y::Vector{T}, y_lag::Vector{T}, spec::_CompiledSpec{T},
                           ε::AbstractVector{T}, keep::Vector{Int},
                           free::Vector{Int};
+                          y_lead::Union{Nothing,Vector{T}}=nothing,
+                          ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing,
                           newton_tol::Real=1e-10, newton_max::Int=50) where {T}
-    θ = spec.param_values
-    n_k = length(keep)
-    n_f = length(free)
-    h = max(T(1e-7), sqrt(eps(T)))
-    y = copy(y)
-    R = zeros(T, n_k)
-    J = zeros(T, n_k, n_f)
-    for _ in 1:newton_max
-        for (i, ieq) in enumerate(keep)
-            try
-                R[i] = spec.residual_fns[ieq](y, y_lag, y, ε, θ)
-            catch e
-                (e isa DomainError || e isa InexactError) || rethrow(e)
-                R[i] = T(1e10)
-            end
-        end
-        maximum(abs, R) < newton_tol && return y
-        @inbounds for j in 1:n_f
-            yj = y[free[j]]
-            y[free[j]] = yj + h
-            for (i, ieq) in enumerate(keep)
-                try
-                    R_plus = spec.residual_fns[ieq](y, y_lag, y, ε, θ)
-                    J[i, j] = (R_plus - R[i]) / h
-                catch e
-                    (e isa DomainError || e isa InexactError) || rethrow(e)
-                    J[i, j] = T(1e10)
-                end
-            end
-            y[free[j]] = yj
-        end
-        if n_f == 1
-            abs(J[1, 1]) > eps(T) || break
-            y[free[1]] -= R[1] / J[1, 1]
-        else
-            y[free] .+= -(robust_inv(J) * R)
-        end
-    end
-    return y
+    y_sol, _ = _vfi_newton_keep_status(y, y_lag, spec, ε, keep, free;
+                                       y_lead=y_lead, ctx=ctx,
+                                       newton_tol=newton_tol, newton_max=newton_max)
+    return y_sol
 end
 
 function _vfi_linear_is_blind(G1::AbstractMatrix{T}, state_idx, ctrl_idx) where {T}
@@ -1088,7 +1518,8 @@ end
 function _vfi_infer_transition(spec::_CompiledSpec{T}, state_idx::Vector{Int},
                                ctrl_idx::Vector{Int}, G1::AbstractMatrix{T},
                                impact::AbstractMatrix{T},
-                               next_state::Symbol) where {T}
+                               next_state::Symbol;
+                               part=nothing) where {T}
     ss = spec.steady_state
     nx = length(state_idx)
     if next_state === :linear
@@ -1121,7 +1552,78 @@ function _vfi_infer_transition(spec::_CompiledSpec{T}, state_idx::Vector{Int},
         length(keep) == length(free) || throw(ArgumentError(
             "next_state=:residual: leftover residuals ($(length(keep))) ≠ " *
             "free variables ($(length(free))) after dropping control FOCs"))
+
+        ctx = _build_dsge_kernel_ctx(spec)
+        if any(ieq -> ctx.has_lead[ieq], keep)
+            @warn "vfi_solver next_state=:residual: leftover non-FOC transition equation(s) " *
+                  "contain forward-looking lead variables (approximated at y_lead = y); " *
+                  "pass an explicit `transition=` or use `pfi_solver` for forward-looking transitions."
+        end
+
         ε_buf_n = spec.n_exog
+        ε_zero_local = zeros(T, ε_buf_n)
+
+        # Split post-shock exogenous state timing (k_{t-1}, a_t) -> (k_t(k_{t-1}, a_t, c_t), a_{t+1}(a_t, ε_{t+1})) (#1060)
+        can_split = part !== nothing && !isempty(part.exog_idx) &&
+                    all(r -> r in keep, part.exog_eq_idx) &&
+                    all(v -> v in free, part.exog_idx)
+        if can_split
+            endo_keep = setdiff(keep, part.exog_eq_idx)
+            endo_free = setdiff(free, part.exog_idx)
+            exog_keep = copy(part.exog_eq_idx)
+            exog_free = copy(part.exog_idx)
+            endo_pos = copy(part.endo_pos)
+            endo_idx = copy(part.endo_idx)
+            exog_pos = copy(part.exog_pos)
+            exog_idx = copy(part.exog_idx)
+
+            return function (x, a, ε, _)
+                # Step 1: period-t endogenous transition (k_t given k_{t-1}, realized a_t, control c_t)
+                y_lag = copy(ss)
+                y_cur = copy(ss)
+                @inbounds for (r, ii) in enumerate(endo_pos)
+                    if ii <= length(x)
+                        y_lag[endo_idx[r]] = x[ii]
+                        y_cur[endo_idx[r]] = x[ii]
+                    end
+                end
+                @inbounds for (r, ii) in enumerate(exog_pos)
+                    if ii <= length(x)
+                        y_cur[exog_idx[r]] = x[ii]   # observed period-t exogenous state a_t
+                    end
+                end
+                @inbounds for (i, ci) in enumerate(ctrl_idx)
+                    i <= length(a) && (y_cur[ci] = a[i])
+                end
+                y_cur, ok_endo = _vfi_newton_keep_status(
+                    y_cur, y_lag, spec, ε_zero_local, endo_keep, endo_free; ctx=ctx)
+                ok_endo || return fill(T(NaN), nx)
+
+                # Step 2: period-(t+1) exogenous transition (a_{t+1} given a_t and ε_{t+1})
+                y_lag_ex = copy(ss)
+                y_next_ex = copy(ss)
+                @inbounds for (r, ii) in enumerate(exog_pos)
+                    if ii <= length(x)
+                        y_lag_ex[exog_idx[r]] = x[ii]
+                        y_next_ex[exog_idx[r]] = x[ii]
+                    end
+                end
+                ε_use = length(ε) == ε_buf_n ? Vector{T}(ε) : T[ε...; zeros(T, ε_buf_n - length(ε))]
+                y_next_ex, ok_exog = _vfi_newton_keep_status(
+                    y_next_ex, y_lag_ex, spec, ε_use, exog_keep, exog_free; ctx=ctx)
+                ok_exog || return fill(T(NaN), nx)
+
+                x_next = Vector{T}(undef, nx)
+                @inbounds for (r, ii) in enumerate(endo_pos)
+                    x_next[ii] = y_cur[endo_idx[r]]
+                end
+                @inbounds for (r, ii) in enumerate(exog_pos)
+                    x_next[ii] = y_next_ex[exog_idx[r]]
+                end
+                return x_next
+            end
+        end
+
         return function (x, a, ε, _)
             y_lag = copy(ss)
             y = copy(ss)
@@ -1135,8 +1637,9 @@ function _vfi_infer_transition(spec::_CompiledSpec{T}, state_idx::Vector{Int},
                 i <= length(a) && (y[ci] = a[i])
             end
             ε_use = length(ε) == ε_buf_n ? Vector{T}(ε) : T[ε...; zeros(T, ε_buf_n - length(ε))]
-            y = _vfi_newton_keep(y, y_lag, spec, ε_use, keep, free)
-            return T[y[si] for si in state_idx]
+            y_sol, ok = _vfi_newton_keep_status(y, y_lag, spec, ε_use, keep, free; ctx=ctx)
+            ok || return fill(T(NaN), nx)
+            return T[y_sol[si] for si in state_idx]
         end
     else
         throw(ArgumentError("next_state must be :linear or :residual, got :$next_state"))
@@ -1146,8 +1649,7 @@ end
 """
 Infer a per-control box on the VFI controls: `variable_bound` / `constraints`
 when present, otherwise an SS collar of half-width `scale × σ` (Lyapunov, with
-floor), computed independently per control. The single-control case reproduces
-the legacy scalar box elementwise.
+floor), computed independently per control.
 """
 function _vfi_infer_control_bounds(spec::_CompiledSpec{T}, ctrl_idx::Vector{Int},
                                    scale::Real, constraints::Vector,

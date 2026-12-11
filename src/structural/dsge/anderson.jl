@@ -11,22 +11,30 @@
 #     SIAM J. Numer. Anal. 49(4): 1715–1735
 
 """
-    _anderson_step(history, residuals, m) -> Vector{T}
+    _anderson_step(history, residuals, m; beta=1.0, cond_max=1e10, safeguard_factor=10.0) -> Vector{T}
 
-Compute an Anderson-accelerated iterate from the last `m` iterates.
+Compute a safeguarded thin-QR Anderson-accelerated iterate from the last `m` iterates
+via [`_anderson_accelerate`](@ref) (Walker & Ni 2011; Pollock et al. 2019).
 
-Given iterates `x_k` and residuals `r_k = g(x_k) - x_k`, solve:
+Given iterates `x_k` and residuals `r_k = g(x_k) - x_k`, solves:
 
-    min ‖Σ αᵢ rᵢ‖²  s.t. Σ αᵢ = 1
+    min ‖r_last - DR · γ‖₂
 
-and return the mixed iterate `x_new = Σ αᵢ (xᵢ + rᵢ)`.
+via thin QR with automatic column dropping when `cond(R) > cond_max`, and returns
+the mixed iterate `x_new = Σ αᵢ (xᵢ + β rᵢ)` (falling back to the damped Picard
+step `x_last + β r_last` if weights exceed `safeguard_factor` or become non-finite).
 
 # Arguments
-- `history::Vector{Vector{T}}`: previous iterates x_k
-- `residuals::Vector{Vector{T}}`: corresponding residuals r_k = g(x_k) - x_k
-- `m::Int`: mixing depth (use last m entries)
+- `history::Vector{Vector{T}}`: previous iterates `x_k`
+- `residuals::Vector{Vector{T}}`: corresponding residuals `r_k = g(x_k) - x_k`
+- `m::Int`: mixing depth (use last `m` entries)
+
+# Keyword Arguments
+- `beta::Real=1.0`: mixing damping parameter `β`
+- `cond_max::Real=1e10`: maximum condition number estimate of `R` before dropping oldest column
+- `safeguard_factor::Real=10.0`: weight-norm safeguard multiplier (`∑|αᵢ| ≤ safeguard_factor * m_eff`)
 """
 function _anderson_step(history::Vector{Vector{T}}, residuals::Vector{Vector{T}},
-                         m::Int) where {T<:AbstractFloat}
-    return _anderson_accelerate(history, residuals, m)
+                         m::Int; kwargs...) where {T<:AbstractFloat}
+    return _anderson_accelerate(history, residuals, m; kwargs...)
 end
