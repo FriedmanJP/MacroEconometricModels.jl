@@ -181,8 +181,83 @@ end
 # Carter-Kohn FFBS for a random-walk state
 # =============================================================================
 
+struct _TVPFFBSWorkspace{T<:AbstractFloat}
+    b_filt::Matrix{T}           # k × T_eff (column-contiguous)
+    P_filt::Array{T,3}          # k × k × T_eff (slice-contiguous)
+    P_pred_store::Array{T,3}    # k × k × T_eff
+    b_prev::Vector{T}           # k
+    P_prev::Matrix{T}           # k × k
+    P_pred::Matrix{T}           # k × k
+    PXt::Matrix{T}              # k × m
+    F::Matrix{T}                # m × m
+    rhs_K::Matrix{T}            # m × k
+    K::Matrix{T}                # k × m
+    v::Vector{T}                # m
+    IKX::Matrix{T}              # k × k
+    KR::Matrix{T}               # k × m
+    P_tmp::Matrix{T}            # k × k
+    Pp_buf::Matrix{T}           # k × k
+    rhs_G::Matrix{T}            # k × k
+    G::Matrix{T}                # k × k
+    IG::Matrix{T}               # k × k
+    Pc::Matrix{T}               # k × k
+    Pc_chol::Matrix{T}          # k × k
+    mu::Vector{T}               # k
+    diff_b::Vector{T}           # k
+    z_k::Vector{T}              # k
+    draw_k::Vector{T}           # k
+end
+
+function _TVPFFBSWorkspace{T}(T_eff::Int, k::Int, m::Int) where {T<:AbstractFloat}
+    _TVPFFBSWorkspace{T}(
+        Matrix{T}(undef, k, T_eff),
+        Array{T,3}(undef, k, k, T_eff),
+        Array{T,3}(undef, k, k, T_eff),
+        Vector{T}(undef, k),
+        Matrix{T}(undef, k, k),
+        Matrix{T}(undef, k, k),
+        Matrix{T}(undef, k, m),
+        Matrix{T}(undef, m, m),
+        Matrix{T}(undef, m, k),
+        Matrix{T}(undef, k, m),
+        Vector{T}(undef, m),
+        Matrix{T}(undef, k, k),
+        Matrix{T}(undef, k, m),
+        Matrix{T}(undef, k, k),
+        Matrix{T}(undef, k, k),
+        Matrix{T}(undef, k, k),
+        Matrix{T}(undef, k, k),
+        Matrix{T}(undef, k, k),
+        Matrix{T}(undef, k, k),
+        Matrix{T}(undef, k, k),
+        Vector{T}(undef, k),
+        Vector{T}(undef, k),
+        Vector{T}(undef, k),
+        Vector{T}(undef, k),
+    )
+end
+
+# Sample L * z where L L' = M using cholesky! first and falling back to _psd_sqrt only
+# if M is numerically singular/indefinite (e.g. Q = 0 or ill-conditioned Gibbs draw).
+function _sample_cov_shock!(draw::Vector{T}, z::Vector{T}, M_buf::Matrix{T},
+                            M::AbstractMatrix{T}, rng::AbstractRNG) where {T<:AbstractFloat}
+    k = length(z)
+    randn!(rng, z)
+    @inbounds for j in 1:k, i in 1:k
+        M_buf[i, j] = T(0.5) * (M[i, j] + M[j, i])
+    end
+    cf = cholesky!(Symmetric(M_buf); check=false)
+    if issuccess(cf)
+        copyto!(draw, z)
+        lmul!(cf.L, draw)
+    else
+        mul!(draw, _psd_sqrt(Matrix{T}(M)), z)
+    end
+    return draw
+end
+
 """
-    _tvp_ffbs_rw(y, Xt, Rt, Q, b0, P0, rng) -> Matrix
+    _tvp_ffbs_rw(y, Xt, Rt, Q, b0, P0, rng; ws=nothing) -> Matrix
 
 Carter-Kohn forward-filter / backward-sample of a random-walk coefficient path:
 
@@ -191,65 +266,175 @@ Carter-Kohn forward-filter / backward-sample of a random-walk coefficient path:
     b_t = b_{t-1} + v_t,   v_t ~ N(0, Q)
 ```
 
-`R_t` is allowed to differ every period — that is how the stochastic-volatility block
-feeds into the coefficient block. Returns the sampled path as a `T × k` matrix.
-
-The backward pass exploits the identity transition: given `b_{t+1}`, the conditional mean
-is `b_{t|t} + G(b_{t+1} - b_{t|t})` with `G = P_{t|t}P_{t+1|t}^{-1}` and covariance
-`P_{t|t} - G P_{t+1|t} G'`. Draws use an eigenvalue-clipped symmetric square root so a
-marginally indefinite conditional covariance (possible after a poor sweep) does not abort
-the chain.
+Uses pre-allocated buffers, `cholesky!` solves (falling back to `robust_inv`/`eigen`
+only when singular/indefinite), Joseph-stabilized forward and backward covariance
+updates (`P_c = (I - G) P_{t|t} (I - G)' + G Q G'`), and contiguous time-last layout.
+Returns the sampled path as a `T × k` matrix.
 """
 function _tvp_ffbs_rw(y::Matrix{T}, Xt::Vector{Matrix{T}}, Rt::Vector{Matrix{T}},
                       Q::Matrix{T}, b0::Vector{T}, P0::Matrix{T},
-                      rng::AbstractRNG) where {T<:AbstractFloat}
+                      rng::AbstractRNG;
+                      ws::Union{Nothing,_TVPFFBSWorkspace{T}}=nothing) where {T<:AbstractFloat}
     T_eff = length(Xt)
     k = length(b0)
-    b_filt = Matrix{T}(undef, T_eff, k)
-    P_filt = Array{T,3}(undef, T_eff, k, k)
-    P_pred_store = Array{T,3}(undef, T_eff, k, k)
+    m = size(y, 2)
+    w = ws === nothing ? _TVPFFBSWorkspace{T}(T_eff, k, m) : ws
 
-    b_prev = copy(b0)
-    P_prev = Matrix{T}(P0)
+    b_filt = w.b_filt
+    P_filt = w.P_filt
+    P_pred_store = w.P_pred_store
+    b_prev = w.b_prev
+    P_prev = w.P_prev
+    P_pred = w.P_pred
+    PXt = w.PXt
+    F = w.F
+    rhs_K = w.rhs_K
+    K = w.K
+    v = w.v
+    IKX = w.IKX
+    KR = w.KR
+    P_tmp = w.P_tmp
+
+    copyto!(b_prev, b0)
+    copyto!(P_prev, P0)
+    _symmetrize!(P_prev)
 
     for t in 1:T_eff
-        b_pred = b_prev                       # random walk ⇒ prediction is the previous state
-        P_pred = P_prev + Q
-        P_pred = T(0.5) * (P_pred + P_pred')
-        P_pred_store[t, :, :] = P_pred
+        # Random-walk prediction: b_pred = b_prev, P_pred = P_prev + Q
+        @inbounds for i in eachindex(P_pred, P_prev, Q)
+            P_pred[i] = P_prev[i] + Q[i]
+        end
+        _symmetrize!(P_pred)
+        @inbounds P_pred_store[:, :, t] = P_pred
 
         X = Xt[t]
-        PXt = P_pred * X'
-        F = X * PXt + Rt[t]
-        F = T(0.5) * (F + F')
-        Finv = robust_inv(Symmetric(F))
-        K = PXt * Finv
-        innov = @view(y[t, :])
-        v = innov .- X * b_pred
+        R_t = Rt[t]
+        mul!(PXt, P_pred, X')
+        mul!(F, X, PXt)
+        @inbounds for i in eachindex(F, R_t)
+            F[i] += R_t[i]
+        end
+        _symmetrize!(F)
 
-        b_prev = b_pred .+ K * v
-        P_prev = P_pred .- K * (X * P_pred)
-        P_prev = T(0.5) * (P_prev + P_prev')
+        cf_F = cholesky!(Symmetric(F); check=false)
+        chol_F_ok = issuccess(cf_F)
+        if chol_F_ok
+            dmin = minimum(abs, diag(cf_F.factors))
+            dmax = maximum(abs, diag(cf_F.factors))
+            chol_F_ok = dmin > T(1e-7) * max(dmax, zero(T)) && dmin > zero(T)
+        end
+        if chol_F_ok
+            @inbounds for j in 1:k, i in 1:m
+                rhs_K[i, j] = PXt[j, i]
+            end
+            ldiv!(cf_F, rhs_K)
+            @inbounds for j in 1:m, i in 1:k
+                K[i, j] = rhs_K[j, i]
+            end
+        else
+            # Rebuild symmetric F and fall back to robust_inv only when indefinite/singular
+            mul!(F, X, PXt)
+            @inbounds for i in eachindex(F, R_t)
+                F[i] += R_t[i]
+            end
+            _symmetrize!(F)
+            Finv = Matrix{T}(robust_inv(Symmetric(F); silent=true))
+            mul!(K, PXt, Finv)
+        end
 
-        b_filt[t, :] = b_prev
-        P_filt[t, :, :] = P_prev
+        # Innovation & state update
+        mul!(v, X, b_prev)
+        @inbounds for i in 1:m
+            v[i] = y[t, i] - v[i]
+        end
+        mul!(b_prev, K, v, one(T), one(T))
+
+        # Joseph covariance update: P_prev = (I - K X) P_pred (I - K X)' + K R_t K'
+        mul!(IKX, K, X, -one(T), zero(T))
+        @inbounds for i in 1:k
+            IKX[i, i] += one(T)
+        end
+        mul!(P_tmp, IKX, P_pred)
+        mul!(P_prev, P_tmp, IKX')
+        mul!(KR, K, R_t)
+        mul!(P_prev, KR, K', one(T), one(T))
+        _symmetrize!(P_prev)
+
+        @inbounds b_filt[:, t] = b_prev
+        @inbounds P_filt[:, :, t] = P_prev
     end
 
+    # Backward sampling
     out = Matrix{T}(undef, T_eff, k)
-    out[T_eff, :] = @views b_filt[T_eff, :] .+
-                    _psd_sqrt(Matrix{T}(P_filt[T_eff, :, :])) * randn(rng, T, k)
-    for t in (T_eff-1):-1:1
-        Pf = Matrix{T}(@view P_filt[t, :, :])
-        Pp = Matrix{T}(@view P_pred_store[t+1, :, :])
-        G = Pf * robust_inv(Symmetric(Pp))
-        mu = @views b_filt[t, :] .+ G * (out[t+1, :] .- b_filt[t, :])
-        # Symmetric form P_{t|t} - G P_{t+1|t} G' rather than P_{t|t} - G P_{t|t}: the two
-        # are equal in exact arithmetic (G = P_{t|t}P_{t+1|t}^{-1}), but the symmetric one
-        # is far better conditioned when the filtered covariance is large, as it is under a
-        # diffuse initial prior.
-        Pc = Pf .- G * Pp * G'
-        Pc = T(0.5) * (Pc + Pc')
-        out[t, :] = mu .+ _psd_sqrt(Pc) * randn(rng, T, k)
+    Pp_buf = w.Pp_buf
+    rhs_G = w.rhs_G
+    G = w.G
+    IG = w.IG
+    Pc = w.Pc
+    Pc_chol = w.Pc_chol
+    mu = w.mu
+    diff_b = w.diff_b
+    z_k = w.z_k
+    draw_k = w.draw_k
+
+    _sample_cov_shock!(draw_k, z_k, Pc_chol, @view(P_filt[:, :, T_eff]), rng)
+    @inbounds for i in 1:k
+        out[T_eff, i] = b_filt[i, T_eff] + draw_k[i]
+    end
+
+    if iszero(Q)
+        @inbounds for t in 1:(T_eff - 1), i in 1:k
+            out[t, i] = out[T_eff, i]
+        end
+        return out
+    end
+
+    for t in (T_eff - 1):-1:1
+        Pf = @view P_filt[:, :, t]
+        Pp = @view P_pred_store[:, :, t + 1]
+
+        @inbounds for j in 1:k, i in 1:k
+            Pp_buf[i, j] = T(0.5) * (Pp[i, j] + Pp[j, i])
+        end
+        cf_Pp = cholesky!(Symmetric(Pp_buf); check=false)
+        chol_Pp_ok = issuccess(cf_Pp)
+        if chol_Pp_ok
+            dmin = minimum(abs, diag(cf_Pp.factors))
+            dmax = maximum(abs, diag(cf_Pp.factors))
+            chol_Pp_ok = dmin > T(1e-6) * max(dmax, zero(T)) && dmin > zero(T)
+        end
+        if chol_Pp_ok
+            copyto!(rhs_G, Pf)
+            ldiv!(cf_Pp, rhs_G)
+            @inbounds for j in 1:k, i in 1:k
+                G[i, j] = rhs_G[j, i]
+            end
+        else
+            Ppinv = Matrix{T}(robust_inv(Symmetric(Matrix{T}(Pp)); silent=true))
+            mul!(G, Pf, Ppinv)
+        end
+
+        @inbounds for i in 1:k
+            diff_b[i] = out[t + 1, i] - b_filt[i, t]
+            mu[i] = b_filt[i, t]
+        end
+        mul!(mu, G, diff_b, one(T), one(T))
+
+        # Manifestly PSD Joseph form of backward conditional covariance:
+        #   Pc = (I - G) P_{t|t} (I - G)' + G Q G'  (algebraically equal to P_{t|t} - G P_{t+1|t} G')
+        @inbounds for j in 1:k, i in 1:k
+            IG[i, j] = (i == j ? one(T) : zero(T)) - G[i, j]
+        end
+        mul!(P_tmp, IG, Pf)
+        mul!(Pc, P_tmp, IG')
+        mul!(P_tmp, G, Q)
+        mul!(Pc, P_tmp, G', one(T), one(T))
+        _symmetrize!(Pc)
+
+        _sample_cov_shock!(draw_k, z_k, Pc_chol, Pc, rng)
+        @inbounds for i in 1:k
+            out[t, i] = mu[i] + draw_k[i]
+        end
     end
     return out
 end
@@ -282,31 +467,32 @@ carry. The mixture constants and the indicator draw are reused from `src/sv/`.
 """
 function _tvp_sv_ffbs!(h_out::Vector{T}, h_filt::Vector{T}, P_filt::Vector{T},
                        y_star::Vector{T}, s::Vector{Int}, sigma2_eta::T,
-                       h0_mean::T, h0_var::T, rng::AbstractRNG) where {T<:AbstractFloat}
+                       h0_mean::T, h0_var::T, rng::AbstractRNG;
+                       P_pred_store::Vector{T}=Vector{T}(undef, length(y_star))) where {T<:AbstractFloat}
     n = length(y_star)
     h_pred = h0_mean
     P_pred = h0_var + sigma2_eta
-    P_pred_store = Vector{T}(undef, n)
 
-    for t in 1:n
+    @inbounds for t in 1:n
         P_pred_store[t] = P_pred
         m_st = T(_KSC_MEANS[s[t]])
         v_st = T(_KSC_VARIANCES[s[t]])
         F_t = P_pred + v_st
         K_t = P_pred / F_t
         h_filt[t] = h_pred + K_t * (y_star[t] - m_st - h_pred)
-        P_filt[t] = P_pred * (one(T) - K_t)
+        P_filt[t] = P_pred * v_st / F_t
         if t < n
             h_pred = h_filt[t]
             P_pred = P_filt[t] + sigma2_eta
         end
     end
 
-    h_out[n] = h_filt[n] + sqrt(max(P_filt[n], T(1e-12))) * randn(rng, T)
-    for t in (n-1):-1:1
-        G = P_filt[t] / P_pred_store[t+1]
-        mu = h_filt[t] + G * (h_out[t+1] - h_filt[t])
-        Pc = max(P_filt[t] - G * P_filt[t], T(1e-12))
+    @inbounds h_out[n] = h_filt[n] + sqrt(max(P_filt[n], T(1e-12))) * randn(rng, T)
+    @inbounds for t in (n - 1):-1:1
+        P_pred_tp1 = P_pred_store[t + 1]
+        G = P_filt[t] / P_pred_tp1
+        mu = h_filt[t] + G * (h_out[t + 1] - h_filt[t])
+        Pc = max(P_filt[t] * sigma2_eta / P_pred_tp1, T(1e-12))
         h_out[t] = mu + sqrt(Pc) * randn(rng, T)
     end
     return h_out
@@ -534,14 +720,18 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
 
     # Workspaces
     Rt = Vector{Matrix{T}}(undef, T_eff)
+    Ainv_buf = Matrix{T}(undef, n, n)
     resid = Matrix{T}(undef, T_eff, n)
     y_star = Vector{T}(undef, T_eff)
     s_idx = Vector{Int}(undef, T_eff)
     log_probs = Vector{T}(undef, 10)
     h_filt = Vector{T}(undef, T_eff)
     P_filt = Vector{T}(undef, T_eff)
+    P_pred_sv = Vector{T}(undef, T_eff)
     h_new = Vector{T}(undef, T_eff)
     h_col = Vector{T}(undef, T_eff)     # _ksc_draw_indicators! takes a Vector, not a view
+    ws_B = tvp ? _TVPFFBSWorkspace{T}(T_eff, k, n) : nothing
+    ws_A = tvp ? [_TVPFFBSWorkspace{T}(T_eff, i - 1, 1) for i in 2:n] : nothing
     c_off = T(1e-6)                                    # log-offset, as in estimate_sv
 
     total = burnin + n_draws * thin
@@ -550,12 +740,16 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
         # ── Block 1: B_{1:T} | A, Σ ──────────────────────────────────────
         for t in 1:T_eff
             At = _tvp_A_matrix(@view(A[t, :]), n)
-            Ainv = Matrix{T}(robust_inv(LowerTriangular(At)))
+            fill!(Ainv_buf, zero(T))
+            @inbounds for i in 1:n
+                Ainv_buf[i, i] = one(T)
+            end
+            ldiv!(UnitLowerTriangular(At), Ainv_buf)
             # h is log σ², so the variance matrix is diag(exp(h)) directly
-            Rt[t] = Matrix{T}(Symmetric(Ainv * Diagonal(exp.(@view H[t, :])) * Ainv'))
+            Rt[t] = Matrix{T}(Symmetric(Ainv_buf * Diagonal(exp.(@view H[t, :])) * Ainv_buf'))
         end
         if tvp
-            B = _tvp_ffbs_rw(y, Xt, Rt, Q, pri.B_ols, P0_B, rng)
+            B = _tvp_ffbs_rw(y, Xt, Rt, Q, pri.B_ols, P0_B, rng; ws=ws_B)
         else
             # Constant coefficients: one GLS draw pooling every period
             XtX = zeros(T, k, k); Xty = zeros(T, k)
@@ -590,7 +784,7 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
                 end
                 a0 = Vector{T}(pri.A_ols[(off+1):(off+d)])
                 if tvp
-                    ai = _tvp_ffbs_rw(yi, Xi, Ri, Sblocks[d], a0, P0_A_blocks[d], rng)
+                    ai = _tvp_ffbs_rw(yi, Xi, Ri, Sblocks[d], a0, P0_A_blocks[d], rng; ws=ws_A[d])
                 else
                     XtX = zeros(T, d, d); Xty = zeros(T, d)
                     for t in 1:T_eff
@@ -623,7 +817,7 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
                 copyto!(h_col, @view H[:, i])
                 _ksc_draw_indicators!(s_idx, log_probs, y_star, h_col, rng)
                 _tvp_sv_ffbs!(h_new, h_filt, P_filt, y_star, s_idx, W[i],
-                              pri.log_var_ols[i], h0_var, rng)
+                              pri.log_var_ols[i], h0_var, rng; P_pred_store=P_pred_sv)
                 H[:, i] = h_new
             end
         end

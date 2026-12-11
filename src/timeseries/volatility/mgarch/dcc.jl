@@ -16,11 +16,21 @@ correlation quasi-likelihood, conditioning on the fixed standardized residuals.
 # DCC correlation recursion
 # =============================================================================
 
+@inline function _mgarch_sigmoid(x::T) where {T}
+    if x >= zero(T)
+        ex = exp(-x)
+        return one(T) / (one(T) + ex)
+    else
+        ex = exp(x)
+        return ex / (one(T) + ex)
+    end
+end
+
 # Logit-simplex map θ ∈ ℝ² → (a, b) with a,b ≥ 0 and a+b < 1.
 # s = σ(θ₁) is the persistence a+b ∈ (0,1); λ = σ(θ₂) splits it: a = sλ, b = s(1-λ).
 function _dcc_ab(theta::AbstractVector{T}) where {T}
-    s = one(T) / (one(T) + exp(-theta[1]))
-    lam = one(T) / (one(T) + exp(-theta[2]))
+    s = _mgarch_sigmoid(theta[1])
+    lam = _mgarch_sigmoid(theta[2])
     a = s * lam
     b = s * (one(T) - lam)
     a, b
@@ -69,36 +79,153 @@ function _dcc_R_path(z::AbstractMatrix{T}, a::T, b::T, Qbar::AbstractMatrix{T};
     R
 end
 
+@inline function _corr_from_cov!(R::Matrix{S}, d::Vector{S}, Q::Matrix{S}) where {S}
+    n = size(Q, 1)
+    eps_S = S(_kalman_eps(S))
+    @inbounds for i in 1:n
+        qii = Q[i, i]
+        d[i] = sqrt(qii > eps_S ? qii : eps_S)
+    end
+    @inbounds for j in 1:n
+        dj = d[j]
+        for i in 1:n
+            if i == j
+                R[i, j] = one(S)
+            else
+                r = Q[i, j] / (d[i] * dj)
+                R[i, j] = clamp(r, -one(S), one(S))
+            end
+        end
+    end
+    return R
+end
+
 # Second-stage correlation quasi-log-likelihood contributions (Engle 2002, step 2):
-# ℓ_t = -½ ( log|R_t| + z_t' R_t⁻¹ z_t ).  Sum is the objective; per-t vector feeds the
-# QML sandwich outer-product-of-scores.  Type-generic in `ab` for ForwardDiff.
+# ℓ_t = -½ ( log|R_t| + z_t' R_t⁻¹ z_t ). Uses a single in-place Cholesky factorization
+# per step and pre-allocated n × n buffers. Type-generic in `ab` for ForwardDiff.
 function _dcc_corr_contribs(ab::AbstractVector{S}, z::AbstractMatrix{T},
                             Qbar::AbstractMatrix{T}, correction::Symbol) where {S,T}
     Tn, n = size(z)
     a = ab[1]; b = ab[2]
-    om = (one(S) - a - b)
+    om = one(S) - a - b
     Q = Matrix{S}(Qbar)
+    Rt = Matrix{S}(undef, n, n)
+    d_buf = Vector{S}(undef, n)
+    zt = Vector{S}(undef, n)
+    w = Vector{S}(undef, n)
+    qs = correction === :aielli ? Vector{S}(undef, n) : Vector{S}(undef, 0)
     out = Vector{S}(undef, Tn)
     for t in 1:Tn
-        Rt = _corr_from_cov(Q)
-        zt = S.(@view z[t, :])
-        Rsym = Symmetric(Rt)
-        ld = logdet(Rsym)
-        quad = dot(zt, Rsym \ zt)
-        out[t] = -S(0.5) * (ld + quad)
-        if correction === :aielli
-            qs = [sqrt(max(Q[i, i], eps(S))) * zt[i] for i in 1:n]
-            outer = qs * qs'
-        else
-            outer = zt * zt'
+        _corr_from_cov!(Rt, d_buf, Q)
+        @inbounds for i in 1:n
+            zi = S(z[t, i])
+            zt[i] = zi
+            w[i] = zi
         end
-        Q = om .* Qbar .+ a .* outer .+ b .* Q
-        Q = (Q + Q') ./ 2
+        F = cholesky!(Symmetric(Rt, :L); check=false)
+        if issuccess(F)
+            ld = zero(S)
+            @inbounds for i in 1:n
+                ld += log(F.factors[i, i])
+            end
+            ld *= S(2)
+            ldiv!(F.L, w)
+            quad = dot(w, w)
+        else
+            _corr_from_cov!(Rt, d_buf, Q)
+            L = safe_cholesky(Rt; silent=true)
+            ld = zero(S)
+            @inbounds for i in 1:n
+                ld += log(L[i, i])
+            end
+            ld *= S(2)
+            ldiv!(L, w)
+            quad = dot(w, w)
+        end
+        @inbounds out[t] = -S(0.5) * (ld + quad)
+        if correction === :aielli
+            @inbounds for i in 1:n
+                qs[i] = d_buf[i] * zt[i]
+            end
+            @inbounds for j in 1:n
+                qj = qs[j]
+                for i in 1:j
+                    val = om * S(Qbar[i, j]) + a * (qs[i] * qj) + b * Q[i, j]
+                    Q[i, j] = val
+                    Q[j, i] = val
+                end
+            end
+        else
+            @inbounds for j in 1:n
+                zj = zt[j]
+                for i in 1:j
+                    val = om * S(Qbar[i, j]) + a * (zt[i] * zj) + b * Q[i, j]
+                    Q[i, j] = val
+                    Q[j, i] = val
+                end
+            end
+        end
     end
-    out
+    return out
 end
 
-_dcc_neg_corr_loglik(ab, z, Qbar, correction) = -sum(_dcc_corr_contribs(ab, z, Qbar, correction))
+# Zero-allocation scalar NLL hot path (single Cholesky + pre-allocated n × n buffers;
+# no length-T contribution vector allocated during optimization).
+function _dcc_neg_corr_loglik(a::S, b::S, z::AbstractMatrix{T},
+                              Qbar::AbstractMatrix{T}, correction::Symbol) where {S,T}
+    Tn, n = size(z)
+    om = one(S) - a - b
+    Q = Matrix{S}(Qbar)
+    Rt = Matrix{S}(undef, n, n)
+    d_buf = Vector{S}(undef, n)
+    zt = Vector{S}(undef, n)
+    w = Vector{S}(undef, n)
+    qs = correction === :aielli ? Vector{S}(undef, n) : Vector{S}(undef, 0)
+    nll = zero(S)
+    for t in 1:Tn
+        _corr_from_cov!(Rt, d_buf, Q)
+        @inbounds for i in 1:n
+            zi = S(z[t, i])
+            zt[i] = zi
+            w[i] = zi
+        end
+        F = cholesky!(Symmetric(Rt, :L); check=false)
+        issuccess(F) || return S(Inf)
+        ld = zero(S)
+        @inbounds for i in 1:n
+            ld += log(F.factors[i, i])
+        end
+        ld *= S(2)
+        ldiv!(F.L, w)
+        nll += S(0.5) * (ld + dot(w, w))
+        if correction === :aielli
+            @inbounds for i in 1:n
+                qs[i] = d_buf[i] * zt[i]
+            end
+            @inbounds for j in 1:n
+                qj = qs[j]
+                for i in 1:j
+                    val = om * S(Qbar[i, j]) + a * (qs[i] * qj) + b * Q[i, j]
+                    Q[i, j] = val
+                    Q[j, i] = val
+                end
+            end
+        else
+            @inbounds for j in 1:n
+                zj = zt[j]
+                for i in 1:j
+                    val = om * S(Qbar[i, j]) + a * (zt[i] * zj) + b * Q[i, j]
+                    Q[i, j] = val
+                    Q[j, i] = val
+                end
+            end
+        end
+    end
+    return nll
+end
+
+_dcc_neg_corr_loglik(ab::AbstractVector, z::AbstractMatrix, Qbar::AbstractMatrix, correction::Symbol) =
+    _dcc_neg_corr_loglik(ab[1], ab[2], z, Qbar, correction)
 
 # =============================================================================
 # DCC estimation
@@ -152,10 +279,24 @@ function estimate_dcc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1;
 
     Qbar = _uncentered_Q(z)
 
-    obj = theta -> _dcc_neg_corr_loglik(collect(_dcc_ab(theta)), z, Qbar, correction)
+    obj = theta -> begin
+        a_th, b_th = _dcc_ab(theta)
+        _dcc_neg_corr_loglik(a_th, b_th, z, Qbar, correction)
+    end
     theta0 = _dcc_theta0(T(0.03), T(0.95))
-    res1 = _minimize_unconstrained(obj, theta0; method=:nelder_mead, iterations=max_iter)
-    res = _minimize_unconstrained(obj, res1.minimizer; method=:nelder_mead, iterations=max_iter)
+    res = try
+        _minimize_unconstrained(obj, theta0; method=:lbfgs, ad=:forward, iterations=max_iter)
+    catch
+        _OptResult{T}(copy(theta0), T(Inf), false, 0)
+    end
+    if !res.converged || !isfinite(res.minimum)
+        start_th = (all(isfinite, res.minimizer) && isfinite(res.minimum) && res.minimum < obj(theta0)) ?
+                   res.minimizer : theta0
+        res_nm = _minimize_unconstrained(obj, start_th; method=:nelder_mead, iterations=max_iter)
+        if !isfinite(res.minimum) || res_nm.minimum <= res.minimum
+            res = res_nm
+        end
+    end
     a, b = _dcc_ab(res.minimizer)
     ab = T[a, b]
 

@@ -34,6 +34,20 @@ const _KSC_VARIANCES = [
     0.98583, 1.57469, 2.54498, 4.16591, 7.33342
 ]
 
+# Bivariate mixture linear approximation coefficients a_j, b_j from Omori et al. (2007), Table 1:
+#   exp(ξ_t / 2) ≈ exp(m_j / 2) * (a_j + b_j * (ξ_t - m_j))  for ξ_t | (s_t = j) ~ N(m_j, v_j²)
+const _OMORI_A = [
+    1.01418, 1.02248, 1.03403, 1.05207, 1.08153,
+    1.13114, 1.21754, 1.37454, 1.68327, 2.50097
+]
+
+const _OMORI_B = [
+    0.50710, 0.51124, 0.51701, 0.52604, 0.54076,
+    0.56557, 0.60877, 0.68728, 0.84163, 1.25049
+]
+
+const _OMORI_EXP_HALF_M = exp.(_KSC_MEANS ./ 2)
+
 # =============================================================================
 # Core KSC Gibbs Steps
 # =============================================================================
@@ -135,7 +149,7 @@ function _ksc_ffbs!(h_out::Vector{T}, h_filt::Vector{T}, P_filt::Vector{T},
         J_t = phi * P_filt[t] / P_pred_tp1
 
         h_smooth = h_filt[t] + J_t * (h_out[t+1] - h_pred_tp1)
-        P_smooth = P_filt[t] - J_t^2 * P_pred_tp1
+        P_smooth = P_filt[t] * sigma2_eta / P_pred_tp1
         P_smooth = max(P_smooth, T(1e-12))
 
         h_out[t] = h_smooth + sqrt(P_smooth) * randn(rng, T)
@@ -289,62 +303,148 @@ end
 # =============================================================================
 
 """
-FFBS for leverage SV: h_t depends on z_{t-1} = y_{t-1}/σ_{t-1}.
-
-    y*_t = h_t + ξ_t
-    h_t = μ + φ(h_{t-1} - μ) + ρ σ_η z_{t-1} + σ_η √(1-ρ²) η_t
+Draw mixture indicators `s_t | h_{1:T}, y*, d, μ, φ, σ_η, ρ` under the Omori, Chib,
+Shephard & Nakajima (2007) 10-component bivariate Gaussian mixture (in-place).
 """
-function _ksc_ffbs_leverage(y_star::Vector{T}, y::Vector{T}, s::Vector{Int},
-                            mu::T, phi::T, sigma_eta::T, rho::T,
-                            rng::AbstractRNG=Random.default_rng()) where {T}
+function _ksc_draw_indicators_leverage!(s::Vector{Int}, log_probs::Vector{T},
+                                        y_star::Vector{T}, y::Vector{T}, h::Vector{T},
+                                        mu::T, phi::T, sigma_eta::T, rho::T,
+                                        rng::AbstractRNG=Random.default_rng()) where {T}
+    n = length(y_star)
+    sigma2_cond = max(sigma_eta^2 * (one(T) - rho^2), T(1e-12))
+    inv_2s2 = T(0.5) / sigma2_cond
+    rho_se = rho * sigma_eta
+
+    @inbounds for t in 1:n
+        resid = y_star[t] - h[t]
+        has_next = t < n
+        d_t = y[t] >= zero(T) ? one(T) : -one(T)
+        dh = has_next ? (h[t + 1] - mu - phi * (h[t] - mu)) : zero(T)
+        for k in 1:10
+            m_k = T(_KSC_MEANS[k])
+            v_k = T(_KSC_VARIANCES[k])
+            diff_obs = resid - m_k
+            lp = log(T(_KSC_WEIGHTS[k])) - T(0.5) * log(v_k) - T(0.5) * diff_obs^2 / v_k
+            if has_next
+                mu_lev = d_t * rho_se * T(_OMORI_EXP_HALF_M[k]) * (T(_OMORI_A[k]) + T(_OMORI_B[k]) * diff_obs)
+                lp -= inv_2s2 * (dh - mu_lev)^2
+            end
+            log_probs[k] = lp
+        end
+        max_lp = maximum(log_probs)
+        s_sum = zero(T)
+        for k in 1:10
+            pk = exp(log_probs[k] - max_lp)
+            log_probs[k] = pk
+            s_sum += pk
+        end
+        inv_sum = one(T) / s_sum
+        u = rand(rng, T)
+        cumprob = zero(T)
+        s[t] = 10
+        for k in 1:10
+            cumprob += log_probs[k] * inv_sum
+            if u <= cumprob
+                s[t] = k
+                break
+            end
+        end
+    end
+    return s
+end
+
+"""
+    _ksc_ffbs_leverage!(h_out, h_filt, P_filt, h_pred_buf, P_pred_buf, phi_eff_buf,
+                        y_star, y, s, mu, phi, sigma_eta, rho, rng)
+
+Exact Omori, Chib, Shephard & Nakajima (2007) 10-component bivariate Gaussian mixture
+FFBS for leverage SV conditional on `d_t = sign(y_t)` and mixture indicators `s_t`
+(in-place, zero allocations).
+
+Conditional on `s_t = j` and `d_t = sign(y_t)`:
+    y*_t = m_j + h_t + δ_t,                      δ_t ~ N(0, v_j²)
+    h_{t+1} = μ(1-φ) + α_t + φ h_t + ω_t,        ω_t = β_t δ_t + σ_η√(1-ρ²) u_t
+with exact observation-state cross-covariance `G_t = Cov(ω_t, δ_t) = β_t v_j²`, where
+`α_t = d_t ρ σ_η exp(m_j/2) a_j` and `β_t = d_t ρ σ_η exp(m_j/2) b_j`. Equivalently,
+substituting `δ_t = y*_t - m_j - h_t` yields the exact de-correlated linear Gaussian
+transition `h_{t+1} = [μ(1-φ) + α_t + β_t(y*_t - m_j)] + (φ - β_t) h_t + σ_η√(1-ρ²) u_t`
+with `u_t ⊥ δ_t` and algebraically positive backward variance
+`P_smooth = P_filt[t] * σ²_cond / P_pred[t+1]`.
+"""
+function _ksc_ffbs_leverage!(h_out::Vector{T}, h_filt::Vector{T}, P_filt::Vector{T},
+                             h_pred_buf::Vector{T}, P_pred_buf::Vector{T},
+                             phi_eff_buf::Vector{T},
+                             y_star::Vector{T}, y::Vector{T}, s::Vector{Int},
+                             mu::T, phi::T, sigma_eta::T, rho::T,
+                             rng::AbstractRNG=Random.default_rng()) where {T}
     n = length(y_star)
     sigma2_eta = sigma_eta^2
-    sigma_eta_cond = sigma_eta * sqrt(max(one(T) - rho^2, T(1e-8)))
-    sigma2_cond = sigma_eta_cond^2
+    sigma2_cond = sigma2_eta * max(one(T) - rho^2, T(1e-8))
+    rho_se = rho * sigma_eta
+    mu_one_minus_phi = mu * (one(T) - phi)
 
-    h_filt = Vector{T}(undef, n)
-    P_filt = Vector{T}(undef, n)
-
-    # Initialize
+    # Stationary initial prior for h_1
     h_pred = mu
     P_pred = sigma2_eta / max(one(T) - phi^2, T(1e-8))
 
-    for t in 1:n
-        m_st = T(_KSC_MEANS[s[t]])
-        v_st = T(_KSC_VARIANCES[s[t]])
+    @inbounds for t in 1:n
+        h_pred_buf[t] = h_pred
+        P_pred_buf[t] = P_pred
+
+        st = s[t]
+        m_st = T(_KSC_MEANS[st])
+        v_st = T(_KSC_VARIANCES[st])
 
         innov = y_star[t] - m_st - h_pred
         F_t = P_pred + v_st
         K_t = P_pred / F_t
 
         h_filt[t] = h_pred + K_t * innov
-        P_filt[t] = P_pred * (one(T) - K_t)
+        P_filt[t] = P_pred * v_st / F_t
 
         if t < n
-            z_t = y[t] * exp(-h_filt[t] / T(2))
-            h_pred = mu + phi * (h_filt[t] - mu) + rho * sigma_eta * z_t
-            P_pred = phi^2 * P_filt[t] + sigma2_cond
+            d_t = y[t] >= zero(T) ? one(T) : -one(T)
+            scale_t = d_t * rho_se * T(_OMORI_EXP_HALF_M[st])
+            alpha_t = scale_t * T(_OMORI_A[st])
+            beta_t = scale_t * T(_OMORI_B[st])
+            phi_eff = phi - beta_t
+            phi_eff_buf[t] = phi_eff
+
+            h_pred = mu_one_minus_phi + alpha_t + beta_t * (y_star[t] - m_st) + phi_eff * h_filt[t]
+            P_pred = phi_eff^2 * P_filt[t] + sigma2_cond
         end
     end
 
-    # Backward sampling
-    h = Vector{T}(undef, n)
-    h[n] = h_filt[n] + sqrt(max(P_filt[n], T(1e-12))) * randn(rng, T)
+    # Backward sampling using exact correlated smoother gain J_t = (φ - β_t) P_filt[t] / P_pred[t+1]
+    # and manifestly positive conditional variance P_filt[t] * σ²_cond / P_pred[t+1].
+    @inbounds h_out[n] = h_filt[n] + sqrt(max(P_filt[n], T(1e-12))) * randn(rng, T)
 
-    for t in (n-1):-1:1
-        z_t = y[t] * exp(-h_filt[t] / T(2))
-        h_pred_tp1 = mu + phi * (h_filt[t] - mu) + rho * sigma_eta * z_t
-        P_pred_tp1 = phi^2 * P_filt[t] + sigma2_cond
-        J_t = phi * P_filt[t] / P_pred_tp1
+    @inbounds for t in (n - 1):-1:1
+        P_pred_tp1 = P_pred_buf[t + 1]
+        J_t = phi_eff_buf[t] * P_filt[t] / P_pred_tp1
 
-        h_smooth = h_filt[t] + J_t * (h[t+1] - h_pred_tp1)
-        P_smooth = P_filt[t] - J_t^2 * P_pred_tp1
-        P_smooth = max(P_smooth, T(1e-12))
+        h_smooth = h_filt[t] + J_t * (h_out[t + 1] - h_pred_buf[t + 1])
+        P_smooth = max(P_filt[t] * sigma2_cond / P_pred_tp1, T(1e-12))
 
-        h[t] = h_smooth + sqrt(P_smooth) * randn(rng, T)
+        h_out[t] = h_smooth + sqrt(P_smooth) * randn(rng, T)
     end
 
-    h
+    return h_out
+end
+
+"""Allocating wrapper for exact Omori et al. (2007) leverage SV FFBS."""
+function _ksc_ffbs_leverage(y_star::Vector{T}, y::Vector{T}, s::Vector{Int},
+                            mu::T, phi::T, sigma_eta::T, rho::T,
+                            rng::AbstractRNG=Random.default_rng()) where {T}
+    n = length(y_star)
+    h_out = Vector{T}(undef, n)
+    h_filt = Vector{T}(undef, n)
+    P_filt = Vector{T}(undef, n)
+    h_pred_buf = Vector{T}(undef, n)
+    P_pred_buf = Vector{T}(undef, n)
+    phi_eff_buf = Vector{T}(undef, n)
+    return _ksc_ffbs_leverage!(h_out, h_filt, P_filt, h_pred_buf, P_pred_buf, phi_eff_buf,
+                               y_star, y, s, mu, phi, sigma_eta, rho, rng)
 end
 
 """Draw ρ | h, y, μ, φ, σ_η via MH."""
@@ -465,6 +565,9 @@ function estimate_sv(y::AbstractVector{T};
     log_probs_buf = Vector{T}(undef, 10)
     h_filt_buf = Vector{T}(undef, n)
     P_filt_buf = Vector{T}(undef, n)
+    h_pred_buf = Vector{T}(undef, n)
+    P_pred_buf = Vector{T}(undef, n)
+    phi_eff_buf = Vector{T}(undef, n)
     y_star_eff = Vector{T}(undef, n)
 
     draw_idx = 0
@@ -479,13 +582,14 @@ function estimate_sv(y::AbstractVector{T};
             copyto!(y_star_eff, y_star)
         end
 
-        # Step 1: Draw mixture indicators s_t | h_t, y*
-        _ksc_draw_indicators!(s_buf, log_probs_buf, y_star_eff, h, rng)
-
-        # Step 2: Draw h_{1:T} via FFBS
+        # Step 1 & Step 2: Draw mixture indicators s_t and latent log-volatilities h_{1:T}
         if leverage
-            h = _ksc_ffbs_leverage(y_star_eff, y_vec, s_buf, mu, phi, sigma_eta, rho, rng)
+            _ksc_draw_indicators_leverage!(s_buf, log_probs_buf, y_star_eff, y_vec, h,
+                                           mu, phi, sigma_eta, rho, rng)
+            _ksc_ffbs_leverage!(h, h_filt_buf, P_filt_buf, h_pred_buf, P_pred_buf, phi_eff_buf,
+                                y_star_eff, y_vec, s_buf, mu, phi, sigma_eta, rho, rng)
         else
+            _ksc_draw_indicators!(s_buf, log_probs_buf, y_star_eff, h, rng)
             _ksc_ffbs!(h, h_filt_buf, P_filt_buf, y_star_eff, s_buf, mu, phi, sigma_eta, rng)
         end
 

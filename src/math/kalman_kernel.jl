@@ -24,6 +24,49 @@
 # The kernel's inlined update is numerically identical to
 # `_kalman_update(x_pred, P_pred, y-d, Z, Hobs)` plus the log-det from the same factor.
 
+@inline _kalman_val(x::AbstractFloat) = x
+@inline _kalman_val(x::ForwardDiff.Dual) = ForwardDiff.value(x)
+@inline _kalman_eps(::Type{T}) where {T<:AbstractFloat} = eps(T)
+@inline _kalman_eps(::Type{D}) where {D<:ForwardDiff.Dual} = eps(ForwardDiff.valtype(D))
+@inline _kalman_eps(::Type{T}) where {T<:Real} = eps(float(T))
+@inline _kalman_valtype(::Type{T}) where {T<:AbstractFloat} = T
+@inline _kalman_valtype(::Type{D}) where {D<:ForwardDiff.Dual} = ForwardDiff.valtype(D)
+
+@inline function _is_diag_matrix(A::AbstractMatrix)
+    A isa Diagonal && return true
+    n, m = size(A)
+    n == m || return false
+    @inbounds for j in 1:n, i in 1:n
+        i != j && !iszero(A[i, j]) && return false
+    end
+    return true
+end
+
+@inline function _symmetrize!(A::AbstractMatrix{T}) where {T}
+    n = size(A, 1)
+    half = T(0.5)
+    @inbounds for j in 1:n
+        for i in 1:(j - 1)
+            v = half * (A[i, j] + A[j, i])
+            A[i, j] = v
+            A[j, i] = v
+        end
+    end
+    return A
+end
+
+@inline function _max_abs_diff(A::AbstractMatrix{T}, B::AbstractMatrix{T}) where {T<:AbstractFloat}
+    md = zero(T)
+    @inbounds for i in eachindex(A, B)
+        d = abs(A[i] - B[i])
+        isfinite(d) || return T(Inf)
+        if d > md
+            md = d
+        end
+    end
+    return md
+end
+
 """
     _kalman_init(mode, Tt, RQR, n_state; a0=nothing, P0=nothing, kappa=1e6, stationary_tol=1e-6)
         -> (a0::Vector{T}, P0::Matrix{T})
@@ -36,24 +79,61 @@ Build the forward filter's initial `(mean, covariance)`. Modes:
 """
 function _kalman_init(mode::Symbol, Tt::AbstractMatrix{T}, RQR::AbstractMatrix{T},
                       n_state::Integer; a0=nothing, P0=nothing,
-                      kappa::Real=1e6, stationary_tol::Real=1e-6) where {T<:AbstractFloat}
+                      kappa::Real=1e6, stationary_tol::Real=1e-6) where {T<:Real}
     if mode === :explicit
         (a0 === nothing || P0 === nothing) &&
             throw(ArgumentError("Kalman init :explicit requires both a0 and P0"))
         return Vector{T}(a0), Matrix{T}(P0)
     end
     a_init = a0 === nothing ? zeros(T, n_state) : Vector{T}(a0)
-    if mode === :stationary
-        rho = maximum(abs, eigvals(Matrix(Tt)))
-        rho >= one(T) - T(stationary_tol) &&
-            throw(ArgumentError("Kalman init :stationary but the transition is not stable " *
-                "(max|eig| = $(rho) ≥ 1); use :diffuse or :kappa."))
-        return a_init, Matrix{T}(_dlyap(Matrix{T}(Tt), Matrix{T}(RQR);
-                                        warn_label="Kalman :stationary init"))
-    elseif mode === :diffuse
-        return a_init, Matrix{T}(_diffuse_initial_covariance(Tt, RQR; kappa=T(kappa), tol=T(stationary_tol)))
-    elseif mode === :kappa
+    if mode === :kappa
         return a_init, Matrix{T}(T(kappa) * Matrix{T}(I, n_state, n_state))
+    end
+    if T <: AbstractFloat
+        if mode === :stationary
+            rho = maximum(abs, eigvals(Matrix(Tt)))
+            rho >= one(T) - T(stationary_tol) &&
+                throw(ArgumentError("Kalman init :stationary but the transition is not stable " *
+                    "(max|eig| = $(rho) ≥ 1); use :diffuse or :kappa."))
+            return a_init, Matrix{T}(_dlyap(Matrix{T}(Tt), Matrix{T}(RQR);
+                                            warn_label="Kalman :stationary init"))
+        elseif mode === :diffuse
+            return a_init, Matrix{T}(_diffuse_initial_covariance(Tt, RQR; kappa=T(kappa), tol=T(stationary_tol)))
+        end
+    else
+        V = _kalman_valtype(T)
+        Tt_val = Matrix{V}(_kalman_val.(Tt))
+        if mode === :stationary
+            rho = maximum(abs, eigvals(Tt_val))
+            rho >= one(V) - V(stationary_tol) &&
+                throw(ArgumentError("Kalman init :stationary but the transition is not stable " *
+                    "(max|eig| = $(rho) ≥ 1); use :diffuse or :kappa."))
+            return a_init, Matrix{T}(_dlyap_generic(Matrix{T}(Tt), Matrix{T}(RQR)))
+        elseif mode === :diffuse
+            Sch = schur(Tt_val)
+            nonstat = abs.(Sch.values) .>= (one(V) - V(stationary_tol))
+            d_ns = count(nonstat)
+            if d_ns == 0
+                return a_init, Matrix{T}(_dlyap_generic(Matrix{T}(Tt), Matrix{T}(RQR)))
+            elseif d_ns == n_state
+                return a_init, Matrix{T}(T(kappa) * Matrix{T}(I, n_state, n_state))
+            else
+                ordschur!(Sch, nonstat)
+                U = Sch.Z
+                Prot = zeros(T, n_state, n_state)
+                @inbounds for i in 1:d_ns
+                    Prot[i, i] = T(kappa)
+                end
+                U2 = @view U[:, (d_ns + 1):n_state]
+                S22 = Matrix{T}(U2' * Tt * U2)
+                Q22 = Matrix{T}(U2' * RQR * U2)
+                _symmetrize!(Q22)
+                Prot[(d_ns + 1):n_state, (d_ns + 1):n_state] .= _dlyap_generic(S22, Q22)
+                P_out = Matrix{T}(U * Prot * U')
+                _symmetrize!(P_out)
+                return a_init, P_out
+            end
+        end
     end
     throw(ArgumentError("Unknown Kalman init mode :$mode " *
         "(expected :explicit, :stationary, :diffuse, or :kappa)"))
@@ -196,82 +276,436 @@ and, when `store !== nothing`, fills the `KalmanFilterStore`. `scalar` forces th
 observation specialization (auto for `n_obs == 1`). When `G === nothing`, executes the
 uncorrelated fast path bit-for-bit.
 """
-function _kalman_filter!(store, y::AbstractMatrix{T}, Z::AbstractMatrix{T},
-                         Tt::AbstractMatrix{T}, RQR::AbstractMatrix{T}, Hobs::AbstractMatrix{T};
-                         d=nothing, b=nothing, a0::AbstractVector{T}, P0::AbstractMatrix{T},
+function _kalman_filter!(store, y::AbstractMatrix{<:Real}, Z::AbstractMatrix{<:Real},
+                         Tt::AbstractMatrix{<:Real}, RQR::AbstractMatrix{<:Real},
+                         Hobs::AbstractMatrix{<:Real};
+                         d=nothing, b=nothing, a0::AbstractVector{<:Real}, P0::AbstractMatrix{<:Real},
                          scalar::Bool=(size(y, 1) == 1),
                          predict_first::Bool=true,
-                         G::Union{Nothing,AbstractMatrix}=nothing) where {T<:AbstractFloat}
+                         G::Union{Nothing,AbstractMatrix}=nothing)
+    T = float(promote_type(eltype(y), eltype(Z), eltype(Tt), eltype(RQR), eltype(Hobs),
+                           eltype(a0), eltype(P0),
+                           d === nothing ? Bool : eltype(d),
+                           b === nothing ? Bool : eltype(b),
+                           G === nothing ? Bool : eltype(G)))
+    return _kalman_filter_impl!(store, y, Z, Tt, RQR, Hobs, d, b, a0, P0,
+                                scalar, predict_first, G, T)
+end
+
+function _kalman_filter_impl!(store, y::AbstractMatrix, Z::AbstractMatrix,
+                              Tt::AbstractMatrix, RQR::AbstractMatrix, Hobs::AbstractMatrix,
+                              d, b, a0::AbstractVector, P0::AbstractMatrix,
+                              scalar::Bool, predict_first::Bool,
+                              G::Union{Nothing,AbstractMatrix}, ::Type{T}) where {T<:Real}
     n_obs, T_obs = size(y)
+    n_obs == 0 && return zero(T)
+    n_state = length(a0)
+    Zm = Matrix{T}(Z)
+    Tm = Matrix{T}(Tt)
+    RQRm = Matrix{T}(RQR)
     x = Vector{T}(a0)
     P = Matrix{T}(P0)
+    x_pred = Vector{T}(undef, n_state)
+    P_pred = Matrix{T}(undef, n_state, n_state)
+    P_tmp = Matrix{T}(undef, n_state, n_state)
     d_vec = d === nothing ? nothing : Vector{T}(d)
     b_vec = b === nothing ? nothing : Vector{T}(b)
     ll = zero(T)
     log2pi = T(log(2 * pi))
     keep_innov = store !== nothing && store.v !== nothing
+    allow_freeze = T <: AbstractFloat
+    has_any_nan = any(isnan, y)
+    eps_T = _kalman_eps(T)
 
     if G === nothing
+        P_prev_pred = allow_freeze ? Matrix{T}(undef, n_state, n_state) : Matrix{T}(undef, 0, 0)
+        frozen = false
+        freeze_streak = 0
+        has_prev_pred = false
         n_reg = 0
-        for t in 1:T_obs
-            # --- predict (skipped at t=1 when predict_first=false: a0/P0 are the prior
-            #     a_{1|0}/P_{1|0} directly, e.g. filters that seed the state at the first obs) ---
-            if t == 1 && !predict_first
-                x_pred = copy(x)
-                P_pred = (P + P') / 2
-            else
-                x_pred = b_vec === nothing ? Tt * x : b_vec + Tt * x
-                P_pred = Tt * P * Tt' + RQR
-                P_pred = (P_pred + P_pred') / 2
-            end
-            yt = view(y, :, t)
-            if scalar
-                yi = @inbounds yt[1]
-                if isnan(yi)
-                    x = x_pred; P = P_pred
+
+        if scalar
+            Zv = Vector{T}(vec(Zm))
+            h11 = T(Hobs[1, 1])
+            d1 = d_vec === nothing ? zero(T) : @inbounds d_vec[1]
+            PZv = Vector{T}(undef, n_state)
+            Kv = Vector{T}(undef, n_state)
+            w_vec = Vector{T}(undef, n_state)
+            f = zero(T)
+            inv_f = zero(T)
+            log_f = zero(T)
+
+            for t in 1:T_obs
+                if t == 1 && !predict_first
+                    copyto!(x_pred, x)
+                    copyto!(P_pred, P)
+                    _symmetrize!(P_pred)
                 else
-                    Zv = vec(Z)                                  # n_state
-                    di = d_vec === nothing ? zero(T) : @inbounds d_vec[1]
-                    PZv = P_pred * Zv
-                    f = dot(Zv, PZv) + @inbounds Hobs[1, 1]
-                    if f <= zero(T)
-                        n_reg += 1
-                        n_reg == 1 && @warn "Kalman kernel: non-positive scalar innovation variance; regularized."
-                        f = max(f, eps(T))
+                    mul!(x_pred, Tm, x)
+                    if b_vec !== nothing
+                        @inbounds for i in 1:n_state
+                            x_pred[i] += b_vec[i]
+                        end
                     end
-                    vi = yi - di - dot(Zv, x_pred)
-                    Kv = PZv ./ f
-                    x = x_pred + Kv * vi
-                    IKH = I - Kv * Zv'
-                    P = IKH * P_pred * IKH' + (@inbounds Hobs[1, 1]) * (Kv * Kv')
-                    P = (P + P') / 2
-                    ll += -T(0.5) * (log2pi + log(f) + vi^2 / f)
+                    if !frozen
+                        mul!(P_tmp, Tm, P)
+                        mul!(P_pred, P_tmp, Tm')
+                        @inbounds for i in eachindex(P_pred, RQRm)
+                            P_pred[i] += RQRm[i]
+                        end
+                        _symmetrize!(P_pred)
+                    end
+                end
+
+                yi = @inbounds T(y[1, t])
+                if has_any_nan && isnan(yi)
+                    frozen = false
+                    freeze_streak = 0
+                    has_prev_pred = false
+                    copyto!(x, x_pred)
+                    copyto!(P, P_pred)
+                else
+                    if !frozen
+                        mul!(PZv, P_pred, Zv)
+                        f = dot(Zv, PZv) + h11
+                        if f <= zero(T)
+                            n_reg += 1
+                            n_reg == 1 && @warn "Kalman kernel: non-positive scalar innovation variance; regularized."
+                            f = max(f, T(eps_T))
+                        end
+                        inv_f = one(T) / f
+                        log_f = log(f)
+                        @inbounds for i in 1:n_state
+                            Kv[i] = PZv[i] * inv_f
+                        end
+                        # O(n_state^2) exact Joseph update: A = P_pred - Kv * PZv',
+                        # P = sym(A - (A * Zv) * Kv' + h11 * Kv * Kv')
+                        copyto!(P, P_pred)
+                        @inbounds for j in 1:n_state, i in 1:n_state
+                            P[i, j] -= Kv[i] * PZv[j]
+                        end
+                        mul!(w_vec, P, Zv)
+                        @inbounds for j in 1:n_state
+                            kj = Kv[j]
+                            wj = w_vec[j]
+                            for i in 1:j
+                                val = P[i, j] - T(0.5) * (w_vec[i] * kj + Kv[i] * wj) + h11 * Kv[i] * kj
+                                P[i, j] = val
+                                P[j, i] = val
+                            end
+                        end
+                        if allow_freeze && (predict_first || t > 1)
+                            if has_prev_pred && _max_abs_diff(P_pred, P_prev_pred) < T(1e-12)
+                                freeze_streak += 1
+                                freeze_streak >= 2 && (frozen = true)
+                            else
+                                freeze_streak = 0
+                            end
+                            copyto!(P_prev_pred, P_pred)
+                            has_prev_pred = true
+                        end
+                    end
+
+                    vi = yi - d1 - dot(Zv, x_pred)
+                    @inbounds for i in 1:n_state
+                        x[i] = x_pred[i] + Kv[i] * vi
+                    end
+                    ll += -T(0.5) * (log2pi + log_f + (vi * vi) * inv_f)
                     if keep_innov
                         store.v[t] = T[vi]
                         store.F[t] = fill(T(f), 1, 1)
-                        store.K[t] = reshape(Kv, :, 1)
+                        store.K[t] = reshape(copy(Kv), :, 1)
+                    end
+                end
+                if store !== nothing
+                    @inbounds store.a_pred[:, t] = x_pred
+                    @inbounds store.P_pred[:, :, t] = P_pred
+                    @inbounds store.a_filt[:, t] = x
+                    @inbounds store.P_filt[:, :, t] = P
+                end
+            end
+            return ll
+        end
+
+        # Diagonal-H sequential Koopman–Durbin (2000) fast path: O(N r^2) vs O(N^3),
+        # handles arbitrary NaN patterns with zero submatrix allocations, and freezes to O(N r)
+        # once steady-state Riccati converges on complete data.
+        if !keep_innov && n_obs > n_state && _is_diag_matrix(Hobs)
+            h_diag = Vector{T}(undef, n_obs)
+            @inbounds for i in 1:n_obs
+                h_diag[i] = T(Hobs[i, i])
+            end
+            Zt_mat = Matrix{T}(Zm')                          # n_state × n_obs (column-contiguous rows of Z)
+            u_vec = Vector{T}(undef, n_state)
+            k_vec = Vector{T}(undef, n_state)
+            w_vec = Vector{T}(undef, n_state)
+            inv_f_freeze = allow_freeze ? Vector{T}(undef, n_obs) : Vector{T}(undef, 0)
+            K_freeze = allow_freeze ? Matrix{T}(undef, n_state, n_obs) : Matrix{T}(undef, 0, 0)
+            logdet_freeze = zero(T)
+
+            for t in 1:T_obs
+                yt = view(y, :, t)
+                col_has_nan = has_any_nan && any(isnan, yt)
+                if col_has_nan && frozen
+                    frozen = false
+                    freeze_streak = 0
+                    has_prev_pred = false
+                end
+
+                if t == 1 && !predict_first
+                    copyto!(x_pred, x)
+                    copyto!(P_pred, P)
+                    _symmetrize!(P_pred)
+                else
+                    mul!(x_pred, Tm, x)
+                    if b_vec !== nothing
+                        @inbounds for i in 1:n_state
+                            x_pred[i] += b_vec[i]
+                        end
+                    end
+                    if !frozen
+                        mul!(P_tmp, Tm, P)
+                        mul!(P_pred, P_tmp, Tm')
+                        @inbounds for i in eachindex(P_pred, RQRm)
+                            P_pred[i] += RQRm[i]
+                        end
+                        _symmetrize!(P_pred)
+                    end
+                end
+
+                if frozen
+                    copyto!(x, x_pred)
+                    quad_t = zero(T)
+                    @inbounds for i in 1:n_obs
+                        zi = @view Zt_mat[:, i]
+                        di = d_vec === nothing ? zero(T) : d_vec[i]
+                        vi = T(yt[i]) - di - dot(zi, x)
+                        quad_t += (vi * vi) * inv_f_freeze[i]
+                        for s in 1:n_state
+                            x[s] += K_freeze[s, i] * vi
+                        end
+                    end
+                    ll += -T(0.5) * (n_obs * log2pi + logdet_freeze + quad_t)
+                else
+                    copyto!(x, x_pred)
+                    copyto!(P, P_pred)
+                    obs_count = 0
+                    logdet_t = zero(T)
+                    quad_t = zero(T)
+                    @inbounds for i in 1:n_obs
+                        yi = T(yt[i])
+                        col_has_nan && isnan(yi) && continue
+                        obs_count += 1
+                        zi = @view Zt_mat[:, i]
+                        mul!(u_vec, P, zi)
+                        hi = h_diag[i]
+                        fi = dot(zi, u_vec) + hi
+                        if fi <= zero(T)
+                            n_reg += 1
+                            n_reg == 1 && @warn "Kalman kernel: non-positive scalar innovation variance; regularized."
+                            fi = max(fi, T(eps_T))
+                        end
+                        inv_fi = one(T) / fi
+                        for s in 1:n_state
+                            k_vec[s] = u_vec[s] * inv_fi
+                        end
+                        di = d_vec === nothing ? zero(T) : d_vec[i]
+                        vi = yi - di - dot(zi, x)
+                        for s in 1:n_state
+                            x[s] += k_vec[s] * vi
+                        end
+                        logdet_t += log(fi)
+                        quad_t += (vi * vi) * inv_fi
+                        # O(n_state^2) exact Joseph rank-1 update
+                        for b_idx in 1:n_state, a_idx in 1:n_state
+                            P[a_idx, b_idx] -= k_vec[a_idx] * u_vec[b_idx]
+                        end
+                        mul!(w_vec, P, zi)
+                        for b_idx in 1:n_state
+                            kb = k_vec[b_idx]
+                            wb = w_vec[b_idx]
+                            for a_idx in 1:b_idx
+                                val = P[a_idx, b_idx] - T(0.5) * (w_vec[a_idx] * kb + k_vec[a_idx] * wb) + hi * k_vec[a_idx] * kb
+                                P[a_idx, b_idx] = val
+                                P[b_idx, a_idx] = val
+                            end
+                        end
+                        if allow_freeze && !col_has_nan
+                            inv_f_freeze[i] = inv_fi
+                            for s in 1:n_state
+                                K_freeze[s, i] = k_vec[s]
+                            end
+                        end
+                    end
+                    if obs_count > 0
+                        ll += -T(0.5) * (obs_count * log2pi + logdet_t + quad_t)
+                    end
+                    if allow_freeze && !col_has_nan && (predict_first || t > 1)
+                        if has_prev_pred && _max_abs_diff(P_pred, P_prev_pred) < T(1e-12)
+                            freeze_streak += 1
+                            if freeze_streak >= 2
+                                frozen = true
+                                logdet_freeze = logdet_t
+                            end
+                        else
+                            freeze_streak = 0
+                        end
+                        copyto!(P_prev_pred, P_pred)
+                        has_prev_pred = true
+                    elseif col_has_nan
+                        freeze_streak = 0
+                        has_prev_pred = false
+                    end
+                end
+                if store !== nothing
+                    @inbounds store.a_pred[:, t] = x_pred
+                    @inbounds store.P_pred[:, :, t] = P_pred
+                    @inbounds store.a_filt[:, t] = x
+                    @inbounds store.P_filt[:, :, t] = P
+                end
+            end
+            return ll
+        end
+
+        # General multivariate path (pre-allocated workspace + fast no-NaN branch + Riccati freeze)
+        Hm = Matrix{T}(Hobs)
+        v_full = Vector{T}(undef, n_obs)
+        w_full = Vector{T}(undef, n_obs)
+        ZP_full = Matrix{T}(undef, n_obs, n_state)
+        S_full = Matrix{T}(undef, n_obs, n_obs)
+        Kt_full = Matrix{T}(undef, n_state, n_obs)
+        IKH = Matrix{T}(undef, n_state, n_state)
+        KH_buf = Matrix{T}(undef, n_state, n_obs)
+        L_frozen = nothing
+        logdetS_frozen = zero(T)
+
+        for t in 1:T_obs
+            yt = view(y, :, t)
+            col_has_nan = has_any_nan && any(isnan, yt)
+            if col_has_nan && frozen
+                frozen = false
+                freeze_streak = 0
+                has_prev_pred = false
+            end
+
+            if t == 1 && !predict_first
+                copyto!(x_pred, x)
+                copyto!(P_pred, P)
+                _symmetrize!(P_pred)
+            else
+                mul!(x_pred, Tm, x)
+                if b_vec !== nothing
+                    @inbounds for i in 1:n_state
+                        x_pred[i] += b_vec[i]
+                    end
+                end
+                if !frozen
+                    mul!(P_tmp, Tm, P)
+                    mul!(P_pred, P_tmp, Tm')
+                    @inbounds for i in eachindex(P_pred, RQRm)
+                        P_pred[i] += RQRm[i]
+                    end
+                    _symmetrize!(P_pred)
+                end
+            end
+
+            if !col_has_nan
+                mul!(v_full, Zm, x_pred)
+                @inbounds for i in 1:n_obs
+                    di = d_vec === nothing ? zero(T) : d_vec[i]
+                    v_full[i] = T(yt[i]) - di - v_full[i]
+                end
+                if !frozen
+                    mul!(ZP_full, Zm, P_pred)
+                    mul!(S_full, ZP_full, Zm')
+                    @inbounds for i in eachindex(S_full, Hm)
+                        S_full[i] += Hm[i]
+                    end
+                    _symmetrize!(S_full)
+                    L = safe_cholesky(S_full)
+                    logdetS = T(2) * sum(log, diag(L))
+                    # Solve S_full * Kt_full' = ZP_full in-place via triangular solves
+                    ldiv!(L, ZP_full)
+                    ldiv!(L', ZP_full)
+                    @inbounds for j in 1:n_obs, i in 1:n_state
+                        Kt_full[i, j] = ZP_full[j, i]
+                    end
+                    copyto!(x, x_pred)
+                    mul!(x, Kt_full, v_full, one(T), one(T))
+                    # Joseph covariance update in-place
+                    mul!(IKH, Kt_full, Zm, -one(T), zero(T))
+                    @inbounds for i in 1:n_state
+                        IKH[i, i] += one(T)
+                    end
+                    mul!(P_tmp, IKH, P_pred)
+                    mul!(P, P_tmp, IKH')
+                    mul!(KH_buf, Kt_full, Hm)
+                    mul!(P, KH_buf, Kt_full', one(T), one(T))
+                    _symmetrize!(P)
+                    copyto!(w_full, v_full)
+                    ldiv!(L, w_full)
+                    ll += -T(0.5) * (n_obs * log2pi + logdetS + dot(w_full, w_full))
+                    if keep_innov
+                        store.v[t] = copy(v_full)
+                        store.F[t] = copy(S_full)
+                        store.K[t] = copy(Kt_full)
+                    end
+                    if allow_freeze && (predict_first || t > 1)
+                        if has_prev_pred && _max_abs_diff(P_pred, P_prev_pred) < T(1e-12)
+                            freeze_streak += 1
+                            if freeze_streak >= 2
+                                frozen = true
+                                L_frozen = L
+                                logdetS_frozen = logdetS
+                            end
+                        else
+                            freeze_streak = 0
+                        end
+                        copyto!(P_prev_pred, P_pred)
+                        has_prev_pred = true
+                    end
+                else
+                    copyto!(x, x_pred)
+                    mul!(x, Kt_full, v_full, one(T), one(T))
+                    copyto!(w_full, v_full)
+                    ldiv!(L_frozen, w_full)
+                    ll += -T(0.5) * (n_obs * log2pi + logdetS_frozen + dot(w_full, w_full))
+                    if keep_innov
+                        store.v[t] = copy(v_full)
+                        store.F[t] = copy(S_full)
+                        store.K[t] = copy(Kt_full)
                     end
                 end
             else
                 mask = .!isnan.(yt)
                 m = count(mask)
                 if m == 0
-                    x = x_pred; P = P_pred
+                    copyto!(x, x_pred)
+                    copyto!(P, P_pred)
                 else
-                    Zt = Z[mask, :]
-                    Ht = Hobs[mask, mask]
-                    yobs = yt[mask]
+                    Zt = Zm[mask, :]
+                    Ht = Hm[mask, mask]
+                    yobs = Vector{T}(yt[mask])
                     dt = d_vec === nothing ? zeros(T, m) : d_vec[mask]
                     v = yobs - dt - Zt * x_pred
                     S = Zt * P_pred * Zt' + Ht
-                    S = (S + S') / 2
-                    L = safe_cholesky(Hermitian(S))              # lower factor, S = L L'
-                    logdetS = 2 * sum(log, diag(L))
-                    Kt = Matrix{T}((L' \ (L \ (Zt * P_pred')))')  # P_pred Zt' S^{-1} via tri-solves
-                    x = x_pred + Kt * v
-                    IKH = I - Kt * Zt
-                    P = IKH * P_pred * IKH' + Kt * Ht * Kt'
-                    P = (P + P') / 2
+                    _symmetrize!(S)
+                    L = safe_cholesky(S)
+                    logdetS = T(2) * sum(log, diag(L))
+                    ZPt = Zt * P_pred'
+                    ldiv!(L, ZPt)
+                    ldiv!(L', ZPt)
+                    Kt = Matrix{T}(ZPt')
+                    copyto!(x, x_pred)
+                    mul!(x, Kt, v, one(T), one(T))
+                    mul!(IKH, Kt, Zt, -one(T), zero(T))
+                    @inbounds for i in 1:n_state
+                        IKH[i, i] += one(T)
+                    end
+                    mul!(P_tmp, IKH, P_pred)
+                    mul!(P, P_tmp, IKH')
+                    mul!(P, Kt * Ht, Kt', one(T), one(T))
+                    _symmetrize!(P)
                     w = L \ v
                     ll += -T(0.5) * (m * log2pi + logdetS + dot(w, w))
                     if keep_innov
@@ -280,7 +714,10 @@ function _kalman_filter!(store, y::AbstractMatrix{T}, Z::AbstractMatrix{T},
                         store.K[t] = Kt
                     end
                 end
+                freeze_streak = 0
+                has_prev_pred = false
             end
+
             if store !== nothing
                 @inbounds store.a_pred[:, t] = x_pred
                 @inbounds store.P_pred[:, :, t] = P_pred
@@ -292,94 +729,347 @@ function _kalman_filter!(store, y::AbstractMatrix{T}, Z::AbstractMatrix{T},
     end
 
     # Correlated state-measurement noise path (G = Cov(η_t, ν_t), DK §4.11 / AM §5.5)
-    n_state = size(Tt, 1)
     Gm = Matrix{T}(G)
     size(Gm) == (n_state, n_obs) ||
         throw(ArgumentError("G must be n_state×n_obs = $((n_state, n_obs)), got $(size(Gm))"))
+    Hm = Matrix{T}(Hobs)
 
     if predict_first
-        x_pred = b_vec === nothing ? Tt * x : b_vec + Tt * x
-        P_pred = Tt * P * Tt' + RQR
-        P_pred = (P_pred + P_pred') / 2
+        mul!(x_pred, Tm, x)
+        if b_vec !== nothing
+            @inbounds for i in 1:n_state
+                x_pred[i] += b_vec[i]
+            end
+        end
+        mul!(P_tmp, Tm, P)
+        mul!(P_pred, P_tmp, Tm')
+        @inbounds for i in eachindex(P_pred, RQRm)
+            P_pred[i] += RQRm[i]
+        end
+        _symmetrize!(P_pred)
     else
-        x_pred = copy(x)
-        P_pred = (P + P') / 2
+        copyto!(x_pred, x)
+        copyto!(P_pred, P)
+        _symmetrize!(P_pred)
     end
 
+    x_filt = Vector{T}(undef, n_state)
+    P_filt = Matrix{T}(undef, n_state, n_state)
+    x_pred_next = Vector{T}(undef, n_state)
+    P_pred_next = Matrix{T}(undef, n_state, n_state)
+    IKH = Matrix{T}(undef, n_state, n_state)
+    IKZp = Matrix{T}(undef, n_state, n_state)
+    P_prev_pred = allow_freeze ? Matrix{T}(undef, n_state, n_state) : Matrix{T}(undef, 0, 0)
+    frozen = false
+    freeze_streak = 0
+    has_prev_pred = false
     n_reg_corr = 0
-    for t in 1:T_obs
-        yt = view(y, :, t)
-        x_pred_next = x_pred
-        P_pred_next = P_pred
-        if scalar
-            yi = @inbounds yt[1]
-            if isnan(yi)
-                x_filt = x_pred
-                P_filt = P_pred
+
+    if scalar
+        Zv = Vector{T}(vec(Zm))
+        Gv = Vector{T}(vec(Gm))
+        d1 = d_vec === nothing ? zero(T) : @inbounds d_vec[1]
+        h11 = @inbounds Hm[1, 1]
+        PZv = Vector{T}(undef, n_state)
+        Kv = Vector{T}(undef, n_state)
+        Kpv = Vector{T}(undef, n_state)
+        w_vec = Vector{T}(undef, n_state)
+        f = zero(T)
+        inv_f = zero(T)
+        log_f = zero(T)
+
+        for t in 1:T_obs
+            yi = @inbounds T(y[1, t])
+            if has_any_nan && isnan(yi)
+                frozen = false
+                freeze_streak = 0
+                has_prev_pred = false
+                copyto!(x_filt, x_pred)
+                copyto!(P_filt, P_pred)
                 if t < T_obs
-                    x_pred_next = b_vec === nothing ? Tt * x_pred : b_vec + Tt * x_pred
-                    P_pred_next = Tt * P_pred * Tt' + RQR
-                    P_pred_next = (P_pred_next + P_pred_next') / 2
+                    mul!(x_pred_next, Tm, x_pred)
+                    if b_vec !== nothing
+                        @inbounds for i in 1:n_state
+                            x_pred_next[i] += b_vec[i]
+                        end
+                    end
+                    mul!(P_tmp, Tm, P_pred)
+                    mul!(P_pred_next, P_tmp, Tm')
+                    @inbounds for i in eachindex(P_pred_next, RQRm)
+                        P_pred_next[i] += RQRm[i]
+                    end
+                    _symmetrize!(P_pred_next)
                 end
             else
-                Zv = vec(Z)
-                Gv = vec(Gm)
-                di = d_vec === nothing ? zero(T) : @inbounds d_vec[1]
-                h11 = @inbounds Hobs[1, 1]
-                PZv = P_pred * Zv
-                f = dot(Zv, PZv) + h11
-                if f <= zero(T)
-                    n_reg_corr += 1
-                    n_reg_corr == 1 && @warn "Kalman kernel: non-positive scalar innovation variance; regularized."
-                    f = max(f, eps(T))
+                if !frozen
+                    mul!(PZv, P_pred, Zv)
+                    f = dot(Zv, PZv) + h11
+                    if f <= zero(T)
+                        n_reg_corr += 1
+                        n_reg_corr == 1 && @warn "Kalman kernel: non-positive scalar innovation variance; regularized."
+                        f = max(f, T(eps_T))
+                    end
+                    inv_f = one(T) / f
+                    log_f = log(f)
+                    @inbounds for i in 1:n_state
+                        Kv[i] = PZv[i] * inv_f
+                    end
+                    copyto!(P_filt, P_pred)
+                    @inbounds for j in 1:n_state, i in 1:n_state
+                        P_filt[i, j] -= Kv[i] * PZv[j]
+                    end
+                    mul!(w_vec, P_filt, Zv)
+                    @inbounds for j in 1:n_state
+                        kj = Kv[j]
+                        wj = w_vec[j]
+                        for i in 1:j
+                            val = P_filt[i, j] - T(0.5) * (w_vec[i] * kj + Kv[i] * wj) + h11 * Kv[i] * kj
+                            P_filt[i, j] = val
+                            P_filt[j, i] = val
+                        end
+                    end
+                    mul!(Kpv, Tm, PZv)
+                    @inbounds for i in 1:n_state
+                        Kpv[i] = (Kpv[i] + Gv[i]) * inv_f
+                    end
+                    if t < T_obs
+                        @inbounds for j in 1:n_state, i in 1:n_state
+                            IKZp[i, j] = Tm[i, j] - Kpv[i] * Zv[j]
+                        end
+                        mul!(P_tmp, IKZp, P_pred)
+                        mul!(P_pred_next, P_tmp, IKZp')
+                        @inbounds for j in 1:n_state, i in 1:n_state
+                            P_pred_next[i, j] += RQRm[i, j] + h11 * Kpv[i] * Kpv[j] - Gv[i] * Kpv[j] - Kpv[i] * Gv[j]
+                        end
+                        _symmetrize!(P_pred_next)
+                        if allow_freeze
+                            if has_prev_pred && _max_abs_diff(P_pred_next, P_pred) < T(1e-12)
+                                freeze_streak += 1
+                                freeze_streak >= 2 && (frozen = true)
+                            else
+                                freeze_streak = 0
+                            end
+                            copyto!(P_prev_pred, P_pred)
+                            has_prev_pred = true
+                        end
+                    end
+                else
+                    copyto!(P_pred_next, P_pred)
                 end
-                vi = yi - di - dot(Zv, x_pred)
-                Kv = PZv ./ f
-                x_filt = x_pred + Kv * vi
-                IKH = I - Kv * Zv'
-                P_filt = IKH * P_pred * IKH' + h11 * (Kv * Kv')
-                P_filt = (P_filt + P_filt') / 2
-                ll += -T(0.5) * (log2pi + log(f) + vi^2 / f)
+
+                vi = yi - d1 - dot(Zv, x_pred)
+                @inbounds for i in 1:n_state
+                    x_filt[i] = x_pred[i] + Kv[i] * vi
+                end
+                ll += -T(0.5) * (log2pi + log_f + (vi * vi) * inv_f)
                 if keep_innov
                     store.v[t] = T[vi]
                     store.F[t] = fill(T(f), 1, 1)
-                    store.K[t] = reshape(Kv, :, 1)
+                    store.K[t] = reshape(copy(Kv), :, 1)
                 end
                 if t < T_obs
-                    Kpv = (Tt * PZv + Gv) ./ f
-                    x_pred_next = (b_vec === nothing ? Tt * x_pred : b_vec + Tt * x_pred) + Kpv * vi
-                    IKZp = Tt - Kpv * Zv'
-                    P_pred_next = IKZp * P_pred * IKZp' + RQR + h11 * (Kpv * Kpv') - Gv * Kpv' - Kpv * Gv'
-                    P_pred_next = (P_pred_next + P_pred_next') / 2
+                    mul!(x_pred_next, Tm, x_pred)
+                    if b_vec !== nothing
+                        @inbounds for i in 1:n_state
+                            x_pred_next[i] += b_vec[i] + Kpv[i] * vi
+                        end
+                    else
+                        @inbounds for i in 1:n_state
+                            x_pred_next[i] += Kpv[i] * vi
+                        end
+                    end
+                end
+            end
+
+            if store !== nothing
+                @inbounds store.a_pred[:, t] = x_pred
+                @inbounds store.P_pred[:, :, t] = P_pred
+                @inbounds store.a_filt[:, t] = x_filt
+                @inbounds store.P_filt[:, :, t] = P_filt
+            end
+            if t < T_obs
+                copyto!(x_pred, x_pred_next)
+                !frozen && copyto!(P_pred, P_pred_next)
+            end
+        end
+        return ll
+    end
+
+    # Multivariate correlated path
+    v_full = Vector{T}(undef, n_obs)
+    w_full = Vector{T}(undef, n_obs)
+    ZP_full = Matrix{T}(undef, n_obs, n_state)
+    S_full = Matrix{T}(undef, n_obs, n_obs)
+    Kt_full = Matrix{T}(undef, n_state, n_obs)
+    K_pred_full = Matrix{T}(undef, n_state, n_obs)
+    TPZt_G = Matrix{T}(undef, n_state, n_obs)
+    rhs_pred = Matrix{T}(undef, n_obs, n_state)
+    KH_buf = Matrix{T}(undef, n_state, n_obs)
+    L_frozen = nothing
+    logdetS_frozen = zero(T)
+
+    for t in 1:T_obs
+        yt = view(y, :, t)
+        col_has_nan = has_any_nan && any(isnan, yt)
+        if col_has_nan && frozen
+            frozen = false
+            freeze_streak = 0
+            has_prev_pred = false
+        end
+
+        if !col_has_nan
+            mul!(v_full, Zm, x_pred)
+            @inbounds for i in 1:n_obs
+                di = d_vec === nothing ? zero(T) : d_vec[i]
+                v_full[i] = T(yt[i]) - di - v_full[i]
+            end
+            if !frozen
+                mul!(ZP_full, Zm, P_pred)
+                mul!(S_full, ZP_full, Zm')
+                @inbounds for i in eachindex(S_full, Hm)
+                    S_full[i] += Hm[i]
+                end
+                _symmetrize!(S_full)
+                L = safe_cholesky(S_full)
+                logdetS = T(2) * sum(log, diag(L))
+                # TPZt_G = Tm * ZP_full' + Gm before overwriting ZP_full
+                mul!(TPZt_G, Tm, ZP_full')
+                @inbounds for i in eachindex(TPZt_G, Gm)
+                    TPZt_G[i] += Gm[i]
+                end
+                ldiv!(L, ZP_full)
+                ldiv!(L', ZP_full)
+                @inbounds for j in 1:n_obs, i in 1:n_state
+                    Kt_full[i, j] = ZP_full[j, i]
+                end
+                copyto!(x_filt, x_pred)
+                mul!(x_filt, Kt_full, v_full, one(T), one(T))
+                mul!(IKH, Kt_full, Zm, -one(T), zero(T))
+                @inbounds for i in 1:n_state
+                    IKH[i, i] += one(T)
+                end
+                mul!(P_tmp, IKH, P_pred)
+                mul!(P_filt, P_tmp, IKH')
+                mul!(KH_buf, Kt_full, Hm)
+                mul!(P_filt, KH_buf, Kt_full', one(T), one(T))
+                _symmetrize!(P_filt)
+                copyto!(w_full, v_full)
+                ldiv!(L, w_full)
+                ll += -T(0.5) * (n_obs * log2pi + logdetS + dot(w_full, w_full))
+                if keep_innov
+                    store.v[t] = copy(v_full)
+                    store.F[t] = copy(S_full)
+                    store.K[t] = copy(Kt_full)
+                end
+                if t < T_obs
+                    @inbounds for j in 1:n_state, i in 1:n_obs
+                        rhs_pred[i, j] = TPZt_G[j, i]
+                    end
+                    ldiv!(L, rhs_pred)
+                    ldiv!(L', rhs_pred)
+                    @inbounds for j in 1:n_obs, i in 1:n_state
+                        K_pred_full[i, j] = rhs_pred[j, i]
+                    end
+                    mul!(x_pred_next, Tm, x_pred)
+                    if b_vec !== nothing
+                        @inbounds for i in 1:n_state
+                            x_pred_next[i] += b_vec[i]
+                        end
+                    end
+                    mul!(x_pred_next, K_pred_full, v_full, one(T), one(T))
+                    copyto!(IKZp, Tm)
+                    mul!(IKZp, K_pred_full, Zm, -one(T), one(T))
+                    mul!(P_tmp, IKZp, P_pred)
+                    mul!(P_pred_next, P_tmp, IKZp')
+                    mul!(KH_buf, K_pred_full, Hm)
+                    mul!(P_pred_next, KH_buf, K_pred_full', one(T), one(T))
+                    mul!(P_pred_next, Gm, K_pred_full', -one(T), one(T))
+                    mul!(P_pred_next, K_pred_full, Gm', -one(T), one(T))
+                    @inbounds for i in eachindex(P_pred_next, RQRm)
+                        P_pred_next[i] += RQRm[i]
+                    end
+                    _symmetrize!(P_pred_next)
+                    if allow_freeze
+                        if has_prev_pred && _max_abs_diff(P_pred_next, P_pred) < T(1e-12)
+                            freeze_streak += 1
+                            if freeze_streak >= 2
+                                frozen = true
+                                L_frozen = L
+                                logdetS_frozen = logdetS
+                            end
+                        else
+                            freeze_streak = 0
+                        end
+                        copyto!(P_prev_pred, P_pred)
+                        has_prev_pred = true
+                    end
+                end
+            else
+                copyto!(x_filt, x_pred)
+                mul!(x_filt, Kt_full, v_full, one(T), one(T))
+                copyto!(w_full, v_full)
+                ldiv!(L_frozen, w_full)
+                ll += -T(0.5) * (n_obs * log2pi + logdetS_frozen + dot(w_full, w_full))
+                if keep_innov
+                    store.v[t] = copy(v_full)
+                    store.F[t] = copy(S_full)
+                    store.K[t] = copy(Kt_full)
+                end
+                if t < T_obs
+                    mul!(x_pred_next, Tm, x_pred)
+                    if b_vec !== nothing
+                        @inbounds for i in 1:n_state
+                            x_pred_next[i] += b_vec[i]
+                        end
+                    end
+                    mul!(x_pred_next, K_pred_full, v_full, one(T), one(T))
                 end
             end
         else
             mask = .!isnan.(yt)
             m = count(mask)
             if m == 0
-                x_filt = x_pred
-                P_filt = P_pred
+                copyto!(x_filt, x_pred)
+                copyto!(P_filt, P_pred)
                 if t < T_obs
-                    x_pred_next = b_vec === nothing ? Tt * x_pred : b_vec + Tt * x_pred
-                    P_pred_next = Tt * P_pred * Tt' + RQR
-                    P_pred_next = (P_pred_next + P_pred_next') / 2
+                    mul!(x_pred_next, Tm, x_pred)
+                    if b_vec !== nothing
+                        @inbounds for i in 1:n_state
+                            x_pred_next[i] += b_vec[i]
+                        end
+                    end
+                    mul!(P_tmp, Tm, P_pred)
+                    mul!(P_pred_next, P_tmp, Tm')
+                    @inbounds for i in eachindex(P_pred_next, RQRm)
+                        P_pred_next[i] += RQRm[i]
+                    end
+                    _symmetrize!(P_pred_next)
                 end
             else
-                Zt = Z[mask, :]
-                Ht = Hobs[mask, mask]
+                Zt = Zm[mask, :]
+                Ht = Hm[mask, mask]
                 Gt = Gm[:, mask]
-                yobs = yt[mask]
+                yobs = Vector{T}(yt[mask])
                 dt = d_vec === nothing ? zeros(T, m) : d_vec[mask]
                 v = yobs - dt - Zt * x_pred
                 S = Zt * P_pred * Zt' + Ht
-                S = (S + S') / 2
-                L = safe_cholesky(Hermitian(S))
-                logdetS = 2 * sum(log, diag(L))
-                Kt = Matrix{T}((L' \ (L \ (Zt * P_pred')))')
-                x_filt = x_pred + Kt * v
-                IKH = I - Kt * Zt
-                P_filt = IKH * P_pred * IKH' + Kt * Ht * Kt'
-                P_filt = (P_filt + P_filt') / 2
+                _symmetrize!(S)
+                L = safe_cholesky(S)
+                logdetS = T(2) * sum(log, diag(L))
+                ZPt = Zt * P_pred'
+                ldiv!(L, ZPt)
+                ldiv!(L', ZPt)
+                Kt = Matrix{T}(ZPt')
+                copyto!(x_filt, x_pred)
+                mul!(x_filt, Kt, v, one(T), one(T))
+                mul!(IKH, Kt, Zt, -one(T), zero(T))
+                @inbounds for i in 1:n_state
+                    IKH[i, i] += one(T)
+                end
+                mul!(P_tmp, IKH, P_pred)
+                mul!(P_filt, P_tmp, IKH')
+                mul!(P_filt, Kt * Ht, Kt', one(T), one(T))
+                _symmetrize!(P_filt)
                 w = L \ v
                 ll += -T(0.5) * (m * log2pi + logdetS + dot(w, w))
                 if keep_innov
@@ -388,15 +1078,35 @@ function _kalman_filter!(store, y::AbstractMatrix{T}, Z::AbstractMatrix{T},
                     store.K[t] = Kt
                 end
                 if t < T_obs
-                    TPZt_G = Tt * P_pred * Zt' + Gt
-                    K_pred = Matrix{T}((L' \ (L \ TPZt_G'))')
-                    x_pred_next = (b_vec === nothing ? Tt * x_pred : b_vec + Tt * x_pred) + K_pred * v
-                    IKZp = Tt - K_pred * Zt
-                    P_pred_next = IKZp * P_pred * IKZp' + RQR + K_pred * Ht * K_pred' - Gt * K_pred' - K_pred * Gt'
-                    P_pred_next = (P_pred_next + P_pred_next') / 2
+                    TPZt_Gm = Tm * P_pred * Zt' + Gt
+                    rhs_m = Matrix{T}(TPZt_Gm')
+                    ldiv!(L, rhs_m)
+                    ldiv!(L', rhs_m)
+                    K_pred = Matrix{T}(rhs_m')
+                    mul!(x_pred_next, Tm, x_pred)
+                    if b_vec !== nothing
+                        @inbounds for i in 1:n_state
+                            x_pred_next[i] += b_vec[i]
+                        end
+                    end
+                    mul!(x_pred_next, K_pred, v, one(T), one(T))
+                    copyto!(IKZp, Tm)
+                    mul!(IKZp, K_pred, Zt, -one(T), one(T))
+                    mul!(P_tmp, IKZp, P_pred)
+                    mul!(P_pred_next, P_tmp, IKZp')
+                    mul!(P_pred_next, K_pred * Ht, K_pred', one(T), one(T))
+                    mul!(P_pred_next, Gt, K_pred', -one(T), one(T))
+                    mul!(P_pred_next, K_pred, Gt', -one(T), one(T))
+                    @inbounds for i in eachindex(P_pred_next, RQRm)
+                        P_pred_next[i] += RQRm[i]
+                    end
+                    _symmetrize!(P_pred_next)
                 end
             end
+            freeze_streak = 0
+            has_prev_pred = false
         end
+
         if store !== nothing
             @inbounds store.a_pred[:, t] = x_pred
             @inbounds store.P_pred[:, :, t] = P_pred
@@ -404,11 +1114,39 @@ function _kalman_filter!(store, y::AbstractMatrix{T}, Z::AbstractMatrix{T},
             @inbounds store.P_filt[:, :, t] = P_filt
         end
         if t < T_obs
-            x_pred = x_pred_next
-            P_pred = P_pred_next
+            copyto!(x_pred, x_pred_next)
+            !frozen && copyto!(P_pred, P_pred_next)
         end
     end
     return ll
+end
+
+function _rts_solve_gain!(Jt::Matrix{T}, rhs::Matrix{T}, Psym::Matrix{T},
+                          P_pred::AbstractMatrix{T}) where {T<:AbstractFloat}
+    n = size(P_pred, 1)
+    @inbounds for j in 1:n, i in 1:n
+        Psym[i, j] = T(0.5) * (P_pred[i, j] + P_pred[j, i])
+    end
+    cf = cholesky!(Symmetric(Psym); check=false)
+    if issuccess(cf)
+        dmin = T(Inf)
+        dmax = zero(T)
+        @inbounds for i in 1:n
+            di = abs(cf.factors[i, i])
+            di < dmin && (dmin = di)
+            di > dmax && (dmax = di)
+        end
+        if dmin > T(1e-6) * max(dmax, zero(T)) && dmin > zero(T)
+            ldiv!(cf, rhs)
+            @inbounds for j in 1:n, i in 1:n
+                Jt[i, j] = rhs[j, i]
+            end
+            return Jt
+        end
+    end
+    P_pred_inv = Matrix{T}(robust_inv(Hermitian(P_pred); silent=true))
+    mul!(Jt, rhs', P_pred_inv)
+    return Jt
 end
 
 """
@@ -437,19 +1175,45 @@ function _rts_smoother(store::KalmanFilterStore{T}, Tt::AbstractMatrix{T};
                        G::Union{Nothing,AbstractMatrix}=nothing,
                        y::Union{Nothing,AbstractMatrix}=nothing) where {T<:AbstractFloat}
     n_state, T_obs = size(store.a_filt)
+    Tm = Matrix{T}(Tt)
     a_smooth = similar(store.a_filt)
     P_smooth = similar(store.P_filt)
     J = nlag > 0 ? Array{T,3}(undef, n_state, n_state, T_obs) : Array{T,3}(undef, 0, 0, 0)
     @inbounds a_smooth[:, T_obs] = store.a_filt[:, T_obs]
     @inbounds P_smooth[:, :, T_obs] = store.P_filt[:, :, T_obs]
+
+    Psym = Matrix{T}(undef, n_state, n_state)
+    rhs = Matrix{T}(undef, n_state, n_state)
+    Jt = Matrix{T}(undef, n_state, n_state)
+    dP = Matrix{T}(undef, n_state, n_state)
+    tmp = Matrix{T}(undef, n_state, n_state)
+    Ps = Matrix{T}(undef, n_state, n_state)
+    da = Vector{T}(undef, n_state)
+
     if G === nothing
-        for t in (T_obs-1):-1:1
-            Pf = Matrix{T}(@view store.P_filt[:, :, t])
-            Jt = _rts_smoother_gain(Pf, Tt, store.P_pred[:, :, t+1])
+        for t in (T_obs - 1):-1:1
+            Pf = @view store.P_filt[:, :, t]
+            Pp = @view store.P_pred[:, :, t + 1]
+            mul!(rhs, Tm, Pf)
+            _rts_solve_gain!(Jt, rhs, Psym, Pp)
             nlag > 0 && (@inbounds J[:, :, t] = Jt)
-            @inbounds a_smooth[:, t] = store.a_filt[:, t] + Jt * (a_smooth[:, t+1] - store.a_pred[:, t+1])
-            Ps = Pf + Jt * (P_smooth[:, :, t+1] - store.P_pred[:, :, t+1]) * Jt'
-            @inbounds P_smooth[:, :, t] = (Ps + Ps') / 2
+            @inbounds for i in 1:n_state
+                da[i] = a_smooth[i, t + 1] - store.a_pred[i, t + 1]
+            end
+            @views mul!(a_smooth[:, t], Jt, da)
+            @inbounds for i in 1:n_state
+                a_smooth[i, t] += store.a_filt[i, t]
+            end
+            @inbounds for j in 1:n_state, i in 1:n_state
+                dP[i, j] = P_smooth[i, j, t + 1] - Pp[i, j]
+            end
+            mul!(tmp, Jt, dP)
+            mul!(Ps, tmp, Jt')
+            @inbounds for j in 1:n_state, i in 1:n_state
+                Ps[i, j] += Pf[i, j]
+            end
+            _symmetrize!(Ps)
+            @inbounds P_smooth[:, :, t] = Ps
         end
     else
         store.K === nothing &&
@@ -458,11 +1222,11 @@ function _rts_smoother(store::KalmanFilterStore{T}, Tt::AbstractMatrix{T};
         size(Gm, 1) == n_state ||
             throw(ArgumentError("G must have n_state=$n_state rows, got $(size(Gm, 1))"))
         n_obs_G = size(Gm, 2)
-        for t in (T_obs-1):-1:1
-            Pf = Matrix{T}(@view store.P_filt[:, :, t])
-            if !isassigned(store.K, t)
-                Jt = _rts_smoother_gain(Pf, Tt, store.P_pred[:, :, t+1])
-            else
+        for t in (T_obs - 1):-1:1
+            Pf = @view store.P_filt[:, :, t]
+            Pp = @view store.P_pred[:, :, t + 1]
+            mul!(rhs, Tm, Pf)
+            if isassigned(store.K, t)
                 Kt = store.K[t]
                 Gt = if size(Kt, 2) == n_obs_G
                     Gm
@@ -472,13 +1236,27 @@ function _rts_smoother(store::KalmanFilterStore{T}, Tt::AbstractMatrix{T};
                     mask = .!isnan.(view(y, :, t))
                     Gm[:, mask]
                 end
-                P_pred_inv = Matrix{T}(robust_inv(Hermitian(store.P_pred[:, :, t+1]); silent=true))
-                Jt = (Pf * Tt' - Kt * Gt') * P_pred_inv
+                mul!(rhs, Gt, Kt', -one(T), one(T))
             end
+            _rts_solve_gain!(Jt, rhs, Psym, Pp)
             nlag > 0 && (@inbounds J[:, :, t] = Jt)
-            @inbounds a_smooth[:, t] = store.a_filt[:, t] + Jt * (a_smooth[:, t+1] - store.a_pred[:, t+1])
-            Ps = Pf + Jt * (P_smooth[:, :, t+1] - store.P_pred[:, :, t+1]) * Jt'
-            @inbounds P_smooth[:, :, t] = (Ps + Ps') / 2
+            @inbounds for i in 1:n_state
+                da[i] = a_smooth[i, t + 1] - store.a_pred[i, t + 1]
+            end
+            @views mul!(a_smooth[:, t], Jt, da)
+            @inbounds for i in 1:n_state
+                a_smooth[i, t] += store.a_filt[i, t]
+            end
+            @inbounds for j in 1:n_state, i in 1:n_state
+                dP[i, j] = P_smooth[i, j, t + 1] - Pp[i, j]
+            end
+            mul!(tmp, Jt, dP)
+            mul!(Ps, tmp, Jt')
+            @inbounds for j in 1:n_state, i in 1:n_state
+                Ps[i, j] += Pf[i, j]
+            end
+            _symmetrize!(Ps)
+            @inbounds P_smooth[:, :, t] = Ps
         end
     end
     Plag = Vector{Array{T,3}}(undef, nlag)
@@ -487,10 +1265,10 @@ function _rts_smoother(store::KalmanFilterStore{T}, Tt::AbstractMatrix{T};
     end
     if nlag >= 1
         @inbounds for t in 2:T_obs
-            Plag[1][:, :, t] = P_smooth[:, :, t] * J[:, :, t-1]'
+            @views mul!(Plag[1][:, :, t], P_smooth[:, :, t], J[:, :, t - 1]')
         end
-        @inbounds for j in 2:nlag, t in (j+1):T_obs
-            Plag[j][:, :, t] = Plag[j-1][:, :, t] * J[:, :, t-j]'
+        @inbounds for j in 2:nlag, t in (j + 1):T_obs
+            @views mul!(Plag[j][:, :, t], Plag[j - 1][:, :, t], J[:, :, t - j]')
         end
     end
     return a_smooth, P_smooth, Plag

@@ -178,22 +178,26 @@ function _sample_direct(Y::Matrix{T}, p::Int, n::Int, k::Int, n_draws::Int,
     B_draws = Array{T,3}(undef, n_draws, k, n)
     Sigma_draws = Array{T,3}(undef, n_draws, n, n)
 
-    # Cholesky of V_post for efficient sampling (parallelized with 1T == NT RNG invariance, #991)
+    # Cholesky of V_post and S_post hoisted once before the loop (parallelized with 1T == NT RNG invariance, #991)
     L_V = safe_cholesky(V_post)
+    L_S = Matrix{T}(safe_cholesky(S_post))
     seeds = rand(rng, UInt64, n_draws)
     nw = min(n_draws, max(1, Threads.nthreads()))
     Z_pool = [Matrix{T}(undef, k, n) for _ in 1:nw]
+    A_iw_pool = [Matrix{T}(undef, n, n) for _ in 1:nw]
+    Z_iw_pool = [Matrix{T}(undef, n, n) for _ in 1:nw]
 
     _parallel_for_worksteal(n_draws; n_workers=nw, threaded=(n_draws >= 32)) do s, w_slot
         local_rng = Random.Xoshiro(seeds[s])
         Z_buf = Z_pool[w_slot]
-        # Step 1: Draw Σ ~ IW(ν_post, S_post)
-        Sigma = _draw_inverse_wishart(ν_post, S_post, local_rng)
+        # Step 1: Draw Σ ~ IW(ν_post, S_post) and its factor Z_Sigma (Z_Sigma * Z_Sigma' = Σ)
+        Sigma, Z_Sigma = _draw_inverse_wishart_from_chol(ν_post, L_S, local_rng;
+                                                         A_buf=A_iw_pool[w_slot],
+                                                         Z_buf=Z_iw_pool[w_slot])
 
-        # Step 2: Draw B | Σ ~ MN(B_post, V_post, Σ)
-        L_Sigma = safe_cholesky(Sigma)
+        # Step 2: Draw B | Σ ~ MN(B_post, V_post, Σ) reusing Z_Sigma directly
         randn!(local_rng, Z_buf)
-        B = B_post + L_V * Z_buf * L_Sigma'
+        B = B_post + L_V * Z_buf * Z_Sigma'
 
         @inbounds B_draws[s, :, :] = B
         @inbounds Sigma_draws[s, :, :] = Sigma
@@ -234,22 +238,27 @@ function _sample_gibbs(Y::Matrix{T}, p::Int, n::Int, k::Int,
 
     # Pre-allocate MCMC workspace
     Z_buf = Matrix{T}(undef, k, n)
+    A_iw_buf = Matrix{T}(undef, n, n)
+    Z_iw_buf = Matrix{T}(undef, n, n)
+    L_Sigma = Matrix{T}(safe_cholesky(Sigma_curr))
 
     total_iters = burnin + n_draws * thin
     draw_idx = 0
 
     for s in 1:total_iters
-        # Block 1: Draw B | Σ, Y
-        L_Sigma = safe_cholesky(Sigma_curr)
+        # Block 1: Draw B | Σ, Y reusing the square-root factor L_Sigma (L_Sigma * L_Sigma' = Σ)
         randn!(rng, Z_buf)
         B_curr = B_post + L_V * Z_buf * L_Sigma'
 
-        # Block 2: Draw Σ | B, Y
+        # Block 2: Draw Σ | B, Y via single Cholesky + triangular solve (zero robust_inv)
         resid = Y_data - X_data * B_curr
         S_post = S0 + resid' * resid
         S_post = T(0.5) * (S_post + S_post')
         ν_post = ν0 + size(Y_data, 1)
-        Sigma_curr = _draw_inverse_wishart(ν_post, S_post, rng)
+        L_S = safe_cholesky(S_post)
+        Sigma_curr, L_Sigma = _draw_inverse_wishart_from_chol(ν_post, L_S, rng;
+                                                              A_buf=A_iw_buf,
+                                                              Z_buf=Z_iw_buf)
 
         # Store after burnin, with thinning
         if s > burnin && (s - burnin - 1) % thin == 0
@@ -297,30 +306,55 @@ end
 # =============================================================================
 
 """
-Draw from Inverse-Wishart(ν, S) distribution.
-Uses the Bartlett decomposition: if X ~ W(ν, S⁻¹), then X⁻¹ ~ IW(ν, S).
-"""
-function _draw_inverse_wishart(ν::Int, S::AbstractMatrix{T},
-                               rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
-    n = size(S, 1)
-    L_S_inv = safe_cholesky(robust_inv(S))
+    _draw_inverse_wishart_from_chol(ν, L_S, rng; A_buf=nothing, Z_buf=nothing) -> (Sigma, Z)
 
-    # Bartlett decomposition of Wishart
-    A = zeros(T, n, n)
-    for i in 1:n
-        A[i, i] = sqrt(rand(rng, Chisq(T(ν - i + 1))))
-        for j in 1:(i-1)
+Draw `Σ ~ Inverse-Wishart(ν, S)` directly from the lower Cholesky factor `L_S` of `S`
+(`S = L_S L_S'`) with zero matrix inversions.
+
+Because `W = L_S⁻ᵀ A A' L_S⁻¹ ~ Wishart(ν, S⁻¹)` for lower-triangular Bartlett factor `A`,
+`Σ = W⁻¹ = L_S A⁻ᵀ A⁻¹ L_S' = Z Z'` where `Z = L_S / UpperTriangular(A')`.
+Returns `(Sigma, Z)` where `Z * Z' == Sigma` so callers can draw `MN(M, V, Σ)` directly
+without recomputing a Cholesky factorization of `Sigma`.
+"""
+function _draw_inverse_wishart_from_chol(ν::Int, L_S::AbstractMatrix{T},
+                                         rng::AbstractRNG=Random.default_rng();
+                                         A_buf::Union{Nothing,Matrix{T}}=nothing,
+                                         Z_buf::Union{Nothing,Matrix{T}}=nothing) where {T<:AbstractFloat}
+    n = size(L_S, 1)
+    A = A_buf === nothing ? zeros(T, n, n) : fill!(A_buf, zero(T))
+    @inbounds for i in 1:n
+        A[i, i] = max(sqrt(rand(rng, Chisq(T(ν - i + 1)))), eps(T))
+        for j in 1:(i - 1)
             A[i, j] = randn(rng, T)
         end
     end
 
-    # W = L * A * A' * L'  where L = chol(S⁻¹)
-    LA = L_S_inv * A
-    W = LA * LA'
+    Z = Z_buf === nothing ? Matrix{T}(undef, n, n) : Z_buf
+    @inbounds for j in 1:n
+        for i in 1:(j - 1)
+            Z[i, j] = zero(T)
+        end
+        for i in j:n
+            Z[i, j] = L_S[i, j]
+        end
+    end
+    rdiv!(Z, UpperTriangular(A'))
 
-    # Σ = W⁻¹
-    Sigma = robust_inv(W)
-    T(0.5) * (Sigma + Sigma')
+    Sigma = Z * Z'
+    _symmetrize!(Sigma)
+    return Sigma, Z
+end
+
+"""
+Draw from Inverse-Wishart(ν, S) distribution.
+Uses the Bartlett decomposition via `_draw_inverse_wishart_from_chol` (single Cholesky
+of `S` + one triangular solve, zero matrix inversions).
+"""
+function _draw_inverse_wishart(ν::Int, S::AbstractMatrix{T},
+                               rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+    L_S = safe_cholesky(S)
+    Sigma, _ = _draw_inverse_wishart_from_chol(ν, L_S, rng)
+    return Sigma
 end
 
 # =============================================================================

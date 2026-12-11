@@ -48,18 +48,61 @@ function forecast(ss::StateSpaceModel{T}, h::Integer;
             se[i, :] = sqrt.(max.(diag(Fy), zero(T)))
         end
     else
-        # Compute exact (a_{T+1|T}, P_{T+1|T}) accounting for Cov(R η_T, ε_T) = R * G
-        ykern = hcat(Matrix{T}(permutedims(ss.y)), fill(T(NaN), n_obs, 1))
-        Hh = Matrix{T}(Hermitian(ss.H))
-        dvec = all(iszero, ss.d) ? nothing : ss.d
-        cvec = all(iszero, ss.c) ? nothing : ss.c
+        # Compute exact (a_{T+1|T}, P_{T+1|T}) accounting for Cov(R η_T, ε_T) = R * G in O(1)
+        # using the conditional Gaussian identity:
+        #   α_{T+1} | (α_T, y_{T,m}) ~ N(c + Tt α_T + G_m H_m^{-1}(y_{T,m} - d_m - Z_m α_T),
+        #                                RQR - G_m H_m^{-1} G_m')
+        # so taking moments over α_T | y_{1:T} ~ N(a_{T|T}, P_{T|T}) yields exact
+        #   a_{T+1|T} = c + Tt a_{T|T} + G_m H_m^{-1} (y_{T,m} - d_m - Z_m a_{T|T})
+        #   P_{T+1|T} = (Tt - G_m H_m^{-1} Z_m) P_{T|T} (Tt - G_m H_m^{-1} Z_m)' + (RQR - G_m H_m^{-1} G_m')
+        # without re-filtering 1:T_obs. Falls back to T_obs+1 filter only if H_m is singular.
         G_kern = Matrix{T}(ss.R * ss.G)
-        store = KalmanFilterStore{T}(n_state, ss.T_obs + 1; innovations=false)
-        _kalman_filter!(store, ykern, ss.Z, ss.Tt, RQR, Hh;
-                        d=dvec, b=cvec, a0=ss.a1, P0=ss.P1,
-                        scalar=(n_obs == 1), G=G_kern)
-        a = Vector{T}(store.a_pred[:, end])
-        P = Matrix{T}((store.P_pred[:, :, end] + store.P_pred[:, :, end]') / 2)
+        a_T = Vector{T}(ss.filtered_state[end, :])
+        P_T = Matrix{T}(ss.filtered_cov[:, :, end])
+        y_T = @view ss.y[ss.T_obs, :]
+        mask = .!isnan.(y_T)
+        m_obs = count(mask)
+        computed_o1 = false
+        a = Vector{T}(undef, n_state)
+        P = Matrix{T}(undef, n_state, n_state)
+        if m_obs == 0
+            a = ss.c .+ ss.Tt * a_T
+            P = ss.Tt * P_T * ss.Tt' + RQR
+            P = (P + P') / 2
+            computed_o1 = true
+        else
+            H_m = Matrix{T}(ss.H[mask, mask])
+            H_m = (H_m + H_m') / 2
+            cf = cholesky(Symmetric(H_m); check=false)
+            if issuccess(cf)
+                dmin = minimum(abs, diag(cf.factors))
+                dmax = maximum(abs, diag(cf.factors))
+                if dmin > T(1e-6) * max(dmax, zero(T)) && dmin > zero(T)
+                    Z_m = Matrix{T}(ss.Z[mask, :])
+                    G_m = Matrix{T}(G_kern[:, mask])
+                    e_post = Vector{T}(y_T[mask]) .- ss.d[mask] .- Z_m * a_T
+                    GHinv = Matrix{T}((cf \ Matrix{T}(G_m'))')
+                    a = ss.c .+ ss.Tt * a_T .+ GHinv * e_post
+                    T_eff = ss.Tt - GHinv * Z_m
+                    Q_eff = RQR - GHinv * G_m'
+                    P = T_eff * P_T * T_eff' + Q_eff
+                    P = (P + P') / 2
+                    computed_o1 = true
+                end
+            end
+        end
+        if !computed_o1
+            ykern = hcat(Matrix{T}(permutedims(ss.y)), fill(T(NaN), n_obs, 1))
+            Hh = Matrix{T}(Hermitian(ss.H))
+            dvec = all(iszero, ss.d) ? nothing : ss.d
+            cvec = all(iszero, ss.c) ? nothing : ss.c
+            store = KalmanFilterStore{T}(n_state, ss.T_obs + 1; innovations=false)
+            _kalman_filter!(store, ykern, ss.Z, ss.Tt, RQR, Hh;
+                            d=dvec, b=cvec, a0=ss.a1, P0=ss.P1,
+                            scalar=(n_obs == 1), G=G_kern)
+            a = Vector{T}(store.a_pred[:, end])
+            P = Matrix{T}((store.P_pred[:, :, end] + store.P_pred[:, :, end]') / 2)
+        end
         for i in 1:h
             if i > 1
                 a = ss.c .+ ss.Tt * a

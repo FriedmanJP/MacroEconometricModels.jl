@@ -207,10 +207,11 @@ end
 """
     _arma_loglik(y, c, phi, theta, sigma2) -> loglik
 
-Log-likelihood-only ARMA filter (no residual/fitted storage) for the MLE hot loop —
-routes through the kernel with `store=nothing` so no per-step moment arrays are
-allocated. Shares the white-noise closed form and state-space build with
-`_kalman_filter_arma`.
+Log-likelihood-only ARMA(p,q) exact Kalman filter for the MLE hot loop.
+Uses the Morf–Sidhu–Kailath / Pearlman (1980) Chandrasekhar recursion in O(n·r)
+with pre-allocated length-r vectors and `_dlyap` stationary initialization
+(closed-form `σ²·I` for pure MA), falling back to `_kalman_filter!` when
+non-stationary or containing `NaN`s.
 """
 function _arma_loglik(y::Vector{T}, c::T, phi::Vector{T}, theta::Vector{T}, sigma2::T) where {T<:AbstractFloat}
     n = length(y)
@@ -222,8 +223,152 @@ function _arma_loglik(y::Vector{T}, c::T, phi::Vector{T}, theta::Vector{T}, sigm
         end
         return -T(n / 2) * log(T(2π)) - T(n / 2) * log(sigma2) - ss / (2 * sigma2)
     end
-    ym, Z, T_mat, RQR, H, a0, P0, _ = _arma_kernel_setup(y, c, phi, theta, sigma2, p, q, n)
-    return _kalman_filter!(nothing, ym, Z, T_mat, RQR, H; d=T[c], a0=a0, P0=P0, scalar=true)
+    if !(sigma2 > zero(T)) || any(isnan, y) || !_is_stationary(phi)
+        ym, Z, T_mat, RQR, H, a0, P0, _ = _arma_kernel_setup(y, c, phi, theta, sigma2, p, q, n)
+        return _kalman_filter!(nothing, ym, Z, T_mat, RQR, H; d=T[c], a0=a0, P0=P0, scalar=true)
+    end
+
+    r = max(p, q + 1)
+    # Initial stationary covariance P1 = T P1 T' + R Q R'
+    # For pure MA (p == 0), T is nilpotent shift so P1 = sigma2 * I_r in closed form.
+    P1_ok = true
+    m = Vector{T}(undef, r)
+    f = zero(T)
+    if p == 0
+        # P1 = sigma2 * I_r, so P1 * Z' = sigma2 * [1, θ_1, ..., θ_{r-1}]'
+        # f_1 = Z * P1 * Z' = sigma2 * (1 + ∑ θ_j^2)
+        # m_1 = T * P1 * Z' = sigma2 * [0, 1, θ_1, ..., θ_{r-2}]'
+        z2 = one(T)
+        @inbounds for j in 1:q
+            z2 += theta[j] * theta[j]
+        end
+        f = sigma2 * z2
+        @inbounds m[1] = zero(T)
+        if r >= 2
+            @inbounds m[2] = sigma2
+            @inbounds for j in 3:r
+                m[j] = (j - 2 <= q) ? sigma2 * theta[j - 2] : zero(T)
+            end
+        end
+    else
+        T_mat = zeros(T, r, r)
+        @inbounds for i in 1:p
+            T_mat[1, i] = phi[i]
+        end
+        if r > 1
+            @inbounds for i in 2:r
+                T_mat[i, i - 1] = one(T)
+            end
+        end
+        RQR = zeros(T, r, r)
+        @inbounds RQR[1, 1] = sigma2
+        P1 = Matrix{T}(_dlyap(T_mat, RQR; tol=T(1e-12), warn_label="_arma_loglik"))
+        # Verify Lyapunov fixed point (required for rank-1 Chandrasekhar P_2 - P_1)
+        resid_lyap = norm(T_mat * P1 * T_mat' + RQR - P1)
+        if !isfinite(resid_lyap) || resid_lyap > T(1e-9) * max(norm(P1), one(T))
+            P1_ok = false
+        else
+            # Pz = P1 * Z' where Z = [1, θ_1, ..., θ_q, 0, ...]
+            Pz = Vector{T}(undef, r)
+            @inbounds for i in 1:r
+                s = P1[i, 1]
+                for j in 1:q
+                    s += P1[i, j + 1] * theta[j]
+                end
+                Pz[i] = s
+            end
+            # f_1 = Z * Pz
+            f = @inbounds Pz[1]
+            @inbounds for j in 1:q
+                f += theta[j] * Pz[j + 1]
+            end
+            # m_1 = T * Pz (companion matvec)
+            m1 = zero(T)
+            @inbounds for i in 1:p
+                m1 += phi[i] * Pz[i]
+            end
+            @inbounds m[1] = m1
+            @inbounds for i in 2:r
+                m[i] = Pz[i - 1]
+            end
+        end
+    end
+
+    if !P1_ok || !(f > zero(T))
+        ym, Z, T_mat, RQR, H, a0, P0, _ = _arma_kernel_setup(y, c, phi, theta, sigma2, p, q, n)
+        return _kalman_filter!(nothing, ym, Z, T_mat, RQR, H; d=T[c], a0=a0, P0=P0, scalar=true)
+    end
+
+    # Pre-allocated length-r Chandrasekhar vectors: O(n·r), zero inner allocations
+    a = zeros(T, r)
+    w = copy(m)
+    log2pi = T(log(2π))
+    ll = zero(T)
+    eps_T = eps(T)
+    chand_done = false
+
+    @inbounds for t in 1:n
+        # Innovation: v_t = y_t - c - Z * a_t
+        za = a[1]
+        for j in 1:q
+            za += theta[j] * a[j + 1]
+        end
+        v = y[t] - c - za
+        inv_f = one(T) / f
+        ll += -T(0.5) * (log2pi + log(f) + (v * v) * inv_f)
+
+        # State prediction: a_{t+1} = T * a_t + (v / f) * m_t
+        vf = v * inv_f
+        a1_new = zero(T)
+        for i in 1:p
+            a1_new += phi[i] * a[i]
+        end
+        for j in r:-1:2
+            a[j] = a[j - 1] + vf * m[j]
+        end
+        a[1] = a1_new + vf * m[1]
+
+        # Chandrasekhar update for (f, m, w) using λ_t ≡ f_t
+        if !chand_done && t < n
+            zw = w[1]
+            for j in 1:q
+                zw += theta[j] * w[j + 1]
+            end
+            ratio = zw * inv_f
+            f_next = f - ratio * zw
+            if !(f_next > eps_T)
+                # Degenerate cancellation guard: fall back cleanly to exact Joseph Kalman
+                ym, Z, T_mat, RQR, H, a0, P0, _ = _arma_kernel_setup(y, c, phi, theta, sigma2, p, q, n)
+                return _kalman_filter!(nothing, ym, Z, T_mat, RQR, H; d=T[c], a0=a0, P0=P0, scalar=true)
+            end
+            # Tw = T * w (companion shift); update m and w in reverse order without scratch vector
+            tw1 = zero(T)
+            for i in 1:p
+                tw1 += phi[i] * w[i]
+            end
+            max_w = zero(T)
+            for j in r:-1:2
+                twj = w[j - 1]
+                mj_old = m[j]
+                m[j] = mj_old - ratio * twj
+                wj_new = twj - ratio * mj_old
+                w[j] = wj_new
+                aw = abs(wj_new)
+                aw > max_w && (max_w = aw)
+            end
+            m1_old = m[1]
+            m[1] = m1_old - ratio * tw1
+            w1_new = tw1 - ratio * m1_old
+            w[1] = w1_new
+            aw1 = abs(w1_new)
+            aw1 > max_w && (max_w = aw1)
+            f = f_next
+            if max_w <= eps_T * sqrt(f)
+                chand_done = true
+            end
+        end
+    end
+    return ll
 end
 
 """
@@ -236,6 +381,13 @@ function _initialize_state(T_mat::Matrix{T}, R::Matrix{T}, Q::Matrix{T}, r::Int,
     # Initial state mean
     a = zeros(T, r)
 
+    # Pure MA(q): top row of T_mat is identically zero, so T_mat is nilpotent shift
+    # and the stationary Lyapunov solution is Q[1,1] * I_r in closed form.
+    if all(iszero, @view(T_mat[1, :]))
+        P = Matrix{T}(Q[1, 1] * I, r, r)
+        return a, P
+    end
+
     # Check if stationary
     max_eig = maximum(abs.(eigvals(T_mat)))
     if max_eig >= one(T)
@@ -244,9 +396,10 @@ function _initialize_state(T_mat::Matrix{T}, R::Matrix{T}, Q::Matrix{T}, r::Int,
         return a, P
     end
 
-    # Solve discrete Lyapunov equation: P = T P T' + R Q R'
+    # Solve discrete Lyapunov equation: P = T P T' + R Q R' via _dlyap
     RQR = R * Q * R'
-    P = _solve_lyapunov(T_mat, RQR, r; tol=T(1e-10))
+    P = Matrix{T}(_dlyap(T_mat, RQR; tol=T(1e-12), warn_label="_initialize_state"))
+    P = T(0.5) * (P + P')
 
     a, P
 end

@@ -16,18 +16,48 @@ QMLE. Targeting keeps the recursion positive semidefinite and the estimator stab
 # Per-observation Gaussian contributions (type-generic, ForwardDiff-friendly)
 # =============================================================================
 
-# ℓ_t = -½ ( n·log(2π) + log|H_t| + ε_t' H_t⁻¹ ε_t ), using Symmetric factorization so
-# ForwardDiff can differentiate through logdet / solve. Returns a length-T vector.
+# ℓ_t = -½ ( n·log(2π) + log|H_t| + ε_t' H_t⁻¹ ε_t ), using a single in-place Cholesky
+# factorization per observation and pre-allocated buffers. ForwardDiff-friendly.
 function _mgarch_gauss_contribs(resid::AbstractMatrix{T}, H::AbstractArray{S,3}) where {S,T}
     Tn, n = size(resid)
     c = n * log(S(2π))
     out = Vector{S}(undef, Tn)
+    Ht_buf = Matrix{S}(undef, n, n)
+    w = Vector{S}(undef, n)
     for t in 1:Tn
-        Ht = Symmetric(H[:, :, t])
-        e = S.(@view resid[t, :])
-        out[t] = -S(0.5) * (c + logdet(Ht) + dot(e, Ht \ e))
+        @inbounds for j in 1:n
+            w[j] = S(resid[t, j])
+            for i in 1:j
+                v = S(0.5) * (H[i, j, t] + H[j, i, t])
+                Ht_buf[i, j] = v
+                Ht_buf[j, i] = v
+            end
+        end
+        F = cholesky!(Symmetric(Ht_buf, :L); check=false)
+        if issuccess(F)
+            ld = zero(S)
+            @inbounds for i in 1:n
+                ld += log(F.factors[i, i])
+            end
+            ld *= S(2)
+            ldiv!(F.L, w)
+            quad = dot(w, w)
+        else
+            @inbounds for j in 1:n, i in 1:n
+                Ht_buf[i, j] = S(0.5) * (H[i, j, t] + H[j, i, t])
+            end
+            L = safe_cholesky(Ht_buf; silent=true)
+            ld = zero(S)
+            @inbounds for i in 1:n
+                ld += log(L[i, i])
+            end
+            ld *= S(2)
+            ldiv!(L, w)
+            quad = dot(w, w)
+        end
+        @inbounds out[t] = -S(0.5) * (c + ld + quad)
     end
-    out
+    return out
 end
 
 # =============================================================================
@@ -84,14 +114,102 @@ end
 _bekk_contribs(natural, resid, Sigbar, kind, n) =
     _mgarch_gauss_contribs(resid, _bekk_H_from_natural(natural, resid, Sigbar, kind, n))
 
-_bekk_negloglik(natural, resid, Sigbar, kind, n) =
-    -sum(_bekk_contribs(natural, resid, Sigbar, kind, n))
+# Zero-3D-allocation scalar NLL hot path: single in-place Cholesky per period +
+# pre-allocated n × n buffers (no Array{S,3} materialized during optimization).
+function _bekk_negloglik(natural::AbstractVector{S}, resid::AbstractMatrix{T},
+                         Sigbar::AbstractMatrix{T}, kind::Symbol, n::Int) where {S,T}
+    Tn = size(resid, 1)
+    c = n * log(S(2π))
+    Ht = Matrix{S}(Sigbar)
+    Ht_chol = Matrix{S}(undef, n, n)
+    w = Vector{S}(undef, n)
+    e = Vector{S}(undef, n)
+    nll = zero(S)
+
+    if kind === :scalar
+        a = natural[1]; b = natural[2]
+        om = one(S) - a - b
+        for t in 1:Tn
+            @inbounds for j in 1:n
+                ej = S(resid[t, j])
+                e[j] = ej
+                w[j] = ej
+                for i in 1:j
+                    v = Ht[i, j]
+                    Ht_chol[i, j] = v
+                    Ht_chol[j, i] = v
+                end
+            end
+            F = cholesky!(Symmetric(Ht_chol, :L); check=false)
+            issuccess(F) || return S(Inf)
+            ld = zero(S)
+            @inbounds for i in 1:n
+                ld += log(F.factors[i, i])
+            end
+            ld *= S(2)
+            ldiv!(F.L, w)
+            nll += S(0.5) * (c + ld + dot(w, w))
+            @inbounds for j in 1:n
+                ej = e[j]
+                for i in 1:j
+                    val = om * S(Sigbar[i, j]) + a * (e[i] * ej) + b * Ht[i, j]
+                    Ht[i, j] = val
+                    Ht[j, i] = val
+                end
+            end
+        end
+    else
+        avec = @view natural[1:n]
+        bvec = @view natural[(n + 1):(2 * n)]
+        Ctil = Matrix{S}(undef, n, n)
+        @inbounds for j in 1:n
+            aj = avec[j]; bj = bvec[j]
+            for i in 1:j
+                val = S(Sigbar[i, j]) * (one(S) - avec[i] * aj - bvec[i] * bj)
+                Ctil[i, j] = val
+                Ctil[j, i] = val
+            end
+        end
+        Ae = Vector{S}(undef, n)
+        for t in 1:Tn
+            @inbounds for j in 1:n
+                ej = S(resid[t, j])
+                e[j] = ej
+                w[j] = ej
+                Ae[j] = avec[j] * ej
+                for i in 1:j
+                    v = Ht[i, j]
+                    Ht_chol[i, j] = v
+                    Ht_chol[j, i] = v
+                end
+            end
+            F = cholesky!(Symmetric(Ht_chol, :L); check=false)
+            issuccess(F) || return S(Inf)
+            ld = zero(S)
+            @inbounds for i in 1:n
+                ld += log(F.factors[i, i])
+            end
+            ld *= S(2)
+            ldiv!(F.L, w)
+            nll += S(0.5) * (c + ld + dot(w, w))
+            @inbounds for j in 1:n
+                aej = Ae[j]; bj = bvec[j]
+                for i in 1:j
+                    val = Ctil[i, j] + Ae[i] * aej + (bvec[i] * bj) * Ht[i, j]
+                    Ht[i, j] = val
+                    Ht[j, i] = val
+                end
+            end
+        end
+    end
+    return nll
+end
 
 # --- parameter maps (θ-space → natural, enforcing stationarity) ---
 # Scalar: a=sλ, b=s(1-λ), s=σ(θ₁)∈(0,1) is a+b, λ=σ(θ₂).
 function _bekk_scalar_ab(theta::AbstractVector{T}) where {T}
-    s = one(T) / (one(T) + exp(-theta[1]))
-    lam = one(T) / (one(T) + exp(-theta[2]))
+    s = _mgarch_sigmoid(theta[1])
+    lam = _mgarch_sigmoid(theta[2])
     T[s * lam, s * (one(T) - lam)]
 end
 
@@ -99,10 +217,12 @@ end
 function _bekk_diag_ab(theta::AbstractVector{T}, n::Int) where {T}
     a = Vector{T}(undef, n); b = Vector{T}(undef, n)
     @inbounds for i in 1:n
-        s = one(T) / (one(T) + exp(-theta[i]))
-        lam = one(T) / (one(T) + exp(-theta[n+i]))
-        a[i] = sqrt(s * lam)
-        b[i] = sqrt(s * (one(T) - lam))
+        s = _mgarch_sigmoid(theta[i])
+        lam = _mgarch_sigmoid(theta[n + i])
+        pa = s * lam
+        pb = s * (one(T) - lam)
+        a[i] = pa > zero(T) ? sqrt(pa) : zero(T)
+        b[i] = pb > zero(T) ? sqrt(pb) : zero(T)
     end
     vcat(a, b)
 end
@@ -161,16 +281,38 @@ function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar,
     if kind === :scalar
         theta0 = _dcc_theta0(T(0.05), T(0.90))  # a≈0.05, b≈0.90
         obj = theta -> _bekk_negloglik(_bekk_scalar_ab(theta), resid, Sigbar, :scalar, n)
-        res1 = _minimize_unconstrained(obj, theta0; method=:nelder_mead, iterations=iters)
-        res = _minimize_unconstrained(obj, res1.minimizer; method=:nelder_mead, iterations=iters)
+        res = try
+            _minimize_unconstrained(obj, theta0; method=:lbfgs, ad=:forward, iterations=iters)
+        catch
+            _OptResult{T}(copy(theta0), T(Inf), false, 0)
+        end
+        if !res.converged || !isfinite(res.minimum)
+            start_th = (all(isfinite, res.minimizer) && isfinite(res.minimum) && res.minimum < obj(theta0)) ?
+                       res.minimizer : theta0
+            res_nm = _minimize_unconstrained(obj, start_th; method=:nelder_mead, iterations=iters)
+            if !isfinite(res.minimum) || res_nm.minimum <= res.minimum
+                res = res_nm
+            end
+        end
         natural = _bekk_scalar_ab(res.minimizer)
         pnames = ["a", "b"]
     else
         theta0 = vcat(fill(_dcc_theta0(T(0.05), T(0.90))[1], n),
                       fill(_dcc_theta0(T(0.05), T(0.90))[2], n))
         obj = theta -> _bekk_negloglik(_bekk_diag_ab(theta, n), resid, Sigbar, :diagonal, n)
-        res1 = _minimize_unconstrained(obj, theta0; method=:nelder_mead, iterations=iters)
-        res = _minimize_unconstrained(obj, res1.minimizer; method=:nelder_mead, iterations=iters)
+        res = try
+            _minimize_unconstrained(obj, theta0; method=:lbfgs, ad=:forward, iterations=iters)
+        catch
+            _OptResult{T}(copy(theta0), T(Inf), false, 0)
+        end
+        if !res.converged || !isfinite(res.minimum)
+            start_th = (all(isfinite, res.minimizer) && isfinite(res.minimum) && res.minimum < obj(theta0)) ?
+                       res.minimizer : theta0
+            res_nm = _minimize_unconstrained(obj, start_th; method=:nelder_mead, iterations=iters)
+            if !isfinite(res.minimum) || res_nm.minimum <= res.minimum
+                res = res_nm
+            end
+        end
         natural = _bekk_diag_ab(res.minimizer, n)
         pnames = vcat(["a$i" for i in 1:n], ["b$i" for i in 1:n])
     end
