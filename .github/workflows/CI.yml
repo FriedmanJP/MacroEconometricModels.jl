@@ -236,9 +236,9 @@ jobs:
           include-matrix: false
           cache-name: julia-ext-cache;workflow=${{ github.workflow }};julia=1;arch=x64;cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml', 'test/ext/Project.toml', 'test/ext/LocalPreferences.toml') }}
 
-      - name: Instantiate & precompile test/ext sub-project
+      - name: Instantiate & precompile test/ext sub-project (--check-bounds=yes)
         run: |
-          julia --startup-file=no --project=test/ext -e '
+          julia --startup-file=no --project=test/ext --check-bounds=yes -e '
             using Pkg
             Pkg.instantiate()
             Pkg.precompile()

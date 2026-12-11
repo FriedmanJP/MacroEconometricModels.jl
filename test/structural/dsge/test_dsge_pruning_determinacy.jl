@@ -278,8 +278,9 @@ using Statistics
         sol0.hσσx .= 0.0
         sol0.gσσx .= 0.0
 
-        # Direct 7-node Gauss-Hermite conditional residual check: E_t[F] is O(s⁴) (< 1e-15 at
-        # s = 0.01) with hσσx/gσσx included, and degrades by >100× when they are zeroed out.
+        # Direct 7-node Gauss-Hermite conditional Euler residual check well above Float64 ULP floor:
+        # E_t[F_euler] scales as O(s⁴) (≈ 16× between s = 0.05 and s = 0.10) with hσσx/gσσx included,
+        # and degrades by ~100× to O(s³) (≈ 8× scaling) when hσσx/gσσx are zeroed out.
         F_gh = eigen(SymTridiagonal(zeros(7), sqrt.(1.0:6.0)))
         gh_x = F_gh.values
         gh_w = vec(F_gh.vectors[1, :] .^ 2)
@@ -297,23 +298,27 @@ using Statistics
             (xh, full)
         end
         R_fn = M._stacked_residual(sol.spec)
-        sc = 0.01
-        x0 = sc .* [0.2, 0.01]
-        e0 = [sc * 0.3]
-        y_lag = copy(sol.steady_state)
-        for (i, si) in enumerate(sol.state_indices); y_lag[si] += x0[i]; end
-        xt1, yt1 = eval_3rd(sol, x0, e0, sc)
-        xt0, yt0 = eval_3rd(sol0, x0, e0, sc)
-        ef1 = zeros(length(sol.steady_state))
-        ef0 = zeros(length(sol.steady_state))
-        for (xq, wq) in zip(gh_x, gh_w)
-            _, ytp1 = eval_3rd(sol, xt1, [sc * xq], sc)
-            _, ytp0 = eval_3rd(sol0, xt0, [sc * xq], sc)
-            ef1 .+= wq .* R_fn(vcat(yt1, y_lag, ytp1, e0))
-            ef0 .+= wq .* R_fn(vcat(yt0, y_lag, ytp0, e0))
+        euler_res = (s_obj, sc) -> begin
+            x0 = [0.0, sc * 0.2]
+            e0 = [0.0]
+            y_lag = copy(s_obj.steady_state)
+            for (i, si) in enumerate(s_obj.state_indices); y_lag[si] += x0[i]; end
+            xt, yt = eval_3rd(s_obj, x0, e0, sc)
+            ef = zeros(length(s_obj.steady_state))
+            for (xq, wq) in zip(gh_x, gh_w)
+                _, ytp = eval_3rd(s_obj, xt, [sc * xq], sc)
+                ef .+= wq .* R_fn(vcat(yt, y_lag, ytp, e0))
+            end
+            abs(ef[3])
         end
-        @test maximum(abs, ef1) < 1e-15
-        @test maximum(abs, ef0) > 100 * maximum(abs, ef1)
+        r1_10 = euler_res(sol, 0.10)
+        r0_10 = euler_res(sol0, 0.10)
+        r1_05 = euler_res(sol, 0.05)
+        r0_05 = euler_res(sol0, 0.05)
+        @test r1_10 < 1e-10
+        @test r0_10 > 50 * r1_10
+        @test isapprox(r1_10 / r1_05, 16.0; rtol=0.10)
+        @test isapprox(r0_10 / r0_05, 8.0; rtol=0.10)
 
         m1 = M._augmented_moments_3rd(sol; lags=[1])
         m0 = M._augmented_moments_3rd(sol0; lags=[1])
