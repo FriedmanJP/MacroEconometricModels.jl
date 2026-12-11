@@ -63,14 +63,16 @@ function _ha_solve(spec::_CompiledSpec{T}; method::Symbol=:ssj,
     if method === :ssj
         T_horizon = get(kwargs, :T_horizon, 300)
         n_reduced = get(kwargs, :n_reduced, 30)
-        return _ssj_solve(spec, ss; T_horizon=T_horizon, n_reduced=n_reduced)
+        cached_block_jacs = get(kwargs, :cached_block_jacs, nothing)
+        return _ssj_solve(spec, ss; T_horizon=T_horizon, n_reduced=n_reduced,
+                          cached_block_jacs=cached_block_jacs)
 
     elseif method === :reiter
         n_reduced = get(kwargs, :n_reduced, 30)
         reiter_params = merge(
             Dict{Symbol,T}(k => T(v) for (k, v) in spec.param_values),
             _hh(spec).het_params)
-        (G1, impact, n_red, explained, U_k, C_obs, D_obs) =
+        reiter_res =
             if _hh(spec).distribution === :winberry
             _winberry_linearize(
                 ss, _hh(spec).individual, _hh(spec).grid, _hh(spec).income;
@@ -87,6 +89,8 @@ function _ha_solve(spec::_CompiledSpec{T}; method::Symbol=:ssj,
                 hh_solver=get(kwargs, :hh_solver, :egm),
             )
         end
+        G1, impact, n_red, explained, U_k, C_obs, D_obs = reiter_res[1:7]
+        obs_names = length(reiter_res) >= 8 ? Vector{String}(reiter_res[8]) : String[]
 
         n_sys = size(G1, 1)
         endog_names = [Symbol("x_$i") for i in 1:n_sys]
@@ -109,7 +113,8 @@ function _ha_solve(spec::_CompiledSpec{T}; method::Symbol=:ssj,
         reduction_basis = U_k
         return HADSGESolution{T}(ss, dsge_sol, :reiter, spec, reduction_basis,
                                   _hh(spec).grid.total_individual_states, n_red,
-                                  explained, nothing, C_obs, D_obs)
+                                  explained, nothing, C_obs, D_obs;
+                                  obs_names=obs_names)
 
     elseif method === :krusell_smith
         T_sim = get(kwargs, :T_sim, 11000)
@@ -119,6 +124,9 @@ function _ha_solve(spec::_CompiledSpec{T}; method::Symbol=:ssj,
         sigma_z = get(kwargs, :sigma_z, 0.007)
         rho_e = get(kwargs, :rho_e, get(_hh(spec).het_params, :rho_e, 0.9))
         sigma_e = get(kwargs, :sigma_e, get(_hh(spec).het_params, :sigma_e, 0.01))
+        n_z = get(kwargs, :n_z, 3)
+        n_K = get(kwargs, :n_K, 7)
+        z_channel = Symbol(get(kwargs, :z_channel, :tfp))
         seed = get(kwargs, :seed, 1234)
 
         @info "Krusell–Smith: solving the PLM fixed point by simulation " *
@@ -130,11 +138,13 @@ function _ha_solve(spec::_CompiledSpec{T}; method::Symbol=:ssj,
                                     max_outer=max_outer,
                                     rho_z=rho_z, sigma_z=sigma_z,
                                     model=_hh(spec).model, rho_e=rho_e, sigma_e=sigma_e,
+                                    n_z=Int(n_z), n_K=Int(n_K),
+                                    z_channel=z_channel,
                                     seed=Int(seed))
         ks_manifest = capture_manifest(; seed=Int(seed), settings=Dict{String,Any}(
             "method" => "krusell_smith", "T_sim" => Int(T_sim), "T_burn" => Int(T_burn),
             "max_outer" => Int(max_outer), "rho_z" => Float64(rho_z),
-            "sigma_z" => Float64(sigma_z)))
+            "sigma_z" => Float64(sigma_z), "z_channel" => String(z_channel)))
         return KrusellSmithSolution{T}(ss, raw.plm_coefficients, raw.r_squared,
                                         spec, raw.converged, raw.iterations;
                                         manifest=ks_manifest)

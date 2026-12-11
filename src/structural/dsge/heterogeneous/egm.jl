@@ -297,19 +297,20 @@ function _egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
             a_endo = a_endo_pool[w_slot]
 
             # Step 1: Compute expected marginal utility at each end-of-period asset a'_i
+            # Weighted by after-tax gross return gross_R[jp] from budget_fn (#1069)
             fill!(emu, zero(T))
             for jp in 1:n_e
-                p_j = Pi[j, jp]
+                wgt = Pi[j, jp] * gross_R[jp]
                 @inbounds for i in 1:n_a
                     # a'_i is a grid node, so interpolating the current policy there
                     # returns the exact indexed value c_pol[i, jp] (#242 no-op interp).
-                    emu[i] += p_j * u_prime(c_pol[i, jp])
+                    emu[i] += wgt * u_prime(c_pol[i, jp])
                 end
             end
 
             # Step 2: Euler inversion
             @inbounds for i in 1:n_a
-                c_endo[i] = u_prime_inv(beta * (one(T) + r) * emu[i])
+                c_endo[i] = u_prime_inv(beta * emu[i])
             end
 
             # Step 3: Endogenous beginning-of-period assets.
@@ -326,9 +327,13 @@ function _egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
             end
 
             # Step 4: Interpolate back to exogenous grid + borrowing constraint
+            # O(n_a) two-pointer merge over sorted a_endo -> a_grid (#1068)
+            p_merge = 1
+            a_endo_1 = a_endo[1]
+            a_endo_end = a_endo[n_a]
             @inbounds for i in 1:n_a
                 a_val = a_grid[i]
-                if a_val < a_endo[1]
+                if a_val < a_endo_1
                     if has_labor && !ghh
                         c_new[i, j] = _solve_constrained_c(ls, u_prime, a_val, j,
                                                            gross_R, net_inc, w,
@@ -338,10 +343,23 @@ function _egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
                     end
                     a_new[i, j] = a_min
                 else
-                    c_new[i, j] = _linear_interp(a_endo, c_endo, a_val)
-                    coh = has_labor && !ghh ? coh_sep(a_val, j, c_new[i, j]) :
+                    if a_val >= a_endo_end
+                        c_val = c_endo[n_a]
+                    elseif a_val < a_endo[p_merge]
+                        c_val = _linear_interp(a_endo, c_endo, a_val)
+                    else
+                        while p_merge < n_a - 1 && a_endo[p_merge + 1] < a_val
+                            p_merge += 1
+                        end
+                        denom = a_endo[p_merge + 1] - a_endo[p_merge]
+                        c_val = denom <= zero(T) ? c_endo[p_merge] :
+                                c_endo[p_merge] + ((a_val - a_endo[p_merge]) / denom) *
+                                (c_endo[p_merge + 1] - c_endo[p_merge])
+                    end
+                    c_new[i, j] = c_val
+                    coh = has_labor && !ghh ? coh_sep(a_val, j, c_val) :
                                               coh_at(a_val, j)
-                    a_new[i, j] = max(coh - c_new[i, j], a_min)
+                    a_new[i, j] = max(coh - c_val, a_min)
                 end
             end
         end
@@ -396,7 +414,220 @@ function _egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
 end
 
 # =============================================================================
-# Two-asset nested EGM (Auclert et al. 2021 style, modified policy iteration)
+# Non-uniform 3-point Lagrange derivative weights & EGM upper-envelope helpers
+# =============================================================================
+
+"""
+    _lagrange3_deriv_weights(x) → (w_l, w_m, w_r)
+
+Precompute exact 3-point non-uniform Lagrange derivative weights for a sorted
+1-D grid `x` (2nd-order accurate on arbitrary stretched/geometric grids; #1071).
+
+For `i = 1`, weights apply to `(y[1], y[2], y[3])`.
+For `2 <= i <= n - 1`, weights apply to `(y[i - 1], y[i], y[i + 1])`.
+For `i = n`, weights apply to `(y[n - 2], y[n - 1], y[n])`.
+"""
+function _lagrange3_deriv_weights(x::AbstractVector{T}) where {T<:AbstractFloat}
+    n = length(x)
+    w_l = zeros(T, n)
+    w_m = zeros(T, n)
+    w_r = zeros(T, n)
+    if n < 3
+        if n == 2
+            inv_h = inv(x[2] - x[1])
+            w_l[1] = -inv_h; w_m[1] = inv_h
+            w_m[2] = -inv_h; w_r[2] = inv_h
+        end
+        return w_l, w_m, w_r
+    end
+    @inbounds begin
+        h1 = x[2] - x[1]
+        h2 = x[3] - x[2]
+        w_l[1] = -(T(2) * h1 + h2) / (h1 * (h1 + h2))
+        w_m[1] = (h1 + h2) / (h1 * h2)
+        w_r[1] = -h1 / (h2 * (h1 + h2))
+
+        for i in 2:(n - 1)
+            hm = x[i] - x[i - 1]
+            hp = x[i + 1] - x[i]
+            w_l[i] = -hp / (hm * (hm + hp))
+            w_m[i] = (hp - hm) / (hm * hp)
+            w_r[i] = hm / (hp * (hm + hp))
+        end
+
+        hn1 = x[n] - x[n - 1]
+        hn2 = x[n - 1] - x[n - 2]
+        w_l[n] = hn1 / (hn2 * (hn1 + hn2))
+        w_m[n] = -(hn1 + hn2) / (hn1 * hn2)
+        w_r[n] = (T(2) * hn1 + hn2) / (hn1 * (hn1 + hn2))
+    end
+    return w_l, w_m, w_r
+end
+
+"""
+    _egm_upper_envelope_segments(x_raw, c_raw, v_raw, valid)
+        → (xv, cv, vv, segs)
+
+Extract maximal strictly-increasing monotone segments `(s, e)` from a possibly
+non-monotone / folded endogenous grid `(x_raw, c_raw, v_raw)` and prune
+completely dominated branches (Fella 2014; Iskhakov et al. 2017; #1071).
+
+Every returned segment `xv[s:e]` is strictly increasing, eliminating binary
+search on unsorted endogenous grids and allowing exact branch-wise upper
+envelope maximization without interpolating across consumption jumps.
+"""
+function _egm_upper_envelope_segments(x_raw::AbstractVector{T},
+                                      c_raw::AbstractVector{T},
+                                      v_raw::AbstractVector{T},
+                                      valid::AbstractVector{Bool}) where {T<:AbstractFloat}
+    n = length(x_raw)
+    m = 0
+    @inbounds for i in 1:n
+        valid[i] && (m += 1)
+    end
+    if m == 0
+        return T[], T[], T[], Tuple{Int,Int}[]
+    end
+    xv = Vector{T}(undef, m)
+    cv = Vector{T}(undef, m)
+    vv = Vector{T}(undef, m)
+    pos = 0
+    @inbounds for i in 1:n
+        if valid[i]
+            pos += 1
+            xv[pos] = x_raw[i]
+            cv[pos] = c_raw[i]
+            vv[pos] = v_raw[i]
+        end
+    end
+
+    segs = Tuple{Int,Int}[]
+    k = 1
+    @inbounds while k <= m
+        s = k
+        while k < m && xv[k + 1] > xv[k]
+            k += 1
+        end
+        e = k
+        if e > s || s == 1
+            push!(segs, (s, e))
+        end
+        if k < m
+            while k < m && xv[k + 1] <= xv[k]
+                k += 1
+            end
+            k == m && break
+        else
+            break
+        end
+    end
+
+    # Prune any segment whose knots are all strictly dominated by another segment
+    n_seg = length(segs)
+    if n_seg >= 2
+        keep = trues(n_seg)
+        @inbounds for iseg in 1:n_seg
+            s1, e1 = segs[iseg]
+            all_dom = true
+            for j in s1:e1
+                xj = xv[j]
+                vj = vv[j]
+                dom_j = false
+                for jseg in 1:n_seg
+                    (jseg == iseg || !keep[jseg]) && continue
+                    s2, e2 = segs[jseg]
+                    (e2 > s2 && xv[s2] <= xj <= xv[e2]) || continue
+                    # Binary search within strictly sorted xv[s2:e2]
+                    lo = s2; hi = e2
+                    while hi - lo > 1
+                        mid = (lo + hi) >>> 1
+                        if xv[mid] <= xj
+                            lo = mid
+                        else
+                            hi = mid
+                        end
+                    end
+                    t = (xj - xv[lo]) / (xv[hi] - xv[lo])
+                    v_other = vv[lo] + t * (vv[hi] - vv[lo])
+                    if v_other > vj + T(1e-12)
+                        dom_j = true
+                        break
+                    end
+                end
+                if !dom_j
+                    all_dom = false
+                    break
+                end
+            end
+            all_dom && (keep[iseg] = false)
+        end
+        if any(keep)
+            segs = Tuple{Int,Int}[segs[i] for i in 1:n_seg if keep[i]]
+        end
+    end
+
+    return xv, cv, vv, segs
+end
+
+"""
+    _upper_envelope_egm(x_raw, c_raw, v_raw) → (x_env, c_env, v_env)
+
+Fella (2014) / Iskhakov et al. (2017) upper-envelope filter mapping a possibly
+folded endogenous grid `(x_raw, c_raw, v_raw)` to strictly sorted, undominated
+upper-envelope knots `(x_env, c_env, v_env)`.
+"""
+function _upper_envelope_egm(x_raw::AbstractVector{T},
+                             c_raw::AbstractVector{T},
+                             v_raw::AbstractVector{T}) where {T<:AbstractFloat}
+    valid = trues(length(x_raw))
+    xv, cv, vv, segs = _egm_upper_envelope_segments(x_raw, c_raw, v_raw, valid)
+    isempty(segs) && return T[], T[], T[]
+    if length(segs) == 1
+        s, e = segs[1]
+        return xv[s:e], cv[s:e], vv[s:e]
+    end
+    # Evaluate every surviving knot against all surviving segments, keeping upper envelope
+    cand_idx = Int[]
+    for (s, e) in segs
+        for j in s:e
+            xj = xv[j]
+            vj = vv[j]
+            best_v = vj
+            @inbounds for (s2, e2) in segs
+                (s2 == s && e2 == e) && continue
+                (e2 > s2 && xv[s2] <= xj <= xv[e2]) || continue
+                lo = s2; hi = e2
+                while hi - lo > 1
+                    mid = (lo + hi) >>> 1
+                    xv[mid] <= xj ? (lo = mid) : (hi = mid)
+                end
+                t = (xj - xv[lo]) / (xv[hi] - xv[lo])
+                v_other = vv[lo] + t * (vv[hi] - vv[lo])
+                v_other > best_v && (best_v = v_other)
+            end
+            if vj >= best_v - T(1e-12)
+                push!(cand_idx, j)
+            end
+        end
+    end
+    sort!(cand_idx; by = i -> xv[i])
+    x_env = T[]; c_env = T[]; v_env = T[]
+    for idx in cand_idx
+        if isempty(x_env) || xv[idx] > x_env[end] + T(1e-14)
+            push!(x_env, xv[idx])
+            push!(c_env, cv[idx])
+            push!(v_env, vv[idx])
+        elseif vv[idx] > v_env[end]
+            x_env[end] = xv[idx]
+            c_env[end] = cv[idx]
+            v_env[end] = vv[idx]
+        end
+    end
+    return x_env, c_env, v_env
+end
+
+# =============================================================================
+# Two-asset nested EGM (Auclert et al. 2021 style, upper-envelope + Howard)
 # =============================================================================
 
 """
@@ -516,6 +747,12 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
     end
 
     u_prime_inv = ip.utility_prime_inv
+    b_max = b_grid[end]
+
+    # Precompute 3-point non-uniform Lagrange derivative weights on b_grid (#1071)
+    w_l, w_m, w_r = _lagrange3_deriv_weights(b_grid)
+    beta_PiT = Matrix{T}(beta .* Pi')
+    n_ba = n_b * n_a
 
     # Scratch buffers
     EV      = zeros(T, n_b, n_a, n_e)   # β E[V(b',a',e')|e] over (b', a', e)
@@ -525,9 +762,19 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
     iap_new = ones(Int, n_b, n_a, n_e)
     V_new   = zeros(T, n_b, n_a, n_e)
     V_hnew  = zeros(T, n_b, n_a, n_e)
-    c_endo_all = zeros(T, n_b, n_a, n_e)   # precomputed per (iap, je) for parallel (ia, je) sweep (#991)
-    x_endo_all = zeros(T, n_b, n_a, n_e)
+    u_howard   = zeros(T, n_b, n_a, n_e)
+    kb_howard  = ones(Int, n_b, n_a, n_e)
+    wlo_howard = zeros(T, n_b, n_a, n_e)
     n_ae = n_a * n_e
+    xv_slices   = Vector{Vector{T}}(undef, n_ae)
+    cv_slices   = Vector{Vector{T}}(undef, n_ae)
+    segs_slices = Vector{Vector{Tuple{Int,Int}}}(undef, n_ae)
+
+    # Precompute cash-on-hand budget_fn(b, a, e, prices) once (prices are fixed!)
+    coh_tab = Array{T,3}(undef, n_b, n_a, n_e)
+    @inbounds for je in 1:n_e, ia in 1:n_a, ib in 1:n_b
+        coh_tab[ib, ia, je] = budget_fn(b_grid[ib], a_grid[ia], e_vals[je], prices)
+    end
 
     converged = false
     final_iter = 0
@@ -536,65 +783,163 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
 
     for iter in 1:max_iter
         final_iter = iter
-        # Continuation EV[ib', ia', je] = β Σ_{jep} Pi[je,jep] V[ib',ia',jep]
-        fill!(EV, zero(T))
-        for je in 1:n_e, jep in 1:n_e
-            wgt = beta * Pi[je, jep]
-            @inbounds for ia in 1:n_a, ib in 1:n_b
-                EV[ib, ia, je] += wgt * V[ib, ia, jep]
-            end
-        end
+        # Continuation EV[ib', ia', je] = β Σ_{jep} Pi[je, jep] V[ib', ia', jep]
+        mul!(reshape(EV, n_ba, n_e), reshape(V, n_ba, n_e), beta_PiT)
 
         # ---- Policy improvement ----
-        # Pass 1: Precompute liquid endogenous grid (c_endo, x_endo) for every (iap, je) in parallel.
+        # Pass 1: Precompute liquid endogenous grids with 3-point non-uniform
+        # Lagrange derivative dEV and Fella/Iskhakov upper-envelope segments (#1071).
         _parallel_for(n_ae) do idx
             je = (idx - 1) ÷ n_a + 1
             iap = (idx - 1) % n_a + 1
             EVcol = view(EV, :, iap, je)
+            x_raw = Vector{T}(undef, n_b)
+            c_raw = Vector{T}(undef, n_b)
+            v_raw = Vector{T}(undef, n_b)
+            valid = Vector{Bool}(undef, n_b)
             @inbounds for ibp in 1:n_b
-                dEV = if ibp == 1
-                    (EVcol[2] - EVcol[1]) / (b_grid[2] - b_grid[1])
-                elseif ibp == n_b
-                    (EVcol[n_b] - EVcol[n_b-1]) / (b_grid[n_b] - b_grid[n_b-1])
+                dEV = if n_b >= 3
+                    if ibp == 1
+                        d3 = w_l[1] * EVcol[1] + w_m[1] * EVcol[2] + w_r[1] * EVcol[3]
+                        d2 = (EVcol[2] - EVcol[1]) / (b_grid[2] - b_grid[1])
+                        (d3 > zero(T) || d2 <= zero(T)) ? d3 : d2
+                    elseif ibp == n_b
+                        d3 = w_l[n_b] * EVcol[n_b - 2] + w_m[n_b] * EVcol[n_b - 1] + w_r[n_b] * EVcol[n_b]
+                        d2 = (EVcol[n_b] - EVcol[n_b - 1]) / (b_grid[n_b] - b_grid[n_b - 1])
+                        (d3 > zero(T) || d2 <= zero(T)) ? d3 : d2
+                    else
+                        w_l[ibp] * EVcol[ibp - 1] + w_m[ibp] * EVcol[ibp] + w_r[ibp] * EVcol[ibp + 1]
+                    end
                 else
-                    (EVcol[ibp+1] - EVcol[ibp-1]) / (b_grid[ibp+1] - b_grid[ibp-1])
+                    (EVcol[n_b] - EVcol[1]) / (b_grid[n_b] - b_grid[1])
                 end
-                ce = u_prime_inv(max(dEV, T(1e-12)))  # u'(c) = ∂EV/∂b'
-                c_endo_all[ibp, iap, je] = ce
-                x_endo_all[ibp, iap, je] = ce + b_grid[ibp]
+                if dEV > T(1e-12)
+                    ce = u_prime_inv(dEV)
+                    x_raw[ibp] = ce + b_grid[ibp]
+                    c_raw[ibp] = ce
+                    v_raw[ibp] = u(ce) + EVcol[ibp]
+                    valid[ibp] = true
+                else
+                    x_raw[ibp] = zero(T)
+                    c_raw[ibp] = zero(T)
+                    v_raw[ibp] = NEG
+                    valid[ibp] = false
+                end
             end
+            xv, cv, _, segs = _egm_upper_envelope_segments(x_raw, c_raw, v_raw, valid)
+            xv_slices[idx] = xv
+            cv_slices[idx] = cv
+            segs_slices[idx] = segs
         end
 
-        # Pass 2: Parallelize policy maximization over (ia, je) slices (disjoint writes to [:, ia, je]).
+        # Pass 2: Parallelize policy maximization over (ia, je) slices.
+        # Every surviving segment xv[s_k:e_k] is strictly increasing, so each
+        # branch uses an O(n_b) two-pointer merge with exact upper-envelope
+        # comparison against the borrowing-constrained and upper-bound corners.
         fill!(V_new, NEG)
         _parallel_for(n_ae; greedy=true) do idx
             je = (idx - 1) ÷ n_a + 1
             ia = (idx - 1) % n_a + 1
-            a_val = a_grid[ia]
-            e_val = e_vals[je]
+            coh_col = view(coh_tab, :, ia, je)
             @inbounds for iap in 1:n_a
                 EVcol = view(EV, :, iap, je)
-                c_endo = view(c_endo_all, :, iap, je)
-                x_endo = view(x_endo_all, :, iap, je)
-                avail_const = -d_tab[iap, ia] - chi_tab[iap, ia]
+                slice_id = (je - 1) * n_a + iap
+                xv = xv_slices[slice_id]
+                cv = cv_slices[slice_id]
+                segs = segs_slices[slice_id]
+                d_val = d_tab[iap, ia]
+                avail_const = -d_val - chi_tab[iap, ia]
+                ev_lo = EVcol[1]
+                ev_hi = EVcol[n_b]
+
+                # Boundary corners: b' = b_min (borrowing constraint) and b' = b_max
                 for ib in 1:n_b
-                    avail = budget_fn(b_grid[ib], a_val, e_val, prices) + avail_const
-                    avail <= b_min && continue      # cannot fund b_min with c > 0
-                    if avail <= x_endo[1]
-                        bprime = b_min
-                        c = avail - b_min
-                    else
-                        c = _linear_interp(x_endo, c_endo, avail)
-                        bprime = avail - c
-                    end
-                    c <= zero(T) && continue
-                    val = u(c) + _linear_interp(b_grid, EVcol, bprime)
-                    if val > V_new[ib, ia, je]
-                        V_new[ib, ia, je] = val
-                        c_new[ib, ia, je] = c
-                        b_new[ib, ia, je] = bprime
-                        d_new[ib, ia, je] = d_tab[iap, ia]
+                    avail = coh_col[ib] + avail_const
+                    avail <= b_min && continue
+                    c_con = avail - b_min
+                    val_con = u(c_con) + ev_lo
+                    if val_con > V_new[ib, ia, je]
+                        V_new[ib, ia, je] = val_con
+                        c_new[ib, ia, je] = c_con
+                        b_new[ib, ia, je] = b_min
+                        d_new[ib, ia, je] = d_val
                         iap_new[ib, ia, je] = iap
+                    end
+                    if avail > b_max
+                        c_top = avail - b_max
+                        val_top = u(c_top) + ev_hi
+                        if val_top > V_new[ib, ia, je]
+                            V_new[ib, ia, je] = val_top
+                            c_new[ib, ia, je] = c_top
+                            b_new[ib, ia, je] = b_max
+                            d_new[ib, ia, je] = d_val
+                            iap_new[ib, ia, je] = iap
+                        end
+                    end
+                end
+
+                # Strictly-increasing upper-envelope interior segments (two-pointer merge)
+                n_seg = length(segs)
+                for iseg in 1:n_seg
+                    s_k, e_k = segs[iseg]
+                    if s_k == e_k
+                        c_pt = cv[s_k]
+                        for ib in 1:n_b
+                            avail = coh_col[ib] + avail_const
+                            avail <= b_min && continue
+                            bp = clamp(avail - c_pt, b_min, b_max)
+                            c_eff = avail - bp
+                            c_eff <= zero(T) && continue
+                            val = u(c_eff) + _linear_interp(b_grid, EVcol, bp)
+                            if val > V_new[ib, ia, je]
+                                V_new[ib, ia, je] = val
+                                c_new[ib, ia, je] = c_eff
+                                b_new[ib, ia, je] = bp
+                                d_new[ib, ia, je] = d_val
+                                iap_new[ib, ia, je] = iap
+                            end
+                        end
+                    else
+                        p_seg = s_k
+                        x_lo = xv[s_k]
+                        x_hi = xv[e_k]
+                        is_last = (iseg == n_seg)
+                        for ib in 1:n_b
+                            avail = coh_col[ib] + avail_const
+                            avail < x_lo && continue
+                            if avail > x_hi
+                                is_last || continue
+                                c_cand = cv[e_k]
+                            else
+                                if avail < xv[p_seg]
+                                    lo = s_k; hi = e_k
+                                    while hi - lo > 1
+                                        mid = (lo + hi) >>> 1
+                                        xv[mid] <= avail ? (lo = mid) : (hi = mid)
+                                    end
+                                    p_seg = lo
+                                else
+                                    while p_seg < e_k - 1 && xv[p_seg + 1] < avail
+                                        p_seg += 1
+                                    end
+                                end
+                                denom = xv[p_seg + 1] - xv[p_seg]
+                                c_cand = denom <= zero(T) ? cv[p_seg] :
+                                         cv[p_seg] + ((avail - xv[p_seg]) / denom) *
+                                         (cv[p_seg + 1] - cv[p_seg])
+                            end
+                            bp = clamp(avail - c_cand, b_min, b_max)
+                            c_eff = avail - bp
+                            c_eff <= zero(T) && continue
+                            val = u(c_eff) + _linear_interp(b_grid, EVcol, bp)
+                            if val > V_new[ib, ia, je]
+                                V_new[ib, ia, je] = val
+                                c_new[ib, ia, je] = c_eff
+                                b_new[ib, ia, je] = bp
+                                d_new[ib, ia, je] = d_val
+                                iap_new[ib, ia, je] = iap
+                            end
+                        end
                     end
                 end
             end
@@ -603,7 +948,7 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
         # Fallback for any state with no feasible deposit (keeps arrays finite)
         @inbounds for je in 1:n_e, ia in 1:n_a, ib in 1:n_b
             if V_new[ib, ia, je] <= NEG / 2
-                resources = budget_fn(b_grid[ib], a_grid[ia], e_vals[je], prices)
+                resources = coh_tab[ib, ia, je]
                 c = max(resources - b_min, T(1e-10))
                 c_new[ib, ia, je] = c
                 b_new[ib, ia, je] = b_min
@@ -626,11 +971,6 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
         copyto!(iap_opt, iap_new)
 
         # Convergence on the value function (sup-norm of the Bellman update).
-        # The discrete deposit choice can oscillate between near-tied a' values,
-        # so a consumption-policy criterion may never settle; the value converges
-        # monotonically (VFI contraction) and equals across tied choices. As a
-        # backstop, a fully stable discrete policy (no a' changes) is also a fixed
-        # point (the continuous EGM/Howard steps are then deterministic).
         max_diff = zero(T)
         @inbounds for idx in eachindex(V_new)
             diff = abs(V_new[idx] - V[idx])
@@ -641,25 +981,43 @@ function _two_asset_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
         final_resid = max_diff
         copyto!(V, V_new)
 
-        # ---- Howard policy evaluation under the fixed policy ----
-        for _ in 1:howard_steps
+        if max_diff < tol
+            converged = true
+            break
+        end
+
+        # ---- Howard policy evaluation under the fixed policy (#1068) ----
+        # Precompute u(c_opt) and liquid bracket (kb, w_lo) ONCE before the loop,
+        # and form EV = β V Π' via a single BLAS GEMM per Howard step.
+        if howard_steps > 0
             _parallel_for(n_ae) do idx
                 je = (idx - 1) ÷ n_a + 1
                 ia = (idx - 1) % n_a + 1
                 @inbounds for ib in 1:n_b
-                    iap = iap_opt[ib, ia, je]
-                    bp = b_opt[ib, ia, je]
-                    cont = zero(T)
-                    for jep in 1:n_e
-                        cont += Pi[je, jep] * _linear_interp(b_grid, view(V, :, iap, jep), bp)
-                    end
-                    V_hnew[ib, ia, je] = u(c_opt[ib, ia, je]) + beta * cont
+                    u_howard[ib, ia, je] = u(c_opt[ib, ia, je])
+                    kb, wlo, _ = _young_bracket(b_grid, b_opt[ib, ia, je])
+                    kb_howard[ib, ia, je] = kb
+                    wlo_howard[ib, ia, je] = wlo
                 end
             end
-            copyto!(V, V_hnew)
+            for _ in 1:howard_steps
+                mul!(reshape(EV, n_ba, n_e), reshape(V, n_ba, n_e), beta_PiT)
+                _parallel_for(n_ae) do idx
+                    je = (idx - 1) ÷ n_a + 1
+                    ia = (idx - 1) % n_a + 1
+                    @inbounds for ib in 1:n_b
+                        iap = iap_opt[ib, ia, je]
+                        kb = kb_howard[ib, ia, je]
+                        wlo = wlo_howard[ib, ia, je]
+                        V_hnew[ib, ia, je] = u_howard[ib, ia, je] +
+                            wlo * EV[kb, iap, je] + (one(T) - wlo) * EV[kb + 1, iap, je]
+                    end
+                end
+                copyto!(V, V_hnew)
+            end
         end
 
-        if max_diff < tol || (stable_count >= stable_iters && iter > 1)
+        if stable_count >= stable_iters && iter > 1
             converged = true
             break
         end

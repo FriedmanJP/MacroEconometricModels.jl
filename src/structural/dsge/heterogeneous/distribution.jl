@@ -209,65 +209,313 @@ function _build_transition_matrix(b_policy::AbstractArray{T,3},
 end
 
 # =============================================================================
-# _stationary_dist_young — power iteration on the transition matrix
+# _young_push! — direct zero-allocation Young (2010) histogram push
 # =============================================================================
+
+"""
+    _young_push!(d_next, d_curr, a_pol, grid, Pi) → d_next
+
+Advance a 1-asset distribution vector `d_curr` one period in-place via the
+Young (2010) two-point lottery without constructing a `SparseMatrixCSC`.
+
+Computes `d_next .= Λ(a_pol, Pi) * d_curr` directly in `O(n_a * n_e^2)` time
+with zero heap allocations and no CSC sorting. `d_next` must not alias `d_curr`.
+Does NOT normalize `d_next`, so it can be applied to both probability vectors
+and zero-sum perturbation vectors.
+"""
+function _young_push!(d_next::AbstractVector{T}, d_curr::AbstractVector{T},
+                      a_pol::AbstractMatrix{T}, grid::HAGrid{T},
+                      Pi::AbstractMatrix{T}) where {T<:AbstractFloat}
+    a_grid = grid.grids[1]
+    n_a = length(a_grid)
+    n_e = size(Pi, 1)
+    N = n_a * n_e
+    length(d_next) == N || throw(DimensionMismatch(
+        "_young_push!: d_next length $(length(d_next)) != $N"))
+    length(d_curr) == N || throw(DimensionMismatch(
+        "_young_push!: d_curr length $(length(d_curr)) != $N"))
+    size(a_pol) == (n_a, n_e) || throw(DimensionMismatch(
+        "_young_push!: a_pol size $(size(a_pol)) != ($n_a, $n_e)"))
+    size(Pi, 2) == n_e || throw(DimensionMismatch(
+        "_young_push!: transition matrix Pi must be square, got $(size(Pi))"))
+
+    fill!(d_next, zero(T))
+    a_lo = a_grid[1]
+    a_hi = a_grid[end]
+
+    @inbounds for j in 1:n_e
+        src_off = (j - 1) * n_a
+        k = 1
+        for i in 1:n_a
+            mass = d_curr[src_off + i]
+            iszero(mass) && continue
+            ap = clamp(a_pol[i, j], a_lo, a_hi)
+            # Monotone hint with binary-search fallback if a_pol is non-monotone
+            if ap < a_grid[k]
+                k = clamp(searchsortedfirst(a_grid, ap) - 1, 1, n_a - 1)
+            else
+                while k < n_a - 1 && a_grid[k + 1] < ap
+                    k += 1
+                end
+            end
+            denom = a_grid[k + 1] - a_grid[k]
+            w_lo = denom < T(1e-15) ? one(T) :
+                   clamp((a_grid[k + 1] - ap) / denom, zero(T), one(T))
+            m_lo = mass * w_lo
+            m_hi = mass * (one(T) - w_lo)
+            for jp in 1:n_e
+                p_trans = Pi[j, jp]
+                p_trans < T(1e-20) && continue
+                dst_off = (jp - 1) * n_a
+                d_next[dst_off + k]     += m_lo * p_trans
+                d_next[dst_off + k + 1] += m_hi * p_trans
+            end
+        end
+    end
+    return d_next
+end
+
+function _young_push!(d_next::AbstractVector{T}, d_curr::AbstractVector{T},
+                      a_pol::AbstractMatrix{T}, grid::HAGrid{T},
+                      income::IncomeProcess{T}) where {T<:AbstractFloat}
+    return _young_push!(d_next, d_curr, a_pol, grid, income.transition)
+end
+
+"""
+    _young_push!(d_next, d_curr, b_pol, a_pol, grid, Pi) → d_next
+
+Direct zero-allocation two-asset Young (2010) product-lottery push: computes
+`d_next .= Λ(b_pol, a_pol, Pi) * d_curr` without building a `SparseMatrixCSC`.
+`d_next` must not alias `d_curr`.
+"""
+function _young_push!(d_next::AbstractVector{T}, d_curr::AbstractVector{T},
+                      b_pol::AbstractArray{T,3}, a_pol::AbstractArray{T,3},
+                      grid::HAGrid{T}, Pi::AbstractMatrix{T}) where {T<:AbstractFloat}
+    grid.n_dims == 2 || throw(ArgumentError(
+        "_young_push!: 3-D policies require a two-asset grid"))
+    b_grid = grid.grids[1]
+    a_grid = grid.grids[2]
+    n_b = length(b_grid)
+    n_a = length(a_grid)
+    n_e = size(Pi, 1)
+    N = n_b * n_a * n_e
+    length(d_next) == N || throw(DimensionMismatch(
+        "_young_push!: d_next length $(length(d_next)) != $N"))
+    length(d_curr) == N || throw(DimensionMismatch(
+        "_young_push!: d_curr length $(length(d_curr)) != $N"))
+    size(b_pol) == (n_b, n_a, n_e) || throw(DimensionMismatch(
+        "_young_push!: b_pol size $(size(b_pol)) != ($n_b, $n_a, $n_e)"))
+    size(a_pol) == (n_b, n_a, n_e) || throw(DimensionMismatch(
+        "_young_push!: a_pol size $(size(a_pol)) != ($n_b, $n_a, $n_e)"))
+
+    fill!(d_next, zero(T))
+    @inbounds for je in 1:n_e, ia in 1:n_a, ib in 1:n_b
+        mass = d_curr[_ha_state_index(ib, ia, je, n_b, n_a)]
+        iszero(mass) && continue
+        kb, wb_lo, wb_hi = _young_bracket(b_grid, b_pol[ib, ia, je])
+        ka, wa_lo, wa_hi = _young_bracket(a_grid, a_pol[ib, ia, je])
+        m00 = mass * wb_lo * wa_lo
+        m10 = mass * wb_hi * wa_lo
+        m01 = mass * wb_lo * wa_hi
+        m11 = mass * wb_hi * wa_hi
+        for jep in 1:n_e
+            p = Pi[je, jep]
+            p < T(1e-20) && continue
+            base = (jep - 1) * n_b * n_a
+            off0 = base + (ka - 1) * n_b
+            off1 = base + ka * n_b
+            if m00 != zero(T)
+                d_next[off0 + kb]     += m00 * p
+            end
+            if m10 != zero(T)
+                d_next[off0 + kb + 1] += m10 * p
+            end
+            if m01 != zero(T)
+                d_next[off1 + kb]     += m01 * p
+            end
+            if m11 != zero(T)
+                d_next[off1 + kb + 1] += m11 * p
+            end
+        end
+    end
+    return d_next
+end
+
+function _young_push!(d_next::AbstractVector{T}, d_curr::AbstractVector{T},
+                      b_pol::AbstractArray{T,3}, a_pol::AbstractArray{T,3},
+                      grid::HAGrid{T}, income::IncomeProcess{T}) where {T<:AbstractFloat}
+    return _young_push!(d_next, d_curr, b_pol, a_pol, grid, income.transition)
+end
+
+# =============================================================================
+# _stationary_dist_young — sparse pinned LU (zero dense row) + power fallback
+# =============================================================================
+
+"""
+    _build_pinned_transition_system(Lambda, p) → SparseMatrixCSC{T,Ti}
+
+Build `M = I - Lambda` with row `p` replaced by the `p`-th unit row `e_p'`
+in a single `O(nnz(Lambda) + N)` CSC pass. Replacing row `p` with `g[p] = 1`
+(instead of a dense mass-sum row `A[N, :] .= 1`) avoids `O(N^2)` CSC mutations
+and dense fill-in during sparse LU factorization. Because `1' (I - Lambda) = 0`,
+enforcing `(I - Lambda)_i g = 0` for all `i != p` automatically enforces row `p`
+as well, and pinning a recurrent mode `p` (`g*[p] > 0`) yields a nonsingular
+sparse system for every unichain transition matrix.
+"""
+function _build_pinned_transition_system(Lambda::SparseMatrixCSC{T,Ti},
+                                         p::Int) where {T<:AbstractFloat,Ti<:Integer}
+    N = size(Lambda, 1)
+    cp = Lambda.colptr
+    rv = Lambda.rowval
+    nz = Lambda.nzval
+    max_nnz = nnz(Lambda) + N
+    new_cp = Vector{Ti}(undef, N + 1)
+    new_rv = Vector{Ti}(undef, max_nnz)
+    new_nz = Vector{T}(undef, max_nnz)
+    pos = 1
+    @inbounds for j in 1:N
+        new_cp[j] = Ti(pos)
+        k_start = Int(cp[j])
+        k_end = Int(cp[j + 1]) - 1
+        diag_inserted = false
+        for k in k_start:k_end
+            r = Int(rv[k])
+            v = nz[k]
+            if !diag_inserted && r > j
+                new_rv[pos] = Ti(j)
+                new_nz[pos] = one(T)
+                pos += 1
+                diag_inserted = true
+            end
+            if r == p
+                if j == p
+                    new_rv[pos] = Ti(p)
+                    new_nz[pos] = one(T)
+                    pos += 1
+                    diag_inserted = true
+                end
+            elseif r == j
+                new_rv[pos] = Ti(j)
+                new_nz[pos] = one(T) - v
+                pos += 1
+                diag_inserted = true
+            else
+                new_rv[pos] = Ti(r)
+                new_nz[pos] = -v
+                pos += 1
+            end
+        end
+        if !diag_inserted
+            new_rv[pos] = Ti(j)
+            new_nz[pos] = one(T)
+            pos += 1
+        end
+    end
+    new_cp[N + 1] = Ti(pos)
+    resize!(new_rv, pos - 1)
+    resize!(new_nz, pos - 1)
+    return SparseMatrixCSC{T,Ti}(N, N, new_cp, new_rv, new_nz)
+end
 
 """
     _stationary_dist_young(Lambda; max_iter=10000, tol=1e-12) → (Vector{T}, Bool)
 
-Compute the stationary distribution d* satisfying d* = Λ d* via power
-iteration.  Returns the distribution (non-negative, sums to 1) and a `converged`
-flag (`true` iff ‖d_{t+1} − d_t‖_∞ met `tol` before exhausting `max_iter`; #240/H-17).
+Compute the stationary distribution d* satisfying d* = Λ d* via a sparse
+pinned-pivot LU solve (zero dense rows) with zero-allocation power-iteration
+warmup and fallback. Returns the distribution (non-negative, sums to 1) and a
+`converged` flag (`true` iff ‖Λ d* − d*‖_∞ met `tol`).
 
 # Arguments
 - `Lambda::SparseMatrixCSC{T}` — transition matrix (columns sum to 1)
-- `max_iter::Int` — maximum number of iterations (default 10 000)
+- `max_iter::Int` — maximum number of power iterations on fallback (default 10 000)
 - `tol` — convergence tolerance on ‖d_{t+1} − d_t‖_∞ (default 1e-12)
 """
 function _stationary_dist_young(Lambda::SparseMatrixCSC{T};
                                  max_iter::Int=10_000,
                                  tol::Real=1e-12) where {T<:AbstractFloat}
     N = size(Lambda, 1)
+    N == 1 && return T[one(T)], true
     tol_T = T(tol)
 
-    # The stationary distribution is the RIGHT eigenvector of the column-stochastic
-    # transition Λ for eigenvalue 1 (Λ d = d, d ≥ 0, Σd = 1). Solve it in ONE sparse
-    # LU solve instead of thousands of power-iteration mat-vecs (#242): (I − Λ) is
-    # singular, so replace one equation with the mass normalization Σg = 1. (NOTE:
-    # transposing to (I − Λ')g = 0 gives the LEFT eigenvector = the all-ones vector
-    # ⇒ the uniform distribution, which is WRONG for a column-stochastic Λ.)
-    local g
-    solved = false
+    # Short zero-allocation power-iteration warmup to identify a high-mass
+    # recurrent state `p = argmax(d)` (avoiding unreachable grid-ceiling states
+    # where g[p] == 0) and solve tiny/fast-mixing chains outright.
+    d = fill(one(T) / T(N), N)
+    d_buf = Vector{T}(undef, N)
+    n_warm = min(15, max_iter)
+    for _ in 1:n_warm
+        mul!(d_buf, Lambda, d)
+        s = sum(d_buf)
+        s > zero(T) && (d_buf ./= s)
+        max_diff = zero(T)
+        @inbounds for i in 1:N
+            diff = abs(d_buf[i] - d[i])
+            diff > max_diff && (max_diff = diff)
+        end
+        d, d_buf = d_buf, d
+        if max_diff < tol_T
+            return d, true
+        end
+    end
+
+    # Sparse pinned-pivot LU solve: replace row `p` of (I - Λ) with e_p' (no
+    # dense row N, no O(N^2) CSC insertion). Verify stationarity so reducible
+    # chains with multiple communicating classes fall through cleanly to power
+    # iteration.
+    p = argmax(d)
     try
-        A = spdiagm(0 => ones(T, N)) - Lambda
-        A[N, :] .= one(T)                      # replace last row with Σg = 1
-        b = zeros(T, N); b[N] = one(T)
-        g = A \ b
-        solved = all(isfinite, g) && sum(g) > zero(T)
+        M_pin = _build_pinned_transition_system(Lambda, p)
+        F = lu(M_pin; check=false)
+        if issuccess(F)
+            rhs = zeros(T, N)
+            rhs[p] = one(T)
+            g = F \ rhs
+            if all(isfinite, g)
+                @inbounds for i in 1:N
+                    g[i] < zero(T) && (g[i] = zero(T))
+                end
+                sg = sum(g)
+                if sg > zero(T)
+                    g ./= sg
+                    mul!(d_buf, Lambda, g)
+                    resid = zero(T)
+                    @inbounds for i in 1:N
+                        diff = abs(d_buf[i] - g[i])
+                        diff > resid && (resid = diff)
+                    end
+                    if resid <= max(tol_T * T(100), T(1e-9))
+                        # Polish once if slightly above tight tol_T
+                        if resid > tol_T
+                            s2 = sum(d_buf)
+                            s2 > zero(T) && (d_buf ./= s2)
+                            copyto!(g, d_buf)
+                        end
+                        return g, true
+                    end
+                end
+            end
+        end
     catch
-        solved = false
+        # Fall through to power iteration below
     end
 
-    if solved
-        @inbounds for i in eachindex(g)         # project onto the simplex
-            g[i] < zero(T) && (g[i] = zero(T))
+    # Fallback: zero-allocation power iteration continuing from warmup state `d`.
+    for _ in (n_warm + 1):max_iter
+        mul!(d_buf, Lambda, d)
+        s = sum(d_buf)
+        s > zero(T) && (d_buf ./= s)
+        max_diff = zero(T)
+        @inbounds for i in 1:N
+            diff = abs(d_buf[i] - d[i])
+            diff > max_diff && (max_diff = diff)
         end
-        g ./= sum(g)
-        return g, true
-    end
-
-    # Fallback: power iteration (robustness guard if the LU solve fails).
-    d = fill(one(T) / N, N)
-    for _ in 1:max_iter
-        d_new = Lambda * d
-        s = sum(d_new)
-        s > zero(T) && (d_new ./= s)
-        if maximum(abs.(d_new .- d)) < tol_T
-            return d_new, true
+        d, d_buf = d_buf, d
+        if max_diff < tol_T
+            return d, true
         end
-        d = d_new
     end
-    d ./= sum(d)
+    s_end = sum(d)
+    s_end > zero(T) && (d ./= s_end)
     return d, false
 end
 
