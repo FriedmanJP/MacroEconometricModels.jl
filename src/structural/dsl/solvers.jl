@@ -2017,6 +2017,8 @@ parameter expressions, nonlinear inequalities, and complementarity bounds).
 - `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) or [`MultiBlockSteadyState`](@ref); solved automatically when `nothing`.
 - `n_periods::Int=size(shock_path, 1)`: number of transition periods (defaults to `100` on `RationalInattentionProblem` dispatches).
 - `solver::Union{Nothing,Symbol}=nothing`: nonlinear perfect-foresight backend selector forwarded to `perfect_foresight`.
+- `initial_state=nothing`: optional initial boundary state `y_0` (vector or [`EconomySteadyState`](@ref)) at `t = 0`.
+- `terminal_state=nothing`: optional terminal boundary state `y_{T+1}` (vector or [`EconomySteadyState`](@ref)) at `t = T + 1` for permanent-shift transitions.
 - `omega_path=nothing`: time-varying shadow-cost path on `RationalInattentionProblem` dispatches.
 - `capacity_path=nothing`: time-varying information-capacity path on `RationalInattentionProblem` dispatches.
 - `tol::Real=1e-10`: convergence tolerance forwarded via `kwargs...` to iterative transition solvers (including `RationalInattentionProblem` dispatches).

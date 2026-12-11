@@ -147,7 +147,7 @@ export NormalMS, BetaMS, GammaMS, InvGamma1MS, InvGamma2MS, UniformMS
 export JointPrior, PriorSpec, @priors, logprior, sample_prior, prior_mean, to_dsge_prior
 export ObsEquationIR, ObservationModel, @observe, bind_data, compile_observation, observation_param_defaults
 export EstimationProblem, PartitionedLikelihood
-export MLE, SMC, SMC2, RWMH, DSGEVAR, IRFMatching, SMM, AnalyticalGMM
+export MLE, SMC, SMC2, RWMH, HMC, NUTS, DSGEVAR, IRFMatching, SMM, AnalyticalGMM
 export estimate, estimate_mode, identify, check_invertibility, smoother, particle_smoother
 export to_dsge_state_space
 
@@ -175,6 +175,9 @@ export posterior_predictive_check, PosteriorPredictiveCheck
 export InverseGamma1
 export PrefilterSpec, apply_prefilter, invert_prefilter
 export ObservationTrends, observation_trends, detect_trend
+export kalman_loglik_gradient
+export InversionFilter, QuadraticKalmanFilter, CubicKalmanFilter, TemperedParticleFilter
+export inversion_filter_loglik, quadratic_kalman_loglik, cubic_kalman_loglik, tempered_particle_filter_loglik
 
 # Functions
 export compute_steady_state, linearize, solve, gensys, blanchard_kahn, klein, perturbation_solver
@@ -229,7 +232,7 @@ export dcegm_steady_state, dcegm_capital_demand, dcegm_firm_wage, dcegm_mit
 # Winberry (2018) parametric distribution dynamics
 export ParametricDensity, WinberryFamily
 export fit_parametric_density, parametric_density, parametric_moments
-export estimate_winberry, winberry_moments, winberry_histogram, winberry_quadrature
+export estimate_winberry, winberry_moments, winberry_moments_with_atom, winberry_histogram, winberry_quadrature
 
 # Overlapping generations (Blanchard 1985 perpetual youth)
 export BlanchardOLG, BlanchardOLGSteadyState, BlanchardOLGSolution

@@ -9,10 +9,10 @@ output, not just documentation.
 ## v2.1.0
 
 Minor feature release completing the post-`v2.0.0` structural macroeconomics roadmap (`#1007`:
-`#1003`, `#1004`, `#1005`, `#1006`, `#1030`) alongside major DSGE steady-state, perturbation,
-and perfect-foresight solver correctness and performance upgrades (`#1051`–`#1058`), expanding
-the DSL, perturbation, information-friction, search-and-matching, and heterogeneous-agent
-sovereign default libraries with 18 new pre-calibrated `Presets` and five new manual chapters.
+`#1003`, `#1004`, `#1005`, `#1006`, `#1030`) together with a comprehensive 32-issue numerical
+correctness, algorithmic, and performance overhaul spanning DSGE solvers, global projection/VFI,
+Bayesian estimation, heterogeneous-agent economies, continuous-time HJB-KFE, DCEGM, Kalman/FFBS
+filtering, multivariate volatility, BVAR, and time-series filters (`#1051`–`#1082`).
 
 - **Epstein–Zin Recursive Preferences, Sparse Order-3 Perturbation & Macro-Finance (`#1003`, correctness fix)**:
   - Added `@optimize recursive=EpsteinZin` and inline certainty-equivalent lifting with smooth
@@ -79,10 +79,69 @@ sovereign default libraries with 18 new pre-calibrated `Presets` and five new ma
     through compile-time `ce.sparsity`, single-pass `TapeKernel` AD, direct UMFPACK sparse LU with
     symbolic reuse (`n ≥ 40`), and cached `jtprod!`, and added `initial_state`, `terminal_state`,
     `initial_path`, `warm_start`, and adaptive `homotopy` continuation.
+- **Global DSGE Solvers: Jensen Residual Integration, AD/GMRES Collocation & VFI/PFI Fixes (`#1059`–`#1062`, correctness fix)**:
+  - Fixed Jensen's inequality residual integration and shock timing across collocation, PFI,
+    `max_euler_error`, and `simulate`/`irf(::ProjectionSolution)` (`#1061`).
+  - Replaced global FD collocation Jacobians with per-node `TapeKernel` sparse-colored AD chain-rule
+    blocks, added matrix-free preconditioned GMRES (`n_residuals > 500`), removed the blind uphill
+    Newton step, and upgraded Anderson acceleration to safeguarded thin-QR (`#1062`).
+  - Pre-factored Chebyshev bases once, eliminated per-node/splat allocations, implemented genuine
+    linearized Howard steps in PFI, fixed post-shock `(k_{t-1}, a_t)` VFI transition timing and
+    scale-aware `state_bounds`, and added opt-in `monotone=false` + BLAS/Howard speedups in HA
+    `individual_vfi` (`#1059`, `#1060`).
+- **Reverse-Mode Kalman/RE Adjoints, Pure-Julia HMC/NUTS, Nonlinear Filters & DSGE Estimation Overhaul (`#1063`–`#1067`, `#1072.3`, correctness fix)**:
+  - Added exact O(1)-in-d reverse-mode Kalman and implicit RE adjoints (`kalman_loglik_gradient`),
+    pure-Julia zero-dependency `HMC` and `NUTS` samplers (`estimate(prob, NUTS())`, `method=:nuts/:hmc`),
+    and four nonlinear DSGE filters: `InversionFilter` (`inversion_filter_loglik`),
+    `QuadraticKalmanFilter` (`quadratic_kalman_loglik`), `CubicKalmanFilter` (`cubic_kalman_loglik`),
+    and `TemperedParticleFilter` (`tempered_particle_filter_loglik`), plus compressed symmetric
+    Kronecker particle-filter buffers, gradient-based SMC mutation (`:mala`, `:hmc`), and 1st-order
+    Kalman Stage-1 delayed acceptance for `SMC2` (`#1064`).
+  - Fixed `smoother(::DSGESolution, ...)` double steady-state subtraction and upgraded to the exact
+    Durbin–Koopman disturbance smoother (`#1065`, `#1072`); added HAC Newey–West GMM weighting,
+    scale-invariant sandwich VCV, and valid χ² `J`-tests; preserved `ForwardDiff.Dual` in `SMM`;
+    replaced `_bridge_sampling_ml` on `:smc2` with an actionable `ArgumentError`; and wired
+    single-Schur Bartels–Stewart AD Lyapunov/Sylvester solves, minimal-state Kalman reduction,
+    lock-free `PartitionedLikelihood`, partition-aligned SMC blocks, and HA `HetBlock` SSJ Jacobian
+    caching (`#1063`, `#1065`–`#1067`).
+- **Heterogeneous-Agent, Continuous-Time HJB-KFE & DCEGM Correctness & Performance (`#1068`–`#1071`, `#1075`–`#1077`, correctness fix)**:
+  - **HA Core, SSJ, Rational-Expectations Reiter & Krusell–Smith (`#1068`–`#1071`)**: Added O(nnz+N)
+    pinned sparse-LU `_stationary_dist_young`, zero-alloc `_young_push!`, Brent steady state, and
+    deduplicated multi-output `HetBlock` fake-news Jacobians; fixed Euler after-tax `gross_R` and
+    `r_{t+1}` timing, removed silent Ho-Kalman eigenvalue rescaling in `_ssj_realize`, and upgraded
+    two-asset SSJ to genuine `(K, r_b)` GE; rewrote `_reiter_linearize` to genuine rational-expectations
+    QZ with zero impact jump on predetermined `K` and full aggregate observables; switched
+    Krusell–Smith default to `:tfp`, added 2nd-order non-uniform Lagrange derivatives and Fella/Iskhakov
+    upper envelope to two-asset EGM, and replaced myopic Huggett/two-asset KS with PLM-conditioned
+    forward-looking policies.
+  - **Rational-Expectations Winberry (`#1075`)**: Rewrote `_winberry_linearize` to genuine QZ
+    rational-expectations closure with zero redundant `K` state, added explicit borrowing-constraint
+    point-mass atoms (`winberry_moments_with_atom`, `point_mass=true`), and replaced FD Newton re-fits
+    with QR-whitened analytic Fisher-information derivatives.
+  - **Continuous-Time HJB-KFE & DCEGM (`#1076`, `#1077`)**: Fixed two-asset CT KFE mass-vs-density
+    double-weighting, upgraded `ct_two_asset_ge` to damped Broyden + nested Brent, added arbitrary
+    `n_y >= 2` Poisson income generators and O(T) continuous-time fake-news `MitBlock(::CTAiyagari)`;
+    fixed DCEGM stationary assets (`dcegm_choice_probabilities`), selection-adjusted `labor=:measured`,
+    finite-horizon DCEGM-RI, genuine forward-distribution `dcegm_mit`, upper-envelope endpoint
+    discontinuities, linear upper extrapolation, and joint value+policy convergence with Anderson
+    acceleration.
+- **Kalman, FFBS, SV Leverage, TVP-VAR, ARIMA, MGARCH, BVAR & Core/Filter Performance (`#1072`–`#1074`, `#1078`–`#1082`, correctness fix)**:
+  - Upgraded FAVAR FFBS (`p ≥ 2` exact Durbin–Koopman + Jungbacker–Koopman diagonal-`H` collapse) and
+    SV leverage FFBS (exact Omori–Chib–Shephard–Nakajima 2007 10-component bivariate mixture) (`#1072`).
+  - Generalized core Kalman to `ForwardDiff.Dual`, added diagonal-`H` Koopman–Durbin sequential fast
+    path and Riccati freeze, Cholesky RTS smoother, in-place Householder Van Dooren DARE, O(n·r)
+    Chandrasekhar ARMA log-likelihood, O(1) Schur-complement `forecast(::StateSpaceModel, h)`,
+    pre-allocated Cholesky/Joseph TVP-VAR FFBS, single-Cholesky AD L-BFGS MGARCH DCC/BEKK, and
+    inversion-free Cholesky BVAR Inverse-Wishart sampling (`#1073`, `#1074`, `#1078`, `#1080`, `#1082`).
+  - Added sovereign-default Howard caching, sticky-info in-place Riccati + `k_eff`, analytical RI
+    `logdet_barrier` gradients, thread-safe read-only prepared counterfactual projections, single-pass
+    `_lrv_accumulate`, cached dogleg QR, O(T)-memory pentadiagonal boosted-HP eigenvalues, and O(nk)
+    prefix-sum Hansen threshold bootstrap (`#1079`–`#1081`).
 - **Documentation, Bibliography & Zenodo Release Hygiene**:
   - Added five single-theme structural manual pages (`docs/src/structural/epstein_zin_perturbation.md`,
     `sticky_information.md`, `dispersed_information.md`, `search_matching_labor.md`,
-    `sovereign_default.md`), 30 bibliography entries, 18 `type_refs` mappings, and 9 `refs()` dispatches.
+    `sovereign_default.md`), 30 bibliography entries, 18 `type_refs` mappings, and 9 `refs()` dispatches,
+    and wired all new API modules into `docs/src/api/structural.md`.
   - Updated `.github/workflows/Zenodo.yml` to strip the GitHub-collapsed `## Quick Start` section
     from the rendered Zenodo HTML description, aligned `test/ext` CI precompilation with
     `--check-bounds=yes`, and stabilized the continuous-time two-asset HANK docs example.

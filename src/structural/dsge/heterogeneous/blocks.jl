@@ -980,6 +980,9 @@ once and reused by [`ssj_irf`](@ref).
   set `Inf` to silence when a target is deliberately centred on a nonzero
   constant). A non-clearing steady state invalidates the whole linearization, and
   nothing downstream can detect it.
+- `cached_block_jacs::Union{Nothing,AbstractDict}` — optional dictionary caching
+  precomputed `HetBlock` fake-news Jacobians keyed by block name across repeated
+  aggregate-parameter evaluations (default `nothing`).
 
 # Returns
 [`SSJGEJacobian{T}`](@ref).

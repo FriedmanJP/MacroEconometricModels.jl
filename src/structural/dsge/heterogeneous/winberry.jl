@@ -589,6 +589,13 @@ For each income state `j` with total ergodic mass `mass[j]`:
   in `M_int[j, :]`.
 
 Total conditional mean assets equal `atom[j] * a_min + (1 - atom[j]) * M_int[j, 1]`.
+
+# Arguments
+- `distribution::AbstractArray{T}`: stationary Young histogram (matrix or flat vector).
+- `grid::HAGrid{T}`: one-asset heterogeneous-agent grid.
+
+# Keyword Arguments
+- `n_moments::Int=3`: number of smooth interior moments to extract per income state (`>= 2`).
 """
 function winberry_moments_with_atom(distribution::AbstractArray{T}, grid::HAGrid{T};
                                     n_moments::Int=3) where {T<:AbstractFloat}
@@ -651,6 +658,8 @@ Young histogram.
 
 # Keyword Arguments
 - `n_quad::Int=4`: Gauss–Legendre quadrature nodes per histogram cell.
+- `atom::Union{Nothing,AbstractVector}=nothing`: optional per-income-state point-mass
+  weights pinned at the borrowing constraint `a_min`.
 
 # Returns
 - `Vector{T}`: normalized length-`n_a * n_e` histogram weights summing to one.

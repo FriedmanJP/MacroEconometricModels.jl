@@ -206,7 +206,7 @@ optional boundary conditions (`initial_state` at ``t = 0`` and `terminal_state` 
 Uses a built-in pure-Julia damped Newton solver over exact compile-time sparsity and
 `TapeKernel` automatic differentiation when available, routing small/dense models to
 the O(T n³) Block-Thomas kernel and large sparse models (`n ≥ 40`) directly to
-SuiteSparse UMFPACK sparse LU with symbolic factorization reuse (#1057).
+SuiteSparse UMFPACK sparse LU with symbolic factorization reuse.
 
 # Keyword Arguments
 - `n_periods::Int=100`: number of simulation periods.
@@ -219,11 +219,11 @@ SuiteSparse UMFPACK sparse LU with symbolic factorization reuse (#1057).
 - `algorithm=nothing`: optional algorithm passed to chosen backend (passing a SciML `NonlinearSolve` algorithm routes to the optional `NonlinearSolve` extension).
 - `linear_solver=nothing`: optional linear solver passed to the Newton / nonlinear backend.
 - `sparsity::Symbol=:auto`: Jacobian assembly mode (`:auto` for sparse block-tridiagonal or `:dense`).
-- `initial_state::Union{Nothing,AbstractVector}=nothing`: boundary state `y_0` at `t = 0` (defaults to `spec.steady_state`; #1058).
-- `terminal_state::Union{Nothing,AbstractVector}=nothing`: boundary state `y_{T+1}` at `t = T + 1` (defaults to `spec.steady_state`, enabling permanent shifts; #1058).
-- `initial_path::Union{Nothing,AbstractMatrix}=nothing`: optional `n_periods × n_endog` initial trajectory guess (#1058).
-- `warm_start::Symbol=:auto`: initial trajectory strategy when `initial_path === nothing` (`:auto` interpolates between `initial_state` and `terminal_state`; `:linear` simulates the first-order perturbation solution; `:flat` starts at `terminal_state`; #1058).
-- `homotopy::Union{Bool,Symbol}=false`: homotopy continuation mode (`false` = single-shot Newton, `true` = adaptive continuation scaling shocks and boundary gap from `λ = 0` to `1`, `:auto` = direct Newton with automatic homotopy fallback on failure; #1058).
+- `initial_state::Union{Nothing,AbstractVector}=nothing`: boundary state `y_0` at `t = 0` (defaults to `spec.steady_state`).
+- `terminal_state::Union{Nothing,AbstractVector}=nothing`: boundary state `y_{T+1}` at `t = T + 1` (defaults to `spec.steady_state`, enabling permanent shifts).
+- `initial_path::Union{Nothing,AbstractMatrix}=nothing`: optional `n_periods × n_endog` initial trajectory guess.
+- `warm_start::Symbol=:auto`: initial trajectory strategy when `initial_path === nothing` (`:auto` interpolates between `initial_state` and `terminal_state`; `:linear` simulates the first-order perturbation solution; `:flat` starts at `terminal_state`).
+- `homotopy::Union{Bool,Symbol}=false`: homotopy continuation mode (`false` = single-shot Newton, `true` = adaptive continuation scaling shocks and boundary gap from `λ = 0` to `1`, `:auto` = direct Newton with automatic homotopy fallback on failure).
 """
 function perfect_foresight(spec::_CompiledSpec{FT};
         n_periods::Int=100,

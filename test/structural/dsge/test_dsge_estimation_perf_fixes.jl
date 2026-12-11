@@ -538,7 +538,7 @@ const M = MacroEconometricModels
         hits = Threads.Atomic{Int}(0)
         ll_ha = M._build_ha_likelihood_fn(
             spec_ks_sm, [:rho_z, :sigma_z], y_ks, [:K], nothing, :ssj,
-            (T_horizon=12, n_reduced=3, max_iter=50, tol=1e-3); cache_hits=hits)
+            (T_horizon=80, n_reduced=3, max_iter=50, tol=1e-3); cache_hits=hits)
         ll1 = ll_ha([0.85, 0.007])
         ll2 = ll_ha([0.92, 0.012])
         @test isfinite(ll1) && isfinite(ll2) && ll1 != ll2
@@ -547,13 +547,13 @@ const M = MacroEconometricModels
         # Verify cached evaluation matches a fresh uncached evaluation
         ll_ha_fresh = M._build_ha_likelihood_fn(
             spec_ks_sm, [:rho_z, :sigma_z], y_ks, [:K], nothing, :ssj,
-            (T_horizon=12, n_reduced=3, max_iter=50, tol=1e-3))
+            (T_horizon=80, n_reduced=3, max_iter=50, tol=1e-3))
         @test ll_ha_fresh([0.92, 0.012]) ≈ ll2 atol=1e-10
 
         # EstimationProblem HA partitioning skips SS solve when only rho_z/sigma_z move
         prob_ha = EstimationProblem(spec_ks_sm, [:K], Matrix{Float64}(y_ks');
                                     param_names=[:rho_z, :sigma_z], theta0=[0.85, 0.007],
-                                    solver=SSJ(; T_horizon=12, n_reduced=3))
+                                    solver=SSJ(; T_horizon=80, n_reduced=3))
         @test isempty(prob_ha.partition.ss_idx)
         @test prob_ha.partition.dyn_idx == [1, 2]
         pl_ha = PartitionedLikelihood(prob_ha)
@@ -570,7 +570,7 @@ const M = MacroEconometricModels
             spec_hug, y_hug, Dict(:sigma_z => 0.01);
             priors=Dict(:sigma_z => InvGamma1MS(0.01, 0.02)),
             method=:rwmh, proposal=:mode, observables=[:r],
-            n_draws=6, burnin=2, ha_kwargs=(T_horizon=12, n_reduced=3),
+            n_draws=6, burnin=2, ha_kwargs=(T_horizon=80, n_reduced=3),
             rng=rng)
         @test res_ha_mode isa BayesianDSGE{Float64}
         @test size(res_ha_mode.theta_draws) == (4, 1)

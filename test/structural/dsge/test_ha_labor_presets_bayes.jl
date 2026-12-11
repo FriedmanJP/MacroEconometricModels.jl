@@ -350,11 +350,11 @@ end
 @testset "HA multi-chain MH and blocked SMC (#948, #951)" begin
     spec_h = MacroEconometricModels._huggett_example(; credit_limit=-2.0, a_max=6.0, n_a=40)
     ss_h = compute_steady_state(spec_h; max_iter=80, tol=1e-3)
-    sol_h = solve(spec_h; method=:ssj, ss=ss_h, T_horizon=16, n_reduced=6)
+    sol_h = solve(spec_h; method=:ssj, ss=ss_h, T_horizon=80, n_reduced=6)
     sim_h = simulate(sol_h, 15; rng=Random.Xoshiro(94830)) .+ sol_h.steady_state.prices[:r]
     priors_h = Dict(:rho_z => Uniform(0.75, 0.95), :sigma_z => Uniform(0.005, 0.02))
     th0_h = Dict(:rho_z => 0.9, :sigma_z => 0.01)
-    ha_kw = (T_horizon=16, n_reduced=6)
+    ha_kw = (T_horizon=80, n_reduced=6)
 
     # Validation guards
     @test_throws ArgumentError estimate_dsge_bayes(spec_h, sim_h, th0_h;

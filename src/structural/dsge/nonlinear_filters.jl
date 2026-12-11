@@ -42,6 +42,12 @@ for the structural shock vector `ε_t` at each period `t = 1..T` using damped
 Newton's method with the exact analytical Jacobian `J_t = ∂y_t/∂ε_t`.
 
 Requires `n_obs == n_shocks` and zero measurement error (`H == 0`).
+
+# Fields
+- `tol::Float64`: Newton convergence tolerance on the observation residual.
+- `max_iter::Int`: maximum damped Newton iterations per period.
+- `damping::Float64`: initial Newton step damping factor in `(0, 1]`.
+- `init_state::Symbol`: initial state specification (`:steady_state` or `:zero`).
 """
 struct InversionFilter
     tol::Float64
@@ -67,6 +73,10 @@ Gaussian-closure Kalman filter for order-2 pruned perturbation models on the
 compressed augmented state `z_t = [x_f; x_s; vech(x_f x_f')]` with exact
 analytical conditional mean, innovation covariance, and state-observation
 cross-covariance propagation (Andreasen 2013; Kollmann 2017).
+
+# Fields
+- `init::Symbol`: initial augmented-state covariance mode (`:stationary` or `:steady_state`).
+- `jitter::Float64`: non-negative diagonal regularization added to ill-conditioned covariances.
 """
 struct QuadraticKalmanFilter
     init::Symbol
@@ -88,6 +98,11 @@ compressed augmented state
 `z_t = [x_f; x_s; vech(x_f x_f'); x_r; vec(x_f ⊗ x_s); vech3(x_f^{⊗3})]`
 with exact conditional mean and covariance propagation via positive-weight
 Gauss–Hermite integration over the period-t shocks.
+
+# Fields
+- `init::Symbol`: initial augmented-state covariance mode (`:stationary` or `:steady_state`).
+- `n_gh::Int`: univariate Gauss–Hermite quadrature order (`>= 2`).
+- `jitter::Float64`: non-negative diagonal regularization added to ill-conditioned covariances.
 """
 struct CubicKalmanFilter
     init::Symbol
@@ -112,6 +127,14 @@ Smoothly bridges the state-transition prior (`φ_0 = 0`) to the full observation
 likelihood (`φ_M = 1`) inside each period `t` via ESS-targeted tempering stages
 with RWMH mutation on structural shocks `ε_t`, drastically reducing the particle
 count `n_particles` needed on informative macro data.
+
+# Fields
+- `n_particles::Int`: number of particles per period (`>= 2`).
+- `r_star::Float64`: target inefficiency ratio `1 / ESS_frac` controlling tempering step size (`> 1`).
+- `n_mh_steps::Int`: RWMH shock-mutation steps per tempering stage (`>= 1`).
+- `c_init::Float64`: initial shock-proposal scaling factor (`> 0`).
+- `target_acc::Float64`: target Metropolis–Hastings acceptance rate in `(0, 1)`.
+- `max_stages::Int`: maximum tempering stages per observation period (`>= 1`).
 """
 struct TemperedParticleFilter
     n_particles::Int
@@ -430,6 +453,9 @@ Jacobian `J_t = ∂y_t/∂ε_t` and accumulates
 Requires `n_obs == n_shocks` and zero measurement error (`H == 0`). State-space
 methods expect `data` as `n_obs × T_obs`; solution methods accept `T_obs × n_obs`
 or `n_obs × T_obs`.
+
+# Keyword Arguments
+- `filter::InversionFilter=InversionFilter()`: inversion filter tolerances and initial-state configuration.
 """
 function inversion_filter_loglik(nlss::NonlinearStateSpace{T},
                                  data::AbstractMatrix;
@@ -669,6 +695,10 @@ augmented state `z_t = [x_f; x_s; vech(x_f x_f')]`).
 Supports zero or positive measurement error `H`, handles `NaN` missing
 observations, and collapses identically to the exact linear Gaussian Kalman
 filter when second-order terms vanish.
+
+# Keyword Arguments
+- `filter::QuadraticKalmanFilter=QuadraticKalmanFilter()`: quadratic Kalman filter initialization and jitter configuration.
+- `measurement_error=nothing`: optional observation measurement-error specification (scalar, standard-deviation vector, or covariance matrix) for solution dispatches.
 """
 function quadratic_kalman_loglik(nlss::NonlinearStateSpace{T},
                                  data::AbstractMatrix;
@@ -1237,6 +1267,10 @@ Compute the deterministic log-likelihood of a 3rd-order pruned perturbation
 model via the Cubic Kalman Filter (Gaussian closure on the compressed order-3
 pruned augmented state). Delegates directly to [`quadratic_kalman_loglik`](@ref)
 when `nlss.order <= 2`.
+
+# Keyword Arguments
+- `filter::CubicKalmanFilter=CubicKalmanFilter()`: cubic Kalman filter initialization, quadrature order, and jitter configuration.
+- `measurement_error=nothing`: optional observation measurement-error specification for solution dispatches.
 """
 function cubic_kalman_loglik(nlss::NonlinearStateSpace{T},
                              data::AbstractMatrix;
@@ -1586,6 +1620,11 @@ adaptive Tempered Particle Filter for `DSGEStateSpace`, `NonlinearStateSpace`,
 `ProjectionSolution`).
 
 Requires strictly positive-definite measurement error `H`.
+
+# Keyword Arguments
+- `filter::TemperedParticleFilter=TemperedParticleFilter()`: particle count, tempering ratio, and RWMH mutation settings.
+- `measurement_error=nothing`: observation measurement-error specification for solution dispatches.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for particle resampling and shock mutation.
 """
 function tempered_particle_filter_loglik(ss::Union{DSGEStateSpace{T}, NonlinearStateSpace{T}, ProjectionStateSpace{T}},
                                          data::AbstractMatrix;

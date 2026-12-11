@@ -334,8 +334,8 @@ end
 Generalized IRF (Koop-Pesaran-Potter). For each shock and replication, draw a SHARED future
 shock path `e[2:horizon, :]` and simulate a baseline path (`e[1, :] = 0`) and an impulse-shocked
 path (`e[1, j] = shock_size`) over it, so horizon `h = 1` is deterministic and matches the
-exact contemporaneous impact `impact[:, j] * shock_size` on linear models (including `ρ = 0`;
-#1061). Averaging over `n_sim` replications gives the GIRF; for a linear policy the shared
+exact contemporaneous impact `impact[:, j] * shock_size` on linear models (including `ρ = 0`).
+Averaging over `n_sim` replications gives the GIRF; for a linear policy the shared
 future shocks cancel identically and the GIRF reduces to the analytical `DSGESolution` IRF.
 
 # Arguments

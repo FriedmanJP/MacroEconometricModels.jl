@@ -53,7 +53,7 @@ end
         @test nnz(A_pin) <= nnz(Lambda) + 2 * N
 
         # Stationary distribution via sparse pinned LU matches power iteration
-        d_lu, ok_lu = M._stationary_dist_young(a_pol, grid_a, inc_a; tol=1e-12)
+        d_lu, ok_lu = M._stationary_dist_young(Lambda; tol=1e-12)
         @test ok_lu
         @test sum(d_lu) ≈ 1.0 atol=1e-12
         @test all(d_lu .>= 0.0)
@@ -75,7 +75,8 @@ end
         grid_r = HAGrid(; assets=(0.0, 10.0, 6), income_states=2)
         inc_r = IncomeProcess{Float64}([0.8 0.2; 0.2 0.8], [0.5, 1.5], [0.5, 0.5], :income)
         a_id = repeat(grid_r.grids[1], 1, 2)
-        d_red, ok_red = M._stationary_dist_young(a_id, grid_r, inc_r; tol=1e-10)
+        Lambda_id = M._build_transition_matrix(a_id, grid_r, inc_r)
+        d_red, ok_red = M._stationary_dist_young(Lambda_id; tol=1e-10)
         @test ok_red
         @test sum(d_red) ≈ 1.0 atol=1e-10
         @test all(d_red .>= 0.0)
@@ -93,8 +94,9 @@ end
         spec2 = M._two_asset_hank_example(; n_liquid=6, n_illiquid=5, n_e=2, B_supply=1.0)
         hh2 = M._hh(spec2)
         p2 = Dict{Symbol,Float64}(:r => 0.015, :r_a => 0.015, :r_b => 0.005, :w => 1.0, :tau => 0.005)
-        _, b_pol2, a_pol2, _, _ = M._two_asset_egm_solve(
-            hh2.individual, hh2.grid, hh2.income, p2; max_iter=30, tol=1e-6, howard_steps=5)
+        _, b_pol2, a_pol2, _, _, _ = M._two_asset_hh_solve(
+            hh2.individual, hh2.grid, hh2.income, p2;
+            max_iter=30, tol=1e-6, howard_steps=5, return_conv=true)
         Lambda2 = M._build_transition_matrix(b_pol2, a_pol2, hh2.grid, hh2.income)
         N2 = size(Lambda2, 1)
         d2_rand = rand(rng, N2)
@@ -179,12 +181,12 @@ end
         hb_a = HetBlock(spec_a, ss_a; inputs=[:r, :w], outputs=[:A], name=:hh_a)
         J_a = block_jacobian(hb_a, Th)[(:A, :r)]
         base_a = M._block_evaluate(hb_a, Dict(:r => fill(ss_a.prices[:r], Th),
-                                              :w => fill(ss_a.prices[:w], Th)))[:A]
+                                              :w => fill(ss_a.prices[:w], Th)), Th)[:A]
         for s in (1, 2, 4)
             r_path = fill(ss_a.prices[:r], Th)
             r_path[s] += eps_fd
             out_p = M._block_evaluate(hb_a, Dict(:r => r_path,
-                                                 :w => fill(ss_a.prices[:w], Th)))[:A]
+                                                 :w => fill(ss_a.prices[:w], Th)), Th)[:A]
             fd_col = (out_p .- base_a) ./ eps_fd
             @test maximum(abs, J_a[:, s] .- fd_col) / max(1.0, maximum(abs, fd_col)) < 1e-3
         end
@@ -194,12 +196,12 @@ end
         hb_h = HetBlock(spec_h, ss_h; inputs=[:r, :w], outputs=[:A], name=:hh_h)
         J_h = block_jacobian(hb_h, Th)[(:A, :r)]
         base_h = M._block_evaluate(hb_h, Dict(:r => fill(ss_h.prices[:r], Th),
-                                              :w => fill(ss_h.prices[:w], Th)))[:A]
+                                              :w => fill(ss_h.prices[:w], Th)), Th)[:A]
         for s in (1, 2, 4)
             r_path = fill(ss_h.prices[:r], Th)
             r_path[s] += eps_fd
             out_p = M._block_evaluate(hb_h, Dict(:r => r_path,
-                                                 :w => fill(ss_h.prices[:w], Th)))[:A]
+                                                 :w => fill(ss_h.prices[:w], Th)), Th)[:A]
             fd_col = (out_p .- base_h) ./ eps_fd
             @test maximum(abs, J_h[:, s] .- fd_col) / max(1.0, maximum(abs, fd_col)) < 1e-3
         end
@@ -350,12 +352,12 @@ end
         spec2 = M._two_asset_hank_example(; n_liquid=12, n_illiquid=10, n_e=2, B_supply=1.0)
         hh2 = M._hh(spec2)
         p2 = Dict{Symbol,Float64}(:r => 0.015, :r_a => 0.015, :r_b => 0.005, :w => 1.0, :tau => 0.005)
-        c2, b2, a2, conv2, V2 = M._two_asset_egm_solve(
+        res2 = M._two_asset_egm_solve(
             hh2.individual, hh2.grid, hh2.income, p2;
             max_iter=200, tol=1e-6, howard_steps=10)
-        @test conv2
-        @test all(isfinite, c2) && all(c2 .> 0)
-        @test all(isfinite, V2)
+        @test res2[:converged][1] == 1.0
+        @test all(isfinite, res2[:consumption]) && all(res2[:consumption] .> 0)
+        @test all(isfinite, res2[:value])
     end
 
     @testset "#1071: Krusell-Smith :tfp default, adaptive K_grid, budget_fn & PLM" begin

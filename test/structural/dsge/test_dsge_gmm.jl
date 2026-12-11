@@ -185,15 +185,16 @@ end
         @test reiter_sol.method === :reiter
         @test reiter_sol.linear_solution isa DSGESolution{Float64}
         @test hasproperty(reiter_sol, :variables)
-        @test reiter_sol.variables == ["K"]
+        @test reiter_sol.variables[1] == "K"
+        @test Set(["K", "r", "w", "Y", "C"]) ⊆ Set(reiter_sol.variables)
         @test :variables in propertynames(reiter_sol)
 
         ir = irf(reiter_sol, 10)
-        @test ir.variables == ["K"]
-        @test !occursin("x_1", ir.variables[1])
+        @test ir.variables == reiter_sol.variables
+        @test !any(v -> occursin("x_1", v), ir.variables)
         @test ir.shocks == ["epsilon"]
 
-        # Huggett model dynamic property returns ["r"]
+        # Huggett model dynamic property returns ["r", "C"]
         huggett_spec = load_ha_example(:huggett)
         huggett_ss = compute_steady_state(
             huggett_spec;
@@ -208,29 +209,35 @@ end
             n_reduced=6,
         )
         @test hasproperty(huggett_sol, :variables)
-        @test huggett_sol.variables == ["r"]
+        @test huggett_sol.variables[1] == "r"
+        @test "C" in huggett_sol.variables
         @test :variables in propertynames(huggett_sol)
     end
 
-    @testset "Non-Zero Impact at h=1 and Dynamic Continuity" begin
+    @testset "Predetermined Capital Timing at h=1 and Dynamic Continuity" begin
         ir = irf(reiter_sol, 10)
-        @test size(ir.values) == (10, 1, 1)
+        n_obs = length(reiter_sol.variables)
+        @test size(ir.values) == (10, n_obs, 1)
 
-        # Non-zero impact at h=1
-        @test !iszero(ir.values[1, 1, 1])
-        @test isfinite(ir.values[1, 1, 1])
-        @test ir.values[1, 1, 1] ≈ reiter_sol.D_obs[1, 1] atol=1e-10
+        # Predetermined K has exact zero impact at h=1; contemporaneous observables (r, w, Y, C) jump
+        @test iszero(reiter_sol.D_obs[1, 1])
+        @test iszero(ir.values[1, 1, 1])
+        @test all(isfinite, ir.values)
+        @test ir.values[1, :, 1] ≈ reiter_sol.D_obs[:, 1] atol=1e-10
+        @test any(j -> !iszero(ir.values[1, j, 1]), 2:n_obs)
 
         # Horizon h=2 continuity matching C_obs * impact
-        expected_h2 = (reiter_sol.C_obs * reiter_sol.linear_solution.impact)[1, 1]
-        @test ir.values[2, 1, 1] ≈ expected_h2 atol=1e-10
+        expected_h2 = reiter_sol.C_obs * reiter_sol.linear_solution.impact[:, 1]
+        @test ir.values[2, :, 1] ≈ expected_h2 atol=1e-10
+        @test !iszero(ir.values[2, 1, 1])
     end
 
     @testset "Boundary Conditions & Validation" begin
         # Horizon H=1 boundary returns impact-only slice
         ir_h1 = irf(reiter_sol, 1)
-        @test size(ir_h1.values) == (1, 1, 1)
-        @test ir_h1.values[1, 1, 1] ≈ reiter_sol.D_obs[1, 1] atol=1e-10
+        n_obs = length(reiter_sol.variables)
+        @test size(ir_h1.values) == (1, n_obs, 1)
+        @test ir_h1.values[1, :, 1] ≈ reiter_sol.D_obs[:, 1] atol=1e-10
 
         # Non-positive horizon throws ArgumentError
         @test_throws ArgumentError irf(reiter_sol, 0)
@@ -243,11 +250,11 @@ end
             shock_draws=reshape([1.0; zeros(9)], 10, 1),
         )
         ir_comp = irf(reiter_sol, 10)
-        @test sim_unit[:, 1] ≈ ir_comp.values[:, 1, 1] atol=1e-8
+        @test sim_unit ≈ ir_comp.values[:, :, 1] atol=1e-8
 
-        # FEVD for single shock is identically 1.0
+        # FEVD for single shock is identically 1.0 (for all horizons with positive forecast variance)
         fv = fevd(reiter_sol, 10)
-        @test fv.variables == ["K"]
-        @test all(==(1.0), fv.proportions)
+        @test fv.variables == reiter_sol.variables
+        @test all(==(1.0), fv.proportions[2:end, :, 1])
     end
 end

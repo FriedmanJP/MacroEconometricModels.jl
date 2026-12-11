@@ -295,60 +295,6 @@ end
 # =============================================================================
 
 """
-    _ssj_jacobian(ss, ip, grid, income, input_var, output_var; T_horizon=300, dx=1e-4)
-        → Matrix{T}
-
-Compute the `T×T` sequence-space Jacobian `J[t,s] = ∂O_t/∂I_s` of aggregate output
-`output_var` with respect to the price sequence `input_var` using the **fake-news
-algorithm** of Auclert, Bardóczy, Rognlie & Straub (2021).
-
-The aggregate output at date `t` is `O_t = Σ_{a,e} y_t(a,e)·D_t(a,e)`, where `y_t`
-is the individual policy in force at date `t` (the savings policy `a'` for asset
-aggregates, the consumption policy for consumption aggregates) and `D_t` is the
-distribution entering date `t`. A one-date-`s` MIT price shock affects `O_t`
-through two channels: the **policy** channel (households at every date `t ≤ s`
-respond to the anticipated shock) and the **distribution** channel (perturbed
-past policies shift `D_t` for `t ≥ 1`). The resulting Jacobian is therefore
-**dense** — in particular `J[t,s] ≠ 0` for `t < s` (anticipation of a future
-price change) — not the lower-triangular Toeplitz matrix a naive brute force with
-`t<s` zeroed would produce.
-
-# Algorithm (fake news)
-1. **Backward** — for anticipation horizon `s = 0, …, T-1`, iterate the household
-   problem one EGM step backward from the terminal steady state (perturbing the
-   current price only at horizon 0, otherwise carrying the perturbed continuation)
-   to obtain the date-0 policy response. Record the aggregate-output response `dY[s]`
-   (policy channel, distribution held at `D*`) and the induced one-step distribution
-   change `dD[s] = (Λ(a^{(s)}) − Λ*)·D*`. This is `O(T)` backward steps, not `T`
-   full re-solves.
-2. **Expectation vectors** — `curlyE[u] = (Λ*')^u · y*` propagate the steady-state
-   outcome vector under the steady-state dynamics.
-3. **Fake-news matrix** — `F[0,s] = dY[s]`, `F[t,s] = curlyE[t-1]'·dD[s]` for `t ≥ 1`.
-4. **Jacobian** — the cumulative-sum recursion `J[t,s] = J[t-1,s-1] + F[t,s]`
-   (base `J[t,s] = F[t,s]` on the first row/column).
-
-Because both `Λ(a^{(s)})` and `Λ*` are column-stochastic, `dD[s]` conserves mass
-(`sum(dD[s]) ≈ 0`) and the forward push needs no renormalization.
-
-# Arguments
-- `ss::HASteadyState{T}` — stationary equilibrium
-- `ip::IndividualProblem{T}` — household problem
-- `grid::HAGrid{T}` — asset grid
-- `income::IncomeProcess{T}` — income process
-- `input_var::Symbol` — price to perturb (e.g., `:r`, `:w`)
-- `output_var::Symbol` — aggregate to measure (`:K`/`:A`/`:B` → savings, `:C` → consumption)
-- `T_horizon::Int` — sequence length (default 300)
-- `dx::Real` — finite-difference step (default 1e-4)
-
-# Returns
-- `J::Matrix{T}` — `T_horizon × T_horizon` dense Jacobian matrix
-
-# References
-- Auclert, A., Bardóczy, B., Rognlie, M., & Straub, L. (2021). Using the
-  sequence-space Jacobian to solve and estimate heterogeneous-agent models.
-  *Econometrica*, 89(5), 2375–2408.
-"""
-"""
     _ssj_jacobian_multi(ss, ip, grid, income, input_var, output_vars;
                         T_horizon=300, dx=1e-4, transition_fn=nothing,
                         central=(transition_fn !== nothing),
@@ -533,6 +479,14 @@ function _ssj_jacobian_multi(ss::HASteadyState{T}, ip::IndividualProblem{T},
     return result
 end
 
+"""
+    _ssj_jacobian(ss, ip, grid, income, input_var, output_var; T_horizon=300, dx=1e-4)
+        → Matrix{T}
+
+Compute the `T×T` sequence-space Jacobian `J[t,s] = ∂O_t/∂I_s` of aggregate output
+`output_var` with respect to the price sequence `input_var` using the **fake-news
+algorithm** of Auclert, Bardóczy, Rognlie & Straub (2021).
+"""
 function _ssj_jacobian(ss::HASteadyState{T}, ip::IndividualProblem{T},
                         grid::HAGrid{T}, income::IncomeProcess{T},
                         input_var::Symbol, output_var::Symbol;
@@ -1216,6 +1170,34 @@ function _ssj_realize_recon_relerr(G1::AbstractMatrix{T}, impact::AbstractMatrix
     return sqrt(err_sq) / ref_norm
 end
 
+function _ssj_schur_stable_projection(G1::AbstractMatrix{T},
+                                      impact::AbstractMatrix{T},
+                                      C_mat::AbstractMatrix{T},
+                                      stab_tol::T) where {T<:AbstractFloat}
+    n = size(G1, 1)
+    n <= 1 && return nothing
+    S = try
+        schur(Matrix{T}(G1))
+    catch
+        return nothing
+    end
+    sel = abs.(S.values) .<= stab_tol
+    ns = count(sel)
+    (ns == 0 || ns == n) && return nothing
+    So = try
+        ordschur(S, sel)
+    catch
+        return nothing
+    end
+    Qs = So.Z[:, 1:ns]
+    G1_s = Matrix{T}(So.T[1:ns, 1:ns])
+    imp_s = Matrix{T}(Qs' * impact)
+    Cm_s = Matrix{T}(C_mat * Qs)
+    eig_s = Complex{T}.(So.values[1:ns])
+    C_sol_s = zeros(T, ns)
+    return (G1=G1_s, impact=imp_s, C_sol=C_sol_s, eu=[1, 1], eig=eig_s, C_mat=Cm_s)
+end
+
 function _ssj_realize(spec::_CompiledSpec{T}, ss::HASteadyState{T},
                       irf_mat::AbstractMatrix{T},
                       obs_names::Vector{String},
@@ -1229,26 +1211,53 @@ function _ssj_realize(spec::_CompiledSpec{T}, ss::HASteadyState{T},
     stab_tol = one(T) + T(1e-6)
     max_eig = maximum(abs.(eig))
 
-    # No silent eigenvalue rescaling (#234, #1069): if over-parameterized Hankel
-    # rank `k` picks up FD-noise tail singular values producing spurious |λ| > 1
-    # on a genuinely decaying IRF, check lower Hankel truncation ranks `k_try < k`
-    # and accept the highest rank that is unscaled-stable AND accurately reproduces
-    # `irf_mat`. If the IRF itself is genuinely explosive, NEVER alter `G1`: emit
-    # `@warn` and set `eu = [0, 0]`.
+    # No silent eigenvalue rescaling (#234, #1069): finite-horizon SSJ truncation
+    # (imposing dX_{T+1} = 0 at T_horizon) excites an O(β^T) forward turnpike mode
+    # (|λ| ≈ 1/β > 1) that over-parameterized Ho-Kalman ranks capture faithfully.
+    # Search unscaled lower Hankel ranks k_try < k AND exact stable-subspace Schur
+    # projections (ordschur keeping strictly |λ| <= 1 modes without rescaling any
+    # eigenvalue) and accept the lowest-error stable candidate ONLY if it faithfully
+    # reconstructs irf_mat. On genuinely explosive IRFs no stable candidate passes,
+    # so G1 is returned unscaled with @warn and eu = [0, 0].
     if max_eig > stab_tol
-        found_clean = false
+        recon_tol = T_horizon < 80 ? T(0.05) : T(0.02)
+        best_err = T(Inf)
+        best_cand = nothing
+
+        # Candidate 1: exact stable Schur-subspace projection of rank-k Ho-Kalman
+        proj0 = _ssj_schur_stable_projection(G1, impact, C_mat, stab_tol)
+        if proj0 !== nothing
+            rel0 = _ssj_realize_recon_relerr(proj0.G1, proj0.impact, proj0.C_mat, D, irf_mat)
+            if rel0 < best_err
+                best_err = rel0
+                best_cand = (proj0.G1, proj0.impact, proj0.C_sol, proj0.eu, proj0.eig, proj0.C_mat, D)
+            end
+        end
+
+        # Candidate 2: lower Hankel ranks k_try < k (and their stable Schur projections)
         for k_try in (min(size(G1, 1), k) - 1):-1:1
             G1_t, imp_t, Cs_t, eu_t, eig_t, Cm_t, D_t = _ho_kalman(irf_seq, n_obs, 1, k_try)
             if maximum(abs.(eig_t)) <= stab_tol
                 rel_err = _ssj_realize_recon_relerr(G1_t, imp_t, Cm_t, D_t, irf_mat)
-                if rel_err < T(1e-2)
-                    G1, impact, C_sol, eu, eig, C_mat, D = G1_t, imp_t, Cs_t, eu_t, eig_t, Cm_t, D_t
-                    found_clean = true
-                    break
+                if rel_err < best_err
+                    best_err = rel_err
+                    best_cand = (G1_t, imp_t, Cs_t, eu_t, eig_t, Cm_t, D_t)
+                end
+            else
+                proj_t = _ssj_schur_stable_projection(G1_t, imp_t, Cm_t, stab_tol)
+                if proj_t !== nothing
+                    rel_t = _ssj_realize_recon_relerr(proj_t.G1, proj_t.impact, proj_t.C_mat, D_t, irf_mat)
+                    if rel_t < best_err
+                        best_err = rel_t
+                        best_cand = (proj_t.G1, proj_t.impact, proj_t.C_sol, proj_t.eu, proj_t.eig, proj_t.C_mat, D_t)
+                    end
                 end
             end
         end
-        if !found_clean
+
+        if best_cand !== nothing && best_err < recon_tol
+            G1, impact, C_sol, eu, eig, C_mat, D = best_cand
+        else
             @warn "SSJ realization: Ho-Kalman spectral radius $(round(max_eig; digits=6)) > 1; " *
                   "returning the unscaled realization with eu = [0, 0] (#234, #1069)."
             eu = [0, 0]

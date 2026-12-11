@@ -192,9 +192,7 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
                 @shocks begin
                     e1 ~ Normal(0, s1)
                     e2 ~ Normal(0, s2)
-                end
-                @shock_correlations begin
-                    (e1, e2) = r12
+                    corr(e1, e2) = r12
                 end
                 @equations begin
                     :eq1 => x1[t] = rho1 * x1[t - 1] + 0.2 * x2[t - 1] + e1[t]
@@ -365,8 +363,10 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
             @test size(res_legacy_nuts.theta_draws) == (40, 2)
             rep_nuts = reproduce(res_legacy_nuts)
             @test rep_nuts.matched
+            diag_nuts = mcmc_diagnostics(res_legacy_nuts)
+            @test length(diag_nuts.ess_bulk) == 2
             ps_nuts = posterior_summary(res_legacy_nuts)
-            @test length(ps_nuts.ess_bulk) == 2
+            @test haskey(ps_nuts, :rho) && haskey(ps_nuts, :sigma)
 
             res_legacy_hmc = estimate_dsge_bayes(
                 ar_econ, reshape(y_obs, :, 1), Dict(:rho => 0.72, :sigma => 0.10);

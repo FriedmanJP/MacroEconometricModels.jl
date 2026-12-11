@@ -51,7 +51,8 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=200, tol=5e-4)
     data_K = K_ss .+ 0.1 .* randn(rng, T_data)  # K with noise
 
     # [T206] hoist one shared :ssj solve to avoid re-solving in the two helper testsets below.
-    sol_shared = solve(spec; method=:ssj, ss=ss, T_horizon=30, n_reduced=10)
+    # Use T_horizon=120 so unscaled Ho-Kalman observes genuine decay on KS (ρ_z=0.95; #1069).
+    sol_shared = solve(spec; method=:ssj, ss=ss, T_horizon=120, n_reduced=10)
 
     @testset "_build_ha_likelihood_fn" begin
         # Solve model first to have a valid solution for observation equation
@@ -60,17 +61,16 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=200, tol=5e-4)
         param_names = [:alpha]
         ll_fn = MacroEconometricModels._build_ha_likelihood_fn(
             spec, param_names, reshape(data_K, 1, :),
-            [:K], nothing, :ssj, (T_horizon=30, n_reduced=10)
+            [:K], nothing, :ssj, (T_horizon=120, n_reduced=10)
         )
 
         ll_val = ll_fn([0.36])
-        # `_ssj_realize` stabilizes `G1` (max|eig| ≤ 0.999), scales `impact` by the model's
-        # `sigma_z` (#999), and sets `eu = [1, 1]`, so the continuous Gaussian Kalman
-        # log-likelihood is finite (and may be positive when σ < 1/√(2π)).
+        # Unscaled `_ssj_realize` (#1069) with sufficient T_horizon returns a determinate
+        # realization (`eu = [1, 1]`) and a finite continuous Gaussian Kalman log-likelihood.
         @test isfinite(ll_val)
         ll_fn_far = MacroEconometricModels._build_ha_likelihood_fn(
-            spec, param_names, reshape(K_ss .+ 10.0 .* ones(T_data), 1, :),
-            [:K], nothing, :ssj, (T_horizon=30, n_reduced=10)
+            spec, param_names, reshape(K_ss .+ 50.0 .* ones(T_data), 1, :),
+            [:K], nothing, :ssj, (T_horizon=120, n_reduced=10)
         )
         @test ll_fn_far([0.36]) < ll_val
 
@@ -136,7 +136,7 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=200, tol=5e-4)
             n_draws=6,
             burnin=2,
             ha_method=:ssj,
-            ha_kwargs=(T_horizon=30, n_reduced=10),
+            ha_kwargs=(T_horizon=120, n_reduced=10),
             proposal_scale=0.001,
             adapt_interval=50,  # no adaptation in 6 draws
             rng=Random.Xoshiro(123)
@@ -159,12 +159,11 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=200, tol=5e-4)
         @test size(result.data, 1) == 1
         @test size(result.data, 2) == T_data
         @test result.solver === :ssj
-        @test result.solver_kwargs == (T_horizon=30, n_reduced=10)
+        @test result.solver_kwargs == (T_horizon=120, n_reduced=10)
 
         # Posterior summary should work
         ps = posterior_summary(result)
         @test haskey(ps, :alpha)
-        # T159: kept — 6-draw dispatch smoke under a -Inf likelihood (chain stuck); finiteness is the stable contract.
         @test isfinite(ps[:alpha][:mean])
 
         # #136: theta0 as a Dict (order-independent) is accepted through the HA method;
@@ -172,27 +171,27 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=200, tol=5e-4)
         result_dict = estimate_dsge_bayes(
             spec, reshape(data_K, T_data, 1), Dict(:alpha => 0.36);
             priors=priors, observables=[:K], n_draws=6, burnin=2,
-            ha_method=:ssj, ha_kwargs=(T_horizon=30, n_reduced=10),
+            ha_method=:ssj, ha_kwargs=(T_horizon=120, n_reduced=10),
             proposal_scale=0.001, adapt_interval=50, rng=Random.Xoshiro(7))
         @test result_dict isa BayesianDSGE{Float64}
         @test_throws ArgumentError estimate_dsge_bayes(
             spec, reshape(data_K, T_data, 1), [0.36, 0.9];   # length 2, but 1 prior
             priors=priors, observables=[:K], n_draws=10,
-            ha_method=:ssj, ha_kwargs=(T_horizon=30, n_reduced=10))
+            ha_method=:ssj, ha_kwargs=(T_horizon=120, n_reduced=10))
 
         # #142: n×T data (1×T_data) resolves identically to T×n (same internal matrix →
         # identical draws under the same rng); a shape matching neither dim to n_obs errors.
         result_nt = estimate_dsge_bayes(
             spec, reshape(data_K, 1, T_data), Dict(:alpha => 0.36);
             priors=priors, observables=[:K], n_draws=6, burnin=2,
-            ha_method=:ssj, ha_kwargs=(T_horizon=30, n_reduced=10),
+            ha_method=:ssj, ha_kwargs=(T_horizon=120, n_reduced=10),
             proposal_scale=0.001, adapt_interval=50, rng=Random.Xoshiro(7))
         @test result_nt.theta_draws ≈ result_dict.theta_draws
         local rng = Random.Xoshiro(1401)
         @test_throws ArgumentError estimate_dsge_bayes(
             spec, randn(rng, 3, T_data), [0.36];  # neither dim == n_obs (1)
             priors=priors, observables=[:K], n_draws=10,
-            ha_method=:ssj, ha_kwargs=(T_horizon=30, n_reduced=10))
+            ha_method=:ssj, ha_kwargs=(T_horizon=120, n_reduced=10))
     end
 
     @testset "T049: default T_horizon >= 300 (truncation)" begin
@@ -201,17 +200,17 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=200, tol=5e-4)
         @test MacroEconometricModels._HA_DEFAULT_T_HORIZON >= 300
 
         # (B) Truncation is non-negligible: the likelihood depends on the horizon (compared
-        #     at cheap horizons; KS ρ_z=0.95 ⇒ 0.95^30≈0.21 vs 0.95^60≈0.046 tail alive).
-        ll30 = MacroEconometricModels._build_ha_likelihood_fn(
+        #     at horizons where unscaled Ho-Kalman observes decay: 0.95^80≈0.017 vs 0.95^160≈0.0003).
+        ll80 = MacroEconometricModels._build_ha_likelihood_fn(
             spec, [:alpha], reshape(data_K, 1, :), [:K], nothing, :ssj,
-            (T_horizon=30, n_reduced=15))([0.36])
-        ll60 = MacroEconometricModels._build_ha_likelihood_fn(
+            (T_horizon=80, n_reduced=15))([0.36])
+        ll160 = MacroEconometricModels._build_ha_likelihood_fn(
             spec, [:alpha], reshape(data_K, 1, :), [:K], nothing, :ssj,
-            (T_horizon=60, n_reduced=15))([0.36])
-        # `_ssj_realize` stabilizes `G1` (max|eig| ≤ 0.999) with consistent `eu = [1, 1]`,
-        # so both horizon likelihoods are finite and depend measurably on `T_horizon`.
-        @test isfinite(ll30) && isfinite(ll60)
-        @test abs(ll30 - ll60) > 1e-6
+            (T_horizon=160, n_reduced=15))([0.36])
+        # Unscaled `_ssj_realize` (#1069) yields determinate realizations at both horizons,
+        # and the likelihood depends measurably on `T_horizon`.
+        @test isfinite(ll80) && isfinite(ll160)
+        @test abs(ll80 - ll160) > 1e-6
     end
 
     @testset "posterior-mean solution built at the mean, marked (#149/T050)" begin
@@ -227,7 +226,7 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=200, tol=5e-4)
         ha_sol, ss_result, solved_at, theta_used =
             MacroEconometricModels._build_ha_result_solution(
                 spec, [:alpha], post_draws, post_lp, [:K], nothing,
-                :ssj, (T_horizon=30, n_reduced=10))
+                :ssj, (T_horizon=120, n_reduced=10))
         @test solved_at === :posterior_mean
         @test theta_used ≈ [0.5]                    # built at the mean, not spec's 0.36
         # T159: kept — provenance marking above is the test's pin; G1 smoke only.
@@ -302,7 +301,7 @@ end
 
 @testset "Huggett SSJ" begin
     spec = _HUG_SPEC_M2; ss = _HUG_SS_M2      # reuse shared cl=−2 SS (T209/#308)
-    Th = 20
+    Th = 80
     sol = solve(spec; method=:ssj, ss=ss, T_horizon=Th, n_reduced=10)
     @test sol isa HADSGESolution
     @test sol.method === :ssj

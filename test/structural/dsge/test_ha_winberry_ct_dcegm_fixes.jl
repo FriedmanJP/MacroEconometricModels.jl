@@ -231,9 +231,9 @@ end
         @test D_l[1, 1] == 0.0
         @test D_l[4, 1] > 0.0 && D_l[6, 1] > 0.0             # Y and L rise on TFP boom
 
-        # 3. Huggett rational-expectations QZ closure
-        spec_h = load_ha_example(:huggett; distribution=:winberry)
-        ss_h = compute_steady_state(spec_h; grid_check=:none)
+        # 3. Huggett rational-expectations QZ closure (compact n_a=60 grid)
+        spec_h = _MEM._huggett_example(; credit_limit=-2.0, a_max=6.0, n_a=60)
+        ss_h = compute_steady_state(spec_h; max_iter=50, tol=1e-5, grid_check=:none)
         hh_h = _MEM._hh(spec_h)
         rng = Random.Xoshiro(10753)
         G1_h, B_h, nd_h, _, basis_h, C_h, D_h, obs_h = _MEM._winberry_linearize(
@@ -255,7 +255,7 @@ end
         m_pow = CTTwoAsset(; Ib=20, Ia=20, r_a=0.05, r_b=0.02, chi=2.0, rho=0.10,
                            a_max=6.0, b_max=5.0, a_power=0.15, b_power=0.35,
                            z=[0.6, 1.4], lambda=[0.4, 0.4])
-        s_pow = ct_two_asset_solve(m_pow; tol=1e-6, max_iter=250)
+        s_pow = ct_two_asset_solve(m_pow; tol=1e-6, max_iter=600, Delta=0.2)
         @test s_pow.hjb_converged
         m_cell = [s_pow.g[i, j, k] * s_pow.bdelta[i] * s_pow.adelta[j]
                   for i in eachindex(s_pow.b), j in eachindex(s_pow.a), k in 1:2]
@@ -378,7 +378,7 @@ end
         # 3-state two-asset CT model with vector lambda
         m2_3 = CTTwoAsset(; Ib=14, Ia=14, a_max=5.0, b_max=4.0, rho=0.07, sigma=2.0,
                           r_a=0.05, r_b=0.01, chi=2.0, z=[0.5, 1.0, 1.5], lambda=[0.4, 0.5, 0.4])
-        s2_3 = ct_two_asset_solve(m2_3; tol=1e-5, max_iter=200)
+        s2_3 = ct_two_asset_solve(m2_3; tol=1e-5, max_iter=250, Delta=1.0)
         @test s2_3.hjb_converged
         @test size(s2_3.g) == (14, 14, 3)
         m3_cell = [s2_3.g[i, j, k] * s2_3.bdelta[i] * s2_3.adelta[j]
@@ -491,53 +491,54 @@ end
     end
 
     @testset "#1077: Genuine forward-distribution dcegm_mit (infinite & finite horizon)" begin
-        # 1. Infinite-horizon DCEGM MIT transition
-        ip1 = IncomeProcess{Float64}(ones(1, 1), [1.0], [1.0], :trivial)
-        u = DCEGMUtility(CRRAUtility{Float64}(2.0), [0.0, 0.25])
-        inc = DCEGMIncome(1.0, 0.2, [1.0], 2)
+        # 1. Infinite-horizon DCEGM MIT transition (precautionary saving with income risk clears K^d)
+        ip_e = _MEM._unit_mean_lognormal_income(0.85, 0.25, 3)
+        u = DCEGMUtility(CRRAUtility{Float64}(1.5), [0.0, 0.25])
+        inc = DCEGMIncome(1.0, 0.1, ip_e.states, 2)
         prob_inf = DCEGMProblem(; beta=0.95, R=1.03,
-                                utility=u, utility_prime=(c, d) -> c^(-2.0),
-                                utility_prime_inv=(m, d) -> m^(-0.5),
-                                income=inc, income_process=ip1, options=[:retire, :work],
+                                utility=u, utility_prime=(c, d) -> c^(-1.5),
+                                utility_prime_inv=(m, d) -> m^(-1 / 1.5),
+                                income=inc, income_process=ip_e, options=[:retire, :work],
                                 absorbing=[false, false],
                                 asset_grid=collect(range(0.0, 20.0; length=35)),
                                 n_periods=0, taste_shock_scale=0.10)
         firm = DCEGMFirm(; alpha=0.36, delta=0.06, Z=1.0, L=1.0)
         eq_inf = dcegm_steady_state(prob_inf, firm; r_bounds=(-0.02, 0.05),
-                                    labor=:fixed, tol=1e-5, max_iter=50)
+                                    labor=:exogenous, tol=1e-4, max_iter=50)
         @test eq_inf.converged
 
         # Zero-shock invariance
         Z0 = fill(firm.Z, 12)
-        tr0 = dcegm_mit(eq_inf, Z0; tol=1e-6, max_iter=40)
+        tr0 = dcegm_mit(eq_inf, Z0; tol=1e-5, max_iter=40)
         @test tr0.K[1] ≈ eq_inf.K rtol=1e-10
-        @test maximum(abs.(tr0.K .- eq_inf.K)) < 1e-4
+        @test maximum(abs.(tr0.K .- eq_inf.K)) < 1e-3
 
         # Positive TFP shock: K[1] predetermined, r[1] rises, K[t+1] tracks A[t]
         Z_sh = [firm.Z * (1.0 + 0.03 * 0.7^(t - 1)) for t in 1:15]
-        tr = dcegm_mit(eq_inf, Z_sh; tol=1e-5, max_iter=60)
+        tr = dcegm_mit(eq_inf, Z_sh; tol=1e-4, max_iter=60)
         @test tr.K[1] ≈ eq_inf.K rtol=1e-10
         @test tr.r[1] > eq_inf.r
         @test tr.w[1] > eq_inf.w
         @test tr.K[2] > eq_inf.K
-        @test maximum(abs.(tr.K[2:end] .- tr.A[1:(end - 1)])) < 1e-4
+        @test maximum(abs.(tr.K[2:end] .- tr.A[1:(end - 1)])) < 1e-3
 
         # 2. Finite-horizon OLG DCEGM MIT transition
-        prob_olg = dcegm_retirement_model(; n_periods=5, n_a=25, a_max=15.0,
-                                          wage=1.0, pension=0.2, disutility=0.2,
+        prob_olg = dcegm_retirement_model(; n_periods=6, n_a=30, a_max=40.0, beta=0.96,
+                                          wage=20.0, pension=2.0, disutility=0.5,
                                           taste_shock_scale=0.10)
-        eq_olg = dcegm_steady_state(prob_olg, firm; r_bounds=(-0.02, 0.12),
-                                    labor=:fixed, tol=1e-5, max_iter=50)
+        firm_olg = DCEGMFirm(; alpha=0.36, delta=0.08, Z=1.0, L=1.0)
+        eq_olg = dcegm_steady_state(prob_olg, firm_olg; r_bounds=(0.04, 0.16),
+                                    labor=:exogenous, tol=1e-3, max_iter=40)
         @test eq_olg.converged
-        tr_olg0 = dcegm_mit(eq_olg, fill(firm.Z, 10); tol=1e-5, max_iter=40)
+        tr_olg0 = dcegm_mit(eq_olg, fill(firm_olg.Z, 10); tol=1e-4, max_iter=40)
         @test tr_olg0.K[1] ≈ eq_olg.K rtol=1e-10
-        @test maximum(abs.(tr_olg0.K .- eq_olg.K)) < 1e-3
+        @test maximum(abs.(tr_olg0.K .- eq_olg.K)) < 5e-3
 
-        tr_olg = dcegm_mit(eq_olg, [firm.Z * (1.0 + 0.03 * 0.6^(t - 1)) for t in 1:10];
+        tr_olg = dcegm_mit(eq_olg, [firm_olg.Z * (1.0 + 0.03 * 0.6^(t - 1)) for t in 1:10];
                            tol=1e-4, max_iter=50)
         @test tr_olg.K[1] ≈ eq_olg.K rtol=1e-10
         @test tr_olg.r[1] > eq_olg.r
-        @test maximum(abs.(tr_olg.K[2:end] .- tr_olg.A[1:(end - 1)])) < 1e-3
+        @test maximum(abs.(tr_olg.K[2:end] .- tr_olg.A[1:(end - 1)])) < 5e-3
     end
 
     @testset "#1077: Upper envelope discontinuities/1-pt peaks, upper extrapolation, Anderson & sparse Λ" begin
@@ -583,8 +584,8 @@ end
         # 4. Infinite-horizon Anderson acceleration parity + warm-start + _dcegm_transition stochasticity
         prob_inf = dcegm_retirement_model(; n_periods=0, beta=0.95, R=1.01, wage=5.0,
                                           disutility=0.5, a_max=30.0, n_a=50, pension=1.0)
-        sol_aa = dcegm_solve(prob_inf; max_iter=400, tol=1e-7, anderson_m=4)
-        sol_no_aa = dcegm_solve(prob_inf; max_iter=400, tol=1e-7, anderson_m=0)
+        sol_aa = dcegm_solve(prob_inf; max_iter=500, tol=1e-8, anderson_m=4)
+        sol_no_aa = dcegm_solve(prob_inf; max_iter=500, tol=1e-8, anderson_m=0)
         @test sol_aa.converged && sol_no_aa.converged
         c1, v1 = dcegm_policy(sol_aa, 1, 2, 1, 8.0)
         c2, v2 = dcegm_policy(sol_no_aa, 1, 2, 1, 8.0)

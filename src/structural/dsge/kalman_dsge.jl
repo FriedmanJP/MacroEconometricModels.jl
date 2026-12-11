@@ -1171,7 +1171,7 @@ function _dlyap_generic(A::AbstractMatrix{D}, Qm::AbstractMatrix{D}) where {D<:F
         M4 = Matrix{T}(undef, 4, 4)
         b4 = Vector{T}(undef, 4)
 
-        function _solve_with_schur(rhs::Matrix{T})
+        function _solve_with_schur(rhs::AbstractMatrix)
             mul!(Tmp_buf, U', rhs)
             mul!(C_buf, Tmp_buf, U)
             @inbounds for j in 1:n, i in 1:j-1

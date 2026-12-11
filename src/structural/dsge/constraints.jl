@@ -30,7 +30,7 @@ Box constraint on an endogenous variable: `lower <= var <= upper`.
 - `lower::Union{T, Nothing}` — lower bound (nothing = unbounded below)
 - `upper::Union{T, Nothing}` — upper bound (nothing = unbounded above)
 - `target_eq::Union{Nothing, Symbol}` — optional label of the equilibrium equation paired
-  with `var_name` for complementarity solvers (`_projected_newton_pf`, `:path`; #1056)
+  with `var_name` for complementarity solvers (`_projected_newton_pf`, `:path`)
 """
 struct VariableBound{T} <: DSGEConstraint{T}
     var_name::Symbol

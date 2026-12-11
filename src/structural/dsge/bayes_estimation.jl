@@ -673,9 +673,9 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
     if trends !== nothing && is_pf_filter
         _has_estimated_terms(trends) && throw(ArgumentError(
             "observation_trends with parameter symbols $(_trend_param_symbols(trends)) " *
-            "requires a deterministic filter (:kalman/:inversion/:qkf/:ckf); the particle filter " *
-            "cannot re-evaluate the trend per draw. Fix the coefficients numerically or " *
-            "switch method/filter."))
+            "requires a deterministic filter (:kalman/:inversion/:qkf/:ckf); method=:$(method) " *
+            "with a particle filter cannot re-evaluate the trend per draw. Fix the coefficients " *
+            "numerically or switch method/filter."))
         data_mat = data_mat .- _trend_matrix(trends, spec.param_values, size(data_mat, 2), T)
         trends = nothing
     end

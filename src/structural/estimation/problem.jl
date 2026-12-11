@@ -1304,6 +1304,7 @@ _PartitionCache(a, b, c, d, e) = _PartitionCache(a, b, c, d, e, nothing)
 
 """
     PartitionedLikelihood{P<:EstimationProblem}
+    PartitionedLikelihood(prob::EstimationProblem; n_slots=max(Threads.nthreads(), 1))
 
 Thread-safe callable likelihood evaluator `ll(θ; slot=0) -> log p(Y | θ)` wiring
 `EconomyIR`'s static parameter partition `(θ_ss | θ_dyn | θ_shock | θ_obs)`:
@@ -1311,12 +1312,15 @@ Thread-safe callable likelihood evaluator `ll(θ; slot=0) -> log p(Y | θ)` wiri
   (including RI/behavioral parameters `κ, ω, λ, m` and HA aggregate/shock parameters).
 - Skips RE/SSJ/RI solves when only `(θ_shock, θ_obs)` change.
 - Caches HA household steady state and household `HetBlock` SSJ Jacobians across
-  aggregate/shock-only draws (`#1067`).
+  aggregate/shock-only draws.
 - Lock-free per-worker / per-task partition caches eliminate `ReentrantLock`
-  thrashing under parallel SMC, multi-chain RWMH, and threaded Hessians (`#1067`).
+  thrashing under parallel SMC, multi-chain RWMH, and threaded Hessians.
 - Warm-starts steady states from the last converged solution when `θ_ss` moves.
 - Uses exact `ForwardDiff` AD via `_economy_ad_base_ss` +
   `_kalman_loglikelihood_generic` whenever `θ` is a `Vector{<:ForwardDiff.Dual}`!
+
+# Keyword Arguments
+- `n_slots::Int=max(Threads.nthreads(), 1)`: number of pre-allocated lock-free worker cache slots.
 
 # Fields
 - `prob::P`: underlying [`EstimationProblem`](@ref).
@@ -2972,17 +2976,20 @@ function _estimate_frequentist_gmm(prob::EstimationProblem,
     end
 
     # Compute numerical/AD Jacobian of moments for valid sandwich asymptotic VCV (#1065)
-    J = if ad_capable
-        try
-            J_ad = ForwardDiff.jacobian(model_moment_fn, th_hat)
-            all(isfinite, J_ad) ? Matrix{Float64}(J_ad) : error("non-finite AD Jacobian")
+    J = nothing
+    if ad_capable
+        J_ad = try
+            ForwardDiff.jacobian(model_moment_fn, th_hat)
         catch
-            step = 1e-5 * max(1.0, maximum(abs, th_hat))
-            numerical_gradient(th -> Float64.(model_moment_fn(th)), th_hat; step=step)
+            nothing
         end
-    else
+        if J_ad !== nothing && all(isfinite, J_ad)
+            J = Matrix{Float64}(J_ad)
+        end
+    end
+    if J === nothing
         step = 1e-5 * max(1.0, maximum(abs, th_hat))
-        numerical_gradient(th -> Float64.(model_moment_fn(th)), th_hat; step=step)
+        J = numerical_gradient(th -> Float64.(model_moment_fn(th)), th_hat; step=step)
     end
     m_hat = Float64.(model_moment_fn(th_hat))
     g_hat = m_hat .- target_m

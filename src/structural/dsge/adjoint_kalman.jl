@@ -629,11 +629,13 @@ function _tape_jacobian_adj_contract!(y_ss_bar::Vector{Float64},
     n_colors == 0 && return nothing
 
     D1 = ForwardDiff.Dual{Nothing,Float64,1}
+    p0 = ForwardDiff.Partials((0.0,))
+    p1 = ForwardDiff.Partials((1.0,))
     z_cur = Vector{D1}(undef, ny)
     z_lag = Vector{D1}(undef, ny)
     z_lead = Vector{D1}(undef, ny)
     z_eps = Vector{D1}(undef, ne)
-    θ_d = D1[D1(θ_full0[p], 0.0) for p in 1:n_all]
+    θ_d = D1[D1(θ_full0[p], p0) for p in 1:n_all]
 
     gy_t = Vector{D1}(undef, ny)
     gy_lag = Vector{D1}(undef, ny)
@@ -664,34 +666,34 @@ function _tape_jacobian_adj_contract!(y_ss_bar::Vector{Float64},
             if u_val != 0.0
                 any_nz = true
             end
-            u_d[i] = D1(u_val, 0.0)
+            u_d[i] = D1(u_val, p0)
         end
         any_nz || continue
 
         # Reset primal Dual vectors
         for j in 1:ny
             v = y_ss0[j]
-            z_cur[j] = D1(v, 0.0)
-            z_lag[j] = D1(v, 0.0)
-            z_lead[j] = D1(v, 0.0)
+            z_cur[j] = D1(v, p0)
+            z_lag[j] = D1(v, p0)
+            z_lead[j] = D1(v, p0)
         end
         for j in 1:ne
-            z_eps[j] = D1(ε0[j], 0.0)
+            z_eps[j] = D1(ε0[j], p0)
         end
 
         # Seed unit tangent along all columns in color c
         for col in cols
             if col <= ny
-                z_cur[col] = D1(y_ss0[col], 1.0)
+                z_cur[col] = D1(y_ss0[col], p1)
             elseif col <= 2 * ny
                 idx = col - ny
-                z_lag[idx] = D1(y_ss0[idx], 1.0)
+                z_lag[idx] = D1(y_ss0[idx], p1)
             elseif col <= 3 * ny
                 idx = col - 2 * ny
-                z_lead[idx] = D1(y_ss0[idx], 1.0)
+                z_lead[idx] = D1(y_ss0[idx], p1)
             else
                 idx = col - 3 * ny
-                z_eps[idx] = D1(ε0[idx], 1.0)
+                z_eps[idx] = D1(ε0[idx], p1)
             end
         end
 

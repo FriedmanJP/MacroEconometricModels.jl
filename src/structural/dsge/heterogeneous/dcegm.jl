@@ -843,6 +843,7 @@ Bellman operator.
 | `tol` | `Real` | ``10^{-8}`` | Sup-norm policy tolerance (infinite horizon) |
 | `verbose` | `Bool` | `false` | Emit per-iteration `@info` diagnostics (`@debug` when `false`) |
 | `init_sol` | `Union{Nothing,DCEGMSolution}` | `nothing` | Optional infinite-horizon warm-start solution |
+| `anderson_m` | `Int` | `5` | Anderson acceleration history depth for infinite-horizon fixed-point iteration (`0` disables Anderson mixing) |
 
 # Returns
 [`DCEGMSolution{T}`](@ref).
@@ -854,7 +855,9 @@ Bellman operator.
 """
 function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
                      verbose::Bool=false,
-                     init_sol::Union{Nothing,DCEGMSolution{T}}=nothing) where {T<:AbstractFloat}
+                     init_sol::Union{Nothing,DCEGMSolution{T}}=nothing,
+                     anderson_m::Int=5) where {T<:AbstractFloat}
+    anderson_m >= 0 || throw(ArgumentError("dcegm_solve: `anderson_m` must be non-negative, got $anderson_m"))
     n_d = length(prob.options)
     n_e = length(prob.income_process.states)
     finite = prob.n_periods > 0
@@ -925,12 +928,16 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
     diff = zero(T)
 
     function _policy_sup_diff(s::DCEGMSolution{T}, prev_M::Matrix{Vector{T}},
-                              prev_c::Matrix{Vector{T}})
+                              prev_c::Matrix{Vector{T}}, prev_v::Matrix{Vector{T}})
         df = zero(T)
         for d in 1:n_d, j in 1:n_e
-            pm = prev_M[d, j]; pc = prev_c[d, j]
+            pm = prev_M[d, j]; pc = prev_c[d, j]; pv = prev_v[d, j]
             @inbounds for k in eachindex(pm)
-                d_k = abs(dcegm_policy(s, 1, d, j, pm[k])[1] - pc[k])
+                c_k, v_k = dcegm_policy(s, 1, d, j, pm[k])
+                dc = abs(c_k - pc[k])
+                dv = (isfinite(v_k) && isfinite(pv[k])) ?
+                     abs(v_k - pv[k]) / max(one(T), abs(v_k)) : zero(T)
+                d_k = max(dc, dv)
                 d_k > df && (df = d_k)
             end
         end
@@ -949,6 +956,7 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
             conv_i = false
             prev_c = [copy(s.c[1, d, j]) for d in 1:n_d, j in 1:n_e]
             prev_M = [copy(s.M[1, d, j]) for d in 1:n_d, j in 1:n_e]
+            prev_v = [copy(s.v[1, d, j]) for d in 1:n_d, j in 1:n_e]
 
             # Safeguarded Anderson acceleration on exogenous-grid (EV, log(EdV)) (#1077).
             # Fixed dimension 2 * n_a * n_d * n_e regardless of kink counts; every iterate
@@ -959,7 +967,7 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
             EdV_img = Array{T,3}(undef, n_a, n_d, n_e)
             EV_use = Array{T,3}(undef, n_a, n_d, n_e)
             EdV_use = Array{T,3}(undef, n_a, n_d, n_e)
-            aa_m = 5
+            aa_m = anderson_m
             aa_hist = Vector{Vector{T}}()
             aa_res = Vector{Vector{T}}()
             prev_mask = Int[]
@@ -972,7 +980,7 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
                 _dcegm_eval_expectations!(EV_img, EdV_img, s, 1, Pi)
 
                 used_aa = false
-                if has_last && it < inner_max
+                if aa_m > 0 && has_last && it < inner_max
                     # Collect indices where both last and image expectations are finite & positive EdV
                     n_tot = n_a * n_d * n_e
                     mask = Int[]
@@ -1037,20 +1045,21 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
                     _dcegm_egm_from_expectations!(s, 1, EV_use, EdV_use; throw_on_error=true)
                 end
 
-                df_i = _policy_sup_diff(s, prev_M, prev_c)
+                df_i = _policy_sup_diff(s, prev_M, prev_c, prev_v)
                 if used_aa && df_i > T(3) * prev_df
                     # Anderson overshot across a kink: reset and take a clean plain EGM step
                     empty!(aa_hist); empty!(aa_res)
                     copyto!(EV_use, EV_img)
                     copyto!(EdV_use, EdV_img)
                     _dcegm_egm_from_expectations!(s, 1, EV_use, EdV_use; throw_on_error=true)
-                    df_i = _policy_sup_diff(s, prev_M, prev_c)
+                    df_i = _policy_sup_diff(s, prev_M, prev_c, prev_v)
                     used_aa = false
                 end
 
                 for d in 1:n_d, j in 1:n_e
                     prev_M[d, j] = copy(s.M[1, d, j])
                     prev_c[d, j] = copy(s.c[1, d, j])
+                    prev_v[d, j] = copy(s.v[1, d, j])
                 end
                 copyto!(EV_last, EV_use)
                 copyto!(EdV_last, EdV_use)
@@ -1074,11 +1083,12 @@ function dcegm_solve(prob::DCEGMProblem{T}; max_iter::Int=500, tol::Real=1e-8,
                         # Certify exact unaccelerated fixed point so returned policy is never
                         # an Anderson extrapolate.
                         _dcegm_backward!(s, 1, 1, Pi)
-                        df_cert = _policy_sup_diff(s, prev_M, prev_c)
+                        df_cert = _policy_sup_diff(s, prev_M, prev_c, prev_v)
                         df_i = df_cert
                         for d in 1:n_d, j in 1:n_e
                             prev_M[d, j] = copy(s.M[1, d, j])
                             prev_c[d, j] = copy(s.c[1, d, j])
+                            prev_v[d, j] = copy(s.v[1, d, j])
                         end
                         if df_cert < inner_tol
                             conv_i = true
@@ -2045,7 +2055,8 @@ function dcegm_steady_state(source::Union{DCEGMProblem,Function,_CompiledSpec},
     best_abs = Ref{FT}(FT(Inf))
     iters_ref = Ref{Int}(0)
 
-    function evaluate(rv::FT; log_it::Bool=false)
+    function evaluate(rv_in; log_it::Bool=false)
+        rv = FT(rv_in)
         w = dcegm_firm_wage(firmT, rv)
         R = one(FT) + rv
         prob = _dcegm_source_problem(source, R, w; reprice_wage, work_option)
@@ -2376,7 +2387,7 @@ end
               damping=0.4) -> DCEGMTransition{T}
 
 Compute a deterministic perfect-foresight MIT transition path around a
-[`DCEGMEquilibrium`](@ref) via backward-policy / forward-distribution shooting (#1077).
+[`DCEGMEquilibrium`](@ref) via backward-policy / forward-distribution shooting.
 
 Given a candidate capital path `K_t` (with `K_1 = eq.K` predetermined by the initial
 distribution), household policies are solved **backward** from the terminal steady state

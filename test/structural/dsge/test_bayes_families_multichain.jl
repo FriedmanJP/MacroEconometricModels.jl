@@ -132,7 +132,7 @@ end
     r_default = _suppress_warnings() do
         estimate_dsge_bayes(spec, dummy, Dict(:rho_z => 0.9);
             priors=priors, observables=[:r], n_draws=6, burnin=2,
-            ha_method=:ssj, ha_kwargs=(T_horizon=20, n_reduced=8),
+            ha_method=:ssj, ha_kwargs=(T_horizon=80, n_reduced=8),
             proposal_scale=0.001, adapt_interval=50,
             rng=Random.Xoshiro(64910))
     end
@@ -142,7 +142,7 @@ end
         estimate_dsge_bayes(spec, dummy, Dict(:rho_z => 0.9);
             priors=priors, method=:smc, observables=[:r],
             n_draws=6, n_mh_steps=1,
-            ha_method=:ssj, ha_kwargs=(T_horizon=20, n_reduced=8),
+            ha_method=:ssj, ha_kwargs=(T_horizon=80, n_reduced=8),
             rng=Random.Xoshiro(64911))
     end
     @test r_smc isa BayesianDSGE{Float64}

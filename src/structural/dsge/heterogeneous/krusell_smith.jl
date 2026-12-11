@@ -1205,6 +1205,11 @@ function _krusell_smith_huggett(ss::HASteadyState{T}, ip::IndividualProblem{T},
 
     b = T[r_ss, zero(T)]
     best_r2 = zero(T); converged = false; final_iter = 0
+    # Expectations feedback in Huggett has ∂b_new[2]/∂b[2] ≈ -3.5, so damping > 0.2
+    # exhibits cobweb sign-flipping oscillations; cap initial relaxation and use a
+    # safeguarded secant step on b[2] from iteration 2 onward (#1071).
+    damping_eff = min(damping_T, T(0.18))
+    b2_prev = zero(T); f2_prev = zero(T); has_prev_sec = false
 
     c_ss = ss.policies[:consumption]
     n_a = size(c_ss, 1); n_e = size(c_ss, 2); nz = length(z_grid)
@@ -1234,7 +1239,20 @@ function _krusell_smith_huggett(ss::HASteadyState{T}, ip::IndividualProblem{T},
         if maximum(abs.(b_new .- b)) < tol_T
             b = b_new; converged = true; break
         end
-        b = damping_T .* b_new .+ (one(T) - damping_T) .* b
+        b1_next = damping_eff * b_new[1] + (one(T) - damping_eff) * b[1]
+        f2_cur = b_new[2] - b[2]
+        b2_damped = damping_eff * b_new[2] + (one(T) - damping_eff) * b[2]
+        b2_next = b2_damped
+        if has_prev_sec && abs(f2_cur - f2_prev) > T(1e-10)
+            b2_sec = b[2] - f2_cur * (b[2] - b2_prev) / (f2_cur - f2_prev)
+            if isfinite(b2_sec) && abs(b2_sec - b[2]) <= T(2) * max(abs(b2_damped - b[2]), T(0.1))
+                b2_next = b2_sec
+            end
+        end
+        b2_prev = b[2]
+        f2_prev = f2_cur
+        has_prev_sec = true
+        b = T[b1_next, b2_next]
     end
 
     return (; plm_coefficients=Dict{Symbol,Vector{T}}(:r => copy(b)),
@@ -1677,12 +1695,24 @@ end
     test_den_haan(ks::KrusellSmithSolution; T_sim=10000, burnin=1000,
                   rho_z=0.95, sigma_z=0.007, z_channel=nothing,
                   seed=nothing, rng=nothing) -> DenHaanAccuracy
+    test_den_haan(sol::HADSGESolution; T_sim=10000, burnin=1000, T_fit=2000,
+                  rho_z=nothing, sigma_z=nothing, seed=nothing, rng=nothing) -> DenHaanAccuracy
 
-Den Haan (2010) accuracy test for a Krusell-Smith solution. Simulates the
-aggregate two ways under the same shock path: a **reference** path from the
-explicit cross-sectional (Young) simulation, and a **PLM-only** path that
-iterates the fitted aggregate law of motion on its own forecasts. Defaults to
-`z_channel = :tfp` (or the `z_channel` recorded in `ks.manifest`, if present).
+Den Haan (2010) accuracy test for a Krusell-Smith or linearized HA-DSGE solution.
+Simulates the aggregate two ways under the same shock path: a **reference** path
+from the explicit cross-sectional (Young) or linear simulation, and a **PLM-only**
+path that iterates the fitted aggregate law of motion on its own forecasts.
+Defaults to `z_channel = :tfp` (or the `z_channel` recorded in `ks.manifest`, if present).
+
+# Keyword Arguments
+- `T_sim::Int=10000`: total simulation length including burn-in.
+- `burnin::Int=1000`: initial periods discarded before computing accuracy statistics.
+- `T_fit::Int=2000`: additional simulation length used to fit the linear PLM on `HADSGESolution`.
+- `rho_z::Union{Nothing,Real}=0.95`: aggregate productivity AR(1) persistence.
+- `sigma_z::Union{Nothing,Real}=0.007`: aggregate productivity innovation standard deviation.
+- `z_channel::Union{Nothing,Symbol}=nothing`: aggregate shock channel (`:tfp` or `:effective_capital`).
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed for reproducible shocks.
+- `rng::Union{Random.AbstractRNG,Nothing}=nothing`: optional random number generator.
 """
 function test_den_haan(ks::KrusellSmithSolution{T};
                        T_sim::Int=10000, burnin::Int=1000,
