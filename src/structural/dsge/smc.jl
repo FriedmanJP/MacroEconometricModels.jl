@@ -41,12 +41,17 @@ unchanged for nonlinear models (the `linear` guard short-circuits before touchin
 """
 function _effective_obs_offset(d::AbstractVector{T}, new_spec::_CompiledSpec{T},
                                sol, observables) where {T<:AbstractFloat}
-    if new_spec.linear && !all(iszero, sol.C_sol)
+    if new_spec.linear && sol isa DSGESolution && !all(iszero, sol.C_sol)
         eff_ss = (I - sol.G1) \ sol.C_sol
         obs_idx = [findfirst(==(obs), new_spec.endog) for obs in observables]
         return T[eff_ss[j] for j in obs_idx]
     end
     return d
+end
+
+# Lock-free atomic steady-state warm-start cache for legacy `_build_likelihood_fn` (#1067)
+mutable struct _SSWarmStart{T<:AbstractFloat}
+    @atomic ss::Vector{T}
 end
 
 """
@@ -84,9 +89,21 @@ function _build_likelihood_fn(spec::_CompiledSpec{T}, param_names::Vector{Symbol
                                trends::Union{Nothing,ObservationTrends{T}}=nothing,
                                failures::Threads.Atomic{Int}=Threads.Atomic{Int}(0),
                                evals::Threads.Atomic{Int}=Threads.Atomic{Int}(0)) where {T<:AbstractFloat}
-    data = Matrix{T}(data)  # convert Adjoint/SubArray to concrete Matrix
-    # Pre-build observation equation from spec (indices don't change across θ)
-    # But steady state changes, so we rebuild each time
+    data_m = Matrix{T}(data)  # convert Adjoint/SubArray to concrete Matrix (immutable binding)
+
+    # Pre-build invariant observation equation matrices (Z, H, H_inv, log_det_H, obs_indices, Q)
+    # once outside the per-θ closure (#1067). Also validates observables & stochastic singularity upfront.
+    Z_cached, _, H_cached = _build_observation_equation(spec, observables, measurement_error)
+    obs_indices = Int[findfirst(==(obs), spec.endog) for obs in observables]
+    n_obs = length(observables)
+    H_inv_cached, log_det_H_cached = if all(iszero, H_cached)
+        (zeros(T, n_obs, n_obs), T(-Inf))
+    else
+        (Matrix{T}(robust_inv(H_cached)), T(logdet(H_cached)))
+    end
+    Q_cached = Matrix{T}(I, spec.n_exog, spec.n_exog)
+    ss_warm = _SSWarmStart{T}(isempty(spec.steady_state) ? T[] : copy(spec.steady_state))
+    can_warm_ss = !spec.linear && spec.ss_fn === nothing
 
     function ll_fn(theta::Vector{T})
         Threads.atomic_add!(evals, 1)
@@ -100,8 +117,25 @@ function _build_likelihood_fn(spec::_CompiledSpec{T}, param_names::Vector{Symbol
             # Create new spec with updated parameters
             new_spec = _respec(spec, new_pv)
 
-            # Compute steady state
-            new_spec = compute_steady_state(new_spec)
+            # Compute steady state (warm-started from last converged iterate; cold retry on benign miss)
+            if can_warm_ss
+                guess = @atomic ss_warm.ss
+                if !isempty(guess)
+                    new_spec = try
+                        compute_steady_state(new_spec; initial_guess=guess)
+                    catch e_ss
+                        _benign_solve_error(e_ss) || rethrow(e_ss)
+                        compute_steady_state(new_spec)
+                    end
+                else
+                    new_spec = compute_steady_state(new_spec)
+                end
+                if !isempty(new_spec.steady_state) && all(isfinite, new_spec.steady_state)
+                    @atomic ss_warm.ss = copy(new_spec.steady_state)
+                end
+            else
+                new_spec = compute_steady_state(new_spec)
+            end
 
             # Solve model
             sol = solve(new_spec; method=solver, solver_kwargs...)
@@ -116,20 +150,25 @@ function _build_likelihood_fn(spec::_CompiledSpec{T}, param_names::Vector{Symbol
                 return T(-Inf)  # use :smc2 method for nonlinear models
             end
 
-            # Build observation equation and state space
-            Z, d, H = _build_observation_equation(new_spec, observables, measurement_error)
-
-            # linear=true models need the effective-SS observation offset (shared helper,
-            # so the Kalman and particle-filter paths agree).
+            # Update observation intercept d from current steady state; reuse cached Z, H, H_inv
+            d = isempty(new_spec.steady_state) ? zeros(T, n_obs) :
+                T[new_spec.steady_state[j] for j in obs_indices]
             d = _effective_obs_offset(d, new_spec, sol, observables)
 
-            ss = _build_state_space(sol, Z, d, H)
+            ss = if sol isa DSGESolution && size(sol.G1, 1) == size(Z_cached, 2) && size(sol.impact, 2) == size(Q_cached, 1)
+                DSGEStateSpace{T}(sol.G1, sol.impact, Z_cached, d, H_cached, Q_cached,
+                                  H_inv_cached, log_det_H_cached)
+            else
+                Z_t, d_t, H_t = _build_observation_equation(new_spec, observables, measurement_error)
+                d_t = _effective_obs_offset(d_t, new_spec, sol, observables)
+                _build_state_space(sol, Z_t, d_t, H_t)
+            end
 
             # Deterministic observation trends (T240): y_t = d + Z s_t + trend_t + v_t.
             # Coefficients may be model parameters, so the trend is rebuilt at each θ and
             # removed from the data before filtering (equivalent to a time-varying d).
-            data_t = trends === nothing ? data :
-                     data .- _trend_matrix(trends, new_spec.param_values, size(data, 2), T)
+            data_t = trends === nothing ? data_m :
+                     data_m .- _trend_matrix(trends, new_spec.param_values, size(data_m, 2), T)
 
             # Evaluate Kalman log-likelihood
             ll = _kalman_loglikelihood(ss, data_t)
@@ -471,35 +510,108 @@ function _adapt_proposal_scale!(state::SMCState{T}, acc_rate::Real;
 end
 
 """
-    _build_block_proposals(proposal_cov::Matrix{T}, n_blocks::Int, rng::AbstractRNG)
+    _build_block_proposals(proposal_cov::Matrix{T}, n_blocks::Int, rng::AbstractRNG;
+                           block_strategy::Symbol=:random,
+                           fixed_blocks::Union{Nothing,Vector{Vector{Int}}}=nothing)
         -> (blocks::Vector{Vector{Int}}, block_Ls::Vector{LowerTriangular{T,Matrix{T}}})
 
-Randomized parameter blocking (Herbst & Schorfheide 2014 §3.3): draw a random
-permutation of `1:n_params`, partition into `B = min(n_blocks, n_params)` near-equal
-blocks `I_b`, and compute the conditional covariance Cholesky factor `L_b` of
-`Σ_{b|-b} = Σ_{bb} - Σ_{b,-b} Σ_{-b,-b}^{-1} Σ_{-b,b}` for each block once per
-tempering stage.
+Parameter blocking (Herbst & Schorfheide 2014 §3.3) with optional partition-aware
+grouping (`block_strategy=:partitioned` / `fixed_blocks`) so shock and observation
+parameters remain isolated in dedicated blocks for `PartitionedLikelihood` cache
+hits (#1067). Computes conditional covariance `Σ_{b|-b} = Σ_{bb} - Σ_{b,-b} Σ_{-b,-b}^{-1} Σ_{-b,b}`
+via Cholesky `\` rather than SVD.
 """
 function _build_block_proposals(proposal_cov::Matrix{T}, n_blocks::Int,
-                                 rng::AbstractRNG) where {T<:AbstractFloat}
+                                 rng::AbstractRNG;
+                                 block_strategy::Symbol=:random,
+                                 fixed_blocks::Union{Nothing,Vector{Vector{Int}}}=nothing) where {T<:AbstractFloat}
+    block_strategy in (:random, :partitioned) || throw(ArgumentError(
+        "_build_block_proposals: block_strategy must be :random or :partitioned, got :$block_strategy."))
     n_params = size(proposal_cov, 1)
-    B = min(n_blocks, n_params)
-    perm = randperm(rng, n_params)
-    ranges = _chunk_ranges(n_params, B)
-    blocks = Vector{Vector{Int}}(undef, B)
+    B_target = min(max(n_blocks, 1), n_params)
+
+    local blocks::Vector{Vector{Int}}
+    if fixed_blocks !== nothing && !isempty(fixed_blocks)
+        groups = Vector{Int}[collect(Int, g) for g in fixed_blocks if !isempty(g)]
+        seen = falses(n_params)
+        for g in groups
+            for idx in g
+                (1 <= idx <= n_params && !seen[idx]) || throw(ArgumentError(
+                    "_build_block_proposals: fixed_blocks must form a valid partition of 1:$n_params."))
+                seen[idx] = true
+            end
+        end
+        all(seen) || throw(ArgumentError(
+            "_build_block_proposals: fixed_blocks must cover all 1:$n_params parameters."))
+
+        if block_strategy === :partitioned && B_target > length(groups)
+            # Subdivide larger groups proportionally without EVER mixing across partition groups
+            blocks = Vector{Vector{Int}}()
+            rem_slots = B_target - length(groups)
+            group_splits = ones(Int, length(groups))
+            while rem_slots > 0
+                best_g = 0
+                best_sz = 1
+                for gi in eachindex(groups)
+                    avail = length(groups[gi]) - group_splits[gi]
+                    if avail > 0 && length(groups[gi]) / group_splits[gi] > best_sz
+                        best_sz = length(groups[gi]) / group_splits[gi]
+                        best_g = gi
+                    end
+                end
+                best_g == 0 && break
+                group_splits[best_g] += 1
+                rem_slots -= 1
+            end
+            for gi in eachindex(groups)
+                g = groups[gi]
+                k_g = group_splits[gi]
+                if k_g == 1
+                    push!(blocks, g)
+                else
+                    g_perm = g[randperm(rng, length(g))]
+                    for r in _chunk_ranges(length(g), k_g)
+                        !isempty(r) && push!(blocks, g_perm[r])
+                    end
+                end
+            end
+        else
+            blocks = groups
+        end
+    else
+        perm = randperm(rng, n_params)
+        ranges = _chunk_ranges(n_params, B_target)
+        blocks = Vector{Int}[perm[ranges[b]] for b in 1:B_target]
+    end
+
+    B = length(blocks)
+    all_idx = collect(1:n_params)
     block_Ls = Vector{LowerTriangular{T,Matrix{T}}}(undef, B)
 
     for b in 1:B
-        I_b = perm[ranges[b]]
-        blocks[b] = I_b
+        I_b = blocks[b]
         if B == 1 || length(I_b) == n_params
             Σ_cond = copy(proposal_cov)
         else
-            I_neg = Int[idx for idx in perm if !(idx in I_b)]
+            in_b = falses(n_params)
+            @inbounds for idx in I_b
+                in_b[idx] = true
+            end
+            I_neg = Int[idx for idx in all_idx if !in_b[idx]]
             Σ_bb = proposal_cov[I_b, I_b]
             Σ_bneg = proposal_cov[I_b, I_neg]
-            Σ_negneg = proposal_cov[I_neg, I_neg]
-            Σ_cond = Σ_bb - Σ_bneg * robust_inv(Symmetric(Σ_negneg); silent=true) * transpose(Σ_bneg)
+            Σ_negneg = Matrix{T}(T(0.5) .* (proposal_cov[I_neg, I_neg] .+ transpose(proposal_cov[I_neg, I_neg])))
+            C_neg = cholesky(Hermitian(Σ_negneg); check=false)
+            if !issuccess(C_neg)
+                C_neg = cholesky(Hermitian(Σ_negneg + T(1e-8) * I); check=false)
+            end
+            if issuccess(C_neg)
+                # W = L^{-1} Σ_{b,-b}' => W' W = Σ_{b,-b} Σ_{-b,-b}^{-1} Σ_{-b,b}
+                W_neg = C_neg.L \ Matrix{T}(transpose(Σ_bneg))
+                Σ_cond = Σ_bb - transpose(W_neg) * W_neg
+            else
+                Σ_cond = Σ_bb - Σ_bneg * robust_inv(Symmetric(Σ_negneg); silent=true) * transpose(Σ_bneg)
+            end
         end
         Σ_cond = Matrix{T}((Σ_cond + transpose(Σ_cond)) / 2)
         min_diag = T(1e-10)
@@ -546,43 +658,306 @@ function _resolve_n_screen(n_screen::Union{Nothing,Int}, n_particles::Int)
 end
 
 # =============================================================================
+# Gradient-based SMC mutation helpers (MALA / HMC in unconstrained space)
+# =============================================================================
+
+function _smc_eval_grad_helper(ll_fn, grad_fn, theta::Vector{T}) where {T<:AbstractFloat}
+    d = length(theta)
+    if grad_fn !== nothing
+        res = grad_fn(theta)
+        if res isa Tuple
+            return T(res[1]), Vector{T}(res[2])
+        else
+            return T(ll_fn(theta)), Vector{T}(res)
+        end
+    end
+    # Central finite-difference fallback when grad_fn is omitted
+    ll0 = T(ll_fn(theta))
+    isfinite(ll0) || return T(-Inf), zeros(T, d)
+    g = zeros(T, d)
+    th_tmp = copy(theta)
+    @inbounds for i in 1:d
+        h = max(T(1e-5) * abs(theta[i]), T(1e-6))
+        th_tmp[i] = theta[i] + h
+        lp = T(ll_fn(th_tmp))
+        th_tmp[i] = theta[i] - h
+        lm = T(ll_fn(th_tmp))
+        th_tmp[i] = theta[i]
+        if isfinite(lp) && isfinite(lm)
+            g[i] = (lp - lm) / (T(2) * h)
+        elseif isfinite(lp)
+            g[i] = (lp - ll0) / h
+        elseif isfinite(lm)
+            g[i] = (ll0 - lm) / h
+        else
+            return T(-Inf), zeros(T, d)
+        end
+    end
+    return ll0, g
+end
+
+function _smc_tempered_unconstrained_eval(ll_fn, grad_fn, prior::DSGEPrior{T},
+                                          pt::ParameterTransform, phi_temp::T,
+                                          u_vec::Vector{T}) where {T<:AbstractFloat}
+    d = length(u_vec)
+    @inbounds for i in 1:d
+        if !isfinite(u_vec[i]) || abs(u_vec[i]) > T(500)
+            return T(-Inf), T(-Inf), T(-Inf), zeros(T, d), zeros(T, d)
+        end
+    end
+    theta = Vector{T}(undef, d)
+    dth_du = Vector{T}(undef, d)
+    dlj_du = Vector{T}(undef, d)
+    lj = zero(T)
+    @inbounds for i in 1:d
+        lo = T(pt.lower[i])
+        hi = T(pt.upper[i])
+        u = u_vec[i]
+        if isinf(lo) && isinf(hi)
+            theta[i] = u
+            dth_du[i] = one(T)
+            dlj_du[i] = zero(T)
+        elseif isinf(hi) && isfinite(lo)
+            eu = exp(u)
+            theta[i] = lo + eu
+            dth_du[i] = eu
+            dlj_du[i] = one(T)
+            lj += u
+        elseif isinf(lo) && isfinite(hi)
+            eu = exp(u)
+            theta[i] = hi - eu
+            dth_du[i] = -eu
+            dlj_du[i] = one(T)
+            lj += u
+        else
+            span = hi - lo
+            s = u >= zero(T) ? one(T) / (one(T) + exp(-u)) : (eu = exp(u); eu / (one(T) + eu))
+            if s <= zero(T) || s >= one(T)
+                return T(-Inf), T(-Inf), T(-Inf), zeros(T, d), zeros(T, d)
+            end
+            theta[i] = lo + span * s
+            dth_du[i] = span * s * (one(T) - s)
+            dlj_du[i] = one(T) - T(2) * s
+            lj += log(span) - _log1pexp(-u) - _log1pexp(u)
+        end
+    end
+
+    lp, g_lp = _prior_logpdf_and_grad(prior, Float64.(theta))
+    if !isfinite(lp) || !all(isfinite, g_lp)
+        return T(-Inf), T(-Inf), T(-Inf), theta, zeros(T, d)
+    end
+    ll, g_ll = _smc_eval_grad_helper(ll_fn, grad_fn, theta)
+    if !isfinite(ll) || !all(isfinite, g_ll)
+        return T(-Inf), T(-Inf), T(-Inf), theta, zeros(T, d)
+    end
+    target = phi_temp * ll + T(lp) + lj
+    g_u = Vector{T}(undef, d)
+    @inbounds for i in 1:d
+        g_u[i] = (phi_temp * g_ll[i] + T(g_lp[i])) * dth_du[i] + dlj_du[i]
+    end
+    if !isfinite(target) || !all(isfinite, g_u)
+        return T(-Inf), T(-Inf), T(-Inf), theta, zeros(T, d)
+    end
+    return target, ll, T(lp), theta, g_u
+end
+
+function _smc_mutation_grad!(state::SMCState{T}, phi::T, ll_fn, prior::DSGEPrior{T},
+                             n_mh_steps::Int, rng::AbstractRNG;
+                             mutation::Symbol=:mala,
+                             grad_fn=nothing,
+                             hmc_n_leapfrog::Int=5) where {T<:AbstractFloat}
+    n_params, N = size(state.theta_particles)
+    pt = ParameterTransform(prior.lower, prior.upper)
+
+    # Map current particle cloud into unconstrained space for preconditioned metric
+    w_norm = exp.(state.log_weights .- _logsumexp(state.log_weights))
+    U_cloud = Matrix{T}(undef, n_params, N)
+    @inbounds for j in 1:N
+        th = Vector{T}(@view state.theta_particles[:, j])
+        for i in 1:n_params
+            lo, hi = prior.lower[i], prior.upper[i]
+            span = isfinite(lo) && isfinite(hi) ? (hi - lo) : one(T)
+            margin = T(1e-8) * span
+            isfinite(lo) && th[i] <= lo && (th[i] = lo + margin)
+            isfinite(hi) && th[i] >= hi && (th[i] = hi - margin)
+        end
+        U_cloud[:, j] .= T.(to_unconstrained(pt, th))
+    end
+
+    # Weighted covariance Σ_u in unconstrained space (inverse mass matrix M^{-1})
+    mu_u = zeros(T, n_params)
+    @inbounds for j in 1:N
+        wj = w_norm[j]
+        for i in 1:n_params
+            isfinite(U_cloud[i, j]) && (mu_u[i] += wj * U_cloud[i, j])
+        end
+    end
+    Sigma_u = zeros(T, n_params, n_params)
+    @inbounds for j in 1:N
+        wj = w_norm[j]
+        for p in 1:n_params
+            dp = U_cloud[p, j] - mu_u[p]
+            isfinite(dp) || continue
+            for q in 1:n_params
+                dq = U_cloud[q, j] - mu_u[q]
+                isfinite(dq) && (Sigma_u[p, q] += wj * dp * dq)
+            end
+        end
+    end
+    Sigma_u_sym = T(0.5) .* (Sigma_u .+ Sigma_u')
+    @inbounds for i in 1:n_params
+        Sigma_u_sym[i, i] = max(Sigma_u_sym[i, i], T(1e-6))
+    end
+    L_u = try
+        cholesky(Hermitian(Sigma_u_sym)).L
+    catch
+        LowerTriangular(Matrix{T}(safe_cholesky(Hermitian(Sigma_u_sym + T(1e-6) * I); silent=true)))
+    end
+    Sigma_u_pd = Matrix{T}(L_u * L_u')
+
+    # Step size h adapted via state.c_scale
+    h_step = clamp(T(0.5) * state.c_scale, T(1e-3), T(1.5))
+    particle_seeds = [hash((:grad_mut, mutation, j, rand(rng, UInt64))) for j in 1:N]
+    nw = min(max(Threads.nthreads(), 1), max(N, 1))
+    worker_acc = zeros(Int, nw)
+    worker_prop = zeros(Int, nw)
+
+    let Sigma_u = Sigma_u_pd, L_u = L_u, h_step = h_step, pt = pt,
+        U_cloud = U_cloud, particle_seeds = particle_seeds,
+        worker_acc = worker_acc, worker_prop = worker_prop
+        _with_single_blas_thread() do
+            _parallel_for_worksteal(N; n_workers=nw) do j, w
+                thread_rng = Random.Xoshiro(particle_seeds[j])
+                u_j = Vector{T}(@view U_cloud[:, j])
+                tgt_j, ll_j, lp_j, th_j, g_j = _smc_tempered_unconstrained_eval(
+                    ll_fn, grad_fn, prior, pt, phi, u_j)
+                if !isfinite(tgt_j)
+                    return nothing
+                end
+
+                acc_local = 0
+                prop_local = 0
+
+                for _ in 1:n_mh_steps
+                    if mutation === :mala
+                        # Preconditioned MALA: u* = u + 0.5*h^2 * Σ * g(u) + h * L * z
+                        mu_fwd = u_j .+ (T(0.5) * h_step^2) .* (Sigma_u * g_j)
+                        z = randn(thread_rng, T, n_params)
+                        u_star = mu_fwd .+ h_step .* (L_u * z)
+                        tgt_star, ll_star, lp_star, th_star, g_star = _smc_tempered_unconstrained_eval(
+                            ll_fn, grad_fn, prior, pt, phi, u_star)
+                        prop_local += 1
+                        if isfinite(tgt_star)
+                            mu_rev = u_star .+ (T(0.5) * h_step^2) .* (Sigma_u * g_star)
+                            r_fwd = L_u \ (u_star .- mu_fwd)
+                            r_rev = L_u \ (u_j .- mu_rev)
+                            log_q_fwd = -T(0.5) * dot(r_fwd, r_fwd) / (h_step^2)
+                            log_q_rev = -T(0.5) * dot(r_rev, r_rev) / (h_step^2)
+                            log_alpha = (tgt_star - tgt_j) + (log_q_rev - log_q_fwd)
+                            if isfinite(log_alpha) && log(rand(thread_rng, T)) < log_alpha
+                                u_j, tgt_j, ll_j, lp_j, th_j, g_j = u_star, tgt_star, ll_star, lp_star, th_star, g_star
+                                acc_local += 1
+                            end
+                        end
+                    else  # :hmc
+                        # Preconditioned HMC: p ~ N(0, Σ^{-1}) => p = L_u' \ z, K(p) = 0.5 * p' Σ p
+                        z = randn(thread_rng, T, n_params)
+                        p0 = Vector{T}(UpperTriangular(L_u') \ z)
+                        H0 = -tgt_j + T(0.5) * dot(p0, Sigma_u * p0)
+
+                        u_p = copy(u_j)
+                        p_p = copy(p0)
+                        g_p = copy(g_j)
+                        tgt_p, ll_p, lp_p, th_p = tgt_j, ll_j, lp_j, th_j
+                        ok = true
+                        for _ in 1:hmc_n_leapfrog
+                            p_half = p_p .+ (T(0.5) * h_step) .* g_p
+                            u_p = u_p .+ h_step .* (Sigma_u * p_half)
+                            tgt_p, ll_p, lp_p, th_p, g_p = _smc_tempered_unconstrained_eval(
+                                ll_fn, grad_fn, prior, pt, phi, u_p)
+                            if !isfinite(tgt_p)
+                                ok = false
+                                break
+                            end
+                            p_p = p_half .+ (T(0.5) * h_step) .* g_p
+                        end
+                        prop_local += 1
+                        if ok
+                            H1 = -tgt_p + T(0.5) * dot(p_p, Sigma_u * p_p)
+                            dH = H1 - H0
+                            if isfinite(dH) && dH < T(1000) && log(rand(thread_rng, T)) < -dH
+                                u_j, tgt_j, ll_j, lp_j, th_j, g_j = u_p, tgt_p, ll_p, lp_p, th_p, g_p
+                                acc_local += 1
+                            end
+                        end
+                    end
+                end
+
+                state.theta_particles[:, j] .= th_j
+                state.log_likelihoods[j] = ll_j
+                state.log_priors[j] = lp_j
+                worker_acc[w] += acc_local
+                worker_prop[w] += prop_local
+            end
+        end
+    end
+
+    tp = sum(worker_prop)
+    acc_rate = tp > 0 ? T(sum(worker_acc)) / T(tp) : zero(T)
+    push!(state.acceptance_rates, acc_rate)
+    return nothing
+end
+
+# =============================================================================
 # SMC mutation step
 # =============================================================================
 
 """
-    _smc_mutation!(state, phi, ll_fn, prior, n_mh_steps, rng; n_blocks=1)
+    _smc_mutation!(state, phi, ll_fn, prior, n_mh_steps, rng;
+                   n_blocks=1, block_strategy=:random, fixed_blocks=nothing,
+                   mutation=:rwmh, grad_fn=nothing, hmc_n_leapfrog=5)
 
-Mutate SMC particles via `n_mh_steps` random-walk Metropolis-Hastings steps.
+Mutate SMC particles via `n_mh_steps` Metropolis-Hastings steps (`:rwmh`), or
+gradient-based `:mala` / `:hmc` steps in unconstrained preconditioned space.
 
-When `n_blocks == 1`, proposes full-vector updates `θ* = θ + L * z` where
-`L = cholesky(proposal_cov).L`. When `n_blocks > 1` (and `n_params > 1`), partitions
-parameters into `min(n_blocks, n_params)` randomized blocks per stage with conditional
+When `mutation === :rwmh` and `n_blocks > 1` (or `fixed_blocks` has multiple
+blocks), mutates parameters block-by-block using Cholesky-solved conditional
 covariance proposals `Σ_{b|-b}` (Herbst & Schorfheide 2014 §3.3).
-
-Tracks acceptance rate across all particles, steps, and blocks.
 """
 function _smc_mutation!(state::SMCState{T}, phi::T, ll_fn, prior::DSGEPrior{T},
                          n_mh_steps::Int, rng::AbstractRNG;
-                         n_blocks::Int=1) where {T<:AbstractFloat}
+                         n_blocks::Int=1,
+                         block_strategy::Symbol=:random,
+                         fixed_blocks::Union{Nothing,Vector{Vector{Int}}}=nothing,
+                         mutation::Symbol=:rwmh,
+                         grad_fn=nothing,
+                         hmc_n_leapfrog::Int=5) where {T<:AbstractFloat}
+    mutation in (:rwmh, :mala, :hmc) || throw(ArgumentError(
+        "_smc_mutation!: mutation must be :rwmh, :mala, or :hmc, got :$mutation."))
+    if mutation !== :rwmh
+        return _smc_mutation_grad!(state, phi, ll_fn, prior, n_mh_steps, rng;
+                                   mutation=mutation, grad_fn=grad_fn,
+                                   hmc_n_leapfrog=hmc_n_leapfrog)
+    end
     n_blocks >= 1 || throw(ArgumentError("n_blocks must be >= 1, got $n_blocks"))
     n_params, N = size(state.theta_particles)
-    use_blocking = (n_blocks > 1 && n_params > 1)
+    use_blocking = ((n_blocks > 1 || (fixed_blocks !== nothing && length(fixed_blocks) > 1)) && n_params > 1)
 
-    local L, blocks, block_Ls
-    if use_blocking
-        blocks, block_Ls = _build_block_proposals(state.proposal_cov, n_blocks, rng)
-        L = LowerTriangular(zeros(T, 0, 0))
+    L, blocks, block_Ls = if use_blocking
+        bs, bLs = _build_block_proposals(state.proposal_cov, n_blocks, rng;
+                                         block_strategy=block_strategy,
+                                         fixed_blocks=fixed_blocks)
+        (LowerTriangular(zeros(T, 0, 0)), bs, bLs)
     else
         # Compute Cholesky of proposal covariance
-        L = try
+        L_full = try
             cholesky(Hermitian(state.proposal_cov)).L
         catch
             # Add jitter if not positive definite
             cov_jittered = state.proposal_cov + T(1e-6) * I
             cholesky(Hermitian(cov_jittered)).L
         end
-        blocks = Vector{Vector{Int}}()
-        block_Ls = Vector{LowerTriangular{T,Matrix{T}}}()
+        (L_full, Vector{Vector{Int}}(), Vector{LowerTriangular{T,Matrix{T}}}())
     end
 
     # Pre-generate per-particle seeds BEFORE entering parallel work-stealing loop (#947)
@@ -712,9 +1087,18 @@ function _smc_from_likelihood(ll_fn, param_names::Vector{Symbol},
                               n_smc::Int=500, n_mh_steps::Int=1,
                               ess_target::Real=0.5,
                               n_blocks::Int=1,
+                              block_strategy::Symbol=:random,
+                              fixed_blocks::Union{Nothing,Vector{Vector{Int}}}=nothing,
+                              mutation::Symbol=:rwmh,
+                              grad_fn=nothing,
+                              hmc_n_leapfrog::Int=5,
                               max_stages::Int=500, min_dphi::Real=1e-10,
                               rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     n_blocks >= 1 || throw(ArgumentError("n_blocks must be >= 1, got $n_blocks"))
+    mutation in (:rwmh, :mala, :hmc) || throw(ArgumentError(
+        "_smc_from_likelihood: mutation must be :rwmh, :mala, or :hmc, got :$mutation."))
+    block_strategy in (:random, :partitioned) || throw(ArgumentError(
+        "_smc_from_likelihood: block_strategy must be :random or :partitioned, got :$block_strategy."))
     n_params = length(param_names)
     N = n_smc
 
@@ -853,11 +1237,15 @@ function _smc_from_likelihood(ll_fn, param_names::Vector{Symbol},
         # Update proposal covariance
         _update_proposal_cov!(state)
 
-        # Mutate particles via RWMH (optionally blocked; #951)
-        _smc_mutation!(state, phi_new, ll_fn, prior, n_mh_steps, rng; n_blocks=n_blocks)
+        # Mutate particles via RWMH (optionally blocked/partitioned) or MALA/HMC (#951, #1064, #1067)
+        _smc_mutation!(state, phi_new, ll_fn, prior, n_mh_steps, rng;
+                       n_blocks=n_blocks, block_strategy=block_strategy,
+                       fixed_blocks=fixed_blocks, mutation=mutation,
+                       grad_fn=grad_fn, hmc_n_leapfrog=hmc_n_leapfrog)
 
-        # Adapt proposal scale c_n toward target ~25% acceptance (Herbst & Schorfheide 2014; #951)
-        _adapt_proposal_scale!(state, last(state.acceptance_rates))
+        # Adapt proposal scale c_n toward optimal target acceptance (25% RWMH, 57% MALA, 65% HMC)
+        target_acc_mut = mutation === :mala ? 0.574 : (mutation === :hmc ? 0.65 : 0.25)
+        _adapt_proposal_scale!(state, last(state.acceptance_rates); target_acc=target_acc_mut)
 
         phi = phi_new
     end
@@ -908,6 +1296,11 @@ function _smc_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
                       n_smc::Int=500, n_mh_steps::Int=1,
                       ess_target::Real=0.5,
                       n_blocks::Int=1,
+                      block_strategy::Symbol=:random,
+                      fixed_blocks::Union{Nothing,Vector{Vector{Int}}}=nothing,
+                      mutation::Symbol=:rwmh,
+                      grad_fn=nothing,
+                      hmc_n_leapfrog::Int=5,
                       observables::Vector{Symbol}=spec.endog,
                       measurement_error=nothing,
                       solver::Symbol=:gensys,
@@ -915,19 +1308,51 @@ function _smc_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
                       trends::Union{Nothing,ObservationTrends{T}}=nothing,
                       max_stages::Int=500, min_dphi::Real=1e-10,
                       rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
-    data = Matrix{T}(data)  # convert Adjoint/SubArray to concrete Matrix
+    data_m = Matrix{T}(data)  # convert Adjoint/SubArray to concrete Matrix (immutable binding)
 
     # Build likelihood function (tracking failed/total likelihood evaluations)
     lik_failures = Threads.Atomic{Int}(0)
     lik_evals = Threads.Atomic{Int}(0)
-    ll_fn = _build_likelihood_fn(spec, param_names, data, observables,
+    ll_fn = _build_likelihood_fn(spec, param_names, data_m, observables,
                                   measurement_error, solver, solver_kwargs;
                                   trends=trends,
                                   failures=lik_failures, evals=lik_evals)
 
+    eff_grad_fn = if grad_fn !== nothing
+        grad_fn
+    elseif mutation !== :rwmh && _can_use_compiled_kernel(spec) && !spec.linear &&
+           trends === nothing && solver in (:gensys, :klein, :blanchard_kahn)
+        let spec = spec, param_names = param_names, data_m = data_m,
+            observables = observables, measurement_error = measurement_error,
+            solver = solver, solver_kwargs = solver_kwargs, trends = trends,
+            ll_fn = ll_fn, lik_evals = lik_evals, lik_failures = lik_failures,
+            n_p = length(param_names)
+            th -> begin
+                ll_g, g_v = _compiled_spec_adjoint_gradient(spec, param_names, th, data_m, observables,
+                                                            measurement_error, solver, solver_kwargs;
+                                                            trends=trends)
+                if isfinite(ll_g) && length(g_v) == n_p && all(isfinite, g_v)
+                    Threads.atomic_add!(lik_evals, 1)
+                    return ll_g, g_v
+                elseif ll_g == T(-Inf)
+                    Threads.atomic_add!(lik_evals, 1)
+                    Threads.atomic_add!(lik_failures, 1)
+                    return T(-Inf), zeros(T, n_p)
+                end
+                return _smc_eval_grad_helper(ll_fn, nothing, th)
+            end
+        end
+    else
+        nothing
+    end
+
     state = _smc_from_likelihood(ll_fn, param_names, prior, theta0;
                                  n_smc=n_smc, n_mh_steps=n_mh_steps,
                                  ess_target=ess_target, n_blocks=n_blocks,
+                                 block_strategy=block_strategy,
+                                 fixed_blocks=fixed_blocks,
+                                 mutation=mutation, grad_fn=eff_grad_fn,
+                                 hmc_n_leapfrog=hmc_n_leapfrog,
                                  max_stages=max_stages,
                                  min_dphi=min_dphi, rng=rng)
     state.n_lik_failures = lik_failures[]
@@ -1005,6 +1430,7 @@ function _mh_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
                      solver::Symbol=:gensys,
                      solver_kwargs::NamedTuple=NamedTuple(),
                      trends::Union{Nothing,ObservationTrends{T}}=nothing,
+                     ll_fn_override=nothing,
                      rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     data = Matrix{T}(data)  # convert Adjoint/SubArray to concrete Matrix
     n_params = length(param_names)
@@ -1012,7 +1438,8 @@ function _mh_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
     # Build likelihood function (tracking failed/total likelihood evaluations)
     lik_failures = Threads.Atomic{Int}(0)
     lik_evals = Threads.Atomic{Int}(0)
-    ll_fn = _build_likelihood_fn(spec, param_names, data, observables,
+    ll_fn = ll_fn_override !== nothing ? ll_fn_override :
+            _build_likelihood_fn(spec, param_names, data, observables,
                                   measurement_error, solver, solver_kwargs;
                                   trends=trends,
                                   failures=lik_failures, evals=lik_evals)
@@ -1223,7 +1650,8 @@ function _pf_estimator_variance(spec::_CompiledSpec{T}, param_names::Vector{Symb
         theta_particles::AbstractMatrix{T}, observables::Vector{Symbol},
         measurement_error, solver::Symbol, solver_kwargs::NamedTuple,
         pool::Vector{PFWorkspace{T}}, data::Matrix{T}, T_obs::Int,
-        rng::AbstractRNG; n_probe::Int=8, n_rep::Int=2) where {T<:AbstractFloat}
+        rng::AbstractRNG; n_probe::Int=8, n_rep::Int=2,
+        filter::Symbol=:bootstrap) where {T<:AbstractFloat}
     N = size(theta_particles, 2)
     n_probe = min(n_probe, N)
     (n_probe < 1 || n_rep < 2) && return zero(T)
@@ -1250,7 +1678,8 @@ function _pf_estimator_variance(spec::_CompiledSpec{T}, param_names::Vector{Symb
             theta_i = Vector{T}(theta_particles[:, i])
             rr = Random.Xoshiro(probe_seeds[pi, r])
             ll_mat[pi, r] = _solve_and_run_pf(spec, param_names, theta_i, observables,
-                measurement_error, solver, solver_kwargs, pool[w], data, T_obs, rr)
+                measurement_error, solver, solver_kwargs, pool[w], data, T_obs, rr;
+                filter=filter)
         end
     end
 
@@ -1280,6 +1709,7 @@ function _exchange_step!(state::SMCState{T}, spec::_CompiledSpec{T},
         solutions::Union{Nothing,Vector{Any}}=nothing,
         ll_cheap::Union{Nothing,Vector{T}}=nothing,
         screen_pool::Vector{PFWorkspace{T}}=PFWorkspace{T}[],
+        filter::Symbol=:bootstrap,
         failures::Threads.Atomic{Int}=Threads.Atomic{Int}(0),
         evals::Threads.Atomic{Int}=Threads.Atomic{Int}(0)) where {T<:AbstractFloat}
     N = size(state.theta_particles, 2)
@@ -1305,7 +1735,7 @@ function _exchange_step!(state::SMCState{T}, spec::_CompiledSpec{T},
                     ll_cheap[j] = T(-Inf)
                 else
                     ll_j = _run_pf_on_state_space(ss_j, pool[w], data, T_obs, rr;
-                                                  store_trajectory=false)
+                                                  store_trajectory=false, filter=filter)
                     if !isfinite(ll_j)
                         Threads.atomic_add!(failures, 1)
                         ll_j = T(-Inf)
@@ -1322,7 +1752,7 @@ function _exchange_step!(state::SMCState{T}, spec::_CompiledSpec{T},
                 ll_new[j] = _solve_and_run_pf(spec, param_names,
                     theta_j, observables, measurement_error,
                     solver, solver_kwargs, pool[w], data, T_obs, rr;
-                    failures=failures, evals=evals)
+                    filter=filter, failures=failures, evals=evals)
             end
         end
     end
@@ -1421,7 +1851,8 @@ function _solve_and_build_state_space(spec::_CompiledSpec{T}, param_names::Vecto
         if sol isa PerturbationSolution
             ss = _build_nonlinear_state_space(sol, Z, d_vec, H_mat)
         elseif sol isa ProjectionSolution
-            ss = _build_projection_state_space(sol, Z, d_vec, H_mat)
+            # ProjectionStateSpace particles already carry steady_state in levels
+            ss = _build_projection_state_space(sol, Z, zeros(T, length(observables)), H_mat)
         else
             ss = _build_state_space(sol, Z, d_vec, H_mat)
         end
@@ -1444,9 +1875,14 @@ Returns the log-likelihood `T` (or `T(-Inf)` if non-finite or on benign numeric 
 function _run_pf_on_state_space(ss, ws::PFWorkspace{T}, data::Matrix{T},
                                 T_obs::Int, rng::AbstractRNG;
                                 use_csmc::Bool=false,
-                                store_trajectory::Bool=false) where {T<:AbstractFloat}
+                                store_trajectory::Bool=false,
+                                filter::Symbol=:bootstrap) where {T<:AbstractFloat}
     try
-        ll = if use_csmc
+        ll = if filter === :tpf
+            N_p = size(ws.particles, 2)
+            tempered_particle_filter_loglik(ss, data;
+                filter=TemperedParticleFilter(n_particles=N_p), rng=rng)
+        elseif use_csmc
             _conditional_smc!(ws, ss, data, T_obs; rng=rng)
         else
             _bootstrap_particle_filter!(ws, ss, data, T_obs;
@@ -1485,6 +1921,7 @@ function _solve_and_run_pf(spec::_CompiledSpec{T}, param_names::Vector{Symbol},
                             use_csmc::Bool=false,
                             store_trajectory::Bool=false,
                             return_solution::Bool=false,
+                            filter::Symbol=:bootstrap,
                             failures::Threads.Atomic{Int}=Threads.Atomic{Int}(0),
                             evals::Threads.Atomic{Int}=Threads.Atomic{Int}(0)) where {T<:AbstractFloat}
     fail = return_solution ? (T(-Inf), nothing) : T(-Inf)
@@ -1496,7 +1933,8 @@ function _solve_and_run_pf(spec::_CompiledSpec{T}, param_names::Vector{Symbol},
         return fail
     end
     ll = _run_pf_on_state_space(ss, ws, data, T_obs, rng;
-                                use_csmc=use_csmc, store_trajectory=store_trajectory)
+                                use_csmc=use_csmc, store_trajectory=store_trajectory,
+                                filter=filter)
     if !isfinite(ll)
         Threads.atomic_add!(failures, 1)
         ll = T(-Inf)
@@ -1534,16 +1972,19 @@ function _build_pf_likelihood_fn(spec::_CompiledSpec{T}, param_names::Vector{Sym
                                    measurement_error, solver::Symbol,
                                    solver_kwargs::NamedTuple,
                                    n_particles::Int;
+                                   store_trajectory::Bool=false,
+                                   filter::Symbol=:bootstrap,
                                    failures::Threads.Atomic{Int}=Threads.Atomic{Int}(0),
                                    evals::Threads.Atomic{Int}=Threads.Atomic{Int}(0)) where {T<:AbstractFloat}
-    data = Matrix{T}(data)
-    T_obs = size(data, 2)
+    data_m = Matrix{T}(data)
+    T_obs = size(data_m, 2)
 
     function pf_ll_fn(theta::Vector{T}, ws::PFWorkspace{T}, rng::AbstractRNG)
         return _solve_and_run_pf(spec, param_names, theta, observables,
                                   measurement_error, solver, solver_kwargs,
-                                  ws, data, T_obs, rng;
-                                  store_trajectory=true,
+                                  ws, data_m, T_obs, rng;
+                                  store_trajectory=store_trajectory,
+                                  filter=filter,
                                   failures=failures, evals=evals)
     end
 
@@ -1573,18 +2014,21 @@ function _smc2_init_likelihoods!(log_likelihoods::Vector{T}, solutions::Vector{A
         ll_cheap::Union{Nothing,Vector{T}}=nothing,
         screen_pool::Vector{PFWorkspace{T}}=PFWorkspace{T}[],
         screen_seeds::Union{Nothing,AbstractVector{<:Integer}}=nothing,
+        kalman_screen_fn=nothing,
+        filter::Symbol=:bootstrap,
         failures::Threads.Atomic{Int}=Threads.Atomic{Int}(0),
         evals::Threads.Atomic{Int}=Threads.Atomic{Int}(0)) where {T<:AbstractFloat}
     N = size(theta_particles, 2)
     nw = min(length(pool), max(N, 1))
-    do_screen = (ll_cheap !== nothing && !isempty(screen_pool) && screen_seeds !== nothing)
+    do_pf_screen = (ll_cheap !== nothing && !isempty(screen_pool) && screen_seeds !== nothing)
+    do_kalman_screen = (ll_cheap !== nothing && kalman_screen_fn !== nothing)
     _with_single_blas_thread() do
         _parallel_for_worksteal(N; n_workers=nw) do j, w
             ws = pool[w]
             thread_rng = Random.Xoshiro(seeds[j])
             theta_j = Vector{T}(theta_particles[:, j])
-            if do_screen
-                # Single-solve Stage 0 initialization for delayed acceptance (#951):
+            if do_pf_screen
+                # Single-solve Stage 0 initialization for PF delayed acceptance (#951):
                 # solve DSGE and build state space once, then run both full & screening PF.
                 Threads.atomic_add!(evals, 1)
                 ss_j, sol_j = _solve_and_build_state_space(spec, param_names, theta_j,
@@ -1595,7 +2039,7 @@ function _smc2_init_likelihoods!(log_likelihoods::Vector{T}, solutions::Vector{A
                     ll_cheap[j] = T(-Inf)
                 else
                     ll_j = _run_pf_on_state_space(ss_j, ws, data, T_obs, thread_rng;
-                                                  store_trajectory=true)
+                                                  store_trajectory=false, filter=filter)
                     if !isfinite(ll_j)
                         Threads.atomic_add!(failures, 1)
                         ll_j = T(-Inf)
@@ -1612,14 +2056,20 @@ function _smc2_init_likelihoods!(log_likelihoods::Vector{T}, solutions::Vector{A
                 ll_j, sol_j = _solve_and_run_pf(spec, param_names, theta_j, observables,
                     measurement_error, solver, solver_kwargs,
                     ws, data, T_obs, thread_rng;
-                    store_trajectory=true, return_solution=true,
+                    store_trajectory=false, return_solution=true, filter=filter,
                     failures=failures, evals=evals)
                 log_likelihoods[j] = ll_j
                 if sol_j isa ProjectionSolution
                     solutions[j] = sol_j
                 end
+                if do_kalman_screen
+                    ll_cheap[j] = kalman_screen_fn(theta_j)
+                end
             else
                 log_likelihoods[j] = pf_ll_fn(theta_j, ws, thread_rng)
+                if do_kalman_screen
+                    ll_cheap[j] = kalman_screen_fn(theta_j)
+                end
             end
         end
     end
@@ -1689,25 +2139,38 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
                        n_smc::Int=200, n_particles::Int=100,
                        n_mh_steps::Int=1, ess_target::Real=0.5,
                        n_blocks::Int=1,
+                       block_strategy::Symbol=:random,
+                       fixed_blocks::Union{Nothing,Vector{Vector{Int}}}=nothing,
                        observables::Vector{Symbol}=spec.endog,
                        measurement_error=nothing,
                        solver::Symbol=:gensys,
                        solver_kwargs::NamedTuple=NamedTuple(),
-                       delayed_acceptance::Bool=false,
+                       delayed_acceptance::Union{Bool,Symbol}=false,
+                       screen_method::Symbol=:pf,
                        n_screen::Union{Nothing,Int}=nothing,
+                       filter::Symbol=:bootstrap,
                        max_stages::Int=500, min_dphi::Real=1e-10,
                        rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     n_blocks >= 1 || throw(ArgumentError("n_blocks must be >= 1, got $n_blocks"))
     if n_screen !== nothing && n_screen < 1
         throw(ArgumentError("n_screen must be >= 1, got $n_screen"))
     end
+    (delayed_acceptance isa Bool || delayed_acceptance in (:pf, :kalman)) || throw(ArgumentError(
+        "_smc2_sample: delayed_acceptance must be Bool, :pf, or :kalman, got :$delayed_acceptance."))
+    screen_method in (:pf, :kalman) || throw(ArgumentError(
+        "_smc2_sample: screen_method must be :pf or :kalman, got :$screen_method."))
+    filter in (:bootstrap, :tpf) || throw(ArgumentError(
+        "_smc2_sample: filter must be :bootstrap or :tpf, got :$filter."))
     if measurement_error === nothing || (measurement_error isa AbstractVector && any(x -> x <= 0, measurement_error))
         throw(ArgumentError(
             "_smc2_sample: particle filter requires strictly positive measurement_error " *
             "(H must be positive definite even when n_obs <= n_exog); pass measurement_error=:auto " *
             "or a positive SD vector."))
     end
-    n_screen_eff = delayed_acceptance ? _resolve_n_screen(n_screen, n_particles) : 0
+    da_enabled = (delayed_acceptance === true) || (delayed_acceptance === :pf) || (delayed_acceptance === :kalman)
+    use_kalman_screen = (delayed_acceptance === :kalman) || (delayed_acceptance === true && screen_method === :kalman)
+    use_pf_screen = da_enabled && !use_kalman_screen
+    n_screen_eff = use_pf_screen ? _resolve_n_screen(n_screen, n_particles) : 0
     data = Matrix{T}(data)
     n_params = length(param_names)
     N = n_smc
@@ -1775,28 +2238,40 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
     lik_evals = Threads.Atomic{Int}(0)
     pf_ll_fn = _build_pf_likelihood_fn(spec, param_names, data, observables,
                                         measurement_error, solver, eff_solver_kwargs, N_x;
+                                        store_trajectory=false, filter=filter,
                                         failures=lik_failures, evals=lik_evals)
 
-    # Create workspace pool (one per thread for parallelism)
+    # 1st-order linear Kalman surrogate for Stage-1 delayed acceptance (#1064):
+    # screens proposals BEFORE paying for the nonlinear solve or PF.
+    kalman_screen_fn = if use_kalman_screen
+        _build_likelihood_fn(spec, param_names, data, observables,
+                             measurement_error, :gensys, NamedTuple())
+    else
+        nothing
+    end
+
+    # Create compressed workspace pool (one per thread; T_obs=0 omits dead CSMC trajectory buffers; #1064)
     n_pool = max(Threads.nthreads(), 1)
     pool = [_allocate_pf_workspace(T, n_states, n_obs, n_shocks, N_x;
-                                    nv=pf_nv, nx=pf_nx, order=pf_order, T_obs=T_obs,
+                                    nv=pf_nv, nx=pf_nx, order=pf_order, T_obs=0,
                                     proj_nx=pf_proj_nx, proj_n_basis=pf_proj_n_basis,
                                     proj_max_degree=pf_proj_max_degree,
-                                    proj_n_vars=pf_proj_n_vars)
+                                    proj_n_vars=pf_proj_n_vars,
+                                    compressed=true)
             for _ in 1:n_pool]
 
     # Per-particle solution cache for warm-starting (projection/PFI only)
     solutions = Vector{Any}(undef, N)
     fill!(solutions, nothing)
 
-    # Delayed acceptance: screening workspace pool + cheap log-likelihoods
-    screen_pool = if delayed_acceptance
+    # Delayed acceptance: PF screening workspace pool (empty under Kalman screening) + cheap log-likelihoods
+    screen_pool = if use_pf_screen
         [_allocate_pf_workspace(T, n_states, n_obs, n_shocks, n_screen_eff;
-                                nv=pf_nv, nx=pf_nx, order=pf_order, T_obs=T_obs,
+                                nv=pf_nv, nx=pf_nx, order=pf_order, T_obs=0,
                                 proj_nx=pf_proj_nx, proj_n_basis=pf_proj_n_basis,
                                 proj_max_degree=pf_proj_max_degree,
-                                proj_n_vars=pf_proj_n_vars)
+                                proj_n_vars=pf_proj_n_vars,
+                                compressed=true)
          for _ in 1:n_pool]
     else
         PFWorkspace{T}[]
@@ -1838,13 +2313,14 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
     # — are bit-identical to the old serial loop and independent of thread count.
     log_likelihoods = fill(T(-Inf), N)
     init_seeds = UInt64[hash((j, rand(rng, UInt64))) for j in 1:N]
-    screen_seeds = delayed_acceptance ?
+    screen_seeds = use_pf_screen ?
         UInt64[hash((j, UInt64(0xDA), rand(rng, UInt64))) for j in 1:N] : nothing
     _smc2_init_likelihoods!(log_likelihoods, solutions, theta_particles, spec,
         param_names, observables, measurement_error, solver, eff_solver_kwargs, pf_ll_fn,
         pool, data, T_obs, init_seeds;
-        ll_cheap=(delayed_acceptance ? ll_cheap : nothing),
+        ll_cheap=(da_enabled ? ll_cheap : nothing),
         screen_pool=screen_pool, screen_seeds=screen_seeds,
+        kalman_screen_fn=kalman_screen_fn, filter=filter,
         failures=lik_failures, evals=lik_evals)
 
     if all(!isfinite, log_likelihoods)
@@ -1945,21 +2421,21 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
         # Update proposal covariance
         _update_proposal_cov!(state)
 
-        # --- SMC² Mutation: PMMH / single-solve delayed acceptance (optionally blocked; #951) ---
-        use_blocking = (n_blocks > 1 && n_params > 1)
-        local L, blocks, block_Ls
-        if use_blocking
-            blocks, block_Ls = _build_block_proposals(state.proposal_cov, n_blocks, rng)
-            L = LowerTriangular(zeros(T, 0, 0))
+        # --- SMC² Mutation: PMMH / two-stage delayed acceptance (optionally blocked; #951, #1064) ---
+        use_blocking = ((n_blocks > 1 || (fixed_blocks !== nothing && length(fixed_blocks) > 1)) && n_params > 1)
+        L_stage, blocks_stage, block_Ls_stage = if use_blocking
+            bs, bLs = _build_block_proposals(state.proposal_cov, n_blocks, rng;
+                                             block_strategy=block_strategy,
+                                             fixed_blocks=fixed_blocks)
+            (LowerTriangular(zeros(T, 0, 0)), bs, bLs)
         else
-            L = try
+            L_full = try
                 cholesky(Hermitian(state.proposal_cov)).L
             catch
                 cov_jittered = state.proposal_cov + T(1e-6) * I
                 cholesky(Hermitian(cov_jittered)).L
             end
-            blocks = Vector{Vector{Int}}()
-            block_Ls = Vector{LowerTriangular{T,Matrix{T}}}()
+            (L_full, Vector{Vector{Int}}(), Vector{LowerTriangular{T,Matrix{T}}}())
         end
 
         # Pre-generate per-particle seeds BEFORE entering parallel work-stealing loop
@@ -1970,79 +2446,172 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
         # zero static-chunk stragglers, and per-worker local acc/prop counters reduced once.
         nw_mut = min(n_pool, max(N, 1))
 
-        function _eval_smc2_proposal(theta_star::Vector{T}, theta_j::Vector{T},
-                                     ll_j::T, lp_j::T, j::Int,
-                                     ws::PFWorkspace{T}, ws_screen::PFWorkspace{T},
-                                     thread_rng::AbstractRNG)
-            lp_star = _log_prior(theta_star, prior)
-            if lp_star == T(-Inf)
-                return false, false, theta_j, ll_j, lp_j
-            end
-
-            mh_solver_kwargs = if solver in (:projection, :pfi) && solutions[j] isa ProjectionSolution
-                merge(eff_solver_kwargs, (initial_coeffs=solutions[j].coefficients,))
-            else
-                eff_solver_kwargs
-            end
-
-            if delayed_acceptance
-                # Single-solve delayed acceptance (#951): solve DSGE & build state space AT MOST ONCE,
-                # reusing ss_star for both Stage 1 (ws_screen) and Stage 2 (ws) (or ll_cheap refresh).
-                ss_star, sol_star = _solve_and_build_state_space(
-                    spec, param_names, theta_star, observables, measurement_error,
-                    solver, mh_solver_kwargs)
-                if ss_star === nothing
-                    if !isfinite(ll_cheap[j])
-                        Threads.atomic_add!(lik_evals, 1)
-                        Threads.atomic_add!(lik_failures, 1)
-                    end
+        _run_pmmh_pass! = let L = L_stage, blocks = blocks_stage, block_Ls = block_Ls_stage,
+                              use_blocking = use_blocking, phi_new = phi_new,
+                              nw_mut = nw_mut, use_kalman_screen = use_kalman_screen,
+                              use_pf_screen = use_pf_screen, kalman_screen_fn = kalman_screen_fn,
+                              eff_solver_kwargs = eff_solver_kwargs, filter = filter,
+                              data = data, T_obs = T_obs, n_params = n_params, N = N,
+                              spec = spec, param_names = param_names, prior = prior,
+                              observables = observables, measurement_error = measurement_error,
+                              solver = solver, n_mh_steps = n_mh_steps,
+                              pool = pool, screen_pool = screen_pool,
+                              solutions = solutions, ll_cheap = ll_cheap,
+                              state = state, lik_failures = lik_failures, lik_evals = lik_evals
+            function _eval_smc2_proposal(theta_star::Vector{T}, theta_j::Vector{T},
+                                         ll_j::T, lp_j::T, j::Int,
+                                         ws::PFWorkspace{T}, ws_screen::PFWorkspace{T},
+                                         thread_rng::AbstractRNG)
+                lp_star = _log_prior(theta_star, prior)
+                if lp_star == T(-Inf)
                     return false, false, theta_j, ll_j, lp_j
                 end
 
-                if isfinite(ll_cheap[j])
-                    # Stage 1: cheap screening PF on ss_star
-                    ll_cheap_star = _run_pf_on_state_space(
-                        ss_star, ws_screen, data, T_obs, thread_rng;
-                        use_csmc=false, store_trajectory=false)
+                mh_solver_kwargs = if solver in (:projection, :pfi) && solutions[j] isa ProjectionSolution
+                    merge(eff_solver_kwargs, (initial_coeffs=solutions[j].coefficients,))
+                else
+                    eff_solver_kwargs
+                end
+
+                if use_kalman_screen
+                    # 1st-order Kalman Stage-1 delayed acceptance (#1064):
+                    # evaluate fast 1st-order Kalman surrogate BEFORE solving the nonlinear DSGE or running PF!
+                    ll_cheap_star = kalman_screen_fn(theta_star)
                     if !isfinite(ll_cheap_star)
                         return false, false, theta_j, ll_j, lp_j
                     end
+                    if isfinite(ll_cheap[j])
+                        log_alpha_1 = (phi_new * ll_cheap_star + lp_star) -
+                                      (phi_new * ll_cheap[j] + lp_j)
+                        if log(rand(thread_rng, T)) >= log_alpha_1
+                            # Stage-1 rejection: skipped BOTH nonlinear solve AND particle filter!
+                            return false, false, theta_j, ll_j, lp_j
+                        end
 
-                    log_alpha_1 = (phi_new * ll_cheap_star + lp_star) -
-                                  (phi_new * ll_cheap[j] + lp_j)
-                    if log(rand(thread_rng, T)) >= log_alpha_1
+                        # Stage 2: authoritative nonlinear solve + PF
+                        ll_star, sol_star = _solve_and_run_pf(
+                            spec, param_names, theta_star, observables, measurement_error,
+                            solver, mh_solver_kwargs, ws, data, T_obs, thread_rng;
+                            use_csmc=false, store_trajectory=false, return_solution=true,
+                            filter=filter, failures=lik_failures, evals=lik_evals)
+                        if !isfinite(ll_star)
+                            return false, true, theta_j, ll_j, lp_j
+                        end
+                        log_alpha_2 = isfinite(ll_j) ?
+                            (phi_new * (ll_star - ll_cheap_star) - phi_new * (ll_j - ll_cheap[j])) :
+                            T(Inf)
+                        if log(rand(thread_rng, T)) < log_alpha_2
+                            ll_cheap[j] = ll_cheap_star
+                            if sol_star isa ProjectionSolution
+                                solutions[j] = sol_star
+                            end
+                            return true, true, theta_star, ll_star, lp_star
+                        end
+                        return false, true, theta_j, ll_j, lp_j
+                    else
+                        ll_star, sol_star = _solve_and_run_pf(
+                            spec, param_names, theta_star, observables, measurement_error,
+                            solver, mh_solver_kwargs, ws, data, T_obs, thread_rng;
+                            use_csmc=false, store_trajectory=false, return_solution=true,
+                            filter=filter, failures=lik_failures, evals=lik_evals)
+                        if !isfinite(ll_star)
+                            return false, true, theta_j, ll_j, lp_j
+                        end
+                        log_alpha = isfinite(ll_j) ?
+                            ((phi_new * ll_star + lp_star) - (phi_new * ll_j + lp_j)) :
+                            T(Inf)
+                        if log(rand(thread_rng, T)) < log_alpha
+                            ll_cheap[j] = ll_cheap_star
+                            if sol_star isa ProjectionSolution
+                                solutions[j] = sol_star
+                            end
+                            return true, true, theta_star, ll_star, lp_star
+                        end
+                        return false, true, theta_j, ll_j, lp_j
+                    end
+                elseif use_pf_screen
+                    # Single-solve PF delayed acceptance (#951): solve DSGE & build state space AT MOST ONCE,
+                    # reusing ss_star for both Stage 1 (ws_screen) and Stage 2 (ws) (or ll_cheap refresh).
+                    ss_star, sol_star = _solve_and_build_state_space(
+                        spec, param_names, theta_star, observables, measurement_error,
+                        solver, mh_solver_kwargs)
+                    if ss_star === nothing
+                        if !isfinite(ll_cheap[j])
+                            Threads.atomic_add!(lik_evals, 1)
+                            Threads.atomic_add!(lik_failures, 1)
+                        end
                         return false, false, theta_j, ll_j, lp_j
                     end
 
-                    # Stage 2: authoritative PF on the EXACT SAME ss_star (zero second solve)
-                    Threads.atomic_add!(lik_evals, 1)
-                    ll_star = _run_pf_on_state_space(
-                        ss_star, ws, data, T_obs, thread_rng;
-                        use_csmc=false, store_trajectory=false)
-                    if !isfinite(ll_star)
-                        Threads.atomic_add!(lik_failures, 1)
+                    if isfinite(ll_cheap[j])
+                        # Stage 1: cheap screening PF on ss_star
+                        ll_cheap_star = _run_pf_on_state_space(
+                            ss_star, ws_screen, data, T_obs, thread_rng;
+                            use_csmc=false, store_trajectory=false)
+                        if !isfinite(ll_cheap_star)
+                            return false, false, theta_j, ll_j, lp_j
+                        end
+
+                        log_alpha_1 = (phi_new * ll_cheap_star + lp_star) -
+                                      (phi_new * ll_cheap[j] + lp_j)
+                        if log(rand(thread_rng, T)) >= log_alpha_1
+                            return false, false, theta_j, ll_j, lp_j
+                        end
+
+                        # Stage 2: authoritative PF on the EXACT SAME ss_star (zero second solve)
+                        Threads.atomic_add!(lik_evals, 1)
+                        ll_star = _run_pf_on_state_space(
+                            ss_star, ws, data, T_obs, thread_rng;
+                            use_csmc=false, store_trajectory=false, filter=filter)
+                        if !isfinite(ll_star)
+                            Threads.atomic_add!(lik_failures, 1)
+                            return false, true, theta_j, ll_j, lp_j
+                        end
+
+                        log_alpha_2 = isfinite(ll_j) ?
+                            (phi_new * (ll_star - ll_cheap_star) - phi_new * (ll_j - ll_cheap[j])) :
+                            T(Inf)
+                        if log(rand(thread_rng, T)) < log_alpha_2
+                            ll_cheap[j] = ll_cheap_star
+                            if sol_star isa ProjectionSolution
+                                solutions[j] = sol_star
+                            end
+                            return true, true, theta_star, ll_star, lp_star
+                        end
+                        return false, true, theta_j, ll_j, lp_j
+                    else
+                        # Fallback when incumbent ll_cheap[j] == -Inf (#950): single-stage PMMH + refresh ll_cheap
+                        Threads.atomic_add!(lik_evals, 1)
+                        ll_star = _run_pf_on_state_space(
+                            ss_star, ws, data, T_obs, thread_rng;
+                            use_csmc=false, store_trajectory=false, filter=filter)
+                        if !isfinite(ll_star)
+                            Threads.atomic_add!(lik_failures, 1)
+                            return false, true, theta_j, ll_j, lp_j
+                        end
+
+                        log_alpha = isfinite(ll_j) ?
+                            ((phi_new * ll_star + lp_star) - (phi_new * ll_j + lp_j)) :
+                            T(Inf)
+                        if log(rand(thread_rng, T)) < log_alpha
+                            if sol_star isa ProjectionSolution
+                                solutions[j] = sol_star
+                            end
+                            ll_cheap[j] = _run_pf_on_state_space(
+                                ss_star, ws_screen, data, T_obs, thread_rng;
+                                use_csmc=false, store_trajectory=false)
+                            return true, true, theta_star, ll_star, lp_star
+                        end
                         return false, true, theta_j, ll_j, lp_j
                     end
-
-                    log_alpha_2 = isfinite(ll_j) ?
-                        (phi_new * (ll_star - ll_cheap_star) - phi_new * (ll_j - ll_cheap[j])) :
-                        T(Inf)
-                    if log(rand(thread_rng, T)) < log_alpha_2
-                        ll_cheap[j] = ll_cheap_star
-                        if sol_star isa ProjectionSolution
-                            solutions[j] = sol_star
-                        end
-                        return true, true, theta_star, ll_star, lp_star
-                    end
-                    return false, true, theta_j, ll_j, lp_j
                 else
-                    # Fallback when incumbent ll_cheap[j] == -Inf (#950): single-stage PMMH + refresh ll_cheap
-                    Threads.atomic_add!(lik_evals, 1)
-                    ll_star = _run_pf_on_state_space(
-                        ss_star, ws, data, T_obs, thread_rng;
-                        use_csmc=false, store_trajectory=false)
-                    if !isfinite(ll_star)
-                        Threads.atomic_add!(lik_failures, 1)
+                    # Standard single-stage PMMH
+                    ll_star, sol_star = _solve_and_run_pf(
+                        spec, param_names, theta_star, observables, measurement_error,
+                        solver, mh_solver_kwargs, ws, data, T_obs, thread_rng;
+                        use_csmc=false, store_trajectory=false, return_solution=true,
+                        filter=filter, failures=lik_failures, evals=lik_evals)
+                    if ll_star == T(-Inf)
                         return false, true, theta_j, ll_j, lp_j
                     end
 
@@ -2053,93 +2622,69 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
                         if sol_star isa ProjectionSolution
                             solutions[j] = sol_star
                         end
-                        ll_cheap[j] = _run_pf_on_state_space(
-                            ss_star, ws_screen, data, T_obs, thread_rng;
-                            use_csmc=false, store_trajectory=false)
                         return true, true, theta_star, ll_star, lp_star
                     end
                     return false, true, theta_j, ll_j, lp_j
                 end
-            else
-                # Standard single-stage PMMH
-                ll_star, sol_star = _solve_and_run_pf(
-                    spec, param_names, theta_star, observables, measurement_error,
-                    solver, mh_solver_kwargs, ws, data, T_obs, thread_rng;
-                    use_csmc=false, return_solution=true,
-                    failures=lik_failures, evals=lik_evals)
-                if ll_star == T(-Inf)
-                    return false, true, theta_j, ll_j, lp_j
-                end
-
-                log_alpha = isfinite(ll_j) ?
-                    ((phi_new * ll_star + lp_star) - (phi_new * ll_j + lp_j)) :
-                    T(Inf)
-                if log(rand(thread_rng, T)) < log_alpha
-                    if sol_star isa ProjectionSolution
-                        solutions[j] = sol_star
-                    end
-                    return true, true, theta_star, ll_star, lp_star
-                end
-                return false, true, theta_j, ll_j, lp_j
             end
-        end
 
-        function _run_pmmh_pass!(seeds_pass::Vector{UInt64})
-            w_acc = zeros(Int, nw_mut)
-            w_prop = zeros(Int, nw_mut)
-            w_s2 = zeros(Int, nw_mut)
-            _with_single_blas_thread() do
-                _parallel_for_worksteal(N; n_workers=nw_mut) do j, w
-                    ws = pool[w]
-                    ws_screen = delayed_acceptance ? screen_pool[w] : ws
-                    thread_rng = Random.Xoshiro(seeds_pass[j])
+            function(seeds_pass::Vector{UInt64})
+                w_acc = zeros(Int, nw_mut)
+                w_prop = zeros(Int, nw_mut)
+                w_s2 = zeros(Int, nw_mut)
+                _with_single_blas_thread() do
+                    _parallel_for_worksteal(N; n_workers=nw_mut) do j, w
+                        ws = pool[w]
+                        ws_screen = use_pf_screen ? screen_pool[w] : ws
+                        thread_rng = Random.Xoshiro(seeds_pass[j])
 
-                    theta_j = state.theta_particles[:, j]
-                    ll_j = state.log_likelihoods[j]   # incumbent unbiased PF estimate (PMMH)
-                    lp_j = state.log_priors[j]
-                    acc_local = 0
-                    prop_local = 0
-                    s2_local = 0
+                        theta_j = state.theta_particles[:, j]
+                        ll_j = state.log_likelihoods[j]   # incumbent unbiased PF estimate (PMMH)
+                        lp_j = state.log_priors[j]
+                        acc_local = 0
+                        prop_local = 0
+                        s2_local = 0
 
-                    for _ in 1:n_mh_steps
-                        if use_blocking
-                            for b in eachindex(blocks)
-                                I_b = blocks[b]
-                                L_b = block_Ls[b]
-                                z_b = randn(thread_rng, T, length(I_b))
-                                step_b = L_b * z_b
-                                theta_star = copy(theta_j)
-                                @inbounds for m in eachindex(I_b)
-                                    theta_star[I_b[m]] += step_b[m]
+                        for _ in 1:n_mh_steps
+                            if use_blocking
+                                for b in eachindex(blocks)
+                                    I_b = blocks[b]
+                                    L_b = block_Ls[b]
+                                    z_b = randn(thread_rng, T, length(I_b))
+                                    step_b = L_b * z_b
+                                    theta_star = copy(theta_j)
+                                    @inbounds for m in eachindex(I_b)
+                                        theta_star[I_b[m]] += step_b[m]
+                                    end
+                                    accepted, reached_s2, theta_j, ll_j, lp_j = _eval_smc2_proposal(
+                                        theta_star, theta_j, ll_j, lp_j, j, ws, ws_screen, thread_rng)
+                                    accepted && (acc_local += 1)
+                                    reached_s2 && (s2_local += 1)
+                                    prop_local += 1
                                 end
+                            else
+                                # Propose: theta_star = theta_j + L * z (symmetric RW ⇒ q-terms cancel)
+                                z = randn(thread_rng, T, n_params)
+                                theta_star = theta_j + L * z
                                 accepted, reached_s2, theta_j, ll_j, lp_j = _eval_smc2_proposal(
                                     theta_star, theta_j, ll_j, lp_j, j, ws, ws_screen, thread_rng)
                                 accepted && (acc_local += 1)
                                 reached_s2 && (s2_local += 1)
                                 prop_local += 1
                             end
-                        else
-                            # Propose: theta_star = theta_j + L * z (symmetric RW ⇒ q-terms cancel)
-                            z = randn(thread_rng, T, n_params)
-                            theta_star = theta_j + L * z
-                            accepted, reached_s2, theta_j, ll_j, lp_j = _eval_smc2_proposal(
-                                theta_star, theta_j, ll_j, lp_j, j, ws, ws_screen, thread_rng)
-                            accepted && (acc_local += 1)
-                            reached_s2 && (s2_local += 1)
-                            prop_local += 1
                         end
-                    end
 
-                    # Write back
-                    state.theta_particles[:, j] = theta_j
-                    state.log_likelihoods[j] = ll_j
-                    state.log_priors[j] = lp_j
-                    w_acc[w] += acc_local
-                    w_prop[w] += prop_local
-                    w_s2[w] += s2_local
+                        # Write back
+                        state.theta_particles[:, j] = theta_j
+                        state.log_likelihoods[j] = ll_j
+                        state.log_priors[j] = lp_j
+                        w_acc[w] += acc_local
+                        w_prop[w] += prop_local
+                        w_s2[w] += s2_local
+                    end
                 end
+                return sum(w_acc), sum(w_prop), sum(w_s2)
             end
-            return sum(w_acc), sum(w_prop), sum(w_s2)
         end
 
         tot_acc, tp, s2_prop = _run_pmmh_pass!(particle_seeds_mut)
@@ -2156,30 +2701,32 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
         # screening rejections don't spuriously re-probe N_x every stage; if N_x doubles,
         # resize screen_pool (when auto-sized) and single-solve refresh ll_cheap in _exchange_step!.
         acc_s2 = s2_prop > 0 ? T(tot_acc) / T(s2_prop) : zero(T)
-        should_probe_nx = delayed_acceptance ? (acc_rate < T(0.10) && acc_s2 < T(0.15)) : (acc_rate < T(0.15))
+        should_probe_nx = da_enabled ? (acc_rate < T(0.10) && acc_s2 < T(0.15)) : (acc_rate < T(0.15))
         if should_probe_nx
             est_var = _pf_estimator_variance(spec, param_names, state.theta_particles,
                 observables, measurement_error, solver, eff_solver_kwargs, pool, data, T_obs,
-                rng; n_probe=min(N, 8), n_rep=2)   # target estimator variance ≈ 1–3
+                rng; n_probe=min(N, 8), n_rep=2, filter=filter)   # target estimator variance ≈ 1–3
             N_x_new = _adapt_n_particles(N_x, est_var, T(3))
             if N_x_new > N_x
                 N_x = N_x_new
                 for ws in pool
                     _resize_pf_workspace!(ws, N_x)
                 end
-                if delayed_acceptance && n_screen === nothing
+                if use_pf_screen && n_screen === nothing
                     n_screen_eff = _resolve_n_screen(nothing, N_x)
                     for ws_scr in screen_pool
                         _resize_pf_workspace!(ws_scr, n_screen_eff)
                     end
                 end
                 # Exchange step: recompute ALL θ-likelihoods at the new N_x with exact Chopin (2013) weights (#950).
+                # Pass ll_cheap whenever da_enabled so resampling keeps Kalman ll_cheap aligned with particles
+                # without re-evaluating it (screen_pool is empty under Kalman screening).
                 _exchange_step!(state, spec, param_names, observables, measurement_error,
                     solver, eff_solver_kwargs, pool, data, T_obs, rng;
                     phi=phi_new, ess_target=ess_target,
                     solutions=solutions,
-                    ll_cheap=(delayed_acceptance ? ll_cheap : nothing),
-                    screen_pool=screen_pool,
+                    ll_cheap=(da_enabled ? ll_cheap : nothing),
+                    screen_pool=screen_pool, filter=filter,
                     failures=lik_failures, evals=lik_evals)
                 # Post-exchange PMMH rejuvenation at the new lower-variance N_x (Chopin et al. 2013 §3.4):
                 # restores particle diversity whenever exchange-step weighting triggers resampling

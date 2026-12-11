@@ -82,6 +82,178 @@ function _fill_kron3_buffer!(buffer::Matrix{T}, V::Matrix{T}, nv::Int) where {T<
     return nothing
 end
 
+@inline _sym2_dim(nv::Int) = nv * (nv + 1) ÷ 2
+@inline _sym3_dim(nv::Int) = nv * (nv + 1) * (nv + 2) ÷ 6
+
+"""
+    _fill_kron_sym2!(buffer, V, nv)
+
+Fill the compressed symmetric 2nd-order monomial buffer (`nv*(nv+1)÷2 × N`):
+`buffer[idx(i, j), k] = V[i, k] * V[j, k]` for unique pairs `1 <= i <= j <= nv`.
+"""
+function _fill_kron_sym2!(buffer::AbstractMatrix{T}, V::Matrix{T}, nv::Int) where {T<:AbstractFloat}
+    N = size(V, 2)
+    nsym2 = _sym2_dim(nv)
+    size(V, 1) >= nv || throw(DimensionMismatch("V has $(size(V,1)) rows, need >= nv=$nv"))
+    size(buffer, 1) >= nsym2 || throw(DimensionMismatch("buffer has $(size(buffer,1)) rows, need >= $nsym2"))
+    size(buffer, 2) >= N || throw(DimensionMismatch("buffer has $(size(buffer,2)) cols, need >= $N"))
+    idx = 0
+    @inbounds for i in 1:nv
+        for j in i:nv
+            idx += 1
+            @simd for k in 1:N
+                buffer[idx, k] = V[i, k] * V[j, k]
+            end
+        end
+    end
+    return nothing
+end
+
+"""
+    _fill_kron_sym3!(buffer, V, nv)
+
+Fill the compressed symmetric 3rd-order monomial buffer (`nv*(nv+1)*(nv+2)÷6 × N`):
+`buffer[idx(i, j, l), k] = V[i, k] * V[j, k] * V[l, k]` for unique triples
+`1 <= i <= j <= l <= nv` (~6× RAM and FLOP savings over full `nv^3 × N`).
+"""
+function _fill_kron_sym3!(buffer::AbstractMatrix{T}, V::Matrix{T}, nv::Int) where {T<:AbstractFloat}
+    N = size(V, 2)
+    nsym3 = _sym3_dim(nv)
+    size(V, 1) >= nv || throw(DimensionMismatch("V has $(size(V,1)) rows, need >= nv=$nv"))
+    size(buffer, 1) >= nsym3 || throw(DimensionMismatch("buffer has $(size(buffer,1)) rows, need >= $nsym3"))
+    size(buffer, 2) >= N || throw(DimensionMismatch("buffer has $(size(buffer,2)) cols, need >= $N"))
+    idx = 0
+    @inbounds for i in 1:nv
+        for j in i:nv
+            for l in j:nv
+                idx += 1
+                @simd for k in 1:N
+                    buffer[idx, k] = V[i, k] * V[j, k] * V[l, k]
+                end
+            end
+        end
+    end
+    return nothing
+end
+
+"""
+    _fold_sym2_matrix(M::Matrix{T}, nv::Int) -> Matrix{T}
+
+Fold an `nrow × nv²` Kronecker coefficient matrix onto the `nv*(nv+1)÷2` unique
+symmetric monomials `1 <= i <= j <= nv`, summing columns `(i, j)` and `(j, i)`
+for `i < j`. Exact regardless of whether `M` is pre-symmetrized.
+"""
+function _fold_sym2_matrix(M::Matrix{T}, nv::Int) where {T<:AbstractFloat}
+    nrow = size(M, 1)
+    nsym2 = _sym2_dim(nv)
+    out = Matrix{T}(undef, nrow, nsym2)
+    idx = 0
+    @inbounds for i in 1:nv
+        for j in i:nv
+            idx += 1
+            if i == j
+                c = (i - 1) * nv + i
+                @simd for r in 1:nrow
+                    out[r, idx] = M[r, c]
+                end
+            else
+                c1 = (i - 1) * nv + j
+                c2 = (j - 1) * nv + i
+                @simd for r in 1:nrow
+                    out[r, idx] = M[r, c1] + M[r, c2]
+                end
+            end
+        end
+    end
+    return out
+end
+
+"""
+    _fold_sym3_matrix(M::Matrix{T}, nv::Int) -> Matrix{T}
+
+Fold an `nrow × nv³` triple-Kronecker coefficient matrix onto the
+`nv*(nv+1)*(nv+2)÷6` unique symmetric monomials `1 <= i <= j <= l <= nv`,
+summing all distinct index permutations of `(i, j, l)`.
+"""
+function _fold_sym3_matrix(M::Matrix{T}, nv::Int) where {T<:AbstractFloat}
+    nrow = size(M, 1)
+    nsym3 = _sym3_dim(nv)
+    nv2 = nv * nv
+    out = Matrix{T}(undef, nrow, nsym3)
+    idx = 0
+    @inbounds for i in 1:nv
+        for j in i:nv
+            for l in j:nv
+                idx += 1
+                if i == j && j == l
+                    c = (i - 1) * nv2 + (i - 1) * nv + i
+                    @simd for r in 1:nrow
+                        out[r, idx] = M[r, c]
+                    end
+                elseif i == j
+                    # 3 distinct permutations: (i,i,l), (i,l,i), (l,i,i)
+                    c1 = (i - 1) * nv2 + (i - 1) * nv + l
+                    c2 = (i - 1) * nv2 + (l - 1) * nv + i
+                    c3 = (l - 1) * nv2 + (i - 1) * nv + i
+                    @simd for r in 1:nrow
+                        out[r, idx] = M[r, c1] + M[r, c2] + M[r, c3]
+                    end
+                elseif j == l
+                    # 3 distinct permutations: (i,j,j), (j,i,j), (j,j,i)
+                    c1 = (i - 1) * nv2 + (j - 1) * nv + j
+                    c2 = (j - 1) * nv2 + (i - 1) * nv + j
+                    c3 = (j - 1) * nv2 + (j - 1) * nv + i
+                    @simd for r in 1:nrow
+                        out[r, idx] = M[r, c1] + M[r, c2] + M[r, c3]
+                    end
+                else
+                    # 6 distinct permutations of (i, j, l)
+                    c1 = (i - 1) * nv2 + (j - 1) * nv + l
+                    c2 = (i - 1) * nv2 + (l - 1) * nv + j
+                    c3 = (j - 1) * nv2 + (i - 1) * nv + l
+                    c4 = (j - 1) * nv2 + (l - 1) * nv + i
+                    c5 = (l - 1) * nv2 + (i - 1) * nv + j
+                    c6 = (l - 1) * nv2 + (j - 1) * nv + i
+                    @simd for r in 1:nrow
+                        out[r, idx] = M[r, c1] + M[r, c2] + M[r, c3] + M[r, c4] + M[r, c5] + M[r, c6]
+                    end
+                end
+            end
+        end
+    end
+    return out
+end
+
+struct _SymNonlinearCoeffs{T<:AbstractFloat}
+    hxx_sym::Union{Nothing, Matrix{T}}
+    gxx_sym::Union{Nothing, Matrix{T}}
+    hxxx_sym::Union{Nothing, Matrix{T}}
+    gxxx_sym::Union{Nothing, Matrix{T}}
+end
+
+function _build_sym_nl_coeffs(nlss::NonlinearStateSpace{T}) where {T<:AbstractFloat}
+    nx = length(nlss.state_indices)
+    n_eps = size(nlss.eta, 2)
+    nv = nx + n_eps
+    hxx_s = (nlss.order >= 2 && nlss.hxx !== nothing && nv > 0) ? _fold_sym2_matrix(nlss.hxx, nv) : nothing
+    gxx_s = (nlss.order >= 2 && nlss.gxx !== nothing && nv > 0) ? _fold_sym2_matrix(nlss.gxx, nv) : nothing
+    hxxx_s = (nlss.order >= 3 && nlss.hxxx !== nothing && nv > 0) ? _fold_sym3_matrix(nlss.hxxx, nv) : nothing
+    gxxx_s = (nlss.order >= 3 && nlss.gxxx !== nothing && nv > 0) ? _fold_sym3_matrix(nlss.gxxx, nv) : nothing
+    return _SymNonlinearCoeffs{T}(hxx_s, gxx_s, hxxx_s, gxxx_s)
+end
+
+# Lazily allocate or reuse CSMC trajectory & ancestor history buffers inside PFWorkspace
+function _ensure_csmc_history!(ws::PFWorkspace{T}, n_states::Int, N::Int,
+                               T_obs::Int) where {T<:AbstractFloat}
+    if ws.csmc_particles_hist === nothing || size(ws.csmc_particles_hist) != (n_states, N, T_obs)
+        ws.csmc_particles_hist = Array{T,3}(undef, n_states, N, T_obs)
+    end
+    if ws.csmc_ancestors_hist === nothing || size(ws.csmc_ancestors_hist) != (N, T_obs)
+        ws.csmc_ancestors_hist = Matrix{Int}(undef, N, T_obs)
+    end
+    return ws.csmc_particles_hist, ws.csmc_ancestors_hist
+end
+
 """
     _pf_log_weights!(log_w, innovations, tmp_obs, S, y_t, Z, d, H_inv, log_det_H)
 
@@ -381,9 +553,8 @@ function _conditional_smc!(ws::PFWorkspace{T}, ss::DSGEStateSpace{T},
     # Initialize from stationary distribution
     _pf_initialize_stationary!(ws, ss; rng=rng)
 
-    # Full trajectory & ancestor history for exact CSMC backward tracing (#950)
-    particles_hist = Array{T,3}(undef, n_states, N, T_obs)
-    ancestors_hist = Matrix{Int}(undef, N, T_obs)
+    # Full trajectory & ancestor history for exact CSMC backward tracing (reused across calls)
+    particles_hist, ancestors_hist = _ensure_csmc_history!(ws, n_states, N, T_obs)
 
     log_lik = zero(T)
 
@@ -601,7 +772,8 @@ After transition, assembles the full endogenous vector (states + controls) into
 Zero allocation in hot loop (all computation uses pre-allocated workspace buffers).
 """
 function _pf_transition_pruned!(ws::PFWorkspace{T},
-                                  nlss::NonlinearStateSpace{T}) where {T<:AbstractFloat}
+                                  nlss::NonlinearStateSpace{T};
+                                  sym_coeffs::Union{Nothing,_SymNonlinearCoeffs{T}}=nothing) where {T<:AbstractFloat}
     nx = length(nlss.state_indices)
     ny = length(nlss.control_indices)
     n_endog = nx + ny
@@ -625,7 +797,7 @@ function _pf_transition_pruned!(ws::PFWorkspace{T},
 
     # --- Controls (evaluated on LAGGED components XF_old, XS_old, XT_old + current shock E; S-01 / #949) ---
     # Compute controls BEFORE overwriting ws.particles_fo / particles_so / particles_to, reusing
-    # the augmented_buffer and Kronecker buffers built from lagged states.
+    # the augmented_buffer and compressed symmetric Kronecker buffers built from lagged states.
     ctrl = ny > 0 ? (@view ws.particles_new[1:ny, :]) : nothing
     if ny > 0
         if nx > 0
@@ -637,7 +809,10 @@ function _pf_transition_pruned!(ws::PFWorkspace{T},
     end
 
     if nlss.order >= 2
-        # --- Build augmented vector V = [XF_old; E] and kron(V, V) ---
+        sc = sym_coeffs === nothing ? _build_sym_nl_coeffs(nlss) : sym_coeffs
+        nsym2 = _sym2_dim(nv)
+        # --- Build augmented vector V = [XF_old; E] and compressed sym2 monomials ---
+        kb2 = nothing
         if ws.augmented_buffer !== nothing && ws.kron_buffer !== nothing
             @inbounds for k in 1:N
                 @simd for i in 1:nx
@@ -647,15 +822,17 @@ function _pf_transition_pruned!(ws::PFWorkspace{T},
                     ws.augmented_buffer[nx + i, k] = ws.shocks[i, k]
                 end
             end
-            _fill_kron_buffer!(ws.kron_buffer, ws.augmented_buffer, nv)
+            kb2 = size(ws.kron_buffer, 1) == nsym2 ? ws.kron_buffer :
+                  (@view ws.kron_buffer[1:nsym2, :])
+            _fill_kron_sym2!(kb2, ws.augmented_buffer, nv)
         end
 
-        # --- Second-order state: XS_new = hx_state * XS_old + 0.5 * Hxx * kron + 0.5 * hσσ ---
+        # --- Second-order state: XS_new = hx_state * XS_old + 0.5 * Hxx_sym * kron_sym2 + 0.5 * hσσ ---
         xs_new = @view ws.transition_scratch[nx+1:2*nx, :]
         if nx > 0 && ws.particles_so !== nothing
             mul!(xs_new, hx_state, ws.particles_so)
-            if nlss.hxx !== nothing && ws.kron_buffer !== nothing
-                mul!(xs_new, nlss.hxx, ws.kron_buffer, T(0.5), one(T))
+            if sc.hxx_sym !== nothing && kb2 !== nothing
+                mul!(xs_new, sc.hxx_sym, kb2, T(0.5), one(T))
             end
             if nlss.hsigmasigma !== nothing
                 @inbounds for k in 1:N
@@ -666,13 +843,13 @@ function _pf_transition_pruned!(ws::PFWorkspace{T},
             end
         end
 
-        # --- Second-order controls on lagged XS_old and kron(vf_old, vf_old) ---
+        # --- Second-order controls on lagged XS_old and sym2(vf_old) ---
         if ny > 0
             if nx > 0 && ws.particles_so !== nothing
                 mul!(ctrl, gx_state, ws.particles_so, one(T), one(T))
             end
-            if nlss.gxx !== nothing && ws.kron_buffer !== nothing
-                mul!(ctrl, nlss.gxx, ws.kron_buffer, T(0.5), one(T))
+            if sc.gxx_sym !== nothing && kb2 !== nothing
+                mul!(ctrl, sc.gxx_sym, kb2, T(0.5), one(T))
             end
             if nlss.gsigmasigma !== nothing
                 @inbounds for k in 1:N
@@ -684,7 +861,8 @@ function _pf_transition_pruned!(ws::PFWorkspace{T},
         end
 
         if nlss.order >= 3 && ws.particles_to !== nothing
-            # --- 3rd-order: compute kron(vf_old, vs_old) and kron3(vf_old) ---
+            nsym3 = _sym3_dim(nv)
+            # --- 3rd-order: compute kron(vf_old, vs_old) and compressed sym3(vf_old) ---
             if ws.kron_cross_buffer !== nothing && ws.augmented_buffer !== nothing && ws.particles_so !== nothing
                 @inbounds for i in 1:nv, j in 1:nv
                     idx = (i - 1) * nv + j
@@ -695,8 +873,11 @@ function _pf_transition_pruned!(ws::PFWorkspace{T},
                     end
                 end
             end
+            kb3 = nothing
             if ws.kron3_buffer !== nothing && ws.augmented_buffer !== nothing
-                _fill_kron3_buffer!(ws.kron3_buffer, ws.augmented_buffer, nv)
+                kb3 = size(ws.kron3_buffer, 1) == nsym3 ? ws.kron3_buffer :
+                      (@view ws.kron3_buffer[1:nsym3, :])
+                _fill_kron_sym3!(kb3, ws.augmented_buffer, nv)
             end
 
             # --- 3rd-order state: XT_new ---
@@ -706,8 +887,8 @@ function _pf_transition_pruned!(ws::PFWorkspace{T},
                 if nlss.hxx !== nothing && ws.kron_cross_buffer !== nothing
                     mul!(xt_new, nlss.hxx, ws.kron_cross_buffer, one(T), one(T))
                 end
-                if nlss.hxxx !== nothing && ws.kron3_buffer !== nothing
-                    mul!(xt_new, nlss.hxxx, ws.kron3_buffer, one(T) / T(6), one(T))
+                if sc.hxxx_sym !== nothing && kb3 !== nothing
+                    mul!(xt_new, sc.hxxx_sym, kb3, one(T) / T(6), one(T))
                 end
                 if nlss.hsigmax !== nothing && ws.augmented_buffer !== nothing
                     mul!(xt_new, nlss.hsigmax, ws.augmented_buffer, T(0.5), one(T))
@@ -729,8 +910,8 @@ function _pf_transition_pruned!(ws::PFWorkspace{T},
                 if nlss.gxx !== nothing && ws.kron_cross_buffer !== nothing
                     mul!(ctrl, nlss.gxx, ws.kron_cross_buffer, one(T), one(T))
                 end
-                if nlss.gxxx !== nothing && ws.kron3_buffer !== nothing
-                    mul!(ctrl, nlss.gxxx, ws.kron3_buffer, one(T) / T(6), one(T))
+                if sc.gxxx_sym !== nothing && kb3 !== nothing
+                    mul!(ctrl, sc.gxxx_sym, kb3, one(T) / T(6), one(T))
                 end
                 if nlss.gsigmax !== nothing && ws.augmented_buffer !== nothing
                     mul!(ctrl, nlss.gsigmax, ws.augmented_buffer, T(0.5), one(T))
@@ -865,6 +1046,7 @@ function _bootstrap_particle_filter!(ws::PFWorkspace{T}, nlss::NonlinearStateSpa
 
     # Initialize from first-order stationary distribution
     _pf_initialize_nonlinear!(ws, nlss; rng=rng)
+    sym_coeffs = _build_sym_nl_coeffs(nlss)
 
     log_lik = zero(T)
 
@@ -872,8 +1054,8 @@ function _bootstrap_particle_filter!(ws::PFWorkspace{T}, nlss::NonlinearStateSpa
         # Draw shocks
         randn!(rng, ws.shocks)
 
-        # Propagate through pruned nonlinear transition
-        _pf_transition_pruned!(ws, nlss)
+        # Propagate through pruned nonlinear transition (compressed symmetric Kronecker)
+        _pf_transition_pruned!(ws, nlss; sym_coeffs=sym_coeffs)
 
         # Compute log weights using full endogenous particles
         y_t = @view data[:, t]
@@ -948,10 +1130,10 @@ function _conditional_smc!(ws::PFWorkspace{T}, nlss::NonlinearStateSpace{T},
 
     # Initialize from first-order stationary distribution
     _pf_initialize_nonlinear!(ws, nlss; rng=rng)
+    sym_coeffs = _build_sym_nl_coeffs(nlss)
 
-    # Full trajectory & ancestor history for exact CSMC backward tracing (#950)
-    particles_hist = Array{T,3}(undef, n_endog, N, T_obs)
-    ancestors_hist = Matrix{Int}(undef, N, T_obs)
+    # Full trajectory & ancestor history for exact CSMC backward tracing (reused across calls)
+    particles_hist, ancestors_hist = _ensure_csmc_history!(ws, n_endog, N, T_obs)
 
     log_lik = zero(T)
 
@@ -959,8 +1141,8 @@ function _conditional_smc!(ws::PFWorkspace{T}, nlss::NonlinearStateSpace{T},
         # Draw shocks
         randn!(rng, ws.shocks)
 
-        # Propagate through pruned nonlinear transition
-        _pf_transition_pruned!(ws, nlss)
+        # Propagate through pruned nonlinear transition (compressed symmetric Kronecker)
+        _pf_transition_pruned!(ws, nlss; sym_coeffs=sym_coeffs)
 
         # --- CSMC: force particle N to reference trajectory ---
         @simd for s in 1:n_endog
@@ -1367,9 +1549,8 @@ function _conditional_smc!(ws::PFWorkspace{T}, pss::ProjectionStateSpace{T},
         end
     end
 
-    # Full trajectory & ancestor history for exact CSMC backward tracing (#950)
-    particles_hist = Array{T,3}(undef, n_states, N, T_obs)
-    ancestors_hist = Matrix{Int}(undef, N, T_obs)
+    # Full trajectory & ancestor history for exact CSMC backward tracing (reused across calls)
+    particles_hist, ancestors_hist = _ensure_csmc_history!(ws, n_states, N, T_obs)
 
     @inbounds for t in 1:T_obs
         # Draw shocks

@@ -117,6 +117,14 @@ struct DSGEStateSpace{T<:AbstractFloat}
         end
         new{T}(G1, impact, Z, d, H, Q, H_inv, log_det_H)
     end
+
+    # Fast internal constructor reusing pre-computed H_inv and log_det_H
+    function DSGEStateSpace{T}(G1::Matrix{T}, impact::Matrix{T},
+                                Z::Matrix{T}, d::Vector{T},
+                                H::Matrix{T}, Q::Matrix{T},
+                                H_inv::Matrix{T}, log_det_H::T) where {T<:AbstractFloat}
+        new{T}(G1, impact, Z, d, H, Q, H_inv, log_det_H)
+    end
 end
 
 # =============================================================================
@@ -352,6 +360,8 @@ mutable struct PFWorkspace{T<:AbstractFloat}
     # CSMC
     reference_trajectory::Union{Nothing, Matrix{T}}
     reference_ancestors::Union{Nothing, Vector{Int}}
+    csmc_particles_hist::Union{Nothing, Array{T,3}}
+    csmc_ancestors_hist::Union{Nothing, Matrix{Int}}
 end
 
 """
@@ -381,7 +391,8 @@ function _allocate_pf_workspace(::Type{T}, n_states::Int, n_obs::Int,
                                  nv::Int=0, nx::Int=0, order::Int=1,
                                  T_obs::Int=0,
                                  proj_nx::Int=0, proj_n_basis::Int=0,
-                                 proj_max_degree::Int=0, proj_n_vars::Int=0) where {T<:AbstractFloat}
+                                 proj_max_degree::Int=0, proj_n_vars::Int=0,
+                                 compressed::Bool=false) where {T<:AbstractFloat}
     particles = zeros(T, n_states, N)
     particles_new = zeros(T, n_states, N)
     log_weights = fill(-log(T(N)), N)
@@ -396,8 +407,10 @@ function _allocate_pf_workspace(::Type{T}, n_states::Int, n_obs::Int,
     # When nx > 0 (nonlinear mode), always allocate particles_fo for state tracking
     nx_eff = nx > 0 ? nx : n_states  # fallback to n_states if nx not specified
     nonlinear = nx > 0
-    kron_buffer = order >= 2 && nv > 0 ? zeros(T, nv * nv, N) : nothing
-    kron3_buffer = order >= 3 && nv > 0 ? zeros(T, nv * nv * nv, N) : nothing
+    kron2_rows = compressed ? (nv * (nv + 1) ÷ 2) : (nv * nv)
+    kron3_rows = compressed ? (nv * (nv + 1) * (nv + 2) ÷ 6) : (nv * nv * nv)
+    kron_buffer = order >= 2 && nv > 0 ? zeros(T, kron2_rows, N) : nothing
+    kron3_buffer = order >= 3 && nv > 0 ? zeros(T, kron3_rows, N) : nothing
     kron_cross_buffer = order >= 3 && nv > 0 ? zeros(T, nv * nv, N) : nothing
     augmented_buffer = (order >= 2 || nonlinear) && nv > 0 ? zeros(T, nv, N) : nothing
     # transition_scratch: 3*nx rows for xf_new/xs_new/xt_new in pruned transition
@@ -413,7 +426,7 @@ function _allocate_pf_workspace(::Type{T}, n_states::Int, n_obs::Int,
     proj_basis = proj_n_basis > 0 ? zeros(T, proj_n_basis, N) : nothing
     proj_policy = proj_n_vars > 0 ? zeros(T, proj_n_vars, N) : nothing
 
-    # CSMC
+    # CSMC (history buffers allocated lazily on first _conditional_smc! call)
     ref_traj = T_obs > 0 ? zeros(T, n_states, T_obs) : nothing
     ref_anc = T_obs > 0 ? zeros(Int, T_obs) : nothing
 
@@ -423,7 +436,7 @@ function _allocate_pf_workspace(::Type{T}, n_states::Int, n_obs::Int,
                    augmented_buffer, transition_scratch,
                    particles_fo, particles_so, particles_to,
                    proj_scaled, proj_cheb_1d, proj_basis, proj_policy,
-                   ref_traj, ref_anc)
+                   ref_traj, ref_anc, nothing, nothing)
 end
 
 """
@@ -496,6 +509,8 @@ function _resize_pf_workspace!(ws::PFWorkspace{T}, N_new::Int) where {T}
         n_vars = size(ws.proj_policy, 1)
         ws.proj_policy = zeros(T, n_vars, N_new)
     end
+    ws.csmc_particles_hist = nothing
+    ws.csmc_ancestors_hist = nothing
     return ws
 end
 
@@ -623,8 +638,8 @@ struct BayesianDSGE{T<:AbstractFloat, S, Sol} <: AbstractDSGEModel
             "BayesianDSGE: log_posterior length ($(length(log_posterior))) must match n_draws ($n_draws) — align posterior log-density vector with draw rows."))
         length(param_names) == n_params || throw(DimensionMismatch(
             "BayesianDSGE: param_names length ($(length(param_names))) must match n_params ($n_params) — supply one name per parameter column."))
-        method in (:smc, :rwmh, :csmc, :smc2, :importance) || throw(ArgumentError(
-            "BayesianDSGE: unknown estimation method :$method — use :smc, :rwmh, :csmc, :smc2, or :importance."))
+        method in (:smc, :rwmh, :csmc, :smc2, :importance, :nuts, :hmc) || throw(ArgumentError(
+            "BayesianDSGE: unknown estimation method :$method — use :smc, :rwmh, :csmc, :smc2, :nuts, :hmc, or :importance."))
         solved_at in (:posterior_mean, :highest_posterior_draw) || throw(ArgumentError(
             "BayesianDSGE: solved_at must be :posterior_mean or :highest_posterior_draw, got :$solved_at — pass a valid solution reference symbol."))
         n_chains >= 1 || throw(ArgumentError(
