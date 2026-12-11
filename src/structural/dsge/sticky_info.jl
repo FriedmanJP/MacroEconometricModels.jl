@@ -343,65 +343,88 @@ function solve_sticky_info(
     #   c_cur = -(J_cur[r, :] - e_{aux}), c_lag = -J_lag[r, :], c_lead = -J_lead[r, :], c_shk = -J_shk[r, :]
     sticky_list = collect(sticky_rows)
 
-    # Helper to build (A_k, B_k, C_k) for lag k in 0:M
+    # Largest lag k <= M where (1 - λ_min)^(k + 1) > 1e-13; for k > k_eff,
+    # (A_k, B_k, C_k) has converged to FIRE (J_lead, J_cur, J_lag) and P_k == G1_fire.
+    k_eff = if lam_min >= 1.0
+        0
+    else
+        k_cand = clamp(ceil(Int, log(1e-13) / log(1.0 - lam_min)) - 1, 0, M)
+        while k_cand < M && (1.0 - lam_min)^(k_cand + 2) > 1e-13
+            k_cand += 1
+        end
+        while k_cand > 0 && (1.0 - lam_min)^(k_cand + 1) <= 1e-13
+            k_cand -= 1
+        end
+        k_cand
+    end
+
+    # Preallocated scratch matrices for in-place backward Riccati sweep
     A_k = copy(J_lead)
-    B_k = copy(J_cur)
-    C_k = copy(J_lag)
+    B_tilde = Matrix{Float64}(undef, n, n)
 
     # Backward Riccati sweep: Θ_k = P_k * Θ_{k-1} for k = 1..M, with P_{M+1} = G1_fire
     P_store = Vector{Matrix{Float64}}(undef, M)
+    @inbounds for k in (k_eff + 1):M
+        P_store[k] = G1_fire
+    end
     P_next = G1_fire
 
-    for k in M:-1:1
-        copyto!(A_k, J_lead)
-        copyto!(B_k, J_cur)
-        copyto!(C_k, J_lag)
+    for k in k_eff:-1:1
+        copyto!(B_tilde, J_cur)
+        P_k = Matrix{Float64}(undef, n, n)
+        @inbounds for j in 1:n, i in 1:n
+            P_k[i, j] = -J_lag[i, j]
+        end
         @inbounds for (r, (aux_idx, lam)) in sticky_list
             W = 1.0 - (1.0 - lam)^(k + 1)
             for j in 1:n
                 A_k[r, j] = W * J_lead[r, j]
-                C_k[r, j] = W * J_lag[r, j]
-                B_k[r, j] = (j == aux_idx) ? (1.0 + W * (J_cur[r, j] - 1.0)) : (W * J_cur[r, j])
+                P_k[r, j] = -W * J_lag[r, j]
+                B_tilde[r, j] = (j == aux_idx) ? (1.0 + W * (J_cur[r, j] - 1.0)) : (W * J_cur[r, j])
             end
         end
-        B_tilde = B_k + A_k * P_next
-        F_lu = lu(B_tilde; check=false)
+        mul!(B_tilde, A_k, P_next, 1.0, 1.0)
+        F_lu = lu!(B_tilde; check=false)
         if !issuccess(F_lu)
             throw(DSGESolveError(
                 "solve_sticky_info: singular block matrix at MA lag k = $k; check model determinacy."))
         end
-        P_k = -(F_lu \ C_k)
+        ldiv!(F_lu, P_k)
         P_store[k] = P_k
         P_next = P_k
     end
 
     # Lag k = 0: (B_0 + A_0 * P_1) * Θ_0 = R_0
-    copyto!(A_k, J_lead)
-    copyto!(B_k, J_cur)
-    R_0 = -copy(J_shk)
+    copyto!(B_tilde, J_cur)
+    Theta_0 = Matrix{Float64}(undef, n, n_eps)
+    @inbounds for s in 1:n_eps, i in 1:n
+        Theta_0[i, s] = -J_shk[i, s]
+    end
     @inbounds for (r, (aux_idx, lam)) in sticky_list
         W0 = lam
         for j in 1:n
             A_k[r, j] = W0 * J_lead[r, j]
-            B_k[r, j] = (j == aux_idx) ? (1.0 + W0 * (J_cur[r, j] - 1.0)) : (W0 * J_cur[r, j])
+            B_tilde[r, j] = (j == aux_idx) ? (1.0 + W0 * (J_cur[r, j] - 1.0)) : (W0 * J_cur[r, j])
         end
         for s in 1:n_eps
-            R_0[r, s] = -W0 * J_shk[r, s]
+            Theta_0[r, s] = -W0 * J_shk[r, s]
         end
     end
-    B0_tilde = B_k + A_k * P_next
-    F0_lu = lu(B0_tilde; check=false)
+    mul!(B_tilde, A_k, P_next, 1.0, 1.0)
+    F0_lu = lu!(B_tilde; check=false)
     issuccess(F0_lu) || throw(DSGESolveError(
         "solve_sticky_info: singular impact matrix at k = 0; check model identification and determinacy."))
-    Theta_0 = Matrix{Float64}(F0_lu \ R_0)
+    n_eps > 0 && ldiv!(F0_lu, Theta_0)
 
     # Forward recovery: Θ_k = P_k * Θ_{k-1}
     thetas = Vector{Matrix{Float64}}(undef, M + 1)
     thetas[1] = Theta_0
     cur = Theta_0
     for k in 1:M
-        cur = P_store[k] * cur
-        thetas[k + 1] = cur
+        nxt = Matrix{Float64}(undef, n, n_eps)
+        mul!(nxt, P_store[k], cur)
+        thetas[k + 1] = nxt
+        cur = nxt
     end
 
     return StickyInfoSolution{Float64}(

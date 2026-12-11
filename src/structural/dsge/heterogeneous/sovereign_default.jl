@@ -952,6 +952,11 @@ function _sov_solve_discrete(
     EV = zeros(Float64, nb, ny)
     V_r_new = similar(V_r)
     V_d_new = similar(V_d)
+    V_r_cur = similar(V_r)
+    V_d_cur = similar(V_d)
+    V_cur = similar(V)
+    u_pol = Matrix{Float64}(undef, nb, ny)
+    u_feas = Matrix{Bool}(undef, nb, ny)
     b_pol_idx = fill(idx0, nb, ny)
     b_pol = zeros(Float64, nb, ny)
     def_pol = fill(false, nb, ny)
@@ -1008,9 +1013,24 @@ function _sov_solve_discrete(
 
         # Howard policy-evaluation steps holding (b_pol_idx, q) fixed (post warm-start)
         if !is_warm && howard_steps > 0
-            V_r_cur = copy(V_r_new)
-            V_d_cur = copy(V_d_new)
-            V_cur = similar(V)
+            copyto!(V_r_cur, V_r_new)
+            copyto!(V_d_cur, V_d_new)
+            # Precompute flow utility u_pol[ib, iy] once for the fixed (b_pol_idx, q)
+            @inbounds for iy in 1:ny
+                y_val = y_grid[iy]
+                for ib in 1:nb
+                    jb = b_pol_idx[ib, iy]
+                    b_cur = b_grid[ib]
+                    c = y_val + serv * b_cur - q[jb, iy] * (b_grid[jb] - omd * b_cur)
+                    if c > 1e-10
+                        u_feas[ib, iy] = true
+                        u_pol[ib, iy] = _sov_u(c, gamma)
+                    else
+                        u_feas[ib, iy] = false
+                        u_pol[ib, iy] = _SOV_NEG_INF
+                    end
+                end
+            end
             for _ in 1:howard_steps
                 @inbounds for iy in 1:ny, ib in 1:nb
                     V_cur[ib, iy] = max(V_r_cur[ib, iy], V_d_cur[iy])
@@ -1018,12 +1038,9 @@ function _sov_solve_discrete(
                 mul!(EV, V_cur, Pi')
                 EV .*= beta
                 @inbounds for iy in 1:ny
-                    y_val = y_grid[iy]
                     for ib in 1:nb
                         jb = b_pol_idx[ib, iy]
-                        b_cur = b_grid[ib]
-                        c = y_val + serv * b_cur - q[jb, iy] * (b_grid[jb] - omd * b_cur)
-                        V_r_cur[ib, iy] = c > 1e-10 ? (_sov_u(c, gamma) + EV[jb, iy]) : _SOV_NEG_INF
+                        V_r_cur[ib, iy] = u_feas[ib, iy] ? (u_pol[ib, iy] + EV[jb, iy]) : _SOV_NEG_INF
                     end
                     cont = 0.0
                     for iyp in 1:ny
@@ -1032,8 +1049,8 @@ function _sov_solve_discrete(
                     V_d_cur[iy] = u_aut[iy] + beta * cont
                 end
             end
-            V_r_new .= V_r_cur
-            V_d_new .= V_d_cur
+            copyto!(V_r_new, V_r_cur)
+            copyto!(V_d_new, V_d_cur)
         end
 
         # Default decision & unconditional value

@@ -66,6 +66,111 @@ end
 # Concentrated SSR at a single threshold
 # =============================================================================
 
+# Fast zero-allocation quadratic form v' * M * v for small k × k matrices.
+@inline function _quad_form(M::Matrix{T}, v::Vector{T}) where {T<:AbstractFloat}
+    k = length(v)
+    acc = zero(T)
+    @inbounds for j in 1:k
+        vj = v[j]
+        s = zero(T)
+        for i in 1:k
+            s += M[i, j] * v[i]
+        end
+        acc += vj * s
+    end
+    return acc
+end
+
+# Compute split-sample concentrated SSRs across all candidate thresholds in `grid`
+# in O(n log n + n k² + G k³) using a single sort by `q` and prefix/suffix Gram sums
+# on the restricted OLS residuals `ê₀` (immune to large-mean cancellation).
+function _grid_split_ssrs(yv::AbstractVector{T}, Xm::AbstractMatrix{T},
+                          qv::AbstractVector{T}, grid::AbstractVector{T};
+                          min_obs::Int) where {T<:AbstractFloat}
+    n, k = size(Xm)
+    G = length(grid)
+    ssrs = fill(T(Inf), G)
+    G == 0 && return ssrs
+
+    _, resid0, ssr0, _ = _ols_fit(yv, Xm)
+    perm = sortperm(qv)
+    qs = qv[perm]
+    e0s = resid0[perm]
+    Xs_T = Matrix{T}(Xm[perm, :]')   # k × n (column t is x_t)
+
+    g_ord = issorted(grid) ? nothing : sortperm(grid)
+    valid_pos = Int[]
+    valid_cuts = Int[]
+    sizehint!(valid_pos, G)
+    sizehint!(valid_cuts, G)
+    c_ptr = 0
+    @inbounds for idx in 1:G
+        gi = g_ord === nothing ? idx : g_ord[idx]
+        g = grid[gi]
+        while c_ptr < n && qs[c_ptr + 1] <= g
+            c_ptr += 1
+        end
+        if c_ptr >= min_obs && (n - c_ptr) >= min_obs
+            push!(valid_pos, gi)
+            push!(valid_cuts, c_ptr)
+        end
+    end
+    n_valid = length(valid_cuts)
+    n_valid == 0 && return ssrs
+
+    A1_list = Vector{Matrix{T}}(undef, n_valid)
+    g1_list = Vector{Vector{T}}(undef, n_valid)
+    A_run = zeros(T, k, k)
+    g_run = zeros(T, k)
+    m_ptr = 1
+    @inbounds for t in 1:n
+        et = e0s[t]
+        for j in 1:k
+            xj = Xs_T[j, t]
+            g_run[j] += xj * et
+            for i in 1:k
+                A_run[i, j] += Xs_T[i, t] * xj
+            end
+        end
+        while m_ptr <= n_valid && valid_cuts[m_ptr] == t
+            A1_list[m_ptr] = copy(A_run)
+            g1_list[m_ptr] = copy(g_run)
+            m_ptr += 1
+        end
+        m_ptr > n_valid && break
+    end
+
+    A2_list = Vector{Matrix{T}}(undef, n_valid)
+    g2_list = Vector{Vector{T}}(undef, n_valid)
+    fill!(A_run, zero(T))
+    fill!(g_run, zero(T))
+    m_ptr = n_valid
+    @inbounds for t in n:-1:1
+        while m_ptr >= 1 && valid_cuts[m_ptr] == t
+            A2_list[m_ptr] = copy(A_run)
+            g2_list[m_ptr] = copy(g_run)
+            m_ptr -= 1
+        end
+        m_ptr < 1 && break
+        et = e0s[t]
+        for j in 1:k
+            xj = Xs_T[j, t]
+            g_run[j] += xj * et
+            for i in 1:k
+                A_run[i, j] += Xs_T[i, t] * xj
+            end
+        end
+    end
+
+    for m in 1:n_valid
+        A1_inv = Matrix{T}(robust_inv(Symmetric(A1_list[m]); silent=true))
+        A2_inv = Matrix{T}(robust_inv(Symmetric(A2_list[m]); silent=true))
+        gain = _quad_form(A1_inv, g1_list[m]) + _quad_form(A2_inv, g2_list[m])
+        ssrs[valid_pos[m]] = max(ssr0 - gain, zero(T))
+    end
+    return ssrs
+end
+
 """
     _split_ssr(y, X, q, γ; min_obs) -> (ssr, mask1, ok)
 
@@ -147,16 +252,11 @@ function estimate_threshold(y::AbstractVector, X::AbstractMatrix, q::AbstractVec
     (n >= 2 * min_obs) || throw(ArgumentError(
         "Sample too small: need at least $(2*min_obs) observations for two $(k)-regressor regimes."))
 
-    # Grid search for the SSR-minimising threshold.
-    best_ssr = T(Inf)
-    best_gamma = grid[1]
-    for g in grid
-        s, _, ok = _split_ssr(yv, Xm, qv, g; min_obs=min_obs)
-        if ok && s < best_ssr
-            best_ssr = s
-            best_gamma = g
-        end
-    end
+    # Grid search for the SSR-minimising threshold (O(n k² + G k³) prefix/suffix Gram sums).
+    grid_ssrs = _grid_split_ssrs(yv, Xm, qv, grid; min_obs=min_obs)
+    best_idx = argmin(grid_ssrs)
+    best_ssr = grid_ssrs[best_idx]
+    best_gamma = grid[best_idx]
     isfinite(best_ssr) || throw(ArgumentError(
         "No admissible threshold split (every candidate leaves a rank-deficient regime); " *
         "decrease `trim` or supply more data."))
@@ -187,9 +287,9 @@ function estimate_threshold(y::AbstractVector, X::AbstractMatrix, q::AbstractVec
     aic = -2 * loglik + 2 * npar
     bic = -2 * loglik + log(T(n)) * npar
 
-    # Hansen (2000) threshold confidence interval.
+    # Hansen (2000) threshold confidence interval (reusing grid_ssrs directly).
     gamma_ci = _hansen2000_ci(yv, Xm, qv, grid, best_gamma, ssr, beta1, beta2, resid;
-                              level=lv, het=het)
+                              level=lv, het=het, ssr_grid=grid_ssrs)
 
     # Hansen (1996) linearity test.
     lin = linearity ?
@@ -273,11 +373,7 @@ function estimate_setar(y::AbstractVector, p::Int; d=1,
             yy, XX, qq = _setar_design(yv, p, dd, m0)
             grid = _threshold_grid(qq, trim)
             min_obs = size(XX, 2) + 1
-            s_min = Tf(Inf)
-            for g in grid
-                s, _, ok = _split_ssr(yy, XX, qq, g; min_obs=min_obs)
-                ok && s < s_min && (s_min = s)
-            end
+            s_min = minimum(_grid_split_ssrs(yy, XX, qq, grid; min_obs=min_obs))
             if s_min < best_ssr
                 best_ssr = s_min
                 best_d = dd
@@ -368,77 +464,198 @@ function test_hansen_linearity(y::AbstractVector, X::AbstractMatrix, q::Abstract
 
     grid = _threshold_grid(qv, trim)
     min_obs = k + 1
+    G = length(grid)
 
-    # Residual maker components: M Z = Z − X (X'X)⁻¹ X'Z. Precompute X (X'X)⁻¹.
-    XtXinvXt = XtX_inv * Xm'   # k × n
+    # Sort (X, ê₀) ONCE by q so every threshold split {q ≤ γ} is a contiguous prefix 1:cut.
+    perm = sortperm(qv)
+    qs = qv[perm]
+    e0s = resid0[perm]
+    Xs_T = Matrix{T}(Xm[perm, :]')   # k × n (column t is x_t in sorted order)
 
-    # Precompute per-γ: orthogonalised interaction Z*(γ) = M Z(γ), robust V(γ)⁻¹.
-    Zstar_list = Vector{Matrix{T}}(undef, length(grid))
-    Vinv_list = Vector{Matrix{T}}(undef, length(grid))
-    obs_lm = fill(T(-Inf), length(grid))
-    obs_wald = fill(T(-Inf), length(grid))
-    valid = falses(length(grid))
+    g_ord = issorted(grid) ? nothing : sortperm(grid)
+    valid_pos = Int[]
+    valid_cuts = Int[]
+    sizehint!(valid_pos, G)
+    sizehint!(valid_cuts, G)
+    c_ptr = 0
+    @inbounds for idx in 1:G
+        gi = g_ord === nothing ? idx : g_ord[idx]
+        g = grid[gi]
+        while c_ptr < n && qs[c_ptr + 1] <= g
+            c_ptr += 1
+        end
+        if c_ptr >= min_obs && (n - c_ptr) >= min_obs
+            push!(valid_pos, gi)
+            push!(valid_cuts, c_ptr)
+        end
+    end
+    n_valid = length(valid_cuts)
+    n_valid > 0 || throw(ArgumentError("No admissible threshold split for the linearity test."))
 
-    for (gi, g) in enumerate(grid)
-        mask1 = qv .<= g
-        n1 = count(mask1)
-        (n1 < min_obs || n - n1 < min_obs) && continue
-        # Interaction regressors Z(γ) = X ⊙ 1{q ≤ γ}.
-        Z = Xm .* T.(mask1)
-        Zstar = Z .- Xm * (XtXinvXt * Z)   # M Z(γ), n × k
-        Zstar_list[gi] = Zstar
-        # Robust score variance V(γ) = Σₜ (z*ₜ êₜ)(z*ₜ êₜ)'.
-        Ze = Zstar .* resid0               # n × k
-        V = Symmetric(Ze' * Ze)
-        Vinv = Matrix{T}(robust_inv(V; silent=true))
-        Vinv_list[gi] = Vinv
-        # Observed LM(γ).
-        score = Zstar' * resid0            # = Z(γ)'ê  (since ê ⟂ X)
-        obs_lm[gi] = dot(score, Vinv * score)
-        # Observed Wald(γ) via the split-sample SSR.
-        s, _, ok = _split_ssr(yv, Xm, qv, g; min_obs=min_obs)
-        obs_wald[gi] = ok ? T(n) * (ssr0 - s) / s : T(-Inf)
-        valid[gi] = true
+    # Single O(n k²) prefix pass for regime 1: A₁ = X₁'X₁, B₁ = (X₁ ⊙ ê₁)'(X₁ ⊙ ê₁), g₁ = X₁'ê₁.
+    A1_list = Vector{Matrix{T}}(undef, n_valid)
+    B1_list = Vector{Matrix{T}}(undef, n_valid)
+    g1_e0_list = Vector{Vector{T}}(undef, n_valid)
+    A_run = zeros(T, k, k)
+    B_run = zeros(T, k, k)
+    g_run = zeros(T, k)
+    m_ptr = 1
+    @inbounds for t in 1:n
+        et = e0s[t]
+        et2 = et * et
+        for j in 1:k
+            xj = Xs_T[j, t]
+            g_run[j] += xj * et
+            for i in 1:k
+                xij = Xs_T[i, t] * xj
+                A_run[i, j] += xij
+                B_run[i, j] += et2 * xij
+            end
+        end
+        while m_ptr <= n_valid && valid_cuts[m_ptr] == t
+            A1_list[m_ptr] = copy(A_run)
+            B1_list[m_ptr] = copy(B_run)
+            g1_e0_list[m_ptr] = copy(g_run)
+            m_ptr += 1
+        end
+    end
+    g_tot_e0 = copy(g_run)
+
+    # Single O(n k²) suffix pass for regime 2: A₂ = X₂'X₂, B₂ = (X₂ ⊙ ê₂)'(X₂ ⊙ ê₂), g₂ = X₂'ê₂.
+    A2_list = Vector{Matrix{T}}(undef, n_valid)
+    B2_list = Vector{Matrix{T}}(undef, n_valid)
+    g2_e0_list = Vector{Vector{T}}(undef, n_valid)
+    fill!(A_run, zero(T))
+    fill!(B_run, zero(T))
+    fill!(g_run, zero(T))
+    m_ptr = n_valid
+    @inbounds for t in n:-1:1
+        while m_ptr >= 1 && valid_cuts[m_ptr] == t
+            A2_list[m_ptr] = copy(A_run)
+            B2_list[m_ptr] = copy(B_run)
+            g2_e0_list[m_ptr] = copy(g_run)
+            m_ptr -= 1
+        end
+        m_ptr < 1 && break
+        et = e0s[t]
+        et2 = et * et
+        for j in 1:k
+            xj = Xs_T[j, t]
+            g_run[j] += xj * et
+            for i in 1:k
+                xij = Xs_T[i, t] * xj
+                A_run[i, j] += xij
+                B_run[i, j] += et2 * xij
+            end
+        end
     end
 
-    any(valid) || throw(ArgumentError("No admissible threshold split for the linearity test."))
-    sup_lm = maximum(obs_lm)
-    sup_wald = maximum(obs_wald[valid])
-    gamma_sup = grid[argmax(obs_lm)]
+    # Precompute only k × k matrices per valid threshold (zero n × k Zstar matrices!).
+    H_list = Vector{Matrix{T}}(undef, n_valid)
+    Vinv_list = Vector{Matrix{T}}(undef, n_valid)
+    A1_inv_list = Vector{Matrix{T}}(undef, n_valid)
+    A2_inv_list = Vector{Matrix{T}}(undef, n_valid)
+    obs_lm = Vector{T}(undef, n_valid)
+    obs_wald = Vector{T}(undef, n_valid)
+    Ik = Matrix{T}(I, k, k)
+    for m in 1:n_valid
+        H = XtX_inv * A1_list[m]
+        H_list[m] = H
+        ImH = Ik - H
+        V = Symmetric(ImH' * B1_list[m] * ImH + H' * B2_list[m] * H)
+        Vinv = Matrix{T}(robust_inv(V; silent=true))
+        Vinv_list[m] = Vinv
 
-    # Fixed-regressor bootstrap. The bootstrap replaces the errors by ê ⊙ e*,
-    # e* ~ N(0,1) iid, holding X, q and the weighting V(γ) fixed (Hansen 1996).
+        score_obs = g1_e0_list[m] - H' * g_tot_e0
+        obs_lm[m] = _quad_form(Vinv, score_obs)
+
+        A1_inv = Matrix{T}(robust_inv(Symmetric(A1_list[m]); silent=true))
+        A2_inv = Matrix{T}(robust_inv(Symmetric(A2_list[m]); silent=true))
+        A1_inv_list[m] = A1_inv
+        A2_inv_list[m] = A2_inv
+
+        gain_obs = _quad_form(A1_inv, g1_e0_list[m]) + _quad_form(A2_inv, g2_e0_list[m])
+        s_obs = ssr0 - gain_obs
+        obs_wald[m] = s_obs > zero(T) ? T(n) * gain_obs / s_obs : T(Inf)
+    end
+
+    sup_lm = maximum(obs_lm)
+    sup_wald = maximum(obs_wald)
+    gamma_sup = grid[valid_pos[argmax(obs_lm)]]
+
+    # Fixed-regressor bootstrap in O(n k + G k²) per draw using a single prefix sum over sorted q.
     lm_flags = fill(false, n_boot)
     wald_flags = fill(false, n_boot)
     boot_seeds = rand(rng, UInt64, n_boot)
-    _parallel_for(n_boot) do r_idx
+    nw = max(1, min(Threads.nthreads(), max(n_boot, 1)))
+    estar_bufs = [Vector{T}(undef, n) for _ in 1:nw]
+    us_bufs = [Vector{T}(undef, n) for _ in 1:nw]
+    gtot_bufs = [Vector{T}(undef, k) for _ in 1:nw]
+    g1_bufs = [Vector{T}(undef, k) for _ in 1:nw]
+    g2_bufs = [Vector{T}(undef, k) for _ in 1:nw]
+    score_bufs = [Vector{T}(undef, k) for _ in 1:nw]
+    n_T = T(n)
+
+    _parallel_for_worksteal(n_boot; n_workers=nw) do r_idx, w
         local_rng = Random.Xoshiro(boot_seeds[r_idx])
-        _suppress_warnings() do
-            estar = randn(local_rng, T, n)
-            u = resid0 .* estar
-            sup_lm_b = T(-Inf)
-            sup_wald_b = T(-Inf)
-            # Restricted bootstrap SSR: S₀* = ||M u||² = u'u − (X'u)'(X'X)⁻¹(X'u).
-            Xtu = Xm' * u
-            ssr0_b = dot(u, u) - dot(Xtu, XtX_inv * Xtu)
-            for gi in eachindex(grid)
-                valid[gi] || continue
-                score = Zstar_list[gi]' * u
-                lm_b = dot(score, Vinv_list[gi] * score)
-                lm_b > sup_lm_b && (sup_lm_b = lm_b)
-                # Bootstrap Wald: refit split model on the simulated errors u.
-                g = grid[gi]
-                mask1 = qv .<= g
-                _, _, s1, _ = _ols_fit(u[mask1], Xm[mask1, :])
-                mask2 = .!mask1
-                _, _, s2, _ = _ols_fit(u[mask2], Xm[mask2, :])
-                sb = s1 + s2
-                wald_b = T(n) * (ssr0_b - sb) / sb
-                wald_b > sup_wald_b && (sup_wald_b = wald_b)
+        estar = estar_bufs[w]
+        us = us_bufs[w]
+        g_tot = gtot_bufs[w]
+        g1 = g1_bufs[w]
+        g2 = g2_bufs[w]
+        score = score_bufs[w]
+
+        Random.randn!(local_rng, estar)
+        fill!(g_tot, zero(T))
+        U_tot = zero(T)
+        @inbounds for t in 1:n
+            ut = e0s[t] * estar[perm[t]]
+            us[t] = ut
+            U_tot += ut * ut
+            for j in 1:k
+                g_tot[j] += Xs_T[j, t] * ut
             end
-            lm_flags[r_idx] = sup_lm_b >= sup_lm
-            wald_flags[r_idx] = sup_wald_b >= sup_wald
         end
+
+        ssr0_b = U_tot - _quad_form(XtX_inv, g_tot)
+        sup_lm_b = T(-Inf)
+        sup_wald_b = T(-Inf)
+
+        fill!(g1, zero(T))
+        t_cur = 0
+        @inbounds for m in 1:n_valid
+            cut = valid_cuts[m]
+            while t_cur < cut
+                t_cur += 1
+                ut = us[t_cur]
+                for j in 1:k
+                    g1[j] += Xs_T[j, t_cur] * ut
+                end
+            end
+
+            # LM*(γ) = (g1 - H' g_tot)' Vinv (g1 - H' g_tot)
+            H = H_list[m]
+            for j in 1:k
+                s = zero(T)
+                for i in 1:k
+                    s += H[i, j] * g_tot[i]
+                end
+                score[j] = g1[j] - s
+            end
+            lm_b = _quad_form(Vinv_list[m], score)
+            lm_b > sup_lm_b && (sup_lm_b = lm_b)
+
+            # Wald*(γ) = n (S₀* - S*(γ)) / S*(γ),  S*(γ) = u'u - g₁' A₁⁻¹ g₁ - g₂' A₂⁻¹ g₂
+            for j in 1:k
+                g2[j] = g_tot[j] - g1[j]
+            end
+            sb = U_tot - _quad_form(A1_inv_list[m], g1) - _quad_form(A2_inv_list[m], g2)
+            wald_b = sb > zero(T) ? (n_T * (ssr0_b - sb) / sb) :
+                     (ssr0_b > zero(T) ? T(Inf) : zero(T))
+            wald_b > sup_wald_b && (sup_wald_b = wald_b)
+        end
+        lm_flags[r_idx] = sup_lm_b >= sup_lm
+        wald_flags[r_idx] = sup_wald_b >= sup_wald
     end
     exceed_lm = count(lm_flags)
     exceed_wald = count(wald_flags)
@@ -446,7 +663,7 @@ function test_hansen_linearity(y::AbstractVector, X::AbstractMatrix, q::Abstract
     pval_lm = T(exceed_lm) / T(n_boot)
     pval_wald = T(exceed_wald) / T(n_boot)
     result = HansenLinearityTest{T}(sup_lm, sup_wald, pval_lm, pval_wald, gamma_sup,
-                                    n_boot, T(trim), count(valid))
+                                    n_boot, T(trim), n_valid)
     return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=(yv, Xm, qv),
         settings=Dict{String,Any}("n_boot" => n_boot, "trim" => Float64(trim))))
 end
@@ -471,7 +688,8 @@ function _hansen2000_ci(y::AbstractVector{T}, X::AbstractMatrix{T}, q::AbstractV
                         grid::AbstractVector{T}, gamma_hat::T, S_hat::T,
                         beta1::AbstractVector{T}, beta2::AbstractVector{T},
                         resid::AbstractVector{T};
-                        level::Real=DEFAULT_CI_MACRO, het::Bool=false) where {T<:AbstractFloat}
+                        level::Real=DEFAULT_CI_MACRO, het::Bool=false,
+                        ssr_grid::Union{Nothing,AbstractVector{T}}=nothing) where {T<:AbstractFloat}
     n = length(y)
     crit = T(_hansen2000_crit(level))
     min_obs = size(X, 2) + 1
@@ -482,11 +700,13 @@ function _hansen2000_ci(y::AbstractVector{T}, X::AbstractMatrix{T}, q::AbstractV
         eta2 = _hansen_eta2(X, q, gamma_hat, beta1, beta2, resid, S_hat / n)
     end
 
+    ssrs = ssr_grid === nothing ? _grid_split_ssrs(y, X, q, grid; min_obs=min_obs) : ssr_grid
     lo = gamma_hat
     hi = gamma_hat
-    for g in grid
-        s, _, ok = _split_ssr(y, X, q, g; min_obs=min_obs)
-        ok || continue
+    @inbounds for gi in eachindex(grid)
+        s = ssrs[gi]
+        isfinite(s) || continue
+        g = grid[gi]
         lr = T(n) * (s - S_hat) / S_hat / eta2
         if lr <= crit
             g < lo && (lo = g)

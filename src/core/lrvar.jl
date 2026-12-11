@@ -79,25 +79,26 @@ end
     _lrv_accumulate(Ud, bw, kernel_internal) -> (Ω, Λ, Γ0)
 
 Compute the two-sided long-run covariance `Ω`, one-sided `Λ = Σ_{j≥0} Γ_j`, and lag-0 `Γ0`
-from the (already demeaned) data `Ud` (T×k), sharing the `_hac_meat` accumulation with
-`newey_west`. All three use `Γ_j = T⁻¹ Σ_t U_t U_{t−j}'` (division by `T`, matching
+from the (already demeaned) data `Ud` (T×k) in a single pass over lags `1:jmax`, recovering
+`Ω = Λ + Λ' − Γ0` directly without repeating HAC lag autocovariance matrix products.
+All three use `Γ_j = T⁻¹ Σ_t U_t U_{t−j}'` (division by `T`, matching
 `long_run_variance`/`long_run_covariance`).
 """
 function _lrv_accumulate(Ud::AbstractMatrix{T}, bw::Int, kernel_internal::Symbol) where {T<:AbstractFloat}
-    n, k = size(Ud)
-    Γ0 = (Ud' * Ud) / n
-    # Two-sided Ω via the shared HAC meat (Γ₀ + Σ w(Γ_j + Γ_j')), normalized by T.
-    Ω = _hac_meat(Ud, bw, kernel_internal) / n
-    # One-sided Λ = Γ₀ + Σ w Γ_j (no transpose).
-    Λ = Matrix{T}(Γ0)
-    jmax = kernel_internal == :quadratic_spectral ? (n - 1) : bw
+    n, _ = size(Ud)
+    G0_raw = Matrix{T}(Ud' * Ud)
+    Λ_raw = copy(G0_raw)
+    jmax = bw == 0 ? 0 : min(kernel_internal == :quadratic_spectral ? (n - 1) : bw, n - 1)
     @inbounds for j in 1:jmax
         w = kernel_weight(j, bw, kernel_internal, T)
-        w == 0 && continue
-        Γj = (@view(Ud[(j+1):n, :])' * @view(Ud[1:(n-j), :])) / n  # k×k
-        Λ .+= w * Γj
+        w == zero(T) && continue
+        mul!(Λ_raw, @view(Ud[(j + 1):n, :])', @view(Ud[1:(n - j), :]), w, one(T))
     end
-    return Ω, Λ, Matrix{T}(Γ0)
+    inv_T_n = T(n)
+    Γ0 = G0_raw ./ inv_T_n
+    Λ = Λ_raw ./ inv_T_n
+    Ω = Λ .+ Λ' .- Γ0
+    return Ω, Λ, Γ0
 end
 
 # --- prewhitening recolor ----------------------------------------------------

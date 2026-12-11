@@ -270,8 +270,53 @@ function estimate_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
 
     Cs = [_pp_weight_factor(W) for W in
           (loss.W_z === nothing ? loss.W_x : vcat(loss.W_x, loss.W_z))]
+    nx_loss = length(ix_ce)
+    Cs_Bz0 = loss.W_z === nothing ? Vector{T}[] :
+             [Cs[nx_loss + k] * Bz0[k] for k in eachindex(Bz0)]
 
     n_s = n_shocks(ce)
+
+    function _prep_opp_draw(dR::Int)
+        Tx_r = dR == 0 ? [ce.Theta_x[i] for i in ix_ce] :
+               [Matrix{T}(@view(ce.Theta_x_draws[i][:, :, dR])) for i in ix_ce]
+        Tz_r = !use_z ? Matrix{T}[] :
+               (dR == 0 ? [ce.Theta_z[k] for k in iz_ce] :
+                [Matrix{T}(@view(ce.Theta_z_draws[k][:, :, dR])) for k in iz_ce])
+        Th_r = loss.W_z === nothing ? Tx_r : vcat(Tx_r, Tz_r)
+        c_r = nothing
+        if wz !== nothing
+            cv = zeros(T, n_s)
+            for j in eachindex(wz)
+                cv .-= Tz_r[j]' * wz[j]
+            end
+            c_r = cv
+        end
+        A_r = reduce(vcat, (Cs[j] * Th_r[j] for j in eachindex(Th_r)))
+        prep_r = _suppress_warnings() do
+            try
+                _prepare_projection(Matrix{T}(A_r); method=:ls, has_c=(c_r !== nothing))
+            catch
+                nothing
+            end
+        end
+        return prep_r, c_r
+    end
+
+    # Hoist QR/SVD factorization outside the draw loop whenever (M, W) is
+    # invariant (nd_R == 0 or constant IRF draws) or reused across n_sim draws.
+    ce_const = (nd_R == 0) || _cf_ce_draws_invariant(ce)
+    use_prep_table = !ce_const && independent && nd_R > 0 && nd_R < n_sim
+    prep_fixed, c_fixed = ce_const ? _prep_opp_draw(nd_R == 0 ? 0 : 1) : (nothing, nothing)
+    preps_all = use_prep_table ? Vector{Any}(undef, nd_R) : Any[]
+    cs_all = use_prep_table ? Vector{Union{Nothing,Vector{T}}}(undef, nd_R) : Union{Nothing,Vector{T}}[]
+    if use_prep_table
+        _parallel_for(nd_R) do dR
+            pr, cr = _prep_opp_draw(dR)
+            preps_all[dR] = pr
+            cs_all[dR] = cr
+        end
+    end
+
     dd = Matrix{T}(undef, n_s, n_sim)
     keep = fill(false, n_sim)
     sim_seeds = independent ? rand(rng, UInt64, n_sim) : UInt64[]
@@ -279,17 +324,29 @@ function estimate_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
         local_rng = independent ? Random.Xoshiro(sim_seeds[s]) : nothing
         dR = independent ? (nd_R > 0 ? rand(local_rng, 1:nd_R) : 0) : s
         dY = independent ? (nd_Y > 0 ? rand(local_rng, 1:nd_Y) : 0) : s
-        Tx_s = dR == 0 ? [ce.Theta_x[i] for i in ix_ce] :
-               [Matrix{T}(ce.Theta_x_draws[i][:, :, dR]) for i in ix_ce]
-        Tz_s = !use_z ? Matrix{T}[] :
-               (dR == 0 ? [ce.Theta_z[k] for k in iz_ce] :
-                [Matrix{T}(ce.Theta_z_draws[k][:, :, dR]) for k in iz_ce])
-        Bx_s = dY == 0 ? [Vector{T}(fc.values[i]) for i in ix_fc] :
-               [Vector{T}(fc.draws[i][:, dY]) for i in ix_fc]
+        prep_s, c_s = if ce_const
+            (prep_fixed, c_fixed)
+        elseif use_prep_table
+            (preps_all[dR], cs_all[dR])
+        else
+            _prep_opp_draw(dR)
+        end
+        if prep_s === nothing || prep_s.deficient
+            keep[s] = false
+            return
+        end
         _suppress_warnings() do
             try
-                Th_s, Wb_s, Bb_s, c_s = _opp_blocks(loss, Tx_s, Bx_s, Tz_s, Bz0, wz)
-                r_s = _optimal_projection(Th_s, Wb_s, Bb_s, c_s; Cs=Cs)
+                btil_parts = Vector{Vector{T}}(undef, nx_loss + length(Cs_Bz0))
+                for j in 1:nx_loss
+                    bx_j = dY == 0 ? fc.values[ix_fc[j]] : @view(fc.draws[ix_fc[j]][:, dY])
+                    btil_parts[j] = Cs[j] * bx_j
+                end
+                for k in eachindex(Cs_Bz0)
+                    btil_parts[nx_loss + k] = Cs_Bz0[k]
+                end
+                btil_s = reduce(vcat, btil_parts)
+                r_s = _apply_projection(prep_s, btil_s; c=c_s)
                 if !r_s.deficient && all(isfinite, r_s.nu)
                     dd[:, s] = r_s.nu
                     keep[s] = true
