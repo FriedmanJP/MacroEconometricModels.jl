@@ -25,7 +25,7 @@
 
 ## Installation
 
-**MacroEconometricModels.jl** `v2.0.0` requires **Julia 1.13** or newer. Install from the Julia General registry:
+**MacroEconometricModels.jl** `v2.1.0` requires **Julia 1.13** or newer. Install from the Julia General registry:
 
 ```julia
 using Pkg
@@ -512,21 +512,23 @@ Impulse Response Functions
 - **Equilibrium Modeling Language and Compiler**
   - Domain-agnostic block, model, agent, and directed-acyclic-graph economy composition with symbolic automatic first-order conditions, conditional expectations, complementarity constraints, pre-equilibrium information structures, and runtime-eval-free bytecode compilation
   - Built-in unconstrained and box- or inequality-constrained steady-state solvers (column-pivoted Dogleg QR, sequential quadratic programming, and interior-point nonlinear programming with sparse UMFPACK factorization), optional external NLP and mixed-complementarity solver extensions, and pre-calibrated benchmark economies
-- **Perturbation Solvers and State-Space Invertibility**
-  - First-order perturbation via Gensys (Sims 2002), Blanchard and Kahn (1980), and Klein (2000), plus 2nd- and 3rd-order pruned perturbation with exact augmented-Lyapunov moments (Schmitt-Grohé and Uribe 2004; Kim et al. 2008; Andreasen et al. 2018)
-  - Canonical minimal ABCD state-space representation, Poor Man's Invertibility Condition (Fernández-Villaverde et al. 2007), Komunjer–Ng spectral transmission zeros, and Hansen and Sargent (2005) DARE Wold innovations and shock-recoverability diagnostics
+- **Perturbation Solvers, Recursive Preferences, and Macro-Finance**
+  - First-order perturbation via Gensys (Sims 2002), Blanchard and Kahn (1980), and Klein (2000), plus sparse 2nd- and 3rd-order pruned perturbation with exact forward-state contractions, `stochastic_steady_state` and risky-steady-state IRFs, and exact augmented-Lyapunov moments (Schmitt-Grohé and Uribe 2004; Kim et al. 2008; Andreasen et al. 2018)
+  - Epstein–Zin recursive preferences (`recursive=EpsteinZin`) with overflow-free `expm1_div`, `asset_pricing_moments` (equity risk premia, Sharpe ratios, Hansen–Jagannathan bounds, real/nominal yield and term-premium curves; Bansal and Yaron 2004; Rudebusch and Swanson 2012; Basu and Bundick 2017), canonical minimal ABCD state-space representation, Poor Man's Invertibility Condition (Fernández-Villaverde et al. 2007), Komunjer–Ng transmission zeros, and Hansen and Sargent (2005) Wold innovations
 - **Global Projection, Dynamic Programming, and OccBin Solvers**
   - Chebyshev tensor-product and Smolyak sparse-grid projection with Gauss–Hermite quadrature (Judd 1998), and Howard/Anderson-accelerated PFI and VFI (Coleman 1990; Walker and Ni 2011)
   - Sparse colored-Jacobian stacked-Newton deterministic perfect foresight with inequality bounds, and OccBin piecewise-linear occasionally binding constraints (Guerrieri and Iacoviello 2015)
-- **Heterogeneous-Agent General Equilibrium (HANK)**
-  - One-asset EGM (Carroll 2006), two-asset Nested EGM (Kaplan, Moll, and Violante 2018), Discrete-Continuous EGM (Iskhakov et al. 2017), Young (2010) non-stochastic histograms, Khan and Thomas (2008) lumpy-investment firms, and Bewley-bank intermediaries
-  - Sequence-Space Jacobian with fake-news and Ho–Kalman state-space reduction (Auclert et al. 2021), Reiter (2009) projection-perturbation, Winberry (2018) parametric density dynamics, and Krusell and Smith (1998) aggregate-law simulation
+- **Heterogeneous-Agent General Equilibrium (HANK) and Labor Search (DMP / HANK-SAM)**
+  - One-asset EGM (Carroll 2006), two-asset Nested EGM (Kaplan, Moll, and Violante 2018), Discrete-Continuous EGM including dynamic discrete-choice RI (`DCEGM-RI`; Iskhakov et al. 2017), Young (2010) non-stochastic histograms, Khan and Thomas (2008) lumpy-investment firms, and Bewley-bank intermediaries
+  - Sequence-Space Jacobian with fake-news and Ho–Kalman state-space reduction (Auclert et al. 2021), endogenous-gain HANK-RI, modular DMP and NK-SAM labor search blocks with aggregate-driven endogenous Markov transitions (`HANK-SAM`; Ravn and Sterk 2021), Reiter (2009) projection-perturbation, Winberry (2018) parametric density dynamics, and Krusell and Smith (1998) aggregate-law simulation
+- **Sovereign Default and Endogenous Bond Pricing**
+  - Open-world `EndogenousPricingBlock` equilibrium solver supporting discrete, interpolated, Chatterjee and Eyigungor (2012) long-term debt, and extreme-value taste-shock (Dvorkin et al. 2021) Markov-perfect sovereign debt equilibria (Arellano 2008; Hatchondo and Martinez 2009) with modular default costs, risk-neutral/risk-averse lenders, `sovereign_moments`, `debt_laffer_curve`, and `default_event_study`
 - **Continuous-Time Heterogeneous Agents (HJB–KFE)**
   - Upwind finite-difference Hamilton–Jacobi–Bellman and Kolmogorov–Forward stationary equilibrium and MIT-shock transition solvers for continuous-time Aiyagari and two-asset HANK economies (Achdou et al. 2022)
 - **Overlapping-Generations Economies (OLG)**
   - Blanchard (1985) perpetual-youth OLG (including New Keynesian monetary extensions) and finite-cohort Auerbach–Kotlikoff life-cycle transition dynamics
-- **Rational Inattention**
-  - LQG steady-state rate-distortion Kalman filtering (Sims 2003, 2010; Luo 2008), dynamic LQG transition paths (Afrouzi and Yang 2021), and multi-block aggregate-versus-idiosyncratic attention allocation (Maćkowiak and Wiederholt 2009)
+- **Rational Inattention, Sticky Information, and Dispersed Information**
+  - LQG steady-state rate-distortion Kalman filtering (Sims 2003, 2010; Luo 2008), dynamic LQG transition paths (Afrouzi and Yang 2021), multivariate general-equilibrium RI (`solve_ge_ri`; Maćkowiak and Wiederholt 2009, 2015), exogenous dispersed information (`solve_dispersed_info`; Woodford 2003; Nimark 2008), and exact MA(∞) Sticky Information with CSE-deduplicated truncation and Whittle likelihood (`solve_sticky_info`, `whittle_loglikelihood`; Mankiw and Reis 2002; Meyer-Gohde 2010)
   - Maximum-likelihood and Bayesian estimation of marginal information costs, Coibion and Gorodnichenko (2015) forecast-revision rigidity tests, and discrete-choice Shannon multinomial logit with consideration-set identification and IIA diagnostics (Matějka and McKay 2015; Caplin, Dean, and Leahy 2019)
 - **Classical and Bayesian Structural Estimation**
   - Modular observation-equation and prior specifications supporting Kalman and particle-filter likelihoods, adaptive-tempering SMC, nonlinear particle SMC², delayed-acceptance RWMH, and Laplace and Meng and Wong (1996) bridge-sampling marginal likelihoods (Herbst and Schorfheide 2015)

@@ -8,7 +8,7 @@ authors:
     email: "chung@friedman.jp"
     affiliation: "Kanto Gakuen University"
     orcid: "https://orcid.org/0000-0002-7693-0250"
-version: "2.0.1"
+version: "2.1.0"
 date-released: "2026-12-11"
 doi: "10.5281/zenodo.18439170"
 license: "GPL-3.0-only"

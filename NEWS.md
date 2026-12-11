@@ -6,6 +6,62 @@ output, not just documentation.
 
 ---
 
+## v2.1.0
+
+Minor feature release completing the post-`v2.0.0` structural macroeconomics roadmap (`#1007`:
+`#1003`, `#1004`, `#1005`, `#1006`, `#1030`), expanding the DSL, perturbation, information-friction,
+search-and-matching, and heterogeneous-agent sovereign default libraries with 18 new pre-calibrated
+`Presets` and five new manual chapters.
+
+- **Epstein–Zin Recursive Preferences, Sparse Order-3 Perturbation & Macro-Finance (`#1003`, correctness fix)**:
+  - Added `@optimize recursive=EpsteinZin` and inline certainty-equivalent lifting with smooth
+    overflow-free `expm1_div` bytecode support (`γ` through extreme macro-finance calibrations).
+  - Upgraded sparse 2nd- and 3rd-order perturbation with the exact `f_c + f_f * G_state` higher-order
+    chain rule (correcting forward-state third-order `hσσx`/`gσσx` contractions to fourth-order
+    Taylor precision).
+  - Added `stochastic_steady_state` (`StochasticSteadyState`), risky-steady-state IRFs, and
+    `asset_pricing_moments` (`AssetPricingMoments`: risk-free rate, equity risk premium, Sharpe ratio,
+    Hansen–Jagannathan bound, and real/nominal zero-coupon yield and term-premium curves), plus 4
+    macro-finance presets (`Presets.caldara_ez_rbc`, `Presets.bansal_yaron_2004`,
+    `Presets.rudebusch_swanson_2012`, `Presets.basu_bundick_2017`).
+- **Sticky Information Exact MA(∞) Solver (`#1004`)**:
+  - Added `StickyInfo`, `StickyInfoSolution`, `solve_sticky_info` (Meyer-Gohde 2010 exact MA(∞)
+    recursive solver), CSE-deduplicated O(J) `lower_sticky_truncation`, `autocovariance`, and
+    frequency-domain `whittle_loglikelihood`, alongside 3 canonical presets (`Presets.mankiw_reis_2002`,
+    `Presets.mankiw_reis_2007`, `Presets.trabandt_2007`).
+- **General-Equilibrium Rational Inattention, Dispersed Information, HANK-RI & DCEGM-RI (`#1030`)**:
+  - Added multivariate GE Rational Inattention (`GERISolution`, `solve_ge_ri`), exogenous dispersed
+    information (`DispersedInfo`, `DispersedInfoSolution`, `solve_dispersed_info`), endogenous-gain
+    `HANK-RI` in `SSJ`, and dynamic discrete-choice rational inattention (`DCEGM-RI`), plus 4 presets
+    (`Presets.mackowiak_wiederholt_2015`, `Presets.afrouzi_yang_2021`, `Presets.woodford_2003`,
+    `Presets.hank_ri`).
+- **Search and Matching Labor Markets: Modular DMP & HANK-SAM (`#1005`)**:
+  - Added modular DMP / NK-SAM `EquationBlock` constructors (`cobb_douglas_matching_block`,
+    `drw_matching_block`, `check_matching_probabilities`, `dmp_labor_flow_block`,
+    `dmp_job_creation_block`, `nash_wage_block`, `hall_wage_norm_block`,
+    `gertler_trigari_wage_block`, `cet_alternating_offer_wage_block`).
+  - Extended `@agent` and fake-news `SSJ` with aggregate-driven endogenous Markov transitions
+    (`AbstractEndogenousProcess`, `TwoStateEmployment`, `MarkovTransition`, `evaluate_transition`,
+    `EndogenousMarkovHAAgentBlock`) and 4 presets (`Presets.dmp_shimer_2005`,
+    `Presets.dmp_hagedorn_manovskii_2008`, `Presets.cet_2016_sam`, `Presets.hank_sam_gkn`).
+- **Open-World Sovereign Default & Endogenous Bond Pricing (`#1006`)**:
+  - Implemented `EndogenousPricingBlock <: AbstractBlock` strictly as an open-world plug-in (zero
+    modifications to `src/structural/dsl/`) supporting four Markov-perfect equilibrium backends
+    (`:discrete`, `:interpolated`, `:chatterjee_eyigungor`, `:taste_shocks`), modular default output
+    costs (`ArellanoCost`, `QuadraticCost`, `ProportionalCost`, `CallableDefaultCost`), risk-neutral
+    and risk-averse lenders (`RiskNeutralLender`, `RiskAverseLender`), thread-invariant (`1T == NT`)
+    simulation, `sovereign_moments`, `debt_laffer_curve`, `default_event_study`, and 3 presets
+    (`Presets.arellano_2008`, `Presets.hatchondo_martinez_2009`, `Presets.chatterjee_eyigungor_2012`).
+- **Documentation, Bibliography & Zenodo Release Hygiene**:
+  - Added five single-theme structural manual pages (`docs/src/structural/epstein_zin_perturbation.md`,
+    `sticky_information.md`, `dispersed_information.md`, `search_matching_labor.md`,
+    `sovereign_default.md`), 30 bibliography entries, 18 `type_refs` mappings, and 9 `refs()` dispatches.
+  - Updated `.github/workflows/Zenodo.yml` to strip the GitHub-collapsed `## Quick Start` section
+    from the rendered Zenodo HTML description, aligned `test/ext` CI precompilation with
+    `--check-bounds=yes`, and stabilized the continuous-time two-asset HANK docs example.
+
+---
+
 ## v2.0.1
 
 Patch release fixing standalone binary asset relocation, Bayesian VAR `central=` keyword handling,
