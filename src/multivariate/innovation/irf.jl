@@ -598,7 +598,8 @@ Uses posterior mean as central tendency by default (pass `point_estimate=:median
 - `narrative_check=nothing`: Narrative restriction predicate for `:narrative`.
 - `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Posterior quantile levels for credible bands.
 - `threaded::Bool=true`: Parallelize across posterior draws when `Threads.nthreads() > 1`.
-- `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`).
+- `central::Union{Nothing,Symbol}=nothing`: Canonical central tendency summary (`:mean` or `:median`, overrides `point_estimate` when specified).
+- `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`, alias for `central`).
 - `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional labels for structural shocks.
 - `max_draws::Int=1000`: Maximum Haar rotation draws for set-identified methods.
 - `transition_var::Union{Nothing,AbstractVector}=nothing`: Transition variable required for `method=:smooth_transition`.
@@ -613,6 +614,7 @@ function irf(post::BVARPosterior, horizon::Int;
     method::Symbol=:cholesky, data::AbstractMatrix=Matrix{Float64}(undef, 0, 0),
     check_func=nothing, narrative_check=nothing, quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
     threaded::Bool=true, point_estimate::Symbol=:mean,
+    central::Union{Nothing,Symbol}=nothing,
     shock_names::Union{Nothing,Vector{String}}=nothing,
     max_draws::Int=1000,
     transition_var::Union{Nothing,AbstractVector}=nothing,
@@ -622,6 +624,7 @@ function irf(post::BVARPosterior, horizon::Int;
     shock_size::Union{Nothing,Pair}=nothing,
     kwargs...
 )
+    est_central = _resolve_bvar_central(point_estimate, central)
     use_data = isempty(data) ? post.data : data
     _validate_narrative_data(method, use_data)
     apply_ue = _unit_effect_requested(normalize)
@@ -636,7 +639,7 @@ function irf(post::BVARPosterior, horizon::Int;
         rset = _arias_from_bvar_posterior(post, restrictions, horizon;
             data=use_data_a, n_rotations=n_rot, quantiles=quantiles,
             rng=rng, compute_weights=cw, n_narrative_sims=n_nar)
-        bir = irf(rset; quantiles=collect(quantiles))
+        bir = irf(rset; quantiles=collect(quantiles), central=est_central)
         shock_names === nothing && return bir
         return BayesianImpulseResponse{ET}(bir.quantiles, bir.point_estimate, bir.horizon,
             bir.variables, shock_names, bir.quantile_levels, bir._draws,
@@ -664,7 +667,7 @@ function irf(post::BVARPosterior, horizon::Int;
     # Compute quantiles using shared utility (threaded for large arrays)
     q_vec = ET.(quantiles)
     use_threaded = threaded || (samples * horizon * n * n > 100000)
-    irf_q, irf_m = compute_posterior_quantiles(all_irfs, q_vec; threaded=use_threaded, central=point_estimate)
+    irf_q, irf_m = compute_posterior_quantiles(all_irfs, q_vec; threaded=use_threaded, central=est_central)
 
     snames = isnothing(shock_names) ? post.varnames : shock_names
     # MC honesty (#244): process_posterior_samples drops non-stationary / unidentified draws.
@@ -684,8 +687,12 @@ stored `irf_quantiles`.
 
 # Keyword Arguments
 - `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Credible-band quantile levels.
+- `central::Symbol=:mean`: Weighted central tendency summary (`:mean` or `:median`).
 """
-function irf(r::BayesianSetIdentifiedSVAR{T}; quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]) where {T<:AbstractFloat}
+function irf(r::BayesianSetIdentifiedSVAR{T}; quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
+             central::Symbol=:mean) where {T<:AbstractFloat}
+    central in (:mean, :median) ||
+        throw(ArgumentError("central must be :mean or :median, got :$central"))
     H = size(r.irf_draws, 2)
     n_acc = size(r.irf_draws, 1)
     q_vec = T.(quantiles)
@@ -695,7 +702,7 @@ function irf(r::BayesianSetIdentifiedSVAR{T}; quantiles::Vector{<:Real}=[0.16, 0
     w = r.weights
     for h in 1:H, i in axes(r.irf_draws, 3), j in axes(r.irf_draws, 4)
         vals = @view r.irf_draws[:, h, i, j]
-        mean_irf[h, i, j] = sum(w .* vals)
+        mean_irf[h, i, j] = central === :median ? _weighted_quantile(vals, w, T(0.5)) : sum(w .* vals)
         for (qi, q) in enumerate(q_vec)
             qarr[h, i, j, qi] = _weighted_quantile(vals, w, q)
         end

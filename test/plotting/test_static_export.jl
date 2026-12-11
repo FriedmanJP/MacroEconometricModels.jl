@@ -454,4 +454,18 @@ end
             end
         end
     end
+
+    @testset "Relocated MEMS_ASSETS_DIR override (#1044)" begin
+        real_assets = M._plot_assets_dir()
+        @test isdir(real_assets)
+        @test isfile(joinpath(real_assets, "d3.v7.min.js"))
+        withenv("MEMS_ASSETS_DIR" => real_assets) do
+            @test M._plot_assets_dir() == real_assets
+            @test M._plot_fonts_dir() == joinpath(real_assets, "fonts")
+            @test M._plot_xdg_dir() == real_assets
+        end
+        withenv("MEMS_ASSETS_DIR" => joinpath(tempdir(), "mems_nonexistent_assets_dir_1044")) do
+            @test_throws DataValidationError M._plot_assets_dir()
+        end
+    end
 end

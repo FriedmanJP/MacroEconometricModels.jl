@@ -922,11 +922,7 @@ end
 
 # Lazy 2D lookup table of standardized quantiles at [0.05, 0.25, 0.75, 0.95] for fast global warm-starting
 const _SKEWT_ANCHOR_PROBS = (0.05, 0.25, 0.75, 0.95)
-const _SKEWT_TABLE_CACHE = Ref{Union{Nothing,Vector{NamedTuple{(:alpha,:nu,:z),Tuple{Float64,Float64,NTuple{4,Float64}}}}}}(nothing)
-
-function _skewt_anchor_table()
-    c = _SKEWT_TABLE_CACHE[]
-    c === nothing || return c
+const _SKEWT_TABLE_CACHE = Base.OncePerProcess{Vector{NamedTuple{(:alpha,:nu,:z),Tuple{Float64,Float64,NTuple{4,Float64}}}}}() do
     alphas = (-12.0, -7.0, -4.5, -3.0, -2.0, -1.4, -0.9, -0.5, -0.2, 0.0,
               0.2, 0.5, 0.9, 1.4, 2.0, 3.0, 4.5, 7.0, 12.0)
     nus = (2.2, 2.5, 3.0, 3.8, 5.0, 7.0, 10.0, 16.0, 35.0)
@@ -937,9 +933,10 @@ function _skewt_anchor_table()
         zs = _skewt_four_std_quantiles(p1, p2, p3, p4, a, nu)
         push!(entries, (alpha=a, nu=nu, z=zs))
     end
-    _SKEWT_TABLE_CACHE[] = entries
     return entries
 end
+
+_skewt_anchor_table() = _SKEWT_TABLE_CACHE()
 
 @inline function _skewt_ols_2d(qt::NTuple{4,Float64}, z::NTuple{4,Float64})
     mz = 0.25 * (z[1] + z[2] + z[3] + z[4])

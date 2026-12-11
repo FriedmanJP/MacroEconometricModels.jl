@@ -279,4 +279,14 @@ end
         @test size(sol_mix.H_U) == (18, 18)  # 3 unknowns × T=6
         @test all(isfinite, irf(sol_mix, 6).values)
     end
+
+    @testset "_block_with_params & _economy_with_params on multi-block Economy (#1046)" begin
+        hug = Presets.huggett(; n_a=15)
+        hug_orig_b = hug.blocks[2].ir.parameters[1].value
+        hug_new = MacroEconometricModels._economy_with_params(hug, Dict(:B_supply => 0.25))
+        @test hug_new isa Economy
+        @test hug_new.blocks[2].ir.parameters[1].value == 0.25
+        @test hug_new.ir.blocks[1].parameters[1].value == 0.25
+        @test hug.blocks[2].ir.parameters[1].value == hug_orig_b  # original not mutated
+    end
 end

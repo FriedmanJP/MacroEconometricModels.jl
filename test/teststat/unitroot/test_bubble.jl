@@ -202,13 +202,27 @@ end
     end
 
     @testset "CV caching (asymptotic) is keyed and reused" begin
-        empty!(MacroEconometricModels._BUBBLE_CV_CACHE)
+        lock(empty!, MacroEconometricModels._BUBBLE_CV_CACHE)
         g1 = test_gsadf(y_rw; n_sim=99, seed=777)
-        n_after_first = length(MacroEconometricModels._BUBBLE_CV_CACHE)
+        n_after_first = lock(length, MacroEconometricModels._BUBBLE_CV_CACHE)
         @test n_after_first >= 1
         g2 = test_gsadf(y_rw; n_sim=99, seed=777)  # identical key ⇒ cache hit
         @test g1.critical_values[5] == g2.critical_values[5]
-        @test length(MacroEconometricModels._BUBBLE_CV_CACHE) == n_after_first
+        @test lock(length, MacroEconometricModels._BUBBLE_CV_CACHE) == n_after_first
+    end
+
+    @testset "Concurrent thread-safe cache access (#1048)" begin
+        tasks_b = [Threads.@spawn test_gsadf(y_rw; n_sim=49, seed=700 + k) for k in 1:4]
+        res_b = fetch.(tasks_b)
+        @test all(r -> isfinite(r.statistic), res_b)
+
+        tasks_w = [Threads.@spawn MacroEconometricModels._wright_null(30 + k, 2, :r1) for k in 1:4]
+        res_w = fetch.(tasks_w)
+        @test all(v -> length(v) == MacroEconometricModels._WRIGHT_NDRAWS, res_w)
+
+        tasks_s = [Threads.@spawn MacroEconometricModels._skewt_anchor_table() for _ in 1:4]
+        res_s = fetch.(tasks_s)
+        @test all(v -> v === res_s[1], res_s)
     end
 
     @testset "display / refs / plot render" begin

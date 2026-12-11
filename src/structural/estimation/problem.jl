@@ -356,12 +356,22 @@ function _economy_with_params(econ::Economy, pdict::AbstractDict)
             for p in econ.ir.parameters
         ]
         new_blocks = Tuple(_block_with_params(b, pdict) for b in econ.blocks)
+        new_block_irs = BlockIR[b.ir for b in new_blocks if b isa EquationBlock]
+        new_agent_irs = AgentBlockIR[b.ir for b in new_blocks if b isa AgentBlock]
         new_ir = EconomyIR(
-            econ.ir.name, econ.ir.blocks, econ.ir.agents,
-            new_ir_params, econ.ir.variables, econ.ir.shocks,
-            econ.ir.shock_correlations, econ.ir.information,
-            econ.ir.constraints, econ.ir.steady_state_exprs,
-            econ.ir.calibrations, econ.ir.metadata)
+            econ.ir.name;
+            blocks=isempty(new_block_irs) ? econ.ir.blocks : new_block_irs,
+            agents=isempty(new_agent_irs) ? econ.ir.agents : new_agent_irs,
+            parameters=new_ir_params,
+            variables=econ.ir.variables,
+            shocks=econ.ir.shocks,
+            shock_correlations=econ.ir.shock_correlations,
+            information=econ.ir.information,
+            constraints=econ.ir.constraints,
+            steady_state_exprs=econ.ir.steady_state_exprs,
+            calibrations=econ.ir.calibrations,
+            metadata=econ.ir.metadata,
+        )
         return Economy{typeof(new_blocks),Nothing}(econ.name, new_blocks, new_ir, nothing)
     end
 
@@ -392,10 +402,20 @@ function _block_with_params(b::EquationBlock, pdict::AbstractDict)
                           derived_expr=p.derived_expr, role=p.role, description=p.description) : p
         for p in b.ir.parameters
     ]
-    new_ir = BlockIR(b.ir.name, b.ir.inputs, b.ir.outputs, new_p,
-                     b.ir.variables, b.ir.shocks, b.ir.equations,
-                     b.ir.optimize, b.ir.constraints, b.ir.steady_state,
-                     b.ir.information, b.ir.metadata)
+    new_ir = BlockIR(
+        b.ir.name;
+        inputs=b.ir.inputs,
+        outputs=b.ir.outputs,
+        parameters=new_p,
+        variables=b.ir.variables,
+        shocks=b.ir.shocks,
+        information=b.ir.information,
+        equations=b.ir.equations,
+        constraints=b.ir.constraints,
+        steady_state_exprs=b.ir.steady_state_exprs,
+        calibrations=b.ir.calibrations,
+        optimize=b.ir.optimize,
+    )
     return EquationBlock(new_ir)
 end
 

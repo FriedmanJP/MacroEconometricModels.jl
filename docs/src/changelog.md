@@ -6,6 +6,34 @@ output, not just documentation.
 
 ---
 
+## v2.0.1
+
+Patch release fixing standalone binary asset relocation, Bayesian VAR `central=` keyword handling,
+multi-block structural parameter updates, `Economy` display reporting, and multi-threaded cache
+synchronization (`#1044`–`#1048`).
+
+- **Relocated Standalone Binary Assets (`#1044`)**: `_data_dir()` honors `MEMS_DATA_DIR` before
+  falling back to `pkgdir(@__MODULE__)`, and plotting asset resolution (`_D3_SOURCE_CACHE`,
+  `_plot_fonts_dir()`, `_plot_xdg_dir()`) routes through `_plot_assets_dir()` checking
+  `MEMS_ASSETS_DIR`, live `pkgdir(@__MODULE__)`, and `dirname(@__DIR__)`.
+- **Bayesian VAR `central=` Support (`#1045`, correctness fix)**: `irf`, `fevd`, `generalized_fevd`,
+  `historical_decomposition`, `forecast`, and `conditional_forecast` on `BVARPosterior` (plus
+  `irf` and `fevd` on `BayesianSetIdentifiedSVAR`) accept `central=:mean|:median` directly instead
+  of silently swallowing `central=` in variadic `kwargs...`, while preserving `point_estimate=`
+  compatibility and rejecting conflicting arguments.
+- **Multi-Block Structural Parameter Updates (`#1046`)**: Fixed `_block_with_params(::EquationBlock, ...)`
+  and `_economy_with_params(::Economy, ...)` to invoke the keyword constructors of `BlockIR` and
+  `EconomyIR` with canonical fields and propagate updated block IRs cleanly.
+- **Publication `Economy` Display (`#1047`)**: Replaced raw `Base.show_default` output on `Economy`
+  with a deterministic tri-backend (`:text`, `:latex`, `:html`) `report(io, ::Economy)` table and
+  concise `Base.show(io, ::Economy)`.
+- **Thread-Safe Caches and Export Hygiene (`#1048`)**: Protected `_BUBBLE_CV_CACHE` and
+  `_WRIGHT_NULL_CACHE` with `Base.Lockable`, migrated `_SKEWT_TABLE_CACHE` to `Base.OncePerProcess`,
+  removed the duplicate `test_granger` export in `src/exports.jl`, and added Gate 9 to
+  `test/harness/api_lint.jl`.
+
+---
+
 ## v2.0.0
 
 Major architectural, DSL, API, test, and documentation overhaul (`#996`), elevating the package
