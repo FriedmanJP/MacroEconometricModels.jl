@@ -1260,7 +1260,7 @@ function _dcegm_eval_expectations!(EV_out::Array{T,3}, EdV_out::Array{T,3},
     n_a = length(a_grid)
     R = prob.R
     n_pairs = n_d * n_e
-    nw = min(n_pairs, max(1, Threads.nthreads()))
+    nw = _should_thread(n_pairs > 1) ? min(n_pairs, max(1, Threads.nthreads())) : 1
     vals_pool = [Vector{T}(undef, n_d) for _ in 1:nw]
     cs_pool = [Vector{T}(undef, n_d) for _ in 1:nw]
     p_pool = [Vector{T}(undef, n_d) for _ in 1:nw]
@@ -1308,7 +1308,7 @@ function _dcegm_egm_from_expectations!(sol_dst::DCEGMSolution{T}, t_dst::Int,
     new_k = zeros(Int, n_d, n_e)
 
     n_pairs = n_d * n_e
-    nw = min(n_pairs, max(1, Threads.nthreads()))
+    nw = _should_thread(n_pairs > 1) ? min(n_pairs, max(1, Threads.nthreads())) : 1
     Mc_pool = [zeros(T, n_a) for _ in 1:nw]
     cc_pool = [zeros(T, n_a) for _ in 1:nw]
     vc_pool = [zeros(T, n_a) for _ in 1:nw]

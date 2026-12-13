@@ -67,7 +67,9 @@ end
             f0[i, mod1(i - 200, n)] = 0.25
         end
 
-        @test _M._should_use_sparse_klein(f0, f1, fl)
+        # Post-elimination dynamic pencil size is n_d + n_fwd = 280 + 96 = 376 < 600,
+        # so sparse=:auto routes straight to the fast reduced real QZ core (#1083).
+        @test !_M._should_use_sparse_klein(f0, f1, fl)
 
         t0 = time()
         G_sp, sp_info = _M._newton_solvent(f0, f1, fl; div=1.0 + 1e-8)
@@ -79,6 +81,7 @@ end
         r_auto = _M._solve_qz_quadratic(f0, f1, fl, fe; sparse=:auto, cluster_tol=1e-12)
         elapsed_auto = time() - t1
         @test elapsed_auto < 10.0
+        @test r_auto.sparse === nothing
 
         r_dense = _M._solve_qz_quadratic(f0, f1, fl, fe; sparse=false, cluster_tol=1e-12)
         @test r_auto.eu == r_dense.eu
@@ -584,6 +587,160 @@ end
             x_expected[i] = i + (0.05 / 0.15) * x_expected[i - 1]
         end
         @test ss_aff.values ≈ x_expected rtol = 1e-10
+    end
+
+    # =========================================================================
+    # #1083 — post-elimination sparse=:auto pencil gating
+    # =========================================================================
+    @testset "Issue #1083: sparse=:auto gates on post-elimination dynamic pencil size" begin
+        # FRB/US-like dimensions (n = 428, 316 lagged dynamic, 20 leads, 112 static)
+        # have n_d + n_fwd = 336 < 600 and must skip _newton_solvent under sparse=:auto.
+        n_frb = 428
+        f0_f = Matrix{Float64}(I, n_frb, n_frb)
+        f1_f = zeros(Float64, n_frb, n_frb)
+        fl_f = zeros(Float64, n_frb, n_frb)
+        fe_f = zeros(Float64, n_frb, 2)
+        for i in 1:316
+            f1_f[i, i] = -0.75
+        end
+        for i in 1:20
+            fl_f[i, i] = -0.15
+            fe_f[i, mod1(i, 2)] = -0.1
+        end
+        for i in 317:n_frb
+            f0_f[i, i - 200] = -0.5
+        end
+        n_d_f, n_fwd_f = _M._dynamic_pencil_dim(f1_f, fl_f)
+        @test n_d_f == 316
+        @test n_fwd_f == 20
+        @test !_M._should_use_sparse_klein(f0_f, f1_f, fl_f)
+        res_auto = _M._solve_qz_quadratic(f0_f, f1_f, fl_f, fe_f; sparse=:auto)
+        res_dense = _M._solve_qz_quadratic(f0_f, f1_f, fl_f, fe_f; sparse=false)
+        @test res_auto.sparse === nothing
+        @test res_auto.eu == [1, 1]
+        @test res_auto.G == res_dense.G
+
+        # Truly large sparse dynamic pencil (n_d = 420, n_fwd = 200 -> 620 >= 600) activates :auto.
+        n_big = 420
+        f0_b = Matrix{Float64}(I, n_big, n_big)
+        f1_b = zeros(Float64, n_big, n_big)
+        fl_b = zeros(Float64, n_big, n_big)
+        for i in 1:n_big
+            f1_b[i, i] = -0.7
+        end
+        for i in 1:200
+            fl_b[i, i] = -0.1
+        end
+        @test _M._dynamic_pencil_dim(f1_b, fl_b) == (420, 200)
+        @test _M._should_use_sparse_klein(f0_b, f1_b, fl_b)
+    end
+
+    # =========================================================================
+    # #1084 — scale-relative QZ residual certification in gensys & perturbation
+    # =========================================================================
+    @testset "Issue #1084: scale-relative QZ residual avoids spurious UC fallback on large Jacobians" begin
+        # Multiply structural equations by 1e9 so ‖f_0‖∞ ≈ 1e9 and absolute QZ residual
+        # exceeds unscaled 1e-8 (while relative residual stays ~1e-15). Both solve(:gensys)
+        # and perturbation_solver(order=2) must certify QZ directly with zero UC fallback.
+        big_nk = @model ScaledNK1084 begin
+            @parameters begin
+                S = 1.0e9
+                β = 0.99
+                κ = 0.15
+                φ_π = 1.5
+                φ_y = 0.25
+                ρ_a = 0.8
+                σ_a = 0.01
+            end
+            @variables y, pi, r, a
+            @shocks eps_a ~ Normal(0, σ_a)
+            @equations begin
+                S * (y[t] - (𝔼[y[t + 1]] - (r[t] - 𝔼[pi[t + 1]]) + a[t])) = 0.0
+                S * (pi[t] - (β * 𝔼[pi[t + 1]] + κ * y[t])) = 0.0
+                S * (r[t] - (φ_π * pi[t] + φ_y * y[t])) = 0.0
+                S * (a[t] - (ρ_a * a[t - 1] + eps_a[t])) = 0.0
+            end
+            @steady_state begin
+                y = 0.0; pi = 0.0; r = 0.0; a = 0.0
+            end
+        end
+        ss_bnk = steady_state(big_nk)
+        sol_g = solve(big_nk; ss=ss_bnk, method=:gensys)
+        sol_k = solve(big_nk; ss=ss_bnk, method=:klein)
+        @test sol_g.eu == [1, 1]
+        @test sol_g.G1 ≈ sol_k.G1 atol=1e-10
+        @test sol_g.impact ≈ sol_k.impact atol=1e-10
+
+        # Verify zero UC fallback allocations (< 2 MB hot)
+        t_g = @timed solve(big_nk; ss=ss_bnk, method=:gensys)
+        @test t_g.bytes < 2_000_000
+
+        # Also verify perturbation_solver(order=2) certifies QZ directly
+        p2 = solve(big_nk, Perturbation(; order=2); ss=ss_bnk)
+        @test p2.eu == [1, 1]
+        @test all(isfinite, p2.hx) && all(isfinite, p2.gx)
+    end
+
+    # =========================================================================
+    # #1085 — skip 10,000-iter UC on indeterminate equilibria & eu-only determinacy_region
+    # =========================================================================
+    @testset "Issue #1085: indeterminate gensys UC skip & determinacy_region fast path" begin
+        nk85 = @model NKIndet1085 begin
+            @parameters begin
+                β = 0.99; σ_c = 1.0; κ = 0.3; φ_π = 0.5; φ_y = 0.0; ρ_d = 0.8; σ_d = 0.01
+            end
+            @variables y, π, R, d
+            @shocks ε_d ~ Normal(0, σ_d)
+            @equations begin
+                y[t] = 𝔼[y[t + 1]] - (1 / σ_c) * (R[t] - 𝔼[π[t + 1]]) + d[t]
+                R[t] = φ_π * π[t] + φ_y * y[t]
+                π[t] = β * 𝔼[π[t + 1]] + κ * y[t]
+                d[t] = ρ_d * d[t - 1] + ε_d[t]
+            end
+            @steady_state begin y = 0.0; π = 0.0; R = 0.0; d = 0.0 end
+        end
+        ss_ind = steady_state(nk85)
+        sol_w = solve(nk85; ss=ss_ind, method=:gensys)
+        @test sol_w.eu == [1, 0]
+        @test !is_determined(sol_w)
+        t_ind = @timed solve(nk85; ss=ss_ind, method=:gensys)
+        @test t_ind.value.eu == [1, 0]
+        @test t_ind.bytes < 2_000_000
+
+        g1 = range(0.4, 2.0; length=7)
+        g2 = range(0.0, 1.0; length=5)
+        dm_g = determinacy_region(nk85; ss=ss_ind, params=(:φ_π, :φ_y), grids=(g1, g2), method=:gensys)
+        dm_k = determinacy_region(nk85; ss=ss_ind, params=(:φ_π, :φ_y), grids=(g1, g2), method=:klein)
+        dm_b = determinacy_region(nk85; ss=ss_ind, params=(:φ_π, :φ_y), grids=(g1, g2), method=:blanchard_kahn)
+        @test dm_g.verdict == dm_k.verdict == dm_b.verdict
+        @test dm_g.eu == dm_k.eu == dm_b.eu
+        for (i, pp) in enumerate(g1), (j, py) in enumerate(g2)
+            sol_pt = solve(update_params(nk85, :φ_π => pp, :φ_y => py); method=:gensys)
+            @test dm_g.eu[i, j, :] == sol_pt.eu
+        end
+
+        sw = Presets.smets_wouters_2007()
+        ss_sw = steady_state(sw)
+        dm_sw_g = determinacy_region(sw; ss=ss_sw, params=(:crpi, :cry),
+                                     grids=([0.6, 1.5, 2.2], [0.0, 0.25]),
+                                     method=:gensys, threaded=false)
+        dm_sw_k = determinacy_region(sw; ss=ss_sw, params=(:crpi, :cry),
+                                     grids=([0.6, 1.5, 2.2], [0.0, 0.25]),
+                                     method=:klein, threaded=false)
+        @test dm_sw_g.verdict == dm_sw_k.verdict
+        @test dm_sw_g.eu == dm_sw_k.eu
+        @test dm_sw_g.verdict[1, 1] == DETERMINACY_CODES.indeterminate
+        @test dm_sw_g.verdict[3, 2] == DETERMINACY_CODES.determinate
+
+        @test_throws ArgumentError determinacy_region(nk85; params=:φ_π, grids=[1.5], parallel=:bogus)
+        if !_M._distributed_available()
+            @test_throws ArgumentError determinacy_region(nk85; params=:φ_π, grids=[1.5], parallel=:distributed)
+        else
+            dm_d = determinacy_region(nk85; params=:φ_π, grids=[0.5, 1.5], parallel=:distributed)
+            @test vec(dm_d.verdict) == [0, 1]
+        end
+        dm_auto = determinacy_region(nk85; params=:φ_π, grids=[0.5, 1.5], parallel=:auto)
+        @test vec(dm_auto.verdict) == [0, 1]
     end
 
 end

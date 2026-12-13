@@ -56,17 +56,45 @@ function _sparse_density(mats...)
 end
 
 """
-    _should_use_sparse_klein(f_0, f_1, f_lead; min_n=400, max_density=0.05) → Bool
+    _dynamic_pencil_dim(f_1, f_lead; lead_rtol=1e-14) → (n_d, n_fwd)
 
-Routing heuristic for the `:auto` sparse path: take it only when the model is both **large
-enough** for the dense QZ to hurt and **sparse enough** for the structured Newton-GMRES path
-to pay off.
+Count dynamic variables `n_d` (columns nonzero in `f_1` or `f_lead`, i.e., remaining
+after static-variable elimination) and forward-looking variables `n_fwd` (columns
+nonzero in `f_lead`). The post-elimination real Sims QZ pencil has dimension `n_d + n_fwd`.
+"""
+function _dynamic_pencil_dim(f_1::AbstractMatrix, f_lead::AbstractMatrix;
+                             lead_rtol::Real=1e-14)
+    n = size(f_1, 2)
+    n == 0 && return (0, 0)
+    scale_f1 = maximum(abs, f_1; init=0.0)
+    scale_fl = maximum(abs, f_lead; init=0.0)
+    tol_1 = 1e-14 * max(1.0, scale_f1)
+    tol_l = Float64(lead_rtol) * max(1.0, scale_fl)
+    n_d = 0
+    n_fwd = 0
+    @inbounds for j in 1:n
+        has_lag = maximum(abs, view(f_1, :, j); init=0.0) > tol_1
+        has_lead = maximum(abs, view(f_lead, :, j); init=0.0) > tol_l
+        (has_lag || has_lead) && (n_d += 1)
+        has_lead && (n_fwd += 1)
+    end
+    return (n_d, n_fwd)
+end
+
+"""
+    _should_use_sparse_klein(f_0, f_1, f_lead; min_n=600, max_density=0.05) → Bool
+
+Routing heuristic for the `:auto` sparse path (#1083): gate on the post-elimination
+dynamic Sims QZ pencil size `n_d + n_fwd >= min_n` (calibrated to the real reduced-QZ
+crossover) and structural sparsity `<= max_density`, so models like FRB/US (`n = 428`,
+`n_d + n_fwd ≈ 336`) go straight to the fast reduced real QZ core without paying
+`_newton_solvent` fallback overhead. Explicit `sparse=true` remains available at any size.
 """
 function _should_use_sparse_klein(f_0::AbstractMatrix, f_1::AbstractMatrix,
                                   f_lead::AbstractMatrix;
-                                  min_n::Int=400, max_density::Real=0.05)
-    n = size(f_0, 1)
-    n >= min_n || return false
+                                  min_n::Int=600, max_density::Real=0.05)
+    n_d, n_fwd = _dynamic_pencil_dim(f_1, f_lead)
+    (n_d + n_fwd) >= min_n || return false
     return _sparse_density(f_0, f_1, f_lead) <= max_density
 end
 

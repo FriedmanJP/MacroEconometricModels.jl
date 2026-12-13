@@ -182,7 +182,7 @@ function _sample_direct(Y::Matrix{T}, p::Int, n::Int, k::Int, n_draws::Int,
     L_V = safe_cholesky(V_post)
     L_S = Matrix{T}(safe_cholesky(S_post))
     seeds = rand(rng, UInt64, n_draws)
-    nw = min(n_draws, max(1, Threads.nthreads()))
+    nw = _should_thread(n_draws >= 32) ? min(n_draws, max(1, Threads.nthreads())) : 1
     Z_pool = [Matrix{T}(undef, k, n) for _ in 1:nw]
     A_iw_pool = [Matrix{T}(undef, n, n) for _ in 1:nw]
     Z_iw_pool = [Matrix{T}(undef, n, n) for _ in 1:nw]

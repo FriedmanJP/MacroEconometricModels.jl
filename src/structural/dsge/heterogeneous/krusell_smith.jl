@@ -392,7 +392,7 @@ function _ks_egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
 
     c_new = similar(c_pol)
     n_slices = n_e * n_K * n_z
-    nw = min(n_slices, max(1, Threads.nthreads()))
+    nw = _should_thread(n_slices > 1) ? min(n_slices, max(1, Threads.nthreads())) : 1
     emu_pool = [zeros(T, n_a) for _ in 1:nw]
     c_endo_pool = [zeros(T, n_a) for _ in 1:nw]
     a_endo_pool = [zeros(T, n_a) for _ in 1:nw]

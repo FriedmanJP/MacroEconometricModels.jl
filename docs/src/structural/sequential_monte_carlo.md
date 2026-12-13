@@ -8,17 +8,17 @@ Full-information Bayesian estimation of structural macroeconomic models explores
 # Typed Bayesian estimators on EstimationProblem
 fit_smc  = estimate(prob, SMC(; n_smc=500, n_mh_steps=1, ess_target=0.5,
                               n_blocks=1, max_stages=500, min_dphi=1e-10);
-                    rng=rng, seed=nothing)
+                    rng=rng, seed=nothing, parallel=:threads, workers=nothing)
 fit_smc2 = estimate(prob_nl, SMC2(; n_smc=200, n_particles=200, n_mh_steps=1,
                                   ess_target=0.5, n_blocks=1,
                                   delayed_acceptance=false, n_screen=nothing,
                                   max_stages=500, min_dphi=1e-10);
-                    rng=rng, seed=nothing)
+                    rng=rng, seed=nothing, parallel=:threads, workers=nothing)
 fit_mh   = estimate(prob, RWMH(; n_draws=2000, burnin=500, n_chains=1,
                                keep_burnin=false, proposal=:adaptive,
                                proposal_scale=0.05, adapt_interval=100,
                                transform=true);
-                    rng=rng, seed=nothing)
+                    rng=rng, seed=nothing, parallel=:threads, workers=nothing)
 
 # Direct compiled-spec Bayesian entry point
 fit_dir  = estimate_dsge_bayes(spec, data, theta0; priors=priors_dict,
@@ -196,6 +196,8 @@ Posterior predictive ``p``-values near ``0.5`` indicate that the estimated New K
 | `transform` | `Bool` | `true` | Sample in unconstrained transformed parameter space with exact log-Jacobian. |
 | `method` | `Symbol` | `:stored` | Log marginal likelihood estimator in `marginal_likelihood` (`:stored`, `:geweke`, `:bridge`, or `:laplace`). |
 | `df` | `Real` | `5` | Student-``t`` degrees of freedom for `marginal_likelihood(...; proposal=:student_t)`. |
+| `parallel` | `Symbol` | `:threads` | Execution backend for `estimate` (`:threads`, `:distributed`, or `:auto` when `Distributed` workers are active). |
+| `workers` | `Union{Nothing,AbstractVector{Int}}` | `nothing` | Optional explicit worker process IDs used when `parallel` resolves to `:distributed`. |
 
 ## Stored Results
 
@@ -217,7 +219,7 @@ Under [`SMC2`](@ref) for nonlinear perturbation or Chebyshev projection models [
 
 ### Marginal Likelihood Estimators
 
-While `SMC` and `SMC2` produce an unbiased sequential log marginal likelihood directly (`method = :stored`), `RWMH` posteriors support Geweke modified harmonic mean (`method = :geweke`, [geweke1999](@cite)), iterative bridge sampling (`method = :bridge`), and Laplace approximation (`method = :laplace`), enabling coherent `bayes_factor(r1, r2)` model comparison across linear and nonlinear structural specifications.
+While `SMC` and `SMC2` produce an unbiased sequential log marginal likelihood directly (`method = :stored`), `RWMH` posteriors support Geweke modified harmonic mean (`method = :geweke`, [geweke1999](@cite)), iterative bridge sampling (`method = :bridge`), and Laplace approximation (`method = :laplace`), enabling coherent `bayes_factor(r1, r2)` model comparison across linear and nonlinear structural specifications. For multi-core OpenBLAS, hybrid performance-core thread capping (`ENV["MEM_QZ_MAX_THREADS"]`), and multi-process `Distributed` worker budgeting (`parallel = :distributed`), see [Installation](@ref installation).
 
 ### Error Diagnostics
 
@@ -232,4 +234,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [State-Space Likelihood Estimation](@ref state_space_likelihood), [DSGE-VAR Prior Estimation](@ref dsge_var), [Impulse-Response Minimum-Distance Estimation](@ref impulse_response_matching), [Higher-Order Pruned Perturbation](@ref higher_order_perturbation), [Structural Macroeconomics API](@ref api_structural).
+**See also:** [Installation](@ref installation), [State-Space Likelihood Estimation](@ref state_space_likelihood), [DSGE-VAR Prior Estimation](@ref dsge_var), [Impulse-Response Minimum-Distance Estimation](@ref impulse_response_matching), [Higher-Order Pruned Perturbation](@ref higher_order_perturbation), [Structural Macroeconomics API](@ref api_structural).

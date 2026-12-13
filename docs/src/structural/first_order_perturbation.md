@@ -75,7 +75,8 @@ hd  = historical_decomposition(sol::DSGESolution, data, observables;
 sim = simulate(sol::DSGESolution, T_periods; shock_draws=nothing, seed=nothing,
                rng=Random.default_rng())
 dm  = determinacy_region(econ::Economy; params, grids, div=1.0 + 1e-8,
-                         method=:gensys, threaded=true, verbose=false)
+                         method=:gensys, threaded=true, verbose=false,
+                         parallel=:threads, workers=nothing)
 ```
 
 ## Quick Start
@@ -205,12 +206,14 @@ The sweep locates the Taylor-principle determinacy threshold near ``\phi_\pi \ap
 | `div` | `Real` | `1.0 + 1e-8` | Stable/unstable generalized eigenvalue modulus boundary |
 | `cluster_tol` | `Real` | `1e-6` | Warning threshold for eigenvalues clustering near the unit circle |
 | `rank_rtol` | `Real` | `1e-8` | Scale-relative SVD tolerance for Sims existence and uniqueness rank tests |
-| `sparse` | `Union{Bool,Symbol}` | `:auto` | Sparse Newton-GMRES Klein routing (`:auto` activates for ``n \ge 400`` and density ``\le 0.05``) |
+| `sparse` | `Union{Bool,Symbol}` | `:auto` | Sparse Newton-GMRES Klein routing (`:auto` activates when post-elimination dynamic pencil size ``n_d + n_{\text{fwd}} \ge 600`` and density ``\le 0.05``) |
 | `shock_size` | `Real` | `1.0` | Impulse size in structural shock standard deviations for `irf` |
 | `states` | `Symbol` | `:observables` | Series decomposed in `historical_decomposition`: `:observables` or `:all` |
 | `measurement_error` | `Union{Nothing,Symbol,AbstractVector}` | `nothing` | Observation noise SDs, `:auto` (10% of series variance), or `nothing` |
 | `threaded` | `Bool` | `true` | Parallelize parameter grid points across threads in `determinacy_region` |
 | `verbose` | `Bool` | `false` | Emit diagnostic progress messages during `determinacy_region` sweeps |
+| `parallel` | `Symbol` | `:threads` | Execution backend in `determinacy_region` (`:threads`, `:distributed`, or `:auto`) |
+| `workers` | `Union{Nothing,AbstractVector{Int}}` | `nothing` | Optional explicit worker process IDs when `parallel` resolves to `:distributed` |
 
 ## Stored Results
 
@@ -225,7 +228,7 @@ The sweep locates the Taylor-principle determinacy threshold near ``\phi_\pi \ap
 
 ### Companion-QZ Reduction
 
-All three linear solvers recast ``f_{\text{lead}} \mathbb{E}_t[\hat{y}_{t+1}] + f_0 \hat{y}_t + f_1 \hat{y}_{t-1} + f_\varepsilon \varepsilon_t = 0`` as the quadratic matrix equation ``f_{\text{lead}} G^2 + f_0 G + f_1 = 0`` and solve its ``2n \times 2n`` companion pencil via ordered generalized Schur (QZ) decomposition [klein2000, sims2002](@cite). Under `:gensys`, an undetermined-coefficients fixed-point iteration ``G_{k+1} = -(f_0 + f_{\text{lead}} G_k)^{-1} f_1`` runs first (handling static equations cleanly) and is accepted only when both the quadratic residual and spectral radius certify (``\max|\lambda(G)| < \text{div}``); otherwise the solver adopts the companion-QZ solvent directly. For large sparse models (``n \ge 400``, density ``\le 0.05``), `sparse=:auto` solves the quadratic matrix equation via Newton-GMRES before checking stability.
+All three linear solvers recast ``f_{\text{lead}} \mathbb{E}_t[\hat{y}_{t+1}] + f_0 \hat{y}_t + f_1 \hat{y}_{t-1} + f_\varepsilon \varepsilon_t = 0`` as the quadratic matrix equation ``f_{\text{lead}} G^2 + f_0 G + f_1 = 0`` and solve its reduced Sims canonical pencil via pivoted QR static-variable elimination and a single real generalized Schur (QZ) decomposition [klein2000, sims2002](@cite). Under `:gensys`, the QZ core certifies both determinacy and the stable solvent first; the undetermined-coefficients fixed-point iteration ``G_{k+1} = -(f_0 + f_{\text{lead}} G_k)^{-1} f_1`` runs only as a fallback when QZ fails to certify a determinate (`eu == [1, 1]`) equilibrium and never runs on indeterminate (`eu == [1, 0]`) or non-existent (`eu[1] == 0`) points. For large sparse models (post-elimination dynamic pencil size ``n_d + n_{\text{fwd}} \ge 600``, density ``\le 0.05``), `sparse=:auto` solves the quadratic matrix equation via preconditioned Newton-GMRES before checking stability. Parameter sweeps in `determinacy_region` reuse the baseline steady state whenever dynamic-only parameters leave steady-state residuals within tolerance, warm-start otherwise, and evaluate QZ existence and uniqueness directly; see [Installation](@ref installation) for OpenBLAS, hybrid performance-core thread capping, custom user-loop BLAS guards, and multi-process `Distributed` worker tuning.
 
 ### Sims Existence and Uniqueness Conditions
 
@@ -244,4 +247,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [Macro Modeling Language](@ref dsl_overview), [Higher-Order Pruned Perturbation](@ref higher_order_perturbation), [State-Space Invertibility Diagnostics](@ref abcd_invertibility), [Spectral Projection Solvers](@ref spectral_projection), [State-Space Likelihood Estimation](@ref state_space_likelihood), [Structural Macroeconomics API](@ref api_structural).
+**See also:** [Installation](@ref installation), [Macro Modeling Language](@ref dsl_overview), [Higher-Order Pruned Perturbation](@ref higher_order_perturbation), [State-Space Invertibility Diagnostics](@ref abcd_invertibility), [Spectral Projection Solvers](@ref spectral_projection), [State-Space Likelihood Estimation](@ref state_space_likelihood), [Structural Macroeconomics API](@ref api_structural).

@@ -910,7 +910,7 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
             cl = Vector{Vector{T}}(undef, n_chains)
             ca = Vector{T}(undef, n_chains)
             _with_single_blas_thread() do
-                _parallel_for(n_chains) do c
+                _parallel_for(n_chains; max_threads=_default_qz_threads()) do c
                     d_c, l_c, a_c = _run_grad_chain(Random.Xoshiro(chain_seeds[c]), c > 1)
                     cd[c] = d_c
                     cl[c] = l_c
@@ -1040,7 +1040,7 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                 chain_evals[c] = diag_c.n_evals
             end
 
-            _parallel_for(_run_mh_chain!, n_chains)
+            _parallel_for(_run_mh_chain!, n_chains; max_threads=_default_qz_threads())
 
             draws = reduce(vcat, chain_draws)
             log_posterior = reduce(vcat, chain_lps)

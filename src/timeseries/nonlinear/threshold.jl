@@ -587,7 +587,7 @@ function test_hansen_linearity(y::AbstractVector, X::AbstractMatrix, q::Abstract
     lm_flags = fill(false, n_boot)
     wald_flags = fill(false, n_boot)
     boot_seeds = rand(rng, UInt64, n_boot)
-    nw = max(1, min(Threads.nthreads(), max(n_boot, 1)))
+    nw = _should_thread() ? max(1, min(Threads.nthreads(), max(n_boot, 1))) : 1
     estar_bufs = [Vector{T}(undef, n) for _ in 1:nw]
     us_bufs = [Vector{T}(undef, n) for _ in 1:nw]
     gtot_bufs = [Vector{T}(undef, k) for _ in 1:nw]

@@ -1092,7 +1092,7 @@ function _estimate_dsge_var_from_prior(prior::DSGEVARPrior, Y::AbstractMatrix;
         L_S = Matrix{WT}(safe_cholesky(Hermitian(S_post); silent=true))
 
         draw_seeds = rand(rng, UInt64, n_draws)
-        use_threads = threaded && Threads.nthreads() > 1 && n_draws > 1
+        use_threads = _should_thread(threaded) && n_draws > 1
         n_workers = use_threads ? min(Threads.nthreads(), n_draws) : 1
         Z_bufs = [Matrix{WT}(undef, k, n) for _ in 1:n_workers]
 
@@ -1547,7 +1547,7 @@ function _dsgevar_joint_from_evaluator(
         end
     else
         draw_seeds = rand(rng, UInt64, n_draws)
-        use_threads_draw = threaded && Threads.nthreads() > 1 && n_draws > 1
+        use_threads_draw = _should_thread(threaded) && n_draws > 1
         n_workers = use_threads_draw ? min(Threads.nthreads(), n_draws) : 1
         Z_bufs = [Matrix{WT}(undef, k, n) for _ in 1:n_workers]
 

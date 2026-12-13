@@ -282,11 +282,11 @@ function _egm_solve(ip::IndividualProblem{T}, grid::HAGrid{T},
     # Buffers (per-worker scratch pools for parallel income-state sweeps, #991)
     c_new = zeros(T, n_a, n_e)
     a_new = zeros(T, n_a, n_e)
-    nw = min(n_e, max(1, Threads.nthreads()))
+    use_thr = n_e > 1 && n_a * n_e >= 64
+    nw = _should_thread(use_thr) ? min(n_e, max(1, Threads.nthreads())) : 1
     emu_pool = [zeros(T, n_a) for _ in 1:nw]
     c_endo_pool = [zeros(T, n_a) for _ in 1:nw]
     a_endo_pool = [zeros(T, n_a) for _ in 1:nw]
-    use_thr = n_e > 1 && n_a * n_e >= 64
 
     converged = false
     for iter in 1:max_iter

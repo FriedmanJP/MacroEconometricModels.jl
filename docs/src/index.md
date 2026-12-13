@@ -64,7 +64,7 @@ Symmetric `report([io], x)`, universal `Tables.jl` extraction (`coeftable`, `lon
 
 - **Minimum Julia version**: **Julia `1.13`** or newer (`Base.ScopedValues`, `:greedy` threading with thread-count-invariant `Xoshiro` sub-seeding, `Base.OncePerProcess`, `Base.Lockable`, and Julia `public` contracts).
 - **Zero-`[weakdeps]` core guarantee**: Every core econometric, time-series, multivariate, regression, panel, input-output, and structural solver works out of the box with **zero optional weak dependencies installed** (built-in pure-Julia Dogleg trust-region solver, `Optim`, `NLopt`, `MadNLPCore` + `SuiteSparse` UMFPACK).
-- **Optional `[weakdeps]` extensions**: `NonlinearSolve`, `JuMP` + `Ipopt`, `JuMP` + `PATHSolver`, `XLSX`, and `ZipFile` live strictly in `[weakdeps]` and activate only when explicitly imported. See [Installation](@ref installation).
+- **Optional `[weakdeps]` extensions**: `Distributed`, `NonlinearSolve`, `JuMP` + `Ipopt`, `JuMP` + `PATHSolver`, `XLSX`, and `ZipFile` live strictly in `[weakdeps]` and activate only when explicitly imported. See [Installation](@ref installation).
 
 Install from the Julia General registry:
 

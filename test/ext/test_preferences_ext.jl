@@ -13,6 +13,7 @@
 using Test
 using MacroEconometricModels
 using LinearAlgebra
+import Distributed
 import FFTW
 import LinearSolve
 import NonlinearSolve
@@ -32,8 +33,9 @@ import ZipFile
         @test !any(k -> k.name == "MKL_jll", keys(Base.loaded_modules))
     end
 
-    @testset "All 5 package extensions load cleanly" begin
+    @testset "All 6 package extensions load cleanly" begin
         for ext_sym in (
+            :MacroEconometricModelsDistributedExt,
             :MacroEconometricModelsIpoptExt,
             :MacroEconometricModelsPATHExt,
             :MacroEconometricModelsNonlinearSolveExt,
@@ -42,6 +44,7 @@ import ZipFile
         )
             @test Base.get_extension(MacroEconometricModels, ext_sym) !== nothing
         end
+        @test MacroEconometricModels._distributed_available()
         @test MacroEconometricModels._ipopt_available()
         @test MacroEconometricModels._path_available()
         @test MacroEconometricModels._nonlinearsolve_available()

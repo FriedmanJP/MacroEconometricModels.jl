@@ -1210,7 +1210,7 @@ function _sov_solve_interpolated(
     log_y_star = zeros(Float64, nb)
 
     # Pre-allocate per-worker PCHIP slope & scan scratch buffers
-    nw = max(1, min(Threads.nthreads(), ny))
+    nw = _should_thread(threaded) ? max(1, min(Threads.nthreads(), ny)) : 1
     dq_bufs = [zeros(Float64, nb) for _ in 1:nw]
     dev_bufs = [zeros(Float64, nb) for _ in 1:nw]
     scan_bufs = [zeros(Float64, nb) for _ in 1:nw]
@@ -1531,7 +1531,7 @@ function _sov_solve_chatterjee_eyigungor(
     def_prob = zeros(Float64, nb, ny)        # E_{y'|y}[P(default | b', y')]
 
     # Per-worker scratch buffers for upper-envelope stack
-    nw = max(1, min(Threads.nthreads(), ny))
+    nw = _should_thread(threaded) ? max(1, min(Threads.nthreads(), ny)) : 1
     c0_bufs = [zeros(Float64, nb) for _ in 1:nw]
     perm_bufs = [collect(1:nb) for _ in 1:nw]
     st_j_bufs = [zeros(Int, nb) for _ in 1:nw]
@@ -1848,7 +1848,7 @@ function _sov_solve_taste_shocks(
     lender_payoff = zeros(Float64, nb, ny)
     def_prob = zeros(Float64, nb, ny)
 
-    nw = max(1, min(Threads.nthreads(), ny))
+    nw = _should_thread(threaded) ? max(1, min(Threads.nthreads(), ny)) : 1
     val_bufs = [zeros(Float64, nb) for _ in 1:nw]
 
     n_warm = init_horizon

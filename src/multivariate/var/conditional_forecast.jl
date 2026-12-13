@@ -506,7 +506,7 @@ function conditional_forecast(model::VARModel{T}, conditions, h::Int;
 
     sim = Array{T,3}(undef, n_sim, h, n)
     seeds = rand(rng, UInt64, n_sim)
-    nw = min(n_sim, max(1, Threads.nthreads()))
+    nw = _should_thread(n_sim >= 32) ? min(n_sim, max(1, Threads.nthreads())) : 1
     z_pool = [Vector{T}(undef, length(mu)) for _ in 1:nw]
     _parallel_for_worksteal(n_sim; n_workers=nw, threaded=(n_sim >= 32)) do rep, w_slot
         local_rng = Random.Xoshiro(seeds[rep])
@@ -586,7 +586,7 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
                           c
                       end for _ in 1:nw]
 
-    _parallel_for_worksteal(n_use) do s, w
+    _parallel_for_worksteal(n_use; n_workers=nw) do s, w
         companion = companion_pool[w]
         B_s = post.B_draws[s, :, :]
         Sigma_s = post.Sigma_draws[s, :, :]

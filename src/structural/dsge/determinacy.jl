@@ -96,6 +96,251 @@ end
 """
 _dm_is_1d(m::DeterminacyMap) = length(m.params) == 1
 
+function _determinacy_prep_state(spec::_CompiledSpec{T},
+                                 base::Dict{Symbol,T},
+                                 pnames::Vector{Symbol},
+                                 gaxes::Vector{Vector{T}},
+                                 div::Real,
+                                 rank_rtol::Real) where {T<:AbstractFloat}
+    n1 = length(gaxes[1])
+    n2 = length(pnames) == 2 ? length(gaxes[2]) : 1
+
+    base_ss = if !isempty(spec.steady_state) && length(spec.steady_state) == spec.n_endog
+        copy(spec.steady_state)
+    elseif spec.linear && spec.ss_fn === nothing
+        zeros(T, spec.n_endog)
+    else
+        T[]
+    end
+
+    ss_tol = T(1e-10)
+    if !isempty(base_ss) && !(spec.linear && spec.ss_fn === nothing)
+        base_r = try
+            rn, _ = _ss_residual_norm(spec, base_ss)
+            rn
+        catch err
+            err isa InterruptException && rethrow()
+            T(Inf)
+        end
+        if isfinite(base_r) && base_r <= T(SS_RESIDUAL_TOL)
+            ss_tol = min(T(SS_RESIDUAL_TOL), max(T(1e-10), T(10) * base_r))
+        end
+    end
+
+    use_kernel_fast = false
+    ce_opt = nothing
+    base_theta_free = Float64[]
+    swept_free_idx = Int[]
+    ε0 = Float64[]
+    pre_coloring = nothing
+
+    if T === Float64 && _can_use_compiled_kernel(spec)
+        ce = spec.compiled::CompiledEconomy
+        free_params = ce.partition.free_params
+        s_idx = Int[something(findfirst(==(p), free_params), 0) for p in pnames]
+        if all(>(0), s_idx)
+            btf = Float64[
+                haskey(base, free_params[k]) ? Float64(base[free_params[k]]) : ce.param_values[k]
+                for k in eachindex(free_params)
+            ]
+            # Confirm theta_base did not manually override a derived parameter away from its formula.
+            derived_ok = try
+                chk_full = Float64.(_build_full_params(ce, btf))
+                all(base) do (k, v)
+                    ik = get(ce.param_index, k, 0)
+                    ik == 0 || isapprox(chk_full[ik], Float64(v); rtol=1e-12, atol=1e-12)
+                end
+            catch err
+                err isa InterruptException && rethrow()
+                false
+            end
+            if derived_ok
+                use_kernel_fast = true
+                ce_opt = ce
+                base_theta_free = btf
+                swept_free_idx = s_idx
+                ε0 = zeros(Float64, length(ce.exog))
+                sp = ce.sparsity
+                pre_coloring = _greedy_column_coloring(hcat(sp.S_lag, sp.S_cur, sp.S_lead, sp.S_shock))
+            end
+        end
+    end
+
+    return (
+        spec=spec, base=base, pnames=pnames, gaxes=gaxes,
+        n1=n1, n2=n2, div=T(div), rank_rtol=T(rank_rtol),
+        base_ss=base_ss, ss_tol=ss_tol,
+        use_kernel_fast=use_kernel_fast, ce=ce_opt,
+        base_theta_free=base_theta_free, swept_free_idx=swept_free_idx,
+        ε0=ε0, pre_coloring=pre_coloring,
+    )
+end
+
+function _determinacy_solve_ss_warm(sp_pt::_CompiledSpec{T},
+                                    base_ss::Vector{T}) where {T<:AbstractFloat}
+    if !isempty(base_ss) && sp_pt.ss_fn === nothing
+        try
+            return compute_steady_state(sp_pt; initial_guess=base_ss)
+        catch err
+            err isa InterruptException && rethrow()
+        end
+    end
+    return compute_steady_state(sp_pt)
+end
+
+function _determinacy_eval_point(st, idx::Int)
+    n1 = st.n1
+    i = ((idx - 1) % n1) + 1
+    j = ((idx - 1) ÷ n1) + 1
+    spec = st.spec
+    T = eltype(st.base_ss)
+    pnames = st.pnames
+    gaxes = st.gaxes
+    n_swept = length(pnames)
+
+    try
+        local e::Vector{Int}
+        if st.use_kernel_fast
+            ce = st.ce::CompiledEconomy
+            θ_free = copy(st.base_theta_free)
+            θ_free[st.swept_free_idx[1]] = gaxes[1][i]
+            n_swept == 2 && (θ_free[st.swept_free_idx[2]] = gaxes[2][j])
+            θ_full = Float64.(_build_full_params(ce, θ_free))
+
+            y_ss = if spec.linear && spec.ss_fn === nothing
+                st.base_ss
+            else
+                reuse_ok = false
+                if !isempty(st.base_ss)
+                    try
+                        F_ss = residual(ce.kernel, st.base_ss, st.base_ss, st.base_ss, st.ε0, θ_full)
+                        reuse_ok = all(isfinite, F_ss) && maximum(abs, F_ss; init=0.0) <= st.ss_tol
+                    catch err
+                        err isa InterruptException && rethrow()
+                        reuse_ok = false
+                    end
+                end
+                if reuse_ok
+                    st.base_ss
+                else
+                    pv = copy(st.base)
+                    pv[pnames[1]] = gaxes[1][i]
+                    n_swept == 2 && (pv[pnames[2]] = gaxes[2][j])
+                    sp_solved = _determinacy_solve_ss_warm(_respec(spec, pv), st.base_ss)
+                    sp_solved.steady_state
+                end
+            end
+
+            used_fast_jac = false
+            local J_lag::Matrix{Float64}, J_cur::Matrix{Float64}, J_lead::Matrix{Float64}, J_shock::Matrix{Float64}
+            try
+                J_lag, J_cur, J_lead, J_shock = _colored_kernel_jacobians_dyn(
+                    ce, y_ss, st.ε0, θ_full; coloring=st.pre_coloring)
+                used_fast_jac = all(isfinite, J_cur) && all(isfinite, J_lag) &&
+                                all(isfinite, J_lead) && all(isfinite, J_shock)
+            catch err
+                (err isa MethodError || err isa DomainError || err isa TypeError || err isa InexactError) || rethrow()
+                used_fast_jac = false
+            end
+
+            if used_fast_jac
+                _, L_ε = _shock_covariance_from_ce(ce, θ_full)
+                f_ε = isempty(ce.exog) ? J_shock : Matrix{Float64}(J_shock * L_ε)
+                e = _solve_qz_eu_only(J_cur, J_lag, J_lead, f_ε;
+                                      div=st.div, cluster_tol=1e-6, rank_rtol=st.rank_rtol)
+            else
+                pv = copy(st.base)
+                pv[pnames[1]] = gaxes[1][i]
+                n_swept == 2 && (pv[pnames[2]] = gaxes[2][j])
+                sp_pt = _update_steady_state(_respec(spec, pv), copy(y_ss))
+                ld, f_lead = _linearize_with_lead(sp_pt)
+                e = _solve_qz_eu_only(ld.Gamma0, -ld.Gamma1, f_lead, -ld.Psi;
+                                      div=st.div, cluster_tol=1e-6, rank_rtol=st.rank_rtol)
+            end
+        else
+            pv = copy(st.base)
+            pv[pnames[1]] = gaxes[1][i]
+            n_swept == 2 && (pv[pnames[2]] = gaxes[2][j])
+            sp_pt = _respec(spec, pv)
+            if sp_pt.linear && sp_pt.ss_fn === nothing
+                sp_pt = _update_steady_state(sp_pt, zeros(T, sp_pt.n_endog))
+            elseif !isempty(st.base_ss)
+                reuse_ok = try
+                    rn, _ = _ss_residual_norm(sp_pt, st.base_ss)
+                    isfinite(rn) && rn <= st.ss_tol
+                catch err
+                    err isa InterruptException && rethrow()
+                    false
+                end
+                sp_pt = reuse_ok ? _update_steady_state(sp_pt, copy(st.base_ss)) :
+                                   _determinacy_solve_ss_warm(sp_pt, st.base_ss)
+            else
+                sp_pt = compute_steady_state(sp_pt)
+            end
+            ld, f_lead = _linearize_with_lead(sp_pt)
+            e = _solve_qz_eu_only(ld.Gamma0, -ld.Gamma1, f_lead, -ld.Psi;
+                                  div=st.div, cluster_tol=T(1e-6), rank_rtol=st.rank_rtol)
+        end
+
+        v = e[1] == 0 ? DETERMINACY_CODES.no_solution :
+            (e[2] == 1 ? DETERMINACY_CODES.determinate :
+                         DETERMINACY_CODES.indeterminate)
+        return (v, e[1], e[2], nothing)
+    catch err
+        err isa InterruptException && rethrow()
+        return (DETERMINACY_CODES.failed, -1, -1, sprint(showerror, err))
+    end
+end
+
+function _dist_determinacy_init_ir(ir::EconomyIR, ce::CompiledEconomy,
+                                   y_ss::Vector{Float64}, linear::Bool,
+                                   varnames::Union{Nothing,Vector{String}},
+                                   base::Dict{Symbol,Float64},
+                                   pnames::Vector{Symbol},
+                                   gaxes::Vector{Vector{Float64}},
+                                   div::Float64, rank_rtol::Float64,
+                                   verbose::Bool)
+    free_params = ce.partition.free_params
+    θ_free = Float64[
+        haskey(base, free_params[k]) ? base[free_params[k]] : ce.param_values[k]
+        for k in eachindex(free_params)
+    ]
+    spec = _compiled_spec_from_ir(
+        ir, ce, θ_free, y_ss;
+        linear=linear,
+        include_steady_state=!isempty(y_ss),
+        varnames=varnames,
+    )
+    st = _determinacy_prep_state(spec, base, pnames, gaxes, div, rank_rtol)
+    return (st=st, verbose=verbose)
+end
+
+function _dist_determinacy_init_spec(spec::_CompiledSpec, base, pnames::Vector{Symbol},
+                                     gaxes, div::Real, rank_rtol::Real, verbose::Bool)
+    st = _determinacy_prep_state(spec, base, pnames, gaxes, div, rank_rtol)
+    return (st=st, verbose=verbose)
+end
+
+function _dist_determinacy_chunk(payload, rng_chunk::UnitRange{Int})
+    st = payload.st
+    m = length(rng_chunk)
+    v_out = Vector{Int}(undef, m)
+    e1_out = Vector{Int}(undef, m)
+    e2_out = Vector{Int}(undef, m)
+    fail_out = Tuple{Int,String}[]
+    eval_fn = () -> begin
+        @inbounds for (k, idx) in enumerate(rng_chunk)
+            v, e1, e2, msg = _determinacy_eval_point(st, idx)
+            v_out[k] = v
+            e1_out[k] = e1
+            e2_out[k] = e2
+            msg !== nothing && push!(fail_out, (idx, msg))
+        end
+    end
+    payload.verbose ? eval_fn() : _suppress_warnings(eval_fn)
+    return (rng_chunk, v_out, e1_out, e2_out, fail_out)
+end
+
 """
     determinacy_region(spec, θ_base=spec.param_values; params, grids, …) → DeterminacyMap
 
@@ -123,6 +368,10 @@ point.
 - `verbose::Bool=false` — when `false` (default), suppress per-point solver warnings across
   determinacy boundaries; every non-determinate cell is still recorded in `verdict` and
   every failure in `failures`.
+- `parallel::Symbol=:threads` — execution backend (`:threads`, `:distributed`, or `:auto`
+  switching to `Distributed` workers when `Distributed.nworkers() > 1`).
+- `workers::Union{Nothing,AbstractVector{Int}}=nothing` — optional explicit worker process
+  IDs used when `parallel` resolves to `:distributed`.
 
 # Failures
 A grid point that cannot be solved at all — a steady state that does not converge, a singular
@@ -144,7 +393,10 @@ function determinacy_region(spec::_CompiledSpec{T},
                             rank_rtol::Real=default_abstol(T),
                             method::Symbol=:gensys,
                             threaded::Bool=true,
-                            verbose::Bool=false) where {T<:AbstractFloat}
+                            verbose::Bool=false,
+                            parallel::Symbol=:threads,
+                            workers::Union{Nothing,AbstractVector{Int}}=nothing) where {T<:AbstractFloat}
+    backend = _resolve_parallel_backend(parallel, workers)
     pnames = params isa Symbol ? [params] : collect(Symbol.(params))
     (1 <= length(pnames) <= 2) || throw(ArgumentError(
         "determinacy_region sweeps 1 or 2 parameters, got $(length(pnames))"))
@@ -176,32 +428,57 @@ function determinacy_region(spec::_CompiledSpec{T},
     eu = Array{Int,3}(undef, n1, n2, 2)
     msgs = Vector{Union{Nothing,String}}(nothing, n1 * n2)   # flat ⇒ no lock when threaded
 
-    function evaluate!(idx::Int)
-        i = ((idx - 1) % n1) + 1
-        j = ((idx - 1) ÷ n1) + 1
-        pv = copy(base)
-        pv[pnames[1]] = gaxes[1][i]
-        length(pnames) == 2 && (pv[pnames[2]] = gaxes[2][j])
-        try
-            sol = solve(_respec(spec, pv); method=method, div=div, rank_rtol=rank_rtol)
-            e = sol.eu
-            eu[i, j, 1] = e[1]
-            eu[i, j, 2] = e[2]
-            verdict[i, j] = e[1] == 0 ? DETERMINACY_CODES.no_solution :
-                            (e[2] == 1 ? DETERMINACY_CODES.determinate :
-                                         DETERMINACY_CODES.indeterminate)
-        catch err
-            err isa InterruptException && rethrow()
-            verdict[i, j] = DETERMINACY_CODES.failed
-            eu[i, j, 1] = -1
-            eu[i, j, 2] = -1
-            msgs[idx] = sprint(showerror, err)
+    if backend === :distributed
+        n_total = n1 * n2
+        sid, wpids = if T === Float64 && spec.ir isa EconomyIR && spec.compiled isa CompiledEconomy
+            _distributed_session_open(
+                _dist_determinacy_init_ir,
+                (spec.ir, spec.compiled, copy(spec.steady_state), spec.linear,
+                 spec.varnames, base, pnames, gaxes, Float64(div), Float64(rank_rtol), verbose),
+                workers)
+        else
+            _distributed_session_open(
+                _dist_determinacy_init_spec,
+                (spec, base, pnames, gaxes, div, rank_rtol, verbose),
+                workers)
         end
-        return nothing
-    end
+        n_chunks = min(max(2 * length(wpids), 1), n_total)
+        chunks = _chunk_ranges(n_total, n_chunks)
+        outs = try
+            _distributed_session_map(_dist_determinacy_chunk, sid, chunks, wpids)
+        finally
+            _distributed_session_close(sid, wpids)
+        end
+        for (rng_chunk, v_out, e1_out, e2_out, fail_out) in outs
+            @inbounds for (k, idx) in enumerate(rng_chunk)
+                i = ((idx - 1) % n1) + 1
+                j = ((idx - 1) ÷ n1) + 1
+                verdict[i, j] = v_out[k]
+                eu[i, j, 1] = e1_out[k]
+                eu[i, j, 2] = e2_out[k]
+            end
+            for (idx, msg) in fail_out
+                msgs[idx] = msg
+            end
+        end
+    else
+        st = _determinacy_prep_state(spec, base, pnames, gaxes, div, rank_rtol)
 
-    run_sweep() = _parallel_for(evaluate!, n1 * n2; threaded=threaded, greedy=true)
-    verbose ? run_sweep() : _suppress_warnings(run_sweep)
+        function evaluate!(idx::Int)
+            i = ((idx - 1) % n1) + 1
+            j = ((idx - 1) ÷ n1) + 1
+            v, e1, e2, msg = _determinacy_eval_point(st, idx)
+            verdict[i, j] = v
+            eu[i, j, 1] = e1
+            eu[i, j, 2] = e2
+            msg !== nothing && (msgs[idx] = msg)
+            return nothing
+        end
+
+        run_sweep() = _parallel_for(evaluate!, n1 * n2; threaded=threaded, greedy=true,
+                                    max_threads=_default_qz_threads())
+        verbose ? run_sweep() : _suppress_warnings(run_sweep)
+    end
 
     failures = Dict{Tuple{Int,Int},String}()
     for idx in 1:(n1 * n2)

@@ -213,24 +213,25 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
                                       rank_rtol=get(kwargs, :rank_rtol, 1e-8),
                                       sparse=get(kwargs, :sparse, :auto))
 
+        scale = max(norm(f_0, Inf), norm(f_1, Inf), norm(f_lead, Inf), one(T))
         g_finite = all(isfinite, qz_core.G)
         ev_qz = g_finite ? Vector{ComplexF64}(eigvals(qz_core.G)) :
                            fill(ComplexF64(NaN), spec.n_endog)
         qz_ok = g_finite && all(isfinite, qz_core.impact) &&
-                qz_core.residual < T(1e-8) &&
+                qz_core.residual < T(1e-8) * scale &&
                 maximum(abs, ev_qz; init=zero(T)) < div
 
-        # Undetermined coefficients fallback ONLY when QZ fails to certify an existent
-        # equilibrium (skips the 10,000-iter dense LU loop on every already-certified solve
-        # and on non-existent equilibria; #1054).
+        # Undetermined coefficients fallback ONLY when QZ fails to certify a determinate
+        # equilibrium (skips the 10,000-iter dense LU loop on already-certified solves,
+        # non-existent equilibria, and indeterminate [1, 0] equilibria; #1054, #1084, #1085).
         uc_ok = false
         local uc_result
-        if !qz_ok && qz_core.eu[1] == 1
+        if !qz_ok && qz_core.eu[1] == 1 && qz_core.eu[2] == 1
             try
                 uc_result = _solve_undetermined_coefficients(spec; f_0=f_0, f_1=f_1,
                                                              f_lead=f_lead, f_eps=f_ε)
                 resid = (f_0 + f_lead * uc_result.G1) * uc_result.G1 + f_1
-                uc_ok = maximum(abs.(resid)) < T(1e-8) && uc_result.converged &&
+                uc_ok = maximum(abs.(resid); init=zero(T)) < T(1e-8) * scale && uc_result.converged &&
                         maximum(abs.(uc_result.eigenvalues); init=zero(T)) < div
             catch
                 # UC failed (SingularException or non-convergence) — fall through to qz_core

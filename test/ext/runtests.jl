@@ -11,7 +11,8 @@
 using Test
 
 @testset "MacroEconometricModels Weakdep Extensions (test/ext)" begin
-    for fname in ("test_preferences_ext.jl", "test_constrained_ext.jl", "test_io_ext.jl")
+    for fname in ("test_preferences_ext.jl", "test_constrained_ext.jl", "test_io_ext.jl",
+                  "test_distributed_ext.jl")
         mod = Module(gensym(:ExtTest))
         Base.include(mod, joinpath(@__DIR__, fname))
     end
