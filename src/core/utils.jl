@@ -469,6 +469,54 @@ end
 
 const _IN_PARALLEL_REGION = Base.ScopedValues.ScopedValue(false)
 
+function _detect_apple_pcores()::Union{Nothing,Int}
+    Sys.isapple() || return nothing
+    try
+        val = Ref{Cint}(0)
+        len = Ref{Csize_t}(sizeof(Cint))
+        ret = ccall(:sysctlbyname, Cint,
+                    (Cstring, Ref{Cint}, Ref{Csize_t}, Ptr{Cvoid}, Csize_t),
+                    "hw.perflevel0.physicalcpu", val, len, C_NULL, 0)
+        if ret == 0 && val[] >= 1
+            return Int(val[])
+        end
+    catch
+    end
+    return nothing
+end
+
+const _APPLE_PCORE_COUNT = Base.OncePerProcess{Union{Nothing,Int}}(_detect_apple_pcores)
+
+"""
+    _default_qz_threads() -> Int
+
+Default concurrency cap for LAPACK-QZ-heavy (`schur`/`dgges`) threaded loops
+such as DSGE `RWMH`, `HMC`, `NUTS`, `SMC`, `SMC2`, and `determinacy_region`.
+
+Honors `ENV["MEM_QZ_MAX_THREADS"]` when set to a positive integer. Otherwise, on
+hybrid Apple Silicon (`Sys.isapple()`), defaults to the cached performance-core
+count (`hw.perflevel0.physicalcpu`) clamped to `Threads.nthreads()` so running
+`julia --threads=auto` keeps pure-Julia/BVAR/HA loops on all cores without
+regressing QZ-heavy DSGE loops on efficiency cores.
+"""
+function _default_qz_threads()::Int
+    nt = max(Threads.nthreads(), 1)
+    env_raw = strip(get(ENV, "MEM_QZ_MAX_THREADS", ""))
+    if !isempty(env_raw)
+        parsed = tryparse(Int, env_raw)
+        if parsed !== nothing && parsed >= 1
+            return min(parsed, nt)
+        end
+    end
+    if Sys.isapple()
+        pcores = _APPLE_PCORE_COUNT()
+        if pcores !== nothing && pcores >= 1
+            return min(pcores, nt)
+        end
+    end
+    return nt
+end
+
 """
     _should_thread(threaded::Bool=true) -> Bool
 
@@ -495,24 +543,43 @@ function _with_parallel_region(f::F) where {F}
 end
 
 """
-    _parallel_for(f, indices; threaded=true, greedy=false)
-    _parallel_for(f, N::Int; threaded=true, greedy=false)
+    _parallel_for(f, indices; threaded=true, greedy=false, max_threads=nothing)
+    _parallel_for(f, N::Int; threaded=true, greedy=false, max_threads=nothing)
 
 Execute `f(idx)` for each `idx` in `indices` (or `1:N`). Runs serially whenever
-`!_should_thread(threaded)` or `length(indices) <= 1`; otherwise wraps execution
-in `_with_parallel_region()` using `Threads.@threads :greedy` (for skewed /
-variable-cost iterations) or `Threads.@threads :dynamic`.
+`!_should_thread(threaded)`, `length(indices) <= 1`, or `max_threads == 1`;
+when `max_threads` caps concurrency below `Threads.nthreads()`, runs a bounded
+work-stealing task pool of `min(max_threads, Threads.nthreads(), length(indices))`
+tasks inside `_with_parallel_region()`. Otherwise uses `Threads.@threads :greedy`
+(for skewed / variable-cost iterations) or `Threads.@threads :dynamic`.
 """
 function _parallel_for(f::F, indices::AbstractVector;
-                       threaded::Bool=true, greedy::Bool=false) where {F}
-    if !_should_thread(threaded) || length(indices) <= 1
+                       threaded::Bool=true, greedy::Bool=false,
+                       max_threads::Union{Nothing,Int}=nothing) where {F}
+    max_threads === nothing || max_threads >= 1 || throw(ArgumentError(
+        "_parallel_for: max_threads must be >= 1 or nothing, got $max_threads."))
+    n_items = length(indices)
+    nt = Threads.nthreads()
+    nw = max_threads === nothing ? min(nt, n_items) : min(max_threads, nt, n_items)
+    if !_should_thread(threaded) || n_items <= 1 || nw <= 1
         for idx in indices
             f(idx)
         end
         return nothing
     end
     _with_parallel_region() do
-        if greedy
+        if max_threads !== nothing && nw < nt
+            next_k = Threads.Atomic{Int}(1)
+            @sync for _ in 1:nw
+                Threads.@spawn begin
+                    while true
+                        k = Threads.atomic_add!(next_k, 1)
+                        k > n_items && break
+                        f(@inbounds indices[k])
+                    end
+                end
+            end
+        elseif greedy
             Threads.@threads :greedy for idx in indices
                 f(idx)
             end
@@ -525,8 +592,9 @@ function _parallel_for(f::F, indices::AbstractVector;
     return nothing
 end
 
-@inline _parallel_for(f::F, N::Int; threaded::Bool=true, greedy::Bool=false) where {F} =
-    _parallel_for(f, 1:N; threaded=threaded, greedy=greedy)
+@inline _parallel_for(f::F, N::Int; threaded::Bool=true, greedy::Bool=false,
+                      max_threads::Union{Nothing,Int}=nothing) where {F} =
+    _parallel_for(f, 1:N; threaded=threaded, greedy=greedy, max_threads=max_threads)
 
 """
     _parallel_for_worksteal(f, N::Int; n_workers::Int=Threads.nthreads(), threaded::Bool=true)
@@ -561,6 +629,174 @@ function _parallel_for_worksteal(f::F, N::Int;
         end
     end
     return nothing
+end
+
+# =============================================================================
+# Optional Distributed Multi-Process Dispatch Hooks (#1088)
+# =============================================================================
+
+const _DIST_SESSION_COUNTER = Threads.Atomic{UInt64}(UInt64(0))
+const _DIST_WORKER_SESSIONS = Base.Lockable(Dict{UInt64,Any}(), ReentrantLock())
+
+@inline _next_dist_session_id() = Threads.atomic_add!(_DIST_SESSION_COUNTER, UInt64(1)) + UInt64(1)
+
+function _dist_session_put!(id::UInt64, payload)
+    @lock _DIST_WORKER_SESSIONS begin
+        _DIST_WORKER_SESSIONS[][id] = payload
+    end
+    return nothing
+end
+
+function _dist_session_get(id::UInt64)
+    @lock _DIST_WORKER_SESSIONS begin
+        return _DIST_WORKER_SESSIONS[][id]
+    end
+end
+
+function _dist_session_delete!(id::UInt64)
+    @lock _DIST_WORKER_SESSIONS begin
+        delete!(_DIST_WORKER_SESSIONS[], id)
+    end
+    return nothing
+end
+
+function _dist_session_count()::Int
+    @lock _DIST_WORKER_SESSIONS begin
+        return length(_DIST_WORKER_SESSIONS[])
+    end
+end
+
+function _dist_session_init_worker(sid::UInt64, init_fn, init_args::Tuple)
+    payload = _with_single_blas_thread() do
+        init_fn(init_args...)
+    end
+    _dist_session_put!(sid, payload)
+    return nothing
+end
+
+function _dist_session_run_worker(worker_fn, sid::UInt64, item)
+    payload = _dist_session_get(sid)
+    return _with_single_blas_thread() do
+        worker_fn(payload, item)
+    end
+end
+
+struct _DistSessionCall{F}
+    worker_fn::F
+    sid::UInt64
+end
+
+@inline (c::_DistSessionCall)(item) = _dist_session_run_worker(c.worker_fn, c.sid, item)
+
+struct _DistSingleBlasCall{F}
+    fn::F
+end
+
+@inline (c::_DistSingleBlasCall)(item) = _with_single_blas_thread() do
+    c.fn(item)
+end
+
+# Empty extension hooks implemented by `ext/MacroEconometricModelsDistributedExt.jl`
+# (zero method overwrites during precompilation; matches NonlinearSolve/Ipopt/PATH extensions).
+function _distributed_nworkers_ext end
+function _distributed_map_ext end
+function _distributed_session_open_ext end
+function _distributed_session_map_ext end
+function _distributed_session_close_ext end
+
+@inline _distributed_available() = hasmethod(_distributed_nworkers_ext, Tuple{})
+
+@inline function _distributed_nworkers()::Int
+    _distributed_available() || return 0
+    return Base.invokelatest(_distributed_nworkers_ext)::Int
+end
+
+function _validate_parallel_kwargs(parallel::Symbol,
+                                   workers::Union{Nothing,AbstractVector{Int}})
+    parallel in (:threads, :distributed, :auto) || throw(ArgumentError(
+        "parallel must be :threads, :distributed, or :auto; got :$parallel."))
+    if workers !== nothing
+        isempty(workers) && throw(ArgumentError(
+            "workers must be a non-empty vector of positive worker IDs or nothing."))
+        all(>(0), workers) || throw(ArgumentError(
+            "workers must contain positive worker IDs, got $workers."))
+    end
+    return nothing
+end
+
+function _resolve_parallel_backend(parallel::Symbol,
+                                   workers::Union{Nothing,AbstractVector{Int}})
+    _validate_parallel_kwargs(parallel, workers)
+    if parallel === :threads
+        return :threads
+    elseif parallel === :distributed
+        _distributed_available() || throw(ArgumentError(
+            "parallel=:distributed requires the Distributed stdlib to be loaded " *
+            "(`using Distributed; addprocs(N); @everywhere using MacroEconometricModels`)."))
+        return :distributed
+    else  # :auto
+        if _distributed_available() && (workers !== nothing || _distributed_nworkers() > 1)
+            return :distributed
+        end
+        return :threads
+    end
+end
+
+function _distributed_map_impl(f, items::AbstractVector,
+                               workers::Union{Nothing,AbstractVector{Int}})
+    _distributed_available() || throw(ArgumentError(
+        "parallel=:distributed requires the Distributed stdlib to be loaded " *
+        "(`using Distributed; addprocs(N); @everywhere using MacroEconometricModels`)."))
+    return Base.invokelatest(_distributed_map_ext, f, items, workers)
+end
+
+function _distributed_session_open(init_fn, init_args::Tuple,
+                                   workers::Union{Nothing,AbstractVector{Int}})
+    _distributed_available() || throw(ArgumentError(
+        "parallel=:distributed requires the Distributed stdlib to be loaded " *
+        "(`using Distributed; addprocs(N); @everywhere using MacroEconometricModels`)."))
+    return Base.invokelatest(_distributed_session_open_ext, init_fn, init_args, workers)
+end
+
+function _distributed_session_map(worker_fn, sid::UInt64, items::AbstractVector,
+                                  wpids::Vector{Int})
+    _distributed_available() || throw(ArgumentError(
+        "parallel=:distributed requires the Distributed stdlib to be loaded " *
+        "(`using Distributed; addprocs(N); @everywhere using MacroEconometricModels`)."))
+    return Base.invokelatest(_distributed_session_map_ext, worker_fn, sid, items, wpids)
+end
+
+function _distributed_session_close(sid::UInt64, wpids::Vector{Int})
+    _distributed_available() || return nothing
+    return Base.invokelatest(_distributed_session_close_ext, sid, wpids)
+end
+
+"""
+    _parallel_map_backend(f, items; parallel=:threads, workers=nothing,
+                          max_threads=nothing, threaded=true, greedy=false)
+
+Unified parallel map hook dispatching across single-process Julia threads
+(`parallel=:threads`, default) or multi-process `Distributed` workers when
+`MacroEconometricModelsDistributedExt` is loaded (`parallel=:distributed`, or
+`parallel=:auto` when `Distributed.nworkers() > 1`).
+"""
+function _parallel_map_backend(f::F, items::AbstractVector;
+                               parallel::Symbol=:threads,
+                               workers::Union{Nothing,AbstractVector{Int}}=nothing,
+                               max_threads::Union{Nothing,Int}=nothing,
+                               threaded::Bool=true,
+                               greedy::Bool=false) where {F}
+    backend = _resolve_parallel_backend(parallel, workers)
+    n = length(items)
+    n == 0 && return Any[]
+    if backend === :distributed
+        return _distributed_map_impl(f, items, workers)
+    end
+    out = Vector{Any}(undef, n)
+    _parallel_for(n; threaded=threaded, greedy=greedy, max_threads=max_threads) do i
+        out[i] = f(items[i])
+    end
+    return out
 end
 
 # =============================================================================

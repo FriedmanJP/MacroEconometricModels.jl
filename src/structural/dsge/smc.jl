@@ -658,30 +658,45 @@ function _resolve_n_screen(n_screen::Union{Nothing,Int}, n_particles::Int)
 end
 
 # =============================================================================
+# Slot-aware likelihood wrapper for zero-churn PartitionedLikelihood reuse (#1086)
+# =============================================================================
+
+struct _SlottedLikelihood{F}
+    fn::F
+end
+
+@inline (s::_SlottedLikelihood)(theta) = s.fn(theta, 0)
+@inline (s::_SlottedLikelihood)(theta, slot::Int) = s.fn(theta, slot)
+
+@inline _eval_smc_ll(ll_fn::_SlottedLikelihood, theta, slot::Int) = ll_fn(theta, slot)
+@inline _eval_smc_ll(ll_fn, theta, ::Int) = ll_fn(theta)
+
+# =============================================================================
 # Gradient-based SMC mutation helpers (MALA / HMC in unconstrained space)
 # =============================================================================
 
-function _smc_eval_grad_helper(ll_fn, grad_fn, theta::Vector{T}) where {T<:AbstractFloat}
+function _smc_eval_grad_helper(ll_fn, grad_fn, theta::Vector{T};
+                               slot::Int=0) where {T<:AbstractFloat}
     d = length(theta)
     if grad_fn !== nothing
         res = grad_fn(theta)
         if res isa Tuple
             return T(res[1]), Vector{T}(res[2])
         else
-            return T(ll_fn(theta)), Vector{T}(res)
+            return T(_eval_smc_ll(ll_fn, theta, slot)), Vector{T}(res)
         end
     end
     # Central finite-difference fallback when grad_fn is omitted
-    ll0 = T(ll_fn(theta))
+    ll0 = T(_eval_smc_ll(ll_fn, theta, slot))
     isfinite(ll0) || return T(-Inf), zeros(T, d)
     g = zeros(T, d)
     th_tmp = copy(theta)
     @inbounds for i in 1:d
         h = max(T(1e-5) * abs(theta[i]), T(1e-6))
         th_tmp[i] = theta[i] + h
-        lp = T(ll_fn(th_tmp))
+        lp = T(_eval_smc_ll(ll_fn, th_tmp, slot))
         th_tmp[i] = theta[i] - h
-        lm = T(ll_fn(th_tmp))
+        lm = T(_eval_smc_ll(ll_fn, th_tmp, slot))
         th_tmp[i] = theta[i]
         if isfinite(lp) && isfinite(lm)
             g[i] = (lp - lm) / (T(2) * h)
@@ -698,7 +713,8 @@ end
 
 function _smc_tempered_unconstrained_eval(ll_fn, grad_fn, prior::DSGEPrior{T},
                                           pt::ParameterTransform, phi_temp::T,
-                                          u_vec::Vector{T}) where {T<:AbstractFloat}
+                                          u_vec::Vector{T};
+                                          slot::Int=0) where {T<:AbstractFloat}
     d = length(u_vec)
     @inbounds for i in 1:d
         if !isfinite(u_vec[i]) || abs(u_vec[i]) > T(500)
@@ -746,7 +762,7 @@ function _smc_tempered_unconstrained_eval(ll_fn, grad_fn, prior::DSGEPrior{T},
     if !isfinite(lp) || !all(isfinite, g_lp)
         return T(-Inf), T(-Inf), T(-Inf), theta, zeros(T, d)
     end
-    ll, g_ll = _smc_eval_grad_helper(ll_fn, grad_fn, theta)
+    ll, g_ll = _smc_eval_grad_helper(ll_fn, grad_fn, theta; slot=slot)
     if !isfinite(ll) || !all(isfinite, g_ll)
         return T(-Inf), T(-Inf), T(-Inf), theta, zeros(T, d)
     end
@@ -818,7 +834,7 @@ function _smc_mutation_grad!(state::SMCState{T}, phi::T, ll_fn, prior::DSGEPrior
     # Step size h adapted via state.c_scale
     h_step = clamp(T(0.5) * state.c_scale, T(1e-3), T(1.5))
     particle_seeds = [hash((:grad_mut, mutation, j, rand(rng, UInt64))) for j in 1:N]
-    nw = min(max(Threads.nthreads(), 1), max(N, 1))
+    nw = _should_thread() ? min(_default_qz_threads(), max(N, 1)) : 1
     worker_acc = zeros(Int, nw)
     worker_prop = zeros(Int, nw)
 
@@ -830,7 +846,7 @@ function _smc_mutation_grad!(state::SMCState{T}, phi::T, ll_fn, prior::DSGEPrior
                 thread_rng = Random.Xoshiro(particle_seeds[j])
                 u_j = Vector{T}(@view U_cloud[:, j])
                 tgt_j, ll_j, lp_j, th_j, g_j = _smc_tempered_unconstrained_eval(
-                    ll_fn, grad_fn, prior, pt, phi, u_j)
+                    ll_fn, grad_fn, prior, pt, phi, u_j; slot=w)
                 if !isfinite(tgt_j)
                     return nothing
                 end
@@ -845,7 +861,7 @@ function _smc_mutation_grad!(state::SMCState{T}, phi::T, ll_fn, prior::DSGEPrior
                         z = randn(thread_rng, T, n_params)
                         u_star = mu_fwd .+ h_step .* (L_u * z)
                         tgt_star, ll_star, lp_star, th_star, g_star = _smc_tempered_unconstrained_eval(
-                            ll_fn, grad_fn, prior, pt, phi, u_star)
+                            ll_fn, grad_fn, prior, pt, phi, u_star; slot=w)
                         prop_local += 1
                         if isfinite(tgt_star)
                             mu_rev = u_star .+ (T(0.5) * h_step^2) .* (Sigma_u * g_star)
@@ -874,7 +890,7 @@ function _smc_mutation_grad!(state::SMCState{T}, phi::T, ll_fn, prior::DSGEPrior
                             p_half = p_p .+ (T(0.5) * h_step) .* g_p
                             u_p = u_p .+ h_step .* (Sigma_u * p_half)
                             tgt_p, ll_p, lp_p, th_p, g_p = _smc_tempered_unconstrained_eval(
-                                ll_fn, grad_fn, prior, pt, phi, u_p)
+                                ll_fn, grad_fn, prior, pt, phi, u_p; slot=w)
                             if !isfinite(tgt_p)
                                 ok = false
                                 break
@@ -931,7 +947,8 @@ function _smc_mutation!(state::SMCState{T}, phi::T, ll_fn, prior::DSGEPrior{T},
                          fixed_blocks::Union{Nothing,Vector{Vector{Int}}}=nothing,
                          mutation::Symbol=:rwmh,
                          grad_fn=nothing,
-                         hmc_n_leapfrog::Int=5) where {T<:AbstractFloat}
+                         hmc_n_leapfrog::Int=5,
+                         dist_hooks=nothing) where {T<:AbstractFloat}
     mutation in (:rwmh, :mala, :hmc) || throw(ArgumentError(
         "_smc_mutation!: mutation must be :rwmh, :mala, or :hmc, got :$mutation."))
     if mutation !== :rwmh
@@ -960,10 +977,19 @@ function _smc_mutation!(state::SMCState{T}, phi::T, ll_fn, prior::DSGEPrior{T},
         (L_full, Vector{Vector{Int}}(), Vector{LowerTriangular{T,Matrix{T}}}())
     end
 
-    # Pre-generate per-particle seeds BEFORE entering parallel work-stealing loop (#947)
+    # Pre-generate per-particle seeds BEFORE entering parallel loop (#947)
     particle_seeds = [hash((j, rand(rng, UInt64))) for j in 1:N]
 
-    nw = min(max(Threads.nthreads(), 1), max(N, 1))
+    if dist_hooks !== nothing
+        acc_tot, prop_tot = dist_hooks.mutate_all(
+            state.theta_particles, state.log_likelihoods, state.log_priors,
+            phi, n_mh_steps, particle_seeds, use_blocking, L, blocks, block_Ls)
+        acc_rate = prop_tot > 0 ? T(acc_tot) / T(prop_tot) : zero(T)
+        push!(state.acceptance_rates, acc_rate)
+        return nothing
+    end
+
+    nw = _should_thread() ? min(_default_qz_threads(), max(N, 1)) : 1
     worker_acc = zeros(Int, nw)
     worker_prop = zeros(Int, nw)
 
@@ -995,7 +1021,7 @@ function _smc_mutation!(state::SMCState{T}, phi::T, ll_fn, prior::DSGEPrior{T},
                             continue
                         end
 
-                        ll_star = ll_fn(theta_star)
+                        ll_star = _eval_smc_ll(ll_fn, theta_star, w)
                         if ll_star == T(-Inf)
                             prop_local += 1
                             continue
@@ -1023,7 +1049,7 @@ function _smc_mutation!(state::SMCState{T}, phi::T, ll_fn, prior::DSGEPrior{T},
                     end
 
                     # Evaluate likelihood
-                    ll_star = ll_fn(theta_star)
+                    ll_star = _eval_smc_ll(ll_fn, theta_star, w)
                     if ll_star == T(-Inf)
                         prop_local += 1
                         continue
@@ -1093,6 +1119,7 @@ function _smc_from_likelihood(ll_fn, param_names::Vector{Symbol},
                               grad_fn=nothing,
                               hmc_n_leapfrog::Int=5,
                               max_stages::Int=500, min_dphi::Real=1e-10,
+                              dist_hooks=nothing,
                               rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     n_blocks >= 1 || throw(ArgumentError("n_blocks must be >= 1, got $n_blocks"))
     mutation in (:rwmh, :mala, :hmc) || throw(ArgumentError(
@@ -1134,11 +1161,16 @@ function _smc_from_likelihood(ll_fn, param_names::Vector{Symbol},
     # Initialize weights uniformly
     log_weights = fill(-log(T(N)), N)
 
-    # Evaluate log-likelihoods (parallel work-stealing under scoped single-thread BLAS; #947)
+    # Evaluate log-likelihoods (distributed session or parallel work-stealing; #947, #1086, #1088)
     log_likelihoods = fill(T(-Inf), N)
-    _with_single_blas_thread() do
-        _parallel_for_worksteal(N) do j, _
-            log_likelihoods[j] = ll_fn(theta_particles[:, j])
+    if dist_hooks !== nothing
+        log_likelihoods .= dist_hooks.eval_all(theta_particles)
+    else
+        nw_init = _should_thread() ? min(_default_qz_threads(), max(N, 1)) : 1
+        _with_single_blas_thread() do
+            _parallel_for_worksteal(N; n_workers=nw_init) do j, w
+                log_likelihoods[j] = _eval_smc_ll(ll_fn, theta_particles[:, j], w)
+            end
         end
     end
 
@@ -1237,11 +1269,12 @@ function _smc_from_likelihood(ll_fn, param_names::Vector{Symbol},
         # Update proposal covariance
         _update_proposal_cov!(state)
 
-        # Mutate particles via RWMH (optionally blocked/partitioned) or MALA/HMC (#951, #1064, #1067)
+        # Mutate particles via RWMH (optionally blocked/partitioned) or MALA/HMC (#951, #1064, #1067, #1088)
         _smc_mutation!(state, phi_new, ll_fn, prior, n_mh_steps, rng;
                        n_blocks=n_blocks, block_strategy=block_strategy,
                        fixed_blocks=fixed_blocks, mutation=mutation,
-                       grad_fn=grad_fn, hmc_n_leapfrog=hmc_n_leapfrog)
+                       grad_fn=grad_fn, hmc_n_leapfrog=hmc_n_leapfrog,
+                       dist_hooks=dist_hooks)
 
         # Adapt proposal scale c_n toward optimal target acceptance (25% RWMH, 57% MALA, 65% HMC)
         target_acc_mut = mutation === :mala ? 0.574 : (mutation === :hmc ? 0.65 : 0.25)
@@ -2250,8 +2283,8 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
         nothing
     end
 
-    # Create compressed workspace pool (one per thread; T_obs=0 omits dead CSMC trajectory buffers; #1064)
-    n_pool = max(Threads.nthreads(), 1)
+    # Create compressed workspace pool (capped by _default_qz_threads() & gated by _should_thread(); T_obs=0 omits dead CSMC trajectory buffers; #1064, #1086, #1091)
+    n_pool = _should_thread() ? _default_qz_threads() : 1
     pool = [_allocate_pf_workspace(T, n_states, n_obs, n_shocks, N_x;
                                     nv=pf_nv, nx=pf_nx, order=pf_order, T_obs=0,
                                     proj_nx=pf_proj_nx, proj_n_basis=pf_proj_n_basis,

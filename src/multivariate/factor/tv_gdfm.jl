@@ -155,7 +155,7 @@ function _tvgdfm_local_spectrum(
 
     spectral = Array{Complex{T},3}(undef, N, N, n_freq)
     inv_twoπ = one(T) / T(2π)
-    nw = min(n_freq, max(1, Threads.nthreads()))
+    nw = _should_thread() ? min(n_freq, max(1, Threads.nthreads())) : 1
     S_pool = [zeros(Complex{T}, N, N) for _ in 1:nw]
     _parallel_for_worksteal(n_freq; n_workers=nw) do h, w_slot
         θ = frequencies[h]

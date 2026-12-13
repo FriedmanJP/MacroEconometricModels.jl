@@ -671,6 +671,83 @@ function _qz_quadratic_finish(f0::Matrix{T}, f1::Matrix{T}, flead::Matrix{T}, f�
 end
 
 """
+    _zy_t_invertible(Z_sub, T_sub, n_d) -> Bool
+
+Fast invertibility check matching `_extract_solvent_from_real_schur`'s `zy_ok`
+predicate without forming the dynamic solvent `G_d` or shock impact.
+"""
+@inline function _zy_t_invertible(Z_sub::AbstractMatrix{T},
+                                  T_sub::AbstractMatrix{T},
+                                  n_d::Int) where {T<:AbstractFloat}
+    F_T = lu(Matrix{T}(T_sub); check=false)
+    issuccess(F_T) || return false
+    F_Z = lu(Matrix{T}(Z_sub); check=false)
+    issuccess(F_Z) || return false
+    dZ = abs.(diag(F_Z.U))
+    zmax = maximum(dZ; init=zero(T))
+    zmin = minimum(dZ; init=zero(T))
+    if !(zmax > zero(T)) || (zmin <= T(1e-9) * zmax && rank(Z_sub) < n_d)
+        return false
+    end
+    return true
+end
+
+"""
+    _solve_qz_eu_only(f_0, f_1, f_lead, f_ε; div=1.0+1e-8, cluster_tol=1e-6,
+                      rank_rtol=1e-8) -> Vector{Int}
+
+Compute only the Sims (2002) `[existence, uniqueness]` determinacy pair `eu`
+for `f_lead·G² + f_0·G + f_1 = 0`, matching `_solve_qz_quadratic(...).eu`
+while skipping full solvent extraction, static back-recovery, shock impact,
+quadratic residual evaluation, `eigvals(G1)`, and UC fallback (#1085).
+"""
+function _solve_qz_eu_only(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
+                           f_lead::AbstractMatrix{T}, f_ε::AbstractMatrix{T};
+                           div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6,
+                           rank_rtol::Real=1e-8) where {T<:AbstractFloat}
+    f0 = Matrix{T}(f_0); f1 = Matrix{T}(f_1); flead = Matrix{T}(f_lead); fε = Matrix{T}(f_ε)
+    n = size(f0, 1)
+    n == 0 && return [1, 1]
+
+    elim = _static_eliminate_qr(f0, f1, flead, fε)
+    n_s = length(elim.S)
+    n_d = length(elim.D)
+
+    if n_d == 0
+        divhat = _place_divhat(zeros(T, n_s), div, cluster_tol)
+        n_stable = zero(T) < T(divhat) ? n_s : 0
+        return n_stable == n ? [1, 1] : [0, 0]
+    end
+
+    Gamma0_d, Gamma1_d, Psi_d, Pi_d, _ = _sims_augmented_system(
+        elim.f0_d, elim.f1_d, elim.fl_d, elim.fε_d)
+    F = LinearAlgebra.schur(Matrix{T}(Gamma1_d), Matrix{T}(Gamma0_d))
+    mags = abs.(F.values)
+    divhat = _place_divhat(mags, div, cluster_tol)
+
+    stable_red = BitVector(mags .< T(divhat))
+    nstab_red = count(stable_red)
+    Fo = LinearAlgebra.ordschur(F, stable_red)
+    sims_res = _sims_rank_eu(Fo.Q', nstab_red, Psi_d, Pi_d; rank_rtol=rank_rtol)
+    eu = copy(sims_res.eu)
+
+    if nstab_red < n_d
+        return [0, 0]
+    end
+    if eu[2] == 1
+        zy_ok = if nstab_red == n_d
+            _zy_t_invertible(view(Fo.Z, 1:n_d, 1:n_d), view(Fo.T, 1:n_d, 1:n_d), n_d)
+        else
+            _, ok = _extract_solvent_from_real_schur(
+                Fo, elim.f0_d, elim.f1_d, elim.fl_d, n_d, nstab_red)
+            ok
+        end
+        zy_ok || (eu = [eu[1], 0])
+    end
+    return eu
+end
+
+"""
     _gensys_qz(spec, ld) -> (; G, impact, eu, …)
 
 Route a linearized DSGE through the companion-QZ core ([`_solve_qz_quadratic`]). `gensys()`

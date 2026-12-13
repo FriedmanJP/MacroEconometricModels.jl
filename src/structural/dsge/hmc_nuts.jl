@@ -977,65 +977,110 @@ end
 # Unified EstimationProblem Dispatch: estimate(prob, HMC/NUTS)
 # =============================================================================
 
+function _grad_mcmc_run_single_chain(prob::EstimationProblem, ps::PriorSpec,
+                                     pt::ParameterTransform, algo::Union{HMC,NUTS},
+                                     theta_init::Vector{Float64},
+                                     c_rng::AbstractRNG, perturb::Bool)
+    d = length(theta_init)
+    is_nuts = algo isa NUTS
+    pl_c = PartitionedLikelihood(prob; n_slots=1)
+    th_c = copy(theta_init)
+    @inbounds for i in 1:d
+        lo, hi = ps.lower[i], ps.upper[i]
+        span = isfinite(lo) && isfinite(hi) ? (hi - lo) : max(abs(th_c[i]), 1.0)
+        margin = 1e-6 * span
+        isfinite(lo) && th_c[i] <= lo && (th_c[i] = lo + margin)
+        isfinite(hi) && th_c[i] >= hi && (th_c[i] = hi - margin)
+    end
+    if perturb
+        phi_base = Float64.(to_unconstrained(pt, th_c))
+        for _ in 1:30
+            cand_th = Float64.(to_constrained(pt, phi_base .+ 0.05 .* randn(c_rng, d)))
+            if all(isfinite, cand_th) && isfinite(logprior(ps, cand_th)) && isfinite(pl_c(cand_th; slot=1))
+                th_c = cand_th
+                break
+            end
+        end
+    end
+
+    ll_grad_fn(th::Vector{Float64}) = kalman_loglik_gradient(pl_c, th)
+    prior_grad_fn(th::Vector{Float64}) = _prior_logpdf_and_grad(ps, th)
+
+    draws_c, lps_c, acc_c, _ = if is_nuts
+        _nuts_sample(ll_grad_fn, prior_grad_fn, pt, th_c;
+                     n_draws=algo.n_draws, burnin=algo.burnin,
+                     step_size=algo.step_size, adapt_delta=algo.adapt_delta,
+                     max_tree_depth=algo.max_tree_depth,
+                     mass_matrix=algo.mass_matrix, rng=c_rng)
+    else
+        _hmc_sample(ll_grad_fn, prior_grad_fn, pt, th_c;
+                    n_draws=algo.n_draws, burnin=algo.burnin,
+                    step_size=algo.step_size, n_leapfrog=algo.n_leapfrog,
+                    adapt_step_size=algo.adapt_step_size,
+                    adapt_delta=algo.adapt_delta,
+                    mass_matrix=algo.mass_matrix, rng=c_rng)
+    end
+    keep_start = algo.keep_burnin ? 1 : (algo.burnin + 1)
+    return draws_c[keep_start:end, :], lps_c[keep_start:end], acc_c, pl_c
+end
+
+function _dist_grad_mcmc_init(prob::EstimationProblem, algo::Union{HMC,NUTS},
+                              theta_init::Vector{Float64})
+    ps = _prior_for_prob(prob)
+    return (prob=prob, ps=ps, pt=ps.transform, algo=algo, theta_init=theta_init)
+end
+
+function _dist_grad_mcmc_worker(st, item::Tuple{UInt64,Bool})
+    c_seed, perturb = item
+    d_c, l_c, a_c, pl_c = _grad_mcmc_run_single_chain(
+        st.prob, st.ps, st.pt, st.algo, st.theta_init, Random.Xoshiro(c_seed), perturb)
+    return (d_c, l_c, a_c, pl_c.total_evals[], pl_c.failures[])
+end
+
 function _estimate_grad_mcmc(prob::EstimationProblem, algo::Union{HMC,NUTS};
                              rng::AbstractRNG=Random.default_rng(),
-                             seed::Union{Nothing,Integer}=nothing)
+                             seed::Union{Nothing,Integer}=nothing,
+                             parallel::Symbol=:threads,
+                             workers::Union{Nothing,AbstractVector{Int}}=nothing)
+    backend = _resolve_parallel_backend(parallel, workers)
     rng_eff = _resolve_repro_rng(rng, seed)
     ps = _prior_for_prob(prob)
-    d = length(prob.param_names)
     pt = ps.transform
     theta_init = copy(prob.theta0)
     is_nuts = algo isa NUTS
     method_sym = is_nuts ? :nuts : :hmc
 
-    function _run_one_chain(c_rng::AbstractRNG, perturb::Bool)
-        pl_c = PartitionedLikelihood(prob)
-        th_c = copy(theta_init)
-        @inbounds for i in 1:d
-            lo, hi = ps.lower[i], ps.upper[i]
-            span = isfinite(lo) && isfinite(hi) ? (hi - lo) : max(abs(th_c[i]), 1.0)
-            margin = 1e-6 * span
-            isfinite(lo) && th_c[i] <= lo && (th_c[i] = lo + margin)
-            isfinite(hi) && th_c[i] >= hi && (th_c[i] = hi - margin)
-        end
-        if perturb
-            phi_base = Float64.(to_unconstrained(pt, th_c))
-            for _ in 1:30
-                cand_th = Float64.(to_constrained(pt, phi_base .+ 0.05 .* randn(c_rng, d)))
-                if all(isfinite, cand_th) && isfinite(logprior(ps, cand_th)) && isfinite(pl_c(cand_th))
-                    th_c = cand_th
-                    break
-                end
-            end
-        end
-
-        ll_grad_fn(th::Vector{Float64}) = kalman_loglik_gradient(pl_c, th)
-        prior_grad_fn(th::Vector{Float64}) = _prior_logpdf_and_grad(ps, th)
-
-        draws_c, lps_c, acc_c, _ = if is_nuts
-            _nuts_sample(ll_grad_fn, prior_grad_fn, pt, th_c;
-                         n_draws=algo.n_draws, burnin=algo.burnin,
-                         step_size=algo.step_size, adapt_delta=algo.adapt_delta,
-                         max_tree_depth=algo.max_tree_depth,
-                         mass_matrix=algo.mass_matrix, rng=c_rng)
-        else
-            _hmc_sample(ll_grad_fn, prior_grad_fn, pt, th_c;
-                        n_draws=algo.n_draws, burnin=algo.burnin,
-                        step_size=algo.step_size, n_leapfrog=algo.n_leapfrog,
-                        adapt_step_size=algo.adapt_step_size,
-                        adapt_delta=algo.adapt_delta,
-                        mass_matrix=algo.mass_matrix, rng=c_rng)
-        end
-        keep_start = algo.keep_burnin ? 1 : (algo.burnin + 1)
-        return draws_c[keep_start:end, :], lps_c[keep_start:end], acc_c, pl_c
-    end
-
     local all_draws::Matrix{Float64}, all_lp::Vector{Float64}, acc_rate::Float64
-    pl_summary = PartitionedLikelihood(prob)
+    pl_summary = PartitionedLikelihood(prob; n_slots=1)
 
     if algo.n_chains == 1
-        all_draws, all_lp, acc_rate, pl_c = _run_one_chain(rng_eff, false)
+        all_draws, all_lp, acc_rate, pl_c = _grad_mcmc_run_single_chain(
+            prob, ps, pt, algo, theta_init, rng_eff, false)
         pl_summary = pl_c
+    elseif backend === :distributed
+        seeds = rand(rng_eff, UInt64, algo.n_chains)
+        items = Tuple{UInt64,Bool}[(seeds[c], c > 1) for c in 1:algo.n_chains]
+        sid, wpids = _distributed_session_open(
+            _dist_grad_mcmc_init, (prob, algo, theta_init), workers)
+        outs = try
+            _distributed_session_map(_dist_grad_mcmc_worker, sid, items, wpids)
+        finally
+            _distributed_session_close(sid, wpids)
+        end
+        cd = Vector{Matrix{Float64}}(undef, algo.n_chains)
+        cl = Vector{Vector{Float64}}(undef, algo.n_chains)
+        ca = Vector{Float64}(undef, algo.n_chains)
+        for c in 1:algo.n_chains
+            d_c, l_c, a_c, de, df = outs[c]
+            cd[c] = d_c
+            cl[c] = l_c
+            ca[c] = a_c
+            Threads.atomic_add!(pl_summary.total_evals, de)
+            Threads.atomic_add!(pl_summary.failures, df)
+        end
+        all_draws = reduce(vcat, cd)
+        all_lp = reduce(vcat, cl)
+        acc_rate = mean(ca)
     else
         # Pre-draw per-chain seeds sequentially for strict 1T == NT invariance
         seeds = rand(rng_eff, UInt64, algo.n_chains)
@@ -1044,8 +1089,9 @@ function _estimate_grad_mcmc(prob::EstimationProblem, algo::Union{HMC,NUTS};
         ca = Vector{Float64}(undef, algo.n_chains)
         cpls = Vector{PartitionedLikelihood}(undef, algo.n_chains)
         _with_single_blas_thread() do
-            _parallel_for(algo.n_chains) do c
-                d_c, l_c, a_c, pl_c = _run_one_chain(Random.Xoshiro(seeds[c]), c > 1)
+            _parallel_for(algo.n_chains; max_threads=_default_qz_threads()) do c
+                d_c, l_c, a_c, pl_c = _grad_mcmc_run_single_chain(
+                    prob, ps, pt, algo, theta_init, Random.Xoshiro(seeds[c]), c > 1)
                 cd[c] = d_c
                 cl[c] = l_c
                 ca[c] = a_c
@@ -1069,12 +1115,18 @@ end
 
 function Distributions.estimate(prob::EstimationProblem, algo::HMC;
                                 rng::AbstractRNG=Random.default_rng(),
-                                seed::Union{Nothing,Integer}=nothing)
-    return _estimate_grad_mcmc(prob, algo; rng=rng, seed=seed)
+                                seed::Union{Nothing,Integer}=nothing,
+                                parallel::Symbol=:threads,
+                                workers::Union{Nothing,AbstractVector{Int}}=nothing)
+    return _estimate_grad_mcmc(prob, algo; rng=rng, seed=seed,
+                               parallel=parallel, workers=workers)
 end
 
 function Distributions.estimate(prob::EstimationProblem, algo::NUTS;
                                 rng::AbstractRNG=Random.default_rng(),
-                                seed::Union{Nothing,Integer}=nothing)
-    return _estimate_grad_mcmc(prob, algo; rng=rng, seed=seed)
+                                seed::Union{Nothing,Integer}=nothing,
+                                parallel::Symbol=:threads,
+                                workers::Union{Nothing,AbstractVector{Int}}=nothing)
+    return _estimate_grad_mcmc(prob, algo; rng=rng, seed=seed,
+                               parallel=parallel, workers=workers)
 end

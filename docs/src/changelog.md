@@ -6,6 +6,32 @@ output, not just documentation.
 
 ---
 
+## v2.1.1
+
+Patch release delivering DSGE solver performance fixes, hybrid-CPU QZ thread capping, zero-churn `SMC` likelihood slot reuse, `_should_thread()` scratch-pool gating with compressed `SMC2` workspaces, an optional zero-core-dependency `Distributed` multi-process extension, OpenBLAS, threading, and worker tuning documentation, and dependency and workflow maintenance (`#1040`, `#1083`–`#1091`).
+
+- **Post-Elimination `sparse=:auto` Gating and Scaled QZ Residual Certification (`#1083`, `#1084`)**:
+  - Gated `_should_use_sparse_klein` (`sparse=:auto`) on the post-elimination dynamic Sims QZ pencil dimension `n_d + n_fwd >= 600` (with structural density `<= 0.05`) instead of raw `n >= 400`, eliminating ~410 ms / 4.2× failed Newton-GMRES fallback overhead on large static-heavy models while keeping explicit `sparse=true` available at any size (`#1083`).
+  - Scaled QZ and undetermined-coefficients residual checks in `solve(spec; method=:gensys)` and `perturbation_solver` by Jacobian norm `scale = max(‖f_0‖∞, ‖f_1‖∞, ‖f_lead‖∞, 1)`, eliminating false 10,000-iteration UC fallbacks on large-Jacobian determinate models (`#1084`).
+- **Fast Indeterminate `:gensys` and Zero-Redundancy `determinacy_region` (`#1085`)**:
+  - Gated the 10,000-iteration `_solve_undetermined_coefficients` fallback in `solve(spec; method=:gensys)` and `perturbation_solver` strictly on determinate (`eu == [1, 1]`) non-certified solves, eliminating allocation and runtime spikes on indeterminate (`eu == [1, 0]`) equilibria.
+  - Added an `eu`-only companion-QZ path (`_solve_qz_eu_only`), direct steady-state reuse when `‖F(y_ss; θ_new)‖∞ <= tol` (with warm-start fallback otherwise), and precomputed sparse column coloring in `determinacy_region`, delivering >40× faster grids with bit-identical `verdict` and `eu` outputs.
+- **Hybrid-CPU QZ Thread Cap and Zero-Churn `SMC` `PartitionedLikelihood` Slot Reuse (`#1086`)**:
+  - Added optional `max_threads` capping to `_parallel_for` and process-cached `_default_qz_threads()` (`Base.OncePerProcess`, defaulting to `hw.perflevel0.physicalcpu` performance-core count on hybrid Apple Silicon and tunable via `ENV["MEM_QZ_MAX_THREADS"]`), applied to LAPACK-QZ-heavy loops (`RWMH`, `HMC`, `NUTS`, `SMC`, `SMC2`, `determinacy_region`) while keeping full `Threads.nthreads()` on pure-Julia, BVAR, heterogeneous-agent, PFI, and perfect-foresight loops.
+  - Threaded stable worker slot `w ∈ 1:nw` through `SMC` (`estimate(prob, SMC())`, `_smc_from_likelihood`, `_smc_mutation!`, `_smc_mutation_grad!`) via `_SlottedLikelihood`, eliminating per-stage `task_local_storage()` `_PartitionCache` churn while preserving bit-identical `1T == NT` `Xoshiro` sub-seeding.
+- **Optional `MacroEconometricModelsDistributedExt` Multi-Process Extension (`#1088`)**:
+  - Registered `Distributed` (Julia stdlib) strictly in `[weakdeps]` and `[extensions]` (`MacroEconometricModelsDistributedExt`) with zero core `[deps]` or load-time overhead when `Distributed` is not imported.
+  - Added internal `_parallel_map_backend` and persistent per-worker session hooks plus `parallel::Symbol=:threads` (`:threads`, `:distributed`, `:auto`) and `workers::Union{Nothing,AbstractVector{Int}}=nothing` on `estimate(prob, RWMH/HMC/NUTS/SMC/SMC2)` and `determinacy_region`, initializing compiled problems and `PartitionedLikelihood` caches once per worker under `BLAS.set_num_threads(1)` and preserving bit-identical `1T == NT == NW` posterior draws.
+- **OpenBLAS, Threading, and Distributed Tuning Documentation (`#1087`)**:
+  - Expanded [Installation](@ref installation) with hybrid performance-core `OPENBLAS_NUM_THREADS` limits, workload-dependent `Threads` scaling (`MEM_QZ_MAX_THREADS`), explicit `BLAS.set_num_threads(1)` user-loop guard patterns, `Distributed` worker RAM budgeting, and optional `AppleAccelerate.jl` notes, cross-linked from [Sequential Monte Carlo Estimation](@ref sequential_monte_carlo) and [First-Order Linear Perturbation](@ref first_order_perturbation).
+- **Scoped Parallel-Region Scratch-Pool Gating and Compressed `SMC2` Workspaces (`#1091`)**:
+  - Gated per-worker scratch-pool and `PartitionedLikelihood` slot allocations by `_should_thread(...)` across `_estimate_economy_smc2`, `SMC`, `RWMH`, `estimate_smc2`, BVAR `_sample_direct`, `DSGEVAR`, particle `smoother`, `conditional_forecast`, `tv_gdfm`, threshold bootstrap, perfect foresight, and heterogeneous-agent solvers so nested `_IN_PARALLEL_REGION => true` callers allocate a single scratch pool instead of `T` copies.
+  - Enabled `compressed=true` and `T_obs=0` on `_estimate_economy_smc2` `PFWorkspace` allocations, cutting order-3 Kronecker particle-filter scratch RAM by ~6× and omitting unused trajectory buffers.
+- **Compatibility and CI Maintenance (`#1040`, `#1089`, `#1090`)**:
+  - Widened `SHA` `[compat]` to `"0.7, 1"` and updated GitHub Actions workflows (`actions/cache@v6` in `Docs.yml`, `actions/checkout@v7` in `Zenodo.yml`).
+
+---
+
 ## v2.1.0
 
 Minor feature release completing the post-`v2.0.0` structural macroeconomics roadmap (`#1007`:

@@ -93,23 +93,24 @@ function perturbation_solver(spec::_CompiledSpec{T};
     f_eps = -ld.Psi
     qz_result = _solve_qz_quadratic(f_0, f_1, f_lead, f_eps)
 
+    scale = max(norm(f_0, Inf), norm(f_1, Inf), norm(f_lead, Inf), one(T))
     div_pert = T(1) + T(1e-8)
     g_finite = all(isfinite, qz_result.G)
     qz_ok = g_finite && all(isfinite, qz_result.impact) &&
-            qz_result.residual < T(1e-8) &&
+            qz_result.residual < T(1e-8) * scale &&
             maximum(abs, eigvals(qz_result.G); init=zero(T)) < div_pert
 
     uc_ok = false
     local uc_result
-    if method === :gensys && !qz_ok && qz_result.eu[1] == 1
+    if method === :gensys && !qz_ok && qz_result.eu[1] == 1 && qz_result.eu[2] == 1
         try
-            # Reuse the first-order Jacobians already computed above (#225, #1054).
+            # Reuse the first-order Jacobians already computed above (#225, #1054, #1084).
             uc_result = _solve_undetermined_coefficients(spec; f_0=f_0, f_1=f_1,
                                                          f_lead=f_lead, f_eps=f_eps)
             resid_uc = (f_0 + f_lead * uc_result.G1) * uc_result.G1 + f_1
             # Accept the UC solvent only if it is also stable — a converged-but-explosive G1
             # must fall back to the stable QZ solvent (#213).
-            uc_ok = maximum(abs.(resid_uc)) < T(1e-8) && uc_result.converged &&
+            uc_ok = maximum(abs.(resid_uc); init=zero(T)) < T(1e-8) * scale && uc_result.converged &&
                     maximum(abs.(uc_result.eigenvalues); init=zero(T)) < div_pert
         catch
         end

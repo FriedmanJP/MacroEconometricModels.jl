@@ -1448,7 +1448,7 @@ function _pf_make_cache(spec::_CompiledSpec{T}, Tp::Int; sparsity::Symbol=:auto)
     W = use_sparse_lu ? zeros(T, 0, 0) : zeros(T, n, n)
     vtmp = use_sparse_lu ? zeros(T, 0) : zeros(T, n)
 
-    nth = max(1, Threads.nthreads())
+    nth = _should_thread(_pf_use_threads(Tp)) ? max(1, Threads.nthreads()) : 1
     workspaces = (use_kernel_ad && use_sparse_lu) ? _PFThreadWS{T}[] : [_pf_thread_ws(n, T) for _ in 1:nth]
 
     _PFJacCache{T}(

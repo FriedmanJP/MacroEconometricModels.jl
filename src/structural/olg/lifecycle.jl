@@ -415,7 +415,7 @@ function lifecycle_policies(m::LifeCycleOLG{T}, r::Real, w::Real;
         a_pol[i, ie, m.J] = a_term
     end
 
-    nw = min(n_e, max(1, Threads.nthreads()))
+    nw = _should_thread(n_e > 1 && n_a * n_e >= 64) ? min(n_e, max(1, Threads.nthreads())) : 1
     emu_pool = [zeros(T, n_a) for _ in 1:nw]
     c_endo_pool = [zeros(T, n_a) for _ in 1:nw]
     a_endo_pool = [zeros(T, n_a) for _ in 1:nw]

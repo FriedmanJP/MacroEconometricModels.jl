@@ -576,4 +576,142 @@ const M = MacroEconometricModels
         @test size(res_ha_mode.theta_draws) == (4, 1)
     end
 
+    # =========================================================================
+    # 6. #1086 & #1088: QZ thread cap, SMC slot=w reuse & zero-Distributed core guard
+    # =========================================================================
+    @testset "6. QZ thread cap, SMC slot=w reuse & zero-Distributed core guard (#1086, #1088)" begin
+        # 6a. _default_qz_threads() honors ENV["MEM_QZ_MAX_THREADS"] and bounds to [1, nthreads]
+        qz_t = M._default_qz_threads()
+        @test 1 <= qz_t <= max(Threads.nthreads(), 1)
+        @test withenv("MEM_QZ_MAX_THREADS" => "1") do
+            M._default_qz_threads()
+        end == 1
+        @test withenv("MEM_QZ_MAX_THREADS" => "999") do
+            M._default_qz_threads()
+        end == max(Threads.nthreads(), 1)
+
+        # 6b. _parallel_for max_threads validation and bounded execution
+        @test_throws ArgumentError M._parallel_for(_ -> nothing, 4; max_threads=0)
+        seen = zeros(Int, 12)
+        M._parallel_for(12; max_threads=2) do k
+            seen[k] = k * k
+        end
+        @test seen == [k * k for k in 1:12]
+        out_map = M._parallel_map_backend(k -> k + 1, [1, 2, 3]; parallel=:threads, max_threads=1)
+        @test out_map == [2, 3, 4]
+
+        # 6c. SMC threads stable slot=w ∈ 1:nw into PartitionedLikelihood with zero slot=0 churn
+        nk_s = @model SlotNK1086 begin
+            @parameters β = 0.99 κ = 0.15 φ_π = 1.5 ρ_a = 0.80 σ_a = 0.015
+            @variables y, pi, r, a
+            @shocks eps_a ~ Normal(0, σ_a)
+            @equations begin
+                y[t] = 𝔼[y[t + 1]] - (r[t] - 𝔼[pi[t + 1]]) + a[t]
+                pi[t] = β * 𝔼[pi[t + 1]] + κ * y[t]
+                r[t] = φ_π * pi[t]
+                a[t] = ρ_a * a[t - 1] + eps_a[t]
+            end
+            @steady_state begin
+                y = 0.0; pi = 0.0; r = 0.0; a = 0.0
+            end
+        end
+        sol_s = solve(nk_s, Perturbation(; order=1))
+        rng = Random.Xoshiro(10861)
+        sim_s = simulate(sol_s, 36; rng=rng)
+        obs_s = @observe SlotObs1086 begin
+            @parameters sigma_me = 0.01
+            y[t] ~ y[t] + Normal(0, sigma_me)
+            pi[t] ~ pi[t] + Normal(0, sigma_me)
+        end
+        pr_s = @priors begin
+            ρ_a ~ BetaMS(0.75, 0.10)
+            σ_a ~ InvGamma1MS(0.015, 0.01)
+        end
+        prob_s = EstimationProblem(nk_s, obs_s, TimeSeriesData(sim_s[:, 1:2]; varnames=["y", "pi"]);
+                                   priors=pr_s)
+
+        pl_s = PartitionedLikelihood(prob_s; n_slots=max(M._default_qz_threads(), Threads.nthreads(), 1))
+        zero_slot_calls = Threads.Atomic{Int}(0)
+        slotted_ll = M._SlottedLikelihood((th, slot) -> begin
+            slot == 0 && Threads.atomic_add!(zero_slot_calls, 1)
+            pl_s(th; slot=slot)
+        end)
+        dp_s = M.to_dsge_prior(pr_s)
+        rng = Random.Xoshiro(10862)
+        st_s = M._smc_from_likelihood(slotted_ll, copy(prob_s.param_names), dp_s, copy(prob_s.theta0);
+                                      n_smc=24, n_mh_steps=1, rng=rng)
+        @test zero_slot_calls[] == 0
+        @test pl_s.total_evals[] >= 24
+        @test any(c -> c.last_sol !== nothing, pl_s.caches)
+        @test isfinite(st_s.log_marginal_likelihood)
+
+        # 6d. Bit-identical 1T == NT parity for SMC and multi-chain RWMH
+        res_smc_def = estimate(prob_s, SMC(; n_smc=24, n_mh_steps=1); seed=10863)
+        res_smc_1t = withenv("MEM_QZ_MAX_THREADS" => "1") do
+            estimate(prob_s, SMC(; n_smc=24, n_mh_steps=1); seed=10863)
+        end
+        @test res_smc_def.theta_draws == res_smc_1t.theta_draws
+        @test res_smc_def.log_marginal_likelihood == res_smc_1t.log_marginal_likelihood
+
+        res_rwmh_def = estimate(prob_s, RWMH(; n_draws=30, burnin=10, n_chains=2); seed=10864)
+        res_rwmh_1t = withenv("MEM_QZ_MAX_THREADS" => "1") do
+            estimate(prob_s, RWMH(; n_draws=30, burnin=10, n_chains=2); seed=10864)
+        end
+        @test res_rwmh_def.theta_draws == res_rwmh_1t.theta_draws
+
+        # 6e. Parallel backend validation (ParallelTestRunner workers load Distributed via Malt)
+        @test_throws ArgumentError estimate(prob_s, SMC(; n_smc=16); seed=1, parallel=:bogus)
+        @test_throws ArgumentError estimate(prob_s, SMC(; n_smc=16); seed=1, workers=Int[])
+        if !M._distributed_available()
+            @test Base.get_extension(MacroEconometricModels, :MacroEconometricModelsDistributedExt) === nothing
+            @test_throws ArgumentError estimate(prob_s, SMC(; n_smc=16); seed=1, parallel=:distributed)
+            @test_throws ArgumentError estimate(prob_s, RWMH(; n_draws=20, burnin=5, n_chains=2); seed=1, parallel=:distributed)
+            @test_throws ArgumentError estimate(prob_s, SMC2(; n_smc=8, n_particles=10); seed=1, parallel=:distributed)
+            @test_throws ArgumentError estimate(prob_s, HMC(; n_draws=6, burnin=2, n_chains=2); seed=1, parallel=:distributed)
+            @test_throws ArgumentError estimate(prob_s, NUTS(; n_draws=6, burnin=2, n_chains=2); seed=1, parallel=:distributed)
+        else
+            res_smc_d = estimate(prob_s, SMC(; n_smc=24, n_mh_steps=1); seed=10863, parallel=:distributed)
+            @test res_smc_d.theta_draws == res_smc_def.theta_draws
+            res_rwmh_d = estimate(prob_s, RWMH(; n_draws=30, burnin=10, n_chains=2); seed=10864, parallel=:distributed)
+            @test res_rwmh_d.theta_draws == res_rwmh_def.theta_draws
+        end
+        res_smc_auto = estimate(prob_s, SMC(; n_smc=24, n_mh_steps=1); seed=10863, parallel=:auto)
+        @test res_smc_auto.theta_draws == res_smc_def.theta_draws
+
+        # 6f. #1091: Scoped _IN_PARALLEL_REGION => true gates scratch pools to 1 & preserves bit-exact parity
+        Base.ScopedValues.with(M._IN_PARALLEL_REGION => true) do
+            @test !M._should_thread()
+            @test !M._should_thread(true)
+            res_smc_in = estimate(prob_s, SMC(; n_smc=24, n_mh_steps=1); seed=10863)
+            @test res_smc_in.theta_draws == res_smc_def.theta_draws
+            res_rwmh_in = estimate(prob_s, RWMH(; n_draws=30, burnin=10, n_chains=2); seed=10864)
+            @test res_rwmh_in.theta_draws == res_rwmh_def.theta_draws
+        end
+
+        # Economy SMC² with compressed=true & T_obs=0 under both outer and nested parallel regions
+        res_smc2_out = estimate(prob_s, SMC2(; n_smc=12, n_particles=16, n_mh_steps=1); seed=10911)
+        res_smc2_in = Base.ScopedValues.with(M._IN_PARALLEL_REGION => true) do
+            estimate(prob_s, SMC2(; n_smc=12, n_particles=16, n_mh_steps=1); seed=10911)
+        end
+        @test res_smc2_in.theta_draws == res_smc2_out.theta_draws
+        @test res_smc2_in.log_marginal_likelihood == res_smc2_out.log_marginal_likelihood
+
+        # Direct compressed PFWorkspace check: order-3 compressed kron3 is ~6x smaller & T_obs=0 omits trajectory
+        ws_c = M._allocate_pf_workspace(Float64, 4, 2, 2, 16; nv=6, nx=4, order=3, T_obs=0, compressed=true)
+        @test size(ws_c.kron_buffer) == (6 * 7 ÷ 2, 16)
+        @test size(ws_c.kron3_buffer) == (6 * 7 * 8 ÷ 6, 16)
+        @test ws_c.reference_trajectory === nothing
+        @test ws_c.csmc_particles_hist === nothing
+
+        # BVAR direct sampler bit-exact parity under _IN_PARALLEL_REGION => true (#1091)
+        rng = Random.Xoshiro(10912)
+        Y_bv = randn(rng, 50, 2)
+        bv_out = estimate_bvar(Y_bv, 2; n_draws=64, seed=10913)
+        bv_in = Base.ScopedValues.with(M._IN_PARALLEL_REGION => true) do
+            estimate_bvar(Y_bv, 2; n_draws=64, seed=10913)
+        end
+        @test bv_in.B_draws == bv_out.B_draws
+        @test bv_in.Sigma_draws == bv_out.Sigma_draws
+    end
+
 end

@@ -825,7 +825,7 @@ function _dsge_particle_smoother_core(nss::NonlinearStateSpace{T}, data::Matrix{
     back_seeds = rand(rng, UInt64, N_back)
     zero_eps = zeros(T, n_eps)
 
-    use_threads = threaded && Threads.nthreads() > 1 && N_back > 1
+    use_threads = _should_thread(threaded) && N_back > 1
     n_workers = use_threads ? min(Threads.nthreads(), N_back) : 1
     use_small_gemv = (nx <= 16 && n_eps <= 16)
 

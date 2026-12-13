@@ -90,7 +90,8 @@ function _colored_kernel_jacobians_dyn(
     ce::CompiledEconomy,
     y_ss::AbstractVector{T},
     ε_zero::AbstractVector{T},
-    θ_full::AbstractVector{T},
+    θ_full::AbstractVector{T};
+    coloring::Union{Nothing,Tuple{Vector{Int},Int}}=nothing,
 ) where {T<:AbstractFloat}
     n = length(ce.endog)
     n_ε = length(ce.exog)
@@ -100,8 +101,11 @@ function _colored_kernel_jacobians_dyn(
     S_lead = sp.S_lead
     S_shock = sp.S_shock
 
-    S_all = hcat(S_lag, S_cur, S_lead, S_shock)
-    colors, n_colors = _greedy_column_coloring(S_all)
+    colors, n_colors = if coloring === nothing
+        _greedy_column_coloring(hcat(S_lag, S_cur, S_lead, S_shock))
+    else
+        coloring
+    end
 
     J_lag = zeros(T, n, n)
     J_cur = zeros(T, n, n)
