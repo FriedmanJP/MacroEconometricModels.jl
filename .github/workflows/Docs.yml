@@ -62,7 +62,7 @@ jobs:
           cache-name: julia-docs-depot;os=ubuntu-latest;julia=1;arch=x64;cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml', 'docs/Project.toml') }}
 
       - name: Restore content-hashed docs block cache (.doccache)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: docs/.doccache
           key: doccache-v2-${{ runner.os }}-${{ hashFiles('src/**', 'data/**') }}-${{ hashFiles('docs/src/**') }}
