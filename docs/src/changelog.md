@@ -6,6 +6,22 @@ output, not just documentation.
 
 ---
 
+## v2.1.2
+
+Patch release delivering a pure-`SymExpr` symbolic Auto-NSSS steady-state planner and SCC algebraic tearing engine, cached `CompiledSSPlan` execution with domain-aware multi-start block solvers, and QZ work-threshold gating with reduced `Distributed` overhead in `determinacy_region` (`#1093`–`#1095`).
+
+- **Pure-`SymExpr` Symbolic Auto-NSSS Planner, Closed-Form SSA Peeling, AST Domain Inference, and SCC Algebraic Tearing (`#1094`)**:
+  - Added `src/structural/dsl/ss_symbolic.jl` (zero new dependencies, zero `Core.eval` or `Base.invokelatest` calls) implementing steady-state canonicalization, fixed-point algebraic simplification with ratio, power, and Calvo factoring plus guarded nonzero-factor cancellation, and iterative closed-form SSA peeling with baseline-zero, reciprocal, and `0/free` guards.
+  - Added Dulmage–Mendelsohn SCC-bounded monomial elimination, AST domain inference (`:free`, `:positive`, `:unit`), single-pass CSC `:linear_block` and homogeneous-zero detection, and greedy causal tearing for coupled nonlinear SCCs.
+- **Cached `CompiledSSPlan` Execution and Domain-Aware Multi-Start Block Solvers (`#1095`)**:
+  - Added a thread-safe atomic-plus-lock `_SSPlanCache` on `CompiledEconomy` shared across `update_params` and `_economy_with_params`, in-place Dual-safe `_eval_ssa_tape!`, and fast cached block execution (`:closed_form_tape`, homogeneous-zero shortcut, parametric CSC `:linear_block`, `:scalar_1d`, `:torn_nonlinear`).
+  - Added sparse-colored transformed `ForwardDiff` Jacobians, row-equilibrated backtracking damped Newton and stacked-QR Marquardt Levenberg–Marquardt solvers, live tear-plus-slave domain guards, and mandatory original `ce.kernel` validation (with Jacobian-scaled IEEE-754 acceptance for stiff equations), delivering 9/9 canonical DSGE Auto-NSSS convergence (8×–112× speedups; sub-millisecond solves on medium-scale nonlinear models; `< 0.2 s` cold compile on 230–428 equation models).
+- **QZ Work-Threshold Gating for `parallel=:auto` and Reduced `Distributed` Overhead in `determinacy_region` (`#1093`)**:
+  - Added `auto_distributed::Bool=true` on `_resolve_parallel_backend` and a work-size guard `n1 * n2 * n_endog^3 >= 1.2e7` in `determinacy_region`, routing small parameter grids to `:threads` while keeping large sweeps and explicit `parallel=:distributed` or `workers=...` calls on worker processes.
+  - Forwarded coordinator-side `pre_coloring` to workers and consolidated the `use_kernel_fast` distributed dispatch to one chunk per worker (`min(length(wpids), n_total)`).
+
+---
+
 ## v2.1.1
 
 Patch release delivering DSGE solver performance fixes, hybrid-CPU QZ thread capping, zero-churn `SMC` likelihood slot reuse, `_should_thread()` scratch-pool gating with compressed `SMC2` workspaces, an optional zero-core-dependency `Distributed` multi-process extension, OpenBLAS, threading, and worker tuning documentation, and dependency and workflow maintenance (`#1040`, `#1083`–`#1091`).

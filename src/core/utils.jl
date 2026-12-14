@@ -725,7 +725,8 @@ function _validate_parallel_kwargs(parallel::Symbol,
 end
 
 function _resolve_parallel_backend(parallel::Symbol,
-                                   workers::Union{Nothing,AbstractVector{Int}})
+                                   workers::Union{Nothing,AbstractVector{Int}};
+                                   auto_distributed::Bool=true)
     _validate_parallel_kwargs(parallel, workers)
     if parallel === :threads
         return :threads
@@ -735,7 +736,8 @@ function _resolve_parallel_backend(parallel::Symbol,
             "(`using Distributed; addprocs(N); @everywhere using MacroEconometricModels`)."))
         return :distributed
     else  # :auto
-        if _distributed_available() && (workers !== nothing || _distributed_nworkers() > 1)
+        if _distributed_available() &&
+           (workers !== nothing || (auto_distributed && _distributed_nworkers() > 1))
             return :distributed
         end
         return :threads

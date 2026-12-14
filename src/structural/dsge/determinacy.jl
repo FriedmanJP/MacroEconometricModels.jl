@@ -96,12 +96,57 @@ end
 """
 _dm_is_1d(m::DeterminacyMap) = length(m.params) == 1
 
+# Minimum QZ sweep work (`n1 * n2 * n_endog^3`) before `parallel=:auto` routes
+# `determinacy_region` to `Distributed` workers instead of in-process threads (#1093).
+const _DETERMINACY_AUTO_DIST_WORK = 1.2e7
+
+@inline _determinacy_auto_distributed(n1::Int, n2::Int, n_endog::Int)::Bool =
+    Float64(n1) * Float64(n2) * Float64(n_endog)^3 >= _DETERMINACY_AUTO_DIST_WORK
+
+@inline function _determinacy_n_chunks(n_workers::Int, n_total::Int,
+                                       use_kernel_fast::Bool)::Int
+    target = use_kernel_fast ? max(n_workers, 1) : max(2 * n_workers, 1)
+    return min(target, n_total)
+end
+
+function _determinacy_kernel_fast_info(spec::_CompiledSpec{T},
+                                       base::Dict{Symbol,T},
+                                       pnames::Vector{Symbol}) where {T<:AbstractFloat}
+    if T === Float64 && _can_use_compiled_kernel(spec)
+        ce = spec.compiled::CompiledEconomy
+        free_params = ce.partition.free_params
+        s_idx = Int[something(findfirst(==(p), free_params), 0) for p in pnames]
+        if all(>(0), s_idx)
+            btf = Float64[
+                haskey(base, free_params[k]) ? Float64(base[free_params[k]]) : ce.param_values[k]
+                for k in eachindex(free_params)
+            ]
+            # Confirm theta_base did not manually override a derived parameter away from its formula.
+            derived_ok = try
+                chk_full = Float64.(_build_full_params(ce, btf))
+                all(base) do (k, v)
+                    ik = get(ce.param_index, k, 0)
+                    ik == 0 || isapprox(chk_full[ik], Float64(v); rtol=1e-12, atol=1e-12)
+                end
+            catch err
+                err isa InterruptException && rethrow()
+                false
+            end
+            if derived_ok
+                return (true, ce, btf, s_idx)
+            end
+        end
+    end
+    return (false, nothing, Float64[], Int[])
+end
+
 function _determinacy_prep_state(spec::_CompiledSpec{T},
                                  base::Dict{Symbol,T},
                                  pnames::Vector{Symbol},
                                  gaxes::Vector{Vector{T}},
                                  div::Real,
-                                 rank_rtol::Real) where {T<:AbstractFloat}
+                                 rank_rtol::Real;
+                                 pre_coloring::Union{Nothing,Tuple{Vector{Int},Int}}=nothing) where {T<:AbstractFloat}
     n1 = length(gaxes[1])
     n2 = length(pnames) == 2 ? length(gaxes[2]) : 1
 
@@ -127,42 +172,19 @@ function _determinacy_prep_state(spec::_CompiledSpec{T},
         end
     end
 
-    use_kernel_fast = false
-    ce_opt = nothing
-    base_theta_free = Float64[]
-    swept_free_idx = Int[]
+    use_kernel_fast, ce_opt, base_theta_free, swept_free_idx =
+        _determinacy_kernel_fast_info(spec, base, pnames)
     ε0 = Float64[]
-    pre_coloring = nothing
+    coloring = nothing
 
-    if T === Float64 && _can_use_compiled_kernel(spec)
-        ce = spec.compiled::CompiledEconomy
-        free_params = ce.partition.free_params
-        s_idx = Int[something(findfirst(==(p), free_params), 0) for p in pnames]
-        if all(>(0), s_idx)
-            btf = Float64[
-                haskey(base, free_params[k]) ? Float64(base[free_params[k]]) : ce.param_values[k]
-                for k in eachindex(free_params)
-            ]
-            # Confirm theta_base did not manually override a derived parameter away from its formula.
-            derived_ok = try
-                chk_full = Float64.(_build_full_params(ce, btf))
-                all(base) do (k, v)
-                    ik = get(ce.param_index, k, 0)
-                    ik == 0 || isapprox(chk_full[ik], Float64(v); rtol=1e-12, atol=1e-12)
-                end
-            catch err
-                err isa InterruptException && rethrow()
-                false
-            end
-            if derived_ok
-                use_kernel_fast = true
-                ce_opt = ce
-                base_theta_free = btf
-                swept_free_idx = s_idx
-                ε0 = zeros(Float64, length(ce.exog))
-                sp = ce.sparsity
-                pre_coloring = _greedy_column_coloring(hcat(sp.S_lag, sp.S_cur, sp.S_lead, sp.S_shock))
-            end
+    if use_kernel_fast
+        ce = ce_opt::CompiledEconomy
+        ε0 = zeros(Float64, length(ce.exog))
+        coloring = if pre_coloring !== nothing
+            pre_coloring
+        else
+            sp = ce.sparsity
+            _greedy_column_coloring(hcat(sp.S_lag, sp.S_cur, sp.S_lead, sp.S_shock))
         end
     end
 
@@ -172,7 +194,7 @@ function _determinacy_prep_state(spec::_CompiledSpec{T},
         base_ss=base_ss, ss_tol=ss_tol,
         use_kernel_fast=use_kernel_fast, ce=ce_opt,
         base_theta_free=base_theta_free, swept_free_idx=swept_free_idx,
-        ε0=ε0, pre_coloring=pre_coloring,
+        ε0=ε0, pre_coloring=coloring,
     )
 end
 
@@ -299,7 +321,8 @@ function _dist_determinacy_init_ir(ir::EconomyIR, ce::CompiledEconomy,
                                    pnames::Vector{Symbol},
                                    gaxes::Vector{Vector{Float64}},
                                    div::Float64, rank_rtol::Float64,
-                                   verbose::Bool)
+                                   verbose::Bool,
+                                   pre_coloring::Union{Nothing,Tuple{Vector{Int},Int}}=nothing)
     free_params = ce.partition.free_params
     θ_free = Float64[
         haskey(base, free_params[k]) ? base[free_params[k]] : ce.param_values[k]
@@ -311,13 +334,16 @@ function _dist_determinacy_init_ir(ir::EconomyIR, ce::CompiledEconomy,
         include_steady_state=!isempty(y_ss),
         varnames=varnames,
     )
-    st = _determinacy_prep_state(spec, base, pnames, gaxes, div, rank_rtol)
+    st = _determinacy_prep_state(spec, base, pnames, gaxes, div, rank_rtol;
+                                 pre_coloring=pre_coloring)
     return (st=st, verbose=verbose)
 end
 
 function _dist_determinacy_init_spec(spec::_CompiledSpec, base, pnames::Vector{Symbol},
-                                     gaxes, div::Real, rank_rtol::Real, verbose::Bool)
-    st = _determinacy_prep_state(spec, base, pnames, gaxes, div, rank_rtol)
+                                     gaxes, div::Real, rank_rtol::Real, verbose::Bool,
+                                     pre_coloring::Union{Nothing,Tuple{Vector{Int},Int}}=nothing)
+    st = _determinacy_prep_state(spec, base, pnames, gaxes, div, rank_rtol;
+                                 pre_coloring=pre_coloring)
     return (st=st, verbose=verbose)
 end
 
@@ -369,7 +395,8 @@ point.
   determinacy boundaries; every non-determinate cell is still recorded in `verdict` and
   every failure in `failures`.
 - `parallel::Symbol=:threads` — execution backend (`:threads`, `:distributed`, or `:auto`
-  switching to `Distributed` workers when `Distributed.nworkers() > 1`).
+  switching to `Distributed` workers when `workers` is specified or when
+  `Distributed.nworkers() > 1` and the QZ sweep work `n1 * n2 * n_endog^3 >= 1.2e7`).
 - `workers::Union{Nothing,AbstractVector{Int}}=nothing` — optional explicit worker process
   IDs used when `parallel` resolves to `:distributed`.
 
@@ -396,7 +423,7 @@ function determinacy_region(spec::_CompiledSpec{T},
                             verbose::Bool=false,
                             parallel::Symbol=:threads,
                             workers::Union{Nothing,AbstractVector{Int}}=nothing) where {T<:AbstractFloat}
-    backend = _resolve_parallel_backend(parallel, workers)
+    _validate_parallel_kwargs(parallel, workers)
     pnames = params isa Symbol ? [params] : collect(Symbol.(params))
     (1 <= length(pnames) <= 2) || throw(ArgumentError(
         "determinacy_region sweeps 1 or 2 parameters, got $(length(pnames))"))
@@ -424,25 +451,36 @@ function determinacy_region(spec::_CompiledSpec{T},
     n1 = length(gaxes[1])
     n2 = length(pnames) == 2 ? length(gaxes[2]) : 1
 
+    auto_dist = _determinacy_auto_distributed(n1, n2, spec.n_endog)
+    backend = _resolve_parallel_backend(parallel, workers; auto_distributed=auto_dist)
+
     verdict = Matrix{Int}(undef, n1, n2)
     eu = Array{Int,3}(undef, n1, n2, 2)
     msgs = Vector{Union{Nothing,String}}(nothing, n1 * n2)   # flat ⇒ no lock when threaded
 
     if backend === :distributed
         n_total = n1 * n2
+        use_kernel_fast, ce_opt, _, _ = _determinacy_kernel_fast_info(spec, base, pnames)
+        pre_coloring = if use_kernel_fast
+            sp = (ce_opt::CompiledEconomy).sparsity
+            _greedy_column_coloring(hcat(sp.S_lag, sp.S_cur, sp.S_lead, sp.S_shock))
+        else
+            nothing
+        end
         sid, wpids = if T === Float64 && spec.ir isa EconomyIR && spec.compiled isa CompiledEconomy
             _distributed_session_open(
                 _dist_determinacy_init_ir,
                 (spec.ir, spec.compiled, copy(spec.steady_state), spec.linear,
-                 spec.varnames, base, pnames, gaxes, Float64(div), Float64(rank_rtol), verbose),
+                 spec.varnames, base, pnames, gaxes, Float64(div), Float64(rank_rtol),
+                 verbose, pre_coloring),
                 workers)
         else
             _distributed_session_open(
                 _dist_determinacy_init_spec,
-                (spec, base, pnames, gaxes, div, rank_rtol, verbose),
+                (spec, base, pnames, gaxes, div, rank_rtol, verbose, pre_coloring),
                 workers)
         end
-        n_chunks = min(max(2 * length(wpids), 1), n_total)
+        n_chunks = _determinacy_n_chunks(length(wpids), n_total, use_kernel_fast)
         chunks = _chunk_ranges(n_total, n_chunks)
         outs = try
             _distributed_session_map(_dist_determinacy_chunk, sid, chunks, wpids)
