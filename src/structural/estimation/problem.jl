@@ -391,14 +391,15 @@ function _economy_with_params(econ::Economy, pdict::AbstractDict)
     end
     θ_full = Float64.(_build_full_params(ce, θ_free))
 
-    # Shallow copy of CompiledEconomy reusing exact TapeKernel & sparsity (ZERO recompilation!)
+    # Shallow copy of CompiledEconomy reusing exact TapeKernel, sparsity, & SS plan cache (ZERO recompilation!)
     ce_new = CompiledEconomy{typeof(ce.kernel)}(
         ce.ir, ce.lowered_ir, ce.original_endog, ce.endog, ce.exog,
         ce.is_auxiliary, ce.scale, ce.forward_indices, ce.max_lag, ce.max_lead,
         ce.partition, ce.sparsity, θ_full, ce.param_index, ce.endog_index,
         ce.exog_index, ce.information, ce.expectation_aux, ce.kernel,
         ce.derived_kernel, ce.derived_target_indices, ce.ss_override_kernel,
-        ce.ss_override_var_indices, ce.optimize, ce.foc_labels)
+        ce.ss_override_var_indices, ce.optimize, ce.foc_labels,
+        ce.ss_plan_cache)
     return Economy{typeof(econ.blocks),typeof(ce_new)}(econ.name, econ.blocks, econ.ir, ce_new)
 end
 

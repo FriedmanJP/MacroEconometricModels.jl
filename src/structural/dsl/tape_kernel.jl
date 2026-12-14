@@ -617,3 +617,52 @@ function _eval_derived_tape!(
     end
     return θ_full
 end
+
+const _EMPTY_FLOAT64_VEC = Float64[]
+
+"""
+    _eval_ssa_tape!(y, k::TapeKernel, target_indices::Vector{Int}, θ_full;
+                    regs=Vector{T}(undef, k.n_regs), ε0=_EMPTY_FLOAT64_VEC) -> y
+
+Evaluate a topologically ordered SSA assignment tape in-place into `y`, storing
+each `OP_STORE_OUT` directly into `y[target_indices[i]]` so downstream operations
+immediately observe earlier assignments. Bounds-validated and compatible with
+`Float64`, `Float32`, and `ForwardDiff.Dual` vectors.
+"""
+function _eval_ssa_tape!(
+    y::AbstractVector{T},
+    k::TapeKernel,
+    target_indices::Vector{Int},
+    θ_full::AbstractVector;
+    regs::AbstractVector{T}=Vector{T}(undef, k.n_regs),
+    ε0::AbstractVector=_EMPTY_FLOAT64_VEC,
+) where {T<:Real}
+    k.n_out == 0 && return y
+    ny = length(y)
+    ny >= k.n_endog || throw(DimensionMismatch(
+        "_eval_ssa_tape!: y length $ny < n_endog $(k.n_endog)."))
+    length(ε0) >= k.n_exog || throw(DimensionMismatch(
+        "_eval_ssa_tape!: ε0 length $(length(ε0)) < n_exog $(k.n_exog)."))
+    length(θ_full) >= k.n_params || throw(DimensionMismatch(
+        "_eval_ssa_tape!: θ_full length $(length(θ_full)) < n_params $(k.n_params)."))
+    length(target_indices) == k.n_out || throw(DimensionMismatch(
+        "_eval_ssa_tape!: target_indices length $(length(target_indices)) != n_out $(k.n_out)."))
+    length(regs) >= k.n_regs || throw(DimensionMismatch(
+        "_eval_ssa_tape!: register buffer length $(length(regs)) < n_regs $(k.n_regs)."))
+    @inbounds for i in eachindex(target_indices)
+        ti = target_indices[i]
+        (1 <= ti <= ny) || throw(BoundsError(y, ti))
+    end
+
+    ops = k.ops
+    consts = k.consts
+    @inbounds for idx in eachindex(ops)
+        op = ops[idx]
+        if op.op == OP_STORE_OUT
+            y[target_indices[op.arg1]] = regs[op.dst]
+        else
+            _exec_tape_op!(regs, op, consts, y, y, y, ε0, θ_full)
+        end
+    end
+    return y
+end
