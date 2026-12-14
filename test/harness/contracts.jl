@@ -55,6 +55,7 @@ function _deep_equal(a, b; skip::Tuple=())
     a === nothing && return b === nothing
     a isa Missing && return b isa Missing
     a isa Function && return b isa Function
+    a isa _MEM._SSPlanCache && return b isa _MEM._SSPlanCache
     if a isa Expr
         b isa Expr || return false
         return Base.remove_linenums!(deepcopy(a)) == Base.remove_linenums!(deepcopy(b))

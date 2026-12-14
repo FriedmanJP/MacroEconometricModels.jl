@@ -97,6 +97,9 @@ mutable struct _SSPlanCache
     const lock::ReentrantLock
 end
 _SSPlanCache() = _SSPlanCache(nothing, ReentrantLock())
+Base.:(==)(::_SSPlanCache, ::_SSPlanCache) = true
+Base.isequal(::_SSPlanCache, ::_SSPlanCache) = true
+Base.hash(::_SSPlanCache, h::UInt) = hash(:_SSPlanCache, h)
 
 """
     CompiledEconomy{K<:AbstractResidualKernel}
