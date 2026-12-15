@@ -358,19 +358,27 @@ using StatsAPI
         h_custom = MinnesotaHyperparameters(tau=0.35, decay=1.5, lambda=2.0, mu=1.5, omega=2.0)
         p_h = estimate_bvar(Y_rep, 1; prior=:minnesota, hyper=h_custom, n_draws=60, seed=11012)
         rep_h = reproduce(p_h)
-        @test rep_h.passed
+        @test rep_h.matched
         @test p_h.manifest.settings["hyper"]["tau"] == 0.35
 
         p_grid = estimate_bvar(Y_rep, 1; prior=:minnesota, hyperopt=:grid, n_draws=60, seed=11013)
         rep_g = reproduce(p_grid)
-        @test rep_g.passed
+        @test rep_g.matched
         @test p_grid.manifest.settings["hyperopt"] == "grid"
 
-        # LOW-04: empty-data forecast error message cites forecast(::BVARPosterior), not irf
+        # LOW-04: empty-data and all-explosive forecast errors cite forecast(::BVARPosterior), not irf
         p_empty = BVARPosterior{Float64}(p_h.B_draws, p_h.Sigma_draws, p_h.n_draws, p_h.p, p_h.n,
                                          zeros(Float64, 0, p_h.n), p_h.prior, p_h.sampler, p_h.varnames)
-        err = try; forecast(p_empty, 4); nothing; catch e; e; end
-        @test err isa ArgumentError
-        @test occursin("forecast(::BVARPosterior)", err.msg)
+        err_empty = try; forecast(p_empty, 4); nothing; catch e; e; end
+        @test err_empty isa ArgumentError
+        @test occursin("forecast(::BVARPosterior)", err_empty.msg)
+
+        B_expl = copy(p_h.B_draws[1:4, :, :])
+        B_expl[:, 2, 1] .= 2.0
+        p_expl = BVARPosterior{Float64}(B_expl, p_h.Sigma_draws[1:4, :, :], 4, p_h.p, p_h.n,
+                                        p_h.data, p_h.prior, p_h.sampler, p_h.varnames)
+        err_expl = try; forecast(p_expl, 4); nothing; catch e; e; end
+        @test err_expl isa ConvergenceError
+        @test occursin("forecast(::BVARPosterior)", err_expl.msg)
     end
 end

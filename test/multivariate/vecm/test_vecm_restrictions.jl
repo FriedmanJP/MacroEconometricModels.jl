@@ -303,7 +303,7 @@ end
         for res in (
             test_beta_restriction(m, H_b),
             test_alpha_restriction(m, A_b),
-            test_known_beta(m, [1.0, -1.0, 0.0, 0.0]),
+            test_known_beta(m, reshape([1.0, -1.0, 0.0, 0.0], 4, 1)),
             test_joint_restriction(m, H_b, A_b),
         )
             @test isapprox(2 * (m.loglik - res.restricted_model.loglik), res.lr_stat;

@@ -266,7 +266,7 @@ function _mf_smooth_mean(data::Matrix{T}, Tm::Matrix{T}, Q::Matrix{T},
                 F[i, i] += jitter
             end
             F = T(0.5) * (F + F')
-            K = PZ * robust_inv(Symmetric(F))
+            K = PZ * robust_inv(Symmetric(F); silent=true)
             a = ap .+ K * (yv .- Z * ap)
             P = Pp .- K * (Z * Pp)
             P = T(0.5) * (P + P')
@@ -283,7 +283,7 @@ function _mf_smooth_mean(data::Matrix{T}, Tm::Matrix{T}, Q::Matrix{T},
         @inbounds for i in 1:sd
             Pp[i, i] += jitter
         end
-        J = (Pf * Tm') * robust_inv(Symmetric(Pp))
+        J = (Pf * Tm') * robust_inv(Symmetric(Pp); silent=true)
         out[t, :] = a_filt[t, :] .+ J * (out[t+1, :] .- a_pred[t+1, :])
     end
     return out
@@ -390,7 +390,7 @@ function _mf_draw_niw(Z::Matrix{T}, p::Int, prior::Symbol,
         "(got T_data=$T_data, k=$k, n=$n). Increase sample length or use prior=:minnesota."))
 
     V_post_inv = X_data' * X_data
-    V_post = Matrix{T}(robust_inv(Symmetric(V_post_inv)))
+    V_post = Matrix{T}(robust_inv(Symmetric(V_post_inv); silent=true))
     V_post = T(0.5) * (V_post + V_post')
     B_post = V_post * (X_data' * Y_data)
     E_post = Y_data - X_data * B_post

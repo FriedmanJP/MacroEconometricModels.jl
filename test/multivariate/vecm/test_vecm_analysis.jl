@@ -406,8 +406,8 @@ end
                            rng=Xoshiro(11054))
         fc_sim = forecast(m_dr, 8; ci_method=:simulation, n_boot=80, conf_level=0.90,
                           rng=Xoshiro(11054))
-        @test all(isfinite, fc_boot.forecast)
-        @test all(fc_boot.ci_lower .<= fc_boot.forecast .<= fc_boot.ci_upper)
+        @test all(isfinite, fc_boot.levels)
+        @test all(fc_boot.ci_lower .<= fc_boot.levels .<= fc_boot.ci_upper)
         w_boot = mean(fc_boot.ci_upper[end, :] .- fc_boot.ci_lower[end, :])
         w_sim = mean(fc_sim.ci_upper[end, :] .- fc_sim.ci_lower[end, :])
         @test w_boot > 0.9 * w_sim

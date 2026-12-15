@@ -403,7 +403,7 @@ end
     @test v_eg.Sigma ≈ m_eg.Sigma atol = 1e-12
     fc_eg = forecast(m_eg, 40; ci_method=:none)
     # Long-horizon forecast must converge back to the equilibrium spread y1 - y2 ≈ 10.0
-    @test abs((fc_eg.forecast[end, 1] - fc_eg.forecast[end, 2]) - 10.0) < 1.5
+    @test abs((fc_eg.levels[end, 1] - fc_eg.levels[end, 2]) - 10.0) < 1.5
 
     # Engle-Granger with deterministic=:none omits Step 1 & Step 2 constants cleanly
     Y_eg0 = copy(Y_eg)
@@ -429,10 +429,10 @@ end
         @test v_t.U ≈ m_t.U atol = 1e-12
         @test v_t.Sigma ≈ m_t.Sigma atol = 1e-12
         fc_t = forecast(m_t, 20; ci_method=:none)
-        @test fc_t.forecast[end, 1] > fc_t.forecast[1, 1] + 2.0
+        @test fc_t.levels[end, 1] > fc_t.levels[1, 1] + 2.0
         if det === :unrestricted_trend
-            # LOW-06: ncoefs includes linear trend parameters (2*n deterministic terms)
-            @test ncoefs(m_t) == 2 * 2 * (2 - 1) + 2 * 1 + 2 * 2
+            # LOW-06: per-equation ncoefs includes rank + n*(p-1) + const + trend = 1 + 2 + 1 + 1 = 5
+            @test ncoefs(m_t) == 1 + 2 * (2 - 1) + 2
         end
     end
 end

@@ -523,6 +523,8 @@ function forecast(post::BVARPosterior{T}, h::Int;
     _validate_conf_level(conf_level)
 
     n, p = post.n, post.p
+    size(post.data, 1) >= p || throw(ArgumentError(
+        "forecast(::BVARPosterior): post.data has $(size(post.data, 1)) rows, need at least p=$p observations"))
     n_use = n_draws === nothing ? post.n_draws : min(n_draws, post.n_draws)
 
     sim = Array{T,3}(undef, n_use, h, n)

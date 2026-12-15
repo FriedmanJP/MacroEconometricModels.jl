@@ -692,7 +692,7 @@ end
     # MED-07: irf(::BVARPosterior; method=:arias) honors normalize=:unit_effect & shock_size
     r_ar = SVARRestrictions(n; signs=[sign_restriction(1, 1, :positive)])
     bir_ar = irf(post, 4; method=:arias, restrictions=r_ar, max_draws=20,
-                 normalize=:unit_effect, shock_size=("GDP" => 0.5), rng=Xoshiro(11071))
+                 normalize=:unit_effect, shock_size=("y1" => 0.5), rng=Xoshiro(11071))
     @test bir_ar isa BayesianImpulseResponse
     @test any(j -> isapprox(bir_ar.point_estimate[1, 1, j], 0.5; atol=1e-6), 1:n)
 

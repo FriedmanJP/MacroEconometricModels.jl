@@ -600,7 +600,7 @@ function generalized_fevd(post::BVARPosterior, horizon::Int;
 
     valid == 0 && throw(ConvergenceError(
         "generalized_fevd: all $n_use posterior draws were non-stationary";
-        method="generalized_fevd", iters=n_use))
+        iters=n_use))
     n_nonstationary > n_use ÷ 2 && @warn "$n_nonstationary/$n_use posterior draws non-stationary, skipped"
 
     fevd_draws = valid == n_use ? all_fevds : all_fevds[1:valid, :, :, :]
