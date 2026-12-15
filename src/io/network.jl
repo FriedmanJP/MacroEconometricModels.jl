@@ -21,7 +21,7 @@ propagation lengths, and degree structure of an IO table.
 - `apl` — ``n \\times n`` average-propagation-length matrix (Dietzenbacher et al. 2005)
 - `in_degree` — weighted in-degrees of ``A`` (row sums: intermediate sales intensity)
 - `out_degree` — weighted out-degrees of ``A`` (column sums: intermediate purchase intensity)
-- `upstreamness` — Antràs-style upstreamness ``\\sum_j L_{ij}`` (row sums of ``L``)
+- `upstreamness` — Antràs et al. (2012) upstreamness ``\\sum_j G_{ij}`` (row sums of Ghosh inverse ``G = (I - B)^{-1}``)
 - `downstreamness` — column sums of ``L`` (equals output multipliers under open model)
 - `sectors` — sector labels
 """
@@ -58,8 +58,9 @@ v_{ij} = \\frac{H_{ij}}{L_{ij} - \\delta_{ij}}
 ```
 
 4. Weighted **in/out-degree** of the technical-coefficients matrix ``A``.
-5. **Upstreamness / downstreamness** (row / column sums of ``L``), matching
-   [`baqaee_farhi`](@ref) — not recomputed by a different formula.
+5. **Upstreamness / downstreamness** — Antràs et al. (2012) upstreamness
+   ``U = G\\mathbf{1} = (I - B)^{-1}\\mathbf{1}`` (row sums of the Ghosh inverse
+   ``G``) and downstreamness ``D = L'\\mathbf{1}`` (column sums of ``L``).
 
 # Orientation
 Column orientation: ``A = Z\\hat{x}^{-1}``, ``L = (I - A)^{-1}``.
@@ -79,8 +80,9 @@ function io_network_stats(io::IOData{T}) where {T<:AbstractFloat}
     in_deg = Vector{T}(vec(sum(A, dims=2)))        # intermediate sales intensity
     out_deg = Vector{T}(vec(sum(A, dims=1)))       # intermediate purchase intensity
 
-    # Reuse the same definitions as baqaee_farhi (do not invent alternatives).
-    up = Vector{T}(vec(sum(L, dims=2)))
+    # Antràs et al. (2012) upstreamness: row sums of Ghosh inverse G = (I - B)⁻¹.
+    G = ghosh_inverse(io)
+    up = Vector{T}(vec(sum(G, dims=2)))
     down = Vector{T}(vec(sum(L, dims=1)))
 
     NetworkStatsResult{T}(λ, HHI, mult, mult_sd,

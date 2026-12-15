@@ -73,8 +73,14 @@ end
             close(w)
             io = MacroEconometricModels._parse_zip_io(zp; n_sectors=2, n_fd=1, member="io.csv")
             @test io.x ≈ [1000.0, 2000.0]
+            # Default n_sectors=0 & first-member auto-selection
+            io_def = parse_io(zp; source=:generic, n_fd=1)
+            @test io_def.x ≈ [1000.0, 2000.0]
             @test_throws DataValidationError MacroEconometricModels._parse_zip_io(
                 zp; n_sectors=2, n_fd=1, member="io.csv", max_uncompressed=3)
+            # Honest error when calling parse_io with downloader-only source even with ZipFile loaded
+            @test_throws ArgumentError parse_io(zp; source=:exiobase3)
+            @test_throws ArgumentError parse_io(zp; source=:gloria)
         end
 
         ext_xlsx = Base.get_extension(MacroEconometricModels, :MacroEconometricModelsXLSXExt)
@@ -88,6 +94,7 @@ end
             end
             io = MacroEconometricModels._parse_xlsx_io(xp; n_sectors=2, n_fd=1)
             @test io.x ≈ [1000.0, 2000.0]
+            @test parse_io(xp; source=:generic, n_fd=1).x ≈ [1000.0, 2000.0]
         end
     end
 
@@ -95,25 +102,28 @@ end
         ext = Base.get_extension(MacroEconometricModels, :MacroEconometricModelsZipFileExt)
         @test ext !== nothing
         mktempdir() do dir
-            zp = joinpath(dir, "ICIO_v2016_2010.zip")
+            zp = joinpath(dir, "ICIO_v2023_2010-2011.zip")
             csv = read(joinpath(_EXT_IO_FIX, "icio_toy_2010.csv"), String)
             w = ZipFile.Writer(zp)
-            f = ZipFile.addfile(w, "ICIO2016_2010.csv")
-            print(f, csv)
+            f1 = ZipFile.addfile(w, "ICIO2023_2010.csv"); print(f1, csv)
+            f2 = ZipFile.addfile(w, "ICIO2023_2011.csv"); print(f2, csv)
             close(w)
 
             io = parse_icio(zp; year=2010, check=true)
-            @test nregions(io) == 2
-            @test nsectors(io) == 2
+            @test nregions(io) == 2 && nsectors(io) == 2 && io.year == 2010
             @test io.x ≈ [38.0, 45.0, 48.0, 36.0]
 
-            io2 = parse_icio(zp; member="ICIO2016_2010.csv", check=false)
+            # Multi-year member auto-selection by year= and explicit member=
+            io11 = parse_icio(zp; year=2011, check=true)
+            @test io11.year == 2011 && io11.Z ≈ io.Z
+            io2 = parse_icio(zp; member="ICIO2023_2010.csv", check=false)
             @test io2.Z ≈ io.Z
             @test_throws ArgumentError parse_icio(zp; member="nope.csv")
+            @test_throws ArgumentError parse_icio(zp; year=1999)
         end
     end
 
-    @testset "parse_wiod xlsx (XLSX extension)" begin
+    @testset "parse_wiod xlsx (XLSX extension, numeric & string sheet M-5)" begin
         ext = Base.get_extension(MacroEconometricModels, :MacroEconometricModelsXLSXExt)
         @test ext !== nothing
         mktempdir() do dir
@@ -130,8 +140,11 @@ end
             end
 
             io = parse_wiod(xp; year=2010, last_interind_code="c2", check=true)
-            @test nregions(io) == 2
-            @test io.x ≈ [38.0, 45.0, 48.0, 36.0] atol=1e-12
+            @test nregions(io) == 2 && io.x ≈ [38.0, 45.0, 48.0, 36.0] atol=1e-12
+
+            # M-5: String sheet name supported (no MethodError!)
+            io_str = parse_wiod(xp; year=2010, sheet="WIOT", last_interind_code="c2", check=true)
+            @test io_str.Z ≈ io.Z && io_str.x ≈ io.x
 
             io2 = parse_wiod(dir; year=2010, last_interind_code="c2", check=false)
             @test io2.Z ≈ io.Z

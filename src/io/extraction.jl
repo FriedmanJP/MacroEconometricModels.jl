@@ -152,10 +152,10 @@ function _extract_coefficients(A::AbstractMatrix{T}, y::AbstractVector{T},
         Ae[:, idx] .*= keep
         # Final demand of extracted sectors is left intact (they still sell to FD).
     elseif mode === :forward
-        # Sever intermediate *sales* of the extracted sectors (rows).
+        # Sever intermediate *sales* of the extracted sectors (rows) only,
+        # leaving final-demand deliveries intact (Dietzenbacher & van der Linden 1997;
+        # Miller & Blair 2009).
         Ae[idx, :] .*= keep
-        # Also remove their final-demand deliveries when extracted.
-        ye[idx] .*= keep
     else
         throw(ArgumentError(
             "mode must be :complete, :backward, :forward, or :partial; got :$mode"))

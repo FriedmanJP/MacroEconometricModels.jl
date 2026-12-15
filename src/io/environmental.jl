@@ -46,7 +46,14 @@ function add_extension!(io::IOData{T}, name::AbstractString, F::AbstractMatrix;
     size(Fm, 2) == length(io.x) ||
         throw(ArgumentError("F cols ($(size(Fm, 2))) must equal n=$(length(io.x))"))
     S = Fm * Diagonal(_invdiag(io.x))
-    FYm = F_Y === nothing ? zeros(T, n_s, size(io.Y, 2)) : Matrix{T}(F_Y)
+    FYm = if F_Y === nothing
+        zeros(T, n_s, size(io.Y, 2))
+    else
+        m = Matrix{T}(F_Y)
+        size(m) == (n_s, size(io.Y, 2)) || throw(ArgumentError(
+            "F_Y must have size ($n_s, $(size(io.Y, 2))) matching (n_stressor, n_fd); got $(size(m))"))
+        m
+    end
     # Accept a scalar unit string (broadcast to all stressors) or a per-row vector.
     # A bare `String` used to be iterated character-by-character → Char MethodError (#520).
     unit_vec = if unit isa AbstractString

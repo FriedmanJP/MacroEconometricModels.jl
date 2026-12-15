@@ -122,6 +122,14 @@ function production_network(io::IOData{T};
     ε_sec = _bf_as_vector(T, epsilon, n, "epsilon")
     η_sec = _bf_as_vector(T, eta, n, "eta")
     σ = T(sigma)
+    (isfinite(σ) && σ >= zero(T)) || throw(ArgumentError(
+        "sigma must be finite and non-negative (σ ≥ 0); got $sigma"))
+    all(v -> isfinite(v) && v >= zero(T), θ_sec) || throw(ArgumentError(
+        "theta must be finite and non-negative (θ ≥ 0); got min=$(minimum(θ_sec))"))
+    all(v -> isfinite(v) && v >= zero(T), ε_sec) || throw(ArgumentError(
+        "epsilon must be finite and non-negative (ε ≥ 0); got min=$(minimum(ε_sec))"))
+    all(v -> isfinite(v) && v >= zero(T), η_sec) || throw(ArgumentError(
+        "eta must be finite and non-negative (η ≥ 0); got min=$(minimum(η_sec))"))
 
     # ── markups (sectoral → mapped to outer producer nodes in builders) ──────
     μ_sec = _bf_as_vector(T, mu, n, "mu")

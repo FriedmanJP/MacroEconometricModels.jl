@@ -16,10 +16,10 @@ const IO_SOURCES = Dict{Symbol,NamedTuple}(
               note="World Input-Output Database; HTML scrape for wiot*.xlsx."),
     :exiobase3 => (name="EXIOBASE 3", needs_credentials=false,
               versions=["3.8.2"],
-              note="Zenodo-hosted; record page scraped for IOT_YYYY_{pxp,ixi}.zip."),
+              note="Zenodo-hosted; downloader only (no built-in parser yet)."),
     :gloria => (name="GLORIA", needs_credentials=false,
               versions=["053"],
-              note="Global Resource Input-Output Assessment; fixed URL set."),
+              note="Global Resource Input-Output Assessment; downloader only (no built-in parser yet)."),
 )
 
 """

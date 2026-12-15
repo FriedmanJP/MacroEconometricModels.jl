@@ -42,8 +42,8 @@ const OECD_URLS = Dict(
 
 const WIOD_VIEW = "https://www.wiod.org/database/wiots13"
 const WIOD_REGEX = r"https://www\.wiod\.org/protected3/data13/\S+?wiot\d\d\S+?xlsx"
-const EXIO3_ZENODO = "https://zenodo.org/record/5589597"     # EXIOBASE 3.8.2 record
-const EXIO3_REGEX = r"https://zenodo\.org/record/\d+/files/IOT_\d{4}_[ip]x[ip]\.zip"
+const EXIO3_ZENODO = "https://zenodo.org/records/5589597"    # EXIOBASE 3.8.2 record
+const EXIO3_REGEX = r"https://zenodo\.org/records?/\d+/files/IOT_\d{4}_[ip]x[ip]\.zip"
 # Representative GLORIA release-053 MRIO zip URLs (subset transcribed from pymrio;
 # extend with additional years as needed).
 const _GLORIA_BASE = "https://dl.dropboxusercontent.com/sh/o4fxq94n7grvdbk/"
@@ -55,10 +55,33 @@ const GLORIA_URLS = String[
     _GLORIA_BASE * "AABIfGIVZkelhq58Ij1DKO1Va/previous_releases/053/MRIO/GLORIA_MRIOs_53_2012.zip?dl=0",
 ]
 
-# A year filter matches when `years` is nothing, or any requested year equals or
-# is contained in the table key (handles both "1995" and "1995-1999" keys).
-_match_year(key::AbstractString, years) =
-    years === nothing || any(string(y) == key || occursin(string(y), key) for y in years)
+_as_year_int(y::Integer) = Int(y)
+_as_year_int(y) = parse(Int, strip(string(y)))
+
+# A year filter matches when `years` is nothing, or any requested year falls inside
+# a "YYYY-YYYY" range key (e.g. OECD ICIO v2021/v2023 "2016-2020"), or matches a
+# single-year key.
+function _match_year(key::AbstractString, years)
+    years === nothing && return true
+    skey = strip(key)
+    m = match(r"^(\d{4})-(\d{4})$", skey)
+    if m !== nothing
+        lo = parse(Int, m.captures[1])
+        hi = parse(Int, m.captures[2])
+        return any(lo <= _as_year_int(y) <= hi for y in years)
+    end
+    return any(string(y) == skey || occursin(string(y), skey) for y in years)
+end
+
+function _wiod_url_year(fn::AbstractString)
+    m = match(r"wiot(\d{2})", lowercase(fn))
+    if m !== nothing
+        yy = parse(Int, m.captures[1])
+        return yy >= 50 ? 1900 + yy : 2000 + yy
+    end
+    m4 = match(r"(?<!\d)((?:19|20)\d{2})(?!\d)", fn)
+    return m4 === nothing ? nothing : parse(Int, m4.captures[1])
+end
 
 """
     download_icio(folder; version="v2023", years=nothing, overwrite=false,
@@ -111,7 +134,7 @@ Download World Input-Output Database (WIOD) 2013 release tables (`wiot*.xlsx`) i
 - `folder::AbstractString`: destination directory for downloaded Excel workbooks.
 
 # Keyword Arguments
-- `years=nothing`: optional collection of years to filter (reserved for interface parity across downloaders).
+- `years=nothing`: optional collection of years to filter matching `wiotYY*.xlsx` files (`nothing` downloads all).
 - `overwrite::Bool=false`: re-download and overwrite existing files in `folder` when `true`.
 - `fetch=fetch_file`: callable `(url, dest; overwrite)` performing binary file transfers.
 - `fetch_text=fetch_text`: callable `(url)` retrieving the WIOD index HTML page.
@@ -129,6 +152,10 @@ function download_wiod(folder::AbstractString; years=nothing, overwrite::Bool=fa
     html = fetch_text(WIOD_VIEW)
     for url in scrape_links(html, WIOD_REGEX)
         fn = _url_filename(url)
+        if years !== nothing
+            yr = _wiod_url_year(fn)
+            (yr !== nothing && _match_year(string(yr), years)) || continue
+        end
         dest = joinpath(folder, fn)
         fetch(url, dest; overwrite=overwrite)
         verify && _verify_download(url, dest)
@@ -194,7 +221,7 @@ Download GLORIA release-053 multi-regional Input-Output ZIP archives into `folde
 - `folder::AbstractString`: destination directory for downloaded archives.
 
 # Keyword Arguments
-- `years=nothing`: optional year filter (reserved for interface parity across downloaders).
+- `years=nothing`: optional collection of years to filter matching `GLORIA_MRIOs_53_YYYY.zip` archives (`nothing` downloads all).
 - `overwrite::Bool=false`: re-download and overwrite existing files when `true`.
 - `fetch=fetch_file`: callable `(url, dest; overwrite)` performing archive downloads.
 - `verify::Bool=true`: verify downloaded archives against `IO_CHECKSUMS`.
@@ -210,6 +237,10 @@ function download_gloria(folder::AbstractString; years=nothing, overwrite::Bool=
     meta = IOMetadata(; source="GLORIA", version="053")
     for url in GLORIA_URLS
         fn = _url_filename(url)
+        if years !== nothing
+            m = match(r"(?<!\d)((?:19|20)\d{2})(?!\d)", fn)
+            (m !== nothing && _match_year(m.captures[1], years)) || continue
+        end
         dest = joinpath(folder, fn)
         fetch(url, dest; overwrite=overwrite)
         verify && _verify_download(url, dest)

@@ -114,10 +114,12 @@ function sda(io0::IOData{T0}, io1::IOData{T1};
     _sda_validate_factors(facs, is_ext)
 
     if method == :multiplicative
-        (is_ext || facs != [:technology, :final_demand]) && throw(ArgumentError(
-            "method=:multiplicative is only implemented for the two-factor " *
-            "output path factors=[:technology, :final_demand]"))
-        return _sda_multiplicative_output(T, io0, io1)
+        canon_set = Set(_sda_canon.(facs))
+        (is_ext || length(facs) != 2 || canon_set != Set([:technology, :final_demand])) &&
+            throw(ArgumentError(
+                "method=:multiplicative is only implemented for the two-factor " *
+                "output path factors=[:technology, :final_demand]"))
+        return _sda_multiplicative_output(T, io0, io1, facs)
     elseif method != :additive
         throw(ArgumentError("method must be :additive or :multiplicative"))
     end
@@ -146,6 +148,9 @@ const _SDA_FD_TOTAL = (:final_demand, :fd)
 const _SDA_FD_SPLIT = (:fd_level, :fd_mix, :fd_destination)
 const _SDA_INTENSITY = (:intensity, :emission_intensity)
 
+_sda_canon(f::Symbol) = f === :fd ? :final_demand :
+                        f === :emission_intensity ? :intensity : f
+
 function _sda_validate_factors(facs::Vector{Symbol}, is_ext::Bool)
     allowed = Set{Symbol}([_SDA_TECH..., _SDA_FD_TOTAL..., _SDA_FD_SPLIT...,
                            _SDA_INTENSITY...])
@@ -158,8 +163,6 @@ function _sda_validate_factors(facs::Vector{Symbol}, is_ext::Bool)
         ":intensity requires on=<extension name>"))
     is_ext && !has_int && throw(ArgumentError(
         "emission SDA requires :intensity among factors"))
-    !is_ext && has_int && throw(ArgumentError(
-        ":intensity is only valid with an extension on=..."))
 
     has_total = any(f -> f in _SDA_FD_TOTAL, facs)
     has_split = any(f -> f in _SDA_FD_SPLIT, facs)
@@ -182,8 +185,8 @@ function _sda_validate_factors(facs::Vector{Symbol}, is_ext::Bool)
         throw(ArgumentError(":fd_level requires :fd_mix (or use :final_demand)"))
     end
 
-    length(unique(facs)) == length(facs) ||
-        throw(ArgumentError("duplicate factors: $facs"))
+    length(unique(_sda_canon.(facs))) == length(facs) ||
+        throw(ArgumentError("duplicate factors (including aliases): $facs"))
     return nothing
 end
 
@@ -228,7 +231,15 @@ function _sda_states(io::IOData{T}, facs::Vector{Symbol},
             for j in 1:n_fd
                 col = @view io.Y[:, j]
                 s = sum(col)
-                B[:, j] = s == zero(T) ? fill(zero(T), length(y)) : col ./ s
+                if s == zero(T)
+                    any(!iszero, col) && throw(ArgumentError(
+                        ":fd_destination cannot normalize nonzero final-demand column $j " *
+                        "whose entries sum to 0 (e.g. mixed-sign inventory changes); " *
+                        "use :fd_mix without :fd_destination or :final_demand"))
+                    B[:, j] .= zero(T)
+                else
+                    B[:, j] = col ./ s
+                end
             end
             states[k] = B
         elseif f === :fd_destination
@@ -366,7 +377,8 @@ end
 # Multiplicative two-factor (output only)
 # ---------------------------------------------------------------------------
 
-function _sda_multiplicative_output(::Type{T}, io0::IOData, io1::IOData) where {T<:AbstractFloat}
+function _sda_multiplicative_output(::Type{T}, io0::IOData, io1::IOData,
+                                    facs::Vector{Symbol}=[:technology, :final_demand]) where {T<:AbstractFloat}
     L0 = Matrix{T}(leontief_inverse(io0)); L1 = Matrix{T}(leontief_inverse(io1))
     y0 = Vector{T}(_sda_y(io0)); y1 = Vector{T}(_sda_y(io1))
     x0 = L0 * y0; x1 = L1 * y1
@@ -378,10 +390,10 @@ function _sda_multiplicative_output(::Type{T}, io0::IOData, io1::IOData) where {
     Y_p2 = (L1 * y1) ./ max.(L1 * y0, epsT)
     L_eff = sqrt.(max.(L_p1 .* L_p2, zero(T)))
     Y_eff = sqrt.(max.(Y_p1 .* Y_p2, zero(T)))
+    fd_key = first(filter(f -> f in _SDA_FD_TOTAL, facs))
     eff = Dict{Symbol,Vector{T}}(:technology => Vector{T}(L_eff),
-                                 :final_demand => Vector{T}(Y_eff))
-    out_facs = [:technology, :final_demand]
+                                 fd_key => Vector{T}(Y_eff))
     return SDAResult{T}(eff, Vector{T}(ratio),
                         Vector{T}(ratio .- (L_eff .* Y_eff)),
-                        :multiplicative, :output, out_facs)
+                        :multiplicative, :output, copy(facs))
 end
