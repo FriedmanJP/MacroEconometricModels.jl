@@ -581,9 +581,9 @@ using LinearAlgebra, Statistics, Random, Distributions
         @test isapprox(se_sw, se_theory; rtol=0.25)
         @test isapprox(se_sw, se_iid; rtol=0.25)
 
-        # Direct Koenker (2005 §3.4.2) Powell sandwich formula verification
+        # Direct Koenker (2005 §3.4.2) Powell sandwich formula verification (using model alpha)
         r_q = vec(residuals(m_sw))
-        h_hs = M._hall_sheather_bandwidth(n_q, tau_tail, 0.05)
+        h_hs = M._hall_sheather_bandwidth(n_q, tau_tail, m_sw.alpha)
         z_diff = Distributions.quantile(nd, tau_tail + h_hs) - Distributions.quantile(nd, tau_tail - h_hs)
         iqr_s = (Statistics.quantile(r_q, 0.75) - Statistics.quantile(r_q, 0.25)) / 1.3489795003921634
         bw_ref = min(Statistics.std(r_q), iqr_s) * z_diff

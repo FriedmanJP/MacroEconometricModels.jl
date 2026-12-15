@@ -181,49 +181,63 @@ function estimate_3sls(eqs::AbstractVector, Z;
     resids2 = [ys[j] .- Xs[j] * betas2[j] for j in 1:M]
     Sigma = _sigma_from_resids(resids2, Tn)
 
-    # ---- Stage 3: system GLS (common Z) or consistent GMM-3SLS (per-equation Z) ----
+    # ---- Stage 3: unified whitened-QR GMM-3SLS (exact for both common and per-equation Z) ----
     Sinv = Matrix{T}(robust_inv(Hermitian(Sigma); rcond_tol=eps(T)))
-    if instruments == :common && Z isa AbstractMatrix
-        Amat, rhs = _gls_normal_eqs(Xhat, Xhat, ys, Sinv)
-    else
-        rs = [size(Qs[j], 2) for j in 1:M]
-        roffs = cumsum(vcat(0, rs))
-        R_tot = roffs[end]
-        ks = [size(Xs[j], 2) for j in 1:M]
-        koffs = cumsum(vcat(0, ks))
-        K_tot = koffs[end]
+    rs = [size(Qs[j], 2) for j in 1:M]
+    roffs = cumsum(vcat(0, rs))
+    R_tot = roffs[end]
+    ks = [size(Xs[j], 2) for j in 1:M]
+    koffs = cumsum(vcat(0, ks))
+    K_tot = koffs[end]
 
-        S_QQ = zeros(T, R_tot, R_tot)
-        @inbounds for i in 1:M
-            ri = (roffs[i] + 1):roffs[i + 1]
-            for j in i:M
-                rj = (roffs[j] + 1):roffs[j + 1]
-                if i == j
-                    for d in 1:rs[i]
-                        S_QQ[roffs[i] + d, roffs[i] + d] = Sigma[i, i]
-                    end
-                else
-                    blk = Sigma[i, j] .* (Qs[i]' * Qs[j])
-                    S_QQ[ri, rj] .= blk
-                    S_QQ[rj, ri] .= blk'
+    S_QQ = zeros(T, R_tot, R_tot)
+    @inbounds for i in 1:M
+        ri = (roffs[i] + 1):roffs[i + 1]
+        for j in i:M
+            rj = (roffs[j] + 1):roffs[j + 1]
+            if i == j
+                for d in 1:rs[i]
+                    S_QQ[roffs[i] + d, roffs[i] + d] = Sigma[i, i]
                 end
+            else
+                blk = Sigma[i, j] .* (Qs[i]' * Qs[j])
+                S_QQ[ri, rj] .= blk
+                S_QQ[rj, ri] .= blk'
             end
         end
-        W_Q = Matrix{T}(robust_inv(Hermitian(S_QQ); rcond_tol=eps(T)))
+    end
 
-        QtX = zeros(T, R_tot, K_tot)
-        Qty = zeros(T, R_tot)
-        @inbounds for j in 1:M
-            rj = (roffs[j] + 1):roffs[j + 1]
-            kj = (koffs[j] + 1):koffs[j + 1]
-            QtX[rj, kj] .= Qs[j]' * Xs[j]
-            Qty[rj] .= Qs[j]' * ys[j]
+    QtX = zeros(T, R_tot, K_tot)
+    Qty = zeros(T, R_tot)
+    @inbounds for j in 1:M
+        rj = (roffs[j] + 1):roffs[j + 1]
+        kj = (koffs[j] + 1):koffs[j + 1]
+        QtX[rj, kj] .= Qs[j]' * Xs[j]
+        Qty[rj] .= Qs[j]' * ys[j]
+    end
+
+    C_sqq = cholesky(Hermitian(S_QQ); check=false)
+    if issuccess(C_sqq)
+        MX = C_sqq.L \ QtX
+        My = C_sqq.L \ Qty
+        F_qr = qr(MX)
+        R_mat = UpperTriangular(F_qr.R)
+        dR = abs.(diag(R_mat))
+        if !isempty(dR) && minimum(dR) > sqrt(eps(T)) * maximum(dR)
+            beta = Vector{T}(F_qr \ My)
+            Rinv = R_mat \ Matrix{T}(I, K_tot, K_tot)
+            A = Matrix{T}(Symmetric(Rinv * Rinv'))
+        else
+            A = Matrix{T}(robust_inv(Symmetric(MX' * MX); rcond_tol=eps(T)))
+            beta = A * (MX' * My)
         end
+    else
+        W_Q = Matrix{T}(robust_inv(Hermitian(S_QQ); rcond_tol=eps(T)))
         Amat = QtX' * W_Q * QtX
         rhs = QtX' * (W_Q * Qty)
+        A = Matrix{T}(robust_inv(Symmetric(Amat); rcond_tol=eps(T)))
+        beta = A * rhs
     end
-    A = Matrix{T}(robust_inv(Symmetric(Amat); rcond_tol=eps(T)))
-    beta = A * rhs
 
     betablk = _split_beta(beta, Xs)
     resids = [ys[j] .- Xs[j] * betablk[j] for j in 1:M]   # residuals from ORIGINAL X

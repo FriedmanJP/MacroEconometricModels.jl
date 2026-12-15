@@ -253,25 +253,36 @@ end
 
 # Overflow/cancellation-free log(1 - exp(x)) for x < 0 (Mächler 2012), ForwardDiff-safe.
 @inline function _log1mexp(x::S) where {S<:Real}
+    x < -S(700) && return zero(S)
     x < -S(0.6931471805599453) ? log1p(-exp(x)) : log(-expm1(x))
 end
 
-# Log-space log(Φ(b) - Φ(a)) for a < b, avoiding tail underflow when both a, b are in deep
-# left or right tails (ForwardDiff-safe; T is the primal float type for floor constants).
+# Log-space log(Φ(b) - Φ(a)) for a < b, avoiding both deep-tail underflow AND narrow-interval
+# (0.5 - 0.5) catastrophic cancellation when σ is large during line search (ForwardDiff-safe).
 function _log_norm_cdf_diff(a::S, b::S, ::Type{T}) where {S<:Real,T<:AbstractFloat}
     N = Normal(zero(S), one(S))
-    if a >= zero(S)
+    m = S(0.5) * (a + b)
+    h = S(0.5) * (b - a)
+    # Narrow interval (e.g. huge σ trial step or tiny U-L): exact 4th-order midpoint Taylor
+    # expansion ∫_{m-h}^{m+h} φ(t) dt = 2h·φ(m)·[1 + ((m²-1)/6)h² + ((m⁴-6m²+3)/120)h⁴].
+    # Accurate to < 5e-15 at the cutoff, cancellation-free, and smooth to arbitrary AD order.
+    if h * (one(S) + abs(m)) < S(1e-2)
+        m2 = m * m
+        h2 = h * h
+        c2 = (m2 - one(S)) / S(6)
+        c4 = (m2 * (m2 - S(6)) + S(3)) / S(120)
+        return logpdf(N, m) + log(b - a) + log1p(h2 * (c2 + h2 * c4))
+    elseif a >= zero(S)
         lca = logccdf(N, a)
         lcb = logccdf(N, b)
-        diff = min(lcb - lca, -S(eps(T)))
-        return lca + _log1mexp(diff)
+        return lcb < lca ? lca + _log1mexp(lcb - lca) : logpdf(N, m) + log(b - a)
     elseif b <= zero(S)
         la = logcdf(N, a)
         lb = logcdf(N, b)
-        diff = min(la - lb, -S(eps(T)))
-        return lb + _log1mexp(diff)
+        return la < lb ? lb + _log1mexp(la - lb) : logpdf(N, m) + log(b - a)
     else
-        return log(max(cdf(N, b) - cdf(N, a), S(floatmin(T))))
+        # a < 0 < b with h*(1+|m|) >= 1e-2 => b - a >= 0.0198, strictly bounded away from 0.
+        return log(cdf(N, b) - cdf(N, a))
     end
 end
 
@@ -281,9 +292,11 @@ function _truncreg_negll(params::AbstractVector{S}, y::Vector{T}, X::Matrix{T},
                          lower::T, upper::T) where {S,T<:AbstractFloat}
     k = size(X, 2)
     beta = @view params[1:k]
-    sigma = exp(params[k+1])
+    logsig = params[k+1]
+    abs(logsig) > S(300) && return S(Inf)
+    sigma = exp(logsig)
+    (!isfinite(sigma) || sigma <= zero(S)) && return S(Inf)
     N = Normal(zero(S), one(S))
-    logsig = log(sigma)
     n = length(y)
     ll = zero(S)
     @inbounds for i in 1:n

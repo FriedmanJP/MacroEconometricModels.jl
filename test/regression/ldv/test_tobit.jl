@@ -341,12 +341,15 @@ end
         @test all(isfinite, me_ev_p.se[2:3]) && all(>(0.0), me_ev_p.se[2:3])
         @test all(isfinite, me_ev_c.se[2:3]) && all(>(0.0), me_ev_c.se[2:3])
 
-        # 2. RL-H12: Deep-tail two-sided _truncreg_negll stays finite (no log(0) = -Inf underflow)
+        # 2. RL-H12: Deep-tail & narrow-interval two-sided _truncreg_negll stay finite and accurate
         val_right = MacroEconometricModels._log_norm_cdf_diff(10.0, 12.0, Float64)
         val_left  = MacroEconometricModels._log_norm_cdf_diff(-12.0, -10.0, Float64)
         @test isfinite(val_right) && val_right < 0.0
         @test isapprox(val_right, val_left; atol = 1e-12)
-        # Two-sided truncreg converges cleanly even when starting point probes tail regions
+        # Narrow interval straddling 0 (large σ line-search step): no 0.5 - 0.5 cancellation!
+        val_tiny = MacroEconometricModels._log_norm_cdf_diff(-1e-22, 2e-22, Float64)
+        @test isapprox(val_tiny, log(3e-22) - 0.5 * log(2π); atol = 1e-12)
+        # Two-sided truncreg converges cleanly even when starting point probes tail/large-σ regions
         rng = Xoshiro(11048)
         n_ts = 400
         X_ts = hcat(ones(n_ts), randn(rng, n_ts))
@@ -355,6 +358,8 @@ end
         m_ts = estimate_truncreg(y_raw[keep_ts], X_ts[keep_ts, :]; lower = -1.0, upper = 2.0)
         @test m_ts.converged && isfinite(m_ts.loglik)
         @test all(isfinite, coef(m_ts)) && all(isfinite, StatsAPI.stderror(m_ts))
+        @test isapprox(coef(m_ts), [0.5, 0.8]; atol = 0.25)
+        @test isapprox(m_ts.sigma, 1.0; atol = 0.25)
 
         # 3. RL-L10: Out-of-sample predict(m, X_new) for TobitModel & TruncRegModel
         X_new = X[1:10, :]
