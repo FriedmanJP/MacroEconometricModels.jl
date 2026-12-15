@@ -656,9 +656,10 @@ Asymptotic covariance of the regression quantile.
 
 - `:iid` — Koenker's sparsity form `τ(1−τ) s(τ)² (X'X)⁻¹`, valid when the conditional
   density of the error at the quantile does not vary with `x`. This is the `qreg` default.
-- `:robust` — Powell's kernel sandwich
-  `τ(1−τ) (X'DX)⁻¹ (X'X) (X'DX)⁻¹` with `D = diag(K(u_i/h)/h)`, which allows the density at
-  the quantile to depend on `x` (the analogue of moving from OLS to HC).
+- `:sandwich` (or `:robust`) — Powell's kernel sandwich
+  `τ(1−τ) (X'DX)⁻¹ (X'X) (X'DX)⁻¹` with `D = diag(K(u_i/h_n)/h_n)`, which allows the density
+  at the quantile to depend on `x` (the analogue of moving from OLS to HC). Uses Koenker
+  (2005, §3.4.2) residual-space bandwidth `h_n = σ̂_rob · [Φ⁻¹(τ + h) - Φ⁻¹(τ - h)]`.
 """
 function _qreg_vcov(X::Matrix{T}, resid::Vector{T}, tau::T, se::Symbol;
                     alpha::T=T(0.05)) where {T<:AbstractFloat}
@@ -671,8 +672,17 @@ function _qreg_vcov(X::Matrix{T}, resid::Vector{T}, tau::T, se::Symbol;
         return tau * (one(T) - tau) * s^2 .* XtXinv
     end
 
-    # Powell sandwich: a Gaussian kernel density of the residuals at zero.
-    bw = max(h * Statistics.std(resid), T(1e-8))
+    # Powell sandwich: map probability-space Hall-Sheather bandwidth h to residual space
+    # via h_n = σ̂_rob · (Φ⁻¹(τ + h) - Φ⁻¹(τ - h)) ≈ σ̂_rob · 2h / φ(Φ⁻¹(τ)) (Koenker 2005 §3.4.2).
+    nd = Distributions.Normal()
+    lo_p = clamp(tau - h, T(1e-6), one(T) - T(1e-6))
+    hi_p = clamp(tau + h, T(1e-6), one(T) - T(1e-6))
+    z_diff = T(Distributions.quantile(nd, hi_p) - Distributions.quantile(nd, lo_p))
+    sd_r = T(Statistics.std(resid))
+    iqr_r = T(Statistics.quantile(resid, T(0.75)) - Statistics.quantile(resid, T(0.25))) /
+            T(1.3489795003921634)
+    sigma_rob = iqr_r > zero(T) ? min(sd_r, iqr_r) : sd_r
+    bw = max(sigma_rob * z_diff, T(1e-8))
     D = similar(resid)
     @inbounds for i in eachindex(resid)
         D[i] = exp(-T(0.5) * (resid[i] / bw)^2) / (bw * sqrt(T(2π)))

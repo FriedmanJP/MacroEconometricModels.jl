@@ -168,12 +168,17 @@ using LinearAlgebra, Statistics, Random, Distributions, DataFrames
 
         # Robust Hansen J differs from classical Sargan under heteroskedasticity
         @test m_r.sargan_stat != m_o.sargan_stat
-        # Exact reproduction of HC0-meat Hansen J: J = g'S⁻¹g, S = Z'diag(e²)Z
-        e = residuals(m_r)
-        g = Z' * e
-        S = Z' * Diagonal(e .^ 2) * Z
-        Jref = dot(g, S \ g)
+        # Exact reproduction of 2-step efficient GMM Hansen J:
+        # W = (Z'diag(e_2sls²)Z)⁻¹, β_gmm = (X'Z W Z'X)⁻¹ X'Z W Z'y, J = g(β_gmm)' W g(β_gmm)
+        e1 = residuals(m_r)
+        W_hat = inv(Z' * Diagonal(e1 .^ 2) * Z)
+        beta_gmm = (X' * Z * W_hat * Z' * X) \ (X' * Z * W_hat * Z' * y)
+        g_gmm = Z' * (y .- X * beta_gmm)
+        Jref = dot(g_gmm, W_hat * g_gmm)
         @test isapprox(m_r.sargan_stat, Jref; atol=1e-8)
+        # Efficient GMM minimizes g'Wg, so J_gmm <= naive 2SLS-residual quadratic form
+        g1 = Z' * e1
+        @test m_r.sargan_stat <= dot(g1, W_hat * g1) + 1e-10
         @test 0.0 <= m_r.sargan_pval <= 1.0
         @test m_r.sargan_pval > 0.05
 
@@ -187,6 +192,40 @@ using LinearAlgebra, Statistics, Random, Distributions, DataFrames
         m_x = estimate_iv(y, X, hcat(ones(n), z1); endogenous=[2], cov_type=:hc1)
         @test m_x.sargan_stat === nothing
         @test m_x.sargan_pval === nothing
+    end
+
+    @testset "RL-C3: Robust Hansen J null size calibration under heteroskedasticity" begin
+        rng = Xoshiro(11033)
+        R_mc = 100
+        n_mc = 400
+        j_stats = Vector{Float64}(undef, R_mc)
+        rej_5pct = 0
+        for r in 1:R_mc
+            z1 = randn(rng, n_mc); z2 = randn(rng, n_mc)
+            v = randn(rng, n_mc)
+            # Strong heteroskedasticity in z1 (where naive 2SLS-residual J over-rejected 65%!)
+            sig_i = 0.5 .+ 3.0 .* (z1 .^ 2)
+            u = sig_i .* (0.5 .* v .+ sqrt(0.75) .* randn(rng, n_mc))
+            x_e = 0.8 .* z1 .+ 0.7 .* z2 .+ v
+            y_mc = 1.0 .+ 2.0 .* x_e .+ u
+            X_mc = hcat(ones(n_mc), x_e)
+            Z_mc = hcat(ones(n_mc), z1, z2)
+            m_mc = estimate_iv(y_mc, X_mc, Z_mc; endogenous=[2], cov_type=:hc0)
+            j_stats[r] = m_mc.sargan_stat
+            rej_5pct += (m_mc.sargan_pval < 0.05)
+        end
+        emp_size = rej_5pct / R_mc
+        @test 0.0 <= emp_size <= 0.14          # Nominal 5% (vs 65.5% before RL-C3 fix)
+        @test 0.5 <= mean(j_stats) <= 1.7      # Theoretical E[χ²(1)] = 1.0
+
+        # RL-M1: IV F-test is invariant to intercept column position
+        z1 = randn(rng, 200); z2 = randn(rng, 200)
+        x_e = 0.8 .* z1 .+ 0.6 .* z2 .+ randn(rng, 200)
+        y_p = 1.0 .+ 2.0 .* x_e .+ randn(rng, 200)
+        m_c1 = estimate_iv(y_p, hcat(ones(200), x_e), hcat(ones(200), z1, z2); endogenous=[2])
+        m_c2 = estimate_iv(y_p, hcat(x_e, ones(200)), hcat(z1, z2, ones(200)); endogenous=[1])
+        @test m_c1.f_stat ≈ m_c2.f_stat rtol=1e-10
+        @test m_c1.f_pval ≈ m_c2.f_pval atol=1e-10
     end
 
     @testset "IV — robust covariance types" begin

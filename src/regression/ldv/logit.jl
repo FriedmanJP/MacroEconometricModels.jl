@@ -27,7 +27,7 @@ function _deviance_residuals(y::Vector{T}, mu::Vector{T}) where {T<:AbstractFloa
     n = length(y)
     d = Vector{T}(undef, n)
     @inbounds for i in 1:n
-        mu_i = clamp(mu[i], T(1e-10), one(T) - T(1e-10))
+        mu_i = clamp(mu[i], T(1e-15), one(T) - T(1e-15))
         if y[i] == one(T)
             # d_i = sqrt(2 * (-log(mu_i)))
             d[i] = sqrt(2 * (-log(mu_i)))
@@ -44,83 +44,108 @@ function _deviance_residuals(y::Vector{T}, mu::Vector{T}) where {T<:AbstractFloa
     d
 end
 
+@inline function _logit_loglik_eta(y::Vector{T}, eta::Vector{T}) where {T<:AbstractFloat}
+    ll = zero(T)
+    @inbounds for i in eachindex(y)
+        e = eta[i]
+        # y*eta - log(1 + exp(eta)), overflow-free for all finite eta
+        l1pe = e > zero(T) ? e + log1p(exp(-e)) : log1p(exp(e))
+        ll += y[i] * e - l1pe
+    end
+    ll
+end
+
+@inline function _logit_mu_w!(mu::Vector{T}, w::Vector{T}, eta::Vector{T}) where {T<:AbstractFloat}
+    @inbounds for i in eachindex(eta)
+        e = eta[i]
+        p = if e >= zero(T)
+            one(T) / (one(T) + exp(-e))
+        else
+            ee = exp(e)
+            ee / (one(T) + ee)
+        end
+        p_clamped = clamp(p, T(1e-15), one(T) - T(1e-15))
+        mu[i] = p_clamped
+        w[i] = max(p_clamped * (one(T) - p_clamped), T(1e-12))
+    end
+    nothing
+end
+
 # =============================================================================
 # IRLS for Logit
 # =============================================================================
 
 """
-    _irls_logit(y, X; maxiter=100, tol=1e-8) -> (beta, mu, w, loglik, converged, iterations)
+    _irls_logit(y, X; max_iter=100, tol=default_abstol(T)) -> (beta, mu, w, loglik, converged, iterations)
 
-Iteratively reweighted least squares (Fisher scoring) for logistic regression.
-
-Uses the canonical logit link: mu = 1 / (1 + exp(-X*beta)).
-Working response: z = eta + (y - mu) / w, where w = mu * (1 - mu).
-
-# Returns
-- `beta::Vector{T}` — estimated coefficients
-- `mu::Vector{T}` — fitted probabilities
-- `w::Vector{T}` — final IRLS weights mu*(1-mu)
-- `loglik::T` — maximized log-likelihood
-- `converged::Bool` — whether convergence criterion was met
-- `iterations::Int` — number of iterations performed
+Safeguarded iteratively reweighted least squares (Fisher scoring with backtracking
+step-halving line search) for logistic regression. Always synchronizes `(mu, w, loglik)`
+with the final `beta` upon exit.
 """
 function _irls_logit(y::Vector{T}, X::Matrix{T};
                      max_iter::Int=100, tol::Real=default_abstol(T)) where {T<:AbstractFloat}
     n, k = size(X)
     tol_T = T(tol)
 
-    # Initialize at zero
     beta = zeros(T, k)
-    loglik_old = T(-Inf)
+    eta = zeros(T, n)
+    mu = Vector{T}(undef, n)
+    w = Vector{T}(undef, n)
+    loglik_cur = _logit_loglik_eta(y, eta)
     converged = false
     iter = 0
 
-    mu = Vector{T}(undef, n)
-    w = Vector{T}(undef, n)
-
     for it in 1:max_iter
         iter = it
+        _logit_mu_w!(mu, w, eta)
 
-        # Linear predictor
-        eta = X * beta
+        # Canonical-link Fisher scoring / Newton step: delta = (X'WX)^{-1} X'(y - mu)
+        XtWX = Matrix{T}(Symmetric((X .* w)' * X))
+        grad = X' * (y .- mu)
+        delta = Matrix{T}(robust_inv(Hermitian(XtWX))) * grad
 
-        # Mean response: logistic function, clamped for numerical safety
-        @inbounds for i in 1:n
-            mu[i] = clamp(one(T) / (one(T) + exp(-eta[i])), T(1e-10), one(T) - T(1e-10))
+        # Backtracking step-halving line search for monotone log-likelihood ascent
+        s = one(T)
+        beta_try = similar(beta)
+        eta_try = similar(eta)
+        ll_try = T(-Inf)
+        accepted = false
+        for _ in 1:25
+            @. beta_try = beta + s * delta
+            mul!(eta_try, X, beta_try)
+            ll_try = _logit_loglik_eta(y, eta_try)
+            if isfinite(ll_try) && ll_try >= loglik_cur - T(1e-12) * (abs(loglik_cur) + one(T))
+                accepted = true
+                break
+            end
+            s *= T(0.5)
         end
 
-        # Log-likelihood
-        loglik_new = zero(T)
-        @inbounds for i in 1:n
-            loglik_new += y[i] * log(mu[i]) + (one(T) - y[i]) * log(one(T) - mu[i])
-        end
-
-        # Check convergence: |loglik_new - loglik_old| < tol * (|loglik_old| + 1)
-        if abs(loglik_new - loglik_old) < tol_T * (abs(loglik_old) + one(T))
-            converged = true
-            loglik_old = loglik_new
+        if accepted
+            ll_diff = abs(ll_try - loglik_cur)
+            beta .= beta_try
+            eta .= eta_try
+            if ll_diff < tol_T * (abs(loglik_cur) + one(T))
+                loglik_cur = ll_try
+                converged = true
+                break
+            end
+            loglik_cur = ll_try
+        else
+            # Step could not improve LL further; converged if score is negligible
+            if maximum(abs, grad) <= T(1e-5) * max(one(T), T(n))
+                converged = true
+            end
             break
         end
-        loglik_old = loglik_new
-
-        # IRLS weights and working response
-        @inbounds for i in 1:n
-            w[i] = mu[i] * (one(T) - mu[i])
-            w[i] = max(w[i], T(1e-10))  # floor for numerical stability
-        end
-
-        # Weighted least squares: beta = (X'WX)^{-1} X'Wz
-        # where z = eta + (y - mu) / w
-        W = Diagonal(w)
-        XtWX = X' * W * X
-        XtWX_inv = robust_inv(XtWX)
-
-        # Working response
-        z = eta .+ (y .- mu) ./ w
-        beta = XtWX_inv * (X' * W * z)
     end
 
-    (beta, mu, w, loglik_old, converged, iter)
+    # Synchronize mu, w, loglik at the final beta (both on convergence and max_iter)
+    mul!(eta, X, beta)
+    _logit_mu_w!(mu, w, eta)
+    loglik_final = _logit_loglik_eta(y, eta)
+
+    (beta, mu, w, loglik_final, converged, iter)
 end
 
 # =============================================================================
@@ -131,15 +156,11 @@ end
     _detect_separation(y, eta, mu, beta) -> Bool
 
 Heuristic detection of complete or quasi-complete separation in a fitted binary
-response model (Albert & Anderson 1984). Flags when (a) the fitted linear
-predictor perfectly orders the outcomes with a gap, (b) any fitted probability
-is pinned to the 0/1 boundary, or (c) the coefficients have diverged. Under
-separation the MLE does not exist (or lies on the boundary), so the reported
-coefficients and standard errors are unreliable even though the log-likelihood
-plateaus and the IRLS loop reports convergence.
-
-Shared by logit and probit. Returns `false` for degenerate all-0/all-1 outcomes
-(those are caught by their own failure modes).
+response model (Albert & Anderson 1984). Flags when (a) the fitted linear predictor
+perfectly or quasi-perfectly separates `y == 0` from `y == 1` without overlap,
+(b) coefficients have diverged (`max |β| > 50`), or (c) fitted probabilities are
+pinned to the 0/1 boundary alongside large diverging coefficients (`max |β| > 15`).
+Avoids false positives on well-identified strong-signal models with normal tail points.
 """
 function _detect_separation(y::Vector{T}, eta::Vector{T}, mu::Vector{T},
                             beta::Vector{T}) where {T<:AbstractFloat}
@@ -147,12 +168,13 @@ function _detect_separation(y::Vector{T}, eta::Vector{T}, mu::Vector{T},
     (all(is1) || !any(is1)) && return false
     eta1 = view(eta, is1)
     eta0 = view(eta, .!is1)
-    # (a) complete separation: linear predictor perfectly orders outcomes with a gap
-    (maximum(eta0) < minimum(eta1) || maximum(eta1) < minimum(eta0)) && return true
-    # (b) quasi-complete separation: fitted probabilities pinned to the boundary
-    any(m -> m <= T(1e-8) || m >= one(T) - T(1e-8), mu) && return true
-    # (c) diverging coefficients
-    maximum(abs, beta) > T(1e3) && return true
+    # (a) complete / boundary quasi-complete separation of linear predictor
+    (maximum(eta0) <= minimum(eta1) + T(1e-8) || maximum(eta1) <= minimum(eta0) + T(1e-8)) && return true
+    maxb = maximum(abs, beta)
+    # (b) diverging coefficients
+    maxb > T(50) && return true
+    # (c) boundary-pinned probabilities accompanied by diverging coefficient(s)
+    (maxb > T(15) && any(m -> m <= T(1e-8) || m >= one(T) - T(1e-8), mu)) && return true
     false
 end
 

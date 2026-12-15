@@ -9,7 +9,7 @@
 using Test
 using MacroEconometricModels
 using MacroEconometricModels: _mills, _lambda
-using LinearAlgebra, Statistics, Distributions
+using LinearAlgebra, Statistics, Distributions, Random
 import StatsAPI
 import ForwardDiff
 
@@ -251,6 +251,11 @@ end
         @test_throws ArgumentError estimate_truncreg(d.y, X; lower = 0.0)            # y contains 0s
         m = estimate_tobit(d.y, X; lower = 0.0)
         @test_throws ArgumentError marginal_effects(m; target = :bogus)
+        @test_throws ArgumentError marginal_effects(m; type = :mer)                  # RL-L9: at required
+        # RL-L3: n <= k + 1 rejected (k+1 parameters including sigma)
+        @test_throws ArgumentError estimate_tobit(d.y[1:4], X[1:4, :]; lower = 0.0)
+        keep_v = findall(>(0.0), d.ystar)[1:4]
+        @test_throws ArgumentError estimate_truncreg(d.ystar[keep_v], X[keep_v, :]; lower = 0.0)
     end
 
     # -------------------------------------------------------------------------
@@ -296,5 +301,65 @@ end
         s_tr = sprint(show, m_tr)
         @test occursin("hours", s_tr) && occursin("Wald χ²(2)", s_tr)
         @test occursin("95% CI Low", sprint(io -> show(io, m_tr; conf_level=0.95)))
+    end
+
+    # -------------------------------------------------------------------------
+    @testset "RL-H7, RL-H12, RL-L10: non-normal Tobit AME, deep-tail truncreg, OOS predict" begin
+        # 1. RL-H7: Logistic & Extreme-Value Tobit marginal effects use exact dist PDF/CDF/M1
+        m_lo = estimate_tobit(d.y, X; lower = 0.0, dist = :logistic, varnames = ["const", "x1", "x2"])
+        DL = Logistic(0.0, 1.0)
+        a_lo = (0.0 .- X * m_lo.beta) ./ m_lo.sigma
+        me_lo_u = marginal_effects(m_lo; target = :unconditional)
+        me_lo_p = marginal_effects(m_lo; target = :probability)
+        me_lo_c = marginal_effects(m_lo; target = :conditional)
+        @test me_lo_u.effects[2] ≈ m_lo.beta[2] * mean(1.0 .- cdf.(DL, a_lo)) atol = 1e-8
+        @test me_lo_p.effects[2] ≈ m_lo.beta[2] * mean(pdf.(DL, a_lo)) / m_lo.sigma atol = 1e-8
+        # Verify Logistic probability AME genuinely differs from Normal PDF approximation!
+        @test !isapprox(me_lo_p.effects[2],
+                        m_lo.beta[2] * mean(pdf.(Normal(), a_lo)) / m_lo.sigma; rtol = 1e-2)
+        # Numerical derivative check for Logistic conditional AME
+        eps_fd = 1e-6
+        function cond_mean_lo(eta, sig)
+            a = -eta / sig
+            P = 1.0 - cdf(DL, a)
+            Ma = a <= 0 ? a * cdf(DL, a) - log1p(exp(a)) : -a * (1 - cdf(DL, a)) - log1p(exp(-a))
+            eta + sig * (-Ma) / P
+        end
+        fd_lo_c = mean((cond_mean_lo(eta + eps_fd, m_lo.sigma) -
+                        cond_mean_lo(eta - eps_fd, m_lo.sigma)) / (2 * eps_fd)
+                       for eta in X * m_lo.beta)
+        @test me_lo_c.effects[2] ≈ m_lo.beta[2] * fd_lo_c atol = 1e-6
+        @test all(isfinite, me_lo_c.se[2:3]) && all(>(0.0), me_lo_c.se[2:3])
+
+        # Extreme-Value (Gumbel) Tobit marginal effects + ForwardDiff SEs
+        m_ev = estimate_tobit(d.y, X; lower = 0.0, dist = :extreme_value, varnames = ["const", "x1", "x2"])
+        DG = Gumbel(0.0, 1.0)
+        a_ev = (0.0 .- X * m_ev.beta) ./ m_ev.sigma
+        me_ev_p = marginal_effects(m_ev; target = :probability)
+        me_ev_c = marginal_effects(m_ev; target = :conditional)
+        @test me_ev_p.effects[2] ≈ m_ev.beta[2] * mean(pdf.(DG, a_ev)) / m_ev.sigma atol = 1e-8
+        @test all(isfinite, me_ev_p.se[2:3]) && all(>(0.0), me_ev_p.se[2:3])
+        @test all(isfinite, me_ev_c.se[2:3]) && all(>(0.0), me_ev_c.se[2:3])
+
+        # 2. RL-H12: Deep-tail two-sided _truncreg_negll stays finite (no log(0) = -Inf underflow)
+        val_right = MacroEconometricModels._log_norm_cdf_diff(10.0, 12.0, Float64)
+        val_left  = MacroEconometricModels._log_norm_cdf_diff(-12.0, -10.0, Float64)
+        @test isfinite(val_right) && val_right < 0.0
+        @test isapprox(val_right, val_left; atol = 1e-12)
+        # Two-sided truncreg converges cleanly even when starting point probes tail regions
+        rng = Xoshiro(11048)
+        n_ts = 400
+        X_ts = hcat(ones(n_ts), randn(rng, n_ts))
+        y_raw = X_ts * [0.5, 0.8] .+ 1.0 .* randn(rng, n_ts)
+        keep_ts = findall(v -> -1.0 < v < 2.0, y_raw)
+        m_ts = estimate_truncreg(y_raw[keep_ts], X_ts[keep_ts, :]; lower = -1.0, upper = 2.0)
+        @test m_ts.converged && isfinite(m_ts.loglik)
+        @test all(isfinite, coef(m_ts)) && all(isfinite, StatsAPI.stderror(m_ts))
+
+        # 3. RL-L10: Out-of-sample predict(m, X_new) for TobitModel & TruncRegModel
+        X_new = X[1:10, :]
+        @test StatsAPI.predict(m_lo, X_new) ≈ X_new * coef(m_lo) atol = 1e-12
+        @test StatsAPI.predict(m_ts, X_ts[1:10, :]) ≈ X_ts[1:10, :] * coef(m_ts) atol = 1e-12
+        @test_throws ArgumentError StatsAPI.predict(m_lo, ones(5, 5))
     end
 end

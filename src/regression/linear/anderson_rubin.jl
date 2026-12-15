@@ -15,7 +15,7 @@ the weak-IV suite begun with the partial first-stage F, Cragg-Donald, Kleibergen
 Stock-Yogo critical values.
 
 Provides:
-- `AndersonRubinTest` / `anderson_rubin_test` — the test at a hypothesized value
+- `AndersonRubinTest` / `test_anderson_rubin` — the test at a hypothesized value
 - `AndersonRubinCI` / `anderson_rubin_ci` — the confidence set obtained by inverting it
 
 References:
@@ -191,8 +191,63 @@ function _ar_excluded_basis(X::Matrix{T}, Z::Matrix{T},
     return Matrix{T}(U[:, 1:q]), W, q
 end
 
+const _AR_VALID_COVS = (:ols, :hc0, :hc1, :hc2, :hc3, :cluster, :twoway, :driscoll_kraay)
+
+"""One-way cluster score outer-product meat for AR auxiliary regression."""
+function _ar_cluster_meat(Zb::Matrix{T}, resid::Vector{T},
+                          ids::AbstractVector) where {T<:AbstractFloat}
+    n, q = size(Zb)
+    uc = unique(ids)
+    G = length(uc)
+    G >= 2 || throw(ArgumentError("Need at least 2 clusters, got $G"))
+    V = zeros(T, q, q)
+    score = Vector{T}(undef, q)
+    for g in uc
+        idx = findall(==(g), ids)
+        fill!(score, zero(T))
+        @inbounds for i in idx
+            ri = resid[i]
+            for a in 1:q
+                score[a] += Zb[i, a] * ri
+            end
+        end
+        BLAS.ger!(one(T), score, score, V)
+    end
+    return V, G
+end
+
+"""Row-wise projection leverages `h_i = h_absorb[i] + (P_W)_ii + ||Zb_i||^2`."""
+function _ar_hat_diag(W::Matrix{T}, Zb::Matrix{T},
+                      h_absorb::Union{Nothing,Vector{T}}=nothing) where {T<:AbstractFloat}
+    n, q = size(Zb)
+    hw = zeros(T, n)
+    if !isempty(W)
+        Uw, Sw, _ = svd(W)
+        tol_w = maximum(Sw; init=zero(T)) * n * eps(T)
+        rw = count(>(tol_w), Sw)
+        @inbounds for i in 1:n
+            acc = zero(T)
+            for c in 1:rw
+                acc += Uw[i, c]^2
+            end
+            hw[i] = acc
+        end
+    end
+    h = Vector{T}(undef, n)
+    @inbounds for i in 1:n
+        acc_z = zero(T)
+        for a in 1:q
+            acc_z += Zb[i, a]^2
+        end
+        ha = h_absorb === nothing ? zero(T) : h_absorb[i]
+        h[i] = clamp(ha + hw[i] + acc_z, zero(T), one(T) - T(1e-10))
+    end
+    return h
+end
+
 """
-    _ar_stat(y, Xen, W, Zb, beta0, cov_type, m; clusters=nothing) -> (stat, df2, dist)
+    _ar_stat(y, Xen, W, Zb, beta0, cov_type, m; clusters=nothing, bandwidth=0,
+             df_absorb=0, h_absorb=nothing, time_ids=nothing) -> (stat, df2, dist)
 
 The AR statistic at `beta0`.
 
@@ -200,9 +255,11 @@ Form `ỹ = y − X_en β₀`; under `H₀` this is `Wγ + u`, so the excluded i
 coefficients in the auxiliary regression of `ỹ` on `[W, Z_excl]`. The statistic is the Wald
 test of that restriction, divided by `q`:
 
-- `:ols` — the classical homoskedastic AR, `(γ'γ/q) / (r'r/(n−m))`, referred to `F(q, n−m)`
-- `:hc0`–`:hc3` — heteroskedasticity-robust meat `Σᵢ Zbᵢ rᵢ² Zbᵢ'`, referred to `χ²_q/q`
+- `:ols` — the classical homoskedastic AR, `(γ'γ/q) / (r'r/(n−m−df_absorb))`, referred to `F(q, df2)`
+- `:hc0`–`:hc3` — heteroskedasticity-robust meat with exact leverage adjustments for `:hc2`/`:hc3`, referred to `χ²_q/q`
 - `:cluster` — cluster meat `Σ_g (Zb_g'r_g)(Zb_g'r_g)'`, referred to `χ²_q/q`
+- `:twoway` — Cameron-Gelbach-Miller two-way cluster meat (`V_ent + V_time - V_pair`), `χ²_q/q`
+- `:driscoll_kraay` — time-aggregated Bartlett HAC meat, `χ²_q/q`
 - `:hac` — Newey-West meat at `bandwidth`, for serially correlated residuals, `χ²_q/q`
 
 Its size is correct at any instrument strength because `γ = 0` under `H₀` whatever the
@@ -211,16 +268,19 @@ first stage looks like.
 function _ar_stat(y::Vector{T}, Xen::Matrix{T}, W::Matrix{T}, Zb::Matrix{T},
                   beta0::Vector{T}, cov_type::Symbol, m::Int;
                   clusters::Union{Nothing,AbstractVector}=nothing,
-                  bandwidth::Int=0) where {T<:AbstractFloat}
+                  bandwidth::Int=0,
+                  df_absorb::Int=0,
+                  h_absorb::Union{Nothing,Vector{T}}=nothing,
+                  time_ids::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     n, q = size(Zb)
     ytil = y .- Xen * beta0
     ytil_perp = isempty(W) ? ytil : _partial_out(ytil, W)
     gamma = Zb' * ytil_perp                     # Zb'Zb = I ⇒ these are the OLS coefficients
     resid = ytil_perp .- Zb * gamma
-    df2 = n - m
+    df2 = n - m - df_absorb
 
     if cov_type === :ols
-        df2 > 0 || throw(ArgumentError("n − m must be positive for the homoskedastic AR test"))
+        df2 > 0 || throw(ArgumentError("n − m − df_absorb must be positive for the homoskedastic AR test"))
         if dot(gamma, gamma) <= eps(T)^2 && dot(resid, resid) <= eps(T)^2
             return zero(T), df2, :F
         end
@@ -229,10 +289,15 @@ function _ar_stat(y::Vector{T}, Xen::Matrix{T}, W::Matrix{T}, Zb::Matrix{T},
         return stat, df2, :F
     end
 
-    if cov_type === :cluster
+    if cov_type === :cluster || cov_type === :twoway
         clusters === nothing && throw(ArgumentError(
-            "cov_type=:cluster requires the clusters keyword"))
+            "cov_type=:$cov_type requires the clusters keyword"))
         length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
+    end
+    if cov_type === :twoway || cov_type === :driscoll_kraay
+        time_ids === nothing && throw(ArgumentError(
+            "cov_type=:$cov_type requires time_ids (available on PanelIVModel)"))
+        length(time_ids) == n || throw(ArgumentError("time_ids must have length $n"))
     end
 
     if dot(gamma, gamma) <= eps(T)^2 && dot(resid, resid) <= eps(T)^2
@@ -251,30 +316,67 @@ function _ar_stat(y::Vector{T}, Xen::Matrix{T}, W::Matrix{T}, Zb::Matrix{T},
 
     V = zeros(T, q, q)
     if cov_type === :cluster
-        uc = unique(clusters)
-        G = length(uc)
-        G >= 2 || throw(ArgumentError("Need at least 2 clusters, got $G"))
-        score = Vector{T}(undef, q)
-        for g in uc
-            idx = findall(==(g), clusters)
-            fill!(score, zero(T))
+        V_raw, G = _ar_cluster_meat(Zb, resid, clusters)
+        V .= V_raw .* (T(G) / T(G - 1) * T(n - 1) / T(max(df2, 1)))
+    elseif cov_type === :twoway
+        Ve, Ge = _ar_cluster_meat(Zb, resid, clusters)
+        Vt, Gt = _ar_cluster_meat(Zb, resid, time_ids)
+        pairs = [(clusters[i], time_ids[i]) for i in 1:n]
+        Vet, Get = _ar_cluster_meat(Zb, resid, pairs)
+        V .= (T(Ge) / T(Ge - 1)) .* Ve .+ (T(Gt) / T(Gt - 1)) .* Vt .-
+             (T(Get) / T(Get - 1)) .* Vet
+        V .*= T(n - 1) / T(max(df2, 1))
+        V = T(0.5) .* (V .+ V')
+        F_ev = eigen(Symmetric(V))
+        if any(<(zero(T)), F_ev.values)
+            V = Matrix{T}(F_ev.vectors * Diagonal(max.(F_ev.values, T(1e-12))) * F_ev.vectors')
+            V = T(0.5) .* (V .+ V')
+        end
+    elseif cov_type === :driscoll_kraay
+        utimes = sort(unique(time_ids))
+        Tu = length(utimes)
+        St = zeros(T, Tu, q)
+        for (ti, tval) in enumerate(utimes)
+            idx = findall(==(tval), time_ids)
             @inbounds for i in idx
                 ri = resid[i]
                 for a in 1:q
-                    score[a] += Zb[i, a] * ri
+                    St[ti, a] += Zb[i, a] * ri
                 end
             end
-            BLAS.ger!(one(T), score, score, V)
         end
-        V .*= T(G) / T(G - 1) * T(n - 1) / T(max(df2, 1))
-    else
+        L_dk = bandwidth > 0 ? bandwidth : max(1, floor(Int, 4 * (Tu / 100.0)^(2 / 9)))
+        V .= St' * St
+        for l in 1:min(L_dk, Tu - 1)
+            wl = one(T) - T(l) / T(L_dk + 1)
+            Gl = St[(l + 1):end, :]' * St[1:(end - l), :]
+            V .+= wl .* (Gl .+ Gl')
+        end
+        V = T(0.5) .* (V .+ V')
+        F_ev = eigen(Symmetric(V))
+        if any(<(zero(T)), F_ev.values)
+            V = Matrix{T}(F_ev.vectors * Diagonal(max.(F_ev.values, T(1e-12))) * F_ev.vectors')
+            V = T(0.5) .* (V .+ V')
+        end
+    elseif cov_type === :hc0 || cov_type === :hc1 || cov_type === :hc2 || cov_type === :hc3
+        h = (cov_type === :hc2 || cov_type === :hc3) ? _ar_hat_diag(W, Zb, h_absorb) : nothing
         @inbounds for i in 1:n
-            w2 = resid[i]^2
+            ri2 = resid[i]^2
+            w2 = if cov_type === :hc2
+                ri2 / (one(T) - h[i])
+            elseif cov_type === :hc3
+                ri2 / (one(T) - h[i])^2
+            else
+                ri2
+            end
             for a in 1:q, b in 1:q
                 V[a, b] += Zb[i, a] * Zb[i, b] * w2
             end
         end
         cov_type === :hc1 && df2 > 0 && (V .*= T(n) / T(df2))
+    else
+        throw(ArgumentError(
+            "cov_type must be one of $_AR_VALID_COVS or :hac; got :$cov_type"))
     end
     wald = dot(gamma, robust_inv(Symmetric(V)) * gamma)
     return wald / T(q), df2, :chisq
@@ -290,22 +392,137 @@ _ar_critical(level::Real, q::Int, df2::Int, dist::Symbol, ::Type{T}) where {T} =
 # Model unpacking
 # =============================================================================
 
-"""Pull `(y, X, Z, endogenous, cov_type, varnames)` out of an IV-fitted model."""
+"""Pull transformed `(y, X, Z, endog_t, orig_endog, cov_type, varnames, default_clusters, time_ids, df_absorb, h_absorb)` out of an IV-fitted model."""
 function _ar_unpack(m::RegModel{T}) where {T<:AbstractFloat}
     m.Z === nothing && throw(ArgumentError(
-        "the model was not estimated by IV — anderson_rubin_test requires a model from " *
+        "the model was not estimated by IV — test_anderson_rubin requires a model from " *
         "estimate_iv"))
     m.endogenous === nothing && throw(ArgumentError("the model carries no endogenous indices"))
+    endog = Vector{Int}(m.endogenous)
     return (Vector{T}(m.y), Matrix{T}(m.X), Matrix{T}(m.Z),
-            Vector{Int}(m.endogenous), m.cov_type, m.varnames)
+            endog, endog, m.cov_type, m.varnames,
+            nothing, nothing, 0, nothing)
 end
 
 function _ar_unpack(m::PanelIVModel{T}) where {T<:AbstractFloat}
-    endog = [findfirst(==(nm), m.varnames) for nm in m.endog_names]
-    any(isnothing, endog) && throw(ArgumentError(
+    orig_endog = [findfirst(==(nm), m.varnames) for nm in m.endog_names]
+    any(isnothing, orig_endog) && throw(ArgumentError(
         "could not locate endogenous regressors $(m.endog_names) among $(m.varnames)"))
-    return (Vector{T}(m.y), Matrix{T}(m.X), Matrix{T}(m.Z),
-            Vector{Int}(endog), m.cov_type, m.varnames)
+    orig_endog_v = Vector{Int}(orig_endog)
+    groups = m.data.group_id
+    times = m.data.time_id
+    ug = unique(groups)
+
+    if m.method === :fe_iv
+        # Within-demean raw (y, X, Z) by entity so fixed effects are eliminated
+        y_raw = Vector{T}(m.y)
+        X_raw = Matrix{T}(m.X)
+        Z_raw = Matrix{T}(m.Z)
+        n = length(y_raw)
+        k_x = size(X_raw, 2)
+        k_z = size(Z_raw, 2)
+        y_t = similar(y_raw)
+        X_t = similar(X_raw)
+        Z_t = similar(Z_raw)
+        h_abs = zeros(T, n)
+        for g in ug
+            idx = findall(==(g), groups)
+            invTg = one(T) / T(length(idx))
+            ym = mean(@view y_raw[idx])
+            xm = vec(mean(@view(X_raw[idx, :]); dims=1))
+            zm = vec(mean(@view(Z_raw[idx, :]); dims=1))
+            @inbounds for i in idx
+                h_abs[i] = invTg
+                y_t[i] = y_raw[i] - ym
+                for c in 1:k_x
+                    X_t[i, c] = X_raw[i, c] - xm[c]
+                end
+                for c in 1:k_z
+                    Z_t[i, c] = Z_raw[i, c] - zm[c]
+                end
+            end
+        end
+        return (y_t, X_t, Z_t, orig_endog_v, orig_endog_v, m.cov_type, m.varnames,
+                groups, times, length(ug), h_abs)
+    elseif m.method === :fd_iv
+        # m.y, m.X, m.Z are already first-differenced without intercept; prepend constant
+        n_fd = length(m.y)
+        y_t = Vector{T}(m.y)
+        X_t = hcat(ones(T, n_fd), Matrix{T}(m.X))
+        Z_t = hcat(ones(T, n_fd), Matrix{T}(m.Z))
+        dgroups = Int[]
+        dtimes = Int[]
+        for g in ug
+            idx = findall(==(g), groups)
+            perm = sortperm(times[idx])
+            t_sorted = times[idx[perm]]
+            for j in 2:length(idx)
+                if t_sorted[j] == t_sorted[j - 1] + 1
+                    push!(dgroups, g)
+                    push!(dtimes, t_sorted[j])
+                end
+            end
+        end
+        def_cl = length(dgroups) == n_fd ? dgroups : nothing
+        def_tm = length(dtimes) == n_fd ? dtimes : nothing
+        return (y_t, X_t, Z_t, orig_endog_v .+ 1, orig_endog_v, m.cov_type, m.varnames,
+                def_cl, def_tm, 0, nothing)
+    elseif m.method === :re_iv || m.method === :hausman_taylor
+        # Quasi-demean raw (y, X, Z) with entity-specific GLS θ_i = 1 - sqrt(σ_e² / (T_i σ_u² + σ_e²))
+        y_raw = Vector{T}(m.y)
+        X_raw = Matrix{T}(m.X)
+        Z_raw = Matrix{T}(m.Z)
+        n = length(y_raw)
+        k_x = size(X_raw, 2)
+        k_z = size(Z_raw, 2)
+        su2 = m.sigma_u^2
+        se2 = m.sigma_e^2
+        y_qd = similar(y_raw)
+        X_qd = similar(X_raw)
+        Z_qd = similar(Z_raw)
+        Z_bar = m.method === :re_iv ? zeros(T, n, k_z) : Matrix{T}(undef, 0, 0)
+        c_qd = Vector{T}(undef, n)
+        for g in ug
+            idx = findall(==(g), groups)
+            Tg = length(idx)
+            denom = T(Tg) * su2 + se2
+            th = denom > zero(T) ? one(T) - sqrt(se2 / denom) : zero(T)
+            ym = mean(@view y_raw[idx])
+            xm = vec(mean(@view(X_raw[idx, :]); dims=1))
+            zm = vec(mean(@view(Z_raw[idx, :]); dims=1))
+            @inbounds for i in idx
+                c_qd[i] = one(T) - th
+                y_qd[i] = y_raw[i] - th * ym
+                for c in 1:k_x
+                    X_qd[i, c] = X_raw[i, c] - th * xm[c]
+                end
+                for c in 1:k_z
+                    Z_qd[i, c] = Z_raw[i, c] - th * zm[c]
+                end
+                if m.method === :re_iv
+                    for c in 1:k_z
+                        Z_bar[i, c] = zm[c]
+                    end
+                end
+            end
+        end
+        X_t = hcat(c_qd, X_qd)
+        Z_t = m.method === :re_iv ? hcat(c_qd, Z_qd, Z_bar) : hcat(c_qd, Z_qd)
+        return (y_qd, X_t, Z_t, orig_endog_v .+ 1, orig_endog_v, m.cov_type, m.varnames,
+                groups, times, 0, nothing)
+    else
+        return (Vector{T}(m.y), Matrix{T}(m.X), Matrix{T}(m.Z),
+                orig_endog_v, orig_endog_v, m.cov_type, m.varnames,
+                groups, times, 0, nothing)
+    end
+end
+
+"""Effective rank of `[W, Z]` (= rank(W) + q) so redundant instrument columns do not distort df2."""
+function _ar_inst_rank(W::Matrix{T}, q::Int) where {T<:AbstractFloat}
+    isempty(W) && return q
+    Sw = svdvals(W)
+    tol_w = maximum(Sw; init=zero(T)) * size(W, 1) * eps(T)
+    return count(>(tol_w), Sw) + q
 end
 
 # =============================================================================
@@ -344,21 +561,27 @@ Wald test.
 function test_anderson_rubin(model, beta0;
                              cov_type::Union{Nothing,Symbol}=nothing,
                              clusters::Union{Nothing,AbstractVector}=nothing)
-    y, X, Z, endog, model_cov, varnames = _ar_unpack(model)
+    y, X, Z, endog_t, orig_endog, model_cov, varnames, def_cl, time_ids, df_absorb, h_absorb =
+        _ar_unpack(model)
     T = eltype(y)
     ct = cov_type === nothing ? model_cov : cov_type
-    ct in (:ols, :hc0, :hc1, :hc2, :hc3, :cluster) || throw(ArgumentError(
-        "cov_type must be :ols, :hc0, :hc1, :hc2, :hc3, or :cluster; got :$ct"))
+    ct in _AR_VALID_COVS || throw(ArgumentError(
+        "cov_type must be one of $_AR_VALID_COVS; got :$ct"))
+
+    eff_clusters = clusters === nothing ? def_cl : clusters
 
     b0 = beta0 isa Number ? T[T(beta0)] : Vector{T}(beta0)
-    length(b0) == length(endog) || throw(ArgumentError(
-        "beta0 has length $(length(b0)) but the model has $(length(endog)) endogenous " *
+    length(b0) == length(endog_t) || throw(ArgumentError(
+        "beta0 has length $(length(b0)) but the model has $(length(endog_t)) endogenous " *
         "regressors"))
 
-    Zb, W, q = _ar_excluded_basis(X, Z, endog)
-    stat, df2, dist = _ar_stat(y, X[:, endog], W, Zb, b0, ct, size(Z, 2); clusters=clusters)
+    Zb, W, q = _ar_excluded_basis(X, Z, endog_t)
+    m_inst = _ar_inst_rank(W, q)
+    stat, df2, dist = _ar_stat(y, X[:, endog_t], W, Zb, b0, ct, m_inst;
+                               clusters=eff_clusters, df_absorb=df_absorb,
+                               h_absorb=h_absorb, time_ids=time_ids)
     p = _ar_pvalue(stat, q, df2, dist)
-    return AndersonRubinTest{T}(b0, stat, p, q, df2, dist, ct, varnames[endog])
+    return AndersonRubinTest{T}(b0, stat, p, q, df2, dist, ct, varnames[orig_endog])
 end
 
 """
@@ -395,22 +618,31 @@ function anderson_rubin_ci(model;
                            grid::Union{Nothing,AbstractVector}=nothing,
                            cov_type::Union{Nothing,Symbol}=nothing,
                            clusters::Union{Nothing,AbstractVector}=nothing)
-    y, X, Z, endog, model_cov, varnames = _ar_unpack(model)
+    y, X, Z, endog_t, orig_endog, model_cov, varnames, def_cl, time_ids, df_absorb, h_absorb =
+        _ar_unpack(model)
     T = eltype(y)
-    length(endog) == 1 || throw(ArgumentError(
+    length(endog_t) == 1 || throw(ArgumentError(
         "anderson_rubin_ci inverts over a single endogenous coefficient; this model has " *
-        "$(length(endog)). Use anderson_rubin_test at specific vectors instead."))
+        "$(length(endog_t)). Use test_anderson_rubin at specific vectors instead."))
     lv = _validate_conf_level(conf_level)
     n_grid >= 5 || throw(ArgumentError("n_grid must be at least 5"))
 
     ct = cov_type === nothing ? model_cov : cov_type
-    j = endog[1]
-    Zb, W, q = _ar_excluded_basis(X, Z, endog)
-    Xen = X[:, endog]
-    m_inst = size(Z, 2)
+    ct in _AR_VALID_COVS || throw(ArgumentError(
+        "cov_type must be one of $_AR_VALID_COVS; got :$ct"))
+    eff_clusters = clusters === nothing ? def_cl : clusters
 
-    arstat(b0) = _ar_stat(y, Xen, W, Zb, T[b0], ct, m_inst; clusters=clusters)[1]
-    _, df2, dist = _ar_stat(y, Xen, W, Zb, T[zero(T)], ct, m_inst; clusters=clusters)
+    j = orig_endog[1]
+    Zb, W, q = _ar_excluded_basis(X, Z, endog_t)
+    Xen = X[:, endog_t]
+    m_inst = _ar_inst_rank(W, q)
+
+    arstat(b0) = _ar_stat(y, Xen, W, Zb, T[b0], ct, m_inst;
+                          clusters=eff_clusters, df_absorb=df_absorb,
+                          h_absorb=h_absorb, time_ids=time_ids)[1]
+    _, df2, dist = _ar_stat(y, Xen, W, Zb, T[zero(T)], ct, m_inst;
+                            clusters=eff_clusters, df_absorb=df_absorb,
+                            h_absorb=h_absorb, time_ids=time_ids)
     crit = _ar_critical(lv, q, df2, dist, T)
 
     beta_hat = T(coef(model)[j])

@@ -561,4 +561,35 @@ using LinearAlgebra, Statistics, Random, Distributions
             end
         end
     end
+
+    @testset "RL-H4: Powell :sandwich bandwidth calibration at tail quantile tau=0.1" begin
+        # At tau=0.1 with N(0,1) errors, 1/phi(Phi^-1(0.1)) ≈ 5.70; asymptotic SE of slope is
+        # sqrt(tau*(1-tau)) / (phi(z_tau) * sqrt(n)). Previously missing 2/phi(z_tau) made bw 11.4x too narrow.
+        rng = Xoshiro(11043)
+        n_q = 2000
+        tau_tail = 0.1
+        X_q = hcat(ones(n_q), randn(rng, n_q))
+        y_q = X_q * [1.0, 2.0] .+ randn(rng, n_q)
+        nd = Distributions.Normal()
+        z_t = Distributions.quantile(nd, tau_tail)
+        se_theory = sqrt(tau_tail * (1.0 - tau_tail)) / (Distributions.pdf(nd, z_t) * sqrt(n_q))
+
+        m_sw = estimate_qreg(y_q, X_q, tau_tail; cov_type=:sandwich)
+        m_iid = estimate_qreg(y_q, X_q, tau_tail; cov_type=:iid)
+        se_sw = vec(m_sw.stderr)[2]
+        se_iid = vec(m_iid.stderr)[2]
+        @test isapprox(se_sw, se_theory; rtol=0.25)
+        @test isapprox(se_sw, se_iid; rtol=0.25)
+
+        # Direct Koenker (2005 §3.4.2) Powell sandwich formula verification
+        r_q = vec(residuals(m_sw))
+        h_hs = M._hall_sheather_bandwidth(n_q, tau_tail, 0.05)
+        z_diff = Distributions.quantile(nd, tau_tail + h_hs) - Distributions.quantile(nd, tau_tail - h_hs)
+        iqr_s = (Statistics.quantile(r_q, 0.75) - Statistics.quantile(r_q, 0.25)) / 1.3489795003921634
+        bw_ref = min(Statistics.std(r_q), iqr_s) * z_diff
+        D_ref = exp.(-0.5 .* (r_q ./ bw_ref) .^ 2) ./ (bw_ref * sqrt(2π))
+        XDXinv = inv((X_q .* D_ref)' * X_q)
+        V_ref = tau_tail * (1.0 - tau_tail) .* (XDXinv * (X_q' * X_q) * XDXinv)
+        @test m_sw.vcov_mats[1] ≈ V_ref rtol=1e-10
+    end
 end

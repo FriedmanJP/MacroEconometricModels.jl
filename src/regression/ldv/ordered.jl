@@ -323,11 +323,35 @@ end
 # Newton-Raphson Estimation
 # =============================================================================
 
-"""
-    _nr_ordered(y, X, J, F_cdf, F_pdf, F_dpdf; maxiter=200, tol=1e-8)
+"""Lightweight log-likelihood evaluator for ordered backtracking line search."""
+function _ordered_loglik_only(y::Vector{Int}, X::Matrix{T}, beta::Vector{T},
+                              alpha::Vector{T}, J::Int,
+                              F_cdf::Function) where {T<:AbstractFloat}
+    n = length(y)
+    Jm1 = J - 1
+    eps_floor = T(1e-15)
+    ll = zero(T)
+    @inbounds for i in 1:n
+        xb = dot(@view(X[i, :]), beta)
+        j = y[i]
+        F_lo = j == 1 ? zero(T) : F_cdf(T, alpha[j - 1] - xb)
+        F_hi = j == J ? one(T) : F_cdf(T, alpha[j] - xb)
+        p_ij = F_hi - F_lo
+        if !(isfinite(p_ij) && p_ij > zero(T))
+            return T(-Inf)
+        end
+        ll += log(max(p_ij, eps_floor))
+    end
+    ll
+end
 
-Newton-Raphson optimization for ordered logit/probit (true Newton via analytic Hessian).
-Returns (beta, alpha, loglik, converged, iterations).
+"""
+    _nr_ordered(y, X, J, F_cdf, F_pdf, F_dpdf; max_iter=200, tol=default_abstol(T))
+
+Safeguarded Newton-Raphson optimization for ordered logit/probit with empirical-quantile
+cutpoint initialization, Levenberg-Marquardt positive-definiteness damping, and monotone
+backtracking step-halving line search that strictly preserves cutpoint ordering.
+Returns `(beta, alpha, loglik, converged, iterations)`.
 """
 function _nr_ordered(y::Vector{Int}, X::Matrix{T}, J::Int,
                      F_cdf::Function, F_pdf::Function, F_dpdf::Function;
@@ -335,46 +359,102 @@ function _nr_ordered(y::Vector{Int}, X::Matrix{T}, J::Int,
     n, K = size(X)
     Jm1 = J - 1
     P = K + Jm1
+    tolT = T(tol)
 
-    # Initialize beta at zero, cutpoints evenly spaced
+    # Initialize beta = 0 and cutpoints at empirical cumulative quantiles (exact null MLE)
     beta = zeros(T, K)
-    alpha = collect(range(T(-1), T(1), length=Jm1))
-
-    loglik_old = T(-Inf)
-    converged = false
-    iter = 0
-
-    for it in 1:max_iter
-        iter = it
-        loglik_val, score, H = _ordered_loglik_score_hessian(
-            y, X, beta, alpha, J, F_cdf, F_pdf, F_dpdf)
-
-        # Check convergence
-        if abs(loglik_val - loglik_old) < tol * (abs(loglik_old) + one(T))
-            converged = true
-            loglik_old = loglik_val
-            break
-        end
-        loglik_old = loglik_val
-
-        # Newton step: theta_new = theta_old - H^{-1} * score
-        H_inv = robust_inv(Hermitian(H))
-        H_inv = Matrix{T}(H_inv)
-        delta = H_inv * score
-
-        # Update parameters
-        beta .-= delta[1:K]
-        alpha .-= delta[K+1:P]
-
-        # Enforce cutpoint ordering
-        for j in 2:Jm1
-            if alpha[j] <= alpha[j-1]
-                alpha[j] = alpha[j-1] + T(1e-4)
-            end
+    alpha = Vector{T}(undef, Jm1)
+    cum = 0
+    is_logit = F_cdf === _logistic_cdf
+    for j in 1:Jm1
+        cum += count(==(j), y)
+        qj = clamp(T(cum) / T(n), one(T) / T(2 * n), one(T) - one(T) / T(2 * n))
+        alpha[j] = is_logit ? log(qj / (one(T) - qj)) : T(quantile(Normal(), qj))
+    end
+    for j in 2:Jm1
+        if alpha[j] <= alpha[j - 1] + T(1e-4)
+            alpha[j] = alpha[j - 1] + T(1e-4)
         end
     end
 
-    (beta, alpha, loglik_old, converged, iter)
+    converged = false
+    iter = 0
+    loglik_cur = _ordered_loglik_only(y, X, beta, alpha, J, F_cdf)
+
+    for it in 1:max_iter
+        iter = it
+        ll_val, score, H = _ordered_loglik_score_hessian(
+            y, X, beta, alpha, J, F_cdf, F_pdf, F_dpdf)
+        loglik_cur = ll_val
+
+        # Negative Hessian A = -H (should be PD at concave points); damp if indefinite
+        A = -T(0.5) .* (H .+ H')
+        ev = eigvals(Symmetric(A))
+        ev_min = minimum(ev)
+        ev_max = max(maximum(ev), one(T))
+        if ev_min <= T(1e-8) * ev_max
+            damp = max(T(1e-6), -ev_min + T(1e-6) * ev_max)
+            @inbounds for d in 1:P
+                A[d, d] += damp
+            end
+        end
+        step = Matrix{T}(robust_inv(Hermitian(A))) * score
+        # Ensure ascent direction; fall back to gradient if numerical issues flip sign
+        if dot(score, step) <= zero(T)
+            step = copy(score)
+        end
+        snorm = norm(step)
+        if snorm > T(10)
+            step .*= T(10) / snorm
+        end
+
+        # Backtracking step-halving preserving strict cutpoint ordering and monotone LL ascent
+        s = one(T)
+        accepted = false
+        beta_try = similar(beta)
+        alpha_try = similar(alpha)
+        ll_try = T(-Inf)
+        for _ in 1:30
+            @. beta_try = beta + s * @view(step[1:K])
+            @. alpha_try = alpha + s * @view(step[(K + 1):P])
+            ordered_ok = true
+            @inbounds for j in 2:Jm1
+                if alpha_try[j] <= alpha_try[j - 1] + T(1e-12)
+                    ordered_ok = false
+                    break
+                end
+            end
+            if ordered_ok
+                ll_try = _ordered_loglik_only(y, X, beta_try, alpha_try, J, F_cdf)
+                if isfinite(ll_try) && ll_try >= ll_val - T(1e-12) * (abs(ll_val) + one(T))
+                    accepted = true
+                    break
+                end
+            end
+            s *= T(0.5)
+        end
+
+        if accepted
+            delta_ll = abs(ll_try - ll_val)
+            delta_th = s * norm(step)
+            beta .= beta_try
+            alpha .= alpha_try
+            loglik_cur = ll_try
+            if delta_ll < tolT * (abs(ll_val) + one(T)) &&
+               (delta_th < sqrt(tolT) || maximum(abs, score) < sqrt(tolT) * max(one(T), T(n)))
+                converged = true
+                break
+            end
+        else
+            # Line search could not improve LL further: converged if gradient is already small
+            if maximum(abs, score) <= T(1e-4) * max(one(T), T(n))
+                converged = true
+            end
+            break
+        end
+    end
+
+    (beta, alpha, loglik_cur, converged, iter)
 end
 
 # =============================================================================
@@ -994,24 +1074,18 @@ report(io::IO, m::OrderedProbitModel; conf_level::Real=DEFAULT_CI_MICRO) =
 # =============================================================================
 
 """
-    marginal_effects(m::OrderedLogitModel{T}) -> NamedTuple
+    marginal_effects(m::OrderedLogitModel{T}; conf_level=DEFAULT_CI_MICRO) -> MultinomialMarginalEffects{T}
 
 Compute average marginal effects (AME) for an ordered logit model.
 
-Returns a K x J matrix of AMEs where element (k,j) is the average
-marginal effect of variable k on P(y = j).
+Returns a [`MultinomialMarginalEffects`](@ref) with `K × J` AMEs where element `(k, j)` is
+the average marginal effect of variable `k` on `P(y = j)`:
 
-Formula: dP(y=j)/dx_k = [f(alpha_{j-1} - x'beta) - f(alpha_j - x'beta)] * beta_k
-where f is the logistic PDF, alpha_0 = -Inf, alpha_J = +Inf.
+    dP(y = j)/dx_k = [f(alpha_{j-1} - x'beta) - f(alpha_j - x'beta)] * beta_k
 
-Key property: AMEs sum to zero across categories for each variable.
-
-# Returns
-Named tuple with fields:
-- `effects::Matrix{T}` -- K x J matrix of AMEs
-- `se::Matrix{T}` -- delta-method standard errors (same shape)
-- `varnames::Vector{String}` -- variable names
-- `categories::Vector` -- category labels
+where `f` is the logistic PDF, `alpha_0 = -Inf`, `alpha_J = +Inf`. AMEs sum to zero across
+categories for each variable. `conf_level` is stored on the returned struct and honored by
+`confint`, `show`/`report`, and `long_table`.
 
 # References
 - Cameron, A. C. & Trivedi, P. K. (2005). *Microeconometrics*. Cambridge University Press, ch. 15.
@@ -1019,17 +1093,16 @@ Named tuple with fields:
 """
 function marginal_effects(m::OrderedLogitModel{T};
                           conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
-    _validate_conf_level(conf_level)
-    _ordered_marginal_effects(m, _logistic_pdf)
+    lv = _validate_conf_level(conf_level)
+    _ordered_marginal_effects(m, _logistic_pdf, lv)
 end
 
 """
-    marginal_effects(m::OrderedProbitModel{T}) -> NamedTuple
+    marginal_effects(m::OrderedProbitModel{T}; conf_level=DEFAULT_CI_MICRO) -> MultinomialMarginalEffects{T}
 
 Compute average marginal effects (AME) for an ordered probit model.
 
-Same structure as `marginal_effects(::OrderedLogitModel)` but using the
-standard normal PDF.
+Same structure as `marginal_effects(::OrderedLogitModel)` using the standard normal PDF.
 
 # References
 - Cameron, A. C. & Trivedi, P. K. (2005). *Microeconometrics*. Cambridge University Press, ch. 15.
@@ -1037,12 +1110,12 @@ standard normal PDF.
 """
 function marginal_effects(m::OrderedProbitModel{T};
                           conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
-    _validate_conf_level(conf_level)
-    _ordered_marginal_effects(m, _normal_pdf)
+    lv = _validate_conf_level(conf_level)
+    _ordered_marginal_effects(m, _normal_pdf, lv)
 end
 
 """Internal: compute AME + delta-method SEs for ordered logit/probit."""
-function _ordered_marginal_effects(m, F_pdf::Function)
+function _ordered_marginal_effects(m, F_pdf::Function, conf_level::Real=DEFAULT_CI_MICRO)
     T_type = eltype(m.beta)
     K = length(m.beta)
     J = length(m.cutpoints) + 1
@@ -1072,7 +1145,8 @@ function _ordered_marginal_effects(m, F_pdf::Function)
         fill(T_type(NaN), K, J)
     end
 
-    (effects=ame, se=se, varnames=copy(m.varnames), categories=copy(m.categories))
+    MultinomialMarginalEffects{T_type}(
+        ame, se, copy(m.varnames), string.(m.categories), T_type(conf_level))
 end
 
 function _ordered_ame_core(X::Matrix{T}, beta::AbstractVector{S}, alpha::AbstractVector{S},
@@ -1165,8 +1239,10 @@ function test_brant(m::OrderedLogitModel{T}) where {T<:AbstractFloat}
     scores = Vector{Matrix{T}}(undef, Jm1)
     breads = Vector{Matrix{T}}(undef, Jm1)
 
+    # Fit J-1 binary logits: y > j vs y <= j so P(y > j | x) = Logistic(-alpha_j + x'beta)
+    # matches the positive sign of the ordered logit slope vector m.beta (Brant 1990).
     for j in 1:Jm1
-        y_bin = T.(m.y .<= j)
+        y_bin = T.(m.y .> j)
         mj = estimate_logit(y_bin, X_bin; max_iter=200)
         binary_coefs[:, j] = mj.beta[2:end]
 
@@ -1216,7 +1292,7 @@ function test_brant(m::OrderedLogitModel{T}) where {T<:AbstractFloat}
     V_stack_inv = Matrix{T}(robust_inv(Hermitian(V_stack)))
     stat_overall = max(dot(d_stack, V_stack_inv * d_stack), zero(T))
     df_overall = K * n_contrasts
-    pval_overall = T(1 - cdf(Chisq(df_overall), stat_overall))
+    pval_overall = T(ccdf(Chisq(df_overall), stat_overall))
 
     # Per-variable tests: β_{k,1} = ⋯ = β_{k,J−1}
     per_var_pvals = Vector{T}(undef, K)
@@ -1234,7 +1310,7 @@ function test_brant(m::OrderedLogitModel{T}) where {T<:AbstractFloat}
         V_k = (V_k .+ V_k') ./ 2
         V_k_inv = Matrix{T}(robust_inv(Hermitian(V_k)))
         stat_k = max(dot(d_k, V_k_inv * d_k), zero(T))
-        per_var_pvals[k] = T(1 - cdf(Chisq(df_per_var), stat_k))
+        per_var_pvals[k] = T(ccdf(Chisq(df_per_var), stat_k))
     end
 
     BrantTestResult{T}(stat_overall, pval_overall, df_overall,

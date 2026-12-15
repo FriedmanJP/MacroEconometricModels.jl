@@ -251,6 +251,30 @@ function _tobit_negll_direct(params::AbstractVector{S}, y::Vector{T}, X::Matrix{
     -_tobit_loglik(beta, sigma, y, X, lower, upper, D)
 end
 
+# Overflow/cancellation-free log(1 - exp(x)) for x < 0 (Mächler 2012), ForwardDiff-safe.
+@inline function _log1mexp(x::S) where {S<:Real}
+    x < -S(0.6931471805599453) ? log1p(-exp(x)) : log(-expm1(x))
+end
+
+# Log-space log(Φ(b) - Φ(a)) for a < b, avoiding tail underflow when both a, b are in deep
+# left or right tails (ForwardDiff-safe; T is the primal float type for floor constants).
+function _log_norm_cdf_diff(a::S, b::S, ::Type{T}) where {S<:Real,T<:AbstractFloat}
+    N = Normal(zero(S), one(S))
+    if a >= zero(S)
+        lca = logccdf(N, a)
+        lcb = logccdf(N, b)
+        diff = min(lcb - lca, -S(eps(T)))
+        return lca + _log1mexp(diff)
+    elseif b <= zero(S)
+        la = logcdf(N, a)
+        lb = logcdf(N, b)
+        diff = min(la - lb, -S(eps(T)))
+        return lb + _log1mexp(diff)
+    else
+        return log(max(cdf(N, b) - cdf(N, a), S(floatmin(T))))
+    end
+end
+
 # Truncated-normal (Hausman–Wise) negative log-likelihood in (β, log σ).
 # ℓ_i = log[(1/σ)φ(r_i)] - log[Φ((U-x'β)/σ) - Φ((L-x'β)/σ)].
 function _truncreg_negll(params::AbstractVector{S}, y::Vector{T}, X::Matrix{T},
@@ -268,13 +292,15 @@ function _truncreg_negll(params::AbstractVector{S}, y::Vector{T}, X::Matrix{T},
             xb += X[i, j] * beta[j]
         end
         r = (S(y[i]) - xb) / sigma
-        # log-denominator = log P(lower < y* < upper): use tail-stable forms one-sided.
+        # log-denominator = log P(lower < y* < upper): tail-stable log-space in all cases.
         if !isfinite(upper)
             logdenom = logccdf(N, (S(lower) - xb) / sigma)          # 1 - Φ(a)
         elseif !isfinite(lower)
             logdenom = logcdf(N, (S(upper) - xb) / sigma)           # Φ(b)
         else
-            logdenom = log(cdf(N, (S(upper) - xb) / sigma) - cdf(N, (S(lower) - xb) / sigma))
+            a = (S(lower) - xb) / sigma
+            b = (S(upper) - xb) / sigma
+            logdenom = _log_norm_cdf_diff(a, b, T)
         end
         ll += logpdf(N, r) - logsig - logdenom
     end
@@ -342,7 +368,7 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
     n = length(y)
     k = size(X, 2)
     size(X, 1) == n || throw(ArgumentError("X must have $n rows (got $(size(X, 1)))"))
-    n > k || throw(ArgumentError("Need n > k (n=$n, k=$k)"))
+    n > k + 1 || throw(ArgumentError("Need n > k + 1 (n=$n, k=$k; k+1 parameters including sigma)"))
     L = T(lower); U = T(upper)
     L < U || throw(ArgumentError("lower ($L) must be < upper ($U)"))
     dist in (:normal, :logistic, :extreme_value) ||
@@ -470,7 +496,7 @@ function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     n = length(y)
     k = size(X, 2)
     size(X, 1) == n || throw(ArgumentError("X must have $n rows (got $(size(X, 1)))"))
-    n > k || throw(ArgumentError("Need n > k (n=$n, k=$k)"))
+    n > k + 1 || throw(ArgumentError("Need n > k + 1 (n=$n, k=$k; k+1 parameters including sigma)"))
     L = T(lower); U = T(upper)
     L < U || throw(ArgumentError("lower ($L) must be < upper ($U)"))
 
@@ -520,29 +546,76 @@ estimate_truncreg(y::AbstractVector, X::AbstractMatrix; kwargs...) =
 # McDonald–Moffitt marginal effects for Tobit
 # =============================================================================
 
+# Partial first moment M(z) = ∫_{-∞}^z t f(t) dt for standard normal, logistic, and Gumbel(0,1).
+# Pure elementary ops -> natively ForwardDiff-compatible (M'(z) = z f(z)).
+function _gumbel_m1(z::S) where {S<:Real}
+    # M(z) = z * exp(-exp(-z)) - E_1(exp(-z)), with E[Gumbel(0,1)] = γ ≈ 0.5772156649.
+    γ = S(MathConstants.eulergamma)
+    if z < -S(40)
+        return zero(S)
+    elseif z > S(30)
+        return γ
+    end
+    x = exp(-z)
+    if x <= S(2.5)
+        # x <= 2.5: E_1(x) = -γ - log(x) - Σ_{m>=1} (-x)^m / (m * m!); log(x) = -z cancels z*1
+        # => M(z) = γ + z * expm1(-x) + Σ_{m=1}^{35} (-x)^m / (m * m!)
+        acc = zero(S)
+        term = one(S)
+        for m in 1:35
+            term *= -x / S(m)
+            acc += term / S(m)
+        end
+        return γ + z * expm1(-x) + acc
+    else
+        # x > 2.5: continued fraction for E_1(x) = exp(-x) / (x + 1/(1 + 1/(x + 2/(1 + 2/(x + ...)))))
+        cf = zero(S)
+        for m in 50:-1:1
+            mf = S(m)
+            cf = mf / (one(S) + mf / (x + cf))
+        end
+        e1 = exp(-x) / (x + cf)
+        return z * exp(-x) - e1
+    end
+end
+
+function _tobit_partial_m1(z::S, dist::Symbol) where {S<:Real}
+    if dist === :normal
+        return -pdf(Normal(zero(S), one(S)), z)
+    elseif dist === :logistic
+        Fz = cdf(Logistic(zero(S), one(S)), z)
+        return z <= zero(S) ? z * Fz - log1p(exp(z)) : -z * (one(S) - Fz) - log1p(exp(-z))
+    else  # :extreme_value
+        return _gumbel_m1(z)
+    end
+end
+
 # Per-observation McDonald–Moffitt "scale" factors as a function of the latent index η=x'β and
-# σ, for a given effect `which`. Elementary functions only (ForwardDiff-friendly). Returns the
-# scalar s such that ∂effect/∂x_j = s · β_j (continuous regressors).
-function _mm_scale(η::S, sigma::S, L::T, U::T, which::Symbol) where {S,T<:AbstractFloat}
-    N = Normal(zero(S), one(S))
+# σ, for a given effect `which` and latent error law `dist`. Elementary functions only
+# (ForwardDiff-friendly). Returns scalar s such that ∂effect/∂x_j = s · β_j.
+function _mm_scale(η::S, sigma::S, L::T, U::T, which::Symbol,
+                   dist::Symbol=:normal) where {S,T<:AbstractFloat}
+    D = _tobit_stddist(dist, S)
     a = isfinite(L) ? (S(L) - η) / sigma : S(-Inf)
     b = isfinite(U) ? (S(U) - η) / sigma : S(Inf)
-    Φa = isfinite(a) ? cdf(N, a) : zero(S)
-    Φb = isfinite(b) ? cdf(N, b) : one(S)
-    φa = isfinite(a) ? pdf(N, a) : zero(S)
-    φb = isfinite(b) ? pdf(N, b) : zero(S)
-    P = Φb - Φa                                  # P(uncensored)
+    Fa = isfinite(a) ? cdf(D, a) : zero(S)
+    Fb = isfinite(b) ? cdf(D, b) : one(S)
+    fa = isfinite(a) ? pdf(D, a) : zero(S)
+    fb = isfinite(b) ? pdf(D, b) : zero(S)
+    P = Fb - Fa                                  # P(uncensored)
     if which === :unconditional
-        return P                                  # ∂E[y]/∂x_j = P · β_j
+        return P                                  # ∂E[y]/∂x_j = P · β_j (any continuous F)
     elseif which === :probability
-        return (φa - φb) / sigma                  # ∂P(uncensored)/∂x_j = (φa-φb)/σ · β_j
+        return (fa - fb) / sigma                  # ∂P(uncensored)/∂x_j = (f(a)-f(b))/σ · β_j
     elseif which === :conditional
-        Pc = max(P, sqrt(eps(S)))
-        num = φa - φb
-        aφa = isfinite(a) ? a * φa : zero(S)
-        bφb = isfinite(b) ? b * φb : zero(S)
-        # d/dη E[y | L<y*<U] = 1 + [ (aφa - bφb)·P - num² ] / P²
-        return one(S) + ((aφa - bφb) * Pc - num^2) / Pc^2
+        Pc = max(P, S(sqrt(eps(T))))
+        Ma = isfinite(a) ? _tobit_partial_m1(a, dist) : zero(S)
+        Mb = isfinite(b) ? _tobit_partial_m1(b, dist) :
+                           (dist === :extreme_value ? S(MathConstants.eulergamma) : zero(S))
+        afa = isfinite(a) ? a * fa : zero(S)
+        bfb = isfinite(b) ? b * fb : zero(S)
+        # d/dη E[y | L<y*<U] = 1 + [ (a f(a) - b f(b))·P - (M(b) - M(a))·(f(a) - f(b)) ] / P²
+        return one(S) + ((afa - bfb) * Pc - (Mb - Ma) * (fa - fb)) / Pc^2
     else
         throw(ArgumentError("which must be :unconditional, :conditional, or :probability; got :$which"))
     end
@@ -550,7 +623,7 @@ end
 
 # AME effect vector as a function of θ = [β; σ]; averaged over the sample.
 function _tobit_ame(theta::AbstractVector{S}, X::Matrix{T}, L::T, U::T,
-                    which::Symbol) where {S,T<:AbstractFloat}
+                    which::Symbol, dist::Symbol=:normal) where {S,T<:AbstractFloat}
     k = size(X, 2)
     beta = @view theta[1:k]
     sigma = theta[k+1]
@@ -561,7 +634,7 @@ function _tobit_ame(theta::AbstractVector{S}, X::Matrix{T}, L::T, U::T,
         for j in 1:k
             η += X[i, j] * beta[j]
         end
-        acc += _mm_scale(η, sigma, L, U, which)
+        acc += _mm_scale(η, sigma, L, U, which, dist)
     end
     s̄ = acc / S(n)
     [s̄ * beta[j] for j in 1:k]
@@ -595,6 +668,9 @@ function marginal_effects(m::TobitModel{T}; type::Symbol=:ame,
         throw(ArgumentError("type must be :ame, :mem, or :mer; got :$type"))
     target in (:unconditional, :conditional, :probability) ||
         throw(ArgumentError("target must be :unconditional, :conditional, or :probability; got :$target"))
+    if type === :mer && at === nothing
+        throw(ArgumentError("type=:mer requires the `at` keyword argument (Dict of variable overrides)"))
+    end
     k = length(m.beta)
     X_eval = if type === :ame
         m.X
@@ -610,7 +686,7 @@ function marginal_effects(m::TobitModel{T}; type::Symbol=:ame,
         xbar
     end
     theta = vcat(m.beta, m.sigma)
-    g = θ -> _tobit_ame(θ, X_eval, m.lower, m.upper, target)
+    g = θ -> _tobit_ame(θ, X_eval, m.lower, m.upper, target, m.dist)
     me = g(theta)
     G = ForwardDiff.jacobian(g, theta)            # k × (k+1)
     var_me = G * m.vcov_mat * G'
@@ -621,7 +697,7 @@ function marginal_effects(m::TobitModel{T}; type::Symbol=:ame,
     p_values = Vector{T}(undef, k)
     @inbounds for j in 1:k
         z_stat[j] = se[j] > zero(T) ? me[j] / se[j] : zero(T)
-        p_values[j] = T(2 * (1 - cdf(Normal(), abs(z_stat[j]))))
+        p_values[j] = T(2 * ccdf(Normal(), abs(z_stat[j])))
     end
     z_crit = T(_conf_z(lv))
     ci_lower = me .- z_crit .* se
@@ -655,6 +731,14 @@ for M in (:TobitModel, :TruncRegModel)
         StatsAPI.islinear(::$M) = false
         StatsAPI.stderror(m::$M) = sqrt.(max.(diag(m.vcov_mat)[1:length(m.beta)], zero(eltype(m.beta))))
     end
+end
+
+function StatsAPI.predict(m::Union{TobitModel{T},TruncRegModel{T}},
+                          X_new::AbstractMatrix) where {T<:AbstractFloat}
+    k = length(m.beta)
+    size(X_new, 2) == k ||
+        throw(ArgumentError("X_new must have $k columns (got $(size(X_new, 2)))"))
+    Matrix{T}(X_new) * m.beta
 end
 
 function StatsAPI.confint(m::Union{TobitModel{T},TruncRegModel{T}};

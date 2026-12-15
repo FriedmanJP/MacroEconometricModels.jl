@@ -170,29 +170,58 @@ function _fast_s(X::AbstractMatrix{T}, y::AbstractVector{T};
             best_beta = beta
         end
     end
+    if !isfinite(best_scale)
+        # Fallback if all random p-subsets were singular: OLS start + bisquare I-steps
+        beta = Matrix{T}(robust_inv(Symmetric(X' * X))) * (X' * y)
+        for _ in 1:refine_maxit
+            r = y .- X * beta
+            s = _m_scale(r, c0, b)
+            w = _rw_bisq.(r ./ s, c0)
+            beta_new = _wls_beta(X, y, w)
+            all(isfinite, beta_new) || break
+            delta = norm(beta_new - beta) / max(norm(beta), eps(T))
+            beta = beta_new
+            delta <= refine_tol && break
+        end
+        best_beta = beta
+        best_scale = _m_scale(y .- X * beta, c0, b)
+    end
     end  # _suppress_warnings
     best_beta, best_scale
 end
 
 # =============================================================================
-# Huber "Proposal 2" joint scale update
+# Proposal 2 joint scale update (Huber & Tukey bisquare)
 # =============================================================================
 #
-# s solves (1/(n-p))Σ ψ_H(rᵢ/s)² = κ, κ = E_Φ[ψ_H(Z)²] = E[min(Z²,k²)].
-# Fixed point s² ← s²·(1/((n-p)κ))Σ ψ_H(rᵢ/s)².
+# s solves (1/(n-p))Σ ψ(rᵢ/s)² = κ, κ = E_Φ[ψ(Z)²].
+# Fixed point s² ← s²·(1/((n-p)κ))Σ ψ(rᵢ/s)².
 function _kappa_huber(k::T) where {T<:AbstractFloat}
     Φk = cdf(Normal(), k); φk = pdf(Normal(), k)
     (2Φk - one(T)) - 2k * φk + k^2 * (2 * (one(T) - Φk))
 end
-function _prop2_scale(r::AbstractVector{T}, s0::T, k::T, n::Int, p::Int;
+function _kappa_bisq(c::T) where {T<:AbstractFloat}
+    # E_Φ[Z² (1 - Z²/c²)⁴ 1_{|Z| ≤ c}] via exact truncated Gaussian even moments M_{2r}(c)
+    Φc = cdf(Normal(), c); φc = pdf(Normal(), c)
+    m0 = 2Φc - one(T)
+    m2 = m0 - 2 * c * φc
+    m4 = 3 * m2 - 2 * c^3 * φc
+    m6 = 5 * m4 - 2 * c^5 * φc
+    m8 = 7 * m6 - 2 * c^7 * φc
+    m10 = 9 * m8 - 2 * c^9 * φc
+    ic2 = one(T) / (c^2)
+    m2 - 4 * ic2 * m4 + 6 * ic2^2 * m6 - 4 * ic2^3 * m8 + ic2^4 * m10
+end
+function _prop2_scale(r::AbstractVector{T}, s0::T, k::T, n::Int, p::Int,
+                      psi::Symbol=:huber;
                       tol::T=T(1e-9), maxit::Int=200) where {T<:AbstractFloat}
-    κ = _kappa_huber(k)
+    κ = psi == :bisquare ? _kappa_bisq(k) : _kappa_huber(k)
     s = s0 > zero(T) ? s0 : _mad_scale(r)
     denom = T(n - p) * κ
     for _ in 1:maxit
         acc = zero(T)
         for ri in r
-            ψ = _psi_huber(ri / s, k)
+            ψ = psi == :bisquare ? _psi_bisq(ri / s, k) : _psi_huber(ri / s, k)
             acc += ψ^2
         end
         s_new = s * sqrt(acc / denom)
@@ -283,12 +312,15 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
     n = length(y)
     p = size(X, 2)
     size(X, 1) == n || throw(ArgumentError("X must have $n rows (got $(size(X, 1)))"))
+    p >= 1 || throw(ArgumentError("X must have at least 1 column"))
     n > p || throw(ArgumentError("Need n > p (n=$n, p=$p)"))
     method in (:m, :mm) || throw(ArgumentError("method must be :m or :mm; got :$method"))
     psi in (:huber, :bisquare) ||
         throw(ArgumentError("psi must be :huber or :bisquare; got :$psi"))
     scale_update in (:mad, :proposal2) ||
         throw(ArgumentError("scale_update must be :mad or :proposal2; got :$scale_update"))
+    k === nothing || (isfinite(k) && k > 0) ||
+        throw(ArgumentError("tuning constant k must be finite and positive; got $k"))
 
     Xm = Matrix{T}(X); yv = Vector{T}(y)
     vn = something(varnames, [all(==(one(T)), @view Xm[:, j]) ? "(Intercept)" : "x$j"
@@ -344,7 +376,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
         s = _mad_scale(r)
         for it in 1:max_iter
             iters = it
-            s = scale_update == :proposal2 ? _prop2_scale(r, s, c, n, p) : _mad_scale(r)
+            s = scale_update == :proposal2 ? _prop2_scale(r, s, c, n, p, psi) : _mad_scale(r)
             u = r ./ s
             w = rwfun.(u)
             beta_new = _wls_beta(Xm, yv, w)
@@ -357,7 +389,7 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
             end
         end
         converged || _warn_nonconvergence("estimate_robust (:m)", iters, max_iter; metric=delta)
-        scale = scale_update == :proposal2 ? _prop2_scale(r, s, c, n, p) : _mad_scale(r)
+        scale = scale_update == :proposal2 ? _prop2_scale(r, s, c, n, p, psi) : _mad_scale(r)
         tuning = c
         u = r ./ scale
         if psi == :huber
@@ -376,12 +408,31 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
     fitted = Xm * beta
     resid = yv .- fitted
 
-    # Huber–Ronchetti sandwich: V = ŝ²·[mean(ψ²)] / [mean(ψ')]² · (X'X)⁻¹.
-    mean_psi2 = mean(abs2, psival)
+    # High-breakdown Huber–Ronchetti / Koller–Stahel sandwich covariance:
+    # V = ŝ² · (n/(n-p)) · κ_HR² · J⁻¹ M J⁻¹
+    # where M = Σ ψ(uᵢ)² xᵢxᵢ', J = Σ ψ'(uᵢ) xᵢxᵢ' (falling back to the SPD weighted bread
+    # (mean(ψ')/mean(w))·Σ wᵢ xᵢxᵢ' if redescending ψ' makes J indefinite), and
+    # κ_HR = 1 + (p/n)·Var(ψ')/mean(ψ')² (Huber 1981 eq. 7.6.9; Huber & Ronchetti 2009).
+    # Zero-weight leverage outliers contribute zero to both J and M (no breakdown collapse).
     mean_psip = mean(psip)
-    XtXinv = robust_inv(Symmetric(Xm' * Xm))
-    factor = mean_psip > eps(T) ? scale^2 * mean_psi2 / mean_psip^2 : T(NaN)
-    vcov_mat = Matrix{T}(factor .* XtXinv)
+    vcov_mat = if mean_psip > eps(T)
+        var_psip = sum(abs2, psip .- mean_psip) / T(n)
+        kappa_hr = one(T) + (T(p) / T(n)) * (var_psip / mean_psip^2)
+        M_mat = Matrix{T}(Symmetric((Xm .* (psival .^ 2))' * Xm))
+        J_raw = Matrix{T}(Symmetric((Xm .* psip)' * Xm))
+        ev_J = eigvals(Symmetric(J_raw))
+        J_use = if !isempty(ev_J) && minimum(ev_J) > T(1e-8) * max(maximum(ev_J), one(T))
+            J_raw
+        else
+            mean_w = max(mean(weights), eps(T))
+            (mean_psip / mean_w) .* Matrix{T}(Symmetric((Xm .* weights)' * Xm))
+        end
+        Jinv = Matrix{T}(robust_inv(Hermitian(J_use)))
+        V = (scale^2 * (T(n) / T(n - p)) * kappa_hr^2) .* (Jinv * M_mat * Jinv)
+        Matrix{T}(T(0.5) .* (V .+ V'))
+    else
+        fill(T(NaN), p, p)
+    end
 
     # Robust R² = 1 − Σρ(rᵢ/ŝ)/Σρ((yᵢ−median y)/ŝ).
     ymed = median(yv)
@@ -397,4 +448,9 @@ function estimate_robust(y::AbstractVector{T}, X::AbstractMatrix{T};
             "n_resample" => n_resample, "psi" => String(psi),
             "method" => String(method), "max_iter" => max_iter,
             "tol" => Float64(tol), "scale_update" => String(scale_update))))
+end
+
+# Float fallback: convert integer / mixed arrays to Float64
+function estimate_robust(y::AbstractVector, X::AbstractMatrix; kwargs...)
+    estimate_robust(Float64.(y), Float64.(X); kwargs...)
 end

@@ -1104,7 +1104,7 @@ Heckman (1979) sample-selection model for incidentally truncated data: the conti
 
 # Fields
 - `beta::Vector{T}` — outcome-equation coefficients (on `X`).
-- `vcov_beta::Matrix{T}` — covariance of `beta`. For `:twostep`, the Greene-corrected two-step
+- `vcov_beta::Matrix{T}` — covariance of `beta`. For `:two_step`, the Greene-corrected two-step
   covariance (generated-regressor + selection-induced heteroskedasticity); for `:mle`, the
   delta-method block of the observed-information inverse.
 - `outcome_names::Vector{String}` — outcome regressor names.
@@ -1116,15 +1116,15 @@ Heckman (1979) sample-selection model for incidentally truncated data: the conti
 - `lambda::T` — `rho * sigma`, the coefficient on the inverse-Mills ratio (two-step) or its
   MLE-implied value; the two-step `t`-test on `lambda` is the `H₀: no selection` test.
 - `rho_se::T`, `sigma_se::T`, `lambda_se::T` — standard errors of `(rho, sigma, lambda)`
-  (delta-method under `:mle`; the OLS/Greene SE of the Mills coefficient for `:twostep`, with
+  (delta-method under `:mle`; the OLS/Greene SE of the Mills coefficient for `:two_step`, with
   `rho_se`/`sigma_se` set to `NaN` because the two-step does not deliver them directly).
 - `mills::Vector{T}` — fitted inverse-Mills ratio `φ(z'γ̂)/Φ(z'γ̂)` for the selected observations.
-- `method::Symbol` — `:twostep` or `:mle`.
+- `method::Symbol` — `:two_step` or `:mle`.
 - `loglik::T`, `aic::T`, `bic::T` — bivariate-normal log-likelihood and information criteria
-  (`:mle`); for `:twostep` the profile log-likelihood evaluated at the two-step point estimates.
+  (`:mle`); for `:two_step` the profile log-likelihood evaluated at the two-step point estimates.
 - `n_selected::Int`, `n_total::Int` — selected-subsample and full-sample counts.
 - `y::Vector{T}`, `X::Matrix{T}` — outcome and outcome-regressors over the SELECTED subsample.
-- `converged::Bool` — optimizer convergence (`true` for `:twostep`).
+- `converged::Bool` — optimizer convergence (`true` for `:two_step`).
 - `depvar::String` — dependent variable name.
 
 See also [`estimate_heckman`](@ref).

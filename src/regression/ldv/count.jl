@@ -11,7 +11,7 @@ Poisson is fit by iteratively reweighted least squares on the canonical log link
 reported by default with the Gourieroux–Monfort–Trognon (1984) pseudo-ML sandwich, which
 is consistent for `β` whenever the conditional mean is correct — equidispersion is *not*
 required. NegBin2 (Cameron & Trivedi 1986) adds the quadratic variance `μ + αμ²` and is fit
-jointly in `(β, log α)`. `dispersion_test` implements the Cameron & Trivedi (1990) auxiliary
+jointly in `(β, log α)`. `test_dispersion` implements the Cameron & Trivedi (1990) auxiliary
 regression that discriminates between the two.
 
 Zero-inflated and hurdle variants are out of scope; neither is stubbed here.
@@ -216,28 +216,49 @@ end
 """
 NegBin2 log-likelihood in the `θ = 1/α` parameterization:
 `Σ[logΓ(y+θ) - logΓ(θ) - logΓ(y+1) + θ log(θ/(θ+μ)) + y log(μ/(θ+μ))]`.
-Written generically in the parameter type so `ForwardDiff` can differentiate it.
+For small `α < 1e-3`, switches to the cancellation-free form
+`Σ[Σ_{r=1}^{y-1} log(1+rα) - log(y!) + y(η - log(1+αμ)) - log(1+αμ)/α]`
+which is smooth down to `α = 0` (exact Poisson limit) and ForwardDiff-compatible.
 """
 function _nb2_loglik(beta::AbstractVector{S}, alpha::S, y::Vector{T}, X::Matrix{T},
                      off::Vector{T}) where {S,T<:AbstractFloat}
     n, k = size(X)
-    theta = one(S) / alpha
-    lgt = SpecialFunctions.loggamma(theta)
+    use_direct = alpha < S(1e-3)
+    theta = use_direct ? zero(S) : one(S) / alpha
+    lgt = use_direct ? zero(S) : SpecialFunctions.loggamma(theta)
     ll = zero(S)
     @inbounds for i in 1:n
         eta = S(off[i])
         for j in 1:k
             eta += X[i, j] * beta[j]
         end
-        # exp overflows above ~709; the fit is meaningless long before that, but the
-        # optimizer must not be handed an Inf while it probes.
         eta = min(eta, S(700))
         mu = exp(eta)
-        yi = S(y[i])
-        ll += SpecialFunctions.loggamma(yi + theta) - lgt -
-              SpecialFunctions.loggamma(yi + one(S)) +
-              theta * (log(theta) - log(theta + mu)) +
-              yi * (eta - log(theta + mu))
+        yi_f = y[i]
+        yi = S(yi_f)
+        lg_y1 = S(SpecialFunctions.loggamma(yi_f + one(T)))
+        if use_direct
+            yi_int = round(Int, yi_f)
+            gterm = zero(S)
+            if yi_int <= 2000
+                for r in 1:(yi_int - 1)
+                    gterm += log1p(S(r) * alpha)
+                end
+            else
+                th = one(S) / max(alpha, S(1e-12))
+                gterm = SpecialFunctions.loggamma(yi + th) -
+                        SpecialFunctions.loggamma(th) + yi * log(max(alpha, S(1e-12)))
+            end
+            am = alpha * mu
+            ratio = abs(am) < S(1e-4) ?
+                mu * (one(S) - am / S(2) + am^2 / S(3) - am^3 / S(4) + am^4 / S(5)) :
+                log1p(am) / alpha
+            ll += gterm - lg_y1 + yi * (eta - log1p(am)) - ratio
+        else
+            ll += SpecialFunctions.loggamma(yi + theta) - lgt - lg_y1 +
+                  theta * (log(theta) - log(theta + mu)) +
+                  yi * (eta - log(theta + mu))
+        end
     end
     ll
 end
@@ -273,7 +294,7 @@ function _irls_poisson(y::Vector{T}, X::Matrix{T}, off::Vector{T};
     eta = log.(mu)
     beta = zeros(T, k)
     w = Vector{T}(undef, n)
-    loglik_old = T(-Inf)
+    loglik_cur = T(-Inf)
     converged = false
     iter = 0
 
@@ -282,33 +303,70 @@ function _irls_poisson(y::Vector{T}, X::Matrix{T}, off::Vector{T};
         @inbounds for i in 1:n
             w[i] = max(mu[i], T(1e-10))
         end
-        z = (eta .- off) .+ (y .- mu) ./ w
-        W = Diagonal(w)
-        beta = robust_inv(X' * W * X) * (X' * W * z)
+        XtWX = Matrix{T}(Symmetric((X .* w)' * X))
+        XtWX_inv = Matrix{T}(robust_inv(Hermitian(XtWX)))
 
-        eta = X * beta .+ off
-        @inbounds for i in 1:n
-            eta[i] = min(eta[i], T(700))
-            mu[i] = max(exp(eta[i]), T(1e-300))
+        if it == 1
+            # Initial GLM working-response step from μ⁰ = y + 0.1
+            z = (eta .- off) .+ (y .- mu) ./ w
+            beta = XtWX_inv * (X' * (w .* z))
+            eta = X * beta .+ off
+            @inbounds for i in 1:n
+                eta[i] = min(eta[i], T(700))
+                mu[i] = max(exp(eta[i]), T(1e-300))
+            end
+            loglik_cur = _poisson_loglik(y, mu)
+            continue
         end
 
-        loglik_new = _poisson_loglik(y, mu)
-        if abs(loglik_new - loglik_old) < tol_T * (abs(loglik_old) + one(T))
-            loglik_old = loglik_new
-            converged = true
+        # Fisher scoring step with backtracking step-halving for monotone LL ascent
+        grad = X' * (y .- mu)
+        delta = XtWX_inv * grad
+        s = one(T)
+        beta_try = similar(beta)
+        eta_try = similar(eta)
+        mu_try = similar(mu)
+        ll_try = T(-Inf)
+        accepted = false
+        for _ in 1:25
+            @. beta_try = beta + s * delta
+            mul!(eta_try, X, beta_try)
+            @inbounds for i in 1:n
+                eta_try[i] = min(eta_try[i] + off[i], T(700))
+                mu_try[i] = max(exp(eta_try[i]), T(1e-300))
+            end
+            ll_try = _poisson_loglik(y, mu_try)
+            if isfinite(ll_try) && ll_try >= loglik_cur - T(1e-12) * (abs(loglik_cur) + one(T))
+                accepted = true
+                break
+            end
+            s *= T(0.5)
+        end
+
+        if accepted
+            ll_diff = abs(ll_try - loglik_cur)
+            beta .= beta_try
+            eta .= eta_try
+            mu .= mu_try
+            if ll_diff < tol_T * (abs(loglik_cur) + one(T))
+                loglik_cur = ll_try
+                converged = true
+                break
+            end
+            loglik_cur = ll_try
+        else
+            if maximum(abs, grad) <= T(1e-5) * max(one(T), T(n))
+                converged = true
+            end
             break
         end
-        loglik_old = loglik_new
     end
 
-    # Return the information weights evaluated AT β̂, not the working weights left over
-    # from the previous step. R's `summary.glm` reports the stale ones (it reuses the last
-    # IRLS QR), which shifts its standard errors by ~1e-6 relative at this tolerance.
     @inbounds for i in 1:n
         w[i] = max(mu[i], T(1e-10))
     end
 
-    (beta, mu, w, loglik_old, converged, iter)
+    (beta, mu, w, loglik_cur, converged, iter)
 end
 
 # Shared input handling for both estimators.
@@ -504,6 +562,7 @@ function estimate_negbin(y::AbstractVector{T}, X::AbstractMatrix{T};
                          tol::Real=default_abstol(T),
                          depvar::String="y") where {T<:AbstractFloat}
     yv, Xm, off, vn, n, k = _count_prepare(y, X, offset, exposure, varnames)
+    n > k + 1 || throw(ArgumentError("Need n > k + 1 (n=$n, k=$k; k+1 parameters including alpha)"))
     offv = off === nothing ? zeros(T, n) : off
 
     # ---- Starting values: Poisson β, Cameron–Trivedi moment α ----
@@ -521,16 +580,34 @@ function estimate_negbin(y::AbstractVector{T}, X::AbstractMatrix{T};
     converged = res.converged
     converged || _warn_nonconvergence("estimate_negbin", res.iterations, max_iter)
 
-    # Covariance in (β, log α), then delta to (β, α): ∂α/∂logα = α.
-    H = ForwardDiff.hessian(obj, p̂)
-    Vp = Matrix{T}(robust_inv(H))
-    J = Matrix{T}(I, k + 1, k + 1)
-    J[k+1, k+1] = alpha
-    V = Matrix{T}(Symmetric(J * Vp * J'))
-    alpha_se = sqrt(max(V[k+1, k+1], zero(T)))
-
     eta = Xm * beta .+ offv
     mu = exp.(min.(eta, T(700)))
+
+    # Covariance of (β, α): interior uses delta method from (β, log α); boundary α <= 1e-6
+    # evaluates the smooth direct (β, α) Hessian (falling back to exact expected Fisher info
+    # I(β, 0) = blkdiag(X'diag(μ)X, 0.5 Σ μ²) if the constrained boundary Hessian is not PD).
+    V = if alpha > T(1e-6)
+        H = ForwardDiff.hessian(obj, p̂)
+        Vp = Matrix{T}(robust_inv(H))
+        J = Matrix{T}(I, k + 1, k + 1)
+        J[k+1, k+1] = alpha
+        Matrix{T}(Symmetric(J * Vp * J'))
+    else
+        obj_ba = q -> -_nb2_loglik(@view(q[1:k]), q[k + 1], yv, Xm, offv)
+        H_ba = Matrix{T}(Symmetric(ForwardDiff.hessian(obj_ba, vcat(beta, alpha))))
+        ev_ba = eigvals(Symmetric(H_ba))
+        if !isempty(ev_ba) && minimum(ev_ba) > T(1e-8) * max(maximum(ev_ba), one(T))
+            Matrix{T}(Symmetric(robust_inv(Hermitian(H_ba))))
+        else
+            V_b = zeros(T, k + 1, k + 1)
+            V_b[1:k, 1:k] .= Matrix{T}(robust_inv(Hermitian(Matrix{T}(Symmetric((Xm .* mu)' * Xm)))))
+            info_a = T(0.5) * sum(abs2, mu)
+            V_b[k + 1, k + 1] = info_a > zero(T) ? one(T) / info_a : T(NaN)
+            V_b
+        end
+    end
+    alpha_se = sqrt(max(V[k+1, k+1], zero(T)))
+
     loglik_val = _nb2_loglik(beta, alpha, yv, Xm, offv)
 
     # ---- Null model: intercept-only NegBin2, same offset ----

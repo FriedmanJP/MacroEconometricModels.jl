@@ -14,25 +14,38 @@ OLS and WLS estimation for cross-sectional linear regression models.
 # =============================================================================
 
 """
-    _ols_f_test(beta, XtXinv, ssr, n, k) -> (f_stat, f_pval)
+    _ols_f_test(beta, XtXinv, ssr, n, k; X=nothing) -> (f_stat, f_pval)
 
-Joint significance F-test: H0: beta_2 = ... = beta_k = 0 (all slopes zero).
+Joint significance F-test: `H0: β_slopes = 0` (all non-constant regressors zero).
 
-Uses the Wald form: F = (R beta)' [R V R']^{-1} (R beta) / q,
-where R selects all non-intercept coefficients and q = k - 1.
+Uses the Wald form `F = (R β)' [R V R']⁻¹ (R β) / q`. When `X` is provided, any constant
+column (regardless of position) is excluded from `R`; if no constant column is present,
+all `k` regressors are tested jointly. Without `X`, defaults to columns `2:k`.
 """
 function _ols_f_test(beta::Vector{T}, XtXinv::Matrix{T},
-                     ssr::T, n::Int, k::Int) where {T<:AbstractFloat}
-    q = k - 1  # number of restrictions (all slopes = 0)
-    q < 1 && return (zero(T), one(T))  # intercept-only model
+                     ssr::T, n::Int, k::Int;
+                     X::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
+    slope_idx = if X !== nothing
+        idx = Int[]
+        for j in 1:k
+            col = @view X[:, j]
+            cmin, cmax = extrema(col)
+            scale_c = max(one(T), abs(cmin), abs(cmax))
+            if (cmax - cmin) > sqrt(eps(T)) * scale_c
+                push!(idx, j)
+            end
+        end
+        idx
+    else
+        collect(2:k)
+    end
+    q = length(slope_idx)
+    (q < 1 || n <= k) && return (zero(T), one(T))  # intercept-only or saturated model
 
-    # Classical F-test: F = (ESS/q) / (SSR/(n-k))
-    # where ESS = TSS - SSR, but we compute via Wald form for robustness
     sigma2 = ssr / T(n - k)
 
-    # Select slope coefficients (indices 2:k, assuming first is intercept)
-    R_beta = beta[2:k]
-    R_V_R = sigma2 .* XtXinv[2:k, 2:k]
+    R_beta = beta[slope_idx]
+    R_V_R = sigma2 .* XtXinv[slope_idx, slope_idx]
 
     f_stat = try
         dot(R_beta, robust_inv(R_V_R) * R_beta) / T(q)
@@ -43,7 +56,7 @@ function _ols_f_test(beta::Vector{T}, XtXinv::Matrix{T},
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
         df1 = q
         df2 = n - k
-        df2 > 0 ? T(1 - cdf(FDist(df1, df2), f_stat)) : one(T)
+        df2 > 0 ? T(ccdf(FDist(df1, df2), f_stat)) : one(T)
     else
         one(T)
     end
@@ -159,40 +172,62 @@ function estimate_reg(y::AbstractVector{T}, X::AbstractMatrix{T};
         "estimate_reg: all regressor columns are zero or linearly dependent.";
         cond=cond_est, collinear_vars=omitted_names))
 
-    # ---- Estimation on kept columns ----
+    # ---- Estimation on kept columns (pivoted QR avoids squaring κ(X)) ----
     method = weights === nothing ? :ols : :wls
     X_red = Xm[:, keep_idx]
+    wv = weights === nothing ? nothing : Vector{T}(weights)
+    sqrtW = wv === nothing ? nothing : Diagonal(sqrt.(wv))
+    X_work = method == :wls ? Matrix{T}(sqrtW * X_red) : X_red
+    y_work = method == :wls ? Vector{T}(sqrtW * yv) : yv
 
-    if method == :wls
-        sqrtW = Diagonal(sqrt.(Vector{T}(weights)))
-        Xw_red = sqrtW * X_red
-        yw = sqrtW * yv
-        XtXinv_red = robust_inv(Xw_red' * Xw_red)
-        beta_red = XtXinv_red * (Xw_red' * yw)
+    F_qr = qr(X_work, ColumnNorm())
+    beta_red = Vector{T}(F_qr \ y_work)
+    R_mat = Matrix{T}(F_qr.R)
+    invp = invperm(F_qr.p)
+    r_diag = abs.(diag(R_mat))
+    r_max = maximum(r_diag; init=zero(T))
+    r_min = minimum(r_diag; init=zero(T))
+    XtXinv_red = if r_max > zero(T) && r_min > eps(T) * T(max(n, k_eff)) * r_max
+        Rinv = inv(UpperTriangular(R_mat))
+        Minv = Rinv * Rinv'
+        Minv = Minv[invp, invp]
+        T(0.5) .* (Minv .+ Minv')
     else
-        XtXinv_red = robust_inv(X_red' * X_red)
-        beta_red = XtXinv_red * (X_red' * yv)
+        Matrix{T}(robust_inv(Symmetric(X_work' * X_work)))
     end
 
     # ---- Residuals and fitted values ----
     fitted_vals = Vector{T}(X_red * beta_red)
     resid = yv .- fitted_vals
 
-    # ---- Fit statistics (exact reduced DoF k_eff) ----
-    ssr = dot(resid, resid)
-    y_bar = mean(y)
-    tss = sum((yi - y_bar)^2 for yi in y)
-    tss = max(tss, T(1e-300))  # avoid division by zero for constant y
+    # ---- Fit statistics (exact reduced DoF k_eff; weighted & scale-invariant for WLS) ----
+    if method == :wls
+        resid_w = sqrtW * resid
+        ssr = dot(resid_w, resid_w)
+        y_bar_w = dot(wv, yv) / sum(wv)
+        tss = sum(wv[i] * (yv[i] - y_bar_w)^2 for i in 1:n)
+        tss = max(tss, T(1e-300))
+    else
+        ssr = dot(resid, resid)
+        y_bar = mean(yv)
+        tss = sum((yi - y_bar)^2 for yi in yv)
+        tss = max(tss, T(1e-300))  # avoid division by zero for constant y
+    end
 
     r2_val = one(T) - ssr / tss
     adj_r2_val = one(T) - (one(T) - r2_val) * T(n - 1) / T(n - k_eff)
 
     # ---- F-test ----
-    f_stat, f_pval = _ols_f_test(beta_red, XtXinv_red, ssr, n, k_eff)
+    f_stat, f_pval = _ols_f_test(beta_red, XtXinv_red, ssr, n, k_eff; X=X_red)
 
     # ---- Log-likelihood, AIC, BIC ----
-    sigma2_ml = ssr / T(n)
+    # For WLS with Var(e_i) = σ² / w_i, the exact Gaussian log-likelihood adds ½ Σ log(w_i),
+    # which is invariant to scaling all weights w -> c*w and collapses to OLS when w ≡ c.
+    sigma2_ml = max(ssr / T(n), floatmin(T))
     loglik = -T(n) / 2 * log(T(2) * T(pi)) - T(n) / 2 * log(sigma2_ml) - T(n) / 2
+    if method == :wls
+        loglik += T(0.5) * sum(log, wv)
+    end
     aic_val = -2 * loglik + 2 * T(k_eff + 1)   # +1 for sigma^2
     bic_val = -2 * loglik + log(T(n)) * T(k_eff + 1)
 
@@ -202,7 +237,7 @@ function estimate_reg(y::AbstractVector{T}, X::AbstractMatrix{T};
     # _reg_vcov automatically carries the weights into every branch.
     if method == :wls
         resid_t = sqrtW * resid
-        vcov_red = _reg_vcov(Xw_red, resid_t, cov_type, XtXinv_red; clusters=clusters, coords=coords, cutoff=cutoff,
+        vcov_red = _reg_vcov(X_work, resid_t, cov_type, XtXinv_red; clusters=clusters, coords=coords, cutoff=cutoff,
                              conley_kernel=conley_kernel, conley_metric=conley_metric,
                              time=time, time_cutoff=time_cutoff, conley_psd=conley_psd)
     else

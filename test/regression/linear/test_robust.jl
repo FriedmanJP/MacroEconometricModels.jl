@@ -223,6 +223,50 @@ const CLEAN17_OLS = [-37.6524589008, 0.7976855601, 0.5773404574, -0.0670601769]
         @test_throws ArgumentError estimate_robust(y, X; scale_update=:bad)
         @test_throws ArgumentError estimate_robust(y[1:3], X)          # n ≤ p
         @test_throws ArgumentError estimate_robust(y, X; varnames=["a", "b"])
+        @test_throws ArgumentError estimate_robust(y, X; k=0.0)
+        @test_throws ArgumentError estimate_robust(y, X; k=-1.0)
+    end
+
+    # ---- Wave 7A: RL-H3 (high-breakdown SEs) & RL-M10 (bisquare Proposal-2, Int fallback) ----
+    @testset "RL-H3 & RL-M10: MM leverage outlier SE breakdown immunity & bisquare Proposal-2" begin
+        rng = Xoshiro(11041)
+        n_r = 200
+        x_clean = randn(rng, n_r)
+        X_clean = hcat(ones(n_r), x_clean)
+        y_clean = 1.0 .+ 2.0 .* x_clean .+ 0.5 .* randn(rng, n_r)
+
+        m_clean = estimate_robust(y_clean, X_clean; method=:mm, rng=Xoshiro(11042))
+        se_clean = StatsAPI.stderror(m_clean)
+
+        # Inject a single extreme high-leverage outlier (previously collapsed SE 116.8×!)
+        X_out = copy(X_clean); y_out = copy(y_clean)
+        X_out[1, 2] = 1000.0
+        y_out[1] = -10_000.0
+        m_out = estimate_robust(y_out, X_out; method=:mm, rng=Xoshiro(11042))
+        se_out = StatsAPI.stderror(m_out)
+
+        @test m_out.weights[1] == 0.0
+        @test isapprox(m_out.beta, m_clean.beta; atol=0.05)
+        @test all(isfinite, se_out)
+        # SE must stay close to clean-data SE (NO 116.8× collapse!)
+        @test 0.7 < se_out[2] / se_clean[2] < 1.4
+        @test 0.7 < se_out[1] / se_clean[1] < 1.4
+
+        # Stackloss Huber-M SE includes n/(n-p) and κ_HR² finite-sample adjustments
+        m_sl = estimate_robust(y, X; psi=:huber, method=:m, varnames=vn)
+        se_sl = StatsAPI.stderror(m_sl)
+        @test all(isfinite, se_sl) && all(>(0.0), se_sl)
+        # Larger than the old unadjusted scale * sqrt(mean(ψ²))/mean(ψ') * sqrt(diag((X'X)⁻¹))
+        @test se_sl[2] > 0.08
+
+        # Bisquare + Proposal-2 scale update uses _kappa_bisq (differs from Huber kappa)
+        m_bp2 = estimate_robust(y, X; psi=:bisquare, method=:m, scale_update=:proposal2)
+        @test m_bp2.converged && isfinite(m_bp2.scale) && m_bp2.scale > 0.0
+
+        # Integer input auto-converts via Float64 fallback
+        yi = round.(Int, y); Xi = round.(Int, X)
+        m_int = estimate_robust(yi, Xi; psi=:huber, method=:m)
+        @test m_int isa RobustRegModel{Float64}
     end
 end
 
@@ -391,5 +435,20 @@ end
         @test_throws ArgumentError conley_se(m; coords=coords, cutoff=100.0, time=[1, 2])
         @test_throws ArgumentError estimate_reg(y, X; cov_type=:conley)          # coords missing
         @test_throws ArgumentError estimate_reg(y, X; cov_type=:bogus)
+    end
+
+    @testset "RL-M8: Conley cutoff=0 strict HC0 on co-located points & WLS support" begin
+        # Co-located points (distance = 0 for i != j): cutoff = 0 must STILL reduce to exact HC0
+        coords_dup = copy(coords)
+        coords_dup[2, :] .= coords_dup[1, :]
+        coords_dup[3, :] .= coords_dup[1, :]
+        c_dup = conley_se(m; coords=coords_dup, cutoff=0.0, psd=false)
+        @test c_dup.vcov ≈ m.vcov_mat atol=1e-12
+
+        # WLS conley_se at cutoff=0 must match WLS HC0 (honors weights!)
+        w_sp = 0.5 .+ abs.(X[:, 2])
+        m_wls = estimate_reg(y, X; weights=w_sp, cov_type=:hc0)
+        c_wls = conley_se(m_wls; coords=coords, cutoff=0.0, psd=false)
+        @test c_wls.vcov ≈ m_wls.vcov_mat atol=1e-12
     end
 end

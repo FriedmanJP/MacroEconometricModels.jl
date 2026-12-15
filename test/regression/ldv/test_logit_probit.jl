@@ -397,7 +397,7 @@ using LinearAlgebra, Statistics, Random, Distributions, DataFrames
                 m_ct = estimate_logit(y, X; cov_type = ct)
                 V_old = MacroEconometricModels._reg_vcov(X, score_resid, ct, Matrix(info_inv))
                 V_new = MacroEconometricModels._reg_vcov(X, score_resid, ct, Matrix(info_inv); weights = w)
-                @test m_ct.vcov_mat ≈ V_new rtol = 1e-2
+                @test m_ct.vcov_mat ≈ V_new rtol = 1e-10
                 @test norm(m_ct.vcov_mat - V_new) < norm(m_ct.vcov_mat - V_old)
             end
 
@@ -606,6 +606,36 @@ using LinearAlgebra, Statistics, Random, Distributions, DataFrames
                 @test !isempty(strip(sprint(show, m_log)))
             end
         end
+    end
+
+    @testset "RL-M9, RL-H12, RL-M16: IRLS weight sync, line search, & separation specificity" begin
+        rng = Xoshiro(11052)
+        n = 300
+        X = hcat(ones(n), randn(rng, n, 2))
+        y = Float64.(rand(rng, n) .< 1.0 ./ (1.0 .+ exp.(-(0.2 .+ 1.0 .* X[:, 2] .- 0.6 .* X[:, 3]))))
+
+        # RL-M9: Even at loose tol=1e-4, vcov(m) uses exact weights at final beta (not stale!)
+        m_loose = estimate_logit(y, X; cov_type=:ols, tol=1e-4)
+        mu_f = 1.0 ./ (1.0 .+ exp.(-(X * coef(m_loose))))
+        w_f = mu_f .* (1.0 .- mu_f)
+        V_exact = inv(X' * Diagonal(w_f) * X)
+        @test vcov(m_loose) ≈ V_exact rtol=1e-10
+
+        # Non-converged max_iter=1 also returns synchronized fitted & loglik for final beta
+        m_nc = @test_logs (:warn, r"did not converge") estimate_logit(y, X; max_iter=1)
+        eta_nc = X * coef(m_nc)
+        @test m_nc.fitted ≈ 1.0 ./ (1.0 .+ exp.(-eta_nc)) atol=1e-10
+
+        # RL-M16: Strong-signal well-identified probit with tail |η| > 5.5 emits NO false separation @warn
+        rng = Xoshiro(11053)
+        np = 500
+        xp = randn(rng, np)
+        xp[1] = 3.2   # ensures |η| > 6 at true beta=[0, 2] while bulk has clear overlap!
+        Xp = hcat(ones(np), xp)
+        yp = Float64.(rand(rng, np) .< Distributions.cdf.(Distributions.Normal(), Xp * [0.0, 2.0]))
+        mp_strong = @test_logs min_level=Test.Logging.Warn estimate_probit(yp, Xp)
+        @test mp_strong.converged
+        @test isapprox(coef(mp_strong)[2], 2.0; atol=0.4)
     end
 
 end

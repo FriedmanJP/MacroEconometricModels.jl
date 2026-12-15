@@ -192,4 +192,73 @@ end
         @test eltype(m.beta) == Float32
         @test m.kappa_hat >= 1.0f0
     end
+
+    @testset "RL-H1: Kleibergen-Paap rk Wald F (rank-1 2-endog & HC2/HC3)" begin
+        rng = Xoshiro(11034)
+        n_kp = 600
+        z1 = randn(rng, n_kp); z2 = randn(rng, n_kp)
+        v1 = randn(rng, n_kp); v2 = randn(rng, n_kp)
+        # Rank-1 first stage: both endogenous variables load on (z1 + z2) only!
+        x1 = z1 .+ z2 .+ v1
+        x2 = 2.0 .* z1 .+ 2.0 .* z2 .+ v2
+        y_kp = 1.0 .+ x1 .- 0.5 .* x2 .+ 0.4 .* (v1 .+ v2) .+ randn(rng, n_kp)
+        X_kp = hcat(ones(n_kp), x1, x2)
+        Z_kp = hcat(ones(n_kp), z1, z2)
+        m_r1 = estimate_iv(y_kp, X_kp, Z_kp; endogenous=[2, 3], cov_type=:hc1)
+        @test m_r1.kleibergen_paap_f < 5.0
+        @test isapprox(m_r1.kleibergen_paap_f, m_r1.cragg_donald_f; atol=0.75)
+
+        # Full-rank 2-endog first stage: KP F is strongly > 20
+        x1_s = 1.0 .* z1 .+ v1
+        x2_s = 1.0 .* z2 .+ v2
+        X_s = hcat(ones(n_kp), x1_s, x2_s)
+        m_fr = estimate_iv(y_kp, X_s, Z_kp; endogenous=[2, 3], cov_type=:hc1)
+        @test m_fr.kleibergen_paap_f > 20.0
+
+        # HC0 / HC2 / HC3 leverage distinction (strict ordering: hc3 < hc2 < hc0)
+        kp0 = MacroEconometricModels._kleibergen_paap_f(X_s, Z_kp, [2, 3]; cov_type=:hc0)
+        kp2 = MacroEconometricModels._kleibergen_paap_f(X_s, Z_kp, [2, 3]; cov_type=:hc2)
+        kp3 = MacroEconometricModels._kleibergen_paap_f(X_s, Z_kp, [2, 3]; cov_type=:hc3)
+        @test kp3 < kp2 < kp0
+    end
+
+    @testset "RL-H5: LIML HC2/HC3 non-explosion & exact generic k-class OLS VCV" begin
+        # 1. LIML HC2/HC3 must never explode (previously exploded 8.2e9x when κ̂ > 1)
+        m_hc0 = estimate_iv(y, X, Z; endogenous=endog, method=:liml, cov_type=:hc0)
+        m_hc2 = estimate_iv(y, X, Z; endogenous=endog, method=:liml, cov_type=:hc2)
+        m_hc3 = estimate_iv(y, X, Z; endogenous=endog, method=:liml, cov_type=:hc3)
+        se0 = stderror(m_hc0); se2 = stderror(m_hc2); se3 = stderror(m_hc3)
+        @test all(isfinite, se2) && all(isfinite, se3)
+        @test all(se3 .>= se2) && all(se2 .>= se0)
+        @test all(se3 .< 2.0 .* se0)
+
+        # Also test weak-instrument LIML where κ̂ is well above 1
+        rng = Xoshiro(11035)
+        nw = 200
+        zw = randn(rng, nw, 4)
+        vw = randn(rng, nw)
+        xw = 0.08 .* zw[:, 1] .+ vw
+        yw = 1.0 .+ 1.5 .* xw .+ 0.7 .* vw .+ randn(rng, nw)
+        Xw = hcat(ones(nw), xw); Zw = hcat(ones(nw), zw)
+        mw0 = MacroEconometricModels._suppress_warnings() do
+            estimate_iv(yw, Xw, Zw; endogenous=[2], method=:liml, cov_type=:hc0)
+        end
+        mw3 = MacroEconometricModels._suppress_warnings() do
+            estimate_iv(yw, Xw, Zw; endogenous=[2], method=:liml, cov_type=:hc3)
+        end
+        @test all(isfinite, stderror(mw3))
+        @test all(stderror(mw3) .< 5.0 .* stderror(mw0))
+
+        # 2. Generic k-class (k = 0.5, cov_type = :ols) matches exact σ² A⁻¹(W'W)A⁻¹
+        kv = 0.5
+        mk = estimate_iv(y, X, Z; endogenous=endog, method=:kclass, k=kv, cov_type=:ols)
+        P_Z = Z * (Z' * Z \ Z')
+        W_k = (1.0 - kv) .* X .+ kv .* (P_Z * X)
+        A_k = X' * W_k
+        Ainv = inv(A_k)
+        s2_k = dot(residuals(mk), residuals(mk)) / length(y)
+        V_exact = s2_k .* (Ainv * (W_k' * W_k) * Ainv)
+        @test mk.vcov_mat ≈ V_exact atol=1e-10
+        @test !isapprox(mk.vcov_mat, s2_k .* Ainv; rtol=1e-3)
+    end
 end

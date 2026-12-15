@@ -277,4 +277,50 @@ const TSLS_OI_SE  = [30.985759302, 0.015573021, 0.023105637, 7.356168244, 0.0144
             eqs_w, Z_w; eqnames=["eq1", "eq2"])
         @test length(m3_w.betas) == 2
     end
+
+    @testset "RL-C2: 3SLS instruments=:perequation consistency under Z1 != Z2 & Σ12 != 0" begin
+        rng = Random.Xoshiro(11038)
+        Tn = 10_000
+        z1 = randn(rng, Tn); z2 = randn(rng, Tn); z3 = randn(rng, Tn)
+        e1 = randn(rng, Tn)
+        e2 = 0.8 .* e1 .+ 0.6 .* randn(rng, Tn)   # strong cross-equation error correlation
+        # x2 correlates with z1 (excluded from eq2's instruments Z2!) -> naive P_{Z1}X1'Sinv P_{Z2}X2 was inconsistent
+        x1 = 0.7 .* z1 .+ 0.5 .* z2 .+ 0.6 .* e1
+        x2 = 0.6 .* z1 .+ 0.8 .* z3 .+ 0.6 .* e2
+        y1_s = 1.0 .+ 2.0 .* x1 .+ e1
+        y2_s = -1.0 .+ 3.0 .* x2 .+ e2
+        X1_s = hcat(ones(Tn), x1); X2_s = hcat(ones(Tn), x2)
+        Z1_s = hcat(ones(Tn), z1, z2)             # overidentified eq1
+        Z2_s = hcat(ones(Tn), z3)                 # just-identified eq2, Z2 != Z1
+        m_pe = estimate_3sls([(y1_s, X1_s), (y2_s, X2_s)], [Z1_s, Z2_s];
+                             instruments=:perequation)
+        @test isapprox(m_pe.betas[1], [1.0, 2.0]; atol=0.06)
+        @test isapprox(m_pe.betas[2], [-1.0, 3.0]; atol=0.06)
+        @test all(isfinite, vcat(m_pe.ses...))
+        @test all(>(0.0), vcat(m_pe.ses...))
+    end
+
+    @testset "RL-C6: Restricted SUR updates Sigma & concentrated loglik (LR > 0)" begin
+        # Violated restriction: force both firms' capital slopes to 0
+        R_bad = Float64[0 0 1 0 0 0; 0 0 0 0 0 1]
+        r_bad = [0.0, 0.0]
+
+        # 1. Iterated SUR (exact restricted vs unrestricted Gaussian MLE): LR = 2*(ll_u - ll_r) > 0 strictly
+        mu_i = estimate_sur(grunfeld_eqs(); iterate=true, tol=1e-10, max_iter=500)
+        mr_i = estimate_sur(grunfeld_eqs(); iterate=true, tol=1e-10, max_iter=500,
+                            restrict=(R_bad, r_bad))
+        @test mr_i.restricted
+        @test R_bad * vcat(mr_i.betas...) ≈ r_bad atol=1e-8
+        @test !isapprox(mr_i.Sigma, mu_i.Sigma; atol=1.0)
+        @test mr_i.det_sigma > mu_i.det_sigma
+        lr_iter = 2.0 * (mu_i.loglik - mr_i.loglik)
+        @test lr_iter > 1.0
+
+        # 2. One-step restricted SUR also updates Sigma & loglik from restricted residuals
+        mu_1 = estimate_sur(grunfeld_eqs())
+        mr_1 = estimate_sur(grunfeld_eqs(); restrict=(R_bad, r_bad))
+        @test !isapprox(mr_1.Sigma, mu_1.Sigma; atol=1.0)
+        @test mr_1.det_sigma > mu_1.det_sigma
+        @test 2.0 * (mu_1.loglik - mr_1.loglik) > 1.0
+    end
 end

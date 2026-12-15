@@ -110,47 +110,102 @@ end
 """
     _kleibergen_paap_f(X, Z, endogenous; cov_type=:hc1, df_absorb=0) -> T
 
-Kleibergen-Paap (2006) rk Wald F: the heteroskedasticity-robust weak-instrument F. For a single
-endogenous regressor this is exactly the HC-robust first-stage F (reduces to Cragg-Donald under
-homoskedasticity); with several endogenous regressors the per-regressor minimum robust F is
-reported. Returns `NaN` if under-identified.
+Kleibergen-Paap (2006) rk Wald F: the heteroskedasticity-robust weak-instrument rank F
+statistic (`widstat` in Stata `ivreg2`). Tests `H0: rank(Π) = k_endog - 1` jointly across
+all endogenous regressors via the canonical SVD of `Θ̂ = Π̂ Σ̂_V^{-1/2}` and the robust
+variance of `vec(U_2' Θ̂ V_2)` with exact `:hc0`, `:hc1`, `:hc2`, or `:hc3` weights.
+Reduces identically to Cragg-Donald F under homoskedasticity (for any `k_endog >= 1`) and
+to the robust first-stage F when `k_endog == 1`. Returns `NaN` if under-identified.
 
 `df_absorb` counts fixed effects partialled out before the call and enters both the
-identification check and the `:hc1` small-sample factor (`xtivreg2, fe` convention).
+identification check and the `:hc1`/`:hc2`/`:hc3` finite-sample factors (`xtivreg2, fe`).
 """
 function _kleibergen_paap_f(X::Matrix{T}, Z::Matrix{T}, endogenous::Vector{Int};
                             cov_type::Symbol=:hc1,
                             df_absorb::Int=0) where {T<:AbstractFloat}
     n, m = size(Z); k = size(X, 2)
-    length(endogenous) == 0 && return T(NaN)
+    k_endog = length(endogenous)
+    k_endog == 0 && return T(NaN)
     incl = setdiff(1:k, endogenous)
     W = X[:, incl]
     q = m - length(incl); df2 = n - m - df_absorb
-    (q <= 0 || df2 <= 0) && return T(NaN)
+    (q < k_endog || df2 <= 0) && return T(NaN)
 
     Zt = _partial_out(Z, W)
-    U, S, _ = svd(Zt)
-    tol = maximum(S) * n * eps(T)
-    r = count(>(tol), S)
-    r == 0 && return T(NaN)
-    Zb = Matrix{T}(U[:, 1:r])                        # orthonormal basis of excluded space
-    f_min = T(Inf)
-    for j in endogenous
-        xt = _partial_out(X[:, j], W)                # M_W · x_j
-        gamma = Zb' * xt                             # Zb'Zb = I ⇒ OLS coefs
-        ehat = xt .- Zb * gamma
-        Vg = zeros(T, r, r)                           # robust cov: Σ_i Zb_i ê_i² Zb_iᵀ
-        @inbounds for i in 1:n
-            w2 = ehat[i]^2
-            for a in 1:r, b in 1:r
-                Vg[a, b] += Zb[i, a] * Zb[i, b] * w2
+    Uz, Sz, _ = svd(Zt)
+    tol_z = maximum(Sz; init=zero(T)) * n * eps(T)
+    r = count(>(tol_z), Sz)
+    r < k_endog && return T(NaN)
+    Zb = Matrix{T}(Uz[:, 1:r])                       # n × r orthonormal excluded basis
+
+    Xt = _partial_out(X[:, endogenous], W)           # n × k_endog
+    Pi = Zb' * Xt                                    # r × k_endog (Zb'Zb = I)
+    Vhat = Xt .- Zb * Pi                             # n × k_endog first-stage residuals
+    Sigma_V = Matrix{T}((Vhat' * Vhat) ./ T(df2))    # k_endog × k_endog
+
+    L_V = safe_cholesky(Sigma_V; silent=true)
+    L_V_inv = Matrix{T}(inv(LowerTriangular(L_V)))
+    Theta = Pi * L_V_inv'                            # r × k_endog canonical matrix
+
+    # Full SVD: U is r × r, S has length k_endog, Vt is k_endog × k_endog
+    F_svd = svd(Theta; full=true)
+    U2 = Matrix{T}(F_svd.U[:, k_endog:r])            # r × (r - k_endog + 1)
+    V2 = Vector{T}(F_svd.Vt[k_endog, :])             # k_endog
+    dim_q = r - k_endog + 1
+
+    lambda_q = U2' * (Theta * V2)                    # length dim_q
+    d_vec = L_V_inv' * V2                            # k_endog; d' Σ_V d = 1
+    u_vec = Vhat * d_vec                             # length n projected residuals
+
+    # Precompute first-stage leverage h_i = (P_W)_ii + ||Zb_i||^2 (+ absorbed FE share)
+    h_vec = if cov_type == :hc2 || cov_type == :hc3
+        h_w = zeros(T, n)
+        if !isempty(incl)
+            Uw, Sw, _ = svd(W)
+            tol_w = maximum(Sw; init=zero(T)) * n * eps(T)
+            rw = count(>(tol_w), Sw)
+            @inbounds for i in 1:n
+                acc = zero(T)
+                for c in 1:rw
+                    acc += Uw[i, c]^2
+                end
+                h_w[i] = acc
             end
         end
-        cov_type == :hc1 && (Vg .*= T(n) / T(df2))
-        wald = dot(gamma, robust_inv(Symmetric(Vg)) * gamma)
-        f_min = min(f_min, wald / T(r))
+        fe_share = df_absorb > 0 ? T(df_absorb) / T(n) : zero(T)
+        hv = Vector{T}(undef, n)
+        @inbounds for i in 1:n
+            acc_z = zero(T)
+            for c in 1:r
+                acc_z += Zb[i, c]^2
+            end
+            hv[i] = clamp(h_w[i] + acc_z + fe_share, zero(T), one(T) - T(1e-10))
+        end
+        hv
+    else
+        nothing
     end
-    f_min
+
+    # Zb_U2 = Zb * U2 (n × dim_q): score vectors a_i = U2' Zb_i
+    Zb_U2 = Zb * U2
+    Omega = zeros(T, dim_q, dim_q)
+    @inbounds for i in 1:n
+        ui2 = u_vec[i]^2
+        wi = if cov_type == :hc2
+            ui2 / (one(T) - h_vec[i])
+        elseif cov_type == :hc3
+            ui2 / (one(T) - h_vec[i])^2
+        else
+            ui2
+        end
+        for a in 1:dim_q, b in 1:dim_q
+            Omega[a, b] += Zb_U2[i, a] * Zb_U2[i, b] * wi
+        end
+    end
+    cov_type == :hc1 && (Omega .*= T(n) / T(df2))
+    Omega = T(0.5) .* (Omega .+ Omega')
+    rk = dot(lambda_q, robust_inv(Symmetric(Omega)) * lambda_q)
+    rk / T(r)
 end
 
 # Stock & Yogo (2005) Table 5.2 — 10% maximal-size 2SLS critical values, one endogenous
@@ -182,7 +237,9 @@ no overidentifying restrictions).
 - Hansen, L. P. (1982). *Econometrica* 50(4), 1029-1054.
 """
 function _sargan_test(resid::Vector{T}, Z::Matrix{T},
-                      k_endog::Int, k_regressors::Int, cov_type::Symbol) where {T<:AbstractFloat}
+                      k_endog::Int, k_regressors::Int, cov_type::Symbol;
+                      y::Union{Nothing,Vector{T}}=nothing,
+                      X::Union{Nothing,Matrix{T}}=nothing) where {T<:AbstractFloat}
     n, m = size(Z)
 
     # Degrees of freedom = number of overidentifying restrictions = m - k
@@ -197,15 +254,25 @@ function _sargan_test(resid::Vector{T}, Z::Matrix{T},
         sigma2 = dot(resid, resid) / T(n)
         dot(resid, P_Z_e) / sigma2
     else
-        # Robust Hansen J (HC0 moment-covariance meat, standard 2SLS/IV convention):
-        # J = g' Ω̂⁻¹ g,  g = Z'e (length m),  Ω̂ = Σᵢ eᵢ² ZᵢZᵢ' = Z' diag(e²) Z.
-        # No n/(n−m) or hc1 scaling — the small-sample factors cancel in N·ḡ'Ŵ⁻¹ḡ.
-        g = Z' * resid
+        # Robust Hansen (1982) J via 2-step efficient GMM:
+        # Step 1: Ω̂ = Σᵢ eᵢ² ZᵢZᵢ' = Z' diag(e²) Z from consistent 1st-step (2SLS) residuals
+        # Step 2: β̂_gmm = (X'Z Ω̂⁻¹ Z'X)⁻¹ X'Z Ω̂⁻¹ Z'y,  J = g(β̂_gmm)' Ω̂⁻¹ g(β̂_gmm) ~ χ²(m - k)
         S = Z' * Diagonal(resid .^ 2) * Z
-        dot(g, robust_inv(S) * g)
+        W = Matrix{T}(robust_inv(Symmetric(S)))
+        if y !== nothing && X !== nothing
+            ZtX = Z' * X
+            Zty = Z' * y
+            beta_gmm = robust_inv(Symmetric(ZtX' * W * ZtX)) * (ZtX' * (W * Zty))
+            resid_gmm = y .- X * beta_gmm
+            g = Z' * resid_gmm
+            max(dot(g, W * g), zero(T))
+        else
+            g = Z' * resid
+            max(dot(g, W * g), zero(T))
+        end
     end
 
-    j_pval = T(1 - cdf(Chisq(dof_sargan), max(j_stat, zero(T))))
+    j_pval = T(ccdf(Chisq(dof_sargan), max(j_stat, zero(T))))
     (j_stat, j_pval)
 end
 
@@ -463,7 +530,7 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
     adj_r2_val = one(T) - (one(T) - r2_val) * T(n - 1) / T(n - k_eff)
 
     # ---- F-test (using the k-class point estimates) ----
-    f_stat, f_pval = _ols_f_test(beta_red, bread_inv, ssr, n, k_eff)
+    f_stat, f_pval = _ols_f_test(beta_red, bread_inv, ssr, n, k_eff; X=X_use)
 
     # ---- Log-likelihood, AIC, BIC ----
     sigma2_ml = ssr / T(n)
@@ -474,9 +541,21 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
     # ---- Covariance matrix ----
     if cov_type == :ols
         sigma2 = is_kclass ? ssr / T(n) : ssr / T(n - k_eff)
-        vcov_red = sigma2 .* bread_inv
+        if method == :kclass
+            # General k-class homoskedastic variance: σ² A⁻¹ (W'W) A⁻¹,
+            # where A = X'(I - k M_Z)X and W = (I - k M_Z)X.
+            vcov_red = sigma2 .* (bread_inv * (vcov_design' * vcov_design) * bread_inv)
+        else
+            vcov_red = sigma2 .* bread_inv
+        end
     else
-        vcov_red = _reg_vcov(vcov_design, resid, cov_type, bread_inv)
+        hd = if is_kclass && (cov_type == :hc2 || cov_type == :hc3)
+            WtWinv = Matrix{T}(robust_inv(Symmetric(vcov_design' * vcov_design)))
+            _hat_diag(vcov_design, WtWinv)
+        else
+            nothing
+        end
+        vcov_red = _reg_vcov(vcov_design, resid, cov_type, bread_inv; hat_diag=hd)
     end
 
     beta = zeros(T, k)
@@ -501,7 +580,8 @@ function estimate_iv(y::AbstractVector{T}, X::AbstractMatrix{T},
     sy_val = sy === nothing ? nothing : T(sy)
 
     # ---- Diagnostics: Sargan-Hansen test ----
-    sargan_s, sargan_p = _sargan_test(resid, Zm_use, length(endog_eff), k_eff, cov_type)
+    sargan_s, sargan_p = _sargan_test(resid, Zm_use, length(endog_eff), k_eff, cov_type;
+                                      y=yv, X=X_use)
 
     RegModel{T}(
         yv, Xm, beta, vcov_mat,

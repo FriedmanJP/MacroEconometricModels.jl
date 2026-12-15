@@ -54,7 +54,7 @@ end
 Cluster-robust (Arellano 1987) covariance estimator.
 
 V = (X'X)^{-1} B (X'X)^{-1}, where B = sum_g (X_g' e_g)(X_g' e_g)'.
-Includes the standard G/(G-1) * n/(n-k) finite-sample correction.
+Includes the standard G/(G-1) * (n-1)/(n-k) finite-sample correction.
 
 # Arguments
 - `X::Matrix{T}` — regressor matrix (n x k)
@@ -126,6 +126,7 @@ function _reg_vcov(X::Matrix{T}, resid::Vector{T}, cov_type::Symbol,
                    XtXinv::Matrix{T};
                    clusters::Union{Nothing,AbstractVector}=nothing,
                    weights::Union{Nothing,Vector{T}}=nothing,
+                   hat_diag::Union{Nothing,Vector{T}}=nothing,
                    coords::Union{Nothing,AbstractMatrix}=nothing,
                    cutoff::Real=0.0, conley_kernel::Symbol=:bartlett,
                    conley_metric::Symbol=:euclidean,
@@ -158,7 +159,11 @@ function _reg_vcov(X::Matrix{T}, resid::Vector{T}, cov_type::Symbol,
                             ":conley; got :$cov_type"))
 
     # Compute leverage if needed
-    h = (cov_type == :hc2 || cov_type == :hc3) ? _hat_diag(X, XtXinv; weights=weights) : nothing
+    h = if cov_type == :hc2 || cov_type == :hc3
+        hat_diag !== nothing ? hat_diag : _hat_diag(X, XtXinv; weights=weights)
+    else
+        nothing
+    end
 
     # Build the meat matrix S = X' Omega X
     S = zeros(T, k, k)
@@ -295,7 +300,8 @@ function _conley_vcov(X::Matrix{T}, resid::Vector{T}, XtXinv::Matrix{T},
     @inbounds for i in 1:n
         xi = @view Xu[i, :]
         for j in 1:n
-            w = _conley_kernel(_conley_distance(coords, i, j, metric), cut, kernel)
+            w = cut <= zero(T) ? (i == j ? one(T) : zero(T)) :
+                _conley_kernel(_conley_distance(coords, i, j, metric), cut, kernel)
             w == zero(T) && continue
             if tvec !== nothing
                 lag = abs(tvec[i] - tvec[j])
@@ -388,11 +394,33 @@ function conley_se(m::RegModel{T}; coords::AbstractMatrix, cutoff::Real,
                    time::Union{Nothing,AbstractVector}=nothing,
                    time_cutoff::Int=0, time_kernel::Symbol=:bartlett,
                    psd::Bool=true) where {T<:AbstractFloat}
-    X = m.X
-    XtXinv = robust_inv(Symmetric(X' * X))
-    V, adjusted = _conley_vcov(X, m.residuals, Matrix{T}(XtXinv), Matrix{T}(coords);
-                               cutoff=cutoff, kernel=kernel, metric=metric,
-                               time=time, time_cutoff=time_cutoff,
-                               time_kernel=time_kernel, psd=psd)
+    k = size(m.X, 2)
+    keep_idx = findall(.!m.omitted)
+    X_red = Matrix{T}(m.X[:, keep_idx])
+    X_eff, e_eff, Binv = if m.method == :wls && m.weights !== nothing
+        sw = sqrt.(m.weights)
+        Xw = Diagonal(sw) * X_red
+        (Xw, sw .* m.residuals, Matrix{T}(robust_inv(Symmetric(Xw' * Xw))))
+    elseif m.method == :iv && m.Z !== nothing
+        Zm = Matrix{T}(m.Z)
+        ZtZinv = robust_inv(Zm' * Zm)
+        X_hat = Zm * (ZtZinv * (Zm' * X_red))
+        if m.kclass_k !== nothing
+            kv = m.kclass_k
+            A = (one(T) - kv) .* (X_red' * X_red) .+ kv .* (X_hat' * X_red)
+            W_eff = (one(T) - kv) .* X_red .+ kv .* X_hat
+            (W_eff, m.residuals, Matrix{T}(robust_inv(A)))
+        else
+            (X_hat, m.residuals, Matrix{T}(robust_inv(X_hat' * X_red)))
+        end
+    else
+        (X_red, m.residuals, Matrix{T}(robust_inv(Symmetric(X_red' * X_red))))
+    end
+    V_red, adjusted = _conley_vcov(X_eff, e_eff, Binv, Matrix{T}(coords);
+                                   cutoff=cutoff, kernel=kernel, metric=metric,
+                                   time=time, time_cutoff=time_cutoff,
+                                   time_kernel=time_kernel, psd=psd)
+    V = zeros(T, k, k)
+    V[keep_idx, keep_idx] .= V_red
     return (vcov=V, se=sqrt.(max.(diag(V), zero(T))), adjusted=adjusted)
 end

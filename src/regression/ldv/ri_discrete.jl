@@ -1217,7 +1217,61 @@ function _fit_ri_mnl_benchmark(choices::Vector{Int}, menu_attrs::Array{T,4},
     loglik_mnl = -T(res.minimum)
     gamma_hat = K > 0 ? Vector{T}(psi_hat[J:(J + K - 1)]) : zeros(T, 0)
     eta_hat = has_base ? T(psi_hat[P_mnl]) : one(T)
-    (loglik_mnl=loglik_mnl, gamma_mnl=gamma_hat, eta_mnl=eta_hat, n_params=P_mnl)
+
+    # Per-observation MNL log-likelihood contributions (needed for Vuong test when M > 1)
+    ll_obs_mnl = Vector{T}(undef, N)
+    alpha_h = @view psi_hat[1:Jm1]
+    gamma_all = @view psi_hat[J:P_mnl]
+    v_obs = Vector{T}(undef, J)
+    @inbounds for i in 1:N
+        vmax = T(-Inf)
+        for j in 1:J
+            val = j == 1 ? zero(T) : alpha_h[j - 1]
+            for k in 1:K_eff
+                val += X_obs[i, j, k] * gamma_all[k]
+            end
+            v_obs[j] = val
+            val > vmax && (vmax = val)
+        end
+        denom = zero(T)
+        for j in 1:J
+            denom += exp(v_obs[j] - vmax)
+        end
+        ll_obs_mnl[i] = v_obs[choices[i]] - vmax - log(denom)
+    end
+    (loglik_mnl=loglik_mnl, ll_obs_mnl=ll_obs_mnl, gamma_mnl=gamma_hat,
+     eta_mnl=eta_hat, n_params=P_mnl)
+end
+
+"""
+Compare RI logit against the fixed-intercept McFadden MNL benchmark:
+- `M == 1`: RI logit is nested inside fixed-intercept MNL (its alternative intercepts are
+  constrained to `log(P(j)/P(1))`), so compute the nested Wilks LR test
+  `2*(ll_mnl - ll_ri) >= 0 ~ χ²(npar_mnl - npar_ri)`.
+- `M > 1`: RI intercepts vary endogenously across environments while MNL intercepts are fixed
+  (strictly non-nested), so compute the Vuong (1989) likelihood-ratio Z-statistic
+  `Z = (ll_ri - ll_mnl) / sqrt(N * var(ll_i_ri - ll_i_mnl)) ~ N(0, 1)` (Z > 0 favors RI).
+"""
+function _ri_mnl_comparison(ll_obs_ri::Vector{TW}, ll_obs_mnl::Vector{TW},
+                            ll_ri::TW, ll_mnl::TW,
+                            npar_ri::Int, npar_mnl::Int, M::Int) where {TW<:AbstractFloat}
+    if M == 1
+        lr_stat = max(TW(2) * (ll_mnl - ll_ri), zero(TW))
+        df_lr = max(1, npar_mnl - npar_ri)
+        lr_pval = lr_stat > zero(TW) ? TW(ccdf(Chisq(df_lr), lr_stat)) : one(TW)
+        return (lr_stat, lr_pval)
+    else
+        N = length(ll_obs_ri)
+        diffs = ll_obs_ri .- ll_obs_mnl
+        mbar = sum(diffs) / TW(N)
+        omega2 = sum(d -> (d - mbar)^2, diffs) / TW(N)
+        if omega2 <= eps(TW)^2
+            return (zero(TW), one(TW))
+        end
+        z_vuong = (ll_ri - ll_mnl) / sqrt(TW(N) * omega2)
+        pval = TW(2) * TW(ccdf(Normal(), abs(z_vuong)))
+        return (z_vuong, pval)
+    end
 end
 
 # =============================================================================
@@ -1499,10 +1553,10 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
     tol_w = TW(tol)
 
     priors_mat_w = Matrix{TW}(undef, S, M)
-    if priors === nothing
+    if priors === nothing || priors === :uniform
         fill!(priors_mat_w, one(TW) / TW(S))
     elseif priors isa Symbol
-        priors === :empirical || throw(ArgumentError("Symbol priors must be :empirical, got :$priors"))
+        priors === :empirical || throw(ArgumentError("Symbol priors must be :uniform or :empirical, got :$priors"))
         state_vec === nothing && throw(ArgumentError("priors=:empirical requires state_id !== nothing"))
         for m in 1:M
             idx = findall(==(m), env_vec)
@@ -1543,14 +1597,20 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
         vcov_full[2:(K + 1), 2:(K + 1)] .= m_sub.vcov_mat
 
         mnl = _fit_ri_mnl_benchmark(choices_vec, menu_attrs_w, env_vec, state_vec, priors_mat_w, nothing)
+        ll_obs_sub = Vector{TW}(undef, N)
+        @inbounds for i in 1:N
+            sol_i = m_sub.solutions[env_vec[i]]
+            p_i = state_vec === nothing ? sol_i.uncond_probs[choices_vec[i]] :
+                                          sol_i.cond_probs[choices_vec[i], state_vec[i]]
+            ll_obs_sub[i] = log(max(TW(p_i), TW(1e-15)))
+        end
         ll_null = _ri_null_loglik(choices_vec, J, TW)
-        pseudo_r2 = ll_null == zero(TW) ? zero(TW) : one(TW) - m_sub.loglik / ll_null
+        pseudo_r2 = ll_null == zero(TW) ? zero(TW) : one(TW) - TW(m_sub.loglik) / ll_null
         npar = K
-        aic_val = -TW(2) * m_sub.loglik + TW(2) * TW(npar)
-        bic_val = -TW(2) * m_sub.loglik + log(TW(N)) * TW(npar)
-        lr_stat = TW(2) * (m_sub.loglik - mnl.loglik_mnl)
-        df_lr = max(1, abs(mnl.n_params - npar))
-        lr_pval = lr_stat > zero(TW) ? TW(ccdf(Chisq(df_lr), lr_stat)) : one(TW)
+        aic_val = -TW(2) * TW(m_sub.loglik) + TW(2) * TW(npar)
+        bic_val = -TW(2) * TW(m_sub.loglik) + log(TW(N)) * TW(npar)
+        lr_stat, lr_pval = _ri_mnl_comparison(
+            ll_obs_sub, mnl.ll_obs_mnl, TW(m_sub.loglik), mnl.loglik_mnl, npar, mnl.n_params, M)
 
         return RILogitModel{T}(
             choices_vec, Array{T,4}(menu_attrs_w), nothing, :first_coef,
@@ -1625,6 +1685,7 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
     end
 
     solutions = Vector{RIDiscreteChoiceSolution{T}}(undef, M)
+    ll_obs_ri = Vector{TW}(undef, N)
     ll_exact = zero(TW)
     for m in 1:M
         U_m = K > 0 ? reshape(menu_flats[m] * beta_hat, J, S) : zeros(TW, J, S)
@@ -1638,7 +1699,9 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
         for i in obs_by_env[m]
             p_i = state_vec === nothing ? sol_m.uncond_probs[choices_vec[i]] :
                                           sol_m.cond_probs[choices_vec[i], state_vec[i]]
-            ll_exact += log(max(p_i, TW(1e-15)))
+            lli = log(max(p_i, TW(1e-15)))
+            ll_obs_ri[i] = lli
+            ll_exact += lli
         end
     end
 
@@ -1646,9 +1709,8 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
     pseudo_r2 = ll_null == zero(TW) ? zero(TW) : one(TW) - ll_exact / ll_null
     aic_val = -TW(2) * ll_exact + TW(2) * TW(npar)
     bic_val = -TW(2) * ll_exact + log(TW(N)) * TW(npar)
-    lr_stat = TW(2) * (ll_exact - mnl.loglik_mnl)
-    df_lr = max(1, abs(mnl.n_params - npar))
-    lr_pval = lr_stat > zero(TW) ? TW(ccdf(Chisq(df_lr), lr_stat)) : one(TW)
+    lr_stat, lr_pval = _ri_mnl_comparison(
+        ll_obs_ri, mnl.ll_obs_mnl, ll_exact, mnl.loglik_mnl, npar, mnl.n_params, M)
 
     RILogitModel{T}(
         choices_vec, Array{T,4}(menu_attrs_w),
@@ -1925,8 +1987,8 @@ function Base.show(io::IO, m::RILogitModel{T}) where {T}
         "Attention cost ω"   _fmt(m.omega);
         "Log-lik."           _fmt(m.loglik; digits=2);
         "MNL benchmark LL"   _fmt(m.loglik_mnl; digits=2);
-        "LR vs MNL"          _fmt(m.lr_vs_mnl; digits=2);
-        "LR vs MNL p-val"    _format_pvalue(m.lr_pval);
+        (M == 1 ? "LR vs MNL (nested)" : "Vuong Z vs MNL") _fmt(m.lr_vs_mnl; digits=2);
+        (M == 1 ? "LR vs MNL p-val" : "Vuong p-val")       _format_pvalue(m.lr_pval);
         "Pseudo R-sq."       _fmt(m.pseudo_r2);
         "AIC"                _fmt(m.aic; digits=2);
         "BIC"                _fmt(m.bic; digits=2);

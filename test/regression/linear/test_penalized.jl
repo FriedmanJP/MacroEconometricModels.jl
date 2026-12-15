@@ -246,6 +246,79 @@ end
         @test_throws ArgumentError estimate_elastic_net(y, X; cv=:foo)
         @test_throws ArgumentError estimate_elastic_net(y[1:10], X)  # length mismatch
         @test_throws ArgumentError estimate_lasso(y, X; lambda=0.05, varnames=["a"])
+        @test_throws ArgumentError estimate_lasso(y, X; lambda=:bogus)
+        @test_throws ArgumentError estimate_lasso(y, X; lambda=-0.1)
+        @test_throws ArgumentError estimate_lasso(y, X; lambda=[0.2, -0.1])
+        @test_throws ArgumentError estimate_lasso(y, X; nfolds=1)
+        @test_throws ArgumentError estimate_lasso(y, X; lambda_min_ratio=1.5)
+    end
+
+    # =========================================================================
+    # Wave 7A regressions: RL-C1 (standardize=false), RL-H6 (adaptive ridge,
+    # Elastic Net effective df, forward-chaining :timeseries CV).
+    # =========================================================================
+    @testset "RL-C1: standardize=false with large column variance (sd=10) exact KKT" begin
+        rng = Xoshiro(11031)
+        n_u, p_u = 250, 5
+        scales = [10.0, 10.0, 0.2, 5.0, 10.0]
+        X_u = randn(rng, n_u, p_u) .* scales'
+        beta_u = [0.5, -0.3, 0.0, 0.25, 0.0]
+        y_u = 1.5 .+ X_u * beta_u .+ 0.5 .* randn(rng, n_u)
+        Xc = X_u .- mean(X_u; dims=1)
+        yc = y_u .- mean(y_u)
+
+        for (alpha_u, lam_u) in ((1.0, 0.5), (0.5, 0.5))
+            m_u = estimate_elastic_net(y_u, X_u; alpha=alpha_u, lambda=lam_u,
+                                       standardize=false, tol=1e-11)
+            @test all(isfinite, m_u.beta)
+            @test norm(m_u.beta) > 0.1
+            @test maximum(abs.(m_u.beta .- beta_u)) < 0.2
+            # Exact KKT stationarity on unstandardized centered problem
+            r_u = yc .- Xc * m_u.beta
+            la = lam_u * alpha_u
+            l2 = lam_u * (1.0 - alpha_u)
+            for j in 1:p_u
+                g_j = dot(@view(Xc[:, j]), r_u) / n_u - l2 * m_u.beta[j]
+                if m_u.beta[j] != 0.0
+                    @test isapprox(g_j, la * sign(m_u.beta[j]); atol=1e-7)
+                else
+                    @test abs(g_j) <= la + 1e-7
+                end
+            end
+        end
+    end
+
+    @testset "RL-H6: adaptive ridge, Elastic Net trace df, causal timeseries CV" begin
+        # 1. Adaptive ridge applies Zou weights (differs from unweighted ridge)
+        mr_plain = estimate_ridge(y, X; lambda=0.5, adaptive=false)
+        mr_adapt = estimate_ridge(y, X; lambda=0.5, adaptive=true)
+        @test mr_adapt.adaptive
+        @test !isapprox(mr_adapt.beta, mr_plain.beta; atol=1e-3)
+        # Verify exact weighted ridge closed-form identity
+        Xs_r, _, xsd_r, yc_r, _ = _standardize(X, y; standardize=true)
+        w_r = MacroEconometricModels._weights(Xs_r, yc_r, 0.0, true, 1.0)
+        b_exact, df_exact = _ridge_fit(Xs_r, yc_r, 0.5, w_r)
+        @test mr_adapt.beta ≈ b_exact ./ xsd_r atol=1e-10
+        @test mr_adapt.df_star ≈ df_exact atol=1e-10
+
+        # 2. Elastic Net effective df = tr(X_A (X_A'X_A + n*λ*(1-α) I)⁻¹ X_A') < |A|
+        me = estimate_elastic_net(y, X; alpha=0.5, lambda=0.1)
+        act = me.active_set
+        @test !isempty(act)
+        Xa = Xs_r[:, act]
+        df_en_ref = tr((Xa' * Xa + n * 0.1 * 0.5 * I) \ (Xa' * Xa))
+        @test me.df_star ≈ df_en_ref atol=1e-10
+        @test 0.0 < me.df_star < length(act)
+
+        # 3. :timeseries CV uses strictly forward-chaining expanding folds (zero future leakage)
+        folds_ts = MacroEconometricModels._cv_folds(100, 5, :timeseries, Xoshiro(11032))
+        @test length(folds_ts) == 5
+        for (tr_idx, te_idx) in folds_ts
+            @test !isempty(tr_idx) && !isempty(te_idx)
+            @test maximum(tr_idx) < minimum(te_idx)
+        end
+        # Causal invariance: training indices strictly grow across folds
+        @test issorted([length(tr) for (tr, _) in folds_ts])
     end
 
     # =========================================================================

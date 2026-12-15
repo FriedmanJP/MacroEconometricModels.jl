@@ -222,6 +222,18 @@ function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=defaul
     betas0 = [X \ y for (X, y) in zip(Xs, ys)]
     resids = [ys[j] .- Xs[j] * betas0[j] for j in 1:M]
 
+    restricted = restrict !== nothing
+    R = Matrix{T}(undef, 0, K)
+    r = Vector{T}(undef, 0)
+    if restricted
+        R = Matrix{T}(restrict[1])
+        r = Vector{T}(restrict[2])
+        size(R, 2) == K || throw(ArgumentError(
+            "restriction R must have $K columns (= total regressors); got $(size(R, 2))"))
+        size(R, 1) == length(r) || throw(ArgumentError(
+            "R has $(size(R, 1)) rows but r has length $(length(r))"))
+    end
+
     beta = vcat(betas0...)
     Sigma = _sigma_from_resids(resids, Tn)
     A = Matrix{T}(undef, K, K)
@@ -234,18 +246,31 @@ function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=defaul
         Amat, rhs = _gls_normal_eqs(Xs, Xs, ys, Sinv)
         A = Matrix{T}(robust_inv(Symmetric(Amat); rcond_tol=eps(T)))
         beta_new = A * rhs
+        if restricted
+            RAR = Symmetric(R * A * R')
+            RARi = Matrix{T}(robust_inv(RAR; rcond_tol=eps(T)))
+            beta_new = beta_new .+ A * R' * (RARi * (r .- R * beta_new))
+            # Restricted covariance: A − A R'(R A R')⁻¹ R A.
+            A = A .- A * R' * RARi * (R * A)
+            A = T(0.5) .* (A .+ A')
+        end
         betablk = _split_beta(beta_new, Xs)
         resids = [ys[j] .- Xs[j] * betablk[j] for j in 1:M]
         if !iterate
             beta = beta_new
             iters = 1
             converged = true
+            # Update Σ̂ from restricted residuals so det_sigma / loglik reflect Rβ = r.
+            # (Unrestricted 1-step preserves the classical Zellner Stage-1 OLS Σ̂.)
+            if restricted
+                Sigma = _sigma_from_resids(resids, Tn)
+            end
             break
         end
         delta = maximum(abs.(beta_new .- beta))
         beta = beta_new
         iters = it
-        # Update Σ̂ for the next sweep (iterated FGLS → Gaussian MLE).
+        # Update Σ̂ for the next sweep (iterated FGLS → Gaussian MLE, restricted or unrestricted).
         Sigma = _sigma_from_resids(resids, Tn)
         if delta < tol
             converged = true
@@ -253,24 +278,6 @@ function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=defaul
         end
     end
     converged || _warn_nonconvergence("estimate_sur", iters, eff_maxiter; metric=delta)
-
-    restricted = restrict !== nothing
-    if restricted
-        R = Matrix{T}(restrict[1])
-        r = Vector{T}(restrict[2])
-        size(R, 2) == K || throw(ArgumentError(
-            "restriction R must have $K columns (= total regressors); got $(size(R, 2))"))
-        size(R, 1) == length(r) || throw(ArgumentError(
-            "R has $(size(R, 1)) rows but r has length $(length(r))"))
-        RAR = Symmetric(R * A * R')
-        RARi = Matrix{T}(robust_inv(RAR; rcond_tol=eps(T)))
-        correction = A * R' * (RARi * (r .- R * beta))
-        beta = beta .+ correction
-        # Restricted covariance: A − A R'(R A R')⁻¹ R A.
-        A = A .- A * R' * RARi * (R * A)
-        betablk = _split_beta(beta, Xs)
-        resids = [ys[j] .- Xs[j] * betablk[j] for j in 1:M]
-    end
 
     betablk = _split_beta(beta, Xs)
     fitted = [Xs[j] * betablk[j] for j in 1:M]

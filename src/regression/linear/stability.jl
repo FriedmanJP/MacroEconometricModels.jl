@@ -8,9 +8,9 @@
 Parameter-stability and influence diagnostics for a fitted `RegModel` (EV-32, #440):
 
 - Brown–Durbin–Evans (1975) recursive least-squares residuals (`recursive_residuals`).
-- The recursive-residual CUSUM (`cusum_test`) and CUSUM-of-squares (`cusumsq_test`)
+- The recursive-residual CUSUM (`test_cusum`) and CUSUM-of-squares (`test_cusumsq`)
   parameter-stability tests, returning a `StabilityResult`.
-- Chow (1960) known-break-date tests (`chow_test`): the breakpoint F test (single or
+- Chow (1960) known-break-date tests (`test_chow`): the breakpoint F test (single or
   multiple breaks) and the predictive-failure/forecast F test.
 - Observation-level influence statistics (`influence_stats` → `InfluenceStats`):
   leverage, internally/externally studentized residuals, DFFITS, Cook's D, DFBETAS.
@@ -24,42 +24,83 @@ For the *unknown* break-date sup-Wald problem use [`test_andrews`](@ref)
 # Recursive residuals — Brown–Durbin–Evans (1975)
 # =============================================================================
 
-# Non-mutating Sherman–Morrison recursive-least-squares pass. Given a design `X`
-# (n×k) and response `y`, returns the standardized recursive residuals
-#   w_t = (y_t − x_t' b_{t−1}) / √(1 + x_t' (X_{t−1}'X_{t−1})⁻¹ x_t),   t = k+1 … n
-# updating the running `(X'X)⁻¹` and coefficient vector by rank-one formulae
-# (O(nk²), no per-step matrix inverse).
+# Exact subspace-tracking Brown–Durbin–Evans (1975) recursive least-squares pass.
+# Maintains an orthonormal basis Q (k × r) of span(X[1:t-1,:]), the projected inverse
+# P = (Q' X_{t-1}' X_{t-1} Q)⁻¹ (r × r), and projected coefficients c = P Q' X_{t-1}' y_{t-1}.
+# Whenever row x_t lies in span(Q), emits an exact recursive residual
+#   w = (y_t − z'c) / √(1 + z'Pz),   z = Q'x_t
+# and performs a rank-1 Sherman–Morrison update. Whenever x_t expands the row space
+# (r → r + 1), updates (Q, P, c) via the exact Schur-complement block expansion with zero
+# dropped observations — preserving Σ w² = SSR even when X[1:k, :] is singular (e.g., step dummies).
 function _recursive_residuals(y::AbstractVector{T}, X::AbstractMatrix{T}) where {T<:AbstractFloat}
     n, k = size(X)
     n > k || throw(ArgumentError("recursive residuals need n > k (got n=$n, k=$k)"))
-    # Initialize from the first k observations. If that block is rank-deficient,
-    # extend the burn-in until the running design reaches full rank.
-    X0 = Matrix{T}(X[1:k, :])
-    A = X0' * X0
-    Ainv = robust_inv(A)
-    b = Ainv * (X0' * y[1:k])
-    start = k + 1
-    # Guard a singular initial block: grow the burn-in window to full rank.
-    while start <= n && !(all(isfinite, Ainv) && cond(Symmetric(A)) < T(1e12))
-        xt = Vector{T}(X[start, :])
-        A = A + xt * xt'
-        Ainv = robust_inv(A)
-        b = Ainv * (X[1:start, :]' * y[1:start])
-        start += 1
-    end
 
-    w = Vector{T}(undef, n - k)
-    fill!(w, zero(T))
-    @inbounds for t in start:n
-        xt = Vector{T}(X[t, :])
-        Ax = Ainv * xt
-        f = one(T) + dot(xt, Ax)              # 1 + x_t' (X_{t-1}'X_{t-1})⁻¹ x_t
-        pred_err = y[t] - dot(xt, b)
-        w[t-k] = pred_err / sqrt(f)
-        # Recursive-least-squares update (Sherman–Morrison):
-        K = Ax ./ f                           # Kalman gain
-        b = b .+ K .* pred_err
-        Ainv = Ainv .- (Ax * Ax') ./ f        # (A + x x')⁻¹
+    Q = Matrix{T}(undef, k, 0)
+    P = Matrix{T}(undef, 0, 0)
+    c = Vector{T}(undef, 0)
+    r = 0
+    w = Vector{T}()
+    sizehint!(w, n - k)
+
+    x_scale = maximum(abs, X; init=one(T))
+    x_scale = x_scale > zero(T) ? x_scale : one(T)
+
+    for t in 1:n
+        xt = Vector{T}(@view X[t, :])
+        yt = T(y[t])
+        if r == 0
+            alpha = norm(xt)
+            if alpha <= T(1e-12) * x_scale
+                push!(w, yt)
+            else
+                Q = reshape(xt ./ alpha, k, 1)
+                P = fill(one(T) / (alpha * alpha), 1, 1)
+                c = T[yt / alpha]
+                r = 1
+            end
+            continue
+        end
+        # Two-pass Gram-Schmidt orthogonalization against Q
+        z1 = Q' * xt
+        u = xt .- Q * z1
+        z2 = Q' * u
+        u .-= Q * z2
+        z = z1 .+ z2
+        alpha = norm(u)
+        tol_sub = T(1e-10) * max(norm(xt), x_scale)
+
+        if r < k && alpha > tol_sub
+            # Row expands the column subspace: exact Schur-complement inverse expansion
+            qnew = u ./ alpha
+            g = P * z
+            s = (one(T) + dot(z, g)) / (alpha * alpha)
+            Pnew = Matrix{T}(undef, r + 1, r + 1)
+            @inbounds begin
+                Pnew[1:r, 1:r] .= P
+                for a in 1:r
+                    v = -g[a] / alpha
+                    Pnew[a, r + 1] = v
+                    Pnew[r + 1, a] = v
+                end
+                Pnew[r + 1, r + 1] = s
+            end
+            c_last = (yt - dot(z, c)) / alpha
+            Q = hcat(Q, qnew)
+            P = Pnew
+            push!(c, c_last)
+            r += 1
+        else
+            # Row lies in span(Q): emit exact standardized recursive residual & SM update
+            Pz = P * z
+            f = one(T) + dot(z, Pz)
+            pred_err = yt - dot(z, c)
+            push!(w, pred_err / sqrt(max(f, eps(T))))
+            K = Pz ./ f
+            c .+= K .* pred_err
+            P .-= (Pz * Pz') ./ f
+            P = T(0.5) .* (P .+ P')
+        end
     end
     w
 end
@@ -136,12 +177,13 @@ function test_cusum(m::RegModel{T}; alpha::Real=0.05) where {T<:AbstractFloat}
     w = _recursive_residuals(m.y, m.X)
     n = length(m.y)
     k = size(m.X, 2)
-    nr = n - k
+    nr = length(w)
+    k_eff = n - nr
     a = T(_cusum_a(alpha))
     sigma_w = sqrt(dot(w, w) / T(nr))
     sigma_w = max(sigma_w, T(1e-300))
     Wt = cumsum(w) ./ sigma_w
-    tindex = collect((k+1):n)
+    tindex = collect((k_eff + 1):n)
     upper = Vector{T}(undef, nr)
     lower = Vector{T}(undef, nr)
     crossed = false
@@ -149,7 +191,7 @@ function test_cusum(m::RegModel{T}; alpha::Real=0.05) where {T<:AbstractFloat}
     sqrtnr = sqrt(T(nr))
     @inbounds for i in 1:nr
         t = tindex[i]
-        bnd = a * sqrtnr * (one(T) + T(2) * T(t - k) / T(nr))
+        bnd = a * sqrtnr * (one(T) + T(2) * T(t - k_eff) / T(nr))
         upper[i] = bnd
         lower[i] = -bnd
         if !crossed && abs(Wt[i]) > bnd
@@ -184,8 +226,8 @@ function _cusumsq_c0(nr::Int, level::Real)
     ix = lv == 0.20 ? 1 : lv == 0.10 ? 2 : lv == 0.05 ? 3 :
          lv == 0.02 ? 4 : lv == 0.01 ? 5 :
          throw(ArgumentError("cusumsq level must be 0.20/0.10/0.05/0.02/0.01 (got $level)"))
+    nr >= 5 || throw(ArgumentError("CUSUMSQ needs n−k >= 5 (got n−k=$nr)"))
     mparam = 0.5 * nr - 1.0
-    mparam <= 0 && throw(ArgumentError("CUSUMSQ needs n−k > 2 (got n−k=$nr)"))
     s = _CUSUMSQ_SCALARS[:, ix]
     s[1] / sqrt(mparam) + s[2] / mparam + s[3] / mparam^1.5
 end
@@ -224,18 +266,19 @@ function test_cusumsq(m::RegModel{T}; alpha::Real=0.05) where {T<:AbstractFloat}
     w = _recursive_residuals(m.y, m.X)
     n = length(m.y)
     k = size(m.X, 2)
-    nr = n - k
+    nr = length(w)
+    k_eff = n - nr
     c0 = T(_cusumsq_c0(nr, alpha))
     total = max(dot(w, w), T(1e-300))
     St = cumsum(w .^ 2) ./ total
-    tindex = collect((k+1):n)
+    tindex = collect((k_eff + 1):n)
     upper = Vector{T}(undef, nr)
     lower = Vector{T}(undef, nr)
     crossed = false
     first_cross = nothing
     @inbounds for i in 1:nr
         t = tindex[i]
-        mean_line = T(t - k) / T(nr)
+        mean_line = T(t - k_eff) / T(nr)
         upper[i] = mean_line + c0
         lower[i] = mean_line - c0
         if !crossed && (St[i] > upper[i] || St[i] < lower[i])
@@ -282,6 +325,8 @@ which searches over candidate break points instead of testing a pre-specified on
 """
 function test_chow(m::RegModel{T}, break_index::Union{Integer,AbstractVector{<:Integer}};
                    type::Symbol=:breakpoint, alpha::Real=0.05) where {T<:AbstractFloat}
+    (zero(T) < T(alpha) < one(T)) ||
+        throw(ArgumentError("alpha must be in (0, 1); got $alpha"))
     y = m.y
     X = Matrix{T}(m.X)
     n, k = size(X)
@@ -294,6 +339,9 @@ function test_chow(m::RegModel{T}, break_index::Union{Integer,AbstractVector{<:I
         # Segment boundaries: 1..b1, b1+1..b2, …, bm+1..n.
         edges = vcat(0, breaks, n)
         nseg = length(edges) - 1
+        df2 = n - k * nseg
+        df2 >= 1 || throw(ArgumentError(
+            "breakpoint Chow test needs n > k * $nseg = $(k * nseg) (got n=$n); use type=:forecast"))
         ssr_u = zero(T)
         for s in 1:nseg
             lo = edges[s] + 1
@@ -304,9 +352,7 @@ function test_chow(m::RegModel{T}, break_index::Union{Integer,AbstractVector{<:I
         end
         mbreaks = length(breaks)
         df1 = k * mbreaks
-        df2 = n - k * (nseg)
-        f = (df2 >= 1 && ssr_u > zero(T)) ?
-            ((ssr_r - ssr_u) / T(df1)) / (ssr_u / T(df2)) : zero(T)
+        f = ssr_u > zero(T) ? ((ssr_r - ssr_u) / T(df1)) / (ssr_u / T(df2)) : zero(T)
         pval = _f_p(f, df1, df2)
         name = mbreaks == 1 ? "Chow breakpoint test (break=$(breaks[1]))" :
                "Chow breakpoint test (breaks=$(breaks))"
@@ -331,7 +377,7 @@ function test_chow(m::RegModel{T}, break_index::Union{Integer,AbstractVector{<:I
         return RegDiagnosticResult{T}(name, h0, f, pval, (df1, df2),
                                       nothing, nothing, nothing, zero(T), n)
     else
-        throw(ArgumentError("chow_test type must be :breakpoint or :forecast (got $type)"))
+        throw(ArgumentError("test_chow type must be :breakpoint or :forecast (got $type)"))
     end
 end
 
@@ -405,24 +451,30 @@ function influence_stats(m::RegModel{T}) where {T<:AbstractFloat}
             continue
         end
         ri = resid[i]
-        # Internally studentized residual.
+        # Internally studentized residual and Cook's D (defined for dfres >= 1).
         s_int = ri / (sigma * sqrt(omh))
         student_int[i] = s_int
-        # Leave-one-out variance σ̂²_{(i)} and externally studentized residual.
-        s2_i = (T(dfres) * sigma2 - ri^2 / omh) / T(dfres - 1)
-        s2_i = max(s2_i, T(0))
-        sig_i = sqrt(s2_i)
-        s_ext = sig_i > tiny ? ri / (sig_i * sqrt(omh)) : zero(T)
-        student_ext[i] = s_ext
-        dffits[i] = s_ext * sqrt(hat[i] / omh)
         cooksd[i] = (s_int^2 / T(k)) * (hat[i] / omh)
-        # DFBETAS: column j = (X'X)⁻¹_{·,j}' x_i · r_i / (σ̂_{(i)} √((X'X)⁻¹_{jj} (1−h_ii))).
-        if sig_i > tiny
-            ci = XtXinv * view(X, i, :)          # (X'X)⁻¹ x_i, length k
-            denom_scale = ri / (sig_i * omh)
-            for j in 1:k
-                gjj = XtXinv[j, j]
-                dfbetas[i, j] = gjj > tiny ? ci[j] * denom_scale / sqrt(gjj) : zero(T)
+        # Leave-one-out variance σ̂²_{(i)} requires dfres >= 2 (n >= k + 2).
+        if dfres <= 1
+            student_ext[i] = T(NaN)
+            dffits[i] = T(NaN)
+            dfbetas[i, :] .= T(NaN)
+        else
+            s2_i = (T(dfres) * sigma2 - ri^2 / omh) / T(dfres - 1)
+            s2_i = max(s2_i, T(0))
+            sig_i = sqrt(s2_i)
+            s_ext = sig_i > tiny ? ri / (sig_i * sqrt(omh)) : zero(T)
+            student_ext[i] = s_ext
+            dffits[i] = s_ext * sqrt(hat[i] / omh)
+            # DFBETAS: column j = (X'X)⁻¹_{·,j}' x_i · r_i / (σ̂_{(i)} √((X'X)⁻¹_{jj} (1−h_ii))).
+            if sig_i > tiny
+                ci = XtXinv * view(X, i, :)          # (X'X)⁻¹ x_i, length k
+                denom_scale = ri / (sig_i * omh)
+                for j in 1:k
+                    gjj = XtXinv[j, j]
+                    dfbetas[i, j] = gjj > tiny ? ci[j] * denom_scale / sqrt(gjj) : zero(T)
+                end
             end
         end
     end
@@ -430,7 +482,7 @@ function influence_stats(m::RegModel{T}) where {T<:AbstractFloat}
     hi_cut = T(2 * k) / T(n)
     inf_cut = T(2) * sqrt(T(k) / T(n))
     high_leverage = findall(h -> h > hi_cut, hat)
-    influential = findall(d -> abs(d) > inf_cut, dffits)
+    influential = findall(d -> isfinite(d) && abs(d) > inf_cut, dffits)
 
     InfluenceStats{T}(hat, student_int, student_ext, dffits, cooksd, dfbetas,
                       sigma, high_leverage, influential, copy(m.varnames), n, k)

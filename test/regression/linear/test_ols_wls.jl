@@ -540,4 +540,71 @@ using LinearAlgebra, Statistics, Random, Distributions, DataFrames
         end
     end
 
+    # =========================================================================
+    # Wave 7A regressions: RL-C5 (WLS fit stats & scale invariance), RL-H12 (QR),
+    # RL-M1 (intercept-position / no-intercept F-test).
+    # =========================================================================
+
+    @testset "RL-C5: WLS scale invariance of f_stat, r2, adj_r2, loglik, AIC, BIC" begin
+        rng = Xoshiro(11039)
+        n = 200
+        X = hcat(ones(n), randn(rng, n, 2))
+        sigma_i = 0.25 .+ 2.0 .* (X[:, 2] .^ 2)
+        y = X * [1.0, 2.0, -1.0] .+ sqrt.(sigma_i) .* randn(rng, n)
+        w = 1.0 ./ sigma_i
+
+        m1 = estimate_reg(y, X; weights=w, cov_type=:ols)
+        m100 = estimate_reg(y, X; weights=100.0 .* w, cov_type=:ols)
+        m001 = estimate_reg(y, X; weights=0.01 .* w, cov_type=:ols)
+
+        for ms in (m100, m001)
+            @test coef(m1) ≈ coef(ms) atol=1e-10
+            @test vcov(m1) ≈ vcov(ms) rtol=1e-10
+            @test m1.f_stat ≈ ms.f_stat rtol=1e-10
+            @test m1.f_pval ≈ ms.f_pval atol=1e-10
+            @test m1.r2 ≈ ms.r2 atol=1e-10
+            @test m1.adj_r2 ≈ ms.adj_r2 atol=1e-10
+            @test m1.loglik ≈ ms.loglik atol=1e-10
+            @test m1.aic ≈ ms.aic atol=1e-10
+            @test m1.bic ≈ ms.bic atol=1e-10
+        end
+        @test 0.0 <= m1.r2 <= 1.0
+
+        # Constant weights w ≡ 100 must reproduce OLS identically on ALL fit statistics
+        m_ols = estimate_reg(y, X; cov_type=:ols)
+        m_cw = estimate_reg(y, X; weights=fill(100.0, n), cov_type=:ols)
+        @test m_cw.f_stat ≈ m_ols.f_stat rtol=1e-10
+        @test m_cw.r2 ≈ m_ols.r2 atol=1e-10
+        @test m_cw.adj_r2 ≈ m_ols.adj_r2 atol=1e-10
+        @test m_cw.loglik ≈ m_ols.loglik atol=1e-10
+        @test m_cw.aic ≈ m_ols.aic atol=1e-10
+        @test m_cw.bic ≈ m_ols.bic atol=1e-10
+    end
+
+    @testset "RL-H12 & RL-M1: QR accuracy on ill-conditioned design & F-test intercept detection" begin
+        # Ill-conditioned near-collinear design (κ(X) ≈ 1e7 -> κ(X'X) ≈ 1e14!)
+        rng = Xoshiro(11040)
+        n = 150
+        x1 = randn(rng, n)
+        x2 = x1 .+ 1e-7 .* randn(rng, n)
+        X_ill = hcat(ones(n), x1, x2)
+        b_true = [1.0, 2.0, -1.0]
+        y_ill = X_ill * b_true .+ 1e-9 .* randn(rng, n)
+        m_ill = estimate_reg(y_ill, X_ill; cov_type=:ols)
+        @test coef(m_ill) ≈ b_true atol=1e-2
+
+        # RL-M1: F-test invariant to intercept column position; no-intercept tests all slopes
+        x_a = randn(rng, n); x_b = randn(rng, n)
+        y_p = 3.0 .+ 2.0 .* x_a .- 1.0 .* x_b .+ 0.5 .* randn(rng, n)
+        m_first = estimate_reg(y_p, hcat(ones(n), x_a, x_b); cov_type=:ols)
+        m_last  = estimate_reg(y_p, hcat(x_a, x_b, ones(n)); cov_type=:ols)
+        @test m_first.f_stat ≈ m_last.f_stat rtol=1e-10
+        @test m_first.f_pval ≈ m_last.f_pval atol=1e-10
+
+        y_noint = 2.0 .* x_a .+ 0.5 .* randn(rng, n)
+        m_noint = estimate_reg(y_noint, reshape(x_a, n, 1); cov_type=:ols)
+        @test m_noint.f_stat > 50.0
+        @test m_noint.f_pval < 1e-10
+    end
+
 end
