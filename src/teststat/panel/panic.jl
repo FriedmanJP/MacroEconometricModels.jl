@@ -35,6 +35,7 @@ via PCA on first differences, then tests each recumulated component for unit roo
 - `X`: Panel data matrix (T x N), time in rows, units in columns
 
 # Keyword Arguments
+- `var::Union{Int,Symbol,String}=1`: Variable selector when called on a [`PanelData`](@ref)
 - `r::Union{Int,Symbol}=:auto`: Number of common factors (`:auto` uses IC criteria)
 - `method::Symbol=:pooled`: Idiosyncratic combination method — `:pooled` uses Bai–Ng (2004)
   Fisher statistic `P_a = (-2 Σ ln p_i - 2N) / √(4N)` (right-tailed); `:individual` uses

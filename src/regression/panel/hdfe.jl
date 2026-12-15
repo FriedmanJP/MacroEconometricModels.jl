@@ -280,6 +280,7 @@ the returned `X` is therefore the within-all-FE estimator.
 - `accel::Bool=true` — Irons–Tuck (vector Aitken Δ²) extrapolation
 - `drop_singletons::Bool=true` — iteratively drop singleton observations (levels with a single
   observation in any FE dimension) before demeaning, following Correia (2015)
+- `dim_weights::Union{Nothing,AbstractVector}=nothing` — optional per-dimension weight vectors for weighted alternating projections
 
 # Returns
 A `NamedTuple`:

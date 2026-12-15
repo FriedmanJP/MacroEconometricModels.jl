@@ -95,6 +95,8 @@ Compute the frequency response (gain and phase) of a time-series filter.
 # Keyword Arguments
 - `lambda::Real=1600` — HP filter smoothing parameter (quarterly default)
 - `K::Int=12` — Baxter-King half-window length
+- `pl::Real=6` — Baxter-King lower business-cycle period bound
+- `pu::Real=32` — Baxter-King upper business-cycle period bound
 - `h::Int=8` — Hamilton filter horizon
 - `n_freq::Int=256` — number of frequency grid points
 

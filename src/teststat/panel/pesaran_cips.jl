@@ -31,6 +31,7 @@ account for cross-sectional dependence.
 - `X`: Panel data matrix (T x N), time in rows, units in columns
 
 # Keyword Arguments
+- `var::Union{Int,Symbol,String}=1`: Variable selector when called on a [`PanelData`](@ref)
 - `lags::Union{Int,Symbol}=:auto`: Number of augmenting lags (`:auto` selects via `floor(T^(1/3))`)
 - `trend::Symbol=:constant`: Deterministic terms (`:none`, `:constant`, `:trend`)
 

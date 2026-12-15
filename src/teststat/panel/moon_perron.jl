@@ -32,6 +32,7 @@ pooled t-statistics with bias and variance corrections.
 - `X`: Panel data matrix (T x N), time in rows, units in columns
 
 # Keyword Arguments
+- `var::Union{Int,Symbol,String}=1`: Variable selector when called on a [`PanelData`](@ref)
 - `r::Union{Int,Symbol}=:auto`: Number of common factors (`:auto` uses IC criteria)
 - `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, or `:trend`).
   `:constant` (default, Moon & Perron 2004 Section 4.1) applies initial-condition GLS
@@ -356,6 +357,7 @@ Pesaran CIPS (2007), and Moon-Perron (2004). Returns a
 - `X::AbstractMatrix`: Panel data (T × N)
 
 # Keyword Arguments
+- `var::Union{Int,Symbol,String}=1`: Variable selector when called on a [`PanelData`](@ref)
 - `r::Union{Int,Symbol}=:auto`: Number of factors for PANIC and Moon-Perron (`:auto` for IC selection)
 - `lags::Union{Int,Symbol}=:auto`: Number of lags for CIPS and ADF-based tests (`:auto` for automatic selection)
 

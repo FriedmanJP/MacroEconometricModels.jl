@@ -111,6 +111,7 @@ Runs a per-unit ADF regression on each column, averages the t-statistics to
 values reject H0 (all panels have a unit root).
 
 # Keyword Arguments
+- `var::Union{Int,Symbol,String}=1`: Variable selector when called on a [`PanelData`](@ref)
 - `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`; IPS tabulates only these)
 - `lags::Union{Int,Symbol}=:auto`: Common integer lag `p`, or `:auto` for per-unit IC selection (capped at 8,
   the last tabulated lag)

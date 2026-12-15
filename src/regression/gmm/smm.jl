@@ -397,6 +397,31 @@ end
 # SMM Estimation
 # =============================================================================
 
+# Safe central/one-sided finite-difference Jacobian for SMM: never replaces NaN/Inf
+# with 1e10 (which would explode D and collapse SEs toward zero).
+function _smm_safe_jacobian(f::Function, x::AbstractVector{T}, m::Int;
+                            step::T=T(1e-7)) where {T<:AbstractFloat}
+    k = length(x)
+    f0 = f(x)
+    J = zeros(T, m, k)
+    for j in 1:k
+        xp = copy(x); xp[j] += step
+        xm = copy(x); xm[j] -= step
+        fp = f(xp)
+        fm = f(xm)
+        ok_p = all(isfinite, fp)
+        ok_m = all(isfinite, fm)
+        if ok_p && ok_m
+            @views J[:, j] .= (fp .- fm) ./ (T(2) * step)
+        elseif ok_p && all(isfinite, f0)
+            @views J[:, j] .= (fp .- f0) ./ step
+        elseif ok_m && all(isfinite, f0)
+            @views J[:, j] .= (f0 .- fm) ./ step
+        end
+    end
+    J
+end
+
 """
     estimate_smm(simulator_fn, moments_fn, theta0, data;
                  sim_ratio=5, burn=100, weighting=:two_step,
@@ -435,31 +460,6 @@ Minimizes `Q(theta) = (m_data - m_sim(theta))' W (m_data - m_sim(theta))` where
 # References
 - Ruge-Murcia (2012), Lee & Ingram (1991)
 """
-# Safe central/one-sided finite-difference Jacobian for SMM: never replaces NaN/Inf
-# with 1e10 (which would explode D and collapse SEs toward zero).
-function _smm_safe_jacobian(f::Function, x::AbstractVector{T}, m::Int;
-                            step::T=T(1e-7)) where {T<:AbstractFloat}
-    k = length(x)
-    f0 = f(x)
-    J = zeros(T, m, k)
-    for j in 1:k
-        xp = copy(x); xp[j] += step
-        xm = copy(x); xm[j] -= step
-        fp = f(xp)
-        fm = f(xm)
-        ok_p = all(isfinite, fp)
-        ok_m = all(isfinite, fm)
-        if ok_p && ok_m
-            @views J[:, j] .= (fp .- fm) ./ (T(2) * step)
-        elseif ok_p && all(isfinite, f0)
-            @views J[:, j] .= (fp .- f0) ./ step
-        elseif ok_m && all(isfinite, f0)
-            @views J[:, j] .= (f0 .- fm) ./ step
-        end
-    end
-    J
-end
-
 function estimate_smm(simulator_fn::Function, moments_fn::Function,
                       theta0::AbstractVector, data::AbstractMatrix;
                       sim_ratio::Int=5, burn::Int=100,

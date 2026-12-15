@@ -375,6 +375,7 @@ The LP regression for horizon ``h`` is
 # Keyword Arguments
 - `lags::Int=4`: Number of control lags included in each horizon regression.
 - `response_vars::Vector{Int}=collect(1:size(Y, 2))`: Column indices of response variables.
+- `control_vars::Vector{Int}=collect(1:size(Y, 2))`: Column indices of variables lagged as controls in each horizon regression.
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
 - `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence level (default `0.68`).

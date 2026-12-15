@@ -308,6 +308,9 @@ end
 Compute cumulative impulse responses ``\\sum_{s=0}^{h} \\hat{\\beta}_s`` directly from an
 estimated [`LPModel`](@ref) with full cross-horizon HAC standard errors accounting for
 overlapping-horizon covariance ``\\operatorname{Cov}(\\hat{\\beta}_a, \\hat{\\beta}_b)``.
+
+# Keyword Arguments
+- `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence level for cumulative IRF bands.
 """
 function cumulative_irf(model::LPModel{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)

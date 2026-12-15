@@ -21,44 +21,6 @@ References:
 # Hadri LM test
 # =============================================================================
 
-"""
-    test_hadri(X::AbstractMatrix{T}; trend=:constant, hetero=true,
-               cs_demean=false, kernel=:qs, bandwidth=:auto) -> HadriResult{T}
-
-Hadri (2000) LM panel stationarity test. `X` is `T×N`; a `PanelData` method is
-also provided. Follows the Hadri (2000, Section 4) serial-correlation-robust LM
-panel stationarity formulation.
-
-For each unit, regress `yᵢₜ` on a panel-specific intercept (`:constant`) or
-intercept+trend (`:trend`), form partial sums `Sᵢₜ = Σ_{j≤t} ε̂ᵢⱼ`, and the LM
-statistic `LMᵢ = T⁻² Σₜ Sᵢₜ² / ω̂ᵢ²`, where `ω̂ᵢ²` is a HAC long-run variance
-estimator (Quadratic Spectral or Bartlett kernel). With `hetero=true` (default)
-each unit uses its own `ω̂ᵢ²`; otherwise the pooled average `N⁻¹ Σ ω̂ᵢ²` is used.
-Pass `bandwidth=0` for the i.i.d. short-run variance. Standardize
-`Z = √N (LM̄ − ξ) / ζ ~ N(0,1)`, `(ξ, ζ²) = (1/6, 1/45)` (`:constant`) or
-`(1/15, 11/6300)` (`:trend`). **Very positive `Z` rejects H0 (stationarity).**
-
-# Keyword Arguments
-- `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`)
-- `hetero::Bool=true`: Per-unit `ω̂ᵢ²` (robust to variance heterogeneity) vs. pooled LRV
-- `cs_demean::Bool=false`: Subtract the cross-sectional mean at each `t` (crude CSD mitigation)
-- `kernel::Symbol=:qs`: HAC kernel for long-run variance (`:qs` Quadratic Spectral or `:bartlett`)
-- `bandwidth::Union{Int,Symbol}=:auto`: HAC bandwidth (`:auto` uses Sul–Phillips–Choi 2005 boundary-rule AR(1)-prewhitened Andrews 1991 plug-in HAC; `0` uses short-run i.i.d. variance)
-
-# Examples
-```julia
-X = cumsum(randn(60, 20); dims=1)    # random-walk (non-stationary) panel
-result = test_hadri(X; trend=:constant)
-result.pvalue          # small ⇒ reject stationarity (evidence of a unit root)
-```
-
-# References
-- Hadri (2000). Econometrics Journal, 3(2), 148-161.
-- Andrews, D. W. K. (1991). Heteroskedasticity and autocorrelation consistent
-  covariance matrix estimation. Econometrica, 59(3), 817-858.
-- Sul, D., Phillips, P. C. B., & Choi, C. Y. (2005). Prewhitening bias in HAC
-  estimation. Oxford Bulletin of Economics and Statistics, 67(4), 517-546.
-"""
 function _hadri_qs_lrv(r::AbstractVector{T}, S::T) where {T<:AbstractFloat}
     n = length(r)
     n == 0 && return zero(T)
@@ -118,6 +80,46 @@ function _hadri_unit_lrv(r::AbstractVector{T}, Tprime::Int,
     return lrv_e / (one(T) - rho)^2
 end
 
+"""
+    test_hadri(X::AbstractMatrix{T}; trend=:constant, hetero=true,
+               cs_demean=false, kernel=:qs, bandwidth=:auto) -> HadriResult{T}
+    test_hadri(pd::PanelData; var=1, ...) -> HadriResult
+
+Hadri (2000) LM panel stationarity test. `X` is `T×N`; a `PanelData` method is
+also provided. Follows the Hadri (2000, Section 4) serial-correlation-robust LM
+panel stationarity formulation.
+
+For each unit, regress `yᵢₜ` on a panel-specific intercept (`:constant`) or
+intercept+trend (`:trend`), form partial sums `Sᵢₜ = Σ_{j≤t} ε̂ᵢⱼ`, and the LM
+statistic `LMᵢ = T⁻² Σₜ Sᵢₜ² / ω̂ᵢ²`, where `ω̂ᵢ²` is a HAC long-run variance
+estimator (Quadratic Spectral or Bartlett kernel). With `hetero=true` (default)
+each unit uses its own `ω̂ᵢ²`; otherwise the pooled average `N⁻¹ Σ ω̂ᵢ²` is used.
+Pass `bandwidth=0` for the i.i.d. short-run variance. Standardize
+`Z = √N (LM̄ − ξ) / ζ ~ N(0,1)`, `(ξ, ζ²) = (1/6, 1/45)` (`:constant`) or
+`(1/15, 11/6300)` (`:trend`). **Very positive `Z` rejects H0 (stationarity).**
+
+# Keyword Arguments
+- `var::Union{Int,Symbol,String}=1`: Variable selector when called on a [`PanelData`](@ref)
+- `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`)
+- `hetero::Bool=true`: Per-unit `ω̂ᵢ²` (robust to variance heterogeneity) vs. pooled LRV
+- `cs_demean::Bool=false`: Subtract the cross-sectional mean at each `t` (crude CSD mitigation)
+- `kernel::Symbol=:qs`: HAC kernel for long-run variance (`:qs` Quadratic Spectral or `:bartlett`)
+- `bandwidth::Union{Int,Symbol}=:auto`: HAC bandwidth (`:auto` uses Sul–Phillips–Choi 2005 boundary-rule AR(1)-prewhitened Andrews 1991 plug-in HAC; `0` uses short-run i.i.d. variance)
+
+# Examples
+```julia
+X = cumsum(randn(60, 20); dims=1)    # random-walk (non-stationary) panel
+result = test_hadri(X; trend=:constant)
+result.pvalue          # small ⇒ reject stationarity (evidence of a unit root)
+```
+
+# References
+- Hadri (2000). Econometrics Journal, 3(2), 148-161.
+- Andrews, D. W. K. (1991). Heteroskedasticity and autocorrelation consistent
+  covariance matrix estimation. Econometrica, 59(3), 817-858.
+- Sul, D., Phillips, P. C. B., & Choi, C. Y. (2005). Prewhitening bias in HAC
+  estimation. Oxford Bulletin of Economics and Statistics, 67(4), 517-546.
+"""
 function test_hadri(X::AbstractMatrix{T};
                     trend::Symbol=:constant,
                     hetero::Bool=true,

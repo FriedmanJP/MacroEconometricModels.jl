@@ -65,15 +65,26 @@ expectation `pos_mean[r] = mean(U[r:(r + last_start - 1), :])`. Subtracting
 position `t` (eliminating the `O(ell/T)` endpoint under-sampling bias; reduces to
 `pos_mean[r]` when `mean(U) == 0` and to zero when `ell == 1`).
 """
+@inline function _finite_mean(v::AbstractVector{T}) where {T<:AbstractFloat}
+    s = zero(T)
+    c = 0
+    @inbounds for x in v
+        if isfinite(x)
+            s += x
+            c += 1
+        end
+    end
+    return c > 0 ? s / T(c) : zero(T)
+end
+
 function _mbb_position_shifts(U::AbstractMatrix{T}, ell::Int) where {T<:AbstractFloat}
     T_eff, k = size(U)
     last_start = T_eff - ell + 1
-    col_mean = vec(mean(U; dims=1))
     shifts = Matrix{T}(undef, ell, k)
     @inbounds for j in 1:k
-        cm = col_mean[j]
+        cm = _finite_mean(@view U[:, j])
         for r in 1:ell
-            shifts[r, j] = mean(@view U[r:(r + last_start - 1), j]) - cm
+            shifts[r, j] = _finite_mean(@view U[r:(r + last_start - 1), j]) - cm
         end
     end
     return shifts
@@ -82,10 +93,10 @@ end
 function _mbb_position_shifts(z::AbstractVector{T}, ell::Int) where {T<:AbstractFloat}
     T_eff = length(z)
     last_start = T_eff - ell + 1
-    zm = mean(z)
+    zm = _finite_mean(z)
     shifts = Vector{T}(undef, ell)
     @inbounds for r in 1:ell
-        shifts[r] = mean(@view z[r:(r + last_start - 1)]) - zm
+        shifts[r] = _finite_mean(@view z[r:(r + last_start - 1)]) - zm
     end
     return shifts
 end

@@ -41,6 +41,7 @@ and the levels detrended before pooling. `λ ~ N(0,1)`; very negative values rej
 H0 (panel unit root).
 
 # Keyword Arguments
+- `var::Union{Int,Symbol,String}=1`: Variable selector when called on a [`PanelData`](@ref)
 - `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, or `:trend`)
 - `lags::Int=0`: Prewhitening lag order `p` (`0` corresponds to AR(1)). With `p>0`,
   `Δy` and the level are pre-filtered on `Δy_{t-1},…,Δy_{t-p}` to whiten serial

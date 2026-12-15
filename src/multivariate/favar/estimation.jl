@@ -63,6 +63,7 @@ singular, or if fewer than `r` non-key columns are available.
 # Keyword Arguments
 - `method::Symbol=:two_step`: Estimation method (`:two_step` or `:bayesian`).
 - `panel_varnames::Union{Nothing, Vector{String}}=nothing`: Names for the N panel variables.
+- `slow_indices::Union{Nothing, Vector{Int}}=nothing`: Column indices of slow-moving panel series used in BBE (2005) slow-factor rotation (defaults to non-key columns when `nothing`).
 - `n_draws::Int=5000`: Number of posterior draws (Bayesian Gibbs path).
 - `burnin::Int=1000`: Burn-in draws (Bayesian Gibbs path).
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible Bayesian Gibbs sampling.

@@ -148,6 +148,7 @@ LP-based impulse response function with confidence intervals from robust standar
 - `shock_var::String`: Name of the shock variable.
 - `cov_type::Symbol`: Covariance estimator type (`:newey_west`, `:white`, etc.).
 - `conf_level::T`: Nominal confidence level used.
+- `_cross_cov::Union{Nothing,Vector{Matrix{T}}}`: Optional per-response `(H+1) × (H+1)` cross-horizon covariance matrices used by [`cumulative_irf`](@ref).
 """
 struct LPImpulseResponse{T<:AbstractFloat} <: AbstractLPImpulseResponse
     values::Matrix{T}

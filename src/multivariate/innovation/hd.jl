@@ -474,32 +474,33 @@ shocks from the underlying VAR identification.
 function historical_decomposition(slp::StructuralLP{T}, T_hd::Int=effective_nobs(slp.var_model);
     shock_names::Union{Nothing,Vector{String}}=nothing
 ) where {T<:AbstractFloat}
-    n = nvars(slp)
+    T_hd >= 1 || throw(ArgumentError("T_hd must be positive, got $T_hd"))
     H = size(slp.irf.values, 1)
     T_eff = effective_nobs(slp.var_model)
-    T_hd = min(T_hd, T_eff)
+    T_out = min(T_hd, T_eff)
 
     # LP IRFs as structural MA coefficients
     Theta = [Matrix{T}(slp.irf.values[s, :, :]) for s in 1:H]
 
-    # Structural shocks (truncated to T_hd)
-    shocks = slp.structural_shocks[1:T_hd, :]
+    # Compute full-sample shock convolutions over 1:T_eff before slicing to the final T_out periods
+    # (consistent with historical_decomposition(::VARModel, horizon)).
+    shocks_full = slp.structural_shocks
+    contrib_full = _compute_hd_contributions(shocks_full, Theta)
+    actual_full = slp.var_model.Y[(slp.var_model.p+1):end, :]
+    init_full = _compute_initial_conditions(actual_full, contrib_full)
 
-    # Compute contributions
-    contributions = _compute_hd_contributions(shocks, Theta)
-
-    # Actual data from VAR's effective sample
-    actual = slp.var_model.Y[(slp.var_model.p+1):(slp.var_model.p+T_hd), :]
-
-    # Initial conditions
-    initial_conditions = _compute_initial_conditions(actual, contributions)
+    slice_idx = (T_eff - T_out + 1):T_eff
+    shocks = T_out == T_eff ? shocks_full : shocks_full[slice_idx, :]
+    contributions = T_out == T_eff ? contrib_full : contrib_full[slice_idx, :, :]
+    actual = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
+    initial_conditions = T_out == T_eff ? init_full : init_full[slice_idx, :]
 
     snames = isnothing(shock_names) ? slp.irf.shocks : shock_names
     vm = slp.var_model
-    hd_dates = (vm.dates !== nothing && length(vm.dates) >= vm.p + T_hd) ?
-        copy(vm.dates[(vm.p + 1):(vm.p + T_hd)]) : nothing
+    hd_dates = (vm.dates !== nothing && length(vm.dates) >= size(vm.Y, 1)) ?
+        copy(vm.dates[(vm.p + slice_idx[1]):(vm.p + slice_idx[end])]) : nothing
     HistoricalDecomposition{T}(
-        contributions, initial_conditions, actual, shocks, T_hd,
+        contributions, initial_conditions, actual, shocks, T_out,
         slp.var_model.varnames, snames, slp.method, 0, hd_dates
     )
 end

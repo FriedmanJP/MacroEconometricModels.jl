@@ -45,6 +45,7 @@ With `N == 1` this reduces exactly to the single-series `test_adf`/`test_pp`
 p-value (`P = −2 ln p₁`, `p_P = P(χ²(2) > P) = p₁`).
 
 # Keyword Arguments
+- `var::Union{Int,Symbol,String}=1`: Variable selector when called on a [`PanelData`](@ref)
 - `base::Symbol=:adf`: Per-unit base test (`:adf` or `:pp`)
 - `combine::Symbol=:mw`: Primary combination statistic (`:mw`, `:choi`, `:logit`, or `:pm`)
 - `lags::Union{Int,Symbol}=:auto`: Passed to the per-unit ADF test (`:auto`, `:aic`, `:bic`, `:hqic`, or an `Int`)

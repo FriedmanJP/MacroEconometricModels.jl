@@ -82,6 +82,7 @@ long-run variance (bandwidth `int(3.21·T^{1/3})`); (3) a pooled OLS of `ẽ` on
 gives `t_δ`, adjusted to `t*_δ = (t_δ − N·T̃·S̄_N·se(δ̂)/σ̂²_ε̃·μ*_T̃)/σ*_T̃ ~ N(0,1)`.
 
 # Keyword Arguments
+- `var::Union{Int,Symbol,String}=1`: Variable selector when called on a [`PanelData`](@ref)
 - `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, or `:trend`)
 - `lags::Union{Int,Symbol}=:auto`: Common integer lag `p` for all units, or `:auto` for per-unit IC selection
 - `max_lags::Union{Int,Nothing}=nothing`: Cap for `:auto` selection (default `floor(12·(T/100)^{1/4})`)
