@@ -1519,23 +1519,60 @@ function test_svar_hypothesis(res::LanneLuotoGMMResult{T}, restrictions::Abstrac
     q_r = length(targets)
     k = res.n_params
     n_pi = n * (1 + n * p)
-    lin_Rr = if res.form === :b_model
-        R = zeros(T, q_r, k)
-        r = Vector{T}(undef, q_r)
-        @inbounds for (row, (i, j, val)) in enumerate(targets)
-            R[row, n_pi + i + (j - 1) * n] = one(T)
-            r[row] = val
-        end
-        (R, r)
-    else
-        nothing
+    R = zeros(T, q_r, k)
+    r = Vector{T}(undef, q_r)
+    @inbounds for (row, (i, j, val)) in enumerate(targets)
+        R[row, n_pi + i + (j - 1) * n] = one(T)
+        r[row] = val
     end
+    desc = "Impact matrix B₀ restrictions (df=$q_r)"
+    tol_T = max(T(tol), T === Float32 ? T(1e-6) : T(1e-10))
+
+    # For :gmm_lr on :a_model, solve linear B₀ restrictions in equivalent :b_model coordinates
+    # (same shocks ε_t = B₀⁻¹ u_t and identical Q_T(Π, B₀; W_unres), avoiding :a_model unit-diagonal
+    # chart singularities when a restricted diagonal entry forces (B₀⁻¹)_{ii} = 0, e.g. after label_shocks).
+    if method === :gmm_lr && res.form === :a_model
+        Y_eff, X = _llgmm_construct_matrices(res.var_ols)
+        T_eff = size(Y_eff, 1)
+        W_unres = res.W
+        theta_b = _llgmm_pack_theta(res.nu, res.A, res.B0, nothing, :b_model)
+        Q_u = T(dot(res.g_bar, W_unres * res.g_bar))
+        pol_u = _llgmm_solve_fixed_W(theta_b, Y_eff, X, W_unres, n, p, :b_model,
+                                     res.asym_pairs, res.sym_pairs; max_iter=max_iter, tol=tol_T)
+        if isfinite(pol_u.Q) && pol_u.Q <= Q_u
+            theta_b = pol_u.theta
+            Q_u = pol_u.Q
+        end
+        rsol = _llgmm_solve_linear_restricted(theta_b, R, r, Y_eff, X, W_unres, n, p, :b_model,
+                                              res.asym_pairs, res.sym_pairs, max_iter, tol_T)
+        D_T = max(zero(T), T(T_eff) * (rsol.Q - Q_u))
+        pval = T(ccdf(Chisq(q_r), Float64(D_T)))
+        Pi_r, B0_r = _llgmm_B0_from_theta(rsol.theta, n, p, :b_model)
+        g_val = T[B0_r[i, j] - val for (i, j, val) in targets]
+        B0_r_inv = Matrix{T}(robust_inv(B0_r; silent=true))
+        theta_r = if all(x -> isfinite(x) && abs(x) > T(1e-10), diag(B0_r_inv))
+            a_conv = _llgmm_b0_to_a0(B0_r)
+            nu_r = Vector{T}(@view(Pi_r[:, 1]))
+            A_r = Matrix{T}[Matrix{T}(@view(Pi_r[:, (2 + (l - 1) * n):(1 + l * n)])) for l in 1:p]
+            _llgmm_pack_theta(nu_r, A_r, a_conv.A0, a_conv.sigma, :a_model)
+        else
+            rsol.theta
+        end
+        manifest = capture_manifest(; seed=seed, data=res, settings=Dict{String,Any}(
+            "hypothesis_kind" => "impact_linear", "method" => "gmm_lr"))
+        return SVARHypothesisTest{T}(
+            :impact_linear, :gmm_lr, D_T, pval, q_r, nothing, :none, 0,
+            T(-0.5) * T(T_eff) * Q_u, T(-0.5) * T(T_eff) * rsol.Q,
+            copy(res.theta), theta_r, g_val, nothing,
+            collect(1:n), :hac, rsol.converged, rsol.iters, T_eff, n, desc, manifest,
+        )
+    end
+
+    lin_Rr = res.form === :b_model ? (R, r) : nothing
     g_fn = th -> begin
         _, B0 = _llgmm_B0_from_theta(th, n, p, res.form)
         eltype(th)[B0[i, j] - val for (i, j, val) in targets]
     end
-    desc = "Impact matrix B₀ restrictions (df=$q_r)"
-    tol_T = max(T(tol), T === Float32 ? T(1e-6) : T(1e-10))
     _llgmm_run_hyp_test(res, :impact_linear, g_fn, q_r, collect(1:n), desc,
                         lin_Rr, method, max_iter, tol_T, seed)
 end
