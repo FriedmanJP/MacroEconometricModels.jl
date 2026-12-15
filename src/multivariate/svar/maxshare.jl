@@ -120,6 +120,8 @@ function identify_max_share(model::VARModel{T};
                            n_quad::Int=32,
                            shock_names::Union{Nothing,Vector{String}}=nothing,
                            kwargs...) where {T<:AbstractFloat}
+    isempty(kwargs) || throw(ArgumentError(
+        "identify_max_share: unknown keyword argument(s): $(join(keys(kwargs), ", "))"))
     n = nvars(model)
     tgt = _maxshare_resolve_target(target, model.varnames, n)
     n_shocks >= 1 || throw(ArgumentError("n_shocks must be ≥ 1"))
@@ -133,38 +135,65 @@ function identify_max_share(model::VARModel{T};
     if band !== nothing && horizons !== nothing
         throw(ArgumentError("specify either horizons or band, not both"))
     end
+    if band !== nothing && cumulative
+        throw(ArgumentError("cumulative=true is not supported with frequency-domain band identification"))
+    end
 
     L = cholesky_factor(model)
     A = extract_ar_coefficients(model.B, n, model.p)
 
-    hs_store, band_store, S = if band !== nothing
+    hs_store, band_store, S, Phi_ref = if band !== nothing
         ω1, ω2 = T(band[1]), T(band[2])
-        ω2 > ω1 || throw(ArgumentError("band requires ω₂ > ω₁, got ($ω1, $ω2)"))
+        (isfinite(ω1) && isfinite(ω2) && zero(T) <= ω1 < ω2 <= T(π) + T(1e-12)) ||
+            throw(ArgumentError("band must satisfy 0 ≤ ω₁ < ω₂ ≤ π, got ($ω1, $ω2)"))
+        ω2 = min(ω2, T(π))
         Sω = _maxshare_S_frequency(A, L, tgt, ω1, ω2, n_quad, T)
-        nothing, (ω1, ω2), Sω
+        # Reference terminal-horizon IRF matrix for sign normalization if impact is zero
+        h_ref = clamp(round(Int, Float64(π) / max(Float64(ω1 + ω2) / 2, 1e-3)), 1, 20)
+        Phi_f = ma_coefficients(model, h_ref + 1)
+        nothing, (ω1, ω2), Sω, Matrix{T}(Phi_f[h_ref + 1] * L)
     else
         hs = _maxshare_horizons(horizons)
         Hmax = maximum(hs)
         Phi = ma_coefficients(model, Hmax + 1)
         St = _maxshare_S_time(Phi, L, tgt, hs, cumulative, T)
-        _maxshare_unitrange(hs), nothing, St
+        pref = if cumulative
+            PsiL = zeros(T, n, n)
+            for h in 0:Hmax
+                PsiL .+= Phi[h + 1] * L
+            end
+            PsiL
+        else
+            Matrix{T}(Phi[Hmax + 1] * L)
+        end
+        _maxshare_unitrange(hs), nothing, St, pref
     end
 
     S = Matrix{T}((S + S') / T(2))
-    if Qprev !== nothing
-        P = Matrix{T}(I, n, n) - Qprev * Qprev'
-        S = Matrix{T}((P * S * P + (P * S * P)') / T(2))
-    end
-    trS = tr(S)
-    trS > T(1e-14) || throw(IdentificationError(
+    # Total target variance over the chosen window/band BEFORE projecting out `previous`
+    trS_total = tr(S)
+    trS_total > T(1e-14) || throw(IdentificationError(
         "max-share criterion matrix S is numerically zero for the chosen window"))
 
-    evals, evecs = _maxshare_leading(S, n_shocks, T)
-    for j in 1:n_shocks
-        _maxshare_sign_normalize!(view(evecs, :, j), L, tgt)
+    evals, evecs = if Qprev !== nothing
+        # Work in an explicit orthonormal basis N_orth of span(Qprev)^⊥ (dim n - kprev)
+        # so zero eigenvalues inside span(Qprev) can never leak into leading eigenvectors.
+        F_prev = svd(Matrix{T}(transpose(Qprev)); full=true)
+        N_orth = Matrix{T}(transpose(F_prev.Vt))[:, (kprev + 1):n]
+        S_red = Matrix{T}((transpose(N_orth) * S * N_orth + (transpose(N_orth) * S * N_orth)') / T(2))
+        tr(S_red) > T(1e-14) || throw(IdentificationError(
+            "max-share criterion matrix S is numerically zero in the orthogonal complement of previous"))
+        ev_red, ec_red = _maxshare_leading(S_red, n_shocks, T)
+        vcat(ev_red, zeros(T, kprev)), N_orth * ec_red
+    else
+        _maxshare_leading(S, n_shocks, T)
     end
-    Q = _complete_maxshare_Q(evecs, n)
-    share = evals[1] / trS
+
+    for j in 1:n_shocks
+        _maxshare_sign_normalize!(view(evecs, :, j), L, tgt; Phi_ref=Phi_ref)
+    end
+    Q = _complete_maxshare_Q(evecs, n; Qprev=Qprev)
+    share = evals[1] / trS_total
     share = T(clamp(share, zero(T), one(T)))
 
     snames = something(shock_names, _maxshare_shock_names(n, n_shocks))
@@ -174,6 +203,9 @@ function identify_max_share(model::VARModel{T};
                       T(share), evals, copy(model.varnames), Vector{String}(snames),
                       n_shocks < n)
 end
+
+identify_max_share(model::VARModel, target::Union{Int,AbstractString}; kwargs...) =
+    identify_max_share(model; target=target, kwargs...)
 
 # =============================================================================
 # Internals
@@ -299,32 +331,41 @@ function _maxshare_leading(S::AbstractMatrix{T}, n_shocks::Int,
 end
 
 function _maxshare_sign_normalize!(q::AbstractVector{T}, L::AbstractMatrix{T},
-                                   target::Int) where {T<:AbstractFloat}
+                                   target::Int;
+                                   Phi_ref::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
     impact = dot(view(L, target, :), q)
-    if impact < 0
-        q .*= -one(T)
-    elseif abs(impact) < T(1e-14)
-        k = findfirst(x -> abs(x) > T(1e-12), q)
-        k !== nothing && q[k] < 0 && (q .*= -one(T))
+    tol = T(1e-10) * max(norm(view(L, target, :)), one(T))
+    if abs(impact) > tol
+        impact < zero(T) && (q .*= -one(T))
+        return q
     end
+    # Contemporaneous impact is zero (e.g., Barsky–Sims news shock): normalize
+    # so the target variable responds positively at the terminal horizon.
+    if Phi_ref !== nothing
+        term_resp = dot(view(Phi_ref, target, :), q)
+        tol_ref = T(1e-10) * max(norm(view(Phi_ref, target, :)), one(T))
+        if abs(term_resp) > tol_ref
+            term_resp < zero(T) && (q .*= -one(T))
+            return q
+        end
+    end
+    k = findfirst(x -> abs(x) > T(1e-12), q)
+    k !== nothing && q[k] < zero(T) && (q .*= -one(T))
     q
 end
 
-function _complete_maxshare_Q(Qid::AbstractMatrix{T}, n::Int) where {T<:AbstractFloat}
+function _complete_maxshare_Q(Qid::AbstractMatrix{T}, n::Int;
+                              Qprev::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
     k = size(Qid, 2)
     k == n && return Matrix{T}(Qid)
-    M = Matrix{T}(I, n, n)
-    M[:, 1:k] = Qid
-    Fq = qr(M)
-    Q = Matrix{T}(Fq.Q)
-    s = [Fq.R[i, i] < zero(T) ? -one(T) : one(T) for i in 1:n]
-    Q = Q * Diagonal(s)
-    @inbounds for j in 1:k
-        if dot(view(Q, :, j), view(Qid, :, j)) < 0
-            Q[:, j] .*= -one(T)
-        end
+    base = Qprev === nothing ? Matrix{T}(Qid) : hcat(Matrix{T}(Qid), Matrix{T}(Qprev))
+    kb = size(base, 2)
+    if kb == n
+        return base
     end
-    Q
+    F_svd = svd(Matrix{T}(transpose(base)); full=true)
+    comp = Matrix{T}(transpose(F_svd.Vt))[:, (kb + 1):n]
+    hcat(base, comp)
 end
 
 function _maxshare_shock_names(n::Int, n_shocks::Int)

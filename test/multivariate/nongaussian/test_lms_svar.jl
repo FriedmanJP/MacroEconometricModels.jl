@@ -385,6 +385,19 @@ end
             @test_throws ArgumentError estimate_lms_svar(m; cov_type=:bootstrap)
             @test_throws ArgumentError estimate_lms_svar(m; n_starts=0)
             @test_throws ArgumentError estimate_lms_svar(m; shock_names=["only_one"])
+
+            # MV3-H7: label_shocks on LMSSVARResult preserves full theta length, transforms vcov & dists
+            perm_l = [2, 1, 3]
+            B_ref_l = r_het.B0[:, perm_l]
+            r_lab = label_shocks(r_het; by=:reference, B_ref=B_ref_l, shock_names=["A", "B", "C"])
+            @test r_lab isa LMSSVARResult{Float64}
+            @test length(r_lab.theta) == length(r_het.theta)
+            @test size(r_lab.vcov) == size(r_het.vcov)
+            @test isapprox(r_lab.B0, B_ref_l; atol=1e-10)
+            @test r_lab.distributions == r_het.distributions[perm_l]
+            @test r_lab.shock_names == ["A", "B", "C"]
+            @test all(isfinite, r_lab.theta)
+            @test isapprox(r_lab.B * Diagonal(r_lab.sigma), r_lab.B0; atol=1e-10)
         end
     end
 

@@ -183,6 +183,32 @@ const _suppress_warnings = MEM._suppress_warnings
             res_f32 = test_sufficient_information(Float32.(m_aug.U),
                                                   Float32.(X_panel); r_max=3, p_f=3)
             @test res_f32 isa SufficientInformationTestResult{Float32}
+
+            # M-12: McKeon (1974) Lawley–Hotelling Wishart-inverse F correction
+            # (exact classical F at n=1; finite-sample mean-corrected for n >= 2)
+            let rng = Xoshiro(907620)
+                T_m12 = 60
+                F_m12 = randn(rng, T_m12, 3)
+                U_1d = randn(rng, T_m12, 1)
+                res_1d = MEM._svarma_tst_sufficient_core(U_1d, F_m12, 0; r_max=1, p_f=2)
+                # Manual univariate OLS F-statistic
+                tau0 = 3
+                U_y = U_1d[tau0:end, 1] .- mean(U_1d[tau0:end, 1])
+                Z_x = hcat(F_m12[(tau0 - 1):(end - 1), 1], F_m12[(tau0 - 2):(end - 2), 1])
+                Z_xc = Z_x .- mean(Z_x; dims=1)
+                bh = (Z_xc' * Z_xc) \ (Z_xc' * U_y)
+                fit_y = Z_xc * bh
+                res_y = U_y .- fit_y
+                df2_1d = length(U_y) - 1 - 2
+                F_exact_1d = (dot(fit_y, fit_y) / 2.0) / (dot(res_y, res_y) / df2_1d)
+                @test isapprox(res_1d.f_stats[1], F_exact_1d; rtol=1e-10)
+
+                # Multivariate n=3, K_r=6: Wishart-corrected F is well-calibrated under H0
+                U_3d = randn(rng, T_m12, 3)
+                res_3d = MEM._svarma_tst_sufficient_core(U_3d, F_m12, 0; r_max=2, p_f=3)
+                @test isfinite(res_3d.statistic) && res_3d.statistic >= 0
+                @test 0.0 <= res_3d.pvalue <= 1.0
+            end
         end
     end
 

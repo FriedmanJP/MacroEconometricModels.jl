@@ -209,7 +209,7 @@ function _ica_cvm_sandwich_vcov(B0::Matrix{T}, U::AbstractMatrix{T},
 
     F_H = eigen(Symmetric(H_info))
     eig_max = maximum(F_H.values; init=zero(T))
-    eig_floor = max(T(1e-3), T(1e-8) * eig_max)
+    eig_floor = max(T(1e-8) * eig_max, eps(T))
     inv_eigs = T[v > eig_floor ? one(T) / v : one(T) / eig_floor for v in F_H.values]
     V_mat = (F_H.vectors * Diagonal(inv_eigs) * transpose(F_H.vectors)) ./ T(T_m)
     V_sym = Matrix{T}((V_mat .+ transpose(V_mat)) ./ T(2))
@@ -224,7 +224,8 @@ function _ica_cvm_finalize_result(B0::AbstractMatrix{T}, W_full::AbstractMatrix{
                                   method::Symbol, converged::Bool, iterations::Int,
                                   objective::T, U::AbstractMatrix{T}) where {T<:AbstractFloat}
     B0_m = Matrix{T}(B0)
-    W_m = Matrix{T}(W_full)
+    # Use the exact inverse of the polar-projected, sign-normalized B0 so W * B0 == I
+    W_m = Matrix{T}(robust_inv(B0_m; silent=true))
     Q_m = Matrix{T}(Q)
     S_m = Matrix{T}(shocks)
     vcov_B0, se_B0 = try
@@ -275,10 +276,12 @@ function _fastica_deflation(Z::Matrix{T}, n::Int; contrast::Symbol=:logcosh,
     g_func = _get_contrast(contrast)
     W = zeros(T, n, n)
     total_iter = 0
+    all_converged = true
 
     for p in 1:n
         w = randn(rng, T, n)
         w /= norm(w)
+        comp_conv = false
 
         for iter in 1:max_iter
             total_iter += 1
@@ -300,13 +303,17 @@ function _fastica_deflation(Z::Matrix{T}, n::Int; contrast::Symbol=:logcosh,
             end
             w_new /= norm(w_new)
 
-            converged = abs(abs(dot(w, w_new)) - one(T)) < tol
+            if abs(abs(dot(w, w_new)) - one(T)) < tol
+                w = w_new
+                comp_conv = true
+                break
+            end
             w = w_new
-            converged && break
         end
+        all_converged &= comp_conv
         W[p, :] = w
     end
-    W, total_iter
+    W, total_iter, all_converged
 end
 
 """FastICA symmetric: extract all components simultaneously."""
@@ -319,6 +326,7 @@ function _fastica_symmetric(Z::Matrix{T}, n::Int; contrast::Symbol=:logcosh,
     # Initialize W with random orthogonal matrix
     W = Matrix{T}(qr(randn(rng, T, n, n)).Q)
     total_iter = 0
+    converged = false
 
     for iter in 1:max_iter
         total_iter = iter
@@ -344,9 +352,20 @@ function _fastica_symmetric(Z::Matrix{T}, n::Int; contrast::Symbol=:logcosh,
 
         # Check convergence
         max_change = maximum(abs.(abs.(diag(W * W_old')) .- one(T)))
-        max_change < tol && break
+        if max_change < tol
+            converged = true
+            break
+        end
     end
-    W, total_iter
+    W, total_iter, converged
+end
+
+"""Exact analytical E[G(Z)] for Z ~ N(0, 1) for each FastICA contrast."""
+@inline function _gaussian_contrast_expectation(contrast::Symbol, ::Type{T}) where {T<:AbstractFloat}
+    contrast === :logcosh && return T(0.37456720749131403)
+    contrast === :exp && return -one(T) / sqrt(T(2))
+    contrast === :kurtosis && return T(0.75)
+    throw(ArgumentError("Unknown contrast: $contrast"))
 end
 
 # =============================================================================
@@ -380,29 +399,35 @@ function identify_fastica(model::VARModel{T}; contrast::Symbol=:logcosh,
                           tol::T=T(1e-6),
                           seed::Union{Integer,Nothing}=nothing,
                           rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+    approach in (:deflation, :symmetric) || throw(ArgumentError(
+        "approach must be :deflation or :symmetric, got :$approach"))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
+    _get_contrast(contrast)
     rng = _resolve_repro_rng(rng, seed)
     n = nvars(model)
+    n >= 2 || throw(ArgumentError("FastICA requires n >= 2 variables"))
     Z, W_white, dewhiten = _whiten(model.U)
 
-    if approach == :deflation
-        W_ica, iters = _fastica_deflation(Z, n; contrast=contrast, max_iter=max_iter, tol=tol, rng=rng)
+    if approach === :deflation
+        W_ica, iters, conv = _fastica_deflation(Z, n; contrast=contrast, max_iter=max_iter, tol=tol, rng=rng)
     else
-        W_ica, iters = _fastica_symmetric(Z, n; contrast=contrast, max_iter=max_iter, tol=tol, rng=rng)
+        W_ica, iters, conv = _fastica_symmetric(Z, n; contrast=contrast, max_iter=max_iter, tol=tol, rng=rng)
     end
 
     # Full unmixing in original space
     W_full = W_ica * W_white
     B0, Q, shocks = _ica_to_svar(W_full, model)
 
-    # Compute objective (sum of negentropies)
+    # Compute objective (sum of analytical negentropy approximations)
     g_func = _get_contrast(contrast)
+    e_gauss = _gaussian_contrast_expectation(contrast, T)
     obj = zero(T)
     for j in 1:n
         s = @view shocks[:, j]
-        obj += abs(mean(x -> g_func(x)[1], s) - mean(x -> g_func(x)[1], randn(rng, T, length(s))))
+        obj += abs(mean(x -> g_func(x)[1], s) - e_gauss)
     end
 
-    _ica_cvm_finalize_result(B0, W_full, Q, shocks, :fastica, iters < max_iter * n, iters, obj, model.U)
+    _ica_cvm_finalize_result(B0, W_full, Q, shocks, :fastica, conv, iters, obj, model.U)
 end
 
 # =============================================================================
@@ -426,6 +451,8 @@ function _jade_cumulant_matrices(Z::Matrix{T}) where {T<:AbstractFloat}
         for k in 1:n
             C[k, k] -= (i == j ? one(T) : zero(T))
         end
+        # Cardoso & Souloumiac (1993) √2 off-diagonal weight for unitary equivariance
+        i != j && (C .*= sqrt(T(2)))
         push!(matrices, C)
     end
     matrices
@@ -563,12 +590,16 @@ Exploits temporal structure rather than higher-order statistics.
 # References
 - Belouchrani, A., Abed-Meraim, K., Cardoso, J.-F., & Moulines, É. (1997). A blind source separation technique using second-order statistics. *IEEE Transactions on Signal Processing*, 45(2), 434–444.
 """
-function identify_sobi(model::VARModel{T}; lags::AbstractRange=1:12,
+function identify_sobi(model::VARModel{T}; lags::AbstractVector{<:Integer}=1:12,
                         max_iter::Int=100, tol::T=T(1e-6)) where {T<:AbstractFloat}
     n = nvars(model)
+    T_obs = size(model.U, 1)
+    isempty(lags) && throw(ArgumentError("lags must be non-empty"))
+    all(l -> 1 <= l < T_obs, lags) || throw(ArgumentError(
+        "all lags must satisfy 1 <= lag < T_obs ($T_obs), got $lags"))
     Z, W_white, dewhiten = _whiten(model.U)
 
-    auto_covs = [_sobi_autocovariance(Z, lag) for lag in lags]
+    auto_covs = [_sobi_autocovariance(Z, Int(lag)) for lag in lags]
     V, iters = _joint_diagonalization(auto_covs; max_iter=max_iter, tol=tol)
 
     W_full = V' * W_white
@@ -710,14 +741,22 @@ allocating form `H*K*H` / `tr(Kc*Lc)`, so results are bit-for-bit unchanged.
 function _hsic_statistic!(K::Matrix{T}, L::Matrix{T}, Kc::Matrix{T}, Lc::Matrix{T},
                           tmp::Matrix{T}, P::Matrix{T}, H::Matrix{T},
                           x::AbstractVector{T}, y::AbstractVector{T};
-                          sigma::T=T(1.0)) where {T<:AbstractFloat}
+                          sigma::T=T(1.0), kernel::Symbol=:gaussian) where {T<:AbstractFloat}
     n = length(x)
-    s2 = 2 * sigma^2
-
-    # Gaussian kernel matrices (in place)
-    @inbounds for j in 1:n, i in 1:n
-        K[i, j] = exp(-(x[i] - x[j])^2 / s2)
-        L[i, j] = exp(-(y[i] - y[j])^2 / s2)
+    if kernel === :gaussian
+        s2 = 2 * sigma^2
+        @inbounds for j in 1:n, i in 1:n
+            K[i, j] = exp(-(x[i] - x[j])^2 / s2)
+            L[i, j] = exp(-(y[i] - y[j])^2 / s2)
+        end
+    elseif kernel === :laplace
+        inv_s = one(T) / sigma
+        @inbounds for j in 1:n, i in 1:n
+            K[i, j] = exp(-abs(x[i] - x[j]) * inv_s)
+            L[i, j] = exp(-abs(y[i] - y[j]) * inv_s)
+        end
+    else
+        throw(ArgumentError("kernel must be :gaussian or :laplace, got :$kernel"))
     end
 
     # Center kernel matrices: Kc = (H*K)*H, Lc = (H*L)*H
@@ -730,9 +769,9 @@ function _hsic_statistic!(K::Matrix{T}, L::Matrix{T}, Kc::Matrix{T}, Lc::Matrix{
     tr(P) / (n - 1)^2
 end
 
-"""Compute HSIC statistic between two vectors using Gaussian kernel."""
+"""Compute HSIC statistic between two vectors using Gaussian or Laplace kernel."""
 function _hsic_statistic(x::AbstractVector{T}, y::AbstractVector{T};
-                          sigma::T=T(1.0)) where {T<:AbstractFloat}
+                          sigma::T=T(1.0), kernel::Symbol=:gaussian) where {T<:AbstractFloat}
     n = length(x)
     H = I - ones(T, n, n) / n
     K = Matrix{T}(undef, n, n)
@@ -741,7 +780,7 @@ function _hsic_statistic(x::AbstractVector{T}, y::AbstractVector{T};
     Lc = Matrix{T}(undef, n, n)
     tmp = Matrix{T}(undef, n, n)
     P = Matrix{T}(undef, n, n)
-    _hsic_statistic!(K, L, Kc, Lc, tmp, P, H, x, y; sigma=sigma)
+    _hsic_statistic!(K, L, Kc, Lc, tmp, P, H, x, y; sigma=sigma, kernel=kernel)
 end
 
 """Objective: sum of pairwise HSIC (to minimize). The buffered method reuses
@@ -749,39 +788,42 @@ the hoisted centering matrix `H` and six n x n scratch buffers across pairs."""
 function _hsic_objective(angles::AbstractVector{T}, Z::Matrix{T}, n::Int,
                          K::Matrix{T}, L::Matrix{T}, Kc::Matrix{T}, Lc::Matrix{T},
                          tmp::Matrix{T}, P::Matrix{T}, H::Matrix{T};
-                         sigma::T=T(1.0)) where {T<:AbstractFloat}
+                         sigma::T=T(1.0), kernel::Symbol=:gaussian) where {T<:AbstractFloat}
     Q = _givens_to_orthogonal(angles, n)
     S = Z * Q'
 
     obj = zero(T)
     for i in 1:n-1, j in (i+1):n
         obj += _hsic_statistic!(K, L, Kc, Lc, tmp, P, H,
-                                @view(S[:, i]), @view(S[:, j]); sigma=sigma)
+                                @view(S[:, i]), @view(S[:, j]);
+                                sigma=sigma, kernel=kernel)
     end
     obj
 end
 
 function _hsic_objective(angles::AbstractVector{T}, Z::Matrix{T}, n::Int;
-                          sigma::T=T(1.0)) where {T<:AbstractFloat}
+                          sigma::T=T(1.0), kernel::Symbol=:gaussian) where {T<:AbstractFloat}
     T_obs = size(Z, 1)
     H = I - ones(T, T_obs, T_obs) / T_obs
     bufs = ntuple(_ -> Matrix{T}(undef, T_obs, T_obs), 6)
-    _hsic_objective(angles, Z, n, bufs..., H; sigma=sigma)
+    _hsic_objective(angles, Z, n, bufs..., H; sigma=sigma, kernel=kernel)
 end
 
 """
-    identify_hsic(model::VARModel; kernel::Symbol=:gaussian, sigma::T=T(1.0),
+    identify_hsic(model::VARModel; kernel::Symbol=:gaussian,
+                  sigma::Union{Nothing,Real}=nothing,
                   max_iter::Int=200, tol::T=T(1e-6),
                   seed::Union{Integer,Nothing}=nothing,
                   rng::AbstractRNG=Random.default_rng()) -> ICASVARResult
 
 Identify SVAR by minimizing pairwise HSIC between recovered shocks.
 
-HSIC with a characteristic kernel (Gaussian) is zero iff variables are independent.
+HSIC with a characteristic kernel (`:gaussian` or `:laplace`) is zero iff variables
+are independent.
 
 # Keyword Arguments
-- `kernel::Symbol=:gaussian`: kernel family (`:gaussian`).
-- `sigma::T=T(1.0)`: Gaussian kernel bandwidth (`1.0` triggers the median heuristic on a subsample).
+- `kernel::Symbol=:gaussian`: kernel family (`:gaussian` or `:laplace`).
+- `sigma::Union{Nothing,Real}=nothing`: positive 1D kernel bandwidth (`nothing` uses the 1D median heuristic on a seeded subsample).
 - `max_iter::Int=200`: maximum Nelder–Mead iterations over Givens rotation angles.
 - `tol::T=T(1e-6)`: convergence tolerance for the optimizer.
 - `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
@@ -791,24 +833,36 @@ HSIC with a characteristic kernel (Gaussian) is zero iff variables are independe
 - Gretton, A., Bousquet, O., Smola, A., & Schölkopf, B. (2005). Measuring statistical dependence with Hilbert–Schmidt norms. *Algorithmic Learning Theory*, 63–77.
 """
 function identify_hsic(model::VARModel{T}; kernel::Symbol=:gaussian,
-                        sigma::T=T(1.0), max_iter::Int=200,
+                        sigma::Union{Nothing,Real}=nothing, max_iter::Int=200,
                         tol::T=T(1e-6),
                         seed::Union{Integer,Nothing}=nothing,
                         rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+    kernel in (:gaussian, :laplace) || throw(ArgumentError(
+        "kernel must be :gaussian or :laplace, got :$kernel"))
     rng = _resolve_repro_rng(rng, seed)
     n = nvars(model)
     Z, W_white, dewhiten = _whiten(model.U)
 
-    # Use median heuristic for bandwidth if not specified (seeded subsample)
-    if sigma == one(T)
+    # 1D median heuristic when sigma is omitted; validate positive explicit sigma
+    sigma_T = if sigma === nothing
         dists = T[]
         T_obs = size(Z, 1)
         n_sample = min(T_obs, 200)
         idx = randperm(rng, T_obs)[1:n_sample]
-        for i in idx, j in idx
-            i < j && push!(dists, norm(@view(Z[i, :]) .- @view(Z[j, :])))
+        for c in 1:n
+            @inbounds for a in 1:(n_sample - 1)
+                za = Z[idx[a], c]
+                for b in (a + 1):n_sample
+                    push!(dists, abs(za - Z[idx[b], c]))
+                end
+            end
         end
-        sigma = max(median(dists), eps(T))
+        isempty(dists) ? one(T) : max(median(dists), eps(T))
+    else
+        s_val = T(sigma)
+        (isfinite(s_val) && s_val > zero(T)) || throw(ArgumentError(
+            "sigma must be finite and positive, got $sigma"))
+        s_val
     end
 
     n_angles = n * (n - 1) ÷ 2
@@ -819,8 +873,9 @@ function identify_hsic(model::VARModel{T}; kernel::Symbol=:gaussian,
     T_obs = size(Z, 1)
     H = I - ones(T, T_obs, T_obs) / T_obs
     bufs = ntuple(_ -> Matrix{T}(undef, T_obs, T_obs), 6)
-    result = _minimize_unconstrained(a -> _hsic_objective(a, Z, n, bufs..., H; sigma=sigma), angles0;
-                                     method=:nelder_mead, iterations=max_iter, g_tol=tol)
+    result = _minimize_unconstrained(
+        a -> _hsic_objective(a, Z, n, bufs..., H; sigma=sigma_T, kernel=kernel),
+        angles0; method=:nelder_mead, iterations=max_iter, g_tol=tol)
 
     Q_opt = _givens_to_orthogonal(result.minimizer, n)
     W_full = Q_opt * W_white

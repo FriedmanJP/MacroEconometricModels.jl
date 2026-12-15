@@ -122,4 +122,51 @@ end
         @test occursin("Lewis", String(take!(io)))
     end
 
+    @testset "Wave 5A Lewis TVV regressions (MV3-C3, MV3-H9, MV3-H3)" begin
+        # MV3-C3 (a): non-zero population Jacobian at θ=0 on correlated 2-regime DGP & recovery
+        let rng = Xoshiro(88301)
+            B0t = [1.0 0.4; -0.3 1.0]
+            E_np = vcat(randn(rng, 1000, 2) .* [1.0 1.0],
+                        randn(rng, 1000, 2) .* [1.0 3.0])
+            Y_np = zeros(2000, 2)
+            u_np = E_np * B0t'
+            for t in 2:2000
+                Y_np[t, :] = 0.3 .* Y_np[t - 1, :] .+ u_np[t, :]
+            end
+            m_np = estimate_var(Y_np, 1)
+            # Check Jacobian of Lewis moments at θ = 0 on true shocks is strongly non-zero
+            E_std = E_np ./ std(E_np; dims=1)
+            data_np = (Z=E_std, n=2, lags=collect(1:5))
+            J0 = MEM.ForwardDiff.jacobian(
+                th -> vec(mean(MEM._lewis_tvv_moments(th, data_np); dims=1)), [0.0])
+            @test norm(J0) > 0.25
+
+            r_np = identify_lewis_tvv(m_np; weighting=:two_step, n_starts=4, rng=Xoshiro(88302))
+            @test r_np.weak_id == false
+            @test MEM._procrustes_distance(r_np.B0, B0t) < 0.35
+            # MV3-H3: full joint (θ, vech(L)) vcov & non-collapsing se
+            @test size(r_np.vcov) == (4, 4)
+            @test all(>(0.0), r_np.se)
+            VB_np = MEM._vec_B0_vcov(r_np, m_np)
+            @test VB_np !== nothing
+            @test maximum(abs.(reshape(sqrt.(diag(VB_np)), 2, 2) - r_np.se)) < 1e-10
+
+            # MV3-H9: genuine :cue weighting runs cleanly and records :cue
+            r_cue = identify_lewis_tvv(m_np; weighting=:cue, n_starts=3, rng=Xoshiro(88303))
+            @test r_cue.weighting === :cue
+            @test isfinite(r_cue.J) && r_cue.J >= 0
+            @test MEM.check_orthogonal(r_cue.Q)
+        end
+
+        # MV3-C3 (b): proportional time-varying variances MUST trigger weak_id = true
+        let rng = Xoshiro(88304)
+            B0p = [1.0 0.4; -0.2 1.0]
+            E_prop = vcat(0.5 .* randn(rng, 750, 2), 2.0 .* randn(rng, 750, 2))
+            Y_prop = Matrix((B0p * E_prop')')
+            m_prop = estimate_var(Y_prop, 1)
+            r_prop = identify_lewis_tvv(m_prop; n_starts=2, rng=Xoshiro(88305))
+            @test r_prop.weak_id == true
+        end
+    end
+
 end

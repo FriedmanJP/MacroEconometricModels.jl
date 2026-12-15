@@ -165,8 +165,7 @@ function identify_proxy(model::VARModel{T}, z::AbstractVector;
     scale = B0[normalize, 1]
     abs(scale) < T(1e-12) && throw(ArgumentError("proxy impact on the normalising variable is zero"))
     Q[:, 1] .*= T(normalize_value) / scale
-    y = Uc * (Suz ./ (norm(Suz) + T(1e-12)))
-    Fstat = _ols_first_stage_F(y, zc)
+    Fstat = _proxy_first_stage_F(Uu, reshape(zz, :, 1), normalize)
     if Fstat < T(10)
         @warn "Weak instrument: first-stage F = $(round(Fstat, digits=2)) < 10 (Montiel Olea, Stock & Watson 2021)"
     end
@@ -197,9 +196,12 @@ function identify_proxy(model::VARModel{T}, Z::AbstractMatrix;
                         normalize::Symbol=:unit_effect,
                         align::Bool=true,
                         normalize_var::Int=1,
+                        normalize_value::Real=one(T),
                         instrument_names::Union{Nothing,Vector{String}}=nothing,
                         shock_names::Union{Nothing,Vector{String}}=nothing,
                         kwargs...) where {T<:AbstractFloat}
+    isempty(kwargs) || throw(ArgumentError(
+        "identify_proxy: unknown keyword argument(s): $(join(keys(kwargs), ", "))"))
     n = nvars(model)
     k = size(Z, 2)
     k < 1 && throw(ArgumentError("need at least one instrument"))
@@ -220,20 +222,41 @@ function identify_proxy(model::VARModel{T}, Z::AbstractMatrix;
     Sigmaz = Matrix{T}((Zc' * Zc) / df)
     P = safe_cholesky(model.Sigma)
 
-    if normalize === :unit_variance
-        Qid = _complete_proxy_Q(P, Suz, n, T)
-    elseif k == 1
-        denom = Suz[normalize_var, 1]
-        abs(denom) < T(1e-12) && throw(ArgumentError(
-            "instrument is uncorrelated with residual $normalize_var; cannot normalise"))
-        b1 = vec(Suz) ./ denom
-        Qid = _complete_proxy_Q(P, b1, n, T)
+    if k == 1
+        if normalize === :unit_variance
+            Qid = _complete_proxy_Q(P, Suz, n, T)
+        else
+            denom = Suz[normalize_var, 1]
+            abs(denom) < T(1e-12) && throw(ArgumentError(
+                "instrument is uncorrelated with residual $normalize_var; cannot normalise"))
+            b1 = vec(Suz) ./ denom
+            Qid = _complete_proxy_Q(P, b1, n, T)
+        end
     else
-        S1 = Suz[1:k, :]
-        S1inv = Matrix{T}(robust_inv(S1))
-        srel = Suz[(k + 1):n, :] * S1inv
-        R = vcat(Matrix{T}(I, k, k), srel)
-        Qid = _complete_proxy_Q(P, R, n, T)
+        # Mertens & Ravn (2013, Appendix A) k > 1 lower-triangular ordering on top k×k block:
+        # 1) Orthonormal basis Uk for colspace(P \ Suz)
+        # 2) Rotate by G ∈ O(k) via QR of (P * Uk)[1:k, :]' so (P * Uk * G)[1:k, 1:k] is
+        #    LOWER-TRIANGULAR with positive diagonal (unique and invariant to Z -> Z * M).
+        Qk_raw = P \ Suz
+        Fk = qr(Qk_raw)
+        Uk = Matrix{T}(Fk.Q)[:, 1:k]
+        B_basis = P * Uk
+        F_top = qr(Matrix{T}(transpose(B_basis[1:k, :])))
+        for j in 1:k
+            abs(F_top.R[j, j]) < T(1e-12) && throw(ArgumentError(
+                "proxy instruments are rank-deficient for the first $k residuals"))
+        end
+        G = Matrix{T}(F_top.Q)
+        sg = [F_top.R[j, j] < zero(T) ? -one(T) : one(T) for j in 1:k]
+        G = G * Diagonal(sg)
+        Q_unit_k = Uk * G
+        if k == n
+            Qid = Q_unit_k
+        else
+            F_comp = svd(Matrix{T}(transpose(Q_unit_k)); full=true)
+            Q_comp = Matrix{T}(transpose(F_comp.Vt))[:, (k + 1):n]
+            Qid = hcat(Q_unit_k, Q_comp)
+        end
     end
 
     Btmp = P * Qid
@@ -243,7 +266,7 @@ function identify_proxy(model::VARModel{T}, Z::AbstractMatrix;
             sc = Btmp[i, j]
             abs(sc) < T(1e-12) && throw(ArgumentError(
                 "proxy impact on the normalising variable is zero"))
-            Qid[:, j] .*= one(T) / sc
+            Qid[:, j] .*= T(normalize_value) / sc
         end
     else
         for j in 1:k
@@ -255,8 +278,8 @@ function identify_proxy(model::VARModel{T}, Z::AbstractMatrix;
     Q = _place_proxy_columns(Qid, sh, n, k)
     B0 = P * Q
 
-    iF = k == 1 ? normalize_var : 1
-    Fstat = _proxy_first_stage_F(Uu, ZZ, iF)
+    Fstat = k == 1 ? _proxy_first_stage_F(Uu, ZZ, normalize_var) :
+                     minimum(_proxy_first_stage_F(Uu, ZZ, j) for j in 1:k)
     if Fstat < T(10)
         @warn "Weak instrument: first-stage F = $(round(Fstat, digits=2)) < 10 (Montiel Olea, Stock & Watson 2021)"
     end
@@ -390,6 +413,46 @@ function _align_instrument(Z::AbstractMatrix, T_obs::Int, p::Int, T_eff::Int)
         "instrument rows $nrows must equal residual sample $T_eff or full sample $T_obs"))
 end
 
+"""Dual-compatible vector recursion `v_h = Φ_h(B) * gamma` for MSW (2021) SVAR-IV AR bands."""
+function _svar_phi_dot_gamma(b_vec::AbstractVector{S}, gamma::AbstractVector{T},
+                             n::Int, p::Int, horizon::Int) where {S,T}
+    k = 1 + n * p
+    Bmat = reshape(b_vec, k, n)
+    A_mats = [transpose(@view Bmat[(2 + (l - 1) * n):(1 + l * n), :]) for l in 1:p]
+    V = Vector{Vector{S}}(undef, horizon + 1)
+    V[1] = S.(gamma)
+    for h in 1:horizon
+        vh = zeros(S, n)
+        for l in 1:min(h, p)
+            vh .+= A_mats[l] * V[h - l + 1]
+        end
+        V[h + 1] = vh
+    end
+    reduce(vcat, V)
+end
+
+"""Sample covariance of 2-column influence matrix (White if bw == 0, Newey–West Bartlett if bw > 0)."""
+function _msw_2x2_cov(psi_num::AbstractVector{T}, psi_den::AbstractVector{T}, bw::Int) where {T<:AbstractFloat}
+    Te = length(psi_num)
+    v11 = dot(psi_num, psi_num) / T(Te)
+    v12 = dot(psi_num, psi_den) / T(Te)
+    v22 = dot(psi_den, psi_den) / T(Te)
+    if bw > 0
+        for l in 1:min(bw, Te - 1)
+            w = one(T) - T(l) / T(bw + 1)
+            g11 = dot(@view(psi_num[(l + 1):Te]), @view(psi_num[1:(Te - l)])) / T(Te)
+            g22 = dot(@view(psi_den[(l + 1):Te]), @view(psi_den[1:(Te - l)])) / T(Te)
+            g12 = (dot(@view(psi_num[(l + 1):Te]), @view(psi_den[1:(Te - l)])) +
+                   dot(@view(psi_den[(l + 1):Te]), @view(psi_num[1:(Te - l)]))) / T(Te)
+            v11 += T(2) * w * g11
+            v22 += T(2) * w * g22
+            v12 += w * g12
+        end
+    end
+    # Return asymptotic variance of √T-scaled mean divided by T (finite-sample scale 1/Te)
+    (max(v11 / T(Te), zero(T)), v12 / T(Te), max(v22 / T(Te), zero(T)))
+end
+
 """
     proxy_ar_band(model::VARModel, z;
                   horizon::Int=0, normalize_var::Int=1,
@@ -397,18 +460,23 @@ end
                   n_grid::Int=401, span::Real=20, bandwidth::Int=0,
                   responses=nothing) -> LPIVARBand
 
-Weak-instrument-robust Anderson–Rubin bands for a `k = 1` proxy SVAR (Montiel
-Olea, Stock & Watson 2021). Builds the observationally equivalent LP-IV
-(Plagborg-Møller & Wolf 2021) with the VAR lag length as controls and reuses
-[`lp_iv_ar_band`](@ref).
+Weak-instrument-robust Montiel Olea, Stock & Watson (2021) Anderson–Rubin confidence
+bands for a `k = 1` Proxy SVAR (`SVAR-IV`).
+
+Inverts the exact quadratic Anderson–Rubin test of
+``H_0: e_i' \\Phi_h(A) \\Gamma - \\lambda \\Gamma_{k_{\\mathrm{norm}}} = 0``
+accounting for joint estimation uncertainty in reduced-form VAR coefficients ``B``
+and instrument covariances ``\\Gamma = \\mathrm{Cov}(u_t, z_t)`` (Fieller/MSW closed form,
+never truncating unbounded rays). Point estimates match `irf(model; method=:proxy)`
+identically at every horizon.
 
 # Keyword Arguments
-- `horizon::Int=0`: maximum impulse-response horizon.
+- `horizon::Int=0`: maximum impulse-response horizon (`h = 0, ..., horizon`).
 - `normalize_var::Int=1`: index of the endogenous variable normalized to unit contemporaneous effect.
 - `conf_level::Real=DEFAULT_CI_MACRO`: confidence level for the Anderson–Rubin confidence set (default `0.68`).
-- `n_grid::Int=401`: number of grid points used when inverting the Anderson–Rubin test statistic.
-- `span::Real=20`: half-width of the search grid in units of the 2SLS standard error.
-- `bandwidth::Int=0`: Newey–West HAC truncation lag (`0` selects automatic bandwidth).
+- `n_grid::Int=401`: retained for API compatibility (analytical Fieller/MSW inversion is exact).
+- `span::Real=20`: retained for API compatibility.
+- `bandwidth::Int=0`: Newey–West HAC truncation lag (`0` uses White/EHW covariance per MSW 2021).
 - `responses=nothing`: optional subset of response variable indices to evaluate (`nothing` evaluates all variables).
 """
 function proxy_ar_band(model::VARModel{T}, z;
@@ -417,22 +485,174 @@ function proxy_ar_band(model::VARModel{T}, z;
                        n_grid::Int=401, span::Real=20, bandwidth::Int=0,
                        responses=nothing) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
+    horizon >= 0 || throw(ArgumentError("horizon must be ≥ 0, got $horizon"))
+    bandwidth >= 0 || throw(ArgumentError("bandwidth must be ≥ 0, got $bandwidth"))
     Z = z isa AbstractVector ? reshape(collect(float.(z)), :, 1) : Matrix{T}(float.(z))
     size(Z, 2) == 1 || throw(ArgumentError("Anderson-Rubin bands require k=1 instrument"))
     Y = model.Y
     T_obs = size(Y, 1)
-    T_eff = T_obs - model.p
-    Z_eff = _align_instrument(Z, T_obs, model.p, T_eff)
+    n = nvars(model)
+    p = model.p
+    T_eff = size(model.U, 1)
+    T_eff >= 8 || throw(ArgumentError("proxy_ar_band requires at least 8 effective observations"))
+    Z_eff = _align_instrument(Z, T_obs, p, T_eff)
     any(!isfinite, Z_eff) && throw(ArgumentError(
         "proxy_ar_band requires a fully observed instrument; drop missing rows first"))
     any(!isfinite, Y) && throw(ArgumentError("proxy_ar_band requires fully observed Y"))
-    (1 <= normalize_var <= nvars(model)) || throw(ArgumentError(
-        "normalize_var must be in 1:$(nvars(model))"))
-    # LP-IV needs length T; leading p rows are unused (`t_start = lags + 1`).
-    Z_full = vcat(fill(T(NaN), model.p, 1), Matrix{T}(Z_eff))
-    lp = estimate_lp_iv(Y, normalize_var, Z_full, horizon; lags=model.p, varnames=model.varnames)
-    lp_iv_ar_band(lp; conf_level=lv, n_grid=n_grid, span=span, bandwidth=bandwidth,
-                  responses=responses)
+    (1 <= normalize_var <= n) || throw(ArgumentError(
+        "normalize_var must be in 1:$n"))
+
+    resp_idx = if responses === nothing
+        collect(1:n)
+    else
+        ri = collect(Int, responses)
+        isempty(ri) && throw(ArgumentError("responses must be nonempty"))
+        all(r -> 1 <= r <= n, ri) || throw(ArgumentError("responses must be in 1:$n"))
+        ri
+    end
+    n_resp = length(resp_idx)
+
+    # Joint SVAR-IV influence functions (Montiel Olea, Stock & Watson 2021, §2.2 & Prop. 2)
+    U = Matrix{T}(model.U)
+    _, X = construct_var_matrices(Y, p)
+    k_var = size(X, 2)
+    zc = vec(Z_eff) .- mean(Z_eff)
+    Sxx_inv = Matrix{T}(robust_inv(Symmetric(Matrix{T}((transpose(X) * X) / T(T_eff))); silent=true))
+    # FWL residualized instrument z̃ = zc - X * ((X'X)⁻¹ X' zc) captures ∂Γ/∂B exactly
+    w_zx = Sxx_inv * ((transpose(X) * zc) / T(T_eff))
+    z_tilde = zc .- X * w_zx
+    gamma_hat = vec((transpose(U) * z_tilde) / T(T_eff))
+    # Influence of Γ̂: ψ_{Γ,t} = u_t z̃_t - Γ̂
+    psi_gamma = U .* z_tilde .- transpose(gamma_hat)
+
+    Phi = ma_coefficients(model, horizon + 1)
+    J_B = ForwardDiff.jacobian(bv -> _svar_phi_dot_gamma(bv, gamma_hat, n, p, horizon),
+                               vec(Matrix{T}(model.B)))
+
+    crit = T(quantile(Chisq(1), Float64(lv)))
+    z_crit = sqrt(crit)
+    b_hat = gamma_hat[normalize_var]
+    psi_den = @view psi_gamma[:, normalize_var]
+
+    H1 = horizon + 1
+    lower = fill(T(NaN), H1, n_resp)
+    upper = fill(T(NaN), H1, n_resp)
+    sets = Matrix{Vector{Tuple{T,T}}}(undef, H1, n_resp)
+    bounded = fill(false, H1, n_resp)
+    is_empty = fill(false, H1, n_resp)
+    wald_lower = fill(T(NaN), H1, n_resp)
+    wald_upper = fill(T(NaN), H1, n_resp)
+    point = zeros(T, H1, n_resp)
+    bw_mat = fill(bandwidth, H1, n_resp)
+
+    for h in 0:horizon
+        Phi_h = Phi[h + 1]
+        a_vec = Phi_h * gamma_hat
+        for (ci, resp_i) in enumerate(resp_idx)
+            row_idx = h + 1
+            if h == 0 && resp_i == normalize_var
+                point[row_idx, ci] = one(T)
+                lower[row_idx, ci] = one(T)
+                upper[row_idx, ci] = one(T)
+                sets[row_idx, ci] = Tuple{T,T}[(one(T), one(T))]
+                bounded[row_idx, ci] = true
+                is_empty[row_idx, ci] = false
+                wald_lower[row_idx, ci] = one(T)
+                wald_upper[row_idx, ci] = one(T)
+                continue
+            end
+            a_hat = a_vec[resp_i]
+            lam_hat = abs(b_hat) > T(1e-14) ? a_hat / b_hat : T(NaN)
+            point[row_idx, ci] = lam_hat
+
+            # Influence function of a_hat = e_i' Φ_h(B̂) Γ̂:
+            # ψ_{num,t} = (e_i' Φ_h) ψ_{Γ,t} + (∂a_hat / ∂vec(B))' ψ_{B,t}
+            psi_num = psi_gamma * Vector{T}(@view Phi_h[resp_i, :])
+            if h > 0
+                jrow = h * n + resp_i
+                G_mat = reshape(@view(J_B[jrow, :]), k_var, n)
+                S_G = Sxx_inv * G_mat
+                XSG = X * S_G
+                @inbounds for t in 1:T_eff
+                    acc = zero(T)
+                    for c in 1:n
+                        acc += XSG[t, c] * U[t, c]
+                    end
+                    psi_num[t] += acc
+                end
+            end
+
+            v11, v12, v22 = _msw_2x2_cov(psi_num, psi_den, bandwidth)
+            if isfinite(lam_hat) && abs(b_hat) > T(1e-14)
+                se_w = sqrt(max((v11 - T(2) * lam_hat * v12 + lam_hat^2 * v22) / (b_hat^2), zero(T)))
+                wald_lower[row_idx, ci] = lam_hat - z_crit * se_w
+                wald_upper[row_idx, ci] = lam_hat + z_crit * se_w
+            end
+
+            # Exact Fieller / MSW (2021) Prop. 2 quadratic inversion: A λ² + B λ + C ≤ 0
+            A_q = b_hat^2 - crit * v22
+            B_q = -T(2) * (a_hat * b_hat - crit * v12)
+            C_q = a_hat^2 - crit * v11
+            disc = B_q^2 - T(4) * A_q * C_q
+
+            if A_q > T(1e-15)
+                sd = sqrt(max(disc, zero(T)))
+                r1 = (-B_q - sd) / (T(2) * A_q)
+                r2 = (-B_q + sd) / (T(2) * A_q)
+                lo_r, hi_r = min(r1, r2), max(r1, r2)
+                lower[row_idx, ci] = lo_r
+                upper[row_idx, ci] = hi_r
+                sets[row_idx, ci] = Tuple{T,T}[(lo_r, hi_r)]
+                bounded[row_idx, ci] = true
+            elseif A_q < -T(1e-15)
+                if disc <= zero(T)
+                    lower[row_idx, ci] = T(-Inf)
+                    upper[row_idx, ci] = T(Inf)
+                    sets[row_idx, ci] = Tuple{T,T}[(T(-Inf), T(Inf))]
+                    bounded[row_idx, ci] = false
+                else
+                    sd = sqrt(disc)
+                    r1 = (-B_q + sd) / (T(2) * A_q)
+                    r2 = (-B_q - sd) / (T(2) * A_q)
+                    lo_ray, hi_ray = min(r1, r2), max(r1, r2)
+                    lower[row_idx, ci] = T(-Inf)
+                    upper[row_idx, ci] = T(Inf)
+                    sets[row_idx, ci] = Tuple{T,T}[(T(-Inf), lo_ray), (hi_ray, T(Inf))]
+                    bounded[row_idx, ci] = false
+                end
+            else
+                if abs(B_q) > T(1e-15)
+                    r0 = -C_q / B_q
+                    if B_q > zero(T)
+                        lower[row_idx, ci] = T(-Inf)
+                        upper[row_idx, ci] = r0
+                        sets[row_idx, ci] = Tuple{T,T}[(T(-Inf), r0)]
+                    else
+                        lower[row_idx, ci] = r0
+                        upper[row_idx, ci] = T(Inf)
+                        sets[row_idx, ci] = Tuple{T,T}[(r0, T(Inf))]
+                    end
+                    bounded[row_idx, ci] = false
+                else
+                    if C_q <= zero(T)
+                        lower[row_idx, ci] = T(-Inf)
+                        upper[row_idx, ci] = T(Inf)
+                        sets[row_idx, ci] = Tuple{T,T}[(T(-Inf), T(Inf))]
+                        bounded[row_idx, ci] = false
+                    else
+                        is_empty[row_idx, ci] = true
+                        sets[row_idx, ci] = Tuple{T,T}[]
+                        bounded[row_idx, ci] = true
+                    end
+                end
+            end
+        end
+    end
+
+    response_names = String[model.varnames[r] for r in resp_idx]
+    shock_name = model.varnames[normalize_var]
+    LPIVARBand{T}(lower, upper, sets, bounded, is_empty, wald_lower, wald_upper,
+                  point, bw_mat, horizon, T(lv), crit, 1, response_names, shock_name)
 end
 
 function _ols_first_stage_F(y::AbstractVector{T}, zc::AbstractVector{T}) where {T<:AbstractFloat}
@@ -1144,13 +1364,21 @@ function compute_Q(model::VARModel{T}, method::Symbol;
                    narrative_check=nothing, instruments=nothing, instrument=nothing,
                    pattern=nothing, target=nothing, max_draws::Int=1000,
                    transition_var=nothing, regime_indicator=nothing,
+                   Q::Union{Nothing,AbstractMatrix}=nothing,
                    rng::AbstractRNG=Random.default_rng(),
                    seed::Union{Integer,Nothing}=nothing,
                    kwargs...) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
-    haskey(IDENTIFICATION_REGISTRY, method) || throw(ArgumentError("Unknown method: $method"))
     n = nvars(model)
-    Q = if method == :cholesky
+    if Q !== nothing
+        method === :cholesky || throw(ArgumentError(
+            "compute_Q: cannot supply both custom rotation Q and method=:$method"))
+        size(Q) == (n, n) || throw(DimensionMismatch(
+            "compute_Q: custom Q must be $n × $n, got $(size(Q))"))
+        return _assert_orthogonal(Matrix{T}(Q), :custom)
+    end
+    haskey(IDENTIFICATION_REGISTRY, method) || throw(ArgumentError("Unknown method: $method"))
+    Q_out = if method == :cholesky
         identify_cholesky(model)
     elseif method == :sign
         isnothing(check_func) && throw(ArgumentError("Need check_func for sign"))
@@ -1180,9 +1408,9 @@ function compute_Q(model::VARModel{T}, method::Symbol;
     elseif method == :dcov
         identify_dcov(model).Q
     elseif method == :hsic
-        identify_hsic(model).Q
+        identify_hsic(model; rng=rng).Q
     elseif method == :cvm
-        identify_cvm(model).Q
+        identify_cvm(model; rng=rng).Q
     # Non-Gaussian ML methods (defined in nongaussian_ml.jl)
     elseif method == :student_t
         identify_student_t(model; rng=rng).Q
@@ -1199,7 +1427,7 @@ function compute_Q(model::VARModel{T}, method::Symbol;
     elseif method == :lms
         estimate_lms_svar(model; rng=rng, kwargs...).Q
     elseif method == :gmm_moments
-        identify_gmm_moments(model; kwargs...).Q
+        identify_gmm_moments(model; rng=rng, kwargs...).Q
     elseif method == :lewis_tvv
         identify_lewis_tvv(model; rng=rng, kwargs...).Q
     elseif method == :sv_em
@@ -1207,19 +1435,24 @@ function compute_Q(model::VARModel{T}, method::Symbol;
         # ignored at this layer (full (A,B,SV) object via estimate_sv_svar / identify_sv_svar).
         B_sv = identify_sv_svar(model; rng=rng, kwargs...).B
         Matrix{T}(Matrix{T}(safe_cholesky(model.Sigma)) \ B_sv)
-    # Heteroskedasticity methods (defined in heteroskedastic_id.jl)
+    # Heteroskedasticity methods (defined in heteroskedastic.jl; Q is unconditional orthogonal)
     elseif method == :markov_switching
-        identify_markov_switching(model).Q
+        identify_markov_switching(model; rng=rng).Q
     elseif method == :garch
         identify_garch(model).Q
     elseif method == :smooth_transition
         isnothing(transition_var) &&
             throw(ArgumentError("smooth_transition requires transition_var kwarg"))
-        identify_smooth_transition(model, transition_var).Q
+        res_st = identify_smooth_transition(model, transition_var)
+        G_bar = mean(res_st.transition_weights)
+        lambda_bar = (one(T) - G_bar) .* res_st.Lambda[1] .+ G_bar .* res_st.Lambda[2]
+        _heteroskedastic_uncond_Q(res_st.B0, lambda_bar)
     elseif method == :external_volatility
         isnothing(regime_indicator) &&
             throw(ArgumentError("external_volatility requires regime_indicator kwarg"))
-        identify_external_volatility(model, regime_indicator).Q
+        haskey(kwargs, :regimes) ?
+            identify_external_volatility(model, regime_indicator; regimes=kwargs[:regimes]).Q :
+            identify_external_volatility(model, regime_indicator).Q
     elseif method == :proxy
         inst = instruments !== nothing ? instruments : instrument
         inst === nothing && throw(ArgumentError("proxy requires instruments"))
@@ -1243,7 +1476,7 @@ function compute_Q(model::VARModel{T}, method::Symbol;
     else
         throw(ArgumentError("Unknown method: $method"))
     end
-    _assert_orthogonal(Q, method)
+    _assert_orthogonal(Q_out, method)
 end
 
 function _register_builtin_identification!()
@@ -1296,12 +1529,13 @@ include("robust_bayes.jl")   # SID-18 Giacomini–Kitagawa robust Bayes
 # Set-identification summaries (Fry–Pagan / Inoue–Kilian; SID-17)
 # =============================================================================
 
-const _SetIdentifiedSVAR{T} = Union{SignIdentifiedSet{T}, AriasSVARResult{T}}
+const _SetIdentifiedSVAR{T} = Union{SignIdentifiedSet{T}, AriasSVARResult{T}, BayesianSetIdentifiedSVAR{T}}
 
 function _setid_uniform_unweighted(::SignIdentifiedSet)
     true
 end
 _setid_uniform_unweighted(::AriasSVARResult) = false
+_setid_uniform_unweighted(::BayesianSetIdentifiedSVAR) = false
 
 function _median_irf(s::_SetIdentifiedSVAR{T}) where {T<:AbstractFloat}
     _irf_percentiles_from_draws(s.irf_draws, s.weights, [0.5];
@@ -1348,23 +1582,26 @@ function median_target(s::_SetIdentifiedSVAR{T}) where {T<:AbstractFloat}
     (Q=s.Q_draws[idx], irf=s.irf_draws[idx, :, :, :], index=idx)
 end
 
+"""Row-order-invariant, deterministic multivariate Silverman/Scott KDE bandwidth
+using the intrinsic participation-ratio dimension ``d_{\\mathrm{eff}} = (\\sum s_j^2)^2 / \\sum s_j^4``
+so bimodal/multimodal IRF distributions resolve modes rather than over-smoothing into the mean trough.
+"""
 function _default_kde_bandwidth(X::AbstractMatrix{T}) where {T<:AbstractFloat}
-    n = size(X, 1)
-    n <= 1 && return one(T)
-    n_s = min(n, 32)
-    acc = zero(T)
-    cnt = 0
-    @inbounds for i in 1:(n_s - 1), j in (i + 1):n_s
-        d2 = zero(T)
-        for p in axes(X, 2)
-            δ = X[i, p] - X[j, p]
-            d2 += δ * δ
-        end
-        acc += sqrt(d2)
-        cnt += 1
-    end
-    med = cnt > 0 ? acc / T(cnt) : one(T)
-    med > 0 ? med : one(T)
+    n, k = size(X)
+    (n <= 1 || k == 0) && return one(T)
+    mu = mean(X; dims=1)
+    Xc = X .- mu
+    G = n <= k ? Symmetric(Xc * transpose(Xc)) : Symmetric(transpose(Xc) * Xc)
+    lam = max.(eigvals(G), zero(T))
+    sum_s2 = sum(lam)
+    sum_s2 <= T(1e-24) && return one(T)
+    sum_s4 = sum(abs2, lam)
+    d_max = T(max(min(n - 1, k), 1))
+    d_eff = sum_s4 > zero(T) ? clamp((sum_s2 * sum_s2) / sum_s4, one(T), d_max) : one(T)
+    r_rms = sqrt(sum_s2 / T(n))
+    sigma_eff = r_rms / sqrt(d_eff)
+    h = sigma_eff * (T(4) / ((d_eff + T(2)) * T(n)))^(one(T) / (d_eff + T(4)))
+    (isfinite(h) && h > T(1e-6)) ? h : one(T)
 end
 
 """Inoue–Kilian kernel density evaluated at each draw (Gaussian kernel, weighted)."""
@@ -1392,7 +1629,8 @@ end
 
 Inoue–Kilian (2013) modal model: the stored draw at which a Gaussian KDE over
 vectorised, cell-standardised IRFs attains its maximum (weighted by `s.weights`).
-Default `bandwidth` is the mean pairwise Euclidean distance on a 32-draw subsample.
+Default `bandwidth` uses a deterministic, row-order-invariant Silverman/Scott
+bandwidth scaled by the intrinsic participation-ratio dimension of the draws.
 """
 function modal_model(s::_SetIdentifiedSVAR{T}; bandwidth::Union{Nothing,Real}=nothing) where {T<:AbstractFloat}
     n_d = size(s.irf_draws, 1)
@@ -1405,10 +1643,19 @@ function modal_model(s::_SetIdentifiedSVAR{T}; bandwidth::Union{Nothing,Real}=no
         X[d, :] = vec(s.irf_draws[d, :, :, :])
     end
     uw = _setid_uniform_unweighted(s)
+    w_tot = uw ? T(n_d) : sum(s.weights)
     @inbounds for p in 1:k
-        σp = _setid_std(view(X, :, p), s.weights; uniform_unweighted=uw)
-        if σp > 0
-            X[:, p] ./= σp
+        col = view(X, :, p)
+        μp = uw ? mean(col) : sum(s.weights[d] * col[d] for d in 1:n_d) / w_tot
+        σp = _setid_std(col, s.weights; uniform_unweighted=uw)
+        if σp > zero(T)
+            for d in 1:n_d
+                X[d, p] = (X[d, p] - μp) / σp
+            end
+        else
+            for d in 1:n_d
+                X[d, p] = zero(T)
+            end
         end
     end
     h = bandwidth === nothing ? _default_kde_bandwidth(X) : T(bandwidth)
@@ -1418,29 +1665,40 @@ function modal_model(s::_SetIdentifiedSVAR{T}; bandwidth::Union{Nothing,Real}=no
 end
 
 """
-    joint_band(s; level=0.68, loss=:absolute) -> (lower, upper)
+    joint_band(s; conf_level=DEFAULT_CI_MACRO, loss=:absolute, level=nothing) -> (lower, upper)
 
 Inoue–Kilian (2022) joint credible set: the componentwise envelope of the
-lowest-loss draws whose (positive) weights sum to at least `level`, always
-including the median-target IRF. Draws with non-positive weight are skipped
+lowest-loss draws whose (positive) weights sum to at least `conf_level` (or `level`),
+always including the median-target IRF. Draws with non-positive weight are skipped
 when accumulating the HPD set. A draw is inside the band iff every `(h, i, j)`
-entry lies in `[lower, upper]`. `loss=:absolute` is the L1 distance to the
-pointwise median.
+entry lies in `[lower, upper]`. Supports `loss=:absolute` (standardized L1) and
+`loss=:quadratic` / `:squared` (standardized L2).
 """
 function joint_band(s::_SetIdentifiedSVAR{T}; conf_level::Real=DEFAULT_CI_MACRO,
-                    loss::Symbol=:absolute) where {T<:AbstractFloat}
-    loss === :absolute || throw(ArgumentError("loss must be :absolute, got :$loss"))
-    lv = _validate_conf_level(conf_level)
+                    loss::Symbol=:absolute,
+                    level::Union{Nothing,Real}=nothing) where {T<:AbstractFloat}
+    loss in (:absolute, :quadratic, :squared) || throw(ArgumentError(
+        "loss must be :absolute, :quadratic, or :squared, got :$loss"))
+    lv = _validate_conf_level(level === nothing ? conf_level : level)
     n_d = size(s.irf_draws, 1)
     n_d == 0 && throw(ArgumentError("identified set has no draws"))
     med = _median_irf(s)
     H, nv, ns = size(med)
     n_d == 1 && return (s.irf_draws[1, :, :, :], s.irf_draws[1, :, :, :])
+    uw = _setid_uniform_unweighted(s)
+    σ = similar(med)
+    @inbounds for h in 1:H, i in 1:nv, j in 1:ns
+        σ[h, i, j] = _setid_std(view(s.irf_draws, :, h, i, j), s.weights; uniform_unweighted=uw)
+    end
+    is_quad = (loss === :quadratic || loss === :squared)
     losses = zeros(T, n_d)
     _parallel_for(n_d) do d
         acc = zero(T)
         @inbounds for h in 1:H, i in 1:nv, j in 1:ns
-            acc += abs(s.irf_draws[d, h, i, j] - med[h, i, j])
+            s_ij = σ[h, i, j]
+            δ = s_ij > zero(T) ? (s.irf_draws[d, h, i, j] - med[h, i, j]) / s_ij :
+                                 (s.irf_draws[d, h, i, j] - med[h, i, j])
+            acc += is_quad ? δ * δ : abs(δ)
         end
         losses[d] = acc
     end
@@ -1585,7 +1843,8 @@ function structural_shocks(result::AbstractNonGaussianSVAR)
     if hasfield(typeof(result), :residuals)
         U = getfield(result, :residuals)
         if !isempty(U)
-            return (result.B0 \ U')'
+            B0 = hasfield(typeof(result), :B0) ? getfield(result, :B0) : getfield(result, :B)
+            return Matrix((B0 \ U')')
         end
     end
     throw(ArgumentError(
@@ -1621,7 +1880,7 @@ function label_shocks(result::AbstractNonGaussianSVAR;
                       variables=nothing,
                       shock_names::Union{Nothing,Vector{String}}=nothing,
                       sign_convention::Symbol=:positive_diagonal)
-    B0 = result.B0
+    B0 = hasfield(typeof(result), :B0) ? getfield(result, :B0) : getfield(result, :B)
     n = size(B0, 2)
     size(B0, 1) == n || throw(ArgumentError("label_shocks: B₀ must be square"))
     by in (:restrictions, :max_impact, :reference) || throw(ArgumentError(
@@ -2039,13 +2298,67 @@ _unit_effect_specs_from_irf(irfvals::AbstractArray{T,3}, model::VARModel{T},
                             shock_size) where {T<:AbstractFloat} =
     _unit_effect_specs_from_irf(irfvals, model.varnames, shock_size)
 
-function _scale_setid_irf(med, lo, hi, draws, specs)
+function _infer_quantile_level(draws::Array{T,4}, bound::Array{T,3}, default_q::T) where {T<:AbstractFloat}
+    n_d, H, nv, ns = size(draws)
+    n_d <= 1 && return default_q
+    qs = T[]
+    @inbounds for h in 1:H, i in 1:nv, j in 1:ns
+        b = bound[h, i, j]
+        isfinite(b) || continue
+        v = sort!(Vector{T}(@view draws[:, h, i, j]))
+        span = v[end] - v[1]
+        span <= T(100) * eps(T) && continue
+        idx = searchsortedlast(v, b)
+        if 1 <= idx < n_d
+            dv = v[idx + 1] - v[idx]
+            frac = dv > zero(T) ? clamp((b - v[idx]) / dv, zero(T), one(T)) : zero(T)
+            push!(qs, (T(idx - 1) + frac) / T(n_d - 1))
+        elseif idx == n_d && abs(b - v[n_d]) <= T(100) * eps(T) * max(one(T), abs(b))
+            push!(qs, one(T))
+        end
+    end
+    isempty(qs) ? default_q : clamp(median(qs), zero(T), one(T))
+end
+
+function _scale_setid_irf(med, lo, hi, draws, specs;
+                          conf_level::Union{Nothing,Real}=nothing,
+                          weights::Union{Nothing,AbstractVector}=nothing)
     specs === nothing && return med, lo, hi, draws
+    T = eltype(med)
+    if draws !== nothing && size(draws, 1) >= 1
+        # Normalize EACH accepted draw individually by its own contemporaneous impact
+        # so h=0 impact on the target variable is identically `value` across all draws.
+        q_lo, q_hi = if conf_level !== nothing
+            a = (one(T) - T(conf_level)) / T(2)
+            (a, one(T) - a)
+        else
+            (_infer_quantile_level(draws, lo, (one(T) - T(DEFAULT_CI_MACRO)) / T(2)),
+             _infer_quantile_level(draws, hi, (one(T) + T(DEFAULT_CI_MACRO)) / T(2)))
+        end
+        dc = copy(draws)
+        _scale_irf_draws!(dc, specs)
+        H, nv, ns = size(med)
+        medc = similar(med)
+        loc = similar(lo)
+        hic = similar(hi)
+        use_w = weights !== nothing && length(weights) == size(dc, 1)
+        @inbounds for h in 1:H, i in 1:nv, j in 1:ns
+            v = @view dc[:, h, i, j]
+            if use_w
+                loc[h, i, j] = _weighted_quantile(v, weights, q_lo)
+                medc[h, i, j] = _weighted_quantile(v, weights, T(0.5))
+                hic[h, i, j] = _weighted_quantile(v, weights, q_hi)
+            else
+                loc[h, i, j] = quantile(v, q_lo)
+                medc[h, i, j] = quantile(v, T(0.5))
+                hic[h, i, j] = quantile(v, q_hi)
+            end
+        end
+        return medc, loc, hic, dc
+    end
     medc = copy(med)
     loc = copy(lo)
     hic = copy(hi)
-    dc = draws === nothing ? nothing : copy(draws)
-    T = eltype(medc)
     for (k, j, value) in specs
         b = medc[1, k, j]
         abs(b) < T(100) * eps(T) && continue
@@ -2058,7 +2371,6 @@ function _scale_setid_irf(med, lo, hi, draws, specs)
             loc[:, :, j] = hic[:, :, j]
             hic[:, :, j] = tmp
         end
-        dc !== nothing && (dc[:, :, :, j] .*= sc)
     end
-    medc, loc, hic, dc
+    medc, loc, hic, nothing
 end

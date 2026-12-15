@@ -404,8 +404,11 @@ end
             @test length(result.Sigma_regimes) == 3
             @test length(result.Lambda) == 3
 
-            regime_small = vcat(fill(1, 148), fill(2, 148), fill(3, 4))
+            regime_small = vcat(fill(1, 149), fill(2, 149), fill(3, 2))
             @test_throws ArgumentError identify_external_volatility(model, regime_small; regimes=3)
+            # M-6: invalid regime label outside 1:K throws ArgumentError
+            regime_bad = vcat(fill(1, 150), fill(2, 149), [9])
+            @test_throws ArgumentError identify_external_volatility(model, regime_bad; regimes=2)
         end
     end
 
@@ -587,12 +590,15 @@ end
 
             for fn in (identify_fastica, identify_jade, identify_sobi,
                        identify_dcov, identify_hsic, identify_cvm)
-                ri = fn === identify_cvm ? fn(mt; seed=907808) : fn(mt)
+                ri = fn === identify_cvm ? fn(mt; seed=907808) :
+                     (fn === identify_fastica || fn === identify_hsic) ? fn(mt; seed=907808) : fn(mt)
                 @test size(ri.vcov) == (4, 4)
                 @test size(ri.se) == (2, 2)
                 @test all(isfinite, ri.vcov)
                 @test isposdef(Symmetric(ri.vcov))
                 @test all(isfinite, ri.se) && all(>=(0.0), ri.se)
+                # MV3-H2: W * B0 == I to machine precision for all 6 ICA methods
+                @test norm(ri.W * ri.B0 - I(2)) < 1e-12
                 @test StatsAPI.vcov(ri) === ri.vcov
                 @test isapprox(StatsAPI.stderror(ri), vec(ri.se); atol=1e-12)
 
@@ -604,7 +610,41 @@ end
 
                 rl = label_shocks(ri; by=:reference, B_ref=[0.0 1.0; -1.0 0.0], shock_names=["A", "B"])
                 @test size(rl.vcov) == (4, 4) && size(rl.se) == (2, 2)
+                @test norm(rl.W * rl.B0 - I(2)) < 1e-12
                 @test isapprox(sqrt.(diag(rl.vcov)), vec(rl.se); atol=1e-10)
+            end
+
+            # MV3-H1: ICA SEs are strictly 1-homogeneous under Y -> 100Y
+            mt_100 = estimate_var(100.0 .* mt.Y, 1)
+            r_j1 = identify_jade(mt)
+            r_j100 = identify_jade(mt_100)
+            @test isapprox(r_j100.B0, 100.0 .* r_j1.B0; rtol=1e-6)
+            @test isapprox(r_j100.se, 100.0 .* r_j1.se; rtol=1e-5)
+
+            # M-1, M-2, M-3: enum & lag validation
+            @test_throws ArgumentError identify_fastica(mt; approach=:bogus)
+            @test_throws ArgumentError identify_fastica(mt; max_iter=0)
+            @test_throws ArgumentError identify_hsic(mt; kernel=:bogus)
+            @test_throws ArgumentError identify_hsic(mt; sigma=-1.0)
+            r_lap = identify_hsic(mt; kernel=:laplace, max_iter=40, seed=907812)
+            @test r_lap isa ICASVARResult{Float64}
+            @test norm(r_lap.W * r_lap.B0 - I(2)) < 1e-12
+            @test_throws ArgumentError identify_sobi(mt; lags=Int[])
+            @test_throws ArgumentError identify_sobi(mt; lags=[0, 1])
+
+            # MV3-C1: standardized skew-normal ML recovers nonzero α and B0 on Exponential(1) - 1 shocks
+            let rng = Xoshiro(907813)
+                B_sk = [1.0 0.4; -0.3 1.0]
+                E_exp = rand(rng, Exponential(1.0), 800, 2) .- 1.0
+                Y_exp = zeros(800, 2)
+                u_exp = E_exp * B_sk'
+                for t in 2:800
+                    Y_exp[t, :] = 0.3 .* Y_exp[t - 1, :] .+ u_exp[t, :]
+                end
+                m_exp = estimate_var(Y_exp, 1)
+                r_sn = identify_skew_normal(m_exp; n_starts=3, seed=907814)
+                @test all(abs.(r_sn.dist_params[:alpha]) .> 1.0)
+                @test MacroEconometricModels._procrustes_distance(r_sn.B0, B_sk) < 0.25
             end
 
             m_f32 = VARModel(Float32.(mt.Y), mt.p, Float32.(mt.B), Float32.(mt.U),

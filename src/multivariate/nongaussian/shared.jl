@@ -123,6 +123,207 @@ function _delta_B0_se(params::AbstractVector{T}, V::AbstractMatrix{T}, B0_fn, n:
     _finite_se!(se)
     se, Matrix{T}(VB)
 end
+
+# =============================================================================
+# Stage-1 Cholesky Influence & Two-Step Murphy–Topel Joint Covariance Helpers
+# =============================================================================
+
+"""Pack the `n(n+1)/2` lower-triangular entries of `L` in column-major order. Dual-safe."""
+function _vech_lower(L::AbstractMatrix{T}) where {T<:Real}
+    n = size(L, 1)
+    v = Vector{T}(undef, n * (n + 1) ÷ 2)
+    idx = 1
+    @inbounds for j in 1:n, i in j:n
+        v[idx] = L[i, j]
+        idx += 1
+    end
+    v
+end
+
+"""Unpack `n(n+1)/2` column-major lower-triangular entries into an `n × n` matrix. Dual-safe."""
+function _unpack_lower(v::AbstractVector{T}, n::Int) where {T<:Real}
+    L = zeros(T, n, n)
+    idx = 1
+    @inbounds for j in 1:n, i in j:n
+        L[i, j] = v[idx]
+        idx += 1
+    end
+    L
+end
+
+"""
+Distribution-free Stage-1 influence matrix `Delta1` (`T_obs × n_L`) for the sample
+Cholesky factor `p_L = _vech_lower(L)` satisfying `L L' = Σ̂`.
+
+Row `t` equals `(1 / T_obs) * A₁₁⁻¹ m₁,ₜ` where `m₁,ₜ = vech(uₜ uₜ' - Σ̂)` (centered)
+and `A₁₁ = ∂vech(L L') / ∂p_L'`, so `Σₜ Delta1[t, :] = 0` and `Delta1' * Delta1` is the
+exact non-Gaussian asymptotic covariance `V_LL` of `vech(L̂)`.
+"""
+function _stage1_cholesky_influence(U::AbstractMatrix{T}, L::AbstractMatrix{T}) where {T<:AbstractFloat}
+    T_obs, n = size(U)
+    Lm = Matrix{T}(L)
+    p_L = _vech_lower(Lm)
+    n_L = length(p_L)
+    Sigma_L = Lm * transpose(Lm)
+
+    M1 = Matrix{T}(undef, T_obs, n_L)
+    @inbounds for t in 1:T_obs
+        idx = 1
+        for j in 1:n
+            uj = U[t, j]
+            for i in j:n
+                M1[t, idx] = U[t, i] * uj - Sigma_L[i, j]
+                idx += 1
+            end
+        end
+    end
+    M1 .-= mean(M1; dims=1)
+
+    A11 = Matrix{T}(ForwardDiff.jacobian(
+        p -> begin
+            Lp = _unpack_lower(p, n)
+            _vech_lower(Lp * transpose(Lp))
+        end, p_L))
+    A11_inv = Matrix{T}(robust_inv(A11; silent=true))
+    Delta1 = Matrix{T}((M1 * transpose(A11_inv)) ./ T(T_obs))
+    (p_L, Delta1)
+end
+
+"""Compute symmetric PSD covariance from influence matrix `Psi` (`T_obs × k`)."""
+function _influence_cov(Psi::AbstractMatrix{T}; hac::Bool=false,
+                        bandwidth::Int=0) where {T<:AbstractFloat}
+    T_obs = size(Psi, 1)
+    if !hac || T_obs < 2
+        V = transpose(Psi) * Psi
+        return Matrix{T}((V .+ transpose(V)) .* T(0.5))
+    end
+    bw = bandwidth == 0 ? :andrews : bandwidth
+    Omega = lrcov(Psi; bandwidth=bw, kernel=:bartlett, demean=true)
+    V = Omega .* T(T_obs)
+    Matrix{T}((V .+ transpose(V)) .* T(0.5))
+end
+
+"""
+Assemble guaranteed-PSD two-step Murphy–Topel joint covariance of `[ϕ; p_L]`
+given Stage-1 Cholesky influence `Delta1` (`T_obs × n_L`), Stage-2 per-obs scores
+`G_t` (`T_obs × n_2`), negative Stage-2 Hessian `H_22` (`n_2 × n_2`), and
+negative cross-Hessian `H_21 = -∂²ℓ / ∂ϕ ∂p_L'` (`n_2 × n_L`).
+"""
+function _twostep_ml_joint_vcov(Delta1::AbstractMatrix{T}, G_t::AbstractMatrix{T},
+                                H_22::AbstractMatrix{T}, H_21::AbstractMatrix{T},
+                                eff_type::Symbol) where {T<:AbstractFloat}
+    n_2 = size(G_t, 2)
+    n_L = size(Delta1, 2)
+    if eff_type === :sandwich
+        H_inv = _spd_inv(H_22)
+        Delta2 = (G_t .- Delta1 * transpose(H_21)) * transpose(H_inv)
+        Psi = hcat(Delta2, Delta1)
+        return _influence_cov(Psi; hac=false)
+    elseif eff_type === :opg
+        J_raw = transpose(G_t) * G_t
+        J_opg = Matrix{T}((J_raw .+ transpose(J_raw)) .* T(0.5))
+        J_inv = _spd_inv(J_opg)
+        Delta2 = (G_t .- Delta1 * transpose(H_21)) * transpose(J_inv)
+        Psi = hcat(Delta2, Delta1)
+        return _influence_cov(Psi; hac=false)
+    else  # :hessian
+        H_inv = _spd_inv(H_22)
+        V_LL = _influence_cov(Delta1; hac=false)
+        V_LL_inv = _spd_inv(V_LL)
+        C_12 = transpose(Delta1) * G_t
+        R = V_LL_inv * C_12
+        S_proj = transpose(R) * V_LL * R
+        S_rem = Matrix{T}(((H_22 .- S_proj) .+ transpose(H_22 .- S_proj)) .* T(0.5))
+        E_rem = eigen(Symmetric(S_rem))
+        S_plus = E_rem.vectors * Diagonal(max.(E_rem.values, zero(T))) * transpose(E_rem.vectors)
+        K_21 = H_inv * (transpose(R) .- H_21)
+        V_22 = H_inv * S_plus * transpose(H_inv) .+ K_21 * V_LL * transpose(K_21)
+        V_2L = K_21 * V_LL
+        V_joint = Matrix{T}(undef, n_2 + n_L, n_2 + n_L)
+        V_joint[1:n_2, 1:n_2] .= V_22
+        V_joint[1:n_2, (n_2 + 1):end] .= V_2L
+        V_joint[(n_2 + 1):end, 1:n_2] .= transpose(V_2L)
+        V_joint[(n_2 + 1):end, (n_2 + 1):end] .= V_LL
+        return Matrix{T}((V_joint .+ transpose(V_joint)) .* T(0.5))
+    end
+end
+
+"""
+Assemble two-step Newey–McFadden / Murphy–Topel joint covariance of `[θ; p_L]`
+for Stage-2 GMM on Cholesky-whitened residuals `Z(p_L) = U / L(p_L)'`.
+
+`moment_from_Z(theta, Z)` returns the `T_m × q` per-observation moment matrix
+corresponding to rows `(row_offset + 1):T_obs` of `U`.
+"""
+function _twostep_gmm_joint_vcov(theta::AbstractVector{T}, W::AbstractMatrix{T},
+                                 moment_from_Z, U::AbstractMatrix{T},
+                                 L::AbstractMatrix{T}, n::Int;
+                                 hac::Bool=true, bandwidth::Int=0,
+                                 row_offset::Int=0) where {T<:AbstractFloat}
+    T_obs = size(U, 1)
+    p_L, Delta1 = _stage1_cholesky_influence(U, L)
+    n_angles = length(theta)
+    n_L = length(p_L)
+
+    moment_from_L = (ϑ, pl) -> begin
+        Lp = _unpack_lower(pl, n)
+        Zp = transpose(LowerTriangular(Lp) \ transpose(U))
+        moment_from_Z(ϑ, Zp)
+    end
+
+    M2 = Matrix{T}(moment_from_L(theta, p_L))
+    T_m, q = size(M2)
+    M2c = M2 .- mean(M2; dims=1)
+
+    G_theta = Matrix{T}(ForwardDiff.jacobian(
+        ϑ -> vec(mean(moment_from_L(ϑ, p_L); dims=1)), Vector{T}(theta)))
+    G_L = Matrix{T}(ForwardDiff.jacobian(
+        pl -> vec(mean(moment_from_L(theta, pl); dims=1)), p_L))
+
+    Wm = Matrix{T}(W)
+    bread = transpose(G_theta) * Wm * G_theta
+    B_inv = _spd_inv(bread)
+    K_g = B_inv * transpose(G_theta) * Wm
+
+    M2_pad = if row_offset == 0 && T_m == T_obs
+        M2c
+    else
+        pad = zeros(T, T_obs, q)
+        pad[(row_offset + 1):(row_offset + T_m), :] .= M2c
+        pad
+    end
+    Delta2 = -(M2_pad * transpose(K_g)) ./ T(T_m) .- Delta1 * transpose(K_g * G_L)
+    Psi = hcat(Delta2, Delta1)
+    V_joint = _influence_cov(Psi; hac=hac, bandwidth=bandwidth)
+    (p_L, V_joint)
+end
+
+"""
+Build the unconditional orthogonal rotation `Q_u` (`Q_u' Q_u = I`) consistent with
+heteroskedastic regime-1 impact `B₀` and sample-average shock variances `lambda_bar`.
+
+Defines `B_u = B₀ * Diagonal(sqrt.(lambda_bar))` (preserving every column direction and
+sign of `B₀` for unit-variance unconditional shocks) and `Q_u = chol(B_u B_u')⁻¹ B_u`,
+so `chol(model.Sigma) * Q_u ≈ B₀ * Diagonal(sqrt.(lambda_bar))` without regime-1 vs.
+unconditional Cholesky rotation mismatch.
+"""
+function _heteroskedastic_uncond_Q(B0::AbstractMatrix{T},
+                                   lambda_bar::AbstractVector{T}) where {T<:AbstractFloat}
+    n = size(B0, 1)
+    scale = sqrt.(max.(Vector{T}(lambda_bar), eps(T)))
+    B_u = Matrix{T}(B0) * Diagonal(scale)
+    Sigma_u = Matrix{T}(Symmetric(B_u * transpose(B_u)))
+    L_u = Matrix{T}(safe_cholesky(Sigma_u; silent=true))
+    Q_u = L_u \ B_u
+    F = svd(Q_u)
+    Q_orth = Matrix{T}(F.U * F.Vt)
+    @inbounds for j in 1:n
+        if dot(@view(Q_orth[:, j]), @view(Q_u[:, j])) < zero(T)
+            Q_orth[:, j] .*= -one(T)
+        end
+    end
+    Q_orth
+end
 """Convert ICA unmixing matrix to SVAR representation: B₀, Q, shocks."""
 function _ica_to_svar(W_ica::Matrix{T}, model::VARModel{T}) where {T<:AbstractFloat}
     n = nvars(model)

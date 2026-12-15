@@ -235,6 +235,45 @@ const MEM = MacroEconometricModels
         @test svar_bq.identification.status === :exact
         @test svar_bq.Q ≈ identify_long_run(model) atol = 1e-4
     end
+
+    @testset "Wave 5A AB-model regressions (MV2-H01, MV2-H02, MV2-H03)" begin
+        # MV2-H01: fixed nonzero entries in A/B must NEVER be sign-flipped
+        rng = Xoshiro(7430)
+        Y, _ = simulate_svar([1.0 0.25; 0.35 1.0], [0.4 * Matrix{Float64}(I, 2, 2)];
+                             Tobs=300, rng=rng)
+        m = estimate_var(Y, 1)
+        B_fixed = [-2.0 NaN; 0.0 NaN]
+        pat_fix = b_model_pattern(B_fixed)
+        svar_fix = estimate_svar(m, pat_fix; rng=Xoshiro(74301), n_starts=3)
+        @test svar_fix.B[1, 1] == -2.0
+        @test svar_fix.B[2, 1] == 0.0
+
+        # MV2-H02: exact overidentification LR includes tr(Σ_r⁻¹ Σ̂) - n
+        A_id = Matrix{Float64}(I, 2, 2)
+        B_diag = [NaN 0.0; 0.0 NaN]
+        pat_over = SVARPattern(A_id, B_diag)
+        sv_over = estimate_svar(m, pat_over; rng=Xoshiro(74302), n_starts=3)
+        B0_r = sv_over.A \ sv_over.B
+        Sig_r = B0_r * B0_r'
+        T_eff = size(m.U, 1)
+        lr_exact = max(0.0, T_eff * (logdet(Hermitian(Sig_r)) - logdet(Hermitian(m.Sigma)) +
+                                     tr(Hermitian(Sig_r) \ m.Sigma) - 2.0))
+        @test isapprox(sv_over.lr_stat, lr_exact; rtol=1e-6, atol=1e-8)
+
+        # MV2-H03: rank check rejects redundant parameterization, honors long_run_matrix, bootstrap re-estimates
+        A_deg = [1.0 0.0; 0.0 1.0]
+        B_deg = [NaN NaN; 0.0 0.0]
+        @test check_identification(2, SVARPattern(A_deg, B_deg)).status === :under
+        C1_custom = [1.0 0.5; 0.0 1.0]
+        sv_lr = estimate_svar(m, blanchard_quah_pattern(2);
+                              long_run_matrix=C1_custom, rng=Xoshiro(74303))
+        LR_mat = C1_custom * (sv_lr.A \ sv_lr.B)
+        @test abs(LR_mat[1, 2]) < 1e-8
+        @test LR_mat[1, 1] > 0 && LR_mat[2, 2] > 0
+        ir_boot = irf(sv_over, 4; ci_method=:bootstrap, n_boot=12, rng=Xoshiro(74304))
+        @test ir_boot isa ImpulseResponse
+        @test all(ir_boot.ci_lower .<= ir_boot.ci_upper .+ 1e-10)
+    end
 end
 
 @testset "SID-11 proxy SVAR" begin
@@ -474,6 +513,36 @@ end
         @test ir._draws !== nothing
         @test all(x -> isapprox(x, nval; atol=1e-6), ir._draws[:, 1, nv, 1])
     end
+
+    @testset "Wave 5A proxy regressions (MV2-H04: vector F, k=2 lower-tri, AR band)" begin
+        rng = Xoshiro(7417)
+        Y, _, Z2 = simulate_proxy_svar(B_true, A; Tobs=600, ρ=0.8, k=2, rng=rng)
+        m = estimate_var(Y, 1)
+
+        # Vector F matches normalized variable (not max over variables)
+        nt1 = identify_proxy(m, Z2[:, 1]; normalize=1)
+        r1 = identify_proxy(m, reshape(Z2[:, 1], :, 1); normalize=:unit_effect, normalize_var=1)
+        @test isapprox(nt1.first_stage_F, r1.first_stage_F; rtol=1e-6)
+        @test_throws ArgumentError identify_proxy(m, Z2[:, 1]; bogus_kw=1)
+        @test_throws ArgumentError identify_proxy(m, Z2; bogus_kw=1)
+
+        # k=2: B0[1:2, 1:2] is lower-triangular with positive diagonal & invariant to Z -> Z * M
+        r_k2 = identify_proxy(m, Z2; normalize=:unit_variance)
+        @test abs(r_k2.B0[1, 2]) < 1e-10
+        @test r_k2.B0[1, 1] > 0 && r_k2.B0[2, 2] > 0
+        M_inv = [1.5 -0.4; 0.7 0.9]
+        r_k2_rot = identify_proxy(m, Z2 * M_inv; normalize=:unit_variance)
+        @test isapprox(r_k2.B0[:, 1:2], r_k2_rot.B0[:, 1:2]; atol=1e-8)
+
+        # proxy_ar_band point estimate matches SVAR-IV irf(model; method=:proxy) across horizons
+        band4 = proxy_ar_band(m, Z2[:, 1]; horizon=4, normalize_var=1)
+        ir_px = irf(m, 5; method=:proxy, instruments=reshape(Z2[:, 1], :, 1),
+                    normalize=:unit_effect, normalize_var=1)
+        @test size(band4.point) == (5, 3)
+        @test isapprox(band4.point, ir_px.values[:, :, 1]; atol=1e-8)
+        @test all(band4.lower .<= band4.point .+ 1e-8)
+        @test all(band4.point .<= band4.upper .+ 1e-8)
+    end
 end
 
 """Population VAR with known companion coefficients (no sampling error)."""
@@ -597,5 +666,31 @@ end
         @test identify_max_share(moff; target=1, horizons=0:8, cumulative=false) isa MaxShareResult
         @test identify_max_share(moff; target=1, horizons=0:8, cumulative=true) isa MaxShareResult
         @test plot_result(r) !== nothing
+    end
+
+    @testset "Wave 5A max-share & custom Q regressions (MV2-H06, MV2-C10)" begin
+        # Band validation, cumulative+band guard, unknown kwargs, positional dispatch
+        @test_throws ArgumentError identify_max_share(model; target=1, band=(-0.1, 1.0))
+        @test_throws ArgumentError identify_max_share(model; target=1, band=(1.0, 0.5))
+        @test_throws ArgumentError identify_max_share(model; target=1, band=(0.1, 4.0))
+        @test_throws ArgumentError identify_max_share(model; target=1, band=(0.1, 1.0), cumulative=true)
+        @test_throws ArgumentError identify_max_share(model; target=1, horizons=0:8, bogus_kw=1)
+        r_pos = identify_max_share(model, 1; horizons=0:8)
+        r_kw = identify_max_share(model; target=1, horizons=0:8)
+        @test isapprox(r_pos.Q, r_kw.Q; atol=1e-12)
+
+        # Conditional share under previous matches FEVD proportion & Barsky-Sims news shock sign
+        Aoff = [0.5 0.35 0.0; 0.25 0.5 0.1; 0.0 0.15 0.4]
+        moff = _known_var(Aoff, Sigma; varnames=["prod", "gdp", "hours"])
+        surp = identify_max_share(moff; target=1, horizons=0:0)
+        news = identify_max_share(moff; target=1, horizons=0:12, previous=surp.q)
+        @test 0 < news.share <= 1.0
+        fv_news = fevd(moff, 13; Q=news.Q)
+        @test isapprox(fv_news.proportions[1, 1, 13], news.share; atol=1e-8)
+        ir_news = irf(moff, 13; Q=news.Q)
+        @test isapprox(ir_news.values, compute_irf(moff, news.Q, 13); atol=1e-12)
+        @test abs(ir_news.values[1, 1, 1]) < 1e-10
+        @test ir_news.values[13, 1, 1] > 0
+        @test_throws ArgumentError irf(moff, 5; method=:long_run, Q=news.Q)
     end
 end

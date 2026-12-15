@@ -38,22 +38,25 @@ const MEM = MacroEconometricModels
     J_gl = MEM._givens_chart_jacobian(zeros(3), P_gl, MEM._Q_givens_angles(P_gl, 3), 3)
     @test size(J_gl) == (3, 3) && all(isfinite, J_gl)
 
-    # Independent oracle covariance at (result.Q, result.dist_params)
+    # Independent oracle two-step Murphy-Topel covariance at (result.Q, result.dist_params, vech(L))
     function _oracle_ml_vcov(res::NonGaussianMLResult, mod::VARModel)
         nn = nvars(mod)
         Lm = Matrix(MEM.safe_cholesky(mod.Sigma))
+        p_L, Delta1 = MEM._stage1_cholesky_influence(mod.U, Lm)
         Zm = Matrix{Float64}(transpose(LowerTriangular(Lm) \ transpose(mod.U)))
         ld = -sum(i -> log(abs(Lm[i, i])), 1:nn)
         θv = MEM._Q_givens_angles(res.Q, nn)
         dpv = MEM._ml_dist_init(res, collect(1:nn))
         pv0 = vcat(θv, dpv)
+        n2 = length(pv0)
+        nL = length(p_L)
         Sl = det(res.Q) < 0 ? Diagonal([j < nn ? 1.0 : -1.0 for j in 1:nn]) : I
         d_sym = res.distribution
-        obs_ll = (pv, z_t) -> begin
+        obs_ll = (pv, z_t, ld_v) -> begin
             Tθ = eltype(pv)
             Qp = MEM._givens_to_orthogonal(pv[1:3], 3) * Sl
             eps_t = Qp' * z_t
-            ll = Tθ(ld)
+            ll = Tθ(ld_v)
             dpp = pv[4:end]
             for j in 1:3
                 if d_sym === :student_t
@@ -67,26 +70,23 @@ const MEM = MacroEconometricModels
                         dpp[idx + 1], dpp[idx + 2], dpp[idx + 3])
                     ll += MEM._mixture_normal_logpdf(eps_t[j], pm, m1, s1, m2, s2)
                 elseif d_sym === :skew_normal
-                    ll += MEM._skew_normal_logpdf(eps_t[j], dpp[j])
+                    ll += MEM._skew_normal_std_logpdf(eps_t[j], dpp[j])
                 end
             end
             ll
         end
         vt = res.dist_params[:vcov_type]
-        if vt === :opg
-            G = reduce(vcat, [MEM.ForwardDiff.gradient(pv -> obs_ll(pv, @view(Zm[t, :])), pv0)' for t in 1:size(Zm, 1)])
-            J = (G' * G + (G' * G)') / 2
-            return Matrix(MEM._spd_inv(J))
-        end
-        H = MEM.ForwardDiff.hessian(pv -> -sum(t -> obs_ll(pv, @view(Zm[t, :])), 1:size(Zm, 1)), pv0)
-        Hinv = MEM._spd_inv(H)
-        if vt === :hessian
-            return Matrix((Hinv + Hinv') / 2)
-        end
-        G = reduce(vcat, [MEM.ForwardDiff.gradient(pv -> obs_ll(pv, @view(Zm[t, :])), pv0)' for t in 1:size(Zm, 1)])
-        J = (G' * G + (G' * G)') / 2
-        V = Hinv * J * Hinv
-        Matrix((V + V') / 2)
+        x0 = vcat(pv0, p_L)
+        H_joint = MEM.ForwardDiff.hessian(x -> begin
+            Tx = eltype(x)
+            phi_x = view(x, 1:n2)
+            Lp_x = MEM._unpack_lower(view(x, (n2 + 1):(n2 + nL)), nn)
+            Zp_x = transpose(LowerTriangular(Lp_x) \ transpose(mod.U))
+            ld_x = -sum(i -> log(max(abs(Lp_x[i, i]), Tx(1e-16))), 1:nn)
+            -sum(t -> obs_ll(phi_x, @view(Zp_x[t, :]), ld_x), 1:size(Zp_x, 1))
+        end, x0)
+        G = reduce(vcat, [MEM.ForwardDiff.gradient(pv -> obs_ll(pv, @view(Zm[t, :]), ld), pv0)' for t in 1:size(Zm, 1)])
+        MEM._twostep_ml_joint_vcov(Delta1, G, H_joint[1:n2, 1:n2], H_joint[1:n2, (n2 + 1):end], vt)
     end
 
     B3 = [1.0 0.35 -0.25; 0.20 1.05 0.40; -0.30 0.25 1.10]
@@ -102,14 +102,11 @@ const MEM = MacroEconometricModels
     m_m3 = estimate_var(Y_m3, 1)
 
     sn_raw = SkewNormal(0.0, 1.0, 3.0)
-    ep_sn3 = rand(Xoshiro(9055), sn_raw, 500, 3)
+    ep_sn3 = (rand(Xoshiro(9055), sn_raw, 500, 3) .- mean(sn_raw)) ./ std(sn_raw)
     u_sn3 = ep_sn3 * B3'
     Y_sn3 = zeros(500, 3)
     for t in 2:500; Y_sn3[t, :] = 0.3 .* Y_sn3[t - 1, :] .+ u_sn3[t, :]; end
-    m_sn_base = estimate_var(Y_sn3, 1)
-    m_sn3 = VARModel(m_sn_base.Y, m_sn_base.p, m_sn_base.B, u_sn3[2:end, :],
-                     (u_sn3[2:end, :]' * u_sn3[2:end, :]) / (size(u_sn3, 1) - 1),
-                     m_sn_base.aic, m_sn_base.bic, m_sn_base.hqic, m_sn_base.varnames)
+    m_sn3 = estimate_var(Y_sn3, 1)
 
     mask_orig = BitMatrix([false true true; false false true; false false false])
     perm_ref = [3, 1, 2]

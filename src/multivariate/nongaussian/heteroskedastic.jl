@@ -809,11 +809,111 @@ function _ms_complete_nll(params, U, smoothed, n::Int, K::Int)
     nll
 end
 
+"""
+Observed-data negative log-likelihood of the Markov-switching SVAR via the
+log-sum-exp Hamilton forward filter. Dual-friendly for `ForwardDiff.hessian`,
+yielding exact observed-data information (Louis' Missing Information Principle).
+"""
+function _ms_observed_nll(params, U, P::AbstractMatrix, n::Int, K::Int)
+    Tθ = eltype(params)
+    B = _k_regime_B_from_params(params, n)
+    ridge = Tθ(1e-10)
+    log2π = log(Tθ(2) * Tθ(π))
+    half = Tθ(0.5)
+    nlog2π = Tθ(n) * log2π
+
+    Σinv = Vector{Matrix{Tθ}}(undef, K)
+    ld = Vector{Tθ}(undef, K)
+    for k in 1:K
+        λ = _k_regime_lambda(params, n, k)
+        Σ = B * Diagonal(λ) * transpose(B) + ridge * I
+        Hs = (Σ + transpose(Σ)) * half
+        d = det(Hs)
+        if d <= zero(d)
+            ld[k] = Tθ(1e8)
+            Σinv[k] = Matrix{Tθ}(I, n, n)
+        else
+            ld[k] = log(d)
+            Σinv[k] = Hs \ I
+        end
+    end
+
+    # Ergodic initial state distribution from P
+    Pf = Matrix{Float64}(P)
+    A = [transpose(Pf) - I; ones(Float64, 1, K)]
+    b = [zeros(Float64, K); 1.0]
+    xi_0_f = try
+        (transpose(A) * A) \ (transpose(A) * b)
+    catch
+        fill(1.0 / K, K)
+    end
+    xi_0_f = max.(xi_0_f, 1e-12)
+    xi_0_f ./= sum(xi_0_f)
+
+    xi_pred = Tθ.(xi_0_f)
+    PT = Tθ.(Pf)
+    log_joint = Vector{Tθ}(undef, K)
+    w_filt = Vector{Tθ}(undef, K)
+    loglik = zero(Tθ)
+    T_obs = size(U, 1)
+    floor_p = Tθ(1e-300)
+
+    @inbounds for t in 1:T_obs
+        u = view(U, t, :)
+        for k in 1:K
+            log_eta = -half * (nlog2π + ld[k] + dot(u, Σinv[k] * u))
+            p_k = xi_pred[k] > floor_p ? xi_pred[k] : floor_p
+            log_joint[k] = log(p_k) + log_eta
+        end
+        m = log_joint[1]
+        for k in 2:K
+            if log_joint[k] > m
+                m = log_joint[k]
+            end
+        end
+        s_exp = zero(Tθ)
+        for k in 1:K
+            wk = exp(log_joint[k] - m)
+            w_filt[k] = wk
+            s_exp += wk
+        end
+        s_safe = s_exp > floor_p ? s_exp : floor_p
+        loglik += m + log(s_safe)
+        inv_s = one(Tθ) / s_safe
+        for k in 1:K
+            w_filt[k] *= inv_s
+        end
+        if t < T_obs
+            xi_next = transpose(PT) * w_filt
+            for k in 1:K
+                xi_pred[k] = xi_next[k]
+            end
+        end
+    end
+    -loglik
+end
+
+"""Align a full-sample (`T_full = size(model.Y, 1)`) or residual-sample (`T_obs = size(model.U, 1)`) vector to `model.U`."""
+function _align_var_series(v::AbstractVector, model::VARModel, name::String)
+    T_obs = size(model.U, 1)
+    T_full = size(model.Y, 1)
+    nv = length(v)
+    nv >= T_obs || throw(DimensionMismatch(
+        "$name length ($nv) must be ≥ T_obs ($T_obs)."))
+    if nv == T_obs
+        return v
+    elseif nv == T_full
+        return @view v[(model.p + 1):T_full]
+    else
+        return @view v[(nv - T_obs + 1):nv]
+    end
+end
+
 # =============================================================================
 # Hamilton Filter/Smoother
 # =============================================================================
 
-"""Hamilton (1989) forward filter for Markov-switching model."""
+"""Hamilton (1989) forward filter for Markov-switching model (log-sum-exp stabilized)."""
 function _hamilton_filter(U::Matrix{T}, Sigma_regimes::Vector{Matrix{T}},
                           transition_matrix::Matrix{T}) where {T<:AbstractFloat}
     T_obs, n = size(U)
@@ -836,28 +936,45 @@ function _hamilton_filter(U::Matrix{T}, Sigma_regimes::Vector{Matrix{T}},
     catch
         fill(one(T) / K, K)
     end
+    xi_0 = max.(xi_0, floatmin(T))
+    xi_0 ./= sum(xi_0)
 
     predicted_probs[1, :] = xi_0
+    log_joint = Vector{T}(undef, K)
+    half = T(0.5)
+    nlog2pi = T(n) * log(T(2π))
+    tiny = floatmin(T)
 
     for t in 1:T_obs
         u = @view U[t, :]
-        eta = zeros(T, K)
+        xi_pred = t == 1 ? xi_0 : @view(predicted_probs[t, :])
 
-        for k in 1:K
-            eta[k] = exp(-T(0.5) * (n * log(T(2π)) + logdet_Sigmas[k] +
-                     dot(u, Sigma_invs[k] * u)))
+        @inbounds for k in 1:K
+            log_eta = -half * (nlog2pi + logdet_Sigmas[k] + dot(u, Sigma_invs[k] * u))
+            log_joint[k] = log(max(xi_pred[k], tiny)) + log_eta
         end
 
-        xi_pred = t == 1 ? xi_0 : predicted_probs[t, :]
-        joint = xi_pred .* eta
-        margin = sum(joint)
-        margin = max(margin, eps(T))
-        loglik += log(margin)
-
-        filtered_probs[t, :] = joint / margin
+        m = maximum(log_joint)
+        if !isfinite(m)
+            filtered_probs[t, :] .= one(T) / K
+            loglik += log(tiny)
+        else
+            s_exp = zero(T)
+            @inbounds for k in 1:K
+                w = exp(log_joint[k] - m)
+                log_joint[k] = w
+                s_exp += w
+            end
+            s_safe = max(s_exp, tiny)
+            loglik += m + log(s_safe)
+            inv_s = one(T) / s_safe
+            @inbounds for k in 1:K
+                filtered_probs[t, k] = log_joint[k] * inv_s
+            end
+        end
 
         if t < T_obs
-            predicted_probs[t + 1, :] = P' * filtered_probs[t, :]
+            predicted_probs[t + 1, :] = P' * @view(filtered_probs[t, :])
         end
     end
 
@@ -1089,17 +1206,72 @@ function identify_markov_switching(model::VARModel{T}; n_regimes::Int=2,
     st = packed[best]
     Sigma, P, smoothed0 = _ms_order_regimes(st.Sigma, st.P, st.smoothed)
     Tks = vec(sum(smoothed0, dims=1))
-    B0, Q, Lambdas, p, _, _, _, _ = _k_regime_ml(Sigma, Tks)
-    Sigma_struct = [B0 * Diagonal(Lambdas[k]) * B0' + eps(T) * I for k in 1:K]
+    B0, _, Lambdas, p, _, _, _, _ = _k_regime_ml(Sigma, Tks)
+    Sigma_struct = [Matrix{T}(Symmetric(B0 * Diagonal(Lambdas[k]) * B0')) + eps(T) * I for k in 1:K]
     filtered, predicted, loglik = _hamilton_filter(model.U, Sigma_struct, P)
     smoothed = _hamilton_smoother(filtered, predicted, P)
+    total_iter = st.iter
+    converged = st.converged
+
+    # For K >= 3, Σ_k = B₀ Λ_k B₀' is overidentified; run constrained EM iterations
+    # so (B₀, Λ_k, P, smoothed) maximize the structured Markov-switching log-likelihood.
+    if K >= 3
+        max_cem = min(max_iter, 30)
+        for _ in 1:max_cem
+            Sigma_w, P_cand = _ms_em_step(model.U, smoothed, filtered, predicted, P, K)
+            Tks_w = vec(sum(smoothed, dims=1))
+            B0_c, _, Lambdas_c, p_c, _, _, _, _ = _k_regime_ml(Sigma_w, Tks_w)
+            Sigma_c = [Matrix{T}(Symmetric(B0_c * Diagonal(Lambdas_c[k]) * B0_c')) + eps(T) * I for k in 1:K]
+            filt_c, pred_c, ll_c = _hamilton_filter(model.U, Sigma_c, P_cand)
+            if isfinite(ll_c) && ll_c >= loglik - T(1e-10)
+                rel_impr = abs(ll_c - loglik)
+                B0, Lambdas, p = B0_c, Lambdas_c, p_c
+                Sigma_struct, P = Sigma_c, P_cand
+                filtered, predicted, loglik = filt_c, pred_c, ll_c
+                smoothed = _hamilton_smoother(filtered, predicted, P)
+                total_iter += 1
+                if rel_impr < tol * abs(loglik + one(T))
+                    converged = true
+                    break
+                end
+            else
+                break
+            end
+        end
+        # Ensure regime 1 remains lowest-trace after constrained updates
+        ord = sortperm([tr(S) for S in Sigma_struct])
+        if ord[1] != 1
+            Sigma_struct = Sigma_struct[ord]
+            P = P[ord, ord]
+            smoothed = smoothed[:, ord]
+            lam1 = max.(Lambdas[ord[1]], T(1e-8))
+            B0 = B0 * Diagonal(sqrt.(lam1))
+            Lambdas = [k == 1 ? ones(T, n) : max.(Lambdas[ord[k]] ./ lam1, T(1e-8)) for k in 1:K]
+            Q_tmp = Matrix{T}(I, n, n)
+            B0, _, Lambdas, _ = _k_regime_normalize(B0, Q_tmp, Lambdas, n, K)
+            p = _k_regime_pack(B0, Lambdas, n, K)
+            Sigma_struct = [Matrix{T}(Symmetric(B0 * Diagonal(Lambdas[k]) * B0')) + eps(T) * I for k in 1:K]
+            filtered, predicted, loglik = _hamilton_filter(model.U, Sigma_struct, P)
+            smoothed = _hamilton_smoother(filtered, predicted, P)
+        end
+    end
+
     cq = mean(maximum(smoothed, dims=2))
 
+    # Unconditional orthogonal Q preserving B₀ column directions & signs across regimes
+    w_bar = vec(mean(smoothed, dims=1))
+    lambda_bar = zeros(T, n)
+    for k in 1:K
+        lambda_bar .+= w_bar[k] .* Lambdas[k]
+    end
+    Q = _heteroskedastic_uncond_Q(B0, lambda_bar)
+
+    # Observed-data Hessian via Hamilton forward filter (Louis' Missing Information Principle)
     se = fill(T(NaN), n, n)
     V = zeros(T, 0, 0)
     try
-        nll = θ -> _ms_complete_nll(θ, model.U, smoothed, n, K)
-        V = _spd_inv(Matrix{T}(ForwardDiff.hessian(nll, p)))
+        nll_obs = θ -> _ms_observed_nll(θ, model.U, P, n, K)
+        V = _spd_inv(Matrix{T}(ForwardDiff.hessian(nll_obs, p)))
         se, _ = _delta_B0_se(p, V, θ -> _k_regime_B0(θ, n), n)
     catch
         se = fill(T(NaN), n, n)
@@ -1107,8 +1279,8 @@ function identify_markov_switching(model::VARModel{T}; n_regimes::Int=2,
     end
 
     shocks = Matrix{T}((robust_inv(B0) * model.U')')
-    MarkovSwitchingSVARResult{T}(B0, Q, Sigma, Lambdas, smoothed, P,
-                                  loglik, st.converged, st.iter, K, se, V, T(cq),
+    MarkovSwitchingSVARResult{T}(B0, Q, Sigma_struct, Lambdas, smoothed, P,
+                                  loglik, converged, total_iter, K, se, V, T(cq),
                                   shocks)
 end
 
@@ -1131,35 +1303,54 @@ function _garch11_filter(omega, alpha, beta, epsilon_sq)
     h
 end
 
+"""Smooth strictly-stationary GARCH(1,1) unpacking: ω > 0, α > 0, β > 0, α + β < 0.995."""
 function _garch_unpack_shock(p)
     Tθ = eltype(p)
-    omega = exp(p[1])
-    alpha = one(Tθ) / (one(Tθ) + exp(-p[2])) * Tθ(0.5)
-    beta = one(Tθ) / (one(Tθ) + exp(-p[3])) * Tθ(0.99)
+    omega = exp(clamp(p[1], Tθ(-20), Tθ(20)))
+    s_tot = Tθ(0.995) / (one(Tθ) + exp(-clamp(p[2], Tθ(-30), Tθ(30))))
+    frac = one(Tθ) / (one(Tθ) + exp(-clamp(p[3], Tθ(-30), Tθ(30))))
+    alpha = s_tot * frac
+    beta = s_tot * (one(Tθ) - frac)
     omega, alpha, beta
 end
 
 function _garch_pack_shock(omega::T, alpha::T, beta::T) where {T<:AbstractFloat}
-    α = clamp(alpha, T(1e-8), T(0.49))
-    β = clamp(beta, T(1e-8), T(0.98))
-    if α + β >= T(0.999)
-        s = α + β
-        α *= T(0.99) / s
-        β *= T(0.99) / s
-    end
-    p2 = -log(T(0.5) / α - one(T))
-    p3 = -log(T(0.99) / β - one(T))
-    [log(max(omega, T(1e-12))), p2, p3]
+    s_tot = clamp(alpha + beta, T(1e-6), T(0.994))
+    frac = clamp(alpha / s_tot, T(1e-6), one(T) - T(1e-6))
+    p1 = clamp(log(max(omega, T(1e-12))), T(-20), T(20))
+    p2 = -log(T(0.995) / s_tot - one(T))
+    p3 = -log(one(T) / frac - one(T))
+    T[p1, p2, p3]
+end
+
+"""Smooth strictly-stationary unit-variance-targeted GARCH(1,1) unpacking (ω = 1 - α - β)."""
+function _garch_unpack_ab(p)
+    Tθ = eltype(p)
+    s_tot = Tθ(0.995) / (one(Tθ) + exp(-clamp(p[1], Tθ(-30), Tθ(30))))
+    frac = one(Tθ) / (one(Tθ) + exp(-clamp(p[2], Tθ(-30), Tθ(30))))
+    alpha = s_tot * frac
+    beta = s_tot * (one(Tθ) - frac)
+    alpha, beta
+end
+
+function _garch_pack_ab(alpha::T, beta::T) where {T<:AbstractFloat}
+    s_tot = clamp(alpha + beta, T(1e-6), T(0.994))
+    frac = clamp(alpha / s_tot, T(1e-6), one(T) - T(1e-6))
+    T[-log(T(0.995) / s_tot - one(T)), -log(one(T) / frac - one(T))]
 end
 
 """GARCH-SVAR negative log-likelihood in (θ, unconstrained GARCH) params. Dual-friendly."""
-function _garch_svar_nll(params, U, Lmat, n::Int)
+function _garch_svar_nll(params, U, Lmat, n::Int; flip_last::Bool=false)
     Tθ = eltype(params)
     n_angles = n * (n - 1) ÷ 2
     Q = n_angles == 0 ? Matrix{Tθ}(I, n, n) :
-        _givens_to_orthogonal(params[1:n_angles], n)
+        _givens_to_orthogonal(view(params, 1:n_angles), n)
+    if flip_last && n > 1
+        S_last = Diagonal(Tθ[j < n ? one(Tθ) : -one(Tθ) for j in 1:n])
+        Q = Q * S_last
+    end
     B = Lmat * Q
-    shocks = U * (B \ I)'
+    shocks = U * transpose(B \ I)
     T_obs = size(U, 1)
     nll = zero(Tθ)
     log2π = log(Tθ(2) * Tθ(π))
@@ -1167,10 +1358,7 @@ function _garch_svar_nll(params, U, Lmat, n::Int)
     logdetB = log(max(abs(det(B)), Tθ(1e-16)))
     for j in 1:n
         i0 = n_angles + (j - 1) * 3
-        omega, alpha, beta = _garch_unpack_shock(params[i0+1:i0+3])
-        if alpha + beta >= one(Tθ)
-            return Tθ(1e20)
-        end
+        omega, alpha, beta = _garch_unpack_shock(view(params, (i0 + 1):(i0 + 3)))
         resid_sq = shocks[:, j] .^ 2
         h = _garch11_filter(omega, alpha, beta, resid_sq)
         @inbounds for t in 1:T_obs
@@ -1181,55 +1369,93 @@ function _garch_svar_nll(params, U, Lmat, n::Int)
     nll
 end
 
-"""GARCH(1,1) log-likelihood (negative, for minimization)."""
-function _garch11_loglik(params::Vector{T}, epsilon_sq::Vector{T}) where {T<:AbstractFloat}
-    omega = exp(params[1])
-    alpha = one(T) / (one(T) + exp(-params[2])) * T(0.5)  # constrain to (0, 0.5)
-    beta = one(T) / (one(T) + exp(-params[3])) * T(0.99)   # constrain to (0, 0.99)
-
-    # Ensure stationarity
-    if alpha + beta >= one(T)
-        return T(Inf)
+"""Per-observation GARCH-SVAR log-likelihood vector `[ℓ_1, ..., ℓ_T]` for score matrix `G_t`."""
+function _garch_svar_obs_ll_vec(params, U, Lmat, n::Int; flip_last::Bool=false)
+    Tθ = eltype(params)
+    n_angles = n * (n - 1) ÷ 2
+    Q = n_angles == 0 ? Matrix{Tθ}(I, n, n) :
+        _givens_to_orthogonal(view(params, 1:n_angles), n)
+    if flip_last && n > 1
+        S_last = Diagonal(Tθ[j < n ? one(Tθ) : -one(Tθ) for j in 1:n])
+        Q = Q * S_last
     end
+    B = Lmat * Q
+    shocks = U * transpose(B \ I)
+    T_obs = size(U, 1)
+    log2π = log(Tθ(2) * Tθ(π))
+    half = Tθ(0.5)
+    logdetB = log(max(abs(det(B)), Tθ(1e-16)))
+    ell = fill(-logdetB, T_obs)
+    for j in 1:n
+        i0 = n_angles + (j - 1) * 3
+        omega, alpha, beta = _garch_unpack_shock(view(params, (i0 + 1):(i0 + 3)))
+        resid_sq = shocks[:, j] .^ 2
+        h = _garch11_filter(omega, alpha, beta, resid_sq)
+        @inbounds for t in 1:T_obs
+            ell[t] -= half * (log2π + log(h[t]) + resid_sq[t] / h[t])
+        end
+    end
+    ell
+end
 
+"""
+Free-`B` unit-variance-targeted GARCH-SVAR negative log-likelihood (`ω_j = 1 - α_j - β_j`)
+with dynamic GARCH re-filtering. Used by `test_restrictions(::GARCHSVARResult)` so
+restricted (`B[mask] = 0`) and unrestricted (`all free`) models are strictly nested.
+"""
+function _garch_free_nll(params, U, free::BitMatrix, n_free::Int, n::Int)
+    Tθ = eltype(params)
+    B = zeros(Tθ, n, n)
+    B[free] = view(params, 1:n_free)
+    dB = abs(det(B))
+    dB <= Tθ(1e-14) && return Tθ(1e12)
+    shocks = U * transpose(B \ I)
+    T_obs = size(U, 1)
+    nll = zero(Tθ)
+    log2π = log(Tθ(2) * Tθ(π))
+    half = Tθ(0.5)
+    for j in 1:n
+        i0 = n_free + (j - 1) * 2
+        alpha, beta = _garch_unpack_ab(view(params, (i0 + 1):(i0 + 2)))
+        omega = max(one(Tθ) - alpha - beta, Tθ(1e-6))
+        resid_sq = shocks[:, j] .^ 2
+        h = _garch11_filter(omega, alpha, beta, resid_sq)
+        @inbounds for t in 1:T_obs
+            nll += half * (log2π + log(h[t]) + resid_sq[t] / h[t])
+        end
+    end
+    nll += Tθ(T_obs) * log(dB)
+    nll
+end
+
+"""GARCH(1,1) log-likelihood (negative, for minimization)."""
+function _garch11_loglik(params::AbstractVector{T}, epsilon_sq::AbstractVector{T}) where {T<:AbstractFloat}
+    omega, alpha, beta = _garch_unpack_shock(params)
     h = _garch11_filter(omega, alpha, beta, epsilon_sq)
     T_obs = length(epsilon_sq)
-
-    loglik = zero(T)
-    for t in 1:T_obs
-        loglik -= T(0.5) * (log(T(2π)) + log(h[t]) + epsilon_sq[t] / h[t])
+    log2π = log(T(2π))
+    half = T(0.5)
+    nll = zero(T)
+    @inbounds for t in 1:T_obs
+        nll += half * (log2π + log(h[t]) + epsilon_sq[t] / h[t])
     end
-    -loglik  # negative for minimization
+    nll
 end
 
 """Estimate GARCH(1,1) parameters for a single series."""
 function _estimate_garch11(epsilon_sq::Vector{T}) where {T<:AbstractFloat}
-    # Stationary GARCH(1,1) start: α≈0.05, β≈0.90 ⇒ α+β=0.95 < 1.
-    # Inverse of α = 0.5/(1+exp(-p2)) ⇒ p2 = -log(0.5/α - 1); same for β with cap 0.99.
-    # Previous init [log(var*0.05), 0, 2] mapped to (α,β)=(0.25,0.872) with α+β>1 (Inf loglik).
     α0, β0 = T(0.05), T(0.90)
-    p2_0 = -log(T(0.5) / α0 - one(T))          # logit for α-map
-    p3_0 = -log(T(0.99) / β0 - one(T))          # logit for β-map
-    var_eps = max(var(epsilon_sq), eps(T))
-    params0 = [log(var_eps * (one(T) - α0 - β0)), p2_0, p3_0]
+    # Unconditional variance of zero-mean ε is E[ε²] = mean(ε²), not var(ε²)
+    var_eps = max(mean(epsilon_sq), eps(T))
+    params0 = _garch_pack_shock(var_eps * (one(T) - α0 - β0), α0, β0)
 
     obj = p -> begin
         ll = _garch11_loglik(p, epsilon_sq)
-        ifelse(isfinite(ll), ll, T(1e20))  # reject Inf / NaN starts inside Nelder-Mead
+        ifelse(isfinite(ll), ll, T(1e20))
     end
     result = _minimize_unconstrained(obj, params0; method=:nelder_mead, iterations=500)
 
-    p = result.minimizer
-    omega = exp(p[1])
-    alpha = one(T) / (one(T) + exp(-p[2])) * T(0.5)
-    beta = one(T) / (one(T) + exp(-p[3])) * T(0.99)
-    # Final stationarity clip (should already hold via the barrier)
-    if alpha + beta >= one(T)
-        s = alpha + beta
-        alpha *= T(0.99) / s
-        beta  *= T(0.99) / s
-    end
-
+    omega, alpha, beta = _garch_unpack_shock(result.minimizer)
     h = _garch11_filter(omega, alpha, beta, epsilon_sq)
     (omega, alpha, beta, h)
 end
@@ -1279,11 +1505,13 @@ function identify_garch(model::VARModel{T}; max_iter::Int=500,
     converged = false
     iter = 0
 
-    for it in 1:max_iter
+    # Stage 1: alternating warm-start to locate basin of attraction
+    ws_cap = max_iter == 1 ? 1 : min(max_iter, 25)
+    for it in 1:ws_cap
         iter = it
 
         # Build B₀ from current Givens angles, compute structural shocks
-        Q = _givens_to_orthogonal(angles, n)
+        Q = n_angles == 0 ? Matrix{T}(I, n, n) : _givens_to_orthogonal(angles, n)
         shocks = Z * Q
 
         # Fit GARCH(1,1) to each structural shock series
@@ -1300,17 +1528,15 @@ function identify_garch(model::VARModel{T}; max_iter::Int=500,
         end
         loglik += T_obs * log_det_B0_inv
 
-        # Check convergence
+        # Check warm-start convergence
         if abs(loglik - loglik_old) < tol * abs(loglik_old + one(T))
             converged = true
+            loglik_old = loglik
             break
         end
         loglik_old = loglik
 
-        # Re-estimate B₀ by optimizing Givens angles with fixed GARCH variances.
-        # Since |det(Q)| = 1, the log-det term is constant w.r.t. θ.
-        # The log(h) terms are also fixed. Only the weighted residual sum varies.
-        if n_angles > 0
+        if max_iter > 1 && n_angles > 0
             obj = theta -> begin
                 Q_t = _givens_to_orthogonal(theta, n)
                 shocks_t = Z * Q_t
@@ -1327,8 +1553,59 @@ function identify_garch(model::VARModel{T}; max_iter::Int=500,
         end
     end
 
-    # Final B₀ and Q with sign normalization
-    Q = _givens_to_orthogonal(angles, n)
+    # Stage 2: joint L-BFGS MLE directly over (θ, ω, α, β) so ∇ nll_joint = 0
+    if max_iter > 1
+        p_ws = Vector{T}(angles)
+        for j in 1:n
+            append!(p_ws, _garch_pack_shock(garch_params[j, 1], garch_params[j, 2],
+                                             garch_params[j, 3]))
+        end
+        nll_joint_fn = p -> _garch_svar_nll(p, model.U, L_mat, n)
+        best_p = copy(p_ws)
+        best_nll = T(nll_joint_fn(best_p))
+        rem_iters = max(max_iter - iter, 50)
+
+        starts_j = Vector{T}[p_ws]
+        if n_angles > 0 && norm(angles) > T(1e-3)
+            p_zero = copy(p_ws)
+            p_zero[1:n_angles] .= zero(T)
+            push!(starts_j, p_zero)
+        end
+
+        joint_conv = false
+        for p0 in starts_j
+            res_j = try
+                _minimize_unconstrained(nll_joint_fn, p0; method=:lbfgs, ad=:forward,
+                                        iterations=rem_iters, g_tol=min(tol, T(1e-7)),
+                                        f_reltol=T(1e-12), allow_f_increases=true)
+            catch
+                nothing
+            end
+            res_j === nothing && continue
+            iter += res_j.iterations
+            val = T(res_j.minimum)
+            if isfinite(val) && val < best_nll
+                best_nll = val
+                best_p = Vector{T}(res_j.minimizer)
+                joint_conv = res_j.converged
+            elseif isfinite(val) && abs(val - best_nll) <= T(1e-8) && res_j.converged
+                joint_conv = true
+            end
+        end
+        angles = n_angles == 0 ? T[] : best_p[1:n_angles]
+        converged = joint_conv || converged
+        loglik_old = -best_nll
+        for j in 1:n
+            i0 = n_angles + (j - 1) * 3
+            om, al, be = _garch_unpack_shock(view(best_p, (i0 + 1):(i0 + 3)))
+            garch_params[j, 1] = om
+            garch_params[j, 2] = al
+            garch_params[j, 3] = be
+        end
+    end
+
+    # Final B₀ and Q with sign normalization, synchronized shocks & cond_var
+    Q = n_angles == 0 ? Matrix{T}(I, n, n) : _givens_to_orthogonal(angles, n)
     B0 = L_mat * Q
     for j in 1:n
         if B0[j, j] < 0
@@ -1337,7 +1614,15 @@ function identify_garch(model::VARModel{T}; max_iter::Int=500,
         end
     end
     B0_inv = robust_inv(B0)
-    shocks = (B0_inv * model.U')'
+    shocks = Matrix{T}((B0_inv * model.U')')
+    for j in 1:n
+        cond_var[:, j] = _garch11_filter(garch_params[j, 1], garch_params[j, 2],
+                                         garch_params[j, 3], shocks[:, j] .^ 2)
+    end
+    loglik_final = T_obs * log_det_B0_inv
+    @inbounds for j in 1:n, t in 1:T_obs
+        loglik_final -= T(0.5) * (log(T(2π)) + log(cond_var[t, j]) + shocks[t, j]^2 / cond_var[t, j])
+    end
 
     Qp = copy(Q)
     flip_last = n > 1 && det(Qp) < zero(T)
@@ -1348,24 +1633,38 @@ function identify_garch(model::VARModel{T}; max_iter::Int=500,
         append!(p_garch, _garch_pack_shock(garch_params[j, 1], garch_params[j, 2],
                                             garch_params[j, 3]))
     end
+    n_2 = length(p_garch)
+    n_L = n * (n + 1) ÷ 2
     se = fill(T(NaN), n, n)
     V = zeros(T, 0, 0)
     try
-        nll = θ -> _garch_svar_nll(θ, model.U, L_mat, n)
-        V = _spd_inv(Matrix{T}(ForwardDiff.hessian(nll, p_garch)))
+        p_L, Delta1 = _stage1_cholesky_influence(model.U, L_mat)
+        x_joint = vcat(p_garch, p_L)
+        nll_full = x -> begin
+            phi = view(x, 1:n_2)
+            Lp = _unpack_lower(view(x, (n_2 + 1):(n_2 + n_L)), n)
+            _garch_svar_nll(phi, model.U, Lp, n; flip_last=flip_last)
+        end
+        H_joint = Matrix{T}(ForwardDiff.hessian(nll_full, x_joint))
+        H_22 = Matrix{T}(H_joint[1:n_2, 1:n_2])
+        H_21 = Matrix{T}(H_joint[1:n_2, (n_2 + 1):(n_2 + n_L)])
+        G_t = Matrix{T}(ForwardDiff.jacobian(
+            phi -> _garch_svar_obs_ll_vec(phi, model.U, L_mat, n; flip_last=flip_last),
+            p_garch))
+        V = _twostep_ml_joint_vcov(Delta1, G_t, H_22, H_21, :hessian)
         S_last = flip_last ? Diagonal(T[j < n ? one(T) : -one(T) for j in 1:n]) : I
-        se, _ = _delta_B0_se(p_garch, V, θ -> begin
-            n_angles = n * (n - 1) ÷ 2
-            Qθ = n_angles == 0 ? Matrix{eltype(θ)}(I, n, n) :
-                 _givens_to_orthogonal(θ[1:n_angles], n) * S_last
-            L_mat * Qθ
+        se, _ = _delta_B0_se(x_joint, V, x -> begin
+            Lp = _unpack_lower(view(x, (n_2 + 1):(n_2 + n_L)), n)
+            Qθ = n_angles == 0 ? Matrix{eltype(x)}(I, n, n) :
+                 _givens_to_orthogonal(view(x, 1:n_angles), n) * S_last
+            Lp * Qθ
         end, n)
     catch
         se = fill(T(NaN), n, n)
         V = zeros(T, 0, 0)
     end
 
-    GARCHSVARResult{T}(B0, Q, garch_params, cond_var, shocks, loglik_old, converged, iter,
+    GARCHSVARResult{T}(B0, Q, garch_params, cond_var, shocks, loglik_final, converged, iter,
                         se, V)
 end
 
@@ -1515,7 +1814,7 @@ function identify_smooth_transition(model::VARModel{T}, transition_var::Abstract
                                      tol::T=T(1e-6)) where {T<:AbstractFloat}
     n = nvars(model)
     T_obs = size(model.U, 1)
-    s = Vector{T}(transition_var[1:T_obs])
+    s = Vector{T}(_align_var_series(transition_var, model, "identify_smooth_transition: transition_var"))
     sigma_s = std(s)
     sigma_s > zero(T) || throw(ArgumentError(
         "transition variable has zero variance; cannot scale γ."))
@@ -1526,8 +1825,16 @@ function identify_smooth_transition(model::VARModel{T}, transition_var::Abstract
     G_vals = [_logistic_transition(s[t], gamma_init, c_init, sigma_s) for t in 1:T_obs]
     low_idx = findall(g -> g < T(0.5), G_vals)
     high_idx = findall(g -> g >= T(0.5), G_vals)
-    Sigma1 = isempty(low_idx) ? cov(model.U) : cov(model.U[low_idx, :])
-    Sigma2 = isempty(high_idx) ? cov(model.U) : cov(model.U[high_idx, :])
+    if length(low_idx) < n + 1 || length(high_idx) < n + 1
+        ord = sortperm(s)
+        mid = max(n + 1, T_obs ÷ 2)
+        low_idx = ord[1:min(mid, T_obs - 1)]
+        high_idx = ord[(length(low_idx) + 1):T_obs]
+    end
+    U_low = @view model.U[low_idx, :]
+    U_high = @view model.U[high_idx, :]
+    Sigma1 = (transpose(U_low) * U_low) / T(length(low_idx))
+    Sigma2 = (transpose(U_high) * U_high) / T(length(high_idx))
     Sigma1 = Matrix{T}(Symmetric(Sigma1 + eps(T) * I))
     Sigma2 = Matrix{T}(Symmetric(Sigma2 + eps(T) * I))
 
@@ -1584,27 +1891,22 @@ function identify_smooth_transition(model::VARModel{T}, transition_var::Abstract
     G_final = [_logistic_transition(s[t], gamma_opt, c_opt, sigma_s) for t in 1:T_obs]
     loglik_final = -obj(p_opt)
 
-    if det(Q) < 0
-        Q = copy(Q)
-        Q[:, n] .*= -one(T)
-        B0 = L_mat * Q
-        if B0[n, n] < 0
-            B0[:, n] .*= -one(T)
-            Q[:, n] .*= -one(T)
-        end
-    end
-    θ_canon = n_angles == 0 ? T[] : _orthogonal_to_givens(Q, n)
+    flip_last = n_angles > 0 && det(Q) < zero(T)
+    Qp = copy(Q)
+    flip_last && (Qp[:, n] .*= -one(T))
+    θ_canon = n_angles == 0 ? T[] : _orthogonal_to_givens(Qp, n)
     p_canon = vcat(_st_pack_L(L_mat), θ_canon, log.(max.(Λ_opt, T(1e-12))),
                    p_opt[n_L + n_angles + n + 1], T(c_opt))
+    S_last = flip_last ? Diagonal(T[j < n ? one(T) : -one(T) for j in 1:n]) : I
     se = fill(T(NaN), n, n)
     V = zeros(T, 0, 0)
     try
         V = _spd_inv(Matrix{T}(ForwardDiff.hessian(obj, p_canon)))
         B0_fn = p -> begin
             Lp = _st_unpack_L(view(p, 1:n_L), n)
-            Qp = n_angles == 0 ? Matrix{eltype(p)}(I, n, n) :
-                 _givens_to_orthogonal(p[(n_L + 1):(n_L + n_angles)], n)
-            Lp * Qp
+            Qp_p = n_angles == 0 ? Matrix{eltype(p)}(I, n, n) :
+                   _givens_to_orthogonal(p[(n_L + 1):(n_L + n_angles)], n) * S_last
+            Lp * Qp_p
         end
         se, _ = _delta_B0_se(p_canon, V, B0_fn, n)
     catch
@@ -1652,11 +1954,13 @@ function identify_external_volatility(model::VARModel{T},
     T_obs = size(model.U, 1)
     K = regimes
 
-    length(regime_indicator) >= T_obs || throw(DimensionMismatch(
-        "identify_external_volatility: regime_indicator length ($(length(regime_indicator))) must be ≥ T_obs ($T_obs)."))
     K >= 2 || throw(ArgumentError("regimes must be ≥ 2, got $K"))
+    reg_aligned = Vector{Int}(_align_var_series(
+        regime_indicator, model, "identify_external_volatility: regime_indicator"))
+    all(k -> 1 <= k <= K, reg_aligned) || throw(ArgumentError(
+        "identify_external_volatility: regime labels must lie in 1:$K"))
 
-    regime_indices = [findall(regime_indicator[1:T_obs] .== k) for k in 1:K]
+    regime_indices = [findall(==(k), reg_aligned) for k in 1:K]
 
     Sigma_regimes = Vector{Matrix{T}}(undef, K)
     for k in 1:K
@@ -1665,19 +1969,27 @@ function identify_external_volatility(model::VARModel{T},
             throw(ArgumentError(
                 "regime $k has $(length(idx)) observations; need at least $(n + 1)"))
         end
-        Sigma_regimes[k] = cov(model.U[idx, :]) + eps(T) * I
+        Uk = @view model.U[idx, :]
+        # Zero-mean MLE covariance consistent with _k_regime_full_nll
+        Sigma_regimes[k] = Matrix{T}(Symmetric((transpose(Uk) * Uk) / T(length(idx)))) + eps(T) * I
     end
 
     Tks = T[T(length(idx)) for idx in regime_indices]
-    B0, Q, Lambda_vecs, p, _, _, _, _ = _k_regime_ml(Sigma_regimes, Tks)
+    B0, _, Lambda_vecs, p, _, _, _, _ = _k_regime_ml(Sigma_regimes, Tks)
 
-    regimes = Vector{Int}(regime_indicator[1:T_obs])
-    loglik = -T(_k_regime_full_nll(p, model.U, regimes, n, K))
+    w_bar = Tks ./ sum(Tks)
+    lambda_bar = zeros(T, n)
+    for k in 1:K
+        lambda_bar .+= w_bar[k] .* Lambda_vecs[k]
+    end
+    Q = _heteroskedastic_uncond_Q(B0, lambda_bar)
+
+    loglik = -T(_k_regime_full_nll(p, model.U, reg_aligned, n, K))
 
     se = fill(T(NaN), n, n)
     V = zeros(T, 0, 0)
     try
-        V = _external_vcov(p, model.U, regimes, n, K)
+        V = _external_vcov(p, model.U, reg_aligned, n, K)
         se, _ = _delta_B0_se(p, V, θ -> _k_regime_B0(θ, n), n)
     catch
         se = fill(T(NaN), n, n)

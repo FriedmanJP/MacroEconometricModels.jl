@@ -362,20 +362,24 @@ function _svarma_tst_cce_run(u_mat::Matrix{T},
         ph = P_cols[pc]
         dP = dP_cols[pc]
         ca_vec = Int[]
+        # Observed cross-product without spurious truncated-sample boundary bias W_sub' U_sub
         psi_obs = dot(ph, hv)
         nv_core = mean(abs2, ph) * mean(abs2, hv)
         nv_adj = zero(T)
         if has_var_est
             J_mat = -(transpose(W_sub) * (dP .* hv)) ./ T(T_c)
             adj_mat = transpose(H_W) * J_mat
+            Sigma_U = (transpose(U_sub) * U_sub) ./ T(T_c)
             for r in 1:n
                 ar = vec(@view(adj_mat[:, r]))
                 push!(Adj_cols, ar)
                 push!(ca_vec, length(Adj_cols))
                 ur = @view U_sub[:, r]
-                psi_obs += dot(ur, ar)
-                nv_adj += mean(abs2, ur) * mean(abs2, ar) +
-                          T(2) * mean(ph .* ur) * mean(hv .* ar)
+                nv_adj += T(2) * mean(ph .* ur) * mean(hv .* ar)
+                for s in 1:n
+                    as_col = @view adj_mat[:, s]
+                    nv_adj += Sigma_U[r, s] * mean(ar .* as_col)
+                end
             end
         end
         nv = max(T(T_c) * max(nv_core + nv_adj, nv_core * T(0.25)), eps(T))
@@ -391,7 +395,7 @@ function _svarma_tst_cce_run(u_mat::Matrix{T},
     do_skew = :skew in moments
 
     for k in 1:max_lag
-        wk = one(T) / T(k)^4
+        wk = one(T) / T(k)^2
         for j in 1:n
             hz_e = T[_svarma_tst_bsq(Z[t, j]) for t in (start_tau - k):(T_u - k)]
             hz_e .-= mean(hz_e)
@@ -440,7 +444,7 @@ function _svarma_tst_cce_run(u_mat::Matrix{T},
     lag_stats = zeros(T, max_lag)
     mom_stats = Dict{Symbol,T}(m => zero(T) for m in moments)
     M_tot = length(wk_vec)
-    lag_w = T[one(T) / T(k)^4 for k in 1:max_lag]
+    lag_w = T[one(T) / T(k)^2 for k in 1:max_lag]
     @inbounds for m_i in 1:M_tot
         k = meta_lag[m_i]
         ms = meta_mom[m_i]
@@ -640,10 +644,30 @@ function _svarma_tst_sufficient_core(U_mat::AbstractMatrix{T},
         Sigma_E = Matrix{T}(Symmetric((transpose(E_hat) * E_hat) / T(df2_eq)))
         Sigma_E_inv = Matrix{T}(robust_inv(Sigma_E; silent=true))
 
-        # System F-statistic matching exact F(n*K_r, n*df2_eq) under Gaussianity
+        # Lawley–Hotelling trace with McKeon (1974) / Rao exact Wishart-inverse F-approximation
+        # (reduces identically to classical univariate F(K_r, df2_eq) when n = 1)
         tr_num = tr(transpose(Fit_Z) * Fit_Z * Sigma_E_inv)
-        F_r = max(zero(T), T(tr_num) / T(n * K_r))
-        pf_r = T(ccdf(FDist(n * K_r, n * df2_eq), Float64(F_r)))
+        df1 = n * K_r
+        if df2_eq > n + 3
+            a_lh = Float64(df1)
+            m_lh = Float64(df2_eq)
+            q_lh = Float64(K_r)
+            p_lh = Float64(n)
+            B_lh = ((m_lh + q_lh - p_lh - 1.0) * (m_lh - 1.0)) /
+                   ((m_lh - p_lh - 3.0) * (m_lh - p_lh))
+            df2_adj = 4.0 + (a_lh + 2.0) / max(B_lh - 1.0, 1e-12)
+            scale_lh = (df2_adj / (df2_adj - 2.0)) * ((m_lh - p_lh - 1.0) / m_lh)
+            F_r = max(zero(T), T(scale_lh) * T(tr_num) / T(df1))
+            pf_r = T(ccdf(FDist(df1, df2_adj), Float64(F_r)))
+        elseif df2_eq > n + 1
+            df2_adj = Float64(max(n * (df2_eq - n - 1) + 2, 3))
+            scale_lh = (df2_adj / (df2_adj - 2.0)) * (Float64(df2_eq - n - 1) / Float64(df2_eq))
+            F_r = max(zero(T), T(scale_lh) * T(tr_num) / T(df1))
+            pf_r = T(ccdf(FDist(df1, df2_adj), Float64(F_r)))
+        else
+            F_r = max(zero(T), T(tr_num) / T(df1))
+            pf_r = T(ccdf(FDist(df1, max(n * df2_eq, 1)), Float64(F_r)))
+        end
 
         # HAC Wald chi-square on normal equation score g_t = E_hat_t ⊗ Z_c_t
         M_score = Matrix{T}(undef, T_reg, n * K_r)

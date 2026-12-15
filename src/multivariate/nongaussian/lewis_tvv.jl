@@ -101,29 +101,32 @@ end
 _lewis_n_moments(n::Int, lags) = n * (n - 1) * length(lags)
 
 """
-Per-observation TVV moments.
+Per-observation Lewis (2021, *REStud*, §2.2) TVV moments.
 
-For candidate shocks `E = Z Q(θ)` with centered squares `S = E² − 1`, row `t`
-holds `(S[t, i] · S[t−k, j])` for every ordered `i ≠ j` and every lag `k`.
-Rows `1:Lmax` are dropped so every entry is well-defined. `k = 0` is allowed
-(contemporaneous independence moment); otherwise `k ≥ 1` autocovariance moments.
+For candidate shocks `E = Z Q(θ)`, row `t` holds `E[t, i] * E[t, j] * (E[t − k, i]² − 1)`
+for every ordered `i ≠ j` and every lag `k`. Rows `1:Lmax` are dropped so every entry
+is well-defined. Under independent shocks with non-proportional time-varying variances,
+the moment vector equals zero at the true rotation even when shock variances co-move
+across regimes, and its population Jacobian at `θ = 0` is non-zero whenever shock
+variance dynamics are non-proportional.
 """
-function _lewis_tvv_moments(theta::AbstractVector{T}, data) where {T<:AbstractFloat}
+function _lewis_tvv_moments(theta::AbstractVector{Tθ}, data) where {Tθ<:Real}
     Z = data.Z
     n = data.n
     lags = data.lags
+    Tacc = float(promote_type(Tθ, eltype(Z)))
     Q = _givens_to_orthogonal(theta, n)
     E = Z * Q
-    S = E .^ 2 .- one(T)
+    S = E .^ 2 .- one(Tacc)
     Lmax = maximum(lags)
     Tobs = size(E, 1)
     rows = (Lmax + 1):Tobs
-    M = Matrix{T}(undef, length(rows), _lewis_n_moments(n, lags))
+    M = Matrix{Tacc}(undef, length(rows), _lewis_n_moments(n, lags))
     col = 1
     for k in lags, i in 1:n, j in 1:n
         i == j && continue
         @inbounds for (r, t) in enumerate(rows)
-            M[r, col] = S[t, i] * S[t - k, j]
+            M[r, col] = E[t, i] * E[t, j] * S[t - k, i]
         end
         col += 1
     end
@@ -131,34 +134,72 @@ function _lewis_tvv_moments(theta::AbstractVector{T}, data) where {T<:AbstractFl
 end
 
 """
-Portmanteau TVV strength diagnostic on whitened residuals `Z`.
+Rotation-invariant differential-volatility TVV strength diagnostic on whitened
+residuals `Z`.
 
-Statistic: `T_eff · Σ_{i,k≥1} ĉ_{i,k}²` over own-autocorrelations `ĉ` of
-centered squared residuals. Under homoskedastic iid shocks this is ≈ χ² with
-`n·(#lags≥1)` degrees of freedom; persistent shock-specific volatility pushes
-it far above. Returns `(strength, weak)` where `strength` is the statistic
-relative to the 99.9% null value (Wilson–Hilferty) and `weak = strength < 1`.
-With no `k ≥ 1` lags the diagnostic is vacuous: returns `(1, false)` and the
-caller records that it was skipped.
+Constructs the `m = n(n+1)/2 − 1` orthonormal components of the traceless outer
+product `Δₜ = Zₜ Zₜ' − (‖Zₜ‖² / n) I` (Helmert contrasts of `Z²` plus `√2 Zᵢ Zⱼ`).
+Under homoskedastic OR proportional time-varying variances (`Σₜ = cₜ Σ`),
+`E[Δₜ | F_{t−1}] ≡ 0` identically for every orthogonal rotation, so every lag-`k ≥ 1`
+autocovariance has mean zero. Standardizing each lag product by its Eicker–Huber–White
+variance yields an asymptotically `χ²_{m·(#lags≥1)}` statistic under both
+homoskedasticity and proportional volatility, while non-proportional shock volatility
+drives the statistic far above the 99.9% null threshold.
 """
 function _tvv_strength(Z::AbstractMatrix{T}, lags) where {T<:AbstractFloat}
     klags = filter(k -> k >= 1, lags)
     isempty(klags) && return one(T), false
-    S = Z .^ 2 .- one(T)
-    Teff = size(S, 1)
-    n = size(S, 2)
-    denom = vec(mean(S .^ 2; dims=1))
-    acc = zero(T)
-    for i in 1:n
-        denom[i] > 0 || continue
+    Teff, n = size(Z)
+    m = n * (n + 1) ÷ 2 - 1
+    m >= 1 || return one(T), false
+
+    # Orthonormal traceless components of Z_t Z_t' - (||Z_t||^2 / n) I
+    D = Matrix{T}(undef, Teff, m)
+    col = 1
+    # (1) n - 1 Helmert diagonal contrasts of Z_t.^2
+    @inbounds for r in 1:(n - 1)
+        inv_norm = one(T) / sqrt(T(r * (r + 1)))
+        for t in 1:Teff
+            s_prev = zero(T)
+            for j in 1:r
+                s_prev += Z[t, j]^2
+            end
+            D[t, col] = (s_prev - T(r) * Z[t, r + 1]^2) * inv_norm
+        end
+        col += 1
+    end
+    # (2) n(n - 1)/2 off-diagonal cross-products √2 Z_{t,i} Z_{t,j}
+    rt2 = sqrt(T(2))
+    @inbounds for i in 1:(n - 1), j in (i + 1):n
+        for t in 1:Teff
+            D[t, col] = rt2 * Z[t, i] * Z[t, j]
+        end
+        col += 1
+    end
+
+    # Heteroskedasticity-robust portmanteau statistic across lags k >= 1
+    stat = zero(T)
+    used_terms = 0
+    for a in 1:m
         for k in klags
-            k >= Teff && continue
-            c = mean(@view(S[(k + 1):Teff, i]) .* @view(S[1:(Teff - k), i])) / denom[i]
-            acc += c * c
+            k >= Teff - 1 && continue
+            Tk = Teff - k
+            s_prod = zero(T)
+            s_sq = zero(T)
+            @inbounds for t in (k + 1):Teff
+                p = D[t, a] * D[t - k, a]
+                s_prod += p
+                s_sq += p * p
+            end
+            mu_p = s_prod / T(Tk)
+            var_p = s_sq / T(Tk)
+            var_p > eps(T) || continue
+            stat += T(Tk) * (mu_p * mu_p) / var_p
+            used_terms += 1
         end
     end
-    stat = Teff * acc
-    df = n * length(klags)
+    used_terms == 0 && return one(T), false
+    df = used_terms
     # Wilson–Hilferty χ²_{df, 0.999}: df·(1 − 2/9df + 3.09·√(2/9df))³
     w = 1 - 2 / (9 * df) + 3.09 * sqrt(2 / (9 * df))
     thresh = df * w^3
@@ -180,12 +221,12 @@ end
 Identify `B₀ = L Q(θ)` from time-varying volatility (Lewis 2021) without
 assuming any variance law.
 
-The GMM moment block is the cross-autocovariance of squared shocks:
-`E[(e²_it − 1)(e²_{j,t−k} − 1)] = 0` for all ordered `i ≠ j` and `k ∈ lags`,
+The GMM moment block uses Lewis (2021, *REStud*, §2.2) cross-product moments:
+`E[e_{it} e_{jt} (e²_{i,t−k} − 1)] = 0` for all ordered `i ≠ j` and `k ∈ lags`,
 estimated through the `estimate_gmm` kernel (`:one_step` → identity weighting,
-`:two_step` → Hansen two-step, `:cue` → iterated/CUE). Q-space is non-convex,
-so estimation multi-starts (`n_starts`, first start at `θ = 0`) and keeps the
-lowest J-statistic. `lags` overrides `K` when given explicitly.
+`:two_step` → Hansen two-step, `:cue` → continuous updating estimator). Q-space is
+non-convex, so estimation multi-starts (`n_starts`, first start at `θ = 0`) and keeps
+the lowest J-statistic. `lags` overrides `K` when given explicitly.
 
 `J_pvalue` is `NaN` under `weighting=:one_step`: identity weighting is
 inefficient, so Hansen's χ² limit fails and the GMM kernel reports no
@@ -213,7 +254,7 @@ check. Always inspect it.
 ```julia
 rng = Xoshiro(11)
 B0 = [1.0 0.4; -0.2 1.0]
-E = vcat(0.5 .* randn(rng, 750, 2), 2.0 .* randn(rng, 750, 2))
+E = vcat(randn(rng, 750, 2) .* [1.0 1.0], randn(rng, 750, 2) .* [1.0 3.0])
 Y = Matrix((B0 * E')')
 res = identify_lewis_tvv(estimate_var(Y, 1); rng=Xoshiro(12))
 res.B0  # ≈ B0 up to signed permutation; check res.weak_id == false
@@ -255,7 +296,7 @@ function identify_lewis_tvv(model::VARModel{T};
     data = (Z=Z, n=n, lags=lagvec)
 
     strength, weak = _tvv_strength(Z, lagvec)
-    w_kernel = weighting === :cue ? :iterated :
+    w_kernel = weighting === :cue ? :cue :
         weighting === :one_step ? :identity : :two_step
 
     starts = Vector{Vector{T}}(undef, n_starts)
@@ -278,19 +319,37 @@ function identify_lewis_tvv(model::VARModel{T};
     Q = _givens_to_orthogonal(theta, n)
     B0 = L * Q
     shocks = Z * Q
+    col_signs = ones(T, n)
     for j in 1:n
         if B0[j, j] < 0
             B0[:, j] .*= -one(T)
             Q[:, j] .*= -one(T)
             shocks[:, j] .*= -one(T)
+            col_signs[j] = -one(T)
         end
     end
+    D_s = Diagonal(col_signs)
 
-    se_B0, _ = _delta_B0_se(theta, best.vcov, ϑ -> L * _givens_to_orthogonal(ϑ, n), n)
+    n_L = n * (n + 1) ÷ 2
+    vcov_out, se_B0 = try
+        p_L, V_joint = _twostep_gmm_joint_vcov(
+            theta, best.W,
+            (ϑ, Zp) -> _lewis_tvv_moments(ϑ, (Z=Zp, n=n, lags=lagvec)),
+            model.U, L, n; hac=hac, bandwidth=bandwidth, row_offset=Lmax)
+        se_j, _ = _delta_B0_se(vcat(theta, p_L), V_joint, z -> begin
+            Lp = _unpack_lower(view(z, (n_angles + 1):(n_angles + n_L)), n)
+            Qp = _givens_to_orthogonal(view(z, 1:n_angles), n) * D_s
+            Lp * Qp
+        end, n)
+        (V_joint, se_j)
+    catch
+        se_fb, _ = _delta_B0_se(theta, best.vcov, ϑ -> L * _givens_to_orthogonal(ϑ, n) * D_s, n)
+        (Matrix{T}(best.vcov), se_fb)
+    end
 
     message = if weak
         "weak identification: TVV strength $(round(strength; digits=3)) < 1 " *
-        "(no serial dependence in squared residuals; estimate untrustworthy)"
+        "(no differential time-varying volatility; estimate untrustworthy)"
     elseif !best.converged
         "GMM optimization did not converge"
     else
@@ -299,7 +358,7 @@ function identify_lewis_tvv(model::VARModel{T};
 
     varnames = copy(model.varnames)
     shock_names = ["Shock $j" for j in 1:n]
-    LewisTVVResult{T}(B0, Q, theta, Matrix{T}(best.vcov), se_B0,
+    LewisTVVResult{T}(B0, Q, theta, vcov_out, se_B0,
         T(best.J_stat), T(best.J_pvalue), K, lagvec, weighting,
         best.converged, best.iterations, weak, T(strength), message,
         shocks, varnames, shock_names)

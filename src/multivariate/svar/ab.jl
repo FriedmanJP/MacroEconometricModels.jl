@@ -505,18 +505,46 @@ are `:over` and remain estimable (LR test).
 - `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 - `long_run_matrix=nothing`: optional ``n \\times n`` long-run multiplier matrix ``C(1)`` overriding the VAR-implied value.
 """
-function check_identification(n::Integer, pattern::SVARPattern)
+function check_identification(n::Integer, pattern::SVARPattern;
+                              n_points::Int=10,
+                              rng::AbstractRNG=Random.Xoshiro(0x5a4152))
     n_int = Int(n)
     n_int >= 1 || throw(ArgumentError("n must be positive"))
+    n_points >= 1 || throw(ArgumentError("n_points must be ≥ 1, got $n_points"))
     size(pattern.A, 1) == n_int || throw(ArgumentError(
         "Pattern dimension ($(size(pattern.A, 1))) must match n=$n_int"))
     _ab_require_bq_long_run(pattern)
-    n_free = _ab_n_free(pattern)
-    n_lr = _ab_n_lr(pattern)
+    pat_f = _ab_promote(pattern, Float64)
+    n_free = _ab_n_free(pat_f)
+    n_lr = _ab_n_lr(pat_f)
     n_cov = n_int * (n_int + 1) ÷ 2
-    # Order-only: treat restrictions as independent (rank = n_free when feasible).
-    rank_J = min(n_free, n_cov + n_lr)
-    _ab_classify(n_free, n_lr, n_cov, rank_J, _ab_orders(pattern))
+    orders = _ab_orders(pat_f)
+    rank_J = 0
+    if n_free > 0 && n_free <= n_cov + n_lr
+        if n_free == n_cov + n_lr && (_is_recursive_pattern(pat_f) || _is_bq_pattern(pat_f))
+            rank_J = n_free
+        else
+            for _ in 1:n_points
+                try
+                    θ = randn(rng, Float64, n_free)
+                    A, B = _ab_unpack(θ, pat_f)
+                    @inbounds for i in 1:n_int
+                        _ab_is_free(pat_f.A[i, i]) && (A[i, i] += Float64(2 * n_int))
+                        _ab_is_free(pat_f.B[i, i]) && (B[i, i] += Float64(n_int))
+                    end
+                    θ = _ab_pack(A, B, pat_f)
+                    C1 = pat_f.long_run === nothing ? nothing :
+                         (randn(rng, Float64, n_int, n_int) + Float64(2 * n_int) * I)
+                    rank_J = max(rank_J, _ab_jacobian_rank(θ, pat_f, C1))
+                    rank_J == n_free && break
+                catch err
+                    _is_rejectable_draw_error(err) || rethrow(err)
+                    continue
+                end
+            end
+        end
+    end
+    _ab_classify(n_free, n_lr, n_cov, rank_J, orders)
 end
 
 function check_identification(model::VARModel{T}, pattern::SVARPattern;
@@ -593,32 +621,78 @@ function _ab_sign_normalize!(A::Matrix{T}, B::Matrix{T}, pattern::SVARPattern{T}
     end
     @inbounds for j in 1:n
         target[j, j] >= 0 && continue
-        if any(i -> _ab_is_free(pattern.B[i, j]), 1:n)
+        # Flip B[:, j] only if every nonzero fixed entry in that column is free
+        # (preserves all fixed constraints and Σ_r = (A\B)(A\B)').
+        b_col_flippable = any(i -> _ab_is_free(pattern.B[i, j]), 1:n) &&
+                          all(i -> _ab_is_free(pattern.B[i, j]) || pattern.B[i, j] == zero(T), 1:n)
+        if b_col_flippable
             B[:, j] .*= -one(T)
-        elseif any(i -> _ab_is_free(pattern.A[j, i]), 1:n)
+            continue
+        end
+        # Flip A[j, :] only if every nonzero entry in row j is free AND B is diagonal
+        # in row/col j so negating A[j, :] negates column j of A^{-1}B and preserves Σ_r.
+        a_row_flippable = any(i -> _ab_is_free(pattern.A[j, i]), 1:n) &&
+                          all(i -> _ab_is_free(pattern.A[j, i]) || pattern.A[j, i] == zero(T), 1:n) &&
+                          all(i -> i == j || (B[j, i] == zero(T) && B[i, j] == zero(T)), 1:n)
+        if a_row_flippable
             A[j, :] .*= -one(T)
         end
     end
     (A, B)
 end
 
+function _ab_lr_constraints(θ::AbstractVector{S}, pattern::SVARPattern,
+                            C1::AbstractMatrix) where {S}
+    A, B = _ab_unpack(θ, pattern)
+    LR = C1 * (A \ B)
+    g = S[]
+    n = size(A, 1)
+    @inbounds for j in 1:n, i in 1:n
+        tij = pattern.long_run[i, j]
+        isfinite(tij) && push!(g, LR[i, j] - S(tij))
+    end
+    g
+end
+
 function _ab_se(θ::Vector{T}, pattern::SVARPattern{T}, Sigma::Matrix{T},
                 Tobs::T, C1, penalty::T) where {T<:AbstractFloat}
     isempty(θ) && return nothing, nothing
-    obj = x -> _ab_nll_theta(x, pattern, Sigma, Tobs, C1, penalty)
+    # Always differentiate the UNPENALIZED concentrated log-likelihood.
+    # For long-run equality constraints g_LR(θ) = 0, use the exact Silvey (1959)
+    # constrained observed-information covariance V = N (N' H₀ N)⁻¹ N' on the
+    # tangent space N = nullspace(∂g_LR/∂θ), avoiding arbitrary penalty curvature.
+    obj_unpen = x -> _ab_nll_theta(x, pattern, Sigma, Tobs, nothing, zero(T))
     H = try
-        ForwardDiff.hessian(obj, θ)
+        ForwardDiff.hessian(obj_unpen, θ)
     catch
         return nothing, nothing
     end
     any(!isfinite, H) && return nothing, nothing
     H = Matrix{T}((H + H') / 2)
-    V = try
-        Matrix{T}(robust_inv(Hermitian(H); silent=true))
-    catch
-        return nothing, nothing
+    V = if pattern.long_run !== nothing && C1 !== nothing
+        G = try
+            ForwardDiff.jacobian(x -> _ab_lr_constraints(x, pattern, C1), θ)
+        catch
+            return nothing, nothing
+        end
+        any(!isfinite, G) && return nothing, nothing
+        N = nullspace(G)
+        size(N, 2) == 0 && return nothing, nothing
+        Hn = Matrix{T}(Symmetric(transpose(N) * H * N))
+        Vn = try
+            Matrix{T}(robust_inv(Hermitian(Hn); silent=true))
+        catch
+            return nothing, nothing
+        end
+        Matrix{T}(Symmetric(N * Vn * transpose(N)))
+    else
+        try
+            Matrix{T}(robust_inv(Hermitian(H); silent=true))
+        catch
+            return nothing, nothing
+        end
     end
-    any(<(zero(T)), diag(V)) && return nothing, nothing
+    any(<(-T(1e-10)), diag(V)) && return nothing, nothing
     n = size(pattern.A, 1)
     seAB = fill(T(NaN), n, 2n)
     k = 0
@@ -671,7 +745,7 @@ Column signs are normalised so the impact (or long-run impact) diagonal is
 positive.
 
 The overidentification statistic is
-``\\mathrm{LR} = T(\\log|\\hat\\Sigma_r| - \\log|\\hat\\Sigma|) \\sim \\chi^2(n_{\\mathrm{over}})``.
+``\\mathrm{LR} = T\\bigl(\\log|\\hat\\Sigma_r| - \\log|\\hat\\Sigma| + \\mathrm{tr}(\\hat\\Sigma_r^{-1}\\hat\\Sigma) - n\\bigr) \\sim \\chi^2(n_{\\mathrm{over}})``.
 
 # Keyword Arguments
 - `n_starts::Int=5`: number of random starting points for L-BFGS optimization.
@@ -723,10 +797,18 @@ function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
         A, B = _ab_chol_start(pattern, Sigma)
         used_closed = true
     elseif _is_bq_pattern(pattern)
-        Q_lr = identify_long_run(model)
         L = cholesky_factor(model)
         A = Matrix{T}(I, n, n)
-        B = L * Q_lr
+        if long_run_matrix !== nothing
+            size(C1) == (n, n) || throw(ArgumentError(
+                "long_run_matrix must be $n × $n, got $(size(C1))"))
+            F_lr = Matrix{T}(Symmetric(C1 * Sigma * C1'))
+            F_chol = Matrix{T}(safe_cholesky(F_lr))
+            B = Matrix{T}(C1 \ F_chol)
+        else
+            Q_lr = identify_long_run(model)
+            B = L * Q_lr
+        end
         used_closed = true
     end
 
@@ -781,7 +863,8 @@ function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
     Sigma_r = _ab_sigma_r(A, B)
     ld_r = logabsdet(Hermitian(Sigma_r))[1]
     ld_u = logabsdet(Hermitian(Sigma))[1]
-    lr_stat = max(Tobs * (ld_r - ld_u), zero(T))
+    tr_term = tr(Matrix{T}(Hermitian(Sigma_r) \ Sigma))
+    lr_stat = max(Tobs * (ld_r - ld_u + tr_term - T(n)), zero(T))
     lr_df = st.n_overidentifying
     lr_pvalue = lr_df == 0 ? one(T) : T(ccdf(Chisq(lr_df), Float64(lr_stat)))
 
@@ -848,6 +931,12 @@ function irf(svar::SVARModel{T}, horizon::Int; kwargs...) where {T}
     kw = Dict{Symbol,Any}(pairs(kwargs))
     if !haskey(kw, :shock_names) || kw[:shock_names] === nothing
         kw[:shock_names] = svar.shock_names
+    end
+    ci_m = get(kw, :ci_method, :none)
+    if ci_m === :bootstrap || ci_m === :theoretical
+        # Re-estimate (A, B) from svar.pattern on every bootstrap/simulated draw
+        # rather than freezing point-estimate Q across replications.
+        return irf(svar.model, horizon; method=:ab, pattern=svar.pattern, kw...)
     end
     return irf(svar.model, horizon; method=:svar, _svar_Q=svar.Q, kw...)
 end

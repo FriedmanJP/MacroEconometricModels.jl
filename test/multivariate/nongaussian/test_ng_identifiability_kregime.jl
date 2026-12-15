@@ -227,4 +227,121 @@ end
         @test lr_g0.statistic ≈ lr_gp.statistic rtol=1e-6 atol=1e-8
     end
 
+    @testset "Wave 5A Heteroskedastic & Diagnostic Regressions (MV3-C4, H4, H5, H6, M-4, M-5, M-15)" begin
+        # MV3-C4: unconditional Q preserves B0 column directions & signs in irf()
+        let rng = Xoshiro(88401)
+            B_c4 = [1.0 -0.4; 0.3 1.0]
+            A_c4 = [0.3 * Matrix{Float64}(I, 2, 2)]
+            Y_c4, reg_c4 = simulate_two_regime(B_c4, A_c4, [1.0, 25.0]; Tobs=1200, split=0.5, rng=rng)
+            m_c4 = estimate_var(Y_c4, 1)
+            ev_c4 = identify_external_volatility(m_c4, reg_c4; regimes=2)
+            @test norm(ev_c4.Q' * ev_c4.Q - I(2)) < 1e-10
+            ir_ev = irf(m_c4, 4; method=:external_volatility, regime_indicator=reg_c4)
+            # Match column 1 (shock with Λ=1) to B_c4[:, 1] = [1.0, +0.3]: sign must match (+, +)
+            j1 = argmin(ev_c4.Lambda[2])
+            col1 = ir_ev.values[1, :, j1]
+            col1 = col1[1] < 0 ? -col1 : col1
+            @test col1[2] > 0.10
+
+            s_c4 = Float64.(reg_c4 .- 1.5) .+ 0.1 .* randn(rng, length(reg_c4))
+            ir_st = irf(m_c4, 4; method=:smooth_transition, transition_var=s_c4)
+            @test all(isfinite, ir_st.values)
+            Q_st = MEM.compute_Q(m_c4, :smooth_transition; transition_var=s_c4)
+            @test norm(Q_st' * Q_st - I(2)) < 1e-10
+        end
+
+        # MV3-H4 & MV3-H5: joint GARCH MLE gradient ≈ 0, test_lambda_distinct rejects distinct GARCH,
+        # nested test_restrictions works cleanly
+        let rng = Xoshiro(88402)
+            B_g = [1.0 0.0; 0.45 1.0]
+            T_g = 1200
+            h1 = ones(T_g); h2 = ones(T_g)
+            e1 = zeros(T_g); e2 = zeros(T_g)
+            for t in 1:T_g
+                if t > 1
+                    h1[t] = 0.06 + 0.04 * e1[t - 1]^2 + 0.90 * h1[t - 1]
+                    h2[t] = 0.20 + 0.35 * e2[t - 1]^2 + 0.45 * h2[t - 1]
+                end
+                e1[t] = sqrt(h1[t]) * randn(rng)
+                e2[t] = sqrt(h2[t]) * randn(rng)
+            end
+            u_g = hcat(e1, e2) * B_g'
+            Y_g = zeros(T_g, 2)
+            for t in 2:T_g
+                Y_g[t, :] = 0.25 .* Y_g[t - 1, :] .+ u_g[t, :]
+            end
+            m_g = estimate_var(Y_g, 1)
+            rg = identify_garch(m_g; max_iter=150)
+            # MV3-H3: joint vcov includes Stage-1 L (size n^2 + 3n = 10) & non-collapsing se[1,1]
+            @test size(rg.vcov) == (10, 10)
+            @test rg.se[1, 1] > 0.01
+            # MV3-H4: joint GARCH nll gradient near zero at optimum
+            L_g = Matrix(MEM.safe_cholesky(m_g.Sigma))
+            Qp_g = copy(rg.Q)
+            fl_g = det(Qp_g) < 0
+            fl_g && (Qp_g[:, 2] .*= -1.0)
+            p_g = vcat(MEM._orthogonal_to_givens(Qp_g, 2),
+                       MEM._garch_pack_shock(rg.garch_params[1, 1], rg.garch_params[1, 2], rg.garch_params[1, 3]),
+                       MEM._garch_pack_shock(rg.garch_params[2, 1], rg.garch_params[2, 2], rg.garch_params[2, 3]))
+            grad_g = MEM.ForwardDiff.gradient(p -> MEM._garch_svar_nll(p, m_g.U, L_g, 2; flip_last=fl_g), p_g)
+            @test maximum(abs, grad_g) < 1e-1
+            # MV3-H5: test_lambda_distinct rejects equal GARCH dynamics
+            ld_g = test_lambda_distinct(rg)
+            @test isfinite(ld_g.statistic[1]) && ld_g.statistic[1] > 0
+            @test ld_g.pvalue[1] < 0.05
+            # MV3-H4: nested test_restrictions >= 0
+            lr_gt = test_restrictions(rg, [NaN 0.0; NaN NaN])
+            lr_gf = test_restrictions(rg, [NaN NaN; 0.0 NaN])
+            @test lr_gt.statistic >= 0 && lr_gf.statistic >= 0
+            @test lr_gf.statistic > lr_gt.statistic
+        end
+
+        # MV3-H6: K=3 Markov switching keeps Sigma_regimes == B0 * Λ_k * B0' and observed Hessian SE >= complete-data SE
+        let rng = Xoshiro(88403)
+            B_ms = [1.0 0.3; -0.2 1.0]
+            A_ms = [0.25 * Matrix{Float64}(I, 2, 2)]
+            Y_ms, _ = simulate_k_regime(B_ms, A_ms, [[0.4, 3.0], [2.5, 0.5]]; Tobs=900, rng=rng)
+            m_ms = estimate_var(Y_ms, 1)
+            ms3 = identify_markov_switching(m_ms; n_regimes=3, n_starts=2, max_iter=60, rng=Xoshiro(88404))
+            for k in 1:3
+                Sig_k = ms3.B0 * Diagonal(ms3.Lambda[k]) * ms3.B0'
+                @test isapprox(ms3.Sigma_regimes[k], Sig_k; atol=1e-6)
+            end
+            @test norm(ms3.Q' * ms3.Q - I(2)) < 1e-10
+            p_ms = MEM._k_regime_pack(ms3.B0, ms3.Lambda, 2, 3)
+            V_comp = MEM._spd_inv(Matrix{Float64}(MEM.ForwardDiff.hessian(
+                θ -> MEM._ms_complete_nll(θ, m_ms.U, ms3.regime_probs, 2, 3), p_ms)))
+            # Observed-data variance >= complete-data variance (Louis' Missing Information Principle)
+            @test tr(ms3.vcov[1:4, 1:4]) >= tr(V_comp[1:4, 1:4]) * 0.99
+        end
+
+        # M-4, M-5, M-15: symmetric cross-correlation, 2nd-order-stat p-value, seeded LR test
+        let rng = Xoshiro(88405)
+            S_test = randn(rng, 250, 2)
+            # Introduce asymmetric lead-lag: shock 2 depends on lag-1 of shock 1
+            S_test[2:end, 2] .+= 0.5 .* S_test[1:(end - 1), 1]
+            st1, pv1, df1 = MEM._cross_correlation_test(S_test, 3)
+            st2, pv2, df2 = MEM._cross_correlation_test(S_test[:, [2, 1]], 3)
+            @test isapprox(st1, st2; rtol=1e-12)
+            @test isapprox(pv1, pv2; rtol=1e-12)
+            @test df1 == df2 == 6
+            @test pv1 < 0.01
+
+            # M-5: 2nd-order-statistic null p-value == 1 - cdf(Chisq(2), stat)^2
+            dummy_g = NonGaussianGMMResult{Float64}(
+                Matrix{Float64}(I, 2, 2), Matrix{Float64}(I, 2, 2),
+                zeros(1), Matrix{Float64}(I, 1, 1), zeros(2, 2),
+                0.0, 1.0, :both, :two_step, randn(rng, 400, 2),
+                ["y1", "y2"], ["S1", "S2"])
+            gsc = test_gaussian_shock_count(dummy_g)
+            @test isapprox(gsc.pvalue, 1.0 - cdf(Chisq(2), gsc.statistic)^2; atol=1e-12)
+
+            # M-15: deterministic test_gaussian_vs_nongaussian under seed
+            m_det = estimate_var(randn(rng, 120, 2), 1)
+            lr_a = test_gaussian_vs_nongaussian(m_det; distribution=:student_t, seed=88406)
+            lr_b = test_gaussian_vs_nongaussian(m_det; distribution=:student_t, seed=88406)
+            @test lr_a.statistic == lr_b.statistic
+        end
+    end
+
 end

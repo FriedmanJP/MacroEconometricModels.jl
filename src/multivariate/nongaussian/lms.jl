@@ -1383,3 +1383,112 @@ function estimate_lms_svar(Y::AbstractMatrix, p::Int;
     model = estimate_var(Ym, p; check_stability=check_stability, varnames=varnames)
     estimate_lms_svar(model; kwargs...)
 end
+
+function _signed_perm_result(result::LMSSVARResult{T}, perm::Vector{Int}, signs::Vector{Int};
+                             shock_names::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+    n = size(result.B0, 1)
+    k = size(result.Pi, 1)
+    n_pi = n * k
+    n_beta = n * (n - 1)
+    n_total = length(result.theta)
+
+    B0_new = _col_signed(result.B0, perm, signs)
+    Q_new = _col_signed(result.Q, perm, signs)
+    shocks_new = _col_signed(result.shocks, perm, signs)
+    dists_new = result.distributions[perm]
+    names_new = shock_names === nothing ? result.shock_names[perm] : Vector{String}(shock_names)
+    se_B0_new = _col_signed(result.se_B0, perm, ones(Int, n))
+
+    d_new = diag(B0_new)
+    if all(x -> abs(x) > T(1e-12), d_new)
+        eff_signs = Int[d_new[j] < zero(T) ? -1 : 1 for j in 1:n]
+        tot_signs = Int[signs[j] * eff_signs[j] for j in 1:n]
+        sigma_new = abs.(d_new)
+        B_canon = B0_new * Diagonal(one(T) ./ d_new)
+        B_new = B0_new * Diagonal(one(T) ./ sigma_new)
+        beta_new = n_beta > 0 ? _vecd0(B_canon) : T[]
+        lam_list_new = [_lms_flip_dist_param(dists_new[j], result.dist_params[perm[j]], tot_signs[j])
+                        for j in 1:n]
+        lam_con_new = isempty(lam_list_new) ? T[] : vcat(lam_list_new...)
+        pi_old = Vector{T}(@view(result.theta[1:n_pi]))
+        theta_new = vcat(pi_old, beta_new, sigma_new, lam_con_new)
+
+        # Exact block-diagonal Jacobian transformation of vcov over [π; β; σ; λ]
+        vcov_new = if size(result.vcov) == (n_total, n_total)
+            J_tot = zeros(T, n_total, n_total)
+            @inbounds for j in 1:n_pi
+                J_tot[j, j] = one(T)
+            end
+            idx_bs = (n_pi + 1):(n_pi + n_beta + n)
+            bs_old = Vector{T}(@view(result.theta[idx_bs]))
+            bs_map = bs -> begin
+                Tb = eltype(bs)
+                Bo = n_beta > 0 ? _lms_B_from_beta(@view(bs[1:n_beta]), n) : Matrix{Tb}(I, n, n)
+                B0o = Bo * Diagonal(@view(bs[(n_beta + 1):(n_beta + n)]))
+                B0n = B0o[:, perm] * Diagonal(Tb.(signs))
+                dn = diag(B0n)
+                Bn = B0n * Diagonal(one(Tb) ./ dn)
+                sig_n = Tb[Tb(eff_signs[j]) * dn[j] for j in 1:n]
+                n_beta > 0 ? vcat(_vecd0(Bn), sig_n) : sig_n
+            end
+            J_bs = Matrix{T}(ForwardDiff.jacobian(bs_map, bs_old))
+            J_tot[idx_bs, idx_bs] .= J_bs
+
+            o_lam = n_pi + n_beta + n
+            offs_old, dims_old, _ = _lms_lambda_offsets(result.distributions)
+            offs_new, dims_new, _ = _lms_lambda_offsets(dists_new)
+            @inbounds for j_new in 1:n
+                j_old = perm[j_new]
+                dj = dists_new[j_new]
+                flip = tot_signs[j_new] < 0
+                for r in 1:dims_new[j_new]
+                    sgn = one(T)
+                    if flip && (((dj === :skew_normal || dj === :pearson_iv) && r == 1) ||
+                                ((dj === :skewed_t || dj === :mixture_normal_asym) && r == 2))
+                        sgn = -one(T)
+                    end
+                    J_tot[o_lam + offs_new[j_new] + r - 1,
+                          o_lam + offs_old[j_old] + r - 1] = sgn
+                end
+            end
+            Vraw = J_tot * result.vcov * transpose(J_tot)
+            Matrix{T}((Vraw .+ transpose(Vraw)) .* T(0.5))
+        else
+            copy(result.vcov)
+        end
+
+        se_theta_new = size(vcov_new) == (n_total, n_total) ?
+            sqrt.(max.(diag(vcov_new), zero(T))) : fill(T(NaN), n_total)
+        se_B_new = zeros(T, n, n)
+        if n_beta > 0
+            idx_k = 0
+            @inbounds for j in 1:n, i in 1:n
+                if i != j
+                    idx_k += 1
+                    se_B_new[i, j] = se_theta_new[n_pi + idx_k]
+                end
+            end
+        end
+        se_sigma_new = Vector{T}(@view(se_theta_new[(n_pi + n_beta + 1):(n_pi + n_beta + n)]))
+        raw_shocks_new = Matrix{T}(shocks_new * Diagonal(sigma_new))
+    else
+        B_new = _col_signed(result.B, perm, signs)
+        sigma_new = result.sigma[perm]
+        lam_list_new = [_lms_flip_dist_param(dists_new[j], result.dist_params[perm[j]], signs[j])
+                        for j in 1:n]
+        theta_new = copy(result.theta)
+        vcov_new = copy(result.vcov)
+        se_B_new = _col_signed(result.se_B, perm, ones(Int, n))
+        se_sigma_new = result.se_sigma[perm]
+        raw_shocks_new = _col_signed(result.raw_shocks, perm, signs)
+    end
+
+    LMSSVARResult{T}(
+        B0_new, B_new, sigma_new, Q_new, result.Pi, result.var_ols,
+        shocks_new, raw_shocks_new, dists_new, lam_list_new, theta_new,
+        result.loglik, result.loglik_gaussian, vcov_new,
+        se_B0_new, se_B_new, se_sigma_new, result.se_Pi,
+        result.method, result.se_type, result.converged, result.iterations,
+        result.aic, result.bic, names_new, result.manifest,
+    )
+end

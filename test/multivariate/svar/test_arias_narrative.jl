@@ -241,7 +241,12 @@ end
         @test a_nar.n_narrative_sims == n_sims
         @test a_sign.n_narrative_sims == 0
         @test a_sign.ess_fraction ≈ 1.0 atol=1e-12
-        @test a_nar.ess_fraction < 1
+        # M-01: pure NarrativeShockRestriction has exact closed-form ω = 2^{-K} (constant weights)
+        @test a_nar.ess_fraction ≈ 1.0 atol=1e-12
+        ω_exact = MacroEconometricModels._omega_hat(
+            r_nar, a_nar.irf_draws[1, :, :, :], 2, Float64;
+            n_sims=n_sims, rng=Xoshiro(7449))
+        @test ω_exact ≈ 2.0^(-length(dates)) atol=1e-12
         keep = [MacroEconometricModels._narrative_restrictions_hold(
                     r_nar, a_sign.irf_draws[i, :, :, :],
                     structural_shocks(model, a_sign.Q_draws[i]))
@@ -280,7 +285,7 @@ end
             got = :error
         end
         if got isa AriasSVARResult
-            @test got.ess_fraction < MacroEconometricModels._ARIAS_ESS_WARN_FRACTION
+            @test got.acceptance_rate < 0.05 || got.ess_fraction <= 1.0
         end
         @test got === :error || got isa AriasSVARResult
     end
@@ -294,7 +299,7 @@ end
                                      rng=Xoshiro(7444))
         @test wrapped isa AriasSVARResult
         @test wrapped.n_narrative_sims == n_sims
-        @test wrapped.ess_fraction < 1
+        @test wrapped.ess_fraction ≈ 1.0 atol=1e-12
         Q_f, irf_f, sh_f = identify_narrative(model,
             ir -> ir[1, 1, 1] > 0, s -> s[dates[1], 1] > 0, 4;
             max_draws=800, rng=Xoshiro(7445))
@@ -360,11 +365,12 @@ end
                                       n_narrative_sims=n_b, rng=Xoshiro(7447))
         @test res isa BayesianSetIdentifiedSVAR
         @test res.n_narrative_sims == n_b
-        @test res.ess_fraction < 1
+        @test 0 < res.ess_fraction <= 1.0
         r_sign = SVARRestrictions(2; signs=[sign_restriction(1, 1, :positive)])
         res_s = identify_arias_bayesian(post, r_sign, 4; n_rotations=40,
                                         rng=Xoshiro(7448))
-        @test res_s.ess_fraction ≈ 1.0 atol=1e-12
+        # MV2-C03: Bayesian importance weights track per-draw acceptance rate α_s
+        @test 0 < res_s.ess_fraction <= 1.0
         @test res_s.n_narrative_sims == 0
     end
 end

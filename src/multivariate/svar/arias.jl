@@ -837,9 +837,38 @@ function _narrative_restrictions_hold(restrictions::SVARRestrictions, irf, shock
     end
 end
 
-"""Monte Carlo estimate of ADRR ``ω̂``: fraction of ``ε* ~ N(0,I)`` paths that satisfy the narrative restrictions."""
+"""Analytical probability for pure shock-sign narrative restrictions (`nothing` if contribution restrictions exist)."""
+function _exact_narrative_shock_omega(restrictions::SVARRestrictions, ::Type{T}) where {T<:AbstractFloat}
+    seen = Dict{Tuple{Int,Int}, Int}()
+    for r in restrictions.signs
+        if r isa NarrativeContributionRestriction
+            return nothing
+        elseif r isa NarrativeShockRestriction
+            for d in r.dates
+                key = (r.shock, d)
+                prev = get(seen, key, 0)
+                if prev == 0
+                    seen[key] = r.sign
+                elseif prev != r.sign
+                    return zero(T)  # contradictory signs at same (shock, date)
+                end
+            end
+        end
+    end
+    isempty(seen) && return one(T)
+    T(2.0)^(-length(seen))
+end
+
+"""Monte Carlo estimate of ADRR ``ω̂``: fraction of ``ε* ~ N(0,I)`` paths that satisfy the narrative restrictions.
+
+When all narrative restrictions are pure `NarrativeShockRestriction`s across ``K``
+distinct `(shock, date)` pairs, returns the exact analytical value ``2^{-K}``
+(or `0` on contradictory restrictions) with zero Monte Carlo noise.
+"""
 function _omega_hat(restrictions::SVARRestrictions, irf::AbstractArray{T,3}, n::Int, ::Type{T};
                     n_sims::Int, rng::AbstractRNG) where {T<:AbstractFloat}
+    exact = _exact_narrative_shock_omega(restrictions, T)
+    exact !== nothing && return exact
     dates = _narrative_dates(restrictions)
     isempty(dates) && return one(T)
     tmax = last(dates)
@@ -952,17 +981,27 @@ function _draw_null_space_vector(constraints::Vector{Vector{T}}, n::Int; rng::Ab
     q / norm(q)
 end
 
+"""Shock processing order for RWZ (2010) Thm 1: decreasing count of zero restrictions (stable on ties)."""
+function _rwz_shock_order(restrictions::SVARRestrictions, n::Int)
+    orders = _zeros_per_shock(restrictions, n)
+    sortperm(orders; rev=true)
+end
+
 """Draw orthogonal Q satisfying zero restrictions (Algorithm 2, Arias et al. 2018)."""
 function _draw_Q_with_zero_restrictions(r::SVARRestrictions, Phi::Vector{Matrix{T}},
                                          L::LowerTriangular{T,<:AbstractMatrix{T}};
                                          rng::AbstractRNG=Random.default_rng(),
                                          B=nothing, C1=nothing) where {T<:AbstractFloat}
     n = r.n_vars
+    perm = _rwz_shock_order(r, n)
     Q = zeros(T, n, n)
-    for j in 1:n
-        zero_constraints = _build_zero_constraint_matrix(r, j, Phi, L; B=B, C1=C1)
-        ortho_constraints = [Vector{T}(Q[:, k]) for k in 1:j-1]
-        Q[:, j] = _draw_null_space_vector(vcat(zero_constraints, ortho_constraints), n; rng=rng)
+    ortho_constraints = Vector{Vector{T}}()
+    for k in 1:n
+        s = perm[k]
+        zero_constraints = _build_zero_constraint_matrix(r, s, Phi, L; B=B, C1=C1)
+        q = _draw_null_space_vector(vcat(zero_constraints, ortho_constraints), n; rng=rng)
+        Q[:, s] = q
+        push!(ortho_constraints, q)
     end
     norm(Q' * Q - I) < 1e-10 || throw(IdentificationError(
         "identify_arias: orthogonal draw Q failed orthogonality tolerance (‖Q'Q - I‖ = $(norm(Q' * Q - I)))."))
@@ -973,21 +1012,22 @@ end
 
 """Precomputed auxiliary data for Arias et al. (2018) importance weight computation."""
 struct _AriasSVARSetup{T<:AbstractFloat}
-    W::Vector{Matrix{T}}         # Auxiliary matrices W_j (s_j × n), j=1..n
-    zeros_per_shock::Vector{Int}  # z_j per shock
-    sphere_dims::Vector{Int}      # s_j = n - (j-1) - z_j per shock
-    dim::Int                      # total sphere dimension = Σ s_j
+    W::Vector{Matrix{T}}          # Auxiliary matrices W_k (s_k × n) in shock_order
+    zeros_per_shock::Vector{Int}  # z_s per shock (original shock index 1..n)
+    sphere_dims::Vector{Int}      # s_k = n - (k-1) - z_{perm[k]} in shock_order
+    dim::Int                      # total sphere dimension = Σ s_k
+    shock_order::Vector{Int}      # perm: shocks sorted by decreasing z_s
 end
 
 function _AriasSVARSetup(restrictions::SVARRestrictions, n::Int, ::Type{T};
                         rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
-    zeros_per_shock = zeros(Int, n)
-    for zr in restrictions.zeros
-        zeros_per_shock[zr.shock] += 1
-    end
-    sphere_dims = [n - (j - 1) - zeros_per_shock[j] for j in 1:n]
+    zeros_per_shock = _zeros_per_shock(restrictions, n)
+    perm = _rwz_shock_order(restrictions, n)
+    sphere_dims = [n - (k - 1) - zeros_per_shock[perm[k]] for k in 1:n]
+    any(<=(0), sphere_dims) && throw(IdentificationError(
+        "Zero restrictions over-constrain Q (sphere_dims=$sphere_dims, shock_order=$perm)"))
     W = [randn(rng, T, s, n) for s in sphere_dims]
-    _AriasSVARSetup{T}(W, zeros_per_shock, sphere_dims, sum(sphere_dims))
+    _AriasSVARSetup{T}(W, zeros_per_shock, sphere_dims, sum(sphere_dims), perm)
 end
 
 """Safe log|det(A)| — returns -Inf for singular matrices."""
@@ -1053,12 +1093,16 @@ end
 
 # --- Structural ↔ Reduced-Form Mappings ---
 
-"""Structural → reduced-form: (A0, Aplus) → (B, Σ)."""
+"""Structural → reduced-form: (A0, Aplus) → (B, Σ).
+
+Under RWZ row convention ``y_t' A_0 = x_t' A_+ + ε_t'`` with ``A_0 = L^{-T} Q``,
+``A_0^{-1} = Q' L'`` so ``B_0 = A_0^{-T} = L Q`` and ``Σ = B_0 B_0' = (A_0^{-1})' A_0^{-1}``.
+"""
 function _struct_to_rf(A0::AbstractMatrix, Aplus::AbstractMatrix)
     A0m = A0 isa Matrix ? A0 : Matrix(A0)
     A0_inv = robust_inv(A0m)
     B = Aplus * A0_inv
-    Sigma = A0_inv * A0_inv'
+    Sigma = transpose(A0_inv) * A0_inv
     (B, Sigma)
 end
 
@@ -1193,15 +1237,17 @@ function _rwz_phi_length(restrictions::SVARRestrictions)
     return h + 1
 end
 
-function _rwz_classify(ranks::Vector{Int}, orders::Vector{Int}, n::Int, has_signs::Bool)
+function _rwz_classify(ranks::Vector{Int}, orders::Vector{Int}, n::Int, has_signs::Bool;
+                       perm::Vector{Int}=sortperm(orders; rev=true))
     short = false
     extra = false
     n_over = 0
-    @inbounds for j in 1:n
-        need = n - j
-        ranks[j] < need && (short = true)
-        ranks[j] > need && (extra = true)
-        n_over += max(ranks[j] - need, 0)
+    @inbounds for k in 1:n
+        s = perm[k]
+        need = n - k
+        ranks[s] < need && (short = true)
+        ranks[s] > need && (extra = true)
+        n_over += max(ranks[s] - need, 0)
     end
     status = if !short && !extra
         :exact
@@ -1209,8 +1255,9 @@ function _rwz_classify(ranks::Vector{Int}, orders::Vector{Int}, n::Int, has_sign
         :over
     else
         drawable = true
-        @inbounds for j in 1:n
-            if orders[j] > n - j
+        @inbounds for k in 1:n
+            s = perm[k]
+            if ranks[s] > n - k
                 drawable = false
                 break
             end
@@ -1232,14 +1279,44 @@ end
 
 function _accumulate_zf_ranks!(ranks::Vector{Int}, restrictions::SVARRestrictions,
                                B::AbstractMatrix{T}, Sigma::AbstractMatrix{T},
-                               n::Int, p::Int, phi_len::Int) where {T<:AbstractFloat}
+                               n::Int, p::Int, phi_len::Int;
+                               perm::Vector{Int}=_rwz_shock_order(restrictions, n),
+                               rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     L = safe_cholesky(Matrix{T}(Sigma))
     Phi = ma_coefficients(Matrix{T}(B), n, p, phi_len)
     C1 = any(z -> z isa LongRunZeroRestriction, restrictions.zeros) ?
          _C1_from_B(B, n, p) : nothing
-    for j in 1:n
-        ZF = _compute_ZF(restrictions, Phi, L, j; B=B, C1=C1)
-        ranks[j] = max(ranks[j], _matrix_rank(ZF))
+    # Sequential RWZ (2010) Thm 1 rank check: shock perm[k] must add independent
+    # linear restrictions beyond orthogonality to previously drawn columns q_{perm[1..k-1]}.
+    Q_prev = Matrix{T}(undef, 0, n)
+    for k in 1:n
+        s = perm[k]
+        ZF = _compute_ZF(restrictions, Phi, L, s; B=B, C1=C1)
+        r_prev = size(Q_prev, 1)
+        M = if r_prev == 0
+            ZF
+        elseif size(ZF, 1) == 0
+            Q_prev
+        else
+            vcat(Q_prev, ZF)
+        end
+        r_M = _matrix_rank(M)
+        eff_rank = max(r_M - r_prev, 0)
+        ranks[s] = max(ranks[s], eff_rank)
+        if r_M < n
+            q = if size(M, 1) == 0
+                x = randn(rng, T, n)
+                x / norm(x)
+            else
+                F = svd(M; full=true)
+                V = transpose(F.Vt)
+                N = V[:, (r_M + 1):n]
+                z = randn(rng, T, n - r_M)
+                qv = N * z
+                qv / norm(qv)
+            end
+            Q_prev = vcat(Q_prev, reshape(q, 1, n))
+        end
     end
     nothing
 end
@@ -1280,12 +1357,14 @@ function check_identification(model::VARModel{T}, restrictions::SVARRestrictions
     restrictions.n_vars == n || throw(ArgumentError(
         "Restriction dimension ($(restrictions.n_vars)) must match model ($n)"))
     orders = _zeros_per_shock(restrictions, n)
+    perm = _rwz_shock_order(restrictions, n)
     ranks = zeros(Int, n)
     phi_len = _rwz_phi_length(restrictions)
     p = model.p
     mrow = size(model.B, 1)
     try
-        _accumulate_zf_ranks!(ranks, restrictions, model.B, model.Sigma, n, p, phi_len)
+        _accumulate_zf_ranks!(ranks, restrictions, model.B, model.Sigma, n, p, phi_len;
+                              perm=perm, rng=rng)
     catch err
         _is_rejectable_draw_error(err) || rethrow(err)
     end
@@ -1294,14 +1373,15 @@ function check_identification(model::VARModel{T}, restrictions::SVARRestrictions
             try
                 A0, Aplus = _draw_generic_structural(n, mrow, T; rng=rng)
                 B_rf, Sigma_rf = _struct_to_rf(A0, Aplus)
-                _accumulate_zf_ranks!(ranks, restrictions, B_rf, Sigma_rf, n, p, phi_len)
+                _accumulate_zf_ranks!(ranks, restrictions, B_rf, Sigma_rf, n, p, phi_len;
+                                      perm=perm, rng=rng)
             catch err
                 _is_rejectable_draw_error(err) || rethrow(err)
                 continue
             end
         end
     end
-    status, n_over = _rwz_classify(ranks, orders, n, !isempty(restrictions.signs))
+    status, n_over = _rwz_classify(ranks, orders, n, !isempty(restrictions.signs); perm=perm)
     return IdentificationStatus(status, ranks, orders, n_over)
 end
 
@@ -1311,8 +1391,9 @@ function check_identification(n::Integer, restrictions::SVARRestrictions)
     restrictions.n_vars == n_int || throw(ArgumentError(
         "Restriction dimension ($(restrictions.n_vars)) must match n=$n_int"))
     orders = _zeros_per_shock(restrictions, n_int)
+    perm = _rwz_shock_order(restrictions, n_int)
     ranks = copy(orders)
-    status, n_over = _rwz_classify(ranks, orders, n_int, !isempty(restrictions.signs))
+    status, n_over = _rwz_classify(ranks, orders, n_int, !isempty(restrictions.signs); perm=perm)
     return IdentificationStatus(status, ranks, orders, n_over)
 end
 
@@ -1356,7 +1437,11 @@ function _assert_rwz_identified(restrictions::SVARRestrictions, model::VARModel;
     st = check_identification(model, restrictions; rng=copy(rng))
     if st.status === :under || st.status === :over
         n = nvars(model)
-        needed = [n - j for j in 1:n]
+        perm = _rwz_shock_order(restrictions, n)
+        needed = zeros(Int, n)
+        for k in 1:n
+            needed[perm[k]] = n - k
+        end
         kind = st.status === :over ? "overidentified" : "underidentified"
         throw(IdentificationError(
             "SVAR is $kind by the RWZ rank/order condition " *
@@ -1367,8 +1452,8 @@ function _assert_rwz_identified(restrictions::SVARRestrictions, model::VARModel;
 end
 
 """
-Compute QR sign patterns for each shock's M_j matrix.
-Returns Vector{Vector{Int}} where signs[j][col] is +1 or -1.
+Compute QR sign patterns for each shock's M_k matrix (in `setup.shock_order`).
+Returns Vector{Vector{Int}} where signs[k][col] is +1 or -1.
 Used to fix the sign convention across finite-difference perturbations.
 """
 function _compute_qr_signs(Q::AbstractMatrix{T}, setup::_AriasSVARSetup,
@@ -1377,18 +1462,20 @@ function _compute_qr_signs(Q::AbstractMatrix{T}, setup::_AriasSVARSetup,
                            B=nothing, C1=nothing) where {T}
     n = size(Q, 1)
     signs = Vector{Vector{Int}}(undef, n)
+    perm = setup.shock_order
 
-    for j in 1:n
+    for k in 1:n
+        s = perm[k]
         parts = Matrix{T}[]
-        j > 1 && push!(parts, Matrix{T}(Q[:, 1:j-1]'))
-        ZF_j = _compute_ZF(restrictions, Phi, L, j; B=B, C1=C1)
-        size(ZF_j, 1) > 0 && push!(parts, Matrix{T}(ZF_j))
-        push!(parts, Matrix{T}(setup.W[j]))
+        k > 1 && push!(parts, Matrix{T}(Q[:, perm[1:(k - 1)]]'))
+        ZF_s = _compute_ZF(restrictions, Phi, L, s; B=B, C1=C1)
+        size(ZF_s, 1) > 0 && push!(parts, Matrix{T}(ZF_s))
+        push!(parts, Matrix{T}(setup.W[k]))
 
-        M_j = vcat(parts...)
-        F = qr(M_j')
+        M_k = vcat(parts...)
+        F = qr(M_k')
         R_diag = diag(F.R)
-        signs[j] = [R_diag[col] < zero(T) ? -1 : 1 for col in 1:length(R_diag)]
+        signs[k] = [R_diag[col] < zero(T) ? -1 : 1 for col in 1:length(R_diag)]
     end
 
     signs
@@ -1407,27 +1494,28 @@ function _Q_to_spheres(Q::AbstractMatrix, setup::_AriasSVARSetup, restrictions::
     T = eltype(Q)
     n = size(Q, 1)
     w_parts = Vector{Vector{T}}()
+    perm = setup.shock_order
 
-    for j in 1:n
-        s_j = setup.sphere_dims[j]
-        s_j <= 0 && continue
+    for k in 1:n
+        s = perm[k]
+        s_k = setup.sphere_dims[k]
+        s_k <= 0 && continue
 
-        # Build M_j: stack [Q[:,1:j-1]'; ZF_j; W_j]
+        # Build M_k: stack [Q[:, perm[1:k-1]]'; ZF_s; W_k]
         parts = Matrix{T}[]
-        j > 1 && push!(parts, Matrix{T}(Q[:, 1:j-1]'))
-        ZF_j = _compute_ZF(restrictions, Phi, L, j; B=B, C1=C1)
-        size(ZF_j, 1) > 0 && push!(parts, Matrix{T}(ZF_j))
-        push!(parts, Matrix{T}(setup.W[j]))
+        k > 1 && push!(parts, Matrix{T}(Q[:, perm[1:(k - 1)]]'))
+        ZF_s = _compute_ZF(restrictions, Phi, L, s; B=B, C1=C1)
+        size(ZF_s, 1) > 0 && push!(parts, Matrix{T}(ZF_s))
+        push!(parts, Matrix{T}(setup.W[k]))
 
-        M_j = vcat(parts...)
-        # QR of M_j' with sign correction
-        F = qr(M_j')
+        M_k = vcat(parts...)
+        # QR of M_k' with sign correction
+        F = qr(M_k')
         K = Matrix{T}(F.Q)
         R_diag = diag(F.R)
         if ref_signs !== nothing
-            # Use reference signs to avoid discontinuity across finite differences
             for col in 1:size(K, 2)
-                ref_signs[j][col] < 0 && (K[:, col] = -K[:, col])
+                ref_signs[k][col] < 0 && (K[:, col] = -K[:, col])
             end
         else
             for col in 1:size(K, 2)
@@ -1435,10 +1523,10 @@ function _Q_to_spheres(Q::AbstractMatrix, setup::_AriasSVARSetup, restrictions::
             end
         end
 
-        # Last s_j columns form null-space basis
-        K_j = K[:, end-s_j+1:end]
-        w_j = K_j' * Q[:, j]
-        push!(w_parts, w_j)
+        # Last s_k columns form null-space basis
+        K_k = K[:, end-s_k+1:end]
+        w_k = K_k' * Q[:, s]
+        push!(w_parts, w_k)
     end
 
     vcat(w_parts...)
@@ -1451,33 +1539,35 @@ function _spheres_to_Q(w::AbstractVector{T}, setup::_AriasSVARSetup, restriction
     n = length(setup.sphere_dims)
     Q = zeros(T, n, n)
     offset = 0
+    perm = setup.shock_order
 
-    for j in 1:n
-        s_j = setup.sphere_dims[j]
-        if s_j <= 0
-            throw(IdentificationError("Zero restrictions over-constrain shock $j"))
+    for k in 1:n
+        s = perm[k]
+        s_k = setup.sphere_dims[k]
+        if s_k <= 0
+            throw(IdentificationError("Zero restrictions over-constrain shock $s"))
         end
 
-        w_j = w[offset+1:offset+s_j]
-        offset += s_j
+        w_k = w[offset+1:offset+s_k]
+        offset += s_k
 
-        # Build same M_j as in _Q_to_spheres
+        # Build same M_k as in _Q_to_spheres
         parts = Matrix{T}[]
-        j > 1 && push!(parts, Matrix{T}(Q[:, 1:j-1]'))
-        ZF_j = _compute_ZF(restrictions, Phi, L, j; B=B, C1=C1)
-        size(ZF_j, 1) > 0 && push!(parts, Matrix{T}(ZF_j))
-        push!(parts, Matrix{T}(setup.W[j]))
+        k > 1 && push!(parts, Matrix{T}(Q[:, perm[1:(k - 1)]]'))
+        ZF_s = _compute_ZF(restrictions, Phi, L, s; B=B, C1=C1)
+        size(ZF_s, 1) > 0 && push!(parts, Matrix{T}(ZF_s))
+        push!(parts, Matrix{T}(setup.W[k]))
 
-        M_j = vcat(parts...)
-        F = qr(M_j')
+        M_k = vcat(parts...)
+        F = qr(M_k')
         K = Matrix{T}(F.Q)
         R_diag = diag(F.R)
         for col in 1:size(K, 2)
             R_diag[col] < 0 && (K[:, col] = -K[:, col])
         end
 
-        K_j = K[:, end-s_j+1:end]
-        Q[:, j] = K_j * w_j
+        K_k = K[:, end-s_k+1:end]
+        Q[:, s] = K_k * w_k
     end
 
     Q
@@ -1583,11 +1673,11 @@ function _build_zero_restrictions_fn(restrictions::SVARRestrictions, n::Int, m::
 end
 
 _zero_residual(zr::ZeroRestriction, Phi, A0, Aplus, A0_inv, B_rf, n, p) =
-    (Phi[zr.horizon + 1] * A0_inv)[zr.variable, zr.shock]
+    (Phi[zr.horizon + 1] * transpose(A0_inv))[zr.variable, zr.shock]
 
 function _zero_residual(zr::LongRunZeroRestriction, Phi, A0, Aplus, A0_inv, B_rf, n, p)
     C1 = _C1_from_B(B_rf, n, p)
-    (C1 * A0_inv)[zr.variable, zr.shock]
+    (C1 * transpose(A0_inv))[zr.variable, zr.shock]
 end
 
 _zero_residual(zr::A0ZeroRestriction, Phi, A0, Aplus, A0_inv, B_rf, n, p) =
@@ -1950,44 +2040,196 @@ function identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrict
     n_degenerate = 0
 
     has_zeros = !isempty(restrictions.zeros)
+    has_signs = !isempty(restrictions.signs)
+    has_narrative = _has_narrative(restrictions)
+    has_fevd = any(s -> s isa FEVDShareRestriction, restrictions.signs)
+    needs_struct = any(s -> s isa Union{A0SignRestriction, AplusSignRestriction}, restrictions.signs)
+    has_lr_zero = any(z -> z isa LongRunZeroRestriction, restrictions.zeros)
+    n_rotations >= 1 || throw(ArgumentError("n_rotations must be ≥ 1"))
+    if has_narrative
+        n_narrative_sims >= 1 || throw(ArgumentError("n_narrative_sims must be ≥ 1"))
+    end
     setup = has_zeros ? _AriasSVARSetup(restrictions, n, T; rng=rng) : nothing
 
+    max_h = max(horizon,
+        isempty(restrictions.zeros) ? 0 : maximum(_restriction_horizon(zr) for zr in restrictions.zeros) + 1,
+        isempty(restrictions.signs) ? 0 : maximum(_restriction_horizon(sr) for sr in restrictions.signs) + 1)
+    max_h_zeros = isempty(restrictions.zeros) ? 0 :
+                  maximum(_restriction_horizon(zr) for zr in restrictions.zeros)
+
     # Restriction-pattern diagnosis is a property of the zeros, not of each
-    # posterior reduced form. Probe once on the first draw; inner identify_arias
-    # calls skip the generic-rank RNG consumption.
-    n_samples >= 1 && _assert_rwz_identified(restrictions,
-        parameters_to_model(b_vecs[1, :], sigmas[1, :], p, n, use_data); rng=rng)
+    # posterior reduced form. Probe once on the first draw; inner calls skip RNG use.
+    if n_samples >= 1
+        m1 = parameters_to_model(b_vecs[1, :], sigmas[1, :], p, n, use_data)
+        _assert_rwz_identified(restrictions, m1; rng=rng)
+        has_narrative && _validate_narrative_sample(restrictions, size(m1.U, 1))
+    end
+
+    mrow = size(b_vecs, 2) ÷ n
+    ff_h = has_zeros && compute_weights ?
+           _build_ff_h(setup, restrictions, n, mrow, p, max_h_zeros) : nothing
+    zero_fn = has_zeros && compute_weights ?
+              _build_zero_restrictions_fn(restrictions, n, mrow, p, max_h_zeros, T) : nothing
 
     sample_seeds = rand(rng, UInt64, n_samples)
-    slot_results = Vector{Any}(nothing, n_samples)
+    slot_Qs = Vector{Vector{Matrix{T}}}(undef, n_samples)
+    slot_irfs = Vector{Vector{Array{T,3}}}(undef, n_samples)
+    slot_ws = Vector{Vector{T}}(undef, n_samples)
+    slot_degen = zeros(Int, n_samples)
     slot_unid = fill(false, n_samples)
     slot_fatal = Vector{Any}(nothing, n_samples)
+    # When no expensive per-rotation importance weights are needed (pure signs),
+    # retain up to 16 accepted rotations per posterior draw with equal split weight
+    # (n_acc / (n_rotations * k_keep)), reducing MC variance while bounding memory.
+    # Otherwise keep 1 uniformly chosen accepted rotation weighted by (n_acc / n_rotations) * w_imp,
+    # which is Rao-Blackwellized and unbiased for E[w_imp * 1{S} * g | B, Σ] at EVERY n_rotations ≥ 1.
+    max_keep_per_draw = (!has_zeros && !has_narrative) ? 16 : 1
 
     _parallel_for(n_samples; greedy=true) do s
         local_rng = Random.Xoshiro(sample_seeds[s])
+        slot_Qs[s] = Matrix{T}[]
+        slot_irfs[s] = Array{T,3}[]
+        slot_ws[s] = T[]
         m = parameters_to_model(b_vecs[s, :], sigmas[s, :], p, n, use_data)
         try
-            # normalize_weights=false is essential: each inner call accepts a
-            # SINGLE draw, so normalizing there would set every weight to 1 and
-            # silently discard the importance correction. Pooling happens once,
-            # below, across all posterior draws on the common volume-element scale.
-            result = identify_arias(m, restrictions, horizon;
-                n_draws=1, n_rotations=n_rotations, compute_weights=compute_weights,
-                normalize_weights=false, setup=setup, rng=local_rng, check_id=false,
-                n_narrative_sims=n_narrative_sims)
-            slot_results[s] = result
-            acc_rates[s] = result.acceptance_rate
+            Phi = _compute_ma_coefficients(m, max_h)
+            L = safe_cholesky(m.Sigma)
+            C1 = has_lr_zero ? first(_long_run_multiplier(m.B, m.Sigma, n, m.p)) : nothing
+
+            if !has_signs
+                # Pure zero restrictions: acceptance probability α_s = 1 identically.
+                accepted_one = false
+                for _rot in 1:n_rotations
+                    try
+                        Q = _draw_Q_with_zero_restrictions(restrictions, Phi, L; rng=local_rng,
+                                                           B=m.B, C1=C1)
+                        irf_full = _compute_irf_for_Q(m, Q, Phi, L, max_h)
+                        !_check_zero_restrictions(irf_full, restrictions) && continue
+                        w = compute_weights ? _compute_importance_weight(Q, m, setup, restrictions,
+                                                                         Phi, L, ff_h, zero_fn) : one(T)
+                        if !isfinite(w)
+                            slot_degen[s] += 1
+                            continue
+                        end
+                        push!(slot_Qs[s], Q)
+                        push!(slot_irfs[s], irf_full[1:horizon, :, :])
+                        push!(slot_ws[s], w)
+                        acc_rates[s] = one(T)
+                        accepted_one = true
+                        break
+                    catch err
+                        _is_rejectable_draw_error(err) || rethrow(err)
+                    end
+                end
+                if !accepted_one
+                    slot_unid[s] = true
+                    acc_rates[s] = zero(T)
+                end
+                return nothing
+            end
+
+            # Evaluate all `n_rotations` independent candidates so the posterior weight
+            # on (B^(s), Σ^(s)) is proportional to the exact Bayes factor α_s = P(S | B^(s), Σ^(s)),
+            # NEVER 1 - (1 - α_s)^{n_rotations}.
+            cand_Qs = Matrix{T}[]
+            cand_irfs = Array{T,3}[]
+            n_acc_s = 0
+            for _rot in 1:n_rotations
+                try
+                    Q = if has_zeros
+                        _draw_Q_with_zero_restrictions(restrictions, Phi, L; rng=local_rng,
+                                                       B=m.B, C1=C1)
+                    else
+                        generate_Q(n, T; rng=local_rng)
+                    end
+                    irf_full = _compute_irf_for_Q(m, Q, Phi, L, max_h)
+                    A0 = Aplus = nothing
+                    fevd_props = nothing
+                    if needs_struct
+                        A0, Aplus = _rf_to_struct(m.B, L, Q)
+                    end
+                    if has_fevd
+                        fevd_props = _compute_fevd(irf_full, n, size(irf_full, 1))[2]
+                    end
+                    (has_zeros && !_check_zero_restrictions(irf_full, restrictions)) && continue
+                    !_check_rejections(restrictions, irf_full, A0, Aplus, fevd_props) && continue
+                    if has_narrative
+                        shocks = structural_shocks(m, Q)
+                        !_narrative_restrictions_hold(restrictions, irf_full, shocks) && continue
+                    end
+                    n_acc_s += 1
+                    # Reservoir-sample up to max_keep_per_draw accepted candidates uniformly
+                    if length(cand_Qs) < max_keep_per_draw
+                        push!(cand_Qs, Q)
+                        push!(cand_irfs, irf_full)
+                    else
+                        j_rep = rand(local_rng, 1:n_acc_s)
+                        if j_rep <= max_keep_per_draw
+                            cand_Qs[j_rep] = Q
+                            cand_irfs[j_rep] = irf_full
+                        end
+                    end
+                catch err
+                    _is_rejectable_draw_error(err) || rethrow(err)
+                end
+            end
+
+            alpha_hat = T(n_acc_s) / T(n_rotations)
+            acc_rates[s] = alpha_hat
+            if n_acc_s == 0
+                slot_unid[s] = true
+                return nothing
+            end
+
+            k_kept = length(cand_Qs)
+            kept_Qs = Matrix{T}[]
+            kept_irfs = Array{T,3}[]
+            kept_ws = T[]
+            for idx in 1:k_kept
+                Q = cand_Qs[idx]
+                irf_full = cand_irfs[idx]
+                w = one(T)
+                if has_zeros && compute_weights
+                    w = _compute_importance_weight(Q, m, setup, restrictions, Phi, L, ff_h, zero_fn)
+                end
+                if has_narrative
+                    ω = _omega_hat(restrictions, irf_full, n, T; n_sims=n_narrative_sims, rng=local_rng)
+                    if !(ω > zero(T)) || !isfinite(ω)
+                        slot_degen[s] += 1
+                        continue
+                    end
+                    w *= one(T) / ω
+                end
+                if !isfinite(w)
+                    slot_degen[s] += 1
+                    continue
+                end
+                push!(kept_Qs, Q)
+                push!(kept_irfs, irf_full[1:horizon, :, :])
+                push!(kept_ws, w)
+            end
+            if isempty(kept_ws)
+                slot_unid[s] = true
+                acc_rates[s] = zero(T)
+            else
+                scale_s = alpha_hat / T(length(kept_ws))
+                for idx in eachindex(kept_ws)
+                    push!(slot_Qs[s], kept_Qs[idx])
+                    push!(slot_irfs[s], kept_irfs[idx])
+                    push!(slot_ws[s], scale_s * kept_ws[idx])
+                end
+            end
         catch err
             if err isa IdentificationError
                 slot_unid[s] = true
-                acc_rates[s] = 0
+                acc_rates[s] = zero(T)
                 return nothing
             end
             if !_is_rejectable_draw_error(err)
                 slot_fatal[s] = err
                 return nothing
             end
-            acc_rates[s] = 0
+            acc_rates[s] = zero(T)
         end
         return nothing
     end
@@ -1997,13 +2239,11 @@ function identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrict
     end
     for s in 1:n_samples
         slot_unid[s] && (n_unidentified += 1)
-        result = slot_results[s]
-        result === nothing && continue
-        n_degenerate += result.n_degenerate_weights
-        for (i, w) in enumerate(result.weights)
-            push!(all_irfs, result.irf_draws[i, :, :, :])
-            push!(all_weights, w)
-            push!(all_Qs, result.Q_draws[i])
+        n_degenerate += slot_degen[s]
+        for idx in eachindex(slot_ws[s])
+            push!(all_irfs, slot_irfs[s][idx])
+            push!(all_weights, slot_ws[s][idx])
+            push!(all_Qs, slot_Qs[s][idx])
         end
     end
 
@@ -2417,9 +2657,11 @@ accepted draws in an [`AriasSVARResult`](@ref).
 """
 function irf_mean(result::AriasSVARResult{T}) where {T}
     n_draws, horizon, n_vars, n_shocks = size(result.irf_draws)
+    wsum = sum(result.weights)
+    wsum > zero(T) || throw(ArgumentError("irf_mean: sum of weights must be positive"))
     mean_irf = zeros(T, horizon, n_vars, n_shocks)
     for h in 1:horizon, i in 1:n_vars, j in 1:n_shocks
-        mean_irf[h, i, j] = sum(result.weights .* result.irf_draws[:, h, i, j])
+        mean_irf[h, i, j] = sum(result.weights .* @view(result.irf_draws[:, h, i, j])) / wsum
     end
     mean_irf
 end

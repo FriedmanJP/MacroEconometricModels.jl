@@ -468,5 +468,25 @@ end
         res_re = LanneLuotoGMMResult{Float64}(vals...)
         @test res_re isa LanneLuotoGMMResult{Float64}
         @test res_re.B0 ≈ res.B0
+
+        # MV3-H7 & M-9: label_shocks on :a_model transforms vcov/W/S_hac/G_jac/g_bar & fixed-W polish
+        res_a = estimate_lanne_luoto_gmm(m; form=:a_model, weighting=:two_step,
+                                         moment_selection=:none, seed=911)
+        perm_a = collect(size(res_a.B0, 1):-1:1)
+        res_a_lab = label_shocks(res_a; by=:reference, B_ref=res_a.B0[:, perm_a])
+        @test res_a_lab isa LanneLuotoGMMResult{Float64}
+        @test size(res_a_lab.vcov) == size(res_a.vcov)
+        @test res_a_lab.vcov != res_a.vcov
+        @test res_a_lab.W != res_a.W
+        @test isapprox(dot(res_a_lab.g_bar, res_a_lab.W * res_a_lab.g_bar),
+                       dot(res_a.g_bar, res_a.W * res_a.g_bar); rtol=1e-10)
+        h_rec = recursiveness_hypothesis(size(res_a.B0, 1))
+        ht_w1 = test_svar_hypothesis(res_a, h_rec; method=:wald)
+        ht_w2 = test_svar_hypothesis(res_a_lab, h_rec; method=:wald)
+        @test isapprox(ht_w1.statistic, ht_w2.statistic; rtol=1e-6, atol=1e-6)
+        ht_lr1 = test_svar_hypothesis(res_a, h_rec; method=:gmm_lr)
+        ht_lr2 = test_svar_hypothesis(res_a_lab, h_rec; method=:gmm_lr)
+        @test ht_lr1.statistic >= 0 && ht_lr2.statistic >= 0
+        @test isapprox(ht_lr1.statistic, ht_lr2.statistic; rtol=1e-4, atol=1e-4)
     end
 end

@@ -27,6 +27,9 @@ const _suppress_warnings = MEM._suppress_warnings
         @test_throws ArgumentError estimate_svarma(Y_ok, 1, 1; method=:bogus)
         @test_throws ArgumentError estimate_svarma(Y_ok, 1, 1; distribution=:bogus)
         @test_throws ArgumentError estimate_svarma(Y_ok, 1, 1; cov_type=:bogus)
+        # M-13: distribution & cov_type must also be validated under method=:gmm
+        @test_throws ArgumentError estimate_svarma(Y_ok, 1, 1; method=:gmm, distribution=:bogus)
+        @test_throws ArgumentError estimate_svarma(Y_ok, 1, 1; method=:gmm, cov_type=:bogus)
         @test_throws ArgumentError estimate_svarma(Y_ok, 1, 1; k_iv=0)
         @test_throws ArgumentError estimate_svarma(Y_ok, 1, 1; n_starts=0)
         @test_throws ArgumentError estimate_svarma(randn(Xoshiro(1), 5, 2), 1, 1)
