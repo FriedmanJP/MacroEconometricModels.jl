@@ -501,9 +501,9 @@ function forecast(m::FactorModel{T}, h::Int; p::Int=1, ci_method::Symbol=:theore
     F = m.factors
     Lambda = m.loadings
 
-    # Fit VAR(p) on extracted factors (preserving intercept for unstandardized / non-zero-mean panels)
+    # Fit VAR(p) on extracted factors (preserving intercept when unstandardized / non-zero-mean)
     var_model = estimate_var(F, p)
-    c_var = Vector{T}(var_model.B[1, :])
+    c_var = m.standardized ? zeros(T, r) : Vector{T}(var_model.B[1, :])
     A = [Matrix{T}(var_model.B[(2+(lag-1)*r):(1+lag*r), :]') for lag in 1:p]
     Sigma_eta = var_model.Sigma
 

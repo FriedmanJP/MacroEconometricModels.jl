@@ -540,7 +540,7 @@ function forecast(m::DynamicFactorModel{T}, h::Int; ci_method::Symbol=:theoretic
 
     r, p, T_obs, N = m.r, m.p, size(m.X, 1), size(m.X, 2)
     F_last = [m.factors[T_obs-lag+1, :] for lag in 1:p]
-    c_var = _dfm_factor_intercept(m)
+    c_var = m.standardized ? zeros(T, r) : _dfm_factor_intercept(m)
 
     # Point forecasts (preserving factor VAR intercept when unstandardized / non-zero-mean)
     F_fc, X_fc = zeros(T, h, r), zeros(T, h, N)

@@ -188,17 +188,19 @@ end
     # MV5-H03: Litterman BVAR produces nonzero contemporaneous news via full residual Sigma
     let rng = Xoshiro(703)
         T_lit = 100
-        U = randn(rng, T_lit, 3) * [1.0 0.95 0.95; 0.0 0.31 0.31; 0.0 0.0 0.1]
+        # u1 = z1, u2 = z2 (independent), u3 = 0.95*z1 + 0.3122*z3 => Corr(u1, u3 | u2) = 0.95
+        U = randn(rng, T_lit, 3) * [1.0 0.0 0.95; 0.0 1.0 0.0; 0.0 0.0 0.3122]
         Y_lit = zeros(T_lit, 3)
         for t in 2:T_lit
             Y_lit[t, :] = 0.5 .* Y_lit[t - 1, :] .+ U[t, :]
         end
-        Y_new = copy(Y_lit); Y_new[end, 3] = NaN
+        # Deterministic +2.5 contemporaneous release surprise on col 1 at t = T_lit (col 3 unreleased)
+        Y_new = copy(Y_lit); Y_new[end, 1] = 0.5 * Y_lit[end - 1, 1] + 2.5; Y_new[end, 3] = NaN
         Y_old = copy(Y_new); Y_old[end, 1] = NaN
         m_lit = estimate_nowcast_bvar(Y_new, 2, 1; lags=2, prior=:litterman, max_iter=200)
         news_lit = nowcast_news(m_lit, Y_old, Y_new, T_lit; target_var=3)
         @test length(news_lit.impact_news) == 1
-        @test abs(news_lit.impact_news[1]) > 0.05
+        @test news_lit.impact_news[1] > 0.5
         @test news_lit.new_nowcast - news_lit.old_nowcast ≈
               sum(news_lit.impact_news) + news_lit.impact_revision + news_lit.impact_reestimation atol=1e-8
     end

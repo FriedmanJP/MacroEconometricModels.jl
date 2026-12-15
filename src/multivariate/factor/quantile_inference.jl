@@ -1106,15 +1106,27 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
     std_flag = m1.standardized
     X_proc = std_flag ? _qfm_standardize(X_orig, true)[1] : X_orig
 
-    # Precompute PCA null decomposition for wild-panel bootstrap (single assignment -> zero Core.Box).
-    # Impose H0: constant loading space across quantiles using shared rank min(r1, r2),
-    # and resample column residuals independently with Rademacher wild weights so neither
-    # skewness nor cross-sectional common volatility/scale factors leak into X_b.
-    M_pca, E_pca, F_pca_ref = if bootstrap === :wild
-        r_pca = min(min(r1, r2), min(T_obs, N))
-        pca_ref = estimate_factors(X_proc, r_pca; standardize=false)
-        m_mat = pca_ref.factors * pca_ref.loadings'
-        (m_mat, X_proc - m_mat, pca_ref.factors)
+    # Precompute QFM null decomposition for wild-panel bootstrap (single assignment -> zero Core.Box).
+    # Impose H0: constant loading space across quantiles using a full-rank QFM component
+    # (never PCA, which misses scale/tail factors and turns rank-r alternatives into noise-rank
+    # bootstrap panels). When r1 == r2, pick the better-conditioned QFM factor space; when
+    # r1 != r2, use the smaller-rank QFM space. Center residuals columnwise and resample each
+    # column independently with Rademacher signs so both skewness and common scale factors are
+    # annihilated under H0.
+    M_null, E_null, F_null_ref = if bootstrap === :wild
+        F_ref, L_ref = if r1 == r2
+            s1 = isempty(L1) ? zero(T) : minimum(svdvals(L1))
+            s2 = isempty(L2) ? zero(T) : minimum(svdvals(L2))
+            s1 >= s2 ? (F1, L1) : (F2, L2)
+        elseif r1 < r2
+            (F1, L1)
+        else
+            (F2, L2)
+        end
+        m_mat = F_ref * L_ref'
+        e_mat = X_proc - m_mat
+        e_mat .-= Statistics.mean(e_mat; dims=1)
+        (m_mat, e_mat, F_ref)
     else
         (Matrix{T}(undef, 0, 0), Matrix{T}(undef, 0, 0), Matrix{T}(undef, 0, 0))
     end
@@ -1144,23 +1156,23 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
             copyto!(F1_init, sqrt_T .* Matrix(qr(@view(F1[idx, :])).Q))
             copyto!(F2_init, sqrt_T .* Matrix(qr(@view(F2[idx, :])).Q))
         else
-            # Impose H0 cleanly: resample shared location component by idx, and draw
-            # independent per-column block indices + Rademacher signs for residuals so
-            # both asymmetric tail factors and common scale factors are annihilated under H0.
+            # Impose H0 cleanly: resample shared QFM component by idx, and draw independent
+            # per-column block indices + Rademacher signs for centered residuals so both
+            # asymmetric tail factors and common scale factors are annihilated under H0.
             @inbounds for j in 1:N
                 _qfm_grid_block_indices!(idx_e, local_rng, T_obs, ell)
                 for t in 1:T_obs
                     w = rand(local_rng, Bool) ? one(T) : -one(T)
-                    X_b[t, j] = M_pca[idx[t], j] + w * E_pca[idx_e[t], j]
+                    X_b[t, j] = M_null[idx[t], j] + w * E_null[idx_e[t], j]
                 end
             end
-            if size(F_pca_ref, 2) >= r1
-                copyto!(F1_init, sqrt_T .* Matrix(qr(@view(F_pca_ref[idx, 1:r1])).Q))
+            if size(F_null_ref, 2) >= r1
+                copyto!(F1_init, sqrt_T .* Matrix(qr(@view(F_null_ref[idx, 1:r1])).Q))
             else
                 copyto!(F1_init, sqrt_T .* Matrix(qr(@view(F1[idx, :])).Q))
             end
-            if size(F_pca_ref, 2) >= r2
-                copyto!(F2_init, sqrt_T .* Matrix(qr(@view(F_pca_ref[idx, 1:r2])).Q))
+            if size(F_null_ref, 2) >= r2
+                copyto!(F2_init, sqrt_T .* Matrix(qr(@view(F_null_ref[idx, 1:r2])).Q))
             else
                 copyto!(F2_init, sqrt_T .* Matrix(qr(@view(F2[idx, :])).Q))
             end

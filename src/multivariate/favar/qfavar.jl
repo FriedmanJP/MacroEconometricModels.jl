@@ -302,7 +302,7 @@ function _estimate_qfavar_twostep(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
 
     slow_idx_qf = setdiff(1:N, Y_key_indices)
     F_slow_qf = length(slow_idx_qf) >= r ?
-        estimate_factors(@view(X_mat[:, slow_idx_qf]), r; standardize=standardize).factors : nothing
+        estimate_factors(@view(X_mat[:, slow_idx_qf]), r; standardize=true).factors : nothing
 
     qvar_seeds = rand(rng_use, UInt64, M)
     _parallel_for(M; greedy=true) do m
@@ -598,8 +598,8 @@ function _qfavar_vb_single_tau(X_std::Matrix{T}, Y_key_mat::Matrix{T},
         # 2. Coupled factor update q(f_t): combines panel measurement likelihood AND VAR(p) state dynamics
         sig_over_k = one(T) / kappa2_tau
         for t in 1:T_obs
-            # Weak Gaussian base prior for initial periods t <= p; dynamic VAR prior governs t > p
-            prior_f = t <= p ? T(0.1) : T(1e-3)
+            # Standard Gaussian base prior for initial periods t <= p; dynamic VAR prior governs t > p
+            prior_f = t <= p ? one(T) : T(1e-3)
             fill!(P_f_buf, zero(T))
             @inbounds for a in 1:r
                 P_f_buf[a, a] = prior_f
@@ -770,14 +770,28 @@ function _qfavar_vb_single_tau(X_std::Matrix{T}, Y_key_mat::Matrix{T},
                 for a in 1:k_eq, b in 1:k_eq
                     qv += zt[a] * V_beta[a, b] * zt[b]
                 end
-                # Add variational uncertainty of dependent factor (if eq <= r) and lagged factors
+                # Add variational uncertainty of dependent factor (if eq <= r), contemporaneous & lagged factors
                 if eq <= r
                     qv += V_f[t_full, eq, eq]
+                end
+                if n_contemp > 0
+                    for j1 in 1:n_contemp
+                        v1 = ord[j1]
+                        v1 <= r || continue
+                        if eq <= r
+                            qv -= T(2) * m_beta[1 + j1] * V_f[t_full, eq, v1]
+                        end
+                        for j2 in 1:n_contemp
+                            v2 = ord[j2]
+                            v2 <= r || continue
+                            qv += (m_beta[1 + j1] * m_beta[1 + j2] + V_beta[1 + j1, 1 + j2]) * V_f[t_full, v1, v2]
+                        end
+                    end
                 end
                 for lag in 1:p
                     c_base = 1 + n_contemp + (lag - 1) * n_aug
                     for a in 1:r, b in 1:r
-                        qv += m_beta[c_base + a] * V_f[t_full - lag, a, b] * m_beta[c_base + b]
+                        qv += (m_beta[c_base + a] * m_beta[c_base + b] + V_beta[c_base + a, c_base + b]) * V_f[t_full - lag, a, b]
                     end
                 end
                 dt = max(rt * rt + qv, delta_floor)
@@ -1362,7 +1376,7 @@ _qfavar_loadings_list(m::QuantileFAVAR) = (m.loadings_list, m.lambda_y_list, m.i
 _qfavar_loadings_list(m::VBQuantileFAVARPosterior) = (m.loadings_mean, m.lambda_y_mean, m.intercept_mean, m.factors_mean)
 
 """Map factor-space QIRF values `(H × (r+n_key) × n_shocks)` to raw panel units `(H × N × n_shocks)`."""
-function _qfavar_map_irf_to_panel(aug_vals::Array{T,3},
+function _qfavar_map_irf_to_panel(aug_vals::AbstractArray{T,3},
                                   loadings_vec::Vector{Matrix{T}},
                                   lambda_y_vec::Vector{Matrix{T}},
                                   taus::Vector{T}, tau_h::Vector{T},

@@ -417,14 +417,14 @@ using MacroEconometricModels
             Xp = MacroEconometricModels._standardize(X_em)
             Lam = copy(m_2s.loadings); A_cur = [copy(a) for a in m_2s.A]
             S_eta = copy(m_2s.Sigma_eta); S_e = copy(m_2s.Sigma_e)
-            P1 = Matrix{Float64}(I, 1, 1); a1 = zeros(1); c_s = zeros(1)
+            P1 = Matrix{Float64}(I, 1, 1); a1 = zeros(1)
             lls = Float64[]
             for _ in 1:10
                 F_sm, P_sm, Pt_sm, ll = MacroEconometricModels._kalman_smoother_dfm(
-                    Xp, Lam, A_cur, S_eta, S_e, 1, 1; c=c_s, a0=a1, P0=P1, predict_first=false)
+                    Xp, Lam, A_cur, S_eta, S_e, 1, 1; c=nothing, a0=a1, P0=P1, predict_first=false)
                 push!(lls, ll)
-                Lam, A_cur, S_eta, S_e, c_s, a1 = MacroEconometricModels._em_mstep_full(
-                    Xp, F_sm, P_sm, Pt_sm, 1, 1, true, false)
+                Lam, A_cur, _, S_eta, S_e = MacroEconometricModels._em_mstep_full(
+                    Xp, F_sm, P_sm, Pt_sm, 1, 1, true; include_intercept=false)
             end
             @test all(diff(lls) .>= -1e-6)
 
