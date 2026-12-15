@@ -36,14 +36,14 @@ function bspline_basis_value(x::T, i::Int, degree::Int, knots::Vector{T}) where 
 end
 
 """
-    bspline_basis(horizons::AbstractVector{Int}, degree::Int, n_interior_knots::Int;
+    bspline_basis(horizons::AbstractVector{<:Real}, degree::Int, n_interior_knots::Int;
                   T::Type{<:AbstractFloat}=Float64) -> BSplineBasis{T}
 
-Construct a clamped B-spline basis matrix evaluated at the specified integer horizons for
-smooth local projection estimation.
+Construct a clamped B-spline basis matrix evaluated at the specified real-valued grid or
+horizon points for smooth local projections and B-spline series regression.
 
 # Arguments
-- `horizons::AbstractVector{Int}`: Horizon points (e.g., `0:H`) at which to evaluate the basis.
+- `horizons::AbstractVector{<:Real}`: Evaluation points (e.g., `0:H` or `collect(0.0:0.5:5.0)`).
 - `degree::Int`: Polynomial spline degree (typically `3` for cubic B-splines).
 - `n_interior_knots::Int`: Number of evenly spaced interior knots between `minimum(horizons)` and `maximum(horizons)`.
 
@@ -51,16 +51,21 @@ smooth local projection estimation.
 - `T::Type{<:AbstractFloat}=Float64`: Floating-point element type for the knot vector and basis matrix.
 
 # Returns
-- `BSplineBasis{T}`: Basis object storing knots, horizons, and the `length(horizons) × n_basis` evaluation matrix.
+- `BSplineBasis{T}`: Basis object storing knots, evaluation points, and the `length(horizons) × n_basis` evaluation matrix.
 """
-function bspline_basis(horizons::AbstractVector{Int}, degree::Int, n_interior_knots::Int;
+function bspline_basis(horizons::AbstractVector{<:Real}, degree::Int, n_interior_knots::Int;
                        T::Type{<:AbstractFloat}=Float64)
+    isempty(horizons) && throw(ArgumentError(
+        "bspline_basis: horizons must be non-empty."))
+    all(isfinite, horizons) || throw(ArgumentError(
+        "bspline_basis: horizons must contain only finite values."))
     degree >= 0 || throw(ArgumentError(
         "bspline_basis: spline degree must be non-negative, got degree=$degree — pass degree ≥ 0."))
     n_interior_knots >= 0 || throw(ArgumentError(
         "bspline_basis: n_interior_knots must be non-negative, got n_interior_knots=$n_interior_knots — pass n_interior_knots ≥ 0."))
 
-    h_min, h_max = T(minimum(horizons)), T(maximum(horizons))
+    h_vec = T.(horizons)
+    h_min, h_max = minimum(h_vec), maximum(h_vec)
     n_b = n_interior_knots + degree + 1
 
     # Construct clamped knot vector
@@ -71,10 +76,10 @@ function bspline_basis(horizons::AbstractVector{Int}, degree::Int, n_interior_kn
         vcat(fill(h_min, degree + 1), fill(h_max, degree + 1))
     end
 
-    basis_matrix = [bspline_basis_value(T(h), j, degree, knots)
-                    for h in horizons, j in 1:n_b]
+    basis_matrix = [bspline_basis_value(h, j, degree, knots)
+                    for h in h_vec, j in 1:n_b]
 
-    BSplineBasis{T}(degree, n_interior_knots, knots, basis_matrix, collect(horizons))
+    BSplineBasis{T}(degree, n_interior_knots, knots, basis_matrix, h_vec)
 end
 
 """
@@ -85,6 +90,7 @@ Compute roughness penalty matrix R for B-splines (second derivative penalty).
 function roughness_penalty_matrix(basis::BSplineBasis{T}) where {T<:AbstractFloat}
     n_b = n_basis(basis)
     h_min, h_max = T(minimum(basis.horizons)), T(maximum(basis.horizons))
+    h_max <= h_min && return zeros(T, n_b, n_b)
     n_grid = max(100, 10n_b)
     grid = range(h_min, h_max, length=n_grid)
     dx = (h_max - h_min) / (n_grid - 1)
@@ -98,6 +104,20 @@ function roughness_penalty_matrix(basis::BSplineBasis{T}) where {T<:AbstractFloa
 
     R = dx * (B_dd' * B_dd)
     (R + R') / 2
+end
+
+"""Compute well-conditioned, scale-relative inverse-variance weights for smooth LP.
+
+Guards against degenerate zero-variance horizons (such as `h = 0` for `shock_var`, where
+`beta_se ≈ 0` would otherwise produce weight `1/eps ≈ 4.5e15` and ill-condition `B'WB`).
+"""
+function _smooth_lp_gls_weights(se_vec::AbstractVector{T}) where {T<:AbstractFloat}
+    v = se_vec .^ 2
+    vmax = maximum(v; init=zero(T))
+    v_pos = filter(x -> x > sqrt(eps(T)) * vmax, v)
+    isempty(v_pos) && return ones(T, length(v))
+    v_floor = T(1e-4) * median(v_pos)
+    return one(T) ./ max.(v, v_floor)
 end
 
 """
@@ -137,6 +157,8 @@ function estimate_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                             lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
                             cov_type::Symbol=:newey_west, bandwidth::Int=0,
                             varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
+    lambda >= 0 || throw(ArgumentError(
+        "estimate_smooth_lp: smoothing penalty lambda must be non-negative, got lambda=$lambda — set lambda ≥ 0."))
     T_obs, n = size(Y)
     n_response = length(response_vars)
     horizons = collect(0:horizon)
@@ -156,23 +178,23 @@ function estimate_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
     beta_hat = lp_result.values
     beta_se = lp_result.se
 
-    # Step 2: Fit spline with weighted least squares + penalty
+    # Step 2: Fit spline with well-conditioned weighted least squares + penalty
     theta = Matrix{T}(undef, n_b, n_response)
     vcov_theta_blocks = Vector{Matrix{T}}(undef, n_response)
 
     for j in 1:n_response
-        w = 1 ./ (beta_se[:, j].^2 .+ eps(T))
+        w = _smooth_lp_gls_weights(@view beta_se[:, j])
         W = Diagonal(w)
         reg_mat = B_mat' * W * B_mat + lambda * R
-        theta[:, j] = reg_mat \ (B_mat' * W * beta_hat[:, j])
+        reg_mat = (reg_mat + reg_mat') / 2
+        reg_inv = robust_inv(Symmetric(reg_mat))
+        theta[:, j] = reg_inv * (B_mat' * W * beta_hat[:, j])
 
-        reg_inv = inv(reg_mat)
-        # Full cross-horizon covariance of the LP point IRF (overlapping-horizon HAC), not the
-        # diagonal beta_se.^2 — overlapping LP horizons are strongly correlated, so a diagonal
-        # covariance systematically understates the smooth-LP bands.
+        # Full cross-horizon covariance of the LP point IRF honoring `cov_estimator` (PSD)
         Sigma_beta = _lp_shock_irf_covariance(Y, shock_var, horizon, lags, response_vars,
                                               cov_estimator, j)
-        vcov_theta_blocks[j] = reg_inv * (B_mat' * W * Sigma_beta * W * B_mat) * reg_inv
+        V_j = reg_inv * (B_mat' * W * Sigma_beta * W * B_mat) * reg_inv
+        vcov_theta_blocks[j] = (V_j + V_j') / 2
     end
 
     vcov_theta = zeros(T, n_b * n_response, n_b * n_response)
@@ -182,7 +204,7 @@ function estimate_smooth_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
     end
 
     irf_values = B_mat * theta
-    irf_se = [sqrt(B_mat[h_idx, :]' * vcov_theta_blocks[j] * B_mat[h_idx, :])
+    irf_se = [sqrt(max(dot(@view(B_mat[h_idx, :]), vcov_theta_blocks[j] * @view(B_mat[h_idx, :])), zero(T)))
               for h_idx in 1:length(horizons), j in 1:n_response]
 
     residuals = vcat([lp_model.residuals[h+1] for h in horizons]...)
@@ -197,119 +219,265 @@ estimate_smooth_lp(Y::AbstractMatrix, shock_var::Int, horizon::Int; kwargs...) =
     estimate_smooth_lp(Float64.(Y), shock_var, horizon; kwargs...)
 
 """
-    _lp_shock_irf_covariance(Y, shock_var, horizon, lags, response_vars, cov_estimator, jcol) -> Matrix
+    _lp_shock_irf_covariance(Y, shock_var, horizon, lags, response_vars, cov_estimator, jcol;
+                             control_vars=collect(1:size(Y, 2))) -> Matrix
 
-Full `(horizon+1)×(horizon+1)` covariance of the LP shock-coefficient IRF for response column
-`jcol`, across horizons. Overlapping LP horizons share future windows and so induce strong
-cross-horizon correlation (an MA structure in the overlapping residuals). The diagonal
-reproduces the per-horizon Newey–West `beta_se²`; the off-diagonals are the Bartlett-HAC
-cross-covariances of the shock-coefficient influence functions
-`ψ_{h,t} = (XtXinv[shock, :] · x_{h,t}) · u_{h,t}`, aligned by absolute time `t`. Replacing the
-former diagonal-only covariance fixes the systematically too-narrow smooth-LP bands.
+Full `(horizon+1)×(horizon+1)` symmetric PSD covariance matrix of the LP shock-coefficient
+IRF for response column `jcol` across horizons `0:horizon`, honoring `cov_estimator`:
+
+- `WhiteEstimator`: zero-lag heteroskedasticity-consistent cross-horizon covariance `Ψ' Ψ`
+  with HC0/HC1/HC2/HC3 leverage scaling matching `white_vcov`.
+- `NeweyWestEstimator`: common-bandwidth kernel HAC on the zero-padded influence matrix `Ψ`
+  (guaranteed PSD; reproduces per-horizon `newey_west` on the diagonal when `bandwidth > 0`).
+- `DriscollKraayEstimator`: demeaned common-bandwidth kernel HAC on `Ψ` matching `driscoll_kraay`.
 """
 function _lp_shock_irf_covariance(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int, lags::Int,
                                   response_vars::Vector{Int}, cov_estimator::AbstractCovarianceEstimator,
-                                  jcol::Int) where {T<:AbstractFloat}
+                                  jcol::Int;
+                                  control_vars::Vector{Int}=collect(1:size(Y, 2))) where {T<:AbstractFloat}
     T_obs = size(Y, 1)
     Hp1 = horizon + 1
+    T_span = T_obs - lags
     shock_idx = 2
-    psi = [zeros(T, T_obs) for _ in 1:Hp1]     # absolute-t influence series, one per horizon
-    bw = Vector{Int}(undef, Hp1)
-    fixed_bw = cov_estimator isa NeweyWestEstimator ? cov_estimator.bandwidth : 0
+    Psi = zeros(T, T_span, Hp1)
+    bw = zeros(Int, Hp1)
+    is_white = cov_estimator isa WhiteEstimator
+    is_dk = cov_estimator isa DriscollKraayEstimator
+    fixed_bw = (cov_estimator isa NeweyWestEstimator || is_dk) ? cov_estimator.bandwidth : 0
+
     for h in 0:horizon
-        Y_h, X_h, valid_idx = construct_lp_matrices(Y, shock_var, h, lags; response_vars=response_vars)
+        Y_h, X_h, valid_idx = construct_lp_matrices(Y, shock_var, h, lags;
+                                                     response_vars=response_vars,
+                                                     control_vars=control_vars)
+        T_h, k_h = size(X_h)
         XtXinv = robust_inv(X_h' * X_h)
         B_h = XtXinv * (X_h' * Y_h)
         u = Y_h[:, jcol] - X_h * B_h[:, jcol]
         c = XtXinv[shock_idx, :]
-        @inbounds for (i, t) in enumerate(valid_idx)
-            psi[h + 1][t] = dot(c, @view X_h[i, :]) * u[i]
-        end
-        bw[h + 1] = fixed_bw > 0 ? fixed_bw : max(optimal_bandwidth_andrews(u), h + 1)
-    end
-    Sigma = zeros(T, Hp1, Hp1)
-    for a in 0:horizon, b in a:horizon
-        rng = (lags + 1):(T_obs - b)          # b >= a ⇒ max(a, b) = b; common sample
-        L = max(bw[a + 1], bw[b + 1])
-        sa = psi[a + 1]; sb = psi[b + 1]
-        omega = zero(T)
-        @inbounds for t in rng
-            omega += sa[t] * sb[t]
-        end
-        for j in 1:L
-            wj = kernel_weight(j, L, :bartlett, T)
-            wj == 0 && continue
-            acc = zero(T)
-            @inbounds for t in rng
-                if t - j >= lags + 1
-                    acc += sa[t] * sb[t - j] + sa[t - j] * sb[t]
+
+        if is_white
+            variant = cov_estimator.variant
+            hc1_scale = variant === :hc1 ? sqrt(T(T_h) / T(max(T_h - k_h, 1))) : one(T)
+            @inbounds for (i, t) in enumerate(valid_idx)
+                xi = @view X_h[i, :]
+                fac = if variant === :hc0
+                    one(T)
+                elseif variant === :hc1
+                    hc1_scale
+                else
+                    h_tt = dot(xi, XtXinv * xi)
+                    denom = max(one(T) - h_tt, T(1e-10))
+                    variant === :hc2 ? inv(sqrt(denom)) : inv(denom)
+                end
+                Psi[t - lags, h + 1] = fac * dot(c, xi) * u[i]
+            end
+        else
+            @inbounds for (i, t) in enumerate(valid_idx)
+                Psi[t - lags, h + 1] = dot(c, @view X_h[i, :]) * u[i]
+            end
+            if is_dk && T_h > 0
+                active = 1:T_h
+                m_h = mean(@view Psi[active, h + 1])
+                @inbounds for i in active
+                    Psi[i, h + 1] -= m_h
                 end
             end
-            omega += wj * acc
+            bw[h + 1] = fixed_bw > 0 ? fixed_bw :
+                        (h > 0 ? max(optimal_bandwidth_andrews(u), h + 1) : optimal_bandwidth_andrews(u))
         end
-        Sigma[a + 1, b + 1] = omega
-        Sigma[b + 1, a + 1] = omega
     end
-    Sigma
+
+    if is_white
+        Sigma = Matrix{T}(Psi' * Psi)
+        return (Sigma + Sigma') / 2
+    end
+
+    L_common = maximum(bw; init=0)
+    k_sym = (cov_estimator isa NeweyWestEstimator || is_dk) ? cov_estimator.kernel : :bartlett
+    Sigma = _hac_meat(Psi, L_common, k_sym)
+    Sigma = (Sigma + Sigma') / 2
+    if size(Sigma, 1) > 0 && minimum(eigvals(Hermitian(Sigma))) < zero(T)
+        Sigma = _psd_project(Sigma)
+    end
+    return Sigma
+end
+
+"""
+    cumulative_irf(model::LPModel{T}; conf_level::Real=DEFAULT_CI_MACRO) -> LPImpulseResponse{T}
+
+Compute cumulative impulse responses ``\\sum_{s=0}^{h} \\hat{\\beta}_s`` directly from an
+estimated [`LPModel`](@ref) with full cross-horizon HAC standard errors accounting for
+overlapping-horizon covariance ``\\operatorname{Cov}(\\hat{\\beta}_a, \\hat{\\beta}_b)``.
+"""
+function cumulative_irf(model::LPModel{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+    lv = _validate_conf_level(conf_level)
+    irf_data = extract_shock_irf(model.B, model.vcov, model.response_vars, 2; conf_level=lv)
+    nr = length(model.response_vars)
+    ctrl_vars = _lp_control_vars(model)
+    cross_cov = [_lp_shock_irf_covariance(model.Y, model.shock_var, model.horizon, model.lags,
+                                          model.response_vars, model.cov_estimator, j;
+                                          control_vars=ctrl_vars) for j in 1:nr]
+
+    cum_values = cumsum(irf_data.values, dims=1)
+    Hp1 = model.horizon + 1
+    cum_se = Matrix{T}(undef, Hp1, nr)
+    @inbounds for j in 1:nr
+        S = cross_cov[j]
+        acc = zero(T)
+        for h in 1:Hp1
+            acc += S[h, h]
+            for a in 1:(h - 1)
+                acc += S[a, h] + S[h, a]
+            end
+            cum_se[h, j] = sqrt(max(acc, zero(T)))
+        end
+    end
+
+    z = T(_conf_z(lv))
+    cum_ci_lower = cum_values .- z .* cum_se
+    cum_ci_upper = cum_values .+ z .* cum_se
+    response_names = model.varnames[model.response_vars]
+    shock_name = model.varnames[model.shock_var]
+    cov_type_sym = _cov_estimator_symbol(model.cov_estimator)
+
+    LPImpulseResponse{T}(cum_values, cum_ci_lower, cum_ci_upper, cum_se, model.horizon,
+                         response_names, shock_name, cov_type_sym, T(lv))
+end
+
+"""Fit horizon-by-horizon LP shock IRFs and SEs on a masked set of chronological origins
+in `Y` WITHOUT splicing non-adjacent blocks together."""
+function _estimate_lp_masked_irf(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int,
+                                  origins::Vector{Int}, lags::Int,
+                                  response_vars::Vector{Int},
+                                  cov_estimator::AbstractCovarianceEstimator) where {T<:AbstractFloat}
+    _, n = size(Y)
+    n_resp = length(response_vars)
+    k = 2 + n * lags
+    T_m = length(origins)
+    beta_hat = Matrix{T}(undef, horizon + 1, n_resp)
+    beta_se = Matrix{T}(undef, horizon + 1, n_resp)
+
+    X_m = Matrix{T}(undef, T_m, k)
+    @inbounds for (i, t) in enumerate(origins)
+        X_m[i, 1] = one(T)
+        X_m[i, 2] = Y[t, shock_var]
+        col = 3
+        for lag in 1:lags, var in 1:n
+            X_m[i, col] = Y[t - lag, var]
+            col += 1
+        end
+    end
+    XtX_inv = robust_inv(X_m' * X_m)
+
+    Y_h = Matrix{T}(undef, T_m, n_resp)
+    for h in 0:horizon
+        @inbounds for (j, v) in enumerate(response_vars), (i, t) in enumerate(origins)
+            Y_h[i, j] = Y[t + h, v]
+        end
+        B_h = XtX_inv * (X_m' * Y_h)
+        U_h = Y_h - X_m * B_h
+        V_h = _lp_robust_vcov(X_m, U_h, cov_estimator, h)
+        @inbounds for j in 1:n_resp
+            beta_hat[h + 1, j] = B_h[2, j]
+            idx = (j - 1) * k + 2
+            beta_se[h + 1, j] = sqrt(max(V_h[idx, idx], zero(T)))
+        end
+    end
+    return beta_hat, beta_se
 end
 
 """
     _smooth_lp_cv_errors(Y, shock_var, horizon; lambda_grid, k_folds, kwargs...) -> Vector
 
-k-fold cross-validation errors, one per λ in `lambda_grid`. For each fold the smooth LP is
-fit on the training rows and scored against the HELD-OUT unrestricted-LP point IRF (not
-against its own fit): `mean((irf(estimate_lp(test)).values .- model.irf_values).^2)`.
-Folds too small to form the horizon regression score `Inf` and are excluded; a λ whose
-folds are all `Inf` gets `Inf`.
+Blocked k-fold cross-validation errors, one per λ in `lambda_grid`, using non-overlapping
+chronological origin masks with an explicit `(lags + horizon)` embargo buffer around each
+held-out fold (no gap-splicing across removed interior folds).
 """
 function _smooth_lp_cv_errors(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                               lambda_grid::AbstractVector{T}=T.(10.0 .^ (-4:0.5:2)),
                               k_folds::Int=5, kwargs...) where {T<:AbstractFloat}
-    T_obs = size(Y, 1)
-    # DGP-05 (#794, #697): reject unknown kwargs — `get` silently swallowed
-    # typos such as n_folds (the smoke test passed k_folds = 5 while asking 3).
+    _validate_data(Y, "Y")
+    T_obs, n = size(Y)
+    k_folds >= 2 || throw(ArgumentError(
+        "cross_validate_lambda: k_folds must be at least 2, got k_folds=$k_folds."))
     for key in keys(kwargs)
-        key in (:lags, :response_vars, :cov_type, :bandwidth) ||
+        key in (:lags, :response_vars, :cov_type, :bandwidth, :degree, :n_knots) ||
             throw(ArgumentError(
-                "cross_validate_lambda: unknown keyword argument :$key — supported keywords are :lags, :response_vars, :cov_type, :bandwidth."))
+                "cross_validate_lambda: unknown keyword argument :$key — supported keywords are :lags, :response_vars, :cov_type, :bandwidth, :degree, :n_knots."))
     end
     lags = get(kwargs, :lags, 4)
-    resp = get(kwargs, :response_vars, collect(1:size(Y, 2)))
+    resp = get(kwargs, :response_vars, collect(1:n))
     cvt = get(kwargs, :cov_type, :newey_west)
     bw = get(kwargs, :bandwidth, 0)
+    degree = get(kwargs, :degree, 3)
+    n_knots = get(kwargs, :n_knots, 4)
+
+    cov_estimator = create_cov_estimator(cvt, T; bandwidth=bw)
+    horizons = collect(0:horizon)
+    basis = bspline_basis(horizons, degree, n_knots; T=T)
+    B_mat = basis.basis_matrix
+    R = roughness_penalty_matrix(basis)
+    n_b = n_basis(basis)
+    n_resp = length(resp)
+
     t_start, t_end = compute_horizon_bounds(T_obs, horizon, lags)
     n_usable = t_end - t_start + 1
     fold_size = n_usable ÷ k_folds
+    min_obs = 2 + n * lags + 5
+
+    fold_mse = fill(T(Inf), length(lambda_grid), k_folds)
+    n_valid_folds = 0
+
+    for k in 1:k_folds
+        start_k = t_start + (k - 1) * fold_size
+        end_k = k == k_folds ? t_end : start_k + fold_size - 1
+        test_origins = collect(start_k:end_k)
+
+        # Embargo buffer: exclude any training origin whose outcome [t, t+horizon] or
+        # lags [t-lags, t] overlap the held-out block's [start_k - lags, end_k + horizon].
+        train_origins = [t for t in t_start:t_end if (t + horizon < start_k) || (t - lags > end_k + horizon)]
+
+        (length(train_origins) < min_obs || length(test_origins) < min_obs) && continue
+
+        try
+            beta_train, se_train = _estimate_lp_masked_irf(
+                Y, shock_var, horizon, train_origins, lags, resp, cov_estimator)
+            beta_test, _ = _estimate_lp_masked_irf(
+                Y, shock_var, horizon, test_origins, lags, resp, cov_estimator)
+
+            BtWB = Vector{Matrix{T}}(undef, n_resp)
+            BtWbeta = Vector{Vector{T}}(undef, n_resp)
+            for j in 1:n_resp
+                w_j = _smooth_lp_gls_weights(@view se_train[:, j])
+                W_j = Diagonal(w_j)
+                BtWB[j] = B_mat' * W_j * B_mat
+                BtWbeta[j] = B_mat' * (w_j .* beta_train[:, j])
+            end
+
+            n_valid_folds += 1
+            for (i, lam) in enumerate(lambda_grid)
+                pred = Matrix{T}(undef, horizon + 1, n_resp)
+                for j in 1:n_resp
+                    reg_mat = BtWB[j] + lam * R
+                    reg_mat = (reg_mat + reg_mat') / 2
+                    theta_j = robust_inv(Symmetric(reg_mat)) * BtWbeta[j]
+                    pred[:, j] = B_mat * theta_j
+                end
+                fold_mse[i, k] = mean((beta_test .- pred) .^ 2)
+            end
+        catch
+            continue
+        end
+    end
 
     cv_errors = fill(T(Inf), length(lambda_grid))
-
-    for (i, lam) in enumerate(lambda_grid)
-        fold_mse = fill(T(Inf), k_folds)
-        for k in 1:k_folds
-            start_k = t_start + (k - 1) * fold_size
-            end_k = k == k_folds ? t_end : start_k + fold_size - 1
-            test_idx = collect(start_k:end_k)
-
-            train_mask = trues(T_obs)
-            for t in test_idx, h in 0:horizon
-                t + h <= T_obs && (train_mask[t + h] = false)
-            end
-            train_idx = findall(train_mask)
-
-            (length(train_idx) < lags + horizon + 10 ||
-             length(test_idx) < lags + horizon + 10) && continue
-
-            try
-                model = estimate_smooth_lp(Y[train_idx, :], shock_var, horizon; lambda=lam, kwargs...)
-                heldout = irf(estimate_lp(Y[test_idx, :], shock_var, horizon;
-                                          lags=lags, response_vars=resp, cov_type=cvt, bandwidth=bw))
-                fold_mse[k] = mean((heldout.values .- model.irf_values) .^ 2)
-            catch
-                fold_mse[k] = T(Inf)
-            end
-        end
-        finite = fold_mse[fold_mse .< Inf]
+    for i in eachindex(lambda_grid)
+        finite = filter(isfinite, @view fold_mse[i, :])
         cv_errors[i] = isempty(finite) ? T(Inf) : mean(finite)
+    end
+
+    if n_valid_folds == 0 || all(isinf, cv_errors)
+        @warn "cross_validate_lambda: all $k_folds folds had insufficient observations (T_obs=$T_obs, horizon=$horizon, lags=$lags); returning first grid value."
     end
 
     cv_errors
@@ -357,10 +525,19 @@ function irf(model::SmoothLPModel{T}; conf_level::Real=DEFAULT_CI_MACRO) where {
     ci_upper = model.irf_values .+ z .* model.irf_se
 
     response_names = model.varnames[model.response_vars]
-    cov_type_sym = model.cov_estimator isa NeweyWestEstimator ? :newey_west : :white
+    cov_type_sym = _cov_estimator_symbol(model.cov_estimator)
+    B_mat = model.spline_basis.basis_matrix
+    n_b = n_basis(model.spline_basis)
+    n_resp = length(model.response_vars)
+    cross_cov = [begin
+        idx = ((j - 1) * n_b + 1):(j * n_b)
+        S = B_mat * model.vcov_theta[idx, idx] * B_mat'
+        (S + S') / 2
+    end for j in 1:n_resp]
 
     LPImpulseResponse{T}(model.irf_values, ci_lower, ci_upper, model.irf_se, model.horizon,
-                         response_names, model.varnames[model.shock_var], cov_type_sym, T(lv))
+                         response_names, model.varnames[model.shock_var], cov_type_sym, T(lv),
+                         cross_cov)
 end
 
 function irf(model::SmoothLPModel{T}, horizon::Int; conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}

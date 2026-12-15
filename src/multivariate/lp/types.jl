@@ -159,10 +159,12 @@ struct LPImpulseResponse{T<:AbstractFloat} <: AbstractLPImpulseResponse
     shock_var::String
     cov_type::Symbol
     conf_level::T
+    _cross_cov::Union{Nothing,Vector{Matrix{T}}}
 
     function LPImpulseResponse{T}(values::Matrix{T}, ci_lower::Matrix{T}, ci_upper::Matrix{T},
                                    se::Matrix{T}, horizon::Int, response_vars::Vector{String},
-                                   shock_var::String, cov_type::Symbol, conf_level::T) where {T<:AbstractFloat}
+                                   shock_var::String, cov_type::Symbol, conf_level::T,
+                                   _cross_cov::Union{Nothing,Vector{Matrix{T}}}=nothing) where {T<:AbstractFloat}
         size(values) == size(ci_lower) == size(ci_upper) == size(se) || throw(DimensionMismatch(
             "LPImpulseResponse: values $(size(values)), ci_lower $(size(ci_lower)), ci_upper $(size(ci_upper)), and se $(size(se)) must have identical dimensions."))
         size(values, 1) == horizon + 1 || throw(DimensionMismatch(
@@ -171,7 +173,15 @@ struct LPImpulseResponse{T<:AbstractFloat} <: AbstractLPImpulseResponse
             "LPImpulseResponse: length(response_vars)=$(length(response_vars)) must equal values column count ($(size(values, 2)))."))
         0 < conf_level < 1 || throw(ArgumentError(
             "LPImpulseResponse: conf_level must lie strictly in (0, 1), got conf_level=$conf_level — choose e.g. 0.68 or 0.90."))
-        new{T}(values, ci_lower, ci_upper, se, horizon, response_vars, shock_var, cov_type, conf_level)
+        if _cross_cov !== nothing
+            length(_cross_cov) == size(values, 2) || throw(DimensionMismatch(
+                "LPImpulseResponse: length(_cross_cov)=$(length(_cross_cov)) must equal values column count ($(size(values, 2)))."))
+            for S in _cross_cov
+                size(S) == (horizon + 1, horizon + 1) || throw(DimensionMismatch(
+                    "LPImpulseResponse: each _cross_cov matrix must have size ($(horizon + 1), $(horizon + 1)), got $(size(S))."))
+            end
+        end
+        new{T}(values, ci_lower, ci_upper, se, horizon, response_vars, shock_var, cov_type, conf_level, _cross_cov)
     end
 end
 
@@ -193,14 +203,14 @@ Estimates multi-shock IRFs by computing orthogonalized structural shocks from a 
 and using them as regressors in LP regressions (Plagborg-Møller & Wolf 2021).
 
 # Fields
-- `irf::ImpulseResponse{T}`: 3D impulse responses (`H × n × n`).
+- `irf::ImpulseResponse{T}`: 3D impulse responses (`(H + 1) × n × n`, covering `h = 0, ..., H` with index 1 as impact `B0`).
 - `structural_shocks::Matrix{T}`: Identified structural shocks (`T_eff × n`).
 - `var_model::VARModel{T}`: Underlying VAR model used for identification.
 - `Q::Matrix{T}`: Rotation/identification matrix (`n × n`).
 - `method::Symbol`: Identification method used (`:cholesky`, `:sign`, `:long_run`, `:fastica`, etc.).
 - `lags::Int`: Number of LP control lags.
 - `cov_type::Symbol`: HAC estimator type.
-- `se::Array{T,3}`: Standard errors (`H × n × n`).
+- `se::Array{T,3}`: Standard errors (`(H + 1) × n × n`, aligned with `irf.values`).
 - `lp_models::Vector{LPModel{T}}`: Individual [`LPModel`](@ref) per structural shock.
 - `n_requested::Int`: Number of bootstrap draws requested (`0` unless `ci_method=:bootstrap`).
 - `n_effective::Int`: Number of usable bootstrap draws retained.
@@ -242,8 +252,8 @@ nvars(slp::StructuralLP) = nvars(slp.var_model)
 
 Direct multi-step LP forecast result.
 
-Each horizon ``h`` uses its own regression coefficients directly (no recursion),
-producing ``\\hat{y}_{T+h} = \\alpha_h + \\beta_h \\cdot \\text{shock}_h + \\Gamma_h \\cdot \\text{controls}_T``.
+Each horizon ``h`` projects the baseline response from predetermined controls and adds
+the causal shock-path convolution ``\\hat{y}_{T+h} = \\hat{\\alpha}_h + \\hat{\\Gamma}_h \\cdot \\text{controls}_T + \\sum_{m=0}^{h-1} \\hat{\\beta}_m \\cdot \\text{shock}_{h-m}``.
 
 # Fields
 - `forecast::Matrix{T}`: Point forecasts (`H × n_response`).

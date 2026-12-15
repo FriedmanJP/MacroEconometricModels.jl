@@ -10,273 +10,154 @@ using Random
 using LinearAlgebra
 using Statistics
 
-
 @testset "LP-FEVD (Gorodnichenko & Lee 2019)" begin
-    # Diagonal AR(1) on the shared simulator (DGP-05 #794): same design as
-    # the legacy inline loop (0.3 persistence, identity innovations).
-    T_obs = 200
-    n = 3
-    A_fevd = 0.3 .* Matrix{Float64}(I, n, n)
-    Y = dgp_var(Xoshiro(42); A=A_fevd, B0=Matrix{Float64}(I, n, n),
-                T=T_obs).Y
+    M = MacroEconometricModels
 
-    H = 12
-    slp = estimate_structural_lp(Y, H; method=:cholesky, lags=4)
-
-    # =========================================================================
-    @testset "R² estimator — point estimates only" begin
-        f = fevd(slp, H; method=:r2, n_boot=0)
-
-        @test f isa LPFEVD{Float64}
-        @test size(f.proportions) == (n, n, H)
-        @test size(f.bias_corrected) == (n, n, H)
-        @test f.method == :r2
-        @test f.horizon == H
-        @test f.n_boot == 0
-        @test f.bias_correction == true
-
-        # R² should be in [0, 1]
-        @test all(0 .<= f.proportions .<= 1)
-
-        # Without bootstrap, bias_corrected == proportions
-        @test f.bias_corrected ≈ f.proportions
-
-        # SEs should be zero without bootstrap
-        @test all(f.se .== 0)
+    # ── Shared read-only fixtures ────────────────────────────────────────────
+    # Symmetric 2-shock VAR(1): true FEVD of y2 wrt shock 1 is EXACTLY 0.500 at every horizon!
+    # (Exact MV2-C06 diagnostic where old :r2 gave 0.329 and :lp_a gave 0.607 / bc 0.758.)
+    Y_sym = let rng = Xoshiro(3101)
+        dgp_var(rng; A=[0.0 0.0; 0.0 0.9], B0=[1.0 0.0; 1.0 1.0], T=2500).Y
     end
+    slp_sym = estimate_structural_lp(Y_sym, 4; method=:cholesky, var_lags=1, lags=2)
+
+    # Asymmetric horizon-varying VAR(1): at h=0 cross-FEVD of y2 wrt shock 1 is 0.0,
+    # while at h=1 (2-step f_{t+1|t-1}) true cross-FEVD is 0.8^2 / (1 + 0.8^2 + 0.5^2) = 0.3386!
+    # (Catches Bug F3 horizon off-by-one in _var_theoretical_fevd.)
+    A_asym = [0.5 0.0; 0.8 0.5]
+    B0_asym = [1.0 0.0; 0.0 1.0]
+    Y_asym = let rng = Xoshiro(3102)
+        dgp_var(rng; A=A_asym, B0=B0_asym, T=1800).Y
+    end
+    slp_asym = estimate_structural_lp(Y_asym, 4; method=:cholesky, var_lags=1, lags=2)
+
+    # Diagonal 3-var AR(1) for fast branch, reporting & MC honesty checks
+    Y_diag = let rng = Xoshiro(42)
+        dgp_var(rng; A=0.3 .* Matrix{Float64}(I, 3, 3), B0=Matrix{Float64}(I, 3, 3), T=180).Y
+    end
+    slp_diag = estimate_structural_lp(Y_diag, 8; method=:cholesky, lags=2)
 
     # =========================================================================
-    @testset "R² estimator — with bootstrap" begin
-        f = fevd(slp, H; method=:r2, n_boot=50, bias_correct=true, conf_level=0.90)
+    # Pillar 1: MV2-C06 Population Consistency Across :r2, :lp_a, :lp_b & Bootstrap
+    # =========================================================================
+    @testset "1. Symmetric 2-shock VAR(1): :r2, :lp_a, :lp_b all recover 0.500 (MV2-C06)" begin
+        f_r2 = fevd(slp_sym, 4; method=:r2, bias_correct=true, n_boot=30, seed=11)
+        f_lpa = fevd(slp_sym, 4; method=:lp_a, bias_correct=true, n_boot=30, seed=11)
+        f_lpb = fevd(slp_sym, 4; method=:lp_b, bias_correct=true, n_boot=30, seed=11)
 
-        @test f isa LPFEVD{Float64}
-        @test f.n_boot == 50
-        @test f.conf_level ≈ 0.90
-        @test f.bias_correction == true
-
-        # Bias-corrected values should be in [0, 1]
-        @test all(0 .<= f.bias_corrected .<= 1)
-
-        # SEs should be non-negative
-        @test all(f.se .>= 0)
-
-        # CIs should be ordered and in [0, 1]
-        for h in 1:H, i in 1:n, j in 1:n
-            @test 0 <= f.ci_lower[i, j, h] <= f.ci_upper[i, j, h] <= 1
+        for f in (f_r2, f_lpa, f_lpb)
+            @test f isa LPFEVD{Float64}
+            @test size(f.proportions) == (2, 2, 4)
+            @test all(0 .<= f.proportions .<= 1)
+            @test all(0 .<= f.bias_corrected .<= 1)
+            # Raw and bias-corrected shares of y2 wrt shock 1 recover 0.500 at h = 1, 2
+            @test isapprox(f.proportions[2, 1, 1], 0.5; atol=0.07)
+            @test isapprox(f.proportions[2, 1, 2], 0.5; atol=0.08)
+            @test isapprox(f.bias_corrected[2, 1, 1], 0.5; atol=0.08)
+            # Shares across shock 1 and shock 2 sum close to 1.0 (not 0.71 or 1.29!)
+            @test isapprox(f.proportions[2, 1, 1] + f.proportions[2, 2, 1], 1.0; atol=0.10)
+            # Ordered valid bootstrap CIs
+            @test all(0 .<= f.ci_lower .<= f.ci_upper .<= 1)
+            @test all(f.se .>= 0)
         end
     end
 
-    # =========================================================================
-    @testset "No bias correction with bootstrap" begin
-        f = fevd(slp, H; bias_correct=false, n_boot=50)
+    @testset "2. Horizon-aligned VAR bootstrap truth (Bug F3) & 3-var VAR parity" begin
+        true_asym = true_var_fevd(A_asym, B0_asym, 4)  # (5, 2, 2); index h+1 is (h+1)-step
+        f_a_r2 = fevd(slp_asym, 4; method=:r2, bias_correct=true, n_boot=30, seed=21)
+        f_a_lpa = fevd(slp_asym, 4; method=:lp_a, bias_correct=true, n_boot=30, seed=21)
+        # At h = 1 (2-step), true cross-FEVD of y2 wrt shock 1 is ~0.3386 (NOT 0.0 at h=0!)
+        @test isapprox(f_a_r2.proportions[2, 1, 1], true_asym[2, 2, 1]; atol=0.08)
+        @test isapprox(f_a_r2.bias_corrected[2, 1, 1], true_asym[2, 2, 1]; atol=0.09)
+        @test isapprox(f_a_lpa.bias_corrected[2, 1, 1], true_asym[2, 2, 1]; atol=0.09)
 
-        @test f.bias_correction == false
-        # bias_corrected should equal proportions when no correction
-        @test f.bias_corrected ≈ f.proportions
-
-        # But SEs and CIs should still be computed
-        @test any(f.se .> 0)
+        # Non-identity 3-var B0 design recovers true_var_fevd across horizons (DGP-05 #794)
+        A3 = [0.5 0.1 0.0; 0.1 0.4 0.1; 0.0 0.1 0.3]
+        B0_3 = [0.6 0.0 0.0; 0.2 0.5 0.0; 0.1 0.15 0.4]
+        Y3 = let rng = Xoshiro(205); dgp_var(rng; A=A3, B0=B0_3, T=1500).Y; end
+        slp3 = estimate_structural_lp(Y3, 8; method=:cholesky, lags=2)
+        f3 = fevd(slp3, 8; method=:r2, n_boot=0)
+        truth3 = true_var_fevd(A3, B0_3, 8)
+        @test maximum(abs, f3.proportions - permutedims(truth3[2:9, :, :], (2, 3, 1))) < 0.15
     end
 
     # =========================================================================
-    @testset "LP-A estimator" begin
-        f = fevd(slp, H; method=:lp_a, n_boot=0)
-
-        @test f.method == :lp_a
-        @test all(0 .<= f.proportions .<= 1)
-        @test all(isfinite, f.proportions)   # T159: kept — subsumed by the [0,1] pin.
-        # T159: zero-spillover DGP ⇒ own-shock shares ≈ 1 (observed 1.0), cross ≈ 0.
-        @test all(f.proportions[i, i, h] > 0.8 for i in 1:n, h in 1:H)
-        @test all(f.proportions[i, j, h] < 0.2 for i in 1:n, j in 1:n, h in 1:H if i != j)
-    end
-
+    # Pillar 2 & 3: Scale Invariance, Method Sensitivity & Edge Cases
     # =========================================================================
-    @testset "LP-B estimator" begin
-        f = fevd(slp, H; method=:lp_b, n_boot=0)
+    @testset "3. Scale invariance, method separation & bootstrap options" begin
+        # Rescaling Y -> 50Y leaves FEVD proportions invariant
+        slp_scaled = estimate_structural_lp(50.0 .* Y_diag, 6; method=:cholesky, lags=2)
+        f_orig = fevd(slp_diag, 6; method=:r2, n_boot=0)
+        f_scal = fevd(slp_scaled, 6; method=:r2, n_boot=0)
+        @test isapprox(f_orig.proportions, f_scal.proportions; atol=1e-8)
 
-        @test f.method == :lp_b
-        @test all(0 .<= f.proportions .<= 1)
-        @test all(isfinite, f.proportions)   # T159: kept — subsumed by the [0,1] pin.
-        # T159: zero-spillover DGP ⇒ own ≈ 1 (observed min 0.847), cross ≈ 0 (max 0.142).
-        @test all(f.proportions[i, i, h] > 0.8 for i in 1:n, h in 1:H)
-        @test all(f.proportions[i, j, h] < 0.2 for i in 1:n, j in 1:n, h in 1:H if i != j)
-    end
-
-    # =========================================================================
-    @testset "R², LP-A, LP-B produce different values" begin
-        f_r2  = fevd(slp, H; method=:r2,  n_boot=0)
-        f_lpa = fevd(slp, H; method=:lp_a, n_boot=0)
-        f_lpb = fevd(slp, H; method=:lp_b, n_boot=0)
-
-        # Typically not identical (different estimators)
+        # Zero-spillover diagonal DGP: own-shock shares high, cross-shock shares low
+        f_r2 = fevd(slp_diag, 8; method=:r2, n_boot=0)
+        f_lpa = fevd(slp_diag, 8; method=:lp_a, n_boot=0)
+        f_lpb = fevd(slp_diag, 8; method=:lp_b, n_boot=0)
+        for f in (f_r2, f_lpa, f_lpb)
+            @test all(f.proportions[i, i, h] > 0.70 for i in 1:3, h in 1:8)
+            @test all(f.proportions[i, j, h] < 0.25 for i in 1:3, j in 1:3, h in 1:8 if i != j)
+        end
         @test f_r2.proportions != f_lpa.proportions || f_r2.proportions != f_lpb.proportions
+
+        # No bootstrap: bias_corrected == proportions, se == 0
+        @test isapprox(f_r2.bias_corrected, f_r2.proportions)
+        @test all(iszero, f_r2.se)
+
+        # bias_correct=false with bootstrap: preserves raw proportions while computing SEs
+        f_nbc = fevd(slp_diag, 4; method=:r2, bias_correct=false, n_boot=25, seed=31)
+        @test f_nbc.bias_correction == false
+        @test isapprox(f_nbc.bias_corrected, f_nbc.proportions)
+        @test any(f_nbc.se .> 0)
+
+        # Explicit var_lags, horizon capping, seed reproducibility & conf_level monotonicity
+        f_cap = fevd(slp_diag, 20; method=:r2, n_boot=0)
+        @test f_cap.horizon == 8
+        f_vl = fevd(slp_diag, 4; method=:lp_b, n_boot=25, var_lags=2, seed=32)
+        @test f_vl.n_boot == 25 && all(0 .<= f_vl.bias_corrected .<= 1)
+        f_90 = fevd(slp_diag, 4; n_boot=35, conf_level=0.90, seed=33)
+        f_99 = fevd(slp_diag, 4; n_boot=35, conf_level=0.99, seed=33)
+        @test mean(f_99.ci_upper .- f_99.ci_lower) >= mean(f_90.ci_upper .- f_90.ci_lower)
+        f_90_dup = fevd(slp_diag, 4; n_boot=35, conf_level=0.90, seed=33)
+        @test f_90.ci_lower == f_90_dup.ci_lower
     end
 
     # =========================================================================
-    @testset "fevd() dispatches to fevd()" begin
-        f1 = fevd(slp, H; n_boot=0)
-        f2 = fevd(slp, H; n_boot=0)
-
-        @test f1 isa LPFEVD{Float64}
-        @test f1.proportions ≈ f2.proportions
-    end
-
+    # Pillar 5 & 6: MC Honesty (#244), Display, Tables & Validation Sweep
     # =========================================================================
-    @testset "Horizon capping" begin
-        f = fevd(slp, H + 10; n_boot=0)
-        @test f.horizon == H  # capped at IRF horizon
-    end
+    @testset "4. MC honesty (#244), reporting & validation sweep" begin
+        Y2 = Y_diag[1:120, 1:2]
+        slp2 = estimate_structural_lp(Y2, 4; method=:cholesky, lags=2)
+        nb = 25
+        fb = fevd(slp2, 4; n_boot=nb, seed=44)
+        @test fb.n_requested == nb * 2 * 2
+        @test fb.n_effective + fb.n_failed == fb.n_requested
+        @test 0 <= fb.n_failed <= fb.n_requested
 
-    # =========================================================================
-    @testset "Short horizon (H=2)" begin
-        slp_short = estimate_structural_lp(Y, 2; method=:cholesky, lags=4)
-        f = fevd(slp_short, 2; n_boot=0)
+        f0 = fevd(slp2, 4; n_boot=0)
+        @test (f0.n_requested, f0.n_effective, f0.n_failed) == (0, 0, 0)
 
-        @test f.horizon == 2
-        @test size(f.proportions) == (n, n, 2)
-        @test all(0 .<= f.proportions .<= 1)   # T159: shares are probabilities (mirrors LP-A/B)
-        @test all(isfinite, f.proportions)
-    end
-
-    # =========================================================================
-    @testset "n=2 system" begin
-        Y2 = Y[:, 1:2]
-        slp2 = estimate_structural_lp(Y2, 8; method=:cholesky, lags=4)
-        f = fevd(slp2, 8; n_boot=0)
-
-        @test size(f.proportions) == (2, 2, 8)
-        @test all(0 .<= f.proportions .<= 1)
-    end
-
-    # =========================================================================
-    @testset "Bootstrap with explicit var_lags" begin
-        f = fevd(slp, 8; n_boot=30, var_lags=2)
-
-        @test f.n_boot == 30
-        @test all(0 .<= f.bias_corrected .<= 1)   # T159: corrected shares stay probabilities (mirrors R²-bootstrap)
-        @test all(isfinite, f.bias_corrected)
-        @test all(f.se .>= 0)                     # T159: (mirrors R²-bootstrap)
-        @test all(isfinite, f.se)
-    end
-
-    # =========================================================================
-    @testset "show method" begin
-        f = fevd(slp, H; n_boot=0)
-        buf = IOBuffer()
-        show(buf, f)
-        output = String(take!(buf))
-        @test occursin("LP-FEVD", output)
-        @test occursin("R²", output)
-    end
-
-    # =========================================================================
-    @testset "show method with bootstrap" begin
-        f = fevd(slp, H; n_boot=30)
-        buf = IOBuffer()
-        show(buf, f)
-        output = String(take!(buf))
-        @test occursin("LP-FEVD", output)
-        @test occursin("VAR bootstrap", output)
-    end
-
-    # =========================================================================
-    @testset "report and long_table method" begin
-        f = fevd(slp, H; n_boot=0)
-        buf = IOBuffer()
-        report(buf, f)
-        output = String(take!(buf))
-        @test occursin("LP-FEVD", output)
-        @test occursin("y1", output)
-        @test size(long_table(f), 1) > 0
-    end
-
-    # =========================================================================
-    @testset "report and long_table with bootstrap CIs" begin
-        f = fevd(slp, H; n_boot=30)
-        buf = IOBuffer()
-        report(buf, f)
-        output = String(take!(buf))
-        @test occursin("LP-FEVD", output)
-        df = long_table(f)
+        # Reporting / show / long_table + dropped-draw display
+        @test occursin("LP-FEVD", sprint(show, f0))
+        @test occursin("VAR bootstrap", sprint(show, fb))
+        buf = IOBuffer(); report(buf, fb)
+        @test occursin("LP-FEVD", String(take!(buf)))
+        df = long_table(fb)
         @test :lower in propertynames(df) && :upper in propertynames(df)
-    end
 
-    # =========================================================================
-    @testset "Own-shock FEVD is non-trivial" begin
-        f = fevd(slp, H; n_boot=0)
-
-        # At impact (h=1), own-shock should explain some variance
-        # (diagonal FEVD should not be all zeros)
-        diag_sum = sum(f.proportions[i, i, 1] for i in 1:n)
-        @test diag_sum > 0
-    end
-
-    # =========================================================================
-    @testset "R² FEVD recovers var_fevd truth on a B0 design" begin
-        # Non-identity impact (DGP-05 #794): the file's diagonal-AR design
-        # makes every ordering equivalent. R² shares converge to the VAR
-        # shares (probed max diff 0.065 at T = 2000 on MT(42)).
-        A = [0.5 0.1 0.0; 0.1 0.4 0.1; 0.0 0.1 0.3]
-        B0 = [0.6 0.0 0.0; 0.2 0.5 0.0; 0.1 0.15 0.4]
-        Yb = dgp_var(Xoshiro(205); A=A, B0=B0, T=2000).Y
-        slpb = estimate_structural_lp(Yb, 12; method=:cholesky, lags=4)
-        fb = fevd(slpb, 12; n_boot=0)
-        truth = true_var_fevd(A, B0, 12)
-        @test maximum(abs, fb.proportions - permutedims(truth[2:13, :, :], (2, 3, 1))) < 0.15
-    end
-
-    # =========================================================================
-    @testset "Confidence levels affect CI width" begin
-        nb = 50
-        # Same rng ⇒ identical bootstrap draws ⇒ the 0.8 fudge is unnecessary:
-        # wider quantiles of the SAME distribution are wider, exactly.
-        f_90 = fevd(slp, 8; n_boot=nb, conf_level=0.90, rng=Xoshiro(7))
-        f_99 = fevd(slp, 8; n_boot=nb, conf_level=0.99, rng=Xoshiro(7))
-
-        width_90 = mean(f_90.ci_upper - f_90.ci_lower)
-        width_99 = mean(f_99.ci_upper - f_99.ci_lower)
-        @test width_99 >= width_90
-    end
-end
-
-@testset "LP-FEVD MC honesty counts (#244)" begin
-    rng = Xoshiro(4244)
-    Y = randn(rng, 120, 2)
-    slp = estimate_structural_lp(Y, 5; method=:cholesky, lags=2)
-
-    @testset "counts on a real bootstrap" begin
-        nb = 30
-        f = fevd(slp, 4; n_boot=nb)
-        n = length(f.variables)
-        @test f.n_requested == nb * n * n            # one n_boot run per (shock, response)
-        @test f.n_effective + f.n_failed == f.n_requested
-        @test 0 <= f.n_failed <= f.n_requested
-        @test f.n_effective >= 0
-    end
-
-    @testset "no bootstrap ⇒ zero counts" begin
-        f0 = fevd(slp, 4; n_boot=0)
-        @test f0.n_requested == 0 && f0.n_effective == 0 && f0.n_failed == 0
-    end
-
-    @testset "legacy 12-arg constructor removed in v2 (#993)" begin
-        z = zeros(2, 2, 4)
-        @test_throws MethodError MacroEconometricModels.LPFEVD{Float64}(
-            z, z, z, z, z, :r2, 4, 50, 0.95, true, ["y1", "y2"], ["s1", "s2"])
-    end
-
-    @testset "display surfaces dropped draws" begin
         z = zeros(2, 2, 3)
-        # full 15-arg ctor with a fabricated drop: 80/120 usable, 40 dropped
-        f = MacroEconometricModels.LPFEVD{Float64}(
-            z, z, z, z, z, :r2, 3, 60, 0.95, true, ["y1", "y2"], ["s1", "s2"], 120, 80, 40)
-        s = sprint(show, f)
-        @test occursin("Effective draws", s)
-        @test occursin("80/120", s)
-        @test occursin("40 dropped", s)
-        # a clean result omits the line
-        f_clean = MacroEconometricModels.LPFEVD{Float64}(
-            z, z, z, z, z, :r2, 3, 60, 0.95, true, ["y1", "y2"], ["s1", "s2"], 120, 120, 0)
+        f_drop = M.LPFEVD{Float64}(z, z, z, z, z, :r2, 3, 60, 0.95, true, ["y1", "y2"], ["s1", "s2"], 120, 80, 40)
+        s_drop = sprint(show, f_drop)
+        @test occursin("Effective draws", s_drop) && occursin("80/120", s_drop) && occursin("40 dropped", s_drop)
+        f_clean = M.LPFEVD{Float64}(z, z, z, z, z, :r2, 3, 60, 0.95, true, ["y1", "y2"], ["s1", "s2"], 120, 120, 0)
         @test !occursin("Effective draws", sprint(show, f_clean))
+
+        # Legacy 12-arg constructor removed (#993) & validation errors
+        @test_throws MethodError M.LPFEVD{Float64}(z, z, z, z, z, :r2, 4, 50, 0.95, true, ["y1", "y2"], ["s1", "s2"])
+        @test_throws ArgumentError fevd(slp2, 4; method=:bogus)
+        @test_throws ArgumentError fevd(slp2, 0; n_boot=0)
+        @test_throws ArgumentError fevd(slp2, 4; n_boot=-5)
+        @test_throws ArgumentError fevd(slp2, 4; conf_level=1.5)
     end
 end

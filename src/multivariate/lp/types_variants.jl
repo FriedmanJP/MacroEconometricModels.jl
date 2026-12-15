@@ -83,18 +83,18 @@ Clamped B-spline basis for smooth local projections (Barnichon & Brownlees 2019)
 - `degree::Int`: Spline degree (typically `3` for cubic).
 - `n_interior_knots::Int`: Number of interior knots.
 - `knots::Vector{T}`: Full knot vector including clamped boundary knots.
-- `basis_matrix::Matrix{T}`: Precomputed basis evaluation matrix (`(H + 1) × n_basis`).
-- `horizons::Vector{Int}`: Horizon points where the basis is evaluated.
+- `basis_matrix::Matrix{T}`: Precomputed basis evaluation matrix (`length(horizons) × n_basis`).
+- `horizons::Vector{T}`: Evaluation points where the basis is evaluated.
 """
 struct BSplineBasis{T<:AbstractFloat}
     degree::Int
     n_interior_knots::Int
     knots::Vector{T}
     basis_matrix::Matrix{T}
-    horizons::Vector{Int}
+    horizons::Vector{T}
 
     function BSplineBasis{T}(degree::Int, n_interior_knots::Int, knots::Vector{T},
-                             basis_matrix::Matrix{T}, horizons::Vector{Int}) where {T<:AbstractFloat}
+                             basis_matrix::Matrix{T}, horizons::AbstractVector{<:Real}) where {T<:AbstractFloat}
         degree >= 0 || throw(ArgumentError(
             "BSplineBasis: degree must be non-negative, got degree=$degree — pass degree ≥ 0."))
         n_interior_knots >= 0 || throw(ArgumentError(
@@ -104,7 +104,7 @@ struct BSplineBasis{T<:AbstractFloat}
             "BSplineBasis: basis_matrix column count ($(size(basis_matrix, 2))) must equal n_basis=$n_basis (n_interior_knots + degree + 1)."))
         size(basis_matrix, 1) == length(horizons) || throw(DimensionMismatch(
             "BSplineBasis: basis_matrix row count ($(size(basis_matrix, 1))) must equal length(horizons)=$(length(horizons))."))
-        new{T}(degree, n_interior_knots, knots, basis_matrix, horizons)
+        new{T}(degree, n_interior_knots, knots, basis_matrix, Vector{T}(horizons))
     end
 end
 

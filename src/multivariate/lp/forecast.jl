@@ -7,12 +7,14 @@
 """
 Direct multi-step LP forecasting.
 
-LP forecasts use horizon-specific regression coefficients directly (no recursion):
-    ŷ_{T+h} = α_h + β_h·shock_h + Γ_h·controls_T
+LP forecasts project the baseline path from predetermined controls and add the causal
+discrete convolution of the impulse response path with `shock_path`:
+    ŷ_{T+h} = α̂_h + Γ̂_h·controls_T + Σ_{m=0}^{h-1} β̂_m · shock_path[h - m]
 
-CI methods:
-- `:analytical` — HAC standard errors + normal quantiles
-- `:bootstrap` — residual resampling with percentile CIs
+CI methods (both `:analytical` and `:bootstrap` represent predictive intervals combining
+parameter estimation uncertainty and `h`-step forecast error innovation variance `σ̂_h²`):
+- `:analytical` — parameter variance (`x'Vx` + shock-convolution covariance) + residual variance `σ̂_h²`
+- `:bootstrap` — parameter-perturbation + empirical residual resampling with percentile CIs
 - `:none` — point forecasts only
 
 References:
@@ -30,12 +32,16 @@ References:
     forecast(lp::LPModel{T}, shock_path::AbstractVector{<:Real};
              ci_method=:analytical, conf_level=DEFAULT_CI_MACRO, n_boot=500) -> LPForecast{T}
 
-Compute direct multi-step LP forecasts given a shock trajectory.
+Compute direct multi-step LP forecasts given a shock trajectory `shock_path` of length `H`.
 
-For each horizon h=1,...,H, the forecast uses the LP regression coefficients:
-    ŷ_{T+h} = α_h + β_h·shock_h + Γ_h·controls_T
+For each horizon `h = 1, ..., H`, the conditional forecast combines the baseline direct
+projection with the causal convolution of the shock trajectory against the estimated LP
+impulse responses `β̂_0, ..., β̂_{h-1}`:
+    ŷ_{T+h} = α̂_h + Γ̂_h·controls_T + Σ_{m=0}^{h-1} β̂_m · shock_path[h - m]
 
-where controls_T are the last `lags` observations of Y.
+where `controls_T` are the last `lags` observations predetermined at the forecast origin.
+Both `:analytical` and `:bootstrap` standard errors combine parameter estimation uncertainty
+and the horizon-`h` forecast error innovation variance `σ̂_h²`.
 
 # Arguments
 - `lp`: Estimated LP model
@@ -65,41 +71,69 @@ function forecast(lp::LPModel{T}, shock_path::AbstractVector{<:Real};
     n_response = length(lp.response_vars)
     shock_path_T = T.(shock_path)
 
-    # Build the control vector from the last observations
+    # Build the control vector from the last predetermined observations
     x_controls = _build_forecast_controls(lp)
+    ctrl_vars = _lp_control_vars(lp)
 
-    # Compute point forecasts for each horizon
+    # Point forecasts: baseline (α_h + Γ_h * x_controls) + causal convolution Σ_{m=0}^{h-1} β_m s_{h-m}
     forecasts = Matrix{T}(undef, H, n_response)
+    var_base = zeros(T, H, n_response)
+    var_shock = zeros(T, H, n_response)
+    sigma2_resid = zeros(T, H, n_response)
     se_mat = zeros(T, H, n_response)
 
+    need_uncertainty = ci_method !== :none
+    Sigma_beta = need_uncertainty ?
+        [_lp_shock_irf_covariance(lp.Y, lp.shock_var, H - 1, lp.lags, lp.response_vars,
+                                  lp.cov_estimator, j; control_vars=ctrl_vars)
+         for j in 1:n_response] :
+        Matrix{T}[]
+
     for h in 1:H
-        B_h = lp.B[h+1]  # h=0 is index 1, h=1 is index 2, etc.
+        B_h = lp.B[h + 1]  # h=0 is index 1, h=1 is index 2, etc.
         k = size(B_h, 1)
 
-        # Build regressor: [1, shock_h, controls...]
-        x_h = zeros(T, k)
-        x_h[1] = one(T)
-        x_h[2] = shock_path_T[h]
+        # Baseline regressor (zero contemporaneous shock; future shocks enter via convolution)
+        x_base = zeros(T, k)
+        x_base[1] = one(T)
         n_ctrl = min(length(x_controls), k - 2)
         if n_ctrl > 0
-            x_h[3:2+n_ctrl] = x_controls[1:n_ctrl]
+            x_base[3:(2 + n_ctrl)] = x_controls[1:n_ctrl]
         end
 
-        # Point forecast
         for j in 1:n_response
-            forecasts[h, j] = dot(x_h, @view(B_h[:, j]))
+            base_val = dot(x_base, @view(B_h[:, j]))
+            shock_val = zero(T)
+            @inbounds for m in 0:(h - 1)
+                shock_val += lp.B[m + 1][2, j] * shock_path_T[h - m]
+            end
+            forecasts[h, j] = base_val + shock_val
         end
 
-        # Analytical SE
-        if ci_method == :analytical
-            V_h = lp.vcov[h+1]
+        if need_uncertainty
+            V_h = lp.vcov[h + 1]
+            U_h = lp.residuals[h + 1]
+            T_h = size(U_h, 1)
+            dof_h = T_h > k ? (T_h - k) : max(T_h - 1, 1)
+            s_rev = T[shock_path_T[h - m] for m in 0:(h - 1)]
+
             for j in 1:n_response
                 idx_start = (j - 1) * k
-                var_forecast = zero(T)
-                for a in 1:k, b in 1:k
-                    var_forecast += x_h[a] * V_h[idx_start + a, idx_start + b] * x_h[b]
+                vb = zero(T)
+                @inbounds for a in 1:k, b in 1:k
+                    vb += x_base[a] * V_h[idx_start + a, idx_start + b] * x_base[b]
                 end
-                se_mat[h, j] = sqrt(max(var_forecast, zero(T)))
+                var_base[h, j] = max(vb, zero(T))
+
+                S_sub = @view Sigma_beta[j][1:h, 1:h]
+                vs = dot(s_rev, S_sub * s_rev)
+                var_shock[h, j] = max(vs, zero(T))
+
+                u_j = @view U_h[:, j]
+                u_mean = mean(u_j)
+                sigma2_resid[h, j] = sum(abs2, u_j .- u_mean) / T(dof_h)
+
+                se_mat[h, j] = sqrt(max(var_base[h, j] + var_shock[h, j] + sigma2_resid[h, j], zero(T)))
             end
         end
     end
@@ -108,8 +142,8 @@ function forecast(lp::LPModel{T}, shock_path::AbstractVector{<:Real};
     ci_lower, ci_upper = _forecast_ci(forecasts, se_mat, T(conf_level), ci_method)
 
     if ci_method == :bootstrap
-        ci_lower, ci_upper, se_mat = _lp_forecast_bootstrap(lp, shock_path_T,
-                                                              x_controls, n_boot, T(conf_level), rng)
+        ci_lower, ci_upper, se_mat = _lp_forecast_bootstrap(
+            lp, shock_path_T, forecasts, var_base, Sigma_beta, n_boot, T(conf_level), rng)
     end
 
     LPForecast(forecasts, ci_lower, ci_upper, se_mat, H,
@@ -125,14 +159,15 @@ in-sample fitted value.
 """
 function _build_forecast_controls(lp::LPModel{T}) where {T<:AbstractFloat}
     Y = lp.Y
-    T_obs, n = size(Y)
+    T_obs, _ = size(Y)
+    ctrl_cols = _lp_control_vars(lp)
     controls = T[]
     for lag in 1:lp.lags
         t = T_obs - lag                        # origin is T_obs; lag-1 ⇒ y_{T_obs-1}
         if t >= 1
-            append!(controls, @view(Y[t, :]))
+            append!(controls, @view(Y[t, ctrl_cols]))
         else
-            append!(controls, zeros(T, n))
+            append!(controls, zeros(T, length(ctrl_cols)))
         end
     end
     controls
@@ -150,40 +185,51 @@ function _forecast_ci(forecasts::Matrix{T}, se::Matrix{T}, conf_level::T,
     ci_lower, ci_upper
 end
 
-"""Bootstrap CIs for LP forecasts via residual resampling."""
+"""Symmetric PSD square-root factor `L` such that `L * L' ≈ S` (safe for semidefinite `S`)."""
+function _psd_sqrt_factor(S::AbstractMatrix{T}) where {T<:AbstractFloat}
+    F = eigen(Symmetric((S + S') / 2))
+    Matrix{T}(F.vectors * Diagonal(sqrt.(max.(F.values, zero(T)))))
+end
+
+"""Predictive bootstrap CIs for LP forecasts combining parameter uncertainty and residual resampling."""
 function _lp_forecast_bootstrap(lp::LPModel{T}, shock_path::Vector{T},
-                                 x_controls::Vector{T}, n_boot::Int,
-                                 conf_level::T,
+                                 forecasts::Matrix{T},
+                                 var_base::Matrix{T},
+                                 Sigma_beta::Vector{Matrix{T}},
+                                 n_boot::Int, conf_level::T,
                                  rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     H = lp.horizon
     n_response = length(lp.response_vars)
     boot_forecasts = zeros(T, n_boot, H, n_response)
     boot_seeds = rand(rng, UInt64, n_boot)
 
-    # Precompute deterministic mean forecasts x_h' * B_h once per horizon
-    mean_h = Matrix{T}(undef, H, n_response)
+    # Precompute PSD factors for cross-horizon β̂ parameter uncertainty and DOF-scaled centered residuals
+    L_beta = [_psd_sqrt_factor(Sigma_beta[j]) for j in 1:n_response]
+    sd_base = sqrt.(max.(var_base, zero(T)))
+    U_cent = Vector{Matrix{T}}(undef, H)
     for h in 1:H
-        B_h = lp.B[h+1]
-        k = size(B_h, 1)
-        x_h = zeros(T, k)
-        x_h[1] = one(T)
-        x_h[2] = shock_path[h]
-        n_ctrl = min(length(x_controls), k - 2)
-        if n_ctrl > 0
-            x_h[3:2+n_ctrl] = x_controls[1:n_ctrl]
-        end
-        for j in 1:n_response
-            mean_h[h, j] = dot(x_h, @view(B_h[:, j]))
-        end
+        U_h = lp.residuals[h + 1]
+        T_h = size(U_h, 1)
+        k = size(lp.B[h + 1], 1)
+        dof_scale = T_h > k ? sqrt(T(T_h) / T(T_h - k)) : one(T)
+        U_cent[h] = (U_h .- mean(U_h; dims=1)) .* dof_scale
     end
 
     _parallel_for(n_boot) do b
         local_rng = Random.Xoshiro(boot_seeds[b])
+        # Draw coherent cross-horizon impulse-response parameter perturbations per response
+        delta_beta = [L_beta[j] * randn(local_rng, T, H) for j in 1:n_response]
         for h in 1:H
-            U_h = lp.residuals[h+1]
-            resid_idx = rand(local_rng, 1:size(U_h, 1))
+            Uh = U_cent[h]
+            resid_idx = rand(local_rng, 1:size(Uh, 1))
             @inbounds for j in 1:n_response
-                boot_forecasts[b, h, j] = mean_h[h, j] + U_h[resid_idx, j]
+                shock_err = zero(T)
+                db_j = delta_beta[j]
+                for m in 0:(h - 1)
+                    shock_err += db_j[m + 1] * shock_path[h - m]
+                end
+                base_err = sd_base[h, j] * randn(local_rng, T)
+                boot_forecasts[b, h, j] = forecasts[h, j] + base_err + shock_err + Uh[resid_idx, j]
             end
         end
     end

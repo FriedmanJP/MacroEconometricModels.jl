@@ -66,16 +66,25 @@ function fevd(slp::StructuralLP{T}, horizon::Int;
     # RNG so the bootstrap bands are reproducible bit-for-bit.
     rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
+    validate_positive(horizon, "horizon")
+    n_boot >= 0 || throw(ArgumentError(
+        "fevd(::StructuralLP): n_boot must be non-negative, got n_boot=$n_boot."))
     method ∈ (:r2, :lp_a, :lp_b) || throw(ArgumentError(
         "fevd(::StructuralLP): unknown FEVD method :$method — choose :r2, :lp_a, or :lp_b."))
 
     n = nvars(slp)
-    H = min(horizon, size(slp.irf.values, 1))
+    H = min(horizon, slp.lp_models[1].horizon)
     eps_mat = slp.structural_shocks  # T_eff × n
 
     # Response data from underlying VAR
     p = slp.var_model.p
     Y_eff = slp.var_model.Y[(p+1):end, :]  # T_eff × n
+    lp_lags = slp.lp_models[1].lags
+
+    # Gorodnichenko & Lee (2019, eq. 2-6): compute reduced-form forecast errors f̂_{t+h|t-1}
+    # by projecting y_{t+h} on predetermined controls I_{t-1} ONLY (excluding contemporaneous z_t).
+    # Using lp_model.residuals[h+1] would already partial out z_t and bias :r2 downward / :lp_a upward.
+    F_hat = [_reduced_form_lp_forecast_errors(Y_eff, h, lp_lags) for h in 1:H]
 
     proportions = zeros(T, n, n, H)
     bias_corrected = zeros(T, n, n, H)
@@ -93,18 +102,19 @@ function fevd(slp::StructuralLP{T}, horizon::Int;
         shock_eps = eps_mat[:, shock]
 
         for resp in 1:n
-            # Step 1: Compute raw FEVD at each horizon
+            # Step 1: Compute raw FEVD at each horizon using true reduced-form f̂_{t+h|t-1}
             raw_vals = zeros(T, H)
             for h in 1:H
-                raw_vals[h] = _compute_lp_fevd_h(lp_model, shock_eps, resp, h, method)
+                f_hat_h = F_hat[h][:, resp]
+                raw_vals[h] = _compute_lp_fevd_h(lp_model, f_hat_h, shock_eps, resp, h, method)
             end
             proportions[resp, shock, :] = raw_vals
 
-            # Step 2: Bootstrap bias correction and CIs
+            # Step 2: Bootstrap bias correction and CIs using the requested estimator `method`
             if n_boot > 0
                 bc, se_h, ci_lo, ci_hi, n_fail = _lp_fevd_bootstrap(
-                    shock_eps, Y_eff[:, resp], H, lp_model.lags,
-                    raw_vals, n_boot, T(conf_level), var_lags, rng)
+                    shock_eps, Y_eff[:, resp], H, lp_lags,
+                    raw_vals, method, n_boot, T(conf_level), var_lags, rng)
 
                 n_req_total += n_boot
                 n_fail_total += n_fail
@@ -134,16 +144,38 @@ end
 # Per-Horizon FEVD Computation
 # =============================================================================
 
-"""Dispatch to R², LP-A, or LP-B estimator at horizon h."""
-function _compute_lp_fevd_h(lp_model::LPModel{T}, shock_eps::Vector{T},
+"""
+    _reduced_form_lp_forecast_errors(Y_eff, h, lags) -> Matrix{T}
+
+Compute Gorodnichenko & Lee (2019) reduced-form forecast errors `f̂_{t+h|t-1}` by projecting
+`Y_eff[t+h, :]` onto predetermined controls `[1, Y_eff[t-1, :], ..., Y_eff[t-lags, :]]`
+WITHOUT including any contemporaneous date-`t` shock.
+"""
+function _reduced_form_lp_forecast_errors(Y_eff::AbstractMatrix{T}, h::Int, lags::Int) where {T<:AbstractFloat}
+    T_eff, n = size(Y_eff)
+    t_start, t_end = compute_horizon_bounds(T_eff, h, lags)
+    T_h = t_end - t_start + 1
+    Y_h = build_response_matrix(Y_eff, h, t_start, t_end, collect(1:n))
+
+    W = Matrix{T}(undef, T_h, 1 + n * lags)
+    W[:, 1] .= one(T)
+    if lags > 0
+        build_control_columns!(W, Y_eff, t_start, t_end, lags, 2)
+    end
+    B_rf = robust_inv(W' * W) * (W' * Y_h)
+    Y_h - W * B_rf
+end
+
+"""Dispatch to R², LP-A, or LP-B estimator at horizon h using reduced-form f̂_{t+h|t-1}."""
+function _compute_lp_fevd_h(lp_model::LPModel{T}, f_hat::Vector{T},
+                             shock_eps::Vector{T},
                              resp_idx::Int, h::Int, method::Symbol) where {T}
-    f_hat = lp_model.residuals[h+1][:, resp_idx]
     t_start = lp_model.lags + 1
 
     if method == :r2
         return _lp_fevd_r2_h(f_hat, shock_eps, t_start, h)
     elseif method == :lp_a
-        return _lp_fevd_lpa_h(lp_model, shock_eps, resp_idx, h)
+        return _lp_fevd_lpa_h(lp_model, f_hat, shock_eps, resp_idx, h)
     else  # :lp_b
         return _lp_fevd_lpb_h(f_hat, shock_eps, lp_model, resp_idx, t_start, h)
     end
@@ -168,12 +200,12 @@ end
 # =============================================================================
 
 """
-    _lp_fevd_lpa_h(lp_model, shock, resp_idx, h) -> T
+    _lp_fevd_lpa_h(lp_model, f_hat, shock, resp_idx, h) -> T
 
 LP-A FEVD: ŝ_h = (Σ_{i=0}^{h} β̂₀^{i,LP}² σ̂_z²) / Var(f̂_{t+h|t-1}).
-Uses IRF coefficients directly — no R² regression needed.
+Uses IRF coefficients directly with the reduced-form forecast error variance `Var(f̂_{t+h|t-1})`.
 """
-function _lp_fevd_lpa_h(lp_model::LPModel{T}, shock::Vector{T},
+function _lp_fevd_lpa_h(lp_model::LPModel{T}, f_hat::Vector{T}, shock::Vector{T},
                          resp_idx::Int, h::Int) where {T}
     # β̂₀^{i,LP} = shock coefficient at horizon i (position 2 in X)
     irf_sum_sq = zero(T)
@@ -184,7 +216,7 @@ function _lp_fevd_lpa_h(lp_model::LPModel{T}, shock::Vector{T},
     sigma_z_sq = var(shock)
     numerator = irf_sum_sq * sigma_z_sq
 
-    fe_var = var(lp_model.residuals[h+1][:, resp_idx])
+    fe_var = var(f_hat)
     fe_var < eps(T) && return zero(T)
 
     return clamp(numerator / fe_var, zero(T), one(T))
@@ -307,6 +339,7 @@ Bootstrap bias correction and CIs for LP-FEVD.
 function _lp_fevd_bootstrap(shock::Vector{T}, response::Vector{T},
                              H::Int, lp_lags::Int,
                              raw_vals::Vector{T},
+                             method::Symbol,
                              n_boot::Int, conf_level::T,
                              var_lags_opt::Union{Nothing,Int},
                              rng::AbstractRNG=Random.default_rng()) where {T}
@@ -333,7 +366,7 @@ function _lp_fevd_bootstrap(shock::Vector{T}, response::Vector{T},
     # 2. Compute "true" FEVD from VAR (Cholesky, variable 2 w.r.t. shock 1)
     true_fevd = _var_theoretical_fevd(var_model, H)
 
-    # 3. Bootstrap: simulate from VAR, compute LP-FEVD
+    # 3. Bootstrap: simulate from VAR, compute LP-FEVD using the requested `method`
     boot_vals = fill(T(NaN), n_boot, H)
     failed_flags = fill(false, n_boot)     # dropped draws (#244 MC honesty count)
     boot_seeds = rand(rng, UInt64, n_boot)
@@ -346,8 +379,9 @@ function _lp_fevd_bootstrap(shock::Vector{T}, response::Vector{T},
                 z_sim = W_sim[:, 1]
                 y_sim = W_sim[:, 2]
 
-                for h in 1:H
-                    boot_vals[b, h] = _scalar_lp_fevd_r2(z_sim, y_sim, h, lp_lags)
+                vals_b = _scalar_lp_fevd_path(z_sim, y_sim, H, lp_lags, method)
+                @inbounds for h in 1:H
+                    boot_vals[b, h] = vals_b[h]
                 end
             end
         catch e
@@ -430,57 +464,129 @@ end
 # Theoretical FEVD from Bivariate VAR
 # =============================================================================
 
-"""Compute theoretical FEVD of variable 2 w.r.t. shock 1 from bivariate VAR."""
+"""Compute theoretical FEVD of variable 2 w.r.t. shock 1 from bivariate VAR.
+
+LP-FEVD at horizon `h ∈ 1:H` decomposes the `(h + 1)`-step forecast error `f_{t+h|t-1}`
+spanning shock leads `z_{t+h}, ..., z_t` (`i = 0:h`), which matches index `h + 1` in
+`_compute_fevd`.
+"""
 function _var_theoretical_fevd(var_model::VARModel{T}, H::Int) where {T}
-    irf_result = irf(var_model, H; method=:cholesky)
-    _, props = _compute_fevd(irf_result.values, nvars(var_model), H)
+    irf_result = irf(var_model, H + 1; method=:cholesky)
+    _, props = _compute_fevd(irf_result.values, nvars(var_model), H + 1)
 
     true_fevd = zeros(T, H)
     for h in 1:H
-        true_fevd[h] = props[2, 1, h]
+        true_fevd[h] = props[2, 1, h + 1]
     end
     true_fevd
 end
 
 # =============================================================================
-# Scalar LP-FEVD R² (for bootstrap on bivariate data)
+# Scalar LP-FEVD Estimators (for bootstrap on bivariate data)
 # =============================================================================
 
 """
-Compute R²-based FEVD for scalar (z, y) pair at horizon h.
-Used in bootstrap bias correction.
+Compute reduced-form forecast error `f̂_{t+h|t-1}` on scalar `(z, y)` by projecting
+`y[t + h]` onto predetermined controls `[1, z_{t-1..t-L}, y_{t-1..t-L}]` (excluding `z_t`).
 """
-function _scalar_lp_fevd_r2(z::Vector{T}, y::Vector{T},
-                              h::Int, lags::Int) where {T}
+function _scalar_reduced_form_fe(z::Vector{T}, y::Vector{T},
+                                  h::Int, lags::Int) where {T}
     T_obs = length(z)
     t_start = lags + 1
     t_end = T_obs - h
     T_eff = t_end - t_start + 1
+    k = 1 + 2 * lags
+    T_eff < max(k + 2, 10) && return T[]
 
-    T_eff < max(lags + 2, 10) && return zero(T)
-
-    # LP regression: y_{t+h} on [1, z_t, z_{t-1},...,z_{t-L}, y_{t-1},...,y_{t-L}]
-    k = 2 + 2 * lags
     X = Matrix{T}(undef, T_eff, k)
     Y_h = Vector{T}(undef, T_eff)
-
     @inbounds for i in 1:T_eff
         t = t_start + i - 1
         Y_h[i] = y[t + h]
         X[i, 1] = one(T)
-        X[i, 2] = z[t]
         for l in 1:lags
-            X[i, 2 + l] = z[t - l]
-            X[i, 2 + lags + l] = y[t - l]
+            X[i, 1 + l] = z[t - l]
+            X[i, 1 + lags + l] = y[t - l]
         end
     end
 
-    # OLS
-    XtX = X' * X
-    XtX_inv = try; robust_inv(XtX); catch; return zero(T); end
-    B_lp = XtX_inv * (X' * Y_h)
-    f_hat = Y_h - X * B_lp
+    XtX_inv = try; robust_inv(X' * X); catch; return T[]; end
+    B_rf = XtX_inv * (X' * Y_h)
+    return Y_h - X * B_rf
+end
 
-    # R² regression on shock leads
-    return _r2_on_shock_leads(f_hat, z, t_start, h)
+"""
+Compute LP-FEVD path across horizons `1:H` on bivariate bootstrap data `(z, y)` using
+the requested Gorodnichenko & Lee (2019) estimator (`:r2`, `:lp_a`, or `:lp_b`).
+"""
+function _scalar_lp_fevd_path(z::Vector{T}, y::Vector{T},
+                               H::Int, lags::Int, method::Symbol) where {T}
+    T_obs = length(z)
+    t_start = lags + 1
+    vals = zeros(T, H)
+
+    # For :lp_a and :lp_b, precompute scalar LP shock responses β̂_i (i = 0:H)
+    beta_sq_cum = zeros(T, H)
+    sigma_z_sq = var(z)
+    if method !== :r2
+        k_lp = 2 + 2 * lags
+        acc = zero(T)
+        for i in 0:H
+            t_end_i = T_obs - i
+            T_eff_i = t_end_i - t_start + 1
+            beta_i = zero(T)
+            if T_eff_i >= max(k_lp + 2, 10)
+                X_lp = Matrix{T}(undef, T_eff_i, k_lp)
+                Y_i = Vector{T}(undef, T_eff_i)
+                @inbounds for row in 1:T_eff_i
+                    t = t_start + row - 1
+                    Y_i[row] = y[t + i]
+                    X_lp[row, 1] = one(T)
+                    X_lp[row, 2] = z[t]
+                    for l in 1:lags
+                        X_lp[row, 2 + l] = z[t - l]
+                        X_lp[row, 2 + lags + l] = y[t - l]
+                    end
+                end
+                XtX_inv = try; robust_inv(X_lp' * X_lp); catch; nothing; end
+                if XtX_inv !== nothing
+                    B_lp = XtX_inv * (X_lp' * Y_i)
+                    beta_i = B_lp[2]
+                end
+            end
+            acc += beta_i^2
+            if i >= 1
+                beta_sq_cum[i] = acc
+            end
+        end
+    end
+
+    for h in 1:H
+        f_hat = _scalar_reduced_form_fe(z, y, h, lags)
+        isempty(f_hat) && continue
+        if method == :r2
+            vals[h] = _r2_on_shock_leads(f_hat, z, t_start, h)
+        elseif method == :lp_a
+            num = beta_sq_cum[h] * sigma_z_sq
+            fe_var = var(f_hat)
+            vals[h] = fe_var < eps(T) ? zero(T) : clamp(num / fe_var, zero(T), one(T))
+        else  # :lp_b
+            num = beta_sq_cum[h] * sigma_z_sq
+            vtilde_var = _r2_residual_variance(f_hat, z, t_start, h)
+            denom = num + vtilde_var
+            vals[h] = denom < eps(T) ? zero(T) : clamp(num / denom, zero(T), one(T))
+        end
+    end
+    return vals
+end
+
+"""
+Compute R²-based FEVD for scalar (z, y) pair at horizon h using reduced-form forecast errors
+`f̂_{t+h|t-1}` (excluding contemporaneous `z_t`).
+"""
+function _scalar_lp_fevd_r2(z::Vector{T}, y::Vector{T},
+                              h::Int, lags::Int) where {T}
+    f_hat = _scalar_reduced_form_fe(z, y, h, lags)
+    isempty(f_hat) && return zero(T)
+    return _r2_on_shock_leads(f_hat, z, lags + 1, h)
 end

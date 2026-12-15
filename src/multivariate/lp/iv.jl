@@ -106,6 +106,8 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
                         response_vars::Vector{Int}=collect(1:size(Y, 2)),
                         cov_type::Symbol=:newey_west, bandwidth::Int=0,
                         varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
+    _validate_data(Y, "Y")
+    _validate_data(instruments, "instruments")
     T_obs, n = size(Y)
     n_inst = size(instruments, 2)
 
@@ -116,6 +118,12 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
         rank=n_inst, required_rank=1))
     1 <= shock_var <= n || throw(ArgumentError(
         "estimate_lp_iv: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
+    all(1 .<= response_vars .<= n) || throw(ArgumentError(
+        "estimate_lp_iv: response_vars=$response_vars contains indices outside 1:$n — pass indices within 1:$n."))
+    horizon >= 0 || throw(ArgumentError(
+        "estimate_lp_iv: horizon must be non-negative, got horizon=$horizon — set horizon ≥ 0."))
+    lags >= 0 || throw(ArgumentError(
+        "estimate_lp_iv: lags must be non-negative, got lags=$lags — set lags ≥ 0."))
 
     cov_estimator = create_cov_estimator(cov_type, T; bandwidth=bandwidth)
     n_response = length(response_vars)
@@ -223,7 +231,7 @@ function irf(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T<:A
 
     response_names = model.varnames[model.response_vars]
     shock_name = "$(model.varnames[model.shock_var]) (IV)"
-    cov_type_sym = model.cov_estimator isa NeweyWestEstimator ? :newey_west : :white
+    cov_type_sym = _cov_estimator_symbol(model.cov_estimator)
 
     LPImpulseResponse{T}(irf_data.values, irf_data.ci_lower, irf_data.ci_upper,
                          irf_data.se, model.horizon, response_names, shock_name,
@@ -234,62 +242,159 @@ function irf(model::LPIVModel{T}, horizon::Int; conf_level::Real=DEFAULT_CI_MACR
     _slice_lp_irf(irf(model; conf_level=conf_level), horizon)
 end
 
-"""
-    test_sargan(model::LPIVModel{T}, h::Int) -> NamedTuple
+"""Compute symmetric PSD moment long-run covariance meat `S` for Hansen J-test."""
+function _sargan_moment_meat(G::AbstractMatrix{T}, bw::Int,
+                              est::AbstractCovarianceEstimator) where {T<:AbstractFloat}
+    if est isa WhiteEstimator
+        S = Matrix{T}(G' * G)
+        return (S + S') / 2
+    end
+    k_sym = (est isa NeweyWestEstimator || est isa DriscollKraayEstimator) ? est.kernel : :bartlett
+    S = _hac_meat(Matrix{T}(G), bw, k_sym)
+    S = (S + S') / 2
+    if size(S, 1) > 0 && minimum(eigvals(Hermitian(S))) < zero(T)
+        S = _psd_project(S)
+    end
+    return S
+end
 
-Compute the Sargan–Hansen J-test for overidentifying instrument restrictions at horizon `h`
-after partialling out the included LP control regressors.
+"""Select horizon-aware bandwidth for LP-IV Hansen J-test."""
+function _sargan_bandwidth(u::AbstractVector{T}, est::AbstractCovarianceEstimator, h::Int) where {T<:AbstractFloat}
+    est isa WhiteEstimator && return 0
+    fixed_bw = (est isa NeweyWestEstimator || est isa DriscollKraayEstimator) ? est.bandwidth : 0
+    if fixed_bw > 0
+        return fixed_bw
+    end
+    auto_bw = optimal_bandwidth_andrews(u)
+    return h > 0 ? max(auto_bw, h + 1) : auto_bw
+end
+
+"""
+    test_sargan(model::LPIVModel{T}, h::Int; response::Union{Nothing,Int}=nothing) -> NamedTuple
+
+Compute the heteroskedasticity- and autocorrelation-robust Hansen (1982) / Sargan–Hansen
+overidentification J-test (`H_0: E[Z_t u_{t+h}] = 0`) at horizon `h` after partialling out
+the included LP control regressors.
+
+When `response === nothing`, computes the joint system 2-step efficient Hansen J-statistic
+across all non-degenerate response equations (`df = m * (q_eff - 1)`), properly accounting
+for cross-equation covariance, heteroskedasticity, and `MA(h - 1)` serial correlation
+(never averaging per-equation `J` statistics against single-equation `χ²(q - 1)`). Individual
+per-equation Hansen J-statistics (`df = q_eff - 1`) are returned in `per_equation`.
 
 # Arguments
 - `model::LPIVModel{T}`: Estimated LP-IV model with more than one excluded instrument.
 - `h::Int`: Target forecast horizon (`0 <= h <= model.horizon`).
 
+# Keyword Arguments
+- `response::Union{Nothing,Int}=nothing`: Optional index into `1:length(model.response_vars)`
+  to test a single response equation (`df = q_eff - 1`).
+
 # Returns
-- `NamedTuple`: `(J_stat, p_value, df, valid)` containing the overidentification test statistic, p-value, degrees of freedom, and validity flag.
+- `NamedTuple`: `(J_stat, p_value, df, valid, per_equation)`.
 """
-function test_sargan(model::LPIVModel{T}, h::Int) where {T<:AbstractFloat}
+function test_sargan(model::LPIVModel{T}, h::Int;
+                     response::Union{Nothing,Int}=nothing) where {T<:AbstractFloat}
+    (0 <= h <= model.horizon) || throw(ArgumentError(
+        "test_sargan: horizon h=$h is out of bounds for model horizon H=$(model.horizon) — choose h in 0:$(model.horizon)."))
     n_inst = n_instruments(model)
-    n_inst <= 1 && return (J_stat=T(NaN), p_value=T(NaN), df=0, valid=false)
+    n_inst <= 1 && return (J_stat=T(NaN), p_value=T(NaN), df=0, valid=false,
+                           per_equation=NamedTuple[])
 
     U_h = model.residuals[h + 1]
     n_resp = size(U_h, 2)
     T_h = model.T_eff[h + 1]
 
+    if response !== nothing
+        (1 <= response <= n_resp) || throw(ArgumentError(
+            "test_sargan: response=$response is out of bounds for $n_resp response variables — choose an index in 1:$n_resp."))
+    end
+
     t_start, t_end = compute_horizon_bounds(size(model.Y, 1), h, model.lags)
     Z = model.instruments[t_start:t_end, :]
+    Y_h = build_response_matrix(model.Y, h, t_start, t_end, model.response_vars)
+    endog = T[model.Y[t, model.shock_var] for t in t_start:t_end]
 
-    # Frisch-Waugh: partial the included exogenous regressors W = [intercept, lagged Y]
-    # out of the instruments before forming the Sargan J. The 2SLS residuals are already
-    # orthogonal to W, so leaving Z un-residualized lets the part of Z spanned by W inflate
-    # the statistic. Z̃ = M_W Z uses the SAME controls the second stage conditions on.
+    # Frisch-Waugh: partial included exogenous controls W = [intercept, lagged Y] out of Z, x, Y
     nvar = size(model.Y, 2)
-    W = ones(T, size(Z, 1), 1 + nvar * model.lags)
-    build_control_columns!(W, model.Y, t_start, t_end, model.lags, 2)
-    Ztil = Z .- W * (robust_inv(W' * W) * (W' * Z))
+    W = ones(T, T_h, 1 + nvar * model.lags)
+    if model.lags > 0
+        build_control_columns!(W, model.Y, t_start, t_end, model.lags, 2)
+    end
+    WtW_inv = robust_inv(W' * W)
+    Ztil = Z .- W * (WtW_inv * (W' * Z))
+    xtil = endog .- W * (WtW_inv * (W' * endog))
+    Ytil = Y_h .- W * (WtW_inv * (W' * Y_h))
+
+    # Orthonormal basis for excluded instruments M_W Z (handles collinear / dropped instruments)
+    sv = svd(Ztil)
+    sv_tol = maximum(sv.S; init=zero(T)) * T_h * eps(T)
+    q_eff = count(>(sv_tol), sv.S)
+    q_eff <= 1 && return (J_stat=T(NaN), p_value=T(NaN), df=0, valid=false,
+                          per_equation=NamedTuple[])
+    Zb = Matrix{T}(sv.U[:, 1:q_eff])
 
     sigma2 = [sum(abs2, @view U_h[:, eq]) / T_h for eq in 1:n_resp]
-
-    # Drop equations whose residual carries no variance. At h = 0 the shock
-    # variable's own response is a regression of a series on ITSELF, so it fits
-    # exactly and σ̂² is numerically zero (3.5e-31 in a T=300 sample). Since
-    # J = (Z̃'u)'(Z̃'Z̃)⁻¹(Z̃'u)/σ̂², that equation contributes an astronomical term
-    # to the average and the over-identification test rejects valid instruments —
-    # measured at 55 of 60 seeds before this guard, against a nominal 0.6, while
-    # horizons ≥ 1 were correctly sized. The threshold is relative to the largest
-    # residual variance at this horizon, so it is scale-free.
     scale = maximum(sigma2)
-    keep = findall(s -> s > sqrt(eps(T)) * scale, sigma2)
-    isempty(keep) && return (J_stat=T(NaN), p_value=T(NaN), df=0, valid=false)
 
-    ZtZ_inv = robust_inv(Ztil' * Ztil)
-    J_stats = [begin
-        Zu = Ztil' * @view U_h[:, eq]
-        # Sargan J = (Z̃'u)'(Z̃'Z̃)⁻¹(Z̃'u)/σ̂², σ̂² = u'u/T_h. σ̂² already carries the sample
-        # size in its denominator; do NOT multiply by T_h again (audit R-02 / #112).
-        (Zu' * ZtZ_inv * Zu) / sigma2[eq]
-    end for eq in keep]
+    # Drop equations whose residual carries no variance (e.g. h = 0 own-shock identity).
+    cand = response === nothing ? collect(1:n_resp) : [response]
+    keep = filter(eq -> sigma2[eq] > sqrt(eps(T)) * max(scale, eps(T)), cand)
+    isempty(keep) && return (J_stat=T(NaN), p_value=T(NaN), df=0, valid=false,
+                             per_equation=NamedTuple[])
 
-    J_avg = mean(J_stats)
-    df = n_inst - 1
-    (J_stat=J_avg, p_value=1 - cdf(Chisq(df), J_avg), df=df, valid=true)
+    dx = Zb' * xtil  # q_eff-vector: moment Jacobian wrt scalar shock slope β
+    df_eq = q_eff - 1
+    per_eq = NamedTuple[]
+    bws = Int[]
+
+    for eq in keep
+        u1 = @view U_h[:, eq]
+        bw_eq = _sargan_bandwidth(u1, model.cov_estimator, h)
+        push!(bws, bw_eq)
+        G_eq = Zb .* u1
+        S_eq = _sargan_moment_meat(G_eq, bw_eq, model.cov_estimator)
+        W_eq = robust_inv(Symmetric(S_eq))
+        cy = Zb' * @view(Ytil[:, eq])
+        denom = dot(dx, W_eq * dx)
+        beta_gmm = abs(denom) > eps(T) ? dot(dx, W_eq * cy) / denom : model.B[h + 1][2, eq]
+        m_eq = cy .- beta_gmm .* dx
+        J_eq = max(T(dot(m_eq, W_eq * m_eq)), zero(T))
+        p_eq = T(ccdf(Chisq(df_eq), Float64(J_eq)))
+        push!(per_eq, (response=model.response_vars[eq], J_stat=J_eq, p_value=p_eq, df=df_eq))
+    end
+
+    m_eqs = length(keep)
+    if m_eqs == 1
+        r1 = per_eq[1]
+        return (J_stat=r1.J_stat, p_value=r1.p_value, df=r1.df, valid=true, per_equation=per_eq)
+    end
+
+    # Joint system 2-step efficient Hansen J across all m_eqs non-degenerate equations:
+    # stacks moments g_t = [Zb_t u_{t,eq1}; ...; Zb_t u_{t,eqm}] ∈ R^{m*q_eff} so cross-equation
+    # residual correlation, heteroskedasticity, and MA(h-1) autocorrelation are all handled.
+    G_sys = Matrix{T}(undef, T_h, m_eqs * q_eff)
+    D = zeros(T, m_eqs * q_eff, m_eqs)
+    c_sys = Vector{T}(undef, m_eqs * q_eff)
+    @inbounds for (r, eq) in enumerate(keep)
+        cols = ((r - 1) * q_eff + 1):(r * q_eff)
+        u1 = @view U_h[:, eq]
+        for qj in 1:q_eff, i in 1:T_h
+            G_sys[i, (r - 1) * q_eff + qj] = Zb[i, qj] * u1[i]
+        end
+        D[cols, r] .= dx
+        c_sys[cols] .= Zb' * @view(Ytil[:, eq])
+    end
+
+    bw_sys = maximum(bws)
+    S_sys = _sargan_moment_meat(G_sys, bw_sys, model.cov_estimator)
+    W_sys = robust_inv(Symmetric(S_sys))
+    DtWD = D' * W_sys * D
+    beta_sys = robust_inv(Symmetric((DtWD + DtWD') / 2)) * (D' * W_sys * c_sys)
+    m_sys = c_sys .- D * beta_sys
+    J_sys = max(T(dot(m_sys, W_sys * m_sys)), zero(T))
+    df_sys = m_eqs * df_eq
+    p_sys = T(ccdf(Chisq(df_sys), Float64(J_sys)))
+
+    (J_stat=J_sys, p_value=p_sys, df=df_sys, valid=true, per_equation=per_eq)
 end

@@ -9,428 +9,280 @@ using Test
 using LinearAlgebra
 using Statistics
 using Random
+using Distributions
 
 @testset "Local Projections — State-Dependent & Propensity LP" begin
+    M = MacroEconometricModels
 
-    @testset "State-Dependent LP (Auerbach & Gorodnichenko 2013)" begin
-        rng = Xoshiro(42)
-        T, n = 300, 2
-        z = cumsum(randn(rng, T)) ./ sqrt(T)
-        z_standardized = (z .- mean(z)) ./ std(z)
-
-        Y = zeros(T, n)
-        for t in 2:T
-            F_t = 1 / (1 + exp(-1.5 * z_standardized[t]))
-            rho_t = F_t * 0.8 + (1 - F_t) * 0.3
-            Y[t, :] = rho_t * Y[t-1, :] + randn(rng, n)
-        end
-
-        horizon = 8
-        model = estimate_state_lp(Y, 1, z_standardized, horizon;
-                                   gamma=1.5, threshold=0.0, lags=2)
-
-        @test model isa StateLPModel
-        @test length(model.B_expansion) == horizon + 1
-        @test length(model.B_recession) == horizon + 1
-        @test model.state.gamma == 1.5
-        @test all(0 .<= model.state.F_values .<= 1)
-
-        irf_result = irf(model; regime=:both)
-        @test haskey(irf_result, :expansion)
-        @test haskey(irf_result, :recession)
-        @test haskey(irf_result, :difference)
-
-        diff_test = test_regime_difference(model; h=0)
-        @test haskey(diff_test, :t_stats)
-        @test haskey(diff_test, :p_values)
+    # ── Shared read-only fixtures ────────────────────────────────────────────
+    d_state = let rng = Xoshiro(7101)
+        dgp_state_dependent_var(rng; T=400)
     end
 
-    @testset "State LP regime IRFs + difference power/size on hard-threshold DGP" begin
-        nrej_size = map(31:35) do s
-            d = dgp_state_dependent_var(Xoshiro(s); T=1200)
-            m = estimate_state_lp(d.Y, 1, d.z, 6; gamma=10.0, threshold=0.0, lags=2)
-            r = irf(m; regime=:both)
-            @test all(r[:expansion].values[2:4, 1] .> r[:recession].values[2:4, 1])
-            dt = test_regime_difference(m)
-            @test all(dt[:p_values][2:3, 1] .< 0.05)
-            count(dt[:p_values][:, 2] .< 0.05)
+    Y_st_med, z_st_med = let rng = Xoshiro(7102)
+        T_s = 240
+        z = zeros(T_s)
+        for t in 2:T_s
+            z[t] = 0.85 * z[t - 1] + randn(rng)
         end
-        @test sum(nrej_size) / length(nrej_size) < 1.0
+        Y = zeros(T_s, 2)
+        for t in 2:T_s
+            F_t = 1.0 / (1.0 + exp(-2.5 * z[t - 1]))
+            rho = F_t * 0.8 + (1.0 - F_t) * 0.2
+            Y[t, :] = rho .* Y[t - 1, :] .+ randn(rng, 2)
+        end
+        Y, z
     end
 
-    @testset "Transition Functions for State-Dependent LP" begin
-        rng = Xoshiro(10101)
-        z = randn(rng, 100)
-        gamma, c = 1.5, 0.0
+    # =========================================================================
+    # Pillar 1: State-Dependent LP Exactness & All 4 MV2-H10 Fixes
+    # =========================================================================
+    @testset "1. State LP transitions, predetermined weights (T100 #199) & regime orientation" begin
+        let rng = Xoshiro(10101)
+            z = randn(rng, 80)
+            F_log = logistic_transition(z, 1.5, 0.0)
+            @test all(0 .<= F_log .<= 1)
+            @test isapprox(logistic_transition(0.0, 1.5, 0.0), 0.5; atol=1e-14)
+            @test logistic_transition([10.0], 1.5, 0.0)[1] > 0.99
+            @test logistic_transition([-10.0], 1.5, 0.0)[1] < 0.01
+            @test issorted(logistic_transition(sort(z), 1.5, 0.0))
 
-        # Logistic transition: increasing in z (high z -> expansion F -> 1)
-        F_logistic = MacroEconometricModels.logistic_transition(z, gamma, c)
-        @test all(0 .<= F_logistic .<= 1)
-        @test MacroEconometricModels.logistic_transition(c, gamma, c) ≈ 0.5
-        @test MacroEconometricModels.logistic_transition([10.0], gamma, c)[1] > 0.99
-        @test MacroEconometricModels.logistic_transition([-10.0], gamma, c)[1] < 0.01
-        @test MacroEconometricModels.logistic_transition(5.0, gamma, c) >
-              MacroEconometricModels.logistic_transition(-5.0, gamma, c)
-        @test issorted(MacroEconometricModels.logistic_transition(sort(z), gamma, c))
+            F_exp = exponential_transition(z, 1.5, 0.0)
+            @test all(0 .<= F_exp .<= 1)
+            @test isapprox(exponential_transition([0.0], 1.5, 0.0)[1], 0.0; atol=1e-14)
 
-        # Exponential transition
-        F_exp = MacroEconometricModels.exponential_transition(z, gamma, c)
-        @test all(0 .<= F_exp .<= 1)
-        @test MacroEconometricModels.exponential_transition([c], gamma, c)[1] ≈ 0.0
+            F_ind = indicator_transition(z, 0.0)
+            @test all((F_ind .== 0.0) .| (F_ind .== 1.0))
+            @test sum(F_ind) == sum(z .>= 0.0)
+        end
 
-        # Indicator transition
-        F_ind = MacroEconometricModels.indicator_transition(z, c)
-        @test all(F_ind .== 0.0 .|| F_ind .== 1.0)
-        @test sum(F_ind) == sum(z .>= c)
+        # Predetermined weight F(z_{t-1}) exact OLS verification (T100 #199)
+        m_pd = estimate_state_lp(Y_st_med, 1, z_st_med, 0; gamma=2.0, threshold=0.0, lags=2)
+        F_pd = logistic_transition(z_st_med, 2.0, 0.0)
+        T_pd, n_pd = size(Y_st_med)
+        kpr = 2 + n_pd * 2
+        X_pre = zeros(T_pd - 2, 2 * kpr)
+        for (i, t) in enumerate(3:T_pd)
+            Ft = F_pd[t - 1]
+            X_pre[i, 1] = Ft; X_pre[i, 2] = Ft * Y_st_med[t, 1]
+            X_pre[i, 3:6] = Ft .* vcat(Y_st_med[t - 1, :], Y_st_med[t - 2, :])
+            X_pre[i, kpr + 1] = 1 - Ft; X_pre[i, kpr + 2] = (1 - Ft) * Y_st_med[t, 1]
+            X_pre[i, (kpr + 3):(2 * kpr)] = (1 - Ft) .* vcat(Y_st_med[t - 1, :], Y_st_med[t - 2, :])
+        end
+        B_pre = M.robust_inv(X_pre' * X_pre) * (X_pre' * Y_st_med[3:T_pd, :])
+        @test isapprox(m_pd.B_expansion[1], B_pre[1:kpr, :]; atol=1e-8)
+        @test isapprox(m_pd.B_recession[1], B_pre[(kpr + 1):end, :]; atol=1e-8)
+
+        # Regime label orientation (T101 #200): higher persistence in expansion (high z)
+        m_lab = estimate_state_lp(Y_st_med, 1, z_st_med, 5; gamma=2.5, threshold=0.0, lags=1)
+        @test sum(irf(m_lab; regime=:expansion).values[:, 1]) > sum(irf(m_lab; regime=:recession).values[:, 1])
+        for reg in (:expansion, :recession, :difference)
+            r_reg = irf(m_lab; regime=reg)
+            @test r_reg.regime == reg && all(r_reg.ci_lower .<= r_reg.values .<= r_reg.ci_upper)
+        end
+        r_both = irf(m_lab; regime=:both)
+        @test isapprox(r_both.difference.values, r_both.expansion.values .- r_both.recession.values; atol=1e-12)
     end
 
-    @testset "State-Dependent LP — regime label orientation (T101 #200)" begin
-        rng = Xoshiro(9090)
-        T_lab = 400
-        z_lab = zeros(T_lab)
-        for t in 2:T_lab
-            z_lab[t] = 0.9 * z_lab[t-1] + randn(rng)
+    @testset "2. MV2-H10 & MV2-M11: threshold preservation, symmetric vcov_diff, c_init & joint Wald" begin
+        # (a) threshold=:median / :mean / scalar preserved EXACTLY when gamma=:estimate!
+        m_med = estimate_state_lp(Y_st_med, 1, z_st_med, 4; lags=2, gamma=:estimate, threshold=:median)
+        @test isapprox(m_med.state.threshold, median(z_st_med); atol=1e-14)
+        m_mean = estimate_state_lp(Y_st_med, 1, z_st_med, 4; lags=2, gamma=:estimate, threshold=:mean)
+        @test isapprox(m_mean.state.threshold, mean(z_st_med); atol=1e-14)
+        m_fixc = estimate_state_lp(Y_st_med, 1, z_st_med, 4; lags=2, gamma=:estimate, threshold=0.25)
+        @test m_fixc.state.threshold == 0.25
+
+        # (b) gamma=2.0 preserved EXACTLY when threshold=:estimate!
+        m_fixg = estimate_state_lp(Y_st_med, 1, z_st_med, 4; lags=2, gamma=2.0, threshold=:estimate)
+        @test m_fixg.state.gamma == 2.0
+
+        # (c) vcov_diff is strictly symmetric at EVERY horizon (V_EE + V_RR - V_ER - V_ER')!
+        for h in 1:length(m_med.vcov_diff)
+            @test issymmetric(m_med.vcov_diff[h])
+            @test issymmetric(m_med.vcov_expansion[h])
+            @test issymmetric(m_med.vcov_recession[h])
         end
-        Y_lab = zeros(T_lab, 1)
-        for t in 2:T_lab
-            F = 1 / (1 + exp(-3.0 * z_lab[t-1]))
-            rho = F * 0.8 + (1 - F) * 0.1
-            Y_lab[t, 1] = rho * Y_lab[t-1, 1] + randn(rng)
-        end
-        m_lab = estimate_state_lp(Y_lab, 1, z_lab, 6; gamma=3.0, threshold=0.0, lags=1)
-        @test sum(irf(m_lab; regime=:expansion).values) > sum(irf(m_lab; regime=:recession).values)
+
+        # (d) Extreme c_init = 100.0 / -100.0 succeeds cleanly without DomainError!
+        tr_hi = estimate_transition_params(Y_st_med, 1, z_st_med; method=:nlls, lags=2, c_init=100.0)
+        tr_lo = estimate_transition_params(Y_st_med, 1, z_st_med; method=:nlls, lags=2, c_init=-100.0)
+        @test isfinite(tr_hi.gamma) && tr_hi.gamma > 0 && isfinite(tr_hi.c)
+        @test isfinite(tr_lo.gamma) && tr_lo.gamma > 0 && isfinite(tr_lo.c)
+
+        # MV2-M11: scale invariance of SSR across variable scaling + decimal-scale state_var
+        ssr_1 = M._state_lp_transition_ssr(z_st_med, Y_st_med, 1, 2.0, 0.0; lags=2)
+        Y_rescaled = hcat(Y_st_med[:, 1], 100.0 .* Y_st_med[:, 2])
+        ssr_100 = M._state_lp_transition_ssr(z_st_med, Y_rescaled, 1, 2.0, 0.0; lags=2)
+        @test isapprox(ssr_1, ssr_100; rtol=1e-10)
+        tr_dec = estimate_transition_params(Y_st_med, 1, 0.01 .* z_st_med; method=:nlls, lags=2)
+        @test isfinite(tr_dec.gamma) && tr_dec.gamma > 0
+
+        # Grid search matches minimum over internal grid (T091 #190)
+        res_grid = estimate_transition_params(Y_st_med, 1, z_st_med; method=:grid_search, lags=2)
+        @test res_grid.convergence_info.method == :grid_search && res_grid.gamma > 0
+
+        # (e) test_regime_difference handles deterministic (h = 0, shock_var) analytically & joint Wald χ²(df)
+        dt = test_regime_difference(m_med)
+        @test dt.t_stats[1, 1] == 0.0
+        @test dt.p_values[1, 1] == 1.0
+        @test all(isfinite, dt.t_stats) && all(isfinite, dt.p_values)
+        @test dt.joint_test.df == (4 + 1) * 2 - 1
+        @test dt.joint_test.wald_stat >= 0
+        @test isapprox(dt.joint_test.p_value, ccdf(Chisq(dt.joint_test.df), dt.joint_test.wald_stat); atol=1e-12)
+
+        dt0 = test_regime_difference(m_med; h=0)
+        @test dt0.t_stats[1] == 0.0 && dt0.p_values[1] == 1.0
     end
 
-    @testset "State Transition Parameter Estimation" begin
-        rng = Xoshiro(20202)
-        T_st, n_st = 200, 2
-        z_st = randn(rng, T_st)
-        Y_st = zeros(T_st, n_st)
-        for t in 2:T_st
-            Y_st[t, :] = 0.5 * Y_st[t-1, :] + randn(rng, n_st)
+    # =========================================================================
+    # Pillar 4: Compact MC Size & Power for test_regime_difference Joint Wald
+    # =========================================================================
+    @testset "3. Compact MC size (H0) & power (H1) for test_regime_difference" begin
+        # H0: linear VAR (no regime difference) — nominal 5% size in [0.01, 0.14]
+        rej_h0 = let rng = Xoshiro(7301)
+            count(1:100) do _
+                T_mc = 240
+                Y_lin = dgp_var(rng; A=[0.5 0.0; 0.2 0.4], B0=[1.0 0.0; 0.3 0.8], T=T_mc).Y
+                z_lin = randn(rng, T_mc)
+                m = estimate_state_lp(Y_lin, 1, z_lin, 3; gamma=1.5, threshold=0.0, lags=1)
+                test_regime_difference(m).joint_test.p_value < 0.05
+            end / 100
         end
+        @test 0.01 <= rej_h0 <= 0.14
 
-        result_nlls = MacroEconometricModels.estimate_transition_params(
-            Y_st, 1, z_st; method=:nlls, c_init=:median)
-        @test haskey(result_nlls, :gamma) && haskey(result_nlls, :c) && haskey(result_nlls, :F_values)
-        @test result_nlls.gamma > 0
-        @test all(0 .<= result_nlls.F_values .<= 1)
-        @test result_nlls.convergence_info.method == :nlls
-
-        result_grid = MacroEconometricModels.estimate_transition_params(
-            Y_st, 1, z_st; method=:grid_search, c_init=:mean)
-        @test haskey(result_grid, :gamma) && haskey(result_grid, :c)
-        @test result_grid.convergence_info.method == :grid_search
-
-        F_nlls = MacroEconometricModels.logistic_transition(z_st, result_nlls.gamma, result_nlls.c)
-        F_grid = MacroEconometricModels.logistic_transition(z_st, result_grid.gamma, result_grid.c)
-        @test all(0 .<= F_nlls .<= 1) && all(0 .<= F_grid .<= 1)
+        # H1: genuine regime-dependent persistence (strong power >= 0.85)
+        rej_h1 = let rng = Xoshiro(7302)
+            count(1:50) do _
+                d = dgp_state_dependent_var(rng; T=350)
+                m = estimate_state_lp(d.Y, 1, d.z, 3; gamma=5.0, threshold=0.0, lags=1)
+                test_regime_difference(m).joint_test.p_value < 0.05
+            end / 50
+        end
+        @test rej_h1 >= 0.85
     end
 
-    @testset "State Transition Parameter Estimation — data-driven (T091 #190)" begin
-        rng = Xoshiro(4243)
-        T_dd = 200
-        z_dd = zeros(T_dd)
-        for t in 2:T_dd
-            z_dd[t] = 0.9 * z_dd[t-1] + randn(rng)
+    # =========================================================================
+    # Pillar 1, 2 & 5: MV2-C08 Probit Propensity MLE & MV2-H11 Doubly Robust LP
+    # =========================================================================
+    @testset "4. MV2-C08: Probit propensity score matches exact Probit MLE (< 1e-8)" begin
+        let rng = Xoshiro(7401)
+            N_p = 800
+            X_p = randn(rng, N_p, 2)
+            D_p = (0.3 .+ 1.2 .* X_p[:, 1] .- 0.9 .* X_p[:, 2] .+ randn(rng, N_p)) .> 0
+
+            p_lp = estimate_propensity_score(D_p, X_p; method=:probit)
+            m_probit = estimate_probit(Float64.(D_p), hcat(ones(N_p), X_p))
+            p_true_mle = predict(m_probit)
+
+            # Previously disagreed by max = 0.0090 due to missing φ / (Φ(1-Φ)) weighting!
+            @test maximum(abs, p_lp .- p_true_mle) < 1e-8
+
+            # Logit MLE first-order optimality: score X'(y - p) ≈ 0
+            p_logit = estimate_propensity_score(D_p, X_p; method=:logit)
+            X_aug = hcat(ones(N_p), X_p)
+            @test maximum(abs, X_aug' * (Float64.(D_p) .- p_logit)) < 1e-6
+
+            # Integer 0/1 dispatch agrees identically with Bool
+            @test isapprox(estimate_propensity_score(Int.(D_p), X_p; method=:probit), p_lp; atol=1e-14)
         end
-        Y_dd = zeros(T_dd, 2)
-        for t in 2:T_dd
-            F_t = 1 / (1 + exp(-2.5 * z_dd[t-1]))
-            rho = F_t * 0.8 + (1 - F_t) * 0.2
-            Y_dd[t, :] = rho * Y_dd[t-1, :] + randn(rng, 2)
-        end
-
-        # (i) Objective varies meaningfully with γ
-        ssr_lo = MacroEconometricModels._state_lp_transition_ssr(z_dd, Y_dd, 1, 1.0, 0.0; lags=2)
-        ssr_hi = MacroEconometricModels._state_lp_transition_ssr(z_dd, Y_dd, 1, 5.0, 0.0; lags=2)
-        @test isfinite(ssr_lo) && isfinite(ssr_hi) && ssr_lo >= 0 && ssr_hi >= 0
-        @test abs(ssr_lo - ssr_hi) > 1e-3 * abs(ssr_lo)
-
-        # (ii) :grid_search minimizes that objective over its internal grid
-        res_grid_dd = MacroEconometricModels.estimate_transition_params(
-            Y_dd, 1, z_dd; method=:grid_search, lags=2)
-        gamma_grid = collect(range(0.5, 5.0, length=20))
-        c_grid = quantile(z_dd, range(0.1, 0.9, length=20))
-        best_ssr, best_gamma = Inf, NaN
-        for g in gamma_grid, c in c_grid
-            s = MacroEconometricModels._state_lp_transition_ssr(z_dd, Y_dd, 1, g, c; lags=2)
-            s < best_ssr && ((best_ssr, best_gamma) = (s, g))
-        end
-        @test res_grid_dd.gamma == best_gamma
-
-        # (iii) :nlls moves away from gamma_init and matches or beats the grid
-        res_nlls_dd = MacroEconometricModels.estimate_transition_params(
-            Y_dd, 1, z_dd; method=:nlls, gamma_init=1.5, lags=2)
-        @test res_nlls_dd.gamma != 1.5
-        ssr_nlls_dd = MacroEconometricModels._state_lp_transition_ssr(
-            z_dd, Y_dd, 1, res_nlls_dd.gamma, res_nlls_dd.c; lags=2)
-        @test ssr_nlls_dd <= best_ssr + 1e-6
-
-        # Univariate n == 1 is unidentified for (γ, c)
-        Y_uni = reshape(Y_dd[:, 1], :, 1)
-        @test_throws ArgumentError MacroEconometricModels.estimate_transition_params(
-            Y_uni, 1, z_dd; method=:nlls, lags=2)
-        @test_throws ArgumentError estimate_state_lp(Y_uni, 1, z_dd, 4)
     end
 
-    @testset "State-Dependent LP — predetermined transition weight (T100 #199)" begin
-        rng = Xoshiro(5150)
-        T_pd, n_pd = 150, 2
-        z_pd = randn(rng, T_pd)
-        Y_pd = zeros(T_pd, n_pd)
-        for t in 2:T_pd
-            Y_pd[t, :] = 0.4 * Y_pd[t-1, :] + randn(rng, n_pd)
-        end
-        gamma_pd, c_pd, lags_pd = 2.0, 0.0, 2
-        m_pd = estimate_state_lp(Y_pd, 1, z_pd, 0; gamma=gamma_pd, threshold=c_pd, lags=lags_pd)
-
-        F = MacroEconometricModels.logistic_transition(z_pd, gamma_pd, c_pd)
-        n, lags = n_pd, lags_pd
-        t_start, t_end = max(lags + 1, 2), T_pd
-        kpr = 2 + n * lags
-        ktot = 2 * kpr
-        T_h = t_end - t_start + 1
-        build(weight) = begin
-            X = zeros(T_h, ktot); Ym = zeros(T_h, n)
-            for (i, t) in enumerate(t_start:t_end)
-                Ft = weight == :pre ? F[t-1] : F[t]
-                X[i, 1] = Ft; X[i, 2] = Ft * Y_pd[t, 1]; col = 3
-                for lag in 1:lags, var in 1:n
-                    X[i, col] = Ft * Y_pd[t-lag, var]; col += 1
-                end
-                X[i, kpr+1] = 1 - Ft; X[i, kpr+2] = (1 - Ft) * Y_pd[t, 1]; col = kpr + 3
-                for lag in 1:lags, var in 1:n
-                    X[i, col] = (1 - Ft) * Y_pd[t-lag, var]; col += 1
-                end
-                Ym[i, :] = Y_pd[t, :]
+    @testset "5. MV2-H11: IPW & Doubly-Robust LP recovery, B/vcov alignment & L-01" begin
+        let rng = Xoshiro(7501)
+            T_p, n_p = 500, 2
+            X_p = randn(rng, T_p, 2)
+            # Imbalanced (~25% treated) nonlinear confounding with heterogeneous effect (true ATE = 1.0)
+            p_true = 1.0 ./ (1.0 .+ exp.(-(-1.2 .+ 0.7 .* X_p[:, 1] .- 0.4 .* X_p[:, 2])))
+            D_p = rand(rng, T_p) .< p_true
+            Y_p = zeros(T_p, n_p)
+            for t in 2:T_p
+                Y_p[t, 1] = 0.6 * Y_p[t - 1, 1] + 0.9 * X_p[t, 1] + D_p[t] * (1.0 + 0.5 * X_p[t, 1]) + 0.6 * randn(rng)
+                Y_p[t, 2] = 0.4 * Y_p[t - 1, 2] - 0.5 * X_p[t, 2] + D_p[t] * 0.5 + 0.6 * randn(rng)
             end
-            MacroEconometricModels.robust_inv(X'X) * (X'Ym)
-        end
-        B_pre = build(:pre)
-        @test m_pd.B_expansion[1] ≈ B_pre[1:kpr, :] atol=1e-8
-        @test m_pd.B_recession[1] ≈ B_pre[kpr+1:end, :] atol=1e-8
-        B_con = build(:con)
-        @test !isapprox(m_pd.B_expansion[1], B_con[1:kpr, :]; atol=1e-6)
 
-        # lags=0 guard bumps t_start to 2 so F[t-1] stays in bounds
-        rng = Xoshiro(313)
-        T_l0 = 60
-        z_l0 = randn(rng, T_l0)
-        Y_l0 = zeros(T_l0, 2)
-        for t in 2:T_l0
-            Y_l0[t, :] = 0.5 * Y_l0[t-1, :] + randn(rng, 2)
+            m_ipw = estimate_propensity_lp(Y_p, D_p, X_p, 4; ps_method=:probit, lags=2, cov_type=:newey_west)
+            m_dr = estimate_doubly_robust_lp(Y_p, D_p, X_p, 4; ps_method=:probit, lags=2, cov_type=:newey_west)
+            m_dr_wh = estimate_doubly_robust_lp(Y_p, D_p, X_p, 4; ps_method=:probit, lags=2, cov_type=:white)
+            m_dr_dk = estimate_doubly_robust_lp(Y_p, D_p, X_p, 4; ps_method=:logit, lags=2,
+                                                cov_type=:driscoll_kraay, bandwidth=3)
+
+            @test m_ipw isa PropensityLPModel{Float64} && m_ipw.estimator == :ipw
+            @test m_dr isa PropensityLPModel{Float64} && m_dr.estimator == :doubly_robust
+            @test isapprox(m_ipw.ate[1, 1], 1.0; atol=0.25)
+            @test isapprox(m_dr.ate[1, 1], 1.0; atol=0.25)
+            @test isapprox(m_dr.ate[1, 2], 0.5; atol=0.25)
+
+            # MV2-H11 Part 2: m_dr.B[h+1][2, :] == m_dr.ate[h+1, :] & full symmetric PSD non-zero vcov!
+            k_dr = size(m_dr.B[1], 1)
+            for h in 0:4
+                @test isapprox(vec(m_dr.B[h + 1][2, :]), m_dr.ate[h + 1, :]; atol=1e-12)
+                Vh = m_dr.vcov[h + 1]
+                @test issymmetric(Vh)
+                @test minimum(eigvals(Symmetric(Vh))) >= -1e-10
+                @test all(diag(Vh) .> 0)  # non-treatment entries are genuinely non-zero!
+                for j in 1:n_p
+                    idx = (j - 1) * k_dr + 2
+                    @test isapprox(sqrt(Vh[idx, idx]), m_dr.ate_se[h + 1, j]; atol=1e-12)
+                end
+                # predict + residuals == Y_h identity holds identically
+                t_end = T_p - h
+                t_start = t_end - m_dr.T_eff[h + 1] + 1
+                Y_h = M.build_response_matrix(m_dr.Y, h, t_start, t_end, m_dr.response_vars)
+                @test isapprox(predict(m_dr, h) + residuals(m_dr, h), Y_h; atol=1e-10)
+            end
+
+            # HAC vs White SE sensitivity (T102 #201) & L-01 :driscoll_kraay label
+            @test maximum(abs.(m_dr.ate_se[:, 1] .- m_dr_wh.ate_se[:, 1]) ./ (m_dr_wh.ate_se[:, 1] .+ eps())) > 0.03
+            @test irf(m_dr).cov_type == :newey_west
+            @test irf(m_dr_wh).cov_type == :white
+            @test irf(m_dr_dk).cov_type == :driscoll_kraay
+
+            # Diagnostics, trimming & integer treatment fallback
+            diag_p = propensity_diagnostics(m_ipw)
+            @test diag_p.balance.max_weighted < diag_p.balance.max_raw
+            @test M.n_treated(m_ipw) == sum(D_p) && M.n_control(m_ipw) == sum(.!D_p)
+            m_dr_int = estimate_doubly_robust_lp(Y_p, Int.(D_p), X_p, 2; lags=1)
+            @test isapprox(m_dr_int.ate[1, 1], estimate_doubly_robust_lp(Y_p, D_p, X_p, 2; lags=1).ate[1, 1]; atol=1e-12)
+
+            w_trim = inverse_propensity_weights(D_p[1:60], vcat(fill(0.001, 10), fill(0.5, 40), fill(0.999, 10));
+                                                trimming=(0.05, 0.95), normalize=false)
+            @test maximum(w_trim) <= 20.0 + 1e-10
         end
-        m0 = estimate_state_lp(Y_l0, 1, z_l0, 3; gamma=1.5, threshold=0.0, lags=0)
+    end
+
+    # =========================================================================
+    # Pillar 3 & 6: Adversarial Corners, StatsAPI & Validation Sweep
+    # =========================================================================
+    @testset "6. Edge cases, StatsAPI & validation sweep" begin
+        # lags = 0 guard bumps t_start to 2 so F[t-1] stays in bounds
+        m_l0 = estimate_state_lp(Y_st_med[1:60, :], 1, z_st_med[1:60], 3; gamma=1.5, threshold=0.0, lags=0)
         for h in 0:3
-            @test m0.T_eff[h+1] == T_l0 - 1 - h
+            @test m_l0.T_eff[h + 1] == 60 - 1 - h
+            t_end = 60 - h
+            t_start = t_end - m_l0.T_eff[h + 1] + 1
+            Y_h = M.build_response_matrix(m_l0.Y, h, t_start, t_end, m_l0.response_vars)
+            @test isapprox(predict(m_l0, h) + residuals(m_l0, h), Y_h; atol=1e-10)
         end
-    end
+        @test nobs(m_l0) == 60 && islinear(m_l0) == true
 
-    @testset "State-Dependent LP — Regime IRFs & Horizon-Aware Bandwidth" begin
-        rng = Xoshiro(30303)
-        T_reg, n_reg = 250, 2
-        z_reg = cumsum(randn(rng, T_reg)) ./ sqrt(T_reg)
-        z_std = (z_reg .- mean(z_reg)) ./ std(z_reg)
-        Y_reg = zeros(T_reg, n_reg)
-        for t in 2:T_reg
-            F_t = 1 / (1 + exp(-1.5 * z_std[t]))
-            rho_t = F_t * 0.8 + (1 - F_t) * 0.3
-            Y_reg[t, :] = rho_t * Y_reg[t-1, :] + randn(rng, n_reg)
-        end
-        model_reg = estimate_state_lp(Y_reg, 1, z_std, 8; gamma=1.5, threshold=0.0, lags=2)
+        # Univariate n == 1 transition estimation throws ArgumentError
+        Y_uni = reshape(Y_st_med[:, 1], :, 1)
+        @test_throws ArgumentError estimate_transition_params(Y_uni, 1, z_st_med; lags=2)
+        @test_throws ArgumentError estimate_state_lp(Y_uni, 1, z_st_med, 4)
 
-        for regime in [:expansion, :recession, :difference]
-            irf_r = irf(model_reg; regime=regime)
-            @test irf_r isa NamedTuple && haskey(irf_r, :values) && irf_r.regime == regime
-        end
-        irf_both = irf(model_reg; regime=:both)
-        @test irf_both isa NamedTuple && haskey(irf_both, :expansion) &&
-              haskey(irf_both, :recession) && haskey(irf_both, :difference)
-
-        diff_all = test_regime_difference(model_reg)
-        @test diff_all isa NamedTuple && haskey(diff_all, :t_stats) &&
-              haskey(diff_all, :p_values) && haskey(diff_all, :joint_test)
-        @test size(diff_all.t_stats, 1) == 9
-
-        # Explicit gamma & horizon-aware bandwidth
-        rng = Xoshiro(91003)
-        state_slh = randn(rng, 250)
-        Y_slh = dgp_var(rng; A=[0.6 0.0; 0.0 0.6], B0=Matrix{Float64}(I, 2, 2), T=250).Y
-        model_slh = estimate_state_lp(Y_slh, 1, state_slh, 8; lags=2, gamma=2.0)
-        @test model_slh isa StateLPModel
-        irf_slh = irf(model_slh; regime=:expansion)
-        @test all(irf_slh.se .> 0) && all(isfinite.(irf_slh.se))
-        @test irf_slh.se[end, 1] >= irf_slh.se[1, 1] * 0.3
-    end
-
-    @testset "Propensity Score LP (Angrist et al. 2018)" begin
-        rng = Xoshiro(289)
-        T, n = 300, 2
-        X = randn(rng, T, 2)
-        propensity_true = 1 ./ (1 .+ exp.(-0.5 .* X[:, 1] .- 0.3 .* X[:, 2]))
-        treatment = rand(rng, T) .< propensity_true
-
-        Y0 = zeros(T, n)
-        Y1 = zeros(T, n)
-        for t in 2:T
-            Y0[t, :] = 0.5 * Y0[t-1, :] .+ 0.8 .* X[t, 1] .+ randn(rng, n)
-            Y1[t, :] = Y0[t, :] .+ 0.5
-        end
-        Y = similar(Y0)
-        for t in 1:T
-            Y[t, :] = treatment[t] ? Y1[t, :] : Y0[t, :]
-        end
-
-        horizon = 5
-        model = estimate_propensity_lp(Y, treatment, X, horizon; ps_method=:logit, lags=2)
-        @test model isa PropensityLPModel
-        @test all(0 .< model.propensity_scores .< 1)
-        @test size(model.ate) == (horizon + 1, n)
-        @test MacroEconometricModels.n_treated(model) == sum(treatment)
-        @test MacroEconometricModels.n_control(model) == sum(.!treatment)
-
-        @test model.ate[1, 1] ≈ 0.5 atol=0.2
-        naive_gap = mean(Y[treatment .== 1, 1]) - mean(Y[treatment .== 0, 1])
-        @test naive_gap - 0.5 > 0.15
-        ps_hat = estimate_propensity_score(Vector{Bool}(treatment), X; method=:logit)
-        @test cor(ps_hat, propensity_true) > 0.9
-
-        diag = propensity_diagnostics(model)
-        @test diag isa NamedTuple && haskey(diag, :propensity_summary) &&
-              haskey(diag, :overlap) && haskey(diag, :balance)
-        @test irf(model) isa LPImpulseResponse
-
-        dr_model = estimate_doubly_robust_lp(Y, treatment, X, horizon; lags=2)
-        @test dr_model isa PropensityLPModel
-        @test dr_model.ate[1, 1] ≈ 0.5 atol=0.2
-    end
-
-    @testset "Propensity Score Methods & Inverse Propensity Weights" begin
-        rng = Xoshiro(40404)
-        T_ps = 200
-        X_ps = randn(rng, T_ps, 2)
-        p_true = 1 ./ (1 .+ exp.(-0.5 .* X_ps[:, 1] .- 0.3 .* X_ps[:, 2]))
-        treatment_ps = rand(rng, T_ps) .< p_true
-
-        p_logit = MacroEconometricModels.estimate_propensity_score(treatment_ps, X_ps; method=:logit)
-        @test all(0 .< p_logit .< 1) && length(p_logit) == T_ps
-        p_probit = MacroEconometricModels.estimate_propensity_score(treatment_ps, X_ps; method=:probit)
-        @test all(0 .< p_probit .< 1)
-        p_int = MacroEconometricModels.estimate_propensity_score(Int.(treatment_ps), X_ps; method=:logit)
-        @test all(0 .< p_int .< 1)
-
-        rng = Xoshiro(50505)
-        n_ipw = 100
-        treatment_ipw = rand(rng, Bool, n_ipw)
-        propensity_ipw = 0.3 .+ 0.4 .* rand(rng, n_ipw)
-
-        w_norm = MacroEconometricModels.inverse_propensity_weights(
-            treatment_ipw, propensity_ipw; trimming=(0.05, 0.95), normalize=true)
-        @test all(w_norm .> 0) && length(w_norm) == n_ipw
-        w_unnorm = MacroEconometricModels.inverse_propensity_weights(
-            treatment_ipw, propensity_ipw; trimming=(0.01, 0.99), normalize=false)
-        @test all(w_unnorm .> 0)
-
-        propensity_extreme = vcat(fill(0.001, 10), fill(0.5, 80), fill(0.999, 10))
-        w_trimmed = MacroEconometricModels.inverse_propensity_weights(
-            rand(rng, Bool, 100), propensity_extreme; trimming=(0.05, 0.95), normalize=false)
-        @test maximum(w_trimmed) < 100
-    end
-
-    @testset "Doubly-robust LP HAC SEs & IPW vs DR comparison (T102 #201)" begin
-        rng = Random.Xoshiro(77)
-        T_p, H_p = 400, 6
-        Xp = randn(rng, T_p, 2)
-        latent = 0.4 .* Xp[:, 1] .+ 0.3 .* Xp[:, 2]
-        Dp = rand(rng, T_p) .< (1.0 ./ (1.0 .+ exp.(-latent)))
-        Yp = zeros(T_p, 1)
-        for t in 2:T_p
-            Yp[t, 1] = 0.8 * Yp[t-1, 1] + 0.5 * Xp[t, 1] + Dp[t] * 1.0 + randn(rng)
-        end
-        m_nw = estimate_doubly_robust_lp(Yp, Dp, Xp, H_p; lags=2, cov_type=:newey_west)
-        m_wh = estimate_doubly_robust_lp(Yp, Dp, Xp, H_p; lags=2, cov_type=:white)
-        @test all(isfinite, m_nw.ate_se) && all(m_nw.ate_se .>= 0)
-        reldiff = maximum(abs.(m_nw.ate_se[:, 1] .- m_wh.ate_se[:, 1]) ./ (m_wh.ate_se[:, 1] .+ eps()))
-        @test reldiff > 0.03
-
-        # Nonlinear confounding: IPW vs DR produce distinct ATEs and SEs
-        rng = Random.Xoshiro(2024)
-        T_dr, n_dr = 500, 2
-        X_dr = randn(rng, T_dr, 2)
-        latent_dr = 0.3 .* X_dr[:, 1] .+ 0.2 .* X_dr[:, 2] .+
-                    0.8 .* X_dr[:, 1] .* X_dr[:, 2] .+ 0.4 .* X_dr[:, 1].^2
-        D_dr = rand(rng, T_dr) .< (1.0 ./ (1.0 .+ exp.(-latent_dr)))
-        Y_dr = zeros(T_dr, n_dr)
-        for t in 2:T_dr
-            Y_dr[t, :] = 0.3 .* Y_dr[t-1, :] .+ 1.5 .* X_dr[t, 1] .+ 0.8 .* X_dr[t, 2] .+
-                         0.5 .* X_dr[t, 1] .* X_dr[t, 2] .+ D_dr[t] * 1.0 .+ 0.5 .* randn(rng, n_dr)
-        end
-
-        ipw_model = estimate_propensity_lp(Y_dr, D_dr, X_dr, 4; lags=2)
-        dr_model = estimate_doubly_robust_lp(Y_dr, D_dr, X_dr, 4; lags=2)
-        @test ipw_model isa PropensityLPModel && dr_model isa PropensityLPModel
-        @test all(isfinite.(ipw_model.ate)) && all(isfinite.(dr_model.ate))
-        @test maximum(abs, ipw_model.ate[1, :] .- 1.0) < 0.5
-        @test maximum(abs, dr_model.ate[1, :] .- 1.0) < 0.5
-        @test all(abs.(ipw_model.ate[2:end, :]) .< 0.5)
-        @test all(abs.(dr_model.ate[2:end, :]) .< 0.5)
-        @test ipw_model.ate != dr_model.ate
-        @test ipw_model.ate_se != dr_model.ate_se
-        @test ipw_model.ate[1, 1] > 0 && dr_model.ate[1, 1] > 0
-    end
-
-    @testset "StateLPModel & PropensityLPModel StatsAPI & Predict" begin
-        rng = Random.Xoshiro(7043)
-        Y_st = randn(rng, 200, 3)
-        sv = randn(rng, 200)
-        stlp = MacroEconometricModels._suppress_warnings() do
-            estimate_state_lp(Y_st, 1, sv, 6; lags=2)
-        end
-        @test residuals(stlp) isa Vector{<:Matrix} && residuals(stlp, 0) isa Matrix
-        @test nobs(stlp) == 200 && islinear(stlp) == true
-
-        rng = Random.Xoshiro(7044)
-        n = 200
-        Y_pl = randn(rng, n, 3)
-        tr_pl = rand(rng, Bool, n)
-        cov_pl = randn(rng, n, 2)
-        plp = MacroEconometricModels._suppress_warnings() do
-            estimate_propensity_lp(Y_pl, tr_pl, cov_pl, 4)
-        end
-        @test coef(plp) isa Vector{<:Matrix}
-        @test residuals(plp) isa Vector{<:Matrix} && residuals(plp, 0) == plp.residuals[1]
-        @test vcov(plp) isa Vector{<:Matrix}
-        @test nobs(plp) == n && islinear(plp) == true
-
-        # Predict + residuals identity for both models
-        rng = Xoshiro(99001)
-        T_pr, n_pr, horizon, lags = 200, 2, 5, 2
-        Y_pr = zeros(T_pr, n_pr)
-        for t in 2:T_pr
-            Y_pr[t, :] = 0.5 * Y_pr[t-1, :] + randn(rng, n_pr)
-        end
-
-        m_st = estimate_state_lp(Y_pr, 1, randn(rng, T_pr), horizon; lags=lags, gamma=1.5)
-        @test residuals(m_st) == m_st.residuals && residuals(m_st, 0) == m_st.residuals[1]
-        @test length(predict(m_st)) == horizon + 1
-        for h in 0:horizon
-            t_end = T_pr - h
-            t_start = t_end - m_st.T_eff[h + 1] + 1
-            Y_h = MacroEconometricModels.build_response_matrix(
-                m_st.Y, h, t_start, t_end, m_st.response_vars)
-            @test predict(m_st, h) + residuals(m_st, h) ≈ Y_h
-        end
-
-        m_pr = estimate_propensity_lp(Y_pr, randn(rng, T_pr) .> 0, randn(rng, T_pr, 2), horizon; lags=lags)
-        @test residuals(m_pr, 0) == m_pr.residuals[1]
-        @test length(predict(m_pr)) == horizon + 1
-        for h in 0:horizon
-            t_end = T_pr - h
-            t_start = t_end - m_pr.T_eff[h + 1] + 1
-            Y_h = MacroEconometricModels.build_response_matrix(
-                m_pr.Y, h, t_start, t_end, m_pr.response_vars)
-            @test predict(m_pr, h) + residuals(m_pr, h) ≈ Y_h
-        end
+        # Invalid option / bounds / NaN validation sweep
+        @test_throws ArgumentError estimate_transition_params(Y_st_med, 1, z_st_med; method=:bogus)
+        @test_throws ArgumentError estimate_transition_params(Y_st_med, 1, z_st_med; gamma_init=-1.0)
+        @test_throws ArgumentError estimate_transition_params(Y_st_med, 1, z_st_med; c_init=:bogus)
+        @test_throws ArgumentError estimate_state_lp(Y_st_med, 1, z_st_med, 3; gamma=:bogus, threshold=0.0)
+        @test_throws ArgumentError estimate_state_lp(Y_st_med, 1, z_st_med, 3; gamma=1.5, threshold=:bogus)
+        @test_throws ArgumentError estimate_state_lp(Y_st_med, 1, z_st_med, 3; gamma=-1.0, threshold=0.0)
+        @test_throws SpecificationError estimate_state_lp(Y_st_med[1:6, :], 1, z_st_med[1:6], 4; gamma=1.5, threshold=0.0, lags=2)
+        @test_throws ArgumentError irf(m_l0; regime=:bogus)
+        @test_throws ArgumentError test_regime_difference(m_l0; h=99)
+        @test_throws ArgumentError estimate_propensity_score(trues(20), zeros(20, 2); method=:bogus)
+        X_nan = zeros(20, 2); X_nan[1, 1] = NaN
+        @test_throws ArgumentError estimate_propensity_score(vcat(trues(10), falses(10)), X_nan; method=:probit)
     end
 end

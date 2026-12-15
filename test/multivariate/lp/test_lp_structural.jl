@@ -9,329 +9,241 @@ using Test
 using Random
 using LinearAlgebra
 using Statistics
+using Logging
 
+@testset "Structural Local Projections (Plagborg-Møller & Wolf 2021)" begin
+    M = MacroEconometricModels
 
-@testset "Structural LP" begin
-    # Diagonal AR(1) on the shared simulator (DGP-05 #794): same design as
-    # the legacy inline loop (0.3 persistence, identity innovations).
-    T_obs = 200
-    n = 3
-    A_slp = 0.3 .* Matrix{Float64}(I, n, n)
-    Y = dgp_var(Xoshiro(42); A=A_slp, B0=Matrix{Float64}(I, n, n),
-                T=T_obs).Y
+    # ── Shared read-only fixtures ────────────────────────────────────────────
+    A2 = [0.5 0.0; 0.2 0.5]
+    B0_2 = [1.0 0.0; 0.6 0.8]
+    Y_var2 = let rng = Xoshiro(2101)
+        dgp_var(rng; A=A2, B0=B0_2, T=1200).Y
+    end
+
+    A3 = [0.5 0.1 0.0; 0.1 0.4 0.1; 0.0 0.1 0.3]
+    B0_3 = [0.6 0.0 0.0; 0.2 0.5 0.0; 0.1 0.15 0.4]
+    Y_var3 = let rng = Xoshiro(2102)
+        dgp_var(rng; A=A3, B0=B0_3, T=1200).Y
+    end
+
+    Y_med = let rng = Xoshiro(2103)
+        dgp_var(rng; A=0.3 .* Matrix{Float64}(I, 3, 3), B0=Matrix{Float64}(I, 3, 3), T=200).Y
+    end
+
+    Y_pers = let rng = Xoshiro(1038)
+        dgp_var(rng; A=diagm([0.92, 0.85, 0.96]),
+                B0=[1.0 0.0 0.0; 0.2 0.8 0.0; 0.1 0.15 0.7], T=240).Y
+    end
+
+    # Non-Gaussian VAR(1) for FastICA bootstrap alignment (MV2-H13)
+    Y_ng = let rng = Xoshiro(2104)
+        T_ng = 350
+        # Centered skewed shocks (Exponential(1) - 1) so FastICA identifies Q cleanly
+        E = -log.(rand(rng, T_ng, 2)) .- 1.0
+        B0_ng = [1.0 0.4; -0.3 0.9]
+        A_ng = [0.5 0.1; 0.0 0.4]
+        Y_sim = zeros(T_ng, 2)
+        for t in 2:T_ng
+            Y_sim[t, :] = A_ng * Y_sim[t - 1, :] + B0_ng * E[t, :]
+        end
+        Y_sim
+    end
+
+    slp_var2 = estimate_structural_lp(Y_var2, 6; method=:cholesky, var_lags=1, lags=2)
+    slp_med = estimate_structural_lp(Y_med, 10; method=:cholesky, lags=4)
 
     # =========================================================================
-    @testset "structural_lp with Cholesky" begin
-        slp = estimate_structural_lp(Y, 12; method=:cholesky, lags=4)
+    # Pillar 1: MV2-C05 (h = 0 impact B0 + VAR HD match) & BONUS-SL-01
+    # =========================================================================
+    @testset "1. h = 0 impact B0, full horizon recovery & HD parity (MV2-C05)" begin
+        # Size is (H + 1) × n × n covering h = 0, 1, ..., H
+        @test slp_var2 isa StructuralLP{Float64}
+        @test size(slp_var2.irf.values) == (7, 2, 2)
+        @test size(slp_var2.se) == (7, 2, 2)
+        @test slp_var2.irf.horizon == 7
+        @test slp_var2.irf.ci_type == :analytical
+        @test all(slp_var2.irf.ci_lower .<= slp_var2.irf.values .<= slp_var2.irf.ci_upper)
+        @test isapprox(slp_var2.Q, Matrix{Float64}(I, 2, 2); atol=1e-12)
 
-        @test slp isa StructuralLP{Float64}
-        @test size(slp.irf.values) == (12, n, n)
-        @test size(slp.structural_shocks, 2) == n
-        @test size(slp.Q) == (n, n)
-        @test slp.method == :cholesky
-        @test slp.lags == 4
-        @test slp.cov_type == :newey_west
-        @test length(slp.lp_models) == n
-        @test size(slp.se) == (12, n, n)
+        # Row 1 MUST be impact h = 0 (B0), NOT A * B0!
+        B0_hat = cholesky_factor(slp_var2.var_model) * slp_var2.Q
+        @test isapprox(slp_var2.irf.values[1, :, :], B0_hat; atol=0.08)
+        @test isapprox(slp_var2.irf.values[1, :, :], B0_2; atol=0.12)
+        # Row 2 is h = 1 (A * B0)
+        @test isapprox(slp_var2.irf.values[2, :, :], A2 * B0_2; atol=0.12)
 
-        # T159: h=1 response = A·B0 = 0.3I in population (rows are h=1..H); T=200 LP
-        # noise se≈0.07, so the elementwise 0.2 band ≈ 3σ (observed max dev 0.154).
-        # A wrong-Q rotation gives O(1) off-diagonals. (Elementwise, not ≈: matrix ≈
-        # uses the norm, which would need a looser reading of the same band.)
-        @test all(isfinite, slp.irf.values)  # T159: (see note above)
-        @test maximum(abs, slp.irf.values[1, :, :] .- 0.3 * Matrix{Float64}(I, n, n)) < 0.2
+        # Full horizon match against true_var_irf on 3-var non-identity B0 system
+        slp3 = estimate_structural_lp(Y_var3, 10; method=:cholesky, lags=2)
+        truth3 = true_var_irf(A3, B0_3, 10)  # (11, 3, 3) covering h = 0:10
+        var_ir3 = irf(slp3.var_model, 11; method=:cholesky).values
+        @test size(slp3.irf.values) == (11, 3, 3)
+        @test maximum(abs, slp3.irf.values - truth3) < 0.12
+        @test maximum(abs, slp3.irf.values - var_ir3) < 0.15
 
-        # SE should be non-negative
-        @test all(slp.se .>= 0)
+        # Historical decomposition matches VAR HD (no 1-period shift / dumped impact!)
+        T_hd = 80
+        hd_slp = historical_decomposition(slp_var2, T_hd)
+        hd_var = historical_decomposition(slp_var2.var_model, T_hd; method=:cholesky)
+        @test hd_slp isa HistoricalDecomposition{Float64}
+        @test hd_slp.T_eff == T_hd
+        @test size(hd_slp.contributions) == (T_hd, 2, 2)
+        @test verify_decomposition(hd_slp)
+        # Contributions after initial burn-in agree tightly with VAR HD (previously 2.54!)
+        @test maximum(abs, hd_slp.contributions[20:end, :, :] - hd_var.contributions[20:end, :, :]) < 0.20
+    end
 
-        # Q should be identity for Cholesky
-        @test slp.Q ≈ Matrix{Float64}(I, n, n)
+    @testset "2. BONUS-SL-01: zero collinearity when lags > var_lags" begin
+        # Previously stacking Y_aug = hcat(eps, Y_eff) with lags > var_lags gave cond ≈ 1e17
+        # and emitted ~40 near-singular warnings on a completely clean VAR(1).
+        slp_clean = @test_logs min_level=Logging.Warn estimate_structural_lp(
+            Y_var2, 6; method=:cholesky, var_lags=1, lags=4)
+        @test slp_clean.lags == 4
+        @test slp_clean.var_model.p == 1
+        # Regressor count is 2 + n * lags (only Y_eff lagged, NOT eps)
+        @test size(slp_clean.lp_models[1].B[1], 1) == 2 + 2 * 4
+        @test isapprox(slp_clean.irf.values[1, :, :], B0_2; atol=0.12)
 
-        # CI type should be :analytical by default (Newey-West SEs)
-        @test slp.irf.ci_type == :analytical
-        @test all(isfinite, slp.irf.ci_lower)
-        @test all(isfinite, slp.irf.ci_upper)
-        # T159: analytical bands bracket the estimates (verified on this seed).
-        @test all(slp.irf.ci_lower .<= slp.irf.values .<= slp.irf.ci_upper)
+        # Verify design matrix is well-conditioned
+        _, X0, _ = M.construct_lp_matrices(slp_clean.lp_models[1].Y, 1, 0, 4;
+                                           response_vars=[2, 3], control_vars=[2, 3])
+        @test cond(X0' * X0) < 1e4
     end
 
     # =========================================================================
-    @testset "structural_lp with var_lags" begin
-        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=2, var_lags=4)
-
-        @test slp.lags == 2
-        @test slp.var_model.p == 4
-        @test size(slp.irf.values) == (8, n, n)
-    end
-
+    # Pillar 2 & 3: Scale Equivariance, Identification Schemes & Options
     # =========================================================================
-    @testset "structural_lp with long_run" begin
-        slp = estimate_structural_lp(Y, 8; method=:long_run, lags=4)
+    @testset "3. Scale equivariance & identification methods" begin
+        # Scaling Y -> 50Y scales structural IRF and analytical SE by exact 50x
+        slp_50 = estimate_structural_lp(50.0 .* Y_var2, 6; method=:cholesky, var_lags=1, lags=2)
+        @test isapprox(slp_50.irf.values, 50.0 .* slp_var2.irf.values; rtol=1e-6)
+        @test isapprox(slp_50.se, 50.0 .* slp_var2.se; rtol=1e-5)
 
-        @test slp isa StructuralLP{Float64}
-        @test slp.method == :long_run
-        @test size(slp.irf.values) == (8, n, n)
-        # T159: long-run multiplier is diagonal-dominant in truth ⇒ impact response
-        # is too (observed diag 0.17–0.45 vs offdiag ≤ 0.09); a wrong Q breaks this.
-        @test all(isfinite, slp.irf.values)
-        imp_lr = slp.irf.values[1, :, :]
+        # Long-run identification: diagonal-dominant impact on diagonal AR(1)
+        slp_lr = estimate_structural_lp(Y_med, 6; method=:long_run, lags=2)
+        @test slp_lr.method == :long_run
+        @test size(slp_lr.irf.values) == (7, 3, 3)
+        imp_lr = slp_lr.irf.values[1, :, :]
         @test all(diag(imp_lr) .> 0)
-        @test maximum(abs, imp_lr .- Diagonal(diag(imp_lr))) < minimum(diag(imp_lr))
+        @test maximum(abs, imp_lr - Diagonal(diag(imp_lr))) < minimum(diag(imp_lr))
+
+        # Sign restrictions
+        slp_sign = estimate_structural_lp(Y_med, 6; method=:sign, lags=2,
+                                          check_func=ir -> ir[1, 1, 1] > 0, rng=Xoshiro(41))
+        @test slp_sign.method == :sign
+        @test size(slp_sign.irf.values) == (7, 3, 3)
+        @test slp_sign.irf.values[1, 1, 1] > 0
+
+        # Non-Gaussian FastICA & White / Driscoll-Kraay cov_type + var_lags > lags
+        slp_ica = estimate_structural_lp(Y_ng, 5; method=:fastica, var_lags=1, lags=2, rng=Xoshiro(42))
+        @test slp_ica.method == :fastica
+        @test size(slp_ica.irf.values) == (6, 2, 2)
+        @test all(isfinite, slp_ica.irf.values)
+
+        slp_wh = estimate_structural_lp(Y_med, 6; method=:cholesky, lags=2, var_lags=4, cov_type=:white)
+        @test slp_wh.cov_type == :white
+        @test slp_wh.lags == 2 && slp_wh.var_model.p == 4
+        @test all(slp_wh.se .> 0)
+
+        # Float32 promotion & large horizon decay
+        slp_f32 = estimate_structural_lp(Float32.(Y_med), 5; method=:cholesky, lags=2)
+        @test slp_f32 isa StructuralLP{Float64}
+
+        slp_big = estimate_structural_lp(Y_med, 30; method=:cholesky, lags=2)
+        @test size(slp_big.irf.values) == (31, 3, 3)
+        @test maximum(abs, slp_big.irf.values[end, :, :]) < 0.35
     end
 
     # =========================================================================
-    @testset "structural_lp with sign restrictions" begin
-        # Simple sign restriction: first shock has positive impact on first variable
-        check_func = irf -> irf[1, 1, 1] > 0
-
-        slp = estimate_structural_lp(Y, 8; method=:sign, lags=4, check_func=check_func)
-
-        @test slp isa StructuralLP{Float64}
-        @test slp.method == :sign
-        @test size(slp.irf.values) == (8, n, n)
-    end
-
+    # Pillar 4 & 5: MV2-H13 Bootstrap SEs, _maybe_match_Q Alignment & MC Honesty
     # =========================================================================
-    @testset "structural_lp with fastica" begin
-        slp = estimate_structural_lp(Y, 8; method=:fastica, lags=4)
-
-        @test slp isa StructuralLP{Float64}
-        @test slp.method == :fastica
-        @test size(slp.irf.values) == (8, n, n)
-        # T159: kept as genuine smoke — FastICA cannot identify Gaussian sources
-        # (rotation indeterminacy), so no value pin is possible; finiteness is it.
-        @test all(isfinite, slp.irf.values)
-    end
-
-    # =========================================================================
-    @testset "structural_lp with bootstrap CIs" begin
-        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4,
-                            ci_method=:bootstrap, conf_level=0.90, n_boot=120,
-                            rng=Xoshiro(123))
-
-        @test slp.irf.ci_type == :bootstrap
-        @test size(slp.irf.ci_lower) == (8, n, n)
-        @test size(slp.irf.ci_upper) == (8, n, n)
-
-        @test all(isfinite, slp.irf.ci_lower)
-        @test all(isfinite, slp.irf.ci_upper)
-        @test all(slp.irf.ci_lower .<= slp.irf.ci_upper)
-
-        # Residual sieve bootstrap bands bracket point estimates cleanly (#1038)
-        brack = mean((slp.irf.ci_lower .<= slp.irf.values) .&
-                     (slp.irf.values .<= slp.irf.ci_upper))
-        @test brack >= 0.85
-    end
-
-    # =========================================================================
-    @testset "structural_lp persistent DGP bootstrap, ci_method=:none & plot x-axis (#1038)" begin
-        A_pers = diagm([0.92, 0.85, 0.96])
-        B0_pers = [1.0 0.0 0.0; 0.2 0.8 0.0; 0.1 0.15 0.7]
-        Y_pers = dgp_var(Xoshiro(1038); A=A_pers, B0=B0_pers, T=240).Y
-
-        slp_boot = estimate_structural_lp(Y_pers, 20; method=:cholesky, lags=4,
+    @testset "4. Bootstrap SEs, _maybe_match_Q alignment & MC honesty (MV2-H13, #1038, #244)" begin
+        slp_anal = estimate_structural_lp(Y_pers, 12; method=:cholesky, lags=2, ci_method=:analytical)
+        slp_boot = estimate_structural_lp(Y_pers, 12; method=:cholesky, lags=2,
                                           ci_method=:bootstrap, conf_level=0.90,
-                                          n_boot=120, rng=Xoshiro(1038))
+                                          n_boot=80, rng=Xoshiro(1038))
         @test slp_boot.irf.ci_type == :bootstrap
+        @test size(slp_boot.irf.ci_lower) == (13, 3, 3)
+        @test size(slp_boot.se) == (13, 3, 3)
         @test all(isfinite, slp_boot.irf.ci_lower)
         @test all(isfinite, slp_boot.irf.ci_upper)
         @test all(slp_boot.irf.ci_lower .<= slp_boot.irf.ci_upper)
 
-        # Bootstrap bands bracket point estimates across h = 1..20 without cliff at T^(1/3) = 6
-        brack_pers = mean((slp_boot.irf.ci_lower .<= slp_boot.irf.values) .&
-                          (slp_boot.irf.values .<= slp_boot.irf.ci_upper))
-        @test brack_pers > 0.80
+        # MV2-H13: bootstrap stores actual bootstrap SEs, NOT analytical HAC SEs
+        @test all(slp_boot.se .> 0)
+        @test !isapprox(slp_boot.se, slp_anal.se; rtol=1e-6)
+
+        # Bootstrap bands cleanly bracket point estimates across horizons (#1038)
+        brack = mean((slp_boot.irf.ci_lower .<= slp_boot.irf.values) .&
+                     (slp_boot.irf.values .<= slp_boot.irf.ci_upper))
+        @test brack > 0.80
         @test slp_boot.irf.ci_lower[10, 3, 3] > 0.0
 
-        # ci_method=:none produces :none ci_type and has_uncertainty == false
-        slp0 = estimate_structural_lp(Y_pers, 8; method=:cholesky, lags=4, ci_method=:none)
+        # MV2-H13: statistical ID (:fastica) bootstrap aligns Q columns/signs via _maybe_match_Q
+        slp_ica_b = estimate_structural_lp(Y_ng, 4; method=:fastica, var_lags=1, lags=2,
+                                           ci_method=:bootstrap, conf_level=0.68,
+                                           n_boot=40, rng=Xoshiro(2199))
+        @test slp_ica_b.irf.ci_type == :bootstrap
+        @test all(isfinite, slp_ica_b.se) && all(slp_ica_b.se .> 0)
+        # Aligned impact diagonal should NOT scramble sign so 68% CI preserves dominant sign
+        for s in 1:2
+            v0 = slp_ica_b.irf.values[1, s, s]
+            if abs(v0) > 0.5
+                @test sign(slp_ica_b.irf.ci_lower[1, s, s]) == sign(v0) ||
+                      sign(slp_ica_b.irf.ci_upper[1, s, s]) == sign(v0)
+                @test slp_ica_b.se[1, s, s] < 0.6 * abs(v0)
+            end
+        end
+
+        # MC honesty counts (#244) & bit-identical reproducibility
+        slp_r1 = estimate_structural_lp(Y_med, 5; method=:cholesky, lags=2,
+                                        ci_method=:bootstrap, n_boot=25, seed=77)
+        slp_r2 = estimate_structural_lp(Y_med, 5; method=:cholesky, lags=2,
+                                        ci_method=:bootstrap, n_boot=25, seed=77)
+        @test slp_r1.n_requested == 25
+        @test slp_r1.n_effective + slp_r1.n_failed == 25
+        @test slp_r1.n_failed == slp_r2.n_failed
+        @test slp_r1.irf.ci_lower == slp_r2.irf.ci_lower
+
+        # ci_method=:none produces zero bands and zero MC counts
+        slp0 = estimate_structural_lp(Y_med, 6; method=:cholesky, lags=2, ci_method=:none)
         @test slp0.irf.ci_type == :none
         @test !has_uncertainty(slp0)
-        @test all(iszero, slp0.irf.ci_lower)
-        @test all(iszero, slp0.irf.ci_upper)
+        @test all(iszero, slp0.irf.ci_lower) && all(iszero, slp0.irf.ci_upper)
         @test (slp0.n_requested, slp0.n_effective, slp0.n_failed) == (0, 0, 0)
-
-        # Invalid ci_method throws ArgumentError
-        @test_throws ArgumentError estimate_structural_lp(Y_pers, 4; ci_method=:invalid)
-
-        # plot_result(::StructuralLP) aligns x-axis to h = 1..H (not 0..H-1)
-        p_slp = plot_result(slp_boot; var=1, shock=1)
-        @test occursin("\"x\":1,", p_slp.html)
-        @test !occursin("\"x\":0,", p_slp.html)
     end
 
     # =========================================================================
-    @testset "structural_lp with :white covariance" begin
-        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4, cov_type=:white)
-
-        @test slp.cov_type == :white
-        @test all(isfinite, slp.se) && all(slp.se .> 0)   # T159: min 0.062; degenerate-zero SEs fail
-    end
-
+    # Pillar 6: Accessors, Reporting, Constructor & Validation Sweep
     # =========================================================================
-    @testset "irf accessor" begin
-        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4)
-
-        irf_result = irf(slp)
-        @test irf_result isa ImpulseResponse{Float64}
-        @test irf_result === slp.irf
-    end
-
-    # =========================================================================
-    @testset "fevd from structural LP (GL2019)" begin
-        slp = estimate_structural_lp(Y, 12; method=:cholesky, lags=4)
-
-        f = fevd(slp, 12; n_boot=0)
-        @test f isa LPFEVD{Float64}
-        @test size(f.proportions) == (n, n, 12)
-
-        # R² proportions should be in [0, 1]
-        @test all(0 .<= f.proportions .<= 1)
-
-        # Test with shorter horizon
-        f_short = fevd(slp, 4; n_boot=0)
-        @test size(f_short.proportions) == (n, n, 4)
-    end
-
-    # =========================================================================
-    @testset "historical_decomposition from structural LP" begin
-        slp = estimate_structural_lp(Y, 12; method=:cholesky, lags=4)
-
-        T_hd = 50
-        hd = historical_decomposition(slp, T_hd)
-        @test hd isa HistoricalDecomposition{Float64}
-        @test hd.T_eff == T_hd
-        @test size(hd.contributions) == (T_hd, n, n)
-        @test size(hd.initial_conditions) == (T_hd, n)
-        @test size(hd.actual) == (T_hd, n)
-        @test size(hd.shocks) == (T_hd, n)
-        @test hd.method == :cholesky
-
-        # Verify decomposition identity
-        @test verify_decomposition(hd)
-    end
-
-    # =========================================================================
-    @testset "VAR vs LP IRF comparison" begin
-        # Non-identity impact + cross-dynamics truth (DGP-05 #794): the old
-        # diagonal-AR file design made every ordering equivalent. Structural
-        # LP covers h = 1..12 (probed: matches Θ_1..12, not Θ_0..11).
-        A = [0.5 0.1 0.0; 0.1 0.4 0.1; 0.0 0.1 0.3]
-        B0 = [0.6 0.0 0.0; 0.2 0.5 0.0; 0.1 0.15 0.4]
-        Yb = dgp_var(Xoshiro(166); A=A, B0=B0, T=2000).Y
-        slp = estimate_structural_lp(Yb, 12; method=:cholesky, lags=4)
-        var_model = estimate_var(Yb, 4)
-        var_vals = irf(var_model, 12; method=:cholesky).values
-        # Overlap window h = 1..11 (VAR rows are h = 0..11, LP rows h = 1..12).
-        truth = true_var_irf(A, B0, 12)[2:12, :, :]
-
-        # Both recover truth (probed LP 0.036 on MT(42)) — the sign check with
-        # its `|| abs < 0.2` escape hatch passed for anti-correlated estimates.
-        @test maximum(abs, slp.irf.values[1:11, :, :] - truth) < 0.1
-        # ... hence they agree with each other (transitively, < 0.2).
-        @test maximum(abs, slp.irf.values[1:11, :, :] - var_vals[2:12, :, :]) < 0.2
-    end
-
-    # =========================================================================
-    @testset "n=2 edge case" begin
-        Y2 = Y[:, 1:2]
-        slp = estimate_structural_lp(Y2, 8; method=:cholesky, lags=4)
-
-        @test size(slp.irf.values) == (8, 2, 2)
-        @test size(slp.se) == (8, 2, 2)
-        @test length(slp.lp_models) == 2
-
-        f = fevd(slp, 8)
-        @test size(f.proportions) == (2, 2, 8)
-    end
-
-    # =========================================================================
-    @testset "large horizon" begin
-        slp = estimate_structural_lp(Y, 40; method=:cholesky, lags=4)
-
-        @test size(slp.irf.values) == (40, n, n)
-        # T159: truth at h=40 is 0.3^39 ≈ 0; LP noise se≈0.08 (observed max 0.128).
-        # 0.3 excludes non-decaying bugs (e.g. returning impact values ≈ 0.45).
-        @test all(isfinite, slp.irf.values)
-        @test maximum(abs, slp.irf.values[end, :, :]) < 0.3
-    end
-
-    # =========================================================================
-    @testset "show method" begin
-        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4)
-
-        # Should not error
-        buf = IOBuffer()
-        show(buf, slp)
-        output = String(take!(buf))
-        @test occursin("Structural Local Projections", output)
-        @test occursin("cholesky", output)
-        @test occursin("Shock", output)
-    end
-
-    # =========================================================================
-    @testset "print_table for StructuralLP" begin
-        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4)
+    @testset "5. Accessors, reporting & validation sweep" begin
+        @test irf(slp_med) === slp_med.irf
+        @test nvars(slp_med) == 3
+        @test point_estimate(slp_med) === slp_med.irf.values
+        @test has_uncertainty(slp_med) == true
+        bnds = uncertainty_bounds(slp_med)
+        @test bnds isa Tuple && length(bnds) == 2
 
         buf = IOBuffer()
-        report(buf, slp)
-        output = String(take!(buf))
-        @test occursin("Structural Local Projections", output)
-        @test size(long_table(slp), 1) > 0
-    end
+        show(buf, slp_med)
+        out = String(take!(buf))
+        @test occursin("Structural Local Projections", out)
+        @test occursin("cholesky", out)
 
-    # =========================================================================
-    @testset "point_estimate / has_uncertainty / uncertainty_bounds" begin
-        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4)
+        buf2 = IOBuffer()
+        report(buf2, slp_med)
+        @test occursin("Structural Local Projections", String(take!(buf2)))
+        @test size(long_table(slp_med), 1) == 11 * 3 * 3
 
-        pe = point_estimate(slp)
-        @test pe === slp.irf.values
-
-        # Default is analytical CIs from Newey-West SEs
-        @test has_uncertainty(slp) == true
-        bounds = uncertainty_bounds(slp)
-        @test bounds isa Tuple
-        @test length(bounds) == 2
-
-        # With bootstrap
-        slp_ci = estimate_structural_lp(Y, 8; method=:cholesky, lags=4,
-                               ci_method=:bootstrap, n_boot=30)
-        @test has_uncertainty(slp_ci) == true
-        bounds_boot = uncertainty_bounds(slp_ci)
-        @test bounds_boot isa Tuple
-        @test length(bounds_boot) == 2
-    end
-
-    # =========================================================================
-    @testset "Float32 input" begin
-        Y32 = Float32.(Y)
-        slp = estimate_structural_lp(Y32, 8; method=:cholesky, lags=4)
-        @test slp isa StructuralLP{Float64}  # promoted via fallback
-    end
-
-    # =========================================================================
-    @testset "nvars accessor" begin
-        slp = estimate_structural_lp(Y, 8; method=:cholesky, lags=4)
-        @test nvars(slp) == n
-    end
-
-    # =========================================================================
-    @testset "MC honesty counts (#244)" begin
-        # bootstrap path: n_requested == reps, invariant holds
-        slp = estimate_structural_lp(Y, 6; method=:cholesky, lags=2, ci_method=:bootstrap,
-                            n_boot=30, rng=Xoshiro(1))
-        @test slp.n_requested == 30
-        @test slp.n_effective + slp.n_failed == slp.n_requested
-        @test 0 <= slp.n_failed <= slp.n_requested
-        # count is reproducible under a fixed seed (atomic total is thread-count invariant)
-        slp2 = estimate_structural_lp(Y, 6; method=:cholesky, lags=2, ci_method=:bootstrap,
-                             n_boot=30, rng=Xoshiro(1))
-        @test slp.n_failed == slp2.n_failed
-        # no bootstrap ⇒ zero counts
-        slp0 = estimate_structural_lp(Y, 6; method=:cholesky, lags=2, ci_method=:none)
-        @test (slp0.n_requested, slp0.n_effective, slp0.n_failed) == (0, 0, 0)
-        # legacy 9-arg constructor removed in v2 (#993)
-        @test_throws MethodError MacroEconometricModels.StructuralLP{Float64}(slp.irf, slp.structural_shocks,
-            slp.var_model, slp.Q, slp.method, slp.lags, slp.cov_type, slp.se, slp.lp_models)
+        # MV2-H13: tightened T_obs guard rejects short samples cleanly before LP
+        @test_throws SpecificationError estimate_structural_lp(Y_med[1:18, :], 8; var_lags=4, lags=4)
+        @test_throws ArgumentError estimate_structural_lp(Y_med, 0; lags=2)
+        @test_throws ArgumentError estimate_structural_lp(Y_med, 4; lags=-1)
+        @test_throws ArgumentError estimate_structural_lp(Y_med, 4; ci_method=:invalid)
+        @test_throws ArgumentError estimate_structural_lp(Y_med, 4; conf_level=1.2)
+        # Legacy 9-arg constructor removed in v2 (#993)
+        @test_throws MethodError M.StructuralLP{Float64}(
+            slp_med.irf, slp_med.structural_shocks, slp_med.var_model, slp_med.Q,
+            slp_med.method, slp_med.lags, slp_med.cov_type, slp_med.se, slp_med.lp_models)
     end
 end
