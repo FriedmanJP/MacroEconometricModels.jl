@@ -187,18 +187,17 @@ end
 
 Compute standard DSGE moment vector from data matrix.
 
-Returns: `[upper-triangle variance-covariance elements; diagonal autocovariances at each lag]`
+When `standardize=false` (default): returns `[upper-triangle variance-covariance elements;
+diagonal autocovariances at each lag]` (`k*(k+1)/2 + k*lags` moments).
 
-For k variables, lags L: `k*(k+1)/2 + k*L` moments total.
-
-When `standardize=true`, variance-covariance elements become correlations
-(diagonal → 1) and lag autocovariances become autocorrelations. This prevents
-level-scale variables (e.g. capital stock) from dominating the SMM objective.
+When `standardize=true`: returns `[strictly off-diagonal correlations (i < j); diagonal
+autocorrelations at each lag]` (`k*(k-1)/2 + k*lags` non-trivial moments, excluding the
+`k` constant-1 diagonal entries so they do not inflate overidentification degrees of freedom).
 
 # Arguments
 - `data` --- T_obs x k data matrix
 - `lags` --- number of autocovariance lags (default: 1)
-- `standardize` --- scale-normalize to correlations / autocorrelations (default: false)
+- `standardize` --- scale-normalize to non-trivial correlations / autocorrelations (default: false)
 """
 function autocovariance_moments(data::AbstractMatrix{T}; lags::Int=1,
                                 standardize::Bool=false) where {T<:AbstractFloat}
@@ -211,9 +210,11 @@ function autocovariance_moments(data::AbstractMatrix{T}; lags::Int=1,
 
     moments = T[]
 
-    # Upper triangle of variance-covariance matrix (1/n divisor)
+    # Contemporaneous block: full upper triangle (i <= j) when unstandardized;
+    # strictly off-diagonal correlations (i < j) when standardized (drops constant-1 diag).
     for i in 1:k
-        for j in i:k
+        j_start = standardize ? (i + 1) : i
+        for j in j_start:k
             cov_ij = dot(data_c[:, i], data_c[:, j]) / n
             if standardize
                 denom = sqrt(max(vars[i], eps(T)) * max(vars[j], eps(T)))
@@ -224,7 +225,7 @@ function autocovariance_moments(data::AbstractMatrix{T}; lags::Int=1,
         end
     end
 
-    # Diagonal autocovariances at each lag (1/n divisor)
+    # Diagonal autocovariances / autocorrelations at each lag (1/n divisor)
     for lag in 1:lags
         for i in 1:k
             acov = dot(data_c[(lag+1):n, i], data_c[1:(n-lag), i]) / n
@@ -243,51 +244,84 @@ autocovariance_moments(data::AbstractMatrix{<:Real}; kwargs...) =
     autocovariance_moments(Float64.(data); kwargs...)
 
 """
-    autocovariance_moment_contributions(data::AbstractMatrix{T}; lags::Int=1) -> Matrix{T}
+    autocovariance_moment_contributions(data::AbstractMatrix{T}; lags::Int=1,
+                                        standardize::Bool=false) -> Matrix{T}
 
-Per-observation moment contributions matching [`autocovariance_moments`](@ref).
+Per-observation moment influence contributions matching [`autocovariance_moments`](@ref).
 
-Returns an `n × q` matrix `H` whose per-column mean is *exactly* the moment vector
-`autocovariance_moments(data; lags)` (same column ordering: variance-covariance block
-`i ≤ j` first, then the diagonal autocovariance block for each lag). This decomposes
-each moment into the per-observation influence contributions needed for a valid SMM
-long-run (HAC) moment covariance `Ω` — evaluating a demeaning moment function one row
-at a time yields identically-zero rows and a degenerate `Ω`.
+Returns an `n × q` matrix `H` whose per-column mean equals
+`autocovariance_moments(data; lags, standardize)` and whose long-run covariance equals the
+asymptotic covariance `Ω` of the moment vector.
 
-For `k` variables and `L` lags: `q = k*(k+1)/2 + k*L` columns. The variance-covariance
-contribution is `(x_{t,i} − x̄_i)(x_{t,j} − x̄_j)`; the lag-`ℓ` autocovariance
-contribution is `(x_{t,i} − x̄_i)(x_{t−ℓ,i} − x̄_i)` for `t > ℓ` and `0` otherwise (so
-the `/n` divisor of `autocovariance_moments` is reproduced by the column mean).
+- When `standardize=false`: `q = k*(k+1)/2 + k*lags`; contributions are
+  `(x_{t,i} − x̄_i)(x_{t,j} − x̄_j)` and `1{t>ℓ}(x_{t,i} − x̄_i)(x_{t−ℓ,i} − x̄_i)`.
+- When `standardize=true`: `q = k*(k-1)/2 + k*lags` (drops constant-1 diagonals) and
+  includes the exact delta-method denominator influence terms for sample correlations
+  `z_{t,i} z_{t,j} + ρ̂_{ij}(1 − (z_{t,i}² + z_{t,j}²)/2)` and sample autocorrelations
+  `1{t>ℓ} z_{t,i} z_{t−ℓ,i} + r̂_i(ℓ)(1 − z_{t,i}²)`, giving exact zero variance on
+  identically correlated series and matching Bartlett's asymptotic variance formula.
 
 # Arguments
 - `data` --- T_obs × k data matrix
 - `lags` --- number of autocovariance lags (default: 1)
-- `standardize` --- match `autocovariance_moments(...; standardize=true)` scaling
+- `standardize` --- match `autocovariance_moments(...; standardize=true)` with delta-method IF
 """
 function autocovariance_moment_contributions(data::AbstractMatrix{T}; lags::Int=1,
                                              standardize::Bool=false) where {T<:AbstractFloat}
     n, k = size(data)
-    means  = vec(mean(data, dims=1))
+    means = vec(mean(data, dims=1))
     data_c = data .- means'
     vars = T[dot(data_c[:, i], data_c[:, i]) / n for i in 1:k]
-    q = k * (k + 1) ÷ 2 + k * lags
+    q = standardize ? (k * (k - 1) ÷ 2 + k * lags) : (k * (k + 1) ÷ 2 + k * lags)
     H = zeros(T, n, q)
     col = 0
-    # Variance-covariance block, i <= j (matches autocovariance_moments loop order)
-    for i in 1:k
-        for j in i:k
-            col += 1
-            scale = standardize ? sqrt(max(vars[i], eps(T)) * max(vars[j], eps(T))) : one(T)
-            @views H[:, col] .= (data_c[:, i] .* data_c[:, j]) ./ scale
+    if standardize
+        Z = Matrix{T}(undef, n, k)
+        @inbounds for i in 1:k
+            inv_sd = inv(sqrt(max(vars[i], eps(T))))
+            for t in 1:n
+                Z[t, i] = data_c[t, i] * inv_sd
+            end
         end
-    end
-    # Diagonal autocovariance block, same order as autocovariance_moments
-    for lag in 1:lags
+        # Off-diagonal correlations (i < j) with exact delta-method variance adjustment
         for i in 1:k
-            col += 1
-            scale = standardize ? max(vars[i], eps(T)) : one(T)
-            @inbounds for t in (lag+1):n
-                H[t, col] = (data_c[t, i] * data_c[t-lag, i]) / scale  # 0 for t<=lag ⇒ column mean uses /n divisor
+            for j in (i + 1):k
+                col += 1
+                rho_ij = dot(@view(Z[:, i]), @view(Z[:, j])) / n
+                @inbounds for t in 1:n
+                    zi = Z[t, i]
+                    zj = Z[t, j]
+                    H[t, col] = zi * zj + rho_ij * (one(T) - T(0.5) * (zi * zi + zj * zj))
+                end
+            end
+        end
+        # Diagonal autocorrelations with exact delta-method variance adjustment
+        for lag in 1:lags
+            for i in 1:k
+                col += 1
+                r_il = dot(@view(Z[(lag+1):n, i]), @view(Z[1:(n-lag), i])) / n
+                @inbounds for t in 1:n
+                    zi = Z[t, i]
+                    num_t = t > lag ? (zi * Z[t - lag, i]) : zero(T)
+                    H[t, col] = num_t + r_il * (one(T) - zi * zi)
+                end
+            end
+        end
+    else
+        # Variance-covariance block, i <= j (matches autocovariance_moments loop order)
+        for i in 1:k
+            for j in i:k
+                col += 1
+                @views H[:, col] .= data_c[:, i] .* data_c[:, j]
+            end
+        end
+        # Diagonal autocovariance block, same order as autocovariance_moments
+        for lag in 1:lags
+            for i in 1:k
+                col += 1
+                @inbounds for t in (lag+1):n
+                    H[t, col] = data_c[t, i] * data_c[t-lag, i]
+                end
             end
         end
     end
@@ -401,6 +435,31 @@ Minimizes `Q(theta) = (m_data - m_sim(theta))' W (m_data - m_sim(theta))` where
 # References
 - Ruge-Murcia (2012), Lee & Ingram (1991)
 """
+# Safe central/one-sided finite-difference Jacobian for SMM: never replaces NaN/Inf
+# with 1e10 (which would explode D and collapse SEs toward zero).
+function _smm_safe_jacobian(f::Function, x::AbstractVector{T}, m::Int;
+                            step::T=T(1e-7)) where {T<:AbstractFloat}
+    k = length(x)
+    f0 = f(x)
+    J = zeros(T, m, k)
+    for j in 1:k
+        xp = copy(x); xp[j] += step
+        xm = copy(x); xm[j] -= step
+        fp = f(xp)
+        fm = f(xm)
+        ok_p = all(isfinite, fp)
+        ok_m = all(isfinite, fm)
+        if ok_p && ok_m
+            @views J[:, j] .= (fp .- fm) ./ (T(2) * step)
+        elseif ok_p && all(isfinite, f0)
+            @views J[:, j] .= (fp .- f0) ./ step
+        elseif ok_m && all(isfinite, f0)
+            @views J[:, j] .= (f0 .- fm) ./ step
+        end
+    end
+    J
+end
+
 function estimate_smm(simulator_fn::Function, moments_fn::Function,
                       theta0::AbstractVector, data::AbstractMatrix;
                       sim_ratio::Int=5, burn::Int=100,
@@ -417,14 +476,19 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
     theta0_T = T_type.(theta0)
     tol_T = tol === nothing ? default_abstol(T_type) : T_type(tol)
 
+    sim_ratio >= 1 || throw(ArgumentError(
+        "estimate_smm: sim_ratio must be ≥ 1, got sim_ratio=$sim_ratio."))
+    max_iter > 0 || throw(ArgumentError(
+        "estimate_smm: max_iter must be positive, got max_iter=$max_iter."))
+    tol_T > 0 || throw(ArgumentError(
+        "estimate_smm: tol must be positive, got tol=$tol_T."))
+    weighting in (:identity, :two_step, :iterated) || throw(ArgumentError(
+        "estimate_smm: unknown weighting method :$weighting — choose :identity, :two_step, or :iterated."))
+
     n_obs = size(data_T, 1)
     n_params = length(theta0_T)
     T_sim = sim_ratio * n_obs
 
-    # HAC bandwidth: with genuine per-observation moment contributions the automatic
-    # Newey-West (1994) selector inside long_run_covariance is well-defined, so pass the
-    # requested bandwidth through (0 ⇒ auto-select). (The old ad-hoc default worked
-    # around a NaN caused by the degenerate single-row contribution bug, now fixed.)
     bw = bandwidth
 
     # Compute data moments
@@ -444,8 +508,6 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
     end
 
     # SMM objective: Q(theta) = g(theta)' W g(theta) where g(theta) = m_data - m_sim(theta)
-    # CRITICAL: use copy(rng) so the same random draws are used every call,
-    # making m_sim(theta) a deterministic function of theta for smooth optimization.
     function smm_moment_discrepancy(theta_or_phi)
         theta = has_bounds ? to_constrained(bounds, theta_or_phi) : theta_or_phi
         sim_data = simulator_fn(theta, T_sim, burn; rng=copy(rng))
@@ -455,60 +517,85 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
 
     function smm_objective(phi, W)
         g = smm_moment_discrepancy(phi)
-        dot(g, W * g)
+        all(isfinite, g) || return T_type(Inf)
+        val = dot(g, W * g)
+        isfinite(val) ? val : T_type(Inf)
+    end
+
+    function _smm_minimize(obj_fn, start_phi)
+        res = _minimize_unconstrained(obj_fn, start_phi;
+            method=:nelder_mead, iterations=max_iter, f_reltol=tol_T)
+        if !res.converged
+            res_lbfgs = _minimize_unconstrained(obj_fn, start_phi;
+                method=:lbfgs, ad=:auto, iterations=max_iter, f_reltol=tol_T)
+            if res_lbfgs.minimum < res.minimum
+                res = res_lbfgs
+            end
+        end
+        res
     end
 
     # ------------------------------------------------------------------
     # Step 1: Identity weighting
     # ------------------------------------------------------------------
     W1 = Matrix{T_type}(I, n_moments, n_moments)
-    obj1(phi) = smm_objective(phi, W1)
-
-    # Primary: NelderMead (derivative-free, robust for simulation-based objectives)
-    result1 = _minimize_unconstrained(obj1, phi0;
-        method=:nelder_mead, iterations=max_iter, f_reltol=tol_T)
-    if !result1.converged
-        # Fallback: LBFGS
-        result1_lbfgs = _minimize_unconstrained(obj1, phi0;
-            method=:lbfgs, ad=:auto, iterations=max_iter, f_reltol=tol_T)
-        if result1_lbfgs.minimum < result1.minimum
-            result1 = result1_lbfgs
-        end
-    end
+    result1 = _smm_minimize(phi -> smm_objective(phi, W1), phi0)
 
     phi_hat = result1.minimizer
     converged = result1.converged
     iterations = result1.iterations
 
     # ------------------------------------------------------------------
-    # Step 2: Optimal weighting (if two_step AND contributions_fn available)
+    # Step 2+: Optimal (:two_step) or Iterated (:iterated) weighting
     # ------------------------------------------------------------------
-    if weighting == :two_step && contributions_fn === nothing
-        @warn "estimate_smm: two-step weighting requires `contributions_fn` (per-observation moment contributions whose column-mean equals moments_fn(data)) for a valid Ω; falling back to identity weighting."
+    if weighting in (:two_step, :iterated) && contributions_fn === nothing
+        @warn "estimate_smm: :$weighting weighting requires `contributions_fn` (per-observation moment contributions whose column-mean equals moments_fn(data)) for a valid Ω; falling back to identity weighting."
     end
-    use_optimal = weighting == :two_step && contributions_fn !== nothing
-    # The stored weighting honestly records what W was: any non-efficient path
-    # (explicit :identity, or the silent two-step fallback above) is :identity,
-    # so j_test/show report the M-29 NaN policy instead of a χ² p-value.
+    use_optimal = weighting in (:two_step, :iterated) && contributions_fn !== nothing
     stored_method = use_optimal ? weighting : :identity
-    if use_optimal
+
+    if weighting == :two_step && use_optimal
         W2 = smm_weighting_matrix(data_T, contributions_fn; hac=hac, bandwidth=bw)
-
-        obj2(phi) = smm_objective(phi, W2)
-        result2 = _minimize_unconstrained(obj2, phi_hat;
-            method=:nelder_mead, iterations=max_iter, f_reltol=tol_T)
-        if !result2.converged
-            result2_lbfgs = _minimize_unconstrained(obj2, phi_hat;
-                method=:lbfgs, ad=:auto, iterations=max_iter, f_reltol=tol_T)
-            if result2_lbfgs.minimum < result2.minimum
-                result2 = result2_lbfgs
-            end
-        end
-
+        result2 = _smm_minimize(phi -> smm_objective(phi, W2), phi_hat)
         phi_hat = result2.minimizer
         W_final = W2
         converged = result2.converged
         iterations += result2.iterations
+    elseif weighting == :iterated && use_optimal
+        # Iterated SMM: alternate model-implied weighting matrix W(θ^{(k-1)}) = Ω(θ^{(k-1)})⁻¹
+        # (from simulated moment contributions at θ^{(k-1)}) and parameter minimization until
+        # fixed-point convergence.
+        W_data = smm_weighting_matrix(data_T, contributions_fn; hac=hac, bandwidth=bw)
+        W_curr = W_data
+        max_outer = min(max_iter, 15)
+        iter_conv = false
+        for outer in 1:max_outer
+            theta_curr = has_bounds ? to_constrained(bounds, phi_hat) : phi_hat
+            sim_curr = simulator_fn(theta_curr, T_sim, burn; rng=copy(rng))
+            sim_mat = Matrix{T_type}(sim_curr)
+            W_cand = if all(isfinite, sim_mat)
+                try
+                    Wc = smm_weighting_matrix(sim_mat, contributions_fn; hac=hac, bandwidth=bw)
+                    all(isfinite, Wc) ? Wc : W_data
+                catch
+                    W_data
+                end
+            else
+                W_data
+            end
+            res_k = _smm_minimize(phi -> smm_objective(phi, W_cand), phi_hat)
+            iterations += res_k.iterations
+            theta_next = has_bounds ? to_constrained(bounds, res_k.minimizer) : res_k.minimizer
+            step_diff = norm(theta_next .- theta_curr)
+            phi_hat = res_k.minimizer
+            W_curr = W_cand
+            if step_diff < max(tol_T, T_type(1e-6)) && res_k.converged
+                iter_conv = true
+                break
+            end
+        end
+        W_final = W_curr
+        converged = iter_conv
     else
         W_final = W1
     end
@@ -521,22 +608,16 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
     g_bar = smm_moment_discrepancy(phi_hat)
 
     # ------------------------------------------------------------------
-    # Numerical Jacobian of simulated moments w.r.t. theta
+    # Numerical Jacobian of simulated moments in unconstrained space when
+    # bounded (never perturbs outside parameter bounds), mapped via delta method.
     # ------------------------------------------------------------------
-    function sim_moments(theta)
+    function sim_moments_work(work_vec)
+        theta = has_bounds ? to_constrained(bounds, work_vec) : work_vec
         sim_data = simulator_fn(theta, T_sim, burn; rng=copy(rng))
-        m = moments_fn(Matrix{T_type}(sim_data))
-        # Replace NaN/Inf with large values to keep Jacobian finite
-        replace!(x -> isfinite(x) ? x : T_type(1e10), m)
-        m
+        moments_fn(Matrix{T_type}(sim_data))
     end
-    D = numerical_gradient(sim_moments, theta_hat)
-
-    # If Jacobian still contains non-finite values, fall back to zero (will produce
-    # large SE but won't crash)
-    if any(!isfinite, D)
-        D = zeros(T_type, n_moments, n_params)
-    end
+    work_hat = has_bounds ? phi_hat : theta_hat
+    D = _smm_safe_jacobian(sim_moments_work, work_hat, n_moments)
 
     # ------------------------------------------------------------------
     # Variance-covariance computation
@@ -545,50 +626,47 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
     sim_correction = one(T_type) + one(T_type) / T_type(sim_ratio)
 
     bread = D' * W_final * D
-    # Regularize if needed to avoid singular matrix
-    if any(!isfinite, bread) || det(bread) == zero(T_type)
-        bread = bread + T_type(1e-8) * I
-        # Replace any remaining NaN/Inf
+    if any(!isfinite, bread)
         for i in eachindex(bread)
-            if !isfinite(bread[i])
-                bread[i] = zero(T_type)
-            end
+            isfinite(bread[i]) || (bread[i] = zero(T_type))
         end
-        bread = bread + T_type(1e-8) * I
     end
-    bread_inv = robust_inv(bread)
+    bread_sym = Symmetric((bread .+ bread') ./ 2)
+    b_ev = eigvals(bread_sym)
+    b_max = maximum(abs, b_ev)
+    if minimum(b_ev) < max(b_max * sqrt(eps(T_type)), eps(T_type)^2)
+        ridge = max(b_max * T_type(1e-8), eps(T_type))
+        bread = Matrix{T_type}(bread_sym) + ridge * I
+    end
+    bread_inv = robust_inv(bread; silent=true)
 
     if use_optimal
-        # Efficient GMM (W = Omega^{-1}): V = (1 + 1/tau) * (D'WD)^{-1} / n
-        vcov = sim_correction * bread_inv / T_type(n_obs)
+        # Efficient SMM (W = Omega^{-1}): V = (1 + 1/tau) * (D'WD)^{-1} / n
+        vcov_work = sim_correction * bread_inv / T_type(n_obs)
     else
         # Sandwich: V = (1 + 1/tau) * (D'WD)^{-1} D'W Omega W D (D'WD)^{-1} / n
-        # Ω from per-observation contributions when available; else the degenerate Ω = I
-        # (documented, keeps SEs finite for legacy identity-weighting callers).
         Omega = contributions_fn !== nothing ?
             smm_data_covariance(data_T, contributions_fn; hac=hac, bandwidth=bw) :
             Matrix{T_type}(I, n_moments, n_moments)
         meat = D' * W_final * Omega * W_final * D
-        vcov = sim_correction * (bread_inv * meat * bread_inv) / T_type(n_obs)
+        vcov_work = sim_correction * (bread_inv * meat * bread_inv) / T_type(n_obs)
     end
 
-    # NOTE: `D = ∂m_sim/∂θ` is already differentiated w.r.t. the CONSTRAINED parameters
-    # `θ` (the simulator receives constrained values), so `vcov = (D'WD)^{-1}/n` is the
-    # asymptotic covariance of θ̂ directly. No transform-Jacobian correction is applied:
-    # doing so (`J θθ' with J=∂θ/∂φ`) would double-count the bounds map and deflate the
-    # SEs by (∂θ/∂φ)² — a pre-existing bug that was masked by the previously-degenerate
-    # weighting matrix (fixed alongside the optimal-weighting correction, #172).
-
-    # Ensure symmetric
+    # Map unconstrained covariance back to constrained parameter space via ∂θ/∂φ
+    vcov = if has_bounds
+        J_transform = transform_jacobian(bounds, phi_hat)
+        J_transform * vcov_work * J_transform'
+    else
+        vcov_work
+    end
     vcov = (vcov + vcov') / 2
 
     # ------------------------------------------------------------------
-    # J-statistic (Hansen overidentification test)
+    # J-statistic (Hansen overidentification test, Lee & Ingram 1991; Duffie & Singleton 1993):
+    # J_SMM = (n / (1 + 1/tau)) * g_bar' W g_bar -> Chisq(q - k) under H0.
     # ------------------------------------------------------------------
-    # The χ²(m−k) limit requires efficient weighting; under identity W the
-    # quadratic form has no valid p-value (M-29 policy) — store NaN.
     J_stat, J_pvalue = if n_moments > n_params
-        J = T_type(n_obs) * dot(g_bar, W_final * g_bar)
+        J = (T_type(n_obs) / sim_correction) * dot(g_bar, W_final * g_bar)
         J = max(J, zero(T_type))
         df = n_moments - n_params
         (J, use_optimal ? one(T_type) - cdf(Chisq(df), J) : T_type(NaN))

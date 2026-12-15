@@ -185,11 +185,18 @@ function estimate_lowess(y::AbstractVector{<:Real}, x::AbstractVector{<:Real};
     n = length(x)
     n >= 2 || throw(ArgumentError("estimate_lowess requires at least 2 observations"))
     iter >= 0 || throw(ArgumentError("iter must be ≥ 0"))
+    (isfinite(f) && zero(T) < T(f) <= one(T)) ||
+        throw(ArgumentError("span f must be finite and lie in (0, 1], got $f"))
+
+    _validate_data(collect(T, y), "y")
+    _validate_data(collect(T, x), "x")
 
     perm = sortperm(x)
     xs = collect(T, @view x[perm])
     ys = collect(T, @view y[perm])
     del = delta === nothing ? T(0.01) * (xs[end] - xs[1]) : T(delta)
+    (isfinite(del) && del >= zero(T)) ||
+        throw(ArgumentError("delta must be finite and non-negative, got $delta"))
 
     fitted = _clowess(xs, ys, T(f), iter, del)
     return LowessFit{T}(xs, fitted, ys, T(f), iter, n)

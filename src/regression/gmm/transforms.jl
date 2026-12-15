@@ -32,7 +32,7 @@ struct ParameterTransform{T<:AbstractFloat}
         length(lower) == length(upper) || throw(DimensionMismatch(
             "ParameterTransform: lower bound length ($(length(lower))) must equal upper bound length ($(length(upper))) — supply matching bound vectors."))
         for i in eachindex(lower)
-            (lower[i] < upper[i] || (isinf(lower[i]) && isinf(upper[i]))) || throw(ArgumentError(
+            lower[i] < upper[i] || throw(ArgumentError(
                 "ParameterTransform: lower[$i]=$(lower[i]) must be strictly less than upper[$i]=$(upper[i]) — supply a non-empty parameter interval."))
         end
         new{T}(lower, upper)
@@ -112,7 +112,9 @@ function to_constrained(pt::ParameterTransform{T}, phi::AbstractVector) where {T
         elseif isinf(lo) && isfinite(hi)
             theta[i] = hi - exp(phi[i])
         else
-            theta[i] = lo + (hi - lo) / (one(T) + exp(-phi[i]))
+            p = T(phi[i])
+            s = p >= zero(T) ? inv(one(T) + exp(-p)) : (e = exp(p); e / (one(T) + e))
+            theta[i] = lo + (hi - lo) * s
         end
     end
     theta
@@ -185,8 +187,8 @@ function transform_jacobian(pt::ParameterTransform{T}, phi::AbstractVector) wher
         elseif isinf(lo) && isfinite(hi)
             J[i, i] = -exp(phi[i])
         else
-            e = exp(-phi[i])
-            J[i, i] = (hi - lo) * e / (one(T) + e)^2
+            s = inv(one(T) + exp(-abs(T(phi[i]))))
+            J[i, i] = (hi - lo) * s * (one(T) - s)
         end
     end
     J

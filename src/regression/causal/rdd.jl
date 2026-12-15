@@ -134,54 +134,123 @@ function _rd_side_linear(x::Vector{T}, c::T, h::T, b::T, p::Int, q::Int,
 end
 
 """
-    _rd_sigma2(y, x, c, h, p, kernel) → Vector{T}
+    _rd_residuals(y, x, c, h, p, kernel) → Vector{T}
 
-Heteroskedasticity-robust residual variances `σ̂²_i`, one per observation, from the
-one-sided local-polynomial fits at bandwidth `h`. Observations outside every window get
-zero (they receive zero weight anyway).
+Signed heteroskedasticity-robust residuals from the one-sided order-`p` local-polynomial
+fits inside `|x - c| <= h`. Observations outside `|x - c| <= h` receive zero.
 """
-function _rd_sigma2(y::Vector{T}, x::Vector{T}, c::T, h::T, p::Int,
-                    kernel::Symbol) where {T<:AbstractFloat}
+function _rd_residuals(y::Vector{T}, x::Vector{T}, c::T, h::T, p::Int,
+                       kernel::Symbol) where {T<:AbstractFloat}
     n = length(y)
-    s2 = zeros(T, n)
+    res = zeros(T, n)
     for right in (false, true)
         idx, W, Xd = _rd_side_weights(x, c, h, p, kernel, right)
         length(idx) > p + 1 || continue
         ys = y[idx]
         G = Matrix{T}((Xd .* W)' * Xd)
-        beta = Matrix{T}(robust_inv(Symmetric(G))) * ((Xd .* W)' * ys)
+        beta = Matrix{T}(robust_inv(Symmetric(G); silent=true)) * ((Xd .* W)' * ys)
         r = ys .- Xd * beta
         @inbounds for (rr, i) in enumerate(idx)
-            s2[i] = r[rr]^2
+            res[i] = r[rr]
         end
     end
-    return s2
+    return res
+end
+
+"""
+    _rd_residuals_pilot(y, x, c, h, b, p, q, kernel, e_conv) → Vector{T}
+
+Signed residuals covering the full bias-corrected support `|x - c| <= max(h, b)` (including
+the pilot annulus `h < |x - c| <= b`) using order-`q` local polynomials on each side.
+Falls back per side to `e_conv` if the pilot window has too few observations.
+"""
+function _rd_residuals_pilot(y::Vector{T}, x::Vector{T}, c::T, h::T, b::T,
+                             p::Int, q::Int, kernel::Symbol,
+                             e_conv::Vector{T}) where {T<:AbstractFloat}
+    n = length(y)
+    h_rob = max(h, b)
+    res = copy(e_conv)
+    for right in (false, true)
+        idx, W, Xd = _rd_side_weights(x, c, h_rob, q, kernel, right)
+        length(idx) > q + 1 || continue
+        ys = y[idx]
+        G = Matrix{T}((Xd .* W)' * Xd)
+        beta = Matrix{T}(robust_inv(Symmetric(G); silent=true)) * ((Xd .* W)' * ys)
+        r = ys .- Xd * beta
+        @inbounds for (rr, i) in enumerate(idx)
+            res[i] = r[rr]
+        end
+    end
+    return res
+end
+
+"""
+    _rd_sigma2(y, x, c, h, p, kernel) → Vector{T}
+
+Heteroskedasticity-robust squared residuals `σ̂²_i` from one-sided order-`p`
+local-polynomial fits at bandwidth `h`.
+"""
+function _rd_sigma2(y::Vector{T}, x::Vector{T}, c::T, h::T, p::Int,
+                    kernel::Symbol) where {T<:AbstractFloat}
+    _rd_residuals(y, x, c, h, p, kernel) .^ 2
 end
 
 # =============================================================================
 # Bandwidth selection
 # =============================================================================
 
+# Exact boundary kernel moments ν_j = ∫_0^1 u^j K(u) du and ψ_j = ∫_0^1 u^j K(u)^2 du
+# for one-sided local polynomial RD estimation (Imbens & Kalyanaraman 2012; CCT 2014).
+function _rd_kernel_moments(j::Int, kernel::Symbol, ::Type{T}) where {T<:AbstractFloat}
+    if kernel === :triangular
+        nu = one(T) / (T(j + 1) * T(j + 2))
+        psi = T(2) / (T(j + 1) * T(j + 2) * T(j + 3))
+        return nu, psi
+    elseif kernel === :epanechnikov
+        nu = T(3) / (T(2) * T(j + 1) * T(j + 3))
+        psi = T(9) / (T(2) * T(j + 1) * T(j + 3) * T(j + 5))
+        return nu, psi
+    else  # :uniform
+        nu = one(T) / T(j + 1)
+        return nu, nu
+    end
+end
+
+# Exact CCT (2014) boundary bias constant B_K(p, nu) = e_{nu+1}' Γ_p^{-1} Λ_p and
+# variance constant V_K(p, nu) = e_{nu+1}' Γ_p^{-1} Ψ_p Γ_p^{-1} e_{nu+1}.
+function _rd_kernel_constants(p::Int, nu_ord::Int, kernel::Symbol, ::Type{T}) where {T<:AbstractFloat}
+    m = p + 1
+    Gamma = Matrix{T}(undef, m, m)
+    Psi = Matrix{T}(undef, m, m)
+    Lam = Vector{T}(undef, m)
+    for r in 1:m, s in 1:m
+        nu, psi = _rd_kernel_moments(r + s - 2, kernel, T)
+        Gamma[r, s] = nu
+        Psi[r, s] = psi
+    end
+    for r in 1:m
+        nu, _ = _rd_kernel_moments(p + r, kernel, T)
+        Lam[r] = nu
+    end
+    Ginv = Matrix{T}(robust_inv(Symmetric(Gamma); silent=true))
+    e_row = Ginv[nu_ord + 1, :]
+    Bk = dot(e_row, Lam)
+    Vk = dot(e_row, Psi * e_row)
+    return Bk, max(Vk, eps(T))
+end
+
 """
     _rd_bandwidth(y, x, c, p, kernel) → (h, b)
 
-MSE-optimal bandwidth and its bias-estimation pilot, by the Calonico-Cattaneo-Titiunik
-plug-in rule.
+Kernel-specific MSE-optimal bandwidth and bias-estimation pilot via the
+Calonico-Cattaneo-Titiunik (2014) / Imbens-Kalyanaraman (2012) plug-in rule.
 
-The asymptotic MSE of the RD estimator balances a variance term of order `1/(nh)` against a
-squared-bias term of order `h^{2(p+1)}`, giving
-
-```math
-h_{MSE} = \\left[\\frac{(2p+1)\\,V}{2(p+1)\\,n\\,B^2}\\right]^{1/(2p+3)}
-```
-
-The constants are estimated from **global** polynomial pre-fits, as `rdbwselect` does: `B`
-from the `(p+1)`-th derivative of an order-`(p+2)` fit on each side (the curvature that
-drives the bias), and `V` from the residual variance near the cutoff scaled by the density
-of the running variable there. The pilot `b` uses the same rule one order up.
-
-The result is clamped to the observed support so a degenerate pre-fit cannot return a
-bandwidth that empties or swallows the sample.
+Fits separate global order-`(p + 2)` polynomials on the left (`x < c`) and right (`x >= c`)
+sides of the cutoff to estimate the `(p + 1)`-th and `(p + 2)`-th derivative curvature
+terms, regularization variances, and separate side conditional variances `σ²_- + σ²_+`
+near the cutoff (completely invariant to the treatment jump `τ`). Combines them with exact
+kernel-specific boundary constants `(B_K, V_K)` for `:triangular`, `:epanechnikov`, or
+`:uniform`.
 """
 function _rd_bandwidth(y::Vector{T}, x::Vector{T}, c::T, p::Int,
                        kernel::Symbol) where {T<:AbstractFloat}
@@ -192,32 +261,88 @@ function _rd_bandwidth(y::Vector{T}, x::Vector{T}, c::T, p::Int,
     range_l = maximum(abs, d[left]; init=zero(T))
     range_r = maximum(abs, d[right]; init=zero(T))
     span = max(min(range_l, range_r), T(1e-8))
+    near_rad = max(span / T(4), T(1e-8))
 
-    # Curvature: the (p+1)-th derivative from an order-(p+2) global fit on each side.
-    function curvature(mask, order)
-        m = count(mask)
-        m > order + 2 || return zero(T)
-        dm = d[mask]; ym = y[mask]
-        Xg = hcat((dm .^ j for j in 0:order)...)
-        bg = Matrix{T}(robust_inv(Symmetric(Matrix{T}(Xg' * Xg)))) * (Xg' * ym)
-        # coefficient on d^(p+1) is the (p+1)-th derivative over (p+1)!
-        return abs(bg[p + 2])
+    # Separate left/right order-(p+2) scaled global polynomial pre-fits:
+    # strictly invariant to any treatment jump τ at x = c and well-conditioned at any x-scale.
+    function side_prefit(mask, order)
+        idx = findall(mask)
+        m = length(idx)
+        dm = d[idx]
+        ym = y[idx]
+        near_loc = abs.(dm) .<= near_rad
+        v_raw = count(near_loc) > 2 ? Statistics.var(ym[near_loc]) :
+                (m > 1 ? Statistics.var(ym) : zero(T))
+        if m <= order + 2
+            return zero(T), zero(T), max(v_raw, T(1e-12)), zero(T), zero(T)
+        end
+        u = dm ./ span
+        Xg = Matrix{T}(undef, m, order + 1)
+        @inbounds for i in 1:m
+            acc = one(T)
+            ui = u[i]
+            for j in 0:order
+                Xg[i, j + 1] = acc
+                acc *= ui
+            end
+        end
+        Ginv = Matrix{T}(robust_inv(Symmetric(Matrix{T}(Xg' * Xg)); silent=true))
+        bg = Ginv * (Xg' * ym)
+        r = ym .- Xg * bg
+        # Residual variance near the cutoff (uncontaminated by jump τ or local slope)
+        v_side = if count(near_loc) > order + 2
+            sum(abs2, @view r[near_loc]) / T(count(near_loc))
+        else
+            sum(abs2, r) / T(max(m - (order + 1), 1))
+        end
+        v_side = max(v_side, zero(T))
+        s2_glob = max(sum(abs2, r) / T(max(m - (order + 1), 1)), zero(T))
+        # Rescale polynomial coefficients back to unscaled d = x - c units
+        c_p1 = bg[p + 2] / span^(p + 1)
+        c_p2 = bg[p + 3] / span^(p + 2)
+        var_p1 = s2_glob * max(Ginv[p + 2, p + 2], zero(T)) / span^(2 * (p + 1))
+        var_p2 = s2_glob * max(Ginv[p + 3, p + 3], zero(T)) / span^(2 * (p + 2))
+        return c_p1, c_p2, v_side, var_p1, var_p2
     end
-    curv = max(curvature(left, p + 2), curvature(right, p + 2))
-    curv = max(curv, T(1e-10))
 
-    # Variance scale: residual variance near the cutoff, and the density of x there.
-    near = abs.(d) .<= max(span / 4, T(1e-8))
-    v_hat = count(near) > 2 ? Statistics.var(y[near]) : Statistics.var(y)
-    v_hat = max(v_hat, T(1e-12))
-    f_hat = max(count(near) / (T(n) * 2 * max(span / 4, T(1e-8))), T(1e-8))
+    c1_l, c2_l, v_l, vp1_l, vp2_l = side_prefit(left, p + 2)
+    c1_r, c2_r, v_r, vp1_r, vp2_r = side_prefit(right, p + 2)
 
-    Vc = v_hat / f_hat
-    Bc = curv
-    h = (T(2 * p + 1) * Vc / (T(2 * (p + 1)) * T(n) * Bc^2))^(one(T) / T(2 * p + 3))
+    near = abs.(d) .<= near_rad
+    f_hat = max(count(near) / (T(n) * T(2) * near_rad), floatmin(T))
+    v_sum = v_l + v_r
+
+    # Main MSE-optimal bandwidth h for ν = 0 (IK 2012 / CCT 2014):
+    # MSE(h) = V_h / (n h) + h^{2(p+1)} B2_h  ⇒  h = (V_h / (2(p+1) n B2_h))^{1/(2p+3)}
+    # (for p = 1 this gives exact IK constants C_tri = 3.4375, C_epan = 3.200, C_unif = 2.702).
+    Bk_h, Vk_h = _rd_kernel_constants(p, 0, kernel, T)
+    sgn_p1 = isodd(p + 1) ? -one(T) : one(T)
+    curv_diff = c1_r - sgn_p1 * c1_l
+    reg_h = max(vp1_l + vp1_r, zero(T))
+    V_h = Vk_h * v_sum / f_hat
+    B2_h = Bk_h^2 * (curv_diff^2 + reg_h)
+    h = if v_sum > zero(T) && B2_h > zero(T)
+        (V_h / (T(2 * (p + 1)) * T(n) * B2_h))^(one(T) / T(2 * p + 3))
+    else
+        span / T(2)
+    end
     h = clamp(h, span / T(50), span)
-    # Pilot for the bias: one polynomial order up, hence a wider window.
-    bpilot = clamp(h * T(n)^(one(T) / T((2 * p + 3) * (2 * p + 5))) * T(1.5), h, span)
+
+    # Pilot MSE-optimal bandwidth b for ν = q = p + 1 derivative using order q = p + 1:
+    # MSE(b) = V_b / (n b^{2p+3}) + b^2 B2_b  ⇒  b = ((2p+3) V_b / (2 n B2_b))^{1/(2p+5)}
+    q = p + 1
+    Bk_b, Vk_b = _rd_kernel_constants(q, q, kernel, T)
+    sgn_p2 = isodd(p + 2) ? -one(T) : one(T)
+    curv3_diff = c2_r - sgn_p2 * c2_l
+    reg_b = max(vp2_l + vp2_r, zero(T))
+    V_b = Vk_b * v_sum / f_hat
+    B2_b = Bk_b^2 * (curv3_diff^2 + reg_b)
+    bpilot = if v_sum > zero(T) && B2_b > zero(T)
+        (T(2 * p + 3) * V_b / (T(2) * T(n) * B2_b))^(one(T) / T(2 * p + 5))
+    else
+        max(h, span / T(2))
+    end
+    bpilot = clamp(bpilot, h, span)
     return h, bpilot
 end
 
@@ -358,7 +483,8 @@ function estimate_rdd(y::AbstractVector{T}, running::AbstractVector{T};
     h_use, b_auto = _rd_bandwidth(yv, xv, c, p, kernel)
     h_use = h === nothing ? h_use : T(h)
     b_use = b === nothing ? max(b_auto, h_use) : T(b)
-    h_use > 0 || throw(ArgumentError("bandwidth h must be positive"))
+    (isfinite(h_use) && h_use > 0) || throw(ArgumentError("bandwidth h must be finite and positive"))
+    (isfinite(b_use) && b_use > 0) || throw(ArgumentError("pilot bandwidth b must be finite and positive"))
 
     # Linear-in-y weights for each side, conventional and bias-corrected.
     wl_c, wl_bc, okl = _rd_side_linear(xv, c, h_use, b_use, p, q, kernel, false, n)
@@ -370,33 +496,35 @@ function estimate_rdd(y::AbstractVector{T}, running::AbstractVector{T};
     w_conv = wr_c .- wl_c
     w_bc = wr_bc .- wl_bc
 
-    s2 = _rd_sigma2(yv, xv, c, h_use, p, kernel)
+    # Signed residuals: order-p over |x-c| <= h for conventional, and order-q over full
+    # pilot window |x-c| <= max(h, b) (including the outer annulus h < |x-c| <= b) for robust.
+    ey_conv = _rd_residuals(yv, xv, c, h_use, p, kernel)
+    ey_rob = (okl && okr) ? _rd_residuals_pilot(yv, xv, c, h_use, b_use, p, q, kernel, ey_conv) : ey_conv
     tau_conv = dot(w_conv, yv)
     tau_bc = dot(w_bc, yv)
-    var_conv = sum(w_conv .^ 2 .* s2)
-    var_rob = sum(w_bc .^ 2 .* s2)
+    var_conv = sum(w_conv .^ 2 .* (ey_conv .^ 2))
+    var_rob = sum(w_bc .^ 2 .* (ey_rob .^ 2))
 
     first_stage = nothing
     if fuzzy !== nothing
         dv = Vector{T}(fuzzy)
+        _validate_data(dv, "fuzzy")
         fs_conv = dot(w_conv, dv)
         fs_bc = dot(w_bc, dv)
         abs(fs_bc) > T(1e-10) || throw(ArgumentError(
             "fuzzy RDD: the treatment jump at the cutoff is numerically zero " *
             "($fs_bc); the local Wald ratio is not identified."))
-        # Delta method on the ratio, treating the first stage as the denominator.
-        s2d = _rd_sigma2(dv, xv, c, h_use, p, kernel)
-        var_num_c = var_conv
-        var_den_c = sum(w_conv .^ 2 .* s2d)
-        cov_c = sum(w_conv .^ 2 .* sqrt.(s2 .* s2d))
-        ratio_c = tau_conv / fs_conv
-        var_conv = (var_num_c - 2 * ratio_c * cov_c + ratio_c^2 * var_den_c) / fs_conv^2
+        # Exact HC0 delta-method variance on the local Wald ratio using signed residuals:
+        # Var(τ̂) = Σ_i w_i² (e_{y,i} - τ̂ e_{d,i})² / fs²  (preserves true Cov(e_y, e_d) sign
+        # and is guaranteed non-negative).
+        ed_conv = _rd_residuals(dv, xv, c, h_use, p, kernel)
+        ed_rob = (okl && okr) ? _rd_residuals_pilot(dv, xv, c, h_use, b_use, p, q, kernel, ed_conv) : ed_conv
 
-        var_num_r = var_rob
-        var_den_r = sum(w_bc .^ 2 .* s2d)
-        cov_r = sum(w_bc .^ 2 .* sqrt.(s2 .* s2d))
+        ratio_c = tau_conv / fs_conv
+        var_conv = sum(w_conv .^ 2 .* (ey_conv .- ratio_c .* ed_conv) .^ 2) / fs_conv^2
+
         ratio_r = tau_bc / fs_bc
-        var_rob = (var_num_r - 2 * ratio_r * cov_r + ratio_r^2 * var_den_r) / fs_bc^2
+        var_rob = sum(w_bc .^ 2 .* (ey_rob .- ratio_r .* ed_rob) .^ 2) / fs_bc^2
 
         first_stage = fs_bc
         tau_conv = ratio_c

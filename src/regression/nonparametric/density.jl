@@ -106,15 +106,25 @@ function _bw_sj(x::AbstractVector{T}) where {T<:AbstractFloat}
         return _bw_silverman(x)
     end
     SDa = _phi4(x, a)
+    if !isfinite(SDa) || SDa == 0
+        @warn "Sheather–Jones bandwidth: degenerate pilot φ4; falling back to Silverman rule"
+        return _bw_silverman(x)
+    end
     alph2(h) = T(1.357) * (abs(SDa / TD))^(T(1) / 7) * h^(T(5) / 7)
-    fSD(h) = (c1 / _phi4(x, alph2(h)))^(T(1) / 5) - h
+    function fSD(h::T)
+        a2 = alph2(h)
+        (!isfinite(a2) || a2 <= zero(T)) && return T(NaN)
+        p4 = _phi4(x, a2)
+        (!isfinite(p4) || p4 <= zero(T)) && return T(NaN)
+        return (c1 / p4)^(T(1) / 5) - h
+    end
 
     hmax = T(1.144) * scale * T(n)^(-T(1) / 5)
     lower = T(0.1) * hmax
     upper = hmax
     flo = fSD(lower); fhi = fSD(upper)
     itry = 0
-    while flo * fhi > 0
+    while !isfinite(flo) || !isfinite(fhi) || flo * fhi > 0
         itry += 1
         if itry > 99
             @warn "Sheather–Jones bandwidth: could not bracket root; falling back to Silverman rule"
@@ -130,6 +140,10 @@ function _bw_sj(x::AbstractVector{T}) where {T<:AbstractFloat}
     for _ in 1:200
         mid = (lower + upper) / 2
         fm = fSD(mid)
+        if !isfinite(fm)
+            @warn "Sheather–Jones bandwidth: non-positive φ4 during bisection; falling back to Silverman rule"
+            return _bw_silverman(x)
+        end
         if abs(fm) < 1e-12 || (upper - lower) < 1e-10 * hmax
             return mid
         end
@@ -143,7 +157,7 @@ function _bw_sj(x::AbstractVector{T}) where {T<:AbstractFloat}
 end
 
 """
-    kernel_density(y; kernel=:gaussian, bw=:silverman, npoints=512, cut=3.0)
+    estimate_kde(y; kernel=:gaussian, bw=:silverman, npoints=512, cut=3.0)
 
 Univariate kernel density estimate on an equally-spaced grid of `npoints`.
 
@@ -152,9 +166,9 @@ Univariate kernel density estimate on an equally-spaced grid of `npoints`.
 # Arguments
 - `kernel ∈ (:gaussian, :epanechnikov, :triangular, :uniform)` — unit-variance kernels.
 - `bw` — bandwidth rule `:silverman` (R `bw.nrd0`), `:sj` (Sheather–Jones plug-in,
-  R `bw.SJ`), or a positive real value.
-- `npoints` — number of grid points.
-- `cut` — grid extends `cut·h` beyond the data range on each side.
+  R `bw.SJ`), or a positive finite real value.
+- `npoints` — number of grid points (`>= 2`).
+- `cut` — grid extends `cut·h` beyond the data range on each side (`>= 0`).
 
 Returns [`KernelDensity`](@ref). A direct `O(n·npoints)` evaluation is used
 (exact; FFTW binning is a possible optimisation for very large `n`).
@@ -164,9 +178,11 @@ function estimate_kde(y::AbstractVector{<:Real}; kernel::Symbol=:gaussian,
                       cut::Real=3.0)
     T = float(eltype(y)) <: AbstractFloat ? float(eltype(y)) : Float64
     data = collect(T, y)
+    _validate_data(data, "y")
     n = length(data)
     n >= 2 || throw(ArgumentError("estimate_kde requires at least 2 observations"))
     npoints >= 2 || throw(ArgumentError("npoints must be ≥ 2"))
+    (isfinite(cut) && cut >= 0) || throw(ArgumentError("cut must be finite and non-negative, got $cut"))
     # kernel validity check (throws on unknown)
     _np_kernel(zero(T), kernel)
 
@@ -182,7 +198,7 @@ function estimate_kde(y::AbstractVector{<:Real}; kernel::Symbol=:gaussian,
         end
     else
         h = T(bw)
-        h > 0 || throw(ArgumentError("numeric bandwidth must be positive"))
+        (isfinite(h) && h > 0) || throw(ArgumentError("numeric bandwidth must be finite and positive, got $bw"))
     end
 
     lo = minimum(data) - cut * h

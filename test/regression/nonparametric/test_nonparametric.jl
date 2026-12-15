@@ -184,4 +184,127 @@ _yr() = sin.((1:50) ./ 10) .+ 0.2 .* sin.(11 .* (1:50))
         p2nb = plot_result(estimate_kernel_reg(yr, xr; method=:ll, bw=0.4); show_bands=false)
         @test p2nb isa MacroEconometricModels.PlotOutput
     end
+
+    @testset "Cattaneo et al. (2024) semi-linear covariate-adjusted binscatter (CG-H11)" begin
+        # Nonlinear μ(x) = x^2 with correlated linear control w: x = 0.8w + 0.6e, y = x^2 + 2w + 0.1ε.
+        # Old FWL residualization distorted end bins by > 0.9; Cattaneo semi-linear recovers μ(xbar) + 2*mean(w).
+        rng = Xoshiro(8110)
+        n = 4000
+        w = randn(rng, n)
+        x = 0.8 .* w .+ 0.6 .* randn(rng, n)
+        y = x .^ 2 .+ 2.0 .* w .+ 0.1 .* randn(rng, n)
+        Wmat = reshape(w, :, 1)
+
+        bs = _NP._binscatter_compute(x, y; n_bins=20, controls=Wmat)
+        @test length(bs.xbar) == 20 && length(bs.ybar) == 20 && bs.n_used == n
+        @test bs.xbar[end] > 1.5                       # binned on un-residualized x
+        # Exact semi-linear CEF recovery across all bins (including extreme tails!)
+        # Within bin b, E[x^2 | x in B_b] >= xbar[b]^2; compare against exact bin-wise E[x^2 | B_b] + 2*wbar
+        perm = sortperm(x)
+        true_bin_y = Float64[]
+        wbar = mean(w)
+        for b in 1:20
+            lo = floor(Int, (b - 1) * n / 20) + 1
+            hi = floor(Int, b * n / 20)
+            idx = perm[lo:hi]
+            push!(true_bin_y, mean(x[idx] .^ 2) + 2.0 * wbar)
+        end
+        @test maximum(abs.(bs.ybar .- true_bin_y)) < 0.08
+        @test isapprox(bs.ybar[end], true_bin_y[end]; atol=0.08)
+
+        # slope still matches exact multivariate OLS coef on x in y ~ 1 + x + w
+        X_ols = hcat(ones(n), x, w)
+        @test isapprox(bs.slope, (X_ols \ y)[2]; atol=1e-10)
+
+        # Invariance to affine scaling of control column W -> 5W + 3
+        bs_sc = _NP._binscatter_compute(x, y; n_bins=20, controls=reshape(5.0 .* w .+ 3.0, :, 1))
+        @test isapprox(bs_sc.xbar, bs.xbar; atol=1e-10)
+        @test isapprox(bs_sc.ybar, bs.ybar; atol=1e-10)
+        @test isapprox(bs_sc.slope, bs.slope; atol=1e-10)
+
+        # End-to-end plot_result binscatter with linear & quadratic adjusted overlays
+        cs = CrossSectionData(hcat(x, y, w); varnames=["x", "y", "w"])
+        p_lin  = plot_result(cs; view=:binscatter, x="x", y="y", controls=["w"], fit=:linear)
+        p_quad = plot_result(cs; view=:binscatter, x="x", y="y", controls=["w"], fit=:quadratic)
+        @test p_lin isa PlotOutput && occursin("d3", p_lin.html)
+        @test p_quad isa PlotOutput && occursin("d3", p_quad.html)
+    end
+
+    @testset "Kernel regression unbiased DoF (M24) & scaled polynomial basis (M25)" begin
+        # M24a: Exact algebraic smoother DoF identity σ² = RSS / (n - 2 tr(H) + tr(H'H))
+        xr = collect(Float64, _xr()); yr = collect(Float64, _yr())
+        n = length(xr); h = 0.5
+        kr = estimate_kernel_reg(yr, xr; method=:ll, bw=h)
+        H = Matrix{Float64}(undef, n, n)
+        for i in 1:n
+            H[i, :] = _NP._local_weights(xr, xr[i], h, 1, :gaussian)
+        end
+        rss = sum(abs2, yr .- kr.fitted)
+        df_exact = n - 2.0 * tr(H) + sum(abs2, H)
+        @test isapprox(kr.sigma2, rss / df_exact; rtol=1e-12)
+
+        # M24b: Compact MC on pure N(0, 1) noise confirms unbiased E[sigma2] ≈ 1.0 (old code ~0.88)
+        rng = Xoshiro(8240)
+        xg = collect(range(0.0, 5.0; length=60))
+        s2s = Float64[]
+        for _ in 1:80
+            yn = randn(rng, 60)
+            push!(s2s, estimate_kernel_reg(yn, xg; method=:ll, bw=0.35).sigma2)
+        end
+        @test isapprox(mean(s2s), 1.0; atol=0.08)
+
+        # M25a: Scale invariance of degree-3 local polynomial on tiny x ∈ [0, 1e-3]
+        x_big = collect(range(0.0, 1.0; length=60))
+        y_sm  = sin.(3.0 .* x_big) .+ 0.2 .* cos.(5.0 .* x_big)
+        kr_big  = estimate_kernel_reg(y_sm, x_big; method=:lp, degree=3, bw=0.1)
+        kr_tiny = estimate_kernel_reg(y_sm, 1e-3 .* x_big; method=:lp, degree=3, bw=1e-4)
+        @test isapprox(kr_tiny.fitted, kr_big.fitted; rtol=1e-10)
+        @test isapprox(kr_tiny.se, kr_big.se; rtol=1e-10)
+
+        # M25b: Duplicate x ties gracefully fall back to local constant without singular explosion
+        x_tie = vcat(zeros(15), ones(15))
+        y_tie = vcat(fill(1.0, 15), fill(3.0, 15))
+        kr_tie = estimate_kernel_reg(y_tie, x_tie; method=:lp, degree=3, bw=0.2)
+        @test all(isfinite, kr_tie.fitted) && all(isfinite, kr_tie.se)
+        @test isapprox(kr_tie.fitted[1], 1.0; atol=1e-4)
+        @test isapprox(kr_tie.fitted[end], 3.0; atol=1e-4)
+    end
+
+    @testset "Sheather-Jones bimodal guard (M32), equivariance & domain validation (L38)" begin
+        # M32: Tightly separated bimodal sample where φ4 <= 0 used to throw DomainError
+        rng = Xoshiro(8320)
+        y_bi = vcat(0.02 .* randn(rng, 50), 3.0 .+ 0.02 .* randn(rng, 50))
+        kd_bi = _NP._suppress_warnings(() -> estimate_kde(y_bi; bw=:sj))
+        @test isfinite(kd_bi.bandwidth) && kd_bi.bandwidth > 0
+        @test all(isfinite, kd_bi.density)
+
+        # Scale equivariance for KDE and LOWESS
+        xd = _xd(); xr = _xr(); yr = _yr()
+        kd1 = estimate_kde(xd; bw=:silverman); kd10 = estimate_kde(10.0 .* xd; bw=:silverman)
+        @test isapprox(kd10.bandwidth, 10.0 * kd1.bandwidth; rtol=1e-12)
+        @test isapprox(kd10.density, 0.1 .* kd1.density; rtol=1e-12)
+        lf1 = estimate_lowess(yr, xr; f=0.5, iter=2)
+        lf10 = estimate_lowess(10.0 .* yr .+ 5.0, 10.0 .* xr; f=0.5, iter=2)
+        @test isapprox(lf10.fitted, 10.0 .* lf1.fitted .+ 5.0; rtol=1e-10)
+
+        # L38: NaN/Inf & domain bounds across all three estimators
+        y_nan = collect(Float64, yr); y_nan[5] = NaN
+        x_inf = collect(Float64, xr); x_inf[5] = Inf
+        @test_throws ArgumentError estimate_kde(y_nan)
+        @test_throws ArgumentError estimate_kde(x_inf)
+        @test_throws ArgumentError estimate_kde(yr; cut=-0.5)
+        @test_throws ArgumentError estimate_kde(yr; bw=Inf)
+        @test_throws ArgumentError estimate_kde(yr; npoints=1)
+        @test_throws ArgumentError estimate_kernel_reg(y_nan, xr)
+        @test_throws ArgumentError estimate_kernel_reg(yr, x_inf)
+        @test_throws ArgumentError estimate_kernel_reg(yr, xr; bw=Inf)
+        @test_throws ArgumentError estimate_kernel_reg(yr, xr; bw=-0.1)
+        @test_throws ArgumentError estimate_kernel_reg(yr, xr; method=:lp, degree=-1)
+        @test_throws ArgumentError estimate_lowess(y_nan, xr)
+        @test_throws ArgumentError estimate_lowess(yr, x_inf)
+        @test_throws ArgumentError estimate_lowess(yr, xr; f=0.0)
+        @test_throws ArgumentError estimate_lowess(yr, xr; f=1.5)
+        @test_throws ArgumentError estimate_lowess(yr, xr; delta=-0.1)
+        @test_throws ArgumentError estimate_lowess(yr, xr; iter=-1)
+    end
 end

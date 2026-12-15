@@ -137,8 +137,15 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     n_dummies = length(event_times_est)
 
     # Build regression matrices
-    # Construct event-time dummies for each observation
+    # Construct event-time dummies for each observation plus Schmidheiny & Siegloch (2023)
+    # endpoint bin dummies for treated observations outside [-leads, horizon] (strictly
+    # excluding reference_period = -1 so it remains the sole omitted reference baseline).
+    pre_bin_cutoff = min(-leads, reference_period)
     D = zeros(T, N_obs, n_dummies)
+    d_pre_bin = zeros(T, N_obs)
+    d_post_bin = zeros(T, N_obs)
+    has_pre_bin = false
+    has_post_bin = false
     y = pd.data[:, outcome_col]
 
     for i in 1:N_obs
@@ -147,20 +154,43 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
         g_time = timing[g]
         if g_time != 0  # treated unit (0 is the only never-treated sentinel, #598)
             evt = t - g_time
-            for (j, e) in enumerate(event_times_est)
-                if evt == e
-                    D[i, j] = one(T)
+            if evt < pre_bin_cutoff
+                d_pre_bin[i] = one(T)
+                has_pre_bin = true
+            elseif evt > horizon
+                d_post_bin[i] = one(T)
+                has_post_bin = true
+            else
+                for (j, e) in enumerate(event_times_est)
+                    if evt == e
+                        D[i, j] = one(T)
+                    end
                 end
             end
         end
+    end
+
+    # Append outside-window endpoint bin columns when populated
+    bin_cols = Matrix{T}(undef, N_obs, Int(has_pre_bin) + Int(has_post_bin))
+    bin_names = String[]
+    bc = 0
+    if has_pre_bin
+        bc += 1
+        bin_cols[:, bc] .= d_pre_bin
+        push!(bin_names, "e<$pre_bin_cutoff")
+    end
+    if has_post_bin
+        bc += 1
+        bin_cols[:, bc] .= d_post_bin
+        push!(bin_names, "e>$horizon")
     end
 
     # Covariates
     n_cov = length(covariate_cols)
     X_cov = n_cov > 0 ? pd.data[:, covariate_cols] : zeros(T, N_obs, 0)
 
-    # Full regressor matrix: [event_time_dummies, covariates]
-    X_raw = hcat(D, X_cov)
+    # Full regressor matrix: [event_time_dummies, endpoint_bins, covariates]
+    X_raw = hcat(D, bin_cols, X_cov)
 
     # Double-demeaning (Frisch-Waugh for unit + time FE)
     y_dm = _double_demean(y, pd.group_id, pd.time_id)
@@ -168,6 +198,7 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
 
     # Order-preserving collinearity check (#980)
     x_names = vcat(["e=" * string(e) for e in event_times_est],
+                   bin_names,
                    [pd.varnames[c] for c in covariate_cols])
     keep_mask, omit_names, cond_est = _resolve_collinearity(X_dm, x_names, collinearity;
                                                             caller="estimate_did")
@@ -181,8 +212,11 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     beta_red = robust_inv(X_dm_red' * X_dm_red) * (X_dm_red' * y_dm)
     resid = y_dm - X_dm_red * beta_red
 
-    # Clustered SEs
-    V_red = _did_vcov(X_dm_red, resid, pd.group_id, pd.time_id, cluster)
+    # Clustered SEs with absorbed two-way FE degrees-of-freedom adjustment
+    n_u_abs = length(unique(pd.group_id))
+    n_t_abs = length(unique(pd.time_id))
+    V_red = _did_vcov(X_dm_red, resid, pd.group_id, pd.time_id, cluster;
+                      n_absorbed_unit=n_u_abs, n_absorbed_time=n_t_abs)
     beta = zeros(T, size(X_dm, 2))
     beta[keep_idx] .= beta_red
     V = zeros(T, size(X_dm, 2), size(X_dm, 2))
@@ -216,13 +250,19 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
         att_vcov[dummy_pos[a], dummy_pos[b]] = V[a, b]
     end
 
-    # Overall ATT: equal-weighted average of post-treatment (event_time >= 0) ATTs.
+    # Overall ATT: equal-weighted average of non-omitted post-treatment (event_time >= 0) ATTs.
     post_idx = findall(>=(0), event_times_all)
-    n_post = length(post_idx)
-    overall_att = mean(att[post_idx])
-    w = fill(one(T) / n_post, n_post)
-    V_post = att_vcov[post_idx, post_idx]
-    overall_se = sqrt(max(dot(w, V_post * w), zero(T)))
+    valid_post = [idx for idx in post_idx if !omitted_evt[idx]]
+    if !isempty(valid_post)
+        n_post = length(valid_post)
+        overall_att = mean(att[valid_post])
+        w = fill(one(T) / n_post, n_post)
+        V_post = att_vcov[valid_post, valid_post]
+        overall_se = sqrt(max(dot(w, V_post * w), zero(T)))
+    else
+        overall_att = zero(T)
+        overall_se = zero(T)
+    end
 
     DIDResult{T}(att, se, ci_lower, ci_upper, event_times_all, reference_period,
                  nothing, nothing, overall_att, overall_se,

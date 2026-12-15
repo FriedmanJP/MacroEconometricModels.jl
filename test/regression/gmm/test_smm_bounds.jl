@@ -402,6 +402,37 @@ end
             @test -1.0 < result.theta[1] < 1.0
         end
     end
+
+    @testset "M34: ParameterTransform overflow-free Jacobian & bound validation" begin
+        t_unit = ParameterTransform([0.0], [1.0])
+        t_box  = ParameterTransform([-2.0, 0.0], [3.0, 10.0])
+
+        # Extreme unconstrained inputs ±800 must NOT overflow exp(-phi) to Inf/NaN
+        J_neg = transform_jacobian(t_unit, [-800.0])
+        J_pos = transform_jacobian(t_unit, [800.0])
+        @test J_neg == [0.0;;]
+        @test J_pos == [0.0;;]
+        @test all(isfinite, to_constrained(t_unit, [-800.0]))
+        @test all(isfinite, to_constrained(t_unit, [800.0]))
+        @test to_constrained(t_unit, [-800.0])[1] == 0.0
+        @test to_constrained(t_unit, [800.0])[1] == 1.0
+
+        J_box = transform_jacobian(t_box, [-800.0, 800.0])
+        @test all(isfinite, J_box) && J_box == zeros(2, 2)
+
+        # Unconstrained (-Inf, Inf) stays valid
+        t_free = ParameterTransform([-Inf], [Inf])
+        @test to_constrained(t_free, [3.5]) == [3.5]
+
+        # Inverted, equal-infinite, and NaN bounds must throw ArgumentError
+        @test_throws ArgumentError ParameterTransform([Inf], [-Inf])
+        @test_throws ArgumentError ParameterTransform([Inf], [Inf])
+        @test_throws ArgumentError ParameterTransform([-Inf], [-Inf])
+        @test_throws ArgumentError ParameterTransform([NaN], [1.0])
+        @test_throws ArgumentError ParameterTransform([0.0], [NaN])
+        @test_throws ArgumentError ParameterTransform([2.0], [1.0])
+        @test_throws ArgumentError ParameterTransform([1.0], [1.0])
+    end
 end
 
 end  # outer testset

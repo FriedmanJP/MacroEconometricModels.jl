@@ -449,8 +449,8 @@ end
     @test_throws ArgumentError GMMWeighting(method=:unknown_weighting)
 
     # Overidentified heteroskedastic IV design where finite-sample CUE != iterated GMM
-    rc = Random.Xoshiro(2026)
-    dc = dgp_gmm(rc; kind=:iv, beta=[1.0, -0.6], N=120, hetero=true, overid_k=3, pi1=0.35)
+    rng = Random.Xoshiro(2026)
+    dc = dgp_gmm(rng; kind=:iv, beta=[1.0, -0.6], N=120, hetero=true, overid_k=3, pi1=0.35)
     dat_c = hcat(dc.y, dc.X, dc.Z)
     nz = size(dc.Z, 2)
     mom_iv(th, dd) = dd[:, 4:(3 + nz)] .* (dd[:, 1] .- dd[:, 2:3] * th)
@@ -542,5 +542,79 @@ end
                               weighting=:identity, bounds=bounds)
         @test result.theta[1] < 3.0
         @test isapprox(result.theta[1], 1.0, atol=0.3)
+    end
+end
+
+# ============================================================================
+# 6. Verified GMM fixes: CG-H13 (identity+hac=false), M31 (scale ridge), L43
+# ============================================================================
+
+@testset "GMM verified fixes (CG-H13, M31, L43)" begin
+    @testset "CG-H13: weighting=:identity respects hac=false (row-permutation invariant)" begin
+        rng = Xoshiro(8130)
+        n = 400
+        # Strongly serially correlated AR(1) disturbances (phi = 0.8)
+        e = zeros(n)
+        for t in 2:n
+            e[t] = 0.8 * e[t - 1] + randn(rng)
+        end
+        x = randn(rng, n)
+        y = 1.5 .+ 0.7 .* x .+ e
+        dat = hcat(y, ones(n), x)
+        mom(th, d) = d[:, 2:3] .* (d[:, 1] .- d[:, 2:3] * th)
+
+        res_iid = estimate_gmm(mom, [0.0, 0.0], dat; weighting=:identity, hac=false)
+        res_hac = estimate_gmm(mom, [0.0, 0.0], dat; weighting=:identity, hac=true)
+        perm = randperm(rng, n)
+        res_perm = estimate_gmm(mom, [0.0, 0.0], dat[perm, :]; weighting=:identity, hac=false)
+
+        # Row permutation invariance under hac=false
+        @test isapprox(res_iid.theta, res_perm.theta; rtol=1e-10)
+        @test isapprox(res_iid.vcov, res_perm.vcov; rtol=1e-10)
+
+        # Exact i.i.d. sandwich check: (G'G)^{-1} (G' S_iid G) (G'G)^{-1} / n
+        M = mom(res_iid.theta, dat)
+        Mc = M .- mean(M; dims=1)
+        S_iid = (Mc' * Mc) / n
+        G = -(dat[:, 2:3]' * dat[:, 2:3]) / n
+        Ginv = inv(G)
+        V_ref = (Ginv * S_iid * Ginv') / n
+        @test isapprox(res_iid.vcov, V_ref; rtol=1e-8)
+
+        # HAC variance must reflect positive AR(1) autocorrelation (strictly > 2x i.i.d.)
+        @test res_hac.vcov[1, 1] > 2.0 * res_iid.vcov[1, 1]
+    end
+
+    @testset "M31: scale-relative ridge preserves scale equivariance" begin
+        rng = Xoshiro(8310)
+        n = 300
+        X = hcat(ones(n), randn(rng, n))
+        Z = hcat(X, randn(rng, n))
+        y = X * [1.0, -0.5] .+ 0.4 .* randn(rng, n)
+        dat = hcat(y, X, Z)
+        mom_raw(th, d) = d[:, 4:6] .* (d[:, 1] .- d[:, 2:3] * th)
+        mom_sc(th, d) = 1e-3 .* mom_raw(th, d)
+
+        r_raw = estimate_gmm(mom_raw, [0.0, 0.0], dat; weighting=:two_step, hac=false)
+        r_sc  = estimate_gmm(mom_sc, [0.0, 0.0], dat; weighting=:two_step, hac=false)
+        @test isapprox(r_sc.theta, r_raw.theta; atol=1e-6)
+        @test isapprox(r_sc.vcov, r_raw.vcov; rtol=1e-5)
+        @test isapprox(r_sc.J_stat, r_raw.J_stat; rtol=1e-5)
+
+        # Near-singular moment matrix scaled by 1e-5: old flat 1e-8 ridge corrupted W by 100x
+        mom_col(th, d) = (M = mom_raw(th, d); hcat(M, M[:, 1]))
+        mom_col_tiny(th, d) = 1e-5 .* mom_col(th, d)
+        W1 = optimal_weighting_matrix(mom_col, r_raw.theta, dat; hac=false)
+        Ws = optimal_weighting_matrix(mom_col_tiny, r_raw.theta, dat; hac=false)
+        @test isapprox(Ws, 1e10 .* W1; rtol=1e-5)
+    end
+
+    @testset "L43: stderror and gmm_summary guard tiny negative diagonal" begin
+        m = GMMModel{Float64}([1.0, 2.0], [0.04 0.0; 0.0 -1e-18], 3, 2, 100,
+                              GMMWeighting(method=:two_step), Matrix{Float64}(I, 3, 3),
+                              zeros(3), 0.1, 0.75, true, 5, NaN)
+        @test stderror(m) == [0.2, 0.0]
+        s = gmm_summary(m)
+        @test s.se == [0.2, 0.0]
     end
 end

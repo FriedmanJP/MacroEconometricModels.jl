@@ -126,13 +126,23 @@ function estimate_did_lp(pd::PanelData{T}, outcome::Union{String,Symbol},
     all_times = sort(unique(pd.time_id))
 
     # Detect treatment type and build binary treatment + switching indicator
-    treat_binary, switching, first_treat_time = _lpdid_build_treatment(pd, treat_col, panel_idx, all_times)
+    # Honor pd.cohort_id when treatment is absorbing (matches estimate_did convention).
+    treat_binary, switching, first_treat_time = _lpdid_build_treatment(
+        pd, treat_col, panel_idx, all_times;
+        use_cohort_id=(treatment_type === :absorbing))
 
     spec_type = nonabsorbing !== nothing ? (oneoff ? :oneoff : :nonabsorbing) : :absorbing
 
+    # Validate pooled window specifications
+    if post_pooled !== nothing
+        (post_pooled[1] >= 0 && post_pooled[1] <= post_pooled[2]) ||
+            throw(ArgumentError("post_pooled must satisfy 0 <= start <= end, got $post_pooled"))
+    end
+    pre_pooled_lags = pre_pooled === nothing ? nothing : _normalize_pre_pooled(pre_pooled)
+
     # Max horizons needed for CCS
     post_ccs_max = max(post_window, post_pooled !== nothing ? post_pooled[2] : 0)
-    pre_ccs_max = max(pre_window, pre_pooled !== nothing ? pre_pooled[2] : 0)
+    pre_ccs_max = max(pre_window, pre_pooled_lags !== nothing ? pre_pooled_lags[2] : 0)
 
     # Build Clean Control Sample indicators
     ccs_post, ccs_pre = _lpdid_build_ccs(pd, treat_binary, switching, first_treat_time,
@@ -213,6 +223,22 @@ end
 # Input validation
 # =============================================================================
 
+function _normalize_pre_pooled(spec::Tuple{Int,Int})
+    a, b = spec
+    if a < 0 && b < 0
+        # Event-time convention, e.g. pre_pooled=(-3, -2) => positive lags (2, 3)
+        lo_ev, hi_ev = minmax(a, b)
+        return (abs(hi_ev), abs(lo_ev))
+    elseif a > 0 && b > 0
+        a <= b || throw(ArgumentError(
+            "pre_pooled positive lag window must satisfy start <= end, got $spec"))
+        return (a, b)
+    else
+        throw(ArgumentError(
+            "pre_pooled bounds must both be negative event times (e.g. (-3, -2)) or both positive lags (e.g. (2, 3)), got $spec"))
+    end
+end
+
 function _validate_lpdid_inputs(nonabsorbing, notyet, nevertreated, oneoff, only_pooled, only_event)
     notyet && nevertreated && throw(ArgumentError("Cannot combine notyet=true and nevertreated=true"))
     oneoff && nonabsorbing === nothing && throw(ArgumentError("oneoff=true requires nonabsorbing=L"))
@@ -242,58 +268,74 @@ end
 
 function _lpdid_build_treatment(pd::PanelData{T}, treat_col::Int,
                                  panel_idx::Dict{Int,Dict{Int,Int}},
-                                 all_times::Vector{Int}) where {T}
-    # Auto-detect: binary (0/1) vs timing (year values)
-    is_binary = true
-    for i in 1:pd.T_obs
-        v = pd.data[i, treat_col]
-        if !isnan(v) && v != zero(T) && v != one(T)
-            is_binary = false
-            break
-        end
-    end
-
+                                 all_times::Vector{Int};
+                                 use_cohort_id::Bool=true) where {T}
     # Build binary treatment dict: (g, t) -> 0/1
     treat_binary = Dict{Int, Dict{Int, T}}()
     first_treat_time = Dict{Int, Int}()  # g -> first treatment time
 
-    if is_binary
-        # Binary: use directly
+    if use_cohort_id && pd.cohort_id !== nothing
+        # Explicit cohort_id override (0 is the sole never-treated sentinel; negative
+        # adoption periods are valid event-time cohorts, #598).
         for g in 1:pd.n_groups
             haskey(panel_idx, g) || continue
-            treat_binary[g] = Dict{Int, T}()
-            for (t, row) in panel_idx[g]
-                treat_binary[g][t] = pd.data[row, treat_col]
+            first_row = first(values(panel_idx[g]))
+            cid = pd.cohort_id[first_row]
+            if cid != 0
+                first_treat_time[g] = cid
             end
-            # Find first treatment time
-            times_g = sort(collect(keys(panel_idx[g])))
-            for t in times_g
-                if get(treat_binary[g], t, zero(T)) == one(T)
-                    first_treat_time[g] = t
-                    break
-                end
+            treat_binary[g] = Dict{Int, T}()
+            for (t, _) in panel_idx[g]
+                treat_binary[g][t] = (cid != 0 && t >= cid) ? one(T) : zero(T)
             end
         end
     else
-        # Timing column: convert to binary
-        for g in 1:pd.n_groups
-            haskey(panel_idx, g) || continue
-            treat_binary[g] = Dict{Int, T}()
-            # Treatment timing is the value in the treatment column (constant per unit)
-            timing_val = NaN
-            for (t, row) in panel_idx[g]
-                v = pd.data[row, treat_col]
-                if !isnan(v) && v > 0
-                    timing_val = v
-                    break
+        # Auto-detect: binary (0/1) vs timing (period values)
+        is_binary = true
+        for i in 1:pd.T_obs
+            v = pd.data[i, treat_col]
+            if !isnan(v) && v != zero(T) && v != one(T)
+                is_binary = false
+                break
+            end
+        end
+
+        if is_binary
+            # Binary: use directly
+            for g in 1:pd.n_groups
+                haskey(panel_idx, g) || continue
+                treat_binary[g] = Dict{Int, T}()
+                for (t, row) in panel_idx[g]
+                    treat_binary[g][t] = pd.data[row, treat_col]
+                end
+                times_g = sort(collect(keys(panel_idx[g])))
+                for t in times_g
+                    if get(treat_binary[g], t, zero(T)) == one(T)
+                        first_treat_time[g] = t
+                        break
+                    end
                 end
             end
-            treat_time = isnan(timing_val) ? 0 : Int(timing_val)
-            if treat_time > 0
-                first_treat_time[g] = treat_time
-            end
-            for (t, row) in panel_idx[g]
-                treat_binary[g][t] = (treat_time > 0 && t >= treat_time) ? one(T) : zero(T)
+        else
+            # Timing column: convert to binary
+            for g in 1:pd.n_groups
+                haskey(panel_idx, g) || continue
+                treat_binary[g] = Dict{Int, T}()
+                timing_val = NaN
+                for (t, row) in panel_idx[g]
+                    v = pd.data[row, treat_col]
+                    if !isnan(v) && v > 0
+                        timing_val = v
+                        break
+                    end
+                end
+                treat_time = isnan(timing_val) ? 0 : round(Int, timing_val)
+                if treat_time > 0
+                    first_treat_time[g] = treat_time
+                end
+                for (t, _) in panel_idx[g]
+                    treat_binary[g][t] = (treat_time > 0 && t >= treat_time) ? one(T) : zero(T)
+                end
             end
         end
     end
@@ -419,11 +461,12 @@ function _lpdid_ccs_nonabsorbing!(ccs_post, ccs_pre, pd, treat_binary, switching
             isnan(Δ) && continue
             (Δ == 1 || Δ == 0) || continue  # must be switching or clean control
 
-            # Check no switches in past L periods
+            # Require ALL L pre-event switches in [t-L, t-1] to be observed and zero
+            # (unobserved boundary or missing-gap switches cannot verify stability).
             clean = true
             for k in 1:L
                 Δ_past = get(switching[g], t - k, T_type(NaN))
-                if !isnan(Δ_past) && abs(Δ_past) > 0
+                if isnan(Δ_past) || abs(Δ_past) > 0
                     clean = false
                     break
                 end
@@ -434,13 +477,13 @@ function _lpdid_ccs_nonabsorbing!(ccs_post, ccs_pre, pd, treat_binary, switching
         end
     end
 
-    # Forward CCS: extend CCS_{h-1} by requiring no switch at t+h
+    # Forward CCS: extend CCS_{h-1} by requiring observed zero switch at t+h
     for h in 1:post_max
         ccs_post[h] = Dict{Tuple{Int,Int}, Bool}()
         prev = ccs_post[h-1]
         for ((g, t), _) in prev
             Δ_fwd = get(get(switching, g, Dict()), t + h, T_type(NaN))
-            if isnan(Δ_fwd) || abs(Δ_fwd) == 0
+            if !isnan(Δ_fwd) && abs(Δ_fwd) == 0
                 ccs_post[h][(g, t)] = true
             end
         end
@@ -484,15 +527,11 @@ function _lpdid_ccs_oneoff!(ccs_post, ccs_pre, pd, treat_binary, switching,
             ok = (d_now == 1 && Δ == 1) || (d_now == 0 && Δ == 0)
             ok || continue
 
-            # No treatment in past L periods (D_{t-1} must be 0)
-            d_prev = get(treat_binary[g], t - 1, T_type(NaN))
-            if !isnan(d_prev) && d_prev != 0
-                continue
-            end
+            # Require ALL L past periods [t-L, t-1] to be observed and untreated (D=0)
             clean = true
-            for k in 2:L
+            for k in 1:L
                 d_past = get(treat_binary[g], t - k, T_type(NaN))
-                if !isnan(d_past) && d_past != 0
+                if isnan(d_past) || d_past != 0
                     clean = false
                     break
                 end
@@ -503,13 +542,13 @@ function _lpdid_ccs_oneoff!(ccs_post, ccs_pre, pd, treat_binary, switching,
         end
     end
 
-    # Forward: no future treatments
+    # Forward: require observed untreated status at t+h
     for h in 1:post_max
         ccs_post[h] = Dict{Tuple{Int,Int}, Bool}()
         prev = ccs_post[h-1]
         for ((g, t), _) in prev
             d_fwd = get(get(treat_binary, g, Dict()), t + h, T_type(NaN))
-            if isnan(d_fwd) || d_fwd == 0
+            if !isnan(d_fwd) && d_fwd == 0
                 ccs_post[h][(g, t)] = true
             end
         end
@@ -557,21 +596,24 @@ function _lpdid_restrict_nevertreated!(ccs_post, ccs_pre, switching, first_treat
 end
 
 function _lpdid_restrict_notyet!(ccs_post, ccs_pre, switching, first_treat_time, pd, all_times)
-    for ccs_dict in values(ccs_post)
+    # Dube et al. (2025) `notyet`: restrict clean controls strictly to eventually-treated
+    # (not-yet-treated) units — excluding never-treated units (!haskey(first_treat_time, g))
+    # as well as units already treated by t + h (post) or t (pre).
+    for (h, ccs_dict) in ccs_post
         for (g, t) in collect(keys(ccs_dict))
             Δ = get(get(switching, g, Dict()), t, NaN)
             if isnan(Δ) || Δ != 1  # control
-                if haskey(first_treat_time, g) && first_treat_time[g] <= t
+                if !haskey(first_treat_time, g) || first_treat_time[g] <= t + h
                     delete!(ccs_dict, (g, t))
                 end
             end
         end
     end
-    for ccs_dict in values(ccs_pre)
+    for (_, ccs_dict) in ccs_pre
         for (g, t) in collect(keys(ccs_dict))
             Δ = get(get(switching, g, Dict()), t, NaN)
             if isnan(Δ) || Δ != 1
-                if haskey(first_treat_time, g) && first_treat_time[g] <= t
+                if !haskey(first_treat_time, g) || first_treat_time[g] <= t
                     delete!(ccs_dict, (g, t))
                 end
             end
@@ -725,9 +767,11 @@ function _lpdid_time_demean!(y::Vector{T}, time_ids::Vector{Int},
     end
 end
 
-# IPW weights for an equally-weighted ATE (Dube et al. 2025 `lpdid`
-# `reweight`): w_it = ΔD_it / p_t + (1 − ΔD_it) / (1 − p_t), with the
-# period-specific treatment propensity p_t = E[ΔD | t, CCS].
+# Dube et al. (2025, Proposition 2) IPW weights targeting the equally-weighted ATT
+# across treated units: each treated observation (ΔD = 1) receives weight 1, and each
+# clean control (ΔD = 0) receives weight p_t / (1 - p_t), where p_t = E[ΔD | t, CCS].
+# With weighted within-time demeaning, period t receives WLS weight ½ n_{1t}, yielding
+# β̂_h = Σ_t n_{1t} ATT_{t,h} / Σ_t n_{1t}.
 function _lpdid_ipw_weights(d_vec::Vector{T}, time_ids::Vector{Int}) where {T}
     p_by_t = Dict{Int,T}()
     for t in unique(time_ids)
@@ -738,7 +782,7 @@ function _lpdid_ipw_weights(d_vec::Vector{T}, time_ids::Vector{Int}) where {T}
     @inbounds for i in eachindex(d_vec)
         p = p_by_t[time_ids[i]]
         d = d_vec[i]
-        w[i] = d / p + (one(T) - d) / (one(T) - p)
+        w[i] = d + (one(T) - d) * (p / (one(T) - p))
     end
     w
 end
@@ -758,7 +802,11 @@ function _lpdid_horizon_regression(pd::PanelData{T}, outcome_col, cov_cols,
     unit_ids = Int[]
     time_ids = Int[]
 
-    n_ctrl = ylags + dylags + length(cov_cols)
+    # At pre-treatment horizons (h < -1), LHS is Y_{t+h} - Y_{t-1}, so including outcome
+    # lags Y_{t-1}..Y_{t-ylags} or ΔY_{t-1}..ΔY_{t-dylags} puts the LHS inside the RHS
+    # span (R^2 = 1, algebraically annihilating pre-trends). Exclude outcome lags for h < 0.
+    eff_ylags = h < 0 ? 0 : ylags
+    eff_dylags = h < 0 ? 0 : dylags
 
     for g in 1:pd.n_groups
         haskey(panel_idx, g) || continue
@@ -789,7 +837,7 @@ function _lpdid_horizon_regression(pd::PanelData{T}, outcome_col, cov_cols,
             x_row = T[]
             valid = true
 
-            for l in 1:ylags
+            for l in 1:eff_ylags
                 if haskey(panel_idx[g], t - l)
                     val = pd.data[panel_idx[g][t - l], outcome_col]
                     isnan(val) && (valid = false; break)
@@ -800,7 +848,7 @@ function _lpdid_horizon_regression(pd::PanelData{T}, outcome_col, cov_cols,
             end
             !valid && continue
 
-            for l in 1:dylags
+            for l in 1:eff_dylags
                 if haskey(panel_idx[g], t - l) && haskey(panel_idx[g], t - l - 1)
                     v1 = pd.data[panel_idx[g][t - l], outcome_col]
                     v0 = pd.data[panel_idx[g][t - l - 1], outcome_col]
@@ -869,13 +917,19 @@ function _lpdid_horizon_regression(pd::PanelData{T}, outcome_col, cov_cols,
         end
     end
 
+    # Guard unidentified horizon (no within-time variation in ΔD)
+    if sum(abs2, @view X_dm[:, 1]) <= T(1e-12)
+        return T(NaN), T(NaN), N, zeros(T, K, K)
+    end
+
     # OLS (or WLS after sqrt-weight transform)
     XtX_inv = robust_inv(X_dm' * X_dm; silent=true)
     beta_vec = XtX_inv * (X_dm' * y_dm)
     resid = y_dm - X_dm * beta_vec
 
-    # Clustered VCV
-    V = _did_vcov(X_dm, resid, unit_ids, time_ids, cluster)
+    # Clustered VCV with absorbed time-FE degrees-of-freedom adjustment
+    n_t_abs = length(unique(time_ids))
+    V = _did_vcov(X_dm, resid, unit_ids, time_ids, cluster; n_absorbed_time=n_t_abs)
 
     beta = beta_vec[1]
     se = sqrt(max(V[1, 1], zero(T)))
@@ -893,7 +947,12 @@ function _lpdid_pooled_regression(pd::PanelData{T}, outcome_col, cov_cols,
                                    reweight, cluster, conf_level, is_post, ::Type{T}) where {T}
     pooled_spec === nothing && return nothing
 
-    start_h, end_h = pooled_spec
+    start_h, end_h = is_post ? pooled_spec : _normalize_pre_pooled(pooled_spec)
+    n_win = end_h - start_h + 1
+
+    # Exclude outcome lags in pre-pooled regressions so LHS is never spanned by RHS
+    eff_ylags = is_post ? ylags : 0
+    eff_dylags = is_post ? dylags : 0
 
     # Use CCS at the maximum horizon
     ccs_h = get(ccs_dict, end_h, Dict{Tuple{Int,Int},Bool}())
@@ -911,7 +970,7 @@ function _lpdid_pooled_regression(pd::PanelData{T}, outcome_col, cov_cols,
         for t in all_times
             get(ccs_h, (g, t), false) || continue
 
-            # Pooled LHS: mean(Y_{t+start} ... Y_{t+end}) - baseline
+            # Pooled LHS: mean(Y_{t+start} ... Y_{t+end}) - baseline (require full window)
             y_sum = zero(T)
             y_count = 0
             valid = true
@@ -937,8 +996,8 @@ function _lpdid_pooled_regression(pd::PanelData{T}, outcome_col, cov_cols,
                     end
                 end
             end
-            y_count == 0 && continue
-            y_avg = y_sum / y_count
+            y_count == n_win || continue
+            y_avg = y_sum / T(n_win)
 
             # Baseline
             if pmd_baseline === nothing
@@ -955,7 +1014,7 @@ function _lpdid_pooled_regression(pd::PanelData{T}, outcome_col, cov_cols,
 
             # Controls
             x_row = T[]
-            for l in 1:ylags
+            for l in 1:eff_ylags
                 if haskey(panel_idx[g], t - l)
                     val = pd.data[panel_idx[g][t - l], outcome_col]
                     isnan(val) && (valid = false; break)
@@ -966,7 +1025,7 @@ function _lpdid_pooled_regression(pd::PanelData{T}, outcome_col, cov_cols,
             end
             !valid && continue
 
-            for l in 1:dylags
+            for l in 1:eff_dylags
                 if haskey(panel_idx[g], t - l) && haskey(panel_idx[g], t - l - 1)
                     v1 = pd.data[panel_idx[g][t - l], outcome_col]
                     v0 = pd.data[panel_idx[g][t - l - 1], outcome_col]
@@ -1033,10 +1092,15 @@ function _lpdid_pooled_regression(pd::PanelData{T}, outcome_col, cov_cols,
         end
     end
 
+    if sum(abs2, @view X_dm[:, 1]) <= T(1e-12)
+        return (coef=T(NaN), se=T(NaN), ci_lower=T(NaN), ci_upper=T(NaN), nobs=N)
+    end
+
     XtX_inv = robust_inv(X_dm' * X_dm; silent=true)
     beta_vec = XtX_inv * (X_dm' * y_dm)
     resid = y_dm - X_dm * beta_vec
-    V = _did_vcov(X_dm, resid, unit_ids, time_ids, cluster)
+    n_t_abs = length(unique(time_ids))
+    V = _did_vcov(X_dm, resid, unit_ids, time_ids, cluster; n_absorbed_time=n_t_abs)
 
     coef = beta_vec[1]
     se = sqrt(max(V[1, 1], zero(T)))

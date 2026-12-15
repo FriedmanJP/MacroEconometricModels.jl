@@ -12,137 +12,80 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
 @testset "Difference-in-Differences: Event Study, Diagnostics & HonestDiD" begin
 
     # =========================================================================
-    # Event Study LP
+    # Event Study LP, LP-DiD, and CG-C2 / BONUS-CG-01 / L42
     # =========================================================================
-    @testset "Event Study LP" begin
-        pd, te = _make_did_panel(seed=400, n_units=60, n_periods=25)
-
+    @testset "Event Study LP & LP-DiD basics" begin
+        pd, _ = _make_did_panel(seed=400, n_units=60, n_periods=25)
         eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=5,
                                         leads=3, lags=2, cluster=:unit)
-
         @test eslp isa EventStudyLP{Float64}
-        @test eslp.clean_controls == false
-        @test eslp.outcome_var == "outcome"
-        @test eslp.treatment_var == "treat_time"
-        @test eslp.leads == 3
-        @test eslp.lags == 2
-        @test eslp.horizon == 5
-        @test eslp.n_groups == 60
-        @test eslp.cluster == :unit
-        @test eslp.reference_period == -1
-
-        # Event-time grid from -leads to H
-        @test eslp.event_times == collect(-3:5)
-        @test length(eslp.coefficients) == length(eslp.event_times)
-        @test length(eslp.se) == length(eslp.event_times)
-
-        # Reference period has zero coefficient
+        @test eslp.clean_controls == false && eslp.outcome_var == "outcome"
+        @test eslp.treatment_var == "treat_time" && eslp.leads == 3 && eslp.lags == 2
+        @test eslp.horizon == 5 && eslp.n_groups == 60 && eslp.cluster == :unit
+        @test eslp.reference_period == -1 && eslp.event_times == collect(-3:5)
         ref_idx = findfirst(==(-1), eslp.event_times)
-        @test eslp.coefficients[ref_idx] == 0.0
-        @test eslp.se[ref_idx] == 0.0
+        @test eslp.coefficients[ref_idx] == 0.0 && eslp.se[ref_idx] == 0.0
+        @test length(eslp.B) == length(eslp.residuals_per_h) == length(eslp.vcov) == length(eslp.T_eff) == 9
+        @test all(eslp.ci_lower .<= eslp.coefficients .<= eslp.ci_upper)
+        @test nobs(eslp) == eslp.n_obs && coef(eslp) === eslp.coefficients && stderror(eslp) === eslp.se
+        s = sprint(show, eslp)
+        @test occursin("Event Study LP", s) && occursin("Dynamic Treatment Effects", s)
 
-        # Per-horizon regression data
-        @test length(eslp.B) == length(eslp.event_times)
-        @test length(eslp.residuals_per_h) == length(eslp.event_times)
-        @test length(eslp.vcov) == length(eslp.event_times)
-        @test length(eslp.T_eff) == length(eslp.event_times)
+        lpdid = estimate_did_lp(pd, "outcome", "treat_time"; horizon=5, leads=3, y_lags=2, cluster=:unit)
+        @test lpdid isa LPDiDResult{Float64} && lpdid.specification == :absorbing
+        @test length(lpdid.coefficients) == length(lpdid.event_times) && all(lpdid.se .>= 0)
+        @test occursin("LP-DiD", sprint(show, lpdid))
+        # L42: test_pretrend & sensitivity_honest_did dispatches on LPDiDResult
+        pt_lpd = test_pretrend(lpdid)
+        @test pt_lpd isa PretrendTestResult{Float64} && pt_lpd.statistic >= 0 && 0 <= pt_lpd.pvalue <= 1
+        hd_lpd = sensitivity_honest_did(lpdid; Mbar=0.5)
+        @test hd_lpd isa HonestDiDResult{Float64} && length(hd_lpd.post_event_times) >= 1
 
-        # CIs bracket estimates
-        @test all(eslp.ci_lower .<= eslp.coefficients)
-        @test all(eslp.ci_upper .>= eslp.coefficients)
-
-        # StatsAPI
-        @test nobs(eslp) == eslp.n_obs
-        @test coef(eslp) === eslp.coefficients
-        @test stderror(eslp) === eslp.se
-
-        # Display
-        io = IOBuffer()
-        show(io, eslp)
-        s = String(take!(io))
-        @test occursin("Event Study LP", s)
-        @test occursin("Dynamic Treatment Effects", s)
+        # Covariates on EventStudyLP & LP-DiD
+        rng = Xoshiro(7070)
+        e7 = 0.5 .* randn(rng, 30, 20); x7 = randn(rng, 30, 20); a7 = randn(rng, 30)
+        pd_cv = _make_custom_did_panel(vcat(fill(8, 10), zeros(Int, 20)), 1:20,
+            (u, t, g) -> a7[u] + 0.1 * t + ((g > 0 && t >= g) ? 2.0 : 0.0) + e7[u, t];
+            cov_fn=(u, t, g) -> x7[u, t])
+        @test estimate_did_event_study(pd_cv, "outcome", "treat_time"; horizon=5, leads=2, lags=2,
+                                       covariates=["x"], cluster=:unit) isa EventStudyLP{Float64}
+        @test estimate_did_lp(pd_cv, "outcome", "treat_time"; horizon=5, leads=2,
+                              covariates=["x"], cluster=:unit) isa LPDiDResult{Float64}
     end
 
-    # =========================================================================
-    # LP-DiD (Dube et al. 2025)
-    # =========================================================================
-    @testset "LP-DiD" begin
-        pd, te = _make_did_panel(seed=500, n_units=60, n_periods=25)
+    @testset "EventStudyLP pre-trend recovery & clean future controls (CG-C2, BONUS-CG-01)" begin
+        # CG-C2: +5/period linear pre-trend on treated units with default lags=4 must NOT be
+        # annihilated by outcome lags (LHS Y_{t+h}-Y_{t-1} spans lags when h < -1).
+        coh_pt = vcat(fill(10, 20), zeros(Int, 20))
+        pd_pt = _make_custom_did_panel(coh_pt, 1:18,
+            (u, t, g) -> 0.5 * u + 0.2 * t + (g > 0 ? 5.0 * t : 0.0))
+        es_pt = estimate_did_event_study(pd_pt, "outcome", "treat_time"; leads=3, horizon=3, lags=4)
+        @test isapprox(es_pt.coefficients[findfirst(==(-3), es_pt.event_times)], -10.0; atol=1e-10)
+        @test isapprox(es_pt.coefficients[findfirst(==(-2), es_pt.event_times)], -5.0; atol=1e-10)
+        rng = Xoshiro(8020)
+        e_pt = 0.2 .* randn(rng, 40, 18)
+        pd_pt_n = _make_custom_did_panel(coh_pt, 1:18,
+            (u, t, g) -> 0.5 * u + 0.2 * t + (g > 0 ? 5.0 * t : 0.0) + e_pt[u, t])
+        es_pt_n = estimate_did_event_study(pd_pt_n, "outcome", "treat_time"; leads=3, horizon=3, lags=4)
+        @test test_pretrend(es_pt_n).pvalue < 1e-6
 
-        lpdid = estimate_did_lp(pd, "outcome", "treat_time"; horizon=5,
-                                 leads=3, y_lags=2, cluster=:unit)
-
-        @test lpdid isa LPDiDResult{Float64}
-        @test lpdid.specification == :absorbing
-
-        # Should still have valid event times and coefficients
-        @test length(lpdid.coefficients) == length(lpdid.event_times)
-        @test all(lpdid.se .>= 0)
-
-        # Display identifies as LP-DiD
-        io = IOBuffer()
-        show(io, lpdid)
-        s = String(take!(io))
-        @test occursin("LP-DiD", s)
-    end
-
-    # =========================================================================
-    # Folded from test_data_types_coverage.jl: event_study.jl covariates & clean controls
-    # =========================================================================
-    @testset "event_study.jl — covariates and clean controls" begin
-        function _es_cov_panel(seed, freq, cov_name, desc)
-            rng = Random.Xoshiro(seed)
-            n_units, n_periods = 30, 20
-            treat_times = zeros(Int, n_units)
-            for u in 1:10
-                treat_times[u] = 8
-            end
-            N_obs = n_units * n_periods
-            data = Matrix{Float64}(undef, N_obs, 3)
-            group_id = Vector{Int}(undef, N_obs)
-            time_id = Vector{Int}(undef, N_obs)
-            row = 1
-            for i in 1:n_units
-                alpha_i = randn(rng)
-                for t in 1:n_periods
-                    te = (treat_times[i] > 0 && t >= treat_times[i]) ? 2.0 : 0.0
-                    data[row, 1] = alpha_i + 0.1 * t + te + 0.5 * randn(rng)
-                    data[row, 2] = Float64(treat_times[i])
-                    data[row, 3] = randn(rng)
-                    group_id[row] = i
-                    time_id[row] = t
-                    row += 1
-                end
-            end
-            PanelData{Float64}(data, ["outcome", "treat_time", cov_name],
-                               freq, [1, 1, 1], group_id, time_id,
-                               nothing, ["unit_$i" for i in 1:n_units], n_units, 3, N_obs, true,
-                               [desc], Dict{String,String}(), Symbol[])
-        end
-
-        pd1 = _es_cov_panel(7070, Quarterly, "covariate", "test")
-        eslp = estimate_did_event_study(pd1, "outcome", "treat_time"; horizon=5,
-                                        leads=2, lags=2, cluster=:unit)
-        @test eslp isa EventStudyLP{Float64}
-        @test eslp.clean_controls == false
-        @test length(eslp.coefficients) == length(eslp.event_times)
-
-        eslp_cov = estimate_did_event_study(pd1, "outcome", "treat_time"; horizon=5,
-                                            leads=2, lags=2, covariates=["covariate"],
-                                            cluster=:unit)
-        @test eslp_cov isa EventStudyLP{Float64}
-        @test length(eslp_cov.coefficients) > 0
-
-        pd2 = _es_cov_panel(7071, Other, "cov", "")
-        lpdid = estimate_did_lp(pd2, "outcome", "treat_time"; horizon=5,
-                                leads=2, cluster=:unit)
-        @test lpdid isa LPDiDResult{Float64}
-        @test all(lpdid.se .>= 0)
-
-        lpdid_cov = estimate_did_lp(pd2, "outcome", "treat_time"; horizon=5,
-                                    leads=2, covariates=["cov"], cluster=:unit)
-        @test lpdid_cov isa LPDiDResult{Float64}
+        # BONUS-CG-01: All-positive staggered DGP (g=5 τ=+2, g=7 τ=+10, NO never-treated).
+        # Controls switching during t+1..t+h must be excluded so h=2,3 NEVER sign-flip to -8.0.
+        coh_b1 = vcat(fill(5, 10), fill(7, 10))
+        pd_b1 = _make_custom_did_panel(coh_b1, 1:12,
+            (u, t, g) -> 0.3 * u + 0.2 * t + (t >= g ? (g == 5 ? 2.0 : 10.0) : 0.0))
+        es_b1 = estimate_did_event_study(pd_b1, "outcome", "treat_time"; leads=2, horizon=3, lags=0)
+        @test isapprox(es_b1.coefficients[findfirst(==(0), es_b1.event_times)], 2.0; atol=1e-10)
+        @test isapprox(es_b1.coefficients[findfirst(==(1), es_b1.event_times)], 2.0; atol=1e-10)
+        @test isnan(es_b1.coefficients[findfirst(==(2), es_b1.event_times)])
+        @test isnan(es_b1.coefficients[findfirst(==(3), es_b1.event_times)])
+        # Adding a never-treated cohort restores clean controls at h=2,3 -> exact +2.0
+        coh_b2 = vcat(fill(5, 10), fill(7, 10), zeros(Int, 10))
+        pd_b2 = _make_custom_did_panel(coh_b2, 1:12,
+            (u, t, g) -> 0.3 * u + 0.2 * t + ((g > 0 && t >= g) ? (g == 5 ? 2.0 : 10.0) : 0.0))
+        es_b2 = estimate_did_event_study(pd_b2, "outcome", "treat_time"; leads=2, horizon=3, lags=0)
+        @test isapprox(es_b2.coefficients[findfirst(==(2), es_b2.event_times)], 2.0; atol=1e-10)
+        @test isapprox(es_b2.coefficients[findfirst(==(3), es_b2.event_times)], 2.0; atol=1e-10)
     end
 
     # =========================================================================
@@ -237,59 +180,76 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
     end
 
     # =========================================================================
-    # Negative weight check
+    # Negative weight check (CG-C1 exact de Chaisemartin-D'Haultfoeuille 2020)
     # =========================================================================
-    @testset "Negative weight check" begin
-        pd, te = _make_did_panel(seed=800)
-
+    @testset "Negative weight check (CG-C1)" begin
+        pd, _ = _make_did_panel(seed=800)
         nw = test_negative_weights(pd, "treat_time")
-
         @test nw isa NegativeWeightResult{Float64}
-        @test nw.has_negative_weights isa Bool
-        @test nw.n_negative >= 0
-        @test length(nw.weights) >= 1
+        @test isapprox(sum(nw.weights), 1.0; atol=1e-10)
         @test length(nw.cohort_time_pairs) == length(nw.weights)
+        @test occursin("Negative Weight", sprint(show, nw))
 
-        # If negative weights exist, total_negative_weight should be < 0
-        if nw.has_negative_weights
-            @test nw.total_negative_weight < 0
-            @test nw.n_negative > 0
-        else
-            @test nw.n_negative == 0
-        end
+        # Exact dCDH (2020) Thm 1 oracle: 10 units g=2, 10 units g=9, 1 never-treated, t=1..10.
+        # Early cohort g=2 at t=9,10 has two-way residual -23/70 and exact weight -69/235.
+        coh_nw = vcat(fill(2, 10), fill(9, 10), [0])
+        tau_fn(g, t) = g == 2 ? (t >= 9 ? 10.0 : 1.0) : (g == 9 && t >= 9 ? 1.0 : 0.0)
+        pd_nw = _make_custom_did_panel(coh_nw, 1:10,
+            (u, t, g) -> 0.4 * u + 0.2 * t + ((g > 0 && t >= g) ? tau_fn(g, t) : 0.0))
+        nw_ex = test_negative_weights(pd_nw, "treat_time")
+        @test nw_ex.has_negative_weights == true
+        @test nw_ex.n_negative == 2
+        @test isapprox(sum(nw_ex.weights), 1.0; atol=1e-12)
+        @test isapprox(nw_ex.total_negative_weight, -138 / 235; atol=1e-10)
+        w_dict = Dict(zip(nw_ex.cohort_time_pairs, nw_ex.weights))
+        @test isapprox(w_dict[(2, 9)], -69 / 235; atol=1e-10)
+        @test isapprox(w_dict[(2, 10)], -69 / 235; atol=1e-10)
+        # Exact TWFE decomposition identity: β_TWFE == Σ W_{g,t} τ(g,t) (< 0 despite all τ > 0!)
+        Dit = Float64[(pd_nw.data[i, 2] > 0 && pd_nw.time_id[i] >= pd_nw.data[i, 2]) ? 1.0 : 0.0
+                      for i in 1:pd_nw.T_obs]
+        y_dm = MacroEconometricModels._double_demean(pd_nw.data[:, 1], pd_nw.group_id, pd_nw.time_id)
+        D_dm = MacroEconometricModels._double_demean(Dit, pd_nw.group_id, pd_nw.time_id)
+        beta_twfe = dot(D_dm, y_dm) / dot(D_dm, D_dm)
+        tau_vec = [tau_fn(g, t) for (g, t) in nw_ex.cohort_time_pairs]
+        @test isapprox(dot(nw_ex.weights, tau_vec), beta_twfe; atol=1e-10)
+        @test beta_twfe < -3.0  # negative TWFE despite strictly positive ATT(g,t) >= 1.0!
 
-        # Display
-        io = IOBuffer()
-        show(io, nw)
-        s = String(take!(io))
-        @test occursin("Negative Weight", s)
+        # Single-cohort DiD must have strictly non-negative weights summing to 1
+        pd_1c = _make_custom_did_panel(vcat(fill(5, 10), zeros(Int, 10)), 1:10, (u, t, g) -> 0.0)
+        nw_1c = test_negative_weights(pd_1c, "treat_time")
+        @test nw_1c.has_negative_weights == false && nw_1c.n_negative == 0
+        @test isapprox(sum(nw_1c.weights), 1.0; atol=1e-12)
     end
 
     # =========================================================================
-    # Pre-trend test edge cases
+    # Pre-trend MC size & power + edge cases + Bacon single cohort
     # =========================================================================
-    @testset "Pre-trend test edge cases" begin
-        pd, te = _make_did_panel(seed=1800)
+    @testset "Pre-trend MC size/power, edge cases & Bacon single cohort" begin
+        pd, _ = _make_did_panel(seed=1800)
+        pt_no_pre = test_pretrend(estimate_did(pd, "outcome", "treat_time"; method=:twfe, leads=0, horizon=3))
+        @test pt_no_pre isa PretrendTestResult{Float64} && pt_no_pre.df == 0
 
-        # With zero leads: no pre-treatment periods to test
-        did_no_pre = estimate_did(pd, "outcome", "treat_time";
-                                  method=:twfe, leads=0, horizon=3)
-        pt_no_pre = test_pretrend(did_no_pre)
-        @test pt_no_pre isa PretrendTestResult{Float64}
-        # With no pre-periods, should return trivial result
-        @test pt_no_pre.df == 0 || length(pt_no_pre.pre_coefficients) == 0
-    end
-
-    # =========================================================================
-    # Bacon decomposition with single cohort
-    # =========================================================================
-    @testset "Bacon single cohort" begin
         pd_single, _ = _make_did_panel(seed=1900, n_cohorts=1, n_units=30)
         bd_single = bacon_decomposition(pd_single, "outcome", "treat_time")
-        @test bd_single isa BaconDecomposition{Float64}
-        # With a single cohort, should only have treated_vs_untreated comparisons
-        @test all(ct -> ct == :treated_vs_untreated, bd_single.comparison_type)
+        @test all(==( :treated_vs_untreated ), bd_single.comparison_type)
         @test isapprox(sum(bd_single.weights), 1.0; atol=1e-8)
+
+        # Compact MC: test_pretrend size under H0 (parallel trends) & power under H1 (pre-trend)
+        rng = Xoshiro(8400)
+        R_mc = 50
+        coh_mc = vcat(fill(5, 20), zeros(Int, 20))
+        rej_h0 = 0; rej_h1 = 0
+        for _ in 1:R_mc
+            eps_mc = randn(rng, 40, 7)
+            pd0 = _make_custom_did_panel(coh_mc, 1:7,
+                (u, t, g) -> 0.2 * u + 0.1 * t + ((g > 0 && t >= g) ? 1.5 : 0.0) + eps_mc[u, t])
+            pd1 = _make_custom_did_panel(coh_mc, 1:7,
+                (u, t, g) -> 0.2 * u + 0.1 * t + (g > 0 ? 0.8 * t : 0.0) + eps_mc[u, t])
+            test_pretrend(estimate_did(pd0, "outcome", "treat_time"; method=:twfe, leads=3, horizon=2)).pvalue < 0.05 && (rej_h0 += 1)
+            test_pretrend(estimate_did(pd1, "outcome", "treat_time"; method=:twfe, leads=3, horizon=2)).pvalue < 0.05 && (rej_h1 += 1)
+        end
+        @test rej_h0 / R_mc <= 0.20
+        @test rej_h1 / R_mc >= 0.90
     end
 
     # =========================================================================
@@ -635,11 +595,23 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
             @test MEM._fold_normal_cv(1.0, 0.05) > MEM._fold_normal_cv(0.0, 0.05)
         end
 
-        @testset "Input validation" begin
+        @testset "FLCI sign symmetry (M26) & Input validation (L38)" begin
+            for lvec in ([1.0, 0.0, 0.0], [1.0, -1.0, 0.0])
+                rp = sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3,
+                                            restriction=:sd, M=0.05, l_vec=lvec, conf_level=0.95)
+                rn = sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3,
+                                            restriction=:sd, M=0.05, l_vec=-lvec, conf_level=0.95)
+                @test isapprox(rn.ci_lower, -rp.ci_upper; atol=1e-10)
+                @test isapprox(rn.ci_upper, -rp.ci_lower; atol=1e-10)
+            end
             @test_throws ArgumentError sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3,
-                                                  restriction=:bogus)
+                                                              restriction=:bogus)
             @test_throws ArgumentError sensitivity_honest_did(betahat[1:5], sigma; num_pre=3, num_post=3)
             @test_throws ArgumentError sensitivity_honest_did(betahat, sigma; num_pre=0, num_post=6)
+            @test_throws ArgumentError sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3,
+                                                              restriction=:rm, Mbar=-0.5)
+            @test_throws ArgumentError sensitivity_honest_did(betahat, sigma; num_pre=3, num_post=3,
+                                                              restriction=:sd, M=-0.01)
         end
     end
 

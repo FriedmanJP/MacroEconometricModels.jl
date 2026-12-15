@@ -49,12 +49,10 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         post_mask = did.event_times .>= 0
         @test any(did.att[post_mask] .!= 0.0)
 
-        # T159: overall = mean over post periods (exact aggregation identity — a
-        # wrong index set, e.g. including pre-periods, stays finite but breaks this).
-        # No DGP value bound: TWFE is biased under staggered adoption (here ≈ -0.03
-        # despite true te=2.0), so only the identity is pinned.
-        @test isfinite(did.overall_att)  # T159: (see identity note above)
+        # T159: overall = mean over non-omitted post periods (exact aggregation identity)
+        @test isfinite(did.overall_att)
         @test did.overall_att ≈ mean(did.att[did.event_times .>= 0]) atol = 1e-10
+        @test did.overall_att > 0.5   # CG-C5: binned endpoints eliminate baseline contamination
         @test did.overall_se >= 0
 
         # SEs should be non-negative
@@ -84,6 +82,165 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         @test occursin("Two-Way Fixed Effects", s)
         @test occursin("Event-Study Coefficients", s)
         @test occursin("Aggregate Treatment Effect", s)
+    end
+
+    # =========================================================================
+    # CG-C5, M33, CG-H21: TWFE endpoint binning, unobserved horizons & FE dof
+    # =========================================================================
+    @testset "TWFE endpoint binning, unobserved horizons & FE dof (CG-C5, M33, CG-H21)" begin
+        # CG-C5: Single cohort g=5 on t=1..20 with constant τ=2.0 and window [-3, 5].
+        # Without endpoint bins, e=6..15 contaminate the e=-1 baseline and bias att by -1.45.
+        cohorts = vcat(fill(5, 20), zeros(Int, 20))
+        pd_bin = _make_custom_did_panel(cohorts, 1:20,
+            (u, t, g) -> 0.5 * u + 0.3 * t + ((g > 0 && t >= g) ? 2.0 : 0.0))
+        tw_bin = estimate_did(pd_bin, "outcome", "treat_time";
+                              method=:twfe, leads=3, horizon=5)
+        pre_i = findall(e -> e < -1, tw_bin.event_times)
+        post_i = findall(>=(0), tw_bin.event_times)
+        @test all(isapprox.(tw_bin.att[pre_i], 0.0; atol=1e-10))
+        @test all(isapprox.(tw_bin.att[post_i], 2.0; atol=1e-10))
+        @test isapprox(tw_bin.overall_att, 2.0; atol=1e-10)
+
+        # leads=0, horizon=0: e=-1 must stay the sole omitted baseline (not in pre-bin)
+        tw_z = estimate_did(pd_bin, "outcome", "treat_time";
+                            method=:twfe, leads=0, horizon=0)
+        @test tw_z.event_times == [0]
+        @test isapprox(tw_z.att[1], 2.0; atol=1e-10)
+
+        # M33: horizon exceeds max observed event time (t=1..8, g=5 => max e=3, horizon=6)
+        pd_short = _make_custom_did_panel(cohorts, 1:8,
+            (u, t, g) -> 0.2 * u + 0.1 * t + ((g > 0 && t >= g) ? 2.0 : 0.0))
+        tw_short = estimate_did(pd_short, "outcome", "treat_time";
+                                method=:twfe, leads=2, horizon=6)
+        @test isapprox(tw_short.overall_att, 2.0; atol=1e-10)  # omits e=4,5,6 from mean
+
+        # CG-H21: cluster=:time FE dof absorbs (n_units - 1) unit FEs -> exact ratio vs unadjusted
+        rng = Xoshiro(8210)
+        G_u, T_p = 60, 6
+        eps_m = randn(rng, G_u, T_p)
+        coh_dof = vcat(fill(4, G_u ÷ 2), zeros(Int, G_u - G_u ÷ 2))
+        pd_dof = _make_custom_did_panel(coh_dof, 1:T_p,
+            (u, t, g) -> 0.3 * u + 0.2 * t + ((g > 0 && t >= g) ? 1.5 : 0.0) + eps_m[u, t])
+        tw_t = estimate_did(pd_dof, "outcome", "treat_time";
+                            method=:twfe, leads=2, horizon=2, cluster=:time)
+        N_tot = G_u * T_p
+        K_reg = 5  # e=-2, 0, 1, 2 plus pre-bin e=-3
+        D_raw = zeros(N_tot, K_reg)
+        for i in 1:N_tot
+            coh_dof[pd_dof.group_id[i]] == 4 || continue
+            e = pd_dof.time_id[i] - 4
+            e == -2 && (D_raw[i, 1] = 1.0)
+            e == 0  && (D_raw[i, 2] = 1.0)
+            e == 1  && (D_raw[i, 3] = 1.0)
+            e == 2  && (D_raw[i, 4] = 1.0)
+            e == -3 && (D_raw[i, 5] = 1.0)
+        end
+        y_dm = MacroEconometricModels._double_demean(pd_dof.data[:, 1], pd_dof.group_id, pd_dof.time_id)
+        X_dm = MacroEconometricModels._double_demean_matrix(D_raw, pd_dof.group_id, pd_dof.time_id)
+        res_dm = y_dm .- X_dm * (X_dm \ y_dm)
+        V_unadj = MacroEconometricModels._cluster_vcov(X_dm, res_dm, pd_dof.time_id; n_absorbed=0)
+        expected_ratio = sqrt((N_tot - K_reg) / (N_tot - K_reg - (G_u - 1)))
+        e0_tw = findfirst(==(0), tw_t.event_times)
+        @test isapprox(tw_t.se[e0_tw], sqrt(V_unadj[2, 2]) * expected_ratio; rtol=1e-10)
+        @test tw_t.se[e0_tw] > sqrt(V_unadj[2, 2]) * 1.08
+        # Scale equivariance: y -> 10y + 50 scales att and se by 10 exactly
+        pd_sc = _make_custom_did_panel(coh_dof, 1:T_p,
+            (u, t, g) -> 50.0 + 10.0 * (0.3 * u + 0.2 * t + ((g > 0 && t >= g) ? 1.5 : 0.0) + eps_m[u, t]))
+        tw_sc = estimate_did(pd_sc, "outcome", "treat_time";
+                             method=:twfe, leads=2, horizon=2, cluster=:time)
+        @test isapprox(tw_sc.att, 10.0 .* tw_t.att; rtol=1e-10)
+        @test isapprox(tw_sc.se, 10.0 .* tw_t.se; rtol=1e-10)
+    end
+
+    # =========================================================================
+    # CG-H15, CG-H23, M27: CS covariates (DR/OR), simultaneous CBs & irregular grids
+    # =========================================================================
+    @testset "CS covariates DR/OR, simultaneous bands & irregular grids (CG-H15, CG-H23, M27)" begin
+        # CG-H15a: On mpdta, covariates=["lpop"] must genuinely change CS estimates
+        cs_raw = estimate_did(_MPDTA, "lemp", "first_treat";
+                              method=:callaway_santanna, leads=3, horizon=3,
+                              conf_level=0.95, seed=1234)
+        cs_cov = estimate_did(_MPDTA, "lemp", "first_treat";
+                              method=:callaway_santanna, leads=3, horizon=3,
+                              covariates=["lpop"], conf_level=0.95, seed=1234)
+        @test !isapprox(cs_cov.overall_att, cs_raw.overall_att; atol=1e-4)
+        @test all(isfinite, cs_cov.att) && all(isfinite, cs_cov.se)
+
+        # CG-H15b: Confounded parallel trends (conditional on x, NOT unconditional)
+        rng = Xoshiro(8150)
+        n_u = 120
+        coh_x = vcat(fill(4, 60), zeros(Int, 60))
+        x_u = [u <= 60 ? 1.5 + randn(rng) : randn(rng) for u in 1:n_u]
+        a_u = randn(rng, n_u)
+        e_ut = 0.1 .* randn(rng, n_u, 6)
+        pd_conf = _make_custom_did_panel(coh_x, 1:6,
+            (u, t, g) -> a_u[u] + 0.2 * t + 2.0 * t * x_u[u] +
+                         ((g > 0 && t >= g) ? 3.0 : 0.0) + e_ut[u, t];
+            cov_fn=(u, t, g) -> x_u[u])
+        cs_unadj = estimate_did(pd_conf, "outcome", "treat_time";
+                                method=:callaway_santanna, leads=2, horizon=2,
+                                base_period=:universal, seed=42)
+        cs_dr = estimate_did(pd_conf, "outcome", "treat_time";
+                             method=:callaway_santanna, leads=2, horizon=2,
+                             covariates=["x"], base_period=:universal, seed=42)
+        e0 = findfirst(==(0), cs_dr.event_times)
+        em2 = findfirst(==(-2), cs_dr.event_times)
+        @test abs(cs_unadj.att[e0] - 3.0) > 1.5     # unadjusted severely biased
+        @test isapprox(cs_dr.att[e0], 3.0; atol=0.15)
+        @test isapprox(cs_dr.overall_att, 3.0; atol=0.15)
+        @test isapprox(cs_dr.att[em2], 0.0; atol=0.15)
+
+        # Covariate affine-rescaling invariance of DR estimator
+        pd_conf_sc = _make_custom_did_panel(coh_x, 1:6,
+            (u, t, g) -> a_u[u] + 0.2 * t + 2.0 * t * x_u[u] +
+                         ((g > 0 && t >= g) ? 3.0 : 0.0) + e_ut[u, t];
+            cov_fn=(u, t, g) -> 50.0 + 100.0 * x_u[u])
+        cs_dr_sc = estimate_did(pd_conf_sc, "outcome", "treat_time";
+                                method=:callaway_santanna, leads=2, horizon=2,
+                                covariates=["x"], base_period=:universal, seed=42)
+        @test isapprox(cs_dr_sc.att, cs_dr.att; atol=1e-10)
+        @test isapprox(cs_dr_sc.se, cs_dr.se; atol=1e-10)
+
+        # Small treated cell (n1 = 2) triggers clean OR fallback without error
+        coh_sm = vcat([4, 4], zeros(Int, 20))
+        x_sm = vcat([1.5, 2.0], collect(range(-1.0, 1.0; length=20)))
+        pd_sm = _make_custom_did_panel(coh_sm, 1:5,
+            (u, t, g) -> 0.5 * u + 2.0 * t * x_sm[u] + ((g > 0 && t >= g) ? 3.0 : 0.0);
+            cov_fn=(u, t, g) -> x_sm[u])
+        cs_sm = estimate_did(pd_sm, "outcome", "treat_time";
+                             method=:callaway_santanna, leads=1, horizon=1,
+                             covariates=["x"], base_period=:universal, seed=42)
+        @test isapprox(cs_sm.overall_att, 3.0; atol=1e-8)
+
+        # CG-H23: Simultaneous uniform critical value strictly exceeds pointwise z_{0.975}
+        z95 = 1.959963984540054
+        act = findall(>(1e-10), cs_raw.se)
+        crits = (cs_raw.ci_upper[act] .- cs_raw.att[act]) ./ cs_raw.se[act]
+        @test all(isapprox.(crits, crits[1]; atol=1e-10))
+        @test crits[1] > z95 + 0.15                  # simultaneous band strictly wider than 1.96
+        cs_raw_rep = estimate_did(_MPDTA, "lemp", "first_treat";
+                                  method=:callaway_santanna, leads=3, horizon=3,
+                                  conf_level=0.95, seed=1234)
+        @test cs_raw_rep.ci_lower == cs_raw.ci_lower # exact seed reproducibility
+        @test cs_raw_rep.ci_upper == cs_raw.ci_upper
+        # Single active horizon collapses to exact pointwise z
+        cs_1h = estimate_did(_MPDTA, "lemp", "first_treat";
+                             method=:callaway_santanna, leads=0, horizon=0,
+                             base_period=:universal, conf_level=0.95, seed=1234)
+        @test isapprox((cs_1h.ci_upper[1] - cs_1h.att[1]) / cs_1h.se[1], z95; atol=1e-10)
+
+        # M27: Biennial time grid [2000, 2002, 2004, 2006] without KeyError
+        coh_bi = vcat(fill(2004, 15), zeros(Int, 15))
+        pd_bi = _make_custom_did_panel(coh_bi, [2000, 2002, 2004, 2006],
+            (u, t, g) -> 0.4 * u + 0.1 * t + ((g > 0 && t >= g) ? 2.5 : 0.0))
+        cs_bi = estimate_did(pd_bi, "outcome", "treat_time";
+                             method=:callaway_santanna, leads=2, horizon=2,
+                             base_period=:universal, seed=42)
+        @test isapprox(cs_bi.att[findfirst(==(0), cs_bi.event_times)], 2.5; atol=1e-10)
+        @test isapprox(cs_bi.att[findfirst(==(2), cs_bi.event_times)], 2.5; atol=1e-10)
+        @test isapprox(cs_bi.overall_att, 2.5; atol=1e-10)
+        @test_throws ArgumentError estimate_did(_MPDTA, "lemp", "first_treat";
+                                                method=:callaway_santanna, n_boot=0)
     end
 
     # =========================================================================
@@ -223,221 +380,79 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
     end
 
     # =========================================================================
-    # Clustering options
+    # Clustering, Plotting, References, Edge cases, Covariates & Symbols
     # =========================================================================
-    @testset "Clustering" begin
-        pd, te = _make_did_panel(seed=900)
-
-        # All three clustering options should work
+    @testset "Clustering, Plotting & References" begin
+        pd, _ = _make_did_panel(seed=900)
         for clust in (:unit, :time, :twoway)
             did = estimate_did(pd, "outcome", "treat_time";
                                method=:twfe, leads=2, horizon=3, cluster=clust)
-            @test did isa DIDResult{Float64}
-            @test did.cluster == clust
-            @test all(did.se .>= 0)
-        end
-
-        # LP clustering
-        for clust in (:unit, :time, :twoway)
+            @test did isa DIDResult{Float64} && did.cluster == clust && all(did.se .>= 0)
             eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=3,
                                             leads=2, lags=2, cluster=clust)
-            @test eslp isa EventStudyLP{Float64}
-            @test eslp.cluster == clust
+            @test eslp isa EventStudyLP{Float64} && eslp.cluster == clust
         end
-    end
 
-    # =========================================================================
-    # Plotting
-    # =========================================================================
-    @testset "Plotting" begin
-        pd, te = _make_did_panel(seed=1000)
-
-        # DIDResult plot
-        did = estimate_did(pd, "outcome", "treat_time";
-                           method=:twfe, leads=3, horizon=5)
+        did = estimate_did(pd, "outcome", "treat_time"; method=:twfe, leads=3, horizon=5)
         p_did = plot_result(did)
-        @test p_did isa PlotOutput
-        @test occursin("DiD Event Study", p_did.html)
-        @test occursin("d3", p_did.html)
-
-        # EventStudyLP plot
-        eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=5,
-                                        leads=3, lags=2)
-        p_eslp = plot_result(eslp)
-        @test p_eslp isa PlotOutput
-        @test occursin("Event Study LP", p_eslp.html)
-
-        # LP-DiD plot
-        lpdid = estimate_did_lp(pd, "outcome", "treat_time"; horizon=5,
-                                 leads=3, y_lags=2)
-        p_lpdid = plot_result(lpdid)
-        @test p_lpdid isa PlotOutput
-        @test occursin("LP-DiD", p_lpdid.html)
-
-        # BaconDecomposition plot
+        @test p_did isa PlotOutput && occursin("DiD Event Study", p_did.html) && occursin("d3", p_did.html)
+        eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=5, leads=3, lags=2)
+        @test occursin("Event Study LP", plot_result(eslp).html)
+        lpdid = estimate_did_lp(pd, "outcome", "treat_time"; horizon=5, leads=3, y_lags=2)
+        @test occursin("LP-DiD", plot_result(lpdid).html)
         bd = bacon_decomposition(pd, "outcome", "treat_time")
-        p_bd = plot_result(bd)
-        @test p_bd isa PlotOutput
-        @test occursin("Bacon", p_bd.html)
-
-        # NegativeWeight + Pretrend plots (#841 PR7)
+        @test occursin("Bacon", plot_result(bd).html)
         nw = test_negative_weights(pd, "treat_time")
-        p_nw = plot_result(nw)
-        @test p_nw isa PlotOutput
-        @test occursin("negative", p_nw.html)
-        ptr = test_pretrend(did)
-        p_ptr = plot_result(ptr)
-        @test p_ptr isa PlotOutput
-        @test occursin("Pretrend", p_ptr.html)
-    end
+        @test occursin("negative", plot_result(nw).html)
+        @test occursin("Pretrend", plot_result(test_pretrend(did)).html)
 
-    # =========================================================================
-    # References
-    # =========================================================================
-    @testset "References" begin
-        pd, te = _make_did_panel(seed=1100)
-
-        did = estimate_did(pd, "outcome", "treat_time"; method=:twfe, leads=2, horizon=3)
-        io = IOBuffer()
-        refs(io, did)
+        io = IOBuffer(); refs(io, did)
         s = String(take!(io))
         @test occursin("Callaway", s) || occursin("Goodman-Bacon", s)
-
-        eslp = estimate_did_event_study(pd, "outcome", "treat_time"; horizon=3, leads=2, lags=2)
-        io2 = IOBuffer()
-        refs(io2, eslp)
+        io2 = IOBuffer(); refs(io2, eslp)
         s2 = String(take!(io2))
         @test occursin("Jord", s2) || occursin("Dube", s2)
-
-        bd = bacon_decomposition(pd, "outcome", "treat_time")
-        io3 = IOBuffer()
-        refs(io3, bd)
-        s3 = String(take!(io3))
-        @test occursin("Goodman-Bacon", s3)
+        io3 = IOBuffer(); refs(io3, bd)
+        @test occursin("Goodman-Bacon", String(take!(io3)))
     end
 
-    # =========================================================================
-    # Edge cases
-    # =========================================================================
-    @testset "Edge cases" begin
-        # Single cohort
-        pd_single, te_single = _make_did_panel(seed=1200, n_cohorts=1, n_units=30)
+    @testset "Edge cases, Covariates & Symbol interface" begin
+        pd_single, _ = _make_did_panel(seed=1200, n_cohorts=1, n_units=30)
         did_single = estimate_did(pd_single, "outcome", "treat_time";
                                   method=:twfe, leads=2, horizon=3)
-        @test did_single isa DIDResult{Float64}
-        @test did_single.n_treated > 0
+        @test did_single isa DIDResult{Float64} && did_single.n_treated > 0
 
-        # Invalid method
-        pd, te = _make_did_panel(seed=1300)
+        pd, _ = _make_did_panel(seed=1300)
         @test_throws ArgumentError estimate_did(pd, "outcome", "treat_time"; method=:invalid)
-
-        # Invalid cluster
         @test_throws ArgumentError estimate_did(pd, "outcome", "treat_time"; cluster=:invalid)
-
-        # Nonexistent variable
         @test_throws ArgumentError estimate_did(pd, "nonexistent", "treat_time")
         @test_throws ArgumentError estimate_did(pd, "outcome", "nonexistent")
+        @test_throws ArgumentError estimate_did(pd, "outcome", "treat_time"; control_group=:invalid_group)
 
-        # All-treated panel with CS + never_treated should throw
-        pd_all_treat, _ = _make_did_panel(seed=1400, n_cohorts=3, n_units=30)
-        # With n_cohorts=3 and n_units=30, units_per_group=30/4=7, so 21 treated and 9 never-treated
-        # We need ALL units treated. Build a custom panel:
-        rng = Random.Xoshiro(1500)
-        n_u = 20
-        n_t = 10
-        N_all = n_u * n_t
-        data_all = Matrix{Float64}(undef, N_all, 2)
-        gid_all = Vector{Int}(undef, N_all)
-        tid_all = Vector{Int}(undef, N_all)
-        row = 1
-        for i in 1:n_u
-            t_treat = (i <= 10) ? 4 : 7  # All treated in 2 cohorts, no never-treated
-            for t in 1:n_t
-                data_all[row, 1] = randn(rng)
-                data_all[row, 2] = Float64(t_treat)
-                gid_all[row] = i
-                tid_all[row] = t
-                row += 1
-            end
-        end
-        pd_all = PanelData{Float64}(data_all, ["y", "tt"],
-                                     Quarterly, [1, 1], gid_all, tid_all,
-                                     nothing, ["u$i" for i in 1:n_u], n_u, 2, N_all, true,
-                                     ["all treated"], Dict{String,String}(), Symbol[])
-        @test_throws ArgumentError estimate_did(pd_all, "y", "tt";
+        # All-treated panel with CS + never_treated must throw
+        rng = Xoshiro(1500)
+        pd_all = _make_custom_did_panel(vcat(fill(4, 10), fill(7, 10)), 1:10,
+                                        (u, t, g) -> randn(rng))
+        @test_throws ArgumentError estimate_did(pd_all, "outcome", "treat_time";
                                                 method=:callaway_santanna,
                                                 control_group=:never_treated)
 
-        # Invalid control_group
-        @test_throws ArgumentError estimate_did(pd, "outcome", "treat_time";
-                                                control_group=:invalid_group)
-
         # Zero leads, zero horizon
-        did_zero = estimate_did(pd, "outcome", "treat_time";
-                                method=:twfe, leads=0, horizon=0)
-        @test did_zero isa DIDResult{Float64}
-        @test length(did_zero.event_times) == 1  # just [0] minus ref=-1 => [-1, 0] => 2 actually
-        # event_times = collect(-0:0) = [0], but reference_period=-1 is not in grid
-        @test -1 in did_zero.event_times || length(did_zero.event_times) >= 1
-    end
+        did_zero = estimate_did(pd, "outcome", "treat_time"; method=:twfe, leads=0, horizon=0)
+        @test did_zero isa DIDResult{Float64} && length(did_zero.event_times) == 1
 
-    # =========================================================================
-    # With covariates
-    # =========================================================================
-    @testset "With covariates" begin
-        pd, te = _make_did_panel(seed=1600)
-
+        # TWFE with covariates + Symbol interface + show
         did_cov = estimate_did(pd, "outcome", "treat_time";
-                               method=:twfe, leads=3, horizon=5,
-                               covariates=["covariate"])
+                               method=:twfe, leads=3, horizon=5, covariates=["covariate"])
+        @test did_cov isa DIDResult{Float64} && all(did_cov.se .>= 0)
+        @test any(did_cov.att[did_cov.event_times .>= 0] .> 0)
 
-        @test did_cov isa DIDResult{Float64}
-        @test length(did_cov.att) == length(did_cov.event_times)
-        @test all(did_cov.se .>= 0)
-
-        # Post-treatment ATTs should still be positive with a large true effect
-        post_mask = did_cov.event_times .>= 0
-        @test any(did_cov.att[post_mask] .> 0)
-    end
-
-    # =========================================================================
-    # Symbol interface
-    # =========================================================================
-    @testset "Symbol interface" begin
-        pd, te = _make_did_panel(seed=1700)
-
-        # Symbols should work just like strings
-        did_sym = estimate_did(pd, :outcome, :treat_time;
-                               method=:twfe, leads=2, horizon=3)
-        @test did_sym isa DIDResult{Float64}
-
-        eslp_sym = estimate_did_event_study(pd, :outcome, :treat_time; horizon=3,
-                                            leads=2, lags=2)
-        @test eslp_sym isa EventStudyLP{Float64}
-
-        lpdid_sym = estimate_did_lp(pd, :outcome, :treat_time; horizon=3,
-                                     leads=2, y_lags=2)
-        @test lpdid_sym isa LPDiDResult{Float64}
-
-        bd_sym = bacon_decomposition(pd, :outcome, :treat_time)
-        @test bd_sym isa BaconDecomposition{Float64}
-
-        nw_sym = test_negative_weights(pd, :treat_time)
-        @test nw_sym isa NegativeWeightResult{Float64}
-    end
-
-    # =========================================================================
-    # report() dispatch
-    # =========================================================================
-    @testset "report() dispatch" begin
-        pd, te = _make_did_panel(seed=2000)
-
-        did = estimate_did(pd, "outcome", "treat_time";
-                           method=:twfe, leads=2, horizon=3)
-        # report() should not error (dispatches to show for DIDResult)
-        io = IOBuffer()
-        show(io, did)
-        @test length(String(take!(io))) > 0
+        @test estimate_did(pd, :outcome, :treat_time; method=:twfe, leads=2, horizon=3) isa DIDResult{Float64}
+        @test estimate_did_event_study(pd, :outcome, :treat_time; horizon=3, leads=2, lags=2) isa EventStudyLP{Float64}
+        @test estimate_did_lp(pd, :outcome, :treat_time; horizon=3, leads=2, y_lags=2) isa LPDiDResult{Float64}
+        @test bacon_decomposition(pd, :outcome, :treat_time) isa BaconDecomposition{Float64}
+        @test test_negative_weights(pd, :treat_time) isa NegativeWeightResult{Float64}
+        io = IOBuffer(); show(io, did_cov); @test length(String(take!(io))) > 0
     end
 
     # =========================================================================

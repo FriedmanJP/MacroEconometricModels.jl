@@ -187,7 +187,7 @@ StatsAPI.vcov(model::GMMModel) = model.vcov
 StatsAPI.nobs(model::GMMModel) = model.n_obs
 StatsAPI.dof(model::GMMModel) = model.n_params
 StatsAPI.islinear(::GMMModel) = false
-StatsAPI.stderror(model::GMMModel) = sqrt.(diag(model.vcov))
+StatsAPI.stderror(model::GMMModel) = sqrt.(max.(diag(model.vcov), zero(eltype(model.vcov))))
 
 function StatsAPI.confint(model::GMMModel{T}; level::Real=DEFAULT_CI_MICRO) where {T}
     lv = _validate_conf_level(level)
@@ -240,7 +240,7 @@ end
 # =============================================================================
 
 """
-    gmm_objective(theta::AbstractVector{T}, moment_fn::Function, data,
+    gmm_objective(moment_fn::Function, theta::AbstractVector{T}, data,
                   W::AbstractMatrix{T}) -> T
 
 Compute GMM objective: Q(θ) = g(θ)'W g(θ)
@@ -248,8 +248,8 @@ Compute GMM objective: Q(θ) = g(θ)'W g(θ)
 where g(θ) = (1/n) Σᵢ gᵢ(θ,data)
 
 Arguments:
-- theta: Parameter vector
 - moment_fn: Function (theta, data) -> Matrix of moment conditions (n × q)
+- theta: Parameter vector
 - data: Data passed to moment function
 - W: Weighting matrix (q × q)
 
@@ -320,17 +320,18 @@ function optimal_weighting_matrix(moment_fn::Function, theta::AbstractVector{T},
         Omega = (G_demean' * G_demean) / n
     end
 
-    # Ensure positive definite and invert
+    # Ensure positive definite and invert with scale-relative ridge if near-singular
     Omega_sym = Hermitian((Omega + Omega') / 2)
-
-    # Regularize if needed
     eigvals_O = eigvals(Omega_sym)
-    if minimum(eigvals_O) < eps(T)
-        Omega_reg = Omega_sym + T(1e-8) * I
-        return Matrix{T}(inv(Omega_reg))
+    max_ev = maximum(abs, eigvals_O)
+    tol_ev = max(max_ev * sqrt(eps(T)), eps(T)^2)
+    if minimum(eigvals_O) < tol_ev
+        ridge = max(max_ev * T(1e-8), eps(T))
+        Omega_reg = Matrix{T}(Omega_sym) + ridge * I
+        return Matrix{T}(robust_inv(Symmetric(Omega_reg); silent=true))
     end
 
-    robust_inv(Matrix(Omega_sym))
+    Matrix{T}(robust_inv(Matrix(Omega_sym); silent=true))
 end
 
 # =============================================================================
@@ -408,9 +409,12 @@ function _gmm_cue_objective(theta::AbstractVector{T}, moment_fn::Function, data;
     all(isfinite, Omega) || return T(Inf)
     Omega_sym = Hermitian((Omega + Omega') / 2)
     eigvals_O = eigvals(Omega_sym)
-    W = if minimum(eigvals_O) < eps(T)
-        Omega_reg = Omega_sym + T(1e-8) * I
-        Matrix{T}(robust_inv(Matrix(Omega_reg); silent=true))
+    max_ev = maximum(abs, eigvals_O)
+    tol_ev = max(max_ev * sqrt(eps(T)), eps(T)^2)
+    W = if minimum(eigvals_O) < tol_ev
+        ridge = max(max_ev * T(1e-8), eps(T))
+        Omega_reg = Matrix{T}(Omega_sym) + ridge * I
+        Matrix{T}(robust_inv(Symmetric(Omega_reg); silent=true))
     else
         Matrix{T}(robust_inv(Matrix(Omega_sym); silent=true))
     end
@@ -669,9 +673,14 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
     elseif weighting in (:optimal, :two_step, :iterated, :cue)
         vcov = bread_inv / n_obs
     else
-        # General sandwich
-        Omega = lrcov(G_final; bandwidth=(bandwidth == 0 ? :andrews : bandwidth),
-                      kernel=:bartlett, demean=true)
+        # General sandwich (respects hac=false for i.i.d. outer-product covariance)
+        G_demean = G_final .- mean(G_final, dims=1)
+        Omega = if hac
+            lrcov(G_demean; bandwidth=(bandwidth == 0 ? :andrews : bandwidth),
+                  kernel=:bartlett)
+        else
+            (G_demean' * G_demean) / n_obs
+        end
         meat = dg_dtheta' * W_final * Omega * W_final * dg_dtheta
         vcov = (bread_inv * meat * bread_inv) / n_obs
     end
@@ -804,7 +813,7 @@ diagnostics from an estimated [`GMMModel`](@ref).
 - `NamedTuple`: `(theta, se, t_stats, p_values, n_moments, n_params, n_obs, weighting, converged, iterations, j_test, first_stage_F)`.
 """
 function gmm_summary(model::GMMModel{T}) where {T<:AbstractFloat}
-    se = sqrt.(diag(model.vcov))
+    se = sqrt.(max.(diag(model.vcov), zero(T)))
     t_stats = model.theta ./ se
     p_values = 2 .* (1 .- cdf.(Normal(), abs.(t_stats)))
 
