@@ -79,13 +79,15 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         @test isapprox(es_b1.coefficients[findfirst(==(1), es_b1.event_times)], 2.0; atol=1e-10)
         @test isnan(es_b1.coefficients[findfirst(==(2), es_b1.event_times)])
         @test isnan(es_b1.coefficients[findfirst(==(3), es_b1.event_times)])
-        # Adding a never-treated cohort restores clean controls at h=2,3 -> exact +2.0
+        # Adding 10 never-treated units gives clean controls to BOTH g=5 (τ=+2) and g=7 (τ=+10)
+        # at h=2,3 (excluding g=7 as a control for g=5), recovering exact symmetric ATT = (2+10)/2 = 6.0
+        # (whereas uncleaned controls contaminated g=5 by -5.0, giving ~2.6).
         coh_b2 = vcat(fill(5, 10), fill(7, 10), zeros(Int, 10))
         pd_b2 = _make_custom_did_panel(coh_b2, 1:12,
             (u, t, g) -> 0.3 * u + 0.2 * t + ((g > 0 && t >= g) ? (g == 5 ? 2.0 : 10.0) : 0.0))
         es_b2 = estimate_did_event_study(pd_b2, "outcome", "treat_time"; leads=2, horizon=3, lags=0)
-        @test isapprox(es_b2.coefficients[findfirst(==(2), es_b2.event_times)], 2.0; atol=1e-10)
-        @test isapprox(es_b2.coefficients[findfirst(==(3), es_b2.event_times)], 2.0; atol=1e-10)
+        @test isapprox(es_b2.coefficients[findfirst(==(2), es_b2.event_times)], 6.0; atol=1e-10)
+        @test isapprox(es_b2.coefficients[findfirst(==(3), es_b2.event_times)], 6.0; atol=1e-10)
     end
 
     # =========================================================================

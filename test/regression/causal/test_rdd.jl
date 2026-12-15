@@ -183,18 +183,18 @@ using LinearAlgebra, Statistics, Random, Distributions
     @testset "Pilot-window annulus residuals (CG-C4)" begin
         # Adding heteroskedasticity strictly in the pilot annulus h < |x| <= b must
         # leave se_conventional UNCHANGED while strictly increasing se_robust.
-        rng = Xoshiro(8401); n = 2000; hfix = 0.35; bfix = 0.75
+        rng = Xoshiro(8401); n = 2000; hfix = 0.4; bfix = 0.6
         x = 2.0 .* rand(rng, n) .- 1.0
         eps_base = 0.3 .* randn(rng, n)
         y_hom = 1.0 .+ 0.8 .* x .+ 0.5 .* (x .>= 0.0) .+ eps_base
         annulus = (abs.(x) .> hfix) .& (abs.(x) .<= bfix)
         y_het = copy(y_hom)
-        y_het[annulus] .+= 4.0 .* eps_base[annulus]   # 5x noise strictly in outer annulus
+        y_het[annulus] .+= 9.0 .* eps_base[annulus]   # 10x noise strictly in outer annulus
 
-        rd_hom = estimate_rdd(y_hom, x; cutoff=0.0, kernel=:triangular, p=1, h=hfix, b=bfix)
-        rd_het = estimate_rdd(y_het, x; cutoff=0.0, kernel=:triangular, p=1, h=hfix, b=bfix)
+        rd_hom = estimate_rdd(y_hom, x; cutoff=0.0, kernel=:uniform, p=1, h=hfix, b=bfix)
+        rd_het = estimate_rdd(y_het, x; cutoff=0.0, kernel=:uniform, p=1, h=hfix, b=bfix)
         @test rd_het.se_conventional ≈ rd_hom.se_conventional rtol = 1e-12
-        @test rd_het.se_robust > 1.3 * rd_hom.se_robust   # old s2=0 on annulus gave exact equality!
+        @test rd_het.se_robust > 1.8 * rd_hom.se_robust   # old s2=0 on annulus gave exact equality!
     end
 
     @testset "Kernel-specific IK/CCT bandwidth, jump invariance & scale equivariance (CG-H16)" begin
@@ -256,8 +256,8 @@ using LinearAlgebra, Statistics, Random, Distributions
         y_nan = copy(y); y_nan[1] = NaN
         x_nan = copy(x); x_nan[1] = NaN
         d_nan = Float64.(x .>= 0.0); d_nan[1] = NaN
-        @test_throws ArgumentError estimate_rdd(y_nan, x; cutoff=0.0)
-        @test_throws ArgumentError estimate_rdd(y, x_nan; cutoff=0.0)
-        @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, fuzzy=d_nan)
+        @test_throws DataValidationError estimate_rdd(y_nan, x; cutoff=0.0)
+        @test_throws DataValidationError estimate_rdd(y, x_nan; cutoff=0.0)
+        @test_throws DataValidationError estimate_rdd(y, x; cutoff=0.0, fuzzy=d_nan)
     end
 end

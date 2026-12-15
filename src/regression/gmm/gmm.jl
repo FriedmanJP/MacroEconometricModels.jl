@@ -324,11 +324,15 @@ function optimal_weighting_matrix(moment_fn::Function, theta::AbstractVector{T},
     Omega_sym = Hermitian((Omega + Omega') / 2)
     eigvals_O = eigvals(Omega_sym)
     max_ev = maximum(abs, eigvals_O)
-    tol_ev = max(max_ev * sqrt(eps(T)), eps(T)^2)
+    if max_ev <= zero(T)
+        return Matrix{T}(I, q, q)
+    end
+    tol_ev = max_ev * sqrt(eps(T))
     if minimum(eigvals_O) < tol_ev
-        ridge = max(max_ev * T(1e-8), eps(T))
+        ridge = max(max_ev * T(1e-8), floatmin(T))
         Omega_reg = Matrix{T}(Omega_sym) + ridge * I
-        return Matrix{T}(robust_inv(Symmetric(Omega_reg); silent=true))
+        return Matrix{T}(robust_inv(Symmetric(Omega_reg); silent=true,
+                                    rcond_tol=T(100) * eps(T)))
     end
 
     Matrix{T}(robust_inv(Matrix(Omega_sym); silent=true))
@@ -410,11 +414,13 @@ function _gmm_cue_objective(theta::AbstractVector{T}, moment_fn::Function, data;
     Omega_sym = Hermitian((Omega + Omega') / 2)
     eigvals_O = eigvals(Omega_sym)
     max_ev = maximum(abs, eigvals_O)
-    tol_ev = max(max_ev * sqrt(eps(T)), eps(T)^2)
+    max_ev <= zero(T) && return T(Inf)
+    tol_ev = max_ev * sqrt(eps(T))
     W = if minimum(eigvals_O) < tol_ev
-        ridge = max(max_ev * T(1e-8), eps(T))
+        ridge = max(max_ev * T(1e-8), floatmin(T))
         Omega_reg = Matrix{T}(Omega_sym) + ridge * I
-        Matrix{T}(robust_inv(Symmetric(Omega_reg); silent=true))
+        Matrix{T}(robust_inv(Symmetric(Omega_reg); silent=true,
+                             rcond_tol=T(100) * eps(T)))
     else
         Matrix{T}(robust_inv(Matrix(Omega_sym); silent=true))
     end

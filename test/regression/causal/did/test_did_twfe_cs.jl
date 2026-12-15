@@ -114,26 +114,29 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
                                 method=:twfe, leads=2, horizon=6)
         @test isapprox(tw_short.overall_att, 2.0; atol=1e-10)  # omits e=4,5,6 from mean
 
-        # CG-H21: cluster=:time FE dof absorbs (n_units - 1) unit FEs -> exact ratio vs unadjusted
+        # CG-H21: cluster=:time FE dof absorbs (n_units - 1) unit FEs -> exact ratio vs unadjusted.
+        # Uses staggered 2-cohort panel (g=3, g=5, never-treated) so within-time cluster scores are non-zero.
         rng = Xoshiro(8210)
         G_u, T_p = 60, 6
         eps_m = randn(rng, G_u, T_p)
-        coh_dof = vcat(fill(4, G_u ÷ 2), zeros(Int, G_u - G_u ÷ 2))
+        coh_dof = vcat(fill(3, 20), fill(5, 20), zeros(Int, 20))
         pd_dof = _make_custom_did_panel(coh_dof, 1:T_p,
             (u, t, g) -> 0.3 * u + 0.2 * t + ((g > 0 && t >= g) ? 1.5 : 0.0) + eps_m[u, t])
         tw_t = estimate_did(pd_dof, "outcome", "treat_time";
                             method=:twfe, leads=2, horizon=2, cluster=:time)
         N_tot = G_u * T_p
-        K_reg = 5  # e=-2, 0, 1, 2 plus pre-bin e=-3
+        K_reg = 6  # e=-2, 0, 1, 2 plus pre-bin (e<-2) and post-bin (e>2)
         D_raw = zeros(N_tot, K_reg)
         for i in 1:N_tot
-            coh_dof[pd_dof.group_id[i]] == 4 || continue
-            e = pd_dof.time_id[i] - 4
+            g_i = coh_dof[pd_dof.group_id[i]]
+            g_i == 0 && continue
+            e = pd_dof.time_id[i] - g_i
             e == -2 && (D_raw[i, 1] = 1.0)
             e == 0  && (D_raw[i, 2] = 1.0)
             e == 1  && (D_raw[i, 3] = 1.0)
             e == 2  && (D_raw[i, 4] = 1.0)
-            e == -3 && (D_raw[i, 5] = 1.0)
+            e < -2  && (D_raw[i, 5] = 1.0)
+            e > 2   && (D_raw[i, 6] = 1.0)
         end
         y_dm = MacroEconometricModels._double_demean(pd_dof.data[:, 1], pd_dof.group_id, pd_dof.time_id)
         X_dm = MacroEconometricModels._double_demean_matrix(D_raw, pd_dof.group_id, pd_dof.time_id)
@@ -141,6 +144,7 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         V_unadj = MacroEconometricModels._cluster_vcov(X_dm, res_dm, pd_dof.time_id; n_absorbed=0)
         expected_ratio = sqrt((N_tot - K_reg) / (N_tot - K_reg - (G_u - 1)))
         e0_tw = findfirst(==(0), tw_t.event_times)
+        @test tw_t.se[e0_tw] > 0.1
         @test isapprox(tw_t.se[e0_tw], sqrt(V_unadj[2, 2]) * expected_ratio; rtol=1e-10)
         @test tw_t.se[e0_tw] > sqrt(V_unadj[2, 2]) * 1.08
         # Scale equivariance: y -> 10y + 50 scales att and se by 10 exactly
