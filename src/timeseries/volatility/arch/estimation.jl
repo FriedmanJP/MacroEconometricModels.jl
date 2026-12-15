@@ -223,7 +223,22 @@ function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_it
     # Stage 2: LBFGS refinement (single-pass ForwardDiff + DiffResults)
     result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
-    params_opt = result.minimizer
+    # Pick the strictly better stage and guard against flat-penalty non-convergence
+    if isfinite(result.minimum) && result.minimum <= result1.minimum
+        params_opt = result.minimizer
+        negll = result.minimum
+        converged = result.converged
+        iterations = result.iterations
+    else
+        params_opt = result1.minimizer
+        negll = result1.minimum
+        converged = result1.converged
+        iterations = result1.iterations
+    end
+    if !isfinite(negll) || negll >= T(1e9)
+        converged = false
+    end
+
     mu = params_opt[1]
     omega = exp(params_opt[2])
     alpha = exp.(params_opt[3:2+q])
@@ -233,13 +248,10 @@ function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_it
     h = _arch_filter(omega, alpha, resid_sq)
     z = resid ./ sqrt.(h)
 
-    negll = result.minimum
     loglik = -negll
     k = 2 + q  # mu + omega + q alphas
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
-    converged = result.converged
-    iterations = result.iterations
     converged || _warn_nonconvergence("estimate_arch", iterations, max_iter; metric=loglik)
 
     ARCHModel(y_vec, q, mu, omega, alpha, h, z, resid, fill(mu, n), loglik,
@@ -253,32 +265,44 @@ estimate_arch(y::AbstractVector, q::Int; kwargs...) = estimate_arch(Float64.(y),
 # =============================================================================
 
 """
-    StatsAPI.stderror(m::ARCHModel{T}) -> Vector{T}
+    StatsAPI.vcov(m::ARCHModel{T}; cov_type=:robust) -> Matrix{T}
 
-MLE standard errors for ARCH model via numerical Hessian.
-Returns SE vector matching `coef(m)` = [μ, ω, α₁, ..., αq].
+Full delta-method variance-covariance matrix matching `coef(m) = [μ, ω, α₁, …, αq]`.
+`cov_type`: `:robust` (default, Bollerslev–Wooldridge QMLE sandwich) or `:hessian`
+(inverse observed information).
 """
-function StatsAPI.stderror(m::ARCHModel{T}) where {T}
+function StatsAPI.vcov(m::ARCHModel{T}; cov_type::Symbol=:robust) where {T}
     q = m.q
-    # Reconstruct optimization-space parameters: [mu, log(omega), log(alpha)...]
+    k = 2 + q
+    cov_type in (:robust, :hessian) ||
+        throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
+
     params_opt = vcat(m.mu, log(m.omega), log.(m.alpha))
-
     obj = p -> _arch_negloglik(p, m.y, q)
-    H = _numerical_hessian(obj, params_opt)
-
-    # Invert Hessian for covariance in optimization space
     C_opt = try
-        _hessian_cov_inv(H)
+        H = _numerical_hessian(obj, params_opt)
+        if cov_type === :robust
+            S = ForwardDiff.jacobian(θ -> _arch_loglik_contribs(θ, m.y, q), params_opt)
+            _qmle_sandwich_cov(H, S)
+        else
+            _hessian_cov_inv(H)
+        end
     catch
-        return fill(T(NaN), 2 + q)
+        return fill(T(NaN), k, k)
     end
 
-    # Delta method: SE(exp(x)) = exp(x) * SE(x)
-    se = Vector{T}(undef, 2 + q)
-    se[1] = sqrt(max(C_opt[1, 1], zero(T)))             # mu (untransformed)
-    se[2] = m.omega * sqrt(max(C_opt[2, 2], zero(T)))   # omega = exp(log_omega)
-    for i in 1:q
-        se[2+i] = m.alpha[i] * sqrt(max(C_opt[2+i, 2+i], zero(T)))  # alpha_i = exp(log_alpha_i)
-    end
-    se
+    jac = vcat(one(T), m.omega, m.alpha)
+    V = (jac .* C_opt) .* jac'
+    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+end
+
+"""
+    StatsAPI.stderror(m::ARCHModel{T}; cov_type=:robust) -> Vector{T}
+
+Standard errors for ARCH model matching `coef(m)` = [μ, ω, α₁, ..., αq].
+`cov_type`: `:robust` (default, Bollerslev–Wooldridge QMLE sandwich) or `:hessian`.
+"""
+function StatsAPI.stderror(m::ARCHModel{T}; cov_type::Symbol=:robust) where {T}
+    V = StatsAPI.vcov(m; cov_type=cov_type)
+    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
 end

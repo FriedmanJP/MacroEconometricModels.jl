@@ -199,19 +199,21 @@ function _longrun_symmetry_wald(m::NARDLModel{T}, orig::Int) where {T<:AbstractF
 end
 
 """Short-run symmetry Wald `χ²(1)` for asymmetric regressor `orig`:
-`H₀: Σ_ℓ π⁺_ℓ = Σ_ℓ π⁻_ℓ` on the ECM differenced-term coefficients. The sum of the
-Δ-coefficients of a distributed lag `Σ_{ℓ=0}^q β_ℓ x_{t-ℓ}` equals `−Σ_{ℓ=1}^q ℓ·β_ℓ`
-(the `B(1)` term of the `A(L)=A(1)+(1−L)B(L)` decomposition), so the restriction is
-linear in the levels coefficients: `Σ_ℓ ℓ·β⁺_ℓ − Σ_ℓ ℓ·β⁻_ℓ = 0`."""
+`H₀: Σ_{j=0}^{q⁺-1} π⁺_j = Σ_{j=0}^{q⁻-1} π⁻_j` on the conditional ECM differenced-term
+coefficients (when `q = 0`, reduces to contemporaneous impact symmetry `β⁺_0 = β⁻_0`).
+From the conditional ECM identity `A(L) = L·A(1) + (1 − L)Π(L)` for `A(L) = Σ_{ℓ=0}^q β_ℓ L^ℓ`,
+taking `L → 1` yields `Π(1) = A(1) − A'(1) = Σ_{ℓ=0}^q (1 − ℓ) β_ℓ`, so the restriction is
+linear in the levels coefficients: `Σ_{ℓ=0}^{q⁺} (1 − ℓ) β⁺_ℓ − Σ_{ℓ=0}^{q⁻} (1 − ℓ) β⁻_ℓ = 0`."""
 function _shortrun_symmetry_wald(m::NARDLModel{T}, orig::Int) where {T<:AbstractFloat}
     a = m.ardl
     b = a.coef; V = a.vcov; K = a.K
     ep = _enlarged_index(m, orig, :pos)
     en = _enlarged_index(m, orig, :neg)
     r = zeros(T, K)
-    # x_idx[ep] holds columns for lags ℓ = 0..q⁺ in order; weight ℓ.
-    for (ℓ, c) in enumerate(a.x_idx[ep]); r[c] += T(ℓ - 1); end   # ℓ = 0,1,...
-    for (ℓ, c) in enumerate(a.x_idx[en]); r[c] -= T(ℓ - 1); end
+    # x_idx[ep] holds columns for lags l = 0..q⁺ in order (1-based index idx = l + 1);
+    # conditional ECM sum weight is (1 - l) = (2 - idx).
+    for (idx, c) in enumerate(a.x_idx[ep]); r[c] += T(2 - idx); end
+    for (idx, c) in enumerate(a.x_idx[en]); r[c] -= T(2 - idx); end
     val = dot(r, b)
     var = dot(r, V * r)
     stat = var > zero(T) ? val^2 / var : zero(T)
@@ -226,10 +228,10 @@ Long- and short-run symmetry Wald tests for every asymmetric regressor of a
 
 - **Long-run** `H₀: θ⁺_j = θ⁻_j` — delta-method Wald on the long-run coefficients
   (`θ⁺−θ⁻ = (Σβ⁺−Σβ⁻)/(1−Σφ̂)`; the Jacobian carries the ECM denominator).
-- **Short-run** `H₀: Σ_ℓ π⁺_{jℓ} = Σ_ℓ π⁻_{jℓ}` — linear Wald on the ECM
-  differenced-term coefficients (`Σ_ℓ ℓ·β⁺_{jℓ} = Σ_ℓ ℓ·β⁻_{jℓ}`).
+- **Short-run** `H₀: Σ_ℓ π⁺_{jℓ} = Σ_ℓ π⁻_{jℓ}` — linear Wald on the conditional ECM
+  differenced-term coefficients (`Σ_ℓ (1−ℓ)·β⁺_{jℓ} = Σ_ℓ (1−ℓ)·β⁻_{jℓ}`).
 
-Each single-restriction statistic is reported as both a `χ²(1)` and an `F(1, n−K)`
+Each single-restriction statistic is reported as both a `χ²(1)` and an `F(1, n−dof)`
 with the matching p-value. Rejecting `H₀` is evidence of asymmetric adjustment.
 """
 function test_symmetry(m::NARDLModel{T}) where {T<:AbstractFloat}
@@ -239,7 +241,7 @@ function test_symmetry(m::NARDLModel{T}) where {T<:AbstractFloat}
     sr_stat = zeros(T, na); sr_pc = zeros(T, na); sr_pf = zeros(T, na)
     tp = zeros(T, na); tn = zeros(T, na)
     names = String[]
-    dof_r = max(m.ardl.n - m.ardl.K, 1)
+    dof_r = max(StatsAPI.dof_residual(m.ardl), 1)
     for (i, orig) in enumerate(asym)
         push!(names, m.xnames[orig])
         s, thp, thn = _longrun_symmetry_wald(m, orig)
@@ -442,7 +444,8 @@ StatsAPI.coef(m::NARDLModel) = coef(m.ardl)
 StatsAPI.vcov(m::NARDLModel) = vcov(m.ardl)
 StatsAPI.residuals(m::NARDLModel) = residuals(m.ardl)
 StatsAPI.nobs(m::NARDLModel) = m.ardl.n
-StatsAPI.dof(m::NARDLModel) = m.ardl.K
+StatsAPI.dof(m::NARDLModel) = StatsAPI.dof(m.ardl)
+StatsAPI.dof_residual(m::NARDLModel) = StatsAPI.dof_residual(m.ardl)
 StatsAPI.loglikelihood(m::NARDLModel) = m.ardl.loglik
 StatsAPI.aic(m::NARDLModel) = m.ardl.aic
 StatsAPI.bic(m::NARDLModel) = m.ardl.bic
@@ -462,7 +465,7 @@ function Base.show(io::IO, m::NARDLModel{T}) where {T}
         "Case"           get(_ARDL_CASE_DESC, a.case, string(a.case));
         "Selection"      a.selected ? uppercase(string(a.ic)) * " grid" : "fixed";
         "Observations"   a.n;
-        "Coefficients"   a.K;
+        "Coefficients"   dof(a);
         "σ̂²"             _fmt(a.sigma2);
         "AIC"            _fmt(a.aic; digits=2);
         "BIC"            _fmt(a.bic; digits=2)
@@ -471,7 +474,7 @@ function Base.show(io::IO, m::NARDLModel{T}) where {T}
                   column_labels=["Specification", ""], alignment=[:l, :r])
 
     _coef_table(io, "Coefficients (levels form, split regressors)",
-                a.coefnames, a.coef, stderror(a); dist=:t, dof_r=max(a.n - a.K, 1),
+                a.coefnames, a.coef, stderror(a); dist=:t, dof_r=max(dof_residual(a), 1),
                 level=DEFAULT_CI_MACRO)
 
     lr = long_run(a)

@@ -43,18 +43,116 @@ using StatsAPI
         @test all(abs.(m_normal.phi_post) .< 1.0)
     end
 
-    @testset "SV StatsAPI" begin
+    @testset "SV StatsAPI & full vcov (M-01, M-03)" begin
         @test nobs(m_normal) == n_sv
         @test length(coef(m_normal)) == 3  # mu, phi, sigma_eta
+        @test length(stderror(m_normal)) == 3
+        V = vcov(m_normal)
+        @test size(V) == (3, 3)
+        @test V ≈ V' atol=1e-12
+        @test sqrt.(diag(V)) ≈ stderror(m_normal) rtol=1e-10
+        @test maximum(abs, V - Diagonal(diag(V))) > 0.0   # off-diagonals preserved
         @test length(residuals(m_normal)) == n_sv
         @test length(predict(m_normal)) == n_sv
         @test islinear(m_normal) == false
+        # M-03: exact log-normal unconditional variance exp(μ + σ_η² / (2(1-φ²))) > exp(μ)
+        mu_m = mean(m_normal.mu_post)
+        phi_m = mean(m_normal.phi_post)
+        se_m = mean(m_normal.sigma_eta_post)
+        uv = unconditional_variance(m_normal)
+        @test uv ≈ exp(mu_m + se_m^2 / (2 * (1 - phi_m^2))) rtol=1e-10
+        @test uv > exp(mu_m)
+    end
+
+    @testset "SV diagnostics dispatch (M-15)" begin
+        lm_res = test_arch_lm(m_normal, 5)
+        @test lm_res.q == 5
+        @test lm_res.statistic >= 0 && 0.0 <= lm_res.pvalue <= 1.0
+        lb_res = test_ljung_box_squared(m_normal; lags=8)
+        @test lb_res.lags == 8
+        @test lb_res.statistic >= 0 && 0.0 <= lb_res.pvalue <= 1.0
+        @test_throws ArgumentError test_arch_lm(m_normal, 0)
+        @test_throws ArgumentError test_arch_lm(m_normal, n_sv)
+    end
+
+    @testset "C-01: Student-t SV down-weights extreme outliers" begin
+        rng = Xoshiro(202601)
+        y_out = 0.5 .* randn(rng, 160)
+        y_out[80] = 15.0  # 30-sigma outlier
+        m_g = estimate_sv(y_out; n_draws=120, burnin=80, dist=:normal, rng=Xoshiro(202602))
+        m_t = estimate_sv(y_out; n_draws=120, burnin=80, dist=:student_t, rng=Xoshiro(202603))
+        @test m_t.dist == :student_t
+        @test length(m_t.nu_post) == 120
+        @test all(m_t.nu_post .> 2.0)
+        @test length(coef(m_t)) == 4
+        @test size(vcov(m_t)) == (4, 4)
+        # Student-t precision mixture MUST down-weight the 30-sigma spike relative to Gaussian SV
+        @test m_t.volatility_mean[80] < m_g.volatility_mean[80]
+    end
+
+    @testset "C-02: Leverage MH Jacobian, parameter recovery, storage & forecast" begin
+        Mod = MacroEconometricModels
+        # 1. Direct _ksc_draw_rho Jacobian check on zero-leverage data (true ρ = 0):
+        #    inverted Jacobian (-log(1-ρ²)) pushed mean(|ρ|) to ~0.51; correct +log(1-ρ²) keeps it small.
+        rng = Xoshiro(7701)
+        n_j = 30
+        h_j = zeros(n_j)
+        for t in 2:n_j
+            h_j[t] = 0.9 * h_j[t - 1] + 0.2 * randn(rng)
+        end
+        y_j = exp.(h_j ./ 2) .* randn(rng, n_j)
+        rho_cur = 0.0
+        rho_chain = zeros(1500)
+        for s in 1:1500
+            rho_cur = Mod._ksc_draw_rho(h_j, y_j, 0.0, 0.9, 0.2, rho_cur, rng)
+            rho_chain[s] = rho_cur
+        end
+        @test all(-1.0 .< rho_chain .< 1.0)
+        @test mean(abs.(rho_chain[501:end])) < 0.35
+
+        # 2. Leverage DGP recovery (ρ = -0.75) and posterior storage
+        rng = Xoshiro(7702)
+        n_l = 240
+        rho_true = -0.75
+        h_l = zeros(n_l); y_l = zeros(n_l)
+        h_l[1] = -1.0
+        for t in 1:n_l
+            eps_t = randn(rng)
+            y_l[t] = exp(h_l[t] / 2) * eps_t
+            if t < n_l
+                eta_t = rho_true * eps_t + sqrt(1 - rho_true^2) * randn(rng)
+                h_l[t + 1] = -1.0 + 0.92 * (h_l[t] + 1.0) + 0.30 * eta_t
+            end
+        end
+        m_lev = estimate_sv(y_l; n_draws=140, burnin=100, leverage=true, rng=Xoshiro(7703))
+        @test length(m_lev.rho_post) == 140
+        @test all(-1.0 .< m_lev.rho_post .< 1.0)
+        @test mean(m_lev.rho_post) < -0.2
+        @test length(coef(m_lev)) == 4
+        @test size(vcov(m_lev)) == (4, 4)
+        @test occursin("ρ", sprint(show, m_lev))
+
+        # 3. Leverage forecast responds to terminal return sign (negative return -> higher next-step vol)
+        y_neg = copy(y_l); y_neg[end] = -4.0 * exp(mean(m_lev.h_draws[:, end]) / 2)
+        y_pos = copy(y_l); y_pos[end] = +4.0 * exp(mean(m_lev.h_draws[:, end]) / 2)
+        m_neg = SVModel(y_neg, m_lev.h_draws, m_lev.mu_post, m_lev.phi_post,
+                        m_lev.sigma_eta_post, m_lev.volatility_mean, m_lev.volatility_quantiles,
+                        m_lev.quantile_levels, m_lev.dist, true, m_lev.n_samples;
+                        rho_post=fill(-0.7, m_lev.n_samples))
+        m_pos = SVModel(y_pos, m_lev.h_draws, m_lev.mu_post, m_lev.phi_post,
+                        m_lev.sigma_eta_post, m_lev.volatility_mean, m_lev.volatility_quantiles,
+                        m_lev.quantile_levels, m_lev.dist, true, m_lev.n_samples;
+                        rho_post=fill(-0.7, m_lev.n_samples))
+        fc_neg = forecast(m_neg, 1; rng=Xoshiro(7704))
+        fc_pos = forecast(m_pos, 1; rng=Xoshiro(7704))
+        @test fc_neg.forecast[1] > fc_pos.forecast[1]
     end
 
     @testset "SV Student-t" begin
         m_t = estimate_sv(y_sv; n_draws=50, burnin=25, dist=:student_t, rng=Xoshiro(1010))
         @test m_t isa SVModel{Float64}
         @test m_t.dist == :student_t
+        @test length(m_t.nu_post) == 50
         @test all(m_t.volatility_mean .> 0)
     end
 
@@ -132,7 +230,13 @@ using StatsAPI
         m = estimate_sv(y; n_draws=30, burnin=15, dist=:student_t, leverage=true, rng=Xoshiro(5104))
         @test m.leverage == true
         @test m.dist == :student_t
+        @test length(m.rho_post) == 30 && all(-1.0 .< m.rho_post .< 1.0)
+        @test length(m.nu_post) == 30 && all(m.nu_post .> 2.0)
+        @test length(coef(m)) == 5
+        @test size(vcov(m)) == (5, 5)
         @test all(m.volatility_mean .> 0)
+        fc_comb = forecast(m, 3; rng=Xoshiro(5105))
+        @test all(fc_comb.forecast .> 0) && all(isfinite, fc_comb.forecast)
     end
 
     @testset "T090 SUB-4: SV h_draws deterministic and correctly shaped" begin

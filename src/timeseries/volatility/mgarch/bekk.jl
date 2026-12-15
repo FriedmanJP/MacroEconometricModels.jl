@@ -81,14 +81,47 @@ function _bekk_scalar_H(resid::AbstractMatrix{T}, a::S, b::S,
     H
 end
 
-# Diagonal: H_t = C̃ + A ε_{t-1}ε_{t-1}' A + B H_{t-1} B,  A=diag(a), B=diag(b),
-# C̃ = Σ̄ ∘ (11' - aa' - bb') so the unconditional covariance is Σ̄.
+# Variance-targeted diagonal BEKK intercept C̃ = Σ̄ ∘ (11' - aa' - bb') = C C' (PSD enforced).
+# Note: 11' - aa' - bb' is NOT automatically PSD for heterogeneous (a, b), so C̃ must be
+# checked/projected to a genuine PSD intercept C * C' (Pedersen & Rahbek 2014).
+function _bekk_diag_C_raw(Sigbar::AbstractMatrix{T}, avec::AbstractVector{S},
+                          bvec::AbstractVector{S}) where {S,T}
+    n = length(avec)
+    Ctil = Matrix{S}(undef, n, n)
+    @inbounds for j in 1:n
+        aj = avec[j]; bj = bvec[j]
+        for i in 1:j
+            val = S(Sigbar[i, j]) * (one(S) - avec[i] * aj - bvec[i] * bj)
+            Ctil[i, j] = val
+            Ctil[j, i] = val
+        end
+    end
+    return Ctil
+end
+
+function _bekk_diag_C_psd(Sigbar::AbstractMatrix{T}, avec::AbstractVector{S},
+                          bvec::AbstractVector{S}) where {S,T}
+    Ctil = _bekk_diag_C_raw(Sigbar, avec, bvec)
+    # Fast path: when Ctil is already PD (interior feasible point), C*C' == Ctil smoothly (Dual-safe).
+    F = cholesky!(Symmetric(copy(Ctil), :L); check=false)
+    issuccess(F) && return Ctil
+    # Non-PSD fallback (only for float inputs outside the PSD-targeted cone): project C = V Λ_+^{1/2}, return C*C'.
+    if S <: AbstractFloat
+        eig = eigen(Symmetric(Ctil))
+        floorv = eps(S) * max(maximum(eig.values; init=one(S)), one(S))
+        Cfac = eig.vectors * Diagonal(sqrt.(max.(eig.values, floorv)))
+        Cpsd = Cfac * Cfac'
+        return Matrix{S}(Symmetric(S(0.5) .* (Cpsd .+ Cpsd')))
+    end
+    return Ctil
+end
+
+# Diagonal: H_t = C C' + A ε_{t-1}ε_{t-1}' A + B H_{t-1} B,  A=diag(a), B=diag(b).
 function _bekk_diag_H(resid::AbstractMatrix{T}, avec::AbstractVector{S},
                       bvec::AbstractVector{S}, Sigbar::AbstractMatrix{T}) where {S,T}
     Tn, n = size(resid)
     Sb = S.(Sigbar)
-    Ctil = Sb .* (ones(S, n, n) .- avec * avec' .- bvec * bvec')
-    Ctil = (Ctil + Ctil') ./ 2
+    Ctil = _bekk_diag_C_psd(Sigbar, avec, bvec)
     H = Array{S,3}(undef, n, n, Tn)
     Ht = Matrix{S}(Sb)
     for t in 1:Tn
@@ -161,15 +194,10 @@ function _bekk_negloglik(natural::AbstractVector{S}, resid::AbstractMatrix{T},
     else
         avec = @view natural[1:n]
         bvec = @view natural[(n + 1):(2 * n)]
-        Ctil = Matrix{S}(undef, n, n)
-        @inbounds for j in 1:n
-            aj = avec[j]; bj = bvec[j]
-            for i in 1:j
-                val = S(Sigbar[i, j]) * (one(S) - avec[i] * aj - bvec[i] * bj)
-                Ctil[i, j] = val
-                Ctil[j, i] = val
-            end
-        end
+        Ctil = _bekk_diag_C_raw(Sigbar, avec, bvec)
+        # Enforce genuine PSD intercept C * C' ≻ 0: reject non-PSD targeted intercepts immediately.
+        FC = cholesky!(Symmetric(copy(Ctil), :L); check=false)
+        issuccess(FC) || return S(Inf)
         Ae = Vector{S}(undef, n)
         for t in 1:Tn
             @inbounds for j in 1:n
@@ -238,25 +266,27 @@ Scalar or diagonal BEKK(1,1) (Engle & Kroner 1995) with covariance targeting.
 
 - `kind = :scalar` (default): ``H_t = (1-a-b)\\bar\\Sigma + a\\,\\varepsilon_{t-1}\\varepsilon_{t-1}' + b\\,H_{t-1}``,
   scalars `a, b ≥ 0`, `a+b < 1`.
-- `kind = :diagonal`: ``H_t = \\tilde C + A\\varepsilon_{t-1}\\varepsilon_{t-1}'A + B H_{t-1} B``,
-  `A = diag(a)`, `B = diag(b)`, ``\\tilde C = \\bar\\Sigma \\odot (\\mathbf{1}\\mathbf{1}' - aa' - bb')``.
+- `kind = :diagonal`: ``H_t = C C' + A\\varepsilon_{t-1}\\varepsilon_{t-1}'A + B H_{t-1} B``,
+  `A = diag(a)`, `B = diag(b)`, with variance-targeted PSD intercept
+  ``C C' = \\bar\\Sigma \\odot (\\mathbf{1}\\mathbf{1}' - aa' - bb') \\succ 0`` enforced during estimation.
 
 In both cases the intercept is fixed by variance targeting so the unconditional covariance
 equals the sample covariance `Σ̄` of the demeaned data; only the news/persistence parameters
 are estimated by one-step Gaussian QMLE. BEKK models the covariance directly, so there are
-no univariate margins (`m.margins` is empty). Every `Hₜ` on the fitted path is symmetric PSD.
+no univariate margins (`m.margins` is empty). Every `Hₜ` on the fitted path is symmetric PSD
+with time-varying implied correlations ``R_{ij,t} = H_{ij,t} / \\sqrt{H_{ii,t} H_{jj,t}}``.
 
 # Arguments
 - `Y::AbstractMatrix`: `T × n` matrix of return series.
 
 # Keyword Arguments
 - `kind::Symbol=:scalar`: BEKK specification (`:scalar` or `:diagonal`).
-- `max_iter::Union{Int,Nothing}=nothing`: Maximum optimizer iterations per Nelder-Mead stage (`nothing` uses `3000` for `:scalar` and `5000` for `:diagonal`).
+- `max_iter::Union{Int,Nothing}=nothing`: Maximum optimizer iterations for ForwardDiff L-BFGS / Nelder–Mead fallback (`nothing` uses `3000` for `:scalar` and `5000` for `:diagonal`).
 
 # Returns
-- [`MGARCHModel`](@ref) with `kind = :bekk`, constant correlation stored as `Rbar`
-  (the unconditional correlation), and the QML sandwich covariance of the estimated parameters
-  cached in `param_vcov`.
+- [`MGARCHModel`](@ref) with `kind = :bekk`, time-varying implied correlations stored in `R`
+  (and unconditional correlation in `Rbar`), and the QML sandwich covariance of the estimated
+  parameters cached in `param_vcov`.
 
 # Examples
 ```julia
@@ -321,23 +351,34 @@ function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar,
     H = Array{T,3}(Hgen)
     loglik = _mgarch_loglik(resid, H)
 
-    k = n + length(natural)  # n means (targeted C absorbs the rest) + news/persistence
+    # n means + n(n+1)/2 targeted unconditional covariances + news/persistence dynamics
+    k = n + n * (n + 1) ÷ 2 + length(natural)
     aic_val, bic_val = _compute_aic_bic(loglik, k, Tn)
 
+    # Unconstrained θ-space QML sandwich + delta method (avoids boundary Inf/NaN).
     param_vcov = try
-        Hmat = _numerical_hessian(x -> _bekk_negloglik(x, resid, Sigbar, kind, n), natural)
-        S = ForwardDiff.jacobian(x -> _bekk_contribs(x, resid, Sigbar, kind, n), natural)
-        V = Matrix{T}(_qmle_sandwich_cov(Hmat, S))
+        th_opt = res.minimizer
+        map_fn = kind === :scalar ? _bekk_scalar_ab : (th -> _bekk_diag_ab(th, n))
+        Hmat = _numerical_hessian(obj, th_opt)
+        S = ForwardDiff.jacobian(th -> _bekk_contribs(map_fn(th), resid, Sigbar, kind, n), th_opt)
+        V_th = _qmle_sandwich_cov(Hmat, S)
+        J = ForwardDiff.jacobian(map_fn, th_opt)
+        V = Matrix{T}(J * V_th * J')
         (V + V') ./ 2
     catch
         fill(T(NaN), length(natural), length(natural))
     end
 
+    # Time-varying implied conditional correlations R_{ij,t} = H_{ij,t} / sqrt(H_{ii,t} H_{jj,t})
+    R_path = Array{T,3}(undef, n, n, Tn)
+    @inbounds for t in 1:Tn
+        R_path[:, :, t] .= _corr_from_cov(@view H[:, :, t])
+    end
     Rbar = _corr_from_cov(Sigbar)
-    converged = res.converged
+    converged = res.converged && isfinite(res.minimum)
     converged || _warn_nonconvergence("estimate_bekk", res.iterations, iters; metric=loglik)
 
-    MGARCHModel{T}(Ymat, mu, Vector{GARCHModel{T}}(), H, Rbar, Rbar, natural,
+    MGARCHModel{T}(Ymat, mu, Vector{GARCHModel{T}}(), H, R_path, Rbar, natural,
                    pnames, param_vcov, loglik, aic_val, bic_val,
                    :bekk, :none, kind, converged, n)
 end

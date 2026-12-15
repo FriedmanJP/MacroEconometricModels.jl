@@ -114,8 +114,108 @@ end
     @test 0.0 < persistence(m_egarch) < 1.0
     uv = unconditional_variance(m_egarch)
     @test isfinite(uv) && uv > 0
-    @test uv ≈ exp(m_egarch.omega / (1 - sum(m_egarch.beta))) rtol = 1e-12
+    # M-03: Jensen's inequality — E[σ²] = E[exp(log σ²)] > exp(E[log σ²]) whenever α or γ ≠ 0
+    exp_elog = exp(m_egarch.omega / (1 - sum(m_egarch.beta)))
+    @test uv > exp_elog
+    # Degenerate zero-news EGARCH reduces exactly to exp(ω / (1 - Σβ))
+    m_eg_flat = EGARCHModel(
+        m_egarch.y, 1, 1, m_egarch.mu, m_egarch.omega, [0.0], [0.0], m_egarch.beta,
+        m_egarch.conditional_variance, m_egarch.standardized_residuals,
+        m_egarch.residuals, m_egarch.fitted, m_egarch.loglik, m_egarch.aic, m_egarch.bic,
+        m_egarch.method, m_egarch.converged, m_egarch.iterations, m_egarch.param_vcov,
+        m_egarch.dist, m_egarch.shape
+    )
+    @test unconditional_variance(m_eg_flat) ≈ exp_elog rtol = 1e-12
     @test dof(m_egarch) == 5
+end
+
+# =============================================================================
+# Wave 3 Regressions: H-14 (q>=3, GJR γ<=0, zero-return AD), M-01, M-02, M-04
+# =============================================================================
+
+@testset "Wave 3 ARCH/GARCH regressions (H-14, M-01, M-02, M-04)" begin
+    @testset "H-14: GARCH(1,3) & GARCH(1,4) feasible starts and convergence" begin
+        rng = Xoshiro(31415)
+        y = simulate_garch11(; n=800, omega=0.02, alpha1=0.08, beta1=0.85, seed=31416)
+        for q_ord in (3, 4)
+            mq = estimate_garch(y, 1, q_ord)
+            @test mq.q == q_ord && length(mq.alpha) == q_ord
+            @test isfinite(mq.loglik) && mq.loglik > -1e5
+            @test sum(mq.alpha) + sum(mq.beta) < 1.0
+            @test all(isfinite, stderror(mq)) && all(stderror(mq) .> 0)
+        end
+    end
+
+    @testset "H-14: GJR-GARCH permits γ ≤ 0 (reverse-leverage DGP)" begin
+        rng = Xoshiro(31417)
+        n = 1800
+        h = zeros(n); y = zeros(n)
+        # Positive shocks raise variance more than negative shocks: α = 0.14, γ = -0.09 (α + γ = 0.05 > 0)
+        h[1] = 0.02 / (1 - 0.14 + 0.045 - 0.80)
+        y[1] = sqrt(h[1]) * randn(rng)
+        for t in 2:n
+            ind = y[t - 1] < 0 ? 1.0 : 0.0
+            h[t] = 0.02 + (0.14 - 0.09 * ind) * y[t - 1]^2 + 0.80 * h[t - 1]
+            y[t] = sqrt(h[t]) * randn(rng)
+        end
+        mj = estimate_gjr_garch(y, 1, 1)
+        @test mj.converged
+        @test mj.gamma[1] < 0.0
+        @test mj.alpha[1] + mj.gamma[1] >= 0.0
+        @test all(isfinite, stderror(mj)) && all(stderror(mj) .> 0)
+    end
+
+    @testset "H-14: exact-zero returns safe for ForwardDiff under Student-t / GED" begin
+        rng = Xoshiro(31418)
+        y_base = simulate_garch11(; n=500, omega=0.05, alpha1=0.10, beta1=0.82, seed=31419)
+        y_zeros = vcat(zeros(40), y_base[41:end])
+        for dist in (:student_t, :ged)
+            m = estimate_garch(y_zeros, 1, 1; dist=dist)
+            @test isfinite(m.loglik) && m.loglik > -1e5
+            se = stderror(m)
+            @test all(isfinite, se) && all(se .> 0)
+        end
+    end
+
+    @testset "M-01 & M-02: full vcov off-diagonals & ARCH BW sandwich" begin
+        y = simulate_garch11(; n=1000, omega=0.02, alpha1=0.08, beta1=0.88, seed=31420)
+        ma = estimate_arch(y, 1)
+        Va_r = vcov(ma; cov_type=:robust)
+        Va_h = vcov(ma; cov_type=:hessian)
+        @test Va_r ≈ Va_r' atol=1e-10
+        @test sqrt.(diag(Va_r)) ≈ stderror(ma; cov_type=:robust) rtol=1e-10
+        @test sqrt.(diag(Va_h)) ≈ stderror(ma; cov_type=:hessian) rtol=1e-10
+        @test Va_r != Va_h
+        @test_throws ArgumentError stderror(ma; cov_type=:bogus)
+
+        mg = estimate_garch(y, 1, 1)
+        Vg = vcov(mg)
+        @test Vg ≈ Vg' atol=1e-10
+        @test sqrt.(diag(Vg)) ≈ stderror(mg) rtol=1e-10
+        @test abs(Vg[3, 4]) > 1e-8   # Cov(α̂, β̂) strictly preserved (typically negative)
+        @test Vg[3, 4] < 0.0
+
+        # Scale equivariance: scaling returns by c=10 scales ω by c² while (α, β) stay invariant
+        mg_s = estimate_garch(10.0 .* y, 1, 1)
+        @test mg_s.omega ≈ 100.0 * mg.omega rtol=5e-2
+        @test mg_s.alpha[1] ≈ mg.alpha[1] rtol=5e-2
+        @test mg_s.beta[1] ≈ mg.beta[1] rtol=5e-2
+    end
+
+    @testset "M-04: forecast(::GARCHModel) uses exact analytical iteration (seed-invariant)" begin
+        y = simulate_garch11(; n=600, omega=0.02, alpha1=0.08, beta1=0.85, seed=31421)
+        mg = estimate_garch(y, 1, 1)
+        fc1 = forecast(mg, 6; n_sim=200, seed=1)
+        fc2 = forecast(mg, 6; n_sim=200, seed=2)
+        @test fc1.forecast == fc2.forecast
+        # Exact hand recursion h_{T+k|T} = ω + α e_T² + β h_T (k=1), ω + (α+β) h_{T+k-1|T} (k≥2)
+        h_hand = zeros(6)
+        h_hand[1] = mg.omega + mg.alpha[1] * mg.residuals[end]^2 + mg.beta[1] * mg.conditional_variance[end]
+        for k in 2:6
+            h_hand[k] = mg.omega + (mg.alpha[1] + mg.beta[1]) * h_hand[k - 1]
+        end
+        @test fc1.forecast ≈ h_hand rtol=1e-12
+    end
 end
 
 # =============================================================================

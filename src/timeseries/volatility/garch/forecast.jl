@@ -34,12 +34,35 @@ function forecast(m::GARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n
     # Initialize from the tail of the fitted model
     last_eps_sq = m.residuals[end-max(q,p)+1:end] .^ 2
     last_h = m.conditional_variance[end-max(q,p)+1:end]
-
-    # Simulation
-    paths = Matrix{T}(undef, n_sim, h)
-    sim_seeds = rand(rng, UInt64, n_sim)
     mean_last_eps_sq = mean(last_eps_sq)
     mean_last_h = mean(last_h)
+
+    # Exact analytical point forecast: E[h_{T+k} | F_T] = ω + Σαᵢ E[ε²_{T+k-i}] + Σβⱼ E[h_{T+k-j}]
+    # with E[ε²_{T+s} | F_T] = E[h_{T+s} | F_T] for all future s >= 1 (holds for all unit-variance dists).
+    fc = Vector{T}(undef, h)
+    ef = copy(last_eps_sq)
+    hf = copy(last_h)
+    for t in 1:h
+        ht = m.omega
+        for i in 1:q
+            idx = length(ef) - i + 1
+            ht += m.alpha[i] * (idx >= 1 ? ef[idx] : mean_last_eps_sq)
+        end
+        for j in 1:p
+            idx = length(hf) - j + 1
+            ht += m.beta[j] * (idx >= 1 ? hf[idx] : mean_last_h)
+        end
+        ht = max(ht, eps(T))
+        fc[t] = ht
+        push!(ef, ht)
+        push!(hf, ht)
+    end
+
+    # Simulation for confidence intervals & forecast SEs (drawing from fitted m.dist / m.shape)
+    paths = Matrix{T}(undef, n_sim, h)
+    sim_seeds = rand(rng, UInt64, n_sim)
+    dist = m.dist
+    shape = isfinite(m.shape) ? m.shape : zero(T)
     _parallel_for(n_sim) do s
         local_rng = Random.Xoshiro(sim_seeds[s])
         eps_sq_buf = copy(last_eps_sq)
@@ -55,7 +78,7 @@ function forecast(m::GARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n
                 ht += m.beta[j] * (idx >= 1 ? h_buf[idx] : mean_last_h)
             end
             ht = max(ht, eps(T))
-            z = randn(local_rng, T)
+            z = _vol_rand_innov(local_rng, dist, shape)
             new_eps_sq = ht * z^2
             push!(eps_sq_buf, new_eps_sq)
             push!(h_buf, ht)
@@ -63,7 +86,11 @@ function forecast(m::GARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n
         end
     end
 
-    _build_volatility_forecast(paths, h, conf_level, :garch)
+    alpha_half = (one(T) - conf_level) / 2
+    ci_lo = vec(mapslices(x -> quantile(x, alpha_half), paths, dims=1))
+    ci_hi = vec(mapslices(x -> quantile(x, one(T) - alpha_half), paths, dims=1))
+    se = vec(std(paths, dims=1))
+    VolatilityForecast(fc, ci_lo, ci_hi, se, h, conf_level, :garch)
 end
 
 # =============================================================================
@@ -84,7 +111,9 @@ function forecast(m::EGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
 
     q = m.q
     p = m.p
-    E_abs_z = sqrt(T(2) / T(π))
+    dist = m.dist
+    shape = isfinite(m.shape) ? m.shape : zero(T)
+    E_abs_z = _vol_expected_abs_z(dist, shape)
 
     last_z = m.standardized_residuals[end-max(q,p)+1:end]
     last_log_h = log.(m.conditional_variance[end-max(q,p)+1:end])
@@ -108,7 +137,7 @@ function forecast(m::EGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
             end
             lht = clamp(lht, T(-50), T(50))
             ht = exp(lht)
-            z = randn(local_rng, T)
+            z = _vol_rand_innov(local_rng, dist, shape)
             push!(z_buf, z)
             push!(lh_buf, lht)
             paths[s, t] = ht
@@ -144,6 +173,8 @@ function forecast(m::GJRGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO
     sim_seeds = rand(rng, UInt64, n_sim)
     mean_last_eps_sq = mean(last_eps .^ 2)
     mean_last_h = mean(last_h)
+    dist = m.dist
+    shape = isfinite(m.shape) ? m.shape : zero(T)
     _parallel_for(n_sim) do s
         local_rng = Random.Xoshiro(sim_seeds[s])
         eps_buf = copy(last_eps)
@@ -165,7 +196,7 @@ function forecast(m::GJRGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO
                 ht += m.beta[j] * (idx >= 1 ? h_buf[idx] : mean_last_h)
             end
             ht = max(ht, eps(T))
-            z = randn(local_rng, T)
+            z = _vol_rand_innov(local_rng, dist, shape)
             new_eps = sqrt(ht) * z
             push!(eps_buf, new_eps)
             push!(h_buf, ht)

@@ -61,18 +61,23 @@ function _midas_weights(theta::AbstractVector{T}, K::Int, kind::Symbol) where {T
         z = z .- maximum(z)                      # stabilize; exact at θ=0 (all zeros ⇒ 1/K)
         u = exp.(z)
         return u ./ sum(u)
-    elseif kind === :beta2 || kind === :beta3
+    elseif kind === :beta2
+        length(theta) == 2 || throw(ArgumentError(":beta2 expects 2 parameters"))
+        x = _beta_grid(K, T)
+        a = theta[1]; b = theta[2]
+        # Log-space shift avoids underflow/overflow for large (a, b) while preserving exact ratios.
+        log_u = (a - one(T)) .* log.(x) .+ (b - one(T)) .* log.(one(T) .- x)
+        log_u = log_u .- maximum(log_u)
+        u = exp.(log_u)
+        return u ./ sum(u)
+    elseif kind === :beta3
+        length(theta) == 3 || throw(ArgumentError(":beta3 expects 3 parameters"))
         x = _beta_grid(K, T)
         a = theta[1]; b = theta[2]
         u = (x .^ (a - one(T))) .* ((one(T) .- x) .^ (b - one(T)))
-        if kind === :beta3
-            length(theta) == 3 || throw(ArgumentError(":beta3 expects 3 parameters"))
-            # Nonnegative level constant (#575): clamp so weights cannot flip sign
-            # when θ₃ is driven negative by an unconstrained optimizer.
-            u = u .+ max(theta[3], zero(T))
-        else
-            length(theta) == 2 || throw(ArgumentError(":beta2 expects 2 parameters"))
-        end
+        # Nonnegative level constant (#575): clamp so weights cannot flip sign
+        # when θ₃ is driven negative by an unconstrained optimizer.
+        u = u .+ max(theta[3], zero(T))
         return u ./ sum(u)
     elseif kind === :almon
         length(theta) >= 1 || throw(ArgumentError(":almon expects ≥ 1 parameter"))
@@ -81,7 +86,9 @@ function _midas_weights(theta::AbstractVector{T}, K::Int, kind::Symbol) where {T
         @inbounds for (j, tj) in enumerate(theta)
             u .+= tj .* (k .^ (j - 1))
         end
-        return u ./ sum(u)
+        S = sum(u)
+        abs(S) <= sqrt(eps(float(one(T)))) && return fill(T(NaN), K)
+        return u ./ S
     elseif kind === :umidas
         return fill(one(T) / T(K), K)
     else
@@ -123,25 +130,29 @@ function _midas_weights_jac(theta::AbstractVector{T}, K::Int, kind::Symbol) wher
         u = exp.(z)
         du = hcat(u .* k, u .* (k .^ 2))     # ∂u/∂θ₁ = u·k, ∂u/∂θ₂ = u·k²
         return _normalize_jac(u, du)
-    elseif kind === :beta2 || kind === :beta3
+    elseif kind === :beta2
+        x = _beta_grid(K, T)
+        a = theta[1]; b = theta[2]
+        log_u = (a - one(T)) .* log.(x) .+ (b - one(T)) .* log.(one(T) .- x)
+        log_u = log_u .- maximum(log_u)
+        base = exp.(log_u)
+        d_a = base .* log.(x)                 # ∂base/∂a (scale cancels in _normalize_jac)
+        d_b = base .* log.(one(T) .- x)       # ∂base/∂b
+        du = hcat(d_a, d_b)
+        return _normalize_jac(base, du)
+    elseif kind === :beta3
         x = _beta_grid(K, T)
         a = theta[1]; b = theta[2]
         base = (x .^ (a - one(T))) .* ((one(T) .- x) .^ (b - one(T)))
         d_a = base .* log.(x)                 # ∂base/∂a
         d_b = base .* log.(one(T) .- x)       # ∂base/∂b
-        if kind === :beta3
-            # Mirror the max(θ₃, 0) clamp of the forward map (#575): the level constant
-            # is frozen at 0 for θ₃ ≤ 0, so its derivative there is 0, not 1. At the kink
-            # take the right derivative so an optimizer started at θ₃ = 0 can still move.
-            u = base .+ max(theta[3], zero(T))
-            d_t3 = theta[3] >= zero(T) ? ones(T, K) : zeros(T, K)
-            du = hcat(d_a, d_b, d_t3)
-            return _normalize_jac(u, du)
-        else
-            u = base
-            du = hcat(d_a, d_b)
-            return _normalize_jac(u, du)
-        end
+        # Mirror the max(θ₃, 0) clamp of the forward map (#575): the level constant
+        # is frozen at 0 for θ₃ ≤ 0, so its derivative there is 0, not 1. At the kink
+        # take the right derivative so an optimizer started at θ₃ = 0 can still move.
+        u = base .+ max(theta[3], zero(T))
+        d_t3 = theta[3] >= zero(T) ? ones(T, K) : zeros(T, K)
+        du = hcat(d_a, d_b, d_t3)
+        return _normalize_jac(u, du)
     else
         # :almon and any other kind — ForwardDiff fallback
         return ForwardDiff.jacobian(t -> _midas_weights(t, K, kind), collect(theta))

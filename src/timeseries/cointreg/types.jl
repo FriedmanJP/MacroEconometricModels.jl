@@ -93,7 +93,14 @@ StatsAPI.predict(m::CointRegModel) = m.fitted
 StatsAPI.fitted(m::CointRegModel) = m.fitted
 StatsAPI.nobs(m::CointRegModel) = m.nobs
 StatsAPI.dof(m::CointRegModel) = length(m.coef)
-StatsAPI.dof_residual(m::CointRegModel) = m.nobs - m.d - m.k
+function StatsAPI.dof_residual(m::CointRegModel)
+    if m.method === :dols
+        n_eff = m.nobs - 1 - m.lags - m.leads
+        k_aug = m.d + m.k + m.k * (1 + m.lags + m.leads)
+        return max(n_eff - k_aug, 1)
+    end
+    return max(m.nobs - m.d - m.k, 1)
+end
 StatsAPI.coefnames(m::CointRegModel) = m.varnames
 StatsAPI.islinear(::CointRegModel) = true
 StatsAPI.stderror(m::CointRegModel) = sqrt.(max.(diag(m.vcov), zero(eltype(m.vcov))))
@@ -152,19 +159,22 @@ Panel cointegrating regression estimated by fully-modified OLS (FMOLS) or dynami
 regression is estimated by [`estimate_cointreg`](@ref) and only the cross-unit
 aggregation is added here.
 
-## Group-mean (Pedroni 2001; Mark–Sul 2003)
+## Group-mean (Pedroni 2001; Pesaran–Smith 1995; Mark–Sul 2003)
 The point estimate is the arithmetic mean of the per-unit long-run coefficient vectors,
-`β̄ = N⁻¹ Σᵢ β̂ᵢ`, and the reported *between-dimension* `t`-statistic is Pedroni's
-`t_β̄ = N^{-1/2} Σᵢ tᵢ` where `tᵢ = β̂ᵢ / se(β̂ᵢ)` is the per-unit `t`-ratio — **not** the
-`t`-ratio of `β̄` itself. `coef` carries the full per-unit coefficient layout
-(`[deterministics; slopes]`).
+`β̄ = N⁻¹ Σᵢ β̂ᵢ`, with Swamy / Pesaran–Smith cross-sectional group-mean covariance
+`Var(β̄) = [N(N−1)]⁻¹ Σᵢ (β̂ᵢ − β̄)(β̂ᵢ − β̄)'` for `N ≥ 2` (falling back to the pooled
+independent-unit variance `N⁻² Σᵢ Vᵢ` for `N = 1` or zero cross-unit dispersion),
+`se = √diag(Var(β̄))`, and consistent `tstats = β̄ ./ se`. `coef` carries the full per-unit
+coefficient layout (`[deterministics; slopes]`).
 
-## Pooled (Pedroni 2000 FMOLS; Kao–Chiang 1999 DOLS)
+## Pooled (Pedroni 2000 FMOLS; Kao–Chiang 2000 / Mark–Sul 2003 DOLS)
 Fixed effects (and, for DOLS, unit-specific lead/lag dynamics) are partialled out per unit
 and the corrected moments are pooled into one common slope vector `β`. Pooled FMOLS weights
 each unit by its inverse conditional long-run variance `L̂⁻²_{11i} = ω̂⁻¹_{u·Δx,i}`, giving
-the sandwich covariance `Var(β̂) = (Σᵢ L̂⁻²_{11i} S_{xx,i})⁻¹`. `coef` carries the common
-slopes only (the intercepts/short-run terms are unit-specific nuisance).
+the sandwich covariance `Var(β̂) = (Σᵢ L̂⁻²_{11i} S_{xx,i})⁻¹`. Pooled DOLS uses Mark & Sul's
+(2003) heterogeneous long-run variance sandwich (`dols_se=:lrv`) or unit-wise HAC sandwich
+(`dols_se=:robust`). `coef` carries the common slopes only (the intercepts/short-run terms
+are unit-specific nuisance).
 
 # Fields
 - `method::Symbol` — `:fmols` or `:dols`
@@ -174,7 +184,7 @@ slopes only (the intercepts/short-run terms are unit-specific nuisance).
 - `coef::Vector{T}` — panel long-run coefficients (full `[det; slopes]` for `:group`; slopes for `:pooled`)
 - `vcov::Matrix{T}` — covariance of `coef`
 - `se::Vector{T}` — standard errors (√diag of `vcov`)
-- `tstats::Vector{T}` — reported `t`-statistics (Pedroni between-dimension `Σtᵢ/√N` for `:group`)
+- `tstats::Vector{T}` — Wald `t`-statistics `coef ./ se`
 - `pvalues::Vector{T}` — two-sided `N(0,1)` p-values of `tstats`
 - `varnames::Vector{String}` — coefficient names
 - `unit_coefs::Matrix{T}` — per-unit slope coefficients (`k×N`), for diagnostics

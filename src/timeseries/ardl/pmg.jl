@@ -49,13 +49,14 @@ Build one unit's EC-form pieces over the effective sample `t = L+1 … T_i`,
 
 - `dy`      : `Δy_t`                          (`n`-vector, the dependent variable)
 - `ylag`    : `y_{t-1}`                        (`n`-vector, EC level of y)
-- `Xlag`    : `x_{t-1}`                        (`n×k`, EC levels of the regressors)
+- `Xlag`    : `x_{t-1}` for `q ≥ 1`, or `x_t` for `q == 0` (`n×k`, EC levels of the regressors)
 - `W`       : short-run design `[deterministics  Δy lags  Δx lags]` (`n×m`)
 - `srnames` : column labels of `W`
 
 The EC regressor for a given `θ` is `ξ = ylag − Xlag*θ`; it enters with coefficient
-`φ_i`. `W`'s column space plus `{ylag, Xlag}` spans exactly the levels-ARDL design, so
-the fit is identical to [`estimate_ardl`](@ref) on the same sample.
+`φ_i`. `W`'s column space plus `{ylag, Xlag}` spans exactly the levels-ARDL(`p, q`) design
+for all `q ≥ 0` (when `q == 0`, there are no `Δx` columns and `x_t` enters directly in
+`Xlag`), so the fit is identical to [`estimate_ardl`](@ref) on the same sample.
 """
 function _pmg_unit_design(y::AbstractVector{T}, X::AbstractMatrix{T}, p::Int, q::Int,
                           trend::Symbol; yname::String,
@@ -69,8 +70,9 @@ function _pmg_unit_design(y::AbstractVector{T}, X::AbstractMatrix{T}, p::Int, q:
     dy = T[y[t] - y[t-1] for t in rows]
     ylag = T[y[t-1] for t in rows]
     Xlag = Matrix{T}(undef, n, k)
+    x_shift = q == 0 ? 0 : 1
     for j in 1:k, (r, t) in enumerate(rows)
-        Xlag[r, j] = X[t-1, j]
+        Xlag[r, j] = X[t - x_shift, j]
     end
 
     cols = Vector{Vector{T}}()
@@ -228,9 +230,10 @@ function _estimate_pmg_core(ys::Vector{Vector{T}}, Xs::Vector{Matrix{T}},
     Xlags = Vector{Matrix{T}}(undef, N); Ws = Vector{Matrix{T}}(undef, N)
     srnames = String[]
     Ti = zeros(Int, N)
+    det_k = trend === :none ? 0 : (trend === :constant ? 1 : 2)
     for i in 1:N
-        length(ys[i]) > L + k + (trend === :none ? 0 : 1) + (p - 1) + k * q ||
-            throw(ArgumentError("unit $i: sample too short for ARDL($p,$q)"))
+        length(ys[i]) > L + 1 + k + det_k + (p - 1) + k * q ||
+            throw(ArgumentError("unit $i: sample too short for ARDL($p,$q) with trend=:$trend"))
         dy, ylag, Xlag, W, srn = _pmg_unit_design(ys[i], Xs[i], p, q, trend;
                                                    yname=yname, xnames=xnames)
         dys[i] = dy; ylags[i] = ylag; Xlags[i] = Xlag; Ws[i] = W
@@ -319,14 +322,28 @@ function _pmg_pooled_mg(dys, ylags, Xlags, Ws, srnames, Ti,
 
     # --- initialise θ at the MG mean (per-unit unrestricted OLS long-run) ---
     theta = zeros(T, k)
+    n_valid = 0
     for i in 1:N
-        Zi = hcat(ylags[i], Xlags[i], Ws[i])       # y_{-1}, x_{-1}, short-run
+        Zi = hcat(ylags[i], Xlags[i], Ws[i])       # y_{-1}, x_{-1} (or x_t if q=0), short-run
         b, _, _ = _pmg_ols(Zi, dys[i])
         phi0 = b[1]
-        beta0 = @view b[2:(k+1)]
-        theta .+= (-beta0 ./ phi0)                  # θ_i = −β_i/φ_i
+        if isfinite(phi0) && abs(phi0) >= T(1e-6)
+            beta0 = @view b[2:(k+1)]
+            theta .+= (-beta0 ./ phi0)             # θ_i = −β_i/φ_i
+            n_valid += 1
+        end
     end
-    theta ./= T(N)
+    if n_valid > 0
+        theta ./= T(n_valid)
+    else
+        # Fallback when all unit φ_i ≈ 0: pooled static levels regression ylag ~ Xlag.
+        A0 = zeros(T, k, k); b0 = zeros(T, k)
+        for i in 1:N
+            A0 .+= Xlags[i]' * Xlags[i]
+            b0 .+= Xlags[i]' * ylags[i]
+        end
+        theta = Matrix{T}(robust_inv(Symmetric(A0))) * b0
+    end
 
     phi_i = zeros(T, N); sigma2_i = ones(T, N)
     sr_i = Matrix{T}(undef, N, m_sr)
@@ -473,8 +490,9 @@ function _pmg_dfe(dys, ylags, Xlags, Ws, srnames, Ti,
     sr = sr_kept
     sr_se = sqrt.(max.(diag(Vc)[(k+2):end], zero(T)))
     sigma2 = dot(resid, resid) / T(max(n - kk - N, 1))
+    sigma2_ml = dot(resid, resid) / T(n)
     sigma2_i = fill(sigma2, N)
-    loglik = -T(n) / 2 * (log(2 * T(π)) + log(max(sigma2, floatmin(T))) + one(T))
+    loglik = -T(n) / 2 * (log(2 * T(π)) + log(max(sigma2_ml, floatmin(T))) + one(T))
 
     n_nonconv = phi >= zero(T) ? N : 0
     PMGModel{T}(:dfe, yname, xnames, sr_kept_names, theta, theta_se, Vtheta,
@@ -497,7 +515,7 @@ end
 # =============================================================================
 
 """
-    hausman_test(efficient::PMGModel, consistent::PMGModel) -> PanelTestResult
+    test_hausman(efficient::PMGModel, consistent::PMGModel) -> PanelTestResult
 
 Generalized Hausman test between two panel-ARDL estimators. `consistent` must be the
 always-consistent Mean Group model; `efficient` is the estimator efficient under
@@ -542,6 +560,18 @@ StatsAPI.coef(m::PMGModel) = m.theta
 StatsAPI.vcov(m::PMGModel) = m.theta_vcov
 StatsAPI.stderror(m::PMGModel) = m.theta_se
 StatsAPI.nobs(m::PMGModel) = sum(m.T_i)
+function StatsAPI.dof(m::PMGModel)
+    k = length(m.theta)
+    m_sr = length(m.sr)
+    if m.method === :pmg
+        return k + m.N * (1 + m_sr)
+    elseif m.method === :mg
+        return m.N * (k + 1 + m_sr)
+    else # :dfe (common θ, φ, short-run slopes + N absorbed unit intercepts)
+        return k + 1 + m_sr + m.N
+    end
+end
+StatsAPI.dof_residual(m::PMGModel) = max(StatsAPI.nobs(m) - StatsAPI.dof(m), 1)
 StatsAPI.loglikelihood(m::PMGModel) = m.loglik
 StatsAPI.islinear(::PMGModel) = true
 

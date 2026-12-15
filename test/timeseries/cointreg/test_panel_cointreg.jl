@@ -83,15 +83,17 @@ end
 
     # ---------------------------------------------------------------------
     # (2) group-mean β̄ = arithmetic mean of per-unit EV-10 coefficient vectors
-    # (3) group-mean t = Σ tᵢ / √N   (tᵢ = coef_i / se_i)
+    # (3) Swamy / Pesaran–Smith group-mean covariance V = [N(N-1)]⁻¹ Σ (β̂ᵢ−β̄)(β̂ᵢ−β̄)'
+    #     and consistent t = β̄ ./ se (C-05)
     # ---------------------------------------------------------------------
-    @testset "group-mean FMOLS ≡ mean of per-unit estimate_cointreg" begin
+    @testset "group-mean FMOLS ≡ mean of per-unit estimate_cointreg + Swamy vcov" begin
         per = [estimate_cointreg(yi, xi; method=:fmols, trend=:const, bandwidth=bw)
                for (yi, xi) in units]
         Cmat = hcat([S.coef(m) for m in per]...)          # (d+k)×N
         beta_bar = vec(mean(Cmat; dims=2))
-        Tmat = hcat([S.coef(m) ./ S.stderror(m) for m in per]...)
-        t_gm = vec(sum(Tmat; dims=2)) ./ sqrt(N)
+        Dmat = Cmat .- beta_bar
+        V_swamy = (Dmat * Dmat') ./ (N * (N - 1))
+        se_swamy = sqrt.(diag(V_swamy))
 
         m = estimate_panel_cointreg(yv, xv, idv, tv; method=:fmols, pooling=:group,
                                 trend=:const, bandwidth=bw)
@@ -99,25 +101,34 @@ end
         @test m.N == N
         @test length(S.coef(m)) == 2                       # [const, slope]
         @test S.coef(m) ≈ beta_bar rtol=0 atol=1e-12       # (2) exact mean
-        @test m.tstats ≈ t_gm rtol=0 atol=1e-10            # (3) Σtᵢ/√N exactly
-        # display se is consistent with the reported t for well-behaved data
-        @test S.coef(m) ./ m.se ≈ m.tstats rtol=1e-10
+        @test S.vcov(m) ≈ V_swamy atol=1e-12               # (3) exact Swamy covariance
+        @test m.se ≈ se_swamy atol=1e-12
+        @test m.tstats ≈ S.coef(m) ./ m.se rtol=1e-12      # consistent t = β̄ / se
     end
 
-    @testset "group-mean DOLS ≡ mean of per-unit DOLS + Σtᵢ/√N" begin
+    @testset "group-mean DOLS ≡ mean of per-unit DOLS + Swamy vcov" begin
         per = [estimate_cointreg(yi, xi; method=:dols, trend=:const, bandwidth=bw)
                for (yi, xi) in units]
         Cmat = hcat([S.coef(m) for m in per]...)
         beta_bar = vec(mean(Cmat; dims=2))
-        Tmat = hcat([S.coef(m) ./ S.stderror(m) for m in per]...)
-        t_gm = vec(sum(Tmat; dims=2)) ./ sqrt(N)
+        Dmat = Cmat .- beta_bar
+        V_swamy = (Dmat * Dmat') ./ (N * (N - 1))
 
         m = estimate_panel_cointreg(yv, xv, idv, tv; method=:dols, pooling=:group,
                                 trend=:const, bandwidth=bw)
         @test S.coef(m) ≈ beta_bar rtol=0 atol=1e-12
-        @test m.tstats ≈ t_gm rtol=0 atol=1e-10
+        @test S.vcov(m) ≈ V_swamy atol=1e-12
+        @test m.tstats ≈ S.coef(m) ./ m.se rtol=1e-12
         # the slope point estimate is near the true β0 = 1.5
         @test isapprox(S.coef(m)[2], 1.5; atol=0.1)
+
+        # N=1 group-mean falls back cleanly to exact single-equation covariance
+        yi1, xi1 = units[1]
+        m1_single = estimate_cointreg(yi1, xi1; method=:fmols, trend=:const, bandwidth=bw)
+        m1_grp = estimate_panel_cointreg(yi1, xi1, ones(Int, length(yi1)), collect(1:length(yi1));
+                                         method=:fmols, pooling=:group, trend=:const, bandwidth=bw)
+        @test S.coef(m1_grp) ≈ S.coef(m1_single) atol=1e-12
+        @test S.vcov(m1_grp) ≈ S.vcov(m1_single) atol=1e-12
     end
 
     # ---------------------------------------------------------------------
@@ -258,5 +269,67 @@ end
         @test S.coef(mg)[2] ≈ mean(bi) atol=0.1
         # variance weights ∝ s_i² put ≈ 2.10 on β: structural gap ≈ 0.27
         @test abs(S.coef(mg)[2] - S.coef(mp)[1]) > 0.1
+    end
+
+    # ---------------------------------------------------------------------
+    # Wave 3 regressions: C-05 (β̄=0 heterogeneous panel SE/CI honesty) &
+    # M-13 (pooled DOLS honors dols_se=:robust vs Mark–Sul :lrv)
+    # ---------------------------------------------------------------------
+    @testset "C-05: group-mean SE does not collapse near β̄ = 0 & sign matches show" begin
+        rng = Xoshiro(7)
+        N_h = 6; T_h = 100
+        hy = Float64[]; hx = Float64[]; hi = Int[]; ht = Int[]
+        for i in 1:N_h
+            scale = i <= 3 ? 5.0 : 0.5
+            b = i <= 3 ? 0.05 : -0.05
+            x = scale .* cumsum(randn(rng, T_h))
+            y = 1.0 .+ b .* x .+ randn(rng, T_h)
+            append!(hy, y); append!(hx, x); append!(hi, fill(i, T_h)); append!(ht, 1:T_h)
+        end
+        m = estimate_panel_cointreg(hy, hx, hi, ht; method=:fmols, pooling=:group, bandwidth=3)
+        # True mean slope is 0 with ±0.05 dispersion -> SE ≈ 0.025–0.06, NOT collapsed to 0.0035!
+        @test S.stderror(m)[2] > 0.02
+        @test m.tstats[2] ≈ S.coef(m)[2] / S.stderror(m)[2] rtol=1e-12
+        @test sign(m.tstats[2]) == sign(S.coef(m)[2])
+        ci95 = S.confint(m; level=0.95)
+        @test ci95[2, 1] < 0.0 < ci95[2, 2]
+        # Full covariance has off-diagonals (not diagonal-only)
+        @test abs(S.vcov(m)[1, 2]) > 0.0
+    end
+
+    @testset "M-13: pooled DOLS honors dols_se=:robust & Mark–Sul heterogeneous :lrv" begin
+        rng = Xoshiro(202613)
+        N_d = 8; T_d = 120
+        dy = Float64[]; dx = Float64[]; di = Int[]; dt = Int[]
+        for i in 1:N_d
+            # Strongly heterogeneous scales & residual variances correlated across units
+            sx = i <= 4 ? 0.5 : 4.0
+            su = i <= 4 ? 0.3 : 3.0
+            v = randn(rng, T_d); e = randn(rng, T_d)
+            x = sx .* cumsum(v)
+            u = zeros(T_d)
+            for t in 1:T_d
+                u[t] = 0.4 * (t == 1 ? 0.0 : u[t - 1]) + su * e[t] + 0.3 * su * v[t]
+            end
+            append!(dy, (1.0 + i) .+ 1.5 .* x .+ u)
+            append!(dx, x); append!(di, fill(i, T_d)); append!(dt, 1:T_d)
+        end
+        m_lrv = estimate_panel_cointreg(dy, dx, di, dt; method=:dols, pooling=:pooled,
+                                        leads=1, lags=1, bandwidth=3, dols_se=:lrv)
+        m_rob = estimate_panel_cointreg(dy, dx, di, dt; method=:dols, pooling=:pooled,
+                                        leads=1, lags=1, bandwidth=3, dols_se=:robust)
+        @test S.coef(m_lrv) ≈ S.coef(m_rob) atol=1e-12
+        @test S.stderror(m_lrv)[1] != S.stderror(m_rob)[1]
+        @test all(S.stderror(m_lrv) .> 0) && all(S.stderror(m_rob) .> 0)
+        # N=1 degeneracy holds for BOTH :lrv and :robust
+        yi1, xi1 = units[1]
+        id1 = ones(Int, length(yi1)); t1 = collect(1:length(yi1))
+        for se_opt in (:lrv, :robust)
+            ms = estimate_cointreg(yi1, xi1; method=:dols, leads=1, lags=1, bandwidth=3, dols_se=se_opt)
+            mp = estimate_panel_cointreg(yi1, xi1, id1, t1; method=:dols, pooling=:pooled,
+                                         leads=1, lags=1, bandwidth=3, dols_se=se_opt)
+            @test S.coef(mp)[1] ≈ S.coef(ms)[2] atol=1e-10
+            @test S.vcov(mp)[1, 1] ≈ S.vcov(ms)[2, 2] rtol=1e-8
+        end
     end
 end

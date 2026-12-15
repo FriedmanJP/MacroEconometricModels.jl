@@ -43,6 +43,48 @@ function _dcc_theta0(a::T, b::T) where {T}
 end
 
 """
+    _aielli_target_S(a, b, z) -> Matrix{S}
+
+Aielli (2013, JBES, Theorem 2.1 & §3.2) consistent correlation targeting matrix
+``\\hat{S}(a, b) = \\mathrm{corr}\\!\\big(T^{-1}\\sum_{t=1}^T q_t^*(a,b) q_t^*(a,b)'\\big)``,
+where the diagonal elements evolve via the scalar recursion
+``q_{ii,t} = (1 - a - b) + (a z_{i,t-1}^2 + b) q_{ii,t-1}`` (with ``q_{ii,1} = 1``)
+and ``q_{i,t}^* = \\sqrt{q_{ii,t}}\\, z_{i,t}``. Type-generic in `(a, b)` for ForwardDiff.
+"""
+function _aielli_target_S(a::S, b::S, z::AbstractMatrix{T}) where {S,T}
+    Tn, n = size(z)
+    om = one(S) - a - b
+    eps_S = S(_kalman_eps(S))
+    qii = ones(S, n)
+    qs = Vector{S}(undef, n)
+    Smat = zeros(S, n, n)
+    @inbounds for t in 1:Tn
+        for i in 1:n
+            zi = S(z[t, i])
+            qi = qii[i] > eps_S ? qii[i] : eps_S
+            qs[i] = sqrt(qi) * zi
+            qii[i] = om + (a * zi * zi + b) * qi
+        end
+        for j in 1:n
+            qj = qs[j]
+            for i in 1:j
+                Smat[i, j] += qs[i] * qj
+            end
+        end
+    end
+    invT = one(S) / S(Tn)
+    @inbounds for j in 1:n, i in 1:j
+        v = Smat[i, j] * invT
+        Smat[i, j] = v
+        Smat[j, i] = v
+    end
+    Rhat = Matrix{S}(undef, n, n)
+    d_buf = Vector{S}(undef, n)
+    _corr_from_cov!(Rhat, d_buf, Smat)
+    return Rhat
+end
+
+"""
     _dcc_R_path(z, a, b, Qbar; correction=:none) -> Array{T,3}
 
 Time-varying correlation path. With standard targeting (`correction=:none`):
@@ -50,15 +92,16 @@ Time-varying correlation path. With standard targeting (`correction=:none`):
 ``Q_t = (1-a-b)\\bar{Q} + a\\,z_{t-1}z_{t-1}' + b\\,Q_{t-1}``,
 ``R_t = \\mathrm{diag}(Q_t)^{-1/2} Q_t \\mathrm{diag}(Q_t)^{-1/2}``,
 
-with `Q_1 = Q̄`. The Aielli (2013) cDCC correction replaces the outer product with
-`q*_{t-1} q*_{t-1}'` where `q*_t = diag(Q_t)^{1/2} z_t`, removing the standard-DCC
-targeting bias in the correlation intercept.
+with `Q_1 = Q̄`. With Aielli (2013) cDCC (`correction=:aielli`), uses the consistent
+correlation target ``\\hat{S}(a, b) = \\mathrm{corr}(T^{-1}\\sum q_t^* q_t^{*\\prime})``
+and replaces the outer product with `q*_{t-1} q*_{t-1}'`, `q*_t = diag(Q_t)^{1/2} z_t`.
 """
 function _dcc_R_path(z::AbstractMatrix{T}, a::T, b::T, Qbar::AbstractMatrix{T};
                      correction::Symbol=:none) where {T}
     Tn, n = size(z)
     R = Array{T,3}(undef, n, n, Tn)
-    Q = Matrix{T}(Qbar)
+    target = correction === :aielli ? _aielli_target_S(a, b, z) : Matrix{T}(Qbar)
+    Q = copy(target)
     om = (one(T) - a - b)
     @inbounds for t in 1:Tn
         Rt = _corr_from_cov(Q)
@@ -73,7 +116,7 @@ function _dcc_R_path(z::AbstractMatrix{T}, a::T, b::T, Qbar::AbstractMatrix{T};
         else
             outer = Vector{T}(zt) * Vector{T}(zt)'
         end
-        Q = om .* Qbar .+ a .* outer .+ b .* Q
+        Q = om .* target .+ a .* outer .+ b .* Q
         Q = (Q + Q') ./ 2
     end
     R
@@ -108,7 +151,8 @@ function _dcc_corr_contribs(ab::AbstractVector{S}, z::AbstractMatrix{T},
     Tn, n = size(z)
     a = ab[1]; b = ab[2]
     om = one(S) - a - b
-    Q = Matrix{S}(Qbar)
+    target = correction === :aielli ? _aielli_target_S(a, b, z) : Matrix{S}(Qbar)
+    Q = copy(target)
     Rt = Matrix{S}(undef, n, n)
     d_buf = Vector{S}(undef, n)
     zt = Vector{S}(undef, n)
@@ -150,7 +194,7 @@ function _dcc_corr_contribs(ab::AbstractVector{S}, z::AbstractMatrix{T},
             @inbounds for j in 1:n
                 qj = qs[j]
                 for i in 1:j
-                    val = om * S(Qbar[i, j]) + a * (qs[i] * qj) + b * Q[i, j]
+                    val = om * target[i, j] + a * (qs[i] * qj) + b * Q[i, j]
                     Q[i, j] = val
                     Q[j, i] = val
                 end
@@ -159,7 +203,7 @@ function _dcc_corr_contribs(ab::AbstractVector{S}, z::AbstractMatrix{T},
             @inbounds for j in 1:n
                 zj = zt[j]
                 for i in 1:j
-                    val = om * S(Qbar[i, j]) + a * (zt[i] * zj) + b * Q[i, j]
+                    val = om * target[i, j] + a * (zt[i] * zj) + b * Q[i, j]
                     Q[i, j] = val
                     Q[j, i] = val
                 end
@@ -175,7 +219,8 @@ function _dcc_neg_corr_loglik(a::S, b::S, z::AbstractMatrix{T},
                               Qbar::AbstractMatrix{T}, correction::Symbol) where {S,T}
     Tn, n = size(z)
     om = one(S) - a - b
-    Q = Matrix{S}(Qbar)
+    target = correction === :aielli ? _aielli_target_S(a, b, z) : Matrix{S}(Qbar)
+    Q = copy(target)
     Rt = Matrix{S}(undef, n, n)
     d_buf = Vector{S}(undef, n)
     zt = Vector{S}(undef, n)
@@ -205,7 +250,7 @@ function _dcc_neg_corr_loglik(a::S, b::S, z::AbstractMatrix{T},
             @inbounds for j in 1:n
                 qj = qs[j]
                 for i in 1:j
-                    val = om * S(Qbar[i, j]) + a * (qs[i] * qj) + b * Q[i, j]
+                    val = om * target[i, j] + a * (qs[i] * qj) + b * Q[i, j]
                     Q[i, j] = val
                     Q[j, i] = val
                 end
@@ -214,7 +259,7 @@ function _dcc_neg_corr_loglik(a::S, b::S, z::AbstractMatrix{T},
             @inbounds for j in 1:n
                 zj = zt[j]
                 for i in 1:j
-                    val = om * S(Qbar[i, j]) + a * (zt[i] * zj) + b * Q[i, j]
+                    val = om * target[i, j] + a * (zt[i] * zj) + b * Q[i, j]
                     Q[i, j] = val
                     Q[j, i] = val
                 end
@@ -253,9 +298,10 @@ margins are held fixed inside the `(a,b)` objective — they are NOT re-estimate
 
 # Keyword Arguments
 - `correction::Symbol=:none`: `:none` for standard DCC (Engle 2002), or `:aielli` for
-  cDCC (Aielli 2013), replacing `zₜz'ₜ` with `q*ₜq*'ₜ`, `q*ₜ = diag(Qₜ)^{1/2} zₜ`, which
-  removes the standard-DCC intercept-targeting bias.
-- `max_iter::Int=2000`: Maximum optimizer iterations per Nelder-Mead stage.
+  cDCC (Aielli 2013), replacing `zₜz'ₜ` with `q*ₜq*'ₜ`, `q*ₜ = diag(Qₜ)^{1/2} zₜ`, and
+  computing consistent correlation targeting `Ŝ(a, b) = corr(T⁻¹ Σ q*ₜ q*'ₜ)` inside the
+  second-stage objective.
+- `max_iter::Int=2000`: Maximum optimizer iterations (ForwardDiff L-BFGS with Nelder–Mead fallback).
 
 # Returns
 - [`MGARCHModel`](@ref) with `kind = :dcc`, a time-varying `R::Array{T,3}`, and
@@ -300,27 +346,38 @@ function estimate_dcc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1;
     a, b = _dcc_ab(res.minimizer)
     ab = T[a, b]
 
+    Rbar_store = correction === :aielli ? _aielli_target_S(a, b, z) : _corr_from_cov(Qbar)
     R = _dcc_R_path(z, a, b, Qbar; correction=correction)
     H = _build_H(D, R)
     loglik = _mgarch_loglik(resid, H)
 
-    k = sum(StatsAPI.dof(g) for g in margins) + 2
+    # Include n(n-1)/2 targeted correlation parameters so nested CCC vs DCC AIC/BIC are directly comparable
+    k = sum(StatsAPI.dof(g) for g in margins) + n * (n - 1) ÷ 2 + 2
     aic_val, bic_val = _compute_aic_bic(loglik, k, Tn)
 
-    # Second-stage QML sandwich covariance of (a,b), evaluated at the optimum.
+    # Second-stage QML sandwich covariance in unconstrained θ-space + delta method (avoids boundary NaN).
     param_vcov = try
-        Hmat = _numerical_hessian(x -> _dcc_neg_corr_loglik(x, z, Qbar, correction), ab)
-        S = ForwardDiff.jacobian(x -> _dcc_corr_contribs(x, z, Qbar, correction), ab)
-        V = Matrix{T}(_qmle_sandwich_cov(Hmat, S))
+        th_opt = res.minimizer
+        Hmat = _numerical_hessian(obj, th_opt)
+        S = ForwardDiff.jacobian(th -> begin
+            a_t, b_t = _dcc_ab(th)
+            _dcc_corr_contribs(vcat(a_t, b_t), z, Qbar, correction)
+        end, th_opt)
+        V_th = _qmle_sandwich_cov(Hmat, S)
+        J = ForwardDiff.jacobian(th -> begin
+            a_t, b_t = _dcc_ab(th)
+            vcat(a_t, b_t)
+        end, th_opt)
+        V = Matrix{T}(J * V_th * J')
         (V + V') ./ 2
     catch
         fill(T(NaN), 2, 2)
     end
 
-    converged = res.converged && all(g -> g.converged, margins)
+    converged = res.converged && isfinite(res.minimum) && all(g -> g.converged, margins)
     converged || _warn_nonconvergence("estimate_dcc", res.iterations, max_iter; metric=loglik)
 
-    MGARCHModel{T}(Ymat, mu, margins, H, R, _corr_from_cov(Qbar), ab,
+    MGARCHModel{T}(Ymat, mu, margins, H, R, Rbar_store, ab,
                    ["a", "b"], param_vcov, loglik, aic_val, bic_val,
                    :dcc, correction, :none, converged, n)
 end

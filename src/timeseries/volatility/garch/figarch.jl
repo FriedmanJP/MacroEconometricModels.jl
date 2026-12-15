@@ -124,11 +124,21 @@ function _figarch_filter(omega_star::T, lambda::AbstractVector{T},
     K = length(lambda)
     h = Vector{T}(undef, n)
     floorv = eps(float(real(T)))
+    # Precompute suffix sums tail_sum[m] = Σ_{i=m}^K λ_i for O(n·min(n,K) + K) exact BBM backcasting
+    # even when trunc_lag K >> n.
+    tail_sum = Vector{T}(undef, K + 1)
+    tail_sum[K + 1] = zero(T)
+    @inbounds for i in K:-1:1
+        tail_sum[i] = tail_sum[i + 1] + lambda[i]
+    end
     @inbounds for t in 1:n
         s = omega_star
-        for i in 1:K
-            e2 = t - i >= 1 ? resid_sq[t-i] : backcast
-            s += lambda[i] * e2
+        m_obs = min(t - 1, K)
+        for i in 1:m_obs
+            s += lambda[i] * resid_sq[t - i]
+        end
+        if m_obs < K
+            s += tail_sum[m_obs + 1] * backcast
         end
         h[t] = max(s, floorv)
     end
@@ -152,7 +162,7 @@ end
 function _figarch_sigma2(params::AbstractVector{S}, y::AbstractVector,
                          p::Int, q::Int, K::Int) where {S<:Real}
     mu, omega, phi, beta, d = _figarch_unpack(params, p, q)
-    sb = sum(beta)
+    sb = sum(beta; init=zero(S))
     resid = y .- mu
     rsq = resid .^ 2
     backcast = mean(rsq)
@@ -164,7 +174,7 @@ end
 function _figarch_negloglik(params::AbstractVector{S}, y::AbstractVector,
                             p::Int, q::Int, K::Int) where {S<:Real}
     _, _, _, beta, _ = _figarch_unpack(params, p, q)
-    sum(beta) >= one(S) && return S(1e10)
+    sum(beta; init=zero(S)) >= one(S) && return S(1e10)
     h, rsq = _figarch_sigma2(params, y, p, q, K)
     _volatility_negloglik(h, rsq, length(y))
 end
@@ -221,21 +231,24 @@ function estimate_figarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4
                           trunc_lag::Int=1000, dist::Symbol=:normal,
                           max_iter::Int=1000) where {T<:AbstractFloat}
     _validate_data(r, "r")
-    _validate_volatility_inputs(r, p, q)
+    length(r) < 20 && throw(ArgumentError("Need at least 20 observations for volatility models, got $(length(r))"))
+    p < 0 && throw(ArgumentError("GARCH order p must be ≥ 0, got $p"))
+    q < 0 && throw(ArgumentError("ARCH order q must be ≥ 0, got $q"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     dist === :normal || throw(ArgumentError("estimate_figarch only supports dist=:normal (Gaussian QMLE), got :$dist"))
     trunc_lag >= 1 || throw(ArgumentError("trunc_lag must be ≥ 1, got $trunc_lag"))
     (0 < d0 < 1) || throw(ArgumentError("d0 must be in (0,1), got $d0"))
     y = Vector{T}(r)
     n = length(y)
-    K = min(trunc_lag, n - 1)               # cannot use more lags than available edge
+    # Honor requested trunc_lag without silently clamping to n - 1 (BBM 1996 backcasts lags >= t)
+    K = trunc_lag
 
     # --- initial parameters (optimization space) --------------------------------
     mu0 = mean(y)
-    phi0 = fill(T(0.3) / q, q)
-    beta0 = fill(T(0.5) / p, p)
+    phi0 = q > 0 ? fill(T(0.3) / q, q) : T[]
+    beta0 = p > 0 ? fill(T(0.5) / p, p) : T[]
     var0 = var(y .- mu0; corrected=false)
-    omega0 = max(var0 * (one(T) - sum(beta0)) * T(0.1), eps(T))
+    omega0 = max(var0 * (one(T) - sum(beta0; init=zero(T))) * T(0.1), eps(T))
     params0 = _sanitize_init_params(vcat(mu0, log(omega0),
                                          _logit.(phi0), _logit.(beta0), _logit(T(d0))))
 
@@ -244,19 +257,30 @@ function estimate_figarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4
     res1 = _minimize_unconstrained(obj, params0; method=:nelder_mead, iterations=nm_iters)
     res = _minimize_unconstrained(obj, res1.minimizer; method=:lbfgs, iterations=max_iter,
                                   g_tol=T(1e-8), f_reltol=T(1e-11))
-    converged = res.converged || res1.converged
+    if isfinite(res.minimum) && res.minimum <= res1.minimum
+        p_opt = res.minimizer
+        negll = res.minimum
+        converged = res.converged
+        iters = res.iterations
+    else
+        p_opt = res1.minimizer
+        negll = res1.minimum
+        converged = res1.converged
+        iters = res1.iterations
+    end
 
-    p_opt = res.minimizer
     mu, omega, phi, beta, d = _figarch_unpack(p_opt, p, q)
+    sb = sum(beta; init=zero(T))
+    (!isfinite(negll) || negll >= T(1e9) || sb >= one(T)) && (converged = false)
     lambda = _figarch_lambda(d, phi, beta, K)
-    omega_star = omega / (one(T) - sum(beta))
+    omega_star = omega / (one(T) - sb)
 
     resid = y .- mu
     rsq = resid .^ 2
     h = _figarch_filter(omega_star, lambda, rsq, mean(rsq))
     z = resid ./ sqrt.(h)
 
-    loglik = -res.minimum
+    loglik = -negll
     k = 3 + q + p
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
@@ -272,7 +296,6 @@ function estimate_figarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4
         fill(T(NaN), k, k)
     end
 
-    iters = res.iterations
     converged || _warn_nonconvergence("estimate_figarch", iters, max_iter; metric=loglik)
 
     FIGARCHModel{T}(y, p, q, mu, omega, phi, beta, d, lambda, h, z, resid, fill(mu, n),
@@ -291,14 +314,14 @@ optimization→natural transform (`ω=exp·`, `φ/β/d=logistic·`). `cov_type`:
 (default) is the cached Bollerslev–Wooldridge QMLE sandwich `H⁻¹(S'S)H⁻¹`;
 `:hessian` is inverse observed information.
 """
-function StatsAPI.stderror(m::FIGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+function StatsAPI.vcov(m::FIGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     p, q = m.p, m.q
     k = 3 + q + p
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
     p_opt = vcat(m.mu, log(m.omega), _logit.(m.phi), _logit.(m.beta), _logit(m.d))
-    C_opt = if cov_type === :robust && all(isfinite, m.param_vcov)
+    C_opt = if cov_type === :robust && size(m.param_vcov, 1) == k && all(isfinite, m.param_vcov)
         m.param_vcov
     else
         obj = params -> _figarch_negloglik(params, m.y, p, q, m.truncation)
@@ -311,12 +334,10 @@ function StatsAPI.stderror(m::FIGARCHModel{T}; cov_type::Symbol=:robust) where {
                 _hessian_cov_inv(H)
             end
         catch
-            return fill(T(NaN), k)
+            return fill(T(NaN), k, k)
         end
     end
 
-    dse = sqrt.(max.(diag(C_opt), zero(T)))       # SEs in optimization space
-    # elementwise |∂natural/∂transformed|
     jac = Vector{T}(undef, k)
     jac[1] = one(T)                                # μ identity
     jac[2] = m.omega                               # ω = exp(·)
@@ -327,7 +348,13 @@ function StatsAPI.stderror(m::FIGARCHModel{T}; cov_type::Symbol=:robust) where {
         jac[2+q+j] = m.beta[j] * (one(T) - m.beta[j])
     end
     jac[3+q+p] = m.d * (one(T) - m.d)
-    jac .* dse
+    V = (jac .* C_opt) .* jac'
+    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+end
+
+function StatsAPI.stderror(m::FIGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+    V = StatsAPI.vcov(m; cov_type=cov_type)
+    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
 end
 
 """Standard error of the fractional-integration parameter `d`."""
@@ -402,7 +429,8 @@ end
 # FIEGARCH (negative) log-likelihood
 # =============================================================================
 
-# optimization-space params: [μ, ω, θ, γ, logit φ₁..φq, logit β₁..βp, logit d]
+# optimization-space params: [μ, ω, θ, γ, logit φ₁..φq, logit β₁..βp, logit(2d)]
+# Bollerslev & Mikkelsen (1996, Prop. 1): covariance stationarity requires d ∈ (0, 0.5) and Σβ < 1.
 function _fiegarch_unpack(params::AbstractVector{T}, p::Int, q::Int) where {T}
     mu = params[1]
     omega = params[2]
@@ -410,7 +438,7 @@ function _fiegarch_unpack(params::AbstractVector{T}, p::Int, q::Int) where {T}
     gamma = params[4]
     phi = _logistic.(params[5:4+q])
     beta = _logistic.(params[5+q:4+q+p])
-    d = _logistic(params[5+q+p])
+    d = T(0.5) * _logistic(params[5+q+p])
     mu, omega, theta, gamma, phi, beta, d
 end
 
@@ -425,6 +453,8 @@ end
 
 function _fiegarch_negloglik(params::AbstractVector{S}, y::AbstractVector,
                              p::Int, q::Int, K::Int) where {S<:Real}
+    _, _, _, _, _, beta, _ = _fiegarch_unpack(params, p, q)
+    sum(beta; init=zero(S)) >= one(S) && return S(1e10)
     h, rsq = _fiegarch_sigma2(params, y, p, q, K)
     _volatility_negloglik(h, rsq, length(y))
 end
@@ -477,39 +507,51 @@ function estimate_fiegarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.
                            trunc_lag::Int=1000, dist::Symbol=:normal,
                            max_iter::Int=1000) where {T<:AbstractFloat}
     _validate_data(r, "r")
-    _validate_volatility_inputs(r, p, q)
+    length(r) < 20 && throw(ArgumentError("Need at least 20 observations for volatility models, got $(length(r))"))
+    p < 0 && throw(ArgumentError("GARCH order p must be ≥ 0, got $p"))
+    q < 0 && throw(ArgumentError("ARCH order q must be ≥ 0, got $q"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     dist === :normal || throw(ArgumentError("estimate_fiegarch only supports dist=:normal (Gaussian QMLE), got :$dist"))
     trunc_lag >= 1 || throw(ArgumentError("trunc_lag must be ≥ 1, got $trunc_lag"))
-    (0 < d0 < 1) || throw(ArgumentError("d0 must be in (0,1), got $d0"))
+    (0 < d0 < 0.5) || throw(ArgumentError("d0 must be in (0, 0.5) for stationary FIEGARCH, got $d0"))
     y = Vector{T}(r)
     n = length(y)
-    K = min(trunc_lag, n - 1)
+    K = trunc_lag
 
     mu0 = mean(y)
     var0 = var(y .- mu0; corrected=false)
     omega0 = log(max(var0, eps(T)))
     theta0 = T(-0.05)
     gamma0 = T(0.1)
-    phi0 = fill(T(0.3) / q, q)
-    beta0 = fill(T(0.5) / p, p)
+    phi0 = q > 0 ? fill(T(0.3) / q, q) : T[]
+    beta0 = p > 0 ? fill(T(0.5) / p, p) : T[]
     params0 = _sanitize_init_params(vcat(mu0, omega0, theta0, gamma0,
-                                         _logit.(phi0), _logit.(beta0), _logit(T(d0))))
+                                         _logit.(phi0), _logit.(beta0), _logit(T(2 * d0))))
 
     nm_iters = max_iter >= 1000 ? 3 * max_iter : max_iter
     obj = params -> _fiegarch_negloglik(params, y, p, q, K)
     res1 = _minimize_unconstrained(obj, params0; method=:nelder_mead, iterations=nm_iters)
     res = _minimize_unconstrained(obj, res1.minimizer; method=:lbfgs, iterations=max_iter,
                                   g_tol=T(1e-8), f_reltol=T(1e-11))
-    converged = res.converged || res1.converged
+    if isfinite(res.minimum) && res.minimum <= res1.minimum
+        p_opt = res.minimizer
+        negll = res.minimum
+        converged = res.converged
+        iters = res.iterations
+    else
+        p_opt = res1.minimizer
+        negll = res1.minimum
+        converged = res1.converged
+        iters = res1.iterations
+    end
 
-    p_opt = res.minimizer
     mu, omega, theta, gamma, phi, beta, d = _fiegarch_unpack(p_opt, p, q)
+    (!isfinite(negll) || negll >= T(1e9) || sum(beta; init=zero(T)) >= one(T)) && (converged = false)
     psi = _fiegarch_psi(d, phi, beta, K)
     resid = y .- mu
     h, z, _ = _fiegarch_filter(omega, theta, gamma, psi, resid)
 
-    loglik = -res.minimum
+    loglik = -negll
     k = 5 + q + p
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
@@ -521,7 +563,6 @@ function estimate_fiegarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.
         fill(T(NaN), k, k)
     end
 
-    iters = res.iterations
     converged || _warn_nonconvergence("estimate_fiegarch", iters, max_iter; metric=loglik)
 
     FIEGARCHModel{T}(y, p, q, mu, omega, theta, gamma, phi, beta, d, psi, h, z, resid,
@@ -540,14 +581,14 @@ untransformed; `φ, β, d` use the logistic delta method. `cov_type`: `:robust`
 (default) is the cached Bollerslev–Wooldridge QMLE sandwich; `:hessian` is inverse
 observed information.
 """
-function StatsAPI.stderror(m::FIEGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+function StatsAPI.vcov(m::FIEGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     p, q = m.p, m.q
     k = 5 + q + p
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    p_opt = vcat(m.mu, m.omega, m.theta, m.gamma, _logit.(m.phi), _logit.(m.beta), _logit(m.d))
-    C_opt = if cov_type === :robust && all(isfinite, m.param_vcov)
+    p_opt = vcat(m.mu, m.omega, m.theta, m.gamma, _logit.(m.phi), _logit.(m.beta), _logit(T(2) * m.d))
+    C_opt = if cov_type === :robust && size(m.param_vcov, 1) == k && all(isfinite, m.param_vcov)
         m.param_vcov
     else
         obj = params -> _fiegarch_negloglik(params, m.y, p, q, m.truncation)
@@ -560,11 +601,10 @@ function StatsAPI.stderror(m::FIEGARCHModel{T}; cov_type::Symbol=:robust) where 
                 _hessian_cov_inv(H)
             end
         catch
-            return fill(T(NaN), k)
+            return fill(T(NaN), k, k)
         end
     end
 
-    dse = sqrt.(max.(diag(C_opt), zero(T)))
     jac = ones(T, k)                               # μ, ω, θ, γ identity
     for i in 1:q
         jac[4+i] = m.phi[i] * (one(T) - m.phi[i])
@@ -572,8 +612,15 @@ function StatsAPI.stderror(m::FIEGARCHModel{T}; cov_type::Symbol=:robust) where 
     for j in 1:p
         jac[4+q+j] = m.beta[j] * (one(T) - m.beta[j])
     end
-    jac[5+q+p] = m.d * (one(T) - m.d)
-    jac .* dse
+    # d(x) = 0.5 * logistic(x) ⇒ dd/dx = d * (1 - 2d)
+    jac[5+q+p] = m.d * (one(T) - T(2) * m.d)
+    V = (jac .* C_opt) .* jac'
+    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+end
+
+function StatsAPI.stderror(m::FIEGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+    V = StatsAPI.vcov(m; cov_type=cov_type)
+    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
 end
 
 """Standard error of the fractional-integration parameter `d`."""
@@ -598,7 +645,7 @@ function forecast(m::FIGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO,
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
     conf_level = T(_validate_conf_level(conf_level))
     K = length(m.lambda)
-    omega_star = m.omega / (one(T) - sum(m.beta))
+    omega_star = m.omega / (one(T) - sum(m.beta; init=zero(T)))
     backcast = mean(m.residuals .^ 2)
     hist = m.residuals .^ 2                       # realized ε² history
     paths = Matrix{T}(undef, n_sim, h)
@@ -681,7 +728,7 @@ function news_impact_curve(m::FIGARCHModel{T}; range::Tuple{Real,Real}=(-3.0, 3.
     sigma2_bar = mean(m.residuals .^ 2)
     sigma = sqrt(sigma2_bar)
     shocks = collect(LinRange(T(range[1]) * sigma, T(range[2]) * sigma, n_points))
-    omega_star = m.omega / (one(T) - sum(m.beta))
+    omega_star = m.omega / (one(T) - sum(m.beta; init=zero(T)))
     tail = zero(T)
     @inbounds for i in 2:length(m.lambda)
         tail += m.lambda[i] * sigma2_bar

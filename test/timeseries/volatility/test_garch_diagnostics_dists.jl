@@ -340,10 +340,120 @@ end
             @test mt.dist === :student_t
             @test isfinite(mt.shape) && mt.shape > 30
             @test isfinite(mt.loglik) && mt.loglik < 0
-            @test mt.aic ≈ -2 * mt.loglik + 2 * (dof(mt) + 1) atol = 1e-8
-            @test mt.bic ≈ -2 * mt.loglik + (dof(mt) + 1) * log(nobs(mt)) atol = 1e-8
+            @test mt.aic ≈ -2 * mt.loglik + 2 * dof(mt) atol = 1e-8
+            @test mt.bic ≈ -2 * mt.loglik + dof(mt) * log(nobs(mt)) atol = 1e-8
             @test_throws ArgumentError f(y, 1, 1; dist=:bogus)
         end
+    end
+
+    @testset "C-06: non-Gaussian confint, vcov, Hessian SE, Nyblom & forecast" begin
+        rng = Xoshiro(202606)
+        # Simulate fat-tailed Student-t(5) GARCH(1,1) returns
+        y_t = _sim_garch11_innov(rng, 1000; omega=0.02, alpha1=0.08, beta1=0.86, innov=:t5)
+
+        for (est, name) in ((estimate_garch, :garch),
+                            (estimate_egarch, :egarch),
+                            (estimate_gjr_garch, :gjr))
+            for dist in (:student_t, :ged)
+                m = est(y_t, 1, 1; dist=dist)
+                c = coef(m)
+                se_r = stderror(m; cov_type=:robust)
+                se_h = stderror(m; cov_type=:hessian)
+                V = vcov(m)
+                @test length(se_r) == length(c)
+                @test length(se_h) == length(c)
+                @test size(V) == (length(c), length(c))
+                @test all(isfinite, se_r) && all(se_r .> 0)
+                @test all(isfinite, se_h) && all(se_h .> 0)
+                # confint MUST NOT throw DimensionMismatch (C-06 EGARCH(:student_t) crash!)
+                ci = confint(m; level=0.95)
+                @test size(ci) == (length(c), 2)
+                @test all(ci[:, 1] .< c .< ci[:, 2])
+                # AIC/BIC exact consistency with dof(m) including shape parameter
+                @test aic(m) ≈ -2 * loglikelihood(m) + 2 * dof(m) atol=1e-8
+                @test bic(m) ≈ -2 * loglikelihood(m) + dof(m) * log(nobs(m)) atol=1e-8
+            end
+        end
+
+        # Hessian SE under :student_t uses the actual Student-t log-likelihood (not Gaussian)
+        mt = estimate_garch(y_t, 1, 1; dist=:student_t)
+        se_h_t = stderror(mt; cov_type=:hessian)
+        p_gauss = vcat(mt.mu, log(mt.omega), log.(mt.alpha), log.(mt.beta))
+        H_gauss = M._numerical_hessian(p -> M._garch_negloglik(p, mt.y, 1, 1), p_gauss)
+        C_gauss = M.robust_inv(H_gauss)
+        se_gauss_omega = mt.omega * sqrt(max(C_gauss[2, 2], 0.0))
+        @test !isapprox(se_h_t[2], se_gauss_omega; rtol=1e-3)
+
+        # Nyblom scores under Student-t sum near zero at the Student-t MLE (valid Brownian bridge)
+        S_t = M._volatility_nyblom_scores(mt)
+        @test size(S_t, 2) == dof(mt)
+        @test norm(vec(sum(S_t; dims=1))) < 0.5
+        ny_t = test_nyblom(mt)
+        @test ny_t.k == dof(mt)
+        @test isfinite(ny_t.joint) && ny_t.joint >= 0.0
+        @test ny_t.joint < ny_t.cv_joint * 2.0
+
+        # Non-Gaussian forecast draws genuine fat-tailed innovations (wider bands than Gaussian)
+        m_t4 = GARCHModel(mt.y, 1, 1, 0.0, 0.02, [0.08], [0.86],
+                          mt.conditional_variance, mt.standardized_residuals,
+                          mt.residuals, mt.fitted, mt.loglik, mt.aic, mt.bic,
+                          mt.method, true, 1, mt.param_vcov, :student_t, 4.0)
+        m_n = GARCHModel(mt.y, 1, 1, 0.0, 0.02, [0.08], [0.86],
+                         mt.conditional_variance, mt.standardized_residuals,
+                         mt.residuals, mt.fitted, mt.loglik, mt.aic, mt.bic,
+                         mt.method, true, 1, mt.param_vcov, :normal, NaN)
+        fc_t4 = forecast(m_t4, 5; n_sim=1500, conf_level=0.95, rng=Xoshiro(202607))
+        fc_n = forecast(m_n, 5; n_sim=1500, conf_level=0.95, rng=Xoshiro(202607))
+        @test (fc_t4.ci_upper[5] - fc_t4.ci_lower[5]) > (fc_n.ci_upper[5] - fc_n.ci_lower[5])
+    end
+
+    @testset "H-01: EGARCH exact E|z| for Student-t and GED" begin
+        # Exact closed-form E|z| matches Simpson numerical integration of |z| f(z)
+        function num_abs_moment(logf; bound=100.0, N=100001)
+            h = 2 * bound / (N - 1)
+            acc = 0.0
+            for i in 0:(N - 1)
+                z = -bound + i * h
+                w = (i == 0 || i == N - 1) ? 1.0 : (isodd(i) ? 4.0 : 2.0)
+                acc += w * abs(z) * exp(logf(z))
+            end
+            acc * h / 3.0
+        end
+        for nu in (4.0, 6.0, 15.0)
+            @test M._vol_expected_abs_z(:student_t, nu) ≈
+                  num_abs_moment(z -> M._std_t_logpdf(z, nu)) rtol=1e-4
+            @test M._vol_expected_abs_z(:student_t, nu) < sqrt(2 / π)
+        end
+        for nu in (1.0, 1.5, 2.0, 3.0)
+            @test M._vol_expected_abs_z(:ged, nu) ≈
+                  num_abs_moment(z -> M._std_ged_logpdf(z, nu)) rtol=1e-4
+        end
+        @test M._vol_expected_abs_z(:ged, 2.0) ≈ sqrt(2 / π) rtol=1e-12
+        @test M._vol_expected_abs_z(:ged, 1.0) ≈ 1 / sqrt(2) rtol=1e-12
+    end
+
+    @testset "H-09: news_impact_curve CGARCH φ, q>1 lags & non-stationary guard" begin
+        y_nic = simulate_garch11(; n=600, omega=0.02, alpha1=0.08, beta1=0.85, seed=202609)
+        # 1. CGARCH NIC must include m.phi: ω + (α + φ)(ε² - ω)
+        mc = estimate_cgarch(y_nic)
+        nic_c = news_impact_curve(mc; range=(-3.0, 3.0), n_points=51)
+        expected_c = [max(mc.omega + (mc.alpha + mc.phi) * (e^2 - mc.omega), eps()) for e in nic_c.shocks]
+        @test nic_c.variance ≈ expected_c rtol=1e-10
+
+        # 2. GARCH(1, 2) NIC includes α₂ * h̄
+        m12 = estimate_garch(y_nic, 1, 2)
+        nic_12 = news_impact_curve(m12; range=(-2.0, 2.0), n_points=21)
+        hbar = unconditional_variance(m12)
+        expected_12 = [m12.omega + m12.alpha[1] * e^2 + (m12.alpha[2] + m12.beta[1]) * hbar for e in nic_12.shocks]
+        @test nic_12.variance ≈ expected_12 rtol=1e-10
+
+        # 3. Non-stationary GARCH model produces finite positive NIC (never NaN)
+        m_ns = GARCHModel(m12.y, 1, 1, m12.mu, m12.omega, [0.5], [0.6],
+                          m12.conditional_variance, m12.standardized_residuals,
+                          m12.residuals, m12.fitted, m12.loglik, m12.aic, m12.bic,
+                          m12.method, true, 1, m12.param_vcov[1:4, 1:4], :normal, NaN)
+        nic_ns = news_impact_curve(m_ns; n_points=25)
+        @test all(isfinite, nic_ns.shocks) && all(isfinite, nic_ns.variance) && all(nic_ns.variance .> 0)
     end
 
     @testset "dist=:normal is unchanged" begin

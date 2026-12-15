@@ -48,6 +48,11 @@ the exact log-likelihood `Σₜ log Σₘ ξ_{t|t-1,m} η_{t,m}`.
 
 Element-type-generic (works with `ForwardDiff.Dual` for gradient/Hessian passes).
 """
+const _MS_SIGMA2_FLOOR = 1e-8
+
+@inline _ms_sig2_from_unconstrained(x::S) where {S} = S(_MS_SIGMA2_FLOOR) + exp(x)
+@inline _ms_sig2_to_unconstrained(s2::T) where {T} = log(max(s2 - T(_MS_SIGMA2_FLOOR), T(1e-12)))
+
 function _ms_hamilton_filter(eta::AbstractMatrix, P::AbstractMatrix,
                              xi0::AbstractVector)
     n, M = size(eta)
@@ -60,9 +65,62 @@ function _ms_hamilton_filter(eta::AbstractMatrix, P::AbstractMatrix,
     for t in 1:n
         predicted[t, :] = xi_pred
         joint = xi_pred .* @view eta[t, :]
-        margin = sum(joint) + S(1e-300)      # guard against total underflow
-        loglik += log(margin)
-        f = joint ./ margin
+        margin = sum(joint)
+        if ForwardDiff.value(margin) > 0.0
+            loglik += log(margin)
+            f = joint ./ margin
+        else
+            # Guard against total density underflow without collapsing filtered probabilities to zero
+            loglik += S(-700.0)
+            f = copy(xi_pred)
+        end
+        filtered[t, :] = f
+        xi_pred = Pt * f
+    end
+    return filtered, predicted, loglik
+end
+
+"""
+    _ms_hamilton_filter_log(log_eta, P, xi0) -> (filtered, predicted, loglik)
+
+Log-sum-exp stabilized Hamilton (1989) forward filter operating directly on state-conditional
+log-densities `log_eta[t, m] = log f(y_t | s_t = m, ℱ_{t-1})`. Immune to floating-point
+underflow on extreme outliers while preserving exact `ForwardDiff.Dual` derivatives.
+"""
+function _ms_hamilton_filter_log(log_eta::AbstractMatrix, P::AbstractMatrix,
+                                 xi0::AbstractVector)
+    n, M = size(log_eta)
+    S = promote_type(eltype(log_eta), eltype(P), eltype(xi0))
+    filtered = Matrix{S}(undef, n, M)
+    predicted = Matrix{S}(undef, n, M)
+    loglik = zero(S)
+    Pt = permutedims(P)
+    xi_pred = Vector{S}(xi0)
+    scaled = Vector{S}(undef, M)
+    for t in 1:n
+        predicted[t, :] = xi_pred
+        m_max = -Inf
+        @inbounds for m in 1:M
+            if ForwardDiff.value(xi_pred[m]) > 0.0
+                lm = Float64(ForwardDiff.value(log_eta[t, m]))
+                lm > m_max && (m_max = lm)
+            end
+        end
+        isfinite(m_max) || (m_max = 0.0)
+        c_shift = S(m_max)
+        denom = zero(S)
+        @inbounds for m in 1:M
+            val = xi_pred[m] * exp(log_eta[t, m] - c_shift)
+            scaled[m] = val
+            denom += val
+        end
+        if ForwardDiff.value(denom) > 0.0
+            loglik += c_shift + log(denom)
+            f = scaled ./ denom
+        else
+            loglik += c_shift + S(-700.0)
+            f = copy(xi_pred)
+        end
         filtered[t, :] = f
         xi_pred = Pt * f
     end
@@ -74,8 +132,8 @@ end
 
 Kim (1994) fixed-interval backward smoother. Given the Hamilton-filter output,
 returns `Pr(sₜ=m | ℱ_T)` via
-`ξ_{t|T} = ξ_{t|t} ⊙ Pᵀ (ξ_{t+1|T} ⊘ ξ_{t+1|t})`, row-normalised for numerical
-safety. Run at the estimated parameters only (concrete float type).
+`ξ_{t|T} = ξ_{t|t} ⊙ P (ξ_{t+1|T} ⊘ ξ_{t+1|t})` (for row-stochastic `P`),
+row-normalised for numerical safety. Run at the estimated parameters only (concrete float type).
 """
 function _ms_kim_smoother(filtered::AbstractMatrix{T}, predicted::AbstractMatrix{T},
                           P::AbstractMatrix{T}) where {T<:AbstractFloat}
@@ -319,8 +377,8 @@ function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
     filtered = predicted = smoothed = Matrix{T}(undef, n, K)
     for it in 1:max_iter
         iters = it
-        eta = _ms_reg_eta(yv, Xm, B, sig2, K)
-        filtered, predicted, ll = _ms_hamilton_filter(eta, P, _ms_ergodic(P))
+        log_eta = _ms_reg_log_eta(yv, Xm, B, sig2, K)
+        filtered, predicted, ll = _ms_hamilton_filter_log(log_eta, P, _ms_ergodic(P))
         smoothed = _ms_kim_smoother(filtered, predicted, P)
         if abs(ll - ll_old) < tol * (abs(ll_old) + one(T))
             converged = true
@@ -337,17 +395,17 @@ function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
             B[:, k] = bk
             rk = yv .- Xm * bk
             wr2 = sum(w .* rk .^ 2)
-            sig2[k] = max(wr2 / sum(w), T(1e-8))
+            sig2[k] = max(wr2 / sum(w), T(_MS_SIGMA2_FLOOR))
             pooled_num += wr2; pooled_den += sum(w)
         end
         if !switching_variance
-            sig2 .= max(pooled_num / pooled_den, T(1e-8))
+            sig2 .= max(pooled_num / pooled_den, T(_MS_SIGMA2_FLOOR))
         end
         P = _ms_update_P(smoothed, filtered, predicted, P, K)
     end
 
-    # --- ML polish over unconstrained θ = [vec(B); logσ²(nσ); logits] ---
-    theta0 = vcat(vec(B), log.(switching_variance ? sig2 : sig2[1:1]),
+    # --- ML polish over unconstrained θ = [vec(B); log(σ² - floor)(nσ); logits] ---
+    theta0 = vcat(vec(B), _ms_sig2_to_unconstrained.(switching_variance ? sig2 : sig2[1:1]),
                   _P_to_logits(P, K))
     nll = θ -> _ms_reg_nll(θ, yv, Xm, K, nσ, kx)
     theta_hat = theta0
@@ -355,7 +413,10 @@ function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
         res = _minimize_unconstrained(nll, theta0;
             method=:lbfgs, ad=:forward, f_reltol=1e-10, g_tol=1e-7, iterations=500)
         cand = res.minimizer
-        nll(cand) <= nll(theta0) && (theta_hat = cand; converged = converged || res.converged)
+        if isfinite(nll(cand)) && nll(cand) <= nll(theta0)
+            theta_hat = cand
+            converged = converged || res.converged
+        end
     catch err
         err isa InterruptException && rethrow()
     end
@@ -363,8 +424,8 @@ function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
     # --- Unpack, filter/smooth at θ̂, order regimes by mean ---
     B = reshape(theta_hat[1:(kx * K)], kx, K)
     off = kx * K
-    sig2 = switching_variance ? exp.(theta_hat[(off + 1):(off + K)]) :
-                                fill(exp(theta_hat[off + 1]), K)
+    sig2 = switching_variance ? _ms_sig2_from_unconstrained.(theta_hat[(off + 1):(off + K)]) :
+                                fill(_ms_sig2_from_unconstrained(theta_hat[off + 1]), K)
     off += nσ
     P = _logits_to_P(theta_hat[(off + 1):end], K)
 
@@ -373,8 +434,8 @@ function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
     B = B[:, perm]; sig2 = sig2[perm]; means = means[perm]
     P = P[perm, perm]
 
-    eta = _ms_reg_eta(yv, Xm, B, sig2, K)
-    filtered, predicted, loglik = _ms_hamilton_filter(eta, P, _ms_ergodic(P))
+    log_eta = _ms_reg_log_eta(yv, Xm, B, sig2, K)
+    filtered, predicted, loglik = _ms_hamilton_filter_log(log_eta, P, _ms_ergodic(P))
     smoothed = _ms_kim_smoother(filtered, predicted, P)
 
     # --- Delta-method SEs (compute in θ̂ order, then apply perm) ---
@@ -412,31 +473,35 @@ function _ms_default_xnames(kx::Int)
     return vcat("const", ["x$i" for i in 1:(kx - 1)])
 end
 
-# State-conditional Gaussian densities for the regression model (n × K).
-function _ms_reg_eta(y::AbstractVector, X::AbstractMatrix, B::AbstractMatrix,
-                     sig2::AbstractVector, K::Int)
+# State-conditional Gaussian log-densities for the regression model (n × K).
+function _ms_reg_log_eta(y::AbstractVector, X::AbstractMatrix, B::AbstractMatrix,
+                         sig2::AbstractVector, K::Int)
     S = promote_type(eltype(B), eltype(sig2))
     n = length(y)
-    eta = Matrix{S}(undef, n, K)
+    log_eta = Matrix{S}(undef, n, K)
+    c = log(S(2π))
     for k in 1:K
         r = y .- X * @view B[:, k]
         s2 = sig2[k]
-        @. eta[:, k] = exp(-S(0.5) * (log(S(2π)) + log(s2) + r^2 / s2))
+        @. log_eta[:, k] = -S(0.5) * (c + log(s2) + r^2 / s2)
     end
-    return eta
+    return log_eta
 end
 
-# Negative log-likelihood for the switching regression (ForwardDiff-friendly).
+# State-conditional Gaussian densities for the regression model (n × K).
+_ms_reg_eta(y::AbstractVector, X::AbstractMatrix, B::AbstractMatrix,
+            sig2::AbstractVector, K::Int) = exp.(_ms_reg_log_eta(y, X, B, sig2, K))
+
+# Negative log-likelihood for the switching regression (ForwardDiff-friendly, LSE-stabilized).
 function _ms_reg_nll(theta::AbstractVector, y, X, K::Int, nσ::Int, kx::Int)
-    S = eltype(theta)
     B = reshape(theta[1:(kx * K)], kx, K)
     off = kx * K
-    sig2 = nσ == K ? exp.(theta[(off + 1):(off + K)]) :
-                     fill(exp(theta[off + 1]), K)
+    sig2 = nσ == K ? _ms_sig2_from_unconstrained.(theta[(off + 1):(off + K)]) :
+                     fill(_ms_sig2_from_unconstrained(theta[off + 1]), K)
     off += nσ
     P = _logits_to_P(theta[(off + 1):end], K)
-    eta = _ms_reg_eta(y, X, B, sig2, K)
-    _, _, ll = _ms_hamilton_filter(eta, P, _ms_ergodic(P))
+    log_eta = _ms_reg_log_eta(y, X, B, sig2, K)
+    _, _, ll = _ms_hamilton_filter_log(log_eta, P, _ms_ergodic(P))
     return -ll
 end
 
@@ -444,8 +509,8 @@ end
 function _ms_reg_nat(theta::AbstractVector, K::Int, nσ::Int, kx::Int)
     B = theta[1:(kx * K)]
     off = kx * K
-    sig2 = nσ == K ? exp.(theta[(off + 1):(off + K)]) :
-                     fill(exp(theta[off + 1]), K)
+    sig2 = nσ == K ? _ms_sig2_from_unconstrained.(theta[(off + 1):(off + K)]) :
+                     fill(_ms_sig2_from_unconstrained(theta[off + 1]), K)
     off += nσ
     P = _logits_to_P(theta[(off + 1):end], K)
     return vcat(B, sig2, vec(P))
@@ -553,7 +618,7 @@ function estimate_ms_ar(y::AbstractVector, p::Int; k_regimes::Int=2,
     for i in 1:K
         P0[i, i] = T(0.85)
     end
-    theta0 = vcat(mu0, phi0, log.(switching_variance ? fill(s2_0, K) : [s2_0]),
+    theta0 = vcat(mu0, phi0, _ms_sig2_to_unconstrained.(switching_variance ? fill(s2_0, K) : [s2_0]),
                   _P_to_logits(P0, K))
 
     nll = θ -> _ms_ar_nll(θ, yv, p, K, nσ, states, allowed_bm)
@@ -565,7 +630,7 @@ function estimate_ms_ar(y::AbstractVector, p::Int; k_regimes::Int=2,
             method=:lbfgs, ad=:forward, f_reltol=1e-11, g_tol=tol_T, iterations=max_iter)
         cand = res.minimizer
         iters = res.iterations
-        if nll(cand) <= nll(theta0)
+        if isfinite(nll(cand)) && nll(cand) <= nll(theta0)
             theta_hat = cand
             converged = res.converged
         end
@@ -577,8 +642,8 @@ function estimate_ms_ar(y::AbstractVector, p::Int; k_regimes::Int=2,
     mu = theta_hat[1:K]
     phi = theta_hat[(K + 1):(K + p)]
     off = K + p
-    sig2 = switching_variance ? exp.(theta_hat[(off + 1):(off + K)]) :
-                                fill(exp(theta_hat[off + 1]), K)
+    sig2 = switching_variance ? _ms_sig2_from_unconstrained.(theta_hat[(off + 1):(off + K)]) :
+                                fill(_ms_sig2_from_unconstrained(theta_hat[off + 1]), K)
     off += nσ
     P = _logits_to_P(theta_hat[(off + 1):end], K)
 
@@ -587,10 +652,10 @@ function estimate_ms_ar(y::AbstractVector, p::Int; k_regimes::Int=2,
     mu = mu[perm]; sig2 = sig2[perm]; P = P[perm, perm]
 
     # --- Filter/smooth at θ̂ (expanded state), marginalise to regimes ---
-    eta = _ms_ar_eta(yv, mu, phi, sig2, p, K, states)
+    log_eta = _ms_ar_log_eta(yv, mu, phi, sig2, p, K, states)
     Pexp = _expanded_P(P, states, allowed_bm)
     xi0 = _ms_ergodic(Pexp)
-    filtered_e, predicted_e, loglik = _ms_hamilton_filter(eta, Pexp, xi0)
+    filtered_e, predicted_e, loglik = _ms_hamilton_filter_log(log_eta, Pexp, xi0)
     smoothed_e = _ms_kim_smoother(filtered_e, predicted_e, Pexp)
     filtered = _ms_marginalise(filtered_e, states, K)
     smoothed = _ms_marginalise(smoothed_e, states, K)
@@ -660,14 +725,14 @@ function _ms_marginalise(prob_e::AbstractMatrix{T}, states::Matrix{Int}, K::Int)
     return out
 end
 
-# Expanded-state Gaussian densities for the mean-switching AR (n_eff × M).
-function _ms_ar_eta(y::AbstractVector, mu::AbstractVector, phi::AbstractVector,
-                    sig2::AbstractVector, p::Int, K::Int, states::Matrix{Int})
+# Expanded-state Gaussian log-densities for the mean-switching AR (n_eff × M).
+function _ms_ar_log_eta(y::AbstractVector, mu::AbstractVector, phi::AbstractVector,
+                        sig2::AbstractVector, p::Int, K::Int, states::Matrix{Int})
     S = promote_type(eltype(mu), eltype(phi), eltype(sig2))
     n_full = length(y)
     n = n_full - p
     M = size(states, 1)
-    eta = Matrix{S}(undef, n, M)
+    log_eta = Matrix{S}(undef, n, M)
     c = log(S(2π))
     for tau in 1:n
         t = p + tau
@@ -678,26 +743,30 @@ function _ms_ar_eta(y::AbstractVector, mu::AbstractVector, phi::AbstractVector,
                 dev -= phi[j] * (y[t - j] - mu[states[a, j + 1]])
             end
             s2 = sig2[i0]
-            eta[tau, a] = exp(-S(0.5) * (c + log(s2) + dev^2 / s2))
+            log_eta[tau, a] = -S(0.5) * (c + log(s2) + dev^2 / s2)
         end
     end
-    return eta
+    return log_eta
 end
 
-# Negative log-likelihood for the mean-switching AR (ForwardDiff-friendly).
+_ms_ar_eta(y::AbstractVector, mu::AbstractVector, phi::AbstractVector,
+           sig2::AbstractVector, p::Int, K::Int, states::Matrix{Int}) =
+    exp.(_ms_ar_log_eta(y, mu, phi, sig2, p, K, states))
+
+# Negative log-likelihood for the mean-switching AR (ForwardDiff-friendly, LSE-stabilized).
 function _ms_ar_nll(theta::AbstractVector, y, p::Int, K::Int, nσ::Int,
                     states::Matrix{Int}, allowed::BitMatrix)
     mu = theta[1:K]
     phi = theta[(K + 1):(K + p)]
     off = K + p
-    sig2 = nσ == K ? exp.(theta[(off + 1):(off + K)]) :
-                     fill(exp(theta[off + 1]), K)
+    sig2 = nσ == K ? _ms_sig2_from_unconstrained.(theta[(off + 1):(off + K)]) :
+                     fill(_ms_sig2_from_unconstrained(theta[off + 1]), K)
     off += nσ
     P = _logits_to_P(theta[(off + 1):end], K)
-    eta = _ms_ar_eta(y, mu, phi, sig2, p, K, states)
+    log_eta = _ms_ar_log_eta(y, mu, phi, sig2, p, K, states)
     Pexp = _expanded_P(P, states, allowed)
     xi0 = _ms_ergodic(Pexp)
-    _, _, ll = _ms_hamilton_filter(eta, Pexp, xi0)
+    _, _, ll = _ms_hamilton_filter_log(log_eta, Pexp, xi0)
     return -ll
 end
 
@@ -706,8 +775,8 @@ function _ms_ar_nat(theta::AbstractVector, K::Int, p::Int, nσ::Int)
     mu = theta[1:K]
     phi = theta[(K + 1):(K + p)]
     off = K + p
-    sig2 = nσ == K ? exp.(theta[(off + 1):(off + K)]) :
-                     fill(exp(theta[off + 1]), K)
+    sig2 = nσ == K ? _ms_sig2_from_unconstrained.(theta[(off + 1):(off + K)]) :
+                     fill(_ms_sig2_from_unconstrained(theta[off + 1]), K)
     off += nσ
     P = _logits_to_P(theta[(off + 1):end], K)
     return vcat(mu, phi, sig2, vec(P))
@@ -737,8 +806,8 @@ function _ms_predicted_regimes(m::MSModel{T}, h::Int) where {T<:AbstractFloat}
 end
 
 """
-    forecast(m::MSModel, h; reps=1000, level=DEFAULT_CI_MACRO, rng=Random.default_rng()) -> MSForecast
-    forecast(m::MSModel, X_new; reps=1000, level=DEFAULT_CI_MACRO, rng=Random.default_rng()) -> MSForecast
+    forecast(m::MSModel, h; n_sim=1000, conf_level=DEFAULT_CI_MACRO, seed=nothing, rng=Random.default_rng()) -> MSForecast
+    forecast(m::MSModel, X_new; n_sim=1000, conf_level=DEFAULT_CI_MACRO, seed=nothing, rng=Random.default_rng()) -> MSForecast
 
 Multi-step forecast of a Markov-switching model (Hamilton 1994, ch. 22; Krolzig 1997).
 
@@ -763,9 +832,10 @@ weights. Which signature applies depends on the model:
   `Σ_k ξ_{t+h|t,k}·x_{t+h}'β_k`.
 
 The `forecast` field is that exact analytic mean. Because the predictive density is a
-Gaussian **mixture** over regime paths, the `level` bands and `se` are obtained by simulating
-`reps` regime paths with their own `N(0, σ²_{s})` innovations; `regime_prob` returns the
-propagated regime probabilities.
+Gaussian **mixture** over regime paths, the `conf_level` bands and `se` are obtained by
+simulating `n_sim` regime paths (drawn jointly with the terminal latent regime history
+`(s_T, …, s_{T-p+1})`) with their own `N(0, σ²_{s})` innovations; `regime_prob` returns
+the propagated regime probabilities.
 
 # Examples
 ```julia
@@ -815,14 +885,38 @@ function forecast(m::MSModel{T}, h::Int; n_sim::Int=1000,
         fmean[s] = znext + dot(view(xi_h, s, :), mu)
     end
 
-    # Bands: simulate regime paths and their own innovations.
+    # Bands: draw terminal expanded regime path (s_T, …, s_{T-p+1}) jointly from the exact
+    # filtered distribution so z_{T-p+1:T} = y_{T-p+1:T} - μ_{s_{T-p+1:T}} is properly coupled
+    # to the drawn terminal state s_T (preserving Cov(z_T, μ_{s_{T+1}}) and Var(z_T | F_T)).
     paths = Matrix{T}(undef, n_sim, h)
+    has_full_y = size(m.X, 2) >= p + 1 && size(m.X, 1) >= 1
+    y_full = has_full_y ? vcat(Vector{T}(m.X[1, (p + 1):-1:2]), m.y) : copy(m.y)
+    states_exp, allowed_exp = _expand_states(K, p)
+    xi_exp_T = if has_full_y && length(y_full) == n + p
+        log_eta_f = _ms_ar_log_eta(y_full, mu, phi, m.sigma2, p, K, states_exp)
+        Pexp = _expanded_P(m.P, states_exp, BitMatrix(allowed_exp))
+        filt_e, _, _ = _ms_hamilton_filter_log(log_eta_f, Pexp, _ms_ergodic(Pexp))
+        Vector{T}(filt_e[end, :])
+    else
+        nothing
+    end
     xi0 = Vector{T}(m.filtered_prob[end, :])
     path_seeds = rand(rng, UInt64, n_sim)
     _parallel_for(n_sim) do r
         local_rng = Random.Xoshiro(path_seeds[r])
-        state = _ms_draw_categorical(local_rng, xi0)
-        zb = copy(z_hist)
+        zb = Vector{T}(undef, p)
+        if xi_exp_T !== nothing
+            a_draw = _ms_draw_categorical(local_rng, xi_exp_T)
+            state = states_exp[a_draw, 1]
+            @inbounds for j in 1:p
+                # j = 1..p corresponds to time T - p + j, i.e. lag (p - j) from T -> slot (p - j + 1)
+                zb[j] = m.y[n - p + j] - mu[states_exp[a_draw, p - j + 1]]
+            end
+        else
+            state = _ms_draw_categorical(local_rng, xi0)
+            copyto!(zb, z_hist)
+            zb[end] = m.y[end] - mu[state]
+        end
         @inbounds for s in 1:h
             state = _ms_draw_categorical(local_rng, view(m.P, state, :))
             znext = zero(T)

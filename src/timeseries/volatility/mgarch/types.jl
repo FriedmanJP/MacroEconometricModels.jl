@@ -27,7 +27,7 @@ Fitted multivariate GARCH model producing a path of conditional covariance matri
   models the covariance directly).
 - `H::Array{T,3}`: Conditional covariance matrices, `H[:,:,t]` is n×n (length-T path).
 - `R::Union{Matrix{T},Array{T,3}}`: Conditional correlations — a constant `Matrix{T}`
-  for CCC/BEKK, an `Array{T,3}` (`R[:,:,t]`) for DCC.
+  for CCC, a time-varying `Array{T,3}` (`R[:,:,t]`) for DCC and BEKK.
 - `Rbar::Matrix{T}`: Unconditional / targeting correlation matrix.
 - `params::Vector{T}`: Second-stage parameters (`[a,b]` for DCC / scalar BEKK,
   `[a₁…aₙ,b₁…bₙ]` for diagonal BEKK; empty for CCC).
@@ -136,8 +136,8 @@ covariances(m::MGARCHModel) = m.H
     correlations(m::MGARCHModel) -> Array{T,3}
 
 Return the estimated conditional correlation path ``R_t`` as an `n × n × T` array.
-Constant-correlation models (`:ccc` and `:bekk`) broadcast their constant correlation
-matrix across all `T` periods.
+For DCC and BEKK, returns the time-varying correlation matrices ``R_{ij,t} = H_{ij,t} / \\sqrt{H_{ii,t} H_{jj,t}}``.
+For CCC, broadcasts the constant correlation matrix across all `T` periods.
 
 # Arguments
 - `m::MGARCHModel`: Fitted multivariate GARCH model (`:ccc`, `:dcc`, or `:bekk`).
@@ -152,6 +152,12 @@ function correlations(m::MGARCHModel{T}) where {T}
     Tn = size(m.H, 3)
     if m.R isa Array{T,3}
         return m.R
+    elseif m.kind === :bekk
+        out = Array{T,3}(undef, m.n, m.n, Tn)
+        @inbounds for t in 1:Tn
+            out[:, :, t] .= _corr_from_cov(@view m.H[:, :, t])
+        end
+        return out
     else
         Rc = m.R::Matrix{T}
         out = Array{T,3}(undef, m.n, m.n, Tn)
@@ -202,13 +208,24 @@ StatsAPI.loglikelihood(m::MGARCHModel) = m.loglik
 StatsAPI.aic(m::MGARCHModel) = m.aic
 """Bayesian Information Criterion."""
 StatsAPI.bic(m::MGARCHModel) = m.bic
-"""Total number of estimated parameters (Σ margin dof + second-stage params)."""
+"""Total number of estimated parameters (margins + targeted correlations/covariances + second-stage params)."""
 function StatsAPI.dof(m::MGARCHModel)
-    mdof = isempty(m.margins) ? length(m.mu) : sum(StatsAPI.dof(g) for g in m.margins)
-    mdof + length(m.params)
+    if m.kind === :ccc
+        return sum(StatsAPI.dof(g) for g in m.margins) + m.n * (m.n - 1) ÷ 2
+    elseif m.kind === :dcc
+        return sum(StatsAPI.dof(g) for g in m.margins) + m.n * (m.n - 1) ÷ 2 + length(m.params)
+    else # :bekk
+        return length(m.mu) + m.n * (m.n + 1) ÷ 2 + length(m.params)
+    end
 end
 """`false` — multivariate GARCH is a nonlinear model."""
 StatsAPI.islinear(::MGARCHModel) = false
+
+"""Second-stage QML sandwich variance-covariance matrix for `params` (0×0 for CCC)."""
+function StatsAPI.vcov(m::MGARCHModel{T}) where {T}
+    isempty(m.params) && return Matrix{T}(undef, 0, 0)
+    return Matrix{T}(m.param_vcov)
+end
 
 """
     StatsAPI.stderror(m::MGARCHModel) -> Vector{T}
@@ -255,12 +272,20 @@ function _show_mgarch(io::IO, m::MGARCHModel{T}) where {T}
     if !isempty(m.margins)
         mnames = String[]
         mvals = T[]
+        mse = T[]
+        p1, q1 = m.margins[1].p, m.margins[1].q
         for (i, g) in enumerate(m.margins)
-            push!(mnames, "series $i: α₁"); push!(mvals, g.alpha[1])
-            push!(mnames, "series $i: β₁"); push!(mvals, g.beta[1])
+            gse = try
+                stderror(g)
+            catch
+                fill(T(NaN), 2 + g.q + g.p)
+            end
+            push!(mnames, "series $i: α₁"); push!(mvals, g.alpha[1]); push!(mse, gse[3])
+            if g.p >= 1
+                push!(mnames, "series $i: β₁"); push!(mvals, g.beta[1]); push!(mse, gse[3 + g.q])
+            end
         end
-        mse = fill(T(NaN), length(mvals))
-        _coef_table(io, "Margin GARCH(1,1) persistence", mnames, mvals, mse;
+        _coef_table(io, "Margin GARCH($p1,$q1) persistence", mnames, mvals, mse;
                     dist=:z, level=DEFAULT_CI_MACRO)
     end
 

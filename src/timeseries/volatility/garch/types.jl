@@ -574,10 +574,59 @@ function unconditional_variance(m::GARCHModel)
 end
 
 function unconditional_variance(m::EGARCHModel{T}) where {T}
-    # For EGARCH, unconditional log-variance = ω / (1 - Σβⱼ)
+    # Nelson (1991) Theorem 2.1: E[σ²_t] = E[exp(log σ²_t)] accounts for Jensen's inequality.
+    sum(abs, m.beta) >= one(T) && return T(Inf)
     sb = sum(m.beta)
     sb >= one(T) && return T(Inf)
-    exp(m.omega / (one(T) - sb))
+    mu_log = m.omega / (one(T) - sb)
+
+    # MA(∞) expansion: log σ²_t = μ_log + Σ_{k≥0} [ψ_{α,k}(|z_{t-1-k}| - E|z|) + ψ_{γ,k} z_{t-1-k}]
+    K = 500
+    psi_a = zeros(T, K + 1)
+    psi_g = zeros(T, K + 1)
+    k_eff = K
+    @inbounds for k in 0:K
+        pa = k < m.q ? m.alpha[k + 1] : zero(T)
+        pg = k < m.q ? m.gamma[k + 1] : zero(T)
+        for j in 1:min(m.p, k)
+            pa += m.beta[j] * psi_a[k - j + 1]
+            pg += m.beta[j] * psi_g[k - j + 1]
+        end
+        psi_a[k + 1] = pa
+        psi_g[k + 1] = pg
+        if k >= max(m.p, m.q) + 10 && max(abs(pa), abs(pg)) < T(1e-12)
+            k_eff = k
+            break
+        end
+    end
+
+    Ez = _vol_expected_abs_z(m.dist, isfinite(m.shape) ? m.shape : zero(T))
+    adj = zero(T)
+    if m.dist === :normal
+        # Exact Gaussian MGF product: log E[exp(a(|z|-E|z|) + g z)]
+        std_norm = Distributions.Normal(0.0, 1.0)
+        @inbounds for k in 0:k_eff
+            a = psi_a[k + 1]
+            g = psi_g[k + 1]
+            (a == zero(T) && g == zero(T)) && continue
+            c_pos = Float64(a + g)
+            c_neg = Float64(a - g)
+            t1 = 0.5 * c_pos^2 + Distributions.logcdf(std_norm, c_pos)
+            t2 = 0.5 * c_neg^2 + Distributions.logcdf(std_norm, c_neg)
+            m_ab = max(t1, t2)
+            lse = m_ab + log(exp(t1 - m_ab) + exp(t2 - m_ab))
+            adj += T(lse) - a * Ez
+        end
+    else
+        # Second-order log-normal Jensen adjustment: +0.5 Var(log σ²_t)
+        var_abs_z = max(one(T) - Ez^2, zero(T))
+        @inbounds for k in 0:k_eff
+            adj += T(0.5) * (psi_a[k + 1]^2 * var_abs_z + psi_g[k + 1]^2)
+        end
+    end
+    val = mu_log + adj
+    val > T(700) && return T(Inf)
+    return exp(val)
 end
 
 function unconditional_variance(m::GJRGARCHModel)
@@ -639,12 +688,12 @@ StatsAPI.bic(m::EGARCHModel) = m.bic
 """Bayesian Information Criterion."""
 StatsAPI.bic(m::GJRGARCHModel) = m.bic
 
-"""Number of estimated parameters: `2 + q + p`."""
-StatsAPI.dof(m::GARCHModel) = 2 + m.q + m.p        # mu + omega + q alphas + p betas
-"""Number of estimated parameters: `2 + 2q + p`."""
-StatsAPI.dof(m::EGARCHModel) = 2 + 2 * m.q + m.p   # mu + omega + q alphas + q gammas + p betas
-"""Number of estimated parameters: `2 + 2q + p`."""
-StatsAPI.dof(m::GJRGARCHModel) = 2 + 2 * m.q + m.p # mu + omega + q alphas + q gammas + p betas
+"""Number of estimated parameters: `2 + q + p` plus distribution shape parameter (if non-normal)."""
+StatsAPI.dof(m::GARCHModel) = 2 + m.q + m.p + _vol_dist_nparams(m.dist)
+"""Number of estimated parameters: `2 + 2q + p` plus distribution shape parameter (if non-normal)."""
+StatsAPI.dof(m::EGARCHModel) = 2 + 2 * m.q + m.p + _vol_dist_nparams(m.dist)
+"""Number of estimated parameters: `2 + 2q + p` plus distribution shape parameter (if non-normal)."""
+StatsAPI.dof(m::GJRGARCHModel) = 2 + 2 * m.q + m.p + _vol_dist_nparams(m.dist)
 
 """`false` — GARCH models are nonlinear."""
 StatsAPI.islinear(::GARCHModel) = false
@@ -1082,8 +1131,31 @@ unconditional_variance(m::CGARCHModel) = m.omega
 function unconditional_variance(m::APARCHModel{T}) where {T}
     p = persistence(m)
     p >= one(p) && return T(Inf)
-    # unconditional σ^δ = ω / (1 - persistence); σ² = (σ^δ)^{2/δ}
-    (m.omega / (one(p) - p))^(2 / m.delta)
+    # m_s = E[σ_t^δ] = ω / (1 - persistence). When δ = 2, E[σ²] = m_s is exact.
+    # For δ ≠ 2, apply Jensen correction E[(s_t)^{2/δ}] ≈ m_s^{2/δ}[1 + (1/δ)(2/δ - 1) CV²(s_t)],
+    # which is exact for δ = 1 (TARCH) when the 2nd moment of σ_t exists.
+    m_s = m.omega / (one(p) - p)
+    if m.delta == T(2)
+        return T(m_s)
+    end
+    cv2 = zero(T)
+    if m.p == 1 && m.q == 1
+        k1 = T(_aparch_kappa(m.gamma[1], m.delta))
+        k2 = T(_aparch_kappa(m.gamma[1], T(2) * m.delta))
+        sig_A2 = m.alpha[1]^2 * max(k2 - k1^2, zero(T))
+        EA2 = p^2 + sig_A2
+        if EA2 < one(T)
+            cv2 = sig_A2 / (one(T) - EA2)
+        elseif !isempty(m.sigma_delta)
+            ms_emp = mean(m.sigma_delta)
+            cv2 = var(m.sigma_delta; corrected=false) / max(ms_emp^2, eps(T))
+        end
+    elseif !isempty(m.sigma_delta)
+        ms_emp = mean(m.sigma_delta)
+        cv2 = var(m.sigma_delta; corrected=false) / max(ms_emp^2, eps(T))
+    end
+    jensen = max(one(T) + (one(T) / m.delta) * (T(2) / m.delta - one(T)) * cv2, T(0.1))
+    return T(m_s^(T(2) / m.delta) * jensen)
 end
 
 """

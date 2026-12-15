@@ -186,10 +186,10 @@ StatsAPI.dof_residual(m::ARCHModel) = length(m.residuals) - dof(m)
 # Shared StatsAPI methods for all volatility models
 # =============================================================================
 
-"""Variance-covariance matrix (diagonal from stderror)."""
+"""Variance-covariance matrix (fallback diagonal from stderror; concrete models return full matrix)."""
 function StatsAPI.vcov(m::AbstractVolatilityModel)
     se = stderror(m)
-    Diagonal(se .^ 2)
+    Matrix(Diagonal(se .^ 2))
 end
 
 """Confidence intervals for volatility model parameters."""
@@ -249,6 +249,12 @@ function _show_volatility_model(io::IO, header::String, m;
         "Unconditional σ²" => (isfinite(uv) ? _fmt(uv) : "∞"),
         "Converged"        => _yesno(m.converged),
     ]
+    if hasproperty(m, :dist) && m.dist !== :normal
+        push!(left_spec, "Distribution" => _label(m.dist))
+        if hasproperty(m, :shape) && isfinite(m.shape)
+            push!(left_spec, "Shape (ν)" => _fmt(m.shape))
+        end
+    end
     right_spec = Pair[
         "Log-likelihood" => _fmt(m.loglik; digits=4),
         "AIC"            => _fmt(m.aic; digits=4),

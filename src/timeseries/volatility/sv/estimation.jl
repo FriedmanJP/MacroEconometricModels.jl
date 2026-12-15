@@ -172,62 +172,66 @@ end
 """
 Draw parameters (μ, φ, σ_η) | h_{1:T} via conjugate updates and MH.
 
-- σ_η²: Inverse-Gamma conjugate update
-- (μ, φ): Joint Metropolis-Hastings with stationarity constraint |φ| < 1
+- σ_η²: Inverse-Gamma conjugate update (including stationary initial state h₁)
+- μ: Exact Gaussian conjugate update given (φ, σ_η)
+- φ: Metropolis-Hastings on logit((1+φ)/2) with stationarity constraint |φ| < 1
 """
 function _ksc_draw_params(h::Vector{T}, mu_curr::T, phi_curr::T, sigma_eta_curr::T,
                           rng::AbstractRNG=Random.default_rng()) where {T}
     n = length(h)
 
-    # --- Draw σ_η² from IG posterior ---
+    # --- Draw σ_η² from exact IG posterior including h₁ ~ N(μ, σ_η² / (1 - φ²)) ---
     # Prior: σ_η² ~ IG(a0, b0) with a0=2.5, b0=0.025 (weakly informative)
     a0 = T(2.5)
     b0 = T(0.025)
-    ss = zero(T)
-    for t in 2:n
+    omphi2 = max(one(T) - phi_curr^2, T(1e-8))
+    ss = omphi2 * (h[1] - mu_curr)^2
+    @inbounds for t in 2:n
         resid = h[t] - mu_curr - phi_curr * (h[t-1] - mu_curr)
         ss += resid^2
     end
-    a_post = a0 + T(n - 1) / T(2)
+    a_post = a0 + T(n) / T(2)
     b_post = b0 + ss / T(2)
     sigma2_eta_new = b_post / rand(rng, Gamma(a_post))  # IG draw via reciprocal of Gamma
     sigma_eta_new = sqrt(sigma2_eta_new)
 
-    # --- Draw (μ, φ) via MH ---
-    # Proposal: random walk on (μ, logit_phi)
-    logit_phi_curr = log((one(T) + phi_curr) / (one(T) - phi_curr + T(1e-10)))
-    mu_prop = mu_curr + T(0.1) * randn(rng, T)
+    # --- Draw μ from exact conjugate Gaussian posterior (prior: μ ~ N(0, 10²)) ---
+    omphi = one(T) - phi_curr
+    tau_post = T(0.01) + (omphi2 + T(n - 1) * omphi^2) / sigma2_eta_new
+    sum_r = zero(T)
+    @inbounds for t in 2:n
+        sum_r += h[t] - phi_curr * h[t-1]
+    end
+    mu_mean = (omphi2 * h[1] + omphi * sum_r) / (sigma2_eta_new * tau_post)
+    mu_new = mu_mean + randn(rng, T) / sqrt(tau_post)
+
+    # --- Draw φ via MH on logit((1 + φ) / 2) ---
+    logit_phi_curr = log((one(T) + phi_curr) / max(one(T) - phi_curr, T(1e-10)))
     logit_phi_prop = logit_phi_curr + T(0.1) * randn(rng, T)
     phi_prop = (T(2) / (one(T) + exp(-logit_phi_prop))) - one(T)
 
-    # Check stationarity
-    if abs(phi_prop) < one(T)
-        # Log-likelihood of h | μ, φ, σ_η
+    if abs(phi_prop) < T(0.9999)
         function _loglik_h(mu_val::T, phi_val::T, se::T) where {T}
             se2 = se^2
-            ll = zero(T)
-            # Stationary initial distribution
             P0 = se2 / max(one(T) - phi_val^2, T(1e-8))
-            ll += -T(0.5) * log(P0) - T(0.5) * (h[1] - mu_val)^2 / P0
-            for t in 2:n
+            ll = -T(0.5) * log(P0) - T(0.5) * (h[1] - mu_val)^2 / P0
+            @inbounds for t in 2:n
                 resid_t = h[t] - mu_val - phi_val * (h[t-1] - mu_val)
                 ll += -T(0.5) * log(se2) - T(0.5) * resid_t^2 / se2
             end
             ll
         end
 
-        ll_curr = _loglik_h(mu_curr, phi_curr, sigma_eta_new)
-        ll_prop = _loglik_h(mu_prop, phi_prop, sigma_eta_new)
+        ll_curr = _loglik_h(mu_new, phi_curr, sigma_eta_new)
+        ll_prop = _loglik_h(mu_new, phi_prop, sigma_eta_new)
 
-        # Prior: μ ~ N(0, 10²), φ via Beta(20, 1.5) on (φ+1)/2
-        log_prior_curr = -T(0.5) * mu_curr^2 / T(100) +
-                         T(19) * log(max((one(T) + phi_curr) / T(2), T(1e-10))) +
+        # Prior: (φ+1)/2 ~ Beta(20, 1.5)
+        log_prior_curr = T(19) * log(max((one(T) + phi_curr) / T(2), T(1e-10))) +
                          T(0.5) * log(max((one(T) - phi_curr) / T(2), T(1e-10)))
-        log_prior_prop = -T(0.5) * mu_prop^2 / T(100) +
-                         T(19) * log(max((one(T) + phi_prop) / T(2), T(1e-10))) +
+        log_prior_prop = T(19) * log(max((one(T) + phi_prop) / T(2), T(1e-10))) +
                          T(0.5) * log(max((one(T) - phi_prop) / T(2), T(1e-10)))
 
-        # Jacobian for logit transform
+        # Jacobian for logit transform: |dφ/d(logit)| = (1 - φ²) / 2
         log_jac_curr = log(max((one(T) - phi_curr^2) / T(2), T(1e-10)))
         log_jac_prop = log(max((one(T) - phi_prop^2) / T(2), T(1e-10)))
 
@@ -235,11 +239,101 @@ function _ksc_draw_params(h::Vector{T}, mu_curr::T, phi_curr::T, sigma_eta_curr:
                     (ll_curr + log_prior_curr + log_jac_curr)
 
         if log(rand(rng, T)) < log_alpha
-            return (mu_prop, phi_prop, sigma_eta_new)
+            return (mu_new, phi_prop, sigma_eta_new)
         end
     end
 
-    (mu_curr, phi_curr, sigma_eta_new)
+    (mu_new, phi_curr, sigma_eta_new)
+end
+
+"""
+Exact conditional log-likelihood `log p(h₁:ₜ | y₁:ₜ₋₁, μ, φ, σ_η, ρ, λ)` under leverage.
+"""
+function _ksc_loglik_h_leverage(h::Vector{T}, y::Vector{T},
+                                mu::T, phi::T, sigma_eta::T, rho::T,
+                                lambda::Union{Nothing,Vector{T}}=nothing) where {T}
+    n = length(h)
+    se2 = sigma_eta^2
+    P0 = se2 / max(one(T) - phi^2, T(1e-8))
+    ll = -T(0.5) * log(P0) - T(0.5) * (h[1] - mu)^2 / P0
+    se2_cond = se2 * max(one(T) - rho^2, T(1e-8))
+    log_se2_cond = log(se2_cond)
+    inv_se2_cond = one(T) / se2_cond
+    rho_se = rho * sigma_eta
+    @inbounds for t in 2:n
+        scale_t = lambda === nothing ? one(T) : sqrt(lambda[t-1])
+        z_prev = scale_t * y[t-1] * exp(-h[t-1] / T(2))
+        resid_t = h[t] - mu - phi * (h[t-1] - mu) - rho_se * z_prev
+        ll += -T(0.5) * log_se2_cond - T(0.5) * resid_t^2 * inv_se2_cond
+    end
+    return ll
+end
+
+"""
+Draw parameters `(μ, φ, σ_η)` conditioned on leverage `ρ` (Omori et al. 2007).
+"""
+function _ksc_draw_params_leverage(h::Vector{T}, y::Vector{T},
+                                   mu_curr::T, phi_curr::T, sigma_eta_curr::T, rho_curr::T,
+                                   rng::AbstractRNG=Random.default_rng();
+                                   lambda::Union{Nothing,Vector{T}}=nothing) where {T}
+    n = length(h)
+
+    # --- 1. Exact conjugate Gaussian draw for μ | h, y, λ, φ, σ_η, ρ ---
+    se2 = sigma_eta_curr^2
+    se2_cond = se2 * max(one(T) - rho_curr^2, T(1e-8))
+    omphi = one(T) - phi_curr
+    omphi2 = max(one(T) - phi_curr^2, T(1e-8))
+    tau_post = T(0.01) + omphi2 / se2 + T(n - 1) * omphi^2 / se2_cond
+    rho_se = rho_curr * sigma_eta_curr
+    sum_r = zero(T)
+    @inbounds for t in 2:n
+        scale_t = lambda === nothing ? one(T) : sqrt(lambda[t-1])
+        z_prev = scale_t * y[t-1] * exp(-h[t-1] / T(2))
+        sum_r += h[t] - phi_curr * h[t-1] - rho_se * z_prev
+    end
+    mu_mean = (omphi2 * h[1] / se2 + omphi * sum_r / se2_cond) / tau_post
+    mu_new = mu_mean + randn(rng, T) / sqrt(tau_post)
+
+    # --- 2. MH draw for φ | h, y, λ, μ_new, σ_η, ρ ---
+    phi_new = phi_curr
+    logit_phi_curr = log((one(T) + phi_curr) / max(one(T) - phi_curr, T(1e-10)))
+    logit_phi_prop = logit_phi_curr + T(0.1) * randn(rng, T)
+    phi_prop = (T(2) / (one(T) + exp(-logit_phi_prop))) - one(T)
+    if abs(phi_prop) < T(0.9999)
+        ll_curr = _ksc_loglik_h_leverage(h, y, mu_new, phi_curr, sigma_eta_curr, rho_curr, lambda)
+        ll_prop = _ksc_loglik_h_leverage(h, y, mu_new, phi_prop, sigma_eta_curr, rho_curr, lambda)
+        log_prior_curr = T(19) * log(max((one(T) + phi_curr) / T(2), T(1e-10))) +
+                         T(0.5) * log(max((one(T) - phi_curr) / T(2), T(1e-10)))
+        log_prior_prop = T(19) * log(max((one(T) + phi_prop) / T(2), T(1e-10))) +
+                         T(0.5) * log(max((one(T) - phi_prop) / T(2), T(1e-10)))
+        log_jac_curr = log(max((one(T) - phi_curr^2) / T(2), T(1e-10)))
+        log_jac_prop = log(max((one(T) - phi_prop^2) / T(2), T(1e-10)))
+        log_alpha = (ll_prop + log_prior_prop + log_jac_prop) -
+                    (ll_curr + log_prior_curr + log_jac_curr)
+        if log(rand(rng, T)) < log_alpha
+            phi_new = phi_prop
+        end
+    end
+
+    # --- 3. MH draw for σ_η on log-scale | h, y, λ, μ_new, φ_new, ρ ---
+    # Prior σ_η² ~ IG(a0=2.5, b0=0.025); under τ = log(σ_η), p(τ) ∝ exp(-2 a0 τ - b0 e^{-2τ})
+    a0 = T(2.5)
+    b0 = T(0.025)
+    sigma_eta_new = sigma_eta_curr
+    log_se_curr = log(max(sigma_eta_curr, T(1e-6)))
+    log_se_prop = log_se_curr + T(0.1) * randn(rng, T)
+    se_prop = exp(log_se_prop)
+    if T(1e-5) < se_prop < T(10.0)
+        ll_curr = _ksc_loglik_h_leverage(h, y, mu_new, phi_new, sigma_eta_curr, rho_curr, lambda)
+        ll_prop = _ksc_loglik_h_leverage(h, y, mu_new, phi_new, se_prop, rho_curr, lambda)
+        lp_curr = -T(2) * a0 * log_se_curr - b0 / (sigma_eta_curr^2)
+        lp_prop = -T(2) * a0 * log_se_prop - b0 / (se_prop^2)
+        if log(rand(rng, T)) < (ll_prop + lp_prop) - (ll_curr + lp_curr)
+            sigma_eta_new = se_prop
+        end
+    end
+
+    return (mu_new, phi_new, sigma_eta_new)
 end
 
 # =============================================================================
@@ -248,12 +342,30 @@ end
 
 """Draw scale mixture variables λ_t | y_t, h_t, ν for Student-t SV (in-place)."""
 function _ksc_draw_lambda!(lambda::Vector{T}, y::Vector{T}, h::Vector{T}, nu::T,
-                           rng::AbstractRNG=Random.default_rng()) where {T}
+                           rng::AbstractRNG=Random.default_rng();
+                           leverage::Bool=false, mu::T=zero(T), phi::T=zero(T),
+                           sigma_eta::T=one(T), rho::T=zero(T)) where {T}
     n = length(y)
+    se2_cond = max(sigma_eta^2 * (one(T) - rho^2), T(1e-12))
+    inv_2s2 = T(0.5) / se2_cond
+    rho_se = rho * sigma_eta
     for t in 1:n
         a = (nu + one(T)) / T(2)
         b = (nu + y[t]^2 * exp(-h[t])) / T(2)
-        lambda[t] = rand(rng, Gamma(a)) / b  # Gamma → 1/IG
+        lam_prop = rand(rng, Gamma(a)) / b  # Gamma(shape=a, rate=b)
+        if leverage && t < n && rho != zero(T)
+            # Independence-MH correction for leverage transition p(h_{t+1} | h_t, y_t, λ_t, ρ)
+            dh = h[t + 1] - mu - phi * (h[t] - mu)
+            z_base = y[t] * exp(-h[t] / T(2))
+            r_prop = dh - rho_se * sqrt(lam_prop) * z_base
+            r_curr = dh - rho_se * sqrt(lambda[t]) * z_base
+            log_alpha = -inv_2s2 * (r_prop^2 - r_curr^2)
+            if log(rand(rng, T)) < log_alpha
+                lambda[t] = lam_prop
+            end
+        else
+            lambda[t] = lam_prop
+        end
     end
     lambda
 end
@@ -447,25 +559,31 @@ function _ksc_ffbs_leverage(y_star::Vector{T}, y::Vector{T}, s::Vector{Int},
                                y_star, y, s, mu, phi, sigma_eta, rho, rng)
 end
 
-"""Draw ρ | h, y, μ, φ, σ_η via MH."""
+"""Draw ρ | h, y, μ, φ, σ_η via MH on ψ = atanh(ρ)."""
 function _ksc_draw_rho(h::Vector{T}, y::Vector{T},
                        mu::T, phi::T, sigma_eta::T, rho_curr::T,
-                       rng::AbstractRNG=Random.default_rng()) where {T}
+                       rng::AbstractRNG=Random.default_rng();
+                       lambda::Union{Nothing,Vector{T}}=nothing) where {T}
     n = length(h)
 
-    # Proposal: truncated random walk on atanh(ρ)
+    # Proposal: symmetric random walk on ψ = atanh(ρ)
     atanh_curr = atanh(clamp(rho_curr, T(-0.999), T(0.999)))
     atanh_prop = atanh_curr + T(0.1) * randn(rng, T)
     rho_prop = tanh(atanh_prop)
+    abs(rho_prop) >= T(0.9999) && return rho_curr
 
     function _loglik_rho(rho_val::T)
-        sigma_cond = sigma_eta * sqrt(max(one(T) - rho_val^2, T(1e-8)))
+        sigma2_cond = sigma_eta^2 * max(one(T) - rho_val^2, T(1e-8))
+        log_s2 = log(sigma2_cond)
+        inv_s2 = one(T) / sigma2_cond
+        rho_se = rho_val * sigma_eta
         ll = zero(T)
-        for t in 2:n
-            z_prev = y[t-1] * exp(-h[t-1] / T(2))
-            h_mean = mu + phi * (h[t-1] - mu) + rho_val * sigma_eta * z_prev
+        @inbounds for t in 2:n
+            scale_t = lambda === nothing ? one(T) : sqrt(lambda[t-1])
+            z_prev = scale_t * y[t-1] * exp(-h[t-1] / T(2))
+            h_mean = mu + phi * (h[t-1] - mu) + rho_se * z_prev
             resid_t = h[t] - h_mean
-            ll += -T(0.5) * log(sigma_cond^2) - T(0.5) * resid_t^2 / sigma_cond^2
+            ll += -T(0.5) * log_s2 - T(0.5) * resid_t^2 * inv_s2
         end
         ll
     end
@@ -473,10 +591,11 @@ function _ksc_draw_rho(h::Vector{T}, y::Vector{T},
     ll_curr = _loglik_rho(rho_curr)
     ll_prop = _loglik_rho(rho_prop)
 
-    # Prior: Uniform(-1, 1) — flat, so no prior ratio
-    # Jacobian: d(atanh)/dρ = 1/(1-ρ²), so log|Jac| adjustment
-    log_jac_curr = -log(max(one(T) - rho_curr^2, T(1e-10)))
-    log_jac_prop = -log(max(one(T) - rho_prop^2, T(1e-10)))
+    # Prior: Uniform(-1, 1) — flat on ρ.
+    # For symmetric proposal on ψ = atanh(ρ), |dρ/dψ| = 1 - ρ², so the target density
+    # on ψ carries factor (1 - ρ²) → +log(1 - ρ²) in log acceptance ratio.
+    log_jac_curr = log(max(one(T) - rho_curr^2, T(1e-10)))
+    log_jac_prop = log(max(one(T) - rho_prop^2, T(1e-10)))
 
     log_alpha = (ll_prop + log_jac_prop) - (ll_curr + log_jac_curr)
     if log(rand(rng, T)) < log_alpha
@@ -556,6 +675,8 @@ function estimate_sv(y::AbstractVector{T};
     mu_draws = Vector{T}(undef, n_draws)
     phi_draws = Vector{T}(undef, n_draws)
     sigma_eta_draws = Vector{T}(undef, n_draws)
+    rho_draws = leverage ? Vector{T}(undef, n_draws) : T[]
+    nu_draws = dist === :student_t ? Vector{T}(undef, n_draws) : T[]
     # Internal transposed buffer: column writes are contiguous (Julia is
     # column-major); transposed to the public (n_draws x n) shape after the loop
     h_buf = Matrix{T}(undef, n, n_draws)
@@ -571,12 +692,13 @@ function estimate_sv(y::AbstractVector{T};
     y_star_eff = Vector{T}(undef, n)
 
     draw_idx = 0
+    lam_opt = dist === :student_t ? lambda : nothing
 
     for iter in 1:total_iters
-        # For Student-t: modify y_star to account for scale mixture
+        # For Student-t: precision mixture y_t = exp(h_t/2) ε̃_t / √λ_t ⇒ log(λ_t y_t²) = h_t + log(ε̃_t²)
         if dist === :student_t
             @inbounds for t in 1:n
-                y_star_eff[t] = log(y_vec[t]^2 / lambda[t] + c)
+                y_star_eff[t] = log(y_vec[t]^2 * lambda[t] + c)
             end
         else
             copyto!(y_star_eff, y_star)
@@ -593,17 +715,19 @@ function estimate_sv(y::AbstractVector{T};
             _ksc_ffbs!(h, h_filt_buf, P_filt_buf, y_star_eff, s_buf, mu, phi, sigma_eta, rng)
         end
 
-        # Step 3: Draw (μ, φ, σ_η)
-        mu, phi, sigma_eta = _ksc_draw_params(h, mu, phi, sigma_eta, rng)
-
-        # Step 4 (leverage): Draw ρ
+        # Step 3 & Step 4: Draw (μ, φ, σ_η) [and ρ when leverage=true]
         if leverage
-            rho = _ksc_draw_rho(h, y_vec, mu, phi, sigma_eta, rho, rng)
+            mu, phi, sigma_eta = _ksc_draw_params_leverage(h, y_vec, mu, phi, sigma_eta, rho, rng;
+                                                           lambda=lam_opt)
+            rho = _ksc_draw_rho(h, y_vec, mu, phi, sigma_eta, rho, rng; lambda=lam_opt)
+        else
+            mu, phi, sigma_eta = _ksc_draw_params(h, mu, phi, sigma_eta, rng)
         end
 
         # Step 5 (Student-t): Draw λ_t and ν
         if dist === :student_t
-            _ksc_draw_lambda!(lambda, y_vec, h, nu, rng)
+            _ksc_draw_lambda!(lambda, y_vec, h, nu, rng;
+                              leverage=leverage, mu=mu, phi=phi, sigma_eta=sigma_eta, rho=rho)
             nu = _ksc_draw_nu(lambda, nu, rng)
         end
 
@@ -613,6 +737,8 @@ function estimate_sv(y::AbstractVector{T};
             mu_draws[draw_idx] = mu
             phi_draws[draw_idx] = phi
             sigma_eta_draws[draw_idx] = sigma_eta
+            leverage && (rho_draws[draw_idx] = rho)
+            dist === :student_t && (nu_draws[draw_idx] = nu)
             @inbounds h_buf[:, draw_idx] = h
         end
     end
@@ -636,7 +762,8 @@ function estimate_sv(y::AbstractVector{T};
     _check_mcmc_health(hcat(mu_draws, phi_draws, sigma_eta_draws), "estimate_sv")
 
     result = SVModel(y_vec, h_draws, mu_draws, phi_draws, sigma_eta_draws,
-                     vol_mean, vol_quantiles, ql, dist, leverage, n_draws)
+                     vol_mean, vol_quantiles, ql, dist, leverage, n_draws;
+                     rho_post=rho_draws, nu_post=nu_draws)
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin,
                                   "dist" => String(dist), "leverage" => leverage,

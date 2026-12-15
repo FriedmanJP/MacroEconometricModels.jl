@@ -122,13 +122,31 @@ end
         @test isapprox(MEM._aparch_kappa(0.0, 2.0), 1.0; atol=1e-8)
         @test isapprox(MEM._aparch_kappa(0.3, 2.0), 1 + 0.3^2; atol=1e-8)
         @test isapprox(MEM._aparch_kappa(-0.5, 2.0), 1 + 0.5^2; atol=1e-8)
-        # E|z| = √(2/π) (δ=1, γ=0). The |z| kink slows Gauss-Hermite convergence,
-        # so this non-polynomial moment matches only to quadrature accuracy.
-        @test isapprox(MEM._aparch_kappa(0.0, 1.0), sqrt(2/π); atol=1e-2)
+        # H-10: Exact Ding–Granger–Engle formula matches √(2/π) to machine precision
+        @test isapprox(MEM._aparch_kappa(0.0, 1.0), sqrt(2 / π); atol=1e-12)
+        # Double-sided stationarity test inside _aparch_negloglik:
+        # (a) Stationary APARCH(δ=1, γ=0, α=0.15, β=0.86): DGE persistence = 0.86 + 0.15*√(2/π) ≈ 0.9797 < 1 -> FINITE
+        p_stat = [0.0, log(0.02), log(0.15), atanh(0.0), log(0.86), log(1.0)]
+        nll_stat = MEM._aparch_negloglik(p_stat, y_sym, 1, 1, nothing, nothing)
+        @test isfinite(nll_stat) && nll_stat < 1e6
+        # (b) Non-stationary APARCH(δ=2, γ=0.5, α=0.20, β=0.78): DGE persistence = 0.78 + 0.20*(1+0.25) = 1.03 >= 1 -> PENALTY
+        p_nonstat = [0.0, log(0.02), log(0.20), atanh(0.5), log(0.78), log(2.0)]
+        nll_nonstat = MEM._aparch_negloglik(p_nonstat, y_sym, 1, 1, nothing, nothing)
+        @test nll_nonstat >= 1e9
         ap = estimate_aparch(y_asy, 1, 1)
         @test persistence(ap) > 0
         @test isapprox(persistence(ap),
-              sum(ap.beta) + ap.alpha[1]*MEM._aparch_kappa(ap.gamma[1], ap.delta); atol=1e-8)
+              sum(ap.beta) + ap.alpha[1] * MEM._aparch_kappa(ap.gamma[1], ap.delta); atol=1e-8)
+        # M-03: Jensen-corrected unconditional variance for APARCH(δ=1) exceeds naive (E[σ])²
+        ap1 = estimate_aparch(y_asy, 1, 1; fix_delta=1.0)
+        naive_uv1 = (ap1.omega / (1 - persistence(ap1)))^2
+        @test unconditional_variance(ap1) >= naive_uv1
+        # Full vcov preserves off-diagonals (M-01)
+        Vap = vcov(ap)
+        @test size(Vap) == (length(coef(ap)), length(coef(ap)))
+        @test Vap ≈ Vap' atol=1e-10
+        @test sqrt.(diag(Vap)) ≈ stderror(ap) rtol=1e-10
+        @test maximum(abs, Vap - Diagonal(diag(Vap))) > 0.0
     end
 
     # =====================================================================
@@ -147,10 +165,16 @@ end
         fc = MEM.forecast(ig, 12; n_sim=500)
         @test all(diff(fc.forecast) .> 0)
         @test fc.model_type == :igarch
-        # standard errors: right length, finite
+        # standard errors & full vcov (M-01)
         se = stderror(ig)
         @test length(se) == length(coef(ig))
         @test all(isfinite, se) && all(se .> 0)
+        Vig = vcov(ig)
+        @test size(Vig) == (length(coef(ig)), length(coef(ig)))
+        @test Vig ≈ Vig' atol=1e-10
+        @test sqrt.(diag(Vig)) ≈ se rtol=1e-10
+        # For IGARCH(1,1), β₁ = 1 - α₁ so Cov(α̂₁, β̂₁) = -Var(α̂₁) < 0
+        @test Vig[3, 4] ≈ -Vig[3, 3] rtol=1e-6
         # T159: sandwich ≈ Hessian within the 0.6–1.6 band (observed 1.00–1.44).
         @test all(0.6 .<= se ./ stderror(ig; cov_type=:hessian) .<= 1.6)
     end
@@ -274,7 +298,7 @@ end
             @test ny.k == length(ny.param_names)
         end
         # SVModel is Bayesian MCMC (no MLE score matrix) -> explicit ArgumentError
-        sv = estimate_sv(y_sym[1:100]; n_draws=10, burnin=5)
+        sv = estimate_sv(y_sym[1:100]; n_draws=10, burnin=5, rng=Xoshiro(77124))
         @test_throws ArgumentError test_nyblom(sv)
         @test test_sign_bias(sv) isa SignBiasTestResult
     end

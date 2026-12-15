@@ -256,7 +256,8 @@ end
         m = estimate_fiegarch(r; trunc_lag=1000)
         @test m isa FIEGARCHModel{Float64}
         @test m.converged
-        @test 0.0 < m.d < 1.0
+        @test 0.0 < m.d < 0.5
+        @test sum(m.beta) < 1.0
         # T159: sign pin (ll ≈-5435) + exact IC wiring (k = 5+q+p = 7 = dof).
         @test isfinite(m.loglik) && m.loglik < 0
         @test aic(m) ≈ -2 * m.loglik + 2 * StatsAPI.dof(m) atol = 1e-8
@@ -290,6 +291,46 @@ end
         @test occursin("Bollerslev", rb)
 
         @test_throws ArgumentError estimate_fiegarch(r; dist=:t)
+    end
+
+    # =========================================================================
+    # Wave 3 regressions: H-11 (trunc_lag, q=0, FIEGARCH stationarity) & M-01
+    # =========================================================================
+    @testset "Wave 3 regressions (H-11, M-01): trunc_lag, q=0, FIEGARCH guards, full vcov" begin
+        rng = Xoshiro(202611)
+        r_short = _sim_figarch(300; omega=0.05, d=0.4, phi=0.2, beta=0.5, K=500, burn=500, seed=202612)
+
+        # H-11 (a): trunc_lag=1000 is NOT silently clamped to n-1=299
+        m_trunc = estimate_figarch(r_short, 1, 1; trunc_lag=1000)
+        @test m_trunc.truncation == 1000
+        @test length(m_trunc.lambda) == 1000
+        @test all(isfinite, m_trunc.conditional_variance) && all(m_trunc.conditional_variance .> 0)
+
+        # H-11 (b): q=0 (FIGARCH(1,d,0) and FIEGARCH(1,d,0)) supported cleanly
+        m_fig0 = estimate_figarch(r_short, 1, 0; trunc_lag=200)
+        @test m_fig0.p == 1 && m_fig0.q == 0 && isempty(m_fig0.phi)
+        @test length(coef(m_fig0)) == 4 && StatsAPI.dof(m_fig0) == 4
+        @test isfinite(m_fig0.loglik) && all(m_fig0.conditional_variance .> 0)
+        @test length(stderror(m_fig0)) == 4 && all(isfinite, stderror(m_fig0))
+        @test all(forecast(m_fig0, 4).forecast .> 0)
+
+        m_fieg0 = estimate_fiegarch(r_short, 1, 0; trunc_lag=200)
+        @test m_fieg0.p == 1 && m_fieg0.q == 0 && isempty(m_fieg0.phi)
+        @test 0.0 < m_fieg0.d < 0.5 && sum(m_fieg0.beta) < 1.0
+        @test length(coef(m_fieg0)) == 6 && StatsAPI.dof(m_fieg0) == 6
+        @test isfinite(m_fieg0.loglik) && all(m_fieg0.conditional_variance .> 0)
+
+        # H-11 (c): FIEGARCH rejects non-stationary sum(beta) >= 1 and d0 >= 0.5
+        @test_throws ArgumentError estimate_fiegarch(r_short, 1, 1; d0=0.7)
+        bad_params = [0.0, 0.0, 0.0, 0.1, 0.0, 0.6, 0.6, 0.0]  # p=2: beta = [0.6, 0.6], sum=1.2 >= 1
+        @test _M._fiegarch_negloglik(bad_params, r_short, 2, 1, 100) >= 1e9
+
+        # M-01: full vcov preserves off-diagonal covariances
+        V_fig = vcov(m_fig0)
+        @test size(V_fig) == (4, 4)
+        @test V_fig ≈ V_fig' atol=1e-10
+        @test sqrt.(diag(V_fig)) ≈ stderror(m_fig0) rtol=1e-10
+        @test maximum(abs, V_fig - Diagonal(diag(V_fig))) > 0.0
     end
 
     # =========================================================================

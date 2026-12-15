@@ -25,40 +25,45 @@ Compute the news impact curve: how a shock εₜ₋₁ maps to σ²ₜ, holding 
 - `(shocks, variance)::NamedTuple`: Shock grid and implied one-step conditional variances, each of length `n_points`.
 """
 function news_impact_curve(m::GARCHModel{T}; range::Tuple{Real,Real}=(-3.0,3.0), n_points::Int=200) where {T}
-    sigma = sqrt(unconditional_variance(m))
+    # Anchor on unconditional variance when stationary, else sample variance (avoid Inf -> NaN grid)
+    uv = unconditional_variance(m)
+    h_bar = isfinite(uv) ? uv : var(m.y)
+    sigma = sqrt(h_bar)
     shocks = collect(LinRange(T(range[1]) * sigma, T(range[2]) * sigma, n_points))
 
-    # For GARCH(1,1): h_t = ω + α₁ε²_{t-1} + β₁h̄
-    # where h̄ = unconditional variance
-    h_bar = unconditional_variance(m)
-    h_bar = isfinite(h_bar) ? h_bar : var(m.y)
+    # Engle & Ng (1993): hold lags i = 2..q and j = 1..p at h_bar
+    base = m.omega
+    for i in 2:m.q
+        base += m.alpha[i] * h_bar
+    end
+    for j in 1:m.p
+        base += m.beta[j] * h_bar
+    end
 
     variance = map(shocks) do e
-        ht = m.omega
-        ht += m.alpha[1] * e^2
-        for j in 1:m.p
-            ht += m.beta[j] * h_bar
-        end
-        max(ht, eps(T))
+        max(base + m.alpha[1] * e^2, eps(T))
     end
 
     (shocks=shocks, variance=variance)
 end
 
 function news_impact_curve(m::GJRGARCHModel{T}; range::Tuple{Real,Real}=(-3.0,3.0), n_points::Int=200) where {T}
-    sigma = sqrt(unconditional_variance(m))
+    uv = unconditional_variance(m)
+    h_bar = isfinite(uv) ? uv : var(m.y)
+    sigma = sqrt(h_bar)
     shocks = collect(LinRange(T(range[1]) * sigma, T(range[2]) * sigma, n_points))
 
-    h_bar = unconditional_variance(m)
-    h_bar = isfinite(h_bar) ? h_bar : var(m.y)
+    base = m.omega
+    for i in 2:m.q
+        base += (m.alpha[i] + m.gamma[i] / T(2)) * h_bar
+    end
+    for j in 1:m.p
+        base += m.beta[j] * h_bar
+    end
 
     variance = map(shocks) do e
-        ht = m.omega
         indicator = e < zero(T) ? one(T) : zero(T)
-        ht += (m.alpha[1] + m.gamma[1] * indicator) * e^2
-        for j in 1:m.p
-            ht += m.beta[j] * h_bar
-        end
+        ht = base + (m.alpha[1] + m.gamma[1] * indicator) * e^2
         max(ht, eps(T))
     end
 
@@ -66,13 +71,14 @@ function news_impact_curve(m::GJRGARCHModel{T}; range::Tuple{Real,Real}=(-3.0,3.
 end
 
 function news_impact_curve(m::EGARCHModel{T}; range::Tuple{Real,Real}=(-3.0,3.0), n_points::Int=200) where {T}
-    sigma = sqrt(unconditional_variance(m))
+    uv = unconditional_variance(m)
+    h_bar = isfinite(uv) ? uv : var(m.y)
+    sigma = sqrt(h_bar)
     shocks = collect(LinRange(T(range[1]) * sigma, T(range[2]) * sigma, n_points))
-    E_abs_z = sqrt(T(2) / T(π))
+    E_abs_z = _vol_expected_abs_z(m.dist, isfinite(m.shape) ? m.shape : zero(T))
 
-    h_bar = unconditional_variance(m)
-    h_bar = isfinite(h_bar) ? h_bar : var(m.y)
-    log_h_bar = log(h_bar)
+    sb = sum(m.beta)
+    log_h_bar = (sum(abs, m.beta) < one(T) && sb < one(T)) ? m.omega / (one(T) - sb) : log(h_bar)
 
     variance = map(shocks) do e
         z = e / sigma
@@ -96,12 +102,15 @@ function news_impact_curve(m::IGARCHModel{T}; range::Tuple{Real,Real}=(-3.0,3.0)
     h_bar = var(m.y)
     sigma = sqrt(h_bar)
     shocks = collect(LinRange(T(range[1]) * sigma, T(range[2]) * sigma, n_points))
+    base = m.omega
+    for i in 2:m.q
+        base += m.alpha[i] * h_bar
+    end
+    for j in 1:m.p
+        base += m.beta[j] * h_bar
+    end
     variance = map(shocks) do e
-        ht = m.omega + m.alpha[1] * e^2
-        for j in 1:m.p
-            ht += m.beta[j] * h_bar
-        end
-        max(ht, eps(T))
+        max(base + m.alpha[1] * e^2, eps(T))
     end
     (shocks=shocks, variance=variance)
 end
@@ -110,25 +119,31 @@ function news_impact_curve(m::APARCHModel{T}; range::Tuple{Real,Real}=(-3.0,3.0)
     uv = unconditional_variance(m)
     hbar = isfinite(uv) ? uv : var(m.y)
     sigbar = sqrt(hbar)
-    sdelta_bar = sigbar^m.delta
+    p_ap = persistence(m)
+    sdelta_bar = (isfinite(p_ap) && p_ap < one(T)) ? m.omega / (one(T) - p_ap) : sigbar^m.delta
     shocks = collect(LinRange(T(range[1]) * sigbar, T(range[2]) * sigbar, n_points))
+    base = m.omega
+    for i in 2:m.q
+        base += m.alpha[i] * T(_aparch_kappa(m.gamma[i], m.delta)) * sdelta_bar
+    end
+    for j in 1:m.p
+        base += m.beta[j] * sdelta_bar
+    end
     variance = map(shocks) do e
-        st = m.omega + m.alpha[1] * (abs(e) - m.gamma[1] * e)^m.delta
-        for j in 1:m.p
-            st += m.beta[j] * sdelta_bar
-        end
+        st = base + m.alpha[1] * (abs(e) - m.gamma[1] * e)^m.delta
         max(st, eps(T))^(2 / m.delta)
     end
     (shocks=shocks, variance=variance)
 end
 
 function news_impact_curve(m::CGARCHModel{T}; range::Tuple{Real,Real}=(-3.0,3.0), n_points::Int=200) where {T}
-    # Anchor permanent q̄ = ω and σ̄² = ω ⇒ h(e) = ω + α(e² − ω).
+    # Engle & Lee (1999): anchor q_{t-1} = σ²_{t-1} = ω ⇒
+    #   q_t = ω + φ(e² - ω),  σ²_t = q_t + α(e² - ω) = ω + (α + φ)(e² - ω).
     h_bar = m.omega
     sigma = sqrt(h_bar)
     shocks = collect(LinRange(T(range[1]) * sigma, T(range[2]) * sigma, n_points))
     variance = map(shocks) do e
-        ht = m.omega + m.alpha * (e^2 - m.omega)
+        ht = m.omega + (m.alpha + m.phi) * (e^2 - m.omega)
         max(ht, eps(T))
     end
     (shocks=shocks, variance=variance)
@@ -315,15 +330,18 @@ function _volatility_nyblom_scores(m::ARCHModel)
 end
 function _volatility_nyblom_scores(m::GARCHModel)
     free = vcat(m.mu, log(m.omega), log.(m.alpha), log.(m.beta))
-    ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, m.y, m.p, m.q), free)
+    m.dist === :normal || (free = vcat(free, _vol_shape_inverse(m.shape, m.dist)))
+    ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, m.y, m.p, m.q; dist=m.dist), free)
 end
 function _volatility_nyblom_scores(m::EGARCHModel)
     free = vcat(m.mu, m.omega, m.alpha, m.gamma, m.beta)
-    ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, m.y, m.p, m.q), free)
+    m.dist === :normal || (free = vcat(free, _vol_shape_inverse(m.shape, m.dist)))
+    ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, m.y, m.p, m.q; dist=m.dist), free)
 end
 function _volatility_nyblom_scores(m::GJRGARCHModel)
-    free = vcat(m.mu, log(m.omega), log.(m.alpha), log.(m.gamma), log.(m.beta))
-    ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, m.y, m.p, m.q), free)
+    free = vcat(m.mu, log(m.omega), log.(m.alpha), m.gamma, log.(m.beta))
+    m.dist === :normal || (free = vcat(free, _vol_shape_inverse(m.shape, m.dist)))
+    ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, m.y, m.p, m.q; dist=m.dist), free)
 end
 function _volatility_nyblom_scores(m::IGARCHModel)
     free = _igarch_reconstruct_free(m)
@@ -345,7 +363,7 @@ function _volatility_nyblom_scores(m::FIGARCHModel)
     _fd_jacobian(θ -> _figarch_loglik_contribs(θ, m.y, m.p, m.q, m.truncation), free)
 end
 function _volatility_nyblom_scores(m::FIEGARCHModel)
-    free = vcat(m.mu, m.omega, m.theta, m.gamma, _logit.(m.phi), _logit.(m.beta), _logit(m.d))
+    free = vcat(m.mu, m.omega, m.theta, m.gamma, _logit.(m.phi), _logit.(m.beta), _logit(2 * m.d))
     _fd_jacobian(θ -> _fiegarch_loglik_contribs(θ, m.y, m.p, m.q, m.truncation), free)
 end
 function _volatility_nyblom_scores(m::GARCHMIDASModel)
@@ -393,7 +411,7 @@ function test_nyblom(m::AbstractVolatilityModel)
         Li[i] = vii > zero(T) ? sum(abs2, @view cum[:, i]) / (T(n) * vii) : T(NaN)
     end
 
-    Vinv = robust_inv(V)
+    Vinv = _hessian_cov_inv(V)
     Lc = zero(T)
     @inbounds for t in 1:n
         ct = @view cum[t, :]
@@ -408,12 +426,21 @@ end
 # Free-space parameter labels (match the score-matrix column order).
 _volatility_param_names(m::ARCHModel) =
     vcat("μ", "ω", ["α$i" for i in 1:m.q])
-_volatility_param_names(m::GARCHModel) =
-    vcat("μ", "ω", ["α$i" for i in 1:m.q], ["β$j" for j in 1:m.p])
-_volatility_param_names(m::EGARCHModel) =
-    vcat("μ", "ω", ["α$i" for i in 1:m.q], ["γ$i" for i in 1:m.q], ["β$j" for j in 1:m.p])
-_volatility_param_names(m::GJRGARCHModel) =
-    vcat("μ", "ω", ["α$i" for i in 1:m.q], ["γ$i" for i in 1:m.q], ["β$j" for j in 1:m.p])
+function _volatility_param_names(m::GARCHModel)
+    v = vcat("μ", "ω", ["α$i" for i in 1:m.q], ["β$j" for j in 1:m.p])
+    m.dist === :normal || push!(v, m.dist === :student_t ? "ν" : "κ")
+    return v
+end
+function _volatility_param_names(m::EGARCHModel)
+    v = vcat("μ", "ω", ["α$i" for i in 1:m.q], ["γ$i" for i in 1:m.q], ["β$j" for j in 1:m.p])
+    m.dist === :normal || push!(v, m.dist === :student_t ? "ν" : "κ")
+    return v
+end
+function _volatility_param_names(m::GJRGARCHModel)
+    v = vcat("μ", "ω", ["α$i" for i in 1:m.q], ["γ$i" for i in 1:m.q], ["β$j" for j in 1:m.p])
+    m.dist === :normal || push!(v, m.dist === :student_t ? "ν" : "κ")
+    return v
+end
 _volatility_param_names(m::IGARCHModel) =
     vcat("μ", "ω", ["w$i" for i in 1:(m.q + m.p - 1)])
 _volatility_param_names(::CGARCHModel) = ["μ", "ω", "ρ", "φ", "α", "β"]

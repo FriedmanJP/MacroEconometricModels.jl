@@ -31,6 +31,9 @@ function forecast(m::SVModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO,
     n_draws = m.n_samples
     n_obs = length(m.y)
     paths = Matrix{T}(undef, n_draws, h)
+    has_lev = m.leverage && length(m.rho_post) == n_draws
+    has_nu = m.dist === :student_t && length(m.nu_post) == n_draws
+    y_last = m.y[n_obs]
 
     for s in 1:n_draws
         mu = m.mu_post[s]
@@ -38,11 +41,26 @@ function forecast(m::SVModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO,
         sigma_eta = m.sigma_eta_post[s]
 
         # Get last latent state from stored draws
-        h_last = m.h_draws[s, n_obs]
+        h_prev = m.h_draws[s, n_obs]
 
-        h_prev = h_last
         for t in 1:h
-            h_t = mu + phi * (h_prev - mu) + sigma_eta * randn(rng, T)
+            if t == 1 && has_lev
+                rho = m.rho_post[s]
+                scale_T = if has_nu
+                    nu_s = m.nu_post[s]
+                    a_lam = (nu_s + one(T)) / T(2)
+                    b_lam = (nu_s + y_last^2 * exp(-h_prev)) / T(2)
+                    sqrt(rand(rng, Gamma(a_lam)) / b_lam)
+                else
+                    one(T)
+                end
+                z_last = scale_T * y_last * exp(-h_prev / T(2))
+                sigma_cond = sigma_eta * sqrt(max(one(T) - rho^2, T(1e-8)))
+                h_t = mu + phi * (h_prev - mu) + rho * sigma_eta * z_last +
+                      sigma_cond * randn(rng, T)
+            else
+                h_t = mu + phi * (h_prev - mu) + sigma_eta * randn(rng, T)
+            end
             paths[s, t] = exp(h_t)
             h_prev = h_t
         end

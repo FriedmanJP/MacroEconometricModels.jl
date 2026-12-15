@@ -252,4 +252,55 @@ end
         io = IOBuffer(); report(io, m)
         @test occursin("non-error-correcting", String(take!(io)))
     end
+
+    # =========================================================================
+    # Wave 3 regressions: H-07 (q=0 contemporaneous X[t]), M-11 (DFE ML loglik),
+    # M-01 (dof), L-06 (trend=:trend sample guard)
+    # =========================================================================
+    @testset "Wave 3 regressions (H-07, M-11, M-01, L-06)" begin
+        # H-07: panel ARDL(1,0) with i.i.d. x_it and true θ = β₀ / (1 - φ) = 1.0 / 0.5 = 2.0
+        rng = Xoshiro(202607)
+        N0 = 15; T0 = 80
+        ys0 = Vector{Vector{Float64}}(); xs0 = Vector{Matrix{Float64}}()
+        for i in 1:N0
+            x = randn(rng, T0)
+            y = zeros(T0)
+            y[1] = 2.0 * x[1] + 0.3 * randn(rng)
+            for t in 2:T0
+                y[t] = 0.5 * y[t - 1] + 1.0 * x[t] + 0.3 * randn(rng)
+            end
+            push!(ys0, y); push!(xs0, reshape(x, :, 1))
+        end
+        yv0, Xv0, id0, tm0 = _pmg_long(ys0, xs0)
+        pmg0 = estimate_pmg(yv0, Xv0, id0, tm0; p=1, q=0, method=:pmg, xnames=["x"])
+        mg0  = estimate_pmg(yv0, Xv0, id0, tm0; p=1, q=0, method=:mg,  xnames=["x"])
+        dfe0 = estimate_pmg(yv0, Xv0, id0, tm0; p=1, q=0, method=:dfe, xnames=["x"])
+        @test isapprox(pmg0.theta[1], 2.0; atol=0.12)   # previously 0.053!
+        @test isapprox(mg0.theta[1],  2.0; atol=0.12)
+        @test isapprox(dfe0.theta[1], 2.0; atol=0.12)
+        # Exact MG agreement with per-unit estimate_ardl(p=1, q=0)
+        lr0 = [long_run(estimate_ardl(ys0[i], xs0[i]; p=1, q=0, case=3)).theta[1] for i in 1:N0]
+        @test mg0.theta[1] ≈ mean(lr0) atol=1e-12
+
+        # M-11: DFE loglik uses ML variance SSR/n (strictly higher than dof-adjusted plug-in)
+        n_dfe = nobs(dfe)
+        ssr_dfe = dfe.sigma2_i[1] * (n_dfe - (length(dfe.theta) + 1 + length(dfe.sr)) - dfe.N)
+        ll_ml_exact = -n_dfe / 2 * (log(2π) + log(ssr_dfe / n_dfe) + 1.0)
+        @test dfe.loglik ≈ ll_ml_exact atol=1e-8
+
+        # M-01: StatsAPI.dof works for :pmg, :mg, :dfe with exact parameter ordering
+        @test MacroEconometricModels.StatsAPI.dof(dfe) < MacroEconometricModels.StatsAPI.dof(pmg) <
+              MacroEconometricModels.StatsAPI.dof(mg)
+        @test MacroEconometricModels.StatsAPI.dof(pmg) == 1 + pmg.N * (1 + length(pmg.sr))
+        @test MacroEconometricModels.StatsAPI.dof(mg) == mg.N * (1 + 1 + length(mg.sr))
+        @test MacroEconometricModels.StatsAPI.dof(dfe) == 1 + 1 + length(dfe.sr) + dfe.N
+
+        # L-06: trend=:trend counts 2 deterministic columns in sample-size guard
+        # p=1, q=1, k=1, trend=:trend -> needs T > L + 1 + k + 2 + (p-1) + k*q = 6 (so T=6 throws)
+        rng = Xoshiro(202608)
+        y_tiny = randn(rng, 12); X_tiny = randn(rng, 12, 1)
+        id_tiny = vcat(fill(1, 6), fill(2, 6)); tm_tiny = vcat(1:6, 1:6)
+        @test_throws ArgumentError estimate_pmg(y_tiny, X_tiny, id_tiny, tm_tiny;
+                                                p=1, q=1, method=:pmg, trend=:trend)
+    end
 end
