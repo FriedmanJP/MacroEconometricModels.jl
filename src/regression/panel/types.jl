@@ -361,7 +361,11 @@ StatsAPI.loglikelihood(m::PanelRegModel) = m.loglik
 StatsAPI.aic(m::PanelRegModel) = m.aic
 StatsAPI.bic(m::PanelRegModel) = m.bic
 StatsAPI.islinear(::PanelRegModel) = true
-StatsAPI.r2(m::PanelRegModel) = m.r2_within
+function StatsAPI.r2(m::PanelRegModel)
+    m.method == :between && return m.r2_between
+    m.method in (:re, :cre) && return m.r2_overall
+    return m.r2_within
+end
 
 function StatsAPI.dof_residual(m::PanelRegModel)
     # HDFE absorption reports the exact rank of the dummy design (one-way: G;
@@ -636,7 +640,13 @@ function Base.show(io::IO, m::PanelRegModel{T}; conf_level::Real=DEFAULT_CI_MICR
     end
 
     df1 = StatsAPI.dof(m)
-    df2 = m.method == :between ? max(m.n_groups - df1 - 1, 1) : max(m.n_groups - 1, 1)
+    df2 = if m.method == :between
+        max(m.n_groups - df1 - 1, 1)
+    elseif m.cov_type == :ols
+        max(dof_residual(m), 1)
+    else
+        max(m.n_groups - 1, 1)
+    end
     right = Pair{String,Any}[
         "Number of obs"             => m.n_obs,
         "Number of groups"          => m.n_groups,

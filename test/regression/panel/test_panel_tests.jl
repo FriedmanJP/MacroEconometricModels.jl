@@ -47,8 +47,37 @@ using Logging: with_logger
         show(io, ht)
         @test length(String(take!(io))) > 0
 
-        # Error: wrong model types
+        # Error: wrong model types & RP-H7 validation (disjoint regressors / mismatched depvar)
         @test_throws ArgumentError test_hausman(re, fe)
+        re_diff = estimate_panel_reg(pd, :y, [:x2]; model=:re)
+        fe_only_x1 = estimate_panel_reg(pd, :y, [:x1]; model=:fe)
+        @test_throws ArgumentError test_hausman(fe_only_x1, re_diff)
+        df_y2 = copy(df); df_y2.y2 = df.y .+ 1.0
+        pd_y2 = xtset(df_y2, :id, :t)
+        re_y2 = estimate_panel_reg(pd_y2, :y2, [:x1, :x2]; model=:re)
+        @test_throws ArgumentError test_hausman(fe, re_y2)
+
+        # RP-H7: test_hausman respects twoway=true on the passed FE model
+        fe_tw = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:fe, twoway=true)
+        ht_tw = test_hausman(fe_tw, re)
+        @test ht_tw isa PanelTestResult{Float64}
+
+        # RP-C1: Unbalanced panel under H0 (exogenous x with E[x]=5, alpha=100) must NOT reject
+        rng = Random.Xoshiro(7401)
+        ids_u = Int[]; ts_u = Int[]; xu = Float64[]; yu = Float64[]
+        for i in 1:120
+            Ti = i <= 60 ? 2 : 12
+            ai = 100.0 + 2.0 * randn(rng)
+            for t in 1:Ti
+                xi = 5.0 + randn(rng)
+                push!(ids_u, i); push!(ts_u, t); push!(xu, xi); push!(yu, ai + 1.0 * xi + randn(rng))
+            end
+        end
+        pd_u = xtset(DataFrame(id=ids_u, t=ts_u, x=xu, y=yu), :id, :t)
+        fe_u = estimate_panel_reg(pd_u, :y, [:x]; model=:fe)
+        re_u = estimate_panel_reg(pd_u, :y, [:x]; model=:re)
+        ht_u = test_hausman(fe_u, re_u)
+        @test ht_u.pvalue > 0.05
     end
 
     @testset "Hausman generalized-inverse numerics (T085)" begin
@@ -95,6 +124,25 @@ using Logging: with_logger
         # Error: wrong model type
         fe = estimate_panel_reg(pd, :y, [:x1]; model=:fe)
         @test_throws ArgumentError test_breusch_pagan_lm(fe)
+
+        # RP-H5: Unbalanced Baltagi-Li (1990) denominator calibration under H0 (sigma_u = 0)
+        rng = Random.Xoshiro(7402)
+        reps = 80
+        lms = Float64[]; n_rej = 0
+        ids_b = vcat(repeat(1:40, inner=2), repeat(41:80, inner=16))
+        ts_b = vcat(repeat(1:2, 40), repeat(1:16, 40))
+        nb = length(ids_b)
+        for _ in 1:reps
+            xb = randn(rng, nb)
+            yb = 1.0 .+ 1.5 .* xb .+ randn(rng, nb)
+            re_b = estimate_panel_reg(xtset(DataFrame(id=ids_b, t=ts_b, x=xb, y=yb), :id, :t),
+                                      :y, [:x]; model=:re)
+            bp_b = test_breusch_pagan_lm(re_b)
+            push!(lms, bp_b.statistic)
+            bp_b.pvalue < 0.05 && (n_rej += 1)
+        end
+        @test abs(mean(lms) - 1.0) < 0.45
+        @test n_rej / reps <= 0.14
     end
 
     # =========================================================================
@@ -126,6 +174,18 @@ using Logging: with_logger
         # Error: wrong model type
         re = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:re)
         @test_throws ArgumentError test_fixed_effects(re)
+
+        # M-4: test_fixed_effects respects twoway=true and omitted collinear columns
+        fe_tw = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:fe, twoway=true)
+        ft_tw = test_fixed_effects(fe_tw)
+        @test ft_tw.df == (fe_tw.hdfe.n_absorbed - 1, dof_residual(fe_tw))
+        @test ft_tw.pvalue < 0.05
+
+        df_col = copy(df); df_col.x3 = df.x1 .+ df.x2
+        fe_col = estimate_panel_reg(xtset(df_col, :id, :t), :y, [:x1, :x2, :x3]; model=:fe)
+        ft_col = test_fixed_effects(fe_col)
+        @test ft_col.df == (N_g - 1, n - N_g - 2)
+        @test ft_col.statistic ≈ ft.statistic rtol=1e-10
     end
 
     # =========================================================================
@@ -153,10 +213,21 @@ using Logging: with_logger
         @test cd.df == 1
         @test cd.pvalue < 0.05  # should reject: cross-sectional dependence
 
-        # Also works with RE
+        # Also works with RE, FD, AB, BB (M-3); rejects :between cleanly
         re = estimate_panel_reg(pd, :y, [:x1]; model=:re)
         cd_re = test_pesaran_cd(re)
         @test cd_re isa PanelTestResult{Float64}
+        fd_m = estimate_panel_reg(pd, :y, [:x1]; model=:fd)
+        cd_fd = test_pesaran_cd(fd_m)
+        @test cd_fd isa PanelTestResult{Float64} && cd_fd.pvalue < 0.05
+        be_m = estimate_panel_reg(pd, :y, [:x1]; model=:between, cov_type=:ols)
+        @test_throws ArgumentError test_pesaran_cd(be_m)
+
+        # M-5: Tij == 2 degenerate pairs are excluded (requires Tij >= 3)
+        df_t2 = DataFrame(id=[1,1, 2,2, 3,3], t=[1,2, 1,2, 1,2],
+                          x=[1.0,2.0, 1.5,0.5, -1.0,0.5], y=[1.1,2.3, 1.4,0.8, -0.8,0.2])
+        fe_t2 = estimate_panel_reg(xtset(df_t2, :id, :t), :y, [:x]; model=:fe)
+        @test_throws ArgumentError test_pesaran_cd(fe_t2)
     end
 
     # =========================================================================
@@ -197,6 +268,30 @@ using Logging: with_logger
         # Error: wrong model type
         re = estimate_panel_reg(pd, :y, [:x1]; model=:re)
         @test_throws ArgumentError test_wooldridge_ar(re)
+
+        # RP-H6: Calendar-gap awareness — gapped pure i.i.d. panel (t in [1,2,5,6]) must NOT reject!
+        rng = Random.Xoshiro(7403)
+        Ng_g = 120; t_gap = [1, 2, 5, 6]; ng = Ng_g * length(t_gap)
+        ids_g = repeat(1:Ng_g, inner=length(t_gap))
+        ts_g = repeat(t_gap, Ng_g)
+        xg = randn(rng, ng)
+        yg = repeat(randn(rng, Ng_g), inner=length(t_gap)) .+ 1.5 .* xg .+ randn(rng, ng)
+        fe_g = estimate_panel_reg(xtset(DataFrame(id=ids_g, t=ts_g, x=xg, y=yg), :id, :t),
+                                  :y, [:x]; model=:fe)
+        # No consecutive pairs of consecutive differences exist in [1,2,5,6] (diffs at t=2 and t=6, gap=4)
+        @test_throws ArgumentError test_wooldridge_ar(fe_g)
+
+        # With consecutive diffs separated by a gap (t in [1,2,3, 7,8,9]), pairs (2,3) and (8,9)
+        # are valid while (3,8) is NOT paired across the gap -> pure i.i.d. does NOT reject
+        t_gap2 = [1, 2, 3, 7, 8, 9]; ng2 = Ng_g * length(t_gap2)
+        ids_g2 = repeat(1:Ng_g, inner=length(t_gap2))
+        ts_g2 = repeat(t_gap2, Ng_g)
+        xg2 = randn(rng, ng2)
+        yg2 = repeat(randn(rng, Ng_g), inner=length(t_gap2)) .+ 1.5 .* xg2 .+ randn(rng, ng2)
+        fe_g2 = estimate_panel_reg(xtset(DataFrame(id=ids_g2, t=ts_g2, x=xg2, y=yg2), :id, :t),
+                                   :y, [:x]; model=:fe)
+        wt_g2 = test_wooldridge_ar(fe_g2)
+        @test wt_g2.pvalue > 0.05
     end
 
     # =========================================================================
@@ -230,6 +325,22 @@ using Logging: with_logger
         # Error: wrong model type
         re = estimate_panel_reg(pd, :y, [:x1]; model=:re)
         @test_throws ArgumentError test_modified_wald(re)
+
+        # RP-H4: Greene 4th-moment V_i handles homoskedastic heavy-tailed t_5 errors without blowup
+        rng = Random.Xoshiro(7404)
+        Ng_t, Tp_t = 50, 30; nt = Ng_t * Tp_t
+        ids_t = repeat(1:Ng_t, inner=Tp_t); ts_t = repeat(1:Tp_t, Ng_t)
+        xt = randn(rng, nt)
+        # Student-t(5) via normal / sqrt(chi2(5)/5) (zero extra Distribution RNG calls)
+        z_t = randn(rng, nt)
+        chi2_5 = [sum(abs2, randn(rng, 5)) for _ in 1:nt]
+        et = z_t ./ sqrt.(chi2_5 ./ 5.0)
+        yt = repeat(randn(rng, Ng_t), inner=Tp_t) .+ 1.5 .* xt .+ et
+        fe_t = estimate_panel_reg(xtset(DataFrame(id=ids_t, t=ts_t, x=xt, y=yt), :id, :t),
+                                  :y, [:x]; model=:fe)
+        mw_t = test_modified_wald(fe_t)
+        @test mw_t.df == Ng_t
+        @test mw_t.pvalue > 0.01
     end
 
     # =========================================================================

@@ -226,7 +226,7 @@ end
         @test 0.0 <= b3.bootstrap_pvalue <= 1.0
     end
 
-    @testset "Unbalanced panel (skips short units, averages own-T moments)" begin
+    @testset "Unbalanced panel, calendar gaps & NaN guard (M-11, L-7)" begin
         # Drop a few late observations from unit 1 so the panel is unbalanced but
         # still has enough T; the test should run and flag 0 skips (all long).
         df = make_dh_panel()
@@ -236,6 +236,28 @@ end
         @test r.N == 8
         @test r.Wbar > 0
         @test 0.0 <= r.Ztilde_pvalue <= 1.0
+
+        # L-7: unbalanced bootstrap uses per-unit block length and (count+1)/(B+1) > 0
+        rb = test_dh_causality(pd2, :x, :y; lags = 1, n_boot = 40, seed = 41)
+        @test 0.0 < rb.bootstrap_pvalue <= 1.0
+
+        # M-11: internal calendar gap (drop t=15 from every unit) skips t=16 (lag across gap)
+        r_full = test_dh_causality(xtset(df, :id, :time), :x, :y; lags = 1)
+        df_gap = df[df.time .!= 15, :]
+        pd_gap = xtset(df_gap, :id, :time)
+        r_gap = test_dh_causality(pd_gap, :x, :y; lags = 1)
+        # Dropping t=15 removes t=15 AND invalidates t=16's lag-1, so m drops by 2
+        @test r_gap.nobs == r_full.nobs - 2
+        @test r_gap.N == 8 && isfinite(r_gap.Ztilde)
+        r_gap2 = test_dh_causality(pd_gap, :x, :y; lags = 2)
+        # For p=2, dropping t=15 invalidates t=16 and t=17 as well -> m drops by 3
+        r_full2 = test_dh_causality(xtset(df, :id, :time), :x, :y; lags = 2)
+        @test r_gap2.nobs == r_full2.nobs - 3
+
+        # M-11: NaN values rejected cleanly
+        df_nan = copy(df)
+        df_nan.y[3] = NaN
+        @test_throws ArgumentError test_dh_causality(xtset(df_nan, :id, :time), :x, :y; lags = 1)
     end
 
     @testset "String names, show, report, refs" begin

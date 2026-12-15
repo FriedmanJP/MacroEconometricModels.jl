@@ -86,6 +86,45 @@ using Statistics
         @test_throws ArgumentError test_moon_perron(randn(Random.Xoshiro(1461), 5, 3); r=1)
         @test_throws ArgumentError test_moon_perron(randn(Random.Xoshiro(1462), 80, 15); r=0)
         @test_throws ArgumentError test_moon_perron(randn(Random.Xoshiro(1463), 80, 15); r=100)
+        @test_throws ArgumentError test_moon_perron(randn(Random.Xoshiro(1464), 80, 15); r=1, trend=:invalid)
+
+        # RP-H10: Moon-Perron handles nonzero entity means (default :constant), linear trends (:trend),
+        # and uses pooled AR(1) residuals (NOT over-differenced Δx*)
+        rng = Random.Xoshiro(4020)
+        Tobs, N = 100, 20
+        alpha = repeat(10.0 .+ 5.0 .* randn(rng, 1, N), Tobs, 1)
+        X_wn = randn(rng, Tobs, N)
+        X_fe = alpha .+ X_wn
+        r_fe = test_moon_perron(X_fe; r=1)
+        r_wn = test_moon_perron(X_wn; r=1)
+        @test r_fe.pvalue_a < 0.01 && r_fe.pvalue_b < 0.01
+        @test r_fe.t_a_statistic ≈ r_wn.t_a_statistic atol=1e-9
+        @test r_fe.t_b_statistic ≈ r_wn.t_b_statistic atol=1e-9
+
+        # :trend rejects white noise + strong linear trends and is invariant to δ_i * t
+        X_tr = [X_wn[t, i] + (0.5 * i) * t for t in 1:Tobs, i in 1:N]
+        r_tr = test_moon_perron(X_tr; r=1, trend=:trend)
+        r_tr0 = test_moon_perron(X_wn; r=1, trend=:trend)
+        @test r_tr.pvalue_a < 0.01 && r_tr.pvalue_b < 0.01
+        @test r_tr.t_a_statistic ≈ r_tr0.t_a_statistic atol=1e-8
+
+        # :none still works cleanly when no deterministic adjustment is requested
+        r_none = test_moon_perron(X_wn; r=1, trend=:none)
+        @test r_none.pvalue_a < 0.01 && r_none.pvalue_b < 0.01
+
+        # Compact MC null calibration under factor-contaminated RW + entity means (R=40)
+        rej_a = 0; rej_b = 0
+        for _ in 1:40
+            f = cumsum(randn(rng, 80))
+            lam = randn(rng, 1, 15)
+            e = cumsum(randn(rng, 80, 15); dims=1)
+            X_h0 = repeat(10.0 .* randn(rng, 1, 15), 80, 1) .+ f * lam .+ e
+            rm_h0 = test_moon_perron(X_h0; r=1, trend=:constant)
+            rm_h0.pvalue_a < 0.05 && (rej_a += 1)
+            rm_h0.pvalue_b < 0.05 && (rej_b += 1)
+        end
+        @test rej_a / 40 <= 0.175
+        @test rej_b / 40 <= 0.175
 
         # Show: all 3 conclusion branches
         X_stat = randn(Random.Xoshiro(4010), 100, 20)
@@ -119,6 +158,35 @@ using Statistics
 
         r_i = test_panic(X; r=1, method=:individual)
         @test r_i.method == :individual && length(r_i.individual_pvalues) == N
+        # RP-H15: :pooled (Bai-Ng Fisher Pa, right-tailed) vs :individual (Choi Z, left-tailed) are distinct
+        @test r_p.pooled_statistic != r_i.pooled_statistic
+        @test r_p.pooled_statistic > 0 && r_i.pooled_statistic < 0
+        @test r_p.pooled_pvalue < 0.01 && r_i.pooled_pvalue < 0.01
+
+        # RP-H15: lags & trend kwargs respected; default lags=:auto handles MA(1) I(1) idiosyncratic errors
+        rng = Random.Xoshiro(5005)
+        Tm, Nm = 100, 20
+        Fm = cumsum(randn(rng, Tm))
+        Lm = randn(rng, Nm)
+        em = zeros(Tm, Nm)
+        for i in 1:Nm
+            u = randn(rng, Tm + 1)
+            de = [u[t + 1] - 0.5 * u[t] for t in 1:Tm]
+            em[:, i] = cumsum(de)
+        end
+        Xm_ma = Fm * Lm' .+ em
+        r_ma_auto = test_panic(Xm_ma; r=1, method=:pooled, lags=:auto)
+        r_ma_0 = test_panic(Xm_ma; r=1, method=:pooled, lags=0)
+        @test r_ma_auto.pooled_pvalue > 0.05
+        @test r_ma_0.pooled_pvalue < r_ma_auto.pooled_pvalue
+
+        # trend=:trend invariant to heterogeneous linear trends δ_i * t
+        X_tr = [X[t, i] + (0.8 * i) * t for t in 1:T_obs, i in 1:N]
+        r_tr1 = test_panic(X; r=1, trend=:trend, lags=1)
+        r_tr2 = test_panic(X_tr; r=1, trend=:trend, lags=1)
+        @test r_tr1.pooled_statistic ≈ r_tr2.pooled_statistic atol=1e-8
+        @test_throws ArgumentError test_panic(X; r=1, lags=-1)
+        @test_throws ArgumentError test_panic(X; r=1, trend=:invalid)
 
         # Auto factor selection & Float64 fallback
         r_auto = test_panic(randn(Random.Xoshiro(5002), 80, 15); r=:auto, method=:pooled)
@@ -164,7 +232,23 @@ using Statistics
             y=randn(rng, 75),
         )
         Xu = MacroEconometricModels._panel_to_matrix(xtset(df_u, :group, :time))
-        @test size(Xu, 2) == 4 && size(Xu, 1) <= 20 && !any(isnan, Xu)
+        @test size(Xu) == (15, 4) && !any(isnan, Xu)
+
+        # RP-H11: _panel_to_matrix aligns strictly by calendar time_id intersection (staggered entry)
+        df_stag = DataFrame(
+            group=vcat(fill(1, 50), fill(2, 40)),
+            time=vcat(collect(1:50), collect(11:50)),
+            y=vcat(Float64.(1:50), Float64.(11:50)),
+            x2=vcat(Float64.(101:150), Float64.(111:150)),
+        )
+        pd_stag = xtset(df_stag, :group, :time)
+        Xs = MacroEconometricModels._panel_to_matrix(pd_stag)
+        @test size(Xs) == (40, 2)
+        @test Xs[1, :] == [11.0, 11.0]
+        @test Xs[end, :] == [50.0, 50.0]
+        # Optional var selector extracts the chosen column aligned by time_id
+        Xs2 = MacroEconometricModels._panel_to_matrix(pd_stag; var=:x2)
+        @test Xs2[1, :] == [111.0, 111.0] && Xs2[end, :] == [150.0, 150.0]
     end
 
     # =========================================================================
@@ -196,38 +280,47 @@ using Statistics
         r_pd = test_pesaran_cips(xtset(df, :group, :time); lags=1, trend=:constant)
         @test r_pd isa PesaranCIPSResult{Float64} && r_pd.n_units == 10
 
-        # Error handling
+        # Error handling (including RP-H16 DoF guard for large lags relative to T)
         @test_throws ArgumentError test_pesaran_cips(randn(Random.Xoshiro(1469), 5, 3); lags=1)
         @test_throws ArgumentError test_pesaran_cips(randn(Random.Xoshiro(1470), 50, 10); trend=:invalid)
+        @test_throws ArgumentError test_pesaran_cips(randn(Random.Xoshiro(1471), 20, 10); lags=8, trend=:trend)
+        @test_throws ArgumentError test_pesaran_cips(randn(Random.Xoshiro(1472), 40, 10); lags=-1)
 
-        # _nearest_val
-        vals = [10, 20, 30, 50, 100]
-        @test MacroEconometricModels._nearest_val(10, vals) == 10
-        @test MacroEconometricModels._nearest_val(15, vals) == 10
-        @test MacroEconometricModels._nearest_val(16, vals) == 20
-        @test MacroEconometricModels._nearest_val(100, vals) == 100
-        @test MacroEconometricModels._nearest_val(75, vals) == 50
-        @test MacroEconometricModels._nearest_val(76, vals) == 100
-        @test MacroEconometricModels._nearest_val(1, vals) == 10
-        @test MacroEconometricModels._nearest_val(200, vals) == 100
+        # RP-H16: Pesaran (2007) asymmetric truncation bounds [-K1, K2] & bilinear CV interpolation
+        cv_10_50 = MacroEconometricModels.PESARAN_CIPS_CV[:constant][(10, 50)][5]
+        cv_20_50 = MacroEconometricModels.PESARAN_CIPS_CV[:constant][(20, 50)][5]
+        cv_15, _ = MacroEconometricModels._pesaran_cips_critical_values_and_pvalue(-2.0, 15, 50, :constant, Float64)
+        cv_16, _ = MacroEconometricModels._pesaran_cips_critical_values_and_pvalue(-2.0, 16, 50, :constant, Float64)
+        @test cv_15[5] ≈ 0.5 * (cv_10_50 + cv_20_50) atol=1e-12
+        @test cv_16[5] ≈ 0.4 * cv_10_50 + 0.6 * cv_20_50 atol=1e-12
+        # Smooth variation across N=15 -> N=16 (no nearest-neighbor step jump)
+        @test abs(cv_16[5] - cv_15[5]) ≈ 0.1 * abs(cv_20_50 - cv_10_50) atol=1e-12
 
-        # _pesaran_cips_critical_values_and_pvalue: all 4 branches
+        # _pesaran_cips_critical_values_and_pvalue: exact anchors & smooth probit tails
         cv_dict = MacroEconometricModels.PESARAN_CIPS_CV[:constant][(20, 30)]
         cv1, cv5, cv10 = Float64(cv_dict[1]), Float64(cv_dict[5]), Float64(cv_dict[10])
+        _, p_at1  = MacroEconometricModels._pesaran_cips_critical_values_and_pvalue(cv1,  20, 30, :constant, Float64)
+        _, p_at5  = MacroEconometricModels._pesaran_cips_critical_values_and_pvalue(cv5,  20, 30, :constant, Float64)
+        _, p_at10 = MacroEconometricModels._pesaran_cips_critical_values_and_pvalue(cv10, 20, 30, :constant, Float64)
+        @test p_at1  ≈ 0.01 atol=1e-10
+        @test p_at5  ≈ 0.05 atol=1e-10
+        @test p_at10 ≈ 0.10 atol=1e-10
+
         _, p1 = MacroEconometricModels._pesaran_cips_critical_values_and_pvalue(cv1 - 1.0, 20, 30, :constant, Float64)
-        @test p1 == 0.001
+        _, p1_far = MacroEconometricModels._pesaran_cips_critical_values_and_pvalue(cv1 - 2.0, 20, 30, :constant, Float64)
+        @test 0.0 < p1_far < p1 < 0.01
         _, p2 = MacroEconometricModels._pesaran_cips_critical_values_and_pvalue((cv1 + cv5) / 2, 20, 30, :constant, Float64)
         @test 0.01 < p2 < 0.05
         _, p3 = MacroEconometricModels._pesaran_cips_critical_values_and_pvalue((cv5 + cv10) / 2, 20, 30, :constant, Float64)
         @test 0.05 < p3 < 0.10
         _, p4 = MacroEconometricModels._pesaran_cips_critical_values_and_pvalue(0.0, 20, 30, :constant, Float64)
-        @test 0.10 < p4 <= 1.0
+        @test p4 > 0.95 && p4 <= 1.0
         for det in (:trend, :none)
             _, p_d = MacroEconometricModels._pesaran_cips_critical_values_and_pvalue(-5.0, 20, 30, det, Float64)
-            @test p_d == 0.001
+            @test 0.0 <= p_d < 0.01
         end
         _, p_nn = MacroEconometricModels._pesaran_cips_critical_values_and_pvalue(-5.0, 25, 45, :constant, Float64)
-        @test p_nn == 0.001
+        @test 0.0 <= p_nn < 0.01
 
         # Show
         X_stat = randn(Random.Xoshiro(6010), 60, 15)

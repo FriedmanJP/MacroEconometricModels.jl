@@ -33,8 +33,8 @@ Lower values are preferred.
 """
 function select_gmm_mmsc(model::PVARModel{T}; hq_criterion::Real=2.1) where {T}
     j = test_hansen_j(model)
-    K = size(model.Phi, 2)
-    andrews_lu_mmsc(j.statistic, model.n_instruments, K, model.n_obs;
+    # Pass system-wide counts (m * q, m * K) matching system-wide Hansen J (df = m*(q - K))
+    andrews_lu_mmsc(j.statistic, j.n_instruments, j.n_params, model.n_obs;
                     hq_criterion=hq_criterion)
 end
 

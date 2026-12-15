@@ -62,6 +62,8 @@ function estimate_panel_logit(pd::PanelData{T}, depvar::Union{Symbol,AbstractStr
     indep_syms = Symbol[Symbol(v) for v in indepvars]
     model in (:pooled, :fe, :re, :cre) ||
         throw(ArgumentError("model must be :pooled, :fe, :re, or :cre; got :$model"))
+    cov_type in (:ols, :cluster) ||
+        throw(ArgumentError("cov_type must be :ols or :cluster; got :$cov_type"))
 
     # ---- Extract data columns ----
     y_idx = findfirst(==(String(dep_sym)), pd.varnames)
@@ -294,26 +296,40 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     length(keep_groups) >= 2 ||
         throw(ArgumentError("Fewer than 2 groups with variation in y; cannot estimate FE logit"))
 
+    # Identify time-varying columns within kept groups (time-invariant covariates are
+    # conditioned out by Chamberlain FE logit and would make `info` singular, M-8).
+    kept_obs_idx = reduce(vcat, (group_obs[g] for g in keep_groups))
+    X_dm_kept, _ = _within_demean_matrix(X[kept_obs_idx, :], groups[kept_obs_idx], keep_groups)
+    keep_col_mask = [norm(@view X_dm_kept[:, j]) > T(1e-12) * max(norm(@view X[kept_obs_idx, j]), one(T)) for j in 1:k]
+    keep_cols = findall(keep_col_mask)
+    isempty(keep_cols) && throw(ArgumentError("All regressors are time-invariant within kept groups; cannot estimate FE logit"))
+    if length(keep_cols) < k
+        omitted_names = vn[.!keep_col_mask]
+        @warn "estimate_panel_logit (:fe): omitting time-invariant regressor(s) $(join(omitted_names, ", ")) conditioned out by fixed effects."
+    end
+    X_act = X[:, keep_cols]
+    k_act = length(keep_cols)
+
     # Newton-Raphson on the conditional log-likelihood (globally concave), stepping with
     # the conditional information. Convergence is judged on ‖∇‖∞: the loglik-change rule
     # declared convergence at points where the score was still far from zero. The 1e-5
     # floor matches the RE path and the precision attainable for a score summed over
     # thousands of groups (#543).
     gtol = max(T(tol), T(1e-5))
-    beta = zeros(T, k)
+    beta_act = zeros(T, k_act)
     converged = false
     iterations = 0
 
     for iter in 1:maxiter
         iterations = iter
-        loglik, grad, _ = _clogit_ll_grad(X, y, keep_groups, group_obs, beta, k)
+        loglik, grad, _ = _clogit_ll_grad(X_act, y, keep_groups, group_obs, beta_act, k_act)
 
         if maximum(abs, grad) < gtol
             converged = true
             break
         end
 
-        info = _clogit_information(X, y, keep_groups, group_obs, beta, k)
+        info = _clogit_information(X_act, y, keep_groups, group_obs, beta_act, k_act)
         (any(isnan, info) || any(isinf, info)) && break
         step = try
             info \ grad
@@ -324,49 +340,58 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         # against a near-singular information on weakly identified designs).
         t_step = one(T)
         for _ in 1:20
-            _clogit_ll_grad(X, y, keep_groups, group_obs, beta .+ t_step .* step, k)[1] > loglik && break
+            _clogit_ll_grad(X_act, y, keep_groups, group_obs, beta_act .+ t_step .* step, k_act)[1] > loglik && break
             t_step /= 2
         end
-        beta .+= t_step .* step
+        beta_act .+= t_step .* step
     end
 
     converged || _warn_nonconvergence("estimate_xtlogit (:fe)", iterations, maxiter)
 
     # Covariance from the conditional logit information, optionally sandwiched
-    # with the per-group score meat when entity-clustered SEs are requested. The
-    # independent-Bernoulli matrix used previously is not the conditional information: it
-    # scales with the LEVEL of X, which the conditional likelihood conditions away (#543).
-    loglik_final, _, scores = _clogit_ll_grad(X, y, keep_groups, group_obs, beta, k)
-    info_final = _clogit_information(X, y, keep_groups, group_obs, beta, k)
+    # with the per-group score meat when entity-clustered SEs are requested.
+    loglik_final, _, scores = _clogit_ll_grad(X_act, y, keep_groups, group_obs, beta_act, k_act)
+    info_final = _clogit_information(X_act, y, keep_groups, group_obs, beta_act, k_act)
+
+    beta = zeros(T, k)
+    beta[keep_cols] .= beta_act
 
     fitted_all = zeros(T, n)
-    for g in keep_groups
-        idx = group_obs[g]
-        _, prob = _clogit_dp_logsum(X[idx, :], beta, round(Int, sum(y[idx])))
-        # Store conditional probabilities as fitted values
-        for (j, i) in enumerate(idx)
-            fitted_all[i] = prob[j]
+    keep_set = Set(keep_groups)
+    gmap_all = _group_index_map(groups)
+    for g in unique_groups
+        idx = gmap_all[g]
+        if g in keep_set
+            _, prob = _clogit_dp_logsum(X_act[idx, :], beta_act, round(Int, sum(y[idx])))
+            for (j, i) in enumerate(idx)
+                fitted_all[i] = prob[j]
+            end
+        elseif sum(@view y[idx]) > zero(T)
+            # Dropped all-1 group: trivial conditional probability is 1 (L-5)
+            fitted_all[idx] .= one(T)
         end
     end
 
-    vcov_mat = try
+    vcov_act = try
         bread = Matrix{T}(robust_inv(Hermitian((info_final .+ info_final') ./ 2)))
         if cov_type == :cluster
-            meat = zeros(T, k, k)
+            meat = zeros(T, k_act, k_act)
             for s_g in scores
                 meat .+= s_g * s_g'
             end
             G = length(keep_groups)
             n_used_c = sum(length(group_obs[g]) for g in keep_groups)
-            meat .*= T(G) / T(G - 1) * T(n_used_c - 1) / T(max(n_used_c - k, 1))
+            meat .*= T(G) / T(G - 1) * T(n_used_c - 1) / T(max(n_used_c - k_act, 1))
             V = bread * meat * bread
             Matrix{T}((V .+ V') ./ 2)
         else
             bread
         end
     catch
-        zeros(T, k, k)
+        zeros(T, k_act, k_act)
     end
+    vcov_mat = zeros(T, k, k)
+    vcov_mat[keep_cols, keep_cols] .= vcov_act
 
     # Null log-likelihood for pseudo R2 (conditional, no covariates)
     loglik_null = zero(T)
@@ -380,8 +405,8 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
 
     pseudo_r2 = one(T) - loglik_final / loglik_null
     n_used = sum(length(group_obs[g]) for g in keep_groups)
-    aic_val = -2 * loglik_final + 2 * T(k)
-    bic_val = -2 * loglik_final + log(T(n_used)) * T(k)
+    aic_val = -2 * loglik_final + 2 * T(k_act)
+    bic_val = -2 * loglik_final + log(T(n_used)) * T(k_act)
 
     # For FE, fitted values are conditional probabilities for kept groups
     # For dropped groups, fitted is 0 or 1 trivially

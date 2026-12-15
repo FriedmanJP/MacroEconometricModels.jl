@@ -94,23 +94,48 @@ dimension, subtract each level's mean. `buf` is a scratch vector of length
 `size(V, 2)` holding the current level's column means.
 """
 function _hdfe_sweep!(V::Matrix{T}, idxsets::Vector{Vector{Vector{Int}}},
-                      buf::Vector{T}) where {T<:AbstractFloat}
+                      buf::Vector{T};
+                      dim_weights::Union{Nothing,Vector{Union{Nothing,Vector{T}}}}=nothing) where {T<:AbstractFloat}
     ncol = size(V, 2)
-    @inbounds for sets in idxsets           # each FE dimension
-        for idx in sets                     # each level of that dimension
-            m = length(idx)
-            m == 0 && continue
-            for j in 1:ncol
-                s = zero(T)
-                for i in idx
-                    s += V[i, j]
+    @inbounds for (d, sets) in enumerate(idxsets)   # each FE dimension
+        wd = dim_weights === nothing ? nothing : dim_weights[d]
+        if wd === nothing
+            for idx in sets                         # unweighted demeaning
+                m = length(idx)
+                m == 0 && continue
+                for j in 1:ncol
+                    s = zero(T)
+                    for i in idx
+                        s += V[i, j]
+                    end
+                    buf[j] = s / m
                 end
-                buf[j] = s / m
+                for j in 1:ncol
+                    b = buf[j]
+                    for i in idx
+                        V[i, j] -= b
+                    end
+                end
             end
-            for j in 1:ncol
-                b = buf[j]
+        else
+            for idx in sets                         # exact FWL projection onto (w_g)^⊥
+                ww = zero(T)
                 for i in idx
-                    V[i, j] -= b
+                    ww += wd[i] * wd[i]
+                end
+                ww > zero(T) || continue
+                for j in 1:ncol
+                    s = zero(T)
+                    for i in idx
+                        s += wd[i] * V[i, j]
+                    end
+                    buf[j] = s / ww
+                end
+                for j in 1:ncol
+                    b = buf[j]
+                    for i in idx
+                        V[i, j] -= b * wd[i]
+                    end
                 end
             end
         end
@@ -320,7 +345,8 @@ function absorb_fe(y::AbstractVector{T}, X::AbstractMatrix{T},
                    fe_groups::AbstractVector{<:AbstractVector};
                    tol::Real=default_abstol(T), max_iter::Int=1000,
                    accel::Bool=true,
-                   drop_singletons::Bool=true) where {T<:AbstractFloat}
+                   drop_singletons::Bool=true,
+                   dim_weights::Union{Nothing,Vector{Union{Nothing,Vector{T}}}}=nothing) where {T<:AbstractFloat}
     n = length(y)
     size(X, 1) == n || throw(DimensionMismatch(
         "X has $(size(X, 1)) rows but y has $n elements"))
@@ -389,6 +415,15 @@ function absorb_fe(y::AbstractVector{T}, X::AbstractMatrix{T},
         idxsets[d] = _hdfe_index_sets(codes[d], levels[d])
     end
 
+    # Filter per-dimension weights to kept observations when singletons are dropped
+    dw_use = if dim_weights === nothing
+        nothing
+    elseif n_dropped == 0
+        dim_weights
+    else
+        Union{Nothing,Vector{T}}[w === nothing ? nothing : w[keep_obs] for w in dim_weights]
+    end
+
     # ---- Column-standardize so `tol` is scale-free ----
     # Demeaning acts on each column independently, so scaling commutes exactly
     # with absorption; only the (joint) extrapolation coefficient sees it.
@@ -425,7 +460,7 @@ function absorb_fe(y::AbstractVector{T}, X::AbstractMatrix{T},
     for iter in 1:max_iter
         iters = iter
         copyto!(Vprev, V)
-        _hdfe_sweep!(V, idxsets, buf); sweeps += 1      # V = T(x)
+        _hdfe_sweep!(V, idxsets, buf; dim_weights=dw_use); sweeps += 1      # V = T(x)
 
         # Convergence is measured on the FIRST sweep, ‖T(x) - x‖: that is exactly
         # the movement the projections still find, i.e. the residual
@@ -440,7 +475,7 @@ function absorb_fe(y::AbstractVector{T}, X::AbstractMatrix{T},
 
         if accel
             copyto!(Vy, V)
-            _hdfe_sweep!(V, idxsets, buf); sweeps += 1  # V = T(y) = z
+            _hdfe_sweep!(V, idxsets, buf; dim_weights=dw_use); sweeps += 1  # V = T(y) = z
 
             # Irons-Tuck: Δ = z - y, Δ² = z - 2y + x
             den = zero(T)
@@ -540,18 +575,28 @@ end
 """
     _hdfe_cluster_absorbed(fe_ids, marginal, clusters) -> Int
 
-Absorbed parameters charged against the **cluster-robust** dof: the sum of the
-marginal contributions of the FE dimensions *not* nested within the clustering
-variable. Entity FE clustered on entity contributes 0, reproducing the standard
-one-way within-estimator correction exactly.
+Order-invariant count of absorbed FE parameters charged against the **cluster-robust** dof:
+`rank(all FE dims) - rank(FE dims nested within clusters)` (Correia 2016 `reghdfe`).
+Invariant to the listing order of `absorb` dimensions (e.g., `[:entity, :firm]` vs
+`[:firm, :entity]` yield the exact same count on unbalanced multi-component panels).
 """
 function _hdfe_cluster_absorbed(fe_ids::AbstractVector{<:AbstractVector},
                                 marginal::Vector{Int}, clusters::AbstractVector)
+    D = length(fe_ids)
+    D == 0 && return 0
     ccodes, _ = _hdfe_codes(clusters)
-    total = 0
-    for (d, ids) in enumerate(fe_ids)
-        c, G = _hdfe_codes(ids)
-        _hdfe_nested_in(c, G, ccodes) || (total += marginal[d])
+    codes = Vector{Vector{Int}}(undef, D)
+    levels = Vector{Int}(undef, D)
+    nested_idx = Int[]
+    for d in 1:D
+        c, G = _hdfe_codes(fe_ids[d])
+        codes[d] = c
+        levels[d] = G
+        _hdfe_nested_in(c, G, ccodes) && push!(nested_idx, d)
     end
-    total
+    n_total = sum(marginal)
+    isempty(nested_idx) && return n_total
+    length(nested_idx) == D && return 0
+    nested_dof = _hdfe_dof(codes[nested_idx], levels[nested_idx]).n_absorbed
+    return max(n_total - nested_dof, 0)
 end

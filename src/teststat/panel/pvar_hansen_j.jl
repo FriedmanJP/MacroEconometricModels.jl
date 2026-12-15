@@ -9,7 +9,7 @@ Hansen (1982) J-test for overidentifying restrictions in Panel VAR.
 """
 
 """
-    pvar_hansen_j(model::PVARModel{T}) -> PVARTestResult{T}
+    test_hansen_j(model::PVARModel{T}) -> PVARTestResult{T}
 
 Hansen (1982) J-test for overidentifying restrictions.
 
@@ -41,12 +41,15 @@ H1: Some moment conditions are invalid.
 
 # Examples
 ```julia
-j = pvar_hansen_j(model)
+j = test_hansen_j(model)
 j.pvalue > 0.05  # fail to reject → instruments valid
 ```
 """
 function test_hansen_j(model::PVARModel{T}) where {T}
     model.method == :fe_ols && throw(ArgumentError("Hansen J-test not applicable to FE-OLS"))
+    if model.steps == :one_step
+        @warn "test_hansen_j(::PVARModel): evaluating Hansen J on one-step GMM residuals is not asymptotically χ² under heteroskedasticity or autocorrelation; re-estimate with steps=:two_step or steps=:m_step."
+    end
 
     N = model.n_groups
     m_dim = model.m

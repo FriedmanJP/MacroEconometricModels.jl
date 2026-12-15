@@ -61,6 +61,8 @@ function estimate_panel_probit(pd::PanelData{T}, depvar::Union{Symbol,AbstractSt
     indep_syms = Symbol[Symbol(v) for v in indepvars]
     model in (:pooled, :re, :cre) ||
         throw(ArgumentError("model must be :pooled, :re, or :cre; got :$model (no FE probit — incidental parameters problem)"))
+    cov_type in (:ols, :cluster) ||
+        throw(ArgumentError("cov_type must be :ols or :cluster; got :$cov_type"))
 
     # ---- Extract data columns ----
     y_idx = findfirst(==(String(dep_sym)), pd.varnames)
@@ -119,7 +121,15 @@ function _xtprobit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     info_inv = robust_inv(XtWX)
 
     if cov_type == :cluster
-        score_resid = y .- mu
+        # Exact non-canonical Probit link score factor:
+        # s_i = [φ(η_i) / (Φ(η_i)(1 - Φ(η_i)))] * (y_i - Φ(η_i)) * x_i = q_i * λ(q_i * η_i) * x_i
+        # where q_i = 2y_i - 1 ∈ {-1, +1} and λ(z) = φ(z)/Φ(z) (RP-C4).
+        eta = X_c * beta
+        score_resid = Vector{T}(undef, n)
+        @inbounds for i in 1:n
+            qi = 2 * y[i] - one(T)
+            score_resid[i] = qi * _agh_probit_mills(qi * eta[i])
+        end
         vcov_mat = _panel_cluster_vcov(X_c, score_resid, info_inv, groups)
     else
         vcov_mat = info_inv
@@ -138,70 +148,345 @@ function _xtprobit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
 end
 
 # =============================================================================
-# RE Probit — Gauss-Hermite Quadrature
+# RE Probit — Adaptive Gauss-Hermite Quadrature & Louis Observed Information
 # =============================================================================
 
+@inline function _agh_probit_logcdf(z::S) where {S}
+    return logcdf(Normal(zero(S), one(S)), z)
+end
+
+"""
+    _agh_probit_mills(z) -> λ(z) = φ(z) / Φ(z)
+
+Overflow/underflow-safe inverse Mills ratio for the standard normal. Never clamps tails:
+uses exact `exp(logpdf - logcdf)` for `z ∈ [-30, 30]` and the 3-term asymptotic expansion
+`-z - 1/z + 2/z³ - 10/z⁵` for `z < -30` (exact to < 1e-10 and ForwardDiff-safe).
+"""
+@inline function _agh_probit_mills(z::S) where {S}
+    if z < S(-30)
+        iz = one(S) / z
+        iz2 = iz * iz
+        return -z - iz * (one(S) - S(2) * iz2 + S(10) * iz2 * iz2)
+    elseif z > S(30)
+        return zero(S)
+    else
+        d = Normal(zero(S), one(S))
+        return exp(logpdf(d, z) - logcdf(d, z))
+    end
+end
+
+"""
+    _agh_probit_group_mode(eta, yg, inv_s2; maxiter=200) -> alpha
+
+Posterior mode `μ̂` of `h(α) = Σ_j log Φ(q_j(η_j + α)) - α²/(2σ²)` (`q_j = 2y_j - 1`)
+by bracketed, cancellation-free safeguarded Newton. Strictly globally concave (`h'' < 0`).
+"""
+function _agh_probit_group_mode(eta::AbstractVector{S}, yg::AbstractVector{<:Real},
+                                inv_s2::S; maxiter::Int=200) where {S}
+    probit_parts = function (alpha::S)
+        c = zero(S)
+        cp = zero(S)
+        @inbounds for j in eachindex(eta)
+            qj = 2 * S(yg[j]) - one(S)
+            zj = qj * (eta[j] + alpha)
+            lam = _agh_probit_mills(zj)
+            c += qj * lam
+            cp -= lam * (lam + zj)
+        end
+        c, cp
+    end
+    alpha = zero(S)
+    c, cp = probit_parts(alpha)
+    hp = c - alpha * inv_s2
+    abs(hp) < S(1e-10) && return alpha
+    local lo::S, hi::S
+    if hp > 0
+        lo = alpha
+        step = one(S)
+        hi = lo + step
+        hp_hi = (ch = probit_parts(hi)[1]; ch - hi * inv_s2)
+        nexp = 0
+        while hp_hi > 0 && nexp < 60
+            lo = hi
+            step *= 2
+            hi = lo + step
+            hp_hi = (ch = probit_parts(hi)[1]; ch - hi * inv_s2)
+            nexp += 1
+        end
+        hp_hi > 0 && return hi
+    else
+        hi = alpha
+        step = one(S)
+        lo = hi - step
+        hp_lo = (cl = probit_parts(lo)[1]; cl - lo * inv_s2)
+        nexp = 0
+        while hp_lo < 0 && nexp < 60
+            hi = lo
+            step *= 2
+            lo = hi - step
+            hp_lo = (cl = probit_parts(lo)[1]; cl - lo * inv_s2)
+            nexp += 1
+        end
+        hp_lo < 0 && return lo
+    end
+    for _ in 1:maxiter
+        denom = max(inv_s2 - cp, eps(one(S)))
+        cand = (c - alpha * cp) / denom
+        alpha_new = (lo < cand < hi) ? cand : (lo + hi) / 2
+        alpha_new == alpha && break
+        alpha = alpha_new
+        c, cp = probit_parts(alpha)
+        hp = c - alpha * inv_s2
+        abs(hp) < S(1e-10) && break
+        if hp > 0
+            lo = alpha
+        else
+            hi = alpha
+        end
+    end
+    alpha
+end
+
+"""
+    _re_probit_agh_loglik(theta, y, X_c, unique_groups, group_obs, x_nodes, w_nodes;
+                          agh_newton_iters=200) -> S
+
+Adaptive Gauss-Hermite marginal log-likelihood for RE/CRE probit (Liu & Pierce 1994).
+Generic in `S` so ForwardDiff computes exact gradients without tail clamping or underflow.
+"""
+function _re_probit_agh_loglik(theta::AbstractVector{S}, y::Vector{T}, X_c::Matrix{T},
+                               unique_groups::Vector{Int}, group_obs::Dict{Int,Vector{Int}},
+                               x_nodes::Vector{Float64}, w_nodes::Vector{Float64};
+                               agh_newton_iters::Int=200) where {S,T}
+    k = size(X_c, 2)
+    beta = theta[1:k]
+    log_sigma_u = clamp(theta[k + 1], S(-340), S(340))
+    inv_s2 = exp(-2 * log_sigma_u)
+    nq = length(x_nodes)
+    half_log2pi = S(0.5 * log(2π))
+    log_sqrt2 = S(0.5 * log(2.0))
+    total = zero(S)
+
+    for g in unique_groups
+        idx = group_obs[g]
+        eta = @view(X_c[idx, :]) * beta
+        yg = @view y[idx]
+
+        alpha = _agh_probit_group_mode(eta, yg, inv_s2; maxiter=agh_newton_iters)
+        info = inv_s2
+        @inbounds for j in eachindex(eta)
+            qj = 2 * S(yg[j]) - one(S)
+            zj = qj * (eta[j] + alpha)
+            lam = _agh_probit_mills(zj)
+            info += lam * (lam + zj)
+        end
+        sighat = one(S) / sqrt(max(info, eps(one(S))))
+
+        logvals = Vector{S}(undef, nq)
+        @inbounds for q in 1:nq
+            a = alpha + sqrt(S(2)) * sighat * S(x_nodes[q])
+            logw = log_sqrt2 + log(sighat) + log(S(w_nodes[q])) + S(x_nodes[q])^2
+            ll = zero(S)
+            for j in eachindex(eta)
+                qj = 2 * S(yg[j]) - one(S)
+                ll += _agh_probit_logcdf(qj * (eta[j] + a))
+            end
+            logphi = -half_log2pi - log_sigma_u - a^2 * inv_s2 / 2
+            logvals[q] = logw + ll + logphi
+        end
+        mx = maximum(logvals)
+        acc = zero(S)
+        @inbounds for q in 1:nq
+            acc += exp(logvals[q] - mx)
+        end
+        total += mx + log(acc)
+    end
+    total
+end
+
+"""
+    _re_probit_agh_score_info(theta, y, X_c, unique_groups, group_obs, x_nodes, w_nodes)
+        -> (score, info, group_scores)
+
+Marginal score and Louis (1982) observed information of the RE/CRE probit marginal
+log-likelihood via posterior expectations on the same adaptive Gauss-Hermite nodes.
+Complete-data derivatives at `θ = [β; ℓ]` (`ℓ = log σ_u`):
+`s_β = Σ_j q_j λ_j x_j`, `s_ℓ = α²/σ² - 1`,
+`-H_ββ = Σ_j λ_j(λ_j + z_j) x_j x_j'`, `-H_ℓℓ = 2α²/σ²`, `-H_βℓ = 0`.
+"""
+function _re_probit_agh_score_info(theta::Vector{T}, y::Vector{T}, X_c::Matrix{T},
+                                   unique_groups::Vector{Int},
+                                   group_obs::Dict{Int,Vector{Int}},
+                                   x_nodes::Vector{Float64},
+                                   w_nodes::Vector{Float64}) where {T<:AbstractFloat}
+    k = size(X_c, 2)
+    n_params = k + 1
+    log_sigma_u = clamp(theta[k + 1], T(-340), T(340))
+    inv_s2 = exp(-2 * log_sigma_u)
+    beta = theta[1:k]
+    nq = length(x_nodes)
+    half_log2pi = T(0.5 * log(2π))
+    log_sqrt2 = T(0.5 * log(2.0))
+    G = length(unique_groups)
+
+    score = zeros(T, n_params)
+    info = zeros(T, n_params, n_params)
+    group_scores = zeros(T, n_params, G)
+    logvals = Vector{T}(undef, nq)
+    a_nodes = Vector{T}(undef, nq)
+    s_node = zeros(T, n_params)
+    Es = zeros(T, n_params)
+    Ess = zeros(T, n_params, n_params)
+    EnegH = zeros(T, n_params, n_params)
+
+    for (gi, g) in enumerate(unique_groups)
+        idx = group_obs[g]
+        X_g = @view X_c[idx, :]
+        eta = X_g * beta
+        yg = @view y[idx]
+
+        alpha = _agh_probit_group_mode(eta, yg, inv_s2)
+        info_h = inv_s2
+        @inbounds for j in eachindex(eta)
+            qj = 2 * yg[j] - one(T)
+            zj = qj * (eta[j] + alpha)
+            lam = _agh_probit_mills(zj)
+            info_h += lam * (lam + zj)
+        end
+        sighat = one(T) / sqrt(max(info_h, eps(one(T))))
+
+        @inbounds for q in 1:nq
+            a = alpha + sqrt(T(2)) * sighat * T(x_nodes[q])
+            a_nodes[q] = a
+            logw = log_sqrt2 + log(sighat) + log(T(w_nodes[q])) + T(x_nodes[q])^2
+            ll = zero(T)
+            for j in eachindex(eta)
+                qj = 2 * yg[j] - one(T)
+                ll += _agh_probit_logcdf(qj * (eta[j] + a))
+            end
+            logphi = -half_log2pi - log_sigma_u - a^2 * inv_s2 / 2
+            logvals[q] = logw + ll + logphi
+        end
+        mx = maximum(logvals)
+        acc = zero(T)
+        @inbounds for q in 1:nq
+            acc += exp(logvals[q] - mx)
+        end
+
+        fill!(Es, zero(T)); fill!(Ess, zero(T)); fill!(EnegH, zero(T))
+        @inbounds for q in 1:nq
+            p_q = exp(logvals[q] - mx) / acc
+            p_q > 0 || continue
+            a = a_nodes[q]
+            fill!(s_node, zero(T))
+            for j in eachindex(eta)
+                qj = 2 * yg[j] - one(T)
+                zj = qj * (eta[j] + a)
+                lam = _agh_probit_mills(zj)
+                r = qj * lam
+                w = lam * (lam + zj)
+                for c in 1:k
+                    s_node[c] += r * X_g[j, c]
+                    for c2 in c:k
+                        EnegH[c, c2] += p_q * w * X_g[j, c] * X_g[j, c2]
+                    end
+                end
+            end
+            s_node[n_params] = a^2 * inv_s2 - one(T)
+            EnegH[n_params, n_params] += p_q * 2 * a^2 * inv_s2
+            for c in 1:n_params
+                Es[c] += p_q * s_node[c]
+                for c2 in c:n_params
+                    Ess[c, c2] += p_q * s_node[c] * s_node[c2]
+                end
+            end
+        end
+        @inbounds for c in 1:n_params, c2 in c:n_params
+            v = EnegH[c, c2] - (Ess[c, c2] - Es[c] * Es[c2])
+            info[c, c2] += v
+            c2 > c && (info[c2, c] += v)
+        end
+        score .+= Es
+        group_scores[:, gi] .= Es
+    end
+    score, info, group_scores
+end
+
+"""Backwards-compatible wrapper returning `(loglik, grad)` via Adaptive GH."""
 function _re_probit_loglik(theta::Vector{T}, y::Vector{T}, X_c::Matrix{T},
                            groups::Vector{Int}, unique_groups::Vector{Int},
                            group_obs::Dict{Int,Vector{Int}},
                            nodes::Vector{Float64}, weights::Vector{Float64}) where {T}
-    k = size(X_c, 2)
-    beta = theta[1:k]
-    log_sigma_u = theta[k + 1]
-    sigma_u = exp(log_sigma_u)
+    ll = _re_probit_agh_loglik(theta, y, X_c, unique_groups, group_obs, nodes, weights)
+    g = ForwardDiff.gradient(
+        th -> _re_probit_agh_loglik(th, y, X_c, unique_groups, group_obs, nodes, weights),
+        theta)
+    return ll, g
+end
 
-    d = Normal(zero(T), one(T))
-    n_quad = length(nodes)
-    loglik = zero(T)
-    grad = zeros(T, k + 1)
+function _xtprobit_re_core(pd::PanelData{T}, y::Vector{T}, X_c::Matrix{T},
+                           vn::Vector{String}, method::Symbol,
+                           groups::Vector{Int}, unique_groups::Vector{Int},
+                           N::Int, n::Int, cov_type::Symbol, maxiter::Int,
+                           tol::T, n_quadrature::Int, depvar_name::String) where {T}
+    k_full = size(X_c, 2)
+    group_obs = _group_index_map(groups)
+    nodes, weights = _gauss_hermite_nodes_weights(n_quadrature)
 
-    for g in unique_groups
-        idx = group_obs[g]
-        X_g = X_c[idx, :]
-        y_g = y[idx]
-        T_g = length(idx)
-        eta_g = X_g * beta
+    beta_init, _, _, _, _, _ = _irls_probit(y, X_c; max_iter=50, tol=max(T(1e-6), default_abstol(T)))
+    theta0 = vcat(beta_init, zero(T))
 
-        Li = zero(T)
-        dLi_dbeta = zeros(T, k)
-        dLi_dsig = zero(T)
-
-        for q in 1:n_quad
-            alpha = sqrt(T(2)) * sigma_u * T(nodes[q])
-            wq = T(weights[q]) / sqrt(T(pi))
-
-            log_prod = zero(T)
-            for j in 1:T_g
-                mu_j = clamp(T(cdf(d, eta_g[j] + alpha)), T(1e-10), one(T) - T(1e-10))
-                log_prod += y_g[j] * log(mu_j) + (one(T) - y_g[j]) * log(one(T) - mu_j)
-            end
-
-            contrib = wq * exp(log_prod)
-            Li += contrib
-
-            if contrib > T(1e-300)
-                score_j = zeros(T, T_g)
-                for j in 1:T_g
-                    mu_j = clamp(T(cdf(d, eta_g[j] + alpha)), T(1e-10), one(T) - T(1e-10))
-                    phi_j = max(T(pdf(d, eta_g[j] + alpha)), T(1e-10))
-                    denom = mu_j * (one(T) - mu_j)
-                    denom = max(denom, T(1e-10))
-                    score_j[j] = (y_g[j] - mu_j) * phi_j / denom
-                end
-
-                dLi_dbeta .+= contrib .* (X_g' * score_j)
-                dalpha_dlogsig = sqrt(T(2)) * T(nodes[q]) * sigma_u
-                dLi_dsig += contrib * sum(score_j) * dalpha_dlogsig
-            end
-        end
-
-        Li = max(Li, T(1e-300))
-        loglik += log(Li)
-        grad[1:k] .+= dLi_dbeta ./ Li
-        grad[k + 1] += dLi_dsig / Li
+    # Maximize adaptive-GH marginal loglik via LBFGS on exact ForwardDiff gradients
+    # + damped-Newton polish (matching RE logit, RP-H3).
+    nll(th) = -_re_probit_agh_loglik(th, y, X_c, unique_groups, group_obs, nodes, weights)
+    res = _minimize_unconstrained(nll, theta0;
+        method=:lbfgs, ad=:forward, g_tol=default_abstol(T), iterations=maxiter, f_reltol=tol)
+    theta = res.minimizer
+    iterations = res.iterations
+    if maxiter > 1
+        theta, g_pol = _agh_newton_polish(nll, theta)
+    else
+        g_pol = ForwardDiff.gradient(nll, theta)
     end
+    gnorm = norm(g_pol)
 
-    return loglik, grad
+    beta = theta[1:k_full]
+    sigma_u = exp(theta[k_full + 1])
+    loglik_final = _re_probit_agh_loglik(theta, y, X_c, unique_groups, group_obs, nodes, weights)
+
+    # Louis (1982) observed information + per-group scores for FOC check and VCE
+    _, info_L, group_scores = _re_probit_agh_score_info(theta, y, X_c, unique_groups,
+                                                        group_obs, nodes, weights)
+
+    converged = isfinite(gnorm) && (gnorm < T(1e-5) ||
+                                    _agh_foc_stationary(g_pol, info_L, theta))
+    converged || _warn_nonconvergence("estimate_xtprobit (:$method)", iterations, maxiter; metric=gnorm)
+
+    n_params = k_full + 1
+    vcov_full = _re_logit_vcov(info_L, group_scores, n, cov_type)
+    vcov_mat = vcov_full[1:k_full, 1:k_full]
+
+    # Exact closed-form marginal probability for RE/CRE Probit:
+    # E_α[Φ(x'β + α)] = Φ(x'β / √(1 + σ_u²))
+    d = Normal(zero(T), one(T))
+    denom_marg = sqrt(one(T) + sigma_u^2)
+    eta_all = X_c * beta
+    fitted = T[T(cdf(d, eta_all[i] / denom_marg)) for i in 1:n]
+
+    p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
+    loglik_null = T(n) * (p_bar * log(p_bar) + (one(T) - p_bar) * log(one(T) - p_bar))
+
+    pseudo_r2 = one(T) - loglik_final / loglik_null
+    aic_val = -2 * loglik_final + 2 * T(n_params)
+    bic_val = -2 * loglik_final + log(T(n)) * T(n_params)
+    rho = sigma_u^2 / (sigma_u^2 + one(T))
+
+    PanelProbitModel{T}(
+        beta, vcov_mat, y, X_c, fitted,
+        loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
+        sigma_u, rho,
+        vn, method, cov_type, converged, iterations, n, N, pd, depvar_name
+    )
 end
 
 function _xtprobit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
@@ -210,142 +495,20 @@ function _xtprobit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       cov_type::Symbol, maxiter::Int, tol::T,
                       n_quadrature::Int; depvar_name::String="y") where {T}
     X_c = hcat(ones(T, n), X)
-    k_full = k + 1
     vn = vcat(["_cons"], [String(v) for v in indepvars])
-
-    group_obs = Dict{Int,Vector{Int}}()
-    for g in unique_groups
-        group_obs[g] = findall(==(g), groups)
-    end
-
-    nodes, weights = _gauss_hermite_nodes_weights(n_quadrature)
-
-    beta_init, _, _, _, _, _ = _irls_probit(y, X_c; max_iter=50, tol=max(T(1e-6), default_abstol(T)))
-    theta = vcat(beta_init, zero(T))
-
-    loglik_old = T(-Inf)
-    converged = false
-    iterations = 0
-
-    for iter in 1:maxiter
-        iterations = iter
-        loglik, grad = _re_probit_loglik(theta, y, X_c, groups, unique_groups,
-                                          group_obs, nodes, weights)
-
-        if abs(loglik - loglik_old) < tol * (abs(loglik_old) + one(T))
-            converged = true
-            loglik_old = loglik
-            break
-        end
-        loglik_old = loglik
-
-        step_size = T(0.5)
-        for _ in 1:20
-            theta_new = theta .+ step_size .* grad
-            ll_new, _ = _re_probit_loglik(theta_new, y, X_c, groups, unique_groups,
-                                           group_obs, nodes, weights)
-            if ll_new > loglik
-                theta = theta_new
-                break
-            end
-            step_size *= T(0.5)
-        end
-    end
-
-    beta = theta[1:k_full]
-    sigma_u = exp(theta[k_full + 1])
-    loglik_final = loglik_old
-
-    converged || _warn_nonconvergence("estimate_xtprobit (:re)", iterations, maxiter)
-
-    vcov_full = _re_probit_vcov(theta, y, X_c, groups, unique_groups, group_obs,
-                                nodes, weights, cov_type)
-    vcov_mat = vcov_full[1:k_full, 1:k_full]
-
-    # Fitted probabilities
-    d = Normal(zero(T), one(T))
-    fitted = zeros(T, n)
-    for g in unique_groups
-        idx = group_obs[g]
-        X_g = X_c[idx, :]
-        eta_g = X_g * beta
-        for (j, i) in enumerate(idx)
-            p = zero(T)
-            for q in 1:n_quadrature
-                alpha = sqrt(T(2)) * sigma_u * T(nodes[q])
-                wq = T(weights[q]) / sqrt(T(pi))
-                p += wq * T(cdf(d, eta_g[j] + alpha))
-            end
-            fitted[i] = p
-        end
-    end
-
-    p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
-    loglik_null = T(n) * (p_bar * log(p_bar) + (one(T) - p_bar) * log(one(T) - p_bar))
-
-    n_params = k_full + 1
-    pseudo_r2 = one(T) - loglik_final / loglik_null
-    aic_val = -2 * loglik_final + 2 * T(n_params)
-    bic_val = -2 * loglik_final + log(T(n)) * T(n_params)
-
-    # rho = sigma_u^2 / (sigma_u^2 + 1) for probit (variance of logistic = pi^2/3, normal = 1)
-    rho = sigma_u^2 / (sigma_u^2 + one(T))
-
-    PanelProbitModel{T}(
-        beta, vcov_mat, y, X_c, fitted,
-        loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
-        sigma_u, rho,
-        vn, :re, cov_type, converged, iterations, n, N, pd, depvar_name
-    )
+    _xtprobit_re_core(pd, y, X_c, vn, :re, groups, unique_groups, N, n,
+                      cov_type, maxiter, tol, n_quadrature, depvar_name)
 end
 
-"""
-Entity-clustered (or pure-information) VCE for RE/CRE probit `theta = [β; log σ_u]`.
-Numerical Hessian of the total loglik supplies the bread; under `:cluster` the meat is
-the outer product of per-group scores (panel-robust sandwich) carrying the pooled path's
-`G/(G−1)·(n−1)/(n−k)` finite-sample correction.
-"""
+"""Backwards-compatible RE/CRE probit VCE helper using Louis observed information."""
 function _re_probit_vcov(theta::Vector{T}, y::Vector{T}, X_c::Matrix{T},
                          groups::Vector{Int}, unique_groups::Vector{Int},
                          group_obs::Dict{Int,Vector{Int}},
                          nodes::Vector{Float64}, weights::Vector{Float64},
                          cov_type::Symbol) where {T<:AbstractFloat}
-    n_params = length(theta)
-    hess = zeros(T, n_params, n_params)
-    eps_h = T(1e-4)
-    for i in 1:n_params
-        theta_p = copy(theta); theta_m = copy(theta)
-        theta_p[i] += eps_h; theta_m[i] -= eps_h
-        _, g_p = _re_probit_loglik(theta_p, y, X_c, groups, unique_groups,
-                                    group_obs, nodes, weights)
-        _, g_m = _re_probit_loglik(theta_m, y, X_c, groups, unique_groups,
-                                    group_obs, nodes, weights)
-        hess[:, i] .= (g_p .- g_m) ./ (2 * eps_h)
-    end
-    hess = (hess .+ hess') ./ 2
-    bread = try
-        Matrix{T}(robust_inv(-hess))
-    catch
-        return zeros(T, n_params, n_params)
-    end
-    cov_type == :cluster || return bread
-
-    meat = zeros(T, n_params, n_params)
-    for g in unique_groups
-        # Score of group loglik at current theta
-        _, s_g = _re_probit_loglik(theta, y, X_c, groups, [g],
-                                    Dict(g => group_obs[g]), nodes, weights)
-        meat .+= s_g * s_g'
-    end
-    # Same finite-sample correction as the pooled path (_panel_cluster_vcov), so the
-    # dof convention does not silently change between :pooled and :re/:cre (#542).
-    G = length(unique_groups)
-    n = length(y)
-    if G > 1
-        meat .*= T(G) / T(G - 1) * T(n - 1) / T(max(n - n_params, 1))
-    end
-    V = bread * meat * bread
-    Matrix{T}((V .+ V') ./ 2)
+    _, info_L, group_scores = _re_probit_agh_score_info(theta, y, X_c, unique_groups,
+                                                        group_obs, nodes, weights)
+    _re_logit_vcov(info_L, group_scores, length(y), cov_type)
 end
 
 # =============================================================================
@@ -357,10 +520,10 @@ function _xtprobit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                        N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
                        cov_type::Symbol, maxiter::Int, tol::T,
                        n_quadrature::Int; depvar_name::String="y") where {T}
-    # Compute group means
     X_means = zeros(T, n, k)
+    gmap = _group_index_map(groups)
     for g in unique_groups
-        idx = findall(==(g), groups)
+        idx = gmap[g]
         gm = vec(mean(@view(X[idx, :]); dims=1))
         for i in idx
             X_means[i, :] .= gm
@@ -370,93 +533,9 @@ function _xtprobit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     X_aug = hcat(X, X_means)
     vn_orig = [String(v) for v in indepvars]
     vn_mean = [String(v) * "_mean" for v in indepvars]
-
     X_c = hcat(ones(T, n), X_aug)
-    k_full = 2k + 1
     vn = vcat(["_cons"], vn_orig, vn_mean)
 
-    group_obs = Dict{Int,Vector{Int}}()
-    for g in unique_groups
-        group_obs[g] = findall(==(g), groups)
-    end
-
-    nodes, weights = _gauss_hermite_nodes_weights(n_quadrature)
-
-    beta_init, _, _, _, _, _ = _irls_probit(y, X_c; max_iter=50, tol=max(T(1e-6), default_abstol(T)))
-    theta = vcat(beta_init, zero(T))
-
-    loglik_old = T(-Inf)
-    converged = false
-    iterations = 0
-
-    for iter in 1:maxiter
-        iterations = iter
-        loglik, grad = _re_probit_loglik(theta, y, X_c, groups, unique_groups,
-                                          group_obs, nodes, weights)
-
-        if abs(loglik - loglik_old) < tol * (abs(loglik_old) + one(T))
-            converged = true
-            loglik_old = loglik
-            break
-        end
-        loglik_old = loglik
-
-        step_size = T(0.5)
-        for _ in 1:20
-            theta_new = theta .+ step_size .* grad
-            ll_new, _ = _re_probit_loglik(theta_new, y, X_c, groups, unique_groups,
-                                           group_obs, nodes, weights)
-            if ll_new > loglik
-                theta = theta_new
-                break
-            end
-            step_size *= T(0.5)
-        end
-    end
-
-    beta = theta[1:k_full]
-    sigma_u = exp(theta[k_full + 1])
-    loglik_final = loglik_old
-
-    converged || _warn_nonconvergence("estimate_xtprobit (:cre)", iterations, maxiter)
-
-    n_params = k_full + 1
-    vcov_full = _re_probit_vcov(theta, y, X_c, groups, unique_groups, group_obs,
-                                nodes, weights, cov_type)
-    vcov_mat = vcov_full[1:k_full, 1:k_full]
-
-    # Fitted probabilities
-    d = Normal(zero(T), one(T))
-    fitted = zeros(T, n)
-    n_quad = length(nodes)
-    for g in unique_groups
-        idx = group_obs[g]
-        X_g = X_c[idx, :]
-        eta_g = X_g * beta
-        for (j, i) in enumerate(idx)
-            p = zero(T)
-            for q in 1:n_quad
-                alpha = sqrt(T(2)) * sigma_u * T(nodes[q])
-                wq = T(weights[q]) / sqrt(T(pi))
-                p += wq * T(cdf(d, eta_g[j] + alpha))
-            end
-            fitted[i] = p
-        end
-    end
-
-    p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
-    loglik_null = T(n) * (p_bar * log(p_bar) + (one(T) - p_bar) * log(one(T) - p_bar))
-
-    pseudo_r2 = one(T) - loglik_final / loglik_null
-    aic_val = -2 * loglik_final + 2 * T(n_params)
-    bic_val = -2 * loglik_final + log(T(n)) * T(n_params)
-
-    rho = sigma_u^2 / (sigma_u^2 + one(T))
-
-    PanelProbitModel{T}(
-        beta, vcov_mat, y, X_c, fitted,
-        loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
-        sigma_u, rho,
-        vn, :cre, cov_type, converged, iterations, n, N, pd, depvar_name
-    )
+    _xtprobit_re_core(pd, y, X_c, vn, :cre, groups, unique_groups, N, n,
+                      cov_type, maxiter, tol, n_quadrature, depvar_name)
 end

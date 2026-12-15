@@ -143,7 +143,11 @@ function test_ips(X::AbstractMatrix{T};
     T_obs < 20 && throw(ArgumentError(
         "Time dimension T=$T_obs too small; need at least 20 observations"))
     N < 2 && throw(ArgumentError("IPS needs at least N=2 panel units, got N=$N"))
-    mpx = isnothing(max_lags) ? nothing : max_lags
+    any(!isfinite, Xw) && throw(ArgumentError("IPS test does not allow NaN or Inf values"))
+    (lags === :auto || (lags isa Int && lags >= 0)) || throw(ArgumentError(
+        "lags must be :auto or a non-negative Int, got $lags"))
+    # Cap default :auto lag selection at 8 (the last tabulated IPS Table 3 lag)
+    mpx = isnothing(max_lags) ? min(8, floor(Int, 12 * (T_obs / 100)^0.25)) : max_lags
 
     t_i = Vector{T}(undef, N)
     p_i = Vector{Int}(undef, N)
@@ -173,4 +177,5 @@ function test_ips(X::AbstractMatrix{T};
 end
 
 test_ips(X::AbstractMatrix; kwargs...) = test_ips(Float64.(X); kwargs...)
-test_ips(pd::PanelData; kwargs...) = test_ips(_panel_to_matrix(pd); kwargs...)
+test_ips(pd::PanelData; var=nothing, kwargs...) =
+    test_ips(_panel_to_matrix(pd; var=var); kwargs...)

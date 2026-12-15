@@ -49,11 +49,47 @@ using LinearAlgebra
         @test all(se3 .> 0)
     end
 
-    @testset "OLS SEs" begin
+    @testset "OLS SEs exact match to dummy OLS (RP-H1)" begin
         m4 = estimate_panel_reg(pd, :y, [:x1, :x2]; cov_type=:ols)
         se4 = stderror(m4)
         @test length(se4) == 2
         @test all(se4 .> 0)
+
+        # Short-T balanced FE (N=100, T=2): FE :ols SE must match explicit dummy OLS SE exactly!
+        rng = Random.Xoshiro(7101)
+        Ns, Ts = 100, 2; ns = Ns * Ts
+        ids_s = repeat(1:Ns, inner=Ts); ts_s = repeat(1:Ts, Ns)
+        xs = randn(rng, ns)
+        ys = repeat(randn(rng, Ns), inner=Ts) .+ 1.5 .* xs .+ 0.5 .* randn(rng, ns)
+        pd_s = xtset(DataFrame(id=ids_s, t=ts_s, x=xs, y=ys), :id, :t)
+        m_fe_ols = estimate_panel_reg(pd_s, :y, [:x]; model=:fe, cov_type=:ols)
+        D_s = [Float64(ids_s[i] == g) for i in 1:ns, g in 1:Ns]
+        X_dum = hcat(xs, D_s)
+        b_dum = X_dum \ ys
+        r_dum = ys .- X_dum * b_dum
+        s2_dum = dot(r_dum, r_dum) / (ns - Ns - 1)
+        se_dum = sqrt(s2_dum * inv(X_dum' * X_dum)[1, 1])
+        @test coef(m_fe_ols)[1] ≈ b_dum[1] atol=1e-10
+        @test stderror(m_fe_ols)[1] ≈ se_dum rtol=1e-10
+        # M-9: classical OLS F-test p-value uses dof_residual(m), not N - 1
+        @test m_fe_ols.f_pval ≈ ccdf(FDist(1, dof_residual(m_fe_ols)), m_fe_ols.f_stat) rtol=1e-10
+    end
+
+    @testset "Two-way cluster collision-free on time_ids <= 0 & PSD (M-2)" begin
+        rng = Random.Xoshiro(7102)
+        N2, T2 = 15, 10; n2 = N2 * T2
+        ids2 = repeat(1:N2, inner=T2)
+        x1_2 = randn(rng, n2); x2_2 = randn(rng, n2)
+        y_2 = repeat(randn(rng, N2), inner=T2) .+ 1.2 .* x1_2 .- 0.7 .* x2_2 .+ 0.5 .* randn(rng, n2)
+        pd_pos = xtset(DataFrame(id=ids2, t=repeat(1:T2, N2), x1=x1_2, x2=x2_2, y=y_2), :id, :t)
+        pd_z   = xtset(DataFrame(id=ids2, t=repeat(0:(T2 - 1), N2), x1=x1_2, x2=x2_2, y=y_2), :id, :t)
+        pd_neg = xtset(DataFrame(id=ids2, t=repeat(-5:(T2 - 6), N2), x1=x1_2, x2=x2_2, y=y_2), :id, :t)
+        m_pos = estimate_panel_reg(pd_pos, :y, [:x1, :x2]; cov_type=:twoway)
+        m_z   = estimate_panel_reg(pd_z,   :y, [:x1, :x2]; cov_type=:twoway)
+        m_neg = estimate_panel_reg(pd_neg, :y, [:x1, :x2]; cov_type=:twoway)
+        @test vcov(m_z) ≈ vcov(m_pos) atol=1e-12
+        @test vcov(m_neg) ≈ vcov(m_pos) atol=1e-12
+        @test minimum(eigvals(Symmetric((vcov(m_pos) .+ vcov(m_pos)') ./ 2))) >= -1e-12
     end
 
     @testset "Cluster vs classical SEs differ" begin
@@ -143,6 +179,21 @@ end
         @test abs(coef(m)[2] - (-1.0)) < 0.15
         @test m.twoway == true
         @test m.r2_within > 0.8
+
+        # RP-H2: TWFE stored residuals exclude large common time effects gamma_t (no spurious Pesaran CD!)
+        rng = Random.Xoshiro(7103)
+        N_tw, T_tw = 40, 20; n_tw = N_tw * T_tw
+        ids_tw = repeat(1:N_tw, inner=T_tw); ts_tw = repeat(1:T_tw, N_tw)
+        x_tw = randn(rng, n_tw)
+        alpha_tw = repeat(randn(rng, N_tw), inner=T_tw)
+        gamma_tw = repeat(5.0 .* randn(rng, T_tw), N_tw)
+        e_tw = 0.5 .* randn(rng, n_tw)
+        y_tw = alpha_tw .+ gamma_tw .+ 1.5 .* x_tw .+ e_tw
+        pd_tw = xtset(DataFrame(id=ids_tw, t=ts_tw, x=x_tw, y=y_tw), :id, :t)
+        m_tw2 = estimate_panel_reg(pd_tw, :y, [:x]; model=:fe, twoway=true)
+        # Residual norm is O(sqrt(n_tw)*0.5) ≈ 14, NOT inflated by ||gamma_tw|| ≈ 140
+        @test norm(residuals(m_tw2)) < 25.0
+        @test test_pesaran_cd(m_tw2).pvalue > 0.05
     end
 
     @testset "StatsAPI interface" begin
@@ -232,6 +283,10 @@ end
         @test_throws ArgumentError estimate_panel_reg(pd, :y, [:x1]; cov_type=:invalid)
         @test_throws ArgumentError estimate_panel_reg(pd, :nonexistent, [:x1])
         @test_throws ArgumentError estimate_panel_reg(pd, :y, [:nonexistent])
+        # M-8: twoway=true rejected cleanly for non-:fe estimators
+        for mdl in (:re, :fd, :between, :cre)
+            @test_throws ArgumentError estimate_panel_reg(pd, :y, [:x1]; model=mdl, twoway=true)
+        end
     end
 end
 
@@ -260,6 +315,38 @@ end
         @test length(coef(m)) == 2
         @test nobs(m) == n
         @test m.n_groups == N_g
+        @test r2(m) == m.r2_overall
+    end
+
+    @testset "Unbalanced RE & CRE quasi-demeaned constant (1 - theta_i) (RP-C1)" begin
+        # Exact RP-C1 reproduction: unbalanced panel (half T=2, half T=20), alpha=100, E[x]=5
+        rng = Random.Xoshiro(7104)
+        ids_u = Int[]; ts_u = Int[]; xu = Float64[]; yu = Float64[]
+        for i in 1:200
+            Ti = i <= 100 ? 2 : 20
+            ai = 100.0 + 2.0 * randn(rng)
+            for t in 1:Ti
+                xi = 5.0 + randn(rng)
+                push!(ids_u, i); push!(ts_u, t); push!(xu, xi)
+                push!(yu, ai + 1.0 * xi + randn(rng))
+            end
+        end
+        pd_u = xtset(DataFrame(id=ids_u, t=ts_u, x=xu, y=yu), :id, :t)
+        m_fe_u = estimate_panel_reg(pd_u, :y, [:x]; model=:fe)
+        m_re_u = estimate_panel_reg(pd_u, :y, [:x]; model=:re)
+        m_cre_u = estimate_panel_reg(pd_u, :y, [:x]; model=:cre)
+        # Old untransformed `1` biased RE to ~1.328; exact (1 - θ_i) recovers 1.0 accurately!
+        @test abs(coef(m_fe_u)[1] - 1.0) < 0.08
+        @test abs(coef(m_re_u)[1] - 1.0) < 0.08
+        @test abs(coef(m_cre_u)[1] - coef(m_fe_u)[1]) < 0.05
+
+        # Balanced RE with large intercept alpha=10: residuals must have mean ≈ 0 (NOT ~9.83!)
+        Nb, Tb = 50, 10; nb = Nb * Tb
+        xb = randn(rng, nb)
+        yb = 10.0 .+ repeat(2.0 .* randn(rng, Nb), inner=Tb) .+ 1.5 .* xb .+ randn(rng, nb)
+        pd_b = xtset(DataFrame(id=repeat(1:Nb, inner=Tb), t=repeat(1:Tb, Nb), x=xb, y=yb), :id, :t)
+        m_re_b = estimate_panel_reg(pd_b, :y, [:x]; model=:re)
+        @test abs(mean(residuals(m_re_b))) < 0.8
     end
 
     @testset "Variance components" begin
@@ -432,9 +519,12 @@ end
 
         df = DataFrame(id=ids, t=ts, x1=x1, y=y)
         pd = xtset(df, :id, :t)
-        m = estimate_panel_reg(pd, :y, [:x1]; model=:between)
+        m = estimate_panel_reg(pd, :y, [:x1]; model=:between, cov_type=:ols)
 
         @test m.r2_between > 0.5
+        # M-9: r2(m_between) must return r2_between (NOT 0.0 from r2_within!)
+        @test r2(m) == m.r2_between
+        @test r2(m) > 0.5
     end
 
     @testset "Display output" begin
@@ -540,117 +630,11 @@ end
         output = String(take!(io))
         @test occursin("Correlated RE", output)
         @test occursin("x1_mean", output)
+        @test r2(m) == m.r2_overall
     end
 end
 
-@testset "estimate_panel_reg -- Arellano-Bond" begin
-    rng = Random.Xoshiro(9001)
-    N_g = 100; T_p = 20; n = N_g * T_p
-
-    ids = repeat(1:N_g, inner=T_p)
-    ts = repeat(1:T_p, N_g)
-
-    # Dynamic panel DGP: y_t = 0.3*y_{t-1} + 0.5*x_t + alpha_i + error
-    alpha = repeat(randn(rng, N_g) .* 0.5, inner=T_p)
-    x = randn(rng, n)
-    y = zeros(n)
-    for g in 1:N_g
-        base = (g - 1) * T_p
-        y[base + 1] = alpha[base + 1] + 0.5 * x[base + 1] + 0.3 * randn(rng)
-        for t in 2:T_p
-            y[base + t] = 0.3 * y[base + t - 1] + 0.5 * x[base + t] + alpha[base + t] + 0.3 * randn(rng)
-        end
-    end
-
-    df = DataFrame(id=ids, t=ts, x=x, y=y)
-    pd = xtset(df, :id, :t)
-
-    m = estimate_panel_reg(pd, :y, [:x]; model=:ab)
-    @test m isa PanelRegModel{Float64}
-    @test m.method == :ab
-    @test length(coef(m)) >= 2  # L.y + x
-    @test length(m.varnames) >= 2
-    @test m.varnames[1] == "L.y"
-    @test m.varnames[2] == "x"
-    # Coefficients should be near DGP (0.3, 0.5)
-    @test abs(coef(m)[1] - 0.3) < 0.15
-    @test abs(coef(m)[2] - 0.5) < 0.15
-
-    # (T083) Full GMM coefficient covariance (was diagonal-only)
-    V = vcov(m)
-    @test size(V) == (length(coef(m)), length(coef(m)))
-    @test isapprox(V, V')                                  # symmetric
-    @test isapprox(diag(V), stderror(m) .^ 2)              # SEs unchanged (diagonal)
-    @test any(abs.(V - Diagonal(diag(V))) .> 0)            # off-diagonals nonzero — the fix
-    # joint Wald now uses the off-diagonals ⇒ differs from the diagonal-only version
-    W_full = coef(m)' * inv(V) * coef(m)
-    W_diag = sum(coef(m) .^ 2 ./ diag(V))
-    @test !isapprox(W_full, W_diag; rtol=1e-6)
-
-    # (T083) Arellano-Bond serial-correlation diagnostics: reject AR(1), not AR(2)
-    d = m.dynamic_diagnostics
-    @test d !== nothing
-    @test d.ar1_p < 0.05          # FD of iid error is MA(1) ⇒ negative AR(1) ⇒ reject
-    @test abs(d.ar1) > 2
-    @test d.ar2_p > 0.05          # zero lag-2 autocovariance ⇒ do NOT reject
-    @test abs(d.ar2) < 2.5
-    ar2 = test_arellano_bond_ar(m; order=2)
-    @test ar2.statistic == d.ar2 && ar2.pvalue == d.ar2_p
-    @test test_arellano_bond_ar(m; order=1).statistic == d.ar1
-
-    # (T083) Hansen J overidentification
-    @test d.hansen_df == d.n_instruments - length(coef(m))
-    @test d.hansen_df > 0
-    @test 0 <= d.hansen_p <= 1
-    @test d.hansen_p > 0.01       # valid instruments in this correctly-specified DGP
-
-    # (T083) report surfaces the diagnostics
-    io = IOBuffer(); show(io, m); s = String(take!(io))
-    @test occursin("AR(2)", s)
-    @test occursin("Hansen", s)
-end
-
-@testset "estimate_panel_reg -- Blundell-Bond" begin
-    rng = Random.Xoshiro(9002)
-    N_g = 100; T_p = 20; n = N_g * T_p
-
-    ids = repeat(1:N_g, inner=T_p)
-    ts = repeat(1:T_p, N_g)
-
-    alpha = repeat(randn(rng, N_g) .* 0.5, inner=T_p)
-    x = randn(rng, n)
-    y = zeros(n)
-    for g in 1:N_g
-        base = (g - 1) * T_p
-        y[base + 1] = alpha[base + 1] + 0.5 * x[base + 1] + 0.3 * randn(rng)
-        for t in 2:T_p
-            y[base + t] = 0.3 * y[base + t - 1] + 0.5 * x[base + t] + alpha[base + t] + 0.3 * randn(rng)
-        end
-    end
-
-    df = DataFrame(id=ids, t=ts, x=x, y=y)
-    pd = xtset(df, :id, :t)
-
-    m = estimate_panel_reg(pd, :y, [:x]; model=:bb)
-    @test m isa PanelRegModel{Float64}
-    @test m.method == :bb
-    @test length(coef(m)) >= 2
-    @test m.varnames[1] == "L.y"
-    @test m.varnames[2] == "x"
-    # Coefficients should be near DGP (0.3, 0.5)
-    @test abs(coef(m)[1] - 0.3) < 0.15
-    @test abs(coef(m)[2] - 0.5) < 0.15
-
-    # (T083) full vcov + diagnostics also populated for Blundell-Bond
-    V = vcov(m)
-    @test size(V) == (length(coef(m)), length(coef(m)))
-    @test any(abs.(V - Diagonal(diag(V))) .> 0)
-    d = m.dynamic_diagnostics
-    @test d !== nothing
-    @test d.ar1_p < 0.05
-    @test d.ar2_p > 0.05
-    @test d.hansen_df == d.n_instruments - length(coef(m))
-end
+# (Dynamic Panel GMM tests for :ab / :bb live in test_panel_dynamic_gmm.jl)
 
 # =============================================================================
 # T089 (#188): M-33 absorbed-FE cluster dof, M-35 between cov_type warning

@@ -271,6 +271,108 @@ end
     end
 
     # -------------------------------------------------------------------------
+    @testset "Prais-Winsten FE/RE/CRE exact GLS FE annihilation (RP-C3)" begin
+        rng = Xoshiro(7301)
+        N, Tobs, rho_true = 200, 5, 0.8
+        ids = repeat(1:N, inner=Tobs); ts = repeat(1:Tobs, N)
+        alpha = repeat(5.0 .* randn(rng, N), inner=Tobs)
+        # x strongly correlated with alpha_i (valid FE DGP!)
+        x = alpha .+ randn(rng, N * Tobs)
+        u = zeros(N * Tobs)
+        for i in 1:N
+            e = randn(rng, Tobs); off = (i - 1) * Tobs
+            u[off + 1] = e[1] / sqrt(1 - rho_true^2)
+            for t in 2:Tobs
+                u[off + t] = rho_true * u[off + t - 1] + e[t]
+            end
+        end
+        y = alpha .+ 1.0 .* x .+ u
+        pd = xtset(DataFrame(id=ids, t=ts, x=x, y=y), :id, :t)
+
+        m_fe = estimate_panel_reg(pd, :y, [:x]; model=:fe)
+        m_pw_fe = estimate_panel_reg(pd, :y, [:x]; model=:fe, ar1=:common)
+        # Unbiased recovery (old unweighted demeaning produced ~1.15 biased slope!)
+        @test abs(coef(m_fe)[1] - 1.0) < 0.06
+        @test abs(coef(m_pw_fe)[1] - 1.0) < 0.06
+
+        # Exact equivalence to explicit GLS dummy OLS on transformed (y_pw, X_pw, d_pw_dummies)
+        ug = sort(unique(ids))
+        r_hat = m_pw_fe.ar1_rho
+        # Recompute PW-transformed y, X and entity-FE weight vector d_pw using exact r_hat
+        y_pw = similar(y); X_pw = reshape(copy(x), :, 1); d_pw = zeros(N * Tobs)
+        w1 = sqrt(1 - r_hat^2)
+        for i in 1:N
+            off = (i - 1) * Tobs
+            y_pw[off + 1] = w1 * y[off + 1]; X_pw[off + 1, 1] = w1 * x[off + 1]; d_pw[off + 1] = w1
+            for t in 2:Tobs
+                y_pw[off + t] = y[off + t] - r_hat * y[off + t - 1]
+                X_pw[off + t, 1] = x[off + t] - r_hat * x[off + t - 1]
+                d_pw[off + t] = 1 - r_hat
+            end
+        end
+        D_pw = zeros(N * Tobs, N)
+        for i in 1:N
+            off = (i - 1) * Tobs
+            D_pw[(off + 1):(off + Tobs), i] .= d_pw[(off + 1):(off + Tobs)]
+        end
+        b_gls_dum = (hcat(X_pw, D_pw) \ y_pw)[1]
+        @test coef(m_pw_fe)[1] ≈ b_gls_dum atol=1e-10
+
+        # Prais-Winsten CRE (Mundlak) and TWFE also eliminate correlated entity effects
+        m_pw_cre = estimate_panel_reg(pd, :y, [:x]; model=:cre, ar1=:common)
+        @test abs(coef(m_pw_cre)[1] - 1.0) < 0.06
+        m_pw_tw = estimate_panel_reg(pd, :y, [:x]; model=:fe, twoway=true, ar1=:common)
+        @test abs(coef(m_pw_tw)[1] - 1.0) < 0.06
+        # Prais-Winsten RE with exogenous x & large intercept
+        x_ex = 5.0 .+ randn(rng, N * Tobs)
+        y_re = 50.0 .+ alpha .+ 1.0 .* x_ex .+ u
+        pd_re = xtset(DataFrame(id=ids, t=ts, x=x_ex, y=y_re), :id, :t)
+        m_pw_re = estimate_panel_reg(pd_re, :y, [:x]; model=:re, ar1=:common)
+        @test abs(coef(m_pw_re)[1] - 1.0) < 0.06
+    end
+
+    # -------------------------------------------------------------------------
+    @testset "Driscoll-Kraay calendar-gap HAC & pairwise PCSE PSD (M-12)" begin
+        # Calendar gap: t in [1,2,3,10,11,12] — lag 1 must NOT pair t=3 with t=10
+        rng = Xoshiro(7302)
+        N = 10
+        t_vals = [1, 2, 3, 10, 11, 12]
+        Tp = length(t_vals); n = N * Tp
+        groups = repeat(1:N, inner=Tp)
+        time_ids = repeat(t_vals, N)
+        X = randn(rng, n, 2)
+        resid = randn(rng, n)
+        XtXinv = inv(X' * X)
+        V_dk = MEM._panel_driscoll_kraay_vcov(X, resid, XtXinv, time_ids; bandwidth=1)
+
+        # Manual calendar-time lag-1 Bartlett sandwich
+        H_map = Dict{Int,Vector{Float64}}()
+        for t in t_vals
+            idx = findall(==(t), time_ids)
+            H_map[t] = X[idx, :]' * resid[idx]
+        end
+        S_ref = zeros(2, 2)
+        for t in t_vals
+            S_ref .+= H_map[t] * H_map[t]'
+            if haskey(H_map, t - 1)
+                G1 = H_map[t] * H_map[t - 1]'
+                S_ref .+= 0.5 .* (G1 .+ G1')
+            end
+        end
+        @test V_dk ≈ XtXinv * S_ref * XtXinv atol=1e-12
+
+        # Pairwise PCSE PSD guarantee on unbalanced 3-unit panel with non-PSD raw pairwise correlations
+        g3 = [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]
+        t3 = [1, 2, 3, 4, 1, 2, 5, 6, 3, 4, 5, 6]
+        # Construct residuals giving pairwise correlations ~ (+1, +1, -1) across pairs -> non-PSD raw Σ
+        r3 = Float64[1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0, -1.0, 1.0]
+        X3 = randn(rng, 12, 2)
+        V3 = MEM._panel_pcse_vcov(X3, r3, inv(X3' * X3), g3, t3; unbalanced=:pairwise)
+        @test all(isfinite, V3)
+        @test minimum(eigvals(Symmetric((V3 .+ V3') ./ 2))) >= -1e-12
+    end
+
+    # -------------------------------------------------------------------------
     @testset "refs() renders for PanelRegModel (includes PCSE/PW keys)" begin
         io = IOBuffer()
         refs(io, :PanelRegModel; format=:text)

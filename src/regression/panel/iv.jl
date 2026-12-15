@@ -28,13 +28,13 @@ On EC2SLS / Hausman-Taylor instrument sets this is a heuristic (`n_incl` counts 
 included columns; the transformed sets are not cleanly partitioned).
 """
 function _panel_first_stage_f(X_endog::Matrix{T}, Z::Matrix{T};
-                              n_incl::Int=0) where {T<:AbstractFloat}
+                              n_incl::Int=0, df_absorb::Int=0) where {T<:AbstractFloat}
     n, m = size(Z)
     k_endog = size(X_endog, 2)
     k_endog == 0 && return T(Inf)
     n_incl = clamp(n_incl, 0, m - 1)
     q = m - n_incl
-    df2 = n - m
+    df2 = n - m - df_absorb
     (q <= 0 || df2 <= 0) && return T(NaN)
 
     ZtZinv = robust_inv(Z' * Z)
@@ -128,7 +128,9 @@ statistic is out of scope: `:twoway`/`:driscoll_kraay` reuse the entity-cluster 
 """
 function _panel_sargan_test(resid::Vector{T}, Z::Matrix{T},
                             k_regressors::Int, cov_type::Symbol,
-                            groups::AbstractVector{Int}) where {T<:AbstractFloat}
+                            groups::AbstractVector{Int};
+                            y::Union{Nothing,Vector{T}}=nothing,
+                            X::Union{Nothing,Matrix{T}}=nothing) where {T<:AbstractFloat}
     n, m = size(Z)
     dof_sargan = m - k_regressors
     dof_sargan <= 0 && return (nothing, nothing)
@@ -139,15 +141,27 @@ function _panel_sargan_test(resid::Vector{T}, Z::Matrix{T},
         sigma2 = max(dot(resid, resid) / T(n), T(1e-300))
         dot(resid, P_Z_e) / sigma2
     else
-        # Clustered-by-entity Hansen J (raw GMM weighting; no G/(G-1)·(n-1)/(n-k) factor).
-        g = Z' * resid
+        # Clustered-by-entity optimal 2-step Hansen J (Hansen 1982; Baum-Schaffer-Stillman 2003):
+        # build cluster moment covariance S = Σ_g (Z_g' e_g)(Z_g' e_g)' from 2SLS residuals,
+        # re-estimate β_GMM2S = argmin_β (y - Xβ)' Z S^{-1} Z' (y - Xβ), and evaluate
+        # J(β_GMM2S) = g(β_GMM2S)' S^{-1} g(β_GMM2S) ~ χ²(m - k).
         S = zeros(T, m, m)
-        for g_id in unique(groups)
-            idx = findall(==(g_id), groups)
-            s_g = Z[idx, :]' * resid[idx]
+        gmap = _group_index_map(groups)
+        for idx in values(gmap)
+            s_g = @view(Z[idx, :])' * @view(resid[idx])
             S .+= s_g * s_g'
         end
-        dot(g, robust_inv(S) * g)
+        W = Matrix{T}(robust_inv(Hermitian((S + S') / 2)))
+        e_eval = if y !== nothing && X !== nothing
+            ZtX = Z' * X
+            Zty = Z' * y
+            beta_gmm = robust_inv(ZtX' * W * ZtX) * (ZtX' * (W * Zty))
+            y .- X * beta_gmm
+        else
+            resid
+        end
+        g = Z' * e_eval
+        dot(g, W * g)
     end
 
     j_pval = T(1 - cdf(Chisq(dof_sargan), max(j_stat, zero(T))))
@@ -210,16 +224,17 @@ function _estimate_fe_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     # 2SLS on demeaned data (no intercept)
     beta, XhXinv, resid_dm, _, X_hat = _tsls(y_dm, X_dm, Z_dm)
 
-    # First-stage F on demeaned endogenous
-    # Included exogenous lead the within-demeaned instrument set: W = X_exog columns.
-    first_stage_f = _panel_first_stage_f(X_endog_dm, Z_dm; n_incl=size(X_exog, 2))
+    # First-stage F on demeaned endogenous (subtract N absorbed entity FEs from df2, RP-H1)
+    first_stage_f = _panel_first_stage_f(X_endog_dm, Z_dm; n_incl=size(X_exog, 2),
+                                         df_absorb=length(unique_groups))
     endog_idx = collect(size(X_exog, 2)+1:k)
     # Within-demeaning estimates one mean per unit, so N unit effects are absorbed.
     cd_f, kp_f, sy_cv = _panel_weak_iv_diagnostics(X_dm, Z_dm, endog_idx; cov_type=cov_type,
                                                    df_absorb=length(unique_groups))
 
-    # Sargan test
-    sargan_s, sargan_p = _panel_sargan_test(resid_dm, Z_dm, k, cov_type, groups)
+    # Sargan / 2-step efficient clustered Hansen J test (RP-H8)
+    sargan_s, sargan_p = _panel_sargan_test(resid_dm, Z_dm, k, cov_type, groups;
+                                            y=y_dm, X=X_dm)
 
     # Fitted and residuals on original scale
     # Recover group effects: alpha_i = y_bar_i - x_bar_i' * beta
@@ -257,8 +272,9 @@ function _estimate_fe_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     total_var = sigma_u2 + sigma_e2
     rho = total_var > zero(T) ? sigma_u2 / total_var : zero(T)
 
-    # Covariance matrix — use projected X_hat for bread
-    vcov_mat = _panel_vcov(X_hat, resid_dm, XhXinv, groups, time_ids, cov_type)
+    # Covariance matrix — use projected X_hat for bread; subtract N absorbed FEs for :ols (RP-H1)
+    vcov_mat = _panel_vcov(X_hat, resid_dm, XhXinv, groups, time_ids, cov_type;
+                           n_absorbed_ols=N)
 
     # Variable names
     vn = vcat([String(v) for v in exog_names], [String(v) for v in endog_names])
@@ -372,8 +388,9 @@ function _estimate_fd_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     # transformed design does spend (the constant) is an explicit column, so df_absorb = 0.
     cd_f, kp_f, sy_cv = _panel_weak_iv_diagnostics(dX_c, dZ_c, endog_idx_fd; cov_type=cov_type)
 
-    # Sargan test
-    sargan_s, sargan_p = _panel_sargan_test(resid_fd, dZ_c, k_full, cov_type, dgroups)
+    # Sargan / 2-step efficient clustered Hansen J test (RP-H8)
+    sargan_s, sargan_p = _panel_sargan_test(resid_fd, dZ_c, k_full, cov_type, dgroups;
+                                            y=dy, X=dX_c)
 
     # Vcov — extract slope portion
     vcov_full = _panel_vcov(X_hat, resid_fd, XhXinv, dgroups, dtimes, cov_type)
@@ -423,25 +440,43 @@ function _estimate_re_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     Z_full = hcat(X_exog, Z_excl)
     k = size(X_full, 2)
 
-    # Step 1: Run FE-IV internally to get sigma_e^2
+    # Step 1: Run FE-IV internally on time-varying columns to get sigma_e^2
+    # (filtering out zero-within-variance columns so time-invariant controls are supported)
     y_dm, y_gm = _within_demean(y, groups, unique_groups)
     X_dm, X_gm = _within_demean_matrix(X_full, groups, unique_groups)
-    Z_dm, _ = _within_demean_matrix(Z_full, groups, unique_groups)
-    X_endog_dm, _ = _within_demean_matrix(X_endog, groups, unique_groups)
-    _check_iv_rank(X_dm[:, 1:size(X_exog, 2)], X_endog_dm, Z_dm; caller="estimate_xtiv")
-
-    beta_fe, _, resid_fe, _, _ = _tsls(y_dm, X_dm, Z_dm)
+    Z_dm, Z_gm = _within_demean_matrix(Z_full, groups, unique_groups)
+    tv_x = [p for p in 1:k if norm(@view X_dm[:, p]) > T(1e-12) * max(norm(@view X_full[:, p]), one(T))]
+    tv_z = [p for p in 1:size(Z_full, 2) if norm(@view Z_dm[:, p]) > T(1e-12) * max(norm(@view Z_full[:, p]), one(T))]
+    if !isempty(tv_x) && length(tv_z) >= length(tv_x)
+        _, _, resid_fe, _, _ = _tsls(y_dm, X_dm[:, tv_x], Z_dm[:, tv_z])
+        dof_fe = max(n - N - length(tv_x), 1)
+    else
+        resid_fe = y_dm
+        dof_fe = max(n - N, 1)
+    end
     ssr_fe = dot(resid_fe, resid_fe)
-    dof_fe = max(n - N - k, 1)
     sigma_e2 = ssr_fe / T(dof_fe)
 
-    # Step 2: Between regression for sigma_between^2
-    _, sigma2_between, _, _, _, _, _ = _between_regression(y, X_full, groups, unique_groups)
+    # Step 2: Consistent Between-2SLS for sigma_between^2 (Baltagi 1981 / 2021 §7.1.2, RP-H8)
+    gmap = _group_index_map(groups)
+    y_bar_n = zeros(T, N)
+    X_bar_n = zeros(T, N, k)
+    Z_bar_n = zeros(T, N, size(Z_full, 2))
+    for (j, g) in enumerate(unique_groups)
+        idx = gmap[g]
+        y_bar_n[j] = mean(@view y[idx])
+        X_bar_n[j, :] .= vec(mean(@view(X_full[idx, :]); dims=1))
+        Z_bar_n[j, :] .= vec(mean(@view(Z_full[idx, :]); dims=1))
+    end
+    X_b_c = hcat(ones(T, N), X_bar_n)
+    Z_b_c = hcat(ones(T, N), Z_bar_n)
+    _, _, resid_b, _, _ = _tsls(y_bar_n, X_b_c, Z_b_c)
+    sigma2_between = dot(resid_b, resid_b) / T(max(N - k - 1, 1))
 
     # Step 3: Swamy-Arora variance components
     T_i = zeros(T, N)
     for (j, g) in enumerate(unique_groups)
-        T_i[j] = T(count(==(g), groups))
+        T_i[j] = T(length(gmap[g]))
     end
     T_bar_harmonic = T(N) / sum(one(T) ./ T_i)
     sigma_u2 = max(sigma2_between - sigma_e2 / T_bar_harmonic, zero(T))
@@ -455,76 +490,60 @@ function _estimate_re_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
         end
     end
 
-    # Step 5: Quasi-demean y, X, Z
+    # Step 5: Quasi-demean y, X, Z, AND intercept column c_qd = (1 - θ_i) (RP-C1)
     y_qd = copy(y)
     X_qd = copy(X_full)
     Z_qd = copy(Z_full)
+    c_qd = Vector{T}(undef, n)
+    Z_bar_qd_full = zeros(T, n, size(Z_full, 2))
     for (j, g) in enumerate(unique_groups)
-        idx = findall(==(g), groups)
+        idx = gmap[g]
         th = theta_vec[j]
+        one_m_th = one(T) - th
         ym = y_gm[g]
         xm = X_gm[g]
-        # Z group means
-        z_idx_g = findall(==(g), groups)
-        zm = vec(mean(@view(Z_full[z_idx_g, :]); dims=1))
+        zm = Z_gm[g]
         for i in idx
+            c_qd[i] = one_m_th
             y_qd[i] = y[i] - th * ym
             for p in 1:k
                 X_qd[i, p] = X_full[i, p] - th * xm[p]
             end
             for p in 1:size(Z_full, 2)
                 Z_qd[i, p] = Z_full[i, p] - th * zm[p]
+                Z_bar_qd_full[i, p] = one_m_th * zm[p]
             end
         end
     end
 
-    # EC2SLS instruments: [Z_qd, Z_bar_i] (within + between)
-    # Compute Z_bar expanded to all obs
-    Z_bar = zeros(T, n, size(Z_full, 2))
-    for (j, g) in enumerate(unique_groups)
-        idx = findall(==(g), groups)
-        zm = vec(mean(@view(Z_full[idx, :]); dims=1))
-        for i in idx
-            Z_bar[i, :] .= zm
-        end
-    end
-    Z_ec2sls = hcat(Z_qd, Z_bar)
-
-    # Add intercept
-    X_qd_c = hcat(ones(T, n), X_qd)
-    Z_ec2sls_c = hcat(ones(T, n), Z_ec2sls)
+    # EC2SLS instruments: [c_qd, Z_qd, Z_bar_qd_tv] (only time-varying Z cols added as
+    # between instruments so time-invariant columns are never duplicated/collinear)
+    Z_ec2sls_c = isempty(tv_z) ? hcat(c_qd, Z_qd) : hcat(c_qd, Z_qd, Z_bar_qd_full[:, tv_z])
+    X_qd_c = hcat(c_qd, X_qd)
     k_full = k + 1
+
+    # Strict rank condition check in transformed EC2SLS space (#980)
+    k_exog = size(X_exog, 2)
+    _check_iv_rank(X_qd_c[:, 1:(1 + k_exog)], X_qd_c[:, (2 + k_exog):k_full], Z_ec2sls_c;
+                   caller="estimate_xtiv")
 
     # 2SLS
     beta_full, XhXinv, resid_qd, _, X_hat = _tsls(y_qd, X_qd_c, Z_ec2sls_c)
     beta = beta_full[2:end]
 
-    # Original-scale residuals
+    # Original-scale residuals (beta_full[1] is directly α̂ on original scale!)
     fitted_full = X_full * beta .+ beta_full[1]
     resid_full = y .- fitted_full
 
     # First-stage F on quasi-demeaned endogenous
-    X_endog_qd = copy(X_endog)
-    for (j, g) in enumerate(unique_groups)
-        idx = findall(==(g), groups)
-        th = theta_vec[j]
-        endog_gm = vec(mean(@view(X_endog[idx, :]); dims=1))
-        for i in idx
-            for p in 1:size(X_endog, 2)
-                X_endog_qd[i, p] = X_endog[i, p] - th * endog_gm[p]
-            end
-        end
-    end
-    # EC2SLS Z_ec2sls_c = [intercept, quasi-demeaned(X_exog,Z_excl), between(...)]; the leading
-    # 1 + #X_exog columns are the (quasi-demeaned) included exogenous — heuristic partial-F.
-    first_stage_f = _panel_first_stage_f(X_endog_qd, Z_ec2sls_c; n_incl=1 + size(X_exog, 2))
-    endog_idx_re = collect(2 + size(X_exog, 2):size(X_qd_c, 2))
-    # Quasi-demeaning keeps the constant in the design and estimates no unit effects, so no
-    # degrees of freedom are hidden from the F denominator.
+    X_endog_qd = X_qd[:, (k_exog + 1):k]
+    first_stage_f = _panel_first_stage_f(X_endog_qd, Z_ec2sls_c; n_incl=1 + k_exog)
+    endog_idx_re = collect((2 + k_exog):k_full)
     cd_f, kp_f, sy_cv = _panel_weak_iv_diagnostics(X_qd_c, Z_ec2sls_c, endog_idx_re; cov_type=cov_type)
 
-    # Sargan test
-    sargan_s, sargan_p = _panel_sargan_test(resid_qd, Z_ec2sls_c, k_full, cov_type, groups)
+    # Sargan / 2-step efficient clustered Hansen J test (RP-H8)
+    sargan_s, sargan_p = _panel_sargan_test(resid_qd, Z_ec2sls_c, k_full, cov_type, groups;
+                                            y=y_qd, X=X_qd_c)
 
     # R-squared
     r2_within, r2_between, r2_overall = _panel_r2(y, fitted_full, groups, unique_groups)
@@ -603,10 +622,27 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
     end
     T_bar_harmonic = T(N) / sum(one(T) ./ T_i)
 
+    # Validate time-invariance of X_ti within every group (M-7)
+    gmap = _group_index_map(groups)
+    if k_ti > 0
+        ti_all_names = vcat(ti_exog_names, ti_endog_names)
+        for p in 1:k_ti
+            col_scale = max(maximum(abs, @view X_ti[:, p]), one(T))
+            for g in unique_groups
+                idx = gmap[g]
+                c_lo, c_hi = extrema(@view X_ti[idx, p])
+                if (c_hi - c_lo) > T(1e-6) * col_scale
+                    throw(ArgumentError(
+                        "Hausman-Taylor: variable :$(ti_all_names[p]) is not time-invariant within group $g (spread=$(c_hi - c_lo))."))
+                end
+            end
+        end
+    end
+
     # Group mean residuals from the within estimator
     d_bar = zeros(T, N)
     for (j, g) in enumerate(unique_groups)
-        idx = findall(==(g), groups)
+        idx = gmap[g]
         d_bar[j] = mean(@view y[idx]) - dot(vec(mean(@view(X_tv[idx, :]); dims=1)), delta_w)
     end
 
@@ -616,9 +652,13 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
     X_ti_bar = zeros(T, N, k_ti)
     X_tv_exog_bar = zeros(T, N, k_tv_exog)
     for (j, g) in enumerate(unique_groups)
-        idx = findall(==(g), groups)
-        X_ti_bar[j, :] .= X_ti[idx[1], :]  # time-invariant, same for all obs in group
-        X_tv_exog_bar[j, :] .= vec(mean(@view(X_tv_exog[idx, :]); dims=1))
+        idx = gmap[g]
+        if k_ti > 0
+            X_ti_bar[j, :] .= vec(mean(@view(X_ti[idx, :]); dims=1))
+        end
+        if k_tv_exog > 0
+            X_tv_exog_bar[j, :] .= vec(mean(@view(X_tv_exog[idx, :]); dims=1))
+        end
     end
 
     X_b = hcat(ones(T, N), X_ti_bar)
@@ -691,20 +731,23 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
     end
 
     Z_ht_qd = copy(Z_ht)
+    c_qd = Vector{T}(undef, n)
     for (j, g) in enumerate(unique_groups)
-        idx = findall(==(g), groups)
+        idx = gmap[g]
         th = theta_vec[j]
+        one_m_th = one(T) - th
         zm = Z_ht_gm[g]
         for i in idx
+            c_qd[i] = one_m_th
             for p in 1:size(Z_ht, 2)
                 Z_ht_qd[i, p] = Z_ht[i, p] - th * zm[p]
             end
         end
     end
 
-    # Add intercept
-    X_qd_c = hcat(ones(T, n), X_full_qd)
-    Z_qd_c = hcat(ones(T, n), Z_ht_qd)
+    # Add quasi-demeaned intercept (1 - θ_i) (RP-C1)
+    X_qd_c = hcat(c_qd, X_full_qd)
+    Z_qd_c = hcat(c_qd, Z_ht_qd)
     k_full = k + 1
 
     # Strict rank condition check (#980)
@@ -742,8 +785,9 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
     # As for RE: quasi-demeaning retains the constant and absorbs no unit effects.
     cd_f, kp_f, sy_cv = _panel_weak_iv_diagnostics(X_qd_c, Z_qd_c, endog_idx_ht; cov_type=cov_type)
 
-    # Sargan test
-    sargan_s, sargan_p = _panel_sargan_test(resid_qd, Z_qd_c, k_full, cov_type, groups)
+    # Sargan / 2-step efficient clustered Hansen J test (RP-H8)
+    sargan_s, sargan_p = _panel_sargan_test(resid_qd, Z_qd_c, k_full, cov_type, groups;
+                                            y=y_qd, X=X_qd_c)
 
     # R-squared
     r2_within, r2_between, r2_overall = _panel_r2(y, fitted_full, groups, unique_groups)
@@ -856,6 +900,8 @@ function estimate_panel_iv(pd::PanelData{T}, depvar::Union{Symbol,AbstractString
     end
 
     if model == :hausman_taylor
+        length(exog_syms) >= length(ti_endog_syms) || throw(ArgumentError(
+            "Hausman-Taylor order condition violated: need at least as many time-varying exogenous variables (k1=$(length(exog_syms))) as time-invariant endogenous variables (g2=$(length(ti_endog_syms)))."))
         needed_cols = Int[_resolve_col(dep_sym)]
         for list in (exog_syms, endog_syms, ti_exog_syms, ti_endog_syms), v in list
             push!(needed_cols, _resolve_col(v))

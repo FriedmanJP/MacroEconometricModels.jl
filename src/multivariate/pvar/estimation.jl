@@ -109,7 +109,8 @@ function estimate_pvar(d::PanelData{T}, p::Int;
     m_dim = length(dep_idx)
     n_predet = length(predet_idx)
     n_exog = length(exog_idx)
-    K = m_dim * p + n_predet + n_exog  # regressors per equation (no constant for FD/FOD GMM)
+    has_sys_const = system_instruments && system_constant
+    K = m_dim * p + n_predet + n_exog + (has_sys_const ? 1 : 0)
 
     method = system_instruments ? :system_gmm : :fd_gmm
 
@@ -137,22 +138,22 @@ function estimate_pvar(d::PanelData{T}, p::Int;
         push!(obs_counts, size(Y_g, 1))
     end
 
-    # Build per-group transformed data and instruments
+    # Build per-group transformed data and separate instrument blocks (aligned across groups below)
     group_Y_trans = Vector{Matrix{T}}(undef, N)
     group_X_trans = Vector{Matrix{T}}(undef, N)
-    group_Z = Vector{Matrix{T}}(undef, N)
-    group_Y_sys = system_instruments ? Vector{Matrix{T}}(undef, N) : Matrix{T}[]
-    group_X_sys = system_instruments ? Vector{Matrix{T}}(undef, N) : Matrix{T}[]
+    group_T_fd = Vector{Int}(undef, N)
+    Z_fd_endo = Vector{Matrix{T}}(undef, N)
+    Z_fd_predet = n_predet > 0 ? Vector{Matrix{T}}(undef, N) : Matrix{T}[]
+    Z_fd_exog = n_exog > 0 ? Vector{Matrix{T}}(undef, N) : Matrix{T}[]
+    Z_lev_list = system_instruments ? Vector{Matrix{T}}(undef, N) : Matrix{T}[]
 
     for g in 1:N
         Y_g = group_Y_levels[g]
-        Ti = size(Y_g, 1)
 
         # Build level response and lagged regressors
         Y_eff, X_lag = _panel_lag_levels(Y_g, p)
-        T_eff = size(Y_eff, 1)
 
-        # Append predetermined and exogenous
+        # Append predetermined and exogenous covariates
         X_full = X_lag
         if n_predet > 0
             X_full = hcat(X_full, group_X_predet[g][(p+1):end, :])
@@ -161,7 +162,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
             X_full = hcat(X_full, group_X_exog[g][(p+1):end, :])
         end
 
-        # Apply transformation
+        # Apply transformation (:fd or :fod)
         if transformation == :fd
             Y_trans = _panel_first_difference(Y_eff)
             X_trans = _panel_first_difference(X_full)
@@ -169,73 +170,100 @@ function estimate_pvar(d::PanelData{T}, p::Int;
             Y_trans = _panel_fod(Y_eff)
             X_trans = _panel_fod(X_full)
         end
+        T_fd_g = size(Y_trans, 1)
+        group_T_fd[g] = T_fd_g
 
-        group_Y_trans[g] = Y_trans
-        group_X_trans[g] = X_trans
+        # Endogenous GMM instruments for transformed equations (alignment matches :fd vs :fod)
+        Z_fd_endo[g] = _build_instruments_fd(Y_g, p, m_dim;
+                                             min_lag=min_lag_endo, max_lag=max_lag_endo,
+                                             collapse=collapse,
+                                             transformation=transformation)
+        # Predetermined GMM instruments: lags >= 1 for :fd, lags >= 0 for :fod
+        if n_predet > 0
+            min_lag_pre = transformation == :fod ? 0 : 1
+            Z_fd_predet[g] = _build_instruments_fd(group_X_predet[g], p, n_predet;
+                                                   min_lag=min_lag_pre, max_lag=max_lag_endo,
+                                                   collapse=collapse,
+                                                   transformation=transformation)
+        end
+        # Strictly exogenous IV-style instruments: transformed exog columns directly
+        if n_exog > 0
+            exog_start = m_dim * p + n_predet + 1
+            Z_fd_exog[g] = X_trans[:, exog_start:(exog_start + n_exog - 1)]
+        end
 
-        # Build instruments
         if system_instruments
-            Z_g = _build_instruments_system(Y_g, p, m_dim;
-                                            min_lag=min_lag_endo, max_lag=max_lag_endo,
-                                            collapse=collapse,
-                                            include_constant=system_constant)
-            # Stack transformed + level equations:
-            # Transformed eq: Y_trans = X_trans * Phi + e_trans
-            # Level eq:       Y_lev  = X_lev  * Phi + e_lev
-            T_fd = size(Y_trans, 1)
-            Y_lev = Y_eff[2:end, :]  # match transformed period count
+            # Level equations: Y_lev = X_lev * Phi + e_lev (matched T_fd_g rows: t = p+2..Ti)
+            Y_lev = Y_eff[2:end, :]
             X_lev = X_full[2:end, :]
-
-            # Stack Y and X for system: both have same column count K
+            T_lev_g = size(Y_lev, 1)
+            if has_sys_const
+                # Constant annihilated in FD/FOD block (0), active in level block (1)
+                X_trans = hcat(X_trans, zeros(T, T_fd_g, 1))
+                X_lev = hcat(X_lev, ones(T, T_lev_g, 1))
+            end
             group_Y_trans[g] = vcat(Y_trans, Y_lev)
             group_X_trans[g] = vcat(X_trans, X_lev)
+            Z_lev_list[g] = _build_instruments_level(
+                Y_g, p, m_dim;
+                include_constant=system_constant,
+                X_predet=(n_predet > 0 ? group_X_predet[g] : nothing),
+                X_exog=(n_exog > 0 ? group_X_exog[g] : nothing))
         else
-            Z_g = _build_instruments_fd(Y_g, p, m_dim;
-                                        min_lag=min_lag_endo, max_lag=max_lag_endo,
-                                        collapse=collapse)
+            group_Y_trans[g] = Y_trans
+            group_X_trans[g] = X_trans
         end
-
-        # Trim Z and transformed data to same length
-        T_trans = size(group_Y_trans[g], 1)
-        T_z = size(Z_g, 1)
-        T_common = min(T_trans, T_z)
-        group_Y_trans[g] = group_Y_trans[g][end-T_common+1:end, :]
-        group_X_trans[g] = group_X_trans[g][end-T_common+1:end, :]
-        Z_g = Z_g[end-T_common+1:end, :]
-
-        if pca_instruments
-            Z_g = _pca_reduce_instruments(Z_g; max_components=pca_max_components)
-        end
-
-        group_Z[g] = Z_g
     end
 
-    # Align the per-group instrument blocks to a common width.
-    if system_instruments
-        # System GMM [Z_fd | Z_lev]: the level block sits at the right end, so simple
-        # right-padding would misalign it — the [T081/M-13] non-system fix does not apply
-        # here. Kept as min-truncation (tracked separately).
-        min_z_cols = minimum(size(Z, 2) for Z in group_Z)
+    # Align each GMM instrument block to its maximum width across groups (zero-padding
+    # shorter groups on the right so leading lag/period columns align identically across
+    # unbalanced panels without ever truncating Z_lev or Z_exog).
+    max_endo_cols = maximum(size(Z, 2) for Z in Z_fd_endo)
+    for g in 1:N
+        ncur = size(Z_fd_endo[g], 2)
+        if ncur < max_endo_cols
+            Z_fd_endo[g] = hcat(Z_fd_endo[g], zeros(T, size(Z_fd_endo[g], 1), max_endo_cols - ncur))
+        end
+    end
+    if n_predet > 0
+        max_pre_cols = maximum(size(Z, 2) for Z in Z_fd_predet)
         for g in 1:N
-            if size(group_Z[g], 2) > min_z_cols
-                group_Z[g] = group_Z[g][:, 1:min_z_cols]
+            ncur = size(Z_fd_predet[g], 2)
+            if ncur < max_pre_cols
+                Z_fd_predet[g] = hcat(Z_fd_predet[g], zeros(T, size(Z_fd_predet[g], 1), max_pre_cols - ncur))
             end
         end
-    else
-        # Arellano-Bond block-diagonal instruments are NESTED across groups of different
-        # length: block s occupies the same leading column range for every group (its width
-        # depends only on p/min_lag/max_lag/s, not on T_i), so the leading columns already
-        # align. Zero-pad each shorter group to the common (maximum) width so longer units
-        # KEEP their later-period moment conditions. Padded zeros contribute exactly zero to
-        # every moment sum (Σ_g Z_g'X_g, Σ_g Z_g'y_g, Σ_g Z_g'Z_g), so a moment condition
-        # present in only k<N units is automatically averaged over its k contributing units
-        # (was: truncate to min width, discarding every longer unit's later moments).
-        max_z_cols = maximum(size(Z, 2) for Z in group_Z)
-        for g in 1:N
-            ncur = size(group_Z[g], 2)
-            if ncur < max_z_cols
-                group_Z[g] = hcat(group_Z[g], zeros(T, size(group_Z[g], 1), max_z_cols - ncur))
-            end
+    end
+
+    # Assemble transformed-equation GMM block (endogenous + predetermined)
+    Z_gmm = Vector{Matrix{T}}(undef, N)
+    for g in 1:N
+        Z_gmm[g] = n_predet > 0 ? hcat(Z_fd_endo[g], Z_fd_predet[g]) : Z_fd_endo[g]
+    end
+
+    # Mehrhoff (2009) stacked cross-entity PCA compression of GMM-style instruments
+    # (leaves IV-style exogenous columns and compact level block intact).
+    if pca_instruments
+        Z_gmm = _pca_reduce_group_instruments(Z_gmm;
+                                              max_components=pca_max_components,
+                                              min_components=max(m_dim * p + n_predet, 1))
+    end
+
+    # Assemble final per-group instrument matrices
+    group_Z = Vector{Matrix{T}}(undef, N)
+    for g in 1:N
+        Z_fd_g = n_exog > 0 ? hcat(Z_gmm[g], Z_fd_exog[g]) : Z_gmm[g]
+        if system_instruments
+            T_fd_g = group_T_fd[g]
+            Z_lev_g = Z_lev_list[g]
+            T_lev_g, q_lev = size(Z_lev_g)
+            q_fd = size(Z_fd_g, 2)
+            Z_full = zeros(T, T_fd_g + T_lev_g, q_fd + q_lev)
+            Z_full[1:T_fd_g, 1:q_fd] .= Z_fd_g
+            Z_full[(T_fd_g + 1):end, (q_fd + 1):end] .= Z_lev_g
+            group_Z[g] = Z_full
+        else
+            group_Z[g] = Z_fd_g
         end
     end
 
@@ -279,19 +307,29 @@ function estimate_pvar(d::PanelData{T}, p::Int;
     group_resid_trans = Vector{Matrix{T}}(undef, N)
     W_final = Matrix{T}(undef, 0, 0)
 
-    # One-step GMM weighting matrix W1 = (1/N Σ_g Z_g' H_g Z_g)^{-1} (Arellano-Bond 1991).
-    # First differencing induces an MA(1) error whose covariance is proportional to the band
-    # matrix H_g (2 on the diagonal, -1 on the first off-diagonals); this is the efficient
-    # one-step weight and matches xtabond2. Forward orthogonal deviations yield homoskedastic
-    # errors (H = I), for which Z'Z is already optimal. W1 is equation-invariant, so it is
-    # built once here rather than per equation.
+    # One-step GMM weighting matrix W1 = (1/N Σ_g Z_g' H_g Z_g)^{-1} (Arellano-Bond 1991,
+    # Blundell-Bond 1998). Under FD, H_fd is the MA(1) tridiagonal band matrix (2 on diag,
+    # -1 off-diag); under FOD, H_fod = I. For System GMM, H_g = blockdiag(H_trans, I_lev)
+    # so the level equations receive identity weighting with zero cross-block coupling.
     W1_accum = zeros(T, n_inst, n_inst)
     for g in 1:N
         Z_g = group_Z[g]
-        if transformation == :fd
-            W1_accum .+= Z_g' * (_ab_h_matrix(T, size(Z_g, 1)) * Z_g)
+        if system_instruments
+            T_fd_g = group_T_fd[g]
+            Z_fd_part = @view Z_g[1:T_fd_g, :]
+            Z_lev_part = @view Z_g[(T_fd_g + 1):end, :]
+            if transformation == :fd
+                W1_accum .+= Z_fd_part' * (_ab_h_matrix(T, T_fd_g) * Z_fd_part)
+            else
+                W1_accum .+= Z_fd_part' * Z_fd_part
+            end
+            W1_accum .+= Z_lev_part' * Z_lev_part
         else
-            W1_accum .+= Z_g' * Z_g
+            if transformation == :fd
+                W1_accum .+= Z_g' * (_ab_h_matrix(T, size(Z_g, 1)) * Z_g)
+            else
+                W1_accum .+= Z_g' * Z_g
+            end
         end
     end
     W1_accum ./= N
@@ -326,12 +364,14 @@ function estimate_pvar(d::PanelData{T}, p::Int;
             SE[eq, :] = se_eq
             W_final = W1
         else
-            # Two-step (or iterated): use first-step residuals for optimal weighting
+            # Two-step (or iterated): use previous-step residuals for optimal weighting
             phi_curr = phi1
-            V1 = Matrix{T}(undef, 0, 0)  # first-step variance (for Windmeijer)
+            V1 = Matrix{T}(undef, 0, 0)  # first-step variance (for two-step Windmeijer)
 
             n_steps = steps == :m_step ? max_iter : 1
+            iters_done = 0
             for step in 1:n_steps
+                iters_done = step
                 # Compute residuals and optimal weighting matrix
                 D_e = zeros(T, n_inst, n_inst)
                 for g in 1:N
@@ -349,10 +389,10 @@ function estimate_pvar(d::PanelData{T}, p::Int;
 
                 W2 = Matrix{T}(robust_inv(Hermitian((D_e + D_e') / 2)))
 
-                # Solve two-step
+                # Solve step
                 phi_new = linear_gmm_solve(S_ZX, s_zy_eq, W2)
 
-                # For first iteration, save first-step variance for Windmeijer
+                # For first iteration, save first-step variance for two-step Windmeijer
                 if step == 1
                     V1 = gmm_sandwich_vcov(S_ZX, W1, D_e * N)
                 end
@@ -366,16 +406,32 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                 W_final = W2
             end
 
-            # Windmeijer (2005) corrected variance for two-step
-            # Naive two-step variance
-            bread_inv = robust_inv(S_ZX' * W_final * S_ZX)
-            V_naive = bread_inv
-
-            # Apply Windmeijer (2005) finite-sample correction: pass both the first-step (phi1)
-            # and final (phi_curr) estimates — the correction's weighting-matrix derivative is
-            # evaluated at the first step.
-            V_corrected = _windmeijer_correct(S_ZX, W_final, group_Z, group_X_trans,
-                                               group_Y_trans, phi1, phi_curr, eq, K, N, V1, bread_inv)
+            if steps == :m_step && iters_done > 1
+                # Re-evaluate weighting matrix at the iterated fixed point phi_curr
+                D_fp = zeros(T, n_inst, n_inst)
+                for g in 1:N
+                    Z_g = group_Z[g]
+                    X_g = group_X_trans[g][:, 1:min(size(group_X_trans[g], 2), K)]
+                    if size(X_g, 2) < K
+                        X_g = hcat(X_g, zeros(T, size(X_g, 1), K - size(X_g, 2)))
+                    end
+                    e_g = group_Y_trans[g][:, eq] - X_g * phi_curr
+                    Ze = Z_g' * e_g
+                    D_fp .+= Ze * Ze'
+                end
+                D_fp ./= N
+                W_final = Matrix{T}(robust_inv(Hermitian((D_fp + D_fp') / 2)))
+                bread_inv = robust_inv(S_ZX' * W_final * S_ZX)
+                V_corrected = _windmeijer_correct_iterated(
+                    S_ZX, W_final, group_Z, group_X_trans,
+                    group_Y_trans, phi_curr, eq, K, N, bread_inv)
+            else
+                # Two-step Windmeijer (2005) finite-sample correction evaluated at phi1
+                bread_inv = robust_inv(S_ZX' * W_final * S_ZX)
+                V_corrected = _windmeijer_correct(
+                    S_ZX, W_final, group_Z, group_X_trans,
+                    group_Y_trans, phi1, phi_curr, eq, K, N, V1, bread_inv)
+            end
 
             coef_vcov[eq] = V_corrected
             Phi[eq, :] = phi_curr
@@ -494,6 +550,62 @@ function _windmeijer_correct(S_ZX::Matrix{T}, W::Matrix{T},
     V_corrected = (V_corrected + V_corrected') / 2               # enforce symmetry
     @inbounds for i in 1:K
         V_corrected[i, i] <= zero(T) && (V_corrected[i, i] = V2[i, i])   # safety floor
+    end
+    V_corrected
+end
+
+"""
+Hansen & Lee (2021) / Windmeijer (2005 §4.2) finite-sample variance correction for
+iterated (`:m_step`) GMM evaluated at the fixed point `phi_fp` and optimal weight `W(phi_fp)`:
+`V_iter = (I - D)^{-1} V_2 (I - D')^{-1}`, where `D[:, k] = -bread_inv · S_ZX'W · (∂A_N/∂φ_k |_{phi_fp}) · W · (Z'ê_fp)`.
+Falls back to the first-order symmetric expansion `V_2 + D V_2 + V_2 D' + D V_2 D'` if `I - D`
+is near-singular (spectral radius of `D >= 0.95`).
+"""
+function _windmeijer_correct_iterated(S_ZX::Matrix{T}, W::Matrix{T},
+                                      group_Z, group_X_trans, group_Y_trans,
+                                      phi_fp::Vector{T}, eq::Int, K::Int, N::Int,
+                                      bread_inv::Matrix{T}) where {T}
+    n_inst = size(S_ZX, 1)
+    _Xg(g) = begin
+        Xg = group_X_trans[g][:, 1:min(size(group_X_trans[g], 2), K)]
+        size(Xg, 2) < K ? hcat(Xg, zeros(T, size(Xg, 1), K - size(Xg, 2))) : Xg
+    end
+
+    Zres = zeros(T, n_inst)
+    Omega_fp = zeros(T, n_inst, n_inst)
+    for g in 1:N
+        gg = group_Z[g]' * (group_Y_trans[g][:, eq] - _Xg(g) * phi_fp)
+        Zres .+= gg
+        Omega_fp .+= gg * gg'
+    end
+    V2 = gmm_sandwich_vcov(S_ZX, W, Omega_fp)
+
+    WZr = W * Zres
+    SZXtW = S_ZX' * W
+
+    D = zeros(T, K, K)
+    for k in 1:K
+        dA = zeros(T, n_inst, n_inst)
+        for g in 1:N
+            Z_g = group_Z[g]; X_g = _Xg(g)
+            gg  = Z_g' * (group_Y_trans[g][:, eq] - X_g * phi_fp)
+            dgk = Z_g' * (-X_g[:, k])
+            dA .+= dgk * gg' + gg * dgk'
+        end
+        dA ./= N
+        D[:, k] = -bread_inv * (SZXtW * (dA * WZr))
+    end
+
+    max_mod = all(isfinite, D) ? maximum(abs, eigvals(D)) : T(Inf)
+    V_corrected = if isfinite(max_mod) && max_mod < T(0.95)
+        M_inv = robust_inv(Matrix{T}(I, K, K) - D)
+        M_inv * V2 * M_inv'
+    else
+        V2 + D * V2 + V2 * D' + D * V2 * D'
+    end
+    V_corrected = (V_corrected + V_corrected') / 2
+    @inbounds for i in 1:K
+        V_corrected[i, i] <= zero(T) && (V_corrected[i, i] = V2[i, i])
     end
     V_corrected
 end
@@ -677,11 +789,12 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
         end
     end
 
-    # Sigma from WITHIN residuals: Y_pool/X_pool are already within-demeaned (lines above),
-    # so the unit fixed effect α_i is annihilated and Σ estimates the innovation covariance
-    # (not Var(α_i) + Σ, as the old level-residual reconstruction did).
+    # Sigma from WITHIN residuals with absorbed-FE degrees-of-freedom adjustment
+    # (within-demeaning consumes n_active_groups intercepts plus K slope params per eq).
     E_pool = Y_pool - X_pool * Phi'
-    Sigma = (E_pool' * E_pool) ./ max(total_obs, 1)
+    n_active_groups = count(g -> isassigned(group_ranges, g), 1:N)
+    dof_fe = max(total_obs - n_active_groups - K, 1)
+    Sigma = (E_pool' * E_pool) ./ T(dof_fe)
 
     eff_obs = [length(group_ranges[g]) for g in 1:N if isassigned(group_ranges, g)]
     n_periods_max = maximum(obs_counts)

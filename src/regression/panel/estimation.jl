@@ -326,9 +326,15 @@ function estimate_panel_reg(pd::PanelData{T}, depvar::Union{Symbol,AbstractStrin
             "to absorb entity and time fixed effects"))
         length(unique(absorb_syms)) == length(absorb_syms) || throw(ArgumentError(
             "absorb contains duplicate dimensions: $absorb_syms"))
+    elseif twoway && model !== :fe
+        throw(ArgumentError(
+            "twoway=true is supported only for model=:fe; got :$model"))
     end
     cov_type in (:ols, :cluster, :twoway, :driscoll_kraay, :pcse) ||
         throw(ArgumentError("cov_type must be :ols, :cluster, :twoway, :driscoll_kraay, or :pcse; got :$cov_type"))
+    if model in (:ab, :bb) && cov_type != :cluster
+        @warn "Dynamic panel GMM (:$model) uses Windmeijer-corrected cluster-robust GMM standard errors; requested cov_type=:$cov_type is ignored."
+    end
     pcse_unbalanced in (:casewise, :pairwise) ||
         throw(ArgumentError("pcse_unbalanced must be :casewise or :pairwise; got :$pcse_unbalanced"))
     ar1 in (:none, :common, :panel_specific) ||
@@ -362,14 +368,18 @@ function estimate_panel_reg(pd::PanelData{T}, depvar::Union{Symbol,AbstractStrin
 
     # ---- Prais-Winsten AR(1) FGLS pre-transform (EV-25) ----
     # Order: estimate ρ̂ from first-pass within residuals → quasi-difference (y, X)
-    # per unit (first obs weighted by √(1-ρ̂²)) → estimate on transformed data →
-    # apply the requested cov_type (e.g. :pcse) to the transformed residuals.
+    # per unit (first obs weighted by √(1-ρ̂²)) → construct exact transformed entity-FE
+    # weight vector d_pw ([√(1-ρ²), 1-ρ, ..., 1-ρ]) so FE/RE/CRE project out d_pw
+    # orthogonally (Baltagi & Wu 1999) → apply requested cov_type to transformed residuals.
     ar1_rho = nothing
+    d_pw = nothing
+    X_orig = X
     if ar1 != :none
         model in (:fe, :re, :cre) || throw(ArgumentError(
             "ar1=:$ar1 (Prais-Winsten) is supported only for model=:fe, :re, or :cre; got :$model"))
         resid0 = _panel_first_pass_resid(y, X, groups, unique_groups)
         y, X, ar1_rho = _prais_winsten_transform(y, X, groups, time_ids, resid0; ar1=ar1)
+        d_pw = _prais_winsten_fe_weights(groups, time_ids, unique_groups, ar1_rho)
     end
 
     # Dispatch to specific estimator.
@@ -384,19 +394,19 @@ function estimate_panel_reg(pd::PanelData{T}, depvar::Union{Symbol,AbstractStrin
                                  N, n, k, indep_syms, dims, cov_type, bandwidth,
                                  hdfe_tol, hdfe_maxiter, hdfe_accel;
                                  pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
-                                 twoway=twoway, collinearity=collinearity,
+                                 d_pw=d_pw, twoway=twoway, collinearity=collinearity,
                                  drop_singletons=drop_singletons,
                                  depvar_name=string(dep_sym))
     elseif model == :fe
         return _estimate_fe(pd, y, X, groups, time_ids, unique_groups, unique_times,
                             N, n_times, n, k, indep_syms, twoway, cov_type, bandwidth;
                             pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
-                            collinearity=collinearity, depvar_name=string(dep_sym))
+                            d_pw=d_pw, collinearity=collinearity, depvar_name=string(dep_sym))
     elseif model == :re
         return _estimate_re(pd, y, X, groups, time_ids, unique_groups, unique_times,
                             N, n_times, n, k, indep_syms, cov_type, bandwidth;
                             pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
-                            collinearity=collinearity, depvar_name=string(dep_sym))
+                            d_pw=d_pw, collinearity=collinearity, depvar_name=string(dep_sym))
     elseif model == :fd
         return _estimate_fd(pd, y, X, groups, time_ids, unique_groups,
                             N, n, k, indep_syms, cov_type, bandwidth;
@@ -410,6 +420,7 @@ function estimate_panel_reg(pd::PanelData{T}, depvar::Union{Symbol,AbstractStrin
         return _estimate_cre(pd, y, X, groups, time_ids, unique_groups, unique_times,
                              N, n_times, n, k, indep_syms, cov_type, bandwidth;
                              pcse_unbalanced=pcse_unbalanced, ar1_rho=ar1_rho,
+                             d_pw=d_pw, X_orig=X_orig,
                              collinearity=collinearity, depvar_name=string(dep_sym))
     elseif model == :ab
         return _estimate_ab(pd, dep_sym, indep_syms, n, N, k;
@@ -462,16 +473,20 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       indepvars::Vector{Symbol}, twoway::Bool,
                       cov_type::Symbol, bandwidth;
                       pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing,
+                      d_pw::Union{Nothing,Vector{T}}=nothing,
                       collinearity::Symbol=:omit, depvar_name::String="y") where {T}
 
     n > k + N || throw(ArgumentError("Need more observations than parameters (n=$n, k=$k, N=$N)"))
 
-    # ---- Within-transformation ----
+    # ---- Within-transformation (exact FWL projection onto (d_pw)^⊥ under Prais-Winsten) ----
     if twoway
         y_dm = similar(y)
         X_dm = similar(X)
         _twoway_demean!(y_dm, X_dm, y, X, groups, time_ids,
                         unique_groups, unique_times)
+    elseif d_pw !== nothing
+        y_dm, y_group_means = _weighted_within_demean(y, d_pw, groups, unique_groups)
+        X_dm, X_group_means = _weighted_within_demean_matrix(X, d_pw, groups, unique_groups)
     else
         y_dm, y_group_means = _within_demean(y, groups, unique_groups)
         X_dm, X_group_means = _within_demean_matrix(X, groups, unique_groups)
@@ -515,13 +530,14 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         end
     end
 
-    # ---- Full residuals (original scale) ----
+    # ---- Full residuals (original / PW-transformed scale) ----
     fitted_full = similar(y)
     resid_full = similar(y)
     for i in 1:n
         g = groups[i]
         g_idx = searchsortedfirst(unique_groups, g)
-        fitted_full[i] = dot(@view(X[i, :]), beta) + group_effects[g_idx]
+        w_i = d_pw === nothing ? one(T) : d_pw[i]
+        fitted_full[i] = dot(@view(X[i, :]), beta) + w_i * group_effects[g_idx]
         resid_full[i] = y[i] - fitted_full[i]
     end
 
@@ -574,8 +590,10 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     rho = total_var > zero(T) ? sigma_u2 / total_var : zero(T)
 
     # ---- F-test for joint significance ----
+    n_abs_ols = twoway ? (N + n_times - 1) : N
     vcov_red = _panel_vcov(X_dm_red, resid_dm, XtXinv_red, groups, time_ids, cov_type;
-                           bandwidth=bandwidth, pcse_unbalanced=pcse_unbalanced)
+                           bandwidth=bandwidth, n_absorbed_ols=n_abs_ols,
+                           pcse_unbalanced=pcse_unbalanced)
     vcov_mat = zeros(T, k, k)
     vcov_mat[keep_idx, keep_idx] .= vcov_red
 
@@ -585,7 +603,7 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         zero(T)
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
-        df2 = N - 1  # cluster-corrected df
+        df2 = cov_type == :ols ? dof_fe : max(N - 1, 1)
         df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
@@ -636,6 +654,7 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                            cov_type::Symbol, bandwidth,
                            hdfe_tol::Real, hdfe_maxiter::Int, hdfe_accel::Bool;
                            pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing,
+                           d_pw::Union{Nothing,Vector{T}}=nothing,
                            twoway::Bool=false, collinearity::Symbol=:omit,
                            drop_singletons::Bool=true, depvar_name::String="y") where {T}
 
@@ -643,9 +662,14 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # (data column) or `Vector{Int}` (panel index), and only an element type that
     # is itself `<:AbstractVector` matches `absorb_fe`'s signature.
     fe_ids = AbstractVector[_hdfe_dimension(pd, d) for d in absorb]
+    dim_weights = if d_pw === nothing
+        nothing
+    else
+        Union{Nothing,Vector{T}}[d in (:entity, :id, :unit, :group) ? d_pw : nothing for d in absorb]
+    end
 
     ab = absorb_fe(y, X, fe_ids; tol=hdfe_tol, max_iter=hdfe_maxiter, accel=hdfe_accel,
-                   drop_singletons=drop_singletons)
+                   drop_singletons=drop_singletons, dim_weights=dim_weights)
 
     if ab.n_singletons_dropped > 0
         pd = _panel_subset_rows(pd, ab.keep_mask)
@@ -683,21 +707,18 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     omitted = collect(.!keep_mask)
     resid_dm = y_dm .- X_dm_red * beta_red
 
-    # ---- Entity effects: the entity component of the combined fixed effect ----
+    # ---- Full fitted values and residuals (including ALL absorbed fixed effects) ----
+    # Exact absorbed residual is resid_dm = M(y - X*beta); subtracting it from y yields
+    # fitted_full = X*beta + sum_d δ_{d, g_d}, ensuring time/multi-way FEs are excluded
+    # from stored residuals (RP-H2).
     xb = X * beta
+    resid_full = copy(resid_dm)
+    fitted_full = y .- resid_dm
     group_effects = zeros(T, N)
     gmap = _group_index_map(groups)
     for (j, g) in enumerate(unique_groups)
         idx = gmap[g]
         group_effects[j] = mean(@view y[idx]) - mean(@view xb[idx])
-    end
-
-    fitted_full = similar(y)
-    resid_full = similar(y)
-    for i in 1:n
-        g_idx = searchsortedfirst(unique_groups, groups[i])
-        fitted_full[i] = xb[i] + group_effects[g_idx]
-        resid_full[i] = y[i] - fitted_full[i]
     end
 
     # ---- R-squared variants ----
@@ -736,9 +757,11 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # Only non-nested absorbed dimensions enter the cluster dof correction
     # (reghdfe convention): entity FE clustered on entity contributes nothing,
     # so absorb=[:entity] reproduces the plain one-way FE standard errors.
+    # For :ols, ALL absorbed FE parameters enter the residual dof (n - k_eff - ab.n_absorbed).
     n_abs_cluster = _hdfe_cluster_absorbed(fe_ids, ab.marginal, groups)
     vcov_red = _panel_vcov(X_dm_red, resid_dm, XtXinv_red, groups, time_ids, cov_type;
                            bandwidth=bandwidth, n_absorbed=n_abs_cluster,
+                           n_absorbed_ols=ab.n_absorbed,
                            pcse_unbalanced=pcse_unbalanced)
     vcov_mat = zeros(T, k, k)
     vcov_mat[keep_idx, keep_idx] .= vcov_red
@@ -749,7 +772,7 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         zero(T)
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
-        df2 = N - 1
+        df2 = cov_type == :ols ? dof_fe : max(N - 1, 1)
         df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
@@ -798,11 +821,19 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       indepvars::Vector{Symbol},
                       cov_type::Symbol, bandwidth;
                       pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing,
+                      d_pw::Union{Nothing,Vector{T}}=nothing,
                       collinearity::Symbol=:omit, depvar_name::String="y") where {T}
 
-    # Step 1: Run FE internally to get sigma_e^2
-    y_dm, y_group_means = _within_demean(y, groups, unique_groups)
-    X_dm, X_group_means = _within_demean_matrix(X, groups, unique_groups)
+    w_vec = d_pw === nothing ? ones(T, n) : d_pw
+
+    # Step 1: Run FE internally to get sigma_e^2 (weighted FWL projection under PW AR(1))
+    if d_pw !== nothing
+        y_dm, y_group_means = _weighted_within_demean(y, w_vec, groups, unique_groups)
+        X_dm, X_group_means = _weighted_within_demean_matrix(X, w_vec, groups, unique_groups)
+    else
+        y_dm, y_group_means = _within_demean(y, groups, unique_groups)
+        X_dm, X_group_means = _within_demean_matrix(X, groups, unique_groups)
+    end
 
     XtX_fe = X_dm' * X_dm
     XtXinv_fe = robust_inv(XtX_fe)
@@ -813,26 +844,30 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     sigma_e2 = ssr_fe / T(dof_fe)
 
     # Step 2: Run Between internally to get sigma_between^2
-    _, sigma2_between, y_bar, X_bar, _, _, _ =
+    _, sigma2_between, y_bar, X_bar, _, _, _ = if d_pw !== nothing
+        _weighted_between_regression(y, X, w_vec, groups, unique_groups)
+    else
         _between_regression(y, X, groups, unique_groups)
-
-    # Step 3: Swamy-Arora variance components
-    # Compute T_i for each group and harmonic mean
-    T_i = zeros(T, N)
-    for (j, g) in enumerate(unique_groups)
-        T_i[j] = T(count(==(g), groups))
     end
-    T_bar_harmonic = T(N) / sum(one(T) ./ T_i)
 
-    # sigma_u^2 = max(sigma2_between - sigma_e2 / T_bar, 0)
-    sigma_u2 = max(sigma2_between - sigma_e2 / T_bar_harmonic, zero(T))
+    # Step 3: Swamy-Arora / Baltagi-Wu variance components
+    # g_i = ||d_i^*||^2 (equals T_i when ar1 == :none)
+    gmap = _group_index_map(groups)
+    g_i = zeros(T, N)
+    for (j, g) in enumerate(unique_groups)
+        idx = gmap[g]
+        g_i[j] = d_pw === nothing ? T(length(idx)) : dot(@view(w_vec[idx]), @view(w_vec[idx]))
+    end
+    g_bar_harmonic = T(N) / sum(one(T) ./ max.(g_i, eps(T)))
+
+    # sigma_u^2 = max(sigma2_between - sigma_e2 / g_bar_harmonic, 0)
+    sigma_u2 = max(sigma2_between - sigma_e2 / g_bar_harmonic, zero(T))
 
     # Step 4: Compute theta (quasi-demeaning parameter)
-    # For unbalanced panels: theta_i per group
-    # theta_i = 1 - sqrt(sigma_e2 / (T_i * sigma_u2 + sigma_e2))
-    theta_vec = zeros(T, N)  # per group
+    # theta_i = 1 - sqrt(sigma_e2 / (g_i * sigma_u2 + sigma_e2))
+    theta_vec = zeros(T, N)
     for j in 1:N
-        denom = T_i[j] * sigma_u2 + sigma_e2
+        denom = g_i[j] * sigma_u2 + sigma_e2
         if denom > zero(T)
             theta_vec[j] = one(T) - sqrt(sigma_e2 / denom)
         end
@@ -841,39 +876,43 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # Use average theta for display
     theta_avg = mean(theta_vec)
 
-    # Step 5: Quasi-demean data
-    # ỹᵢₜ = yᵢₜ - θᵢȳᵢ, X̃ᵢₜ = Xᵢₜ - θᵢX̄ᵢ
+    # Step 5: Quasi-demean y, X, AND the intercept column:
+    # ỹᵢₜ = yᵢₜ - θᵢ ȳᵢ wᵢₜ, X̃ᵢₜ = Xᵢₜ - θᵢ X̄ᵢ wᵢₜ, c̃ᵢₜ = (1 - θᵢ) wᵢₜ
+    # (RP-C1: intercept MUST be quasi-demeaned as (1 - θᵢ), never untransformed 1.0)
     y_qd = copy(y)
     X_qd = copy(X)
-    gmap = _group_index_map(groups)
+    c_qd = Vector{T}(undef, n)
     for (j, g) in enumerate(unique_groups)
         idx = gmap[g]
         th = theta_vec[j]
+        one_m_th = one(T) - th
         ym = y_group_means[g]
         xm = X_group_means[g]
         for i in idx
-            y_qd[i] = y[i] - th * ym
+            wi = w_vec[i]
+            c_qd[i] = one_m_th * wi
+            y_qd[i] = y[i] - th * ym * wi
             for p in 1:k
-                X_qd[i, p] = X[i, p] - th * xm[p]
+                X_qd[i, p] = X[i, p] - th * xm[p] * wi
             end
         end
     end
 
-    # Step 6: OLS on quasi-demeaned data WITH intercept
+    # Step 6: OLS on quasi-demeaned data WITH quasi-demeaned intercept (1 - θᵢ) wᵢₜ
     vn = [String(v) for v in indepvars]
-    X_qd_c = hcat(ones(T, n), X_qd)
+    X_qd_c = hcat(c_qd, X_qd)
     beta_full, XtXinv_red, keep_idx, X_qd_red, omitted = _solve_with_intercept_collinearity(
         X_qd_c, y_qd, vn, collinearity; caller="estimate_xtreg")
     k_eff_full = length(keep_idx)
     keep_slopes = findall(.!omitted)
     k_eff = length(keep_slopes)
 
-    # Separate intercept and slopes
+    # Separate intercept and slopes (beta_full[1] is directly α̂ on original scale!)
     intercept = beta_full[1]
     beta = beta_full[2:end]
 
-    # ---- Fitted values and residuals (on original data) ----
-    fitted_full = X * beta .+ intercept
+    # ---- Fitted values and residuals (on original / PW-transformed data) ----
+    fitted_full = X * beta .+ intercept .* w_vec
     resid_full = y .- fitted_full
 
     # Residuals for covariance estimation (quasi-demeaned)
@@ -906,7 +945,7 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         end
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat) && k_eff > 0
-        df2 = N - 1
+        df2 = cov_type == :ols ? max(n - k_eff_full, 1) : max(N - 1, 1)
         df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
@@ -1057,7 +1096,7 @@ function _estimate_fd(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         end
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat) && k_eff > 0
-        df2 = N_fd - 1
+        df2 = cov_type == :ols ? max(n_fd - k_eff_full, 1) : (N_fd - 1)
         df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
@@ -1195,36 +1234,40 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                        indepvars::Vector{Symbol},
                        cov_type::Symbol, bandwidth;
                        pcse_unbalanced::Symbol=:casewise, ar1_rho=nothing,
+                       d_pw::Union{Nothing,Vector{T}}=nothing,
+                       X_orig::Matrix{T}=X,
                        collinearity::Symbol=:omit, depvar_name::String="y") where {T}
 
-    # Step 1: Compute group means X̄ᵢ for all regressors
-    X_group_means = Dict{Int,Vector{T}}()
-    y_group_means = Dict{Int,T}()
+    w_vec = d_pw === nothing ? ones(T, n) : d_pw
     gmap = _group_index_map(groups)
+
+    # Step 1: Compute untransformed group means X̄ᵢ for Mundlak augmentation
+    X_orig_means = Dict{Int,Vector{T}}()
     for g in unique_groups
         idx = gmap[g]
-        X_group_means[g] = vec(mean(@view(X[idx, :]); dims=1))
-        y_group_means[g] = mean(@view y[idx])
+        X_orig_means[g] = vec(mean(@view(X_orig[idx, :]); dims=1))
     end
 
-    # Step 2: Augment X with group means (repeated for each obs)
+    # Step 2: Augment X with group means (multiplied by w_vec under Prais-Winsten
+    # since X̄ᵢ is time-invariant and P(ρ)(X̄ᵢ) = d_pw * X̄ᵢ)
     X_aug = zeros(T, n, 2k)
     for i in 1:n
         g = groups[i]
+        wi = w_vec[i]
         for p in 1:k
             X_aug[i, p] = X[i, p]
-            X_aug[i, k+p] = X_group_means[g][p]
+            X_aug[i, k+p] = X_orig_means[g][p] * wi
         end
     end
 
-    # Step 3: Run RE estimation on augmented model
-    # We need to do the full RE procedure with the augmented X
-
-    # FE on augmented model to get sigma_e^2
-    # Note: group means are collinear in within-transformation (they are constant within group)
-    # So FE uses only the original X columns — sigma_e^2 comes from FE on original X
-    y_dm, _ = _within_demean(y, groups, unique_groups)
-    X_dm, _ = _within_demean_matrix(X, groups, unique_groups)
+    # Step 3: Within FE on original X to get sigma_e^2 (weighted FWL under PW AR(1))
+    if d_pw !== nothing
+        y_dm, y_group_means = _weighted_within_demean(y, w_vec, groups, unique_groups)
+        X_dm, X_group_means = _weighted_within_demean_matrix(X, w_vec, groups, unique_groups)
+    else
+        y_dm, y_group_means = _within_demean(y, groups, unique_groups)
+        X_dm, X_group_means = _within_demean_matrix(X, groups, unique_groups)
+    end
 
     XtX_fe = X_dm' * X_dm
     XtXinv_fe = robust_inv(XtX_fe)
@@ -1234,44 +1277,50 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     dof_fe = max(n - N - k, 1)
     sigma_e2 = ssr_fe / T(dof_fe)
 
-    # Between regression (on original X, not augmented — for variance component)
-    _, sigma2_between, _, _, _, _, _ = _between_regression(y, X, groups, unique_groups)
-
-    # Swamy-Arora variance components
-    T_i = zeros(T, N)
-    for (j, g) in enumerate(unique_groups)
-        T_i[j] = T(count(==(g), groups))
+    # Between regression (on original X — for variance component)
+    _, sigma2_between, _, _, _, _, _ = if d_pw !== nothing
+        _weighted_between_regression(y, X, w_vec, groups, unique_groups)
+    else
+        _between_regression(y, X, groups, unique_groups)
     end
-    T_bar_harmonic = T(N) / sum(one(T) ./ T_i)
-    sigma_u2 = max(sigma2_between - sigma_e2 / T_bar_harmonic, zero(T))
+
+    # Swamy-Arora / Baltagi-Wu variance components
+    g_i = zeros(T, N)
+    for (j, g) in enumerate(unique_groups)
+        idx = gmap[g]
+        g_i[j] = d_pw === nothing ? T(length(idx)) : dot(@view(w_vec[idx]), @view(w_vec[idx]))
+    end
+    g_bar_harmonic = T(N) / sum(one(T) ./ max.(g_i, eps(T)))
+    sigma_u2 = max(sigma2_between - sigma_e2 / g_bar_harmonic, zero(T))
 
     # Theta per group
     theta_vec = zeros(T, N)
     for j in 1:N
-        denom = T_i[j] * sigma_u2 + sigma_e2
+        denom = g_i[j] * sigma_u2 + sigma_e2
         if denom > zero(T)
             theta_vec[j] = one(T) - sqrt(sigma_e2 / denom)
         end
     end
     theta_avg = mean(theta_vec)
 
-    # Quasi-demean the augmented data
+    # Quasi-demean augmented data AND constant column (1 - θᵢ) wᵢₜ (RP-C1 / RP-C3)
     y_qd = copy(y)
     X_aug_qd = copy(X_aug)
-    gmap = _group_index_map(groups)
+    c_qd = Vector{T}(undef, n)
     for (j, g) in enumerate(unique_groups)
         idx = gmap[g]
         th = theta_vec[j]
+        one_m_th = one(T) - th
         ym = y_group_means[g]
-        # Group means for augmented X: original vars + mean vars
         xm_orig = X_group_means[g]
-        # The mean vars are constant within group, so their group mean = themselves
-        xm_mean = X_group_means[g]
+        xm_mean = X_orig_means[g]
         for i in idx
-            y_qd[i] = y[i] - th * ym
+            wi = w_vec[i]
+            c_qd[i] = one_m_th * wi
+            y_qd[i] = y[i] - th * ym * wi
             for p in 1:k
-                X_aug_qd[i, p] = X_aug[i, p] - th * xm_orig[p]
-                X_aug_qd[i, k+p] = X_aug[i, k+p] - th * xm_mean[p]
+                X_aug_qd[i, p] = X_aug[i, p] - th * xm_orig[p] * wi
+                X_aug_qd[i, k+p] = one_m_th * xm_mean[p] * wi
             end
         end
     end
@@ -1281,8 +1330,8 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     vn_mean = [String(v) * "_mean" for v in indepvars]
     vn_all = vcat(vn, vn_mean)
 
-    # OLS on quasi-demeaned augmented data WITH intercept
-    X_aug_qd_c = hcat(ones(T, n), X_aug_qd)
+    # OLS on quasi-demeaned augmented data WITH quasi-demeaned intercept (1 - θᵢ) wᵢₜ
+    X_aug_qd_c = hcat(c_qd, X_aug_qd)
     beta_full, XtXinv_red, keep_idx, X_aug_qd_red, omitted = _solve_with_intercept_collinearity(
         X_aug_qd_c, y_qd, vn_all, collinearity; caller="estimate_xtreg")
     k_eff_full = length(keep_idx)
@@ -1293,8 +1342,8 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     intercept = beta_full[1]
     beta_all = beta_full[2:end]  # 2k coefficients
 
-    # Fitted values on original data
-    fitted_full = X_aug * beta_all .+ intercept
+    # Fitted values on original / PW-transformed data
+    fitted_full = X_aug * beta_all .+ intercept .* w_vec
     resid_full = y .- fitted_full
 
     # Residuals for covariance (quasi-demeaned)
@@ -1327,7 +1376,7 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         end
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat) && k_eff > 0
-        df2 = N - 1
+        df2 = cov_type == :ols ? max(n - k_eff_full, 1) : max(N - 1, 1)
         df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
@@ -1421,8 +1470,11 @@ function _estimate_dynamic_panel(pd::PanelData{T}, depvar::Symbol, indepvars::Ve
     se_row = vec(m_pvar.se[1, :])
     pval_row = vec(m_pvar.pvalues[1, :])
 
-    # Variable names: L.depvar + exogenous
+    # Variable names: L.depvar + exogenous (+ level intercept for System GMM :bb)
     vn = vcat(["L.$(String(depvar))"], [String(v) for v in indepvars])
+    if m_pvar.system_constant && length(phi_row) > length(vn)
+        push!(vn, _INTERCEPT_LABEL)
+    end
 
     k_total = length(phi_row)
 
@@ -1431,29 +1483,60 @@ function _estimate_dynamic_panel(pd::PanelData{T}, depvar::Symbol, indepvars::Ve
     # Wald/F test below uses the GMM cross-coefficient covariances (was: diagonal-only).
     vcov_mat_dense = Matrix{T}(m_pvar.coef_vcov[1])
 
-    # Dummy residuals and fitted (not directly available from PVAR wrapper)
-    resid_dummy = zeros(T, m_pvar.n_obs)
-    fitted_dummy = zeros(T, m_pvar.n_obs)
-    y_dummy = zeros(T, m_pvar.n_obs)
-    X_dummy = zeros(T, m_pvar.n_obs, k_total)
+    # Assemble real transformed y, X, residuals, and fitted values from m_pvar (M-3)
+    dep_idx = findfirst(==(String(depvar)), pd.varnames)
+    exog_idx = Int[findfirst(==(String(v)), pd.varnames) for v in indepvars]
+    y_parts = Vector{T}[]
+    X_parts = Matrix{T}[]
+    r_parts = Vector{T}[]
+    for g in 1:N
+        gd = group_data(pd, g)
+        Y_g = Matrix{T}(gd.data[:, [dep_idx]])
+        Y_eff, X_lag = _panel_lag_levels(Y_g, 1)
+        X_full = isempty(exog_idx) ? X_lag : hcat(X_lag, Matrix{T}(gd.data[2:end, exog_idx]))
+        dY = _panel_first_difference(Y_eff)
+        dX = _panel_first_difference(X_full)
+        if system_instruments
+            Y_lev = Y_eff[2:end, :]
+            X_lev = X_full[2:end, :]
+            if m_pvar.system_constant
+                dX = hcat(dX, zeros(T, size(dX, 1), 1))
+                X_lev = hcat(X_lev, ones(T, size(X_lev, 1), 1))
+            end
+            push!(y_parts, vcat(vec(dY), vec(Y_lev)))
+            push!(X_parts, vcat(dX, X_lev))
+        else
+            push!(y_parts, vec(dY))
+            push!(X_parts, dX)
+        end
+        push!(r_parts, vec(m_pvar.residuals_transformed[g][:, 1]))
+    end
+    y_trans_vec = reduce(vcat, y_parts)
+    X_trans_mat = reduce(vcat, X_parts)
+    resid_trans_vec = reduce(vcat, r_parts)
+    fitted_trans_vec = y_trans_vec .- resid_trans_vec
 
-    # F-test for joint significance
+    # F-test for joint significance (slopes only, excluding system intercept if present)
+    slope_k = 1 + length(indepvars)
+    slope_beta = phi_row[1:slope_k]
+    slope_vcov = vcov_mat_dense[1:slope_k, 1:slope_k]
     f_stat = try
-        T(dot(phi_row, robust_inv(vcov_mat_dense) * phi_row) / k_total)
+        T(dot(slope_beta, robust_inv(slope_vcov) * slope_beta) / slope_k)
     catch
         zero(T)
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
         df2 = max(N - 1, 1)
-        T(1 - cdf(FDist(k_total, df2), f_stat))
+        T(1 - cdf(FDist(slope_k, df2), f_stat))
     else
         one(T)
     end
 
     n_periods_avg = T(m_pvar.n_obs) / T(N)
 
-    # Dynamic-panel diagnostics: Arellano-Bond AR(1)/AR(2) on the FD residuals + Hansen J.
-    ar = _pvar_ar_stats(pd, depvar, indepvars, phi_row, 1, vcov_mat_dense)
+    # Dynamic-panel diagnostics: Arellano-Bond AR(1)/AR(2) using model's actual instruments
+    # and Windmeijer covariance + Hansen J (RP-C6).
+    ar = _pvar_ar_stats(m_pvar)
     hj = try
         test_hansen_j(m_pvar)
     catch
@@ -1469,7 +1552,7 @@ function _estimate_dynamic_panel(pd::PanelData{T}, depvar::Symbol, indepvars::Ve
                            n_instruments=m_pvar.n_instruments)
 
     PanelRegModel{T}(
-        phi_row, vcov_mat_dense, resid_dummy, fitted_dummy, y_dummy, X_dummy,
+        phi_row, vcov_mat_dense, resid_trans_vec, fitted_trans_vec, y_trans_vec, X_trans_mat,
         zero(T), zero(T), zero(T),  # r2_within, r2_between, r2_overall
         zero(T), zero(T), zero(T),  # sigma_u, sigma_e, rho
         nothing,  # theta

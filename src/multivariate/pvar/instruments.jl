@@ -17,43 +17,38 @@ Holtz-Eakin, Newey & Rosen (1988), FD-GMM (Arellano-Bond) and System GMM
 """
     _build_instruments_fd(Y_levels::Matrix{T}, p::Int, m::Int;
                           min_lag::Int=2, max_lag::Int=99,
-                          collapse::Bool=false) -> Matrix{T}
+                          collapse::Bool=false,
+                          transformation::Symbol=:fd) -> Matrix{T}
 
-Build block-diagonal instrument matrix for FD-GMM (Arellano-Bond).
+Build block-diagonal (or collapsed) GMM instrument matrix for transformed equations
+(`:fd` Arellano-Bond first differences or `:fod` Arellano-Bover forward orthogonal deviations).
 
-For each period t (t = p+2, ..., T): instruments are y_{i,1}, ..., y_{i,t-2}
-(levels dated t-2 and earlier). The block-diagonal structure stacks instruments
-per period, with the number of instruments growing with t.
-
-# Arguments
-- `Y_levels` — T_i × m matrix of levels data for one group
-- `p` — number of lags
-- `m` — number of endogenous variables
-- `min_lag` — minimum instrument lag (default 2)
-- `max_lag` — maximum instrument lag (default 99 = all available)
-- `collapse` — if true, collapse instruments (one column per lag, not per period)
-
-# Returns
-- Instrument matrix: T_eff × n_instruments
+For `:fd`, transformed row `s` is dated `t = p + 1 + s` (periods `p+2, ..., T`), and
+instruments are levels `Y[t - lag, :]` for `lag in min_lag:max_lag`.
+For `:fod`, transformed row `s` is dated `t = p + s` (periods `p+1, ..., T-1`), so
+`min_lag = 1` uses strictly lagged `Y[t - 1, :]` (never contemporaneous `Y[t, :]`).
 """
 function _build_instruments_fd(Y_levels::Matrix{T}, p::Int, m_dim::Int;
                                min_lag::Int=2, max_lag::Int=99,
-                               collapse::Bool=false) where {T<:AbstractFloat}
+                               collapse::Bool=false,
+                               transformation::Symbol=:fd) where {T<:AbstractFloat}
     Ti = size(Y_levels, 1)
-    # After taking p lags and first-differencing, effective periods: p+2, ..., T
-    # That gives T_eff = T - p - 1 effective transformed observations
+    # After taking p lags and first-differencing or FOD: T_eff = Ti - p - 1 rows
     T_eff = Ti - p - 1
     T_eff < 1 && throw(ArgumentError("Not enough observations for FD-GMM instruments"))
 
+    is_fod = (transformation == :fod)
+    t_max = is_fod ? (Ti - 1) : Ti
+
     if collapse
         # Collapsed instruments: one column per lag distance, not per period
-        max_actual = min(max_lag, Ti - 1)
+        max_actual = min(max_lag, t_max - 1)
         n_lags = max_actual - min_lag + 1
         n_lags < 1 && throw(ArgumentError("No valid instrument lags"))
         n_inst = n_lags * m_dim
         Z = zeros(T, T_eff, n_inst)
         for s in 1:T_eff
-            t = p + 1 + s  # period index in levels (transformed period)
+            t = is_fod ? (p + s) : (p + 1 + s)
             for lag_idx in 1:n_lags
                 lag = min_lag + lag_idx - 1
                 t_inst = t - lag
@@ -67,37 +62,24 @@ function _build_instruments_fd(Y_levels::Matrix{T}, p::Int, m_dim::Int;
     end
 
     # Standard (non-collapsed) block-diagonal instruments
-    # Count total instrument columns
-    n_inst_cols = 0
+    inst_per_period = Vector{Int}(undef, T_eff)
     for s in 1:T_eff
-        t = p + 1 + s
-        for lag in min_lag:min(max_lag, t - 1)
-            t_inst = t - lag
-            if 1 <= t_inst <= Ti
-                n_inst_cols += m_dim
-            end
-        end
-    end
-
-    # Actually build as block-diagonal: each period gets its own set of columns
-    # For efficiency, figure out max instruments per period first
-    inst_per_period = Int[]
-    for s in 1:T_eff
-        t = p + 1 + s
+        t = is_fod ? (p + s) : (p + 1 + s)
         n_valid = 0
         for lag in min_lag:min(max_lag, t - 1)
             if 1 <= (t - lag) <= Ti
                 n_valid += 1
             end
         end
-        push!(inst_per_period, n_valid * m_dim)
+        inst_per_period[s] = n_valid * m_dim
     end
     total_cols = sum(inst_per_period)
+    total_cols < 1 && throw(ArgumentError("No valid instrument lags"))
 
     Z = zeros(T, T_eff, total_cols)
     col_offset = 0
     for s in 1:T_eff
-        t = p + 1 + s
+        t = is_fod ? (p + s) : (p + 1 + s)
         local_col = 0
         for lag in min_lag:min(max_lag, t - 1)
             t_inst = t - lag
@@ -113,6 +95,58 @@ function _build_instruments_fd(Y_levels::Matrix{T}, p::Int, m_dim::Int;
     Z
 end
 
+"""
+    _build_instruments_level(Y_levels::Matrix{T}, p::Int, m_dim::Int;
+                             include_constant::Bool=true,
+                             X_predet::Union{Nothing,Matrix{T}}=nothing,
+                             X_exog::Union{Nothing,Matrix{T}}=nothing) -> Matrix{T}
+
+Build the fixed-width level-equation instrument block for Blundell–Bond System GMM:
+lagged first-differences `Δy_{t-1}` for endogenous variables, contemporaneous differences
+`Δw_t` for predetermined variables, levels `x_t` for strictly exogenous variables, and an
+optional constant column `1` matching the level-equation intercept.
+"""
+function _build_instruments_level(Y_levels::Matrix{T}, p::Int, m_dim::Int;
+                                  include_constant::Bool=true,
+                                  X_predet::Union{Nothing,Matrix{T}}=nothing,
+                                  X_exog::Union{Nothing,Matrix{T}}=nothing) where {T<:AbstractFloat}
+    Ti = size(Y_levels, 1)
+    T_eff_lev = Ti - p - 1
+    T_eff_lev < 1 && throw(ArgumentError("Not enough observations for System GMM"))
+
+    n_predet = X_predet === nothing ? 0 : size(X_predet, 2)
+    n_exog = X_exog === nothing ? 0 : size(X_exog, 2)
+    q_lev = m_dim + n_predet + n_exog + (include_constant ? 1 : 0)
+
+    Z_lev = zeros(T, T_eff_lev, q_lev)
+    @inbounds for s in 1:T_eff_lev
+        t = p + 1 + s
+        col = 0
+        if t - 1 >= 2
+            for j in 1:m_dim
+                Z_lev[s, col + j] = Y_levels[t - 1, j] - Y_levels[t - 2, j]
+            end
+        end
+        col += m_dim
+        if n_predet > 0 && t >= 2
+            for j in 1:n_predet
+                Z_lev[s, col + j] = X_predet[t, j] - X_predet[t - 1, j]
+            end
+        end
+        col += n_predet
+        if n_exog > 0
+            for j in 1:n_exog
+                Z_lev[s, col + j] = X_exog[t, j]
+            end
+        end
+        col += n_exog
+        if include_constant
+            Z_lev[s, col + 1] = one(T)
+        end
+    end
+    Z_lev
+end
+
 # =============================================================================
 # System GMM instruments (Blundell-Bond)
 # =============================================================================
@@ -121,95 +155,115 @@ end
     _build_instruments_system(Y_levels::Matrix{T}, p::Int, m::Int;
                               min_lag::Int=2, max_lag::Int=99,
                               collapse::Bool=false,
-                              include_constant::Bool=true) -> Matrix{T}
+                              include_constant::Bool=true,
+                              transformation::Symbol=:fd) -> Matrix{T}
 
 Build instrument matrix for System GMM (Blundell-Bond, 1998).
 
 Stacks two equation sets:
-1. **Differenced equations**: instruments are lagged levels (same as FD-GMM)
+1. **Transformed equations**: instruments are lagged levels (same as FD/FOD-GMM)
 2. **Level equations**: instruments are lagged first-differences (lag 1)
 
 The constant (if included) enters only the level equation block.
 
-Returns instrument matrix for stacked [differenced; levels] system.
+Returns instrument matrix for stacked [transformed; levels] system.
 """
 function _build_instruments_system(Y_levels::Matrix{T}, p::Int, m_dim::Int;
                                    min_lag::Int=2, max_lag::Int=99,
                                    collapse::Bool=false,
-                                   include_constant::Bool=true) where {T<:AbstractFloat}
-    Ti = size(Y_levels, 1)
-    T_eff_fd = Ti - p - 1  # effective obs for differenced equations
-    T_eff_lev = Ti - p - 1  # effective obs for level equations (matched periods)
-
-    T_eff_fd < 1 && throw(ArgumentError("Not enough observations for System GMM"))
-
-    # Block 1: FD instruments (lagged levels for differenced equations)
+                                   include_constant::Bool=true,
+                                   transformation::Symbol=:fd) where {T<:AbstractFloat}
     Z_fd = _build_instruments_fd(Y_levels, p, m_dim;
-                                 min_lag=min_lag, max_lag=max_lag, collapse=collapse)
-    n_fd_cols = size(Z_fd, 2)
+                                 min_lag=min_lag, max_lag=max_lag, collapse=collapse,
+                                 transformation=transformation)
+    Z_lev = _build_instruments_level(Y_levels, p, m_dim; include_constant=include_constant)
 
-    # Block 2: Level instruments (lagged differences for level equations)
-    # For each period, use Δy_{t-1} as instrument for the level equation
-    Z_lev_cols = m_dim  # one lag of differences
-    if include_constant
-        Z_lev_cols += 1
-    end
+    T_eff_fd, n_fd_cols = size(Z_fd)
+    T_eff_lev, n_lev_cols = size(Z_lev)
 
-    Z_lev = zeros(T, T_eff_lev, Z_lev_cols)
-    for s in 1:T_eff_lev
-        t = p + 1 + s
-        col = 0
-        # Lagged first-difference: Δy_{t-1} = y_{t-1} - y_{t-2}
-        if t - 1 >= 2
-            for j in 1:m_dim
-                Z_lev[s, col + j] = Y_levels[t - 1, j] - Y_levels[t - 2, j]
-            end
-        end
-        col += m_dim
-        if include_constant
-            Z_lev[s, col + 1] = one(T)
-        end
-    end
-
-    # Stack: block-diagonal [Z_fd 0; 0 Z_lev]
-    total_rows = T_eff_fd + T_eff_lev
-    total_cols = n_fd_cols + Z_lev_cols
-    Z = zeros(T, total_rows, total_cols)
-    Z[1:T_eff_fd, 1:n_fd_cols] = Z_fd
-    Z[(T_eff_fd+1):end, (n_fd_cols+1):end] = Z_lev
-
+    Z = zeros(T, T_eff_fd + T_eff_lev, n_fd_cols + n_lev_cols)
+    Z[1:T_eff_fd, 1:n_fd_cols] .= Z_fd
+    Z[(T_eff_fd + 1):end, (n_fd_cols + 1):end] .= Z_lev
     Z
 end
 
 # =============================================================================
-# PCA instrument reduction
+# PCA instrument reduction (Mehrhoff 2009 / Bai-Ng 2010)
 # =============================================================================
 
 """
     _pca_reduce_instruments(Z::Matrix{T}; max_components::Int=0) -> Matrix{T}
 
-Reduce instrument count via PCA (principal components of instrument matrix).
-Useful when the instrument count proliferates with T.
+Reduce instrument count via uncentered, scale-normalized SVD (Mehrhoff 2009).
+Avoids within-group time-centering so sequential exogeneity `E[Z_t' ε_t] = 0` is preserved.
 
-- `max_components`: maximum number of principal components to keep (0 = auto: rank)
+- `max_components`: maximum number of principal components to keep (0 = auto)
 """
 function _pca_reduce_instruments(Z::Matrix{T}; max_components::Int=0) where {T<:AbstractFloat}
     n, q = size(Z)
-    q <= n && max_components <= 0 && return Z  # not too many instruments
+    q == 0 && return Z
+    q <= n && max_components <= 0 && return Z
 
-    # Center
-    Z_c = Z .- mean(Z, dims=1)
+    scales = T[let cn = norm(@view Z[:, j]); cn > eps(T) ? cn : one(T) end for j in 1:q]
+    Z_scaled = Z ./ scales'
 
-    # SVD
-    F = svd(Z_c)
-    # Keep components with non-trivial singular values
+    F = svd(Z_scaled)
+    isempty(F.S) && return zeros(T, n, 0)
     tol = T(1e-10) * F.S[1]
     r = count(s -> s > tol, F.S)
+    r == 0 && return zeros(T, n, 0)
     if max_components > 0
         r = min(r, max_components)
     end
-    r = min(r, n - 1)  # can't have more components than observations
+    r = min(r, n)
 
-    # Return scores (n × r)
     F.U[:, 1:r] .* F.S[1:r]'
+end
+
+"""
+    _pca_reduce_group_instruments(group_Z::Vector{Matrix{T}};
+                                  max_components::Int=0,
+                                  min_components::Int=1) -> Vector{Matrix{T}}
+
+Mehrhoff (2009) / Roodman (2009 `xtabond2 pca`) stacked cross-entity PCA instrument
+compression: computes a single common scale-normalized uncentered loading matrix `W_r`
+from `[Z_1; ...; Z_N]` and projects every group via `Z_g * W_r`. Preserves both
+cross-entity moment alignment and sequential exogeneity (`E[(Z_g W_r)' e_g] = W_r' E[Z_g' e_g] = 0`).
+"""
+function _pca_reduce_group_instruments(group_Z::Vector{Matrix{T}};
+                                       max_components::Int=0,
+                                       min_components::Int=1) where {T<:AbstractFloat}
+    N = length(group_Z)
+    N == 0 && return group_Z
+    q = size(group_Z[1], 2)
+    q == 0 && return group_Z
+
+    Z_stack = reduce(vcat, group_Z)
+    total_rows = size(Z_stack, 1)
+    scales = T[let cn = norm(@view Z_stack[:, j]); cn > eps(T) ? cn : one(T) end for j in 1:q]
+    Z_scaled = Z_stack ./ scales'
+
+    F = svd(Z_scaled)
+    isempty(F.S) && return group_Z
+    tol = T(1e-10) * F.S[1]
+    r_rank = count(s -> s > tol, F.S)
+    r_rank == 0 && return group_Z
+
+    r = if max_components > 0
+        min(r_rank, max_components, total_rows)
+    else
+        # Auto selection: 90% cumulative variance share, bounded below by min_components
+        # and capped at N - 1 to curb instrument proliferation when q >= N
+        s2 = F.S[1:r_rank] .^ 2
+        total_s2 = sum(s2)
+        cum = cumsum(s2) ./ total_s2
+        idx90 = findfirst(>=(T(0.90)), cum)
+        r_auto = idx90 === nothing ? r_rank : idx90
+        r_hi = min(r_rank, max(min_components, N - 1))
+        r_lo = min(r_hi, max(min_components, 1))
+        clamp(r_auto, r_lo, r_hi)
+    end
+
+    W_pca = (one(T) ./ scales) .* F.V[:, 1:r]
+    return Matrix{T}[Z_g * W_pca for Z_g in group_Z]
 end

@@ -98,6 +98,9 @@ function _panel_coint_data(pd::PanelData{T}, y::Union{Symbol,AbstractString},
         ord = sortperm(ti)
         yg = T.(gd.data[ord, yc])
         Xg = T.(gd.data[ord, xcs])
+        (any(!isfinite, yg) || any(!isfinite, Xg)) && throw(ArgumentError(
+            "Panel cointegration tests do not allow NaN or Inf values (found in group $g); " *
+            "filter or impute missing values first."))
         if Tg < 0
             Tg = length(yg)
         elseif length(yg) != Tg
@@ -205,24 +208,49 @@ function _pedroni_moments(k::Int, trend::Symbol)
     (_PEDRONI_MU[k][ci], _PEDRONI_V[k][ci])
 end
 
-# Pedroni's parametric-ADF residualization (matches `pco::adfl`): regress
-# ê_t on ê_{t-1} and (lags-1) constructed differences ê_t − ê_{t−(lags−j)},
-# no intercept, return residuals.
-function _ped_adf_resid(ee::AbstractVector{T}, lags::Int) where {T<:AbstractFloat}
+# Pedroni (1999, Table 1, rows 4 & 7) parametric-ADF FWL decomposition:
+# Regress Δê_t on ê_{t-1} and `lags` lagged differences Δê_{t-1}, ..., Δê_{t-p}
+# (no intercept). Partial out lagged differences via FWL to obtain
+#   e_perp  = M_W ê_{t-1},   de_perp = M_W Δê_t,
+#   mustar  = de_perp - γ̂ e_perp,   ŝ*² = ||mustar||² / (m - p - 1).
+# Returns (e_perp, de_perp, mustar, shatstar2).
+function _ped_adf_blocks(ee::AbstractVector{T}, lags::Int) where {T<:AbstractFloat}
     nn = length(ee)
-    m = nn - lags                       # effective rows
-    z = ee[(lags+1):nn]                 # ê_t, length m
-    zl = ee[lags:(nn-1)]                # ê_{t-1}, length m
-    ncol = 1 + max(0, lags - 1)
-    W = Matrix{T}(undef, m, ncol)
-    @inbounds for t in 1:m
-        W[t, 1] = zl[t]
-        for j in 2:lags
-            # pco: zd[t,j] = z[t] - ee[t+lags-j]; keep j = 2..lags
-            W[t, j] = z[t] - ee[t + lags - j]
+    p = lags
+    m = nn - p - 1                      # effective rows t = p+2 .. nn
+    m <= p + 1 && throw(ArgumentError(
+        "Time dimension T=$nn too short for Pedroni ADF with lags=$p (need T > $(2p + 2))"))
+    de = diff(ee)                       # length nn - 1; de[s] = ê_{s+1} - ê_s = Δê_{s+1}
+    de_cur = de[(p + 1):(nn - 1)]       # Δê_t for t = p+2 .. nn (length m)
+    el_cur = ee[(p + 1):(nn - 1)]       # ê_{t-1} for t = p+2 .. nn (length m)
+
+    if p == 0
+        e_perp = collect(el_cur)
+        de_perp = collect(de_cur)
+    else
+        W_lags = Matrix{T}(undef, m, p)
+        @inbounds for r in 1:m
+            for j in 1:p
+                W_lags[r, j] = de[p + r - j]    # Δê_{t-j} (strictly lagged, never Δê_t or ê_t)
+            end
         end
+        e_perp = _resid_ols(collect(el_cur), W_lags)
+        de_perp = _resid_ols(collect(de_cur), W_lags)
     end
-    _resid_ols(z, W)
+
+    sum_ell2 = dot(e_perp, e_perp)
+    sum_num = dot(e_perp, de_perp)
+    gamma = sum_ell2 > zero(T) ? sum_num / sum_ell2 : zero(T)
+    mustar = de_perp .- gamma .* e_perp
+    dof_adf = max(m - p - 1, 1)
+    shatstar2 = dot(mustar, mustar) / T(dof_adf)
+    return (e_perp, de_perp, mustar, shatstar2)
+end
+
+# Return parametric ADF residuals μ̂* for backward-compatible callers.
+function _ped_adf_resid(ee::AbstractVector{T}, lags::Int) where {T<:AbstractFloat}
+    _, _, mustar, _ = _ped_adf_blocks(ee, lags)
+    return mustar
 end
 
 # =============================================================================
@@ -242,7 +270,7 @@ seven pooled/group statistics from the residuals.
   `:constant` (an intercept), or `:trend` (intercept + linear trend).
 - `bandwidth::Union{Int,Symbol}=:auto`: Newey-West bandwidth for the residual long-run variances. `:auto`
   uses `round(4·(T/100)^{2/9})`; or an integer.
-- `lags::Int=2`: Augmentation order for the parametric (ADF) statistics (``\\ge 2``).
+- `lags::Int=2`: Augmentation lag order `p` (``\\ge 0``) for the parametric (ADF) statistics.
 
 # Statistics (all standardized to N(0,1) under H0: no cointegration)
 Within-dimension (panel): `panel-v` (variance ratio, **RIGHT-tailed**), `panel-ρ`,
@@ -280,9 +308,14 @@ function _pedroni_core(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
     Tobs, N = size(Y)
     k = size(X, 3)
     N < 2 && throw(ArgumentError("Pedroni test needs at least N=2 units, got N=$N"))
-    adf_lags < 2 && throw(ArgumentError("lags must be ≥ 2, got $adf_lags"))
+    adf_lags < 0 && throw(ArgumentError("lags must be ≥ 0, got $adf_lags"))
+    Tobs <= 2 * adf_lags + 2 && throw(ArgumentError(
+        "Time dimension T=$Tobs too short for Pedroni ADF with lags=$adf_lags"))
+    (any(!isfinite, Y) || any(!isfinite, X)) && throw(ArgumentError(
+        "Pedroni test does not allow NaN or Inf values"))
 
     nw = bandwidth === :auto ? max(1, round(Int, 4 * (Tobs / 100)^(2/9))) : (bandwidth::Int)
+    nw >= 0 || throw(ArgumentError("bandwidth must be ≥ 0, got $nw"))
 
     # Per-unit residuals and building blocks.
     e = Matrix{T}(undef, Tobs, N)              # cointegrating-regression residuals
@@ -291,6 +324,8 @@ function _pedroni_core(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
     shat2 = Vector{T}(undef, N)                 # ŝ²_i (short-run var of AR resid)
     sigmahat2 = Vector{T}(undef, N)             # σ̂²_i = ŝ²_i + 2λ̂_i
     shatstar2 = Vector{T}(undef, N)             # ŝ*²_i (ADF resid var)
+    adf_ell2 = Vector{T}(undef, N)              # Σ (e*_{i,t-1})² (FWL-partialled)
+    adf_num = Vector{T}(undef, N)               # Σ e*_{i,t-1} Δe*_{i,t} (FWL-partialled)
 
     for i in 1:N
         yi = @view Y[:, i]
@@ -300,10 +335,12 @@ function _pedroni_core(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
         ei = _resid_ols(collect(yi), Z)
         e[:, i] = ei
 
-        # differenced-regression residuals η̂ (no intercept): ΔY on ΔX
+        # Differenced-regression residuals η̂: ΔY on ΔX (with intercept when
+        # trend == :trend since Δ(α_i + δ_i t + β_i'x_it) = δ_i + β_i'Δx_it + η_it).
         dY = diff(collect(yi))
         dX = diff(Matrix(Xi); dims=1)
-        eta = _resid_ols(dY, dX)
+        dZ = trend == :trend ? hcat(ones(T, length(dY)), dX) : dX
+        eta = _resid_ols(dY, dZ)
         # L11 stores the differenced-regression long-run VARIANCE, i.e. L̂₁₁ᵢ²
         # in Pedroni's notation (L̂₁₁ᵢ is the Cholesky element). The pooled
         # statistics weight by L̂₁₁ᵢ⁻² = 1/L11 — weighting by L11⁻² = 1/LRV²
@@ -320,11 +357,13 @@ function _pedroni_core(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
         mu = ec .- rho .* el
         lambda[i] = _ped_nw_oneside(mu, nw)
         shat2[i] = dot(mu, mu) / length(mu)
-        sigmahat2[i] = shat2[i] + 2 * lambda[i]
+        sigmahat2[i] = max(shat2[i] + 2 * lambda[i], T(1e-8) * shat2[i], eps(T))
 
-        # parametric ADF residuals
-        mustar = _ped_adf_resid(ei, adf_lags)
-        shatstar2[i] = dot(mustar, mustar) / length(mustar)
+        # Parametric ADF FWL blocks (Pedroni 1999, Table 1, rows 4 & 7)
+        e_perp, de_perp, _, sstar2_i = _ped_adf_blocks(ei, adf_lags)
+        shatstar2[i] = max(sstar2_i, eps(T))
+        adf_ell2[i] = max(dot(e_perp, e_perp), eps(T))
+        adf_num[i] = dot(e_perp, de_perp)
     end
 
     # Both variance aggregates carry Pedroni's L̂₁₁ᵢ⁻² = 1/L11 weight — the
@@ -335,8 +374,8 @@ function _pedroni_core(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
     # pooled numerator/denominator building blocks
     nipa = zero(T)                              # Σᵢ L11⁻² Σₜ ê²_{t-1}
     lel = zero(T)                               # Σᵢ L11⁻² Σₜ (ê_{t-1}Δê_t − λ̂ᵢ)
-    denom_par = zero(T)                         # Σᵢ L11⁻² Σₜ ê²_{t-1}   (parametric denom)
-    num_par = zero(T)                           # Σᵢ L11⁻² Σₜ ê_{t-1}Δê_t (parametric num)
+    denom_par = zero(T)                         # Σᵢ L11⁻² Σₜ (e*_{t-1})² (FWL parametric denom)
+    num_par = zero(T)                           # Σᵢ L11⁻² Σₜ e*_{t-1}Δe*_t (FWL parametric num)
     rhogroup = zero(T)
     tgroupnp = zero(T)
     tgrouppar = zero(T)
@@ -345,20 +384,19 @@ function _pedroni_core(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
         ei = @view e[:, i]
         el = ei[1:(Tobs-1)]                     # ê_{t-1}
         de = diff(collect(ei))                  # Δê_t  (length T-1, aligned with el)
-        w = one(T) / L11[i]          # L̂₁₁ᵢ⁻² with L11 = L̂₁₁ᵢ² (#584)
-        sum_ell2 = dot(el, el)
+        w = one(T) / L11[i]                     # L̂₁₁ᵢ⁻² with L11 = L̂₁₁ᵢ² (#584)
+        sum_ell2 = max(dot(el, el), eps(T))
         sum_num = dot(el, de) - lambda[i] * (Tobs - 1)   # Σ (ê_{t-1}Δê_t − λ̂ᵢ)
-        sum_num_par = dot(el, de)                          # Σ ê_{t-1}Δê_t (no λ̂ for ADF)
 
         nipa += w * sum_ell2
         lel += w * sum_num
-        denom_par += w * sum_ell2
-        num_par += w * sum_num_par
+        denom_par += w * adf_ell2[i]
+        num_par += w * adf_num[i]
 
         rhogroup += sum_num / sum_ell2
         tgroupnp += sum_num / sqrt(sigmahat2[i] * sum_ell2)
-        # Parametric group-ADF uses ŝ*² (ADF residual variance), not ŝ²
-        tgrouppar += sum_num_par / sqrt(max(shatstar2[i], eps(T)) * sum_ell2)
+        # Parametric group-ADF uses FWL-partialled ADF blocks & ŝ*²
+        tgrouppar += adf_num[i] / sqrt(shatstar2[i] * adf_ell2[i])
     end
 
     raw = Vector{T}(undef, 7)

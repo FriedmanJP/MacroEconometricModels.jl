@@ -79,7 +79,7 @@ Follows the three-step procedure of LLC (2002): (1) per-unit ADF regressions pro
 orthogonalized residuals `ẽ`, `ṽ` normalized by `σ̂_εi`; (2) the ratio of
 long-run to short-run standard deviations `S̄_N` is formed from a Bartlett-kernel
 long-run variance (bandwidth `int(3.21·T^{1/3})`); (3) a pooled OLS of `ẽ` on `ṽ`
-gives `t_δ`, adjusted to `t*_δ = (t_δ − N·T̃·S̄_N·se(δ̂)·μ*_T̃)/σ*_T̃ ~ N(0,1)`.
+gives `t_δ`, adjusted to `t*_δ = (t_δ − N·T̃·S̄_N·se(δ̂)/σ̂²_ε̃·μ*_T̃)/σ*_T̃ ~ N(0,1)`.
 
 # Keyword Arguments
 - `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, or `:trend`)
@@ -113,6 +113,9 @@ function test_llc(X::AbstractMatrix{T};
     T_obs, N = size(Xw)
     T_obs < 10 && throw(ArgumentError("Time dimension T=$T_obs too small for LLC"))
     N < 2 && throw(ArgumentError("LLC needs at least N=2 panel units, got N=$N"))
+    any(!isfinite, Xw) && throw(ArgumentError("LLC test does not allow NaN or Inf values"))
+    (lags === :auto || (lags isa Int && lags >= 0)) || throw(ArgumentError(
+        "lags must be :auto or a non-negative Int, got $lags"))
 
     reg = deterministic                      # matches adf regression symbol
     mpx = isnothing(max_lags) ? max(1, floor(Int, 12 * (T_obs / 100)^0.25)) : max_lags
@@ -127,7 +130,6 @@ function test_llc(X::AbstractMatrix{T};
     for i in 1:N
         y = @view Xw[:, i]
         p = lags === :auto ? adf_select_lags(collect(y), mpx, reg, criterion) : (lags::Int)
-        push!(p_used, p)
 
         dy = diff(y)                         # T_obs-1
         n = length(dy) - p                   # effective rows
@@ -159,8 +161,9 @@ function test_llc(X::AbstractMatrix{T};
 
         # Long-run variance of Δy (Bartlett); constant/trend ⇒ demean Δy.
         dyc = (reg == :none) ? dy : (dy .- mean(dy))
-        sig2_y = _long_run_variance(collect(dyc), m)
+        sig2_y = _long_run_variance(collect(dyc), m; demean=(reg != :none))
         sig2_y <= zero(T) && continue
+        push!(p_used, p)
         push!(s_ratios, sqrt(sig2_y) / sig_eps)
 
         append!(e_pool, e_hat ./ sig_eps)
@@ -170,6 +173,7 @@ function test_llc(X::AbstractMatrix{T};
     (isempty(s_ratios) || isempty(v_pool)) &&
         throw(ArgumentError("LLC: no panel unit yielded a usable ADF regression"))
 
+    N_used = length(s_ratios)
     S_N = mean(s_ratios)
     p_bar = mean(p_used)
     T_tilde = T_obs - p_bar - 1
@@ -185,16 +189,18 @@ function test_llc(X::AbstractMatrix{T};
     t_delta = delta / se_delta
 
     mu_star, sigma_star = _llc_adjustment(T_tilde, deterministic)
-    t_star = (t_delta - N * T_tilde * S_N * se_delta * mu_star) / sigma_star
+    # LLC (2002, eq. 12): includes σ̂_ε̃⁻² = 1 / sig2_etil factor
+    t_star = (t_delta - T(N_used) * T_tilde * S_N * (se_delta / max(sig2_etil, T(1e-30))) * mu_star) / sigma_star
 
     pval = T(cdf(Normal(), t_star))               # left-tailed unit-root null
 
     LLCResult{T}(t_star, pval, t_delta, delta, S_N, T(mu_star), T(sigma_star),
-                 T(T_tilde), p_used, deterministic, T_obs, N)
+                 T(T_tilde), p_used, deterministic, T_obs, N_used)
 end
 
 test_llc(X::AbstractMatrix; kwargs...) = test_llc(Float64.(X); kwargs...)
-test_llc(pd::PanelData; kwargs...) = test_llc(_panel_to_matrix(pd); kwargs...)
+test_llc(pd::PanelData; var=nothing, kwargs...) =
+    test_llc(_panel_to_matrix(pd; var=var); kwargs...)
 
 # Deterministic block for the LLC auxiliary regressions.
 function _llc_det_block(::Type{T}, reg::Symbol, n::Int) where {T<:AbstractFloat}

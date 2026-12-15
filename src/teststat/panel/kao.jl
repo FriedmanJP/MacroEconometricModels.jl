@@ -70,10 +70,15 @@ function _kao_core(Y::Matrix{T}, X::Array{T,3}, lags::Union{Int,Symbol},
     Tobs, N = size(Y)
     k = size(X, 3)
     N < 2 && throw(ArgumentError("Kao test needs at least N=2 units, got N=$N"))
+    (any(!isfinite, Y) || any(!isfinite, X)) && throw(ArgumentError(
+        "Kao test does not allow NaN or Inf values"))
 
     p = lags === :auto ? max(1, round(Int, 4 * (Tobs / 100)^(2/9))) : (lags::Int)
     Kb = kernel_lags === :auto ? max(1, round(Int, 4 * (Tobs / 100)^(2/9))) : (kernel_lags::Int)
     p >= 0 || throw(ArgumentError("lags must be ≥ 0, got $p"))
+    Kb >= 0 || throw(ArgumentError("bandwidth must be ≥ 0, got $Kb"))
+    Tobs <= p + 2 && throw(ArgumentError(
+        "Time dimension T=$Tobs too short for Kao ADF with lags=$p"))
 
     # --- Step 1: within-demean and pooled common-slope regression ---
     yv = Vector{T}(undef, Tobs * N)
