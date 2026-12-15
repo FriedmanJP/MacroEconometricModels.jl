@@ -351,7 +351,8 @@ function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
 
     # d standard error: numerical Hessian of the negative log-likelihood, delta-method
     # back-transform through the logit (dd/dξ = (d+0.5)(0.5−d)).
-    d_se = _arfima_dse(pv, y_vec, p, q, method, d, trunc)
+    # Reconstruct pv from stored (d, c, phi, theta) so d_se matches stderror(m)[2] bit-for-bit.
+    d_se = _arfima_dse(vcat(_arfima_xi(d), c, phi, theta), y_vec, p, q, method, d, trunc)
 
     k = p + q + 3                       # c/μ + d + φ + θ + σ²
     N_ic = method == :css ? (n - max(p, q)) : n
