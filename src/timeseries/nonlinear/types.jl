@@ -377,20 +377,6 @@ report(io::IO, f::ThresholdForecast; repro::Bool=false) = (show(IOContext(io, :r
 StatsAPI.nobs(m::ThresholdModel) = m.n
 StatsAPI.residuals(m::ThresholdModel) = m.residuals
 StatsAPI.coef(m::ThresholdModel) = vcat(m.beta1, m.beta2)
-StatsAPI.stderror(m::ThresholdModel) = vcat(m.se1, m.se2)
-function StatsAPI.vcov(m::ThresholdModel{T}) where {T}
-    k = m.k
-    V = zeros(T, 2k, 2k)
-    X1 = m.X[m.regime, :]
-    X2 = m.X[.!m.regime, :]
-    s2_1 = m.ssr1 / max(m.n1 - k, 1)
-    s2_2 = m.ssr2 / max(m.n2 - k, 1)
-    V1 = s2_1 .* Matrix{T}(robust_inv(Symmetric(X1' * X1); silent=true))
-    V2 = s2_2 .* Matrix{T}(robust_inv(Symmetric(X2' * X2); silent=true))
-    V[1:k, 1:k] .= T(0.5) .* (V1 .+ V1')
-    V[(k + 1):2k, (k + 1):2k] .= T(0.5) .* (V2 .+ V2')
-    return V
-end
 StatsAPI.dof(m::ThresholdModel) = 2 * m.k + 1
 StatsAPI.aic(m::ThresholdModel) = m.aic
 StatsAPI.bic(m::ThresholdModel) = m.bic
@@ -698,19 +684,6 @@ report(io::IO, f::STARForecast; repro::Bool=false) = (show(IOContext(io, :repro 
 StatsAPI.nobs(m::STARModel) = m.n
 StatsAPI.residuals(m::STARModel) = m.residuals
 StatsAPI.coef(m::STARModel) = vcat(m.phi1, m.phi2, m.gamma, m.c)
-StatsAPI.stderror(m::STARModel) = vcat(m.se_phi1, m.se_phi2, m.se_gamma, m.se_c)
-function StatsAPI.vcov(m::STARModel{T}) where {T}
-    k = m.k
-    nc = length(m.c)
-    theta_hat = vcat(m.phi1, m.phi2, log(max(m.gamma, eps(T))), m.c)
-    J = ForwardDiff.jacobian(th -> _star_resid(th, m.y, m.z, m.s, m.sigma_s, m.trans_type, k, nc),
-                             theta_hat)
-    covm = Matrix{T}(robust_inv(Hermitian(J' * J); silent=true)) .* m.sigma2
-    jac = ones(T, 2k + 1 + nc)
-    jac[2k + 1] = m.gamma
-    V = (jac .* covm) .* jac'
-    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
-end
 StatsAPI.dof(m::STARModel) = 2 * m.k + 1 + length(m.c)
 StatsAPI.aic(m::STARModel) = m.aic
 StatsAPI.bic(m::STARModel) = m.bic
@@ -987,9 +960,6 @@ StatsAPI.bic(m::MSModel) = m.bic
 StatsAPI.dof(m::MSModel) = m.n_params
 StatsAPI.coef(m::MSModel) =
     m.model_type === :ms_ar ? vcat(m.mu, m.ar) : vec(m.coefs)
-StatsAPI.stderror(m::MSModel) =
-    m.model_type === :ms_ar ? vcat(vec(m.se_coefs[1, :]), m.se_ar) : vec(m.se_coefs)
-StatsAPI.vcov(m::MSModel{T}) where {T} = Matrix{T}(Diagonal(StatsAPI.stderror(m) .^ 2))
 
 """Confidence intervals for MSModel coefficients (default 68%)."""
 function StatsAPI.confint(m::MSModel{T}; level::Real=DEFAULT_CI_MACRO) where {T}

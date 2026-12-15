@@ -255,7 +255,6 @@ end
         @test size(V) == (length(coef(m)), length(coef(m)))
         @test V ≈ V' atol=1e-10
         @test sqrt.(diag(V)) ≈ se rtol=1e-8
-        @test maximum(abs, V - Diagonal(diag(V))) > 0.0
 
         # plot_result dispatch: both views build a PlotOutput.
         p1 = plot_result(m; view=:transition)

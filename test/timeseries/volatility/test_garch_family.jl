@@ -126,12 +126,13 @@ end
         @test isapprox(MEM._aparch_kappa(0.0, 1.0), sqrt(2 / π); atol=1e-12)
         # Double-sided stationarity test inside _aparch_negloglik:
         # (a) Stationary APARCH(δ=1, γ=0, α=0.15, β=0.86): DGE persistence = 0.86 + 0.15*√(2/π) ≈ 0.9797 < 1 -> FINITE
+        lay11 = MEM._APARCHLayout(1, 1, nothing, nothing)
         p_stat = [0.0, log(0.02), log(0.15), atanh(0.0), log(0.86), log(1.0)]
-        nll_stat = MEM._aparch_negloglik(p_stat, y_sym, 1, 1, nothing, nothing)
+        nll_stat = MEM._aparch_negloglik(p_stat, y_sym, lay11)
         @test isfinite(nll_stat) && nll_stat < 1e6
         # (b) Non-stationary APARCH(δ=2, γ=0.5, α=0.20, β=0.78): DGE persistence = 0.78 + 0.20*(1+0.25) = 1.03 >= 1 -> PENALTY
         p_nonstat = [0.0, log(0.02), log(0.20), atanh(0.5), log(0.78), log(2.0)]
-        nll_nonstat = MEM._aparch_negloglik(p_nonstat, y_sym, 1, 1, nothing, nothing)
+        nll_nonstat = MEM._aparch_negloglik(p_nonstat, y_sym, lay11)
         @test nll_nonstat >= 1e9
         ap = estimate_aparch(y_asy, 1, 1)
         @test persistence(ap) > 0

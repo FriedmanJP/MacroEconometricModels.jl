@@ -322,7 +322,9 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
 
     # Cache the QMLE sandwich covariance (optimization space) once; stderror/vcov
     # read it instead of recomputing the numerical Hessian on every call.
-    params_cache = vcat(mu, log(omega), log.(alpha), log.(beta))
+    # Clamp log-parameters safely away from -Inf when redundant lags vanish to 0.
+    params_cache = vcat(mu, log(max(omega, floatmin(T))),
+                        log.(max.(alpha, floatmin(T))), log.(max.(beta, floatmin(T))))
     dist === :normal || (params_cache = vcat(params_cache, _vol_shape_inverse(shape, dist)))
     param_vcov = try
         H = _numerical_hessian(obj, params_cache)
@@ -378,7 +380,8 @@ function StatsAPI.vcov(m::GARCHModel{T}; cov_type::Symbol=:robust) where {T}
     C_opt = if cov_type === :robust && size(m.param_vcov, 1) >= n_params && all(isfinite, m.param_vcov)
         m.param_vcov  # cached at estimation time
     else
-        params_opt = vcat(m.mu, log(m.omega), log.(m.alpha), log.(m.beta))
+        params_opt = vcat(m.mu, log(max(m.omega, floatmin(T))),
+                          log.(max.(m.alpha, floatmin(T))), log.(max.(m.beta, floatmin(T))))
         m.dist === :normal || (params_opt = vcat(params_opt, _vol_shape_inverse(m.shape, m.dist)))
         obj = params -> _garch_negloglik(params, m.y, p, q; dist=m.dist)
         try
@@ -637,7 +640,9 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
     # Cache evaluated at the reconstructed parameter vector
-    params_cache = vcat(mu, log(omega), log.(alpha), gamma, log.(beta))
+    params_cache = vcat(mu, log(max(omega, floatmin(T))),
+                        log.(max.(alpha, floatmin(T))), gamma,
+                        log.(max.(beta, floatmin(T))))
     dist === :normal || (params_cache = vcat(params_cache, _vol_shape_inverse(shape, dist)))
     param_vcov = try
         H = _numerical_hessian(obj, params_cache)
@@ -678,7 +683,9 @@ function StatsAPI.vcov(m::GJRGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     C_opt = if cov_type === :robust && size(m.param_vcov, 1) >= n_params && all(isfinite, m.param_vcov)
         m.param_vcov  # cached at estimation time
     else
-        params_opt = vcat(m.mu, log(m.omega), log.(m.alpha), m.gamma, log.(m.beta))
+        params_opt = vcat(m.mu, log(max(m.omega, floatmin(T))),
+                          log.(max.(m.alpha, floatmin(T))), m.gamma,
+                          log.(max.(m.beta, floatmin(T))))
         m.dist === :normal || (params_opt = vcat(params_opt, _vol_shape_inverse(m.shape, m.dist)))
         obj = params -> _gjr_negloglik(params, m.y, p, q; dist=m.dist)
         try

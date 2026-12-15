@@ -211,12 +211,12 @@ end
         r_sp = 0.05 .* randn(rng, 200)
         r_sp[end - 1] = 10.0  # r² = 100 yesterday
         r_sp[end] = 0.0
-        Z_roll, ret_idx = Mod._garch_midas_design(r_sp, nothing, 4, 22, :realized, :rolling)
+        Z_roll, ret_idx = Mod._garch_midas_design(r_sp, Float64[], 4, 22, :realized, :rolling)
         @test ret_idx[end] == 200
         @test Z_roll[end, 1] > 1.0      # captures yesterday's r[199]² = 100 in most recent window
         # Zero look-ahead: changing r[end] must not change Z_roll[end, :]
         r_sp2 = copy(r_sp); r_sp2[end] = 25.0
-        Z_roll2, _ = Mod._garch_midas_design(r_sp2, nothing, 4, 22, :realized, :rolling)
+        Z_roll2, _ = Mod._garch_midas_design(r_sp2, Float64[], 4, 22, :realized, :rolling)
         @test Z_roll2[end, :] == Z_roll[end, :]
 
         # M-01: full vcov preserves off-diagonals

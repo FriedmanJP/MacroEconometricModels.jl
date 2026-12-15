@@ -445,7 +445,6 @@ StatsAPI.vcov(m::NARDLModel) = vcov(m.ardl)
 StatsAPI.residuals(m::NARDLModel) = residuals(m.ardl)
 StatsAPI.nobs(m::NARDLModel) = m.ardl.n
 StatsAPI.dof(m::NARDLModel) = StatsAPI.dof(m.ardl)
-StatsAPI.dof_residual(m::NARDLModel) = StatsAPI.dof_residual(m.ardl)
 StatsAPI.loglikelihood(m::NARDLModel) = m.ardl.loglik
 StatsAPI.aic(m::NARDLModel) = m.ardl.aic
 StatsAPI.bic(m::NARDLModel) = m.ardl.bic

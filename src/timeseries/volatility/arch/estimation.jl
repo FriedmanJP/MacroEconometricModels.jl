@@ -277,7 +277,7 @@ function StatsAPI.vcov(m::ARCHModel{T}; cov_type::Symbol=:robust) where {T}
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    params_opt = vcat(m.mu, log(m.omega), log.(m.alpha))
+    params_opt = vcat(m.mu, log(max(m.omega, floatmin(T))), log.(max.(m.alpha, floatmin(T))))
     obj = p -> _arch_negloglik(p, m.y, q)
     C_opt = try
         H = _numerical_hessian(obj, params_opt)

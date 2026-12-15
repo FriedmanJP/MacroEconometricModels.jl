@@ -329,7 +329,7 @@ _min_eig(H) = minimum(eigen(Symmetric(Matrix(H))).values)
             # Verified counterexample where Sigbar .* (11' - aa' - bb') has eigmin < 0
             a_bad = [0.3, 0.1]; b_bad = [0.8, 0.95]
             Sigbar = [1.0 0.85; 0.85 1.0]
-            Craw = _MG._bekk_diag_C_raw(a_bad, b_bad, Sigbar)
+            Craw = _MG._bekk_diag_C_raw(Sigbar, a_bad, b_bad)
             @test _min_eig(Craw) < -0.01
             resid = randn(Xoshiro(202605), 100, 2)
             @test isinf(_MG._bekk_negloglik(vcat(a_bad, b_bad), resid, Sigbar, :diagonal, 2))

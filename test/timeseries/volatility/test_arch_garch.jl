@@ -142,7 +142,10 @@ end
             @test mq.q == q_ord && length(mq.alpha) == q_ord
             @test isfinite(mq.loglik) && mq.loglik > -1e5
             @test sum(mq.alpha) + sum(mq.beta) < 1.0
-            @test all(isfinite, stderror(mq)) && all(stderror(mq) .> 0)
+            se_q = stderror(mq)
+            @test length(se_q) == 2 + q_ord + 1
+            @test all(isfinite, se_q) && all(se_q .>= 0)
+            @test se_q[1] > 0 && se_q[2] > 0 && se_q[end] > 0
         end
     end
 

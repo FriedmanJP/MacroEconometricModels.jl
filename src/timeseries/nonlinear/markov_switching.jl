@@ -36,6 +36,15 @@ References
 # Scaled Hamilton (1989) forward filter — generic over the number of states M
 # =============================================================================
 
+# Recursive primal float extractor: safely unwraps nested ForwardDiff.Duals (e.g. ForwardDiff.hessian).
+@inline _ms_primal_float(x::Real) = Float64(x)
+@inline _ms_primal_float(x::ForwardDiff.Dual) = _ms_primal_float(ForwardDiff.value(x))
+
+const _MS_SIGMA2_FLOOR = 1e-8
+
+@inline _ms_sig2_from_unconstrained(x::S) where {S} = S(_MS_SIGMA2_FLOOR) + exp(x)
+@inline _ms_sig2_to_unconstrained(s2::T) where {T} = log(max(s2 - T(_MS_SIGMA2_FLOOR), T(1e-12)))
+
 """
     _ms_hamilton_filter(eta, P, xi0) -> (filtered, predicted, loglik)
 
@@ -48,11 +57,6 @@ the exact log-likelihood `Σₜ log Σₘ ξ_{t|t-1,m} η_{t,m}`.
 
 Element-type-generic (works with `ForwardDiff.Dual` for gradient/Hessian passes).
 """
-const _MS_SIGMA2_FLOOR = 1e-8
-
-@inline _ms_sig2_from_unconstrained(x::S) where {S} = S(_MS_SIGMA2_FLOOR) + exp(x)
-@inline _ms_sig2_to_unconstrained(s2::T) where {T} = log(max(s2 - T(_MS_SIGMA2_FLOOR), T(1e-12)))
-
 function _ms_hamilton_filter(eta::AbstractMatrix, P::AbstractMatrix,
                              xi0::AbstractVector)
     n, M = size(eta)
@@ -66,7 +70,7 @@ function _ms_hamilton_filter(eta::AbstractMatrix, P::AbstractMatrix,
         predicted[t, :] = xi_pred
         joint = xi_pred .* @view eta[t, :]
         margin = sum(joint)
-        if ForwardDiff.value(margin) > 0.0
+        if _ms_primal_float(margin) > 0.0
             loglik += log(margin)
             f = joint ./ margin
         else
@@ -101,8 +105,8 @@ function _ms_hamilton_filter_log(log_eta::AbstractMatrix, P::AbstractMatrix,
         predicted[t, :] = xi_pred
         m_max = -Inf
         @inbounds for m in 1:M
-            if ForwardDiff.value(xi_pred[m]) > 0.0
-                lm = Float64(ForwardDiff.value(log_eta[t, m]))
+            if _ms_primal_float(xi_pred[m]) > 0.0
+                lm = _ms_primal_float(log_eta[t, m])
                 lm > m_max && (m_max = lm)
             end
         end
@@ -114,7 +118,7 @@ function _ms_hamilton_filter_log(log_eta::AbstractMatrix, P::AbstractMatrix,
             scaled[m] = val
             denom += val
         end
-        if ForwardDiff.value(denom) > 0.0
+        if _ms_primal_float(denom) > 0.0
             loglik += c_shift + log(denom)
             f = scaled ./ denom
         else
