@@ -595,11 +595,19 @@ end
         mom_raw(th, d) = d[:, 4:6] .* (d[:, 1] .- d[:, 2:3] * th)
         mom_sc(th, d) = 1e-3 .* mom_raw(th, d)
 
+        # Two-step (Stage 1 W=I gradient scales by 1e-6, so Stage-1 g_tol=1e-8 induces ~2e-4 diff)
         r_raw = estimate_gmm(mom_raw, [0.0, 0.0], dat; weighting=:two_step, hac=false, tol=1e-12)
         r_sc  = estimate_gmm(mom_sc, [0.0, 0.0], dat; weighting=:two_step, hac=false, tol=1e-12)
-        @test isapprox(r_sc.theta, r_raw.theta; atol=1e-5)
-        @test isapprox(r_sc.vcov, r_raw.vcov; rtol=1e-4)
-        @test isapprox(r_sc.J_stat, r_raw.J_stat; rtol=1e-4)
+        @test isapprox(r_sc.theta, r_raw.theta; atol=1e-4)
+        @test isapprox(r_sc.vcov, r_raw.vcov; rtol=1e-3)
+        @test isapprox(r_sc.J_stat, r_raw.J_stat; rtol=1e-3)
+
+        # Iterated GMM (Q_k is O(1) after Stage 1 -> exact scale invariance)
+        ri_raw = estimate_gmm(mom_raw, [0.0, 0.0], dat; weighting=:iterated, hac=false, tol=1e-10)
+        ri_sc  = estimate_gmm(mom_sc, [0.0, 0.0], dat; weighting=:iterated, hac=false, tol=1e-10)
+        @test isapprox(ri_sc.theta, ri_raw.theta; atol=1e-6)
+        @test isapprox(ri_sc.vcov, ri_raw.vcov; rtol=1e-5)
+        @test isapprox(ri_sc.J_stat, ri_raw.J_stat; rtol=1e-5)
 
         # Near-singular moment matrix scaled by 1e-5: old flat 1e-8 ridge corrupted W by 100x
         mom_col(th, d) = (M = mom_raw(th, d); hcat(M, M[:, 1]))
