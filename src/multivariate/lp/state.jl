@@ -99,20 +99,20 @@ function _state_lp_transition_ssr(state_var::AbstractVector{T}, Y::AbstractMatri
             Ymat[i, var] = Y[t, var]
         end
     end
-    B = robust_inv(X' * X) * (X' * Ymat)
+    B = _equilibrated_gram_inv(X' * X) * (X' * Ymat)
     resid = Ymat - X * B
     # The shock variable's own horizon-0 equation is fit mechanically — its two regime columns
     # sum to Y[t, shock_var] for any (gamma, c) — so it carries no information about the
     # transition. Exclude it and normalize each remaining equation by its sample variance so
     # transition estimation is invariant to variable unit rescaling.
     ssr = zero(T)
-    for var in 1:n
-        var == shock_var && continue
-        v_scale = var(@view Ymat[:, var])
+    for v in 1:n
+        v == shock_var && continue
+        v_scale = var(@view Ymat[:, v])
         inv_scale = v_scale > eps(T) ? inv(v_scale) : one(T)
         col_ssr = zero(T)
         for i in 1:T_h
-            col_ssr += abs2(resid[i, var])
+            col_ssr += abs2(resid[i, v])
         end
         ssr += col_ssr * inv_scale
     end
@@ -411,7 +411,7 @@ function estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::Abst
             end
         end
 
-        XtX_inv = robust_inv(X_h' * X_h)
+        XtX_inv = _equilibrated_gram_inv(X_h' * X_h)
         B_h = XtX_inv * (X_h' * Y_h)
         U_h = Y_h - X_h * B_h
 
@@ -647,7 +647,6 @@ function test_regime_difference(model::StateLPModel{T}; h::Union{Int,Nothing}=no
     is_white = est isa WhiteEstimator
     is_dk = est isa DriscollKraayEstimator
     fixed_bw = (est isa NeweyWestEstimator || is_dk) ? est.bandwidth : 0
-    bws = Int[]
 
     # Group active cells by horizon so each design matrix X_h is inverted once
     for h_idx in 0:H
@@ -655,12 +654,14 @@ function test_regime_difference(model::StateLPModel{T}; h::Union{Int,Nothing}=no
         isempty(cols_h) && continue
         X_h, t_start_h, t_end_h = _build_state_lp_design(model, h_idx)
         T_h, k_tot = size(X_h)
-        XtX_inv = robust_inv(X_h' * X_h)
+        XtX_inv = _equilibrated_gram_inv(X_h' * X_h)
         c_diff = XtX_inv[shock_coef_idx, :] .- XtX_inv[k_per_regime + shock_coef_idx, :]
         cx = X_h * c_diff
         U_h = model.residuals[h_idx + 1]
 
-        hc_scale = if is_white
+        # Finite-sample leverage adjustment on OLS residuals (matches HC variant for White,
+        # and HC2 leverage 1/√(1 - h_tt) for HAC to eliminate finite-sample Wald size bias)
+        lev_scale = if is_white
             variant = est.variant
             if variant === :hc0
                 ones(T, T_h)
@@ -674,30 +675,25 @@ function test_regime_difference(model::StateLPModel{T}; h::Union{Int,Nothing}=no
                 end for i in 1:T_h]
             end
         else
-            T[]
+            [begin
+                xi = @view X_h[i, :]
+                denom = max(one(T) - dot(xi, XtX_inv * xi), T(1e-10))
+                inv(sqrt(denom))
+            end for i in 1:T_h]
         end
 
         for m_idx in cols_h
             j = active[m_idx][2]
             u_j = @view U_h[:, j]
-            if is_white
-                @inbounds for (i, t) in enumerate(t_start_h:t_end_h)
-                    Psi[t - t_start_0 + 1, m_idx] = hc_scale[i] * cx[i] * u_j[i]
+            @inbounds for (i, t) in enumerate(t_start_h:t_end_h)
+                Psi[t - t_start_0 + 1, m_idx] = lev_scale[i] * cx[i] * u_j[i]
+            end
+            if is_dk && T_h > 0
+                rng_act = (t_start_h - t_start_0 + 1):(t_end_h - t_start_0 + 1)
+                mv = mean(@view Psi[rng_act, m_idx])
+                @inbounds for idx in rng_act
+                    Psi[idx, m_idx] -= mv
                 end
-            else
-                @inbounds for (i, t) in enumerate(t_start_h:t_end_h)
-                    Psi[t - t_start_0 + 1, m_idx] = cx[i] * u_j[i]
-                end
-                if is_dk && T_h > 0
-                    rng_act = (t_start_h - t_start_0 + 1):(t_end_h - t_start_0 + 1)
-                    mv = mean(@view Psi[rng_act, m_idx])
-                    @inbounds for idx in rng_act
-                        Psi[idx, m_idx] -= mv
-                    end
-                end
-                bw_h = fixed_bw > 0 ? fixed_bw :
-                       (h_idx > 0 ? max(optimal_bandwidth_andrews(u_j), h_idx + 1) : optimal_bandwidth_andrews(u_j))
-                push!(bws, bw_h)
             end
         end
     end
@@ -706,10 +702,10 @@ function test_regime_difference(model::StateLPModel{T}; h::Union{Int,Nothing}=no
         S = Matrix{T}(Psi' * Psi)
         (S + S') / 2
     else
-        L_raw = maximum(bws; init=0)
-        # Keep joint HAC matrix well-conditioned when M is large relative to T_span
-        L_use = fixed_bw > 0 ? fixed_bw : min(L_raw, max(1, floor(Int, T_span / max(2 * M, 4))))
         k_sym = (est isa NeweyWestEstimator || is_dk) ? est.kernel : :bartlett
+        # Select automatic HAC lag from the stacked score matrix Psi (Andrews 1991, Eq. 6.2)
+        L_raw = optimal_bandwidth_andrews(Psi; kernel=k_sym)
+        L_use = fixed_bw > 0 ? fixed_bw : min(L_raw, max(1, floor(Int, T_span / max(2 * M, 4))))
         S = _hac_meat(Psi, L_use, k_sym)
         S = (S + S') / 2
         minimum(eigvals(Hermitian(S))) < zero(T) ? _psd_project(S) : S

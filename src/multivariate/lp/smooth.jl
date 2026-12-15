@@ -250,7 +250,7 @@ function _lp_shock_irf_covariance(Y::AbstractMatrix{T}, shock_var::Int, horizon:
                                                      response_vars=response_vars,
                                                      control_vars=control_vars)
         T_h, k_h = size(X_h)
-        XtXinv = robust_inv(X_h' * X_h)
+        XtXinv = _equilibrated_gram_inv(X_h' * X_h)
         B_h = XtXinv * (X_h' * Y_h)
         u = Y_h[:, jcol] - X_h * B_h[:, jcol]
         c = XtXinv[shock_idx, :]
@@ -367,7 +367,7 @@ function _estimate_lp_masked_irf(Y::AbstractMatrix{T}, shock_var::Int, horizon::
             col += 1
         end
     end
-    XtX_inv = robust_inv(X_m' * X_m)
+    XtX_inv = _equilibrated_gram_inv(X_m' * X_m)
 
     Y_h = Matrix{T}(undef, T_m, n_resp)
     for h in 0:horizon

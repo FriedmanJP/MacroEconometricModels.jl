@@ -162,7 +162,7 @@ function _reduced_form_lp_forecast_errors(Y_eff::AbstractMatrix{T}, h::Int, lags
     if lags > 0
         build_control_columns!(W, Y_eff, t_start, t_end, lags, 2)
     end
-    B_rf = robust_inv(W' * W) * (W' * Y_h)
+    B_rf = _equilibrated_gram_inv(W' * W) * (W' * Y_h)
     Y_h - W * B_rf
 end
 

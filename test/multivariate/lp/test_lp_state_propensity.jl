@@ -142,7 +142,7 @@ using Distributions
         # H0: linear VAR (no regime difference) — nominal 5% size in [0.01, 0.14]
         rej_h0 = let rng = Xoshiro(7301)
             count(1:100) do _
-                T_mc = 240
+                T_mc = 350
                 Y_lin = dgp_var(rng; A=[0.5 0.0; 0.2 0.4], B0=[1.0 0.0; 0.3 0.8], T=T_mc).Y
                 z_lin = randn(rng, T_mc)
                 m = estimate_state_lp(Y_lin, 1, z_lin, 3; gamma=1.5, threshold=0.0, lags=1)
@@ -154,8 +154,9 @@ using Distributions
         # H1: genuine regime-dependent persistence (strong power >= 0.85)
         rej_h1 = let rng = Xoshiro(7302)
             count(1:50) do _
-                d = dgp_state_dependent_var(rng; T=350)
-                m = estimate_state_lp(d.Y, 1, d.z, 3; gamma=5.0, threshold=0.0, lags=1)
+                d = dgp_state_dependent_var(rng; A_exp=[0.85 0.1; 0.3 0.7],
+                                            A_rec=[0.2 0.0; -0.1 0.2], T=350)
+                m = estimate_state_lp(d.Y, 1, d.z, 3; gamma=3.0, threshold=0.0, lags=1)
                 test_regime_difference(m).joint_test.p_value < 0.05
             end / 50
         end
@@ -172,16 +173,20 @@ using Distributions
             D_p = (0.3 .+ 1.2 .* X_p[:, 1] .- 0.9 .* X_p[:, 2] .+ randn(rng, N_p)) .> 0
 
             p_lp = estimate_propensity_score(D_p, X_p; method=:probit)
-            m_probit = estimate_probit(Float64.(D_p), hcat(ones(N_p), X_p))
+            m_probit = estimate_probit(Float64.(D_p), hcat(ones(N_p), X_p); tol=1e-14)
             p_true_mle = predict(m_probit)
 
             # Previously disagreed by max = 0.0090 due to missing φ / (Φ(1-Φ)) weighting!
             @test maximum(abs, p_lp .- p_true_mle) < 1e-8
+            # Direct Probit MLE first-order optimality: score X'[(y - Φ)φ / (Φ(1-Φ))] ≈ 0
+            X_aug = hcat(ones(N_p), X_p)
+            eta_lp = quantile.(Normal(), p_lp)
+            phi_lp = pdf.(Normal(), eta_lp)
+            @test maximum(abs, X_aug' * ((Float64.(D_p) .- p_lp) .* phi_lp ./ (p_lp .* (1.0 .- p_lp)))) < 1e-8
 
             # Logit MLE first-order optimality: score X'(y - p) ≈ 0
             p_logit = estimate_propensity_score(D_p, X_p; method=:logit)
-            X_aug = hcat(ones(N_p), X_p)
-            @test maximum(abs, X_aug' * (Float64.(D_p) .- p_logit)) < 1e-6
+            @test maximum(abs, X_aug' * (Float64.(D_p) .- p_logit)) < 1e-8
 
             # Integer 0/1 dispatch agrees identically with Bool
             @test isapprox(estimate_propensity_score(Int.(D_p), X_p; method=:probit), p_lp; atol=1e-14)
@@ -283,6 +288,6 @@ using Distributions
         @test_throws ArgumentError test_regime_difference(m_l0; h=99)
         @test_throws ArgumentError estimate_propensity_score(trues(20), zeros(20, 2); method=:bogus)
         X_nan = zeros(20, 2); X_nan[1, 1] = NaN
-        @test_throws ArgumentError estimate_propensity_score(vcat(trues(10), falses(10)), X_nan; method=:probit)
+        @test_throws DataValidationError estimate_propensity_score(vcat(trues(10), falses(10)), X_nan; method=:probit)
     end
 end

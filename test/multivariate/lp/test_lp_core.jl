@@ -331,7 +331,7 @@ using Logging
         @test_throws ArgumentError estimate_lp(Y_tiny, 1, 4; conf_level=1.5)
         @test_throws SpecificationError estimate_lp(Y_tiny[1:6, :], 1, 5; lags=2)
         Y_nan = copy(Y_tiny); Y_nan[5, 1] = NaN
-        @test_throws ArgumentError estimate_lp(Y_nan, 1, 3; lags=1)
+        @test_throws DataValidationError estimate_lp(Y_nan, 1, 3; lags=1)
         @test_throws ArgumentError irf(lp_med; ci_method=:bogus)
         @test_throws ArgumentError irf(lp_med; ci_method=:bootstrap, bootstrap=:bogus, n_boot=10)
     end

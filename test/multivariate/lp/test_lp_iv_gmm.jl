@@ -251,8 +251,8 @@ using Distributions
             # MV2-M09: NaN/Inf validation & argument error sweep
             Y_nan = copy(Y_sc); Y_nan[4, 1] = NaN
             Z_inf = copy(Z_sc); Z_inf[3, 1] = Inf
-            @test_throws ArgumentError estimate_lp_iv(Y_nan, 1, Z_sc, 2; lags=1)
-            @test_throws ArgumentError estimate_lp_iv(Y_sc, 1, Z_inf, 2; lags=1)
+            @test_throws DataValidationError estimate_lp_iv(Y_nan, 1, Z_sc, 2; lags=1)
+            @test_throws DataValidationError estimate_lp_iv(Y_sc, 1, Z_inf, 2; lags=1)
             @test_throws DimensionMismatch estimate_lp_iv(Y_sc, 1, Z_sc[1:10, :], 2; lags=1)
             @test_throws ArgumentError estimate_lp_iv(Y_sc, 5, Z_sc, 2; lags=1)
             @test_throws ArgumentError estimate_lp_iv(Y_sc, 1, Z_sc, -1; lags=1)
@@ -261,7 +261,7 @@ using Distributions
             @test_throws ArgumentError test_sargan(m1, 9)
             @test_throws ArgumentError test_sargan(m1, 0; response=9)
 
-            @test_throws ArgumentError estimate_lp_gmm(Y_nan, 1, 2; response_var=2, lags=1)
+            @test_throws DataValidationError estimate_lp_gmm(Y_nan, 1, 2; response_var=2, lags=1)
             @test_throws ArgumentError estimate_lp_gmm(Y_sc, 1, 2; response_var=9, lags=1)
             @test_throws ArgumentError estimate_lp_gmm(Y_sc, 1, -1; lags=1)
             @test_throws DimensionMismatch lp_gmm_moments(Y_sc, 1, 1, zeros(2), 1)

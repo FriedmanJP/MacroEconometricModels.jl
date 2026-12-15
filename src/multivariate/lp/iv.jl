@@ -27,7 +27,7 @@ function first_stage_regression(endog::AbstractVector{T}, instruments::AbstractM
     X = hcat(ones(T, n), instruments, controls)
     k = size(X, 2)
 
-    XtX_inv = robust_inv(X' * X)
+    XtX_inv = _equilibrated_gram_inv(X' * X)
     beta = XtX_inv * (X' * endog)
     fitted = X * beta
     resid = endog - fitted
@@ -65,7 +65,7 @@ function tsls_regression(Y::AbstractMatrix{T}, endog::AbstractVector{T},
     X_2s = hcat(ones(T, n), endog_fitted, controls)
     k = size(X_2s, 2)
 
-    XtX_inv = robust_inv(X_2s' * X_2s)
+    XtX_inv = _equilibrated_gram_inv(X_2s' * X_2s)
     beta = XtX_inv * (X_2s' * Y)
 
     # Residuals using actual endog for correct SE

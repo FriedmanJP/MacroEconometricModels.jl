@@ -89,8 +89,8 @@ using Logging
         @test hd_slp.T_eff == T_hd
         @test size(hd_slp.contributions) == (T_hd, 2, 2)
         @test verify_decomposition(hd_slp)
-        # Contributions after initial burn-in agree tightly with VAR HD (previously 2.54!)
-        @test maximum(abs, hd_slp.contributions[20:end, :, :] - hd_var.contributions[20:end, :, :]) < 0.20
+        # Contributions after initial burn-in agree tightly with VAR HD on the shared window (previously 2.54!)
+        @test maximum(abs, hd_slp.contributions[20:T_hd, :, :] - hd_var.contributions[20:T_hd, :, :]) < 0.20
     end
 
     @testset "2. BONUS-SL-01: zero collinearity when lags > var_lags" begin

@@ -11,7 +11,8 @@ using Random
 using Statistics
 using Distributions
 
-function _lpiv_sim_local(T_obs::Int; pi1::Float64=1.5, seed::Int=1, theta::Float64=1.0)
+function _lpiv_sim_local(T_obs::Int; pi1::Float64=1.5, seed::Int=1, theta::Float64=1.0,
+                         endog_corr::Float64=0.6, sigma_e::Float64=1.0)
     rng = Random.Xoshiro(seed)
     z = randn(rng, T_obs)
     v = randn(rng, T_obs)
@@ -19,7 +20,7 @@ function _lpiv_sim_local(T_obs::Int; pi1::Float64=1.5, seed::Int=1, theta::Float
     y = zeros(T_obs)
     x2 = zeros(T_obs)
     for t in 2:T_obs
-        y[t] = 0.5 * y[t - 1] + theta * s[t] + 0.6 * v[t] + randn(rng)
+        y[t] = 0.5 * y[t - 1] + theta * s[t] + endog_corr * v[t] + sigma_e * randn(rng)
         x2[t] = 0.3 * x2[t - 1] + 0.4 * s[t] + randn(rng)
     end
     return hcat(s, y, x2), reshape(z, :, 1)
@@ -180,7 +181,10 @@ end
         cov_ar = 0
         cov_wald = 0
         for s in 1:nrep
-            Y_c, Z_c = _lpiv_sim_local(150; pi1=0.1, seed=3000 + s, theta=theta_true)
+            # Weak instrument (pi1 = 0.05) + strong endogeneity: 2SLS Wald suffers severe bias
+            # while exact Anderson-Rubin preserves >= 90% coverage
+            Y_c, Z_c = _lpiv_sim_local(150; pi1=0.05, seed=3000 + s, theta=theta_true,
+                                       endog_corr=1.8, sigma_e=0.4)
             m_c = M._suppress_warnings() do
                 estimate_lp_iv(Y_c, 1, Z_c, 1; lags=2)
             end
@@ -191,7 +195,7 @@ end
             cov_wald += b_c.wald_lower[1, 1] <= theta_true <= b_c.wald_upper[1, 1]
         end
         @test cov_ar / nrep >= 0.90
-        @test cov_ar >= cov_wald
+        @test cov_ar > cov_wald + 10
 
         # Hansen J properly sized across h = 0:2 (degenerate own-shock equation excluded at h = 0)
         for h in 0:2

@@ -140,7 +140,7 @@ function estimate_lp_gmm(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
         # horizon-aware HAC bandwidth floor >= h + 1 for MA(h - 1) LP residuals.
         Y_h, X_h, _ = construct_lp_matrices(Y, shock_var, h, lags; response_vars=[response_var])
         y_h = vec(Y_h)
-        theta0 = robust_inv(X_h' * X_h) * (X_h' * y_h)
+        theta0 = _equilibrated_gram_inv(X_h' * X_h) * (X_h' * y_h)
         u_ols = y_h - X_h * theta0
         bw_h = if !hac
             0

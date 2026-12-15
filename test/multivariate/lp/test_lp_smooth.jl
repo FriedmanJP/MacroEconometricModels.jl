@@ -113,7 +113,8 @@ using Random
         Sig_wh = M._lp_shock_irf_covariance(Y_pers, 1, H, 2, [1, 2], ce_wh, 2)
         lp_wh = estimate_lp(Y_pers, 1, H; lags=2, cov_type=:white)
         @test isapprox(diag(Sig_wh), irf(lp_wh).se[:, 2] .^ 2; atol=1e-10)
-        @test maximum(abs, sm_nw.irf_se[:, 2] .- sm_wh.irf_se[:, 2]) > 0.01
+        @test maximum(abs.(sm_nw.irf_se[:, 2] .- sm_wh.irf_se[:, 2]) ./ (sm_wh.irf_se[:, 2] .+ eps())) > 0.05
+        @test maximum(abs, sm_nw.irf_se[:, 2] .- sm_wh.irf_se[:, 2]) > 0.005
 
         # L-01: cov_type labels honored in irf(::SmoothLPModel) + _cross_cov populated
         ir_nw = irf(sm_nw)

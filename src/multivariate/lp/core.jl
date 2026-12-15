@@ -179,20 +179,59 @@ function build_control_columns!(X_h::AbstractMatrix{T}, Y::AbstractMatrix{T},
 end
 
 """
+    _equilibrated_gram_inv(XtX::AbstractMatrix{T}; silent::Bool=false) -> Matrix{T}
+
+Invert a symmetric positive-(semi)definite Gram matrix `X'X` using diagonal column-norm
+equilibration `S = diag(1 / √diag(X'X))`: `inv(X'X) = S * robust_inv(S * X'X * S) * S`.
+
+Eliminates artificial ill-conditioning when regressor columns live on widely different scales
+(e.g. a unit intercept alongside series rescaled by `100×` or `10⁶×`), preserving exact scale
+equivariance while still catching true multicollinearity via `robust_inv`.
+"""
+function _equilibrated_gram_inv(XtX::AbstractMatrix{T}; silent::Bool=false) where {T<:AbstractFloat}
+    k = size(XtX, 1)
+    k == 0 && return Matrix{T}(undef, 0, 0)
+    s = Vector{T}(undef, k)
+    @inbounds for j in 1:k
+        d = sqrt(max(XtX[j, j], zero(T)))
+        s[j] = d > zero(T) ? inv(d) : one(T)
+    end
+    S = Diagonal(s)
+    G_eq = S * XtX * S
+    G_eq = (G_eq + G_eq') / 2
+    V = S * robust_inv(G_eq; silent=silent) * S
+    (V + V') / 2
+end
+
+"""Column-equilibrate design matrix `X` to unit L2 column norms, returning `(X_eq, s)` with `X_eq = X * Diagonal(s)`."""
+function _equilibrated_design(X::AbstractMatrix{T}) where {T<:AbstractFloat}
+    k = size(X, 2)
+    s = Vector{T}(undef, k)
+    @inbounds for j in 1:k
+        d = norm(@view X[:, j])
+        s[j] = d > zero(T) ? inv(d) : one(T)
+    end
+    return X .* s', s
+end
+
+"""
     compute_block_robust_vcov(X::AbstractMatrix{T}, U::AbstractMatrix{T},
                               cov_estimator::AbstractCovarianceEstimator) where T
 
-Compute block-diagonal robust covariance for multi-equation system.
+Compute block-diagonal robust covariance for multi-equation system with column-norm
+equilibration for exact scale equivariance.
 """
 function compute_block_robust_vcov(X::AbstractMatrix{T}, U::AbstractMatrix{T},
                                     cov_estimator::AbstractCovarianceEstimator) where {T<:AbstractFloat}
     n_eq = size(U, 2)
     k = size(X, 2)
+    X_eq, s = _equilibrated_design(X)
     V = zeros(T, k * n_eq, k * n_eq)
     @inbounds for eq in 1:n_eq
-        V_eq = robust_vcov(X, @view(U[:, eq]), cov_estimator)
+        V_eq = robust_vcov(X_eq, @view(U[:, eq]), cov_estimator)
+        V_sc = (s .* V_eq) .* s'
         idx = ((eq-1)*k + 1):(eq*k)
-        V[idx, idx] .= V_eq
+        V[idx, idx] .= (V_sc + V_sc') / 2
     end
     V
 end
@@ -214,15 +253,17 @@ function _lp_robust_vcov(X_h::AbstractMatrix{T}, U_h::AbstractMatrix{T},
                           cov_estimator::NeweyWestEstimator, h::Int) where {T}
     if cov_estimator.bandwidth == 0 && h > 0
         n_eq, k = size(U_h, 2), size(X_h, 2)
+        X_eq, s = _equilibrated_design(X_h)
         V = zeros(T, k * n_eq, k * n_eq)
         for eq in 1:n_eq
             resid_eq = @view(U_h[:, eq])
             auto_bw = optimal_bandwidth_andrews(resid_eq)
             effective_bw = max(auto_bw, h + 1)
-            V_eq = newey_west(X_h, resid_eq; bandwidth=effective_bw,
+            V_eq = newey_west(X_eq, resid_eq; bandwidth=effective_bw,
                              kernel=cov_estimator.kernel, prewhiten=cov_estimator.prewhiten)
+            V_sc = (s .* V_eq) .* s'
             idx = ((eq-1)*k + 1):(eq*k)
-            V[idx, idx] .= V_eq
+            V[idx, idx] .= (V_sc + V_sc') / 2
         end
         return V
     end
@@ -402,8 +443,8 @@ function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
             mul!(XtX, x_last, x_last', -one(T), one(T))   # XtX -= x_last x_last'
         end
 
-        # OLS: B_h = (X'X)^{-1} X'Y
-        XtX_inv = robust_inv(XtX)
+        # OLS: B_h = (X'X)^{-1} X'Y (equilibrated for exact scale equivariance)
+        XtX_inv = _equilibrated_gram_inv(XtX)
         B_h = XtX_inv * (X_h' * Y_h)
         U_h = Y_h - X_h * B_h
 

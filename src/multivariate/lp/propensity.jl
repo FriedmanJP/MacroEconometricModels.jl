@@ -52,7 +52,7 @@ function estimate_propensity_score(treatment::AbstractVector{Bool}, X::AbstractM
     end
 
     ll_curr = _bern_loglik(beta)
-    max_iter = 100
+    max_iter = 150
     for _ in 1:max_iter
         eta = X_aug * beta
         if method === :logit
@@ -86,7 +86,7 @@ function estimate_propensity_score(treatment::AbstractVector{Bool}, X::AbstractM
         max_step = maximum(abs, beta_try .- beta)
         beta = beta_try
         ll_curr = ll_try
-        max_step < T(1e-10) && break
+        max_step < T(1e-12) && break
     end
 
     eta = X_aug * beta
