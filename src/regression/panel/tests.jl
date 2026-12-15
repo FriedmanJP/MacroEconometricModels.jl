@@ -176,7 +176,7 @@ function test_hausman(fe::PanelRegModel{T}, re::PanelRegModel{T}) where {T}
               "Reporting the generalized-inverse statistic with df = rank(dV) = $(df); the statistic " *
               "may be negative — interpret with caution."
     end
-    pval = chi2 > zero(T) ? T(1 - cdf(Chisq(df), chi2)) : one(T)
+    pval = chi2 > zero(T) ? T(ccdf(Chisq(df), chi2)) : one(T)
 
     desc = (nonpsd ? "[non-PSD dV] " : "") * (pval < T(0.05) ?
         "Reject H0: RE inconsistent, use FE (p=$(_format_pvalue(pval)))" :
@@ -244,7 +244,7 @@ function test_breusch_pagan_lm(re::PanelRegModel{T}) where {T}
 
     # Safeguard for very small panels
     LM = max(LM, zero(T))
-    pval = T(1 - cdf(Chisq(1), LM))
+    pval = T(ccdf(Chisq(1), LM))
 
     desc = pval < T(0.05) ?
         "Reject H0: Random effects needed (p=$(_format_pvalue(pval)))" :
@@ -303,7 +303,7 @@ function test_fixed_effects(fe::PanelRegModel{T}) where {T}
 
     f_stat = ((ssr_pooled - ssr_fe) / T(df1)) / (ssr_fe / T(df2))
     f_stat = max(f_stat, zero(T))
-    pval = T(1 - cdf(FDist(df1, df2), f_stat))
+    pval = T(ccdf(FDist(df1, df2), f_stat))
 
     desc = pval < T(0.05) ?
         "Reject H0: Fixed effects significant, use FE (p=$(_format_pvalue(pval)))" :
@@ -429,7 +429,7 @@ function test_pesaran_cd(m::PanelRegModel{T}) where {T}
         "test_pesaran_cd: no unit pairs share at least 3 overlapping time periods with non-degenerate residuals"))
 
     CD = cd_sum / sqrt(T(n_pairs))
-    pval = T(2 * (1 - cdf(Normal(), abs(CD))))
+    pval = T(2 * ccdf(Normal(), abs(CD)))
 
     desc = pval < T(0.05) ?
         "Reject H0: Cross-sectional dependence detected (p=$(_format_pvalue(pval)))" :
@@ -535,7 +535,7 @@ function test_wooldridge_ar(fe::PanelRegModel{T}) where {T}
 
     df1 = 1
     df2 = max(N_g - 1, 1)
-    pval = T(1 - cdf(FDist(df1, df2), f_stat))
+    pval = T(ccdf(FDist(df1, df2), f_stat))
 
     desc = pval < T(0.05) ?
         "Reject H0: Serial correlation detected (p=$(_format_pvalue(pval)))" :
@@ -576,14 +576,16 @@ function test_modified_wald(fe::PanelRegModel{T}) where {T}
     unique_groups = sort(unique(groups))
     gmap = _group_index_map(groups)
 
-    # Greene (2018) / Baum (2001 `xttest3`) fourth-moment Modified Wald test (RP-H4):
+    # Non-normal 4th-moment Modified Wald / studentized score test (Greene 2018; Koenker 1981; RP-H4):
     # Use consistent within-FE unbiased variance scale σ̃_i^2 = Σ_t e_it^2 / (T_i - 1) and
-    # pooled σ̃^2 = Σ_i Σ_t e_it^2 / Σ_i (T_i - 1) (reduces identically to /T_i on balanced
-    # panels while eliminating O(1/T) scale mismatch on both balanced and unbalanced panels),
-    # with Greene's non-normal fourth-moment denominator:
-    #   V_i = (T_i / (T_i - 1)^3) * Σ_t (e_it^2 - s_i^2)^2,  s_i^2 = Σ_t e_it^2 / T_i.
+    # pooled σ̃^2 = Σ_i Σ_t e_it^2 / Σ_i (T_i - 1) so O(1/T) scale mismatch vanishes on balanced
+    # and unbalanced panels. Under H0, Var(σ̃_i^2) = (μ_4 - σ^4) / (T_i - 1); estimating
+    # κ̂_4 = (μ_4 - σ^4) pooled under H0 (rather than per-group from small T_i) is asymptotically
+    # equivalent to Greene's V_i while avoiding severe small-T correlation between σ̃_i^2 and V̂_i
+    # that causes heavy-tailed / Gaussian over-rejection.
     sigma2_i = T[]
-    var_i = T[]
+    dof_i = T[]
+    group_resids = Vector{Vector{T}}()
     total_ssr = zero(T)
     total_dof = zero(T)
 
@@ -591,21 +593,12 @@ function test_modified_wald(fe::PanelRegModel{T}) where {T}
         idx = gmap[g]
         Ti = length(idx)
         Ti >= 2 || continue
-        ei = @view fe.residuals[idx]
+        ei = Vector{T}(@view fe.residuals[idx])
         ssr_i = dot(ei, ei)
-        s2_raw = ssr_i / T(Ti)
         s2_unb = ssr_i / T(Ti - 1)
-        m4_sum = zero(T)
-        @inbounds for e_it in ei
-            d2 = e_it^2 - s2_raw
-            m4_sum += d2 * d2
-        end
-        # Non-normal 4th-moment variance of s2_unb = (Ti / (Ti - 1)) * s2_raw
-        # Var(s2_raw) = m4_sum / (Ti * (Ti - 1)) => Var(s2_unb) = Ti * m4_sum / (Ti - 1)^3
-        vi = T(Ti) * m4_sum / (T(Ti - 1)^3)
-        vi > zero(T) || continue
         push!(sigma2_i, s2_unb)
-        push!(var_i, vi)
+        push!(dof_i, T(Ti - 1))
+        push!(group_resids, ei)
         total_ssr += ssr_i
         total_dof += T(Ti - 1)
     end
@@ -615,12 +608,22 @@ function test_modified_wald(fe::PanelRegModel{T}) where {T}
         "test_modified_wald requires at least one group with >= 2 non-degenerate observations"))
 
     sigma2_bar = total_ssr / total_dof
+    total_m4 = zero(T)
+    @inbounds for ei in group_resids
+        for e_it in ei
+            d2 = e_it * e_it - sigma2_bar
+            total_m4 += d2 * d2
+        end
+    end
+    kappa4_pool = max(total_m4 / total_dof, T(1e-300))
+
     W = zero(T)
     @inbounds for j in 1:N_used
-        W += (sigma2_i[j] - sigma2_bar)^2 / max(var_i[j], T(1e-300))
+        vi = max(kappa4_pool / dof_i[j], T(1e-300))
+        W += (sigma2_i[j] - sigma2_bar)^2 / vi
     end
 
-    pval = T(1 - cdf(Chisq(N_used), W))
+    pval = T(ccdf(Chisq(N_used), W))
 
     desc = pval < T(0.05) ?
         "Reject H0: Groupwise heteroskedasticity detected (p=$(_format_pvalue(pval)))" :

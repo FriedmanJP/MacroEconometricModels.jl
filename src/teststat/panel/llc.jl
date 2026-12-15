@@ -159,9 +159,10 @@ function test_llc(X::AbstractMatrix{T};
         sig2_eps = dot(res_i, res_i) / max(T_obs - p - 1, 1)
         sig_eps = sqrt(max(sig2_eps, T(1e-30)))
 
-        # Long-run variance of Δy (Bartlett); constant/trend ⇒ demean Δy.
-        dyc = (reg == :none) ? dy : (dy .- mean(dy))
-        sig2_y = _long_run_variance(collect(dyc), m; demean=(reg != :none))
+        # Long-run variance of Δy (Bartlett, LLC 2002 eq. 11): only :trend carries a non-zero
+        # drift in Δy (for :constant, differencing already eliminates individual intercepts α_i;
+        # needlessly demeaning Δy introduces O(m/T) negative Bartlett bias in S_N).
+        sig2_y = _long_run_variance(collect(dy), m; demean=(reg == :trend))
         sig2_y <= zero(T) && continue
         push!(p_used, p)
         push!(s_ratios, sqrt(sig2_y) / sig_eps)

@@ -43,7 +43,7 @@ Pass `bandwidth=0` for the i.i.d. short-run variance. Standardize
 - `hetero::Bool=true`: Per-unit `ω̂ᵢ²` (robust to variance heterogeneity) vs. pooled LRV
 - `cs_demean::Bool=false`: Subtract the cross-sectional mean at each `t` (crude CSD mitigation)
 - `kernel::Symbol=:qs`: HAC kernel for long-run variance (`:qs` Quadratic Spectral or `:bartlett`)
-- `bandwidth::Union{Int,Symbol}=:auto`: HAC bandwidth (`:auto` uses Andrews 1991 AR(1) plug-in rule capped by Schwert's bound; `0` uses short-run i.i.d. variance)
+- `bandwidth::Union{Int,Symbol}=:auto`: HAC bandwidth (`:auto` uses Sul–Phillips–Choi 2005 boundary-rule AR(1)-prewhitened Andrews 1991 plug-in HAC; `0` uses short-run i.i.d. variance)
 
 # Examples
 ```julia
@@ -56,6 +56,8 @@ result.pvalue          # small ⇒ reject stationarity (evidence of a unit root)
 - Hadri (2000). Econometrics Journal, 3(2), 148-161.
 - Andrews, D. W. K. (1991). Heteroskedasticity and autocorrelation consistent
   covariance matrix estimation. Econometrica, 59(3), 817-858.
+- Sul, D., Phillips, P. C. B., & Choi, C. Y. (2005). Prewhitening bias in HAC
+  estimation. Oxford Bulletin of Economics and Statistics, 67(4), 517-546.
 """
 function _hadri_qs_lrv(r::AbstractVector{T}, S::T) where {T<:AbstractFloat}
     n = length(r)
@@ -86,21 +88,34 @@ function _hadri_unit_lrv(r::AbstractVector{T}, Tprime::Int,
             return _hadri_qs_lrv(r, T(bandwidth))
         end
     end
-    # bandwidth === :auto: Andrews (1991) AR(1) plug-in, capped to preserve power vs I(1)
-    bw_cap = max(1, min(floor(Int, 12 * (n / 100)^0.25), n ÷ 3))
+    # bandwidth === :auto: Sul-Phillips-Choi (2005) boundary-rule AR(1)-prewhitened
+    # Andrews (1991) QS / Bartlett HAC estimator — eliminates severe finite-sample downward
+    # bias on stationary AR(1) panels while bounding |ρ| ≤ min(0.75, 1 - T^{-1/2}) to
+    # preserve full consistency/power against unit-root I(1) alternatives (RP-H9).
+    rho_cap = min(T(0.75), one(T) - one(T) / sqrt(T(n)))
     num_ar = dot(@view(r[1:(n - 1)]), @view(r[2:n]))
     den_ar = dot(@view(r[1:(n - 1)]), @view(r[1:(n - 1)]))
-    rho = den_ar > zero(T) ? clamp(num_ar / den_ar, T(-0.95), T(0.95)) : zero(T)
-    if kernel == :bartlett
-        alpha1 = 4 * rho^2 / max((one(T) - rho^2)^2, T(1e-6))
-        bw = clamp(floor(Int, T(1.1447) * (alpha1 * T(n))^(one(T) / 3)), 0, bw_cap)
-        return bw == 0 ? s2_sr : _long_run_variance(r, bw; demean=false)
-    else
-        # Andrews (1991) optimal QS bandwidth S_T = 1.3221 * (α(2) * T)^(1/5)
-        alpha2 = 4 * rho^2 / max((one(T) - rho)^4, T(1e-6))
-        S_T = min(T(1.3221) * (alpha2 * T(n))^(one(T) / 5), T(bw_cap))
-        return S_T <= T(1e-6) ? s2_sr : _hadri_qs_lrv(r, S_T)
+    rho = den_ar > zero(T) ? clamp(num_ar / den_ar, -rho_cap, rho_cap) : zero(T)
+
+    e_pw = Vector{T}(undef, n - 1)
+    @inbounds for t in 1:(n - 1)
+        e_pw[t] = r[t + 1] - rho * r[t]
     end
+    ne = length(e_pw)
+    bw_cap = max(1, min(floor(Int, 12 * (ne / 100)^0.25), ne ÷ 3))
+    dene = dot(@view(e_pw[1:(ne - 1)]), @view(e_pw[1:(ne - 1)]))
+    rhoe = dene > zero(T) ? clamp(dot(@view(e_pw[1:(ne - 1)]), @view(e_pw[2:ne])) / dene, T(-0.9), T(0.9)) : zero(T)
+    s2_e = dot(e_pw, e_pw) / T(ne)
+    lrv_e = if kernel == :bartlett
+        alpha1 = 4 * rhoe^2 / max((one(T) - rhoe^2)^2, T(1e-6))
+        bw = clamp(floor(Int, T(1.1447) * (alpha1 * T(ne))^(one(T) / 3)), 0, bw_cap)
+        bw == 0 ? s2_e : _long_run_variance(e_pw, bw; demean=false)
+    else
+        alpha2 = 4 * rhoe^2 / max((one(T) - rhoe)^4, T(1e-6))
+        S_T = min(T(1.3221) * (alpha2 * T(ne))^(one(T) / 5), T(bw_cap))
+        S_T <= T(1e-6) ? s2_e : _hadri_qs_lrv(e_pw, S_T)
+    end
+    return lrv_e / (one(T) - rho)^2
 end
 
 function test_hadri(X::AbstractMatrix{T};

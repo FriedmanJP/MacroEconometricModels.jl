@@ -512,7 +512,7 @@ function _panel_iv_f_stat(m::PanelIVModel{T}) where {T}
     end
     if isfinite(f_stat)
         f_stat = max(f_stat, zero(T))
-        f_pval = T(1 - cdf(FDist(k, df2), f_stat))
+        f_pval = T(ccdf(FDist(k, df2), f_stat))
         return (k, df2, f_stat, f_pval)
     end
     return (k, df2, T(NaN), T(NaN))
@@ -526,7 +526,7 @@ function _panel_binary_joint_test(m::Union{PanelLogitModel{T},PanelProbitModel{T
         return ("Wald χ²(0)", zero(T), one(T))
     elseif m.cov_type == :ols && isfinite(m.loglik) && isfinite(m.loglik_null)
         chi2 = max(T(2) * (m.loglik - m.loglik_null), zero(T))
-        pval = T(1 - cdf(Chisq(df_chi), chi2))
+        pval = T(ccdf(Chisq(df_chi), chi2))
         return ("LR χ²($df_chi)", chi2, pval)
     else
         b_s = m.beta[slope_idx]
@@ -538,7 +538,7 @@ function _panel_binary_joint_test(m::Union{PanelLogitModel{T},PanelProbitModel{T
         end
         if isfinite(chi2)
             chi2 = max(chi2, zero(T))
-            pval = T(1 - cdf(Chisq(df_chi), chi2))
+            pval = T(ccdf(Chisq(df_chi), chi2))
             return ("Wald χ²($df_chi)", chi2, pval)
         end
         return ("Wald χ²($df_chi)", T(NaN), T(NaN))

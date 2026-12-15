@@ -173,17 +173,21 @@ function estimate_pvar(d::PanelData{T}, p::Int;
         T_fd_g = size(Y_trans, 1)
         group_T_fd[g] = T_fd_g
 
-        # Endogenous GMM instruments for transformed equations (alignment matches :fd vs :fod)
+        # Endogenous GMM instruments for transformed equations (alignment matches :fd vs :fod).
+        # Under pca_instruments=true, build lag-indexed (collapsed) GMM columns before stacked
+        # cross-entity SVD so low-rank components span all time periods rather than collapsing
+        # onto the fixed-effect averages of the last few time blocks (Mehrhoff 2009, MV1-C10).
+        collapse_gmm = collapse || pca_instruments
         Z_fd_endo[g] = _build_instruments_fd(Y_g, p, m_dim;
                                              min_lag=min_lag_endo, max_lag=max_lag_endo,
-                                             collapse=collapse,
+                                             collapse=collapse_gmm,
                                              transformation=transformation)
         # Predetermined GMM instruments: lags >= 1 for :fd, lags >= 0 for :fod
         if n_predet > 0
             min_lag_pre = transformation == :fod ? 0 : 1
             Z_fd_predet[g] = _build_instruments_fd(group_X_predet[g], p, n_predet;
                                                    min_lag=min_lag_pre, max_lag=max_lag_endo,
-                                                   collapse=collapse,
+                                                   collapse=collapse_gmm,
                                                    transformation=transformation)
         end
         # Strictly exogenous IV-style instruments: transformed exog columns directly
@@ -333,7 +337,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
         end
     end
     W1_accum ./= N
-    W1 = Matrix{T}(robust_inv(Hermitian((W1_accum + W1_accum') / 2)))
+    W1 = Matrix{T}(robust_inv(Hermitian((W1_accum + W1_accum') / 2); silent=true))
 
     coef_vcov = [zeros(T, K, K) for _ in 1:m_dim]   # full per-equation K×K GMM covariance
 
@@ -387,7 +391,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                 end
                 D_e ./= N
 
-                W2 = Matrix{T}(robust_inv(Hermitian((D_e + D_e') / 2)))
+                W2 = Matrix{T}(robust_inv(Hermitian((D_e + D_e') / 2); silent=true))
 
                 # Solve step
                 phi_new = linear_gmm_solve(S_ZX, s_zy_eq, W2)
@@ -420,14 +424,14 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                     D_fp .+= Ze * Ze'
                 end
                 D_fp ./= N
-                W_final = Matrix{T}(robust_inv(Hermitian((D_fp + D_fp') / 2)))
-                bread_inv = robust_inv(S_ZX' * W_final * S_ZX)
+                W_final = Matrix{T}(robust_inv(Hermitian((D_fp + D_fp') / 2); silent=true))
+                bread_inv = robust_inv(S_ZX' * W_final * S_ZX; silent=true)
                 V_corrected = _windmeijer_correct_iterated(
                     S_ZX, W_final, group_Z, group_X_trans,
                     group_Y_trans, phi_curr, eq, K, N, bread_inv)
             else
                 # Two-step Windmeijer (2005) finite-sample correction evaluated at phi1
-                bread_inv = robust_inv(S_ZX' * W_final * S_ZX)
+                bread_inv = robust_inv(S_ZX' * W_final * S_ZX; silent=true)
                 V_corrected = _windmeijer_correct(
                     S_ZX, W_final, group_Z, group_X_trans,
                     group_Y_trans, phi1, phi_curr, eq, K, N, V1, bread_inv)
@@ -442,7 +446,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
         # P-values
         for k in 1:K
             z_stat = SE[eq, k] > 0 ? Phi[eq, k] / SE[eq, k] : T(NaN)
-            PVAL[eq, k] = isnan(z_stat) ? T(NaN) : T(2 * (1 - cdf(Normal(), abs(z_stat))))
+            PVAL[eq, k] = isnan(z_stat) ? T(NaN) : T(2 * ccdf(Normal(), abs(z_stat)))
         end
     end
 
@@ -598,7 +602,7 @@ function _windmeijer_correct_iterated(S_ZX::Matrix{T}, W::Matrix{T},
 
     max_mod = all(isfinite, D) ? maximum(abs, eigvals(D)) : T(Inf)
     V_corrected = if isfinite(max_mod) && max_mod < T(0.95)
-        M_inv = robust_inv(Matrix{T}(I, K, K) - D)
+        M_inv = robust_inv(Matrix{T}(I, K, K) - D; silent=true)
         M_inv * V2 * M_inv'
     else
         V2 + D * V2 + V2 * D' + D * V2 * D'
@@ -758,7 +762,7 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
     SE = Matrix{T}(undef, m_dim, K)
     PVAL = Matrix{T}(undef, m_dim, K)
 
-    XtX_inv = robust_inv(X_pool' * X_pool)
+    XtX_inv = robust_inv(X_pool' * X_pool; silent=true)
     coef_vcov = [zeros(T, K, K) for _ in 1:m_dim]   # full per-equation cluster-robust covariance
 
     for eq in 1:m_dim
@@ -785,7 +789,7 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
         SE[eq, :] = sqrt.(max.(diag(V_cluster), zero(T)))
         for k in 1:K
             z_stat = SE[eq, k] > 0 ? Phi[eq, k] / SE[eq, k] : T(NaN)
-            PVAL[eq, k] = isnan(z_stat) ? T(NaN) : T(2 * (1 - cdf(Normal(), abs(z_stat))))
+            PVAL[eq, k] = isnan(z_stat) ? T(NaN) : T(2 * ccdf(Normal(), abs(z_stat)))
         end
     end
 
@@ -799,7 +803,7 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
     eff_obs = [length(group_ranges[g]) for g in 1:N if isassigned(group_ranges, g)]
     n_periods_max = maximum(obs_counts)
     empty_Z = [zeros(T, 0, 0) for _ in 1:N]
-    empty_E = [zeros(T, 0, 0) for _ in 1:N]
+    group_E = [isassigned(group_ranges, g) ? Matrix{T}(E_pool[group_ranges[g], :]) : zeros(T, 0, m_dim) for g in 1:N]
 
     _pvar_check_boundary_roots("estimate_pvar_feols", Phi, m_dim, p)
 
@@ -811,7 +815,7 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
         2, 99, false, false, 0,   # instrument knobs unused for FE-OLS
         N, n_periods_max, total_obs,
         (min=minimum(eff_obs), avg=mean(eff_obs), max=maximum(eff_obs)),
-        empty_Z, empty_E, zeros(T, 0, 0), 0,
+        empty_Z, group_E, zeros(T, 0, 0), 0,
         d, coef_vcov
     )
 end

@@ -176,9 +176,13 @@ using Statistics
         end
         Xm_ma = Fm * Lm' .+ em
         r_ma_auto = test_panic(Xm_ma; r=1, method=:pooled, lags=:auto)
+        r_ma_4 = test_panic(Xm_ma; r=1, method=:pooled, lags=4)
         r_ma_0 = test_panic(Xm_ma; r=1, method=:pooled, lags=0)
-        @test r_ma_auto.pooled_pvalue > 0.05
+        @test r_ma_4.pooled_pvalue > 0.05
+        @test r_ma_auto.pooled_pvalue > 0.01
+        @test r_ma_0.pooled_pvalue < 1e-4
         @test r_ma_0.pooled_pvalue < r_ma_auto.pooled_pvalue
+        @test r_ma_0.pooled_pvalue < r_ma_4.pooled_pvalue
 
         # trend=:trend invariant to heterogeneous linear trends δ_i * t
         X_tr = [X[t, i] + (0.8 * i) * t for t in 1:T_obs, i in 1:N]

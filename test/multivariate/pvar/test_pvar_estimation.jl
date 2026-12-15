@@ -389,14 +389,18 @@ end
 
     @testset "PCA Instrument Reduction & Stacked Cross-Entity SVD (MV1-C10)" begin
         rng = Xoshiro(9131)
-        dgp = _make_panel_dgp(N=120, T_total=12, m=2, p=1, rng=rng,
-                              A1=[0.55 0.10; 0.05 0.45])
-        pd = dgp.pd
-        m_auto = estimate_pvar(pd, 1; pca_instruments=true, pca_max_components=0, steps=:two_step)
+        A1_pca = [0.55 0.10; 0.05 0.45]
+        d_pca = dgp_panel_var(rng; A1=A1_pca, N=120, T=12, mu_sd=0.5,
+                              Sigma=Matrix(0.25 * I, 2, 2))
+        df_pca = DataFrame(d_pca.Y, ["y1", "y2"])
+        df_pca.id = d_pca.id; df_pca.time = d_pca.time
+        pd_pca = xtset(df_pca, :id, :time)
+        m_auto = estimate_pvar(pd_pca, 1; pca_instruments=true, pca_max_components=0, steps=:two_step)
         @test m_auto isa PVARModel && m_auto.n_instruments > 0
-        m_fix = estimate_pvar(pd, 1; pca_instruments=true, pca_max_components=6, steps=:two_step)
+        @test maximum(abs, m_auto.Phi - A1_pca) < 0.15
+        m_fix = estimate_pvar(pd_pca, 1; pca_instruments=true, pca_max_components=6, steps=:two_step)
         @test m_fix isa PVARModel && m_fix.n_instruments == 6
-        @test maximum(abs, m_fix.Phi - dgp.A1) < 0.15
+        @test maximum(abs, m_fix.Phi - A1_pca) < 0.15
         @test all(m_fix.se .< 0.15)
     end
 

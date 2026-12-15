@@ -136,7 +136,7 @@ end
 
         # M-13: test_hansen_j warns on non-optimal :one_step GMM and stays silent on :two_step
         m_1s = estimate_pvar(dgp.pd, 1; steps=:one_step)
-        @test_logs (:warn, r"one_step"i) match_mode=:any test_hansen_j(m_1s)
+        @test_logs (:warn, r"one[-_]step"i) match_mode=:any test_hansen_j(m_1s)
         @test_nowarn test_hansen_j(model)
 
         # MV1-C11: MMSC df scales by system dimension m (matches system-wide Hansen J df)

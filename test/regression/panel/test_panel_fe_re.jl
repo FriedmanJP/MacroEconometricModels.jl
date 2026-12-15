@@ -193,7 +193,14 @@ end
         m_tw2 = estimate_panel_reg(pd_tw, :y, [:x]; model=:fe, twoway=true)
         # Residual norm is O(sqrt(n_tw)*0.5) ≈ 14, NOT inflated by ||gamma_tw|| ≈ 140
         @test norm(residuals(m_tw2)) < 25.0
-        @test test_pesaran_cd(m_tw2).pvalue > 0.05
+        # Exact match against explicit two-way entity+time dummy OLS residuals (RP-H2)
+        D_ent = [Float64(ids_tw[i] == g) for i in 1:n_tw, g in 1:N_tw]
+        D_tim = [Float64(ts_tw[i] == t) for i in 1:n_tw, t in 2:T_tw]
+        X_tw_dum = hcat(x_tw, D_ent, D_tim)
+        r_tw_dum = y_tw .- X_tw_dum * (X_tw_dum \ y_tw)
+        @test residuals(m_tw2) ≈ r_tw_dum atol=1e-9
+        # TWFE imposes Σ_i e_it = 0 (mild negative CD ≈ -3 per Pesaran 2015), vs old +92 blowup
+        @test abs(test_pesaran_cd(m_tw2).statistic) < 5.0
     end
 
     @testset "StatsAPI interface" begin

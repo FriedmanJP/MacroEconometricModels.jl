@@ -604,7 +604,7 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
         df2 = cov_type == :ols ? dof_fe : max(N - 1, 1)
-        df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
+        df2 > 0 ? T(ccdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
     end
@@ -773,7 +773,7 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
         df2 = cov_type == :ols ? dof_fe : max(N - 1, 1)
-        df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
+        df2 > 0 ? T(ccdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
     end
@@ -946,7 +946,7 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat) && k_eff > 0
         df2 = cov_type == :ols ? max(n - k_eff_full, 1) : max(N - 1, 1)
-        df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
+        df2 > 0 ? T(ccdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
     end
@@ -1097,7 +1097,7 @@ function _estimate_fd(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat) && k_eff > 0
         df2 = cov_type == :ols ? max(n_fd - k_eff_full, 1) : (N_fd - 1)
-        df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
+        df2 > 0 ? T(ccdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
     end
@@ -1197,7 +1197,7 @@ function _estimate_between(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat) && k_eff > 0
         df2 = max(N - k_eff_full, 1)
-        T(1 - cdf(FDist(k_eff, df2), f_stat))
+        T(ccdf(FDist(k_eff, df2), f_stat))
     else
         one(T)
     end
@@ -1377,7 +1377,7 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat) && k_eff > 0
         df2 = cov_type == :ols ? max(n - k_eff_full, 1) : max(N - 1, 1)
-        df2 > 0 ? T(1 - cdf(FDist(k_eff, df2), f_stat)) : one(T)
+        df2 > 0 ? T(ccdf(FDist(k_eff, df2), f_stat)) : one(T)
     else
         one(T)
     end
@@ -1527,7 +1527,7 @@ function _estimate_dynamic_panel(pd::PanelData{T}, depvar::Symbol, indepvars::Ve
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
         df2 = max(N - 1, 1)
-        T(1 - cdf(FDist(slope_k, df2), f_stat))
+        T(ccdf(FDist(slope_k, df2), f_stat))
     else
         one(T)
     end

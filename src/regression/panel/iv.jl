@@ -164,7 +164,7 @@ function _panel_sargan_test(resid::Vector{T}, Z::Matrix{T},
         dot(g, W * g)
     end
 
-    j_pval = T(1 - cdf(Chisq(dof_sargan), max(j_stat, zero(T))))
+    j_pval = T(ccdf(Chisq(dof_sargan), max(j_stat, zero(T))))
     (j_stat, j_pval)
 end
 
@@ -522,9 +522,10 @@ function _estimate_re_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     X_qd_c = hcat(c_qd, X_qd)
     k_full = k + 1
 
-    # Strict rank condition check in transformed EC2SLS space (#980)
+    # Strict rank condition check on user-supplied G2SLS instruments [c_qd, Z_qd] (#980):
+    # supports time-invariant X_exog while ensuring excluded instruments Z_excl actually identify X_endog.
     k_exog = size(X_exog, 2)
-    _check_iv_rank(X_qd_c[:, 1:(1 + k_exog)], X_qd_c[:, (2 + k_exog):k_full], Z_ec2sls_c;
+    _check_iv_rank(X_qd_c[:, 1:(1 + k_exog)], X_qd_c[:, (2 + k_exog):k_full], hcat(c_qd, Z_qd);
                    caller="estimate_xtiv")
 
     # 2SLS

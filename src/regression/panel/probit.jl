@@ -116,7 +116,20 @@ function _xtprobit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
     loglik_null = T(n) * (p_bar * log(p_bar) + (one(T) - p_bar) * log(one(T) - p_bar))
 
-    W = Diagonal(w)
+    # Recompute exact Fisher scoring weights at the converged beta (_irls_probit exits on
+    # log-likelihood tolerance before refreshing w from the penultimate iterate).
+    d_std = Normal(zero(T), one(T))
+    eta = X_c * beta
+    w_final = Vector{T}(undef, n)
+    @inbounds for i in 1:n
+        mu_i = clamp(T(cdf(d_std, eta[i])), T(1e-12), one(T) - T(1e-12))
+        mu[i] = mu_i
+        phi_i = T(pdf(d_std, eta[i]))
+        denom_i = max(mu_i * (one(T) - mu_i), T(1e-30))
+        w_final[i] = max((phi_i * phi_i) / denom_i, T(1e-30))
+    end
+
+    W = Diagonal(w_final)
     XtWX = X_c' * W * X_c
     info_inv = robust_inv(XtWX)
 
@@ -124,7 +137,6 @@ function _xtprobit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         # Exact non-canonical Probit link score factor:
         # s_i = [φ(η_i) / (Φ(η_i)(1 - Φ(η_i)))] * (y_i - Φ(η_i)) * x_i = q_i * λ(q_i * η_i) * x_i
         # where q_i = 2y_i - 1 ∈ {-1, +1} and λ(z) = φ(z)/Φ(z) (RP-C4).
-        eta = X_c * beta
         score_resid = Vector{T}(undef, n)
         @inbounds for i in 1:n
             qi = 2 * y[i] - one(T)

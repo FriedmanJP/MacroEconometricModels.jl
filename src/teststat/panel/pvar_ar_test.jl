@@ -105,7 +105,7 @@ function _pvar_ar_stats(m_pvar::PVARModel{T}) where {T}
 
     # Estimator linear projection H_est = (S_ZX' W S_ZX)^{-1} S_ZX' W = O_p(1/N)
     # Invariant to scalar rescaling of W (e.g. 1/N vs unscaled).
-    H_est = robust_inv(S_ZX' * W * S_ZX) * (S_ZX' * W)
+    H_est = robust_inv(S_ZX' * W * S_ZX; silent=true) * (S_ZX' * W)
 
     function m_stat(lag::Int)
         r = zero(T)
@@ -161,7 +161,7 @@ function _pvar_ar_stats(m_pvar::PVARModel{T}) where {T}
         end
         (vhat <= zero(T) || !isfinite(vhat)) && return (T(NaN), one(T))
         m = r / sqrt(vhat)
-        (m, T(2 * (1 - cdf(Normal(), abs(m)))))
+        (m, T(2 * ccdf(Normal(), abs(m))))
     end
 
     m1, pv1 = m_stat(1)
@@ -242,7 +242,7 @@ function _pvar_ar_stats(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symb
             AN .+= Ze * Ze'
         end
         # Unscaled AN = Σ_i (Z_i' e_i)(Z_i' e_i)' = O_p(N), so A_N = AN^{-1} = O_p(1/N)
-        A_N = Matrix(robust_inv(Hermitian((AN + AN') / 2)))
+        A_N = Matrix(robust_inv(Hermitian((AN + AN') / 2); silent=true))
         term2 = (eX * V * SXZ * A_N * Zee)[1]
         term3 = (eX * V * eX')[1]
         vhat = T1 - 2 * term2 + term3
@@ -251,7 +251,7 @@ function _pvar_ar_stats(pd::PanelData{T}, depvar::Symbol, indepvars::Vector{Symb
         end
         (vhat <= zero(T) || !isfinite(vhat)) && return (T(NaN), one(T))
         m = r / sqrt(vhat)
-        (m, T(2 * (1 - cdf(Normal(), abs(m)))))
+        (m, T(2 * ccdf(Normal(), abs(m))))
     end
 
     m1, pv1 = m_stat(1)

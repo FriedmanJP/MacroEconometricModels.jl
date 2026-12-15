@@ -101,7 +101,7 @@ end
         @test m_ab.dynamic_diagnostics.hansen_p > 0.05
 
         m_bb = estimate_panel_reg(pd, :y, [:x1, :x2]; model=:bb, collapse=true, max_lag_endo=4)
-        @test m_bb.varnames == ["L.y", "x1", "x2", "_cons"]
+        @test m_bb.varnames == ["L.y", "x1", "x2", "(Intercept)"]
         @test abs(coef(m_bb)[1] - 0.45) < 0.12
         @test abs(coef(m_bb)[2] - 0.8) < 0.12
         @test abs(coef(m_bb)[3] - (-0.4)) < 0.12
@@ -116,7 +116,7 @@ end
 
         m_bb = estimate_panel_reg(pd, :y, Symbol[]; model=:bb, collapse=true)
         @test m_bb.method == :bb
-        @test m_bb.varnames == ["L.y", "_cons"]
+        @test m_bb.varnames == ["L.y", "(Intercept)"]
         @test abs(coef(m_bb)[1] - 0.45) < 0.12
         @test abs(coef(m_bb)[2] - 5.0) < 1.2
         @test !all(iszero, residuals(m_bb)) && !all(iszero, predict(m_bb))

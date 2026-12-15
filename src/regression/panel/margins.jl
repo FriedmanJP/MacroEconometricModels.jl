@@ -432,7 +432,7 @@ function _panel_me_stats(me::Vector{T}, se::Vector{T},
     p_values = Vector{T}(undef, k)
     @inbounds for j in 1:k
         z_stat[j] = se[j] > zero(T) ? me[j] / se[j] : zero(T)
-        p_values[j] = T(2 * (1 - cdf(Normal(), abs(z_stat[j]))))
+        p_values[j] = T(2 * ccdf(Normal(), abs(z_stat[j])))
     end
 
     z_crit = T(quantile(Normal(), 1 - (1 - conf_level) / 2))

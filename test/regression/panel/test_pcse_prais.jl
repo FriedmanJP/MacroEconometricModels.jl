@@ -280,7 +280,7 @@ end
         x = alpha .+ randn(rng, N * Tobs)
         u = zeros(N * Tobs)
         for i in 1:N
-            e = randn(rng, Tobs); off = (i - 1) * Tobs
+            e = 0.4 .* randn(rng, Tobs); off = (i - 1) * Tobs
             u[off + 1] = e[1] / sqrt(1 - rho_true^2)
             for t in 2:Tobs
                 u[off + t] = rho_true * u[off + t - 1] + e[t]
@@ -343,7 +343,7 @@ end
         X = randn(rng, n, 2)
         resid = randn(rng, n)
         XtXinv = inv(X' * X)
-        V_dk = MEM._panel_driscoll_kraay_vcov(X, resid, XtXinv, time_ids; bandwidth=1)
+        V_dk = MEM._panel_driscoll_kraay_vcov(X, resid, XtXinv, groups, time_ids; bandwidth=1)
 
         # Manual calendar-time lag-1 Bartlett sandwich
         H_map = Dict{Int,Vector{Float64}}()
