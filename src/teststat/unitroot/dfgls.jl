@@ -79,11 +79,11 @@ function _ers_lrv(y_d::AbstractVector{T}, n::Int) where {T<:AbstractFloat}
         rho_ar = _singular_guard(() -> X_ar \ Y_ar, X_ar, "_ers_lrv",
                                  "AR spectral regression matrix is singular")
         resid_ar = Y_ar - X_ar * rho_ar
-        s2 = var(resid_ar; corrected=true)
+        s2 = dot(resid_ar, resid_ar) / (length(Y_ar) - k_ar)
         ar_sum = 1 - sum(rho_ar)
         return s2 / ar_sum^2
     else
-        return var(dy_d_full; corrected=true)
+        return dot(dy_d_full, dy_d_full) / length(dy_d_full)
     end
 end
 
@@ -139,7 +139,7 @@ Reports DF-GLS τ statistic, ERS Pt statistic, and MGLS statistics.
 
 # Keyword Arguments
 - `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`)
-- `lags::Union{Int,Symbol}=:aic`: Number of lags, or `:aic`/`:bic` for automatic selection
+- `lags::Union{Int,Symbol}=:aic`: Number of lags, or `:aic`/`:bic`/`:hqic`/`:maic` for automatic selection
 - `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for IC selection
 
 # References
@@ -160,7 +160,19 @@ function test_dfgls(y::AbstractVector{T};
     _validate_data(y, "y")
     _validate_nonconstant_series(y, "dfgls_test")
 
+    if lags isa Symbol
+        lags ∈ (:aic, :bic, :hqic, :maic) ||
+            throw(ArgumentError("lags must be a non-negative integer or :aic/:bic/:hqic/:maic; got :$lags"))
+    else
+        (0 <= lags <= n - 12) ||
+            throw(ArgumentError("lags must satisfy 0 <= lags <= n - 12; got $lags"))
+    end
+    if !isnothing(max_lags)
+        max_lags >= 0 || throw(ArgumentError("max_lags must be non-negative; got $max_lags"))
+    end
+
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
+    max_p = min(max_p, max(0, n - 12))
 
     # GLS detrending + ERS point-optimal Pt (shared helper — EV-29).
     ers = _ers_pt_statistic(y, regression)
@@ -172,67 +184,72 @@ function test_dfgls(y::AbstractVector{T};
     # ADF on detrended series (no deterministic terms)
     dy_d = diff(y_d)
 
-    best_ic = T(Inf)
-    best_stat = T(NaN)
-    best_p = 0
-    any_fit = false
-
-    p_range = lags isa Int ? [lags] : collect(0:max_p)
-
-    for p in p_range
-        nobs = n - 1 - p
-        nobs < 10 && continue
-
-        Y = dy_d[(p+1):end]
-        y_lag = y_d[(p+1):(n-1)]
-
-        if p > 0
-            dy_lags = Matrix{T}(undef, nobs, p)
+    # Select lag order on a fixed common sample (nobs_ic = n - 1 - max_p) so IC comparisons
+    # are scale-invariant and evaluated over identical observations.
+    best_p = if lags isa Int
+        lags
+    else
+        nobs_ic = n - 1 - max_p
+        Y_ic = dy_d[(max_p+1):end]
+        ylag_ic = y_d[(max_p+1):(n-1)]
+        sum_ylag2 = dot(ylag_ic, ylag_ic)
+        best_ic = T(Inf)
+        sel_p = 0
+        any_ic = false
+        for p in 0:max_p
+            k_params = 1 + p
+            nobs_ic <= k_params && continue
+            X_ic = Matrix{T}(undef, nobs_ic, k_params)
+            X_ic[:, 1] = ylag_ic
             for j in 1:p
-                dy_lags[:, j] = dy_d[(p+1-j):(n-1-j)]
+                X_ic[:, 1+j] = dy_d[(max_p+1-j):(n-1-j)]
             end
-            X = hcat(y_lag, dy_lags)
-        else
-            X = reshape(y_lag, :, 1)
-        end
-
-        nobs <= size(X, 2) && continue
-        XtX = X'X
-        cond(XtX) > 1e12 && continue
-
-        B = _singular_guard(() -> XtX \ (X'Y), XtX, "dfgls_test",
-                            "design matrix is singular in DF-GLS regression")
-        resid_vec = Y - X * B
-        sigma2 = sum(resid_vec.^2) / (nobs - size(X, 2))
-
-        if lags isa Symbol
-            log_ssr = log(sum(resid_vec.^2) / nobs)
-            k_params = size(X, 2)
-            ic = lags == :aic ? log_ssr + 2 * k_params / nobs : log_ssr + log(nobs) * k_params / nobs
-
+            F = qr(X_ic)
+            r_diag = abs.(diag(F.R))
+            (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, k_params)) && continue
+            B_ic = F \ Y_ic
+            resid_ic = Y_ic .- X_ic * B_ic
+            ssr_ic = dot(resid_ic, resid_ic)
+            ssr_ic > zero(T) || continue
+            sigma2_ml = ssr_ic / T(nobs_ic)
+            log_ssr = log(sigma2_ml)
+            ic = if lags === :aic
+                log_ssr + T(2) * T(k_params) / T(nobs_ic)
+            elseif lags === :bic
+                log_ssr + log(T(nobs_ic)) * T(k_params) / T(nobs_ic)
+            elseif lags === :hqic
+                log_ssr + T(2) * log(log(T(nobs_ic))) * T(k_params) / T(nobs_ic)
+            else  # :maic (Ng & Perron 2001, eq. 9)
+                tau_t = (B_ic[1]^2 * sum_ylag2) / sigma2_ml
+                log_ssr + T(2) * (tau_t + T(p)) / T(nobs_ic)
+            end
             if ic < best_ic
                 best_ic = ic
-                XtX_inv = _singular_guard(() -> inv(XtX), XtX, "dfgls_test",
-                                          "Gram matrix is singular in DF-GLS regression")
-                se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
-                best_stat = se[1] > zero(T) ? B[1] / se[1] : T(NaN)
-                best_p = p
-                any_fit = true
+                sel_p = p
+                any_ic = true
             end
-        else
-            XtX_inv = _singular_guard(() -> inv(XtX), XtX, "dfgls_test",
-                                      "Gram matrix is singular in DF-GLS regression")
-            se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
-            best_stat = se[1] > zero(T) ? B[1] / se[1] : T(NaN)
-            best_p = p
-            any_fit = true
         end
+        any_ic || throw(SingularSystemError(
+            "dfgls_test: all candidate lag regressions produced singular design matrices";
+            cond=Inf))
+        sel_p
     end
-    any_fit || throw(SingularSystemError(
-        "dfgls_test: all candidate lag regressions produced singular design matrices";
-        cond=Inf))
 
-    # MGLS statistics (Ng-Perron on GLS-detrended data)
+    # Fit final DF-GLS regression at best_p via QR OLS (scale-invariant, avoids X'X conditioning)
+    nobs = n - 1 - best_p
+    Y = dy_d[(best_p+1):end]
+    X = Matrix{T}(undef, nobs, 1 + best_p)
+    X[:, 1] = y_d[(best_p+1):(n-1)]
+    for j in 1:best_p
+        X[:, 1+j] = dy_d[(best_p+1-j):(n-1-j)]
+    end
+    B, XtX_inv = _guarded_qr_ols(X, Y, "dfgls_test")
+    resid_vec = Y .- X * B
+    sigma2 = dot(resid_vec, resid_vec) / T(nobs - size(X, 2))
+    se1 = sqrt(max(sigma2 * XtX_inv[1, 1], zero(T)))
+    best_stat = se1 > zero(T) ? B[1] / se1 : T(NaN)
+
+    # MGLS statistics (Ng-Perron on GLS-detrended data; Ng & Perron 2001, eq. 7)
     sum_yd2 = sum(y_d[1:end-1].^2) / n^2
     T_term = y_d[n]^2 / n
 
@@ -241,12 +258,10 @@ function test_dfgls(y::AbstractVector{T};
     MZt = MZa * MSB_val
 
     if regression == :constant
-        MPT_val = (c_bar^2 * sum_yd2 + T_term) / f00
+        MPT_val = (c_bar^2 * sum_yd2 - c_bar * T_term) / f00
     else
         MPT_val = (c_bar^2 * sum_yd2 + (1 - c_bar) * T_term) / f00
     end
-
-    nobs = n - 1 - best_p
 
     # Critical values
     cv = _dfgls_critical_values(regression, nobs, best_p, T)

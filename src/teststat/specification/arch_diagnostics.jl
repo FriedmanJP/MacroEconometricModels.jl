@@ -45,6 +45,9 @@ function test_arch_lm(y::AbstractVector{T}, q::Int=5) where {T<:AbstractFloat}
 end
 
 function test_arch_lm(m::AbstractVolatilityModel, q::Int=5)
+    q < 1 && throw(ArgumentError("Number of lags q must be ≥ 1"))
+    length(m.standardized_residuals) < q + 2 &&
+        throw(ArgumentError("Need at least q+2 observations"))
     _arch_lm_core(m.standardized_residuals .^ 2, q)
 end
 
@@ -117,6 +120,7 @@ function test_ljung_box_squared(z::AbstractVector{T}; lags::Int=10) where {T<:Ab
     z_sq = z .^ 2
     z_sq_centered = z_sq .- mean(z_sq)
     gamma0 = sum(abs2, z_sq_centered) / n
+    gamma0 <= eps(T) && return (statistic=zero(T), pvalue=one(T), lags=lags)
 
     Q = zero(T)
     for k in 1:lags

@@ -24,7 +24,7 @@ takes the short-run variance `s² = ξ'ξ/T` and the long-run variance `ω² = l
 and applies the Phillips (1987) / Phillips–Ouliaris (1990) semiparametric corrections
 
     Ẑ_α = T(ρ̂−1) − (ω²−s²)·T² / (2·Σ û_{t-1}²)
-    Ẑ_t = √(s²/ω²)·t_ρ − (ω²−s²) / (2·ω·(T⁻¹Σû_{t-1}²)^{1/2}·√T)
+    Ẑ_t = √(s²/ω²)·t_ρ − T·(ω²−s²) / (2·ω·(Σ û_{t-1}²)^{1/2})
 
 `bandwidth` is forwarded to `lrvar` (`:nw` ⇒ the fixed `⌊4(T/100)^{1/4}⌋` Bartlett lag).
 Returns the two statistics and the resolved integer bandwidth.
@@ -44,9 +44,7 @@ function _po_pp_stats(resid::AbstractVector{T}; kernel::Symbol=:bartlett,
     # Resolve the integer truncation lag *before* calling lrvar so the stored
     # bandwidth matches what was actually used (issue #579: :andrews/:nw94
     # previously fell back to the fixed NW rule in the reported field).
-    kernel_internal = kernel === :bartlett ? :bartlett :
-                      kernel === :parzen   ? :parzen   :
-                      kernel === :qs       ? :qs       : :bartlett
+    kernel_internal = _lrv_kernel(kernel)
     bw_arg = bandwidth === :nw ? floor(Int, 4 * (nobs / 100)^0.25) : bandwidth
     Ud = reshape(collect(xi), :, 1)
     bw_used = _resolve_bandwidth(Ud, kernel_internal, bw_arg; prewhiten=false)
@@ -57,10 +55,10 @@ function _po_pp_stats(resid::AbstractVector{T}; kernel::Symbol=:bartlett,
     # Ẑ_α (normalized bias).
     za = nobs * (rho - 1) - lambda * nobs^2 / Sll
 
-    # Ẑ_t (studentized).
+    # Ẑ_t (studentized; Phillips & Ouliaris 1990 / Phillips 1987).
     se_rho = sqrt(s2 / Sll)
     t_rho = (rho - 1) / se_rho
-    zt = sqrt(s2 / omega2) * t_rho - lambda / (omega2^(one(T) / 2) * sqrt(Sll / nobs) * sqrt(T(nobs)))
+    zt = sqrt(s2 / omega2) * t_rho - T(nobs) * lambda / (sqrt(omega2) * sqrt(Sll))
 
     return T(zt), T(za), bw_used
 end
@@ -128,6 +126,8 @@ function test_phillips_ouliaris(y::AbstractVector{T}, X::AbstractMatrix{T};
     k = size(X, 2)
     k >= 1 || throw(ArgumentError("need at least one regressor column"))
     n > 3 * k + 12 || throw(ArgumentError("too few observations ($n) for $k regressor(s)"))
+    _validate_data(y, "y")
+    _validate_data(X, "X")
 
     regression = _coint_regression(trend)
     resid_vec = _coint_levels_resid(y, X, regression)

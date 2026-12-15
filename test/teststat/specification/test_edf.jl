@@ -231,6 +231,36 @@ end
         @test 0.02 <= rate <= 0.10          # loose band around 0.05
     end
 
+    @testset "TC-C11 & M-14: Stephens tail monotonicity & Case 3 AD CV consistency" begin
+        M = MacroEconometricModels
+        # Extreme non-normal Log-Normal sample: before TC-C11 fix, quadratic rebound
+        # returned pvalue == 1.0 instead of ~0.0!
+        y_ln = exp.(randn(Xoshiro(11300), 300))
+        r_cvm = test_edf(y_ln; dist=:normal, test=:cvm, params=:estimate)
+        r_ad = test_edf(y_ln; dist=:normal, test=:ad, params=:estimate)
+        @test r_cvm.statistic > 2.0 && r_cvm.pvalue < 1e-6
+        @test r_ad.statistic > 15.0 && r_ad.pvalue < 1e-6
+
+        # Strict monotone decay across extreme upper tails (no quadratic rebound!)
+        ad_grid = [0.1, 0.3, 0.5, 0.752, 1.5, 5.0, 10.0, 15.0, 25.0, 50.0]
+        ps_ad = [M._edf_ad_pvalue_normal_est(x) for x in ad_grid]
+        @test issorted(ps_ad; rev=true)
+        @test all(0.0 .<= ps_ad .<= 1.0)
+        @test ps_ad[end] < 1e-20
+
+        cvm_grid = [0.01, 0.04, 0.08, 0.126, 0.5, 1.1, 1.5, 3.0, 8.0]
+        ps_cvm = [M._edf_cvm_pvalue_normal_est(x) for x in cvm_grid]
+        @test issorted(ps_cvm; rev=true)
+        @test all(0.0 .<= ps_cvm .<= 1.0)
+        @test ps_cvm[end] < 1e-10
+
+        # M-14: Stephens (1974) Table 1.3 Case 3 AD CVs match closed-form p-values
+        @test M._EDF_AD_N3[1] ≈ 1.035 atol=1e-6
+        @test M._EDF_AD_N3[5] ≈ 0.752 atol=1e-6
+        @test M._EDF_AD_N3[10] ≈ 0.631 atol=1e-6
+        @test M._edf_ad_pvalue_normal_est(M._EDF_AD_N3[5]) ≈ 0.05 atol=0.005
+    end
+
     @testset "Degenerate / invalid input errors cleanly" begin
         @test_throws ArgumentError test_edf(fill(3.0, 25))                 # constant
         @test_throws ArgumentError test_edf(randn(Xoshiro(1), 3))  # n < 5
@@ -244,6 +274,11 @@ end
         @test_throws ArgumentError test_edf(EDF_VEC; test=:lilliefors, params=:specified, theta=(0.0, 1.0))
         # positive-support family with non-positive data
         @test_throws ArgumentError test_edf(EDF_VEC; dist=:exponential, params=:estimate)
+        # L-14: NaN/Inf validation
+        y_nan = copy(EDF_VEC); y_nan[3] = NaN
+        @test_throws DataValidationError test_edf(y_nan; dist=:normal, test=:ad, params=:estimate)
+        y_inf = copy(EDF_VEC); y_inf[3] = Inf
+        @test_throws DataValidationError test_edf(y_inf; dist=:normal, test=:cvm, params=:estimate)
     end
 
     @testset "Integer / abstract vector fallback" begin

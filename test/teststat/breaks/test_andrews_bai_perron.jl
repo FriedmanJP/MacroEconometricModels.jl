@@ -187,24 +187,65 @@ end
         val_mean, idx_mean = MacroEconometricModels._andrews_functional(stats, :mean)
         @test val_mean ≈ mean(stats) && idx_mean == 4
 
-        for func in (:sup, :exp, :mean), k in (1, 3, 5, 10)
+        for func in (:sup, :exp, :mean), k in (1, 3, 5, 10, 20)
             cv = MacroEconometricModels._andrews_critical_values(k, func, Float64)
             @test cv[1] > cv[5] > cv[10]
         end
         @test MacroEconometricModels._andrews_critical_values(0, :sup, Float64) ==
               MacroEconometricModels._andrews_critical_values(1, :sup, Float64)
-        @test MacroEconometricModels._andrews_critical_values(20, :sup, Float64) ==
-              MacroEconometricModels._andrews_critical_values(10, :sup, Float64)
+        # TC-H04: k > 10 is no longer silently clamped to k = 10
+        @test MacroEconometricModels._andrews_critical_values(20, :sup, Float64)[5] >
+              MacroEconometricModels._andrews_critical_values(10, :sup, Float64)[5]
+
+        # TC-H04: trimming-dependent CVs & continuous exact-inversion p-values
+        for k in (1, 3, 12), pi0 in (0.05, 0.15, 0.25), func in (:sup, :exp, :mean)
+            cv = MacroEconometricModels._andrews_critical_values(k, func, Float64; trimming=pi0)
+            @test cv[1] > cv[5] > cv[10]
+            for lvl in (1, 5, 10)
+                p = MacroEconometricModels._andrews_pvalue(cv[lvl], k, func; trimming=pi0)
+                @test p ≈ lvl / 100 atol=1e-4
+            end
+        end
+        # Tighter trimming (larger pi0) lowers sup-Wald CVs and raises mean-F CVs
+        @test MacroEconometricModels._andrews_critical_values(2, :sup, Float64; trimming=0.05)[5] >
+              MacroEconometricModels._andrews_critical_values(2, :sup, Float64; trimming=0.15)[5] >
+              MacroEconometricModels._andrews_critical_values(2, :sup, Float64; trimming=0.25)[5]
+        @test MacroEconometricModels._andrews_critical_values(2, :mean, Float64; trimming=0.05)[5] <
+              MacroEconometricModels._andrews_critical_values(2, :mean, Float64; trimming=0.15)[5] <
+              MacroEconometricModels._andrews_critical_values(2, :mean, Float64; trimming=0.25)[5]
+        # Andrews (1993) Table 1 spot checks (k=1: pi0=0.15 -> 8.85, pi0=0.05 -> 9.84)
+        @test MacroEconometricModels._andrews_critical_values(1, :sup, Float64; trimming=0.15)[5] ≈ 8.85 atol=0.35
+        @test MacroEconometricModels._andrews_critical_values(1, :sup, Float64; trimming=0.05)[5] ≈ 9.84 atol=0.45
 
         cv = MacroEconometricModels._andrews_critical_values(2, :sup, Float64)
-        @test MacroEconometricModels._andrews_pvalue(cv[1] + 5.0, 2, :sup) == 0.005
+        @test MacroEconometricModels._andrews_pvalue(cv[1] + 15.0, 2, :sup) < 0.005
         @test 0.01 < MacroEconometricModels._andrews_pvalue((cv[1] + cv[5]) / 2, 2, :sup) < 0.05
         @test 0.05 < MacroEconometricModels._andrews_pvalue((cv[5] + cv[10]) / 2, 2, :sup) < 0.10
         @test MacroEconometricModels._andrews_pvalue(0.01, 2, :sup) >= 0.10
         for func in (:exp, :mean)
-            @test MacroEconometricModels._andrews_pvalue(100.0, 2, func) == 0.005
+            @test MacroEconometricModels._andrews_pvalue(100.0, 2, func) < 0.005
             @test MacroEconometricModels._andrews_pvalue(0.001, 2, func) >= 0.10
         end
+
+        # M-06: Exact LM(tb) == n * (SSR_full - SSR_split) / SSR_full identity
+        rng_lm = Random.Xoshiro(18006)
+        n_lm = 100
+        X_lm = hcat(ones(n_lm), randn(rng_lm, n_lm))
+        y_lm = X_lm * [1.0, -0.5] + randn(rng_lm, n_lm) * 0.5
+        y_lm[51:end] .+= X_lm[51:end, 2] .* 2.0
+        r_lm = test_andrews(y_lm, X_lm; test=:suplm, trimming=0.15)
+        u_full = y_lm - X_lm * (X_lm \ y_lm)
+        ssr_full = sum(abs2, u_full)
+        t_start = max(3, ceil(Int, 0.15 * n_lm))
+        for (idx, tb) in enumerate(t_start:(t_start + length(r_lm.stat_sequence) - 1))
+            u1 = y_lm[1:tb] - X_lm[1:tb, :] * (X_lm[1:tb, :] \ y_lm[1:tb])
+            u2 = y_lm[(tb+1):end] - X_lm[(tb+1):end, :] * (X_lm[(tb+1):end, :] \ y_lm[(tb+1):end])
+            lm_hand = n_lm * (ssr_full - (sum(abs2, u1) + sum(abs2, u2))) / ssr_full
+            @test r_lm.stat_sequence[idx] ≈ lm_hand atol=1e-9
+        end
+        # L-14: NaN validation
+        y_nan = copy(y_lm); y_nan[5] = NaN
+        @test_throws DataValidationError test_andrews(y_nan, X_lm)
     end
 end
 
@@ -320,5 +361,72 @@ end
         @test r.supf_pvalues[1] ≈ MEM._baiperron_pvalue(r.supf_stats[1], 1, 2, 0.15, :supf) atol = 1e-12
         @test r.n_breaks >= 1
         @test_throws ArgumentError test_bai_perron(y, hcat(ones(n), randn(rng, n, 10)); max_breaks=1)
+    end
+
+    @testset "TC-C08, TC-H03 & M-07: k=4 unscaled sup-F, conditional seq-F, Picard CIs & BIC/LWZ" begin
+        MEM = MacroEconometricModels
+
+        # (1) TC-C08: k=4 regression with single break — unscaled sup-F(1) matches exact
+        #     Bai-Perron (1998) eq. (10) ((n - 2k) * (SSR_0 - SSR_1) / SSR_1, NOT divided
+        #     by k=4!) and rejects decisively.
+        rng = Random.Xoshiro(18801)
+        n, k = 200, 4
+        X4 = hcat(ones(n), randn(rng, n, k - 1))
+        y4 = X4 * [1.0, 0.5, -0.5, 0.2] + 0.5 * randn(rng, n)
+        y4[101:end] .+= X4[101:end, 2] .* 2.0
+        r4 = test_bai_perron(y4, X4; max_breaks=2, trimming=0.15)
+        r4_1 = test_bai_perron(y4, X4; max_breaks=1, trimming=0.15)
+        tb1 = r4_1.break_dates[1]
+        h = max(k + 1, ceil(Int, 0.15 * n))
+        _ssr(s, e) = let Xs = X4[s:e, :], ys = y4[s:e]; sum(abs2, ys - Xs * (Xs \ ys)); end
+        ssr_0 = _ssr(1, n)
+        ssr_1 = _ssr(1, tb1) + _ssr(tb1 + 1, n)
+        supf1_hand = (n - 2 * k) * (ssr_0 - ssr_1) / ssr_1
+        @test r4.supf_stats[1] ≈ supf1_hand atol=1e-7
+        @test r4.supf_stats[1] > 2.0 * (supf1_hand / k)
+        @test r4.supf_pvalues[1] < 0.01
+        @test r4.n_breaks >= 1
+
+        # (2) TC-C08: Conditional sequential sup-F(2|1) holds break-1 fixed
+        best_cond = Inf
+        for (s_i, e_i) in ((1, tb1), (tb1 + 1, n))
+            (e_i - s_i + 1) >= 2 * h || continue
+            other = ssr_1 - _ssr(s_i, e_i)
+            for tau in (s_i + h - 1):(e_i - h)
+                best_cond = min(best_cond, other + _ssr(s_i, tau) + _ssr(tau + 1, e_i))
+            end
+        end
+        seq_hand = (ssr_1 - best_cond) / (best_cond / (n - 3 * k))
+        @test r4.sequential_stats[1] ≈ seq_hand atol=1e-7
+
+        # (3) M-07: BIC penalty includes m break dates: p* = (m+1)*k + m
+        @test r4.bic_values[1] ≈ n * log(ssr_0 / n) + k * log(n) atol=1e-9
+        @test r4.bic_values[2] ≈ n * log(ssr_1 / n) + (2 * k + 1) * log(n) atol=1e-9
+
+        # (4) TC-H03: Exact symmetric Picard (1985) / Bai (1997) quantiles
+        @test MEM._bai_picard_quantile(0.68) ≈ 2.930 atol=0.02
+        @test MEM._bai_picard_quantile(0.90) ≈ 7.687 atol=0.02
+        @test MEM._bai_picard_quantile(0.95) ≈ 11.033 atol=0.02
+        @test MEM._bai_picard_quantile(0.99) ≈ 19.767 atol=0.03
+
+        # Compact MC 95% break-date CI coverage (old buggy z^2=3.841 gave ~71.5%)
+        rng_ci = Random.Xoshiro(18803)
+        covered = 0
+        R_ci = 100
+        X1 = ones(120, 1)
+        for _ in 1:R_ci
+            yc = vcat(zeros(60), fill(1.2, 60)) .+ randn(rng_ci, 120)
+            rc = test_bai_perron(yc, X1; max_breaks=1, trimming=0.15, conf_level=0.95)
+            if rc.n_breaks == 1
+                lo, hi = rc.break_cis[1]
+                (lo <= 60 <= hi) && (covered += 1)
+            end
+        end
+        @test covered >= 85
+
+        # (5) L-14: NaN & invalid trimming validation
+        y_nan = copy(y4); y_nan[3] = NaN
+        @test_throws DataValidationError test_bai_perron(y_nan, X4)
+        @test_throws ArgumentError test_bai_perron(y4, X4; trimming=0.55)
     end
 end

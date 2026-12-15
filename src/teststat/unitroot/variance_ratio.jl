@@ -297,6 +297,7 @@ function test_variance_ratio(y::AbstractVector;
     T = eltype(yv)
     nlev = length(yv)
     nlev >= 4 || throw(ArgumentError("need at least 4 level observations, got $nlev"))
+    _validate_data(yv, "y")
     qvec = sort(unique(Int.(collect(q))))
     all(qi -> qi >= 2, qvec) || throw(ArgumentError("every q must be ≥ 2"))
     N = nlev - 1                                    # number of returns
@@ -332,8 +333,8 @@ function test_variance_ratio(y::AbstractVector;
         ranks = _tiedrank(x)
         r1 = T[(ranks[t] - (N + 1) / 2) / sqrt((N - 1) * (N + 1) / 12) for t in 1:N]
         r2 = T[quantile(Normal(), ranks[t] / (N + 1)) for t in 1:N]
-        μx = sum(x) / N
-        s = T[sign(x[t] - μx) for t in 1:N]
+        # Wright (2000, §2.2) S1 sign test: s(x_t, 0) = +1 if x_t > 0 else -1 (driftless null)
+        s = T[x[t] > zero(T) ? one(T) : -one(T) for t in 1:N]
         R1 = Vector{T}(undef, nq); R2 = Vector{T}(undef, nq); S1 = Vector{T}(undef, nq)
         R1p = Vector{T}(undef, nq); R2p = Vector{T}(undef, nq); S1p = Vector{T}(undef, nq)
         for (i, qi) in enumerate(qvec)

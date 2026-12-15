@@ -263,14 +263,60 @@ end
     end
 
     # =======================================================================
+    # TC-H12: Monthly small-sample DoF guard (frequency=12 at n=41, n=48)
+    # =======================================================================
+    @testset "TC-H12: monthly small-sample DoF guard & scale invariance" begin
+        rng = Random.Xoshiro(12048)
+        for n_small in (41, 48, 60)
+            y_m = randn(rng, n_small)
+            for det in (:none, :constant, :const_seas, :const_trend, :const_trend_seas)
+                for lopt in (:auto, :bic, 0)
+                    r = test_hegy(y_m; frequency=12, trend=det, lags=lopt)
+                    @test r isa HEGYResult
+                    @test r.lags >= 0
+                    @test r.nobs > 0
+                    @test isfinite(r.t_zero) && isfinite(r.t_nyquist)
+                    @test all(isfinite, r.pair_F) && all(r.pair_F .>= 0)
+                    @test isfinite(r.F_seasonal) && r.F_seasonal >= 0
+                    @test isfinite(r.F_all) && r.F_all >= 0
+                    @test 0.0 <= StatsAPI.pvalue(r) <= 1.0
+                end
+            end
+        end
+        # Below minimum (3*12 + 5 = 41) still throws cleanly
+        @test_throws ArgumentError test_hegy(randn(rng, 40); frequency=12)
+
+        # Pillar 2: strict scale invariance for HEGY and ERS (0.01y vs 100y)
+        y_q = _det_seasonal(120, 4; seed=771)
+        rq_lo = test_hegy(0.01 .* y_q; frequency=4, trend=:const_trend_seas, lags=:auto)
+        rq_hi = test_hegy(100.0 .* y_q; frequency=4, trend=:const_trend_seas, lags=:auto)
+        @test rq_lo.lags == rq_hi.lags
+        @test rq_lo.t_zero ≈ rq_hi.t_zero atol=1e-9
+        @test rq_lo.t_nyquist ≈ rq_hi.t_nyquist atol=1e-9
+        @test rq_lo.pair_F ≈ rq_hi.pair_F atol=1e-9
+        @test rq_lo.F_all ≈ rq_hi.F_all atol=1e-9
+
+        y_ers = cumsum(randn(Random.Xoshiro(772), 140))
+        for tr in (:constant, :trend)
+            re_lo = test_ers(0.01 .* y_ers; trend=tr)
+            re_hi = test_ers(100.0 .* y_ers; trend=tr)
+            @test re_lo.P_T ≈ re_hi.P_T atol=1e-9
+        end
+    end
+
+    # =======================================================================
     # Error handling
     # =======================================================================
     @testset "HEGY error handling" begin
         y = _seasonal_rw(120, 4; seed=9)
         @test_throws ArgumentError test_hegy(y; frequency=5)     # unsupported period
         @test_throws ArgumentError test_hegy(y; frequency=4, trend=:bogus)
+        @test_throws ArgumentError test_hegy(y; frequency=4, lags=:bogus)
+        @test_throws ArgumentError test_hegy(y; frequency=4, lags=-1)
         @test_throws ArgumentError test_hegy(randn(Random.Xoshiro(95), 10); frequency=4)  # too few obs
         @test_throws DataValidationError test_hegy(ones(100))
+        y_nan = copy(y); y_nan[12] = NaN
+        @test_throws DataValidationError test_hegy(y_nan)
         @test_throws SingularSystemError test_hegy(repeat([1.0, 0.0, 0.0, 0.0], 25); lags=0)
     end
 end

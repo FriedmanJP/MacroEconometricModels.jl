@@ -316,10 +316,61 @@ _yg2() = (vcat(G1, G2), vcat(fill(1, 6), fill(2, 5)))
         @test nobs(rc) == 17
     end
 
+    @testset "TC-H14: mu kwarg in location tests & Siegel-Tukey tie mid-rank invariance" begin
+        y2, g2v = _yg2()
+        diff_mean = mean(G1) - mean(G2)
+        # (1) test_equality(..., test=:t, mu=...) respects mu for pooled & Welch
+        for eqv in (true, false)
+            r_zero = test_equality(y2, g2v; test=:t, equal_var=eqv, mu=diff_mean)
+            @test abs(r_zero.statistic) < 1e-12
+            @test r_zero.pvalue ≈ 1.0 atol=1e-12
+            r_mu = test_equality(y2, g2v; test=:t, equal_var=eqv, mu=-1.0)
+            r_sh = test_equality(vcat(G1 .+ 1.0, G2), g2v; test=:t, equal_var=eqv, mu=0.0)
+            @test r_mu.statistic ≈ r_sh.statistic atol=1e-12
+            @test r_mu.pvalue ≈ r_sh.pvalue atol=1e-12
+            # 2-arg test_t matches test_equality
+            rt2 = test_t(G1, G2; equal_var=eqv, mu=-1.0)
+            @test rt2.statistic ≈ r_mu.statistic atol=1e-12
+            @test rt2.pvalue ≈ r_mu.pvalue atol=1e-12
+        end
+        # Paired test_t respects mu
+        pa = [12.0, 15, 14, 10, 13, 16, 11]; pb = [10.0, 14, 13, 12, 11, 15, 9]
+        rp_zero = test_t(pa, pb; paired=true, mu=mean(pa .- pb))
+        @test abs(rp_zero.statistic) < 1e-12 && rp_zero.pvalue ≈ 1.0 atol=1e-12
+        # Mann-Whitney and Wilcoxon signed-rank respect mu
+        rmw_mu = test_equality(y2, g2v; test=:mann_whitney, mu=-0.5)
+        rmw_sh = test_equality(vcat(G1 .+ 0.5, G2), g2v; test=:mann_whitney, mu=0.0)
+        @test rmw_mu.statistic ≈ rmw_sh.statistic atol=1e-12
+        @test rmw_mu.pvalue ≈ rmw_sh.pvalue atol=1e-12
+        rw_mu = test_equality(vcat(pa, pb), vcat(fill(1, 7), fill(2, 7)); test=:wilcoxon, mu=0.5)
+        rw_sh = test_equality(vcat(pa .- 0.5, pb), vcat(fill(1, 7), fill(2, 7)); test=:wilcoxon, mu=0.0)
+        @test rw_mu.statistic ≈ rw_sh.statistic atol=1e-12
+        @test rw_mu.pvalue ≈ rw_sh.pvalue atol=1e-12
+
+        # (2) Siegel-Tukey tie mid-rank averaging: identical groups must yield exact symmetric
+        #     rank sum (n1*(N+1)/2 = 10.5) and invariance under within-group permutation / group swap
+        a_tie = [1.0, 2.0, 3.0]
+        b_tie = [1.0, 2.0, 3.0]
+        r_tie1 = test_equality(vcat(a_tie, b_tie), vcat(fill(1, 3), fill(2, 3)); test=:siegel_tukey)
+        r_tie2 = test_equality(vcat(reverse(a_tie), b_tie), vcat(fill(1, 3), fill(2, 3)); test=:siegel_tukey)
+        @test r_tie1.statistic ≈ 10.5 atol=1e-12
+        @test r_tie1.pvalue ≈ 1.0 atol=1e-12
+        @test r_tie2.statistic ≈ r_tie1.statistic atol=1e-12
+        @test r_tie2.pvalue ≈ r_tie1.pvalue atol=1e-12
+
+        # Group-swap symmetry with ties
+        c1 = [1.0, 2.0, 2.0, 4.0, 5.0]; c2 = [2.0, 3.0, 3.0, 3.0, 6.0]
+        r_ab = test_equality(vcat(c1, c2), vcat(fill(1, 5), fill(2, 5)); test=:siegel_tukey)
+        r_ba = test_equality(vcat(c2, c1), vcat(fill(1, 5), fill(2, 5)); test=:siegel_tukey)
+        @test r_ab.pvalue ≈ r_ba.pvalue atol=1e-12
+    end
+
     @testset "input validation" begin
         y2, g2v = _yg2()
         @test_throws ArgumentError test_equality(_yg3()[1], _yg3()[2]; test=:t)  # needs 2 groups
         @test_throws ArgumentError test_equality(y2, g2v; test=:nonsense)
+        @test_throws ArgumentError test_equality(y2, g2v; test=:t, alpha=0.0)
+        @test_throws ArgumentError test_equality(y2, g2v; test=:t, alpha=1.0)
         @test_throws ArgumentError test_cor([1.0, 2], [1.0, 2]; method=:pearson) # n<3
         @test_throws ArgumentError test_cor([1.0, 2, 3], [1.0, 2, 3]; method=:bad)
     end

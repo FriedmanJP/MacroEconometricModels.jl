@@ -82,7 +82,15 @@ function test_pp(y::AbstractVector{T};
     t_rho = (rho - 1) / rho_se
 
     # Bandwidth for long-run variance
-    bw = bandwidth == :auto ? _nw_bandwidth(resid) : bandwidth
+    bw = if bandwidth isa Symbol
+        bandwidth === :auto ||
+            throw(ArgumentError("bandwidth must be :auto or a non-negative integer; got :$bandwidth"))
+        _nw_bandwidth(resid)
+    else
+        (0 <= bandwidth < nobs) ||
+            throw(ArgumentError("bandwidth must satisfy 0 <= bandwidth < nobs; got $bandwidth"))
+        Int(bandwidth)
+    end
 
     # Long-run variance and short-run variance
     gamma0 = var(resid; corrected=false)

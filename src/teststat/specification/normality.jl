@@ -118,13 +118,34 @@ end
 # Internal Helpers
 # =============================================================================
 
-"""Standardize residuals: Z = P⁻¹ U where Σ = PP'."""
-function _standardize_residuals(U::Matrix{T}, Sigma::Matrix{T}) where {T<:AbstractFloat}
-    L = safe_cholesky(Sigma)
-    (robust_inv(Matrix(L)) * U')'
+"""Validate, demean, and compute MLE sample covariance S = (Uc' * Uc) / T."""
+function _demean_and_mle_cov(U::Matrix{Float64})
+    _validate_data(U, "U")
+    T_obs, k = size(U)
+    T_obs > k || throw(ArgumentError("Need more observations than variables (got T=$T_obs, k=$k)"))
+    Uc = U .- mean(U; dims=1)
+    S = (Uc' * Uc) ./ Float64(T_obs)
+    return Uc, S
 end
 
-"""Compute Mahalanobis distances: d²ᵢ = uᵢ' Σ⁻¹ uᵢ."""
+"""Symmetric permutation-invariant orthogonalization Z = Uc * V^{-1} * H * Λ^{-1/2} * H'
+per Doornik & Hansen (2008): satisfies Z'Z / T = I_k and is invariant to variable
+ordering, scaling, and location shifts."""
+function _standardize_residuals(Uc::Matrix{T}, Sigma::Matrix{T}) where {T<:AbstractFloat}
+    k = size(Sigma, 1)
+    s_diag = max.(diag(Sigma), eps(T))
+    inv_sd = one(T) ./ sqrt.(s_diag)
+    # Correlation matrix C = V^{-1} * S * V^{-1}
+    C = (inv_sd .* Sigma) .* inv_sd'
+    eig = eigen(Symmetric((C + C') / 2))
+    lam = max.(eig.values, T(1e-12))
+    H = eig.vectors
+    # W = V^{-1} * H * Λ^{-1/2} * H'
+    W = (inv_sd .* (H * (H' ./ sqrt.(lam))))
+    return Uc * W
+end
+
+"""Compute Mahalanobis distances: d²ᵢ = uᵢ' Σ⁻¹ uᵢ (expects demeaned Uc)."""
 function _mahalanobis_distances(U::Matrix{T}, Sigma::Matrix{T}) where {T<:AbstractFloat}
     Sigma_inv = robust_inv(Sigma)
     n = size(U, 1)
@@ -136,7 +157,7 @@ function _mahalanobis_distances(U::Matrix{T}, Sigma::Matrix{T}) where {T<:Abstra
     d
 end
 
-"""Multivariate skewness: b₁,ₖ = (1/T²) Σᵢⱼ (uᵢ' Σ⁻¹ uⱼ)³."""
+"""Multivariate skewness: b₁,ₖ = (1/T²) Σᵢⱼ (uᵢ' Σ⁻¹ uⱼ)³ (expects demeaned Uc)."""
 function _multivariate_skewness(U::Matrix{T}, Sigma::Matrix{T}) where {T<:AbstractFloat}
     n = size(U, 1)
     Sigma_inv = robust_inv(Sigma)
@@ -145,17 +166,17 @@ function _multivariate_skewness(U::Matrix{T}, Sigma::Matrix{T}) where {T<:Abstra
     sum(G .^ 3) / n^2
 end
 
-"""Multivariate kurtosis: b₂,ₖ = (1/T) Σᵢ (uᵢ' Σ⁻¹ uᵢ)²."""
+"""Multivariate kurtosis: b₂,ₖ = (1/T) Σᵢ (uᵢ' Σ⁻¹ uᵢ)² (expects demeaned Uc)."""
 function _multivariate_kurtosis(U::Matrix{T}, Sigma::Matrix{T}) where {T<:AbstractFloat}
     d = _mahalanobis_distances(U, Sigma)
     mean(d .^ 2)
 end
 
-"""Doornik-Hansen transformation of skewness and kurtosis (Bowman-Shenton)."""
+"""Doornik-Hansen (2008, eqs. 2–5) Bowman-Shenton transformation of skewness and kurtosis."""
 function _doornik_hansen_transform(skew::T, kurt::T, n_obs::Int) where {T<:AbstractFloat}
     n = T(n_obs)
 
-    # Transform skewness
+    # Transform skewness (D'Agostino 1970)
     beta = T(3) * (n^2 + T(27) * n - T(70)) * (n + T(1)) * (n + T(3)) /
            ((n - T(2)) * (n + T(5)) * (n + T(7)) * (n + T(9)))
     w2 = -T(1) + sqrt(T(2) * (beta - T(1)))
@@ -163,13 +184,13 @@ function _doornik_hansen_transform(skew::T, kurt::T, n_obs::Int) where {T<:Abstr
     y = skew * sqrt((w2 - T(1)) * (n + T(1)) * (n + T(3)) / (T(12) * (n - T(2))))
     z1 = delta * log(y + sqrt(y^2 + T(1)))
 
-    # Transform kurtosis
+    # Transform kurtosis (Doornik & Hansen 2008, eqs. 3–5): chi = 2 * k_dh * (b2 - 1 - b1)
     delta_kurt = (n - T(3)) * (n + T(1)) * (n^2 + T(15) * n - T(4))
     a = (n - T(2)) * (n + T(5)) * (n + T(7)) * (n^2 + T(27) * n - T(70)) / (T(6) * delta_kurt)
     c = (n - T(7)) * (n + T(5)) * (n + T(7)) * (n^2 + T(2) * n - T(5)) / (T(6) * delta_kurt)
+    k_dh = (n + T(5)) * (n + T(7)) * (n^3 + T(37) * n^2 + T(11) * n - T(313)) / (T(12) * delta_kurt)
     alpha = a + c * skew^2
-    chi = T(2) * (kurt - T(1) - skew^2) * alpha
-    chi = max(chi, eps(T))  # avoid negative
+    chi = max(T(2) * k_dh * (kurt - T(1) - skew^2), eps(T))
     z2 = (cbrt(chi / (T(2) * alpha)) - T(1) + T(1) / (T(9) * alpha)) * sqrt(T(9) * alpha)
 
     (z1, z2)
@@ -193,37 +214,32 @@ Multivariate Jarque-Bera test for normality of VAR residuals.
 - Lütkepohl, H. (2005). *New Introduction to Multiple Time Series Analysis*, §4.5.
 """
 function test_jarque_bera(U::AbstractMatrix{<:Real}; method::Symbol=:multivariate)
+    method ∈ (:multivariate, :component) ||
+        throw(ArgumentError("method must be :multivariate or :component; got :$method"))
     Uf = Matrix{Float64}(U)
     T_obs, k = size(Uf)
-    Sigma = cov(Uf)
+    Uc, Sigma = _demean_and_mle_cov(Uf)
+
+    # Symmetric orthogonalization (Lütkepohl 2005, §4.5.1): permutation-, scale-, and shift-invariant
+    Z = _standardize_residuals(Uc, Sigma)
+    comp_stats = Vector{Float64}(undef, k)
+    comp_pvals = Vector{Float64}(undef, k)
+    for j in 1:k
+        z = @view Z[:, j]
+        s = mean(z .^ 3)
+        kk = mean(z .^ 4) - 3.0
+        jb = T_obs * (s^2 / 6.0 + kk^2 / 24.0)
+        comp_stats[j] = jb
+        comp_pvals[j] = ccdf(Chisq(2), jb)
+    end
+    stat = sum(comp_stats)
+    df_val = 2k
+    pval = ccdf(Chisq(df_val), stat)
 
     if method == :component
-        Z = _standardize_residuals(Uf, Sigma)
-        comp_stats = Float64[]
-        comp_pvals = Float64[]
-        for j in 1:k
-            z = @view Z[:, j]
-            s = mean(z .^ 3)
-            kk = mean(z .^ 4) - 3.0
-            jb = T_obs * (s^2 / 6.0 + kk^2 / 24.0)
-            push!(comp_stats, jb)
-            push!(comp_pvals, 1.0 - cdf(Chisq(2), jb))
-        end
-        stat = sum(comp_stats)
-        pval = 1.0 - cdf(Chisq(2k), stat)
-        return NormalityTestResult{Float64}(:jarque_bera, stat, pval, 2k, k, T_obs,
+        return NormalityTestResult{Float64}(:jarque_bera, stat, pval, df_val, k, T_obs,
                                             comp_stats, comp_pvals)
     else
-        # Multivariate JB (Lütkepohl 2005, Eq. 4.5.1)
-        b1 = _multivariate_skewness(Uf, Sigma)
-        b2 = _multivariate_kurtosis(Uf, Sigma)
-        lambda_s = T_obs * b1 / 6.0
-        lambda_k = T_obs * (b2 - k * (k + 2))^2 / (24.0 * k)
-        stat = lambda_s + lambda_k
-        df_val = k * (k + 1) ÷ 2 + 1   # skewness dof + kurtosis dof
-        # Standard: 2k degrees of freedom (k for skewness, k for kurtosis)
-        df_val = 2k
-        pval = 1.0 - cdf(Chisq(df_val), stat)
         return NormalityTestResult{Float64}(:jarque_bera, stat, pval, df_val, k, T_obs,
                                             nothing, nothing)
     end
@@ -252,22 +268,24 @@ Under H₀: T·b₁,ₖ/6 ~ χ²(k(k+1)(k+2)/6), (b₂,ₖ - k(k+2)) / √(8k(k+
 - Mardia, K. V. (1970). Measures of multivariate skewness and kurtosis with applications. *Biometrika*, 57(3), 519–530.
 """
 function test_mardia(U::AbstractMatrix{<:Real}; type::Symbol=:both)
+    type ∈ (:skewness, :kurtosis, :both) ||
+        throw(ArgumentError("type must be :skewness, :kurtosis, or :both; got :$type"))
     Uf = Matrix{Float64}(U)
     T_obs, k = size(Uf)
-    Sigma = cov(Uf)
+    Uc, Sigma = _demean_and_mle_cov(Uf)
 
-    b1 = _multivariate_skewness(Uf, Sigma)
-    b2 = _multivariate_kurtosis(Uf, Sigma)
+    b1 = _multivariate_skewness(Uc, Sigma)
+    b2 = _multivariate_kurtosis(Uc, Sigma)
 
     if type == :skewness
         stat = T_obs * b1 / 6.0
         df_val = k * (k + 1) * (k + 2) ÷ 6
-        pval = 1.0 - cdf(Chisq(df_val), stat)
+        pval = ccdf(Chisq(df_val), stat)
         return NormalityTestResult{Float64}(:mardia_skewness, stat, pval, df_val, k, T_obs,
                                             nothing, nothing)
     elseif type == :kurtosis
         z = (b2 - k * (k + 2)) / sqrt(8.0 * k * (k + 2) / T_obs)
-        pval = 2.0 * (1.0 - cdf(Normal(), abs(z)))
+        pval = 2.0 * ccdf(Normal(), abs(z))
         return NormalityTestResult{Float64}(:mardia_kurtosis, z, pval, 1, k, T_obs,
                                             nothing, nothing)
     else  # :both
@@ -276,10 +294,10 @@ function test_mardia(U::AbstractMatrix{<:Real}; type::Symbol=:both)
         z_k = (b2 - k * (k + 2)) / sqrt(8.0 * k * (k + 2) / T_obs)
         stat = stat_s + z_k^2
         df_val = df_s + 1
-        pval = 1.0 - cdf(Chisq(df_val), stat)
+        pval = ccdf(Chisq(df_val), stat)
         return NormalityTestResult{Float64}(:mardia_both, stat, pval, df_val, k, T_obs,
-                                            [stat_s, z_k^2], [1.0 - cdf(Chisq(df_s), stat_s),
-                                                               2.0 * (1.0 - cdf(Normal(), abs(z_k)))])
+                                            [stat_s, z_k^2], [ccdf(Chisq(df_s), stat_s),
+                                                               2.0 * ccdf(Normal(), abs(z_k))])
     end
 end
 
@@ -306,12 +324,13 @@ then sums z₁² + z₂² across components. Under H₀: DH ~ χ²(2k).
 function test_doornik_hansen(U::AbstractMatrix{<:Real})
     Uf = Matrix{Float64}(U)
     T_obs, k = size(Uf)
-    Sigma = cov(Uf)
-    Z = _standardize_residuals(Uf, Sigma)
+    T_obs >= 8 || throw(ArgumentError("Doornik-Hansen test requires at least 8 observations (got T=$T_obs)"))
+    Uc, Sigma = _demean_and_mle_cov(Uf)
+    Z = _standardize_residuals(Uc, Sigma)
 
     stat = 0.0
-    comp_stats = Float64[]
-    comp_pvals = Float64[]
+    comp_stats = Vector{Float64}(undef, k)
+    comp_pvals = Vector{Float64}(undef, k)
 
     for j in 1:k
         z = @view Z[:, j]
@@ -319,13 +338,13 @@ function test_doornik_hansen(U::AbstractMatrix{<:Real})
         kk = mean(z .^ 4)
         z1, z2 = _doornik_hansen_transform(s, kk, T_obs)
         jj = z1^2 + z2^2
-        push!(comp_stats, jj)
-        push!(comp_pvals, 1.0 - cdf(Chisq(2), jj))
+        comp_stats[j] = jj
+        comp_pvals[j] = ccdf(Chisq(2), jj)
         stat += jj
     end
 
     df_val = 2k
-    pval = 1.0 - cdf(Chisq(df_val), stat)
+    pval = ccdf(Chisq(df_val), stat)
     NormalityTestResult{Float64}(:doornik_hansen, stat, pval, df_val, k, T_obs,
                                   comp_stats, comp_pvals)
 end
@@ -356,53 +375,54 @@ where ``D_{ij} = (z_i - z_j)'(z_i - z_j)`` and ``d_i = z_i' z_i``.
 function test_henze_zirkler(U::AbstractMatrix{<:Real})
     Uf = Matrix{Float64}(U)
     T_obs, k = size(Uf)
-    Sigma = cov(Uf)
-    Z = _standardize_residuals(Uf, Sigma)
+    Uc, Sigma = _demean_and_mle_cov(Uf)
+    Z = _standardize_residuals(Uc, Sigma)
 
-    # Bandwidth parameter (Henze & Zirkler 1990)
-    beta = (1.0 / (2k)) * ((2.0 * k + 1.0) * T_obs / 4.0)^(1.0 / (k + 4))
+    # Optimal smoothing parameter (Henze & Zirkler 1990, eq. 2.2)
+    beta = (1.0 / sqrt(2.0)) * ((2.0 * k + 1.0) * T_obs / 4.0)^(1.0 / (k + 4))
 
-    # Compute test statistic
+    # Empirical characteristic function test statistic T_β
     b2 = beta^2
     S1 = 0.0
     @inbounds for i in 1:T_obs, j in 1:T_obs
-        diff = @view(Z[i, :]) .- @view(Z[j, :])
-        D_ij = dot(diff, diff)
-        S1 += exp(-b2 * D_ij / 2.0)
+        D_ij = 0.0
+        for c in 1:k
+            d = Z[i, c] - Z[j, c]
+            D_ij += d * d
+        end
+        S1 += exp(-0.5 * b2 * D_ij)
     end
     S1 /= T_obs
 
     S2 = 0.0
     @inbounds for i in 1:T_obs
-        di2 = dot(@view(Z[i, :]), @view(Z[i, :]))
-        S2 += exp(-b2 * di2 / (2.0 * (1.0 + b2)))
+        di2 = 0.0
+        for c in 1:k
+            di2 += Z[i, c]^2
+        end
+        S2 += exp(-0.5 * b2 * di2 / (1.0 + b2))
     end
     S2 *= 2.0 * (1.0 + b2)^(-k / 2.0)
 
     S3 = T_obs * (1.0 + 2.0 * b2)^(-k / 2.0)
 
-    HZ = S1 - S2 + S3
+    HZ = max(S1 - S2 + S3, 0.0)
 
-    # Log-normal approximation for p-value (Henze & Zirkler 1990)
-    wb = (1.0 + 2.0 * b2)^(-k / 2.0)
+    # Exact asymptotic mean & variance for log-normal approximation (Henze & Zirkler 1990, eq. 2.4)
     a = 1.0 + 2.0 * b2
+    wb = (1.0 + b2) * (1.0 + 3.0 * b2)
     mu = 1.0 - a^(-k / 2.0) * (1.0 + k * b2 / a + k * (k + 2) * b2^2 / (2.0 * a^2))
-    si2_term1 = 2.0 * (1.0 + 4.0 * b2)^(-k / 2.0)
-    si2_term2 = 2.0 * a^(-k) * (1.0 + 2.0 * k * b2^2 / a^2 + 3.0 * k * (k + 2) * b2^4 / (4.0 * a^4))
-    si2_term3 = k * (k + 2) * b2^4 / (a^4)
-    si2 = si2_term1 + si2_term2 - 4.0 * wb^2 * (1.0 + k * b2 / (2.0 * a) + k * (k + 2) * b2^2 / (4.0 * a^2))^2
+    si2_t1 = 2.0 * (1.0 + 4.0 * b2)^(-k / 2.0)
+    si2_t2 = 2.0 * a^(-k) * (1.0 + 2.0 * k * b2^2 / a^2 + 3.0 * k * (k + 2) * b2^4 / (4.0 * a^4))
+    si2_t3 = 4.0 * wb^(-k / 2.0) * (1.0 + 3.0 * k * b2^2 / (2.0 * wb) + k * (k + 2) * b2^4 / (2.0 * wb^2))
+    si2 = max(si2_t1 + si2_t2 - si2_t3, eps())
 
-    # Adjust for sample size
-    si2 = max(si2, eps()) * 2.0 / T_obs
-    mu_log = log(mu / sqrt(1.0 + si2 / mu^2))
-    sigma_log = sqrt(log(1.0 + si2 / mu^2))
+    v_log = log(1.0 + si2 / (mu * mu))
+    mu_log = log(mu) - 0.5 * v_log
+    sigma_log = sqrt(max(v_log, eps()))
 
-    if sigma_log > 0
-        z = (log(max(HZ, eps())) - mu_log) / sigma_log
-        pval = 1.0 - cdf(Normal(), z)
-    else
-        pval = HZ > mu ? 0.0 : 1.0
-    end
+    z = (log(max(HZ, eps())) - mu_log) / sigma_log
+    pval = ccdf(Normal(), z)
 
     NormalityTestResult{Float64}(:henze_zirkler, HZ, pval, 0, k, T_obs, nothing, nothing)
 end

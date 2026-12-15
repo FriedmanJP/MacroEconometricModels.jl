@@ -47,6 +47,8 @@ function test_ng_perron(y::AbstractVector{T};
 
     n = length(y)
     n < 20 && throw(ArgumentError("Time series too short (n=$n), need at least 20 observations"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "ng_perron_test")
 
     # GLS detrending parameter
     c_bar = regression == :constant ? T(-7.0) : T(-13.5)
@@ -89,11 +91,11 @@ function test_ng_perron(y::AbstractVector{T};
         X_ar = hcat([dy_d[(k+1-j):(end-j)] for j in 1:k]...)
         rho_ar = X_ar \ Y_ar
         resid_ar = Y_ar - X_ar * rho_ar
-        s2 = var(resid_ar; corrected=true)
+        s2 = dot(resid_ar, resid_ar) / (length(Y_ar) - k)
         ar_sum = 1 - sum(rho_ar)
         s2_ar = s2 / ar_sum^2
     else
-        s2_ar = var(dy_d; corrected=true)
+        s2_ar = dot(dy_d, dy_d) / length(dy_d)
     end
 
     # Components for statistics
@@ -109,9 +111,9 @@ function test_ng_perron(y::AbstractVector{T};
     # MZt statistic
     MZt = MZa * MSB
 
-    # MPT statistic
+    # MPT statistic (Ng & Perron 2001, eq. 7)
     if regression == :constant
-        MPT = (c_bar^2 * sum_yd2 + T_term) / s2_ar
+        MPT = (c_bar^2 * sum_yd2 - c_bar * T_term) / s2_ar
     else
         MPT = (c_bar^2 * sum_yd2 + (1 - c_bar) * T_term) / s2_ar
     end

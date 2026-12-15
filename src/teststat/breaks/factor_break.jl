@@ -88,11 +88,12 @@ function test_factor_break(X::AbstractMatrix{T}, r::Int;
 
     T_obs, N = size(X)
     T_obs < 30 && throw(ArgumentError("Time series too short (T=$T_obs), need at least 30 observations"))
+    _validate_data(X, "X")
 
     if method == :breitung_eickmeier
         return _breitung_eickmeier_test(X, r; kwargs...)
     elseif method == :chen_dolado_gonzalo
-        return _chen_dolado_gonzalo_test(X, r)
+        return _chen_dolado_gonzalo_test(X, r; kwargs...)
     else  # :han_inoue
         return _han_inoue_test(X, r; kwargs...)
     end
@@ -107,7 +108,8 @@ end
 
 # Matrix-only dispatch (default to chen_dolado_gonzalo which doesn't need r)
 function test_factor_break(X::AbstractMatrix{T};
-                           method::Symbol=:chen_dolado_gonzalo) where {T<:AbstractFloat}
+                           method::Symbol=:chen_dolado_gonzalo,
+                           kwargs...) where {T<:AbstractFloat}
     method ∈ (:breitung_eickmeier, :chen_dolado_gonzalo, :han_inoue) ||
         throw(ArgumentError("method must be :breitung_eickmeier, :chen_dolado_gonzalo, or :han_inoue; got :$method"))
 
@@ -117,8 +119,9 @@ function test_factor_break(X::AbstractMatrix{T};
 
     T_obs, N = size(X)
     T_obs < 30 && throw(ArgumentError("Time series too short (T=$T_obs), need at least 30 observations"))
+    _validate_data(X, "X")
 
-    return _chen_dolado_gonzalo_test(X)
+    return _chen_dolado_gonzalo_test(X; kwargs...)
 end
 
 # Float64 fallbacks
@@ -191,6 +194,7 @@ function _breitung_eickmeier_test(X::AbstractMatrix{T}, r::Int;
                                   seed::Integer=_BE_NULL_SEED) where {T<:AbstractFloat}
     T_obs, N = size(X)
     validate_factor_inputs(T_obs, N, r)
+    (zero(T) < T(trimming) < T(0.5)) || throw(ArgumentError("trimming must be in (0, 0.5); got $trimming"))
     nsim >= 0 || throw(ArgumentError("nsim must be non-negative; got $nsim"))
     nboot > 0 || throw(ArgumentError("nboot must be positive; got $nboot"))
 
@@ -398,6 +402,7 @@ does not keep up, and the test over-rejects there.
 function _chen_dolado_gonzalo_test(X::AbstractMatrix{T}, r::Union{Int,Nothing}=nothing;
                                    trimming::Real=0.15) where {T<:AbstractFloat}
     T_obs, N = size(X)
+    (zero(T) < T(trimming) < T(0.5)) || throw(ArgumentError("trimming must be in (0, 0.5); got $trimming"))
 
     # Number of factors: as supplied, else Bai-Ng IC2 over the usual r_max grid
     r_use = r === nothing ? _cdg_select_r(X) : r
@@ -419,7 +424,7 @@ function _chen_dolado_gonzalo_test(X::AbstractMatrix{T}, r::Union{Int,Nothing}=n
                                     r_use, T_obs, N)
     end
 
-    pval = _andrews_pvalue(stat, k, :sup, T)
+    pval = _andrews_pvalue(stat, k, :sup, T; trimming=T(trimming))
 
     FactorBreakResult{T}(stat, pval, break_date, :chen_dolado_gonzalo, r_use, T_obs, N)
 end
@@ -507,159 +512,94 @@ function _sup_lm_hac(y::AbstractVector{T}, Z::AbstractMatrix{T},
 end
 
 # =============================================================================
-# Han-Inoue (2015) — Loading instability at a COMMON unknown break date
+# Han-Inoue (2015) — HAC Factor Second-Moment Instability Test
 # =============================================================================
 
-"""
-Default seed for the null reference draws of the pooled Han-Inoue test.
-Fixed so repeated calls on the same data return the same p-value.
-"""
 const _HI_NULL_SEED = 20151031
 
 """
-    _han_inoue_test(X, r; trimming, nsim, nboot, seed) -> FactorBreakResult
+    _han_inoue_test(X, r; trimming=0.15, kernel=:bartlett, bandwidth=:nw94,
+                    nsim=0, nboot=2000, seed=_HI_NULL_SEED) -> FactorBreakResult
 
-Han-Inoue (2015) pooled Wald test for a loading break at a common unknown date.
+Han & Inoue (2015, *Econometric Theory* 31(5), 1117–1152) sup-Wald test for a common
+structural break in factor loadings based on the second moments of estimated PCA factors.
 
-For every series `i` and candidate date `τ`, `W_i(τ)` is the Chow-Wald statistic
-for equality of the pre- and post-`τ` loadings of series `i` (with full-sample
-`σ̂_i²`) — algebraically identical to the score-form LM statistic of
-[`_be_sup_lm_path`](@ref), which computes the whole path in one recursive sweep.
-The panel statistic is the supremum of the pooled path over the trimmed grid,
+With PCA factors normalized to `F̂'F̂ / T = I_r`, a loading break induces a break in the
+second-moment matrix of the pseudo-factors `F̂_t`. Forming the `q = r(r+1)/2` moment vector
 
-    W = sup_τ Σ_i W_i(τ),
+    H_t = vech(F̂_t F̂_t' - I_r),   S(τ) = T^{-1/2} Σ_{t=1}^τ H_t,
 
-so, where Breitung-Eickmeier sups each series at its own date, Han-Inoue imposes
-ONE common break date on the whole panel — that common-date pooling is what
-distinguishes the two methods here.
+and its HAC long-run covariance `Ω̂ = lrcov(H; kernel, bandwidth, demean=false)` (robust
+to both serially correlated factors and serially correlated idiosyncratic errors), the
+sup-Wald statistic
 
-At any fixed `τ` each `W_i(τ)` is ≈ χ²(r), so the pooled mean path concentrates
-near its null mean `r`, whereas Hansen's single-equation sup-Wald critical values
-would be far too conservative. The null reference is therefore
-simulated conditional on the estimated factors, as for
-`:breitung_eickmeier`: `nsim` iid `N(0,1)` series are projected off `F̂`
-and pushed through the same path recursion, giving a pool of per-series null
-*paths*; resampling `N` of them (with replacement) `nboot` times and taking each
-resample's pooled supremum yields the null distribution of `W`, valid because the
-per-series paths are iid across `i` conditional on `F̂` under H₀. The reported
-statistic is standardized against that distribution, `Z = (W − μ̂)/σ̂`, and the
-p-value is the Monte Carlo upper tail with the `(1 + #{≥})/(nboot + 1)`
-convention.
+    W = sup_{τ ∈ [π₀T, (1-π₀)T]} S(τ)' Ω̂⁻¹ S(τ) / [π(1 - π)],   π = τ / T,
 
-Simulated size at 5% nominal is essentially exact on standard panels — 0.050
-(`T = 200, N = 60, r = 3`), 0.055 (100, 20, 2), 0.055 (300, 120, 3), 0.050
-(60, 30, 2), 200 replications each — with power 1.000 against a sign flip in half
-or in a quarter of the loadings at `T/2` (Breitung-Eickmeier matches both power
-numbers on the same panels; its size there is 0.040). Two caveats: on very small
-panels the conditional-null approximation is at its roughest and the test
-over-rejects (0.115 at `T = 35, N = 8, r = 2` — prefer `:breitung_eickmeier`
-there, which stays conservative), and the reference pool is drawn iid, so
-strongly autocorrelated idiosyncratic errors would leave the test over-sized.
-Near-nonstationary AR(0.9) factors leave it mildly conservative (0.035), far
-less so than Breitung-Eickmeier's 0.007 in the same regime. When both reject,
-the practical difference is interpretive: Han-Inoue dates ONE break for the
-whole panel, Breitung-Eickmeier lets every series break at its own date.
+follows Andrews' (1993) sup-Wald limiting distribution with `q = r(r+1)/2` degrees of
+freedom and trimming fraction `π₀` (`_andrews_pvalue(W, q, :sup; trimming=trimming)`).
 """
 function _han_inoue_test(X::AbstractMatrix{T}, r::Int;
-                         trimming::Real=0.15, nsim::Int=0, nboot::Int=2000,
+                         trimming::Real=0.15,
+                         kernel::Symbol=:bartlett,
+                         bandwidth=:nw94,
+                         nsim::Int=0, nboot::Int=2000,
                          seed::Integer=_HI_NULL_SEED) where {T<:AbstractFloat}
     T_obs, N = size(X)
     validate_factor_inputs(T_obs, N, r)
+    (zero(T) < T(trimming) < T(0.5)) || throw(ArgumentError("trimming must be in (0, 0.5); got $trimming"))
     nsim >= 0 || throw(ArgumentError("nsim must be non-negative; got $nsim"))
     nboot > 0 || throw(ArgumentError("nboot must be positive; got $nboot"))
 
-    # Full-sample factors, loadings, residuals — same objects as Breitung-Eickmeier
+    # Estimate full-sample PCA factors; normalized so F̂'F̂ / T = I_r
     fm = estimate_factors(X, r; standardize=true)
     F_hat = fm.factors    # T × r
-    X_std = _standardize(X)
-    FtF_inv = robust_inv(F_hat' * F_hat)
-    Lambda_T = X_std' * F_hat * FtF_inv          # N × r
-    E_hat = X_std - F_hat * Lambda_T'            # T × N
-    sigma2 = max.(vec(sum(abs2, E_hat; dims=1)) ./ T(T_obs), T(1e-10))
 
-    # Trimmed range: [0.15T, 0.85T]
-    trim = max(round(Int, T(trimming) * T_obs), r + 1)
-    t_start = trim
-    t_end = T_obs - trim
-
-    if t_start >= t_end
-        return FactorBreakResult{T}(zero(T), one(T), nothing, :han_inoue,
-                                    r, T_obs, N)
-    end
-
-    M, series_dates, pooled_path, _ =
-        _be_sup_lm_path(F_hat, E_hat, sigma2, t_start, t_end)
-    obs = maximum(pooled_path)
-    break_date = t_start + argmax(pooled_path) - 1
-
-    # Simulated null: per-series LM paths conditional on F̂, resampled into panels
-    n_draw = nsim > 0 ? nsim : clamp(100 * N, 2000, 20_000)
-    rng = Xoshiro(seed)
-    null_paths = _hi_null_paths(F_hat, t_start, t_end, n_draw, rng)
-    pool = _hi_pooled_sups(null_paths, N, rng, nboot)
-
-    mu = mean(pool)
-    sd = max(std(pool), T(1e-10))
-    stat = (obs - mu) / sd
-    n_ge = count(>=(obs), pool)
-    pval = T((n_ge + 1) / (nboot + 1))
-
-    FactorBreakResult{T}(stat, pval, break_date, :han_inoue, r, T_obs, N,
-                         M, series_dates)
-end
-
-"""
-    _hi_null_paths(F, t_start, t_end, nsim, rng) -> Matrix
-
-Draw `nsim` per-series LM *paths* under H₀ conditional on the estimated factors
-`F` — the same generator as [`_be_null_pool`](@ref) (iid `N(0,1)` series
-projected off `F`), but retaining the whole `(t_end - t_start + 1) × nsim` path
-matrix rather than only the suprema, because the Han-Inoue statistic sups the
-panel *sum* at a common date. Generated in column chunks to bound the peak of the
-intermediate draws.
-"""
-function _hi_null_paths(F::AbstractMatrix{T}, t_start::Int, t_end::Int,
-                        nsim::Int, rng::AbstractRNG) where {T<:AbstractFloat}
-    T_obs = size(F, 1)
-    FtF_inv = robust_inv(F' * F)
-    paths = Matrix{T}(undef, t_end - t_start + 1, nsim)
-    chunk = 2000
-    done = 0
-    while done < nsim
-        b = min(chunk, nsim - done)
-        U = randn(rng, T, T_obs, b)
-        U .-= F * (FtF_inv * (F' * U))
-        s2 = max.(vec(sum(abs2, U; dims=1)) ./ T(T_obs), T(1e-10))
-        _, _, _, P = _be_sup_lm_path(F, U, s2, t_start, t_end)
-        copyto!(view(paths, :, (done+1):(done+b)), P)
-        done += b
-    end
-    return paths
-end
-
-"""
-    _hi_pooled_sups(paths, N, rng, nboot) -> Vector
-
-Null distribution of the Han-Inoue panel statistic `sup_τ Σ_i W_i(τ)`: `nboot`
-times, draw `N` per-series null paths (with replacement) from `paths`, sum them
-pointwise over the candidate-date grid, and record the supremum of the sum.
-"""
-function _hi_pooled_sups(paths::Matrix{T}, N::Int,
-                         rng::AbstractRNG, nboot::Int) where {T<:AbstractFloat}
-    L, B = size(paths)
-    pool = Vector{T}(undef, nboot)
-    acc = Vector{T}(undef, L)
-    @inbounds for b in 1:nboot
-        fill!(acc, zero(T))
-        for _ in 1:N
-            col = rand(rng, 1:B)
-            for l in 1:L
-                acc[l] += paths[l, col]
+    # Moment matrix H_t = vech(F̂_t F̂_t' - I_r), T × q with q = r(r+1)/2
+    q = (r * (r + 1)) ÷ 2
+    H = Matrix{T}(undef, T_obs, q)
+    @inbounds for t in 1:T_obs
+        col = 0
+        for i in 1:r
+            fi = F_hat[t, i]
+            for j in i:r
+                col += 1
+                H[t, col] = fi * F_hat[t, j] - (i == j ? one(T) : zero(T))
             end
         end
-        pool[b] = maximum(acc)
     end
-    return pool
+    H .-= mean(H; dims=1)
+
+    t_start = max(q + 1, ceil(Int, T(trimming) * T_obs))
+    t_end = min(T_obs - q, floor(Int, (one(T) - T(trimming)) * T_obs))
+    if t_start > t_end
+        return FactorBreakResult{T}(zero(T), one(T), nothing, :han_inoue, r, T_obs, N)
+    end
+
+    # HAC long-run covariance of H_t (robust to serial correlation in factors & errors)
+    Omega = Matrix{T}(lrcov(H; kernel=kernel, bandwidth=bandwidth, demean=false))
+    Omega_inv = Matrix{T}(robust_inv(Symmetric((Omega + Omega') / 2)))
+
+    S = zeros(T, q)
+    scale = one(T) / sqrt(T(T_obs))
+    stat = zero(T)
+    break_date = t_start
+    @inbounds for t in 1:t_end
+        for j in 1:q
+            S[j] += H[t, j] * scale
+        end
+        t < t_start && continue
+        pi_t = T(t) / T(T_obs)
+        w_t = dot(S, Omega_inv * S) / (pi_t * (one(T) - pi_t))
+        if w_t > stat
+            stat = w_t
+            break_date = t
+        end
+    end
+
+    stat = max(stat, zero(T))
+    pval = _andrews_pvalue(stat, q, :sup, T; trimming=T(trimming))
+
+    FactorBreakResult{T}(stat, pval, break_date, :han_inoue, r, T_obs, N)
 end
 
 # =============================================================================

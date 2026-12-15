@@ -57,23 +57,35 @@ using Test, MacroEconometricModels, Random, StatsAPI
         result_fixed = test_fourier_adf(y_stat; lags=2)
         @test result_fixed.lags == 2
 
-        # BIC selection
+        # BIC and HQIC selection
         result_bic = test_fourier_adf(y_stat; lags=:bic)
         @test result_bic.lags >= 0
+        result_hqic = test_fourier_adf(y_stat; lags=:hqic)
+        @test result_hqic.lags >= 0
+
+        # TC-C04 Pillar 2: strict scale invariance of lags, frequency, tau, and F-stat
+        for crit in (:aic, :bic, :hqic)
+            r_lo = test_fourier_adf(0.01 .* y_rw; trend=:constant, lags=crit)
+            r_hi = test_fourier_adf(100.0 .* y_rw; trend=:constant, lags=crit)
+            @test r_lo.lags == r_hi.lags
+            @test r_lo.frequency == r_hi.frequency
+            @test r_lo.statistic ≈ r_hi.statistic atol=1e-8
+            @test r_lo.f_statistic ≈ r_hi.f_statistic atol=1e-8
+            @test r_lo.f_statistic >= 0.0
+        end
 
         # Integer input fallback
         result_int = test_fourier_adf(round.(Int, y_stat * 10))
         @test result_int isa FourierADFResult
 
-        # Too short
+        # Too short & invalid kwargs
         @test_throws ArgumentError test_fourier_adf(randn(rng, 30))
-
-        # Invalid regression
         @test_throws ArgumentError test_fourier_adf(y_stat; trend=:none)
-
-        # Invalid fmax
         @test_throws ArgumentError test_fourier_adf(y_stat; fmax=0)
         @test_throws ArgumentError test_fourier_adf(y_stat; fmax=6)
+        @test_throws ArgumentError test_fourier_adf(y_stat; lags=:bogus)
+        @test_throws ArgumentError test_fourier_adf(y_stat; lags=-1)
+        @test_throws ArgumentError test_fourier_adf(y_stat; max_lags=-1)
 
         # Constant series & singular regression
         @test_throws DataValidationError test_fourier_adf(ones(100))
@@ -118,11 +130,27 @@ using Test, MacroEconometricModels, Random, StatsAPI
         result_int = test_fourier_kpss(round.(Int, y_stat * 10))
         @test result_int isa FourierKPSSResult
 
-        # Too short
+        # Too short & invalid kwargs (L-07)
         @test_throws ArgumentError test_fourier_kpss(randn(rng, 30))
-
-        # Invalid regression
         @test_throws ArgumentError test_fourier_kpss(y_stat; trend=:none)
+        @test_throws ArgumentError test_fourier_kpss(y_stat; fmax=0)
+        @test_throws ArgumentError test_fourier_kpss(y_stat; fmax=6)
+        @test_throws ArgumentError test_fourier_kpss(y_stat; bandwidth=-1)
+
+        # TC-H08 Pillar 1: Becker, Enders & Lee (2006) Table 1 stationary-null F CVs (NOT unit-root 7.58)
+        r_fk_100 = test_fourier_kpss(y_stat[1:100]; trend=:constant)
+        @test isapprox(r_fk_100.f_critical_values[5], 4.929; atol=0.05)
+        @test isapprox(r_fk_100.f_critical_values[1], 6.730; atol=0.05)
+        @test isapprox(r_fk_100.f_critical_values[10], 4.133; atol=0.05)
+        r_fk_200 = test_fourier_kpss(y_stat; trend=:constant)
+        @test isapprox(r_fk_200.f_critical_values[5], 4.651; atol=0.05)
+
+        # Pillar 2: scale invariance of Fourier KPSS
+        rfk_lo = test_fourier_kpss(0.01 .* y_smooth; trend=:constant)
+        rfk_hi = test_fourier_kpss(100.0 .* y_smooth; trend=:constant)
+        @test rfk_lo.frequency == rfk_hi.frequency
+        @test rfk_lo.statistic ≈ rfk_hi.statistic atol=1e-10
+        @test rfk_lo.f_statistic ≈ rfk_hi.f_statistic atol=1e-10
 
         # Constant series
         @test_throws DataValidationError test_fourier_kpss(ones(100))
@@ -130,5 +158,20 @@ using Test, MacroEconometricModels, Random, StatsAPI
         # StatsAPI interface
         @test StatsAPI.nobs(result) == result.nobs
         @test StatsAPI.pvalue(result) == result.pvalue
+    end
+
+    @testset "Pillar 4: Fourier ADF/KPSS compact power" begin
+        rng = Random.Xoshiro(202603)
+        adf_pow = 0
+        kpss_pow = 0
+        for _ in 1:40
+            t = collect(1.0:120.0)
+            y_sm = 3.0 .* sin.(2pi .* t ./ 120.0) .+ randn(rng, 120)
+            test_fourier_adf(y_sm; fmax=2, lags=0).pvalue < 0.05 && (adf_pow += 1)
+            y_r = cumsum(randn(rng, 120))
+            test_fourier_kpss(y_r; fmax=2).pvalue < 0.05 && (kpss_pow += 1)
+        end
+        @test adf_pow / 40 >= 0.70
+        @test kpss_pow / 40 >= 0.60
     end
 end

@@ -116,14 +116,20 @@ using StatsAPI: pvalue
         @test occursin("Jarque", s)
     end
 
-    @testset "Non-Gaussian data should reject" begin
-        # With t(3) distributed data, JB should reject more often
-        r_jb = test_jarque_bera(model_nong)
-        r_mardia = test_mardia(model_nong; type=:both)
+    @testset "Non-Gaussian data rejects across all 4 tests" begin
+        # Heavy-tailed t(3): ALL FOUR tests must decisively reject
+        @test test_jarque_bera(model_nong).pvalue < 0.01
+        @test test_jarque_bera(model_nong; method=:component).pvalue < 0.01
+        @test test_mardia(model_nong; type=:both).pvalue < 0.01
+        @test test_doornik_hansen(model_nong).pvalue < 0.01
+        @test test_henze_zirkler(model_nong).pvalue < 0.01
 
-        # At least one test should reject with heavy-tailed data
-        all_pvals = [r_jb.pvalue, r_mardia.pvalue]
-        @test minimum(all_pvals) < 0.10  # at least one test is sensitive
+        # Skewed Exponential(1) (non-zero mean = 1.0): ALL FOUR tests must decisively reject
+        U_exp = rand(Random.Xoshiro(12346), Exponential(1.0), 300, 3)
+        @test test_jarque_bera(U_exp).pvalue < 0.01
+        @test test_mardia(U_exp; type=:skewness).pvalue < 0.01
+        @test test_doornik_hansen(U_exp).pvalue < 0.01
+        @test test_henze_zirkler(U_exp).pvalue < 0.01
     end
 
     @testset "StatsAPI pvalue" begin
@@ -192,5 +198,82 @@ using StatsAPI: pvalue
         r_jb = test_jarque_bera(U_uni)
         @test r_jb.n_vars == 1
         @test r_jb.statistic >= 0
+    end
+
+    @testset "TC-C09: Exact invariances, MC null calibration (zero & non-zero mean) & guards" begin
+        # (1) Pillar 2: Strict shift, positive-scale, and column-permutation invariance
+        rng_inv = Random.Xoshiro(90901)
+        A = [1.0 0.5 -0.3; 0.5 2.0 0.4; -0.3 0.4 1.5]
+        U0 = randn(rng_inv, 180, 3) * cholesky(Symmetric(A)).U
+        U_shift = U0 .+ [12.0 -7.5 4.2]
+        U_scale = U0 .* [0.01 10.0 100.0]
+        U_perm = U0[:, [3, 1, 2]]
+
+        for (lbl, U_alt) in (("shift", U_shift), ("scale", U_scale), ("perm", U_perm))
+            for fn in (
+                M -> test_jarque_bera(M; method=:multivariate),
+                M -> test_jarque_bera(M; method=:component),
+                M -> test_mardia(M; type=:skewness),
+                M -> test_mardia(M; type=:kurtosis),
+                M -> test_mardia(M; type=:both),
+                M -> test_doornik_hansen(M),
+                M -> test_henze_zirkler(M),
+            )
+                r0 = fn(U0)
+                r1 = fn(U_alt)
+                @test r0.statistic ≈ r1.statistic atol=1e-8
+                @test r0.pvalue ≈ r1.pvalue atol=1e-8
+            end
+        end
+
+        # Structural identities: JB multivariate == sum(component), DH == sum(component)
+        r_jbm = test_jarque_bera(U0; method=:multivariate)
+        r_jbc = test_jarque_bera(U0; method=:component)
+        @test r_jbm.df == 6 && r_jbc.df == 6
+        @test r_jbm.statistic ≈ sum(r_jbc.components) atol=1e-10
+        r_dh = test_doornik_hansen(U0)
+        @test r_dh.df == 6
+        @test r_dh.statistic ≈ sum(r_dh.components) atol=1e-10
+
+        # (2) Pillar 4: Compact MC null calibration on N(0, I_5) and non-zero mean N(5, I_3)
+        #     (Before TC-C09 fix: DH blew up O(sqrt(n)), HZ had si2 < 0 / degenerate p,
+        #      JB mixed Mardia b1/b2 with df=2k, and none demeaned raw matrices!)
+        for (mu_val, k_mc, seed_mc) in ((0.0, 5, 90902), (5.0, 3, 90903))
+            rng_mc = Random.Xoshiro(seed_mc)
+            R = 150
+            rej = Dict(:jb => 0, :jbc => 0, :ms => 0, :mk => 0, :mb => 0, :dh => 0, :hz => 0)
+            for _ in 1:R
+                U = randn(rng_mc, 150, k_mc) .+ mu_val
+                r_jb = test_jarque_bera(U; method=:multivariate)
+                r_jc = test_jarque_bera(U; method=:component)
+                r_ms = test_mardia(U; type=:skewness)
+                r_mk = test_mardia(U; type=:kurtosis)
+                r_mb = test_mardia(U; type=:both)
+                r_d  = test_doornik_hansen(U)
+                r_h  = test_henze_zirkler(U)
+                @test isfinite(r_d.statistic) && isfinite(r_h.pvalue)
+                r_jb.pvalue < 0.05 && (rej[:jb] += 1)
+                r_jc.pvalue < 0.05 && (rej[:jbc] += 1)
+                r_ms.pvalue < 0.05 && (rej[:ms] += 1)
+                r_mk.pvalue < 0.05 && (rej[:mk] += 1)
+                r_mb.pvalue < 0.05 && (rej[:mb] += 1)
+                r_d.pvalue  < 0.05 && (rej[:dh] += 1)
+                r_h.pvalue  < 0.05 && (rej[:hz] += 1)
+            end
+            for (nm, cnt) in rej
+                rate = cnt / R
+                @test 0.005 <= rate <= 0.14
+            end
+        end
+
+        # (3) Pillar 6: Validation & error guards
+        U_nan = copy(U0); U_nan[5, 2] = NaN
+        @test_throws DataValidationError test_jarque_bera(U_nan)
+        @test_throws DataValidationError test_mardia(U_nan)
+        @test_throws DataValidationError test_doornik_hansen(U_nan)
+        @test_throws DataValidationError test_henze_zirkler(U_nan)
+        @test_throws ArgumentError test_jarque_bera(randn(rng_inv, 3, 3))
+        @test_throws ArgumentError test_jarque_bera(U0; method=:bogus)
+        @test_throws ArgumentError test_mardia(U0; type=:bogus)
     end
 end

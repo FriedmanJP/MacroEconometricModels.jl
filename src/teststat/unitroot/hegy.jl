@@ -181,8 +181,13 @@ function test_hegy(y::AbstractVector{T};
     z_dep = _poly_filter(ds_coef, y)                    # valid for t ≥ s+1
     z_tr = [_poly_filter(tp, y) for tp in transforms]   # valid for t ≥ deg+1 ≤ s
 
+    n_det = deterministic === :none ? 0 :
+            deterministic === :const ? 1 :
+            deterministic === :const_trend ? 2 :
+            deterministic === :const_seas ? s : s + 1
     max_p = floor(Int, 12 * (n / 100)^0.25)
-    max_p = min(max_p, n - 3 * s - 2)                   # keep the regression feasible
+    # Feasibility requires n - s - max_p > n_det + s + max_p  <=>  2*max_p <= n - 2*s - n_det - 1
+    max_p = min(max_p, (n - 2 * s - n_det - 1) ÷ 2)
     max_p = max(max_p, 0)
 
     # Build the (fixed-sample) design at a given number of augmenting lags `p`.
@@ -227,11 +232,13 @@ function test_hegy(y::AbstractVector{T};
         best_ic = T(Inf); best_p = 0
         for p in 0:max_p
             f = _fit(p, common_start)
+            k = size(f.X, 2)
+            f.nrow <= k && continue
             beta = _singular_guard(() -> f.X \ f.Y, f.X, "hegy_test",
                                    "design matrix is singular in HEGY lag selection")
             resid = f.Y - f.X * beta
             ssr = sum(resid .^ 2)
-            k = size(f.X, 2)
+            ssr > zero(T) || continue
             ic = lags == :bic ? f.nrow * log(ssr / f.nrow) + log(f.nrow) * k :
                                 f.nrow * log(ssr / f.nrow) + 2 * k
             if ic < best_ic
@@ -250,14 +257,9 @@ function test_hegy(y::AbstractVector{T};
     k = size(X, 2)
     dof = f.nrow - k
     dof <= 0 && throw(ArgumentError("Insufficient degrees of freedom; reduce lags"))
-    _assert_full_rank_qr(X, "hegy_test")
-    beta = _singular_guard(() -> X \ Y, X, "hegy_test",
-                           "design matrix is singular in HEGY regression")
+    beta, XtX_inv = _guarded_qr_ols(X, Y, "hegy_test")
     resid = Y - X * beta
     sigma2 = sum(resid .^ 2) / dof
-    XtX = X'X
-    XtX_inv = _singular_guard(() -> inv(XtX), XtX, "hegy_test",
-                              "Gram matrix is singular in HEGY regression")
     covb = sigma2 * XtX_inv
     se = sqrt.(max.(diag(covb), zero(T)))
 

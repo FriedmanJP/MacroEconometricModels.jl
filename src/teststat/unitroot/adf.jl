@@ -54,14 +54,19 @@ function test_adf(y::AbstractVector{T};
     _validate_nonconstant_series(y, "adf_test")
 
     # Determine maximum lags for selection
+    if !isnothing(max_lags)
+        max_lags >= 0 || throw(ArgumentError("max_lags must be non-negative; got $max_lags"))
+    end
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
 
     # Select lag length
     p = if lags isa Symbol
         lags ∈ (:aic, :bic, :hqic) ||
-            throw(ArgumentError("lags must be an integer or :aic/:bic/:hqic"))
+            throw(ArgumentError("lags must be a non-negative integer or :aic/:bic/:hqic; got :$lags"))
         adf_select_lags(y, max_p, regression, lags)
     else
+        (0 <= lags < n - 5) ||
+            throw(ArgumentError("lags must satisfy 0 <= lags < n - 5; got $lags"))
         lags
     end
 

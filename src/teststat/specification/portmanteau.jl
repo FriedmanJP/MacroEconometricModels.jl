@@ -106,14 +106,19 @@ Ljung-Box Q test for serial correlation (H₀: no autocorrelation up to lag `lag
 function test_ljung_box(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where {T<:AbstractFloat}
     n = length(y)
     n < 3 && throw(ArgumentError("Need at least 3 observations"))
+    _validate_data(y, "y")
+    lags < 0 && throw(ArgumentError("lags must be non-negative; got $lags"))
+    fitdf < 0 && throw(ArgumentError("fitdf must be non-negative; got $fitdf"))
 
     maxlag = lags > 0 ? min(lags, n - 1) : min(n - 1, round(Int, 10 * log10(n)))
     maxlag = max(1, maxlag)
+    fitdf >= maxlag && throw(ArgumentError("fitdf ($fitdf) must be strictly less than lags ($maxlag)"))
 
     # ACF
     ymean = mean(y)
     gamma0 = sum((y[t] - ymean)^2 for t in 1:n) / n
-    gamma0 < T(1e-15) && return LjungBoxResult{T}(zero(T), one(T), max(1, maxlag - fitdf), maxlag, n)
+    df = maxlag - fitdf
+    gamma0 < T(1e-15) && return LjungBoxResult{T}(zero(T), one(T), df, maxlag, n)
 
     Q = zero(T)
     for k in 1:maxlag
@@ -122,7 +127,6 @@ function test_ljung_box(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where {
     end
     Q *= n * (n + 2)
 
-    df = max(1, maxlag - fitdf)
     pval = ccdf(Chisq(df), Q)
 
     LjungBoxResult{T}(Q, T(pval), df, maxlag, n)
@@ -154,13 +158,18 @@ variant of [`test_ljung_box`](@ref).
 function test_box_pierce(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where {T<:AbstractFloat}
     n = length(y)
     n < 3 && throw(ArgumentError("Need at least 3 observations"))
+    _validate_data(y, "y")
+    lags < 0 && throw(ArgumentError("lags must be non-negative; got $lags"))
+    fitdf < 0 && throw(ArgumentError("fitdf must be non-negative; got $fitdf"))
 
     maxlag = lags > 0 ? min(lags, n - 1) : min(n - 1, round(Int, 10 * log10(n)))
     maxlag = max(1, maxlag)
+    fitdf >= maxlag && throw(ArgumentError("fitdf ($fitdf) must be strictly less than lags ($maxlag)"))
 
     ymean = mean(y)
     gamma0 = sum((y[t] - ymean)^2 for t in 1:n) / n
-    gamma0 < T(1e-15) && return BoxPierceResult{T}(zero(T), one(T), max(1, maxlag - fitdf), maxlag, n)
+    df = maxlag - fitdf
+    gamma0 < T(1e-15) && return BoxPierceResult{T}(zero(T), one(T), df, maxlag, n)
 
     Q0 = zero(T)
     for k in 1:maxlag
@@ -169,7 +178,6 @@ function test_box_pierce(y::AbstractVector{T}; lags::Int=0, fitdf::Int=0) where 
     end
     Q0 *= n
 
-    df = max(1, maxlag - fitdf)
     pval = ccdf(Chisq(df), Q0)
 
     BoxPierceResult{T}(Q0, T(pval), df, maxlag, n)

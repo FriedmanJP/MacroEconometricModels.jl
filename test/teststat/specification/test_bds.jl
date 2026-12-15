@@ -238,17 +238,18 @@ end
         yb = randn(rng, 150)
         rb = test_bds(yb; m=2, eps_frac=1.0, n_boot=300, seed=99)
         @test rb.bootstrap == 300
-        @test isfinite(rb.boot_pvalue[1, 1])   # T159: kept — subsumed by the [0,1] pin below.
-        @test 0 <= rb.boot_pvalue[1, 1] <= 1
+        @test isfinite(rb.boot_pvalue[1, 1])   # T159: kept — subsumed by the (0,1] pin below.
+        @test 0 < rb.boot_pvalue[1, 1] <= 1
 
-        # Bootstrap detects dependence: logistic map ⇒ bootstrap p ≈ 0.
+        # Bootstrap detects dependence: logistic map ⇒ small strictly positive p = (ge+1)/(B+1) (L-03).
         function logistic(T, y0)
             y = Vector{Float64}(undef, T); y[1] = y0
             for t in 2:T; y[t] = 4 * y[t-1] * (1 - y[t-1]); end
             return y
         end
         rc = test_bds(logistic(300, 0.31); m=2, eps_frac=0.7, n_boot=300, seed=7)
-        @test rc.boot_pvalue[1, 1] < 0.05
+        @test 0 < rc.boot_pvalue[1, 1] < 0.05
+        @test rc.boot_pvalue[1, 1] >= 1 / 301
     end
 
     # =========================================================================
@@ -301,6 +302,15 @@ end
         @test_throws ArgumentError test_bds([1.0, 2.0]; m=5)
         # Negative bootstrap errors.
         @test_throws ArgumentError test_bds(y; n_boot=-1)
+        # L-14: NaN/Inf validation
+        y_nan = copy(y); y_nan[5] = NaN
+        @test_throws DataValidationError test_bds(y_nan)
+        y_inf = copy(y); y_inf[5] = Inf
+        @test_throws DataValidationError test_bds(y_inf)
+        # Pillar 2: Scale invariance with eps_frac
+        r_lo = test_bds(0.01 .* y; m=2:3, eps_frac=1.0)
+        r_hi = test_bds(100.0 .* y; m=2:3, eps_frac=1.0)
+        @test r_lo.statistic ≈ r_hi.statistic atol=1e-10
         # AbstractVector{<:Real} conversion (Int input works).
         ri = test_bds(collect(1:300) .+ 0; m=2, eps_frac=1.0)
         @test ri isa BDSResult
