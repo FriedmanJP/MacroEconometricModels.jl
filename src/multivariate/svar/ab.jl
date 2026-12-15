@@ -507,7 +507,9 @@ are `:over` and remain estimable (LR test).
 """
 function check_identification(n::Integer, pattern::SVARPattern;
                               n_points::Int=10,
-                              rng::AbstractRNG=Random.Xoshiro(0x5a4152))
+                              rng::AbstractRNG=Random.Xoshiro(0x5a4152),
+                              seed::Union{Integer,Nothing}=nothing)
+    rng = _resolve_repro_rng(rng, seed)
     n_int = Int(n)
     n_int >= 1 || throw(ArgumentError("n must be positive"))
     n_points >= 1 || throw(ArgumentError("n_points must be ≥ 1, got $n_points"))

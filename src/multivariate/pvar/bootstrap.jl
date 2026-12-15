@@ -63,8 +63,9 @@ function _pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
     irf_point = method === :oirf ? _pvar_oirf(model, H) : _pvar_girf(model, H)
 
     # Collect bootstrap draws (track failed replications instead of replacing with point estimate)
+    # Vector{Bool} (not BitVector/falses) so concurrent _parallel_for writes cannot race on 64-bit chunks.
     draws = Array{T}(undef, n_boot, H + 1, m_dim, m_dim)
-    valid_mask = falses(n_boot)
+    valid_mask = fill(false, n_boot)
 
     d = model.data
     dep_names = model.varnames
