@@ -121,20 +121,6 @@ test_fisher(y::AbstractVector{<:Real}) = test_fisher(Float64.(y))
 # Bartlett's White Noise Test
 # =============================================================================
 
-"""
-    test_bartlett_white_noise(y::AbstractVector) -> BartlettWhiteNoiseResult
-
-Bartlett's cumulative periodogram test for white noise.
-
-Under H₀ (white noise), the cumulative normalized periodogram should follow
-a uniform distribution. The KS statistic measures the maximum deviation.
-
-# Arguments
-- `y` — time series vector
-
-# Returns
-`BartlettWhiteNoiseResult` with KS statistic and p-value.
-"""
 """Kolmogorov distribution survival function `P(sup |B(t)| > z)` via Jacobi-theta dual series."""
 function _ks_survival(z::T) where {T<:AbstractFloat}
     z <= zero(T) && return one(T)
@@ -159,6 +145,20 @@ function _ks_survival(z::T) where {T<:AbstractFloat}
     end
 end
 
+"""
+    test_bartlett_white_noise(y::AbstractVector) -> BartlettWhiteNoiseResult
+
+Bartlett's cumulative periodogram test for white noise.
+
+Under H₀ (white noise), the cumulative normalized periodogram should follow
+a uniform distribution. The KS statistic measures the maximum deviation.
+
+# Arguments
+- `y` — time series vector
+
+# Returns
+`BartlettWhiteNoiseResult` with KS statistic and p-value.
+"""
 function test_bartlett_white_noise(y::AbstractVector{T}) where {T<:AbstractFloat}
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
