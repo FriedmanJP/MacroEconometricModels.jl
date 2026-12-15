@@ -115,8 +115,6 @@ jobs:
           - structural-ha
           - multivariate
           - econometrics
-        coverage:
-          - true
         check_bounds:
           - 'yes'
         include:
@@ -124,25 +122,21 @@ jobs:
             os: windows-latest
             arch: x64
             suite: structural-ra
-            coverage: false
             check_bounds: 'auto'
           - version: '1'
             os: windows-latest
             arch: x64
             suite: structural-ha
-            coverage: false
             check_bounds: 'auto'
           - version: '1'
             os: windows-latest
             arch: x64
             suite: multivariate
-            coverage: false
             check_bounds: 'auto'
           - version: '1'
             os: windows-latest
             arch: x64
             suite: econometrics
-            coverage: false
             check_bounds: 'auto'
 
     steps:
@@ -175,9 +169,12 @@ jobs:
 
       - uses: julia-actions/julia-buildpkg@v1
 
+      # Coverage instrumentation (--code-coverage=user) is disabled on GitHub Actions
+      # runners to keep CI fast and within runner RAM limits; LCOV reports are uploaded
+      # externally to Codecov per pillar flag (see codecov.yml).
       - uses: julia-actions/julia-runtest@v1
         with:
-          coverage: ${{ matrix.coverage }}
+          coverage: false
           # Julia 1.13 Pkg.test() inherits --check-bounds=auto; explicitly pin
           # --check-bounds=yes on Ubuntu & macOS, auto on Windows NTFS (#995).
           check_bounds: ${{ matrix.check_bounds }}
@@ -185,20 +182,6 @@ jobs:
         env:
           JULIA_NUM_THREADS: auto
           OPENBLAS_NUM_THREADS: "1"
-
-      - uses: julia-actions/julia-processcoverage@v1
-        if: matrix.coverage
-
-      - uses: codecov/codecov-action@v7
-        if: matrix.coverage
-        with:
-          files: lcov.info
-          disable_search: true
-          slug: FriedmanJP/MacroEconometricModels.jl
-          fail_ci_if_error: false
-          flags: ${{ matrix.suite }}
-        env:
-          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
 
   # Isolated optional [weakdeps] extension job (JuMP/Ipopt, PATHSolver,
   # NonlinearSolve, LinearSolve, KLU, ParU_jll, XLSX, ZipFile) in test/ext/ (#1022).
