@@ -317,8 +317,21 @@ end
             @test A == M._resample_residuals(U, sch, Random.Xoshiro(5))
             if sch == :wild
                 @test abs.(A) == abs.(U)
-            else
+            elseif sch == :iid
                 @test all(any(all(A[i, :] .== U[j, :]) for j in axes(U, 1)) for i in axes(A, 1))
+            else
+                # TC-M11: BJT (2016) position-wise centering subtracts position shift `shifts[mod1(i, ell), :]`
+                ell = M._default_block_length(size(U, 1))
+                shifts = M._mbb_position_shifts(U, ell)
+                @test all(any(isapprox(A[i, :], U[j, :] .- shifts[mod1(i, ell), :]; atol=1e-12)
+                              for j in axes(U, 1)) for i in axes(A, 1))
+                # Exact BJT position-wise expectation equals mean(U; dims=1) at every within-block offset
+                last_s = size(U, 1) - ell + 1
+                col_mu = vec(mean(U; dims=1))
+                for r in 1:ell
+                    pos_mu = vec(mean(@view(U[r:(r + last_s - 1), :]); dims=1)) .- shifts[r, :]
+                    @test pos_mu ≈ col_mu atol = 1e-12
+                end
             end
         end
         @test_throws ArgumentError M._resample_residuals(U, :bogus, rng)

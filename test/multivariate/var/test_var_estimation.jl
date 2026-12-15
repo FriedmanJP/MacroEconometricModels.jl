@@ -310,10 +310,14 @@ using Random
         @test occursin("Sample (adjusted)", s_show)
         @test occursin("2000Q3 – 2019Q4", s_show)
 
-        hd = historical_decomposition(m, 10)
+        hd = historical_decomposition(m)
         @test hd.dates == dates_vec[3:end]
         s_hd = sprint(show, hd)
         @test occursin("2000Q3 – 2019Q4", s_hd)
+
+        hd_10 = historical_decomposition(m, 10)
+        @test hd_10.T_eff == 10
+        @test hd_10.dates == dates_vec[(end - 9):end]
 
         rpt90 = sprint(io -> report(io, m; conf_level=0.90))
         @test occursin("90% CI Low", rpt90)
@@ -570,5 +574,22 @@ end
 
         @test length(result.Q_draws) >= 1
         @test result.acceptance_rate > 0.0
+    end
+
+    @testset "LOW-01 & MED-10: DataFrame varname preservation & Stine bootstrap forecast rescaling" begin
+        rng = Xoshiro(11061)
+        Y_df = dgp_var(rng; A=[0.5 0.1; 0.0 0.4], B0=[1.0 0.0; 0.2 1.0], T=120).Y
+        df_named = DataFrame(gdp = Y_df[:, 1], infl = Y_df[:, 2])
+        m_all = estimate_var(df_named, 1)
+        @test m_all.varnames == ["gdp", "infl"]
+        m_sub = estimate_var(df_named, 1; vars=[:infl, :gdp])
+        @test m_sub.varnames == ["infl", "gdp"]
+
+        # Stine-rescaled VAR bootstrap forecast produces finite, ordered bands wider than analytic
+        fc_b = forecast(m_all, 6; ci_method=:bootstrap, n_boot=120, conf_level=0.90, seed=11062)
+        fc_a = forecast(m_all, 6; ci_method=:analytic, conf_level=0.90)
+        @test all(isfinite, fc_b.forecast)
+        @test all(fc_b.ci_lower .<= fc_b.forecast .<= fc_b.ci_upper)
+        @test mean(fc_b.ci_upper .- fc_b.ci_lower) > 0.9 * mean(fc_a.ci_upper .- fc_a.ci_lower)
     end
 end

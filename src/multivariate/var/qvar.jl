@@ -52,6 +52,8 @@ where:
 - `p::Int` — VAR lag order
 - `varnames::Vector{String}` — variable names of length ``n``
 - `manifest::Union{ReproManifest,Nothing}` — reproducibility metadata
+- `A0_se_list::Vector{Matrix{T}}` — per-quantile ``n \\times n`` standard error matrices for contemporaneous structural coefficients `A0_list`
+- `vcov_list::Vector{Matrix{T}}` — per-quantile ``(k n) \\times (k n)`` full within-equation Powell sandwich or bootstrap covariance matrices for `vec(B_list[m])`
 """
 struct QuantileVARModel{T<:AbstractFloat} <: AbstractVARModel
     A0_list::Vector{Matrix{T}}
@@ -64,6 +66,17 @@ struct QuantileVARModel{T<:AbstractFloat} <: AbstractVARModel
     p::Int
     varnames::Vector{String}
     manifest::Union{ReproManifest,Nothing}
+    A0_se_list::Vector{Matrix{T}}
+    vcov_list::Vector{Matrix{T}}
+end
+
+function QuantileVARModel{T}(A0_list, B_list, resid_list, se_list, taus, ordering,
+                             Y, p, varnames, manifest) where {T<:AbstractFloat}
+    n = size(Y, 2)
+    A0_se = [zeros(T, n, n) for _ in eachindex(taus)]
+    vcovs = [Matrix{T}(LinearAlgebra.diagm(vec(se) .^ 2)) for se in se_list]
+    QuantileVARModel{T}(A0_list, B_list, resid_list, se_list, taus, ordering,
+                        Y, p, varnames, manifest, A0_se, vcovs)
 end
 
 QuantileVARModel{T}(A0_list, B_list, resid_list, se_list, taus, ordering, Y, p, varnames;
@@ -120,6 +133,8 @@ function _qvar_fit_single(Y_eff::Matrix{T}, X_lag::Matrix{T}, n::Int, p::Int,
     B_struct = zeros(T, k_lag, n)
     resid_mat = Matrix{T}(undef, T_eff, n)
     se_mat = zeros(T, k_lag, n)
+    A0_se = zeros(T, n, n)
+    V_B = zeros(T, k_lag * n, k_lag * n)
 
     for (pos, eq) in enumerate(ordering)
         n_contemp = pos - 1
@@ -151,11 +166,18 @@ function _qvar_fit_single(Y_eff::Matrix{T}, X_lag::Matrix{T}, n::Int, p::Int,
             sd_u = Statistics.std(u_eq)
             if isfinite(sd_u) && sd_u > max(T(1e-10), eps(T))
                 V_eq = _qreg_vcov(Z_eq, u_eq, tau, :robust)
+                V_eq = Matrix{T}(Symmetric((V_eq + V_eq') / T(2)))
                 d_v = diag(V_eq)
                 se_mat[1, eq] = sqrt(max(d_v[1], zero(T)))
+                for j in 1:n_contemp
+                    A0_se[eq, ordering[j]] = sqrt(max(d_v[1 + j], zero(T)))
+                end
                 for lag_i in 2:k_lag
                     se_mat[lag_i, eq] = sqrt(max(d_v[n_contemp + lag_i], zero(T)))
                 end
+                b_idx = vcat(1, (1 + n_contemp + 1):k_eq)
+                off = (eq - 1) * k_lag
+                @views V_B[(off + 1):(off + k_lag), (off + 1):(off + k_lag)] .= V_eq[b_idx, b_idx]
             end
         end
     end
@@ -164,6 +186,7 @@ function _qvar_fit_single(Y_eff::Matrix{T}, X_lag::Matrix{T}, n::Int, p::Int,
         ell = clamp(ceil(Int, cbrt(T_eff)), 1, T_eff)
         last_start = max(T_eff - ell + 1, 1)
         boot_B = zeros(T, k_lag, n, n_boot)
+        boot_A0 = zeros(T, n, n, n_boot)
         kept_flags = fill(false, n_boot)
         boot_seeds = rand(rng, UInt64, n_boot)
         nw = _should_thread() ? max(1, min(n_boot, Threads.nthreads())) : 1
@@ -194,20 +217,28 @@ function _qvar_fit_single(Y_eff::Matrix{T}, X_lag::Matrix{T}, n::Int, p::Int,
             A0_b, B_b, _, _ = _qvar_fit_single_point(Yb, Xb, n, p, tau, ordering)
             if all(isfinite, B_b) && all(isfinite, A0_b)
                 @views boot_B[:, :, b] .= B_b
+                @views boot_A0[:, :, b] .= A0_b
                 kept_flags[b] = true
             end
         end
         kept_idx = findall(kept_flags)
         kept = length(kept_idx)
         if kept >= 2
-            D = @view boot_B[:, :, kept_idx]
+            D = boot_B[:, :, kept_idx]
+            D_A0 = boot_A0[:, :, kept_idx]
             @inbounds for col in 1:n, row in 1:k_lag
                 se_mat[row, col] = T(Statistics.std(@view D[row, col, :]))
             end
+            @inbounds for col in 1:n, row in 1:n
+                A0_se[row, col] = T(Statistics.std(@view D_A0[row, col, :]))
+            end
+            D_mat = reshape(D, k_lag * n, kept)
+            V_boot = Statistics.cov(D_mat; dims=2)
+            V_B .= Matrix{T}(Symmetric((V_boot + V_boot') / T(2)))
         end
     end
 
-    return A0, B_struct, resid_mat, se_mat
+    return A0, B_struct, resid_mat, se_mat, A0_se, V_B
 end
 
 """Fast point-only single-quantile QVAR fit (no SE allocation)."""
@@ -397,20 +428,24 @@ function estimate_qvar(Y::AbstractMatrix{T}, p::Int,
     B_list = Vector{Matrix{T}}(undef, M)
     resid_list = Vector{Matrix{T}}(undef, M)
     se_list = Vector{Matrix{T}}(undef, M)
+    A0_se_list = Vector{Matrix{T}}(undef, M)
+    vcov_list = Vector{Matrix{T}}(undef, M)
 
     for m in 1:M
-        A0_m, B_m, R_m, se_m = _qvar_fit_single(Y_eff, X_lag, n, p, taus_T[m], ord, cov_type, n_boot, rng_use)
+        A0_m, B_m, R_m, se_m, A0_se_m, V_m = _qvar_fit_single(Y_eff, X_lag, n, p, taus_T[m], ord, cov_type, n_boot, rng_use)
         A0_list[m] = A0_m
         B_list[m] = B_m
         resid_list[m] = R_m
         se_list[m] = se_m
+        A0_se_list[m] = A0_se_m
+        vcov_list[m] = V_m
     end
 
     mani = capture_manifest(; seed=seed, settings=Dict{String,Any}(
         "p" => p, "taus" => Float64.(taus_T), "ordering" => ord,
         "cov_type" => String(cov_type), "n_boot" => n_boot))
 
-    return QuantileVARModel{T}(A0_list, B_list, resid_list, se_list, taus_T, ord, Y_mat, p, vn, mani)
+    return QuantileVARModel{T}(A0_list, B_list, resid_list, se_list, taus_T, ord, Y_mat, p, vn, mani, A0_se_list, vcov_list)
 end
 
 @float_fallback estimate_qvar Y
@@ -436,13 +471,14 @@ StatsAPI.islinear(::QuantileVARModel) = false
 """
     StatsAPI.vcov(m::QuantileVARModel{T})
 
-Diagonal variance-covariance matrix (when `length(m.taus) == 1`) or vector of
-diagonal variance-covariance matrices (when `length(m.taus) > 1`) constructed from
-the squared per-equation standard errors `m.se_list`.
+Full variance-covariance matrix of `vec(B)` (when `length(m.taus) == 1`) or vector of
+per-quantile covariance matrices (when `length(m.taus) > 1`), retaining full within-equation
+Powell sandwich (`cov_type == :asymptotic`) or moving-block bootstrap (`cov_type == :bootstrap`)
+covariances. Contemporaneous `A₀(τ)` standard errors are stored on `m.A0_se_list`.
 """
 function StatsAPI.vcov(m::QuantileVARModel{T}) where {T}
-    length(m.se_list) == 1 && return LinearAlgebra.diagm(vec(m.se_list[1]) .^ 2)
-    return [LinearAlgebra.diagm(vec(se) .^ 2) for se in m.se_list]
+    length(m.vcov_list) == 1 && return m.vcov_list[1]
+    return m.vcov_list
 end
 
 """
@@ -502,15 +538,42 @@ function _qirf_resolve_tau_profile(tau_profile::Union{Real,AbstractVector{<:Real
     end
 end
 
-"""Analytical recursive QIRF propagation across `tau_h` (`H × n × n_shocks`)."""
+"""Select minimal subset of `taus` that matches or brackets every target quantile."""
+function _qvar_bracketing_taus(taus::Vector{T}, targets::Vector{T}) where {T<:AbstractFloat}
+    ts = sort(unique(taus))
+    length(ts) == 1 && return ts
+    tol = max(T(1e-8), T(10) * eps(T))
+    needed = T[]
+    for t in targets
+        if t <= ts[1] + tol
+            push!(needed, ts[1])
+        elseif t >= ts[end] - tol
+            push!(needed, ts[end])
+        else
+            hi = searchsortedfirst(ts, t)
+            if abs(ts[hi] - t) <= tol
+                push!(needed, ts[hi])
+            else
+                push!(needed, ts[hi - 1])
+                push!(needed, ts[hi])
+            end
+        end
+    end
+    return sort!(unique!(needed))
+end
+
+"""Analytical recursive QIRF propagation across `tau_h` from baseline impact `baseline_tau` (`H × n × n_shocks`)."""
 function _qirf_analytical(qvar::QuantileVARModel{T}, H::Int, tau_h::Vector{T},
-                          shock::Union{Int,Nothing}, shock_size::T) where {T<:AbstractFloat}
+                          shock::Union{Int,Nothing}, shock_size::T,
+                          baseline_tau::T=tau_h[1]) where {T<:AbstractFloat}
     n = nvars(qvar)
     p = qvar.p
     n_shocks = shock === nothing ? n : 1
     vals = zeros(T, H, n, n_shocks)
 
-    A0_0, _ = _qvar_interp_params(qvar.A0_list, qvar.B_list, qvar.taus, tau_h[1])
+    # Impact at h = 0 hits the baseline regime A₀(baseline_tau)⁻¹ δ, then propagates
+    # along the target quantile path tau_h[2:H] (reducing to exact linear VAR IRF when tau_h == baseline_tau).
+    A0_0, _ = _qvar_interp_params(qvar.A0_list, qvar.B_list, qvar.taus, baseline_tau)
     A0_0_inv = Matrix{T}(robust_inv(A0_0; silent=true))
     if shock === nothing
         @views vals[1, :, :] .= A0_0_inv .* shock_size
@@ -718,7 +781,7 @@ function irf(qvar::QuantileVARModel{T}, H::Int;
 
     n_sim = max(n_boot, 250)
     vals = if method === :analytical
-        _qirf_analytical(qvar, H, tau_h, shock, shock_T)
+        _qirf_analytical(qvar, H, tau_h, shock, shock_T, base_T)
     else
         _qirf_simulation(qvar, H, tau_h, base_T, shock, shock_T, n_sim, rng_use)
     end
@@ -734,8 +797,12 @@ function irf(qvar::QuantileVARModel{T}, H::Int;
         ell = clamp(ceil(Int, cbrt(T_eff)), 1, T_eff)
         last_start = max(T_eff - ell + 1, 1)
 
-        boot_taus = method === :analytical ? unique(vcat(tau_h, base_T)) : copy(qvar.taus)
+        # Re-estimate on the exact bracketing grid of `qvar.taus` so bootstrap replicates
+        # evaluate the same (interpolated) functional as the point estimate (MV1-H14).
+        boot_taus = method === :analytical ?
+            _qvar_bracketing_taus(qvar.taus, unique(vcat(tau_h, base_T))) : copy(qvar.taus)
         M_b = length(boot_taus)
+        n_sim_inner = max(250, n_sim)
         draws = Array{T,4}(undef, n_boot, H, n, n_shocks)
         kept_flags = fill(false, n_boot)
         boot_seeds = rand(rng_use, UInt64, n_boot)
@@ -786,9 +853,9 @@ function irf(qvar::QuantileVARModel{T}, H::Int;
             qvar_b = QuantileVARModel{T}(A0_b_list, B_b_list, R_b_list, se_b_list,
                                          boot_taus, qvar.ordering, qvar.Y, p, qvar.varnames, nothing)
             irf_b = if method === :analytical
-                _qirf_analytical(qvar_b, H, tau_h, shock, shock_T)
+                _qirf_analytical(qvar_b, H, tau_h, shock, shock_T, base_T)
             else
-                _qirf_simulation(qvar_b, H, tau_h, base_T, shock, shock_T, max(50, div(n_sim, 4)), local_rng)
+                _qirf_simulation(qvar_b, H, tau_h, base_T, shock, shock_T, n_sim_inner, local_rng)
             end
             if all(isfinite, irf_b)
                 @views draws[b, :, :, :] .= irf_b

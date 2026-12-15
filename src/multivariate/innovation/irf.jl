@@ -207,7 +207,7 @@ function irf(model::VARModel{T}, horizon::Int;
     end
     if ci_method === :theoretical && _needs_residuals(method)
         throw(ArgumentError(
-            "ci_method=:theoretical draws only the VAR coefficients; method=:$method " *
+            "ci_method=:theoretical uses asymptotic coefficient and covariance distributions; method=:$method " *
             "identifies from residuals — use ci_method=:bootstrap"))
     end
     n = nvars(model)
@@ -264,7 +264,15 @@ function irf(model::VARModel{T}, horizon::Int;
 
     ci_lower, ci_upper = zeros(T, horizon, n, n), zeros(T, horizon, n, n)
     sim_irfs = nothing
-    if ci_method != :none
+    relabeled_frac = zero(T)
+    if ci_method == :theoretical && method === :cholesky && !stationary_only && !apply_unit_effect
+        # Exact Lütkepohl (2005, Proposition 3.6, §3.7.3) analytical delta-method bands
+        # accounting jointly for coefficient (α) and innovation-covariance (vech Σ) uncertainty.
+        se_arr = _lutkepohl_cholesky_irf_se(model_point, horizon)
+        z = T(quantile(Normal(), 1 - (1 - T(conf_level)) / 2))
+        ci_lower = point_irf .- z .* se_arr
+        ci_upper = point_irf .+ z .* se_arr
+    elseif ci_method != :none
         sim_irfs, relabeled_frac = _simulate_irfs(model, method, horizon, check_func, narrative_check, ci_method, n_boot;
                                   stationary_only=stationary_only,
                                   transition_var=transition_var, regime_indicator=regime_indicator,
@@ -302,11 +310,143 @@ function irf(model::VARModel{T}, horizon::Int;
                        model.varnames, snames, ci_method, sim_irfs, cl; manifest=manifest)
 end
 
-"""Skip a proxy bootstrap draw on identification failure, not genuine bugs."""
+"""Skip a proxy/set-ID bootstrap draw on identification failure, not genuine bugs."""
 function _is_skippable_proxy_boot_error(e::Exception)
     e isa IdentificationError && return true
     e isa ArgumentError && return occursin("too few finite observations", sprint(showerror, e))
     false
+end
+
+"""Elimination matrix `L_n` (`m × n²`, `m = n(n+1)÷2`): `vech(M) = L_n * vec(M)`."""
+function _elimination_matrix(::Type{T}, n::Int) where {T<:AbstractFloat}
+    m = div(n * (n + 1), 2)
+    Ln = zeros(T, m, n * n)
+    row = 0
+    @inbounds for j in 1:n
+        for i in j:n
+            row += 1
+            Ln[row, (j - 1) * n + i] = one(T)
+        end
+    end
+    Ln
+end
+
+"""Moore-Penrose pseudoinverse `D_n⁺ = (D_n'D_n)⁻¹D_n'` of the duplication matrix (`m × n²`)."""
+function _duplication_pinv(::Type{T}, n::Int) where {T<:AbstractFloat}
+    m = div(n * (n + 1), 2)
+    Dp = zeros(T, m, n * n)
+    row = 0
+    half = T(0.5)
+    @inbounds for j in 1:n
+        for i in j:n
+            row += 1
+            if i == j
+                Dp[row, (j - 1) * n + i] = one(T)
+            else
+                Dp[row, (j - 1) * n + i] = half
+                Dp[row, (i - 1) * n + j] = half
+            end
+        end
+    end
+    Dp
+end
+
+"""Commutation matrix `K_{nn}` (`n² × n²`): `K_{nn} * vec(M) = vec(M')`."""
+function _commutation_matrix(::Type{T}, n::Int) where {T<:AbstractFloat}
+    K = zeros(T, n * n, n * n)
+    @inbounds for j in 1:n, i in 1:n
+        K[(i - 1) * n + j, (j - 1) * n + i] = one(T)
+    end
+    K
+end
+
+"""
+    _lutkepohl_cholesky_irf_se(model::VARModel{T}, horizon::Int) -> Array{T,3}
+
+Analytical delta-method standard errors for orthogonalized (Cholesky) VAR impulse
+responses following Lütkepohl (2005, Proposition 3.6, §3.7.3). Combines lag-coefficient
+uncertainty `Σ_α = [(X'X)⁻¹]_{lags} ⊗ Σ_dof` with innovation-covariance uncertainty
+`Σ_σ = (2 / dof_eff) * D_n⁺ (Σ̂ ⊗ Σ̂) D_n⁺'`, giving strictly positive impact (`h = 0`)
+standard errors on the lower-triangular Cholesky factor `P`.
+"""
+function _lutkepohl_cholesky_irf_se(model::VARModel{T}, horizon::Int) where {T<:AbstractFloat}
+    n, p = nvars(model), model.p
+    _, X = construct_var_matrices(model.Y, p)
+    T_eff, k = size(X, 1), size(X, 2)
+    dof_eff = T_eff > k ? T_eff - k : T_eff
+    XtX_inv = robust_inv(X' * X)
+
+    # α = vec([A_1 … A_p]): Cov(α̂) = [(X'X)⁻¹]_{2:k, 2:k} ⊗ Σ_dof
+    Sigma_dof = isempty(model.U) ? model.Sigma : (model.U' * model.U) / T(dof_eff)
+    M_lags = XtX_inv[2:k, 2:k]
+    Sigma_alpha = kron(M_lags, Sigma_dof)
+
+    # σ = vech(Σ̂_ML): exact Wishart variance at Σ_dof simplifies to (2/dof_eff) D_n⁺ (Σ̂ ⊗ Σ̂) D_n⁺'
+    Dp = _duplication_pinv(T, n)
+    Sigma_sigma = (T(2) / T(dof_eff)) * (Dp * kron(model.Sigma, model.Sigma) * Dp')
+
+    # H_P = ∂vec(P)/∂vech(Σ)' = L_n' [L_n (I_{n²} + K_{nn}) (P ⊗ I_n) L_n']⁻¹
+    P = Matrix{T}(safe_cholesky(model.Sigma))
+    Ln = _elimination_matrix(T, n)
+    Knn = _commutation_matrix(T, n)
+    In = Matrix{T}(I, n, n)
+    In2 = Matrix{T}(I, n * n, n * n)
+    M_P = Ln * (In2 + Knn) * kron(P, In) * Ln'
+    H_P = Ln' * (M_P \ Matrix{T}(I, size(M_P, 1), size(M_P, 1)))
+
+    # Companion matrix F and selector J = [I_n  0_{n × n(p-1)}]
+    F = companion_matrix(model.B, n, p)
+    Ft = Matrix{T}(F')
+    np = n * p
+    J = zeros(T, n, np)
+    @inbounds for i in 1:n
+        J[i, i] = one(T)
+    end
+
+    Phi = ma_coefficients(model.B, n, p, horizon)
+    JFt = Vector{Matrix{T}}(undef, horizon)
+    JFt[1] = copy(J)
+    for m in 2:horizon
+        JFt[m] = JFt[m - 1] * Ft
+    end
+
+    P_t_kron_I = kron(Matrix{T}(P'), In)
+    se = zeros(T, horizon, n, n)
+    G_h = zeros(T, n * n, n * np)
+
+    for h_idx in 1:horizon
+        fill!(G_h, zero(T))
+        for m in 1:(h_idx - 1)
+            G_h .+= kron(JFt[h_idx - m], Phi[m])
+        end
+        C_bar = kron(In, Phi[h_idx]) * H_P
+        V_h = C_bar * Sigma_sigma * C_bar'
+        if h_idx > 1
+            C_h = P_t_kron_I * G_h
+            V_h .+= C_h * Sigma_alpha * C_h'
+        end
+        @inbounds for j in 1:n, i in 1:n
+            idx = (j - 1) * n + i
+            se[h_idx, i, j] = (h_idx == 1 && i < j) ? zero(T) : sqrt(max(V_h[idx, idx], zero(T)))
+        end
+    end
+    se
+end
+
+"""Draw `Σ* ~ Wishart_n(ν, (L*L') / ν)` via Bartlett decomposition (`E[Σ*] = L*L'`)."""
+function _draw_wishart_cov(rng::AbstractRNG, L::AbstractMatrix{T}, df::Int) where {T<:AbstractFloat}
+    n = size(L, 1)
+    nu = max(df, n + 1)
+    A = zeros(T, n, n)
+    @inbounds for i in 1:n
+        A[i, i] = sqrt(T(rand(rng, Chisq(nu - i + 1))))
+        for j in 1:(i - 1)
+            A[i, j] = randn(rng, T)
+        end
+    end
+    M = L * A
+    S = (M * M') / T(nu)
+    Matrix{T}(Symmetric((S + S') / T(2)))
 end
 
 """Simulate IRFs for confidence intervals (bootstrap or asymptotic).
@@ -408,7 +548,8 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
                                 batch_relabeled[bi] = was_relabeled
                                 batch_passed[bi] = true
                             catch e
-                                method === :proxy && _is_skippable_proxy_boot_error(e) && return
+                                ((method === :proxy && _is_skippable_proxy_boot_error(e)) ||
+                                 (method in (:sign, :narrative) && e isa IdentificationError)) && return
                                 rethrow()
                             end
                         end
@@ -434,7 +575,8 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
         else
             sim_irfs = zeros(T, reps, horizon, n, n)
             relabeled = fill(false, reps)
-            passed = method === :proxy ? fill(false, reps) : nothing
+            allow_id_skip = method in (:proxy, :sign, :narrative)
+            passed = allow_id_skip ? fill(false, reps) : nothing
             seeds = rand(rng, UInt64, reps)
             _parallel_for(reps; greedy=true) do r
                 local_rng = Random.Xoshiro(seeds[r])
@@ -455,7 +597,8 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
                         relabeled[r] = was_relabeled
                         passed !== nothing && (passed[r] = true)
                     catch e
-                        method === :proxy && _is_skippable_proxy_boot_error(e) && return
+                        ((method === :proxy && _is_skippable_proxy_boot_error(e)) ||
+                         (method in (:sign, :narrative) && e isa IdentificationError)) && return
                         rethrow()
                     end
                 end
@@ -464,8 +607,8 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
                 kept = findall(passed)
                 n_valid = length(kept)
                 n_valid == 0 && throw(IdentificationError(
-                    "All $reps proxy bootstrap draws failed identification"))
-                n_valid < reps && @warn "Only $n_valid/$reps proxy bootstrap draws obtained"
+                    "All $reps :$method bootstrap draws failed identification"))
+                n_valid < reps && @warn "Only $n_valid/$reps :$method bootstrap draws obtained"
                 sim_irfs = sim_irfs[kept, :, :, :]
                 return sim_irfs, T(count(relabeled[k] for k in kept)) / T(n_valid)
             end
@@ -473,8 +616,12 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
         end
     elseif ci_type == :theoretical
         _, X = construct_var_matrices(model.Y, p)
-        L_V, L_S = safe_cholesky(robust_inv(X'X)), safe_cholesky(model.Sigma)
-        k = ncoefs(model)
+        T_eff, k = size(X, 1), ncoefs(model)
+        dof_eff = T_eff > k ? T_eff - k : T_eff
+        Sigma_dof = isempty(model.U) ? model.Sigma : (model.U' * model.U) / T(dof_eff)
+        L_V = safe_cholesky(robust_inv(X'X))
+        L_S = safe_cholesky(model.Sigma)
+        L_S_dof = safe_cholesky(Sigma_dof)
 
         if stationary_only
             max_iter = 10 * reps
@@ -496,11 +643,12 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
                         it = start_idx + bi - 1
                         local_rng = Random.Xoshiro(seeds[it])
                         _suppress_warnings() do
-                            B_star = model.B + L_V * randn(local_rng, T, k, n) * L_S'
+                            B_star = model.B + L_V * randn(local_rng, T, k, n) * L_S_dof'
                             F = companion_matrix(B_star, n, p)
                             maximum(abs.(eigvals(F))) >= one(T) && return  # reject non-stationary draw
+                            Sigma_star = _draw_wishart_cov(local_rng, L_S, dof_eff)
                             # Keep Y so residual-free ID (e.g. :ab) can recover effective_nobs; U stays empty.
-                            m = VARModel(model.Y, p, B_star, zeros(T, 0, n), model.Sigma, zero(T), zero(T), zero(T))
+                            m = VARModel(model.Y, p, B_star, zeros(T, 0, n), Sigma_star, zero(T), zero(T), zero(T))
                             Q = compute_Q(m, method; horizon=horizon, check_func=check_func,
                                           narrative_check=narrative_check, restrictions=restrictions,
                                           max_draws=max_draws, transition_var=transition_var,
@@ -537,9 +685,10 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
             _parallel_for(reps; greedy=true) do r
                 local_rng = Random.Xoshiro(seeds[r])
                 _suppress_warnings() do
-                    B_star = model.B + L_V * randn(local_rng, T, k, n) * L_S'
+                    B_star = model.B + L_V * randn(local_rng, T, k, n) * L_S_dof'
+                    Sigma_star = _draw_wishart_cov(local_rng, L_S, dof_eff)
                     # Keep Y so residual-free ID (e.g. :ab) can recover effective_nobs; U stays empty.
-                    m = VARModel(model.Y, p, B_star, zeros(T, 0, n), model.Sigma, zero(T), zero(T), zero(T))
+                    m = VARModel(model.Y, p, B_star, zeros(T, 0, n), Sigma_star, zero(T), zero(T), zero(T))
                     Q = compute_Q(m, method; horizon=horizon, check_func=check_func,
                                   narrative_check=narrative_check, restrictions=restrictions,
                                   max_draws=max_draws, transition_var=transition_var,
@@ -640,9 +789,29 @@ function irf(post::BVARPosterior, horizon::Int;
             data=use_data_a, n_rotations=n_rot, quantiles=quantiles,
             rng=rng, compute_weights=cw, n_narrative_sims=n_nar)
         bir = irf(rset; quantiles=collect(quantiles), central=est_central)
+        snames = isnothing(shock_names) ? bir.shocks : Vector{String}(shock_names)
+        if apply_ue
+            draws = copy(bir._draws)
+            specs = _unit_effect_specs_from_irf(bir.point_estimate, post.varnames, shock_size)
+            _scale_irf_draws!(draws, specs)
+            H_a, n1, n2 = size(draws, 2), size(draws, 3), size(draws, 4)
+            q_vec = bir.quantile_levels
+            qarr = zeros(ET, H_a, n1, n2, length(q_vec))
+            mean_irf = zeros(ET, H_a, n1, n2)
+            w = rset.weights
+            @inbounds for h in 1:H_a, i in 1:n1, j in 1:n2
+                vals = @view draws[:, h, i, j]
+                mean_irf[h, i, j] = est_central === :median ? _weighted_quantile(vals, w, ET(0.5)) : sum(w .* vals)
+                for (qi, q) in enumerate(q_vec)
+                    qarr[h, i, j, qi] = _weighted_quantile(vals, w, q)
+                end
+            end
+            return BayesianImpulseResponse{ET}(qarr, mean_irf, H_a, bir.variables, snames,
+                q_vec, draws, bir.n_requested, bir.n_effective, bir.n_failed)
+        end
         shock_names === nothing && return bir
         return BayesianImpulseResponse{ET}(bir.quantiles, bir.point_estimate, bir.horizon,
-            bir.variables, shock_names, bir.quantile_levels, bir._draws,
+            bir.variables, snames, bir.quantile_levels, bir._draws,
             bir.n_requested, bir.n_effective, bir.n_failed)
     end
 

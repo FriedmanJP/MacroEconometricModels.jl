@@ -277,4 +277,45 @@ end
         @test res_joint_b.lr_stat > 0
         @test res_joint_b.restricted_model.mu !== nothing
     end
+
+    @testset "MV1-C08 & MV1-H05: Phillips norm when H excludes var 1 & exact restricted MLE loglik" begin
+        # MV1-C08: restriction H excluding variable 1 ("LRM") must pivot normalization
+        # onto non-zero rows instead of inverting singular β[1:r, :] and zeroing β out.
+        H_no1 = Float64[0 0 0; 1 0 0; 0 1 0; 0 0 1]
+        rb_no1 = test_beta_restriction(m, H_no1)
+        rj_no1 = test_joint_restriction(m, H_no1, Matrix{Float64}(I, 4, 4))
+        @test norm(rb_no1.beta_restricted) > 0.5
+        @test abs(rb_no1.beta_restricted[1, 1]) < 1e-12
+        @test rj_no1.converged
+        @test norm(rj_no1.beta_restricted) > 0.5
+        @test isapprox(rj_no1.lr_stat, rb_no1.lr_stat; rtol=1e-5, atol=1e-5)
+
+        # MV1-H05: restricted_model from test_alpha_restriction / test_weak_exogeneity /
+        # test_beta_restriction / test_known_beta / test_joint_restriction is the true
+        # restricted MLE, so 2*(m.loglik - res.restricted_model.loglik) ≈ res.lr_stat.
+        res_we = test_weak_exogeneity(m, ["IBO", "IDE"])
+        @test isapprox(2 * (m.loglik - res_we.restricted_model.loglik), res_we.lr_stat;
+                       rtol=1e-5, atol=1e-5)
+        @test norm(res_we.restricted_model.alpha[3:4, :]) < 1e-10
+
+        H_b = Float64[1 0 0; 0 1 0; 0 0 1; 0 0 -1]
+        A_b = Float64[1 0; 0 1; 0 0; 0 0]
+        for res in (
+            test_beta_restriction(m, H_b),
+            test_alpha_restriction(m, A_b),
+            test_known_beta(m, [1.0, -1.0, 0.0, 0.0]),
+            test_joint_restriction(m, H_b, A_b),
+        )
+            @test isapprox(2 * (m.loglik - res.restricted_model.loglik), res.lr_stat;
+                           rtol=1e-4, atol=1e-4)
+        end
+
+        # MV1-C07: Case 4 (:trend) restricted model preserves linear trend and exact LR loglik
+        m_c4 = estimate_vecm(_DKY, 2; rank=1, deterministic=:trend,
+                             varnames=["LRM", "LRY", "IBO", "IDE"])
+        res_c4_we = test_weak_exogeneity(m_c4, ["IBO", "IDE"])
+        @test isapprox(2 * (m_c4.loglik - res_c4_we.restricted_model.loglik), res_c4_we.lr_stat;
+                       rtol=1e-4, atol=1e-4)
+        @test to_var(res_c4_we.restricted_model).U ≈ res_c4_we.restricted_model.U atol = 1e-12
+    end
 end

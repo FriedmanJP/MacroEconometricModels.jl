@@ -351,4 +351,26 @@ using StatsAPI
                   0.5*Teff*n2*log(2π)
         @test isapprox(log_marginal_likelihood(Y_lml, 1, hyp), true_ml; rtol=1e-8)
     end
+
+    @testset "MED-11 & LOW-04: BVAR reproduce preserves hyper/hyperopt & forecast error text" begin
+        rng = Xoshiro(11011)
+        Y_rep = dgp_var(rng; A=[0.5 0.1; 0.0 0.4], B0=[1.0 0.0; 0.2 1.0], T=100).Y
+        h_custom = MinnesotaHyperparameters(tau=0.35, decay=1.5, lambda=2.0, mu=1.5, omega=2.0)
+        p_h = estimate_bvar(Y_rep, 1; prior=:minnesota, hyper=h_custom, n_draws=60, seed=11012)
+        rep_h = reproduce(p_h)
+        @test rep_h.passed
+        @test p_h.manifest.settings["hyper"]["tau"] == 0.35
+
+        p_grid = estimate_bvar(Y_rep, 1; prior=:minnesota, hyperopt=:grid, n_draws=60, seed=11013)
+        rep_g = reproduce(p_grid)
+        @test rep_g.passed
+        @test p_grid.manifest.settings["hyperopt"] == "grid"
+
+        # LOW-04: empty-data forecast error message cites forecast(::BVARPosterior), not irf
+        p_empty = BVARPosterior{Float64}(p_h.B_draws, p_h.Sigma_draws, p_h.n_draws, p_h.p, p_h.n,
+                                         zeros(Float64, 0, p_h.n), p_h.prior, p_h.sampler, p_h.varnames)
+        err = try; forecast(p_empty, 4); nothing; catch e; e; end
+        @test err isa ArgumentError
+        @test occursin("forecast(::BVARPosterior)", err.msg)
+    end
 end

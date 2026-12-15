@@ -653,6 +653,9 @@ end
 
         B_dir = dropdims(mean(p_dir1.B_draws; dims=1); dims=1)
         B_gib = dropdims(mean(p_gib1.B_draws; dims=1); dims=1)
+        S_dir = dropdims(mean(p_dir1.Sigma_draws; dims=1); dims=1)
+        S_gib = dropdims(mean(p_gib1.Sigma_draws; dims=1); dims=1)
         @test B_dir ≈ B_gib atol=0.05
+        @test S_dir ≈ S_gib rtol=0.10 atol=0.08
     end
 end

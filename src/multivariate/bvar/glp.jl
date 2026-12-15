@@ -205,7 +205,7 @@ bound.
 
 # Keyword Arguments
 - `decay::Real=0.5`: Lag decay exponent held fixed during GLP optimization.
-- `omega::Real=1.0`: Cross-variable shrinkage scaling held fixed during GLP optimization.
+- `omega::Real=1.0`: Residual-covariance dummy replication count held fixed during GLP optimization.
 - `starts::Int=4`: Dispersed restarts of the optimizer.
 - `max_iter::Int=500`: Iterations per restart.
 - `f_reltol::Real=1e-8`: Relative objective tolerance.

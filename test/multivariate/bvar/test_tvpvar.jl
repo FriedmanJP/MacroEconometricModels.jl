@@ -314,4 +314,53 @@ end
     @test occursin("Cogley-Sargent", sprint(show, cs))
 end
 
+@testset "MV1-C04/C05 & MV1-H01: Primiceri Kronecker prior, Cholesky log_var_ols & stationary_only error" begin
+    # MV1-C05: exact Primiceri (2005) Kronecker prior V_B = kron(Sigma_ols, inv(Z'Z))
+    # on strongly heterogeneous variances Sigma = diag(100, 0.01) (10,000× variance ratio).
+    rng = Random.Xoshiro(11031)
+    Y_het = dgp_var(rng; A=[0.4 0.05; 0.0 0.4], Sigma=Diagonal([100.0, 0.01]), T=120).Y
+    p_het, n_het = 1, 2
+    pr_het = _M._tvp_training_prior(Y_het, p_het, 45)
+    Y_tr, Z_tr = _M.construct_var_matrices(Y_het[1:45, :], p_het)
+    T_tr, m_tr = size(Y_tr, 1), size(Z_tr, 2)
+    B_tr = Z_tr \ Y_tr
+    E_tr = Y_tr - Z_tr * B_tr
+    Sigma_tr = (E_tr' * E_tr) / max(T_tr - m_tr, 1)
+    ZtZ_inv = inv(Z_tr' * Z_tr)
+    V_B_exact = kron(Sigma_tr, ZtZ_inv)
+    @test isapprox(pr_het.V_B, V_B_exact; rtol=1e-10, atol=1e-10)
+    # Equation 1 vs Equation 2 prior variance ratio must match ~10,000× (not 1× scalar average!)
+    @test pr_het.V_B[1, 1] / pr_het.V_B[m_tr + 1, m_tr + 1] > 1000.0
+
+    # MV1-H01: orthogonalized Cholesky log_var_ols = log(diag(L).^2), not unorthogonalized log(diag(Sigma_ols))
+    rng = Random.Xoshiro(11032)
+    B0_corr = [1.0 0.0; 2.0 0.1]
+    Y_corr = dgp_var(rng; A=[0.4 0.0; 0.0 0.4], B0=B0_corr, T=150).Y
+    pr_corr = _M._tvp_training_prior(Y_corr, 1, 60)
+    Yc_tr, Zc_tr = _M.construct_var_matrices(Y_corr[1:60, :], 1)
+    Ec_tr = Yc_tr - Zc_tr * (Zc_tr \ Yc_tr)
+    Sc_tr = (Ec_tr' * Ec_tr) / max(size(Yc_tr, 1) - size(Zc_tr, 2), 1)
+    L_tr = Matrix(cholesky(Symmetric(Sc_tr)).L)
+    expected_log_var = log.(diag(L_tr) .^ 2)
+    @test isapprox(pr_corr.log_var_ols, expected_log_var; rtol=1e-10, atol=1e-10)
+    # Raw diag(Sigma)[2] ≈ 4.01 (log ≈ +1.39), whereas orthogonalized L[2,2]^2 ≈ 0.01 (log ≈ -4.6)
+    @test pr_corr.log_var_ols[2] < -2.0
+
+    # MV1-C04: irf(::TVPVARPosterior; stationary_only=true) must throw ConvergenceError (not UndefVarError)
+    # when every posterior draw is explosive.
+    n_ex, p_ex, Te_ex = 2, 1, 10
+    k_ex = n_ex * (1 + n_ex * p_ex)
+    B_ex = zeros(Float64, 5, Te_ex, k_ex)
+    # Set own AR(1) lags to 1.5 > 1 for every draw & period (all companion eigenvalues explosive)
+    B_ex[:, :, 2] .= 1.5
+    B_ex[:, :, 6] .= 1.5
+    post_ex = TVPVARPosterior{Float64}(
+        B_ex, zeros(5, Te_ex, 1), zeros(5, Te_ex, n_ex),
+        zeros(5, k_ex, k_ex), zeros(5, 1, 1), zeros(5, n_ex),
+        zeros(Te_ex + p_ex, n_ex), p_ex, n_ex, Te_ex, 5,
+        true, true, ["y1", "y2"], nothing,
+    )
+    @test_throws ConvergenceError irf(post_ex, 4; t=5, stationary_only=true)
+end
+
 end  # @testset "TVP-VAR with stochastic volatility"

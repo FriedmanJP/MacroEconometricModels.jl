@@ -86,8 +86,9 @@ end
 
 """Estimate VAR from DataFrame. Use `vars` to select columns."""
 function estimate_var(df::DataFrame, p::Int; vars::Vector{Symbol}=Symbol[], check_stability::Bool=true)
+    vn = isempty(vars) ? String.(names(df)) : String.(vars)
     data = isempty(vars) ? Matrix(df) : Matrix(df[:, vars])
-    estimate_var(Float64.(data), p; check_stability=check_stability)
+    estimate_var(Float64.(data), p; check_stability=check_stability, varnames=vn)
 end
 
 # =============================================================================
@@ -244,6 +245,12 @@ function forecast(model::VARModel{T}, h::Int;
     sim_draws = nothing
     if ci_method == :bootstrap
         T_eff = effective_nobs(model)
+        k = ncoefs(model)
+        # Center residuals and apply Stine (1987) finite-sample dof rescaling √(T_eff / (T_eff - k))
+        U_res = model.U .- mean(model.U; dims=1)
+        if T_eff > k
+            U_res .*= sqrt(T(T_eff) / T(T_eff - k))
+        end
         Y_init = model.Y[1:p, :]                     # first p obs seed the pseudo-sample
         last_p = model.Y[(end - p + 1):end, :]       # true origin for the forward path
         sim = Array{T,3}(undef, n_boot, h, n)
@@ -254,7 +261,7 @@ function forecast(model::VARModel{T}, h::Int;
         while rep < n_boot && attempts < max_attempts
             attempts += 1
             # Bootstrap-B: rebuild a pseudo-sample from the point estimate, re-estimate.
-            U_boot = model.U[rand(rng, 1:T_eff, T_eff), :]
+            U_boot = U_res[rand(rng, 1:T_eff, T_eff), :]
             Y_boot = _simulate_var(Y_init, model.B, U_boot, T_eff + p)
             m_star = _suppress_warnings(() -> estimate_var(Y_boot, p; check_stability=false))
             if stationary_only
@@ -262,7 +269,7 @@ function forecast(model::VARModel{T}, h::Int;
                 max_mod >= one(T) && continue        # discard explosive re-estimate
             end
             # Forward path from the TRUE last-p obs with the re-estimated coefficients.
-            future = model.U[rand(rng, 1:T_eff, h), :]
+            future = U_res[rand(rng, 1:T_eff, h), :]
             path = _simulate_var(last_p, m_star.B, future, p + h)
             rep += 1
             @inbounds sim[rep, :, :] = @view path[(p + 1):(p + h), :]

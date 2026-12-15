@@ -436,20 +436,39 @@ using Random
         @test size(hd_lr.contributions) == (T_obs - p, n, n)
     end
 
-    @testset "HD with truncated horizon" begin
+    @testset "HD with truncated horizon (MV1-H09)" begin
         rng = Xoshiro(666)  # DGP-02: explicit rng
-        T_obs = 100
+        T_obs = 120
         n = 2
         p = 2
 
-        Y = randn(rng, T_obs, n)
-        model = estimate_var(Y, p)
+        d = dgp_var(rng; A=[[0.5 0.1; 0.05 0.4], [0.1 -0.05; 0.0 0.1]],
+                    B0=[1.0 0.0; 0.3 1.0], T=T_obs)
+        model = estimate_var(d.Y, p)
 
-        # Horizon smaller than T_eff
-        horizon = 20
+        # Full-sample vs truncated horizon (final 30 periods):
+        # shock convolutions are evaluated over the full sample before slicing, so
+        # initial_conditions and contributions match the final 30 rows of full HD exactly!
+        hd_full = historical_decomposition(model)
+        horizon = 30
         hd = historical_decomposition(model, horizon)
-        @test hd.T_eff == T_obs - p
+        @test hd.T_eff == horizon
+        @test size(hd.contributions) == (horizon, n, n)
         @test verify_decomposition(hd)
+        @test hd.contributions ≈ hd_full.contributions[(end - horizon + 1):end, :, :] atol = 1e-12
+        @test hd.initial_conditions ≈ hd_full.initial_conditions[(end - horizon + 1):end, :] atol = 1e-12
+        @test hd.shocks ≈ hd_full.shocks[(end - horizon + 1):end, :] atol = 1e-12
+        @test hd.actual ≈ hd_full.actual[(end - horizon + 1):end, :] atol = 1e-12
+
+        # Non-tautological verification: corrupting contributions breaks verify_decomposition
+        bad_c = copy(hd.contributions)
+        bad_c[1, 1, 1] += 1.0
+        hd_bad = HistoricalDecomposition{Float64}(
+            bad_c, hd.initial_conditions, hd.actual, hd.shocks, hd.T_eff,
+            hd.variables, hd.shock_names, hd.method, hd.n_effective, hd.dates
+        )
+        @test !verify_decomposition(hd_bad)
+        @test_throws ArgumentError historical_decomposition(model, 0)
     end
 
     @testset "HD 3-variable model" begin
@@ -492,10 +511,12 @@ using Random
         @test size(hd.contributions) == (T_eff, n, n)
         @test length(hd.variables) == n
 
-        # With explicit horizon should also work (horizon clamped to T_eff)
+        # With explicit horizon smaller than T_eff slices final 50 periods cleanly
         hd2 = historical_decomposition(model, 50)
-        @test hd2.T_eff == T_eff
+        @test hd2.T_eff == 50
         @test verify_decomposition(hd2)
+        @test hd2.contributions ≈ hd.contributions[(end - 49):end, :, :] atol = 1e-12
+        @test hd2.initial_conditions ≈ hd.initial_conditions[(end - 49):end, :] atol = 1e-12
     end
 
     @testset "SID-05 set-aware sign HD" begin
@@ -537,6 +558,39 @@ using Random
                                        max_iter_coarse=80, max_iter_fine=200)
         @test hdu isa HistoricalDecomposition
         @test verify_decomposition(hdu)
+    end
+
+    @testset "MV1-H09 & LOW-08: Bayesian HD column matching, truncated slice & stat=:median" begin
+        rng = Xoshiro(11091)
+        dng = dgp_nongaussian_var(rng; T=180)
+        post = estimate_bvar(dng.Y[:, 1:2], 1; n_draws=30, seed=11092)
+
+        # Truncated Bayesian HD matches final 25 periods of full Bayesian HD
+        bhd_full = historical_decomposition(post; method=:cholesky, seed=11093)
+        bhd_25 = historical_decomposition(post, 25; method=:cholesky, seed=11093)
+        @test bhd_25.T_eff == 25
+        @test verify_decomposition(bhd_full)
+        @test verify_decomposition(bhd_25)
+        @test bhd_25.point_estimate ≈ bhd_full.point_estimate[(end - 24):end, :, :] atol = 1e-10
+        @test bhd_25.initial_point_estimate ≈ bhd_full.initial_point_estimate[(end - 24):end, :] atol = 1e-10
+
+        # LOW-08: stat=:median accessor returns the 0.5 quantile slice
+        c_med = contribution(bhd_25, 1, 1; stat=:median)
+        @test c_med == bhd_25.quantiles[:, 1, 1, 2]
+        @test contribution(bhd_25, "y1", "y1"; stat=:median) == c_med
+        bhd_no50 = historical_decomposition(post, 15; method=:cholesky,
+                                            quantiles=[0.16, 0.84], seed=11093)
+        @test_throws ArgumentError contribution(bhd_no50, 1, 1; stat=:median)
+
+        # MV1-H09: Bayesian HD with statistical ID (:fastica) applies _maybe_match_Q across draws
+        bhd_ica = MacroEconometricModels._suppress_warnings() do
+            historical_decomposition(post, 40; method=:fastica, seed=11094)
+        end
+        @test bhd_ica isa BayesianHistoricalDecomposition
+        @test bhd_ica.T_eff == 40
+        @test verify_decomposition(bhd_ica)
+        # With column matching, posterior mean shock contributions do not cancel to near-zero
+        @test maximum(abs, bhd_ica.point_estimate) > 0.2
     end
 
 end

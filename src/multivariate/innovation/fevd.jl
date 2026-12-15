@@ -42,8 +42,8 @@ h-step forecast error variance attributable to each structural shock.
 - `central::Union{Nothing,Symbol}=nothing`: Canonical central tendency summary (`:mean` or `:median`) for Bayesian dispatches (overrides `point_estimate` when specified).
 - `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`) for Bayesian dispatches.
 - `threaded::Bool=true`: Parallelize across posterior draws for Bayesian dispatches.
-- `normalize::Union{Nothing,Symbol}=nothing`: Optional shock normalization (`:unit_variance` or `:unit_effect`).
-- `shock_size::Union{Nothing,Pair}=nothing`: Optional `(variable => value)` impact target when `normalize=:unit_effect`.
+- `normalize::Union{Nothing,Symbol}=nothing`: Accepted for API parity with [`irf`](@ref) and validated (`:unit_variance` or `:unit_effect`); orthogonal FEVD variance shares are invariant to shock scaling and are always computed on unit-variance structural shocks (`PP' = Σ`).
+- `shock_size::Union{Nothing,Pair}=nothing`: Accepted for API parity with [`irf`](@ref); does not alter orthogonal variance shares.
 
 Note: `:proxy` requires `instruments` and is partial when `k < n`; `:ab` requires `pattern::SVARPattern`;
 `:max_share` requires `target` and `horizons` or `band`; `:svec` is the structural-VECM route (`identify_svec`).
@@ -61,11 +61,14 @@ function fevd(model::VARModel{T}, horizon::Int;
     max_draws::Int=1000,
     rng::AbstractRNG=Random.default_rng(),
     seed::Union{Integer,Nothing}=nothing,
+    normalize::Union{Nothing,Symbol}=nothing,
+    shock_size::Union{Nothing,Pair}=nothing,
     kwargs...
 ) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     _validate_data(model.Sigma, "Sigma")
     _validate_data(model.B, "B")
+    _unit_effect_requested(normalize)  # validate normalize; orthogonal FEVD is scale-invariant
     snames = if shock_names !== nothing
         length(shock_names) == nvars(model) || throw(ArgumentError(
             "shock_names length ($(length(shock_names))) must match " *
@@ -119,9 +122,13 @@ function fevd(model::VARModel{T}, horizon::Int;
         end
         return FEVD{T}(decomp, props, model.varnames, snames, n_acc)
     end
+    # Orthogonal FEVD shares are strictly invariant to scalar shock rescaling
+    # (rescaling shock j by c multiplies Θ_{h,·j}² by c² and Var(ε_j) by c⁻²);
+    # always compute IRFs on unit-variance orthonormal shocks (PP' = Σ).
     irf_result = irf(model, horizon; method, check_func, narrative_check,
                      transition_var=transition_var, regime_indicator=regime_indicator,
-                     restrictions=restrictions, rng=rng, max_draws=max_draws, kwargs...)
+                     restrictions=restrictions, rng=rng, max_draws=max_draws,
+                     normalize=:unit_variance, shock_size=nothing, kwargs...)
     # The impact matrix P = IRF[1,:,:] = chol(Σ)·Q; the squared-IRF FEVD accumulation is a
     # proper variance decomposition only when P is Σ-orthonormal (P*P' = Σ ⇔ Q*Q' = I).
     if _is_partial(method)
@@ -233,6 +240,7 @@ function fevd(post::BVARPosterior, horizon::Int;
     est_central = _resolve_bvar_central(point_estimate, central)
     use_data = isempty(data) ? post.data : data
     _validate_narrative_data(method, use_data)
+    _unit_effect_requested(normalize)  # validate normalize; orthogonal FEVD is scale-invariant
 
     n = post.n
     ET = eltype(use_data)
@@ -251,7 +259,8 @@ function fevd(post::BVARPosterior, horizon::Int;
             fv.n_requested, fv.n_effective, fv.n_failed)
     end
 
-    # Process posterior samples - compute FEVD proportions for each
+    # Process posterior samples - compute unit-variance orthogonal FEVD proportions for each draw
+    pass_kw = method === :proxy ? (; kwargs..., normalize=:unit_variance) : kwargs
     results, samples = process_posterior_samples(post,
         (m, Q, h) -> begin
             irf_vals = compute_irf(m, Q, h)
@@ -262,7 +271,7 @@ function fevd(post::BVARPosterior, horizon::Int;
         check_func=check_func, narrative_check=narrative_check,
         max_draws=max_draws,
         transition_var=transition_var, regime_indicator=regime_indicator,
-        restrictions=restrictions, threaded=threaded, kwargs...
+        restrictions=restrictions, threaded=threaded, pass_kw...
     )
 
     # Stack results in FEVD axis order (variable, shock, horizon) — unified with
@@ -564,26 +573,42 @@ function generalized_fevd(post::BVARPosterior, horizon::Int;
     n_draws = size(post.B_draws, 1)
     n_use = min(n_draws, max_draws)
 
-    # Stack in (variable, shock, horizon) order — unified with FEVD (#527)
+    # Stack in (variable, shock, horizon) order — unified with FEVD (#527).
+    # Filter non-stationary draws to prevent explosive Φ_h overflow and report MC counts
+    # honestly against `n_use` (not `n_draws`, which wrongly counted cap-truncated draws as failed).
     all_fevds = zeros(ET, n_use, n, n, horizon)
+    valid = 0
+    n_nonstationary = 0
     @inbounds for s in 1:n_use
         # Posterior draws are stored with the DRAW on the first axis:
         # `B_draws[s, :, :]` is (1+n*p) x n, matching `VARModel.B`, which is what
         # `extract_ar_coefficients` expects. No transpose.
         B_s = Matrix{ET}(@view post.B_draws[s, :, :])
+        F_s = companion_matrix(B_s, n, p)
+        if maximum(abs, eigvals(F_s)) >= one(ET)
+            n_nonstationary += 1
+            continue
+        end
         S_s = Matrix{ET}(@view post.Sigma_draws[s, :, :])
         Phi = ma_coefficients(B_s, n, p, horizon)
         _, props, _ = _generalized_fevd_arrays(Phi, S_s, horizon; normalize=normalize)
+        valid += 1
         for h in 1:horizon, v in 1:n, sh in 1:n
-            all_fevds[s, v, sh, h] = props[v, sh, h]
+            all_fevds[valid, v, sh, h] = props[v, sh, h]
         end
     end
 
+    valid == 0 && throw(ConvergenceError(
+        "generalized_fevd: all $n_use posterior draws were non-stationary";
+        method="generalized_fevd", iters=n_use))
+    n_nonstationary > n_use ÷ 2 && @warn "$n_nonstationary/$n_use posterior draws non-stationary, skipped"
+
+    fevd_draws = valid == n_use ? all_fevds : all_fevds[1:valid, :, :, :]
     q_vec = ET.(quantiles)
-    use_threaded = threaded || (n_use * horizon * n * n > 100000)
-    fevd_q, fevd_m = compute_posterior_quantiles(all_fevds, q_vec;
+    use_threaded = threaded || (valid * horizon * n * n > 100000)
+    fevd_q, fevd_m = compute_posterior_quantiles(fevd_draws, q_vec;
                                                  threaded=use_threaded, central=est_central)
     snames = isnothing(shock_names) ? post.varnames : shock_names
     return BayesianFEVD{ET}(fevd_q, fevd_m, horizon, post.varnames, snames, q_vec,
-                            n_draws, n_use, n_draws - n_use)
+                            n_use, valid, n_use - valid)
 end
