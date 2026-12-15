@@ -47,8 +47,8 @@ function _check_lms_derivatives(th::Vector{Float64}, Y_eff::Matrix{Float64},
     sh = MEM._lms_score_hessian(th, Y_eff, X, dists)
     LT = x -> MEM._lms_avg_loglik(x, Y_eff, X, dists)
     g = ForwardDiff.gradient(LT, th)
-    # 4-point central Richardson FD of exact 1-level ForwardDiff.gradient (O(ε^{4/5}) ~ 1e-13, zero Dual{Dual})
-    H = MEM._fd_hessian_from_grad(LT, th)
+    # Exact ForwardDiff.hessian oracle (GED |ε|^β has a cusp at ε=0 so FD steps straddle it)
+    H = ForwardDiff.hessian(LT, th)
     @test maximum(abs, sh.score - g) < 1e-10
     @test maximum(abs, sh.hessian - H) < 1e-10
     @test issymmetric(sh.hessian)

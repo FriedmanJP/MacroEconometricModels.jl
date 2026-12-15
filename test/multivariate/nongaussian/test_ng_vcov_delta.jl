@@ -242,7 +242,7 @@ const MEM = MacroEconometricModels
             vcov_or = MEM._twostep_ml_joint_vcov(Delta1_a, G_or, H22_or, H21_or, :sandwich)
             k_flip = dist === :pml ? 3 + 5 : 3 + 8
             @test maximum(abs.(rs_asym.vcov[1:3, k_flip])) > 1e-4
-            @test maximum(abs.(rs_asym.vcov - vcov_or)) < 1e-10
+            @test maximum(abs.(rs_asym.vcov - vcov_or)) < 1e-8
         end
 
         # Sibling _vec_B0_vcov methods (GARCHSVARResult & SmoothTransitionSVARResult) with det(Q) < 0

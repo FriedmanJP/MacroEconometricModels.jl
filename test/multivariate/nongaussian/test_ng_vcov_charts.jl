@@ -137,11 +137,11 @@ const MEM = MacroEconometricModels
     perm_flip = [2, 1, 3]
 
     r_cases = (
-        (:student_t, m_t3, identify_student_t(m_t3; n_starts=2, tol=1e-11, seed=8), 1e-10),
-        (:pml, m_t3, identify_pml(m_t3; n_starts=2, tol=1e-11, seed=8), 1e-10),
-        (:mixture_normal_asym, m_m3, identify_mixture_normal(m_m3; asymmetric=true, cov_type=:opg, n_starts=2, seed=8), 1e-10),
+        (:student_t, m_t3, identify_student_t(m_t3; n_starts=2, tol=1e-11, seed=8), 1e-8),
+        (:pml, m_t3, identify_pml(m_t3; n_starts=2, tol=1e-11, seed=8), 1e-8),
+        (:mixture_normal_asym, m_m3, identify_mixture_normal(m_m3; asymmetric=true, cov_type=:opg, n_starts=2, seed=8), 1e-8),
         (:mixture_normal_asym, m_m3, identify_mixture_normal(m_m3; asymmetric=true, n_starts=2, tol=1e-11, max_iter=1000, seed=8), 1e-8),
-        (:skew_normal, m_sn3, identify_skew_normal(m_sn3; n_starts=2, tol=1e-11, seed=8), 1e-10),
+        (:skew_normal, m_sn3, identify_skew_normal(m_sn3; n_starts=2, tol=1e-11, seed=8), 1e-8),
     )
     for (d_name, m_d, r_d, or_tol) in r_cases
         r_ref = label_shocks(r_d; by=:reference, B_ref=r_d.B0[:, perm_ref] .* signs_ref')

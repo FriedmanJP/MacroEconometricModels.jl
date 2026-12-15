@@ -480,16 +480,16 @@ end
         @test res_a_lab.W != res_a.W
         @test isapprox(dot(res_a_lab.g_bar, res_a_lab.W * res_a_lab.g_bar),
                        dot(res_a.g_bar, res_a.W * res_a.g_bar); rtol=1e-10)
-        # Test the SAME structural zero restriction before & after column permutation
+        # Test the SAME structural zero restriction on B0 before & after column permutation
         n_a = size(res_a.B0, 1)
-        inv_pa = invperm(perm_a)
-        h_z1 = impact_zero_hypothesis(n_a, [(1, n_a)])
-        h_z2 = impact_zero_hypothesis(n_a, [(1, inv_pa[n_a])])
-        ht_w1 = test_svar_hypothesis(res_a, h_z1; method=:wald)
-        ht_w2 = test_svar_hypothesis(res_a_lab, h_z2; method=:wald)
+        mask1 = falses(n_a, n_a)
+        mask1[1, n_a] = true
+        mask2 = mask1[:, perm_a]
+        ht_w1 = test_svar_hypothesis(res_a, mask1; method=:wald)
+        ht_w2 = test_svar_hypothesis(res_a_lab, mask2; method=:wald)
         @test isapprox(ht_w1.statistic, ht_w2.statistic; rtol=1e-6, atol=1e-6)
-        ht_lr1 = test_svar_hypothesis(res_a, h_z1; method=:gmm_lr)
-        ht_lr2 = test_svar_hypothesis(res_a_lab, h_z2; method=:gmm_lr)
+        ht_lr1 = test_svar_hypothesis(res_a, mask1; method=:gmm_lr)
+        ht_lr2 = test_svar_hypothesis(res_a_lab, mask2; method=:gmm_lr)
         @test ht_lr1.statistic >= 0 && ht_lr2.statistic >= 0
         @test isapprox(ht_lr1.statistic, ht_lr2.statistic; rtol=1e-4, atol=1e-4)
     end
