@@ -815,7 +815,7 @@ robust/clustered (`:hc0`, `:hc1`, `:cluster`).
 - Hausman, J. & McFadden, D. (1984). Specification Tests for the Multinomial
   Logit Model. *Econometrica* 52(5), 1219-1240.
 - Weesie, J. (1999). Seemingly unrelated estimation and the cluster-adjusted sandwich
-  estimator. *Stata Technical Bulletin* 52, 34-47.
+  estimator. *Technical Bulletin* 52, 34-47 (Reprints Vol. 9, 231-248).
 """
 function test_hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int,
                           clusters::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}

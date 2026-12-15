@@ -111,14 +111,14 @@ end
     _kleibergen_paap_f(X, Z, endogenous; cov_type=:hc1, df_absorb=0) -> T
 
 Kleibergen-Paap (2006) rk Wald F: the heteroskedasticity-robust weak-instrument rank F
-statistic (`widstat` in Stata `ivreg2`). Tests `H0: rank(Π) = k_endog - 1` jointly across
+statistic. Tests `H0: rank(Π) = k_endog - 1` jointly across
 all endogenous regressors via the canonical SVD of `Θ̂ = Π̂ Σ̂_V^{-1/2}` and the robust
 variance of `vec(U_2' Θ̂ V_2)` with exact `:hc0`, `:hc1`, `:hc2`, or `:hc3` weights.
 Reduces identically to Cragg-Donald F under homoskedasticity (for any `k_endog >= 1`) and
 to the robust first-stage F when `k_endog == 1`. Returns `NaN` if under-identified.
 
 `df_absorb` counts fixed effects partialled out before the call and enters both the
-identification check and the `:hc1`/`:hc2`/`:hc3` finite-sample factors (`xtivreg2, fe`).
+identification check and the `:hc1`/`:hc2`/`:hc3` finite-sample factors.
 """
 function _kleibergen_paap_f(X::Matrix{T}, Z::Matrix{T}, endogenous::Vector{Int};
                             cov_type::Symbol=:hc1,
