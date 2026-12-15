@@ -65,9 +65,9 @@ struct QuantileVARModel{T<:AbstractFloat} <: AbstractVARModel
     Y::Matrix{T}
     p::Int
     varnames::Vector{String}
-    manifest::Union{ReproManifest,Nothing}
     A0_se_list::Vector{Matrix{T}}
     vcov_list::Vector{Matrix{T}}
+    manifest::Union{ReproManifest,Nothing}
 end
 
 function QuantileVARModel{T}(A0_list, B_list, resid_list, se_list, taus, ordering,
@@ -76,7 +76,7 @@ function QuantileVARModel{T}(A0_list, B_list, resid_list, se_list, taus, orderin
     A0_se = [zeros(T, n, n) for _ in eachindex(taus)]
     vcovs = [Matrix{T}(LinearAlgebra.diagm(vec(se) .^ 2)) for se in se_list]
     QuantileVARModel{T}(A0_list, B_list, resid_list, se_list, taus, ordering,
-                        Y, p, varnames, manifest, A0_se, vcovs)
+                        Y, p, varnames, A0_se, vcovs, manifest)
 end
 
 QuantileVARModel{T}(A0_list, B_list, resid_list, se_list, taus, ordering, Y, p, varnames;
@@ -445,7 +445,7 @@ function estimate_qvar(Y::AbstractMatrix{T}, p::Int,
         "p" => p, "taus" => Float64.(taus_T), "ordering" => ord,
         "cov_type" => String(cov_type), "n_boot" => n_boot))
 
-    return QuantileVARModel{T}(A0_list, B_list, resid_list, se_list, taus_T, ord, Y_mat, p, vn, mani, A0_se_list, vcov_list)
+    return QuantileVARModel{T}(A0_list, B_list, resid_list, se_list, taus_T, ord, Y_mat, p, vn, A0_se_list, vcov_list, mani)
 end
 
 @float_fallback estimate_qvar Y

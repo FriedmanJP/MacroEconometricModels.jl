@@ -514,7 +514,10 @@ end
         inside(d) = all(lo[h, i, j] <= tiny.irf_draws[d, h, i, j] <= hi[h, i, j]
                         for h in 1:H, i in 1:n, j in 1:n)
         @test count(inside, 1:nd) / nd >= 0.6 - 1e-12
-        @test_throws ArgumentError joint_band(tiny; loss=:quadratic)
+        lo_q, hi_q = joint_band(tiny; conf_level=0.6, loss=:quadratic)
+        @test size(lo_q) == (H, n, n) && size(hi_q) == (H, n, n)
+        @test all(lo_q .<= mt.irf .<= hi_q)
+        @test_throws ArgumentError joint_band(tiny; loss=:bogus)
     end
 
     @testset "joint_band skips zero-weight L1 outliers" begin
