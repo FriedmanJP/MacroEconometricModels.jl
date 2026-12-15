@@ -6,6 +6,29 @@ output, not just documentation.
 
 ---
 
+## v2.1.3
+
+Major empirical correctness and verification release addressing every verified issue surfaced across a complete audit of all non-structural empirical suites (`#1097`–`#1105`), paired with a six-pillar econometric test-rigor overhaul across time series, multivariate, regression, panel, hypothesis testing, causal inference, and input-output modules.
+
+- **Core, Data, and Hypothesis Testing (`#1097`)**:
+  - Fixed HAC long-run variance (`_long_run_variance`), `NaN`-safe moving-block bootstrap position centering (`_mbb_position_shifts`), panel validation/RESET edge cases, correlation-space scale invariance in Mardia normality and ARCH-LM tests, `q >= 1` / `lags >= 1` guards, and unit-root, cointegration, structural-break, EDF, and Granger test edge cases.
+- **Univariate Time Series, Volatility, Nonlinear, and Cointegrating Regression (`#1098`, `#1099`)**:
+  - Fixed filter, X-13, spectral, ARIMA/SARIMA/ARFIMA (including exact bit-for-bit `_arfima_dse` and `vcov` parity), Durbin–Koopman state-space (`predict_first=false`), and forecast-evaluation issues.
+  - Fixed ARCH/GARCH/APARCH/FIGARCH/MIDAS, MGARCH, stochastic volatility (`SVModel` dynamic `coefnames` and posterior `rho`/`nu` draws), nested `ForwardDiff.Dual` Markov-switching filters, threshold/STAR, ARDL/NARDL/PMG, and FMOLS/CCR/DOLS cointegrating regressions.
+- **Multivariate VAR, BVAR, VECM, SVAR, Non-Gaussian SVAR, Local Projections, Factors, FAVAR, and Nowcasting (`#1100`, `#1101`, `#1102`)**:
+  - Fixed VAR, BVAR, MF-VAR, TVP-VAR, Quantile VAR (full `vcov`/`A0_se_list` with trailing `manifest`), VECM/SVEC (`trend` propagation), and full-sample historical decomposition window alignment.
+  - Fixed Arias (2018) importance weights, Giacomini–Kitagawa (2021) robust Bayes narrative bounds, custom `Q` orthogonality, `joint_band` quadratic loss, `:a_model` GMM-LR chart singularities, and eliminated nested `ForwardDiff.Dual{Dual}` overhead in non-Gaussian SVAR Hessians (2×–2.5× test speedups).
+  - Fixed Local Projections column-norm Gram equilibration (scale equivariance under nonzero intercepts), `StructuralLP` `h = 0` impact and HD final-window alignment, cross-horizon HAC cumulative IRF standard errors, block-wild bootstrap for `MA(h)` residuals, and state-LP score-HAC Wald size.
+  - Fixed static/dynamic/GDFM/QFM factor models, FAVAR/QFAVAR (`lambda_y_draws` raw-unit draw-by-draw Bayesian panel IRF mapping, QFAVAR `AbstractArray` views, wild-bootstrap constancy null), and nowcasting news/bridge models.
+- **Regression, LDV, Panel, Panel VAR, Causal Inference, GMM/SMM, Nonparametric, and Input-Output (`#1103`, `#1104`)**:
+  - Fixed linear/IV/Kleibergen–Paap/Anderson–Rubin/quantile/robust/3SLS (whitened-QR) and LDV estimators (Tobit/truncated-regression CDF cancellation via 4th-order midpoint Taylor expansion, converged IRLS weights in panel Probit).
+  - Fixed Pedroni (1999) Table 2 off-by-one moment indexing, LLC/Hadri HAC prewhitening, pooled 4th-moment Modified Wald calibration, RE-IV rank guards, PVAR collapsed GMM + PCA instrument scaling, and a concurrent `BitVector` race in PVAR bootstrap.
+  - Fixed staggered DiD, RDD, GMM scale-relative ridge floors, SMM safe finite-difference Jacobians, nonparametric binscatter/kernel/LOWESS, classical IO/Ghosh price/hypothetical extraction/RAS/GRAS/KWW MRIO, Baqaee–Farhi network wedges/misallocation, and claims-vs-code parity across `README.md` and manual documentation.
+- **CI Optimization**:
+  - Disabled `--code-coverage=user` instrumentation on GitHub Actions runners (`coverage: false`) and Codecov PR bot comments (`codecov.yml`) to keep CI fast and lean, delegating LCOV coverage uploads externally for tagged releases.
+
+---
+
 ## v2.1.2
 
 Patch release delivering a pure-`SymExpr` symbolic Auto-NSSS steady-state planner and SCC algebraic tearing engine, cached `CompiledSSPlan` execution with domain-aware multi-start block solvers, and QZ work-threshold gating with reduced `Distributed` overhead in `determinacy_region` (`#1093`–`#1095`).
