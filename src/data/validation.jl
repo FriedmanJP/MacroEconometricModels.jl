@@ -162,7 +162,7 @@ function fix(d::TimeSeriesData{T}; method::Symbol=:listwise) where {T}
         new_dates = isempty(d.dates) ? nothing : d.dates[good_rows]
     elseif method == :interpolate
         for j in 1:n
-            _interpolate_column!(view(mat, :, j))
+            _interpolate_column!(view(mat, :, j), d.time_index)
         end
         ti = copy(d.time_index)
         new_dates = isempty(d.dates) ? nothing : copy(d.dates)
@@ -212,21 +212,22 @@ function fix(d::TimeSeriesData{T}; method::Symbol=:listwise) where {T}
                    dates=new_dates)
 end
 
-"""Linear interpolation for interior NaN, forward-fill for edges."""
-function _interpolate_column!(col::AbstractVector{T}) where {T}
+"""Linear interpolation for interior NaN (time-aware when `times` is supplied), backward-fill for leading NaN, and forward-fill for trailing NaN."""
+function _interpolate_column!(col::AbstractVector{T},
+                              times::Union{Nothing,AbstractVector{<:Real}}=nothing) where {T}
     n = length(col)
     n == 0 && return
 
     # Find first and last finite values
     first_finite = findfirst(isfinite, col)
     last_finite = findlast(isfinite, col)
-    first_finite === nothing && return  # all NaN — nothing to do
+    first_finite === nothing && return  # all NaN — handled by caller
 
-    # Forward-fill leading NaN
+    # Backward-fill leading NaN from first finite value
     for i in 1:(first_finite - 1)
         col[i] = col[first_finite]
     end
-    # Backward-fill trailing NaN
+    # Forward-fill trailing NaN from last finite value
     for i in (last_finite + 1):n
         col[i] = col[last_finite]
     end
@@ -240,10 +241,12 @@ function _interpolate_column!(col::AbstractVector{T}) where {T}
             while j <= last_finite && isnan(col[j])
                 j += 1
             end
-            # Interpolate between col[i-1] and col[j]
-            span = j - (i - 1)
+            # Interpolate between col[i-1] and col[j] using time spacing when available
+            span_idx = T(j - (i - 1))
+            span_t = times !== nothing ? T(times[j] - times[i - 1]) : zero(T)
+            use_times = times !== nothing && span_t > zero(T)
             for k in i:(j - 1)
-                frac = T(k - (i - 1)) / T(span)
+                frac = use_times ? T(times[k] - times[i - 1]) / span_t : T(k - (i - 1)) / span_idx
                 col[k] = col[i - 1] + frac * (col[j] - col[i - 1])
             end
             i = j + 1
@@ -259,11 +262,11 @@ end
 Fix data issues and return a clean copy.
 
 # Methods
-- `:listwise` — drop rows with any NaN or Inf (default)
-- `:interpolate` — linear interpolation within each group
-- `:mean` — replace NaN with within-group column mean
+- `:listwise` — drop rows with any NaN or Inf (default), pruning empty groups and densely re-indexing `group_id`
+- `:interpolate` — time-aware linear interpolation within each group; if a variable is completely missing for an entity while observed in others, falls back to the global column mean with a warning
+- `:mean` — replace NaN with within-group column mean; falls back to the global column mean with a warning when an entity column is entirely NaN
 
-Inf values are replaced with NaN first. Constant columns are dropped with a warning.
+Inf values are replaced with NaN first. Constant (or globally all-NaN) columns are dropped with a warning.
 """
 function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
     method ∈ (:listwise, :interpolate, :mean) ||
@@ -286,44 +289,84 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
             @info "Note: $n_dropped observations with missing values excluded (effective sample N = $(length(idx)))."
         end
         new_mat = mat[idx, :]
-        new_gid = d.group_id[idx]
+        old_gid = d.group_id[idx]
+        kept_orig_groups = sort(unique(old_gid))
+        gid_map = Dict{Int,Int}(g => k for (k, g) in enumerate(kept_orig_groups))
+        new_gid = Int[gid_map[g] for g in old_gid]
+        new_gnames = String[1 <= g <= length(d.group_names) ? d.group_names[g] : string(g)
+                            for g in kept_orig_groups]
+        n_groups_new = length(kept_orig_groups)
         new_tid = d.time_id[idx]
         new_cid = d.cohort_id === nothing ? nothing : d.cohort_id[idx]
         new_tl = d.time_labels === nothing ? nothing : d.time_labels[idx]
     elseif method == :interpolate
-        for g in 1:d.n_groups
-            gidx = findall(d.group_id .== g)
-            for j in 1:d.n_vars
-                _interpolate_column!(view(mat, gidx, j))
+        # Precompute global finite column means for all-NaN entity fallback
+        global_means = Union{Nothing,T}[
+            let fv = filter(isfinite, @view(mat[:, j]))
+                isempty(fv) ? nothing : T(mean(fv))
             end
-        end
-        new_mat = mat
-        new_gid = copy(d.group_id)
-        new_tid = copy(d.time_id)
-        new_cid = d.cohort_id === nothing ? nothing : copy(d.cohort_id)
-        new_tl = d.time_labels === nothing ? nothing : copy(d.time_labels)
-    elseif method == :mean
-        for g in 1:d.n_groups
-            gidx = findall(d.group_id .== g)
             for j in 1:d.n_vars
-                col = @view(mat[gidx, j])
-                finite_vals = filter(isfinite, col)
-                if !isempty(finite_vals)
-                    m = mean(finite_vals)
-                    for i in eachindex(col)
-                        isnan(col[i]) && (col[i] = T(m))
-                    end
+        ]
+        for g in 1:d.n_groups
+            gidx = findall(==(g), d.group_id)
+            isempty(gidx) && continue
+            perm = sortperm(@view d.time_id[gidx])
+            gidx_s = gidx[perm]
+            gtimes = @view d.time_id[gidx_s]
+            for j in 1:d.n_vars
+                col = view(mat, gidx_s, j)
+                _interpolate_column!(col, gtimes)
+                if any(isnan, col) && global_means[j] !== nothing
+                    gm = global_means[j]
+                    @warn "fix(:interpolate): variable '$(d.varnames[j])' is entirely missing " *
+                          "for group '$(d.group_names[g])' — falling back to global column mean."
+                    fill!(col, gm)
                 end
             end
         end
         new_mat = mat
         new_gid = copy(d.group_id)
+        new_gnames = copy(d.group_names)
+        n_groups_new = d.n_groups
+        new_tid = copy(d.time_id)
+        new_cid = d.cohort_id === nothing ? nothing : copy(d.cohort_id)
+        new_tl = d.time_labels === nothing ? nothing : copy(d.time_labels)
+    elseif method == :mean
+        global_means = Union{Nothing,T}[
+            let fv = filter(isfinite, @view(mat[:, j]))
+                isempty(fv) ? nothing : T(mean(fv))
+            end
+            for j in 1:d.n_vars
+        ]
+        for g in 1:d.n_groups
+            gidx = findall(==(g), d.group_id)
+            isempty(gidx) && continue
+            for j in 1:d.n_vars
+                col = @view(mat[gidx, j])
+                finite_vals = filter(isfinite, col)
+                if !isempty(finite_vals)
+                    m = T(mean(finite_vals))
+                    for i in eachindex(col)
+                        isnan(col[i]) && (col[i] = m)
+                    end
+                elseif global_means[j] !== nothing
+                    gm = global_means[j]
+                    @warn "fix(:mean): variable '$(d.varnames[j])' is entirely missing " *
+                          "for group '$(d.group_names[g])' — falling back to global column mean."
+                    fill!(col, gm)
+                end
+            end
+        end
+        new_mat = mat
+        new_gid = copy(d.group_id)
+        new_gnames = copy(d.group_names)
+        n_groups_new = d.n_groups
         new_tid = copy(d.time_id)
         new_cid = d.cohort_id === nothing ? nothing : copy(d.cohort_id)
         new_tl = d.time_labels === nothing ? nothing : copy(d.time_labels)
     end
 
-    # Drop constant columns
+    # Drop constant (or globally all-NaN) columns
     keep_cols = Int[]
     for j in 1:size(new_mat, 2)
         col = @view(new_mat[:, j])
@@ -339,12 +382,11 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
     kept_names = d.varnames[keep_cols]
     sub_vd = Dict(k => v for (k, v) in d.vardesc if k in kept_names)
     n_new = size(new_mat, 1)
-    obs_per_group = [count(==(g), new_gid) for g in 1:d.n_groups]
-    balanced = length(obs_per_group) > 0 && all(==(obs_per_group[1]), obs_per_group)
+    balanced = _panel_is_balanced(new_gid, new_tid, n_groups_new)
 
     PanelData{T}(new_mat[:, keep_cols], kept_names, d.frequency, d.tcode[keep_cols],
-                  new_gid, new_tid, new_cid, copy(d.group_names),
-                  d.n_groups, length(kept_names), n_new, balanced,
+                  new_gid, new_tid, new_cid, new_gnames,
+                  n_groups_new, length(kept_names), n_new, balanced,
                   d.desc, sub_vd, copy(d.source_refs), new_tl)
 end
 
@@ -468,25 +510,14 @@ end
 function dropna(d::PanelData{T}; vars::Union{AbstractVector,Nothing}=nothing) where {T}
     mat = d.data
     if vars === nothing
-        good = [all(isfinite, @view(mat[i, :])) for i in 1:d.T_obs]
+        good = Bool[all(isfinite, @view(mat[i, :])) for i in 1:d.T_obs]
     else
         cidx = Int[_resolve_col_index(d, v) for v in vars]
-        good = [all(isfinite, @view(mat[i, cidx])) for i in 1:d.T_obs]
+        good = Bool[all(isfinite, @view(mat[i, cidx])) for i in 1:d.T_obs]
     end
-    idx = findall(good)
-    isempty(idx) && throw(DataValidationError("All rows contain NaN or Inf — no data remaining"))
-
-    new_gid = d.group_id[idx]
-    new_tid = d.time_id[idx]
-    new_cid = d.cohort_id === nothing ? nothing : d.cohort_id[idx]
-    new_tl = d.time_labels === nothing ? nothing : d.time_labels[idx]
-    obs_per_group = [count(==(g), new_gid) for g in 1:d.n_groups]
-    balanced = length(obs_per_group) > 0 && all(==(obs_per_group[1]), obs_per_group)
-
-    PanelData{T}(mat[idx, :], copy(d.varnames), d.frequency, copy(d.tcode),
-                  new_gid, new_tid, new_cid, copy(d.group_names),
-                  d.n_groups, d.n_vars, length(idx), balanced,
-                  d.desc, copy(d.vardesc), copy(d.source_refs), new_tl)
+    any(good) || throw(DataValidationError("All rows contain NaN or Inf — no data remaining"))
+    # Prune empty ghost groups, densely re-index group_id, and recompute exact balance
+    return _panel_subset_rows(d, good)
 end
 
 function dropna(d::CrossSectionData{T}; vars::Union{AbstractVector,Nothing}=nothing) where {T}
@@ -553,15 +584,20 @@ end
 function keeprows(d::PanelData{T}, idx::AbstractVector{<:Integer}) where {T}
     isempty(idx) && throw(ArgumentError("No rows selected — empty result"))
     all(i -> 1 <= i <= d.T_obs, idx) || throw(BoundsError(d, idx))
-    new_gid = d.group_id[idx]
+    old_gid = d.group_id[idx]
     new_tid = d.time_id[idx]
     new_cid = d.cohort_id === nothing ? nothing : d.cohort_id[idx]
     new_tl = d.time_labels === nothing ? nothing : d.time_labels[idx]
-    obs_per_group = [count(==(g), new_gid) for g in 1:d.n_groups]
-    balanced = length(obs_per_group) > 0 && all(==(obs_per_group[1]), obs_per_group)
+    kept_orig_groups = sort(unique(old_gid))
+    gid_map = Dict{Int,Int}(g => k for (k, g) in enumerate(kept_orig_groups))
+    new_gid = Int[gid_map[g] for g in old_gid]
+    new_gnames = String[1 <= g <= length(d.group_names) ? d.group_names[g] : string(g)
+                        for g in kept_orig_groups]
+    n_groups_new = length(kept_orig_groups)
+    balanced = _panel_is_balanced(new_gid, new_tid, n_groups_new)
     PanelData{T}(d.data[idx, :], copy(d.varnames), d.frequency, copy(d.tcode),
-                  new_gid, new_tid, new_cid, copy(d.group_names),
-                  d.n_groups, d.n_vars, length(idx), balanced,
+                  new_gid, new_tid, new_cid, new_gnames,
+                  n_groups_new, d.n_vars, length(idx), balanced,
                   d.desc, copy(d.vardesc), copy(d.source_refs), new_tl)
 end
 

@@ -237,20 +237,22 @@ function optimal_bandwidth_andrews(residuals::AbstractVector{T};
     (denom == zero(T) || !isfinite(denom)) && return 0
     rho = dot(r_lag, r_lead) / denom
     isfinite(rho) || return 0
-    rho_abs = min(abs(rho), T(0.99))
+    # Signed clamp: α(1) is even in ρ, but α(2) = 4ρ²/(1−ρ)⁴ depends on the sign of ρ
+    # (Andrews 1991, Eq. 6.4); using abs(ρ) blows up bandwidth on negative AR(1).
+    rho_clamped = clamp(rho, T(-0.99), T(0.99))
 
     # Andrews (1991) plug-in: kernel-specific constant + characteristic exponent q
     m = if k_norm == :bartlett
-        alpha = 4rho_abs^2 / (1 - rho_abs^2)^2                # α(1), q=1
+        alpha = 4 * rho_clamped^2 / (1 - rho_clamped^2)^2     # α(1), q=1
         ceil(Int, T(1.1447) * (alpha * n)^(one(T) / 3))
     elseif k_norm == :parzen
-        alpha = 4rho_abs^2 / (1 - rho_abs)^4                  # α(2), q=2
+        alpha = 4 * rho_clamped^2 / (1 - rho_clamped)^4       # α(2), q=2 (signed ρ)
         ceil(Int, T(2.6614) * (alpha * n)^(one(T) / 5))
     elseif k_norm == :quadratic_spectral
-        alpha = 4rho_abs^2 / (1 - rho_abs)^4
+        alpha = 4 * rho_clamped^2 / (1 - rho_clamped)^4
         ceil(Int, T(1.3221) * (alpha * n)^(one(T) / 5))
     else # :tukey_hanning
-        alpha = 4rho_abs^2 / (1 - rho_abs)^4
+        alpha = 4 * rho_clamped^2 / (1 - rho_clamped)^4
         ceil(Int, T(1.7462) * (alpha * n)^(one(T) / 5))
     end
 
@@ -267,9 +269,12 @@ Multivariate version: average the kernel-consistent optimal bandwidth across col
 """
 function optimal_bandwidth_andrews(residuals::AbstractMatrix{T};
                                    kernel::Symbol=:bartlett) where {T<:AbstractFloat}
+    k_norm = kernel === :qs ? :quadratic_spectral : kernel
+    k_norm in (:bartlett, :parzen, :quadratic_spectral, :tukey_hanning) ||
+        throw(ArgumentError("Unknown kernel: $kernel"))
     n_vars = size(residuals, 2)
     n_vars == 0 && return 0
-    round(Int, mean(optimal_bandwidth_andrews(@view residuals[:, j]; kernel=kernel) for j in 1:n_vars))
+    round(Int, mean(optimal_bandwidth_andrews(@view residuals[:, j]; kernel=k_norm) for j in 1:n_vars))
 end
 
 # =============================================================================
@@ -320,11 +325,12 @@ long-run-variance API (`lrcov`/`lrvar` divide the same accumulator by `T`). Kept
 to the historical inline loop so rerouting `newey_west` through it is numerically exact.
 """
 function _hac_meat(M::AbstractMatrix{T}, bw::Int, kernel::Symbol) where {T<:AbstractFloat}
+    k_norm = kernel === :qs ? :quadratic_spectral : kernel
     m = size(M, 1)
     S = M' * M
-    jmax = kernel == :quadratic_spectral ? (m - 1) : bw
+    jmax = bw == 0 ? 0 : min(k_norm == :quadratic_spectral ? (m - 1) : bw, m - 1)
     @inbounds for j in 1:jmax
-        w = kernel_weight(j, bw, kernel, T)
+        w = kernel_weight(j, bw, k_norm, T)
         w == 0 && continue
         Mt  = @view M[(j+1):m, :]
         Mtj = @view M[1:(m-j), :]
@@ -371,19 +377,20 @@ function optimal_bandwidth_nw94(u::AbstractVector{T}; kernel::Symbol=:bartlett,
 end
 
 function _nw94_bandwidth(h::AbstractVector{T}, kernel::Symbol, prewhiten::Bool) where {T<:AbstractFloat}
-    n = length(h)
-    n < 4 && return 0
-    mrate, q, gamma = if kernel == :bartlett
+    k_norm = kernel === :qs ? :quadratic_spectral : kernel
+    mrate, q, gamma = if k_norm == :bartlett
         (T(2) / 9, 1, T(1.1447))
-    elseif kernel == :parzen
+    elseif k_norm == :parzen
         (T(4) / 25, 2, T(2.6614))
-    elseif kernel == :quadratic_spectral
+    elseif k_norm == :quadratic_spectral
         (T(2) / 25, 2, T(1.3221))
-    elseif kernel == :tukey_hanning
+    elseif k_norm == :tukey_hanning
         (T(1) / 5, 2, T(1.7462))
     else
         throw(ArgumentError("Unknown kernel: $kernel"))
     end
+    n = length(h)
+    n < 4 && return 0
     cconst = prewhiten ? T(3) : T(4)
     m = floor(Int, cconst * (T(n) / 100)^mrate)
     m = clamp(m, 1, n - 1)
@@ -435,13 +442,15 @@ function newey_west(X::AbstractMatrix{T}, residuals::AbstractVector{T};
     n, k = size(X)
     length(residuals) == n || throw(DimensionMismatch(
         "newey_west: X row count ($n) must match residuals length ($(length(residuals)))."))
-
-    bw = bandwidth == 0 ? optimal_bandwidth_andrews(residuals; kernel=kernel) : bandwidth
+    bandwidth < 0 && throw(ArgumentError("bandwidth must be non-negative; got $bandwidth"))
+    k_norm = kernel === :qs ? :quadratic_spectral : kernel
+    k_norm ∈ (:bartlett, :parzen, :quadratic_spectral, :tukey_hanning) ||
+        throw(ArgumentError("Unknown kernel: $kernel"))
 
     # Bread uses the ORIGINAL design matrix — moment prewhitening does not change X'X.
     XtX_inv_use = isnothing(XtX_inv) ? robust_inv(X' * X) : XtX_inv
 
-    # Moment matrix g_t = x_t·u_t (rows), n × k.
+    # Moment (score) matrix g_t = x_t·u_t (rows), n × k.
     G = X .* residuals
 
     # Andrews–Monahan (1992) VAR(1) prewhitening of the moment vector. Fall back to the
@@ -458,15 +467,24 @@ function newey_west(X::AbstractMatrix{T}, residuals::AbstractVector{T};
         end
     end
 
+    # Automatic bandwidth selection runs on the (post-prewhitened) moment matrix M
+    # per Andrews (1991, Eq. 6.2) and Andrews & Monahan (1992, §2, Step 2).
+    bw = bandwidth == 0 ? optimal_bandwidth_andrews(M; kernel=k_norm) : bandwidth
+
     # Long-run variance S* of the (possibly whitened) moments — the shared HAC-meat kernel
     # (`_hac_meat`) that `lrcov`/`lrvar` also route through (they divide it by T).
-    S = _hac_meat(M, bw, kernel)
+    S = _hac_meat(M, bw, k_norm)
 
     # Recolor: S = D S* D', D = (I − Â)^{-1}.
     if recolor_A !== nothing
         D = robust_inv(Matrix{T}(I, k, k) - recolor_A)
         S = D * S * D'
         S = (S + S') / 2
+    end
+
+    # Guard non-PSD kernels (e.g. Tukey–Hanning) while leaving already-PSD meats bit-exact.
+    if size(S, 1) > 0 && minimum(eigvals(Hermitian((S + S') / 2))) < zero(T)
+        S = _psd_project(S)
     end
 
     V = XtX_inv_use * S * XtX_inv_use
@@ -508,10 +526,13 @@ function newey_west(X::AbstractMatrix{T}, residuals::AbstractMatrix{T};
     n, n_eq = size(residuals)
     size(X, 1) == n || throw(DimensionMismatch(
         "newey_west: X row count ($(size(X, 1))) must match residuals row count ($n)."))
-    n_eq == 1 && return newey_west(X, vec(residuals); bandwidth, kernel, prewhiten, XtX_inv)
+    bandwidth < 0 && throw(ArgumentError("bandwidth must be non-negative; got $bandwidth"))
+    k_norm = kernel === :qs ? :quadratic_spectral : kernel
+    k_norm ∈ (:bartlett, :parzen, :quadratic_spectral, :tukey_hanning) ||
+        throw(ArgumentError("Unknown kernel: $kernel"))
+    n_eq == 1 && return newey_west(X, vec(residuals); bandwidth, kernel=k_norm, prewhiten, XtX_inv)
 
     k = size(X, 2)
-    bw = bandwidth == 0 ? optimal_bandwidth_andrews(residuals; kernel=kernel) : bandwidth
 
     # Stacked moment matrix: column block eq holds x_t·u_{eq,t}.
     Xu = zeros(T, n, k * n_eq)
@@ -532,7 +553,10 @@ function newey_west(X::AbstractMatrix{T}, residuals::AbstractMatrix{T};
         end
     end
 
-    S = _hac_meat(M, bw, kernel)
+    # Automatic bandwidth selection runs on the (post-prewhitened) stacked moment matrix M.
+    bw = bandwidth == 0 ? optimal_bandwidth_andrews(M; kernel=k_norm) : bandwidth
+
+    S = _hac_meat(M, bw, k_norm)
     if recolor_A !== nothing
         D = robust_inv(Matrix{T}(I, k * n_eq, k * n_eq) - recolor_A)
         S = D * S * D'
@@ -628,6 +652,8 @@ returned matrix supports cross-equation Wald tests. The per-observation HC scali
 function white_vcov(X::AbstractMatrix{T}, residuals::AbstractMatrix{T};
                     variant::Symbol=:hc0) where {T<:AbstractFloat}
     n, n_eq = size(residuals)
+    size(X, 1) == n || throw(DimensionMismatch(
+        "white_vcov: X row count ($(size(X, 1))) must match residuals row count ($n)."))
     n_eq == 1 && return white_vcov(X, vec(residuals); variant)
 
     variant in (:hc0, :hc1, :hc2, :hc3) || throw(ArgumentError("Unknown HC variant: $variant"))
@@ -696,6 +722,9 @@ function driscoll_kraay(X::AbstractMatrix{T}, u::AbstractVector{T};
                         bandwidth::Int=0, kernel::Symbol=:bartlett,
                         XtX_inv::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
     n, k = size(X)
+    length(u) == n || throw(DimensionMismatch(
+        "driscoll_kraay: X row count ($n) must match u length ($(length(u)))."))
+    bandwidth < 0 && throw(ArgumentError("bandwidth must be non-negative; got $bandwidth"))
 
     # Moment conditions: g_t = X_t' * u_t (k × 1 for each t)
     G = X .* u  # T × k matrix of moment contributions
@@ -726,6 +755,9 @@ function driscoll_kraay(X::AbstractMatrix{T}, U::AbstractMatrix{T};
                         bandwidth::Int=0, kernel::Symbol=:bartlett) where {T<:AbstractFloat}
     n, k = size(X)
     n_eq = size(U, 2)
+    size(U, 1) == n || throw(DimensionMismatch(
+        "driscoll_kraay: X row count ($n) must match U row count ($(size(U, 1)))."))
+    bandwidth < 0 && throw(ArgumentError("bandwidth must be non-negative; got $bandwidth"))
 
     G = zeros(T, n, k * n_eq)
     for eq in 1:n_eq

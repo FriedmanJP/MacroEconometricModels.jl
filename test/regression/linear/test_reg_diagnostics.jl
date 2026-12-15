@@ -119,14 +119,22 @@ end
         @test isapprox(w.aux_r2, r2w; atol = 1e-10)
         @test w.df == size(Aw, 2) - 1        # aux regressors excluding constant
 
-        # BP studentized == n * R²(resid² ~ regressors).
+        # BP studentized == n * R²(resid² ~ regressors), AND aux_r2 preserved (RL-M2).
         Ab = hcat(ones(n), x1, x2)
         bb = Ab \ (resid .^ 2)
         eb = resid .^ 2 .- Ab * bb
         r2b = 1 - dot(eb, eb) / dot(d, d)
         bp = test_breusch_pagan(m; studentized = true)
         @test isapprox(bp.statistic, n * r2b; atol = 1e-8)
+        @test isapprox(bp.aux_r2, r2b; atol = 1e-10)
+        @test isapprox(bp.aux_r2, bp.statistic / n; atol = 1e-12)
         @test bp.df == 2
+        bp0 = test_breusch_pagan(m; studentized = false)
+        @test isapprox(bp0.aux_r2, r2b; atol = 1e-10)
+        @test occursin("Auxiliary R", sprint(show, bp))
+        # Custom het_regressors kwarg alters df & statistic
+        bp_sub = test_breusch_pagan(m; het_regressors = reshape(x1, :, 1))
+        @test bp_sub.df == 1 && !isapprox(bp_sub.statistic, bp.statistic; rtol = 1e-3)
 
         # Harvey == n * R²(log resid² ~ regressors).
         lg = log.(resid .^ 2)
@@ -277,10 +285,11 @@ end
         # Guards.
         @test_throws ArgumentError test_breusch_godfrey(m; lags = 0)
         @test_throws ArgumentError test_reset(m; powers = 1:3)
+        @test_throws ArgumentError test_reset(m; powers = Int[])
     end
 
     # -------------------------------------------------------------------------
-    # 6. White collinearity guard: a dummy regressor's square == itself.
+    # 6. White & RESET collinearity guards, TC-H15 macro-scale invariance & RL-M13
     # -------------------------------------------------------------------------
     @testset "White collinear-column guard (dummy regressor)" begin
         rng = Xoshiro(11)
@@ -291,12 +300,103 @@ end
         Xc = hcat(ones(n), d, xc)
         mc = estimate_reg(yc, Xc)
         w = test_white(mc; cross_terms = true)
-        # Full cross design would be d,xc,d²,xc²,d·xc = 5 terms, but d²==d is
-        # dropped -> df reduced. Statistic finite and valid.
-        # T159: kept — the ≥ 0 + df + pvalue pins below guard the White test.
-        @test isfinite(w.statistic)
-        @test w.statistic >= 0
-        @test w.df < 5
-        @test 0 <= w.pvalue <= 1
+        @test isfinite(w.statistic) && w.statistic >= 0
+        @test w.df == 4 && 0 <= w.pvalue <= 1
+    end
+
+    @testset "TC-H15 RESET macro-scale invariance, QR conditioning & collinear df1" begin
+        rng = Xoshiro(2026)
+        n = 200
+        x = randn(rng, n)
+        e = randn(rng, n)
+
+        # (1) Macro-scale nonlinear DGP (y ~ 20,000): old normal eqs gave F = -65, p = 1.0!
+        y_macro = 20_000.0 .+ 500.0 .* x .+ 100.0 .* x.^2 .+ 10.0 .* e
+        Xm = hcat(ones(n), x)
+        m_raw = estimate_reg(y_macro, Xm)
+        m_sc  = estimate_reg(y_macro ./ 1e4, Xm)
+        m_hi  = estimate_reg(100.0 .* y_macro, Xm)
+        m_lo  = estimate_reg(0.01 .* y_macro, Xm)
+        r_raw = test_reset(m_raw; powers = 2:4)
+        r_sc  = test_reset(m_sc; powers = 2:4)
+        r_hi  = test_reset(m_hi; powers = 2:4)
+        r_lo  = test_reset(m_lo; powers = 2:4)
+        @test r_raw.df == (3, n - 5)
+        @test r_raw.statistic > 1000.0 && r_raw.pvalue < 1e-50
+        @test isapprox(r_raw.statistic, r_sc.statistic; rtol = 1e-10)
+        @test isapprox(r_hi.statistic, r_lo.statistic; rtol = 1e-10)
+        @test isapprox(r_raw.aux_r2, r_sc.aux_r2; atol = 1e-10)
+
+        # Extreme level offset y ~ 1e8 still well-conditioned via standardized FWL-QR
+        y_ext = 1e8 .+ 500.0 .* x .+ 100.0 .* x.^2 .+ 10.0 .* e
+        r_ext = test_reset(estimate_reg(y_ext, Xm); powers = 2:4)
+        @test isapprox(r_ext.statistic, r_sc.statistic; rtol = 1e-5)
+        @test r_ext.pvalue < 1e-50
+
+        # (2) Non-contiguous powers ([3], [2, 4]) & no-intercept scale invariance
+        y_cub = 2.0 .* x .+ 0.8 .* x.^3 .+ 0.5 .* e
+        m_ni1 = estimate_reg(y_cub, reshape(x, :, 1))
+        m_ni2 = estimate_reg(100.0 .* y_cub, reshape(x, :, 1))
+        r_ni1 = test_reset(m_ni1; powers = [3])
+        r_ni2 = test_reset(m_ni2; powers = [3])
+        @test r_ni1.df == (1, n - 2) && r_ni1.pvalue < 1e-10
+        @test isapprox(r_ni1.statistic, r_ni2.statistic; rtol = 1e-10)
+
+        # (3) Collinear power pruning in df1:
+        #     - binary dummy [1, d]: yhat takes 2 values => df1 == 0
+        d_bin = Float64.(rand(rng, n) .> 0.5)
+        m_bin = estimate_reg(1.0 .+ 2.0 .* d_bin .+ e, hcat(ones(n), d_bin))
+        r_bin = test_reset(m_bin; powers = 2:4)
+        @test r_bin.df == (0, n - 2) && r_bin.statistic == 0.0 && r_bin.pvalue == 1.0
+        #     - 3-level ordinal x ∈ {0, 1, 2}: yhat^2 independent, yhat^3,4 collinear => df1 == 1
+        x_ord = Float64.(mod.(1:n, 3))
+        m_ord = estimate_reg(1.0 .+ 2.0 .* x_ord .+ 3.0 .* x_ord.^2 .+ e, hcat(ones(n), x_ord))
+        r_ord = test_reset(m_ord; powers = 2:4)
+        @test r_ord.df == (1, n - 3) && r_ord.statistic > 10.0 && r_ord.pvalue < 0.01
+
+        # (4) WLS consistency & weight scale invariance (w -> 10w)
+        w_wls = 1.0 ./ (0.5 .+ abs.(x)).^2
+        y_lin = 1.0 .+ 2.0 .* x .+ (0.5 .+ abs.(x)) .* e
+        r_w1  = test_reset(estimate_reg(y_lin, Xm; weights = w_wls); powers = 2:3)
+        r_w10 = test_reset(estimate_reg(y_lin, Xm; weights = 10.0 .* w_wls); powers = 2:3)
+        @test isapprox(r_w1.statistic, r_w10.statistic; rtol = 1e-10)
+        @test r_w1.pvalue > 0.05
+
+        # (5) Noiseless exact quadratic misspecification -> p == 0
+        m_exact = estimate_reg(1.0 .+ 2.0 .* x .+ 3.0 .* x.^2, Xm)
+        r_exact = test_reset(m_exact; powers = 2:2)
+        @test r_exact.pvalue == 0.0
+    end
+
+    @testset "Scale invariance & RL-M13 no-intercept VIF / Breusch-Godfrey" begin
+        rng = Xoshiro(2027)
+        n = 150
+        X_ni = randn(rng, n, 3) .+ 5.0
+        y_ni = X_ni * [1.0, -0.5, 0.8] .+ randn(rng, n)
+        m_ni = estimate_reg(y_ni, X_ni)
+
+        # RL-M13: no-intercept VIF MUST be >= 1.0 and equal [(X'X)^{-1}]_{jj} * ||x_j||^2
+        v_ni = vif(m_ni)
+        @test length(v_ni) == 3 && all(v_ni .>= 1.0)
+        XtXi = inv(X_ni' * X_ni)
+        v_exact = [XtXi[j, j] * dot(X_ni[:, j], X_ni[:, j]) for j in 1:3]
+        @test isapprox(v_ni, v_exact; rtol = 1e-10)
+        # Single non-intercept regressor -> VIF == [1.0]
+        @test vif(estimate_reg(y_ni, X_ni[:, 1:1])) ≈ [1.0]
+
+        # RL-M13: no-intercept Breusch-Godfrey has non-negative R², stat & F
+        bg_ni = test_breusch_godfrey(m_ni; lags = 2)
+        @test bg_ni.df == 2 && bg_ni.aux_r2 >= 0.0 && bg_ni.statistic >= 0.0 && bg_ni.f_stat >= 0.0
+
+        # Pillar 2: scale invariance (y -> 100y) across all diagnostic tests
+        m100 = estimate_reg(100.0 .* y, X)
+        @test isapprox(test_white(m100).statistic, test_white(m).statistic; rtol = 1e-10)
+        @test isapprox(test_breusch_pagan(m100).statistic, test_breusch_pagan(m).statistic; rtol = 1e-10)
+        @test isapprox(test_breusch_pagan(m100; studentized=false).statistic,
+                       test_breusch_pagan(m; studentized=false).statistic; rtol = 1e-10)
+        @test isapprox(test_glejser(m100).statistic, test_glejser(m).statistic; rtol = 1e-10)
+        @test isapprox(test_harvey(m100).statistic, test_harvey(m).statistic; rtol = 1e-10)
+        @test isapprox(test_breusch_godfrey(m100; lags=2).statistic,
+                       test_breusch_godfrey(m; lags=2).statistic; rtol = 1e-10)
     end
 end

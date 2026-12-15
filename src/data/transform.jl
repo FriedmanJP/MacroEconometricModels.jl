@@ -28,7 +28,9 @@ FRED transformation codes (tcodes 1–7) for MacroEconometricModels.jl.
 Apply FRED transformation code to a univariate series, preserving floating-point
 element type `T` (non-float real vectors are promoted to `Float64`).
 
-Codes 4–7 require strictly positive data (throwing [`DataValidationError`](@ref) otherwise).
+Codes 4–6 require strictly positive data and code 7 requires non-zero lagged values
+(`x_{t-1} ≠ 0`, allowing negative or sign-changing values as in FRED-MD `NONBORRES`);
+violations throw [`DataValidationError`](@ref).
 The output vector is shorter than the input for difference-based codes:
 - tcode 1, 4: same length (levels / log levels)
 - tcode 2, 5: length T-1
@@ -44,9 +46,13 @@ function apply_tcode(y::AbstractVector{T}, tcode::Int) where {T<:AbstractFloat}
     1 <= tcode <= 7 || throw(ArgumentError("tcode must be in 1:7, got $tcode"))
     x = Vector{T}(y)
 
-    if tcode >= 4
+    if tcode in (4, 5, 6)
         any(v -> v <= zero(T), x) && throw(DataValidationError(
             "tcode $tcode requires strictly positive data"))
+    elseif tcode == 7
+        length(x) < 2 && return T[]
+        any(iszero, @view(x[1:end-1])) && throw(DataValidationError(
+            "tcode 7 requires non-zero lagged values (division by zero at x_{t-1} == 0)"))
     end
 
     if tcode == 1
@@ -61,7 +67,7 @@ function apply_tcode(y::AbstractVector{T}, tcode::Int) where {T<:AbstractFloat}
         return diff(log.(x))
     elseif tcode == 6
         return diff(diff(log.(x)))
-    else  # tcode == 7
+    else  # tcode == 7: Δ(x_t / x_{t-1} - 1); valid for negative/sign-changing x_t
         pct = x[2:end] ./ x[1:end-1] .- one(T)
         return diff(pct)
     end
@@ -79,6 +85,8 @@ function _apply_tcode_ts(d::TimeSeriesData{T}, tcodes::Vector{Int}) where {T}
     n = d.n_vars
     length(tcodes) != n && throw(ArgumentError(
         "tcodes length ($(length(tcodes))) must match n_vars ($n)"))
+    all(tc -> 1 <= tc <= 7, tcodes) || throw(ArgumentError(
+        "All tcodes must be in 1:7, got $tcodes"))
 
     # Compute the number of rows lost per tcode (#588: tcode 4 = log levels, no row loss)
     function _rows_lost(tc::Int)
@@ -210,28 +218,45 @@ function apply_tcode(d::PanelData{T}, tcodes::Vector{Int}) where {T}
     n = d.n_vars
     length(tcodes) != n && throw(ArgumentError(
         "tcodes length ($(length(tcodes))) must match n_vars ($n)"))
+    all(tc -> 1 <= tc <= 7, tcodes) || throw(ArgumentError(
+        "All tcodes must be in 1:7, got $tcodes"))
 
-    # Transform each group independently
-    group_datas = Vector{TimeSeriesData{T}}(undef, d.n_groups)
+    # Resolve effective tcodes uniformly across ALL entities before transforming any
+    # group so a panel column NEVER mixes log-diffs (tcode 5/6) with level-diffs
+    # (tcode 2) across groups, and balanced panels stay balanced under fallback.
+    effective_tcodes = copy(tcodes)
     fallback_labels = String[]
-    for g in 1:d.n_groups
-        gd = group_data(d, g)
-        gd_t, fb = _apply_tcode_ts(gd, tcodes)
-        group_datas[g] = gd_t
-        for lbl in fb
-            lbl in fallback_labels || push!(fallback_labels, lbl)
+    for j in 1:n
+        tc = tcodes[j]
+        needs_fallback = false
+        if tc in (4, 5, 6)
+            needs_fallback = any(v -> v <= zero(T), @view(d.data[:, j]))
+        elseif tc == 7
+            for g in 1:d.n_groups
+                gidx = findall(==(g), d.group_id)
+                if length(gidx) >= 2 && any(i -> iszero(d.data[i, j]), @view(gidx[1:end-1]))
+                    needs_fallback = true
+                    break
+                end
+            end
+        end
+        if needs_fallback
+            push!(fallback_labels, "'$(d.varnames[j])' (tcode=$tc)")
+            effective_tcodes[j] = 2
         end
     end
     if !isempty(fallback_labels)
-        @warn "apply_tcode: non-positive values in $(join(fallback_labels, ", ")) — " *
-              "falling back to tcode 2 (first difference)."
+        @warn "apply_tcode: non-positive or zero values in $(join(fallback_labels, ", ")) — " *
+              "falling back uniformly to tcode 2 (first difference) across all groups."
     end
 
-    # Track effective tcodes (if any group fell back for column j, record 2)
-    effective_tcodes = Int[
-        any(gd -> gd.tcode[j] != tcodes[j], group_datas) ? 2 : tcodes[j]
-        for j in 1:n
-    ]
+    # Transform each group with the exact same effective_tcodes
+    group_datas = Vector{TimeSeriesData{T}}(undef, d.n_groups)
+    for g in 1:d.n_groups
+        gd = group_data(d, g)
+        gd_t, _ = _apply_tcode_ts(gd, effective_tcodes)
+        group_datas[g] = gd_t
+    end
 
     # Reassemble into PanelData preserving element type T and time_labels
     total_rows = sum(nobs(gd) for gd in group_datas)
@@ -254,8 +279,7 @@ function apply_tcode(d::PanelData{T}, tcodes::Vector{Int}) where {T}
         row += nr
     end
 
-    obs_per_group = [nobs(gd) for gd in group_datas]
-    balanced = all(==(obs_per_group[1]), obs_per_group)
+    balanced = _panel_is_balanced(new_group_id, new_time_id, d.n_groups)
 
     new_cohort_id = if d.cohort_id !== nothing
         group_cohort = Dict{Int, Int}()
@@ -364,7 +388,9 @@ function inverse_tcode(y::AbstractVector{T}, tcode::Int;
     elseif tcode == 5
         x_prev === nothing && throw(ArgumentError("x_prev required for inverse tcode 5"))
         length(x_prev) < 1 && throw(ArgumentError("x_prev must have at least 1 value"))
-        log_prev = log(T(x_prev[end]))
+        xp0 = T(x_prev[end])
+        xp0 <= zero(T) && throw(DataValidationError("x_prev must be strictly positive for inverse tcode 5"))
+        log_prev = log(xp0)
         out = Vector{T}(undef, n)
         for i in 1:n
             log_prev = log_prev + z[i]
@@ -374,8 +400,12 @@ function inverse_tcode(y::AbstractVector{T}, tcode::Int;
     elseif tcode == 6
         x_prev === nothing && throw(ArgumentError("x_prev required for inverse tcode 6"))
         length(x_prev) < 2 && throw(ArgumentError("x_prev must have at least 2 values"))
-        lx0 = log(T(x_prev[end-1]))
-        lx1 = log(T(x_prev[end]))
+        xp0 = T(x_prev[end-1])
+        xp1 = T(x_prev[end])
+        (xp0 <= zero(T) || xp1 <= zero(T)) &&
+            throw(DataValidationError("x_prev must be strictly positive for inverse tcode 6"))
+        lx0 = log(xp0)
+        lx1 = log(xp1)
         dlog_prev = lx1 - lx0
         out = Vector{T}(undef, n)
         log_prev = lx1
@@ -390,6 +420,7 @@ function inverse_tcode(y::AbstractVector{T}, tcode::Int;
         length(x_prev) < 2 && throw(ArgumentError("x_prev must have at least 2 values"))
         xm2 = T(x_prev[end-1])
         xm1 = T(x_prev[end])
+        iszero(xm2) && throw(DataValidationError("x_prev[end-1] must be non-zero for inverse tcode 7"))
         pct_prev = xm1 / xm2 - one(T)
         out = Vector{T}(undef, n)
         prev_x = xm1
