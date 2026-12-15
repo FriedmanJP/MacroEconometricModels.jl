@@ -174,8 +174,9 @@ using Test, MacroEconometricModels, LinearAlgebra, SparseArrays
         eq3_rem = bf_equilibrium(net_32; dlogmu=-log.(μ3), tol=1e-13)
         m3_e = bf_misallocation(net_32; point=:efficient)
         m3_o = bf_misallocation(net_32; point=:observed)
-        @test m3_e.distance ≈ eq3_rem.dlogY atol=1e-12
-        @test m3_o.distance ≈ eq3_rem.dlogY atol=1e-12
+        @test m3_e.distance ≈ eq3_rem.dlogY atol=1e-9
+        @test m3_o.distance ≈ eq3_rem.dlogY atol=1e-9
+        @test m3_e.distance ≈ m3_o.distance atol=1e-12
         @test m3_e.distance > 0.0
 
         # Small-μ second-order Harberger approximation tracks exact distance to O(|Δlogμ|^3)

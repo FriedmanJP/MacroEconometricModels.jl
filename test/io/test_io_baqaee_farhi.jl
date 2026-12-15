@@ -203,10 +203,14 @@ using Test, MacroEconometricModels, LinearAlgebra, SparseArrays
         @test sum(ov) ≈ 1.0 atol=1e-12
         @test ov[1] ≈ 1.0 atol=1e-12
 
-        # High elasticity large shock converges cleanly without NaN
-        net_hi = production_network(io_wiot; theta=10.0, sigma=5.0)
-        eq_hi = bf_equilibrium(net_hi; dlogA=[-2.0, 1.0])
+        # High-elasticity large feasible shocks converge cleanly without overflow/NaN
+        # (Note: at θ=50, dlogA=[-20,-2], naive exp((1-θ)*log_p) underflows/overflows!)
+        net_hi = production_network(io_wiot; theta=50.0, sigma=5.0)
+        eq_hi = bf_equilibrium(net_hi; dlogA=[-20.0, -2.0])
         @test eq_hi.converged && isfinite(eq_hi.dlogY) && all(eq_hi.p .> 0)
+        net_hi2 = production_network(io_wiot; theta=10.0, sigma=5.0)
+        eq_hi2 = bf_equilibrium(net_hi2; dlogA=[-2.0, 0.2])
+        @test eq_hi2.converged && isfinite(eq_hi2.dlogY) && all(eq_hi2.p .> 0)
 
         # method=:fixedpoint agrees with :newton; zero shock = 0; max_iter=1 warns
         net_fp = production_network(io_wiot; theta=0.5, sigma=0.9)
