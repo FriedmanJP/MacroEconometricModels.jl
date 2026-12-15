@@ -555,7 +555,12 @@ StatsAPI.coefnames(m::FIEGARCHModel) = vcat(["mu", "omega"], ["theta$i" for i in
                                             ["beta$i" for i in eachindex(m.beta)], ["d"])
 StatsAPI.coefnames(::CGARCHModel) = ["mu", "omega", "rho", "phi", "alpha", "beta"]
 StatsAPI.coefnames(::GARCHMIDASModel) = ["mu", "alpha", "beta", "m_const", "theta", "w"]
-StatsAPI.coefnames(::SVModel) = ["mu", "phi", "sigma_eta"]
+function StatsAPI.coefnames(m::SVModel)
+    names = String["mu", "phi", "sigma_eta"]
+    m.leverage && !isempty(m.rho_post) && push!(names, "rho")
+    m.dist === :student_t && !isempty(m.nu_post) && push!(names, "nu")
+    return names
+end
 StatsAPI.coefnames(m::MGARCHModel) = _safe_labels(m.param_names, length(m.params), "param")
 
 function StatsAPI.coefnames(m::ThresholdModel)

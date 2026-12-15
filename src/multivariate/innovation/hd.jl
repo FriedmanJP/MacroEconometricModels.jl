@@ -494,7 +494,7 @@ function historical_decomposition(slp::StructuralLP{T}, T_hd::Int=effective_nobs
     # Initial conditions
     initial_conditions = _compute_initial_conditions(actual, contributions)
 
-    snames = isnothing(shock_names) ? slp.var_model.varnames : shock_names
+    snames = isnothing(shock_names) ? slp.irf.shocks : shock_names
     vm = slp.var_model
     hd_dates = (vm.dates !== nothing && length(vm.dates) >= vm.p + T_hd) ?
         copy(vm.dates[(vm.p + 1):(vm.p + T_hd)]) : nothing

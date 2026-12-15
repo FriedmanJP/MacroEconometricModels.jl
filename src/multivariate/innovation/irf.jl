@@ -915,10 +915,11 @@ function _slice_lp_irf(res::LPImpulseResponse{T}, horizon::Int) where {T<:Abstra
         "horizon must be in 0:$(res.horizon), got $horizon"))
     horizon == res.horizon && return res
     idx = 1:(horizon + 1)
+    cross_cov = res._cross_cov === nothing ? nothing : [S[idx, idx] for S in res._cross_cov]
     LPImpulseResponse{T}(
         res.values[idx, :], res.ci_lower[idx, :], res.ci_upper[idx, :],
         res.se[idx, :], horizon, copy(res.response_vars), res.shock_var,
-        res.cov_type, res.conf_level,
+        res.cov_type, res.conf_level, cross_cov,
     )
 end
 
@@ -974,11 +975,16 @@ function irf(model::LPModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
 
     response_names = model.varnames[model.response_vars]
     shock_name = model.varnames[model.shock_var]
-    cov_type_sym = model.cov_estimator isa NeweyWestEstimator ? :newey_west : :white
+    cov_type_sym = _cov_estimator_symbol(model.cov_estimator)
+    ctrl = _lp_control_vars(model)
+    cross_cov = [_lp_shock_irf_covariance(model.Y, model.shock_var, model.horizon,
+                                          model.lags, model.response_vars,
+                                          model.cov_estimator, j; control_vars=ctrl)
+                 for j in 1:length(model.response_vars)]
 
     LPImpulseResponse{T}(irf_data.values, ci_lower, ci_upper,
                          irf_data.se, model.horizon, response_names, shock_name,
-                         cov_type_sym, T(conf_level))
+                         cov_type_sym, T(conf_level), cross_cov)
 end
 
 function irf(model::LPModel{T}, horizon::Int; kwargs...) where {T<:AbstractFloat}
@@ -1005,20 +1011,25 @@ function _lp_irf_bootstrap_bands(model::LPModel{T}, conf_level::T, reps::Int,
     ci_upper = Matrix{T}(undef, H + 1, nr)
     alpha = (1 - conf_level) / 2
 
+    ctrl = _lp_control_vars(model)
     for h in 0:H
         _, X_h, _ = construct_lp_matrices(model.Y, model.shock_var, h, model.lags;
-                                          response_vars=model.response_vars)
+                                          response_vars=model.response_vars,
+                                          control_vars=ctrl)
         B_h = model.B[h+1]
         U_h = model.residuals[h+1]
         fitted = X_h * B_h
-        XtX_inv = robust_inv(X_h' * X_h)
+        XtX_inv = _equilibrated_gram_inv(X_h' * X_h)
+        eff_bl = block_length > 0 ? block_length : max(_default_block_length(size(U_h, 1)), h + 1)
         draws = zeros(T, reps, nr)
         seeds = rand(rng, UInt64, reps)
-        let X_h = X_h, U_h = U_h, fitted = fitted, XtX_inv = XtX_inv, draws = draws, seeds = seeds
+        let X_h = X_h, U_h = U_h, fitted = fitted, XtX_inv = XtX_inv, draws = draws, seeds = seeds, eff_bl = eff_bl, h = h
             _parallel_for(reps; greedy=true) do r
                 local_rng = Random.Xoshiro(seeds[r])
-                U_star = _resample_residuals(U_h, scheme, local_rng;
-                                             block_length=block_length, wild_dist=wild_dist)
+                U_star = scheme === :wild ?
+                    _lp_block_wild_resample(U_h, h, eff_bl, wild_dist, local_rng) :
+                    _resample_residuals(U_h, scheme, local_rng;
+                                        block_length=eff_bl, wild_dist=wild_dist)
                 B_star = XtX_inv * (X_h' * (fitted + U_star))
                 @inbounds for j in 1:nr
                     draws[r, j] = B_star[2, j]     # row 2 is the shock coefficient
@@ -1045,7 +1056,7 @@ Compute cumulative impulse response: Σₛ₌₀ʰ β_s.
 """
 function cumulative_irf(irf::LPImpulseResponse{T}) where {T<:AbstractFloat}
     cum_values = cumsum(irf.values, dims=1)
-    cum_se = sqrt.(cumsum(irf.se.^2, dims=1))
+    cum_se = _cumulative_lp_se(irf)
 
     z = T(quantile(Normal(), 1 - (1 - irf.conf_level) / 2))
     cum_ci_lower = cum_values .- z .* cum_se
