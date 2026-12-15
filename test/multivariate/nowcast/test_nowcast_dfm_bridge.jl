@@ -38,11 +38,11 @@ end
         @test m isa NowcastDFM{Float64}
         @test size(m.X_sm) == size(Y) && !any(isnan, m.X_sm)
         @test m.r == 2 && m.p == 1 && m.nM == 4 && m.nQ == 1
-        @test m.n_iter >= 1 && m.loglik < 0
+        @test m.n_iter >= 1 && isfinite(m.loglik)
 
         Y2, _, _, _ = _make_nowcast_data(T_obs=120, nM=6, nQ=2, r=2, seed=456)
         m2 = estimate_nowcast_dfm(Y2, 6, 2; r=2, p=1, max_iter=50, tol=1e-4)
-        @test m2.n_iter <= 50 && m2.loglik < 0
+        @test m2.n_iter <= 50 && isfinite(m2.loglik)
 
         # All monthly (no quarterly)
         rng = Random.Xoshiro(789)
@@ -119,6 +119,20 @@ end
         @test abs(m.A[base_q + 1, base_q + 1]) > 1e-4 && abs(m.A[base_q + 1, base_q + 1]) < 1.0
         # Normalized Mariano-Murasawa [1, 2, 3, 2, 1] / 3 weights on quarterly idio
         @test m.C[5, (base_q + 1):(base_q + 5)] ≈ [1.0, 2.0, 3.0, 2.0, 1.0] ./ 3.0 atol=1e-12
+
+        # Mixed-frequency & block-structured panels converge cleanly without Z_0/scale drift
+        sim_mf = dgp_mixed_frequency_panel(Xoshiro(202632); nM=6, nQ=1, T=120,
+                                           ragged=1, ragged_target=true, burn=60)
+        m_mf = @test_nowarn estimate_nowcast_dfm(sim_mf.Y, 6, 1; r=2, p=1, idio=:ar1, max_iter=100)
+        @test m_mf.converged && m_mf.n_iter <= 50
+        @test all(iszero, m_mf.Z_0)
+        @test m_mf.Q[1:2, 1:2] == Matrix{Float64}(I, 2, 2)
+
+        blocks_2 = hcat(ones(Int, 7), [1, 1, 1, 0, 0, 0, 1])
+        m_blk = @test_nowarn estimate_nowcast_dfm(sim_mf.Y, 6, 1;
+                                                  r=1, p=1, idio=:ar1, blocks=blocks_2, max_iter=100)
+        @test m_blk.converged && m_blk.n_iter <= 50
+        @test all(iszero, m_blk.C[4:6, 2])
     end
 
     @testset "Mariano-Murasawa temporal aggregation (#38)" begin

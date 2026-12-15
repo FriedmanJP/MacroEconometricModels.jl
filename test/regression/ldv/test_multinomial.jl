@@ -532,6 +532,29 @@ using LinearAlgebra, Statistics, Random, Distributions
         mv = estimate_mlogit(yv, Xv; varnames=["const", "x1"])
         ht_v = test_hausman_iia(mv; omit_category=3)
         @test ht_v.pvalue < 0.05
+
+        # 4. Pillar 2: Covariate scale invariance & zero-warning equilibrated generalized Wald
+        S_cov = Diagonal([1.0, 20.0, 0.05])
+        X3_sc = X3 * S_cov
+        m3_sc = estimate_mlogit(y3, X3_sc; varnames=["const", "x1_big", "x2_small"])
+        ht_base = @test_nowarn test_hausman_iia(m3; omit_category=2)
+        ht_sc   = @test_nowarn test_hausman_iia(m3_sc; omit_category=2)
+        @test ht_sc.df == ht_base.df == 3
+        @test ht_sc.statistic ≈ ht_base.statistic rtol = 1e-4
+        @test ht_sc.pvalue ≈ ht_base.pvalue atol = 1e-4
+
+        # 5. Pillar 3: Rank-deficient cluster SUEST covariance (G=3 clusters < n_params=6)
+        # yields exact rank-adjusted df <= G < n_params without near-singular warnings
+        rng = Xoshiro(11051)
+        beta4 = [0.2 -0.3 0.1; 0.7 -0.4 0.5; -0.3 0.6 -0.2]
+        y4, X4 = generate_mlogit_data(rng, 900, beta4)
+        cl_few = repeat(1:3, inner=300)
+        m4_cl = estimate_mlogit(y4, X4; cov_type=:cluster, clusters=cl_few,
+                                varnames=["const", "x1", "x2"])
+        ht_rd = @test_nowarn test_hausman_iia(m4_cl; omit_category=4, clusters=cl_few)
+        @test 1 <= ht_rd.df <= 3 && ht_rd.df < 6   # rank(V_suest) <= G = 3 < full K*(J_new-1) = 6
+        @test isfinite(ht_rd.statistic) && ht_rd.statistic >= 0.0
+        @test 0.0 <= ht_rd.pvalue <= 1.0
     end
 
     # =========================================================================

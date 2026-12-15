@@ -934,10 +934,47 @@ function test_hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int,
         V_use = T(0.5) .* (V_suest .+ V_suest')
     end
 
-    V_use_inv = Matrix{T}(robust_inv(Hermitian(V_use)))
-    stat = max(dot(d, V_use_inv * d), zero(T))
-    df_val = n_params
-    pval = T(ccdf(Chisq(df_val), stat))
+    # Symmetrically equilibrated eigendecomposition generalized inverse:
+    # eliminates unit-scale conditioning artifacts and yields exact rank-adjusted df
+    # when V_use is genuinely rank-deficient (Hausman-McFadden / Weesie generalized Wald).
+    d_scale = Vector{T}(undef, n_params)
+    active = fill(false, n_params)
+    @inbounds for i in 1:n_params
+        v_ii = V_use[i, i]
+        if isfinite(v_ii) && v_ii > zero(T)
+            d_scale[i] = one(T) / sqrt(v_ii)
+            active[i] = true
+        else
+            d_scale[i] = zero(T)
+        end
+    end
+    idx_act = findall(active)
+    if isempty(idx_act)
+        stat = zero(T)
+        df_val = 0
+        pval = one(T)
+    else
+        ds = d_scale[idx_act]
+        V_eq = (ds .* V_use[idx_act, idx_act]) .* ds'
+        V_eq = T(0.5) .* (V_eq .+ V_eq')
+        eig_v = eigen(Symmetric(V_eq))
+        lmax = maximum(eig_v.values)
+        tol_v = eps(T)^(T(3) / T(4)) * max(lmax, one(T))
+        d_eq = ds .* d[idx_act]
+        stat_acc = zero(T)
+        df_eff = 0
+        @inbounds for k in eachindex(eig_v.values)
+            lk = eig_v.values[k]
+            if lk > tol_v
+                proj = dot(@view(eig_v.vectors[:, k]), d_eq)
+                stat_acc += (proj * proj) / lk
+                df_eff += 1
+            end
+        end
+        stat = max(stat_acc, zero(T))
+        df_val = df_eff
+        pval = df_val > 0 ? T(ccdf(Chisq(df_val), stat)) : one(T)
+    end
 
     HausmanIIAResult{T}(stat, pval, df_val, m.categories[omit_category])
 end

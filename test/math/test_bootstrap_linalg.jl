@@ -65,6 +65,27 @@ const _MEM_BL = MacroEconometricModels
         C = [1.0 2.0; 2.0 4.0]
         @test all(isfinite, _MEM_BL.robust_inv(C; silent=true))
         @test _MEM_BL.robust_inv(C; silent=true) ≈ [0.04 0.08; 0.08 0.16]
+
+        # (5) Pure unit-scale mismatch (raw κ > 1e12, equilibrated κ < 10) ⇒ exact equilibrated
+        # inverse with zero warning and wrapper preservation (Symmetric/Hermitian)
+        A0 = [2.0 0.7 -0.4; 0.7 1.8 0.3; -0.4 0.3 1.5]
+        D = Diagonal([1e-3, 1.0, 1e3])
+        A_sc = D * A0 * D
+        A_sc_inv_exact = inv(D) * inv(A0) * inv(D)
+        Ai_gen = @test_nowarn _MEM_BL.robust_inv(A_sc)
+        @test Ai_gen ≈ A_sc_inv_exact rtol = 1e-10
+        @test A_sc * Ai_gen ≈ I(3) atol = 1e-10
+
+        Ai_sym = @test_nowarn _MEM_BL.robust_inv(Symmetric(A_sc))
+        @test Ai_sym isa Symmetric
+        @test Matrix(Ai_sym) ≈ A_sc_inv_exact rtol = 1e-10
+
+        Ai_herm = @test_nowarn _MEM_BL.robust_inv(Hermitian(A_sc))
+        @test Ai_herm isa Hermitian
+        @test Matrix(Ai_herm) ≈ A_sc_inv_exact rtol = 1e-10
+
+        # Genuine collinearity still warns even after equilibration
+        @test_logs (:warn, r"near-singular") _MEM_BL.robust_inv(B)
     end
 
     # ==========================================================================
