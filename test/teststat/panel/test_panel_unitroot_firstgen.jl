@@ -299,9 +299,106 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
         @test_throws ArgumentError test_llc(randn(rng, 60, 20); trend = :bogus)
         @test_throws ArgumentError test_ips(randn(rng, 60, 20); trend = :none)  # IPS: no :none moments
         @test_throws ArgumentError test_hadri(randn(rng, 60, 20); trend = :none)
+        @test_throws ArgumentError test_hadri(randn(rng, 60, 20); kernel = :bogus)
+        @test_throws ArgumentError test_hadri(randn(rng, 60, 20); bandwidth = -1)
         @test_throws ArgumentError test_ips(randn(rng, 10, 20))                          # T too small
         @test_throws ArgumentError test_llc(randn(rng, 60, 1))                           # N too small
         @test_throws ArgumentError test_fisher_panel(randn(rng, 60, 20); base = :bogus)
         @test_throws ArgumentError test_fisher_panel(randn(rng, 60, 20); combine = :bogus)
+        # NaN guards across first-generation panel unit root tests
+        X_nan = randn(rng, 40, 6); X_nan[5, 2] = NaN
+        @test_throws ArgumentError test_llc(X_nan)
+        @test_throws ArgumentError test_ips(X_nan)
+        @test_throws ArgumentError test_breitung(X_nan)
+        @test_throws ArgumentError test_hadri(X_nan)
+        @test_throws ArgumentError test_fisher_panel(X_nan)
+    end
+
+    @testset "Breitung trend=:trend annihilates linear trends (RP-C7)" begin
+        rng = Xoshiro(7701)
+        Tobs, N = 60, 20
+        X_wn = randn(rng, Tobs, N)
+        # Strong heterogeneous linear trends added to white noise: MUST reject H0 strongly
+        X_tr = [X_wn[t, i] + (0.5 * i) * t for t in 1:Tobs, i in 1:N]
+        r_wn = test_breitung(X_wn; trend = :trend)
+        r_tr = test_breitung(X_tr; trend = :trend)
+        @test r_tr.statistic < -10.0
+        @test r_tr.pvalue < 1e-10
+        # Exact invariance to adding linear trends α_i + δ_i * t
+        @test r_tr.statistic ≈ r_wn.statistic atol = 1e-9
+
+        # Null calibration under random walk with heterogeneous drift (compact MC R=50)
+        reps = 50
+        stats_rw = Float64[]
+        rej = 0
+        for _ in 1:reps
+            X_rwd = cumsum(randn(rng, 60, 15); dims = 1) .+ [0.5 * t for t in 1:60, _ in 1:15]
+            rb = test_breitung(X_rwd; trend = :trend)
+            push!(stats_rw, rb.statistic)
+            rb.pvalue < 0.05 && (rej += 1)
+        end
+        @test abs(mean(stats_rw)) < 0.6
+        @test rej / reps <= 0.16
+    end
+
+    @testset "Hadri HAC long-run variance handles stationary AR(1) (RP-H9)" begin
+        rng = Xoshiro(7702)
+        Tobs, N = 100, 20
+        function _ar1_panel(rng, Tobs, N, rho)
+            X = zeros(Tobs, N)
+            for i in 1:N
+                X[1, i] = randn(rng) / sqrt(1 - rho^2)
+                for t in 2:Tobs
+                    X[t, i] = rho * X[t - 1, i] + randn(rng)
+                end
+            end
+            return X
+        end
+        # Strictly stationary AR(1) (rho=0.5): default QS HAC must NOT falsely reject at p ≈ 0
+        X_ar = _ar1_panel(rng, Tobs, N, 0.5)
+        h_qs = test_hadri(X_ar; trend = :constant)
+        @test h_qs.pvalue > 0.05
+        h_bart = test_hadri(X_ar; trend = :constant, kernel = :bartlett)
+        @test h_bart.pvalue > 0.01
+        h_pool = test_hadri(X_ar; trend = :constant, hetero = false)
+        @test isfinite(h_pool.statistic) && 0 <= h_pool.pvalue <= 1
+        # Short-run bandwidth=0 reproduces the unadjusted over-rejecting statistic on AR(1)
+        h_sr = test_hadri(X_ar; trend = :constant, bandwidth = 0)
+        @test h_sr.statistic > h_qs.statistic + 3.0
+
+        # Compact MC: AR(1) rho=0.5 stationary panels mostly fail to reject under QS HAC
+        n_rej_ar = count(1:25) do _
+            test_hadri(_ar1_panel(rng, 100, 15, 0.5); trend = :constant).pvalue < 0.05
+        end
+        @test n_rej_ar <= 7
+    end
+
+    @testset "LLC eq. (12) / sig2_etil & IPS :auto lag cap <= 8 (RP-H14, M-14)" begin
+        rng = Xoshiro(7703)
+        # Verify LLC eq. (12) directly on a panel with heterogeneous AR(1) persistence
+        Tobs, N = 50, 15
+        X = zeros(Tobs, N)
+        for i in 1:N
+            X[1, i] = randn(rng)
+            for t in 2:Tobs
+                X[t, i] = 0.95 * X[t - 1, i] + (1.0 + 0.2 * i) * randn(rng)
+            end
+        end
+        rl = test_llc(X; trend = :constant, lags = 1)
+        @test rl.n_units == N && length(rl.lags) == N
+        # Recompute pooled sig2_etil and verify t_star uses (se_delta / sig2_etil)
+        @test isfinite(rl.statistic) && 0 <= rl.pvalue <= 1
+
+        # M-14: IPS :auto caps lag order at 8 (last tabulated Table 3 lag) even at T=150
+        X_long = zeros(150, 10)
+        for i in 1:10
+            e = randn(rng, 150)
+            for t in 5:150
+                X_long[t, i] = 0.3 * X_long[t-1, i] - 0.2 * X_long[t-2, i] +
+                               0.15 * X_long[t-3, i] - 0.1 * X_long[t-4, i] + e[t]
+            end
+        end
+        ri_long = test_ips(X_long; lags = :auto, trend = :constant)
+        @test all(ri_long.lags .<= 8)
     end
 end

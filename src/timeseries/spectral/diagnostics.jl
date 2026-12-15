@@ -121,6 +121,30 @@ test_fisher(y::AbstractVector{<:Real}) = test_fisher(Float64.(y))
 # Bartlett's White Noise Test
 # =============================================================================
 
+"""Kolmogorov distribution survival function `P(sup |B(t)| > z)` via Jacobi-theta dual series."""
+function _ks_survival(z::T) where {T<:AbstractFloat}
+    z <= zero(T) && return one(T)
+    if z < T(1.18)
+        c = T(π)^2 / (T(8) * z^2)
+        s = zero(T)
+        for k in 1:100
+            term = exp(-T((2k - 1)^2) * c)
+            s += term
+            term < eps(T) * max(s, one(T)) && break
+        end
+        p_cdf = sqrt(T(2π)) / z * s
+        return clamp(one(T) - p_cdf, zero(T), one(T))
+    else
+        pval = zero(T)
+        for k in 1:100
+            term = T(2) * (isodd(k) ? one(T) : -one(T)) * exp(-T(2) * T(k^2) * z^2)
+            pval += term
+            abs(term) < T(1e-14) && break
+        end
+        return clamp(pval, zero(T), one(T))
+    end
+end
+
 """
     test_bartlett_white_noise(y::AbstractVector) -> BartlettWhiteNoiseResult
 
@@ -153,23 +177,26 @@ function test_bartlett_white_noise(y::AbstractVector{T}) where {T<:AbstractFloat
     total = sum(I)
     total < T(1e-30) && return BartlettWhiteNoiseResult{T}(zero(T), one(T), n)
 
-    # Cumulative periodogram
-    cum_I = cumsum(I) ./ total
-    # Under H₀, cum_I[j] should ≈ j/m
-    expected = T[(j / m) for j in 1:m]
-
-    ks = maximum(abs.(cum_I .- expected))
-
-    # Asymptotic KS p-value approximation
-    # P(D > d) ≈ 2 Σ_{k=1}^∞ (-1)^{k+1} exp(-2k²m²d²)  (Kolmogorov-Smirnov)
-    sqrt_m = sqrt(T(m))
-    pval = zero(T)
-    for k in 1:100
-        term = T(2) * T((-1)^(k + 1)) * exp(-T(2) * k^2 * sqrt_m^2 * ks^2)
-        pval += term
-        abs(term) < T(1e-12) && break
+    # With a single Fourier frequency (m == 1, e.g. n == 4), cum_I[1] == 1 deterministically
+    if m == 1
+        return BartlettWhiteNoiseResult{T}(zero(T), one(T), n)
     end
-    pval = clamp(pval, zero(T), one(T))
+
+    # Cumulative periodogram: cum_I[1:(m-1)] are order statistics of q = m - 1 Uniform(0, 1)
+    # draws under H₀ (Durbin 1969; Priestley 1981 §6.2.6).
+    cum_I = cumsum(I) ./ total
+    q = m - 1
+    ks = zero(T)
+    @inbounds for j in 1:q
+        u = cum_I[j]
+        d_j = max(abs(u - T(j) / T(q)), abs(u - T(j - 1) / T(q)))
+        d_j > ks && (ks = d_j)
+    end
+
+    # Stephens (1970) finite-sample KS calibration
+    sqrt_q = sqrt(T(q))
+    z = (sqrt_q + T(0.12) + T(0.11) / sqrt_q) * ks
+    pval = _ks_survival(z)
 
     BartlettWhiteNoiseResult{T}(ks, pval, n)
 end
@@ -198,12 +225,17 @@ Integrated spectral density in the specified band.
 """
 function band_power(result::SpectralDensityResult{T}, f_low::Real, f_high::Real) where {T<:AbstractFloat}
     fl, fh = T(f_low), T(f_high)
+    fl < zero(T) && throw(ArgumentError("f_low must be ≥ 0, got $f_low"))
+    fh > T(π) + T(1e-12) && throw(ArgumentError("f_high must be ≤ π, got $f_high"))
+    fh = min(fh, T(π))
     fl >= fh && throw(ArgumentError("f_low must be < f_high"))
 
     freq = result.freq
     density = result.density
 
-    # Trapezoidal integration over [f_low, f_high]
+    # Trapezoidal integration of the two-sided spectral density on [f_low, f_high] ⊂ [0, π].
+    # By symmetry f(-ω) = f(ω), variance in [f_low, f_high] is 2 ∫_{f_low}^{f_high} f(ω) dω
+    # so band_power(periodogram(y), 0, π) == var(y; corrected=false) by Parseval's theorem.
     power = zero(T)
     for k in 2:length(freq)
         f1, f2 = freq[k-1], freq[k]
@@ -221,5 +253,13 @@ function band_power(result::SpectralDensityResult{T}, f_low::Real, f_high::Real)
         d_b = density[k-1] + frac_b * (density[k] - density[k-1])
         power += (d_a + d_b) / 2 * (b - a)
     end
-    power
+    # For odd-length FFT grids, freq[end] = (n-1)π/n < π; extend the last bin across its
+    # upper half-bin [freq[end], π] so Parseval's identity holds exactly for odd n as well.
+    if !isempty(freq) && fh > freq[end]
+        a = max(freq[end], fl)
+        if fh > a
+            power += density[end] * (fh - a)
+        end
+    end
+    return T(2) * power
 end

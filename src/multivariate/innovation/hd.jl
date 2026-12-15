@@ -189,14 +189,78 @@ function _compute_initial_conditions(actual::Matrix{T},
     initial
 end
 
-"""Per-Q historical decomposition: contributions, initial conditions, and structural shocks."""
+"""
+Compute initial conditions independently via the VAR(p) deterministic companion recursion:
+  `y_t^{init} = c + Σ_{ℓ=1}^p A_ℓ y_{t-ℓ}^{init}` for `t = 1, …, T_eff`,
+seeded from pre-sample lags `model.Y[1:p, :]` (with zero structural shocks).
+
+Because `y_t^{init}` is propagated forward purely from initial lags and deterministic terms
+rather than subtracted from `actual - contributions`, `verify_decomposition(hd)` genuinely
+tests the structural moving-average identity `actual ≈ initial_conditions + Σ_j contributions`.
+"""
+function _compute_initial_conditions_companion(model::VARModel{T}) where {T<:AbstractFloat}
+    p, n = model.p, nvars(model)
+    T_obs = size(model.Y, 1)
+    T_eff = T_obs - p
+    A = extract_ar_coefficients(model.B, n, p)
+    intercept = @view model.B[1, :]
+
+    # Propagate any deterministic exogenous driver absent from B (e.g., Case 4/5 VECM linear trend
+    # preserved in `to_var(vecm).U`); identically zero for OLS/BVAR/Cases 1-3 VARModel.
+    has_exog_det = false
+    exog_det = nothing
+    if !isempty(model.U) && size(model.U, 1) == T_eff
+        Y_eff, X = construct_var_matrices(model.Y, p)
+        diff_u = (Y_eff - X * model.B) .- model.U
+        if maximum(abs, diff_u) > T(1e-12) * max(one(T), maximum(abs, Y_eff))
+            has_exog_det = true
+            exog_det = diff_u
+        end
+    end
+
+    Y_det = zeros(T, T_obs, n)
+    @inbounds Y_det[1:p, :] = @view model.Y[1:p, :]
+    @inbounds for t in (p + 1):T_obs
+        for i in 1:n
+            Y_det[t, i] = intercept[i]
+        end
+        for l in 1:p
+            Al = A[l]
+            for i in 1:n
+                acc = zero(T)
+                for j in 1:n
+                    acc += Al[i, j] * Y_det[t - l, j]
+                end
+                Y_det[t, i] += acc
+            end
+        end
+        if has_exog_det
+            for i in 1:n
+                Y_det[t, i] += exog_det[t - p, i]
+            end
+        end
+    end
+    return Y_det[(p + 1):T_obs, :]
+end
+
+"""
+Per-Q historical decomposition computed over the full effective sample `1:T_eff`
+(using all MA lags `0:(T_eff-1)` and independent companion-recursion initial conditions)
+and sliced to the final `min(horizon, T_eff)` periods when `horizon < T_eff`.
+"""
 function _hd_from_Q(model::VARModel{T}, Q::AbstractMatrix{T}, horizon::Int,
                     actual::Matrix{T}) where {T<:AbstractFloat}
-    shocks = structural_shocks(model, Q)
-    Theta = _compute_structural_ma_coefficients(model, Q, horizon)
-    contributions = _compute_hd_contributions(shocks, Theta)
-    initial_conditions = _compute_initial_conditions(actual, contributions)
-    contributions, initial_conditions, shocks
+    T_eff = size(actual, 1)
+    T_out = min(horizon, T_eff)
+    shocks_full = structural_shocks(model, Q)
+    Theta_full = _compute_structural_ma_coefficients(model, Q, T_eff)
+    contrib_full = _compute_hd_contributions(shocks_full, Theta_full)
+    init_full = _compute_initial_conditions_companion(model)
+    if T_out == T_eff
+        return contrib_full, init_full, shocks_full
+    end
+    idx = (T_eff - T_out + 1):T_eff
+    return contrib_full[idx, :, :], init_full[idx, :], shocks_full[idx, :]
 end
 
 # =============================================================================
@@ -283,13 +347,18 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
 
     _validate_data(model.Sigma, "Sigma")
     _validate_data(model.B, "B")
+    horizon >= 1 || throw(ArgumentError("horizon must be positive, got $horizon"))
     n = nvars(model)
     T_eff = effective_nobs(model)
 
-    # Ensure horizon doesn't exceed T_eff
-    horizon = min(horizon, T_eff)
+    # Compute full-sample shock convolutions before slicing to the final T_out periods
+    T_out = min(horizon, T_eff)
+    slice_idx = (T_eff - T_out + 1):T_eff
 
-    actual = model.Y[(model.p + 1):end, :]
+    actual_full = model.Y[(model.p + 1):end, :]
+    actual_out = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
+    hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
+        copy(model.dates[(model.p + slice_idx[1]):(model.p + slice_idx[end])]) : nothing
     snames = if shock_names !== nothing
         length(shock_names) == n || throw(ArgumentError(
             "shock_names length ($(length(shock_names))) must match " *
@@ -310,7 +379,7 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
     if _is_set_identified(method)
         Qs, n_acc, wts = if method === :arias
             isnothing(restrictions) && throw(ArgumentError("arias requires restrictions"))
-            s = identify_arias(model, restrictions, horizon;
+            s = identify_arias(model, restrictions, T_out;
                                _arias_freq_kwargs(max_draws; rng=rng, kwargs...)...)
             s.Q_draws, length(s.Q_draws), s.weights
         else
@@ -320,24 +389,24 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
             method === :narrative && isnothing(narrative_check) &&
                 throw(ArgumentError("Need check_func and narrative_check for narrative"))
             s = method === :sign ?
-                identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
-                identify_narrative(model, check_func, narrative_check, horizon;
+                identify_sign(model, check_func, T_out; max_draws=max_draws, store_all=true, rng=rng) :
+                identify_narrative(model, check_func, narrative_check, T_out;
                                    max_draws=max_draws, store_all=true, rng=rng)
             s.Q_draws, s.n_accepted, nothing
         end
-        all_contrib = zeros(T, n_acc, T_eff, n, n)
-        all_init = zeros(T, n_acc, T_eff, n)
-        all_shocks = zeros(T, n_acc, T_eff, n)
+        all_contrib = zeros(T, n_acc, T_out, n, n)
+        all_init = zeros(T, n_acc, T_out, n)
+        all_shocks = zeros(T, n_acc, T_out, n)
         for i in 1:n_acc
-            contrib, init, shk = _hd_from_Q(model, Qs[i], horizon, actual)
+            contrib, init, shk = _hd_from_Q(model, Qs[i], T_out, actual_full)
             all_contrib[i, :, :, :] = contrib
             all_init[i, :, :] = init
             all_shocks[i, :, :] = shk
         end
-        contributions = zeros(T, T_eff, n, n)
-        initial_conditions = zeros(T, T_eff, n)
-        shocks = zeros(T, T_eff, n)
-        @inbounds for t in 1:T_eff, i in 1:n
+        contributions = zeros(T, T_out, n, n)
+        initial_conditions = zeros(T, T_out, n)
+        shocks = zeros(T, T_out, n)
+        @inbounds for t in 1:T_out, i in 1:n
             if wts === nothing
                 initial_conditions[t, i] = quantile(@view(all_init[:, t, i]), T(0.5))
                 shocks[t, i] = quantile(@view(all_shocks[:, t, i]), T(0.5))
@@ -352,22 +421,20 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
                 end
             end
         end
-        hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
-            copy(model.dates[(model.p + 1):end]) : nothing
         return HistoricalDecomposition{T}(
-            contributions, initial_conditions, actual, shocks, T_eff,
+            contributions, initial_conditions, actual_out, shocks, T_out,
             model.varnames, snames, method, n_acc, hd_dates
         )
     end
 
     Q = if method === :proxy && normalize !== nothing
-        compute_Q(model, method; horizon=horizon, check_func=check_func,
+        compute_Q(model, method; horizon=T_out, check_func=check_func,
                   narrative_check=narrative_check, restrictions=restrictions,
                   max_draws=max_draws, transition_var=transition_var,
                   regime_indicator=regime_indicator, rng=rng, kwargs...,
                   normalize=normalize)
     else
-        compute_Q(model, method; horizon=horizon, check_func=check_func,
+        compute_Q(model, method; horizon=T_out, check_func=check_func,
                   narrative_check=narrative_check, restrictions=restrictions,
                   max_draws=max_draws, transition_var=transition_var,
                   regime_indicator=regime_indicator, rng=rng, kwargs...)
@@ -377,12 +444,10 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
     if apply_ue
         Q = _apply_irf_scale(Q, model, _unit_effect_specs(Q, model, shock_size))
     end
-    contributions, initial_conditions, shocks = _hd_from_Q(model, Q, horizon, actual)
+    contributions, initial_conditions, shocks = _hd_from_Q(model, Q, T_out, actual_full)
 
-    hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
-        copy(model.dates[(model.p + 1):end]) : nothing
     HistoricalDecomposition{T}(
-        contributions, initial_conditions, actual, shocks, T_eff,
+        contributions, initial_conditions, actual_out, shocks, T_out,
         model.varnames, snames, method, 0, hd_dates
     )
 end
@@ -409,32 +474,33 @@ shocks from the underlying VAR identification.
 function historical_decomposition(slp::StructuralLP{T}, T_hd::Int=effective_nobs(slp.var_model);
     shock_names::Union{Nothing,Vector{String}}=nothing
 ) where {T<:AbstractFloat}
-    n = nvars(slp)
+    T_hd >= 1 || throw(ArgumentError("T_hd must be positive, got $T_hd"))
     H = size(slp.irf.values, 1)
     T_eff = effective_nobs(slp.var_model)
-    T_hd = min(T_hd, T_eff)
+    T_out = min(T_hd, T_eff)
 
     # LP IRFs as structural MA coefficients
     Theta = [Matrix{T}(slp.irf.values[s, :, :]) for s in 1:H]
 
-    # Structural shocks (truncated to T_hd)
-    shocks = slp.structural_shocks[1:T_hd, :]
+    # Compute full-sample shock convolutions over 1:T_eff before slicing to the final T_out periods
+    # (consistent with historical_decomposition(::VARModel, horizon)).
+    shocks_full = slp.structural_shocks
+    contrib_full = _compute_hd_contributions(shocks_full, Theta)
+    actual_full = slp.var_model.Y[(slp.var_model.p+1):end, :]
+    init_full = _compute_initial_conditions(actual_full, contrib_full)
 
-    # Compute contributions
-    contributions = _compute_hd_contributions(shocks, Theta)
+    slice_idx = (T_eff - T_out + 1):T_eff
+    shocks = T_out == T_eff ? shocks_full : shocks_full[slice_idx, :]
+    contributions = T_out == T_eff ? contrib_full : contrib_full[slice_idx, :, :]
+    actual = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
+    initial_conditions = T_out == T_eff ? init_full : init_full[slice_idx, :]
 
-    # Actual data from VAR's effective sample
-    actual = slp.var_model.Y[(slp.var_model.p+1):(slp.var_model.p+T_hd), :]
-
-    # Initial conditions
-    initial_conditions = _compute_initial_conditions(actual, contributions)
-
-    snames = isnothing(shock_names) ? slp.var_model.varnames : shock_names
+    snames = isnothing(shock_names) ? slp.irf.shocks : shock_names
     vm = slp.var_model
-    hd_dates = (vm.dates !== nothing && length(vm.dates) >= vm.p + T_hd) ?
-        copy(vm.dates[(vm.p + 1):(vm.p + T_hd)]) : nothing
+    hd_dates = (vm.dates !== nothing && length(vm.dates) >= size(vm.Y, 1)) ?
+        copy(vm.dates[(vm.p + slice_idx[1]):(vm.p + slice_idx[end])]) : nothing
     HistoricalDecomposition{T}(
-        contributions, initial_conditions, actual, shocks, T_hd,
+        contributions, initial_conditions, actual, shocks, T_out,
         slp.var_model.varnames, snames, slp.method, 0, hd_dates
     )
 end
@@ -524,27 +590,48 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
         "for the weighted posterior identified-set summary"))
 
     p, n = post.p, post.n
-    horizon = horizon <= 0 ? size(use_data, 1) - p : horizon
+    horizon >= 0 || throw(ArgumentError("horizon must be non-negative (0 for full sample), got $horizon"))
     samples = post.n_draws
     ET = eltype(use_data)
     T_eff = size(use_data, 1) - p
-    horizon = min(horizon, T_eff)
-    actual = ET.(use_data[(p + 1):end, :])
+    T_out = horizon == 0 ? T_eff : min(horizon, T_eff)
+    slice_idx = (T_eff - T_out + 1):T_eff
+    actual_full = ET.(use_data[(p + 1):end, :])
+    actual_out = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
 
     # Storage for all posterior draws (written at draw index s, then compacted in order)
-    all_contributions = zeros(ET, samples, T_eff, n, n)
-    all_initial = zeros(ET, samples, T_eff, n)
-    all_shocks = zeros(ET, samples, T_eff, n)
+    all_contributions = zeros(ET, samples, T_out, n, n)
+    all_initial = zeros(ET, samples, T_out, n)
+    all_shocks = zeros(ET, samples, T_out, n)
 
     b_vecs, sigmas = extract_chain_parameters(post)
     apply_ue = _unit_effect_requested(normalize)
+
+    # Match statistical-ID columns to posterior-mean impact (SID-04 / MV1-H09) so
+    # permutation & sign flips do not average shock contributions toward zero across draws.
+    match_columns = _should_match_columns(method)
+    P_ref = nothing
+    if match_columns
+        m_mean = posterior_mean_model(post; data=use_data)
+        try
+            Q_mean = compute_Q(m_mean, method; horizon=T_out, check_func=check_func,
+                               narrative_check=narrative_check, restrictions=restrictions,
+                               max_draws=max_draws, transition_var=transition_var,
+                               regime_indicator=regime_indicator, rng=rng, pass_kwargs...)
+            P_ref = Matrix{ET}(safe_cholesky(m_mean.Sigma) * Q_mean)
+        catch e
+            e isa IdentificationError || rethrow(e)
+            @warn "Column matching skipped because the reference Q could not be identified from the posterior-mean model; using first identified draw as P_ref"
+        end
+    end
 
     # Pre-generate per-draw seeds sequentially so threaded=false == threaded=true and 1T == NT (#945)
     seeds = rand(rng, UInt64, samples)
     statuses = fill(Int8(2), samples)  # 0 = ok, 1 = non-stationary, 2 = unidentified
 
     use_parallel = threaded && Threads.nthreads() > 1 && samples > 1 &&
-                   _is_parallel_safe_bvar_id_method(method)
+                   _is_parallel_safe_bvar_id_method(method) &&
+                   !(match_columns && P_ref === nothing)
 
     function _run_hd_draw!(s::Int)
         local_rng = Random.Xoshiro(seeds[s])
@@ -555,17 +642,18 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
             return nothing
         end
         try
-            Q = compute_Q(m, method; horizon=horizon, check_func=check_func,
+            Q = compute_Q(m, method; horizon=T_out, check_func=check_func,
                           narrative_check=narrative_check, restrictions=restrictions,
                           max_draws=max_draws, transition_var=transition_var,
                           regime_indicator=regime_indicator, rng=local_rng, pass_kwargs...)
+            if P_ref === nothing && match_columns
+                P_ref = Matrix{ET}(safe_cholesky(m.Sigma) * Q)
+            end
+            Q, _ = _maybe_match_Q(Q, m, P_ref)
             if apply_ue
                 Q = _apply_irf_scale(Q, m, _unit_effect_specs(Q, m, shock_size))
             end
-            shocks = structural_shocks(m, Q)
-            Theta = _compute_structural_ma_coefficients(m, Q, horizon)
-            contributions = _compute_hd_contributions(shocks, Theta)
-            initial_cond = _compute_initial_conditions(actual, contributions)
+            contributions, initial_cond, shocks = _hd_from_Q(m, Q, T_out, actual_full)
 
             all_contributions[s, :, :, :] = contributions
             all_initial[s, :, :] = initial_cond
@@ -615,15 +703,15 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     q_vec = ET.(quantiles)
     nq = length(quantiles)
 
-    contrib_q = zeros(ET, T_eff, n, n, nq)
-    contrib_m = zeros(ET, T_eff, n, n)
-    initial_q = zeros(ET, T_eff, n, nq)
-    initial_m = zeros(ET, T_eff, n)
-    shocks_m = zeros(ET, T_eff, n)
+    contrib_q = zeros(ET, T_out, n, n, nq)
+    contrib_m = zeros(ET, T_out, n, n)
+    initial_q = zeros(ET, T_out, n, nq)
+    initial_m = zeros(ET, T_out, n)
+    shocks_m = zeros(ET, T_out, n)
 
     _central = est_central == :median ? median : mean
-    if _should_thread(threaded) && T_eff * n * n > 1000
-        ti_pairs = [(t, i) for t in 1:T_eff for i in 1:n]
+    if _should_thread(threaded) && T_out * n * n > 1000
+        ti_pairs = [(t, i) for t in 1:T_out for i in 1:n]
         _with_parallel_region() do
             Threads.@threads :dynamic for idx in eachindex(ti_pairs)
                 t, i = ti_pairs[idx]
@@ -644,7 +732,7 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
             end
         end
     else
-        @inbounds for t in 1:T_eff
+        @inbounds for t in 1:T_out
             for i in 1:n
                 # Initial conditions
                 d_init = @view all_initial[1:valid_count, t, i]
@@ -675,7 +763,7 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     # MC honesty (#244): non-stationary / unidentified posterior draws are
     # skipped (valid_count usable).
     result = BayesianHistoricalDecomposition{ET}(
-        contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual, T_eff,
+        contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual_out, T_out,
         post.varnames, snames, q_vec, method,
         samples, valid_count, samples - valid_count
     )
@@ -729,27 +817,27 @@ function historical_decomposition(model::VARModel{T}, restrictions::SVARRestrict
     restrictions.n_vars == n || throw(DimensionMismatch(
         "historical_decomposition: restriction dimension ($(restrictions.n_vars)) must match model variable count ($n)."))
 
+    horizon >= 1 || throw(ArgumentError("horizon must be positive, got $horizon"))
     T_eff = effective_nobs(model)
-    horizon = min(horizon, T_eff)
-    actual = model.Y[(model.p + 1):end, :]
+    T_out = min(horizon, T_eff)
+    slice_idx = (T_eff - T_out + 1):T_eff
+    actual_full = model.Y[(model.p + 1):end, :]
+    actual_out = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
 
     # Use identify_arias to get valid Q draws with weights
-    arias_result = identify_arias(model, restrictions, horizon; n_draws=n_draws, n_rotations=n_rotations,
+    arias_result = identify_arias(model, restrictions, T_out; n_draws=n_draws, n_rotations=n_rotations,
                                  rng=rng, n_narrative_sims=n_narrative_sims)
 
     n_acc = length(arias_result.Q_draws)
     weights = arias_result.weights
 
-    # Compute HD for each accepted draw
-    all_contributions = zeros(T, n_acc, T_eff, n, n)
-    all_initial = zeros(T, n_acc, T_eff, n)
-    all_shocks = zeros(T, n_acc, T_eff, n)
+    # Compute full-sample HD for each accepted draw, then slice to final T_out periods
+    all_contributions = zeros(T, n_acc, T_out, n, n)
+    all_initial = zeros(T, n_acc, T_out, n)
+    all_shocks = zeros(T, n_acc, T_out, n)
 
     for (idx, Q) in enumerate(arias_result.Q_draws)
-        shocks = structural_shocks(model, Q)
-        Theta = _compute_structural_ma_coefficients(model, Q, horizon)
-        contributions = _compute_hd_contributions(shocks, Theta)
-        initial_cond = _compute_initial_conditions(actual, contributions)
+        contributions, initial_cond, shocks = _hd_from_Q(model, Q, T_out, actual_full)
 
         all_contributions[idx, :, :, :] = contributions
         all_initial[idx, :, :] = initial_cond
@@ -760,13 +848,13 @@ function historical_decomposition(model::VARModel{T}, restrictions::SVARRestrict
     q_vec = T.(quantiles)
     nq = length(quantiles)
 
-    contrib_q = zeros(T, T_eff, n, n, nq)
-    contrib_m = zeros(T, T_eff, n, n)
-    initial_q = zeros(T, T_eff, n, nq)
-    initial_m = zeros(T, T_eff, n)
-    shocks_m = zeros(T, T_eff, n)
+    contrib_q = zeros(T, T_out, n, n, nq)
+    contrib_m = zeros(T, T_out, n, n)
+    initial_q = zeros(T, T_out, n, nq)
+    initial_m = zeros(T, T_out, n)
+    shocks_m = zeros(T, T_out, n)
 
-    @inbounds for t in 1:T_eff
+    @inbounds for t in 1:T_out
         for i in 1:n
             # Initial conditions (weighted)
             d_init = @view all_initial[:, t, i]
@@ -801,9 +889,9 @@ function historical_decomposition(model::VARModel{T}, restrictions::SVARRestrict
     # MC honesty (#244): n_acc rotations survived Arias sign/zero restrictions
     # out of n_draws.
     hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
-        copy(model.dates[(model.p + 1):end]) : nothing
+        copy(model.dates[(model.p + slice_idx[1]):(model.p + slice_idx[end])]) : nothing
     BayesianHistoricalDecomposition{T}(
-        contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual, T_eff,
+        contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual_out, T_out,
         model.varnames, snames, q_vec, :arias,
         n_draws, n_acc, max(0, n_draws - n_acc);
         dates=hd_dates
@@ -816,28 +904,31 @@ function _bayesian_hd_from_Qs(model::VARModel{T}, Qs, weights, horizon::Int,
                               method::Symbol, n_requested::Int, n_failed::Int;
                               quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
                               uniform_unweighted::Bool=false) where {T<:AbstractFloat}
+    horizon >= 1 || throw(ArgumentError("horizon must be positive, got $horizon"))
     n = nvars(model)
     T_eff = effective_nobs(model)
-    horizon = min(horizon, T_eff)
-    actual = model.Y[(model.p + 1):end, :]
+    T_out = min(horizon, T_eff)
+    slice_idx = (T_eff - T_out + 1):T_eff
+    actual_full = model.Y[(model.p + 1):end, :]
+    actual_out = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
     n_acc = length(Qs)
-    all_contributions = zeros(T, n_acc, T_eff, n, n)
-    all_initial = zeros(T, n_acc, T_eff, n)
-    all_shocks = zeros(T, n_acc, T_eff, n)
+    all_contributions = zeros(T, n_acc, T_out, n, n)
+    all_initial = zeros(T, n_acc, T_out, n)
+    all_shocks = zeros(T, n_acc, T_out, n)
     _parallel_for(n_acc) do idx
-        contrib, init, shk = _hd_from_Q(model, Qs[idx], horizon, actual)
+        contrib, init, shk = _hd_from_Q(model, Qs[idx], T_out, actual_full)
         all_contributions[idx, :, :, :] = contrib
         all_initial[idx, :, :] = init
         all_shocks[idx, :, :] = shk
     end
     q_vec = T.(quantiles)
     nq = length(quantiles)
-    contrib_q = zeros(T, T_eff, n, n, nq)
-    contrib_m = zeros(T, T_eff, n, n)
-    initial_q = zeros(T, T_eff, n, nq)
-    initial_m = zeros(T, T_eff, n)
-    shocks_m = zeros(T, T_eff, n)
-    @inbounds for t in 1:T_eff, i in 1:n
+    contrib_q = zeros(T, T_out, n, n, nq)
+    contrib_m = zeros(T, T_out, n, n)
+    initial_q = zeros(T, T_out, n, nq)
+    initial_m = zeros(T, T_out, n)
+    shocks_m = zeros(T, T_out, n)
+    @inbounds for t in 1:T_out, i in 1:n
         d_init = @view all_initial[:, t, i]
         initial_m[t, i] = _setid_quantile(d_init, weights, T(0.5); uniform_unweighted=uniform_unweighted)
         for (qi, q) in enumerate(q_vec)
@@ -854,9 +945,9 @@ function _bayesian_hd_from_Qs(model::VARModel{T}, Qs, weights, horizon::Int,
         end
     end
     hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
-        copy(model.dates[(model.p + 1):end]) : nothing
+        copy(model.dates[(model.p + slice_idx[1]):(model.p + slice_idx[end])]) : nothing
     BayesianHistoricalDecomposition{T}(
-        contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual, T_eff,
+        contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual_out, T_out,
         varnames, shock_names, q_vec, method,
         n_requested, n_acc, n_failed;
         dates=hd_dates
@@ -898,15 +989,18 @@ function historical_decomposition(
     horizon::Int=effective_nobs(model);
     shock_names::Union{Nothing,Vector{String}}=nothing,
 ) where {T<:AbstractFloat}
+    horizon >= 1 || throw(ArgumentError("horizon must be positive, got $horizon"))
     T_eff = effective_nobs(model)
-    horizon = min(horizon, T_eff)
-    actual = model.Y[(model.p + 1):end, :]
-    contributions, initial_conditions, shocks = _hd_from_Q(model, r.Q, horizon, actual)
+    T_out = min(horizon, T_eff)
+    slice_idx = (T_eff - T_out + 1):T_eff
+    actual_full = model.Y[(model.p + 1):end, :]
+    actual_out = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
+    contributions, initial_conditions, shocks = _hd_from_Q(model, r.Q, T_out, actual_full)
     snames = isnothing(shock_names) ? r.shock_names : Vector{String}(shock_names)
     hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
-        copy(model.dates[(model.p + 1):end]) : nothing
+        copy(model.dates[(model.p + slice_idx[1]):(model.p + slice_idx[end])]) : nothing
     return HistoricalDecomposition{T}(
-        contributions, initial_conditions, actual, shocks, T_eff,
+        contributions, initial_conditions, actual_out, shocks, T_out,
         r.varnames, snames, :uhlig, 0, hd_dates
     )
 end
@@ -956,7 +1050,7 @@ Get contribution time series for specific variable and shock (Bayesian).
 - `hd`: Bayesian historical decomposition result
 - `var`: Variable index (Int) or name (String)
 - `shock`: Shock index (Int) or name (String)
-- `stat`: `:mean` or quantile index (Int)
+- `stat`: `:mean`, `:median`, or quantile index (Int)
 """
 function contribution(hd::BayesianHistoricalDecomposition{T}, var::Int, shock::Int;
                       stat::Union{Symbol,Int}=:mean) where {T}
@@ -965,14 +1059,19 @@ function contribution(hd::BayesianHistoricalDecomposition{T}, var::Int, shock::I
     1 <= shock <= length(hd.shock_names) || throw(ArgumentError(
         "contribution: shock index $shock out of bounds (1:$(length(hd.shock_names)))."))
 
-    if stat == :mean
+    if stat === :mean
         return hd.point_estimate[:, var, shock]
+    elseif stat === :median
+        med_idx = findfirst(q -> isapprox(q, T(0.5); atol=T(1e-6)), hd.quantile_levels)
+        med_idx === nothing && throw(ArgumentError(
+            "contribution: stat=:median requires 0.5 in hd.quantile_levels (got $(hd.quantile_levels))"))
+        return hd.quantiles[:, var, shock, med_idx]
     elseif stat isa Int
         1 <= stat <= length(hd.quantile_levels) || throw(ArgumentError(
             "contribution: quantile index $stat out of bounds (1:$(length(hd.quantile_levels)))."))
         return hd.quantiles[:, var, shock, stat]
     else
-        throw(ArgumentError("stat must be :mean or a quantile index (Int)"))
+        throw(ArgumentError("stat must be :mean, :median, or a quantile index (Int)"))
     end
 end
 

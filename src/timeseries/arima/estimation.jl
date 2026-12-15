@@ -60,9 +60,10 @@ function _white_noise_fit(y::Vector{T}; include_intercept::Bool=true) where {T}
     n = length(y)
     c = include_intercept ? mean(y) : zero(T)
     residuals = y .- c
-    sigma2 = var(residuals; corrected=false)
+    sigma2 = sum(abs2, residuals) / n
     fitted = fill(c, n)
-    loglik = -T(n/2) * log(T(2π)) - T(n/2) * log(sigma2) - T(n/2)
+    sigma2_safe = max(sigma2, floatmin(T))
+    loglik = -T(n/2) * log(T(2π)) - T(n/2) * log(sigma2_safe) - sum(abs2, residuals) / (2 * sigma2_safe)
     (c, sigma2, loglik, residuals, fitted)
 end
 
@@ -176,6 +177,7 @@ function _innovations_algorithm(y::Vector{T}, q::Int) where {T<:AbstractFloat}
     theta = zeros(T, q, q)
     v = zeros(T, q + 1)
     v[1] = gamma[1]
+    v[1] <= eps(T) && return zeros(T, q)
 
     for n_iter in 1:q
         for k in 0:n_iter-1
@@ -183,13 +185,17 @@ function _innovations_algorithm(y::Vector{T}, q::Int) where {T<:AbstractFloat}
             for j in 0:k-1
                 sum_term += theta[k, k-j] * theta[n_iter, n_iter-j] * v[j+1]
             end
-            theta[n_iter, n_iter-k] = (gamma[n_iter-k+1] - sum_term) / v[k+1]
+            if v[k+1] <= eps(T) * max(gamma[1], one(T))
+                theta[n_iter, n_iter-k] = zero(T)
+            else
+                theta[n_iter, n_iter-k] = (gamma[n_iter-k+1] - sum_term) / v[k+1]
+            end
         end
         sum_v = zero(T)
         for j in 0:n_iter-1
             sum_v += theta[n_iter, n_iter-j]^2 * v[j+1]
         end
-        v[n_iter+1] = gamma[1] - sum_v
+        v[n_iter+1] = max(gamma[1] - sum_v, zero(T))
     end
 
     theta_final = theta[q, 1:q]
@@ -197,8 +203,8 @@ function _innovations_algorithm(y::Vector{T}, q::Int) where {T<:AbstractFloat}
     _truncate_to_invertible(theta_final)
 end
 
-"""Truncate MA coefficients to ensure invertibility."""
-_truncate_to_invertible(theta::Vector{T}; kw...) where {T<:AbstractFloat} = _truncate_to_stable(theta; kw...)
+"""Truncate MA coefficients to ensure invertibility of `1 + Σ θ_j L^j`."""
+_truncate_to_invertible(theta::Vector{T}; kw...) where {T<:AbstractFloat} = -_truncate_to_stable(-theta; kw...)
 
 # =============================================================================
 # CSS Estimation
@@ -241,10 +247,10 @@ function _estimate_css(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=tru
         return c, T[], T[], sigma2, loglik, residuals, fitted, true, 0
     end
 
-    # Initial guess
-    c_init = include_intercept ? mean(y) : zero(T)
+    # Initial guess (CSS uses AR intercept c = μ(1 - Σφᵢ))
     phi_init = _yule_walker(y, p)
     theta_init = _innovations_algorithm(y, q)
+    c_init = include_intercept ? mean(y) * (one(T) - sum(phi_init)) : zero(T)
     params_init = _pack_arma_params(c_init, phi_init, theta_init; include_intercept=include_intercept)
 
     # Optimize
@@ -261,12 +267,14 @@ function _estimate_css(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=tru
     residuals = _compute_arma_residuals(y, c, phi, theta)
     fitted = y - residuals
     m = max(p, q)
-    sigma2 = var(residuals[m+1:end]; corrected=false)
+    n_eff = n - m
+    ss = sum(abs2, @view(residuals[m+1:end]))
+    sigma2 = ss / n_eff
 
     # Approximate log-likelihood (conditional)
-    n_eff = n - m
-    loglik = -T(n_eff/2) * log(T(2π)) - T(n_eff/2) * log(sigma2) -
-             sum(abs2, residuals[m+1:end]) / (2 * sigma2)
+    sigma2_safe = max(sigma2, floatmin(T))
+    loglik = -T(n_eff/2) * log(T(2π)) - T(n_eff/2) * log(sigma2_safe) -
+             ss / (2 * sigma2_safe)
 
     c, phi, theta, sigma2, loglik, residuals, fitted, converged, iterations
 end
@@ -291,11 +299,11 @@ function _estimate_mle(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=tru
         c_init = include_intercept ? mean(y) : zero(T)
         phi_init = _yule_walker(y, p)
         theta_init = _innovations_algorithm(y, q)
-        sigma2_init = var(y; corrected=false)
+        sigma2_init = include_intercept ? var(y; corrected=false) : sum(abs2, y) / n
     else
         c_init, phi_init, theta_init, _ = _unpack_arma_params(init_params, p, q;
                                                                include_intercept=include_intercept)
-        sigma2_init = init_sigma2 === nothing ? var(y; corrected=false) : init_sigma2
+        sigma2_init = init_sigma2 === nothing ? (include_intercept ? var(y; corrected=false) : sum(abs2, y) / n) : init_sigma2
     end
 
     params_init = _pack_arma_params(c_init, phi_init, theta_init;
@@ -354,7 +362,10 @@ function _estimate_arma_internal(y::Vector{T}, p::Int, q::Int;
     elseif method == :css_mle
         css_c, css_phi, css_theta, css_sigma2, _, _, _, _, _ =
             _estimate_css(y, p, q; include_intercept=include_intercept, max_iter=max_iter)
-        init_params = _pack_arma_params(css_c, css_phi, css_theta; include_intercept=include_intercept)
+        # Convert CSS AR intercept c = μ(1 - Σφᵢ) into MLE process-mean parameter μ
+        denom = one(T) - sum(css_phi)
+        mu_init = include_intercept ? (abs(denom) > T(1e-8) ? css_c / denom : mean(y)) : zero(T)
+        init_params = _pack_arma_params(mu_init, css_phi, css_theta; include_intercept=include_intercept)
         return _estimate_mle(y, p, q; include_intercept=include_intercept,
                             init_params=init_params, init_sigma2=css_sigma2, max_iter=max_iter)
     else
@@ -634,20 +645,20 @@ estimate_arima(y::AbstractVector, p::Int, d::Int, q::Int; kwargs...) =
 # =============================================================================
 
 """
-    _arima_ols_stderror(m::ARModel{T}) -> Vector{T}
+    _arima_ols_vcov(m::ARModel{T}) -> Matrix{T}
 
-OLS standard errors for AR(p) estimated via OLS.
-Returns SE vector matching `coef(m)` = [c, φ₁, ..., φₚ].
+Full OLS covariance matrix for AR(p) estimated via OLS, aligned with `coef(m)`.
 """
-function _arima_ols_stderror(m::ARModel{T}) where {T}
+function _arima_ols_vcov(m::ARModel{T}) where {T}
     y = m.y
     p_order = m.p
     n = length(y)
     n_eff = n - p_order
+    has_intercept = _has_intercept(m)
+    k = (has_intercept ? 1 : 0) + p_order
+    k == 0 && return zeros(T, 0, 0)
 
-    # Reconstruct design matrix (assume intercept)
-    has_intercept = true
-    X = zeros(T, n_eff, has_intercept ? p_order + 1 : p_order)
+    X = zeros(T, n_eff, k)
     if has_intercept
         X[:, 1] .= one(T)
         for lag in 1:p_order
@@ -660,56 +671,102 @@ function _arima_ols_stderror(m::ARModel{T}) where {T}
     end
 
     XtX_inv = robust_inv(X' * X)
-    se = sqrt.(max.(diag(XtX_inv) .* m.sigma2, zero(T)))
-    se
+    V = XtX_inv .* m.sigma2
+    return T(0.5) .* (V .+ V')
+end
+
+"""
+    _arima_ols_stderror(m::ARModel{T}) -> Vector{T}
+
+OLS standard errors for AR(p) estimated via OLS, matching `coef(m)`.
+"""
+function _arima_ols_stderror(m::ARModel{T}) where {T}
+    V = _arima_ols_vcov(m)
+    return sqrt.(max.(diag(V), zero(T)))
+end
+
+"""
+    _arima_mle_vcov(m::AbstractARIMAModel) -> Matrix
+
+Full MLE covariance matrix via numerical Hessian of the negative log-likelihood at the
+process-mean optimum `(μ, φ, θ, log σ²)`, transformed to `(c, φ, θ)` by the exact
+delta-method Jacobian `∂(c, φ, θ)/∂(μ, φ, θ)` where `c = μ(1 - Σφᵢ)`.
+"""
+function _arima_mle_vcov(m::AbstractARIMAModel)
+    T_f = eltype(m.y)
+    p_order = ar_order(m)
+    q_order = ma_order(m)
+    has_int = _has_intercept(m)
+    n_coef = (has_int ? 1 : 0) + p_order + q_order
+    n_coef == 0 && return zeros(T_f, 0, 0)
+
+    # Get the working series (differenced for ARIMA)
+    y_work = m isa ARIMAModel ? m.y_diff : m.y
+
+    # Pack parameters at the MLE optimum in process-mean parameterization (μ, φ, θ, log σ²)
+    phi = p_order > 0 ? (hasproperty(m, :phi) ? m.phi : T_f[]) : T_f[]
+    theta = q_order > 0 ? (hasproperty(m, :theta) ? m.theta : T_f[]) : T_f[]
+    denom = one(T_f) - sum(phi)
+    mu = if has_int
+        abs(denom) > T_f(1e-10) ? m.c / denom : mean(y_work)
+    else
+        zero(T_f)
+    end
+    params_opt = _pack_arma_params(mu, phi, theta;
+                                    include_intercept=has_int,
+                                    log_sigma2=log(max(m.sigma2, T_f(1e-10))))
+
+    # Negative log-likelihood in optimization space
+    obj = p -> _arma_negloglik(p, y_work, p_order, q_order; include_intercept=has_int)
+
+    # Compute Hessian and invert for covariance in (μ, φ, θ) coordinates
+    H = _numerical_hessian(obj, params_opt)
+    C_opt = try
+        H_sym = T_f(0.5) .* (H .+ H')
+        if isposdef(Symmetric(H_sym))
+            Matrix{T_f}(inv(Symmetric(H_sym))[1:n_coef, 1:n_coef])
+        else
+            H_coef = T_f(0.5) .* (H[1:n_coef, 1:n_coef] .+ H[1:n_coef, 1:n_coef]')
+            Matrix{T_f}(robust_inv(H_coef))
+        end
+    catch
+        try
+            Matrix{T_f}(robust_inv(H[1:n_coef, 1:n_coef]))
+        catch
+            return fill(T_f(NaN), n_coef, n_coef)
+        end
+    end
+
+    # Delta-method transform from (μ, φ, θ) to stored (c, φ, θ), where c = μ(1 - Σφᵢ)
+    if has_int && p_order > 0
+        J = Matrix{T_f}(I, n_coef, n_coef)
+        J[1, 1] = denom
+        @inbounds for i in 1:p_order
+            J[1, 1 + i] = -mu
+        end
+        V = J * C_opt * J'
+        return T_f(0.5) .* (V .+ V')
+    end
+    return T_f(0.5) .* (C_opt .+ C_opt')
 end
 
 """
     _arima_mle_stderror(m::AbstractARIMAModel) -> Vector
 
-MLE standard errors via numerical Hessian of the negative log-likelihood.
-Returns SE vector matching `coef(m)` = [c, φ₁, ..., θq].
-Uses delta method for log(σ²) → σ² transformation (not included in output).
+MLE standard errors via numerical Hessian of the negative log-likelihood and delta method
+from process mean `μ` back to AR intercept `c = μ(1 - Σφᵢ)`.
 """
 function _arima_mle_stderror(m::AbstractARIMAModel)
     T_f = eltype(m.y)
-    p_order = ar_order(m)
-    q_order = ma_order(m)
-
-    # Get the working series (differenced for ARIMA)
-    y_work = m isa ARIMAModel ? m.y_diff : m.y
-
-    # Pack parameters into optimization space
-    phi = p_order > 0 ? (hasproperty(m, :phi) ? m.phi : T_f[]) : T_f[]
-    theta = q_order > 0 ? (hasproperty(m, :theta) ? m.theta : T_f[]) : T_f[]
-    params_opt = _pack_arma_params(m.c, phi, theta;
-                                    include_intercept=true,
-                                    log_sigma2=log(max(m.sigma2, T_f(1e-10))))
-
-    # Negative log-likelihood in optimization space
-    obj = p -> _arma_negloglik(p, y_work, p_order, q_order; include_intercept=true)
-
-    # Compute Hessian and invert for covariance matrix
-    H = _numerical_hessian(obj, params_opt)
-    n_coef = 1 + p_order + q_order  # c + AR + MA (exclude log_sigma2)
-
-    # Extract the sub-Hessian for coefficient parameters only
-    H_coef = H[1:n_coef, 1:n_coef]
-    try
-        C = robust_inv(H_coef)
-        se = sqrt.(max.(diag(C), zero(T_f)))
-        return se
-    catch
-        # Fallback: use full Hessian inverse
-        try
-            C_full = robust_inv(H)
-            se = sqrt.(max.(diag(C_full)[1:n_coef], zero(T_f)))
-            return se
-        catch
-            return fill(T_f(NaN), n_coef)
-        end
-    end
+    V = _arima_mle_vcov(m)
+    return sqrt.(max.(diag(V), zero(T_f)))
 end
+
+"""Full covariance matrix for AR, MA, ARMA, and ARIMA model coefficients."""
+StatsAPI.vcov(m::ARModel) = m.method == :ols ? _arima_ols_vcov(m) : _arima_mle_vcov(m)
+StatsAPI.vcov(m::MAModel) = _arima_mle_vcov(m)
+StatsAPI.vcov(m::ARMAModel) = _arima_mle_vcov(m)
+StatsAPI.vcov(m::ARIMAModel) = _arima_mle_vcov(m)
 
 """Standard errors for AR model coefficients."""
 function StatsAPI.stderror(m::ARModel)

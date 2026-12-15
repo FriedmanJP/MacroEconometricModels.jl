@@ -48,10 +48,10 @@ function _garch_var_forecast(g::GARCHModel{T}, h::Int) where {T}
 end
 
 # One-step-ahead DCC Q matrix Q_{T+1} (needed to seed the correlation forecast).
-function _dcc_last_Q(z::AbstractMatrix{T}, a::T, b::T, Qbar::AbstractMatrix{T},
+function _dcc_last_Q(z::AbstractMatrix{T}, a::T, b::T, target::AbstractMatrix{T},
                      correction::Symbol) where {T}
     Tn, n = size(z)
-    Q = Matrix{T}(Qbar)
+    Q = Matrix{T}(target)
     om = (one(T) - a - b)
     @inbounds for t in 1:Tn
         zt = @view z[t, :]
@@ -61,7 +61,7 @@ function _dcc_last_Q(z::AbstractMatrix{T}, a::T, b::T, Qbar::AbstractMatrix{T},
         else
             outer = Vector{T}(zt) * Vector{T}(zt)'
         end
-        Q = om .* Qbar .+ a .* outer .+ b .* Q
+        Q = om .* target .+ a .* outer .+ b .* Q
         Q = (Q + Q') ./ 2
     end
     Q
@@ -108,8 +108,7 @@ function forecast(m::MGARCHModel{T}, h::Int) where {T}
             end
         else
             avec = m.params[1:n]; bvec = m.params[n+1:2n]
-            Ctil = Sigbar .* (ones(T, n, n) .- avec * avec' .- bvec * bvec')
-            Ctil = (Ctil + Ctil') ./ 2
+            Ctil = _bekk_diag_C_psd(Sigbar, avec, bvec)
             for k in 1:h
                 Hprev = k == 1 ? Hlast : Matrix{T}(Hf[:, :, k-1])
                 if k == 1
@@ -144,22 +143,21 @@ function forecast(m::MGARCHModel{T}, h::Int) where {T}
         return MGARCHForecast{T}(Hf, h, m.kind, n)
     end
 
-    # DCC
+    # DCC / cDCC
     z = Matrix{T}(undef, size(m.Y, 1), n)
     for i in 1:n
         z[:, i] .= m.margins[i].standardized_residuals
     end
-    Qbar = _uncentered_Q(z)
     a, b = m.params[1], m.params[2]
-    Q1 = _dcc_last_Q(z, a, b, Qbar, m.correction)  # Q_{T+1}
+    target_Q = m.correction === :aielli ? _aielli_target_S(a, b, z) : _uncentered_Q(z)
+    Q1 = _dcc_last_Q(z, a, b, target_Q, m.correction)  # Q_{T+1}
     ab = a + b
-    Rbar = m.Rbar
     for k in 1:h
         if k == 1
             Qk = Q1
         else
             w = ab^(k - 1)
-            Qk = (one(T) - w) .* Rbar .+ w .* Q1
+            Qk = (one(T) - w) .* target_Q .+ w .* Q1
         end
         Rk = _corr_from_cov(Qk)
         @inbounds for j in 1:n, i in 1:n

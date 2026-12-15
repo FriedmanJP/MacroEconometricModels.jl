@@ -101,22 +101,26 @@ end
 
 In-place cyclic coordinate descent with soft-thresholding, active-set cycling, and
 strong-rule / KKT-checked admission of new coordinates for a single lambda. `r` is the
-working residual `yc - Xs*β` (kept in sync). Because columns have `(1/n)Σx_ij² = 1`,
-the coordinate denominator is `1 + λ1*w_j`.
+working residual `yc - Xs*β` (kept in sync). Uses exact per-column average squared norm
+`v_j = (1/n)Σx_ij²` so both `standardize=true` (`v_j = 1`) and `standardize=false`
+(arbitrary column variance) converge to the exact KKT solution.
 """
 function _cd_single!(β::Vector{T}, r::Vector{T}, Xs::AbstractMatrix{T},
                      λα::T, λ1::T, w::AbstractVector{T};
                      tol::T=T(1e-9), maxit::Int=100_000) where {T<:AbstractFloat}
     n, p = size(Xs)
     invn = one(T) / n
+    v = [invn * sum(abs2, @view Xs[:, j]) for j in 1:p]
+    sv = [sqrt(vj) for vj in v]
     active = [β[j] != zero(T) for j in 1:p]
-    ktol = tol
 
     function update_coord!(j)
         xj = @view Xs[:, j]
+        vj = v[j]
         βj_old = β[j]
-        z = invn * dot(xj, r) + βj_old         # (1/n)x_j'r_partial
-        βj_new = _soft(z, λα * w[j]) / (one(T) + λ1 * w[j])
+        z = invn * dot(xj, r) + vj * βj_old    # (1/n)x_j'r_partial
+        denom = vj + λ1 * w[j]
+        βj_new = denom > zero(T) ? _soft(z, λα * w[j]) / denom : zero(T)
         Δ = βj_new - βj_old
         if Δ != zero(T)
             @inbounds @simd for i in 1:n
@@ -124,7 +128,7 @@ function _cd_single!(β::Vector{T}, r::Vector{T}, Xs::AbstractMatrix{T},
             end
             β[j] = βj_new
         end
-        abs(Δ)
+        max(abs(Δ), sv[j] * abs(Δ))
     end
 
     outer = 0
@@ -147,8 +151,10 @@ function _cd_single!(β::Vector{T}, r::Vector{T}, Xs::AbstractMatrix{T},
         changed = false
         @inbounds for j in 1:p
             active[j] && continue
+            v[j] <= zero(T) && continue
             g = invn * dot(@view(Xs[:, j]), r)
-            if abs(g) > λα * w[j] + ktol
+            ktol_j = tol * max(one(T), sv[j])
+            if abs(g) > λα * w[j] + ktol_j
                 active[j] = true
                 update_coord!(j)
                 β[j] != zero(T) && (changed = true)
@@ -164,20 +170,21 @@ end
 # =============================================================================
 
 """
-    _ridge_fit(Xs, yc, λ) -> (β_std, df)
+    _ridge_fit(Xs, yc, λ, w=ones(T, p)) -> (β_std, df)
 
-Ridge on the standardized scale via `robust_inv(Hermitian(Xs'Xs + n*λ*I)) * Xs'yc`
+Ridge on the standardized scale via `robust_inv(Hermitian(Xs'Xs + n*λ*Diagonal(w))) * Xs'yc`
 (the `glmnet` `(1/2n)`-scaled normal equations). Effective degrees of freedom
-`df = tr(Xs (Xs'Xs + n*λ*I)^{-1} Xs')`.
+`df = tr(Xs (Xs'Xs + n*λ*Diagonal(w))^{-1} Xs')`.
 """
-function _ridge_fit(Xs::AbstractMatrix{T}, yc::AbstractVector{T}, λ::T) where {T<:AbstractFloat}
+function _ridge_fit(Xs::AbstractMatrix{T}, yc::AbstractVector{T}, λ::T,
+                    w::AbstractVector{T}=ones(T, size(Xs, 2))) where {T<:AbstractFloat}
     n, p = size(Xs)
-    XtX = Symmetric(Xs' * Xs)
-    A = Matrix{T}(XtX) + (n * λ) * I
+    XtX = Matrix{T}(Symmetric(Xs' * Xs))
+    A = XtX + Diagonal((n * λ) .* w)
     Ainv = Matrix{T}(robust_inv(Hermitian(A)))
     β = Ainv * (Xs' * yc)
     # df = tr(Xs Ainv Xs') = tr(Ainv Xs'Xs)
-    df = tr(Ainv * Matrix{T}(XtX))
+    df = tr(Ainv * XtX)
     (β, df)
 end
 
@@ -189,8 +196,10 @@ end
     _fit_path(Xs, yc, α, λpath, w; tol, maxit) -> (B, dfs)
 
 Fit the full standardized-scale coefficient path `B` (`p × L`) and per-lambda degrees of
-freedom `dfs`. `α == 0` ⇒ ridge closed form per lambda; `α > 0` ⇒ warm-started coordinate
-descent (active-set df). `λ == 0` short-circuits to the exact least-squares solution.
+freedom `dfs`. `α == 0` ⇒ weighted ridge closed form per lambda; `α > 0` ⇒ warm-started
+coordinate descent with exact active-set Elastic Net trace df
+`tr(X_A (X_A'X_A + n*λ*(1-α)*diag(w_A))^{-1} X_A')` (which equals `|A|` for LASSO `α = 1`).
+`λ == 0` short-circuits to the exact least-squares solution.
 """
 function _fit_path(Xs::AbstractMatrix{T}, yc::AbstractVector{T}, α::T,
                    λpath::AbstractVector{T}, w::AbstractVector{T};
@@ -201,7 +210,7 @@ function _fit_path(Xs::AbstractMatrix{T}, yc::AbstractVector{T}, α::T,
     dfs = zeros(T, L)
     if α == zero(T)
         for k in 1:L
-            β, df = _ridge_fit(Xs, yc, λpath[k])
+            β, df = _ridge_fit(Xs, yc, λpath[k], w)
             B[:, k] = β
             dfs[k] = df
         end
@@ -218,7 +227,21 @@ function _fit_path(Xs::AbstractMatrix{T}, yc::AbstractVector{T}, α::T,
             _cd_single!(β, r, Xs, λ * α, λ * (one(T) - α), w; tol=tol, maxit=maxit)
         end
         B[:, k] = β
-        dfs[k] = count(!iszero, β)
+        if α == one(T) || λ == zero(T)
+            dfs[k] = T(count(!iszero, β))
+        else
+            act = findall(!iszero, β)
+            if isempty(act)
+                dfs[k] = zero(T)
+            else
+                Xa = @view Xs[:, act]
+                XtXa = Matrix{T}(Symmetric(Xa' * Xa))
+                λ2 = n * λ * (one(T) - α)
+                Aa = XtXa + Diagonal(λ2 .* @view(w[act]))
+                Aainv = Matrix{T}(robust_inv(Hermitian(Aa)))
+                dfs[k] = tr(Aainv * XtXa)
+            end
+        end
     end
     (B, dfs)
 end
@@ -258,16 +281,20 @@ end
 # Cross-validation
 # =============================================================================
 
-"""Build CV fold assignments: `:kfold` uses shuffled random folds (seeded RNG for
-reproducibility); `:timeseries` uses contiguous, non-shuffled blocks (no look-ahead)."""
+"""Build CV `(train_idx, test_idx)` splits: `:kfold` uses shuffled random folds (seeded RNG
+for reproducibility); `:timeseries` uses expanding-window forward-chaining blocks so training
+indices strictly precede validation indices (zero future leakage)."""
 function _cv_folds(n::Int, nfolds::Int, cv::Symbol, rng)
     if cv == :timeseries
-        # contiguous blocks preserving time order
-        edges = round.(Int, range(0, n; length=nfolds + 1))
-        [collect((edges[f]+1):edges[f+1]) for f in 1:nfolds]
+        nf = max(1, min(nfolds, n - 2))
+        edges = round.(Int, range(0, n; length=nf + 2))
+        [(collect(1:edges[f + 1]), collect((edges[f + 1] + 1):edges[f + 2])) for f in 1:nf]
     else
         perm = randperm(rng, n)
-        [perm[f:nfolds:end] for f in 1:nfolds]
+        [begin
+             te = perm[f:nfolds:end]
+             (setdiff(1:n, te), te)
+         end for f in 1:nfolds]
     end
 end
 
@@ -285,10 +312,9 @@ function _cv_curve(X::AbstractMatrix{T}, y::AbstractVector{T}, α::T,
     n = length(y)
     L = length(λpath)
     folds = _cv_folds(n, nfolds, cv, rng)
-    fold_mse = fill(T(NaN), nfolds, L)
-    for (f, test_idx) in enumerate(folds)
+    fold_mse = fill(T(NaN), length(folds), L)
+    for (f, (train_idx, test_idx)) in enumerate(folds)
         isempty(test_idx) && continue
-        train_idx = setdiff(1:n, test_idx)
         length(train_idx) <= 1 && continue
         Xtr = X[train_idx, :]; ytr = y[train_idx]
         Xte = X[test_idx, :];  yte = y[test_idx]
@@ -363,7 +389,7 @@ function _build_penalized(X, y, α, λpath, B, dfs, xbar, xsd, ybar,
     tss = sum(abs2, y .- ybar)
     r2 = tss > 0 ? one(T) - ssr / tss : zero(T)
     active = findall(!iszero, β_nat)
-    df_star = α == zero(T) ? dfs[idx] : T(length(active))
+    df_star = (post && α > zero(T)) ? T(length(active)) : dfs[idx]
     ll, aic, bic, ebic = _ic_stats(ssr, n, df_star, p)
 
     # full natural-scale coefficient path (for plotting)
@@ -455,6 +481,10 @@ function estimate_elastic_net(y::AbstractVector{T}, X::AbstractMatrix{T};
         throw(ArgumentError("select must be :cv, :aic, :bic, or :ebic; got :$select"))
     cv in (:kfold, :timeseries) ||
         throw(ArgumentError("cv must be :kfold or :timeseries; got :$cv"))
+    nfolds >= 2 || throw(ArgumentError("nfolds must be >= 2; got $nfolds"))
+    nlambda >= 1 || throw(ArgumentError("nlambda must be >= 1; got $nlambda"))
+    (zero(T) < T(lambda_min_ratio) < one(T)) ||
+        throw(ArgumentError("lambda_min_ratio must be in (0, 1); got $lambda_min_ratio"))
     α = T(alpha)
     vnames = varnames === nothing ? ["x$j" for j in 1:p] : varnames
     length(vnames) == p || throw(ArgumentError("varnames must have length $p"))
@@ -465,12 +495,17 @@ function estimate_elastic_net(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     # ---- lambda path ----
     λpath = if lambda isa Symbol
+        lambda === :cv || throw(ArgumentError("lambda symbol must be :cv; got :$lambda"))
         _lambda_path(_lambda_max(Xs, yc, α, w), nlambda, T(lambda_min_ratio))
     elseif lambda isa Real
+        (isfinite(lambda) && lambda >= 0) ||
+            throw(ArgumentError("lambda must be finite and >= 0; got $lambda"))
         T[T(lambda)]
     else
         pv = sort(T.(collect(lambda)); rev=true)  # descending for warm starts
         isempty(pv) && throw(ArgumentError("lambda vector is empty"))
+        all(x -> isfinite(x) && x >= zero(T), pv) ||
+            throw(ArgumentError("all lambda values must be finite and >= 0"))
         pv
     end
 
@@ -508,8 +543,7 @@ function estimate_elastic_net(y::AbstractVector{T}, X::AbstractMatrix{T};
         for k in 1:L
             β_nat = B[:, k] ./ xsd
             _, _, _, ssr = _natural_fit(X, y, β_nat, xbar, ybar)
-            df_k = α == zero(T) ? dfs[k] : count(!iszero, β_nat)
-            ll, aic, bic, ebic = _ic_stats(ssr, n, df_k, p)
+            ll, aic, bic, ebic = _ic_stats(ssr, n, dfs[k], p)
             ics[k] = select == :aic ? aic : select == :bic ? bic : ebic
         end
         idx = argmin(ics)

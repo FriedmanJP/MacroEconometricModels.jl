@@ -832,6 +832,9 @@ function _signed_perm_result(result::LanneLuotoGMMResult{T}, perm::Vector{Int},
                              shock_names::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     n = size(result.B0, 1)
     p = result.var_ols.p
+    nx = 1 + n * p
+    n_pi = n * nx
+    k = length(result.theta)
     B0_new = _col_signed(result.B0, perm, signs)
     Q_new = _col_signed(result.Q, perm, signs)
     shocks_new = _col_signed(result.shocks, perm, signs)
@@ -840,41 +843,127 @@ function _signed_perm_result(result::LanneLuotoGMMResult{T}, perm::Vector{Int},
 
     A0_new = result.form === :b_model ? Matrix{T}(robust_inv(B0_new; silent=true)) : result.A0
     sig_new = result.sigma[perm]
-    theta_new = result.theta
-    vcov_new = result.vcov
     se_B0_new = _col_signed(result.se_B0, perm, ones(Int, n))
-    se_theta_new = result.se_theta
+
+    # Build exact parameter Jacobian J_theta = ∂θ_new / ∂θ_old
+    J_theta = Matrix{T}(I, k, k)
+    s_eff = copy(signs)
     if result.form === :b_model
         theta_new = _llgmm_pack_theta(result.nu, result.A, B0_new, nothing, :b_model)
-        # Transform vec(B) block of vcov under column permutation & sign flip
-        k = length(result.theta)
-        n_pi = n * (1 + n * p)
-        P_theta = zeros(T, k, k)
-        @inbounds for j in 1:n_pi
-            P_theta[j, j] = one(T)
-        end
+        J_theta[(n_pi + 1):end, (n_pi + 1):end] .= zero(T)
         @inbounds for c_new in 1:n
             c_old = perm[c_new]
             sgn = T(signs[c_new])
             for r_i in 1:n
-                P_theta[n_pi + r_i + (c_new - 1) * n, n_pi + r_i + (c_old - 1) * n] = sgn
+                J_theta[n_pi + r_i + (c_new - 1) * n, n_pi + r_i + (c_old - 1) * n] = sgn
             end
         end
-        vcov_new = Matrix{T}((P_theta * result.vcov * transpose(P_theta)))
-        vcov_new = Matrix{T}((vcov_new + transpose(vcov_new)) .* T(0.5))
-        se_theta_new = sqrt.(max.(diag(vcov_new), zero(T)))
-        se_B0_new = reshape(se_theta_new[(n_pi + 1):end], n, n)
     else
         a_conv = _llgmm_b0_to_a0(B0_new)
         A0_new = a_conv.A0
         sig_new = a_conv.sigma
+        B0_new = a_conv.B0
+        s_eff = Int[signs[j] * a_conv.signs_flip[j] for j in 1:n]
+        shocks_new = _col_signed(result.shocks, perm, s_eff)
+        Q_new = _col_signed(result.Q, perm, s_eff)
         theta_new = _llgmm_pack_theta(result.nu, result.A, A0_new, sig_new, :a_model)
+        n_off = n * (n - 1)
+        s_old_vec = Vector{T}(@view(result.theta[(n_pi + 1):end]))
+        sf = a_conv.signs_flip
+        s_map = s_v -> begin
+            Ts = eltype(s_v)
+            A0_o = _llgmm_unit_diag_from_off(@view(s_v[1:n_off]), n)
+            sig_o = @view(s_v[(n_off + 1):(n_off + n)])
+            B0_o = (A0_o \ Matrix{Ts}(I, n, n)) * Diagonal(sig_o)
+            B0_n = B0_o[:, perm] * Diagonal(Ts.(signs))
+            B0_n_inv = B0_n \ Matrix{Ts}(I, n, n)
+            d_inv = diag(B0_n_inv)
+            A0_n = Diagonal(one(Ts) ./ d_inv) * B0_n_inv
+            sig_n = Ts[Ts(sf[i]) / d_inv[i] for i in 1:n]
+            vcat(_llgmm_vecd0(A0_n), sig_n)
+        end
+        J_s = try
+            Matrix{T}(ForwardDiff.jacobian(s_map, s_old_vec))
+        catch
+            Matrix{T}(I, n * n, n * n)
+        end
+        J_theta[(n_pi + 1):end, (n_pi + 1):end] .= J_s
+    end
+
+    vcov_new = if size(result.vcov) == (k, k)
+        Vraw = J_theta * result.vcov * transpose(J_theta)
+        Matrix{T}((Vraw .+ transpose(Vraw)) .* T(0.5))
+    else
+        copy(result.vcov)
+    end
+    se_theta_new = size(vcov_new) == (k, k) ?
+        sqrt.(max.(diag(vcov_new), zero(T))) : copy(result.se_theta)
+    if result.form === :b_model && length(se_theta_new) == k
+        se_B0_new = reshape(se_theta_new[(n_pi + 1):end], n, n)
+    end
+
+    # Build exact q × q moment signed-permutation matrix P_m matching _llgmm_moment_matrix
+    q = result.n_moments
+    P_m = zeros(T, q, q)
+    # Block (5a): VAR orthogonality ε_{i,t} * X_{t,m}
+    @inbounds for i_new in 1:n
+        i_old = perm[i_new]
+        sgn = T(s_eff[i_new])
+        for m in 1:nx
+            P_m[(i_new - 1) * nx + m, (i_old - 1) * nx + m] = sgn
+        end
+    end
+    off_var = n * nx
+    # Block (5b): unit variances ε_{i,t}^2 - 1
+    @inbounds for i_new in 1:n
+        P_m[off_var + i_new, off_var + perm[i_new]] = one(T)
+    end
+    off_cov = off_var + n
+    # Block (5c): zero covariances ε_{i,t} * ε_{j,t} (i < j)
+    pair_pos = Dict{Tuple{Int,Int},Int}()
+    let idx_c = 0
+        for a in 1:(n - 1), b in (a + 1):n
+            idx_c += 1
+            pair_pos[(a, b)] = idx_c
+        end
+    end
+    let idx_c = 0
+        for i_new in 1:(n - 1), j_new in (i_new + 1):n
+            idx_c += 1
+            a_old, b_old = perm[i_new], perm[j_new]
+            old_pos = pair_pos[(min(a_old, b_old), max(a_old, b_old))]
+            P_m[off_cov + idx_c, off_cov + old_pos] = T(s_eff[i_new] * s_eff[j_new])
+        end
+    end
+    off_asym = off_cov + n * (n - 1) ÷ 2
+    # Block (6): asymmetric co-kurtosis ε_{i,t}^3 * ε_{j,t} (remapped in place)
+    @inbounds for (idx_a, (i_new, j_new)) in enumerate(asym_new)
+        P_m[off_asym + idx_a, off_asym + idx_a] = T(s_eff[i_new] * s_eff[j_new])
+    end
+    off_sym = off_asym + length(asym_new)
+    # Block (7): symmetric co-kurtosis ε_{i,t}^2 * ε_{j,t}^2 - 1 (sign-invariant)
+    @inbounds for idx_s in 1:length(sym_new)
+        P_m[off_sym + idx_s, off_sym + idx_s] = one(T)
+    end
+
+    W_new = size(result.W) == (q, q) ?
+        Matrix{T}(((P_m * result.W * transpose(P_m)) .+ transpose(P_m * result.W * transpose(P_m))) .* T(0.5)) :
+        copy(result.W)
+    S_hac_new = size(result.S_hac) == (q, q) ?
+        Matrix{T}(((P_m * result.S_hac * transpose(P_m)) .+ transpose(P_m * result.S_hac * transpose(P_m))) .* T(0.5)) :
+        copy(result.S_hac)
+    g_bar_new = length(result.g_bar) == q ? Vector{T}(P_m * result.g_bar) : copy(result.g_bar)
+    G_jac_new = if size(result.G_jac) == (q, k)
+        J_inv = result.form === :b_model ? transpose(J_theta) : robust_inv(J_theta; silent=true)
+        Matrix{T}(P_m * result.G_jac * J_inv)
+    else
+        copy(result.G_jac)
     end
 
     LanneLuotoGMMResult{T}(
         B0_new, A0_new, Q_new, sig_new, result.nu, result.A, result.Pi, result.Sigma,
         result.var_ols, shocks_new, theta_new, vcov_new, se_B0_new, se_theta_new,
-        result.W, result.S_hac, result.G_jac, result.g_bar, result.J_stat, result.J_pvalue,
+        W_new, S_hac_new, G_jac_new, g_bar_new, result.J_stat, result.J_pvalue,
         result.df, result.n_moments, result.n_params, result.jacobian_rank, result.rank_ok,
         asym_new, sym_new, result.selection, result.form, result.weighting, result.kernel,
         result.bandwidth, result.converged, result.iterations, result.varnames, names_new,
@@ -1300,14 +1389,12 @@ function _llgmm_run_hyp_test(res::LanneLuotoGMMResult{T}, hyp_kind::Symbol, g_fn
         W_unres = res.W
         theta_u = res.theta
         Q_u = T(dot(res.g_bar, W_unres * res.g_bar))
-        if res.weighting === :cue
-            # Under CUE, polish unrestricted θ under fixed Ŵ_unres so Q_u ≤ Q_r strictly
-            pol_u = _llgmm_solve_fixed_W(res.theta, Y_eff, X, W_unres, n, p, res.form,
-                                         res.asym_pairs, res.sym_pairs; max_iter=max_iter, tol=tol)
-            if isfinite(pol_u.Q) && pol_u.Q <= Q_u
-                theta_u = pol_u.theta
-                Q_u = pol_u.Q
-            end
+        # Polish unrestricted θ under fixed Ŵ_unres for ALL weighting schemes so Q_u ≤ Q_r strictly
+        pol_u = _llgmm_solve_fixed_W(res.theta, Y_eff, X, W_unres, n, p, res.form,
+                                     res.asym_pairs, res.sym_pairs; max_iter=max_iter, tol=tol)
+        if isfinite(pol_u.Q) && pol_u.Q <= Q_u
+            theta_u = pol_u.theta
+            Q_u = pol_u.Q
         end
 
         rsol = if lin_Rr !== nothing
@@ -1432,23 +1519,60 @@ function test_svar_hypothesis(res::LanneLuotoGMMResult{T}, restrictions::Abstrac
     q_r = length(targets)
     k = res.n_params
     n_pi = n * (1 + n * p)
-    lin_Rr = if res.form === :b_model
-        R = zeros(T, q_r, k)
-        r = Vector{T}(undef, q_r)
-        @inbounds for (row, (i, j, val)) in enumerate(targets)
-            R[row, n_pi + i + (j - 1) * n] = one(T)
-            r[row] = val
-        end
-        (R, r)
-    else
-        nothing
+    R = zeros(T, q_r, k)
+    r = Vector{T}(undef, q_r)
+    @inbounds for (row, (i, j, val)) in enumerate(targets)
+        R[row, n_pi + i + (j - 1) * n] = one(T)
+        r[row] = val
     end
+    desc = "Impact matrix B₀ restrictions (df=$q_r)"
+    tol_T = max(T(tol), T === Float32 ? T(1e-6) : T(1e-10))
+
+    # For :gmm_lr on :a_model, solve linear B₀ restrictions in equivalent :b_model coordinates
+    # (same shocks ε_t = B₀⁻¹ u_t and identical Q_T(Π, B₀; W_unres), avoiding :a_model unit-diagonal
+    # chart singularities when a restricted diagonal entry forces (B₀⁻¹)_{ii} = 0, e.g. after label_shocks).
+    if method === :gmm_lr && res.form === :a_model
+        Y_eff, X = _llgmm_construct_matrices(res.var_ols)
+        T_eff = size(Y_eff, 1)
+        W_unres = res.W
+        theta_b = _llgmm_pack_theta(res.nu, res.A, res.B0, nothing, :b_model)
+        Q_u = T(dot(res.g_bar, W_unres * res.g_bar))
+        pol_u = _llgmm_solve_fixed_W(theta_b, Y_eff, X, W_unres, n, p, :b_model,
+                                     res.asym_pairs, res.sym_pairs; max_iter=max_iter, tol=tol_T)
+        if isfinite(pol_u.Q) && pol_u.Q <= Q_u
+            theta_b = pol_u.theta
+            Q_u = pol_u.Q
+        end
+        rsol = _llgmm_solve_linear_restricted(theta_b, R, r, Y_eff, X, W_unres, n, p, :b_model,
+                                              res.asym_pairs, res.sym_pairs, max_iter, tol_T)
+        D_T = max(zero(T), T(T_eff) * (rsol.Q - Q_u))
+        pval = T(ccdf(Chisq(q_r), Float64(D_T)))
+        Pi_r, B0_r = _llgmm_B0_from_theta(rsol.theta, n, p, :b_model)
+        g_val = T[B0_r[i, j] - val for (i, j, val) in targets]
+        B0_r_inv = Matrix{T}(robust_inv(B0_r; silent=true))
+        theta_r = if all(x -> isfinite(x) && abs(x) > T(1e-10), diag(B0_r_inv))
+            a_conv = _llgmm_b0_to_a0(B0_r)
+            nu_r = Vector{T}(@view(Pi_r[:, 1]))
+            A_r = Matrix{T}[Matrix{T}(@view(Pi_r[:, (2 + (l - 1) * n):(1 + l * n)])) for l in 1:p]
+            _llgmm_pack_theta(nu_r, A_r, a_conv.A0, a_conv.sigma, :a_model)
+        else
+            rsol.theta
+        end
+        manifest = capture_manifest(; seed=seed, data=res, settings=Dict{String,Any}(
+            "hypothesis_kind" => "impact_linear", "method" => "gmm_lr"))
+        return SVARHypothesisTest{T}(
+            :impact_linear, :gmm_lr, D_T, pval, q_r, nothing, :none, 0,
+            T(-0.5) * T(T_eff) * Q_u, T(-0.5) * T(T_eff) * rsol.Q,
+            copy(res.theta), theta_r, g_val, nothing,
+            collect(1:n), :hac, rsol.converged, rsol.iters, T_eff, n, desc, manifest,
+        )
+    end
+
+    lin_Rr = res.form === :b_model ? (R, r) : nothing
     g_fn = th -> begin
         _, B0 = _llgmm_B0_from_theta(th, n, p, res.form)
         eltype(th)[B0[i, j] - val for (i, j, val) in targets]
     end
-    desc = "Impact matrix B₀ restrictions (df=$q_r)"
-    tol_T = max(T(tol), T === Float32 ? T(1e-6) : T(1e-10))
     _llgmm_run_hyp_test(res, :impact_linear, g_fn, q_r, collect(1:n), desc,
                         lin_Rr, method, max_iter, tol_T, seed)
 end

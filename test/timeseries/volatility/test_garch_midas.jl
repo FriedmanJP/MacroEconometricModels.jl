@@ -187,11 +187,45 @@ end
         @test length(fc.long_run) == 10
         @test length(fc.short_run) == 10
         @test all(fc.forecast .> 0)
-        @test all(fc.long_run .== m.tau[end])       # τ held at last block
-        # short-run mean-reverts toward 1 ⇒ total → τ_last
+        # M-05: 1-block-ahead τ_{T+1} uses the already-observed final block X[end]
+        tau_next_expected = exp(m.m_const + m.theta * sum(m.weights[k] * X[end + 1 - k] for k in 1:m.K))
+        @test all(isapprox.(fc.long_run, tau_next_expected; rtol=1e-10))
+        # Sensitivity check: perturbing X[end] strictly shifts forecast long-run τ_{T+1}
+        X_hi = copy(X); X_hi[end] += 5.0
+        m_hi = GARCHMIDASModel(m.y, X_hi, m.mu, m.alpha, m.beta, m.m_const, m.theta, m.w,
+                               m.weights, m.tau, m.g, m.conditional_variance, m.ret_idx,
+                               m.residuals, m.standardized_residuals, m.variance_ratio,
+                               m.K, m.m, m.n_blocks, m.rv, m.span, m.loglik, m.aic, m.bic,
+                               m.method, m.converged, m.iterations, m.param_vcov)
+        @test forecast(m_hi, 3).long_run[1] != fc.long_run[1]
+        # short-run mean-reverts toward 1 ⇒ total → τ_{T+1}
         @test isapprox(fc.short_run[end], 1.0; atol=0.2)
         @test isapprox(MacroEconometricModels.StatsAPI.predict(m, 5), forecast(m, 5).forecast)
         @test_throws ArgumentError forecast(m, 0)
+    end
+
+    @testset "Wave 3 regressions (H-08, M-01): rolling window freshness & full vcov" begin
+        Mod = MacroEconometricModels
+        # H-08: spike at r[end-1] MUST enter Z[end, 1] for span=:rolling with zero look-ahead
+        rng = Xoshiro(202608)
+        r_sp = 0.05 .* randn(rng, 200)
+        r_sp[end - 1] = 10.0  # r² = 100 yesterday
+        r_sp[end] = 0.0
+        Z_roll, ret_idx = Mod._garch_midas_design(r_sp, Float64[], 4, 22, :realized, :rolling)
+        @test ret_idx[end] == 200
+        @test Z_roll[end, 1] > 1.0      # captures yesterday's r[199]² = 100 in most recent window
+        # Zero look-ahead: changing r[end] must not change Z_roll[end, :]
+        r_sp2 = copy(r_sp); r_sp2[end] = 25.0
+        Z_roll2, _ = Mod._garch_midas_design(r_sp2, Float64[], 4, 22, :realized, :rolling)
+        @test Z_roll2[end, :] == Z_roll[end, :]
+
+        # M-01: full vcov preserves off-diagonals
+        m = estimate_garch_midas(r, X; K=12, m=22)
+        V = vcov(m)
+        @test size(V) == (6, 6)
+        @test V ≈ V' atol=1e-10
+        @test sqrt.(diag(V)) ≈ stderror(m) rtol=1e-10
+        @test maximum(abs, V - Diagonal(diag(V))) > 0.0
     end
 
     @testset "display / refs / plot" begin

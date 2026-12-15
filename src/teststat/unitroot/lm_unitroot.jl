@@ -62,6 +62,7 @@ function test_lm_unitroot(y::AbstractVector{T};
                           trim::Real=0.15) where {T<:AbstractFloat}
     0 <= breaks <= 2 || throw(ArgumentError("breaks must be 0, 1, or 2"))
     trend ∈ (:level, :both) || throw(ArgumentError("trend must be :level or :both; got :$trend"))
+    (0 < trim < 0.5) || throw(ArgumentError("trim must lie in (0, 0.5); got $trim"))
     regression = trend
 
     n = length(y)
@@ -69,7 +70,19 @@ function test_lm_unitroot(y::AbstractVector{T};
     _validate_data(y, "y")
     _validate_nonconstant_series(y, "lm_unitroot_test")
 
+    if lags isa Symbol
+        lags ∈ (:aic, :bic, :hqic) ||
+            throw(ArgumentError("lags must be a non-negative integer or :aic/:bic/:hqic; got :$lags"))
+    else
+        (0 <= lags <= n - 15) ||
+            throw(ArgumentError("lags must satisfy 0 <= lags <= n - 15; got $lags"))
+    end
+    if !isnothing(max_lags)
+        max_lags >= 0 || throw(ArgumentError("max_lags must be non-negative; got $max_lags"))
+    end
+
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
+    max_p = min(max_p, max(0, n - 15))
 
     if breaks == 0
         return _lm_unitroot_nobreak(y, n, max_p, lags, regression, T)
@@ -141,70 +154,93 @@ end
 Second-stage LM regression: ΔS̃_t = φ S̃_{t−1} + γ' ΔZ_t + Σ_j β_j ΔS̃_{t−j} + error.
 Returns (t_φ, p_used) for the best lag by `lags_spec`.
 """
+function _lm_build_second_stage_X(S::AbstractVector{T}, dS::AbstractVector{T},
+                                   dZ::AbstractMatrix{T}, n::Int, p::Int, p_start::Int) where {T<:AbstractFloat}
+    nobs = (n - 1) - p_start
+    S_lag = S[(p_start+1):(n-1)]
+    cols = Matrix{T}[reshape(S_lag, :, 1)]
+
+    if size(dZ, 2) > 0
+        dZ_rows = dZ[(p_start+1):end, :]
+        # Drop any break-pulse columns that vanish on the trimmed sample (e.g. tb <= p_start)
+        keep_dz = Int[j for j in 1:size(dZ_rows, 2)
+                      if maximum(abs, view(dZ_rows, :, j)) > T(1e-12)]
+        !isempty(keep_dz) && push!(cols, dZ_rows[:, keep_dz])
+    end
+
+    if p > 0
+        dS_lags = Matrix{T}(undef, nobs, p)
+        for j in 1:p
+            dS_lags[:, j] = dS[(p_start+1-j):(n-1-j)]
+        end
+        push!(cols, dS_lags)
+    end
+    return hcat(cols...)
+end
+
 function _lm_second_stage(S::AbstractVector{T}, dZ::AbstractMatrix{T},
                           max_p::Int, lags_spec::Union{Int,Symbol}) where {T<:AbstractFloat}
     n = length(S)
     dS = diff(S)                         # length n-1
-    p_range = lags_spec isa Int ? [lags_spec] : collect(0:max_p)
 
-    best_ic = T(Inf)
-    best_stat = T(Inf)
-    best_p = 0
-
-    for p in p_range
-        # Rows of the second-stage regression start after p lags of ΔS
-        # Effective: t = p+2 … n in levels  ↔  indices p+1 … n-1 in dS
-        nobs = (n - 1) - p
-        nobs < 10 && continue
-
-        Y = dS[(p+1):end]                               # ΔS̃_t
-        S_lag = S[(p+1):(n-1)]                          # S̃_{t−1}
-
-        # Score / break dummies: ΔZ over the same rows
-        dZ_rows = dZ[(p+1):end, :]                      # (nobs × k)
-
-        cols = Any[S_lag]
-        size(dZ_rows, 2) > 0 && push!(cols, dZ_rows)
-        if p > 0
-            dS_lags = Matrix{T}(undef, nobs, p)
-            for j in 1:p
-                dS_lags[:, j] = dS[(p+1-j):(n-1-j)]
+    best_p = if lags_spec isa Int
+        lags_spec
+    else
+        nobs_ic = (n - 1) - max_p
+        nobs_ic < 10 && return (T(Inf), 0)
+        Y_ic = dS[(max_p+1):end]
+        best_ic = T(Inf)
+        sel_p = -1
+        for p in 0:max_p
+            X_ic = _lm_build_second_stage_X(S, dS, dZ, n, p, max_p)
+            k_params = size(X_ic, 2)
+            nobs_ic <= k_params && continue
+            F = qr(X_ic)
+            r_diag = abs.(diag(F.R))
+            (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, k_params)) && continue
+            B = F \ Y_ic
+            resid_vec = Y_ic .- X_ic * B
+            ssr = dot(resid_vec, resid_vec)
+            ssr > zero(T) || continue
+            log_ssr = log(ssr / T(nobs_ic))
+            ic = if lags_spec === :aic
+                log_ssr + T(2) * T(k_params) / T(nobs_ic)
+            elseif lags_spec === :bic
+                log_ssr + log(T(nobs_ic)) * T(k_params) / T(nobs_ic)
+            else  # :hqic
+                log_ssr + T(2) * log(log(T(nobs_ic))) * T(k_params) / T(nobs_ic)
             end
-            push!(cols, dS_lags)
-        end
-        X = hcat(cols...)
-
-        XtX = X'X
-        κ = cond(XtX)
-        (!isfinite(κ) || κ > 1e12) && continue
-
-        B = _singular_guard(() -> XtX \ (X'Y), XtX, "lm_unitroot_test",
-                            "design matrix is singular in LM unit root regression")
-        resid_vec = Y - X * B
-        k_params = size(X, 2)
-        dof = nobs - k_params
-        dof < 1 && continue
-        sigma2 = sum(abs2, resid_vec) / dof
-        XtX_inv = _singular_guard(() -> inv(XtX), XtX, "lm_unitroot_test",
-                                  "Gram matrix is singular in LM unit root regression")
-        se1 = sqrt(max(sigma2 * XtX_inv[1, 1], zero(T)))
-        stat = se1 > zero(T) ? B[1] / se1 : T(Inf)
-
-        if lags_spec isa Symbol
-            log_ssr = log(max(sum(abs2, resid_vec) / nobs, eps(T)))
-            ic = lags_spec == :aic ? log_ssr + 2 * k_params / nobs :
-                                     log_ssr + log(nobs) * k_params / nobs
             if ic < best_ic
                 best_ic = ic
-                best_stat = stat
-                best_p = p
+                sel_p = p
             end
-        else
-            best_stat = stat
-            best_p = p
         end
+        sel_p < 0 && return (T(Inf), 0)
+        sel_p
     end
-    return best_stat, best_p
+
+    nobs = (n - 1) - best_p
+    nobs < 10 && return (T(Inf), best_p)
+    Y = dS[(best_p+1):end]
+    X = _lm_build_second_stage_X(S, dS, dZ, n, best_p, best_p)
+    k_params = size(X, 2)
+    dof = nobs - k_params
+    dof < 1 && return (T(Inf), best_p)
+    F = qr(X)
+    R = UpperTriangular(F.R)
+    r_diag = abs.(diag(R))
+    (isempty(r_diag) || minimum(r_diag) <= T(1e-10) * maximum(r_diag)) && return (T(Inf), best_p)
+    B = F \ Y
+    resid_vec = Y .- X * B
+    sigma2 = dot(resid_vec, resid_vec) / T(dof)
+    R_inv = try
+        inv(R)
+    catch
+        return (T(Inf), best_p)
+    end
+    se1 = sqrt(max(sigma2 * sum(abs2, @view(R_inv[1, :])), zero(T)))
+    stat = se1 > zero(T) ? B[1] / se1 : T(Inf)
+    return stat, best_p
 end
 
 function _lm_unitroot_nobreak(y::AbstractVector{T}, n::Int, max_p::Int,

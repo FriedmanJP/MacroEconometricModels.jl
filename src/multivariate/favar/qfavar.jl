@@ -300,13 +300,17 @@ function _estimate_qfavar_twostep(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
     resid_list = Vector{Matrix{T}}(undef, M)
     se_list = Vector{Matrix{T}}(undef, M)
 
+    slow_idx_qf = setdiff(1:N, Y_key_indices)
+    F_slow_qf = length(slow_idx_qf) >= r ?
+        estimate_factors(@view(X_mat[:, slow_idx_qf]), r; standardize=true).factors : nothing
+
     qvar_seeds = rand(rng_use, UInt64, M)
     _parallel_for(M; greedy=true) do m
         tau_m = taus_T[m]
         F_raw_m = m == idx_ref ? copy(F_ref) : _qfavar_align_factors(qfm_models[m].factors, F_ref)
 
-        # #528 purging: remove Y_key span from quantile factors
-        F_tilde_m, _ = _remove_double_counting(F_raw_m, Y_key_mat)
+        # BBE (2005) slow-moving purging: remove direct Y_key span while preserving Cov(F_slow, Y_key)
+        F_tilde_m, _ = _remove_double_counting(F_raw_m, Y_key_mat, F_slow_qf)
         factors_list[m] = F_tilde_m
 
         # Quantile measurement equation: Q_tau(X_std) = c + F_tilde * Λ' + Y_key * Λ_y'
@@ -445,7 +449,74 @@ function _qfavar_vb_single_tau(X_std::Matrix{T}, Y_key_mat::Matrix{T},
     E_inv_z_x = ones(T, T_obs, N)
     E_z_x = ones(T, T_obs, N)
 
-    # Pre-allocated scratch buffers for measurement CAVI
+    # Pre-allocate joint state-space VAR CAVI state so VAR dynamics couple directly into q(f_t)
+    # and factor uncertainty V_f couples directly into q(β_eq) across every CAVI iteration.
+    Y_aug = hcat(F_m, Y_key_mat)
+    Y_eff, X_lag = construct_var_matrices(Y_aug, p)
+    T_eff = size(Y_eff, 1)
+    k_lag = 1 + n_aug * p
+    sig_vars = [max(T(univariate_ar_variance(@view(Y_aug[:, v]))), T(1e-4)) for v in 1:n_aug]
+
+    A0_m = Matrix{T}(I, n_aug, n_aug)
+    B_m = zeros(T, k_lag, n_aug)
+    resid_m = Matrix{T}(undef, T_eff, n_aug)
+    se_m = zeros(T, k_lag, n_aug)
+    var_cov_eqs = Vector{Matrix{T}}(undef, n_aug)
+    m_beta_eqs = Vector{Vector{T}}(undef, n_aug)
+    n_contemp_eqs = Vector{Int}(undef, n_aug)
+    s_vec_eqs = Vector{Vector{T}}(undef, n_aug)
+    E_inv_sig_v = Vector{T}(undef, n_aug)
+    E_inv_lam2_eqs = Vector{Vector{T}}(undef, n_aug)
+    E_inv_nu_eqs = Vector{Vector{T}}(undef, n_aug)
+    E_inv_tau2_eqs = ones(T, n_aug)
+    E_inv_xi_eqs = ones(T, n_aug)
+    E_inv_z_v_eqs = [ones(T, T_eff) for _ in 1:n_aug]
+
+    # Warm-start VAR equations from initial [F_m, Y_key]
+    for (pos, eq) in enumerate(ord)
+        n_contemp = pos - 1
+        k_eq = k_lag + n_contemp
+        n_contemp_eqs[eq] = n_contemp
+
+        Z_eq = Matrix{T}(undef, T_eff, k_eq)
+        @views Z_eq[:, 1] .= one(T)
+        if n_contemp > 0
+            @inbounds for j in 1:n_contemp
+                @views Z_eq[:, 1 + j] .= Y_eff[:, ord[j]]
+            end
+        end
+        @views Z_eq[:, (2 + n_contemp):k_eq] .= X_lag[:, 2:k_lag]
+        y_eq = Vector{T}(@view Y_eff[:, eq])
+
+        s_vec = ones(T, k_eq)
+        for j in 1:n_contemp
+            s_vec[1 + j] = sig_vars[eq] / sig_vars[ord[j]]
+        end
+        for lag in 1:p, v in 1:n_aug
+            idx_s = 1 + n_contemp + (lag - 1) * n_aug + v
+            s_vec[idx_s] = sig_vars[eq] / (sig_vars[v] * T(lag))
+        end
+        s_vec_eqs[eq] = s_vec
+
+        m_beta = Vector{T}(undef, k_eq)
+        ws = _QRegWorkspace{T}(T_eff, k_eq)
+        _qreg_ipm!(m_beta, Z_eq, y_eq, tau, ws)
+        m_beta_eqs[eq] = m_beta
+        var_cov_eqs[eq] = T(1e-3) .* Matrix{T}(I, k_eq, k_eq)
+        r0_v = y_eq - Z_eq * m_beta
+        E_inv_sig_v[eq] = one(T) / max(T(Statistics.var(r0_v)), T(1e-4))
+        n_slopes = k_eq - 1
+        E_inv_lam2_eqs[eq] = ones(T, n_slopes)
+        E_inv_nu_eqs[eq] = ones(T, n_slopes)
+
+        B_m[1, eq] = m_beta[1]
+        for j in 1:n_contemp
+            A0_m[eq, ord[j]] = -m_beta[1 + j]
+        end
+        @views B_m[2:k_lag, eq] .= m_beta[(2 + n_contemp):k_eq]
+    end
+
+    # Pre-allocated scratch buffers for coupled measurement + VAR CAVI
     W_t = Vector{T}(undef, k_load)
     P_f_buf = Matrix{T}(undef, r, r)
     rhs_f_buf = Vector{T}(undef, r)
@@ -455,8 +526,11 @@ function _qfavar_vb_single_tau(X_std::Matrix{T}, Y_key_mat::Matrix{T},
     lam_lam = [Matrix{T}(undef, r, r) for _ in 1:N]
     F_prev = similar(F_m)
     L_prev = similar(Lambda_m)
+    B_prev = similar(B_m)
     delta_floor = max(T(1e-6), T(10) * eps(T))
     I_r = Matrix{T}(I, r, r)
+    A0_F = Matrix{T}(undef, n_aug, r)
+    B_lag_F = [Matrix{T}(undef, n_aug, r) for _ in 1:p]
 
     vb_conv = false
     vb_iters = 0
@@ -464,13 +538,14 @@ function _qfavar_vb_single_tau(X_std::Matrix{T}, Y_key_mat::Matrix{T},
     for it in 1:vb_maxiter
         copyto!(F_prev, F_m)
         copyto!(L_prev, Lambda_m)
+        copyto!(B_prev, B_m)
         vb_iters = it
 
         for i in free_cols
             @views lam_lam[i] .= Lambda_m[i, :] * Lambda_m[i, :]' .+ V_load[i][2:(1 + r), 2:(1 + r)]
         end
 
-        # 1. Update q(z_{t, i}^x) and q(σ_i^{x, -1})
+        # 1. Measurement latent scale updates q(z_{t, i}^x) and q(σ_i^{x, -1})
         for i in free_cols
             li = @view Lambda_m[i, :]
             lyi = @view Lambda_y_m[i, :]
@@ -511,12 +586,28 @@ function _qfavar_vb_single_tau(X_std::Matrix{T}, Y_key_mat::Matrix{T},
             E_inv_sig_x[i] = clamp(a_post / max(b_post, T(1e-8)), T(1e-4), T(1e4))
         end
 
-        # 2. Update q(f_t)
+        # Extract current structural VAR factor blocks for state-space coupling into q(f_t):
+        #   A0 * [F_s; Y_s] = b_0 + Σ_{l=1}^p B_l [F_{s-l}; Y_{s-l}] + ε_s
+        @views A0_F .= A0_m[:, 1:r]
+        for l in 1:p
+            r0 = 2 + (l - 1) * n_aug
+            @views B_lag_F[l] .= permutedims(B_m[r0:(r0 + r - 1), :])
+        end
+        @views Y_aug[:, 1:r] .= F_m
+
+        # 2. Coupled factor update q(f_t): combines panel measurement likelihood AND VAR(p) state dynamics
+        sig_over_k = one(T) / kappa2_tau
         for t in 1:T_obs
-            copyto!(P_f_buf, I_r)
+            # Standard Gaussian base prior for initial periods t <= p; dynamic VAR prior governs t > p
+            prior_f = t <= p ? one(T) : T(1e-3)
+            fill!(P_f_buf, zero(T))
+            @inbounds for a in 1:r
+                P_f_buf[a, a] = prior_f
+            end
             fill!(rhs_f_buf, zero(T))
-            sig_over_k = one(T) / kappa2_tau
             yt = @view Y_key_mat[t, :]
+
+            # (a) Panel measurement contribution at time t
             for i in free_cols
                 e_iz = E_inv_z_x[t, i]
                 w_ti = E_inv_sig_x[i] * sig_over_k * e_iz
@@ -526,9 +617,77 @@ function _qfavar_vb_single_tau(X_std::Matrix{T}, Y_key_mat::Matrix{T},
                     rhs_f_buf[a] += w_ti * Lambda_m[i, a] * x_net
                 end
             end
+
+            # (b) Contemporaneous VAR(p) transition equations at time s = t (when t > p)
+            if t > p
+                s_idx = t - p
+                for eq in 1:n_aug
+                    e_iz_v = E_inv_z_v_eqs[eq][s_idx]
+                    w_v = E_inv_sig_v[eq] * sig_over_k * e_iz_v
+                    a0f = @view A0_F[eq, :]
+                    # RHS of A0[eq, 1:r]' F_t = b0 + Σ_l B_l Z_{t-l} - A0[eq, r+1:end]' Y_t + θ/e_iz_v
+                    pred_eq = B_m[1, eq] + theta_tau / e_iz_v
+                    for k_y in 1:n_key
+                        pred_eq -= A0_m[eq, r + k_y] * Y_key_mat[t, k_y]
+                    end
+                    for l in 1:p
+                        r0 = 2 + (l - 1) * n_aug
+                        for v in 1:n_aug
+                            pred_eq += B_m[r0 + v - 1, eq] * Y_aug[t - l, v]
+                        end
+                    end
+                    @inbounds for b in 1:r
+                        ab = w_v * a0f[b]
+                        rhs_f_buf[b] += ab * pred_eq
+                        for a in 1:r
+                            P_f_buf[a, b] += a0f[a] * ab
+                        end
+                    end
+                end
+            end
+
+            # (c) Future VAR(p) transition equations at time s = t + l (l = 1:p, s ∈ (p+1):T_obs)
+            for l in 1:p
+                s = t + l
+                (s <= p || s > T_obs) && continue
+                s_idx = s - p
+                r0_l = 2 + (l - 1) * n_aug
+                for eq in 1:n_aug
+                    e_iz_v = E_inv_z_v_eqs[eq][s_idx]
+                    w_v = E_inv_sig_v[eq] * sig_over_k * e_iz_v
+                    blf = @view B_lag_F[l][eq, :]
+                    # Residual of eq at time s excluding B_l[eq, 1:r] * F_t
+                    lhs_s = zero(T)
+                    for v in 1:n_aug
+                        lhs_s += A0_m[eq, v] * Y_aug[s, v]
+                    end
+                    rem_eq = lhs_s - B_m[1, eq] - theta_tau / e_iz_v
+                    for j in 1:p
+                        r0_j = 2 + (j - 1) * n_aug
+                        if j == l
+                            for k_y in 1:n_key
+                                rem_eq -= B_m[r0_j + r + k_y - 1, eq] * Y_key_mat[t, k_y]
+                            end
+                        else
+                            for v in 1:n_aug
+                                rem_eq -= B_m[r0_j + v - 1, eq] * Y_aug[s - j, v]
+                            end
+                        end
+                    end
+                    @inbounds for b in 1:r
+                        bb = w_v * blf[b]
+                        rhs_f_buf[b] += bb * rem_eq
+                        for a in 1:r
+                            P_f_buf[a, b] += blf[a] * bb
+                        end
+                    end
+                end
+            end
+
             Vf_t = Matrix{T}(robust_inv(Symmetric(T(0.5) .* (P_f_buf .+ P_f_buf')); silent=true))
             @views V_f[t, :, :] .= T(0.5) .* (Vf_t .+ Vf_t')
             @views F_m[t, :] .= Vf_t * rhs_f_buf
+            @views Y_aug[t, 1:r] .= F_m[t, :]
         end
 
         # 3. Update q(c_i, λ_i, λ_{y,i}) honoring #528 anchors and key columns
@@ -576,35 +735,166 @@ function _qfavar_vb_single_tau(X_std::Matrix{T}, Y_key_mat::Matrix{T},
             end
         end
 
+        # 4. Coupled VAR CAVI sweep with Minnesota-Horseshoe shrinkage & factor covariance V_f
+        @views Y_aug[:, 1:r] .= F_m
+        Y_eff, X_lag = construct_var_matrices(Y_aug, p)
+        for (pos, eq) in enumerate(ord)
+            n_contemp = n_contemp_eqs[eq]
+            k_eq = k_lag + n_contemp
+            n_slopes = k_eq - 1
+            m_beta = m_beta_eqs[eq]
+            V_beta = var_cov_eqs[eq]
+            s_vec = s_vec_eqs[eq]
+            E_inv_lam2 = E_inv_lam2_eqs[eq]
+            E_inv_nu = E_inv_nu_eqs[eq]
+            E_inv_z_v = E_inv_z_v_eqs[eq]
+
+            Z_eq = Matrix{T}(undef, T_eff, k_eq)
+            @views Z_eq[:, 1] .= one(T)
+            if n_contemp > 0
+                @inbounds for j in 1:n_contemp
+                    @views Z_eq[:, 1 + j] .= Y_eff[:, ord[j]]
+                end
+            end
+            @views Z_eq[:, (2 + n_contemp):k_eq] .= X_lag[:, 2:k_lag]
+            y_eq = Vector{T}(@view Y_eff[:, eq])
+
+            # 4a. Latent z^v and scale σ^v (including factor variance V_f contribution)
+            lam_rate_v = E_inv_sig_v[eq] * inv_2tt
+            b_v_sum = zero(T)
+            @inbounds for t in 1:T_eff
+                t_full = t + p
+                zt = @view Z_eq[t, :]
+                rt = y_eq[t] - dot(zt, m_beta)
+                qv = zero(T)
+                for a in 1:k_eq, b in 1:k_eq
+                    qv += zt[a] * V_beta[a, b] * zt[b]
+                end
+                # Add variational uncertainty of dependent factor (if eq <= r), contemporaneous & lagged factors
+                if eq <= r
+                    qv += V_f[t_full, eq, eq]
+                end
+                if n_contemp > 0
+                    for j1 in 1:n_contemp
+                        v1 = ord[j1]
+                        v1 <= r || continue
+                        if eq <= r
+                            qv -= T(2) * m_beta[1 + j1] * V_f[t_full, eq, v1]
+                        end
+                        for j2 in 1:n_contemp
+                            v2 = ord[j2]
+                            v2 <= r || continue
+                            qv += (m_beta[1 + j1] * m_beta[1 + j2] + V_beta[1 + j1, 1 + j2]) * V_f[t_full, v1, v2]
+                        end
+                    end
+                end
+                for lag in 1:p
+                    c_base = 1 + n_contemp + (lag - 1) * n_aug
+                    for a in 1:r, b in 1:r
+                        qv += (m_beta[c_base + a] * m_beta[c_base + b] + V_beta[c_base + a, c_base + b]) * V_f[t_full - lag, a, b]
+                    end
+                end
+                dt = max(rt * rt + qv, delta_floor)
+                e_iz = min(one(T) / (tt * sqrt(dt)), T(1e6))
+                e_z = one(T) / e_iz + one(T) / max(lam_rate_v, T(1e-8))
+                E_inv_z_v[t] = e_iz
+                b_v_sum += dt * e_iz - T(2) * theta_tau * rt + sum_mix * e_z
+            end
+            a_v_post = one(T) + T(1.5) * T(T_eff)
+            b_v_post = T(0.01) + b_v_sum / (T(2) * kappa2_tau)
+            E_inv_sig_v[eq] = clamp(a_v_post / max(b_v_post, T(1e-8)), T(1e-4), T(1e4))
+
+            # 4b. Horseshoe shrinkage updates (Makalic & Schmidt 2016)
+            if n_slopes > 0
+                sum_hs = zero(T)
+                @inbounds for j in 1:n_slopes
+                    eb2 = m_beta[1 + j]^2 + V_beta[1 + j, 1 + j]
+                    s2 = s_vec[1 + j]^2
+                    E_inv_lam2[j] = clamp(one(T) / (E_inv_nu[j] + eb2 * E_inv_tau2_eqs[eq] / (T(2) * s2)),
+                                          T(1e-6), T(1e5))
+                    E_inv_nu[j] = one(T) / (one(T) + E_inv_lam2[j])
+                    sum_hs += eb2 * E_inv_lam2[j] / s2
+                end
+                E_inv_tau2_eqs[eq] = clamp((T(n_slopes) + one(T)) / T(2) / (E_inv_xi_eqs[eq] + T(0.5) * sum_hs),
+                                           T(1e-6), T(1e5))
+                E_inv_xi_eqs[eq] = one(T) / (one(T) + E_inv_tau2_eqs[eq])
+            end
+
+            # 4c. Regression posterior q(β_eq) incorporating E[Z' W Z] = Z' W Z + Σ w_t Cov_q(Z_t)
+            P0_eq = zeros(T, k_eq, k_eq)
+            P0_eq[1, 1] = T(1e-4)
+            @inbounds for j in 1:n_slopes
+                P0_eq[1 + j, 1 + j] = clamp(E_inv_tau2_eqs[eq] * E_inv_lam2[j] / (s_vec[1 + j]^2),
+                                            T(1e-6), T(1e5))
+            end
+            w_scale = E_inv_sig_v[eq] / kappa2_tau
+            Z_w = Matrix{T}(undef, T_eff, k_eq)
+            @inbounds for j in 1:k_eq, t in 1:T_eff
+                Z_w[t, j] = w_scale * E_inv_z_v[t] * Z_eq[t, j]
+            end
+            Prec_mat = P0_eq .+ Z_w' * Z_eq
+            # Add Σ_t w_t Cov_q(Z_t) blocks for contemporaneous and lagged latent factor regressors
+            @inbounds for t in 1:T_eff
+                t_full = t + p
+                wt = w_scale * E_inv_z_v[t]
+                for j2 in 1:n_contemp
+                    v2 = ord[j2]
+                    v2 <= r || continue
+                    for j1 in 1:n_contemp
+                        v1 = ord[j1]
+                        v1 <= r || continue
+                        Prec_mat[1 + j1, 1 + j2] += wt * V_f[t_full, v1, v2]
+                    end
+                end
+                for lag in 1:p
+                    c_base = 1 + n_contemp + (lag - 1) * n_aug
+                    for b in 1:r, a in 1:r
+                        Prec_mat[c_base + a, c_base + b] += wt * V_f[t_full - lag, a, b]
+                    end
+                end
+            end
+            Prec_beta = Symmetric(T(0.5) .* (Prec_mat .+ Prec_mat'))
+            V_beta_new = Matrix{T}(robust_inv(Prec_beta; silent=true))
+            V_beta_new = T(0.5) .* (V_beta_new .+ V_beta_new')
+            rhs_beta = w_scale .* (Z_eq' * (E_inv_z_v .* y_eq .- theta_tau))
+            # Add contemporaneous cross-covariance E[F_{ord[j]} F_{eq}] when eq <= r
+            if eq <= r && n_contemp > 0
+                @inbounds for j in 1:n_contemp
+                    vj = ord[j]
+                    vj <= r || continue
+                    cov_sum = zero(T)
+                    for t in 1:T_eff
+                        cov_sum += w_scale * E_inv_z_v[t] * V_f[t + p, vj, eq]
+                    end
+                    rhs_beta[1 + j] += cov_sum
+                end
+            end
+            m_beta_new = V_beta_new * rhs_beta
+
+            var_cov_eqs[eq] = V_beta_new
+            m_beta_eqs[eq] = m_beta_new
+            B_m[1, eq] = m_beta_new[1]
+            for j in 1:n_contemp
+                A0_m[eq, ord[j]] = -m_beta_new[1 + j]
+            end
+            @views B_m[2:k_lag, eq] .= m_beta_new[(2 + n_contemp):k_eq]
+        end
+
         diff_F = maximum(abs, F_m - F_prev)
         diff_L = maximum(abs, Lambda_m - L_prev)
-        if max(diff_F, diff_L) < vb_tol
+        diff_B = maximum(abs, B_m - B_prev)
+        if max(diff_F, diff_L, diff_B) < vb_tol
             vb_conv = true
             break
         end
     end
 
-    # --- Block 2: VAR CAVI with Minnesota-Horseshoe shrinkage on [F_m, Y_key] ---
-    Y_aug = hcat(F_m, Y_key_mat)
+    # Compute final VAR residuals and SEs at converged joint state
+    @views Y_aug[:, 1:r] .= F_m
     Y_eff, X_lag = construct_var_matrices(Y_aug, p)
-    T_eff = size(Y_eff, 1)
-    k_lag = 1 + n_aug * p
-
-    sig_vars = [max(T(univariate_ar_variance(@view(Y_aug[:, v]))), T(1e-4)) for v in 1:n_aug]
-
-    A0_m = Matrix{T}(I, n_aug, n_aug)
-    B_m = zeros(T, k_lag, n_aug)
-    resid_m = Matrix{T}(undef, T_eff, n_aug)
-    se_m = zeros(T, k_lag, n_aug)
-    var_cov_eqs = Vector{Matrix{T}}(undef, n_aug)
-    m_beta_eqs = Vector{Vector{T}}(undef, n_aug)
-    n_contemp_eqs = Vector{Int}(undef, n_aug)
-
     for (pos, eq) in enumerate(ord)
-        n_contemp = pos - 1
+        n_contemp = n_contemp_eqs[eq]
         k_eq = k_lag + n_contemp
-        n_contemp_eqs[eq] = n_contemp
-
         Z_eq = Matrix{T}(undef, T_eff, k_eq)
         @views Z_eq[:, 1] .= one(T)
         if n_contemp > 0
@@ -614,112 +904,14 @@ function _qfavar_vb_single_tau(X_std::Matrix{T}, Y_key_mat::Matrix{T},
         end
         @views Z_eq[:, (2 + n_contemp):k_eq] .= X_lag[:, 2:k_lag]
         y_eq = Vector{T}(@view Y_eff[:, eq])
-
-        # Minnesota scales s_m for slopes
-        s_vec = ones(T, k_eq)
-        for j in 1:n_contemp
-            s_vec[1 + j] = sig_vars[eq] / sig_vars[ord[j]]
-        end
-        for lag in 1:p, v in 1:n_aug
-            idx_s = 1 + n_contemp + (lag - 1) * n_aug + v
-            s_vec[idx_s] = sig_vars[eq] / (sig_vars[v] * T(lag))
-        end
-
-        # Warm-start m_beta with exact quantile regression
-        m_beta = Vector{T}(undef, k_eq)
-        ws = _QRegWorkspace{T}(T_eff, k_eq)
-        _qreg_ipm!(m_beta, Z_eq, y_eq, tau, ws)
-
-        V_beta = T(1e-3) .* Matrix{T}(I, k_eq, k_eq)
-        r0_v = y_eq - Z_eq * m_beta
-        E_inv_sig_v = one(T) / max(T(Statistics.var(r0_v)), T(1e-4))
-        n_slopes = k_eq - 1
-        E_inv_lam2 = ones(T, n_slopes)
-        E_inv_nu = ones(T, n_slopes)
-        E_inv_tau2 = one(T)
-        E_inv_xi = one(T)
-        E_inv_z_v = Vector{T}(undef, T_eff)
-        m_prev = similar(m_beta)
-        P0_eq = zeros(T, k_eq, k_eq)
-        Z_w = Matrix{T}(undef, T_eff, k_eq)
-        Delta_v = Vector{T}(undef, T_eff)
-
-        for _ in 1:vb_maxiter
-            copyto!(m_prev, m_beta)
-
-            # 1. Latent z^v and scale σ^v
-            lam_rate_v = E_inv_sig_v * inv_2tt
-            b_v_sum = zero(T)
-            @inbounds for t in 1:T_eff
-                zt = @view Z_eq[t, :]
-                rt = y_eq[t] - dot(zt, m_beta)
-                qv = zero(T)
-                for a in 1:k_eq, b in 1:k_eq
-                    qv += zt[a] * V_beta[a, b] * zt[b]
-                end
-                dt = max(rt * rt + qv, delta_floor)
-                Delta_v[t] = dt
-                e_iz = min(one(T) / (tt * sqrt(dt)), T(1e6))
-                e_z = one(T) / e_iz + one(T) / max(lam_rate_v, T(1e-8))
-                E_inv_z_v[t] = e_iz
-                b_v_sum += dt * e_iz - T(2) * theta_tau * rt + sum_mix * e_z
-            end
-            a_v_post = one(T) + T(1.5) * T(T_eff)
-            b_v_post = T(0.01) + b_v_sum / (T(2) * kappa2_tau)
-            E_inv_sig_v = clamp(a_v_post / max(b_v_post, T(1e-8)), T(1e-4), T(1e4))
-
-            # 2. Horseshoe shrinkage updates (Makalic & Schmidt 2016)
-            if n_slopes > 0
-                sum_hs = zero(T)
-                @inbounds for j in 1:n_slopes
-                    eb2 = m_beta[1 + j]^2 + V_beta[1 + j, 1 + j]
-                    s2 = s_vec[1 + j]^2
-                    E_inv_lam2[j] = clamp(one(T) / (E_inv_nu[j] + eb2 * E_inv_tau2 / (T(2) * s2)),
-                                          T(1e-6), T(1e5))
-                    E_inv_nu[j] = one(T) / (one(T) + E_inv_lam2[j])
-                    sum_hs += eb2 * E_inv_lam2[j] / s2
-                end
-                E_inv_tau2 = clamp((T(n_slopes) + one(T)) / T(2) / (E_inv_xi + T(0.5) * sum_hs),
-                                   T(1e-6), T(1e5))
-                E_inv_xi = one(T) / (one(T) + E_inv_tau2)
-            end
-
-            # 3. Regression posterior q(β_eq)
-            fill!(P0_eq, zero(T))
-            P0_eq[1, 1] = T(1e-4)
-            @inbounds for j in 1:n_slopes
-                P0_eq[1 + j, 1 + j] = clamp(E_inv_tau2 * E_inv_lam2[j] / (s_vec[1 + j]^2),
-                                            T(1e-6), T(1e5))
-            end
-            w_scale = E_inv_sig_v / kappa2_tau
-            @inbounds for j in 1:k_eq, t in 1:T_eff
-                Z_w[t, j] = w_scale * E_inv_z_v[t] * Z_eq[t, j]
-            end
-            Prec_beta = Symmetric(T(0.5) .* (P0_eq .+ Z_w' * Z_eq .+ (P0_eq .+ Z_w' * Z_eq)'))
-            V_beta = Matrix{T}(robust_inv(Prec_beta; silent=true))
-            V_beta = T(0.5) .* (V_beta .+ V_beta')
-            rhs_beta = w_scale .* (Z_eq' * (E_inv_z_v .* y_eq .- theta_tau))
-            m_beta = V_beta * rhs_beta
-
-            if maximum(abs, m_beta - m_prev) < vb_tol
-                break
-            end
-        end
-
-        B_m[1, eq] = m_beta[1]
-        for j in 1:n_contemp
-            A0_m[eq, ord[j]] = -m_beta[1 + j]
-        end
-        @views B_m[2:k_lag, eq] .= m_beta[(2 + n_contemp):k_eq]
+        m_beta = m_beta_eqs[eq]
+        V_beta = var_cov_eqs[eq]
         @views resid_m[:, eq] .= y_eq .- Z_eq * m_beta
-
         d_vb = diag(V_beta)
         se_m[1, eq] = sqrt(max(d_vb[1], zero(T)))
         for lag_i in 2:k_lag
             se_m[lag_i, eq] = sqrt(max(d_vb[n_contemp + lag_i], zero(T)))
         end
-        var_cov_eqs[eq] = V_beta
-        m_beta_eqs[eq] = m_beta
     end
 
     # --- Sample n_draws variational posterior credible draws ---
@@ -1184,7 +1376,7 @@ _qfavar_loadings_list(m::QuantileFAVAR) = (m.loadings_list, m.lambda_y_list, m.i
 _qfavar_loadings_list(m::VBQuantileFAVARPosterior) = (m.loadings_mean, m.lambda_y_mean, m.intercept_mean, m.factors_mean)
 
 """Map factor-space QIRF values `(H × (r+n_key) × n_shocks)` to raw panel units `(H × N × n_shocks)`."""
-function _qfavar_map_irf_to_panel(aug_vals::Array{T,3},
+function _qfavar_map_irf_to_panel(aug_vals::AbstractArray{T,3},
                                   loadings_vec::Vector{Matrix{T}},
                                   lambda_y_vec::Vector{Matrix{T}},
                                   taus::Vector{T}, tau_h::Vector{T},
@@ -1215,9 +1407,119 @@ function _qfavar_map_irf_to_panel(aug_vals::Array{T,3},
     return panel_vals
 end
 
+"""Retrieve or linearly interpolate the quantile-specific factor matrix `F(τ)` from `m`."""
+function _qfavar_factors_for_tau(m::Union{QuantileFAVAR{T},VBQuantileFAVARPosterior{T}},
+                                 tau_val::T) where {T<:AbstractFloat}
+    _, _, _, fac_vec = _qfavar_loadings_list(m)
+    taus = m.taus
+    M = length(taus)
+    M == 1 && return fac_vec[1]
+    for mi in 1:M
+        abs(taus[mi] - tau_val) <= T(1e-8) && return fac_vec[mi]
+    end
+    tau_val <= taus[1] && return fac_vec[1]
+    tau_val >= taus[end] && return fac_vec[end]
+    hi = findfirst(t -> t >= tau_val, taus)
+    lo = hi - 1
+    w = (tau_val - taus[lo]) / (taus[hi] - taus[lo])
+    return (one(T) - w) .* fac_vec[lo] .+ w .* fac_vec[hi]
+end
+
+"""Quantile-specific moving-block bootstrap of QFAVAR factor-space QIRF draws."""
+function _qfavar_bootstrap_aug_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVARPosterior{T}},
+                                   H::Int, tau_prof::Vector{T}, base_tau::T,
+                                   shock::Union{Int,Nothing}, shock_sz::T,
+                                   method::Symbol, n_boot::Int,
+                                   rng_use::AbstractRNG) where {T<:AbstractFloat}
+    n_boot >= 2 || throw(ArgumentError("n_boot must be >= 2 when ci_method == :bootstrap, got $n_boot"))
+    r = m.n_factors
+    n_key = m.n_key
+    n_aug = r + n_key
+    k_lag = 1 + n_aug * m.p
+    boot_taus = method === :analytical ? unique(vcat(tau_prof, base_tau)) : copy(m.taus)
+    M_b = length(boot_taus)
+
+    # Build quantile-specific [F(τ_mi), Y_key] VAR matrices so each quantile τ_mi is
+    # bootstrapped on its OWN quantile factors (never the median m.qvar.Y!).
+    Y_eff_list = Vector{Matrix{T}}(undef, M_b)
+    X_lag_list = Vector{Matrix{T}}(undef, M_b)
+    Y_aug_list = Vector{Matrix{T}}(undef, M_b)
+    for mi in 1:M_b
+        F_tau = _qfavar_factors_for_tau(m, boot_taus[mi])
+        Y_aug_mi = hcat(F_tau, m.Y_key)
+        Y_aug_list[mi] = Y_aug_mi
+        Y_eff_list[mi], X_lag_list[mi] = construct_var_matrices(Y_aug_mi, m.p)
+    end
+    T_eff = size(Y_eff_list[1], 1)
+    ell = clamp(ceil(Int, cbrt(T_eff)), 1, T_eff)
+    last_start = max(T_eff - ell + 1, 1)
+    idx = Vector{Int}(undef, T_eff)
+    Yb = Matrix{T}(undef, T_eff, n_aug)
+    Xb = Matrix{T}(undef, T_eff, k_lag)
+    Y_ref_boot = Y_aug_list[argmin(abs.(boot_taus .- tau_prof[1]))]
+    n_shocks = shock === nothing ? n_aug : 1
+    aug_draws = Array{T,4}(undef, n_boot, H, n_aug, n_shocks)
+    kept = 0
+
+    for _ in 1:n_boot
+        pos_idx = 1
+        while pos_idx <= T_eff
+            s = rand(rng_use, 1:last_start)
+            take = min(ell, T_eff - pos_idx + 1)
+            @inbounds for j in 0:(take - 1)
+                idx[pos_idx + j] = s + j
+            end
+            pos_idx += take
+        end
+
+        A0_b_list = Vector{Matrix{T}}(undef, M_b)
+        B_b_list = Vector{Matrix{T}}(undef, M_b)
+        R_b_list = Vector{Matrix{T}}(undef, M_b)
+        se_b_list = Vector{Matrix{T}}(undef, M_b)
+        ok = true
+        _suppress_warnings() do
+            for mi in 1:M_b
+                Ye = Y_eff_list[mi]
+                Xl = X_lag_list[mi]
+                @inbounds for col in 1:n_aug, row in 1:T_eff
+                    Yb[row, col] = Ye[idx[row], col]
+                end
+                @inbounds for col in 1:k_lag, row in 1:T_eff
+                    Xb[row, col] = Xl[idx[row], col]
+                end
+                A0_bm, B_bm, R_bm, se_bm = _qvar_fit_single_point(Yb, Xb, n_aug, m.p, boot_taus[mi], m.qvar.ordering)
+                if !(all(isfinite, A0_bm) && all(isfinite, B_bm))
+                    ok = false
+                    break
+                end
+                A0_b_list[mi] = A0_bm
+                B_b_list[mi] = B_bm
+                R_b_list[mi] = R_bm
+                se_b_list[mi] = se_bm
+            end
+        end
+        ok || continue
+
+        qv_b = QuantileVARModel{T}(A0_b_list, B_b_list, R_b_list, se_b_list,
+                                   boot_taus, m.qvar.ordering, Y_ref_boot, m.p, m.varnames, nothing)
+        aug_b = _suppress_warnings() do
+            if method === :analytical
+                _qirf_analytical(qv_b, H, tau_prof, shock, shock_sz)
+            else
+                _qirf_simulation(qv_b, H, tau_prof, base_tau, shock, shock_sz, 60, rng_use)
+            end
+        end
+        if all(isfinite, aug_b)
+            kept += 1
+            @views aug_draws[kept, :, :, :] .= aug_b
+        end
+    end
+    return aug_draws, kept
+end
+
 """
     irf(m::Union{QuantileFAVAR,VBQuantileFAVARPosterior}, H; space=:panel, shock=nothing, shock_size=1.0, tau_profile=0.10,
-                     baseline_tau=0.50, method=:analytical, ci_type=:none,
+                     baseline_tau=0.50, method=:analytical, ci_method=:none,
                      n_boot=199, conf_level=DEFAULT_CI_MACRO, rng=Random.default_rng(),
                      seed=nothing) -> QuantileImpulseResponse
 
@@ -1246,8 +1548,8 @@ where:
 - `tau_profile::Union{Real,AbstractVector{<:Real}} = 0.10` — scalar quantile or horizon-specific quantile vector
 - `baseline_tau::Real = 0.50` — baseline reference quantile
 - `method::Symbol = :analytical` — QIRF propagation method (`:analytical` or `:simulation`)
-- `ci_type::Symbol = :none` — interval type (`:none`, `:bootstrap`, or `:credible` for [`VBQuantileFAVARPosterior`](@ref))
-- `n_boot::Int = 199` — bootstrap replications when `ci_type == :bootstrap`
+- `ci_method::Symbol = :none` — interval type (`:none`, `:bootstrap`, or `:credible` for [`VBQuantileFAVARPosterior`](@ref))
+- `n_boot::Int = 199` — bootstrap replications when `ci_method == :bootstrap`
 - `conf_level::Real = 0.68` — confidence / credible level strictly in ``(0, 1)`` (`DEFAULT_CI_MACRO`)
 - `rng::AbstractRNG = Random.default_rng()` — random number generator
 - `seed::Union{Integer,Nothing} = nothing` — optional integer seed
@@ -1277,12 +1579,12 @@ function irf(m::Union{QuantileFAVAR{T},VBQuantileFAVARPosterior{T}}, H::Int;
     conf_T = T(_validate_conf_level(conf_level))
 
     if space === :factor
+        rng_use = _resolve_repro_rng(rng, seed)
+        aug_qirf = irf(m.qvar, H; shock=shock, shock_size=shock_size,
+                       tau_profile=tau_profile, baseline_tau=baseline_tau,
+                       method=method, ci_method=:none, n_boot=n_boot,
+                       conf_level=conf_level, rng=rng_use, seed=nothing)
         if ci_method === :credible && m isa VBQuantileFAVARPosterior
-            rng_use = _resolve_repro_rng(rng, seed)
-            aug_qirf = irf(m.qvar, H; shock=shock, shock_size=shock_size,
-                           tau_profile=tau_profile, baseline_tau=baseline_tau,
-                           method=method, ci_method=:none, n_boot=n_boot,
-                           conf_level=conf_level, rng=rng_use, seed=nothing)
             n_dr = size(m.B_draws[1], 1)
             M = length(m.taus)
             n_aug = size(aug_qirf.values, 2)
@@ -1315,11 +1617,31 @@ function irf(m::Union{QuantileFAVAR{T},VBQuantileFAVARPosterior{T}}, H::Int;
                 aug_qirf.values, ci_lo_f, ci_hi_f, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
                 aug_qirf.shock_size, out_method, :credible, conf_T, copy(m.varnames), aug_qirf.shocks
             )
+        elseif ci_method === :bootstrap
+            # Bootstrap on quantile-specific factors F(τ_mi) (not median m.qvar.Y!)
+            aug_draws, kept = _qfavar_bootstrap_aug_irf(
+                m, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
+                shock, aug_qirf.shock_size, method, n_boot, rng_use
+            )
+            n_aug = size(aug_qirf.values, 2)
+            n_shocks = size(aug_qirf.values, 3)
+            ci_lo_f = zeros(T, H, n_aug, n_shocks)
+            ci_hi_f = zeros(T, H, n_aug, n_shocks)
+            if kept >= 2
+                alpha = (one(T) - conf_T) / 2
+                d_sub = @view aug_draws[1:kept, :, :, :]
+                @inbounds for h in 1:H, v in 1:n_aug, s in 1:n_shocks
+                    dv = @view d_sub[:, h, v, s]
+                    ci_lo_f[h, v, s] = T(Statistics.quantile(dv, alpha))
+                    ci_hi_f[h, v, s] = T(Statistics.quantile(dv, one(T) - alpha))
+                end
+            end
+            return QuantileImpulseResponse{T}(
+                aug_qirf.values, ci_lo_f, ci_hi_f, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
+                aug_qirf.shock_size, aug_qirf.method, :bootstrap, conf_T, copy(m.varnames), aug_qirf.shocks
+            )
         end
-        return irf(m.qvar, H; shock=shock, shock_size=shock_size,
-                   tau_profile=tau_profile, baseline_tau=baseline_tau,
-                   method=method, ci_method=ci_method, n_boot=n_boot,
-                   conf_level=conf_level, rng=rng, seed=seed)
+        return aug_qirf
     end
 
     r = m.n_factors
@@ -1378,81 +1700,22 @@ function irf(m::Union{QuantileFAVAR{T},VBQuantileFAVARPosterior{T}}, H::Int;
             ci_hi[h, v, s] = T(Statistics.quantile(dv, one(T) - alpha))
         end
     elseif ci_method === :bootstrap
-        n_boot >= 2 || throw(ArgumentError("n_boot must be >= 2 when ci_method == :bootstrap, got $n_boot"))
-        Y_eff, X_lag = construct_var_matrices(m.qvar.Y, m.p)
-        T_eff = size(Y_eff, 1)
-        n_aug = r + n_key
-        k_lag = 1 + n_aug * m.p
-        ell = clamp(ceil(Int, cbrt(T_eff)), 1, T_eff)
-        last_start = max(T_eff - ell + 1, 1)
-        idx = Vector{Int}(undef, T_eff)
-        Yb = Matrix{T}(undef, T_eff, n_aug)
-        Xb = Matrix{T}(undef, T_eff, k_lag)
-        boot_taus = method === :analytical ? unique(vcat(aug_qirf.tau_profile, aug_qirf.baseline_tau)) : copy(m.taus)
-        M_b = length(boot_taus)
-        panel_draws = Array{T,4}(undef, n_boot, H, N, n_shocks)
-        kept = 0
-
-        for _ in 1:n_boot
-            pos_idx = 1
-            while pos_idx <= T_eff
-                s = rand(rng_use, 1:last_start)
-                take = min(ell, T_eff - pos_idx + 1)
-                @inbounds for j in 0:(take - 1)
-                    idx[pos_idx + j] = s + j
-                end
-                pos_idx += take
-            end
-            @inbounds for col in 1:n_aug, row in 1:T_eff
-                Yb[row, col] = Y_eff[idx[row], col]
-            end
-            @inbounds for col in 1:k_lag, row in 1:T_eff
-                Xb[row, col] = X_lag[idx[row], col]
-            end
-
-            A0_b_list = Vector{Matrix{T}}(undef, M_b)
-            B_b_list = Vector{Matrix{T}}(undef, M_b)
-            R_b_list = Vector{Matrix{T}}(undef, M_b)
-            se_b_list = Vector{Matrix{T}}(undef, M_b)
-            ok = true
-            _suppress_warnings() do
-                for mi in 1:M_b
-                    A0_bm, B_bm, R_bm, se_bm = _qvar_fit_single_point(Yb, Xb, n_aug, m.p, boot_taus[mi], m.qvar.ordering)
-                    if !(all(isfinite, A0_bm) && all(isfinite, B_bm))
-                        ok = false
-                        break
-                    end
-                    A0_b_list[mi] = A0_bm
-                    B_b_list[mi] = B_bm
-                    R_b_list[mi] = R_bm
-                    se_b_list[mi] = se_bm
-                end
-            end
-            ok || continue
-
-            qv_b = QuantileVARModel{T}(A0_b_list, B_b_list, R_b_list, se_b_list,
-                                       boot_taus, m.qvar.ordering, m.qvar.Y, m.p, m.varnames, nothing)
-            aug_b = _suppress_warnings() do
-                if method === :analytical
-                    _qirf_analytical(qv_b, H, aug_qirf.tau_profile, shock, aug_qirf.shock_size)
-                else
-                    _qirf_simulation(qv_b, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
-                                     shock, aug_qirf.shock_size, 60, rng_use)
-                end
-            end
-            if all(isfinite, aug_b)
-                kept += 1
-                @views panel_draws[kept, :, :, :] .= _qfavar_map_irf_to_panel(
-                    aug_b, load_vec, ly_vec, m.taus, aug_qirf.tau_profile,
+        # Re-estimate each quantile τ_mi on its OWN quantile factors F(τ_mi) (not median m.qvar.Y!)
+        aug_draws, kept = _qfavar_bootstrap_aug_irf(
+            m, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
+            shock, aug_qirf.shock_size, method, n_boot, rng_use
+        )
+        if kept >= 2
+            panel_draws = Array{T,4}(undef, kept, H, N, n_shocks)
+            for b in 1:kept
+                @views panel_draws[b, :, :, :] .= _qfavar_map_irf_to_panel(
+                    aug_draws[b, :, :, :], load_vec, ly_vec, m.taus, aug_qirf.tau_profile,
                     s_X, m.Y_key_indices, r, n_key, N
                 )
             end
-        end
-        if kept >= 2
             alpha = (one(T) - conf_T) / 2
-            d_sub = @view panel_draws[1:kept, :, :, :]
             @inbounds for h in 1:H, v in 1:N, s in 1:n_shocks
-                dv = @view d_sub[:, h, v, s]
+                dv = @view panel_draws[:, h, v, s]
                 ci_lo[h, v, s] = T(Statistics.quantile(dv, alpha))
                 ci_hi[h, v, s] = T(Statistics.quantile(dv, one(T) - alpha))
             end

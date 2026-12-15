@@ -36,10 +36,29 @@ const _MEM_TF = MacroEconometricModels
             @test length(apply_tcode(y, 7)) == 8
             @test length(apply_tcode([100.0, 105.0, 112.0, 115.0], 7)) == 2
 
+            # MV5-H07: tcode 7 supports negative / sign-changing values (FRED-MD NONBORRES);
+            # only division by zero (x_{t-1} == 0) throws DataValidationError.
+            y_neg = [10.0, 5.0, -2.0, -4.0, -3.0]
+            t7_neg = apply_tcode(y_neg, 7)
+            @test t7_neg ≈ [-0.9, 2.4, -1.25] atol = 1e-12
+            @test inverse_tcode(t7_neg, 7; x_prev=y_neg[1:2]) ≈ y_neg[3:end] atol = 1e-12
+            # Trailing zero is never in the denominator x[1:end-1] -> valid!
+            @test apply_tcode([10.0, 5.0, 2.0, 0.0], 7) ≈ [-0.1, -0.4] atol = 1e-12
+            @test_throws DataValidationError apply_tcode([10.0, 0.0, 2.0, 4.0], 7)
+
+            # Scale invariance (tcodes 5, 6, 7) & equivariance (tcodes 1, 2, 3)
+            for tc in (5, 6, 7)
+                @test apply_tcode(100.0 .* y, tc) ≈ apply_tcode(y, tc) atol = 1e-12
+            end
+            for tc in (1, 2, 3)
+                @test apply_tcode(100.0 .* y, tc) ≈ 100.0 .* apply_tcode(y, tc) atol = 1e-10
+            end
+
             @test_throws ArgumentError apply_tcode(y, 0)
             @test_throws ArgumentError apply_tcode(y, 8)
             @test_throws DataValidationError apply_tcode([-1.0, 2.0, 3.0], 4)
             @test_throws DataValidationError apply_tcode([0.0, 2.0], 5)
+            @test_throws DataValidationError apply_tcode([-1.0, 2.0, 3.0], 6)
         end
 
         @testset "TimeSeriesData apply_tcode (per-var, uniform, convenience, demotion #588)" begin
@@ -91,9 +110,21 @@ const _MEM_TF = MacroEconometricModels
                 apply_tcode(TimeSeriesData(X[:, 2:3]; tcode=[1, 1]), [4, 1])
             end
             @test nobs(d_dem4) == 19 && d_dem4.tcode == [2, 1]
+
+            # MV5-H07 on TimeSeriesData: negative tcode=7 succeeds without demotion;
+            # lagged zero demotes to tcode=2; invalid tcode=8 throws ArgumentError.
+            ts_neg7 = TimeSeriesData(hcat([10.0, 5.0, -2.0, -4.0, -3.0], [1.0, 2.0, 3.0, 4.0, 5.0]);
+                                     varnames=["nb", "x"])
+            ts_neg7_out = @test_nowarn apply_tcode(ts_neg7, [7, 1])
+            @test ts_neg7_out.tcode == [7, 1]
+            @test ts_neg7_out.data[:, 1] ≈ [-0.9, 2.4, -1.25] atol = 1e-12
+            ts_zero7 = TimeSeriesData(hcat([10.0, 0.0, 2.0, 4.0, 6.0], [1.0, 2.0, 3.0, 4.0, 5.0]))
+            ts_zero7_out = @test_logs (:warn, r"falling back") apply_tcode(ts_zero7, [7, 1])
+            @test ts_zero7_out.tcode == [2, 1]
+            @test_throws ArgumentError apply_tcode(ts_neg7, [8, 1])
         end
 
-        @testset "PanelData apply_tcode (per-var, uniform, mixed, second diff, metadata)" begin
+        @testset "PanelData apply_tcode (per-var, uniform, MV5-H07 uniform fallback, metadata)" begin
             rng = Xoshiro(7031)
             df = DataFrame(id=repeat(1:3; inner=50), t=repeat(1:50, 3),
                            x=rand(rng, 150) .+ 1.0, y=rand(rng, 150) .+ 1.0)
@@ -118,7 +149,31 @@ const _MEM_TF = MacroEconometricModels
             pd_d2 = apply_tcode(pd, [6, 5])  # max_lost = 2 per group -> 3 * 48 = 144
             @test nobs(pd_d2) == 144
 
+            # MV5-H07: NEVER silently mix log-diff (group 1) and level-diff (group 2)!
+            df_mix = DataFrame(id=[1, 1, 1, 1, 2, 2, 2, 2], t=[1, 2, 3, 4, 1, 2, 3, 4],
+                               x=[100.0, 110.0, 121.0, 133.1, 100.0, -10.0, 20.0, 30.0])
+            pd_mix = xtset(df_mix, :id, :t)
+            pd_mix_t = @test_logs (:warn, r"falling back uniformly") apply_tcode(pd_mix, [5])
+            @test pd_mix_t.tcode == [2]
+            @test isbalanced(pd_mix_t)
+            @test group_data(pd_mix_t, 1).data[:, 1] ≈ [10.0, 11.0, 12.1] atol = 1e-12
+            @test group_data(pd_mix_t, 2).data[:, 1] ≈ [-110.0, 30.0, 10.0] atol = 1e-12
+
+            # tcode 4 fallback on one group keeps balanced panel balanced (uniform tcode 2)
+            pd_mix4 = @test_logs (:warn, r"falling back uniformly") apply_tcode(pd_mix, [4])
+            @test pd_mix4.tcode == [2] && isbalanced(pd_mix4) && nobs(pd_mix4) == 6
+
+            # tcode 7 on negative/sign-changing PanelData succeeds uniformly with zero warning
+            df_p7 = DataFrame(id=[1, 1, 1, 1, 1, 2, 2, 2, 2, 2],
+                              t=[1, 2, 3, 4, 5, 1, 2, 3, 4, 5],
+                              x=[10.0, 5.0, -2.0, -4.0, -3.0, 20.0, 10.0, -4.0, -8.0, -6.0])
+            pd_p7 = @test_nowarn apply_tcode(xtset(df_p7, :id, :t), [7])
+            @test pd_p7.tcode == [7] && isbalanced(pd_p7)
+            @test group_data(pd_p7, 1).data[:, 1] ≈ [-0.9, 2.4, -1.25] atol = 1e-12
+            @test group_data(pd_p7, 2).data[:, 1] ≈ [-0.9, 2.4, -1.25] atol = 1e-12
+
             @test_throws ArgumentError apply_tcode(pd, [1])
+            @test_throws ArgumentError apply_tcode(pd, [8, 1])
         end
 
         @testset "inverse_tcode round-trips (codes 1-7) & error paths" begin
@@ -141,6 +196,10 @@ const _MEM_TF = MacroEconometricModels
             for tc in (3, 6, 7)
                 @test_throws ArgumentError inverse_tcode([1.0], tc; x_prev=[1.0])
             end
+            # Invalid x_prev domain guards (LOW-07)
+            @test_throws DataValidationError inverse_tcode([0.1, 0.2], 5; x_prev=[-1.0])
+            @test_throws DataValidationError inverse_tcode([0.1, 0.2], 6; x_prev=[0.0, 2.0])
+            @test_throws DataValidationError inverse_tcode([0.1, 0.2], 7; x_prev=[0.0, 2.0])
         end
 
         @testset "Float32 precision & PanelData effective_tcodes" begin
@@ -163,6 +222,9 @@ const _MEM_TF = MacroEconometricModels
             end
             @test eltype(pd32_tc.data) == Float32
             @test pd32_tc.tcode == [2, 1]
+            # Verify BOTH groups received uniform tcode 2 (level diffs), not mixed log/level
+            @test group_data(pd32_tc, 1).data[:, 1] ≈ diff(mat32[1:20, 1]) atol = 1f-5
+            @test group_data(pd32_tc, 2).data[:, 1] ≈ diff(mat32[21:40, 1]) atol = 1f-5
             @test eltype(apply_filter(pd32, :hp).data) == Float32
         end
     end

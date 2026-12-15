@@ -139,28 +139,30 @@ end
 # =============================================================================
 
 """
-    _ardl_grid(y, X0, max_p, max_q, case, ic; xnames, yname) -> (p, q)
+    _ardl_grid(y, X0, p_range, q_ranges, case, ic; xnames, yname) -> (p, q)
 
-Search `p ∈ 1:max_p`, `q_j ∈ 0:max_q` (all regressors), scoring every candidate
-on the **same** effective sample (`row_start = max(max_p, max_q) + 1`) so the AIC/BIC
-values are directly comparable, and return the minimiser. Trimming to the common
-sample is essential: scoring each candidate on its own longer sample biases
+Search `p ∈ p_range`, `q_j ∈ q_ranges[j]`, scoring every candidate on the **same**
+effective sample (`row_start = max(maximum(p_range), maximum(maximum, q_ranges)) + 1`)
+so the AIC/BIC values are directly comparable, and return the minimiser. Trimming to
+the common sample is essential: scoring each candidate on its own longer sample biases
 selection toward shorter lags.
 """
-function _ardl_grid(y::AbstractVector{T}, X0::AbstractMatrix{T}, max_p::Int,
-                    max_q::Int, case::Int, ic::Symbol;
+function _ardl_grid(y::AbstractVector{T}, X0::AbstractMatrix{T},
+                    p_range::AbstractUnitRange{Int},
+                    q_ranges::Vector{UnitRange{Int}}, case::Int, ic::Symbol;
                     xnames::Vector{String}, yname::String) where {T<:AbstractFloat}
     k = size(X0, 2)
-    row_start = max(max_p, max_q) + 1
+    max_p_eff = maximum(p_range)
+    max_q_eff = maximum(maximum, q_ranges)
+    row_start = max(max_p_eff, max_q_eff) + 1
     n_common = length(y) - row_start + 1
-    n_common > 0 || throw(ArgumentError("sample too short for max_p=$max_p, max_q=$max_q"))
+    n_common > 0 || throw(ArgumentError("sample too short for max_p=$max_p_eff, max_q=$max_q_eff"))
 
     best_score = T(Inf)
-    best_p = 1
-    best_q = fill(0, k)
-    # iterate q ∈ (0:max_q)^k via a mixed-radix counter
-    qcombos = Iterators.product(ntuple(_ -> 0:max_q, k)...)
-    for p in 1:max_p, qtup in qcombos
+    best_p = first(p_range)
+    best_q = Int[first(qr) for qr in q_ranges]
+    qcombos = Iterators.product(q_ranges...)
+    for p in p_range, qtup in qcombos
         q = collect(Int, qtup)
         Xd, yeff, = _ardl_design(y, X0, p, q, case; row_start=row_start,
                                  xnames=xnames, yname=yname)
@@ -175,6 +177,12 @@ function _ardl_grid(y::AbstractVector{T}, X0::AbstractMatrix{T}, max_p::Int,
     end
     (best_p, best_q)
 end
+
+_ardl_grid(y::AbstractVector{T}, X0::AbstractMatrix{T}, max_p::Int,
+           max_q::Int, case::Int, ic::Symbol;
+           xnames::Vector{String}, yname::String) where {T<:AbstractFloat} =
+    _ardl_grid(y, X0, 1:max_p, fill(0:max_q, size(X0, 2)), case, ic;
+               xnames=xnames, yname=yname)
 
 # =============================================================================
 # Public estimator
@@ -240,11 +248,23 @@ function estimate_ardl(y::AbstractVector{T}, X::AbstractMatrix{T};
     selected = (p === :auto) || (q === :auto)
     pp::Int = 0
     qq::Vector{Int} = Int[]
-    if p === :auto || q === :auto
-        gp, gq = _ardl_grid(y, X, max_p, max_q, case, ic; xnames=vnames, yname=yn)
-        pp = p === :auto ? gp : Int(p)
-        qq = q === :auto ? gq :
-             q isa Integer ? fill(Int(q), k) : collect(Int, q)
+    if selected
+        p_range = if p === :auto
+            1:max_p
+        else
+            pf = Int(p)
+            pf >= 1 || throw(ArgumentError("p must be ≥ 1; got $pf"))
+            pf:pf
+        end
+        q_ranges = if q === :auto
+            fill(0:max_q, k)
+        else
+            qf = q isa Integer ? fill(Int(q), k) : collect(Int, q)
+            length(qf) == k || throw(ArgumentError("q must have length $k; got $(length(qf))"))
+            all(>=(0), qf) || throw(ArgumentError("every q must be ≥ 0"))
+            UnitRange{Int}[qi:qi for qi in qf]
+        end
+        pp, qq = _ardl_grid(y, X, p_range, q_ranges, case, ic; xnames=vnames, yname=yn)
     else
         pp = Int(p)
         qq = q isa Integer ? fill(Int(q), k) : collect(Int, q)

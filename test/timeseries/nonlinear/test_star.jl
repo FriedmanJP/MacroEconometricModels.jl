@@ -243,11 +243,18 @@ end
         @test occursin("Teräsvirta", rstr)
         @test occursin("Luukkonen", rstr)
 
-        # StatsAPI.
+        # StatsAPI (incl. M-01 full vcov & stderror)
         @test MacroEconometricModels.StatsAPI.nobs(m) == m.n
         @test length(MacroEconometricModels.StatsAPI.residuals(m)) == m.n
         @test length(MacroEconometricModels.StatsAPI.coef(m)) == 2 * m.k + 1 + length(m.c)
         @test MacroEconometricModels.StatsAPI.dof(m) == 2 * m.k + 1 + length(m.c)
+        se = stderror(m)
+        V = vcov(m)
+        @test length(se) == length(coef(m))
+        @test se ≈ vcat(m.se_phi1, m.se_phi2, m.se_gamma, m.se_c) atol=1e-12
+        @test size(V) == (length(coef(m)), length(coef(m)))
+        @test V ≈ V' atol=1e-10
+        @test sqrt.(diag(V)) ≈ se rtol=1e-8
 
         # plot_result dispatch: both views build a PlotOutput.
         p1 = plot_result(m; view=:transition)
@@ -290,6 +297,60 @@ end
         @test length(m.s) == m.n
         # A self-exciting forecast is undefined for an external s.
         @test_throws ArgumentError forecast(m, 4)
+    end
+
+    # -------------------------------------------------------------------------
+    # Wave 3 regressions: H-12 (intercept interactions for external s / d > p)
+    # and M-09 (LSTR2 canonical c[1] <= c[2])
+    # -------------------------------------------------------------------------
+    @testset "Wave 3 regressions (H-12, M-09): LM3 intercept terms & LSTR2 ordering" begin
+        # H-12 (a): pure intercept-switching STAR with external s (identical AR slope 0.4)
+        rng = Xoshiro(202612)
+        n = 400
+        sx = randn(rng, n)
+        y_ext = zeros(n)
+        for t in 2:n
+            G = 1.0 / (1.0 + exp(-8.0 * sx[t]))
+            y_ext[t] = (0.0 + 4.0 * G) + 0.4 * y_ext[t - 1] + 0.3 * randn(rng)
+        end
+        lt_ext = test_star_linearity(y_ext, 1; s=sx)
+        @test lt_ext.df == 6            # 3*(p + 1) includes intercept × (s, s², s³)
+        @test lt_ext.pvalue < 0.001
+        @test lt_ext.fpvalue < 0.001
+
+        # H-12 (b): self-exciting d > p (p=1, d=2) pure intercept switch
+        rng = Xoshiro(202613)
+        y_dp = zeros(n)
+        for t in 3:n
+            G = 1.0 / (1.0 + exp(-6.0 * y_dp[t - 2]))
+            y_dp[t] = (-1.5 + 3.0 * G) + 0.3 * y_dp[t - 1] + 0.3 * randn(rng)
+        end
+        lt_dp = test_star_linearity(y_dp, 1; d=2)
+        @test lt_dp.df == 6             # 3*(p + 1) when d > p
+        @test lt_dp.pvalue < 0.001
+
+        # H-12 (c): null size with external s on linear AR(1) (no over-rejection)
+        rej = 0
+        R_mc = 100
+        for r in 1:R_mc
+            rng = Xoshiro(203000 + r)
+            s_null = randn(rng, 250)
+            y_null = _sim_ar1_star(n=250, phi=0.4, seed=204000 + r)
+            test_star_linearity(y_null, 1; s=s_null).fpvalue < 0.05 && (rej += 1)
+        end
+        @test 0.0 <= rej / R_mc <= 0.14
+
+        # M-09: LSTR2 returns canonically ordered c[1] <= c[2]
+        rng = Xoshiro(202614)
+        y_l2 = zeros(500)
+        for t in 2:500
+            G = 1.0 / (1.0 + exp(-4.0 * (y_l2[t - 1] + 0.8) * (y_l2[t - 1] - 0.8)))
+            y_l2[t] = (0.2 + 0.6 * y_l2[t - 1]) * (1 - G) + (-0.2 - 0.3 * y_l2[t - 1]) * G + 0.3 * randn(rng)
+        end
+        m_l2 = estimate_star(y_l2, 1; type=:lstr2)
+        @test length(m_l2.c) == 2
+        @test m_l2.c[1] <= m_l2.c[2]
+        @test all(isfinite, stderror(m_l2))
     end
 
     # -------------------------------------------------------------------------

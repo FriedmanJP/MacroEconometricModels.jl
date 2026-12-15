@@ -41,7 +41,7 @@ function _sel_ols(y::Vector{T}, X::Matrix{T}, cols::Vector{Int}) where {T<:Abstr
         for j in 1:k
             if se[j] > zero(T)
                 tstat = abs(beta[j] / se[j])
-                pvals[j] = T(2) * (one(T) - cdf(TDist(dfr), tstat))
+                pvals[j] = T(2) * T(ccdf(TDist(dfr), tstat))
             end
         end
     end
@@ -417,6 +417,9 @@ function select_variables(y::AbstractVector{T}, X::AbstractMatrix{T};
         throw(ArgumentError("method must be :forward, :backward, :bidirectional, :best_subset, or :gets; got :$method"))
     criterion in (:pvalue, :aic, :bic) ||
         throw(ArgumentError("criterion must be :pvalue, :aic, or :bic; got :$criterion"))
+    if method in (:backward, :best_subset, :gets)
+        n > k || throw(ArgumentError("method=:$method requires n > k (got n=$n, k=$k)"))
+    end
 
     ym = Vector{T}(y)
     Xm = Matrix{T}(X)
@@ -455,6 +458,9 @@ function select_variables(y::AbstractVector{T}, X::AbstractMatrix{T};
                                                  T(p_gets), T(diag_level), bg_lags, path)
     end
 
+    isempty(selected) && throw(ArgumentError(
+        "select_variables: no regressors were selected (no constant column present and no candidate met the entry criterion)"))
+
     # Parsimonious-encompassing F-test of the selected model against the GUM
     # (nested: selected ⊆ GUM). Stored for :gets; also computed for stepwise.
     if length(selected) < length(gum)
@@ -465,7 +471,7 @@ function select_variables(y::AbstractVector{T}, X::AbstractMatrix{T};
         if df2 >= 1 && gf.ssr > zero(T)
             fstat = ((sf.ssr - gf.ssr) / T(q)) / (gf.ssr / T(df2))
             enc_f = fstat
-            enc_p = T(1 - cdf(FDist(q, df2), fstat))
+            enc_p = T(ccdf(FDist(q, df2), fstat))
             enc_df = (q, df2)
         end
     end

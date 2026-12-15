@@ -209,12 +209,131 @@ end
         @test MEM.StatsAPI.pvalue(pk) == pk.pvalue
     end
 
+    @testset "TC-C05: Phillips-Ouliaris Ẑ_t exact formula, MA(1) size & scale invariance" begin
+        # (1) Hand-recomputation verifying the T(nobs) factor in Ẑ_t (Phillips & Ouliaris 1990)
+        #     on a series with strong MA(1) serial correlation so missing nobs causes > 0.5 error
+        rng = Xoshiro(5005)
+        eps0 = randn(rng, 181)
+        y = cumsum(eps0[2:end] .- 0.4 .* eps0[1:end-1])
+        x = cumsum(randn(rng, 180))
+        bw = 4
+        po = test_phillips_ouliaris(y, x; trend=:constant, kernel=:bartlett, bandwidth=bw)
+        Z_det = hcat(ones(length(y)), x)
+        u_hat = y - Z_det * (Z_det \ y)
+        e_lag = u_hat[1:end-1]
+        e_curr = u_hat[2:end]
+        nobs_po = length(e_lag)
+        Sll = dot(e_lag, e_lag)
+        rho = dot(e_lag, e_curr) / Sll
+        xi = e_curr .- rho .* e_lag
+        s2 = dot(xi, xi) / nobs_po
+        omega2 = lrvar(xi; kernel=:bartlett, bandwidth=bw, demean=false)
+        lam = (omega2 - s2) / 2
+        t_rho = (rho - 1.0) / sqrt(s2 / Sll)
+        zt_hand = sqrt(s2 / omega2) * t_rho - nobs_po * lam / (sqrt(omega2) * sqrt(Sll))
+        zt_buggy = sqrt(s2 / omega2) * t_rho - lam / (sqrt(omega2) * sqrt(Sll))
+        za_hand = nobs_po * (rho - 1.0) - lam * nobs_po^2 / Sll
+        @test po.statistic ≈ zt_hand atol=1e-10
+        @test po.z_alpha ≈ za_hand atol=1e-10
+        @test abs(po.statistic - zt_buggy) > 0.5
+
+        # (2) MA(1) innovations: positive MA(1) (θ=+0.5, λ>0) maintains ~5% size (buggy
+        #     missing-nobs crushed to ~0%), while negative MA(1) (θ=-0.4, λ<0) avoids the
+        #     ~70-85% blowup of the missing-nobs bug (finite-sample PO size ~25-30%).
+        rng = Xoshiro(50501)
+        n_rej_pos = 0
+        n_rej_neg = 0
+        for _ in 1:80
+            T_ma = 200
+            eps = randn(rng, T_ma + 1)
+            x_ma = cumsum(randn(rng, T_ma))
+            y_pos = cumsum(eps[2:end] .+ 0.5 .* eps[1:end-1])
+            y_neg = cumsum(eps[2:end] .- 0.4 .* eps[1:end-1])
+            test_phillips_ouliaris(y_pos, x_ma; trend=:constant).pvalue < 0.05 && (n_rej_pos += 1)
+            test_phillips_ouliaris(y_neg, x_ma; trend=:constant).pvalue < 0.05 && (n_rej_neg += 1)
+        end
+        @test 1 <= n_rej_pos <= 14
+        @test n_rej_neg <= 32
+
+        # (3) Strict scale invariance (0.01y, 100x)
+        p_lo = test_phillips_ouliaris(0.01 .* y, 100.0 .* x; trend=:constant)
+        p_hi = test_phillips_ouliaris(100.0 .* y, 0.01 .* x; trend=:constant)
+        @test p_lo.statistic ≈ p_hi.statistic atol=1e-9
+        @test p_lo.z_alpha ≈ p_hi.z_alpha atol=1e-9
+    end
+
+    @testset "TC-H06 & TC-H07: Hansen Lc & Park H(p,q) under strong I(1) endogeneity (ρ=0.85)" begin
+        function _endog_coint(rng::AbstractRNG, T_obs::Int; rho_endog::Float64=0.85, brk::Bool=false)
+            u = randn(rng, T_obs)
+            w = randn(rng, T_obs)
+            v = rho_endog .* u .+ sqrt(1.0 - rho_endog^2) .* w
+            e = zeros(T_obs)
+            e[1] = u[1]
+            for t in 2:T_obs
+                e[t] = 0.3 * e[t-1] + u[t]
+            end
+            x = cumsum(v)
+            beta_t = brk ? vcat(fill(2.0, T_obs ÷ 2), fill(3.5, T_obs - T_obs ÷ 2)) : fill(2.0, T_obs)
+            y = 1.0 .+ beta_t .* x .+ e
+            return y, x
+        end
+
+        # (1) Null size calibration under strong endogeneity across :fmols, :ccr, :dols
+        #     (previously Hansen Lc rejected ~90-100% and Park H rejected ~42%!)
+        for meth in (:fmols, :ccr, :dols)
+            rng = Xoshiro(meth === :fmols ? 60101 : meth === :ccr ? 60102 : 60103)
+            rej_lc = 0
+            rej_pk = 0
+            for _ in 1:80
+                ye, xe = _endog_coint(rng, 200; rho_endog=0.85, brk=false)
+                m = estimate_cointreg(ye, xe; method=meth, trend=:const)
+                test_hansen_instability(m).pvalue < 0.05 && (rej_lc += 1)
+                test_park_added(m; q_add=2).pvalue < 0.05 && (rej_pk += 1)
+            end
+            @test 0 <= rej_lc <= 14
+            @test 0 <= rej_pk <= 15
+        end
+
+        # (2) Power under slope break (Hansen Lc) and spurious I(1) (Park H)
+        for meth in (:fmols, :ccr, :dols)
+            rng = Xoshiro(meth === :fmols ? 60201 : meth === :ccr ? 60202 : 60203)
+            pow_lc = 0
+            pow_pk = 0
+            for _ in 1:20
+                yb, xb = _endog_coint(rng, 200; rho_endog=0.85, brk=true)
+                mb = estimate_cointreg(yb, xb; method=meth, trend=:const)
+                test_hansen_instability(mb).pvalue < 0.05 && (pow_lc += 1)
+
+                ys = cumsum(randn(rng, 200))
+                xs = cumsum(randn(rng, 200))
+                ms = estimate_cointreg(ys, xs; method=meth, trend=:const)
+                test_park_added(ms; q_add=2).pvalue < 0.05 && (pow_pk += 1)
+            end
+            @test pow_lc >= 15
+            @test pow_pk >= 12
+        end
+
+        # (3) Park H(p,q) with trend=:none sets base_order = -1 (adds constant + t)
+        yn, xn = coint_pair(60301, 200)
+        m_none = estimate_cointreg(yn, xn; method=:fmols, trend=:none)
+        pk_none = test_park_added(m_none; q_add=2)
+        @test pk_none.base_order == -1
+        @test pk_none.q_add == 2
+        @test isfinite(pk_none.statistic) && 0.0 <= pk_none.pvalue <= 1.0
+    end
+
     @testset "Input validation" begin
         y, x = coint_pair(1, 100)
         @test_throws DimensionMismatch test_engle_granger(y, x[1:50])
         @test_throws ArgumentError test_phillips_ouliaris(reshape(y, :, 1))  # <2 cols
         short = randn(Random.Xoshiro(92), 10)
         @test_throws ArgumentError test_engle_granger(short, randn(Random.Xoshiro(93), 10))  # too few obs
+        @test_throws ArgumentError test_engle_granger(y, x; lags=:bogus)
+        @test_throws ArgumentError test_engle_granger(y, x; max_lags=-1)
+        @test test_engle_granger(y, x; lags=:hqic) isa EngleGrangerResult
+        y_nan = copy(y); y_nan[7] = NaN
+        @test_throws DataValidationError test_engle_granger(y_nan, x)
+        @test_throws DataValidationError test_phillips_ouliaris(y_nan, x)
         mc = estimate_cointreg(y, x; method=:fmols, trend=:const)
         @test_throws ArgumentError test_park_added(mc; q_add=0)
     end

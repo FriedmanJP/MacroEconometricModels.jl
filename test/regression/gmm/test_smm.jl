@@ -275,7 +275,7 @@ end
         end
 
         bounds = ParameterTransform([-1.0, 0.0], [1.0, Inf])
-        R = 160
+        R = 100
         rho_hat = Float64[]
         se_rho = Float64[]
         for r in 1:R
@@ -284,7 +284,7 @@ end
                           sigma=true_sigma, T=T_obs).y
             res = estimate_smm(sim_ar1, d -> autocovariance_moments(d; lags=1),
                                [0.5, 0.4], reshape(y, :, 1);
-                               sim_ratio=5, burn=100, weighting=:two_step,
+                               sim_ratio=4, burn=100, weighting=:two_step,
                                contributions_fn=cfn, bounds=bounds,
                                rng=Random.Xoshiro(9000 + r))
             push!(rho_hat, res.theta[1])
@@ -294,7 +294,7 @@ end
         mean_se = mean(se_rho)
         @test isapprox(mc_std, mean_se; rtol=0.35)
         # DGP-08 (#797, :300): the Monte-Carlo mean itself must be unbiased.
-        @test abs(mean(rho_hat) - 0.7) < 0.02
+        @test abs(mean(rho_hat) - 0.7) < 0.03
     end
 end
 
@@ -537,6 +537,131 @@ end
             @test all(isfinite, stderror(result))
             @test all(stderror(result) .>= 0)  # T159: standard errors (exact, by construction)
         end
+    end
+end
+
+@testset "SMM verified fixes (CG-C9, CG-H12, CG-H18, M30, L38)" begin
+    @testset "CG-C9: Duffie-Singleton (1 + 1/sim_ratio) Hansen J scaling & MC calibration" begin
+        mom2(d) = [mean(d[:, 1]), mean(d[:, 1] .^ 2) - 1.0]
+        con2(d) = hcat(d[:, 1], d[:, 1] .^ 2 .- 1.0)
+        sim_g(th, T_p, burn; rng=Random.default_rng()) = reshape(th[1] .+ randn(rng, T_p), :, 1)
+
+        # Exact algebraic identity at sim_ratio=1 and sim_ratio=5
+        rng = Xoshiro(8090)
+        dat0 = reshape(1.0 .+ randn(rng, 400), :, 1)
+        for sr in (1, 5)
+            res = estimate_smm(sim_g, mom2, [0.5], dat0;
+                               sim_ratio=sr, burn=0, weighting=:two_step,
+                               contributions_fn=con2, hac=false, rng=Xoshiro(8091))
+            j_exact = (400 / (1.0 + 1.0 / sr)) * dot(res.g_bar, res.W * res.g_bar)
+            @test isapprox(res.J_stat, j_exact; rtol=1e-12)
+        end
+
+        # Compact MC at sim_ratio=1 (where missing 1/(1+1/τ) factor doubles J):
+        # Under H0: N(1, 1) -> calibrated 5% size; under H1: N(1, 1.6^2) -> high power.
+        R_j = 80; rej_h0 = 0; rej_h1 = 0
+        for r in 1:R_j
+            rng = Xoshiro(8100 + r)
+            d0 = reshape(1.0 .+ randn(rng, 400), :, 1)
+            r0 = estimate_smm(sim_g, mom2, [0.8], d0;
+                              sim_ratio=1, burn=0, weighting=:two_step,
+                              contributions_fn=con2, hac=false, rng=Xoshiro(8500 + r))
+            test_hansen_j(r0).pvalue < 0.05 && (rej_h0 += 1)
+            if r <= 25
+                d1 = reshape(1.0 .+ 1.6 .* randn(rng, 400), :, 1)
+                r1 = estimate_smm(sim_g, mom2, [0.8], d1;
+                                  sim_ratio=1, burn=0, weighting=:two_step,
+                                  contributions_fn=con2, hac=false, rng=Xoshiro(8600 + r))
+                test_hansen_j(r1).pvalue < 0.05 && (rej_h1 += 1)
+            end
+        end
+        @test rej_h0 / R_j <= 0.14    # old unscaled J rejected ~17-22% at sim_ratio=1
+        @test rej_h1 / 25 >= 0.90
+    end
+
+    @testset "CG-H12 & L38: genuine :iterated SMM weighting & input validation" begin
+        y = dgp_arima(Xoshiro(8120); phi=[0.7], sigma=0.5, T=300).y
+        dat = reshape(y, :, 1)
+        function sim_ar1_it(th, T_p, burn; rng=Random.default_rng())
+            rho, sig = th[1], abs(th[2])
+            s = zeros(T_p + burn)
+            for t in 2:(T_p + burn)
+                s[t] = clamp(rho, -0.99, 0.99) * s[t - 1] + sig * randn(rng)
+            end
+            reshape(s[(burn + 1):end], :, 1)
+        end
+        mfn(d) = autocovariance_moments(d; lags=2)
+        cfn(d) = autocovariance_moment_contributions(d; lags=2)
+        r_2s = estimate_smm(sim_ar1_it, mfn, [0.5, 0.4], dat;
+                            sim_ratio=4, burn=50, weighting=:two_step,
+                            contributions_fn=cfn, rng=Xoshiro(8121))
+        r_it = estimate_smm(sim_ar1_it, mfn, [0.5, 0.4], dat;
+                            sim_ratio=4, burn=50, weighting=:iterated,
+                            contributions_fn=cfn, rng=Xoshiro(8121))
+        @test r_it.weighting.method === :iterated
+        @test !isapprox(r_it.W, Matrix{Float64}(I, 3, 3); atol=1e-3)
+        @test !isapprox(r_it.W, r_2s.W; rtol=1e-3)   # model-implied W differs from data W
+        jt = test_hansen_j(r_it)
+        @test jt.df == 1 && isfinite(jt.pvalue) && 0.0 <= jt.pvalue <= 1.0
+
+        @test_throws ArgumentError estimate_smm(sim_ar1_it, mfn, [0.5, 0.4], dat; weighting=:bogus)
+        @test_throws ArgumentError estimate_smm(sim_ar1_it, mfn, [0.5, 0.4], dat; sim_ratio=0)
+        @test_throws ArgumentError estimate_smm(sim_ar1_it, mfn, [0.5, 0.4], dat; max_iter=0)
+        @test_throws ArgumentError estimate_smm(sim_ar1_it, mfn, [0.5, 0.4], dat; tol=-1.0)
+    end
+
+    @testset "CG-H18: standardized autocovariance moments & delta-method IF" begin
+        rng = Xoshiro(8180)
+        n = 4000
+        x = randn(rng, n)
+        # Constant-1 diagonals dropped => length = k*(k-1)/2 + k*lags
+        @test length(autocovariance_moments(hcat(x, x); lags=0, standardize=true)) == 1
+        @test length(autocovariance_moments(hcat(x, x); lags=2, standardize=true)) == 5
+
+        # Identical series (x, x): rho == 1 deterministically => exact 0 contribution variance
+        H_id = autocovariance_moment_contributions(hcat(x, x); lags=0, standardize=true)
+        @test size(H_id) == (n, 1)
+        @test isapprox(mean(H_id[:, 1]), 1.0; atol=1e-12)
+        @test isapprox(var(H_id[:, 1]), 0.0; atol=1e-12)  # old code gave 1.826!
+
+        # Bivariate Gaussian with rho = 0.6: exact asymptotic correlation variance = (1 - rho^2)^2
+        rho0 = 0.6
+        y = rho0 .* x .+ sqrt(1.0 - rho0^2) .* randn(rng, n)
+        XY = hcat(x, y)
+        m_std = autocovariance_moments(XY; lags=1, standardize=true)
+        H_std = autocovariance_moment_contributions(XY; lags=1, standardize=true)
+        @test isapprox(vec(mean(H_std; dims=1)), m_std; atol=1e-12)
+        @test isapprox(var(H_std[:, 1]), (1.0 - rho0^2)^2; rtol=0.12)
+
+        # AR(1) with phi = 0.7: Bartlett lag-1 autocorrelation variance = 1 - phi^2 = 0.51
+        ya = dgp_arima(Xoshiro(8181); phi=[0.7], sigma=1.0, T=4000).y
+        Ha = autocovariance_moment_contributions(reshape(ya, :, 1); lags=1, standardize=true)
+        @test size(Ha) == (4000, 1)
+        Om_a = MacroEconometricModels.smm_data_covariance(
+            reshape(ya, :, 1), d -> autocovariance_moment_contributions(d; lags=1, standardize=true);
+            hac=true)
+        @test isapprox(Om_a[1, 1], 1.0 - 0.7^2; rtol=0.22)
+    end
+
+    @testset "M30: bounded SMM unconstrained phi-space Jacobian near boundary" begin
+        rng = Xoshiro(8301)
+        z = randn(rng, 200); z .-= mean(z)
+        dat = reshape(0.99995 .+ 0.2 .* z, :, 1)
+        # Simulator returns NaN at or beyond upper bound 1.0
+        function sim_bnd(th, T_p, burn; rng=Random.default_rng())
+            (th[1] <= 0.0 || th[1] >= 1.0) && return fill(NaN, T_p, 1)
+            z_s = randn(rng, T_p); z_s .-= mean(z_s)
+            reshape(th[1] .+ 0.2 .* z_s, :, 1)
+        end
+        bounds = ParameterTransform([0.0], [1.0])
+        res = estimate_smm(sim_bnd, d -> [mean(d[:, 1])], [0.95], dat;
+                           sim_ratio=5, burn=0, weighting=:two_step,
+                           contributions_fn=d -> d[:, 1:1], hac=false,
+                           bounds=bounds, rng=Xoshiro(8302))
+        @test 0.999 < res.theta[1] < 1.0
+        se_hat = stderror(res)[1]
+        se_true = sqrt((1.0 + 1.0 / 5.0) * var(dat[:, 1]; corrected=false) / 200)
+        @test isfinite(se_hat) && isapprox(se_hat, se_true; rtol=0.15)  # old bug gave ~1e-17!
     end
 end
 

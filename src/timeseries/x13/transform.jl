@@ -18,7 +18,10 @@ function _x13_auto_transform(y::Vector{Float64}, frequency::Int;
     logy = log.(y)
     model_log = _X13ARIMAModel(spec)
     _x13_estimate!(model_log, logy, X)
-    jacobian = 2.0 * sum(logy)
+    # Jacobian must sum over the EXACT same trailing `na` observations scored in `model_log.aicc`
+    _, _, na, _, info = _x13_armafl!(copy(logy), model_log, copy(X))
+    na_eff = (info == 0 && 0 < na <= n) ? na : n
+    jacobian = 2.0 * sum(@view logy[(n - na_eff + 1):n])
     aicc_log = model_log.aicc + jacobian
     if aicc_log + aicc_threshold < aicc_none
         return (_X13_LOG, 0.0)

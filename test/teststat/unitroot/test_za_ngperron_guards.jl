@@ -86,6 +86,24 @@ using StatsAPI
         @test occursin("Zivot-Andrews", s_za)
         @test occursin("Fail to reject", s_za) || occursin("Reject", s_za)
         @test occursin("Break", s_za) && occursin("Critical Values", s_za)
+
+        # M-02 / M-05: ZA scale invariance (IO & AO, :aic / :bic / :hqic), AO :trend, short-sample safety
+        y_sc = vcat(randn(Random.Xoshiro(15099), 50), randn(Random.Xoshiro(15100), 50) .+ 4.0)
+        for out in (:io, :ao), lopt in (:aic, :bic, :hqic)
+            r_lo = test_za(0.01 .* y_sc; trend=:constant, outlier=out, lags=lopt)
+            r_hi = test_za(100.0 .* y_sc; trend=:constant, outlier=out, lags=lopt)
+            @test r_lo.lags == r_hi.lags
+            @test r_lo.break_index == r_hi.break_index
+            @test r_lo.statistic ≈ r_hi.statistic atol=1e-8
+        end
+        # AO Model B (:trend) omits crash pulse dummy and runs cleanly
+        r_ao_tr = test_za(y_sc; trend=:trend, outlier=:ao, lags=:aic)
+        @test r_ao_tr isa ZAResult && isfinite(r_ao_tr.statistic)
+        # Short sample where tb <= max_lags + 1 stays well-conditioned
+        r_short = test_za(randn(Random.Xoshiro(15101), 50); trend=:both, lags=:aic, max_lags=10)
+        @test r_short isa ZAResult && isfinite(r_short.statistic)
+        @test_throws ArgumentError test_za(y_sc; lags=:bogus)
+        @test_throws ArgumentError test_za(y_sc; max_lags=-1)
     end
 
     # ==========================================================================
@@ -158,6 +176,50 @@ using StatsAPI
         s_np = sprint(show, test_ng_perron(cumsum(randn(Random.Xoshiro(888), 200)); trend=:constant))
         @test occursin("Ng-Perron", s_np) && occursin("MZ", s_np)
         @test occursin("Fail to reject", s_np) || occursin("non-stationary", s_np) || occursin("Weak", s_np)
+
+        # TC-C03 / M-03: Exact Ng & Perron (2001) Eq. (7) MPT hand-recomputation + scale invariance
+        y_np = cumsum(randn(Random.Xoshiro(16003), 140))
+        for reg in (:constant, :trend)
+            r_np = test_ng_perron(y_np; trend=reg)
+            n = length(y_np)
+            c_bar = reg == :constant ? -7.0 : -13.5
+            alpha = 1.0 + c_bar / n
+            y_qd = copy(y_np); y_qd[2:end] .= y_np[2:end] .- alpha .* y_np[1:end-1]
+            if reg == :constant
+                Z_qd = ones(n, 1); Z_qd[2:end, 1] .= 1.0 - alpha
+                Z_orig = ones(n, 1)
+            else
+                z1 = ones(n); z1[2:end] .= 1.0 - alpha
+                z2 = collect(Float64, 1:n); z2[2:end] .= z2[2:end] .- alpha .* z2[1:end-1]
+                Z_qd = hcat(z1, z2); Z_orig = hcat(ones(n), collect(Float64, 1:n))
+            end
+            y_d = y_np - Z_orig * (Z_qd \ y_qd)
+            k_ar = floor(Int, 4 * (n / 100)^(2 / 9))
+            dy_d = diff(y_d)
+            Y_ar = dy_d[(k_ar+1):end]
+            X_ar = hcat([dy_d[(k_ar+1-j):(end-j)] for j in 1:k_ar]...)
+            rho_ar = X_ar \ Y_ar
+            resid_ar = Y_ar - X_ar * rho_ar
+            s2_ar = (sum(abs2, resid_ar) / (length(Y_ar) - k_ar)) / (1.0 - sum(rho_ar))^2
+            sum_yd2 = sum(abs2, y_d[1:end-1]) / n^2
+            T_term = y_d[end]^2 / n
+            mpt_expected = reg == :constant ?
+                (c_bar^2 * sum_yd2 - c_bar * T_term) / s2_ar :
+                (c_bar^2 * sum_yd2 + (1.0 - c_bar) * T_term) / s2_ar
+            @test r_np.MPT ≈ mpt_expected atol=1e-10
+            if reg == :constant
+                # Old buggy formula omitted -c_bar * T_term
+                mpt_buggy = (c_bar^2 * sum_yd2) / s2_ar
+                @test r_np.MPT > mpt_buggy + 0.1
+            end
+            # Scale invariance
+            r_lo = test_ng_perron(0.01 .* y_np; trend=reg)
+            r_hi = test_ng_perron(100.0 .* y_np; trend=reg)
+            @test r_lo.MZa ≈ r_hi.MZa atol=1e-9
+            @test r_lo.MZt ≈ r_hi.MZt atol=1e-9
+            @test r_lo.MSB ≈ r_hi.MSB atol=1e-9
+            @test r_lo.MPT ≈ r_hi.MPT atol=1e-9
+        end
     end
 
     # ==========================================================================
@@ -204,6 +266,14 @@ using StatsAPI
         if any(!isreal, sr_c.eigenvalues)
             @test occursin("i", s_c)
         end
+
+        # L-01: near-unit-root eigenvalue (1 - 1e-15) must NOT be declared stationary
+        m_unit = deepcopy(model_stat)
+        m_unit.B[1, :] .= 0.0
+        m_unit.B[2:3, :] .= [1.0 - 1e-15 0.0; 0.0 0.5]
+        @test !is_stationary(m_unit)
+        m_unit.B[2, 1] = 1.0 - 1e-6
+        @test is_stationary(m_unit)
     end
 
     @testset "unit_root_summary & test_all_variables & Show" begin
@@ -276,6 +346,7 @@ end
         @test_throws DataValidationError test_hegy(c100)
         @test_throws DataValidationError test_lm_unitroot(c100)
         @test_throws DataValidationError test_ers(c100)
+        @test_throws DataValidationError test_ng_perron(c100)
     end
 
     @testset "NaN/Inf validation throws DataValidationError" begin
@@ -283,6 +354,7 @@ end
         @test_throws DataValidationError test_adf(y_nan)
         @test_throws DataValidationError test_pp(y_nan)
         @test_throws DataValidationError test_kpss(y_nan)
+        @test_throws DataValidationError test_ng_perron(y_nan)
         Y_inf = randn(rng, 100, 3); Y_inf[5, 2] = Inf
         @test_throws DataValidationError test_johansen(Y_inf, 2)
     end

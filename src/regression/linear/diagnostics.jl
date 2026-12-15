@@ -48,6 +48,7 @@ function vif(m::RegModel{T}) where {T<:AbstractFloat}
 
     # Detect intercept column(s): all values equal
     is_intercept = Bool[all(X[:, j] .== X[1, j]) for j in 1:k]
+    has_intercept = any(is_intercept)
     non_intercept = findall(.!is_intercept)
 
     length(non_intercept) >= 1 ||
@@ -59,22 +60,36 @@ function vif(m::RegModel{T}) where {T<:AbstractFloat}
         # Dependent variable: column j
         x_j = X[:, j]
 
-        # Regressors: all other columns (including intercept)
+        # Regressors: all other columns (including intercept when present)
         other_cols = setdiff(1:k, j)
+        if isempty(other_cols)
+            vif_vals[idx] = one(T)
+            continue
+        end
         X_other = X[:, other_cols]
 
-        # OLS regression of x_j on X_other
-        XtXinv = robust_inv(X_other' * X_other)
-        beta_j = XtXinv * (X_other' * x_j)
-        fitted_j = X_other * beta_j
-        resid_j = x_j .- fitted_j
+        # Scale-safe QR OLS regression of x_j on independent columns of X_other
+        keep_o = _indep_cols(X_other)
+        resid_j = if isempty(keep_o)
+            x_j
+        else
+            Xo = X_other[:, keep_o]
+            cnorms = T[norm(@view Xo[:, c]) for c in 1:size(Xo, 2)]
+            Xon = Xo ./ cnorms'
+            beta_n = qr(Xon) \ x_j
+            x_j .- Xon * beta_n
+        end
 
-        # R^2_j
-        x_bar = mean(x_j)
-        tss_j = sum((xi - x_bar)^2 for xi in x_j)
+        # R^2_j: centered when intercept is present, uncentered otherwise so VIF >= 1
+        tss_j = if has_intercept
+            x_bar = mean(x_j)
+            sum((xi - x_bar)^2 for xi in x_j)
+        else
+            dot(x_j, x_j)
+        end
         tss_j = max(tss_j, T(1e-300))
         ssr_j = dot(resid_j, resid_j)
-        r2_j = one(T) - ssr_j / tss_j
+        r2_j = clamp(one(T) - ssr_j / tss_j, zero(T), one(T))
 
         # VIF_j = 1 / (1 - R^2_j), clamped to avoid division by zero
         vif_vals[idx] = one(T) / max(one(T) - r2_j, T(1e-10))
@@ -234,23 +249,31 @@ function _nonintercept_cols(X::AbstractMatrix{T}) where {T<:AbstractFloat}
 end
 
 # Pivoted-QR rank-revealing selection of linearly independent columns of `M`.
-# Returns the (sorted) column indices to keep. Used to guard singular White
-# cross-term designs (e.g. a dummy regressor whose square equals itself).
+# Column-normalizes non-zero columns first so rank detection is scale-invariant
+# across mixed-scale columns (e.g. x vs x² on macro-scale data).
+# Returns the (sorted) column indices to keep.
 function _indep_cols(M::AbstractMatrix{T}) where {T<:AbstractFloat}
     n, p = size(M)
     p == 0 && return Int[]
-    F = qr(Matrix{T}(M), ColumnNorm())
+    cnorms = T[norm(@view M[:, j]) for j in 1:p]
+    nz = findall(>(zero(T)), cnorms)
+    isempty(nz) && return Int[]
+    Mn = Matrix{T}(undef, n, length(nz))
+    @inbounds for (idx, j) in enumerate(nz)
+        Mn[:, idx] .= @view(M[:, j]) ./ cnorms[j]
+    end
+    F = qr(Mn, ColumnNorm())
     absr = abs.(diag(F.R))
     isempty(absr) && return Int[]
-    thresh = maximum(absr) * eps(real(T)) * max(n, p)
+    thresh = maximum(absr) * eps(real(T)) * max(n, length(nz))
     r = count(>(thresh), absr)
-    sort(F.p[1:r])
+    sort(nz[F.p[1:r]])
 end
 
 # Centered R² of regressing `dep` on the columns of `Z` (with an implicit
-# intercept), computed on demeaned data so the intercept is handled exactly and
-# collinear `Z` columns are dropped. Returns `(r2, df, tss)` where `df` is the
-# number of retained (independent) non-constant regressors.
+# intercept), computed on demeaned, column-scaled data via QR so the intercept
+# is handled exactly and collinear `Z` columns are dropped without normal-equation
+# ill-conditioning. Returns `(r2, df, tss)`.
 function _aux_centered_r2(dep::AbstractVector{T}, Z::AbstractMatrix{T}) where {T<:AbstractFloat}
     n = length(dep)
     dc = dep .- mean(dep)
@@ -260,11 +283,13 @@ function _aux_centered_r2(dep::AbstractVector{T}, Z::AbstractMatrix{T}) where {T
     keep = _indep_cols(Zc)
     isempty(keep) && return (zero(T), 0, tss)
     Zk = Zc[:, keep]
-    beta = robust_inv(Zk' * Zk) * (Zk' * dc)
-    resid = dc .- Zk * beta
+    cnorms = T[norm(@view Zk[:, j]) for j in 1:size(Zk, 2)]
+    Zkn = Zk ./ cnorms'
+    beta_n = qr(Zkn) \ dc
+    resid = dc .- Zkn * beta_n
     ssr = dot(resid, resid)
     r2 = one(T) - ssr / tss
-    (max(r2, zero(T)), length(keep), tss)
+    (clamp(r2, zero(T), one(T)), length(keep), tss)
 end
 
 _chisq_p(stat::T, df::Int) where {T<:AbstractFloat} =
@@ -380,7 +405,7 @@ function test_breusch_pagan(resid::AbstractVector{T}, X::AbstractMatrix{T};
     end
     pval = _chisq_p(stat, df)
     RegDiagnosticResult{T}(name, "Homoskedasticity", stat, pval, df,
-                           nothing, nothing, nothing, zero(T), n)
+                           nothing, nothing, nothing, r2, n)
 end
 
 test_breusch_pagan(m::RegModel{T}; studentized::Bool=true,
@@ -487,34 +512,49 @@ function test_breusch_godfrey(resid::AbstractVector{T}, X::AbstractMatrix{T};
             E[i, j] = resid[i-j]
         end
     end
-    # Auxiliary: resid ~ X + lagged residuals. Centered R² (X carries its own
-    # intercept column, so use it directly, dropping collinear columns).
+    # Auxiliary: resid ~ X + lagged residuals via column-scaled QR (no normal equations).
+    has_intercept = length(_nonintercept_cols(Xm)) < size(Xm, 2)
+    keep0 = _indep_cols(Xm)
+    Xk = Xm[:, keep0]
+    ssr0 = if isempty(keep0)
+        dot(resid, resid)
+    else
+        cn0 = T[norm(@view Xk[:, j]) for j in 1:size(Xk, 2)]
+        Xkn = Xk ./ cn0'
+        r0 = resid .- Xkn * (qr(Xkn) \ resid)
+        dot(r0, r0)
+    end
+
     aux_full = hcat(Xm, E)
     keep = _indep_cols(aux_full)
     Ak = aux_full[:, keep]
-    beta = robust_inv(Ak' * Ak) * (Ak' * resid)
-    r_aux = resid .- Ak * beta
-    ssr1 = dot(r_aux, r_aux)
-    dbar = mean(resid)
-    tss = max(sum((r - dbar)^2 for r in resid), T(1e-300))
-    r2 = max(one(T) - ssr1 / tss, zero(T))
+    ssr1 = if isempty(keep)
+        dot(resid, resid)
+    else
+        cn1 = T[norm(@view Ak[:, j]) for j in 1:size(Ak, 2)]
+        Akn = Ak ./ cn1'
+        r_aux = resid .- Akn * (qr(Akn) \ resid)
+        dot(r_aux, r_aux)
+    end
+    tss = if has_intercept
+        dbar = mean(resid)
+        max(sum((r - dbar)^2 for r in resid), T(1e-300))
+    else
+        max(dot(resid, resid), T(1e-300))
+    end
+    r2 = clamp(one(T) - ssr1 / tss, zero(T), one(T))
     stat = T(n) * r2
-    df = lags
+    df = max(length(keep) - length(keep0), 0)
     pval = _chisq_p(stat, df)
-    # F-form: restricted regression of resid on X alone.
-    keep0 = _indep_cols(Xm)
-    Xk = Xm[:, keep0]
-    beta0 = robust_inv(Xk' * Xk) * (Xk' * resid)
-    r0 = resid .- Xk * beta0
-    ssr0 = dot(r0, r0)
     kk = length(keep)
     df2 = n - kk
-    fstat = (df2 >= 1 && ssr1 > zero(T)) ?
-        ((ssr0 - ssr1) / T(lags)) / (ssr1 / T(df2)) : zero(T)
-    fpval = _f_p(fstat, lags, df2)
+    ssr_diff = max(ssr0 - ssr1, zero(T))
+    fstat = (df >= 1 && df2 >= 1 && ssr1 > zero(T)) ?
+        (ssr_diff / T(df)) / (ssr1 / T(df2)) : zero(T)
+    fpval = _f_p(fstat, df, df2)
     RegDiagnosticResult{T}("Breusch-Godfrey test (lags=$lags)",
                            "No serial correlation up to order $lags",
-                           stat, pval, df, fstat, fpval, (lags, df2), r2, n)
+                           stat, pval, df, fstat, fpval, (df, df2), r2, n)
 end
 
 test_breusch_godfrey(m::RegModel{T}; lags::Int=1) where {T<:AbstractFloat} =
@@ -546,33 +586,124 @@ H₀: correct functional form (added power terms jointly zero).
 """
 function test_reset(m::RegModel{T}; powers=2:4) where {T<:AbstractFloat}
     pw = collect(powers)
-    all(p -> p >= 2, pw) || throw(ArgumentError("RESET powers must all be ≥ 2 (got $pw)"))
+    (!isempty(pw) && all(p -> p >= 2, pw)) ||
+        throw(ArgumentError("RESET powers must be non-empty and all ≥ 2 (got $pw)"))
     y = m.y
     X = Matrix{T}(m.X)
     yhat = m.fitted
     n = length(y)
-    q = length(pw)
-    # Augmented design: X and yhat^p for p in powers.
-    P = reduce(hcat, [yhat .^ T(p) for p in pw])
-    aug = hcat(X, P)
-    keep = _indep_cols(aug)
-    Ak = aug[:, keep]
-    beta = robust_inv(Ak' * Ak) * (Ak' * y)
-    r1 = y .- Ak * beta
-    ssr1 = dot(r1, r1)
-    ssr0 = m.ssr                                  # restricted SSR from the fitted model
-    kk = length(keep)
-    df2 = n - kk
-    fstat = (df2 >= 1 && ssr1 > zero(T)) ?
-        ((ssr0 - ssr1) / T(q)) / (ssr1 / T(df2)) : zero(T)
-    pval = _f_p(fstat, q, df2)
-    # Auxiliary R² of the augmented regression (for reference).
-    ybar = mean(y)
-    tss = max(sum((yi - ybar)^2 for yi in y), T(1e-300))
-    r2 = max(one(T) - ssr1 / tss, zero(T))
+
+    # Center and standardize fitted values before taking powers to eliminate
+    # macro-scale ill-conditioning (e.g. y ~ 20,000 => yhat^4 ~ 1.6e17).
+    # Standardizing z = (yhat - mean(yhat)) / std(yhat) is algebraically exact
+    # whenever X includes an intercept and `powers` is contiguous from 2;
+    # otherwise pure RMS scaling z = yhat / rms(yhat) preserves span(X, yhat^p)
+    # for arbitrary power subsets and no-intercept models.
+    has_intercept = length(_nonintercept_cols(X)) < size(X, 2)
+    pw_sorted = sort(unique(Int.(pw)))
+    is_contiguous_from_2 = pw_sorted == collect(2:maximum(pw_sorted))
+    z = if has_intercept && is_contiguous_from_2
+        s = std(yhat)
+        s > eps(T) ? (yhat .- mean(yhat)) ./ s : zeros(T, n)
+    else
+        rms = sqrt(mean(abs2, yhat))
+        rms > eps(T) ? yhat ./ rms : zeros(T, n)
+    end
+    P = reduce(hcat, [z .^ T(p) for p in pw])
+
+    # Apply WLS weights consistently when present so restricted/unrestricted SSRs match.
+    if m.weights !== nothing
+        sw = sqrt.(m.weights)
+        y_use = sw .* y
+        X_use = sw .* X
+        P_use = sw .* P
+    else
+        y_use = y
+        X_use = X
+        P_use = P
+    end
+
+    # Frisch–Waugh–Lovell QR decomposition (no normal equations X'X):
+    # 1. Orthonormalize independent columns of X_use via column-scaled QR.
+    keep_x = _indep_cols(X_use)
+    r_x = length(keep_x)
+    if r_x == 0
+        c2 = copy(y_use)
+        P2 = copy(P_use)
+    else
+        Xk = X_use[:, keep_x]
+        xnorms = T[norm(@view Xk[:, j]) for j in 1:r_x]
+        Xkn = Xk ./ xnorms'
+        Fx = qr(Xkn)
+        Qty = Fx.Q' * y_use
+        c2 = Qty[(r_x + 1):end]
+        QtP = Fx.Q' * P_use
+        P2 = QtP[(r_x + 1):end, :]
+    end
+    ssr0 = dot(c2, c2)
+
+    # 2. Prune power columns linearly dependent on X (or on earlier powers) so df1
+    #    reflects exact added rank (e.g., binary dummy => df1 = 0).
+    p_orig_norms = T[norm(@view P_use[:, j]) for j in 1:size(P_use, 2)]
+    p2_norms = T[norm(@view P2[:, j]) for j in 1:size(P2, 2)]
+    tol_proj = max(T(1e-10), T(100) * eps(T) * T(max(n, size(P_use, 2))))
+    cand = [j for j in 1:size(P2, 2) if p_orig_norms[j] > zero(T) && p2_norms[j] > tol_proj * p_orig_norms[j]]
+
+    df1 = 0
+    ssr_diff = zero(T)
+    ssr1 = ssr0
+    if !isempty(cand) && length(c2) > 0
+        P2_cand = P2[:, cand]
+        P2n = Matrix{T}(undef, size(P2_cand))
+        @inbounds for (idx, j) in enumerate(cand)
+            P2n[:, idx] .= @view(P2[:, j]) ./ p_orig_norms[j]
+        end
+        Fp_piv = qr(P2n, ColumnNorm())
+        rp = abs.(diag(Fp_piv.R))
+        thresh_p = isempty(rp) ? zero(T) : maximum(rp) * eps(real(T)) * max(size(P2n, 1), size(P2n, 2)) * T(100)
+        df1 = count(>(thresh_p), rp)
+        if df1 > 0
+            keep_p = cand[sort(Fp_piv.p[1:df1])]
+            P2k = P2[:, keep_p]
+            p2k_norms = T[norm(@view P2k[:, j]) for j in 1:df1]
+            P2kn = P2k ./ p2k_norms'
+            Fp = qr(P2kn)
+            d = Fp.Q' * c2
+            ssr_diff = dot(@view(d[1:df1]), @view(d[1:df1]))
+            ssr1 = dot(@view(d[(df1 + 1):end]), @view(d[(df1 + 1):end]))
+        end
+    end
+
+    df2 = n - r_x - df1
+    if df1 >= 1 && df2 >= 1
+        if ssr1 > zero(T)
+            fstat = (ssr_diff / T(df1)) / (ssr1 / T(df2))
+            pval = _f_p(fstat, df1, df2)
+        elseif ssr_diff > zero(T)
+            fstat = T(Inf)
+            pval = zero(T)
+        else
+            fstat = zero(T)
+            pval = one(T)
+        end
+    else
+        fstat = zero(T)
+        pval = one(T)
+    end
+
+    # Auxiliary R² of the augmented regression (weighted TSS for WLS, centered TSS for OLS).
+    tss = if m.weights !== nothing
+        wsum = sum(m.weights)
+        yw_bar = sum(m.weights .* y) / wsum
+        max(sum(m.weights[i] * (y[i] - yw_bar)^2 for i in 1:n), T(1e-300))
+    else
+        ybar = mean(y)
+        max(sum((yi - ybar)^2 for yi in y), T(1e-300))
+    end
+    r2 = clamp(one(T) - ssr1 / tss, zero(T), one(T))
     RegDiagnosticResult{T}("Ramsey RESET test (powers=$(pw))",
                            "Correct functional form (added power terms jointly zero)",
-                           fstat, pval, (q, df2), nothing, nothing, nothing, r2, n)
+                           fstat, pval, (df1, df2), nothing, nothing, nothing, r2, n)
 end
 
 # =============================================================================

@@ -99,7 +99,7 @@ function forecast(ss::StateSpaceModel{T}, h::Integer;
             store = KalmanFilterStore{T}(n_state, ss.T_obs + 1; innovations=false)
             _kalman_filter!(store, ykern, ss.Z, ss.Tt, RQR, Hh;
                             d=dvec, b=cvec, a0=ss.a1, P0=ss.P1,
-                            scalar=(n_obs == 1), G=G_kern)
+                            scalar=(n_obs == 1), predict_first=false, G=G_kern)
             a = Vector{T}(store.a_pred[:, end])
             P = Matrix{T}((store.P_pred[:, :, end] + store.P_pred[:, :, end]') / 2)
         end

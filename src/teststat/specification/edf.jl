@@ -87,8 +87,8 @@ const _EDF_AD_C0     = Dict(1 => 3.857, 5 => 2.492, 10 => 1.933)
 const _EDF_WATSON_C0 = Dict(1 => 0.267, 5 => 0.187, 10 => 0.152)
 
 # --- Case 3 (normal, μ & σ estimated): MODIFIED-statistic asymptotic points ---
-# Stephens (1974, Table 1) / D'Agostino & Stephens (1986, Table 4.7).
-const _EDF_AD_N3     = Dict(1 => 1.092, 5 => 0.787, 10 => 0.656)   # A²*(1+.75/n+2.25/n²)
+# D'Agostino & Stephens (1986, Table 4.7; consistent with closed-form p-values below).
+const _EDF_AD_N3     = Dict(1 => 1.035, 5 => 0.752, 10 => 0.631)   # A²*(1+.75/n+2.25/n²)
 const _EDF_CVM_N3    = Dict(1 => 0.178, 5 => 0.126, 10 => 0.104)   # W²*(1+0.5/n)
 const _EDF_WATSON_N3 = Dict(1 => 0.163, 5 => 0.117, 10 => 0.096)   # U²*(1+0.5/n)
 # Lilliefors (1967) estimated-normal KS asymptotic points: coefficient / √n.
@@ -329,7 +329,8 @@ function _edf_lilliefors_pvalue(d::T, n::Int) where {T<:AbstractFloat}
 end
 
 """D'Agostino & Stephens (1986) closed-form p-value for the modified A²* (normal,
-both parameters estimated)."""
+both parameters estimated). Above a2s = 10.0, continues along the negative tangent
+in log-p so extreme statistics monotonically approach 0 without quadratic rebound."""
 function _edf_ad_pvalue_normal_est(a2s::T) where {T<:AbstractFloat}
     p = if a2s < T(0.2)
         one(T) - exp(T(-13.436) + T(101.14) * a2s - T(223.73) * a2s^2)
@@ -337,14 +338,18 @@ function _edf_ad_pvalue_normal_est(a2s::T) where {T<:AbstractFloat}
         one(T) - exp(T(-8.318) + T(42.796) * a2s - T(59.938) * a2s^2)
     elseif a2s < T(0.6)
         exp(T(0.9177) - T(4.279) * a2s - T(1.38) * a2s^2)
-    else
+    elseif a2s <= T(10.0)
         exp(T(1.2937) - T(5.709) * a2s + T(0.0186) * a2s^2)
+    else
+        # Tangent continuation at x0 = 10.0 (lp0 = -53.9363, slope = -5.337 < 0)
+        exp(T(-53.9363) - T(5.337) * (a2s - T(10.0)))
     end
     return clamp(p, zero(T), one(T))
 end
 
 """D'Agostino & Stephens (1986) closed-form p-value for the modified W²* (normal,
-both parameters estimated)."""
+both parameters estimated). Above w2s = 1.1, continues along the negative tangent
+in log-p so extreme statistics monotonically approach 0 without quadratic rebound."""
 function _edf_cvm_pvalue_normal_est(w2s::T) where {T<:AbstractFloat}
     p = if w2s < T(0.0275)
         one(T) - exp(T(-13.953) + T(775.5) * w2s - T(12542.61) * w2s^2)
@@ -352,8 +357,11 @@ function _edf_cvm_pvalue_normal_est(w2s::T) where {T<:AbstractFloat}
         one(T) - exp(T(-5.903) + T(179.546) * w2s - T(1515.29) * w2s^2)
     elseif w2s < T(0.092)
         exp(T(0.886) - T(31.62) * w2s + T(10.897) * w2s^2)
-    else
+    elseif w2s <= T(1.1)
         exp(T(1.111) - T(34.242) * w2s + T(12.832) * w2s^2)
+    else
+        # Tangent continuation at x0 = 1.1 (lp0 = -21.02848, slope = -6.0116 < 0)
+        exp(T(-21.02848) - T(6.0116) * (w2s - T(1.1)))
     end
     return clamp(p, zero(T), one(T))
 end
@@ -497,6 +505,7 @@ function test_edf(y::AbstractVector{T};
 
     n = length(y)
     n >= 5 || throw(ArgumentError("EDF test needs at least 5 observations (got n=$n)"))
+    _validate_data(y, "y")
     (maximum(y) - minimum(y) <= eps(T) * max(one(T), abs(mean(y)))) &&
         throw(ArgumentError("input is (near-)constant / zero variance — EDF test undefined"))
 

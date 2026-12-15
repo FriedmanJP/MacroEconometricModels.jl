@@ -373,13 +373,13 @@ function _fhlz_em_impute(
     X_cur
 end
 
-"""Evaluate lag-window spectrum with truncation `M_bw` on a frequency grid of `max(M_bw, min_grid) + 1` points to prevent DFT lag aliasing when `M_bw < p_max`."""
+"""Evaluate lag-window spectrum with truncation `M_bw` on a frequency grid of `max(M_bw, min_grid + 1) + 1` points to prevent DFT Nyquist lag aliasing at lag `p_max`."""
 function _fhlz_lag_window_spectrum(X::AbstractMatrix{T}, M_bw::Int, kernel::Symbol,
     min_grid::Int) where {T<:AbstractFloat}
-    M_bw >= min_grid && return _estimate_spectral_density_lagwindow(X, M_bw, kernel)
+    M_bw > min_grid && return _estimate_spectral_density_lagwindow(X, M_bw, kernel)
     T_obs, N = size(X)
     M_trunc = max(M_bw, 0)
-    M_grid = max(M_trunc, min_grid, 1)
+    M_grid = max(M_trunc, min_grid + 1, 1)
     n_freq = M_grid + 1
     frequencies = [T(π * h / M_grid) for h in 0:M_grid]
 

@@ -134,20 +134,38 @@ HC1 heteroskedasticity-robust estimator).
 """
 function _panel_twoway_vcov(X::Matrix{T}, resid::Vector{T},
                             XtXinv::Matrix{T}, groups::AbstractVector{Int},
-                            time_ids::AbstractVector{Int}) where {T<:AbstractFloat}
-    V_entity = _panel_cluster_vcov(X, resid, XtXinv, groups)
-    V_time = _panel_time_cluster_vcov(X, resid, XtXinv, time_ids)
+                            time_ids::AbstractVector{Int};
+                            n_absorbed::Int=0) where {T<:AbstractFloat}
+    V_entity = _panel_cluster_vcov(X, resid, XtXinv, groups; n_absorbed=n_absorbed)
+    V_time = _panel_time_cluster_vcov(X, resid, XtXinv, time_ids; n_absorbed=n_absorbed)
 
-    # Intersection clustering: unique (entity, time) pairs
-    # For balanced panels with unique (i,t), each obs is its own cluster -> HC1
-    n, k = size(X)
-    interaction = groups .* maximum(time_ids) .+ time_ids
-    V_interaction = _panel_cluster_vcov(X, resid, XtXinv, interaction)
+    # Collision-free intersection clustering on unique (entity, time) pairs
+    # (safe for zero or negative time_ids / group_ids)
+    n = size(X, 1)
+    pair_map = Dict{Tuple{Int,Int},Int}()
+    interaction = Vector{Int}(undef, n)
+    next_id = 0
+    @inbounds for i in 1:n
+        key = (groups[i], time_ids[i])
+        cid = get(pair_map, key, 0)
+        if cid == 0
+            next_id += 1
+            pair_map[key] = next_id
+            cid = next_id
+        end
+        interaction[i] = cid
+    end
+    V_interaction = _panel_cluster_vcov(X, resid, XtXinv, interaction; n_absorbed=n_absorbed)
 
     V = V_entity .+ V_time .- V_interaction
 
-    # Ensure positive semi-definiteness
+    # Enforce positive semi-definiteness via CGM (2011 §2.3) spectral truncation
     V = (V .+ V') ./ 2
+    F_eig = eigen(Symmetric(V))
+    if any(<(zero(T)), F_eig.values)
+        V = F_eig.vectors * Diagonal(max.(F_eig.values, zero(T))) * F_eig.vectors'
+        V = (V .+ V') ./ 2
+    end
     V
 end
 
@@ -211,13 +229,16 @@ function _panel_driscoll_kraay_vcov(X::Matrix{T}, resid::Vector{T},
         S .+= h_t * h_t'
     end
 
-    # Lags 1..bw: Bartlett kernel w(l) = 1 - l/(bw+1)
+    # Lags 1..bw: Bartlett kernel w(l) = 1 - l/(bw+1), matching exact calendar separation l
+    time_to_idx = Dict{Int,Int}(t => j for (j, t) in enumerate(unique_times))
     for l in 1:bw
         weight = one(T) - T(l) / T(bw + 1)
         Gamma_l = zeros(T, k, k)
-        for j in (l+1):n_times
+        for j in 1:n_times
+            j_lag = get(time_to_idx, unique_times[j] - l, 0)
+            j_lag > 0 || continue
             h_t = @view H[j, :]
-            h_lag = @view H[j-l, :]
+            h_lag = @view H[j_lag, :]
             Gamma_l .+= h_t * h_lag'
         end
         S .+= weight .* (Gamma_l .+ Gamma_l')
@@ -317,6 +338,12 @@ function _panel_pcse_vcov(X::Matrix{T}, resid::Vector{T}, XtXinv::Matrix{T},
             Sigma[i, jj] = val
             Sigma[jj, i] = val
         end
+        # Project pairwise Σ̂ to nearest symmetric PSD matrix so sandwich variances stay >= 0
+        F_sig = eigen(Symmetric(Sigma))
+        if any(<(zero(T)), F_sig.values)
+            Sigma = F_sig.vectors * Diagonal(max.(F_sig.values, zero(T))) * F_sig.vectors'
+            Sigma = (Sigma .+ Sigma') ./ 2
+        end
     end
 
     # ---- Sandwich meat: accumulate Σ_t X_t' Σ̂_t X_t time-by-time ----
@@ -366,16 +393,17 @@ function _panel_vcov(X::Matrix{T}, resid::Vector{T}, XtXinv::Matrix{T},
                      cov_type::Symbol;
                      bandwidth::Union{Nothing,Int}=nothing,
                      n_absorbed::Int=0,
+                     n_absorbed_ols::Int=n_absorbed,
                      pcse_unbalanced::Symbol=:casewise) where {T<:AbstractFloat}
     n, k = size(X)
 
     if cov_type == :ols
-        sigma2 = dot(resid, resid) / T(n - k)
+        sigma2 = dot(resid, resid) / T(max(n - k - n_absorbed_ols, 1))
         return sigma2 .* XtXinv
     elseif cov_type == :cluster
         return _panel_cluster_vcov(X, resid, XtXinv, groups; n_absorbed=n_absorbed)
     elseif cov_type == :twoway
-        return _panel_twoway_vcov(X, resid, XtXinv, groups, time_ids)
+        return _panel_twoway_vcov(X, resid, XtXinv, groups, time_ids; n_absorbed=n_absorbed)
     elseif cov_type == :driscoll_kraay
         return _panel_driscoll_kraay_vcov(X, resid, XtXinv, groups, time_ids;
                                           bandwidth=bandwidth)

@@ -91,43 +91,64 @@ function _spherical_to_unit_vector(
     return x
 end
 
-"""
-Build column j of Q from angle parameters, enforcing orthogonality to previous
-columns and zero restrictions via Gram-Schmidt projection into null space.
+"""Deduplicate identical zero restrictions preserving order."""
+function _uhlig_dedup_zeros(restrictions::SVARRestrictions)
+    length(restrictions.zeros) <= 1 && return restrictions
+    uz = unique(restrictions.zeros)
+    length(uz) == length(restrictions.zeros) && return restrictions
+    SVARRestrictions(restrictions.n_vars; zeros=uz, signs=restrictions.signs)
+end
 
-Returns a unit vector in the null space of [Q_prev columns; zero constraint rows].
+"""Canonicalize null-space basis columns so largest-magnitude entry is positive."""
+function _canonicalize_basis!(N::Matrix{T}) where {T<:AbstractFloat}
+    @inbounds for j in axes(N, 2)
+        best_i = 1
+        best_v = abs(N[1, j])
+        for i in 2:size(N, 1)
+            v = abs(N[i, j])
+            if v > best_v
+                best_v = v
+                best_i = i
+            end
+        end
+        if N[best_i, j] < zero(T)
+            for i in axes(N, 1)
+                N[i, j] = -N[i, j]
+            end
+        end
+    end
+    N
+end
+
 """
-function _uhlig_build_q_column(theta_j::AbstractVector{T}, j::Int, Q_prev::Matrix{T},
+Build column `shock_s` of Q from angle parameters, enforcing orthogonality to previous
+columns `prev_cols` and zero restrictions via SVD null-space projection.
+"""
+function _uhlig_build_q_column(theta_j::AbstractVector{T}, shock_s::Int,
+                               prev_cols::AbstractVector{Int}, Q_prev::Matrix{T},
                                restrictions::SVARRestrictions,
                                Phi::Vector{Matrix{T}},
                                L::LowerTriangular{T,<:AbstractMatrix{T}},
-                               n::Int; B=nothing, C1=nothing) where {T<:AbstractFloat}
-    # Build constraint matrix: orthogonality to previous columns + zero restrictions
-    constraint_rows = Vector{Vector{T}}()
+                               n::Int, free_dim::Int;
+                               B=nothing, C1=nothing) where {T<:AbstractFloat}
+    free_dim <= 0 && throw(IdentificationError(
+        "Zero restrictions over-constrain shock $shock_s (n=$n, free_dim=$free_dim)",
+    ))
 
-    # Orthogonality constraints from previous columns
-    for k in 1:(j - 1)
-        push!(constraint_rows, Q_prev[:, k])
+    # Build constraint matrix: orthogonality to previously placed columns + zero restrictions
+    constraint_rows = Vector{Vector{T}}()
+    for pcol in prev_cols
+        push!(constraint_rows, Vector{T}(@view Q_prev[:, pcol]))
     end
 
-    # Zero restriction constraints for shock j (finite, long-run, A0, A+)
-    ZF = _compute_ZF(restrictions, Phi, L, j; B=B, C1=C1)
+    ZF = _compute_ZF(restrictions, Phi, L, shock_s; B=B, C1=C1)
     for i in axes(ZF, 1)
         push!(constraint_rows, Vector{T}(ZF[i, :]))
     end
 
-    n_constraints = length(constraint_rows)
-    free_dim = n - n_constraints
-
-    # Over-constrained check (count, then SVD null space)
-    free_dim <= 0 && throw(IdentificationError(
-        "Zero restrictions over-constrain shock $j (n=$n, constraints=$n_constraints)",
-    ))
-
-    # Find null space basis
-    if n_constraints == 0
-        # No constraints — full space available
-        N = Matrix{T}(I, n, n)
+    # Find orthonormal null-space basis of exact width `free_dim`
+    if isempty(constraint_rows)
+        N = Matrix{T}(I, n, n)[:, (n - free_dim + 1):n]
     else
         C = reduce(vcat, [c' for c in constraint_rows])
         svd_result = svd(C; full=true)
@@ -135,50 +156,67 @@ function _uhlig_build_q_column(theta_j::AbstractVector{T}, j::Int, Q_prev::Matri
         s_max = isempty(svd_result.S) ? one(T) : maximum(svd_result.S)
         tol = max(size(C)...) * eps(T) * s_max
         rank_C = sum(svd_result.S .> tol)
-        N = V[:, (rank_C + 1):n]
-        size(N, 2) == 0 && throw(IdentificationError(
-            "Zero restrictions over-constrain shock $j (empty null space)",
+        null_dim = n - rank_C
+        null_dim < free_dim && throw(IdentificationError(
+            "Zero restrictions over-constrain shock $shock_s (null_dim=$null_dim < free_dim=$free_dim)",
         ))
+        # Take the last `free_dim` right singular vectors (guaranteed orthogonal to C
+        # since rank_C <= n - free_dim, preventing DimensionMismatch on redundant zeros).
+        N = Matrix{T}(V[:, (n - free_dim + 1):n])
+        _canonicalize_basis!(N)
     end
 
     # Convert spherical coordinates to unit vector in free_dim space
-    if free_dim == 1
-        # Only one free dimension — direction is determined (up to sign)
-        u = ones(T, 1)
+    u = if free_dim == 1
+        ones(T, 1)
     else
-        u = _spherical_to_unit_vector(theta_j, free_dim)
+        _spherical_to_unit_vector(theta_j, free_dim)
     end
 
-    # Map back to R^n via null space basis
     q = N * u
-    return q / norm(q)  # Ensure unit norm
+    return q / norm(q)
+end
+
+function _uhlig_shock_schedule(n::Int, restrictions::SVARRestrictions,
+                               eff_ranks::Union{Nothing,Vector{Int}}=nothing)
+    r_dedup = _uhlig_dedup_zeros(restrictions)
+    z_counts = eff_ranks === nothing ? _zeros_per_shock(r_dedup, n) : eff_ranks
+    perm = sortperm(z_counts; rev=true)
+    free_dims = Vector{Int}(undef, n)
+    for k in 1:n
+        s = perm[k]
+        fd = n - (k - 1) - z_counts[s]
+        fd <= 0 && throw(IdentificationError("Zero restrictions over-constrain shock $s"))
+        free_dims[k] = fd
+    end
+    (r_dedup, perm, free_dims)
 end
 
 """
 Build full Q matrix from concatenated angle parameters.
 
+Processes shocks in RWZ decreasing-restriction order so valid patterns (such as
+textbook lower-triangular Cholesky `zero_restriction(1, 2)`) are supported.
 Returns an n×n orthogonal matrix satisfying all zero restrictions.
 """
 function _uhlig_build_Q(theta_all::AbstractVector{T}, restrictions::SVARRestrictions,
                         Phi::Vector{Matrix{T}}, L::LowerTriangular{T,<:AbstractMatrix{T}},
-                        n::Int; B=nothing, C1=nothing) where {T<:AbstractFloat}
+                        n::Int; B=nothing, C1=nothing,
+                        eff_ranks::Union{Nothing,Vector{Int}}=nothing) where {T<:AbstractFloat}
+    r_dedup, perm, free_dims = _uhlig_shock_schedule(n, restrictions, eff_ranks)
     Q = zeros(T, n, n)
     offset = 0
 
-    for j in 1:n
-        # Count zero restrictions for shock j
-        n_zeros_j = count(zr -> zr.shock == j, restrictions.zeros)
-        n_constraints = (j - 1) + n_zeros_j
-        free_dim = n - n_constraints
-        free_dim <= 0 &&
-            throw(IdentificationError("Zero restrictions over-constrain shock $j"))
-
-        n_angles = max(free_dim - 1, 0)
+    for k in 1:n
+        s = perm[k]
+        fd = free_dims[k]
+        n_angles = max(fd - 1, 0)
         theta_j = theta_all[(offset + 1):(offset + n_angles)]
         offset += n_angles
 
-        Q[:, j] = _uhlig_build_q_column(
-            theta_j, j, Q, restrictions, Phi, L, n; B=B, C1=C1,
+        Q[:, s] = _uhlig_build_q_column(
+            theta_j, s, @view(perm[1:(k - 1)]), Q, r_dedup, Phi, L, n, fd;
+            B=B, C1=C1,
         )
     end
 
@@ -188,16 +226,10 @@ end
 """
 Count total free angle parameters for the Uhlig penalty function optimization.
 """
-function _uhlig_n_params(n::Int, restrictions::SVARRestrictions)
-    total = 0
-    for j in 1:n
-        n_zeros_j = count(zr -> zr.shock == j, restrictions.zeros)
-        free_dim = n - (j - 1) - n_zeros_j
-        free_dim <= 0 &&
-            throw(IdentificationError("Zero restrictions over-constrain shock $j"))
-        total += max(free_dim - 1, 0)
-    end
-    return total
+function _uhlig_n_params(n::Int, restrictions::SVARRestrictions;
+                         eff_ranks::Union{Nothing,Vector{Int}}=nothing)
+    _, _, free_dims = _uhlig_shock_schedule(n, restrictions, eff_ranks)
+    sum(fd -> max(fd - 1, 0), free_dims)
 end
 
 """Uhlig's penalty is defined only for IRF sign restrictions."""
@@ -234,21 +266,59 @@ function _uhlig_penalty(theta_all::AbstractVector{T}, restrictions::SVARRestrict
                         Phi::Vector{Matrix{T}}, L::LowerTriangular{T,<:AbstractMatrix{T}},
                         model::VARModel{T}, horizon::Int, n::Int;
                         penalty_weight::Real=100, C1=nothing,
-                        sigma::AbstractVector{T}) where {T<:AbstractFloat}
+                        sigma::AbstractVector{T},
+                        eff_ranks::Union{Nothing,Vector{Int}}=nothing) where {T<:AbstractFloat}
     pw = T(penalty_weight)
     # Guard: return large penalty for degenerate inputs
     any(isnan, theta_all) && return T(1e10)
 
     Q = try
-        _uhlig_build_Q(theta_all, restrictions, Phi, L, n; B=model.B, C1=C1)
+        _uhlig_build_Q(theta_all, restrictions, Phi, L, n; B=model.B, C1=C1, eff_ranks=eff_ranks)
     catch err
         _is_rejectable_draw_error(err) || rethrow(err)
         return T(1e10)
     end
 
-    return _uhlig_penalty_from_Q(
-        Q, restrictions, Phi, L, model, horizon; penalty_weight=pw, sigma=sigma,
+    # Optimize over all 2^n column sign orientations (searching both det(Q) > 0 and
+    # det(Q) < 0, and eliminating SVD sign jumps on free_dim == 1 columns).
+    return _uhlig_penalty_optimal_signs(
+        Q, restrictions, Phi, L, horizon; penalty_weight=pw, sigma=sigma,
     )
+end
+
+"""Minimum penalty over all column sign flips Q * diag(±1) (preserves orthogonality & zeros)."""
+function _uhlig_penalty_optimal_signs(
+    Q::AbstractMatrix{T},
+    restrictions::SVARRestrictions,
+    Phi::Vector{Matrix{T}},
+    L::LowerTriangular{T,<:AbstractMatrix{T}},
+    horizon::Int;
+    penalty_weight::Real=100,
+    sigma::AbstractVector{T},
+) where {T<:AbstractFloat}
+    pw = T(penalty_weight)
+    n = size(Q, 1)
+    irf = structural_irf(Phi, L, Q, horizon)
+    pen_plus = zeros(T, n)
+    pen_minus = zeros(T, n)
+    has_sign = falses(n)
+    @inbounds for sr in restrictions.signs
+        sr isa SignRestriction || continue
+        s = sr.shock
+        has_sign[s] = true
+        response = irf[sr.horizon + 1, sr.variable, s]
+        normalized = sr.sign * response / sigma[sr.variable]
+        xp = -normalized
+        pen_plus[s] += xp <= zero(T) ? xp : pw * xp
+        xm = normalized
+        pen_minus[s] += xm <= zero(T) ? xm : pw * xm
+    end
+    total = zero(T)
+    @inbounds for s in 1:n
+        has_sign[s] || continue
+        total += min(pen_plus[s], pen_minus[s])
+    end
+    return total
 end
 
 """Penalty scale vector σ for the Uhlig (2005) penalty function (§3.3, p. 10)."""
@@ -491,29 +561,31 @@ function identify_uhlig(model::VARModel{T}, restrictions::SVARRestrictions, hori
         "identify_uhlig requires at least one sign restriction",
     ))
     _uhlig_assert_sign_only_rejections(restrictions)
-    id_status = _assert_rwz_identified(restrictions, model; rng=rng)
+    r_work = _uhlig_dedup_zeros(restrictions)
+    id_status = _assert_rwz_identified(r_work, model; rng=rng)
+    eff_ranks = id_status.ranks
 
     # Determine required horizon for restrictions
-    max_z = if isempty(restrictions.zeros)
+    max_z = if isempty(r_work.zeros)
         0
     else
-        maximum(_restriction_horizon(zr) for zr in restrictions.zeros) + 1
+        maximum(_restriction_horizon(zr) for zr in r_work.zeros) + 1
     end
-    max_s = if isempty(restrictions.signs)
+    max_s = if isempty(r_work.signs)
         0
     else
-        maximum(_restriction_horizon(sr) for sr in restrictions.signs) + 1
+        maximum(_restriction_horizon(sr) for sr in r_work.signs) + 1
     end
     max_h = max(horizon, max_z, max_s)
-    C1 = any(z -> z isa LongRunZeroRestriction, restrictions.zeros) ?
+    C1 = any(z -> z isa LongRunZeroRestriction, r_work.zeros) ?
          first(_long_run_multiplier(model.B, model.Sigma, n, model.p)) : nothing
 
     # Precompute MA coefficients and Cholesky factor
     Phi = ma_coefficients(model, max_h + 1)
     L = safe_cholesky(model.Sigma)
 
-    # Count free parameters
-    n_params = _uhlig_n_params(n, restrictions)
+    # Count free parameters (using effective ranks to tolerate redundant zeros)
+    n_params = _uhlig_n_params(n, r_work; eff_ranks=eff_ranks)
 
     pw = T(penalty_weight)
 
@@ -521,10 +593,10 @@ function identify_uhlig(model::VARModel{T}, restrictions::SVARRestrictions, hori
     # dimension 1). Nelder–Mead on an empty θ reports minimum 0.0 without
     # evaluating the penalty (#814); skip the search and sign-normalize below.
     Q = if n_params == 0
-        _uhlig_build_Q(T[], restrictions, Phi, L, n; B=model.B, C1=C1)
+        _uhlig_build_Q(T[], r_work, Phi, L, n; B=model.B, C1=C1, eff_ranks=eff_ranks)
     else
-        obj = theta -> _uhlig_penalty(theta, restrictions, Phi, L, model, max_h, n;
-                                      penalty_weight=pw, C1=C1, sigma=sig)
+        obj = theta -> _uhlig_penalty(theta, r_work, Phi, L, model, max_h, n;
+                                      penalty_weight=pw, C1=C1, sigma=sig, eff_ranks=eff_ranks)
         # =====================================================================
         # Phase 1: Coarse search from random starting points (multi-threaded)
         # =====================================================================
@@ -594,7 +666,7 @@ function identify_uhlig(model::VARModel{T}, restrictions::SVARRestrictions, hori
                 best_theta = theta
             end
         end
-        _uhlig_build_Q(best_theta, restrictions, Phi, L, n; B=model.B, C1=C1)
+        _uhlig_build_Q(best_theta, r_work, Phi, L, n; B=model.B, C1=C1, eff_ranks=eff_ranks)
     end
 
     # =========================================================================

@@ -38,11 +38,11 @@ end
         @test m isa NowcastDFM{Float64}
         @test size(m.X_sm) == size(Y) && !any(isnan, m.X_sm)
         @test m.r == 2 && m.p == 1 && m.nM == 4 && m.nQ == 1
-        @test m.n_iter >= 1 && m.loglik < 0
+        @test m.n_iter >= 1 && isfinite(m.loglik)
 
         Y2, _, _, _ = _make_nowcast_data(T_obs=120, nM=6, nQ=2, r=2, seed=456)
         m2 = estimate_nowcast_dfm(Y2, 6, 2; r=2, p=1, max_iter=50, tol=1e-4)
-        @test m2.n_iter <= 50 && m2.loglik < 0
+        @test m2.n_iter <= 50 && isfinite(m2.loglik)
 
         # All monthly (no quarterly)
         rng = Random.Xoshiro(789)
@@ -82,6 +82,57 @@ end
         Yi, _, _, _ = _make_nowcast_data(T_obs=60, nM=4, nQ=1, r=1, seed=333)
         mi = estimate_nowcast_dfm(Yi, 4, 1; r=1, p=1, idio=:iid, max_iter=20, tol=1e-3)
         @test mi.idio == :iid && !any(isnan, mi.X_sm)
+
+        # MV5-H11: multi-block preserves all block factors in m.F and block-diagonal A/Q
+        Ymb, _, _, _ = _make_nowcast_data(T_obs=90, nM=6, nQ=1, r=1, seed=811)
+        b2 = hcat(ones(Int, 7), [1, 1, 1, 0, 0, 0, 1])
+        m_mb = estimate_nowcast_dfm(Ymb, 6, 1; r=1, p=1, blocks=b2, max_iter=25, tol=1e-4)
+        @test size(m_mb.F) == (90, 2)
+        @test m_mb.A[1, 2] == 0.0 && m_mb.A[2, 1] == 0.0
+        @test m_mb.Q[1, 2] == 0.0 && m_mb.Q[2, 1] == 0.0
+    end
+
+    @testset "EM monotonicity, quarterly AR(1) & identified idio loadings (MV5-C05, MED-05)" begin
+        rng = Xoshiro(1205)
+        d = dgp_mixed_frequency_panel(rng; A=reshape([-0.75], 1, 1), nM=4, nQ=1, T=60, idio_ar=0.7)
+        Y = d.Y
+        Mx = [mean(filter(!isnan, Y[:, j])) for j in 1:5]
+        Wx = [std(filter(!isnan, Y[:, j])) for j in 1:5]
+        xNaN = (Y .- Mx') ./ Wx'
+        blocks = ones(Int, 5, 1)
+        i_idio = collect(1:5)
+        A, C, Q, R, Z0, V0 = MacroEconometricModels._dfm_init_cond(xNaN, 1, 1, blocks, 1, i_idio, :ar1)
+        lls = Float64[]
+        for _ in 1:15
+            A, C, Q, R, Z0, V0, ll = MacroEconometricModels._dfm_em_step(
+                xNaN, A, C, Q, R, Z0, V0, 1, 1, 1, i_idio, blocks, :ar1)
+            push!(lls, ll)
+        end
+        @test all(isfinite, lls)
+        @test all(diff(lls) .>= -1e-5)
+
+        m = estimate_nowcast_dfm(Y, 4, 1; r=1, p=1, idio=:ar1, max_iter=30, tol=1e-6)
+        # Monthly idiosyncratic loadings stay pinned at 1.0 under :ar1
+        @test all(m.C[i, 5 + i] == 1.0 for i in 1:4)
+        # Quarterly idiosyncratic AR(1) is updated (not frozen at 0.0)
+        base_q = 5 + 4
+        @test abs(m.A[base_q + 1, base_q + 1]) > 1e-4 && abs(m.A[base_q + 1, base_q + 1]) < 1.0
+        # Normalized Mariano-Murasawa [1, 2, 3, 2, 1] / 3 weights on quarterly idio
+        @test m.C[5, (base_q + 1):(base_q + 5)] ≈ [1.0, 2.0, 3.0, 2.0, 1.0] ./ 3.0 atol=1e-12
+
+        # Mixed-frequency & block-structured panels converge cleanly without Z_0/scale drift
+        sim_mf = dgp_mixed_frequency_panel(Xoshiro(202632); nM=6, nQ=1, T=120,
+                                           ragged=1, ragged_target=true, burn=60)
+        m_mf = @test_nowarn estimate_nowcast_dfm(sim_mf.Y, 6, 1; r=2, p=1, idio=:ar1, max_iter=100)
+        @test m_mf.converged && m_mf.n_iter <= 50
+        @test all(iszero, m_mf.Z_0)
+        @test m_mf.Q[1:2, 1:2] == Matrix{Float64}(I, 2, 2)
+
+        blocks_2 = hcat(ones(Int, 7), [1, 1, 1, 0, 0, 0, 1])
+        m_blk = @test_nowarn estimate_nowcast_dfm(sim_mf.Y, 6, 1;
+                                                  r=1, p=1, idio=:ar1, blocks=blocks_2, max_iter=100)
+        @test m_blk.converged && m_blk.n_iter <= 50
+        @test all(iszero, m_blk.C[4:6, 2])
     end
 
     @testset "Mariano-Murasawa temporal aggregation (#38)" begin
@@ -226,6 +277,33 @@ end
         Yv = randn(Xoshiro(7205), 60, 5)
         @test_throws ArgumentError estimate_nowcast_bridge(Yv, 3, 3)
         @test_throws ArgumentError estimate_nowcast_bridge(Yv, 5, 0)
+        @test_throws ArgumentError estimate_nowcast_bridge(Yv, 4, 1; lagQ=-1)
+        @test_throws ArgumentError estimate_nowcast_bridge(Yv, 4, 1; lagY=-1)
+    end
+
+    @testset "Unreleased quarterly target isolation & exact Q20 recovery (MV5-C01)" begin
+        rng = Xoshiro(2026)
+        T_obs = 60  # 20 quarters
+        Xm = randn(rng, T_obs, 2)
+        Y = fill(NaN, T_obs, 3)
+        Y[:, 1:2] = Xm
+        for q in 1:19
+            Y[3q, 3] = 2.0 * mean(Xm[(3q - 2):(3q), 1])
+        end
+        # Large Q20 shock on monthly indicator 1 while Q20 quarterly target is unreleased (NaN)
+        Y[58:60, 1] .= 10.0
+        m = estimate_nowcast_bridge(Y, 2, 1; lagM=0, lagQ=0, lagY=0)
+
+        # Quarterly target column must NOT be forward-filled into X_sm
+        @test isnan(m.X_sm[60, 3])
+        # Univariate equation on indicator 1 (row 2 of combinations: [1, 1]) recovers [0.0, 2.0]
+        @test m.coefficients[2] ≈ [0.0, 2.0] atol=1e-3
+        @test m.Y_nowcast[20] ≈ 20.0 atol=1e-2
+
+        # Multi-quarter trailing NaN targets with AR lag (iterative prediction)
+        Y2 = copy(Y); Y2[57, 3] = NaN
+        m2 = estimate_nowcast_bridge(Y2, 2, 1; lagM=0, lagQ=0, lagY=1)
+        @test isfinite(m2.Y_nowcast[19]) && isfinite(m2.Y_nowcast[20])
     end
 
     @testset "Bridge edge cases: pairs, gaps, collinearity, short sample & multiple nQ" begin
@@ -322,6 +400,14 @@ end
     fc_dfm = forecast(m_dfm, 6)
     @test size(fc_dfm) == (6, 5) && !any(isnan, fc_dfm)
     @test length(forecast(m_dfm, 3; target_var=1)) == 3
+
+    # MV5-H05: partial-quarter (T_obs % 3 != 0) DFM aligns nowcast & forecast to quarter-ends
+    Y_nc61, _, _, _ = _make_nowcast_data(T_obs=61, nM=4, nQ=1, r=1, seed=701)
+    m_dfm61 = estimate_nowcast_dfm(Y_nc61, 4, 1; r=1, p=1, max_iter=20, tol=1e-3)
+    res_dfm61 = nowcast(m_dfm61)
+    fc_dfm61 = forecast(m_dfm61, 5; target_var=5)
+    @test res_dfm61.nowcast ≈ fc_dfm61.values[2] atol=1e-10
+    @test res_dfm61.forecast ≈ fc_dfm61.values[5] atol=1e-10
 
     rng = Random.Xoshiro(1300)
     Yb = randn(rng, 60, 4); Yb[55:60, 3:4] .= NaN

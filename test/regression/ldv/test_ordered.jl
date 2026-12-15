@@ -453,11 +453,17 @@ using LinearAlgebra, Statistics, Random, Distributions
         m = estimate_ologit(y, X; varnames=["x1", "x2"])
         me = marginal_effects(m)
 
-        # Returns a NamedTuple with effects, se, varnames, categories
-        @test haskey(me, :effects)
-        @test haskey(me, :se)
-        @test haskey(me, :varnames)
-        @test haskey(me, :categories)
+        # RL-H11: returns MultinomialMarginalEffects honoring conf_level
+        @test me isa MacroEconometricModels.MultinomialMarginalEffects
+        @test hasproperty(me, :effects) && hasproperty(me, :se)
+        @test hasproperty(me, :varnames) && hasproperty(me, :categories)
+        @test me.conf_level == DEFAULT_CI_MICRO
+        me95 = marginal_effects(m; conf_level=0.95)
+        @test me95.conf_level == 0.95
+        ci90 = confint(me); ci95 = confint(me95)
+        @test all((ci95[:, 2] .- ci95[:, 1]) .> (ci90[:, 2] .- ci90[:, 1]))
+        @test occursin("95% CI Low", sprint(show, me95))
+        @test size(long_table(me95), 1) == length(m.beta) * length(m.categories)
 
         # K x J matrix
         K = length(m.beta)
@@ -568,6 +574,10 @@ using LinearAlgebra, Statistics, Random, Distributions
 
         # Should not reject at 0.01 level (proportional odds holds)
         @test bt.pvalue > 0.01
+        # RL-H11: binary split uses y > j so binary_coefs[:, j] shares +m.beta sign!
+        for j in 1:size(bt.binary_coefs, 2)
+            @test isapprox(bt.binary_coefs[:, j], m.beta; atol=0.3)
+        end
     end
 
     @testset "Brant test — violation of proportional odds" begin
@@ -742,5 +752,16 @@ end
         s_op = sprint(show, m_op)
         @test occursin("rating", s_op) && occursin("Wald χ²(2)", s_op)
         @test occursin("95% CI Low", sprint(io -> report(io, m_op; conf_level=0.95)))
+
+        # RL-H11: safeguarded NR converges cleanly on imbalanced, high-scale ordinal data
+        rng = Xoshiro(11051)
+        X_tough = 10.0 .* randn(rng, 600, 2)
+        xb_t = X_tough * [0.15, -0.10]
+        u_t = rand(rng, 600)
+        y_tough = [u_t[i] < 1 / (1 + exp(-(-2.5 - xb_t[i]))) ? 1 :
+                   u_t[i] < 1 / (1 + exp(-(2.5 - xb_t[i]))) ? 2 : 3 for i in 1:600]
+        m_tough = estimate_ologit(y_tough, X_tough)
+        @test m_tough.converged && issorted(m_tough.cutpoints)
+        @test all(isfinite, coef(m_tough)) && all(>(0.0), stderror(m_tough))
     end
 end

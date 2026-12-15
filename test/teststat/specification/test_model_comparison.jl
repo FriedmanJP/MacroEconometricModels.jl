@@ -498,3 +498,78 @@ end
     @test result.statistic > 0
     @test result.pvalue < 0.05
 end
+
+# =============================================================================
+# TC-C10 & M-15: Natural-Space Volatility LM Power + Strict Nesting Guards
+# =============================================================================
+
+@testset "TC-C10: Volatility LM power in natural parameter space" begin
+    # Strong GARCH(1,1) DGP (ω=0.05, α=0.15, β=0.75, T=800):
+    # Before TC-C10 fix, log(param)=-30 killed gradients so LM ≈ 3.9e-16 (p ≈ 1.0)!
+    rng_g = Random.Xoshiro(10800)
+    y_g = dgp_garch_family(rng_g; kind=:garch, omega=0.05, alpha=0.15, beta=0.75, T=800, burn=200).y
+    arch1 = estimate_arch(y_g, 1)
+    garch11 = estimate_garch(y_g, 1, 1)
+    lm_ag = test_lm(arch1, garch11)
+    lr_ag = test_lr(arch1, garch11)
+    @test lm_ag.df == 1
+    @test lm_ag.statistic > 10.0
+    @test lm_ag.pvalue < 0.01
+    @test lm_ag.score_norm > 1.0
+    @test lr_ag.statistic > 10.0 && lr_ag.pvalue < 0.01
+    # Order invariance on cross-type ARCH × GARCH
+    lm_rev = test_lm(garch11, arch1)
+    @test lm_rev.statistic ≈ lm_ag.statistic atol=1e-10
+    @test lm_rev.pvalue ≈ lm_ag.pvalue atol=1e-10
+
+    # GARCH(1,1) -> GJR-GARCH(1,1) cross-type LM on strong leverage DGP
+    rng_gjr = Random.Xoshiro(10801)
+    y_gjr = dgp_garch_family(rng_gjr; kind=:gjr, omega=0.05, alpha=0.05, gamma=0.25,
+                             beta=0.70, T=800, burn=200).y
+    g11_l = estimate_garch(y_gjr, 1, 1)
+    gjr11_l = estimate_gjr_garch(y_gjr, 1, 1)
+    lm_gjr = test_lm(g11_l, gjr11_l)
+    @test lm_gjr.df == 1
+    @test lm_gjr.statistic > 3.84 && lm_gjr.pvalue < 0.05
+
+    # ARCH(1) -> ARCH(3) LM power on ARCH(3) DGP
+    rng = Random.Xoshiro(10802)
+    T_a = 800
+    e_a = randn(rng, T_a + 100)
+    y_a = zeros(T_a + 100)
+    for t in 4:(T_a + 100)
+        h_t = 0.05 + 0.05 * y_a[t-1]^2 + 0.25 * y_a[t-2]^2 + 0.25 * y_a[t-3]^2
+        y_a[t] = sqrt(h_t) * e_a[t]
+    end
+    y_a = y_a[101:end]
+    lm_aa = test_lm(estimate_arch(y_a, 1), estimate_arch(y_a, 3))
+    @test lm_aa.df == 2 && lm_aa.pvalue < 0.05
+
+    # Non-normal (:student_t) OPG volatility LM path
+    g11_t = estimate_garch(y_vol, 1, 1; dist=:student_t)
+    g21_t = estimate_garch(y_vol, 2, 1; dist=:student_t)
+    lm_t = test_lm(g11_t, g21_t)
+    @test lm_t isa LMTestResult && lm_t.df == 1
+    @test isfinite(lm_t.statistic) && lm_t.statistic >= 0 && 0.0 <= lm_t.pvalue <= 1.0
+end
+
+@testset "M-15: Strict component-wise nesting & distribution-match guards" begin
+    # Non-nested ARIMA: AR(2) vs MA(3) (different dof, but neither nests the other!)
+    ar2 = estimate_ar(y_arima, 2; method=:mle)
+    ma3 = estimate_ma(y_arima, 3; method=:mle)
+    @test_throws ArgumentError test_lm(ar2, ma3)
+
+    # Non-nested GARCH: GARCH(2,1) vs GARCH(1,2) (same or different dof, non-nested)
+    g21 = estimate_garch(y_vol, 2, 1)
+    g13 = estimate_garch(y_vol, 1, 3)
+    @test_throws ArgumentError test_lm(g21, g13)
+
+    # Non-nested ARCH(2) vs GARCH(1,1) (q_R=2 > q_U=1)
+    a2 = estimate_arch(y_vol, 2)
+    g11 = estimate_garch(y_vol, 1, 1)
+    @test_throws ArgumentError test_lm(a2, g11)
+
+    # Mismatched innovation distribution (:normal vs :student_t)
+    g21_t = estimate_garch(y_vol, 2, 1; dist=:student_t)
+    @test_throws ArgumentError test_lm(g11, g21_t)
+end

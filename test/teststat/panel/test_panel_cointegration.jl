@@ -116,25 +116,29 @@ end
     # Pedroni (1999) Table 2 (p. 666) verbatim. Row order of the 7 statistics:
     # panel-v, panel-ρ, panel-t, panel-ADF, group-ρ, group-t, group-ADF.
     # =========================================================================
-    @testset "Pedroni (1999) Table 2 moments" begin
-        mu, v = _M._pedroni_moments(1, :constant)   # k=1, intercept
-        @test mu == [11.754, -9.495, -2.177, -2.177, -12.938, -2.453, -2.453]
-        @test v == [104.546, 57.61, 0.964, 0.964, 51.49, 0.618, 0.618]
+    @testset "Pedroni (1999, 2004) Table 2 moments" begin
+        # k = 2..7: Pedroni (1999) Table 2 (p. 666) M = 2..7 verbatim from `pco::pedroni99m`
+        mu2c, v2c = _M._pedroni_moments(2, :constant)   # M=2, intercept
+        @test mu2c == [11.754, -9.495, -2.177, -2.177, -12.938, -2.453, -2.453]
+        @test v2c == [104.546, 57.61, 0.964, 0.964, 51.49, 0.618, 0.618]
+        # k = 1: single-regressor bivariate moments (Pedroni 2004, Table 2)
+        mu1c, v1c = _M._pedroni_moments(1, :constant)
+        @test mu1c == [8.614, -6.020, -1.734, -1.734, -9.051, -2.026, -2.026]
+        @test v1c == [59.750, 31.491, 0.949, 0.949, 35.417, 0.664, 0.664]
         # panel-t and panel-ADF share moments (rows 3 & 4); likewise group-t /
         # group-ADF (rows 6 & 7) — a structural property of Pedroni's table.
-        @test mu[3] == mu[4]
-        @test mu[6] == mu[7]
-        @test v[3] == v[4]
-        @test v[6] == v[7]
-        # A different (trend, k) slice.
-        mu2, v2 = _M._pedroni_moments(2, :trend)
-        @test mu2[1] == 24.556
-        @test v2[1] == 198.167
-        # :none case, k=1, panel-v mean.
-        mu0, _ = _M._pedroni_moments(1, :none)
-        @test mu0[1] == 6.982
-        # Out-of-range regressor count errors.
-        @test_throws ArgumentError _M._pedroni_moments(7, :constant)
+        @test mu1c[3] == mu1c[4] && mu2c[3] == mu2c[4]
+        @test mu1c[6] == mu1c[7] && mu2c[6] == mu2c[7]
+        @test v1c[3] == v1c[4] && v2c[3] == v2c[4]
+        @test v1c[6] == v1c[7] && v2c[6] == v2c[7]
+        # Different (trend, k) slices from Pedroni (1999) Table 2 (M = 3 :trend, M = 2 :none)
+        mu3t, v3t = _M._pedroni_moments(3, :trend)
+        @test mu3t[1] == 24.556
+        @test v3t[1] == 198.167
+        mu2n, _ = _M._pedroni_moments(2, :none)
+        @test mu2n[1] == 6.982
+        # Out-of-range regressor count errors (tabulated for k ∈ 1:7)
+        @test_throws ArgumentError _M._pedroni_moments(8, :constant)
         @test_throws ArgumentError _M._pedroni_moments(0, :constant)
     end
 
@@ -273,9 +277,95 @@ end
 
         # Fisher-Johansen recovers rank 0 for independent walks, rank>=1 when
         # cointegrated.
-        rng2 = Xoshiro(55)
-        @test test_fisher_johansen(_fj_panel(rng2, 60, 15; coint = false), :a, :b; lags = 2).rank == 0
-        @test test_fisher_johansen(_fj_panel(rng2, 60, 15; coint = true), :a, :b; lags = 2).rank >= 1
+        rng = Xoshiro(55)
+        @test test_fisher_johansen(_fj_panel(rng, 60, 15; coint = false), :a, :b; lags = 2).rank == 0
+        @test test_fisher_johansen(_fj_panel(rng, 60, 15; coint = true), :a, :b; lags = 2).rank >= 1
+    end
+
+    # =========================================================================
+    # (5) Wave 7B regression guards: Pedroni ADF null size (RP-C5), trend
+    #     invariance (M-10), Westerlund short-T guard & joint CSD bootstrap
+    #     (RP-H12), and NaN rejection (M-11).
+    # =========================================================================
+    @testset "Pedroni panel-adf & group-adf null calibration (RP-C5)" begin
+        rng = Xoshiro(7501)
+        reps = 80
+        rej_padf = 0; rej_gadf = 0
+        z_padf = Float64[]; z_gadf = Float64[]
+        for _ in 1:reps
+            Yn, Xn = _nocoint_dgp(rng, 60, 20; k = 1)
+            pr = test_pedroni(_mk_coint_panel(Yn, Xn), :y, :x1; trend = :constant, lags = 2)
+            push!(z_padf, pr.statistics[4])
+            push!(z_gadf, pr.statistics[7])
+            pr.pvalues[4] < 0.05 && (rej_padf += 1)
+            pr.pvalues[7] < 0.05 && (rej_gadf += 1)
+        end
+        @test rej_padf / reps <= 0.14
+        @test rej_gadf / reps <= 0.14
+        @test abs(mean(z_padf)) < 0.8
+        @test abs(mean(z_gadf)) < 0.8
+
+        # Scale invariance of all 7 Pedroni statistics (including FWL panel-adf & group-adf)
+        Yc, Xc = _coint_dgp(Xoshiro(7502), 60, 15)
+        p1 = test_pedroni(_mk_coint_panel(Yc, Xc), :y, :x1; trend = :constant, lags = 2)
+        p2 = test_pedroni(_mk_coint_panel(10.0 .* Yc, 10.0 .* Xc), :y, :x1; trend = :constant, lags = 2)
+        @test p1.statistics ≈ p2.statistics rtol = 1e-10
+        # lags = 0 and lags = 1 are now supported cleanly too
+        @test all(isfinite, test_pedroni(_mk_coint_panel(Yc, Xc), :y, :x1; lags = 0).statistics)
+        @test all(isfinite, test_pedroni(_mk_coint_panel(Yc, Xc), :y, :x1; lags = 1).statistics)
+    end
+
+    @testset "Pedroni trend=:trend invariance to heterogeneous linear trends (M-10)" begin
+        rng = Xoshiro(7503)
+        Yc, Xc = _coint_dgp(rng, 60, 12)
+        Y_tr = copy(Yc)
+        for i in 1:12, t in 1:60
+            Y_tr[t, i] += (5.0 * i) * t
+        end
+        p_base = test_pedroni(_mk_coint_panel(Yc, Xc), :y, :x1; trend = :trend)
+        p_tr   = test_pedroni(_mk_coint_panel(Y_tr, Xc), :y, :x1; trend = :trend)
+        @test p_base.statistics ≈ p_tr.statistics atol = 1e-8
+    end
+
+    @testset "Westerlund short-T DoF guard & CSD joint sieve bootstrap (RP-H12)" begin
+        rng = Xoshiro(7504)
+        Ys, Xs = _coint_dgp(rng, 15, 6; k = 3, beta = [1.0, 0.5, -0.5])
+        pd_short = _mk_coint_panel(Ys, Xs)
+        @test_throws ArgumentError test_westerlund(pd_short, :y, :x1, :x2, :x3;
+                                                   trend = :constant, lags = 2, leads = 1)
+
+        # Joint CSD common-factor non-cointegrated DGP: Y and X share RW factor F_t
+        Tobs, N = 60, 12
+        F_rw = cumsum(randn(rng, Tobs))
+        Y_csd = zeros(Tobs, N)
+        X_csd = zeros(Tobs, N, 1)
+        for i in 1:N
+            ly = 0.5 + 0.5 * rand(rng)
+            lx = 0.5 + 0.5 * rand(rng)
+            Y_csd[:, i] = ly .* F_rw .+ cumsum(randn(rng, Tobs))
+            X_csd[:, i, 1] = lx .* F_rw .+ cumsum(randn(rng, Tobs))
+        end
+        pd_csd = _mk_coint_panel(Y_csd, X_csd)
+        wb = test_westerlund(pd_csd, :y, :x1; trend = :constant, lags = 1, leads = 0,
+                             n_boot = 40, seed = 7505)
+        @test all(isfinite, wb.statistics)
+        @test all(0 .< wb.bootstrap_pvalues .<= 1)
+        # Joint bootstrap reproduces deterministically and resists spurious CSD rejection
+        wb2 = test_westerlund(pd_csd, :y, :x1; trend = :constant, lags = 1, leads = 0,
+                              n_boot = 40, seed = 7505)
+        @test wb.bootstrap_pvalues == wb2.bootstrap_pvalues
+        @test wb.bootstrap_pvalues[1] > 0.01 && wb.bootstrap_pvalues[2] > 0.01
+    end
+
+    @testset "NaN rejection across panel cointegration tests (M-11)" begin
+        rng = Xoshiro(7506)
+        Yc, Xc = _coint_dgp(rng, 40, 6)
+        Yc[5, 2] = NaN
+        pd_nan = _mk_coint_panel(Yc, Xc)
+        @test_throws ArgumentError test_pedroni(pd_nan, :y, :x1)
+        @test_throws ArgumentError test_kao(pd_nan, :y, :x1)
+        @test_throws ArgumentError test_westerlund(pd_nan, :y, :x1)
+        @test_throws ArgumentError test_fisher_johansen(pd_nan, :y, :x1; lags = 1)
     end
 
     # =========================================================================

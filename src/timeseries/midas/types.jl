@@ -104,8 +104,10 @@ StatsAPI.residuals(m::MIDASModel) = m.residuals
 StatsAPI.predict(m::MIDASModel) = m.fitted
 StatsAPI.fitted(m::MIDASModel) = m.fitted
 StatsAPI.nobs(m::MIDASModel) = length(m.y)
-StatsAPI.dof(m::MIDASModel) = length(m.beta) + length(m.theta)
-StatsAPI.dof_residual(m::MIDASModel) = length(m.y) - StatsAPI.dof(m)
+StatsAPI.dof(m::MIDASModel) = m.weights_kind === :almon ?
+    length(m.beta) + max(length(m.theta) - 1, 0) :
+    length(m.beta) + length(m.theta)
+StatsAPI.dof_residual(m::MIDASModel) = max(length(m.y) - StatsAPI.dof(m), 1)
 StatsAPI.loglikelihood(m::MIDASModel) = m.loglik
 StatsAPI.aic(m::MIDASModel) = m.aic
 StatsAPI.bic(m::MIDASModel) = m.bic

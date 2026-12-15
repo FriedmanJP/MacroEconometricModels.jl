@@ -84,15 +84,34 @@ const _MEM_VS = MacroEconometricModels
 
             @test_throws ArgumentError fix(TimeSeriesData(randn(rng, 20, 1)); method=:invalid)
 
-            # PanelData listwise & interpolate
+            # PanelData listwise, interpolate & mean
             x_nan = vcat([1.0, NaN, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0], Float64.(11:20))
             df_p = DataFrame(g=repeat(1:2; inner=10), t=repeat(1:10, 2),
                              x=x_nan, y=Float64.(1:20))
             pd = xtset(df_p, :g, :t)
             pd_lw = fix(pd; method=:listwise)
-            @test nobs(pd_lw) == 19 && !any(isnan, Matrix(pd_lw))
+            @test nobs(pd_lw) == 19 && !any(isnan, Matrix(pd_lw)) && !isbalanced(pd_lw)
             pd_ip = fix(pd; method=:interpolate)
-            @test nobs(pd_ip) == 20 && !any(isnan, Matrix(pd_ip))
+            @test nobs(pd_ip) == 20 && !any(isnan, Matrix(pd_ip)) && pd_ip.data[2, 1] ≈ 2.0
+
+            # MV5-H09: All-NaN entity column in fix(::PanelData; method=:mean / :interpolate)
+            # must fall back cleanly to global column mean with warning so diagnose().is_clean == true
+            df_allnan_g = DataFrame(id=repeat(1:2; inner=10), t=repeat(1:10, 2),
+                                    x=vcat(Float64.(1:10), fill(NaN, 10)),
+                                    y=Float64.(1:20))
+            pd_ang = xtset(df_allnan_g, :id, :t)
+            pd_ang_m = @test_logs (:warn, r"entirely missing") match_mode=:any fix(pd_ang; method=:mean)
+            @test count(isnan, pd_ang_m.data) == 0 && diagnose(pd_ang_m).is_clean
+            @test group_data(pd_ang_m, 2).data[:, 1] ≈ fill(5.5, 10) atol = 1e-12
+            pd_ang_i = @test_logs (:warn, r"entirely missing") match_mode=:any fix(pd_ang; method=:interpolate)
+            @test count(isnan, pd_ang_i.data) == 0 && diagnose(pd_ang_i).is_clean
+            @test group_data(pd_ang_i, 2).data[:, 1] ≈ fill(5.5, 10) atol = 1e-12
+
+            # Time-aware interpolation across calendar gaps (t = [1990, 1991, 1995])
+            df_gap = DataFrame(id=[1, 1, 1, 2, 2, 2], t=[1990, 1991, 1995, 1990, 1991, 1995],
+                               x=[10.0, NaN, 20.0, 1.0, 2.0, 3.0])
+            pd_gap_i = fix(xtset(df_gap, :id, :t); method=:interpolate)
+            @test group_data(pd_gap_i, 1).data[2, 1] ≈ 12.0 atol = 1e-12
 
             # CrossSectionData listwise & mean
             cs_lw = fix(CrossSectionData(mat_lw; obs_id=collect(1:12)); method=:listwise)
@@ -101,6 +120,8 @@ const _MEM_VS = MacroEconometricModels
 
             cs_mn = fix(CrossSectionData(reshape(mat_mn, :, 1)); method=:mean)
             @test nobs(cs_mn) == 12 && !any(isnan, Matrix(cs_mn))
+            @test_throws ArgumentError fix(pd; method=:bogus)
+            @test_throws ArgumentError fix(CrossSectionData(mat_lw); method=:bogus)
         end
 
         @testset "dropna & keeprows" begin
@@ -145,7 +166,32 @@ const _MEM_VS = MacroEconometricModels
 
             pd_k = xtset(DataFrame(g=repeat(1:2; inner=5), t=repeat(1:5, 2), x=Float64.(1:10)), :g, :t)
             pd_k2 = keeprows(pd_k, [1, 2, 3, 6, 7, 8])
-            @test nobs(pd_k2) == 6 && pd_k2.balanced
+            @test nobs(pd_k2) == 6 && pd_k2.balanced && isbalanced(pd_k2)
+
+            # MV5-H08: dropna, keeprows, and fix(:listwise) MUST prune empty ghost groups,
+            # densely re-index group_id to 1:ngroups, preserve cohorts, and allow apply_tcode!
+            df_ghost = DataFrame(
+                id=repeat(1:3; inner=5), t=repeat(1:5, 3),
+                x=vcat(Float64.(1:5), fill(NaN, 5), Float64.(11:15)),
+                y=Float64.(1:15),
+                coh=repeat([0, 2, 3]; inner=5),
+            )
+            pd_ghost = xtset(df_ghost, :id, :t; cohort=:coh)
+            pd_dn = dropna(pd_ghost)
+            @test ngroups(pd_dn) == 2 && groups(pd_dn) == ["1", "3"]
+            @test sort(unique(pd_dn.group_id)) == [1, 2]
+            @test isbalanced(pd_dn) && pd_dn.balanced
+            @test Set(unique(pd_dn.cohort_id)) == Set([0, 3])
+            # Downstream apply_tcode & group_data must NOT crash on ghost groups
+            pd_dn_t = apply_tcode(pd_dn, [2, 2])
+            @test nobs(pd_dn_t) == 8 && ngroups(pd_dn_t) == 2 && isbalanced(pd_dn_t)
+
+            pd_flw = fix(pd_ghost; method=:listwise)
+            @test ngroups(pd_flw) == 2 && groups(pd_flw) == ["1", "3"] && isbalanced(pd_flw)
+            @test diagnose(pd_flw).is_clean
+
+            pd_kr = keeprows(pd_ghost, vcat(1:5, 11:15))
+            @test ngroups(pd_kr) == 2 && groups(pd_kr) == ["1", "3"] && isbalanced(pd_kr)
 
             cs_k = CrossSectionData(randn(rng, 10, 2); obs_id=collect(1:10))
             cs_k2 = keeprows(cs_k, [1, 5, 10])
@@ -267,15 +313,16 @@ const _MEM_VS = MacroEconometricModels
                            x=randn(rng, 60), y=randn(rng, 60))
             pd = xtset(df, :id, :t)
 
-            # Verify 0 bytes written to stdout
-            cap_path = tempname()
-            s = open(cap_path, "w") do io
-                redirect_stdout(io) do
-                    describe_data(pd)
+            # Verify 0 bytes written to stdout (mktempdir per docs/testrule.md law 9)
+            captured, s = mktempdir() do dir
+                cap_path = joinpath(dir, "stdout_cap.txt")
+                res = open(cap_path, "w") do io
+                    redirect_stdout(io) do
+                        describe_data(pd)
+                    end
                 end
+                (read(cap_path, String), res)
             end
-            captured = read(cap_path, String)
-            rm(cap_path; force=true)
             @test isempty(captured)
             @test s isa DataSummary
             @test s.n_vars == 2

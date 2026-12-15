@@ -1,6 +1,6 @@
 # [Non-Fundamental SVARMA](@id svarma)
 
-Structural vector autoregressive moving-average (SVARMA) models with non-Gaussian shocks recover both fundamental and non-fundamental (non-invertible) structural representations that arise under economic foresight, fiscal or technology news, and information rigidities [lippi_reichlin1994, gourieroux_monfort_renne2020](@cite). This entry documents strong SVARMA estimation across Blaschke root regimes (`estimate_svarma`), ordered-Schur shock filtering (`ssvarma_filter_shocks`), Blaschke root enumeration (`fundamentalness_regime`, `blaschke_representations`), and formal tests for non-fundamentalness and informational sufficiency (`test_fundamentalness`, `test_sufficient_information`).
+Structural vector autoregressive moving-average (SVARMA) models with non-Gaussian shocks recover causal (stationary-AR) invertible and non-invertible (non-fundamental) structural representations that arise under economic foresight, fiscal or technology news, and information rigidities [lippi_reichlin1994, gourieroux_monfort_renne2020](@cite). This entry documents strong SVARMA estimation across Blaschke root regimes (`estimate_svarma`), ordered-Schur shock filtering (`ssvarma_filter_shocks`), Blaschke root enumeration (`fundamentalness_regime`, `blaschke_representations`), and formal tests for non-fundamentalness and informational sufficiency (`test_fundamentalness`, `test_sufficient_information`).
 
 ## Syntax
 
@@ -47,8 +47,8 @@ y_t = \mu + \sum_{k=1}^{p} \Phi_k y_{t-k} + \varepsilon_t + \sum_{j=1}^{q} \Thet
 ```
 
 where:
-- ``\Phi_1, \ldots, \Phi_p \in \mathbb{R}^{n \times n}`` are autoregressive matrices with all roots strictly outside the unit circle (stationarity),
-- ``\Theta_1, \ldots, \Theta_q \in \mathbb{R}^{n \times n}`` are moving-average matrices whose companion eigenvalues ``\lambda_m(\Theta)`` determine whether the system is `:fundamental` (all ``|\lambda_m| < 1``), `:mixed` (eigenvalues both inside and outside the unit disk), or `:purely_nonfundamental` (all ``|\lambda_m| > 1``),
+- ``\Phi_1, \ldots, \Phi_p \in \mathbb{R}^{n \times n}`` are causal autoregressive matrices with all roots strictly outside the unit circle (stationary AR polynomial; non-causal AR roots are not estimated),
+- ``\Theta_1, \ldots, \Theta_q \in \mathbb{R}^{n \times n}`` are moving-average matrices whose companion eigenvalues ``\lambda_m(\Theta)`` determine whether the system is `:fundamental` (all ``|\lambda_m| < 1``), `:mixed_nonfundamental` (eigenvalues both inside and outside the unit disk), or `:purely_nonfundamental` (all ``|\lambda_m| > 1``),
 - ``C \in \mathbb{R}^{n \times n}`` is the structural impact matrix mapping unit-variance independent shocks ``\eta_t`` into MA innovations ``\varepsilon_t``.
 
 Gaussian autocovariances cannot distinguish between second-order-equivalent representations related by Blaschke matrix flips across the unit circle [lippi_reichlin1994](@cite). Under non-Gaussianity, the truncated Gouriéroux–Monfort–Renne (GMR) log-likelihood includes the Jacobian of the unstable MA roots and strictly separates the true non-fundamental regime from its fundamental mirror image:

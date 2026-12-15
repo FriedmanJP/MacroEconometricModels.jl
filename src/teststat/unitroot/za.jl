@@ -22,7 +22,7 @@ Tests H₀: y has a unit root without break against H₁: y is stationary with b
 # Keyword Arguments
 - `trend::Symbol=:both`: Type of break — `:constant` (intercept), `:trend` (slope), or `:both`
 - `trim::Real=0.15`: Trimming fraction for break search
-- `lags::Union{Int,Symbol}=:aic`: Number of augmenting lags, or `:aic`/`:bic` for automatic selection
+- `lags::Union{Int,Symbol}=:aic`: Number of augmenting lags, or `:aic`/`:bic`/`:hqic` for automatic selection
 - `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for selection
 - `outlier::Symbol=:io`: Outlier model — `:io` (innovational outlier) or `:ao` (additive outlier)
 - `dates::Union{Nothing,Vector{String}}=nothing`: Optional observation date labels
@@ -64,8 +64,20 @@ function test_za(y::AbstractVector{T};
     _validate_data(y, "y")
     _validate_nonconstant_series(y, "za_test")
 
+    if lags isa Symbol
+        lags ∈ (:aic, :bic, :hqic) ||
+            throw(ArgumentError("lags must be a non-negative integer or :aic/:bic/:hqic; got :$lags"))
+    else
+        (0 <= lags <= n - 15) ||
+            throw(ArgumentError("lags must satisfy 0 <= lags <= n - 15; got $lags"))
+    end
+    if !isnothing(max_lags)
+        max_lags >= 0 || throw(ArgumentError("max_lags must be non-negative; got $max_lags"))
+    end
+
     # Maximum lags
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
+    max_p = min(max_p, max(0, n - 15))
 
     # Trimming bounds
     start_idx = max(2, ceil(Int, trim * n))
@@ -113,101 +125,134 @@ where DU_t = 1{t >= tb} and DT_t = max(0, t - tb + 1).
 
 Returns (t_stat_on_gamma, lags_used).
 """
-function _za_io_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n::Int,
-                          max_p::Int, lags_spec::Union{Int,Symbol}, regression::Symbol, ::Type{T}) where {T}
-    p_range = lags_spec isa Int ? [lags_spec] : collect(0:max_p)
+function _za_io_build_X(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n::Int,
+                        p::Int, p_start::Int, regression::Symbol) where {T}
+    nobs = n - 1 - p_start
+    idx = (p_start+1):(n-1)
+    ones_col = ones(T, nobs)
+    trend = T.(1:nobs)
+    y_lag = y[idx]
+    DU = T.(idx .>= tb)
+    DT = T.(max.(0, idx .- tb .+ 1))
 
-    best_ic = T(Inf)
-    best_stat = T(Inf)
-    best_p = 0
-
-    for p in p_range
-        nobs = n - 1 - p
-        nobs < 10 && continue
-
-        # Dependent variable: Δy from index p+1 to end
-        Y = dy[(p+1):end]
-
-        # Regressors
-        ones_col = ones(T, nobs)
-        trend = T.(1:nobs)
-        y_lag = y[(p+1):(n-1)]
-
-        # Break dummies (adjusted for offset from lagged differences)
-        DU = T.((p+1:n-1) .>= tb)
-        DT = T.(max.(0, (p+1:n-1) .- tb .+ 1))
-
-        X_base = if regression == :constant
-            hcat(ones_col, trend, DU, y_lag)
-        elseif regression == :trend
-            hcat(ones_col, trend, DT, y_lag)
-        else  # :both
-            hcat(ones_col, trend, DU, DT, y_lag)
-        end
-
-        # Add lagged differences
-        if p > 0
-            dy_lags = Matrix{T}(undef, nobs, p)
-            for j in 1:p
-                dy_lags[:, j] = dy[(p+1-j):(n-1-j)]
-            end
-            X = hcat(X_base, dy_lags)
-        else
-            X = X_base
-        end
-
-        # OLS
-        nobs <= size(X, 2) && continue
-        XtX = X'X
-        cond(XtX) > 1e12 && continue
-
-        B = _singular_guard(() -> XtX \ (X'Y), XtX, "za_test",
-                            "design matrix is singular in Zivot-Andrews IO regression")
-        resid_vec = Y - X * B
-
-        sigma2 = sum(resid_vec.^2) / (nobs - size(X, 2))
-
-        # Index of gamma (coefficient on y_{t-1})
-        gamma_idx = regression == :both ? 5 : 4
-
-        # IC for lag selection
-        if lags_spec isa Symbol
-            log_ssr = log(sum(resid_vec.^2) / nobs)
-            k_params = size(X, 2)
-            ic = if lags_spec == :aic
-                log_ssr + 2 * k_params / nobs
-            else  # :bic
-                log_ssr + log(nobs) * k_params / nobs
-            end
-
-            if ic < best_ic
-                best_ic = ic
-                XtX_inv = _singular_guard(() -> inv(XtX), XtX, "za_test",
-                                          "Gram matrix is singular in Zivot-Andrews IO regression")
-                se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
-                best_stat = se[gamma_idx] > zero(T) ? B[gamma_idx] / se[gamma_idx] : T(Inf)
-                best_p = p
-            end
-        else
-            XtX_inv = _singular_guard(() -> inv(XtX), XtX, "za_test",
-                                      "Gram matrix is singular in Zivot-Andrews IO regression")
-            se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
-            best_stat = se[gamma_idx] > zero(T) ? B[gamma_idx] / se[gamma_idx] : T(Inf)
-            best_p = p
-        end
+    X_base = if regression == :constant
+        hcat(ones_col, trend, DU, y_lag)
+    elseif regression == :trend
+        hcat(ones_col, trend, DT, y_lag)
+    else  # :both
+        hcat(ones_col, trend, DU, DT, y_lag)
     end
 
-    return (best_stat, best_p)
+    if p > 0
+        dy_lags = Matrix{T}(undef, nobs, p)
+        for j in 1:p
+            dy_lags[:, j] = dy[(p_start+1-j):(n-1-j)]
+        end
+        return hcat(X_base, dy_lags)
+    else
+        return X_base
+    end
+end
+
+function _za_io_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n::Int,
+                          max_p::Int, lags_spec::Union{Int,Symbol}, regression::Symbol, ::Type{T}) where {T}
+    gamma_idx = regression == :both ? 5 : 4
+
+    best_p = if lags_spec isa Int
+        lags_spec
+    else
+        max_p_eff = min(max_p, max(0, tb - 3))
+        nobs_ic = n - 1 - max_p_eff
+        nobs_ic < 10 && return (T(Inf), 0)
+        Y_ic = dy[(max_p_eff+1):end]
+        best_ic = T(Inf)
+        sel_p = -1
+        for p in 0:max_p_eff
+            X_ic = _za_io_build_X(y, dy, tb, n, p, max_p_eff, regression)
+            k_params = size(X_ic, 2)
+            nobs_ic <= k_params && continue
+            F = qr(X_ic)
+            r_diag = abs.(diag(F.R))
+            (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, k_params)) && continue
+            B = F \ Y_ic
+            resid_vec = Y_ic .- X_ic * B
+            ssr = dot(resid_vec, resid_vec)
+            ssr > zero(T) || continue
+            log_ssr = log(ssr / T(nobs_ic))
+            ic = if lags_spec === :aic
+                log_ssr + T(2) * T(k_params) / T(nobs_ic)
+            elseif lags_spec === :bic
+                log_ssr + log(T(nobs_ic)) * T(k_params) / T(nobs_ic)
+            else  # :hqic
+                log_ssr + T(2) * log(log(T(nobs_ic))) * T(k_params) / T(nobs_ic)
+            end
+            if ic < best_ic
+                best_ic = ic
+                sel_p = p
+            end
+        end
+        sel_p < 0 && return (T(Inf), 0)
+        sel_p
+    end
+
+    nobs = n - 1 - best_p
+    nobs < 10 && return (T(Inf), best_p)
+    Y = dy[(best_p+1):end]
+    X = _za_io_build_X(y, dy, tb, n, best_p, best_p, regression)
+    nobs <= size(X, 2) && return (T(Inf), best_p)
+    F = qr(X)
+    R = UpperTriangular(F.R)
+    r_diag = abs.(diag(R))
+    (isempty(r_diag) || minimum(r_diag) <= T(1e-10) * maximum(r_diag)) && return (T(Inf), best_p)
+    B = F \ Y
+    resid_vec = Y .- X * B
+    sigma2 = dot(resid_vec, resid_vec) / T(nobs - size(X, 2))
+    R_inv = try
+        inv(R)
+    catch
+        return (T(Inf), best_p)
+    end
+    se_gamma = sqrt(max(sigma2 * sum(abs2, @view(R_inv[gamma_idx, :])), zero(T)))
+    stat = se_gamma > zero(T) ? B[gamma_idx] / se_gamma : T(Inf)
+    return (stat, best_p)
 end
 
 """
 AO (additive outlier) model for a single break candidate.
 
 Step 1: Detrend y via OLS on deterministics with break dummies → residuals e.
-Step 2: ADF regression on e with pulse dummy D(TB)_t = 1{t == tb} and its lags.
+Step 2: ADF regression on e with pulse dummy D(TB)_t = 1{t == tb} and its lags
+(omitted for `:trend` continuous-break Model B per Vogelsang & Perron 1998).
 
 Returns (t_stat_on_e_lag, lags_used).
 """
+function _za_ao_build_X(e::AbstractVector{T}, de::AbstractVector{T}, pulse::AbstractVector{T},
+                        n::Int, p::Int, p_start::Int, include_pulse::Bool) where {T}
+    nobs = n - 1 - p_start
+    e_lag = e[(p_start+1):(n-1)]
+    X_parts = Matrix{T}[reshape(e_lag, :, 1)]
+
+    if include_pulse
+        for j in 0:p
+            idx_range = (p_start+1-j):(n-1-j)
+            if first(idx_range) >= 1 && last(idx_range) <= length(pulse)
+                col = pulse[idx_range]
+                any(!iszero, col) && push!(X_parts, reshape(col, :, 1))
+            end
+        end
+    end
+
+    if p > 0
+        de_lags = Matrix{T}(undef, nobs, p)
+        for j in 1:p
+            de_lags[:, j] = de[(p_start+1-j):(n-1-j)]
+        end
+        push!(X_parts, de_lags)
+    end
+
+    return hcat(X_parts...)
+end
+
 function _za_ao_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n::Int,
                           max_p::Int, lags_spec::Union{Int,Symbol}, regression::Symbol, ::Type{T}) where {T}
     # Step 1: Detrend y with break dummies
@@ -229,86 +274,69 @@ function _za_ao_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
     e = y - Z * beta_detrend
     de = diff(e)
 
-    # Step 2: ADF on residuals with pulse dummy
-    # D(TB)_t = 1 if t == tb, 0 otherwise
-    p_range = lags_spec isa Int ? [lags_spec] : collect(0:max_p)
-
-    best_ic = T(Inf)
-    best_stat = T(Inf)
-    best_p = 0
-
-    for p in p_range
-        nobs = n - 1 - p
-        nobs < 10 && continue
-
-        Y = de[(p+1):end]
-        e_lag = e[(p+1):(n-1)]
-
-        # Pulse dummy on the differenced residuals
-        pulse = zeros(T, n - 1)
-        if 1 <= tb - 1 <= n - 1
-            pulse[tb-1] = one(T)
-        end
-
-        X_parts = [reshape(e_lag, :, 1)]
-
-        # Add pulse dummy and its lags (p+1 pulse columns total: lag 0 through lag p)
-        for j in 0:p
-            idx_range = (p+1-j):(n-1-j)
-            if all(1 .<= idx_range .<= length(pulse))
-                push!(X_parts, reshape(pulse[idx_range], :, 1))
-            end
-        end
-
-        # Add lagged differences of e
-        if p > 0
-            de_lags = Matrix{T}(undef, nobs, p)
-            for j in 1:p
-                de_lags[:, j] = de[(p+1-j):(n-1-j)]
-            end
-            push!(X_parts, de_lags)
-        end
-
-        X = hcat(X_parts...)
-
-        # OLS
-        nobs <= size(X, 2) && continue
-        XtX = X'X
-        cond(XtX) > 1e12 && continue
-
-        B = _singular_guard(() -> XtX \ (X'Y), XtX, "za_test",
-                            "design matrix is singular in Zivot-Andrews AO regression")
-        resid_vec = Y - X * B
-        sigma2 = sum(resid_vec.^2) / (nobs - size(X, 2))
-
-        # t-stat on e_{t-1} (first column)
-        if lags_spec isa Symbol
-            log_ssr = log(sum(resid_vec.^2) / nobs)
-            k_params = size(X, 2)
-            ic = if lags_spec == :aic
-                log_ssr + 2 * k_params / nobs
-            else  # :bic
-                log_ssr + log(nobs) * k_params / nobs
-            end
-
-            if ic < best_ic
-                best_ic = ic
-                XtX_inv = _singular_guard(() -> inv(XtX), XtX, "za_test",
-                                          "Gram matrix is singular in Zivot-Andrews AO regression")
-                se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
-                best_stat = se[1] > zero(T) ? B[1] / se[1] : T(Inf)
-                best_p = p
-            end
-        else
-            XtX_inv = _singular_guard(() -> inv(XtX), XtX, "za_test",
-                                      "Gram matrix is singular in Zivot-Andrews AO regression")
-            se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
-            best_stat = se[1] > zero(T) ? B[1] / se[1] : T(Inf)
-            best_p = p
-        end
+    # Pulse dummy on the differenced residuals (only for level-crash models :constant / :both)
+    include_pulse = (regression != :trend)
+    pulse = zeros(T, n - 1)
+    if include_pulse && 1 <= tb - 1 <= n - 1
+        pulse[tb-1] = one(T)
     end
 
-    return (best_stat, best_p)
+    best_p = if lags_spec isa Int
+        lags_spec
+    else
+        nobs_ic = n - 1 - max_p
+        nobs_ic < 10 && return (T(Inf), 0)
+        Y_ic = de[(max_p+1):end]
+        best_ic = T(Inf)
+        sel_p = -1
+        for p in 0:max_p
+            X_ic = _za_ao_build_X(e, de, pulse, n, p, max_p, include_pulse)
+            k_params = size(X_ic, 2)
+            nobs_ic <= k_params && continue
+            F = qr(X_ic)
+            r_diag = abs.(diag(F.R))
+            (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, k_params)) && continue
+            B = F \ Y_ic
+            resid_vec = Y_ic .- X_ic * B
+            ssr = dot(resid_vec, resid_vec)
+            ssr > zero(T) || continue
+            log_ssr = log(ssr / T(nobs_ic))
+            ic = if lags_spec === :aic
+                log_ssr + T(2) * T(k_params) / T(nobs_ic)
+            elseif lags_spec === :bic
+                log_ssr + log(T(nobs_ic)) * T(k_params) / T(nobs_ic)
+            else  # :hqic
+                log_ssr + T(2) * log(log(T(nobs_ic))) * T(k_params) / T(nobs_ic)
+            end
+            if ic < best_ic
+                best_ic = ic
+                sel_p = p
+            end
+        end
+        sel_p < 0 && return (T(Inf), 0)
+        sel_p
+    end
+
+    nobs = n - 1 - best_p
+    nobs < 10 && return (T(Inf), best_p)
+    Y = de[(best_p+1):end]
+    X = _za_ao_build_X(e, de, pulse, n, best_p, best_p, include_pulse)
+    nobs <= size(X, 2) && return (T(Inf), best_p)
+    F = qr(X)
+    R = UpperTriangular(F.R)
+    r_diag = abs.(diag(R))
+    (isempty(r_diag) || minimum(r_diag) <= T(1e-10) * maximum(r_diag)) && return (T(Inf), best_p)
+    B = F \ Y
+    resid_vec = Y .- X * B
+    sigma2 = dot(resid_vec, resid_vec) / T(nobs - size(X, 2))
+    R_inv = try
+        inv(R)
+    catch
+        return (T(Inf), best_p)
+    end
+    se1 = sqrt(max(sigma2 * sum(abs2, @view(R_inv[1, :])), zero(T)))
+    stat = se1 > zero(T) ? B[1] / se1 : T(Inf)
+    return (stat, best_p)
 end
 
 test_za(y::AbstractVector; kwargs...) = test_za(Float64.(y); kwargs...)

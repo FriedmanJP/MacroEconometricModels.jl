@@ -152,31 +152,28 @@ const M = MacroEconometricModels
         @test occursin("per-block", s)
     end
 
-    @testset "#525 Bayesian panel mapping is Λ·factor_irf (no Λ_y channel)" begin
+    @testset "#525 Bayesian panel mapping includes Λ·factor_irf + Λ_y·y_irf in raw units" begin
         rng = Xoshiro(12)  # DGP-03: explicit rng
         N, r = 12, 2
         # Genuine dynamic-factor panel (DGP-03 #792) instead of white noise.
         X = dgp_dynamic_factors(rng; N=N, T=100).X
         bf = estimate_favar(X, [1, 2], r, 1; method=:bayesian, n_draws=40, burnin=10)
-        # The mapping is Λ · factor_irf with no Λ_y channel, because `BayesianFAVARPosterior`
-        # stores no Λ_y: the Gibbs sampler now carries one internally (#528) but treats
-        # it as a nuisance parameter. NOTE: that makes the omission substantive rather
-        # than a double-counting guard as originally argued here — the factors are no
-        # longer free to absorb the Y_key-transmitted component, so panel responses to a
-        # Y_key shock understate the direct channel. Storing Λ_y and adding it to this
-        # mapping is tracked as follow-up work.
-        @test !hasproperty(bf, :Lambda_y)
+        @test hasproperty(bf, :lambda_y_draws)
         ir = irf(bf, 6)
         panel = irf(bf, ir)
         @test size(panel.point_estimate, 2) == N
-        # T159: kept — exact Λ·factor_irf identity below (atol=1e-10) guards the values.
         @test all(isfinite, panel.point_estimate)
-        # Non-key rows equal Λ · factor_irf exactly
-        Lam = dropdims(mean(bf.loadings_draws; dims=1), dims=1)
+        # Non-key rows equal draw-by-draw median of σ_X[i] * (Λ_d·factor_d + Λ_y,d·y_d) exactly
+        σ_X = max.(vec(std(bf.X_panel; dims=1)), 1e-10)
         i_nonkey = findfirst(i -> !(i in bf.Y_key_indices), 1:N)
+        n_reps = size(ir._draws, 1)
+        n_load = size(bf.loadings_draws, 1)
         for h in 1:6, j in 1:(r + bf.n_key)
-            expected = dot(Lam[i_nonkey, :], ir.point_estimate[h, 1:r, j])
-            @test panel.point_estimate[h, i_nonkey, j] ≈ expected atol=1e-10
+            draw_vals = [σ_X[i_nonkey] * (
+                dot(bf.loadings_draws[mod1(rep, n_load), i_nonkey, :], ir._draws[rep, h, 1:r, j]) +
+                dot(bf.lambda_y_draws[mod1(rep, n_load), i_nonkey, :], ir._draws[rep, h, (r+1):(r+bf.n_key), j])
+            ) for rep in 1:n_reps]
+            @test panel.point_estimate[h, i_nonkey, j] ≈ median(draw_vals) atol=1e-10
         end
     end
 

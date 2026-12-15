@@ -85,7 +85,7 @@ function _garch_midas_design(r::Vector{Float64}, x_lf::Vector{Float64}, K::Int,
         return Z, ret_idx, n_blocks
 
     elseif span === :rolling
-        # trailing rolling realized variance at each HF obs
+        # Trailing rolling realized variance RV[i] = Σ_{j=0}^{m_freq-1} r[i-j]²
         RV = fill(NaN, n_hf)
         @inbounds for i in m_freq:n_hf
             s = 0.0
@@ -94,14 +94,17 @@ function _garch_midas_design(r::Vector{Float64}, x_lf::Vector{Float64}, K::Int,
             end
             RV[i] = s
         end
-        start = (K + 1) * m_freq          # smallest i with all K lags (RV_{i-K·m_freq}) valid
+        # Non-overlapping strictly-prior rolling blocks for day i (Engle–Ghysels–Sohn 2013 eq. 10):
+        #   lag k=1 covers days (i-1)..(i-m_freq) = RV[i-1],
+        #   lag k   covers days (i-(k-1)m_freq-1)..(i-k·m_freq) = RV[i-1-(k-1)*m_freq].
+        start = K * m_freq                # smallest i with RV[i-1-(K-1)*m_freq] = RV[m_freq] valid is start+1
         start < n_hf ||
-            throw(ArgumentError("rolling span needs n_hf > (K+1)·m_freq = $start, got $n_hf"))
+            throw(ArgumentError("rolling span needs n_hf > K·m_freq = $start, got $n_hf"))
         ret_idx = collect((start + 1):n_hf)
         Z = Matrix{Float64}(undef, length(ret_idx), K)
         @inbounds for (row, i) in enumerate(ret_idx)
             for k in 1:K
-                Z[row, k] = RV[i - k*m_freq]
+                Z[row, k] = RV[i - 1 - (k - 1) * m_freq]
             end
         end
         return Z, ret_idx, n_blocks
@@ -243,10 +246,20 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
     res = _minimize_unconstrained(obj, res2.minimizer; method=:lbfgs,
                                   iterations=max_iter, g_tol=1e-7,
                                   f_reltol=1e-11, x_reltol=1e-10)
-    converged = res.converged || res2.converged
-
-    p_opt = res.minimizer
+    best = res1
+    for cand in (res2, res)
+        if isfinite(cand.minimum) && cand.minimum <= best.minimum
+            best = cand
+        end
+    end
+    p_opt = best.minimizer
+    negll = best.minimum
+    converged = best.converged
+    iters = best.iterations
     mu, alpha, beta, m_const, theta, w = _garch_midas_unpack(p_opt)
+    if !isfinite(negll) || negll >= 1e9 || alpha + beta >= 1.0
+        converged = false
+    end
 
     tau, g, sigma2 = _garch_midas_filter(mu, alpha, beta, m_const, theta, w, r_ret, Z, K)
     phi = _midas_weights([1.0, w], K, :beta2)
@@ -259,7 +272,7 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
     vr = var(log_sig; corrected=false) > 0 ?
          var(log_tau; corrected=false) / var(log_sig; corrected=false) : 0.0
 
-    loglik = -res.minimum
+    loglik = -negll
     aic_val, bic_val = _compute_aic_bic(loglik, 6, n_ret)
 
     # QMLE sandwich covariance in optimization space (evaluated at the optimum)
@@ -271,7 +284,6 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
         fill(NaN, 6, 6)
     end
 
-    iters = res.iterations
     converged || _warn_nonconvergence("estimate_garch_midas", iters, max_iter; metric=loglik)
 
     GARCHMIDASModel{Float64}(r_full, x_full, mu, alpha, beta, m_const, theta, w,
@@ -298,26 +310,18 @@ end
 # =============================================================================
 
 """
-    StatsAPI.stderror(m::GARCHMIDASModel{T}; cov_type=:robust) -> Vector{T}
+    StatsAPI.vcov(m::GARCHMIDASModel{T}; cov_type=:robust) -> Matrix{T}
 
-Standard errors for `coef(m) = [μ, α, β, m, θ, w]` via the delta method on the
-elementwise optimization→natural transform (`α=exp·`, `β=exp·`, `w=1+exp·`).
-
-`cov_type`: `:robust` (default) uses the cached Bollerslev–Wooldridge QMLE
-sandwich `H⁻¹(S'S)H⁻¹`; `:hessian` uses inverse observed information `H⁻¹`.
-
-!!! note
-    Until a dedicated Bollerslev–Wooldridge routine is implemented, the
-    `:robust` covariance is the numerically-differentiated sandwich computed at
-    estimation time.
+Full delta-method variance-covariance matrix matching `coef(m) = [μ, α, β, m, θ, w]`.
+`cov_type`: `:robust` (default, Bollerslev–Wooldridge QMLE sandwich) or `:hessian`.
 """
-function StatsAPI.stderror(m::GARCHMIDASModel{T}; cov_type::Symbol=:robust) where {T}
+function StatsAPI.vcov(m::GARCHMIDASModel{T}; cov_type::Symbol=:robust) where {T}
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
     p_opt = [m.mu, log(m.alpha), log(m.beta), m.m_const, m.theta, log(m.w - one(T))]
 
-    C_opt = if cov_type === :robust && all(isfinite, m.param_vcov)
+    C_opt = if cov_type === :robust && size(m.param_vcov, 1) == 6 && all(isfinite, m.param_vcov)
         m.param_vcov
     else
         Z, ret_idx, _ = _garch_midas_design(Vector{Float64}(m.y), Vector{Float64}(m.x_lf),
@@ -333,54 +337,97 @@ function StatsAPI.stderror(m::GARCHMIDASModel{T}; cov_type::Symbol=:robust) wher
                 _hessian_cov_inv(H)
             end
         catch
-            return fill(T(NaN), 6)
+            return fill(T(NaN), 6, 6)
         end
     end
 
-    d = sqrt.(max.(diag(C_opt), zero(T)))          # SEs in optimization space
-    # elementwise Jacobian |∂natural/∂transformed|
-    se = Vector{T}(undef, 6)
-    se[1] = d[1]                       # μ  (identity)
-    se[2] = m.alpha * d[2]             # α = exp(·)
-    se[3] = m.beta  * d[3]             # β = exp(·)
-    se[4] = d[4]                       # m  (identity)
-    se[5] = d[5]                       # θ  (identity)
-    se[6] = (m.w - one(T)) * d[6]      # w = 1 + exp(·)
-    se
+    jac = T[one(T), m.alpha, m.beta, one(T), one(T), m.w - one(T)]
+    V = (jac .* C_opt) .* jac'
+    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+end
+
+"""
+    StatsAPI.stderror(m::GARCHMIDASModel{T}; cov_type=:robust) -> Vector{T}
+
+Standard errors for `coef(m) = [μ, α, β, m, θ, w]` via the delta method on the
+elementwise optimization→natural transform (`α=exp·`, `β=exp·`, `w=1+exp·`).
+
+`cov_type`: `:robust` (default) uses the cached Bollerslev–Wooldridge QMLE
+sandwich `H⁻¹(S'S)H⁻¹`; `:hessian` uses inverse observed information `H⁻¹`.
+"""
+function StatsAPI.stderror(m::GARCHMIDASModel{T}; cov_type::Symbol=:robust) where {T}
+    V = StatsAPI.vcov(m; cov_type=cov_type)
+    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
 end
 
 # =============================================================================
 # Forecasting
 # =============================================================================
 
+"""Compute 1-block/1-step-ahead long-run τ_{T+1} using the already-observed final block."""
+function _garch_midas_next_tau(m::GARCHMIDASModel{T}) where {T}
+    K, m_freq = m.K, m.m
+    x_lags = Vector{T}(undef, K)
+    if m.span === :fixed
+        if m.rv === :macro && length(m.x_lf) >= m.n_blocks
+            @inbounds for k in 1:K
+                x_lags[k] = T(m.x_lf[m.n_blocks + 1 - k])
+            end
+        else
+            @inbounds for k in 1:K
+                blk = m.n_blocks + 1 - k
+                s = zero(T)
+                for i in ((blk - 1) * m_freq + 1):(blk * m_freq)
+                    s += m.y[i]^2
+                end
+                x_lags[k] = s
+            end
+        end
+    else
+        # span === :rolling: at day n_hf + 1, lag k covers days n_hf-(k-1)*m_freq back m_freq days
+        n_hf = length(m.y)
+        @inbounds for k in 1:K
+            end_i = n_hf - (k - 1) * m_freq
+            s = zero(T)
+            for j in 0:(m_freq - 1)
+                s += m.y[end_i - j]^2
+            end
+            x_lags[k] = s
+        end
+    end
+    z = clamp(m.m_const + m.theta * dot(m.weights, x_lags), T(-50), T(50))
+    return exp(z)
+end
+
 """
     forecast(m::GARCHMIDASModel, h) -> GARCHMIDASForecast{T}
 
 Iterate the GARCH-MIDAS conditional variance `h` steps ahead. The short-run `g`
-mean-reverts to 1 at rate `α+β`; the long-run `τ` is held at its last fitted
-low-frequency value (extrapolating the macro block forward). Returns a
-[`GARCHMIDASForecast`](@ref) with `.forecast` (`τ·g`), `.long_run`, `.short_run`,
-and `.horizon`.
+mean-reverts to 1 at rate `α+β`; the long-run `τ_{T+1}` is updated using the
+already-observed final low-frequency block (or trailing rolling RV window at `T`).
+Returns a [`GARCHMIDASForecast`](@ref) with `.forecast` (`τ·g`), `.long_run`,
+`.short_run`, and `.horizon`.
 """
 function forecast(m::GARCHMIDASModel{T}, h::Int) where {T}
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
     tau_last = m.tau[end]
+    tau_next = _garch_midas_next_tau(m)
     g_last = m.g[end]
     resid_last = m.residuals[end]
     ab = m.alpha + m.beta
     omega_g = one(T) - ab
 
     total = Vector{T}(undef, h)
-    long_run = fill(tau_last, h)
+    long_run = fill(tau_next, h)
     short_run = Vector{T}(undef, h)
 
-    # one-step-ahead uses the realized last shock; thereafter g mean-reverts to 1
+    # one-step-ahead uses the realized last shock scaled by τ_T; thereafter g mean-reverts to 1
     g_prev = g_last
     g1 = omega_g + m.alpha * resid_last^2 / tau_last + m.beta * g_last
     for k in 1:h
         gk = k == 1 ? g1 : (one(T) + ab * (g_prev - one(T)))
         short_run[k] = gk
-        total[k] = tau_last * gk
+        total[k] = tau_next * gk
         g_prev = gk
     end
     return GARCHMIDASForecast{T}(total, long_run, short_run, h)

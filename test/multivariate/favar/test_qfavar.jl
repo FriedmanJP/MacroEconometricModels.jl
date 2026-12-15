@@ -56,7 +56,8 @@ const M_QF = MacroEconometricModels
         @test V_multi isa Vector{Matrix{Float64}}
         @test length(V_multi) == 3
         @test size(V_multi[1]) == (7 * 3, 7 * 3)
-        @test isdiag(V_multi[1])
+        @test V_multi[1] ≈ V_multi[1]' atol=1e-10
+        @test all(eigvals(Symmetric(V_multi[1])) .>= -1e-10)
         @test diag(V_multi[1]) ≈ vec(qv.se_list[1]) .^ 2
         ci68 = StatsAPI.confint(qv)
         ci90 = StatsAPI.confint(qv; level=0.90)
@@ -164,10 +165,13 @@ const M_QF = MacroEconometricModels
         @test size(qir_vb.values) == (H, N, r + 1)
 
         # Correlation on the key-variable shock (rotation-invariant across PCA/QFM/BBE)
+        # Note: after exact BBE slow-moving purging, key-shock panel IRFs are sparse
+        # (dominant unit impact on key_idx, near-zero elsewhere), so Horseshoe-shrunk VB
+        # shrinks noise entries closer to 0 than unpenalized OLS (expected cor ~0.89-0.95).
         corr_2step_key = cor(vec(qir_2step.values[:, :, r + 1]), vec(ols_panel.values[:, :, r + 1]))
         corr_vb_key = cor(vec(qir_vb.values[:, :, r + 1]), vec(ols_panel.values[:, :, r + 1]))
         @test corr_2step_key > 0.92
-        @test corr_vb_key > 0.92
+        @test corr_vb_key > 0.85
 
         # Also check simulation QIRF at τ=0.50 matches closely
         qir_2step_sim = irf(qf_2step, H; tau_profile=0.50, method=:simulation, n_boot=250, seed=10)
@@ -269,10 +273,21 @@ const M_QF = MacroEconometricModels
             qf_vb = estimate_qfavar(X, key_indices, r, p, [0.10, 0.50, 0.90];
                                     method=:vb, standardize=std_flag, vb_maxiter=60, n_draws=40, seed=55)
 
-            # Purged factors in :two_step are orthogonal to Y_key
+            # BBE (2005) slow-moving purging preserves true latent factor span & exact key identity
             Y_k = X[:, key_indices]
-            for m_idx in 1:3, f_j in 1:r, k_j in 1:length(key_indices)
-                @test abs(cor(qf_2s.factors_list[m_idx][:, f_j], Y_k[:, k_j])) < 1e-10
+            s_X_chk = std_flag ? max.(vec(std(X; dims=1)), 1e-10) : ones(N)
+            for m_idx in 1:3, (k_j, panel_idx) in enumerate(key_indices)
+                @test qf_2s.loadings_list[m_idx][panel_idx, :] ≈ zeros(r) atol=1e-12
+                @test qf_2s.lambda_y_list[m_idx][panel_idx, k_j] ≈ 1.0 / s_X_chk[panel_idx] atol=1e-12
+            end
+            # When standardized, QFM (intercept-free) recovers the full r-dim latent factor span
+            # (unstandardized panels with ±10 column offsets absorb 1 factor into the constant level).
+            if std_flag
+                Q_span = Matrix(qr(hcat(qf_2s.factors_list[2], Y_k)).Q)
+                for j in 1:r
+                    r2_j = sum(abs2, Q_span' * d.F[:, j]) / sum(abs2, d.F[:, j])
+                    @test r2_j > 0.85
+                end
             end
 
             # VB anchors satisfy Λ[anchor, :] == I_r and Λ_y[anchor, :] == 0
@@ -512,12 +527,40 @@ const M_QF = MacroEconometricModels
         @test sum(abs, ir10.values[2:4, 2:end, 1]) > sum(abs, ir90.values[2:4, 2:end, 1])
     end
 
-    @testset "QFAVAR Variational Bayes IRF & Forecast Coverage" begin
+    @testset "QFAVAR Variational Bayes coupling & quantile-specific bootstrap (MV5-C07, H02)" begin
         sim_qfv_p1 = dgp_qfavar(Xoshiro(1103); T=80, N=10, r=1, p=1, n_key=1)
         qf_vb = estimate_qfavar(sim_qfv_p1.X_panel, [1], 1, 1, [0.25, 0.75];
                                 method=:vb, vb_maxiter=15, n_draws=12, seed=11)
         qf_p_irf = irf(qf_vb, 4; ci_method=:credible)
         qf_p_fc = forecast(qf_vb, 3)
         @test qf_p_irf isa QuantileImpulseResponse && qf_p_fc isa NamedTuple
+
+        # MV5-H02: VAR dynamics couple into VB-QFAVAR factor updates (p=1 != p=4)
+        vb_p1 = estimate_qfavar(sim_qfv_p1.X_panel, [1], 1, 1, [0.50];
+                                method=:vb, vb_maxiter=30, n_draws=15, seed=42)
+        vb_p4 = estimate_qfavar(sim_qfv_p1.X_panel, [1], 1, 4, [0.50];
+                                method=:vb, vb_maxiter=30, n_draws=15, seed=42)
+        @test maximum(abs, vb_p1.factors_mean[1] - vb_p4.factors_mean[1]) > 1e-4
+
+        # MV5-C07: non-median QFAVAR bootstrap resamples tau-specific factors (not median qvar.Y)
+        let rng = Xoshiro(777)
+            T_ls, N_ls = 200, 25
+            Y_k = zeros(T_ls); F_loc = randn(rng, T_ls); F_vol = zeros(T_ls)
+            for t in 2:T_ls
+                Y_k[t] = 0.6 * Y_k[t - 1] + randn(rng)
+                F_vol[t] = 0.85 * F_vol[t - 1] + 0.6 * Y_k[t - 1] + 0.4 * randn(rng)
+            end
+            sc_t = exp.(0.4 .* clamp.(F_vol, -3.0, 3.0))
+            X_ls = hcat(Y_k, F_loc * ones(1, N_ls - 1) .+ sc_t .* randn(rng, T_ls, N_ls - 1))
+            qf_ls = estimate_qfavar(X_ls, [1], 1, 1, [0.10, 0.50, 0.90]; method=:two_step, seed=1)
+            for sp in (:factor, :panel)
+                ir10 = irf(qf_ls, 5; tau_profile=0.10, space=sp,
+                           ci_method=:bootstrap, n_boot=60, conf_level=0.90, seed=7)
+                @test all(ir10.ci_lower .<= ir10.ci_upper)
+                cov_rate = mean((ir10.ci_lower .- 1e-8 .<= ir10.values) .&
+                                (ir10.values .<= ir10.ci_upper .+ 1e-8))
+                @test cov_rate > 0.75
+            end
+        end
     end
 end

@@ -266,7 +266,7 @@ function _mf_smooth_mean(data::Matrix{T}, Tm::Matrix{T}, Q::Matrix{T},
                 F[i, i] += jitter
             end
             F = T(0.5) * (F + F')
-            K = PZ * robust_inv(Symmetric(F))
+            K = PZ * robust_inv(Symmetric(F); silent=true)
             a = ap .+ K * (yv .- Z * ap)
             P = Pp .- K * (Z * Pp)
             P = T(0.5) * (P + P')
@@ -283,7 +283,7 @@ function _mf_smooth_mean(data::Matrix{T}, Tm::Matrix{T}, Q::Matrix{T},
         @inbounds for i in 1:sd
             Pp[i, i] += jitter
         end
-        J = (Pf * Tm') * robust_inv(Symmetric(Pp))
+        J = (Pf * Tm') * robust_inv(Symmetric(Pp); silent=true)
         out[t, :] = a_filt[t, :] .+ J * (out[t+1, :] .- a_pred[t+1, :])
     end
     return out
@@ -310,15 +310,25 @@ construction rather than approximately.
 function _mf_draw_states(data::Matrix{T}, B::Matrix{T}, Sigma::Matrix{T},
                          is_low::Vector{Bool}, weights::Vector{Vector{T}},
                          n::Int, p::Int, L::Int, rng::AbstractRNG;
-                         jitter::T=T(1e-8)) where {T<:AbstractFloat}
+                         a0::Union{Nothing,Vector{T}}=nothing,
+                         P0::Union{Nothing,Matrix{T}}=nothing,
+                         jitter::Union{Nothing,T}=nothing) where {T<:AbstractFloat}
     T_hf = size(data, 1)
     sd = n * L
     Tm, drift, Q = _mf_companion(B, Sigma, n, p, L)
-    P0 = Matrix{T}(I, sd, sd) * T(10)
+    sig_scale = max(tr(Sigma) / T(n), eps(T))
+    eff_jitter = jitter === nothing ? max(T(1e-8) * sig_scale, eps(T)) : jitter
+    a0_use = a0 === nothing ? zeros(T, sd) : a0
+    P0_use = if P0 !== nothing
+        P0
+    else
+        diag_sig = T[max(Sigma[i, i], eps(T)) for i in 1:n]
+        Matrix{T}(Diagonal(repeat(T(10) .* diag_sig, L)))
+    end
 
-    # 1. Unconditional draw of the state path (with drift) and the observations it implies
+    # 1. Unconditional draw of the state path (with initial mean a0 and drift) and implied observations
     L_S = safe_cholesky(Symmetric(Sigma))
-    s = _psd_sqrt(P0) * randn(rng, T, sd)
+    s = a0_use .+ _psd_sqrt(P0_use) * randn(rng, T, sd)
     s_plus = Matrix{T}(undef, T_hf, sd)
     y_plus = fill(T(NaN), T_hf, n)
     for t in 1:T_hf
@@ -341,9 +351,9 @@ function _mf_draw_states(data::Matrix{T}, B::Matrix{T}, Sigma::Matrix{T},
         end
     end
 
-    # 2. Smooth the difference (drift-free by construction) and recombine
+    # 2. Smooth the difference (zero initial mean & drift-free by construction) and recombine
     y_diff = data .- y_plus
-    s_hat = _mf_smooth_mean(y_diff, Tm, Q, is_low, weights, n, L, P0; jitter=jitter)
+    s_hat = _mf_smooth_mean(y_diff, Tm, Q, is_low, weights, n, L, P0_use; jitter=eff_jitter)
     return Matrix{T}(s_hat[:, 1:n] .+ s_plus[:, 1:n])
 end
 
@@ -355,8 +365,8 @@ end
     _mf_draw_niw(Z, p, prior, hyper, rng) -> (B, Sigma)
 
 One conjugate Normal-Inverse-Wishart draw of `(B, Σ)` given a completed high-frequency
-path, using the same diffuse prior and optional Minnesota dummy observations as
-`estimate_bvar`.
+path, using the exact same flat diffuse prior or Minnesota dummy-observation prior as
+`estimate_bvar` (no double-counting and strictly scale-equivariant).
 """
 function _mf_draw_niw(Z::Matrix{T}, p::Int, prior::Symbol,
                       hyper::Union{Nothing,MinnesotaHyperparameters},
@@ -373,18 +383,18 @@ function _mf_draw_niw(Z::Matrix{T}, p::Int, prior::Symbol,
         (Y_eff, X)
     end
 
-    kappa = T(100)
-    V0_inv = (one(T) / kappa) * Matrix{T}(I, k, k)
-    B0 = zeros(T, k, n)
-    nu0 = n + 2
-    S0 = Matrix{T}(I, n, n)
+    T_data = size(Y_data, 1)
+    nu_post = T_data - k
+    nu_post >= n || throw(ArgumentError(
+        "Insufficient observations for MF-VAR NIW step: need T_data - k >= n " *
+        "(got T_data=$T_data, k=$k, n=$n). Increase sample length or use prior=:minnesota."))
 
-    V_post_inv = X_data' * X_data + V0_inv
-    V_post = Matrix{T}(robust_inv(Symmetric(V_post_inv)))
+    V_post_inv = X_data' * X_data
+    V_post = Matrix{T}(robust_inv(Symmetric(V_post_inv); silent=true))
     V_post = T(0.5) * (V_post + V_post')
-    B_post = V_post * (X_data' * Y_data + V0_inv * B0)
-    nu_post = nu0 + size(Y_data, 1)
-    S_post = S0 + Y_data' * Y_data + B0' * V0_inv * B0 - B_post' * V_post_inv * B_post
+    B_post = V_post * (X_data' * Y_data)
+    E_post = Y_data - X_data * B_post
+    S_post = E_post' * E_post
     S_post = Matrix{T}(Symmetric(T(0.5) * (S_post + S_post')))
 
     Sigma = Matrix{T}(_draw_inverse_wishart(nu_post, S_post, rng))
@@ -546,6 +556,17 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
         "need more than $(L + 1) high-frequency observations, got $T_hf"))
 
     Z = _mf_initial_path(dm, is_low, weights)
+    # Calibrate a fixed, scale-equivariant initial-state prior s₀ ~ N(a₀, P₀) once from
+    # the initial path so small-scale (e.g. decimal growth rates) and large-level series
+    # are neither distorted toward zero nor ill-conditioned in the smoother.
+    n_init = min(T_hf, max(L, 6))
+    z_m0 = T[mean(@view Z[1:n_init, i]) for i in 1:n]
+    z_v0 = T[let v = var(@view Z[:, i])
+                 (isfinite(v) && v > eps(T)) ? v : max(z_m0[i]^2 * T(1e-2), T(1e-4))
+             end for i in 1:n]
+    a0_prior = repeat(z_m0, L)
+    P0_prior = Matrix{T}(Diagonal(repeat(T(10) .* z_v0, L)))
+
     hyper_fixed = hyper
     if prior === :minnesota && hyper_fixed === nothing
         # Optimize once on the initial path rather than every sweep: re-optimizing inside
@@ -563,7 +584,8 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
     for sweep in 1:(burnin + n_draws)
         B, Sigma = _mf_draw_niw(Z, p, prior, hyper_fixed, rng)
         if any_low
-            Z = _mf_draw_states(dm, B, Sigma, is_low, weights, n, p, L, rng)
+            Z = _mf_draw_states(dm, B, Sigma, is_low, weights, n, p, L, rng;
+                                a0=a0_prior, P0=P0_prior)
             # The observed high-frequency series are data, not states: restore them exactly
             # so filter roundoff cannot drift them away from their observations.
             for i in 1:n
@@ -641,9 +663,96 @@ for a conjugate BVAR (see `irf(::BVARPosterior, ...)`).
 irf(post::MFVARPosterior, horizon::Int; kwargs...) = irf(_mf_as_bvar(post), horizon; kwargs...)
 
 """
-    forecast(post::MFVARPosterior, h; kwargs...)
+    forecast(post::MFVARPosterior, h; n_draws=nothing, conf_level=DEFAULT_CI_MACRO,
+             point_estimate=:mean, central=nothing, store_draws=false,
+             rng=Random.default_rng(), seed=nothing) -> BVARForecast
 
-High-frequency forecasts with posterior credible bands, iterating each parameter draw
-forward from the posterior-mean latent path (see `forecast(::BVARPosterior, ...)`).
+High-frequency forecasts with posterior credible bands, iterating each posterior draw
+`(B^(s), Σ^(s))` forward from its own filtered terminal latent state `Z^(s)_{T-p+1:T}` so
+ragged-edge state uncertainty propagates into the forecast bands.
 """
-forecast(post::MFVARPosterior, h::Int; kwargs...) = forecast(_mf_as_bvar(post), h; kwargs...)
+function forecast(post::MFVARPosterior{T}, h::Int;
+                  n_draws::Union{Nothing,Int}=nothing,
+                  conf_level::Real=DEFAULT_CI_MACRO,
+                  point_estimate::Symbol=:mean,
+                  central::Union{Nothing,Symbol}=nothing,
+                  store_draws::Bool=false,
+                  rng::AbstractRNG=Random.default_rng(),
+                  seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    est_central = _resolve_bvar_central(point_estimate, central)
+    rng = _resolve_repro_rng(rng, seed)
+    h < 1 && throw(ArgumentError("Forecast horizon must be positive"))
+    _validate_conf_level(conf_level)
+
+    n, p = post.n, post.p
+    n_avail = size(post.B_draws, 1)
+    n_use = n_draws === nothing ? n_avail : min(n_draws, n_avail)
+
+    sim = Array{T,3}(undef, n_use, h, n)
+    valid_flags = fill(false, n_use)
+    seeds = rand(rng, UInt64, n_use)
+    nw = _should_thread() ? max(1, min(n_use, Threads.nthreads())) : 1
+    companion_pool = [let c = zeros(T, n * p, n * p)
+                          if p > 1
+                              c[n+1:end, 1:n*(p-1)] = Matrix{T}(I, n*(p-1), n*(p-1))
+                          end
+                          c
+                      end for _ in 1:nw]
+    history_pool = [Matrix{T}(undef, p, n) for _ in 1:nw]
+
+    _parallel_for_worksteal(n_use) do s, w
+        companion = companion_pool[w]
+        history = history_pool[w]
+        B_s = post.B_draws[s, :, :]
+        Sigma_s = post.Sigma_draws[s, :, :]
+
+        A_list = extract_ar_coefficients(B_s, n, p)
+        for lag in 1:p
+            companion[1:n, (lag-1)*n+1:lag*n] = A_list[lag]
+        end
+        maximum(abs.(eigvals(companion))) >= one(T) && return nothing
+
+        local_rng = Random.Xoshiro(seeds[s])
+        intercept = @view B_s[1, :]
+        @views copyto!(history, post.Z_draws[s, (end - p + 1):end, :])
+        L = safe_cholesky(Sigma_s)
+
+        @inbounds for step in 1:h
+            y_hat = copy(intercept)
+            for lag in 1:p
+                y_hat .+= A_list[lag] * @view(history[end - lag + 1, :])
+            end
+            y_hat .+= L * randn(local_rng, T, n)
+            sim[s, step, :] = y_hat
+            for r in 1:(p - 1)
+                @views history[r, :] .= history[r + 1, :]
+            end
+            @views history[p, :] .= y_hat
+        end
+        valid_flags[s] = true
+    end
+
+    valid_idx = findall(valid_flags)
+    valid = length(valid_idx)
+    valid == 0 && throw(ConvergenceError(
+        "forecast(::MFVARPosterior): all $n_use posterior draws were non-stationary (companion max |λ| ≥ 1) — inspect MF-VAR stability or increase prior shrinkage.";
+        iters=n_use))
+    valid < n_use ÷ 2 && @warn "$(n_use - valid)/$n_use posterior draws non-stationary, skipped"
+
+    sim_valid = @view sim[valid_idx, :, :]
+    alpha_half = (1 - T(conf_level)) / 2
+    _central = est_central == :median ? median : mean
+
+    point = Matrix{T}(undef, h, n)
+    ci_lower = Matrix{T}(undef, h, n)
+    ci_upper = Matrix{T}(undef, h, n)
+    @inbounds for hi in 1:h, j in 1:n
+        d = @view sim_valid[:, hi, j]
+        point[hi, j] = _central(d)
+        ci_lower[hi, j] = quantile(d, alpha_half)
+        ci_upper[hi, j] = quantile(d, 1 - alpha_half)
+    end
+
+    BVARForecast{T}(point, ci_lower, ci_upper, h, T(conf_level), est_central,
+                    copy(post.varnames), store_draws ? copy(sim_valid) : nothing)
+end

@@ -297,4 +297,52 @@ end
         @test occursin("Chow", s)
         @test !occursin("White", s)
     end
+
+    # -------------------------------------------------------------------------
+    # 10. Wave 7A: RL-M3 (Chow alpha & df2 validation), RL-M5 (influence_stats
+    #     at n == k + 1), RL-M6 (singular initial block recursive residuals &
+    #     CUSUMSQ n - k < 5 guard).
+    # -------------------------------------------------------------------------
+    @testset "RL-M3, RL-M5, RL-M6: stability & influence edge-case contracts" begin
+        # RL-M3: invalid alpha & zero-df2 breakpoint throw ArgumentError
+        @test_throws ArgumentError test_chow(m, 30; alpha=0.0)
+        @test_throws ArgumentError test_chow(m, 30; alpha=1.0)
+        @test_throws ArgumentError test_chow(m, 30; alpha=-0.05)
+        @test_throws ArgumentError test_chow(m, 30; type=:bogus)
+        rng = Xoshiro(11044)
+        X6 = hcat(ones(6), randn(rng, 6, 2))
+        y6 = X6 * [1.0, 2.0, -1.0] .+ 0.3 .* randn(rng, 6)
+        m6 = estimate_reg(y6, X6)
+        @test_throws ArgumentError test_chow(m6, 3; type=:breakpoint)  # df2 = 6 - 3*2 = 0
+
+        # RL-M5: influence_stats at n == k + 1 (dfres == 1 -> leave-one-out df = 0 -> NaN)
+        X4 = hcat(ones(4), randn(rng, 4, 2))
+        y4 = X4 * [1.0, 2.0, -1.0] .+ 0.3 .* randn(rng, 4)
+        m4 = estimate_reg(y4, X4)
+        inf4 = influence_stats(m4)
+        @test all(isfinite, inf4.hat)
+        @test all(isfinite, inf4.student_internal)
+        @test all(isfinite, inf4.cooksd)
+        @test all(isnan, inf4.student_external)
+        @test all(isnan, inf4.dffits)
+        @test all(isnan, inf4.dfbetas)
+        @test isempty(inf4.influential)
+
+        # RL-M6a: CUSUMSQ rejects n - k in {3, 4} where Edgerton-Wells c0 < 0
+        @test_throws ArgumentError _cusumsq_c0(3, 0.05)
+        @test_throws ArgumentError _cusumsq_c0(4, 0.05)
+        @test _cusumsq_c0(5, 0.05) > 0.0
+
+        # RL-M6b: singular initial block (step dummy D_t = 1_{t > 20}) preserves Σ w² = SSR!
+        n_s = 50
+        x_s = randn(rng, n_s)
+        d_step = Float64[t > 20 ? 1.0 : 0.0 for t in 1:n_s]
+        X_step = hcat(ones(n_s), x_s, d_step)
+        y_step = 1.0 .+ 0.8 .* x_s .+ 1.5 .* d_step .+ 0.5 .* randn(rng, n_s)
+        m_step = estimate_reg(y_step, X_step)
+        w_step = recursive_residuals(m_step)
+        @test length(w_step) == n_s - 3
+        @test count(!iszero, w_step) == n_s - 3
+        @test sum(abs2, w_step) ≈ m_step.ssr rtol=1e-9
+    end
 end

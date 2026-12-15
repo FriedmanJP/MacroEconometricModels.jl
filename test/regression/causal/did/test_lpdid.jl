@@ -386,46 +386,14 @@ end
         @test length(r.coefficients) > 0
     end
 
-    # =========================================================================
-    # Display
-    # =========================================================================
-    @testset "Display" begin
+    @testset "Display, Plotting & References" begin
         pd, _ = _make_lpdid_panel(seed=113)
-
-        r = estimate_did_lp(pd, :y, :treat; horizon=3, leads=2, y_lags=1)
-
-        io = IOBuffer()
-        show(io, r)
-        s = String(take!(io))
-        @test occursin("LP-DiD", s)
-        @test occursin("Absorbing", s)
-        @test occursin("Dynamic Treatment Effects", s)
-    end
-
-    # =========================================================================
-    # Plotting
-    # =========================================================================
-    @testset "Plotting" begin
-        pd, _ = _make_lpdid_panel(seed=114)
-
-        r = estimate_did_lp(pd, :y, :treat; horizon=3, leads=2)
-        p = plot_result(r)
-        @test p isa PlotOutput
-        @test occursin("LP-DiD", p.html)
-        @test occursin("d3", p.html)
-    end
-
-    # =========================================================================
-    # References
-    # =========================================================================
-    @testset "References" begin
-        pd, _ = _make_lpdid_panel(seed=115)
-        r = estimate_did_lp(pd, :y, :treat; horizon=3)
-
-        io = IOBuffer()
-        refs(io, r)
-        s = String(take!(io))
-        @test occursin("Dube", s) || occursin("dube", s) || occursin("Jordà", s) || occursin("jorda", s)
+        s = sprint(show, estimate_did_lp(pd, :y, :treat; horizon=3, leads=2, y_lags=1))
+        @test occursin("LP-DiD", s) && occursin("Absorbing", s) && occursin("Dynamic Treatment Effects", s)
+        p = plot_result(estimate_did_lp(pd, :y, :treat; horizon=3, leads=2))
+        @test p isa PlotOutput && occursin("LP-DiD", p.html) && occursin("d3", p.html)
+        sr = sprint(io -> refs(io, estimate_did_lp(pd, :y, :treat; horizon=3)))
+        @test occursin("Dube", sr) || occursin("dube", sr) || occursin("Jordà", sr) || occursin("jorda", sr)
     end
 
     # =========================================================================
@@ -520,34 +488,104 @@ end
     end
 
     # =========================================================================
-    # #540: IPW reweighting must also weight the time demeaning
+    # CG-C10 & #540: Dube et al. (2025) Prop. 2 equal-unit ATT IPW reweighting
     # =========================================================================
-    @testset "IPW reweighting targets the equally-weighted ATE (#540)" begin
-        # Noise-free design: 30 units adopt at t=3 with effect 1.0 (p_3 = 0.30),
-        # 10 adopt at t=5 with effect 3.0 (p_5 = 1/7), 60 never-treated.
-        n_units, n_periods = 100, 6
-        cohort = vcat(fill(3, 30), fill(5, 10), fill(0, 60))
-        rows = NamedTuple[]
-        for i in 1:n_units, t in 1:n_periods
-            g = cohort[i]
-            eff = g > 0 && t >= g ? (g == 3 ? 1.0 : 3.0) : 0.0
-            push!(rows, (id=i, t=t, y=0.5i + 0.1t + eff, gcol=Float64(g)))
-        end
-        pd = xtset(DataFrame(rows), :id, :t)
+    @testset "IPW reweighting targets equal-unit ATT (CG-C10, #540)" begin
+        # Fixture 1 (#540): 30 units at t=3 (τ=1.0), 10 units at t=5 (τ=3.0), 60 never-treated.
+        cohort1 = vcat(fill(3, 30), fill(5, 10), fill(0, 60))
+        rows1 = [(id=i, t=t, y=0.5i + 0.1t + (cohort1[i] > 0 && t >= cohort1[i] ? (cohort1[i] == 3 ? 1.0 : 3.0) : 0.0),
+                  gcol=Float64(cohort1[i])) for i in 1:100 for t in 1:6]
+        pd1 = xtset(DataFrame(rows1), :id, :t)
+        r_un1 = estimate_did_lp(pd1, :y, :gcol; horizon=0, leads=1, reweight=false)
+        r_rw1 = estimate_did_lp(pd1, :y, :gcol; horizon=0, leads=1, reweight=true)
+        h0 = findfirst(==(0), r_un1.event_times)
+        w_var1 = [100 * 0.3 * 0.7, 70 * (10 / 70) * (1 - 10 / 70)]
+        @test isapprox(r_un1.coefficients[h0], sum(w_var1 .* [1.0, 3.0]) / sum(w_var1); atol=1e-6)
+        @test isapprox(r_rw1.coefficients[h0], (30 * 1.0 + 10 * 3.0) / 40; atol=1e-6)  # exact ATT = 1.50
 
-        r_un = estimate_did_lp(pd, :y, :gcol; horizon=0, leads=1, reweight=false)
-        r_rw = estimate_did_lp(pd, :y, :gcol; horizon=0, leads=1, reweight=true)
-        h0 = findfirst(==(0), r_un.event_times)
+        # Fixture 2 (CG-C10): 10 units at t=3 (τ=1.0), 90 units at t=6 (τ=5.0), 100 never-treated.
+        # Equal-unit ATT = (10*1 + 90*5)/100 = 4.60 (old ATE-weighted code gave 2.95!).
+        cohort2 = vcat(fill(3, 10), fill(6, 90), fill(0, 100))
+        rows2 = [(id=i, t=t, y=0.2i + 0.1t + (cohort2[i] > 0 && t >= cohort2[i] ? (cohort2[i] == 3 ? 1.0 : 5.0) : 0.0),
+                  gcol=Float64(cohort2[i])) for i in 1:200 for t in 1:8]
+        pd2 = xtset(DataFrame(rows2), :id, :t)
+        r_un2 = estimate_did_lp(pd2, :y, :gcol; horizon=0, leads=1, reweight=false)
+        r_rw2 = estimate_did_lp(pd2, :y, :gcol; horizon=0, leads=1, reweight=true)
+        h02 = findfirst(==(0), r_rw2.event_times)
+        @test isapprox(r_rw2.coefficients[h02], 4.60; atol=1e-6)
+        @test r_un2.coefficients[h02] < 4.45   # unweighted variance-weighted (~4.33) differs from ATT
+    end
 
-        # Unweighted LP-DiD aggregates the two treatment periods with the
-        # variance weights N_t p_t(1 − p_t)
-        w_var = [100 * 0.3 * 0.7, 70 * (10 / 70) * (1 - 10 / 70)]
-        @test isapprox(r_un.coefficients[h0], sum(w_var .* [1.0, 3.0]) / sum(w_var); atol=1e-6)
+    # =========================================================================
+    # CG-C2, CG-H17, CG-H20, CG-H22, M35: Verified LP-DiD bug regressions
+    # =========================================================================
+    @testset "Pre-trends with lags, pre_pooled, control_group, nonabsorbing & M35" begin
+        # CG-C2: +5/period linear pre-trend must NOT be annihilated by y_lags / dy_lags
+        coh_pt = vcat(fill(10, 20), zeros(Int, 20))
+        rows_pt = [(id=i, t=t, y=0.3i + 0.2t + (coh_pt[i] > 0 ? 5.0 * t : 0.0),
+                    d=(coh_pt[i] > 0 && t >= coh_pt[i]) ? 1.0 : 0.0)
+                   for i in 1:40 for t in 1:16]
+        pd_pt = xtset(DataFrame(rows_pt), :id, :t)
+        r_pt = estimate_did_lp(pd_pt, :y, :d; horizon=2, leads=3, y_lags=2, dy_lags=2,
+                               pre_pooled=(-3, -2))
+        @test isapprox(r_pt.coefficients[findfirst(==(-3), r_pt.event_times)], -10.0; atol=1e-8)
+        @test isapprox(r_pt.coefficients[findfirst(==(-2), r_pt.event_times)], -5.0; atol=1e-8)
+        @test isapprox(r_pt.pooled_pre.coef, -7.5; atol=1e-8)
 
-        # With IPW weights applied to BOTH the demeaning and the WLS transform the
-        # period weights collapse to N_t: (100·1 + 70·3)/170. Demeaning with
-        # unweighted period means instead returns 1.95361 (a third estimand).
-        @test isapprox(r_rw.coefficients[h0], 310 / 170; atol=1e-6)
+        # CG-H17a: pre_pooled=(-3, -2) works on DDCG and agrees with positive-lag (2, 3)
+        ddcg = load_example(:ddcg)
+        r_neg = estimate_did_lp(ddcg, :y, :dem; horizon=3, leads=3, pre_pooled=(-3, -2))
+        r_pos = estimate_did_lp(ddcg, :y, :dem; horizon=3, leads=3, pre_pooled=(2, 3))
+        @test r_neg.pooled_pre.nobs > 0 && isfinite(r_neg.pooled_pre.coef)
+        @test isapprox(r_neg.pooled_pre.coef, r_pos.pooled_pre.coef; atol=1e-10)
+        @test r_neg.pooled_pre.nobs == r_pos.pooled_pre.nobs
+
+        # CG-H17b: control_group=:not_yet_treated excludes never-treated (differs from :all)
+        pd_stag = _make_lpdid_staggered(seed=817)
+        r_all = estimate_did_lp(pd_stag, :y, :treat; horizon=3, control_group=:all)
+        r_nyt = estimate_did_lp(pd_stag, :y, :treat; horizon=3, control_group=:not_yet_treated)
+        r_nt  = estimate_did_lp(pd_stag, :y, :treat; horizon=3, control_group=:never_treated)
+        h0_s = findfirst(==(0), r_all.event_times)
+        @test r_nyt.nobs_per_horizon[h0_s] < r_all.nobs_per_horizon[h0_s]
+        @test !isapprox(r_nyt.coefficients[h0_s], r_all.coefficients[h0_s]; atol=1e-6)
+        @test !isapprox(r_nyt.coefficients[h0_s], r_nt.coefficients[h0_s]; atol=1e-6)
+
+        # CG-H22: Non-absorbing stabilization_window=5 rejects boundary switch at t=2
+        # (only 1 observed pre-period), accepts switch at t=7 (full 5 clean pre-periods).
+        rows_b = [(id=i, t=t, y=0.2i + 0.1t + (i <= 10 && t >= 2 ? 3.0 : 0.0),
+                   d=(i <= 10 && t >= 2) ? 1.0 : 0.0) for i in 1:20 for t in 1:10]
+        pd_bnd = xtset(DataFrame(rows_b), :id, :t)
+        r_bnd = estimate_did_lp(pd_bnd, :y, :d; horizon=1, leads=1,
+                                treatment_type=:non_absorbing, stabilization_window=5)
+        h0_b = findfirst(==(0), r_bnd.event_times)
+        @test r_bnd.nobs_per_horizon[h0_b] == 0 || isnan(r_bnd.coefficients[h0_b])
+
+        rows_ok = [(id=i, t=t, y=0.2i + 0.1t + (i <= 10 && t >= 7 ? 3.0 : 0.0),
+                    d=(i <= 10 && t >= 7) ? 1.0 : 0.0) for i in 1:20 for t in 1:10]
+        r_ok = estimate_did_lp(xtset(DataFrame(rows_ok), :id, :t), :y, :d; horizon=1, leads=1,
+                               treatment_type=:non_absorbing, stabilization_window=5)
+        @test isapprox(r_ok.coefficients[findfirst(==(0), r_ok.event_times)], 3.0; atol=1e-8)
+
+        # Genuine one-off pulse treatment (D=1 only at t=8, 0 elsewhere)
+        rows_oo = [(id=i, t=t, y=0.2i + 0.1t + (i <= 15 && t == 8 ? 2.0 : 0.0),
+                    d=(i <= 15 && t == 8) ? 1.0 : 0.0) for i in 1:30 for t in 1:14]
+        r_oo = estimate_did_lp(xtset(DataFrame(rows_oo), :id, :t), :y, :d; horizon=2, leads=1,
+                               treatment_type=:one_off, stabilization_window=3)
+        @test isapprox(r_oo.coefficients[findfirst(==(0), r_oo.event_times)], 2.0; atol=1e-8)
+
+        # M35: Pooled validation + full-window requirement on unbalanced panels
+        @test_throws ArgumentError estimate_did_lp(pd_pt, :y, :d; horizon=2, pre_pooled=(-2, 1))
+        @test_throws ArgumentError estimate_did_lp(pd_pt, :y, :d; horizon=2, post_pooled=(3, 1))
+        eff_ub(i, t) = i <= 15 && t >= 6 ? (t == 9 ? 10.0 : 2.0) : 0.0
+        rows_bal = [(id=i, t=t, y=0.1i + 0.2t + eff_ub(i, t),
+                     d=(i <= 15 && t >= 6) ? 1.0 : 0.0) for i in 1:30 for t in 1:10]
+        rows_ub = [r for r in rows_bal if !(r.id <= 5 && r.t == 9)]
+        r_bal = estimate_did_lp(xtset(DataFrame(rows_bal), :id, :t), :y, :d;
+                                horizon=3, post_pooled=(0, 3))
+        r_ub = estimate_did_lp(xtset(DataFrame(rows_ub), :id, :t), :y, :d;
+                               horizon=3, post_pooled=(0, 3))
+        @test r_ub.pooled_post.nobs < r_bal.pooled_post.nobs
+        @test isapprox(r_ub.pooled_post.coef, 4.0; atol=1e-8)  # (2+2+2+10)/4; partial rows excluded!
     end
 
 end

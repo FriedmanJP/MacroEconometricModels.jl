@@ -428,4 +428,46 @@ end
         @test M._select_d_heuristic(rw, 2) >= 1
         @test M._select_d_heuristic(innov, 2) == 0
     end
+
+    @testset "Wave 2 M2: native :aicc criterion, strict validation & scale invariance" begin
+        M = MacroEconometricModels
+        rng = Xoshiro(20270)
+        y = dgp_arima(rng; phi=[0.6, -0.25], T=120).y
+
+        # Exact AICc formula on common CSS window
+        m1 = estimate_arma(y, 1, 0; method=:css, include_intercept=true)
+        k1 = M._count_params(1, 0; include_intercept=true)
+        m_max = 2
+        N_eff = length(m1.residuals) - m_max
+        aic_c = M._css_ic(m1, m_max, :aic, true)
+        aicc_c = M._css_ic(m1, m_max, :aicc, true)
+        @test aicc_c ≈ aic_c + 2 * k1 * (k1 + 1) / (N_eff - k1 - 1) atol=1e-10
+        @test aicc_c > aic_c
+
+        # Exact AICc formula on MLE model
+        m_mle = estimate_arma(y, 1, 0; method=:css_mle, include_intercept=true)
+        n_mle = length(m_mle.residuals)
+        @test M._arima_ic(m_mle, :aicc) ≈ m_mle.aic + 2 * dof(m_mle) * (dof(m_mle) + 1) / (n_mle - dof(m_mle) - 1) atol=1e-10
+
+        # auto_arima & select_arima_order accept :aicc and reject unknown criteria
+        m_step_aicc = auto_arima(y; max_p=2, max_q=1, max_d=0, criterion=:aicc, stepwise=true)
+        m_grid_aicc = auto_arima(y; max_p=2, max_q=1, max_d=0, criterion=:aicc, stepwise=false)
+        @test m_step_aicc isa AbstractARIMAModel
+        @test m_grid_aicc isa AbstractARIMAModel
+        sel_aicc = select_arima_order(y, 2, 1; criterion=:aicc)
+        @test sel_aicc isa MacroEconometricModels.ARIMAOrderSelection
+        @test_throws ArgumentError auto_arima(y; criterion=:bogus)
+        @test_throws ArgumentError select_arima_order(y, 1, 1; criterion=:bogus)
+
+        # Pillar 3: scale invariance of selected ARMA order and relative forecasts
+        y_scaled = 100.0 .* y
+        m_base = auto_arima(y; max_p=2, max_q=1, max_d=0, criterion=:bic, stepwise=false)
+        m_scal = auto_arima(y_scaled; max_p=2, max_q=1, max_d=0, criterion=:bic, stepwise=false)
+        @test ar_order(m_base) == ar_order(m_scal)
+        @test ma_order(m_base) == ma_order(m_scal)
+        fc_base = forecast(m_base, 5)
+        fc_scal = forecast(m_scal, 5)
+        @test fc_scal.forecast ≈ 100.0 .* fc_base.forecast rtol=1e-3
+        @test fc_scal.se ≈ 100.0 .* fc_base.se rtol=1e-3
+    end
 end

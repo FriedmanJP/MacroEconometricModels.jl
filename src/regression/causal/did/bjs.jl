@@ -54,10 +54,13 @@ Internal Borusyak-Jaravel-Spiess (2024) imputation DiD estimator.
 """
 function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                         leads::Int=0, horizon::Int=5,
+                        covariate_cols::Vector{Int}=Int[],
                         control_group::Symbol=:never_treated,
                         cluster::Symbol=:unit,
                         conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
+    cluster in (:unit, :time, :twoway, :none) ||
+        throw(ArgumentError("BJS cluster must be :unit, :time, :twoway, or :none, got :$cluster"))
 
     timing = _extract_treatment_timing(pd, treat_col)
 
@@ -84,70 +87,54 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     end
 
     n_treated = length([g for (g, t) in timing if t != 0])
+    n_cov = length(covariate_cols)
 
     # =========================================================================
-    # Step 1: Build panel lookup and identify untreated observations
+    # Step 1: Build panel lookup and partition untreated (Ω₀) vs treated (Ω₁)
     # =========================================================================
-
-    # panel[group][time] = outcome value
-    panel = Dict{Int, Dict{Int, T}}()
+    panel_row = Dict{Int, Dict{Int, Int}}()
     for i in 1:pd.T_obs
         g = pd.group_id[i]
         t = pd.time_id[i]
-        if !haskey(panel, g)
-            panel[g] = Dict{Int, T}()
+        if !haskey(panel_row, g)
+            panel_row[g] = Dict{Int, Int}()
         end
-        panel[g][t] = pd.data[i, outcome_col]
+        panel_row[g][t] = i
     end
 
-    # Classify each (group, time) as untreated or treated
-    # Untreated: unit is never-treated (g_time == 0) OR not yet treated (g_time > t)
-    # For control_group == :never_treated, only never-treated units serve as controls
-    # For control_group == :not_yet_treated, both never-treated and not-yet-treated units
-    # are used in the FE estimation
     all_groups = sort(unique(pd.group_id))
 
-    # Collect untreated (group, time) pairs and their outcomes
-    control_y = T[]          # outcome values for control observations
-    control_g = Int[]        # group ids for control observations
-    control_t = Int[]        # time ids for control observations
+    control_y = T[]
+    control_g = Int[]
+    control_t = Int[]
+    control_rows = Int[]
 
-    treated_y = T[]          # outcome values for treated observations
-    treated_g = Int[]        # group ids for treated observations
-    treated_t = Int[]        # time ids for treated observations
-    treated_cohort = Int[]   # cohort (treatment time) for treated observations
+    treated_y = T[]
+    treated_g = Int[]
+    treated_t = Int[]
+    treated_cohort = Int[]
+    treated_rows = Int[]
 
     for g in all_groups
         g_time = timing[g]
-        haskey(panel, g) || continue
+        haskey(panel_row, g) || continue
         for t in all_times
-            haskey(panel[g], t) || continue
-            y_val = panel[g][t]
+            haskey(panel_row[g], t) || continue
+            ridx = panel_row[g][t]
+            y_val = pd.data[ridx, outcome_col]
 
-            if g_time == 0
-                # Never-treated: always control
+            if g_time == 0 || g_time > t
+                # In BJS (2024), ALL untreated (i, t) cells form Ω₀ for FE estimation
                 push!(control_y, y_val)
                 push!(control_g, g)
                 push!(control_t, t)
-            elseif g_time > t
-                # Not yet treated at time t
-                if control_group == :not_yet_treated
-                    push!(control_y, y_val)
-                    push!(control_g, g)
-                    push!(control_t, t)
-                elseif control_group == :never_treated
-                    # Still use for FE estimation if the unit is not yet treated
-                    # In BJS, ALL untreated (i,t) cells are used for FE estimation
-                    push!(control_y, y_val)
-                    push!(control_g, g)
-                    push!(control_t, t)
-                end
+                push!(control_rows, ridx)
             else
-                # Treated observation: g_time != 0 and t >= g_time
                 push!(treated_y, y_val)
                 push!(treated_g, g)
                 push!(treated_t, t)
                 push!(treated_cohort, g_time)
+                push!(treated_rows, ridx)
             end
         end
     end
@@ -160,88 +147,74 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     end
 
     # =========================================================================
-    # Step 2: Estimate unit and time FE on untreated subsample (iterative)
+    # Step 2: Exact two-way FE (+ covariates) solve on untreated subsample Ω₀
     # =========================================================================
-
-    # Unique groups and times in control subsample
     ctrl_groups_unique = sort(unique(control_g))
     ctrl_times_unique = sort(unique(control_t))
+    ctrl_U = length(ctrl_groups_unique)
+    ctrl_P = length(ctrl_times_unique)
+    K_fe = ctrl_U + ctrl_P + n_cov
+    unit_col = Dict(g => i for (i, g) in enumerate(ctrl_groups_unique))
+    time_col = Dict(t => ctrl_U + j for (j, t) in enumerate(ctrl_times_unique))
 
-    unit_fe = Dict{Int, T}(g => zero(T) for g in ctrl_groups_unique)
-    time_fe = Dict{Int, T}(t => zero(T) for t in ctrl_times_unique)
-
-    # Index buckets (ascending k, so accumulation order — and hence every FE
-    # iterate — is bit-identical to the previous full 1:n_ctrl scans)
-    ctrl_by_time = Dict{Int, Vector{Int}}()
-    ctrl_by_group = Dict{Int, Vector{Int}}()
-    for k in 1:n_ctrl
-        push!(get!(() -> Int[], ctrl_by_time, control_t[k]), k)
-        push!(get!(() -> Int[], ctrl_by_group, control_g[k]), k)
+    X0 = zeros(T, n_ctrl, K_fe)
+    @inbounds for o in 1:n_ctrl
+        X0[o, unit_col[control_g[o]]] = one(T)
+        X0[o, time_col[control_t[o]]] = one(T)
+        if n_cov > 0
+            ridx = control_rows[o]
+            for c in 1:n_cov
+                X0[o, ctrl_U + ctrl_P + c] = pd.data[ridx, covariate_cols[c]]
+            end
+        end
     end
+    G0 = Matrix{T}(X0' * X0)
+    Mpinv = Matrix{T}(robust_inv(Hermitian(G0); silent=true))  # handles rank-1 deficiency
+    beta_fe = Mpinv * (X0' * control_y)
+    resid0 = control_y .- X0 * beta_fe
+    dof0 = max(n_ctrl - (ctrl_U + ctrl_P - 1 + n_cov), 1)
+    sigma2 = sum(abs2, resid0) / dof0
 
-    for iter in 1:100
-        max_change = zero(T)
-
-        # Update time FE: gamma_t = mean(y - alpha_g) for control obs at t
-        for t in ctrl_times_unique
-            sum_val = zero(T)
-            count_val = 0
-            for k in ctrl_by_time[t]
-                sum_val += control_y[k] - get(unit_fe, control_g[k], zero(T))
-                count_val += 1
-            end
-            if count_val > 0
-                new_val = sum_val / T(count_val)
-                max_change = max(max_change, abs(new_val - time_fe[t]))
-                time_fe[t] = new_val
+    _treat_row!(x, g, t, ridx) = begin
+        fill!(x, zero(T))
+        haskey(unit_col, g) && (x[unit_col[g]] = one(T))
+        haskey(time_col, t) && (x[time_col[t]] = one(T))
+        if n_cov > 0
+            @inbounds for c in 1:n_cov
+                x[ctrl_U + ctrl_P + c] = pd.data[ridx, covariate_cols[c]]
             end
         end
-
-        # Update unit FE: alpha_g = mean(y - gamma_t) for control obs of g
-        for g in ctrl_groups_unique
-            sum_val = zero(T)
-            count_val = 0
-            for k in ctrl_by_group[g]
-                sum_val += control_y[k] - get(time_fe, control_t[k], zero(T))
-                count_val += 1
-            end
-            if count_val > 0
-                new_val = sum_val / T(count_val)
-                max_change = max(max_change, abs(new_val - unit_fe[g]))
-                unit_fe[g] = new_val
-            end
-        end
-
-        # Convergence check
-        if max_change < T(1e-10)
-            break
-        end
+        x
     end
 
     # =========================================================================
-    # Step 3: Impute counterfactual and compute cell-level treatment effects
+    # Step 3: Impute counterfactual ONLY for identified treated cells (BJS Prop. 1)
+    # A cell (g, t) is identified iff both α_g and γ_t are estimated from Ω₀ AND
+    # its design row lies in row(X0) (guards disconnected bipartite graphs and t >= max(g)).
     # =========================================================================
-
-    tau = Vector{T}(undef, n_treat)
+    tau = fill(T(NaN), n_treat)
+    identified = falses(n_treat)
+    xrow = zeros(T, K_fe)
     for k in 1:n_treat
         g = treated_g[k]
         t = treated_t[k]
-        alpha_g = get(unit_fe, g, zero(T))
-        gamma_t = get(time_fe, t, zero(T))
-        y0_hat = alpha_g + gamma_t
-        tau[k] = treated_y[k] - y0_hat
+        if haskey(unit_col, g) && haskey(time_col, t)
+            _treat_row!(xrow, g, t, treated_rows[k])
+            proj_err = norm(xrow .- G0 * (Mpinv * xrow))
+            if proj_err <= T(1e-6) * max(one(T), norm(xrow))
+                tau[k] = treated_y[k] - dot(xrow, beta_fe)
+                identified[k] = true
+            end
+        end
     end
 
     # =========================================================================
-    # Step 4: Group-time ATT: average tau per (cohort, time) cell
+    # Step 4: Group-time ATT: average identified tau per (cohort, time) cell
     # =========================================================================
-
     group_time_att = fill(T(NaN), n_cohorts, n_times)
-
-    # Bucket treated obs by (cohort, time) once — ascending k preserves the
-    # accumulation order of the previous per-cell 1:n_treat scans exactly
     treated_by_cell = Dict{Tuple{Int,Int}, Vector{Int}}()
     for k in 1:n_treat
+        identified[k] || continue
         push!(get!(() -> Int[], treated_by_cell, (treated_cohort[k], treated_t[k])), k)
     end
 
@@ -255,97 +228,92 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
     end
 
     # =========================================================================
-    # Step 5: Aggregate to event-time ATTs with cohort-size weights
+    # Step 5: Aggregate to event-time ATTs + BJS (2024) Prop.-6 IF variance
+    # Supports :unit, :time, :twoway (Cameron-Gelbach-Miller), and :none (homoskedastic).
     # =========================================================================
-
     reference_period = -1
     event_times_all = collect(-leads:horizon)
-    n_evt = length(event_times_all)
-    att_agg = zeros(T, n_evt)
-    se_agg = zeros(T, n_evt)
-
-    # =========================================================================
-    # BJS (2024) Prop.-6 influence-function variance.
-    # The imputation τ̂(e) = (1/N_e) Σ_{o∈treated(e)} (y_o − x_o'β̂) is LINEAR in Y, so its
-    # exact variance includes the FE estimation-error term W_e'M⁺W_e that the naive
-    # var(τ)/n omits (it treats the fitted α̂_i, γ̂_t as known). Build the untreated
-    # two-way-FE design X0 (rank-deficient by 1), its Gram pseudo-inverse M⁺, and the
-    # untreated residuals. Point estimates att_agg are unchanged (= mean(τ) over treated(e)).
-    # =========================================================================
-    ctrl_U = length(ctrl_groups_unique)
-    ctrl_P = length(ctrl_times_unique)
-    K_fe = ctrl_U + ctrl_P
-    unit_col = Dict(g => i for (i, g) in enumerate(ctrl_groups_unique))
-    time_col = Dict(t => ctrl_U + j for (j, t) in enumerate(ctrl_times_unique))
-    X0 = zeros(T, n_ctrl, K_fe)
-    @inbounds for o in 1:n_ctrl
-        X0[o, unit_col[control_g[o]]] = one(T)
-        X0[o, time_col[control_t[o]]] = one(T)
-    end
-    Mpinv = Matrix{T}(robust_inv(Hermitian(X0' * X0); silent=true))  # handles the rank-1 deficiency
-    beta_fe = Mpinv * (X0' * control_y)
-    resid0 = control_y .- X0 * beta_fe
-    dof0 = max(n_ctrl - (K_fe - 1), 1)                              # two-way FE rank = U+P-1
-    sigma2 = sum(abs2, resid0) / dof0
-
-    _treat_row!(x, g, t) = begin
-        fill!(x, zero(T))
-        haskey(unit_col, g) && (x[unit_col[g]] = one(T))
-        haskey(time_col, t) && (x[time_col[t]] = one(T))
-        x
-    end
-
-    use_cluster = cluster === :unit
-    evt_of = [treated_t[k] - treated_cohort[k] for k in 1:n_treat]
-    xrow = zeros(T, K_fe)
-
-    # Build the FULL E×E influence-function covariance of the event-study ATT vector,
-    # not just its diagonal. The cross-horizon terms are non-zero because every τ̂(e)
-    # shares the SAME untreated two-way-FE estimate β̂ (→ common −W_e'β̂ term); the treated
-    # idiosyncratic errors are disjoint across e (each treated obs has a unique event time),
-    # so they contribute only on the diagonal. Store W_e per horizon (homoskedastic form)
-    # and, for unit clustering, the per-unit IF score columns Ψ (att_vcov = Ψ'Ψ).
     E = length(event_times_all)
-    We_mat = zeros(T, K_fe, E)                     # column ei = W_e (0 for reference / empty e)
+    att_agg = zeros(T, E)
+    omitted_evt = fill(false, E)
+
+    evt_of = [treated_t[k] - treated_cohort[k] for k in 1:n_treat]
+    We_mat = zeros(T, K_fe, E)
     Ne_vec = zeros(Int, E)
+
+    need_unit = cluster === :unit || cluster === :twoway
+    need_time = cluster === :time || cluster === :twoway
+    need_obs = cluster === :twoway
+
     all_units = sort(unique(vcat(treated_g, control_g)))
     unit_idx = Dict(g => i for (i, g) in enumerate(all_units))
-    Psi = use_cluster ? zeros(T, length(all_units), E) : Matrix{T}(undef, 0, 0)
+    all_t_obs = sort(unique(vcat(treated_t, control_t)))
+    time_idx = Dict(t => i for (i, t) in enumerate(all_t_obs))
+
+    Psi_unit = need_unit ? zeros(T, length(all_units), E) : Matrix{T}(undef, 0, 0)
+    Psi_time = need_time ? zeros(T, length(all_t_obs), E) : Matrix{T}(undef, 0, 0)
+
+    # For two-way CGM variance V_unit + V_time - V_het, map each (g, t) observation
+    # appearing in treated ∪ untreated to a unique observation index for V_het = Ψ_obs'Ψ_obs.
+    obs_idx = Dict{Tuple{Int,Int}, Int}()
+    if need_obs
+        idx_c = 0
+        for o in 1:n_ctrl
+            key = (control_g[o], control_t[o])
+            if !haskey(obs_idx, key)
+                idx_c += 1
+                obs_idx[key] = idx_c
+            end
+        end
+        for k in 1:n_treat
+            identified[k] || continue
+            key = (treated_g[k], treated_t[k])
+            if !haskey(obs_idx, key)
+                idx_c += 1
+                obs_idx[key] = idx_c
+            end
+        end
+    end
+    Psi_obs = need_obs ? zeros(T, length(obs_idx), E) : Matrix{T}(undef, 0, 0)
 
     for (ei, e) in enumerate(event_times_all)
         e == reference_period && continue
-        Te = findall(==(e), evt_of)
+        e < 0 && continue  # pre-periods handled via Eq. (8) placebo regression below
+        Te = [k for k in 1:n_treat if evt_of[k] == e && identified[k]]
         Ne = length(Te)
-        Ne == 0 && continue
+        if Ne == 0
+            att_agg[ei] = T(NaN)
+            omitted_evt[ei] = true
+            continue
+        end
         Ne_vec[ei] = Ne
-
-        att_agg[ei] = mean(@view tau[Te])          # simple mean of imputed effects (= old value)
+        att_agg[ei] = mean(@view tau[Te])
 
         We = @view We_mat[:, ei]
         for k in Te
-            We .+= _treat_row!(xrow, treated_g[k], treated_t[k])
+            We .+= _treat_row!(xrow, treated_g[k], treated_t[k], treated_rows[k])
         end
         We ./= Ne
 
-        if use_cluster
-            # Per-unit IF scores c_e(i)·ê_i: treated obs k∈T_e contribute (1/N_e)(τ_k−τ̂(e))
-            # to unit treated_g[k]; untreated obs o contribute −(x_o'M⁺W_e)·ê0_o to unit
-            # control_g[o]. Summing within units gives the clustered score column Ψ[:,ei].
+        if cluster !== :none
             u_e = Mpinv * We
             proj = X0 * u_e
             for k in Te
-                Psi[unit_idx[treated_g[k]], ei] += (tau[k] - att_agg[ei]) / Ne
+                s_k = (tau[k] - att_agg[ei]) / Ne
+                need_unit && (Psi_unit[unit_idx[treated_g[k]], ei] += s_k)
+                need_time && (Psi_time[time_idx[treated_t[k]], ei] += s_k)
+                need_obs && (Psi_obs[obs_idx[(treated_g[k], treated_t[k])], ei] += s_k)
             end
             for o in 1:n_ctrl
-                Psi[unit_idx[control_g[o]], ei] -= proj[o] * resid0[o]
+                s_o = -proj[o] * resid0[o]
+                need_unit && (Psi_unit[unit_idx[control_g[o]], ei] += s_o)
+                need_time && (Psi_time[time_idx[control_t[o]], ei] += s_o)
+                need_obs && (Psi_obs[obs_idx[(control_g[o], control_t[o])], ei] += s_o)
             end
         end
     end
 
     # BJS (2024) §4.1 Eq. (8): pre-treatment placebo regression on untreated subsample Ω₀
-    # separated from post-treatment imputation so post-treatment efficiency and Prop.-6
-    # variance are unchanged while pre-period leads (e < 0, e != reference_period) receive
-    # genuine FWL placebo estimates and influence-function standard errors.
     pre_eis = [ei for (ei, e) in enumerate(event_times_all) if e < 0 && e != reference_period]
     act_eis = Int[]
     G_pre_inv = Matrix{T}(undef, 0, 0)
@@ -372,27 +340,50 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
             delta_pre = G_pre_inv * (D_act' * resid0)
             att_agg[act_eis] .= delta_pre
             e_pre = resid0 .- D_act * delta_pre
-            if use_cluster
+            if cluster !== :none
                 S_pre = D_act * G_pre_inv
                 @inbounds for o in 1:n_ctrl
-                    ui = unit_idx[control_g[o]]
                     eo = e_pre[o]
+                    ui = need_unit ? unit_idx[control_g[o]] : 0
+                    ti = need_time ? time_idx[control_t[o]] : 0
+                    oi = need_obs ? obs_idx[(control_g[o], control_t[o])] : 0
                     for (j, ei) in enumerate(act_eis)
-                        Psi[ui, ei] += S_pre[o, j] * eo
+                        s_o = S_pre[o, j] * eo
+                        need_unit && (Psi_unit[ui, ei] += s_o)
+                        need_time && (Psi_time[ti, ei] += s_o)
+                        need_obs && (Psi_obs[oi, ei] += s_o)
                     end
                 end
             else
-                dof_pre = max(n_ctrl - (K_fe - 1) - length(act_eis), 1)
+                dof_pre = max(n_ctrl - (ctrl_U + ctrl_P - 1 + n_cov) - length(act_eis), 1)
                 sigma2_pre = sum(abs2, e_pre) / dof_pre
+            end
+        end
+        for ei in pre_eis
+            if !(ei in act_eis)
+                att_agg[ei] = T(NaN)
+                omitted_evt[ei] = true
             end
         end
     end
 
-    if use_cluster
-        att_vcov = Psi' * Psi
+    if cluster === :unit
+        att_vcov = Psi_unit' * Psi_unit
+    elseif cluster === :time
+        att_vcov = Psi_time' * Psi_time
+    elseif cluster === :twoway
+        V_u = Psi_unit' * Psi_unit
+        V_t = Psi_time' * Psi_time
+        V_h = Psi_obs' * Psi_obs
+        att_vcov = V_u .+ V_t .- V_h
+        att_vcov = (att_vcov .+ att_vcov') ./ 2
+        ev = eigvals(Symmetric(att_vcov))
+        if any(ev .< zero(T))
+            F = eigen(Symmetric(att_vcov))
+            att_vcov = F.vectors * Diagonal(max.(F.values, zero(T))) * F.vectors'
+        end
     else
-        # Homoskedastic Prop.-6: Cov(τ̂(e),τ̂(e')) = σ̂² W_e'M⁺W_{e'}, plus σ̂²/N_e on the
-        # diagonal from the disjoint treated errors ⇒ Var(τ̂(e)) = σ̂²(1/N_e + W_e'M⁺W_e).
+        # Homoskedastic Prop.-6 (:none)
         att_vcov = sigma2 .* (We_mat' * (Mpinv * We_mat))
         for ei in 1:E
             Ne_vec[ei] > 0 && (att_vcov[ei, ei] += sigma2 / Ne_vec[ei])
@@ -401,22 +392,21 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
             att_vcov[act_eis, act_eis] .= sigma2_pre .* G_pre_inv
         end
     end
-    att_vcov = (att_vcov .+ att_vcov') ./ 2         # symmetrize FP asymmetry
-    se_agg = sqrt.(max.(diag(att_vcov), zero(T)))   # diagonal = the Prop-6 per-horizon SEs
+    att_vcov = Matrix{T}((att_vcov .+ att_vcov') ./ 2)
+    se_agg = sqrt.(max.(diag(att_vcov), zero(T)))
+    for ei in 1:E
+        omitted_evt[ei] && (se_agg[ei] = T(NaN))
+    end
 
     # =========================================================================
     # Step 6: CIs and overall ATT
     # =========================================================================
-
     z = T(quantile(Normal(), 1 - (1 - conf_level) / 2))
     ci_lower = att_agg .- z .* se_agg
     ci_upper = att_agg .+ z .* se_agg
 
-    # Overall ATT: equal-weighted mean of post-treatment (e >= 0) ATTs with nonzero SE.
-    # SE via the full IF covariance sub-block: sqrt(w'V_post w), w = 1/n_post — the old
-    # sqrt(sum(se^2))/n_post assumed independence across horizons and understated it.
     post_idx = findall(>=(0), event_times_all)
-    valid_post = post_idx[se_agg[post_idx] .> 0]
+    valid_post = [idx for idx in post_idx if !omitted_evt[idx] && isfinite(att_agg[idx])]
     if !isempty(valid_post)
         n_post = length(valid_post)
         overall_att = mean(att_agg[valid_post])
@@ -433,5 +423,5 @@ function _estimate_bjs(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                  pd.T_obs, pd.n_groups, n_treated, n_control,
                  :bjs, pd.varnames[outcome_col], pd.varnames[treat_col],
                  control_group, cluster, T(conf_level), att_vcov, :universal;
-                 depvar=pd.varnames[outcome_col])
+                 omitted=omitted_evt, depvar=pd.varnames[outcome_col])
 end

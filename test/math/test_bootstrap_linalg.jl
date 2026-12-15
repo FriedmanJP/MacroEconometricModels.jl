@@ -65,6 +65,39 @@ const _MEM_BL = MacroEconometricModels
         C = [1.0 2.0; 2.0 4.0]
         @test all(isfinite, _MEM_BL.robust_inv(C; silent=true))
         @test _MEM_BL.robust_inv(C; silent=true) ≈ [0.04 0.08; 0.08 0.16]
+
+        # (5) Pure unit-scale mismatch (raw κ > 1e12, equilibrated κ < 10) ⇒ exact equilibrated
+        # inverse with zero warning and wrapper preservation (Symmetric/Hermitian)
+        A0 = [2.0 0.7 -0.4; 0.7 1.8 0.3; -0.4 0.3 1.5]
+        D = Diagonal([1e-3, 1.0, 1e3])
+        A_sc = D * A0 * D
+        A_sc_inv_exact = inv(D) * inv(A0) * inv(D)
+        Ai_gen = @test_nowarn _MEM_BL.robust_inv(A_sc)
+        @test Ai_gen ≈ A_sc_inv_exact rtol = 1e-10
+        @test A_sc * Ai_gen ≈ I(3) atol = 1e-10
+
+        Ai_sym = @test_nowarn _MEM_BL.robust_inv(Symmetric(A_sc))
+        @test Ai_sym isa Symmetric
+        @test Matrix(Ai_sym) ≈ A_sc_inv_exact rtol = 1e-10
+
+        Ai_herm = @test_nowarn _MEM_BL.robust_inv(Hermitian(A_sc))
+        @test Ai_herm isa Hermitian
+        @test Matrix(Ai_herm) ≈ A_sc_inv_exact rtol = 1e-10
+
+        # Genuine collinearity still warns even after equilibration
+        @test_logs (:warn, r"near-singular") _MEM_BL.robust_inv(B)
+
+        # (6) Rank-deficient projected Gram matrix with O(eps * amax) null-row round-off noise
+        # must NOT scale up noise rows in equilibration; must fall back cleanly to pinv
+        let rng = Xoshiro(50021)
+            W_p = hcat(ones(200), randn(rng, 200))
+            Z_p = hcat(W_p, randn(rng, 200, 2))
+            Zt_p = Z_p - W_p * ((W_p' * W_p) \ (W_p' * Z_p))
+            G_p = Zt_p' * Zt_p
+            Gi_p = _MEM_BL.robust_inv(G_p; silent=true)
+            @test Gi_p ≈ pinv(G_p; rtol=eps(Float64)^(3/4)) atol = 1e-12
+            @test maximum(abs, Gi_p[1:2, :]) < 1e-12
+        end
     end
 
     # ==========================================================================
@@ -192,21 +225,86 @@ const _MEM_BL = MacroEconometricModels
     # Wild & Block Bootstrap Helpers
     # ==========================================================================
 
-    @testset "wild bootstrap helpers" begin
+    @testset "wild & BJT (2016) position-centered moving-block bootstrap (TC-M11)" begin
         @test _MEM_BL._default_block_length(1) == 1
         @test _MEM_BL._default_block_length(1000) == ceil(Int, cbrt(1000))
         rng = Xoshiro(7)
         w_r = _MEM_BL._wild_weights(rng, 20, :rademacher, Float64)
-        @test length(w_r) == 20
-        @test all(abs.(w_r) .≈ 1)
+        @test length(w_r) == 20 && all(abs.(w_r) .≈ 1)
         w_m = _MEM_BL._wild_weights(Xoshiro(8), 50, :mammen, Float64)
-        @test length(w_m) == 50
-        @test isapprox(mean(w_m), 0.0; atol=0.5)
+        @test length(w_m) == 50 && isapprox(mean(w_m), 0.0; atol=0.5)
         @test_throws ArgumentError _MEM_BL._wild_weights(rng, 4, :bogus, Float64)
-        U = randn(Xoshiro(9), 30, 2)
-        Uw = _MEM_BL._resample_residuals(U, :wild, Xoshiro(9))
-        Ub = _MEM_BL._resample_residuals(U, :block, Xoshiro(9); block_length=5)
-        @test size(Uw) == size(U) && size(Ub) == size(U)
+
+        # Pillar 1 & 3 (TC-M11): Exact BJT (2016) position-wise centering removes O(ℓ/T)
+        # endpoint under-sampling bias so E*[U*_t] == mean(U) identically for EVERY row t.
+        U_end = randn(Xoshiro(1101), 20, 2)
+        U_end[1, :] .= [50.0, -30.0]            # severe endpoint outlier
+        U_zero = U_end .- mean(U_end; dims=1)   # exact zero column mean
+        ell = 5
+        last_start = size(U_zero, 1) - ell + 1  # = 16
+        shifts = _MEM_BL._mbb_position_shifts(U_zero, ell)
+        @test size(shifts) == (ell, 2)
+        # Exact bootstrap expectation over all 16 starts at every position r ∈ 1:ell
+        for r in 1:ell, j in 1:2
+            exact_e = mean(U_zero[s + r - 1, j] - shifts[r, j] for s in 1:last_start)
+            @test isapprox(exact_e, 0.0; atol=1e-12)
+        end
+        # Uncentered position r=2..5 would have huge bias -50/16 ≈ -3.125; BJT kills it!
+        @test abs(shifts[2, 1]) > 1.8
+
+        # Non-zero mean preservation: E*[X*_t] == x_bar exactly
+        U_shift = U_zero .+ [7.5 -4.2]
+        shifts_s = _MEM_BL._mbb_position_shifts(U_shift, ell)
+        for r in 1:ell, j in 1:2
+            exact_e = mean(U_shift[s + r - 1, j] - shifts_s[r, j] for s in 1:last_start)
+            @test isapprox(exact_e, mean(U_shift[:, j]); atol=1e-12)
+        end
+
+        # Pillar 4: Compact MC verification that E*[U*_t] == mean(U) across R = 2000 draws
+        # on BOTH _resample_residuals and _resample_residuals_with_z
+        R_mc = 2000
+        z_end = copy(U_zero[:, 1]) .+ 3.0
+        acc_U = zeros(20, 2)
+        acc_z = zeros(20)
+        let rng = Xoshiro(1102)
+            for _ in 1:R_mc
+                Ub, zb = _MEM_BL._resample_residuals_with_z(U_shift, z_end, :block, rng; block_length=ell)
+                acc_U .+= Ub
+                acc_z .+= zb
+            end
+        end
+        mean_U = acc_U ./ R_mc
+        mean_z = acc_z ./ R_mc
+        @test maximum(abs, mean_U[:, 1] .- 7.5) < 1.2   # uncentered bias would be > 2.5!
+        @test abs(mean_U[2, 1] - 7.5) < 0.5 * abs(shifts[2, 1])
+        @test maximum(abs, mean_U[:, 2] .- (-4.2)) < 0.9
+        @test maximum(abs, mean_z .- 3.0) < 1.2
+
+        # Pillar 2: ell=1 reduces to zero shift (i.i.d.), scale equivariance, Float32 preservation
+        @test all(iszero, _MEM_BL._mbb_position_shifts(U_shift, 1))
+        Ub1 = _MEM_BL._resample_residuals(U_shift, :block, Xoshiro(1103); block_length=ell)
+        Ub100 = _MEM_BL._resample_residuals(100.0 .* U_shift, :block, Xoshiro(1103); block_length=ell)
+        @test Ub100 ≈ 100.0 .* Ub1 rtol = 1e-11
+        # Within-block autocorrelation preserved on AR(1)
+        x_ar = dgp_arima(Xoshiro(1104); phi=[0.85], T=300).y
+        Ub_ar = vec(_MEM_BL._resample_residuals(reshape(x_ar, :, 1), :block, Xoshiro(1105); block_length=15))
+        @test cor(Ub_ar[2:end], Ub_ar[1:end-1]) > 0.6
+
+        # Float32, _resample_uz, empty matrix & error sweeps (Pillar 6)
+        U32 = Float32.(U_shift)
+        for sch in (:iid, :wild, :block)
+            R32 = _MEM_BL._resample_residuals(U32, sch, Xoshiro(1106); block_length=4)
+            @test eltype(R32) == Float32 && size(R32) == size(U32)
+            Ru, Rz = _MEM_BL._resample_uz(U_shift, U_zero, sch, Xoshiro(1106); block_length=4)
+            @test size(Ru) == size(U_shift) && size(Rz) == size(U_zero)
+        end
+        @test size(_MEM_BL._resample_residuals(zeros(0, 2), :block, Xoshiro(1107))) == (0, 2)
+        @test_throws ArgumentError _MEM_BL._resample_residuals(U_shift, :block, rng; block_length=-1)
+        @test_throws ArgumentError _MEM_BL._resample_residuals(U_shift, :bogus, rng)
+        @test_throws ArgumentError _MEM_BL._resample_residuals_with_z(U_shift, z_end[1:5], :block, rng)
+        @test_throws ArgumentError _MEM_BL._resample_residuals_with_z(U_shift, z_end, :block, rng; block_length=-2)
+        @test_throws ArgumentError _MEM_BL._resample_residuals_with_z(U_shift, z_end, :bogus, rng)
+        @test_throws ArgumentError _MEM_BL._resample_uz(U_shift, zeros(5, 2), :iid, rng)
     end
 
     # ==========================================================================

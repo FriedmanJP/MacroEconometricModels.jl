@@ -96,6 +96,7 @@ function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
     # optimize_hyperparameters and gen_dummy_obs lag `Y` once internally, so passing `Y_eff`
     # would double-lag the marginal-likelihood sample and scale the prior off a shifted sample
     # (audit F-04).
+    used_hyper = nothing
     Y_data, X_data = if prior == :minnesota
         # Default: the full Giannone-Lenza-Primiceri (2015) joint optimization over the
         # overall, sum-of-coefficients and initial-observation tightness with their Gamma
@@ -108,6 +109,7 @@ function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
         else
             optimize_hyperparameters(Y, p)
         end
+        used_hyper = h
         Y_d, X_d = gen_dummy_obs(Y, p, h)
         (vcat(Y_eff, Y_d), vcat(X, X_d))
     else
@@ -115,18 +117,19 @@ function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
     end
 
     T_data = size(Y_data, 1)
+    ν_post = T_data - k
+    ν_post >= n || throw(ArgumentError(
+        "Insufficient observations for BVAR posterior: need T_data - k >= n " *
+        "(got T_data=$T_data, k=$k, n=$n). Increase sample length or use prior=:minnesota."))
 
-    # Set up prior hyperparameters
-    # Prior: vec(B) | Σ ~ N(b₀, Σ ⊗ V₀), Σ ~ IW(ν₀, S₀)
-    # Diffuse Normal: V₀ = κ·I (large κ). Scale-invariant IW: S₀ = diag(σ̂ᵢ²) from
-    # univariate AR residual variances (same scale used by gen_dummy_obs / Minnesota),
-    # not I_n — on raw log-differences (sd ≈ 0.008) S₀ = I swamps the likelihood (#523).
-    κ = T(100.0)
-    V0_inv = (one(T) / κ) * Matrix{T}(I, k, k)
+    # Exact conjugate NIW posterior matching both:
+    # - :diffuse: flat Jeffreys prior p(B, Σ) ∝ |Σ|^{-(n+1)/2} (V₀⁻¹ = 0, S₀ = 0, ν = T_eff - k)
+    # - :minnesota: Sims-Zha / BGR / GLP dummy-observation prior already stacked in (Y_data, X_data)
+    #   with NO second NIW prior added on top, matching log_marginal_likelihood exactly (ν = T_eff + T_d - k).
+    V0_inv = zeros(T, k, k)
     B0 = zeros(T, k, n)
-    ν0 = n + 2
-    sigmas = [univariate_ar_variance(@view Y[:, i]) for i in 1:n]
-    S0 = diagm(sigmas .^ 2)
+    ν0 = -k
+    S0 = zeros(T, n, n)
 
     # Posterior parameters (conjugate update)
     XtX = X_data' * X_data
@@ -135,8 +138,9 @@ function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
     V_post = robust_inv(V_post_inv)
     V_post = T(0.5) * (V_post + V_post')  # Ensure symmetry
     B_post = V_post * (XtY + V0_inv * B0)
-    ν_post = ν0 + T_data
-    S_post = S0 + Y_data' * Y_data + B0' * V0_inv * B0 - B_post' * V_post_inv * B_post
+    E_post = Y_data - X_data * B_post
+    B_diff0 = B_post - B0
+    S_post = S0 + E_post' * E_post + B_diff0' * V0_inv * B_diff0
     S_post = T(0.5) * (S_post + S_post')  # Ensure symmetry
 
     vn = something(varnames, ["y$i" for i in 1:n])
@@ -144,8 +148,15 @@ function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
     # Effective burn-in (Gibbs defaults 0 → 200); recorded in the manifest so
     # reproduce() re-runs the exact same draw stream.
     eff_burnin = sampler == :gibbs ? (burnin == 0 ? 200 : burnin) : burnin
-    manifest = capture_manifest(; seed=seed, rng=rng, data=Y,
-        settings=Dict{String,Any}("burnin" => eff_burnin, "thin" => thin))
+    settings = Dict{String,Any}("burnin" => eff_burnin, "thin" => thin,
+                                "hyperopt" => String(hyperopt))
+    if !isnothing(hyper)
+        settings["hyper"] = Dict{String,Any}(
+            "tau" => Float64(hyper.tau), "decay" => Float64(hyper.decay),
+            "lambda" => Float64(hyper.lambda), "mu" => Float64(hyper.mu),
+            "omega" => Float64(hyper.omega))
+    end
+    manifest = capture_manifest(; seed=seed, rng=rng, data=Y, settings=settings)
 
     post = if sampler == :direct
         _sample_direct(Y, p, n, k, n_draws, B_post, V_post, ν_post, S_post, prior, vn, rng)
@@ -250,13 +261,16 @@ function _sample_gibbs(Y::Matrix{T}, p::Int, n::Int, k::Int,
         randn!(rng, Z_buf)
         B_curr = B_post + L_V * Z_buf * L_Sigma'
 
-        # Block 2: Draw Σ | B, Y via single Cholesky + triangular solve (zero robust_inv)
+        # Block 2: Draw Σ | B, Y via single Cholesky + triangular solve (zero robust_inv).
+        # Full conditional under conjugate NIW (including flat/dummy-obs ν0 = -k):
+        #   Σ | B, Y ~ IW(ν0 + T_data + k, S0 + (Y - X B)'(Y - X B) + (B - B0)' V0⁻¹ (B - B0))
         resid = Y_data - X_data * B_curr
-        S_post = S0 + resid' * resid
-        S_post = T(0.5) * (S_post + S_post')
-        ν_post = ν0 + size(Y_data, 1)
-        L_S = safe_cholesky(S_post)
-        Sigma_curr, L_Sigma = _draw_inverse_wishart_from_chol(ν_post, L_S, rng;
+        B_diff = B_curr - B0
+        S_cond = S0 + resid' * resid + B_diff' * V0_inv * B_diff
+        S_cond = T(0.5) * (S_cond + S_cond')
+        ν_cond = ν0 + size(Y_data, 1) + k
+        L_S = safe_cholesky(S_cond)
+        Sigma_curr, L_Sigma = _draw_inverse_wishart_from_chol(ν_cond, L_S, rng;
                                                               A_buf=A_iw_buf,
                                                               Z_buf=Z_iw_buf)
 
@@ -509,6 +523,8 @@ function forecast(post::BVARPosterior{T}, h::Int;
     _validate_conf_level(conf_level)
 
     n, p = post.n, post.p
+    size(post.data, 1) >= p || throw(ArgumentError(
+        "forecast(::BVARPosterior): post.data has $(size(post.data, 1)) rows, need at least p=$p observations"))
     n_use = n_draws === nothing ? post.n_draws : min(n_draws, post.n_draws)
 
     sim = Array{T,3}(undef, n_use, h, n)
@@ -568,7 +584,7 @@ function forecast(post::BVARPosterior{T}, h::Int;
     valid_idx = findall(valid_flags)
     valid = length(valid_idx)
     valid == 0 && throw(ConvergenceError(
-        "irf(::BVARPosterior): all $n_use posterior draws were non-stationary (companion max |λ| ≥ 1) — inspect BVAR stability or increase prior shrinkage.";
+        "forecast(::BVARPosterior): all $n_use posterior draws were non-stationary (companion max |λ| ≥ 1) — inspect BVAR stability or increase prior shrinkage.";
         iters=n_use))
     valid < n_use ÷ 2 && @warn "$(n_use - valid)/$n_use posterior draws non-stationary, skipped"
 
@@ -614,8 +630,19 @@ function reproduce(post::BVARPosterior)
     m = post.manifest
     m === nothing && return _no_manifest_report("BVARPosterior")
     m.seed === nothing && return _no_seed_report(m, "estimate_bvar(Y, p; seed=N)")
+    hyperopt = Symbol(get(m.settings, "hyperopt", "glp"))
+    hd = get(m.settings, "hyper", nothing)
+    hyper = if hd isa AbstractDict
+        MinnesotaHyperparameters(;
+            tau=Float64(hd["tau"]), decay=Float64(hd["decay"]),
+            lambda=Float64(hd["lambda"]), mu=Float64(hd["mu"]),
+            omega=Float64(hd["omega"]))
+    else
+        nothing
+    end
     fresh = estimate_bvar(post.data, post.p;
                           n_draws=post.n_draws, sampler=post.sampler, prior=post.prior,
+                          hyper=hyper, hyperopt=hyperopt,
                           burnin=Int(get(m.settings, "burnin", 0)),
                           thin=Int(get(m.settings, "thin", 1)),
                           varnames=post.varnames, seed=m.seed)

@@ -90,7 +90,7 @@ fm_restricted = estimate_factors(X, 2; blocks=blocks)
 """
 function estimate_factors(X::AbstractMatrix{T}, r::Int;
         standardize::Bool=true,
-        blocks::Union{Nothing, Dict{Symbol, Vector{Int}}}=nothing,
+        blocks::Union{Nothing, AbstractDict{Symbol, <:AbstractVector{Int}}}=nothing,
         varnames::Union{Nothing, Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(X, "X")
     T_obs, N = size(X)
@@ -158,21 +158,21 @@ The stored `explained_variance` retains the full-panel PC eigenvalue spectrum
 `_block_explained_variance` so block names are not mislabelled (#526).
 """
 function _estimate_restricted_em(X::AbstractMatrix{T}, r::Int,
-        blocks::Dict{Symbol, Vector{Int}}, standardize::Bool,
+        blocks::AbstractDict{Symbol, <:AbstractVector{Int}}, standardize::Bool,
         varnames::Vector{String}=String[];
         max_iter::Int=500, tol::T=T(1e-6)) where {T<:AbstractFloat}
     T_obs, N = size(X)
 
     # --- Validate blocks ---
     block_names = collect(keys(blocks))
-    block_indices = collect(values(blocks))
+    block_indices = [collect(Int, blocks[name]) for name in block_names]
 
     length(blocks) == r || throw(ArgumentError(
         "Number of blocks ($(length(blocks))) must equal number of factors r=$r"))
 
     # Check for overlapping indices
     all_idx = Int[]
-    for (name, idx) in blocks
+    for (name, idx) in zip(block_names, block_indices)
         for i in idx
             i in all_idx && throw(ArgumentError(
                 "Variable index $i appears in multiple blocks"))
@@ -181,7 +181,7 @@ function _estimate_restricted_em(X::AbstractMatrix{T}, r::Int,
     end
 
     # Check index range and minimum block size
-    for (name, idx) in blocks
+    for (name, idx) in zip(block_names, block_indices)
         length(idx) < 2 && throw(ArgumentError(
             "Block :$name has $(length(idx)) variable(s); minimum is 2"))
         for i in idx
@@ -195,8 +195,7 @@ function _estimate_restricted_em(X::AbstractMatrix{T}, r::Int,
 
     # --- Build restriction mask R (N × r): 1 where loading is allowed, 0 otherwise ---
     R = zeros(T, N, r)
-    for (f, name) in enumerate(block_names)
-        idx = blocks[name]
+    for (f, idx) in enumerate(block_indices)
         for i in idx
             R[i, f] = one(T)
         end
@@ -204,22 +203,25 @@ function _estimate_restricted_em(X::AbstractMatrix{T}, r::Int,
 
     # --- Initialize Λ via block-wise PCA ---
     Λ = zeros(T, N, r)
-    for (f, name) in enumerate(block_names)
-        idx = blocks[name]
+    for (f, idx) in enumerate(block_indices)
         X_block = X_proc[:, idx]
         Σ_block = (X_block'X_block) / T_obs
         eig_block = eigen(Symmetric(Σ_block))
         # First eigenvector (largest eigenvalue)
         max_idx = argmax(eig_block.values)
         v1 = eig_block.vectors[:, max_idx]
-        scale = sqrt(eig_block.values[max_idx])
+        scale = sqrt(max(eig_block.values[max_idx], eps(T)))
         for (row, i) in enumerate(idx)
             Λ[i, f] = v1[row] * scale
         end
     end
 
-    # --- EM iteration ---
+    # Precompute active factor indices per variable for exact constrained row-wise OLS
+    active_per_var = [findall(!iszero, @view(R[i, :])) for i in 1:N]
+
+    # --- Constrained alternating least squares (exact blockwise OLS M-step) ---
     factors = zeros(T, T_obs, r)
+    Λ_new = zeros(T, N, r)
     for iter in 1:max_iter
         # E-step: compute factors given loadings
         # F = X_proc * Λ * inv(Λ'Λ)
@@ -227,14 +229,24 @@ function _estimate_restricted_em(X::AbstractMatrix{T}, r::Int,
         ΛtΛ_inv = Matrix{T}(robust_inv(ΛtΛ))
         factors .= X_proc * Λ * ΛtΛ_inv
 
-        # M-step: update loadings, respecting block restrictions
-        # Λ_new = (F'F)⁻¹ * F'X_proc  (transposed: each column = factor loadings)
-        FtF = factors' * factors
-        FtF_inv = Matrix{T}(robust_inv(FtF))
-        Λ_new = (FtF_inv * (factors' * X_proc))'  # N × r
-
-        # Apply restriction mask
-        Λ_new .*= R
+        # M-step: solve exact constrained OLS per variable over its active factors only
+        # (avoids omitted-variable bias from masking unconstrained multivariate OLS)
+        fill!(Λ_new, zero(T))
+        @inbounds for i in 1:N
+            act = active_per_var[i]
+            isempty(act) && continue
+            xi = @view X_proc[:, i]
+            if length(act) == 1
+                f_idx = act[1]
+                fi = @view factors[:, f_idx]
+                denom = dot(fi, fi)
+                Λ_new[i, f_idx] = denom > eps(T) ? dot(fi, xi) / denom : zero(T)
+            else
+                F_act = @view factors[:, act]
+                FtF_act = F_act' * F_act
+                Λ_new[i, act] = Matrix{T}(robust_inv(FtF_act)) * (F_act' * xi)
+            end
+        end
 
         # Check convergence
         max_change = maximum(abs.(Λ_new .- Λ))
@@ -403,15 +415,21 @@ function select_factors(X::AbstractMatrix{T}, max_factors::Int;
     isempty(kwargs) || throw(ArgumentError(
         "select_factors(method=:bai_ng) does not accept extra keyword arguments: $(collect(keys(kwargs)))"))
     T_obs, N = size(X)
-    1 <= max_factors <= min(T_obs, N) || throw(ArgumentError("max_factors must be in [1, min(T,N)]"))
+    eff_rank = min(standardize ? T_obs - 1 : T_obs, N)
+    max_allowed = eff_rank - 1
+    (1 <= max_factors <= max_allowed) || throw(ArgumentError(
+        "max_factors must be in [1, min(T, N) - 1] (effective max $max_allowed), got $max_factors"))
 
     IC1, IC2, IC3 = Vector{T}(undef, max_factors), Vector{T}(undef, max_factors), Vector{T}(undef, max_factors)
     NT, minNT = N * T_obs, min(N, T_obs)
+    X_ref = standardize ? _standardize(X) : X
+    V_0 = sum(abs2, X_ref) / NT
+    V_floor = max(T(1e-24) * V_0, floatmin(T))
 
     for r in 1:max_factors
         resid = residuals(estimate_factors(X, r; standardize))
-        V_r = sum(resid .^ 2) / NT
-        logV = log(V_r)
+        V_r = sum(abs2, resid) / NT
+        logV = log(max(V_r, V_floor))
         pen_base = r * (N + T_obs) / NT
 
         IC1[r] = logV + pen_base * log(NT / (N + T_obs))
@@ -483,8 +501,9 @@ function forecast(m::FactorModel{T}, h::Int; p::Int=1, ci_method::Symbol=:theore
     F = m.factors
     Lambda = m.loadings
 
-    # Fit VAR(p) on extracted factors
+    # Fit VAR(p) on extracted factors (preserving intercept when unstandardized / non-zero-mean)
     var_model = estimate_var(F, p)
+    c_var = m.standardized ? zeros(T, r) : Vector{T}(var_model.B[1, :])
     A = [Matrix{T}(var_model.B[(2+(lag-1)*r):(1+lag*r), :]') for lag in 1:p]
     Sigma_eta = var_model.Sigma
 
@@ -500,7 +519,10 @@ function forecast(m::FactorModel{T}, h::Int; p::Int=1, ci_method::Symbol=:theore
     F_fc = zeros(T, h, r)
     X_fc = zeros(T, h, N)
     for step in 1:h
-        F_h = sum(A[lag] * (step - lag >= 1 ? F_fc[step - lag, :] : F_last[lag - step + 1]) for lag in 1:p)
+        F_h = copy(c_var)
+        for lag in 1:p
+            F_h .+= A[lag] * (step - lag >= 1 ? F_fc[step - lag, :] : F_last[lag - step + 1])
+        end
         F_fc[step, :] = F_h
         X_fc[step, :] = Lambda * F_h
     end
@@ -538,7 +560,7 @@ function forecast(m::FactorModel{T}, h::Int; p::Int=1, ci_method::Symbol=:theore
     # Bootstrap
     factor_resids = var_model.U
     f_lo, f_hi, o_lo, o_hi, f_se, o_se = _factor_forecast_bootstrap(
-        F_last, A, factor_resids, Sigma_e, Lambda, h, r, p, n_boot, conf_T, rng)
+        F_last, A, factor_resids, Sigma_e, Lambda, h, r, p, n_boot, conf_T, rng; c=c_var)
 
     if m.standardized
         _unstandardize_factor_forecast!(X_fc, o_lo, o_hi, o_se, m.X)

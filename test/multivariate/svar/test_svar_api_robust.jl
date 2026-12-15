@@ -376,18 +376,35 @@ end
                                         compute_weights=true, rng=rng)
         @test res.single_prior_lower ≈ arias.irf_quantiles[:, :, :, 1]
         @test res.single_prior_upper ≈ arias.irf_quantiles[:, :, :, end]
-        w = arias.weights
+        # Giacomini–Kitagawa (2021) Theorem 1: for EVERY conditional prior π(Q | φ) ∈ P_GK
+        # (including conditional Haar, which assigns marginal weight 1/n_nonempty to each
+        # non-empty reduced-form draw φ_s rather than tilting φ by acceptance rate α_s),
+        # the robust credible region [cl, cu] covers at least `res.level` posterior mass.
+        w_raw = arias.weights
         n_acc = size(arias.irf_draws, 1)
+        counts_s = [round(Int, a * nrot) for a in arias.acceptance_rates]
+        @test sum(counts_s) == n_acc
+        n_ok_s = count(>(0), counts_s)
+        w_gk = zeros(eltype(w_raw), n_acc)
+        pos = 1
+        for c in counts_s
+            c == 0 && continue
+            rng_s = pos:(pos + c - 1)
+            sw = sum(@view w_raw[rng_s])
+            w_gk[rng_s] .= (@view w_raw[rng_s]) ./ (sw * n_ok_s)
+            pos += c
+        end
+        @test sum(w_gk) ≈ 1.0 atol = 1e-12
         H, n, _ = size(res.robust_lower)
         for h in 1:H, i in 1:n, j in 1:n
             cl = res.robust_lower[h, i, j]
             cu = res.robust_upper[h, i, j]
             (isfinite(cl) && isfinite(cu)) || continue
-            mass = zero(eltype(w))
+            mass = zero(eltype(w_gk))
             for s in 1:n_acc
                 η = arias.irf_draws[s, h, i, j]
                 if cl - 1e-10 <= η <= cu + 1e-10
-                    mass += w[s]
+                    mass += w_gk[s]
                 end
             end
             @test mass >= res.level - 1e-12
@@ -482,6 +499,60 @@ end
         @test all(lo_d .<= hi_d)
         @test all(lo_o .<= lo_d .+ 0.15)
         @test all(hi_o .>= hi_d .- 0.15)
+    end
+
+    @testset "MV2-C04 narrative restrictions enforced under solver=:optimize" begin
+        rng = Xoshiro(7479)
+        T_obs = 120
+        B0_n = [1.0 0.0; 0.4 1.0]
+        E_n = randn(rng, T_obs, 2)
+        E_n[30, :] = [4.0, 0.05]
+        E_n[60, :] = [3.5, -0.05]
+        Y_n = zeros(T_obs, 2)
+        for t in 2:T_obs
+            Y_n[t, :] = 0.35 .* Y_n[t - 1, :] .+ B0_n * E_n[t, :]
+        end
+        m_n = estimate_var(Y_n, 1)
+        dates = [29, 59]
+
+        r_sign = SVARRestrictions(2; signs=[sign_restriction(1, 1, :positive)])
+        r_shock = SVARRestrictions(2; signs=[
+            sign_restriction(1, 1, :positive),
+            narrative_shock_restriction(1, dates, :positive),
+        ])
+        r_contrib = SVARRestrictions(2; signs=[
+            sign_restriction(1, 1, :positive),
+            narrative_contribution_restriction(1, 1, dates[1]:dates[1]),
+        ])
+
+        lo_s, hi_s = identified_set_bounds(m_n, r_sign, 2; solver=:optimize)
+        lo_sh, hi_sh = identified_set_bounds(m_n, r_shock, 2; solver=:optimize)
+        lo_c, hi_c = identified_set_bounds(m_n, r_contrib, 2; solver=:optimize,
+                                           n_rotations=40, n_starts=4, rng=Xoshiro(7480))
+
+        # Narrative shock restriction strictly shrinks identified set under :optimize
+        @test all((hi_sh .- lo_sh) .<= (hi_s .- lo_s) .+ 1e-6)
+        @test any((hi_sh .- lo_sh) .< (hi_s .- lo_s) .- 1e-3)
+        # Narrative contribution restriction also strictly shrinks set under :optimize
+        @test all(lo_c .<= hi_c .+ 1e-8)
+        @test all((hi_c .- lo_c) .<= (hi_s .- lo_s) .+ 1e-3)
+        @test any((hi_c .- lo_c) .< (hi_s .- lo_s) .- 1e-3)
+
+        # Contradictory narrative shock restriction throws IdentificationError under :optimize
+        r_contra = SVARRestrictions(2; signs=[
+            sign_restriction(1, 1, :positive),
+            narrative_shock_restriction(1, [29], :positive),
+            narrative_shock_restriction(1, [29], :negative),
+        ])
+        @test_throws IdentificationError identified_set_bounds(m_n, r_contra, 1; solver=:optimize)
+
+        # M-07: scale-invariant informativeness
+        sl1 = zeros(2, 2, 2); su1 = fill(0.5, 2, 2, 2)
+        rl1 = zeros(2, 2, 2); ru1 = fill(1.0, 2, 2, 2)
+        inf1 = MEM._gk_informativeness(sl1, su1, rl1, ru1)
+        inf10 = MEM._gk_informativeness(10 .* sl1, 10 .* su1, 10 .* rl1, 10 .* ru1)
+        @test isapprox(inf1, 0.5; atol=1e-12)
+        @test isapprox(inf1, inf10; atol=1e-12)
     end
 end
 

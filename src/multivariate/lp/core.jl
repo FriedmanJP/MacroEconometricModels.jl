@@ -77,44 +77,161 @@ function build_response_matrix(Y::AbstractMatrix{T}, h::Int, t_start::Int, t_end
     Y_h
 end
 
+_cov_estimator_symbol(::NeweyWestEstimator) = :newey_west
+_cov_estimator_symbol(::DriscollKraayEstimator) = :driscoll_kraay
+_cov_estimator_symbol(::WhiteEstimator) = :white
+_cov_estimator_symbol(::AbstractCovarianceEstimator) = :robust
+
+"""
+    _lp_control_vars(model::LPModel) -> Vector{Int}
+
+Infer which columns of `model.Y` entered the lagged control block of `model`.
+Standard LP lags all columns `1:n`; exogenous-shock LP (e.g. `StructuralLP`,
+`estimate_lp_cholesky`) lags only `model.response_vars` to avoid collinearity with
+lagged structural shocks.
+"""
+function _lp_control_vars(model::LPModel)
+    n = size(model.Y, 2)
+    k = size(model.B[1], 1)
+    if model.lags > 0 && k == 2 + length(model.response_vars) * model.lags && length(model.response_vars) < n
+        return model.response_vars
+    end
+    return collect(1:n)
+end
+
+"""
+    _lp_block_wild_resample(U_h::AbstractMatrix{T}, h::Int, block_length::Int,
+                            wild_dist::Symbol, rng::AbstractRNG) -> Matrix{T}
+
+Dependent (block) wild bootstrap resampler for horizon-`h` Local Projection residuals
+(Shao 2010; Brüggemann, Jentsch & Trenkler 2016). Shares one wild multiplier across each
+contiguous block of length `max(block_length, h + 1)` so `MA(h)` serial correlation of
+overlapping LP residuals is preserved under conditional heteroskedasticity.
+"""
+function _lp_block_wild_resample(U_h::AbstractMatrix{T}, h::Int, block_length::Int,
+                                 wild_dist::Symbol, rng::AbstractRNG) where {T<:AbstractFloat}
+    T_eff, nr = size(U_h)
+    T_eff == 0 && return copy(U_h)
+    ell = block_length > 0 ? min(block_length, T_eff) :
+          clamp(max(_default_block_length(T_eff), h + 1), 1, T_eff)
+    n_blocks = cld(T_eff, ell)
+    w_blocks = _wild_weights(rng, n_blocks, wild_dist, T)
+    U_star = Matrix{T}(undef, T_eff, nr)
+    @inbounds for t in 1:T_eff
+        w_t = w_blocks[fld(t - 1, ell) + 1]
+        for j in 1:nr
+            U_star[t, j] = w_t * U_h[t, j]
+        end
+    end
+    return U_star
+end
+
+"""
+    _cumulative_lp_se(irf::LPImpulseResponse{T}) -> Matrix{T}
+
+Compute cumulative LP IRF standard errors `SE(Σ_{s=0}^h β̂_s)` using the stored full
+cross-horizon covariance `_cross_cov` when available, falling back to diagonal accumulation
+only when cross-horizon covariance was not populated.
+"""
+function _cumulative_lp_se(irf::LPImpulseResponse{T}) where {T<:AbstractFloat}
+    Hp1, nr = size(irf.se)
+    if irf._cross_cov === nothing
+        return sqrt.(cumsum(irf.se .^ 2, dims=1))
+    end
+    cum_se = Matrix{T}(undef, Hp1, nr)
+    @inbounds for j in 1:nr
+        S = irf._cross_cov[j]
+        acc = zero(T)
+        for h in 1:Hp1
+            # Incremental block sum: sum_{a=1:h, b=1:h} S[a,b] = prev + S[h,h] + 2*sum_{a=1:h-1} S[a,h]
+            acc += S[h, h]
+            for a in 1:(h - 1)
+                acc += S[a, h] + S[h, a]
+            end
+            cum_se[h, j] = sqrt(max(acc, zero(T)))
+        end
+    end
+    return cum_se
+end
+
 """
     build_control_columns!(X_h::AbstractMatrix{T}, Y::AbstractMatrix{T},
-                           t_start::Int, t_end::Int, lags::Int, start_col::Int) where T
+                           t_start::Int, t_end::Int, lags::Int, start_col::Int;
+                           control_vars::Vector{Int}=collect(1:size(Y, 2))) where T
 
-Fill control (lagged Y) columns into regressor matrix X_h.
+Fill control (lagged Y) columns into regressor matrix X_h for the specified `control_vars`.
 Returns the next available column index.
 """
 function build_control_columns!(X_h::AbstractMatrix{T}, Y::AbstractMatrix{T},
-                                 t_start::Int, t_end::Int, lags::Int, start_col::Int) where {T<:AbstractFloat}
-    n = size(Y, 2)
-    col = start_col
+                                 t_start::Int, t_end::Int, lags::Int, start_col::Int;
+                                 control_vars::Vector{Int}=collect(1:size(Y, 2))) where {T<:AbstractFloat}
+    n_ctrl = length(control_vars)
     @inbounds for (i, t) in enumerate(t_start:t_end)
         col_local = start_col
         for lag in 1:lags
-            for var in 1:n
+            for var in control_vars
                 X_h[i, col_local] = Y[t - lag, var]
                 col_local += 1
             end
         end
     end
-    start_col + n * lags
+    start_col + n_ctrl * lags
+end
+
+"""
+    _equilibrated_gram_inv(XtX::AbstractMatrix{T}; silent::Bool=false) -> Matrix{T}
+
+Invert a symmetric positive-(semi)definite Gram matrix `X'X` using diagonal column-norm
+equilibration `S = diag(1 / √diag(X'X))`: `inv(X'X) = S * robust_inv(S * X'X * S) * S`.
+
+Eliminates artificial ill-conditioning when regressor columns live on widely different scales
+(e.g. a unit intercept alongside series rescaled by `100×` or `10⁶×`), preserving exact scale
+equivariance while still catching true multicollinearity via `robust_inv`.
+"""
+function _equilibrated_gram_inv(XtX::AbstractMatrix{T}; silent::Bool=false) where {T<:AbstractFloat}
+    k = size(XtX, 1)
+    k == 0 && return Matrix{T}(undef, 0, 0)
+    s = Vector{T}(undef, k)
+    @inbounds for j in 1:k
+        d = sqrt(max(XtX[j, j], zero(T)))
+        s[j] = d > zero(T) ? inv(d) : one(T)
+    end
+    S = Diagonal(s)
+    G_eq = S * XtX * S
+    G_eq = (G_eq + G_eq') / 2
+    V = S * robust_inv(G_eq; silent=silent) * S
+    (V + V') / 2
+end
+
+"""Column-equilibrate design matrix `X` to unit L2 column norms, returning `(X_eq, s)` with `X_eq = X * Diagonal(s)`."""
+function _equilibrated_design(X::AbstractMatrix{T}) where {T<:AbstractFloat}
+    k = size(X, 2)
+    s = Vector{T}(undef, k)
+    @inbounds for j in 1:k
+        d = norm(@view X[:, j])
+        s[j] = d > zero(T) ? inv(d) : one(T)
+    end
+    return X .* s', s
 end
 
 """
     compute_block_robust_vcov(X::AbstractMatrix{T}, U::AbstractMatrix{T},
                               cov_estimator::AbstractCovarianceEstimator) where T
 
-Compute block-diagonal robust covariance for multi-equation system.
+Compute block-diagonal robust covariance for multi-equation system with column-norm
+equilibration for exact scale equivariance.
 """
 function compute_block_robust_vcov(X::AbstractMatrix{T}, U::AbstractMatrix{T},
                                     cov_estimator::AbstractCovarianceEstimator) where {T<:AbstractFloat}
     n_eq = size(U, 2)
     k = size(X, 2)
+    X_eq, s = _equilibrated_design(X)
     V = zeros(T, k * n_eq, k * n_eq)
     @inbounds for eq in 1:n_eq
-        V_eq = robust_vcov(X, @view(U[:, eq]), cov_estimator)
+        V_eq = robust_vcov(X_eq, @view(U[:, eq]), cov_estimator)
+        V_sc = (s .* V_eq) .* s'
         idx = ((eq-1)*k + 1):(eq*k)
-        V[idx, idx] .= V_eq
+        V[idx, idx] .= (V_sc + V_sc') / 2
     end
     V
 end
@@ -136,15 +253,17 @@ function _lp_robust_vcov(X_h::AbstractMatrix{T}, U_h::AbstractMatrix{T},
                           cov_estimator::NeweyWestEstimator, h::Int) where {T}
     if cov_estimator.bandwidth == 0 && h > 0
         n_eq, k = size(U_h, 2), size(X_h, 2)
+        X_eq, s = _equilibrated_design(X_h)
         V = zeros(T, k * n_eq, k * n_eq)
         for eq in 1:n_eq
             resid_eq = @view(U_h[:, eq])
             auto_bw = optimal_bandwidth_andrews(resid_eq)
             effective_bw = max(auto_bw, h + 1)
-            V_eq = newey_west(X_h, resid_eq; bandwidth=effective_bw,
+            V_eq = newey_west(X_eq, resid_eq; bandwidth=effective_bw,
                              kernel=cov_estimator.kernel, prewhiten=cov_estimator.prewhiten)
+            V_sc = (s .* V_eq) .* s'
             idx = ((eq-1)*k + 1):(eq*k)
-            V[idx, idx] .= V_eq
+            V[idx, idx] .= (V_sc + V_sc') / 2
         end
         return V
     end
@@ -181,7 +300,7 @@ function extract_shock_irf(B::Vector{Matrix{T}}, vcov::Vector{Matrix{T}},
         for (j, _) in enumerate(response_vars)
             values[h + 1, j] = B_h[shock_coef_idx, j]
             var_idx = (j - 1) * k + shock_coef_idx
-            se[h + 1, j] = sqrt(V_h[var_idx, var_idx])
+            se[h + 1, j] = sqrt(max(V_h[var_idx, var_idx], zero(T)))
         end
     end
 
@@ -201,30 +320,32 @@ end
 
 """
     construct_lp_matrices(Y::AbstractMatrix{T}, shock_var::Int, h::Int, lags::Int;
-                          response_vars::Vector{Int}=collect(1:size(Y,2))) where T
+                          response_vars::Vector{Int}=collect(1:size(Y,2)),
+                          control_vars::Vector{Int}=collect(1:size(Y,2))) where T
 
 Construct regressor and response matrices for LP regression at horizon h.
 
 Returns: (Y_h, X_h, valid_idx)
 """
 function construct_lp_matrices(Y::AbstractMatrix{T}, shock_var::Int, h::Int, lags::Int;
-                                response_vars::Vector{Int}=collect(1:size(Y, 2))) where {T<:AbstractFloat}
-    T_obs, n = size(Y)
+                                response_vars::Vector{Int}=collect(1:size(Y, 2)),
+                                control_vars::Vector{Int}=collect(1:size(Y, 2))) where {T<:AbstractFloat}
+    T_obs, _ = size(Y)
     t_start, t_end = compute_horizon_bounds(T_obs, h, lags)
     T_eff = t_end - t_start + 1
 
     # Response matrix
     Y_h = build_response_matrix(Y, h, t_start, t_end, response_vars)
 
-    # Regressor matrix: [1, shock_t, y_{t-1}, ..., y_{t-lags}]
-    k = 2 + n * lags
+    # Regressor matrix: [1, shock_t, y_{t-1, ctrl}, ..., y_{t-lags, ctrl}]
+    k = 2 + length(control_vars) * lags
     X_h = Matrix{T}(undef, T_eff, k)
 
     @inbounds for (i, t) in enumerate(t_start:t_end)
         X_h[i, 1] = one(T)
         X_h[i, 2] = Y[t, shock_var]
     end
-    build_control_columns!(X_h, Y, t_start, t_end, lags, 3)
+    build_control_columns!(X_h, Y, t_start, t_end, lags, 3; control_vars=control_vars)
 
     valid_idx = collect(t_start:t_end)
     (Y_h, X_h, valid_idx)
@@ -254,6 +375,7 @@ The LP regression for horizon ``h`` is
 # Keyword Arguments
 - `lags::Int=4`: Number of control lags included in each horizon regression.
 - `response_vars::Vector{Int}=collect(1:size(Y, 2))`: Column indices of response variables.
+- `control_vars::Vector{Int}=collect(1:size(Y, 2))`: Column indices of variables lagged as controls in each horizon regression.
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
 - `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence level (default `0.68`).
@@ -264,6 +386,7 @@ The LP regression for horizon ``h`` is
 """
 function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
                      lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
+                     control_vars::Vector{Int}=collect(1:size(Y, 2)),
                      cov_type::Symbol=:newey_west, bandwidth::Int=0,
                      conf_level::Real=DEFAULT_CI_MACRO,
                      varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
@@ -276,11 +399,13 @@ function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
         "estimate_lp: shock_var=$shock_var is out of bounds for $n variables — choose an index in 1:$n."))
     all(1 .<= response_vars .<= n) || throw(ArgumentError(
         "estimate_lp: response_vars=$response_vars contains indices outside 1:$n — pass variable indices within 1:$n."))
+    all(1 .<= control_vars .<= n) || throw(ArgumentError(
+        "estimate_lp: control_vars=$control_vars contains indices outside 1:$n — pass variable indices within 1:$n."))
     lags >= 0 || throw(ArgumentError(
         "estimate_lp: lags must be non-negative, got lags=$lags — set lags ≥ 0."))
     if T_obs <= lags + horizon + 1
         T_eff_H = T_obs - lags - horizon
-        n_params_H = 2 + n * lags
+        n_params_H = 2 + length(control_vars) * lags
         throw(SpecificationError(
             "estimate_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with lags=$lags, n_params=$n_params_H) — need T_obs > $(lags + horizon + 1); reduce horizon/lags or supply more observations.";
             context="estimate_lp"))
@@ -307,7 +432,8 @@ function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
 
     for h in 0:horizon
         Y_h, X_h, valid_idx = construct_lp_matrices(Y, shock_var, h, lags;
-                                                     response_vars=response_vars)
+                                                     response_vars=response_vars,
+                                                     control_vars=control_vars)
         T_eff[h + 1] = length(valid_idx)
 
         if h == 0
@@ -318,8 +444,8 @@ function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
             mul!(XtX, x_last, x_last', -one(T), one(T))   # XtX -= x_last x_last'
         end
 
-        # OLS: B_h = (X'X)^{-1} X'Y
-        XtX_inv = robust_inv(XtX)
+        # OLS: B_h = (X'X)^{-1} X'Y (equilibrated for exact scale equivariance)
+        XtX_inv = _equilibrated_gram_inv(XtX)
         B_h = XtX_inv * (X_h' * Y_h)
         U_h = Y_h - X_h * B_h
 
@@ -401,10 +527,12 @@ function estimate_lp_cholesky(Y::AbstractMatrix{T}, horizon::Int;
         "estimate_lp_cholesky: VAR shock row count ($(size(eps, 1))) must equal effective Y row count ($(size(Y_eff, 1))) for lags=$lags."))
 
     models = Vector{LPModel{T}}(undef, n)
+    resp_cols = collect(2:(n+1))
     for shock in 1:n
         Y_aug = hcat(eps[:, shock], Y_eff)
         models[shock] = estimate_lp(Y_aug, 1, horizon; lags=lags,
-                                     response_vars=collect(2:(n+1)),
+                                     response_vars=resp_cols,
+                                     control_vars=resp_cols,
                                      cov_type=cov_type, kwargs...)
     end
     models
@@ -486,17 +614,23 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
                                 rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     _validate_conf_level(conf_level)
+    _validate_data(Y, "Y")
     ci_method in (:analytical, :bootstrap, :none) || throw(ArgumentError(
         "ci_method must be :analytical, :bootstrap, or :none, got :$ci_method"))
     T_obs, n = size(Y)
     p = isnothing(var_lags) ? lags : var_lags
 
     validate_positive(horizon, "horizon")
-    if T_obs <= p + horizon + 1
-        T_eff_H = T_obs - p - horizon
-        n_params_H = 2 + n * lags
+    lags >= 0 || throw(ArgumentError(
+        "estimate_structural_lp: lags must be non-negative, got lags=$lags — set lags ≥ 0."))
+    validate_positive(p, "var_lags")
+    T_eff_H = T_obs - p - lags - horizon
+    n_params_H = 2 + n * lags
+    n_var_params = 1 + n * p
+    if T_obs - p <= n_var_params || T_eff_H <= n_params_H
+        min_obs = max(p + n_var_params + 1, p + lags + horizon + n_params_H + 1)
         throw(SpecificationError(
-            "estimate_structural_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with var_lags=$p, lags=$lags, n_params=$n_params_H) — need T_obs > $(p + horizon + 1); reduce horizon/lags or supply more observations.";
+            "estimate_structural_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with var_lags=$p, lags=$lags, n_params=$n_params_H) — need T_obs >= $min_obs; reduce horizon/lags or supply more observations.";
             context="estimate_structural_lp"))
     end
 
@@ -511,7 +645,9 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
     # Step 3: Compute structural shocks
     eps = structural_shocks(var_model, Q)
 
-    # Step 4: Run LP for each shock
+    # Step 4: Run LP for each shock using only lagged Y_eff as controls (Plagborg-Møller &
+    # Wolf 2021). Lagging eps alongside Y_eff creates exact rank-deficiency (cond ≈ 1e17)
+    # whenever lags > var_lags because eps_{t-1} is a linear combination of 1, Y_{t-1..t-p-1}.
     Y_eff = Y[(p+1):end, :]
     size(eps, 1) == size(Y_eff, 1) || throw(DimensionMismatch(
         "estimate_structural_lp: structural shock row count ($(size(eps, 1))) must equal effective Y row count ($(size(Y_eff, 1))) for var_lags=$p."))
@@ -527,6 +663,7 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
         aug_varnames = vcat([shock_label], orig_varnames)
         lp_models_raw[shock] = estimate_lp(Y_aug, 1, horizon; lags=lags,
                                             response_vars=response_vars_aug,
+                                            control_vars=response_vars_aug,
                                             cov_type=cov_type, conf_level=conf_level,
                                             varnames=aug_varnames)
     end
@@ -534,7 +671,8 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
     ET = eltype(lp_models_raw[1].Y)
     lp_models = Vector{LPModel{ET}}(lp_models_raw)
 
-    # Step 5: Build 3D IRF array, SE array, and analytical CIs
+    # Step 5: Build 3D IRF array, SE array, and analytical CIs covering h = 0, ..., H
+    # (size (H + 1) × n × n; row 1 is impact h = 0 matching B0 and VAR ImpulseResponse).
     irfs, se_arr, ci_lower, ci_upper = _build_structural_lp_arrays(
         lp_models, n, horizon, ET; conf_level=conf_level)
     ci_sym = :analytical
@@ -544,21 +682,22 @@ function estimate_structural_lp(Y::AbstractMatrix{T}, horizon::Int;
     n_req = 0
     n_fail = 0
     if ci_method === :none
-        ci_lower = zeros(ET, horizon, n, n)
-        ci_upper = zeros(ET, horizon, n, n)
+        ci_lower = zeros(ET, horizon + 1, n, n)
+        ci_upper = zeros(ET, horizon + 1, n, n)
         ci_sym = :none
     elseif ci_method === :bootstrap
-        ci_lower, ci_upper, n_fail = _structural_lp_bootstrap(Matrix{ET}(Y), var_model, horizon, n, p, method,
-                                                       lags, cov_type, n_boot, ET(conf_level),
-                                                       check_func, narrative_check, max_draws;
-                                                       transition_var=transition_var,
-                                                       regime_indicator=regime_indicator, rng=rng)
+        ci_lower, ci_upper, se_arr, n_fail = _structural_lp_bootstrap(
+            Matrix{ET}(Y), var_model, Matrix{ET}(Q), horizon, n, p, method,
+            lags, cov_type, n_boot, ET(conf_level),
+            check_func, narrative_check, max_draws;
+            transition_var=transition_var,
+            regime_indicator=regime_indicator, rng=rng)
         n_req = n_boot
         ci_sym = :bootstrap
     end
 
     snames = isnothing(shock_names) ? var_model.varnames : shock_names
-    irf_result = ImpulseResponse{ET}(irfs, ci_lower, ci_upper, horizon,
+    irf_result = ImpulseResponse{ET}(irfs, ci_lower, ci_upper, horizon + 1,
                                       var_model.varnames, snames, ci_sym)
 
     result = StructuralLP{ET}(irf_result, Matrix{ET}(eps), var_model, Matrix{ET}(Q), method,
@@ -572,34 +711,36 @@ end
 estimate_structural_lp(Y::AbstractMatrix, horizon::Int; kwargs...) =
     estimate_structural_lp(Float64.(Y), horizon; kwargs...)
 
-"""Extract 3D IRF, SE, and analytical CI arrays from per-shock LP models."""
+"""Extract 3D IRF, SE, and analytical CI arrays from per-shock LP models (h = 0, ..., H)."""
 function _build_structural_lp_arrays(lp_models::Vector{LPModel{T}}, n::Int,
                                       horizon::Int, ::Type{T};
                                       conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
-    irfs = zeros(T, horizon, n, n)
-    se_arr = zeros(T, horizon, n, n)
-    ci_lower = zeros(T, horizon, n, n)
-    ci_upper = zeros(T, horizon, n, n)
+    n_h = horizon + 1
+    irfs = zeros(T, n_h, n, n)
+    se_arr = zeros(T, n_h, n, n)
+    ci_lower = zeros(T, n_h, n, n)
+    ci_upper = zeros(T, n_h, n, n)
 
     for shock in 1:n
         irf_data = extract_shock_irf(lp_models[shock].B, lp_models[shock].vcov,
                                       lp_models[shock].response_vars, 2;
                                       conf_level=conf_level)
-        # extract_shock_irf returns (H+1) rows (h=0,...,H); IRF array uses h=1,...,H
-        for h in 1:horizon
+        # Preserve h = 0 (impact B0) at row 1 through h = horizon at row horizon + 1
+        for h in 0:horizon
             for resp in 1:n
-                irfs[h, resp, shock] = irf_data.values[h+1, resp]
-                se_arr[h, resp, shock] = irf_data.se[h+1, resp]
-                ci_lower[h, resp, shock] = irf_data.ci_lower[h+1, resp]
-                ci_upper[h, resp, shock] = irf_data.ci_upper[h+1, resp]
+                irfs[h + 1, resp, shock] = irf_data.values[h + 1, resp]
+                se_arr[h + 1, resp, shock] = irf_data.se[h + 1, resp]
+                ci_lower[h + 1, resp, shock] = irf_data.ci_lower[h + 1, resp]
+                ci_upper[h + 1, resp, shock] = irf_data.ci_upper[h + 1, resp]
             end
         end
     end
     irfs, se_arr, ci_lower, ci_upper
 end
 
-"""VAR residual sieve/wild bootstrap for structural LP confidence intervals."""
+"""VAR residual sieve/wild bootstrap for structural LP confidence intervals and SEs."""
 function _structural_lp_bootstrap(Y::AbstractMatrix{T}, var_model::VARModel,
+                                   Q_ref::AbstractMatrix{T},
                                    horizon::Int, n::Int, p::Int,
                                    method::Symbol, lags::Int, cov_type::Symbol,
                                    reps::Int, conf_level::T,
@@ -609,7 +750,8 @@ function _structural_lp_bootstrap(Y::AbstractMatrix{T}, var_model::VARModel,
                                    regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing,
                                    rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     T_obs = size(Y, 1)
-    sim_irfs = zeros(T, reps, horizon, n, n)
+    n_h = horizon + 1
+    sim_irfs = zeros(T, reps, n_h, n, n)
     ok = fill(false, reps)
 
     Y_init = Matrix{T}(@view Y[1:p, :])
@@ -617,6 +759,8 @@ function _structural_lp_bootstrap(Y::AbstractMatrix{T}, var_model::VARModel,
     U_cent = Matrix{T}(var_model.residuals .- mean(var_model.residuals; dims=1))
     T_eff = size(U_cent, 1)
     use_wild = method in (:markov_switching, :garch, :smooth_transition, :external_volatility)
+    P_ref = _should_match_columns(method) ? Matrix{T}(safe_cholesky(var_model.Sigma) * Q_ref) : nothing
+    resp_cols = collect(2:(n + 1))
 
     # Pre-seed one Xoshiro per replication so bootstrap CIs are reproducible and
     # thread-count invariant: each fixed r-slot draws only on its own local_rng, threaded
@@ -647,16 +791,19 @@ function _structural_lp_bootstrap(Y::AbstractMatrix{T}, var_model::VARModel,
                 Q_r = compute_Q(var_m, method; horizon=horizon, check_func=check_func,
                                 narrative_check=narrative_check, max_draws=max_draws,
                                 transition_var=transition_var, regime_indicator=regime_indicator, rng=local_rng)
+                Q_r, _ = _maybe_match_Q(Q_r, var_m, P_ref)
                 eps_r = structural_shocks(var_m, Q_r)
 
                 Y_eff_r = @view Y_boot[(p+1):end, :]
                 for shock in 1:n
                     Y_aug = hcat(@view(eps_r[:, shock]), Y_eff_r)
                     lp_r = estimate_lp(Y_aug, 1, horizon; lags=lags,
-                                        response_vars=collect(2:(n+1)), cov_type=cov_type)
+                                        response_vars=resp_cols,
+                                        control_vars=resp_cols,
+                                        cov_type=cov_type)
                     irf_data = extract_shock_irf(lp_r.B, lp_r.vcov, lp_r.response_vars, 2)
-                    @inbounds for h in 1:horizon, resp in 1:n
-                        sim_irfs[r, h, resp, shock] = irf_data.values[h+1, resp]
+                    @inbounds for h in 0:horizon, resp in 1:n
+                        sim_irfs[r, h + 1, resp, shock] = irf_data.values[h + 1, resp]
                     end
                 end
                 ok[r] = true
@@ -676,14 +823,16 @@ function _structural_lp_bootstrap(Y::AbstractMatrix{T}, var_model::VARModel,
         context="estimate_structural_lp"))
 
     alpha = (1 - conf_level) / 2
-    ci_lower = zeros(T, horizon, n, n)
-    ci_upper = zeros(T, horizon, n, n)
-    @inbounds for h in 1:horizon, v in 1:n, s in 1:n
+    ci_lower = zeros(T, n_h, n, n)
+    ci_upper = zeros(T, n_h, n, n)
+    se_boot = zeros(T, n_h, n, n)
+    @inbounds for h in 1:n_h, v in 1:n, s in 1:n
         d = @view sim_irfs[valid_idx, h, v, s]
         ci_lower[h, v, s] = quantile(d, alpha)
         ci_upper[h, v, s] = quantile(d, 1 - alpha)
+        se_boot[h, v, s] = length(valid_idx) > 1 ? std(d) : zero(T)
     end
-    ci_lower, ci_upper, n_fail
+    ci_lower, ci_upper, se_boot, n_fail
 end
 
 # =============================================================================

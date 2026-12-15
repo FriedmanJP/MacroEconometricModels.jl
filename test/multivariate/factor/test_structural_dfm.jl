@@ -205,6 +205,37 @@ using MacroEconometricModels
         @test occursin("x1", sprint(show, fevd(sdfm_p, 8; space=:panel)))
         @test fevd(sdfm_p, 20; space=:panel, include_idiosyncratic=false).proportions[1, 1, 20] > 0.8
         @test fevd(sdfm_p, 8; space=:factor).variables == sdfm_p.factor_var.varnames
+
+        # MV4-H5 & M9: standardized-vs-raw unit alignment in panel FEVD & HD, and
+        # AR(1) idiosyncratic FEV bounded by unconditional stationary variance var(xi)
+        let rng = Xoshiro(71505)
+            d_u = dgp_dynamic_factors(rng; A=[0.6 0.0; 0.0 0.5], N=12, T=220, idio_sd=0.4)
+            # Persistent AR(1) idiosyncratic errors (rho = 0.85)
+            E_ar = zeros(220, 12)
+            for t in 2:220
+                E_ar[t, :] = 0.85 .* E_ar[t - 1, :] .+ sqrt(1.0 - 0.85^2) * 0.4 .* randn(rng, 12)
+            end
+            X_base = d_u.F * d_u.Lambda' .+ E_ar
+            X_big = 100.0 .+ 50.0 .* X_base
+
+            s_std1 = estimate_structural_dfm(X_base, 2; method=:fglr, units=:standardized, identification=:cholesky)
+            s_std50 = estimate_structural_dfm(X_big, 2; method=:fglr, units=:standardized, identification=:cholesky)
+            fv1 = fevd(s_std1, 12; space=:panel, include_idiosyncratic=true)
+            fv50 = fevd(s_std50, 12; space=:panel, include_idiosyncratic=true)
+            @test fv50.proportions ≈ fv1.proportions atol=1e-6
+
+            # idio_model=:ar1 FEV never exceeds unconditional stationary variance var(residuals)
+            s_raw = estimate_structural_dfm(X_base, 2; method=:fglr, units=:raw, identification=:cholesky)
+            fv_ar1 = fevd(s_raw, 20; space=:panel, include_idiosyncratic=true, idio_model=:ar1)
+            xi_vars = vec(var(residuals(s_raw); dims=1))
+            @test all(fv_ar1.decomposition[i, end, 20] <= xi_vars[i] * 1.05 for i in 1:12)
+
+            # MV4-M9: HD under :fglr + units=:standardized standardizes actual (no raw +100 mean dump)
+            hd_std = historical_decomposition(s_std50)
+            @test verify_decomposition(hd_std; tol=1e-8)
+            @test mean(abs, hd_std.actual) < 2.0
+            @test abs(mean(hd_std.contributions[:, 1, end])) < 1.0
+        end
     end
 
     # =========================================================================

@@ -160,22 +160,60 @@ function _estimate_dfm_twostep(X::AbstractMatrix{T}, r::Int, p::Int;
     static = estimate_factors(X, r; standardize)
     F, Λ = static.factors, static.loadings
 
-    # Estimate VAR on factors
+    # Estimate VAR on factors (preserving intercept when unstandardized)
     var_model = estimate_var(F, p; check_stability=false)
-    A = [var_model.B[(2+(lag-1)*r):(1+lag*r), :]' for lag in 1:p]
+    c_var = Vector{T}(var_model.B[1, :])
+    A = [Matrix{T}(var_model.B[(2+(lag-1)*r):(1+lag*r), :]') for lag in 1:p]
     factor_residuals, Sigma_eta = var_model.U, var_model.Sigma
 
     # Idiosyncratic covariance
     X_proc = standardize ? _standardize(X) : X
     e = X_proc - F * Λ'
     Sigma_e = diagonal_idio ? diagm(vec(var(e, dims=1))) : (e'e) / T_obs
+    min_eig_e = minimum(eigvals(Symmetric(Sigma_e)))
+    min_eig_e < T(1e-8) && (Sigma_e = Sigma_e + (T(1e-8) - min_eig_e) * I(N))
 
-    loglik = _compute_dfm_loglikelihood(X, F, Λ, Sigma_e, standardize)
+    c_state = standardize ? nothing : c_var
+    a1_init = _dfm_initial_state_mean(F, r, p, standardize)
+    loglik = _compute_dfm_loglikelihood(X, Λ, A, Sigma_eta, Sigma_e, r, p, standardize;
+                                        c=c_state, a0=a1_init, predict_first=false)
     _dfm_check_boundary_roots("estimate_dynamic_factors", A, r, p)
 
     DynamicFactorModel{T}(copy(X), F, Λ, A, factor_residuals, Sigma_eta, Sigma_e,
         static.eigenvalues, static.explained_variance, static.cumulative_variance,
         r, p, :two_step, standardize, true, 1, loglik)
+end
+
+"""Construct initial companion state mean `a1` of length `r*p`."""
+function _dfm_initial_state_mean(F::AbstractMatrix{T}, r::Int, p::Int, standardize::Bool) where {T<:AbstractFloat}
+    state_dim = r * p
+    standardize && return zeros(T, state_dim)
+    μ_F = vec(mean(F; dims=1))
+    a1 = Vector{T}(undef, state_dim)
+    for lag in 1:p
+        a1[((lag - 1) * r + 1):(lag * r)] = μ_F
+    end
+    a1
+end
+
+"""Recover factor VAR intercept `c` from stored factors, transition matrices, and residuals."""
+function _dfm_factor_intercept(m::DynamicFactorModel{T}) where {T<:AbstractFloat}
+    r, p = m.r, m.p
+    T_obs = size(m.factors, 1)
+    T_eff = T_obs - p
+    (T_eff <= 0 || size(m.factor_residuals, 1) != T_eff) && return zeros(T, r)
+    c = zeros(T, r)
+    @inbounds for t in (p + 1):T_obs
+        for j in 1:r
+            val = m.factors[t, j] - m.factor_residuals[t - p, j]
+            for lag in 1:p
+                val -= dot(@view(m.A[lag][j, :]), @view(m.factors[t - lag, :]))
+            end
+            c[j] += val
+        end
+    end
+    c ./= T(T_eff)
+    c
 end
 
 # =============================================================================
@@ -188,46 +226,80 @@ function _estimate_dfm_em(X::AbstractMatrix{T}, r::Int, p::Int;
 ) where {T<:AbstractFloat}
 
     T_obs, N = size(X)
+    state_dim = r * p
     Y = standardize ? _standardize(X) : copy(X)
 
     # Initialize from two-step
     init = _suppress_warnings(() -> _estimate_dfm_twostep(X, r, p; standardize, diagonal_idio))
     Λ, A, Sigma_eta, Sigma_e = copy(init.loadings), deepcopy(init.A), copy(init.Sigma_eta), copy(init.Sigma_e)
+    include_intercept = !standardize
+    c_state = include_intercept ? _dfm_factor_intercept(init) : nothing
+
+    # Fix initial state prior covariance P1 at the initial unconditional covariance so
+    # complete-data Q(θ | θ^(k)) separates cleanly across (a1, P1), (A, c, Σ_η), and (Λ, Σ_e),
+    # guaranteeing exact EM log-likelihood monotonicity across iterations.
+    T_init = zeros(T, state_dim, state_dim)
+    for lag in 1:p
+        T_init[1:r, ((lag - 1) * r + 1):(lag * r)] = A[lag]
+    end
+    p > 1 && (T_init[(r + 1):state_dim, 1:(state_dim - r)] = I(state_dim - r))
+    Q_init = zeros(T, state_dim, state_dim); Q_init[1:r, 1:r] = Sigma_eta
+    P1_fixed = _compute_unconditional_covariance(T_init, Q_init, state_dim)
+    a1_cur = _dfm_initial_state_mean(init.factors, r, p, standardize)
 
     prev_loglik, converged, iter = -Inf, false, 0
 
     for iteration in 1:max_iter
         iter = iteration
         # E-step: Kalman smoother
-        F_smooth, P_smooth, Pt_smooth, loglik = _kalman_smoother_dfm(Y, Λ, A, Sigma_eta, Sigma_e, r, p)
+        F_smooth, P_smooth, Pt_smooth, loglik = _kalman_smoother_dfm(
+            Y, Λ, A, Sigma_eta, Sigma_e, r, p;
+            c=c_state, a0=a1_cur, P0=P1_fixed, predict_first=false)
 
         # Check convergence
-        abs(loglik - prev_loglik) < tol * abs(prev_loglik) && iteration > 1 && (converged = true; break)
+        abs(loglik - prev_loglik) < tol * max(abs(prev_loglik), one(T)) && iteration > 1 && (converged = true; break)
         prev_loglik = loglik
 
         # M-step: Update parameters
-        Λ, A, Sigma_eta, Sigma_e = _em_mstep(Y, F_smooth, P_smooth, Pt_smooth, r, p, diagonal_idio)
+        Λ, A, c_new, Sigma_eta, Sigma_e = _em_mstep_full(
+            Y, F_smooth, P_smooth, Pt_smooth, r, p, diagonal_idio;
+            include_intercept=include_intercept)
+        if include_intercept
+            c_state = c_new
+            a1_cur = Vector{T}(F_smooth[1, :])
+        end
     end
 
     # Final smoother pass
-    F_smooth, P_smooth, _, loglik = _kalman_smoother_dfm(Y, Λ, A, Sigma_eta, Sigma_e, r, p)
+    F_smooth, P_smooth, _, loglik = _kalman_smoother_dfm(
+        Y, Λ, A, Sigma_eta, Sigma_e, r, p;
+        c=c_state, a0=a1_cur, P0=P1_fixed, predict_first=false)
     F = F_smooth[:, 1:r]
 
-    # Compute factor residuals
+    # Compute factor residuals (centered around intercept c_state when unstandardized)
     T_eff = T_obs - p
     factor_residuals = zeros(T, T_eff, r)
+    c_eff = c_state === nothing ? zeros(T, r) : c_state
     for t in (p+1):T_obs
-        pred = sum(A[lag] * F[t-lag, :] for lag in 1:p)
-        factor_residuals[t-p, :] = F[t, :] - pred
+        pred = copy(c_eff)
+        for lag in 1:p
+            pred .+= A[lag] * @view(F[t - lag, :])
+        end
+        factor_residuals[t - p, :] = @view(F[t, :]) .- pred
     end
 
-    # Eigenvalues from loadings
-    λ = sort(eigvals(Symmetric(Λ'Λ)), rev=true)
+    # Eigenvalues and share of total panel variance explained by common component F * Λ'
+    Σ_F = (F' * F) / T(T_obs)
+    L_F = safe_cholesky(Symmetric((Σ_F + Σ_F') / T(2)); silent=true)
+    M_common = L_F' * (Λ' * Λ) * L_F
+    λ = sort(max.(eigvals(Symmetric((M_common + M_common') / T(2))), zero(T)), rev=true)
+    total_panel_var = max(sum(abs2, Y) / T(T_obs), eps(T))
     full_λ = zeros(T, N); full_λ[1:r] = λ
-    expl = λ / sum(λ)
+    expl = λ ./ total_panel_var
     full_expl = zeros(T, N); full_expl[1:r] = expl
-    cumul = cumsum(expl)
-    full_cumul = zeros(T, N); full_cumul[1:r] = cumul; full_cumul[(r+1):end] .= 1.0
+    cumul = min.(cumsum(expl), one(T))
+    full_cumul = zeros(T, N); full_cumul[1:r] = cumul
+    r < N && (full_cumul[(r + 1):end] .= cumul[r])
 
     converged || _warn_nonconvergence("estimate_dynamic_factors", iter, max_iter; metric=loglik)
     _dfm_check_boundary_roots("estimate_dynamic_factors", A, r, p)
@@ -240,57 +312,95 @@ end
 # EM M-Step
 # =============================================================================
 
-"""M-step: update loadings, VAR coefficients, and covariances."""
-function _em_mstep(Y::AbstractMatrix{T}, F_smooth::AbstractMatrix{T}, P_smooth::AbstractArray{T,3},
-    Pt_smooth::AbstractArray{T,3}, r::Int, p::Int, diagonal_idio::Bool
+"""M-step: update loadings, VAR coefficients, optional intercept, and covariances."""
+function _em_mstep_full(Y::AbstractMatrix{T}, F_smooth::AbstractMatrix{T}, P_smooth::AbstractArray{T,3},
+    Pt_smooth::AbstractArray{T,3}, r::Int, p::Int, diagonal_idio::Bool;
+    include_intercept::Bool=false
 ) where {T<:AbstractFloat}
 
     T_obs, N = size(Y)
     state_dim = r * p
 
     # Update loadings: Λ = (Σ Y_t F_t') * (Σ F_t F_t' + P_t)^{-1}
-    sum_yF = sum(@view(Y[t, :]) * @view(F_smooth[t, 1:r])' for t in 1:T_obs)
-    sum_FF = sum(@view(F_smooth[t, 1:r]) * @view(F_smooth[t, 1:r])' + @view(P_smooth[t, 1:r, 1:r]) for t in 1:T_obs)
-    Λ = sum_yF * robust_inv(sum_FF)
-
-    # Update VAR coefficients
-    sum_F_Fminus = zeros(T, r, state_dim)
-    sum_Fminus_Fminus = zeros(T, state_dim, state_dim)
-    for t in (p+1):T_obs
-        sum_F_Fminus .+= @view(F_smooth[t, 1:r]) * @view(F_smooth[t-1, :])'
-        # Pt_smooth[t-1][1:r, :] = Cov(F_t, α_{t-1}); include t = p+1 (was wrongly gated out).
-        sum_F_Fminus[1:r, 1:state_dim] .+= @view(Pt_smooth[t-1, 1:r, :])
-        sum_Fminus_Fminus .+= @view(F_smooth[t-1, :]) * @view(F_smooth[t-1, :])' + @view(P_smooth[t-1, :, :])
+    sum_yF = zeros(T, N, r)
+    sum_FF = zeros(T, r, r)
+    for t in 1:T_obs
+        ft = @view F_smooth[t, 1:r]
+        yt = @view Y[t, :]
+        sum_yF .+= yt * ft'
+        sum_FF .+= ft * ft' + @view(P_smooth[t, 1:r, 1:r])
     end
-    A_stacked = sum_F_Fminus * robust_inv(sum_Fminus_Fminus)
-    A = [A_stacked[:, ((lag-1)*r+1):(lag*r)] for lag in 1:p]
+    Λ = sum_yF * robust_inv(Symmetric((sum_FF + sum_FF') / T(2)))
 
-    # Update state innovation covariance
-    T_eff = T_obs - p
-    sum_eta = zeros(T, r, r)
-    for t in (p+1):T_obs
-        eta = F_smooth[t, 1:r] - sum(A[lag] * @view(F_smooth[t-lag, 1:r]) for lag in 1:p)
-        sum_eta .+= eta * eta' + @view(P_smooth[t, 1:r, 1:r])
-        for lag in 1:p
-            # per-lag block: Cov(F_t, F_{t-lag}) = Pt_smooth[t-1][1:r, ((lag-1)r+1):(lag r)]
-            cross = A[lag] * @view(Pt_smooth[t-1, 1:r, ((lag-1)*r+1):(lag*r)])'
-            sum_eta .-= cross .+ cross'
+    # Update VAR coefficients (and intercept when unstandardized) over all T_obs - 1 transitions t = 2:T_obs
+    T_eff = T_obs - 1
+    if include_intercept
+        reg_dim = state_dim + 1
+        sum_F_Z = zeros(T, r, reg_dim)
+        sum_Z_Z = zeros(T, reg_dim, reg_dim)
+        for t in 2:T_obs
+            ft = @view F_smooth[t, 1:r]
+            am1 = @view F_smooth[t - 1, :]
+            sum_F_Z[:, 1] .+= ft
+            sum_F_Z[:, 2:reg_dim] .+= ft * am1' + @view(Pt_smooth[t - 1, 1:r, :])
+            sum_Z_Z[1, 1] += one(T)
+            sum_Z_Z[1, 2:reg_dim] .+= am1
+            sum_Z_Z[2:reg_dim, 1] .+= am1
+            sum_Z_Z[2:reg_dim, 2:reg_dim] .+= am1 * am1' + @view(P_smooth[t - 1, :, :])
         end
+        B_full = sum_F_Z * robust_inv(Symmetric((sum_Z_Z + sum_Z_Z') / T(2)))
+        c_new = Vector{T}(B_full[:, 1])
+        A_stacked = Matrix{T}(B_full[:, 2:reg_dim])
+    else
+        sum_F_Fminus = zeros(T, r, state_dim)
+        sum_Fminus_Fminus = zeros(T, state_dim, state_dim)
+        for t in 2:T_obs
+            ft = @view F_smooth[t, 1:r]
+            am1 = @view F_smooth[t - 1, :]
+            sum_F_Fminus .+= ft * am1' + @view(Pt_smooth[t - 1, 1:r, :])
+            sum_Fminus_Fminus .+= am1 * am1' + @view(P_smooth[t - 1, :, :])
+        end
+        c_new = zeros(T, r)
+        A_stacked = sum_F_Fminus * robust_inv(Symmetric((sum_Fminus_Fminus + sum_Fminus_Fminus') / T(2)))
+    end
+    A = [Matrix{T}(A_stacked[:, ((lag - 1) * r + 1):(lag * r)]) for lag in 1:p]
+
+    # Exact Shumway-Stoffer M-step for state innovation covariance:
+    # E[η_t η_t' | Y] = η̂_t η̂_t' + P_{t|T}^{1:r,1:r} - A P_{t,t-1|T}' - P_{t,t-1|T} A' + A P_{t-1|T} A'
+    sum_eta = zeros(T, r, r)
+    for t in 2:T_obs
+        ft = @view F_smooth[t, 1:r]
+        am1 = @view F_smooth[t - 1, :]
+        eta = ft - c_new - A_stacked * am1
+        Pt_cross = @view Pt_smooth[t - 1, 1:r, :]
+        cross = A_stacked * Pt_cross'
+        P_prev = @view P_smooth[t - 1, :, :]
+        sum_eta .+= eta * eta' + @view(P_smooth[t, 1:r, 1:r]) - cross - cross' + A_stacked * P_prev * A_stacked'
     end
     Sigma_eta = (sum_eta + sum_eta') / (2 * T_eff)
     min_eig = minimum(eigvals(Symmetric(Sigma_eta)))
-    min_eig < 1e-8 && (Sigma_eta += (1e-8 - min_eig) * I(r))
+    min_eig < T(1e-8) && (Sigma_eta += (T(1e-8) - min_eig) * I(r))
 
     # Update idiosyncratic covariance
     sum_ee = zeros(T, N, N)
     for t in 1:T_obs
-        e = @view(Y[t, :]) - Λ * @view(F_smooth[t, 1:r])
+        ft = @view F_smooth[t, 1:r]
+        e = @view(Y[t, :]) - Λ * ft
         sum_ee .+= e * e' + Λ * @view(P_smooth[t, 1:r, 1:r]) * Λ'
     end
     Sigma_e = diagonal_idio ? diagm(diag(sum_ee / T_obs)) : (sum_ee + sum_ee') / (2 * T_obs)
     min_eig = minimum(eigvals(Symmetric(Sigma_e)))
-    min_eig < 1e-8 && (Sigma_e += (1e-8 - min_eig) * I(N))
+    min_eig < T(1e-8) && (Sigma_e += (T(1e-8) - min_eig) * I(N))
 
+    Λ, A, c_new, Sigma_eta, Sigma_e
+end
+
+"""M-step (zero-intercept wrapper returning `(Λ, A, Sigma_eta, Sigma_e)`)."""
+function _em_mstep(Y::AbstractMatrix{T}, F_smooth::AbstractMatrix{T}, P_smooth::AbstractArray{T,3},
+    Pt_smooth::AbstractArray{T,3}, r::Int, p::Int, diagonal_idio::Bool
+) where {T<:AbstractFloat}
+    Λ, A, _, Sigma_eta, Sigma_e = _em_mstep_full(
+        Y, F_smooth, P_smooth, Pt_smooth, r, p, diagonal_idio; include_intercept=false)
     Λ, A, Sigma_eta, Sigma_e
 end
 
@@ -298,7 +408,41 @@ end
 # Log-Likelihood
 # =============================================================================
 
-"""Compute Gaussian log-likelihood given factors and parameters."""
+"""Compute exact marginal Kalman state-space log-likelihood depending on `(Λ, A, Sigma_eta, Sigma_e)`."""
+function _compute_dfm_loglikelihood(X::AbstractMatrix{T}, Λ::AbstractMatrix{T},
+    A::Vector{Matrix{T}}, Sigma_eta::AbstractMatrix{T}, Sigma_e::AbstractMatrix{T},
+    r::Int, p::Int, standardize::Bool;
+    c::Union{Nothing, AbstractVector{T}}=nothing,
+    a0::Union{Nothing, AbstractVector{T}}=nothing,
+    P0::Union{Nothing, AbstractMatrix{T}}=nothing,
+    predict_first::Bool=false
+) where {T<:AbstractFloat}
+    Y = standardize ? _standardize(X) : X
+    T_obs, N = size(Y)
+    state_dim = r * p
+
+    Z = zeros(T, N, state_dim); Z[:, 1:r] = Λ
+    T_mat = zeros(T, state_dim, state_dim)
+    for lag in 1:p
+        T_mat[1:r, ((lag - 1) * r + 1):(lag * r)] = A[lag]
+    end
+    p > 1 && (T_mat[(r + 1):state_dim, 1:(state_dim - r)] = I(state_dim - r))
+    Q = zeros(T, state_dim, state_dim); Q[1:r, 1:r] = Sigma_eta
+    b_vec = if c === nothing
+        nothing
+    else
+        bv = zeros(T, state_dim); bv[1:r] = c; bv
+    end
+    a0_use = a0 === nothing ? zeros(T, state_dim) : Vector{T}(a0)
+    P0_use = P0 === nothing ? _compute_unconditional_covariance(T_mat, Q, state_dim) : Matrix{T}(P0)
+    H_arg = Sigma_e isa Diagonal ? Sigma_e : Matrix{T}(Sigma_e)
+
+    _kalman_filter!(nothing, permutedims(Y), Z, T_mat, Q, H_arg;
+                    b=b_vec, a0=a0_use, P0=P0_use, scalar=false,
+                    predict_first=predict_first)
+end
+
+"""Conditional measurement Gaussian log-likelihood (legacy 5-arg signature)."""
 function _compute_dfm_loglikelihood(X::AbstractMatrix{T}, F::AbstractMatrix{T},
     Λ::AbstractMatrix{T}, Sigma_e::AbstractMatrix{T}, standardize::Bool
 ) where {T<:AbstractFloat}
@@ -340,10 +484,11 @@ StatsAPI.nobs(m::DynamicFactorModel) = size(m.X, 1)
 """Log-likelihood of the fitted model."""
 StatsAPI.loglikelihood(m::DynamicFactorModel) = m.loglik
 
-"""Degrees of freedom: N*r + r²*p + r(r+1)/2 + N."""
+"""Degrees of freedom: loadings + VAR dynamics + factor innovation cov + idiosyncratic cov."""
 function StatsAPI.dof(m::DynamicFactorModel)
     _, N = size(m.X)
-    N * m.r + m.r^2 * m.p + div(m.r * (m.r + 1), 2) + N
+    n_idio = isdiag(m.Sigma_e) ? N : div(N * (N + 1), 2)
+    N * m.r + m.r^2 * m.p + div(m.r * (m.r + 1), 2) + n_idio
 end
 
 """Akaike Information Criterion."""
@@ -395,11 +540,15 @@ function forecast(m::DynamicFactorModel{T}, h::Int; ci_method::Symbol=:theoretic
 
     r, p, T_obs, N = m.r, m.p, size(m.X, 1), size(m.X, 2)
     F_last = [m.factors[T_obs-lag+1, :] for lag in 1:p]
+    c_var = m.standardized ? zeros(T, r) : _dfm_factor_intercept(m)
 
-    # Point forecasts
+    # Point forecasts (preserving factor VAR intercept when unstandardized / non-zero-mean)
     F_fc, X_fc = zeros(T, h, r), zeros(T, h, N)
     for step in 1:h
-        F_h = sum(m.A[lag] * (step - lag >= 1 ? F_fc[step - lag, :] : F_last[lag - step + 1]) for lag in 1:p)
+        F_h = copy(c_var)
+        for lag in 1:p
+            F_h .+= m.A[lag] * (step - lag >= 1 ? F_fc[step - lag, :] : F_last[lag - step + 1])
+        end
         F_fc[step, :] = F_h
         X_fc[step, :] = m.loadings * F_h
     end
@@ -435,10 +584,10 @@ function forecast(m::DynamicFactorModel{T}, h::Int; ci_method::Symbol=:theoretic
     end
 
     if ci_method == :bootstrap
-        factor_resids = m.factor_residuals
+        factor_resids = m.factor_residuals .- mean(m.factor_residuals; dims=1)
         Sigma_e = m.Sigma_e
         f_lo, f_hi, o_lo, o_hi, f_se, o_se = _factor_forecast_bootstrap(
-            F_last, m.A, factor_resids, Sigma_e, m.loadings, h, r, p, n_boot, conf_T, rng)
+            F_last, m.A, factor_resids, Sigma_e, m.loadings, h, r, p, n_boot, conf_T, rng; c=c_var)
 
         if m.standardized
             _unstandardize_factor_forecast!(X_fc, o_lo, o_hi, o_se, m.X)
@@ -456,7 +605,10 @@ function forecast(m::DynamicFactorModel{T}, h::Int; ci_method::Symbol=:theoretic
     _parallel_for(n_sim) do sim
         local_rng = Random.Xoshiro(sim_seeds[sim])
         for step in 1:h
-            F_h = sum(m.A[lag] * (step - lag >= 1 ? F_sims[sim, step - lag, :] : F_last[lag - step + 1]) for lag in 1:p)
+            F_h = copy(c_var)
+            for lag in 1:p
+                F_h .+= m.A[lag] * (step - lag >= 1 ? F_sims[sim, step - lag, :] : F_last[lag - step + 1])
+            end
             F_sims[sim, step, :] = F_h + L_eta * randn(local_rng, T, r)
             X_sims[sim, step, :] = m.loadings * F_sims[sim, step, :] + L_e * randn(local_rng, T, N)
         end

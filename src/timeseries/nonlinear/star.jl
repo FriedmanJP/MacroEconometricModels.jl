@@ -237,11 +237,15 @@ function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
     sigma_s = std(sv)
     sigma_s > 0 || throw(ArgumentError("transition variable has zero variance; cannot scale γ."))
 
+    # Include intercept interactions in LM3 / Teräsvirta when s_t is NOT a column of z_t
+    # (external transition variable or delay d > p; van Dijk, Teräsvirta & Franses 2002 §3.1).
+    include_const = (s !== nothing) || (d > p)
+
     # Transition-type selection (or the supplied fixed type).
     sel_pvalues = nothing
     ttype = type
     if type === :auto
-        sel = _terasvirta_select(y_eff, z, sv, p)
+        sel = _terasvirta_select(y_eff, z, sv, p; include_const=include_const)
         ttype = sel.type
         sel_pvalues = sel.pvalues
     end
@@ -273,10 +277,17 @@ function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
         theta_hat = theta0   # fall back to the grid start
     end
     # Guard against a worse refinement (LBFGS can wander on the flat γ ridge).
-    if obj(theta_hat) > obj(theta0)
+    if !isfinite(obj(theta_hat)) || obj(theta_hat) > obj(theta0)
         theta_hat = theta0
+        converged = false
     end
     converged || _warn_nonconvergence("estimate_star", iters, max_iter; metric=obj(theta_hat))
+
+    # Canonical ordering c₁ ≤ c₂ for LSTR2 (G is symmetric in (c₁, c₂), eliminating label-swap)
+    if ttype === :lstr2 && theta_hat[2k + 2] > theta_hat[2k + 3]
+        theta_hat = copy(theta_hat)
+        theta_hat[2k + 2], theta_hat[2k + 3] = theta_hat[2k + 3], theta_hat[2k + 2]
+    end
 
     phi1 = theta_hat[1:k]
     phi2 = theta_hat[(k + 1):(2k)]
@@ -306,7 +317,7 @@ function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
     bic = -2 * loglik + log(T(n)) * npar
 
     # LM3 linearity test on the same design (χ² and F forms).
-    lm = _star_lm3(y_eff, z, sv, p)
+    lm = _star_lm3(y_eff, z, sv, p; include_const=include_const)
 
     znames = vcat("const", ["y[t-$i]" for i in 1:p])
 
@@ -341,9 +352,15 @@ excluded). Returns the SSRs of the nested regressions:
 - `ssr3` = SSR of `ê ~ [z, z̃·s, z̃·s², z̃·s³]` (the full LM3 auxiliary regression).
 """
 function _star_aux_ssr(resid0::AbstractVector{T}, z::AbstractMatrix{T},
-                       s::AbstractVector{T}, p::Int) where {T<:AbstractFloat}
+                       s::AbstractVector{T}, p::Int;
+                       include_const::Bool=false) where {T<:AbstractFloat}
     n = length(resid0)
-    zt = z[:, 2:end]                       # lags only (p columns)
+    # When s_t = y_{t-d} with 1 ≤ d ≤ p, 1·s_t is already collinear with z_t, so drop the
+    # intercept column from z̃_t (p interaction terms per power). When s_t is external or
+    # d > p, 1·s_t ∉ z_t, so include the intercept (p + 1 interaction terms per power;
+    # van Dijk, Teräsvirta & Franses 2002, Econometric Reviews 21(1), §3.1).
+    zt = include_const ? z : z[:, 2:end]
+    q_int = size(zt, 2)
     s1 = zt .* s
     s2 = zt .* (s .^ 2)
     s3 = zt .* (s .^ 3)
@@ -352,22 +369,22 @@ function _star_aux_ssr(resid0::AbstractVector{T}, z::AbstractMatrix{T},
     _, _, ssr1, _ = _ols_fit(resid0, hcat(z, s1))
     _, _, ssr2, _ = _ols_fit(resid0, hcat(z, s1, s2))
     _, _, ssr3, _ = _ols_fit(resid0, hcat(z, s1, s2, s3))
-    return ssr0, ssr1, ssr2, ssr3, n, size(z, 2)
+    return ssr0, ssr1, ssr2, ssr3, n, size(z, 2), q_int
 end
 
 """
-    _star_lm3(y, z, s, p) -> (stat, pvalue, fstat, fpvalue)
+    _star_lm3(y, z, s, p; include_const=false) -> (stat, pvalue, fstat, fpvalue, df)
 
-Luukkonen–Saikkonen–Teräsvirta (1988) LM3 linearity test: the `nR²` χ²(3p)
-statistic from the auxiliary regression of the linear-AR residuals on the cubic
-Taylor expansion of `G`, plus the F-form `F(3p, n−4p−1)` (better small-sample
-size).
+Luukkonen–Saikkonen–Teräsvirta (1988) LM3 linearity test: the `nR²` χ²(df) statistic
+from the auxiliary regression of the linear-AR residuals on the cubic Taylor expansion
+of `G`, plus the F-form `F(df, n − k_base − df)` (better small-sample size).
+`df = 3p` when `s_t = y_{t-d}` with `d ≤ p`, and `3(p+1)` when `s_t` is external or `d > p`.
 """
 function _star_lm3(y::AbstractVector{T}, z::AbstractMatrix{T}, s::AbstractVector{T},
-                   p::Int) where {T<:AbstractFloat}
+                   p::Int; include_const::Bool=false) where {T<:AbstractFloat}
     _, resid0, _, _ = _ols_fit(y, z)
-    ssr0, _, _, ssr3, n, k_base = _star_aux_ssr(resid0, z, s, p)
-    df = 3 * p                              # restrictions tested
+    ssr0, _, _, ssr3, n, k_base, q_int = _star_aux_ssr(resid0, z, s, p; include_const=include_const)
+    df = 3 * q_int                          # restrictions tested
     k_full = k_base + df                    # regressors in the full auxiliary regression
     r2 = ssr0 > 0 ? (ssr0 - ssr3) / ssr0 : zero(T)
     r2 = clamp(r2, zero(T), one(T))
@@ -377,7 +394,7 @@ function _star_lm3(y::AbstractVector{T}, z::AbstractMatrix{T}, s::AbstractVector
     fstat = ((ssr0 - ssr3) / df) / (ssr3 / df2)
     fstat = max(fstat, zero(T))
     fpvalue = T(ccdf(FDist(df, df2), fstat))
-    return (stat=stat, pvalue=pvalue, fstat=fstat, fpvalue=fpvalue)
+    return (stat=stat, pvalue=pvalue, fstat=fstat, fpvalue=fpvalue, df=df)
 end
 
 # =============================================================================
@@ -390,9 +407,10 @@ end
 Luukkonen–Saikkonen–Teräsvirta (1988) LM3 test of linearity against a smooth-
 transition alternative. The residuals `ê` of the linear AR(`p`) are regressed on
 `zₜ` augmented with `z̃ₜ·sₜ`, `z̃ₜ·sₜ²`, `z̃ₜ·sₜ³` (the third-order Taylor
-expansion of `G` around `γ = 0`), where `z̃ₜ = (y_{t-1}, …, y_{t-p})`. The LM
-statistic `n·R² ∼ χ²(3p)` and its F-form `F(3p, n−4p−1)` (better small-sample
-size) are returned.
+expansion of `G` around `γ = 0`), where `z̃ₜ = (y_{t-1}, …, y_{t-p})` when `s` is
+self-exciting with `d ≤ p` (`df = 3p`), or `z̃ₜ = zₜ = (1, y_{t-1}, …, y_{t-p})` when
+`s` is external or `d > p` (`df = 3(p+1)`). Both the LM statistic `n·R² ∼ χ²(df)`
+and its F-form are returned.
 
 # Arguments
 - `y::AbstractVector`, `p::Int`: series and AR order.
@@ -409,8 +427,9 @@ function test_star_linearity(y::AbstractVector, p::Int; s=nothing, d::Int=1)
     T = float(eltype(y))
     yv = Vector{T}(y)
     y_eff, z, sv, _, _ = _star_design(yv, p, d, s)
-    lm = _star_lm3(y_eff, z, sv, p)
-    return STARLinearityTest{T}(T(lm.stat), T(lm.pvalue), T(lm.fstat), T(lm.fpvalue), 3 * p)
+    include_const = (s !== nothing) || (d > p)
+    lm = _star_lm3(y_eff, z, sv, p; include_const=include_const)
+    return STARLinearityTest{T}(T(lm.stat), T(lm.pvalue), T(lm.fstat), T(lm.fpvalue), lm.df)
 end
 
 # =============================================================================
@@ -418,7 +437,7 @@ end
 # =============================================================================
 
 """
-    _terasvirta_select(y, z, s, p) -> (; type, pvalues)
+    _terasvirta_select(y, z, s, p; include_const=false) -> (; type, pvalues)
 
 Teräsvirta's (1994) sequential F-test on the LM3 auxiliary regression, selecting
 the transition shape from the nested hypotheses on the cubic/quadratic/linear
@@ -433,19 +452,20 @@ smallest of the three, choose the symmetric **ESTR** transition; otherwise choos
 **LSTR1**. Returns the selected `type` and the p-value triple `(F₄, F₃, F₂)`.
 """
 function _terasvirta_select(y::AbstractVector{T}, z::AbstractMatrix{T},
-                            s::AbstractVector{T}, p::Int) where {T<:AbstractFloat}
+                            s::AbstractVector{T}, p::Int;
+                            include_const::Bool=false) where {T<:AbstractFloat}
     _, resid0, _, _ = _ols_fit(y, z)
-    ssr0, ssr1, ssr2, ssr3, n, k_base = _star_aux_ssr(resid0, z, s, p)
-    df = p                                  # each interaction block has p terms
+    ssr0, ssr1, ssr2, ssr3, n, k_base, q_int = _star_aux_ssr(resid0, z, s, p; include_const=include_const)
+    df = q_int                              # each interaction block has q_int terms
 
-    # F₄: full [z,s,s²,s³] vs [z,s,s²].  denom dof = n − (k_base + 3p).
-    d4 = max(n - (k_base + 3p), 1)
+    # F₄: full [z,s,s²,s³] vs [z,s,s²].  denom dof = n − (k_base + 3*q_int).
+    d4 = max(n - (k_base + 3 * df), 1)
     F4 = ((ssr2 - ssr3) / df) / (ssr3 / d4)
-    # F₃: [z,s,s²] vs [z,s]  (imposing β₃=0).  denom dof = n − (k_base + 2p).
-    d3 = max(n - (k_base + 2p), 1)
+    # F₃: [z,s,s²] vs [z,s]  (imposing β₃=0).  denom dof = n − (k_base + 2*q_int).
+    d3 = max(n - (k_base + 2 * df), 1)
     F3 = ((ssr1 - ssr2) / df) / (ssr2 / d3)
-    # F₂: [z,s] vs [z]  (imposing β₂=β₃=0).  denom dof = n − (k_base + p).
-    d2 = max(n - (k_base + p), 1)
+    # F₂: [z,s] vs [z]  (imposing β₂=β₃=0).  denom dof = n − (k_base + q_int).
+    d2 = max(n - (k_base + df), 1)
     F2 = ((ssr0 - ssr1) / df) / (ssr1 / d2)
 
     p4 = T(ccdf(FDist(df, d4), max(F4, zero(T))))
@@ -463,11 +483,11 @@ end
 # =============================================================================
 
 """
-    forecast(m::STARModel, h; reps=1000, level=DEFAULT_CI_MACRO, rng=Random.default_rng())
+    forecast(m::STARModel, h; n_sim=1000, conf_level=DEFAULT_CI_MACRO, seed=nothing, rng=Random.default_rng())
 
 Multi-step bootstrap-simulation forecast of a fitted [`STARModel`](@ref).
 
-Iterates the smooth-transition recursion forward `h` steps over `reps` simulated
+Iterates the smooth-transition recursion forward `h` steps over `n_sim` simulated
 paths, drawing residuals with replacement from the fitted residuals at each step.
 Only self-exciting models (`sₜ = y_{t-d}`) are supported; a model fit with an
 external transition variable would require its future path. Returns a

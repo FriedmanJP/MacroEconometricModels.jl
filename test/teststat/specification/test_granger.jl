@@ -224,3 +224,80 @@ end
     @test contains(output2, "Granger")
     @test contains(output2, "1969")
 end
+
+# =============================================================================
+# TC-H16: DoF-Adjusted Variance in VAR Granger Wald + MC Size/Power
+# =============================================================================
+
+@testset "TC-H16: DoF-adjusted Granger Wald identity, MC size & causal power" begin
+    # (1) Small-T / high-k VAR(5, p=4, T=60): T_eff = 56, k_reg = 21, dof = 35.
+    #     Before TC-H16 fix, ML model.Sigma inflated Wald by 56/35 = 1.60x!
+    rng = Random.Xoshiro(16060)
+    Y_small = randn(rng, 60, 5)
+    m_small = estimate_var(Y_small, 4; check_stability=false)
+    g_pair = test_granger(m_small, 1, 2)
+    g_all = test_granger_all(m_small)
+    @test g_all[2, 1].statistic ≈ g_pair.statistic atol=1e-10
+
+    Y_eff, X_mat = MacroEconometricModels.construct_var_matrices(Y_small, 4)
+    T_eff, k_reg = size(X_mat)
+    @test T_eff == 56 && k_reg == 21
+    XtX_inv = inv(X_mat' * X_mat)
+    u2 = m_small.U[:, 2]
+    s2_dof = sum(abs2, u2) / (T_eff - k_reg)
+    s2_ml = sum(abs2, u2) / T_eff
+    idx = [1 + (l - 1) * 5 + 1 for l in 1:4]
+    theta = m_small.B[idx, 2]
+    W_dof = theta' * inv(s2_dof * XtX_inv[idx, idx]) * theta
+    W_ml = theta' * inv(s2_ml * XtX_inv[idx, idx]) * theta
+    @test g_pair.statistic ≈ W_dof atol=1e-10
+    @test W_ml / g_pair.statistic ≈ T_eff / (T_eff - k_reg) atol=1e-10
+
+    # (2) Compact MC null size calibration on VAR(4, p=3, T=80)
+    rng = Random.Xoshiro(16080)
+    rej_null = 0
+    for _ in 1:100
+        Yn = randn(rng, 80, 4)
+        mn = estimate_var(Yn, 3; check_stability=false)
+        test_granger(mn, 1, 2).pvalue < 0.05 && (rej_null += 1)
+    end
+    @test 1 <= rej_null <= 15
+
+    # (3) Power on causal VAR(2): var 1 Granger-causes var 2, but not vice versa
+    rng = Random.Xoshiro(16090)
+    pow_12 = 0
+    size_21 = 0
+    for _ in 1:30
+        Yc = zeros(120, 2)
+        for t in 2:120
+            Yc[t, 1] = 0.4 * Yc[t-1, 1] + randn(rng)
+            Yc[t, 2] = 0.45 * Yc[t-1, 1] + 0.3 * Yc[t-1, 2] + randn(rng)
+        end
+        mc = estimate_var(Yc, 2)
+        test_granger(mc, 1, 2).pvalue < 0.05 && (pow_12 += 1)
+        test_granger(mc, 2, 1).pvalue < 0.05 && (size_21 += 1)
+    end
+    @test pow_12 >= 25
+    @test size_21 <= 8
+end
+
+@testset "L-08 & L-09: ARCH-LM & portmanteau edge/input guards" begin
+    rng = Random.Xoshiro(18009)
+    y_v = randn(rng, 80)
+    am = estimate_arch(y_v, 1)
+    @test_throws ArgumentError test_arch_lm(am, 0)
+    @test_throws ArgumentError test_arch_lm(am, 79)
+
+    lb_sq_const = test_ljung_box_squared(ones(30); lags=5)
+    @test lb_sq_const.statistic == 0.0 && lb_sq_const.pvalue == 1.0
+
+    @test_throws ArgumentError test_ljung_box(y_v; lags=-1)
+    @test_throws ArgumentError test_ljung_box(y_v; lags=5, fitdf=-1)
+    @test_throws ArgumentError test_ljung_box(y_v; lags=5, fitdf=5)
+    @test_throws ArgumentError test_box_pierce(y_v; lags=-1)
+    @test_throws ArgumentError test_box_pierce(y_v; lags=5, fitdf=-1)
+    @test_throws ArgumentError test_box_pierce(y_v; lags=5, fitdf=5)
+    y_nan = copy(y_v); y_nan[4] = NaN
+    @test_throws DataValidationError test_ljung_box(y_nan; lags=5)
+    @test_throws DataValidationError test_box_pierce(y_nan; lags=5)
+end

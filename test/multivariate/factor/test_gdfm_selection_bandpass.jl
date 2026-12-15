@@ -269,6 +269,14 @@ using Random
         bp32 = bandpass_gdfm(estimate_gdfm(Float32.(X_even), 2), (0.0f0, Float32(π / 4)))
         @test bp32 isa BandPassGDFMResult{Float32}
 
+        # MV4-M3: bandpass_gdfm works cleanly when gdfm has multi-lag projection (n_lags_proj > 0)
+        gdfm_ml = estimate_gdfm(X_even, 2; spectral=:lag_window, n_lags_proj=2)
+        bp_ml_lo = bandpass_gdfm(gdfm_ml, (0.0, π / 4))
+        bp_ml_hi = bandpass_gdfm(gdfm_ml, (π / 4, π))
+        @test bp_ml_lo isa BandPassGDFMResult{Float64}
+        @test all(isfinite, bp_ml_lo.common_onesided)
+        @test maximum(abs, (bp_ml_lo.common_twosided .+ bp_ml_hi.common_twosided) .- gdfm_ml.common_component) < 1e-11
+
         @test_throws ArgumentError bandpass_gdfm(gdfm_lw, (-0.1, 1.0))
         @test_throws ArgumentError bandpass_gdfm(gdfm_lw, (1.0, 0.5))
         @test_throws ArgumentError bandpass_gdfm(gdfm_lw, (0.0, π + 0.1))

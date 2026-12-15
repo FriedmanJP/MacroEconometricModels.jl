@@ -43,7 +43,7 @@ const _JOHANSEN_TRACE_CV_CASE3 = Dict(
     3 => [26.79, 29.68, 35.65],
     4 => [43.95, 47.21, 54.46],
     5 => [64.84, 68.52, 76.07],
-    6 => [85.18, 90.39, 104.20],
+    6 => [89.48, 94.15, 103.18],
     7 => [118.99, 124.25, 136.06],
     8 => [151.38, 157.11, 168.92],
     9 => [186.54, 192.89, 206.95],
@@ -323,7 +323,30 @@ function test_johansen(Y::AbstractMatrix{T}, p::Int;
 
     r_eff = max(1, rank)
     beta_aug = eigenvectors_all[:, 1:r_eff]
-    beta_norm = beta_aug * robust_inv(Matrix{T}(beta_aug[1:r_eff, :]))
+    # Phillips triangular normalization on leading r_eff rows when well-conditioned;
+    # fall back to pivoted rows (or unit-norm columns) if the leading block is singular
+    # (e.g., when leading variable(s) do not enter the cointegrating relation).
+    top_block = Matrix{T}(beta_aug[1:r_eff, :])
+    sv_top = svdvals(top_block)
+    beta_norm = if !isempty(sv_top) && first(sv_top) > zero(T) && last(sv_top) > T(1e-8) * first(sv_top)
+        beta_aug * inv(top_block)
+    else
+        F_piv = qr(Matrix{T}(beta_aug[1:n, :]'), ColumnNorm())
+        piv = F_piv.p[1:r_eff]
+        piv_block = Matrix{T}(beta_aug[piv, :])
+        sv_piv = svdvals(piv_block)
+        if !isempty(sv_piv) && first(sv_piv) > zero(T) && last(sv_piv) > T(1e-8) * first(sv_piv)
+            beta_aug * inv(piv_block)
+        else
+            # Unit-norm column fallback
+            bn = copy(beta_aug)
+            for j in 1:r_eff
+                cn = norm(@view(bn[1:n, j]))
+                cn > zero(T) && (bn[:, j] ./= cn)
+            end
+            bn
+        end
+    end
     beta = Matrix{T}(beta_norm[1:n, :])
     alpha = Matrix{T}(S01 * beta_norm * robust_inv(Matrix{T}(beta_norm' * S11 * beta_norm)))
 

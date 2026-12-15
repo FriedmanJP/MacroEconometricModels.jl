@@ -65,29 +65,46 @@ end
         Yeff, X = _NIW_MEM.construct_var_matrices(y, p)
         Teff, k = size(Yeff, 1), size(X, 2)
 
-        # Analytic NIW posterior moments matching estimate_bvar(:normal prior)
-        kappa = 100.0
-        V0inv = (1.0 / kappa) * Matrix{Float64}(I, k, k)
-        B0 = zeros(k, n)
-        nu0 = n + 2
-        S0 = Matrix{Float64}(I, n, n)
-        Vpost = inv(X' * X + V0inv)
-        Vpost = 0.5 * (Vpost + Vpost')
-        Bpost = Vpost * (X' * Yeff + V0inv * B0)
-        nupost = nu0 + Teff
-        Spost = S0 + Yeff' * Yeff + B0' * V0inv * B0 - Bpost' * (X' * X + V0inv) * Bpost
-        Spost = 0.5 * (Spost + Spost')
-        Sigma_mean_analytic = Spost / (nupost - n - 1)
+        # (1) Flat Jeffreys :diffuse prior (MV1-C01, MV1-C03): exact analytic NIW moments
+        XtX = X' * X
+        B_ols = XtX \ (X' * Yeff)
+        E_ols = Yeff - X * B_ols
+        S_ols = Symmetric(0.5 * (E_ols' * E_ols + (E_ols' * E_ols)'))
+        nu_diff = Teff - k
+        Sigma_mean_diff = Matrix(S_ols) / (nu_diff - n - 1)
 
-        post_dir = estimate_bvar(y, p; n_draws=20_000, sampler=:direct, rng=Xoshiro(20260623))
+        post_dir = estimate_bvar(y, p; prior=:diffuse, n_draws=20_000, sampler=:direct, rng=Xoshiro(20260623))
         B_emp = dropdims(mean(post_dir.B_draws; dims=1); dims=1)
         S_emp = dropdims(mean(post_dir.Sigma_draws; dims=1); dims=1)
-        @test isapprox(B_emp, Bpost; rtol=2e-2, atol=2e-2)
-        @test isapprox(S_emp, Sigma_mean_analytic; rtol=3e-2, atol=3e-2)
+        @test isapprox(B_emp, B_ols; rtol=2e-2, atol=2e-2)
+        @test isapprox(S_emp, Sigma_mean_diff; rtol=3e-2, atol=3e-2)
 
-        post_gibbs = estimate_bvar(y, p; n_draws=20_000, sampler=:gibbs, burnin=2000,
+        post_gibbs = estimate_bvar(y, p; prior=:diffuse, n_draws=20_000, sampler=:gibbs, burnin=2000,
                                    rng=Xoshiro(20260623))
         B_gibbs = dropdims(mean(post_gibbs.B_draws; dims=1); dims=1)
-        @test isapprox(B_gibbs, Bpost; rtol=3e-2, atol=3e-2)
+        S_gibbs = dropdims(mean(post_gibbs.Sigma_draws; dims=1); dims=1)
+        @test isapprox(B_gibbs, B_ols; rtol=3e-2, atol=3e-2)
+        @test isapprox(S_gibbs, Sigma_mean_diff; rtol=3e-2, atol=3e-2)
+
+        # (2) Dummy-observation :minnesota prior (MV1-C01, MV1-C02): exact NIW moments matching log_marginal_likelihood
+        hyper = MinnesotaHyperparameters()
+        Yd, Xd = _NIW_MEM.gen_dummy_obs(y, p, hyper)
+        Yaug, Xaug = vcat(Yeff, Yd), vcat(X, Xd)
+        B_aug = (Xaug' * Xaug) \ (Xaug' * Yaug)
+        E_aug = Yaug - Xaug * B_aug
+        S_aug = 0.5 * (E_aug' * E_aug + (E_aug' * E_aug)')
+        nu_mn = size(Yaug, 1) - k
+        Sigma_mean_mn = S_aug / (nu_mn - n - 1)
+
+        post_mn_dir = estimate_bvar(y, p; prior=:minnesota, hyper=hyper, n_draws=15_000,
+                                    sampler=:direct, rng=Xoshiro(20260624))
+        post_mn_gib = estimate_bvar(y, p; prior=:minnesota, hyper=hyper, n_draws=15_000,
+                                    sampler=:gibbs, burnin=2000, rng=Xoshiro(20260625))
+        for post_mn in (post_mn_dir, post_mn_gib)
+            Bm = dropdims(mean(post_mn.B_draws; dims=1); dims=1)
+            Sm = dropdims(mean(post_mn.Sigma_draws; dims=1); dims=1)
+            @test isapprox(Bm, B_aug; rtol=3e-2, atol=3e-2)
+            @test isapprox(Sm, Sigma_mean_mn; rtol=3e-2, atol=3e-2)
+        end
     end
 end

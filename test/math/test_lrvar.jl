@@ -222,14 +222,24 @@ end
         @test bw_persist > bw_iid
 
         # Matrix input aggregates to a scalar and returns a valid lag.
-        @test optimal_bandwidth_nw94(randn(rng, 400, 2); kernel=:parzen) ≥ 0
-        @test optimal_bandwidth_nw94(randn(rng, 400, 2); kernel=:quadratic_spectral) ≥ 0
-        # prewhite lowers the pilot constant (3 vs 4).
+        Xm = randn(rng, 400, 2)
+        @test optimal_bandwidth_nw94(Xm; kernel=:parzen) ≥ 0
+        @test optimal_bandwidth_nw94(Xm; kernel=:quadratic_spectral) ≥ 0
+        @test optimal_bandwidth_nw94(Xm; kernel=:tukey_hanning) ≥ 0
+        # TC-M09: :qs short alias accepted and identical to :quadratic_spectral
+        @test optimal_bandwidth_nw94(x; kernel=:qs) == optimal_bandwidth_nw94(x; kernel=:quadratic_spectral)
+        @test optimal_bandwidth_nw94(Xm; kernel=:qs) == optimal_bandwidth_nw94(Xm; kernel=:quadratic_spectral)
+        # Scale invariance (Pillar 2): x -> 100x leaves NW94 bandwidth unchanged
+        @test optimal_bandwidth_nw94(100.0 .* x; kernel=:bartlett) == bw_persist
+        # prewhiten lowers the pilot constant (3 vs 4).
         @test optimal_bandwidth_nw94(x; kernel=:bartlett, prewhiten=true) ≥ 0
+        # Invalid kernel rejected even on short inputs
+        @test_throws ArgumentError optimal_bandwidth_nw94(x; kernel=:bogus)
+        @test_throws ArgumentError optimal_bandwidth_nw94([1.0, 2.0]; kernel=:bogus)
     end
 
     # =======================================================================
-    # 9. Prewhitening
+    # 9. Prewhitening (TC-H10 post-whitening bandwidth & TC-M10 MA(1) one-sided)
     # =======================================================================
     @testset "Andrews–Monahan prewhitening" begin
         rng = Xoshiro(321)
@@ -242,14 +252,46 @@ end
 
         Ω_pw = lrcov(U; kernel=:bartlett, bandwidth=:andrews, prewhiten=true)
         @test isposdef(Symmetric(Ω_pw) + 1e-8I)
-        # Prewhitened Bartlett recovers the analytic VAR(1) LRV to a loose tolerance.
-        @test norm(Ω_pw - Ω_true) / norm(Ω_true) < 0.35
+        @test norm(Ω_pw - Ω_true) / norm(Ω_true) < 0.25
 
         # One-sided prewhitened recolor reduces to (I−A)⁻¹Γ₀ on VAR(1) data.
         Γ0_true = _lyap_gamma0(A, Σe)
         Λ_true = D * Γ0_true
         Λ_pw = lrcov_oneside(U; kernel=:bartlett, bandwidth=:andrews, prewhiten=true)
         @test norm(Λ_pw - Λ_true) / norm(Λ_true) < 0.25
+
+        # TC-H10: automatic bandwidth (:andrews and :nw94) MUST run on whitened Ehat, NOT raw Ud
+        x_ar = dgp_arima(rng; phi=[0.88], T=400).y
+        U_ar = reshape(x_ar, :, 1)
+        Ud_ar = U_ar .- mean(U_ar; dims=1)
+        Ehat_ar, _ = MEM._prewhiten_moments(Ud_ar)
+        bw_raw = optimal_bandwidth_andrews(Ud_ar; kernel=:bartlett)
+        bw_e   = optimal_bandwidth_andrews(Ehat_ar; kernel=:bartlett)
+        @test bw_raw >= 12 && bw_e <= 3 && bw_e < bw_raw
+        @test lrcov(U_ar; kernel=:bartlett, bandwidth=:andrews, prewhiten=true) ≈
+              lrcov(U_ar; kernel=:bartlett, bandwidth=bw_e, prewhiten=true) atol = 1e-12
+        @test lrcov_oneside(U_ar; kernel=:bartlett, bandwidth=:andrews, prewhiten=true) ≈
+              lrcov_oneside(U_ar; kernel=:bartlett, bandwidth=bw_e, prewhiten=true) atol = 1e-12
+        bw_nw_e = optimal_bandwidth_nw94(Ehat_ar; kernel=:bartlett, prewhiten=true)
+        @test lrcov(U_ar; kernel=:bartlett, bandwidth=:nw94, prewhiten=true) ≈
+              lrcov(U_ar; kernel=:bartlett, bandwidth=bw_nw_e, prewhiten=true) atol = 1e-12
+
+        # TC-M10: Asymmetric MA(1) (non-VAR(1)): verify exact identity Ω ≈ Λ + Λ' - Γ0
+        #         and asymptotic recovery of true one-sided Λ = Γ0 + M via OLS recoloring.
+        M_ma = [0.7 0.5; -0.4 0.3]
+        T_ma = 4000
+        eps_ma = randn(rng, T_ma + 1, 2)
+        U_ma = eps_ma[2:end, :] .+ eps_ma[1:end-1, :] * M_ma'
+        Ud_ma = U_ma .- mean(U_ma; dims=1)
+        Γ0_ma_hat = (Ud_ma' * Ud_ma) / T_ma
+        Ω_ma_pw = lrcov(U_ma; kernel=:qs, bandwidth=:andrews, prewhiten=true)
+        Λ_ma_pw = lrcov_oneside(U_ma; kernel=:qs, bandwidth=:andrews, prewhiten=true)
+        @test maximum(abs, Ω_ma_pw - (Λ_ma_pw + Λ_ma_pw' - Γ0_ma_hat)) < 0.02
+        Γ0_ma_true = Matrix{Float64}(I, 2, 2) + M_ma * M_ma'
+        Λ_ma_true = Γ0_ma_true + M_ma
+        Ω_ma_true = Γ0_ma_true + M_ma + M_ma'
+        @test norm(Λ_ma_pw - Λ_ma_true) / norm(Λ_ma_true) < 0.15
+        @test norm(Ω_ma_pw - Ω_ma_true) / norm(Ω_ma_true) < 0.15
 
         # Near-unit-root moments: prewhitening falls back gracefully (no throw, PSD result).
         rw = let rng = Xoshiro(4)
@@ -260,16 +302,42 @@ end
     end
 
     # =======================================================================
-    # 10. Options + error handling
+    # 10. Scale Equivariance, RP-H14 _long_run_variance & Error Handling
     # =======================================================================
-    @testset "options and errors" begin
+    @testset "scale equivariance, _long_run_variance (RP-H14) & errors" begin
         rng = Xoshiro(1)
-        U = randn(rng, 100, 2)
+        U = randn(rng, 120, 2)
+
+        # Scale equivariance (Pillar 2): 100*U scales Ω, Λ, varhac by 1e4
+        @test lrcov(100.0 .* U; kernel=:qs, bandwidth=:andrews) ≈
+              1e4 .* lrcov(U; kernel=:qs, bandwidth=:andrews) rtol = 1e-8
+        @test lrcov_oneside(100.0 .* U; kernel=:bartlett, bandwidth=5) ≈
+              1e4 .* lrcov_oneside(U; kernel=:bartlett, bandwidth=5) rtol = 1e-8
+        @test varhac(100.0 .* U; ic=:bic) ≈ 1e4 .* varhac(U; ic=:bic) rtol = 1e-6
 
         # demean=false differs from demean=true on a non-zero-mean series.
         Um = U .+ [5.0 -3.0]
-        @test lrcov(Um; demean=true, bandwidth=4) ≈ lrcov(U; demean=true, bandwidth=4) atol=1e-8
+        @test lrcov(Um; demean=true, bandwidth=4) ≈ lrcov(U; demean=true, bandwidth=4) atol = 1e-8
         @test !(lrcov(Um; demean=false, bandwidth=4) ≈ lrcov(Um; demean=true, bandwidth=4))
+
+        # RP-H14: shared _long_run_variance centers BOTH γ_0 and γ_j consistently
+        # (old bug returned ~404.05 on 10 + N(0,1) instead of ~1.0!)
+        u_wn = randn(rng, 200)
+        u_shift = 10.0 .+ u_wn
+        lrv_base = MEM._long_run_variance(u_wn, 4)
+        lrv_shift = MEM._long_run_variance(u_shift, 4)
+        @test isapprox(lrv_shift, lrv_base; atol=1e-11)
+        @test 0.4 < lrv_shift < 2.0
+        @test isapprox(lrv_shift, lrvar(u_shift; kernel=:bartlett, bandwidth=4, demean=true); atol=1e-11)
+        # Consistent uncentered mode when demean=false
+        lrv_unc = MEM._long_run_variance(u_shift, 4; demean=false)
+        @test isapprox(lrv_unc, lrvar(u_shift; kernel=:bartlett, bandwidth=4, demean=false); atol=1e-10)
+        @test lrv_unc > 50.0
+        # Boundary guards: bw == 0, bw >= n, Float32 preservation, negative bw throws
+        @test MEM._long_run_variance(u_wn, 0) ≈ var(u_wn; corrected=false) atol = 1e-12
+        @test MEM._long_run_variance(u_wn[1:5], 20) >= 0.0
+        @test MEM._long_run_variance(Float32.(u_shift), 4) isa Float32
+        @test_throws ArgumentError MEM._long_run_variance(u_wn, -1)
 
         # :qs alias == :quadratic_spectral
         @test lrcov(U; kernel=:qs, bandwidth=6) == lrcov(U; kernel=:quadratic_spectral, bandwidth=6)
@@ -277,6 +345,8 @@ end
         @test_throws ArgumentError lrcov(U; kernel=:not_a_kernel)
         @test_throws ArgumentError lrcov(U; bandwidth=:not_a_selector)
         @test_throws ArgumentError lrcov(U; bandwidth=-3)
+        @test_throws ArgumentError lrcov(U; bandwidth=:not_a_selector, prewhiten=true)
+        @test_throws ArgumentError lrcov_oneside(U; bandwidth=-1, prewhiten=true)
         @test_throws ArgumentError varhac(U; ic=:xic)
 
         # Float32 input stays Float32.

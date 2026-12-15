@@ -273,6 +273,33 @@ end
                                                 init=:quantile_svd, n_boot=49,
                                                 bootstrap=:wild, seed=77)
             @test StatsAPI.pvalue(ct_mat) < 0.05
+
+            # MV4-H6: :wild bootstrap preserves power under skewness/asymmetry alternatives
+            # (previously double-centered by .- R_obs and used PCA null, killing power).
+            # (a) Asymmetric tail factor active at τ=0.1 vs inactive at median τ=0.5
+            dq_sk = dgp_quantile_factors(Xoshiro(42); T=150, N=40,
+                                         location_factors=1, scale_factors=0, asym_factors=1)
+            ct_wild_sk = test_qfm_loading_constancy(dq_sk.X, 0.1, 0.5; r=2,
+                                                    init=:quantile_svd, n_boot=49,
+                                                    bootstrap=:wild, seed=77)
+            @test StatsAPI.pvalue(ct_wild_sk) < 0.05
+
+            # (b) Distinct orthogonal left-tail vs right-tail loading subspaces (τ=0.1 vs τ=0.9)
+            dq_lr = dgp_quantile_factors(Xoshiro(88705); T=200, N=60, location_factors=1,
+                                         scale_factors=0, asym_factors=0, nu=Inf, idio_scale=1.0)
+            dq_neg = dgp_quantile_factors(Xoshiro(88706); T=200, N=60, location_factors=0,
+                                          scale_factors=1, asym_factors=0, nu=Inf)
+            dq_pos = dgp_quantile_factors(Xoshiro(88707); T=200, N=60, location_factors=0,
+                                          scale_factors=1, asym_factors=0, nu=Inf)
+            e_lr = dq_lr.X .- dq_lr.F_loc * dq_lr.Lambda_loc'
+            l_neg = vcat(ones(30), zeros(30))
+            l_pos = vcat(zeros(30), ones(30))
+            X_lr = dq_lr.F_loc * dq_lr.Lambda_loc' .+ (dq_neg.F_scale * l_neg') .* min.(e_lr, 0.0) .+
+                   (dq_pos.F_scale * l_pos') .* max.(e_lr, 0.0) .+ 0.25 .* e_lr
+            ct_wild_lr = test_qfm_loading_constancy(X_lr, 0.1, 0.9; r=2,
+                                                    init=:quantile_svd, n_boot=49,
+                                                    bootstrap=:wild, seed=77)
+            @test StatsAPI.pvalue(ct_wild_lr) < 0.05
         end
 
         @testset "Vector rank specification, smoothed grid, constructors, display & Float32" begin

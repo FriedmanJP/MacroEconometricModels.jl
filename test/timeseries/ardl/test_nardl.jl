@@ -298,5 +298,83 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics,
         @test m.k == 2
         @test coef(m) == coef(m.ardl)
         @test nobs(m) == m.ardl.n
+        @test dof(m) == dof(m.ardl)
+        @test MacroEconometricModels.dof_residual(m) == MacroEconometricModels.dof_residual(m.ardl)
+    end
+
+    # =========================================================================
+    # Wave 3 regressions: C-03 (SR symmetry Wald weights (1-l) & q=0, q=2) & L-07
+    # =========================================================================
+    @testset "Wave 3 regressions (C-03, L-07): exact conditional ECM SR symmetry" begin
+        # 1. NARDL(1,1) with EXACT SR symmetry (π₀⁺ = π₀⁻ = 0.5) & strong LR asymmetry (θ⁺=2, θ⁻=-1):
+        #    Old buggy formula tested β₁⁺=β₁⁻ and rejected 100% with sr_stat ≈ 430!
+        nrej_sr_null = 0
+        nrej_lr_alt = 0
+        for s in 1:25
+            rng = Xoshiro(202600 + s)
+            N = 300
+            x = cumsum(randn(rng, N))
+            dx = diff(x)
+            xp = vcat(0.0, cumsum(max.(dx, 0.0)))
+            xn = vcat(0.0, cumsum(min.(dx, 0.0)))
+            y = zeros(N)
+            for t in 2:N
+                y[t] = y[t - 1] - 0.4 * (y[t - 1] - 2.0 * xp[t - 1] + 1.0 * xn[t - 1]) +
+                       0.5 * dx[t - 1] + 0.3 * randn(rng)
+            end
+            m = estimate_nardl(y, x; p=1, q=1, case=3)
+            st = test_symmetry(m)
+            st.sr_p_chi2[1] < 0.05 && (nrej_sr_null += 1)
+            st.lr_p_chi2[1] < 0.05 && (nrej_lr_alt += 1)
+        end
+        @test nrej_sr_null <= 5      # nominal 5% size (~1.25/25), NOT 25/25!
+        @test nrej_lr_alt >= 23      # strong LR asymmetry detected
+
+        # 2. Power under genuine SR asymmetry (π₀⁺ = 0.9, π₀⁻ = 0.1) with LR symmetry (θ⁺ = θ⁻ = 1.0)
+        nrej_sr_alt = 0
+        for s in 1:20
+            rng = Xoshiro(202700 + s)
+            N = 300
+            x = cumsum(randn(rng, N))
+            dx = diff(x)
+            xp = vcat(0.0, cumsum(max.(dx, 0.0)))
+            xn = vcat(0.0, cumsum(min.(dx, 0.0)))
+            y = zeros(N)
+            for t in 2:N
+                dxp = xp[t] - xp[t - 1]
+                dxn = xn[t] - xn[t - 1]
+                y[t] = y[t - 1] - 0.4 * (y[t - 1] - 1.0 * xp[t - 1] - 1.0 * xn[t - 1]) +
+                       0.9 * dxp + 0.1 * dxn + 0.3 * randn(rng)
+            end
+            m = estimate_nardl(y, x; p=1, q=1, case=3)
+            test_symmetry(m).sr_p_chi2[1] < 0.05 && (nrej_sr_alt += 1)
+        end
+        @test nrej_sr_alt >= 17
+
+        # 3. q = 0 tests contemporaneous impact β₀⁺ = β₀⁻ (non-zero statistic, rejects asymmetry!)
+        rng = Xoshiro(202801)
+        N = 300
+        x = cumsum(randn(rng, N))
+        dx = diff(x)
+        xp = vcat(0.0, cumsum(max.(dx, 0.0)))
+        xn = vcat(0.0, cumsum(min.(dx, 0.0)))
+        y0 = zeros(N)
+        for t in 2:N
+            y0[t] = 0.5 * y0[t - 1] + 1.2 * xp[t] - 0.4 * xn[t] + 0.3 * randn(rng)
+        end
+        m0 = estimate_nardl(y0, x; p=1, q=0, case=3)
+        st0 = test_symmetry(m0)
+        @test st0.sr_stat[1] > 10.0
+        @test st0.sr_p_chi2[1] < 0.01
+
+        # 4. q = 2 exact hand Wald check for Σ_{l=0}^2 (1 - l)(β_l⁺ - β_l⁻) = (β₀⁺ - β₂⁺) - (β₀⁻ - β₂⁻)
+        m2 = estimate_nardl(y0, x; p=1, q=2, case=3)
+        st2 = test_symmetry(m2)
+        a2 = m2.ardl
+        r2 = zeros(a2.K)
+        r2[a2.x_idx[1][1]] = 1.0; r2[a2.x_idx[1][3]] = -1.0
+        r2[a2.x_idx[2][1]] = -1.0; r2[a2.x_idx[2][3]] = 1.0
+        wald_hand = dot(r2, a2.coef)^2 / dot(r2, a2.vcov * r2)
+        @test st2.sr_stat[1] ≈ wald_hand rtol=1e-10
     end
 end

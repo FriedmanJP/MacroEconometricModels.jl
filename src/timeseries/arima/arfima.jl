@@ -67,7 +67,7 @@ function _frac_diff(y::AbstractVector{T}, d::Real; method::Symbol=:auto) where {
     n == 0 && return T[]
     dd = T(d)
     w = _frac_diff_weights(dd, n - 1)
-    use_fft = method == :fft || (method == :auto && n > 512)
+    use_fft = (method == :fft || (method == :auto && n > 512)) && T <: Base.IEEEFloat
     if use_fft
         return _frac_diff_fft(Vector{T}(y), w, n)
     elseif method == :direct || method == :auto
@@ -217,22 +217,26 @@ _arfima_ddxi(d::T) where {T} = (d + T(0.5)) * (T(0.5) - d)
     _arfima_components(d, c, phi, theta, y, method; trunc) -> (loglik, sigma2, residuals, fitted)
 
 Evaluate the ARFIMA log-likelihood and one-step innovations for a parameter set.
-- `:css` — filter y by (1−L)^d, fit ARMA(p,q) conditional sum of squares (`c` is the
-  ARMA intercept on the filtered series); conditional Gaussian log-likelihood.
-- `:mle` — exact Gaussian log-likelihood on (y−c) via Durbin–Levinson over the
+- `:css` — center `(y - c)` before applying `(1−L)^d`, then filter ARMA(p,q) conditional
+  sum of squares with zero ARMA intercept (`c` is the process mean μ); conditional Gaussian
+  log-likelihood.
+- `:mle` — exact Gaussian log-likelihood on `(y - c)` via Durbin–Levinson over the
   ARFIMA autocovariances (`c` is the process mean μ).
 """
 function _arfima_components(d::T, c::T, phi::Vector{T}, theta::Vector{T},
                            y::Vector{T}, method::Symbol; trunc::Int=200) where {T<:AbstractFloat}
     n = length(y)
     if method == :css
-        w = _frac_diff(y, d; method=:direct)
-        resid = _compute_arma_residuals(w, c, phi, theta)
+        x = y .- c
+        w = _frac_diff(x, d; method=:auto)
+        resid = _compute_arma_residuals(w, zero(T), phi, theta)
         mmax = max(length(phi), length(theta))
         vr = @view resid[mmax+1:end]
         n_eff = length(vr)
-        sigma2 = sum(abs2, vr) / n_eff
-        loglik = -T(0.5) * n_eff * (log(T(2π)) + log(sigma2) + one(T))
+        ss = sum(abs2, vr)
+        sigma2 = ss / n_eff
+        sigma2_safe = max(sigma2, floatmin(T))
+        loglik = -T(0.5) * n_eff * (log(T(2π)) + log(sigma2_safe)) - ss / (2 * sigma2_safe)
         fitted = y .- resid
         return (loglik, sigma2, resid, fitted)
     elseif method == :mle
@@ -294,6 +298,7 @@ function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
                          trunc_lag::Int=200, max_iter::Int=500,
                          dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     trunc = trunc_lag
+    trunc >= 1 || throw(ArgumentError("trunc_lag must be ≥ 1, got $trunc"))
     _validate_data(y, "y")
     _validate_arima_inputs(y, p, 0, q)
     dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
@@ -312,6 +317,7 @@ function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
             T(0.1)
         end
     else
+        (-0.5 < d0 < 0.5) || throw(ArgumentError("d0 must lie strictly in (-0.5, 0.5), got $d0"))
         dstart = clamp(T(d0), T(-0.49), T(0.49))
     end
     xi0 = _arfima_xi(dstart)
@@ -345,7 +351,8 @@ function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
 
     # d standard error: numerical Hessian of the negative log-likelihood, delta-method
     # back-transform through the logit (dd/dξ = (d+0.5)(0.5−d)).
-    d_se = _arfima_dse(pv, y_vec, p, q, method, d, trunc)
+    # Reconstruct pv from stored (d, c, phi, theta) so d_se matches stderror(m)[2] bit-for-bit.
+    d_se = _arfima_dse(vcat(_arfima_xi(d), c, phi, theta), y_vec, p, q, method, d, trunc)
 
     k = p + q + 3                       # c/μ + d + φ + θ + σ²
     N_ic = method == :css ? (n - max(p, q)) : n
@@ -366,7 +373,8 @@ function _arfima_dse(pv::Vector{T}, y::Vector{T}, p::Int, q::Int, method::Symbol
     obj = p2 -> _arfima_negloglik(p2, y, p, q, method; trunc=trunc)
     try
         H = _numerical_hessian(obj, pv)
-        C = robust_inv(H)
+        H_sym = T(0.5) .* (H .+ H')
+        C = isposdef(Symmetric(H_sym)) ? Matrix{T}(inv(Symmetric(H_sym))) : Matrix{T}(robust_inv(H_sym))
         se_xi = sqrt(max(C[1, 1], zero(T)))
         abs(_arfima_ddxi(d)) * se_xi
     catch
@@ -375,28 +383,49 @@ function _arfima_dse(pv::Vector{T}, y::Vector{T}, p::Int, q::Int, method::Symbol
 end
 
 """
+    _arfima_vcov(m) -> Matrix
+
+Full covariance matrix aligned to `coef(m) = [c, d, φ…, θ…]`, from the numerical Hessian
+of the negative log-likelihood in unconstrained `(ξ, c, φ, θ)` space transformed by the
+logit delta-method Jacobian `∂(c, d, φ, θ) / ∂(ξ, c, φ, θ)`.
+"""
+function _arfima_vcov(m::ARFIMAModel)
+    T = eltype(m.y)
+    p, q = m.p, m.q
+    k = 2 + p + q
+    pv = vcat(_arfima_xi(m.d), m.c, m.phi, m.theta)
+    obj = p2 -> _arfima_negloglik(p2, m.y, p, q, m.method)
+    C_pv = try
+        H = _numerical_hessian(obj, pv)
+        H_sym = T(0.5) .* (H .+ H')
+        isposdef(Symmetric(H_sym)) ? Matrix{T}(inv(Symmetric(H_sym))) : Matrix{T}(robust_inv(H_sym))
+    catch
+        return fill(T(NaN), k, k)
+    end
+    J = zeros(T, k, k)
+    J[1, 2] = one(T)
+    J[2, 1] = _arfima_ddxi(m.d)
+    for i in 3:k
+        J[i, i] = one(T)
+    end
+    V = J * C_pv * J'
+    return T(0.5) .* (V .+ V')
+end
+
+"""
     _arfima_stderror(m) -> Vector
 
 Standard errors aligned to `coef(m) = [c, d, φ…, θ…]`, from the numerical Hessian of
-the negative log-likelihood in the unconstrained (ξ, c, φ, θ) space (ξ→d via the
+the negative log-likelihood in the unconstrained `(ξ, c, φ, θ)` space (`ξ→d` via the
 logit delta method).
 """
 function _arfima_stderror(m::ARFIMAModel)
     T = eltype(m.y)
-    p, q = m.p, m.q
-    pv = vcat(_arfima_xi(m.d), m.c, m.phi, m.theta)
-    obj = p2 -> _arfima_negloglik(p2, m.y, p, q, m.method)
-    se = try
-        H = _numerical_hessian(obj, pv)
-        C = robust_inv(H)
-        sqrt.(max.(diag(C), zero(T)))
-    catch
-        return fill(T(NaN), 2 + p + q)
-    end
-    se_d = abs(_arfima_ddxi(m.d)) * se[1]
-    vcat(se[2], se_d, se[3:2+p], se[3+p:2+p+q])
+    V = _arfima_vcov(m)
+    return sqrt.(max.(diag(V), zero(T)))
 end
 
+StatsAPI.vcov(m::ARFIMAModel) = _arfima_vcov(m)
 StatsAPI.stderror(m::ARFIMAModel) = _arfima_stderror(m)
 
 # =============================================================================
@@ -424,6 +453,7 @@ frequencies. d̂ is the slope; asymptotic SE = π/√(6 Σ(uⱼ−ū)²).
 Tests H₀: d = 0 (no long memory) with a two-sided normal z.
 """
 function test_gph(y::AbstractVector{T}; m::Union{Symbol,Int}=:default, trim::Int=0) where {T<:AbstractFloat}
+    trim >= 0 || throw(ArgumentError("trim must be non-negative, got $trim"))
     yv = Vector{T}(y)
     n = length(yv)
     n < 8 && throw(ArgumentError("Series too short for GPH (n=$n)."))
@@ -438,7 +468,7 @@ function test_gph(y::AbstractVector{T}; m::Union{Symbol,Int}=:default, trim::Int
     λ = @view lam[lo:hi]
     Ij = @view I[lo:hi]
     u = -log.(4 .* sin.(λ ./ 2) .^ 2)
-    yr = log.(Ij)
+    yr = log.(max.(Ij, floatmin(T)))
     ubar = mean(u)
     Sxx = sum(abs2, u .- ubar)
     dhat = sum((u .- ubar) .* (yr .- mean(yr))) / Sxx

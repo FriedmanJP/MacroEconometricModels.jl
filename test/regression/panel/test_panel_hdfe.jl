@@ -147,6 +147,27 @@ using LinearAlgebra
         a2 = absorb_fe(randn(Random.Xoshiro(6), 60), zeros(60, 0), [wk2, fm2])
         @test a2.n_components == 1
         @test a2.n_absorbed == 10 + 6 - 1
+
+        # M-1: _hdfe_cluster_absorbed and cluster SEs are strictly invariant to absorb dim ordering!
+        rng = Random.Xoshiro(7601)
+        df_mob = DataFrame(id=wk, t=repeat(1:6, 20), firm=Float64.(fm), x=Xd[:, 1], y=yd)
+        pd_mob = xtset(df_mob, :id, :t)
+        m_ef = estimate_panel_reg(pd_mob, :y, [:x]; absorb=[:entity, :firm], cov_type=:cluster)
+        m_fe = estimate_panel_reg(pd_mob, :y, [:x]; absorb=[:firm, :entity], cov_type=:cluster)
+        @test m_ef.hdfe.n_absorbed == m_fe.hdfe.n_absorbed == 24
+        @test m_ef.hdfe.n_absorbed_cluster == m_fe.hdfe.n_absorbed_cluster == 4   # 24 - 20 = 4
+        @test coef(m_ef) ≈ coef(m_fe) atol = 1e-12
+        @test stderror(m_ef) ≈ stderror(m_fe) atol = 1e-12
+
+        # RP-H1 & RP-H2: HDFE :ols SE and stored residuals match explicit-dummy OLS exactly
+        m_ef_ols = estimate_panel_reg(pd_mob, :y, [:x]; absorb=[:entity, :firm], cov_type=:ols)
+        X_full_d = hcat(Xd, Dd)
+        b_full_d = pinv(X_full_d) * yd
+        r_full_d = yd .- X_full_d * b_full_d
+        s2_d = dot(r_full_d, r_full_d) / (nn - 1 - 24)
+        se_d = sqrt(s2_d / dot(ad.X[:, 1], ad.X[:, 1]))
+        @test stderror(m_ef_ols)[1] ≈ se_d rtol = 1e-9
+        @test residuals(m_ef_ols) ≈ r_full_d atol = 1e-9
     end
 
     @testset "unbalanced two-way matches dummy OLS (twoway= and absorb= alike)" begin

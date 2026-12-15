@@ -41,12 +41,24 @@ function test_gregory_hansen(Y::AbstractMatrix{T};
                              dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     trend ∈ (:const, :const_trend, :regime_shift) ||
         throw(ArgumentError("trend must be :const, :const_trend, or :regime_shift; got :$trend"))
+    (0 < trim < 0.5) || throw(ArgumentError("trim must lie in (0, 0.5); got $trim"))
     cv_model = trend === :const ? :C : (trend === :const_trend ? :CT : :CS)
 
     n_obs, n_vars = size(Y)
     n_vars >= 2 || throw(ArgumentError("Need at least 2 columns (dependent + regressor)"))
     n_obs < 50 && throw(ArgumentError("Need at least 50 observations, got $n_obs"))
     _validate_data(Y, "Y")
+
+    if lags isa Symbol
+        lags ∈ (:aic, :bic, :hqic) ||
+            throw(ArgumentError("lags must be a non-negative integer or :aic/:bic/:hqic; got :$lags"))
+    else
+        (0 <= lags <= n_obs - 15) ||
+            throw(ArgumentError("lags must satisfy 0 <= lags <= n_obs - 15; got $lags"))
+    end
+    if !isnothing(max_lags)
+        max_lags >= 0 || throw(ArgumentError("max_lags must be non-negative; got $max_lags"))
+    end
 
     y = Y[:, 1]
     for j in 1:n_vars
@@ -56,6 +68,7 @@ function test_gregory_hansen(Y::AbstractMatrix{T};
     m = n_vars - 1
 
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n_obs / 100)^0.25) : max_lags
+    max_p = min(max_p, max(0, n_obs - 15))
 
     start_idx = max(2, ceil(Int, trim * n_obs))
     end_idx = min(n_obs - 1, floor(Int, (1 - trim) * n_obs))
@@ -125,64 +138,85 @@ function test_gregory_hansen(Y::AbstractMatrix{T};
                            dates === nothing ? nothing : copy(dates))
 end
 
+function _gh_adf_build_X(resid_vec::AbstractVector{T}, dr::AbstractVector{T},
+                         n::Int, p::Int, p_start::Int) where {T}
+    nobs = n - 1 - p_start
+    r_lag = resid_vec[(p_start+1):(n-1)]
+    if p > 0
+        X = Matrix{T}(undef, nobs, 1 + p)
+        X[:, 1] = r_lag
+        for j in 1:p
+            X[:, 1+j] = dr[(p_start+1-j):(n-1-j)]
+        end
+        return X
+    else
+        return reshape(r_lag, :, 1)
+    end
+end
+
 function _gh_adf_on_residuals(resid_vec::AbstractVector{T}, n::Int, max_p::Int,
                                lags_spec::Union{Int,Symbol}, ::Type{T}) where {T}
     dr = diff(resid_vec)
+    max_p_eff = min(max_p, max(0, n - 12))
 
-    p_range = lags_spec isa Int ? [lags_spec] : collect(0:max_p)
-    best_ic = T(Inf)
-    best_stat = T(Inf)
-    best_p = 0
-
-    for p in p_range
-        nobs = n - 1 - p
-        nobs < 10 && continue
-
-        Y_dep = dr[(p+1):end]
-        r_lag = resid_vec[(p+1):(n-1)]
-
-        if p > 0
-            dr_lags = Matrix{T}(undef, nobs, p)
-            for j in 1:p
-                dr_lags[:, j] = dr[(p+1-j):(n-1-j)]
+    best_p = if lags_spec isa Int
+        lags_spec
+    else
+        lags_spec ∈ (:aic, :bic, :hqic) ||
+            throw(ArgumentError("lags must be a non-negative integer or :aic/:bic/:hqic; got :$lags_spec"))
+        nobs_ic = n - 1 - max_p_eff
+        nobs_ic < 10 && return (T(Inf), 0)
+        Y_ic = dr[(max_p_eff+1):end]
+        best_ic = T(Inf)
+        sel_p = -1
+        for p in 0:max_p_eff
+            X_ic = _gh_adf_build_X(resid_vec, dr, n, p, max_p_eff)
+            k_params = size(X_ic, 2)
+            nobs_ic <= k_params && continue
+            F = qr(X_ic)
+            r_diag = abs.(diag(F.R))
+            (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, k_params)) && continue
+            B = F \ Y_ic
+            e = Y_ic .- X_ic * B
+            ssr = dot(e, e)
+            ssr > zero(T) || continue
+            log_ssr = log(ssr / T(nobs_ic))
+            ic = if lags_spec === :aic
+                log_ssr + T(2) * T(k_params) / T(nobs_ic)
+            elseif lags_spec === :bic
+                log_ssr + log(T(nobs_ic)) * T(k_params) / T(nobs_ic)
+            else  # :hqic
+                log_ssr + T(2) * log(log(T(nobs_ic))) * T(k_params) / T(nobs_ic)
             end
-            X = hcat(r_lag, dr_lags)
-        else
-            X = reshape(r_lag, :, 1)
-        end
-
-        nobs <= size(X, 2) && continue
-        XtX = X'X
-        cond(XtX) > 1e12 && continue
-
-        B = _singular_guard(() -> XtX \ (X'Y_dep), XtX, "gregory_hansen_test",
-                            "design matrix is singular in Gregory-Hansen ADF residual regression")
-        e = Y_dep - X * B
-        sigma2 = sum(e.^2) / (nobs - size(X, 2))
-
-        if lags_spec isa Symbol
-            log_ssr = log(sum(e.^2) / nobs)
-            k_params = size(X, 2)
-            ic = lags_spec == :aic ? log_ssr + 2*k_params/nobs : log_ssr + log(nobs)*k_params/nobs
-
             if ic < best_ic
                 best_ic = ic
-                XtX_inv = _singular_guard(() -> inv(XtX), XtX, "gregory_hansen_test",
-                                          "Gram matrix is singular in Gregory-Hansen ADF residual regression")
-                se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
-                best_stat = se[1] > zero(T) ? B[1] / se[1] : T(Inf)
-                best_p = p
+                sel_p = p
             end
-        else
-            XtX_inv = _singular_guard(() -> inv(XtX), XtX, "gregory_hansen_test",
-                                      "Gram matrix is singular in Gregory-Hansen ADF residual regression")
-            se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
-            best_stat = se[1] > zero(T) ? B[1] / se[1] : T(Inf)
-            best_p = p
         end
+        sel_p < 0 && return (T(Inf), 0)
+        sel_p
     end
 
-    return (best_stat, best_p)
+    nobs = n - 1 - best_p
+    nobs < 10 && return (T(Inf), best_p)
+    Y_dep = dr[(best_p+1):end]
+    X = _gh_adf_build_X(resid_vec, dr, n, best_p, best_p)
+    nobs <= size(X, 2) && return (T(Inf), best_p)
+    F = qr(X)
+    R = UpperTriangular(F.R)
+    r_diag = abs.(diag(R))
+    (isempty(r_diag) || minimum(r_diag) <= T(1e-10) * maximum(r_diag)) && return (T(Inf), best_p)
+    B = F \ Y_dep
+    e = Y_dep .- X * B
+    sigma2 = dot(e, e) / T(nobs - size(X, 2))
+    R_inv = try
+        inv(R)
+    catch
+        return (T(Inf), best_p)
+    end
+    se1 = sqrt(max(sigma2 * sum(abs2, @view(R_inv[1, :])), zero(T)))
+    stat = se1 > zero(T) ? B[1] / se1 : T(Inf)
+    return (stat, best_p)
 end
 
 function _gh_pp_on_residuals(resid_vec::AbstractVector{T}, n::Int, ::Type{T}) where {T}
@@ -190,12 +224,13 @@ function _gh_pp_on_residuals(resid_vec::AbstractVector{T}, n::Int, ::Type{T}) wh
     e_curr = resid_vec[2:n]
     nobs = n - 1
 
-    rho = dot(e_lag, e_curr) / dot(e_lag, e_lag)
+    Sll = dot(e_lag, e_lag)
+    rho = dot(e_lag, e_curr) / Sll
     u = e_curr - rho * e_lag
-    sigma2 = sum(u.^2) / nobs
+    sigma2 = dot(u, u) / nobs
 
     bw = floor(Int, 4 * (nobs / 100)^0.25)
-    gamma0 = sum(u.^2) / nobs
+    gamma0 = sigma2
     lrv = gamma0
     for j in 1:bw
         w = 1 - j / (bw + 1)
@@ -203,11 +238,13 @@ function _gh_pp_on_residuals(resid_vec::AbstractVector{T}, n::Int, ::Type{T}) wh
         lrv += 2 * w * gamma_j
     end
 
-    se_rho = sqrt(sigma2 / dot(e_lag, e_lag))
+    se_rho = sqrt(sigma2 / Sll)
     t_rho = (rho - 1) / se_rho
-    zt = sqrt(sigma2 / lrv) * t_rho - (lrv - sigma2) / (2 * se_rho * sqrt(lrv) * sqrt(T(nobs)))
+    lambda = (lrv - sigma2) / 2
+    # Gregory & Hansen (1996) / Phillips & Ouliaris (1990) scale-invariant Z_t
+    zt = sqrt(sigma2 / lrv) * t_rho - T(nobs) * lambda / (sqrt(lrv) * sqrt(Sll))
 
-    za = nobs * (rho - 1) - (lrv - sigma2) * nobs^2 / (2 * dot(e_lag, e_lag))
+    za = nobs * (rho - 1) - lambda * T(nobs)^2 / Sll
 
     return (zt, za)
 end

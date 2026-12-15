@@ -415,30 +415,31 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
         fit_f = estimate_statespace(y_f, ss_f)
         fc_f = forecast(fit_f, h_f)
 
+        # Durbin–Koopman convention: α₁ ~ N(a1, P1), yₜ = d + Z αₜ + εₜ,
+        # αₜ₊₁ = c + T αₜ + R ηₜ, Cov(R ηₜ, εₜ) = R G (TS1-H10)
         T_tot = T_f + h_f
         RQR_f = R_f * Q_f * R_f'; Gk_f = R_f * G_f
         Na_tot = ns_f * T_tot; Ny_tot = no_f * T_tot
         mu_a = zeros(Na_tot); mu_y = zeros(Ny_tot)
-        mc = c_f + Tt_f * a1_f
+        mc = copy(a1_f)
         for t in 1:T_tot
             mu_a[(t-1)*ns_f+1:t*ns_f] = mc
             mu_y[(t-1)*no_f+1:t*no_f] = d_f + Z_f * mc
             mc = c_f + Tt_f * mc
         end
-        nu_f = ns_f + ns_f + (T_tot - 1) * (ns_f + no_f) + no_f
+        nu_f = ns_f + (T_tot - 1) * (ns_f + no_f) + no_f
         Su_f = zeros(nu_f, nu_f)
         Su_f[1:ns_f, 1:ns_f] = P1_f
-        Su_f[(ns_f+1):2ns_f, (ns_f+1):2ns_f] = RQR_f
         for t in 1:(T_tot-1)
-            idx = 2ns_f + (t - 1) * (ns_f + no_f)
+            idx = ns_f + (t - 1) * (ns_f + no_f)
             Su_f[(idx+1):(idx+ns_f+no_f), (idx+1):(idx+ns_f+no_f)] = [RQR_f Gk_f; Gk_f' H_f]
         end
         idxT = nu_f - no_f
         Su_f[(idxT+1):nu_f, (idxT+1):nu_f] = H_f
         Ma_f = zeros(Na_tot, nu_f); My_f = zeros(Ny_tot, nu_f)
-        Ma_f[1:ns_f, 1:ns_f] = Tt_f; Ma_f[1:ns_f, (ns_f+1):2ns_f] = I(ns_f)
+        Ma_f[1:ns_f, 1:ns_f] = I(ns_f)
         for t in 1:(T_tot-1)
-            idx = 2ns_f + (t - 1) * (ns_f + no_f)
+            idx = ns_f + (t - 1) * (ns_f + no_f)
             My_f[(t-1)*no_f+1:t*no_f, :] = Z_f * Ma_f[(t-1)*ns_f+1:t*ns_f, :]
             My_f[(t-1)*no_f+1:t*no_f, (idx+ns_f+1):(idx+ns_f+no_f)] = I(no_f)
             Ma_f[t*ns_f+1:(t+1)*ns_f, :] = Tt_f * Ma_f[(t-1)*ns_f+1:t*ns_f, :]
@@ -474,5 +475,89 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
         @test size(fc_corr1.mean) == (3, 1)
         @test all(isfinite, fc_corr1.mean)
         @test all(fc_corr1.se .> 0)
+    end
+
+    # ------------------------------------------------------------------
+    # Wave 2 Econometric Rigor: TS1-H10 & TS1-L3
+    # ------------------------------------------------------------------
+    @testset "Wave 2 Rigor: Durbin–Koopman (a1, P1), TVP NaN/init_mode & Partial Missing" begin
+        @testset "TS1-H10: Exact α₁ ~ N(a1, P1) likelihood & first-step innovation" begin
+            # With c = [10.0], a1 = [0.0], P1 = [1.0;;], H = [1.0;;], Q = [1.0;;], y = [0.0, 0.0]:
+            # Under Durbin–Koopman α₁ ~ N(a1, P1), y₁ ~ N(0, P1 + H = 2) so v₁ = 0.0 (NOT -10.0!)
+            Z = [1.0;;]; H = [1.0;;]; Tt = [1.0;;]; Q = [1.0;;]
+            ss = StateSpaceModel(Z, H, Tt, Q; c=[10.0], a1=[0.0], P1=[1.0;;])
+            fit = estimate_statespace([0.0, 0.0], ss)
+            @test fit.innovations[1, 1] ≈ 0.0 atol=1e-12
+            # Exact closed-form 2-step loglik:
+            # t=1: F1 = 1+1 = 2, v1 = 0 => a_{1|1} = 0, P_{1|1} = 0.5
+            # t=2: a_{2|1} = 10, P_{2|1} = 1.5, F2 = 2.5, v2 = -10
+            ll_exact = -0.5 * (log(2π) + log(2.0) + 0.0) - 0.5 * (log(2π) + log(2.5) + 100.0 / 2.5)
+            @test fit.loglik ≈ ll_exact atol=1e-12
+
+            # Direct 5-step stacked multivariate normal logpdf oracle
+            rng = Xoshiro(20340)
+            y5 = randn(rng, 5)
+            phi = 0.6; c_v = 2.5; d_v = -0.4; a1_v = 1.2; p1_v = 0.9; q_v = 0.7; h_v = 0.5
+            ss5 = StateSpaceModel([1.0;;], [h_v;;], [phi;;], [q_v;;];
+                                  d=[d_v], c=[c_v], a1=[a1_v], P1=[p1_v;;])
+            fit5 = estimate_statespace(y5, ss5)
+            # Closed-form mean and covariance of y_{1:5}
+            mu_a5 = zeros(5); var_a5 = zeros(5)
+            mu_a5[1] = a1_v; var_a5[1] = p1_v
+            for t in 2:5
+                mu_a5[t] = c_v + phi * mu_a5[t-1]
+                var_a5[t] = phi^2 * var_a5[t-1] + q_v
+            end
+            mu_y5 = d_v .+ mu_a5
+            Sigma_y5 = zeros(5, 5)
+            for i in 1:5, j in 1:5
+                Sigma_y5[i, j] = phi^abs(i - j) * var_a5[min(i, j)] + (i == j ? h_v : 0.0)
+            end
+            ll_mvn = logpdf(MvNormal(mu_y5, Symmetric(Sigma_y5)), y5)
+            @test fit5.loglik ≈ ll_mvn atol=1e-10
+        end
+
+        @testset "TS1-H10: estimate_tvp_reg handles NaN observations, init_mode & latest Z" begin
+            rng = Xoshiro(20341)
+            Tn = 120
+            x = randn(rng, Tn)
+            y = 1.0 .+ 2.0 .* x .+ 0.3 .* randn(rng, Tn)
+            y_miss = copy(y)
+            y_miss[10] = NaN
+            y_miss[60] = NaN
+
+            m_miss = estimate_tvp_reg(y_miss, reshape(x, :, 1))
+            @test m_miss isa StateSpaceModel
+            @test all(isfinite, m_miss.theta) && all(m_miss.theta .> 0)
+            @test isfinite(m_miss.loglik)
+            @test isnan(m_miss.innovations[10, 1]) && isnan(m_miss.innovations[60, 1])
+            @test isfinite(m_miss.innovations[11, 1])
+            # Stored Z must be latest covariate row [1.0, x[end]]
+            @test m_miss.Z ≈ [1.0 x[end]] atol=1e-12
+            # Invalid init_mode=:stationary for random-walk T = I must throw ArgumentError
+            @test_throws ArgumentError estimate_tvp_reg(y, reshape(x, :, 1); init_mode=:stationary)
+            # All-NaN y throws DataValidationError
+            @test_throws DataValidationError estimate_tvp_reg(fill(NaN, 20), randn(rng, 20, 1))
+        end
+
+        @testset "TS1-L3: Partial missingness preserves observed innovations & std_residuals" begin
+            rng = Xoshiro(20342)
+            Z2 = [1.0 0.0; 0.0 1.0]
+            H2 = [0.5 0.0; 0.0 0.8]
+            T2 = [0.6 0.0; 0.0 0.5]
+            Q2 = [0.4 0.0; 0.0 0.3]
+            ss2 = StateSpaceModel(Z2, H2, T2, Q2; a1=[0.0, 0.0], P1=[1.0 0.0; 0.0 1.0])
+            Y2 = randn(rng, 15, 2)
+            Y2[5, 2] = NaN   # partial missing: col 1 observed, col 2 missing
+            Y2[9, 1] = NaN   # partial missing: col 2 observed, col 1 missing
+            Y2[12, :] .= NaN # completely missing row
+
+            f2 = estimate_statespace(Y2, ss2)
+            @test isfinite(f2.innovations[5, 1]) && isnan(f2.innovations[5, 2])
+            @test isfinite(f2.std_residuals[5, 1]) && isnan(f2.std_residuals[5, 2])
+            @test isnan(f2.innovations[9, 1]) && isfinite(f2.innovations[9, 2])
+            @test isnan(f2.std_residuals[9, 1]) && isfinite(f2.std_residuals[9, 2])
+            @test all(isnan, f2.innovations[12, :]) && all(isnan, f2.std_residuals[12, :])
+        end
     end
 end

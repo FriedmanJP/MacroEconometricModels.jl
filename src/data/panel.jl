@@ -9,6 +9,36 @@ Panel data support for MacroEconometricModels.jl — `xtset`,
 balanced/unbalanced detection, group extraction.
 """
 
+"""
+    _panel_is_balanced(group_id, time_id, n_groups) -> Bool
+
+Return `true` iff `n_groups ≥ 1`, no entity is empty or has duplicate time periods,
+and every entity `1:n_groups` is observed over the **exact same aligned set** of
+time periods (not merely equal row counts).
+"""
+function _panel_is_balanced(group_id::AbstractVector{Int},
+                            time_id::AbstractVector{Int},
+                            n_groups::Int)
+    n_groups <= 0 && return false
+    isempty(group_id) && return false
+    group_times = [Int[] for _ in 1:n_groups]
+    @inbounds for i in eachindex(group_id, time_id)
+        g = group_id[i]
+        (1 <= g <= n_groups) || return false
+        push!(group_times[g], time_id[i])
+    end
+    ref = sort!(group_times[1])
+    isempty(ref) && return false
+    @inbounds for i in 2:length(ref)
+        ref[i] == ref[i - 1] && return false
+    end
+    for g in 2:n_groups
+        gt = sort!(group_times[g])
+        gt == ref || return false
+    end
+    return true
+end
+
 # =============================================================================
 # xtset — construct PanelData from DataFrame
 # =============================================================================
@@ -141,9 +171,8 @@ function xtset(df::DataFrame, group_col::Union{Symbol,AbstractString},
         push!(seen, pair)
     end
 
-    # Detect balanced/unbalanced
-    obs_per_group = [count(==(g), group_id) for g in 1:n_groups]
-    balanced = all(==(obs_per_group[1]), obs_per_group)
+    # Detect balanced/unbalanced (exact aligned time-period set across all entities)
+    balanced = _panel_is_balanced(group_id, time_id, n_groups)
 
     vn = something(varnames, num_cols)
     length(vn) != n_vars && throw(ArgumentError("varnames length must match n_vars"))
@@ -231,15 +260,16 @@ PanelData(df::DataFrame, group_col::Union{Symbol,AbstractString},
 """
     isbalanced(d::PanelData) -> Bool
 
-Return `true` if every entity in `d` is observed over the same set of time periods.
+Return `true` if every entity in `d` is observed over the exact same aligned set of
+time periods (verified against `d.group_id` and `d.time_id`).
 
 # Arguments
 - `d::PanelData`: panel data container.
 
 # Returns
-- `Bool`: balance indicator stored in `d.balanced`.
+- `Bool`: `true` iff all entities share the exact same non-empty set of time periods.
 """
-isbalanced(d::PanelData) = d.balanced
+isbalanced(d::PanelData) = _panel_is_balanced(d.group_id, d.time_id, d.n_groups)
 
 """
     groups(d::PanelData) -> Vector{String}
@@ -317,7 +347,7 @@ Structured summary of a [`PanelData`](@ref) container's panel dimensions and bal
 - `n_groups::Int`: number of cross-sectional groups
 - `T_obs::Int`: total panel observations
 - `n_vars::Int`: number of variables
-- `balanced::Bool`: whether all groups have equal observation counts
+- `balanced::Bool`: whether all groups share the exact same aligned set of time periods
 - `min_obs::Int`: minimum observations per group
 - `avg_obs::Float64`: mean observations per group
 - `max_obs::Int`: maximum observations per group
@@ -381,7 +411,7 @@ function panel_summary(d::PanelData)
     max_obs = isempty(obs_per_group) ? 0 : maximum(obs_per_group)
     avg_obs = isempty(obs_per_group) ? 0.0 : Float64(mean(obs_per_group))
     n_cohorts = d.cohort_id === nothing ? nothing : length(unique(d.cohort_id))
-    return PanelSummary(d.n_groups, d.T_obs, d.n_vars, d.balanced,
+    return PanelSummary(d.n_groups, d.T_obs, d.n_vars, isbalanced(d),
                         min_obs, avg_obs, max_obs, copy(d.varnames),
                         n_cohorts, d.frequency)
 end
@@ -399,14 +429,19 @@ end
 """
     balance_panel(pd::PanelData; method=:dfm, r=3, p=2) -> PanelData
 
-Balance a panel dataset by filling missing values (NaN) using DFM-based
-nowcasting to estimate missing observations.
+Balance a panel dataset by:
+1. Aligning entities onto a common set of time periods — intersecting the time-period
+   sets of all entities (or, when disjoint spans leave the global intersection empty,
+   dropping disjoint/incomplete entities to keep the largest overlapping entity set;
+   throws [`DataValidationError`](@ref) if no two entities share any period).
+2. Filling any missing (`NaN`) or non-finite (`±Inf`) values within each entity via
+   DFM-based Kalman smoothing (`estimate_nowcast_dfm`, falling back to global column
+   mean / chronological linear interpolation on short or all-`NaN` entity columns).
 
-For each group with missing data, runs `estimate_nowcast_dfm` treating all variables
-as monthly (nM = n_vars, nQ = 0) to obtain Kalman-smoothed estimates.
+Guarantees `isbalanced(balance_panel(pd)) == true` whenever it returns.
 
 # Arguments
-- `pd::PanelData` — input panel data (may be unbalanced or have NaN)
+- `pd::PanelData` — input panel data (may be unbalanced or have `NaN`/`Inf`)
 
 # Keyword Arguments
 - `method::Symbol=:dfm` — fill method (currently only `:dfm`)
@@ -414,52 +449,139 @@ as monthly (nM = n_vars, nQ = 0) to obtain Kalman-smoothed estimates.
 - `p::Int=2` — VAR lags in DFM factor dynamics
 
 # Returns
-New `PanelData` with NaN filled and `balanced=true` if applicable.
+New balanced `PanelData` with `isbalanced(pd_bal) == true` and all finite entries.
 
 # Examples
 ```julia
 pd = xtset(df, :id, :t)
 pd_bal = balance_panel(pd; r=2, p=1)
-isbalanced(pd_bal)
+isbalanced(pd_bal)  # true
 ```
 """
 function balance_panel(pd::PanelData{T}; method::Symbol=:dfm,
                        r::Int=3, p::Int=2) where {T}
     method == :dfm || throw(ArgumentError("method must be :dfm, got :$method"))
+    (pd.n_groups == 0 || pd.T_obs == 0) &&
+        throw(DataValidationError("balance_panel: panel has no observations"))
 
-    new_data = copy(pd.data)
-    has_nan = false
+    # Step 1: Align entities onto a common time-period set so the returned panel is
+    # genuinely balanced (all surviving entities share the exact same time_id set).
+    pd_aligned = if isbalanced(pd)
+        pd
+    else
+        group_tsets = [Set{Int}() for _ in 1:pd.n_groups]
+        @inbounds for i in 1:pd.T_obs
+            push!(group_tsets[pd.group_id[i]], pd.time_id[i])
+        end
+        nonempty_groups = findall(!isempty, group_tsets)
+        isempty(nonempty_groups) &&
+            throw(DataValidationError("balance_panel: panel has no observations"))
 
-    for g in 1:pd.n_groups
-        mask = pd.group_id .== g
-        gdata = pd.data[mask, :]
+        common = reduce(intersect, group_tsets[nonempty_groups])
+        if !isempty(common)
+            keep_groups = Set(nonempty_groups)
+            keep_rows = Bool[(pd.group_id[i] ∈ keep_groups) && (pd.time_id[i] ∈ common)
+                             for i in 1:pd.T_obs]
+            _panel_subset_rows(pd, keep_rows)
+        elseif length(nonempty_groups) == 1
+            keep_rows = Bool[pd.group_id[i] == nonempty_groups[1] for i in 1:pd.T_obs]
+            _panel_subset_rows(pd, keep_rows)
+        else
+            # Disjoint entity spans: drop incomplete/disjoint entities by finding the
+            # maximum-coverage common period set across at least 2 entities.
+            period_groups = Dict{Int,Vector{Int}}()
+            for g in nonempty_groups
+                for t in group_tsets[g]
+                    push!(get!(period_groups, t, Int[]), g)
+                end
+            end
+            max_cov = maximum(length, values(period_groups))
+            max_cov < 2 && throw(DataValidationError(
+                "balance_panel: entities have no overlapping time periods to form a balanced panel"))
 
-        if any(isnan, gdata)
-            has_nan = true
-            n_vars = size(gdata, 2)
-            # Use DFM to fill NaN (all monthly, no quarterly)
-            r_use = min(r, n_vars - 1, size(gdata, 1) - 1)
-            r_use = max(r_use, 1)
-            p_use = min(p, size(gdata, 1) ÷ 3)
-            p_use = max(p_use, 1)
-
-            dfm_result = estimate_nowcast_dfm(gdata, n_vars, 0; r=r_use, p=p_use,
-                                      max_iter=50, tol=T(1e-3))
-            new_data[mask, :] = dfm_result.X_sm
+            best_groups = Int[]
+            best_common = Set{Int}()
+            for (_, gs) in period_groups
+                length(gs) == max_cov || continue
+                csub = reduce(intersect, group_tsets[gs])
+                if length(csub) > length(best_common)
+                    best_groups = gs
+                    best_common = csub
+                end
+            end
+            dropped = setdiff(nonempty_groups, best_groups)
+            if !isempty(dropped)
+                @warn "balance_panel: dropping $(length(dropped)) entity/entities with disjoint " *
+                      "time periods to form a balanced panel over $(length(best_common)) common periods."
+            end
+            keep_gset = Set(best_groups)
+            keep_rows = Bool[(pd.group_id[i] ∈ keep_gset) && (pd.time_id[i] ∈ best_common)
+                             for i in 1:pd.T_obs]
+            _panel_subset_rows(pd, keep_rows)
         end
     end
 
-    # Recompute balance status
-    obs_per_group = [count(==(g), pd.group_id) for g in 1:pd.n_groups]
-    balanced = all(==(obs_per_group[1]), obs_per_group)
+    # Step 2: Replace ±Inf with NaN and fill missing values per entity
+    new_data = copy(pd_aligned.data)
+    @inbounds for i in eachindex(new_data)
+        isinf(new_data[i]) && (new_data[i] = T(NaN))
+    end
 
-    PanelData{T}(new_data, copy(pd.varnames), pd.frequency, copy(pd.tcode),
-                 copy(pd.group_id), copy(pd.time_id),
-                 pd.cohort_id !== nothing ? copy(pd.cohort_id) : nothing,
-                 copy(pd.group_names),
-                 pd.n_groups, pd.n_vars, pd.T_obs, balanced,
-                 pd.desc, copy(pd.vardesc), copy(pd.source_refs),
-                 pd.time_labels === nothing ? nothing : copy(pd.time_labels))
+    n_vars = pd_aligned.n_vars
+    global_means = Union{Nothing,T}[
+        let fv = filter(isfinite, @view(new_data[:, j]))
+            isempty(fv) ? nothing : T(mean(fv))
+        end
+        for j in 1:n_vars
+    ]
+
+    for g in 1:pd_aligned.n_groups
+        gidx = findall(==(g), pd_aligned.group_id)
+        perm = sortperm(@view pd_aligned.time_id[gidx])
+        gidx_s = gidx[perm]
+        gdata = new_data[gidx_s, :]
+
+        if any(isnan, gdata)
+            # Fill any entity column that is 100% missing with the global column mean
+            for j in 1:n_vars
+                if all(isnan, @view(gdata[:, j]))
+                    gm = global_means[j]
+                    gm === nothing && throw(DataValidationError(
+                        "balance_panel: variable '$(pd_aligned.varnames[j])' is entirely missing across all entities"))
+                    gdata[:, j] .= gm
+                end
+            end
+
+            if any(isnan, gdata)
+                T_g = size(gdata, 1)
+                if T_g >= 4 && n_vars >= 2
+                    r_use = max(min(r, n_vars - 1, T_g - 1), 1)
+                    p_use = max(min(p, T_g ÷ 3), 1)
+                    dfm_result = estimate_nowcast_dfm(gdata, n_vars, 0; r=r_use, p=p_use,
+                                                      max_iter=50, tol=T(1e-3))
+                    gdata = Matrix{T}(dfm_result.X_sm)
+                end
+                # Guard any residual NaN (e.g., short T_g < 4 or univariate n_vars == 1)
+                if any(isnan, gdata)
+                    gtimes = @view pd_aligned.time_id[gidx_s]
+                    for j in 1:n_vars
+                        _interpolate_column!(view(gdata, :, j), gtimes)
+                    end
+                end
+            end
+            new_data[gidx_s, :] = gdata
+        end
+    end
+
+    balanced = _panel_is_balanced(pd_aligned.group_id, pd_aligned.time_id, pd_aligned.n_groups)
+
+    PanelData{T}(new_data, copy(pd_aligned.varnames), pd_aligned.frequency, copy(pd_aligned.tcode),
+                 copy(pd_aligned.group_id), copy(pd_aligned.time_id),
+                 pd_aligned.cohort_id !== nothing ? copy(pd_aligned.cohort_id) : nothing,
+                 copy(pd_aligned.group_names),
+                 pd_aligned.n_groups, pd_aligned.n_vars, pd_aligned.T_obs, balanced,
+                 pd_aligned.desc, copy(pd_aligned.vardesc), copy(pd_aligned.source_refs),
+                 pd_aligned.time_labels === nothing ? nothing : copy(pd_aligned.time_labels))
 end
 
 # =============================================================================
@@ -572,7 +694,7 @@ function panel_diff(pd::PanelData{T}, var::Union{Int,Symbol,AbstractString}) whe
     lag_vals = panel_lag(pd, var, 1)
     result = fill(T(NaN), pd.T_obs)
     for i in 1:pd.T_obs
-        if !isnan(lag_vals[i]) && !isnan(pd.data[i, col])
+        if isfinite(lag_vals[i]) && isfinite(pd.data[i, col])
             result[i] = pd.data[i, col] - lag_vals[i]
         end
     end
@@ -646,9 +768,12 @@ function _append_panel_column(pd::PanelData{T}, col::Vector{T}, name::String) wh
     new_varnames = [pd.varnames; name]
     new_tcode = [pd.tcode; 1]
     PanelData{T}(new_data, new_varnames, pd.frequency, new_tcode,
-                 pd.group_id, pd.time_id, pd.cohort_id, pd.group_names,
-                 pd.n_groups, pd.n_vars + 1, pd.T_obs, pd.balanced,
-                 pd.desc, pd.vardesc, pd.source_refs, pd.time_labels)
+                 copy(pd.group_id), copy(pd.time_id),
+                 pd.cohort_id === nothing ? nothing : copy(pd.cohort_id),
+                 copy(pd.group_names),
+                 pd.n_groups, pd.n_vars + 1, pd.T_obs, isbalanced(pd),
+                 pd.desc, copy(pd.vardesc), copy(pd.source_refs),
+                 pd.time_labels === nothing ? nothing : copy(pd.time_labels))
 end
 
 """
@@ -675,8 +800,13 @@ function balance_series(ts::TimeSeriesData{T}; method::Symbol=:dfm,
                         r::Int=3, p::Int=2) where {T}
     method == :dfm || throw(ArgumentError("method must be :dfm, got :$method"))
 
-    if !any(isnan, ts.data)
-        return ts  # already balanced
+    if !any(!isfinite, ts.data)
+        return ts  # already clean & balanced
+    end
+
+    work = copy(ts.data)
+    @inbounds for i in eachindex(work)
+        isinf(work[i]) && (work[i] = T(NaN))
     end
 
     n_vars = ts.n_vars
@@ -685,7 +815,7 @@ function balance_series(ts::TimeSeriesData{T}; method::Symbol=:dfm,
     p_use = min(p, ts.T_obs ÷ 3)
     p_use = max(p_use, 1)
 
-    dfm_result = estimate_nowcast_dfm(ts.data, n_vars, 0; r=r_use, p=p_use,
+    dfm_result = estimate_nowcast_dfm(work, n_vars, 0; r=r_use, p=p_use,
                               max_iter=50, tol=T(1e-3))
 
     TimeSeriesData{T}(dfm_result.X_sm, copy(ts.varnames), ts.frequency,
@@ -716,8 +846,7 @@ function _panel_subset_rows(pd::PanelData{T}, keep::AbstractVector{Bool}) where 
     new_gnames = String[1 <= g <= length(pd.group_names) ? pd.group_names[g] : string(g)
                         for g in kept_orig_groups]
     n_groups_new = length(kept_orig_groups)
-    obs_per_group = [count(==(g), new_gid) for g in 1:n_groups_new]
-    balanced = n_groups_new > 0 && all(==(obs_per_group[1]), obs_per_group)
+    balanced = _panel_is_balanced(new_gid, new_tid, n_groups_new)
     new_tl = pd.time_labels === nothing ? nothing : pd.time_labels[idx]
     PanelData{T}(new_mat, copy(pd.varnames), pd.frequency, copy(pd.tcode),
                  new_gid, new_tid, new_cid, new_gnames, n_groups_new, pd.n_vars,

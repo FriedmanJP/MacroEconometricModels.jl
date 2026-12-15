@@ -63,7 +63,7 @@ function _coint_levels_resid(y::AbstractVector{T}, X::AbstractMatrix{T},
     n = length(y)
     D = _coint_deterministics(n, regression, T)
     Z = hcat(X, D)                                   # order irrelevant for residuals
-    beta = robust_inv(Symmetric(Z' * Z)) * (Z' * y)
+    beta = Z \ y
     return y .- Z * beta
 end
 
@@ -140,6 +140,19 @@ function test_engle_granger(y::AbstractVector{T}, X::AbstractMatrix{T};
     k = size(X, 2)
     k >= 1 || throw(ArgumentError("need at least one regressor column"))
     n > 3 * k + 12 || throw(ArgumentError("too few observations ($n) for $k regressor(s)"))
+    _validate_data(y, "y")
+    _validate_data(X, "X")
+
+    if lags isa Symbol
+        lags ∈ (:aic, :bic, :hqic) ||
+            throw(ArgumentError("lags must be a non-negative integer or :aic/:bic/:hqic; got :$lags"))
+    else
+        (0 <= lags <= n - 15) ||
+            throw(ArgumentError("lags must satisfy 0 <= lags <= n - 15; got $lags"))
+    end
+    if !isnothing(max_lags)
+        max_lags >= 0 || throw(ArgumentError("max_lags must be non-negative; got $max_lags"))
+    end
 
     regression = _coint_regression(trend)
     resid_vec = _coint_levels_resid(y, X, regression)

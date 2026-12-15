@@ -728,10 +728,10 @@ function Base.show(io::IO, me::MultinomialMarginalEffects{T};
     isempty(keep) && (keep = collect(1:K))
     has_se = me.se !== nothing
     names_keep = me.varnames[keep]
-    for j in 2:J   # skip base category (column 1 is all zeros by construction)
+    for j in 1:J
         eff_j = Vector{T}(me.effects[keep, j])
         se_j = has_se ? Vector{T}(me.se[keep, j]) : fill(T(NaN), length(keep))
-        _coef_table(io, "Marginal Effects — $(me.categories[j]) (vs $(me.categories[1]))",
+        _coef_table(io, "Marginal Effects — $(me.categories[j])",
                     names_keep, eff_j, se_j;
                     coef_label="dy/dx", dist=:z, level=conf_level)
     end
@@ -740,6 +740,15 @@ function Base.show(io::IO, me::MultinomialMarginalEffects{T};
     else
         _sig_legend(io)
     end
+end
+
+"""Tidy long-format DataFrame of all `K × J` marginal effects (including category 1)."""
+function long_table(me::MultinomialMarginalEffects)
+    cols = _marginal_effects_long(
+        me.effects, me.se, me.varnames, me.categories;
+        skip_first=false, level=me.conf_level,
+    )
+    return DataFrame(; cols...)
 end
 
 # =============================================================================
@@ -781,14 +790,23 @@ report(r::HausmanIIAResult) = show(stdout, r)
 report(io::IO, r::HausmanIIAResult) = show(io, r)
 
 """
-    test_hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int) -> HausmanIIAResult{T}
+    test_hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int,
+                     clusters=nothing) -> HausmanIIAResult{T}
 
-Hausman–McFadden test of the Independence of Irrelevant Alternatives (IIA)
-assumption for a multinomial logit model.
+Hausman–McFadden (1984) / SUEST (Weesie 1999) test of the Independence of Irrelevant
+Alternatives (IIA) assumption for a multinomial logit model (`J >= 3`).
+
+Supports omitting any category `1:J` (fitting a restricted binary logit when 2 alternatives
+remain, or a restricted MNL when 3+ remain). Uses classical Hausman–McFadden covariance
+`V_r - V_f` when `m.cov_type === :ols` and `V_r - V_f` is strictly positive definite, and
+automatically switches to the guaranteed-PSD seemingly-unrelated-estimation (SUEST) joint
+sandwich covariance when `V_r - V_f` is indefinite in finite samples or when `m.cov_type` is
+robust/clustered (`:hc0`, `:hc1`, `:cluster`).
 
 # Arguments
 - `m::MultinomialLogitModel{T}` -- estimated full multinomial logit model
 - `omit_category::Int` -- category to omit (1-based index into `m.categories`)
+- `clusters::Union{Nothing,AbstractVector}=nothing` -- cluster IDs (required when `m.cov_type === :cluster`)
 
 # Returns
 [`HausmanIIAResult`](@ref) (`<: StatsAPI.HypothesisTest`).
@@ -796,140 +814,167 @@ assumption for a multinomial logit model.
 # References
 - Hausman, J. & McFadden, D. (1984). Specification Tests for the Multinomial
   Logit Model. *Econometrica* 52(5), 1219-1240.
+- Weesie, J. (1999). Seemingly unrelated estimation and the cluster-adjusted sandwich
+  estimator. *Technical Bulletin* 52, 34-47 (Reprints Vol. 9, 231-248).
 """
-function test_hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int) where {T<:AbstractFloat}
+function test_hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int,
+                          clusters::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
+    n = length(m.y)
     J = size(m.fitted, 2)
     K = size(m.X, 2)
 
     1 <= omit_category <= J ||
         throw(ArgumentError("omit_category must be in 1:$J (got $omit_category)"))
 
-    # Identify the remapped category to omit
-    omit_val = omit_category  # category index in internal 1:J mapping
+    if m.cov_type === :cluster
+        clusters === nothing && throw(ArgumentError(
+            "clusters keyword is required for test_hausman_iia when the model was estimated with cov_type=:cluster"))
+        length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
+    elseif clusters !== nothing
+        length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
+    end
 
-    # Subset: observations where y != omit_val
-    keep_idx = findall(!=(omit_val), m.y)
+    # Subset: observations where y != omit_category
+    keep_idx = findall(!=(omit_category), m.y)
     length(keep_idx) > 0 || throw(ArgumentError("No observations remain after omitting category $omit_category"))
 
     y_sub = m.y[keep_idx]
     X_sub = m.X[keep_idx, :]
+    sub_clusters = clusters === nothing ? nothing : clusters[keep_idx]
 
-    # Remap remaining categories to 1:J_new
+    # Remap remaining categories to 1:J_new (allow J_new >= 2, i.e., 3-category MNL!)
     old_cats = sort(unique(y_sub))
     J_new = length(old_cats)
-    J_new >= 3 || throw(ArgumentError("Need at least 3 remaining categories for restricted model (got $J_new)"))
+    J_new >= 2 || throw(ArgumentError("Need at least 2 remaining categories for restricted model (got $J_new)"))
 
     cat_remap = Dict(old_cats[j] => j for j in 1:J_new)
     y_new = [cat_remap[yi] for yi in y_sub]
 
-    # Re-estimate the restricted model
-    m_r = estimate_mlogit(y_new, X_sub; max_iter=200)
-
-    # Map restricted coefficients back to full-model categories
-    # Full model: base = category 1, betas for categories 2,...,J
-    # Restricted: base = first remaining category, betas for rest
-    # We need to align the coefficient vectors for comparable categories
-
-    # Find which full-model beta columns correspond to restricted model categories
-    # Full model beta columns: j=1,...,J-1 correspond to categories 2,...,J
-    # old_cats are in full-model category indices; restricted model base = old_cats[1]
-
-    # Build mapping: for each restricted model non-base category (columns 1,...,J_new-1),
-    # find the corresponding full-model beta column
-    full_base = 1  # full model base category
-    restricted_base = old_cats[1]  # restricted model base (first remaining category)
-
-    # Coefficients to compare: for categories present in both models (excluding both bases)
-    # We need to re-normalize so both share the same base.
-    # Full model: log(P_j/P_1) = x'beta_j for j=2,...,J
-    # Restricted: log(P_j/P_{restricted_base}) = x'beta_r_j
-
-    # If restricted_base == full_base (==1):
-    #   beta_r_j should equal beta_f_j for remaining categories
-    # If restricted_base != full_base:
-    #   log(P_j/P_{restricted_base}) = log(P_j/P_1) - log(P_{restricted_base}/P_1)
-    #   So beta_r_j = beta_f_j - beta_f_{restricted_base}
-
-    # Full model beta for the restricted base category
-    if restricted_base == 1
-        beta_f_rbase = zeros(T, K)
+    # Re-estimate restricted model respecting m.cov_type
+    if J_new == 2
+        y_bin = T.(y_new .== 2)
+        m_r_bin = estimate_logit(y_bin, X_sub; cov_type=m.cov_type, clusters=sub_clusters, max_iter=200)
+        beta_r_mat = reshape(Vector{T}(m_r_bin.beta), K, 1)
+        V_r = Matrix{T}(m_r_bin.vcov_mat)
     else
-        beta_f_rbase = m.beta[:, restricted_base - 1]
+        m_r = estimate_mlogit(y_new, X_sub; cov_type=m.cov_type, clusters=sub_clusters, max_iter=200)
+        beta_r_mat = Matrix{T}(m_r.beta)
+        V_r = Matrix{T}(m_r.vcov_mat)
     end
 
-    # Build comparable coefficient vectors
-    # For each non-base category in restricted model
-    comparable_cats = old_cats[2:end]  # restricted model non-base categories
+    # Build linear alignment matrix A_map mapping full vec(m.beta) -> comparable restricted-base params
+    restricted_base = old_cats[1]
+    comparable_cats = old_cats[2:end]
     n_compare = length(comparable_cats)
     n_params = K * n_compare
 
-    beta_f_vec = Vector{T}(undef, n_params)
-    beta_r_vec = Vector{T}(undef, n_params)
-
-    for (idx, cat) in enumerate(comparable_cats)
-        offset = (idx - 1) * K
-        # Full model: adjusted for different base
-        if cat == 1
-            beta_f_cat = zeros(T, K)
-        else
-            beta_f_cat = m.beta[:, cat - 1]
-        end
-        beta_f_vec[offset+1:offset+K] = beta_f_cat - beta_f_rbase
-
-        # Restricted model: column idx
-        beta_r_vec[offset+1:offset+K] = m_r.beta[:, idx]
-    end
-
-    # Hausman statistic: (b_r - b_f)' (V_r - V_f)^{-1} (b_r - b_f)
-    d = beta_r_vec - beta_f_vec
-
-    # Get vcov for comparable parameters from both models
-    V_r = m_r.vcov_mat  # already K*(J_new-1) x K*(J_new-1)
-
-    # For the full model, we need to extract/transform the vcov for the
-    # comparable parameters with the base adjustment
-    # V_f for (beta_cat - beta_rbase): need to account for the subtraction
-    V_f = zeros(T, n_params, n_params)
-    Jm1_full = J - 1
-
-    for (i, cat_i) in enumerate(comparable_cats)
-        oi = (i - 1) * K
-        for (j_idx, cat_j) in enumerate(comparable_cats)
-            oj = (j_idx - 1) * K
-
-            # Cov(beta_cat_i - beta_rbase, beta_cat_j - beta_rbase)
-            # = Cov(beta_ci, beta_cj) - Cov(beta_ci, beta_rb)
-            #   - Cov(beta_rb, beta_cj) + Cov(beta_rb, beta_rb)
-
-            # Helper to get full-model vcov block for categories a, b
-            # Category a corresponds to column (a-1) of beta (0-indexed base)
-            # In vcov, block (a-1)*K+1 : a*K
-            _block = (a, b) -> begin
-                if a == 1 || b == 1
-                    return zeros(T, K, K)
-                end
-                oa = (a - 2) * K
-                ob = (b - 2) * K
-                m.vcov_mat[oa+1:oa+K, ob+1:ob+K]
+    A_map = zeros(T, n_params, K * (J - 1))
+    @inbounds for (idx, cat) in enumerate(comparable_cats)
+        row_off = (idx - 1) * K
+        if cat > 1
+            col_off = (cat - 2) * K
+            for c in 1:K
+                A_map[row_off + c, col_off + c] += one(T)
             end
-
-            V_f[oi+1:oi+K, oj+1:oj+K] =
-                _block(cat_i, cat_j) - _block(cat_i, restricted_base) -
-                _block(restricted_base, cat_j) + _block(restricted_base, restricted_base)
+        end
+        if restricted_base > 1
+            col_off_b = (restricted_base - 2) * K
+            for c in 1:K
+                A_map[row_off + c, col_off_b + c] -= one(T)
+            end
         end
     end
 
-    V_diff = V_r - V_f
-    # Make symmetric and invert
-    V_diff = T(0.5) * (V_diff + V_diff')
-    V_diff_inv = Matrix{T}(robust_inv(Hermitian(V_diff)))
+    beta_f_vec = A_map * vec(m.beta)
+    beta_r_vec = vec(beta_r_mat)
+    d = beta_r_vec .- beta_f_vec
 
-    stat = dot(d, V_diff_inv * d)
-    # Clamp to non-negative (numerical issues can make it slightly negative)
-    stat = max(stat, zero(T))
+    # Classical Hausman V_r - V_f when cov_type == :ols and strictly PD; otherwise exact PSD SUEST
+    use_classical = false
+    V_use = zeros(T, n_params, n_params)
+    if m.cov_type === :ols
+        V_f = A_map * m.vcov_mat * A_map'
+        V_diff = T(0.5) .* ((V_r .- V_f) .+ (V_r .- V_f)')
+        ev = eigvals(Symmetric(V_diff))
+        if !isempty(ev) && minimum(ev) > sqrt(eps(T)) * max(maximum(ev), one(T))
+            V_use = V_diff
+            use_classical = true
+        end
+    end
 
-    df_val = n_params
-    pval = T(1 - cdf(Chisq(df_val), stat))
+    if !use_classical
+        # SUEST joint sandwich covariance: V = Var(ψ_r - A_map ψ_f) (always PSD)
+        _, _, H_f = _mlogit_loglik_score_hessian(m.y, m.X, m.beta, J)
+        H_f_inv = Matrix{T}(robust_inv(Hermitian(-H_f)))
+        S_f = _mlogit_score_matrix(m.y, m.X, m.beta, J)
+        Psi_f = (S_f * H_f_inv) * A_map'
+
+        _, _, H_r = _mlogit_loglik_score_hessian(y_new, X_sub, beta_r_mat, J_new)
+        H_r_inv = Matrix{T}(robust_inv(Hermitian(-H_r)))
+        S_r = _mlogit_score_matrix(y_new, X_sub, beta_r_mat, J_new)
+        Psi_r = zeros(T, n, n_params)
+        Psi_r[keep_idx, :] .= S_r * H_r_inv
+
+        Delta = Psi_r .- Psi_f
+        if m.cov_type === :cluster
+            uc = unique(clusters)
+            G = length(uc)
+            G >= 2 || throw(ArgumentError("Need at least 2 clusters for cluster-robust IIA test"))
+            V_suest = zeros(T, n_params, n_params)
+            for g in uc
+                idx_g = findall(==(g), clusters)
+                sg = vec(sum(@view(Delta[idx_g, :]); dims=1))
+                V_suest .+= sg * sg'
+            end
+            V_suest .*= T(G) / T(G - 1) * T(n - 1) / T(max(n - n_params, 1))
+        else
+            V_suest = Matrix{T}(Delta' * Delta)
+            m.cov_type === :hc1 && (V_suest .*= T(n) / T(max(n - n_params, 1)))
+        end
+        V_use = T(0.5) .* (V_suest .+ V_suest')
+    end
+
+    # Symmetrically equilibrated eigendecomposition generalized inverse:
+    # eliminates unit-scale conditioning artifacts and yields exact rank-adjusted df
+    # when V_use is genuinely rank-deficient (Hausman-McFadden / Weesie generalized Wald).
+    d_scale = Vector{T}(undef, n_params)
+    active = fill(false, n_params)
+    @inbounds for i in 1:n_params
+        v_ii = V_use[i, i]
+        if isfinite(v_ii) && v_ii > zero(T)
+            d_scale[i] = one(T) / sqrt(v_ii)
+            active[i] = true
+        else
+            d_scale[i] = zero(T)
+        end
+    end
+    idx_act = findall(active)
+    if isempty(idx_act)
+        stat = zero(T)
+        df_val = 0
+        pval = one(T)
+    else
+        ds = d_scale[idx_act]
+        V_eq = (ds .* V_use[idx_act, idx_act]) .* ds'
+        V_eq = T(0.5) .* (V_eq .+ V_eq')
+        eig_v = eigen(Symmetric(V_eq))
+        lmax = maximum(eig_v.values)
+        tol_v = eps(T)^(T(3) / T(4)) * max(lmax, one(T))
+        d_eq = ds .* d[idx_act]
+        stat_acc = zero(T)
+        df_eff = 0
+        @inbounds for k in eachindex(eig_v.values)
+            lk = eig_v.values[k]
+            if lk > tol_v
+                proj = dot(@view(eig_v.vectors[:, k]), d_eq)
+                stat_acc += (proj * proj) / lk
+                df_eff += 1
+            end
+        end
+        stat = max(stat_acc, zero(T))
+        df_val = df_eff
+        pval = df_val > 0 ? T(ccdf(Chisq(df_val), stat)) : one(T)
+    end
 
     HausmanIIAResult{T}(stat, pval, df_val, m.categories[omit_category])
 end

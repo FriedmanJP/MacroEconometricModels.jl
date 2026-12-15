@@ -125,39 +125,56 @@ using Random
         # (3) Truncation-cap fix: bandwidth now exceeds the old floor(n^(1/3)) clamp
         @test MacroEconometricModels.optimal_bandwidth_andrews(x) > floor(Int, n^(1 / 3))
 
-        # (4) Unknown kernel throws
-        @test_throws ArgumentError MacroEconometricModels.optimal_bandwidth_andrews(x; kernel=:bogus)
+        # (4) TC-H09: Negative AR(1) (φ = -0.8) MUST use signed ρ in α(2) = 4ρ²/(1−ρ)⁴
+        #     (old abs(ρ) blew up α(2) 6,560× to Schwert cap 14!).
+        x_neg = dgp_arima(rng; phi=[-0.8], T=n).y
+        rho_neg = clamp(dot(@view(x_neg[1:end-1]), @view(x_neg[2:end])) /
+                        dot(@view(x_neg[1:end-1]), @view(x_neg[1:end-1])), -0.99, 0.99)
+        @test rho_neg < -0.5
+        a1_neg = 4 * rho_neg^2 / (1 - rho_neg^2)^2
+        a2_neg = 4 * rho_neg^2 / (1 - rho_neg)^4
+        @test MacroEconometricModels.optimal_bandwidth_andrews(x_neg; kernel=:bartlett) ==
+              min(ceil(Int, 1.1447 * (a1_neg * n)^(1 / 3)), schwert)
+        bw_qs_neg = MacroEconometricModels.optimal_bandwidth_andrews(x_neg; kernel=:qs)
+        bw_pz_neg = MacroEconometricModels.optimal_bandwidth_andrews(x_neg; kernel=:parzen)
+        bw_th_neg = MacroEconometricModels.optimal_bandwidth_andrews(x_neg; kernel=:tukey_hanning)
+        @test bw_qs_neg == min(ceil(Int, 1.3221 * (a2_neg * n)^(1 / 5)), schwert)
+        @test bw_qs_neg == MacroEconometricModels.optimal_bandwidth_andrews(x_neg; kernel=:quadratic_spectral)
+        @test bw_pz_neg == min(ceil(Int, 2.6614 * (a2_neg * n)^(1 / 5)), schwert)
+        @test bw_th_neg == min(ceil(Int, 1.7462 * (a2_neg * n)^(1 / 5)), schwert)
+        @test bw_qs_neg <= 5 && bw_pz_neg <= 8   # catches old Schwert-cap 14 blowup
+        x_pos = dgp_arima(rng; phi=[0.8], T=n).y
+        @test bw_qs_neg < MacroEconometricModels.optimal_bandwidth_andrews(x_pos; kernel=:qs)
+        # Scale invariance: y -> 100y leaves plug-in bandwidth identical
+        @test MacroEconometricModels.optimal_bandwidth_andrews(100.0 .* x_neg; kernel=:qs) == bw_qs_neg
 
-        # (5) Mislabel/α-gap: the old code paired the Bartlett constant/exponent with
-        #     the α(2) plug-in → a strictly larger (uncapped) bandwidth than the
-        #     kernel-consistent Bartlett value.
+        # (5) Unknown kernel throws (vector and empty matrix)
+        @test_throws ArgumentError MacroEconometricModels.optimal_bandwidth_andrews(x; kernel=:bogus)
+        @test_throws ArgumentError MacroEconometricModels.optimal_bandwidth_andrews(zeros(10, 0); kernel=:bogus)
+
+        # (6) Mislabel/α-gap: Bartlett uses α(1) < α(2) for positive ρ
         old_uncapped = ceil(Int, 1.1447 * (a2 * n)^(1 / 3))
         new_uncapped = ceil(Int, 1.1447 * (a1 * n)^(1 / 3))
         @test new_uncapped < old_uncapped
 
-        # (6) T159: every kernel pinned by value/property assertions through the
-        #     public estimators (no longer isfinite-only).
+        # (7) T159: every kernel pinned by value/property assertions through public estimators
         X = hcat(ones(n), randn(rng, n, 2)); u = randn(rng, n)
-        vx = var(x)  # marginal-variance baseline for the LRV inflation bound
-        for k in (:bartlett, :parzen, :quadratic_spectral, :tukey_hanning)
+        vx = var(x)
+        for k in (:bartlett, :parzen, :quadratic_spectral, :qs, :tukey_hanning)
             V = MacroEconometricModels.newey_west(X, u; kernel=k)
-            # Sandwich form is symmetric PSD in exact arithmetic: a sign/transpose
-            # bug breaks symmetry/PSD, a dropped 1/n inflates the diagonal ~200×.
-            @test isapprox(V, V'; atol=1e-10)                    # 1e-10: BLAS roundoff only (cf. T055)
-            @test minimum(eigvals(Symmetric(V))) ≥ -1e-8         # 1e-8: PSD up to roundoff (cf. T055)
-            @test all(diag(V) .> 0)                              # degenerate-zero SEs fail
-            @test all(diag(V) .< 0.1)                            # O(1/n)≈0.005 scale; 20× headroom, catches n-fold inflation
+            @test isapprox(V, V'; atol=1e-10)
+            @test minimum(eigvals(Symmetric(V))) ≥ -1e-8
+            @test all(diag(V) .> 0) && all(diag(V) .< 0.1)
             lrv = MacroEconometricModels.lrvar(x; kernel=k)
-            # AR(1) φ=0.5 ⇒ LRV/var → (1+φ)/(1−φ) = 3; an S0-only bug sits at ≈1.0×.
-            # T159: kept — the 1.5× ratio pin (S0-only bug sits at 1.0×) is already the strong form.
-            @test isfinite(lrv) && lrv > 1.5 * vx                # 1.5×: 25%+ below observed 2.04–2.19×, 50% above the 1.0× bug
+            @test isfinite(lrv) && lrv > 1.5 * vx
             S = MacroEconometricModels.lrcov(X; kernel=k)
-            # IID N(0,1) columns ⇒ diagonal LRVs → 1; col 1 is a demeaned constant.
-            @test isapprox(S, S'; atol=1e-12)                    # 1e-12: symmetrized accumulator (cf. T063)
-            @test minimum(eigvals(Symmetric(S))) ≥ -1e-10        # 1e-10: PSD-gate tolerance (cf. T063)
-            @test S[1, 1] ≈ 0.0 atol = 1e-12                     # structural zero from demeaning, not estimation noise
-            @test all(0 .< diag(S)[2:3] .< 5.0)                  # →1; 5× headroom, catches 200× normalization bug
+            @test isapprox(S, S'; atol=1e-12)
+            @test minimum(eigvals(Symmetric(S))) ≥ -1e-10
+            @test S[1, 1] ≈ 0.0 atol = 1e-12
+            @test all(0 .< diag(S)[2:3] .< 5.0)
         end
+        @test MacroEconometricModels.newey_west(X, u; kernel=:qs, bandwidth=4) ==
+              MacroEconometricModels.newey_west(X, u; kernel=:quadratic_spectral, bandwidth=4)
     end
 
     @testset "QS kernel infinite support (T053)" begin
@@ -266,6 +283,42 @@ using Random
         g2 = dgp_arima(rng; phi=[0.99], T=m).y  # DGP-02 #791
         Gh2, _ = MacroEconometricModels._prewhiten_moments(hcat(g1, g2); radius_cap=0.97)
         @test Gh2 === nothing
+
+        # (E) TC-H10: auto bandwidth MUST run AFTER prewhitening on Ghat (not raw u),
+        #     and MUST operate on score matrix G = X .* u (not scalar u alone).
+        rng = Xoshiro(710)
+        n_pw = 400
+        ar_p = dgp_arima(rng; phi=[0.85], T=n_pw).y
+        X1_pw = ones(n_pw, 1)
+        G_pw = X1_pw .* ar_p
+        Ghat_pw, _ = MacroEconometricModels._prewhiten_moments(G_pw)
+        bw_raw = MacroEconometricModels.optimal_bandwidth_andrews(G_pw; kernel=:bartlett)
+        bw_post = MacroEconometricModels.optimal_bandwidth_andrews(Ghat_pw; kernel=:bartlett)
+        @test bw_raw >= 10 && bw_post <= 3 && bw_post < bw_raw
+        V_auto_pw = MacroEconometricModels.newey_west(X1_pw, ar_p; bandwidth=0, prewhiten=true)
+        V_post_pw = MacroEconometricModels.newey_west(X1_pw, ar_p; bandwidth=bw_post, prewhiten=true)
+        V_raw_pw  = MacroEconometricModels.newey_west(X1_pw, ar_p; bandwidth=bw_raw, prewhiten=true)
+        @test V_auto_pw ≈ V_post_pw rtol = 1e-12
+        @test !isapprox(V_auto_pw, V_raw_pw; rtol=1e-4)
+
+        # Score-matrix bandwidth vs scalar residual bandwidth:
+        # s_t = (-1)^t, u_t = s_t * ar_p (negatively autocorrelated, ρ ≈ -0.85),
+        # while score g_t = s_t * u_t = ar_p is POSITIVELY autocorrelated (ρ ≈ +0.85).
+        s_alt = [iseven(t) ? 1.0 : -1.0 for t in 1:n_pw]
+        u_alt = s_alt .* ar_p
+        X_alt = reshape(s_alt, :, 1)
+        bw_u_qs = MacroEconometricModels.optimal_bandwidth_andrews(u_alt; kernel=:qs)
+        bw_g_qs = MacroEconometricModels.optimal_bandwidth_andrews(X_alt .* u_alt; kernel=:qs)
+        @test bw_u_qs <= 5 && bw_g_qs >= 10
+        @test MacroEconometricModels.newey_west(X_alt, u_alt; kernel=:qs, bandwidth=0) ≈
+              MacroEconometricModels.newey_west(X_alt, u_alt; kernel=:qs, bandwidth=bw_g_qs) rtol = 1e-12
+
+        # Multivariate newey_west prewhiten=true also selects post-whitening bandwidth
+        U_mv_pw = hcat(ar_p, dgp_arima(rng; phi=[0.8], T=n_pw).y)
+        V_mv_auto = MacroEconometricModels.newey_west(X1_pw, U_mv_pw; bandwidth=0, prewhiten=true)
+        Ghat_mv, _ = MacroEconometricModels._prewhiten_moments(U_mv_pw)
+        bw_mv_post = MacroEconometricModels.optimal_bandwidth_andrews(Ghat_mv; kernel=:bartlett)
+        @test V_mv_auto ≈ MacroEconometricModels.newey_west(X1_pw, U_mv_pw; bandwidth=bw_mv_post, prewhiten=true) rtol = 1e-12
     end
 
     @testset "lrcov PSD gate (T063 SUB-2)" begin
@@ -336,176 +389,74 @@ using Random
     end
 
     # =========================================================================
-    # Newey-West HAC Estimator
+    # Scale Equivariance, Permutation Invariance, PSD Guard & Error Sweep
     # =========================================================================
 
-    @testset "newey_west - univariate residuals" begin
-        rng = Xoshiro(100)  # DGP-02: explicit rng
-        n = 200
-        k = 3
+    @testset "Invariance, PSD guard, dispatch & error paths" begin
+        rng = Xoshiro(300)
+        n = 120; k = 3
         X = hcat(ones(n), randn(rng, n, k - 1))
-        beta = [1.0, 2.0, -0.5]
-        residuals = randn(rng, n)
+        u = randn(rng, n) .* exp.(0.5 .* randn(rng, n))
+        U = hcat(u, randn(rng, n))
 
-        # Bartlett kernel (default)
-        V_nw = MacroEconometricModels.newey_west(X, residuals)
-        @test size(V_nw) == (k, k)
-        @test isapprox(V_nw, V_nw', atol=1e-10)  # Symmetric
-        @test all(eigvals(Symmetric(V_nw)) .> -1e-8)  # PSD
-
-        # All 4 kernels
-        for kernel in [:bartlett, :parzen, :quadratic_spectral, :tukey_hanning]
-            V = MacroEconometricModels.newey_west(X, residuals; kernel=kernel)
-            @test size(V) == (k, k)
-            @test isapprox(V, V', atol=1e-10)
+        # White HC0–HC3 ordering, exact scale equivariance (u -> 100u => V -> 1e4*V),
+        # and row-order permutation invariance.
+        V_hc0 = MacroEconometricModels.white_vcov(X, u; variant=:hc0)
+        V_hc1 = MacroEconometricModels.white_vcov(X, u; variant=:hc1)
+        V_hc2 = MacroEconometricModels.white_vcov(X, u; variant=:hc2)
+        V_hc3 = MacroEconometricModels.white_vcov(X, u; variant=:hc3)
+        @test diag(V_hc1) ≈ diag(V_hc0) .* (n / (n - k)) rtol = 1e-12
+        @test all(diag(V_hc3) .> diag(V_hc2)) && all(diag(V_hc2) .> diag(V_hc0))
+        perm = randperm(rng, n)
+        for v in (:hc0, :hc1, :hc2, :hc3)
+            V_orig = MacroEconometricModels.white_vcov(X, u; variant=v)
+            V_perm = MacroEconometricModels.white_vcov(X[perm, :], u[perm]; variant=v)
+            @test V_perm ≈ V_orig rtol = 1e-10
+            @test MacroEconometricModels.white_vcov(X, 100.0 .* u; variant=v) ≈ 1e4 .* V_orig rtol = 1e-10
         end
 
-        # Fixed bandwidth
-        V_bw = MacroEconometricModels.newey_west(X, residuals; bandwidth=5)
-        @test size(V_bw) == (k, k)
+        # Scale equivariance for newey_west & driscoll_kraay
+        V_nw = MacroEconometricModels.newey_west(X, u)
+        V_dk = MacroEconometricModels.driscoll_kraay(X, u)
+        @test MacroEconometricModels.newey_west(X, 100.0 .* u) ≈ 1e4 .* V_nw rtol = 1e-8
+        @test MacroEconometricModels.driscoll_kraay(X, 100.0 .* u) ≈ 1e4 .* V_dk rtol = 1e-8
+        @test size(MacroEconometricModels.newey_west(X, U[:, 1:1])) == (k, k)
+        @test size(MacroEconometricModels.white_vcov(X, U)) == (2k, 2k)
+        @test size(MacroEconometricModels.driscoll_kraay(X, U)) == (2k, 2k)
 
-        # Prewhitening
-        V_pw = MacroEconometricModels.newey_west(X, residuals; prewhiten=true)
-        @test size(V_pw) == (k, k)
-        @test isapprox(V_pw, V_pw', atol=1e-10)
+        # TC-M09: Single-equation newey_west PSD guard under Tukey–Hanning on oscillating series
+        u_osc = [iseven(t) ? 1.0 : -1.0 for t in 1:60]
+        V_th = MacroEconometricModels.newey_west(ones(60, 1), u_osc; bandwidth=10, kernel=:tukey_hanning)
+        @test V_th[1, 1] >= 0.0 && minimum(eigvals(Symmetric(V_th))) >= -1e-12
 
-        # With precomputed XtX_inv
-        XtX_inv = MacroEconometricModels.precompute_XtX_inv(X)
-        V_cached = MacroEconometricModels.newey_west(X, residuals; XtX_inv=XtX_inv)
-        @test isapprox(V_cached, V_nw, atol=1e-10)
-    end
-
-    @testset "newey_west - multivariate residuals" begin
-        rng = Xoshiro(200)  # DGP-02: explicit rng
-        n = 200
-        k = 2
-        n_eq = 3
-        X = hcat(ones(n), randn(rng, n))
-        residuals = randn(rng, n, n_eq)
-
-        V = MacroEconometricModels.newey_west(X, residuals)
-        @test size(V) == (k * n_eq, k * n_eq)
-
-        # Single column treated as vector
-        V_single = MacroEconometricModels.newey_west(X, residuals[:, 1:1])
-        @test size(V_single) == (k, k)
-    end
-
-    # =========================================================================
-    # White Heteroscedasticity-Robust Estimator
-    # =========================================================================
-
-    @testset "white_vcov - all HC variants" begin
-        rng = Xoshiro(300)  # DGP-02: explicit rng
-        n = 100
-        k = 3
-        X = hcat(ones(n), randn(rng, n, k - 1))
-        residuals = randn(rng, n) .* exp.(0.5 * randn(rng, n))  # Heteroscedastic
-
-        for variant in [:hc0, :hc1, :hc2, :hc3]
-            V = MacroEconometricModels.white_vcov(X, residuals; variant=variant)
-            @test size(V) == (k, k)
-            @test isapprox(V, V', atol=1e-10)  # Symmetric
+        # robust_vcov dispatch (univariate + multivariate)
+        for est in (MacroEconometricModels.NeweyWestEstimator(),
+                    MacroEconometricModels.WhiteEstimator(variant=:hc2),
+                    MacroEconometricModels.DriscollKraayEstimator())
+            @test size(MacroEconometricModels.robust_vcov(X, u, est)) == (k, k)
+            @test size(MacroEconometricModels.robust_vcov(X, U, est)) == (2k, 2k)
         end
 
-        # HC1 should give larger values than HC0 (finite sample correction)
-        V_hc0 = MacroEconometricModels.white_vcov(X, residuals; variant=:hc0)
-        V_hc1 = MacroEconometricModels.white_vcov(X, residuals; variant=:hc1)
-        @test all(diag(V_hc1) .>= diag(V_hc0) .- 1e-10)
-
-        # With precomputed XtX_inv
+        # Caching pattern: XtX_inv matches uncached exactly
         XtX_inv = MacroEconometricModels.precompute_XtX_inv(X)
-        V_cached = MacroEconometricModels.white_vcov(X, residuals; variant=:hc0, XtX_inv=XtX_inv)
-        @test isapprox(V_cached, V_hc0, atol=1e-10)
-    end
+        @test XtX_inv * (X' * X) ≈ Matrix{Float64}(I, k, k) atol = 1e-10
+        @test MacroEconometricModels.newey_west(X, u; XtX_inv=XtX_inv) ≈ V_nw atol = 1e-12
+        @test MacroEconometricModels.white_vcov(X, u; variant=:hc0, XtX_inv=XtX_inv) ≈ V_hc0 atol = 1e-12
+        @test MacroEconometricModels.driscoll_kraay(X, u; XtX_inv=XtX_inv) ≈ V_dk atol = 1e-12
 
-    @testset "white_vcov - multivariate residuals" begin
-        rng = Xoshiro(400)  # DGP-02: explicit rng
-        n = 100
-        k = 2
-        n_eq = 2
-        X = hcat(ones(n), randn(rng, n))
-        residuals = randn(rng, n, n_eq)
-
-        V = MacroEconometricModels.white_vcov(X, residuals)
-        @test size(V) == (k * n_eq, k * n_eq)
-    end
-
-    # =========================================================================
-    # Driscoll-Kraay Estimator
-    # =========================================================================
-
-    @testset "driscoll_kraay - univariate" begin
-        rng = Xoshiro(500)  # DGP-02: explicit rng
-        n = 200
-        k = 3
-        X = hcat(ones(n), randn(rng, n, k - 1))
-        u = randn(rng, n)
-
-        V = MacroEconometricModels.driscoll_kraay(X, u)
-        @test size(V) == (k, k)
-        @test isapprox(V, V', atol=1e-10)
-
-        # Different kernels
-        for kernel in [:bartlett, :parzen, :quadratic_spectral, :tukey_hanning]
-            V_k = MacroEconometricModels.driscoll_kraay(X, u; kernel=kernel)
-            @test size(V_k) == (k, k)
-        end
-
-        # With precomputed XtX_inv
-        XtX_inv = MacroEconometricModels.precompute_XtX_inv(X)
-        V_cached = MacroEconometricModels.driscoll_kraay(X, u; XtX_inv=XtX_inv)
-        @test isapprox(V_cached, V, atol=1e-10)
-    end
-
-    @testset "driscoll_kraay - multivariate" begin
-        rng = Xoshiro(600)  # DGP-02: explicit rng
-        n = 200
-        k = 2
-        n_eq = 3
-        X = hcat(ones(n), randn(rng, n))
-        U = randn(rng, n, n_eq)
-
-        V = MacroEconometricModels.driscoll_kraay(X, U)
-        @test size(V) == (k * n_eq, k * n_eq)
-    end
-
-    # =========================================================================
-    # Covariance Estimator Dispatch
-    # =========================================================================
-
-    @testset "robust_vcov dispatch" begin
-        rng = Xoshiro(700)  # DGP-02: explicit rng
-        n = 100
-        k = 2
-        X = hcat(ones(n), randn(rng, n))
-        residuals = randn(rng, n)
-
-        # NeweyWestEstimator
-        nw_est = MacroEconometricModels.NeweyWestEstimator()
-        V_nw = MacroEconometricModels.robust_vcov(X, residuals, nw_est)
-        @test size(V_nw) == (k, k)
-
-        # WhiteEstimator
-        white_est = MacroEconometricModels.WhiteEstimator()
-        V_white = MacroEconometricModels.robust_vcov(X, residuals, white_est)
-        @test size(V_white) == (k, k)
-
-        # DriscollKraayEstimator
-        dk_est = MacroEconometricModels.DriscollKraayEstimator()
-        V_dk = MacroEconometricModels.robust_vcov(X, residuals, dk_est)
-        @test size(V_dk) == (k, k)
-
-        # Multivariate dispatch
-        residuals_mv = randn(rng, n, 2)
-        V_nw_mv = MacroEconometricModels.robust_vcov(X, residuals_mv, nw_est)
-        @test size(V_nw_mv) == (k * 2, k * 2)
-
-        V_white_mv = MacroEconometricModels.robust_vcov(X, residuals_mv, white_est)
-        @test size(V_white_mv) == (k * 2, k * 2)
-
-        V_dk_mv = MacroEconometricModels.robust_vcov(X, residuals_mv, dk_est)
-        @test size(V_dk_mv) == (k * 2, k * 2)
+        # Validation & dimension mismatch error paths
+        @test_throws DimensionMismatch MacroEconometricModels.newey_west(X, u[1:10])
+        @test_throws DimensionMismatch MacroEconometricModels.newey_west(X, U[1:10, :])
+        @test_throws DimensionMismatch MacroEconometricModels.white_vcov(X, u[1:10])
+        @test_throws DimensionMismatch MacroEconometricModels.white_vcov(X, U[1:10, :])
+        @test_throws DimensionMismatch MacroEconometricModels.driscoll_kraay(X, u[1:10])
+        @test_throws DimensionMismatch MacroEconometricModels.driscoll_kraay(X, U[1:10, :])
+        @test_throws ArgumentError MacroEconometricModels.newey_west(X, u; bandwidth=-1)
+        @test_throws ArgumentError MacroEconometricModels.newey_west(X, u; kernel=:bogus)
+        @test_throws ArgumentError MacroEconometricModels.newey_west(X, U; kernel=:bogus)
+        @test_throws ArgumentError MacroEconometricModels.white_vcov(X, u; variant=:bogus)
+        @test_throws ArgumentError MacroEconometricModels.white_vcov(X, U; variant=:bogus)
+        @test_throws ArgumentError MacroEconometricModels.driscoll_kraay(X, u; bandwidth=-1)
     end
 
     # =========================================================================
@@ -687,67 +638,18 @@ using Random
         @test abs(S[1, 2]) < 1.0  # independent series: no long-run comovement
     end
 
-    @testset "precompute_XtX_inv caching pattern" begin
-        rng = Xoshiro(8801)  # DGP-02: explicit rng
-        X = randn(rng, 80, 4)
-        u = randn(rng, 80)
-        XtX_inv = MacroEconometricModels.precompute_XtX_inv(X)
-
-        # Newey-West with cached XtX_inv
-        V_nw = MacroEconometricModels.newey_west(X, u; XtX_inv=XtX_inv)
-        V_nw2 = MacroEconometricModels.newey_west(X, u)
-        @test norm(V_nw - V_nw2) < 1e-10
-
-        # White with cached XtX_inv
-        V_w = MacroEconometricModels.white_vcov(X, u; XtX_inv=XtX_inv)
-        V_w2 = MacroEconometricModels.white_vcov(X, u)
-        @test norm(V_w - V_w2) < 1e-10
-
-        # Driscoll-Kraay with cached XtX_inv
-        V_dk = MacroEconometricModels.driscoll_kraay(X, u; XtX_inv=XtX_inv)
-        V_dk2 = MacroEconometricModels.driscoll_kraay(X, u)
-        @test norm(V_dk - V_dk2) < 1e-10
-    end
-
     @testset "NW at bw=0 matches White HC0 for white noise" begin
-        # Regression test: for white noise residuals, auto-bandwidth ≈ 0,
-        # so NW should approximate White HC0 (both are sandwich estimators
-        # with the same meat when there is no autocorrelation).
-        rng = Xoshiro(12345)  # DGP-02: explicit rng
-        n = 500
-        k = 3
+        rng = Xoshiro(12345)
+        n = 500; k = 3
         X = hcat(ones(n), randn(rng, n, k - 1))
-        u = randn(rng, n)  # white noise — auto bandwidth should be 0 or very small
-
+        u = randn(rng, n)
         V_nw = MacroEconometricModels.newey_west(X, u; bandwidth=0)
         V_white = MacroEconometricModels.white_vcov(X, u; variant=:hc0)
-
-        # With bandwidth=0, NW should exactly equal White HC0
-        bw_auto = MacroEconometricModels.optimal_bandwidth_andrews(u)
-        if bw_auto == 0
-            @test isapprox(V_nw, V_white, rtol=1e-10)
-        else
-            # Even if auto bw > 0, they should be close for white noise
-            @test isapprox(V_nw, V_white, rtol=0.3)
-        end
-
-        # Explicitly force bw=0: NW with bw=0 must exactly equal White HC0
-        V_nw_bw0 = MacroEconometricModels.newey_west(X, u; bandwidth=0)
-        bw_check = MacroEconometricModels.optimal_bandwidth_andrews(u)
-        if bw_check == 0
-            @test isapprox(V_nw_bw0, V_white, rtol=1e-10)
-        end
-    end
-
-    @testset "Newey-West with fixed bandwidth and all kernels" begin
-        rng = Xoshiro(8802)  # DGP-02: explicit rng
-        X = randn(rng, 80, 3)
-        u = randn(rng, 80)
-        for kernel in [:bartlett, :parzen, :quadratic_spectral, :tukey_hanning]
-            V = MacroEconometricModels.newey_west(X, u; bandwidth=5, kernel=kernel)
-            @test size(V) == (3, 3)
-            @test issymmetric(V) || norm(V - V') < 1e-12
-        end
+        @test isapprox(V_nw, V_white, rtol=0.3)
+        # Explicit bandwidth=0 with exact zero-autocorr score equals White HC0
+        X_const = ones(4, 1); u_zero = [1.0, 0.0, 0.0, 0.0]
+        @test MacroEconometricModels.newey_west(X_const, u_zero; bandwidth=0) ≈
+              MacroEconometricModels.white_vcov(X_const, u_zero; variant=:hc0) atol = 1e-12
     end
 
 end

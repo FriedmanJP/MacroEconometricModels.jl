@@ -269,20 +269,61 @@ end
 function _bf_unit_log_cost_nz(g::Int, log_pall::Vector{T}, cols::Vector{Int},
                               vals::Vector{T}, θi::T, log_A_i::T;
                               θ_atol::T=T(1e-12)) where {T}
-    if abs(θi - one(T)) <= θ_atol
-        s = -log_A_i
+    isempty(cols) && return -log_A_i
+    wsum = zero(T)
+    xbar = zero(T)
+    @inbounds for k in eachindex(cols)
+        wk = vals[k]
+        wsum += wk
+        xbar += wk * log_pall[cols[k]]
+    end
+    wsum > zero(T) || return T(Inf)
+    xbar /= wsum
+    one_m_θ = one(T) - θi
+    if abs(one_m_θ) <= θ_atol
+        return -log_A_i + xbar
+    end
+    max_u = zero(T)
+    @inbounds for k in eachindex(cols)
+        u = abs(one_m_θ * (log_pall[cols[k]] - xbar))
+        u > max_u && (max_u = u)
+    end
+    if max_u <= T(1e-3)
+        # Cancellation-free 4th-order cumulant expansion near Cobb-Douglas (θ → 1):
+        # (1/α) log(Σ ω_k exp(α d_k)) = (α/2) μ₂ + (α²/6) μ₃ + (α³/24)(μ₄ - 3 μ₂²) + O(α⁴ d⁵).
+        μ2 = zero(T); μ3 = zero(T); μ4 = zero(T)
         @inbounds for k in eachindex(cols)
-            s += vals[k] * log_pall[cols[k]]
+            wk = vals[k] / wsum
+            dk = log_pall[cols[k]] - xbar
+            d2 = dk * dk
+            μ2 += wk * d2
+            μ3 += wk * d2 * dk
+            μ4 += wk * d2 * d2
         end
-        return s
+        κ = one_m_θ * (T(0.5) * μ2 + one_m_θ * (μ3 / T(6) + one_m_θ * (μ4 - T(3) * μ2 * μ2) / T(24)))
+        return -log_A_i + xbar + κ
+    elseif max_u <= T(0.5)
+        # Moderate deviations: expm1 / log1p avoids catastrophic cancellation.
+        delta = zero(T)
+        @inbounds for k in eachindex(cols)
+            wk = vals[k] / wsum
+            delta += wk * expm1(one_m_θ * (log_pall[cols[k]] - xbar))
+        end
+        one(T) + delta > zero(T) || return T(Inf)
+        return -log_A_i + xbar + log1p(delta) / one_m_θ
     else
-        one_m_θ = one(T) - θi
+        # Log-sum-exp stabilization: overflow- and underflow-proof for extreme θ or log p.
+        m = -T(Inf)
+        @inbounds for k in eachindex(cols)
+            u = one_m_θ * (log_pall[cols[k]] - xbar)
+            u > m && (m = u)
+        end
         acc = zero(T)
         @inbounds for k in eachindex(cols)
-            acc += vals[k] * exp(one_m_θ * log_pall[cols[k]])
+            acc += (vals[k] / wsum) * exp(one_m_θ * (log_pall[cols[k]] - xbar) - m)
         end
-        acc > 0 || return T(Inf)
-        return -log_A_i + log(acc) / one_m_θ
+        acc > zero(T) || return T(Inf)
+        return -log_A_i + xbar + (m + log(acc)) / one_m_θ
     end
 end
 
@@ -292,20 +333,26 @@ function _bf_cost_share_row!(out_cols::Vector{Int}, out_vals::Vector{T},
                              log_pall::Vector{T}, θi::T;
                              θ_atol::T=T(1e-12)) where {T}
     empty!(out_cols); empty!(out_vals)
+    isempty(cols) && return
     if abs(θi - one(T)) <= θ_atol
         append!(out_cols, cols)
         append!(out_vals, vals)
         return
     end
     one_m_θ = one(T) - θi
+    m = -T(Inf)
+    @inbounds for k in eachindex(cols)
+        u = one_m_θ * log_pall[cols[k]]
+        u > m && (m = u)
+    end
     acc = zero(T)
     @inbounds for k in eachindex(cols)
-        acc += vals[k] * exp(one_m_θ * log_pall[cols[k]])
+        acc += vals[k] * exp(one_m_θ * log_pall[cols[k]] - m)
     end
-    acc > 0 || return
+    acc > zero(T) || return
     @inbounds for k in eachindex(cols)
         push!(out_cols, cols[k])
-        push!(out_vals, vals[k] * exp(one_m_θ * log_pall[cols[k]]) / acc)
+        push!(out_vals, vals[k] * exp(one_m_θ * log_pall[cols[k]] - m) / acc)
     end
 end
 
@@ -331,8 +378,8 @@ function _bf_solve_prices(log_p0::Vector{T}, log_w::Vector{T},
     log_p = copy(log_p0)
     col_list, val_list = _bf_preextract_rows(Ω̃, M)
     log_c = zeros(T, M)
-    prev_res = T(Inf)
     use_newton = method === :newton
+    newton_fails = 0
     ok = false
     I_M = M > 256 ? sparse(T(1) * I, M, M) : nothing
     F_bf_ref = Ref{Any}(nothing)
@@ -391,27 +438,34 @@ function _bf_solve_prices(log_p0::Vector{T}, log_w::Vector{T},
                 δ = F_bf \ resid
             end
 
-            log_p_trial = log_p .+ δ
-            log_pall_t = _bf_log_pall(log_p_trial, log_w, M, F)
-            nrm_t = zero(T)
-            @inbounds for i in 1:M
-                g = i + 1
-                ci = _bf_unit_log_cost_nz(g, log_pall_t, col_list[g], val_list[g],
-                                          θ[g], log_A[i]; θ_atol=θ_atol)
-                nrm_t = max(nrm_t, abs(log_μ[i] + ci - log_p_trial[i]))
+            # Try full Newton step, then half-step backtracking before falling back to Picard.
+            accepted_newton = false
+            for step in (one(T), T(0.5))
+                log_p_trial = log_p .+ step .* δ
+                log_pall_t = _bf_log_pall(log_p_trial, log_w, M, F)
+                nrm_t = zero(T)
+                @inbounds for i in 1:M
+                    g = i + 1
+                    ci = _bf_unit_log_cost_nz(g, log_pall_t, col_list[g], val_list[g],
+                                              θ[g], log_A[i]; θ_atol=θ_atol)
+                    nrm_t = max(nrm_t, abs(log_μ[i] + ci - log_p_trial[i]))
+                end
+                if isfinite(nrm_t) && nrm_t < nrm
+                    log_p = log_p_trial
+                    newton_fails = 0
+                    accepted_newton = true
+                    break
+                end
             end
-            if nrm_t < nrm
-                log_p = log_p_trial
-                prev_res = nrm_t
-                continue
-            else
+            accepted_newton && continue
+            newton_fails += 1
+            if newton_fails >= 3
                 use_newton = false
             end
         end
 
         # damped Picard: log p ← (1−d) log p + d (log μ + log c)
         log_p .= (one(T) - damping) .* log_p .+ damping .* (log_μ .+ log_c)
-        prev_res = nrm
     end
     return log_p, ok, maxiter
 end

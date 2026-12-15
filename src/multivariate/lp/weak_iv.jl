@@ -137,6 +137,8 @@ shrinks), so the effective `F` is computed once, at horizon 0.
 """
 function montiel_olea_pflueger_f(model::LPIVModel{T}; tau::Real=0.10,
                                  bandwidth::Int=0) where {T<:AbstractFloat}
+    bandwidth >= 0 || throw(ArgumentError(
+        "montiel_olea_pflueger_f: bandwidth must be non-negative, got bandwidth=$bandwidth."))
     haskey(_MOP_SIMPLIFIED_CV, Float64(tau)) || throw(ArgumentError(
         "montiel_olea_pflueger_f: tau must be one of $(sort(collect(keys(_MOP_SIMPLIFIED_CV)))), got tau=$tau — select a tabulated bias target."))
 
@@ -245,6 +247,81 @@ function Base.show(io::IO, b::LPIVARBand{T}) where {T}
 end
 
 """
+    _ar_exact_quadratic_1d(yv, endog, W, zb, bw, crit_h) -> Vector{Tuple{T,T}}
+
+Exact closed-form Anderson–Rubin confidence set for a single excluded instrument (`qh == 1`)
+under Bartlett HAC covariance at bandwidth `bw`. Because `AR(θ) <= c` is identically the
+quadratic inequality `A θ² + B θ + C <= 0`, solving it analytically eliminates finite-grid
+ray truncation when `F_eff < c` (where the exact AR set is `(-∞, r₁] ∪ [r₂, +∞)` or `(-∞, +∞)`).
+"""
+function _ar_exact_quadratic_1d(yv::AbstractVector{T}, endog::AbstractVector{T},
+                                W::AbstractMatrix{T}, zb::AbstractVector{T},
+                                bw::Int, crit_h::T) where {T<:AbstractFloat}
+    y_perp = isempty(W) ? Vector{T}(yv) : _partial_out(Vector{T}(yv), W)
+    x_perp = isempty(W) ? Vector{T}(endog) : _partial_out(Vector{T}(endog), W)
+    g_y = dot(zb, y_perp)
+    g_x = dot(zb, x_perp)
+    r_y = y_perp .- g_y .* zb
+    r_x = x_perp .- g_x .* zb
+    a = zb .* r_y
+    b = zb .* r_x
+
+    n_obs = length(a)
+    V_aa = dot(a, a)
+    V_bb = dot(b, b)
+    V_ab = dot(a, b)
+    for lag in 1:min(bw, n_obs - 1)
+        wl = one(T) - T(lag) / T(bw + 1)
+        s_aa = zero(T)
+        s_bb = zero(T)
+        s_ab = zero(T)
+        @inbounds for t in (lag + 1):n_obs
+            s_aa += a[t] * a[t - lag]
+            s_bb += b[t] * b[t - lag]
+            s_ab += a[t] * b[t - lag] + b[t] * a[t - lag]
+        end
+        V_aa += T(2) * wl * s_aa
+        V_bb += T(2) * wl * s_bb
+        V_ab += wl * s_ab
+    end
+
+    # Guard completely degenerate zero-residual system
+    if g_x^2 <= eps(T)^2 && g_y^2 <= eps(T)^2 && V_aa <= eps(T)^2 && V_bb <= eps(T)^2
+        return Tuple{T,T}[(T(-Inf), T(Inf))]
+    end
+
+    A = g_x^2 - crit_h * V_bb
+    B = -T(2) * (g_x * g_y - crit_h * V_ab)
+    C = g_y^2 - crit_h * V_aa
+    tol_A = eps(T) * max(g_x^2, crit_h * abs(V_bb), one(T))
+
+    if A > tol_A
+        disc = B^2 - T(4) * A * C
+        disc < zero(T) && return Tuple{T,T}[]
+        sd = sqrt(max(disc, zero(T)))
+        r1 = (-B - sd) / (T(2) * A)
+        r2 = (-B + sd) / (T(2) * A)
+        return Tuple{T,T}[(r1, r2)]
+    elseif A < -tol_A
+        disc = B^2 - T(4) * A * C
+        disc <= zero(T) && return Tuple{T,T}[(T(-Inf), T(Inf))]
+        sd = sqrt(disc)
+        # Since A < 0, (-B + sd)/(2A) < (-B - sd)/(2A)
+        r1 = (-B + sd) / (T(2) * A)
+        r2 = (-B - sd) / (T(2) * A)
+        return Tuple{T,T}[(T(-Inf), r1), (r2, T(Inf))]
+    else
+        if abs(B) <= eps(T) * max(abs(C), one(T))
+            return C <= zero(T) ? Tuple{T,T}[(T(-Inf), T(Inf))] : Tuple{T,T}[]
+        elseif B > zero(T)
+            return Tuple{T,T}[(T(-Inf), -C / B)]
+        else
+            return Tuple{T,T}[(-C / B, T(Inf))]
+        end
+    end
+end
+
+"""
     lp_iv_ar_band(model::LPIVModel; conf_level=DEFAULT_CI_MACRO, n_grid=401, span=20,
                   bandwidth=0, responses=nothing) -> LPIVARBand
 
@@ -281,6 +358,10 @@ function lp_iv_ar_band(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
     lv = _validate_conf_level(conf_level)
     n_grid >= 5 || throw(ArgumentError(
         "lp_iv_ar_band: n_grid must be at least 5, got n_grid=$n_grid — increase n_grid to ≥ 5."))
+    span > 0 || throw(ArgumentError(
+        "lp_iv_ar_band: span must be positive, got span=$span."))
+    bandwidth >= 0 || throw(ArgumentError(
+        "lp_iv_ar_band: bandwidth must be non-negative, got bandwidth=$bandwidth."))
     H = model.horizon
     n_resp_all = length(model.response_vars)
     resp_idx = responses === nothing ? collect(1:n_resp_all) : responses
@@ -307,6 +388,8 @@ function lp_iv_ar_band(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
         i = h + 1
         Y_h, endog, Z, W = _lp_iv_horizon_pieces(model, h)
         Zb, _, qh = _ar_excluded_basis(hcat(endog, W), hcat(Z, W), [1])
+        # Match critical value to effective excluded-instrument rank qh (guards collinear Z)
+        crit_h = qh == q ? crit : T(quantile(Chisq(qh), lv) / qh)
         Xen = reshape(endog, :, 1)
         resid_h = model.residuals[i]
 
@@ -342,18 +425,47 @@ function lp_iv_ar_band(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
             wlo[i, jj] = theta - z * se
             whi[i, jj] = theta + z * se
 
+            if qh == 1
+                # Exact analytical quadratic AR inversion (zero finite-grid ray truncation)
+                comps = _ar_exact_quadratic_1d(yv, endog, W, vec(Zb), bw, crit_h)
+                if isempty(comps)
+                    sets[i, jj] = Tuple{T,T}[]
+                    empty_f[i, jj] = true
+                    bounded[i, jj] = true
+                    lower[i, jj] = T(NaN); upper[i, jj] = T(NaN)
+                else
+                    empty_f[i, jj] = false
+                    sets[i, jj] = comps
+                    bounded[i, jj] = all(t -> isfinite(t[1]) && isfinite(t[2]), comps)
+                    lower[i, jj] = minimum(t[1] for t in comps)
+                    upper[i, jj] = maximum(t[2] for t in comps)
+                end
+                continue
+            end
+
             arstat(t0) = _ar_stat(yv, Xen, W, Zb, T[t0], :hac, size(Z, 2) + size(W, 2);
                                   bandwidth=bw)[1]
 
+            # Asymptotic limit lim_{|θ|→∞} AR(θ): if <= crit_h, set is unbounded at both ±∞
+            ar_inf = _ar_stat(endog, zeros(T, length(endog), 1), W, Zb, T[zero(T)], :hac,
+                              size(Z, 2) + size(W, 2); bandwidth=bw)[1]
+
             half = isfinite(se) && se > 0 ? T(span) * se : T(span)
             gvec = collect(range(theta - half, theta + half; length=n_grid))
-            inside = [arstat(g) <= crit for g in gvec]
+            inside = [arstat(g) <= crit_h for g in gvec]
 
-            if !any(inside)
+            if !any(inside) && ar_inf > crit_h
                 sets[i, jj] = Tuple{T,T}[]
                 empty_f[i, jj] = true
                 bounded[i, jj] = true
                 lower[i, jj] = T(NaN); upper[i, jj] = T(NaN)
+                continue
+            elseif !any(inside) && ar_inf <= crit_h
+                # Weak-IV exterior rays lie outside the finite search window
+                sets[i, jj] = Tuple{T,T}[(T(-Inf), theta - half), (theta + half, T(Inf))]
+                empty_f[i, jj] = false
+                bounded[i, jj] = false
+                lower[i, jj] = T(-Inf); upper[i, jj] = T(Inf)
                 continue
             end
             empty_f[i, jj] = false
@@ -361,7 +473,7 @@ function lp_iv_ar_band(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
             function refine(a, b)
                 for _ in 1:35
                     mid = (a + b) / 2
-                    arstat(mid) <= crit ? (a = mid) : (b = mid)
+                    arstat(mid) <= crit_h ? (a = mid) : (b = mid)
                 end
                 return a
             end
@@ -381,6 +493,14 @@ function lp_iv_ar_band(model::LPIVModel{T}; conf_level::Real=DEFAULT_CI_MACRO,
                     push!(comps, (lo, hi))
                 end
                 p += 1
+            end
+            if ar_inf <= crit_h
+                if first(comps)[1] > T(-Inf)
+                    pushfirst!(comps, (T(-Inf), theta - half))
+                end
+                if last(comps)[2] < T(Inf)
+                    push!(comps, (theta + half, T(Inf)))
+                end
             end
             sets[i, jj] = comps
             bounded[i, jj] = all(t -> isfinite(t[1]) && isfinite(t[2]), comps)

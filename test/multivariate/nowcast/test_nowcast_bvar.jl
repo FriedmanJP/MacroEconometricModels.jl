@@ -64,7 +64,15 @@ using Test
             ref_logml += -0.5 * (T_eff * log(2π) + logdet(Cov) + dot(e, Cov \ e))
         end
         @test logml ≈ ref_logml atol=1e-8
-        @test sigma ≈ Matrix(Diagonal(sar .^ 2))
+        # MV5-H03: full non-diagonal residual covariance (positive definite)
+        U_lit = Y_dep - X * beta
+        @test sigma ≈ (U_lit' * U_lit) / T_eff atol=1e-6
+        @test isposdef(Symmetric(sigma))
+
+        # MV5-H03: full scale invariance including SoC (miu > 0) and co-persistence (alpha > 0)
+        beta_100, _, _ = MEM._litterman_estimate(100.0 .* Y, lags, 100.0 .* sar, lam, th, tc, mu, al)
+        @test beta_100[2:end, :] ≈ beta[2:end, :] atol=1e-10
+        @test beta_100[1, :] ≈ 100.0 .* beta[1, :] atol=1e-10
 
         # theta_cross = 1 reproduces conjugate Minnesota asymmetry; scaling scales cross rows only
         A1, _ = MEM._litterman_prior_rows(1, N, lags, sar, y_bar, lam, th, 1.0, 0.0, 0.0)
@@ -178,7 +186,19 @@ using Test
 
         _, X_hi = MacroEconometricModels._bvar_dummy_obs(Y0, lags, sigma_ar, lambda, 3.0, 1.0, 2.0)
         @test X_hi[N + 1, 2 + N] > X_d[N + 1, 2 + N] && X_hi[1, 2] ≈ X_d[1, 2]
-        @test all(iszero, X_d[(end - N + 1):end, :]) && Y_d[(end - N + 1):end, :] ≈ diagm(sigma_ar)
+        nu_p = size(Y_d, 1) - k
+        @test all(iszero, X_d[(end - N + 1):end, :])
+        @test Y_d[(end - N + 1):end, :] ≈ sqrt(max(nu_p - N - 1, 1)) .* diagm(sigma_ar)
+
+        # MV5-H04: conjugate NIW prior mean E[Sigma] = diag(sigma_ar.^2) independent of N
+        N20, lags20 = 20, 2
+        Y_d20, X_d20 = MacroEconometricModels._bvar_dummy_obs(zeros(lags20, N20), lags20, ones(N20), 0.2, 1.0, 1.0, 2.0)
+        k20 = 1 + N20 * lags20
+        nu20 = size(Y_d20, 1) - k20
+        B_p20 = X_d20 \ Y_d20
+        S_p20 = (Y_d20 - X_d20 * B_p20)' * (Y_d20 - X_d20 * B_p20)
+        E_Sig20 = S_p20 / (nu20 - N20 - 1)
+        @test diag(E_Sig20) ≈ ones(N20) atol=1e-10
 
         # Smooth marginal likelihood surface & interior convergence
         rng = Random.Xoshiro(4242)
@@ -199,6 +219,59 @@ using Test
 
         m = estimate_nowcast_bvar(Ym, 3, 1; lags=2)
         @test m.converged && all(x -> abs(log(x)) < 5 - 1e-3, (m.lambda, m.theta, m.miu, m.alpha))
+    end
+
+    @testset "Mixed-frequency MM aggregation, shift-invariant sigma_ar & quarter-end nowcast (MV5-C02, H05, MED-06)" begin
+        # MV5-C02: genuine mixed-frequency panel respects (nM, nQ) and recovers positive quarterly persistence
+        rng = Xoshiro(202502)
+        d = dgp_mixed_frequency_panel(rng; nM=4, nQ=1, T=150, ragged=0, ragged_target=true)
+        m_mf = estimate_nowcast_bvar(d.Y, 4, 1; lags=3, max_iter=150)
+        m_allm = estimate_nowcast_bvar(d.Y, 5, 0; lags=3, max_iter=150)
+        @test maximum(abs, m_mf.beta - m_allm.beta) > 1e-3
+        @test maximum(abs, m_mf.X_sm - m_allm.X_sm) > 1e-3
+        @test !any(isnan, m_mf.X_sm)
+
+        # Persistent quarterly AR(1) (rho = 0.9) observed every 3rd month: positive own lag-1 AR
+        rng = Xoshiro(202503)
+        T_ar = 150
+        Y_lat = zeros(T_ar, 3)
+        for t in 2:T_ar
+            Y_lat[t, :] = 0.9 .* Y_lat[t - 1, :] .+ 0.3 .* randn(rng, 3)
+        end
+        Y_q = copy(Y_lat)
+        w_mm = [1.0, 2.0, 3.0, 2.0, 1.0] ./ 9.0
+        for t in 1:T_ar
+            if mod(t, 3) == 0 && t >= 5
+                Y_q[t, 3] = sum(w_mm[k + 1] * Y_lat[t - k, 3] for k in 0:4)
+            else
+                Y_q[t, 3] = NaN
+            end
+        end
+        m_ar = estimate_nowcast_bvar(Y_q, 2, 1; lags=2, max_iter=150)
+        @test m_ar.beta[1 + 3, 3] > 0.2
+        @test !any(isnan, m_ar.X_sm)
+
+        # MV5-MED-06: shift-invariant AR(1) residual SD
+        rng = Xoshiro(202506)
+        Y_sh = randn(rng, 80, 3)
+        @test MacroEconometricModels._bvar_sigma_ar(Y_sh .+ 100.0) ≈
+              MacroEconometricModels._bvar_sigma_ar(Y_sh) atol=1e-10
+
+        # MV5-H05: nowcast(::NowcastBVAR) returns next-quarter (3-month) and quarter-end aligned targets
+        rng = Xoshiro(202505)
+        Y60 = randn(rng, 60, 4); Y60[58:60, 4] .= NaN
+        mb60 = estimate_nowcast_bvar(Y60, 3, 1; lags=2, max_iter=30)
+        nc60 = nowcast(mb60)
+        fc60 = forecast(mb60, 3; target_var=4)
+        @test nc60.nowcast ≈ mb60.X_sm[60, 4] atol=1e-10
+        @test nc60.forecast ≈ fc60.values[3] atol=1e-10
+
+        Y61 = randn(Xoshiro(202507), 61, 4); Y61[59:61, 4] .= NaN
+        mb61 = estimate_nowcast_bvar(Y61, 3, 1; lags=2, max_iter=30)
+        nc61 = nowcast(mb61)
+        fc61 = forecast(mb61, 5; target_var=4)
+        @test nc61.nowcast ≈ fc61.values[2] atol=1e-10
+        @test nc61.forecast ≈ fc61.values[5] atol=1e-10
     end
 end
 

@@ -318,15 +318,15 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         end
     end
 
-    @testset "Band coverage MC (DGP-02 #791)" begin
+    @testset "Band coverage MC (DGP-02 #791) & MV1-H10 Lütkepohl Prop. 3.6 impact SE" begin
         # Seeded MC: nominal-90% bands contain the TRUE IRF (not the point
-        # estimate) — a band 3x too narrow fails. Bootstrap covers h in
-        # {1, 4, 8}; theoretical conditions on Sigma-hat (draws only VAR
-        # coefficients, so the impact row is degenerate) and covers {4, 8}.
+        # estimate) — a band 3x too narrow fails. Both bootstrap and Lütkepohl
+        # (2005, Prop. 3.6) analytical :theoretical bands cover h in {1, 4, 8},
+        # including impact h = 0 (index 1) where Σ uncertainty gives positive width!
         # Nominal 90% with 200 reps: MC se ≈ 0.02; [0.80, 0.97] is safe.
         nrep = 200
         Hmc, Tmc = 8, 200
-        hs_boot, hs_theo = [1, 4, 8], [4, 8]
+        hs_boot, hs_theo = [1, 4, 8], [1, 4, 8]
         cover_boot = zeros(length(hs_boot))
         cover_theo = zeros(length(hs_theo))
         for r in 1:nrep
@@ -353,11 +353,23 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         for k in eachindex(hs_theo)
             @test 0.80 <= cover_theo[k] <= 0.97
         end
-        # Theoretical impact row is degenerate by construction (Sigma-hat held
-        # fixed): document it rather than covering it.
-        t0 = irf(model, Hmc; method=:cholesky, ci_method=:theoretical, n_boot=300,
-                 conf_level=0.90, seed=1)
-        @test all(t0.ci_upper[1, :, :] .== t0.ci_lower[1, :, :])
+
+        # MV1-H10 exact analytical Lütkepohl (2005, Prop. 3.6) checks at impact h = 0 (index 1):
+        # lower-triangular entries have strictly positive width (Σ uncertainty included),
+        # upper-triangular structural zeros stay exact zero, and (1,1) SE equals P[1,1]/√(2·dof).
+        t0 = irf(model, Hmc; method=:cholesky, ci_method=:theoretical, conf_level=0.90, seed=1)
+        @test all(t0.ci_upper[1, i, j] > t0.ci_lower[1, i, j] for i in 1:n for j in 1:i)
+        @test all(t0.ci_upper[1, i, j] == t0.ci_lower[1, i, j] == 0.0 for i in 1:n for j in (i + 1):n)
+        @test (t0.ci_upper .- t0.values) ≈ (t0.values .- t0.ci_lower) atol = 1e-12
+        dof_m = effective_nobs(model) - ncoefs(model)
+        z90 = quantile(Normal(), 0.95)
+        se_11_exact = t0.values[1, 1, 1] / sqrt(2.0 * dof_m)
+        @test (t0.ci_upper[1, 1, 1] - t0.values[1, 1, 1]) ≈ z90 * se_11_exact rtol = 1e-10
+
+        # Parametric stationary_only=true :theoretical also draws Wishart Σ* -> h = 0 width > 0
+        t_stat = irf(model, Hmc; method=:cholesky, ci_method=:theoretical, stationary_only=true,
+                     n_boot=200, conf_level=0.90, seed=11065)
+        @test t_stat.ci_upper[1, 1, 1] > t_stat.ci_lower[1, 1, 1]
     end
 end
 

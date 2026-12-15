@@ -222,27 +222,41 @@ end
 """Compute Newey-West bandwidth using Andrews (1991) AR(1) rule."""
 function _nw_bandwidth(resid::AbstractVector{T}) where {T<:AbstractFloat}
     n = length(resid)
+    n < 3 && return 1
     # AR(1) approximation for bandwidth
-    rho = cor(resid[1:end-1], resid[2:end])
-    rho = clamp(rho, -0.99, 0.99)
+    rho = cor(@view(resid[1:end-1]), @view(resid[2:end]))
+    isfinite(rho) || return 1
+    rho = clamp(rho, T(-0.99), T(0.99))
     # Andrews (1991) optimal bandwidth for Bartlett kernel
-    bw = floor(Int, 1.1447 * (4 * rho^2 / (1 - rho^2)^2 * n)^(1/3))
+    bw = floor(Int, T(1.1447) * (4 * rho^2 / (1 - rho^2)^2 * n)^(one(T) / 3))
     max(1, min(bw, n - 1))
 end
 
-"""Compute long-run variance using Bartlett kernel."""
-function _long_run_variance(resid::AbstractVector{T}, bandwidth::Int) where {T<:AbstractFloat}
+"""
+    _long_run_variance(resid::AbstractVector{T}, bandwidth::Int; demean::Bool=true) -> T
+
+Compute the Bartlett-kernel (Newey–West) long-run variance of `resid` with truncation
+lag `bandwidth`. When `demean=true` (default), `resid` is centered consistently before
+computing both `γ_0` and all autocovariances `γ_j` (`j = 1:min(bandwidth, n - 1)`),
+preventing centered/uncentered mixing bias and guaranteeing non-negativity.
+"""
+function _long_run_variance(resid::AbstractVector{T}, bandwidth::Int;
+                            demean::Bool=true) where {T<:AbstractFloat}
+    bandwidth < 0 && throw(ArgumentError("bandwidth must be non-negative; got $bandwidth"))
     n = length(resid)
-    gamma0 = var(resid; corrected=false)
+    n == 0 && return zero(T)
+    r = demean ? (resid .- mean(resid)) : resid
+    gamma0 = dot(r, r) / T(n)
 
     lrv = gamma0
-    for j in 1:bandwidth
-        weight = 1 - j / (bandwidth + 1)  # Bartlett kernel
-        gamma_j = sum(resid[1:end-j] .* resid[1+j:end]) / n
+    jmax = min(bandwidth, n - 1)
+    @inbounds for j in 1:jmax
+        weight = one(T) - T(j) / T(bandwidth + 1)  # Bartlett kernel
+        gamma_j = dot(@view(r[1:(n - j)]), @view(r[(1 + j):n])) / T(n)
         lrv += 2 * weight * gamma_j
     end
 
-    lrv
+    return max(lrv, zero(T))
 end
 
 # =============================================================================

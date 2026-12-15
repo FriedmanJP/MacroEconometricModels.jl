@@ -159,10 +159,10 @@ Cov-block matches `_bf_local_system` (2019 ``K`` with weights
 [diag(Λ̃) + Γ] D = −X − [λ_k Ψ̃_{kf}]_{f,k}
 ```
 
-`:observed` uses revenue ``λ, Λ`` and weights ``(λ_j^{rev}/μ_j)(θ_j-1)``
-on cost ``Ω̃``. Cov first argument is cost ``Ψ̃``; second argument is
-revenue ``Ψ`` (eq. 12). Single-factor at `:efficient`: ``Λ≡1`` so
-``D = 0``. At `:observed` the ``F=1`` row is
+`:observed` uses revenue ``λ, Λ``, revenue ``Ψ`` for both the Cov second argument
+and the direct markup impulse ``-λ_k Ψ_{kf}`` (B&F 2020 Prop. 3 eq. 12), and weights
+``(λ_j^{rev}/μ_j)(θ_j-1)`` on cost ``Ω̃`` with cost ``Ψ̃`` as the Cov first argument.
+Single-factor at `:efficient`: ``Λ≡1`` so ``D = 0``. At `:observed` the ``F=1`` row is
 ``D = (−X − impulse)/Λ``.
 """
 function _bf_dlogLambda_dlogmu(net::ProductionNetwork{T},
@@ -188,20 +188,19 @@ function _bf_dlogLambda_dlogmu(net::ProductionNetwork{T},
         λ_out = T[net.lambda[g] for g in outer]
         K = _bf_assemble_K(net)
         Ψ_F = Ψ̃_F
-        impulse_Ψ = Ψ̃_F
     else
         Λ = Vector{T}(net.lambda_rev[fac_idx])
         λ_out = T[net.lambda_rev[g] for g in outer]
         K = _bf_assemble_K_prop3_observed(net)
         Ω_rev = _bf_revenue_omega(net.Omega, net.mu, M, F)
         Ψ_F = _bf_leontief_columns(Ω_rev, fac_idx)
-        impulse_Ψ = Ψ̃_F                         # impulse uses cost Ψ̃_{kf}
     end
     Γ = transpose(Ψ_F) * (K * Ψ̃_F)
     X = transpose(Ψ_F) * (K * Ψ̃_P)
 
-    # Impulse[f,k] = λ_k Ψ̃_{k f}
-    impulse = transpose(impulse_Ψ[outer, :]) * Diagonal(λ_out)
+    # Direct markup impulse (B&F 2020 Prop. 3 eq. 12): Impulse[f,k] = λ_k Ψ_{k f}
+    # Uses revenue-based Ψ_F at :observed (and cost-based Ψ̃_F == Ψ_F at :efficient).
+    impulse = transpose(Ψ_F[outer, :]) * Diagonal(λ_out)
     rhs = -X .- impulse
     # F=1 :observed: no relative factor prices; divide by revenue Λ
     if F == 1
@@ -300,15 +299,6 @@ function _bf_first_order(net::ProductionNetwork{T}, v::AbstractVector{T},
     return dot(g, v)
 end
 
-"""Efficient twin: same ``Ω̃`` / elasticities, ``μ ≡ 1``."""
-function _bf_efficient_twin(net::ProductionNetwork{T}) where {T}
-    any(m -> m > one(T) + T(1e-14), net.mu) || return net
-    μ1 = ones(T, net.n)
-    return _bf_finish_network(net.io, net.Omega, net.theta, net.node_names,
-                              net.parent, net.n, net.M, net.F, net.nests,
-                              net.outer_nodes, μ1)
-end
-
 """Sectoral (outer-node) markups, length `n`."""
 function _bf_outer_mu(net::ProductionNetwork{T}) where {T}
     return T[net.mu[g - 1] for g in net.outer_nodes]
@@ -377,8 +367,9 @@ Proposition 5 Harberger distance and markup Hessian for a
 At `point=:efficient` the first-order term vanishes (envelope) and
 ``L ≈ -½ Δlogμ' H_μ Δlogμ``. `H_μ` is the Hessian of `log Y` in `log μ`
 (same sign as [`BFLocal`](@ref).`second_order`). Exact `distance` is
-``log(Y*/Y)`` from [`bf_equilibrium`](@ref) on the efficient twin and
-does **not** depend on `point`.
+``log(Y*/Y)`` from [`bf_equilibrium`](@ref)`(net; dlogmu = -log.(mu))`
+(removing markups from `net` while holding technology and factor supplies
+fixed) and does **not** depend on `point`.
 
 At `point=:observed` the objects in ``K_μ`` are revenue Domars and
 revenue ``Ω``, and Proposition 3 is evaluated at the distorted point.
@@ -439,8 +430,10 @@ function bf_misallocation(net::ProductionNetwork{T}; point::Symbol=:efficient,
     distance = if v_zero
         zero(T)
     else
-        eq = bf_equilibrium(_bf_efficient_twin(net); dlogmu=v)
-        -eq.dlogY
+        # Remove all markups from the observed distorted economy: Δlog μ = −log μ
+        # returns μ → 1 while holding technology and factor supplies fixed.
+        eq = bf_equilibrium(net; dlogmu=-v)
+        eq.dlogY
     end
 
     BFMisallocation{T}(distance, first_order, second_order, H_mu, v, point,

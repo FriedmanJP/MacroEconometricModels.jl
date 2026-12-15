@@ -48,9 +48,11 @@ when `closed=true`).
 
 # Arguments
 - `dy` — length-``n`` final-demand change, or a `Dict` of sector index/name → change
-- `kind` — `:output` (default), `:va` / `:income` (value-added weighted),
-  `:employment` (needs an `employment` extension), or a `Symbol`/`String` naming
-  any satellite extension (uses the first stressor row as the intensity)
+- `kind` — `:output` (default), `:va` (total value-added weighted),
+  `:income` (household/labor compensation weighted via row 1 of `io.va`,
+  matching [`io_multipliers`](@ref)), `:employment` (needs an `employment`
+  extension), or a `Symbol`/`String` naming any satellite extension (uses the
+  first stressor row as the intensity)
 - `closed` — `false` (open model, default) or `true` (household-closed). Ignored when
   `fix` is nonempty.
 - `fix` — `Dict(sector => x̄)` of **exogenous outputs** for the mixed model
@@ -123,7 +125,7 @@ end
 function _impact_from_dx(io::IOData{T}, dx::AbstractVector, kind::Symbol) where {T<:AbstractFloat}
     h = _impact_coeffs(io, kind)
     by_sec = kind === :output ? Vector{T}(dx) : Vector{T}(h .* dx)
-    total = kind === :output ? sum(by_sec) : sum(by_sec)
+    total = sum(by_sec)
     return by_sec, T(total)
 end
 
@@ -131,8 +133,12 @@ function _impact_coeffs(io::IOData{T}, kind::Symbol) where {T<:AbstractFloat}
     invx = _invdiag(io.x)
     if kind === :output
         return ones(T, length(io.x))
-    elseif kind === :va || kind === :income
+    elseif kind === :va
         return Vector{T}(vec(sum(io.va, dims=1)) .* invx)
+    elseif kind === :income
+        size(io.va, 1) >= 1 || throw(ArgumentError(
+            "io.va must have at least one value-added row for :income impacts"))
+        return Vector{T}(vec(io.va[1, :]) .* invx)
     elseif kind === :employment
         haskey(io.extensions, "employment") ||
             throw(ArgumentError("no 'employment' extension; add one with add_extension!"))

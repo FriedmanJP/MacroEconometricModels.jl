@@ -297,6 +297,106 @@ using Test, MacroEconometricModels, DataFrames, Distributions, Random, LinearAlg
         @test m_x.sargan_stat === nothing
     end
 
+    # =================================================================
+    @testset "Wave 7B IV fixes: RP-C1, RP-H1, RP-H8, M-7" begin
+        # RP-H1: FE-IV :ols SE & first-stage F match dummy-variable 2SLS (accounting for N FEs)
+        rng = Random.Xoshiro(7801)
+        Ns, Ts = 40, 3; ns = Ns * Ts
+        ids = repeat(1:Ns, inner=Ts); ts = repeat(1:Ts, Ns)
+        x_ex = randn(rng, ns); z1 = randn(rng, ns); u = randn(rng, ns)
+        x_en = 0.8 .* z1 .+ 0.5 .* u .+ 0.3 .* randn(rng, ns)
+        y = repeat(randn(rng, Ns), inner=Ts) .+ 1.2 .* x_ex .+ 1.8 .* x_en .+ u
+        pd_s = xtset(DataFrame(id=ids, t=ts, y=y, x=x_ex, x_en=x_en, z=z1), :id, :t)
+        m_fe_ols = estimate_panel_iv(pd_s, :y, [:x], [:x_en], [:z]; model=:fe, cov_type=:ols)
+        # Recompute dummy-variable 2SLS SE explicitly
+        D = [Float64(ids[i] == g) for i in 1:ns, g in 1:Ns]
+        Xd = hcat(x_ex, x_en, D); Zd = hcat(x_ex, z1, D)
+        Pz = Zd * inv(Zd' * Zd) * Zd'
+        Xh = Pz * Xd
+        V_inv = inv(Xh' * Xh)
+        b_2sls = V_inv * (Xh' * y)
+        r_2sls = y .- Xd * b_2sls
+        s2_2sls = dot(r_2sls, r_2sls) / (ns - 2 - Ns)
+        se_2sls = sqrt.(s2_2sls .* diag(V_inv)[1:2])
+        @test coef(m_fe_ols) ≈ b_2sls[1:2] atol=1e-9
+        @test stderror(m_fe_ols) ≈ se_2sls rtol=1e-9
+        # First-stage F uses residual DoF (n - N - k_exog - k_z)
+        M_exD = I - hcat(x_ex, D) * inv(hcat(x_ex, D)' * hcat(x_ex, D)) * hcat(x_ex, D)'
+        x_en_p = M_exD * x_en; z_p = M_exD * z1
+        ssr_r = dot(x_en_p, x_en_p)
+        ssr_u = dot(x_en_p .- (dot(z_p, x_en_p) / dot(z_p, z_p)) .* z_p,
+                    x_en_p .- (dot(z_p, x_en_p) / dot(z_p, z_p)) .* z_p)
+        F_ref = ((ssr_r - ssr_u) / 1) / (ssr_u / (ns - Ns - 2))
+        @test m_fe_ols.first_stage_f ≈ F_ref rtol=1e-9
+
+        # RP-C1: Unbalanced RE-IV with large alpha=100, E[x]=5 recovers unbiased slopes
+        rng = Random.Xoshiro(7802)
+        iu = Int[]; tu = Int[]; xu = Float64[]; xeu = Float64[]; z1u = Float64[]; z2u = Float64[]; yu = Float64[]
+        for i in 1:160
+            Ti = i <= 80 ? 2 : 12
+            ai = 100.0 + 2.0 * randn(rng)
+            for t in 1:Ti
+                xe = 5.0 + randn(rng); z1i = randn(rng); z2i = randn(rng); ui = randn(rng)
+                xeni = 0.7 * z1i + 0.5 * z2i + 0.5 * ui + 0.3 * randn(rng)
+                push!(iu, i); push!(tu, t); push!(xu, xe); push!(xeu, xeni)
+                push!(z1u, z1i); push!(z2u, z2i); push!(yu, ai + 1.0 * xe + 2.0 * xeni + ui)
+            end
+        end
+        pd_u = xtset(DataFrame(id=iu, t=tu, y=yu, x=xu, x_en=xeu, z1=z1u, z2=z2u), :id, :t)
+        m_re_u = estimate_panel_iv(pd_u, :y, [:x], [:x_en], [:z1, :z2]; model=:re)
+        @test abs(coef(m_re_u)[1] - 1.0) < 0.12
+        @test abs(coef(m_re_u)[2] - 2.0) < 0.15
+
+        # RP-H8: Overidentified FE-IV cluster Hansen J uses 2-step efficient GMM re-estimation
+        # (old 2SLS-residual J falsely rejected 67% under cluster heteroskedasticity!)
+        rng = Random.Xoshiro(7803)
+        reps = 60; n_rej_j = 0
+        Nh, Th = 60, 10; nh = Nh * Th
+        id_h = repeat(1:Nh, inner=Th); t_h = repeat(1:Th, Nh)
+        for _ in 1:reps
+            z1h = randn(rng, nh); z2h = randn(rng, nh); xh = randn(rng, nh)
+            # Strong heteroskedasticity tied to z1^2 + cluster-level shock (still valid H0!)
+            cl_scale = repeat(0.5 .+ 2.5 .* rand(rng, Nh), inner=Th)
+            uh = cl_scale .* sqrt.(0.3 .+ 2.0 .* z1h .^ 2) .* randn(rng, nh)
+            xenh = 0.7 .* z1h .+ 0.6 .* z2h .+ 0.4 .* uh .+ 0.3 .* randn(rng, nh)
+            yh = repeat(randn(rng, Nh), inner=Th) .+ 1.0 .* xh .+ 1.5 .* xenh .+ uh
+            pd_h = xtset(DataFrame(id=id_h, t=t_h, y=yh, x=xh, x_en=xenh, z1=z1h, z2=z2h), :id, :t)
+            mh = estimate_panel_iv(pd_h, :y, [:x], [:x_en], [:z1, :z2]; model=:fe, cov_type=:cluster)
+            mh.sargan_pval < 0.05 && (n_rej_j += 1)
+        end
+        @test n_rej_j / reps <= 0.15
+
+        # Power of clustered Hansen J when z2 is genuinely invalid (correlated with structural error)
+        z1b = randn(rng, nh); z2b = randn(rng, nh); xb = randn(rng, nh)
+        ub = 0.8 .* z2b .+ randn(rng, nh)
+        xenb = 0.7 .* z1b .+ 0.7 .* z2b .+ 0.4 .* ub .+ 0.3 .* randn(rng, nh)
+        yb = repeat(randn(rng, Nh), inner=Th) .+ 1.0 .* xb .+ 1.5 .* xenb .+ ub
+        pd_bad = xtset(DataFrame(id=id_h, t=t_h, y=yb, x=xb, x_en=xenb, z1=z1b, z2=z2b), :id, :t)
+        mb = estimate_panel_iv(pd_bad, :y, [:x], [:x_en], [:z1, :z2]; model=:fe, cov_type=:cluster)
+        @test mb.sargan_pval < 0.01
+
+        # RE-IV with time-invariant exogenous control (no rank crash, consistent estimates)
+        ti_c = repeat(randn(rng, Nh), inner=Th)
+        u_ti = randn(rng, nh)
+        xen_ti = 0.7 .* z1b .+ 0.5 .* z2b .+ 0.4 .* u_ti .+ 0.3 .* randn(rng, nh)
+        y_ti = 2.0 .+ repeat(randn(rng, Nh), inner=Th) .+ 1.0 .* xb .+ 0.8 .* ti_c .+ 1.5 .* xen_ti .+ u_ti
+        pd_ti = xtset(DataFrame(id=id_h, t=t_h, y=y_ti, x=xb, w=ti_c, x_en=xen_ti, z1=z1b, z2=z2b), :id, :t)
+        m_reti = estimate_panel_iv(pd_ti, :y, [:x, :w], [:x_en], [:z1, :z2]; model=:re)
+        @test length(coef(m_reti)) == 3 && all(isfinite, coef(m_reti))
+
+        # M-7: Hausman-Taylor order condition (k1 >= g2) & time-invariance validation
+        w1 = repeat(randn(rng, Nh), inner=Th)
+        w2 = repeat(randn(rng, Nh), inner=Th)
+        df_ht = DataFrame(id=id_h, t=t_h, y=y_ti, x1=xb, x_en=xen_ti, w1=w1, w2=w2, tv=z1b)
+        pd_ht = xtset(df_ht, :id, :t)
+        # k1 = 1 < g2 = 2 -> order condition violated -> ArgumentError
+        @test_throws ArgumentError estimate_panel_iv(pd_ht, :y, [:x1], [:x_en];
+            model=:hausman_taylor, time_invariant_endog=[:w1, :w2])
+        # Passing a time-varying column as time_invariant_exog -> ArgumentError
+        @test_throws ArgumentError estimate_panel_iv(pd_ht, :y, [:x1], [:x_en];
+            model=:hausman_taylor, time_invariant_exog=[:tv], time_invariant_endog=[:w1])
+    end
+
     @testset "DIAG-05 (#982) weak-IV warning in estimate_panel_iv" begin
         rng = Random.Xoshiro(9822)
         N, Ti = 25, 10

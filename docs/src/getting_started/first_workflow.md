@@ -20,11 +20,11 @@ d    = apply_tcode(raw)
 report(describe_data(d))
 ```
 
-`apply_tcode` converts `INDPRO` to monthly log differences (output growth), `CPIAUCSL` to second log differences (change in monthly inflation), and `FEDFUNDS` to first differences in percentage points. Metadata travels automatically through 2D slicing, `dropna`, `apply_tcode`, and every downstream estimator—no manual matrix extraction is needed. Use `diagnose(raw)` to audit missing, non-finite, or constant columns before cleaning, and `inverse_tcode` to map transformed forecasts back to original levels (see [Time Series Containers](@ref time_series_data) and [Stationarity Transformations](@ref stationarity_transforms)).
+`apply_tcode` converts `INDPRO` to monthly log differences (output growth), `CPIAUCSL` to second log differences (change in monthly inflation), and `FEDFUNDS` to first differences in percentage points. Metadata travels automatically through 2D slicing, `dropna`, `apply_tcode`, and model estimators such as `estimate_var` (matrix-only utilities such as `select_lag_order` accept `to_matrix(d)`). Use `diagnose(raw)` to audit missing, non-finite, or constant columns before cleaning, and `inverse_tcode` to map transformed forecasts back to original levels (see [Time Series Containers](@ref time_series_data) and [Stationarity Transformations](@ref stationarity_transforms)).
 
 ## Lag Selection
 
-Select the lag length ``p`` via the Bayesian Information Criterion (`criterion=:bic`) across candidate orders `1:12`, estimate the reduced-form VAR directly on the typed container `d`, and display the estimation summary with `report(model)`:
+Select the lag length ``p`` via the Bayesian Information Criterion (`criterion=:bic`) across candidate orders `1:12` (passing the underlying numeric matrix via `to_matrix(d)`), estimate the reduced-form VAR directly on the typed container `d`, and display the estimation summary with `report(model)`:
 
 ```@example first_wf
 p     = select_lag_order(to_matrix(d), 12; criterion=:bic)

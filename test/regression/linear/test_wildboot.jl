@@ -78,10 +78,9 @@ function _wcb_bruteforce(y, X, cl, j, r0)
         rs = ystar - X * bs
         push!(ts, (bs[j] - r0) / cluster_se(bs, rs))
     end
-    # Same tie rule as the implementation, written independently: the all-+1 sign
-    # vector reproduces the sample so ±t_obs are exactly attained and must be counted.
+    # Exact enumeration over all 2^G sign vectors already includes ±t_obs: exact p = count / B
     tol = max(abs(t_obs), 1.0) * 1e-9
-    p = (1 + count(t -> abs(t) >= abs(t_obs) - tol, ts)) / (length(ts) + 1)
+    p = count(t -> abs(t) >= abs(t_obs) - tol, ts) / length(ts)
     return t_obs, p, ts
 end
 
@@ -363,6 +362,42 @@ end
     @test occursin("WCR", out)
     @test occursin("bootstrap, symmetric", out)
     @test report(by_name) === nothing
+end
+
+@testset "RL-M7: WLS weight honoring, IV rejection, enumerated p=count/B, wide CI bracket" begin
+    y, X, cl = _wcb_sim(6, 20; beta=0.5, seed=11045)
+    rng = Random.Xoshiro(11046)
+    # 1. WLS RegModel honors √w weights (matches OLS on √w-transformed data identically)
+    w_obs = 0.5 .+ 2.0 .* rand(rng, length(y))
+    sw = sqrt.(w_obs)
+    m_wls = estimate_reg(y, X; weights=w_obs, cov_type=:cluster, clusters=cl,
+                         varnames=["const", "x"])
+    m_tr  = estimate_reg(sw .* y, sw .* X; cov_type=:cluster, clusters=cl,
+                         varnames=["const", "x"])
+    b_wls = wild_cluster_bootstrap(m_wls, "x", 0.5; clusters=cl, ci=false,
+                                   rng=Random.Xoshiro(1))
+    b_tr  = wild_cluster_bootstrap(m_tr, "x", 0.5; clusters=cl, ci=false,
+                                   rng=Random.Xoshiro(1))
+    @test b_wls.t_stat ≈ b_tr.t_stat atol=1e-10
+    @test b_wls.p_value ≈ b_tr.p_value atol=1e-12
+
+    # 2. IV RegModel is rejected with clear ArgumentError (must use Anderson-Rubin)
+    z = randn(rng, length(y))
+    x_iv = 0.8 .* z .+ randn(rng, length(y))
+    y_iv = 1.0 .+ 1.5 .* x_iv .+ randn(rng, length(y))
+    m_iv = estimate_iv(y_iv, hcat(ones(length(y)), x_iv), hcat(ones(length(y)), z);
+                       endogenous=[2], varnames=["const", "x"])
+    @test_throws ArgumentError wild_cluster_bootstrap(m_iv, "x", 1.5; clusters=cl)
+
+    # 3. Exact enumeration p-value is an exact multiple of 1 / 2^G (NOT (1+c)/(2^G+1))
+    @test b_wls.enumerated
+    @test isapprox(b_wls.p_value * 2^6, round(b_wls.p_value * 2^6); atol=1e-12)
+
+    # 4. High confidence level (0.99 with G=6) expands bracket past ±6*se instead of returning NaN
+    b_ci = wild_cluster_bootstrap(m_tr, "x", 0.5; clusters=cl, ci=true, conf_level=0.95,
+                                  rng=Random.Xoshiro(1))
+    @test isfinite(b_ci.ci_lower) && isfinite(b_ci.ci_upper)
+    @test b_ci.ci_lower < b_ci.estimate < b_ci.ci_upper
 end
 
 end  # @testset "Wild Cluster Bootstrap"

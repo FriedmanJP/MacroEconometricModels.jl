@@ -45,6 +45,7 @@ With `N == 1` this reduces exactly to the single-series `test_adf`/`test_pp`
 p-value (`P = −2 ln p₁`, `p_P = P(χ²(2) > P) = p₁`).
 
 # Keyword Arguments
+- `var::Union{Int,Symbol,String}=1`: Variable selector when called on a [`PanelData`](@ref)
 - `base::Symbol=:adf`: Per-unit base test (`:adf` or `:pp`)
 - `combine::Symbol=:mw`: Primary combination statistic (`:mw`, `:choi`, `:logit`, or `:pm`)
 - `lags::Union{Int,Symbol}=:auto`: Passed to the per-unit ADF test (`:auto`, `:aic`, `:bic`, `:hqic`, or an `Int`)
@@ -78,6 +79,7 @@ function test_fisher_panel(X::AbstractMatrix{T};
     T_obs < 20 && throw(ArgumentError(
         "Time dimension T=$T_obs too small; need at least 20 observations"))
     N < 1 && throw(ArgumentError("Fisher test needs N ≥ 1 unit, got N=$N"))
+    any(!isfinite, Xw) && throw(ArgumentError("Fisher panel test does not allow NaN or Inf values"))
 
     pv = Vector{T}(undef, N)
     lags_adf = lags === :auto ? :aic : lags
@@ -115,4 +117,5 @@ function test_fisher_panel(X::AbstractMatrix{T};
 end
 
 test_fisher_panel(X::AbstractMatrix; kwargs...) = test_fisher_panel(Float64.(X); kwargs...)
-test_fisher_panel(pd::PanelData; kwargs...) = test_fisher_panel(_panel_to_matrix(pd); kwargs...)
+test_fisher_panel(pd::PanelData; var=nothing, kwargs...) =
+    test_fisher_panel(_panel_to_matrix(pd; var=var); kwargs...)

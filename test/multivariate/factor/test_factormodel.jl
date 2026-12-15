@@ -203,9 +203,34 @@ const _FM_A3 = [0.5 0.1 0.0; 0.05 0.5 0.1; 0.0 0.05 0.5]
         @test_throws ArgumentError estimate_factors(X, N + 1)
         @test_throws ArgumentError estimate_factors(X, -1)
 
-        # Test IC criteria with invalid max_factors
+        # Test IC criteria with invalid max_factors (MV4-M1: max_factors == N throws)
         @test_throws ArgumentError select_factors(X, 0)
+        @test_throws ArgumentError select_factors(X, min(T, N))
         @test_throws ArgumentError select_factors(X, min(T, N) + 1)
+
+        # MV4-M1: noiseless exact low-rank panel keeps IC finite and recovers exact rank
+        let rng = Xoshiro(8911)
+            X_exact = randn(rng, 80, 2) * randn(rng, 10, 2)'
+            ic_ex = select_factors(X_exact, 5; standardize=false)
+            @test all(isfinite, ic_ex.IC1) && all(isfinite, ic_ex.IC2) && all(isfinite, ic_ex.IC3)
+            @test ic_ex.r_IC1 == 2 && ic_ex.r_IC2 == 2 && ic_ex.r_IC3 == 2
+        end
+
+        # MV4-H2: non-standardized FactorModel forecast preserves VAR intercept & non-zero mean
+        let rng = Xoshiro(8912)
+            T_m, N_m = 150, 10
+            F_m = zeros(T_m); F_m[1] = 10.0
+            for t in 2:T_m
+                F_m[t] = 5.0 + 0.5 * F_m[t - 1] + 0.2 * randn(rng)
+            end
+            X_m = F_m * ones(1, N_m) .+ 0.1 .* randn(rng, T_m, N_m)
+            fm_m = estimate_factors(X_m, 1; standardize=false)
+            fc_m = forecast(fm_m, 20; p=1, ci_method=:none)
+            @test abs(mean(fc_m.observables[1, :]) - mean(X_m)) < 1.5
+            @test abs(mean(fc_m.observables[20, :]) - mean(X_m)) < 1.5
+            fc_mb = forecast(fm_m, 10; p=1, ci_method=:bootstrap, n_boot=20, rng=Xoshiro(8913))
+            @test abs(mean(fc_mb.observables[10, :]) - mean(X_m)) < 1.5
+        end
     end
 
     @testset "Edge Cases" begin

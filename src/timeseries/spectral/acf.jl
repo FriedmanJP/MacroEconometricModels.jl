@@ -77,10 +77,10 @@ function _pacf_ols(y::AbstractVector{T}, maxlag::Int) where {T<:AbstractFloat}
         end
         yy = y[(k+1):n]
 
-        # OLS
+        # OLS (robust_inv guards rank-deficient/constant series)
         XtX = X' * X
         Xty = X' * yy
-        beta = XtX \ Xty
+        beta = robust_inv(XtX) * Xty
         pacf_vals[k] = beta[end]  # last lag coefficient
     end
     pacf_vals
@@ -144,6 +144,7 @@ function acf(y::AbstractVector{T}; lags::Int=0, conf_level::Real=DEFAULT_CI_MACR
     n = length(y)
     n < 3 && throw(ArgumentError("Need at least 3 observations, got $n"))
 
+    lags < 0 && throw(ArgumentError("lags must be non-negative, got $lags"))
     maxlag = lags > 0 ? min(lags, n - 1) : min(n - 1, round(Int, 10 * log10(n)))
     maxlag = max(1, maxlag)
     lag_idx = collect(1:maxlag)
@@ -198,6 +199,7 @@ function pacf(y::AbstractVector{T}; lags::Int=0, method::Symbol=:levinson,
     n < 3 && throw(ArgumentError("Need at least 3 observations, got $n"))
     method in (:levinson, :ols) || throw(ArgumentError("method must be :levinson or :ols"))
 
+    lags < 0 && throw(ArgumentError("lags must be non-negative, got $lags"))
     maxlag = lags > 0 ? min(lags, n - 1) : min(n - 1, round(Int, 10 * log10(n)))
     maxlag = max(1, maxlag)
     lag_idx = collect(1:maxlag)
@@ -205,12 +207,11 @@ function pacf(y::AbstractVector{T}; lags::Int=0, method::Symbol=:levinson,
     z_val = T(_conf_z(lv))
     ci = z_val / sqrt(T(n))
 
-    if method == :levinson
-        # Need ACF first
-        ymean = mean(y)
-        gamma0 = sum((y[t] - ymean)^2 for t in 1:n) / n
-        gamma0 < T(1e-15) && return _zero_acf_result(T, lag_idx, n; conf_level=lv)
+    ymean = mean(y)
+    gamma0 = sum((y[t] - ymean)^2 for t in 1:n) / n
+    gamma0 < T(1e-15) && return _zero_acf_result(T, lag_idx, n; conf_level=lv)
 
+    if method == :levinson
         rho = zeros(T, maxlag)
         for k in 1:maxlag
             rho[k] = sum((y[t] - ymean) * (y[t-k] - ymean) for t in (k+1):n) / n / gamma0
@@ -256,6 +257,7 @@ function acf_pacf(y::AbstractVector{T}; lags::Int=0, method::Symbol=:levinson,
     n < 3 && throw(ArgumentError("Need at least 3 observations, got $n"))
     method in (:levinson, :ols) || throw(ArgumentError("method must be :levinson or :ols"))
 
+    lags < 0 && throw(ArgumentError("lags must be non-negative, got $lags"))
     maxlag = lags > 0 ? min(lags, n - 1) : min(n - 1, round(Int, 10 * log10(n)))
     maxlag = max(1, maxlag)
     lag_idx = collect(1:maxlag)
@@ -295,7 +297,7 @@ acf_pacf(y::AbstractVector{<:Real}; kwargs...) = acf_pacf(Float64.(y); kwargs...
 Compute the cross-correlation function between `x` and `y`.
 
 Returns CCF(k) = Cor(x_{t+k}, y_t) for k = -lags:lags, stored in the `ccf` field.
-Positive lags mean `x` leads `y`.
+Negative lags mean `x` leads `y` (`y_t` correlates with past `x_{t-|k|}`); positive lags mean `y` leads `x`.
 
 # Arguments
 - `x`, `y` — time series vectors of equal length (or `TimeSeriesData` objects `d1`, `d2`)
@@ -315,6 +317,7 @@ function ccf(x::AbstractVector{T}, y::AbstractVector{T};
     n == length(y) || throw(DimensionMismatch("x and y must have the same length"))
     n < 3 && throw(ArgumentError("Need at least 3 observations, got $n"))
 
+    lags < 0 && throw(ArgumentError("lags must be non-negative, got $lags"))
     maxlag = lags > 0 ? min(lags, n - 1) : min(n - 1, round(Int, 10 * log10(n)))
     maxlag = max(1, maxlag)
     lag_idx = collect(-maxlag:maxlag)

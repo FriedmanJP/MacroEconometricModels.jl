@@ -72,3 +72,53 @@ end
 
 const _MPDTA = load_example(:mpdta)
 
+"""
+    _make_custom_did_panel(cohorts_per_unit, times, y_fn;
+                           cov_fn=nothing, binary_treat=false,
+                           use_cohort_id=false, zero_treat_col=false)
+
+Compact deterministic/seeded panel builder for exact DiD oracle & bug-regression tests.
+`y_fn(u, t, g)` returns the outcome; optional `cov_fn(u, t, g)` returns a scalar covariate.
+"""
+function _make_custom_did_panel(cohorts_per_unit::AbstractVector{Int},
+                                times::AbstractVector{Int}, y_fn;
+                                cov_fn=nothing,
+                                binary_treat::Bool=false,
+                                use_cohort_id::Bool=false,
+                                zero_treat_col::Bool=false)
+    n_u = length(cohorts_per_unit)
+    n_t = length(times)
+    N = n_u * n_t
+    has_cov = cov_fn !== nothing
+    n_vars = has_cov ? 3 : 2
+    data = Matrix{Float64}(undef, N, n_vars)
+    gid = Vector{Int}(undef, N)
+    tid = Vector{Int}(undef, N)
+    coh = use_cohort_id ? Vector{Int}(undef, N) : nothing
+    row = 1
+    for u in 1:n_u
+        g = cohorts_per_unit[u]
+        for t in times
+            data[row, 1] = Float64(y_fn(u, t, g))
+            if zero_treat_col
+                data[row, 2] = 0.0
+            elseif binary_treat
+                data[row, 2] = (g != 0 && t >= g) ? 1.0 : 0.0
+            else
+                data[row, 2] = Float64(g)
+            end
+            has_cov && (data[row, 3] = Float64(cov_fn(u, t, g)))
+            gid[row] = u
+            tid[row] = t
+            use_cohort_id && (coh[row] = g)
+            row += 1
+        end
+    end
+    vnames = has_cov ? ["outcome", "treat_time", "x"] : ["outcome", "treat_time"]
+    PanelData{Float64}(data, vnames, Quarterly, ones(Int, n_vars),
+                       gid, tid, coh, ["u$i" for i in 1:n_u],
+                       n_u, n_vars, N, true, ["custom DiD panel"],
+                       Dict{String,String}(), Symbol[])
+end
+
+

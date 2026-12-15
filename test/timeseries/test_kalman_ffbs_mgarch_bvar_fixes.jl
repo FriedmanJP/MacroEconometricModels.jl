@@ -533,7 +533,7 @@ end
             G_kern = Matrix(R * G)
             st_ref = _KF.KalmanFilterStore{Float64}(ns, T_f + 1; innovations=false)
             _KF._kalman_filter!(st_ref, ykern, Z, Tt, RQR, Matrix(Hermitian(H));
-                                d=d, b=c, a0=a1, P0=P1, scalar=false, G=G_kern)
+                                d=d, b=c, a0=a1, P0=P1, scalar=false, predict_first=false, G=G_kern)
             @test fc.state[1, :] ≈ st_ref.a_pred[:, end] atol=1e-12
             @test fc.state_cov[:, :, 1] ≈ 0.5 * (st_ref.P_pred[:, :, end] + st_ref.P_pred[:, :, end]') atol=1e-12
         end
@@ -653,6 +653,9 @@ end
 
         B_dir = dropdims(mean(p_dir1.B_draws; dims=1); dims=1)
         B_gib = dropdims(mean(p_gib1.B_draws; dims=1); dims=1)
+        S_dir = dropdims(mean(p_dir1.Sigma_draws; dims=1); dims=1)
+        S_gib = dropdims(mean(p_gib1.Sigma_draws; dims=1); dims=1)
         @test B_dir ≈ B_gib atol=0.05
+        @test S_dir ≈ S_gib rtol=0.10 atol=0.08
     end
 end

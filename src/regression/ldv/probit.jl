@@ -13,22 +13,38 @@ Binary probit regression estimated via iteratively reweighted least squares (IRL
 # IRLS for Probit
 # =============================================================================
 
+@inline function _probit_loglik_eta(y::Vector{T}, eta::Vector{T}, d) where {T<:AbstractFloat}
+    ll = zero(T)
+    @inbounds for i in eachindex(y)
+        ll += y[i] == one(T) ? T(logcdf(d, eta[i])) : T(logccdf(d, eta[i]))
+    end
+    ll
+end
+
+@inline function _probit_mu_w_score!(mu::Vector{T}, w::Vector{T}, svec::Vector{T},
+                                     y::Vector{T}, eta::Vector{T}, d) where {T<:AbstractFloat}
+    @inbounds for i in eachindex(eta)
+        ei = eta[i]
+        lp = T(logpdf(d, ei))
+        lc = T(logcdf(d, ei))
+        lcc = T(logccdf(d, ei))
+        mu[i] = clamp(T(cdf(d, ei)), T(1e-15), one(T) - T(1e-15))
+        # Tail-stable Mills ratios: λ1 = φ/Φ, λ0 = φ/(1-Φ); w = λ1 * λ0 = φ²/(Φ(1-Φ))
+        lam1 = exp(lp - lc)
+        lam0 = exp(lp - lcc)
+        svec[i] = y[i] == one(T) ? lam1 : -lam0
+        wi = lam1 * lam0
+        w[i] = isfinite(wi) ? max(wi, T(1e-12)) : T(1e-12)
+    end
+    nothing
+end
+
 """
-    _irls_probit(y, X; maxiter=100, tol=1e-8) -> (beta, mu, w, loglik, converged, iterations)
+    _irls_probit(y, X; max_iter=100, tol=default_abstol(T)) -> (beta, mu, w, loglik, converged, iterations)
 
-Iteratively reweighted least squares (Fisher scoring) for probit regression.
-
-Uses the probit link: mu = Phi(X*beta), where Phi is the standard normal CDF.
-Fisher scoring weights: w = phi(eta)^2 / (mu * (1 - mu)).
-Working response: z = eta + (y - mu) / phi(eta).
-
-# Returns
-- `beta::Vector{T}` — estimated coefficients
-- `mu::Vector{T}` — fitted probabilities Phi(X*beta)
-- `w::Vector{T}` — final Fisher scoring weights
-- `loglik::T` — maximized log-likelihood
-- `converged::Bool` — whether convergence criterion was met
-- `iterations::Int` — number of iterations performed
+Safeguarded iteratively reweighted least squares (Fisher scoring with backtracking
+step-halving line search and log-space Mills-ratio scoring) for probit regression.
+Always synchronizes `(mu, w, loglik)` with the final `beta` upon exit.
 """
 function _irls_probit(y::Vector{T}, X::Matrix{T};
                       max_iter::Int=100, tol::Real=default_abstol(T)) where {T<:AbstractFloat}
@@ -36,61 +52,65 @@ function _irls_probit(y::Vector{T}, X::Matrix{T};
     tol_T = T(tol)
     d = Normal(zero(T), one(T))
 
-    # Initialize at zero
     beta = zeros(T, k)
-    loglik_old = T(-Inf)
+    eta = zeros(T, n)
+    mu = Vector{T}(undef, n)
+    w = Vector{T}(undef, n)
+    svec = Vector{T}(undef, n)
+    loglik_cur = _probit_loglik_eta(y, eta, d)
     converged = false
     iter = 0
 
-    mu = Vector{T}(undef, n)
-    phi_eta = Vector{T}(undef, n)
-    w = Vector{T}(undef, n)
-
     for it in 1:max_iter
         iter = it
+        _probit_mu_w_score!(mu, w, svec, y, eta, d)
 
-        # Linear predictor
-        eta = X * beta
+        # Fisher scoring step: delta = (X'WX)^{-1} X' s_score
+        XtWX = Matrix{T}(Symmetric((X .* w)' * X))
+        grad = X' * svec
+        delta = Matrix{T}(robust_inv(Hermitian(XtWX))) * grad
 
-        # Mean response: Phi(eta), clamped for numerical safety
-        @inbounds for i in 1:n
-            mu[i] = clamp(T(cdf(d, eta[i])), T(1e-10), one(T) - T(1e-10))
-            phi_eta[i] = max(T(pdf(d, eta[i])), T(1e-10))
+        # Backtracking step-halving line search for monotone log-likelihood ascent
+        s = one(T)
+        beta_try = similar(beta)
+        eta_try = similar(eta)
+        ll_try = T(-Inf)
+        accepted = false
+        for _ in 1:25
+            @. beta_try = beta + s * delta
+            mul!(eta_try, X, beta_try)
+            ll_try = _probit_loglik_eta(y, eta_try, d)
+            if isfinite(ll_try) && ll_try >= loglik_cur - T(1e-12) * (abs(loglik_cur) + one(T))
+                accepted = true
+                break
+            end
+            s *= T(0.5)
         end
 
-        # Log-likelihood
-        loglik_new = zero(T)
-        @inbounds for i in 1:n
-            loglik_new += y[i] * log(mu[i]) + (one(T) - y[i]) * log(one(T) - mu[i])
-        end
-
-        # Check convergence
-        if abs(loglik_new - loglik_old) < tol_T * (abs(loglik_old) + one(T))
-            converged = true
-            loglik_old = loglik_new
+        if accepted
+            ll_diff = abs(ll_try - loglik_cur)
+            beta .= beta_try
+            eta .= eta_try
+            if ll_diff < tol_T * (abs(loglik_cur) + one(T))
+                loglik_cur = ll_try
+                converged = true
+                break
+            end
+            loglik_cur = ll_try
+        else
+            if maximum(abs, grad) <= T(1e-5) * max(one(T), T(n))
+                converged = true
+            end
             break
         end
-        loglik_old = loglik_new
-
-        # Fisher scoring weights: w_i = phi(eta_i)^2 / (mu_i * (1 - mu_i))
-        @inbounds for i in 1:n
-            denom = mu[i] * (one(T) - mu[i])
-            denom = max(denom, T(1e-10))
-            w[i] = phi_eta[i]^2 / denom
-            w[i] = max(w[i], T(1e-10))
-        end
-
-        # Weighted least squares: beta = (X'WX)^{-1} X'Wz
-        # Working response: z = eta + (y - mu) / phi(eta)
-        W = Diagonal(w)
-        XtWX = X' * W * X
-        XtWX_inv = robust_inv(XtWX)
-
-        z = eta .+ (y .- mu) ./ phi_eta
-        beta = XtWX_inv * (X' * W * z)
     end
 
-    (beta, mu, w, loglik_old, converged, iter)
+    # Synchronize mu, w, loglik at the final beta (both on convergence and max_iter)
+    mul!(eta, X, beta)
+    _probit_mu_w_score!(mu, w, svec, y, eta, d)
+    loglik_final = _probit_loglik_eta(y, eta, d)
+
+    (beta, mu, w, loglik_final, converged, iter)
 end
 
 # =============================================================================
@@ -214,9 +234,10 @@ function estimate_probit(y::AbstractVector{T}, X::AbstractMatrix{T};
         eta_hat = Xm * beta
         score_resid = similar(mu)
         @inbounds for i in 1:n
-            phi_i = max(T(pdf(dist, eta_hat[i])), T(1e-10))
-            denom_i = max(mu[i] * (one(T) - mu[i]), T(1e-10))
-            score_resid[i] = phi_i * (yv[i] - mu[i]) / denom_i
+            ei = eta_hat[i]
+            lp = T(logpdf(dist, ei))
+            score_resid[i] = yv[i] == one(T) ? exp(lp - T(logcdf(dist, ei))) :
+                                               -exp(lp - T(logccdf(dist, ei)))
         end
         # HC2/HC3 leverage needs the Fisher-scoring weights: h_ii = w_i x_i'(X'WX)^{-1}x_i.
         vcov_mat = _reg_vcov(Xm, score_resid, cov_type, info_inv; clusters=clusters, weights=w)

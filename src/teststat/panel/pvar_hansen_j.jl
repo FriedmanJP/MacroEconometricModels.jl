@@ -9,7 +9,7 @@ Hansen (1982) J-test for overidentifying restrictions in Panel VAR.
 """
 
 """
-    pvar_hansen_j(model::PVARModel{T}) -> PVARTestResult{T}
+    test_hansen_j(model::PVARModel{T}) -> PVARTestResult{T}
 
 Hansen (1982) J-test for overidentifying restrictions.
 
@@ -41,12 +41,15 @@ H1: Some moment conditions are invalid.
 
 # Examples
 ```julia
-j = pvar_hansen_j(model)
+j = test_hansen_j(model)
 j.pvalue > 0.05  # fail to reject → instruments valid
 ```
 """
 function test_hansen_j(model::PVARModel{T}) where {T}
     model.method == :fe_ols && throw(ArgumentError("Hansen J-test not applicable to FE-OLS"))
+    if model.steps == :one_step
+        @warn "test_hansen_j(::PVARModel): evaluating Hansen J on one-step GMM residuals is not asymptotically χ² under heteroskedasticity or autocorrelation; re-estimate with steps=:two_step or steps=:m_step."
+    end
 
     N = model.n_groups
     m_dim = model.m
@@ -79,7 +82,7 @@ function test_hansen_j(model::PVARModel{T}) where {T}
         D_e ./= n_valid
 
         # Optimal weighting for J-test: W = inv(D_e)
-        W_opt = Matrix{T}(robust_inv(Hermitian((D_e + D_e') / 2)))
+        W_opt = Matrix{T}(robust_inv(Hermitian((D_e + D_e') / 2); silent=true))
         J_eq = n_valid * (g_bar' * W_opt * g_bar)
         J_total += max(J_eq, zero(T))  # ensure non-negative
         n_eq_valid += 1
@@ -93,7 +96,7 @@ function test_hansen_j(model::PVARModel{T}) where {T}
     n_params_system = K * n_eq
     df = max(n_eq_valid * (n_inst - K), 0)
 
-    pval = df > 0 ? T(1 - cdf(Chisq(df), J_total)) : one(T)
+    pval = df > 0 ? T(ccdf(Chisq(df), J_total)) : one(T)
 
     PVARTestResult{T}("Hansen J-test", J_total, pval, df, n_inst_system, n_params_system)
 end

@@ -52,33 +52,35 @@ log(h_t) = ω + Σα_i(|z_{t-i}| - E|z|) + Σγ_i z_{t-i} + Σβ_j log(h_{t-j})
 where z_t = ε_t / σ_t and E|z| = √(2/π) for Gaussian.
 """
 function _egarch_filter(omega::T, alpha::Vector{T}, gamma::Vector{T},
-                         beta::Vector{T}, resid::Vector{T}, backcast_logh::T) where {T}
+                         beta::Vector{T}, resid::Vector{T}, backcast_logh::T;
+                         E_abs_z::Real=sqrt(T(2) / T(π))) where {T}
+    E = promote_type(T, typeof(E_abs_z))
     n = length(resid)
     q = length(alpha)
     p = length(beta)
-    h = Vector{T}(undef, n)
-    log_h = Vector{T}(undef, n)
-    z = Vector{T}(undef, n)
-    E_abs_z = sqrt(T(2) / T(π))  # E[|z|] for standard normal
+    h = Vector{E}(undef, n)
+    log_h = Vector{E}(undef, n)
+    z = Vector{E}(undef, n)
+    Ez = E(E_abs_z)
 
     @inbounds for t in 1:n
-        log_h[t] = omega
+        log_h[t] = E(omega)
         for i in 1:q
             if t - i >= 1
                 zt = z[t-i]
             else
-                zt = zero(T)
+                zt = zero(E)
             end
-            log_h[t] += alpha[i] * (abs(zt) - E_abs_z) + gamma[i] * zt
+            log_h[t] += E(alpha[i]) * (abs(zt) - Ez) + E(gamma[i]) * zt
         end
         for j in 1:p
-            lh_lag = t - j >= 1 ? log_h[t-j] : backcast_logh
-            log_h[t] += beta[j] * lh_lag
+            lh_lag = t - j >= 1 ? log_h[t-j] : E(backcast_logh)
+            log_h[t] += E(beta[j]) * lh_lag
         end
         # Clamp to prevent overflow/underflow
-        log_h[t] = clamp(log_h[t], T(-50), T(50))
+        log_h[t] = clamp(log_h[t], E(-50), E(50))
         h[t] = exp(log_h[t])
-        z[t] = resid[t] / sqrt(h[t])
+        z[t] = E(resid[t]) / sqrt(h[t])
     end
     h, z, log_h
 end
@@ -160,25 +162,27 @@ function _egarch_negloglik(params::AbstractVector{S}, y::AbstractVector, p::Int,
     # Stationarity of log-variance check
     sum(abs.(beta)) >= one(S) && return S(1e10)
 
-    resid = y .- mu
-    backcast_logh = log(var(resid; corrected=false))
-    h, _, _ = _egarch_filter(omega, alpha, gamma, beta, resid, backcast_logh)
-    resid_sq = resid .^ 2
     shape = _vol_shape_transform(params[end], dist)
+    E_abs_z = _vol_expected_abs_z(dist, shape)
+    resid = y .- mu
+    backcast_logh = log(max(var(resid; corrected=false), eps(float(real(S)))))
+    h, _, _ = _egarch_filter(omega, alpha, gamma, beta, resid, backcast_logh; E_abs_z=E_abs_z)
+    resid_sq = resid .^ 2
     _vol_negloglik_dist(h, resid_sq, n, dist, shape)
 end
 
 function _gjr_negloglik(params::AbstractVector{S}, y::AbstractVector, p::Int, q::Int;
                         dist::Symbol=:normal) where {S<:Real}
     n = length(y)
-    # Unpack: mu, log(omega), log(alpha_1..q), log(gamma_1..q), log(beta_1..p)
+    # Unpack: mu, log(omega), log(alpha_1..q), gamma_1..q (unconstrained), log(beta_1..p)
     mu = params[1]
     omega = exp(params[2])
     alpha = exp.(params[3:2+q])
-    gamma = exp.(params[3+q:2+2q])
+    gamma = params[3+q:2+2q]
     beta = exp.(params[3+2q:2+2q+p])
 
-    # Stationarity check: α + γ/2 + β < 1
+    # Positivity (α_i + γ_i >= 0) & stationarity (Σα + Σγ/2 + Σβ < 1)
+    any(i -> alpha[i] + gamma[i] < zero(S), 1:q) && return S(1e10)
     sum(alpha) + sum(gamma) / 2 + sum(beta) >= one(S) && return S(1e10)
 
     resid = y .- mu
@@ -213,18 +217,20 @@ function _egarch_loglik_contribs(params, y, p::Int, q::Int; dist::Symbol=:normal
     alpha = params[3:2+q]
     gamma = params[3+q:2+2q]
     beta = params[3+2q:2+2q+p]
+    shape = _vol_shape_transform(params[end], dist)
+    E_abs_z = _vol_expected_abs_z(dist, shape)
     resid = y .- mu
-    backcast_logh = log(var(resid; corrected=false))
-    h, _, _ = _egarch_filter(omega, alpha, gamma, beta, resid, backcast_logh)
+    backcast_logh = log(max(var(resid; corrected=false), eps(float(real(eltype(params))))))
+    h, _, _ = _egarch_filter(omega, alpha, gamma, beta, resid, backcast_logh; E_abs_z=E_abs_z)
     rsq = resid .^ 2
-    _vol_loglik_contribs_dist(h, rsq, dist, _vol_shape_transform(params[end], dist))
+    _vol_loglik_contribs_dist(h, rsq, dist, shape)
 end
 
 function _gjr_loglik_contribs(params, y, p::Int, q::Int; dist::Symbol=:normal)
     mu = params[1]
     omega = exp(params[2])
     alpha = exp.(params[3:2+q])
-    gamma = exp.(params[3+q:2+2q])
+    gamma = params[3+q:2+2q]
     beta = exp.(params[3+2q:2+2q+p])
     resid = y .- mu
     h = _gjr_garch_filter(omega, alpha, gamma, beta, resid)
@@ -269,11 +275,11 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
     y_vec = Vector{T}(y)
     n = length(y_vec)
 
-    # Initial parameters
+    # Initial parameters (scaled by 1/q and 1/p so Σ(α_init) + Σ(β_init) = 0.90 < 1 for all p, q)
     mu_init = mean(y_vec)
     var_init = var(y_vec .- mu_init; corrected=false)
     omega_init = var_init * T(0.05)
-    alpha_init = fill(T(0.05), q)
+    alpha_init = fill(T(0.05) / q, q)
     beta_init = fill(T(0.85) / p, p)
 
     params_init = _sanitize_init_params(vcat(mu_init, log(omega_init), log.(alpha_init), log.(beta_init)))
@@ -287,7 +293,18 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
     result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
-    params_opt = result.minimizer
+    if isfinite(result.minimum) && result.minimum <= result1.minimum
+        params_opt = result.minimizer
+        negll = result.minimum
+        converged = result.converged
+        iters = result.iterations
+    else
+        params_opt = result1.minimizer
+        negll = result1.minimum
+        converged = result1.converged
+        iters = result1.iterations
+    end
+
     mu = params_opt[1]
     omega = exp(params_opt[2])
     alpha = exp.(params_opt[3:2+q])
@@ -299,15 +316,15 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
     h = _garch_filter(omega, alpha, beta, resid_sq)
     z = resid ./ sqrt.(h)
 
-    loglik = -result.minimum
+    loglik = -negll
     k = 2 + q + p + _vol_dist_nparams(dist)      # the shape counts toward AIC/BIC
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
-    # Cache the QMLE sandwich covariance (optimization space) once; stderror
-    # reads it instead of recomputing the numerical Hessian on every call.
-    # Evaluated at the RECONSTRUCTED parameter vector (log∘exp of the stored
-    # fields) — exactly what the per-call stderror recompute used before.
-    params_cache = vcat(mu, log(omega), log.(alpha), log.(beta))
+    # Cache the QMLE sandwich covariance (optimization space) once; stderror/vcov
+    # read it instead of recomputing the numerical Hessian on every call.
+    # Clamp log-parameters safely away from -Inf when redundant lags vanish to 0.
+    params_cache = vcat(mu, log(max(omega, floatmin(T))),
+                        log.(max.(alpha, floatmin(T))), log.(max.(beta, floatmin(T))))
     dist === :normal || (params_cache = vcat(params_cache, _vol_shape_inverse(shape, dist)))
     param_vcov = try
         H = _numerical_hessian(obj, params_cache)
@@ -318,17 +335,11 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
         fill(T(NaN), k, k)
     end
 
-    # Convergence flag. Optim's finite-difference gradient (g_tol=1e-8) is noisy
-    # near the flat likelihood of a high-persistence (α+β→1) fit, so its flag can
-    # report non-convergence even AT a valid optimum, and the outcome differs
-    # across platforms (converged on arm64 but not on x64 CI for a persistence
-    # ≈ 0.95 DGP). Confirm with the EXACT score (ForwardDiff on the per-observation
-    # contributions — `_garch_loglik_contribs` is Dual-safe, `_garch_negloglik` is
-    # not): at a genuine QMLE optimum the summed score is ≈ 0 (~1e-6 here), whereas
-    # true non-convergence leaves an O(1) score. This only ever upgrades a
-    # spuriously-false flag; it never downgrades a real convergence.
-    converged = result.converged
-    if !converged
+    # Honesty guard: never report converged when stuck on the 1e10 penalty wall or non-finite.
+    in_feasible = isfinite(negll) && negll < T(1e9) && (sum(alpha) + sum(beta) < one(T))
+    if !in_feasible
+        converged = false
+    elseif !converged
         converged = try
             score = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, y_vec, p, q; dist=dist),
                                          params_cache)
@@ -338,7 +349,6 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
         end
     end
 
-    iters = result.iterations
     converged || _warn_nonconvergence("estimate_garch", iters, max_iter; metric=loglik)
 
     GARCHModel{T}(y_vec, p, q, mu, omega, alpha, beta, h, z, resid, fill(mu, n),
@@ -360,42 +370,42 @@ delta method. Returns an SE vector matching `coef(m)` = [μ, ω, α₁..αq, β�
 - `:hessian` — inverse observed information `H⁻¹` (valid only
   under correct Gaussian specification).
 """
-function StatsAPI.stderror(m::GARCHModel{T}; cov_type::Symbol=:robust) where {T}
+function StatsAPI.vcov(m::GARCHModel{T}; cov_type::Symbol=:robust) where {T}
     p, q = m.p, m.q
     n_params = 2 + q + p
 
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    C_opt = if cov_type === :robust && all(isfinite, m.param_vcov)
+    C_opt = if cov_type === :robust && size(m.param_vcov, 1) >= n_params && all(isfinite, m.param_vcov)
         m.param_vcov  # cached at estimation time
     else
-        # cache miss (hand-built model, estimation-time failure) or :hessian request
-        params_opt = vcat(m.mu, log(m.omega), log.(m.alpha), log.(m.beta))
-        obj = params -> _garch_negloglik(params, m.y, p, q)
+        params_opt = vcat(m.mu, log(max(m.omega, floatmin(T))),
+                          log.(max.(m.alpha, floatmin(T))), log.(max.(m.beta, floatmin(T))))
+        m.dist === :normal || (params_opt = vcat(params_opt, _vol_shape_inverse(m.shape, m.dist)))
+        obj = params -> _garch_negloglik(params, m.y, p, q; dist=m.dist)
         try
             H = _numerical_hessian(obj, params_opt)
             if cov_type === :robust
-                S = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, m.y, p, q), params_opt)
+                S = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, m.y, p, q; dist=m.dist), params_opt)
                 _qmle_sandwich_cov(H, S)
             else
                 _hessian_cov_inv(H)
             end
         catch
-            return fill(T(NaN), n_params)
+            return fill(T(NaN), n_params, n_params)
         end
     end
 
-    se = Vector{T}(undef, n_params)
-    se[1] = sqrt(max(C_opt[1, 1], zero(T)))             # mu
-    se[2] = m.omega * sqrt(max(C_opt[2, 2], zero(T)))   # omega
-    for i in 1:q
-        se[2+i] = m.alpha[i] * sqrt(max(C_opt[2+i, 2+i], zero(T)))
-    end
-    for j in 1:p
-        se[2+q+j] = m.beta[j] * sqrt(max(C_opt[2+q+j, 2+q+j], zero(T)))
-    end
-    se
+    C_sub = @view C_opt[1:n_params, 1:n_params]
+    jac = vcat(one(T), m.omega, m.alpha, m.beta)
+    V = (jac .* C_sub) .* jac'
+    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+end
+
+function StatsAPI.stderror(m::GARCHModel{T}; cov_type::Symbol=:robust) where {T}
+    V = StatsAPI.vcov(m; cov_type=cov_type)
+    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
 end
 
 # =============================================================================
@@ -439,9 +449,9 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
 
     mu_init = mean(y_vec)
     var_init = var(y_vec .- mu_init; corrected=false)
-    omega_init = log(var_init) * (one(T) - T(0.9))
-    alpha_init = fill(T(0.1), q)
-    gamma_init = fill(T(-0.05), q)
+    omega_init = log(max(var_init, eps(T))) * (one(T) - T(0.9))
+    alpha_init = fill(T(0.1) / q, q)
+    gamma_init = fill(T(-0.05) / q, q)
     beta_init = fill(T(0.9) / p, p)
 
     params_init = _sanitize_init_params(vcat(mu_init, omega_init, alpha_init, gamma_init, beta_init))
@@ -452,19 +462,31 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
     result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
-    params_opt = result.minimizer
+    if isfinite(result.minimum) && result.minimum <= result1.minimum
+        params_opt = result.minimizer
+        negll = result.minimum
+        converged = result.converged
+        iters = result.iterations
+    else
+        params_opt = result1.minimizer
+        negll = result1.minimum
+        converged = result1.converged
+        iters = result1.iterations
+    end
+
     mu = params_opt[1]
     omega = params_opt[2]
     alpha = params_opt[3:2+q]
     gamma = params_opt[3+q:2+2q]
     beta = params_opt[3+2q:2+2q+p]
     shape = dist === :normal ? T(NaN) : _vol_shape_transform(params_opt[end], dist)
+    E_abs_z = _vol_expected_abs_z(dist, dist === :normal ? zero(T) : shape)
 
     resid = y_vec .- mu
-    backcast_logh = log(var(resid; corrected=false))
-    h, z, _ = _egarch_filter(omega, alpha, gamma, beta, resid, backcast_logh)
+    backcast_logh = log(max(var(resid; corrected=false), eps(T)))
+    h, z, _ = _egarch_filter(omega, alpha, gamma, beta, resid, backcast_logh; E_abs_z=E_abs_z)
 
-    loglik = -result.minimum
+    loglik = -negll
     k = 2 + 2q + p + _vol_dist_nparams(dist)
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
@@ -480,8 +502,9 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
         fill(T(NaN), k, k)
     end
 
-    converged = result.converged
-    iters = result.iterations
+    if !isfinite(negll) || negll >= T(1e9) || sum(abs, beta) >= one(T)
+        converged = false
+    end
     converged || _warn_nonconvergence("estimate_egarch", iters, max_iter; metric=loglik)
 
     EGARCHModel{T}(y_vec, p, q, mu, omega, alpha, gamma, beta, h, z, resid, fill(mu, n),
@@ -499,34 +522,39 @@ EGARCH params are unconstrained — no delta method needed. Returns an SE vector
 `coef(m)` = [μ, ω, α₁..αq, γ₁..γq, β₁..βp]. `cov_type`: `:robust` (default) uses the
 Bollerslev–Wooldridge QMLE sandwich `H⁻¹(S'S)H⁻¹`; `:hessian` uses inverse information.
 """
-function StatsAPI.stderror(m::EGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+function StatsAPI.vcov(m::EGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     p, q = m.p, m.q
     n_params = 2 + 2q + p
 
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    C_opt = if cov_type === :robust && all(isfinite, m.param_vcov)
+    C_opt = if cov_type === :robust && size(m.param_vcov, 1) >= n_params && all(isfinite, m.param_vcov)
         m.param_vcov  # cached at estimation time
     else
-        # EGARCH parameters are all unconstrained in optimization space
         params_opt = vcat(m.mu, m.omega, m.alpha, m.gamma, m.beta)
-        obj = params -> _egarch_negloglik(params, m.y, p, q)
+        m.dist === :normal || (params_opt = vcat(params_opt, _vol_shape_inverse(m.shape, m.dist)))
+        obj = params -> _egarch_negloglik(params, m.y, p, q; dist=m.dist)
         try
             H = _numerical_hessian(obj, params_opt)
             if cov_type === :robust
-                S = ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, m.y, p, q), params_opt)
+                S = ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, m.y, p, q; dist=m.dist), params_opt)
                 _qmle_sandwich_cov(H, S)
             else
                 _hessian_cov_inv(H)
             end
         catch
-            return fill(T(NaN), n_params)
+            return fill(T(NaN), n_params, n_params)
         end
     end
 
-    se = sqrt.(max.(diag(C_opt), zero(T)))
-    se
+    C_sub = @view C_opt[1:n_params, 1:n_params]
+    return Matrix{T}(Symmetric(T(0.5) .* (C_sub .+ C_sub')))
+end
+
+function StatsAPI.stderror(m::EGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+    V = StatsAPI.vcov(m; cov_type=cov_type)
+    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
 end
 
 # =============================================================================
@@ -571,11 +599,12 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
     mu_init = mean(y_vec)
     var_init = var(y_vec .- mu_init; corrected=false)
     omega_init = var_init * T(0.05)
-    alpha_init = fill(T(0.03), q)
-    gamma_init = fill(T(0.04), q)
+    alpha_init = fill(T(0.03) / q, q)
+    gamma_init = fill(T(0.04) / q, q)
     beta_init = fill(T(0.85) / p, p)
 
-    params_init = _sanitize_init_params(vcat(mu_init, log(omega_init), log.(alpha_init), log.(gamma_init), log.(beta_init)))
+    # gamma is unconstrained (subject to α_i + γ_i >= 0), allowing symmetric (γ=0) and inverse-leverage (γ<0)
+    params_init = _sanitize_init_params(vcat(mu_init, log(omega_init), log.(alpha_init), gamma_init, log.(beta_init)))
     dist === :normal || (params_init = vcat(params_init, _vol_shape_init(dist, T)))
 
     nm_iters = max_iter >= 1000 ? 2 * max_iter : max_iter
@@ -583,11 +612,22 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
     result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
-    params_opt = result.minimizer
+    if isfinite(result.minimum) && result.minimum <= result1.minimum
+        params_opt = result.minimizer
+        negll = result.minimum
+        converged = result.converged
+        iters = result.iterations
+    else
+        params_opt = result1.minimizer
+        negll = result1.minimum
+        converged = result1.converged
+        iters = result1.iterations
+    end
+
     mu = params_opt[1]
     omega = exp(params_opt[2])
     alpha = exp.(params_opt[3:2+q])
-    gamma = exp.(params_opt[3+q:2+2q])
+    gamma = Vector{T}(params_opt[3+q:2+2q])
     beta = exp.(params_opt[3+2q:2+2q+p])
     shape = dist === :normal ? T(NaN) : _vol_shape_transform(params_opt[end], dist)
 
@@ -595,13 +635,14 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
     h = _gjr_garch_filter(omega, alpha, gamma, beta, resid)
     z = resid ./ sqrt.(h)
 
-    loglik = -result.minimum
+    loglik = -negll
     k = 2 + 2q + p + _vol_dist_nparams(dist)
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
-    # Cache evaluated at the reconstructed (log∘exp) parameter vector — exactly
-    # what the per-call stderror recompute used before
-    params_cache = vcat(mu, log(omega), log.(alpha), log.(gamma), log.(beta))
+    # Cache evaluated at the reconstructed parameter vector
+    params_cache = vcat(mu, log(max(omega, floatmin(T))),
+                        log.(max.(alpha, floatmin(T))), gamma,
+                        log.(max.(beta, floatmin(T))))
     dist === :normal || (params_cache = vcat(params_cache, _vol_shape_inverse(shape, dist)))
     param_vcov = try
         H = _numerical_hessian(obj, params_cache)
@@ -611,8 +652,10 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
         fill(T(NaN), k, k)
     end
 
-    converged = result.converged
-    iters = result.iterations
+    in_feasible = isfinite(negll) && negll < T(1e9) &&
+                  all(i -> alpha[i] + gamma[i] >= zero(T), 1:q) &&
+                  (sum(alpha) + sum(gamma) / 2 + sum(beta) < one(T))
+    in_feasible || (converged = false)
     converged || _warn_nonconvergence("estimate_gjr_garch", iters, max_iter; metric=loglik)
 
     GJRGARCHModel{T}(y_vec, p, q, mu, omega, alpha, gamma, beta, h, z, resid, fill(mu, n),
@@ -630,44 +673,43 @@ delta method. Returns an SE vector matching `coef(m)` = [μ, ω, α₁..αq, γ�
 `cov_type`: `:robust` (default) uses the Bollerslev–Wooldridge QMLE sandwich
 `H⁻¹(S'S)H⁻¹`; `:hessian` uses inverse observed information.
 """
-function StatsAPI.stderror(m::GJRGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+function StatsAPI.vcov(m::GJRGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     p, q = m.p, m.q
     n_params = 2 + 2q + p
 
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    C_opt = if cov_type === :robust && all(isfinite, m.param_vcov)
+    C_opt = if cov_type === :robust && size(m.param_vcov, 1) >= n_params && all(isfinite, m.param_vcov)
         m.param_vcov  # cached at estimation time
     else
-        params_opt = vcat(m.mu, log(m.omega), log.(m.alpha), log.(m.gamma), log.(m.beta))
-        obj = params -> _gjr_negloglik(params, m.y, p, q)
+        params_opt = vcat(m.mu, log(max(m.omega, floatmin(T))),
+                          log.(max.(m.alpha, floatmin(T))), m.gamma,
+                          log.(max.(m.beta, floatmin(T))))
+        m.dist === :normal || (params_opt = vcat(params_opt, _vol_shape_inverse(m.shape, m.dist)))
+        obj = params -> _gjr_negloglik(params, m.y, p, q; dist=m.dist)
         try
             H = _numerical_hessian(obj, params_opt)
             if cov_type === :robust
-                S = ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, m.y, p, q), params_opt)
+                S = ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, m.y, p, q; dist=m.dist), params_opt)
                 _qmle_sandwich_cov(H, S)
             else
                 _hessian_cov_inv(H)
             end
         catch
-            return fill(T(NaN), n_params)
+            return fill(T(NaN), n_params, n_params)
         end
     end
 
-    se = Vector{T}(undef, n_params)
-    se[1] = sqrt(max(C_opt[1, 1], zero(T)))                # mu (untransformed)
-    se[2] = m.omega * sqrt(max(C_opt[2, 2], zero(T)))      # omega = exp(log_omega)
-    for i in 1:q
-        se[2+i] = m.alpha[i] * sqrt(max(C_opt[2+i, 2+i], zero(T)))      # alpha
-    end
-    for i in 1:q
-        se[2+q+i] = m.gamma[i] * sqrt(max(C_opt[2+q+i, 2+q+i], zero(T))) # gamma
-    end
-    for j in 1:p
-        se[2+2q+j] = m.beta[j] * sqrt(max(C_opt[2+2q+j, 2+2q+j], zero(T)))  # beta
-    end
-    se
+    C_sub = @view C_opt[1:n_params, 1:n_params]
+    jac = vcat(one(T), m.omega, m.alpha, ones(T, q), m.beta)
+    V = (jac .* C_sub) .* jac'
+    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+end
+
+function StatsAPI.stderror(m::GJRGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+    V = StatsAPI.vcov(m; cov_type=cov_type)
+    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
 end
 
 # =============================================================================
@@ -780,7 +822,19 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
     result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
-    params_opt = result.minimizer
+    if isfinite(result.minimum) && result.minimum <= result1.minimum
+        params_opt = result.minimizer
+        negll = result.minimum
+        converged = result.converged
+        iters = result.iterations
+    else
+        params_opt = result1.minimizer
+        negll = result1.minimum
+        converged = result1.converged
+        iters = result1.iterations
+    end
+    (!isfinite(negll) || negll >= T(1e9)) && (converged = false)
+
     mu, omega, alpha, beta = _igarch_unpack(params_opt, p, q)
     alpha = Vector{T}(alpha); beta = Vector{T}(beta)
 
@@ -789,7 +843,7 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     h = _garch_filter(omega, alpha, beta, rsq)
     z = resid ./ sqrt.(h)
 
-    loglik = -result.minimum
+    loglik = -negll
     k = 1 + q + p
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
@@ -801,8 +855,6 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
         fill(T(NaN), k, k)
     end
 
-    converged = result.converged
-    iters = result.iterations
     converged || _warn_nonconvergence("estimate_igarch", iters, max_iter; metric=loglik)
 
     IGARCHModel{T}(y_vec, p, q, mu, omega, alpha, beta, h, z, resid, fill(mu, n),
@@ -821,14 +873,19 @@ logits, so the full Jacobian of the reconstructed coefficient vector is applied 
 the free-space QMLE covariance. `cov_type`: `:robust` (Bollerslev–Wooldridge
 sandwich) or `:hessian` (inverse observed information).
 """
-function StatsAPI.stderror(m::IGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+function StatsAPI.vcov(m::IGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     p, q = m.p, m.q
     ncoef = 2 + q + p
-    _volatility_delta_se(m, ncoef, cov_type,
+    _volatility_delta_vcov(m, ncoef, cov_type,
         free -> _igarch_coef_from_free(free, p, q),
         () -> _igarch_reconstruct_free(m),
         obj_free -> _igarch_negloglik(obj_free, m.y, p, q),
         free -> _igarch_loglik_contribs(free, m.y, p, q))
+end
+
+function StatsAPI.stderror(m::IGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+    V = StatsAPI.vcov(m; cov_type=cov_type)
+    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
 end
 
 # reconstruct the free-param vector from stored fields (inverse simplex)
@@ -839,24 +896,21 @@ function _igarch_reconstruct_free(m::IGARCHModel{T}) where {T}
 end
 
 # =============================================================================
-# Shared delta-method SE for the EV-15 constrained/transformed models
+# Shared delta-method vcov/SE for the EV-15 constrained/transformed models
 # =============================================================================
 """
-    _volatility_delta_se(m, ncoef, cov_type, coef_map, free_reconstruct, negll, contribs)
+    _volatility_delta_vcov(m, ncoef, cov_type, coef_map, free_reconstruct, negll, contribs)
 
-Standard errors for a volatility model whose stored coefficients are a nonlinear
-map `coef_map(free)` of the free optimization parameters. Uses the cached
-`param_vcov` (free space) for `:robust`, recomputes the inverse Hessian for
-`:hessian`, and propagates via the ForwardDiff Jacobian `J` of `coef_map`:
-`Cov(coef) = J V J'`.
+Full delta-method covariance matrix `Cov(coef) = J V J'` for a volatility model whose
+stored coefficients are a nonlinear map `coef_map(free)` of the free optimization parameters.
 """
-function _volatility_delta_se(m, ncoef::Int, cov_type::Symbol,
-                              coef_map, free_reconstruct, negll, contribs)
+function _volatility_delta_vcov(m, ncoef::Int, cov_type::Symbol,
+                                coef_map, free_reconstruct, negll, contribs)
     T = eltype(m.y)
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
     free = free_reconstruct()
-    V = if cov_type === :robust && all(isfinite, m.param_vcov)
+    V = if cov_type === :robust && size(m.param_vcov, 1) == length(free) && all(isfinite, m.param_vcov)
         m.param_vcov
     else
         try
@@ -868,16 +922,23 @@ function _volatility_delta_se(m, ncoef::Int, cov_type::Symbol,
                 _hessian_cov_inv(H)
             end
         catch
-            return fill(T(NaN), ncoef)
+            return fill(T(NaN), ncoef, ncoef)
         end
     end
     J = try
         ForwardDiff.jacobian(coef_map, free)
     catch
-        return fill(T(NaN), ncoef)
+        return fill(T(NaN), ncoef, ncoef)
     end
     C = J * V * J'
-    T[sqrt(max(C[i, i], zero(T))) for i in 1:ncoef]
+    return Matrix{T}(Symmetric(T(0.5) .* (C .+ C')))
+end
+
+function _volatility_delta_se(m, ncoef::Int, cov_type::Symbol,
+                              coef_map, free_reconstruct, negll, contribs)
+    T = eltype(m.y)
+    C = _volatility_delta_vcov(m, ncoef, cov_type, coef_map, free_reconstruct, negll, contribs)
+    return T[sqrt(max(C[i, i], zero(T))) for i in 1:ncoef]
 end
 
 # =============================================================================
@@ -985,8 +1046,22 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::In
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
     result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
-    params_opt = result.minimizer
+    if isfinite(result.minimum) && result.minimum <= result1.minimum
+        params_opt = result.minimizer
+        negll = result.minimum
+        converged = result.converged
+        iters = result.iterations
+    else
+        params_opt = result1.minimizer
+        negll = result1.minimum
+        converged = result1.converged
+        iters = result1.iterations
+    end
+
     mu, omega, rho, phi, alpha, beta = _cgarch_unpack(params_opt)
+    if !isfinite(negll) || negll >= T(1e9) || alpha + beta >= rho || alpha + beta >= one(T) || phi >= beta
+        converged = false
+    end
 
     resid = y_vec .- mu
     rsq = resid .^ 2
@@ -996,7 +1071,7 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::In
     transitory = h .- qperm
     z = resid ./ sqrt.(h)
 
-    loglik = -result.minimum
+    loglik = -negll
     k = 6
     aic_val, bic_val = _compute_aic_bic(loglik, k, n)
 
@@ -1008,8 +1083,6 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::In
         fill(T(NaN), k, k)
     end
 
-    converged = result.converged
-    iters = result.iterations
     converged || _warn_nonconvergence("estimate_cgarch", iters, max_iter; metric=loglik)
 
     CGARCHModel{T}(y_vec, T(mu), T(omega), T(rho), T(phi), T(alpha), T(beta),
@@ -1020,12 +1093,17 @@ end
 
 estimate_cgarch(y::AbstractVector; kwargs...) = estimate_cgarch(Float64.(y); kwargs...)
 
-function StatsAPI.stderror(m::CGARCHModel{T}; cov_type::Symbol=:robust) where {T}
-    _volatility_delta_se(m, 6, cov_type,
+function StatsAPI.vcov(m::CGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+    _volatility_delta_vcov(m, 6, cov_type,
         _cgarch_coef_from_free,
         () -> _cgarch_reconstruct_free(m),
         free -> _cgarch_negloglik(free, m.y),
         free -> _cgarch_loglik_contribs(free, m.y))
+end
+
+function StatsAPI.stderror(m::CGARCHModel{T}; cov_type::Symbol=:robust) where {T}
+    V = StatsAPI.vcov(m; cov_type=cov_type)
+    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
 end
 
 _cgarch_reconstruct_free(m::CGARCHModel{T}) where {T} =
@@ -1058,7 +1136,8 @@ function _aparch_filter(omega, alpha, gamma, beta, delta, resid)
         for i in 1:q
             if t - i >= 1
                 e = resid[t-i]
-                st += alpha[i] * (abs(e) - gamma[i] * e)^delta
+                base = abs(e) - gamma[i] * e
+                st += alpha[i] * (base > zero(base) ? base^delta : zero(E))
             else
                 st += alpha[i] * bc
             end
@@ -1073,17 +1152,14 @@ function _aparch_filter(omega, alpha, gamma, beta, delta, resid)
     h, s
 end
 
-# Ding–Granger–Engle persistence moment E(|z|−γz)^δ for z~N(0,1), by Gauss–Hermite.
+# Exact closed-form Ding–Granger–Engle (1993, Theorem 1) Gaussian persistence moment:
+#   κ(γ, δ) = E[(|z| − γz)^δ] = (2^{δ/2 - 1} / √π) Γ((δ+1)/2) [(1+γ)^δ + (1−γ)^δ]
 function _aparch_kappa(gamma::Real, delta::Real; n::Int=48)
-    x, w = _gauss_hermite_nodes_weights(n)   # ∫ f(x) e^{-x²} dx
-    acc = 0.0
-    inv_sqrt_pi = 1 / sqrt(π)
-    for k in 1:n
-        z = sqrt(2.0) * x[k]
-        base = abs(z) - gamma * z
-        acc += w[k] * base^delta
-    end
-    inv_sqrt_pi * acc
+    E = promote_type(float(typeof(gamma)), float(typeof(delta)))
+    g = E(gamma)
+    d = E(delta)
+    c = exp((d / 2 - one(E)) * log(E(2)) + SpecialFunctions.loggamma((d + one(E)) / 2)) / sqrt(E(π))
+    return c * ((one(E) + g)^d + (one(E) - g)^d)
 end
 
 # free params layout: [mu, log(omega), log(alpha)_q, (atanh(gamma)_q?), log(beta)_p, (log(delta)?)]
@@ -1119,7 +1195,14 @@ function _aparch_negloglik(params, y, lay::_APARCHLayout)
     n = length(y)
     mu, omega, alpha, gamma, beta, delta = _aparch_unpack(params, lay)
     E = eltype(params)
-    (sum(alpha) + sum(beta) >= one(E)) && return E(1e10)
+    lay.fix_delta === nothing && (delta <= E(1e-2) || delta > E(10.0)) && return E(1e10)
+    # Exact Ding–Granger–Engle (1993, Theorem 1) stationarity condition:
+    #   Σ_j β_j + Σ_i α_i κ(γ_i, δ) < 1
+    pers = sum(beta)
+    for i in 1:lay.q
+        pers += alpha[i] * _aparch_kappa(gamma[i], delta)
+    end
+    (!isfinite(pers) || pers >= one(E)) && return E(1e10)
     resid = y .- mu
     h, _ = _aparch_filter(omega, alpha, gamma, beta, delta, resid)
     rsq = resid .^ 2
@@ -1184,8 +1267,12 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
     mu_init = mean(y_vec)
     var_init = var(y_vec .- mu_init; corrected=false)
     d0 = fix_delta === nothing ? T(1.5) : T(fix_delta)
+    g0 = fix_gamma === nothing ? T(0.0) : T(fix_gamma)
+    k0 = T(_aparch_kappa(g0, d0))
     omega_init = (var_init^(d0 / 2)) * T(0.05)
-    init = vcat(mu_init, log(omega_init), log.(fill(T(0.05), q)))
+    # Scale alpha_init by 1/(q * max(k0, 1)) so DGE persistence < 1 for all p, q, fix_delta, fix_gamma
+    alpha_init_val = T(0.05) / (q * max(k0, one(T)))
+    init = vcat(mu_init, log(omega_init), log.(fill(alpha_init_val, q)))
     fix_gamma === nothing && (init = vcat(init, fill(T(0.0), q)))   # atanh(0)=0
     init = vcat(init, log.(fill(T(0.85) / p, p)))
     fix_delta === nothing && (init = vcat(init, log(d0)))
@@ -1196,16 +1283,31 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
     result1 = _minimize_unconstrained(obj, params_init; method=:nelder_mead, iterations=nm_iters)
     result = _minimize_unconstrained(obj, result1.minimizer; method=:lbfgs, iterations=max_iter, g_tol=default_abstol(T))
 
-    params_opt = result.minimizer
+    if isfinite(result.minimum) && result.minimum <= result1.minimum
+        params_opt = result.minimizer
+        negll = result.minimum
+        converged = result.converged
+        iters = result.iterations
+    else
+        params_opt = result1.minimizer
+        negll = result1.minimum
+        converged = result1.converged
+        iters = result1.iterations
+    end
+
     mu, omega, alpha, gamma, beta, delta = _aparch_unpack(params_opt, lay)
     alpha = Vector{T}(alpha); gamma = Vector{T}(gamma); beta = Vector{T}(beta)
+    pers = sum(beta) + sum(alpha[i] * T(_aparch_kappa(gamma[i], delta)) for i in 1:q)
+    if !isfinite(negll) || negll >= T(1e9) || !isfinite(pers) || pers >= one(T)
+        converged = false
+    end
 
     resid = y_vec .- mu
     h, s = _aparch_filter(omega, alpha, gamma, beta, delta, resid)
     h = Vector{T}(h); s = Vector{T}(s)
     z = resid ./ sqrt.(h)
 
-    loglik = -result.minimum
+    loglik = -negll
     n_params = length(params_opt)
     aic_val, bic_val = _compute_aic_bic(loglik, n_params, n)
 
@@ -1217,8 +1319,6 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
         fill(T(NaN), n_params, n_params)
     end
 
-    converged = result.converged
-    iters = result.iterations
     converged || _warn_nonconvergence("estimate_aparch", iters, max_iter; metric=loglik)
 
     APARCHModel{T}(y_vec, p, q, T(mu), T(omega), alpha, gamma, beta, T(delta),
@@ -1229,16 +1329,21 @@ end
 
 estimate_aparch(y::AbstractVector, p::Int=1, q::Int=1; kwargs...) = estimate_aparch(Float64.(y), p, q; kwargs...)
 
-function StatsAPI.stderror(m::APARCHModel{T}; cov_type::Symbol=:robust) where {T}
+function StatsAPI.vcov(m::APARCHModel{T}; cov_type::Symbol=:robust) where {T}
     lay = _APARCHLayout(m.q, m.p,
         m.fixed_delta ? Float64(m.delta) : nothing,
         m.fixed_gamma ? Float64(m.gamma[1]) : nothing)
     ncoef = 3 + 2m.q + m.p
-    _volatility_delta_se(m, ncoef, cov_type,
+    _volatility_delta_vcov(m, ncoef, cov_type,
         free -> _aparch_coef_from_free(free, lay),
         () -> _aparch_reconstruct_free(m, lay),
         free -> _aparch_negloglik(free, m.y, lay),
         free -> _aparch_loglik_contribs(free, m.y, lay))
+end
+
+function StatsAPI.stderror(m::APARCHModel{T}; cov_type::Symbol=:robust) where {T}
+    V = StatsAPI.vcov(m; cov_type=cov_type)
+    return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
 end
 
 function _aparch_reconstruct_free(m::APARCHModel{T}, lay::_APARCHLayout) where {T}

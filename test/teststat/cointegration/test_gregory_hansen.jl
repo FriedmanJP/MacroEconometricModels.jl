@@ -100,11 +100,64 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, StatsAPI
         @test occursin("Gregory-Hansen", output)
     end
 
+    @testset "TC-C06 & M-02: Z_t scale invariance, exact formula & lag criteria" begin
+        # Pillar 2: Strict scale invariance (0.01*Y vs 100*Y) across models and IC lag selection
+        # (Before TC-C06 fix, extra se_rho in Z_t denominator broke scale invariance by 10^4x!)
+        for tr in (:const, :const_trend, :regime_shift)
+            for lopt in (:aic, :bic, :hqic)
+                r_lo = test_gregory_hansen(0.01 .* Y; trend=tr, lags=lopt)
+                r_hi = test_gregory_hansen(100.0 .* Y; trend=tr, lags=lopt)
+                @test r_lo.adf_break == r_hi.adf_break
+                @test r_lo.zt_break == r_hi.zt_break
+                @test r_lo.za_break == r_hi.za_break
+                @test r_lo.adf_statistic ≈ r_hi.adf_statistic atol=1e-7
+                @test r_lo.zt_statistic ≈ r_hi.zt_statistic atol=1e-7
+                @test r_lo.za_statistic ≈ r_hi.za_statistic atol=1e-7
+            end
+        end
+
+        # Independent hand-recomputation of _gh_pp_on_residuals (exact Phillips 1987 / GH 1996 Z_t)
+        u_test = randn(Random.Xoshiro(99006), 120)
+        for t in 2:120; u_test[t] = 0.7 * u_test[t-1] + u_test[t]; end
+        zt_mod, za_mod = MacroEconometricModels._gh_pp_on_residuals(u_test, length(u_test), Float64)
+        e_lag = u_test[1:end-1]
+        e_curr = u_test[2:end]
+        nobs_gh = length(e_lag)
+        Sll = dot(e_lag, e_lag)
+        rho = dot(e_lag, e_curr) / Sll
+        u_ar = e_curr .- rho .* e_lag
+        s2 = dot(u_ar, u_ar) / nobs_gh
+        bw = floor(Int, 4.0 * (nobs_gh / 100.0)^(2 / 9))
+        lam = 0.0
+        for j in 1:bw
+            w = 1.0 - j / (bw + 1.0)
+            gam = dot(u_ar[(j+1):end], u_ar[1:(end-j)]) / nobs_gh
+            lam += w * gam
+        end
+        omega2 = max(s2 + 2.0 * lam, s2 * 1e-6)
+        se_rho = sqrt(s2 / Sll)
+        t_rho = (rho - 1.0) / se_rho
+        zt_hand = sqrt(s2 / omega2) * t_rho - nobs_gh * lam / (sqrt(omega2) * sqrt(Sll))
+        za_hand = nobs_gh * (rho - 1.0) - nobs_gh^2 * lam / Sll
+        @test zt_mod ≈ zt_hand atol=1e-10
+        @test za_mod ≈ za_hand atol=1e-10
+        # Verify invariance of _gh_pp_on_residuals to 1000x scaling
+        zt_scaled, za_scaled = MacroEconometricModels._gh_pp_on_residuals(1000.0 .* u_test, length(u_test), Float64)
+        @test zt_scaled ≈ zt_mod atol=1e-10
+        @test za_scaled ≈ za_mod atol=1e-10
+    end
+
     @testset "Error handling" begin
         @test_throws ArgumentError test_gregory_hansen(randn(rng, 50, 1))
         @test_throws ArgumentError test_gregory_hansen(Y; trend=:invalid)
+        @test_throws ArgumentError test_gregory_hansen(Y; lags=:bogus)
+        @test_throws ArgumentError test_gregory_hansen(Y; lags=-1)
+        @test_throws ArgumentError test_gregory_hansen(Y; trim=0.5)
+        @test_throws ArgumentError test_gregory_hansen(Y; max_lags=-1)
         @test_throws ArgumentError test_gregory_hansen(randn(rng, 30, 2))
         @test_throws DataValidationError test_gregory_hansen(ones(100, 2))
         @test_throws DataValidationError test_gregory_hansen(hcat(y[1:100], ones(100)))
+        Y_nan = copy(Y); Y_nan[10, 1] = NaN
+        @test_throws DataValidationError test_gregory_hansen(Y_nan)
     end
 end

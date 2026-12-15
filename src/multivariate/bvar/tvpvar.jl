@@ -544,7 +544,11 @@ function _tvp_training_prior(Y::Matrix{T}, p::Int, n_train::Int;
     end
     Sigma_ols = (resid' * resid) / T(max(T_tr - m, 1))
     Sigma_ols = T(0.5) * (Sigma_ols + Sigma_ols')
-    V_B = Matrix{T}(_psd_sqrt(XtXinv * mean(diag(Sigma_ols)))^2)   # scale (X'X)⁻¹ by σ̄²
+    # Exact Primiceri (2005, §4.1) OLS covariance: V(B̂_OLS) = Σ̂_OLS ⊗ (Z'Z)⁻¹
+    # where XtX = I_n ⊗ (Z'Z) has identical m×m diagonal blocks.
+    ZtZ_inv = Matrix{T}(XtXinv[1:m, 1:m])
+    ZtZ_inv = T(0.5) * (ZtZ_inv + ZtZ_inv')
+    V_B = kron(Sigma_ols, ZtZ_inv)
     V_B = T(0.5) * (V_B + V_B')
 
     # Contemporaneous matrix from a Cholesky of the training residual covariance:
@@ -559,7 +563,8 @@ function _tvp_training_prior(Y::Matrix{T}, p::Int, n_train::Int;
         A_ols[idx] = A_full[i, j]
         idx += 1
     end
-    log_var_ols = T[log(max(Sigma_ols[i, i], T(1e-10))) for i in 1:n]   # h₀ = log σ̂²
+    # Orthogonalized structural shock log-variances: L = A⁻¹ Σ ⇒ σ̂ᵢ² = L[i, i]²
+    log_var_ols = T[log(max(L[i, i]^2, eps(T)^2)) for i in 1:n]
 
     # Per-equation prior variance for the A block: the OLS variance of regressing the i-th
     # residual on the preceding ones, which is the regression A_t implicitly runs.
@@ -1029,8 +1034,8 @@ function irf(post::TVPVARPosterior{T}, horizon::Int;
         end
     end
     valid == 0 && throw(ConvergenceError(
-        "irf(::TVPVARPosterior): all $n_use posterior draws were explosive at time t=$t — check priors or stationary filtering.";
-        iters=n_use))
+        "irf(::TVPVARPosterior): all $N posterior draws were explosive at time t=$t — check priors or stationary filtering.";
+        iters=N))
 
     sims = sims[1:valid, :, :, :]
     point = dropdims(mean(sims; dims=1); dims=1)

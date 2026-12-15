@@ -33,7 +33,9 @@ function _household_coeffs(io::IOData{T}, kind::Symbol) where {T<:AbstractFloat}
     if kind == :output
         return ones(T, length(io.x))
     elseif kind == :income
-        return Vector{T}(vec(sum(io.va, dims=1)) .* invx)           # total value added / output
+        size(io.va, 1) >= 1 || throw(ArgumentError(
+            "io.va must have at least one value-added row for :income multipliers"))
+        return Vector{T}(vec(io.va[1, :]) .* invx)                   # household/labor income / output
     elseif kind == :employment
         haskey(io.extensions, "employment") ||
             throw(ArgumentError("no 'employment' extension; add one with add_extension!"))
@@ -48,8 +50,10 @@ end
     io_multipliers(io; kind=:output, closed=false) -> IOMultipliers{T}
 
 Sectoral multipliers. `kind` selects `:output` (column sums of `L`), `:income`
-(value-added weighted), or `:employment` (jobs-weighted, needs an `employment`
-extension). `closed=true` closes the model with respect to households (Type II).
+(household/labor compensation weighted using row 1 of `io.va`), or `:employment`
+(jobs-weighted, needs an `employment` extension). `closed=true` closes the model
+with respect to households (Type II), requiring at least 2 value-added rows so
+non-household leakage keeps ``I - \\bar{A}`` nonsingular.
 """
 function io_multipliers(io::IOData{T}; kind::Symbol=:output, closed::Bool=false) where {T<:AbstractFloat}
     L = leontief_inverse(io)
@@ -76,12 +80,32 @@ end
 # value-added category, i.e. compensation, so the model retains leakage) and a
 # household-consumption column (final-demand shares) to A, then invert.
 function _closed_leontief(io::IOData{T}) where {T<:AbstractFloat}
+    size(io.va, 1) >= 2 || throw(ArgumentError(
+        "closed household Leontief model requires at least 2 value-added rows " *
+        "(row 1 = household compensation, remaining rows = non-household leakage); " *
+        "got size(io.va, 1) = $(size(io.va, 1))"))
     A = technical_coefficients(io)
     n = size(A, 1)
     invx = _invdiag(io.x)
     hinc = vec(io.va[1, :]) .* invx          # compensation per unit output
     y = vec(sum(io.Y, dims=2))
-    hc = y ./ max(sum(y), eps(T))            # household consumption column shares
+    ysum = sum(y)
+    ysum > zero(T) || throw(ArgumentError(
+        "closed household Leontief model requires positive total final demand; got $ysum"))
+    hc = y ./ ysum                           # household consumption column shares
+    # Schur-complement productivity check: det(I - Abar) = det(I - A) * (1 - hinc' L hc).
+    # Non-household leakage requires feedback s = hinc' L hc < 1 strictly.
+    L = Matrix{T}(inv(I - A))
+    s = dot(hinc, L * hc)
+    tol_s = T === Float64 ? T(1e-10) : T(1e-5)
+    (isfinite(s) && s < one(T) - tol_s) || throw(ArgumentError(
+        "closed household Leontief matrix (I - Abar) is singular or non-productive " *
+        "(household feedback hinc' L hc = $(Float64(s)) >= 1); ensure row 1 of io.va " *
+        "is strictly smaller than total value added to preserve non-household leakage"))
     Abar = [A hc; reshape(Vector{T}(hinc), 1, n) zero(T)]
-    Matrix{T}(inv(I - Abar))
+    F = lu(Matrix{T}(I - Abar); check=false)
+    issuccess(F) || throw(ArgumentError(
+        "closed household Leontief matrix (I - Abar) is singular; ensure non-household " *
+        "value-added leakage is strictly positive"))
+    Matrix{T}(inv(F))
 end

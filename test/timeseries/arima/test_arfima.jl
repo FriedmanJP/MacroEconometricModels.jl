@@ -156,15 +156,15 @@ end
     end
 
     # =========================================================================
-    # d=0 degenerate identity: CSS component ≡ ARMA CSS residuals (exact)
+    # d=0 degenerate identity: CSS component ≡ ARMA CSS residuals on (y - μ)
     # =========================================================================
-    @testset "Degenerate d=0 ⇒ ARMA CSS identity" begin
+    @testset "Degenerate d=0 ⇒ ARMA CSS identity (centered mean μ)" begin
         rng = Xoshiro(9)
         y = randn(rng, 200) .* 2.0 .+ 1.0
-        c = 0.5; phi = [0.3]; theta = [0.2]
-        ll, s2, resid, fit = _arfima_components(0.0, c, phi, theta, y, :css)
-        resid_arma = _compute_arma_residuals(y, c, phi, theta)
-        @test resid ≈ resid_arma atol = 1e-12   # (1−L)^0 = identity ⇒ exact
+        mu = 1.0; phi = [0.3]; theta = [0.2]
+        ll, s2, resid, fit = _arfima_components(0.0, mu, phi, theta, y, :css)
+        resid_arma = _compute_arma_residuals(y .- mu, 0.0, phi, theta)
+        @test resid ≈ resid_arma atol = 1e-12   # (1−L)^0 = identity on (y - μ)
         @test fit ≈ y .- resid atol = 1e-12
     end
 
@@ -344,9 +344,15 @@ end
         # local Whittle detects long memory on the same series
         lw = test_local_whittle(y)
         @test lw.d > 0.2
-        # ARFIMA(0,d,0) exact-ML on the (mean-adjusted) Nile flags positive d
-        m = estimate_arfima(y, 0, 0; method=:mle)
-        @test m.d > 0.1
+        # ARFIMA(0,d,0) exact-ML AND CSS on raw (non-zero-mean) Nile both recover d ≈ 0.36-0.40 (TS1-C3)
+        m_mle = estimate_arfima(y, 0, 0; method=:mle)
+        m_css = estimate_arfima(y, 0, 0; method=:css)
+        m_css_dm = estimate_arfima(y .- mean(y), 0, 0; method=:css)
+        @test 0.25 < m_mle.d < 0.50
+        @test 0.25 < m_css.d < 0.50
+        @test m_css.d ≈ m_css_dm.d atol = 1e-2
+        # Under long memory (d ≈ 0.37), CSS GLS-weights early obs more than the unweighted mean
+        @test 800.0 < m_css.c < 1100.0
     end
 
     # =========================================================================
@@ -389,6 +395,61 @@ end
         @test !isempty(sprint(io -> refs(io, m)))
         @test !isempty(sprint(io -> refs(io, test_gph(_sim_arfima(1, 300, 0.3, 0.0)))))
         @test !isempty(sprint(io -> refs(io, test_local_whittle(_sim_arfima(1, 300, 0.3, 0.0)))))
+    end
+
+    # =========================================================================
+    # Wave 2 Rigor: Shift/Scale Invariance, Full vcov, Validation & MC Calibration
+    # =========================================================================
+    @testset "Wave 2 Rigor: TS1-C3 shift invariance, H11 vcov, M6 forecast & Pillar 4 MC" begin
+        # Pillar 3: Shift & scale invariance of CSS & MLE d̂ (TS1-C3)
+        x = _sim_arfima(31, 400, 0.35, 0.3)
+        m_raw = estimate_arfima(x, 1, 0; method=:css)
+        m_shift = estimate_arfima(x .+ 1000.0, 1, 0; method=:css)
+        m_scale = estimate_arfima(50.0 .* x, 1, 0; method=:css)
+        @test m_shift.d ≈ m_raw.d atol = 1e-3
+        @test m_shift.phi ≈ m_raw.phi atol = 1e-3
+        @test m_shift.c ≈ m_raw.c + 1000.0 atol = 1e-2
+        @test m_scale.d ≈ m_raw.d atol = 1e-3
+        @test m_scale.phi ≈ m_raw.phi atol = 1e-3
+
+        # TS1-M6: forecast on non-zero-mean ARFIMA(1,d,0) tracks process mean model.c
+        fc_shift = forecast(m_shift, 10)
+        fc_raw = forecast(m_raw, 10)
+        @test fc_shift.forecast ≈ fc_raw.forecast .+ 1000.0 atol = 0.1
+
+        # TS1-H11: full vcov(m) is symmetric, matches stderror(m) and m.d_se
+        V = StatsAPI.vcov(m_raw)
+        se = StatsAPI.stderror(m_raw)
+        @test size(V) == (3, 3)
+        @test V ≈ V' atol = 1e-12
+        @test sqrt.(max.(diag(V), 0.0)) ≈ se atol = 1e-10
+        @test se[2] ≈ m_raw.d_se atol = 1e-10
+        @test abs(V[2, 3]) > 1e-5   # d and φ estimates are correlated (non-diagonal vcov)
+
+        # TS1-L1: strict input validation
+        @test_throws ArgumentError estimate_arfima(x, 0, 0; d0=0.5)
+        @test_throws ArgumentError estimate_arfima(x, 0, 0; d0=-0.6)
+        @test_throws ArgumentError estimate_arfima(x, 0, 0; trunc_lag=0)
+        @test_throws ArgumentError test_gph(x; trim=-1)
+
+        # Pillar 4: Compact Monte Carlo size (white noise) & power (d=0.35) of GPH/Local Whittle
+        rng = Xoshiro(20295)
+        n_rep = 60
+        rej_gph_h0 = 0
+        rej_lw_h0 = 0
+        for _ in 1:n_rep
+            yw = randn(rng, 400)
+            test_gph(yw).pval < 0.05 && (rej_gph_h0 += 1)
+            test_local_whittle(yw).pval < 0.05 && (rej_lw_h0 += 1)
+        end
+        @test 0.0 <= rej_gph_h0 / n_rep <= 0.15
+        @test 0.0 <= rej_lw_h0 / n_rep <= 0.15
+
+        # Power at d = 0.42, T = 800 (m = 28: GPH SE ≈ 0.121, LW SE ≈ 0.094 -> high asymptotic power)
+        rej_gph_h1 = count(s -> test_gph(_sim_arfima(500 + s, 800, 0.42, 0.0; burn=1000)).pval < 0.05, 1:20)
+        rej_lw_h1 = count(s -> test_local_whittle(_sim_arfima(500 + s, 800, 0.42, 0.0; burn=1000)).pval < 0.05, 1:20)
+        @test rej_gph_h1 / 20 >= 0.70
+        @test rej_lw_h1 / 20 >= 0.85
     end
 
 end

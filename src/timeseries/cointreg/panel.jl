@@ -11,13 +11,15 @@
 # regression (`estimate_cointreg`). Each unit i is estimated by `estimate_cointreg`
 # (FMOLS/DOLS), and only the panel aggregation is added here:
 #
-#   • group-mean (between-dimension, Pedroni 2001 / Mark–Sul 2003):
-#         β̄ = N⁻¹ Σᵢ β̂ᵢ,   reported t = N^{-1/2} Σᵢ tᵢ   (tᵢ = β̂ᵢ/se(β̂ᵢ))
+#   • group-mean (between-dimension, Pedroni 2001 / Pesaran–Smith 1995 / Mark–Sul 2003):
+#         β̄ = N⁻¹ Σᵢ β̂ᵢ,   Var(β̄) = [N(N−1)]⁻¹ Σᵢ (β̂ᵢ − β̄)(β̂ᵢ − β̄)' (Swamy / MG)
+#         (falling back to N⁻² Σᵢ Vᵢ for N = 1),   t = β̄ ./ se(β̄)
 #   • pooled  (within-dimension):
 #         – FMOLS (Pedroni 2000): pool L̂⁻²_{11i}-weighted corrected moments into
 #           one common β with Var(β̂) = (Σᵢ L̂⁻²_{11i} S_{xx,i})⁻¹.
-#         – DOLS (Kao–Chiang 2000): stacked within-demeaned lead/lag-augmented
-#           regression with unit fixed effects and unit-specific short-run dynamics.
+#         – DOLS (Kao–Chiang 2000 / Mark–Sul 2003): stacked within-demeaned lead/lag-augmented
+#           regression with unit fixed effects, unit-specific short-run dynamics, and
+#           heterogeneous LRV (`:lrv`) or unit-wise HAC (`:robust`) sandwich covariance.
 #
 # References
 #   Pedroni, P. (2000). Fully Modified OLS for Heterogeneous Cointegrated Panels.
@@ -130,7 +132,9 @@ A long-format method is also available:
 
 # Group-mean vs pooled
 `:group` reports `β̄ = N⁻¹ Σᵢ β̂ᵢ` over the full per-unit coefficient vector
-(`[deterministics; slopes]`) with Pedroni's between-dimension `t = N^{-1/2} Σᵢ tᵢ`.
+(`[deterministics; slopes]`) with Swamy / Pesaran–Smith cross-sectional group-mean
+covariance `[N(N−1)]⁻¹ Σᵢ (β̂ᵢ − β̄)(β̂ᵢ − β̄)'` (and `N⁻² Σᵢ Vᵢ` for `N = 1`) and
+consistent `t = β̄ ./ se`.
 `:pooled` reports the common **slopes only**, with fixed effects (and, for DOLS,
 unit-specific short-run dynamics) partialled out.
 
@@ -222,12 +226,12 @@ function _xtcointreg_core(units::Vector{Tuple{Vector{T},Matrix{T}}}, xnames::Vec
                                         xnames, k, d, T_i, balanced)
     else
         return _xtcointreg_pooled_dols(units, unit_models, trend, kernel, bandwidth,
-                                       leads, lags, ic, xnames, k, d, T_i, balanced)
+                                       leads, lags, ic, dols_se, xnames, k, d, T_i, balanced)
     end
 end
 
 # =============================================================================
-# Group-mean (between-dimension) — Pedroni (2001) / Mark–Sul (2003)
+# Group-mean (between-dimension) — Pedroni (2001) / Pesaran–Smith (1995) / Mark–Sul (2003)
 # =============================================================================
 
 function _xtcointreg_group(unit_models::Vector{CointRegModel{T}}, method::Symbol,
@@ -236,25 +240,34 @@ function _xtcointreg_group(unit_models::Vector{CointRegModel{T}}, method::Symbol
     N = length(unit_models)
     p = length(unit_models[1].coef)              # d + k
     C = Matrix{T}(undef, p, N)                    # per-unit coef vectors
-    Tm = Matrix{T}(undef, p, N)                   # per-unit t-ratios
+    V_hom = zeros(T, p, p)
     for i in 1:N
         C[:, i] = unit_models[i].coef
-        Tm[:, i] = unit_models[i].coef ./ stderror(unit_models[i])
+        V_hom .+= unit_models[i].vcov
     end
+    V_hom ./= T(N * N)                            # independent-unit variance N⁻² Σᵢ Vᵢ
 
     coef = vec(sum(C; dims=2)) ./ T(N)            # β̄ = N⁻¹ Σ β̂ᵢ  (exact arithmetic mean)
-    # Pedroni between-dimension group-mean t-statistic: t = N^{-1/2} Σᵢ tᵢ.
-    tstats = vec(sum(Tm; dims=2)) ./ sqrt(T(N))
-    # Back out a display standard error consistent with the reported t (coef / t). Where the
-    # signs of β̄ and t disagree (degenerate), keep a positive SE; the authoritative statistic
-    # is `tstats`, exposed directly.
-    se = similar(coef)
-    @inbounds for j in eachindex(coef)
-        s = tstats[j] == 0 ? T(Inf) : abs(coef[j] / tstats[j])
-        se[j] = (isfinite(s) && s > 0) ? s : T(Inf)
+
+    # Swamy / Pesaran–Smith group-mean covariance of β̄ under arbitrary slope heterogeneity:
+    #   V_swamy = [N(N−1)]⁻¹ Σᵢ (β̂ᵢ − β̄)(β̂ᵢ − β̄)'.
+    # Fall back to the exact independent-unit variance N⁻² Σᵢ Vᵢ when N == 1 or when all
+    # unit estimates are identical (zero cross-unit dispersion).
+    vcov = if N >= 2
+        V_swamy = zeros(T, p, p)
+        for i in 1:N
+            di = @view(C[:, i]) .- coef
+            V_swamy .+= di * di'
+        end
+        V_swamy ./= T(N * (N - 1))
+        maximum(abs, V_swamy) > eps(T) ? V_swamy : V_hom
+    else
+        V_hom
     end
+    vcov = Matrix{T}((vcov .+ vcov') ./ T(2))
+    se = sqrt.(max.(diag(vcov), zero(T)))
+    tstats = T[se[j] > zero(T) ? coef[j] / se[j] : zero(T) for j in eachindex(coef)]
     pvalues = T(2) .* ccdf.(Normal(), abs.(tstats))
-    vcov = Matrix{T}(Diagonal(se .^ 2))
 
     dnames = _cointreg_deter(1, trend, T)[2]
     varnames = vcat(dnames, _cointreg_xnames_named(xnames, k))
@@ -346,7 +359,7 @@ end
 function _xtcointreg_pooled_dols(units::Vector{Tuple{Vector{T},Matrix{T}}},
                                  unit_models::Vector{CointRegModel{T}}, trend::Symbol,
                                  kernel::Symbol, bandwidth, leads, lags, ic::Symbol,
-                                 xnames::Vector{String}, k::Int, d::Int,
+                                 dols_se::Symbol, xnames::Vector{String}, k::Int, d::Int,
                                  T_i::Vector{Int}, balanced::Bool) where {T<:AbstractFloat}
     N = length(units)
     Xc_blocks = Matrix{T}[]                         # common-slope level regressors per unit
@@ -359,13 +372,13 @@ function _xtcointreg_pooled_dols(units::Vector{Tuple{Vector{T},Matrix{T}}},
         D, _ = _cointreg_deter(ni, trend, T)
         Z = hcat(D, Xi)
         Xdelta = diff(Xi; dims=1)
-        # Lead/lag order — same selection path as EV-10 _estimate_dols (per unit).
+        # Lead/lag order — same conditional selection path as EV-10 _estimate_dols (per unit).
         nlag = lags === :auto ? -1 : Int(lags)
         nlead = leads === :auto ? -1 : Int(leads)
         if nlag < 0 || nlead < 0
-            snlag, snlead = _dols_select_leadlag(yi, Z, Xdelta, k, ic)
-            nlag < 0 && (nlag = snlag)
-            nlead < 0 && (nlead = snlead)
+            lr = nlag < 0 ? nothing : (nlag:nlag)
+            rr = nlead < 0 ? nothing : (nlead:nlead)
+            nlag, nlead = _dols_select_leadlag(yi, Z, Xdelta, k, ic; lag_range=lr, lead_range=rr)
         end
         (nlag ≥ 0 && nlead ≥ 0) || throw(ArgumentError("leads/lags must be ≥ 0"))
         Xfull, yt = _dols_design(yi, Z, Xdelta, nlag, nlead)  # cols: [D(d) | X(k) | leadlag]
@@ -401,18 +414,33 @@ function _xtcointreg_pooled_dols(units::Vector{Tuple{Vector{T},Matrix{T}}},
     coef = theta[1:k]
     resid = yt .- Xdesign * theta
 
-    # Kao–Chiang long-run-variance-corrected covariance: average per-unit residual LRV
-    # times the β-block of (X'X)⁻¹. For N=1 this reduces to EV-10's DOLS slope covariance.
-    omega_bar = zero(T)
+    # Frisch–Waugh–Lovell partialled-out slope regressors X̃ᵢ = M_{Nᵢ} X_{c,i} per unit.
+    # For N=1, A⁻¹ = XtXinv[1:k, 1:k] = (X̃₁'X̃₁)⁻¹ so both :lrv and :robust reduce exactly
+    # to EV-10's single-equation DOLS slope covariance.
+    Ainv = Matrix{T}(XtXinv[1:k, 1:k])
+    B = zeros(T, k, k)
     for (i, rr) in enumerate(row_ranges)
+        Xci = Xc_blocks[i]
+        Ni = nuis_blocks[i]
+        Xtilde = size(Ni, 2) == 0 ? Xci :
+            Xci .- Ni * (Matrix{T}(robust_inv(Symmetric(Ni' * Ni))) * (Ni' * Xci))
         seg = resid[rr]
         bw = bandwidth isa Symbol ?
             T(_resolve_bandwidth(reshape(seg, :, 1), _lrv_kernel(kernel), bandwidth)) :
             T(bandwidth)
-        omega_bar += lrvar(seg; kernel=kernel, bandwidth=bw, demean=false)
+        if dols_se === :robust
+            # Unit-wise HAC sandwich meat Sᵢ on projected score Gᵢ = X̃ᵢ ⊙ uᵢ.
+            Gi = Xtilde .* seg
+            bw_int = max(round(Int, bw), 0)
+            B .+= _hac_meat(Gi, bw_int, kernel)
+        else
+            # Mark & Sul (2003) heterogeneous LRV sandwich: Σᵢ ω̂ᵢ (X̃ᵢ' X̃ᵢ).
+            ω_i = lrvar(seg; kernel=kernel, bandwidth=bw, demean=false)
+            B .+= ω_i .* (Xtilde' * Xtilde)
+        end
     end
-    omega_bar /= T(N)
-    vcov = Matrix{T}(omega_bar .* XtXinv[1:k, 1:k])
+    vcov = Matrix{T}(Ainv * B * Ainv)
+    vcov = Matrix{T}((vcov .+ vcov') ./ T(2))
     se = sqrt.(max.(diag(vcov), zero(T)))
     tstats = coef ./ se
     pvalues = T(2) .* ccdf.(Normal(), abs.(tstats))

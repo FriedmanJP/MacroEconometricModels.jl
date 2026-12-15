@@ -56,12 +56,14 @@ variance:
 Note `π(ν−2)` rather than `πν`: the Jacobian of the standardization is already folded in.
 As `ν → ∞` this converges to the standard normal log density.
 """
-@inline function _std_t_logpdf(z::T, nu::T) where {T<:Real}
+@inline function _std_t_logpdf_z2(z2::T, nu::T) where {T<:Real}
     return SpecialFunctions.loggamma((nu + one(T)) / 2) -
            SpecialFunctions.loggamma(nu / 2) -
            log(T(π) * (nu - 2)) / 2 -
-           (nu + one(T)) / 2 * log1p(z^2 / (nu - 2))
+           (nu + one(T)) / 2 * log1p(z2 / (nu - 2))
 end
+
+@inline _std_t_logpdf(z::T, nu::T) where {T<:Real} = _std_t_logpdf_z2(z^2, nu)
 
 """
     _std_ged_logpdf(z, nu) → T
@@ -77,26 +79,80 @@ f(z) = \\frac{\\nu}{2\\lambda\\,\\Gamma(1/\\nu)}\\exp\\!\\left(-\\left|\\tfrac{z
 
 The `λ` above is exactly the constant that makes the variance 1 for every `nu`.
 """
+@inline function _std_ged_logpdf_z2(z2::T, nu::T) where {T<:Real}
+    lam2 = exp(SpecialFunctions.loggamma(one(T) / nu) -
+               SpecialFunctions.loggamma(3 * one(T) / nu))
+    log_c = log(nu) - log(T(2)) - T(0.5) * log(lam2) - SpecialFunctions.loggamma(one(T) / nu)
+    u = z2 / lam2
+    # Guard z2 == 0: avoids 0 * Inf = NaN in ForwardDiff when resid[t] == 0 (u = Dual(0, 0)).
+    pow_term = u > zero(u) ? u^(nu / 2) : zero(promote_type(typeof(u), typeof(nu)))
+    return log_c - pow_term
+end
+
 @inline function _std_ged_logpdf(z::T, nu::T) where {T<:Real}
-    lam = sqrt(exp(SpecialFunctions.loggamma(one(T) / nu) -
-                   SpecialFunctions.loggamma(3 * one(T) / nu)))
-    return log(nu) - log(T(2) * lam) - SpecialFunctions.loggamma(one(T) / nu) -
-           abs(z / lam)^nu
+    return _std_ged_logpdf_z2(z^2, nu)
+end
+
+@inline function _vol_innov_logpdf_z2(z2::T, dist::Symbol, shape::T) where {T<:Real}
+    if dist === :student_t
+        return _std_t_logpdf_z2(z2, shape)
+    elseif dist === :ged
+        return _std_ged_logpdf_z2(z2, shape)
+    else
+        return -(log(T(2π)) + z2) / 2
+    end
 end
 
 """
     _vol_innov_logpdf(z, dist, shape) → T
 
-Standardized innovation log density for `dist ∈ (:normal, :student, :ged)`. `shape` is
+Standardized innovation log density for `dist ∈ (:normal, :student_t, :ged)`. `shape` is
 ignored for `:normal`.
 """
 @inline function _vol_innov_logpdf(z::T, dist::Symbol, shape::T) where {T<:Real}
+    return _vol_innov_logpdf_z2(z^2, dist, shape)
+end
+
+"""
+    _vol_expected_abs_z(dist, shape) → T
+
+Exact `E[|z|]` for a unit-variance standardized innovation `z` under `:normal`,
+`:student_t` (ν > 2), or `:ged` (ν > 0). Dual-safe for automatic differentiation.
+"""
+@inline function _vol_expected_abs_z(dist::Symbol, shape::T) where {T<:Real}
     if dist === :student_t
-        return _std_t_logpdf(z, shape)
+        return (T(2) * sqrt(shape - T(2)) / ((shape - one(T)) * sqrt(T(π)))) *
+               exp(SpecialFunctions.loggamma((shape + one(T)) / 2) -
+                   SpecialFunctions.loggamma(shape / 2))
     elseif dist === :ged
-        return _std_ged_logpdf(z, shape)
+        return exp(SpecialFunctions.loggamma(T(2) / shape) -
+                   T(0.5) * SpecialFunctions.loggamma(one(T) / shape) -
+                   T(0.5) * SpecialFunctions.loggamma(T(3) / shape))
     else
-        return -(log(T(2π)) + z^2) / 2
+        return sqrt(T(2) / T(π))
+    end
+end
+
+"""
+    _vol_rand_innov(rng, dist, shape) → T
+
+Draw a unit-variance standardized innovation `z` from `:normal`, `:student_t` (ν > 2),
+or `:ged` (ν > 0).
+"""
+function _vol_rand_innov(rng::AbstractRNG, dist::Symbol, shape::T) where {T<:AbstractFloat}
+    if dist === :student_t
+        nu = Float64(shape)
+        scale = sqrt((nu - 2.0) / nu)
+        return T(rand(rng, Distributions.TDist(nu)) * scale)
+    elseif dist === :ged
+        nu = Float64(shape)
+        lam = sqrt(exp(SpecialFunctions.loggamma(1.0 / nu) -
+                       SpecialFunctions.loggamma(3.0 / nu)))
+        g = rand(rng, Distributions.Gamma(1.0 / nu, 1.0))
+        sgn = rand(rng) < 0.5 ? -1.0 : 1.0
+        return T(sgn * lam * g^(1.0 / nu))
+    else
+        return randn(rng, T)
     end
 end
 
@@ -105,38 +161,39 @@ end
 
 Negative log likelihood of a volatility model under a standardized innovation distribution.
 
-With `z_t = resid_t / sqrt(h_t)`, the observation density carries the Jacobian of that
-transformation, so each term is `-0.5 log h_t + log f(z_t)`. For `:normal` this reduces
-exactly to the Gaussian form in `_volatility_negloglik`.
+Evaluates directly in `z² = resid_sq[t] / h[t]` (avoiding `sqrt(0.0)` AD singularities when
+a return equals the conditional mean exactly).
 """
 function _vol_negloglik_dist(h, resid_sq, n::Int, dist::Symbol, shape)
-    ll = zero(eltype(h))
+    S = promote_type(eltype(h), eltype(resid_sq), typeof(shape))
+    ll = zero(S)
+    sh = S(shape)
     @inbounds for t in 1:n
-        ht = h[t]
-        # A diverging variance recursion (EGARCH exponentiates, so it can overflow) must
-        # become a large finite penalty, not an Inf: the line search asserts finiteness and
-        # aborts the whole optimization on a NaN.
-        (isfinite(ht) && ht > 0) || return oftype(ll, 1e10)
-        z = sqrt(resid_sq[t] / ht)
-        term = -log(ht) / 2 + _vol_innov_logpdf(z, dist, shape)
-        isfinite(term) || return oftype(ll, 1e10)
+        ht = S(h[t])
+        (isfinite(ht) && ht > zero(S)) || return S(1e10)
+        z2 = S(resid_sq[t]) / ht
+        term = -log(ht) / 2 + _vol_innov_logpdf_z2(z2, dist, sh)
+        isfinite(term) || return S(1e10)
         ll += term
     end
-    return isfinite(ll) ? -ll : oftype(ll, 1e10)
+    return isfinite(ll) ? -ll : S(1e10)
 end
 
 """
     _vol_loglik_contribs_dist(h, resid_sq, dist, shape) → Vector
 
 Per-observation log-likelihood contributions under a standardized innovation distribution.
-The element type follows `h`, so `ForwardDiff.Dual`s propagate and the score matrix used by
-the QMLE sandwich can be built by automatic differentiation.
+Evaluates directly in `z² = resid_sq[t] / h[t]` so `ForwardDiff.Dual`s propagate cleanly
+even when `resid_sq[t] == 0`.
 """
 function _vol_loglik_contribs_dist(h, resid_sq, dist::Symbol, shape)
-    ll = similar(h)
+    S = promote_type(eltype(h), eltype(resid_sq), typeof(shape))
+    ll = Vector{S}(undef, length(h))
+    sh = S(shape)
     @inbounds for t in eachindex(h)
-        z = sqrt(resid_sq[t] / h[t])
-        ll[t] = -log(h[t]) / 2 + _vol_innov_logpdf(z, dist, shape)
+        ht = S(h[t])
+        z2 = S(resid_sq[t]) / ht
+        ll[t] = -log(ht) / 2 + _vol_innov_logpdf_z2(z2, dist, sh)
     end
     return ll
 end

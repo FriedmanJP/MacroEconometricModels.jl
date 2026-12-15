@@ -87,42 +87,106 @@ function _resolve_region(io::IOData, region::Integer)
 end
 
 """
+    _fd_dest_cols(io) -> (dest_cols, unassigned, has_dest)
+
+Identify destination-region final-demand columns of `io.Y` using `io.fd_cats` labels
+first, falling back to regular positional blocking only when labels are default
+auto-generated (`"fd1"`, …) or repeat identically across all `G` regions.
+
+This handles OECD ICIO tables carrying trailing discrepancy columns (`ALL_DISC` /
+`DISC`) without dropping final-goods exports, and avoids misclassifying global FD
+categories (e.g. `["Consumption", "Investment"]` on a 2-region table) as
+destination-region blocks.
+"""
+function _fd_dest_cols(io::IOData)
+    G = nregions(io)
+    n_fd = size(io.Y, 2)
+    if G <= 1 || n_fd == 0
+        return (Vector{Vector{Int}}(), collect(1:n_fd), false)
+    end
+    # 1. Label-based destination matching: each region r has columns prefixed "r_" or == r.
+    if length(io.fd_cats) == n_fd
+        dest_cols = [Int[] for _ in 1:G]
+        unassigned = Int[]
+        for j in 1:n_fd
+            lab = io.fd_cats[j]
+            matched_r = 0
+            for r in 1:G
+                reg = io.regions[r]
+                if lab == reg || startswith(lab, reg * "_") || endswith(lab, "_" * reg)
+                    matched_r = r
+                    break
+                end
+            end
+            if matched_r > 0
+                push!(dest_cols[matched_r], j)
+            else
+                push!(unassigned, j)
+            end
+        end
+        if all(!isempty, dest_cols)
+            return (dest_cols, unassigned, true)
+        end
+    end
+    # 2. Regular positional blocking (auto-generated "fd1", ... or repeated per-region blocks).
+    if n_fd % G == 0
+        k = n_fd ÷ G
+        is_default = length(io.fd_cats) == n_fd &&
+                     all(j -> io.fd_cats[j] == "fd$(j)", 1:n_fd)
+        is_repeated = length(io.fd_cats) == n_fd &&
+                      all(r -> io.fd_cats[(r - 1) * k + 1 : r * k] == io.fd_cats[1:k], 2:G)
+        if is_default || is_repeated || isempty(io.fd_cats)
+            dest_cols = [collect((r - 1) * k + 1 : r * k) for r in 1:G]
+            return (dest_cols, Int[], true)
+        end
+    end
+    return (Vector{Vector{Int}}(), collect(1:n_fd), false)
+end
+
+"""
     _fd_layout(io) -> (n_fd_r, blocked)
 
-Final-demand layout. When `nregions > 1` and `size(Y,2)` is divisible by
-`nregions`, columns are treated as destination-region blocks of width
-`n_fd_r = size(Y,2) ÷ G`. Otherwise `blocked=false` and all FD is treated as
-having unknown destination (exports of final goods cannot be identified).
+Regular equal-width destination-region FD layout (used by `io_aggregate` when
+re-blocking `Y` across merged regions). Returns `(n_fd ÷ G, true)` only when
+every region owns the same number of destination columns and no unassigned
+discrepancy columns are present.
 """
 function _fd_layout(io::IOData)
     G = nregions(io)
     n_fd = size(io.Y, 2)
-    if G > 1 && n_fd > 0 && n_fd % G == 0
-        return (n_fd ÷ G, true)
+    dest_cols, unassigned, has_dest = _fd_dest_cols(io)
+    if has_dest && isempty(unassigned) && n_fd % G == 0
+        k = n_fd ÷ G
+        # Verify contiguous equal-width blocks in region order
+        if all(r -> dest_cols[r] == collect((r - 1) * k + 1 : r * k), 1:G)
+            return (k, true)
+        end
     end
     return (n_fd, false)
 end
 
-"Column range of final-demand destination region `r` (1-based), or `1:0` if unblocked."
+"Column indices of final-demand destination region `r` (1-based), or `Int[]` if unblocked."
 function _fd_dest_range(io::IOData, r::Integer)
-    n_fd_r, blocked = _fd_layout(io)
-    blocked || return 1:0
-    (r - 1) * n_fd_r + 1 : r * n_fd_r
+    dest_cols, _, has_dest = _fd_dest_cols(io)
+    has_dest || return Int[]
+    dest_cols[r]
 end
 
 """
     _Y_block(io, s, r) -> Matrix
 
-Final-demand block from producing region `s` to destination region `r`
-(`n_s × n_fd_r`). When FD is unblocked, returns the full `Y[Is, :]` only for
-`s == r` and zeros otherwise (all FD treated as domestic).
+Final-demand block from producing region `s` to destination region `r`.
+When destination columns are identified, returns `Y[Is, dest_cols[r]]` (and for
+domestic `s == r`, appends any unassigned residual columns such as `ALL_DISC` so
+row sums are conserved). When FD is unblocked, returns full `Y[Is, :]` only for
+`s == r` and zeros otherwise.
 """
 function _Y_block(io::IOData{T}, s::Integer, r::Integer) where {T}
     Is = _region_range(io, s)
-    n_fd_r, blocked = _fd_layout(io)
-    if blocked
-        Jr = _fd_dest_range(io, r)
-        return Matrix{T}(io.Y[Is, Jr])
+    dest_cols, unassigned, has_dest = _fd_dest_cols(io)
+    if has_dest
+        cols = (s == r && !isempty(unassigned)) ? vcat(dest_cols[r], unassigned) : dest_cols[r]
+        return Matrix{T}(io.Y[Is, cols])
     else
         # No destination info: treat all FD of producers in s as domestic (s→s).
         return s == r ? Matrix{T}(io.Y[Is, :]) : zeros(T, length(Is), size(io.Y, 2))
@@ -158,11 +222,35 @@ end
 """
     _sector_types(io) -> Vector{String}
 
-Sector-type labels from the first region block (length `nsectors`).
+Base sector-type labels (length `nsectors`), with leading `"REGION_"` prefixes
+stripped when the table uses region-prefixed `REGION_SECTOR` labels across regions.
 """
 function _sector_types(io::IOData)
     ns = _ns_per_region(io)
-    String[io.sectors[i] for i in 1:ns]
+    G = nregions(io)
+    raw = String[io.sectors[i] for i in 1:ns]
+    if G >= 1
+        pref1 = io.regions[1] * "_"
+        if all(s -> startswith(s, pref1) && length(s) > length(pref1), raw)
+            stripped = String[s[(length(pref1) + 1):end] for s in raw]
+            # Verify all other regions share the same region-prefixed convention.
+            all_match = true
+            for r in 2:G
+                prefr = io.regions[r] * "_"
+                Ir = _region_range(io, r)
+                for (j, idx) in enumerate(Ir)
+                    lab = io.sectors[idx]
+                    if !(startswith(lab, prefr) && lab[(length(prefr) + 1):end] == stripped[j])
+                        all_match = false
+                        break
+                    end
+                end
+                all_match || break
+            end
+            all_match && return stripped
+        end
+    end
+    return raw
 end
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -325,9 +413,18 @@ function io_aggregate(io::IOData{T};
             smap[String(k)] = String(v)
         end
     end
+    raw_first = String[io.sectors[j] for j in 1:ns]
     old_to_new_s = Vector{String}(undef, ns)
     for j in 1:ns
-        old_to_new_s[j] = get(smap, sec_types[j], sec_types[j])
+        # Accept either stripped sector-type keys ("Goods") or legacy region-1
+        # prefixed keys ("USA_Goods").
+        old_to_new_s[j] = if haskey(smap, sec_types[j])
+            smap[sec_types[j]]
+        elseif haskey(smap, raw_first[j])
+            smap[raw_first[j]]
+        else
+            sec_types[j]
+        end
     end
     new_sec_types = unique(old_to_new_s)
     ns2 = length(new_sec_types)
@@ -378,12 +475,21 @@ function io_aggregate(io::IOData{T};
                 Y2[new_ind(i), j2] += io.Y[i, j]
             end
         end
-        # FD category labels: keep per-region cat names from first block
+        # FD category labels: strip leading "Region1_" prefix if present and
+        # re-prefix with each new region name (no duplicated "USA_FD").
         fd_cats2 = if length(io.fd_cats) == n_fd
-            # Take first region's cat labels and tile
-            base = [io.fd_cats[c] for c in 1:n_fd_r]
-            # Strip a leading "Region_" prefix if present; else keep as-is
-            vcat([base for _ in 1:G2]...)
+            r1_pref = io.regions[1] * "_"
+            has_pref = all(c -> startswith(io.fd_cats[c], r1_pref) &&
+                                length(io.fd_cats[c]) > length(r1_pref), 1:n_fd_r)
+            base = String[has_pref ? io.fd_cats[c][(length(r1_pref) + 1):end] : io.fd_cats[c]
+                          for c in 1:n_fd_r]
+            if G2 == 1
+                base
+            elseif has_pref
+                String[string(new_regions[r], "_", b) for r in 1:G2 for b in base]
+            else
+                vcat([base for _ in 1:G2]...)
+            end
         else
             ["fd$(j)" for j in 1:n_fd2]
         end
@@ -650,29 +756,31 @@ function export_decomposition(io::IOData{T}, region=nothing) where {T}
     s = _resolve_region(io, region)
     rname = io.regions[s]
     ns = _ns_per_region(io)
-    sec_types = _sector_types(io)
+    Is = _region_range(io, s)
+    reg_sectors = String[io.sectors[i] for i in Is]
 
     if G == 1
         return ExportDecomposition{T}(zero(T), zero(T), zero(T), zero(T), zero(T), zero(T), rname,
-                                      zeros(T, 9), zeros(T, ns, 4), sec_types)
+                                      zeros(T, 9), zeros(T, ns, 4), reg_sectors)
     end
 
     A = technical_coefficients(io)
     B = leontief_inverse(io)
     v = _va_coeffs(io)
-    Is = _region_range(io, s)
     vs = v[Is]                                    # N-vector
     Es = gross_exports(io, s)                     # N-vector
     ge = sum(Es)
 
-    # Local Leontief L_ss = (I − A_ss)⁻¹
+    # Local Leontief L_ss = (I − A_ss)⁻¹ and local domestic VA multiplier v_L = (v_s' L_ss)'
     Ass = A[Is, Is]
-    Lss = Matrix{T}(inv(I - Ass))
+    I_Ass = Matrix{T}(I - Ass)
+    Lss = Matrix{T}(inv(I_Ass))
+    vL = vec(vs' * Lss)                           # N-vector per unit of exporting sector
 
     # Precompute blocks
     # Y_sr[r] = final goods produced in s absorbed in r (N-vector)
     Ys = [_Y_vec(io, s, r) for r in 1:G]
-    # For each country r: Y_rr, E_r, A_sr, A_rs, B_sr, B_ts, L_rr
+    # For each country r: Y_rr, E_r, L_rr
     Yr = [_Y_vec(io, r, r) for r in 1:G]          # domestic final of r
     Er = [r == s ? Es : gross_exports(io, r) for r in 1:G]
     Lrr = Vector{Matrix{T}}(undef, G)
@@ -681,10 +789,12 @@ function export_decomposition(io::IOData{T}, region=nothing) where {T}
         Lrr[r] = Matrix{T}(inv(I - A[Ir, Ir]))
     end
 
-    # Nine terms (scalars) and sectoral DVA/RDV/FVA/PDC attribution
+    # Nine terms (scalars) and consistent exporting-sector DVA/RDV/FVA/PDC attribution:
+    # Using L_ss E_s = T1_vec + ... + T5_vec ⇒ E_s = (I - A_ss)(T1_vec + ... + T5_vec),
+    # weighting Terms 1–5 by v_L = (v_s' L_ss)', Term 6 by (v_s' B_sr A_rs L_ss)' ⊙ E_s,
+    # and Terms 7–9 by (v_t' B_ts)' ⊙ E_s^{fin/int} preserves every exact KWW scalar term
+    # while guaranteeing sum(by_sector, dims=2) == gross_exports(io, region) identically.
     t = zeros(T, 9)
-    # Sectoral attribution: charge each term to the exporting sector of s
-    # via the last "touch" of Es / Ysr where possible.
     dva_sec = zeros(T, ns)
     rdv_sec = zeros(T, ns)
     fva_sec = zeros(T, ns)
@@ -693,14 +803,11 @@ function export_decomposition(io::IOData{T}, region=nothing) where {T}
     # ── Terms 1–3: DVA (value-added exports) ─────────────────────────────
     # (1) Vs Bss Ysr  (r≠s)
     Bss = B[Is, Is]
+    I_Ass_Bss = I_Ass * Bss
     for r in 1:G
         r == s && continue
-        # contrib vector: diag(vs) * Bss * Ysr  — or elementwise
-        # scalar = vs' * Bss * Ysr
         ysr = Ys[r]
-        contrib = Bss * ysr                       # N-vector of s-output
-        # VA content: vs ⊙ contrib, sum = term
-        va_c = vs .* contrib
+        va_c = vL .* (I_Ass_Bss * ysr)
         t[1] += sum(va_c)
         dva_sec .+= va_c
     end
@@ -710,9 +817,7 @@ function export_decomposition(io::IOData{T}, region=nothing) where {T}
         r == s && continue
         Ir = _region_range(io, r)
         Bsr = B[Is, Ir]
-        yrr = Yr[r]
-        contrib = Bsr * yrr
-        va_c = vs .* contrib
+        va_c = vL .* (I_Ass * (Bsr * Yr[r]))
         t[2] += sum(va_c)
         dva_sec .+= va_c
     end
@@ -725,8 +830,7 @@ function export_decomposition(io::IOData{T}, region=nothing) where {T}
         for tt in 1:G
             (tt == s || tt == r) && continue
             yrt = _Y_vec(io, r, tt)
-            contrib = Bsr * yrt
-            va_c = vs .* contrib
+            va_c = vL .* (I_Ass * (Bsr * yrt))
             t[3] += sum(va_c)
             dva_sec .+= va_c
         end
@@ -739,8 +843,7 @@ function export_decomposition(io::IOData{T}, region=nothing) where {T}
         Ir = _region_range(io, r)
         Bsr = B[Is, Ir]
         yrs = _Y_vec(io, r, s)
-        contrib = Bsr * yrs
-        va_c = vs .* contrib
+        va_c = vL .* (I_Ass * (Bsr * yrs))
         t[4] += sum(va_c)
         rdv_sec .+= va_c
     end
@@ -753,22 +856,20 @@ function export_decomposition(io::IOData{T}, region=nothing) where {T}
         Ir = _region_range(io, r)
         Bsr = B[Is, Ir]
         Ars = A[Ir, Is]
-        contrib = Bsr * (Ars * Lss_yss)
-        va_c = vs .* contrib
+        va_c = vL .* (I_Ass * (Bsr * (Ars * Lss_yss)))
         t[5] += sum(va_c)
         rdv_sec .+= va_c
     end
 
     # ── Term 6: pure double counted domestic ─────────────────────────────
-    # (6) Vs Bsr Ars Lss Es  (r≠s)
-    Lss_Es = Lss * Es
+    # (6) Vs Bsr Ars Lss Es  (r≠s), attributed to exporting sector via Es
     for r in 1:G
         r == s && continue
         Ir = _region_range(io, r)
         Bsr = B[Is, Ir]
         Ars = A[Ir, Is]
-        contrib = Bsr * (Ars * Lss_Es)
-        va_c = vs .* contrib
+        pdc_per = vec((vs' * Bsr) * (Ars * Lss))
+        va_c = pdc_per .* Es
         t[6] += sum(va_c)
         pdc_sec .+= va_c
     end
@@ -840,7 +941,7 @@ function export_decomposition(io::IOData{T}, region=nothing) where {T}
     ExportDecomposition{T}(T(dva), T(rdv), T(fva), T(pdc),
                            T(ge),
                            ge == zero(T) ? zero(T) : T(dva / ge),
-                           rname, Vector{T}(t), by_sec, sec_types)
+                           rname, Vector{T}(t), by_sec, reg_sectors)
 end
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -885,11 +986,17 @@ function _footprint_by_region(io::IOData{T}, name::AbstractString) where {T<:Abs
 
         # Consumption-based: M · (final demand absorbed in r) + F_Y for dest r
         y_r = zeros(T, length(io.x))
-        n_fd_r, blocked = _fd_layout(io)
-        if blocked
-            Jr = _fd_dest_range(io, r)
+        dest_cols, unassigned, has_dest = _fd_dest_cols(io)
+        if has_dest
+            Jr = dest_cols[r]
             y_r .= vec(sum(io.Y[:, Jr]; dims=2))
+            if !isempty(unassigned)
+                y_r[Ir] .+= vec(sum(io.Y[Ir, unassigned]; dims=2))
+            end
             FY_r = vec(sum(ext.F_Y[:, Jr]; dims=2))
+            if !isempty(unassigned) && size(ext.F_Y, 2) == size(io.Y, 2)
+                FY_r .+= vec(sum(ext.F_Y[:, unassigned]; dims=2)) ./ T(G)
+            end
         else
             # Unblocked: assign all FD of producers in r as r's consumption
             # (no true destination split). Global sum still matches.

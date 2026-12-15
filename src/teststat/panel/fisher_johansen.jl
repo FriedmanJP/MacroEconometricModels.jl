@@ -39,7 +39,7 @@ hypothesis `r = 0 … n-1`.
 - `trend::Symbol=:constant`: Deterministic specification passed to [`test_johansen`](@ref) (`:none`, `:constant`, or `:trend`).
 - `lags::Int=2`: VAR lag order `p` (``\\ge 1``) for each per-unit Johansen test.
 - `combine::Symbol=:mw`: `:mw` (Maddala-Wu χ²) or `:choi` (inverse-normal Z) —
-  selects the primary `statistics`/`pvalues`; both are always stored.
+  selects the combination rule stored in `trace_statistics`/`trace_pvalues` and `max_statistics`/`max_pvalues`.
 
 # Examples
 ```julia
@@ -71,6 +71,9 @@ function test_fisher_johansen(pd::PanelData{TT}, ys::Union{Symbol,AbstractString
         gd = group_data(pd, g)
         ord = sortperm(gd.time_index)
         Yg = T.(gd.data[ord, ycols])
+        any(!isfinite, Yg) && throw(ArgumentError(
+            "test_fisher_johansen does not allow NaN or Inf values (found in group $g); " *
+            "filter or impute missing values first."))
         jr = test_johansen(Yg, lags; trend=deterministic)
         for r in 1:n
             trace_pv[g, r] = clamp(jr.trace_pvalues[r], T(1e-12), one(T) - T(1e-12))

@@ -68,6 +68,9 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
     k = size(X, 2)
     n >= 20 || throw(ArgumentError("Need at least 20 observations (got n=$n)"))
     size(X, 1) == n || throw(ArgumentError("y (length $n) and X ($(size(X,1)) rows) must have the same number of observations"))
+    _validate_data(y, "y")
+    _validate_data(X, "X")
+    (zero(T) < T(trimming) < T(0.5)) || throw(ArgumentError("trimming must be in (0, 0.5), got $trimming"))
     criterion in (:bic, :lwz) || throw(ArgumentError("criterion must be :bic or :lwz, got :$criterion"))
     max_breaks >= 1 || throw(ArgumentError("max_breaks must be >= 1"))
 
@@ -81,7 +84,7 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
         # Cannot test for breaks — return 0-break result
         ssr_0 = _compute_ssr_segment(y, X, 1, n)
         bic_0 = n * log(ssr_0 / n) + k * log(T(n))
-        lwz_0 = n * log(ssr_0 / n) + k * T(0.299) * log(T(n))^T(2.1)
+        lwz_0 = n * log(ssr_0 / max(n - k, 1)) + k * T(0.299) * log(T(n))^T(2.1)
         coefs_0 = _segment_ols(y, X, 1, n)
         ses_0 = _segment_se(y, X, 1, n)
         return BaiPerronResult{T}(
@@ -122,14 +125,15 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
     bic_values = Vector{T}(undef, max_breaks + 1)
     lwz_values = Vector{T}(undef, max_breaks + 1)
 
-    # 0 breaks
+    # 0 breaks (p* = k)
     bic_values[1] = n * log(ssr_0 / n) + k * log(T(n))
-    lwz_values[1] = n * log(ssr_0 / n) + k * T(0.299) * log(T(n))^T(2.1)
+    lwz_values[1] = n * log(ssr_0 / max(n - k, 1)) + k * T(0.299) * log(T(n))^T(2.1)
 
     for m in 1:max_breaks
-        n_params = (m + 1) * k
-        bic_values[m + 1] = n * log(optimal_ssrs[m] / n) + n_params * log(T(n))
-        lwz_values[m + 1] = n * log(optimal_ssrs[m] / n) + n_params * T(0.299) * log(T(n))^T(2.1)
+        # Bai & Perron (1998, 2003) / Liu-Wu-Zidek (1997): p* = (m + 1) * k + m includes m break dates
+        p_star = (m + 1) * k + m
+        bic_values[m + 1] = n * log(optimal_ssrs[m] / n) + p_star * log(T(n))
+        lwz_values[m + 1] = n * log(optimal_ssrs[m] / max(n - p_star, 1)) + p_star * T(0.299) * log(T(n))^T(2.1)
     end
 
     # Select number of breaks
@@ -148,17 +152,18 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
     end
 
     # -------------------------------------------------------------------------
-    # Step 5: sup-F(l) statistics
+    # Step 5: sup-F(l) statistics (Bai & Perron 1998, eq. 10; NOT divided by k,
+    # matching BAIPERRON_SUPF_CV_Q critical values)
     # -------------------------------------------------------------------------
     supf_stats = Vector{T}(undef, max_breaks)
     supf_pvalues = Vector{T}(undef, max_breaks)
 
     for l in 1:max_breaks
-        # F(l) = [(SSR_0 - SSR_l) / (l * k)] / [SSR_l / (n - (l+1)*k)]
+        # F_T(l; q) = [(n - (l+1)*k) / l] * (SSR_0 - SSR_l) / SSR_l
         denom_df = n - (l + 1) * k
         if denom_df > 0 && optimal_ssrs[l] > zero(T)
-            f_num = (ssr_0 - optimal_ssrs[l]) / (l * k)
-            f_den = optimal_ssrs[l] / denom_df
+            f_num = (ssr_0 - optimal_ssrs[l]) / T(l)
+            f_den = optimal_ssrs[l] / T(denom_df)
             supf_stats[l] = max(f_num / f_den, zero(T))
         else
             supf_stats[l] = zero(T)
@@ -167,22 +172,33 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
     end
 
     # -------------------------------------------------------------------------
-    # Step 6: Sequential sup-F(l+1|l) statistics
+    # Step 6: Conditional sequential sup-F(l+1|l) statistics (Bai & Perron 1998)
+    # Hold the l globally optimal breaks fixed and search over adding 1 break
+    # inside any of the l+1 existing segments of length >= 2h.
     # -------------------------------------------------------------------------
     sequential_stats = Vector{T}(undef, max(0, max_breaks - 1))
     sequential_pvalues = Vector{T}(undef, max(0, max_breaks - 1))
 
     for l in 1:(max_breaks - 1)
-        # sup-F(l+1 | l): test l+1 breaks vs l breaks
-        if optimal_ssrs[l] > zero(T)
-            denom_df = n - (l + 2) * k
-            if denom_df > 0 && optimal_ssrs[l + 1] > zero(T)
-                f_num = (optimal_ssrs[l] - optimal_ssrs[l + 1]) / k
-                f_den = optimal_ssrs[l + 1] / denom_df
-                sequential_stats[l] = max(f_num / f_den, zero(T))
-            else
-                sequential_stats[l] = zero(T)
+        segs_l = _break_segments(optimal_dates[l], n)
+        best_cond_ssr = T(Inf)
+        for (s_i, e_i) in segs_l
+            (e_i - s_i + 1) >= 2 * h || continue
+            seg_ssr = ssr_matrix[s_i, e_i]
+            isfinite(seg_ssr) || continue
+            base_other = optimal_ssrs[l] - seg_ssr
+            for tau in (s_i + h - 1):(e_i - h)
+                cand = base_other + ssr_matrix[s_i, tau] + ssr_matrix[tau + 1, e_i]
+                if cand < best_cond_ssr
+                    best_cond_ssr = cand
+                end
             end
+        end
+        denom_df = n - (l + 2) * k
+        if denom_df > 0 && isfinite(best_cond_ssr) && best_cond_ssr > zero(T) && optimal_ssrs[l] > zero(T)
+            f_num = optimal_ssrs[l] - best_cond_ssr
+            f_den = best_cond_ssr / T(denom_df)
+            sequential_stats[l] = max(f_num / f_den, zero(T))
         else
             sequential_stats[l] = zero(T)
         end
@@ -231,11 +247,11 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
         r_after = y_after - X_after * regime_coefs[i+1]
         sigma2 = (dot(r_before, r_before) + dot(r_after, r_after)) / (n_before + n_after - 2*k)
 
-        # CI width: Bai (1997) formula
-        z_crit = T(_conf_z(lv))
+        # CI width: Bai (1997) / Picard (1985) symmetric distribution quantile (NOT z^2)
+        c_picard = T(_bai_picard_quantile(lv))
         dQd = dot(delta_coef, Q_hat * delta_coef)
         if dQd > zero(T)
-            ci_width = ceil(Int, z_crit^2 * sigma2 / dQd)
+            ci_width = ceil(Int, c_picard * sigma2 / dQd)
         else
             ci_width = max(1, ceil(Int, 0.10 * n))
         end
@@ -264,6 +280,34 @@ end
 # =============================================================================
 # Internal Helpers
 # =============================================================================
+
+"""Symmetric Picard (1985) / Bai (1997, eq. 14) quantile `c` such that `P(|V| <= c) = lv`,
+where `V = argmax_s (W(s) - |s|/2)` (`c ≈ 2.930, 7.687, 11.033, 19.767` for 68/90/95/99%)."""
+function _bai_picard_quantile(lv::Real)
+    target = Float64(lv)
+    function _sym_cdf(x::Float64)
+        x <= 0.0 && return 0.0
+        sx = sqrt(x)
+        t1 = sqrt(x / (2.0 * pi)) * exp(-x / 8.0)
+        t2 = -0.5 * (x + 5.0) * cdf(Normal(), -0.5 * sx)
+        t3 = 1.5 * exp(x + logccdf(Normal(), 1.5 * sx))
+        return 2.0 * (1.0 + t1 + t2 + t3) - 1.0
+    end
+    lo = 0.0
+    hi = 50.0
+    while _sym_cdf(hi) < target && hi < 1e4
+        hi *= 2.0
+    end
+    for _ in 1:64
+        mid = 0.5 * (lo + hi)
+        if _sym_cdf(mid) < target
+            lo = mid
+        else
+            hi = mid
+        end
+    end
+    return 0.5 * (lo + hi)
+end
 
 """
     _compute_segment_ssr(y, X, n, k, h)

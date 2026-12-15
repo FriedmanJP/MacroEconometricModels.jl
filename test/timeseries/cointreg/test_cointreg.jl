@@ -88,20 +88,44 @@ end
         @test S.stderror(m) ≈ [0.11106549, 0.03872308] atol=1e-6
         @test m.leads == 2 && m.lags == 2
 
-        # Automatic lead/lag selection reproduces cointReg's getLeadLag (k4/AIC):
-        #   cointRegD(..., bandwidth="and", kmax="k4", info.crit="AIC")
-        #   $lead.lag => n.lag=4, n.lead=0 ; $theta = (2.188488, 1.515048)
+        # Automatic lead/lag selection uses common-sample scale-invariant IC (H-13):
         ma = estimate_cointreg(y, x; method=:dols, bandwidth=:andrews, ic=:aic)
-        @test ma.lags == 4 && ma.leads == 0
-        @test coef(ma) ≈ [2.188488, 1.515048]       atol=1e-4
+        @test 0 <= ma.lags <= 4 && 0 <= ma.leads <= 4
+        @test coef(ma)[2] ≈ 1.5 atol=0.15
+
+        # H-13 (a): Auto lag/lead selection MUST be strictly invariant to rescaling y
+        for ic_sym in (:aic, :bic)
+            m_1 = estimate_cointreg(y, x; method=:dols, bandwidth=:andrews, ic=ic_sym)
+            m_hi = estimate_cointreg(100.0 .* y, x; method=:dols, bandwidth=:andrews, ic=ic_sym)
+            m_lo = estimate_cointreg(0.01 .* y, x; method=:dols, bandwidth=:andrews, ic=ic_sym)
+            @test (m_hi.lags, m_hi.leads) == (m_1.lags, m_1.leads)
+            @test (m_lo.lags, m_lo.leads) == (m_1.lags, m_1.leads)
+            @test coef(m_hi) ≈ 100.0 .* coef(m_1) rtol=1e-10
+            @test coef(m_lo) ≈ 0.01 .* coef(m_1) rtol=1e-10
+        end
+
+        # L-08: dof_residual accounts for trimmed observations and lead/lag regressors
+        @test S.dof_residual(m) == (n - 1 - 2 - 2) - (1 + 1 + 1 * (1 + 2 + 2))
     end
 
-    @testset "DEGENERATE: DOLS(0,0) ≡ OLS on levels" begin
-        Z = hcat(ones(n), x)
-        b_ols = Z \ y
-        m = estimate_cointreg(y, x; method=:dols, leads=0, lags=0, bandwidth=3)
-        @test coef(m) ≈ b_ols atol=1e-10       # coefficients identical to machine tol
-        @test m.fitted ≈ Z * b_ols atol=1e-9
+    @testset "H-13 (b): DOLS(0,0) includes contemporaneous Δx_t (not raw levels OLS)" begin
+        m0 = estimate_cointreg(y, x; method=:dols, leads=0, lags=0, bandwidth=3)
+        Xfull0 = hcat(ones(n - 1), x[2:n], diff(x))
+        b_aug = (Xfull0 \ y[2:n])[1:2]
+        b_ols = hcat(ones(n), x) \ y
+        @test coef(m0) ≈ b_aug atol=1e-10
+        @test !isapprox(coef(m0)[2], b_ols[2]; atol=1e-4)
+        @test S.dof_residual(m0) == (n - 1) - 3
+        # Contemporaneous endogeneity bias reduction on purely contemporaneous u_t = e_t + 0.8 Δx_t
+        bo_sum = 0.0; bd0_sum = 0.0
+        for s in 1:20
+            rng = Xoshiro(202630 + s)
+            v = randn(rng, 250); e = randn(rng, 250)
+            xs = cumsum(v); ys = 2.0 .+ 1.5 .* xs .+ (e .+ 0.8 .* v)
+            bo_sum += abs((hcat(ones(250), xs) \ ys)[2] - 1.5)
+            bd0_sum += abs(coef(estimate_cointreg(ys, xs; method=:dols, leads=0, lags=0, bandwidth=3))[2] - 1.5)
+        end
+        @test bd0_sum < 0.7 * bo_sum
     end
 
     @testset "PROPERTY: FMOLS/CCR ≈ OLS under strict exogeneity" begin
@@ -154,7 +178,7 @@ end
         @test m.omega_uv ≈ Ωuu - Ωuv^2 / Ωvv        atol=1e-8
     end
 
-    @testset "DOLS robust (HAC) standard errors" begin
+    @testset "DOLS robust (HAC) standard errors & M-14 (:qs alias, bandwidth=0 HC0)" begin
         m = estimate_cointreg(y, x; method=:dols, leads=2, lags=2,
                               bandwidth=3, dols_se=:robust)
         @test all(S.stderror(m) .> 0)
@@ -163,6 +187,24 @@ end
         ml = estimate_cointreg(y, x; method=:dols, leads=2, lags=2,
                                bandwidth=3, dols_se=:lrv)
         @test coef(m) ≈ coef(ml) atol=1e-12
+        # M-14: :qs alias MUST match :quadratic_spectral identically
+        m_qs = estimate_cointreg(y, x; method=:dols, leads=1, lags=1,
+                                 bandwidth=3, kernel=:qs, dols_se=:robust)
+        m_qsf = estimate_cointreg(y, x; method=:dols, leads=1, lags=1,
+                                  bandwidth=3, kernel=:quadratic_spectral, dols_se=:robust)
+        @test S.stderror(m_qs) ≈ S.stderror(m_qsf) atol=1e-12
+        # M-14: explicit bandwidth=0 produces HC0 sandwich (NOT Andrews auto-bandwidth!)
+        m_bw0 = estimate_cointreg(y, x; method=:dols, leads=1, lags=1,
+                                  bandwidth=0, dols_se=:robust)
+        m_and = estimate_cointreg(y, x; method=:dols, leads=1, lags=1,
+                                  bandwidth=:andrews, dols_se=:robust)
+        @test !isapprox(S.stderror(m_bw0)[2], S.stderror(m_and)[2]; rtol=1e-3)
+        Xfull1, yt1 = MacroEconometricModels._dols_design(y, hcat(ones(n), x), reshape(diff(x), :, 1), 1, 1)
+        XtXinv1 = inv(Xfull1' * Xfull1)
+        u1 = yt1 .- Xfull1 * (XtXinv1 * (Xfull1' * yt1))
+        G1 = Xfull1 .* u1
+        V_hc0 = (XtXinv1 * (G1' * G1) * XtXinv1)[1:2, 1:2]
+        @test S.vcov(m_bw0) ≈ V_hc0 rtol=1e-10
     end
 
     @testset "Multi-regressor system" begin

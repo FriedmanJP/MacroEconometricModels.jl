@@ -441,12 +441,15 @@ function estimate_sv_svar(
         end
         # ---- M-step (b): VAR slopes by per-shock WLS ----
         Yw = Matrix{T}((B \ Yt')')
+        beta_struct = similar(beta)
         for i in 1:n
             sq = sqrt.(Einv[:, i])
             Xw = Xdes .* sq
             yw = Yw[:, i] .* sq
-            beta[i, :] = Vector{T}(robust_inv(Symmetric(Matrix{T}(Xw' * Xw))) * Vector{T}(Xw' * yw))
+            beta_struct[i, :] = Vector{T}(robust_inv(Symmetric(Matrix{T}(Xw' * Xw))) * Vector{T}(Xw' * yw))
         end
+        # Convert structural slopes (B⁻¹ β) back to reduced-form β before forming Uhat = Yt - Xdes * β'
+        beta = Matrix{T}(B * beta_struct)
         Uhat = Yt - Xdes * beta'
         # ---- M-step (c): rotation with frozen scales (GEM) ----
         Zt = Matrix{T}((Lhat \ Uhat')')
@@ -457,13 +460,19 @@ function estimate_sv_svar(
         qval = -Te * first(logabsdet(B)) - T(0.5) * sum(Einv .* Eps2 .^ 2)
         for i in 1:n
             het[i] || continue
+            qval -= T(0.5) * sum(@view(Eh[:, i]))
             acc = zero(T)
             for t in 2:Te
                 r1 = Eh[t, i] - mu[i] - phi[i] * (Eh[t - 1, i] - mu[i])
                 acc += r1^2 + Vh[t, i] + phi[i]^2 * Vh[t - 1, i] -
                     2 * phi[i] * Cvh[t, i]
             end
-            qval += -Te * log(sdv[i]) - acc / (2 * sdv[i]^2)
+            sv2 = sdv[i]^2
+            stat_prec = max(one(T) - phi[i]^2, T(1e-8))
+            init_var = sv2 / stat_prec
+            init_term = -T(0.5) * log(init_var) -
+                T(0.5) * ((Eh[1, i] - mu[i])^2 + Vh[1, i]) / init_var
+            qval += init_term - (Te - 1) * log(sdv[i]) - acc / (2 * sv2)
         end
         push!(loglik, qval)
         iters = iter
@@ -491,13 +500,34 @@ function estimate_sv_svar(
     mus = [het[i] ? mu[i] : T(NaN) for i in 1:n]
     rhos = [het[i] ? phi[i] : T(NaN) for i in 1:n]
     sigs = [het[i] ? sdv[i] : T(NaN) for i in 1:n]
-    message = converged ? "converged in $iters iterations" :
+    message = if converged
+        "converged in $iters iterations"
+    elseif length(loglik) >= 2
         "reached max_iter=$max_iter (last ΔQ rel. " *
         string(round(abs(loglik[end] - loglik[end - 1]) /
                      max(one(T), abs(loglik[end - 1])); sigdigits=3)) * ")"
+    else
+        "reached max_iter=$max_iter"
+    end
     return SVSVARResult{T}(
         B, A, cvec, mus, rhos, sigs, het, Hout, loglik,
         converged, iters, message, vnames, snames,
+    )
+end
+
+function _signed_perm_result(result::SVSVARResult{T}, perm::Vector{Int}, signs::Vector{Int};
+                             shock_names::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+    B_new = _col_signed(result.B, perm, signs)
+    mus_new = result.mus[perm]
+    rhos_new = result.rhos[perm]
+    sigmas_new = result.sigmas[perm]
+    hetero_new = result.hetero[perm]
+    H_new = Matrix{T}(result.H_smooth[:, perm])
+    names_new = shock_names === nothing ? result.shock_names[perm] : Vector{String}(shock_names)
+    SVSVARResult{T}(
+        B_new, result.A, result.c, mus_new, rhos_new, sigmas_new,
+        hetero_new, H_new, result.loglik, result.converged, result.iters,
+        result.message, result.varnames, names_new,
     )
 end
 

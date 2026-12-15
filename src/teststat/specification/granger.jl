@@ -145,10 +145,14 @@ function test_granger(model::VARModel{T}, cause::Vector{Int}, effect::Int) where
     Y_eff, X = construct_var_matrices(model.Y, p)
     T_eff = size(Y_eff, 1)
 
-    # Covariance of OLS coefficients for `effect` equation:
-    # Var(B[:,effect]) = σ_ee * (X'X)⁻¹
+    # Covariance of OLS coefficients for `effect` equation (Lütkepohl 2005 §3.6.3;
+    # matches StatsAPI.vcov(model) with DoF adjustment T_eff - k):
+    # Var(B[:,effect]) = σ²_ee * (X'X)⁻¹
     XtX_inv = robust_inv(X'X)
-    sigma_ee = model.Sigma[effect, effect]
+    k_reg = size(X, 2)
+    dof_var = T_eff > k_reg ? T_eff - k_reg : T_eff
+    u_eff = @view model.U[:, effect]
+    sigma_ee = dot(u_eff, u_eff) / T(dof_var)
 
     # B layout: row 1 = intercept, rows (2+(l-1)*n):(1+l*n) = lag l coefficients
     # For cause variable j at lag l: B row index = 1 + (l-1)*n + j
@@ -209,11 +213,14 @@ function test_granger_all(model::VARModel{T}) where {T}
     # Pre-compute shared quantities
     Y_eff, X = construct_var_matrices(model.Y, model.p)
     T_eff = size(Y_eff, 1)
+    k_reg = size(X, 2)
+    dof_var = T_eff > k_reg ? T_eff - k_reg : T_eff
     XtX_inv = robust_inv(X'X)
     p = model.p
 
     for effect in 1:n
-        sigma_ee = model.Sigma[effect, effect]
+        u_eff = @view model.U[:, effect]
+        sigma_ee = dot(u_eff, u_eff) / T(dof_var)
         for cause in 1:n
             cause == effect && continue
 

@@ -109,7 +109,7 @@ function _flci_bias_constant(l_vec::Vector{T}, q::Int) where {T<:AbstractFloat}
         end
         con += abs(acc)
     end
-    con - dot(T.(1:q), l_vec)
+    con - abs(dot(T.(1:q), l_vec))
 end
 
 # Worst-case bias (M = 1 scale, before adding the constant) of the affine
@@ -421,6 +421,10 @@ function sensitivity_honest_did(betahat::AbstractVector{<:Real}, sigma::Abstract
     q >= 1 || throw(ArgumentError("need at least one post-treatment coefficient"))
     restriction in (:rm, :sd) ||
         throw(ArgumentError("restriction must be :rm or :sd; got :$restriction"))
+    (isfinite(Mbar) && Mbar >= 0) ||
+        throw(ArgumentError("Mbar must be finite and non-negative, got $Mbar"))
+    (isfinite(M) && M >= 0) ||
+        throw(ArgumentError("M must be finite and non-negative, got $M"))
 
     b = Vector{T}(betahat)
     S = Matrix{T}(sigma)
@@ -559,9 +563,9 @@ function sensitivity_honest_did(result::DIDResult{T}; restriction::Symbol=:rm,
     if result.base_period == :varying &&
        any(e -> e == result.reference_period, result.event_times)
         @warn "base_period=:varying estimates ATT at e=$(result.reference_period) (the " *
-              "adjacent-period placebo), but honest_did excludes it: Rambachan-Roth " *
+              "adjacent-period placebo), but sensitivity_honest_did excludes it: Rambachan-Roth " *
               "normalize all pre-period coefficients against ONE reference period, which " *
-              "a varying base does not provide. pretrend_test does include it, so the two " *
+              "a varying base does not provide. test_pretrend does include it, so the two " *
               "use different pre-periods. Use base_period=:universal for a common " *
               "normalization."
     end
@@ -572,13 +576,29 @@ function sensitivity_honest_did(result::DIDResult{T}; restriction::Symbol=:rm,
 end
 
 """
-    honest_did(result::EventStudyLP; restriction=:rm, Mbar=1.0, M=0.0, conf_level=DEFAULT_CI_MICRO)
+    sensitivity_honest_did(result::EventStudyLP; restriction=:rm, Mbar=1.0, M=0.0, conf_level=DEFAULT_CI_MICRO)
 
 Rambachan-Roth (2023) sensitivity analysis for an event-study LP result. The
 cross-horizon covariance is not stored for LP event studies, so a diagonal
 covariance from the per-horizon standard errors is used (with a warning).
 """
 function sensitivity_honest_did(result::EventStudyLP{T}; restriction::Symbol=:rm,
+                    Mbar::Real=1.0, M::Real=0.0,
+                    conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
+    _validate_conf_level(conf_level)
+    _honest_did_eventstudy(result.coefficients, result.se, result.event_times,
+                           result.reference_period, nothing;
+                           restriction=restriction, Mbar=T(Mbar), M=T(M),
+                           conf_level=T(conf_level))
+end
+
+"""
+    sensitivity_honest_did(result::LPDiDResult; restriction=:rm, Mbar=1.0, M=0.0, conf_level=DEFAULT_CI_MICRO)
+
+Rambachan-Roth (2023) sensitivity analysis for an LP-DiD result. Uses a diagonal
+covariance from the per-horizon standard errors (with a warning).
+"""
+function sensitivity_honest_did(result::LPDiDResult{T}; restriction::Symbol=:rm,
                     Mbar::Real=1.0, M::Real=0.0,
                     conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)

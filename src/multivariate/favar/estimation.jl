@@ -63,6 +63,7 @@ singular, or if fewer than `r` non-key columns are available.
 # Keyword Arguments
 - `method::Symbol=:two_step`: Estimation method (`:two_step` or `:bayesian`).
 - `panel_varnames::Union{Nothing, Vector{String}}=nothing`: Names for the N panel variables.
+- `slow_indices::Union{Nothing, Vector{Int}}=nothing`: Column indices of slow-moving panel series used in BBE (2005) slow-factor rotation (defaults to non-key columns when `nothing`).
 - `n_draws::Int=5000`: Number of posterior draws (Bayesian Gibbs path).
 - `burnin::Int=1000`: Burn-in draws (Bayesian Gibbs path).
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible Bayesian Gibbs sampling.
@@ -91,6 +92,7 @@ panel_irfs = favar_panel_irf(favar, irf_result)
 function estimate_favar(X::AbstractMatrix{T}, Y_key::AbstractMatrix{T}, r::Int, p::Int;
     method::Symbol=:two_step,
     panel_varnames::Union{Nothing, Vector{String}}=nothing,
+    slow_indices::Union{Nothing, AbstractVector{Int}}=nothing,
     n_draws::Int=5000,
     burnin::Int=1000,
     seed::Union{Integer,Nothing}=nothing,
@@ -143,16 +145,61 @@ function estimate_favar(X::AbstractMatrix{T}, Y_key::AbstractMatrix{T}, r::Int, 
                                       "method" => "bayesian")))
     end
 
-    # --- Two-Step Estimation ---
+    # --- Two-Step Estimation (Bernanke, Boivin & Eliasz 2005, §III.A) ---
 
-    # Step 1: Extract factors via PCA
+    # Step 1: Extract r principal components C_hat from full panel X (standardized)
     fm = estimate_factors(X, r; standardize=true)
     F_raw = fm.factors           # T_obs x r
-    Lambda = fm.loadings         # N x r
 
-    # Step 2: Remove double-counting (slow-moving factors); B_y are the Y_key slopes per factor
-    F_tilde, B_y = _remove_double_counting(F_raw, Y_key)
-    Lambda_y = Lambda * B_y'      # N x n_key implied direct panel loadings on Y_key
+    # Step 2: BBE (2005) slow-moving purging:
+    # Extract slow-moving factors F_slow from slow_indices (default: all non-key panel columns),
+    # regress C_hat = a + F_slow * b_F + Y_key * b_Y + e, and form F_tilde = C_hat - (Y_key - Y_bar) * b_Y.
+    slow_idx = if slow_indices !== nothing
+        sidx = collect(Int, slow_indices)
+        all(i -> 1 <= i <= N, sidx) || throw(ArgumentError(
+            "slow_indices must be in [1, $N]"))
+        length(sidx) >= r || throw(ArgumentError(
+            "slow_indices must contain at least r=$r variables, got $(length(sidx))"))
+        sidx
+    else
+        setdiff(1:N, Y_key_indices)
+    end
+    F_slow = length(slow_idx) >= r ?
+        estimate_factors(@view(X[:, slow_idx]), r; standardize=true).factors : nothing
+    F_tilde, _ = _remove_double_counting(F_raw, Y_key, F_slow)
+
+    # Estimate panel measurement equation on standardized X:
+    #   X_std = c_X + F_tilde * Lambda' + (Y_key - Y_bar) * Lambda_y' + e
+    # so genuinely slow variables have Lambda_y ≈ 0 while fast variables capture direct Y_key loadings.
+    X_std = _standardize(X)
+    σ_X = max.(vec(std(X; dims=1)), T(1e-10))
+    Y_mean = mean(Y_key; dims=1)
+    Y_cent = Y_key .- Y_mean
+    W_meas = hcat(ones(T, T_obs), F_tilde, Y_cent)
+    WtW_meas_inv = Matrix{T}(robust_inv(Symmetric((W_meas' * W_meas + (W_meas' * W_meas)') / T(2)); silent=true))
+    Theta_meas = WtW_meas_inv * (W_meas' * X_std)   # (1 + r + n_key) x N
+    Lambda = Matrix{T}(permutedims(Theta_meas[2:(1 + r), :]))
+    Lambda_y = Matrix{T}(permutedims(Theta_meas[(2 + r):end, :]))
+
+    # When slow_indices were explicitly specified, impose exact BBE slow-moving restriction
+    # Lambda_y[i, :] = 0 for i ∈ slow_idx and re-estimate Lambda[i, :] on [1, F_tilde] alone.
+    if slow_indices !== nothing
+        W_slow = hcat(ones(T, T_obs), F_tilde)
+        WtW_slow_inv = Matrix{T}(robust_inv(Symmetric((W_slow' * W_slow + (W_slow' * W_slow)') / T(2)); silent=true))
+        Theta_slow = WtW_slow_inv * (W_slow' * @view(X_std[:, slow_idx]))
+        for (pos_s, col_s) in enumerate(slow_idx)
+            Lambda[col_s, :] = @view Theta_slow[2:(1 + r), pos_s]
+            Lambda_y[col_s, :] .= zero(T)
+        end
+    end
+
+    # Pin key-variable panel columns to exact identity in standardized X units
+    for (k_idx, panel_idx) in enumerate(Y_key_indices)
+        (1 <= panel_idx <= N) || continue
+        Lambda[panel_idx, :] .= zero(T)
+        Lambda_y[panel_idx, :] .= zero(T)
+        Lambda_y[panel_idx, k_idx] = one(T) / σ_X[panel_idx]
+    end
 
     # Step 3: Estimate VAR on [F_tilde, Y_key]
     Y_aug = hcat(F_tilde, Y_key)
@@ -299,28 +346,47 @@ function _find_key_indices(X::AbstractMatrix{T}, Y_key::AbstractMatrix{T}) where
 end
 
 """
-    _remove_double_counting(F_raw, Y_key) -> Matrix{T}
+    _remove_double_counting(F_raw, Y_key, F_slow=nothing) -> (F_tilde, B_y)
 
-Remove the component of F_raw that is spanned by Y_key (BBE 2005 Step 2).
-
-For each factor column, regress it on Y_key via OLS and keep the residual.
-This yields "slow-moving" factors that are orthogonal to the key variables.
+Remove the direct `Y_key` component from `F_raw` following Bernanke, Boivin & Eliasz (2005, §III.A).
+When slow-moving factors `F_slow` are supplied, estimates the multiple regression
+`F_raw = α + F_slow * B_F + Y_key * B_y + e` and returns `F_tilde = F_raw - (Y_key - Ȳ) * B_y`,
+preserving genuine endogenous co-movement `Cov(F_slow, Y_key)`. When `F_slow === nothing`, falls
+back to regressing `F_raw` on `[1, Y_key]`.
 """
-function _remove_double_counting(F_raw::Matrix{T}, Y_key::AbstractMatrix{T}) where {T}
+function _remove_double_counting(F_raw::Matrix{T}, Y_key::AbstractMatrix{T},
+                                 F_slow::Union{Nothing,AbstractMatrix{T}}=nothing) where {T}
     T_obs, r = size(F_raw)
     n_key = size(Y_key, 2)
-
-    # Design matrix: [1, Y_key]
-    Z = hcat(ones(T, T_obs), Y_key)
-    ZtZ_inv = Matrix{T}(robust_inv(Z'Z))
+    Y_mean = mean(Y_key; dims=1)
+    Y_cent = Y_key .- Y_mean
 
     F_tilde = Matrix{T}(undef, T_obs, r)
-    B_y = Matrix{T}(undef, n_key, r)          # per-factor Y_key slopes (intercept dropped)
-    for j in 1:r
-        f_j = @view F_raw[:, j]
-        beta = ZtZ_inv * (Z' * f_j)
-        F_tilde[:, j] = f_j - Z * beta
-        B_y[:, j] = beta[2:end]
+    B_y = Matrix{T}(undef, n_key, r)
+
+    if F_slow !== nothing && size(F_slow, 1) == T_obs && size(F_slow, 2) >= 1
+        r_s = size(F_slow, 2)
+        Z = hcat(ones(T, T_obs), F_slow, Y_cent)
+        ZtZ = Z' * Z
+        ZtZ_inv = Matrix{T}(robust_inv(Symmetric((ZtZ + ZtZ') / T(2)); silent=true))
+        for j in 1:r
+            f_j = @view F_raw[:, j]
+            beta = ZtZ_inv * (Z' * f_j)
+            by_j = @view beta[(2 + r_s):end]
+            B_y[:, j] = by_j
+            F_tilde[:, j] = f_j .- Y_cent * by_j
+        end
+    else
+        Z = hcat(ones(T, T_obs), Y_cent)
+        ZtZ = Z' * Z
+        ZtZ_inv = Matrix{T}(robust_inv(Symmetric((ZtZ + ZtZ') / T(2)); silent=true))
+        for j in 1:r
+            f_j = @view F_raw[:, j]
+            beta = ZtZ_inv * (Z' * f_j)
+            by_j = @view beta[2:end]
+            B_y[:, j] = by_j
+            F_tilde[:, j] = f_j .- Z * beta
+        end
     end
 
     (F_tilde, B_y)
@@ -765,6 +831,193 @@ function _favar_precision_sample(X_std::AbstractMatrix{T}, Lam_inve::Matrix{T},
 end
 
 """
+    _favar_joint_ffbs(X_obs, Lambda, sigma2_e, free_cols, Y_key, B_curr, Sigma_curr, r, p, rng) -> Matrix
+
+Exact Gaussian conditional draw `F_{1:T} | X_{1:T}, Y_{1:T}, Λ, Λ_y, σ²_e, B, Σ` for
+Bayesian FAVAR Block 3 via Chan–Jeliazkov (2009) banded precision Cholesky sampling.
+
+Includes BOTH the panel observation equations (over non-key `free_cols`) AND the full joint
+VAR(p) likelihood over `[F_t; Y_key,t]` for `t = p+1:T` — capturing `A_{FF}`, `A_{FY}`,
+`A_{YF}`, `A_{YY}`, and cross-innovation covariance `Σ_{FY}` exactly, with detailed balance
+matching Block 1's `[F_t; Y_key,t]` VAR posterior and zero explosive-draw overflow.
+"""
+function _favar_joint_ffbs(X_obs::AbstractMatrix{T}, Lambda::AbstractMatrix{T},
+                           sigma2_e::AbstractVector{T}, free_cols::Vector{Int},
+                           Y_key::AbstractMatrix{T}, B_curr::AbstractMatrix{T},
+                           Sigma_curr::AbstractMatrix{T}, r::Int, p::Int,
+                           rng::AbstractRNG) where {T<:AbstractFloat}
+    T_obs = size(X_obs, 1)
+    n_key = size(Y_key, 2)
+    n_var = r + n_key
+    N_z = T_obs * r
+    kd = (p + 1) * r - 1
+    LB = zeros(T, kd + 1, N_z)
+    rhs = zeros(T, N_z)
+
+    @inline function _add_lb!(LB::Matrix{T}, i::Int, j::Int, val::T) where {T}
+        if i >= j
+            @inbounds LB[1 + i - j, j] += val
+        end
+    end
+
+    # Weak initial-period prior on F_{1:p} (Block 1 VAR likelihood conditions on t = 1:p)
+    prior_prec = T(1e-2)
+    for t in 1:min(p, T_obs)
+        o = (t - 1) * r
+        @inbounds for i in 1:r
+            LB[1, o + i] += prior_prec
+        end
+    end
+
+    # Panel measurement likelihood over non-key columns: X_obs[t, j] = Λ_j' F_t + e_{tj}
+    n_free = length(free_cols)
+    if n_free > 0
+        Lam_f = Matrix{T}(undef, n_free, r)
+        Lam_inve = Matrix{T}(undef, n_free, r)
+        X_f = Matrix{T}(undef, T_obs, n_free)
+        @inbounds for (idx_f, j) in enumerate(free_cols)
+            inv_s2 = one(T) / max(sigma2_e[j], T(1e-12))
+            for k in 1:r
+                lk = Lambda[j, k]
+                Lam_f[idx_f, k] = lk
+                Lam_inve[idx_f, k] = lk * inv_s2
+            end
+            for t in 1:T_obs
+                X_f[t, idx_f] = X_obs[t, j]
+            end
+        end
+        M_obs = Matrix{T}(Lam_f' * Lam_inve)
+        _symmetrize!(M_obs)
+        obs_rhs = Lam_inve' * X_f'   # r × T_obs
+        for t in 1:T_obs
+            o = (t - 1) * r
+            @inbounds for j in 1:r
+                rhs[o + j] += obs_rhs[j, t]
+                for i in j:r
+                    _add_lb!(LB, o + i, o + j, M_obs[i, j])
+                end
+            end
+        end
+    end
+
+    # Joint VAR(p) likelihood for t = (p+1):T_obs:
+    #   η_t = [F_t - c_F - Σ A_{FF,l} F_{t-l} - Σ A_{FY,l} Y_{t-l};
+    #          Y_t - c_Y - Σ A_{YF,l} F_{t-l} - Σ A_{YY,l} Y_{t-l}]
+    #       = Σ_{a=0}^p C_a F_{t-a} - g_t ~ N(0, Σ_curr)
+    Sigma_sym = Matrix{T}(T(0.5) * (Sigma_curr + Sigma_curr'))
+    L_sig = safe_cholesky(Sigma_sym; silent=true)
+    Sinv = Matrix{T}(I, n_var, n_var)
+    ldiv!(L_sig, Sinv)
+    Sinv = Sinv' * Sinv
+    _symmetrize!(Sinv)
+
+    C_blocks = Vector{Matrix{T}}(undef, p + 1)
+    C0 = zeros(T, n_var, r)
+    @inbounds for i in 1:r
+        C0[i, i] = one(T)
+    end
+    C_blocks[1] = C0
+
+    AFY = Vector{Matrix{T}}(undef, p)
+    AYY = Vector{Matrix{T}}(undef, p)
+    for l in 1:p
+        r0 = 2 + (l - 1) * n_var
+        Cl = zeros(T, n_var, r)
+        # B_curr[r0:(r0+r-1), 1:n_var]' has rows [A_{FF,l}; A_{YF,l}] (n_var × r)
+        @views Cl .= -permutedims(B_curr[r0:(r0 + r - 1), 1:n_var])
+        C_blocks[l + 1] = Cl
+        AFY[l] = permutedims(Matrix{T}(B_curr[(r0 + r):(r0 + n_var - 1), 1:r]))
+        AYY[l] = permutedims(Matrix{T}(B_curr[(r0 + r):(r0 + n_var - 1), (r + 1):n_var]))
+    end
+    c_F = Vector{T}(B_curr[1, 1:r])
+    c_Y = Vector{T}(B_curr[1, (r + 1):n_var])
+
+    CtSC = [Matrix{T}(C_blocks[a]' * Sinv * C_blocks[b]) for a in 1:(p + 1), b in 1:(p + 1)]
+    CtS = [Matrix{T}(C_blocks[a]' * Sinv) for a in 1:(p + 1)]
+    g_t = Vector{T}(undef, n_var)
+    rhs_blk = Vector{T}(undef, r)
+
+    for t in (p + 1):T_obs
+        @views g_t[1:r] .= c_F
+        @views g_t[(r + 1):n_var] .= c_Y .- Y_key[t, :]
+        for l in 1:p
+            y_lag = @view Y_key[t - l, :]
+            @views mul!(g_t[1:r], AFY[l], y_lag, one(T), one(T))
+            @views mul!(g_t[(r + 1):n_var], AYY[l], y_lag, one(T), one(T))
+        end
+        for a in 0:p
+            oa = (t - a - 1) * r
+            mul!(rhs_blk, CtS[a + 1], g_t)
+            @inbounds for i in 1:r
+                rhs[oa + i] += rhs_blk[i]
+            end
+            for b in 0:p
+                ob = (t - b - 1) * r
+                Mab = CtSC[a + 1, b + 1]
+                @inbounds for j in 1:r, i in 1:r
+                    _add_lb!(LB, oa + i, ob + j, Mab[i, j])
+                end
+            end
+        end
+    end
+
+    # Lower-banded Cholesky L L' = K_prec
+    diag_floor = T(1e-12)
+    @inbounds for j in 1:N_z
+        d_jj = LB[1, j]
+        l_jj = d_jj > diag_floor ? sqrt(d_jj) : sqrt(diag_floor)
+        LB[1, j] = l_jj
+        inv_l = one(T) / l_jj
+        m = min(kd, N_z - j)
+        for d in 1:m
+            LB[1 + d, j] *= inv_l
+        end
+        for c in 1:m
+            l_kj = LB[1 + c, j]
+            k = j + c
+            for d in c:m
+                LB[1 + d - c, k] -= LB[1 + d, j] * l_kj
+            end
+        end
+    end
+
+    # Forward solve L * y = rhs
+    y = copy(rhs)
+    @inbounds for j in 1:N_z
+        yj = y[j] / LB[1, j]
+        y[j] = yj
+        m = min(kd, N_z - j)
+        for d in 1:m
+            y[j + d] -= LB[1 + d, j] * yj
+        end
+    end
+
+    # Backward solve L' * x = y + z, z ~ N(0, I) => x ~ N(K_prec⁻¹ rhs, K_prec⁻¹)
+    x = Vector{T}(undef, N_z)
+    randn!(rng, x)
+    @inbounds for i in 1:N_z
+        x[i] += y[i]
+    end
+    @inbounds for j in N_z:-1:1
+        s = x[j]
+        m = min(kd, N_z - j)
+        for d in 1:m
+            s -= LB[1 + d, j] * x[j + d]
+        end
+        x[j] = s / LB[1, j]
+    end
+
+    F_samp = Matrix{T}(undef, T_obs, r)
+    @inbounds for t in 1:T_obs
+        o = (t - 1) * r
+        for i in 1:r
+            F_samp[t, i] = x[o + i]
+        end
+    end
+    return F_samp
+end
+
+"""
     _estimate_favar_bayesian(X, Y_key, r, p, n_draws, burnin, pvn, Y_key_indices, aug_varnames) -> BayesianFAVARPosterior
 
 Bayesian FAVAR via Gibbs sampling (Bernanke, Boivin & Eliasz 2005, Section IV).
@@ -818,6 +1071,11 @@ function _estimate_favar_bayesian(X::Matrix{T}, Y_key::Matrix{T}, r::Int, p::Int
     for (i, a) in enumerate(anchor)
         anchor_pos[a] = i
     end
+    key_pos = zeros(Int, N)             # panel row -> key variable index (0 = non-key row)
+    for (k_i, idx_k) in enumerate(Y_key_indices)
+        (1 <= idx_k <= N) && (key_pos[idx_k] = k_i)
+    end
+    free_cols = [j for j in 1:N if key_pos[j] == 0]
 
     # --- Standardize the panel and the key variables ---
     # X_std feeds both the measurement equation and the idiosyncratic variances; Y_std enters
@@ -878,6 +1136,14 @@ function _estimate_favar_bayesian(X::Matrix{T}, Y_key::Matrix{T}, r::Int, p::Int
     # Impose the restrictions exactly (the solve is accurate only to rounding).
     Lambda_curr[anchor, :] = Matrix{T}(I, r, r)
     Lambda_y[anchor, :] .= zero(T)
+    for j in 1:N
+        kp = key_pos[j]
+        if kp > 0
+            Lambda_curr[j, :] .= zero(T)
+            Lambda_y[j, :] .= zero(T)
+            Lambda_y[j, kp] = one(T)
+        end
+    end
 
     # Initialize idiosyncratic variances from the normalized measurement residuals
     resid_X = X_std - F_curr * Lambda_curr' - Y_std * Lambda_y'
@@ -957,59 +1223,60 @@ function _estimate_favar_bayesian(X::Matrix{T}, Y_key::Matrix{T}, r::Int, p::Int
 
             L_WtW_inv = safe_cholesky(WtW_inv)
 
+            # Inverse-Gamma prior hyperparameters for measurement variances (BBE 2005 §IV)
+            nu0_ig = T(3)
+            s0_ig = T(0.01)
+
             for j in 1:N
+                kp = key_pos[j]
+                if kp > 0
+                    # Key-variable panel row: exact identity Λ_j = 0, Λ_{y,j} = e_k (zero leakage)
+                    Lambda_curr[j, :] .= zero(T)
+                    Lambda_y[j, :] .= zero(T)
+                    Lambda_y[j, kp] = one(T)
+                    sigma2_e[j] = T(1e-10)
+                    continue
+                end
+
                 x_j = @view X_std[:, j]
 
                 a = anchor_pos[j]
                 if a > 0
-                    # Anchored row: λ_j = e_a and λ_y,j = 0, so the residual is x_j − F[:, a].
+                    # Anchored row: λ_j = e_a and λ_y,j = 0; draw σ²_j from exact Inverse-Gamma posterior
                     resid_j = x_j - @view(F_curr[:, a])
-                    sigma2_e[j] = max(dot(resid_j, resid_j) / T(T_obs), T(1e-10))
+                    ssr_a = dot(resid_j, resid_j)
+                    alpha_a = Float64(T(0.5) * (nu0_ig + T(T_obs)))
+                    beta_a = T(0.5) * (s0_ig + ssr_a)
+                    sigma2_e[j] = clamp(beta_a / T(rand(rng, Gamma(alpha_a, 1.0))), T(1e-10), T(1e6))
                     continue
                 end
 
                 beta_hat = WtW_inv * (W_lam' * x_j)
-
-                # Update idiosyncratic variance estimate
                 resid_j = x_j - W_lam * beta_hat
-                sigma2_j = max(dot(resid_j, resid_j) / T(T_obs), T(1e-10))
+                ssr_j = dot(resid_j, resid_j)
+
+                # Draw σ²_j | X_j, F, Y_std from exact conjugate Inverse-Gamma posterior
+                df_ig = max(T(T_obs - r - n_key), one(T))
+                alpha_ig = Float64(T(0.5) * (nu0_ig + df_ig))
+                beta_ig = T(0.5) * (s0_ig + ssr_j)
+                sigma2_j = clamp(beta_ig / T(rand(rng, Gamma(alpha_ig, 1.0))), T(1e-10), T(1e6))
                 sigma2_e[j] = sigma2_j
 
-                # Draw (λ_i, λ_y,i) from posterior
+                # Draw (λ_j, λ_{y,j}) | σ²_j, X_j, F, Y_std from exact Normal conditional posterior
                 randn!(rng, z_lambda)
                 lam_j = beta_hat + sqrt(sigma2_j) * L_WtW_inv * z_lambda
                 Lambda_curr[j, :] = @view lam_j[1:r]
                 Lambda_y[j, :] = @view lam_j[(r+1):(r+n_key)]
             end
 
-            # === Block 3: Draw F | Λ, B, Σ, X_std via Carter–Kohn FFBS ===
-            # Extract from B_curr (rows: 1 = intercept, then n_var per lag; columns = equations):
-            #  - the F→F companion blocks A_lags[l][a,b] = coef of F_{t-l}[b] in equation a;
-            #  - the F←Y_key feedback blocks + the intercept, which enter the state equation as a
-            #    KNOWN deterministic drift (Y_key is observed) — omitting it would make the factor
-            #    draw inconsistent with the augmented VAR just drawn in Block 1 and bias F.
-            A_lags = Vector{Matrix{T}}(undef, p)
-            AFY = Vector{Matrix{T}}(undef, p)
-            for l in 1:p
-                r0 = 2 + (l - 1) * n_var
-                A_lags[l] = permutedims(Matrix{T}(B_curr[r0:(r0 + r - 1), 1:r]))            # r × r
-                AFY[l]    = permutedims(Matrix{T}(B_curr[(r0 + r):(r0 + n_var - 1), 1:r]))   # r × n_key
-            end
-            c_F = Vector{T}(B_curr[1, 1:r])
-            drift = Matrix{T}(undef, T_obs, r)
-            for t in 1:T_obs
-                u = copy(c_F)
-                for l in 1:p
-                    t - l >= 1 && (u .+= AFY[l] * @view(Y_key[t - l, :]))
-                end
-                drift[t, :] = u
-            end
-            Sigma_eta = Matrix{T}(Sigma_curr[1:r, 1:r])
-            Sigma_eta = T(0.5) * (Sigma_eta + Sigma_eta')
-            # Net the known Λ_y term out of the observation, leaving X_obs = Λ F_t + e_t.
+            # === Block 3: Draw F | Λ, Λ_y, σ²_e, B, Σ, X_std, Y_key via exact joint FFBS ===
+            # Net the known Λ_y term out of panel observations, leaving X_obs = Λ F_t + e_t
+            # on non-key columns, and condition jointly on BOTH X_obs and the full [F_t; Y_key,t]
+            # VAR(p) equations (including A_{YF} and cross-innovation covariance Σ_{FY}).
             mul!(X_obs, Y_std, Lambda_y')
             X_obs .= X_std .- X_obs
-            F_curr = _favar_ffbs(X_obs, Lambda_curr, A_lags, Sigma_eta, sigma2_e, r, p, drift, rng)
+            F_curr = _favar_joint_ffbs(X_obs, Lambda_curr, sigma2_e, free_cols,
+                                       Y_key, B_curr, Sigma_curr, r, p, rng)
 
             # === Store draws after burnin ===
             if iter > eff_burnin

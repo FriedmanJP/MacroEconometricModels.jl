@@ -62,8 +62,10 @@ function _pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
     # Point estimate
     irf_point = method === :oirf ? _pvar_oirf(model, H) : _pvar_girf(model, H)
 
-    # Collect bootstrap draws
+    # Collect bootstrap draws (track failed replications instead of replacing with point estimate)
+    # Vector{Bool} (not BitVector/falses) so concurrent _parallel_for writes cannot race on 64-bit chunks.
     draws = Array{T}(undef, n_boot, H + 1, m_dim, m_dim)
+    valid_mask = fill(false, n_boot)
 
     d = model.data
     dep_names = model.varnames
@@ -134,20 +136,31 @@ function _pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
                 end
 
                 irf_b = method === :oirf ? _pvar_oirf(model_b, H) : _pvar_girf(model_b, H)
-                draws[b, :, :, :] = irf_b
+                if all(isfinite, irf_b)
+                    draws[b, :, :, :] = irf_b
+                    valid_mask[b] = true
+                end
             end
         catch
-            # On failure, use point estimate (conservative)
-            draws[b, :, :, :] = irf_point
+            # Leave valid_mask[b] = false so failed replications are excluded rather than
+            # anti-conservatively collapsing CIs toward irf_point
         end
     end
 
-    # Compute quantile-based CIs
+    n_valid = count(valid_mask)
+    n_valid == 0 && throw(ConvergenceError(
+        "All $n_boot PVAR bootstrap replications failed."; iters=n_boot))
+    if n_valid < n_boot
+        @warn "_pvar_bootstrap_irf: $(n_boot - n_valid) of $n_boot bootstrap replications failed and were excluded from confidence intervals."
+    end
+    valid_draws = n_valid == n_boot ? draws : draws[valid_mask, :, :, :]
+
+    # Compute quantile-based CIs strictly over valid replications
     lower = Array{T}(undef, H + 1, m_dim, m_dim)
     upper = Array{T}(undef, H + 1, m_dim, m_dim)
 
     @inbounds for h in 1:(H+1), i in 1:m_dim, j in 1:m_dim
-        vals = sort(@view draws[:, h, i, j])
+        vals = sort(@view valid_draws[:, h, i, j])
         lower[h, i, j] = quantile(vals, alpha / 2)
         upper[h, i, j] = quantile(vals, 1 - alpha / 2)
     end
@@ -164,7 +177,7 @@ function _pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
         model.n_groups, model.n_periods, model.n_obs, model.obs_per_group,
         model.instruments, model.residuals_transformed, model.weighting_matrix,
         model.n_instruments, model.data, model.coef_vcov;
-        boot_irf=irf_point, boot_lower=lower, boot_upper=upper, boot_draws=draws,
+        boot_irf=irf_point, boot_lower=lower, boot_upper=upper, boot_draws=valid_draws,
         manifest=manifest)
-    (irf=irf_point, lower=lower, upper=upper, draws=draws, model=updated, manifest=manifest)
+    (irf=irf_point, lower=lower, upper=upper, draws=valid_draws, model=updated, manifest=manifest)
 end

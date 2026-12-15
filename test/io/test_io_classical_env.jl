@@ -7,392 +7,372 @@
 using Test, MacroEconometricModels, LinearAlgebra, Statistics
 using MacroEconometricModels: nsectors, nregions, _invdiag, _classify, _household_coeffs
 
-@testset "IO module loads" begin
-    @test isdefined(MacroEconometricModels, :IOData)
-end
+@testset "Classical IO & Environmental Accounts (6-Pillar Rigor)" begin
+    # ── Shared read-only fixtures ────────────────────────────────────────────
+    io_wiot = load_example(:wiot)
+    # Miller & Blair Table 2.3: Z=[150 500; 200 100], Y=[350; 1700],
+    # va=[300 1000; 350 400], x=[1000, 2000]
 
-@testset "IOData construction & validation" begin
-    Z = [150.0 500.0; 200.0 100.0]
-    Y = reshape([350.0, 1700.0], 2, 1)
-    va = [300.0 1000.0; 350.0 400.0]          # 2 va categories × 2 sectors
-    io = IOData(Z, Y, va; sectors=["Agriculture", "Manufacturing"],
-                fd_cats=["final_demand"], va_cats=["compensation", "other_va"])
-    @test nsectors(io) == 2
-    @test nregions(io) == 1
-    @test io.x ≈ [1000.0, 2000.0]              # x = rowsum(Z)+rowsum(Y)
-    @test _invdiag([2.0, 0.0]) == [0.5, 0.0]   # guarded reciprocal
+    # Pure vertical chain Raw -> Final (asymmetric: exposes transpose / backward bugs)
+    io_chain = IOData([0.0 500.0; 0.0 0.0],
+                      reshape([0.0, 1000.0], 2, 1),
+                      [200.0 300.0; 300.0 200.0];
+                      sectors=["Raw", "Final"], va_cats=["comp", "surplus"])
 
-    # accounting identity violation is rejected
-    @test_throws ArgumentError IOData([1.0 2.0; 3.0 4.0], reshape([1.0, 1.0], 2, 1),
-                                      reshape([0.0, 0.0], 1, 2); check=true)
+    # Small raw-material upstream supplier (x1=10 -> x2=1000, y=[0, 1000])
+    io_up = IOData([0.0 10.0; 0.0 0.0],
+                   reshape([0.0, 1000.0], 2, 1),
+                   reshape([10.0, 990.0], 1, 2);
+                   sectors=["Raw", "Final"])
 
-    # x-form constructor derives a single value-added row
-    io2 = IOData(Z, Y, [1000.0, 2000.0])
-    @test io2.x ≈ [1000.0, 2000.0]
-    @test size(io2.va) == (1, 2)
-end
+    # Single-VA-row balanced table (via x-form constructor)
+    io_1va = IOData([150.0 500.0; 200.0 100.0],
+                    reshape([350.0, 1700.0], 2, 1),
+                    [1000.0, 2000.0];
+                    sectors=["Agr", "Man"])
 
-@testset "Leontief & Ghosh on Miller & Blair 2-sector table" begin
-    Z = [150.0 500.0; 200.0 100.0]
-    Y = reshape([350.0, 1700.0], 2, 1)
-    io = IOData(Z, Y, [650.0 1400.0]; sectors=["Agr", "Man"])
+    @testset "1. IOData construction, accessors & validation" begin
+        @test isdefined(MacroEconometricModels, :IOData)
+        @test io_wiot isa IOData{Float64} && io_wiot isa AbstractMacroData
+        @test nsectors(io_wiot) == 2 && nregions(io_wiot) == 1
+        @test io_wiot.x ≈ [1000.0, 2000.0] atol=1e-12
+        @test _invdiag([2.0, 0.0]) == [0.5, 0.0]
+        @test labels(io_wiot) == io_wiot.sectors
+        @test size(io_wiot) == (2, 1)
+        @test nobs(io_wiot) == 2 && nvars(io_wiot) == 2 && varnames(io_wiot) == io_wiot.sectors
 
-    A = technical_coefficients(io)
-    @test A ≈ [0.15 0.25; 0.20 0.05]
+        # x-form constructor derives a single value-added row (or accepts explicit va)
+        @test io_1va.x ≈ [1000.0, 2000.0] && size(io_1va.va) == (1, 2)
+        io_ex = IOData(io_wiot.Z, io_wiot.Y, [1000.0, 2000.0]; va=[650.0 1400.0])
+        @test size(io_ex.va) == (1, 2)
 
-    L = leontief_inverse(io)
-    @test L ≈ [0.95 0.25; 0.20 0.85] ./ 0.7575 atol=1e-6
+        # Float32 parameterization propagation (API-05)
+        io32 = IOData(Float32.(io_wiot.Z), Float32.(io_wiot.Y), Float32.(io_wiot.va);
+                      sectors=io_wiot.sectors)
+        @test io32 isa IOData{Float32} && io32 isa AbstractMacroData
+        @test io_multipliers(io32) isa IOMultipliers{Float32}
+        @test io_multipliers(io32; closed=true) isa IOMultipliers{Float32}
 
-    m = leontief(io)
-    @test m.A ≈ A
-    @test m.L ≈ L
-
-    # Output reproduces from final demand: x = L * y
-    y = vec(sum(io.Y, dims=2))
-    @test leontief_inverse(io) * y ≈ io.x atol=1e-8
-
-    B = allocation_coefficients(io)
-    @test B ≈ Diagonal(1 ./ io.x) * Z
-    G = ghosh_inverse(io)
-    @test G ≈ inv(I - B) atol=1e-10
-    @test ghosh(io).G ≈ G
-    # Ghosh and Leontief inverses are linked: G = x̂⁻¹ L x̂
-    @test G ≈ Diagonal(1 ./ io.x) * L * Diagonal(io.x) atol=1e-8
-end
-
-@testset "Multipliers" begin
-    io = load_example(:wiot)
-    om = io_multipliers(io; kind=:output, closed=false)
-    @test om isa IOMultipliers{Float64} && om isa AbstractIOResult
-    @test om.type === :open
-    @test om.values ≈ [1.518152, 1.452145] atol=1e-5   # column sums of L
-
-    # Value-added (income) multipliers sum to 1 per sector when VA is the only
-    # primary input — a clean accounting identity.
-    vm = io_multipliers(io; kind=:income, closed=false)
-    @test vm.values ≈ [1.0, 1.0] atol=1e-8
-
-    em = io_multipliers(io; kind=:employment, closed=false)
-    @test length(em.values) == 2
-    @test em.kind == :employment
-
-    # Household-closed ≥ Open (household closure adds induced effects)
-    om2 = io_multipliers(io; kind=:output, closed=true)
-    @test om2.type === :closed
-    @test all(om2.values .>= om.values .- 1e-8)
-
-    # Float32 parameterization propagation (API-05)
-    io32 = IOData(Float32.(io.Z), Float32.(io.Y), Float32.(io.va); sectors=io.sectors)
-    @test io32 isa IOData{Float32} && io32 isa AbstractMacroData
-    @test io_multipliers(io32) isa IOMultipliers{Float32}
-end
-
-@testset "Linkages & Rasmussen" begin
-    io = load_example(:wiot)
-    lk = io_linkages(io)
-    @test length(lk.backward) == 2
-    # Rasmussen indices are normalized so their mean is ≈ 1
-    @test isapprox(mean(lk.Ui), 1.0; atol=1e-8)
-    @test isapprox(mean(lk.Uj), 1.0; atol=1e-8)
-    @test all(c -> c in (:key, :forward, :backward, :weak), lk.classification)
-    @test key_sectors(io) == lk.classification
-    @test !isdefined(MacroEconometricModels, :rasmussen)
-
-    # forward=:leontief uses row sums of L instead of Ghosh G
-    lk2 = io_linkages(io; forward=:leontief)
-    @test lk2.forward ≈ vec(sum(leontief_inverse(io), dims=2))
-end
-
-@testset "Impact scenario API" begin
-    io = load_example(:wiot)
-    L = leontief_inverse(io)
-
-    # Unit final-demand shock to Agriculture → column 1 of L.
-    r = io_impact(io, [1.0, 0.0]; kind=:output)
-    @test r isa ImpactResult{Float64} && r isa AbstractIOResult
-    @test r.by_sector ≈ L[:, 1] atol=1e-10
-    @test r.total ≈ sum(L[:, 1]) atol=1e-10
-    @test r.kind === :output
-    @test r.type === :open
-    @test isempty(r.fixed)
-
-    # Dict API by name.
-    rn = io_impact(io, Dict("Agriculture" => 1.0); kind=:output)
-    @test rn.by_sector ≈ r.by_sector atol=1e-12
-
-    # Income impact: h' Δx with h = va/x; open income multiplies to 1 on unit FD.
-    ri = io_impact(io, [1.0, 0.0]; kind=:income)
-    @test ri.total ≈ 1.0 atol=1e-8
-    @test ri.kind === :income
-
-    # Employment requires the satellite account (present on :wiot).
-    re = io_impact(io, [1.0, 0.0]; kind=:employment)
-    @test re.total > 0
-    @test re.kind === :employment
-
-    # Extension name as kind (CO2 on :wiot).
-    rc = io_impact(io, [1.0, 0.0]; kind=:CO2)
-    @test rc.total > 0
-
-    # Closed ≥ Open for output (household closure adds induced demand).
-    r2 = io_impact(io, [1.0, 0.0]; kind=:output, closed=true)
-    @test r2.total >= r.total - 1e-8
-    @test r2.type === :closed
-
-    # Mixed model: fix Manufacturing output at baseline → Agriculture-only demand
-    # shock should not change Manufacturing output.
-    x2 = io.x[2]
-    rm = io_impact(io, [10.0, 0.0]; kind=:output, fix=Dict(2 => x2))
-    @test rm.type === :mixed
-    @test rm.fixed == [2]
-    # Manufacturing impact (Δx₂) ≈ 0 under fixed x₂.
-    @test abs(rm.by_sector[2]) < 1e-8
-    # Agriculture still expands.
-    @test rm.by_sector[1] > 0
-
-    @test_throws ArgumentError io_impact(io, [1.0]; kind=:output)
-    @test_throws ArgumentError io_impact(io, [1.0, 0.0]; kind=:bogus)
-end
-
-@testset "Price model (Leontief cost-push)" begin
-    # Miller & Blair Table 2.3 (load_example :wiot):
-    #   A = [0.15 0.25; 0.20 0.05],  v = [0.65, 0.70]
-    # Base prices: p = (I − A')⁻¹ v = 1  (value table identity).
-    io = load_example(:wiot)
-    A = technical_coefficients(io)
-    v = vec(sum(io.va, dims=1)) ./ io.x
-    @test v ≈ [0.65, 0.70] atol=1e-12
-
-    # Zero shock → zero price change, base p = ones.
-    r0 = io_price_model(io)
-    @test r0.dp ≈ zeros(2) atol=1e-12
-    @test r0.p ≈ ones(2) atol=1e-12
-    @test r0.mode === :leontief
-
-    # Oracle: Δv = [0.10, 0.0]  ⇒  Δp = L' Δv
-    # L ≈ [1.2541254  0.3300330;  0.2640264  1.1221122]
-    # Δp ≈ [0.12541254, 0.03300330]
-    L = leontief_inverse(io)
-    dv = [0.10, 0.0]
-    r = io_price_model(io; dva=dv)
-    @test r.dv ≈ dv
-    @test r.dp ≈ L' * dv atol=1e-10
-    @test r.dp ≈ [0.1254125412541254, 0.033003300330033] atol=1e-8
-    @test r.p ≈ ones(2) .+ r.dp atol=1e-12
-
-    # Dict / name API for the same shock on Agriculture.
-    rn = io_price_model(io; dva=Dict("Agriculture" => 0.10))
-    @test rn.dp ≈ r.dp atol=1e-12
-
-    # Tax shock adds to dva.
-    rtax = io_price_model(io; dva=[0.05, 0.0], dtax=[0.05, 0.0])
-    @test rtax.dv ≈ [0.10, 0.0]
-    @test rtax.dp ≈ r.dp atol=1e-12
-
-    # Manufacturing VA shock: Δv = [0, 0.1] ⇒ Δp = 0.1 · L[2, :]'
-    r2 = io_price_model(io; dva=[0.0, 0.10])
-    @test r2.dp ≈ 0.10 .* vec(L[2, :]) atol=1e-10
-
-    # Ghosh dual runs and differs from Leontief under a non-symmetric A.
-    rg = io_price_model(io; dva=dv, mode=:ghosh)
-    @test rg.mode === :ghosh
-    @test length(rg.dp) == 2
-    @test !(rg.dp ≈ r.dp)
-
-    @test_throws ArgumentError io_price_model(io; mode=:foo)
-    @test_throws ArgumentError io_price_model(io; dva=[1.0])   # wrong length
-end
-
-@testset "Environmental extensions" begin
-    io = load_example(:wiot)
-    S = intensities(io, "CO2")
-    @test S ≈ [100.0/1000 300.0/2000]               # F x̂⁻¹
-    M = emission_multipliers(io, "CO2")
-    @test M ≈ S * leontief_inverse(io) atol=1e-10
-    fp = io_footprint(io, "CO2")
-    # total consumption-based footprint equals total direct emissions
-    @test sum(fp.total) ≈ sum(io.extensions["CO2"].F) atol=1e-6
-    @test sum(fp.by_sector) ≈ sum(fp.total) atol=1e-6
-
-    add_extension!(io, "water", [10.0 20.0]; stressors=["H2O"], unit=["Ml"])
-    @test haskey(io.extensions, "water")
-    @test intensities(io, "water") ≈ [10.0/1000 20.0/2000]
-
-    @test_throws ArgumentError intensities(io, "nonexistent")
-end
-
-@testset "Hypothetical extraction" begin
-    io = load_example(:wiot)
-    r = hypothetical_extraction(io, 1)
-    @test r.extracted == [1]
-    @test r.total_loss > 0
-    @test r.total_loss ≈ sum(r.sector_loss) atol=1e-8
-    @test r.mode === :complete
-    @test r.share ≈ 1.0
-    # Legacy oracle (Miller & Blair 2-sector complete extraction of Agriculture).
-    @test r.total_loss ≈ 1210.5263157894735 atol=1e-6
-    @test r.sector_loss ≈ [1000.0, 210.52631578947353] atol=1e-6
-    @test r.loss_pct_go ≈ r.total_loss / sum(io.x) atol=1e-12
-    @test r.loss_pct_gdp ≈ r.total_loss / sum(io.va) atol=1e-12
-
-    # extracting by name matches extracting by index
-    rn = hypothetical_extraction(io, "Agriculture")
-    @test rn.total_loss ≈ r.total_loss
-    # extracting multiple sectors loses at least as much as extracting one
-    rall = hypothetical_extraction(io, [1, 2])
-    @test rall.total_loss >= r.total_loss - 1e-8
-    # Full extraction of all sectors ≈ total gross output.
-    @test rall.total_loss ≈ sum(io.x) atol=1e-6
-end
-
-@testset "Extraction variants (Dietzenbacher–Lahr)" begin
-    io = load_example(:wiot)
-    rc = hypothetical_extraction(io, 1; mode=:complete)
-    rb = hypothetical_extraction(io, 1; mode=:backward)
-    rf = hypothetical_extraction(io, 1; mode=:forward)
-    rp = hypothetical_extraction(io, 1; mode=:partial, share=0.5)
-
-    # All modes report positive losses for a real sector.
-    @test rc.total_loss > 0
-    @test rb.total_loss > 0
-    @test rf.total_loss > 0
-    @test rp.total_loss > 0
-
-    # Backward / forward sever only one side → weakly smaller loss than complete.
-    @test rb.total_loss <= rc.total_loss + 1e-8
-    @test rf.total_loss <= rc.total_loss + 1e-8
-
-    # Partial share=0.5 is strictly between zero and complete.
-    @test rp.total_loss < rc.total_loss - 1e-8
-    @test rp.share ≈ 0.5
-    @test rp.mode === :partial
-
-    # share=1 under :partial equals :complete.
-    rp1 = hypothetical_extraction(io, 1; mode=:partial, share=1.0)
-    @test rp1.total_loss ≈ rc.total_loss atol=1e-8
-
-    # share=1 under :complete is the legacy path (already pinned above).
-    @test rc.mode === :complete
-
-    @test_throws ArgumentError hypothetical_extraction(io, 1; mode=:foo)
-    @test_throws ArgumentError hypothetical_extraction(io, 1; share=0.0)
-    @test_throws ArgumentError hypothetical_extraction(io, 1; share=1.5)
-end
-
-@testset "Extraction of a whole MRIO region" begin
-    # Balanced 2-region × 2-sector toy table (column orientation).
-    # Regions North, South; sectors A, B within each (block layout).
-    Z = [10.0  4.0  1.0  0.0;
-          3.0 12.0  0.0  2.0;
-          1.0  0.0  8.0  3.0;
-          0.0  2.0  2.0 10.0]
-    Y = reshape([12.0, 13.0, 11.0, 14.0], 4, 1)
-    # Column VA so x = colsum(Z)+va = rowsum(Z)+Y.
-    x_row = vec(sum(Z, dims=2)) .+ vec(sum(Y, dims=2))
-    va = reshape(x_row .- vec(sum(Z, dims=1)), 1, 4)
-    io = IOData(Z, Y, va;
-                sectors=["A", "B", "A", "B"],
-                regions=["North", "South"],
-                fd_cats=["fd"], va_cats=["va"])
-    @test length(io.x) == 4
-
-    rN = hypothetical_extraction(io, nothing; region="North")
-    @test rN.extracted == [1, 2]
-    @test rN.total_loss > 0
-
-    # Bare region name (not a sector label) also works.
-    rS = hypothetical_extraction(io, "South")
-    @test rS.extracted == [3, 4]
-end
-
-@testset "Network statistics" begin
-    io = load_example(:wiot)
-    ns = io_network_stats(io)
-
-    # Domar weights and Herfindahl.
-    λ = domar_weights(io)
-    @test ns.domar ≈ λ atol=1e-12
-    @test ns.herfindahl ≈ sum(abs2, λ) atol=1e-12
-    @test ns.herfindahl > 0
-
-    # Multipliers match Type I output multipliers; dispersion is their sd.
-    om = io_multipliers(io; kind=:output, closed=false)
-    @test ns.multipliers ≈ om.values atol=1e-10
-    @test ns.multiplier_dispersion ≈ std(om.values; corrected=true) atol=1e-12
-
-    # Downstreamness matches Type I output multipliers.
-    @test length(ns.upstreamness) == 2
-    @test ns.downstreamness ≈ ns.multipliers atol=1e-12
-
-    # APL identities: diagonal entries ≥ 1 when self-linkages exist;
-    # off-diagonals positive when L_ij > 0; H = L(L−I) recovers num.
-    L = leontief_inverse(io)
-    H = L * (L - I)
-    for i in 1:2, j in 1:2
-        denom = L[i, j] - (i == j ? 1.0 : 0.0)
-        if abs(denom) > 1e-14
-            @test ns.apl[i, j] ≈ H[i, j] / denom atol=1e-10
-            @test ns.apl[i, j] > 0
-        else
-            @test ns.apl[i, j] == 0
-        end
+        # Accounting balance & shape/label validation errors
+        @test_throws ArgumentError IOData([1.0 2.0; 3.0 4.0], reshape([1.0, 1.0], 2, 1),
+                                          reshape([0.0, 0.0], 1, 2); check=true)
+        @test_throws ArgumentError IOData([1.0 2.0 3.0; 4.0 5.0 6.0], reshape([1.0, 1.0], 2, 1),
+                                          [0.0 0.0]; check=false)
+        @test_throws ArgumentError IOData([1.0 2.0; 3.0 4.0], reshape([1.0], 1, 1),
+                                          [0.0 0.0]; check=false)
+        @test_throws ArgumentError IOData([1.0 2.0; 3.0 4.0], reshape([1.0, 1.0], 2, 1),
+                                          reshape([0.0], 1, 1); check=false)
+        @test_throws ArgumentError IOData(io_wiot.Z, io_wiot.Y, io_wiot.va; sectors=["only_one"])
+        @test_throws ArgumentError IOData(io_wiot.Z, io_wiot.Y, io_wiot.va; fd_cats=["a", "b"])
+        @test_throws ArgumentError IOData(io_wiot.Z, io_wiot.Y, io_wiot.va; va_cats=["only_one"])
     end
 
-    # Weighted degrees of A.
-    A = technical_coefficients(io)
-    @test ns.in_degree ≈ vec(sum(A, dims=2)) atol=1e-12
-    @test ns.out_degree ≈ vec(sum(A, dims=1)) atol=1e-12
+    @testset "2. Leontief & Ghosh exact algebra + scale invariance" begin
+        A = technical_coefficients(io_wiot)
+        L = leontief_inverse(io_wiot)
+        B = allocation_coefficients(io_wiot)
+        G = ghosh_inverse(io_wiot)
 
-    @test length(ns.sectors) == 2
-end
+        @test A ≈ [0.15 0.25; 0.20 0.05] atol=1e-12
+        @test L ≈ [0.95 0.25; 0.20 0.85] ./ 0.7575 atol=1e-12
+        @test leontief(io_wiot).A ≈ A && leontief(io_wiot).L ≈ L
+        @test L * vec(sum(io_wiot.Y; dims=2)) ≈ io_wiot.x atol=1e-10
 
-@testset "IO coverage — types & accessors" begin
-    io = load_example(:wiot)
-    @test labels(io) == io.sectors
-    @test size(io) == (2, 1)
-    @test io isa AbstractMacroData
-    @test nobs(io) == 2 && nvars(io) == 2 && varnames(io) == io.sectors
-    # x-form constructor with explicit va
-    io2 = IOData(io.Z, io.Y, [1000.0, 2000.0]; va=[650.0 1400.0])
-    @test size(io2.va) == (1, 2)
-    # constructor validation errors
-    @test_throws ArgumentError IOData([1.0 2.0 3.0; 4.0 5.0 6.0], reshape([1.0, 1.0], 2, 1),
-                                      [0.0 0.0]; check=false)               # Z not square
-    @test_throws ArgumentError IOData([1.0 2.0; 3.0 4.0], reshape([1.0], 1, 1),
-                                      [0.0 0.0]; check=false)               # Y rows ≠ n
-    @test_throws ArgumentError IOData([1.0 2.0; 3.0 4.0], reshape([1.0, 1.0], 2, 1),
-                                      reshape([0.0], 1, 1); check=false)    # va cols ≠ n
-end
+        @test B ≈ Diagonal(1 ./ io_wiot.x) * io_wiot.Z atol=1e-12
+        @test G ≈ inv(I - B) atol=1e-12
+        @test ghosh(io_wiot).B ≈ B && ghosh(io_wiot).G ≈ G
+        # Similarity identity: G = x̂⁻¹ L x̂ and value identity V' G = x'
+        @test G ≈ Diagonal(1 ./ io_wiot.x) * L * Diagonal(io_wiot.x) atol=1e-10
+        V = vec(sum(io_wiot.va; dims=1))
+        @test vec(V' * G) ≈ io_wiot.x atol=1e-10
 
-@testset "IO coverage — multipliers branches" begin
-    io = load_example(:wiot)
-    @test_throws ArgumentError _household_coeffs(io, :bogus)
-    @test io_multipliers(io; kind=:income, closed=true) isa IOMultipliers
-    @test io_multipliers(io; kind=:employment, closed=true) isa IOMultipliers
-    # employment multiplier without an employment extension errors
-    bare = IOData(io.Z, io.Y, io.va; sectors=io.sectors)
-    @test_throws ArgumentError io_multipliers(bare; kind=:employment)
-end
+        # Pillar 2: uniform unit rescaling (100x) leaves A, L, B, G invariant
+        io100 = IOData(100.0 .* io_wiot.Z, 100.0 .* io_wiot.Y, 100.0 .* io_wiot.va;
+                       sectors=io_wiot.sectors)
+        @test technical_coefficients(io100) ≈ A atol=1e-12
+        @test leontief_inverse(io100) ≈ L atol=1e-12
+        @test allocation_coefficients(io100) ≈ B atol=1e-12
+        @test ghosh_inverse(io100) ≈ G atol=1e-12
+    end
 
-@testset "IO coverage — linkages, sda, extraction" begin
-    io = load_example(:wiot)
-    @test _classify(1.5, 1.5) == :key
-    @test _classify(1.5, 0.5) == :backward
-    @test _classify(0.5, 1.5) == :forward
-    @test _classify(0.5, 0.5) == :weak
-    @test_throws ArgumentError io_linkages(io; forward=:bogus)
-    @test_throws ArgumentError sda(io, io; method=:bogus)
-    @test_throws ArgumentError hypothetical_extraction(io, "Nonexistent")
-    r = hypothetical_extraction(io, ["Agriculture", "Manufacturing"])
-    @test r.extracted == [1, 2]
-end
+    @testset "3. Multipliers: Type I vs Type II & 1-VA-row guard (IO-H1)" begin
+        L = leontief_inverse(io_wiot)
+        h_inc = vec(io_wiot.va[1, :]) ./ io_wiot.x       # [0.30, 0.50] labor compensation
+        s_loop = sum(io_wiot.va[1, :]) / sum(io_wiot.va) # 1300 / 2050 = 0.63414634...
 
-@testset "IO coverage — environmental branches" begin
-    io = load_example(:wiot)
-    @test_throws ArgumentError add_extension!(io, "bad", [1.0 2.0 3.0];
-                                              stressors=["s"], unit=["u"])
-    add_extension!(io, "land", [5.0 7.0]; stressors=["ha"], unit=["kha"],
-                   F_Y=reshape([1.0], 1, 1))         # F_Y non-nothing branch
-    fp = io_footprint(io, "land")
-    @test sum(fp.total) ≈ sum(io.extensions["land"].F) + sum(io.extensions["land"].F_Y) atol=1e-6
+        # Output multipliers: Type II strictly > Type I
+        om1 = io_multipliers(io_wiot; kind=:output, closed=false)
+        om2 = io_multipliers(io_wiot; kind=:output, closed=true)
+        @test om1 isa IOMultipliers{Float64} && om1 isa AbstractIOResult
+        @test om1.type === :open && om2.type === :closed
+        @test om1.values ≈ [1.5181518151815182, 1.452145214521452] atol=1e-10
+        @test all(om2.values .> om1.values .+ 1e-6)
+
+        # Income multipliers use household compensation row va[1,:], NOT total VA (≡ [1,1])
+        im1 = io_multipliers(io_wiot; kind=:income, closed=false)
+        im2 = io_multipliers(io_wiot; kind=:income, closed=true)
+        @test im1.values ≈ vec(L' * h_inc) atol=1e-12
+        @test !(im1.values ≈ [1.0, 1.0])
+        # Exact Schur-complement closed income ratio: L2[n+1, 1:n] == (1/(1-s)) * (L' h_inc)
+        @test im2.values ≈ (1 / (1 - s_loop)) .* im1.values atol=1e-10
+        @test all(im2.values .> im1.values .+ 1e-6)
+
+        # Adversarial low-labor-share table (previously gave closed 0.111 < open 1.0!)
+        io_low = IOData(zeros(2, 2), reshape([100.0, 100.0], 2, 1),
+                        [10.0 10.0; 90.0 90.0]; sectors=["S1", "S2"])
+        il1 = io_multipliers(io_low; kind=:income, closed=false)
+        il2 = io_multipliers(io_low; kind=:income, closed=true)
+        @test il1.values ≈ [0.1, 0.1] atol=1e-12
+        @test il2.values ≈ [1.0 / 9.0, 1.0 / 9.0] atol=1e-12
+        @test all(il2.values .> il1.values)
+
+        # Employment multipliers: Type II strictly > Type I
+        em1 = io_multipliers(io_wiot; kind=:employment, closed=false)
+        em2 = io_multipliers(io_wiot; kind=:employment, closed=true)
+        @test em1.kind === :employment && em2.kind === :employment
+        @test all(em2.values .> em1.values .+ 1e-6)
+
+        # Single-VA-row & zero-leakage closed Leontief must throw ArgumentError (never SingularException)
+        @test_throws ArgumentError io_multipliers(io_1va; kind=:output, closed=true)
+        @test_throws ArgumentError io_multipliers(io_1va; kind=:income, closed=true)
+        io_noleak = IOData(io_wiot.Z, io_wiot.Y, [650.0 1400.0; 0.0 0.0])
+        @test_throws ArgumentError io_multipliers(io_noleak; kind=:output, closed=true)
+
+        # Error branches
+        @test_throws ArgumentError _household_coeffs(io_wiot, :bogus)
+        bare = IOData(io_wiot.Z, io_wiot.Y, io_wiot.va; sectors=io_wiot.sectors)
+        @test_throws ArgumentError io_multipliers(bare; kind=:employment)
+    end
+
+    @testset "4. Price model: Leontief & Dietzenbacher Ghosh dual (IO-C2)" begin
+        L = leontief_inverse(io_wiot)
+        v = vec(sum(io_wiot.va; dims=1)) ./ io_wiot.x
+        @test v ≈ [0.65, 0.70] atol=1e-12
+
+        # Zero shock -> base prices p == 1 for both modes
+        for m in (:leontief, :ghosh)
+            r0 = io_price_model(io_wiot; mode=m)
+            @test r0.dp ≈ zeros(2) atol=1e-12
+            @test r0.p ≈ ones(2) atol=1e-12
+            @test r0.mode === m
+        end
+
+        # Base-price identity: L' v == x̂⁻¹ G' x̂ v == 1
+        @test io_price_model(io_wiot; dva=v, mode=:leontief).dp ≈ ones(2) atol=1e-12
+        @test io_price_model(io_wiot; dva=v, mode=:ghosh).dp ≈ ones(2) atol=1e-12
+
+        # Dietzenbacher (1997) equivalence on asymmetric :wiot
+        for dv in ([0.10, 0.0], [0.0, 0.10], [0.05, -0.03])
+            rl = io_price_model(io_wiot; dva=dv, mode=:leontief)
+            rg = io_price_model(io_wiot; dva=dv, mode=:ghosh)
+            @test rl.dp ≈ L' * dv atol=1e-12
+            @test rg.dp ≈ L' * dv atol=1e-12
+            @test rg.dp ≈ rl.dp atol=1e-12
+            @test rg.p ≈ ones(2) .+ rg.dp atol=1e-12
+        end
+
+        # Pure vertical chain Raw -> Final: forward-only pass-through, ZERO backward leak!
+        up_l = io_price_model(io_chain; dva=[0.1, 0.0], mode=:leontief)
+        up_g = io_price_model(io_chain; dva=[0.1, 0.0], mode=:ghosh)
+        @test up_l.dp ≈ [0.1, 0.05] atol=1e-12
+        @test up_g.dp ≈ [0.1, 0.05] atol=1e-12
+
+        dn_l = io_price_model(io_chain; dva=[0.0, 0.1], mode=:leontief)
+        dn_g = io_price_model(io_chain; dva=[0.0, 0.1], mode=:ghosh)
+        @test dn_l.dp ≈ [0.0, 0.1] atol=1e-12
+        @test dn_g.dp ≈ [0.0, 0.1] atol=1e-12
+
+        # Zero-output sector corner: Ghosh guard matches Leontief
+        io_z = IOData([10.0 0.0; 0.0 0.0], reshape([90.0, 0.0], 2, 1),
+                      reshape([90.0, 0.0], 1, 2); sectors=["Live", "Dead"])
+        @test io_price_model(io_z; dva=[0.1, 0.2], mode=:ghosh).dp ≈
+              io_price_model(io_z; dva=[0.1, 0.2], mode=:leontief).dp atol=1e-12
+
+        # Dict API, dtax additivity, and validation errors
+        r_ref = io_price_model(io_wiot; dva=[0.10, 0.0])
+        @test io_price_model(io_wiot; dva=Dict("Agriculture" => 0.10)).dp ≈ r_ref.dp atol=1e-12
+        rtax = io_price_model(io_wiot; dva=[0.05, 0.0], dtax=[0.05, 0.0])
+        @test rtax.dv ≈ [0.10, 0.0]
+        @test rtax.dp ≈ r_ref.dp atol=1e-12
+        @test_throws ArgumentError io_price_model(io_wiot; mode=:bogus)
+        @test_throws ArgumentError io_price_model(io_wiot; dva=[1.0])
+    end
+
+    @testset "5. Hypothetical extraction: strict :forward < :complete (IO-C1)" begin
+        rc = hypothetical_extraction(io_wiot, 1; mode=:complete)
+        rb = hypothetical_extraction(io_wiot, 1; mode=:backward)
+        rf = hypothetical_extraction(io_wiot, 1; mode=:forward)
+        rp = hypothetical_extraction(io_wiot, 1; mode=:partial, share=0.5)
+
+        # Exact closed-form oracles on Miller & Blair Table 2.3 (sector 1)
+        @test rc.total_loss ≈ 1210.5263157894738 atol=1e-8
+        @test rc.sector_loss ≈ [1000.0, 210.52631578947376] atol=1e-8
+        @test rc.loss_pct_go ≈ rc.total_loss / sum(io_wiot.x) atol=1e-12
+        @test rc.loss_pct_gdp ≈ rc.total_loss / sum(io_wiot.va) atol=1e-12
+
+        # :forward zeroes ONLY row 1 of A (leaves y[1] = 350 intact):
+        # x_red[1] = 350, x_red[2] = (1700 + 0.20*350)/0.95 = 1770/0.95
+        @test rf.sector_loss ≈ [650.0, 2000.0 - 1770.0 / 0.95] atol=1e-8
+        @test rf.total_loss ≈ 650.0 + (2000.0 - 1770.0 / 0.95) atol=1e-8
+        # :backward zeroes ONLY col 1 of A: x_red[2] = 1700/0.95, x_red[1] = 350 + 0.25*x_red[2]
+        x2_b = 1700.0 / 0.95
+        @test rb.sector_loss ≈ [1000.0 - (350.0 + 0.25 * x2_b), 2000.0 - x2_b] atol=1e-8
+
+        # Anti-smoke strict inequalities (catches :forward ≡ :complete!)
+        @test 0.0 < rb.total_loss < rc.total_loss - 100.0
+        @test 0.0 < rf.total_loss < rc.total_loss - 100.0
+        @test !(rf.sector_loss ≈ rc.sector_loss)
+        @test 0.0 < rp.total_loss < rc.total_loss - 1e-6
+        @test rp.share ≈ 0.5 && rp.mode === :partial
+
+        # Partial forward share=0.5 strictly between 0 and full forward
+        rf_half = hypothetical_extraction(io_wiot, 1; mode=:forward, share=0.5)
+        @test 0.0 < rf_half.total_loss < rf.total_loss - 1e-6
+
+        # share=1 :partial matches :complete; name & multi-sector extraction
+        @test hypothetical_extraction(io_wiot, 1; mode=:partial, share=1.0).total_loss ≈ rc.total_loss atol=1e-10
+        @test hypothetical_extraction(io_wiot, "Agriculture").total_loss ≈ rc.total_loss atol=1e-10
+        rall = hypothetical_extraction(io_wiot, ["Agriculture", "Manufacturing"])
+        @test rall.extracted == [1, 2]
+        @test rall.total_loss ≈ sum(io_wiot.x) atol=1e-8
+
+        # Whole-MRIO region extraction
+        Z4 = [10.0 4.0 1.0 0.0; 3.0 12.0 0.0 2.0; 1.0 0.0 8.0 3.0; 0.0 2.0 2.0 10.0]
+        Y4 = reshape([12.0, 13.0, 11.0, 14.0], 4, 1)
+        x4 = vec(sum(Z4; dims=2)) .+ vec(Y4)
+        io4 = IOData(Z4, Y4, reshape(x4 .- vec(sum(Z4; dims=1)), 1, 4);
+                     sectors=["A", "B", "A", "B"], regions=["North", "South"],
+                     fd_cats=["fd"], va_cats=["va"])
+        @test hypothetical_extraction(io4, nothing; region="North").extracted == [1, 2]
+        @test hypothetical_extraction(io4, "South").extracted == [3, 4]
+        @test hypothetical_extraction(io4, nothing; region="North", mode=:forward).total_loss <
+              hypothetical_extraction(io4, nothing; region="North", mode=:complete).total_loss
+
+        # Validation errors
+        @test_throws ArgumentError hypothetical_extraction(io_wiot, 1; mode=:bogus)
+        @test_throws ArgumentError hypothetical_extraction(io_wiot, 1; share=0.0)
+        @test_throws ArgumentError hypothetical_extraction(io_wiot, 1; share=1.5)
+        @test_throws ArgumentError hypothetical_extraction(io_wiot, "Nonexistent")
+        @test_throws ArgumentError hypothetical_extraction(io4, nothing; region="Mars")
+    end
+
+    @testset "6. Impact API (open, closed, mixed, VA vs income parity)" begin
+        L = leontief_inverse(io_wiot)
+        r = io_impact(io_wiot, [1.0, 0.0]; kind=:output)
+        @test r isa ImpactResult{Float64}
+        @test r.by_sector ≈ L[:, 1] atol=1e-12
+        @test r.total ≈ sum(L[:, 1]) atol=1e-12
+        @test r.type === :open && isempty(r.fixed)
+        @test io_impact(io_wiot, Dict("Agriculture" => 1.0); kind=:output).by_sector ≈ r.by_sector atol=1e-12
+
+        # :va = total value added (== 1 on unit FD); :income = row 1 labor compensation
+        @test io_impact(io_wiot, [1.0, 0.0]; kind=:va).total ≈ 1.0 atol=1e-10
+        ri_open = io_impact(io_wiot, [1.0, 0.0]; kind=:income, closed=false)
+        ri_closed = io_impact(io_wiot, [1.0, 0.0]; kind=:income, closed=true)
+        @test ri_open.total ≈ io_multipliers(io_wiot; kind=:income, closed=false).values[1] atol=1e-10
+        @test ri_closed.total ≈ io_multipliers(io_wiot; kind=:income, closed=true).values[1] atol=1e-10
+        @test ri_closed.total > ri_open.total
+
+        # Employment & satellite extension
+        re = io_impact(io_wiot, [1.0, 0.0]; kind=:employment)
+        @test re.total ≈ io_multipliers(io_wiot; kind=:employment, closed=false).values[1] atol=1e-10
+        rc = io_impact(io_wiot, [1.0, 0.0]; kind=:CO2)
+        @test rc.total ≈ emission_multipliers(io_wiot, "CO2")[1, 1] atol=1e-10
+
+        # Closed output strictly > open output; 1-VA-row closed throws ArgumentError
+        r2 = io_impact(io_wiot, [1.0, 0.0]; kind=:output, closed=true)
+        @test r2.type === :closed && r2.total > r.total + 1e-6
+        @test_throws ArgumentError io_impact(io_1va, [1.0, 0.0]; kind=:output, closed=true)
+
+        # Mixed model: fix Manufacturing output at baseline -> zero Mfg output change
+        rm = io_impact(io_wiot, [10.0, 0.0]; kind=:output, fix=Dict(2 => io_wiot.x[2]))
+        @test rm.type === :mixed && rm.fixed == [2]
+        @test abs(rm.by_sector[2]) < 1e-10
+        # Exact analytical mixed output: x1_new = (350 + 10 + 0.25*2000) / (1 - 0.15) = 860/0.85
+        @test rm.by_sector[1] ≈ (860.0 / 0.85) - 1000.0 atol=1e-10
+        # All sectors fixed returns exact x_fix - x
+        rm_all = io_impact(io_wiot, [0.0, 0.0]; fix=Dict(1 => 1010.0, 2 => 2000.0))
+        @test rm_all.by_sector ≈ [10.0, 0.0] atol=1e-12
+
+        @test_throws ArgumentError io_impact(io_wiot, [1.0]; kind=:output)
+        @test_throws ArgumentError io_impact(io_wiot, [1.0, 0.0]; kind=:bogus)
+        @test_throws ArgumentError io_impact(io_wiot, [1.0, 0.0]; fix=[1])
+    end
+
+    @testset "7. Network stats, Antràs upstreamness (IO-H6) & Linkages" begin
+        ns = io_network_stats(io_wiot)
+        L = leontief_inverse(io_wiot)
+        G = ghosh_inverse(io_wiot)
+        A = technical_coefficients(io_wiot)
+
+        @test ns.domar ≈ domar_weights(io_wiot) atol=1e-12
+        @test ns.herfindahl ≈ sum(abs2, ns.domar) atol=1e-12
+        @test ns.multipliers ≈ vec(sum(L; dims=1)) atol=1e-12
+        @test ns.multiplier_dispersion ≈ std(ns.multipliers; corrected=true) atol=1e-12
+        @test ns.downstreamness ≈ ns.multipliers atol=1e-12
+        @test ns.in_degree ≈ vec(sum(A; dims=2)) atol=1e-12
+        @test ns.out_degree ≈ vec(sum(A; dims=1)) atol=1e-12
+
+        # IO-H6: Antràs et al. (2012) upstreamness == row sums of Ghosh G (NOT L!)
+        @test ns.upstreamness ≈ vec(sum(G; dims=2)) atol=1e-12
+        @test !(ns.upstreamness ≈ vec(sum(L; dims=2)))
+        # Exact oracle on raw-material supplier (x1=10 -> x2=1000): U == [2.0, 1.0]
+        @test io_network_stats(io_up).upstreamness ≈ [2.0, 1.0] atol=1e-12
+        # Scale invariance across upstream size α ∈ {10, 500}
+        @test io_network_stats(io_chain).upstreamness ≈ [2.0, 1.0] atol=1e-12
+
+        # APL exact formula & zero-linkage branch
+        H = L * (L - I)
+        for i in 1:2, j in 1:2
+            denom = L[i, j] - (i == j ? 1.0 : 0.0)
+            @test ns.apl[i, j] ≈ (abs(denom) > 1e-14 ? H[i, j] / denom : 0.0) atol=1e-10
+        end
+        ns_chain = io_network_stats(io_chain)
+        @test ns_chain.apl[2, 1] == 0.0
+        @test ns_chain.apl[1, 2] ≈ 1.0 atol=1e-12
+
+        # Linkages & key_sectors(; forward=...)
+        lk_g = io_linkages(io_wiot; forward=:ghosh)
+        lk_l = io_linkages(io_wiot; forward=:leontief)
+        @test isapprox(mean(lk_g.Ui), 1.0; atol=1e-12)
+        @test isapprox(mean(lk_g.Uj), 1.0; atol=1e-12)
+        @test lk_g.forward ≈ ns.upstreamness atol=1e-12
+        @test lk_l.forward ≈ vec(sum(L; dims=2)) atol=1e-12
+        @test !(lk_g.forward ≈ lk_l.forward)
+        @test key_sectors(io_wiot) == lk_g.classification
+        @test key_sectors(io_wiot; forward=:leontief) == lk_l.classification
+        @test _classify(1.5, 1.5) == :key && _classify(1.5, 0.5) == :backward
+        @test _classify(0.5, 1.5) == :forward && _classify(0.5, 0.5) == :weak
+        @test_throws ArgumentError io_linkages(io_wiot; forward=:bogus)
+    end
+
+    @testset "8. Environmental extensions & F_Y dimension validation (M-8)" begin
+        io_e = IOData(copy(io_wiot.Z), copy(io_wiot.Y), copy(io_wiot.va); sectors=io_wiot.sectors)
+        add_extension!(io_e, "CO2", [100.0 300.0]; stressors="CO2", unit="kt")
+        S = intensities(io_e, "CO2")
+        @test S ≈ [0.10 0.15] atol=1e-12
+        M = emission_multipliers(io_e, "CO2")
+        @test M ≈ S * leontief_inverse(io_e) atol=1e-12
+        fp = io_footprint(io_e, "CO2")
+        @test sum(fp.total) ≈ 400.0 atol=1e-10
+        @test sum(fp.by_sector) ≈ sum(fp.total) atol=1e-10
+
+        # Nonzero F_Y conservation
+        add_extension!(io_e, "land", [5.0 7.0]; stressors=["ha"], unit=["kha"],
+                       F_Y=reshape([1.5], 1, 1))
+        fpl = io_footprint(io_e, "land")
+        @test sum(fpl.total) ≈ 12.0 + 1.5 atol=1e-10
+
+        # M-8: dimension & metadata validation errors
+        @test_throws ArgumentError add_extension!(io_e, "bad_fy", [1.0 2.0];
+                                                  stressors="s", unit="u", F_Y=[1.0 2.0 3.0])
+        @test_throws ArgumentError add_extension!(io_e, "bad_f", [1.0 2.0 3.0];
+                                                  stressors=["s"], unit=["u"])
+        @test_throws ArgumentError add_extension!(io_e, "bad_s", [1.0 2.0; 3.0 4.0];
+                                                  stressors="only_one", unit="u")
+        @test_throws ArgumentError add_extension!(io_e, "bad_u", [1.0 2.0; 3.0 4.0];
+                                                  stressors=["s1", "s2"], unit=["u1"])
+        @test_throws ArgumentError intensities(io_e, "nonexistent")
+        @test_throws ArgumentError io_footprint(io_e, "CO2"; by=:bogus)
+    end
 end

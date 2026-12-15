@@ -97,6 +97,7 @@ _gk_is_linear_ineq(::A0SignRestriction) = true
 _gk_is_linear_ineq(::AplusSignRestriction) = true
 _gk_is_linear_ineq(::CumulativeRestriction) = true
 _gk_is_linear_ineq(::MagnitudeBound) = true
+_gk_is_linear_ineq(::NarrativeShockRestriction) = true
 _gk_is_linear_ineq(::AbstractSVARRestriction) = false
 
 function _gk_linear_in_Q(restrictions::SVARRestrictions)
@@ -246,6 +247,14 @@ function _n2_identified_set_bounds(model::VARModel{T}, restrictions::SVARRestric
                  any(s -> s isa Union{A0SignRestriction, AplusSignRestriction}, restrictions.signs)
     LinvT = needs_Linv ? Matrix{T}(L' \ I(n)) : nothing
 
+    has_narrative = _has_narrative(restrictions)
+    U_white = if has_narrative
+        _validate_narrative_sample(restrictions, size(model.U, 1))
+        Matrix{T}((L \ model.U')')
+    else
+        nothing
+    end
+
     forms = Tuple{Int,T,T,Bool,T,T}[]
     for zr in restrictions.zeros
         shock, m, eq, (lb, ub) = _n2_row(zr, Phi, L, model.B, C1, LinvT, n)
@@ -253,9 +262,18 @@ function _n2_identified_set_bounds(model::VARModel{T}, restrictions::SVARRestric
         push!(forms, (shock, a, b, eq, lb, ub))
     end
     for sr in restrictions.signs
-        shock, m, eq, (lb, ub) = _n2_row(sr, Phi, L, model.B, C1, LinvT, n)
-        a, b = _n2_ab(shock, m)
-        push!(forms, (shock, a, b, eq, lb, ub))
+        if sr isa NarrativeShockRestriction
+            lb, ub = _gk_sign_lbub(sr.sign, T)
+            for d in sr.dates
+                m = Vector{T}(@view U_white[d, :])
+                a, b = _n2_ab(sr.shock, m)
+                push!(forms, (sr.shock, a, b, false, lb, ub))
+            end
+        else
+            shock, m, eq, (lb, ub) = _n2_row(sr, Phi, L, model.B, C1, LinvT, n)
+            a, b = _n2_ab(shock, m)
+            push!(forms, (shock, a, b, eq, lb, ub))
+        end
     end
 
     ML = [Phi[h] * L for h in 1:horizon]
@@ -509,7 +527,7 @@ function _normalize_sphere_blocks(z::AbstractVector{T}, dims::Vector{Int}) where
     w
 end
 
-# Continuous IRF slacks g(Q) ≤ 0 for NLopt (signed distance to the restriction).
+# Continuous IRF / narrative slacks g(Q) ≤ 0 for NLopt (signed distance to the restriction).
 _gk_n_ineq(::SignRestriction) = 1
 _gk_n_ineq(::A0SignRestriction) = 1
 _gk_n_ineq(::AplusSignRestriction) = 1
@@ -517,45 +535,79 @@ _gk_n_ineq(::CumulativeRestriction) = 1
 _gk_n_ineq(::MagnitudeBound) = 2
 _gk_n_ineq(::ElasticityBound) = 2
 _gk_n_ineq(::FEVDShareRestriction) = 2
+_gk_n_ineq(sr::NarrativeShockRestriction) = length(sr.dates)
+_gk_n_ineq(::NarrativeContributionRestriction) = 1
 _gk_n_ineq(::AbstractSVARRestriction) = 0
 
 _gk_sign_slack(val::Float64, sign::Int) = sign > 0 ? -val : val
 
-function _gk_ineq_slack(sr::SignRestriction, k::Int, irf, A0, Aplus, fevd)
+function _gk_ineq_slack(sr::SignRestriction, k::Int, irf, A0, Aplus, fevd, shocks=nothing)
     _gk_sign_slack(Float64(irf[sr.horizon + 1, sr.variable, sr.shock]), sr.sign)
 end
-function _gk_ineq_slack(sr::A0SignRestriction, k::Int, irf, A0, Aplus, fevd)
+function _gk_ineq_slack(sr::A0SignRestriction, k::Int, irf, A0, Aplus, fevd, shocks=nothing)
     A0 === nothing && return 1.0
     _gk_sign_slack(Float64(A0[sr.variable, sr.shock]), sr.sign)
 end
-function _gk_ineq_slack(sr::AplusSignRestriction, k::Int, irf, A0, Aplus, fevd)
+function _gk_ineq_slack(sr::AplusSignRestriction, k::Int, irf, A0, Aplus, fevd, shocks=nothing)
     Aplus === nothing && return 1.0
     _gk_sign_slack(Float64(Aplus[_aplus_row(sr, size(Aplus, 2)), sr.shock]), sr.sign)
 end
-function _gk_ineq_slack(sr::CumulativeRestriction, k::Int, irf, A0, Aplus, fevd)
+function _gk_ineq_slack(sr::CumulativeRestriction, k::Int, irf, A0, Aplus, fevd, shocks=nothing)
     s = 0.0
     @inbounds for h in sr.horizons
         s += Float64(irf[h + 1, sr.variable, sr.shock])
     end
     _gk_sign_slack(s, sr.sign)
 end
-function _gk_ineq_slack(sr::MagnitudeBound, k::Int, irf, A0, Aplus, fevd)
+function _gk_ineq_slack(sr::MagnitudeBound, k::Int, irf, A0, Aplus, fevd, shocks=nothing)
     val = Float64(irf[sr.horizon + 1, sr.variable, sr.shock])
     k == 1 ? Float64(sr.lower) - val : val - Float64(sr.upper)
 end
-function _gk_ineq_slack(sr::ElasticityBound, k::Int, irf, A0, Aplus, fevd)
+function _gk_ineq_slack(sr::ElasticityBound, k::Int, irf, A0, Aplus, fevd, shocks=nothing)
     num = Float64(irf[sr.horizon + 1, sr.numerator_var, sr.shock])
     den = Float64(irf[sr.horizon + 1, sr.denominator_var, sr.shock])
     abs(den) <= eps(Float64) && return 1.0
     e = num / den
     k == 1 ? Float64(sr.lower) - e : e - Float64(sr.upper)
 end
-function _gk_ineq_slack(sr::FEVDShareRestriction, k::Int, irf, A0, Aplus, fevd)
+function _gk_ineq_slack(sr::FEVDShareRestriction, k::Int, irf, A0, Aplus, fevd, shocks=nothing)
     fevd === nothing && return 1.0
     share = Float64(fevd[sr.variable, sr.shock, sr.horizon + 1])
     k == 1 ? Float64(sr.lower) - share : share - Float64(sr.upper)
 end
-_gk_ineq_slack(::AbstractSVARRestriction, k::Int, irf, A0, Aplus, fevd) = 1.0
+function _gk_ineq_slack(sr::NarrativeShockRestriction, k::Int, irf, A0, Aplus, fevd, shocks=nothing)
+    shocks === nothing && return 1.0
+    _gk_sign_slack(Float64(shocks[sr.dates[k], sr.shock]), sr.sign)
+end
+function _gk_ineq_slack(sr::NarrativeContributionRestriction, k::Int, irf, A0, Aplus, fevd, shocks=nothing)
+    shocks === nothing && return 1.0
+    H = _narrative_window_contributions(irf, shocks, sr.variable, sr.window)
+    H === nothing && return 1.0
+    abs_j = abs(Float64(H[sr.shock]))
+    if sr.kind === :overwhelming
+        others = 0.0
+        @inbounds for j in eachindex(H)
+            j == sr.shock && continue
+            others += abs(Float64(H[j]))
+        end
+        return others - abs_j
+    elseif sr.kind === :least_important
+        min_other = Inf
+        @inbounds for j in eachindex(H)
+            j == sr.shock && continue
+            min_other = min(min_other, abs(Float64(H[j])))
+        end
+        return abs_j - min_other
+    else
+        max_other = -Inf
+        @inbounds for j in eachindex(H)
+            j == sr.shock && continue
+            max_other = max(max_other, abs(Float64(H[j])))
+        end
+        return max_other - abs_j
+    end
+end
+_gk_ineq_slack(::AbstractSVARRestriction, k::Int, irf, A0, Aplus, fevd, shocks=nothing) = 1.0
 
 function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRestrictions,
                                       horizon::Int; rng::AbstractRNG, n_starts::Int,
@@ -567,6 +619,13 @@ function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
     L = safe_cholesky(model.Sigma)
     C1 = any(z -> z isa LongRunZeroRestriction, restrictions.zeros) ?
          _C1_from_B(model.B, n, model.p) : nothing
+    has_narrative = _has_narrative(restrictions)
+    U_white = if has_narrative
+        _validate_narrative_sample(restrictions, size(model.U, 1))
+        Matrix{T}((L \ model.U')')
+    else
+        nothing
+    end
 
     # Haar envelope first (same generator as :draws) so :optimize is an expansion
     # of the same-seed draw envelope. `_AriasSVARSetup` consumes RNG for W and
@@ -613,8 +672,7 @@ function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
     end
     isempty(z0_pool) && return (lower, upper)
 
-    ineq_rest = AbstractSVARRestriction[sr for sr in restrictions.signs
-                                        if !_is_narrative(sr) && _gk_n_ineq(sr) > 0]
+    ineq_rest = AbstractSVARRestriction[sr for sr in restrictions.signs if _gk_n_ineq(sr) > 0]
 
     n_solves = 0
     n_nonconv = 0
@@ -626,7 +684,8 @@ function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
                      last_irf = Ref{Any}(nothing),
                      last_A0 = Ref{Any}(nothing),
                      last_Aplus = Ref{Any}(nothing),
-                     last_fevd = Ref{Any}(nothing)
+                     last_fevd = Ref{Any}(nothing),
+                     last_shocks = Ref{Any}(nothing)
             function (z)
                 same = length(last_z) == length(z)
                 if same
@@ -634,12 +693,12 @@ function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
                         z[t] == last_z[t] || (same = false; break)
                     end
                 end
-                same && return (last_irf[], last_A0[], last_Aplus[], last_fevd[])
+                same && return (last_irf[], last_A0[], last_Aplus[], last_fevd[], last_shocks[])
                 copyto!(last_z, z)
                 Q = Q_from_z(z)
                 if Q === nothing
-                    last_irf[] = last_A0[] = last_Aplus[] = last_fevd[] = nothing
-                    return (nothing, nothing, nothing, nothing)
+                    last_irf[] = last_A0[] = last_Aplus[] = last_fevd[] = last_shocks[] = nothing
+                    return (nothing, nothing, nothing, nothing, nothing)
                 end
                 # Continuous objective: IRF at Q even if signs are slightly violated;
                 # inequality slacks restore feasibility.
@@ -651,11 +710,12 @@ function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
                     last_A0[] = last_Aplus[] = nothing
                 end
                 last_fevd[] = has_fevd ? _compute_fevd(irf, n, size(irf, 1))[2] : nothing
-                (last_irf[], last_A0[], last_Aplus[], last_fevd[])
+                last_shocks[] = has_narrative ? (U_white * Q) : nothing
+                (last_irf[], last_A0[], last_Aplus[], last_fevd[], last_shocks[])
             end
         end
         NLopt.min_objective!(opt, (z, g) -> begin
-            irf, _, _, _ = packed(z)
+            irf, _, _, _, _ = packed(z)
             irf === nothing && return 1e20
             Float64(sense * irf[h, i, j])
         end)
@@ -664,9 +724,9 @@ function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
             for k in 1:nsl
                 let sr = sr, k = k
                     NLopt.inequality_constraint!(opt, (z, g) -> begin
-                        irf, A0, Aplus, fevd = packed(z)
+                        irf, A0, Aplus, fevd, shocks = packed(z)
                         irf === nothing && return 1.0
-                        _gk_ineq_slack(sr, k, irf, A0, Aplus, fevd)
+                        _gk_ineq_slack(sr, k, irf, A0, Aplus, fevd, shocks)
                     end, 1e-8)
                 end
             end
@@ -682,12 +742,12 @@ function _nlopt_identified_set_bounds(model::VARModel{T}, restrictions::SVARRest
                     n_nonconv += 1
                     last_bad_ret = ret
                 end
-                irf, A0, Aplus, fevd = packed(zopt)
+                irf, A0, Aplus, fevd, shocks = packed(zopt)
                 irf === nothing && continue
                 feasible = true
                 for sr in ineq_rest
                     for k in 1:_gk_n_ineq(sr)
-                        if _gk_ineq_slack(sr, k, irf, A0, Aplus, fevd) > 1e-6
+                        if _gk_ineq_slack(sr, k, irf, A0, Aplus, fevd, shocks) > 1e-6
                             feasible = false
                             break
                         end
@@ -755,20 +815,17 @@ end
 
 function _gk_informativeness(single_lo::Array{T,3}, single_hi::Array{T,3},
                              rob_lo::Array{T,3}, rob_hi::Array{T,3}) where {T<:AbstractFloat}
-    num = zero(T)
-    den = zero(T)
+    acc = zero(T)
     n_used = 0
     @inbounds for i in eachindex(single_lo)
         w_r = rob_hi[i] - rob_lo[i]
         w_s = single_hi[i] - single_lo[i]
         (isfinite(w_r) && isfinite(w_s) && w_r > 100 * eps(T)) || continue
-        num += w_s
-        den += w_r
+        acc += clamp(one(T) - w_s / w_r, zero(T), one(T))
         n_used += 1
     end
     n_used == 0 && return zero(T)
-    κ = one(T) - num / den
-    clamp(κ, zero(T), one(T))
+    clamp(acc / T(n_used), zero(T), one(T))
 end
 
 """
@@ -777,7 +834,7 @@ end
                           solver::Symbol=:optimize, n_draws::Int=200, n_rotations::Int=100,
                           rng::AbstractRNG=Random.default_rng(),
                           seed::Union{Integer,Nothing}=nothing,
-                          data=nothing) -> RobustBayesSVARResult
+                          data=nothing) -> RobustBayesResult
 
 Giacomini–Kitagawa (2021) robust Bayes for a set-identified SVAR.
 

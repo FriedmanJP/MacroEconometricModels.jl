@@ -24,10 +24,41 @@ end
     model = estimate_var(Y, 2)
     n = 3
 
+    # Shared base identification fixtures on `model` (reused across sub-testsets)
+    res_fastica_shared = _suppress_warnings() do
+        identify_fastica(model; approach=:deflation)
+    end
+    res_t_shared = _suppress_warnings() do
+        identify_student_t(model; n_starts=2, seed=42)
+    end
+    res_mix_shared = _suppress_warnings() do
+        identify_mixture_normal(model; n_starts=2, seed=42)
+    end
+    res_pml_shared = _suppress_warnings() do
+        identify_pml(model; n_starts=2, seed=42)
+    end
+    res_sn_shared = _suppress_warnings() do
+        identify_skew_normal(model; n_starts=2, seed=42)
+    end
+    res_ms_shared = _suppress_warnings() do
+        identify_markov_switching(model; n_regimes=2, n_starts=2, rng=Xoshiro(101))
+    end
+    res_garch_shared = _suppress_warnings() do
+        identify_garch(model; max_iter=100)
+    end
+    s_shared = randn(Xoshiro(99), n_obs)
+    res_st_shared = _suppress_warnings() do
+        identify_smooth_transition(model, s_shared)
+    end
+    regime_shared = vcat(fill(1, 150), fill(2, 150))
+    res_ev_shared = _suppress_warnings() do
+        identify_external_volatility(model, regime_shared)
+    end
+
     @testset "ICA-based Identification" begin
         _suppress_warnings() do
             @testset "FastICA deflation" begin
-                result = identify_fastica(model; approach=:deflation)
+                result = res_fastica_shared
                 @test result isa ICASVARResult{Float64}
                 @test result.method == :fastica
                 @test size(result.B0) == (n, n)
@@ -94,7 +125,7 @@ end
     @testset "Non-Gaussian ML Identification" begin
         _suppress_warnings() do
             @testset "Student-t" begin
-                result = identify_student_t(model)
+                result = res_t_shared
                 @test result isa NonGaussianMLResult{Float64}
                 @test result.distribution == :student_t
                 @test size(result.B0) == (n, n)
@@ -114,7 +145,7 @@ end
             end
 
             @testset "Mixture normal" begin
-                result = identify_mixture_normal(model)
+                result = res_mix_shared
                 @test result isa NonGaussianMLResult{Float64}
                 @test result.distribution == :mixture_normal
                 @test norm(result.Q' * result.Q - I) < 1e-6
@@ -128,7 +159,7 @@ end
             end
 
             @testset "Mixture normal (asymmetric)" begin
-                r_asym = identify_mixture_normal(model; asymmetric=true, seed=42)
+                r_asym = identify_mixture_normal(model; asymmetric=true, n_starts=2, seed=42)
                 @test r_asym isa NonGaussianMLResult{Float64}
                 @test r_asym.distribution == :mixture_normal_asym
                 @test norm(r_asym.Q' * r_asym.Q - I) < 1e-6
@@ -147,7 +178,7 @@ end
                     @test p_m[j] * (mu1[j]^2 + s1[j]^2) + (1.0 - p_m[j]) * (mu2[j]^2 + s2[j]^2) ≈ 1.0 atol = 1e-12
                 end
 
-                r_asym2 = identify_mixture_normal(model; asymmetric=true, seed=42)
+                r_asym2 = identify_mixture_normal(model; asymmetric=true, n_starts=2, seed=42)
                 @test r_asym.B0 ≈ r_asym2.B0
                 @test r_asym.loglik ≈ r_asym2.loglik
 
@@ -163,7 +194,7 @@ end
             end
 
             @testset "PML" begin
-                result = identify_pml(model)
+                result = res_pml_shared
                 @test result isa NonGaussianMLResult{Float64}
                 @test result.distribution == :pml
                 @test haskey(result.dist_params, :kappa)
@@ -171,7 +202,7 @@ end
             end
 
             @testset "Skew normal" begin
-                result = identify_skew_normal(model)
+                result = res_sn_shared
                 @test result isa NonGaussianMLResult{Float64}
                 @test result.distribution == :skew_normal
                 @test haskey(result.dist_params, :alpha)
@@ -180,23 +211,23 @@ end
 
             @testset "Unified dispatcher" begin
                 for dist in [:student_t, :mixture_normal, :mixture_normal_asym, :pml, :skew_normal]
-                    result = identify_nongaussian_ml(model; distribution=dist, seed=42)
+                    result = identify_nongaussian_ml(model; distribution=dist, n_starts=1, max_iter=80, seed=42)
                     @test result isa NonGaussianMLResult{Float64}
                     @test result.distribution == dist
                 end
                 r_disp = identify_nongaussian_ml(model; distribution=:mixture_normal,
-                                                 asymmetric=true, seed=42)
+                                                 asymmetric=true, n_starts=1, max_iter=80, seed=42)
                 @test r_disp.distribution == :mixture_normal_asym
 
                 for vt in (:auto, :hessian, :sandwich, :opg)
-                    rv = identify_pml(model; cov_type=vt, n_starts=2, seed=42)
+                    rv = identify_pml(model; cov_type=vt, n_starts=1, max_iter=80, seed=42)
                     @test all(isfinite, rv.se)
                     expected_vt = vt === :auto ? :sandwich : vt
                     @test rv.dist_params[:vcov_type] == expected_vt
                 end
-                @test identify_student_t(model; n_starts=2, seed=42).dist_params[:vcov_type] == :hessian
-                @test identify_skew_normal(model; n_starts=2, seed=42).dist_params[:vcov_type] == :hessian
-                @test identify_mixture_normal(model; n_starts=2, seed=42).dist_params[:vcov_type] == :sandwich
+                @test res_t_shared.dist_params[:vcov_type] == :hessian
+                @test res_sn_shared.dist_params[:vcov_type] == :hessian
+                @test res_mix_shared.dist_params[:vcov_type] == :sandwich
                 @test_throws ArgumentError identify_student_t(model; cov_type=:bogus)
                 @test_throws ArgumentError identify_student_t(model; n_starts=0)
             end
@@ -206,7 +237,7 @@ end
     @testset "Heteroskedasticity Identification" begin
         _suppress_warnings() do
             @testset "Markov-switching" begin
-                result = identify_markov_switching(model; n_regimes=2)
+                result = res_ms_shared
                 @test result isa MarkovSwitchingSVARResult{Float64}
                 @test size(result.B0) == (n, n)
                 @test size(result.Q) == (n, n)
@@ -230,7 +261,7 @@ end
             end
 
             @testset "GARCH" begin
-                result = identify_garch(model)
+                result = res_garch_shared
                 @test result isa GARCHSVARResult{Float64}
                 @test size(result.B0) == (n, n)
                 @test size(result.garch_params) == (n, 3)
@@ -255,9 +286,7 @@ end
             end
 
             @testset "Smooth transition" begin
-                rng = Xoshiro(99)
-                s = randn(rng, n_obs)
-                result = identify_smooth_transition(model, s)
+                result = res_st_shared
                 @test result isa SmoothTransitionSVARResult{Float64}
                 @test size(result.B0) == (n, n)
                 @test length(result.Sigma_regimes) == 2
@@ -276,8 +305,7 @@ end
             end
 
             @testset "External volatility" begin
-                regime = vcat(fill(1, 150), fill(2, 150))
-                result = identify_external_volatility(model, regime)
+                result = res_ev_shared
                 @test result isa ExternalVolatilitySVARResult{Float64}
                 @test size(result.B0) == (n, n)
                 @test length(result.Sigma_regimes) == 2
@@ -325,18 +353,12 @@ end
             @test AbstractNormalityTest <: StatsAPI.HypothesisTest
             @test AbstractNonGaussianSVAR isa DataType
 
-            ica = identify_fastica(model)
-            @test ica isa AbstractNonGaussianSVAR
-            ml = identify_student_t(model)
-            @test ml isa AbstractNonGaussianSVAR
-            ms = identify_markov_switching(model)
-            @test ms isa AbstractNonGaussianSVAR
-            garch = identify_garch(model)
-            @test garch isa AbstractNonGaussianSVAR
-            st = identify_smooth_transition(model, randn(rng, n_obs))
-            @test st isa AbstractNonGaussianSVAR
-            ev = identify_external_volatility(model, vcat(fill(1, 150), fill(2, 150)))
-            @test ev isa AbstractNonGaussianSVAR
+            @test res_fastica_shared isa AbstractNonGaussianSVAR
+            @test res_t_shared isa AbstractNonGaussianSVAR
+            @test res_ms_shared isa AbstractNonGaussianSVAR
+            @test res_garch_shared isa AbstractNonGaussianSVAR
+            @test res_st_shared isa AbstractNonGaussianSVAR
+            @test res_ev_shared isa AbstractNonGaussianSVAR
         end
     end
 
@@ -404,8 +426,11 @@ end
             @test length(result.Sigma_regimes) == 3
             @test length(result.Lambda) == 3
 
-            regime_small = vcat(fill(1, 148), fill(2, 148), fill(3, 4))
+            regime_small = vcat(fill(1, 149), fill(2, 149), fill(3, 2))
             @test_throws ArgumentError identify_external_volatility(model, regime_small; regimes=3)
+            # M-6: invalid regime label outside 1:K throws ArgumentError
+            regime_bad = vcat(fill(1, 150), fill(2, 149), [9])
+            @test_throws ArgumentError identify_external_volatility(model, regime_bad; regimes=2)
         end
     end
 
@@ -587,12 +612,15 @@ end
 
             for fn in (identify_fastica, identify_jade, identify_sobi,
                        identify_dcov, identify_hsic, identify_cvm)
-                ri = fn === identify_cvm ? fn(mt; seed=907808) : fn(mt)
+                ri = fn === identify_cvm ? fn(mt; seed=907808) :
+                     (fn === identify_fastica || fn === identify_hsic) ? fn(mt; seed=907808) : fn(mt)
                 @test size(ri.vcov) == (4, 4)
                 @test size(ri.se) == (2, 2)
                 @test all(isfinite, ri.vcov)
                 @test isposdef(Symmetric(ri.vcov))
                 @test all(isfinite, ri.se) && all(>=(0.0), ri.se)
+                # MV3-H2: W * B0 == I to machine precision for all 6 ICA methods
+                @test norm(ri.W * ri.B0 - I(2)) < 1e-12
                 @test StatsAPI.vcov(ri) === ri.vcov
                 @test isapprox(StatsAPI.stderror(ri), vec(ri.se); atol=1e-12)
 
@@ -604,7 +632,41 @@ end
 
                 rl = label_shocks(ri; by=:reference, B_ref=[0.0 1.0; -1.0 0.0], shock_names=["A", "B"])
                 @test size(rl.vcov) == (4, 4) && size(rl.se) == (2, 2)
+                @test norm(rl.W * rl.B0 - I(2)) < 1e-12
                 @test isapprox(sqrt.(diag(rl.vcov)), vec(rl.se); atol=1e-10)
+            end
+
+            # MV3-H1: ICA SEs are strictly 1-homogeneous under Y -> 100Y
+            mt_100 = estimate_var(100.0 .* mt.Y, 1)
+            r_j1 = identify_jade(mt)
+            r_j100 = identify_jade(mt_100)
+            @test isapprox(r_j100.B0, 100.0 .* r_j1.B0; rtol=1e-6)
+            @test isapprox(r_j100.se, 100.0 .* r_j1.se; rtol=1e-5)
+
+            # M-1, M-2, M-3: enum & lag validation
+            @test_throws ArgumentError identify_fastica(mt; approach=:bogus)
+            @test_throws ArgumentError identify_fastica(mt; max_iter=0)
+            @test_throws ArgumentError identify_hsic(mt; kernel=:bogus)
+            @test_throws ArgumentError identify_hsic(mt; sigma=-1.0)
+            r_lap = identify_hsic(mt; kernel=:laplace, max_iter=40, seed=907812)
+            @test r_lap isa ICASVARResult{Float64}
+            @test norm(r_lap.W * r_lap.B0 - I(2)) < 1e-12
+            @test_throws ArgumentError identify_sobi(mt; lags=Int[])
+            @test_throws ArgumentError identify_sobi(mt; lags=[0, 1])
+
+            # MV3-C1: standardized skew-normal ML recovers nonzero α and B0 on Exponential(1) - 1 shocks
+            let rng = Xoshiro(907813)
+                B_sk = [1.0 0.4; -0.3 1.0]
+                E_exp = rand(rng, Exponential(1.0), 800, 2) .- 1.0
+                Y_exp = zeros(800, 2)
+                u_exp = E_exp * B_sk'
+                for t in 2:800
+                    Y_exp[t, :] = 0.3 .* Y_exp[t - 1, :] .+ u_exp[t, :]
+                end
+                m_exp = estimate_var(Y_exp, 1)
+                r_sn = identify_skew_normal(m_exp; n_starts=3, seed=907814)
+                @test all(abs.(r_sn.dist_params[:alpha]) .> 1.0)
+                @test MacroEconometricModels._procrustes_distance(r_sn.B0, B_sk) < 0.25
             end
 
             m_f32 = VARModel(Float32.(mt.Y), mt.p, Float32.(mt.B), Float32.(mt.U),

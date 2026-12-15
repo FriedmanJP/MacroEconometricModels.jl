@@ -16,11 +16,15 @@
 Parse a downloaded Input-Output file into an [`IOData`](@ref) container.
 
 When `source === :icio`, dispatches directly to [`parse_icio`](@ref); when
-`source === :wiod`, dispatches directly to [`parse_wiod`](@ref). For generic
-tables (`source === :generic` or other labels), dispatches on the file
-extension: `.csv`/`.tsv`/`.txt` are parsed in-core (via `DelimitedFiles`), while
-`.zip` and `.xlsx` require the optional `ZipFile` / `XLSX` packages (loaded as
-package extensions) and raise an actionable error if those are not available.
+`source === :wiod`, dispatches directly to [`parse_wiod`](@ref). Passing
+`source === :exiobase3` or `source === :gloria` throws an actionable
+`ArgumentError` because those sources provide downloaders only (no built-in
+parser yet). For generic numeric tables (`source === :generic` or custom
+labels), dispatches on the file extension: `.csv`/`.tsv`/`.txt` are parsed
+in-core (via `DelimitedFiles`), while `.zip` and `.xlsx` require the optional
+`ZipFile` / `XLSX` packages (loaded as package extensions) and raise an
+actionable error if those are not available. Legacy binary `.xls` files are not
+supported by `XLSX.jl`.
 
 # Arguments
 - `path::AbstractString`: path to the local CSV, TSV, TXT, ZIP, or XLSX Input-Output file.
@@ -47,6 +51,11 @@ function parse_io(path::AbstractString; source::Symbol=:generic, year=nothing, k
         return parse_icio(path; year=year, kwargs...)
     elseif source === :wiod
         return parse_wiod(path; year=year, kwargs...)
+    elseif source in (:exiobase3, :gloria)
+        throw(ArgumentError(
+            "parse_io: no built-in parser for source=:$source (download_io(:$source, ...) " *
+            "downloads the raw archive only). Built-in MRIO parsers support :icio and :wiod; " *
+            "for generic numeric CSV/ZIP/XLSX blocks use source=:generic."))
     end
     ext = lowercase(splitext(path)[2])
     # Always forward provenance so the returned IOData carries source/year (#519).
@@ -55,27 +64,32 @@ function parse_io(path::AbstractString; source::Symbol=:generic, year=nothing, k
         return _parse_csv_io(path; source=src, year=year, kwargs...)
     elseif ext == ".zip"
         return _parse_zip_io(path; source=src, year=year, kwargs...)
-    elseif ext in (".xlsx", ".xls")
+    elseif ext == ".xlsx"
         return _parse_xlsx_io(path; source=src, year=year, kwargs...)
+    elseif ext == ".xls"
+        throw(ArgumentError(
+            "parse_io: legacy binary .xls files are not supported by XLSX.jl; convert to .xlsx first."))
     else
         throw(ArgumentError("unsupported file type '$ext' for parse_io"))
     end
 end
 
 """
-    _parse_csv_io(path; n_sectors, n_fd=1, sectors=String[], delim=',',
+    _parse_csv_io(path; n_sectors=0, n_fd=1, sectors=String[], delim=',',
                   source="", year=nothing) -> IOData
 
-Parse a delimited IO block: the first `n_sectors` columns are the intermediate
-matrix `Z`, the next `n_fd` columns are final demand. Tables are built with
-`check=false` and a single derived value-added row from the column balance.
+Parse a delimited IO block: the first `n_sectors` columns (default `size(raw, 1)`)
+are the intermediate matrix `Z`, the next `n_fd` columns are final demand. Tables
+are built with `check=false` and a single derived value-added row from the column
+balance.
 """
-function _parse_csv_io(path::AbstractString; n_sectors::Int, n_fd::Int=1,
+function _parse_csv_io(path::AbstractString; n_sectors::Int=0, n_fd::Int=1,
                        sectors=String[], delim::AbstractChar=',',
                        source::AbstractString="", year=nothing)
     raw = readdlm(path, delim, Float64)
-    Z = raw[1:n_sectors, 1:n_sectors]
-    Y = raw[1:n_sectors, n_sectors+1:n_sectors+n_fd]
+    ns = n_sectors == 0 ? size(raw, 1) : n_sectors
+    Z = raw[1:ns, 1:ns]
+    Y = raw[1:ns, ns+1:ns+n_fd]
     IOData(Z, Y, vec(sum(Z, dims=2)) .+ vec(sum(Y, dims=2));
            sectors=sectors, source=String(source), year=year, check=false)
 end
@@ -105,9 +119,9 @@ _xlsx_sheet_matrix(path; sheet=1) =
 
 # Final-demand column tokens used by OECD ICIO releases (pymrio parity).
 const _ICIO_FD_RE = r"HFCE|NPISH|NPS|GGFC|GFCF|INVNT|INV|DIRP|DPABR|FD|P33|DISC"
-# Value-added / tax rows.
+# Value-added / tax rows (including ICIO v2018 TXS_INT_FNL and country-prefixed *_TLS).
 const _ICIO_VA_EXACT = Set(["TLS", "VA", "VALU", "TAXES", "TAXSUB"])
-const _ICIO_VA_RE = r"VALU|TAX"
+const _ICIO_VA_RE = r"VALU|TAX|TXS_|_TLS$|^TLS$"
 const _ICIO_TOTAL_COL = Set(["OUT", "TOTAL"])
 const _ICIO_TOTAL_ROW = Set(["OUT", "OUTPUT"])
 
@@ -562,7 +576,7 @@ When `path` is a directory, `year` selects `wiotYY*.xlsx` (two-digit year).
 
 - `path` — `.xlsx` file or directory of WIOT files
 - `year` — table year (metadata / file selection)
-- `sheet` — worksheet index (default 1)
+- `sheet` — worksheet index or sheet name string (default `1`)
 - `last_interind_code` — c-code marking the last intermediate sector
 - `check` — [`IOData`](@ref) balance check (default `false`)
 - `names` — `:isic` (default; row codes), `:full` (sector names), or `:c_codes`
@@ -571,13 +585,15 @@ When `path` is a directory, `year` selects `wiotYY*.xlsx` (two-digit year).
 
 Column model (package convention): `Z[i,j]` sales from `i` to `j`.
 """
-function parse_wiod(path::AbstractString; year=nothing, sheet::Integer=1,
+function parse_wiod(path::AbstractString; year=nothing,
+                    sheet::Union{Integer,AbstractString}=1,
                     last_interind_code::AbstractString="c35",
                     check::Bool=false, names::Symbol=:isic)
     names in (:isic, :full, :c_codes) || throw(ArgumentError(
         "parse_wiod: names must be :isic, :full, or :c_codes, got :$names"))
     resolved, yr = _wiod_resolve_path(path; year)
-    raw = _xlsx_sheet_matrix(resolved; sheet=Int(sheet))
+    sheet_arg = sheet isa Integer ? Int(sheet) : String(sheet)
+    raw = _xlsx_sheet_matrix(resolved; sheet=sheet_arg)
     _parse_wiod_matrix(raw; year=yr, last_interind_code=String(last_interind_code),
                        check=check, names=names, source_path=resolved)
 end
@@ -597,7 +613,11 @@ function _wiod_resolve_path(path::AbstractString; year=nothing)
     end
     isfile(path) || throw(ArgumentError("parse_wiod: file not found: $path"))
     ext = lowercase(splitext(path)[2])
-    ext in (".xlsx", ".xls") || throw(ArgumentError(
+    if ext == ".xls"
+        throw(ArgumentError(
+            "parse_wiod: legacy binary .xls files are not supported by XLSX.jl; convert to .xlsx first."))
+    end
+    ext == ".xlsx" || throw(ArgumentError(
         "parse_wiod: unsupported extension '$ext' (want .xlsx)"))
     detected = _wiod_year_from_name(basename(path))
     yr = year === nothing ? detected : Int(year)
@@ -739,19 +759,8 @@ function _parse_wiod_matrix(raw::AbstractMatrix; year=nothing,
     # ROM fix already applied.
     regions = unique(reg_row)
 
-    sec_lab = if names === :full
-        secnames
-    elseif names === :c_codes
-        ccodes
-    else
-        # :isic default — use the code column; fall back to c_code if blank.
-        String[isempty(codes[i]) ? ccodes[i] : codes[i] for i in 1:n]
-    end
     # Product labels REGION_SECTOR for MRIO layout (one entry per industry row).
-    # Prefer the raw region×sector-type form so nsectors = n / nregions works:
-    # use the sector token that is unique within a region (c_code is ideal).
     sec_type = if names === :full
-        # Full names can repeat wording; keep them but prefix region for uniqueness.
         secnames
     elseif names === :c_codes
         ccodes

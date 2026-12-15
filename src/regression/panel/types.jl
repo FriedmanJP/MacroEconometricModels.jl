@@ -361,7 +361,11 @@ StatsAPI.loglikelihood(m::PanelRegModel) = m.loglik
 StatsAPI.aic(m::PanelRegModel) = m.aic
 StatsAPI.bic(m::PanelRegModel) = m.bic
 StatsAPI.islinear(::PanelRegModel) = true
-StatsAPI.r2(m::PanelRegModel) = m.r2_within
+function StatsAPI.r2(m::PanelRegModel)
+    m.method == :between && return m.r2_between
+    m.method in (:re, :cre) && return m.r2_overall
+    return m.r2_within
+end
 
 function StatsAPI.dof_residual(m::PanelRegModel)
     # HDFE absorption reports the exact rank of the dummy design (one-way: G;
@@ -508,7 +512,7 @@ function _panel_iv_f_stat(m::PanelIVModel{T}) where {T}
     end
     if isfinite(f_stat)
         f_stat = max(f_stat, zero(T))
-        f_pval = T(1 - cdf(FDist(k, df2), f_stat))
+        f_pval = T(ccdf(FDist(k, df2), f_stat))
         return (k, df2, f_stat, f_pval)
     end
     return (k, df2, T(NaN), T(NaN))
@@ -522,7 +526,7 @@ function _panel_binary_joint_test(m::Union{PanelLogitModel{T},PanelProbitModel{T
         return ("Wald χ²(0)", zero(T), one(T))
     elseif m.cov_type == :ols && isfinite(m.loglik) && isfinite(m.loglik_null)
         chi2 = max(T(2) * (m.loglik - m.loglik_null), zero(T))
-        pval = T(1 - cdf(Chisq(df_chi), chi2))
+        pval = T(ccdf(Chisq(df_chi), chi2))
         return ("LR χ²($df_chi)", chi2, pval)
     else
         b_s = m.beta[slope_idx]
@@ -534,7 +538,7 @@ function _panel_binary_joint_test(m::Union{PanelLogitModel{T},PanelProbitModel{T
         end
         if isfinite(chi2)
             chi2 = max(chi2, zero(T))
-            pval = T(1 - cdf(Chisq(df_chi), chi2))
+            pval = T(ccdf(Chisq(df_chi), chi2))
             return ("Wald χ²($df_chi)", chi2, pval)
         end
         return ("Wald χ²($df_chi)", T(NaN), T(NaN))
@@ -636,7 +640,13 @@ function Base.show(io::IO, m::PanelRegModel{T}; conf_level::Real=DEFAULT_CI_MICR
     end
 
     df1 = StatsAPI.dof(m)
-    df2 = m.method == :between ? max(m.n_groups - df1 - 1, 1) : max(m.n_groups - 1, 1)
+    df2 = if m.method == :between
+        max(m.n_groups - df1 - 1, 1)
+    elseif m.cov_type == :ols
+        max(dof_residual(m), 1)
+    else
+        max(m.n_groups - 1, 1)
+    end
     right = Pair{String,Any}[
         "Number of obs"             => m.n_obs,
         "Number of groups"          => m.n_groups,

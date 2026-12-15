@@ -10,239 +10,144 @@ using Random
 using LinearAlgebra
 using Statistics
 
+@testset "LP Conditional Forecasting (MV2-C07)" begin
+    M = MacroEconometricModels
 
-@testset "LP Forecasting" begin
-    # Diagonal AR(1) on the shared simulator (DGP-05 #794): same design as
-    # the legacy inline loop (0.3 persistence, identity innovations).
-    T_obs = 200
-    n = 3
-    A_fc = 0.3 .* Matrix{Float64}(I, n, n)
-    Y = dgp_var(Xoshiro(123); A=A_fc, B0=Matrix{Float64}(I, n, n),
-                T=T_obs).Y
-
-    H = 8
-    lp = estimate_lp(Y, 1, H; lags=4)
+    # ── Shared read-only fixtures ────────────────────────────────────────────
+    A_fc = [0.75 0.0; 0.35 0.65]
+    B0_fc = [1.0 0.0; 0.3 0.8]
+    Y_fc = let rng = Xoshiro(4101)
+        dgp_var(rng; A=A_fc, B0=B0_fc, c=[2.0, -1.0], T=400).Y
+    end
+    H = 6
+    lp = estimate_lp(Y_fc, 1, H; lags=2)
+    slp = estimate_structural_lp(Y_fc, H; method=:cholesky, var_lags=1, lags=2,
+                                 shock_names=["s_one", "s_two"])
 
     # =========================================================================
-    @testset "Basic forecast with analytical CIs" begin
-        shock_path = ones(H)
-        fc = forecast(lp, shock_path; ci_method=:analytical)
+    # Pillar 1: Exact Causal Shock-Path Convolution & Predictive SE Parity (MV2-C07)
+    # =========================================================================
+    @testset "1. Causal convolution & pulse propagation across all horizons (MV2-C07)" begin
+        ir_lp = irf(lp)
+        f0 = forecast(lp, zeros(H); ci_method=:none)
 
-        @test fc isa LPForecast{Float64}
-        @test size(fc.forecast) == (H, n)
-        @test size(fc.ci_lower) == (H, n)
-        @test size(fc.ci_upper) == (H, n)
-        @test size(fc.se) == (H, n)
-        @test fc.horizon == H
-        @test fc.shock_var == 1
-        @test fc.ci_method == :analytical
-        @test fc.conf_level ≈ 0.68
+        # (a) One-time pulse at h = 1: response at h = 1..H equals [β_0, β_1, ..., β_{H-1}]
+        # (Previously vanished identically to 0.0 for h = 2..H!)
+        s_pulse = vcat(1.0, zeros(H - 1))
+        f_pulse = forecast(lp, s_pulse; ci_method=:analytical)
+        diff_pulse = f_pulse.forecast - f0.forecast
+        @test isapprox(diff_pulse, ir_lp.values[1:H, :]; atol=1e-12)
+        @test all(abs.(diff_pulse[2:H, 1]) .> 0.10)  # pulse persists through AR dynamics
 
-        # T159: the point forecast is ci_method-invariant (bands change, points don't —
-        # verified bit-identical); analytical bands bracket it (strict pins below).
-        @test all(isfinite, fc.forecast)
-        @test fc.forecast == forecast(lp, shock_path; ci_method=:none).forecast
-        @test all(isfinite, fc.ci_lower)  # T159: (see note above)
-        @test all(isfinite, fc.ci_upper)  # T159: (see note above)
-        @test all(isfinite, fc.se)  # T159: (see note above)
+        # (b) Delayed pulse at period 3: strictly 0 before period 3 (causality), then β_0, β_1, ...
+        s_delay = [0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+        f_delay = forecast(lp, s_delay; ci_method=:none)
+        diff_delay = f_delay.forecast - f0.forecast
+        @test isapprox(diff_delay[1:2, :], zeros(2, 2); atol=1e-14)
+        @test isapprox(diff_delay[3:H, :], ir_lp.values[1:(H - 2), :]; atol=1e-12)
 
-        # SE should be non-negative
-        @test all(fc.se .>= 0)
+        # (c) General shock trajectory matches exact discrete convolution Σ_{m=0}^{h-1} β_m s_{h-m}
+        s_gen = [1.0, -0.5, 0.25, 0.0, 0.5, -0.2]
+        f_gen = forecast(lp, s_gen; ci_method=:none)
+        expected_conv = [sum(ir_lp.values[m + 1, j] * s_gen[h - m] for m in 0:(h - 1))
+                         for h in 1:H, j in 1:2]
+        @test isapprox(f_gen.forecast - f0.forecast, expected_conv; atol=1e-12)
 
-        # CI lower < forecast < CI upper (for analytical with positive SE)
-        for h in 1:H, j in 1:n
-            if fc.se[h, j] > 0
-                @test fc.ci_lower[h, j] < fc.forecast[h, j]
-                @test fc.forecast[h, j] < fc.ci_upper[h, j]
-            end
+        # (d) Exact affine linearity: fc(2s) = 2 * fc(s) - fc(0)
+        f_2gen = forecast(lp, 2.0 .* s_gen; ci_method=:none)
+        @test isapprox(f_2gen.forecast, 2.0 .* f_gen.forecast .- f0.forecast; atol=1e-10)
+    end
+
+    @testset "2. Analytical vs bootstrap predictive SE consistency (MV2-C07)" begin
+        s_pulse = vcat(1.0, zeros(H - 1))
+        fc_anal = forecast(lp, s_pulse; ci_method=:analytical, conf_level=0.90)
+        fc_boot = forecast(lp, s_pulse; ci_method=:bootstrap, conf_level=0.90, n_boot=500, seed=42)
+
+        @test fc_anal.forecast == fc_boot.forecast
+        @test all(fc_anal.ci_lower .< fc_anal.forecast .< fc_anal.ci_upper)
+        @test all(fc_boot.ci_lower .<= fc_boot.ci_upper)
+
+        # Both :analytical and :bootstrap include parameter uncertainty + residual variance σ̂_h²:
+        # their SEs must agree on the same scale (ratio ≈ 1.0, NOT 5.5x-10.5x apart!)
+        ratios = fc_anal.se ./ fc_boot.se
+        @test all(0.75 .<= ratios .<= 1.35)
+
+        # Analytical SE strictly exceeds pure residual SD (includes parameter variance x'Vx > 0)
+        for h in 1:H, j in 1:2
+            u = lp.residuals[h + 1][:, j]
+            k = size(lp.B[h + 1], 1)
+            sd_resid = sqrt(sum(abs2, u .- mean(u)) / (length(u) - k))
+            @test fc_anal.se[h, j] > sd_resid
         end
     end
 
-    # =========================================================================
-    @testset "Forecast with no CIs" begin
-        shock_path = ones(H)
-        fc = forecast(lp, shock_path; ci_method=:none)
-
-        @test fc.ci_method == :none
-        # ci_lower == ci_upper == forecasts when no CIs
-        @test fc.ci_lower == fc.forecast
-        @test fc.ci_upper == fc.forecast
-
-        @test all(isfinite, fc.forecast)   # T159: kept — excludes the all-+Inf escape hatch of ==.
-    end
-
-    # =========================================================================
-    @testset "Forecast with bootstrap CIs" begin
-        shock_path = ones(H)
-        fc = forecast(lp, shock_path; ci_method=:bootstrap, n_boot=100)
-
-        @test fc.ci_method == :bootstrap
-        # T159: kept — the ordering below passes a −Inf lower bound, so finiteness is
-        # meaningful; percentile bands need not bracket the point forecast.
-        @test all(isfinite, fc.ci_lower)
-        @test all(isfinite, fc.ci_upper)  # T159: (see note above)
-        @test all(isfinite, fc.se)  # T159: (see note above)
-
-        # CI bounds should be ordered
-        for h in 1:H, j in 1:n
-            @test fc.ci_lower[h, j] <= fc.ci_upper[h, j]
-        end
-    end
-
-    # =========================================================================
-    @testset "Zero shock path = unconditional forecast" begin
-        zero_path = zeros(H)
-        fc_zero = forecast(lp, zero_path; ci_method=:none)
-
-        nonzero_path = ones(H)
-        fc_nonzero = forecast(lp, nonzero_path; ci_method=:none)
-
-        # The unit-shock path moves the forecast by a visible margin
-        # (probed 0.55 on this design — not just bitwise inequality).
-        @test maximum(abs, fc_nonzero.forecast - fc_zero.forecast) > 0.1
-    end
-
-    # =========================================================================
-    @testset "Shock path of different magnitudes" begin
-        path1 = ones(H)
-        path2 = 2.0 * ones(H)
-
-        fc1 = forecast(lp, path1; ci_method=:none)
-        fc2 = forecast(lp, path2; ci_method=:none)
-        fc0 = forecast(lp, zeros(H); ci_method=:none)
-
-        # Affine-linearity in the shock path is EXACT (probed 7e-16): the
-        # zero path is the intercept, so fc(2p) = 2·fc(p) − fc(0). (A plain
-        # fc2 == 2·fc1 fails by the baseline — probed 0.19.)
-        @test fc2.forecast ≈ 2 * fc1.forecast - fc0.forecast atol=1e-10
-    end
-
-    # =========================================================================
-    @testset "Forecast from StructuralLP" begin
-        slp = estimate_structural_lp(Y, H; method=:cholesky, lags=4)
-
-        shock_path = ones(H)
-        fc = forecast(slp, 1, shock_path; ci_method=:analytical)
-
-        @test fc isa LPForecast{Float64}
-        @test size(fc.forecast) == (H, n)
-        @test all(isfinite, fc.forecast)
-        # T159: point forecast is ci_method-invariant (bit-identical, verified).
-        @test fc.forecast == forecast(slp, 1, shock_path; ci_method=:none).forecast
-
-        # Test different shock indices
-        for j in 1:n
-            fc_j = forecast(slp, j, shock_path; ci_method=:none)
-            @test size(fc_j.forecast) == (H, n)
-        end
-    end
-
-    # =========================================================================
-    @testset "Forecast from StructuralLP with bootstrap" begin
-        slp = estimate_structural_lp(Y, H; method=:cholesky, lags=4)
-
-        shock_path = ones(H)
-        fc = forecast(slp, 1, shock_path; ci_method=:bootstrap, n_boot=50)
-
-        @test fc.ci_method == :bootstrap
-        @test all(isfinite, fc.ci_lower)
-        @test all(isfinite, fc.ci_upper)
-        # T159: bootstrap bands are ordered and bracket the point forecast (verified).
-        @test all(fc.ci_lower .<= fc.ci_upper)
-        @test all(fc.ci_lower .<= fc.forecast .<= fc.ci_upper)
-    end
-
-    # =========================================================================
-    @testset "Forecast shock_idx bounds check" begin
-        slp = estimate_structural_lp(Y, H; method=:cholesky, lags=4)
-        shock_path = ones(H)
-
-        @test_throws ArgumentError forecast(slp, 0, shock_path)
-        @test_throws ArgumentError forecast(slp, n+1, shock_path)
-    end
-
-    # =========================================================================
-    @testset "Shock path length check" begin
-        @test_throws DimensionMismatch forecast(lp, ones(H+1))
-        @test_throws DimensionMismatch forecast(lp, ones(H-1))
-    end
-
-    # =========================================================================
-    @testset "show method for LPForecast" begin
-        shock_path = ones(H)
-        fc = forecast(lp, shock_path; ci_method=:analytical)
-
-        buf = IOBuffer()
-        show(buf, fc)
-        output = String(take!(buf))
-        @test occursin("LP Forecast", output)
-        @test occursin("analytical", output)
-    end
-
-    # =========================================================================
-    @testset "show method for LPForecast with no CIs" begin
-        shock_path = ones(H)
-        fc = forecast(lp, shock_path; ci_method=:none)
-
-        buf = IOBuffer()
-        show(buf, fc)
-        output = String(take!(buf))
-        @test occursin("LP Forecast", output)
-        @test occursin("none", output)
-    end
-
-    # =========================================================================
-    @testset "print_table for LPForecast" begin
-        shock_path = ones(H)
-        fc = forecast(lp, shock_path; ci_method=:analytical)
-
-        buf = IOBuffer()
-        report(buf, fc)
-        output = String(take!(buf))
-        @test occursin("LP Forecast", output)
-        @test size(long_table(fc), 1) > 0
-    end
-
-    # =========================================================================
-    @testset "Different confidence levels" begin
-        shock_path = ones(H)
-        fc_90 = forecast(lp, shock_path; ci_method=:analytical, conf_level=0.90)
-        fc_99 = forecast(lp, shock_path; ci_method=:analytical, conf_level=0.99)
-
-        # Same point forecasts
-        @test fc_90.forecast ≈ fc_99.forecast
-
-        # 99% CI should be wider than 90% CI
-        for h in 1:H, j in 1:n
-            width_90 = fc_90.ci_upper[h, j] - fc_90.ci_lower[h, j]
-            width_99 = fc_99.ci_upper[h, j] - fc_99.ci_lower[h, j]
-            if width_90 > 0
-                @test width_99 >= width_90 - 1e-10
-            end
-        end
-    end
-
-    # =========================================================================
-    @testset "Horizon 1" begin
-        lp_h1 = estimate_lp(Y, 1, 1; lags=4)
-        shock_path = [1.0]
-        fc = forecast(lp_h1, shock_path; ci_method=:analytical)
-
-        @test fc.horizon == 1
-        @test size(fc.forecast) == (1, n)
-    end
-
-    @testset "Forecast control origin off-by-one (#209 R-27)" begin
-        M = MacroEconometricModels
-        rng = Random.Xoshiro(2709)
-        Y = randn(rng, 80, 2)
-        lags = 3
-        lp = estimate_lp(Y, 1, 4; lags=lags)
-        T_obs = size(Y, 1)
+    @testset "3. Control origin alignment (#209 R-27) & StructuralLP forecasting" begin
+        T_obs = size(Y_fc, 1)
         ctrl = M._build_forecast_controls(lp)
-        # controls are the lags predetermined at origin T: [y_{T-1}, y_{T-2}, …, y_{T-lags}]
-        @test ctrl ≈ vcat([Y[T_obs - lag, :] for lag in 1:lags]...)
-        # and NOT the old off-by-one block starting at y_T
-        @test !(ctrl ≈ vcat([Y[T_obs - lag + 1, :] for lag in 1:lags]...))
+        @test isapprox(ctrl, vcat([Y_fc[T_obs - lag, :] for lag in 1:2]...); atol=1e-12)
+        @test !isapprox(ctrl, vcat([Y_fc[T_obs - lag + 1, :] for lag in 1:2]...); atol=1e-6)
+
+        # StructuralLP forecast uses Y-only control columns (consistent with BONUS-SL-01)
+        s_pulse = vcat(1.0, zeros(H - 1))
+        fc_s1 = forecast(slp, 1, s_pulse; ci_method=:analytical)
+        fc_s0 = forecast(slp, 1, zeros(H); ci_method=:none)
+        @test fc_s1 isa LPForecast{Float64}
+        @test size(fc_s1.forecast) == (H, 2)
+        @test isapprox(fc_s1.forecast - fc_s0.forecast, slp.irf.values[1:H, :, 1]; atol=1e-12)
+        @test "s_one" in fc_s1.varnames  # preserves user shock_name (#531)
+
+        fc_sb = forecast(slp, 2, ones(H); ci_method=:bootstrap, n_boot=120, seed=99)
+        @test fc_sb.ci_method == :bootstrap
+        @test all(fc_sb.ci_lower .<= fc_sb.ci_upper)
+        fc_sa = forecast(slp, 2, ones(H); ci_method=:analytical)
+        @test all(0.70 .<= (fc_sa.se ./ fc_sb.se) .<= 1.45)
+    end
+
+    # =========================================================================
+    # Pillar 2, 3, 5 & 6: Scale Equivariance, Edge Cases, Display & Validation
+    # =========================================================================
+    @testset "4. Scale equivariance, edge cases, reporting & validation sweep" begin
+        # Scale Y -> 10Y and shock_path -> 10 * shock_path: forecasts & SEs scale by exact 10x
+        lp10 = estimate_lp(10.0 .* Y_fc, 1, H; lags=2)
+        s_path = vcat(1.0, zeros(H - 1))
+        fc1 = forecast(lp, s_path; ci_method=:analytical)
+        fc10 = forecast(lp10, 10.0 .* s_path; ci_method=:analytical)
+        @test isapprox(fc10.forecast, 10.0 .* fc1.forecast; rtol=1e-6)
+        @test isapprox(fc10.se, 10.0 .* fc1.se; rtol=1e-5)
+
+        # Confidence level monotonicity & bootstrap seed reproducibility
+        fc90 = forecast(lp, ones(H); ci_method=:analytical, conf_level=0.90)
+        fc99 = forecast(lp, ones(H); ci_method=:analytical, conf_level=0.99)
+        @test isapprox(fc90.forecast, fc99.forecast)
+        @test all((fc99.ci_upper .- fc99.ci_lower) .> (fc90.ci_upper .- fc90.ci_lower))
+
+        fb1 = forecast(lp, ones(H); ci_method=:bootstrap, n_boot=50, seed=17)
+        fb2 = forecast(lp, ones(H); ci_method=:bootstrap, n_boot=50, seed=17)
+        @test fb1.ci_lower == fb2.ci_lower && fb1.se == fb2.se
+
+        # ci_method=:none & horizon=1 edge case
+        fc_none = forecast(lp, ones(H); ci_method=:none)
+        @test fc_none.ci_lower == fc_none.forecast && fc_none.ci_upper == fc_none.forecast
+        @test all(iszero, fc_none.se)
+
+        lp_h1 = estimate_lp(Y_fc, 1, 1; lags=2)
+        fc_h1 = forecast(lp_h1, [1.0]; ci_method=:analytical)
+        @test fc_h1.horizon == 1 && size(fc_h1.forecast) == (1, 2) && all(fc_h1.se .> 0)
+
+        # Display, report, long_table
+        @test occursin("LP Forecast", sprint(show, fc1))
+        @test occursin("analytical", sprint(show, fc1))
+        @test occursin("none", sprint(show, fc_none))
+        buf = IOBuffer(); report(buf, fc1)
+        @test occursin("LP Forecast", String(take!(buf)))
+        @test size(long_table(fc1), 1) == H * 2
+
+        # Validation error sweep
+        @test_throws DimensionMismatch forecast(lp, ones(H + 1))
+        @test_throws DimensionMismatch forecast(lp, ones(H - 1))
+        @test_throws ArgumentError forecast(lp, ones(H); ci_method=:bogus)
+        @test_throws ArgumentError forecast(lp, ones(H); conf_level=1.5)
+        @test_throws ArgumentError forecast(slp, 0, ones(H))
+        @test_throws ArgumentError forecast(slp, 3, ones(H))
     end
 end

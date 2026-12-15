@@ -111,6 +111,10 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         tw1 = estimate_did(pd1, "outcome", "treat_time"; method=:twfe, leads=3, horizon=4)
         @test isapprox(sa1.att, tw1.att; atol=1e-8)           # saturated single-cohort == TWFE
         @test isapprox(sa1.se, tw1.se; atol=1e-8)             # joint clustered SE == TWFE
+        # CG-H21: FE-dof-adjusted cluster=:time SE also matches TWFE exactly
+        sa1_t = estimate_did(pd1, "outcome", "treat_time"; method=:sun_abraham, leads=3, horizon=4, cluster=:time)
+        tw1_t = estimate_did(pd1, "outcome", "treat_time"; method=:twfe, leads=3, horizon=4, cluster=:time)
+        @test isapprox(sa1_t.se, tw1_t.se; atol=1e-8)
         @test vcov(sa1) isa Matrix{Float64}
         @test isapprox(sqrt.(max.(diag(vcov(sa1)), 0.0)), sa1.se; atol=1e-10)
 
@@ -373,140 +377,160 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
     end
 
     # =========================================================================
-    # Phase 2: Cross-method consistency
+    # CG-C6, CG-C7, CG-C8, CG-H14, CG-H15, M28, M29: Verified bug regressions
     # =========================================================================
-    @testset "Cross-method consistency" begin
-        pd, te = _make_did_panel(seed=2600, n_units=150, n_periods=25,
-                                 treat_effect=3.0)
+    @testset "SA/BJS unidentified t>=max(g), BJS cluster, dCDH clean placebos & covariates" begin
+        # CG-C6: Sun-Abraham with no never-treated under :not_yet_treated (g=4, g=7, t=1..10)
+        # Periods t >= max(g) = 7 are unidentified and must be NaN/omitted (never 0.0).
+        coh_nt = vcat(fill(4, 15), fill(7, 15))
+        pd_nt = _make_custom_did_panel(coh_nt, 1:10,
+            (u, t, g) -> 100.0 + 0.5 * u + 2.0 * t + (t >= g ? 2.0 : 0.0))
+        sa_nt = estimate_did(pd_nt, "outcome", "treat_time";
+                             method=:sun_abraham, control_group=:not_yet_treated,
+                             leads=2, horizon=5)
+        for e in 0:2
+            idx = findfirst(==(e), sa_nt.event_times)
+            @test isapprox(sa_nt.att[idx], 2.0; atol=1e-10)
+            @test !sa_nt.omitted[idx]
+        end
+        for e in 3:5
+            idx = findfirst(==(e), sa_nt.event_times)
+            @test isnan(sa_nt.att[idx]) && isnan(sa_nt.se[idx]) && sa_nt.omitted[idx]
+        end
+        @test isapprox(sa_nt.att[findfirst(==(-2), sa_nt.event_times)], 0.0; atol=1e-10)
+        @test isapprox(sa_nt.overall_att, 2.0; atol=1e-10)
 
-        # All methods should produce positive overall ATT for a large effect
+        # CG-C7 & M28: BJS with no never-treated and large macro level (100 + 2t, τ=1.0).
+        # Unidentified treated cells (t >= 7) must be excluded (NaN/omitted), never γ_t=0 (+118!).
+        pd_bjs_nt = _make_custom_did_panel(coh_nt, 1:10,
+            (u, t, g) -> 100.0 + 0.5 * u + 2.0 * t + (t >= g ? 1.0 : 0.0))
+        bjs_nt = estimate_did(pd_bjs_nt, "outcome", "treat_time";
+                              method=:bjs, control_group=:not_yet_treated,
+                              leads=2, horizon=4)
+        for e in 0:2
+            idx = findfirst(==(e), bjs_nt.event_times)
+            @test isapprox(bjs_nt.att[idx], 1.0; atol=1e-10)
+            @test !bjs_nt.omitted[idx]
+        end
+        for e in 3:4
+            idx = findfirst(==(e), bjs_nt.event_times)
+            @test isnan(bjs_nt.att[idx]) && isnan(bjs_nt.se[idx]) && bjs_nt.omitted[idx]
+        end
+        @test isapprox(bjs_nt.overall_att, 1.0; atol=1e-10)
+
+        # CG-H14: BJS cluster=:unit, :time, :twoway, :none must be genuinely distinct
+        rng = Xoshiro(8140)
+        coh_cl = vcat(fill(5, 20), fill(7, 20), zeros(Int, 20))
+        nu_t = 2.0 .* randn(rng, 10)  # strong common time shocks on treated units
+        e_ut = 0.2 .* randn(rng, 60, 10)
+        pd_cl = _make_custom_did_panel(coh_cl, 1:10,
+            (u, t, g) -> 0.3 * u + 0.2 * t + ((g > 0 && t >= g) ? (2.0 + nu_t[t]) : 0.0) + e_ut[u, t])
+        bjs_u = estimate_did(pd_cl, "outcome", "treat_time"; method=:bjs, leads=2, horizon=2, cluster=:unit)
+        bjs_t = estimate_did(pd_cl, "outcome", "treat_time"; method=:bjs, leads=2, horizon=2, cluster=:time)
+        bjs_2 = estimate_did(pd_cl, "outcome", "treat_time"; method=:bjs, leads=2, horizon=2, cluster=:twoway)
+        bjs_0 = MacroEconometricModels._estimate_bjs(pd_cl, 1, 2; leads=2, horizon=2, cluster=:none)
+        @test !isapprox(bjs_t.se, bjs_2.se; rtol=1e-3)
+        @test !isapprox(bjs_t.se, bjs_u.se; rtol=1e-3)
+        @test !isapprox(bjs_t.se, bjs_0.se; rtol=1e-3)
+        for res in (bjs_u, bjs_t, bjs_2, bjs_0)
+            V = vcov(res)
+            @test isapprox(V, V'; atol=1e-10)
+            @test minimum(eigvals(Symmetric(V))) > -1e-10
+        end
+
+        # CG-C8: dCDH did_multiplegt clean placebos under :not_yet_treated (g=5, g=8, τ=3.0)
+        # At g=8, e=-4 (t=4, base=7): cohort g=5 is ALREADY treated at t=7 and MUST be excluded.
+        coh_c8 = vcat(fill(5, 10), fill(8, 10), zeros(Int, 10))
+        pd_c8 = _make_custom_did_panel(coh_c8, 1:10,
+            (u, t, g) -> 0.5 * u + 0.3 * t + ((g > 0 && t >= g) ? 3.0 : 0.0))
+        dc_c8 = estimate_did(pd_c8, "outcome", "treat_time";
+                             method=:did_multiplegt, control_group=:not_yet_treated,
+                             leads=4, horizon=1, n_boot=15, rng=Xoshiro(808))
+        em4 = findfirst(==(-4), dc_c8.event_times)
+        e0_dc = findfirst(==(0), dc_c8.event_times)
+        @test isapprox(dc_c8.att[em4], 0.0; atol=1e-10)   # NEVER +1.5 or +3.0!
+        @test isapprox(dc_c8.att[e0_dc], 3.0; atol=1e-10)
+
+        # M29: dCDH bootstrap handles small cohort missing in some resamples without NaN/zero bug
+        rng = Xoshiro(8290)
+        coh_m29 = vcat(fill(3, 2), fill(6, 20), zeros(Int, 20))
+        em29 = 0.5 .* randn(rng, 42, 10)
+        pd_m29 = _make_custom_did_panel(coh_m29, 1:10,
+            (u, t, g) -> 0.2 * u + 0.1 * t + ((g > 0 && t >= g) ? 2.0 : 0.0) + em29[u, t])
+        dc_m29 = estimate_did(pd_m29, "outcome", "treat_time";
+                              method=:did_multiplegt, leads=1, horizon=2, n_boot=25, rng=Xoshiro(829))
+        @test all(isfinite, dc_m29.att) && all(isfinite, dc_m29.se)
+        @test all(dc_m29.se[dc_m29.event_times .>= 0] .> 0.0)
+        @test_throws ArgumentError estimate_did(pd_m29, "outcome", "treat_time";
+                                                method=:did_multiplegt, n_boot=0)
+
+        # CG-H15: SA, BJS, and dCDH genuinely incorporate covariates
+        rng = Xoshiro(8155)
+        coh_cv = vcat(fill(5, 25), zeros(Int, 25))
+        x_ut = [u <= 25 ? (t >= 5 ? 1.5 : 0.0) + randn(rng) : randn(rng) for u in 1:50, t in 1:8]
+        pd_tv = _make_custom_did_panel(coh_cv, 1:8,
+            (u, t, g) -> 0.4 * u + 0.2 * t + 3.0 * x_ut[u, t] + ((g > 0 && t >= g) ? 2.0 : 0.0);
+            cov_fn=(u, t, g) -> x_ut[u, t])
+        sa_c = estimate_did(pd_tv, "outcome", "treat_time"; method=:sun_abraham, leads=2, horizon=2, covariates=["x"])
+        bjs_c = estimate_did(pd_tv, "outcome", "treat_time"; method=:bjs, leads=2, horizon=2, covariates=["x"])
+        @test isapprox(sa_c.overall_att, 2.0; atol=1e-8)
+        @test isapprox(bjs_c.overall_att, 2.0; atol=1e-8)
+
+        # Baseline covariate confounding trends for dCDH OR adjustment
+        x_u = [u <= 25 ? 1.5 + 0.5 * randn(rng) : 0.5 * randn(rng) for u in 1:50]
+        pd_dc_cv = _make_custom_did_panel(coh_cv, 1:8,
+            (u, t, g) -> 0.3 * u + 2.0 * t * x_u[u] + ((g > 0 && t >= g) ? 3.0 : 0.0);
+            cov_fn=(u, t, g) -> x_u[u])
+        dc_u = estimate_did(pd_dc_cv, "outcome", "treat_time"; method=:did_multiplegt,
+                            leads=1, horizon=1, n_boot=10, rng=Xoshiro(815))
+        dc_c = estimate_did(pd_dc_cv, "outcome", "treat_time"; method=:did_multiplegt,
+                            leads=1, horizon=1, covariates=["x"], n_boot=10, rng=Xoshiro(815))
+        @test abs(dc_u.overall_att - 3.0) > 1.0
+        @test isapprox(dc_c.overall_att, 3.0; atol=1e-6)
+    end
+
+    # =========================================================================
+    # Phase 2: Cross-method consistency & Pre-trend / Plotting / Refs / StatsAPI
+    # =========================================================================
+    @testset "Cross-method consistency, Pre-trend, Plotting, Refs, StatsAPI & Edge Cases" begin
+        pd, _ = _make_did_panel(seed=2600, n_units=90, n_periods=20, treat_effect=3.0)
         for meth in (:callaway_santanna, :sun_abraham, :bjs, :did_multiplegt)
             kwargs = meth == :did_multiplegt ? (; n_boot=10, rng=Xoshiro(1234)) : (;)
-            did = estimate_did(pd, "outcome", "treat_time";
-                               method=meth, leads=2, horizon=4, kwargs...)
-            @test did.overall_att > 0
-            @test did.method == meth
+            did = estimate_did(pd, "outcome", "treat_time"; method=meth, leads=2, horizon=4, kwargs...)
+            @test did.overall_att > 0 && did.method == meth
+            @test nobs(did) == did.n_obs && coef(did) === did.att && stderror(did) === did.se
+            ci = confint(did)
+            @test size(ci) == (length(did.att), 2) && ci[:, 1] == did.ci_lower && ci[:, 2] == did.ci_upper
+            if meth != :callaway_santanna
+                pt = test_pretrend(did)
+                @test pt isa PretrendTestResult{Float64} && pt.statistic >= 0 && 0 <= pt.pvalue <= 1
+            end
         end
-    end
 
-    # =========================================================================
-    # Phase 2: Pre-trend test on new methods
-    # =========================================================================
-    @testset "Pre-trend test Phase 2" begin
-        pd, te = _make_did_panel(seed=2700, n_units=60, n_periods=20)
-
-        for meth in (:sun_abraham, :bjs, :did_multiplegt)
-            kwargs = meth == :did_multiplegt ? (; n_boot=10, rng=Xoshiro(1234)) : (;)
-            did = estimate_did(pd, "outcome", "treat_time";
-                               method=meth, leads=3, horizon=5, kwargs...)
-            pt = test_pretrend(did)
-            @test pt isa PretrendTestResult{Float64}
-            @test pt.statistic >= 0
-            @test 0 <= pt.pvalue <= 1
-        end
-    end
-
-    # =========================================================================
-    # Phase 2: Plotting
-    # =========================================================================
-    @testset "Phase 2 Plotting" begin
-        pd, te = _make_did_panel(seed=2800)
-
-        # Sun-Abraham plot
-        sa = estimate_did(pd, "outcome", "treat_time";
-                          method=:sun_abraham, leads=2, horizon=3)
-        p_sa = plot_result(sa)
-        @test p_sa isa PlotOutput
-        @test occursin("Sun-Abraham", p_sa.html)
-
-        # BJS plot
-        bjs = estimate_did(pd, "outcome", "treat_time";
-                           method=:bjs, leads=2, horizon=3)
-        p_bjs = plot_result(bjs)
-        @test p_bjs isa PlotOutput
-        @test occursin("BJS", p_bjs.html)
-
-        # dCDH plot
-        dcdh = estimate_did(pd, "outcome", "treat_time";
-                            method=:did_multiplegt, leads=2, horizon=3, n_boot=10,
-                            rng=Xoshiro(1234))
-        p_dcdh = plot_result(dcdh)
-        @test p_dcdh isa PlotOutput
-        @test occursin("dCDH", p_dcdh.html)
-
-        # HonestDiD plot
+        sa = estimate_did(pd, "outcome", "treat_time"; method=:sun_abraham, leads=2, horizon=3)
+        bjs = estimate_did(pd, "outcome", "treat_time"; method=:bjs, leads=2, horizon=3)
+        dcdh = estimate_did(pd, "outcome", "treat_time"; method=:did_multiplegt, leads=2, horizon=3,
+                            n_boot=10, rng=Xoshiro(1234))
         hd = sensitivity_honest_did(sa; Mbar=1.0)
-        p_hd = plot_result(hd)
-        @test p_hd isa PlotOutput
-        @test occursin("Honest DiD", p_hd.html)
-    end
-
-    # =========================================================================
-    # Phase 2: References
-    # =========================================================================
-    @testset "Phase 2 References" begin
-        pd, te = _make_did_panel(seed=2900)
-
-        # HonestDiDResult refs
-        sa = estimate_did(pd, "outcome", "treat_time";
-                          method=:sun_abraham, leads=2, horizon=3)
-        hd = sensitivity_honest_did(sa; Mbar=1.0)
-        io = IOBuffer()
-        refs(io, hd)
+        @test occursin("Sun-Abraham", plot_result(sa).html)
+        @test occursin("BJS", plot_result(bjs).html)
+        @test occursin("dCDH", plot_result(dcdh).html)
+        @test occursin("Honest DiD", plot_result(hd).html)
+        io = IOBuffer(); refs(io, hd)
         s = String(take!(io))
         @test occursin("Rambachan", s) || occursin("Roth", s)
-    end
 
-    # =========================================================================
-    # Phase 2: Edge cases
-    # =========================================================================
-    @testset "Phase 2 Edge Cases" begin
-        # Single cohort with Phase 2 methods
         pd_single, _ = _make_did_panel(seed=3000, n_cohorts=1, n_units=30)
-
-        sa_single = estimate_did(pd_single, "outcome", "treat_time";
-                                 method=:sun_abraham, leads=2, horizon=3)
-        @test sa_single isa DIDResult{Float64}
-
-        bjs_single = estimate_did(pd_single, "outcome", "treat_time";
-                                  method=:bjs, leads=2, horizon=3)
-        @test bjs_single isa DIDResult{Float64}
-
-        dcdh_single = estimate_did(pd_single, "outcome", "treat_time";
-                                   method=:did_multiplegt, leads=2, horizon=3, n_boot=10,
-                                   rng=Xoshiro(1234))
-        @test dcdh_single isa DIDResult{Float64}
-
-        # Updated error message includes new methods
-        pd, _ = _make_did_panel(seed=3100)
+        @test estimate_did(pd_single, "outcome", "treat_time"; method=:sun_abraham, leads=2, horizon=3) isa DIDResult{Float64}
+        @test estimate_did(pd_single, "outcome", "treat_time"; method=:bjs, leads=2, horizon=3) isa DIDResult{Float64}
+        @test estimate_did(pd_single, "outcome", "treat_time"; method=:did_multiplegt, leads=2, horizon=3,
+                           n_boot=10, rng=Xoshiro(1234)) isa DIDResult{Float64}
         try
             estimate_did(pd, "outcome", "treat_time"; method=:nonexistent)
-            @test false  # should not reach here
+            @test false
         catch e
-            @test e isa ArgumentError
-            @test occursin("sun_abraham", e.msg)
-            @test occursin("bjs", e.msg)
-            @test occursin("did_multiplegt", e.msg)
-        end
-    end
-
-    # =========================================================================
-    # Phase 2: StatsAPI for new methods
-    # =========================================================================
-    @testset "Phase 2 StatsAPI" begin
-        pd, te = _make_did_panel(seed=3200, n_units=60, n_periods=20)
-
-        for meth in (:sun_abraham, :bjs, :did_multiplegt)
-            kwargs = meth == :did_multiplegt ? (; n_boot=10, rng=Xoshiro(1234)) : (;)
-            did = estimate_did(pd, "outcome", "treat_time";
-                               method=meth, leads=2, horizon=3, kwargs...)
-            @test nobs(did) == did.n_obs
-            @test coef(did) === did.att
-            @test stderror(did) === did.se
-            ci = confint(did)
-            @test size(ci) == (length(did.att), 2)
-            @test ci[:, 1] == did.ci_lower
-            @test ci[:, 2] == did.ci_upper
+            @test e isa ArgumentError && occursin("sun_abraham", e.msg) &&
+                  occursin("bjs", e.msg) && occursin("did_multiplegt", e.msg)
         end
     end
 
@@ -597,6 +621,22 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         panel_summary(io2, pd_c)
         s2 = String(take!(io2))
         @test occursin("Cohort", s2)
+
+        # CG-H20: With treatment column identically 0 and cohort_id=6 vs 0 (τ=2.5),
+        # EVERY estimator including estimate_did_event_study & estimate_did_lp must recover 2.5.
+        coh_h20 = vcat(fill(6, 15), zeros(Int, 15))
+        pd_h20 = _make_custom_did_panel(coh_h20, 1:10,
+            (u, t, g) -> 0.5 * u + 0.2 * t + ((g > 0 && t >= g) ? 2.5 : 0.0);
+            use_cohort_id=true, zero_treat_col=true)
+        for meth in (:twfe, :callaway_santanna, :sun_abraham, :bjs, :did_multiplegt)
+            kw = meth == :did_multiplegt ? (; n_boot=10, rng=Xoshiro(820)) : (;)
+            r = estimate_did(pd_h20, "outcome", "treat_time"; method=meth, leads=1, horizon=2, kw...)
+            @test isapprox(r.att[findfirst(==(0), r.event_times)], 2.5; atol=1e-10)
+        end
+        es_h20 = estimate_did_event_study(pd_h20, "outcome", "treat_time"; leads=1, horizon=2, lags=0)
+        lp_h20 = estimate_did_lp(pd_h20, "outcome", "treat_time"; leads=1, horizon=2)
+        @test isapprox(es_h20.coefficients[findfirst(==(0), es_h20.event_times)], 2.5; atol=1e-10)
+        @test isapprox(lp_h20.coefficients[findfirst(==(0), lp_h20.event_times)], 2.5; atol=1e-10)
     end
 
 

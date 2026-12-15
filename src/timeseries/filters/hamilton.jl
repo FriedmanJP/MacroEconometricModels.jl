@@ -54,11 +54,14 @@ result = filter_hamilton(y; h=24, p=12)     # monthly data (2-year horizon)
 [`HamiltonFilterResult`](@ref), [`filter_hp`](@ref)
 """
 function filter_hamilton(y::AbstractVector{T}; h::Int=8, p::Int=4) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     T_obs = length(y)
     h < 1 && throw(ArgumentError("Forecast horizon h must be positive, got $h"))
     p < 1 && throw(ArgumentError("Number of lags p must be positive, got $p"))
-    T_obs < h + p + 1 && throw(ArgumentError(
-        "Not enough observations ($T_obs) for h=$h, p=$p. Need at least $(h + p + 1)."))
+    # Design matrix has 1 + p columns and n_eff = T_obs - h - p + 1 rows; full rank requires n_eff >= 1 + p
+    min_obs = h + 2 * p
+    T_obs < min_obs && throw(ArgumentError(
+        "Not enough observations ($T_obs) for h=$h, p=$p. Need at least $min_obs (n_eff ≥ 1 + p)."))
 
     yv = Vector{T}(y)
 
@@ -81,8 +84,8 @@ function filter_hamilton(y::AbstractVector{T}; h::Int=8, p::Int=4) where {T<:Abs
         X[:, 2 + lag] .= yv[col_start:col_end]
     end
 
-    # OLS: beta = (X'X)^{-1} X'Y
-    beta = robust_inv(X' * X) * (X' * Y_dep)
+    # OLS via pivoted QR (avoids squaring condition number of X on trending series)
+    beta = Vector{T}(qr(X, ColumnNorm()) \ Y_dep)
     fitted = X * beta
     resid = Y_dep .- fitted
 

@@ -199,14 +199,14 @@ function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
 
     converged = false
     iter = 0
+    pr = P * s
+    nr = N * (inv_safe.(s))
     for it in 1:Int(max_iter)
         iter = it
         r_old = copy(r)
         s_old = copy(s)
 
         # --- update r given s ---
-        pr = P * s                         # p_i(s)
-        nr = N * (inv_safe.(s))            # n_i(s)
         for i in 1:m
             r[i] = _gras_mult(uv[i], pr[i], nr[i])
         end
@@ -218,10 +218,32 @@ function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
             s[j] = _gras_mult(vv[j], ps[j], ns[j])
         end
 
-        # Convergence on multipliers (and, periodically, on margins)
-        if maximum(abs, r .- r_old; init=zero(T)) ≤ tol_T &&
-           maximum(abs, s .- s_old; init=zero(T)) ≤ tol_T
-            converged = true
+        # Refresh row masses for actual margin-residual check and next iteration
+        pr = P * s
+        nr = N * (inv_safe.(s))
+        ru_est = uv .- (r .* pr .- inv_safe.(r) .* nr)
+        rv_est = vv .- (s .* ps .- inv_safe.(s) .* ns)
+        if maximum(abs, ru_est; init=zero(T)) ≤ tol_T &&
+           maximum(abs, rv_est; init=zero(T)) ≤ tol_T
+            # Confirm exact margin residuals on the realized matrix X
+            X_cur = (r .* P .* s') .- (inv_safe.(r) .* N .* inv_safe.(s)')
+            @inbounds for idx in eachindex(A)
+                if A[idx] == zero(T)
+                    X_cur[idx] = zero(T)
+                end
+            end
+            if maximum(abs, uv .- vec(sum(X_cur, dims=2)); init=zero(T)) ≤ tol_T &&
+               maximum(abs, vv .- vec(sum(X_cur, dims=1)); init=zero(T)) ≤ tol_T
+                converged = true
+                break
+            end
+        end
+
+        # Stop early only when multipliers have stagnated at machine precision
+        # (avoids futile spins if tol_T < eps(T) * scale; converged stays honest).
+        if it >= 2 &&
+           maximum(abs, r .- r_old; init=zero(T)) ≤ T(2) * eps(T) * max(one(T), maximum(abs, r; init=zero(T))) &&
+           maximum(abs, s .- s_old; init=zero(T)) ≤ T(2) * eps(T) * max(one(T), maximum(abs, s; init=zero(T)))
             break
         end
     end
@@ -235,13 +257,8 @@ function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
     end
     ru = uv .- vec(sum(X, dims=2))
     rv = vv .- vec(sum(X, dims=1))
-    if !converged
-        # Also accept if margins are already within tol
-        if maximum(abs, ru; init=zero(T)) ≤ tol_T &&
-           maximum(abs, rv; init=zero(T)) ≤ tol_T
-            converged = true
-        end
-    end
+    converged = maximum(abs, ru; init=zero(T)) ≤ tol_T &&
+                maximum(abs, rv; init=zero(T)) ≤ tol_T
     return RASResult{T}(X, r, s, iter, converged, :gras, ru, rv)
 end
 
@@ -251,8 +268,15 @@ Closed-form GRAS multiplier for one margin.
 """
 function _gras_mult(t::T, p::T, n::T) where {T<:AbstractFloat}
     if p > zero(T)
-        # Positive root of p r − n/r = t  ⇒  p r² − t r − n = 0
-        return (t + sqrt(t * t + 4 * p * n)) / (2 * p)
+        if n == zero(T)
+            t < zero(T) && throw(ArgumentError(
+                "GRAS infeasible: negative target with pure-positive row/column mass"))
+            return t / p
+        end
+        # Positive root of p r − n/r = t  ⇒  p r² − t r − n = 0.
+        # Cancellation-free form avoids subtracting nearly equal terms when t < 0.
+        disc = hypot(t, T(2) * sqrt(p * n))
+        return t >= zero(T) ? (t + disc) / (T(2) * p) : (T(2) * n) / (-t + disc)
     elseif n > zero(T)
         # Only negative mass: −n/r = t  ⇒  r = −n/t (requires t < 0)
         t == zero(T) && throw(ArgumentError(
@@ -309,19 +333,55 @@ function io_balance(io::IOData{T};
     # (held fixed) final-demand / value-added blocks.
     u = io.x .- vec(sum(io.Y, dims=2))
     v = io.x .- vec(sum(io.va, dims=1))
+    Y_out = Matrix{T}(copy(io.Y))
+    va_out = Matrix{T}(copy(io.va))
 
     su, sv = sum(u), sum(v)
     gap = abs(su - sv)
     tolT = max(T(tol), eps(T) * max(one(T), abs(su), abs(sv)))
     if gap > tolT
         # Small float/parse noise: equalize totals by a common mid-scale so the
-        # biproportional step remains feasible. Large gaps are user error.
-        gap ≤ 1e-4 * max(one(T), abs(su), abs(sv)) || throw(ArgumentError(
+        # biproportional step remains feasible, and absorb the tiny discrepancy
+        # into Y_out / va_out so IOData(..., check=true) remains exact.
+        gap ≤ T(1e-4) * max(one(T), abs(su), abs(sv)) || throw(ArgumentError(
             "balance: intermediate row total ($(su)) and column total ($(sv)) " *
             "differ by $gap — check Y/va/x consistency before balancing"))
         mid = (su + sv) / T(2)
-        su != zero(T) && (u = u .* (mid / su))
-        sv != zero(T) && (v = v .* (mid / sv))
+        if su != zero(T)
+            u = u .* (mid / su)
+        elseif !isempty(u)
+            u = u .+ ((mid - su) / T(length(u)))
+        end
+        if sv != zero(T)
+            v = v .* (mid / sv)
+        elseif !isempty(v)
+            v = v .+ ((mid - sv) / T(length(v)))
+        end
+        # Reconcile Y_out row sums to x - u and va_out column sums to x - v.
+        n_fd = size(Y_out, 2)
+        if n_fd > 0
+            for i in eachindex(io.x)
+                y_old = sum(@view Y_out[i, :])
+                y_new = io.x[i] - u[i]
+                if y_old != zero(T)
+                    Y_out[i, :] .*= (y_new / y_old)
+                else
+                    Y_out[i, :] .+= (y_new - y_old) / T(n_fd)
+                end
+            end
+        end
+        n_va = size(va_out, 1)
+        if n_va > 0
+            for j in eachindex(io.x)
+                va_old = sum(@view va_out[:, j])
+                va_new = io.x[j] - v[j]
+                if va_old != zero(T)
+                    va_out[:, j] .*= (va_new / va_old)
+                else
+                    va_out[:, j] .+= (va_new - va_old) / T(n_va)
+                end
+            end
+        end
     end
 
     # Vacuous case: no intermediate flows to adjust
@@ -329,16 +389,18 @@ function io_balance(io::IOData{T};
         return io
     end
 
+    scale = max(one(T), maximum(abs, u; init=zero(T)), maximum(abs, v; init=zero(T)))
+    tol_bal = max(T(tol), T(64) * eps(T) * scale)
     res = method === :ras ?
-        ras(io.Z, u, v; tol=tol, max_iter=max_iter) :
-        gras(io.Z, u, v; tol=tol, max_iter=max_iter)
+        ras(io.Z, u, v; tol=tol_bal, max_iter=max_iter) :
+        gras(io.Z, u, v; tol=tol_bal, max_iter=max_iter)
 
     res.converged || _warn_nonconvergence("balance ($method)", res.iterations, Int(max_iter))
 
-    # Rebuild: Z meets intermediate margins of the original x, so both
-    # accounting identities hold with the original Y, va, and x.
-    out = IOData(res.X, io.Y, io.x;
-                 va=copy(io.va),
+    # Rebuild: Z meets intermediate margins of the published x, so both
+    # accounting identities hold with Y_out, va_out, and x.
+    out = IOData(res.X, Y_out, io.x;
+                 va=va_out,
                  sectors=copy(io.sectors),
                  regions=copy(io.regions),
                  fd_cats=copy(io.fd_cats),

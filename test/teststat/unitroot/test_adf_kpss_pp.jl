@@ -69,6 +69,16 @@ using StatsAPI
         # Error handling
         @test_throws ArgumentError test_adf(randn(Random.Xoshiro(71), 10); trend=:invalid)
         @test_throws ArgumentError test_adf(randn(Random.Xoshiro(72), 5))
+        @test_throws ArgumentError test_adf(y_stationary; lags=:bogus)
+        @test_throws ArgumentError test_adf(y_stationary; lags=-1)
+        @test_throws ArgumentError test_adf(y_stationary; max_lags=-1)
+
+        # Pillar 2: scale invariance (0.01y vs 100y)
+        r_lo = test_adf(0.01 .* y_stationary; trend=:constant, lags=:aic)
+        r_hi = test_adf(100.0 .* y_stationary; trend=:constant, lags=:aic)
+        @test r_lo.lags == r_hi.lags
+        @test r_lo.statistic ≈ r_hi.statistic atol=1e-8
+        @test r_lo.pvalue ≈ r_hi.pvalue atol=1e-8
 
         # Integer input fallback
         @test test_adf(round.(Int, y_stationary * 10)) isa ADFResult
@@ -102,6 +112,26 @@ using StatsAPI
         @test ap(0.0, :constant, 200, 0) > 0.95
         @test ap(1.0, :constant, 200, 0) > 0.99
         @test_throws ArgumentError MacroEconometricModels._mackinnon_pvalue(-2.0, :bogus)
+
+        # TC-C01 Pillar 1: exact MacKinnon (1996, 2010) large-p continuity across tau*
+        # and exact parity with N=1 cointegration response surface across all 3 cases
+        mp = MacroEconometricModels._mackinnon_pvalue
+        mcp = MacroEconometricModels._mackinnon_coint_pvalue
+        for (reg, tstar) in ((:none, -1.04), (:constant, -1.61), (:trend, -2.89))
+            p_lo = mp(tstar - 0.01, reg)
+            p_hi = mp(tstar + 0.01, reg)
+            @test p_lo < p_hi
+            @test abs(p_hi - p_lo) < 0.025
+            for tau in (-5.0, -3.5, tstar - 0.01, tstar + 0.01, -0.5, 0.0)
+                @test mp(tau, reg) ≈ mcp(tau, reg, 1) atol=1e-12
+            end
+            # Monotone across full domain for each deterministic case
+            pv_reg = [mp(x, reg) for x in -6.0:0.1:0.5]
+            @test all(diff(pv_reg) .>= -1e-12)
+        end
+        # Regression guard for TC-C01: previously returned 0.00039 instead of 0.1691
+        @test isapprox(mp(-2.88, :trend), 0.1691; atol=0.005)
+        @test isapprox(mp(-1.03, :none), 0.2730; atol=0.01)
     end
 
     @testset "M-12 ADF fixed-sample lag selection (Ng-Perron 1995)" begin
@@ -180,6 +210,41 @@ using StatsAPI
 
         @test_throws ArgumentError test_kpss(randn(Random.Xoshiro(73), 100); trend=:none)
         @test_throws ArgumentError test_kpss(randn(Random.Xoshiro(74), 5))
+        @test_throws ArgumentError test_kpss(y_stationary; bandwidth=:bogus)
+        @test_throws ArgumentError test_kpss(y_stationary; bandwidth=-1)
+        @test_throws ArgumentError test_kpss(y_stationary; bandwidth=length(y_stationary))
+
+        # TC-C02 Pillar 1/3: KPSS :auto uses Schwert/NW O(n^{2/9}), NOT O(n) collapse to 0.50
+        r_lin = test_kpss(collect(1.0:100.0); trend=:constant, bandwidth=:auto)
+        @test r_lin.bandwidth == floor(Int, 4 * (100 / 100)^(2 / 9))
+        @test r_lin.statistic > 1.5
+        @test r_lin.pvalue <= 0.01
+
+        r_rw100 = test_kpss(cumsum(randn(Random.Xoshiro(1), 100)); trend=:constant, bandwidth=:auto)
+        @test r_rw100.bandwidth == 4
+        @test r_rw100.statistic > r_rw100.critical_values[5]
+        @test r_rw100.pvalue < 0.05
+
+        # Pillar 2: KPSS scale invariance
+        rk_lo = test_kpss(0.01 .* y_stationary; trend=:constant)
+        rk_hi = test_kpss(100.0 .* y_stationary; trend=:constant)
+        @test rk_lo.bandwidth == rk_hi.bandwidth
+        @test rk_lo.statistic ≈ rk_hi.statistic atol=1e-10
+
+        # Pillar 4: Compact deterministic MC size (H0 stationary) & power (H1 RW)
+        rng = Random.Xoshiro(202601)
+        kpss_rej_h0 = 0
+        for _ in 1:100
+            y_h0 = _gen_stationary(150; rho=0.2, rng=rng)
+            test_kpss(y_h0; trend=:constant).pvalue < 0.05 && (kpss_rej_h0 += 1)
+        end
+        @test 0.01 <= kpss_rej_h0 / 100 <= 0.13
+        kpss_rej_h1 = 0
+        for _ in 1:50
+            y_h1 = cumsum(randn(rng, 150))
+            test_kpss(y_h1; trend=:constant).pvalue < 0.05 && (kpss_rej_h1 += 1)
+        end
+        @test kpss_rej_h1 / 50 >= 0.70
 
         # KPSS show: <0.01 p-value on strong deterministic trend
         res_det = test_kpss(cumsum(ones(300)); trend=:constant)
@@ -216,6 +281,14 @@ using StatsAPI
         @test r_tr isa PPResult
         @test isfinite(r_tr.statistic) && r_tr.statistic < r_tr.critical_values[5]
         @test r_tr.regression == :trend
+
+        # Pillar 2 & 6: PP scale invariance & bandwidth validation
+        rp_lo = test_pp(0.01 .* y_stationary; trend=:constant)
+        rp_hi = test_pp(100.0 .* y_stationary; trend=:constant)
+        @test rp_lo.bandwidth == rp_hi.bandwidth
+        @test rp_lo.statistic ≈ rp_hi.statistic atol=1e-8
+        @test_throws ArgumentError test_pp(y_stationary; bandwidth=:bogus)
+        @test_throws ArgumentError test_pp(y_stationary; bandwidth=-1)
     end
 
     # ==========================================================================

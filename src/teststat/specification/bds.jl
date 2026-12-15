@@ -256,6 +256,7 @@ function test_bds(y::AbstractVector{<:Real};
     yv = float.(collect(y))
     T = eltype(yv)
     n = length(yv)
+    _validate_data(yv, "y")
     n_boot >= 0 || throw(ArgumentError("n_boot must be ≥ 0, got $n_boot"))
 
     ms = collect(Int, m)
@@ -320,7 +321,7 @@ function _bds_bootstrap(y::AbstractVector{T}, ms::Vector{Int}, epsvals::Vector{T
     for w in 1:nw
         ge .+= ge_pool[w]
     end
-    return T[isfinite(absobs[k]) ? T(ge[k] / B) : T(NaN) for k in eachindex(absobs)] |>
+    return T[isfinite(absobs[k]) ? T((ge[k] + 1) / (B + 1)) : T(NaN) for k in eachindex(absobs)] |>
            v -> reshape(v, size(Wobs))
 end
 

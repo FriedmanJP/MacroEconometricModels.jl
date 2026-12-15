@@ -56,73 +56,117 @@ function test_hausman(fe::PanelRegModel{T}, re::PanelRegModel{T}) where {T}
     fe.method == :fe || throw(ArgumentError("First argument must be a FE model (got :$(fe.method))"))
     re.method == :re || throw(ArgumentError("Second argument must be a RE model (got :$(re.method))"))
 
-    pd = fe.data
-    groups = pd.group_id
-    unique_groups = sort(unique(groups))
-    N = length(unique_groups)
-    n = length(fe.y)
-    y = fe.y
-    X = fe.X
-    k = size(X, 2)
+    # Validate consistency between the passed FE and RE models (RP-H7)
+    fe.depvar == re.depvar || throw(ArgumentError(
+        "test_hausman: FE depvar (:$(fe.depvar)) and RE depvar (:$(re.depvar)) do not match"))
+    length(fe.y) == length(re.y) && isapprox(fe.y, re.y; rtol=T(1e-8), atol=T(1e-8)) ||
+        throw(ArgumentError(
+            "test_hausman: FE and RE models must be estimated on the same sample and dependent variable"))
 
-    # ---- Compute FE (within) estimator and its textbook variance ----
-    y_dm, y_gm = _within_demean(y, groups, unique_groups)
-    X_dm, X_gm = _within_demean_matrix(X, groups, unique_groups)
-    XtX_w = X_dm' * X_dm
-    XtXinv_w = robust_inv(XtX_w; silent=true)
-    b_fe = XtXinv_w * (X_dm' * y_dm)
-    resid_w = y_dm .- X_dm * b_fe
-    sigma_e2 = dot(resid_w, resid_w) / T(max(n - N - k, 1))
-    V_fe = sigma_e2 .* XtXinv_w
+    fe_active = [j for j in eachindex(fe.varnames) if isempty(fe.omitted) || !fe.omitted[j]]
+    re_active = [j for j in eachindex(re.varnames) if isempty(re.omitted) || !re.omitted[j]]
+    re_pos_map = Dict{String,Int}(re.varnames[j] => j for j in re_active)
 
-    # ---- Compute RE (GLS) estimator and its textbook variance ----
-    # Swamy-Arora variance components
-    _, sigma2_between, _, _, _, _, _ = _between_regression(y, X, groups, unique_groups)
-    T_i = zeros(T, N)
-    for (j, g) in enumerate(unique_groups)
-        T_i[j] = T(count(==(g), groups))
-    end
-    T_bar_harmonic = T(N) / sum(one(T) ./ T_i)
-    sigma_u2 = max(sigma2_between - sigma_e2 / T_bar_harmonic, zero(T))
-
-    # Theta per group
-    theta_vec = zeros(T, N)
-    for j in 1:N
-        denom = T_i[j] * sigma_u2 + sigma_e2
-        if denom > zero(T)
-            theta_vec[j] = one(T) - sqrt(sigma_e2 / denom)
+    common_fe_idx = Int[]
+    common_re_idx = Int[]
+    for j in fe_active
+        rj = get(re_pos_map, fe.varnames[j], 0)
+        if rj > 0
+            push!(common_fe_idx, j)
+            push!(common_re_idx, rj)
         end
     end
+    isempty(common_fe_idx) && throw(ArgumentError(
+        "test_hausman: FE and RE models share no common non-omitted regressors " *
+        "(FE: $(fe.varnames[fe_active]), RE: $(re.varnames[re_active]))"))
 
-    # Quasi-demean
-    y_qd = copy(y)
-    X_qd = copy(X)
-    for (j, g) in enumerate(unique_groups)
-        idx = findall(==(g), groups)
-        th = theta_vec[j]
-        ym = y_gm[g]
-        xm = X_gm[g]
-        for i in idx
-            y_qd[i] = y[i] - th * ym
-            for p in 1:k
-                X_qd[i, p] = X[i, p] - th * xm[p]
+    # Use actual estimated coefficients from the passed FE and RE models
+    b_fe = fe.beta[common_fe_idx]
+    b_re = re.beta[common_re_idx]
+
+    # Classical (homoskedastic) V_FE under FE's actual specification (respecting twoway/hdfe/omitted)
+    V_fe = if fe.cov_type == :ols
+        fe.vcov_mat[common_fe_idx, common_fe_idx]
+    else
+        X_fe_act = fe.X[:, fe_active]
+        X_fe_dm = if fe.hdfe !== nothing
+            fe_ids = AbstractVector[_hdfe_dimension(fe.data, d) for d in fe.hdfe.absorb]
+            dim_w = fe.ar1_rho === nothing ? nothing :
+                Union{Nothing,Vector{T}}[d in (:entity, :id, :unit, :group) ?
+                    _prais_winsten_fe_weights(fe.data.group_id, fe.data.time_id,
+                                              sort(unique(fe.data.group_id)), fe.ar1_rho) : nothing
+                    for d in fe.hdfe.absorb]
+            ab_h = absorb_fe(fe.y, X_fe_act, fe_ids; drop_singletons=false, dim_weights=dim_w)
+            ab_h.X
+        elseif fe.ar1_rho !== nothing
+            ug_fe = sort(unique(fe.data.group_id))
+            d_pw_fe = _prais_winsten_fe_weights(fe.data.group_id, fe.data.time_id, ug_fe, fe.ar1_rho)
+            _weighted_within_demean_matrix(X_fe_act, d_pw_fe, fe.data.group_id, ug_fe)[1]
+        else
+            ug_fe = sort(unique(fe.data.group_id))
+            _within_demean_matrix(X_fe_act, fe.data.group_id, ug_fe)[1]
+        end
+        V_fe_act = (fe.sigma_e^2) .* Matrix{T}(robust_inv(X_fe_dm' * X_fe_dm; silent=true))
+        sub_fe = [findfirst(==(j), fe_active) for j in common_fe_idx]
+        V_fe_act[sub_fe, sub_fe]
+    end
+
+    # Classical (GLS) V_RE under RE's actual specification using quasi-demeaned constant (1 - θ_i) (RP-C1)
+    V_re = if re.cov_type == :ols
+        re.vcov_mat[common_re_idx, common_re_idx]
+    else
+        pd_re = re.data
+        groups_re = pd_re.group_id
+        ug_re = sort(unique(groups_re))
+        N_re = length(ug_re)
+        n_re = length(re.y)
+        X_re_act = re.X[:, re_active]
+        k_re = size(X_re_act, 2)
+        w_re = re.ar1_rho === nothing ? ones(T, n_re) :
+               _prais_winsten_fe_weights(groups_re, pd_re.time_id, ug_re, re.ar1_rho)
+        gmap_re = _group_index_map(groups_re)
+        sigma_e2_re = re.sigma_e^2
+        sigma_u2_re = re.sigma_u^2
+
+        if re.ar1_rho !== nothing
+            _, y_gm_re = _weighted_within_demean(re.y, w_re, groups_re, ug_re)
+            _, X_gm_re = _weighted_within_demean_matrix(X_re_act, w_re, groups_re, ug_re)
+        else
+            _, y_gm_re = _within_demean(re.y, groups_re, ug_re)
+            _, X_gm_re = _within_demean_matrix(X_re_act, groups_re, ug_re)
+        end
+
+        y_qd = copy(re.y)
+        X_qd = copy(X_re_act)
+        c_qd = Vector{T}(undef, n_re)
+        for g in ug_re
+            idx = gmap_re[g]
+            gi = re.ar1_rho === nothing ? T(length(idx)) : dot(@view(w_re[idx]), @view(w_re[idx]))
+            denom = gi * sigma_u2_re + sigma_e2_re
+            th = denom > zero(T) ? one(T) - sqrt(sigma_e2_re / denom) : zero(T)
+            one_m_th = one(T) - th
+            ym = y_gm_re[g]
+            xm = X_gm_re[g]
+            for i in idx
+                wi = w_re[i]
+                c_qd[i] = one_m_th * wi
+                y_qd[i] = re.y[i] - th * ym * wi
+                for p in 1:k_re
+                    X_qd[i, p] = X_re_act[i, p] - th * xm[p] * wi
+                end
             end
         end
+        X_qd_c = hcat(c_qd, X_qd)
+        XtXinv_re = Matrix{T}(robust_inv(X_qd_c' * X_qd_c; silent=true))
+        b_re_full = XtXinv_re * (X_qd_c' * y_qd)
+        resid_re = y_qd .- X_qd_c * b_re_full
+        sigma_re2 = dot(resid_re, resid_re) / T(max(n_re - k_re - 1, 1))
+        V_re_act = (sigma_re2 .* XtXinv_re)[2:end, 2:end]
+        sub_re = [findfirst(==(j), re_active) for j in common_re_idx]
+        V_re_act[sub_re, sub_re]
     end
-    X_qd_c = hcat(ones(T, n), X_qd)
-    XtX_re = X_qd_c' * X_qd_c
-    XtXinv_re = robust_inv(XtX_re; silent=true)
-    b_re_full = XtXinv_re * (X_qd_c' * y_qd)
-    b_re = b_re_full[2:end]
-    resid_re = y_qd .- X_qd_c * b_re_full
-    sigma_re2 = dot(resid_re, resid_re) / T(max(n - k - 1, 1))
-    V_re_full = sigma_re2 .* XtXinv_re
-    V_re = V_re_full[2:end, 2:end]
 
     # ---- Hausman statistic ----
-    # Under H0, Var(b_FE - b_RE) = Var(b_FE) - Var(b_RE) is PSD; in finite samples it can be
-    # indefinite. Use the Moore-Penrose generalized inverse with df = rank(dV) (generalized
-    # Hausman convention) rather than masking a negative quadratic form with abs() and a fixed df=k.
     db = b_fe .- b_re
     dV = V_fe .- V_re
     chi2, df, nonpsd = _hausman_quadratic_form(db, dV)
@@ -132,7 +176,7 @@ function test_hausman(fe::PanelRegModel{T}, re::PanelRegModel{T}) where {T}
               "Reporting the generalized-inverse statistic with df = rank(dV) = $(df); the statistic " *
               "may be negative — interpret with caution."
     end
-    pval = chi2 > zero(T) ? T(1 - cdf(Chisq(df), chi2)) : one(T)
+    pval = chi2 > zero(T) ? T(ccdf(Chisq(df), chi2)) : one(T)
 
     desc = (nonpsd ? "[non-PSD dV] " : "") * (pval < T(0.05) ?
         "Reject H0: RE inconsistent, use FE (p=$(_format_pvalue(pval)))" :
@@ -179,24 +223,28 @@ function test_breusch_pagan_lm(re::PanelRegModel{T}) where {T}
     beta_ols = XtXinv * (X_c' * re.y)
     e_ols = re.y .- X_c * beta_ols
 
-    # Compute LM statistic
-    sum_e2 = dot(e_ols, e_ols)
-    sum_e2 = max(sum_e2, T(1e-300))
+    # Exact Baltagi & Li (1990) unbalanced Breusch-Pagan LM statistic (RP-H5):
+    # LM = [n^2 / (2 * Σ_i T_i(T_i - 1))] * [Σ_i (Σ_t e_it)^2 / (Σ_i Σ_t e_it^2) - 1]^2
+    sum_e2 = max(dot(e_ols, e_ols), T(1e-300))
 
     sum_gi2 = zero(T)
+    sum_Ti_Ti_m1 = zero(T)
+    gmap = _group_index_map(groups)
     for g in unique_groups
-        idx = findall(==(g), groups)
+        idx = gmap[g]
+        Ti = length(idx)
         sum_gi2 += sum(@view e_ols[idx])^2
+        sum_Ti_Ti_m1 += T(Ti) * T(Ti - 1)
     end
+    sum_Ti_Ti_m1 > zero(T) || throw(ArgumentError(
+        "Breusch-Pagan LM test requires at least one group with >= 2 observations"))
 
     ratio = sum_gi2 / sum_e2 - one(T)
-    # Average T per group
-    T_avg = T(n) / T(N)
-    LM = T(n) / (2 * (T_avg - one(T))) * ratio^2
+    LM = (T(n)^2 / (T(2) * sum_Ti_Ti_m1)) * ratio^2
 
     # Safeguard for very small panels
     LM = max(LM, zero(T))
-    pval = T(1 - cdf(Chisq(1), LM))
+    pval = T(ccdf(Chisq(1), LM))
 
     desc = pval < T(0.05) ?
         "Reject H0: Random effects needed (p=$(_format_pvalue(pval)))" :
@@ -236,31 +284,29 @@ function test_fixed_effects(fe::PanelRegModel{T}) where {T}
     unique_groups = sort(unique(groups))
     N = length(unique_groups)
     n = length(fe.y)
-    k = length(fe.beta)
+    keep = isempty(fe.omitted) ? collect(1:length(fe.beta)) : findall(.!fe.omitted)
+    k_eff = length(keep)
 
-    # Run pooled OLS internally
-    X_c = hcat(ones(T, n), fe.X)
+    # Run pooled OLS internally on active regressors
+    X_c = hcat(ones(T, n), fe.X[:, keep])
     XtXinv = robust_inv(X_c' * X_c; silent=true)
     beta_ols = XtXinv * (X_c' * fe.y)
     e_ols = fe.y .- X_c * beta_ols
     ssr_pooled = dot(e_ols, e_ols)
 
-    # SSR from FE (within residuals)
-    y_dm, _ = _within_demean(fe.y, groups, unique_groups)
-    X_dm, _ = _within_demean_matrix(fe.X, groups, unique_groups)
-    resid_dm = y_dm .- X_dm * fe.beta
-    ssr_fe = dot(resid_dm, resid_dm)
+    # Exact SSR from FE (respects twoway/HDFE/PW since fe.residuals == resid_dm, M-4)
+    ssr_fe = max(dot(fe.residuals, fe.residuals), T(1e-300))
 
-    df1 = N - 1
-    df2 = n - N - k
-    df2 = max(df2, 1)
+    n_abs = fe.hdfe !== nothing ? fe.hdfe.n_absorbed : N
+    df1 = max(n_abs - 1, 1)
+    df2 = max(n - n_abs - k_eff, 1)
 
     f_stat = ((ssr_pooled - ssr_fe) / T(df1)) / (ssr_fe / T(df2))
     f_stat = max(f_stat, zero(T))
-    pval = T(1 - cdf(FDist(df1, df2), f_stat))
+    pval = T(ccdf(FDist(df1, df2), f_stat))
 
     desc = pval < T(0.05) ?
-        "Reject H0: Entity effects significant, use FE (p=$(_format_pvalue(pval)))" :
+        "Reject H0: Fixed effects significant, use FE (p=$(_format_pvalue(pval)))" :
         "Fail to reject H0: Pooled OLS adequate (p=$(_format_pvalue(pval)))"
 
     PanelTestResult{T}("F-test for fixed effects", f_stat, pval, (df1, df2), desc)
@@ -294,25 +340,71 @@ their overlapping time periods.
 - Pesaran, M. H. (2015). *Econometrica* 83(4), 1481-1507.
 """
 function test_pesaran_cd(m::PanelRegModel{T}) where {T}
+    m.method == :between && throw(ArgumentError(
+        "test_pesaran_cd is not applicable to the :between estimator (no time dimension in group-mean residuals)"))
+
     pd = m.data
-    groups = pd.group_id
-    time_ids = pd.time_id
-    unique_groups = sort(unique(groups))
+    # Align residuals with (group, time) indices across :fe/:re/:cre, :fd, and :ab/:bb (M-3)
+    resid_map = Dict{Int,Dict{Int,T}}()
+    if m.method == :fd
+        groups_orig = pd.group_id
+        time_orig = pd.time_id
+        ug_orig = sort(unique(groups_orig))
+        gmap = _group_index_map(groups_orig)
+        pos = 0
+        for g in ug_orig
+            idx = gmap[g]
+            t_g = time_orig[idx]
+            perm = sortperm(t_g)
+            t_sorted = t_g[perm]
+            for j in 2:length(t_sorted)
+                if t_sorted[j] == t_sorted[j - 1] + 1
+                    pos += 1
+                    pos <= length(m.residuals) || throw(ArgumentError(
+                        "test_pesaran_cd: residual length mismatch for :fd model"))
+                    rm = get!(() -> Dict{Int,T}(), resid_map, g)
+                    rm[t_sorted[j]] = m.residuals[pos]
+                end
+            end
+        end
+    elseif m.method in (:ab, :bb)
+        N_g = ngroups(pd)
+        pos = 0
+        for g in 1:N_g
+            gd = group_data(pd, g)
+            Ti = size(gd.data, 1)
+            T_fd = Ti - 2
+            T_fd < 1 && continue
+            rm = get!(() -> Dict{Int,T}(), resid_map, g)
+            for s in 1:T_fd
+                pos += 1
+                pos <= length(m.residuals) || throw(ArgumentError(
+                    "test_pesaran_cd: residual length mismatch for :$(m.method) model"))
+                rm[gd.time_index[2 + s]] = m.residuals[pos]
+            end
+            # For :bb, skip the T_fd stacked level-equation rows belonging to group g
+            if m.method == :bb
+                pos += T_fd
+            end
+        end
+    else
+        groups = pd.group_id
+        time_ids = pd.time_id
+        length(m.residuals) == length(groups) || throw(ArgumentError(
+            "test_pesaran_cd: residual length ($(length(m.residuals))) does not match panel rows ($(length(groups)))"))
+        for (i, g) in enumerate(groups)
+            rm = get!(() -> Dict{Int,T}(), resid_map, g)
+            rm[time_ids[i]] = m.residuals[i]
+        end
+    end
+
+    unique_groups = sort(collect(keys(resid_map)))
     N = length(unique_groups)
     N >= 2 || throw(ArgumentError("Need at least 2 groups for Pesaran CD test"))
 
-    # Build residual vectors by group: Dict{group => Dict{time => residual}}
-    resid_map = Dict{Int,Dict{Int,T}}()
-    for (i, g) in enumerate(groups)
-        t = time_ids[i]
-        if !haskey(resid_map, g)
-            resid_map[g] = Dict{Int,T}()
-        end
-        resid_map[g][t] = m.residuals[i]
-    end
-
-    # Compute CD statistic
+    # Compute Pesaran (2004) CD statistic using valid overlapping pairs with Tij >= 3 (M-5)
     cd_sum = zero(T)
+    n_pairs = 0
     for i in 1:(N-1)
         gi = unique_groups[i]
         ri = resid_map[gi]
@@ -320,24 +412,24 @@ function test_pesaran_cd(m::PanelRegModel{T}) where {T}
             gj = unique_groups[j]
             rj = resid_map[gj]
 
-            # Overlapping time periods
             common_t = intersect(keys(ri), keys(rj))
             Tij = length(common_t)
-            Tij < 2 && continue
+            Tij < 3 && continue
 
-            # Compute correlation
             ei = T[ri[t] for t in common_t]
             ej = T[rj[t] for t in common_t]
             rho_ij = cor(ei, ej)
             isfinite(rho_ij) || continue
 
             cd_sum += sqrt(T(Tij)) * rho_ij
+            n_pairs += 1
         end
     end
+    n_pairs > 0 || throw(ArgumentError(
+        "test_pesaran_cd: no unit pairs share at least 3 overlapping time periods with non-degenerate residuals"))
 
-    CD = sqrt(T(2) / T(N * (N - 1))) * cd_sum
-    # Two-sided test: |CD| ~ N(0,1)
-    pval = T(2 * (1 - cdf(Normal(), abs(CD))))
+    CD = cd_sum / sqrt(T(n_pairs))
+    pval = T(2 * ccdf(Normal(), abs(CD)))
 
     desc = pval < T(0.05) ?
         "Reject H0: Cross-sectional dependence detected (p=$(_format_pvalue(pval)))" :
@@ -382,69 +474,68 @@ function test_wooldridge_ar(fe::PanelRegModel{T}) where {T}
     time_ids = pd.time_id
     unique_groups = sort(unique(groups))
 
-    # Compute first-differences of residuals within each group
+    # Compute first-differences of residuals within each group, retaining calendar timestamps (RP-H6)
     de_curr = T[]   # Delta e_it
     de_lag = T[]    # Delta e_i,t-1
     de_groups = Int[]
+    gmap = _group_index_map(groups)
 
     for g in unique_groups
-        idx = findall(==(g), groups)
+        idx = gmap[g]
         t_g = time_ids[idx]
         perm = sortperm(t_g)
         idx_sorted = idx[perm]
         t_sorted = t_g[perm]
 
-        # First-differences of residuals (consecutive periods only)
+        # First-differences of residuals (consecutive calendar periods only)
         de_g = T[]
+        t_de_g = Int[]
         for j in 2:length(idx_sorted)
-            if t_sorted[j] == t_sorted[j-1] + 1
-                push!(de_g, fe.residuals[idx_sorted[j]] - fe.residuals[idx_sorted[j-1]])
+            if t_sorted[j] == t_sorted[j - 1] + 1
+                push!(de_g, fe.residuals[idx_sorted[j]] - fe.residuals[idx_sorted[j - 1]])
+                push!(t_de_g, t_sorted[j])
             end
         end
 
-        # Now pair (Delta e_t, Delta e_{t-1})
+        # Pair (Δe_t, Δe_{t-1}) ONLY when timestamps are strictly consecutive (never across gaps!)
         for j in 2:length(de_g)
-            push!(de_curr, de_g[j])
-            push!(de_lag, de_g[j-1])
-            push!(de_groups, g)
+            if t_de_g[j] == t_de_g[j - 1] + 1
+                push!(de_curr, de_g[j])
+                push!(de_lag, de_g[j - 1])
+                push!(de_groups, g)
+            end
         end
     end
 
     n_obs = length(de_curr)
-    n_obs > 2 || throw(ArgumentError("Too few observations for Wooldridge AR test (need at least 3 consecutive periods)"))
-
-    # Regress Delta_e_it on Delta_e_i,t-1 with intercept
-    X_w = hcat(ones(T, n_obs), de_lag)
-    XtXinv = robust_inv(X_w' * X_w; silent=true)
-    beta_w = XtXinv * (X_w' * de_curr)
-    resid_w = de_curr .- X_w * beta_w
-
-    # Cluster-robust variance (by group)
     unique_wgroups = sort(unique(de_groups))
     N_g = length(unique_wgroups)
-    k_w = 2  # intercept + slope
+    (n_obs > 1 && N_g >= 2) || throw(ArgumentError(
+        "Too few consecutive observations for Wooldridge AR test (need >= 3 consecutive periods across >= 2 groups)"))
 
-    # Cluster-robust sandwich
-    meat = zeros(T, k_w, k_w)
+    # Drukker (2003) / Wooldridge (2002 §10.6.3): no-intercept regression of Δe_t on Δe_{t-1}
+    # with entity-clustered variance
+    denom_lag = max(dot(de_lag, de_lag), T(1e-300))
+    rho_hat = dot(de_lag, de_curr) / denom_lag
+    resid_w = de_curr .- rho_hat .* de_lag
+
+    meat = zero(T)
+    wmap = _group_index_map(de_groups)
     for g in unique_wgroups
-        idx = findall(==(g), de_groups)
-        Xi = @view X_w[idx, :]
-        ei = @view resid_w[idx]
-        score_g = Xi' * ei  # k_w x 1
-        meat .+= score_g * score_g'
+        idx = wmap[g]
+        s_g = dot(@view(de_lag[idx]), @view(resid_w[idx]))
+        meat += s_g^2
     end
-    scale = T(N_g) / T(N_g - 1) * T(n_obs - 1) / T(n_obs - k_w)
-    V_cluster = XtXinv * (scale .* meat) * XtXinv
+    scale = T(N_g) / T(N_g - 1)
+    var_rho = scale * meat / (denom_lag^2)
 
-    # Test H0: slope coefficient = -0.5
-    rho_hat = beta_w[2]
-    se_rho = sqrt(max(V_cluster[2, 2], T(1e-300)))
+    se_rho = sqrt(max(var_rho, T(1e-300)))
     f_stat = ((rho_hat - T(-0.5)) / se_rho)^2
     f_stat = max(f_stat, zero(T))
 
     df1 = 1
     df2 = max(N_g - 1, 1)
-    pval = T(1 - cdf(FDist(df1, df2), f_stat))
+    pval = T(ccdf(FDist(df1, df2), f_stat))
 
     desc = pval < T(0.05) ?
         "Reject H0: Serial correlation detected (p=$(_format_pvalue(pval)))" :
@@ -483,34 +574,60 @@ function test_modified_wald(fe::PanelRegModel{T}) where {T}
     pd = fe.data
     groups = pd.group_id
     unique_groups = sort(unique(groups))
-    N = length(unique_groups)
+    gmap = _group_index_map(groups)
 
-    # Compute group-specific residual variances
-    sigma2_i = zeros(T, N)
-    T_i = zeros(Int, N)
-    for (j, g) in enumerate(unique_groups)
-        idx = findall(==(g), groups)
-        T_i[j] = length(idx)
-        ei = @view fe.residuals[idx]
-        sigma2_i[j] = dot(ei, ei) / T(T_i[j])
+    # Non-normal 4th-moment Modified Wald / studentized score test (Greene 2018; Koenker 1981; RP-H4):
+    # Use consistent within-FE unbiased variance scale σ̃_i^2 = Σ_t e_it^2 / (T_i - 1) and
+    # pooled σ̃^2 = Σ_i Σ_t e_it^2 / Σ_i (T_i - 1) so O(1/T) scale mismatch vanishes on balanced
+    # and unbalanced panels. Under H0, Var(σ̃_i^2) = (μ_4 - σ^4) / (T_i - 1); estimating
+    # κ̂_4 = (μ_4 - σ^4) pooled under H0 (rather than per-group from small T_i) is asymptotically
+    # equivalent to Greene's V_i while avoiding severe small-T correlation between σ̃_i^2 and V̂_i
+    # that causes heavy-tailed / Gaussian over-rejection.
+    sigma2_i = T[]
+    dof_i = T[]
+    group_resids = Vector{Vector{T}}()
+    total_ssr = zero(T)
+    total_dof = zero(T)
+
+    for g in unique_groups
+        idx = gmap[g]
+        Ti = length(idx)
+        Ti >= 2 || continue
+        ei = Vector{T}(@view fe.residuals[idx])
+        ssr_i = dot(ei, ei)
+        s2_unb = ssr_i / T(Ti - 1)
+        push!(sigma2_i, s2_unb)
+        push!(dof_i, T(Ti - 1))
+        push!(group_resids, ei)
+        total_ssr += ssr_i
+        total_dof += T(Ti - 1)
     end
 
-    # Overall sigma^2 (pooled)
-    sigma2_bar = fe.sigma_e^2
+    N_used = length(sigma2_i)
+    N_used >= 1 || throw(ArgumentError(
+        "test_modified_wald requires at least one group with >= 2 non-degenerate observations"))
 
-    # Modified Wald statistic
+    sigma2_bar = total_ssr / total_dof
+    total_m4 = zero(T)
+    @inbounds for ei in group_resids
+        for e_it in ei
+            d2 = e_it * e_it - sigma2_bar
+            total_m4 += d2 * d2
+        end
+    end
+    kappa4_pool = max(total_m4 / total_dof, T(1e-300))
+
     W = zero(T)
-    for j in 1:N
-        s2i = max(sigma2_i[j], T(1e-300))
-        var_s2i = 2 * s2i^2 / T(T_i[j])
-        W += (sigma2_i[j] - sigma2_bar)^2 / var_s2i
+    @inbounds for j in 1:N_used
+        vi = max(kappa4_pool / dof_i[j], T(1e-300))
+        W += (sigma2_i[j] - sigma2_bar)^2 / vi
     end
 
-    pval = T(1 - cdf(Chisq(N), W))
+    pval = T(ccdf(Chisq(N_used), W))
 
     desc = pval < T(0.05) ?
         "Reject H0: Groupwise heteroskedasticity detected (p=$(_format_pvalue(pval)))" :
         "Fail to reject H0: Homoskedasticity across groups (p=$(_format_pvalue(pval)))"
 
-    PanelTestResult{T}("Modified Wald test", W, pval, N, desc)
+    PanelTestResult{T}("Modified Wald test", W, pval, N_used, desc)
 end

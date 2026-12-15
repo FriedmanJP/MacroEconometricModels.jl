@@ -53,13 +53,26 @@ function test_adf_2break(y::AbstractVector{T};
                          dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     trend in (:level, :both) || throw(ArgumentError("trend must be :level or :both; got :$trend"))
     model = trend
+    (0 < trim < 0.5) || throw(ArgumentError("trim must lie in (0, 0.5); got $trim"))
 
     n = length(y)
     n < 50 && throw(ArgumentError("Need at least 50 observations, got $n"))
     _validate_data(y, "y")
     _validate_nonconstant_series(y, "adf_2break_test")
 
+    if lags isa Symbol
+        lags ∈ (:aic, :bic, :hqic) ||
+            throw(ArgumentError("lags must be a non-negative integer or :aic/:bic/:hqic; got :$lags"))
+    else
+        (0 <= lags <= n - 15) ||
+            throw(ArgumentError("lags must satisfy 0 <= lags <= n - 15; got $lags"))
+    end
+    if !isnothing(max_lags)
+        max_lags >= 0 || throw(ArgumentError("max_lags must be non-negative; got $max_lags"))
+    end
+
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
+    max_p = min(max_p, max(0, n - 15))
 
     start_idx = max(2, ceil(Int, trim * n))
     end_idx = min(n - 1, floor(Int, (1 - trim) * n))
@@ -98,80 +111,97 @@ function test_adf_2break(y::AbstractVector{T};
                        dates === nothing ? nothing : copy(dates))
 end
 
+function _adf_2break_build_X(y::AbstractVector{T}, dy::AbstractVector{T}, tb1::Int, tb2::Int,
+                             n::Int, p::Int, p_start::Int, model::Symbol) where {T}
+    nobs = n - 1 - p_start
+    idx = (p_start+1):(n-1)
+    ones_col = ones(T, nobs)
+    trend = T.(1:nobs)
+    y_lag = y[idx]
+    DU1 = T.(idx .>= tb1)
+    DU2 = T.(idx .>= tb2)
+
+    X_base = if model == :level
+        hcat(ones_col, trend, DU1, DU2, y_lag)
+    else
+        DT1 = T.(max.(0, idx .- tb1 .+ 1))
+        DT2 = T.(max.(0, idx .- tb2 .+ 1))
+        hcat(ones_col, trend, DU1, DU2, DT1, DT2, y_lag)
+    end
+
+    if p > 0
+        dy_lags = Matrix{T}(undef, nobs, p)
+        for j in 1:p
+            dy_lags[:, j] = dy[(p_start+1-j):(n-1-j)]
+        end
+        return hcat(X_base, dy_lags)
+    else
+        return X_base
+    end
+end
+
 function _adf_2break_at(y::AbstractVector{T}, dy::AbstractVector{T}, tb1::Int, tb2::Int,
                          n::Int, max_p::Int, lags_spec::Union{Int,Symbol},
                          model::Symbol, ::Type{T}) where {T}
-    p_range = lags_spec isa Int ? [lags_spec] : collect(0:max_p)
+    gamma_idx = model == :level ? 5 : 7
 
-    best_ic = T(Inf)
-    best_stat = T(Inf)
-    best_p = 0
-
-    for p in p_range
-        nobs = n - 1 - p
-        nobs < 10 && continue
-
-        Y = dy[(p+1):end]
-
-        ones_col = ones(T, nobs)
-        trend = T.(1:nobs)
-        y_lag = y[(p+1):(n-1)]
-
-        DU1 = T.((p+1:n-1) .>= tb1)
-        DU2 = T.((p+1:n-1) .>= tb2)
-
-        X_base = if model == :level
-            hcat(ones_col, trend, DU1, DU2, y_lag)
-        else
-            DT1 = T.(max.(0, (p+1:n-1) .- tb1 .+ 1))
-            DT2 = T.(max.(0, (p+1:n-1) .- tb2 .+ 1))
-            hcat(ones_col, trend, DU1, DU2, DT1, DT2, y_lag)
-        end
-
-        if p > 0
-            dy_lags = Matrix{T}(undef, nobs, p)
-            for j in 1:p
-                dy_lags[:, j] = dy[(p+1-j):(n-1-j)]
+    best_p = if lags_spec isa Int
+        lags_spec
+    else
+        max_p_eff = min(max_p, max(0, tb1 - 3))
+        nobs_ic = n - 1 - max_p_eff
+        nobs_ic < 10 && return (T(Inf), 0)
+        Y_ic = dy[(max_p_eff+1):end]
+        best_ic = T(Inf)
+        sel_p = -1
+        for p in 0:max_p_eff
+            X_ic = _adf_2break_build_X(y, dy, tb1, tb2, n, p, max_p_eff, model)
+            k_params = size(X_ic, 2)
+            nobs_ic <= k_params && continue
+            F = qr(X_ic)
+            r_diag = abs.(diag(F.R))
+            (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, k_params)) && continue
+            B = F \ Y_ic
+            resid_vec = Y_ic .- X_ic * B
+            ssr = dot(resid_vec, resid_vec)
+            ssr > zero(T) || continue
+            log_ssr = log(ssr / T(nobs_ic))
+            ic = if lags_spec === :aic
+                log_ssr + T(2) * T(k_params) / T(nobs_ic)
+            elseif lags_spec === :bic
+                log_ssr + log(T(nobs_ic)) * T(k_params) / T(nobs_ic)
+            else  # :hqic
+                log_ssr + T(2) * log(log(T(nobs_ic))) * T(k_params) / T(nobs_ic)
             end
-            X = hcat(X_base, dy_lags)
-        else
-            X = X_base
-        end
-
-        nobs <= size(X, 2) && continue
-        XtX = X'X
-        cond(XtX) > 1e12 && continue
-
-        B = _singular_guard(() -> XtX \ (X'Y), XtX, "adf_2break_test",
-                            "design matrix is singular in two-break ADF regression")
-        resid_vec = Y - X * B
-        sigma2 = sum(resid_vec.^2) / (nobs - size(X, 2))
-
-        gamma_idx = model == :level ? 5 : 7
-
-        if lags_spec isa Symbol
-            log_ssr = log(sum(resid_vec.^2) / nobs)
-            k_params = size(X, 2)
-            ic = lags_spec == :aic ? log_ssr + 2 * k_params / nobs : log_ssr + log(nobs) * k_params / nobs
-
             if ic < best_ic
                 best_ic = ic
-                XtX_inv = _singular_guard(() -> inv(XtX), XtX, "adf_2break_test",
-                                          "Gram matrix is singular in two-break ADF regression")
-                se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
-                best_stat = se[gamma_idx] > zero(T) ? B[gamma_idx] / se[gamma_idx] : T(Inf)
-                best_p = p
+                sel_p = p
             end
-        else
-            XtX_inv = _singular_guard(() -> inv(XtX), XtX, "adf_2break_test",
-                                      "Gram matrix is singular in two-break ADF regression")
-            se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
-            best_stat = se[gamma_idx] > zero(T) ? B[gamma_idx] / se[gamma_idx] : T(Inf)
-            best_p = p
         end
+        sel_p < 0 && return (T(Inf), 0)
+        sel_p
     end
 
-    return (best_stat, best_p)
+    nobs = n - 1 - best_p
+    nobs < 10 && return (T(Inf), best_p)
+    Y = dy[(best_p+1):end]
+    X = _adf_2break_build_X(y, dy, tb1, tb2, n, best_p, best_p, model)
+    nobs <= size(X, 2) && return (T(Inf), best_p)
+    F = qr(X)
+    R = UpperTriangular(F.R)
+    r_diag = abs.(diag(R))
+    (isempty(r_diag) || minimum(r_diag) <= T(1e-10) * maximum(r_diag)) && return (T(Inf), best_p)
+    B = F \ Y
+    resid_vec = Y .- X * B
+    sigma2 = dot(resid_vec, resid_vec) / T(nobs - size(X, 2))
+    R_inv = try
+        inv(R)
+    catch
+        return (T(Inf), best_p)
+    end
+    se_gamma = sqrt(max(sigma2 * sum(abs2, @view(R_inv[gamma_idx, :])), zero(T)))
+    stat = se_gamma > zero(T) ? B[gamma_idx] / se_gamma : T(Inf)
+    return (stat, best_p)
 end
 
 test_adf_2break(y::AbstractVector; kwargs...) = test_adf_2break(Float64.(y); kwargs...)

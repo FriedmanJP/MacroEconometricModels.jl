@@ -383,3 +383,56 @@ end
     err_svec_indef = try; identify_svec(m_indef_sig); nothing; catch e; e; end
     @test err_svec_indef isa SingularSystemError && err_svec_indef.cond !== nothing
 end
+
+@testset "MV1-C06 & MV1-C07: Engle-Granger intercept & Johansen Cases 4-5 trend preservation" begin
+    # MV1-C06: Engle-Granger with non-zero cointegrating intercept (y1 - y2 = 10.0)
+    rng = Xoshiro(11041)
+    T_eg = 250
+    Y_eg = zeros(T_eg, 2)
+    Y_eg[1, :] = [10.0, 0.0]
+    for t in 2:T_eg
+        u2 = randn(rng)
+        Y_eg[t, 2] = Y_eg[t - 1, 2] + u2
+        ec = (Y_eg[t - 1, 1] - Y_eg[t - 1, 2]) - 10.0
+        Y_eg[t, 1] = Y_eg[t - 1, 1] - 0.35 * ec + 0.5 * u2 + 0.3 * randn(rng)
+    end
+    m_eg = estimate_vecm(Y_eg, 2; rank=1, method=:engle_granger,
+                         deterministic=:unrestricted_constant)
+    v_eg = to_var(m_eg)
+    @test v_eg.U ≈ m_eg.U atol = 1e-12
+    @test v_eg.Sigma ≈ m_eg.Sigma atol = 1e-12
+    fc_eg = forecast(m_eg, 40; ci_method=:none)
+    # Long-horizon forecast must converge back to the equilibrium spread y1 - y2 ≈ 10.0
+    @test abs((fc_eg.levels[end, 1] - fc_eg.levels[end, 2]) - 10.0) < 1.5
+
+    # Engle-Granger with deterministic=:none omits Step 1 & Step 2 constants cleanly
+    Y_eg0 = copy(Y_eg)
+    Y_eg0[:, 1] .-= 10.0
+    m_eg0 = estimate_vecm(Y_eg0, 2; rank=1, method=:engle_granger, deterministic=:none)
+    @test all(iszero, m_eg0.mu)
+    @test to_var(m_eg0).U ≈ m_eg0.U atol = 1e-12
+
+    # MV1-C07 & LOW-06: Johansen Cases 4 (:trend) & 5 (:unrestricted_trend) preserve linear trend
+    rng = Xoshiro(11042)
+    T_tr = 220
+    Y_tr = zeros(T_tr, 2)
+    for t in 2:T_tr
+        u2 = 0.25 + 0.5 * randn(rng)
+        Y_tr[t, 2] = Y_tr[t - 1, 2] + u2
+        ec = Y_tr[t - 1, 1] - Y_tr[t - 1, 2] - 0.12 * (t - 1)
+        Y_tr[t, 1] = Y_tr[t - 1, 1] + 0.35 - 0.3 * ec + 0.3 * randn(rng)
+    end
+    for det in (:trend, :unrestricted_trend)
+        m_t = estimate_vecm(Y_tr, 2; rank=1, deterministic=det)
+        @test any(abs.(m_t.trend) .> 1e-4)
+        v_t = to_var(m_t)
+        @test v_t.U ≈ m_t.U atol = 1e-12
+        @test v_t.Sigma ≈ m_t.Sigma atol = 1e-12
+        fc_t = forecast(m_t, 20; ci_method=:none)
+        @test fc_t.levels[end, 1] > fc_t.levels[1, 1] + 2.0
+        if det === :unrestricted_trend
+            # LOW-06: per-equation ncoefs includes rank + n*(p-1) + const + trend = 1 + 2 + 1 + 1 = 5
+            @test ncoefs(m_t) == 1 + 2 * (2 - 1) + 2
+        end
+    end
+end

@@ -21,7 +21,7 @@ function stationarity_summary(model::VARModel{T}) where {T}
     F = companion_matrix(model.B, nvars(model), model.p)
     eigs = eigvals(F)
     max_mod = T(maximum(abs.(eigs)))
-    VARStationarityResult(max_mod < one(T), eigs, max_mod, F)
+    VARStationarityResult(max_mod < one(T) - T(1e-12), eigs, max_mod, F)
 end
 
 """

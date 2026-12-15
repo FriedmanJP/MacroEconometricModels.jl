@@ -28,37 +28,70 @@ maximum likelihood under a logit or probit link.
 """
 function estimate_propensity_score(treatment::AbstractVector{Bool}, X::AbstractMatrix{T};
                                    method::Symbol=:logit) where {T<:AbstractFloat}
+    _validate_data(X, "X")
+    method in (:logit, :probit) || throw(ArgumentError(
+        "estimate_propensity_score: unknown method :$method — choose :logit or :probit."))
     n = length(treatment)
+    size(X, 1) == n || throw(DimensionMismatch(
+        "estimate_propensity_score: X row count ($(size(X, 1))) must equal treatment length ($n)."))
     X_aug = hcat(ones(T, n), X)
     k = size(X_aug, 2)
     y = T.(treatment)
     beta = zeros(T, k)
+    dist = Normal(zero(T), one(T))
 
-    for iter in 1:50
+    function _bern_loglik(b::Vector{T})
+        eta_b = X_aug * b
+        ll = zero(T)
+        @inbounds for i in 1:n
+            pi_b = method === :logit ? one(T) / (one(T) + exp(-eta_b[i])) : T(cdf(dist, eta_b[i]))
+            pi_b = clamp(pi_b, T(1e-12), one(T) - T(1e-12))
+            ll += y[i] * log(pi_b) + (one(T) - y[i]) * log(one(T) - pi_b)
+        end
+        ll
+    end
+
+    ll_curr = _bern_loglik(beta)
+    max_iter = 150
+    for _ in 1:max_iter
         eta = X_aug * beta
-        p, dp = if method == :logit
-            (@. 1 / (1 + exp(-eta)), @. 1 / (1 + exp(-eta)) * (1 - 1 / (1 + exp(-eta))))
-        elseif method == :probit
-            (@. cdf(Normal(), eta), @. pdf(Normal(), eta))
-        else
-            throw(ArgumentError(
-                "estimate_propensity_score: unknown method :$method — choose :logit or :probit."))
+        if method === :logit
+            p = @. clamp(one(T) / (one(T) + exp(-eta)), T(1e-10), one(T) - T(1e-10))
+            w = @. max(p * (one(T) - p), T(1e-10))
+            score = X_aug' * (y .- p)
+            hessian = X_aug' * Diagonal(w) * X_aug
+        else  # :probit — exact Probit MLE score and Fisher information
+            p = @. clamp(T(cdf(dist, eta)), T(1e-10), one(T) - T(1e-10))
+            phi = @. max(T(pdf(dist, eta)), T(1e-10))
+            denom = @. max(p * (one(T) - p), T(1e-10))
+            score_resid = @. (y - p) * phi / denom
+            w = @. max(phi^2 / denom, T(1e-10))
+            score = X_aug' * score_resid
+            hessian = X_aug' * Diagonal(w) * X_aug
         end
 
-        p = clamp.(p, T(1e-10), T(1 - 1e-10))
-        dp = max.(dp, T(1e-10))
+        delta = robust_inv(Symmetric((hessian + hessian') / 2)) * score
 
-        score = X_aug' * (y .- p)
-        hessian = X_aug' * Diagonal(dp) * X_aug
-        delta = hessian \ score
+        # Backtracking line search ensures log-likelihood monotonicity on near-separated data
+        step = one(T)
+        beta_try = beta .+ delta
+        ll_try = _bern_loglik(beta_try)
+        for _ in 1:12
+            ll_try >= ll_curr - T(1e-12) && break
+            step *= T(0.5)
+            beta_try = beta .+ step .* delta
+            ll_try = _bern_loglik(beta_try)
+        end
 
-        maximum(abs.(delta)) < 1e-8 && break
-        beta .+= delta
+        max_step = maximum(abs, beta_try .- beta)
+        beta = beta_try
+        ll_curr = ll_try
+        max_step < T(1e-12) && break
     end
 
     eta = X_aug * beta
-    p = method == :logit ? (@. 1 / (1 + exp(-eta))) : (@. cdf(Normal(), eta))
-    clamp.(p, T(1e-10), T(1 - 1e-10))
+    p = method === :logit ? (@. one(T) / (one(T) + exp(-eta))) : (@. T(cdf(dist, eta)))
+    clamp.(p, T(1e-10), one(T) - T(1e-10))
 end
 
 estimate_propensity_score(treatment::AbstractVector{<:Integer}, X::AbstractMatrix{T};
@@ -137,6 +170,8 @@ function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{
                                 lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
                                 cov_type::Symbol=:newey_west, bandwidth::Int=0,
                                 varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
+    _validate_data(Y, "Y")
+    _validate_data(covariates, "covariates")
     T_obs, n = size(Y)
     length(treatment) == T_obs || throw(DimensionMismatch(
         "estimate_propensity_lp: treatment length ($(length(treatment))) must equal Y row count (T_obs=$T_obs) — align treatment with Y."))
@@ -264,6 +299,8 @@ function estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVect
                                    lags::Int=4, response_vars::Vector{Int}=collect(1:size(Y, 2)),
                                    cov_type::Symbol=:newey_west, bandwidth::Int=0,
                                    varnames::Vector{String}=["y$i" for i in 1:size(Y, 2)]) where {T<:AbstractFloat}
+    _validate_data(Y, "Y")
+    _validate_data(covariates, "covariates")
     T_obs, n = size(Y)
     length(treatment) == T_obs || throw(DimensionMismatch(
         "estimate_doubly_robust_lp: treatment length ($(length(treatment))) must equal Y row count (T_obs=$T_obs) — align treatment with Y."))
@@ -354,23 +391,65 @@ function estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVect
         ate[h + 1, :] = ate_dr
         ate_se[h + 1, :] = ate_se_h
 
-        # Store regression coefficients (IPW version)
+        # Align stored regression coefficients B[h + 1] with the AIPW ATE (row 2 == ate_dr)
+        # by fitting the control/intercept block via IPW WLS on y_j - ate_dr[j] * D_h so
+        # predict + residuals == Y_h holds exactly, and populate full symmetric PSD vcov
+        # calibrated to exact AIPW influence-function variances on row/col 2.
         k = 2 + n * lags + n_cov
-        X_full = hcat(ones(T, T_h), T.(D_h), X_cov[:, 2:end])
-        W = Diagonal(ipw_weights[t_start:t_end])
-        B[h + 1] = robust_inv(X_full' * W * X_full) * (X_full' * W * Y_h)
-        residuals_store[h + 1] = Y_h - X_full * B[h + 1]
-
-        vcov_vec[h + 1] = zeros(T, k * n_response, k * n_response)
-        for (j, _) in enumerate(response_vars)
-            vcov_vec[h + 1][(j-1)*k + 2, (j-1)*k + 2] = ate_se_h[j]^2
+        w_h = ipw_weights[t_start:t_end]
+        D_vec = T.(D_h)
+        X_full = hcat(ones(T, T_h), D_vec, X_cov[:, 2:end])
+        W = Diagonal(w_h)
+        XcovWXcov_inv = robust_inv(X_cov' * W * X_cov)
+        B_h = Matrix{T}(undef, k, n_response)
+        for j in 1:n_response
+            y_adj = @view(Y_h[:, j]) .- ate_dr[j] .* D_vec
+            gamma_j = XcovWXcov_inv * (X_cov' * (w_h .* y_adj))
+            B_h[1, j] = gamma_j[1]
+            B_h[2, j] = ate_dr[j]
+            if k > 2
+                B_h[3:k, j] = gamma_j[2:end]
+            end
         end
+        U_h = Y_h - X_full * B_h
+        B[h + 1] = B_h
+        residuals_store[h + 1] = U_h
+
+        V_h = zeros(T, k * n_response, k * n_response)
+        weighted_X = sqrt.(w_h) .* X_full
+        for eq in 1:n_response
+            weighted_u = sqrt.(w_h) .* @view(U_h[:, eq])
+            V_eq = if cov_estimator isa NeweyWestEstimator && cov_estimator.bandwidth == 0 && h > 0
+                auto_bw = optimal_bandwidth_andrews(weighted_u)
+                effective_bw = max(auto_bw, h + 1)
+                newey_west(weighted_X, weighted_u; bandwidth=effective_bw,
+                          kernel=cov_estimator.kernel, prewhiten=cov_estimator.prewhiten)
+            else
+                robust_vcov(weighted_X, weighted_u, cov_estimator)
+            end
+            V_eq = (V_eq + V_eq') / 2
+            # Congruence scaling D * V_eq * D preserves symmetry and PSD while matching exact AIPW SE on entry (2, 2)
+            v22_orig = V_eq[2, 2]
+            if v22_orig > eps(T)
+                scale_tr = ate_se_h[eq] / sqrt(v22_orig)
+                V_eq[2, :] .*= scale_tr
+                V_eq[:, 2] .*= scale_tr
+            end
+            V_eq[2, 2] = ate_se_h[eq]^2
+            idx = ((eq - 1) * k + 1):(eq * k)
+            V_h[idx, idx] .= (V_eq + V_eq') / 2
+        end
+        vcov_vec[h + 1] = V_h
     end
 
     PropensityLPModel{T}(Matrix{T}(Y), treatment, response_vars, Matrix{T}(covariates),
                          horizon, propensity, ipw_weights, B, residuals_store, vcov_vec,
                          ate, ate_se, config, T_eff, cov_estimator, varnames, :doubly_robust)
 end
+
+estimate_doubly_robust_lp(Y::AbstractMatrix, treatment::AbstractVector, covariates::AbstractMatrix,
+                          horizon::Int; kwargs...) =
+    estimate_doubly_robust_lp(Float64.(Y), Bool.(treatment .!= 0), Float64.(covariates), horizon; kwargs...)
 
 """
     irf(model::PropensityLPModel{T}; conf_level::Real=DEFAULT_CI_MACRO) -> LPImpulseResponse{T}
@@ -385,7 +464,7 @@ function irf(model::PropensityLPModel{T}; conf_level::Real=DEFAULT_CI_MACRO) whe
     ci_upper = model.ate .+ z .* model.ate_se
 
     response_names = model.varnames[model.response_vars]
-    cov_type_sym = model.cov_estimator isa NeweyWestEstimator ? :newey_west : :white
+    cov_type_sym = _cov_estimator_symbol(model.cov_estimator)
 
     LPImpulseResponse{T}(model.ate, ci_lower, ci_upper, model.ate_se, model.horizon,
                          response_names, "Treatment Effect (ATE)", cov_type_sym, T(lv))

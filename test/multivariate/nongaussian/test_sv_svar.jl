@@ -118,4 +118,49 @@ end
         @test occursin("Bertsche", String(take!(io)))
     end
 
+    @testset "Wave 5A SV-SVAR regressions (MV3-C2, M-10, MV3-H7)" begin
+        # MV3-C2: reduced-form A and c recovered accurately (NOT B \ A or B \ c)
+        let rng = Xoshiro(88201)
+            B_true = [1.0 0.5; -0.4 1.0]
+            A_true = [0.55 0.15; -0.10 0.45]
+            c_true = [1.5, -0.8]
+            Tobs = 500
+            h = zeros(Tobs, 2)
+            e = zeros(Tobs, 2)
+            for t in 1:Tobs
+                if t > 1
+                    h[t, 1] = -0.10 + 0.90 * (h[t - 1, 1] + 0.10) + 0.20 * randn(rng)
+                    h[t, 2] = -0.05 + 0.70 * (h[t - 1, 2] + 0.05) + 0.25 * randn(rng)
+                end
+                e[t, :] = exp.(0.5 .* h[t, :]) .* randn(rng, 2)
+            end
+            Y = zeros(Tobs, 2)
+            for t in 2:Tobs
+                Y[t, :] = c_true .+ A_true * Y[t - 1, :] .+ B_true * e[t, :]
+            end
+            sv = estimate_sv_svar(Y, 1; max_iter=15, rng=Xoshiro(88202))
+            @test maximum(abs.(sv.A[1] - A_true)) < 0.20
+            @test maximum(abs.(sv.c - c_true)) < 0.40
+            # Verify it is strictly closer to true A, c than to B \ A, B \ c
+            @test norm(sv.A[1] - A_true) < norm(sv.A[1] - (sv.B \ A_true))
+            @test norm(sv.c - c_true) < norm(sv.c - (sv.B \ c_true))
+
+            # M-10: max_iter=1 must NOT throw BoundsError
+            sv1 = estimate_sv_svar(Y, 1; max_iter=1, rng=Xoshiro(88203))
+            @test sv1 isa SVSVARResult
+            @test sv1.iters == 1
+            @test length(sv1.loglik) == 1
+
+            # MV3-H7: label_shocks works on SVSVARResult without FieldError
+            B_ref = sv.B[:, [2, 1]] .* [-1.0 1.0]
+            sv_lab = label_shocks(sv; by=:reference, B_ref=B_ref, shock_names=["S2", "S1"])
+            @test sv_lab isa SVSVARResult
+            @test isapprox(sv_lab.B, B_ref; atol=1e-12)
+            @test sv_lab.shock_names == ["S2", "S1"]
+            @test sv_lab.rhos == sv.rhos[[2, 1]]
+            @test sv_lab.sigmas == sv.sigmas[[2, 1]]
+            @test sv_lab.H_smooth == sv.H_smooth[:, [2, 1]]
+        end
+    end
+
 end

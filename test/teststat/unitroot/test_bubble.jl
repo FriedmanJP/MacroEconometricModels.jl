@@ -184,6 +184,32 @@ end
         @test isfinite(gw.critical_values[5]) && gw.critical_values[5] > 0
         @test gw.critical_values[10] < gw.critical_values[5] < gw.critical_values[1]
         @test gw.statistic > gw.critical_values[5]   # strong bubble still rejects
+        @test gw.pvalue > 0.0                        # L-03: (count+1)/(n_sim+1) guard
+
+        # TC-H01 Pillar 3: time-aligned wild bootstrap preserves heteroskedasticity timing
+        # (a 10x late upward volatility jump strongly inflates late-window CVs vs an early
+        # downward drop, whereas shuffled residuals destroy timing and collapse both profiles!)
+        rng = Xoshiro(202604)
+        eps = randn(rng, 99)
+        vol_late = vcat(ones(55), fill(10.0, 44))
+        vol_early = reverse(vol_late)
+        y_late = vcat(0.0, cumsum(eps .* vol_late))
+        y_early = vcat(0.0, cumsum(eps .* vol_early))
+        s_late = test_sadf(y_late; n_sim=199, seed=42, cv=:wildboot)
+        s_early = test_sadf(y_early; n_sim=199, seed=42, cv=:wildboot)
+        @test !isapprox(s_early.cv_seq, s_late.cv_seq; rtol=0.05)
+        @test mean(s_late.cv_seq[end-25:end]) - mean(s_early.cv_seq[end-25:end]) > 0.5
+
+        # TC-H01 with lags > 0: AR null dynamics + feasible swindow0
+        g_lag2 = test_gsadf(y_late; lags=2, n_sim=99, seed=42, cv=:wildboot)
+        @test isfinite(g_lag2.statistic)
+        @test g_lag2.critical_values[5] > 0
+        @test g_lag2.r2_index[1] >= 2 * 2 + 5
+
+        # Pillar 2: scale & level-shift invariance of bubble statistics
+        g_base = test_gsadf(y_rw; n_sim=49, seed=7)
+        g_shifted = test_gsadf(1e5 .+ 100.0 .* y_rw; n_sim=49, seed=7)
+        @test g_base.statistic ≈ g_shifted.statistic atol=1e-6
     end
 
     @testset "adflag augmenting lags" begin
@@ -264,5 +290,8 @@ end
         @test_throws ArgumentError test_gsadf(y_rw; cv=:bogus)
         @test_throws ArgumentError test_gsadf(y_rw; lags=-1)
         @test_throws ArgumentError test_gsadf(y_rw; r0=1.5)
+        @test_throws DataValidationError test_sadf(ones(40))
+        y_nan = copy(y_rw); y_nan[5] = NaN
+        @test_throws DataValidationError test_gsadf(y_nan)
     end
 end

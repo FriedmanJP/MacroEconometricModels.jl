@@ -59,18 +59,26 @@ Resolve the `bandwidth` argument of the long-run-variance API to an integer trun
 - `:andrews` → Andrews (1991) AR(1) plug-in (`optimal_bandwidth_andrews`);
 - `:nw94`    → Newey–West (1994) automatic bandwidth (`optimal_bandwidth_nw94`).
 """
+function _validate_lrv_bandwidth(bandwidth)
+    if bandwidth isa Symbol
+        bandwidth ∈ (:andrews, :nw94) ||
+            throw(ArgumentError("bandwidth Symbol must be :andrews or :nw94; got :$bandwidth"))
+    elseif bandwidth < 0
+        throw(ArgumentError("bandwidth must be ≥ 0; got $bandwidth"))
+    end
+    return nothing
+end
+
 function _resolve_bandwidth(Ud::AbstractMatrix{T}, kernel_internal::Symbol, bandwidth;
                             prewhiten::Bool=false) where {T<:AbstractFloat}
+    _validate_lrv_bandwidth(bandwidth)
     if bandwidth isa Symbol
         if bandwidth === :andrews
             return optimal_bandwidth_andrews(Ud; kernel=kernel_internal)
-        elseif bandwidth === :nw94
-            return optimal_bandwidth_nw94(Ud; kernel=kernel_internal, prewhiten=prewhiten)
         else
-            throw(ArgumentError("bandwidth Symbol must be :andrews or :nw94; got :$bandwidth"))
+            return optimal_bandwidth_nw94(Ud; kernel=kernel_internal, prewhiten=prewhiten)
         end
     else
-        bandwidth < 0 && throw(ArgumentError("bandwidth must be ≥ 0; got $bandwidth"))
         return round(Int, bandwidth)
     end
 end
@@ -103,23 +111,29 @@ end
 
 # --- prewhitening recolor ----------------------------------------------------
 # Andrews–Monahan (1992): fit U_t = A U_{t-1} + e_t (0.97 modulus cap via
-# `_prewhiten_moments`), estimate the residual LRV, recolor with D = (I − Â)⁻¹.
+# `_prewhiten_moments`), select automatic bandwidth on the prewhitened residuals `e_t`,
+# estimate the residual LRV, and recolor with D = (I − Â)⁻¹.
 #   two-sided:  Ω = D Ω̂_e D'
-#   one-sided:  under (approximately) white residuals the exact-VAR(1) recolor is
-#               Λ = D Γ̂₀^{U,raw} + D (Λ̂_e − Γ̂₀^e) D'  (reduces to (I−A)⁻¹Γ₀ when e is white).
+#   one-sided:  because the OLS VAR(1) residuals satisfy E[e_t U_{t-1}'] = 0, expanding
+#               (I−A)Λ = Γ₀ + Σ_{j≥1} E[e_t U_{t-j}'] gives the exact general-process
+#               identity Λ = D Γ₀ + D (Λ_e − Γ₀^e) D' (satisfying Ω = Λ + Λ' − Γ₀
+#               for arbitrary stationary processes, not only VAR(1)).
 
 """
-    _lrv_prewhitened(Ud, bw, kernel_internal) -> (Ω, Λ, ok)
+    _lrv_prewhitened(Ud, bandwidth, kernel_internal) -> (Ω, Λ, ok)
 
-Prewhitened long-run covariance. Returns `(Ω, Λ, true)` on success or `(_, _, false)` when the
-fitted moment VAR(1) is non-stable (spectral radius ≥ 0.97), so the caller falls back to the
-raw-kernel estimate. `Λ` here is the one-sided recolor (see note above).
+Prewhitened long-run covariance. Fits the VAR(1) prewhitening filter first, then
+resolves automatic bandwidth (`:andrews` or `:nw94`) on the prewhitened residuals
+`Ehat` per Andrews & Monahan (1992, §2, Step 2). Returns `(Ω, Λ, true)` on success
+or `(_, _, false)` when the fitted moment VAR(1) is non-stable (spectral radius ≥ 0.97),
+so the caller falls back to the raw-kernel estimate.
 """
-function _lrv_prewhitened(Ud::AbstractMatrix{T}, bw::Int, kernel_internal::Symbol) where {T<:AbstractFloat}
+function _lrv_prewhitened(Ud::AbstractMatrix{T}, bandwidth, kernel_internal::Symbol) where {T<:AbstractFloat}
     k = size(Ud, 2)
     Ehat, A = _prewhiten_moments(Ud)
     Ehat === nothing && return (zeros(T, k, k), zeros(T, k, k), false)
-    Ω_e, Λ_e, Γ0_e = _lrv_accumulate(Ehat, bw, kernel_internal)
+    bw_e = _resolve_bandwidth(Ehat, kernel_internal, bandwidth; prewhiten=true)
+    Ω_e, Λ_e, Γ0_e = _lrv_accumulate(Ehat, bw_e, kernel_internal)
     D = robust_inv(Matrix{T}(I, k, k) - A)
     Ω = D * Ω_e * D'
     Ω = Matrix{T}((Ω + Ω') / 2)
@@ -194,17 +208,18 @@ function lrcov(U::AbstractMatrix; kernel::Symbol=:bartlett,
                bandwidth::Union{Symbol,Real}=:andrews,
                prewhiten::Bool=false, demean::Bool=true)
     ki = _lrv_kernel(kernel)
+    _validate_lrv_bandwidth(bandwidth)
     Uf = float.(U)
     T = eltype(Uf)
     Ud = demean ? Uf .- mean(Uf, dims=1) : Uf
     n = size(Ud, 1)
     n < 2 && return Matrix{T}(cov(Ud))
-    bw = _resolve_bandwidth(Ud, ki, bandwidth; prewhiten=prewhiten)
     if prewhiten
-        Ω, _, ok = _lrv_prewhitened(Ud, bw, ki)
+        Ω, _, ok = _lrv_prewhitened(Ud, bandwidth, ki)
         ok || @warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening."
         ok && return _psd_project(Ω)
     end
+    bw = _resolve_bandwidth(Ud, ki, bandwidth; prewhiten=false)
     Ω, _, _ = _lrv_accumulate(Ud, bw, ki)
     return _psd_project(Ω)
 end
@@ -239,17 +254,18 @@ function lrcov_oneside(U::AbstractMatrix; kernel::Symbol=:bartlett,
                        bandwidth::Union{Symbol,Real}=:andrews,
                        prewhiten::Bool=false, demean::Bool=true)
     ki = _lrv_kernel(kernel)
+    _validate_lrv_bandwidth(bandwidth)
     Uf = float.(U)
     T = eltype(Uf)
     Ud = demean ? Uf .- mean(Uf, dims=1) : Uf
     n = size(Ud, 1)
     n < 2 && return Matrix{T}(cov(Ud))
-    bw = _resolve_bandwidth(Ud, ki, bandwidth; prewhiten=prewhiten)
     if prewhiten
-        _, Λ, ok = _lrv_prewhitened(Ud, bw, ki)
+        _, Λ, ok = _lrv_prewhitened(Ud, bandwidth, ki)
         ok || @warn "Andrews–Monahan prewhitening skipped: moment VAR(1) is non-stable (near unit root); falling back to no prewhitening."
         ok && return Λ
     end
+    bw = _resolve_bandwidth(Ud, ki, bandwidth; prewhiten=false)
     _, Λ, _ = _lrv_accumulate(Ud, bw, ki)
     return Λ
 end

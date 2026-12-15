@@ -269,23 +269,81 @@ end
 
     m2 = estimate_pvar(pd, 1; system_instruments=true, steps=:two_step)
     @test m2 isa PVARModel && m2.method == :system_gmm && m2.steps == :two_step
-    @test m2.system_constant == true && m2.n_instruments > 0 && size(m2.Phi) == (2, 2)
-    @test all(isfinite.(m2.Phi)) && maximum(abs, eigvals(m2.Phi)) < 1
+    @test m2.system_constant == true && m2.n_instruments > 0 && size(m2.Phi) == (2, 3)
+    @test all(isfinite.(m2.Phi)) && maximum(abs, eigvals(m2.Phi[:, 1:2])) < 1
 
     m1 = estimate_pvar(pd, 1; system_instruments=true, steps=:one_step)
-    @test m1.method == :system_gmm && m1.steps == :one_step
+    @test m1.method == :system_gmm && m1.steps == :one_step && size(m1.Phi) == (2, 3)
 
     mm = estimate_pvar(pd, 1; system_instruments=true, steps=:m_step, max_iter=10)
-    @test mm.method == :system_gmm && mm.steps == :m_step
+    @test mm.method == :system_gmm && mm.steps == :m_step && size(mm.Phi) == (2, 3)
 
     mnc = estimate_pvar(pd, 1; system_instruments=true, system_constant=false, steps=:one_step)
-    @test mnc.method == :system_gmm && mnc.system_constant == false
+    @test mnc.method == :system_gmm && mnc.system_constant == false && size(mnc.Phi) == (2, 2)
 
     mc = estimate_pvar(pd, 1; system_instruments=true, collapse=true, steps=:two_step)
-    @test mc isa PVARModel && mc.method == :system_gmm
+    @test mc isa PVARModel && mc.method == :system_gmm && size(mc.Phi) == (2, 3)
 
     j = test_hansen_j(m2)
     @test j isa PVARTestResult && j.statistic >= 0 && 0 <= j.pvalue <= 1
+
+    @testset "System GMM nonzero-mean recovery (RP-C9 / MV1-C09)" begin
+        rng = Xoshiro(9201)
+        N, Tt = 160, 8
+        A_true = [0.45 0.10; 0.05 0.40]
+        c_true = [5.0, -3.0]
+        y_eq = (I - A_true) \ c_true
+        rows = zeros(N * Tt, 2)
+        for i in 1:N
+            mu_i = 0.5 .* randn(rng, 2)
+            off = (i - 1) * Tt
+            y_cur = (I - A_true) \ (c_true .+ mu_i) .+ 0.5 .* randn(rng, 2)
+            for _ in 1:15
+                y_cur = c_true .+ mu_i .+ A_true * y_cur .+ 0.5 .* randn(rng, 2)
+            end
+            rows[off + 1, :] = y_cur
+            for t in 2:Tt
+                rows[off + t, :] = c_true .+ mu_i .+ A_true * rows[off + t - 1, :] .+ 0.5 .* randn(rng, 2)
+            end
+        end
+        df = DataFrame(id=repeat(1:N, inner=Tt), time=repeat(1:Tt, outer=N),
+                       y1=rows[:, 1], y2=rows[:, 2])
+        pd_c = xtset(df, :id, :time)
+        ms = estimate_pvar(pd_c, 1; system_instruments=true, system_constant=true,
+                           collapse=true, steps=:two_step)
+        @test size(ms.Phi) == (2, 3)
+        @test maximum(abs, ms.Phi[:, 1:2] - A_true) < 0.12
+        @test maximum(abs, ms.Phi[:, 3] - c_true) < 1.2
+        @test test_hansen_j(ms).pvalue > 0.05
+    end
+
+    @testset "Unbalanced System GMM preserves Z_lev & block-diag H (MV1-H07)" begin
+        rng = Xoshiro(9202)
+        N = 100
+        A_true = [0.45 0.08; 0.04 0.35]
+        ids = Int[]; ts = Int[]; y1s = Float64[]; y2s = Float64[]
+        for i in 1:N
+            Ti = i <= 40 ? 6 : (i <= 75 ? 8 : 10)
+            mu_i = 0.4 .* randn(rng, 2)
+            y_cur = (I - A_true) \ mu_i .+ 0.5 .* randn(rng, 2)
+            for _ in 1:10
+                y_cur = mu_i .+ A_true * y_cur .+ 0.5 .* randn(rng, 2)
+            end
+            for t in 1:Ti
+                if t > 1
+                    y_cur = mu_i .+ A_true * y_cur .+ 0.5 .* randn(rng, 2)
+                end
+                push!(ids, i); push!(ts, t); push!(y1s, y_cur[1]); push!(y2s, y_cur[2])
+            end
+        end
+        pd_u = xtset(DataFrame(id=ids, time=ts, y1=y1s, y2=y2s), :id, :time)
+        mu = estimate_pvar(pd_u, 1; system_instruments=true, collapse=false,
+                           max_lag_endo=3, steps=:two_step)
+        @test size(mu.Phi) == (2, 3)
+        # Level-equation constant column at the rightmost position must be active for EVERY unit
+        @test all(Z -> any(!iszero, Z[:, end]), mu.instruments)
+        @test maximum(abs, mu.Phi[:, 1:2] - A_true) < 0.15
+    end
 end
 
 @testset "PVAR Short Ti, Predetermined/Exogenous Vars & PCA Instruments" begin
@@ -329,12 +387,74 @@ end
         @test_throws ArgumentError estimate_pvar_feols(pd, 1; dependent_vars=["y1", "y2"], predet_vars=["nonexistent"])
     end
 
-    @testset "PCA Instrument Reduction" begin
-        dgp = _make_panel_dgp(N=25, T_total=20, m=2, p=1, rng=Xoshiro(9130))
-        pd = dgp.pd
-        m_auto = estimate_pvar(pd, 1; pca_instruments=true, pca_max_components=0, steps=:one_step)
-        @test m_auto isa PVARModel
-        m_fix = estimate_pvar(pd, 1; pca_instruments=true, pca_max_components=5, steps=:one_step)
-        @test m_fix isa PVARModel && m_fix.n_instruments > 0
+    @testset "PCA Instrument Reduction & Stacked Cross-Entity SVD (MV1-C10)" begin
+        rng = Xoshiro(9131)
+        A1_pca = [0.55 0.10; 0.05 0.45]
+        d_pca = dgp_panel_var(rng; A1=A1_pca, N=120, T=12, mu_sd=0.5,
+                              Sigma=Matrix(0.25 * I, 2, 2))
+        df_pca = DataFrame(d_pca.Y, ["y1", "y2"])
+        df_pca.id = d_pca.id; df_pca.time = d_pca.time
+        pd_pca = xtset(df_pca, :id, :time)
+        m_auto = estimate_pvar(pd_pca, 1; pca_instruments=true, pca_max_components=0, steps=:two_step)
+        @test m_auto isa PVARModel && m_auto.n_instruments > 0
+        @test maximum(abs, m_auto.Phi - A1_pca) < 0.15
+        m_fix = estimate_pvar(pd_pca, 1; pca_instruments=true, pca_max_components=6, steps=:two_step)
+        @test m_fix isa PVARModel && m_fix.n_instruments == 6
+        @test maximum(abs, m_fix.Phi - A1_pca) < 0.15
+        @test all(m_fix.se .< 0.15)
+    end
+
+    @testset "Exogenous instruments identification (RP-C2 / MV1-C09)" begin
+        rng = Xoshiro(9132)
+        N, Tt = 150, 8
+        A_true = [0.45 0.05; 0.05 0.40]
+        B_true = [0.8 -0.4; -0.3 0.7]
+        n = N * Tt
+        x1 = randn(rng, n); x2 = randn(rng, n)
+        Y = zeros(n, 2)
+        for i in 1:N
+            mu_i = 0.5 .* randn(rng, 2)
+            off = (i - 1) * Tt
+            Y[off + 1, :] = mu_i .+ B_true * [x1[off + 1], x2[off + 1]] .+ 0.5 .* randn(rng, 2)
+            for t in 2:Tt
+                Y[off + t, :] = mu_i .+ A_true * Y[off + t - 1, :] .+
+                                B_true * [x1[off + t], x2[off + t]] .+ 0.5 .* randn(rng, 2)
+            end
+        end
+        df = DataFrame(id=repeat(1:N, inner=Tt), time=repeat(1:Tt, outer=N),
+                       y1=Y[:, 1], y2=Y[:, 2], x1=x1, x2=x2)
+        pd_ex = xtset(df, :id, :time)
+        m_base = estimate_pvar(pd_ex, 1; dependent_vars=["y1", "y2"],
+                               collapse=true, max_lag_endo=4, steps=:two_step)
+        m_ex = estimate_pvar(pd_ex, 1; dependent_vars=["y1", "y2"],
+                             exog_vars=["x1", "x2"], collapse=true, max_lag_endo=4, steps=:two_step)
+        @test m_ex.n_instruments == m_base.n_instruments + 2
+        @test maximum(abs, m_ex.Phi[:, 1:2] - A_true) < 0.12
+        @test maximum(abs, m_ex.Phi[:, 3:4] - B_true) < 0.12
+        @test all(m_ex.se .< 0.15)
+    end
+
+    @testset "FOD min_lag_endo=1 alignment & FE-OLS Sigma DoF (MV1-H06, MED-06)" begin
+        rng = Xoshiro(9133)
+        # Direct instrument check: FOD row 1 (t=2) with min_lag=1 uses y_1 (strictly lagged), not y_2
+        Y_toy = reshape(Float64[10.0, 20.0, 30.0, 40.0, 50.0], 5, 1)
+        Z_fod = MacroEconometricModels._build_instruments_fd(Y_toy, 1, 1;
+                    min_lag=1, max_lag=1, collapse=true, transformation=:fod)
+        @test size(Z_fod) == (3, 1)
+        @test Z_fod[:, 1] == [10.0, 20.0, 30.0]
+
+        # End-to-end recovery under FOD with min_lag_endo=1 (valid Arellano-Bover instrument)
+        dgp_f = _make_panel_dgp(N=150, T_total=10, m=2, p=1, rng=rng,
+                                A1=[0.50 0.10; 0.05 0.40])
+        m_fod1 = estimate_pvar(dgp_f.pd, 1; transformation=:fod, min_lag_endo=1,
+                               collapse=true, steps=:two_step)
+        @test maximum(abs, m_fod1.Phi - dgp_f.A1) < 0.12
+        @test test_hansen_j(m_fod1).pvalue > 0.05
+
+        # MED-06: FE-OLS Sigma uses residual DoF (total_obs - N - K)
+        m_fe = estimate_pvar_feols(dgp_f.pd, 1)
+        E_stack = vcat(m_fe.residuals_transformed...)
+        dof_fe = m_fe.n_obs - m_fe.n_groups - size(m_fe.Phi, 2)
+        @test m_fe.Sigma ≈ (E_stack' * E_stack) ./ dof_fe rtol=1e-10
     end
 end

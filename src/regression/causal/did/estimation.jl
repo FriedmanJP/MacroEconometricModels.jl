@@ -99,6 +99,7 @@ function estimate_did(pd::PanelData{T}, outcome::Union{String,Symbol},
         throw(ArgumentError("control_group must be :never_treated or :not_yet_treated"))
     horizon >= 0 || throw(ArgumentError("horizon must be non-negative"))
     leads >= 0 || throw(ArgumentError("leads must be non-negative"))
+    n_boot >= 1 || throw(ArgumentError("n_boot must be >= 1, got $n_boot"))
 
     # Automatic listwise NaN exclusion (#980)
     pd_clean, _ = _panel_listwise_filter(pd, unique(vcat([outcome_col, treat_col], cov_cols));
@@ -114,23 +115,29 @@ function estimate_did(pd::PanelData{T}, outcome::Union{String,Symbol},
     elseif method == :callaway_santanna
         _estimate_callaway_santanna(pd_clean, outcome_col, treat_col;
                                     leads=leads, horizon=horizon,
+                                    covariate_cols=cov_cols,
                                     control_group=control_group,
                                     cluster=cluster, conf_level=conf_level,
-                                    base_period=base_period)
+                                    base_period=base_period,
+                                    n_boot=n_boot, rng=rng)
     elseif method == :sun_abraham
         _estimate_sun_abraham(pd_clean, outcome_col, treat_col;
                               leads=leads, horizon=horizon,
+                              covariate_cols=cov_cols,
                               control_group=control_group,
                               cluster=cluster, conf_level=conf_level)
     elseif method == :bjs
         _estimate_bjs(pd_clean, outcome_col, treat_col;
                       leads=leads, horizon=horizon,
+                      covariate_cols=cov_cols,
                       control_group=control_group,
                       cluster=cluster, conf_level=conf_level)
     elseif method == :did_multiplegt
         _estimate_did_multiplegt(pd_clean, outcome_col, treat_col;
                                  leads=leads, horizon=horizon,
+                                 covariate_cols=cov_cols,
                                  control_group=control_group,
+                                 cluster=cluster,
                                  conf_level=conf_level, n_boot=n_boot, rng=rng)
     else
         throw(ArgumentError("Unknown DiD method :$method. " *

@@ -94,6 +94,10 @@ end
         r_pacf = pacf(const_series; lags=10, method=:levinson)
         @test all(r_pacf.pacf .== 0)
 
+        # TS1-L1: OLS PACF on constant series returns finite zeros (no singular blowup)
+        r_pacf_ols = pacf(const_series; lags=10, method=:ols)
+        @test all(r_pacf_ols.pacf .== 0) && all(isfinite, r_pacf_ols.pacf)
+
         r_ap = acf_pacf(const_series; lags=10)
         @test all(r_ap.acf .== 0)
         @test all(r_ap.pacf .== 0)
@@ -428,5 +432,115 @@ end
         @test length(transfer_function(:hamilton; h=16).gain) == 256
         tf_nf = transfer_function(:hp; n_freq=64)
         @test length(tf_nf.gain) == 64 && length(tf_nf.freq) == 64
+
+        # TS1-M10: symmetric Baxter-King has zero phase and honors custom pl/pu passband
+        @test all(iszero, tf_bk.phase)
+        tf_bk_custom = transfer_function(:baxter_king; pl=4, pu=12, K=12)
+        @test argmax(tf_bk_custom.gain) > argmax(tf_bk.gain)
+    end
+end
+
+@testset "Wave 2 Econometric Rigor: Burg, Parseval, Odd-n Grids & Spectral CIs" begin
+    M = MacroEconometricModels
+
+    @testset "TS1-C2: Exact Burg recursion recovery on AR(2)" begin
+        # Simulate AR(2): y_t = 1.4 y_{t-1} - 0.7 y_{t-2} + ε_t  =>  a_true = [-1.4, 0.7], σ² = 1
+        rng = Xoshiro(20301)
+        n = 2000
+        y = dgp_arima(rng; phi=[1.4, -0.7], sigma=1.0, T=n).y
+        yd = y .- mean(y)
+        a_burg, s2_burg = M._burg_coefficients(yd, 2)
+        @test length(a_burg) == 2
+        @test a_burg[1] ≈ -1.4 atol=0.06
+        @test a_burg[2] ≈ 0.7 atol=0.06
+        @test s2_burg ≈ 1.0 atol=0.12
+
+        # Independent reference Burg recursion (exact textbook algorithm)
+        ef = copy(yd); eb = copy(yd); a_ref = zeros(2); s2_ref = mean(abs2, yd)
+        for k in 1:2
+            num = sum(ef[t] * eb[t-1] for t in (k+1):n)
+            den = sum(ef[t]^2 + eb[t-1]^2 for t in (k+1):n)
+            rc = -2.0 * num / den
+            a_new = copy(a_ref); a_new[k] = rc
+            for j in 1:(k-1); a_new[j] = a_ref[j] + rc * a_ref[k-j]; end
+            a_ref .= a_new
+            s2_ref *= (1.0 - rc^2)
+            ef_p = copy(ef); eb_p = copy(eb)
+            for t in (k+1):n
+                ef[t] = ef_p[t] + rc * eb_p[t-1]
+                eb[t] = eb_p[t-1] + rc * ef_p[t]
+            end
+        end
+        @test a_burg ≈ a_ref atol=1e-12
+        @test s2_burg ≈ s2_ref atol=1e-12
+
+        # AR(2) parametric spectrum peaks near theoretical resonance cos⁻¹(1.4 / (2√0.7)) ≈ 0.58 rad
+        sp = spectral_density(y; method=:ar, order=2, n_freq=512)
+        ω_theory = acos(1.4 / (2 * sqrt(0.7)))
+        @test abs(sp.freq[argmax(sp.density)] - ω_theory) < 0.08
+    end
+
+    @testset "TS1-H3: Exact Parseval identity in band_power (even & odd n)" begin
+        rng = Xoshiro(20302)
+        for n in (128, 127, 256, 255)
+            y = 3.0 .* randn(rng, n) .+ 5.0
+            p = periodogram(y; window=:rectangular)
+            @test band_power(p, 0.0, Float64(π)) ≈ var(y; corrected=false) rtol=1e-10
+        end
+        # Scale homogeneity (Pillar 3): y -> 10y scales spectral density & band power by 100
+        y0 = randn(rng, 128)
+        @test band_power(periodogram(10.0 .* y0), 0.0, Float64(π)) ≈
+              100.0 * band_power(periodogram(y0), 0.0, Float64(π)) rtol=1e-10
+    end
+
+    @testset "TS1-H4: Exact odd-n Fourier frequency grid across spectral estimators" begin
+        n_odd = 15
+        ω_true = 2π * 3 / n_odd   # = 0.4π
+        t_grid = collect(0:(n_odd - 1))
+        y_sin = sin.(ω_true .* t_grid)
+
+        p_odd = periodogram(y_sin)
+        @test p_odd.freq ≈ [2π * (k - 1) / n_odd for k in 1:(div(n_odd, 2) + 1)] atol=1e-12
+        @test p_odd.freq[end] ≈ 14π / 15 atol=1e-12
+        @test p_odd.freq[argmax(p_odd.density)] ≈ ω_true atol=1e-12
+
+        sm_odd = spectral_density(y_sin; method=:smoothed, bandwidth=1)
+        @test sm_odd.freq ≈ p_odd.freq atol=1e-12
+
+        # Odd segment_length in Welch & cross_spectrum
+        rng = Xoshiro(20303)
+        x_long = randn(rng, 150)
+        y_long = 0.8 .* x_long .+ 0.2 .* randn(rng, 150)
+        w_odd = spectral_density(x_long; method=:welch, segment_length=15)
+        @test w_odd.freq[end] ≈ 14π / 15 atol=1e-12
+        cs_odd = cross_spectrum(x_long, y_long; segment_length=15)
+        @test cs_odd.freq[end] ≈ 14π / 15 atol=1e-12
+    end
+
+    @testset "TS1-H5: Welch bandwidth ≤ π, overlap-adjusted DOF & AR spectral DOF ν=n/p" begin
+        rng = Xoshiro(20304)
+        y = randn(rng, 2000)
+
+        # Welch bandwidth must stay within [0, π]
+        rw = spectral_density(y; method=:welch, segment_length=64, overlap=0.5)
+        @test 0 < rw.bandwidth <= Float64(π)
+
+        # High overlap (0.9) yields fewer effective DOF per segment than disjoint segments (0.0)
+        # Compare two Welch runs with the same number of segments vs inflated naive 2K formula:
+        # at 0.9 overlap with seg_len=128, CI ratio must be strictly wider than naive Chisq(2K)
+        rw90 = spectral_density(y; method=:welch, segment_length=128, overlap=0.9, conf_level=0.95)
+        @test 0 < rw90.bandwidth <= Float64(π)
+        # Count segments in rw90: step = floor(Int, 128 * 0.1) = 12, K = 157 segments
+        # Naive 2K = 314 would make ci_upper/ci_lower ≈ 1.34; overlap-adjusted DOF is much smaller
+        ratio_90 = mean(rw90.ci_upper ./ max.(rw90.ci_lower, 1e-30))
+        @test ratio_90 > 1.45
+
+        # AR spectral CI uses Priestley/Berk DOF ν = n / p (not 2(n - p))
+        r_ar = spectral_density(y; method=:ar, order=10, conf_level=0.95)
+        # At n=2000, p=10: ν = 200, ci_upper/density = 200 / quantile(Chisq(200), 0.025) ≈ 1.23
+        ratio_hi = r_ar.ci_upper[1] / r_ar.density[1]
+        ratio_lo = r_ar.ci_lower[1] / r_ar.density[1]
+        @test 1.15 < ratio_hi < 1.35
+        @test 0.75 < ratio_lo < 0.90
     end
 end

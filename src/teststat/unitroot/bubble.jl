@@ -47,28 +47,38 @@ const _BUBBLE_CV_CACHE_CAP = 64
     n = (i2 - i1) - p            # number of regression rows
     n < p + 4 && return T(-Inf)  # need enough dof for a meaningful t-stat
     k = p + 2                    # constant + lagged level + p lag terms
+    # Shift lagged levels by y[i1] (constant within window) and solve via QR
+    # so large-level series remain well-conditioned and scale/shift invariant.
+    y_ref = y[i1]
     X = Matrix{T}(undef, n, k)
     Y = Vector{T}(undef, n)
     @inbounds for r in 1:n
         base = i1 + p + r - 1
         Y[r] = dy[base]          # Δy_t
         X[r, 1] = one(T)         # constant
-        X[r, 2] = y[base]        # y_{t-1}
+        X[r, 2] = y[base] - y_ref # shifted y_{t-1} (leaves slope & SE identical)
         for j in 1:p
             X[r, 2 + j] = dy[base - j]   # Δy_{t-j}
         end
     end
-    XtX = X'X
-    (isfinite(cond(XtX)) && cond(XtX) < 1e12) || return T(-Inf)
-    # silent=true: the cond guard above already rejects near-singular designs;
-    # avoid leaking robust_inv @warn into Documenter / bubble MC output.
-    XtXi = robust_inv(XtX; silent=true)
-    B = XtXi * (X'Y)
-    resid = Y - X * B
+    F = qr(X)
+    R = UpperTriangular(F.R)
+    r_diag = abs.(diag(R))
+    (isempty(r_diag) || !all(isfinite, r_diag)) && return T(-Inf)
+    r_max = maximum(r_diag)
+    (r_max > zero(T) && minimum(r_diag) > T(1e-10) * r_max) || return T(-Inf)
+    B = F \ Y
+    resid = Y .- X * B
     dof = n - k
     dof < 1 && return T(-Inf)
-    sigma2 = sum(abs2, resid) / dof
-    v = sigma2 * XtXi[2, 2]
+    sigma2 = dot(resid, resid) / T(dof)
+    R_inv = try
+        inv(R)
+    catch
+        return T(-Inf)
+    end
+    xtx_inv_22 = sum(abs2, @view(R_inv[2, :]))
+    v = sigma2 * xtx_inv_22
     v > zero(T) || return T(-Inf)
     return B[2] / sqrt(v)        # t-stat on y_{t-1} (right-tailed)
 end
@@ -120,15 +130,40 @@ function _simulate_bubble_null(kind::Symbol, Tn::Int, swindow0::Int, p::Int,
     bsadf_mat = Matrix{Float64}(undef, mc_reps, m)
     adf0_mat  = Matrix{Float64}(undef, mc_reps, m)
 
-    # Wild-bootstrap innovations (Phillips & Shi 2020): resample the sample's own
-    # driftless first-difference residuals with N(0,1) multipliers to preserve
-    # heteroskedasticity while imposing the unit-root null.
-    wb_resid = if cv_method == :wildboot
+    # Wild-bootstrap innovations (Phillips & Shi 2020): fit null AR(p) on demeaned
+    # first differences to preserve short-run dynamics, and apply TIME-ALIGNED N(0,1)
+    # multipliers w_t * e_t (never shuffling time indices) to preserve heteroskedasticity timing.
+    wb_resid = Float64[]
+    phi_null = Float64[]
+    if cv_method == :wildboot
         y_sample === nothing && throw(ArgumentError("wildboot null requires the sample series"))
         dy = diff(y_sample)
-        dy .- mean(dy)          # driftless null residuals
-    else
-        Float64[]
+        dy_d = dy .- mean(dy)
+        ndy = length(dy_d)
+        if p > 0 && ndy > p + 4
+            Y_ar = dy_d[(p+1):end]
+            X_ar = Matrix{Float64}(undef, ndy - p, p)
+            @inbounds for j in 1:p
+                X_ar[:, j] = dy_d[(p+1-j):(ndy-j)]
+            end
+            phi_hat = X_ar \ Y_ar
+            # Guard stationarity of null AR(p) filter so wild-bootstrap draws stay I(1)
+            comp = zeros(Float64, p, p)
+            comp[1, :] .= phi_hat
+            for j in 2:p
+                comp[j, j-1] = 1.0
+            end
+            if all(isfinite, phi_hat) && maximum(abs, eigvals(comp)) < 0.98
+                phi_null = phi_hat
+                wb_resid = copy(dy_d)
+                wb_resid[(p+1):end] .= Y_ar .- X_ar * phi_hat
+            else
+                phi_null = zeros(Float64, p)
+                wb_resid = dy_d
+            end
+        else
+            wb_resid = dy_d
+        end
     end
 
     boot_rng = Xoshiro(seed)
@@ -139,9 +174,27 @@ function _simulate_bubble_null(kind::Symbol, Tn::Int, swindow0::Int, p::Int,
         ystar = Vector{Float64}(undef, Tn)
         if cv_method == :wildboot
             ystar[1] = 0.0
-            @inbounds for t in 2:Tn
-                w = randn(rng)
-                ystar[t] = ystar[t-1] + w * wb_resid[rand(rng, eachindex(wb_resid))]
+            if isempty(phi_null)
+                @inbounds for t in 2:Tn
+                    w = randn(rng)
+                    ystar[t] = ystar[t-1] + w * wb_resid[t-1]
+                end
+            else
+                ndy = Tn - 1
+                dy_star = Vector{Float64}(undef, ndy)
+                @inbounds for t in 1:p
+                    dy_star[t] = randn(rng) * wb_resid[t]
+                end
+                @inbounds for t in (p+1):ndy
+                    acc = 0.0
+                    for j in 1:p
+                        acc += phi_null[j] * dy_star[t - j]
+                    end
+                    dy_star[t] = acc + randn(rng) * wb_resid[t]
+                end
+                @inbounds for t in 2:Tn
+                    ystar[t] = ystar[t-1] + dy_star[t-1]
+                end
             end
         else
             # PSY driftless random walk: y*_t = y*_{t-1} + ε_t, ε ~ N(0,1/T).
@@ -233,10 +286,12 @@ function _bubble_core(y::AbstractVector{T}, kind::Symbol;
         throw(ArgumentError("cv must be :asymptotic or :wildboot"))
     Tn = length(y)
     Tn >= 20 || throw(ArgumentError("Need at least 20 observations, got $Tn"))
+    _validate_data(y, "y")
+    _validate_nonconstant_series(y, "bubble_test")
 
     r0f = r0 === :auto ? T(0.01) + T(1.8) / sqrt(T(Tn)) : T(r0)
     (zero(T) < r0f < one(T)) || throw(ArgumentError("r0 must lie in (0,1), got $r0f"))
-    swindow0 = max(lags + 5, floor(Int, r0f * Tn))
+    swindow0 = max(2 * lags + 5, floor(Int, r0f * Tn))
     swindow0 <= Tn || throw(ArgumentError("minimum window exceeds sample length"))
 
     # Sample BSADF / ADF0 sequences and sup statistics.
@@ -263,7 +318,7 @@ function _bubble_core(y::AbstractVector{T}, kind::Symbol;
     @inbounds for j in 1:m
         cv_seq[j] = T(quantile(view(stamp_mat, :, j), 0.95))
     end
-    pval = T(count(>=(Float64(stat)), sup_stats) / n_sim)
+    pval = T((count(>=(Float64(stat)), sup_stats) + 1) / (n_sim + 1))
 
     episodes = _date_stamp(seq_for_stamp, cv_seq, r2_index, Tn)
 

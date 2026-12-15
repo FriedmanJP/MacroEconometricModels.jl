@@ -281,6 +281,15 @@ end
         @test length(residuals(m)) == m.n
         @test length(coef(m)) == 2 * m.k
         @test dof(m) == npar
+        # M-01: stderror & block-diagonal vcov consistency
+        se = stderror(m)
+        V = vcov(m)
+        @test length(se) == 2 * m.k
+        @test se ≈ vcat(m.se1, m.se2) atol=1e-12
+        @test size(V) == (2 * m.k, 2 * m.k)
+        @test V ≈ V' atol=1e-12
+        @test sqrt.(diag(V)) ≈ se rtol=1e-10
+        @test all(iszero, V[1:m.k, (m.k + 1):end])  # disjoint regimes -> zero cross-regime covariance
     end
 
     # =========================================================================

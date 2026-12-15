@@ -387,15 +387,23 @@ end
         @test M._is_stationary([0.5]) == true
         @test M._is_stationary([1.5]) == false
         @test M._is_invertible([0.3, 0.2]) == true
+        @test M._is_invertible([0.6, 0.6]) == true
+        @test M._is_invertible([0.6, -0.6]) == false
+        @test M._is_invertible([1.2]) == false
     end
 
-    @testset "_truncate_to_stable" begin
+    @testset "_truncate_to_stable & _truncate_to_invertible" begin
         stable = [0.5, 0.2]
         @test M._truncate_to_stable(stable) ≈ stable
 
         unstable = [1.5, 0.0]
         truncated = M._truncate_to_stable(unstable)
         @test M._roots_inside_unit_circle(truncated)
+
+        inv_ok = [0.6, 0.6]
+        @test M._truncate_to_invertible(inv_ok) ≈ inv_ok atol=1e-12
+        inv_fixed = M._truncate_to_invertible([0.6, -0.6])
+        @test M._is_invertible(inv_fixed)
     end
 
     @testset "_white_noise_fit" begin
@@ -408,8 +416,9 @@ end
         @test length(res) == 100
         @test all(fitted .≈ c)
 
-        c0, _, _, _, _ = M._white_noise_fit(y; include_intercept=false)
+        c0, s2_0, _, _, _ = M._white_noise_fit(y; include_intercept=false)
         @test c0 == 0.0
+        @test s2_0 ≈ mean(abs2, y) atol = 1e-10
     end
 
     @testset "_confidence_band" begin
@@ -445,5 +454,32 @@ end
         @test ll < 0
         @test length(res) == 100
         @test length(fitted) == 100
+    end
+
+    @testset "Wave 2 H11: full vcov symmetry/PSD, no-intercept StatsAPI & differenced r2" begin
+        rng = Xoshiro(20280)
+        y = dgp_arima(rng; phi=[0.6], theta=[0.3], c=4.0, T=300).y
+        for m in (estimate_ar(y, 2; method=:ols),
+                  estimate_ar(y, 1; method=:mle),
+                  estimate_ma(y, 2; method=:css_mle),
+                  estimate_arma(y, 1, 1; method=:css_mle))
+            V = vcov(m)
+            se = stderror(m)
+            @test size(V) == (length(coef(m)), length(coef(m)))
+            @test V ≈ V' atol=1e-12
+            @test sqrt.(max.(diag(V), 0.0)) ≈ se atol=1e-12
+            @test all(isfinite, se) && all(se .> 0)
+        end
+
+        # include_intercept=false across MA, ARMA, ARIMA
+        rng = Xoshiro(20281)
+        y_z = dgp_arima(rng; phi=[0.5], theta=[0.3], T=250).y
+        m_ma0 = estimate_ma(y_z, 1; method=:css_mle, include_intercept=false)
+        @test length(coef(m_ma0)) == 1 && dof(m_ma0) == 2 && size(vcov(m_ma0)) == (1, 1)
+        m_arma0 = estimate_arma(y_z, 1, 1; method=:css_mle, include_intercept=false)
+        @test length(coef(m_arma0)) == 2 && dof(m_arma0) == 3 && size(vcov(m_arma0)) == (2, 2)
+        m_arima0 = estimate_arima(cumsum(y_z), 1, 1, 1; method=:css_mle, include_intercept=false)
+        @test length(coef(m_arima0)) == 2 && dof(m_arima0) == 3 && size(vcov(m_arima0)) == (2, 2)
+        @test 0.0 <= r2(m_arima0) <= 1.0
     end
 end

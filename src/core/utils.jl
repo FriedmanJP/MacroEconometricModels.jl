@@ -120,25 +120,125 @@ end
 # Matrix Utilities
 # =============================================================================
 
+function _equilibrate_inv(A::AbstractMatrix{T}, rt::T) where {T<:AbstractFloat}
+    n = size(A, 1)
+    (n > 0 && size(A, 2) == n) || return (nothing, T(Inf))
+    amax = zero(T)
+    @inbounds for j in 1:n, i in 1:n
+        v = abs(A[i, j])
+        v > amax && (amax = v)
+    end
+    (amax > zero(T) && isfinite(amax)) || return (nothing, T(Inf))
+    # Never scale up rows/columns that are floating-point round-off noise (e.g. projected
+    # rank-deficient Gram matrices Zt'Zt where null columns have O(eps * amax) entries).
+    noise_floor = T(100) * eps(T) * amax
+    if A isa Symmetric || A isa Hermitian
+        d = Vector{T}(undef, n)
+        @inbounds for i in 1:n
+            cmax = zero(T)
+            for j in 1:n
+                v = abs(A[j, i])
+                v > cmax && (cmax = v)
+            end
+            (cmax > noise_floor && isfinite(cmax)) || return (nothing, T(Inf))
+            d[i] = one(T) / sqrt(cmax)
+        end
+        A_eq = Matrix{T}(undef, n, n)
+        @inbounds for j in 1:n, i in 1:n
+            A_eq[i, j] = d[i] * A[i, j] * d[j]
+        end
+        A_eq_sym = T(0.5) .* (A_eq .+ A_eq')
+        A_eq_wrap = A isa Hermitian ? Hermitian(A_eq_sym) : Symmetric(A_eq_sym)
+        Ai_eq = try
+            inv(A_eq_wrap)
+        catch
+            return (nothing, T(Inf))
+        end
+        kappa_eq = opnorm(A_eq_wrap, 1) * opnorm(Ai_eq, 1)
+        if isfinite(kappa_eq) && kappa_eq <= one(T) / rt
+            out = Matrix{T}(undef, n, n)
+            @inbounds for j in 1:n, i in 1:n
+                out[i, j] = d[i] * Ai_eq[i, j] * d[j]
+            end
+            out_sym = T(0.5) .* (out .+ out')
+            return (A isa Hermitian ? Hermitian(out_sym) : Symmetric(out_sym), kappa_eq)
+        end
+        return (nothing, kappa_eq)
+    else
+        dr = Vector{T}(undef, n)
+        dc = Vector{T}(undef, n)
+        @inbounds for i in 1:n
+            rmax = zero(T)
+            for j in 1:n
+                v = abs(A[i, j])
+                v > rmax && (rmax = v)
+            end
+            (rmax > noise_floor && isfinite(rmax)) || return (nothing, T(Inf))
+            dr[i] = one(T) / rmax
+        end
+        A_r = Matrix{T}(undef, n, n)
+        @inbounds for j in 1:n, i in 1:n
+            A_r[i, j] = dr[i] * A[i, j]
+        end
+        col_floor = T(100) * eps(T)
+        @inbounds for j in 1:n
+            cmax = zero(T)
+            for i in 1:n
+                v = abs(A_r[i, j])
+                v > cmax && (cmax = v)
+            end
+            (cmax > col_floor && isfinite(cmax)) || return (nothing, T(Inf))
+            dc[j] = one(T) / cmax
+        end
+        A_eq = Matrix{T}(undef, n, n)
+        @inbounds for j in 1:n, i in 1:n
+            A_eq[i, j] = A_r[i, j] * dc[j]
+        end
+        Ai_eq = try
+            inv(A_eq)
+        catch
+            return (nothing, T(Inf))
+        end
+        kappa_eq = opnorm(A_eq, 1) * opnorm(Ai_eq, 1)
+        if isfinite(kappa_eq) && kappa_eq <= one(T) / rt
+            out = Matrix{T}(undef, n, n)
+            @inbounds for j in 1:n, i in 1:n
+                out[i, j] = dc[i] * Ai_eq[i, j] * dr[j]
+            end
+            return (out, kappa_eq)
+        end
+        return (nothing, kappa_eq)
+    end
+end
+
 """Compute inverse with fallback to pseudo-inverse for singular OR near-singular matrices.
 
 The near-singular guard uses the 1-norm condition estimate `κ = ‖A‖₁‖A⁻¹‖₁` (reusing the
-already-computed inverse, O(n²)) and switches to `pinv` when `κ > 1/rcond_tol`, catching
-matrices that `inv` factors "successfully" into garbage. Pass `rcond_tol=0` to disable the
-guard (hot loops), `silent=true` to suppress the warning. The caught exception set is
-narrowed to genuine singularity types (no bare `ErrorException`)."""
+already-computed inverse, O(n²)). When `κ > 1/rcond_tol`, it first checks whether the
+ill-conditioning is purely due to covariate/unit scaling via diagonal equilibration; only
+matrices that remain near-singular after equilibration warn and switch to `pinv`. Pass
+`rcond_tol=0` to disable the guard (hot loops), `silent=true` to suppress the warning.
+The caught exception set is narrowed to genuine singularity types (no bare `ErrorException`)."""
 function robust_inv(A::AbstractMatrix{T}; silent::Bool=false,
-                    rcond_tol::Real=sqrt(eps(T))) where {T<:AbstractFloat}
+                    rcond_tol::Real=eps(T)^(T(3) / T(4))) where {T<:AbstractFloat}
     rt = T(rcond_tol)
     try
         Ai = inv(A)
-        # Near-singularity guard: reuse Ai for a cheap 1-norm condition estimate.
+        # Fast path: well-conditioned unscaled matrix returns exact `inv(A)` (preserves type & == inv(A)).
         kappa = opnorm(A, 1) * opnorm(Ai, 1)
-        if !isfinite(kappa) || (rt > zero(T) && kappa > one(T) / rt)
-            silent || @warn "Matrix near-singular (1-norm cond ≈ $(kappa)). Using pseudo-inverse."
-            return pinv(A; rtol=rt)
+        if isfinite(kappa) && (rt <= zero(T) || kappa <= one(T) / rt)
+            return Ai
         end
-        return Ai   # preserves the inverse's type (e.g. inv(Hermitian)::Hermitian)
+        # Equilibrated rescue: avoid false positives and pinv truncation from pure unit-scale mismatch.
+        if rt > zero(T)
+            Ai_eq, kappa_eq = _equilibrate_inv(A, rt)
+            Ai_eq !== nothing && return Ai_eq
+            k_rep = isfinite(kappa_eq) ? kappa_eq : kappa
+            silent || @warn "Matrix near-singular (1-norm cond ≈ $(k_rep)). Using pseudo-inverse."
+        else
+            silent || @warn "Matrix near-singular (1-norm cond ≈ $(kappa)). Using pseudo-inverse."
+        end
+        return pinv(A; rtol=rt)
     catch e
         if e isa LinearAlgebra.SingularException || e isa LinearAlgebra.LAPACKException
             silent || @warn "Matrix singular. Using pseudo-inverse."

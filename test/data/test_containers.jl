@@ -153,6 +153,77 @@ const _MEM_C = MacroEconometricModels
             df_f = DataFrame(id=repeat(1:2; inner=4), t=repeat(1:4, 2), x=randn(rng, 8))
             pd_f = xtset(df_f, :id, :t; frequency=Quarterly)
             @test frequency(pd_f) == Quarterly
+
+            # MV5-H10: isbalanced MUST verify exact aligned time-period sets, not row counts
+            df_disj = DataFrame(id=[1, 1, 1, 2, 2, 2], t=[1990, 1991, 1992, 2000, 2001, 2002],
+                                x=randn(rng, 6))
+            pd_disj = xtset(df_disj, :id, :t)
+            @test !isbalanced(pd_disj) && !pd_disj.balanced && !panel_summary(pd_disj).balanced
+
+            df_gap_mis = DataFrame(id=[1, 1, 1, 2, 2, 2], t=[1, 2, 4, 1, 3, 4], x=randn(rng, 6))
+            @test !isbalanced(xtset(df_gap_mis, :id, :t))
+
+            df_aligned_gap = DataFrame(id=[1, 1, 1, 2, 2, 2],
+                                       t=[1990, 1995, 2000, 1990, 1995, 2000], x=randn(rng, 6))
+            @test isbalanced(xtset(df_aligned_gap, :id, :t))
+        end
+
+        @testset "balance_panel & balance_series (MV5-H10, MED-08) & panel ops (LOW-08)" begin
+            rng = Xoshiro(54)
+
+            # 1. Unbalanced panel with overlapping periods -> intersects common periods so isbalanced == true
+            df_unb = DataFrame(id=[1, 1, 1, 1, 1, 2, 2, 2], t=[1, 2, 3, 4, 5, 1, 2, 3],
+                               x=randn(rng, 8), y=randn(rng, 8))
+            pd_unb = xtset(df_unb, :id, :t)
+            @test !isbalanced(pd_unb)
+            pd_unb_b = balance_panel(pd_unb; r=1, p=1)
+            @test isbalanced(pd_unb_b) && pd_unb_b.balanced
+            @test ngroups(pd_unb_b) == 2 && nobs(pd_unb_b) == 6
+            @test group_data(pd_unb_b, 1).time_index == [1, 2, 3]
+            @test group_data(pd_unb_b, 2).time_index == [1, 2, 3]
+            @test all(isfinite, pd_unb_b.data)
+
+            # 2. Unbalanced panel with both NaN and Inf inside overlapping span
+            df_inf = DataFrame(
+                id=vcat(fill(1, 12), fill(2, 13)),
+                t=vcat(collect(1:12), collect(3:15)),
+                x=randn(rng, 25),
+                y=randn(rng, 25),
+            )
+            df_inf.x[5] = NaN; df_inf.y[16] = Inf
+            pd_inf_b = balance_panel(xtset(df_inf, :id, :t); r=1, p=1)
+            @test isbalanced(pd_inf_b) && nobs(pd_inf_b) == 20 && all(isfinite, pd_inf_b.data)
+
+            # 3. 3-group panel with one disjoint entity -> drops disjoint entity with warning
+            df_3disj = DataFrame(
+                id=vcat(fill(1, 5), fill(2, 5), fill(3, 3)),
+                t=vcat(2000:2004, 2000:2004, 1990:1992),
+                x=randn(rng, 13), y=randn(rng, 13),
+            )
+            pd_3b = @test_logs (:warn, r"disjoint") balance_panel(xtset(df_3disj, :id, :t); r=1, p=1)
+            @test isbalanced(pd_3b) && ngroups(pd_3b) == 2 && groups(pd_3b) == ["1", "2"]
+            @test group_data(pd_3b, 1).time_index == collect(2000:2004)
+
+            # 4. Completely disjoint 2-group panel -> throws DataValidationError
+            df_2disj = DataFrame(id=[1, 1, 1, 2, 2, 2], t=[1990, 1991, 1992, 2000, 2001, 2002],
+                                 x=randn(rng, 6), y=randn(rng, 6))
+            @test_throws DataValidationError balance_panel(xtset(df_2disj, :id, :t); r=1, p=1)
+            @test_throws ArgumentError balance_panel(pd_unb; method=:bogus)
+
+            # 5. balance_series handles Inf cleanly (MED-08)
+            X_inf = randn(rng, 40, 3); X_inf[10, 1] = Inf; X_inf[25, 2] = -Inf
+            ts_inf_b = balance_series(TimeSeriesData(X_inf); r=1, p=1)
+            @test all(isfinite, ts_inf_b.data)
+
+            # 6. panel_diff on Inf yields NaN and add_panel_lag copies metadata cleanly (LOW-08)
+            df_ops = DataFrame(id=repeat(1:2; inner=5), t=repeat(1:5, 2),
+                               x=[1.0, Inf, 3.0, 4.0, 5.0, 1.0, 2.0, 3.0, 4.0, 5.0])
+            pd_ops = xtset(df_ops, :id, :t; vardesc=Dict("x" => "orig"))
+            dx = panel_diff(pd_ops, :x)
+            @test isnan(dx[2]) && isnan(dx[3]) && dx[4] ≈ 1.0
+            pd_lagged = add_panel_lag(pd_ops, :x, 1)
+            set_vardesc!(pd_lagged, "x", "mutated")
+            @test vardesc(pd_ops, "x") == "orig"
         end
 
         @testset "xtset validation" begin

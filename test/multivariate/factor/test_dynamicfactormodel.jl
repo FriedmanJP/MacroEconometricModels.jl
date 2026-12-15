@@ -62,16 +62,23 @@ using MacroEconometricModels
         @test model.loglik < 0  # T159: Gaussian LL on T×N data with O(1) variances is deeply negative
     end
 
-    @testset "Non-Standardized Estimation" begin
+    @testset "Non-Standardized Estimation & Intercept-Preserving Forecast (MV4-H2)" begin
         rng = Random.Xoshiro(12347)
-
-        T_obs, N, r, p = 100, 10, 2, 1
-        X = randn(rng, T_obs, N .* 10 .+ 5)
-
+        T_obs, N, r, p = 150, 10, 1, 1
+        F_m = zeros(T_obs)
+        F_m[1] = 10.0
+        for t in 2:T_obs
+            F_m[t] = 5.0 + 0.5 * F_m[t - 1] + 0.2 * randn(rng)
+        end
+        X = F_m * ones(1, N) .+ 0.1 .* randn(rng, T_obs, N)
         model = estimate_dynamic_factors(X, r, p; standardize=false)
-
         @test model.standardized == false
         @test size(model.factors) == (T_obs, r)
+        fc = forecast(model, 20; ci_method=:none)
+        @test abs(mean(fc.observables[1, :]) - mean(X)) < 1.5
+        @test abs(mean(fc.observables[20, :]) - mean(X)) < 1.5
+        fc_b = forecast(model, 10; ci_method=:bootstrap, n_boot=20, rng=Xoshiro(12348))
+        @test abs(mean(fc_b.observables[10, :]) - mean(X)) < 1.5
     end
 
     # ==========================================================================
@@ -218,136 +225,53 @@ using MacroEconometricModels
         @test length(model.A) == 1
     end
 
-    @testset "Edge Cases - Single Lag (p=1)" begin
-        rng = Random.Xoshiro(55555)
-
-        T_obs, N, r = 100, 10, 2
-        X = randn(rng, T_obs, N)
-
-        model = estimate_dynamic_factors(X, r, 1)
-
-        @test model.p == 1
-        @test length(model.A) == 1
-        @test size(model.A[1]) == (r, r)
+    @testset "Edge Cases - Lags, Short Sample, N > T & Max Factors" begin
+        let rng = Random.Xoshiro(55555)
+            model = estimate_dynamic_factors(randn(rng, 100, 10), 2, 1)
+            @test model.p == 1 && length(model.A) == 1 && size(model.A[1]) == (2, 2)
+        end
+        let rng = Random.Xoshiro(55556)
+            model = estimate_dynamic_factors(randn(rng, 200, 12), 2, 4)
+            @test model.p == 4 && length(model.A) == 4 && all(size(A) == (2, 2) for A in model.A)
+        end
+        let rng = Random.Xoshiro(66666)
+            model = estimate_dynamic_factors(randn(rng, 50, 8), 2, 1)
+            @test nobs(model) == 50 && size(model.factor_residuals, 1) == 49
+        end
+        let rng = Random.Xoshiro(77777)
+            model = estimate_dynamic_factors(randn(rng, 50, 100), 3, 1)
+            @test size(model.loadings) == (100, 3) && size(model.factors) == (50, 3)
+        end
+        let rng = Random.Xoshiro(88888)
+            r_max = 15
+            model = estimate_dynamic_factors(randn(rng, 60, 20), r_max, 1)
+            @test model.r == r_max && size(model.factors, 2) == r_max
+        end
     end
 
-    @testset "Edge Cases - Multiple Lags (p=4)" begin
-        rng = Random.Xoshiro(55556)
-
-        T_obs, N, r, p = 200, 12, 2, 4
-        X = randn(rng, T_obs, N)
-
-        model = estimate_dynamic_factors(X, r, p)
-
-        @test model.p == p
-        @test length(model.A) == p
-        @test all(size(A) == (r, r) for A in model.A)
-    end
-
-    @testset "Edge Cases - Short Sample" begin
-        rng = Random.Xoshiro(66666)
-
-        T_obs, N, r, p = 50, 8, 2, 1
-        X = randn(rng, T_obs, N)
-
-        model = estimate_dynamic_factors(X, r, p)
-
-        @test nobs(model) == T_obs
-        @test size(model.factor_residuals, 1) == T_obs - p
-    end
-
-    @testset "Edge Cases - Many Variables (N > T)" begin
-        rng = Random.Xoshiro(77777)
-
-        T_obs, N, r = 50, 100, 3
-        X = randn(rng, T_obs, N)
-
-        model = estimate_dynamic_factors(X, r, 1)
-
-        @test size(model.loadings) == (N, r)
-        @test size(model.factors) == (T_obs, r)
-    end
-
-    @testset "Edge Cases - Maximum Factors" begin
-        rng = Random.Xoshiro(88888)
-
-        T_obs, N = 60, 20
-        r_max = min(T_obs, N) - 5  # Leave room for estimation
-        X = randn(rng, T_obs, N)
-
-        model = estimate_dynamic_factors(X, r_max, 1)
-
-        @test model.r == r_max
-        @test size(model.factors, 2) == r_max
-    end
-
-    # ==========================================================================
-    # Forecasting Tests
-    # ==========================================================================
-
-    @testset "Forecasting - Dimensions" begin
-        rng = Random.Xoshiro(10101)
-
-        T_obs, N, r, p = 100, 10, 2, 2
-        X = randn(rng, T_obs, N)
-        model = estimate_dynamic_factors(X, r, p)
-
-        h = 12
-        fc = forecast(model, h)
-
-        @test size(fc.factors) == (h, r)
-        @test size(fc.observables) == (h, N)
-    end
-
-    @testset "Forecasting - With Confidence Intervals" begin
-        rng = Random.Xoshiro(10102)
-
-        T_obs, N, r, p = 100, 8, 2, 1
-        X = randn(rng, T_obs, N)
-        model = estimate_dynamic_factors(X, r, p)
-
-        h = 6
-        fc = forecast(model, h; ci_method=:theoretical, conf_level=0.90)
-
-        @test size(fc.factors) == (h, r)
-        @test size(fc.observables) == (h, N)
-        @test size(fc.factors_lower) == (h, r)
-        @test size(fc.factors_upper) == (h, r)
-        @test size(fc.observables_lower) == (h, N)
-        @test size(fc.observables_upper) == (h, N)
-
-        # Upper should be greater than lower
-        @test all(fc.factors_upper .>= fc.factors_lower)
-        @test all(fc.observables_upper .>= fc.observables_lower)
-    end
-
-    @testset "Forecasting - Accuracy with Known Dynamics" begin
-        # DGP-06: shared simulator over the train+holdout span, then split
-        # (was: bespoke loop). The holdout is a genuine continuation of the DGP.
-        rng = Random.Xoshiro(10103)
-
-        T_obs, N, r, p = 300, 12, 2, 1
-
-        # Generate with known dynamics
-        A_true = [0.7 0.1; 0.1 0.7]
-        X_full = dgp_dynamic_factors(rng; A=A_true, N=N, T=T_obs + 20, idio_sd=0.15).X
-
-        # Estimate on first T_obs observations
-        X_train = X_full[1:T_obs, :]
-        model = estimate_dynamic_factors(X_train, r, p)
-
-        # Forecast 10 steps
-        fc = forecast(model, 10)
-
-        # Compare to holdout
-        X_test = X_full[(T_obs+1):(T_obs+10), :]
-
-        # RMSE should be reasonable
-        rmse = sqrt(mean((fc.observables .- X_test).^2))
-        baseline_std = std(X_train)
-
-        # Forecast RMSE should be less than 2x data std (reasonable bound)
-        @test rmse < 2 * baseline_std
+    @testset "Forecasting - Dimensions, CIs & Accuracy" begin
+        let rng = Random.Xoshiro(10101)
+            model = estimate_dynamic_factors(randn(rng, 100, 10), 2, 2)
+            fc = forecast(model, 12)
+            @test size(fc.factors) == (12, 2) && size(fc.observables) == (12, 10)
+        end
+        let rng = Random.Xoshiro(10102)
+            model = estimate_dynamic_factors(randn(rng, 100, 8), 2, 1)
+            fc = forecast(model, 6; ci_method=:theoretical, conf_level=0.90)
+            @test size(fc.factors) == (6, 2) && size(fc.observables) == (6, 8)
+            @test size(fc.factors_lower) == (6, 2) && size(fc.factors_upper) == (6, 2)
+            @test size(fc.observables_lower) == (6, 8) && size(fc.observables_upper) == (6, 8)
+            @test all(fc.factors_upper .>= fc.factors_lower)
+            @test all(fc.observables_upper .>= fc.observables_lower)
+        end
+        let rng = Random.Xoshiro(10103)
+            T_obs, N, r, p = 300, 12, 2, 1
+            X_full = dgp_dynamic_factors(rng; A=[0.7 0.1; 0.1 0.7], N=N, T=T_obs + 20, idio_sd=0.15).X
+            X_train = X_full[1:T_obs, :]
+            fc = forecast(estimate_dynamic_factors(X_train, r, p), 10)
+            rmse = sqrt(mean((fc.observables .- X_full[(T_obs + 1):(T_obs + 10), :]).^2))
+            @test rmse < 2 * std(X_train)
+        end
     end
 
     # ==========================================================================
@@ -455,6 +379,62 @@ using MacroEconometricModels
         # T159: kept — argmin recovery is #256 territory ("reduced range to avoid edge failures"); grid smoke stays.
         @test any(isfinite.(ic.AIC))
         @test any(isfinite.(ic.BIC))
+
+        # MV4-C2: two-step dynamic log-likelihood depends on (p, A, Sigma_eta) and recovers p=3
+        let rng = Xoshiro(40433)
+            T_ar3, N_ar3 = 300, 15
+            f = zeros(T_ar3 + 50)
+            for t in 4:(T_ar3 + 50)
+                f[t] = 0.5 * f[t - 1] - 0.5 * f[t - 2] + 0.6 * f[t - 3] + randn(rng)
+            end
+            f = f[51:end]
+            X_ar3 = f * (0.8 .+ 0.4 .* rand(rng, N_ar3))' .+ 0.25 .* randn(rng, T_ar3, N_ar3)
+            m1 = estimate_dynamic_factors(X_ar3, 1, 1; method=:two_step)
+            m2 = estimate_dynamic_factors(X_ar3, 1, 2; method=:two_step)
+            m3 = estimate_dynamic_factors(X_ar3, 1, 3; method=:two_step)
+            @test m3.loglik > m2.loglik && m2.loglik > m1.loglik
+            ic3 = select_dynamic_factors(X_ar3, 2, 4; method=:two_step)
+            @test ic3.p_AIC == 3
+            @test ic3.p_BIC == 3
+        end
+    end
+
+    @testset "EM Monotonicity, Non-Collapsing Sigma_eta & M2 Explained Variance/DOF (MV4-C1, M2)" begin
+        let rng = Xoshiro(61001)
+            T_em, N_em = 200, 12
+            f = zeros(T_em + 40)
+            for t in 2:(T_em + 40)
+                f[t] = 0.9 * f[t - 1] + sqrt(0.19) * randn(rng)
+            end
+            f = f[41:end]
+            X_em = f * (0.8 .+ 0.4 .* rand(rng, N_em))' .+ 1.5 .* randn(rng, T_em, N_em)
+            m_2s = estimate_dynamic_factors(X_em, 1, 1; method=:two_step)
+            m_em = estimate_dynamic_factors(X_em, 1, 1; method=:em, max_iter=30, tol=1e-6)
+            @test m_em.loglik >= m_2s.loglik - 1e-4
+            @test m_em.Sigma_eta[1, 1] > 0.05
+
+            # Step-by-step exact EM monotonicity check
+            Xp = MacroEconometricModels._standardize(X_em)
+            Lam = copy(m_2s.loadings); A_cur = [copy(a) for a in m_2s.A]
+            S_eta = copy(m_2s.Sigma_eta); S_e = copy(m_2s.Sigma_e)
+            P1 = Matrix{Float64}(I, 1, 1); a1 = zeros(1)
+            lls = Float64[]
+            for _ in 1:10
+                F_sm, P_sm, Pt_sm, ll = MacroEconometricModels._kalman_smoother_dfm(
+                    Xp, Lam, A_cur, S_eta, S_e, 1, 1; c=nothing, a0=a1, P0=P1, predict_first=false)
+                push!(lls, ll)
+                Lam, A_cur, _, S_eta, S_e = MacroEconometricModels._em_mstep_full(
+                    Xp, F_sm, P_sm, Pt_sm, 1, 1, true; include_intercept=false)
+            end
+            @test all(diff(lls) .>= -1e-6)
+
+            # MV4-M2: EM explained_variance on pure noise < 0.4 and full-cov dof
+            Xn = randn(rng, 120, 12)
+            m_noise = estimate_dynamic_factors(Xn, 1, 1; method=:em, max_iter=15)
+            @test m_noise.explained_variance[1] < 0.4
+            m_full = estimate_dynamic_factors(Xn, 2, 1; method=:em, diagonal_idio=false, max_iter=10)
+            @test dof(m_full) == 12 * 2 + 4 + 3 + div(12 * 13, 2)
+        end
     end
 
     # ==========================================================================
@@ -512,15 +492,10 @@ using MacroEconometricModels
             @test corr_j > 0.7 || any(abs.(cor(F_ts[:, j], F_em)) .> 0.7)
         end
 
-        # `model_twostep.loglik` is a conditional-on-factors Gaussian likelihood of the
-        # idiosyncratic residuals (e = Y − F·Λ'), whereas `model_em.loglik` is the marginal
-        # state-space likelihood — different quantities, not directly comparable in magnitude.
-        # (The old `EM ≥ twostep − 50` only held because the F-06 PCA-reconstruction bug made
-        # the two-step residuals — and hence its loglik — artificially low.) Require both finite
-        # and negative, and agreeing to within ~1 nat per observation-variable.
-        # T159: kept — negativity + per-observation agreement below guard both likelihoods.
+        # Both two-step and EM now report the exact marginal Kalman state-space log-likelihood.
         @test isfinite(model_twostep.loglik) && isfinite(model_em.loglik)
         @test model_twostep.loglik < 0 && model_em.loglik < 0
+        @test model_em.loglik >= model_twostep.loglik - 1e-4
         @test abs(model_em.loglik - model_twostep.loglik) / (T_obs * N) < 1.0
     end
 

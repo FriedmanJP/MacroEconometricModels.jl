@@ -34,7 +34,7 @@ end
                 @test size(result.B0) == (n2, n2)
                 @test size(result.Q) == (n2, n2)
                 @test length(result.theta) == n_angles
-                @test size(result.vcov) == (n_angles, n_angles)
+                @test size(result.vcov) == (n2 * n2, n2 * n2)
                 @test size(result.se) == (n2, n2)
                 @test all(s -> isnan(s) || s >= 0, result.se)
                 @test size(result.shocks) == (size(model2.U, 1), n2)
@@ -356,6 +356,14 @@ end
                 oid_ica = test_overidentification(m2_ica, ica2; n_boot=5, rng=Xoshiro(75182))
                 @test oid_ica.details[:fallback] == :label_stability
                 @test isnan(oid_ica.pvalue)
+                # MV3-H8: ICA test_overidentification supports :cvm AND enforces restrictions via Wald
+                ica_cvm = identify_cvm(m2_ica; seed=75183)
+                oid_cvm = test_overidentification(m2_ica, ica_cvm; n_boot=5, rng=Xoshiro(75184))
+                @test oid_cvm.details[:fallback] == :label_stability
+                oid_ica_r = test_overidentification(m2_ica, ica2; restrictions=[NaN 0.0; NaN NaN])
+                @test oid_ica_r.details[:method] === :wald
+                @test isfinite(oid_ica_r.statistic) && oid_ica_r.statistic >= 0
+                @test 0 <= oid_ica_r.pvalue <= 1
                 buf = IOBuffer()
                 show(buf, oid_ica)
                 txt = String(take!(buf))

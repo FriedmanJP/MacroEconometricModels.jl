@@ -94,11 +94,46 @@ end
 # Profiled SSR objective (concentrated linear params)
 # =============================================================================
 
+# Map between unconstrained optimizer coordinates `u` and natural MIDAS weight
+# parameters `theta`:
+#   - :beta2  -> u = [log(θ₁), log(θ₂)] enforcing θ₁, θ₂ > 0 smoothly
+#   - :beta3  -> u = [log(θ₁), log(θ₂), θ₃] enforcing θ₁, θ₂ > 0 smoothly
+#   - :almon  -> u = θ[2:end] with θ₁ ≡ 1 fixed to remove the radial scale redundancy
+#   - :expalmon -> identity
+function _midas_to_opt(theta::AbstractVector{T}, kind::Symbol) where {T<:AbstractFloat}
+    if kind === :beta2
+        return T[log(max(theta[1], T(1e-6))), log(max(theta[2], T(1e-6)))]
+    elseif kind === :beta3
+        return T[log(max(theta[1], T(1e-6))), log(max(theta[2], T(1e-6))), theta[3]]
+    elseif kind === :almon
+        return length(theta) > 1 ? collect(T, @view(theta[2:end])) : T[]
+    else
+        return collect(T, theta)
+    end
+end
+
+function _midas_from_opt(u::AbstractVector{T}, kind::Symbol) where {T<:AbstractFloat}
+    if kind === :beta2
+        return T[exp(clamp(u[1], T(-12), T(6))), exp(clamp(u[2], T(-12), T(6)))]
+    elseif kind === :beta3
+        return T[exp(clamp(u[1], T(-12), T(6))), exp(clamp(u[2], T(-12), T(6))), u[3]]
+    elseif kind === :almon
+        return vcat(one(T), collect(T, u))
+    else
+        return collect(T, u)
+    end
+end
+
 # Given θ, build s = Xlags·w(θ), design M = [Wlin  s], solve β̂ = M \ y by OLS.
-# Returns (ssr, beta, resid, s, w).
+# Returns (ssr, beta, resid, s, w, M).
 function _midas_profile(theta::AbstractVector{T}, Xlags::Matrix{T}, Wlin::Matrix{T},
                         y::Vector{T}, K::Int, kind::Symbol) where {T<:AbstractFloat}
     w = _midas_weights(theta, K, kind)
+    if !all(isfinite, w)
+        n = length(y)
+        p_lin = size(Wlin, 2) + 1
+        return T(Inf), fill(T(NaN), p_lin), fill(T(NaN), n), fill(T(NaN), n), w, Matrix{T}(undef, n, p_lin)
+    end
     s = Xlags * w
     # design: intercept & AR lags in Wlin (col 1 = const), s inserted as β₁ column.
     # Ordering: [const, s, AR…] to match varnames [β₀, β₁, ρ…].
@@ -159,7 +194,7 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
     xv = convert(Vector{T}, collect(X_hf))
     K >= 1 || throw(ArgumentError("K must be ≥ 1"))
     p_ar >= 0 || throw(ArgumentError("p_ar must be ≥ 0"))
-
+    poly_degree >= 0 || throw(ArgumentError("poly_degree must be ≥ 0 (got $poly_degree)"))
     h >= 1 || throw(ArgumentError("h must be ≥ 1 (got h=$h)"))
     dates !== nothing && length(dates) != length(yv) && throw(ArgumentError(
         "dates length ($(length(dates))) must equal low-frequency series length ($(length(yv)))"))
@@ -173,6 +208,12 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
         return _estimate_umidas(y, Xlags, Wlin, m, K, p_ar, h; dates=dts)
     end
 
+    # Free parameter count: :almon fixes θ₁ = 1 (radial normalization), leaving poly_degree free params.
+    n_theta_free = weights === :almon ? poly_degree : _n_theta(weights, poly_degree)
+    p_free = (2 + p_ar) + n_theta_free
+    n > p_free || throw(ArgumentError(
+        "estimate_midas (:$weights): effective sample size n=$n must exceed number of free parameters p=$p_free."))
+
     # ---- restricted MIDAS: NLS by profiling ----
     starts = _midas_theta_starts(weights, poly_degree)
     best_ssr = T(Inf)
@@ -180,32 +221,63 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
     best_conv = false
     best_iters = 0
 
-    for st in starts
-        theta0 = convert(Vector{T}, st)
-        f = θ -> _midas_profile(θ, Xlags, Wlin, y, K, weights)[1]
-        function g!(G, θ)
-            ssr, beta, resid, s, w, M = _midas_profile(θ, Xlags, Wlin, y, K, weights)
-            Jw = _midas_weights_jac(θ, K, weights)      # K×p
-            b1 = beta[2]                                 # β₁ multiplies the s-column
-            XJ = Xlags * Jw                              # n×p : ∂s/∂θ
-            # ∂SSR/∂θ = -2 β₁ · rᵀ (Xlags·Jw)
-            G .= (-T(2) * b1) .* (XJ' * resid)
-            return G
-        end
-        local res
-        try
-            res = _suppress_warnings(() -> _minimize_unconstrained(
-                f, theta0; method=:lbfgs, grad! = g!,
-                iterations=max_iter, g_tol=1e-8))
-        catch
-            continue
-        end
-        ssr_st = res.minimum
-        if isfinite(ssr_st) && ssr_st < best_ssr
-            best_ssr = ssr_st
-            best_theta = convert(Vector{T}, res.minimizer)
-            best_conv = res.converged
-            best_iters = res.iterations
+    if weights === :almon && poly_degree == 0
+        # Degree-0 normalized Almon has constant equal weights (no nonlinear parameters to optimize).
+        best_theta = T[one(T)]
+        best_ssr = _midas_profile(best_theta, Xlags, Wlin, y, K, weights)[1]
+        best_conv = isfinite(best_ssr)
+        best_iters = 0
+    else
+        for st in starts
+            u0 = _midas_to_opt(convert(Vector{T}, st), weights)
+            f = u -> begin
+                if (weights === :beta2 || weights === :beta3) && (u[1] < T(-12) || u[1] > T(6) || u[2] < T(-12) || u[2] > T(6))
+                    return T(Inf)
+                end
+                θ = _midas_from_opt(u, weights)
+                _midas_profile(θ, Xlags, Wlin, y, K, weights)[1]
+            end
+            function g!(G, u)
+                θ = _midas_from_opt(u, weights)
+                ssr, beta, resid, s, w, M = _midas_profile(θ, Xlags, Wlin, y, K, weights)
+                if !isfinite(ssr)
+                    fill!(G, zero(T))
+                    return G
+                end
+                Jw = _midas_weights_jac(θ, K, weights)      # K×p_theta
+                b1 = beta[2]                                 # β₁ multiplies the s-column
+                XJ = Xlags * Jw                              # n×p_theta : ∂s/∂θ
+                # ∂SSR/∂θ = -2 β₁ · rᵀ (Xlags·Jw)
+                G_th = (-T(2) * b1) .* (XJ' * resid)
+                if weights === :beta2
+                    G[1] = G_th[1] * θ[1]
+                    G[2] = G_th[2] * θ[2]
+                elseif weights === :beta3
+                    G[1] = G_th[1] * θ[1]
+                    G[2] = G_th[2] * θ[2]
+                    G[3] = G_th[3]
+                elseif weights === :almon
+                    G .= @view G_th[2:end]
+                else
+                    G .= G_th
+                end
+                return G
+            end
+            local res
+            try
+                res = _suppress_warnings(() -> _minimize_unconstrained(
+                    f, u0; method=:lbfgs, grad! = g!,
+                    iterations=max_iter, g_tol=1e-8))
+            catch
+                continue
+            end
+            ssr_st = res.minimum
+            if isfinite(ssr_st) && ssr_st < best_ssr
+                best_ssr = ssr_st
+                best_theta = _midas_from_opt(convert(Vector{T}, res.minimizer), weights)
+                best_conv = res.converged
+                best_iters = res.iterations
+            end
         end
     end
 
@@ -221,25 +293,29 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
     if weights === :beta3 && theta[3] <= zero(T)
         Jw[:, 3] .= zero(T)
     end
-    Jtheta = beta[2] .* (Xlags * Jw)              # n×p
+    Jtheta = beta[2] .* (Xlags * Jw)              # n×p_theta
     Jfull = hcat(M, Jtheta)                        # n×(p_lin+p_theta)
-    p = size(Jfull, 2)
-    dofres = max(n - p, 1)
+    p_full = size(Jfull, 2)
+    p_lin = size(M, 2)
+    dofres = max(n - p_free, 1)
     sigma2 = ssr / T(dofres)
     col_tol = sqrt(eps(T)) * max(norm(M), one(T))
-    active = Bool[norm(@view(Jfull[:, j])) > col_tol for j in 1:p]
+    active = Bool[norm(@view(Jfull[:, j])) > col_tol for j in 1:p_full]
     if weights === :beta3 && theta[3] <= zero(T)
         active[end] = false
+    elseif weights === :almon
+        # θ₁ ≡ 1 is fixed by radial normalization; exclude it so the identified block is full rank.
+        active[p_lin + 1] = false
     end
-    vcov = zeros(T, p, p)
+    vcov = zeros(T, p_full, p_full)
     if any(active)
         act_idx = findall(active)
         Jact = Jfull[:, act_idx]
         JtJ = Hermitian(Jact' * Jact)
         # Spectral Gauss-Newton inverse on the identified subspace: projects out
-        # analytical gauge/boundary nullspaces (e.g. normalized `:almon` radial scale
-        # `Jw·θ == 0` or `:beta3` at `(θ₁, θ₂) = (1, 1)` where `base ≡ 1` coincides
-        # with the level floor) while matching `inv(J'J)` on full-rank problems.
+        # analytical boundary nullspaces (e.g. `:beta3` at `(θ₁, θ₂) = (1, 1)` where
+        # `base ≡ 1` coincides with the level floor) while matching `inv(J'J)` on
+        # full-rank problems.
         eig = eigen(JtJ)
         lam_max = isempty(eig.values) ? zero(T) : maximum(eig.values)
         eig_tol = sqrt(eps(T)) * max(lam_max, eps(T))
@@ -252,7 +328,7 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
     best_conv || _warn_nonconvergence("estimate_midas", best_iters, max_iter; metric=best_ssr)
     return _finalize_midas(y, Xlags, Wlin, theta, beta, vcov, weights, m, K,
                            p_ar, poly_degree, h, w, fitted, resid, ssr, sigma2,
-                           best_conv, n, p; dates=dts)
+                           best_conv, n, p_free; dates=dts)
 end
 
 # --- U-MIDAS: plain OLS on the K stacked lags (+ AR) --------------------------
@@ -262,10 +338,12 @@ function _estimate_umidas(y::Vector{T}, Xlags::Matrix{T}, Wlin::Matrix{T},
     n = length(y)
     # design: [const, x_lag1…x_lagK, AR…]
     M = hcat(Wlin[:, 1], Xlags, Wlin[:, 2:end])
+    p = size(M, 2)
+    n > p || throw(ArgumentError(
+        "estimate_midas (:umidas): effective sample size n=$n must exceed number of parameters p=$p (1 + K + p_ar)."))
     beta = M \ y
     resid = y - M * beta
     ssr = dot(resid, resid)
-    p = size(M, 2)
     dofres = max(n - p, 1)
     sigma2 = ssr / T(dofres)
     vcov = Matrix{T}(robust_inv(Hermitian(M' * M)) .* sigma2)

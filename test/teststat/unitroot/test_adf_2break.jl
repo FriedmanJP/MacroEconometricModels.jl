@@ -61,6 +61,22 @@ using Test, MacroEconometricModels, Random, StatsAPI
 
         result_maxlags = test_adf_2break(y_short; max_lags=4)
         @test result_maxlags.lags <= 4
+
+        result_hqic = test_adf_2break(y_short; lags=:hqic)
+        @test result_hqic.lags >= 0
+    end
+
+    @testset "M-02: Scale invariance & short-sample boundary safety" begin
+        for lopt in (:aic, :bic, :hqic)
+            r_lo = test_adf_2break(0.01 .* y_short; trend=:level, lags=lopt)
+            r_hi = test_adf_2break(100.0 .* y_short; trend=:level, lags=lopt)
+            @test r_lo.lags == r_hi.lags
+            @test r_lo.break1 == r_hi.break1 && r_lo.break2 == r_hi.break2
+            @test r_lo.statistic ≈ r_hi.statistic atol=1e-8
+        end
+        # Short sample with large max_lags stays well-conditioned when tb1 <= max_lags + 1
+        r_edge = test_adf_2break(randn(Random.Xoshiro(88995), 50); trend=:both, lags=:aic, max_lags=10)
+        @test r_edge isa ADF2BreakResult && isfinite(r_edge.statistic)
     end
 
     @testset "StatsAPI interface" begin
@@ -79,7 +95,13 @@ using Test, MacroEconometricModels, Random, StatsAPI
     @testset "Error handling" begin
         @test_throws ArgumentError test_adf_2break(randn(rng, 30))
         @test_throws ArgumentError test_adf_2break(y_2break; trend=:invalid)
+        @test_throws ArgumentError test_adf_2break(y_short; lags=:bogus)
+        @test_throws ArgumentError test_adf_2break(y_short; lags=-1)
+        @test_throws ArgumentError test_adf_2break(y_short; trim=0.5)
+        @test_throws ArgumentError test_adf_2break(y_short; max_lags=-1)
         @test_throws DataValidationError test_adf_2break(ones(100))
+        y_nan = copy(y_short); y_nan[5] = NaN
+        @test_throws DataValidationError test_adf_2break(y_nan)
     end
 
     # Issue #577: the Narayan-Popp tables do not describe this additive-outlier

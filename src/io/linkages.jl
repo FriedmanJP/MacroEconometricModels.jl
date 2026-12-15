@@ -48,7 +48,7 @@ function io_linkages(io::IOData{T}; forward::Symbol=:ghosh) where {T<:AbstractFl
     fwd = if forward == :ghosh
         Vector{T}(vec(sum(ghosh_inverse(io), dims=2)))  # row sums of G
     elseif forward == :leontief
-        Vector{T}(vec(sum(L, dims=2)))                  # row sums of L (Chenery-Watanabe)
+        Vector{T}(vec(sum(L, dims=2)))                  # row sums of L (Leontief forward linkage)
     else
         throw(ArgumentError("forward must be :ghosh or :leontief"))
     end
@@ -63,7 +63,7 @@ _classify(ui, uj) = ui > 1 && uj > 1 ? :key :
                     ui <= 1 && uj > 1 ? :forward : :weak
 
 """
-    key_sectors(io::IOData) -> Vector{Symbol}
+    key_sectors(io::IOData; forward::Symbol=:ghosh) -> Vector{Symbol}
 
 Classify each sector of an Input-Output table into its Rasmussen linkage quadrant
 (`:key`, `:backward`, `:forward`, or `:weak`).
@@ -71,10 +71,14 @@ Classify each sector of an Input-Output table into its Rasmussen linkage quadran
 # Arguments
 - `io::IOData`: balanced Input-Output table container.
 
+# Keyword Arguments
+- `forward::Symbol=:ghosh`: forward-linkage basis passed to [`io_linkages`](@ref)
+  (`:ghosh` for row sums of `G`, or `:leontief` for row sums of `L`).
+
 # Returns
 - `Vector{Symbol}`: length-`n` vector of quadrant classifications from [`io_linkages`](@ref).
 
 # See Also
 [`io_linkages`](@ref), [`LinkageResult`](@ref)
 """
-key_sectors(io::IOData) = io_linkages(io).classification
+key_sectors(io::IOData; forward::Symbol=:ghosh) = io_linkages(io; forward=forward).classification

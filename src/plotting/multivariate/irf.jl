@@ -264,7 +264,7 @@ function plot_result(slp::StructuralLP{T}; title::String="",
     if isempty(title)
         title = "Structural LP IRF ($(slp.method))"
     end
-    return plot_result(slp.irf; title=title, save_path=save_path, _x_offset=1, kwargs...)
+    return plot_result(slp.irf; title=title, save_path=save_path, kwargs...)
 end
 
 # =============================================================================

@@ -1,6 +1,6 @@
 # [Official Input-Output Databases](@id official_io_databases)
 
-Reproducible empirical input-output pipelines separate raw archive acquisition and cryptographic verification from structured table parsing [miller_blair_2009](@cite). This page documents the built-in MRIO source registry (`list_io_sources`, `IOSourceTable`), offline-injectable archive downloaders (`download_io`, `download_icio`, `download_wiod`, `download_exiobase3`, `download_gloria`, `IOMetadata`), SHA-256 digest verification (`io_file_digest`, `IO_CHECKSUMS`), and typed source and file-format parsers (`parse_io`, `parse_icio`, `parse_wiod`).
+Reproducible empirical input-output pipelines separate raw archive acquisition and cryptographic verification from structured table parsing [miller_blair_2009](@cite). This page documents the built-in MRIO source registry (`list_io_sources`, `IOSourceTable`), offline-injectable archive downloaders for four credential-free databases (`download_io`, `download_icio`, `download_wiod`, `download_exiobase3`, `download_gloria`, `IOMetadata`), SHA-256 digest verification (`io_file_digest`, `IO_CHECKSUMS`), and built-in table parsers for OECD ICIO, WIOD, and generic delimited or spreadsheet tables (`parse_io`, `parse_icio`, `parse_wiod`).
 
 ```@setup io_db
 using MacroEconometricModels, DataFrames, LinearAlgebra, Random
@@ -137,7 +137,7 @@ report(ed_cn)
 
 ### Format Dispatch Matrix
 
-`parse_io` routes first by `source` (`:icio` invokes `parse_icio`; `:wiod` invokes `parse_wiod`) and otherwise dispatches on file extension:
+`download_io` fetches archives for all four registered databases (`:icio`, `:wiod`, `:exiobase3`, and `:gloria`), while `parse_io` provides dedicated source parsers for OECD ICIO (`source = :icio`, invoking `parse_icio`) and WIOD 2013 (`source = :wiod`, invoking `parse_wiod`) and dispatches all other tables on file extension (`source = :generic`). EXIOBASE 3 and GLORIA are currently downloader-only without dedicated built-in parsers; parse extracted numeric blocks via `source = :generic` with explicit `n_sectors` and `n_fd`:
 
 | Route | Formats | Dependency | Layout Capabilities |
 |---|---|---|---|

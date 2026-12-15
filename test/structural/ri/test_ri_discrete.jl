@@ -227,13 +227,21 @@ using LinearAlgebra, Statistics, Random, Distributions, StatsAPI, ForwardDiff, T
         @test all(abs.(m.beta .- beta0) .<= 2.0 .* se[1:K])
         @test abs(m.omega - omega0) <= 2.0 * se[K + 1]
 
-        # RI improves over fixed-intercept McFadden MNL benchmark
+        # RL-H10: M > 1 -> non-nested Vuong (1989) Z-test (Z > 0 favors RI over fixed-intercept MNL)
         @test m.loglik > m.loglik_mnl
-        @test m.lr_vs_mnl ≈ 2.0 * (m.loglik - m.loglik_mnl)
-        @test 0.0 <= m.lr_pval <= 1.0
+        @test m.lr_vs_mnl > 2.0
+        @test m.lr_pval ≈ 2.0 * ccdf(Normal(), abs(m.lr_vs_mnl)) atol=1e-12
+        @test m.lr_pval < 0.05
+        @test occursin("Vuong Z vs MNL", sprint(show, m))
         @test m.aic ≈ -2.0 * m.loglik + 2.0 * dof(m)
         @test m.bic ≈ -2.0 * m.loglik + log(N) * dof(m)
         @test 0.0 < m.pseudo_r2 < 1.0
+
+        # RL-M11: priors=:uniform accepted and identical to priors=nothing
+        m_unif = estimate_ri_logit(choices, menu, env_id;
+                                   state_id=state_id, priors=:uniform,
+                                   base_payoff=base_payoff)
+        @test coef(m_unif) ≈ coef(m) atol=1e-10
 
         # Sandwich / robust covariance
         m_sw = estimate_ri_logit(choices, menu, env_id;
@@ -285,13 +293,17 @@ using LinearAlgebra, Statistics, Random, Distributions, StatsAPI, ForwardDiff, T
         @test size(vcov(m1)) == (1, 1)
         @test abs(m1.omega - omega0) <= 2.0 * stderror(m1)[1]
 
-        # Single-environment 2-arg call
+        # Single-environment 2-arg call (RL-H10: M == 1 nested Wilks LR >= 0, NEVER negative!)
         bp1 = base_payoff[:, :, 1:1]
         idx1 = findall(==(1), env_id)
         if length(idx1) >= 20
             m_s1 = estimate_ri_logit(choices[idx1], bp1; state_id=state_id[idx1])
             @test m_s1 isa RILogitModel{Float64}
             @test dof(m_s1) == 1
+            @test m_s1.lr_vs_mnl >= 0.0
+            @test m_s1.lr_vs_mnl ≈ max(2.0 * (m_s1.loglik_mnl - m_s1.loglik), 0.0) atol=1e-8
+            @test 0.0 <= m_s1.lr_pval <= 1.0
+            @test occursin("LR vs MNL (nested)", sprint(show, m_s1))
         end
         @test_throws ArgumentError estimate_ri_logit(choices, base_payoff)
     end

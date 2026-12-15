@@ -511,5 +511,33 @@ end
         @test_logs (:warn, r"(?i)weak") estimate_structural_dfm(X, q; r=2, p=1, H=6,
             standardize=false, identification=:proxy, instrument=z_noise,
             normalize=("y1", 1.0), varnames=names)
+
+        # MV4-H4: proxy normalize=(i, val) holds in requested units=:raw when standardize=true
+        X_sc = 10.0 .* X
+        sdfm_px_raw = estimate_structural_dfm(X_sc, q; r=2, p=1, H=6, standardize=true,
+            units=:raw, identification=:proxy, instrument=z, normalize=("y1", 1.0), varnames=names)
+        @test irf(sdfm_px_raw, 4).values[1, 1, 1] ≈ 1.0 atol=1e-10
+    end
+
+    @testset "MV4-C4 & MV5-H06: FGLR long-run bootstrap dispatch & stationary_only enforcement" begin
+        rng = Xoshiro(40406)
+        T_obs, N, q = 220, 12, 2
+        Φ = [0.5 0.0; 0.1 0.4]
+        Λ = 0.4 .* randn(rng, N, q)
+        Λ[1:2, :] .= [1.0 0.3; 0.4 1.0]
+        X = dgp_dynamic_factors(rng; A=Φ, Lambda=Λ, N=N, T=T_obs, idio_sd=0.15).X
+        names = ["y$i" for i in 1:N]
+
+        sdfm_lr = estimate_structural_dfm(X, q; r=2, method=:fglr, identification=:long_run,
+            target_vars=["y1", "y2"], varnames=names, p=1, H=10, standardize=false)
+        ir_lr = irf(sdfm_lr, 10; ci_method=:bootstrap, n_boot=30, rng=Xoshiro(404))
+        @test ir_lr.ci_type === :bootstrap
+        # Under :long_run, impact [1, 1, 2] is NOT constrained to 0 (unlike Cholesky!)
+        @test std(ir_lr._draws[:, 1, 1, 2]) > 1e-4
+
+        # MV5-H06: stationary_only=true enforces companion eigenvalue modulus < 1
+        ir_stat = irf(sdfm_lr, 8; ci_method=:bootstrap, n_boot=15, stationary_only=true, rng=Xoshiro(405))
+        @test ir_stat.ci_type === :bootstrap
+        @test all(isfinite, ir_stat.values) && all(isfinite, ir_stat._draws)
     end
 end

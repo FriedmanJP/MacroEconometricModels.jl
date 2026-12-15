@@ -253,7 +253,40 @@ function _cf_normalize_conditions(conditions, varnames::Vector{String}, h::Int,
     end
     # Deterministic order (horizon, then variable) so R is reproducible across runs
     sort!(resolved; by=c -> (c.horizon, c.variable::Int))
-    return resolved
+
+    # Reject conflicting hard constraints on the same (variable, horizon) and deduplicate exact repeats
+    cleaned = ForecastCondition{T}[]
+    for c in resolved
+        if !isempty(cleaned)
+            prev = cleaned[end]
+            if prev.horizon == c.horizon && prev.variable == c.variable &&
+               prev.sd == zero(T) && c.sd == zero(T)
+                tol_val = max(T(1e-12), sqrt(eps(T))) * max(one(T), abs(prev.value), abs(c.value))
+                if abs(prev.value - c.value) > tol_val
+                    vname = varnames[c.variable::Int]
+                    throw(ArgumentError(
+                        "Conflicting hard conditions on variable '$vname' at horizon $(c.horizon): " *
+                        "$(prev.value) vs $(c.value)"))
+                end
+                continue  # identical duplicate hard condition
+            end
+        end
+        push!(cleaned, c)
+    end
+    return cleaned
+end
+
+"""Validate optional orthogonal rotation matrix `Q` for conditional forecasting."""
+function _cf_validate_Q(Q::Union{Nothing,AbstractMatrix}, n::Int, ::Type{T}) where {T<:AbstractFloat}
+    Q === nothing && return Matrix{T}(I, n, n), :cholesky
+    Qm = Matrix{T}(Q)
+    size(Qm) == (n, n) || throw(ArgumentError("Q must be $n×$n, got $(size(Qm))"))
+    all(isfinite, Qm) || throw(ArgumentError("Q must contain only finite entries"))
+    orth_err = norm(Qm' * Qm - Matrix{T}(I, n, n))
+    tol = max(T(1e-8), sqrt(eps(T)) * T(n))
+    orth_err <= tol || throw(ArgumentError(
+        "Q must be orthogonal (‖Q'Q - I‖_F = $orth_err > $tol)"))
+    return Qm, :custom
 end
 
 """
@@ -344,30 +377,124 @@ function _cf_build_R(conds::Vector{ForecastCondition{T}}, Psi::Array{T,3},
     return R, r, om
 end
 
+"""SVD solver for pure hard conditions `R ε = r`: returns `(mu, V2, loglik)` and throws on inconsistency."""
+function _cf_svd_hard(R::Matrix{T}, r::Vector{T}) where {T<:AbstractFloat}
+    m, K = size(R)
+    F = svd(R; full=true)
+    s_max = isempty(F.S) ? zero(T) : F.S[1]
+    tol_rank = max(T(m), T(K)) * eps(T) * max(s_max, one(T))
+    q = count(>(tol_rank), F.S)
+
+    u_rhs = F.U' * r
+    if q < m
+        res_perp = norm(@view u_rhs[(q + 1):m])
+        tol_cons = max(T(1e-8), sqrt(eps(T)) * T(m)) * max(one(T), norm(r))
+        res_perp <= tol_cons || throw(ArgumentError(
+            "Inconsistent or conflicting hard forecast conditions: R ε = r has no solution " *
+            "(residual norm = $res_perp)"))
+    end
+
+    if q == 0
+        return zeros(T, K), Matrix{T}(I, K, K), zero(T)
+    end
+    s1 = @view F.S[1:q]
+    V1 = @view F.V[:, 1:q]
+    V2 = Matrix{T}(@view F.V[:, (q + 1):K])
+    y1 = (@view u_rhs[1:q]) ./ s1
+    mu = V1 * y1
+    logdet_rr = T(2) * sum(log, s1)
+    quad = dot(y1, y1)
+    loglik = -T(0.5) * (T(q) * log(T(2π)) + logdet_rr + quad)
+    return mu, V2, loglik
+end
+
+"""SVD solver for pure soft conditions `R ε = r + η`, `η ~ N(0, diag(om))` (`om > 0`): returns `(mu, sqrtV, loglik)`."""
+function _cf_svd_soft(R::Matrix{T}, r::Vector{T}, om::Vector{T}) where {T<:AbstractFloat}
+    m, K = size(R)
+    inv_sd = one(T) ./ sqrt.(om)
+    R_tilde = inv_sd .* R
+    r_tilde = inv_sd .* r
+
+    F = svd(R_tilde; full=true)
+    p = length(F.S)  # min(m, K)
+    u_rhs = F.U' * r_tilde
+
+    # μ = V_p * diag(s / (s² + 1)) * (U_p' r̃)
+    s_sq_p1 = F.S .^ 2 .+ one(T)
+    coeff = (F.S ./ s_sq_p1) .* (@view u_rhs[1:p])
+    mu = p > 0 ? (@view(F.V[:, 1:p]) * coeff) : zeros(T, K)
+
+    # Σ_ε^{1/2} = V * diag(1/√(s² + 1), 1, …, 1) * V'
+    d_sqrt = ones(T, K)
+    @inbounds for j in 1:p
+        d_sqrt[j] = one(T) / sqrt(s_sq_p1[j])
+    end
+    sqrtV = F.V * (d_sqrt .* F.Vt)
+
+    # Marginal log-likelihood log N(r; 0, R R' + Ω)
+    logdet_M = sum(log, om) + sum(log, s_sq_p1)
+    quad = zero(T)
+    @inbounds for j in 1:p
+        quad += (u_rhs[j]^2) / s_sq_p1[j]
+    end
+    @inbounds for j in (p + 1):m
+        quad += u_rhs[j]^2
+    end
+    loglik = -T(0.5) * (T(m) * log(T(2π)) + logdet_M + quad)
+    return mu, sqrtV, loglik
+end
+
+"""
+    _cf_shock_distribution_ll(R, r, om) -> (mu, sqrtV, loglik)
+
+SVD-based Waggoner-Zha conditional shock distribution `ε ~ N(μ, V)` and exact marginal
+log-likelihood `log N(r; 0, RR' + Ω)` without forming `R R'`.
+
+Handles pure hard (`om == 0`), pure soft (`om > 0`), and mixed hard/soft conditions,
+throwing `ArgumentError` if hard constraints are mutually inconsistent.
+"""
+function _cf_shock_distribution_ll(R::Matrix{T}, r::Vector{T},
+                                   om::Vector{T}) where {T<:AbstractFloat}
+    K = size(R, 2)
+    hard_idx = findall(iszero, om)
+    soft_idx = findall(>(zero(T)), om)
+
+    if isempty(soft_idx)
+        mu, V2, loglik = _cf_svd_hard(R, r)
+        sqrtV = isempty(V2) ? zeros(T, K, K) : V2 * V2'
+        return mu, sqrtV, loglik
+    elseif isempty(hard_idx)
+        return _cf_svd_soft(R, r, om)
+    else
+        # Exact two-step conditioning: hard subspace first, then soft within null(R_hard)
+        mu_H, V2, ll_H = _cf_svd_hard(R[hard_idx, :], r[hard_idx])
+        R_S = R[soft_idx, :]
+        r_S = r[soft_idx] - R_S * mu_H
+        om_S = om[soft_idx]
+        d = size(V2, 2)
+        if d == 0
+            quad_S = sum((r_S[i]^2) / om_S[i] for i in eachindex(om_S))
+            ll_S = -T(0.5) * (T(length(om_S)) * log(T(2π)) + sum(log, om_S) + quad_S)
+            return mu_H, zeros(T, K, K), ll_H + ll_S
+        end
+        R_S_bar = R_S * V2
+        mu_eta, sqrtV_eta, ll_S = _cf_svd_soft(R_S_bar, r_S, om_S)
+        mu = mu_H + V2 * mu_eta
+        sqrtV = V2 * sqrtV_eta * V2'
+        return mu, sqrtV, ll_H + ll_S
+    end
+end
+
 """
     _cf_shock_distribution(R, r, om) -> (mu, sqrtV)
 
-Waggoner-Zha conditional shock distribution `ε ~ N(μ, V)` with
-
-    μ = R'(RR' + Ω)⁻¹ r,        V = I − R'(RR' + Ω)⁻¹ R.
-
-With hard conditions (`Ω = 0`) `V` is the orthogonal projector onto `null(R)`. The
-symmetric PSD square root is taken by eigendecomposition with negative eigenvalues
-clipped, which handles the rank-deficient hard case and the full-rank soft case
-identically. `robust_inv` guards the (possibly ill-conditioned) `RR' + Ω` inverse.
+SVD-based Waggoner-Zha conditional shock distribution `ε ~ N(μ, V)` with
+`μ = R'(RR' + Ω)⁻¹ r` and `V = I − R'(RR' + Ω)⁻¹ R` computed via SVD of `R`
+(no `RR'` condition-number squaring).
 """
 function _cf_shock_distribution(R::Matrix{T}, r::Vector{T},
                                 om::Vector{T}) where {T<:AbstractFloat}
-    M = R * R'
-    @inbounds for i in eachindex(om)
-        M[i, i] += om[i]
-    end
-    Minv = robust_inv(Symmetric(M))
-    mu = R' * (Minv * r)
-    V = Symmetric(-R' * Minv * R + I)
-    E = eigen(V)
-    lam = max.(E.values, zero(T))
-    sqrtV = E.vectors * Diagonal(sqrt.(lam)) * E.vectors'
+    mu, sqrtV, _ = _cf_shock_distribution_ll(R, r, om)
     return mu, sqrtV
 end
 
@@ -437,7 +564,7 @@ from the implied conditional distribution
 ```
 
 the minimum-norm mean plus randomness in the null space of the restrictions. The point
-forecast uses the conditional mean; the bands come from `reps` draws.
+forecast uses the conditional mean; the bands come from `n_sim` draws.
 
 !!! note "Identification and conditional forecasts"
     For conditions on **observable paths**, the conditional forecast is *invariant* to the
@@ -486,10 +613,7 @@ function conditional_forecast(model::VARModel{T}, conditions, h::Int;
     varnames = model.varnames
     conds = _cf_normalize_conditions(conditions, varnames, h, T)
 
-    Qm = Q === nothing ? Matrix{T}(I, n, n) : Matrix{T}(Q)
-    size(Qm) == (n, n) || throw(ArgumentError(
-        "Q must be $n×$n, got $(size(Qm))"))
-    ident = Q === nothing ? :cholesky : :custom
+    Qm, ident = _cf_validate_Q(Q, n, T)
 
     P = safe_cholesky(model.Sigma) * Qm
     A = extract_ar_coefficients(model.B, n, p)
@@ -530,11 +654,11 @@ end
 """
     conditional_forecast(post::BVARPosterior, conditions, h; kwargs...) -> ConditionalForecast
 
-Waggoner-Zha conditional forecast integrating over the BVAR posterior. Each posterior
-draw supplies its own coefficients, structural impact matrix, unconditional path and
-restriction system, and contributes one conditional shock draw — so the bands reflect
-both parameter and shock uncertainty, unlike the `VARModel` method which conditions on
-the point estimate.
+Waggoner-Zha conditional forecast integrating over the BVAR posterior. Each stationary
+posterior draw supplies its own coefficients, structural impact matrix, unconditional path,
+restriction system, conditional shock draw, and exact Gaussian condition likelihood weight
+`p(C | Y, θ^{(s)}) = N(r_s; 0, R_s R_s' + Ω)` (Waggoner & Zha 1999, §III), so posterior
+summaries and credible bands target the joint conditional distribution `p(θ, y_f | Y, C)`.
 
 Non-stationary posterior draws are skipped (as in `forecast(::BVARPosterior, h)`).
 
@@ -565,9 +689,7 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
     varnames = post.varnames
     conds = _cf_normalize_conditions(conditions, varnames, h, T)
 
-    Qm = Q === nothing ? Matrix{T}(I, n, n) : Matrix{T}(Q)
-    size(Qm) == (n, n) || throw(ArgumentError("Q must be $n×$n, got $(size(Qm))"))
-    ident = Q === nothing ? :cholesky : :custom
+    Qm, ident = _cf_validate_Q(Q, n, T)
 
     n_use = n_draws === nothing ? post.n_draws : min(n_draws, post.n_draws)
     history0 = Matrix{T}(post.data[(end-p+1):end, :])
@@ -575,7 +697,9 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
     sim_all = Array{T,3}(undef, n_use, h, n)
     uncond_all = Array{T,3}(undef, n_use, h, n)
     shock_all = Array{T,3}(undef, n_use, h, n)
+    logw_all = fill(T(-Inf), n_use)
     valid_flags = fill(false, n_use)
+    err_slots = Vector{Union{Nothing,Exception}}(nothing, n_use)
 
     seeds = rand(rng, UInt64, n_use)
     nw = _should_thread() ? max(1, min(n_use, Threads.nthreads())) : 1
@@ -601,37 +725,65 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
         uncond = _cf_uncond_path(intercept, A, history0, h)
         Psi = _cf_structural_ma(A, safe_cholesky(Sigma_s) * Qm, h)
         R, r, om = _cf_build_R(conds, Psi, uncond, h, n)
-        mu, sqrtV = _cf_shock_distribution(R, r, om)
+        mu, sqrtV, ll = try
+            _cf_shock_distribution_ll(R, r, om)
+        catch e
+            err_slots[s] = e
+            return nothing
+        end
 
         eps_draw = mu .+ sqrtV * randn(local_rng, T, length(mu))
         sim_all[s, :, :] = _cf_path(uncond, Psi, _cf_reshape_shocks(eps_draw, h, n), h)
         uncond_all[s, :, :] = uncond
         shock_all[s, :, :] = _cf_reshape_shocks(mu, h, n)
+        logw_all[s] = ll
         valid_flags[s] = true
     end
+
+    first_err = findfirst(!isnothing, err_slots)
+    first_err !== nothing && throw(err_slots[first_err])
 
     valid_idx = findall(valid_flags)
     valid = length(valid_idx)
     valid == 0 && throw(ConvergenceError("All posterior draws are non-stationary"))
     valid < n_use ÷ 2 && @warn "$(n_use - valid)/$n_use posterior draws non-stationary, skipped"
 
-    uncond_acc = zeros(T, h, n)
-    shock_acc = zeros(T, h, n)
-    @inbounds for s in valid_idx
-        @views uncond_acc .+= uncond_all[s, :, :]
-        @views shock_acc .+= shock_all[s, :, :]
+    # Waggoner & Zha (1999) conditional likelihood importance weights p(C | Y, θ^{(s)})
+    lw = logw_all[valid_idx]
+    lw_max = maximum(lw)
+    weights = if isfinite(lw_max)
+        w_raw = exp.(lw .- lw_max)
+        w_sum = sum(w_raw)
+        (isfinite(w_sum) && w_sum > zero(T)) ? (w_raw ./ w_sum) : fill(one(T) / T(valid), valid)
+    else
+        fill(one(T) / T(valid), valid)
     end
 
     sim = sim_all[valid_idx, :, :]
+    uncond_sub = uncond_all[valid_idx, :, :]
+    shock_sub = shock_all[valid_idx, :, :]
+
     point = Matrix{T}(undef, h, n)
+    lo = Matrix{T}(undef, h, n)
+    hi = Matrix{T}(undef, h, n)
+    uncond_pt = Matrix{T}(undef, h, n)
+    shock_pt = Matrix{T}(undef, h, n)
+    alpha = (one(T) - T(conf_level)) / T(2)
     @inbounds for v in 1:n, s in 1:h
         col = @view sim[:, s, v]
-        point[s, v] = est_central == :median ? median(col) : mean(col)
+        point[s, v] = est_central == :median ? _weighted_quantile(col, weights, T(0.5)) : sum(weights .* col)
+        lo[s, v] = _weighted_quantile(col, weights, alpha)
+        hi[s, v] = _weighted_quantile(col, weights, one(T) - alpha)
+
+        ucol = @view uncond_sub[:, s, v]
+        uncond_pt[s, v] = est_central == :median ? median(ucol) : mean(ucol)
+
+        scol = @view shock_sub[:, s, v]
+        shock_pt[s, v] = est_central == :median ? _weighted_quantile(scol, weights, T(0.5)) : sum(weights .* scol)
     end
-    lo, hi = _cf_bands(sim, conf_level)
 
     result = ConditionalForecast{T}(point, lo, hi, h, T(conf_level), varnames, conds,
-                                    uncond_acc ./ valid, shock_acc ./ valid, ident, valid)
+                                    uncond_pt, shock_pt, ident, valid)
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("n_draws" => valid, "conf_level" => Float64(conf_level))))
 end

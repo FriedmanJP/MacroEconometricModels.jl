@@ -105,15 +105,16 @@ Per-observation Keweloh moments.
 
 `data.Z` is the Cholesky-whitened residual matrix (T_eff × n); shocks are `Z Q(θ)`.
 """
-function _keweloh_moment_matrix(theta::AbstractVector{T}, data) where {T<:AbstractFloat}
+function _keweloh_moment_matrix(theta::AbstractVector{Tθ}, data) where {Tθ<:Real}
     Z = data.Z
     n = data.n
     kind = data.moments
+    Tacc = float(promote_type(Tθ, eltype(Z)))
     Q = _givens_to_orthogonal(theta, n)
     ε = Z * Q
     Tobs = size(ε, 1)
     q = _keweloh_n_moments(n, kind)
-    M = Matrix{T}(undef, Tobs, q)
+    M = Matrix{Tacc}(undef, Tobs, q)
     col = 1
     if kind === :coskewness || kind === :both
         for i in 1:n, j in 1:n
@@ -134,7 +135,7 @@ function _keweloh_moment_matrix(theta::AbstractVector{T}, data) where {T<:Abstra
         end
         for i in 1:(n - 1), j in (i + 1):n
             @inbounds for t in 1:Tobs
-                M[t, col] = ε[t, i]^2 * ε[t, j]^2 - one(T)
+                M[t, col] = ε[t, i]^2 * ε[t, j]^2 - one(Tacc)
             end
             col += 1
         end
@@ -225,19 +226,37 @@ function identify_gmm_moments(model::VARModel{T};
     Q = _givens_to_orthogonal(theta, n)
     B0 = L * Q
     shocks = Z * Q
+    col_signs = ones(T, n)
     for j in 1:n
         if B0[j, j] < 0
             B0[:, j] .*= -one(T)
             Q[:, j] .*= -one(T)
             shocks[:, j] .*= -one(T)
+            col_signs[j] = -one(T)
         end
     end
+    D_s = Diagonal(col_signs)
 
-    se_B0, _ = _delta_B0_se(theta, best.vcov, ϑ -> L * _givens_to_orthogonal(ϑ, n), n)
+    n_L = n * (n + 1) ÷ 2
+    vcov_out, se_B0 = try
+        p_L, V_joint = _twostep_gmm_joint_vcov(
+            theta, best.W,
+            (ϑ, Zp) -> _keweloh_moment_matrix(ϑ, (Z=Zp, n=n, moments=moments)),
+            model.U, L, n; hac=hac, bandwidth=bandwidth, row_offset=0)
+        se_j, _ = _delta_B0_se(vcat(theta, p_L), V_joint, z -> begin
+            Lp = _unpack_lower(view(z, (n_angles + 1):(n_angles + n_L)), n)
+            Qp = _givens_to_orthogonal(view(z, 1:n_angles), n) * D_s
+            Lp * Qp
+        end, n)
+        (V_joint, se_j)
+    catch
+        se_fb, _ = _delta_B0_se(theta, best.vcov, ϑ -> L * _givens_to_orthogonal(ϑ, n) * D_s, n)
+        (Matrix{T}(best.vcov), se_fb)
+    end
 
     varnames = copy(model.varnames)
     shock_names = ["Shock $j" for j in 1:n]
-    NonGaussianGMMResult{T}(B0, Q, theta, Matrix{T}(best.vcov), se_B0,
+    NonGaussianGMMResult{T}(B0, Q, theta, vcov_out, se_B0,
                             T(best.J_stat), T(best.J_pvalue), moments, weighting,
                             shocks, varnames, shock_names)
 end

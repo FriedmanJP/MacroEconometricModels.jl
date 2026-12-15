@@ -199,10 +199,11 @@ end
 
 """Compute lag-window smoothed Hermitian spectral density at a single interior frequency `freq`."""
 function _fsel_spectral_at_frequency(X_proc::Matrix{Float64}, M::Int,
-                                     kernel::Symbol, freq::Float64)
+                                     kernel::Symbol, freq::Float64;
+                                     demean::Bool=true)
     T_obs, N = size(X_proc)
     M_eff = min(M, T_obs - 1)
-    Xc = X_proc .- mean(X_proc; dims=1)
+    Xc = demean ? (X_proc .- mean(X_proc; dims=1)) : X_proc
     S = zeros(ComplexF64, N, N)
     Gamma0 = (Xc' * Xc) / Float64(T_obs)
     S .+= Gamma0
@@ -220,35 +221,45 @@ function _fsel_spectral_at_frequency(X_proc::Matrix{Float64}, M::Int,
     Matrix{ComplexF64}(Hermitian(S))
 end
 
-"""Compute descending real eigenvalues across disjoint frequency blocks in `(0, pi)`."""
+"""Compute descending real eigenvalues across interior frequency block(s) in `(0, pi)`."""
 function _fsel_block_eigenvalues(X_proc::Matrix{Float64}, M::Int,
                                  n_blocks::Union{Int,Nothing},
                                  kernel::Symbol,
-                                 freq::Union{Real,Nothing})
-    validate_option(kernel, "kernel", (:bartlett, :parzen, :tukey_hanning))
+                                 freq::Union{Real,Nothing};
+                                 demean::Bool=true)
+    validate_option(kernel, "kernel", (:bartlett, :parzen, :tukey_hanning, :tukey))
+    kernel_use = kernel === :tukey ? :tukey_hanning : kernel
     T_obs, N = size(X_proc)
     if freq !== nothing
         omega = Float64(freq)
         (0.0 < omega < Float64(pi)) ||
             throw(ArgumentError("freq must lie strictly in (0, pi), got $omega"))
-        S_omega = _fsel_spectral_at_frequency(X_proc, M, kernel, omega)
+        S_omega = _fsel_spectral_at_frequency(X_proc, M, kernel_use, omega; demean=demean)
         ev = eigvals(Hermitian(S_omega))
         return [sort(real.(ev); rev=true)]
     end
 
-    # Reuse lag-window spectral estimator from src/factor/generalized.jl
-    _, spectral_all = _estimate_spectral_density_lagwindow(X_proc, M, kernel)
+    # Default (n_blocks === nothing): evaluate at single interior frequency omega = pi/2
+    # so the smoothed Hermitian spectral matrix has exact complex GUE (beta=2) TW_2 edge law
+    # matching the single-draw Onatski (2009) Table I critical values without median compression.
+    if n_blocks === nothing
+        S_mid = _fsel_spectral_at_frequency(X_proc, M, kernel_use, Float64(pi / 2); demean=demean)
+        ev = eigvals(Hermitian(S_mid))
+        return [sort(real.(ev); rev=true)]
+    end
+
+    # Reuse lag-window spectral estimator from src/factor/generalized.jl for explicit multi-block requests
+    _, spectral_all = _estimate_spectral_density_lagwindow(X_proc, M, kernel_use)
     # Strictly interior frequencies 2:M lie in (0, pi)
     n_interior = M - 1
     n_interior >= 1 || throw(ArgumentError("Need at least 1 interior frequency in (0, pi); increase bandwidth >= 2"))
 
-    if n_blocks === nothing
-        block_spectra = spectral_all[:, :, 2:M]
-        evals_mat, _ = _spectral_eigendecomposition(block_spectra)
-        return [Vector{Float64}(@view evals_mat[:, b]) for b in 1:n_interior]
-    end
-
     n_blocks >= 1 || throw(ArgumentError("n_blocks must be >= 1, got $n_blocks"))
+    if n_blocks == 1
+        S_mid = _fsel_spectral_at_frequency(X_proc, M, kernel_use, Float64(pi / 2); demean=demean)
+        ev = eigvals(Hermitian(S_mid))
+        return [sort(real.(ev); rev=true)]
+    end
     B = min(n_blocks, n_interior)
     block_spectra = Array{ComplexF64}(undef, N, N, B)
     # Partition 2:M into B disjoint contiguous blocks and average Hermitian spectra per block
@@ -324,41 +335,86 @@ function _fsel_gue_fallback_draws(w::Int, n_sim::Int, rng::AbstractRNG)
     draws
 end
 
-"""Compute TW_2 ratio critical values `[cv_10, cv_05, cv_01]` and p-value."""
+"""Invert the single-draw TW_2 ratio CDF at probability `u ∈ (0, 1)`."""
+function _fsel_tw2_quantile(u::Float64, w::Int; draws::Union{Nothing,Vector{Float64}}=nothing)
+    u_c = clamp(u, 1e-9, 1.0 - 1e-9)
+    if draws !== nothing
+        return quantile(draws, u_c; sorted=true)
+    end
+    qrow = @view _FSEL_TW2_QTABLE[w, :]
+    pgrid = _FSEL_TW2_PGRID
+    if u_c <= pgrid[1]
+        return qrow[1] * (u_c / pgrid[1])
+    elseif u_c >= pgrid[end]
+        return qrow[end] * ((1.0 - pgrid[end]) / (1.0 - u_c))
+    else
+        idx = clamp(searchsortedlast(pgrid, u_c), 1, length(pgrid) - 1)
+        frac = (u_c - pgrid[idx]) / (pgrid[idx + 1] - pgrid[idx])
+        return qrow[idx] + frac * (qrow[idx + 1] - qrow[idx])
+    end
+end
+
+"""Compute TW_2 ratio critical values `[cv_10, cv_05, cv_01]` and p-value (calibrated for median of `n_blocks`)."""
 function _fsel_tw2_crit_and_pvalue(stat::Float64, w::Int;
+                                   n_blocks::Int=1,
                                    n_sim::Int=5000,
                                    rng::AbstractRNG=Random.default_rng(),
                                    seed::Union{Integer,Nothing}=nothing)
-    if 1 <= w <= size(_FSEL_TW2_QTABLE, 1)
+    in_table = 1 <= w <= size(_FSEL_TW2_QTABLE, 1)
+    draws = if in_table
+        nothing
+    else
+        eff_seed = (seed === nothing && rng === Random.default_rng()) ? 200909 : seed
+        rng_eff = _resolve_repro_rng(rng, eff_seed)
+        _fsel_gue_fallback_draws(w, n_sim, rng_eff)
+    end
+
+    pval_single = if in_table
         qrow = @view _FSEL_TW2_QTABLE[w, :]
         pgrid = _FSEL_TW2_PGRID
-        crit_vals = Float64[qrow[19], qrow[22], qrow[26]]
-        pval = if stat <= 0.0
+        if stat <= 0.0
             1.0
         elseif stat < qrow[1]
             1.0 - pgrid[1] * (stat / qrow[1])
         elseif stat >= qrow[end]
-            # Pareto upper tail decay for Cauchy-type eigenvalue-gap ratios
             (1.0 - pgrid[end]) * (qrow[end] / stat)
         else
             idx = clamp(searchsortedlast(qrow, stat), 1, length(qrow) - 1)
             frac = (stat - qrow[idx]) / (qrow[idx + 1] - qrow[idx])
             1.0 - (pgrid[idx] + frac * (pgrid[idx + 1] - pgrid[idx]))
         end
-        return clamp(pval, 0.0, 1.0), crit_vals
+    else
+        n_above = length(draws) - searchsortedlast(draws, stat)
+        Float64(n_above) / Float64(n_sim)
+    end
+    pval_single = clamp(pval_single, 0.0, 1.0)
+
+    if n_blocks <= 1
+        crit_vals = if in_table
+            qrow = @view _FSEL_TW2_QTABLE[w, :]
+            Float64[qrow[19], qrow[22], qrow[26]]
+        else
+            Float64[
+                quantile(draws, 0.90; sorted=true),
+                quantile(draws, 0.95; sorted=true),
+                quantile(draws, 0.99; sorted=true),
+            ]
+        end
+        return pval_single, crit_vals
     end
 
-    # Deterministic GUE tridiagonal fallback for w > 15
-    eff_seed = (seed === nothing && rng === Random.default_rng()) ? 200909 : seed
-    rng_eff = _resolve_repro_rng(rng, eff_seed)
-    draws = _fsel_gue_fallback_draws(w, n_sim, rng_eff)
+    # Calibrate median of n_blocks draws via exact Beta((B+1)/2, (B+1)/2) order-statistic law
+    a_med = 0.5 * (n_blocks + 1)
+    d_med = Beta(a_med, a_med)
+    u_10 = quantile(d_med, 0.90)
+    u_05 = quantile(d_med, 0.95)
+    u_01 = quantile(d_med, 0.99)
     crit_vals = Float64[
-        quantile(draws, 0.90; sorted=true),
-        quantile(draws, 0.95; sorted=true),
-        quantile(draws, 0.99; sorted=true)
+        _fsel_tw2_quantile(u_10, w; draws=draws),
+        _fsel_tw2_quantile(u_05, w; draws=draws),
+        _fsel_tw2_quantile(u_01, w; draws=draws),
     ]
-    n_above = length(draws) - searchsortedlast(draws, stat)
-    pval = clamp(Float64(n_above) / Float64(n_sim), 0.0, 1.0)
+    pval = clamp(1.0 - cdf(d_med, 1.0 - pval_single), 0.0, 1.0)
     pval, crit_vals
 end
 
@@ -378,7 +434,7 @@ function _fsel_onatski_q_from_evals(::Type{T},
     end
     stat = median(r_blocks)
     w = k1 - k0
-    pval, crit = _fsel_tw2_crit_and_pvalue(stat, w; n_sim=n_sim, rng=rng, seed=seed)
+    pval, crit = _fsel_tw2_crit_and_pvalue(stat, w; n_blocks=n_blocks, n_sim=n_sim, rng=rng, seed=seed)
     alpha_levels = T[T(0.10), T(0.05), T(0.01)]
     crit_T = T.(crit)
     rejected_05 = stat > crit[2]
@@ -468,7 +524,7 @@ function test_onatski_q(X::AbstractMatrix{T}, k0::Int, k1::Int;
     end
 
     X_proc = _fsel_preprocess(X, demean, standardize)
-    block_evals = _fsel_block_eigenvalues(X_proc, M, n_blocks, kernel, freq)
+    block_evals = _fsel_block_eigenvalues(X_proc, M, n_blocks, kernel, freq; demean=demean)
     _fsel_onatski_q_from_evals(T, block_evals, k0, k1, T_obs, N, M;
                                n_sim=n_sim, rng=rng, seed=seed)
 end
@@ -538,7 +594,7 @@ function _onatski_q_select(X::AbstractMatrix{T};
     end
 
     X_proc = _fsel_preprocess(X, demean, standardize)
-    block_evals = _fsel_block_eigenvalues(X_proc, M, n_blocks, kernel, freq)
+    block_evals = _fsel_block_eigenvalues(X_proc, M, n_blocks, kernel, freq; demean=demean)
 
     tests = OnatskiQTestResult{T}[]
     sizehint!(tests, k_max)

@@ -123,6 +123,7 @@ end
 Compute IRFs directly from a [`SVECResult`](@ref).
 """
 function irf(svec::SVECResult, horizon::Int; kwargs...)
+    _vecm_reject_svec_ci(kwargs, :svec)
     snames = get(kwargs, :shock_names, svec.shock_names)
     other_kw = _filter_shock_names(kwargs)
     return irf(
@@ -193,8 +194,37 @@ function _grr_eigen(Saa::AbstractMatrix{T}, Sab::AbstractMatrix{T},
     (vals, vecs)
 end
 
-# Phillips normalization: first r rows form the identity (matches estimate_vecm).
-_phillips_normalize(B::AbstractMatrix{T}, r::Int) where {T} = B * robust_inv(Matrix{T}(B[1:r, :]))
+# Generalized Phillips normalization: sets rows 1:r to I_r when B[1:r, :] is
+# nonsingular; otherwise pivots via column-pivoted QR on the endogenous rows
+# 1:n_endog to select r linearly independent rows (so restrictions excluding
+# variable 1 never zero out β).
+function _phillips_normalize(B::AbstractMatrix{T}, r::Int;
+                             n_endog::Int=size(B, 1)) where {T<:AbstractFloat}
+    Bm = Matrix{T}(B)
+    r == 0 && return Bm
+    ne = min(n_endog, size(Bm, 1))
+    B_endog = @view Bm[1:ne, :]
+    scale = norm(B_endog)
+    scale <= eps(T) && return Bm
+
+    if ne >= r
+        B1 = Matrix{T}(Bm[1:r, :])
+        sv1 = svdvals(B1)
+        if !isempty(sv1) && sv1[end] > T(1e-8) * max(sv1[1], scale)
+            return Bm / B1
+        end
+        # Pivoted QR on B_endog' selects r maximally independent rows among 1:ne
+        F = qr(Matrix{T}(B_endog'), ColumnNorm())
+        piv = sort(F.p[1:r])
+        Bpiv = Matrix{T}(Bm[piv, :])
+        svp = svdvals(Bpiv)
+        if !isempty(svp) && svp[end] > T(1e-10) * max(svp[1], scale)
+            return Bm / Bpiv
+        end
+    end
+    # Rank-deficient fallback: keep orthonormal column basis instead of zeroing out
+    return Matrix{T}(Matrix(qr(Bm).Q)[:, 1:min(r, size(Bm, 2))])
+end
 
 # LR statistic  T Σ_{i=1}^r ln[(1−λ*_i)/(1−λ_i)]  (paired descending; clamped ≥ 0).
 function _vecm_lr(lamstar::AbstractVector{T}, lam::AbstractVector{T}, r::Int, Teff::Int) where {T}
@@ -215,27 +245,39 @@ function _vecm_unrestricted_eigen(m::VECMModel{T}) where {T}
     (vals, vecs, mom)
 end
 
-# Restricted eigenvalues for α = Aψ (β free) via the CONDITIONAL (partial-system)
-# reduced-rank regression: the A_⊥ innovations A_⊥'R0 have no error-correction, so
-# condition the A-block A'R0 (and R1) on them and solve the reduced-rank problem in
-# the conditional moments. Closed-form and identical to the switching MLE.
-function _alpha_restricted_eigen(mom, A::AbstractMatrix{T}, r::Int) where {T}
+# Restricted eigenvalues and exact conditional MLE (β*, α_mle) for α = Aψ (β free)
+# via Johansen (1995, Theorem 8.2) partial-system reduced-rank regression.
+function _alpha_restricted_mle(mom, A::AbstractMatrix{T}, r::Int, n::Int) where {T}
     R0 = mom.R0; R1 = mom.R1; Teff = mom.T_eff
     Aperp = nullspace(Matrix{T}(A'))                       # n × (n-a)
     if size(Aperp, 2) == 0                                 # a = n: no restriction
         S10 = Matrix{T}(mom.S01')
-        vals, _ = _grr_eigen(mom.S11, S10, mom.S00)
-        return vals
+        vals, vecs = _grr_eigen(mom.S11, S10, mom.S00)
+        beta_star = _phillips_normalize(vecs[:, 1:r], r; n_endog=n)
+        alpha_mle = Matrix{T}(mom.S01 * beta_star *
+                              robust_inv(Matrix{T}(beta_star' * mom.S11 * beta_star)))
+        return vals, beta_star, alpha_mle
     end
     w = R0 * Aperp                                         # Teff × (n-a): A_⊥'R0
     Pw = w * (robust_inv(w'w) * w')
     R0a = (R0 * A) - Pw * (R0 * A)                         # Teff × a, conditioned
-    R1e = R1 - Pw * R1                                     # Teff × n, conditioned
+    R1e = R1 - Pw * R1                                     # Teff × n*, conditioned
     Skk = (R0a'R0a) / Teff
-    S1k = (R1e'R0a) / Teff                                 # n × a
+    S1k = (R1e'R0a) / Teff                                 # n* × a
     S11e = (R1e'R1e) / Teff
-    vals, _ = _grr_eigen(S11e, S1k, Skk)                   # |λ S11.w − S1k Skk⁻¹ Sk1|
-    vals
+    vals, vecs = _grr_eigen(S11e, S1k, Skk)                # |λ S11.w − S1k Skk⁻¹ Sk1|
+    beta_star = _phillips_normalize(vecs[:, 1:r], r; n_endog=n)
+    # Exact conditional MLE: (A'A)ψ = (S1k' β*)(β*' S11.w β*)⁻¹, α = Aψ
+    psi = robust_inv(Matrix{T}(A' * A)) * (S1k' * beta_star) *
+          robust_inv(Matrix{T}(beta_star' * S11e * beta_star))
+    alpha_mle = Matrix{T}(A * psi)
+    return vals, beta_star, alpha_mle
+end
+
+function _alpha_restricted_eigen(mom, A::AbstractMatrix{T}, r::Int) where {T}
+    n = size(A, 1)
+    vals, _, _ = _alpha_restricted_mle(mom, A, r, n)
+    return vals
 end
 
 # Resolve variable references (Int / String / Symbol, or vectors thereof) to indices.
@@ -255,88 +297,97 @@ function _vecm_varindices(m::VECMModel, vars)
     idx
 end
 
-# Rebuild a VECMModel with β fixed to `beta_r`; α, Γ, μ, Σ re-estimated by OLS.
-# If `alpha_basis` A is given, α is restricted to span(A) (projection) and the
-# short-run/deterministic block is refit holding α fixed.
-function _refit_vecm_beta(
+# Rebuild a VECMModel given exact restricted-MLE `(beta_star, alpha)` on Johansen
+# concentrated moments `mom`, preserving all 5 deterministic specifications (including
+# Case 2 restricted constant, Case 4 restricted trend, and Case 5 unrestricted trend).
+function _refit_vecm_from_params(
     m::VECMModel{T},
-    beta_r::AbstractMatrix{T};
-    alpha_basis::Union{Nothing,AbstractMatrix{T}}=nothing,
-    rho_r::Union{Nothing,AbstractVector{T}}=nothing,
+    mom,
+    beta_star::AbstractMatrix{T},
+    alpha_in::Union{Nothing,AbstractMatrix{T}}=nothing,
 ) where {T}
     n = nvars(m); r = m.rank; p = m.p
-    mom = _johansen_moments(m)
-    Y_lag = mom.Y_lag; dY_lags = mom.dY_lags; dY_eff = mom.dY_eff; T_eff = mom.T_eff
-    br = Matrix{T}(beta_r)
+    Y_lag_aug = mom.Y_lag_aug
+    dY_lags = mom.dY_lags
+    dY_eff = mom.dY_eff
+    T_eff = mom.T_eff
     case = mom.case
 
-    local alpha::Matrix{T}
+    bs = Matrix{T}(beta_star)
+    br = Matrix{T}(bs[1:n, :])
+    alpha = if alpha_in !== nothing
+        Matrix{T}(alpha_in)
+    else
+        Matrix{T}(mom.S01 * bs * robust_inv(Matrix{T}(bs' * mom.S11 * bs)))
+    end
+
+    ecm = Y_lag_aug * bs
+    target = dY_eff - ecm * alpha'
+
     local Gamma::Vector{Matrix{T}}
     local mu::Vector{T}
+    local trend_vec::Vector{T}
     local U::Matrix{T}
 
-    if case == 2
-        # Case 2: restricted constant
-        rho = if rho_r !== nothing
-            Vector{T}(rho_r)
-        else
-            zeros(T, r)
-        end
-        ecm = Y_lag * br + ones(T, T_eff) * rho'
-        beta_aug = [br; rho']
-        b_norm = beta_aug' * mom.S11 * beta_aug
-        alpha_raw = mom.S01 * beta_aug * robust_inv(Matrix{T}(b_norm))
-        if alpha_basis !== nothing
-            A = Matrix{T}(alpha_basis)
-            alpha = A * (robust_inv(A' * A) * (A' * alpha_raw))
-        else
-            alpha = Matrix{T}(alpha_raw)
-        end
-        mu = vec(alpha * rho)
-        target = dY_eff - ecm * alpha'
+    if case == 1
+        mu = zeros(T, n)
+        trend_vec = zeros(T, n)
         if size(dY_lags, 2) > 0
-            Bsr = robust_inv(dY_lags' * dY_lags) * (dY_lags' * target)
-            U = target - dY_lags * Bsr
+            B_sr = robust_inv(dY_lags' * dY_lags) * (dY_lags' * target)
+            U = target - dY_lags * B_sr
             Gamma = Matrix{T}[]
             col = 1
-            for _ in 1:(p-1)
-                push!(Gamma, Matrix{T}(Bsr[col:col+n-1, :]'))
+            for _ in 1:(p - 1)
+                push!(Gamma, Matrix{T}(B_sr[col:(col + n - 1), :]'))
                 col += n
             end
         else
             U = target
             Gamma = Matrix{T}[]
         end
-    else
-        ecm = Y_lag * br
-        has_const = case ∈ (2, 3, 4, 5)
-        has_trend = case ∈ (4, 5)
-
-        Xsr = dY_lags
-        if has_const
-            Xsr = size(Xsr, 2) > 0 ? hcat(Xsr, ones(T, T_eff)) : ones(T, T_eff, 1)
-        end
-        has_trend && (Xsr = hcat(Xsr, T.(1:T_eff)))
-
-        RHS = size(Xsr, 2) > 0 ? hcat(ecm, Xsr) : ecm
-        B_full = robust_inv(RHS' * RHS) * (RHS' * dY_eff)
-        alpha = Matrix{T}(B_full[1:r, :]')
-
-        if alpha_basis !== nothing
-            A = Matrix{T}(alpha_basis)
-            alpha = A * (robust_inv(A' * A) * (A' * alpha))
-            target = dY_eff - ecm * alpha'
-            if size(Xsr, 2) > 0
-                Bsr = robust_inv(Xsr' * Xsr) * (Xsr' * target)
-                U = target - Xsr * Bsr
-                Gamma, mu = _split_shortrun(Bsr, n, p, has_const)
-            else
-                U = target; Gamma = Matrix{T}[]; mu = zeros(T, n)
+    elseif case == 2
+        rho = size(bs, 1) > n ? vec(bs[n + 1, :]) : zeros(T, r)
+        mu = vec(alpha * rho)
+        trend_vec = zeros(T, n)
+        if size(dY_lags, 2) > 0
+            B_sr = robust_inv(dY_lags' * dY_lags) * (dY_lags' * target)
+            U = target - dY_lags * B_sr
+            Gamma = Matrix{T}[]
+            col = 1
+            for _ in 1:(p - 1)
+                push!(Gamma, Matrix{T}(B_sr[col:(col + n - 1), :]'))
+                col += n
             end
         else
-            U = dY_eff - RHS * B_full
-            Bsr = size(Xsr, 2) > 0 ? B_full[r+1:end, :] : zeros(T, 0, n)
-            Gamma, mu = _split_shortrun(Bsr, n, p, has_const)
+            U = target
+            Gamma = Matrix{T}[]
+        end
+    elseif case == 3 || case == 4
+        const_col = ones(T, T_eff)
+        X_reg = isempty(dY_lags) ? reshape(const_col, :, 1) : hcat(const_col, dY_lags)
+        B_sr = robust_inv(X_reg' * X_reg) * (X_reg' * target)
+        U = target - X_reg * B_sr
+        mu = vec(B_sr[1, :])
+        trend_vec = (case == 4 && size(bs, 1) > n) ? vec(alpha * vec(bs[n + 1, :])) : zeros(T, n)
+        Gamma = Matrix{T}[]
+        col = 2
+        for _ in 1:(p - 1)
+            push!(Gamma, Matrix{T}(B_sr[col:(col + n - 1), :]'))
+            col += n
+        end
+    else  # case == 5
+        const_col = ones(T, T_eff)
+        trend_col = T.(1:T_eff)
+        X_reg = isempty(dY_lags) ? hcat(const_col, trend_col) : hcat(const_col, trend_col, dY_lags)
+        B_sr = robust_inv(X_reg' * X_reg) * (X_reg' * target)
+        U = target - X_reg * B_sr
+        mu = vec(B_sr[1, :])
+        trend_vec = vec(B_sr[2, :])
+        Gamma = Matrix{T}[]
+        col = 3
+        for _ in 1:(p - 1)
+            push!(Gamma, Matrix{T}(B_sr[col:(col + n - 1), :]'))
+            col += n
         end
     end
 
@@ -354,8 +405,48 @@ function _refit_vecm_beta(
     return VECMModel{T}(
         m.Y, p, r, alpha, br, Pi, Gamma, mu, U, Sigma,
         aic_val, bic_val, hqic_val, loglik,
-        m.deterministic, m.method, m.johansen_result, m.varnames,
+        m.deterministic, m.method, m.johansen_result, m.varnames, m.dates, trend_vec,
     )
+end
+
+# Backward-compatible helper wrapper
+function _refit_vecm_beta(
+    m::VECMModel{T},
+    beta_r::AbstractMatrix{T};
+    alpha_basis::Union{Nothing,AbstractMatrix{T}}=nothing,
+    rho_r::Union{Nothing,AbstractVector{T}}=nothing,
+) where {T}
+    n = nvars(m); r = m.rank
+    mom = _johansen_moments(m)
+    is_augmented = size(mom.S11, 1) == n + 1
+    beta_star = if is_augmented
+        rr = rho_r === nothing ? zeros(T, r) : Vector{T}(rho_r)
+        vcat(Matrix{T}(beta_r), reshape(rr, 1, r))
+    else
+        Matrix{T}(beta_r)
+    end
+    alpha_in = if alpha_basis !== nothing
+        A = Matrix{T}(alpha_basis)
+        a_dim = size(A, 2)
+        # Conditional restricted MLE for α = Aψ given fixed β* (Johansen 1995)
+        Aperp = nullspace(Matrix{T}(A'))
+        if size(Aperp, 2) == 0
+            Matrix{T}(mom.S01 * beta_star * robust_inv(Matrix{T}(beta_star' * mom.S11 * beta_star)))
+        else
+            w = mom.R0 * Aperp
+            Pw = w * (robust_inv(w'w) * w')
+            R0a = (mom.R0 * A) - Pw * (mom.R0 * A)
+            R1e = mom.R1 - Pw * mom.R1
+            S1k = (R1e' * R0a) / mom.T_eff
+            S11e = (R1e' * R1e) / mom.T_eff
+            psi = robust_inv(Matrix{T}(A' * A)) * (S1k' * beta_star) *
+                  robust_inv(Matrix{T}(beta_star' * S11e * beta_star))
+            Matrix{T}(A * psi)
+        end
+    else
+        nothing
+    end
+    return _refit_vecm_from_params(m, mom, beta_star, alpha_in)
 end
 
 # Split a short-run+deterministic OLS coefficient block into (Γ list, μ).
@@ -414,10 +505,9 @@ function test_beta_restriction(m::VECMModel{T}, H::AbstractMatrix) where {T<:Abs
     lr = _vecm_lr(lamstar, lam, r, mom.T_eff)
     pval = _chisq_pvalue(lr, df)
     raw_beta = Hstar * phivecs[:, 1:r]
-    norm_beta = raw_beta * robust_inv(Matrix{T}(raw_beta[1:r, :]))
+    norm_beta = _phillips_normalize(raw_beta, r; n_endog=n)
     beta_r = Matrix{T}(norm_beta[1:n, :])
-    rho_r = is_augmented ? vec(norm_beta[n+1, :]) : nothing
-    rmodel = _refit_vecm_beta(m, beta_r; rho_r=rho_r)
+    rmodel = _refit_vecm_from_params(m, mom, norm_beta)
     return VECMRestrictionTest{T}(
         :beta, lr, df, pval, r,
         "β = Hφ (restricted to span(H), s=$s)", beta_r, m.beta,
@@ -429,12 +519,12 @@ end
     test_alpha_restriction(m::VECMModel, A) -> VECMRestrictionTest
 
 Johansen LR test that all adjustment vectors lie in a known space, `α = Aψ`,
-where `A` is `p × a` (`a ≥ r`). Solved on the dual reduced-rank device
-`|λ A′S₀₀A − A′S₀₁ S₁₁⁻¹ S₁₀A| = 0`; `LR = T Σ_{i=1}^r ln[(1−λ*_i)/(1−λ_i)]
-∼ χ²(df)` with **`df = r(p − a)`**.
+where `A` is `p × a` (`a ≥ r`). Solved via Johansen's (1995, Theorem 8.2)
+conditional partial-system reduced-rank regression conditioning on `A_⊥' R₀`;
+`LR = T Σ_{i=1}^r ln[(1−λ*_i)/(1−λ_i)] ∼ χ²(df)` with **`df = r(p − a)`**.
 
-The `restricted_model` keeps the (superconsistent) unrestricted `β` and projects
-`α` onto `span(A)`.
+The `restricted_model` stores the exact restricted MLE `(α̂_{H₀}, β̂_{H₀}, Γ̂, μ̂, δ̂)`
+so `2 * (loglikelihood(m) - loglikelihood(res.restricted_model)) ≈ res.lr_stat`.
 """
 function test_alpha_restriction(m::VECMModel{T}, A::AbstractMatrix) where {T<:AbstractFloat}
     n = nvars(m)
@@ -448,24 +538,17 @@ function test_alpha_restriction(m::VECMModel{T}, A::AbstractMatrix) where {T<:Ab
     ))
     a = size(Ac, 2)
     a >= r || throw(ArgumentError("A must have at least r=$r columns, got a=$a"))
-    lam, betavecs, mom = _vecm_unrestricted_eigen(m)
-    lamstar = _alpha_restricted_eigen(mom, Ac, r)
+    lam, _, mom = _vecm_unrestricted_eigen(m)
+    lamstar, beta_star_r, alpha_mle = _alpha_restricted_mle(mom, Ac, r, n)
     df = r * (n - a)
     lr = _vecm_lr(lamstar, lam, r, mom.T_eff)
     pval = _chisq_pvalue(lr, df)
 
-    is_augmented = size(mom.S11, 1) == n + 1
-    rho_r = if is_augmented
-        raw_beta = betavecs[:, 1:r]
-        norm_beta = raw_beta * robust_inv(Matrix{T}(raw_beta[1:r, :]))
-        vec(norm_beta[n+1, :])
-    else
-        nothing
-    end
-    rmodel = _refit_vecm_beta(m, m.beta; alpha_basis=Ac, rho_r=rho_r)
+    beta_r = Matrix{T}(beta_star_r[1:n, :])
+    rmodel = _refit_vecm_from_params(m, mom, beta_star_r, alpha_mle)
     return VECMRestrictionTest{T}(
         :alpha, lr, df, pval, r,
-        "α = Aψ (restricted to span(A), a=$a)", m.beta, m.beta,
+        "α = Aψ (restricted to span(A), a=$a)", beta_r, m.beta,
         lamstar[1:r], lam[1:r], true, rmodel,
     )
 end
@@ -536,11 +619,11 @@ function test_known_beta(m::VECMModel{T}, b::AbstractMatrix) where {T<:AbstractF
     df = r * (n - r)
     lr = _vecm_lr(lamstar, lam, r, mom.T_eff)
     pval = _chisq_pvalue(lr, df)
-    beta_r = _phillips_normalize(bc, r)
     raw_beta = b_star * phivecs[:, 1:r]
-    norm_beta = raw_beta * robust_inv(Matrix{T}(raw_beta[1:r, :]))
-    rho_r = is_augmented ? vec(norm_beta[n+1, :]) : nothing
-    rmodel = _refit_vecm_beta(m, beta_r; rho_r=rho_r)
+    norm_beta = is_augmented ? _phillips_normalize(raw_beta, r; n_endog=n) :
+                               _phillips_normalize(bc, r; n_endog=n)
+    beta_r = Matrix{T}(norm_beta[1:n, :])
+    rmodel = _refit_vecm_from_params(m, mom, norm_beta)
     return VECMRestrictionTest{T}(
         :known_beta, lr, df, pval, r,
         "β = b (fully known cointegrating space)", beta_r, m.beta,
@@ -615,11 +698,10 @@ function test_joint_restriction(
     end
     s_star = size(Hstar, 2)
 
-    # initialize β by projecting the unrestricted β onto span(Hstar)
-    beta = _phillips_normalize(
-        Hstar * (robust_inv(Hstar' * Hstar) * (Hstar' * betavecs[:, 1:r])),
-        r,
-    )
+    # Initialize β from the exact β-restricted eigenproblem in span(Hstar),
+    # using pivoted Phillips normalization so Hstar excluding var 1 never zeroes β.
+    _, phi_init = _grr_eigen(Hstar' * S11 * Hstar, Hstar' * S10, S00)
+    beta = _phillips_normalize(Hstar * phi_init[:, 1:r], r; n_endog=n)
     Omega = Matrix{T}(S00)
     ll_prev = T(-Inf)
     converged = false
@@ -648,9 +730,19 @@ function test_joint_restriction(
             s_star,
             r,
         )
-        beta = _phillips_normalize(Hstar * phi, r)
+        beta = _phillips_normalize(Hstar * phi, r; n_endog=n)
 
+        # Keep α synchronized with normalized β before evaluating Ω
+        Oi = robust_inv(Omega)
         bSb = beta' * S11 * beta
+        rhs_a = Ac' * Oi * (S01 * beta)
+        psi = reshape(
+            robust_inv(kron(bSb, Ac' * Oi * Ac)) * vec(rhs_a),
+            a,
+            r,
+        )
+        alpha = Ac * psi
+
         Omega = S00 - alpha * (beta' * S10) - (S01 * beta) * alpha' + alpha * bSb * alpha'
         Omega = (Omega + Omega') / 2
         ll = -logdet_safe(Omega)
@@ -666,10 +758,18 @@ function test_joint_restriction(
     lr = max(T(Teff) * (logdet_safe(Omega) - logdet_u), zero(T))
     df = r * (n - s) + r * (n - a)
     pval = _chisq_pvalue(lr, df)
-    beta_norm = _phillips_normalize(beta, r)
+    beta_norm = _phillips_normalize(beta, r; n_endog=n)
+    # Final α sync against beta_norm so restricted_model matches Ω and LR exactly
+    Oi = robust_inv(Omega)
+    bSb = beta_norm' * S11 * beta_norm
+    psi_f = reshape(
+        robust_inv(kron(bSb, Ac' * Oi * Ac)) * vec(Ac' * Oi * (S01 * beta_norm)),
+        a,
+        r,
+    )
+    alpha_f = Ac * psi_f
     beta_r = Matrix{T}(beta_norm[1:n, :])
-    rho_r = is_augmented ? vec(beta_norm[n+1, :]) : nothing
-    rmodel = _refit_vecm_beta(m, beta_r; alpha_basis=Ac, rho_r=rho_r)
+    rmodel = _refit_vecm_from_params(m, mom, beta_norm, alpha_f)
     return VECMRestrictionTest{T}(
         :joint, lr, df, pval, r,
         "Joint β=Hφ (s=$s), α=Aψ (a=$a) via switching", beta_r, m.beta,

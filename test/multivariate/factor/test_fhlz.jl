@@ -489,4 +489,33 @@ using MacroEconometricModels
         @test err isa SingularSystemError
         @test err.cond !== nothing
     end
+
+    @testset "MV4-M7: No Nyquist lag aliasing in _fhlz_lag_window_spectrum at M_bw == min_grid" begin
+        rng = Xoshiro(40707)
+        T_al = 300
+        u = randn(rng, T_al)
+        # Asymmetric lag-4 and lag-5 lead-lag columns
+        X_al = hcat(u, vcat(zeros(4), u[1:(end - 4)]), vcat(zeros(5), u[1:(end - 5)]), randn(rng, T_al, 3))
+        # At M_bw == min_grid == 5, frequency grid must have M_grid = min_grid + 1 = 6 (7 points)
+        # so cis(-5*θ) is non-real and avoids Nyquist aliasing (M_grid == 5 aliases Γ(5) to symmetric).
+        freq5, Sx5 = MacroEconometricModels._fhlz_lag_window_spectrum(X_al, 5, :bartlett, 5)
+        @test length(freq5) == 7
+        G4 = MacroEconometricModels._gamma_from_spectrum(Sx5, freq5, 4)
+        @test norm(G4 - G4') > 0.1
+
+        # Exact inverse-DFT asymmetry recovery at lag 5 on the M_grid = 6 grid (aliased to 0 on M_grid = 5)
+        A_asym = [0.0 1.0; 0.0 0.0]
+        S5 = Array{ComplexF64,3}(undef, 2, 2, length(freq5))
+        for (h, th) in enumerate(freq5)
+            S5[:, :, h] = (Matrix{Float64}(I, 2, 2) .+ A_asym * cis(-5 * th) .+ A_asym' * cis(5 * th)) / (2π)
+        end
+        G5_rec = MacroEconometricModels._gamma_from_spectrum(S5, freq5, 5)
+        @test G5_rec ≈ A_asym' atol=1e-10
+        @test norm(G5_rec - G5_rec') > 1.0
+
+        # Direct lag-5 Bartlett recovery when M_bw = 6 > min_grid = 5 (nonzero Bartlett weight w(5/6) = 1/6)
+        freq6, Sx6 = MacroEconometricModels._fhlz_lag_window_spectrum(X_al, 6, :bartlett, 5)
+        G5_x = MacroEconometricModels._gamma_from_spectrum(Sx6, freq6, 5)
+        @test norm(G5_x - G5_x') > 0.05
+    end
 end

@@ -242,14 +242,10 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics
         @test_throws DataValidationError test_mincer_zarnowitz(actual, fill(1.5, length(actual)))
         @test_throws DataValidationError test_mincer_zarnowitz(actual, zeros(length(actual)))
 
-        err_mz = try
-            test_mincer_zarnowitz([1.0], [1.0])
-            nothing
-        catch e
-            e
-        end
-        @test err_mz isa SingularSystemError
-        @test err_mz.cond !== nothing
+        # TS1-M11: n < 3 in Mincer-Zarnowitz and n < 4 in Encompassing throw ArgumentError (no FDist DomainError)
+        @test_throws ArgumentError test_mincer_zarnowitz([1.0], [1.0])
+        @test_throws ArgumentError test_mincer_zarnowitz([1.0, 2.0], [1.0, 2.5])
+        @test_throws ArgumentError test_encompassing([1.0, 2.0, 3.0], [1.1, 1.9, 3.2], [0.9, 2.2, 2.8])
 
         @test_throws DataValidationError test_encompassing(actual, fill(1.0, length(actual)), f2)
         @test_throws DataValidationError test_encompassing(actual, f1, fill(2.0, length(actual)))
@@ -302,6 +298,86 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics
             s_dm = sprint(show, MacroEconometricModels.DMTestResult{Float64}(2.5, pv, 0.1, 0.2, 1, :se, true, :two_sided, 100))
             @test occursin(lvl_tok, s_dm)
             !isempty(star_tok) && @test occursin(star_tok, s_dm)
+        end
+    end
+
+    @testset "Wave 2 Econometric Rigor: Kernels, GR Zero-Forecast Guard & Pillar 4 MC" begin
+        @testset "TS1-M4: All 5 DM/CW kernels & horizon/sample guards" begin
+            for kern in (:rectangular, :bartlett, :parzen, :qs, :tukey_hanning)
+                rdm = test_diebold_mariano(e1, e2; h=4, loss=:se, kernel=kern)
+                @test isfinite(rdm.statistic) && 0.0 <= rdm.pvalue <= 1.0
+                rcw = test_clark_west(e1, e2; h=4, kernel=kern)
+                @test isfinite(rcw.statistic) && 0.0 <= rcw.pvalue <= 1.0
+            end
+            @test_throws ArgumentError test_diebold_mariano(e1, e2; h=4, kernel=:bogus)
+            @test_throws ArgumentError test_clark_west(e1, e2; h=4, kernel=:bogus)
+            @test_throws ArgumentError test_diebold_mariano([1.0], [2.0]; h=1)
+            @test_throws ArgumentError test_diebold_mariano(e1[1:4], e2[1:4]; h=4)
+            @test_throws ArgumentError test_clark_west([1.0], [2.0]; h=1)
+            @test_throws ArgumentError test_clark_west(e1[1:4], e2[1:4]; h=4)
+        end
+
+        @testset "TS1-M11: Granger-Ramanathan zero & collinear forecasts never return NaN" begin
+            y4 = [1.0, 2.0, 3.0, 4.0]
+            # All-zero forecast matrix previously produced [NaN, NaN] weights
+            cz = combine_forecasts(y4, zeros(4, 2); method=:granger_ramanathan)
+            @test all(isfinite, cz.weights)
+            @test sum(cz.weights) ≈ 1.0 atol=1e-12
+            @test cz.weights ≈ [0.5, 0.5] atol=1e-12
+
+            # Identical (rank-deficient) forecast columns produce valid minimum-norm weights summing to 1
+            f_col = [1.1, 2.2, 2.8, 4.1]
+            cc = combine_forecasts(y4, hcat(f_col, f_col); method=:granger_ramanathan)
+            @test all(isfinite, cc.weights)
+            @test sum(cc.weights) ≈ 1.0 atol=1e-12
+            @test cc.weights ≈ [0.5, 0.5] atol=1e-12
+
+            # Pillar 3: exact scale invariance of combination weights under (y, F) -> (100y, 100F)
+            rng = Xoshiro(20350)
+            y_sc = randn(rng, 100)
+            F_sc = hcat(y_sc .+ 0.3 .* randn(rng, 100), y_sc .+ 0.6 .* randn(rng, 100))
+            for meth in (:equal, :bates_granger, :granger_ramanathan)
+                c1 = combine_forecasts(y_sc, F_sc; method=meth)
+                c2 = combine_forecasts(100.0 .* y_sc, 100.0 .* F_sc; method=meth)
+                @test c2.weights ≈ c1.weights atol=1e-10
+            end
+        end
+
+        @testset "Pillar 4: Monte Carlo null size & power for DM, MZ, and Encompassing" begin
+            rng = Xoshiro(20351)
+            n_rep = 80
+            T_mc = 150
+            rej_dm_h0 = 0
+            rej_mz_h0 = 0
+            rej_enc_h0 = 0
+            for _ in 1:n_rep
+                e_a = randn(rng, T_mc)
+                e_b = randn(rng, T_mc)
+                test_diebold_mariano(e_a, e_b; h=1, loss=:se).pvalue < 0.05 && (rej_dm_h0 += 1)
+                f_opt = randn(rng, T_mc)
+                y_opt = f_opt .+ randn(rng, T_mc)
+                test_mincer_zarnowitz(y_opt, f_opt; lags=0).pvalue_wald < 0.05 && (rej_mz_h0 += 1)
+                # Under H₀ (f1 encompasses f2): f2 = f1 + pure noise
+                f_noisy = f_opt .+ 0.8 .* randn(rng, T_mc)
+                test_encompassing(y_opt, f_opt, f_noisy; lags=0).pvalue < 0.05 && (rej_enc_h0 += 1)
+            end
+            @test 0.0 <= rej_dm_h0 / n_rep <= 0.14
+            @test 0.0 <= rej_mz_h0 / n_rep <= 0.14
+            @test 0.0 <= rej_enc_h0 / n_rep <= 0.14
+
+            # Power under clear alternatives
+            rej_dm_h1 = 0
+            rej_mz_h1 = 0
+            for _ in 1:40
+                e_good = 0.5 .* randn(rng, T_mc)
+                e_bad = 1.2 .* randn(rng, T_mc)
+                test_diebold_mariano(e_good, e_bad; h=1, loss=:se).pvalue < 0.05 && (rej_dm_h1 += 1)
+                f_bias = randn(rng, T_mc)
+                y_bias = 0.6 .+ 1.4 .* f_bias .+ randn(rng, T_mc)
+                test_mincer_zarnowitz(y_bias, f_bias; lags=0).pvalue_wald < 0.05 && (rej_mz_h1 += 1)
+            end
+            @test rej_dm_h1 / 40 >= 0.90
+            @test rej_mz_h1 / 40 >= 0.90
         end
     end
 end

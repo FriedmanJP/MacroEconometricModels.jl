@@ -104,12 +104,126 @@ using MacroEconometricModels
                     B0=[1.0 0.0; 0.3 1.0], T=T_obs).Y
         model = estimate_var(Y, p)
 
-        # Lone non-impact zero does not identify the system; RWZ rank/order check rejects it.
+        # Lone non-impact zero on shock 2 is exact-identified for n=2 after RWZ shock permutation (MV2-C02)
         zeros_r = [zero_restriction(1, 2; horizon=1)]
         restrictions = SVARRestrictions(n; zeros=zeros_r)
+        st = check_identification(model, restrictions; rng=Xoshiro(45679))
+        @test st.status === :exact
+        res_h1 = identify_arias(model, restrictions, 10; n_draws=6, n_rotations=100, rng=rng)
+        @test length(res_h1.Q_draws) >= 1
+        for i in 1:size(res_h1.irf_draws, 1)
+            @test abs(res_h1.irf_draws[i, 2, 1, 2]) < 1e-9
+        end
 
-        @test_throws IdentificationError identify_arias(model, restrictions, 10;
-            n_draws=10, n_rotations=200, rng=rng)
+        # Textbook n=2 Cholesky zero on shock 2 is exact-identified
+        r_chol = SVARRestrictions(n; zeros=[zero_restriction(1, 2)],
+                                  signs=[sign_restriction(1, 1, :positive),
+                                         sign_restriction(2, 2, :positive)])
+        @test check_identification(model, r_chol; rng=Xoshiro(45680)).status === :exact
+        res_chol = identify_arias(model, r_chol, 6; n_draws=4, n_rotations=80, rng=Xoshiro(45681))
+        @test length(res_chol.Q_draws) >= 1
+        for i in 1:size(res_chol.irf_draws, 1)
+            @test abs(res_chol.irf_draws[i, 1, 1, 2]) < 1e-10
+        end
+    end
+
+    @testset "Wave 5A Regressions: RWZ Global Rank, Bayesian α_s Weighting, Unit-Effect & Modal KDE" begin
+        # MV2-C02: n=3 underidentified mix [a0_zero(2,1), a0_zero(3,1), zero(1,2)]
+        let rng = Xoshiro(50101)
+            Y3 = dgp_var(rng; T=180).Y
+            m3 = estimate_var(Y3, 1)
+            r_under = SVARRestrictions(3; zeros=[
+                a0_zero_restriction(2, 1),
+                a0_zero_restriction(3, 1),
+                zero_restriction(1, 2),
+            ])
+            st_u = check_identification(m3, r_under; n_points=6, rng=Xoshiro(50102))
+            @test st_u.status === :under
+            @test_throws IdentificationError identify_arias(
+                m3, r_under, 5; n_draws=2, n_rotations=20, rng=Xoshiro(50103))
+        end
+
+        # MV2-C03: identify_arias_bayesian posterior weighting invariant to n_rotations
+        let rng = Xoshiro(50104)
+            Y2 = randn(rng, 80, 2)
+            post = estimate_bvar(Y2, 1; n_draws=12, burnin=3, rng=Xoshiro(50105))
+            r_s = SVARRestrictions(2; signs=[
+                sign_restriction(1, 1, :positive),
+                sign_restriction(2, 1, :positive),
+            ])
+            b_lo = identify_arias_bayesian(post, r_s, 4; n_rotations=20, rng=Xoshiro(50106))
+            b_hi = identify_arias_bayesian(post, r_s, 4; n_rotations=120, rng=Xoshiro(50107))
+            @test b_lo isa BayesianSetIdentifiedSVAR
+            @test b_hi isa BayesianSetIdentifiedSVAR
+            @test isapprox(sum(b_lo.weights), 1.0; atol=1e-12)
+            @test isapprox(sum(b_hi.weights), 1.0; atol=1e-12)
+            @test isapprox(irf_mean(b_lo)[1, 1, 1], irf_mean(b_hi)[1, 1, 1]; atol=0.15)
+            # M-04: BayesianSetIdentifiedSVAR works in all set summaries
+            mt_b = median_target(b_hi)
+            @test size(mt_b.irf) == (4, 2, 2)
+            mm_b = modal_model(b_hi)
+            @test size(mm_b.irf) == (4, 2, 2)
+            jlo, jhi = joint_band(b_hi; conf_level=0.68, loss=:quadratic)
+            @test all(jlo .<= jhi)
+            jlo_a, jhi_a = joint_band(b_hi; conf_level=0.68, loss=:absolute)
+            @test all(jlo_a .<= jhi_a)
+            slo_b, shi_b = sup_t_band(b_hi; conf_level=0.68)
+            @test all(slo_b .<= shi_b)
+        end
+
+        # M-02: irf_mean normalizes by sum(weights)
+        let rng = Xoshiro(50108)
+            Q1 = Matrix{Float64}(I, 2, 2)
+            Q2 = [0.0 -1.0; 1.0 0.0]
+            irfs = zeros(2, 2, 2, 2)
+            irfs[1, :, :, :] .= 1.0
+            irfs[2, :, :, :] .= 5.0
+            res_u = AriasSVARResult{Float64}(
+                [Q1, Q2], irfs, [2.0, 6.0], 1.0, SVARRestrictions(2),
+                1.0, 0.5, ["y1", "y2"], ["Shock 1", "Shock 2"], 0, 0, 0.0, 0.0)
+            @test isapprox(irf_mean(res_u), fill(4.0, 2, 2, 2); atol=1e-12)
+            _ = randn(rng)
+        end
+
+        # MV2-H07: frequentist set-ID normalize=:unit_effect normalizes every draw individually
+        let rng = Xoshiro(50109)
+            Y2 = randn(rng, 120, 2)
+            m2 = estimate_var(Y2, 1)
+            chk = ir -> ir[1, 1, 1] > 0.1 && ir[1, 2, 2] > 0.1
+            ir_ue = irf(m2, 4; method=:sign, check_func=chk, max_draws=200,
+                        normalize=:unit_effect, rng=Xoshiro(50110))
+            @test isapprox(ir_ue.values[1, 1, 1], 1.0; atol=1e-10)
+            @test isapprox(ir_ue.ci_lower[1, 1, 1], 1.0; atol=1e-10)
+            @test isapprox(ir_ue.ci_upper[1, 1, 1], 1.0; atol=1e-10)
+        end
+
+        # MV1-H13 & BONUS-KD-01: row-order-invariant KDE bandwidth & bimodal modal_model
+        let rng = Xoshiro(50111)
+            X = vcat(randn(rng, 50, 4) .* 0.1 .+ 3.0, randn(rng, 50, 4) .* 0.1 .- 3.0)
+            h1 = MacroEconometricModels._default_kde_bandwidth(X)
+            perm = randperm(rng, size(X, 1))
+            h2 = MacroEconometricModels._default_kde_bandwidth(X[perm, :])
+            @test isfinite(h1) && h1 > 0
+            @test isapprox(h1, h2; rtol=1e-12)
+
+            # Bimodal set-ID draws: two tight clusters at ±3, empty trough at 0 (plus 1 stray at 0)
+            n_d = 61
+            irf_bi = zeros(n_d, 1, 2, 2)
+            Qs_bi = [Matrix{Float64}(I, 2, 2) for _ in 1:n_d]
+            for i in 1:30
+                irf_bi[i, 1, :, :] .= 3.0 .+ 0.05 .* randn(rng, 2, 2)
+            end
+            for i in 31:60
+                irf_bi[i, 1, :, :] .= -3.0 .+ 0.05 .* randn(rng, 2, 2)
+            end
+            irf_bi[61, 1, :, :] .= 0.0
+            s_bi = SignIdentifiedSet{Float64}(
+                Qs_bi, irf_bi, n_d, n_d, 1.0, ["y1", "y2"], ["S1", "S2"],
+                fill(1.0 / n_d, n_d), Float64(n_d), 1.0, nothing)
+            mm_bi = modal_model(s_bi)
+            @test mm_bi.index != 61
+            @test abs(mm_bi.irf[1, 1, 1]) > 2.0
+        end
     end
 
     @testset "IRF Percentiles and Mean" begin

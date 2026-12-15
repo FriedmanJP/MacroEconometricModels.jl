@@ -49,16 +49,13 @@ using Statistics
         r_cdg2 = test_factor_break(X, 3; method=:chen_dolado_gonzalo)
         @test r_cdg2 isa FactorBreakResult{Float64} && r_cdg2.method == :chen_dolado_gonzalo
 
-        # Han-Inoue + per-series diagnostics (#606) + reproducibility (#605)
+        # Han-Inoue (2015) HAC factor second-moment test (TC-H05)
         r_hi = test_factor_break(X, 2; method=:han_inoue)
         @test r_hi isa FactorBreakResult{Float64} && r_hi.method == :han_inoue
         @test r_hi.break_date isa Int && 0.0 <= r_hi.pvalue <= 1.0
-        @test length(r_hi.series_statistics) == N && length(r_hi.series_break_dates) == N
-        @test all(r_hi.series_statistics .>= 0)
-        @test all(d -> 1 <= d <= T_obs, r_hi.series_break_dates)
+        @test r_hi.series_statistics === nothing && r_hi.series_break_dates === nothing
         @test test_factor_break(X, 2; method=:han_inoue).pvalue == r_hi.pvalue
-        p_alt = test_factor_break(X, 2; method=:han_inoue, nsim=500, nboot=999, seed=99).pvalue
-        @test 0.0 < p_alt <= 1.0
+        @test test_factor_break(X, 2; method=:han_inoue).statistic == r_hi.statistic
     end
 
     @testset "FactorModel dispatch, Float64 fallbacks & error handling" begin
@@ -84,7 +81,7 @@ using Statistics
         @test_throws ArgumentError test_factor_break(randn(Random.Xoshiro(1460), 100, 20); method=:invalid)
     end
 
-    @testset "Internal helpers: _be_sup_lm_path, _hi_null_paths, _sup_lm_hac, _cdg_select_r" begin
+    @testset "Internal helpers: _be_sup_lm_path, _sup_lm_hac, _cdg_select_r" begin
         rng = Random.Xoshiro(3009)
         X = randn(rng, 120, 15)
         fm = estimate_factors(X, 2; standardize=true)
@@ -107,13 +104,6 @@ using Statistics
         @test length(pool) == 200 && all(pool .> 0)
         @test MacroEconometricModels._be_pooled_pvalue(1e6, pool, 15, Random.Xoshiro(8), 200) < 0.01
         @test MacroEconometricModels._be_pooled_pvalue(0.0, pool, 15, Random.Xoshiro(8), 200) ≈ 1.0
-
-        # _hi_null_paths / _hi_pooled_sups (#605)
-        hi_paths = MacroEconometricModels._hi_null_paths(F, 18, 102, 150, Random.Xoshiro(7))
-        @test size(hi_paths) == (102 - 18 + 1, 150) && all(hi_paths .>= 0)
-        hi_pool = MacroEconometricModels._hi_pooled_sups(hi_paths, 15, Random.Xoshiro(8), 300)
-        @test length(hi_pool) == 300 && all(hi_pool .> 0)
-        @test maximum(hi_pool) <= 15 * maximum(hi_paths) + 1e-8
 
         # _sup_lm_hac / _cdg_select_r
         rng = Random.Xoshiro(3010)
@@ -150,7 +140,7 @@ using Statistics
 
         result_hi = test_factor_break(X, 2; method=:han_inoue)
         s3 = sprint(show, result_hi)
-        @test occursin("Han-Inoue", s3) && occursin("Largest per-series break statistics", s3)
+        @test occursin("Han-Inoue", s3) && !occursin("Largest per-series break statistics", s3)
 
         result_nothing = FactorBreakResult(0.0, 1.0, nothing, :chen_dolado_gonzalo, 2, 100, 25)
         s4 = sprint(show, result_nothing)
@@ -190,11 +180,14 @@ using Statistics
             @test n_rej <= 3
         end
 
-        for method in (:breitung_eickmeier, :han_inoue)
-            results = [test_factor_break(X, 3; method=method) for X in broken]
-            @test all(r -> r.pvalue < 0.05, results)
-            @test all(r -> abs(r.break_date - 150) <= 30, results)
-        end
+        results_be = [test_factor_break(X, 3; method=:breitung_eickmeier) for X in broken]
+        @test all(r -> r.pvalue < 0.05, results_be)
+        @test all(r -> abs(r.break_date - 150) <= 30, results_be)
+
+        results_hi = [test_factor_break(X, 3; method=:han_inoue) for X in broken]
+        @test count(r -> r.pvalue < 0.05, results_hi) >= 5
+        @test all(r -> r.pvalue < 0.10, results_hi)
+        @test count(r -> abs(r.break_date - 150) <= 45, results_hi) >= 6
 
         sparse_broken = [_break_panel(Random.Xoshiro(583_200 + s); brk=150, nb=6) for s in 1:4]
         for X in sparse_broken
@@ -202,9 +195,7 @@ using Statistics
             @test sort(partialsortperm(res.series_statistics, 1:6; rev=true)) == 1:6
         end
         r_hi = test_factor_break(sparse_broken[1], 3; method=:han_inoue)
-        r_be = test_factor_break(sparse_broken[1], 3; method=:breitung_eickmeier)
-        @test r_hi.series_statistics ≈ r_be.series_statistics
-        @test r_hi.series_break_dates == r_be.series_break_dates
+        @test r_hi.series_statistics === nothing && r_hi.series_break_dates === nothing
 
         cdg = [test_factor_break(X, 3; method=:chen_dolado_gonzalo) for X in broken]
         @test count(r -> r.pvalue < 0.05, cdg) >= 4
@@ -214,5 +205,55 @@ using Statistics
         @test p1 == p2
         p_alt = test_factor_break(stable[1], 3; method=:breitung_eickmeier, nsim=500, seed=99).pvalue
         @test (p_alt < 0.05) == (p1 < 0.05)
+    end
+
+    @testset "TC-H05 & M-08: Han-Inoue HAC robustness under AR(1) errors & trimming forwarding" begin
+        # (1) Stable panel with serially correlated AR(1) idiosyncratic errors (ρ = 0.6):
+        #     genuine Han & Inoue (2015) HAC second-moment test keeps size near nominal
+        #     (old i.i.d. Breitung-Eickmeier clone falsely rejected ~100%!).
+        rng = Random.Xoshiro(201501)
+        rej_ar = 0
+        for _ in 1:50
+            T_ar, N_ar, r_ar = 200, 30, 2
+            F = zeros(T_ar, r_ar)
+            for t in 2:T_ar; F[t, :] .= 0.5 .* F[t-1, :] .+ randn(rng, r_ar); end
+            E = zeros(T_ar, N_ar)
+            for t in 2:T_ar; E[t, :] .= 0.6 .* E[t-1, :] .+ randn(rng, N_ar); end
+            Lam = randn(rng, N_ar, r_ar)
+            X_ar = F * Lam' + E
+            test_factor_break(X_ar, r_ar; method=:han_inoue).pvalue < 0.05 && (rej_ar += 1)
+        end
+        @test rej_ar <= 8
+
+        # (2) Power on full loading rotation/replacement break
+        rng = Random.Xoshiro(201502)
+        pow_hi = 0
+        for _ in 1:15
+            T_p, N_p, r_p = 200, 30, 2
+            F = zeros(T_p, r_p)
+            for t in 2:T_p; F[t, :] .= 0.5 .* F[t-1, :] .+ randn(rng, r_p); end
+            E = randn(rng, T_p, N_p)
+            Lam1 = randn(rng, N_p, r_p)
+            Lam2 = randn(rng, N_p, r_p)
+            X_p = vcat(F[1:100, :] * Lam1', F[101:end, :] * Lam2') + E
+            test_factor_break(X_p, r_p; method=:han_inoue).pvalue < 0.05 && (pow_hi += 1)
+        end
+        @test pow_hi >= 13
+
+        # (3) M-08: trimming kwarg forwarded to CDG and Han-Inoue
+        X_tr = randn(Random.Xoshiro(201503), 120, 20)
+        for meth in (:han_inoue, :chen_dolado_gonzalo)
+            r_t25 = test_factor_break(X_tr, 2; method=meth, trimming=0.25)
+            r_t10 = test_factor_break(X_tr, 2; method=meth, trimming=0.10)
+            @test 30 <= r_t25.break_date <= 90
+            @test r_t25.pvalue != r_t10.pvalue
+        end
+
+        # (4) L-14: NaN & invalid trimming guards
+        X_nan = copy(X_tr); X_nan[5, 3] = NaN
+        @test_throws DataValidationError test_factor_break(X_nan, 2; method=:han_inoue)
+        @test_throws DataValidationError test_factor_break(X_nan; method=:chen_dolado_gonzalo)
+        @test_throws ArgumentError test_factor_break(X_tr, 2; method=:han_inoue, trimming=0.6)
+        @test_throws ArgumentError test_factor_break(X_tr, 2; method=:chen_dolado_gonzalo, trimming=0.0)
     end
 end

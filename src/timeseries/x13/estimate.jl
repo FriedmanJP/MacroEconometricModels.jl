@@ -47,10 +47,11 @@ function _x13_estimate!(model::_X13ARIMAModel, y::Vector{Float64}, X::Matrix{Flo
         else
             apa = _x13_yprmy(yd)
         end
-        model.sigma2 = apa / nobs; k = ncx
-        model.loglik = -(nobs * (log(2π * model.sigma2) + 1.0)) / 2.0
+        model.sigma2 = apa / nobs; k = ncx + 1
+        s2_safe = max(model.sigma2, floatmin(Float64))
+        model.loglik = -(nobs * (log(2π * s2_safe) + 1.0)) / 2.0
         model.aic = -2.0 * model.loglik + 2.0 * k
-        model.aicc = (nobs - k - 1 > 0) ? model.aic + 2.0 * k * (k + 1.0) / (nobs - k - 1) : model.aic
+        model.aicc = (nobs - k - 1 > 0) ? model.aic + 2.0 * k * (k + 1.0) / (nobs - k - 1) : Inf
         model.converged = true; model.niter = 0
         return model
     end
@@ -126,12 +127,13 @@ function _x13_estimate!(model::_X13ARIMAModel, y::Vector{Float64}, X::Matrix{Flo
     apa = 0.0; @inbounds for i in 1:m_lm; apa += final_fvec[i]^2; end
     lndtcv = lndtcv_ref[]
     model.sigma2 = apa / na
+    s2_safe = max(model.sigma2, floatmin(Float64))
     # `lndtcv ≡ 0` (CSS, not exact-ML): the `+ lndtcv` term adds nothing — it is the reserved
     # slot for a future exact-ML transformation-covariance log-determinant (#205, false positive).
-    model.loglik = -(lndtcv + na * (log(2π * model.sigma2) + 1.0)) / 2.0
-    k = nestpm + ncx
+    model.loglik = -(lndtcv + na * (log(2π * s2_safe) + 1.0)) / 2.0
+    k = nestpm + ncx + 1
     model.aic = -2.0 * model.loglik + 2.0 * k
-    model.aicc = (na - k - 1 > 0) ? model.aic + 2.0 * k * (k + 1.0) / (na - k - 1) : model.aic
+    model.aicc = (na - k - 1 > 0) ? model.aic + 2.0 * k * (k + 1.0) / (na - k - 1) : Inf
     model.converged = (1 <= info_lm <= 4); model.niter = nliter
     return model
 end

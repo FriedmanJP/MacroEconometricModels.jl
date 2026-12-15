@@ -258,4 +258,27 @@ end
         @test occursin("lwage", s_hk) && occursin("Wald χ²(1)", s_hk)
         @test occursin("95% CI Low", sprint(io -> show(io, m_hk; conf_level=0.95)))
     end
+
+    @testset "Wave 7A: Heckman :twostep alias, all-selected guard, unselected NaN X, OOS predict" begin
+        s = _mroz_design()
+        m_ts = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:two_step)
+        m_al = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:twostep)
+        @test m_al.method === :two_step
+        @test m_al.beta ≈ m_ts.beta atol=1e-12
+
+        # All-selected indicator must throw ArgumentError (no unselected observations)
+        @test_throws ArgumentError estimate_heckman(
+            fill(1.0, length(s.inlf)), s.X, ones(length(s.inlf)), s.Z)
+
+        # NaN in unselected rows of X must be tolerated (outcome design only observed for d==1)
+        X_nan = copy(s.X)
+        X_nan[s.inlf .== 0.0, 2] .= NaN
+        m_nan = estimate_heckman(s.lwage, X_nan, s.inlf, s.Z; method=:two_step)
+        @test m_nan.beta ≈ m_ts.beta atol=1e-12
+
+        # Out-of-sample predict(m, X_new)
+        X_new = s.X[1:10, :]
+        @test StatsAPI.predict(m_ts, X_new) ≈ X_new * coef(m_ts) atol=1e-12
+        @test_throws ArgumentError StatsAPI.predict(m_ts, ones(5, 2))
+    end
 end

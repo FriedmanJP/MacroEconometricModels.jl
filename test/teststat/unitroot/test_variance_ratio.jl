@@ -243,6 +243,61 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
     end
 
     # ------------------------------------------------------------------------
+    # TC-H13: Wright (2000) S1 exact sign test (no sample-mean subtraction)
+    # ------------------------------------------------------------------------
+    @testset "TC-H13: Wright S1 sign test exactness, MC calibration & scale invariance" begin
+        # (1) Hand-recomputation of Wright (2000) Eq. (11) using raw s(x_t, 0)
+        #     (NOT demeaned x_t - mean(x)!). Alternating small returns + one large outlier
+        #     gives negative raw S1 while buggy demeaning flips all 19 small returns negative.
+        x_pos = [0.2, -0.1, 0.3, -0.2, 0.1, -0.3, 0.2, -0.1, 0.4, -0.2,
+                 0.3, -0.1, 0.2, -0.2, 0.1, -0.3, 0.2, -0.1, 0.3, 20.0]
+        y_pos = vcat(0.0, cumsum(x_pos))
+        r_pos = test_variance_ratio(y_pos; q=[2, 4], method=:wright)
+        N_pos = length(x_pos)
+        s_raw = [v > 0 ? 1.0 : -1.0 for v in x_pos]
+        s_dem = [v - mean(x_pos) > 0 ? 1.0 : -1.0 for v in x_pos]
+        for (idx, q) in enumerate([2, 4])
+            # Exact Wright (2000) Eq. (11)
+            qsum_raw = sum((sum(s_raw[t-q+1:t]))^2 for t in q:N_pos)
+            s1_raw = (qsum_raw / (N_pos * q) - 1.0) / sqrt(2.0 * (2q - 1) * (q - 1) / (3q * N_pos))
+            qsum_dem = sum((sum(s_dem[t-q+1:t]))^2 for t in q:N_pos)
+            s1_dem = (qsum_dem / (N_pos * q) - 1.0) / sqrt(2.0 * (2q - 1) * (q - 1) / (3q * N_pos))
+            @test r_pos.S1[idx] ≈ s1_raw atol=1e-10
+            @test abs(r_pos.S1[idx] - s1_dem) > 2.0
+        end
+
+        # (2) Compact MC null calibration on small-N driftless RW (N=40, q=8):
+        #     exact finite-sample E[S1] = -(q-1)/(N * sqrt(2(2q-1)(q-1)/(3qN))) ≈ -0.3742,
+        #     and Wright's simulated exact null keeps empirical 5% size calibrated (old
+        #     buggy demeaned S1 had mean ≈ -0.85 and >30% false rejection).
+        rng = Xoshiro(13040)
+        R = 100
+        N_mc, q_mc = 40, 8
+        s1_vals = Vector{Float64}(undef, R)
+        rej_s1 = 0
+        for rep in 1:R
+            yrw = cumsum(randn(rng, N_mc + 1))
+            rr = test_variance_ratio(yrw; q=[q_mc], method=:wright)
+            s1_vals[rep] = rr.S1[1]
+            rr.S1_pvalue[1] < 0.05 && (rej_s1 += 1)
+        end
+        expected_mean = -(q_mc - 1) / (N_mc * sqrt(2.0 * (2q_mc - 1) * (q_mc - 1) / (3q_mc * N_mc)))
+        @test abs(mean(s1_vals) - expected_mean) < 0.25
+        @test 0 <= rej_s1 <= 14
+
+        # (3) Strict positive-scale invariance (0.01y vs 100y)
+        y_sc = cumsum(randn(Xoshiro(13099), 150))
+        r_lo = test_variance_ratio(0.01 .* y_sc; q=[2, 4, 8], method=:wright)
+        r_hi = test_variance_ratio(100.0 .* y_sc; q=[2, 4, 8], method=:wright)
+        @test r_lo.vr ≈ r_hi.vr atol=1e-10
+        @test r_lo.z ≈ r_hi.z atol=1e-10
+        @test r_lo.z_star ≈ r_hi.z_star atol=1e-10
+        @test r_lo.R1 ≈ r_hi.R1 atol=1e-10
+        @test r_lo.R2 ≈ r_hi.R2 atol=1e-10
+        @test r_lo.S1 ≈ r_hi.S1 atol=1e-10
+    end
+
+    # ------------------------------------------------------------------------
     # Kim (2006) wild bootstrap
     # ------------------------------------------------------------------------
     @testset "Kim wild bootstrap p-values (reproducible)" begin
@@ -282,6 +337,10 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
         @test_throws ArgumentError test_variance_ratio(y; boot_weights=:x)
         @test_throws ArgumentError test_variance_ratio(y; n_boot=-1)
         @test_throws ArgumentError test_variance_ratio([1.0, 2.0])           # too few obs
+        y_nan = copy(y); y_nan[5] = NaN
+        @test_throws DataValidationError test_variance_ratio(y_nan)
+        y_inf = copy(y); y_inf[5] = Inf
+        @test_throws DataValidationError test_variance_ratio(y_inf)
         # accepts integer / range inputs and non-Float vectors
         r = test_variance_ratio(collect(1:120) .+ 0.0; q=2:2:8)
         @test r.q == [2, 4, 6, 8]

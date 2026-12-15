@@ -195,3 +195,53 @@ end
     @test fu isa FEVD
     @test size(fu.proportions) == (2, 2, 5)
 end
+
+@testset "MV1-H12 & MED-02: orthogonal FEVD scale-invariance & BVAR gFEVD stationarity/MC honesty" begin
+    rng = Xoshiro(11081)
+    d = dgp_var(rng; A=[0.5 0.1 0.0; 0.05 0.45 0.1; 0.0 0.05 0.4],
+                B0=[1.0 0.0 0.0; 0.3 1.0 0.0; 0.1 0.25 1.0], T=250)
+    m = estimate_var(d.Y, 1; varnames=["ygap", "infl", "ffr"])
+
+    # MV1-H12: orthogonal FEVD shares are strictly invariant to normalize & shock_size
+    f_base = @test_nowarn fevd(m, 8; method=:cholesky)
+    f_ue1  = @test_nowarn fevd(m, 8; method=:cholesky, normalize=:unit_effect, shock_size=("ffr" => 1.0))
+    f_ue10 = @test_nowarn fevd(m, 8; method=:cholesky, normalize=:unit_effect, shock_size=("ffr" => 10.0))
+    @test f_ue1.proportions ≈ f_base.proportions atol = 1e-12
+    @test f_ue10.proportions ≈ f_base.proportions atol = 1e-12
+    @test_throws ArgumentError fevd(m, 8; method=:cholesky, normalize=:bogus)
+
+    # BVARPosterior fevd validates normalize and preserves scale-invariance
+    post = estimate_bvar(d.Y, 1; n_draws=60, seed=11082)
+    bf_base = fevd(post, 8; method=:cholesky)
+    bf_ue = fevd(post, 8; method=:cholesky, normalize=:unit_effect, shock_size=("ffr" => 10.0))
+    @test bf_ue.point_estimate ≈ bf_base.point_estimate atol = 1e-12
+    @test_throws ArgumentError fevd(post, 8; method=:cholesky, normalize=:bogus)
+
+    # MED-02 (a): generalized_fevd(::BVARPosterior) reports honest MC counts against n_use = min(n_draws, max_draws)
+    gfv_cap = generalized_fevd(post, 6; max_draws=25)
+    @test gfv_cap.n_requested == 25
+    @test gfv_cap.n_effective + gfv_cap.n_failed == 25
+    @test gfv_cap.n_failed == 0
+
+    # MED-02 (b): explosive posterior draws are filtered out (not infecting quantiles with Inf/NaN)
+    B_mix = copy(post.B_draws[1:10, :, :])
+    S_mix = copy(post.Sigma_draws[1:10, :, :])
+    for s in 1:4
+        B_mix[s, 2, 1] = 2.0  # explosive companion eigenvalue > 1
+    end
+    post_mix = BVARPosterior{Float64}(B_mix, S_mix, 10, 1, 3, d.Y, :diffuse, :direct, m.varnames)
+    gfv_mix = MacroEconometricModels._suppress_warnings() do
+        generalized_fevd(post_mix, 12; max_draws=10)
+    end
+    @test gfv_mix.n_requested == 10
+    @test gfv_mix.n_effective == 6
+    @test gfv_mix.n_failed == 4
+    @test all(isfinite, gfv_mix.point_estimate)
+    @test all(isfinite, gfv_mix.quantiles)
+
+    # All-explosive posterior throws ConvergenceError cleanly
+    B_exp = copy(B_mix[1:4, :, :])
+    S_exp = copy(S_mix[1:4, :, :])
+    post_exp = BVARPosterior{Float64}(B_exp, S_exp, 4, 1, 3, d.Y, :diffuse, :direct, m.varnames)
+    @test_throws ConvergenceError generalized_fevd(post_exp, 6; max_draws=4)
+end

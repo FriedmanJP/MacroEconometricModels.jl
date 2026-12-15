@@ -157,24 +157,33 @@ function _permutations(n::Int)
     result
 end
 
-"""Cross-correlation test for independence of shock series."""
+"""Symmetric lead-lag cross-correlation portmanteau test for independence of shock series."""
 function _cross_correlation_test(shocks::Matrix{T}, max_lag::Int) where {T<:AbstractFloat}
     T_obs, n = size(shocks)
     stat = zero(T)
 
-    for i in 1:n-1, j in (i+1):n
-        for lag in 0:max_lag
-            if lag == 0
-                r = cor(@view(shocks[:, i]), @view(shocks[:, j]))
-            else
-                r = cor(@view(shocks[lag+1:end, i]), @view(shocks[1:end-lag, j]))
-            end
+    if max_lag <= 0
+        for i in 1:n-1, j in (i+1):n
+            r = cor(@view(shocks[:, i]), @view(shocks[:, j]))
             stat += T_obs * r^2
         end
+        df = n * (n - 1) ÷ 2
+    else
+        # Exclude contemporaneous lag 0 (identically 0 for orthogonalized shocks)
+        # and include BOTH lead-lag directions (i leads j and j leads i) for symmetry
+        for i in 1:n-1, j in (i+1):n
+            for lag in 1:max_lag
+                lag >= T_obs - 1 && continue
+                Tk = T_obs - lag
+                r_ij = cor(@view(shocks[(lag + 1):end, i]), @view(shocks[1:(end - lag), j]))
+                r_ji = cor(@view(shocks[(lag + 1):end, j]), @view(shocks[1:(end - lag), i]))
+                stat += Tk * (r_ij^2 + r_ji^2)
+            end
+        end
+        df = n * (n - 1) * min(max_lag, max(T_obs - 2, 1))
     end
 
-    df = n * (n - 1) ÷ 2 * (max_lag + 1)
-    pval = 1.0 - cdf(Chisq(df), stat)
+    pval = 1.0 - cdf(Chisq(max(df, 1)), stat)
     (stat, pval, df)
 end
 
@@ -257,7 +266,7 @@ function _result_shocks(r)
         "$(typeof(r).name.name) does not store shocks; pass a result from the current identifier"))
 end
 
-const _ICA_METHODS = (:fastica, :jade, :sobi, :dcov, :hsic)
+const _ICA_METHODS = (:fastica, :jade, :sobi, :dcov, :hsic, :cvm)
 const _HETEROSKEDASTIC_METHODS = (:markov_switching, :garch, :smooth_transition,
                                   :external_volatility)
 
@@ -269,7 +278,8 @@ function _identify_for_method(model::VARModel, method::Symbol;
     method === :jade && return identify_jade(model)
     method === :sobi && return identify_sobi(model)
     method === :dcov && return identify_dcov(model)
-    method === :hsic && return identify_hsic(model)
+    method === :hsic && return identify_hsic(model; rng=rng)
+    method === :cvm && return identify_cvm(model; rng=rng)
     method === :student_t && return identify_student_t(model; rng=rng)
     method === :mixture_normal && return identify_mixture_normal(model; rng=rng)
     method === :mixture_normal_asym && return identify_mixture_normal(model; asymmetric=true, rng=rng)
@@ -436,7 +446,11 @@ function test_gaussian_shock_count(result; alpha::Real=0.05)
     identified = n_gaussian <= 1
     jb_sorted = sort(jb_stats)
     stat = n >= 2 ? jb_sorted[2] : jb_sorted[1]
-    pval = Tsh(1) - Tsh(cdf(Chisq(2), stat))
+    # Under the boundary null of two Gaussian shocks (all others non-Gaussian with JB -> ∞),
+    # the 2nd smallest JB statistic is max(JB₁, JB₂) ~ F_{χ²(2)}(x)²
+    pval = n >= 2 ?
+        one(Tsh) - Tsh(cdf(Chisq(2), Float64(stat)))^2 :
+        one(Tsh) - Tsh(cdf(Chisq(2), Float64(stat)))
     details = Dict{Symbol, Any}(:jb_stats => jb_stats,
                                 :jb_pvals => jb_pvals,
                                 :jb_pvals_holm => jb_holm,
@@ -473,7 +487,9 @@ end
 
 """
     test_gaussian_vs_nongaussian(model::VARModel;
-                                 distribution::Symbol=:student_t) -> IdentifiabilityTestResult
+                                 distribution::Symbol=:student_t,
+                                 rng::AbstractRNG=Random.default_rng(),
+                                 seed::Union{Integer,Nothing}=nothing) -> IdentifiabilityTestResult
 
 Likelihood ratio test comparing ``H_0`` (Gaussian structural shocks) against
 ``H_1`` (independent non-Gaussian structural shocks) using [`identify_nongaussian_ml`](@ref).
@@ -485,13 +501,17 @@ Under ``H_0``, ``\\mathrm{LR} = 2(\\ell_1 - \\ell_0) \\sim \\chi^2(n_{\\text{ext
 
 # Keyword Arguments
 - `distribution::Symbol=:student_t`: non-Gaussian shock density family (`:student_t`, `:mixture_normal`, `:mixture_normal_asym`, `:pml`, or `:skew_normal`).
+- `rng::AbstractRNG=Random.default_rng()`: random number generator forwarded to [`identify_nongaussian_ml`](@ref).
+- `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 
 # Returns
 - [`IdentifiabilityTestResult`](@ref): LR statistic, chi-square p-value, and `identified = (pvalue < 0.05)`.
 """
 function test_gaussian_vs_nongaussian(model::VARModel{T};
-                                       distribution::Symbol=:student_t) where {T<:AbstractFloat}
-    result = identify_nongaussian_ml(model; distribution=distribution)
+                                       distribution::Symbol=:student_t,
+                                       rng::AbstractRNG=Random.default_rng(),
+                                       seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+    result = identify_nongaussian_ml(model; distribution=distribution, rng=rng, seed=seed)
 
     LR = T(2) * (result.loglik - result.loglik_gaussian)
     LR = max(LR, zero(T))
@@ -685,16 +705,62 @@ function _givens_vec_B0_vcov(θ::Vector{T}, Vθ::AbstractMatrix{T}, Lmat::Abstra
     size(VB) == (n * n, n * n) && _vcov_wald_ok(VB) ? Matrix{T}(VB) : nothing
 end
 
+function _givens_L_vec_B0_vcov(θ::Vector{T}, V_joint::AbstractMatrix{T},
+                               Lmat::AbstractMatrix{T}, n::Int,
+                               idx_L::UnitRange{Int};
+                               flip_last::Bool=false,
+                               post_diag::Union{Nothing,Diagonal{T,Vector{T}}}=nothing) where {T<:AbstractFloat}
+    n_angles = length(θ)
+    n_L = length(idx_L)
+    n_L == n * (n + 1) ÷ 2 || return nothing
+    sel = vcat(collect(1:n_angles), collect(idx_L))
+    V_sub = Matrix{T}(V_joint[sel, sel])
+    _vcov_wald_ok(V_sub) || return nothing
+    p_L = _vech_lower(Lmat)
+    x_sub = vcat(θ, p_L)
+    VB = try
+        S_post = if post_diag !== nothing
+            post_diag
+        elseif flip_last && n > 1
+            Diagonal(T[j < n ? one(T) : -one(T) for j in 1:n])
+        else
+            nothing
+        end
+        B0_fn = z -> begin
+            Lp = _unpack_lower(view(z, (n_angles + 1):(n_angles + n_L)), n)
+            Qp = n_angles == 0 ? Matrix{eltype(z)}(I, n, n) :
+                 _givens_to_orthogonal(view(z, 1:n_angles), n)
+            S_post === nothing ? Lp * Qp : Lp * Qp * S_post
+        end
+        _, VBm = _delta_B0_se(x_sub, V_sub, B0_fn, n)
+        VBm
+    catch
+        return nothing
+    end
+    size(VB) == (n * n, n * n) && _vcov_wald_ok(VB) ? Matrix{T}(VB) : nothing
+end
+
 function _vec_B0_vcov(result::NonGaussianMLResult{T},
                       model::VARModel{T}) where {T<:AbstractFloat}
     n = size(result.B0, 1)
     n_angles = n * (n - 1) ÷ 2
+    n_L = n * (n + 1) ÷ 2
     V = result.vcov
-    (V isa AbstractMatrix && size(V, 1) >= n_angles && size(V, 2) >= n_angles) ||
-        return nothing
-    n_angles == 0 && return nothing
-    Vθ = Matrix{T}(V[1:n_angles, 1:n_angles])
+    (V isa AbstractMatrix && !isempty(V)) || return nothing
     Lmat = Matrix{T}(safe_cholesky(model.Sigma))
+    k_dp = try
+        _n_dist_params(result.distribution)
+    catch
+        0
+    end
+    n_2 = n_angles + n * k_dp
+    if k_dp > 0 && size(V) == (n_2 + n_L, n_2 + n_L)
+        return _givens_L_vec_B0_vcov(_Q_givens_angles(result.Q, n), Matrix{T}(V), Lmat, n,
+                                     (n_2 + 1):(n_2 + n_L);
+                                     flip_last=det(result.Q) < zero(T))
+    end
+    (size(V, 1) >= n_angles && size(V, 2) >= n_angles && n_angles > 0) || return nothing
+    Vθ = Matrix{T}(V[1:n_angles, 1:n_angles])
     _givens_vec_B0_vcov(_Q_givens_angles(result.Q, n), Vθ, Lmat, n;
                          flip_last=det(result.Q) < zero(T))
 end
@@ -704,15 +770,28 @@ function _vec_B0_vcov(result::Union{NonGaussianGMMResult{T}, LewisTVVResult{T}},
     n = size(result.B0, 1)
     Lmat = Matrix{T}(safe_cholesky(model.Sigma))
     n_angles = n * (n - 1) ÷ 2
+    n_L = n * (n + 1) ÷ 2
+    V = result.vcov
+    has_L = V isa AbstractMatrix && size(V) == (n_angles + n_L, n_angles + n_L)
     if length(result.theta) == n_angles && all(isfinite, result.theta)
         Q_th = n_angles == 0 ? Matrix{T}(I, n, n) : _givens_to_orthogonal(Vector{T}(result.theta), n)
         D_s = Diagonal(T[dot(@view(Q_th[:, j]), @view(result.Q[:, j])) < zero(T) ? -one(T) : one(T) for j in 1:n])
         if maximum(abs.(Q_th * D_s - result.Q)) < T(1e-8)
-            return _givens_vec_B0_vcov(Vector{T}(result.theta), Matrix{T}(result.vcov), Lmat, n;
-                                       post_diag=all(==(one(T)), D_s.diag) ? nothing : D_s)
+            pd = all(==(one(T)), D_s.diag) ? nothing : D_s
+            if has_L
+                return _givens_L_vec_B0_vcov(Vector{T}(result.theta), Matrix{T}(V), Lmat, n,
+                                             (n_angles + 1):(n_angles + n_L); post_diag=pd)
+            end
+            return _givens_vec_B0_vcov(Vector{T}(result.theta), Matrix{T}(V), Lmat, n;
+                                       post_diag=pd)
         end
     end
-    _givens_vec_B0_vcov(_Q_givens_angles(result.Q, n), Matrix{T}(result.vcov), Lmat, n;
+    if has_L
+        return _givens_L_vec_B0_vcov(_Q_givens_angles(result.Q, n), Matrix{T}(V), Lmat, n,
+                                     (n_angles + 1):(n_angles + n_L);
+                                     flip_last=det(result.Q) < zero(T))
+    end
+    _givens_vec_B0_vcov(_Q_givens_angles(result.Q, n), Matrix{T}(V), Lmat, n;
                          flip_last=det(result.Q) < zero(T))
 end
 
@@ -727,16 +806,31 @@ function _vec_B0_vcov(result::Union{MarkovSwitchingSVARResult{T},
     _vcov_wald_ok(VB) ? VB : nothing
 end
 
+function _vec_B0_vcov(result::ICASVARResult{T}, ::Any) where {T<:AbstractFloat}
+    n = size(result.B0, 1)
+    nn = n * n
+    V = result.vcov
+    (V isa AbstractMatrix && size(V) == (nn, nn)) || return nothing
+    VB = Matrix{T}(V)
+    _vcov_wald_ok(VB) ? VB : nothing
+end
+
 function _vec_B0_vcov(result::GARCHSVARResult{T},
                       model::VARModel{T}) where {T<:AbstractFloat}
     n = size(result.B0, 1)
     n_angles = n * (n - 1) ÷ 2
+    n_L = n * (n + 1) ÷ 2
+    n_2 = n_angles + 3 * n
     V = result.vcov
-    (V isa AbstractMatrix && size(V, 1) >= n_angles && size(V, 2) >= n_angles) ||
-        return nothing
-    n_angles == 0 && return nothing
-    Vθ = Matrix{T}(V[1:n_angles, 1:n_angles])
+    (V isa AbstractMatrix && !isempty(V)) || return nothing
     Lmat = Matrix{T}(safe_cholesky(model.Sigma))
+    if size(V) == (n_2 + n_L, n_2 + n_L)
+        return _givens_L_vec_B0_vcov(_Q_givens_angles(result.Q, n), Matrix{T}(V), Lmat, n,
+                                     (n_2 + 1):(n_2 + n_L);
+                                     flip_last=det(result.Q) < zero(T))
+    end
+    (size(V, 1) >= n_angles && size(V, 2) >= n_angles && n_angles > 0) || return nothing
+    Vθ = Matrix{T}(V[1:n_angles, 1:n_angles])
     _givens_vec_B0_vcov(_Q_givens_angles(result.Q, n), Vθ, Lmat, n;
                          flip_last=det(result.Q) < zero(T))
 end
@@ -1565,6 +1659,19 @@ function test_overidentification(model::VARModel{T}, result::ICASVARResult{T};
                                   seed::Union{Integer,Nothing}=nothing,
                                   rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
+    if restrictions !== nothing
+        n = size(result.B0, 1)
+        mask = _zero_mask(restrictions, n)
+        wald, _, _, _, _ = _aligned_overid_wald(result, model, result.B0, result.se, mask)
+        wald === nothing && return _just_id_overid(
+            T; note="ICA result has no usable SEs or vcov for a Wald test of B₀")
+        extra = Dict{Symbol, Any}(:method => :wald, :df => wald.df,
+                                   :ica_method => result.method,
+                                   :just_identified => false)
+        _with_wald!(extra, wald)
+        return IdentifiabilityTestResult{T}(:overidentification, wald.statistic, wald.pvalue,
+                                            wald.pvalue >= T(0.05), extra)
+    end
     stab = test_label_stability(model; method=result.method, n_boot=n_boot, rng=rng)
     details = Dict{Symbol, Any}(stab.details)
     details[:fallback] = :label_stability
@@ -1760,23 +1867,60 @@ end
 
 function _align_to_zeros(B::AbstractMatrix{T}, mask::BitMatrix) where {T<:AbstractFloat}
     n = size(B, 1)
-    best = T(Inf)
+    # Cost matrix C[c, j] = Σ_{i : mask[i, j]} B[i, c]^2 (sign-invariant!)
+    C = zeros(T, n, n)
+    @inbounds for j in 1:n, c in 1:n
+        s = zero(T)
+        for i in 1:n
+            mask[i, j] && (s += B[i, c]^2)
+        end
+        C[c, j] = s
+    end
+
     best_perm = collect(1:n)
-    best_signs = ones(T, n)
-    for perm in _permutations(n)
-        for signs in Iterators.product(ntuple(_ -> (-one(T), one(T)), n)...)
-            B2 = B[:, perm] .* collect(signs)'
+    if n <= 8
+        best = T(Inf)
+        for perm in _permutations(n)
             s = zero(T)
-            @inbounds for i in 1:n, j in 1:n
-                mask[i, j] && (s += B2[i, j]^2)
+            @inbounds for j in 1:n
+                s += C[perm[j], j]
             end
             if s < best
                 best = s
                 best_perm = copy(perm)
-                best_signs = collect(T, signs)
+            end
+        end
+    else
+        # Greedy column assignment + 2-opt swap refinement for n > 8
+        used = falses(n)
+        for j in 1:n
+            best_c = 1
+            best_v = T(Inf)
+            for c in 1:n
+                used[c] && continue
+                if C[c, j] < best_v
+                    best_v = C[c, j]
+                    best_c = c
+                end
+            end
+            best_perm[j] = best_c
+            used[best_c] = true
+        end
+        improved = true
+        while improved
+            improved = false
+            for a in 1:(n - 1), b in (a + 1):n
+                cur = C[best_perm[a], a] + C[best_perm[b], b]
+                swp = C[best_perm[b], a] + C[best_perm[a], b]
+                if swp + T(1e-12) < cur
+                    best_perm[a], best_perm[b] = best_perm[b], best_perm[a]
+                    improved = true
+                end
             end
         end
     end
+
+    best_signs = T[B[j, best_perm[j]] < zero(T) ? -one(T) : one(T) for j in 1:n]
     best_perm, best_signs
 end
 
@@ -1839,37 +1983,88 @@ function _lambda_and_vcov(r::SmoothTransitionSVARResult{T}) where {T<:AbstractFl
     [(λ, Vλ)]
 end
 
-function _lambda_and_vcov(r::GARCHSVARResult{T}) where {T<:AbstractFloat}
-    h = r.cond_var
-    Tobs, n = size(h)
-    Tobs >= 2 || throw(ArgumentError("result has no conditional variances for a Wald test of λ"))
-    μ = vec(mean(h; dims=1))
-    λ = μ ./ μ[1]
-    Hc = h .- μ'
-    Ω = (Hc' * Hc) / T(Tobs)
-    Vμ = Ω / T(Tobs)
-    J = zeros(T, n, n)
-    @inbounds for j in 1:n
-        J[j, j] = one(T) / μ[1]
-        J[j, 1] -= μ[j] / μ[1]^2
-    end
-    Vλ = Matrix{T}(J * Vμ * J')
-    _vcov_wald_ok(Vλ) || throw(ArgumentError(
-        "result has no parameter covariance usable for a Wald test of λ"))
-    [(λ, Vλ)]
-end
-
 """
     test_lambda_distinct(result; pairs=:all) -> NamedTuple
 
-Wald test of `H₀: λ_i = λ_j` for relative shock variances (LLM 2010).
+Wald test of shock volatility heterogeneity for heteroskedastic SVAR identification:
+- For `MarkovSwitchingSVARResult`, `ExternalVolatilitySVARResult`, and
+  `SmoothTransitionSVARResult`: 1-df Wald test of `H₀: λ_i = λ_j` for relative shock
+  variances (Lanne, Lütkepohl & Maciejowska 2010), using the most separating regime
+  `k = 2…K` when `K > 2`.
+- For `GARCHSVARResult`: 2-df Wald test of `H₀: (α_i, β_i) = (α_j, β_j)` on the
+  GARCH(1,1) volatility-dynamics parameters via delta method from `result.vcov`
+  (Normandin & Phaneuf 2004).
 
-`pairs=:all` tests every pair `i < j`. For K>2 discrete-regime results each pair
-uses the most separating regime `k=2…K`. Bonferroni-adjusted p-values are
-returned alongside the raw Wald statistics. Empty, all-zero, or not-SPD vcov
-throws `ArgumentError` (or yields `NaN` stats if a contrast variance is not
-positive).
+`pairs=:all` tests every pair `i < j`. Bonferroni-adjusted p-values are returned
+alongside the raw Wald statistics. Empty, all-zero, or not-SPD vcov throws
+`ArgumentError` (or yields `NaN` stats if a contrast variance is not positive).
 """
+function test_lambda_distinct(result::GARCHSVARResult{T}; pairs=:all) where {T<:AbstractFloat}
+    n = size(result.B0, 1)
+    n_angles = n * (n - 1) ÷ 2
+    n_2 = n_angles + 3 * n
+    V = result.vcov
+    (V isa AbstractMatrix && size(V, 1) >= n_2 && size(V, 2) >= n_2) || throw(ArgumentError(
+        "result has no parameter covariance usable for a Wald test of GARCH dynamics"))
+    V_g = Matrix{T}(V[(n_angles + 1):n_2, (n_angles + 1):n_2])
+    _vcov_wald_ok(V_g) || throw(ArgumentError(
+        "result has no parameter covariance usable for a Wald test of GARCH dynamics"))
+
+    pair_list = pairs === :all ?
+                [(i, j) for i in 1:(n - 1) for j in (i + 1):n] :
+                collect(pairs)
+    n_pairs = length(pair_list)
+    n_pairs >= 1 || throw(ArgumentError("pairs must be non-empty"))
+
+    p_g = T[]
+    for j in 1:n
+        append!(p_g, _garch_pack_shock(result.garch_params[j, 1],
+                                       result.garch_params[j, 2],
+                                       result.garch_params[j, 3]))
+    end
+    ab_map = p -> begin
+        Tθ = eltype(p)
+        out = Vector{Tθ}(undef, 2 * n)
+        for j in 1:n
+            i0 = (j - 1) * 3
+            _, al, be = _garch_unpack_shock(view(p, (i0 + 1):(i0 + 3)))
+            out[2 * j - 1] = al
+            out[2 * j] = be
+        end
+        out
+    end
+    J_ab = Matrix{T}(ForwardDiff.jacobian(ab_map, p_g))
+    V_ab = Matrix{T}(J_ab * V_g * transpose(J_ab))
+    V_ab = Matrix{T}((V_ab .+ transpose(V_ab)) .* T(0.5))
+
+    stats = Vector{T}(undef, n_pairs)
+    pvals = Vector{T}(undef, n_pairs)
+    pbonf = Vector{T}(undef, n_pairs)
+    for (idx, pr) in enumerate(pair_list)
+        i, j = pr
+        (1 <= i <= n && 1 <= j <= n && i != j) || throw(ArgumentError(
+            "pair ($i, $j) is not a valid shock pair in 1:$n"))
+        d = T[result.garch_params[i, 2] - result.garch_params[j, 2],
+              result.garch_params[i, 3] - result.garch_params[j, 3]]
+        C = zeros(T, 2, 2 * n)
+        C[1, 2 * i - 1] = one(T); C[1, 2 * j - 1] = -one(T)
+        C[2, 2 * i] = one(T);     C[2, 2 * j] = -one(T)
+        V_d = Matrix{T}(C * V_ab * transpose(C))
+        V_d = Matrix{T}((V_d .+ transpose(V_d)) .* T(0.5))
+        if all(isfinite, V_d) && det(Symmetric(V_d)) > T(1e-24)
+            W = max(zero(T), T(dot(d, robust_inv(Symmetric(V_d); silent=true) * d)))
+            stats[idx] = W
+            pvals[idx] = T(ccdf(Chisq(2), Float64(W)))
+            pbonf[idx] = min(one(T), T(n_pairs) * pvals[idx])
+        else
+            stats[idx] = T(NaN)
+            pvals[idx] = T(NaN)
+            pbonf[idx] = T(NaN)
+        end
+    end
+    (statistic=stats, pvalue=pvals, pvalue_bonferroni=pbonf, pairs=pair_list)
+end
+
 function test_lambda_distinct(result; pairs=:all)
     blocks = _lambda_and_vcov(result)
     Tλ = eltype(blocks[1][1])
@@ -1973,21 +2168,49 @@ end
 
 function test_restrictions(result::GARCHSVARResult{T}, restrictions) where {T<:AbstractFloat}
     n = size(result.B0, 1)
-    U = result.shocks * result.B0'
+    U = result.shocks * transpose(result.B0)
     mask = _zero_mask(restrictions, n)
+    q = count(mask)
+    q == 0 && return _restriction_lr(result.loglik, result.loglik, 0)
     free = .!mask
     n_free = count(free)
+    all_free = trues(n, n)
     perm, signs = _align_to_zeros(result.B0, mask)
     B_al = result.B0[:, perm] .* signs'
-    B_al[mask] .= zero(T)
-    p0 = B_al[free]
-    h_al = result.cond_var[:, perm]
-    obj = p -> _garch_restricted_nll(p, U, h_al, free, n_free, n)
-    res = _minimize_unconstrained(obj, p0; method=:lbfgs, ad=:forward,
-                                  iterations=200, g_tol=T(1e-8),
-                                  allow_f_increases=true)
-    ℓ_r = -T(res.minimum)
-    _restriction_lr(result.loglik, ℓ_r, count(mask))
+    gp_al = result.garch_params[perm, :]
+
+    # Absorb unconditional shock SD √(ω / (1 - α - β)) into B_al so ω_j = 1 - α_j - β_j
+    # gives strictly nested free-B unrestricted (n² + 2n) and restricted (n² - q + 2n) MLEs
+    B_init = copy(B_al)
+    ab0 = T[]
+    for j in 1:n
+        om, al, be = gp_al[j, 1], gp_al[j, 2], gp_al[j, 3]
+        sd_j = sqrt(max(om / max(one(T) - al - be, T(1e-6)), T(1e-12)))
+        B_init[:, j] .*= sd_j
+        append!(ab0, _garch_pack_ab(al, be))
+    end
+
+    # Unrestricted free-B unit-variance-targeted GARCH MLE
+    p0_u = vcat(vec(B_init), ab0)
+    obj_u = p -> _garch_free_nll(p, U, all_free, n * n, n)
+    res_u = _minimize_unconstrained(obj_u, p0_u; method=:lbfgs, ad=:forward,
+                                    iterations=300, g_tol=T(1e-10), f_reltol=T(1e-13),
+                                    allow_f_increases=true)
+    p_u = Vector{T}(res_u.minimizer)
+    ℓ_u = -T(min(res_u.minimum, obj_u(p0_u)))
+
+    # Restricted free-B MLE with B[mask] == 0 and dynamic GARCH re-filtering
+    B_u = reshape(p_u[1:(n * n)], n, n)
+    ab_u = p_u[(n * n + 1):end]
+    B_r0 = copy(B_u)
+    B_r0[mask] .= zero(T)
+    p0_r = vcat(B_r0[free], ab_u)
+    obj_r = p -> _garch_free_nll(p, U, free, n_free, n)
+    res_r = _minimize_unconstrained(obj_r, p0_r; method=:lbfgs, ad=:forward,
+                                    iterations=300, g_tol=T(1e-10), f_reltol=T(1e-13),
+                                    allow_f_increases=true)
+    ℓ_r = -T(min(res_r.minimum, obj_r(p0_r)))
+    _restriction_lr(ℓ_u, ℓ_r, q)
 end
 
 # =============================================================================
@@ -2030,13 +2253,16 @@ function _transform_statid_vcov(result::NonGaussianMLResult{T}, perm::Vector{Int
     (perm == 1:n && all(==(1), signs)) && return V
     (isempty(V) || Q_new === nothing) && return V
     n_angles = n * (n - 1) ÷ 2
+    n_L = n * (n + 1) ÷ 2
     k_dp = try
         _n_dist_params(result.distribution)
     catch
         return V
     end
-    n_total = n_angles + n * k_dp
-    size(V) == (n_total, n_total) || return V
+    n_2 = n_angles + n * k_dp
+    has_L = size(V) == (n_2 + n_L, n_2 + n_L)
+    (has_L || size(V) == (n_2, n_2)) || return V
+    n_total = has_L ? n_2 + n_L : n_2
     B = zeros(T, n_total, n_total)
     if n_angles > 0
         θ_old = _Q_givens_angles(result.Q, n)
@@ -2059,6 +2285,11 @@ function _transform_statid_vcov(result::NonGaussianMLResult{T}, perm::Vector{Int
               n_angles + (j_old - 1) * k_dp + r] = sgn
         end
     end
+    if has_L
+        @inbounds for k in 1:n_L
+            B[n_2 + k, n_2 + k] = one(T)
+        end
+    end
     Vn = B * V * B'
     Matrix{T}((Vn + Vn') / 2)
 end
@@ -2069,8 +2300,11 @@ function _transform_statid_vcov(result::GARCHSVARResult{T}, perm::Vector{Int},
     (perm == 1:n && all(==(1), signs)) && return V
     (isempty(V) || Q_new === nothing) && return V
     n_angles = n * (n - 1) ÷ 2
-    n_total = n_angles + 3 * n
-    if size(V) == (n_total, n_total)
+    n_L = n * (n + 1) ÷ 2
+    n_2 = n_angles + 3 * n
+    has_L = size(V) == (n_2 + n_L, n_2 + n_L)
+    if has_L || size(V) == (n_2, n_2)
+        n_total = has_L ? n_2 + n_L : n_2
         B = zeros(T, n_total, n_total)
         if n_angles > 0
             θ_old = _Q_givens_angles(result.Q, n)
@@ -2083,6 +2317,11 @@ function _transform_statid_vcov(result::GARCHSVARResult{T}, perm::Vector{Int},
             for r in 1:3
                 B[n_angles + (j_new - 1) * 3 + r,
                   n_angles + (j_old - 1) * 3 + r] = one(T)
+            end
+        end
+        if has_L
+            @inbounds for k in 1:n_L
+                B[n_2 + k, n_2 + k] = one(T)
             end
         end
         Vn = B * V * B'
@@ -2104,7 +2343,9 @@ function _transform_statid_vcov(result::Union{NonGaussianGMMResult{T}, LewisTVVR
     V = result.vcov
     (isempty(V) || Q_new === nothing) && return V
     n_angles = n * (n - 1) ÷ 2
-    (n_angles > 0 && size(V) == (n_angles, n_angles)) || return V
+    n_L = n * (n + 1) ÷ 2
+    has_L = size(V) == (n_angles + n_L, n_angles + n_L)
+    (n_angles > 0 && (has_L || size(V) == (n_angles, n_angles))) || return V
     Q_old = result.Q
     has_raw_theta = length(result.theta) == n_angles && all(isfinite, result.theta)
     if perm == 1:n && all(==(1), signs)
@@ -2121,6 +2362,15 @@ function _transform_statid_vcov(result::Union{NonGaussianGMMResult{T}, LewisTVVR
     end
     θ_new = _Q_givens_angles(Q_new, n)
     J = _givens_chart_jacobian(θ_old, M, θ_new, n)
+    if has_L
+        B = zeros(T, n_angles + n_L, n_angles + n_L)
+        B[1:n_angles, 1:n_angles] .= J
+        @inbounds for k in 1:n_L
+            B[n_angles + k, n_angles + k] = one(T)
+        end
+        Vn = B * V * B'
+        return Matrix{T}((Vn + Vn') / 2)
+    end
     Vn = J * V * J'
     Matrix{T}((Vn + Vn') / 2)
 end

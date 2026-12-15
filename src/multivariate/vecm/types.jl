@@ -36,11 +36,12 @@ speeds, and β (n × r) are cointegrating vectors.
 - `Sigma`: Residual covariance (n × n)
 - `aic`, `bic`, `hqic`: Information criteria
 - `loglik`: Log-likelihood
-- `deterministic`: `:none`, `:constant`, or `:trend`
+- `deterministic`: `:none`, `:constant`, `:unrestricted_constant`, `:trend`, or `:unrestricted_trend`
 - `method`: `:johansen` or `:engle_granger`
 - `johansen_result`: Johansen test result (if applicable)
 - `varnames`: Names of the `n` endogenous variables (`Vector{String}`)
 - `dates`: Optional observation date labels (`Union{Nothing,Vector{String}}`)
+- `trend`: Linear trend coefficients in differences (`Vector{T}`, length `n`; equals `α τ_c` in Case 4 `:trend`, unrestricted `δ` in Case 5 `:unrestricted_trend`, zeros in Cases 1–3)
 """
 struct VECMModel{T<:AbstractFloat} <: AbstractVARModel
     Y::Matrix{T}
@@ -62,15 +63,23 @@ struct VECMModel{T<:AbstractFloat} <: AbstractVARModel
     johansen_result::Union{Nothing,JohansenResult{T}}
     varnames::Vector{String}
     dates::Union{Nothing,Vector{String}}
+    trend::Vector{T}
 end
 
-# Backward-compatible constructor (pre-RPT-03 dates field).
+# Backward-compatible constructors (pre-RPT-03 dates field & pre-trend field).
 VECMModel{T}(Y, p, rank, alpha, beta, Pi, Gamma, mu, U, Sigma,
              aic, bic, hqic, loglik, deterministic, method, johansen_result,
              varnames) where {T<:AbstractFloat} =
     VECMModel{T}(Y, p, rank, alpha, beta, Pi, Gamma, mu, U, Sigma,
                  aic, bic, hqic, loglik, deterministic, method, johansen_result,
-                 varnames, nothing)
+                 varnames, nothing, zeros(T, size(Y, 2)))
+
+VECMModel{T}(Y, p, rank, alpha, beta, Pi, Gamma, mu, U, Sigma,
+             aic, bic, hqic, loglik, deterministic, method, johansen_result,
+             varnames, dates) where {T<:AbstractFloat} =
+    VECMModel{T}(Y, p, rank, alpha, beta, Pi, Gamma, mu, U, Sigma,
+                 aic, bic, hqic, loglik, deterministic, method, johansen_result,
+                 varnames, dates, zeros(T, size(Y, 2)))
 
 function Base.getproperty(m::VECMModel, s::Symbol)
     if s === :eigenvalues
@@ -94,7 +103,7 @@ end
 nvars(m::VECMModel) = size(m.Y, 2)
 nlags(m::VECMModel) = m.p
 effective_nobs(m::VECMModel) = size(m.U, 1)
-ncoefs(m::VECMModel) = m.rank + nvars(m) * (m.p - 1) + (m.deterministic != :none ? 1 : 0) + (m.deterministic == :trend ? 1 : 0)
+ncoefs(m::VECMModel) = m.rank + nvars(m) * (m.p - 1) + (m.deterministic != :none ? 1 : 0) + (m.deterministic ∈ (:trend, :unrestricted_trend) ? 1 : 0)
 
 """
     cointegrating_rank(m::VECMModel) -> Int

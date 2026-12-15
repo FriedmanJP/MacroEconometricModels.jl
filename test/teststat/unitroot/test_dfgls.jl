@@ -101,7 +101,63 @@ using Test, MacroEconometricModels, Random, StatsAPI
     @testset "Error handling" begin
         @test_throws ArgumentError test_dfgls(randn(rng, 10))
         @test_throws ArgumentError test_dfgls(y_stat; trend=:none)
+        @test_throws ArgumentError test_dfgls(y_stat; lags=:bogus)
+        @test_throws ArgumentError test_dfgls(y_stat; lags=-1)
+        @test_throws ArgumentError test_dfgls(y_stat; max_lags=-1)
         @test_throws DataValidationError test_dfgls(ones(100))
         @test_throws DataValidationError test_ers(ones(100))
+    end
+
+    @testset "TC-H02 & TC-C03: ERS Table 1 CVs, exact MPT, scale invariance & MC" begin
+        M = MacroEconometricModels
+        # Pillar 1 (TC-H02): ERS (1996) Table 1 constant CVs (-1.944 at 5%, T=100, NOT -2.127)
+        cv100_0 = M._dfgls_critical_values(:constant, 100, 0, Float64)
+        @test isapprox(cv100_0[5], -1.944; atol=0.01)
+        @test isapprox(cv100_0[1], -2.598; atol=0.03)
+        @test isapprox(cv100_0[10], -1.617; atol=0.02)
+        @test cv100_0[1] < cv100_0[5] < cv100_0[10]
+        # Adding lags shifts CVs toward zero (positive p/T slope)
+        cv100_8 = M._dfgls_critical_values(:constant, 100, 8, Float64)
+        @test cv100_8[5] > cv100_0[5]
+
+        # Pillar 1 (TC-C03): exact Ng & Perron (2001) eq. (7) MPT with -c_bar = +7 for :constant
+        r_df = test_dfgls(y_rw; trend=:constant, lags=0)
+        r_np = test_ng_perron(y_rw; trend=:constant)
+        ers = M._ers_pt_statistic(y_rw, :constant)
+        n = length(y_rw)
+        sum_yd2 = sum(ers.y_d[1:end-1] .^ 2) / n^2
+        T_term = ers.y_d[end]^2 / n
+        mpt_exact = (49.0 * sum_yd2 + 7.0 * T_term) / ers.f00
+        @test r_df.MPT ≈ mpt_exact atol=1e-10
+        @test r_np.MPT ≈ mpt_exact atol=1e-10
+        @test r_df.MZa ≈ r_np.MZa atol=1e-10
+        @test r_df.MZt ≈ r_np.MZt atol=1e-10
+
+        # Pillar 2 (M-02): scale invariance under IC lag selection + :hqic / :maic support
+        for crit in (:aic, :bic, :hqic, :maic)
+            r_lo = test_dfgls(0.01 .* y_rw; trend=:constant, lags=crit)
+            r_hi = test_dfgls(100.0 .* y_rw; trend=:constant, lags=crit)
+            @test r_lo.lags == r_hi.lags
+            @test r_lo.statistic ≈ r_hi.statistic atol=1e-8
+            @test r_lo.MPT ≈ r_hi.MPT atol=1e-8
+        end
+
+        # Pillar 4: Compact deterministic MC size & power (T=150)
+        rng = Random.Xoshiro(202602)
+        rej_h0 = 0
+        for _ in 1:100
+            y0 = cumsum(randn(rng, 150))
+            r0 = test_dfgls(y0; trend=:constant, lags=0)
+            r0.statistic < r0.critical_values[5] && (rej_h0 += 1)
+        end
+        @test 0.01 <= rej_h0 / 100 <= 0.15
+        rej_h1 = 0
+        for _ in 1:50
+            y1 = zeros(150); y1[1] = randn(rng)
+            for t in 2:150; y1[t] = 0.5 * y1[t-1] + randn(rng); end
+            r1 = test_dfgls(y1; trend=:constant, lags=0)
+            r1.statistic < r1.critical_values[5] && (rej_h1 += 1)
+        end
+        @test rej_h1 / 50 >= 0.80
     end
 end

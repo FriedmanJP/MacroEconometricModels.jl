@@ -21,7 +21,7 @@ Tests H₀: y is stationary against H₁: y has a unit root.
 
 # Keyword Arguments
 - `trend::Symbol=:constant`: Deterministic specification — `:constant` (level stationarity) or `:trend` (trend stationarity)
-- `bandwidth::Union{Int,Symbol}=:auto`: Bartlett kernel bandwidth, or `:auto` for Newey-West selection
+- `bandwidth::Union{Int,Symbol}=:auto`: Bartlett kernel bandwidth, or `:auto` for Schwert/Newey-West `floor(Int, 4*(n/100)^(2/9))` selection
 
 # Returns
 `KPSSResult` containing test statistic, p-value, critical values, etc.
@@ -65,8 +65,16 @@ function test_kpss(y::AbstractVector{T};
     # Compute partial sums
     S = cumsum(resid)
 
-    # Determine bandwidth
-    bw = bandwidth == :auto ? _nw_bandwidth(resid) : bandwidth
+    # Determine bandwidth (Schwert / Newey-West O(n^{2/9}) plug-in; avoids O(n) collapse)
+    bw = if bandwidth isa Symbol
+        bandwidth === :auto ||
+            throw(ArgumentError("bandwidth must be :auto or a non-negative integer; got :$bandwidth"))
+        floor(Int, 4 * (n / 100)^(2 / 9))
+    else
+        (0 <= bandwidth < n) ||
+            throw(ArgumentError("bandwidth must satisfy 0 <= bandwidth < n; got $bandwidth"))
+        Int(bandwidth)
+    end
 
     # Long-run variance estimate
     lrv = _long_run_variance(resid, bw)

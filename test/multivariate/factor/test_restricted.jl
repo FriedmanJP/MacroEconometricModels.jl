@@ -265,4 +265,27 @@ const rfm_nobs = MacroEconometricModels.nobs
         @test all(fm.loadings[10, :] .== 0.0)
     end
 
+    @testset "MV4-H1: Exact blockwise OLS optimality on correlated blocks & UnitRange blocks" begin
+        rng = Xoshiro(4101)
+        T_obs, N = 200, 10
+        # Strongly correlated block factors (rho = 0.90) where masked unconstrained OLS fails
+        z1 = randn(rng, T_obs)
+        f1 = z1
+        f2 = 0.90 .* z1 .+ sqrt(1.0 - 0.90^2) .* randn(rng, T_obs)
+        L1 = 0.8 .+ 0.4 .* rand(rng, 5)
+        L2 = 0.8 .+ 0.4 .* rand(rng, 5)
+        X = hcat(f1 * L1', f2 * L2') .+ 0.35 .* randn(rng, T_obs, N)
+
+        # UnitRange values accepted by AbstractDict{Symbol, <:AbstractVector{Int}}
+        fm = estimate_factors(X, 2; blocks=Dict(:b1 => 1:5, :b2 => 6:10), standardize=false)
+        @test fm isa FactorModel{Float64}
+
+        # Exact optimal disjoint-block rank-1 PCA Frobenius objective
+        s1 = svd(X[:, 1:5]); X1_hat = s1.U[:, 1:1] * Diagonal(s1.S[1:1]) * s1.Vt[1:1, :]
+        s2 = svd(X[:, 6:10]); X2_hat = s2.U[:, 1:1] * Diagonal(s2.S[1:1]) * s2.Vt[1:1, :]
+        opt_frob = norm(X - hcat(X1_hat, X2_hat))
+        est_frob = norm(X - rfm_predict(fm))
+        @test est_frob <= opt_frob + 1e-4
+    end
+
 end

@@ -165,8 +165,14 @@ function _build_iodata(Zm::Matrix{T}, Ym, Vm, x, sectors, regions, fd_cats, va_c
     size(Ym, 1) == n || throw(ArgumentError("Y rows ($(size(Ym, 1))) must equal n=$n"))
     size(Vm, 2) == n || throw(ArgumentError("va cols ($(size(Vm, 2))) must equal n=$n"))
     secs = isempty(sectors) ? ["sector$(i)" for i in 1:n] : collect(String.(sectors))
+    length(secs) == n || throw(ArgumentError(
+        "sectors length ($(length(secs))) must equal n=$n"))
     fds  = isempty(fd_cats) ? ["fd$(j)" for j in 1:size(Ym, 2)] : collect(String.(fd_cats))
+    length(fds) == size(Ym, 2) || throw(ArgumentError(
+        "fd_cats length ($(length(fds))) must equal size(Y, 2)=$(size(Ym, 2))"))
     vas  = isempty(va_cats) ? ["va$(j)" for j in 1:size(Vm, 1)] : collect(String.(va_cats))
+    length(vas) == size(Vm, 1) || throw(ArgumentError(
+        "va_cats length ($(length(vas))) must equal size(va, 1)=$(size(Vm, 1))"))
     if check
         tol_c = T === Float64 ? T(1e-6) : T(1e-4)
         rowbal = vec(sum(Zm, dims=2)) .+ vec(sum(Ym, dims=2))

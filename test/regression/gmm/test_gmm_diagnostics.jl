@@ -329,8 +329,8 @@ end
     end
     @test 2.0 < sum(Fstats) / length(Fstats) < 6.0
 
-    rw = Random.Xoshiro(9)
-    dw = dgp_gmm(rw; kind=:iv, beta=[1.0, 0.5], N=1000, hetero=false,
+    rng = Random.Xoshiro(9)
+    dw = dgp_gmm(rng; kind=:iv, beta=[1.0, 0.5], N=1000, hetero=false,
                  overid_k=2, pi1=0.07)
     moment_fn(theta, dd) = dd[:, 4:6] .* (dd[:, 1] - dd[:, 2:3] * theta)
     res = estimate_gmm(moment_fn, [0.0, 0.0], hcat(dw.y, dw.X, dw.Z);
@@ -386,4 +386,33 @@ end
             @test !isempty(strip(sprint(show, res)))
         end
     end
+end
+
+@testset "Pillar 1: gmm_objective FD gradient & Hessian optimality check" begin
+    rng = Xoshiro(8810)
+    n = 200
+    X = hcat(ones(n), randn(rng, n))
+    Z = hcat(X, randn(rng, n))
+    y = X * [1.0, -0.5] .+ 0.4 .* randn(rng, n)
+    dat = hcat(y, X, Z)
+    mom(th, dd) = dd[:, 4:6] .* (dd[:, 1] .- dd[:, 2:3] * th)
+    res = estimate_gmm(mom, [0.0, 0.0], dat; weighting=:two_step, hac=false)
+    W = res.W
+    qfn(th) = gmm_objective(mom, th, dat, W)
+
+    # Central FD gradient vs exact analytical 2 * G' * W * g_bar at interior test point
+    th_t = [0.6, -0.1]
+    eps_fd = 1e-6
+    g_fd = [(qfn(th_t .+ eps_fd .* (1:2 .== j)) - qfn(th_t .- eps_fd .* (1:2 .== j))) / (2 * eps_fd) for j in 1:2]
+    M_t = mom(th_t, dat)
+    gb_t = vec(mean(M_t; dims=1))
+    G_t = -(Z' * X) / n
+    g_exact = 2.0 .* (G_t' * W * gb_t)
+    @test isapprox(g_fd, g_exact; rtol=1e-7)
+
+    # First-order optimality & PD Hessian at converged solution
+    g_opt = [(qfn(res.theta .+ eps_fd .* (1:2 .== j)) - qfn(res.theta .- eps_fd .* (1:2 .== j))) / (2 * eps_fd) for j in 1:2]
+    @test maximum(abs, g_opt) < 1e-6
+    H_exact = 2.0 .* (G_t' * W * G_t)
+    @test minimum(eigvals(Symmetric(H_exact))) > 0.0
 end

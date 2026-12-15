@@ -145,7 +145,96 @@ using LinearAlgebra, Statistics, Random, Distributions
         @test rd1.tau_bias_corrected ≈ rd2.tau_bias_corrected rtol = 1e-10
     end
 
-    @testset "display and validation" begin
+    @testset "Fuzzy RDD signed residual covariance & negative τ MC SE (CG-C3)" begin
+        # Exact negative τ = -2.0 with endogenous treatment: old sqrt(s2*s2d) inflated SE 6.35x.
+        R_mc = 80; n = 1200; tau0 = -2.0
+        taus = Vector{Float64}(undef, R_mc)
+        ses  = Vector{Float64}(undef, R_mc)
+        cov  = 0
+        for r in 1:R_mc
+            rng = Xoshiro(8300 + r)
+            x = 2.0 .* rand(rng, n) .- 1.0
+            v = randn(rng, n)
+            d = Float64.((0.25 .+ 0.5 .* (x .>= 0.0) .+ 0.25 .* v) .> 0.5)
+            # Correlated outcome disturbance (strong endogeneity)
+            y = 0.5 .+ 0.8 .* x .+ tau0 .* d .+ 0.4 .* v .+ 0.3 .* randn(rng, n)
+            rd = estimate_rdd(y, x; cutoff=0.0, fuzzy=d, h=0.5, b=0.75)
+            taus[r] = rd.tau_bias_corrected
+            ses[r]  = rd.se_robust
+            rd.ci_robust[1] <= tau0 <= rd.ci_robust[2] && (cov += 1)
+        end
+        emp_sd = Statistics.std(taus)
+        se_ratio = Statistics.mean(ses) / emp_sd
+        @test isapprox(Statistics.mean(taus), tau0; atol=0.15)
+        @test 0.75 <= se_ratio <= 1.30           # calibrated SE (catches 6.35x inflation!)
+        @test 0.85 <= cov / R_mc <= 0.99
+
+        # Negative correlation with positive τ = +2.0: SE remains strictly positive & accurate
+        rng = Xoshiro(8399); n2 = 2000
+        x2 = 2.0 .* rand(rng, n2) .- 1.0
+        v2 = randn(rng, n2)
+        d2 = Float64.((0.25 .+ 0.5 .* (x2 .>= 0.0) .+ 0.25 .* v2) .> 0.5)
+        y2 = 0.5 .+ 0.6 .* x2 .+ 2.0 .* d2 .- 0.6 .* v2 .+ 0.25 .* randn(rng, n2)
+        rd2 = estimate_rdd(y2, x2; cutoff=0.0, fuzzy=d2)
+        @test isapprox(rd2.tau_bias_corrected, 2.0; atol=0.35)
+        @test isfinite(rd2.se_robust) && rd2.se_robust > 0
+    end
+
+    @testset "Pilot-window annulus residuals (CG-C4)" begin
+        # Adding heteroskedasticity strictly in the pilot annulus h < |x| <= b must
+        # leave se_conventional UNCHANGED while strictly increasing se_robust.
+        rng = Xoshiro(8401); n = 2000; hfix = 0.4; bfix = 0.6
+        x = 2.0 .* rand(rng, n) .- 1.0
+        eps_base = 0.3 .* randn(rng, n)
+        y_hom = 1.0 .+ 0.8 .* x .+ 0.5 .* (x .>= 0.0) .+ eps_base
+        annulus = (abs.(x) .> hfix) .& (abs.(x) .<= bfix)
+        y_het = copy(y_hom)
+        y_het[annulus] .+= 9.0 .* eps_base[annulus]   # 10x noise strictly in outer annulus
+
+        rd_hom = estimate_rdd(y_hom, x; cutoff=0.0, kernel=:uniform, p=1, h=hfix, b=bfix)
+        rd_het = estimate_rdd(y_het, x; cutoff=0.0, kernel=:uniform, p=1, h=hfix, b=bfix)
+        @test rd_het.se_conventional ≈ rd_hom.se_conventional rtol = 1e-12
+        @test rd_het.se_robust > 1.8 * rd_hom.se_robust   # old s2=0 on annulus gave exact equality!
+    end
+
+    @testset "Kernel-specific IK/CCT bandwidth, jump invariance & scale equivariance (CG-H16)" begin
+        rng = Xoshiro(8160); n = 2500
+        x = 2.0 .* rand(rng, n) .- 1.0
+        # Asymmetric curvature so h is strictly interior (unclamped)
+        y0 = 0.5 .+ 1.0 .* x .+ 3.0 .* (x .^ 2) .* (x .< 0.0) .+ 0.4 .* randn(rng, n)
+
+        rd_tri  = estimate_rdd(y0, x; cutoff=0.0, kernel=:triangular, p=1)
+        rd_epan = estimate_rdd(y0, x; cutoff=0.0, kernel=:epanechnikov, p=1)
+        rd_unif = estimate_rdd(y0, x; cutoff=0.0, kernel=:uniform, p=1)
+        # Exact theoretical IK/CCT ordering and constant ratio C_tri / C_unif = (480 / 144)^(1/5)
+        @test rd_tri.h > rd_epan.h > rd_unif.h
+        @test isapprox(rd_tri.h / rd_unif.h, (480.0 / 144.0)^(1 / 5); rtol=1e-10)
+
+        # Jump invariance: adding +20*(x >= 0) leaves h, b, and SEs invariant (old code inflated 4.92x!)
+        y_jump = y0 .+ 20.0 .* (x .>= 0.0)
+        rd_j = estimate_rdd(y_jump, x; cutoff=0.0, kernel=:triangular, p=1)
+        @test rd_j.h ≈ rd_tri.h rtol = 1e-10
+        @test rd_j.b ≈ rd_tri.b rtol = 1e-10
+        @test rd_j.tau_conventional ≈ rd_tri.tau_conventional + 20.0 atol = 1e-10
+        @test rd_j.tau_bias_corrected ≈ rd_tri.tau_bias_corrected + 20.0 atol = 1e-10
+        @test rd_j.se_robust ≈ rd_tri.se_robust rtol = 1e-10
+
+        # Scale equivariance: y -> 100y leaves h, b invariant and scales tau, se by 100
+        rd_sy = estimate_rdd(100.0 .* y_jump, x; cutoff=0.0, kernel=:triangular, p=1)
+        @test rd_sy.h ≈ rd_j.h rtol = 1e-10
+        @test rd_sy.b ≈ rd_j.b rtol = 1e-10
+        @test rd_sy.tau_bias_corrected ≈ 100.0 * rd_j.tau_bias_corrected rtol = 1e-10
+        @test rd_sy.se_robust ≈ 100.0 * rd_j.se_robust rtol = 1e-10
+
+        # Scale equivariance: x -> 10x + 3 (cutoff = 3) scales h, b by 10 and leaves tau, se invariant
+        rd_sx = estimate_rdd(y_jump, 10.0 .* x .+ 3.0; cutoff=3.0, kernel=:triangular, p=1)
+        @test rd_sx.h ≈ 10.0 * rd_j.h rtol = 1e-10
+        @test rd_sx.b ≈ 10.0 * rd_j.b rtol = 1e-10
+        @test rd_sx.tau_bias_corrected ≈ rd_j.tau_bias_corrected rtol = 1e-10
+        @test rd_sx.se_robust ≈ rd_j.se_robust rtol = 1e-10
+    end
+
+    @testset "display and validation (L38)" begin
         rng = Random.Xoshiro(3); n = 600
         x = 2 .* rand(rng, n) .- 1
         y = (@. 0.5 * x + 0.5 * (x >= 0)) .+ 0.2 .* randn(rng, n)
@@ -156,9 +245,19 @@ using LinearAlgebra, Statistics, Random, Distributions
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, p=0)
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, conf_level=0.0)
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, conf_level=1.0)
+        @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, h=-0.1)
+        @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, h=Inf)
+        @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, b=-0.1)
+        @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, b=NaN)
         @test_throws ArgumentError estimate_rdd(y, x[1:10]; cutoff=0.0)
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=0.0, fuzzy=ones(5))
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=99.0)
         @test_throws ArgumentError estimate_rdd(y, x; cutoff=-99.0)
+        y_nan = copy(y); y_nan[1] = NaN
+        x_nan = copy(x); x_nan[1] = NaN
+        d_nan = Float64.(x .>= 0.0); d_nan[1] = NaN
+        @test_throws DataValidationError estimate_rdd(y_nan, x; cutoff=0.0)
+        @test_throws DataValidationError estimate_rdd(y, x_nan; cutoff=0.0)
+        @test_throws DataValidationError estimate_rdd(y, x; cutoff=0.0, fuzzy=d_nan)
     end
 end

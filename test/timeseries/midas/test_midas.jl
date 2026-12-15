@@ -241,13 +241,40 @@ import ForwardDiff
 
         mb = estimate_midas(y, x; m=m, K=K, weights=:beta2, p_ar=0)
         @test mb isa MIDASModel
+        @test mb.theta[1] > 0 && mb.theta[2] > 0      # M-12: strictly positive log-parameterized Beta
         @test sum(mb.w) ≈ 1.0 atol = 1e-10
         @test mb.r2 > 0.7
+        @test all(isfinite, stderror(mb))
+
+        mb3 = estimate_midas(y, x; m=m, K=K, weights=:beta3, p_ar=0)
+        @test mb3 isa MIDASModel
+        @test mb3.theta[1] > 0 && mb3.theta[2] > 0
+        @test sum(mb3.w) ≈ 1.0 atol = 1e-10
+        @test all(isfinite, stderror(mb3))
 
         ma = estimate_midas(y, x; m=m, K=K, weights=:almon, p_ar=0, poly_degree=2)
         @test ma isa MIDASModel
         @test sum(ma.w) ≈ 1.0 atol = 1e-10
-        @test length(ma.theta) == 3   # degree 2 ⇒ 3 params
+        @test length(ma.theta) == 3   # [1, θ₂, θ₃] with θ₁ ≡ 1 radial normalization
+        @test ma.theta[1] == 1.0
+        # M-12: exact identified dof (excludes redundant radial scale θ₁) and full-rank identified vcov
+        @test dof(ma) == length(ma.beta) + ma.poly_degree
+        @test aic(ma) ≈ -2 * loglikelihood(ma) + 2 * dof(ma) atol = 1e-8
+        @test stderror(ma)[length(ma.beta) + 1] == 0.0
+        id_idx = [1, 2, 4, 5]
+        V_id = vcov(ma)[id_idx, id_idx]
+        @test minimum(eigen(Symmetric(V_id)).values) > 0.0
+        @test all(isfinite, stderror(ma))
+
+        # Degree-0 normalized Almon: constant equal weights, zero free nonlinear params
+        ma0 = estimate_midas(y, x; m=m, K=K, weights=:almon, p_ar=0, poly_degree=0)
+        @test ma0.w ≈ fill(1.0 / K, K) atol = 1e-12
+        @test dof(ma0) == length(ma0.beta)
+
+        # M-12: n <= p sample-size guard for U-MIDAS and restricted MIDAS
+        rng = Xoshiro(9991)
+        @test_throws ArgumentError estimate_midas(randn(rng, 4), randn(rng, 12); m=3, K=5, weights=:umidas)
+        @test_throws ArgumentError estimate_midas(randn(rng, 5), randn(rng, 15); m=3, K=4, weights=:expalmon)
     end
 
     # =========================================================================

@@ -46,19 +46,21 @@ table satisfy ``p = (I - A')^{-1} v = \\mathbf{1}`` with
   sector index/name → shock. Defaults to zeros.
 - `dtax` — same shape; added to `dva` (e.g. a production-tax wedge).
 - `mode` — `:leontief` (default) uses ``(I - A')^{-1}``; `:ghosh` uses the
-  Ghosh dual ``(I - B)^{-1}`` (see note below).
+  Dietzenbacher (1997) Ghosh price dual ``\\hat{x}^{-1} (I - B')^{-1} \\hat{x}``
+  (see note below).
 
 # Orientation
 Column orientation: ``A_{ij}`` = input of ``i`` per unit output of ``j``.
 The dual multiplies on the left by ``(I - A')^{-1} = L'``.
 
-!!! warning "Ghosh dual is descriptive"
-    With `mode=:ghosh`, prices are obtained from the allocation coefficients
-    ``B`` via ``\\Delta p = (I - B)^{-1}\\Delta v``. Dietzenbacher (1997) shows
-    that the Ghosh system is a valid *price* model equivalent (under fixed
-    quantities) to the Leontief dual; the *quantity* interpretation of Ghosh
-    is the one Oosterhaven (1988) finds implausible. Prefer `:leontief` for
-    cost-push analysis.
+!!! note "Dietzenbacher (1997) Ghosh price dual"
+    With `mode=:ghosh`, prices are computed from the allocation coefficients
+    ``B = \\hat{x}^{-1} Z`` and Ghosh inverse ``G = (I - B)^{-1}`` via
+    ``\\Delta p = \\hat{x}^{-1} G' \\hat{x}\\,\\Delta v``. Dietzenbacher (1997)
+    shows that under fixed physical quantities this Ghosh price model is
+    mathematically equivalent to the Leontief cost-push dual ``L'\\Delta v``
+    and preserves unit base prices ``\\hat{x}^{-1} G' \\hat{x} v = \\mathbf{1}``.
+    (Only the *quantity* interpretation of Ghosh is critiqued by Oosterhaven 1988.)
 """
 function io_price_model(io::IOData{T};
                         dva=nothing, dtax=nothing, mode::Symbol=:leontief) where {T<:AbstractFloat}
@@ -71,9 +73,16 @@ function io_price_model(io::IOData{T};
         dp = M * dv
     elseif mode === :ghosh
         B = allocation_coefficients(io)
-        # Descriptive Ghosh dual: Δp = (I − B)⁻¹ Δv
-        M = Matrix{T}(robust_inv(Matrix{T}(I - B)))
-        dp = M * dv
+        # Dietzenbacher (1997) Ghosh price dual: x̂ Δp = G' (x̂ Δv) ⇒ Δp = x̂⁻¹ G' x̂ Δv = L' Δv
+        G = Matrix{T}(robust_inv(Matrix{T}(I - B)))
+        invx = _invdiag(io.x)
+        dp = invx .* (G' * (io.x .* dv))
+        # Guard zero-output sectors where x_i == 0 ⇒ Δp_i = Δv_i (matching L' Δv)
+        @inbounds for i in 1:n
+            if io.x[i] == zero(T)
+                dp[i] = dv[i]
+            end
+        end
     else
         throw(ArgumentError("mode must be :leontief or :ghosh; got :$mode"))
     end

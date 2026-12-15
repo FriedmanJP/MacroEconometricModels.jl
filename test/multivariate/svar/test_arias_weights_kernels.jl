@@ -197,7 +197,9 @@ using MacroEconometricModels
         Q_zero_rep = MacroEconometricModels._draw_Q_with_zero_restrictions(restrictions_with_zeros, Phi, L; rng=rng_copy)
         w2_rep = MacroEconometricModels._compute_importance_weight(Q_zero_rep, model, setup_rep, restrictions_with_zeros, Phi, L)
         @test w2 == w2_rep
-        @test 10 < w2 < 50
+        @test isfinite(w2)
+        w2_fd = MacroEconometricModels._compute_importance_weight_fd(Q_zero, model, setup, restrictions_with_zeros, Phi, L)
+        @test isapprox(w2, w2_fd; rtol=1e-6)
     end
 
     @testset "_build_zero_constraint_matrix" begin
@@ -273,10 +275,12 @@ end
     @testset "Weight variability with zero restrictions" begin
         rng = Xoshiro(42424)
         T_obs, n, p = 200, 3, 1
-        Y = randn(rng, T_obs, n)
+        B_corr = [1.0 0.0 0.0; 0.6 0.8 0.0; -0.3 0.5 0.9]
+        Y = randn(rng, T_obs, n) * B_corr'
         model = estimate_var(Y, p)
 
-        zrs = [zero_restriction(2, 1), zero_restriction(3, 1)]
+        # Split zeros across shocks 1 & 2 so q_1 varies on S^1 -> genuine draw-dependent weights
+        zrs = [zero_restriction(2, 1), zero_restriction(3, 2)]
         signs = [sign_restriction(1, 1, :positive)]
         restrictions = SVARRestrictions(n; zeros=zrs, signs=signs)
 
@@ -285,6 +289,13 @@ end
         @test unique_weights > 1
         @test all(w -> w > 0, result.weights)
         @test abs(sum(result.weights) - 1.0) < 1e-10
+
+        # Exact O(2) symmetry (MV2-C01): two impact zeros on shock 1 uniquely fix q_1 up to sign,
+        # so rotations of (q_2, q_3) are isometries with identical volume-element weights.
+        r_pin = SVARRestrictions(n; zeros=[zero_restriction(2, 1), zero_restriction(3, 1)],
+                                 signs=[sign_restriction(1, 1, :positive)])
+        res_pin = identify_arias(model, r_pin, 10; n_draws=10, n_rotations=100, rng=Xoshiro(42425))
+        @test all(w -> isapprox(w, 0.1; atol=1e-8), res_pin.weights)
     end
 
     @testset "Pure sign restrictions give unit weights" begin
@@ -310,24 +321,29 @@ end
         @test isapprox(J_num, J_exact, atol=1e-5)
     end
 
-    @testset "Structural param roundtrip" begin
+    @testset "Structural param roundtrip (MV2-C01 exact Sigma & Q)" begin
         rng = Xoshiro(44444)
         T_obs, n, p = 200, 3, 1
-        Y = randn(rng, T_obs, n)
+        # Correlated errors so A0_inv' * A0_inv != A0_inv * A0_inv'
+        B_corr = [1.0 0.4 -0.2; 0.3 1.1 0.5; -0.2 0.3 0.9]
+        Y = randn(rng, T_obs, n) * B_corr'
         model = estimate_var(Y, p)
 
         L = safe_cholesky(model.Sigma)
-        Q = MacroEconometricModels.generate_Q(n, Float64)
+        Q = MacroEconometricModels.generate_Q(n, Float64; rng=rng)
 
         A0, Aplus = MacroEconometricModels._rf_to_struct(model.B, L, Q)
         B_rec, Sigma_rec = MacroEconometricModels._struct_to_rf(A0, Aplus)
-        @test isapprox(B_rec, model.B, atol=1e-8)
+        @test isapprox(B_rec, model.B, atol=1e-10)
+        @test isapprox(Sigma_rec, model.Sigma, atol=1e-12)
 
         L_rec = safe_cholesky(Sigma_rec)
         Q_rec = Matrix{Float64}(L_rec') * A0
+        @test norm(Q_rec' * Q_rec - I(n)) < 1e-12
+        @test isapprox(Q_rec, Q, atol=1e-10)
         A0_rec, Aplus_rec = MacroEconometricModels._rf_to_struct(B_rec, L_rec, Q_rec)
-        @test isapprox(A0_rec, A0, atol=1e-8)
-        @test isapprox(Aplus_rec, Aplus, atol=1e-8)
+        @test isapprox(A0_rec, A0, atol=1e-10)
+        @test isapprox(Aplus_rec, Aplus, atol=1e-10)
     end
 
     @testset "Q ↔ spheres roundtrip" begin
@@ -483,10 +499,17 @@ end
         J = ForwardDiff.jacobian(ff_h, structpara)
         @test all(isfinite, J)
         @test size(J) == (22, 21)
-        @test rank(J) == length(structpara)
+        # MV2-C01: with exact orthogonal Q_rf = L_rf' * A0, w ∈ S^0 × S^1 × S^0 has 1 tangent dim,
+        # so dim(B)=12 + dim(Σ)=6 + dim(w)=1 = 19 == length(structpara) - length(zrs),
+        # and the restriction-manifold projection J * nullspace(Dh) has full rank 19.
+        @test rank(J) == length(structpara) - length(zrs)
         @test !any(isnan, J)
 
         zero_fn = MacroEconometricModels._build_zero_restrictions_fn(restrictions, n, m_size, p, max_h, Float64)
+        # MV2-C01: zero_fn must vanish on the zero-restricted structural parameters
+        @test norm(zero_fn(structpara)) < 1e-12
+        Ns_z = nullspace(ForwardDiff.jacobian(zero_fn, structpara))
+        @test rank(J * Ns_z) == size(Ns_z, 2)
         lve = MacroEconometricModels._log_volume_element(ff_h, structpara, zero_fn)
         lve_fd = MacroEconometricModels._log_volume_element_fd(ff_h, structpara, zero_fn)
         @test lve ≈ lve_fd rtol = 1e-6

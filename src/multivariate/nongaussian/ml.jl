@@ -172,13 +172,23 @@ function _mixture_normal_logpdf(x::Tx, p_mix::Tp, sigma1::Ts1,
     _mixture_normal_logpdf(x, p_mix, z, sigma1, z, sigma2)
 end
 
-"""Skew-normal log-pdf: f(x) = 2 φ(x) Φ(αx)."""
+"""Raw Azzalini skew-normal log-pdf: f(x) = 2 φ(x) Φ(αx)."""
 function _skew_normal_logpdf(x::Tx, alpha::Ta) where {Tx<:Real, Ta<:Real}
     T = float(promote_type(Tx, Ta))
     xt = T(x)
-    Tf = typeof(ForwardDiff.value(zero(T)))
+    Tf = typeof(_ng_primal_float(zero(T)))
     d0 = Normal(zero(Tf), one(Tf))
     T(log(T(2)) + logpdf(d0, xt) + logcdf(d0, T(alpha) * xt))
+end
+
+"""Zero-mean, unit-variance standardized Azzalini skew-normal log-pdf."""
+function _skew_normal_std_logpdf(x::Tx, alpha::Ta) where {Tx<:Real, Ta<:Real}
+    T = float(promote_type(Tx, Ta))
+    a = T(alpha)
+    delta = a / sqrt(one(T) + a * a)
+    mu_z = delta * sqrt(T(2) / T(π))
+    sd_z = sqrt(max(one(T) - mu_z * mu_z, T(1e-12)))
+    _skew_normal_logpdf(mu_z + sd_z * T(x), a) + log(sd_z)
 end
 
 """Real part of log Γ(m + i y) using SpecialFunctions for IEEE floats."""
@@ -390,12 +400,15 @@ function _nongaussian_shock_loglik_1d!(ell::Union{Nothing,AbstractVector},
         end
     elseif distribution === :skew_normal
         alpha = Tacc(dp_j[1])
+        delta = alpha / sqrt(one(Tacc) + alpha * alpha)
+        mu_z = delta * sqrt(Tacc(2) / Tacc(π))
+        sd_z = sqrt(max(one(Tacc) - mu_z * mu_z, Tacc(1e-12)))
         Tf = typeof(_ng_primal_float(zero(Tacc)))
         d0 = Normal(zero(Tf), one(Tf))
-        c_sn = log(Tacc(2)) - Tacc(0.5) * log(Tacc(2π))
+        c_sn = log(Tacc(2)) + log(sd_z) - Tacc(0.5) * log(Tacc(2π))
         @inbounds for t in 1:T_obs
-            xt = Tacc(s[t])
-            v = c_sn - Tacc(0.5) * xt * xt + logcdf(d0, alpha * xt)
+            z = mu_z + sd_z * Tacc(s[t])
+            v = c_sn - Tacc(0.5) * z * z + logcdf(d0, alpha * z)
             if ell === nothing
                 ll += v
             else
@@ -444,11 +457,11 @@ function _nongaussian_loglik_from_Q(Q::AbstractMatrix{TQ},
                                     Z_chol::AbstractMatrix{T},
                                     logdet_inv::T,
                                     n::Int,
-                                    distribution::Symbol) where {TQ<:Real, Tθ<:Real, T<:AbstractFloat}
+                                    distribution::Symbol) where {TQ<:Real, Tθ<:Real, T<:Real}
     shocks = Z_chol * Q
     T_obs = size(Z_chol, 1)
     k_dp = _n_dist_params(distribution)
-    Tacc = promote_type(eltype(shocks), Tθ)
+    Tacc = float(promote_type(eltype(shocks), Tθ, T))
     loglik = Tacc(T_obs) * Tacc(logdet_inv)
     @inbounds for j in 1:n
         idx = (j - 1) * k_dp
@@ -464,7 +477,7 @@ function _nongaussian_loglik_from_whitened(params::AbstractVector{Tθ},
                                            Z_chol::AbstractMatrix{T},
                                            logdet_inv::T,
                                            n::Int,
-                                           distribution::Symbol) where {Tθ<:Real, T<:AbstractFloat}
+                                           distribution::Symbol) where {Tθ<:Real, T<:Real}
     angles, dp = _unpack_nongaussian_params(params, n, distribution)
     Q = n == 1 ? Matrix{Tθ}(I, 1, 1) : _givens_to_orthogonal(angles, n)
     _nongaussian_loglik_from_Q(Q, dp, Z_chol, logdet_inv, n, distribution)
@@ -508,7 +521,7 @@ function _nongaussian_obs_loglik(params::AbstractVector{Tθ},
         end
     elseif distribution === :skew_normal
         @inbounds for j in 1:n
-            ll += _skew_normal_logpdf(eps_t[j], dp[j])
+            ll += _skew_normal_std_logpdf(eps_t[j], dp[j])
         end
     else
         throw(ArgumentError("Unknown distribution: $distribution"))
@@ -605,9 +618,9 @@ end
 end
 
 """
-Compute asymptotic parameter covariance (`:hessian`, `:sandwich`, `:opg`, or `:auto`)
-via `ForwardDiff` Hessian / per-observation scores `G_t`, and propagate angle covariance
-to `B₀` via full Jacobian delta-method (`_delta_B0_se`).
+Compute two-step Murphy–Topel asymptotic covariance (`:hessian`, `:sandwich`, `:opg`,
+or `:auto`) over the stacked parameter vector `[θ; dp; vech(L)]` propagating Stage-1
+Cholesky `L` estimation uncertainty into both `vcov` and `se_B0` via `_delta_B0_se`.
 """
 function _nongaussian_vcov(params::AbstractVector{T},
                            U::AbstractMatrix{T},
@@ -619,55 +632,43 @@ function _nongaussian_vcov(params::AbstractVector{T},
     n_angles = n * (n - 1) ÷ 2
     n_dp = _n_dist_params(distribution) * n
     n_total = n_angles + n_dp
-    T_obs = size(U, 1)
+    n_L = n * (n + 1) ÷ 2
     p_vec = Vector{T}(params)
 
+    L_mat = Matrix{T}(L)
     Z_chol = Matrix{T}(transpose(L \ transpose(U)))
     logdet_inv = -sum(i -> log(max(abs(L[i, i]), eps(T))), 1:n)
-    neg_ll = p -> -_nongaussian_loglik_from_whitened(p, Z_chol, logdet_inv, n, distribution)
 
-    H_inv = if eff_type in (:hessian, :sandwich)
-        try
-            H_raw = Matrix{T}(ForwardDiff.hessian(neg_ll, p_vec))
-            _spd_inv(H_raw)
-        catch
-            zeros(T, n_total, n_total)
-        end
-    else
-        zeros(T, n_total, n_total)
-    end
+    p_L, Delta1 = _stage1_cholesky_influence(U, L_mat)
+    x_joint = vcat(p_vec, p_L)
 
-    J_opg = if eff_type in (:sandwich, :opg)
-        obs_vec_fn = p -> _nongaussian_obs_loglik_vec(p, Z_chol, logdet_inv, n, distribution)
+    nll_fixed_L = phi -> -_nongaussian_loglik_from_whitened(phi, Z_chol, logdet_inv, n, distribution)
+    obs_vec_fn = p -> _nongaussian_obs_loglik_vec(p, Z_chol, logdet_inv, n, distribution)
+
+    vcov_full = try
+        H_22 = _fd_hessian_from_grad(nll_fixed_L, p_vec)
+        U_t = Matrix{T}(transpose(U))
+        H_21 = _fd_cross_hessian_from_grad(pl -> begin
+            Lp = _unpack_lower(pl, n)
+            ld = -sum(i -> log(max(abs(Lp[i, i]), T(1e-16))), 1:n)
+            Zp = Matrix{T}(transpose(LowerTriangular(Lp) \ U_t))
+            ForwardDiff.gradient(
+                phi -> -_nongaussian_loglik_from_whitened(phi, Zp, ld, n, distribution),
+                p_vec)
+        end, p_L, n_total)
         G_t = Matrix{T}(ForwardDiff.jacobian(obs_vec_fn, p_vec))
-        J = G_t' * G_t
-        Matrix{T}((J + J') / 2)
-    else
-        zeros(T, n_total, n_total)
+        _twostep_ml_joint_vcov(Delta1, G_t, H_22, H_21, eff_type)
+    catch
+        zeros(T, n_total + n_L, n_total + n_L)
     end
 
-    vcov_full = if eff_type === :hessian
-        H_inv
-    elseif eff_type === :sandwich
-        V = H_inv * J_opg * H_inv
-        Matrix{T}((V + V') / 2)
-    else  # :opg
-        try
-            _spd_inv(J_opg)
-        catch
-            zeros(T, n_total, n_total)
-        end
+    B0_fn = x -> begin
+        Lp = _unpack_lower(view(x, (n_total + 1):(n_total + n_L)), n)
+        Qp = n_angles == 0 ? Matrix{eltype(x)}(I, n, n) :
+             _givens_to_orthogonal(view(x, 1:n_angles), n)
+        Lp * Qp
     end
-
-    if n_angles == 0
-        return (vcov_full, zeros(T, n, n))
-    end
-
-    angles_opt = Vector{T}(p_vec[1:n_angles])
-    vcov_angles = Matrix{T}(vcov_full[1:n_angles, 1:n_angles])
-    L_mat = Matrix{T}(L)
-    se_B0, _ = _delta_B0_se(angles_opt, vcov_angles,
-                            a -> L_mat * _givens_to_orthogonal(a, n), n)
+    se_B0, _ = _delta_B0_se(x_joint, vcov_full, B0_fn, n)
 
     (vcov_full, se_B0)
 end
@@ -1089,8 +1090,10 @@ end
 Identify SVAR assuming skew-normal distributed structural shocks via multi-start
 `LBFGS()` with `ForwardDiff` gradients.
 
-Each shock ``\\varepsilon_j`` has pdf ``f(x) = 2 \\phi(x) \\Phi(\\alpha_j x)``, where
-``\\alpha_j`` controls skewness.
+Each shock ``\\varepsilon_j`` follows the zero-mean, unit-variance standardized
+Azzalini skew-normal density ``f(x) = 2 \\sigma_z \\phi(\\mu_z + \\sigma_z x)
+\\Phi(\\alpha_j (\\mu_z + \\sigma_z x))``, where ``\\delta_j = \\alpha_j / \\sqrt{1 + \\alpha_j^2}``,
+``\\mu_z = \\delta_j \\sqrt{2/\\pi}``, and ``\\sigma_z = \\sqrt{1 - \\mu_z^2}``.
 
 # Keyword Arguments
 - `max_iter::Int=500`: maximum L-BFGS iterations per start.

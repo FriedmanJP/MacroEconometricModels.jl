@@ -38,22 +38,25 @@ const MEM = MacroEconometricModels
     J_gl = MEM._givens_chart_jacobian(zeros(3), P_gl, MEM._Q_givens_angles(P_gl, 3), 3)
     @test size(J_gl) == (3, 3) && all(isfinite, J_gl)
 
-    # Independent oracle covariance at (result.Q, result.dist_params)
+    # Independent oracle two-step Murphy-Topel covariance at (result.Q, result.dist_params, vech(L))
     function _oracle_ml_vcov(res::NonGaussianMLResult, mod::VARModel)
         nn = nvars(mod)
         Lm = Matrix(MEM.safe_cholesky(mod.Sigma))
+        p_L, Delta1 = MEM._stage1_cholesky_influence(mod.U, Lm)
         Zm = Matrix{Float64}(transpose(LowerTriangular(Lm) \ transpose(mod.U)))
         ld = -sum(i -> log(abs(Lm[i, i])), 1:nn)
         θv = MEM._Q_givens_angles(res.Q, nn)
         dpv = MEM._ml_dist_init(res, collect(1:nn))
         pv0 = vcat(θv, dpv)
+        n2 = length(pv0)
+        nL = length(p_L)
         Sl = det(res.Q) < 0 ? Diagonal([j < nn ? 1.0 : -1.0 for j in 1:nn]) : I
         d_sym = res.distribution
-        obs_ll = (pv, z_t) -> begin
+        obs_ll = (pv, z_t, ld_v) -> begin
             Tθ = eltype(pv)
             Qp = MEM._givens_to_orthogonal(pv[1:3], 3) * Sl
             eps_t = Qp' * z_t
-            ll = Tθ(ld)
+            ll = Tθ(ld_v)
             dpp = pv[4:end]
             for j in 1:3
                 if d_sym === :student_t
@@ -67,26 +70,46 @@ const MEM = MacroEconometricModels
                         dpp[idx + 1], dpp[idx + 2], dpp[idx + 3])
                     ll += MEM._mixture_normal_logpdf(eps_t[j], pm, m1, s1, m2, s2)
                 elseif d_sym === :skew_normal
-                    ll += MEM._skew_normal_logpdf(eps_t[j], dpp[j])
+                    ll += MEM._skew_normal_std_logpdf(eps_t[j], dpp[j])
                 end
             end
             ll
         end
         vt = res.dist_params[:vcov_type]
-        if vt === :opg
-            G = reduce(vcat, [MEM.ForwardDiff.gradient(pv -> obs_ll(pv, @view(Zm[t, :])), pv0)' for t in 1:size(Zm, 1)])
-            J = (G' * G + (G' * G)') / 2
-            return Matrix(MEM._spd_inv(J))
+        # Independent oracle H_22 & H_21 via 4-point Richardson FD of exact 1-level ForwardDiff.gradient
+        sum_ll_Z = (phi, Zmat, ld_v) -> -sum(t -> obs_ll(phi, @view(Zmat[t, :]), ld_v), 1:size(Zmat, 1))
+        h4 = eps(Float64)^(1 / 5)
+        H22_or = zeros(n2, n2)
+        for j in 1:n2
+            hj = h4 * max(0.25, abs(pv0[j]))
+            pp1 = copy(pv0); pm1 = copy(pv0); pp2 = copy(pv0); pm2 = copy(pv0)
+            pp1[j] += hj; pm1[j] -= hj; pp2[j] += 2hj; pm2[j] -= 2hj
+            g1 = MEM.ForwardDiff.gradient(p -> sum_ll_Z(p, Zm, ld), pp1)
+            g2 = MEM.ForwardDiff.gradient(p -> sum_ll_Z(p, Zm, ld), pm1)
+            g3 = MEM.ForwardDiff.gradient(p -> sum_ll_Z(p, Zm, ld), pp2)
+            g4 = MEM.ForwardDiff.gradient(p -> sum_ll_Z(p, Zm, ld), pm2)
+            H22_or[:, j] .= (-g3 .+ 8 .* g1 .- 8 .* g2 .+ g4) ./ (12 * hj)
         end
-        H = MEM.ForwardDiff.hessian(pv -> -sum(t -> obs_ll(pv, @view(Zm[t, :])), 1:size(Zm, 1)), pv0)
-        Hinv = MEM._spd_inv(H)
-        if vt === :hessian
-            return Matrix((Hinv + Hinv') / 2)
+        H22_or = 0.5 .* (H22_or .+ transpose(H22_or))
+        U_t = Matrix{Float64}(transpose(mod.U))
+        rms_L = max(norm(p_L) / sqrt(nL), 1.0)
+        H21_or = zeros(n2, nL)
+        grad_at_pl = plv -> begin
+            Lp_x = MEM._unpack_lower(plv, nn)
+            Zp_x = Matrix{Float64}(transpose(LowerTriangular(Lp_x) \ U_t))
+            ld_x = -sum(i -> log(max(abs(Lp_x[i, i]), 1e-16)), 1:nn)
+            MEM.ForwardDiff.gradient(p -> sum_ll_Z(p, Zp_x, ld_x), pv0)
         end
-        G = reduce(vcat, [MEM.ForwardDiff.gradient(pv -> obs_ll(pv, @view(Zm[t, :])), pv0)' for t in 1:size(Zm, 1)])
-        J = (G' * G + (G' * G)') / 2
-        V = Hinv * J * Hinv
-        Matrix((V + V') / 2)
+        for j in 1:nL
+            aj = abs(p_L[j])
+            hj = aj > 0 ? min(h4 * aj, 0.05 * aj) : h4 * rms_L
+            pp1 = copy(p_L); pm1 = copy(p_L); pp2 = copy(p_L); pm2 = copy(p_L)
+            pp1[j] += hj; pm1[j] -= hj; pp2[j] += 2hj; pm2[j] -= 2hj
+            H21_or[:, j] .= (-grad_at_pl(pp2) .+ 8 .* grad_at_pl(pp1) .-
+                             8 .* grad_at_pl(pm1) .+ grad_at_pl(pm2)) ./ (12 * hj)
+        end
+        G = reduce(vcat, [MEM.ForwardDiff.gradient(pv -> obs_ll(pv, @view(Zm[t, :]), ld), pv0)' for t in 1:size(Zm, 1)])
+        MEM._twostep_ml_joint_vcov(Delta1, G, H22_or, H21_or, vt)
     end
 
     B3 = [1.0 0.35 -0.25; 0.20 1.05 0.40; -0.30 0.25 1.10]
@@ -102,14 +125,11 @@ const MEM = MacroEconometricModels
     m_m3 = estimate_var(Y_m3, 1)
 
     sn_raw = SkewNormal(0.0, 1.0, 3.0)
-    ep_sn3 = rand(Xoshiro(9055), sn_raw, 500, 3)
+    ep_sn3 = (rand(Xoshiro(9055), sn_raw, 500, 3) .- mean(sn_raw)) ./ std(sn_raw)
     u_sn3 = ep_sn3 * B3'
     Y_sn3 = zeros(500, 3)
     for t in 2:500; Y_sn3[t, :] = 0.3 .* Y_sn3[t - 1, :] .+ u_sn3[t, :]; end
-    m_sn_base = estimate_var(Y_sn3, 1)
-    m_sn3 = VARModel(m_sn_base.Y, m_sn_base.p, m_sn_base.B, u_sn3[2:end, :],
-                     (u_sn3[2:end, :]' * u_sn3[2:end, :]) / (size(u_sn3, 1) - 1),
-                     m_sn_base.aic, m_sn_base.bic, m_sn_base.hqic, m_sn_base.varnames)
+    m_sn3 = estimate_var(Y_sn3, 1)
 
     mask_orig = BitMatrix([false true true; false false true; false false false])
     perm_ref = [3, 1, 2]
@@ -117,11 +137,11 @@ const MEM = MacroEconometricModels
     perm_flip = [2, 1, 3]
 
     r_cases = (
-        (:student_t, m_t3, identify_student_t(m_t3; n_starts=2, tol=1e-11, seed=8), 1e-10),
-        (:pml, m_t3, identify_pml(m_t3; n_starts=2, tol=1e-11, seed=8), 1e-10),
-        (:mixture_normal_asym, m_m3, identify_mixture_normal(m_m3; asymmetric=true, cov_type=:opg, n_starts=2, seed=8), 1e-10),
+        (:student_t, m_t3, identify_student_t(m_t3; n_starts=2, tol=1e-11, seed=8), 1e-8),
+        (:pml, m_t3, identify_pml(m_t3; n_starts=2, tol=1e-11, seed=8), 1e-8),
+        (:mixture_normal_asym, m_m3, identify_mixture_normal(m_m3; asymmetric=true, cov_type=:opg, n_starts=2, seed=8), 1e-8),
         (:mixture_normal_asym, m_m3, identify_mixture_normal(m_m3; asymmetric=true, n_starts=2, tol=1e-11, max_iter=1000, seed=8), 1e-8),
-        (:skew_normal, m_sn3, identify_skew_normal(m_sn3; n_starts=2, tol=1e-11, seed=8), 1e-10),
+        (:skew_normal, m_sn3, identify_skew_normal(m_sn3; n_starts=2, tol=1e-11, seed=8), 1e-8),
     )
     for (d_name, m_d, r_d, or_tol) in r_cases
         r_ref = label_shocks(r_d; by=:reference, B_ref=r_d.B0[:, perm_ref] .* signs_ref')

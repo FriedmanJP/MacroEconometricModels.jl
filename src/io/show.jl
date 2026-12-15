@@ -196,6 +196,9 @@ function Base.show(io::IO, r::SDAResult)
     n = length(r.total)
     consistent = n > 0 && length(r.residual) == n &&
                  all(length(r.effects[k]) == n for k in ordered)
+    is_mult = r.method === :multiplicative
+    agg_val(v) = is_mult ? mean(v) : sum(v)
+    agg_lbl = is_mult ? "Mean" : "Sum"
     if consistent && n <= 8
         nrows = length(ordered) + 2
         data = Matrix{Any}(undef, nrows, n + 2)
@@ -205,7 +208,7 @@ function Base.show(io::IO, r::SDAResult)
             for j in 1:n
                 data[ri, j + 1] = _fmt(v[j])
             end
-            data[ri, end] = _fmt(sum(v))
+            data[ri, end] = _fmt(agg_val(v))
         end
         data[end - 1, 1] = "Residual"
         data[end, 1] = "Total"
@@ -213,11 +216,11 @@ function Base.show(io::IO, r::SDAResult)
             data[end - 1, j + 1] = _fmt(r.residual[j])
             data[end, j + 1] = _fmt(r.total[j])
         end
-        data[end - 1, end] = _fmt(sum(r.residual))
-        data[end, end] = _fmt(sum(r.total))
+        data[end - 1, end] = _fmt(agg_val(r.residual))
+        data[end, end] = _fmt(agg_val(r.total))
         _pretty_table(io, data;
             title="Factor Effects",
-            column_labels=vcat(["Factor"], ["[$j]" for j in 1:n], ["Sum"]),
+            column_labels=vcat(["Factor"], ["[$j]" for j in 1:n], [agg_lbl]),
             alignment=vcat([:l], fill(:r, n + 1)))
     elseif consistent
         nrows = length(ordered) + 2
@@ -225,7 +228,7 @@ function Base.show(io::IO, r::SDAResult)
         for (ri, k) in enumerate(ordered)
             v = r.effects[k]
             data[ri, 1] = string(_label(k), " effect")
-            data[ri, 2] = _fmt(sum(v))
+            data[ri, 2] = _fmt(agg_val(v))
             data[ri, 3] = _fmt(mean(v))
             data[ri, 4] = _fmt(minimum(v))
             data[ri, 5] = _fmt(maximum(v))
@@ -233,14 +236,14 @@ function Base.show(io::IO, r::SDAResult)
         for (offset, lbl, v) in ((1, "Residual", r.residual), (0, "Total", r.total))
             idx = nrows - offset
             data[idx, 1] = lbl
-            data[idx, 2] = _fmt(sum(v))
+            data[idx, 2] = _fmt(agg_val(v))
             data[idx, 3] = _fmt(mean(v))
             data[idx, 4] = _fmt(minimum(v))
             data[idx, 5] = _fmt(maximum(v))
         end
         _pretty_table(io, data;
             title="Factor Effects Summary",
-            column_labels=["Factor", "Sum", "Mean", "Min", "Max"],
+            column_labels=["Factor", agg_lbl, "Mean", "Min", "Max"],
             alignment=[:l, :r, :r, :r, :r])
     end
 end

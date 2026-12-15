@@ -435,4 +435,26 @@ end
         @test occursin("patents", s_nb) && occursin("LR χ²(2)", s_nb)
         @test occursin("95% CI Low", sprint(io -> show(io, m_nb; conf_level=0.95)))
     end
+
+    @testset "RL-M12: NB2 underdispersed boundary alpha_se, small-alpha smoothness & n <= k+1" begin
+        rng = Xoshiro(11054)
+        n_u = 200
+        x_u = randn(rng, n_u)
+        X_u = hcat(ones(n_u), x_u)
+        # Deterministic rounded counts (strongly underdispersed -> α hits 0 boundary!)
+        y_under = Float64.(max.(0, round.(Int, exp.(1.0 .+ 0.4 .* x_u))))
+        m_u = estimate_negbin(y_under, X_u)
+        @test m_u.alpha <= 1e-5
+        @test isfinite(m_u.alpha_se) && m_u.alpha_se > 0.0
+        @test all(isfinite, SA.stderror(m_u)) && all(>(0.0), SA.stderror(m_u))
+
+        # Cancellation-free _nb2_loglik smoothly matches _poisson_loglik as alpha -> 1e-9
+        b_p = coef(estimate_poisson(D.y_pois, D.X))
+        ll_p = _poisson_loglik(D.y_pois, exp.(D.X * b_p))
+        ll_nb_tiny = _nb2_loglik(b_p, 1e-9, D.y_pois, D.X, zeros(D.n))
+        @test isapprox(ll_nb_tiny, ll_p; atol=1e-4)
+
+        # n <= k + 1 rejected (k+1 parameters including alpha)
+        @test_throws ArgumentError estimate_negbin(D.y_nb[1:4], D.X[1:4, :])
+    end
 end

@@ -284,4 +284,50 @@ end
     @test occursin("single frequency", sprint(show, single))
 end
 
+@testset "MV1-C03 & MED-01: decimal-scale MF-VAR, large-level equivariance & ragged-edge forecast" begin
+    # MV1-C03: decimal-scale (sd = 0.005) growth-rate MF-VAR must preserve data Sigma scale (~2.5e-5),
+    # never inflating toward fixed I_n (which previously blew up Sigma by ~1e14×).
+    rng = Random.Xoshiro(11021)
+    Z_dec = 0.005 .* _mf_sim(rng, 120)
+    data_dec = _mf_blank(Z_dec, 2, :growth, 3)
+    post_dec = estimate_mfvar(data_dec, 1; low_freq=[2], aggregation=:growth,
+                              prior=:minnesota, n_draws=120, burnin=100, rng=Random.Xoshiro(11022))
+    S_dec = dropdims(mean(post_dec.Sigma_draws; dims=1); dims=1)
+    @test all(isfinite, S_dec)
+    @test all(1e-7 .< diag(S_dec) .< 1e-2)
+
+    # Also verify :diffuse prior on decimal-scale MF-VAR stays cleanly scaled
+    post_dec_d = estimate_mfvar(data_dec, 1; low_freq=[2], aggregation=:growth,
+                                prior=:diffuse, n_draws=100, burnin=80, rng=Random.Xoshiro(11023))
+    S_dec_d = dropdims(mean(post_dec_d.Sigma_draws; dims=1); dims=1)
+    @test all(1e-7 .< diag(S_dec_d) .< 1e-2)
+
+    # MED-01 (a): large-level series (level ≈ 500) must not pull initial latent states toward zero
+    rng = Random.Xoshiro(11024)
+    Z_big = 500.0 .+ _mf_sim(rng, 90)
+    data_big = _mf_blank(Z_big, 2, :stock, 3)
+    post_big = estimate_mfvar(data_big, 1; low_freq=[2], aggregation=:stock,
+                              n_draws=80, burnin=80, rng=Random.Xoshiro(11025))
+    mu_big, _ = latent_path(post_big)
+    @test abs(mu_big[1, 2] - 500.0) < 20.0
+    @test abs(mean(mu_big[:, 2]) - 500.0) < 5.0
+
+    # MED-01 (b): ragged-edge forecast(::MFVARPosterior) initializes each draw from its own Z_draws[s],
+    # capturing terminal-state uncertainty lost by fixed-Zbar _mf_as_bvar.
+    rng = Random.Xoshiro(11026)
+    Z_rag = _mf_sim(rng, 120)
+    data_rag = _mf_blank(Z_rag, 2, :stock, 3)
+    data_rag[(end - 2):end, 2] .= NaN  # 3-month ragged edge on low-frequency series
+    post_rag = estimate_mfvar(data_rag, 1; low_freq=[2], aggregation=:stock,
+                              n_draws=120, burnin=100, rng=Random.Xoshiro(11027))
+    fc_mf = forecast(post_rag, 4; conf_level=0.90, rng=Random.Xoshiro(11028))
+    fc_fixed = forecast(_M._mf_as_bvar(post_rag), 4; conf_level=0.90, rng=Random.Xoshiro(11028))
+    @test size(fc_mf.forecast) == (4, 2)
+    @test all(fc_mf.ci_lower .<= fc_mf.forecast .<= fc_mf.ci_upper)
+    # Ragged-edge uncertainty widens h=1 band on the low-frequency series relative to fixed Zbar
+    @test (fc_mf.ci_upper[1, 2] - fc_mf.ci_lower[1, 2]) >
+          0.95 * (fc_fixed.ci_upper[1, 2] - fc_fixed.ci_lower[1, 2])
+    @test fc_mf.forecast != fc_fixed.forecast
+end
+
 end  # @testset "Mixed-Frequency VAR"

@@ -1,6 +1,6 @@
 # [Point Forecast Accuracy](@id forecast_accuracy)
 
-Model-agnostic point forecast evaluation (`forecast_evaluate`) scores one or more competing forecast vectors against realized outcomes using scale-dependent errors, percentage errors, scale-free relative metrics, and Theil's three-way mean squared error decomposition. Because `forecast_evaluate` consumes plain vectors and matrices, it evaluates outputs uniformly across ARIMA, VAR, BVAR, state-space, MIDAS, and external forecast benchmarks.
+Model-agnostic point forecast evaluation (`forecast_evaluate`) scores one or more competing forecast vectors against realized outcomes using scale-dependent errors, percentage errors, scale-free relative metrics, and Theil's three-way mean squared error decomposition. Because `forecast_evaluate` consumes plain vectors and matrices, it evaluates outputs uniformly across ARIMA, VAR, BVAR, state-space, MIDAS, and external forecast benchmarks. For probabilistic density scoring (CRPS and PIT calibration), see `growth_at_risk` in [Quantile Factor Models](@ref quantile_factors).
 
 ```@setup fcacc
 using MacroEconometricModels, Random, Statistics

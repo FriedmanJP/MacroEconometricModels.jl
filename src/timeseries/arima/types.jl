@@ -477,12 +477,26 @@ diff_order(m::SARIMAModel) = m.d
 # Number of observations
 StatsAPI.nobs(m::AbstractARIMAModel) = length(m.y)
 
-# Coefficients
-StatsAPI.coef(m::ARModel) = vcat(m.c, m.phi)
-StatsAPI.coef(m::MAModel) = vcat(m.c, m.theta)
-StatsAPI.coef(m::ARMAModel) = vcat(m.c, m.phi, m.theta)
-StatsAPI.coef(m::ARIMAModel) = vcat(m.c, m.phi, m.theta)
-StatsAPI.coef(m::SARIMAModel) = vcat(m.c, m.phi, m.theta, m.Phi, m.Theta)
+# Detect whether the model was fit with a free intercept without altering serialized struct fields.
+# Every estimator sets aic = -2*loglik + 2*k with k = n_arma + (include_intercept ? 2 : 1),
+# and forces c == 0 when include_intercept=false.
+function _has_intercept(m::AbstractARIMAModel)
+    m isa ARFIMAModel && return true
+    iszero(m.c) || return true
+    n_arma = m isa SARIMAModel ? (m.p + m.q + m.P + m.Q) : (ar_order(m) + ma_order(m))
+    if isfinite(m.aic) && isfinite(m.loglik)
+        k_est = (m.aic + 2 * m.loglik) / 2
+        return k_est > n_arma + 1.5
+    end
+    return true
+end
+
+# Coefficients (omit fixed-zero intercept when fit with include_intercept=false)
+StatsAPI.coef(m::ARModel) = _has_intercept(m) ? vcat(m.c, m.phi) : copy(m.phi)
+StatsAPI.coef(m::MAModel) = _has_intercept(m) ? vcat(m.c, m.theta) : copy(m.theta)
+StatsAPI.coef(m::ARMAModel) = _has_intercept(m) ? vcat(m.c, m.phi, m.theta) : vcat(m.phi, m.theta)
+StatsAPI.coef(m::ARIMAModel) = _has_intercept(m) ? vcat(m.c, m.phi, m.theta) : vcat(m.phi, m.theta)
+StatsAPI.coef(m::SARIMAModel) = _has_intercept(m) ? vcat(m.c, m.phi, m.theta, m.Phi, m.Theta) : vcat(m.phi, m.theta, m.Phi, m.Theta)
 
 # Residuals
 StatsAPI.residuals(m::AbstractARIMAModel) = m.residuals
@@ -496,25 +510,28 @@ StatsAPI.loglikelihood(m::AbstractARIMAModel) = m.loglik
 StatsAPI.aic(m::AbstractARIMAModel) = m.aic
 StatsAPI.bic(m::AbstractARIMAModel) = m.bic
 
-# Degrees of freedom
-StatsAPI.dof(m::AbstractARIMAModel) = ar_order(m) + ma_order(m) + 2
-StatsAPI.dof(m::SARIMAModel) = m.p + m.q + m.P + m.Q + 2
+# Degrees of freedom (includes σ² and intercept only when estimated)
+StatsAPI.dof(m::AbstractARIMAModel) = ar_order(m) + ma_order(m) + (_has_intercept(m) ? 2 : 1)
+StatsAPI.dof(m::SARIMAModel) = m.p + m.q + m.P + m.Q + (_has_intercept(m) ? 2 : 1)
 
 # Residual degrees of freedom
 StatsAPI.dof_residual(m::AbstractARIMAModel) = length(m.residuals) - dof(m) + 1
 
-# R-squared (proportion of variance explained)
+# R-squared (proportion of variance explained on the modeled working series)
 function StatsAPI.r2(m::AbstractARIMAModel)
-    y_centered = m.y[end-length(m.residuals)+1:end] .- mean(m.y[end-length(m.residuals)+1:end])
+    y_target = (m isa ARIMAModel || m isa SARIMAModel) ? m.y_diff : m.y
+    y_eff = @view y_target[end-length(m.residuals)+1:end]
+    y_centered = y_eff .- mean(y_eff)
     ss_tot = sum(abs2, y_centered)
     ss_res = sum(abs2, m.residuals)
+    ss_tot <= zero(eltype(m.residuals)) && return zero(eltype(m.residuals))
     max(1 - ss_res / ss_tot, zero(eltype(m.residuals)))
 end
 
-# Variance-covariance matrix (diagonal from stderror)
+# Fallback variance-covariance matrix (concrete ARIMA subtypes override with full matrix)
 function StatsAPI.vcov(m::AbstractARIMAModel)
     se = stderror(m)
-    Diagonal(se .^ 2)
+    Matrix(Diagonal(se .^ 2))
 end
 
 # Confidence intervals
@@ -538,8 +555,9 @@ function _show_arima_model(io::IO, header::String, m::AbstractARIMAModel;
                            phi::Vector=Float64[], theta::Vector=Float64[],
                            Phi::Vector=Float64[], Theta::Vector=Float64[])
     # Build parameter names and values
-    param_names = String[_INTERCEPT_LABEL]
-    param_vals = eltype(m.y)[m.c]
+    has_int = _has_intercept(m)
+    param_names = has_int ? String[_INTERCEPT_LABEL] : String[]
+    param_vals = has_int ? eltype(m.y)[m.c] : eltype(m.y)[]
     for (i, p) in enumerate(phi)
         push!(param_names, "φ[$i]")
         push!(param_vals, p)
@@ -598,10 +616,11 @@ function _show_arima_model(io::IO, header::String, m::AbstractARIMAModel;
     _estimation_header(io, header, left_spec, right_spec; banner_warning=banner)
 
     # Publication-quality coefficient table
-    _coef_table(io, "Parameter Estimates", param_names, param_vals, se;
-                dist=:z, level=DEFAULT_CI_MACRO)
-
-    _sig_legend(io)
+    if !isempty(param_vals)
+        _coef_table(io, "Parameter Estimates", param_names, param_vals, se;
+                    dist=:z, level=DEFAULT_CI_MACRO)
+        _sig_legend(io)
+    end
 end
 
 Base.show(io::IO, m::ARModel) = _show_arima_model(io, "AR($(m.p)) Model", m; phi=m.phi)
@@ -673,7 +692,7 @@ fractional integration order `d ∈ (−0.5, 0.5)`:
 - `p::Int`: AR order
 - `d::T`: Fractional integration order
 - `q::Int`: MA order
-- `c::T`: Intercept (ARMA intercept on the filtered series for `:css`; process mean μ for `:mle`)
+- `c::T`: Process mean μ (centered before fractional differencing in both `:css` and `:mle`)
 - `phi::Vector{T}`: AR coefficients [φ₁, …, φₚ]
 - `theta::Vector{T}`: MA coefficients [θ₁, …, θq]
 - `sigma2::T`: Innovation variance

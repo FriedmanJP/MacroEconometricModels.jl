@@ -119,11 +119,9 @@ function estimate_vecm(
     idx = sortperm(real.(eig.values), rev=true)
     eigvecs = real.(eig.vectors[:, idx])
 
-    # Extract top r eigenvectors
+    # Extract top r eigenvectors and Phillips-normalize (pivoting automatically if rows 1:r are singular)
     beta_star_raw = eigvecs[:, 1:r]
-
-    # Phillips normalization on the first r rows: first r rows form I_r
-    beta_star = beta_star_raw * robust_inv(Matrix{T}(beta_star_raw[1:r, :]))
+    beta_star = _phillips_normalize(beta_star_raw, r; n_endog=n)
 
     # Endogenous cointegrating matrix: n × r
     beta = Matrix{T}(beta_star[1:n, :])
@@ -139,10 +137,12 @@ function estimate_vecm(
 
     local Gamma::Vector{Matrix{T}}
     local mu::Vector{T}
+    local trend_vec::Vector{T}
     local U::Matrix{T}
 
     if case == 1
         mu = zeros(T, n)
+        trend_vec = zeros(T, n)
         if size(dY_lags, 2) > 0
             B_sr = robust_inv(dY_lags' * dY_lags) * (dY_lags' * target)
             U = target - dY_lags * B_sr
@@ -160,6 +160,7 @@ function estimate_vecm(
         # Case 2: restricted constant rho in cointegrating relation
         rho = vec(beta_star[n+1, :])  # r-element vector
         mu = vec(alpha * rho)         # n-element vector (mu = alpha * rho)
+        trend_vec = zeros(T, n)
         if size(dY_lags, 2) > 0
             B_sr = robust_inv(dY_lags' * dY_lags) * (dY_lags' * target)
             U = target - dY_lags * B_sr
@@ -175,12 +176,13 @@ function estimate_vecm(
         end
     elseif case == 3 || case == 4
         # Case 3: unrestricted constant in differences
-        # Case 4: restricted trend in ECM, unrestricted constant in differences
+        # Case 4: restricted trend tau_c in ECM (trend_vec = alpha * tau_c), unrestricted constant in differences
         const_col = ones(T, T_eff)
         X_reg = isempty(dY_lags) ? reshape(const_col, :, 1) : hcat(const_col, dY_lags)
         B_sr = robust_inv(X_reg' * X_reg) * (X_reg' * target)
         U = target - X_reg * B_sr
         mu = vec(B_sr[1, :])
+        trend_vec = case == 4 ? vec(alpha * vec(beta_star[n+1, :])) : zeros(T, n)
         Gamma = Matrix{T}[]
         col = 2
         for _ in 1:(p-1)
@@ -199,6 +201,7 @@ function estimate_vecm(
         B_sr = robust_inv(X_reg' * X_reg) * (X_reg' * target)
         U = target - X_reg * B_sr
         mu = vec(B_sr[1, :])
+        trend_vec = vec(B_sr[2, :])
         Gamma = Matrix{T}[]
         col = 3
         for _ in 1:(p-1)
@@ -223,7 +226,7 @@ function estimate_vecm(
     return VECMModel{T}(
         Matrix{T}(Y), p, r, alpha, beta, Pi, Gamma, mu, U, Sigma,
         aic_val, bic_val, hqic_val, loglik,
-        det_sym, :johansen, joh, vnames, dts,
+        det_sym, :johansen, joh, vnames, dts, trend_vec,
     )
 end
 
@@ -326,12 +329,15 @@ function to_var(vecm::VECMModel{T}) where {T}
         B[rows, :] = A[i]'
     end
 
-    # Compute residuals from VAR representation
+    # Compute residuals from VAR representation (preserving any Case 4/5 linear trend)
     Y_eff, X = construct_var_matrices(vecm.Y, p)
+    T_eff = size(Y_eff, 1)
     U = Y_eff - X * B
+    if any(!iszero, vecm.trend)
+        U .-= T.(1:T_eff) * vecm.trend'
+    end
 
     # Covariance and information criteria (system parameter count n·k; #522)
-    T_eff = size(U, 1)
     Sigma = (U'U) / T_eff
     log_det = logdet_safe(Sigma)
     k_sys = n * k
@@ -482,6 +488,7 @@ function _vecm_rank_zero(
     if isempty(RHS) || size(RHS, 2) == 0
         U = copy(dY_eff)
         mu = zeros(T, n)
+        trend_vec = zeros(T, n)
         Gamma = Matrix{T}[]
     else
         B_full = robust_inv(RHS'RHS) * (RHS' * dY_eff)
@@ -495,6 +502,8 @@ function _vecm_rank_zero(
         end
 
         mu = has_const ? vec(B_full[col, :]) : zeros(T, n)
+        has_const && (col += 1)
+        trend_vec = has_trend ? vec(B_full[col, :]) : zeros(T, n)
     end
 
     Sigma = (U'U) / T_eff
@@ -510,7 +519,7 @@ function _vecm_rank_zero(
         zeros(T, n, 0), zeros(T, n, 0), zeros(T, n, n),
         Gamma, mu, U, Sigma,
         aic_val, bic_val, hqic_val, loglik,
-        det_sym, :johansen, joh, varnames, dates,
+        det_sym, :johansen, joh, varnames, dates, trend_vec,
     )
 end
 
@@ -529,9 +538,12 @@ function _estimate_vecm_engle_granger(
     r = rank_input === :auto ? 1 : rank_input::Int
     r != 1 && throw(ArgumentError("Engle-Granger method only supports rank=1"))
 
+    has_const = case ∈ (2, 3, 4, 5)
+    has_trend = case ∈ (4, 5)
+
     # Step 1: Static OLS cointegrating regression (Y₁ on Y₂,...,Yₙ)
     y_dep = Y[:, 1]
-    x_regs = hcat(ones(T, T_obs), Y[:, 2:end])
+    x_regs = has_const ? hcat(ones(T, T_obs), Y[:, 2:end]) : Matrix{T}(Y[:, 2:end])
     beta_ols = _singular_guard(
         () -> x_regs \ y_dep,
         x_regs,
@@ -539,17 +551,19 @@ function _estimate_vecm_engle_granger(
         "cointegrating regression design matrix is singular",
     )
     resid_coint = y_dep - x_regs * beta_ols
+    c0 = has_const ? beta_ols[1] : zero(T)
 
     # Cointegrating vector: [1, -β₂, ..., -βₙ] (normalized on first variable)
+    # Note: resid_coint = β' Y - c0.
     beta = Matrix{T}(undef, n, 1)
     beta[1, 1] = one(T)
-    beta[2:end, 1] = -beta_ols[2:end]
+    beta[2:end, 1] = has_const ? -beta_ols[2:end] : -beta_ols
 
     # Step 2: Estimate VECM with estimated ECM term
     dY = diff(Y; dims=1)
     T_eff = T_obs - p
 
-    ecm = resid_coint[p:end-1]  # ECM_{t-1}
+    ecm = resid_coint[p:end-1]  # ECM_{t-1} = β' Y_{t-1} - c0
     dY_eff = dY[p:end, :]
 
     dY_lags = if p > 1
@@ -557,9 +571,6 @@ function _estimate_vecm_engle_granger(
     else
         Matrix{T}(undef, T_eff, 0)
     end
-
-    has_const = case ∈ (2, 3, 4, 5)
-    has_trend = case ∈ (4, 5)
 
     RHS = reshape(ecm, :, 1)
     if size(dY_lags, 2) > 0
@@ -585,7 +596,12 @@ function _estimate_vecm_engle_granger(
         col += n
     end
 
-    mu = has_const ? vec(B_full[col, :]) : zeros(T, n)
+    # Preserve cointegrating intercept c0:
+    # α(β'Y_{t-1} - c0) + μ_step2 = α β' Y_{t-1} + (μ_step2 - α c0).
+    mu_step2 = has_const ? vec(B_full[col, :]) : zeros(T, n)
+    mu = mu_step2 .- vec(alpha) .* c0
+    has_const && (col += 1)
+    trend_vec = has_trend ? vec(B_full[col, :]) : zeros(T, n)
 
     Pi = alpha * beta'
     Sigma = (U' * U) / T_eff
@@ -600,6 +616,6 @@ function _estimate_vecm_engle_granger(
     return VECMModel{T}(
         Y, p, 1, alpha, beta, Pi, Gamma, mu, U, Sigma,
         aic_val, bic_val, hqic_val, loglik,
-        det_sym, :engle_granger, nothing, varnames, dates,
+        det_sym, :engle_granger, nothing, varnames, dates, trend_vec,
     )
 end

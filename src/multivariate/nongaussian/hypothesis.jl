@@ -1449,7 +1449,7 @@ end
     test_svar_hypothesis(res::LMSSVARResult{T}, hyp;
                          method=:wald, bootstrap=:none, n_boot=499,
                          rng=Random.default_rng(), seed=nothing,
-                         max_iter=500, g_tol=1e-7, vcov_type=nothing) -> SVARHypothesisTest{T}
+                         max_iter=500, g_tol=1e-7, cov_type=nothing) -> SVARHypothesisTest{T}
 
 Test a structural hypothesis `hyp` on a fitted Lanne–Meitz–Saikkonen (2017) non-Gaussian
 SVAR result `res`.

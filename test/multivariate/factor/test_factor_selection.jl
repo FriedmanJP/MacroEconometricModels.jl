@@ -155,6 +155,30 @@ end
         t_prz = test_onatski_q(X, 2, 6; kernel=:parzen, bandwidth=14, standardize=false, demean=false)
         @test t_prz.bandwidth == 14
         @test isfinite(t_prz.statistic)
+
+        # MV4-H3 & L3: calibrated null size (~5% at default single interior frequency),
+        # calibrated multi-block crit_vals, :tukey alias & demean=false handling
+        let rng = Xoshiro(200905)
+            n_mc = 100
+            rej_05 = 0
+            for _ in 1:n_mc
+                X0 = randn(rng, 160, 30)
+                rej_05 += test_onatski_q(X0, 0, 1).rejected_05
+            end
+            @test 0.01 <= rej_05 / n_mc <= 0.14
+
+            X_chk = randn(rng, 160, 30)
+            r1 = test_onatski_q(X_chk, 0, 4)
+            r6 = test_onatski_q(X_chk, 0, 4; n_blocks=6)
+            @test r1.n_blocks == 1 && r6.n_blocks == 6
+            @test r6.crit_vals[2] < r1.crit_vals[2]
+            @test test_onatski_q(X_chk, 0, 4; kernel=:tukey).statistic ≈
+                  test_onatski_q(X_chk, 0, 4; kernel=:tukey_hanning).statistic atol=1e-12
+            X_shift = X_chk .+ 25.0
+            r_dm = test_onatski_q(X_shift, 0, 4; standardize=false, demean=true)
+            r_nodm = test_onatski_q(X_shift, 0, 4; standardize=false, demean=false)
+            @test abs(r_dm.statistic - r_nodm.statistic) > 1e-4
+        end
     end
 
     @testset "Monte Carlo Recovery: q_true = 2, r_true = 4 (20 reps, N=120, T=250)" begin

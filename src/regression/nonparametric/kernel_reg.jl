@@ -33,24 +33,29 @@ function _local_weights(xs::AbstractVector{T}, x0::T, h::T, degree::Int,
         return w ./ sw
     end
     p = degree + 1
-    # local design matrix X (n × p): columns (xs - x0)^k, k = 0..degree
+    # Scaled local design matrix X (n × p): columns ((xs - x0)/h)^k, k = 0..degree.
+    # Scaling by h keeps cond(A) invariant to rescaling (x, h) -> (c*x, c*h) while
+    # leaving effective weights ℓ(x₀) = e₁ᵀ(XᵀWX)⁻¹XᵀW algebraically identical.
     A = zeros(T, p, p)
+    row = Vector{T}(undef, p)
     @inbounds for i in 1:n
         w[i] == 0 && continue
-        d = xs[i] - x0
-        row = Vector{T}(undef, p)
+        u = (xs[i] - x0) / h
         acc = one(T)
         for k in 1:p
             row[k] = acc
-            acc *= d
+            acc *= u
         end
+        wi = w[i]
         for r in 1:p, c in 1:p
-            A[r, c] += w[i] * row[r] * row[c]
+            A[r, c] += wi * row[r] * row[c]
         end
     end
-    # rank check: need at least (degree+1) points with meaningful weight
+    # Rank and conditioning check: require at least (degree+1) points with meaningful
+    # weight and a numerically nonsingular scaled Gram matrix (catches duplicate x ties).
     neff = count(>(1e-10 * sw), w)
-    if neff < p || !isfinite(cond(A))
+    cA = cond(A)
+    if neff < p || !isfinite(cA) || cA > T(1e12)
         return w ./ sw     # degenerate design ⇒ fall back to local constant
     end
     Ainv = robust_inv(Symmetric(A); silent=true)
@@ -61,12 +66,12 @@ function _local_weights(xs::AbstractVector{T}, x0::T, h::T, degree::Int,
             ℓ[i] = zero(T)
             continue
         end
-        d = xs[i] - x0
+        u = (xs[i] - x0) / h
         acc = one(T)
         s = zero(T)
         for k in 1:p
             s += row1[k] * acc
-            acc *= d
+            acc *= u
         end
         ℓ[i] = w[i] * s
     end
@@ -122,7 +127,7 @@ variance on effective degrees of freedom.
 - `method::Symbol=:ll`: estimator — `:nw` (Nadaraya–Watson local constant), `:ll` (Fan–Gijbels local linear with automatic boundary-bias correction), or `:lp` (local polynomial of order `degree`).
 - `degree::Int=1`: polynomial degree when `method == :lp`.
 - `bw::Union{Symbol,Real}=:cv`: bandwidth rule — `:cv` (leave-one-out cross-validation), `:rot` (Silverman rule of thumb), or a positive numeric bandwidth.
-- `kernel::Symbol=:gaussian`: kernel weighting function (e.g., `:gaussian`, `:epanechnikov`, `:uniform`, `:triangular`, `:quartic`).
+- `kernel::Symbol=:gaussian`: kernel weighting function (`:gaussian`, `:epanechnikov`, `:uniform`, or `:triangular`).
 
 # Returns
 - `KernelRegression`: fitted regression evaluated at the sorted design points.
@@ -135,6 +140,8 @@ function estimate_kernel_reg(y::AbstractVector{<:Real}, x::AbstractVector{<:Real
     T = T <: AbstractFloat ? T : Float64
     n = length(x)
     n >= 3 || throw(ArgumentError("estimate_kernel_reg requires at least 3 observations"))
+    _validate_data(collect(T, y), "y")
+    _validate_data(collect(T, x), "x")
     _np_kernel(zero(T), kernel)  # validate kernel
 
     deg = method === :nw ? 0 : (method === :ll ? 1 : degree)
@@ -166,17 +173,21 @@ function estimate_kernel_reg(y::AbstractVector{<:Real}, x::AbstractVector{<:Real
             throw(ArgumentError("unknown bandwidth rule :$bw (use :cv, :rot, or a real value)"))
         end
     else
-        h = T(bw); h > 0 || throw(ArgumentError("numeric bandwidth must be positive"))
+        h = T(bw)
+        (isfinite(h) && h > 0) || throw(ArgumentError("numeric bandwidth must be finite and positive, got $bw"))
     end
 
     # --- fit + variability bands ---
+    # Exact unbiased linear-smoother residual degrees of freedom:
+    # E[||(I - H) y||^2] = σ² (n - 2 tr(H) + tr(H'H)), where tr(H'H) = Σ_j ||ℓ(x_j)||².
     fitted, hii, l2 = _kreg_fit_at_design(xs, ys, h, deg, kernel)
     resid = ys .- fitted
     rss = dot(resid, resid)
     trH = sum(hii)
-    dfres = max(T(n) - trH, one(T))
+    trHtH = sum(l2)
+    dfres = max(T(n) - T(2) * trH + trHtH, one(T))
     sigma2 = rss / dfres
-    se = sqrt.(sigma2 .* l2)
+    se = sqrt.(max.(sigma2 .* l2, zero(T)))
 
     return KernelRegression{T}(xs, fitted, se, xs, ys, h, method, deg, kernel,
                                bw_method, sigma2, n)

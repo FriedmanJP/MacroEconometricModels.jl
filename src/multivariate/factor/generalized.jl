@@ -1527,7 +1527,7 @@ Bai–Ng (2002) information criteria to the resulting residuals (using ``IC_2`` 
 - `standardize::Bool=true`: Standardize panel columns prior to PCA extraction and regression.
 
 # Returns
-- `AmengualWatsonResult`: Selected dynamic factor counts (`q`, `q_IC1`, `q_IC2`, `q_IC3`) and lag order `p`.
+- `AmengualWatsonResult`: Selected dynamic factor counts (`q`, `r_IC1`, `r_IC2`, `r_IC3`) and lag order `p`.
 
 # References
 - Amengual, D., & Watson, M. W. (2007). Consistent estimation of the number of dynamic factors in a large N and T panel. *Journal of Business & Economic Statistics*, 25(1), 91–96.
@@ -1546,7 +1546,7 @@ function amengual_watson_q(X::AbstractMatrix{T}, r::Int;
     Zlag = hcat(ntuple(j -> F[(p - j + 1):(end - j), :], p)...)
     B = Zlag \ Y
     E = Y - Zlag * B
-    r_max = min(r, size(E, 1) - 1, size(E, 2))
+    r_max = min(r, size(E, 1) - 1, size(E, 2) - 1)
     r_max < 1 && return AmengualWatsonResult(1, 1, 1, 1, p)
     ic = select_factors(E, r_max; standardize=false)
     AmengualWatsonResult(ic.r_IC2, ic.r_IC1, ic.r_IC2, ic.r_IC3, p)
@@ -1695,32 +1695,56 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
 
     q = model.q
     factors = model.factors
-    L_avg = real.(model.loadings_spectral[:, :, 1])
     N = size(model.X, 2)
     T_obs = size(factors, 1)
 
-    # Fit AR(1) per factor and compute forecasts
+    # Project common component (in working X_proc units) onto unit-variance factors via OLS
+    # so loadings have the exact scale of the panel (avoiding 1/sqrt(N) unit-eigenvector shrinkage).
+    σ_X = max.(vec(std(model.X; dims=1)), T(1e-10))
+    μ_X = vec(mean(model.X; dims=1))
+    chi_proc = model.standardized ? ((model.common_component .- μ_X') ./ σ_X') : model.common_component
+    FtF = factors' * factors
+    L_proj = (robust_inv(Symmetric((FtF + FtF') / T(2)); silent=true) * (factors' * chi_proc))'
+
+    # Fit AR(1) per factor (with intercept when unstandardized) and compute forecasts
     phi = Vector{T}(undef, q)
+    c_ar = zeros(T, q)
     sigma2 = Vector{T}(undef, q)
     F_fc = Matrix{T}(undef, h, q)
+    resids_per_factor = Vector{Vector{T}}(undef, q)
 
     for i in 1:q
-        F_i = factors[:, i]
-        phi[i] = dot(F_i[1:end-1], F_i[2:end]) / dot(F_i[1:end-1], F_i[1:end-1])
-        resid_i = F_i[2:end] .- phi[i] .* F_i[1:end-1]
+        F_i = @view factors[:, i]
+        f_lag = @view F_i[1:(T_obs - 1)]
+        f_dep = @view F_i[2:T_obs]
+        if model.standardized
+            denom = dot(f_lag, f_lag)
+            phi[i] = denom > eps(T) ? dot(f_lag, f_dep) / denom : zero(T)
+            c_ar[i] = zero(T)
+        else
+            m_lag = mean(f_lag)
+            m_dep = mean(f_dep)
+            denom = sum(abs2, f_lag .- m_lag)
+            phi[i] = denom > eps(T) ? dot(f_lag .- m_lag, f_dep .- m_dep) / denom : zero(T)
+            c_ar[i] = m_dep - phi[i] * m_lag
+        end
+        resid_i = f_dep .- c_ar[i] .- phi[i] .* f_lag
+        resids_per_factor[i] = Vector{T}(resid_i)
         sigma2[i] = var(resid_i)
         f = F_i[end]
         for t in 1:h
-            f = phi[i] * f
+            f = c_ar[i] + phi[i] * f
             F_fc[t, i] = f
         end
     end
 
-    X_fc = F_fc * L_avg'
+    X_fc = F_fc * L_proj'
     conf_T = T(conf_level)
 
-    # Idiosyncratic variance (diagonal)
-    idio_var = vec(var(model.idiosyncratic, dims=1))
+    # Idiosyncratic variance in working X_proc units (model.idiosyncratic is always raw, so
+    # divide by σ_X^2 when standardized to prevent σ^2 double-scaling during unstandardization).
+    idio_var_raw = vec(var(model.idiosyncratic, dims=1))
+    idio_var = model.standardized ? (idio_var_raw ./ (σ_X .^ 2)) : idio_var_raw
 
     if ci_method == :none
         model.standardized && _unstandardize_point!(X_fc, model.X)
@@ -1743,11 +1767,11 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
         F_lo = F_fc .- z_val .* F_se
         F_hi = F_fc .+ z_val .* F_se
 
-        # Observable SE: L_avg * diag(factor_var) * L_avg' + diag(idio_var)
+        # Observable SE in working units: L_proj * diag(factor_var) * L_proj' + diag(idio_var)
         X_se = Matrix{T}(undef, h, N)
         for step in 1:h
             fvar_diag = [sigma2[i] * sum(phi[i]^(2j) for j in 0:(step-1)) for i in 1:q]
-            obs_var = L_avg * Diagonal(fvar_diag) * L_avg'
+            obs_var = L_proj * Diagonal(fvar_diag) * L_proj'
             X_se[step, :] = sqrt.(max.(diag(obs_var) .+ idio_var, zero(T)))
         end
         X_lo = X_fc .- z_val .* X_se
@@ -1762,9 +1786,6 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
     # Bootstrap: resample AR(1) residuals per factor
     F_boot = zeros(T, n_boot, h, q)
     X_boot = zeros(T, n_boot, h, N)
-
-    # Pre-compute residuals per factor
-    resids_per_factor = [factors[2:end, i] .- phi[i] .* factors[1:end-1, i] for i in 1:q]
     idio_std = sqrt.(max.(idio_var, zero(T)))
 
     boot_seeds = rand(rng, UInt64, n_boot)
@@ -1774,21 +1795,19 @@ function forecast(model::GeneralizedDynamicFactorModel{T}, h::Int; method::Symbo
             f = factors[end, i]
             for t in 1:h
                 boot_idx = rand(local_rng, 1:(T_obs-1))
-                f = phi[i] * f + resids_per_factor[i][boot_idx]
+                f = c_ar[i] + phi[i] * f + resids_per_factor[i][boot_idx]
                 F_boot[b, t, i] = f
             end
         end
         for t in 1:h
-            X_boot[b, t, :] = L_avg * F_boot[b, t, :] .+ idio_std .* randn(local_rng, T, N)
+            X_boot[b, t, :] = L_proj * F_boot[b, t, :] .+ idio_std .* randn(local_rng, T, N)
         end
     end
 
     if model.standardized
-        μ = vec(mean(model.X, dims=1))
-        σ = max.(vec(std(model.X, dims=1)), T(1e-10))
-        X_fc .= X_fc .* σ' .+ μ'
+        X_fc .= X_fc .* σ_X' .+ μ_X'
         for b in 1:n_boot
-            X_boot[b, :, :] = X_boot[b, :, :] .* σ' .+ μ'
+            X_boot[b, :, :] = X_boot[b, :, :] .* σ_X' .+ μ_X'
         end
     end
 
@@ -1827,7 +1846,6 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
         Z = model.Z
         xT = vec(X_proc[end, :])
         F_now = Z' * xT
-        F_fc = repeat(F_now', h, 1)
 
         Γχ0 = _gamma_from_spectrum(model.spectral_density_chi, model.frequencies, 0)
         ΓX0 = _gamma_from_spectrum(model.spectral_density_X, model.frequencies, 0)
@@ -1836,8 +1854,17 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
 
         # Estimate stationary VAR(1) transition Φ_F on centered one-sided factors F_os = X_proc * Z
         F_os = X_proc * Z
-        Fc = F_os .- mean(F_os; dims=1)
+        F_mean = vec(mean(F_os; dims=1))
+        Fc = F_os .- F_mean'
         Φ_F = _fhlr_factor_var1(Fc, T_obs, r)
+
+        # Propagate factor point forecasts via Φ_F^hh (rather than freezing at F_now)
+        F_fc = Matrix{T}(undef, h, r)
+        f_cur = F_now .- F_mean
+        @inbounds for hh in 1:h
+            f_cur = Φ_F * f_cur
+            F_fc[hh, :] = f_cur .+ F_mean
+        end
 
         W_list = Vector{Matrix{T}}(undef, h)
         W_list[1] = _fhlr_projection_weights(model, 1)
@@ -1868,15 +1895,23 @@ function _forecast_gdfm_fhlr(model::GeneralizedDynamicFactorModel{T}, h::Int;
         X_s = _gdfm_stacked_matrix(X_proc, s_use)
         xT_s = vec(X_s[end, :])
         F_now = Z' * xT_s
-        F_fc = repeat(F_now', h, 1)
 
         Gz_raw = Z' * ΓX_s * Z
         Gz = Symmetric((Gz_raw + Gz_raw') / T(2))
         Gz_inv = robust_inv(Gz; silent=true)
 
         F_os = X_s * Z
-        Fc = F_os .- mean(F_os; dims=1)
+        F_mean = vec(mean(F_os; dims=1))
+        Fc = F_os .- F_mean'
         Φ_F = _fhlr_factor_var1(Fc, T_obs, r)
+
+        # Propagate factor point forecasts via Φ_F^hh (rather than freezing at F_now)
+        F_fc = Matrix{T}(undef, h, r)
+        f_cur = F_now .- F_mean
+        @inbounds for hh in 1:h
+            f_cur = Φ_F * f_cur
+            F_fc[hh, :] = f_cur .+ F_mean
+        end
 
         C_chi0 = hcat([Γ_chi_pos[lag + 1] for lag in 0:s_use]...)
         C_chi1 = hcat([Γ_chi_pos[lag + 2] for lag in 0:s_use]...)

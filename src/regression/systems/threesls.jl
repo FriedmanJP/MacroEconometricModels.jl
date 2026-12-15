@@ -33,14 +33,22 @@ Estimate a simultaneous system by three-stage least squares (Zellner & Theil 196
 (divisor `T`), the McElroy system R², and the per-equation instrument count.
 
 # Estimator
-Project each equation's regressors onto its instrument space, `X̂ᵢ = P_{Zᵢ} Xᵢ`, form the
-cross-equation covariance from equation-by-equation 2SLS residuals `Σ̂_ij = ûᵢ'ûⱼ / T`, then
+For common instruments (`Z_1 = … = Z_M = Z`), project each equation's regressors onto `Z`,
+`X̂ᵢ = P_Z Xᵢ`, form the cross-equation covariance from equation-by-equation 2SLS residuals
+`Σ̂_ij = ûᵢ'ûⱼ / T`, and solve the system GLS normal equations
 
-    β̂ = (X̂'(Σ̂⁻¹⊗I)X̂)⁻¹ X̂'(Σ̂⁻¹⊗I)y,   V̂(β̂) = (X̂'(Σ̂⁻¹⊗I)X̂)⁻¹
+    β̂ = (X̂'(Σ̂⁻¹⊗I)X̂)⁻¹ X̂'(Σ̂⁻¹⊗I)y,   V̂(β̂) = (X̂'(Σ̂⁻¹⊗I)X̂)⁻¹.
 
-with `X̂ = blkdiag(X̂₁,…,X̂_M)`. Residuals are always taken from the ORIGINAL `Xᵢ`. When the
-instruments span every regressor (`P_{Zᵢ} Xᵢ = Xᵢ`) 3SLS equals SUR; when every equation is
-exactly identified it equals equation-by-equation 2SLS.
+For per-equation instruments (`Z_i ≠ Z_j`), form the block-diagonal instrument matrix
+`Z_blk = blkdiag(Q₁,…,Q_M)` from orthonormal bases `Qᵢ` of each `Zᵢ`, and compute the
+consistent GMM-3SLS estimator (Hayashi 2000; Wooldridge 2010):
+
+    β̂ = ((Z_blk'X)' W (Z_blk'X))⁻¹ (Z_blk'X)' W (Z_blk'y),
+    W = (Z_blk'(Σ̂ ⊗ I)Z_blk)⁻¹,   V̂(β̂) = ((Z_blk'X)' W (Z_blk'X))⁻¹.
+
+Residuals are always taken from the ORIGINAL `Xᵢ`. When instruments are common and span
+every regressor (`P_Z Xᵢ = Xᵢ`), 3SLS equals SUR; when every equation is exactly identified,
+3SLS equals equation-by-equation 2SLS.
 
 # Examples
 ```julia
@@ -104,6 +112,7 @@ function estimate_3sls(eqs::AbstractVector, Z;
 
     # ---- Stage 1: rank verification & projection onto instrument space, X̂ᵢ = P_{Zᵢ} Xᵢ ----
     Xhat = Vector{Matrix{T}}(undef, M)
+    Qs = Vector{Matrix{T}}(undef, M)
     for j in 1:M
         Zj = Zs[j]
         sv_z = svd(Zj)
@@ -117,6 +126,7 @@ function estimate_3sls(eqs::AbstractVector, Z;
                 rank=0, required_rank=k_j))
         end
         Q_z = sv_z.U[:, 1:rz]
+        Qs[j] = Q_z
         Xhat_j = Q_z * (Q_z' * Xs[j])
         sv_x = svdvals(Xhat_j)
         tol_x = 1e-10 * max(norm(Xs[j]), 1.0)
@@ -163,7 +173,7 @@ function estimate_3sls(eqs::AbstractVector, Z;
                 end
             end
         end
-        Xhat[j] = Zj * (Zj \ Xs[j])
+        Xhat[j] = Xhat_j
     end
 
     # ---- Stage 2: equation-by-equation 2SLS → Σ̂  (β = (X̂'X̂)⁻¹X̂'y = X̂ \ y) ----
@@ -171,11 +181,63 @@ function estimate_3sls(eqs::AbstractVector, Z;
     resids2 = [ys[j] .- Xs[j] * betas2[j] for j in 1:M]
     Sigma = _sigma_from_resids(resids2, Tn)
 
-    # ---- Stage 3: system GLS on the projected regressors ----
+    # ---- Stage 3: unified whitened-QR GMM-3SLS (exact for both common and per-equation Z) ----
     Sinv = Matrix{T}(robust_inv(Hermitian(Sigma); rcond_tol=eps(T)))
-    Amat, rhs = _gls_normal_eqs(Xhat, Xhat, ys, Sinv)
-    A = Matrix{T}(robust_inv(Symmetric(Amat); rcond_tol=eps(T)))
-    beta = A * rhs
+    rs = [size(Qs[j], 2) for j in 1:M]
+    roffs = cumsum(vcat(0, rs))
+    R_tot = roffs[end]
+    ks = [size(Xs[j], 2) for j in 1:M]
+    koffs = cumsum(vcat(0, ks))
+    K_tot = koffs[end]
+
+    S_QQ = zeros(T, R_tot, R_tot)
+    @inbounds for i in 1:M
+        ri = (roffs[i] + 1):roffs[i + 1]
+        for j in i:M
+            rj = (roffs[j] + 1):roffs[j + 1]
+            if i == j
+                for d in 1:rs[i]
+                    S_QQ[roffs[i] + d, roffs[i] + d] = Sigma[i, i]
+                end
+            else
+                blk = Sigma[i, j] .* (Qs[i]' * Qs[j])
+                S_QQ[ri, rj] .= blk
+                S_QQ[rj, ri] .= blk'
+            end
+        end
+    end
+
+    QtX = zeros(T, R_tot, K_tot)
+    Qty = zeros(T, R_tot)
+    @inbounds for j in 1:M
+        rj = (roffs[j] + 1):roffs[j + 1]
+        kj = (koffs[j] + 1):koffs[j + 1]
+        QtX[rj, kj] .= Qs[j]' * Xs[j]
+        Qty[rj] .= Qs[j]' * ys[j]
+    end
+
+    C_sqq = cholesky(Hermitian(S_QQ); check=false)
+    if issuccess(C_sqq)
+        MX = C_sqq.L \ QtX
+        My = C_sqq.L \ Qty
+        F_qr = qr(MX)
+        R_mat = UpperTriangular(F_qr.R)
+        dR = abs.(diag(R_mat))
+        if !isempty(dR) && minimum(dR) > sqrt(eps(T)) * maximum(dR)
+            beta = Vector{T}(F_qr \ My)
+            Rinv = R_mat \ Matrix{T}(I, K_tot, K_tot)
+            A = Matrix{T}(Symmetric(Rinv * Rinv'))
+        else
+            A = Matrix{T}(robust_inv(Symmetric(MX' * MX); rcond_tol=eps(T)))
+            beta = A * (MX' * My)
+        end
+    else
+        W_Q = Matrix{T}(robust_inv(Hermitian(S_QQ); rcond_tol=eps(T)))
+        Amat = QtX' * W_Q * QtX
+        rhs = QtX' * (W_Q * Qty)
+        A = Matrix{T}(robust_inv(Symmetric(Amat); rcond_tol=eps(T)))
+        beta = A * rhs
+    end
 
     betablk = _split_beta(beta, Xs)
     resids = [ys[j] .- Xs[j] * betablk[j] for j in 1:M]   # residuals from ORIGINAL X

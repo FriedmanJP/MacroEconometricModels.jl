@@ -5,17 +5,15 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 """
-Binscatter (PLT-23): quantile-binned means of `y` against `x`, optionally after
-partialling out controls (Frisch–Waugh–Lovell) and/or within-group demeaning. Added
-as `view=:binscatter` to the TimeSeriesData / PanelData / CrossSectionData
-`plot_result` methods, all routing through the shared `_plot_binscatter` assembler
-here (plotrule A5 — a documented `_plot_*` assembly helper in the owning file). The
-statistical work lives in `_binscatter_compute`; the frozen `_fwl_residualize` /
-`_ols_fit_line` converters do the OLS. No renderer is defined here (plotrule A1).
+Binscatter (PLT-23): quantile-binned semi-linear conditional expectation estimator
+(Cattaneo, Crump, Farrell & Feng 2024, *AER*), supporting additive linear controls
+and within-group demeaning. Added as `view=:binscatter` to the TimeSeriesData /
+PanelData / CrossSectionData `plot_result` methods, all routing through the shared
+`_plot_binscatter` assembler here (plotrule A5). No renderer is defined here (plotrule A1).
 """
 
 # =============================================================================
-# Binscatter
+# Binscatter (Cattaneo et al. 2024 semi-linear estimator)
 # =============================================================================
 
 """
@@ -23,15 +21,20 @@ statistical work lives in `_binscatter_compute`; the frozen `_fwl_residualize` /
                         demean=:none)
         -> (; xbar, ybar, slope, x_plot, y_plot, n_used)
 
-Bin-and-fit core. Drops rows non-finite in `x`, `y` or any control column; optionally
-within-group demeans (`demean=:within`, needs `group_id`); residualizes `x` and `y` on
-`[1 controls]` (FWL — when `controls` is a matrix) or just centers them (no controls);
-re-adds the original means so the axes stay on the data's scale; sorts by residualized
-`x` and cuts into `n_bins` **equal-count** quantile bins, returning per-bin means
-`(xbar, ybar)`. `slope` is the degree-1 OLS slope of the residualized `y` on the
-residualized `x` — which, by the FWL theorem, equals the multivariate OLS coefficient
-on `x` in `y ~ 1 + x + controls`. `x_plot`/`y_plot` are the (re-centered) per-obs
-residuals feeding the fit overlay.
+Bin-and-fit core implementing Cattaneo, Crump, Farrell & Feng (2024) semi-linear
+covariate-adjusted binscatter:
+
+    y_i = Σ_{b=1}^{k} 1{x_i ∈ B_b} γ_b + W_i' δ + ε_i
+
+Drops rows non-finite in `x`, `y`, or any control column; optionally within-group
+demeans (`demean=:within`, requires `group_id`); partitions observations into `n_bins`
+equal-count quantile bins on the **un-residualized** `x`; estimates `(γ, δ)` jointly
+by OLS (via within-bin demeaning FWL); and evaluates the binned conditional expectation
+at the control sample mean `W̄`: `ybar[b] = γ̂_b + W̄'δ̂`.
+
+`slope` is the multivariate OLS coefficient on `x` in `y ~ 1 + x + W` (for subtitle
+reporting); `x_plot` is the un-residualized `x` and `y_plot = y - (W - W̄)'δ̂` is the
+covariate-adjusted outcome aligned with `(xbar, ybar)`.
 """
 function _binscatter_compute(xvec::AbstractVector, yvec::AbstractVector;
                              n_bins::Int=20,
@@ -71,31 +74,139 @@ function _binscatter_compute(xvec::AbstractVector, yvec::AbstractVector;
         end
     end
 
-    xm = sum(xs) / m; ym = sum(ys) / m
+    # Multivariate linear slope of y on x controlling for Cs (exact FWL == OLS coef on x)
     if Cs === nothing
+        xm = sum(xs) / m; ym = sum(ys) / m
         xr = xs .- xm; yr = ys .- ym
     else
         xr = _fwl_residualize(xs, Cs); yr = _fwl_residualize(ys, Cs)
     end
-    # Re-center residuals to the original means so the axes read naturally.
-    x_plot = xr .+ xm; y_plot = yr .+ ym
-
     sxx = sum(abs2, xr)
     slope = sxx > 0 ? sum(xr .* yr) / sxx : NaN
 
-    # Equal-count quantile bins by rank of the residualized x.
-    perm = sortperm(x_plot)
+    # Equal-count quantile bins on the ORIGINAL (un-residualized) xs
+    perm = sortperm(xs)
     k = min(n_bins, m)
-    xbar = Float64[]; ybar = Float64[]
+    bin_ranges = UnitRange{Int}[]
     for b in 1:k
         lo = floor(Int, (b - 1) * m / k) + 1
         hi = floor(Int, b * m / k)
         hi < lo && continue
-        idxb = @view perm[lo:hi]
-        push!(xbar, sum(@view x_plot[idxb]) / length(idxb))
-        push!(ybar, sum(@view y_plot[idxb]) / length(idxb))
+        push!(bin_ranges, lo:hi)
+    end
+    nb = length(bin_ranges)
+    xbar = Vector{Float64}(undef, nb)
+    ybar = Vector{Float64}(undef, nb)
+
+    if Cs === nothing
+        @inbounds for (b, rng_b) in enumerate(bin_ranges)
+            idxb = @view perm[rng_b]
+            xbar[b] = sum(@view xs[idxb]) / length(idxb)
+            ybar[b] = sum(@view ys[idxb]) / length(idxb)
+        end
+        x_plot = copy(xs)
+        y_plot = copy(ys)
+    else
+        # Cattaneo et al. (2024) semi-linear estimator: y = B(x)γ + Wδ + ε.
+        # Partial out bin indicators B(x) by exact within-bin demeaning to solve for δ̂,
+        # then compute γ̂_b + W̄'δ̂ = ȳ_b - (W̄_b - W̄)'δ̂.
+        p = size(Cs, 2)
+        Wbar_all = vec(sum(Cs; dims=1)) ./ m
+        y_tilde = Vector{Float64}(undef, m)
+        W_tilde = Matrix{Float64}(undef, m, p)
+        y_bin_means = Vector{Float64}(undef, nb)
+        W_bin_means = Matrix{Float64}(undef, nb, p)
+        @inbounds for (b, rng_b) in enumerate(bin_ranges)
+            idxb = @view perm[rng_b]
+            len_b = length(idxb)
+            xb = sum(@view xs[idxb]) / len_b
+            yb = sum(@view ys[idxb]) / len_b
+            xbar[b] = xb
+            y_bin_means[b] = yb
+            for c in 1:p
+                wb = sum(@view Cs[idxb, c]) / len_b
+                W_bin_means[b, c] = wb
+                for i in idxb
+                    W_tilde[i, c] = Cs[i, c] - wb
+                end
+            end
+            for i in idxb
+                y_tilde[i] = ys[i] - yb
+            end
+        end
+        WtW = Matrix{Float64}(W_tilde' * W_tilde)
+        delta_hat = if maximum(abs, WtW) > 0.0
+            Matrix{Float64}(robust_inv(Symmetric(WtW); silent=true)) * (W_tilde' * y_tilde)
+        else
+            zeros(Float64, p)
+        end
+        @inbounds for b in 1:nb
+            adj = 0.0
+            for c in 1:p
+                adj += (W_bin_means[b, c] - Wbar_all[c]) * delta_hat[c]
+            end
+            ybar[b] = y_bin_means[b] - adj
+        end
+        x_plot = copy(xs)
+        y_plot = Vector{Float64}(undef, m)
+        @inbounds for i in 1:m
+            adj = 0.0
+            for c in 1:p
+                adj += (Cs[i, c] - Wbar_all[c]) * delta_hat[c]
+            end
+            y_plot[i] = ys[i] - adj
+        end
     end
     (; xbar, ybar, slope, x_plot, y_plot, n_used=m)
+end
+
+# Semi-linear polynomial fit overlay: fits y ~ 1 + x + ... + x^degree + W jointly and
+# evaluates at W = W̄ across extrema(x), consistent with Cattaneo et al. (2024).
+function _bs_adjusted_fit_line(x::AbstractVector, y::AbstractVector,
+                               controls::Union{AbstractMatrix,Nothing};
+                               degree::Int=1, color::String=_PLOT_ALERT,
+                               dash::String="", n_seg::Int=60)
+    controls === nothing && return _ols_fit_line(x, y; degree=degree, color=color,
+                                                 dash=dash, n_seg=n_seg)
+    n = length(x)
+    p = size(controls, 2)
+    mask = trues(n)
+    for i in 1:n
+        (isfinite(x[i]) && isfinite(y[i])) || (mask[i] = false; continue)
+        @inbounds for c in 1:p
+            isfinite(controls[i, c]) || (mask[i] = false; break)
+        end
+    end
+    xv = Float64[Float64(x[i]) for i in 1:n if mask[i]]
+    yv = Float64[Float64(y[i]) for i in 1:n if mask[i]]
+    Wv = Float64.(controls[mask, :])
+    m = length(xv)
+    m < degree + p + 2 && return _ols_fit_line(xv, yv; degree=degree, color=color,
+                                               dash=dash, n_seg=n_seg)
+    Wbar = vec(sum(Wv; dims=1)) ./ m
+    X = Matrix{Float64}(undef, m, degree + 1 + p)
+    X[:, 1] .= 1.0
+    for d in 1:degree
+        @views X[:, d + 1] .= xv .^ d
+    end
+    @views X[:, (degree + 2):end] .= Wv .- Wbar'
+    beta = Matrix{Float64}(robust_inv(Symmetric(Matrix{Float64}(X' * X)); silent=true)) * (X' * yv)
+    xmn, xmx = extrema(xv)
+    xmn == xmx && return "[]"
+    fitval(xx) = sum(beta[d + 1] * xx^d for d in 0:degree)
+    seg(a, b) = "{\"x1\":$(_json(a)),\"y1\":$(_json(fitval(a)))," *
+                "\"x2\":$(_json(b)),\"y2\":$(_json(fitval(b)))," *
+                "\"color\":$(_json(color)),\"dash\":$(_json(dash))}"
+    parts = String[]
+    if degree == 1
+        push!(parts, seg(xmn, xmx))
+    else
+        xs_grid = range(xmn, xmx; length=n_seg + 1)
+        for s in 1:n_seg
+            push!(parts, seg(xs_grid[s], xs_grid[s + 1]))
+        end
+    end
+    "[" * join(parts, ",") * "]"
 end
 
 # Subtract per-group means from `v` (parallel to `g`).
@@ -114,12 +225,9 @@ end
                      demean=:none, group_id=nothing, title="", ncols=0, save_path=nothing)
 
 Assemble the binscatter panel from a `data` matrix + `varnames`. `x`/`y` are required
-variable selectors (String or Int, plotrule C3); `controls` a vector of selectors to
-partial out (FWL); `fit` ∈ `:linear/:quadratic/:none` (`:auto`/`:ols` ⇒ `:linear`).
-The binned means are drawn through `_render_scatter_js`; the fit line is a
-data-coordinate `line_overlays_json` overlay on the residualized data (plotrule A4).
-The subtitle reports the bin count, any partialling/within transform, and the rounded
-slope (`_fmt`, plotrule C9).
+variable selectors (String or Int, plotrule C3); `controls` a vector of selectors for
+Cattaneo et al. (2024) semi-linear covariate adjustment; `fit` ∈ `:linear/:quadratic/:none`
+(`:auto`/`:ols` ⇒ `:linear`).
 """
 function _plot_binscatter(data::AbstractMatrix, varnames::Vector{String}, x, y;
                           n_bins::Int=0,
@@ -150,8 +258,13 @@ function _plot_binscatter(data::AbstractMatrix, varnames::Vector{String}, x, y;
     overlays = if fitn === :none
         "[]"
     else
-        _ols_fit_line(res.x_plot, res.y_plot;
-                      degree=(fitn === :quadratic ? 2 : 1), color=_PLOT_ALERT)
+        if demean === :none
+            _bs_adjusted_fit_line(data[:, ix], data[:, iy], Cm;
+                                  degree=(fitn === :quadratic ? 2 : 1), color=_PLOT_ALERT)
+        else
+            _ols_fit_line(res.x_plot, res.y_plot;
+                          degree=(fitn === :quadratic ? 2 : 1), color=_PLOT_ALERT)
+        end
     end
     js = _render_scatter_js(id, data_json, groups_json;
                             line_overlays_json=overlays,

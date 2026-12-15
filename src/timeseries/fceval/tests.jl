@@ -27,17 +27,38 @@ default rectangular (`:rectangular`) kernel (`w_j = 1`) reproduces the `acf`
 estimator of R `forecast::dm.test`; `:bartlett` applies `w_j = 1 − j/h`. The
 Diebold–Mariano statistic then divides `V̂` by `T`.
 """
+function _dm_kernel_weight(j::Int, h::Int, kernel::Symbol, ::Type{T}) where {T<:AbstractFloat}
+    x = T(j) / T(h)
+    if kernel === :rectangular
+        return one(T)
+    elseif kernel === :bartlett
+        return one(T) - x
+    elseif kernel === :parzen
+        return x <= T(0.5) ? (one(T) - T(6) * x^2 + T(6) * x^3) : T(2) * (one(T) - x)^3
+    elseif kernel === :tukey_hanning
+        return T(0.5) * (one(T) + cos(T(π) * x))
+    elseif kernel === :qs || kernel === :quadratic_spectral
+        z = T(6π) * x / T(5)
+        return (T(25) / (T(12) * T(π)^2 * x^2)) * (sin(z) / z - cos(z))
+    else
+        throw(ArgumentError(
+            "kernel must be :rectangular, :bartlett, :parzen, :qs, or :tukey_hanning; got :$kernel"))
+    end
+end
+
 function _dm_lrvar(d::AbstractVector{T}, h::Int; kernel::Symbol=:rectangular) where {T<:AbstractFloat}
-    kernel === :rectangular || kernel === :bartlett ||
-        throw(ArgumentError("kernel must be :rectangular or :bartlett; got :$kernel"))
+    kernel in (:rectangular, :bartlett, :parzen, :qs, :quadratic_spectral, :tukey_hanning) ||
+        throw(ArgumentError(
+            "kernel must be :rectangular, :bartlett, :parzen, :qs, or :tukey_hanning; got :$kernel"))
     n = length(d)
     dc = d .- mean(d)
     V = sum(abs2, dc) / n                      # γ₀
-    @inbounds for j in 1:(h-1)
-        w = kernel === :rectangular ? one(T) : one(T) - T(j) / T(h)
+    max_j = min(h - 1, n - 1)
+    @inbounds for j in 1:max_j
+        w = _dm_kernel_weight(j, h, kernel, T)
         gamma_j = zero(T)
-        for t in 1:(n-j)
-            gamma_j += dc[t+j] * dc[t]
+        for t in 1:(n - j)
+            gamma_j += dc[t + j] * dc[t]
         end
         V += 2 * w * (gamma_j / n)
     end
@@ -83,11 +104,13 @@ function test_diebold_mariano(e1::AbstractVector{<:Real}, e2::AbstractVector{<:R
                               kernel::Symbol=:rectangular, alternative::Symbol=:two_sided)
     T = float(promote_type(eltype(e1), eltype(e2)))
     length(e1) == length(e2) || throw(DimensionMismatch("e1 and e2 must have equal length"))
+    n = length(e1)
+    n >= 2 || throw(ArgumentError("test_diebold_mariano requires at least 2 observations, got $n"))
     h >= 1 || throw(ArgumentError("h must be ≥ 1"))
+    h < n || throw(ArgumentError("forecast horizon h ($h) must be strictly less than sample size n ($n)"))
     alternative in (:two_sided, :less, :greater) ||
         throw(ArgumentError("alternative must be :two_sided, :less, or :greater"))
     g = _loss_fun(loss)
-    n = length(e1)
     d = T[g(T(e1[t])) - g(T(e2[t])) for t in 1:n]
     dbar = mean(d)
     V = _dm_lrvar(d, h; kernel=kernel)
@@ -149,7 +172,9 @@ function test_clark_west(e_small::AbstractVector{<:Real}, e_big::AbstractVector{
     n = length(e_small)
     length(e_big) == n ||
         throw(DimensionMismatch("e_small and e_big must have equal length"))
+    n >= 2 || throw(ArgumentError("test_clark_west requires at least 2 observations, got $n"))
     h >= 1 || throw(ArgumentError("h must be ≥ 1"))
+    h < n || throw(ArgumentError("forecast horizon h ($h) must be strictly less than sample size n ($n)"))
     alternative in (:two_sided, :less, :greater) ||
         throw(ArgumentError("alternative must be :two_sided, :less, or :greater"))
     fhat = T[T(e_small[t])^2 - (T(e_big[t])^2 - (T(e_big[t]) - T(e_small[t]))^2) for t in 1:n]
@@ -209,6 +234,7 @@ function test_mincer_zarnowitz(actual::AbstractVector{<:Real}, fc::AbstractVecto
     T = float(promote_type(eltype(actual), eltype(fc)))
     n = length(actual)
     n == length(fc) || throw(DimensionMismatch("actual and fc must have equal length"))
+    n >= 3 || throw(ArgumentError("test_mincer_zarnowitz requires at least 3 observations (got $n)"))
     lags >= 0 || throw(ArgumentError("lags must be ≥ 0"))
     _lrv_kernel(kernel)
     y = collect(T, actual)
@@ -240,11 +266,11 @@ end
 """
     test_encompassing(actual, fc1, fc2; lags=0, kernel=:bartlett) -> ForecastEncompassingResult
 
-Regression-based forecast-encompassing test (Harvey, Leybourne & Newbold 1998).
-Estimates `actual = a + b₁·fc1 + b₂·fc2 + u` with a Newey–West HAC covariance and
-tests `b₂ = 0`. Non-rejection means forecast 1 **encompasses** forecast 2 —
-forecast 2 carries no incremental information. The two-sided p-value references
-`t_{T−3}`.
+Regression-based forecast-encompassing test (Fair & Shiller 1990; cf. Harvey, Leybourne &
+Newbold 1998). Estimates `actual = a + b₁·fc1 + b₂·fc2 + u` with a Newey–West HAC
+covariance and tests `b₂ = 0`. Non-rejection means forecast 1 **encompasses** forecast 2 —
+forecast 2 carries no incremental information beyond a linear recalibration of forecast 1.
+The two-sided p-value references `t_{T−3}`.
 
 # Keyword Arguments
 - `lags::Int=0`: HAC truncation lag (`0` uses the White HC0 sandwich; `≥ 1` uses Newey–West HAC).
@@ -257,6 +283,7 @@ function test_encompassing(actual::AbstractVector{<:Real}, fc1::AbstractVector{<
     n = length(actual)
     (length(fc1) == n && length(fc2) == n) ||
         throw(DimensionMismatch("actual, fc1, fc2 must have equal length"))
+    n >= 4 || throw(ArgumentError("test_encompassing requires at least 4 observations (got $n)"))
     lags >= 0 || throw(ArgumentError("lags must be ≥ 0"))
     _lrv_kernel(kernel)
     y = collect(T, actual)

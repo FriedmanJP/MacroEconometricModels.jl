@@ -208,8 +208,15 @@ function nowcast_news(
 ) where {T<:AbstractFloat}
     T_obs, N = size(X_new)
     size(X_old) == (T_obs, N) || throw(ArgumentError("X_new and X_old must have same size"))
+    N == model.nM + model.nQ || throw(ArgumentError(
+        "X_new has $N columns, expected $(model.nM + model.nQ) (model.nM + model.nQ)"))
     1 <= target_period <= T_obs || throw(ArgumentError("target_period out of range"))
     1 <= target_var <= N || throw(ArgumentError("target_var out of range"))
+    if groups !== nothing
+        length(groups) == N || throw(ArgumentError(
+            "groups length ($(length(groups))) must equal number of variables ($N)"))
+        all(g -> g >= 1, groups) || throw(ArgumentError("all group indices must be >= 1"))
+    end
 
     X_new_mat = Matrix{T}(X_new)
     X_old_mat = Matrix{T}(X_old)
@@ -272,15 +279,23 @@ function nowcast_news(
 ) where {T<:AbstractFloat}
     T_obs, N = size(X_new)
     size(X_old) == (T_obs, N) || throw(ArgumentError("X_new and X_old must have same size"))
+    N == model.nM + model.nQ || throw(ArgumentError(
+        "X_new has $N columns, expected $(model.nM + model.nQ) (model.nM + model.nQ)"))
     1 <= target_period <= T_obs || throw(ArgumentError("target_period out of range"))
     1 <= target_var <= N || throw(ArgumentError("target_var out of range"))
+    if groups !== nothing
+        length(groups) == N || throw(ArgumentError(
+            "groups length ($(length(groups))) must equal number of variables ($N)"))
+        all(g -> g >= 1, groups) || throw(ArgumentError("all group indices must be >= 1"))
+    end
 
     X_new_mat = Matrix{T}(X_new)
     X_old_mat = Matrix{T}(X_old)
     i_new, i_rev, X_base = _news_vintage_sets(X_new_mat, X_old_mat)
 
     A, C, Q, R, x0, P0, mu = _bvar_companion_statespace(Matrix{T}(model.data),
-        Matrix{T}(model.beta), Matrix{T}(model.sigma), model.lags)
+        Matrix{T}(model.beta), Matrix{T}(model.sigma), model.lags;
+        nM=model.nM, nQ=model.nQ)
     y_new = X_new_mat .- mu'
     y_old = X_old_mat .- mu'
     y_base = X_base .- mu'

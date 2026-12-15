@@ -110,7 +110,8 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
                           select_names::Union{Nothing,Vector{String}}=nothing,
                           max_iter::Int=1000, tol::Real=default_abstol(T),
                           depvar::String="y") where {T<:AbstractFloat}
-    method in (:two_step, :mle) ||
+    method_norm = method === :twostep ? :two_step : method
+    method_norm in (:two_step, :mle) ||
         throw(ArgumentError("method must be :two_step or :mle; got :$method"))
     n = length(y)
     size(X, 1) == n || throw(ArgumentError("X must have $n rows (got $(size(X, 1)))"))
@@ -130,11 +131,16 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     sel = findall(==(one(T)), dv)
     n1 = length(sel)
     n1 > k + 1 || throw(ArgumentError("need more selected obs than outcome params (n_sel=$n1, k=$k)"))
+    n1 < n || throw(ArgumentError("Heckman selection requires unselected observations (d == 0); all $n observations are selected"))
     ys = Vector{T}(y[sel])
     all(isfinite, ys) || throw(ArgumentError("y has non-finite values among selected (d==1) observations"))
+    Xs = Xm[sel, :]
+    Zs = Zm[sel, :]
+    all(isfinite, Xs) || throw(ArgumentError("X has non-finite values among selected (d==1) observations"))
+    all(isfinite, Zm) || throw(ArgumentError("Z has non-finite values"))
 
-    # ---- Exclusion-restriction diagnostic: does span(X) already contain all of Z? ----
-    _warn_no_exclusion(Xm, Zm)
+    # ---- Exclusion-restriction diagnostic on selected rows (unselected X rows may be NaN) ----
+    _warn_no_exclusion(Xs, Zs)
 
     # ---- Step 1: probit selection ----
     probit = estimate_probit(dv, Zm; varnames=sn)
@@ -143,8 +149,6 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
 
     zg = Zm * γ                       # z'γ for all obs
     mills_all = _mills.(zg)           # inverse Mills ratio φ/Φ (EV-17 helper)
-    Xs = Xm[sel, :]
-    Zs = Zm[sel, :]
     mills_s = mills_all[sel]
     zg_s = zg[sel]
 
@@ -182,7 +186,7 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     vcov_beta = Vfull[1:k, 1:k]
     λ_se = sqrt(max(Vfull[k+1, k+1], zero(T)))
 
-    if method === :two_step
+    if method_norm === :two_step
         par = vcat(γ, β, log(σ), atanh(ρ))
         Zuns = Zm[dv .== zero(T), :]
         loglik = -_heckman_negll(par, Zs, Xs, ys, Zuns)
@@ -196,7 +200,9 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
 
     # ---- Full-information ML, started at the two-step estimates ----
     Zuns = Zm[dv .== zero(T), :]
-    par0 = vcat(γ, β, log(σ), atanh(ρ))
+    # Keep initial atanh(ρ) away from flat tanh saturation when two-step ρ hits ±1
+    ρ_init = clamp(ρ, T(-0.9), T(0.9))
+    par0 = vcat(γ, β, log(σ), atanh(ρ_init))
     obj = par -> _heckman_negll(par, Zs, Xs, ys, Zuns)
     # The selection likelihood flattens as ρ → 0 (the two-step is then near-singular), so a
     # strict gradient tolerance can fail to flag convergence at a genuine optimum; 1e-6 is ample
@@ -275,6 +281,12 @@ StatsAPI.aic(m::HeckmanModel) = m.aic
 StatsAPI.bic(m::HeckmanModel) = m.bic
 StatsAPI.islinear(::HeckmanModel) = false
 StatsAPI.predict(m::HeckmanModel) = m.X * m.beta
+function StatsAPI.predict(m::HeckmanModel{T}, X_new::AbstractMatrix) where {T<:AbstractFloat}
+    k = length(m.beta)
+    size(X_new, 2) == k ||
+        throw(ArgumentError("X_new must have $k columns (got $(size(X_new, 2)))"))
+    Matrix{T}(X_new) * m.beta
+end
 StatsAPI.residuals(m::HeckmanModel) = m.y .- m.X * m.beta
 
 function StatsAPI.confint(m::HeckmanModel{T}; level::Real=DEFAULT_CI_MICRO) where {T}
@@ -325,12 +337,12 @@ function Base.show(io::IO, m::HeckmanModel{T};
     # Selection footer: ρ/σ/λ and the H₀: no selection test.
     if m.method === :mle && isfinite(m.rho_se) && m.rho_se > 0
         w = m.rho / m.rho_se
-        pw = 2 * (1 - cdf(Normal(), abs(w)))
+        pw = 2 * ccdf(Normal(), abs(w))
         _show_note(io, "Selection: rho = $(_fmt(m.rho)) (se $(_fmt(m.rho_se))), " *
                        "Wald H0: rho=0  z = $(_fmt(w)), p = $(_format_pvalue(T(pw)))")
     elseif isfinite(m.lambda_se) && m.lambda_se > 0
         tl = m.lambda / m.lambda_se
-        pl = 2 * (1 - cdf(Normal(), abs(tl)))
+        pl = 2 * ccdf(Normal(), abs(tl))
         _show_note(io, "Selection: lambda = $(_fmt(m.lambda)) (se $(_fmt(m.lambda_se))), " *
                        "H0: no selection  z = $(_fmt(tl)), p = $(_format_pvalue(T(pl)))")
     end

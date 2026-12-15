@@ -7,13 +7,14 @@
 """
 Event Study Local Projections with panel fixed effects.
 
-Implements `estimate_event_study_lp`: Panel event study LP (Jordà 2005, ANRR 2019).
+Implements `estimate_did_event_study`: Panel event study LP (Jordà 2005, ANRR 2019).
 
 Uses the switching indicator ΔD_{it} and time-only FE (long differencing absorbs unit FE):
 
     Y_{i,t+h} - Y_{i,t-1} = γ_t^h + β_h ΔD_{it} + X_{it}'δ^h + ε_{i,t+h}
 
-For LP-DiD with clean control samples, see `estimate_lp_did` in `lpdid.jl`.
+For LP-DiD with full Dube et al. (2025) clean-control-sample options, see `estimate_did_lp`
+in `lpdid.jl`.
 """
 
 
@@ -28,7 +29,10 @@ For LP-DiD with clean control samples, see `estimate_lp_did` in `lpdid.jl`.
 Estimate event study impulse responses using local projections with panel FE.
 
 Uses the switching indicator ``\\Delta D_{it}`` (= 1 only at the treatment onset period)
-and time-only FE. Already-treated observations are excluded from the sample.
+and time-only FE. Already-treated and future-switching controls (units treated during
+``t \\dots t+h``) are excluded so controls remain clean across the horizon. Pre-treatment
+horizons ``h < -1`` exclude outcome lags ``Y_{t-1} \\dots Y_{t-\\text{lags}}`` so the LHS
+``Y_{t+h} - Y_{t-1}`` is never spanned by RHS controls.
 
 # Arguments
 - `pd::PanelData{T}`: Panel data
@@ -38,7 +42,7 @@ and time-only FE. Already-treated observations are excluded from the sample.
 # Keyword Arguments
 - `horizon::Int=5`: Maximum post-treatment horizon
 - `leads::Int=3`: Number of pre-treatment leads to estimate (for pre-trends)
-- `lags::Int=4`: Number of outcome lags as controls
+- `lags::Int=4`: Number of outcome lags as controls (applied at post-treatment horizons ``h \\ge 0``)
 - `covariates::AbstractVector=String[]`: Additional control variable names
 - `cluster::Symbol=:unit`: Clustering level (`:unit`, `:time`, `:twoway`)
 - `conf_level::Real=DEFAULT_CI_MICRO`: Confidence level (default: `0.90`, `DEFAULT_CI_MICRO`)
@@ -80,21 +84,9 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
     end
     all_times = sort(unique(pd.time_id))
 
-    # Build treatment info using the LP-DiD infrastructure
-    treat_binary, switching, first_treat_time = _lpdid_build_treatment(pd, treat_col, panel_idx, all_times)
-
-    # Override timing with cohort_id if present
-    if pd.cohort_id !== nothing
-        # Rebuild first_treat_time from cohort_id
-        empty!(first_treat_time)
-        for g in 1:pd.n_groups
-            mask = pd.group_id .== g
-            cid = pd.cohort_id[findfirst(mask)]
-            if cid != 0            # 0 is the only never-treated sentinel (#598)
-                first_treat_time[g] = cid
-            end
-        end
-    end
+    # Build treatment info using the LP-DiD infrastructure (honoring pd.cohort_id when set)
+    treat_binary, switching, first_treat_time = _lpdid_build_treatment(
+        pd, treat_col, panel_idx, all_times; use_cohort_id=true)
 
     # Event-time grid
     reference_period = -1
@@ -119,6 +111,11 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
             continue
         end
 
+        # At pre-treatment horizons (h < -1), LHS is Y_{t+h} - Y_{t-1}, so including
+        # outcome lags Y_{t-1}..Y_{t-lags} places the LHS inside the RHS column span
+        # (R^2 = 1, algebraically annihilating pre-trends). Exclude outcome lags for h < 0.
+        eff_lags = h < 0 ? 0 : lags
+
         y_h = T[]
         D_h = T[]
         X_h_rows = Vector{Vector{T}}()
@@ -138,17 +135,43 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
                 Δ = get(switching[g], t, T(NaN))
                 isnan(Δ) && continue
 
-                # Keep only: switching obs (ΔD=1) and control obs (ΔD=0)
-                # Exclude already-treated (ΔD < 0 or unit treated before t)
+                # Keep only: switching obs (ΔD=1) and clean control obs (ΔD=0)
                 if Δ != 1 && Δ != 0
                     continue
                 end
-                # If ΔD=0 but unit is currently treated (D=1), exclude (already treated)
+                # Clean-control check: a control unit (ΔD=0) must remain untreated
+                # at t AND throughout t+1..t+h (for h >= 0) or t+h..t (for h < 0).
                 if Δ == 0
-                    d_now = get(get(treat_binary, g, Dict()), t, T(NaN))
-                    if !isnan(d_now) && d_now == 1
-                        continue
+                    tb_g = get(treat_binary, g, Dict{Int,T}())
+                    clean_ctrl = true
+                    if h >= 0
+                        d_end = get(tb_g, t + h, T(NaN))
+                        if isnan(d_end) || d_end != zero(T)
+                            clean_ctrl = false
+                        else
+                            for s in 0:h
+                                d_s = get(tb_g, t + s, T(NaN))
+                                if !isnan(d_s) && d_s != zero(T)
+                                    clean_ctrl = false
+                                    break
+                                end
+                            end
+                        end
+                    else
+                        d_now = get(tb_g, t, T(NaN))
+                        if isnan(d_now) || d_now != zero(T)
+                            clean_ctrl = false
+                        else
+                            for s in h:0
+                                d_s = get(tb_g, t + s, T(NaN))
+                                if !isnan(d_s) && d_s != zero(T)
+                                    clean_ctrl = false
+                                    break
+                                end
+                            end
+                        end
                     end
+                    clean_ctrl || continue
                 end
 
                 row_h = panel_idx[g][t + h]
@@ -160,10 +183,10 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
 
                 dy = y_fwd - y_base
 
-                # Control lags: Y_{i,t-l}
+                # Control lags: Y_{i,t-l} (post-treatment horizons only)
                 x_row = T[]
                 valid_lags = true
-                for l in 1:lags
+                for l in 1:eff_lags
                     if haskey(panel_idx[g], t - l)
                         val = pd.data[panel_idx[g][t - l], outcome_col]
                         isnan(val) && (valid_lags = false; break)
@@ -227,13 +250,25 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
             X_dm[:, k] = col
         end
 
+        # Guard unidentified horizon (no within-time variation in ΔD, e.g. no clean controls)
+        if sum(abs2, @view X_dm[:, 1]) <= T(1e-12)
+            coefficients[hi] = T(NaN)
+            se_vec[hi] = T(NaN)
+            B_all[hi] = zeros(T, 1 + K_ctrl, 1)
+            resid_all[hi] = zeros(T, 0, 1)
+            vcov_all[hi] = zeros(T, 1 + K_ctrl, 1 + K_ctrl)
+            T_eff_all[hi] = N_h
+            continue
+        end
+
         # OLS
         XtX_inv = robust_inv(X_dm' * X_dm; silent=true)
         beta = XtX_inv * (X_dm' * y_dm)
         resid = y_dm - X_dm * beta
 
-        # Clustered SEs
-        V = _did_vcov(X_dm, resid, unit_ids_h, time_ids_h, cluster)
+        # Clustered SEs with absorbed time-FE degrees-of-freedom adjustment
+        n_t_abs = length(unique(time_ids_h))
+        V = _did_vcov(X_dm, resid, unit_ids_h, time_ids_h, cluster; n_absorbed_time=n_t_abs)
 
         coefficients[hi] = beta[1]
         se_vec[hi] = sqrt(max(V[1, 1], zero(T)))

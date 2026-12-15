@@ -514,7 +514,10 @@ end
         inside(d) = all(lo[h, i, j] <= tiny.irf_draws[d, h, i, j] <= hi[h, i, j]
                         for h in 1:H, i in 1:n, j in 1:n)
         @test count(inside, 1:nd) / nd >= 0.6 - 1e-12
-        @test_throws ArgumentError joint_band(tiny; loss=:quadratic)
+        lo_q, hi_q = joint_band(tiny; conf_level=0.6, loss=:quadratic)
+        @test size(lo_q) == (H, n, n) && size(hi_q) == (H, n, n)
+        @test all(lo_q .<= mt.irf .<= hi_q)
+        @test_throws ArgumentError joint_band(tiny; loss=:bogus)
     end
 
     @testset "joint_band skips zero-weight L1 outliers" begin
@@ -688,4 +691,28 @@ end
     hd_b = historical_decomposition(post, 4; method=:cholesky,
                                     normalize=:unit_effect, shock_size=(1 => 0.25))
     @test hd_b isa BayesianHistoricalDecomposition
+
+    # MED-07: irf(::BVARPosterior; method=:arias) honors normalize=:unit_effect & shock_size
+    r_ar = SVARRestrictions(n; signs=[sign_restriction(1, 1, :positive)])
+    bir_ar = irf(post, 4; method=:arias, restrictions=r_ar, max_draws=20,
+                 normalize=:unit_effect, shock_size=("y1" => 0.5), rng=Xoshiro(11071))
+    @test bir_ar isa BayesianImpulseResponse
+    @test any(j -> isapprox(bir_ar.point_estimate[1, 1, j], 0.5; atol=1e-6), 1:n)
+
+    # MED-08: :sign bootstrap_x_rotations skips failed rotation draws cleanly (P(all 40 fail) = 2^-40)
+    # instead of aborting on the first draw that fails within max_draws=1.
+    chk_pos(irv) = irv[1, 1, 1] > 0
+    sim_sign, _ = MacroEconometricModels._suppress_warnings() do
+        MacroEconometricModels._simulate_irfs(m, :sign, 4, chk_pos, nothing, :bootstrap, 40;
+                                              max_draws=1, rng=Xoshiro(11072))
+    end
+    @test 0 < size(sim_sign, 1) < 40
+    @test all(isfinite, sim_sign)
+    # Full irf call with adequate max_draws succeeds cleanly end-to-end
+    ir_sign_b = MacroEconometricModels._suppress_warnings() do
+        irf(m, 4; method=:sign, check_func=chk_pos, ci_method=:bootstrap,
+            set_inference=:bootstrap_x_rotations, n_boot=25, max_draws=40, seed=11073)
+    end
+    @test ir_sign_b isa ImpulseResponse
+    @test all(ir_sign_b.ci_lower .<= ir_sign_b.ci_upper)
 end

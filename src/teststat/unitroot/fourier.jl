@@ -26,7 +26,7 @@ captured by low-frequency Fourier components.
 # Keyword Arguments
 - `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`)
 - `fmax::Int=3`: Maximum Fourier frequency (1 to 5)
-- `lags::Union{Int,Symbol}=:aic`: Number of augmenting lags, or `:aic`/`:bic` for automatic selection
+- `lags::Union{Int,Symbol}=:aic`: Number of augmenting lags, or `:aic`/`:bic`/`:hqic` for automatic selection
 - `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for IC selection (default `floor(12*(T/100)^0.25)`)
 - `trim::Real=0.15`: Trimming fraction in `(0, 0.5)`
 
@@ -52,35 +52,48 @@ function test_fourier_adf(y::AbstractVector{T};
     _validate_data(y, "y")
     _validate_nonconstant_series(y, "fourier_adf_test")
 
+    if lags isa Symbol
+        lags ∈ (:aic, :bic, :hqic) ||
+            throw(ArgumentError("lags must be a non-negative integer or :aic/:bic/:hqic; got :$lags"))
+    else
+        (0 <= lags <= n - 12) ||
+            throw(ArgumentError("lags must satisfy 0 <= lags <= n - 12; got $lags"))
+    end
+    if !isnothing(max_lags)
+        max_lags >= 0 || throw(ArgumentError("max_lags must be non-negative; got $max_lags"))
+    end
+
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
+    max_p = min(max_p, max(0, n - 15))
     dy = diff(y)
 
-    # Baseline SSR without Fourier terms (for F-test)
-    ssr_no_fourier, _, p_nof = _fourier_adf_regression(y, dy, n, max_p, lags, regression, 0, T)
-
-    # Find optimal k by minimum SSR across Fourier frequencies
+    # Select optimal Fourier frequency k in 1:fmax on common sample for scale invariance
     best_k = 1
-    best_ssr = T(Inf)
-    best_stat = T(Inf)
+    best_cmp_ssr = T(Inf)
     best_p = 0
 
     for k in 1:fmax
-        ssr, stat, p_used = _fourier_adf_regression(y, dy, n, max_p, lags, regression, k, T)
-        if ssr < best_ssr
-            best_ssr = ssr
+        p_k = lags isa Int ? lags : _select_fourier_adf_lags(y, dy, n, max_p, lags, regression, k, T)
+        p_start = lags isa Int ? lags : max_p
+        ssr_cmp, _ = _fourier_adf_fit_on_sample(y, dy, n, p_k, p_start, regression, k, T)
+        if ssr_cmp < best_cmp_ssr
+            best_cmp_ssr = ssr_cmp
             best_k = k
-            best_stat = stat
-            best_p = p_used
+            best_p = p_k
         end
     end
+
+    # Fit unrestricted (k = best_k) and restricted (k = 0) on the IDENTICAL sample and lag best_p
+    best_ssr, best_stat = _fourier_adf_fit_on_sample(y, dy, n, best_p, best_p, regression, best_k, T)
+    ssr_no_fourier, _ = _fourier_adf_fit_on_sample(y, dy, n, best_p, best_p, regression, 0, T)
 
     # Effective sample size and number of regressors
     nobs = n - 1 - best_p
     k_base = regression == :trend ? 3 : 2  # const + [trend] + y_{t-1}
     k_fourier = k_base + 2 + best_p        # + sin + cos + lags
 
-    # F-test for joint significance of Fourier terms
-    f_stat = ((ssr_no_fourier - best_ssr) / 2) / (best_ssr / (nobs - k_fourier))
+    # F-test for joint significance of Fourier terms (guaranteed >= 0 on nested sample)
+    f_stat = max(zero(T), ((ssr_no_fourier - best_ssr) / 2) / (best_ssr / (nobs - k_fourier)))
 
     # Critical values from tables
     bracket = _fourier_sample_bracket(n)
@@ -93,70 +106,55 @@ function test_fourier_adf(y::AbstractVector{T};
     FourierADFResult(best_stat, pval, best_k, f_stat, f_pval, best_p, regression, cv, f_cv, nobs)
 end
 
-"""ADF regression with optional Fourier terms; returns (SSR, t-stat on gamma, lags used)."""
-function _fourier_adf_regression(y::AbstractVector, dy::AbstractVector, n::Int,
-                                  max_p::Int, lags_spec::Union{Int,Symbol},
-                                  regression::Symbol, k::Int, ::Type{T}) where {T}
-    # Determine lag to use
-    p_use = if lags_spec isa Int
-        lags_spec
-    else
-        _select_fourier_adf_lags(y, dy, n, max_p, lags_spec, regression, k, T)
-    end
+"""Fit Fourier ADF regression with `p` augmenting lags on observations `(p_start+1):(n-1)`."""
+function _fourier_adf_fit_on_sample(y::AbstractVector, dy::AbstractVector, n::Int,
+                                    p::Int, p_start::Int, regression::Symbol,
+                                    k::Int, ::Type{T}) where {T}
+    nobs = n - 1 - p_start
+    Y = T.(dy[(p_start+1):end])
+    X = _build_fourier_adf_X(y, dy, n, p, p_start, regression, k, T)
 
-    nobs = n - 1 - p_use
-    Y = dy[(p_use+1):end]
-    X = _build_fourier_adf_X(y, dy, n, p_use, regression, k, T)
+    B, XtX_inv = _guarded_qr_ols(X, Y, "fourier_adf_test")
+    resid_vec = Y .- X * B
+    ssr = dot(resid_vec, resid_vec)
 
-    _assert_full_rank_qr(X, "fourier_adf_test")
-    XtX = X'X
-    B = _singular_guard(() -> XtX \ (X'Y), XtX, "fourier_adf_test",
-                        "design matrix is singular in Fourier ADF regression")
-    resid_vec = Y - X * B
-    ssr = sum(resid_vec.^2)
-
-    sigma2 = ssr / (nobs - size(X, 2))
-    XtX_inv = _singular_guard(() -> inv(XtX), XtX, "fourier_adf_test",
-                              "Gram matrix is singular in Fourier ADF regression")
-    se = sqrt.(max.(sigma2 * diag(XtX_inv), zero(T)))
+    sigma2 = ssr / T(nobs - size(X, 2))
     gamma_idx = regression == :trend ? 3 : 2
-    t_stat = B[gamma_idx] / se[gamma_idx]
+    se_gamma = sqrt(max(sigma2 * XtX_inv[gamma_idx, gamma_idx], zero(T)))
+    t_stat = se_gamma > zero(T) ? B[gamma_idx] / se_gamma : T(NaN)
 
-    (ssr, t_stat, p_use)
+    (ssr, t_stat)
 end
 
-"""Select lag order for Fourier ADF regression using information criteria."""
+"""Select lag order for Fourier ADF regression on a fixed common sample `(max_p+1):(n-1)`."""
 function _select_fourier_adf_lags(y::AbstractVector, dy::AbstractVector, n::Int,
                                    max_p::Int, criterion::Symbol,
                                    regression::Symbol, k::Int, ::Type{T}) where {T}
+    nobs_ic = n - 1 - max_p
+    Y_ic = T.(dy[(max_p+1):end])
     best_ic = T(Inf)
     best_p = 0
 
     for p in 0:max_p
-        nobs = n - 1 - p
-        nobs < 10 && continue
-
-        Y = dy[(p+1):end]
-        X = _build_fourier_adf_X(y, dy, n, p, regression, k, T)
-        size(X, 1) != nobs && continue
-
+        X = _build_fourier_adf_X(y, dy, n, p, max_p, regression, k, T)
         ncols = size(X, 2)
-        ncols >= nobs && continue
+        ncols >= nobs_ic && continue
 
-        XtX = X'X
-        det(XtX) == 0 && continue
-        B = _singular_guard(() -> XtX \ (X'Y), XtX, "fourier_adf_test",
-                            "Gram matrix is singular in Fourier ADF lag selection")
-        resid_vec = Y - X * B
-        ssr = sum(resid_vec.^2)
+        F = qr(X)
+        r_diag = abs.(diag(F.R))
+        (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, ncols)) && continue
+        B = F \ Y_ic
+        resid_vec = Y_ic .- X * B
+        ssr = dot(resid_vec, resid_vec)
+        ssr > zero(T) || continue
 
-        sigma2 = ssr / (nobs - ncols)
-        sigma2 <= 0 && continue
-        ll = -nobs / 2 * (log(2 * T(pi)) + log(sigma2) + 1)
-        ic = if criterion == :aic
-            -2ll + 2ncols
-        else  # :bic
-            -2ll + ncols * log(nobs)
+        log_ssr = log(ssr / T(nobs_ic))
+        ic = if criterion === :aic
+            log_ssr + T(2) * T(ncols) / T(nobs_ic)
+        elseif criterion === :bic
+            log_ssr + log(T(nobs_ic)) * T(ncols) / T(nobs_ic)
+        else  # :hqic
+            log_ssr + T(2) * log(log(T(nobs_ic))) * T(ncols) / T(nobs_ic)
         end
 
         if ic < best_ic
@@ -168,31 +166,27 @@ function _select_fourier_adf_lags(y::AbstractVector, dy::AbstractVector, n::Int,
     best_p
 end
 
-"""Build design matrix for Fourier ADF regression."""
+"""Build design matrix for Fourier ADF regression with `p` lags on rows `(p_start+1):(n-1)`."""
 function _build_fourier_adf_X(y::AbstractVector, dy::AbstractVector, n::Int,
-                               p::Int, regression::Symbol, k::Int, ::Type{T}) where {T}
-    nobs = n - 1 - p
-    t_vec = T.((p+1):(n-1))  # time indices for the regression sample
+                               p::Int, p_start::Int, regression::Symbol, k::Int, ::Type{T}) where {T}
+    nobs = n - 1 - p_start
+    t_vec = T.((p_start+1):(n-1))
 
-    # Deterministic terms
     cols = Vector{Vector{T}}()
-    push!(cols, ones(T, nobs))  # constant
+    push!(cols, ones(T, nobs))
     if regression == :trend
         push!(cols, t_vec)
     end
 
-    # Lagged level y_{t-1}
-    push!(cols, T.(y[(p+1):(n-1)]))
+    push!(cols, T.(y[(p_start+1):(n-1)]))
 
-    # Fourier terms
     if k > 0
         push!(cols, sin.(2 * T(pi) * k .* t_vec ./ n))
         push!(cols, cos.(2 * T(pi) * k .* t_vec ./ n))
     end
 
-    # Lagged differences
     for j in 1:p
-        push!(cols, T.(dy[(p+1-j):(n-1-j)]))
+        push!(cols, T.(dy[(p_start+1-j):(n-1-j)]))
     end
 
     hcat(cols...)
@@ -227,13 +221,19 @@ function test_fourier_kpss(y::AbstractVector{T};
                            bandwidth::Union{Int,Nothing}=nothing) where {T<:AbstractFloat}
     trend in (:constant, :trend) || throw(ArgumentError("trend must be :constant or :trend; got :$trend"))
     regression = trend
+    1 <= fmax <= 5 || throw(ArgumentError("fmax must be between 1 and 5; got $fmax"))
 
     n = length(y)
     n < 50 && throw(ArgumentError("Need at least 50 observations, got $n"))
     _validate_data(y, "y")
     _validate_nonconstant_series(y, "fourier_kpss_test")
 
-    bw = isnothing(bandwidth) ? floor(Int, 4 * (n / 100)^0.25) : bandwidth
+    bw = if isnothing(bandwidth)
+        floor(Int, 4 * (n / 100)^0.25)
+    else
+        (0 <= bandwidth < n) || throw(ArgumentError("bandwidth must satisfy 0 <= bandwidth < n; got $bandwidth"))
+        bandwidth
+    end
     fmax_use = min(fmax, 3)  # KPSS tables only go to k=3
 
     # Baseline SSR without Fourier terms
@@ -291,15 +291,14 @@ function test_fourier_kpss(y::AbstractVector{T};
 
     # F-test for joint significance of Fourier terms
     k_fourier = size(X, 2)
-    f_stat = ((ssr_no_fourier - best_ssr) / 2) / (best_ssr / (n - k_fourier))
+    f_stat = max(zero(T), ((ssr_no_fourier - best_ssr) / 2) / (best_ssr / (n - k_fourier)))
 
-    # Critical values
+    # Critical values (Becker, Enders & Lee 2006, Table 1 — stationary-null F-test CVs)
     bracket = min(_fourier_sample_bracket(n), 2)  # KPSS tables only have 2 brackets
     cv_table = FOURIER_KPSS_CV[regression][bracket]
     best_k_cv = min(best_k, length(cv_table))
     cv = Dict{Int,T}(level => T(v) for (level, v) in cv_table[best_k_cv])
-    f_bracket = min(bracket, length(FOURIER_F_CV[regression]))
-    f_cv = Dict{Int,T}(level => T(v) for (level, v) in FOURIER_F_CV[regression][f_bracket])
+    f_cv = Dict{Int,T}(level => T(v) for (level, v) in FOURIER_KPSS_F_CV[regression][bracket])
 
     # P-value (KPSS: reject when stat is LARGE)
     pval = if kpss_stat >= cv[1]; T(0.001)

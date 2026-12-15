@@ -8,8 +8,8 @@
 Diagnostic tools for Difference-in-Differences estimation.
 
 - `bacon_decomposition`: Goodman-Bacon (2021) decomposition of TWFE
-- `pretrend_test`: Joint F-test for parallel trends
-- `negative_weight_check`: de Chaisemartin & D'Haultfoeuille (2020) negative weight diagnostic
+- `test_pretrend`: Joint Wald test for parallel trends
+- `test_negative_weights`: de Chaisemartin & D'Haultfoeuille (2020) negative weight diagnostic
 """
 
 
@@ -290,16 +290,17 @@ end
 # =============================================================================
 
 """
-    pretrend_test(result::DIDResult{T}) where {T}
-    pretrend_test(result::EventStudyLP{T}) where {T}
+    test_pretrend(result::DIDResult{T}) where {T}
+    test_pretrend(result::EventStudyLP{T}) where {T}
+    test_pretrend(result::LPDiDResult{T}) where {T}
 
-Joint F-test for parallel trends: H0: beta_{-K} = beta_{-K+1} = ... = beta_{-1} = 0.
+Joint Wald test for parallel trends: H0: beta_{-K} = beta_{-K+1} = ... = beta_{-2} = 0.
 
 Tests whether pre-treatment event-time coefficients are jointly zero.
 High p-value -> no evidence against parallel trends.
 
 # Returns
-`PretrendTestResult{T}` with F-statistic and p-value.
+`PretrendTestResult{T}` with Wald statistic and p-value.
 """
 function test_pretrend(result::DIDResult{T}) where {T<:AbstractFloat}
     # Under :varying the e=−1 cell is an estimated adjacent-period placebo, so it belongs
@@ -324,6 +325,13 @@ function test_pretrend(result::EventStudyLP{T}) where {T<:AbstractFloat}
     _compute_pretrend_test(pre_coefs, pre_ses)
 end
 
+function test_pretrend(result::LPDiDResult{T}) where {T<:AbstractFloat}
+    pre_mask = result.event_times .< 0 .&& result.event_times .!= result.reference_period
+    pre_coefs = result.coefficients[pre_mask]
+    pre_ses = result.se[pre_mask]
+    _compute_pretrend_test(pre_coefs, pre_ses)
+end
+
 function _compute_pretrend_test(pre_coefs::Vector{T}, pre_ses::Vector{T}) where {T<:AbstractFloat}
     K = length(pre_coefs)
     K == 0 && return PretrendTestResult{T}(zero(T), one(T), 0, pre_coefs, pre_ses, :f_test)
@@ -332,7 +340,7 @@ function _compute_pretrend_test(pre_coefs::Vector{T}, pre_ses::Vector{T}) where 
     # W = Σ(bᵢ/seᵢ)². This ignores off-diagonal covariance and is NOT conservative — under
     # positively-correlated, same-sign pre-coefs it OVERSTATES W. The covariance-aware method
     # below (with att_vcov) is exact; this branch is the graceful degradation.
-    valid = pre_ses .> 0
+    valid = isfinite.(pre_coefs) .& isfinite.(pre_ses) .& (pre_ses .> 0)
     if !any(valid)
         return PretrendTestResult{T}(zero(T), one(T), K, pre_coefs, pre_ses, :wald)
     end
@@ -349,14 +357,14 @@ end
 Covariance-aware joint pre-trend Wald: W = b' V⁻¹ b ~ χ²(df), where `V` is the FULL
 covariance of the pre-period event-study coefficients (its off-diagonal Cov(bᵢ,bⱼ) is the
 information the diagonal `Σ(bᵢ/seᵢ)²` form throws away). `V` is symmetrized and inverted with
-`robust_inv`; coefficients with a zero SE (e.g. the reference period) are dropped.
+`robust_inv`; coefficients with a zero or non-finite SE (e.g. the reference period) are dropped.
 """
 function _compute_pretrend_test(pre_coefs::Vector{T}, pre_ses::Vector{T},
                                 pre_V::AbstractMatrix{T}) where {T<:AbstractFloat}
     K = length(pre_coefs)
     K == 0 && return PretrendTestResult{T}(zero(T), one(T), 0, pre_coefs, pre_ses, :wald)
 
-    valid = pre_ses .> 0
+    valid = isfinite.(pre_coefs) .& isfinite.(pre_ses) .& (pre_ses .> 0)
     if !any(valid)
         return PretrendTestResult{T}(zero(T), one(T), K, pre_coefs, pre_ses, :wald)
     end
@@ -404,44 +412,54 @@ function test_negative_weights(pd::PanelData{T}, treatment::Union{String,Symbol}
     end
 
     all_times = sort(unique(pd.time_id))
+    cohorts = _cohort_set(timing)
 
-    # Compute TWFE weights for each (g, t) cell
+    # de Chaisemartin & D'Haultfoeuille (2020, AER, Theorem 1):
+    # Regress D_{it} on unit + time fixed effects via exact two-way demeaning to obtain
+    # residuals ε_{it} (for balanced panels: D_{it} - D̄_{i·} - D̄_{·t} + D̄_{··}).
+    # The TWFE cell weight on treated cohort-time cell (g, t) is
+    #     W_{g,t} = (Σ_{i∈g} ε_{i,t}) / (Σ_{(i,s): D_{is}=1} ε_{i,s})
+    #             = (N_{g,t}/N_1) * e_{g,t} / Σ_{(g',t'): D=1} (N_{g',t'}/N_1) * e_{g',t'},
+    # so Σ_{(g,t): D=1} W_{g,t} == 1 and β_TWFE == Σ_{(g,t): D=1} W_{g,t} * ATT(g, t).
+    N_obs = pd.T_obs
+    D_obs = Vector{T}(undef, N_obs)
+    @inbounds for i in 1:N_obs
+        g_time = timing[pd.group_id[i]]
+        D_obs[i] = (g_time != 0 && pd.time_id[i] >= g_time) ? one(T) : zero(T)
+    end
+
+    eps_obs = _double_demean(D_obs, pd.group_id, pd.time_id)
+
+    # Accumulate two-way residuals per treated (cohort, time) cell and overall denominator
+    cell_eps_sum = Dict{Tuple{Int,Int}, T}()
+    denom = zero(T)
+    @inbounds for i in 1:N_obs
+        D_obs[i] == one(T) || continue
+        g_time = timing[pd.group_id[i]]
+        t = pd.time_id[i]
+        e_i = eps_obs[i]
+        denom += e_i
+        key = (g_time, t)
+        cell_eps_sum[key] = get(cell_eps_sum, key, zero(T)) + e_i
+    end
+
     weights_vec = T[]
     pairs = Tuple{Int,Int}[]
-
-    # For each treated (group, time) cell, compute the weight in TWFE regression
-    cohorts = _cohort_set(timing)
-    n_total = pd.n_groups
-    n_times = length(all_times)
-
-    for g_time in cohorts
-        units_g = [g for (g, t) in timing if t == g_time]
-        n_g = length(units_g)
-        share_g = T(n_g) / T(n_total)
-
-        for t in all_times
-            t < g_time && continue  # Only post-treatment
-
-            # Treatment indicator variance contribution
-            # D_bar_t = share of treated at time t
-            n_treated_t = count(g -> timing[g] != 0 && timing[g] <= t, 1:n_total)
-            D_bar_t = T(n_treated_t) / T(n_total)
-
-            if D_bar_t > 0 && D_bar_t < 1
-                # Weight for this (g,t) cell
-                D_gt = one(T)  # treated unit is treated at this time
-                epsilon_gt = D_gt - D_bar_t
-
-                # Weight proportional to deviation from time-mean
-                w = share_g * epsilon_gt / (D_bar_t * (1 - D_bar_t))
+    if denom > eps(T) * max(one(T), T(N_obs))
+        for g_time in cohorts
+            for t in all_times
+                key = (g_time, t)
+                haskey(cell_eps_sum, key) || continue
+                w = cell_eps_sum[key] / denom
                 push!(weights_vec, w)
-                push!(pairs, (g_time, t))
+                push!(pairs, key)
             end
         end
     end
 
-    n_neg = count(w -> w < 0, weights_vec)
-    total_neg = sum(w for w in weights_vec if w < 0; init=zero(T))
+    neg_tol = T(1e-12)
+    n_neg = count(w -> w < -neg_tol, weights_vec)
+    total_neg = sum(w for w in weights_vec if w < -neg_tol; init=zero(T))
 
     NegativeWeightResult{T}(n_neg > 0, n_neg, total_neg, weights_vec, pairs)
 end

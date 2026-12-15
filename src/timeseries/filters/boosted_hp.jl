@@ -100,6 +100,7 @@ function filter_boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
     # Variance of first HP cycle (IC denominator, computed once)
     var_cyc_hp = stopping == :bic ? var(cyc) : zero(T)
 
+    adf_stopped = false
     if stopping == :bic
         bic_val = _phillips_shi_ic(var(cyc), var_cyc_hp, eig_ImS, T_obs, 1)
         push!(bic_path, bic_val)
@@ -107,40 +108,46 @@ function filter_boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
     elseif stopping == :adf
         pval = _adf_pvalue(cyc)
         push!(adf_pvals, pval)
+        if pval < sig
+            # Single-pass HP cycle is already stationary: stop at iteration 1 (Phillips & Shi 2021)
+            adf_stopped = true
+        end
     end
 
     n_iter = 1
-    for iter in 2:max_iter
-        # Re-filter the cycle: extract "trend of cycle"
-        cyc_trend = Vector{T}(F \ cyc)
-        cyc = cyc .- cyc_trend
-        tau = yv .- cyc
-        n_iter = iter
+    if !adf_stopped
+        for iter in 2:max_iter
+            # Re-filter the cycle: extract "trend of cycle"
+            cyc_trend = Vector{T}(F \ cyc)
+            cyc = cyc .- cyc_trend
+            tau = yv .- cyc
+            n_iter = iter
 
-        if stopping == :bic
-            bic_val = _phillips_shi_ic(var(cyc), var_cyc_hp, eig_ImS, T_obs, iter)
-            push!(bic_path, bic_val)
-            if bic_val < best_bic
-                best_bic = bic_val
-                best_cyc = copy(cyc)
-                best_tau = copy(tau)
-                best_iter = iter
-            else
-                # IC increased: stop at previous iteration
-                break
+            if stopping == :bic
+                bic_val = _phillips_shi_ic(var(cyc), var_cyc_hp, eig_ImS, T_obs, iter)
+                push!(bic_path, bic_val)
+                if bic_val < best_bic
+                    best_bic = bic_val
+                    best_cyc = copy(cyc)
+                    best_tau = copy(tau)
+                    best_iter = iter
+                else
+                    # IC increased: stop at previous iteration
+                    break
+                end
+            elseif stopping == :adf
+                pval = _adf_pvalue(cyc)
+                push!(adf_pvals, pval)
+                if pval < sig
+                    # Cycle is stationary: done
+                    best_cyc = copy(cyc)
+                    best_tau = copy(tau)
+                    best_iter = iter
+                    break
+                end
             end
-        elseif stopping == :adf
-            pval = _adf_pvalue(cyc)
-            push!(adf_pvals, pval)
-            if pval < sig
-                # Cycle is stationary: done
-                best_cyc = copy(cyc)
-                best_tau = copy(tau)
-                best_iter = iter
-                break
-            end
+            # :fixed continues to max_iter
         end
-        # :fixed continues to max_iter
     end
 
     if stopping == :fixed

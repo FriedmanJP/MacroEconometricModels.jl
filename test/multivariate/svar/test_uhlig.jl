@@ -379,4 +379,43 @@ using Test
         expected_impact = L * result.Q
         @test isapprox(result.irf[1, :, :], expected_impact; atol=1e-8)
     end
+
+    @testset "Wave 5A Uhlig regressions (MV2-H05: free_dim=1 det<0 & duplicate zeros)" begin
+        # free_dim == 1: both det(B0) > 0 and det(B0) < 0 orientations must be searched
+        let rng = Xoshiro(44441)
+            Y2 = dgp_var(rng; A=[0.4 0.1; 0.0 0.3], B0=[1.0 0.0; 0.4 1.0], T=200).Y
+            m2 = estimate_var(Y2, 1)
+            r_pos = SVARRestrictions(2;
+                zeros=[zero_restriction(2, 1)],
+                signs=[sign_restriction(1, 1, :positive), sign_restriction(2, 2, :positive)])
+            r_neg = SVARRestrictions(2;
+                zeros=[zero_restriction(2, 1)],
+                signs=[sign_restriction(1, 1, :positive), sign_restriction(2, 2, :negative)])
+            u_pos = identify_uhlig(m2, r_pos, 4; n_starts=6, n_refine=2,
+                                   max_iter_coarse=80, max_iter_fine=160, rng=Xoshiro(44442))
+            u_neg = identify_uhlig(m2, r_neg, 4; n_starts=6, n_refine=2,
+                                   max_iter_coarse=80, max_iter_fine=160, rng=Xoshiro(44443))
+            @test u_pos.converged && u_pos.penalty < 0
+            @test u_pos.irf[1, 1, 1] > 0 && u_pos.irf[1, 2, 2] > 0
+            @test abs(u_pos.irf[1, 2, 1]) < 1e-8
+            @test u_neg.converged && u_neg.penalty < 0
+            @test u_neg.irf[1, 1, 1] > 0 && u_neg.irf[1, 2, 2] < 0
+            @test abs(u_neg.irf[1, 2, 1]) < 1e-8
+            @test det(u_pos.Q) * det(u_neg.Q) < 0
+        end
+
+        # Duplicate zero restrictions must deduplicate cleanly without DimensionMismatch
+        let rng = Xoshiro(44444)
+            m3 = estimate_var(randn(rng, 150, 3), 1)
+            r_dup = SVARRestrictions(3;
+                zeros=[zero_restriction(2, 1), zero_restriction(2, 1)],
+                signs=[sign_restriction(1, 1, :positive)])
+            u_dup = identify_uhlig(m3, r_dup, 4; n_starts=4, n_refine=1,
+                                   max_iter_coarse=60, max_iter_fine=120, rng=Xoshiro(44445))
+            @test u_dup isa UhligSVARResult
+            @test norm(u_dup.Q' * u_dup.Q - I(3)) < 1e-8
+            @test abs(u_dup.irf[1, 2, 1]) < 1e-8
+            @test u_dup.irf[1, 1, 1] > 0
+        end
+    end
 end

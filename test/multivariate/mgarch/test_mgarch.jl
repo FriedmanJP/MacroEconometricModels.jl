@@ -295,4 +295,95 @@ _min_eig(H) = minimum(eigen(Symmetric(Matrix(H))).values)
         @test !StatsAPI.islinear(m)
         @test isempty(stderror(estimate_ccc(Y)))   # CCC has no second-stage params
     end
+
+    # =========================================================================
+    # Wave 3 regressions: C-04, H-02, H-03, H-04, M-01, M-07, L-10
+    # =========================================================================
+    @testset "Wave 3 regressions (C-04, H-02, H-03, H-04, M-01, M-07, L-10)" begin
+        @testset "C-04: Aielli (2013) cDCC computes consistent target S_hat(a,b) != Qbar" begin
+            rng = Xoshiro(202604)
+            Tn = 2500; a_t = 0.14; b_t = 0.80; S_true = [1.0 0.7; 0.7 1.0]
+            Q = copy(S_true); z = zeros(Tn, 2)
+            for t in 1:Tn
+                d = sqrt.(diag(Q)); R = Q ./ (d * d'); R = (R + R') / 2
+                zt = cholesky(Symmetric(R)).L * randn(rng, 2)
+                z[t, :] = zt
+                qs = d .* zt
+                Q = (1 - a_t - b_t) * S_true + a_t * (qs * qs') + b_t * Q
+            end
+            Qbar = _MG._uncentered_Q(z)
+            Shat = _MG._aielli_target_S(a_t, b_t, z)
+            @test !isapprox(Shat[1, 2], Qbar[1, 2]; atol=1e-3)
+            # Aielli S_hat removes downward targeting bias on S_true[1,2]=0.7
+            @test abs(Shat[1, 2] - S_true[1, 2]) < abs(Qbar[1, 2] - S_true[1, 2]) + 0.03
+
+            m_cdcc = estimate_dcc(z; correction=:aielli)
+            a_hat, b_hat = m_cdcc.params
+            z_std = hcat([g.standardized_residuals for g in m_cdcc.margins]...)
+            Shat_hat = _MG._aielli_target_S(a_hat, b_hat, z_std)
+            @test m_cdcc.Rbar ≈ _MG._corr_from_cov(Shat_hat) atol=1e-8
+            @test a_hat > 0.04 && b_hat > 0.5
+        end
+
+        @testset "H-02: diagonal BEKK rejects non-PSD intercept C*C'" begin
+            # Verified counterexample where Sigbar .* (11' - aa' - bb') has eigmin < 0
+            a_bad = [0.3, 0.1]; b_bad = [0.8, 0.95]
+            Sigbar = [1.0 0.85; 0.85 1.0]
+            Craw = _MG._bekk_diag_C_raw(Sigbar, a_bad, b_bad)
+            @test _min_eig(Craw) < -0.01
+            resid = randn(Xoshiro(202605), 100, 2)
+            @test isinf(_MG._bekk_negloglik(vcat(a_bad, b_bad), resid, Sigbar, :diagonal, 2))
+        end
+
+        @testset "H-03: correlations(::MGARCHModel) time-varying & exact for BEKK" begin
+            Y = _sim_dcc(800; a=0.08, b=0.88, rho=0.35, seed=202606)
+            for kind in (:scalar, :diagonal)
+                mb = estimate_bekk(Y; kind=kind)
+                Rb = correlations(mb)
+                @test size(Rb) == (2, 2, 800)
+                @test maximum(abs, Rb[:, :, 1] .- Rb[:, :, end]) > 1e-4
+                for t in (1, 100, 400, 800)
+                    H = mb.H[:, :, t]
+                    @test Rb[1, 2, t] ≈ H[1, 2] / sqrt(H[1, 1] * H[2, 2]) atol=1e-12
+                    @test Rb[1, 1, t] ≈ 1.0 atol=1e-12
+                    @test Rb[2, 2, t] ≈ 1.0 atol=1e-12
+                end
+            end
+        end
+
+        @testset "H-04: MGARCH dof/AIC/BIC exact & DCC strictly +2 params over CCC" begin
+            rng = Xoshiro(202607)
+            Y5 = randn(rng, 300, 5)
+            mc = estimate_ccc(Y5)
+            md = estimate_dcc(Y5)
+            @test StatsAPI.dof(md) == StatsAPI.dof(mc) + 2
+            @test aic(mc) ≈ -2 * loglikelihood(mc) + 2 * StatsAPI.dof(mc) atol=1e-8
+            @test bic(mc) ≈ -2 * loglikelihood(mc) + StatsAPI.dof(mc) * log(nobs(mc)) atol=1e-8
+            @test aic(md) ≈ -2 * loglikelihood(md) + 2 * StatsAPI.dof(md) atol=1e-8
+            @test bic(md) ≈ -2 * loglikelihood(md) + StatsAPI.dof(md) * log(nobs(md)) atol=1e-8
+            # No spurious -16.0 free AIC bonus for DCC over nested CCC on i.i.d. data
+            @test aic(md) > aic(mc) - 1.0
+
+            mb = estimate_bekk(Y5[:, 1:2])
+            @test aic(mb) ≈ -2 * loglikelihood(mb) + 2 * StatsAPI.dof(mb) atol=1e-8
+            @test bic(mb) ≈ -2 * loglikelihood(mb) + StatsAPI.dof(mb) * log(nobs(mb)) atol=1e-8
+        end
+
+        @testset "M-01, M-07, L-10: full vcov, boundary-safe SEs & show(p,q)" begin
+            Y_const = _sim_ccc(500; rho=0.4, seed=202608)
+            md_b = estimate_dcc(Y_const)
+            se_b = stderror(md_b)
+            @test all(isfinite, se_b) && all(se_b .>= 0)
+            Vb = vcov(md_b)
+            @test size(Vb) == (2, 2)
+            @test Vb ≈ Vb' atol=1e-10
+            @test sqrt.(diag(Vb)) ≈ se_b rtol=1e-10
+
+            # L-10: display shows actual (p,q) order and finite margin SEs (not hardcoded GARCH(1,1)/NaN)
+            mc21 = estimate_ccc(Y_const, 2, 1)
+            s21 = sprint(show, mc21)
+            @test occursin("GARCH(2,1)", s21)
+            @test !occursin("NaN", s21)
+        end
+    end
 end

@@ -346,5 +346,70 @@ end
         lr = svec.Xi * svec.B0
         @test maximum(abs, lr[:, 2]) < 1e-5
         @test maximum(abs, lr[:, 3]) < 1e-5
+
+        # MED-03: irf(::SVECResult) must reject frozen-Q :bootstrap / :theoretical CIs too
+        @test_throws ArgumentError irf(svec, 4; ci_method=:bootstrap)
+        @test_throws ArgumentError irf(svec, 4; ci_method=:theoretical)
+    end
+
+    @testset "MV1-H02/H03/H04 & MED-04: VECM Granger cause-dependence, SVEC r>=2, KPSW drift & boot forecast" begin
+        # MV1-H02: cointegrated (y1, y2) + completely independent random walk y3
+        rng = Xoshiro(11051)
+        T_g = 350
+        Y_g = zeros(T_g, 3)
+        for t in 2:T_g
+            u2 = 0.5 * randn(rng)
+            Y_g[t, 2] = Y_g[t - 1, 2] + u2
+            ec = Y_g[t - 1, 1] - Y_g[t - 1, 2]
+            Y_g[t, 1] = Y_g[t - 1, 1] - 0.35 * ec + 0.3 * randn(rng)
+            Y_g[t, 3] = Y_g[t - 1, 3] + 0.5 * randn(rng)  # independent I(1)
+        end
+        for det in (:unrestricted_constant, :unrestricted_trend)
+            m_g = estimate_vecm(Y_g, 2; rank=1, deterministic=det)
+            g21 = test_granger(m_g, 2, 1)
+            g31 = test_granger(m_g, 3, 1)
+            # Long-run statistic must depend on cause (old code ignored cause and gave g21 == g31!)
+            @test g21.long_run_stat != g31.long_run_stat
+            @test g21.long_run_pvalue < 0.05
+            @test g31.long_run_pvalue > 0.05
+        end
+
+        # MV1-H03: default KPSW SVEC with r = 2 >= 2 lower-triangularizes the transitory block
+        rng = Xoshiro(11052)
+        Y_r2, _, _, _ = simulate_common_trend_svec(; Tobs=300, rng=rng)
+        m_r2 = estimate_vecm(Y_r2, 2; rank=2, deterministic=:unrestricted_constant)
+        svec_r2 = identify_svec(m_r2)
+        @test abs(svec_r2.B0[2, 3]) < 1e-10
+        @test maximum(abs, svec_r2.Xi * svec_r2.B0[:, 2:3]) < 1e-10
+        @test svec_r2.B0 * svec_r2.B0' ≈ m_r2.Sigma atol = 1e-10
+
+        # MV1-H04: permanent_transitory(:kpsw) includes deterministic drift Ξμt so transitory stays stationary
+        rng = Xoshiro(11053)
+        T_dr = 250
+        Y_dr = zeros(T_dr, 2)
+        for t in 2:T_dr
+            u2 = 0.5 + 0.3 * randn(rng)
+            Y_dr[t, 2] = Y_dr[t - 1, 2] + u2
+            ec = Y_dr[t - 1, 1] - Y_dr[t - 1, 2]
+            Y_dr[t, 1] = Y_dr[t - 1, 1] + 0.5 - 0.35 * ec + 0.3 * randn(rng)
+        end
+        m_dr = estimate_vecm(Y_dr, 2; rank=1, deterministic=:unrestricted_constant)
+        pt_kpsw = permanent_transitory(m_dr; method=:kpsw)
+        @test pt_kpsw.permanent + pt_kpsw.transitory ≈ m_dr.Y atol = 1e-8
+        # Old bug omitted Ξμt, making transitory drift linearly to > 100 by t = 250
+        drift_gap = abs(mean(pt_kpsw.transitory[(end - 20):end, 1]) - mean(pt_kpsw.transitory[1:20, 1]))
+        @test drift_gap < 15.0
+
+        # MED-04: VECM bootstrap forecast re-estimates parameters, producing finite ordered bands
+        # that reflect parameter uncertainty (strictly wider than fixed-parameter :simulation at h = 8).
+        fc_boot = forecast(m_dr, 8; ci_method=:bootstrap, n_boot=80, conf_level=0.90,
+                           rng=Xoshiro(11054))
+        fc_sim = forecast(m_dr, 8; ci_method=:simulation, n_boot=80, conf_level=0.90,
+                          rng=Xoshiro(11054))
+        @test all(isfinite, fc_boot.levels)
+        @test all(fc_boot.ci_lower .<= fc_boot.levels .<= fc_boot.ci_upper)
+        w_boot = mean(fc_boot.ci_upper[end, :] .- fc_boot.ci_lower[end, :])
+        w_sim = mean(fc_sim.ci_upper[end, :] .- fc_sim.ci_lower[end, :])
+        @test w_boot > 0.9 * w_sim
     end
 end

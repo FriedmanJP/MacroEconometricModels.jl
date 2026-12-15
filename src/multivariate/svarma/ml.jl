@@ -725,34 +725,46 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
 
     obs_fn = p_vec -> _svarma_ml_obs_loglik(p_vec, Y, n, p, q, dist_canon)
     ch_se = d_total >= 4 ? ForwardDiff.Chunk{4}() : ForwardDiff.Chunk{max(d_total, 1)}()
+    H_ok = true
     H_inv = if eff_se in (:hessian, :sandwich)
         H_raw = try
             neg_sum_fn = p_vec -> -sum(obs_fn(p_vec))
             h_cfg = ForwardDiff.HessianConfig(neg_sum_fn, p_norm, ch_se)
             ForwardDiff.hessian(neg_sum_fn, p_norm, h_cfg)
         catch
-            zeros(T, d_total, d_total)
+            H_ok = false
+            fill(T(NaN), d_total, d_total)
         end
-        isempty(H_raw) || all(iszero, H_raw) ? zeros(T, d_total, d_total) : _spd_inv(Matrix{T}(H_raw))
+        if !H_ok || isempty(H_raw) || all(iszero, H_raw) || any(!isfinite, H_raw)
+            H_ok = false
+            fill(T(NaN), d_total, d_total)
+        else
+            _spd_inv(Matrix{T}(H_raw))
+        end
     else
         zeros(T, d_total, d_total)
     end
 
+    J_ok = true
     J_meat = if eff_se in (:sandwich, :opg)
         G_t = try
             j_cfg = ForwardDiff.JacobianConfig(obs_fn, p_norm, ch_se)
             ForwardDiff.jacobian(obs_fn, p_norm, j_cfg)
         catch
-            zeros(T, T_eff, d_total)
+            J_ok = false
+            fill(T(NaN), T_eff, d_total)
         end
-        if all(iszero, G_t) || any(!isfinite, G_t)
-            zeros(T, d_total, d_total)
+        if !J_ok || all(iszero, G_t) || any(!isfinite, G_t)
+            J_ok = false
+            fill(T(NaN), d_total, d_total)
         else
             active_cols = [j for j in 1:d_total if sum(abs2, @view(G_t[1:(end - 1), j])) > eps(T)]
+            bw_min = 2 * q + 2
+            bw_cap = max(bw_min, 6)
             bw = if isempty(active_cols)
-                2 * q + 2
+                bw_min
             else
-                min(max(2 * q + 2, optimal_bandwidth_andrews(Matrix{T}(@view G_t[:, active_cols]); kernel=:bartlett)), 6)
+                max(bw_min, min(optimal_bandwidth_andrews(Matrix{T}(@view G_t[:, active_cols]); kernel=:bartlett), bw_cap))
             end
             Matrix{T}(lrcov(Matrix{T}(G_t); kernel=:bartlett, bandwidth=bw, demean=false)) .* T(T_eff)
         end
@@ -761,17 +773,22 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
     end
 
     vcov_full = if eff_se === :hessian
-        H_inv
+        H_ok ? H_inv : fill(T(NaN), d_total, d_total)
     elseif eff_se === :sandwich
-        V = H_inv * J_meat * H_inv
-        Matrix{T}((V .+ transpose(V)) ./ T(2))
+        if H_ok && J_ok
+            V = H_inv * J_meat * H_inv
+            Matrix{T}((V .+ transpose(V)) ./ T(2))
+        else
+            fill(T(NaN), d_total, d_total)
+        end
     else
-        all(iszero, J_meat) ? zeros(T, d_total, d_total) : _spd_inv(J_meat)
+        (J_ok && !all(iszero, J_meat)) ? _spd_inv(J_meat) : fill(T(NaN), d_total, d_total)
     end
 
     vcov_coef = Matrix{T}(vcov_full[1:k_coef, 1:k_coef])
     vcov_coef = Matrix{T}((vcov_coef .+ transpose(vcov_coef)) ./ T(2))
-    se_coef = T[sqrt(max(vcov_coef[i, i], zero(T))) for i in 1:k_coef]
+    se_coef = T[isfinite(vcov_coef[i, i]) && vcov_coef[i, i] >= zero(T) ?
+                sqrt(vcov_coef[i, i]) : T(NaN) for i in 1:k_coef]
 
     n_params_tot = d_total
     aic_val = -T(2) * loglik + T(2) * T(n_params_tot)
@@ -867,6 +884,9 @@ function estimate_svarma(Y::AbstractMatrix{T}, p::Int, q::Int=1;
     k_iv >= p || throw(ArgumentError("k_iv ($k_iv) must be >= p ($p)"))
     method in (:pml, :ml, :gmm) ||
         throw(ArgumentError("method must be :pml, :ml, or :gmm (got :$method)"))
+    _svarma_ml_canonical_dist(distribution)
+    cov_type in (:auto, :hessian, :sandwich, :opg) ||
+        throw(ArgumentError("cov_type must be :auto, :hessian, :sandwich, or :opg (got :$cov_type)"))
 
     T_obs, n = size(Y)
     T_min = max(p + q + 4, p + n * p + 3)

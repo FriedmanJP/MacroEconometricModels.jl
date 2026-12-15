@@ -79,6 +79,7 @@ Used for both stationarity (AR) and invertibility (MA) checks.
 """
 function _roots_inside_unit_circle(coeffs::Vector{T}) where {T<:AbstractFloat}
     isempty(coeffs) && return true
+    all(isfinite, coeffs) || return false
     n = length(coeffs)
     n == 1 && return abs(coeffs[1]) < one(T)
     F = zeros(T, n, n)
@@ -90,8 +91,8 @@ end
 """Check if AR polynomial is stationary (all roots outside unit circle)."""
 _is_stationary(phi::Vector{<:AbstractFloat}) = _roots_inside_unit_circle(phi)
 
-"""Check if MA polynomial is invertible (all roots outside unit circle)."""
-_is_invertible(theta::Vector{<:AbstractFloat}) = _roots_inside_unit_circle(theta)
+"""Check if MA polynomial `1 + Σ θ_j L^j` is invertible (all roots outside unit circle)."""
+_is_invertible(theta::Vector{<:AbstractFloat}) = _roots_inside_unit_circle(-theta)
 
 """Maximum eigenvalue modulus of the companion matrix for polynomial coefficients."""
 function _max_companion_modulus(coeffs::AbstractVector{T}) where {T<:AbstractFloat}

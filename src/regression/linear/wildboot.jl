@@ -298,42 +298,55 @@ sample (`y* = Xβ̃ + ẽ = y` under WCR), so one bootstrap statistic equals `t_
 `eps` threshold drops or keeps that pair depending on rounding in how `β*` was formed,
 which shifts the p-value by `2/(B+1)`.
 """
-function _wcb_pvalues(t_obs::T, t_boot::Vector{T}) where {T<:AbstractFloat}
+function _wcb_pvalues(t_obs::T, t_boot::Vector{T};
+                      enumerated::Bool=false) where {T<:AbstractFloat}
     finite = filter(isfinite, t_boot)
     B = length(finite)
     B == 0 && return (T(NaN), T(NaN))
     tol = max(abs(t_obs), one(T)) * T(1e-9)
-    p_sym = (1 + count(t -> abs(t) >= abs(t_obs) - tol, finite)) / (B + 1)
-    p_left = (1 + count(t -> t <= t_obs + tol, finite)) / (B + 1)
-    p_right = (1 + count(t -> t >= t_obs - tol, finite)) / (B + 1)
+    c_sym = count(t -> abs(t) >= abs(t_obs) - tol, finite)
+    c_left = count(t -> t <= t_obs + tol, finite)
+    c_right = count(t -> t >= t_obs - tol, finite)
+    if enumerated
+        # Exact enumeration over all 2^G sign vectors already includes ±t_obs: use count / B
+        p_sym = c_sym / B
+        p_left = c_left / B
+        p_right = c_right / B
+    else
+        # Phipson-Smyth finite-draw Monte Carlo correction: (1 + count) / (B + 1)
+        p_sym = (1 + c_sym) / (B + 1)
+        p_left = (1 + c_left) / (B + 1)
+        p_right = (1 + c_right) / (B + 1)
+    end
     p_et = min(one(T), 2 * min(p_left, p_right))
     return (T(p_sym), T(p_et))
 end
 
 """
-    _wcb_invert(y, X, cluster_idx, j, V, level; imposenull, gridpoints, se_hat, beta_hat)
+    _wcb_invert(y, X, cluster_idx, j, V, level; imposenull, gridpoints, se_hat, beta_hat, enumerated=false)
 
 Invert the bootstrap test to get a confidence interval: find the null values `r₀` at which
 the symmetric bootstrap p-value crosses `1 − level`. A coarse grid spanning `β̂ ± 6·se`
-brackets each crossing, then 30 bisection steps refine it. The same weight matrix `V` is
-reused at every `r₀` so the p-value function is smooth and the crossings well defined.
+brackets each crossing (automatically doubling the bracket up to 4 times when heavy tails
+place the crossing beyond `±6·se`), then 30 bisection steps refine it. The same weight
+matrix `V` is reused at every `r₀` so the p-value function is smooth and crossings are well defined.
 
-Returns `(lower, upper)`, with `NaN` on a side whose crossing is not bracketed by the grid.
+Returns `(lower, upper)`, with `NaN` on a side whose crossing is not bracketed after expansion.
 """
 function _wcb_invert(y::Vector{T}, X::Matrix{T}, cluster_idx::Vector{Vector{Int}},
                      j::Int, V::Matrix{T}, level::T;
                      imposenull::Bool, gridpoints::Int,
-                     se_hat::T, beta_hat::T) where {T<:AbstractFloat}
+                     se_hat::T, beta_hat::T,
+                     enumerated::Bool=false) where {T<:AbstractFloat}
     alpha = one(T) - level
     pfun = r0 -> begin
         t_obs, t_boot = _wcb_run(y, X, cluster_idx, j, r0, V; imposenull=imposenull)
-        _wcb_pvalues(t_obs, t_boot)[1]
+        _wcb_pvalues(t_obs, t_boot; enumerated=enumerated)[1]
     end
 
     isfinite(se_hat) && se_hat > 0 || return (T(NaN), T(NaN))
-    lo_end = beta_hat - 6 * se_hat
-    hi_end = beta_hat + 6 * se_hat
-    grid = collect(range(lo_end, hi_end; length=max(gridpoints, 5)))
+    half = 6 * se_hat
+    grid = collect(range(beta_hat - half, beta_hat + half; length=max(gridpoints, 5)))
     pv = [pfun(g) for g in grid]
 
     inside = findall(>=(alpha), pv)
@@ -353,8 +366,41 @@ function _wcb_invert(y::Vector{T}, X::Matrix{T}, cluster_idx::Vector{Vector{Int}
     end
 
     i_lo, i_hi = first(inside), last(inside)
-    lower = i_lo == 1 ? T(NaN) : bisect(grid[i_lo-1], grid[i_lo])
-    upper = i_hi == length(grid) ? T(NaN) : bisect(grid[i_hi+1], grid[i_hi])
+    lower = if i_lo > 1
+        bisect(grid[i_lo - 1], grid[i_lo])
+    else
+        # Auto-expand left bracket up to 4 doublings (±12, ±24, ±48, ±96 se)
+        in_pt = grid[1]
+        out_pt = T(NaN)
+        step = half
+        for _ in 1:4
+            cand = in_pt - step
+            if pfun(cand) < alpha
+                out_pt = cand
+                break
+            end
+            in_pt = cand
+            step *= 2
+        end
+        isnan(out_pt) ? T(NaN) : bisect(out_pt, in_pt)
+    end
+    upper = if i_hi < length(grid)
+        bisect(grid[i_hi + 1], grid[i_hi])
+    else
+        in_pt = grid[end]
+        out_pt = T(NaN)
+        step = half
+        for _ in 1:4
+            cand = in_pt + step
+            if pfun(cand) < alpha
+                out_pt = cand
+                break
+            end
+            in_pt = cand
+            step *= 2
+        end
+        isnan(out_pt) ? T(NaN) : bisect(out_pt, in_pt)
+    end
     return (lower, upper)
 end
 
@@ -414,8 +460,30 @@ function wild_cluster_bootstrap(model::RegModel{T}, coefficient, null_value::Rea
     clusters === nothing && throw(ArgumentError(
         "clusters is required for a RegModel — pass the same cluster vector used for the " *
         "cluster-robust covariance"))
-    return _wild_cluster_bootstrap(Vector{T}(model.y), Matrix{T}(model.X),
-                                   model.varnames, clusters, coefficient,
+    (model.method === :iv || model.Z !== nothing) && throw(ArgumentError(
+        "wild_cluster_bootstrap does not support IV models; use test_anderson_rubin or " *
+        "anderson_rubin_ci for cluster-robust weak-IV inference"))
+    k = size(model.X, 2)
+    j_full = _wcb_resolve_coef(coefficient, model.varnames, k)
+    if any(model.omitted)
+        model.omitted[j_full] && throw(ArgumentError(
+            "coefficient '$(model.varnames[j_full])' was omitted due to collinearity"))
+        keep_idx = findall(.!model.omitted)
+        j_eff = findfirst(==(j_full), keep_idx)
+        X_use = Matrix{T}(model.X[:, keep_idx])
+        vnames_use = model.varnames[keep_idx]
+    else
+        j_eff = j_full
+        X_use = Matrix{T}(model.X)
+        vnames_use = model.varnames
+    end
+    y_use = Vector{T}(model.y)
+    if model.method === :wls && model.weights !== nothing
+        sw = sqrt.(model.weights)
+        y_use = sw .* y_use
+        X_use = Diagonal(sw) * X_use
+    end
+    return _wild_cluster_bootstrap(y_use, X_use, vnames_use, clusters, j_eff,
                                    T(null_value); kwargs...)
 end
 
@@ -501,10 +569,10 @@ function _wild_cluster_bootstrap(y::Vector{T}, X::Matrix{T}, varnames::Vector{St
     V, enumerated = _wcb_weight_matrix(G, n_boot, weights, rng, T; enumerate=enumerate)
 
     t_obs, t_boot = _wcb_run(y, X, cluster_idx, j, null_value, V; imposenull=imposenull)
-    p_sym, p_et = _wcb_pvalues(t_obs, t_boot)
+    p_sym, p_et = _wcb_pvalues(t_obs, t_boot; enumerated=enumerated)
 
     # Reference asymptotic p-value from the same cluster-robust t
-    p_asy = 2 * (1 - cdf(Normal(), abs(t_obs)))
+    p_asy = 2 * ccdf(Normal(), abs(t_obs))
 
     XtXinv = Matrix{T}(robust_inv(Symmetric(X' * X)))
     beta = XtXinv * (X' * y)
@@ -514,7 +582,7 @@ function _wild_cluster_bootstrap(y::Vector{T}, X::Matrix{T}, varnames::Vector{St
     lo, hi = if ci
         _wcb_invert(y, X, cluster_idx, j, V, T(conf_level);
                     imposenull=imposenull, gridpoints=ci_gridpoints,
-                    se_hat=se_hat, beta_hat=beta[j])
+                    se_hat=se_hat, beta_hat=beta[j], enumerated=enumerated)
     else
         (T(NaN), T(NaN))
     end

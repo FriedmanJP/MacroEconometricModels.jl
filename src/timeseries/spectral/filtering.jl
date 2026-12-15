@@ -75,6 +75,10 @@ end
 filter_bandpass(y::AbstractVector{<:Real}, f_low::Real, f_high::Real) =
     filter_bandpass(Float64.(y), f_low, f_high)
 
+# Keyword convenience wrapper (used by apply_filter(d, :bandpass; f_low=..., f_high=...))
+filter_bandpass(y::AbstractVector; f_low::Real=2π/32, f_high::Real=2π/6) =
+    filter_bandpass(y, f_low, f_high)
+
 # =============================================================================
 # Transfer Function Analysis
 # =============================================================================
@@ -91,6 +95,8 @@ Compute the frequency response (gain and phase) of a time-series filter.
 # Keyword Arguments
 - `lambda::Real=1600` — HP filter smoothing parameter (quarterly default)
 - `K::Int=12` — Baxter-King half-window length
+- `pl::Real=6` — Baxter-King lower business-cycle period bound
+- `pu::Real=32` — Baxter-King upper business-cycle period bound
 - `h::Int=8` — Hamilton filter horizon
 - `n_freq::Int=256` — number of frequency grid points
 
@@ -104,9 +110,10 @@ tf.gain   # HP filter gain at each frequency
 ```
 """
 function transfer_function(filter::Symbol; lambda::Real=1600, K::Int=12,
-                           h::Int=8, n_freq::Int=256)
+                           pl::Real=6, pu::Real=32, h::Int=8, n_freq::Int=256)
     filter in (:hp, :baxter_king, :hamilton) ||
         throw(ArgumentError("filter must be :hp, :baxter_king, or :hamilton; got :$filter"))
+    n_freq >= 2 || throw(ArgumentError("n_freq must be ≥ 2, got $n_freq"))
 
     T = Float64
     freq = T[π * (k - 1) / (n_freq - 1) for k in 1:n_freq]
@@ -114,11 +121,9 @@ function transfer_function(filter::Symbol; lambda::Real=1600, K::Int=12,
     phase_vals = zeros(T, n_freq)
 
     if filter == :hp
+        lambda > 0 || throw(ArgumentError("lambda must be positive, got $lambda"))
         # HP cyclical (high-pass) gain: G(ω) = 4λ(1-cos ω)² / (1 + 4λ(1-cos ω)²)
         #   = 16λ sin⁴(ω/2) / (1 + 16λ sin⁴(ω/2))
-        # The HP penalty is on the SECOND difference, whose transfer is (1-e^{-iω})²
-        # with squared modulus (2 sin(ω/2))² · (2 sin(ω/2))² = 16 sin⁴(ω/2), i.e. a
-        # sin⁴ (not sin²) response. At λ=1600 the half-power period is ≈39.7 quarters.
         for k in 1:n_freq
             d = 1 - cos(freq[k])          # = 2 sin²(ω/2)
             gain_vals[k] = 4 * lambda * d^2 / (1 + 4 * lambda * d^2)
@@ -126,11 +131,11 @@ function transfer_function(filter::Symbol; lambda::Real=1600, K::Int=12,
         # HP filter has zero phase (symmetric)
 
     elseif filter == :baxter_king
-        # Baxter-King symmetric MA filter gain
-        # Ideal bandpass weights truncated to [-K, K]
-        # Default: 6-32 quarter business cycle frequencies
-        f_low = 2π / 32
-        f_high = 2π / 6
+        K >= 1 || throw(ArgumentError("K must be ≥ 1, got $K"))
+        (pl > 2 && pu > pl) || throw(ArgumentError("Require 2 < pl < pu, got pl=$pl, pu=$pu"))
+        # Baxter-King symmetric MA filter gain (default: 6-32 quarter business cycle band)
+        f_low = 2π / pu
+        f_high = 2π / pl
 
         # Compute BK filter weights
         bk_weights = zeros(T, 2 * K + 1)
@@ -144,16 +149,18 @@ function transfer_function(filter::Symbol; lambda::Real=1600, K::Int=12,
         # Adjust weights to sum to zero (remove level)
         bk_weights .-= mean(bk_weights)
 
+        # Real symmetric filter: frequency response H(ω) = w₀ + 2 Σ w_j cos(ωj) is real (zero phase)
         for k in 1:n_freq
-            z = zero(Complex{T})
-            for j in -K:K
-                z += bk_weights[j + K + 1] * exp(-im * freq[k] * j)
+            resp = bk_weights[K + 1]
+            for j in 1:K
+                resp += 2 * bk_weights[K + 1 + j] * cos(freq[k] * j)
             end
-            gain_vals[k] = abs(z)
-            phase_vals[k] = angle(z)
+            gain_vals[k] = abs(resp)
+            phase_vals[k] = zero(T)
         end
 
     else  # :hamilton
+        h >= 1 || throw(ArgumentError("h must be ≥ 1, got $h"))
         # Hamilton filter: y_t - ŷ_{t|t-h}
         # Transfer function: 1 - e^{-iωh} (simplified for random walk benchmark)
         for k in 1:n_freq

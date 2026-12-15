@@ -256,4 +256,26 @@ end
         r = select_variables(collect(y), Matrix(X); method=:backward, criterion=:aic)
         @test r isa MacroEconometricModels.SelectionResult
     end
+
+    @testset "RL-M14: ccdf tail precision for |t|>10 tie-breaking & n<=k guard" begin
+        rng = Xoshiro(11047)
+        n_hi = 200
+        x1 = randn(rng, n_hi)
+        x2 = randn(rng, n_hi)
+        # Both x1 and x2 have |t| >> 10; x2 has strictly larger |t| and must enter FIRST
+        # (previously 1 - cdf(TDist) underflowed to 0.0 for both, breaking tie order!)
+        y_hi = 1.0 .+ 3.0 .* x1 .+ 6.0 .* x2 .+ 0.05 .* randn(rng, n_hi)
+        X_hi = hcat(ones(n_hi), x1, x2)
+        fw = select_variables(y_hi, X_hi; method=:forward, criterion=:pvalue)
+        @test fw.path[1][2] == 3              # x2 (col 3) enters strictly before x1 (col 2)
+        @test fw.path[2][2] == 2
+        @test fw.path[1][3] > 0.0             # ccdf preserves non-zero positive p-value
+
+        # n <= k rejected for :backward, :best_subset, :gets
+        X_sq = hcat(ones(5), randn(rng, 5, 4))
+        y_sq = randn(rng, 5)
+        for meth in (:backward, :best_subset, :gets)
+            @test_throws ArgumentError select_variables(y_sq, X_sq; method=meth)
+        end
+    end
 end

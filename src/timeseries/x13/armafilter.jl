@@ -47,11 +47,15 @@ end
 function _x13_check_roots(coeffs::AbstractVector{Float64}, kind::Symbol)
     p = length(coeffs)
     p == 0 && return true
+    all(isfinite, coeffs) || return false
+    p == 1 && return abs(coeffs[1]) < 0.9999
     companion = zeros(Float64, p, p)
     for j in 1:p; companion[1, j] = coeffs[j]; end
     for i in 2:p; companion[i, i - 1] = 1.0; end
     eigenvalues = eigvals(companion)
-    for ev in eigenvalues; abs(ev) >= 1.0 && return false; end
+    for ev in eigenvalues
+        (!isfinite(ev) || abs(ev) >= 0.9999) && return false
+    end
     return true
 end
 
@@ -78,6 +82,11 @@ function _x13_armafl!(y::AbstractVector{Float64},
     if spec.p == 0 && spec.d == 0 && spec.q == 0 &&
        spec.P == 0 && spec.D == 0 && spec.Q == 0
         return copy(y), copy(X), n, 0.0, 0
+    end
+    # Enforce stationarity (AR/SAR) and invertibility (MA/SMA) before filtering
+    if !(_x13_check_roots(model.ar, :ar) && _x13_check_roots(model.sar, :sar) &&
+         _x13_check_roots(model.ma, :ma) && _x13_check_roots(model.sma, :sma))
+        return Float64[], Matrix{Float64}(undef, 0, ncols), 0, 0.0, 1
     end
     ar_coeffs, ar_lags = _x13_expand_arma_polynomial(model.ar, model.sar, spec.frequency)
     ma_coeffs, ma_lags = _x13_expand_arma_polynomial(model.ma, model.sma, spec.frequency)
@@ -135,4 +144,55 @@ function _x13_armafl!(y::AbstractVector{Float64},
         for j in 1:ncols; filtered_X[i, j] = data[(i - 1) * nc + 1 + j]; end
     end
     return filtered_y, filtered_X, na, lndtcv, 0
+end
+
+"""
+    _x13_pi_filter(model, v; drop_ma=false) -> Vector{Float64}
+
+Apply the inverse ARIMA operator `π(B) = φ(B)Φ(Bˢ)(1-B)^d(1-Bˢ)^D / (θ(B)Θ(Bˢ))`
+to a single vector `v`. Returns the filtered vector aligned to the trailing
+observations of `v` (length `n - d - D*s - max_ar` when `drop_ma=false`, or also
+dropping `max_ma` initial transient observations when `drop_ma=true`).
+"""
+function _x13_pi_filter(model::_X13ARIMAModel, v::AbstractVector{Float64}; drop_ma::Bool=false)
+    spec = model.spec
+    w = Float64.(v)
+    (spec.d > 0 || spec.D > 0) && _x13_difference!(w, spec.d, spec.D, spec.frequency)
+    ar_coeffs, ar_lags = _x13_expand_arma_polynomial(model.ar, model.sar, spec.frequency)
+    if !isempty(ar_coeffs)
+        mxlag = maximum(ar_lags)
+        n1 = length(w)
+        n1 <= mxlag && return Float64[]
+        newlen = n1 - mxlag
+        u = Vector{Float64}(undef, newlen)
+        @inbounds for i in 1:newlen
+            off = i + mxlag
+            tmp = w[off]
+            for k in eachindex(ar_coeffs)
+                tmp -= ar_coeffs[k] * w[off - ar_lags[k]]
+            end
+            u[i] = tmp
+        end
+        w = u
+    end
+    ma_coeffs, ma_lags = _x13_expand_arma_polynomial(model.ma, model.sma, spec.frequency)
+    if !isempty(ma_coeffs)
+        n2 = length(w)
+        n2 == 0 && return Float64[]
+        out = copy(w)
+        @inbounds for i in 1:n2
+            tmp = out[i]
+            for k in eachindex(ma_coeffs)
+                prev = i - ma_lags[k]
+                prev >= 1 && (tmp += ma_coeffs[k] * out[prev])
+            end
+            out[i] = tmp
+        end
+        if drop_ma
+            maxma = maximum(ma_lags)
+            return maxma < n2 ? out[(maxma + 1):end] : out
+        end
+        return out
+    end
+    return w
 end

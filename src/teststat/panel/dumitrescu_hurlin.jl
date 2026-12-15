@@ -59,25 +59,51 @@ end
 # Per-unit Granger-Wald statistic
 # =============================================================================
 
+# Return row positions `idx` in `yv` where all `p` lags are consecutive calendar periods
+# (when `times` is provided; otherwise all `(p+1):length(yv)`).
+function _dh_valid_positions(Traw::Int, p::Int, times::Union{Nothing,AbstractVector{Int}})
+    if times === nothing
+        return collect((p + 1):Traw)
+    end
+    pos = Int[]
+    sizehint!(pos, max(0, Traw - p))
+    @inbounds for idx in (p + 1):Traw
+        ok = true
+        t_cur = times[idx]
+        for l in 1:p
+            if t_cur - times[idx - l] != l
+                ok = false
+                break
+            end
+        end
+        ok && push!(pos, idx)
+    end
+    return pos
+end
+
 """
 Individual DH Wald statistic for one unit. Regresses `yv` on an intercept, `p`
 lags of `yv`, and `p` lags of `xv`; returns the χ²(p) Wald statistic
 `W = θ'V⁻¹θ` (`θ` = the `p` lagged-`x` coefficients, `V = ŝ²(X'X)⁻¹`,
 `ŝ² = RSS/(m−k)`), which equals `p · F_i`. Also returns the effective regression
-sample `m = length(yv) − p`. Returns `(NaN, m)` when `m ≤ 2p+1` (rank-deficient).
+sample `m` (skipping observations whose required lags cross calendar gaps when
+`times` is provided). Returns `(NaN, m)` when `m ≤ 2p+1` (rank-deficient).
 """
-function _dh_unit_wald(yv::AbstractVector{T}, xv::AbstractVector{T}, p::Int) where {T<:AbstractFloat}
+function _dh_unit_wald(yv::AbstractVector{T}, xv::AbstractVector{T}, p::Int;
+                       times::Union{Nothing,AbstractVector{Int}}=nothing) where {T<:AbstractFloat}
     Traw = length(yv)
-    m = Traw - p                       # regression rows
+    pos = _dh_valid_positions(Traw, p, times)
+    m = length(pos)                    # effective regression rows
     k = 2p + 1                         # intercept + p y-lags + p x-lags
     (m <= k) && return (T(NaN), m)
-    yd = yv[(p+1):Traw]                # dependent, length m
+    yd = Vector{T}(undef, m)
     X = Matrix{T}(undef, m, k)
-    @inbounds for t in 1:m
-        X[t, 1] = one(T)
+    @inbounds for (r, idx) in enumerate(pos)
+        yd[r] = yv[idx]
+        X[r, 1] = one(T)
         for l in 1:p
-            X[t, 1 + l]      = yv[p + t - l]   # y_{t-l}
-            X[t, 1 + p + l]  = xv[p + t - l]   # x_{t-l}
+            X[r, 1 + l]      = yv[idx - l]     # y_{t-l}
+            X[r, 1 + p + l]  = xv[idx - l]     # x_{t-l}
         end
     end
     XtX_inv = robust_inv(X'X)
@@ -94,19 +120,22 @@ end
 
 """
 Restricted (null: x does not cause y) OLS fit for one unit: regress `yv` on an
-intercept and `p` own lags. Returns `(fitted, resid, Xr)` where `Xr` is the
-`m×(p+1)` restricted design (used by the block bootstrap).
+intercept and `p` own lags (respecting calendar gaps when `times` is provided).
+Returns `(fitted, resid, Xr)` where `Xr` is the `m×(p+1)` restricted design.
 """
-function _dh_unit_restricted(yv::AbstractVector{T}, p::Int) where {T<:AbstractFloat}
+function _dh_unit_restricted(yv::AbstractVector{T}, p::Int;
+                             times::Union{Nothing,AbstractVector{Int}}=nothing) where {T<:AbstractFloat}
     Traw = length(yv)
-    m = Traw - p
+    pos = _dh_valid_positions(Traw, p, times)
+    m = length(pos)
     kr = p + 1
-    yd = yv[(p+1):Traw]
+    yd = Vector{T}(undef, m)
     Xr = Matrix{T}(undef, m, kr)
-    @inbounds for t in 1:m
-        Xr[t, 1] = one(T)
+    @inbounds for (r, idx) in enumerate(pos)
+        yd[r] = yv[idx]
+        Xr[r, 1] = one(T)
         for l in 1:p
-            Xr[t, 1 + l] = yv[p + t - l]
+            Xr[r, 1 + l] = yv[idx - l]
         end
     end
     br = robust_inv(Xr'Xr) * (Xr'yd)
@@ -187,11 +216,18 @@ function test_dh_causality(pd::PanelData{TT}, cause::Union{Symbol,AbstractString
 
     yvecs = Vector{Vector{T}}(undef, Nall)
     xvecs = Vector{Vector{T}}(undef, Nall)
+    tvecs = Vector{Vector{Int}}(undef, Nall)
     for g in 1:Nall
         gd = group_data(pd, g)
         ord = sortperm(gd.time_index)
-        yvecs[g] = T.(gd.data[ord, yc])
-        xvecs[g] = T.(gd.data[ord, xc])
+        yg = T.(gd.data[ord, yc])
+        xg = T.(gd.data[ord, xc])
+        (any(!isfinite, yg) || any(!isfinite, xg)) && throw(ArgumentError(
+            "test_dh_causality does not allow NaN or Inf values (found in group $g); " *
+            "filter or impute missing values first."))
+        yvecs[g] = yg
+        xvecs[g] = xg
+        tvecs[g] = Int.(gd.time_index[ord])
     end
 
     Wvals = T[]
@@ -201,13 +237,13 @@ function test_dh_causality(pd::PanelData{TT}, cause::Union{Symbol,AbstractString
     kept = Int[]                       # original unit indices retained
     n_skipped = 0
     for g in 1:Nall
-        Traw = length(yvecs[g])
-        m = Traw - p                   # effective regression sample T_i
+        pos_g = _dh_valid_positions(length(yvecs[g]), p, tvecs[g])
+        m = length(pos_g)              # effective regression sample T_i (gap-aware)
         if m <= 2p + 5                 # Var[W_i] undefined below this
             n_skipped += 1
             continue
         end
-        Wi, mm = _dh_unit_wald(yvecs[g], xvecs[g], p)
+        Wi, mm = _dh_unit_wald(yvecs[g], xvecs[g], p; times=tvecs[g])
         if !isfinite(Wi)
             n_skipped += 1
             continue
@@ -222,7 +258,7 @@ function test_dh_causality(pd::PanelData{TT}, cause::Union{Symbol,AbstractString
     N = length(Wvals)
     N == 0 && throw(ArgumentError(
         "No unit satisfies the small-T guard T > 2p+5 (need effective sample > $(2p+5) " *
-        "after building $p lags); with p=$p every unit has too few observations."))
+        "after building $p consecutive lags); with p=$p every unit has too few observations."))
 
     Wbar = sum(Wvals) / N
     Ebar = sum(Evals) / N
@@ -234,7 +270,8 @@ function test_dh_causality(pd::PanelData{TT}, cause::Union{Symbol,AbstractString
 
     boot_p = T(NaN)
     if bootstrap > 0
-        boot_p = _dh_bootstrap(yvecs[kept], xvecs[kept], p, N, bootstrap, eff_seed, Zbar, T)
+        boot_p = _dh_bootstrap(yvecs[kept], xvecs[kept], tvecs[kept],
+                               p, N, bootstrap, eff_seed, Zbar, T)
     end
 
     Tbar = round(Int, sum(Tvals) / N)
@@ -255,23 +292,24 @@ resampling time blocks of the **restricted-model** residuals (`y` on its own
 lags) and regenerating `y*` with the original design fixed. When all units share
 a common effective sample the block draws are shared across units (joint resample)
 to preserve cross-sectional dependence; otherwise each unit is resampled with its
-own block draws. Returns the upper-tail fraction `#{Z̄* ≥ Z̄_obs}/B`.
+own per-unit block length `L_i ≈ m_i^{1/3}`. Returns `(count_ge + 1) / (B + 1)`.
 """
 function _dh_bootstrap(yvecs::Vector{Vector{T}}, xvecs::Vector{Vector{T}},
+                       tvecs::Vector{Vector{Int}},
                        p::Int, N::Int, B::Int, seed::Int, Zbar_obs::T,
                        ::Type{T}) where {T<:AbstractFloat}
-    # Restricted fits + residuals per unit.
+    # Restricted fits + residuals per unit (gap-aware).
     fits = Vector{Vector{T}}(undef, N)
     resids = Vector{Vector{T}}(undef, N)
     Xrs = Vector{Matrix{T}}(undef, N)
     ms = Int[]
     for i in 1:N
-        f, r, Xr = _dh_unit_restricted(yvecs[i], p)
+        f, r, Xr = _dh_unit_restricted(yvecs[i], p; times=tvecs[i])
         fits[i] = f; resids[i] = r; Xrs[i] = Xr
         push!(ms, length(r))
     end
     balanced = all(==(ms[1]), ms)
-    L = max(1, round(Int, ms[1]^(1/3)))     # block length ~ m^{1/3}
+    L_shared = max(1, round(Int, ms[1]^(1/3)))
 
     rng = Random.Xoshiro(seed)
     boot_seeds = rand(rng, UInt64, B)
@@ -279,23 +317,22 @@ function _dh_bootstrap(yvecs::Vector{Vector{T}}, xvecs::Vector{Vector{T}},
 
     _parallel_for(B) do b
         local_rng = Random.Xoshiro(boot_seeds[b])
-        # Build a resampled residual-index sequence. Joint (shared) across units
-        # when balanced; per-unit otherwise.
         Wboot = Vector{T}(undef, N)
-        idx_shared = balanced ? _block_indices(local_rng, ms[1], L) : Int[]
+        idx_shared = balanced ? _block_indices(local_rng, ms[1], L_shared) : Int[]
         for i in 1:N
             mi = ms[i]
-            idx = balanced ? idx_shared : _block_indices(local_rng, mi, L)
+            Li = max(1, round(Int, mi^(1/3)))
+            idx = balanced ? idx_shared : _block_indices(local_rng, mi, Li)
             rstar = resids[i][idx]
             ystar = fits[i] .+ rstar         # y*_dep under H0 (design fixed)
-            Wboot[i] = _dh_wald_fixed_design(ystar, yvecs[i], xvecs[i], p)
+            Wboot[i] = _dh_wald_fixed_design(ystar, yvecs[i], xvecs[i], p; times=tvecs[i])
         end
         Wbar_b = sum(Wboot) / N
         Zbar_b = sqrt(T(N) / (2p)) * (Wbar_b - p)
         ge_flags[b] = Zbar_b >= Zbar_obs
     end
     count_ge = count(ge_flags)
-    return T(count_ge / B)
+    return T((count_ge + 1) / (B + 1))
 end
 
 """Draw a length-`m` sequence of time indices by concatenating random blocks of
@@ -317,16 +354,18 @@ end
 """Unrestricted Wald on a bootstrap dependent `ystar` (already the `m`-vector of
 dependent values) with the design built from the ORIGINAL `yv`/`xv` lags."""
 function _dh_wald_fixed_design(ystar::AbstractVector{T}, yv::AbstractVector{T},
-                               xv::AbstractVector{T}, p::Int) where {T<:AbstractFloat}
+                               xv::AbstractVector{T}, p::Int;
+                               times::Union{Nothing,AbstractVector{Int}}=nothing) where {T<:AbstractFloat}
     Traw = length(yv)
-    m = Traw - p
+    pos = _dh_valid_positions(Traw, p, times)
+    m = length(pos)
     k = 2p + 1
     X = Matrix{T}(undef, m, k)
-    @inbounds for t in 1:m
-        X[t, 1] = one(T)
+    @inbounds for (r, idx) in enumerate(pos)
+        X[r, 1] = one(T)
         for l in 1:p
-            X[t, 1 + l]     = yv[p + t - l]
-            X[t, 1 + p + l] = xv[p + t - l]
+            X[r, 1 + l]     = yv[idx - l]
+            X[r, 1 + p + l] = xv[idx - l]
         end
     end
     XtX_inv = robust_inv(X'X)

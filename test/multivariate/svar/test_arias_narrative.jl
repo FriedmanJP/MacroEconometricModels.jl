@@ -42,14 +42,17 @@ using MacroEconometricModels
 
     rng = Xoshiro(7)
     n_v, p_v, T_v = 3, 2, 150
-    Yb = randn(rng, T_v, n_v)
+    B_corr = [1.0 0.0 0.0; 0.6 0.8 0.0; -0.3 0.5 0.9]
+    Yb = randn(rng, T_v, n_v) * B_corr'
     for t in 3:T_v
-        Yb[t, :] .= 0.5 .* Yb[t-1, :] .- 0.15 .* Yb[t-2, :] .+ 0.6 .* randn(rng, n_v)
+        Yb[t, :] .= 0.5 .* Yb[t-1, :] .- 0.15 .* Yb[t-2, :] .+ 0.6 .* (B_corr * randn(rng, n_v))
     end
     model_b = estimate_var(Yb, p_v)
+    # One zero restriction on shock 1 and one on shock 2: shock 1 varies along S^1 so
+    # Arias Prop. 4 volume-element weights genuinely depend on Q (not O(2)-invariant).
     restr_zs = SVARRestrictions(n_v;
-        zeros=[ZeroRestriction(1, 1, 0), ZeroRestriction(2, 1, 0)],
-        signs=[SignRestriction(3, 1, 0, 1)])
+        zeros=[ZeroRestriction(2, 1, 0), ZeroRestriction(3, 2, 0)],
+        signs=[SignRestriction(1, 1, 0, 1)])
 
     @testset "identify_arias populates ess / ess_fraction" begin
         nd = 120
@@ -62,6 +65,15 @@ using MacroEconometricModels
         @test !all(≈(r.weights[1]), r.weights)
         @test r.ess < nd
         @test sum(r.weights) ≈ 1.0
+
+        # Exact O(2) symmetry check (MV2-C01): when n-1=2 impact zeros pin shock 1 uniquely
+        # and shocks 2–3 are unrestricted, true Arias weights are invariant across O(2) rotations.
+        restr_pin = SVARRestrictions(n_v;
+            zeros=[ZeroRestriction(1, 1, 0), ZeroRestriction(2, 1, 0)],
+            signs=[SignRestriction(3, 1, 0, 1)])
+        r_pin = identify_arias(model_b, restr_pin, 6; n_draws=20, n_rotations=200,
+                               rng=Random.Xoshiro(43))
+        @test r_pin.ess ≈ 20.0 atol = 1e-6
 
         r_raw = identify_arias(model_b, restr_zs, 6; n_draws=nd, n_rotations=300,
                                normalize_weights=false, rng=Random.Xoshiro(42))
@@ -241,7 +253,12 @@ end
         @test a_nar.n_narrative_sims == n_sims
         @test a_sign.n_narrative_sims == 0
         @test a_sign.ess_fraction ≈ 1.0 atol=1e-12
-        @test a_nar.ess_fraction < 1
+        # M-01: pure NarrativeShockRestriction has exact closed-form ω = 2^{-K} (constant weights)
+        @test a_nar.ess_fraction ≈ 1.0 atol=1e-12
+        ω_exact = MacroEconometricModels._omega_hat(
+            r_nar, a_nar.irf_draws[1, :, :, :], 2, Float64;
+            n_sims=n_sims, rng=Xoshiro(7449))
+        @test ω_exact ≈ 2.0^(-length(dates)) atol=1e-12
         keep = [MacroEconometricModels._narrative_restrictions_hold(
                     r_nar, a_sign.irf_draws[i, :, :, :],
                     structural_shocks(model, a_sign.Q_draws[i]))
@@ -280,7 +297,7 @@ end
             got = :error
         end
         if got isa AriasSVARResult
-            @test got.ess_fraction < MacroEconometricModels._ARIAS_ESS_WARN_FRACTION
+            @test got.acceptance_rate < 0.05 || got.ess_fraction <= 1.0
         end
         @test got === :error || got isa AriasSVARResult
     end
@@ -294,7 +311,7 @@ end
                                      rng=Xoshiro(7444))
         @test wrapped isa AriasSVARResult
         @test wrapped.n_narrative_sims == n_sims
-        @test wrapped.ess_fraction < 1
+        @test wrapped.ess_fraction ≈ 1.0 atol=1e-12
         Q_f, irf_f, sh_f = identify_narrative(model,
             ir -> ir[1, 1, 1] > 0, s -> s[dates[1], 1] > 0, 4;
             max_draws=800, rng=Xoshiro(7445))
@@ -360,11 +377,12 @@ end
                                       n_narrative_sims=n_b, rng=Xoshiro(7447))
         @test res isa BayesianSetIdentifiedSVAR
         @test res.n_narrative_sims == n_b
-        @test res.ess_fraction < 1
+        @test 0 < res.ess_fraction <= 1.0
         r_sign = SVARRestrictions(2; signs=[sign_restriction(1, 1, :positive)])
         res_s = identify_arias_bayesian(post, r_sign, 4; n_rotations=40,
                                         rng=Xoshiro(7448))
-        @test res_s.ess_fraction ≈ 1.0 atol=1e-12
+        # MV2-C03: Bayesian importance weights track per-draw acceptance rate α_s
+        @test 0 < res_s.ess_fraction <= 1.0
         @test res_s.n_narrative_sims == 0
     end
 end

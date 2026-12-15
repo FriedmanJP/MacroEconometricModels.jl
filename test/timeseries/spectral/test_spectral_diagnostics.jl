@@ -101,6 +101,13 @@ using Test, MacroEconometricModels, Random, Statistics, LinearAlgebra, StatsAPI,
         rng = Random.Xoshiro(32001)
         bt4 = test_bartlett_white_noise(randn(rng, 4))
         @test bt4 isa MacroEconometricModels.BartlettWhiteNoiseResult && bt4.nobs == 4
+        # TS1-H6: n=4 has m=1 Fourier frequency => degenerate ks=0, pvalue=1 (never 0!)
+        @test bt4.statistic == 0.0
+        @test bt4.pvalue == 1.0
+
+        bt4_det = test_bartlett_white_noise([1.0, 2.0, 1.5, 0.5])
+        @test bt4_det.statistic == 0.0
+        @test bt4_det.pvalue == 1.0
     end
 
     @testset "StatsAPI interface — nobs, pvalue" begin
@@ -153,6 +160,14 @@ end
     rng = Random.Xoshiro(99001)
     r = periodogram(randn(rng, 256))
     @test_throws ArgumentError band_power(r, 1.5, 0.5)
+    @test_throws ArgumentError band_power(r, -0.1, 1.0)
+    @test_throws ArgumentError band_power(r, 0.5, 4.0)
+    @test_throws ArgumentError spectral_density(bad100; method=:welch, overlap=-0.1)
+    @test_throws ArgumentError spectral_density(bad100; method=:welch, overlap=1.0)
+    @test_throws ArgumentError cross_spectrum(bad100, bad100; overlap=1.0)
+    @test_throws ArgumentError acf(bad100; lags=-1)
+    @test_throws ArgumentError pacf(bad100; lags=-1)
+    @test_throws ArgumentError ccf(bad100, bad100; lags=-1)
 end
 
 @testset "Display, Report & RPT-04 Unified Spectral Test Displays" begin
@@ -337,4 +352,33 @@ end
         X = randn(rng, 100, 5)
         @test estimate_gdfm(X, 2) !== nothing
     end
+end
+
+@testset "Wave 2 Pillar 4: Spectral White-Noise Size & Power Calibration" begin
+    # Under H₀ (Gaussian white noise, T=200), both Bartlett and Fisher tests must
+    # maintain empirical size near 5% and high power under strong alternatives.
+    rng = Xoshiro(20310)
+    n_rep = 100
+    rej_bart_h0 = 0
+    rej_fish_h0 = 0
+    for _ in 1:n_rep
+        yw = randn(rng, 200)
+        test_bartlett_white_noise(yw).pvalue < 0.05 && (rej_bart_h0 += 1)
+        test_fisher(yw).pvalue < 0.05 && (rej_fish_h0 += 1)
+    end
+    @test 0.01 <= rej_bart_h0 / n_rep <= 0.13
+    @test 0.01 <= rej_fish_h0 / n_rep <= 0.13
+
+    # Power under AR(1) φ=0.6 (Bartlett) and pure sinusoid + noise (Fisher)
+    rej_bart_h1 = 0
+    rej_fish_h1 = 0
+    t_grid = collect(1.0:200.0)
+    for _ in 1:50
+        y_ar = dgp_arima(rng; phi=[0.6], T=200).y
+        test_bartlett_white_noise(y_ar).pvalue < 0.05 && (rej_bart_h1 += 1)
+        y_sin = 1.2 .* sin.(2π * 0.15 .* t_grid) .+ randn(rng, 200)
+        test_fisher(y_sin).pvalue < 0.05 && (rej_fish_h1 += 1)
+    end
+    @test rej_bart_h1 / 50 >= 0.90
+    @test rej_fish_h1 / 50 >= 0.90
 end

@@ -84,7 +84,10 @@ function _wols(dep::Vector{T}, cols::Vector{Vector{T}}) where {T<:AbstractFloat}
     mask = [isfinite(dep[t]) && all(c -> isfinite(c[t]), cols) for t in 1:n]
     idx = findall(mask)
     m = length(idx)
-    W = Matrix{T}(undef, m, length(cols))
+    k_cols = length(cols)
+    m <= k_cols && throw(ArgumentError(
+        "Westerlund ECM regression has insufficient observations: $m finite rows for $k_cols regressors."))
+    W = Matrix{T}(undef, m, k_cols)
     for (jj, c) in enumerate(cols), (ii, t) in enumerate(idx)
         W[ii, jj] = c[t]
     end
@@ -92,9 +95,9 @@ function _wols(dep::Vector{T}, cols::Vector{Vector{T}}) where {T<:AbstractFloat}
     WtW_inv = robust_inv(W'W)
     b = WtW_inv * (W'yv)
     res = yv - W * b
-    dof = max(m - length(cols), 1)
+    dof = m - k_cols
     s2 = dot(res, res) / dof
-    se = T[sqrt(max(s2 * WtW_inv[j, j], zero(T))) for j in 1:length(cols)]
+    se = T[sqrt(max(s2 * WtW_inv[j, j], eps(T))) for j in 1:k_cols]
     resid_full = fill(T(NaN), n)
     resid_full[idx] .= res
     (b, se, resid_full, mask, dot(res, res))
@@ -163,9 +166,18 @@ function _westerlund_core(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
     Tobs, N = size(Y)
     k = size(X, 3)
     N < 2 && throw(ArgumentError("Westerlund test needs at least N=2 units, got N=$N"))
+    (any(!isfinite, Y) || any(!isfinite, X)) && throw(ArgumentError(
+        "Westerlund test does not allow NaN or Inf values"))
     has_c = trend != :none
     has_tr = trend == :trend
-    row_idx = Int(has_c) + Int(has_tr) + 1
+    nc = Int(has_c)
+    ntr = Int(has_tr)
+    kp = nc + ntr + k + p + k * (p + q + 1)
+    tn_check = Tobs - p - q - 1 - kp - 1
+    tn_check <= 0 && throw(ArgumentError(
+        "Time dimension T=$Tobs is too short for Westerlund ECM with k=$k regressors, " *
+        "lags=$p, leads=$q, trend=:$trend (residual DoF=$tn_check <= 0; need T >= $(p + q + kp + 3))."))
+    row_idx = nc + ntr + 1
 
     gt, ga, pt, pa = _west_raw_stats(Y, X, trend, p, q, lrwindow)
 
@@ -198,6 +210,10 @@ function _west_raw_stats(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
     nc = Int(has_c)
     ntr = Int(has_tr)
     kp = nc + ntr + k + p + k * (p + q + 1)
+    tn_global = Tobs - p - q - 1 - kp - 1
+    tn_global <= 0 && throw(ArgumentError(
+        "Time dimension T=$Tobs is too short for Westerlund ECM (residual DoF=$tn_global <= 0; " *
+        "need T >= $(p + q + kp + 3))."))
 
     alphas = T[]; seas = T[]; aonesemis = T[]; tnorms = T[]
 
@@ -211,10 +227,9 @@ function _west_raw_stats(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
         # final individual regression
         cols, alpha_idx = _west_design(yi, Xi, trend, p, q, k, nc, ntr, true)
         b, se, _, _, _ = _wols(dy, cols)
-        alpha = b[alpha_idx]; sea = se[alpha_idx]
-        tn = Tobs - p - q - 1 - kp - 1                # non-westerlund tnorm
+        alpha = b[alpha_idx]; sea = max(se[alpha_idx], sqrt(eps(T)))
         push!(alphas, alpha); push!(seas, sea)
-        push!(aonesemis, aonesemi); push!(tnorms, T(tn))
+        push!(aonesemis, aonesemi); push!(tnorms, T(tn_global))
     end
 
     gt = mean(alphas ./ seas)
@@ -233,7 +248,9 @@ function _west_raw_stats(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
             fin = findall(isfinite, dytmp)
             mu = mean(dytmp[fin]); dytmp[fin] .-= mu
         end
-        wysq = _stata_lrv(filter(isfinite, dytmp), lrwindow)
+        dy_fin = filter(isfinite, dytmp)
+        dy_var = max(dot(dy_fin, dy_fin) / max(length(dy_fin), 1), eps(T))
+        wysq = max(_stata_lrv(dy_fin, lrwindow), T(1e-8) * dy_var, eps(T))
         # Z_mat = design WITHOUT ly
         zcols, _ = _west_design(yi, Xi, trend, p, q, k, nc, ntr, false)
         _, _, dyresid, mdy, _ = _wols(dy, zcols)
@@ -254,7 +271,9 @@ function _west_raw_stats(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
             end
             u[t] = ok ? acc : T(NaN)
         end
-        wusq = _stata_lrv(filter(isfinite, u), lrwindow)
+        u_fin = filter(isfinite, u)
+        u_var = max(dot(u_fin, u_fin) / max(length(u_fin), 1), eps(T))
+        wusq = max(_stata_lrv(u_fin, lrwindow), T(1e-8) * u_var, eps(T))
         aonesemipool = sqrt(wusq / wysq)
         vp = [isfinite(dyresid[t]) && isfinite(yresid[t]) for t in 1:Tobs]
         for t in 1:Tobs
@@ -264,16 +283,13 @@ function _west_raw_stats(Y::Matrix{T}, X::Array{T,3}, trend::Symbol,
             end
         end
         sigmasqi = ssr_f
-        tnorm = Tobs - p - q - 1 - kp - 1
-        if tnorm > 0
-            sum_sisq += (sqrt(sigmasqi / tnorm) / aonesemipool)^2
-        end
+        sum_sisq += (sqrt(sigmasqi / tn_global) / aonesemipool)^2
     end
+    pbot = max(pbot, eps(T))
     pooledalpha = ptop / pbot
-    se_pooled = sqrt(sum_sisq / N) / sqrt(pbot)
+    se_pooled = max(sqrt(sum_sisq / N) / sqrt(pbot), sqrt(eps(T)))
     pt = pooledalpha / se_pooled
-    tnorm_pool = Tobs - p - q - 1 - kp - 1
-    pa = tnorm_pool * pooledalpha
+    pa = T(tn_global) * pooledalpha
     (gt, ga, pt, pa)
 end
 
@@ -303,8 +319,12 @@ function _west_unit_pieces(yi, Xi, trend, p, q, lrwindow, k, nc, ntr, ::Bool)
     if has_c && has_tr
         fin = findall(isfinite, dytmp); mu = mean(dytmp[fin]); dytmp[fin] .-= mu
     end
-    wysq = _stata_lrv(filter(isfinite, dytmp), lrwindow)
-    wusq = _stata_lrv(filter(isfinite, u), lrwindow)
+    dy_fin = filter(isfinite, dytmp)
+    dy_var = max(dot(dy_fin, dy_fin) / max(length(dy_fin), 1), eps(T))
+    wysq = max(_stata_lrv(dy_fin, lrwindow), T(1e-8) * dy_var, eps(T))
+    u_fin = filter(isfinite, u)
+    u_var = max(dot(u_fin, u_fin) / max(length(u_fin), 1), eps(T))
+    wusq = max(_stata_lrv(u_fin, lrwindow), T(1e-8) * u_var, eps(T))
     aonesemi = sqrt(wusq / wysq)
     (dytmp, wysq, aonesemi)
 end
@@ -343,37 +363,225 @@ function _west_design(yi, Xi, trend, p, q, k, nc, ntr, include_ly::Bool)
     (cols, alpha_idx)
 end
 
-# Seeded CSD-robust bootstrap: resample cross-sectional innovation vectors (whole
-# time rows) with replacement to preserve contemporaneous cross-unit dependence,
-# regenerate the panel under H0 (independent unit-root y with the observed Δx),
-# and recompute the four statistics. p = (#{stat_b ≤ stat_obs}+1)/(B+1).
+# Stabilize an estimated AR(p) polynomial so recursive bootstrap simulation stays stationary.
+function _west_stabilize_ar(phi::Vector{T}) where {T<:AbstractFloat}
+    p = length(phi)
+    p == 0 && return phi
+    if p == 1
+        return abs(phi[1]) >= T(0.95) ? T[clamp(phi[1], T(-0.95), T(0.95))] : copy(phi)
+    end
+    C = zeros(T, p, p)
+    C[1, :] .= phi
+    @inbounds for j in 1:(p - 1)
+        C[j + 1, j] = one(T)
+    end
+    rho_max = maximum(abs, eigvals(C))
+    if !isfinite(rho_max) || rho_max >= T(0.95)
+        scale = isfinite(rho_max) && rho_max > zero(T) ? T(0.95) / T(rho_max) : zero(T)
+        return T[phi[l] * scale^l for l in 1:p]
+    end
+    return copy(phi)
+end
+
+# Westerlund (2007, Section 5) CSD-robust joint sieve bootstrap:
+# 1. For each unit i, fit the null restricted short-run ECM for Δy_it (imposing α_i = 0,
+#    λ_i = 0) and per-regressor AR(p) models for Δx_it, centering the residuals (ê_it, v̂_it).
+# 2. Resample whole cross-sectional innovation vectors (ê_{·,s}, v̂_{·,s}) jointly across
+#    all units and regressors using the SAME time index s_τ to preserve cross-sectional
+#    dependence, Δy–Δx contemporaneous correlation, and shared common factors.
+# 3. Recursively reconstruct BOTH Δx*_it and Δy*_it (with burn-in), cumulate to (Yb, Xb),
+#    and recompute (Gt, Ga, Pt, Pa). p = (#{stat_b <= stat_obs} + 1) / (B + 1).
 function _west_bootstrap(Y::Matrix{T}, X::Array{T,3}, trend, p, q, lrwindow,
                          B::Int, seed::Int, obs::Vector{T}) where {T<:AbstractFloat}
     Tobs, N = size(Y)
     k = size(X, 3)
-    rng = Xoshiro(seed)
-    # innovations under H0: Δy purged of any deterministic drift (demean per unit)
-    dY = Matrix{T}(undef, Tobs - 1, N)
+    Td = Tobs - 1
+    s_lo = p + 1
+    s_hi = Td - q
+    m_eff = s_hi - s_lo + 1
+    has_drift = trend == :trend
+    n_xblock = q + 1 + p
+
+    # Per-unit null short-run parameters and joint centered residual pools
+    phi_y = Vector{Vector{T}}(undef, N)
+    beta_x = Vector{Matrix{T}}(undef, N)
+    psi_x = Matrix{Vector{T}}(undef, N, k)
+    E_res = Matrix{T}(undef, m_eff, N)
+    V_res = Array{T,3}(undef, m_eff, N, k)
+
     for i in 1:N
-        dyi = diff(@view Y[:, i]); dY[:, i] = dyi .- mean(dyi)
+        dyi = diff(@view Y[:, i])               # length Td
+        dXi = Matrix{T}(undef, Td, k)
+        @inbounds for j in 1:k, s in 1:Td
+            dXi[s, j] = X[s + 1, i, j] - X[s, i, j]
+        end
+
+        # (a) Restricted null ECM: Δy_s = [c_i] + Σ_{l=1..p} φ_l Δy_{s-l} + Σ_{j=1..k} Σ_{l=-q..p} β_{jl} Δx_{j,s-l} + e_s
+        n_reg = Int(has_drift) + p + k * n_xblock
+        W_null = Matrix{T}(undef, m_eff, n_reg)
+        dy_eff = dyi[s_lo:s_hi]
+        for (r, s) in enumerate(s_lo:s_hi)
+            col = 0
+            if has_drift
+                col += 1; W_null[r, col] = one(T)
+            end
+            for l in 1:p
+                col += 1; W_null[r, col] = dyi[s - l]
+            end
+            for j in 1:k
+                for l in q:-1:1
+                    col += 1; W_null[r, col] = dXi[s + l, j]
+                end
+                col += 1; W_null[r, col] = dXi[s, j]
+                for l in 1:p
+                    col += 1; W_null[r, col] = dXi[s - l, j]
+                end
+            end
+        end
+        b_null = robust_inv(W_null' * W_null) * (W_null' * dy_eff)
+        off = Int(has_drift)
+        phi_raw = p > 0 ? b_null[(off + 1):(off + p)] : T[]
+        phi_stab = _west_stabilize_ar(phi_raw)
+        phi_y[i] = phi_stab
+        bx = Matrix{T}(undef, k, n_xblock)
+        idx_c = off + p
+        for j in 1:k, c in 1:n_xblock
+            idx_c += 1
+            bx[j, c] = b_null[idx_c]
+        end
+        beta_x[i] = bx
+
+        # Recompute centered residual using stabilized phi_stab
+        ei = copy(dy_eff)
+        for (r, s) in enumerate(s_lo:s_hi)
+            for l in 1:p
+                ei[r] -= phi_stab[l] * dyi[s - l]
+            end
+            for j in 1:k
+                c = 0
+                for l in q:-1:1
+                    c += 1; ei[r] -= bx[j, c] * dXi[s + l, j]
+                end
+                c += 1; ei[r] -= bx[j, c] * dXi[s, j]
+                for l in 1:p
+                    c += 1; ei[r] -= bx[j, c] * dXi[s - l, j]
+                end
+            end
+        end
+        ei .-= mean(ei)
+        E_res[:, i] = ei
+
+        # (b) Per-regressor AR(p) sieve on Δx_{i,j} over the same window s_lo:s_hi
+        for j in 1:k
+            dx_eff = dXi[s_lo:s_hi, j]
+            if p == 0
+                psi_x[i, j] = T[]
+                V_res[:, i, j] = dx_eff .- mean(dx_eff)
+            else
+                Wx = Matrix{T}(undef, m_eff, 1 + p)
+                for (r, s) in enumerate(s_lo:s_hi)
+                    Wx[r, 1] = one(T)
+                    for l in 1:p
+                        Wx[r, 1 + l] = dXi[s - l, j]
+                    end
+                end
+                bx_ar = robust_inv(Wx' * Wx) * (Wx' * dx_eff)
+                psi_stab = _west_stabilize_ar(bx_ar[2:(1 + p)])
+                psi_x[i, j] = psi_stab
+                vij = copy(dx_eff)
+                for (r, s) in enumerate(s_lo:s_hi)
+                    for l in 1:p
+                        vij[r] -= psi_stab[l] * dXi[s - l, j]
+                    end
+                end
+                vij .-= mean(vij)
+                V_res[:, i, j] = vij
+            end
+        end
     end
+
+    rng = Xoshiro(seed)
     boot_seeds = rand(rng, UInt64, B)
     nw = _should_thread() ? max(1, min(B, Threads.nthreads())) : 1
+    burn = min(20, Tobs)
+    T_dy = burn + Td
+    T_dx = T_dy + q
     Yb_pool = [Matrix{T}(undef, Tobs, N) for _ in 1:nw]
+    Xb_pool = [Array{T,3}(undef, Tobs, N, k) for _ in 1:nw]
+    dY_pool = [Vector{T}(undef, T_dy) for _ in 1:nw]
+    dX_pool = [Matrix{T}(undef, T_dx, k) for _ in 1:nw]
+    s_pool = [Vector{Int}(undef, T_dx) for _ in 1:nw]
     counts_pool = [zeros(Int, 4) for _ in 1:nw]
+
     _parallel_for_worksteal(B) do b, w
         local_rng = Xoshiro(boot_seeds[b])
         Yb = Yb_pool[w]
+        Xb = Xb_pool[w]
+        dY_sim = dY_pool[w]
+        dX_sim = dX_pool[w]
+        s_draw = s_pool[w]
         counts_w = counts_pool[w]
-        Yb[1, :] .= zero(T)
-        for t in 2:Tobs
-            s = rand(local_rng, 1:(Tobs-1))             # resample a whole time row
-            @inbounds for i in 1:N
-                Yb[t, i] = Yb[t-1, i] + dY[s, i]
+
+        # Draw a single shared sequence of time indices for joint (e, v) cross-section resampling
+        @inbounds for tau in 1:T_dx
+            s_draw[tau] = rand(local_rng, 1:m_eff)
+        end
+
+        for i in 1:N
+            # 1. Recursively simulate Δx*_i
+            for j in 1:k
+                psij = psi_x[i, j]
+                @inbounds for tau in 1:T_dx
+                    val = V_res[s_draw[tau], i, j]
+                    for l in 1:p
+                        tau > l && (val += psij[l] * dX_sim[tau - l, j])
+                    end
+                    dX_sim[tau, j] = val
+                end
+            end
+
+            # 2. Recursively simulate Δy*_i from null ECM using Δx*_i and joint residual ê*_i
+            phii = phi_y[i]
+            bxi = beta_x[i]
+            @inbounds for tau in 1:T_dy
+                val = E_res[s_draw[tau], i]
+                for l in 1:p
+                    tau > l && (val += phii[l] * dY_sim[tau - l])
+                end
+                for j in 1:k
+                    c = 0
+                    for l in q:-1:1
+                        c += 1
+                        val += bxi[j, c] * dX_sim[tau + l, j]
+                    end
+                    c += 1
+                    val += bxi[j, c] * dX_sim[tau, j]
+                    for l in 1:p
+                        c += 1
+                        tau > l && (val += bxi[j, c] * dX_sim[tau - l, j])
+                    end
+                end
+                dY_sim[tau] = val
+            end
+
+            # 3. Discard burn-in and cumulate into (Yb, Xb)
+            @inbounds begin
+                Yb[1, i] = zero(T)
+                for j in 1:k
+                    Xb[1, i, j] = zero(T)
+                end
+                for t in 2:Tobs
+                    tau = burn + t - 1
+                    Yb[t, i] = Yb[t - 1, i] + dY_sim[tau]
+                    for j in 1:k
+                        Xb[t, i, j] = Xb[t - 1, i, j] + dX_sim[tau, j]
+                    end
+                end
             end
         end
+
         gt, ga, pt, pa = try
-            _west_raw_stats(Yb, X, trend, p, q, lrwindow)
+            _west_raw_stats(Yb, Xb, trend, p, q, lrwindow)
         catch
             (T(NaN), T(NaN), T(NaN), T(NaN))
         end

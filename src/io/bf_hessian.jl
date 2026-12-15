@@ -39,10 +39,10 @@ end
 """
     BFLocal{T<:AbstractFloat}
 
-Generalized local (Hulten + second-order) approximation for a
-[`ProductionNetwork`](@ref). Prefer this over the legacy scalar-θ
-Output of [`baqaee_farhi`](@ref) on a [`ProductionNetwork`](@ref) with heterogeneous elasticities, multi-factor production, or endogenous factor prices.
-or nested.
+Generalized local (Hulten + second-order) approximation returned by
+[`baqaee_farhi`](@ref) for a [`ProductionNetwork`](@ref) with heterogeneous
+elasticities, multi-factor production, nested CES stages, or endogenous factor
+prices.
 
 # Fields
 - `first_order` — length-`n` Domar weights on real-sector outer nodes (Hulten)
@@ -162,12 +162,17 @@ function _bf_solve_dlogw(Γ::Matrix{T}, X::Matrix{T}, Λ::Vector{T}) where {T}
     if F == 1
         return zeros(T, 1, n)
     end
-    Sys = Diagonal(Λ) + Γ
-    # Soft numéraire + ridge (Walras rank F−1)
+    Sys = Matrix{T}(Diagonal(Λ) + Γ)
+    # Solve directly when well-conditioned (avoids squaring κ(Sys) and avoids
+    # numéraire-penalty bias at :observed where Λ' D ≠ 0). Fall back to ridge
+    # least squares only when singular/near-singular (e.g. pure Leontief θ = 0).
+    sv = svd(Sys)
+    tol_s = T === Float64 ? T(1e-10) : T(1e-5)
+    if !isempty(sv.S) && sv.S[end] > tol_s * max(sv.S[1], one(T))
+        return Matrix{T}(Sys \ X)
+    end
     ε = T(1e-12)
     A = Sys' * Sys + ε * I
-    # Also penalize Λ' dw
-    A = A + ε * (Λ * Λ')
     B = Sys' * X
     return Matrix{T}(robust_inv(Hermitian(A))) * B
 end
@@ -390,6 +395,9 @@ function bf_shock_curve(net::ProductionNetwork{T}, sector;
     n_points >= 2 || throw(ArgumentError("n_points must be ≥ 2"))
     lo, hi = T(range[1]), T(range[2])
     lo < hi || throw(ArgumentError("range must be increasing"))
+    if any(m -> m > one(T) + T(1e-14), net.mu)
+        @warn "bf_shock_curve: network has μ ≠ 1; Hulten and second_order curves use the efficient-economy (2019) cost-share expansion and are not tangent to exact at s = 0."
+    end
 
     idx = _bf_sector_index(net, sector)
     label = String(net.io.sectors[idx])

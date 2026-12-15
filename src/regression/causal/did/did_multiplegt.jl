@@ -40,7 +40,8 @@ function _dcdh_point_estimate(panel::Dict{Int, Dict{Int, V}},
                               reference_period::Int,
                               control_group::Symbol,
                               all_times::Vector{Int},
-                              n_groups::Int) where {V}
+                              n_groups::Int;
+                              cov_panel::Union{Nothing, Dict{Int, Dict{Int, Vector{V}}}}=nothing) where {V}
     # Infer float type from panel values
     T_type = if !isempty(panel)
         first_unit = first(panel)
@@ -57,15 +58,11 @@ function _dcdh_point_estimate(panel::Dict{Int, Dict{Int, V}},
     n_evt = length(event_times_all)
 
     group_time_effects = fill(T_type(NaN), n_cohorts, n_evt)
+    cell_obs_counts = zeros(T_type, n_cohorts, n_evt)
 
-    # Cohort sizes for weighting
-    cohort_sizes = zeros(T_type, n_cohorts)
-    cohort_unit_map = Dict{Int, Vector{Int}}()  # g_time -> [unit_ids]
-
-    for (ci, g_time) in enumerate(cohorts)
-        units = [g for (g, t) in timing if t == g_time]
-        cohort_unit_map[g_time] = units
-        cohort_sizes[ci] = T_type(length(units))
+    cohort_unit_map = Dict{Int, Vector{Int}}()
+    for g_time in cohorts
+        cohort_unit_map[g_time] = [g for (g, t) in timing if t == g_time]
     end
 
     for (ci, g_time) in enumerate(cohorts)
@@ -76,52 +73,77 @@ function _dcdh_point_estimate(panel::Dict{Int, Dict{Int, V}},
         base_t < minimum(all_times) && continue
 
         for (ei, e) in enumerate(event_times_all)
-            # Reference period: set to zero
             if e == reference_period
                 group_time_effects[ci, ei] = zero(T_type)
                 continue
             end
 
             t_target = g_time + e
-
-            # Skip if target time outside data range
             t_target < minimum(all_times) && continue
             t_target > maximum(all_times) && continue
 
             # Treated group: change in outcome
             dy_treat = T_type[]
+            x_treat = Vector{T_type}[]
             for u in cohort_units
                 if haskey(panel, u) && haskey(panel[u], t_target) && haskey(panel[u], base_t)
                     push!(dy_treat, panel[u][t_target] - panel[u][base_t])
+                    if cov_panel !== nothing && haskey(cov_panel, u) && haskey(cov_panel[u], base_t)
+                        push!(x_treat, cov_panel[u][base_t])
+                    end
                 end
             end
             isempty(dy_treat) && continue
 
-            # Control group selection
+            # Control group selection: strictly clean untreated units at BOTH t_target and g_time
+            # (prevents already-treated cohorts from contaminating pre-trend placebos).
             if control_group == :never_treated
                 ctrl_units = never_treated
             else  # :not_yet_treated
-                ctrl_units = [u for (u, ut) in timing if (ut == 0 || ut > t_target)]
-                # Exclude the current cohort from controls
+                ctrl_threshold = max(t_target, g_time)
+                ctrl_units = [u for (u, ut) in timing if (ut == 0 || ut > ctrl_threshold)]
                 ctrl_units = filter(u -> !(u in cohort_units), ctrl_units)
             end
             isempty(ctrl_units) && continue
 
             # Control group: change in outcome
             dy_ctrl = T_type[]
+            x_ctrl = Vector{T_type}[]
             for u in ctrl_units
                 if haskey(panel, u) && haskey(panel[u], t_target) && haskey(panel[u], base_t)
                     push!(dy_ctrl, panel[u][t_target] - panel[u][base_t])
+                    if cov_panel !== nothing && haskey(cov_panel, u) && haskey(cov_panel[u], base_t)
+                        push!(x_ctrl, cov_panel[u][base_t])
+                    end
                 end
             end
             isempty(dy_ctrl) && continue
 
-            group_time_effects[ci, ei] = mean(dy_treat) - mean(dy_ctrl)
+            cell_obs_counts[ci, ei] = T_type(length(dy_treat))
+            if cov_panel !== nothing && length(x_treat) == length(dy_treat) &&
+               length(x_ctrl) == length(dy_ctrl) && !isempty(x_ctrl[1]) &&
+               length(dy_ctrl) > length(x_ctrl[1]) + 1
+                p_cov = length(x_ctrl[1])
+                W0 = Matrix{T_type}(undef, length(dy_ctrl), 1 + p_cov)
+                W1 = Matrix{T_type}(undef, length(dy_treat), 1 + p_cov)
+                W0[:, 1] .= one(T_type)
+                W1[:, 1] .= one(T_type)
+                @inbounds for i in eachindex(x_ctrl), c in 1:p_cov
+                    W0[i, 1 + c] = x_ctrl[i][c]
+                end
+                @inbounds for i in eachindex(x_treat), c in 1:p_cov
+                    W1[i, 1 + c] = x_treat[i][c]
+                end
+                beta0 = robust_inv(Symmetric(Matrix{T_type}(W0' * W0)); silent=true) * (W0' * dy_ctrl)
+                group_time_effects[ci, ei] = mean(dy_treat .- W1 * beta0)
+            else
+                group_time_effects[ci, ei] = mean(dy_treat) - mean(dy_ctrl)
+            end
         end
     end
 
-    # Aggregate across cohorts for each event time
-    att = zeros(T_type, n_evt)
+    # Aggregate across cohorts for each event time; unobserved event times stay NaN
+    att = fill(T_type(NaN), n_evt)
 
     for (ei, e) in enumerate(event_times_all)
         if e == reference_period
@@ -135,7 +157,7 @@ function _dcdh_point_estimate(panel::Dict{Int, Dict{Int, V}},
         for ci in 1:n_cohorts
             isnan(group_time_effects[ci, ei]) && continue
             push!(vals, group_time_effects[ci, ei])
-            push!(weights_e, cohort_sizes[ci])
+            push!(weights_e, cell_obs_counts[ci, ei])
         end
 
         if !isempty(vals)
@@ -155,6 +177,7 @@ end
 """
     _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                               leads::Int=0, horizon::Int=5,
+                              covariate_cols::Vector{Int}=Int[],
                               control_group::Symbol=:never_treated,
                               cluster::Symbol=:unit,
                               conf_level::Real=DEFAULT_CI_MICRO,
@@ -162,38 +185,22 @@ end
 
 de Chaisemartin & D'Haultfoeuille (2020) estimator for staggered DiD with
 binary absorbing treatment.
-
-# Algorithm
-1. For each cohort g (switching at time g): compute
-       DID_g(e) = mean(Y_{g+e} - Y_{g-1} | cohort=g) - mean(Y_{g+e} - Y_{g-1} | untreated at g+e)
-2. Aggregate: ATT(e) = sum_g w_g * DID_g(e) with w_g = n_g / sum n_g (cohort-size weights)
-3. SEs via unit-level block bootstrap (resample entire unit time series)
-
-# Arguments
-- `pd`: Panel data with outcome and treatment timing columns
-- `outcome_col`: Column index of the outcome variable
-- `treat_col`: Column index of the treatment timing variable
-- `leads`: Number of pre-treatment periods (default: 0)
-- `horizon`: Post-treatment horizon (default: 5)
-- `control_group`: `:never_treated` (default) or `:not_yet_treated`
-- `cluster`: SE clustering (default: `:unit`)
-- `conf_level`: Confidence level (default: `0.90`, `DEFAULT_CI_MICRO`)
-- `n_boot`: Number of bootstrap replications (default: 200)
-
-# Returns
-`DIDResult{T}` with event-study ATTs, bootstrap SEs, and CIs.
-
-# References
-- de Chaisemartin, C. & D'Haultfoeuille, X. (2020). *AER* 110(9), 2964-2996.
 """
 function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                                    leads::Int=0, horizon::Int=5,
+                                   covariate_cols::Vector{Int}=Int[],
                                    control_group::Symbol=:never_treated,
                                    cluster::Symbol=:unit,
                                    conf_level::Real=DEFAULT_CI_MICRO,
                                    n_boot::Int=200,
                                    rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
+    n_boot >= 1 || throw(ArgumentError("n_boot must be >= 1, got $n_boot"))
+
+    if cluster != :unit
+        @warn "did_multiplegt uses unit-level block bootstrap for inference; " *
+              "cluster=:$cluster is treated as unit-level."
+    end
 
     timing = _extract_treatment_timing(pd, treat_col)
 
@@ -223,8 +230,10 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
     event_times_all = collect(-leads:horizon)
     n_evt = length(event_times_all)
 
-    # Build panel lookup: group_id -> time -> outcome value
+    # Build panel lookup: group_id -> time -> outcome value (and optional covariates)
     panel = Dict{Int, Dict{Int, T}}()
+    n_cov = length(covariate_cols)
+    cov_panel = n_cov > 0 ? Dict{Int, Dict{Int, Vector{T}}}() : nothing
     for i in 1:pd.T_obs
         g = pd.group_id[i]
         t = pd.time_id[i]
@@ -232,6 +241,12 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
             panel[g] = Dict{Int, T}()
         end
         panel[g][t] = pd.data[i, outcome_col]
+        if cov_panel !== nothing
+            if !haskey(cov_panel, g)
+                cov_panel[g] = Dict{Int, Vector{T}}()
+            end
+            cov_panel[g][t] = T[pd.data[i, c] for c in covariate_cols]
+        end
     end
 
     # -----------------------------------------------------------------
@@ -239,13 +254,14 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
     # -----------------------------------------------------------------
     att, group_time_att = _dcdh_point_estimate(panel, timing, cohorts, never_treated,
                                                event_times_all, reference_period,
-                                               control_group, all_times, pd.n_groups)
+                                               control_group, all_times, pd.n_groups;
+                                               cov_panel=cov_panel)
+    omitted_evt = [!isfinite(att[ei]) && event_times_all[ei] != reference_period for ei in 1:n_evt]
 
     # -----------------------------------------------------------------
-    # Bootstrap SEs
+    # Bootstrap SEs (NaN-aware pairwise covariance so missing cohorts in a resample
+    # do not inject artificial 0.0 draws)
     # -----------------------------------------------------------------
-    # rng is caller-supplied (#243). Default is Random.default_rng(); pass
-    # rng=Xoshiro(1234) to reproduce the previous fixed-seed bootstrap SEs.
     unit_ids = sort(collect(keys(timing)))
     n_units = length(unit_ids)
     boot_slots = Vector{Union{Nothing, Vector{T}}}(nothing, n_boot)
@@ -253,24 +269,24 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
 
     _parallel_for(n_boot) do b
         local_rng = Random.Xoshiro(boot_seeds[b])
-        # Resample unit IDs with replacement (block bootstrap)
         boot_ids = [unit_ids[rand(local_rng, 1:n_units)] for _ in 1:n_units]
 
-        # Build bootstrap panel and timing
         boot_panel = Dict{Int, Dict{Int, T}}()
         boot_timing = Dict{Int, Int}()
+        boot_cov = cov_panel !== nothing ? Dict{Int, Dict{Int, Vector{T}}}() : nothing
         for (new_id, orig_id) in enumerate(boot_ids)
             boot_timing[new_id] = timing[orig_id]
             if haskey(panel, orig_id)
                 boot_panel[new_id] = panel[orig_id]
             end
+            if boot_cov !== nothing && haskey(cov_panel, orig_id)
+                boot_cov[new_id] = cov_panel[orig_id]
+            end
         end
 
-        # Identify bootstrap cohorts and controls
         boot_cohorts = _cohort_set(boot_timing)
         boot_never = [g for (g, t) in boot_timing if t == 0]
 
-        # Skip replications where no cohorts or no controls exist
         isempty(boot_cohorts) && return nothing
         if control_group == :never_treated && isempty(boot_never)
             return nothing
@@ -278,17 +294,13 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
 
         boot_att, _ = _dcdh_point_estimate(boot_panel, boot_timing, boot_cohorts,
                                             boot_never, event_times_all, reference_period,
-                                            control_group, all_times, n_units)
+                                            control_group, all_times, n_units;
+                                            cov_panel=boot_cov)
 
         boot_slots[b] = boot_att
     end
     boot_atts = Vector{T}[v for v in boot_slots if v !== nothing]
 
-    # Compute SEs + full cross-horizon covariance from the bootstrap distribution.
-    # The empirical covariance of the event-time ATT vector across unit-block bootstrap
-    # replications carries the off-diagonal Cov(ATT_h,ATT_k) that a per-horizon std drops;
-    # its diagonal reproduces the old per-horizon bootstrap SEs exactly. Stored in
-    # DIDResult.att_vcov for covariance-based overall-ATT SE (T068) and pre-trend Wald (T069).
     n_valid_boot = length(boot_atts)
     se = zeros(T, n_evt)
     att_vcov = nothing
@@ -297,8 +309,34 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
         @inbounds for b in 1:n_valid_boot, ei in 1:n_evt
             B[b, ei] = boot_atts[b][ei]
         end
-        att_vcov = Matrix{T}(cov(B))          # n_evt × n_evt, observations in rows
+        if all(isfinite, B)
+            att_vcov = Matrix{T}(cov(B))
+        else
+            V_pw = zeros(T, n_evt, n_evt)
+            for i in 1:n_evt, j in i:n_evt
+                valid_b = [b for b in 1:n_valid_boot if isfinite(B[b, i]) && isfinite(B[b, j])]
+                m_b = length(valid_b)
+                if m_b > 1
+                    xi = @view B[valid_b, i]
+                    xj = @view B[valid_b, j]
+                    mi = mean(xi); mj = mean(xj)
+                    c_ij = sum((xi .- mi) .* (xj .- mj)) / T(m_b - 1)
+                    V_pw[i, j] = c_ij
+                    V_pw[j, i] = c_ij
+                end
+            end
+            # Project onto PSD cone if pairwise-complete introduces tiny negative eigenvalues
+            ev = eigvals(Symmetric(V_pw))
+            if any(ev .< zero(T))
+                F = eigen(Symmetric(V_pw))
+                V_pw = F.vectors * Diagonal(max.(F.values, zero(T))) * F.vectors'
+            end
+            att_vcov = Matrix{T}((V_pw .+ V_pw') ./ 2)
+        end
         se = sqrt.(max.(diag(att_vcov), zero(T)))
+    end
+    for ei in 1:n_evt
+        omitted_evt[ei] && (se[ei] = T(NaN))
     end
 
     # CIs
@@ -306,17 +344,19 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
     ci_lower = att .- z .* se
     ci_upper = att .+ z .* se
 
-    # Overall ATT: equal-weighted average of post-treatment (e>=0) ATTs with nonzero SE.
+    # Overall ATT: equal-weighted average of identified post-treatment ATTs.
     post_idx = findall(>=(0), event_times_all)
-    valid_post = post_idx[se[post_idx] .> 0]
+    valid_post = [idx for idx in post_idx if !omitted_evt[idx] && isfinite(att[idx])]
     if !isempty(valid_post)
         overall_att = mean(att[valid_post])
-        # SE = std of the per-draw overall means (= sqrt(w'cov(boot)w), w=1/n_post),
-        # honoring cross-horizon covariance instead of sqrt(sum(se^2))/n_post.
-        overall_draws = T[mean(@view boot_atts[b][valid_post]) for b in 1:n_valid_boot]
-        overall_se = n_valid_boot > 1 ? std(overall_draws) : zero(T)
+        overall_draws = T[]
+        for b in 1:n_valid_boot
+            vals_b = @view boot_atts[b][valid_post]
+            all(isfinite, vals_b) && push!(overall_draws, mean(vals_b))
+        end
+        overall_se = length(overall_draws) > 1 ? std(overall_draws) : zero(T)
     else
-        overall_att = isempty(post_idx) ? zero(T) : mean(att[post_idx])
+        overall_att = zero(T)
         overall_se = zero(T)
     end
 
@@ -325,5 +365,5 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
                  pd.T_obs, pd.n_groups, n_treated, n_control,
                  :did_multiplegt, pd.varnames[outcome_col], pd.varnames[treat_col],
                  control_group, cluster, T(conf_level), att_vcov, :universal;
-                 depvar=pd.varnames[outcome_col])
+                 omitted=omitted_evt, depvar=pd.varnames[outcome_col])
 end

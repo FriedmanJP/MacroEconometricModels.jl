@@ -25,7 +25,7 @@
 
 ## Installation
 
-**MacroEconometricModels.jl** `v2.1.0` requires **Julia 1.13** or newer. Install from the Julia General registry:
+**MacroEconometricModels.jl** `v2.1.3` requires **Julia 1.13** or newer. Install from the Julia General registry:
 
 ```julia
 using Pkg
@@ -42,7 +42,7 @@ All core functionality runs without installing any optional dependencies. Import
 | `JuMP` + `Ipopt` | Alternative interior-point NLP solver for constrained DSGE steady states (`solver=:ipopt`) alongside built-in `MadNLPCore` |
 | `JuMP` + `PATHSolver` | Mixed complementarity problem (MCP) solver for complementarity-constrained equilibria (`solver=:path`) |
 | `XLSX` | Excel workbook ingestion for official multi-regional input-output (MRIO) tables |
-| `ZipFile` | Direct ZIP archive extraction for official MRIO database loaders (OECD ICIO, WIOD, Exiobase, Eora, GLORIA) |
+| `ZipFile` | Direct ZIP archive extraction for OECD ICIO (`parse_icio`) and generic delimited ZIP input-output tables |
 
 See [Installation](https://api.friedman.jp/MacroEconometricModels.jl/stable/getting_started/installation/) for setup details.
 
@@ -438,8 +438,8 @@ Impulse Response Functions
   - Prediction-error-decomposition Kalman MLE and Rauch–Tung–Striebel smoothing for arbitrary parameterized linear-Gaussian state-space systems (Harvey 1989; Durbin and Koopman 2012)
   - Structural unobserved-components models (local level, local linear trend) and random-walk time-varying-parameter (TVP) regression
 - **Conditional Heteroskedasticity (ARCH and GARCH Family)**
-  - ARCH (Engle 1982), GARCH (Bollerslev 1986), EGARCH (Nelson 1991), GJR-GARCH (Glosten, Jagannathan, and Runkle 1993), APARCH (Ding, Granger, and Engle 1993), IGARCH (Engle and Bollerslev 1986), and Component-GARCH (Engle and Lee 1999) with normal, Student-t, and GED innovations and Bollerslev–Wooldridge robust standard errors
-  - Long-memory FIGARCH (Baillie, Bollerslev, and Mikkelsen 1996), FIEGARCH (Bollerslev and Mikkelsen 1996), and mixed-frequency GARCH-MIDAS (Engle, Ghysels, and Sohn 2013), paired with news impact curves, Engle and Ng (1993) sign-bias tests, and Nyblom (1989) stability tests
+  - GARCH (Bollerslev 1986), EGARCH (Nelson 1991), and GJR-GARCH (Glosten, Jagannathan, and Runkle 1993) with normal, Student-t, and GED innovations; Gaussian QMLE for ARCH (Engle 1982), APARCH (Ding, Granger, and Engle 1993), IGARCH (Engle and Bollerslev 1986), and Component-GARCH (Engle and Lee 1999), all with Bollerslev–Wooldridge robust standard errors
+  - Gaussian QMLE long-memory FIGARCH (Baillie, Bollerslev, and Mikkelsen 1996), FIEGARCH (Bollerslev and Mikkelsen 1996), and mixed-frequency GARCH-MIDAS (Engle, Ghysels, and Sohn 2013), paired with news impact curves, Engle and Ng (1993) sign-bias tests, and Nyblom (1989) stability tests
 - **Bayesian Stochastic Volatility**
   - Auxiliary-mixture Gibbs sampler (Kim, Shephard, and Chib 1998) supporting basic, leverage, and heavy-tailed Student-t volatility specifications with multi-step predictive density forecasts
 - **Spectral and Frequency-Domain Analysis**
@@ -451,13 +451,13 @@ Impulse Response Functions
   - Multi-regime Markov-switching regression and MS-AR via the Hamilton (1989) forward filter and Kim (1994) backward smoother
 - **Autoregressive Distributed Lag Models (ARDL and NARDL)**
   - Linear ARDL and asymmetric Nonlinear ARDL (Shin, Yu, and Greenwood-Nimmo 2014) with short-run, long-run, and dynamic cumulative multipliers
-  - Conditional error-correction representation and exact finite-sample Pesaran, Shin, and Smith (2001) F- and t-bounds cointegration tests
+  - Conditional error-correction representation with asymptotic Pesaran, Shin, and Smith (2001) F- and t-bounds and finite-sample Narayan (2005) F-bounds cointegration tests
 - **Mixed-Data Sampling Regression (MIDAS)**
   - Exponential-Almon, Beta, polynomial-Almon, and unrestricted U-MIDAS lag polynomials linking low-frequency targets to high-frequency predictors with autoregressive augmentation and direct multi-horizon forecasting (Ghysels, Sinko, and Valkanov 2007; Foroni, Marcellino, and Schumacher 2015)
 - **Single-Equation Cointegrating Regression**
   - Fully Modified OLS (FMOLS; Phillips and Hansen 1990), Canonical Cointegrating Regression (CCR; Park 1992), and Dynamic OLS (DOLS; Saikkonen 1991; Stock and Watson 1993)
 - **Forecast Evaluation and Combination**
-  - Point and probabilistic scoring (ME, MAE, RMSE, MAPE, sMAPE, MASE, Theil U1/U2, CRPS, PIT calibration) alongside Diebold and Mariano (1995) HLN, Clark and West (2007), Mincer and Zarnowitz (1969), and encompassing tests
+  - Point forecast accuracy and Theil MSE decomposition (ME, MAE, RMSE, MAPE, sMAPE, MASE, Theil U1/U2) alongside Diebold and Mariano (1995) HLN, Clark and West (2007), Mincer and Zarnowitz (1969), and encompassing tests; probabilistic CRPS and PIT density calibration live in Quantile Factor Growth-at-Risk
   - Equal-weight, Bates and Granger (1969) inverse-MSE, and Granger and Ramanathan (1984) constrained least-squares forecast combinations
 
 ### Multivariate Time Series
@@ -487,12 +487,12 @@ Impulse Response Functions
   - Structural VECM permanent-transitory identification combining cointegration rank with long-run and short-run restrictions (King et al. 1991)
 - **Statistical Identification (Non-Gaussian and Heteroskedastic SVAR)**
   - Non-Gaussian ICA (FastICA, JADE, SOBI, Matteson and Tsay 2017 distance covariance, Genest and Rémillard 2004 Cramér–von Mises, HSIC; Hyvärinen 1999), Lanne, Meitz, and Saikkonen (2017) ML, Student-t, mixture-normal, skew-normal/GMR pseudo-ML (Gouriéroux, Monfort, and Renne 2017), and higher-moment co-skewness/co-kurtosis GMM (Lanne and Luoto 2021; Keweloh 2021; Lewis 2025)
-  - Heteroskedastic SVAR via Markov-switching covariance (Lanne, Lütkepohl, and Maciejowska 2010), GARCH-SVAR (Normandin and Phaneuf 2004), smooth-transition covariance (Lütkepohl and Netšunajev 2017), external volatility regimes (Rigobon 2003), Time-Varying Volatility SVAR (Lewis 2021), and Bayesian Stochastic Volatility SVAR
+  - Heteroskedastic SVAR via Markov-switching covariance (Lanne, Lütkepohl, and Maciejowska 2010), GARCH-SVAR (Normandin and Phaneuf 2004), smooth-transition covariance (Lütkepohl and Netšunajev 2017), external volatility regimes (Rigobon 2003), Time-Varying Volatility SVAR (Lewis 2021), and Stochastic Volatility SVAR via Monte Carlo EM (Bertsche and Braun 2022)
 - **Non-Fundamental Structural VARMA**
-  - Causal/non-causal and invertible/non-invertible structural VARMA estimation via 2SLS-GMM and truncated pseudo-MLE (Gouriéroux, Monfort, and Renne 2020)
+  - Causal invertible and non-invertible (non-fundamental) structural VARMA estimation via 2SLS-GMM and truncated pseudo-MLE (Gouriéroux, Monfort, and Renne 2020)
   - Schur filtering, Blaschke root-flipping observational-equivalence families, and Chen–Choi–Escanciano and Forni–Gambetti fundamentalness tests
 - **Innovation Accounting**
-  - Impulse response functions (IRF), forecast error variance decompositions (FEVD), and historical decompositions (HD) across frequentist, Bayesian, and set-identified models with analytical, delta-method, wild, and moving-block bootstrap bands
+  - Impulse response functions (IRF), forecast error variance decompositions (FEVD), and historical decompositions (HD) across frequentist, Bayesian, and set-identified models, with analytical Lütkepohl delta-method, residual, wild, and moving-block bootstrap bands (plus Kilian 1998 bias correction) for IRFs and posterior credible or identified-set bands for Bayesian and set-identified models
   - Fry–Pagan median-target and Inoue–Kilian modal-model summaries plus Giacomini and Kitagawa (2021) robust Bayesian prior-bounds inference
 - **Local Projections**
   - Standard horizon-by-horizon LP (Jordà 2005) with Newey–West, White, and Driscoll–Kraay standard errors, and external-instrument LP-IV (Stock and Watson 2018) with weak-instrument Anderson–Rubin confidence sets
@@ -500,7 +500,7 @@ Impulse Response Functions
 - **Factor Models and FAVAR**
   - Static PCA with Bai and Ng (2002) information criteria and parametric DFM via two-step PCA and EM-Kalman smoothing (Stock and Watson 2002)
   - Frequency-domain, one-sided FHLZ, cointegrated I(1), and locally stationary time-varying GDFM (Forni et al. 2000, 2015; Barigozzi, Lippi, and Luciani 2020; Eichler, Motta, and von Sachs 2011) with dynamic rank tests (Hallin and Liška 2007; Onatski 2009, 2010; Ahn and Horenstein 2013) and real-time Eurocoin indicators
-  - Quantile Factor Models and Growth-at-Risk density estimation (Chen, Dolado, and Gonzalo 2021), two-step and Bayesian FAVAR (Bernanke, Boivin, and Eliasz 2005), Quantile FAVAR (Ando and Tsay 2011), and Structural DFM
+  - Quantile Factor Models and Growth-at-Risk density estimation with CRPS and PIT calibration (Chen, Dolado, and Gonzalo 2021), two-step and Bayesian FAVAR (Bernanke, Boivin, and Eliasz 2005), Quantile FAVAR (Korobilis and Schröder 2025), and Structural DFM
 - **Mixed-Frequency Nowcasting**
   - Ragged-edge EM-Kalman DFM nowcasting with Mariano–Murasawa temporal aggregation (Bańbura and Modugno 2014), Large BVAR mixed-frequency nowcasting (Cimadomo et al. 2022), and monthly-to-quarterly Bridge Equations (Bańbura et al. 2023)
   - Exact Bańbura and Modugno (2014) vintage news decomposition attributing nowcast updates to historical revisions and individual indicator surprises across both DFM and BVAR
@@ -540,7 +540,7 @@ Impulse Response Functions
 ### Regression Econometrics
 
 - **Linear and Instrumental-Variables Regression**
-  - OLS and WLS with HC0–HC3 heteroskedasticity-robust and multi-way cluster-robust covariance (White 1980; MacKinnon and White 1985) and VIF diagnostics
+  - OLS and WLS (`estimate_reg`) with HC0–HC3 heteroskedasticity-robust, one-way cluster-robust, and Conley spatial-temporal HAC covariance (White 1980; MacKinnon and White 1985) and VIF diagnostics (multi-way cluster-robust covariance is supported in panel regression via `estimate_panel_reg`)
   - 2SLS, LIML, Fuller (1977) modified LIML, and k-class IV estimators with first-stage F-statistics, Anderson–Rubin weak-IV sets, and Sargan–Hansen overidentification tests
 - **Simultaneous Equation Systems**
   - Feasible and iterated GLS for Seemingly Unrelated Regressions (SUR; Zellner 1962) with McElroy (1977) system R-squared, and Three-Stage Least Squares (3SLS; Zellner and Theil 1962)
@@ -554,15 +554,15 @@ Impulse Response Functions
   - Tobit censored regression (Tobin 1958) and truncated regression with McDonald–Moffitt decompositions, plus Heckman (1979) two-step and full-information MLE sample selection
   - Poisson and Negative Binomial-2 count regressions with overdispersion tests and incidence-rate ratios
 - **Static and Dynamic Panel Regression**
-  - Static and dynamic linear panel models (Wooldridge 2010): FE, RE, FD, Between, Mundlak (1978) / Chamberlain CRE, Arellano and Bond (1991) and Blundell and Bond (1998) dynamic GMM, Driscoll–Kraay HAC, Beck–Katz PCSE, and Prais–Winsten AR(1) FGLS
+  - Static and dynamic linear panel models (Wooldridge 2010): FE, RE, FD, Between, Mundlak (1978) / Chamberlain CRE, Arellano and Bond (1991) and Blundell and Bond (1998) dynamic GMM with Windmeijer (2005) finite-sample variance correction, one- and two-way cluster-robust, Driscoll–Kraay HAC, Beck–Katz PCSE, and Prais–Winsten AR(1) FGLS
   - Panel IV (including Hausman and Taylor 1981), Panel Logit/Probit (Pooled, Conditional FE, RE quadrature, CRE), Panel ARDL PMG/MG/DFE (Pesaran, Shin, and Smith 1999), and Panel FMOLS/DOLS (Pedroni 2000; Kao and Chiang 2000)
 - **Difference-in-Differences, Event Studies, and Regression Discontinuity**
   - Staggered DiD: TWFE, Callaway and Sant'Anna (2021), Sun and Abraham (2021), Borusyak, Jaravel, and Spiess (2024), and de Chaisemartin and D'Haultfoeuille (2020), with Goodman-Bacon (2021) weight decompositions and Rambachan and Roth (2023) HonestDiD sensitivity bounds
   - Panel Event-Study LP (Acemoglu et al. 2019), Local Projection DiD (LP-DiD; Dube et al. 2025), and Sharp and Fuzzy Regression Discontinuity Designs (RDD)
 - **Generalized and Simulated Method of Moments (GMM and SMM)**
-  - One-step, two-step, and iterated GMM (Hansen 1982) and SMM with Newey and West (1987) HAC optimal weighting, Windmeijer finite-sample variance correction, and Hansen J-tests
+  - One-step, two-step, iterated, and continuously updated (CUE) GMM (Hansen 1982) and SMM with Newey and West (1987) HAC optimal weighting and Hansen J-tests (Windmeijer 2005 finite-sample variance correction is implemented for dynamic panel GMM and Panel VAR GMM)
 - **Nonparametric Estimation**
-  - Covariate-adjusted binscatter (Cattaneo et al. 2024), Sheather and Jones (1991) plug-in and Silverman kernel density estimation, Nadaraya–Watson and Fan and Gijbels (1996) local-polynomial regression, Cleveland (1979) LOWESS, and B-spline and natural-spline regression
+  - Covariate-adjusted binscatter (Cattaneo et al. 2024), Sheather and Jones (1991) plug-in and Silverman kernel density estimation, Nadaraya–Watson and Fan and Gijbels (1996) local-polynomial regression, Cleveland (1979) LOWESS, and B-spline regression
 
 ### Hypothesis Testing
 
@@ -582,7 +582,7 @@ Impulse Response Functions
   - Panel cointegration (Pedroni 1999, 2004; Kao 1999; Westerlund 2007; Fisher–Johansen), Dumitrescu and Hurlin (2012) heterogeneous causality, and Hausman, Breusch–Pagan LM, Pesaran CD, Wooldridge AR, and Modified Wald diagnostics
 - **Residual, Distributional, and Independence Diagnostics**
   - Serial correlation (Breusch–Godfrey, Ljung–Box, Box–Pierce, Durbin–Watson), heteroskedasticity (White, Breusch–Pagan, Glejser, Harvey, ARCH-LM), Ramsey RESET, and nested LR/LM tests
-  - Normality (Jarque–Bera, Mardia, Doornik–Hansen, Henze–Zirkler, Royston), EDF goodness-of-fit (KS, Lilliefors, CvM, Anderson–Darling, Watson), BDS nonlinear independence (Brock et al. 1996), two-sample tests, and Andrews (1991) / Newey and West (1994) / VARHAC long-run covariance
+  - Normality (Jarque–Bera, Mardia, Doornik–Hansen, Henze–Zirkler), EDF goodness-of-fit (KS, Lilliefors, CvM, Anderson–Darling, Watson), BDS nonlinear independence (Brock et al. 1996), two-sample tests, and Andrews (1991) / Newey and West (1994) / VARHAC long-run covariance
 
 ### Input-Output Economics
 
@@ -591,7 +591,7 @@ Impulse Response Functions
   - Additive two-polar and multiplicative Structural Decomposition Analysis (SDA), Dietzenbacher–Lahr hypothetical extraction, and RAS/GRAS biproportional matrix balancing
 - **Environmental Satellites and Multi-Regional Trade Accounting (MRIO)**
   - Environmental stressor satellite accounts, direct/total intensity matrices, and consumption-based emission footprints
-  - Multi-regional aggregation, Koopman, Wang, and Wei (2014) gross-export value-added decomposition, and official loaders for OECD ICIO, WIOD, Exiobase 3, Eora 26, and GLORIA
+  - Multi-regional aggregation, Koopman, Wang, and Wei (2014) gross-export value-added decomposition, official archive downloaders for OECD ICIO, WIOD, EXIOBASE 3, and GLORIA, and built-in table parsers for OECD ICIO and WIOD (plus generic CSV/ZIP/XLSX parsing)
 - **Nonlinear Production Networks**
   - Multi-factor nested-CES general-equilibrium production networks, Domar weights, Hulten's theorem, second-order nonlinear TFP shock propagation, and distorting wedge and misallocation decompositions (Baqaee and Farhi 2019)
 

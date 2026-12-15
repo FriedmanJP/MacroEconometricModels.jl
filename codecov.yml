@@ -3,21 +3,14 @@ coverage:
   round: down
   range: "70...100"
 
-  # Ubuntu stable runs full coverage across all 4 balanced pillar shards
-  # (structural-ra, structural-ha, multivariate, econometrics) and uploads
-  # lcov.info only (disable_search: true, #995, #1022). Carryforward prevents
-  # a cancelled cell from dropping overall coverage. Target: 95%.
+  # Coverage across all 4 balanced pillar shards (structural-ra, structural-ha,
+  # multivariate, econometrics) is uploaded externally as lcov.info per pillar
+  # flag on tagged releases (CI.yml runs coverage: false for speed).
+  # PR status checks and bot comments are disabled; Codecov tracks release badge
+  # & dashboard coverage only.
   status:
-    project:
-      default:
-        target: 95%
-        threshold: 1%
-        informational: true
-    patch:
-      default:
-        target: auto
-        threshold: 1%
-        informational: true
+    project: false
+    patch: false
 
 flag_management:
   default_rules:
@@ -32,7 +25,4 @@ flag_management:
     - name: econometrics
       carryforward: true
 
-comment:
-  layout: "reach,diff,flags,tree"
-  behavior: default
-  require_changes: true
+comment: false

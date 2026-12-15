@@ -90,10 +90,27 @@ using Test, MacroEconometricModels, Random, StatsAPI
         @test result1.lags == 1
     end
 
-    @testset "BIC lag selection" begin
+    @testset "BIC & HQIC lag selection + M-02 scale invariance" begin
         result = test_lm_unitroot(y_stat; breaks=0, lags=:bic)
         @test result isa LMUnitRootResult
         @test result.lags >= 0
+
+        result_hq = test_lm_unitroot(y_stat; breaks=0, lags=:hqic)
+        @test result_hq isa LMUnitRootResult && result_hq.lags >= 0
+
+        # Pillar 2: strict scale invariance across 0, 1, 2 breaks & IC lag selection
+        for (br, lopt) in ((0, :aic), (0, :hqic), (1, :aic), (1, :bic))
+            y_src = br == 0 ? y_stat : y_break[1:120]
+            r_lo = test_lm_unitroot(0.01 .* y_src; breaks=br, lags=lopt)
+            r_hi = test_lm_unitroot(100.0 .* y_src; breaks=br, lags=lopt)
+            @test r_lo.lags == r_hi.lags
+            @test r_lo.break_dates == r_hi.break_dates
+            @test r_lo.statistic ≈ r_hi.statistic atol=1e-8
+        end
+
+        # M-05: short-sample boundary break safety (drops all-zero trimmed pulse columns cleanly)
+        r_edge = test_lm_unitroot(randn(Random.Xoshiro(77895), 55); breaks=1, trend=:both, lags=:aic, max_lags=8)
+        @test r_edge isa LMUnitRootResult && isfinite(r_edge.statistic)
     end
 
     @testset "StatsAPI interface" begin
@@ -112,7 +129,13 @@ using Test, MacroEconometricModels, Random, StatsAPI
         @test_throws ArgumentError test_lm_unitroot(randn(rng, 10); breaks=0)
         @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=3)
         @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=0, trend=:trend)
+        @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=0, lags=:bogus)
+        @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=0, lags=-1)
+        @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=1, trim=0.5)
+        @test_throws ArgumentError test_lm_unitroot(y_stat; breaks=0, max_lags=-1)
         @test_throws DataValidationError test_lm_unitroot(ones(100))
+        y_nan = copy(y_stat); y_nan[5] = NaN
+        @test_throws DataValidationError test_lm_unitroot(y_nan)
     end
 
     # Issue #577: the shipped tables were computed for other statistics, leaving

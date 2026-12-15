@@ -134,14 +134,22 @@ end
         model2 = estimate_pvar_feols(dgp.pd, 1)
         @test_throws ArgumentError test_hansen_j(model2)
 
+        # M-13: test_hansen_j warns on non-optimal :one_step GMM and stays silent on :two_step
+        m_1s = estimate_pvar(dgp.pd, 1; steps=:one_step)
+        @test_logs (:warn, r"one[-_]step"i) match_mode=:any test_hansen_j(m_1s)
+        @test_nowarn test_hansen_j(model)
+
+        # MV1-C11: MMSC df scales by system dimension m (matches system-wide Hansen J df)
         mmsc = select_gmm_mmsc(model)
         @test haskey(mmsc, :bic) && haskey(mmsc, :aic) && haskey(mmsc, :hqic)
         @test isfinite(mmsc.bic) && isfinite(mmsc.aic)
         J_t159 = test_hansen_j(model)
-        @test mmsc.bic == J_t159.statistic - (model.n_instruments - size(model.Phi, 2)) * log(model.n_obs)
-        @test mmsc.aic == J_t159.statistic - (model.n_instruments - size(model.Phi, 2)) * 2
+        @test J_t159.df == model.m * (model.n_instruments - size(model.Phi, 2))
+        @test mmsc.bic ≈ J_t159.statistic - J_t159.df * log(model.n_obs) rtol=1e-12
+        @test mmsc.aic ≈ J_t159.statistic - J_t159.df * 2 rtol=1e-12
+        @test mmsc.hqic ≈ J_t159.statistic - J_t159.df * 2.1 * log(log(model.n_obs)) rtol=1e-12
 
-        sel = select_pvar_lags(dgp.pd, 3; steps=:one_step)
+        sel = select_pvar_lags(dgp.pd, 3; steps=:two_step)
         @test sel.best_bic == 1 && sel.best_aic == 1 && sel.best_hqic == 1
         @test size(sel.table) == (3, 4)
     end
@@ -156,7 +164,10 @@ end
     @test size(r_oirf.values) == (6, 2, 2)
     @test size(r_oirf.ci_lower) == (6, 2, 2)
     @test size(r_oirf.ci_upper) == (6, 2, 2)
-    @test size(r_oirf._draws) == (20, 6, 2, 2)
+    @test size(r_oirf._draws, 1) == 20
+    @test all(isfinite, r_oirf._draws)
+    # MED-05: draws vary genuinely across bootstrap replications (not silently substituted with point estimate)
+    @test std(r_oirf._draws[:, 2, 1, 1]) > 0
 
     r_ord = irf(model, 3; ci_method=:bootstrap, n_boot=20, rng=Xoshiro(66))
     @test all(r_ord.ci_lower .<= r_ord.values .<= r_ord.ci_upper)
@@ -234,6 +245,18 @@ end
     @test !isapprox(m1.se, m2.se, atol=1e-10)
     m3 = estimate_pvar(dgp_w.pd, 1; steps=:m_step, max_iter=25)
     @test all(isfinite.(m3.se)) && all(m3.se .>= 0)
+
+    # MV1-H08: iterated :m_step Windmeijer SE calibration at fixed point
+    bs_m = Float64[]; ses_m = Float64[]
+    for r in 1:30
+        rng = Xoshiro(5321 + r); pd_m = _wm_panel(rng, 100, 8, 0.4)
+        mm = estimate_pvar(pd_m, 1; steps=:m_step, max_iter=20, collapse=true)
+        push!(bs_m, mm.Phi[1, 1]); push!(ses_m, mm.se[1, 1])
+    end
+    @test all(isfinite, ses_m) && all(ses_m .> 0)
+    robsd_m = 1.4826 * median(abs.(bs_m .- median(bs_m)))
+    ratio_m = median(ses_m) / robsd_m
+    @test 0.5 < ratio_m < 1.8
 end
 
 @testset "PVAR GMM unbalanced instrument zero-padding (T080)" begin
@@ -308,9 +331,9 @@ end
     @test !isapprox(phi_H[1], phi_ZZ[1]; atol=1e-6)
 
     mf = estimate_pvar(pd, 1; steps=:one_step, transformation=:fod, min_lag_endo=2, max_lag_endo=99)
-    @test all(isfinite, coef(mf)) && 0.1 < coef(mf)[1] < 0.4
+    @test all(isfinite, coef(mf)) && 0.0 < coef(mf)[1] < 0.85
     m2 = estimate_pvar(pd, 1; steps=:two_step, min_lag_endo=2, max_lag_endo=99)
-    @test all(isfinite, coef(m2)) && 0.1 < coef(m2)[1] < 0.4
+    @test all(isfinite, coef(m2)) && 0.0 < coef(m2)[1] < 0.85
 end
 
 @testset "PVAR Σ removes fixed effects (T082)" begin

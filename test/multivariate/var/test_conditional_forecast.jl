@@ -283,4 +283,60 @@ end
     @test ph isa PlotOutput
 end
 
+@testset "MV1-H15: SVD solver, Q orthogonality, conflicting hard constraints & BVAR weights" begin
+    Y = _cf_fixture(; T_obs=180, seed=11095)
+    m = estimate_var(Y, 1)
+    post = estimate_bvar(Y, 1; n_draws=60, rng=Random.Xoshiro(11096))
+
+    # 1) Non-orthogonal Q throws ArgumentError on both VARModel and BVARPosterior
+    bad_Q = 2.0 * Matrix{Float64}(I, 2, 2)
+    @test_throws ArgumentError conditional_forecast(m, [forecast_condition(1, 1, 2.0)], 4; Q=bad_Q)
+    @test_throws ArgumentError conditional_forecast(post, [forecast_condition(1, 1, 2.0)], 4; Q=bad_Q)
+
+    # 2) Direct conflicting hard constraints on the same (var, h) throw ArgumentError (never average to 7.5!)
+    conflict = [forecast_condition(1, 1, 5.0), forecast_condition(1, 1, 10.0)]
+    @test_throws ArgumentError conditional_forecast(m, conflict, 4; n_sim=50, rng=Random.Xoshiro(11097))
+    @test_throws ArgumentError conditional_forecast(post, conflict, 4; rng=Random.Xoshiro(11097))
+
+    # Identical duplicate hard constraints deduplicate cleanly and hit the exact target
+    dup_ok = [forecast_condition(1, 1, 2.0), forecast_condition(1, 1, 2.0)]
+    cf_dup = conditional_forecast(m, dup_ok, 4; n_sim=50, rng=Random.Xoshiro(11098))
+    @test cf_dup.forecast[1, 1] ≈ 2.0 atol = 1e-10
+
+    # 3) Mixed hard + soft conditions hit hard exactly while preserving soft uncertainty
+    mixed = [forecast_condition(1, 1, 2.0; sd=0.0), forecast_condition(1, 2, 1.5; sd=0.5)]
+    cf_mix = conditional_forecast(m, mixed, 4; n_sim=200, rng=Random.Xoshiro(11099))
+    @test cf_mix.forecast[1, 1] ≈ 2.0 atol = 1e-10
+    @test cf_mix.ci_upper[1, 1] - cf_mix.ci_lower[1, 1] < 1e-6
+    @test cf_mix.ci_upper[2, 1] - cf_mix.ci_lower[2, 1] > 0.1
+
+    # 4) SVD handles fully determined hard system (m == n * h) cleanly without singular RR' issues
+    full_hard = [forecast_condition(v, k, 1.0) for k in 1:2 for v in 1:2]
+    cf_full = conditional_forecast(m, full_hard, 2; n_sim=50, rng=Random.Xoshiro(11100))
+    @test cf_full.forecast ≈ ones(2, 2) atol = 1e-10
+    @test maximum(abs, cf_full.ci_upper .- cf_full.ci_lower) < 1e-8
+
+    # 5) BVAR Waggoner-Zha posterior likelihood weighting upweights parameter draws consistent with conditions
+    # Construct a synthetic bimodal 2-regime BVARPosterior (regime A: intercept 0; regime B: intercept +5)
+    n_d = 40
+    B_bim = zeros(n_d, 3, 2)
+    S_bim = zeros(n_d, 2, 2)
+    for s in 1:n_d
+        B_bim[s, 1, :] = s <= 20 ? [0.0, 0.0] : [5.0, 5.0]
+        B_bim[s, 2, 1] = 0.5
+        B_bim[s, 3, 2] = 0.5
+        S_bim[s, :, :] = 0.25 * Matrix{Float64}(I, 2, 2)
+    end
+    Y_zero = zeros(20, 2)
+    post_bim = BVARPosterior{Float64}(B_bim, S_bim, n_d, 1, 2, Y_zero, :diffuse, :direct, ["y1", "y2"])
+    # Conditioning y1(h=1) = 5.0 strongly favors regime B (uncond = 5.0) over regime A (uncond = 0.0)
+    cf_bim = conditional_forecast(post_bim, [forecast_condition(1, 1, 5.0)], 3;
+                                  rng=Random.Xoshiro(11101))
+    @test cf_bim.forecast[1, 1] ≈ 5.0 atol = 1e-9
+    # Unweighted average of regime A (y2=0) and regime B (y2=5) would be 2.5;
+    # Waggoner-Zha likelihood weighting selects regime B so y2(h=1) ≈ 5.0!
+    @test cf_bim.forecast[1, 2] > 4.5
+    @test cf_bim.unconditional[1, 2] ≈ 2.5 atol = 0.2
+end
+
 end  # @testset "Conditional Forecast (Waggoner-Zha)"

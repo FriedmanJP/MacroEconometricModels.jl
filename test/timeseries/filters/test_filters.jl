@@ -5,6 +5,7 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 using Test
+using MacroEconometricModels
 using Random
 using Statistics
 using LinearAlgebra
@@ -600,6 +601,69 @@ using SparseArrays
         # Default method should still work
         result_default = filter_beveridge_nelson(y; p=1, q=0)
         @test result_default isa BeveridgeNelsonFilterResult
+    end
+
+    # =========================================================================
+    # Wave 2 Econometric Rigor: Boosted HP, Hamilton QR/Rank, Data Wrappers
+    # =========================================================================
+    @testset "Wave 2 Rigor: TS1-H1, H12, M9 & L1" begin
+        @testset "TS1-H1: Boosted HP :adf stops at iteration 1 on stationary series" begin
+            rng = Xoshiro(20320)
+            y_stat = randn(rng, 200)
+            r_adf = filter_boosted_hp(y_stat; stopping=:adf, alpha=0.05)
+            @test r_adf.iterations == 1
+            @test length(r_adf.adf_pvalues) == 1
+            @test r_adf.adf_pvalues[1] < 0.05
+            # Must match standard 1-pass HP filter to machine precision
+            r_hp = filter_hp(y_stat)
+            @test r_adf.trend ≈ r_hp.trend atol=1e-10
+            @test r_adf.cycle ≈ r_hp.cycle atol=1e-10
+        end
+
+        @testset "TS1-M9 & L1: Hamilton full-rank guard, pivoted QR accuracy & NaN validation" begin
+            rng = Xoshiro(20321)
+            # n_eff = T - h - p + 1 must be ≥ p + 1 (i.e., T ≥ h + 2p = 16 for h=8, p=4)
+            @test_throws ArgumentError filter_hamilton(randn(rng, 15); h=8, p=4)
+            r_min = filter_hamilton(randn(rng, 16); h=8, p=4)
+            @test length(r_min.cycle) == 5
+
+            # Large-level trending series (tests pivoted QR conditioning vs normal equations)
+            t_vec = collect(1.0:200.0)
+            y_big = 1e6 .+ 10.0 .* t_vec .+ 0.5 .* randn(rng, 200)
+            r_big = filter_hamilton(y_big; h=8, p=4)
+            @test all(isfinite, r_big.beta)
+            @test r_big.trend .+ r_big.cycle ≈ y_big[r_big.valid_range] atol=1e-7
+
+            # NaN input rejected by filter_hamilton and filter_beveridge_nelson
+            y_nan = randn(rng, 100); y_nan[25] = NaN
+            @test_throws DataValidationError filter_hamilton(y_nan)
+            @test_throws DataValidationError filter_beveridge_nelson(y_nan; p=1, q=0)
+        end
+
+        @testset "TS1-H12 & L7: apply_filter(::TimeSeriesData, :bandpass / :x13)" begin
+            rng = Xoshiro(20322)
+            n = 80
+            t_grid = collect(1:n)
+            y1 = 100.0 .+ 5.0 .* sin.(2π .* t_grid ./ 4) .+ 0.5 .* randn(rng, n)
+            y2 = 50.0 .+ 3.0 .* cos.(2π .* t_grid ./ 8) .+ 0.5 .* randn(rng, n)
+            ts = TimeSeriesData(hcat(y1, y2); varnames=["y1", "y2"])
+
+            # :bandpass with default kwargs and explicit f_low/f_high (previously MethodError!)
+            ts_bp_def = apply_filter(ts, :bandpass)
+            @test ts_bp_def isa TimeSeriesData
+            @test size(ts_bp_def.data) == (n, 2)
+            @test all(isfinite, ts_bp_def.data)
+            ts_bp_kw = apply_filter(ts, :bandpass; f_low=2π/32, f_high=2π/6, component=:cycle)
+            @test ts_bp_kw.data[:, 1] ≈ cycle(filter_bandpass(y1, 2π/32, 2π/6)) atol=1e-10
+            ts_bp_tr = apply_filter(ts, :bandpass; f_low=2π/32, f_high=2π/6, component=:trend)
+            @test ts_bp_tr.data[:, 1] .+ ts_bp_kw.data[:, 1] ≈ y1 atol=1e-10
+
+            # :x13 with :adjusted and :seasonal components (TS1-L7)
+            ts_x13_adj = apply_filter(ts, :x13; component=:adjusted, frequency=4, method=:x11, transform=:none)
+            ts_x13_sea = apply_filter(ts, :x13; component=:seasonal, frequency=4, method=:x11, transform=:none)
+            @test size(ts_x13_adj.data) == (n, 2) && size(ts_x13_sea.data) == (n, 2)
+            @test ts_x13_adj.data[:, 1] .+ ts_x13_sea.data[:, 1] ≈ y1 atol=1e-8
+        end
     end
 
 end

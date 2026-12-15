@@ -54,6 +54,54 @@ function _wild_weights(rng::AbstractRNG, m::Int, dist::Symbol, ::Type{T}) where 
 end
 
 """
+    _mbb_position_shifts(U::AbstractMatrix{T}, ell::Int) -> Matrix{T}
+    _mbb_position_shifts(z::AbstractVector{T}, ell::Int) -> Vector{T}
+
+Brüggemann, Jentsch & Trenkler (2016, §3) position-wise centering adjustments for
+the moving-block bootstrap with block length `ell`. For within-block position
+`r ∈ 1:ell`, a uniform draw over block starts `1:(T_eff - ell + 1)` has bootstrap
+expectation `pos_mean[r] = mean(U[r:(r + last_start - 1), :])`. Subtracting
+`shift[r] = pos_mean[r] - mean(U)` ensures `E*[x*_t] == mean(U)` exactly at every
+position `t` (eliminating the `O(ell/T)` endpoint under-sampling bias; reduces to
+`pos_mean[r]` when `mean(U) == 0` and to zero when `ell == 1`).
+"""
+@inline function _finite_mean(v::AbstractVector{T}) where {T<:AbstractFloat}
+    s = zero(T)
+    c = 0
+    @inbounds for x in v
+        if isfinite(x)
+            s += x
+            c += 1
+        end
+    end
+    return c > 0 ? s / T(c) : zero(T)
+end
+
+function _mbb_position_shifts(U::AbstractMatrix{T}, ell::Int) where {T<:AbstractFloat}
+    T_eff, k = size(U)
+    last_start = T_eff - ell + 1
+    shifts = Matrix{T}(undef, ell, k)
+    @inbounds for j in 1:k
+        cm = _finite_mean(@view U[:, j])
+        for r in 1:ell
+            shifts[r, j] = _finite_mean(@view U[r:(r + last_start - 1), j]) - cm
+        end
+    end
+    return shifts
+end
+
+function _mbb_position_shifts(z::AbstractVector{T}, ell::Int) where {T<:AbstractFloat}
+    T_eff = length(z)
+    last_start = T_eff - ell + 1
+    zm = _finite_mean(z)
+    shifts = Vector{T}(undef, ell)
+    @inbounds for r in 1:ell
+        shifts[r] = _finite_mean(@view z[r:(r + last_start - 1)]) - zm
+    end
+    return shifts
+end
+
+"""
     _resample_residuals(U, scheme, rng; block_length=0, wild_dist=:rademacher) → Matrix
 
 Draw a bootstrap residual sample from the `T_eff × n` residual matrix `U`.
@@ -64,15 +112,18 @@ Draw a bootstrap residual sample from the `T_eff × n` residual matrix `U`.
   multiplier, the contemporaneous cross-equation covariance is preserved exactly while the
   conditional variance is randomised — that is what makes it robust to conditional
   heteroskedasticity of unknown form (Gonçalves & Kilian 2004).
-- `:block` — moving-block: concatenate `⌈T_eff/ℓ⌉` contiguous blocks of length `ℓ` drawn
-  uniformly at random, then truncate to `T_eff` rows. Contiguity retains serial dependence
-  within a block, which i.i.d. resampling destroys.
+- `:block` — moving-block with Brüggemann–Jentsch–Trenkler (2016) position-wise centering:
+  concatenate `⌈T_eff/ℓ⌉` contiguous blocks of length `ℓ` drawn uniformly at random, apply
+  position-wise mean centering so `E*[U*_t] == mean(U)` at every index, then truncate to
+  `T_eff` rows. Contiguity retains serial dependence within a block while removing the
+  `O(ℓ/T)` endpoint bias.
 
 Every scheme returns exactly `T_eff` rows, so the caller's downstream code is unchanged.
 """
 function _resample_residuals(U::AbstractMatrix{T}, scheme::Symbol, rng::AbstractRNG;
                              block_length::Int=0,
                              wild_dist::Symbol=:rademacher) where {T<:AbstractFloat}
+    block_length < 0 && throw(ArgumentError("block_length must be non-negative; got $block_length"))
     T_eff = size(U, 1)
     T_eff == 0 && return copy(U)
     if scheme === :iid
@@ -83,10 +134,15 @@ function _resample_residuals(U::AbstractMatrix{T}, scheme::Symbol, rng::Abstract
         ell = block_length > 0 ? min(block_length, T_eff) : _default_block_length(T_eff)
         n_blocks = cld(T_eff, ell)
         last_start = T_eff - ell + 1
-        out = Matrix{T}(undef, n_blocks * ell, size(U, 2))
+        shifts = _mbb_position_shifts(U, ell)
+        k = size(U, 2)
+        out = Matrix{T}(undef, n_blocks * ell, k)
         @inbounds for b in 1:n_blocks
             s = rand(rng, 1:last_start)
-            out[((b-1)*ell+1):(b*ell), :] = U[s:(s+ell-1), :]
+            base = (b - 1) * ell
+            for j in 1:k, r in 1:ell
+                out[base + r, j] = U[s + r - 1, j] - shifts[r, j]
+            end
         end
         return out[1:T_eff, :]
     end
@@ -97,6 +153,7 @@ end
 function _resample_residuals_with_z(U::AbstractMatrix{T}, z::AbstractVector,
     scheme::Symbol, rng::AbstractRNG; block_length::Int=0,
     wild_dist::Symbol=:rademacher) where {T<:AbstractFloat}
+    block_length < 0 && throw(ArgumentError("block_length must be non-negative; got $block_length"))
     T_eff = size(U, 1)
     length(z) == T_eff || throw(ArgumentError(
         "instrument length $(length(z)) must match residual sample $T_eff"))
@@ -112,13 +169,20 @@ function _resample_residuals_with_z(U::AbstractMatrix{T}, z::AbstractVector,
         ell = block_length > 0 ? min(block_length, T_eff) : _default_block_length(T_eff)
         n_blocks = cld(T_eff, ell)
         last_start = T_eff - ell + 1
-        outU = Matrix{T}(undef, n_blocks * ell, size(U, 2))
+        shiftsU = _mbb_position_shifts(U, ell)
+        shiftsz = _mbb_position_shifts(zT, ell)
+        k = size(U, 2)
+        outU = Matrix{T}(undef, n_blocks * ell, k)
         outz = Vector{T}(undef, n_blocks * ell)
         @inbounds for b in 1:n_blocks
             s = rand(rng, 1:last_start)
-            sl = s:(s + ell - 1)
-            outU[((b - 1) * ell + 1):(b * ell), :] = U[sl, :]
-            outz[((b - 1) * ell + 1):(b * ell)] = zT[sl]
+            base = (b - 1) * ell
+            for r in 1:ell
+                outz[base + r] = zT[s + r - 1] - shiftsz[r]
+            end
+            for j in 1:k, r in 1:ell
+                outU[base + r, j] = U[s + r - 1, j] - shiftsU[r, j]
+            end
         end
         return outU[1:T_eff, :], outz[1:T_eff]
     end

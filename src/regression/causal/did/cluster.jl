@@ -61,31 +61,60 @@ function _cluster_vcov(X::Matrix{T}, resid::Vector{T},
     end
 
     # Small-sample correction: G/(G-1) * (N-1)/(N-K-n_absorbed)
-    correction = T(G) / T(G - 1) * T(N - 1) / T(max(N - K - n_absorbed, 1))
+    # Guard G == 1 so single-cluster inputs do not divide by zero.
+    g_fac = G > 1 ? T(G) / T(G - 1) : one(T)
+    correction = g_fac * T(max(N - 1, 1)) / T(max(N - K - n_absorbed, 1))
 
     Matrix{T}(XtX_inv * (correction .* meat) * XtX_inv)
 end
 
 """
     _twoway_cluster_vcov(X::Matrix{T}, resid::Vector{T},
-                         unit_ids::Vector{Int}, time_ids::Vector{Int}) where {T}
+                         unit_ids::Vector{Int}, time_ids::Vector{Int};
+                         n_absorbed::Int=0,
+                         n_absorbed_unit::Int=0,
+                         n_absorbed_time::Int=0) where {T}
 
 Two-way cluster-robust VCV via Cameron-Gelbach-Miller (2011).
 
 V_twoway = V_unit + V_time - V_het
 
 where V_het is the heteroskedasticity-robust (HC1) estimator.
+
+When `n_absorbed_unit` and/or `n_absorbed_time` are supplied (counts of fixed-effect
+levels absorbed by a within-transformation), each component receives only the absorbed
+FE degrees of freedom not nested in its clustering dimension (reghdfe convention):
+- Two-way FE (`n_absorbed_unit > 0 && n_absorbed_time > 0`, rank `U + P - 1`):
+  `V_unit` uses `P - 1`, `V_time` uses `U - 1`, `V_het` uses `U + P - 1`.
+- One-way FE: non-nested dimension count for clustered components and full count for `V_het`.
 """
 function _twoway_cluster_vcov(X::Matrix{T}, resid::Vector{T},
                               unit_ids::Vector{Int},
-                              time_ids::Vector{Int}) where {T<:AbstractFloat}
-    V_unit = _cluster_vcov(X, resid, unit_ids)
-    V_time = _cluster_vcov(X, resid, time_ids)
+                              time_ids::Vector{Int};
+                              n_absorbed::Int=0,
+                              n_absorbed_unit::Int=0,
+                              n_absorbed_time::Int=0) where {T<:AbstractFloat}
+    if n_absorbed_unit > 0 && n_absorbed_time > 0
+        abs_unit = max(n_absorbed_time - 1, 0)
+        abs_time = max(n_absorbed_unit - 1, 0)
+        abs_het = max(n_absorbed_unit + n_absorbed_time - 1, 0)
+    elseif n_absorbed_unit > 0 || n_absorbed_time > 0
+        abs_unit = n_absorbed_time
+        abs_time = n_absorbed_unit
+        abs_het = n_absorbed_unit + n_absorbed_time
+    else
+        abs_unit = n_absorbed
+        abs_time = n_absorbed
+        abs_het = n_absorbed
+    end
+
+    V_unit = _cluster_vcov(X, resid, unit_ids; n_absorbed=abs_unit)
+    V_time = _cluster_vcov(X, resid, time_ids; n_absorbed=abs_time)
 
     # HC1 (observation-level "clustering")
-    N, K = size(X)
+    N, _ = size(X)
     obs_ids = collect(1:N)
-    V_het = _cluster_vcov(X, resid, obs_ids)
+    V_het = _cluster_vcov(X, resid, obs_ids; n_absorbed=abs_het)
 
     V_twoway = V_unit .+ V_time .- V_het
 
@@ -102,18 +131,40 @@ end
 
 """
     _did_vcov(X::Matrix{T}, resid::Vector{T}, unit_ids::Vector{Int},
-              time_ids::Vector{Int}, cluster::Symbol) where {T}
+              time_ids::Vector{Int}, cluster::Symbol;
+              n_absorbed::Int=0, n_absorbed_unit::Int=0,
+              n_absorbed_time::Int=0) where {T}
 
-Dispatch to appropriate clustering method.
+Dispatch to appropriate clustering method with absorbed-FE degrees-of-freedom adjustment.
 """
 function _did_vcov(X::Matrix{T}, resid::Vector{T}, unit_ids::Vector{Int},
-                   time_ids::Vector{Int}, cluster::Symbol) where {T<:AbstractFloat}
+                   time_ids::Vector{Int}, cluster::Symbol;
+                   n_absorbed::Int=0,
+                   n_absorbed_unit::Int=0,
+                   n_absorbed_time::Int=0) where {T<:AbstractFloat}
     if cluster == :unit
-        _cluster_vcov(X, resid, unit_ids)
+        na = if n_absorbed_unit > 0 && n_absorbed_time > 0
+            max(n_absorbed_time - 1, 0)
+        elseif n_absorbed_time > 0
+            n_absorbed_time
+        else
+            n_absorbed
+        end
+        _cluster_vcov(X, resid, unit_ids; n_absorbed=na)
     elseif cluster == :time
-        _cluster_vcov(X, resid, time_ids)
+        na = if n_absorbed_unit > 0 && n_absorbed_time > 0
+            max(n_absorbed_unit - 1, 0)
+        elseif n_absorbed_unit > 0
+            n_absorbed_unit
+        else
+            n_absorbed
+        end
+        _cluster_vcov(X, resid, time_ids; n_absorbed=na)
     elseif cluster == :twoway
-        _twoway_cluster_vcov(X, resid, unit_ids, time_ids)
+        _twoway_cluster_vcov(X, resid, unit_ids, time_ids;
+                             n_absorbed=n_absorbed,
+                             n_absorbed_unit=n_absorbed_unit,
+                             n_absorbed_time=n_absorbed_time)
     else
         throw(ArgumentError("cluster must be :unit, :time, or :twoway, got :$cluster"))
     end

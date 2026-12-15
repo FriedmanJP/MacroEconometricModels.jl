@@ -21,11 +21,49 @@ function _x13_forecast(model::_X13ARIMAModel, y::Vector{Float64}, h::Int)
         for i in 1:spec.P; sp[i * s + 1] = -model.sar[i]; end; sp
     else [1.0] end
     full_ar = _x13_poly_multiply(_x13_poly_multiply(ar_poly, sar_poly), diff_poly)
-    order = length(full_ar) - 1; n = length(y)
+
+    # Box-Jenkins minus convention matching `_x13_armafl!`: θ(B) = 1 - Σ θ_j B^j
+    ma_poly = zeros(spec.q + 1); ma_poly[1] = 1.0
+    for i in 1:spec.q; ma_poly[i + 1] = -model.ma[i]; end
+    sma_poly = if spec.Q > 0
+        smp = zeros(spec.Q * s + 1); smp[1] = 1.0
+        for i in 1:spec.Q; smp[i * s + 1] = -model.sma[i]; end; smp
+    else [1.0] end
+    full_ma = _x13_poly_multiply(ma_poly, sma_poly)
+
+    ar_order = length(full_ar) - 1
+    ma_order = length(full_ma) - 1
+    n = length(y)
+
+    # Reconstruct in-sample innovations a_1..a_n via inverse MA recursion on u_t = Φ*(B) y_t
+    a = zeros(n)
+    if ma_order > 0 && _x13_check_roots(model.ma, :ma) && _x13_check_roots(model.sma, :sma)
+        @inbounds for t in (ar_order + 1):n
+            u = y[t]
+            for k in 1:ar_order
+                u += full_ar[k + 1] * y[t - k]
+            end
+            for j in 1:min(ma_order, t - ar_order - 1)
+                u -= full_ma[j + 1] * a[t - j]
+            end
+            a[t] = isfinite(u) ? u : 0.0
+        end
+    end
+
+    # Multi-step forecast recursion: y_t = -Σ full_ar[k+1]*y_{t-k} + Σ full_ma[j+1]*a_{t-j}
+    # (with future innovations E[a_{n+k}] = 0 for k >= 1)
     yext = vcat(y, zeros(h))
-    for t in (n + 1):(n + h)
+    @inbounds for t in (n + 1):(n + h)
         val = 0.0
-        for k in 1:min(order, t - 1); val -= full_ar[k + 1] * yext[t - k]; end
+        for k in 1:min(ar_order, t - 1)
+            val -= full_ar[k + 1] * yext[t - k]
+        end
+        for j in 1:ma_order
+            idx = t - j
+            if 1 <= idx <= n
+                val += full_ma[j + 1] * a[idx]
+            end
+        end
         yext[t] = val
     end
     return yext[(n + 1):end]

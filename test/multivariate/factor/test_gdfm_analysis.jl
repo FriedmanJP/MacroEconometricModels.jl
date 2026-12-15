@@ -40,6 +40,28 @@ using Random
         X_dyn = dgp_dynamic_factors(rng; A=[0.8 0.0; 0.0 0.8], N=20, T=200, idio_sd=0.3).X
         fc_dyn = forecast(estimate_gdfm(X_dyn, 2), 12)
         @test isfinite(norm(fc_dyn.factors[1, :])) && isfinite(norm(fc_dyn.factors[end, :]))
+
+        # MV4-C3 & M4: method=:ar 100x scale equivariance (no σ² double-scaling or 1/√N shrinkage)
+        # and dynamic factor propagation in :one_sided / :spectral
+        let rng = Xoshiro(78903)
+            X1 = dgp_dynamic_factors(rng; A=[0.8 0.0; 0.0 0.7], N=25, T=250, idio_sd=0.3).X
+            X100 = 100.0 .* X1
+            m1 = estimate_gdfm(X1, 2; standardize=true)
+            m100 = estimate_gdfm(X100, 2; standardize=true)
+            fc1 = forecast(m1, 6; method=:ar, ci_method=:theoretical)
+            fc100 = forecast(m100, 6; method=:ar, ci_method=:theoretical)
+            @test fc100.observables ≈ 100.0 .* fc1.observables rtol=1e-6
+            @test fc100.observables_se ≈ 100.0 .* fc1.observables_se rtol=1e-6
+            # No 1/sqrt(N) attenuation on point forecasts vs one-sided FHLR
+            fc_os1 = forecast(m1, 6; method=:one_sided, ci_method=:theoretical)
+            @test norm(fc1.observables[1, :]) > 0.4 * norm(fc_os1.observables[1, :])
+            # MV4-M4: one-sided & spectral factor forecasts evolve dynamically across horizons
+            @test maximum(abs, fc_os1.factors[1, :] .- fc_os1.factors[end, :]) > 1e-3
+            # Bootstrap SEs also satisfy 100× equivariance
+            fcb1 = forecast(m1, 4; method=:ar, ci_method=:bootstrap, n_boot=30, rng=Xoshiro(11))
+            fcb100 = forecast(m100, 4; method=:ar, ci_method=:bootstrap, n_boot=30, rng=Xoshiro(11))
+            @test fcb100.observables_se ≈ 100.0 .* fcb1.observables_se rtol=1e-5
+        end
     end
 
     @testset "GDFM Forecast CI Methods & Validation" begin

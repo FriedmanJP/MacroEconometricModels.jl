@@ -12,6 +12,7 @@ using LinearAlgebra
 using Random
 using Statistics
 using Distributions
+using DataFrames
 
 
 const _M = MacroEconometricModels
@@ -284,6 +285,141 @@ end
     ys, Xs, Zs = _ar_sim(500; pi1=1.0, seed=3)
     ms = estimate_iv(ys, Xs, Zs; endogenous=[2], varnames=["const", "x"], cov_type=:ols)
     @test !occursin("Weak instruments", sprint(show, ms))
+end
+
+@testset "RL-H2: HC2/HC3 leverage distinction & invalid cov_type rejection" begin
+    y, X, Z = _ar_sim(120; pi1=0.8, seed=11036)
+    m = estimate_iv(y, X, Z; endogenous=[2], varnames=["const", "x"], cov_type=:hc0)
+    ar0 = test_anderson_rubin(m, 0.0; cov_type=:hc0)
+    ar2 = test_anderson_rubin(m, 0.0; cov_type=:hc2)
+    ar3 = test_anderson_rubin(m, 0.0; cov_type=:hc3)
+    # Leverage inflation in meat strictly decreases the Wald statistic: hc3 < hc2 < hc0
+    @test ar3.statistic < ar2.statistic < ar0.statistic
+    @test ar0.cov_type === :hc0 && ar2.cov_type === :hc2 && ar3.cov_type === :hc3
+
+    # Invalid cov_type throws ArgumentError in BOTH test_anderson_rubin and anderson_rubin_ci
+    @test_throws ArgumentError test_anderson_rubin(m, 1.0; cov_type=:hc4)
+    @test_throws ArgumentError anderson_rubin_ci(m; cov_type=:hc4)
+end
+
+@testset "RL-C4 / RP-C8: PanelIVModel exact panel transforms & default clustering" begin
+    rng = Random.Xoshiro(11043)
+    N_ent, T_per = 60, 8
+    n_tot = N_ent * T_per
+    ent = repeat(1:N_ent, inner=T_per)
+    per = repeat(1:T_per, outer=N_ent)
+
+    # Strong entity FE α_i correlated with instrument z_it (breaks naive untransformed AR!)
+    alpha_i = 4.0 .* randn(rng, N_ent)
+    w_it = randn(rng, n_tot)
+    z_it = Vector{Float64}(undef, n_tot)
+    x_it = Vector{Float64}(undef, n_tot)
+    y_it = Vector{Float64}(undef, n_tot)
+    beta_true = 2.0
+    for idx in 1:n_tot
+        ai = alpha_i[ent[idx]]
+        v = randn(rng)
+        u = 0.6 * v + sqrt(0.64) * randn(rng)
+        z = 0.8 * ai + randn(rng)
+        x = 0.9 * z + 0.3 * w_it[idx] + v
+        z_it[idx] = z
+        x_it[idx] = x
+        y_it[idx] = ai + 0.5 * w_it[idx] + beta_true * x + u
+    end
+    df_fe = DataFrame(id=ent, t=per, y=y_it, w=w_it, x=x_it, z=z_it)
+    pd_fe = xtset(df_fe, :id, :t)
+
+    # Naive cross-sectional IV on untransformed (y, X, Z) violently rejects true β=2
+    m_raw = estimate_iv(y_it, hcat(ones(n_tot), w_it, x_it), hcat(ones(n_tot), w_it, z_it);
+                        endogenous=[3])
+    @test test_anderson_rubin(m_raw, beta_true; cov_type=:cluster, clusters=ent).p_value < 1e-4
+
+    # 1. FE-IV with default cov_type=:cluster — works WITHOUT passing clusters explicitly!
+    pm_fe = estimate_panel_iv(pd_fe, :y, [:w], [:x], [:z]; model=:fe, cov_type=:cluster)
+    ar_true = test_anderson_rubin(pm_fe, beta_true)
+    ar_null = test_anderson_rubin(pm_fe, 0.0)
+    @test ar_true.cov_type === :cluster
+    @test ar_true.p_value > 0.05               # True β=2 NOT rejected after within-demeaning
+    @test ar_null.p_value < 0.001              # False β=0 strongly rejected
+    ci_fe = anderson_rubin_ci(pm_fe; conf_level=0.95)
+    @test ci_fe.estimate ≈ coef(pm_fe)[2] atol=1e-12
+    @test any(a <= beta_true <= b for (a, b) in ci_fe.intervals)
+
+    # Exact algebraic match against manual within-demeaned AR statistic (with df_absorb=N_ent)
+    y_dm = copy(y_it); w_dm = copy(w_it); x_dm = copy(x_it); z_dm = copy(z_it)
+    for g in 1:N_ent
+        idx = findall(==(g), ent)
+        y_dm[idx] .-= mean(y_dm[idx]); w_dm[idx] .-= mean(w_dm[idx])
+        x_dm[idx] .-= mean(x_dm[idx]); z_dm[idx] .-= mean(z_dm[idx])
+    end
+    z_dm_perp = z_dm .- w_dm .* (dot(w_dm, z_dm) / dot(w_dm, w_dm))
+    zb_dm = reshape(z_dm_perp ./ norm(z_dm_perp), :, 1)
+    f_fe_ref, df2_fe_ref, _ = _M._ar_stat(
+        y_dm, reshape(x_dm, :, 1), reshape(w_dm, :, 1), zb_dm,
+        [beta_true], :cluster, 2; clusters=ent, df_absorb=N_ent)
+    @test ar_true.statistic ≈ f_fe_ref atol=1e-12
+    @test ar_true.df2 == df2_fe_ref
+
+    # 2. FD-IV
+    pm_fd = estimate_panel_iv(pd_fe, :y, [:w], [:x], [:z]; model=:fd, cov_type=:cluster)
+    ar_fd_t = test_anderson_rubin(pm_fd, beta_true)
+    ar_fd_0 = test_anderson_rubin(pm_fd, 0.0)
+    @test ar_fd_t.cov_type === :cluster
+    @test ar_fd_t.p_value > 0.05
+    @test ar_fd_0.p_value < 0.001
+    ci_fd = anderson_rubin_ci(pm_fd; conf_level=0.95)
+    @test ci_fd.estimate ≈ coef(pm_fd)[2] atol=1e-12
+    @test any(a <= beta_true <= b for (a, b) in ci_fd.intervals)
+
+    # Exact algebraic match against cross-sectional IV on the first-differenced design
+    d_cl = repeat(1:N_ent, inner=T_per - 1)
+    n_fd = length(pm_fd.y)
+    m_fd_cs = estimate_iv(pm_fd.y, hcat(ones(n_fd), pm_fd.X), hcat(ones(n_fd), pm_fd.Z);
+                          endogenous=[3])
+    ar_fd_cs = test_anderson_rubin(m_fd_cs, beta_true; cov_type=:cluster, clusters=d_cl)
+    @test ar_fd_t.statistic ≈ ar_fd_cs.statistic atol=1e-12
+    @test ar_fd_t.p_value ≈ ar_fd_cs.p_value atol=1e-12
+
+    # 3. RE-IV (uncorrelated random effect) + twoway covariance support
+    z_re = randn(rng, n_tot)
+    v_re = randn(rng, n_tot)
+    u_re = 0.5 .* v_re .+ randn(rng, n_tot)
+    x_re = 0.9 .* z_re .+ 0.3 .* w_it .+ v_re
+    y_re = [1.0 + 0.7 * alpha_i[ent[i]] + 0.5 * w_it[i] + beta_true * x_re[i] + u_re[i] for i in 1:n_tot]
+    df_re = DataFrame(id=ent, t=per, y=y_re, w=w_it, x=x_re, z=z_re)
+    pd_re = xtset(df_re, :id, :t)
+    pm_re = estimate_panel_iv(pd_re, :y, [:w], [:x], [:z]; model=:re, cov_type=:cluster)
+    ar_re_t = test_anderson_rubin(pm_re, beta_true)
+    @test ar_re_t.cov_type === :cluster
+    @test ar_re_t.p_value > 0.05
+    @test test_anderson_rubin(pm_re, 0.0).p_value < 0.001
+    ci_re = anderson_rubin_ci(pm_re; conf_level=0.95)
+    @test ci_re.estimate ≈ coef(pm_re)[2] atol=1e-10
+    @test any(a <= beta_true <= b for (a, b) in ci_re.intervals)
+
+    # Exact algebraic match against cross-sectional IV on quasi-demeaned EC2SLS design
+    th_re = 1.0 - sqrt(pm_re.sigma_e^2 / (T_per * pm_re.sigma_u^2 + pm_re.sigma_e^2))
+    y_qd = copy(y_re); w_qd = copy(w_it); x_qd = copy(x_re); z_qd = copy(z_re)
+    w_bar = zeros(n_tot); z_bar = zeros(n_tot)
+    for g in 1:N_ent
+        idx = findall(==(g), ent)
+        ym_g = mean(y_re[idx]); wm_g = mean(w_it[idx]); xm_g = mean(x_re[idx]); zm_g = mean(z_re[idx])
+        y_qd[idx] .-= th_re * ym_g; w_qd[idx] .-= th_re * wm_g
+        x_qd[idx] .-= th_re * xm_g; z_qd[idx] .-= th_re * zm_g
+        w_bar[idx] .= wm_g; z_bar[idx] .= zm_g
+    end
+    m_re_cs = estimate_iv(y_qd, hcat(ones(n_tot), w_qd, x_qd),
+                          hcat(ones(n_tot), w_qd, z_qd, w_bar, z_bar);
+                          endogenous=[3])
+    ar_re_cs = test_anderson_rubin(m_re_cs, beta_true; cov_type=:cluster, clusters=ent)
+    @test ar_re_t.statistic ≈ ar_re_cs.statistic atol=1e-10
+    @test ar_re_t.p_value ≈ ar_re_cs.p_value atol=1e-10
+
+    # Two-way cluster cov_type works cleanly on PanelIVModel
+    pm_tw = estimate_panel_iv(pd_fe, :y, [:w], [:x], [:z]; model=:fe, cov_type=:twoway)
+    ar_tw = test_anderson_rubin(pm_tw, beta_true)
+    @test ar_tw.cov_type === :twoway
+    @test isfinite(ar_tw.statistic) && ar_tw.p_value > 0.05
 end
 
 end  # @testset "Anderson-Rubin weak-IV inference"

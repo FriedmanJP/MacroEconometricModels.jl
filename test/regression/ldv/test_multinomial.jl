@@ -486,6 +486,77 @@ using LinearAlgebra, Statistics, Random, Distributions
         @test_throws ArgumentError test_hausman_iia(m; omit_category=5)
     end
 
+    @testset "RL-H9: 3-category Hausman IIA, robust SUEST & IIA violation power" begin
+        rng = Xoshiro(11049)
+        n3 = 3000
+        beta3 = [0.2 -0.3; 0.9 -0.5; -0.4 0.7]
+        y3, X3 = generate_mlogit_data(rng, n3, beta3)
+        m3 = estimate_mlogit(y3, X3; varnames=["const", "x1", "x2"])
+
+        # 1. 3-category MNL works for ALL omitted categories (1, 2, 3) via binary logit restricted fit
+        for omit_c in (1, 2, 3)
+            ht3 = test_hausman_iia(m3; omit_category=omit_c)
+            @test ht3 isa HausmanIIAResult
+            @test ht3.df == 3
+            @test ht3.statistic >= 0.0 && isfinite(ht3.statistic)
+            @test 0.0 <= ht3.pvalue <= 1.0
+            @test ht3.omitted_category == m3.categories[omit_c]
+        end
+
+        # 2. Respects model cov_type (:hc1 and :cluster via PSD SUEST)
+        m3_hc1 = estimate_mlogit(y3, X3; cov_type=:hc1, varnames=["const", "x1", "x2"])
+        ht_hc1 = test_hausman_iia(m3_hc1; omit_category=3)
+        @test ht_hc1.statistic >= 0.0 && isfinite(ht_hc1.statistic)
+        @test 0.0 <= ht_hc1.pvalue <= 1.0
+
+        cl3 = repeat(1:30, inner=100)
+        m3_cl = estimate_mlogit(y3, X3; cov_type=:cluster, clusters=cl3, varnames=["const", "x1", "x2"])
+        @test_throws ArgumentError test_hausman_iia(m3_cl; omit_category=3)
+        ht_cl = test_hausman_iia(m3_cl; omit_category=3, clusters=cl3)
+        @test ht_cl.statistic >= 0.0 && isfinite(ht_cl.statistic)
+
+        # 3. IIA violation DGP (nested / correlated alternatives 2 & 3) -> test rejects IIA
+        rng = Xoshiro(11050)
+        nv = 4000
+        Xv = hcat(ones(nv), randn(rng, nv))
+        yv = Vector{Int}(undef, nv)
+        for i in 1:nv
+            x = Xv[i, 2]
+            # Nest {2, 3} shares strong common unobserved taste shock e_nest -> violates IIA!
+            e_nest = 2.5 * randn(rng)
+            u1 = 0.0 + randn(rng)
+            u2 = 1.0 * x + e_nest + 0.3 * randn(rng)
+            u3 = -1.0 * x + e_nest + 0.3 * randn(rng)
+            yv[i] = argmax((u1, u2, u3))
+        end
+        mv = estimate_mlogit(yv, Xv; varnames=["const", "x1"])
+        ht_v = test_hausman_iia(mv; omit_category=3)
+        @test ht_v.pvalue < 0.05
+
+        # 4. Pillar 2: Covariate scale invariance & zero-warning equilibrated generalized Wald
+        S_cov = Diagonal([1.0, 20.0, 0.05])
+        X3_sc = X3 * S_cov
+        m3_sc = estimate_mlogit(y3, X3_sc; varnames=["const", "x1_big", "x2_small"])
+        ht_base = @test_nowarn test_hausman_iia(m3; omit_category=2)
+        ht_sc   = @test_nowarn test_hausman_iia(m3_sc; omit_category=2)
+        @test ht_sc.df == ht_base.df == 3
+        @test ht_sc.statistic ≈ ht_base.statistic rtol = 1e-4
+        @test ht_sc.pvalue ≈ ht_base.pvalue atol = 1e-4
+
+        # 5. Pillar 3: Rank-deficient cluster SUEST covariance (G=3 clusters < n_params=6)
+        # yields exact rank-adjusted df <= G < n_params without near-singular warnings
+        rng = Xoshiro(11051)
+        beta4 = [0.2 -0.3 0.1; 0.7 -0.4 0.5; -0.3 0.6 -0.2]
+        y4, X4 = generate_mlogit_data(rng, 900, beta4)
+        cl_few = repeat(1:3, inner=300)
+        m4_cl = estimate_mlogit(y4, X4; cov_type=:cluster, clusters=cl_few,
+                                varnames=["const", "x1", "x2"])
+        ht_rd = @test_nowarn test_hausman_iia(m4_cl; omit_category=4, clusters=cl_few)
+        @test 1 <= ht_rd.df <= 3 && ht_rd.df < 6   # rank(V_suest) <= G = 3 < full K*(J_new-1) = 6
+        @test isfinite(ht_rd.statistic) && ht_rd.statistic >= 0.0
+        @test 0.0 <= ht_rd.pvalue <= 1.0
+    end
+
     # =========================================================================
     # Input validation
     # =========================================================================
@@ -571,6 +642,10 @@ end
     mme = marginal_effects(m_ml)
     @test mme.conf_level == DEFAULT_CI_MICRO
     s_mme = sprint(show, mme)
+    # RL-H8: ALL 1:J categories including base category 1 must be shown!
+    @test occursin("Marginal Effects — 1", s_mme)
+    @test occursin("Marginal Effects — 2", s_mme)
+    @test occursin("Marginal Effects — 3", s_mme)
     @test occursin("dy/dx", s_mme)
     @test occursin("Std.Err.", s_mme)
     @test occursin("P>|z|", s_mme)

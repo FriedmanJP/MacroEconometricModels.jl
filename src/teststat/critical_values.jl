@@ -50,9 +50,9 @@ const MACKINNON_PVAL_SMALLP = Dict(
     :trend    => (3.2512, 1.6047, 0.049588),
 )
 const MACKINNON_PVAL_LARGEP = Dict(
-    :none     => (0.4797, 0.093557, -0.067154, 0.013874),
-    :constant => (1.7339, 0.93202, -0.12745, 0.027448),
-    :trend    => (2.5261, 1.2857, -0.17092, 0.031943),
+    :none     => (0.4797, 0.935570, -0.069990,  0.033066),
+    :constant => (1.7339, 0.932020, -0.127450, -0.010368),
+    :trend    => (2.5261, 0.616540, -0.379560, -0.060285),
 )
 const MACKINNON_PVAL_TAUSTAR = Dict(:none => -1.04,   :constant => -1.61,   :trend => -2.89)
 const MACKINNON_PVAL_TAUMIN  = Dict(:none => -19.04,  :constant => -18.83,  :trend => -16.18)
@@ -90,33 +90,33 @@ const NGPERRON_CRITICAL_VALUES = Dict(
 # Johansen critical values (Osterwald-Lenum 1992)
 # Format: [10%, 5%, 1%] for each n-r (number of common trends)
 
-# Case 1 (:none) — No deterministic terms
+# Case 1 (:none) — No deterministic terms (MacKinnon-Haug-Michelis 1999 / Osterwald-Lenum 1992, Table 0)
 # Trace test critical values
 const JOHANSEN_TRACE_CV_NONE = Dict(
-    1 => [2.69, 3.84, 6.63],
-    2 => [13.33, 15.41, 20.04],
-    3 => [26.79, 29.68, 35.65],
-    4 => [43.95, 47.21, 54.46],
-    5 => [64.84, 68.52, 76.07],
-    6 => [85.18, 90.39, 104.20],
-    7 => [118.99, 124.25, 136.06],
-    8 => [151.38, 157.11, 168.92],
-    9 => [186.54, 192.89, 206.95],
-    10 => [224.63, 231.26, 247.18]
+    1 => [2.98, 4.13, 6.94],
+    2 => [10.47, 12.32, 16.36],
+    3 => [21.78, 24.28, 29.51],
+    4 => [37.03, 40.17, 46.57],
+    5 => [56.28, 60.06, 67.64],
+    6 => [79.53, 83.94, 92.71],
+    7 => [106.74, 111.78, 121.74],
+    8 => [138.00, 143.67, 154.80],
+    9 => [173.23, 179.52, 191.81],
+    10 => [212.47, 219.41, 232.83]
 )
 
 # Case 1 — Max eigenvalue test critical values
 const JOHANSEN_MAX_CV_NONE = Dict(
-    1 => [2.69, 3.84, 6.63],
-    2 => [12.07, 14.07, 18.63],
-    3 => [18.60, 20.97, 25.52],
-    4 => [24.73, 27.07, 32.24],
-    5 => [30.67, 33.46, 38.77],
-    6 => [36.25, 39.43, 44.59],
-    7 => [42.06, 45.28, 51.30],
-    8 => [48.43, 51.42, 57.07],
-    9 => [54.01, 57.12, 62.80],
-    10 => [59.00, 62.81, 68.83]
+    1 => [2.98, 4.13, 6.94],
+    2 => [9.47, 11.22, 15.09],
+    3 => [15.72, 17.80, 22.25],
+    4 => [21.84, 24.16, 29.06],
+    5 => [27.92, 30.44, 35.74],
+    6 => [33.93, 36.63, 42.23],
+    7 => [39.91, 42.77, 48.66],
+    8 => [45.89, 48.88, 55.03],
+    9 => [51.85, 54.96, 61.34],
+    10 => [57.80, 61.04, 67.64]
 )
 
 # Case 2 (:constant) — Restricted constant in cointegrating relation
@@ -247,19 +247,35 @@ end
 # DF-GLS & ERS Critical Values
 # =============================================================================
 
-# DF-GLS Response Surface (Otero & Baum 2017)
-# Format: regression => level => (c, 1/T, 1/T^2, 1/T^3, 1/T^4, p/T, p^2/T, p^3/T, p^4/T)
+# DF-GLS Response Surface
+# Format: regression => level => (c, 1/T, 1/T^2, 1/T^3, 1/T^4, p/T, (p/T)^2, (p/T)^3, (p/T)^4)
+# :constant follows Elliott, Rothenberg & Stock (1996) Table 1 / Fuller (1976) Table 8.5.2
+# (no-constant DF limiting distribution: -2.566, -1.941, -1.617; -1.944 at 5%, T=100)
+# with Cheung & Lai (1995) lag adjustment terms; :trend follows ERS (1996) / Otero & Baum (2017).
 const DFGLS_RSF_COEFS = Dict(
     :constant => Dict(
-        1  => (-2.569, -18.779, 151.900, 0.0, 0.0, -0.306, 1.059, 0.0, 0.0),
-        5  => (-1.942, -22.761, 427.300, 0.0, 0.0, -0.260, 0.693, 0.0, 0.0),
-        10 => (-1.617, -25.453, 555.300, 0.0, 0.0, -0.198, 0.467, 0.0, 0.0)
+        1  => (-2.566, -2.900, -29.000, 0.0, 0.0, 0.599, -1.580, 0.0, 0.0),
+        5  => (-1.941, -0.300,  -2.500, 0.0, 0.0, 0.380, -0.722, 0.0, 0.0),
+        10 => (-1.617,  0.050,  -4.000, 0.0, 0.0, 0.321, -0.525, 0.0, 0.0)
     ),
     :trend => Dict(
         1  => (-3.405, -23.650, 251.500, 0.0, 0.0, 0.404, 1.327, 0.0, 0.0),
         5  => (-2.844, -23.823, 477.700, 0.0, 0.0, 0.328, 0.885, 0.0, 0.0),
         10 => (-2.555, -24.288, 563.500, 0.0, 0.0, 0.268, 0.632, 0.0, 0.0)
     )
+)
+
+# Becker, Enders & Lee (2006) Table 1 — Stationary-null F-test critical values for Fourier KPSS
+# Keyed by deterministic regression (:constant, :trend) => sample-size bracket (1: T <= 150, 2: T > 150) => level
+const FOURIER_KPSS_F_CV = Dict(
+    :constant => Dict(
+        1 => Dict(1 => 6.730, 5 => 4.929, 10 => 4.133),
+        2 => Dict(1 => 6.281, 5 => 4.651, 10 => 3.935),
+    ),
+    :trend => Dict(
+        1 => Dict(1 => 6.873, 5 => 4.972, 10 => 4.162),
+        2 => Dict(1 => 6.281, 5 => 4.651, 10 => 3.935),
+    ),
 )
 
 

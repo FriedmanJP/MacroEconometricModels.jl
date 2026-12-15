@@ -255,6 +255,14 @@ end
         @test dof(m) == m.n_params
         @test aic(m) > 0 && bic(m) > 0
         @test length(coef(m)) == m.k_regimes + m.p
+        # M-01: stderror & vcov consistency
+        se = stderror(m)
+        V = vcov(m)
+        @test length(se) == length(coef(m))
+        @test size(V) == (length(coef(m)), length(coef(m)))
+        @test V ≈ V' atol=1e-12
+        @test sqrt.(diag(V)) ≈ se rtol=1e-10
+        @test all(isfinite, se) && all(se .>= 0)
 
         # report() runs and emits a nonempty table.
         io = IOBuffer(); report(io, m); out = String(take!(io))
@@ -420,5 +428,59 @@ end
         @test_throws ArgumentError forecast(mr, hcat(ones(5), randn(Xoshiro(418), 5), randn(Xoshiro(419), 5)))
         @test_throws ArgumentError forecast(m, 0)
         @test_throws ArgumentError forecast(m, 4; conf_level=1.5)
+    end
+
+    @testset "Wave 3 regressions (M-08 & LSE filter): coupled terminal state, σ² floor & outlier stability" begin
+        # 1. Log-sum-exp Hamilton filter survives a 50-sigma outlier without NaN or zero-collapse
+        rng = Xoshiro(202618)
+        y_out = randn(rng, 100)
+        y_out[50] = 50.0
+        log_eta = hcat(-0.5 .* (log(2π) .+ (y_out .- 0.0) .^ 2),
+                       -0.5 .* (log(2π) .+ (y_out .- 2.0) .^ 2))
+        P = [0.9 0.1; 0.1 0.9]
+        filt, pred, ll = MEM._ms_hamilton_filter_log(log_eta, P, [0.5, 0.5])
+        @test isfinite(ll)
+        @test all(isfinite, filt) && all(isfinite, pred)
+        @test all(isapprox.(sum(filt; dims=2), 1.0; atol=1e-10))
+
+        # 2. M-08: Exact law-of-total-variance oracle for 1-step MS-AR(1) forecast at ambiguous terminal state
+        #    y_T = 0.0 with μ = [-2.0, 2.0], φ = 0.8, σ² = [0.25, 0.25], P = [0.95 0.05; 0.05 0.95],
+        #    and exact filtered terminal state ξ_T = [0.5, 0.5] (via symmetric 4-state path).
+        y_amb = [0.0, 0.0]
+        mu_amb = [-2.0, 2.0]
+        ar_amb = [0.8]
+        s2_amb = [0.25, 0.25]
+        P_amb = [0.95 0.05; 0.05 0.95]
+        xi_amb = [0.5 0.5; 0.5 0.5]
+        m_amb = MSModel{Float64}(
+            :ms_ar, y_amb, ones(2, 1), 2, 1,
+            mu_amb, reshape(mu_amb, 1, 2), zeros(1, 2),
+            ar_amb, zeros(1), s2_amb, zeros(2),
+            P_amb, [0.5, 0.5], [20.0, 20.0],
+            xi_amb, xi_amb, zeros(2),
+            -10.0, 30.0, 30.0, 2, 5, false, false, true, 1,
+            ["const"], "y"
+        )
+        fc_amb = forecast(m_amb, 1; n_sim=15_000, rng=Xoshiro(202619))
+        # Exact Var(y_{T+1} | F_T) coupling z_T = y_T - μ_{s_T} to drawn s_T:
+        #   m_{ij} = μ_j + φ(y_T - μ_i), p_{ij} = ξ_i P_{ij}
+        mbar = 0.0
+        for i in 1:2, j in 1:2
+            mbar += 0.5 * P_amb[i, j] * (mu_amb[j] + ar_amb[1] * (0.0 - mu_amb[i]))
+        end
+        var_exact = 0.0
+        for i in 1:2, j in 1:2
+            mij = mu_amb[j] + ar_amb[1] * (0.0 - mu_amb[i])
+            var_exact += 0.5 * P_amb[i, j] * (s2_amb[j] + (mij - mbar)^2)
+        end
+        se_exact = sqrt(var_exact)      # ≈ 1.025 (buggy decoupled z_hist gave ~2.06!)
+        @test isapprox(fc_amb.se[1], se_exact; rtol=0.06)
+
+        # 3. M-08: ML polish variance floor prevents degenerate σ² → 0 spikes
+        rng = Xoshiro(202620)
+        y_sp = vcat(randn(rng, 120), [10.0, 10.0])
+        m_sp = estimate_ms(y_sp; k_regimes=2, switching_variance=true)
+        @test all(m_sp.sigma2 .>= 1e-8)
+        @test isfinite(m_sp.loglik)
     end
 end

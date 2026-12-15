@@ -155,6 +155,19 @@ function _svec_kpsw_B0(alpha::AbstractMatrix{T}, beta::AbstractMatrix{T},
         end
         B0[:, 1:n_perm] = B0[:, 1:n_perm] * Qrot
     end
+    if r >= 2
+        # Orthogonal QR rotation of the r transitory columns so the bottom r×r block
+        # B0[(n_perm+1):n, (n_perm+1):n] is lower triangular (matching _svec_kpsw_pattern)
+        # while preserving B0 * B0' = Σ and Ξ * B0[:, (n_perm+1):n] = 0.
+        M_tr = B0[(n_perm + 1):n, (n_perm + 1):n]
+        qrT = qr(M_tr')
+        Qtr = Matrix{T}(qrT.Q)
+        Rtr = M_tr * Qtr
+        @inbounds for j in 1:r
+            Rtr[j, j] < 0 && (Qtr[:, j] .*= -one(T))
+        end
+        B0[:, (n_perm + 1):n] = B0[:, (n_perm + 1):n] * Qtr
+    end
     _svec_sign_normalize!(B0, Xi, n_perm)
 end
 
@@ -387,9 +400,15 @@ function _svec_kpsw_levels(vecm::VECMModel{T}) where {T<:AbstractFloat}
     if T_eff > 0
         cumu = cumsum(U, dims=1)
         P_eff = cumu * Xi'
+        # Granger representation (Johansen 1991; Lütkepohl 2005 eq. 6.2.4):
+        # y_{offset+t} = y0* + Ξ Σ_{s=1}^t u_s + (Ξ μ) t + (Ξ δ) t(t+1)/2 + C*(L) u_t
+        drift_vec = Xi * vecm.mu
+        trend_vec = Xi * vecm.trend
         y0 = offset >= 1 ? Y[offset, :] : zeros(T, n)
         @inbounds for t in 1:T_eff
-            P[offset + t, :] = y0 .+ P_eff[t, :]
+            t_T = T(t)
+            quad_t = t_T * (t_T + one(T)) / T(2)
+            P[offset + t, :] = y0 .+ P_eff[t, :] .+ drift_vec .* t_T .+ trend_vec .* quad_t
         end
     end
     (P, Y - P)

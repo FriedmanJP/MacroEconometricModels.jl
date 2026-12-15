@@ -260,16 +260,108 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics
         @test_throws ArgumentError estimate_ardl(y, x; p=1, q=1, ic=:hqic)
         @test_throws ArgumentError estimate_ardl(y[1:50], x; p=1, q=1)      # length mismatch
         m = estimate_ardl(y, x; p=1, q=1, case=3)
-        @test_throws ArgumentError test_bounds(m; cv_source=:narayan)       # not bundled
         @test_throws ArgumentError test_bounds(m; cv_source=:foo)
         @test_throws ArgumentError test_bounds(m; alpha=0.075)              # not tabulated
+        @test_throws ArgumentError test_bounds(m; cv_source=:narayan, alpha=0.025)
         @test_throws ArgumentError test_bounds(m; case=9)
-        # k beyond the tabulated range (k>10) is rejected.
+        # Incompatible case override must throw ArgumentError (H-06)
+        @test_throws ArgumentError test_bounds(m; case=1)
+        @test_throws ArgumentError test_bounds(m; case=4)
+        m1_val = estimate_ardl(y, x; p=1, q=1, case=1)
+        @test_throws ArgumentError test_bounds(m1_val; cv_source=:narayan)  # Case I not in Narayan (2005)
+        # k beyond the tabulated range (k>10 for :pss, k>7 for :narayan) is rejected.
         rng = Xoshiro(8)   # DGP-04: explicit rng (was global RNG)
         bigX = randn(rng, 200, 11)
         mbig = estimate_ardl(cumsum(randn(rng, 200)), cumsum(bigX, dims=1); p=1,
                              q=fill(0, 11), case=3)
         @test_throws ArgumentError test_bounds(mbig)
+        medX = randn(Xoshiro(9), 200, 8)
+        m8 = estimate_ardl(cumsum(randn(Xoshiro(10), 200)), cumsum(medX, dims=1); p=1,
+                           q=fill(0, 8), case=3)
+        @test_throws ArgumentError test_bounds(m8; cv_source=:narayan)
+    end
+
+    # -------------------------------------------------------------------------
+    # Wave 3 regressions: H-05 (Narayan 2005 finite-sample bounds),
+    # H-06 (case override in restriction matrix R), M-10 (partial auto-select)
+    # -------------------------------------------------------------------------
+    @testset "Wave 3 regressions (H-05, H-06, M-10)" begin
+        @testset "H-05: Narayan (2005) finite-sample bounds tables & 1/n interpolation" begin
+            # Exact table spot-checks via _narayan_bounds at tabulated n = 30, 50, 80
+            fl2, fu2, tl2, tu2 = MacroEconometricModels._narayan_bounds(2, 1, 30)
+            @test fl2 ≈ [3.303, 4.090, 6.027] atol=1e-12
+            @test fu2 ≈ [3.797, 4.663, 6.760] atol=1e-12
+            @test all(isnan, tl2) && all(isnan, tu2)
+
+            fl3_30, fu3_30, _, _ = MacroEconometricModels._narayan_bounds(3, 1, 30)
+            fl3_50, fu3_50, _, _ = MacroEconometricModels._narayan_bounds(3, 1, 50)
+            fl3_80, fu3_80, _, _ = MacroEconometricModels._narayan_bounds(3, 1, 80)
+            fl3_42, fu3_42, _, _ = MacroEconometricModels._narayan_bounds(3, 1, 42)
+            fl3_40, fu3_40, _, _ = MacroEconometricModels._narayan_bounds(3, 1, 40)
+            fl3_45, fu3_45, _, _ = MacroEconometricModels._narayan_bounds(3, 1, 45)
+            fl3_big, fu3_big, _, _ = MacroEconometricModels._narayan_bounds(3, 1, 5000)
+            @test fl3_30[2] ≈ 5.395 && fu3_30[2] ≈ 6.350
+            @test fl3_50[2] ≈ 5.220 && fu3_50[2] ≈ 6.070
+            @test fl3_80[2] ≈ 5.060 && fu3_80[2] ≈ 5.930
+            # Strict finite-sample tightening over asymptotic PSS (4.94, 5.73) and monotone decay
+            @test fu3_30[2] > fu3_50[2] > fu3_80[2] > 5.73
+            # Interior 1/n interpolation brackets cleanly
+            @test fu3_45[2] < fu3_42[2] < fu3_40[2]
+            # Large-n 1/n tail smoothly approaches PSS asymptotic (4.94, 5.73)
+            @test isapprox(fl3_big[2], 4.94; atol=0.02)
+            @test isapprox(fu3_big[2], 5.73; atol=0.02)
+
+            # End-to-end test_bounds(m; cv_source=:narayan) on small sample (n=40)
+            y41, x41 = _ardl_ec_dgp(; T=41, seed=202605)
+            m40 = estimate_ardl(y41, x41; p=1, q=1, case=3)
+            @test m40.n == 40
+            bt_nar = test_bounds(m40; cv_source=:narayan, alpha=0.05)
+            bt_pss = test_bounds(m40; cv_source=:pss, alpha=0.05)
+            @test bt_nar.cv_source === :narayan
+            @test bt_nar.levels == [0.10, 0.05, 0.01]
+            @test bt_nar.fstat ≈ bt_pss.fstat atol=1e-12
+            @test bt_nar.f_upper[2] ≈ 6.160 atol=1e-12
+            @test bt_nar.f_upper[2] > bt_pss.f_upper[2]
+            @test bt_nar.t_decision === :undefined
+            @test occursin("Narayan (2005)", sprint(show, bt_nar))
+        end
+
+        @testset "H-06: test_bounds(m; case=...) updates restriction matrix R" begin
+            y, x = _ardl_ec_dgp(; T=200, seed=202606)
+            m2 = estimate_ardl(y, x; p=1, q=1, case=2)
+            m3 = estimate_ardl(y, x; p=1, q=1, case=3)
+            bt2 = test_bounds(m2)
+            bt3 = test_bounds(m3)
+            bt3_as_2 = test_bounds(m3; case=2)
+            bt2_as_3 = test_bounds(m2; case=3)
+            @test bt3_as_2.fstat ≈ bt2.fstat rtol=1e-12
+            @test bt2_as_3.fstat ≈ bt3.fstat rtol=1e-12
+            @test !isapprox(bt3_as_2.fstat, bt3.fstat; rtol=1e-4)
+
+            m4 = estimate_ardl(y, x; p=1, q=1, case=4)
+            m5 = estimate_ardl(y, x; p=1, q=1, case=5)
+            @test test_bounds(m5; case=4).fstat ≈ test_bounds(m4).fstat rtol=1e-12
+            @test test_bounds(m4; case=5).fstat ≈ test_bounds(m5).fstat rtol=1e-12
+        end
+
+        @testset "M-10: partial auto-selection optimizes conditional grid" begin
+            y, x = _ardl_ec_dgp(; T=200, seed=202610)
+            # Fixed p=5 > max_p=2 with q=:auto must search conditional on p=5 without error
+            mp = estimate_ardl(y, x; p=5, q=:auto, max_p=2, max_q=2, ic=:bic, case=3)
+            @test mp.p == 5 && mp.selected
+            # Compare directly against manual BIC across q ∈ 0:2 at fixed p=5 on common sample
+            bics_q = [let
+                Xd, yeff, = MacroEconometricModels._ardl_design(y, reshape(x, :, 1), 5, [qq], 3;
+                                                                row_start=6, xnames=["x1"], yname="y")
+                _, _, _, _, ssr, = MacroEconometricModels._ardl_ols(Xd, yeff)
+                MacroEconometricModels._ardl_ic(ssr, length(yeff), size(Xd, 2))[3]
+            end for qq in 0:2]
+            @test mp.q == [argmin(bics_q) - 1]
+
+            # Fixed q=2 with p=:auto optimizes conditional on q=2
+            mq = estimate_ardl(y, x; p=:auto, q=2, max_p=3, max_q=1, ic=:bic, case=3)
+            @test mq.q == [2] && mq.selected
+        end
     end
 
     # -------------------------------------------------------------------------

@@ -41,6 +41,7 @@ and the levels detrended before pooling. `λ ~ N(0,1)`; very negative values rej
 H0 (panel unit root).
 
 # Keyword Arguments
+- `var::Union{Int,Symbol,String}=1`: Variable selector when called on a [`PanelData`](@ref)
 - `trend::Symbol=:constant`: Deterministic specification (`:none`, `:constant`, or `:trend`)
 - `lags::Int=0`: Prewhitening lag order `p` (`0` corresponds to AR(1)). With `p>0`,
   `Δy` and the level are pre-filtered on `Δy_{t-1},…,Δy_{t-p}` to whiten serial
@@ -72,6 +73,7 @@ function test_breitung(X::AbstractMatrix{T};
     T_obs - p - 2 < 2 && throw(ArgumentError(
         "Time dimension T=$T_obs too small for Breitung with p=$p lags"))
     N < 2 && throw(ArgumentError("Breitung needs at least N=2 units, got N=$N"))
+    any(!isfinite, Xw) && throw(ArgumentError("Breitung test does not allow NaN or Inf values"))
 
     num = zero(T)      # Σᵢ Σ yℓ·Δy/σ²
     den = zero(T)      # Σᵢ Σ (yℓ)²/σ²
@@ -96,7 +98,8 @@ function test_breitung(X::AbstractMatrix{T};
 end
 
 test_breitung(X::AbstractMatrix; kwargs...) = test_breitung(Float64.(X); kwargs...)
-test_breitung(pd::PanelData; kwargs...) = test_breitung(_panel_to_matrix(pd); kwargs...)
+test_breitung(pd::PanelData; var=nothing, kwargs...) =
+    test_breitung(_panel_to_matrix(pd; var=var); kwargs...)
 
 # --- Breitung without trend (:none / :constant) -----------------------------
 # Returns (numerator_i, denominator_i) or `nothing` if the unit is unusable.
@@ -174,21 +177,19 @@ function _breitung_trend_unit(y::AbstractVector{T}, p::Int) where {T<:AbstractFl
     end
     sig2 /= (Tn - p - 2)
     sig2 <= zero(T) && return nothing
-    # Forward orthogonal deviation of Δu, and detrended level vℓ. Both sums run
-    # s = 1..ns; at s=ns the Helmert factor is 0 (Δv=0) but vℓ still enters the
-    # denominator, so include it (guarding the 0/0 in the mean of an empty tail).
+    # Forward orthogonal deviation of Δu, and detrended level vℓ (Breitung 2000, eq. 10).
+    # For s = 1..(ns-1), vℓ[s] = ul[s] - ul[1] - (s - 1) * Δū annihilates linear trends
+    # and has constant weight -(s-1)/ns on future innovations du[s..ns], making it strictly
+    # orthogonal to the Helmert forward deviation dv[s] under H0.
     num = zero(T)
     d = zero(T)
-    for s in 1:ns
-        dv = zero(T)
-        if s < ns
-            fut = zero(T)
-            @inbounds for j in (s+1):ns
-                fut += du[j]
-            end
-            dv = sqrt(T(ns - s) / T(ns - s + 1)) * (du[s] - fut / (ns - s))
+    for s in 1:(ns - 1)
+        fut = zero(T)
+        @inbounds for j in (s + 1):ns
+            fut += du[j]
         end
-        vl = ul[s] - ul[1] - ns * du_bar               # (T-p-1)·Δū = ns·du_bar
+        dv = sqrt(T(ns - s) / T(ns - s + 1)) * (du[s] - fut / T(ns - s))
+        vl = ul[s] - ul[1] - T(s - 1) * du_bar
         num += vl * dv / sig2
         d += vl^2 / sig2
     end

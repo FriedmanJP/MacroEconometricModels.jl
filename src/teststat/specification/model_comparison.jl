@@ -191,26 +191,31 @@ end
 # =============================================================================
 
 """Extract optimization parameters from an ARIMA-class model."""
-function _arima_to_optim_params(m::AbstractARIMAModel)
+function _arima_to_optim_params(m::AbstractARIMAModel; include_intercept::Bool=true)
     T = eltype(m.y)
     phi = m isa ARModel ? m.phi : (m isa MAModel ? T[] : m.phi)
     theta = m isa ARModel ? T[] : (m isa MAModel ? m.theta : m.theta)
-    _pack_arma_params(m.c, phi, theta; include_intercept=true, log_sigma2=log(m.sigma2))
+    _pack_arma_params(m.c, phi, theta; include_intercept=include_intercept, log_sigma2=log(m.sigma2))
 end
 
 """Embed restricted ARIMA parameters into unrestricted parameter space (zero-pad)."""
-function _embed_arima_params(theta_R::Vector{T}, p_R::Int, q_R::Int, p_U::Int, q_U::Int) where {T}
-    # Layout: [c, φ₁..φ_pR, θ₁..θ_qR, log(σ²)]
-    c = theta_R[1]
-    phi_R = theta_R[2:1+p_R]
-    theta_R_ma = theta_R[2+p_R:1+p_R+q_R]
+function _embed_arima_params(theta_R::Vector{T}, p_R::Int, q_R::Int, p_U::Int, q_U::Int;
+                             include_intercept::Bool=true) where {T}
+    # Layout: ([c], φ₁..φ_pR, θ₁..θ_qR, log(σ²))
+    off = include_intercept ? 1 : 0
+    phi_R = theta_R[(1 + off):(off + p_R)]
+    theta_R_ma = theta_R[(1 + off + p_R):(off + p_R + q_R)]
     log_s2 = theta_R[end]
 
     # Zero-pad to unrestricted dimensions
     phi_U = vcat(phi_R, zeros(T, p_U - p_R))
     theta_U = vcat(theta_R_ma, zeros(T, q_U - q_R))
 
-    vcat(c, phi_U, theta_U, log_s2)
+    if include_intercept
+        return vcat(theta_R[1], phi_U, theta_U, log_s2)
+    else
+        return vcat(phi_U, theta_U, log_s2)
+    end
 end
 
 """LM test for ARIMA-class model pairs."""
@@ -221,6 +226,9 @@ function _lm_arima(m_R::AbstractARIMAModel, m_U::AbstractARIMAModel)
     d_R, d_U = diff_order(m_R), diff_order(m_U)
 
     d_R != d_U && throw(ArgumentError("ARIMA models must have the same differencing order d (got d=$d_R vs d=$d_U)"))
+    (p_U >= p_R && q_U >= q_R && (p_U > p_R || q_U > q_R)) ||
+        throw(ArgumentError("ARIMA models are not nested: restricted (p=$p_R, q=$q_R) must satisfy " *
+                            "p_R <= p_U and q_R <= q_U with at least one strict inequality (got p_U=$p_U, q_U=$q_U)"))
 
     # Get working series (differenced if ARIMA)
     y = m_R isa ARIMAModel ? m_R.y_diff : m_R.y
@@ -229,12 +237,15 @@ function _lm_arima(m_R::AbstractARIMAModel, m_U::AbstractARIMAModel)
     y_U = m_U isa ARIMAModel ? m_U.y_diff : m_U.y
     length(y) == length(y_U) && y == y_U || throw(ArgumentError("Models must be estimated on the same data"))
 
+    # Match intercept specification
+    has_int = !(m_R.c == zero(T) && m_U.c == zero(T))
+
     # Embed restricted params into unrestricted space
-    theta_R = _arima_to_optim_params(m_R)
-    theta_embedded = _embed_arima_params(theta_R, p_R, q_R, p_U, q_U)
+    theta_R = _arima_to_optim_params(m_R; include_intercept=has_int)
+    theta_embedded = _embed_arima_params(theta_R, p_R, q_R, p_U, q_U; include_intercept=has_int)
 
     # Negative log-likelihood in unrestricted parameterization
-    negloglik = params -> _arma_negloglik(params, y, p_U, q_U; include_intercept=true)
+    negloglik = params -> _arma_negloglik(params, y, p_U, q_U; include_intercept=has_int)
 
     df = dof(m_U) - dof(m_R)
     _lm_test_core(negloglik, theta_embedded, df, length(y))
@@ -277,119 +288,163 @@ function _lm_var(m_R::VARModel{T}, m_U::VARModel{T}) where {T}
 end
 
 # =============================================================================
-# LM Test — Volatility Family
+# LM Test — Volatility Family (Natural Level-Space Score + Expected Fisher / OPG)
 # =============================================================================
 
-"""Convert ARCH model parameters to optimization space [μ, log(ω), log(α)...]."""
-function _arch_to_optim_params(m::ARCHModel{T}) where {T}
-    vcat(m.mu, log(m.omega), log.(m.alpha))
-end
+_vol_model_dist(m::ARCHModel) = :normal
+_vol_model_dist(m::AbstractVolatilityModel) = hasproperty(m, :dist) ? m.dist : :normal
+_vol_model_shape(m::ARCHModel{T}) where {T} = T(NaN)
+_vol_model_shape(m::AbstractVolatilityModel) = hasproperty(m, :shape) ? m.shape : eltype(m.y)(NaN)
 
-"""Convert GARCH model parameters to optimization space [μ, log(ω), log(α)..., log(β)...]."""
-function _garch_to_optim_params(m::GARCHModel{T}) where {T}
-    vcat(m.mu, log(m.omega), log.(m.alpha), log.(m.beta))
-end
+"""Set up natural-level-space volatility LM test (Bollerslev 1986).
+Zero restrictions are embedded at exact `0.0` (never `log(param) = -30`, where the chain
+rule kills the gradient) and strict component-wise nesting is enforced.
+Returns `(h_fn, theta_0, dist, df)` where `h_fn(th)` returns the conditional variance
+vector `h_t` at natural parameter vector `th`."""
+function _setup_volatility_lm(m_R::AbstractVolatilityModel, m_U::AbstractVolatilityModel,
+                              y::Vector{T}) where {T<:AbstractFloat}
+    dist_R = _vol_model_dist(m_R)
+    dist_U = _vol_model_dist(m_U)
+    dist_R == dist_U || throw(ArgumentError(
+        "Volatility models must share the same innovation distribution (got :$dist_R vs :$dist_U)"))
+    dist = dist_R
+    has_shape = (dist !== :normal)
+    shape_tail = has_shape ? T[_vol_model_shape(m_R)] : T[]
 
-"""Convert EGARCH model parameters to optimization space [μ, ω, α..., γ..., β...] (unconstrained)."""
-function _egarch_to_optim_params(m::EGARCHModel{T}) where {T}
-    vcat(m.mu, m.omega, m.alpha, m.gamma, m.beta)
-end
-
-"""Convert GJR-GARCH model parameters to optimization space [μ, log(ω), log(α)..., log(γ)..., log(β)...]."""
-function _gjr_to_optim_params(m::GJRGARCHModel{T}) where {T}
-    vcat(m.mu, log(m.omega), log.(m.alpha), log.(m.gamma), log.(m.beta))
-end
-
-"""Set up LM test for volatility model pairs. Returns (negloglik, theta_embedded, df)."""
-function _setup_volatility_lm(m_R::AbstractVolatilityModel, m_U::AbstractVolatilityModel, y::Vector{T}) where {T}
-    # ARCH → ARCH (different q)
+    # ARCH(q_R) -> ARCH(q_U)
     if m_R isa ARCHModel && m_U isa ARCHModel
         q_R, q_U = m_R.q, m_U.q
-        theta_R = _arch_to_optim_params(m_R)
-        # Pad alpha with T(-30) ≈ exp(-30) ≈ 0
-        theta_embedded = vcat(theta_R[1:2], theta_R[3:end], fill(T(-30), q_U - q_R))
-        negloglik = params -> _arch_negloglik(params, y, q_U)
-        df = dof(m_U) - dof(m_R)
-        return negloglik, theta_embedded, df
+        q_U > q_R || throw(ArgumentError("ARCH models are not nested: q_R=$q_R must be < q_U=$q_U"))
+        theta_0 = vcat(m_R.mu, m_R.omega, m_R.alpha, zeros(T, q_U - q_R))
+        h_fn = th -> _arch_filter(th[2], th[3:(2 + q_U)], (y .- th[1]) .^ 2)
+        return h_fn, theta_0, dist, dof(m_U) - dof(m_R)
 
-    # GARCH → GARCH (different p or q)
+    # GARCH(p_R, q_R) -> GARCH(p_U, q_U)
     elseif m_R isa GARCHModel && m_U isa GARCHModel
         p_R, q_R = m_R.p, m_R.q
         p_U, q_U = m_U.p, m_U.q
-        theta_R = _garch_to_optim_params(m_R)
-        # Layout: [mu, log(omega), log(alpha_1..q_R), log(beta_1..p_R)]
-        mu_logomega = theta_R[1:2]
-        log_alpha_R = theta_R[3:2+q_R]
-        log_beta_R = theta_R[3+q_R:end]
-        log_alpha_U = vcat(log_alpha_R, fill(T(-30), q_U - q_R))
-        log_beta_U = vcat(log_beta_R, fill(T(-30), p_U - p_R))
-        theta_embedded = vcat(mu_logomega, log_alpha_U, log_beta_U)
-        negloglik = params -> _garch_negloglik(params, y, p_U, q_U)
-        df = dof(m_U) - dof(m_R)
-        return negloglik, theta_embedded, df
+        (p_U >= p_R && q_U >= q_R && (p_U > p_R || q_U > q_R)) ||
+            throw(ArgumentError("GARCH models are not nested: restricted (p=$p_R, q=$q_R) vs unrestricted (p=$p_U, q=$q_U)"))
+        theta_0 = vcat(m_R.mu, m_R.omega, m_R.alpha, zeros(T, q_U - q_R),
+                       m_R.beta, zeros(T, p_U - p_R), shape_tail)
+        h_fn = th -> _garch_filter(th[2], th[3:(2 + q_U)], th[(3 + q_U):(2 + q_U + p_U)],
+                                   (y .- th[1]) .^ 2)
+        return h_fn, theta_0, dist, dof(m_U) - dof(m_R)
 
-    # ARCH → GARCH (ARCH is GARCH with p=0)
+    # ARCH(q_R) -> GARCH(p_U, q_U)
     elseif m_R isa ARCHModel && m_U isa GARCHModel
         q_R = m_R.q
         p_U, q_U = m_U.p, m_U.q
-        theta_R = _arch_to_optim_params(m_R)
-        mu_logomega = theta_R[1:2]
-        log_alpha_R = theta_R[3:end]
-        log_alpha_U = vcat(log_alpha_R, fill(T(-30), q_U - q_R))
-        log_beta_U = fill(T(-30), p_U)
-        theta_embedded = vcat(mu_logomega, log_alpha_U, log_beta_U)
-        negloglik = params -> _garch_negloglik(params, y, p_U, q_U)
-        df = dof(m_U) - dof(m_R)
-        return negloglik, theta_embedded, df
+        (q_U >= q_R && p_U >= 1) ||
+            throw(ArgumentError("ARCH($q_R) is not nested in GARCH($p_U, $q_U)"))
+        theta_0 = vcat(m_R.mu, m_R.omega, m_R.alpha, zeros(T, q_U - q_R),
+                       zeros(T, p_U), shape_tail)
+        h_fn = th -> _garch_filter(th[2], th[3:(2 + q_U)], th[(3 + q_U):(2 + q_U + p_U)],
+                                   (y .- th[1]) .^ 2)
+        return h_fn, theta_0, dist, dof(m_U) - dof(m_R)
 
-    # EGARCH → EGARCH (different p or q)
+    # EGARCH(p_R, q_R) -> EGARCH(p_U, q_U)
     elseif m_R isa EGARCHModel && m_U isa EGARCHModel
         p_R, q_R = m_R.p, m_R.q
         p_U, q_U = m_U.p, m_U.q
-        theta_R = _egarch_to_optim_params(m_R)
-        # Layout: [mu, omega, alpha_1..q_R, gamma_1..q_R, beta_1..p_R]
-        mu_omega = theta_R[1:2]
-        alpha_R = theta_R[3:2+q_R]
-        gamma_R = theta_R[3+q_R:2+2q_R]
-        beta_R = theta_R[3+2q_R:end]
-        alpha_U = vcat(alpha_R, zeros(T, q_U - q_R))
-        gamma_U = vcat(gamma_R, zeros(T, q_U - q_R))
-        beta_U = vcat(beta_R, zeros(T, p_U - p_R))
-        theta_embedded = vcat(mu_omega, alpha_U, gamma_U, beta_U)
-        negloglik = params -> _egarch_negloglik(params, y, p_U, q_U)
-        df = dof(m_U) - dof(m_R)
-        return negloglik, theta_embedded, df
+        (p_U >= p_R && q_U >= q_R && (p_U > p_R || q_U > q_R)) ||
+            throw(ArgumentError("EGARCH models are not nested: restricted (p=$p_R, q=$q_R) vs unrestricted (p=$p_U, q=$q_U)"))
+        theta_0 = vcat(m_R.mu, m_R.omega, m_R.alpha, zeros(T, q_U - q_R),
+                       m_R.gamma, zeros(T, q_U - q_R), m_R.beta, zeros(T, p_U - p_R), shape_tail)
+        h_fn = th -> begin
+            resid = y .- th[1]
+            backcast_logh = log(max(var(resid; corrected=false), eps(T)))
+            _egarch_filter(th[2], th[3:(2 + q_U)], th[(3 + q_U):(2 + 2q_U)],
+                           th[(3 + 2q_U):(2 + 2q_U + p_U)], resid, backcast_logh)[1]
+        end
+        return h_fn, theta_0, dist, dof(m_U) - dof(m_R)
 
-    # GJR-GARCH → GJR-GARCH (different p or q)
+    # GJR-GARCH(p_R, q_R) -> GJR-GARCH(p_U, q_U)
     elseif m_R isa GJRGARCHModel && m_U isa GJRGARCHModel
         p_R, q_R = m_R.p, m_R.q
         p_U, q_U = m_U.p, m_U.q
-        theta_R = _gjr_to_optim_params(m_R)
-        # Layout: [mu, log(omega), log(alpha_1..q_R), log(gamma_1..q_R), log(beta_1..p_R)]
-        mu_logomega = theta_R[1:2]
-        log_alpha_R = theta_R[3:2+q_R]
-        log_gamma_R = theta_R[3+q_R:2+2q_R]
-        log_beta_R = theta_R[3+2q_R:end]
-        log_alpha_U = vcat(log_alpha_R, fill(T(-30), q_U - q_R))
-        log_gamma_U = vcat(log_gamma_R, fill(T(-30), q_U - q_R))
-        log_beta_U = vcat(log_beta_R, fill(T(-30), p_U - p_R))
-        theta_embedded = vcat(mu_logomega, log_alpha_U, log_gamma_U, log_beta_U)
-        negloglik = params -> _gjr_negloglik(params, y, p_U, q_U)
-        df = dof(m_U) - dof(m_R)
-        return negloglik, theta_embedded, df
+        (p_U >= p_R && q_U >= q_R && (p_U > p_R || q_U > q_R)) ||
+            throw(ArgumentError("GJR-GARCH models are not nested: restricted (p=$p_R, q=$q_R) vs unrestricted (p=$p_U, q=$q_U)"))
+        theta_0 = vcat(m_R.mu, m_R.omega, m_R.alpha, zeros(T, q_U - q_R),
+                       m_R.gamma, zeros(T, q_U - q_R), m_R.beta, zeros(T, p_U - p_R), shape_tail)
+        h_fn = th -> _gjr_garch_filter(th[2], th[3:(2 + q_U)], th[(3 + q_U):(2 + 2q_U)],
+                                       th[(3 + 2q_U):(2 + 2q_U + p_U)], y .- th[1])
+        return h_fn, theta_0, dist, dof(m_U) - dof(m_R)
+
+    # GARCH(p_R, q_R) -> GJR-GARCH(p_U, q_U) (gamma = 0 restriction)
+    elseif m_R isa GARCHModel && m_U isa GJRGARCHModel
+        p_R, q_R = m_R.p, m_R.q
+        p_U, q_U = m_U.p, m_U.q
+        (p_U >= p_R && q_U >= q_R && q_U >= 1) ||
+            throw(ArgumentError("GARCH($p_R, $q_R) is not nested in GJR-GARCH($p_U, $q_U)"))
+        theta_0 = vcat(m_R.mu, m_R.omega, m_R.alpha, zeros(T, q_U - q_R),
+                       zeros(T, q_U), m_R.beta, zeros(T, p_U - p_R), shape_tail)
+        h_fn = th -> _gjr_garch_filter(th[2], th[3:(2 + q_U)], th[(3 + q_U):(2 + 2q_U)],
+                                       th[(3 + 2q_U):(2 + 2q_U + p_U)], y .- th[1])
+        return h_fn, theta_0, dist, dof(m_U) - dof(m_R)
 
     else
         throw(ArgumentError("LM test not supported for $(nameof(typeof(m_R))) × $(nameof(typeof(m_U))). " *
-            "Supported: ARCH×ARCH, GARCH×GARCH, ARCH×GARCH, EGARCH×EGARCH, GJR×GJR."))
+            "Supported: ARCH×ARCH, GARCH×GARCH, ARCH×GARCH, GARCH×GJR-GARCH, EGARCH×EGARCH, GJR×GJR."))
     end
 end
 
-"""LM test for volatility model pairs."""
+"""LM test for volatility model pairs in natural level parameter space using
+Bollerslev (1986) Expected Fisher Information (Gaussian) or OPG (`:student_t` / `:ged`),
+both guaranteed symmetric positive semidefinite even far under H₁."""
 function _lm_volatility(m_R::AbstractVolatilityModel, m_U::AbstractVolatilityModel)
     T = eltype(m_R.y)
     m_R.y == m_U.y || throw(ArgumentError("Models must be estimated on the same data"))
-    negloglik, theta_embedded, df = _setup_volatility_lm(m_R, m_U, m_R.y)
-    _lm_test_core(negloglik, theta_embedded, df, length(m_R.y))
+    y = m_R.y
+    n = length(y)
+    h_fn, theta_0, dist, df = _setup_volatility_lm(m_R, m_U, y)
+    k = length(theta_0)
+
+    ll_contribs(th) = begin
+        rsq = (y .- th[1]) .^ 2
+        h = h_fn(th)
+        shape = dist === :normal ? T(NaN) : th[end]
+        _vol_loglik_contribs_dist(h, rsq, dist, shape)
+    end
+
+    # Central finite differences in natural parameter space (smooth at 0.0 when omega > 0)
+    G = Matrix{T}(undef, n, k)
+    dlogh = Matrix{T}(undef, n, k - 1)
+    th_p = copy(theta_0)
+    th_m = copy(theta_0)
+    for j in 1:k
+        step = max(T(1e-6) * abs(theta_0[j]), T(1e-6))
+        if j == 2 && !(m_U isa EGARCHModel)
+            # Keep omega - step strictly positive
+            step = min(step, T(0.25) * max(theta_0[2], T(1e-8)))
+        end
+        copyto!(th_p, theta_0); th_p[j] += step
+        copyto!(th_m, theta_0); th_m[j] -= step
+        G[:, j] .= (ll_contribs(th_p) .- ll_contribs(th_m)) ./ (T(2) * step)
+        if dist === :normal && j >= 2
+            dlogh[:, j - 1] .= (log.(h_fn(th_p)) .- log.(h_fn(th_m))) ./ (T(2) * step)
+        end
+    end
+
+    s = vec(sum(G; dims=1))
+    score_norm = norm(s)
+
+    Info = if dist === :normal
+        # Bollerslev (1986) Expected Fisher Information: block-diagonal in mean & variance
+        h0 = h_fn(theta_0)
+        I_mat = zeros(T, k, k)
+        I_mat[1, 1] = sum(one(T) ./ h0)
+        I_mat[2:k, 2:k] .= T(0.5) .* (dlogh' * dlogh)
+        I_mat
+    else
+        # Outer Product of Gradients (OPG), always PSD for non-normal innovations
+        Matrix{T}(G' * G)
+    end
+
+    Info_inv = robust_inv(Symmetric((Info + Info') / 2))
+    LM = max(dot(s, Info_inv * s), zero(T))
+    pval = T(ccdf(Chisq(df), LM))
+    return LMTestResult{T}(LM, pval, df, n, score_norm)
 end
 
 # =============================================================================
