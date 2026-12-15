@@ -372,7 +372,8 @@ function _arfima_dse(pv::Vector{T}, y::Vector{T}, p::Int, q::Int, method::Symbol
     obj = p2 -> _arfima_negloglik(p2, y, p, q, method; trunc=trunc)
     try
         H = _numerical_hessian(obj, pv)
-        C = robust_inv(H)
+        H_sym = T(0.5) .* (H .+ H')
+        C = isposdef(Symmetric(H_sym)) ? Matrix{T}(inv(Symmetric(H_sym))) : Matrix{T}(robust_inv(H_sym))
         se_xi = sqrt(max(C[1, 1], zero(T)))
         abs(_arfima_ddxi(d)) * se_xi
     catch

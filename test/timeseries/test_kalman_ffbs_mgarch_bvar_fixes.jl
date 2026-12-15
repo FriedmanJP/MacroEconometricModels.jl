@@ -533,7 +533,7 @@ end
             G_kern = Matrix(R * G)
             st_ref = _KF.KalmanFilterStore{Float64}(ns, T_f + 1; innovations=false)
             _KF._kalman_filter!(st_ref, ykern, Z, Tt, RQR, Matrix(Hermitian(H));
-                                d=d, b=c, a0=a1, P0=P1, scalar=false, G=G_kern)
+                                d=d, b=c, a0=a1, P0=P1, scalar=false, predict_first=false, G=G_kern)
             @test fc.state[1, :] ≈ st_ref.a_pred[:, end] atol=1e-12
             @test fc.state_cov[:, :, 1] ≈ 0.5 * (st_ref.P_pred[:, :, end] + st_ref.P_pred[:, :, end]') atol=1e-12
         end
