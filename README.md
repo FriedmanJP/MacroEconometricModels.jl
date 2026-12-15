@@ -457,7 +457,7 @@ Impulse Response Functions
 - **Single-Equation Cointegrating Regression**
   - Fully Modified OLS (FMOLS; Phillips and Hansen 1990), Canonical Cointegrating Regression (CCR; Park 1992), and Dynamic OLS (DOLS; Saikkonen 1991; Stock and Watson 1993)
 - **Forecast Evaluation and Combination**
-  - Point forecast accuracy and Theil MSE decomposition via `forecast_evaluate` (ME, MAE, RMSE, MAPE, sMAPE, MASE, Theil U1/U2) alongside Diebold and Mariano (1995) HLN, Clark and West (2007), Mincer and Zarnowitz (1969), and encompassing tests; probabilistic CRPS and PIT density calibration live in Quantile Factor Growth-at-Risk (`growth_at_risk`)
+  - Point forecast accuracy and Theil MSE decomposition (ME, MAE, RMSE, MAPE, sMAPE, MASE, Theil U1/U2) alongside Diebold and Mariano (1995) HLN, Clark and West (2007), Mincer and Zarnowitz (1969), and encompassing tests; probabilistic CRPS and PIT density calibration live in Quantile Factor Growth-at-Risk
   - Equal-weight, Bates and Granger (1969) inverse-MSE, and Granger and Ramanathan (1984) constrained least-squares forecast combinations
 
 ### Multivariate Time Series
@@ -554,13 +554,13 @@ Impulse Response Functions
   - Tobit censored regression (Tobin 1958) and truncated regression with McDonald–Moffitt decompositions, plus Heckman (1979) two-step and full-information MLE sample selection
   - Poisson and Negative Binomial-2 count regressions with overdispersion tests and incidence-rate ratios
 - **Static and Dynamic Panel Regression**
-  - Static and dynamic linear panel models (`estimate_panel_reg`; Wooldridge 2010): FE, RE, FD, Between, Mundlak (1978) / Chamberlain CRE, Arellano and Bond (1991) and Blundell and Bond (1998) dynamic GMM with Windmeijer (2005) finite-sample variance correction, one- and two-way cluster-robust, Driscoll–Kraay HAC, Beck–Katz PCSE, and Prais–Winsten AR(1) FGLS
+  - Static and dynamic linear panel models (Wooldridge 2010): FE, RE, FD, Between, Mundlak (1978) / Chamberlain CRE, Arellano and Bond (1991) and Blundell and Bond (1998) dynamic GMM with Windmeijer (2005) finite-sample variance correction, one- and two-way cluster-robust, Driscoll–Kraay HAC, Beck–Katz PCSE, and Prais–Winsten AR(1) FGLS
   - Panel IV (including Hausman and Taylor 1981), Panel Logit/Probit (Pooled, Conditional FE, RE quadrature, CRE), Panel ARDL PMG/MG/DFE (Pesaran, Shin, and Smith 1999), and Panel FMOLS/DOLS (Pedroni 2000; Kao and Chiang 2000)
 - **Difference-in-Differences, Event Studies, and Regression Discontinuity**
   - Staggered DiD: TWFE, Callaway and Sant'Anna (2021), Sun and Abraham (2021), Borusyak, Jaravel, and Spiess (2024), and de Chaisemartin and D'Haultfoeuille (2020), with Goodman-Bacon (2021) weight decompositions and Rambachan and Roth (2023) HonestDiD sensitivity bounds
   - Panel Event-Study LP (Acemoglu et al. 2019), Local Projection DiD (LP-DiD; Dube et al. 2025), and Sharp and Fuzzy Regression Discontinuity Designs (RDD)
 - **Generalized and Simulated Method of Moments (GMM and SMM)**
-  - One-step, two-step, iterated, and continuously updated (CUE) GMM (`estimate_gmm`; Hansen 1982) and SMM (`estimate_smm`) with Newey and West (1987) HAC optimal weighting and Hansen J-tests (Windmeijer 2005 finite-sample variance correction is implemented for dynamic panel GMM in `estimate_panel_reg` and Panel VAR GMM in `estimate_pvar`)
+  - One-step, two-step, iterated, and continuously updated (CUE) GMM (Hansen 1982) and SMM with Newey and West (1987) HAC optimal weighting and Hansen J-tests (Windmeijer 2005 finite-sample variance correction is implemented for dynamic panel GMM and Panel VAR GMM)
 - **Nonparametric Estimation**
   - Covariate-adjusted binscatter (Cattaneo et al. 2024), Sheather and Jones (1991) plug-in and Silverman kernel density estimation, Nadaraya–Watson and Fan and Gijbels (1996) local-polynomial regression, Cleveland (1979) LOWESS, and B-spline regression
 
