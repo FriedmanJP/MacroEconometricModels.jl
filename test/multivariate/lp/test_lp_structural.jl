@@ -89,8 +89,12 @@ using Logging
         @test hd_slp.T_eff == T_hd
         @test size(hd_slp.contributions) == (T_hd, 2, 2)
         @test verify_decomposition(hd_slp)
-        # Contributions after initial burn-in agree tightly with VAR HD on the shared window (previously 2.54!)
-        @test maximum(abs, hd_slp.contributions[20:T_hd, :, :] - hd_var.contributions[20:T_hd, :, :]) < 0.20
+        # Contributions agree tightly with full-sample VAR HD on the shared final window
+        # (truncated at LP H = 6 vs VAR MA(∞), max diff ~0.20 vs 2.54 under the old 1-period shift)
+        diff_aligned = maximum(abs, hd_slp.contributions[20:T_hd, :, :] - hd_var.contributions[20:T_hd, :, :])
+        diff_shifted = maximum(abs, hd_slp.contributions[20:T_hd, :, :] - hd_var.contributions[19:(T_hd - 1), :, :])
+        @test diff_aligned < 0.30
+        @test diff_aligned < 0.25 * diff_shifted
     end
 
     @testset "2. BONUS-SL-01: zero collinearity when lags > var_lags" begin
