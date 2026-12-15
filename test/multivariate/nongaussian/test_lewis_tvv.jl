@@ -126,8 +126,10 @@ end
         # MV3-C3 (a): non-zero population Jacobian at θ=0 on correlated 2-regime DGP & recovery
         let rng = Xoshiro(88301)
             B0t = [1.0 0.4; -0.3 1.0]
-            E_np = vcat(randn(rng, 1000, 2) .* [1.0 1.0],
-                        randn(rng, 1000, 2) .* [1.0 3.0])
+            # Normalize shock 2 by 1/√5 so unconditional Cov(E_np) == I_2 (matching identify_lewis_tvv)
+            inv_s2 = 1.0 / sqrt(5.0)
+            E_np = vcat(randn(rng, 1000, 2) .* [1.0 inv_s2],
+                        randn(rng, 1000, 2) .* [1.0 (3.0 * inv_s2)])
             Y_np = zeros(2000, 2)
             u_np = E_np * B0t'
             for t in 2:2000

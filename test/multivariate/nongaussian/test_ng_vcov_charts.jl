@@ -76,17 +76,40 @@ const MEM = MacroEconometricModels
             ll
         end
         vt = res.dist_params[:vcov_type]
-        x0 = vcat(pv0, p_L)
-        H_joint = MEM.ForwardDiff.hessian(x -> begin
-            Tx = eltype(x)
-            phi_x = view(x, 1:n2)
-            Lp_x = MEM._unpack_lower(view(x, (n2 + 1):(n2 + nL)), nn)
-            Zp_x = transpose(LowerTriangular(Lp_x) \ transpose(mod.U))
-            ld_x = -sum(i -> log(max(abs(Lp_x[i, i]), Tx(1e-16))), 1:nn)
-            -sum(t -> obs_ll(phi_x, @view(Zp_x[t, :]), ld_x), 1:size(Zp_x, 1))
-        end, x0)
+        # Independent oracle H_22 & H_21 via 4-point Richardson FD of exact 1-level ForwardDiff.gradient
+        sum_ll_Z = (phi, Zmat, ld_v) -> -sum(t -> obs_ll(phi, @view(Zmat[t, :]), ld_v), 1:size(Zmat, 1))
+        h4 = eps(Float64)^(1 / 5)
+        H22_or = zeros(n2, n2)
+        for j in 1:n2
+            hj = h4 * max(0.25, abs(pv0[j]))
+            pp1 = copy(pv0); pm1 = copy(pv0); pp2 = copy(pv0); pm2 = copy(pv0)
+            pp1[j] += hj; pm1[j] -= hj; pp2[j] += 2hj; pm2[j] -= 2hj
+            g1 = MEM.ForwardDiff.gradient(p -> sum_ll_Z(p, Zm, ld), pp1)
+            g2 = MEM.ForwardDiff.gradient(p -> sum_ll_Z(p, Zm, ld), pm1)
+            g3 = MEM.ForwardDiff.gradient(p -> sum_ll_Z(p, Zm, ld), pp2)
+            g4 = MEM.ForwardDiff.gradient(p -> sum_ll_Z(p, Zm, ld), pm2)
+            H22_or[:, j] .= (-g3 .+ 8 .* g1 .- 8 .* g2 .+ g4) ./ (12 * hj)
+        end
+        H22_or = 0.5 .* (H22_or .+ transpose(H22_or))
+        U_t = Matrix{Float64}(transpose(mod.U))
+        rms_L = max(norm(p_L) / sqrt(nL), 1.0)
+        H21_or = zeros(n2, nL)
+        grad_at_pl = plv -> begin
+            Lp_x = MEM._unpack_lower(plv, nn)
+            Zp_x = Matrix{Float64}(transpose(LowerTriangular(Lp_x) \ U_t))
+            ld_x = -sum(i -> log(max(abs(Lp_x[i, i]), 1e-16)), 1:nn)
+            MEM.ForwardDiff.gradient(p -> sum_ll_Z(p, Zp_x, ld_x), pv0)
+        end
+        for j in 1:nL
+            aj = abs(p_L[j])
+            hj = aj > 0 ? min(h4 * aj, 0.05 * aj) : h4 * rms_L
+            pp1 = copy(p_L); pm1 = copy(p_L); pp2 = copy(p_L); pm2 = copy(p_L)
+            pp1[j] += hj; pm1[j] -= hj; pp2[j] += 2hj; pm2[j] -= 2hj
+            H21_or[:, j] .= (-grad_at_pl(pp2) .+ 8 .* grad_at_pl(pp1) .-
+                             8 .* grad_at_pl(pm1) .+ grad_at_pl(pm2)) ./ (12 * hj)
+        end
         G = reduce(vcat, [MEM.ForwardDiff.gradient(pv -> obs_ll(pv, @view(Zm[t, :]), ld), pv0)' for t in 1:size(Zm, 1)])
-        MEM._twostep_ml_joint_vcov(Delta1, G, H_joint[1:n2, 1:n2], H_joint[1:n2, (n2 + 1):end], vt)
+        MEM._twostep_ml_joint_vcov(Delta1, G, H22_or, H21_or, vt)
     end
 
     B3 = [1.0 0.35 -0.25; 0.20 1.05 0.40; -0.30 0.25 1.10]

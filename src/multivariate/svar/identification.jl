@@ -141,7 +141,10 @@ rows are dropped pairwise.
 - `NamedTuple`: `(Q, b1, first_stage_F, z_eff)` where `Q` is the rotation matrix with the first column identified, `b1` is the normalized impact vector, and `first_stage_F` is the first-stage OLS F-statistic (warns if below `10`).
 """
 function identify_proxy(model::VARModel{T}, z::AbstractVector;
-                        normalize::Int=1, normalize_value::Real=one(T)) where {T<:AbstractFloat}
+                        normalize::Int=1, normalize_value::Real=one(T),
+                        kwargs...) where {T<:AbstractFloat}
+    isempty(kwargs) || throw(ArgumentError(
+        "identify_proxy: unknown keyword argument(s): $(join(keys(kwargs), ", "))"))
     n = nvars(model)
     (1 <= normalize <= n) || throw(ArgumentError("normalize must be in 1:$n"))
     U = model.U
@@ -1375,7 +1378,11 @@ function compute_Q(model::VARModel{T}, method::Symbol;
             "compute_Q: cannot supply both custom rotation Q and method=:$method"))
         size(Q) == (n, n) || throw(DimensionMismatch(
             "compute_Q: custom Q must be $n × $n, got $(size(Q))"))
-        return _assert_orthogonal(Matrix{T}(Q), :custom)
+        Qm = Matrix{T}(Q)
+        d = norm(Qm' * Qm - I(n))
+        d < T(1e-6) || throw(IdentificationError(
+            "compute_Q(Q=...): custom Q must be orthogonal (‖Q'Q−I‖=$d)"))
+        return Qm
     end
     haskey(IDENTIFICATION_REGISTRY, method) || throw(ArgumentError("Unknown method: $method"))
     Q_out = if method == :cholesky
@@ -1444,7 +1451,7 @@ function compute_Q(model::VARModel{T}, method::Symbol;
         isnothing(transition_var) &&
             throw(ArgumentError("smooth_transition requires transition_var kwarg"))
         res_st = identify_smooth_transition(model, transition_var)
-        G_bar = mean(res_st.transition_weights)
+        G_bar = mean(res_st.G_values)
         lambda_bar = (one(T) - G_bar) .* res_st.Lambda[1] .+ G_bar .* res_st.Lambda[2]
         _heteroskedastic_uncond_Q(res_st.B0, lambda_bar)
     elseif method == :external_volatility
@@ -1665,21 +1672,20 @@ function modal_model(s::_SetIdentifiedSVAR{T}; bandwidth::Union{Nothing,Real}=no
 end
 
 """
-    joint_band(s; conf_level=DEFAULT_CI_MACRO, loss=:absolute, level=nothing) -> (lower, upper)
+    joint_band(s; conf_level=DEFAULT_CI_MACRO, loss=:absolute) -> (lower, upper)
 
 Inoue–Kilian (2022) joint credible set: the componentwise envelope of the
-lowest-loss draws whose (positive) weights sum to at least `conf_level` (or `level`),
+lowest-loss draws whose (positive) weights sum to at least `conf_level`,
 always including the median-target IRF. Draws with non-positive weight are skipped
 when accumulating the HPD set. A draw is inside the band iff every `(h, i, j)`
 entry lies in `[lower, upper]`. Supports `loss=:absolute` (standardized L1) and
 `loss=:quadratic` / `:squared` (standardized L2).
 """
 function joint_band(s::_SetIdentifiedSVAR{T}; conf_level::Real=DEFAULT_CI_MACRO,
-                    loss::Symbol=:absolute,
-                    level::Union{Nothing,Real}=nothing) where {T<:AbstractFloat}
+                    loss::Symbol=:absolute) where {T<:AbstractFloat}
     loss in (:absolute, :quadratic, :squared) || throw(ArgumentError(
         "loss must be :absolute, :quadratic, or :squared, got :$loss"))
-    lv = _validate_conf_level(level === nothing ? conf_level : level)
+    lv = _validate_conf_level(conf_level)
     n_d = size(s.irf_draws, 1)
     n_d == 0 && throw(ArgumentError("identified set has no draws"))
     med = _median_irf(s)

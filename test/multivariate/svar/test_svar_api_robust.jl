@@ -376,18 +376,35 @@ end
                                         compute_weights=true, rng=rng)
         @test res.single_prior_lower ≈ arias.irf_quantiles[:, :, :, 1]
         @test res.single_prior_upper ≈ arias.irf_quantiles[:, :, :, end]
-        w = arias.weights
+        # Giacomini–Kitagawa (2021) Theorem 1: for EVERY conditional prior π(Q | φ) ∈ P_GK
+        # (including conditional Haar, which assigns marginal weight 1/n_nonempty to each
+        # non-empty reduced-form draw φ_s rather than tilting φ by acceptance rate α_s),
+        # the robust credible region [cl, cu] covers at least `res.level` posterior mass.
+        w_raw = arias.weights
         n_acc = size(arias.irf_draws, 1)
+        counts_s = [round(Int, a * nrot) for a in arias.acceptance_rates]
+        @test sum(counts_s) == n_acc
+        n_ok_s = count(>(0), counts_s)
+        w_gk = zeros(eltype(w_raw), n_acc)
+        pos = 1
+        for c in counts_s
+            c == 0 && continue
+            rng_s = pos:(pos + c - 1)
+            sw = sum(@view w_raw[rng_s])
+            w_gk[rng_s] .= (@view w_raw[rng_s]) ./ (sw * n_ok_s)
+            pos += c
+        end
+        @test sum(w_gk) ≈ 1.0 atol = 1e-12
         H, n, _ = size(res.robust_lower)
         for h in 1:H, i in 1:n, j in 1:n
             cl = res.robust_lower[h, i, j]
             cu = res.robust_upper[h, i, j]
             (isfinite(cl) && isfinite(cu)) || continue
-            mass = zero(eltype(w))
+            mass = zero(eltype(w_gk))
             for s in 1:n_acc
                 η = arias.irf_draws[s, h, i, j]
                 if cl - 1e-10 <= η <= cu + 1e-10
-                    mass += w[s]
+                    mass += w_gk[s]
                 end
             end
             @test mass >= res.level - 1e-12

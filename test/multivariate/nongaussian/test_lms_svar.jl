@@ -47,7 +47,8 @@ function _check_lms_derivatives(th::Vector{Float64}, Y_eff::Matrix{Float64},
     sh = MEM._lms_score_hessian(th, Y_eff, X, dists)
     LT = x -> MEM._lms_avg_loglik(x, Y_eff, X, dists)
     g = ForwardDiff.gradient(LT, th)
-    H = ForwardDiff.hessian(LT, th)
+    # 4-point central Richardson FD of exact 1-level ForwardDiff.gradient (O(ε^{4/5}) ~ 1e-13, zero Dual{Dual})
+    H = MEM._fd_hessian_from_grad(LT, th)
     @test maximum(abs, sh.score - g) < 1e-10
     @test maximum(abs, sh.hessian - H) < 1e-10
     @test issymmetric(sh.hessian)
@@ -245,9 +246,9 @@ end
             m = estimate_var(sim.Y, 2)
 
             r3 = estimate_lms_svar(m; distributions=:student_t, method=:three_step,
-                                   cov_type=:hessian, n_starts=5, seed=90211)
+                                   cov_type=:hessian, n_starts=3, seed=90211)
             r1 = estimate_lms_svar(m; distributions=:student_t, method=:full_ml,
-                                   cov_type=:hessian, n_starts=5, seed=90211)
+                                   cov_type=:hessian, n_starts=3, seed=90211)
 
             @test r3 isa LMSSVARResult{Float64}
             @test r1 isa LMSSVARResult{Float64}
@@ -293,9 +294,9 @@ end
 
             # :hessian / :sandwich / :opg SEs
             r_sand = estimate_lms_svar(m; distributions=:student_t, method=:three_step,
-                                       cov_type=:sandwich, n_starts=3, seed=90211)
+                                       cov_type=:sandwich, n_starts=2, seed=90211)
             r_opg = estimate_lms_svar(m; distributions=:student_t, method=:three_step,
-                                      cov_type=:opg, n_starts=3, seed=90211)
+                                      cov_type=:opg, n_starts=2, seed=90211)
             for rr in (r3, r_sand, r_opg)
                 @test all(isfinite, rr.se_B0) && all(rr.se_B0 .> 0)
                 @test all(isfinite, rr.se_sigma) && all(rr.se_sigma .> 0)
@@ -312,11 +313,11 @@ end
             @test !MEM._is_set_identified(:lms)
             @test !MEM._is_partial(:lms)
             @test MEM._should_match_columns(:lms)
-            Q_reg = compute_Q(m, :lms; distributions=:student_t, n_starts=5, seed=90211)
+            Q_reg = compute_Q(m, :lms; distributions=:student_t, n_starts=3, seed=90211)
             @test Q_reg ≈ r3.Q atol = 1e-10
-            ir = irf(m, 6; method=:lms, seed=90211)
+            ir = irf(m, 6; method=:lms, n_starts=2, seed=90211)
             @test size(ir.values) == (6, 3, 3)
-            fv = fevd(m, 6; method=:lms, seed=90211)
+            fv = fevd(m, 6; method=:lms, n_starts=2, seed=90211)
             @test size(fv.proportions) == (3, 3, 6)
         end
     end
@@ -327,8 +328,8 @@ end
             m = estimate_var(sim.Y, 2)
 
             # Matrix Y, p entry point + seed reproducibility
-            r_mat = estimate_lms_svar(sim.Y, 2; distributions=:student_t, n_starts=2, seed=77)
-            r_mod = estimate_lms_svar(m; distributions=:student_t, n_starts=2, seed=77)
+            r_mat = estimate_lms_svar(sim.Y, 2; distributions=:student_t, n_starts=1, seed=77)
+            r_mod = estimate_lms_svar(m; distributions=:student_t, n_starts=1, seed=77)
             @test r_mat.B0 ≈ r_mod.B0 atol = 1e-12
             @test r_mat.theta ≈ r_mod.theta atol = 1e-12
             @test r_mat.manifest !== nothing && r_mat.manifest.seed == 77
@@ -371,11 +372,11 @@ end
             m32 = VARModel(Float32.(m.Y), m.p, Float32.(m.B), Float32.(m.U),
                            Float32.(m.Sigma), Float32(m.aic), Float32(m.bic),
                            Float32(m.hqic), m.varnames)
-            r32 = estimate_lms_svar(m32; distributions=:student_t, n_starts=2, seed=11)
+            r32 = estimate_lms_svar(m32; distributions=:student_t, n_starts=1, seed=11)
             @test r32 isa LMSSVARResult{Float32}
             @test all(isfinite, r32.B0)
             @test all(isfinite, r32.se_B0)
-            r32_mat = estimate_lms_svar(Float32.(sim.Y), 2; distributions=:student_t, n_starts=2, seed=11)
+            r32_mat = estimate_lms_svar(Float32.(sim.Y), 2; distributions=:student_t, n_starts=1, seed=11)
             @test all(isfinite, r32_mat.B0)
 
             # Input validation

@@ -659,7 +659,7 @@ end
 
 function _external_vcov(p::Vector{T}, U, regimes, n::Int, K::Int) where {T<:AbstractFloat}
     nll = θ -> _k_regime_full_nll(θ, U, regimes, n, K)
-    H = Matrix{T}(ForwardDiff.hessian(nll, p))
+    H = _fd_hessian_from_grad(nll, p)
     Hinv = _spd_inv(H)
     meat = try
         _sandwich_meat(p, U, regimes, n, K)
@@ -1271,7 +1271,7 @@ function identify_markov_switching(model::VARModel{T}; n_regimes::Int=2,
     V = zeros(T, 0, 0)
     try
         nll_obs = θ -> _ms_observed_nll(θ, model.U, P, n, K)
-        V = _spd_inv(Matrix{T}(ForwardDiff.hessian(nll_obs, p)))
+        V = _spd_inv(_fd_hessian_from_grad(nll_obs, p))
         se, _ = _delta_B0_se(p, V, θ -> _k_regime_B0(θ, n), n)
     catch
         se = fill(T(NaN), n, n)
@@ -1339,8 +1339,9 @@ function _garch_pack_ab(alpha::T, beta::T) where {T<:AbstractFloat}
     T[-log(T(0.995) / s_tot - one(T)), -log(one(T) / frac - one(T))]
 end
 
-"""GARCH-SVAR negative log-likelihood in (θ, unconstrained GARCH) params. Dual-friendly."""
-function _garch_svar_nll(params, U, Lmat, n::Int; flip_last::Bool=false)
+"""Pre-whitened GARCH-SVAR negative log-likelihood in (θ, unconstrained GARCH) params.
+Uses `shocks = Z_L * Q` (zero matrix inversions inside L-BFGS / AD). Dual-friendly."""
+function _garch_svar_nll_whitened(params, Z_L, logdet_L, n::Int; flip_last::Bool=false)
     Tθ = eltype(params)
     n_angles = n * (n - 1) ÷ 2
     Q = n_angles == 0 ? Matrix{Tθ}(I, n, n) :
@@ -1349,13 +1350,11 @@ function _garch_svar_nll(params, U, Lmat, n::Int; flip_last::Bool=false)
         S_last = Diagonal(Tθ[j < n ? one(Tθ) : -one(Tθ) for j in 1:n])
         Q = Q * S_last
     end
-    B = Lmat * Q
-    shocks = U * transpose(B \ I)
-    T_obs = size(U, 1)
+    shocks = Z_L * Q
+    T_obs = size(Z_L, 1)
     nll = zero(Tθ)
     log2π = log(Tθ(2) * Tθ(π))
     half = Tθ(0.5)
-    logdetB = log(max(abs(det(B)), Tθ(1e-16)))
     for j in 1:n
         i0 = n_angles + (j - 1) * 3
         omega, alpha, beta = _garch_unpack_shock(view(params, (i0 + 1):(i0 + 3)))
@@ -1365,12 +1364,12 @@ function _garch_svar_nll(params, U, Lmat, n::Int; flip_last::Bool=false)
             nll += half * (log2π + log(h[t]) + resid_sq[t] / h[t])
         end
     end
-    nll += Tθ(T_obs) * logdetB
+    nll += Tθ(T_obs) * Tθ(logdet_L)
     nll
 end
 
-"""Per-observation GARCH-SVAR log-likelihood vector `[ℓ_1, ..., ℓ_T]` for score matrix `G_t`."""
-function _garch_svar_obs_ll_vec(params, U, Lmat, n::Int; flip_last::Bool=false)
+"""Pre-whitened per-observation GARCH-SVAR log-likelihood vector `[ℓ_1, ..., ℓ_T]`."""
+function _garch_svar_obs_ll_vec_whitened(params, Z_L, logdet_L, n::Int; flip_last::Bool=false)
     Tθ = eltype(params)
     n_angles = n * (n - 1) ÷ 2
     Q = n_angles == 0 ? Matrix{Tθ}(I, n, n) :
@@ -1379,13 +1378,11 @@ function _garch_svar_obs_ll_vec(params, U, Lmat, n::Int; flip_last::Bool=false)
         S_last = Diagonal(Tθ[j < n ? one(Tθ) : -one(Tθ) for j in 1:n])
         Q = Q * S_last
     end
-    B = Lmat * Q
-    shocks = U * transpose(B \ I)
-    T_obs = size(U, 1)
+    shocks = Z_L * Q
+    T_obs = size(Z_L, 1)
     log2π = log(Tθ(2) * Tθ(π))
     half = Tθ(0.5)
-    logdetB = log(max(abs(det(B)), Tθ(1e-16)))
-    ell = fill(-logdetB, T_obs)
+    ell = fill(-Tθ(logdet_L), T_obs)
     for j in 1:n
         i0 = n_angles + (j - 1) * 3
         omega, alpha, beta = _garch_unpack_shock(view(params, (i0 + 1):(i0 + 3)))
@@ -1396,6 +1393,22 @@ function _garch_svar_obs_ll_vec(params, U, Lmat, n::Int; flip_last::Bool=false)
         end
     end
     ell
+end
+
+"""GARCH-SVAR negative log-likelihood in (θ, unconstrained GARCH) params. Dual-friendly."""
+function _garch_svar_nll(params, U, Lmat, n::Int; flip_last::Bool=false)
+    Tθ = promote_type(eltype(params), eltype(Lmat))
+    Z_L = transpose(LowerTriangular(Lmat) \ transpose(U))
+    logdet_L = sum(i -> log(max(abs(Lmat[i, i]), Tθ(1e-16))), 1:n)
+    _garch_svar_nll_whitened(params, Z_L, logdet_L, n; flip_last=flip_last)
+end
+
+"""Per-observation GARCH-SVAR log-likelihood vector `[ℓ_1, ..., ℓ_T]` for score matrix `G_t`."""
+function _garch_svar_obs_ll_vec(params, U, Lmat, n::Int; flip_last::Bool=false)
+    Tθ = promote_type(eltype(params), eltype(Lmat))
+    Z_L = transpose(LowerTriangular(Lmat) \ transpose(U))
+    logdet_L = sum(i -> log(max(abs(Lmat[i, i]), Tθ(1e-16))), 1:n)
+    _garch_svar_obs_ll_vec_whitened(params, Z_L, logdet_L, n; flip_last=flip_last)
 end
 
 """
@@ -1409,7 +1422,7 @@ function _garch_free_nll(params, U, free::BitMatrix, n_free::Int, n::Int)
     B[free] = view(params, 1:n_free)
     dB = abs(det(B))
     dB <= Tθ(1e-14) && return Tθ(1e12)
-    shocks = U * transpose(B \ I)
+    shocks = U * transpose(inv(B))
     T_obs = size(U, 1)
     nll = zero(Tθ)
     log2π = log(Tθ(2) * Tθ(π))
@@ -1453,7 +1466,7 @@ function _estimate_garch11(epsilon_sq::Vector{T}) where {T<:AbstractFloat}
         ll = _garch11_loglik(p, epsilon_sq)
         ifelse(isfinite(ll), ll, T(1e20))
     end
-    result = _minimize_unconstrained(obj, params0; method=:nelder_mead, iterations=500)
+    result = _minimize_unconstrained(obj, params0; method=:nelder_mead, iterations=150)
 
     omega, alpha, beta = _garch_unpack_shock(result.minimizer)
     h = _garch11_filter(omega, alpha, beta, epsilon_sq)
@@ -1505,8 +1518,8 @@ function identify_garch(model::VARModel{T}; max_iter::Int=500,
     converged = false
     iter = 0
 
-    # Stage 1: alternating warm-start to locate basin of attraction
-    ws_cap = max_iter == 1 ? 1 : min(max_iter, 25)
+    # Stage 1: brief alternating warm-start to locate basin before joint L-BFGS MLE
+    ws_cap = max_iter == 1 ? 1 : min(max_iter, 3)
     for it in 1:ws_cap
         iter = it
 
@@ -1560,7 +1573,8 @@ function identify_garch(model::VARModel{T}; max_iter::Int=500,
             append!(p_ws, _garch_pack_shock(garch_params[j, 1], garch_params[j, 2],
                                              garch_params[j, 3]))
         end
-        nll_joint_fn = p -> _garch_svar_nll(p, model.U, L_mat, n)
+        logdet_L = -log_det_B0_inv
+        nll_joint_fn = p -> _garch_svar_nll_whitened(p, Z, logdet_L, n)
         best_p = copy(p_ws)
         best_nll = T(nll_joint_fn(best_p))
         rem_iters = max(max_iter - iter, 50)
@@ -1640,16 +1654,20 @@ function identify_garch(model::VARModel{T}; max_iter::Int=500,
     try
         p_L, Delta1 = _stage1_cholesky_influence(model.U, L_mat)
         x_joint = vcat(p_garch, p_L)
-        nll_full = x -> begin
-            phi = view(x, 1:n_2)
-            Lp = _unpack_lower(view(x, (n_2 + 1):(n_2 + n_L)), n)
-            _garch_svar_nll(phi, model.U, Lp, n; flip_last=flip_last)
-        end
-        H_joint = Matrix{T}(ForwardDiff.hessian(nll_full, x_joint))
-        H_22 = Matrix{T}(H_joint[1:n_2, 1:n_2])
-        H_21 = Matrix{T}(H_joint[1:n_2, (n_2 + 1):(n_2 + n_L)])
+        logdet_L = -log_det_B0_inv
+        nll_fixed = phi -> _garch_svar_nll_whitened(phi, Z, logdet_L, n; flip_last=flip_last)
+        H_22 = _fd_hessian_from_grad(nll_fixed, p_garch)
+        U_t = Matrix{T}(transpose(model.U))
+        H_21 = _fd_cross_hessian_from_grad(pl -> begin
+            Lp = _unpack_lower(pl, n)
+            ld = sum(i -> log(max(abs(Lp[i, i]), T(1e-16))), 1:n)
+            Zp = Matrix{T}(transpose(LowerTriangular(Lp) \ U_t))
+            ForwardDiff.gradient(
+                phi -> _garch_svar_nll_whitened(phi, Zp, ld, n; flip_last=flip_last),
+                p_garch)
+        end, p_L, n_2)
         G_t = Matrix{T}(ForwardDiff.jacobian(
-            phi -> _garch_svar_obs_ll_vec(phi, model.U, L_mat, n; flip_last=flip_last),
+            phi -> _garch_svar_obs_ll_vec_whitened(phi, Z, logdet_L, n; flip_last=flip_last),
             p_garch))
         V = _twostep_ml_joint_vcov(Delta1, G_t, H_22, H_21, :hessian)
         S_last = flip_last ? Diagonal(T[j < n ? one(T) : -one(T) for j in 1:n]) : I
@@ -1901,7 +1919,7 @@ function identify_smooth_transition(model::VARModel{T}, transition_var::Abstract
     se = fill(T(NaN), n, n)
     V = zeros(T, 0, 0)
     try
-        V = _spd_inv(Matrix{T}(ForwardDiff.hessian(obj, p_canon)))
+        V = _spd_inv(_fd_hessian_from_grad(obj, p_canon))
         B0_fn = p -> begin
             Lp = _st_unpack_L(view(p, 1:n_L), n)
             Qp_p = n_angles == 0 ? Matrix{eltype(p)}(I, n, n) :

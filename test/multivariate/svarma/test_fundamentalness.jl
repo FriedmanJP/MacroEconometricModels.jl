@@ -201,7 +201,7 @@ const _suppress_warnings = MEM._suppress_warnings
                 res_y = U_y .- fit_y
                 df2_1d = length(U_y) - 1 - 2
                 F_exact_1d = (dot(fit_y, fit_y) / 2.0) / (dot(res_y, res_y) / df2_1d)
-                @test isapprox(res_1d.f_stats[1], F_exact_1d; rtol=1e-10)
+                @test isapprox(res_1d.f_statistics[1], F_exact_1d; rtol=1e-10)
 
                 # Multivariate n=3, K_r=6: Wishart-corrected F is well-calibrated under H0
                 U_3d = randn(rng, T_m12, 3)

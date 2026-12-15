@@ -2665,3 +2665,31 @@ function irf_mean(result::AriasSVARResult{T}) where {T}
     end
     mean_irf
 end
+
+function irf_mean(result::BayesianSetIdentifiedSVAR{T}) where {T}
+    size(result.irf_draws, 1) == 0 && return copy(result.irf_mean)
+    wsum = sum(result.weights)
+    wsum > zero(T) || return copy(result.irf_mean)
+    _, horizon, n_vars, n_shocks = size(result.irf_draws)
+    mean_irf = zeros(T, horizon, n_vars, n_shocks)
+    for h in 1:horizon, i in 1:n_vars, j in 1:n_shocks
+        mean_irf[h, i, j] = sum(result.weights .* @view(result.irf_draws[:, h, i, j])) / wsum
+    end
+    mean_irf
+end
+
+function irf_percentiles(result::BayesianSetIdentifiedSVAR{T};
+                         quantiles::Vector{Float64}=[0.16, 0.5, 0.84]) where {T}
+    _irf_percentiles_from_draws(result.irf_draws, result.weights, quantiles; uniform_unweighted=false)
+end
+
+function irf_bounds(result::BayesianSetIdentifiedSVAR{T};
+                    quantiles=[0.16, 0.84]) where {T<:AbstractFloat}
+    qv = Float64[quantiles[1], quantiles[2]]
+    pct = irf_percentiles(result; quantiles=qv)
+    (pct[:, :, :, 1], pct[:, :, :, 2])
+end
+
+function irf_median(result::BayesianSetIdentifiedSVAR{T}) where {T}
+    irf_percentiles(result; quantiles=[0.5])[:, :, :, 1]
+end

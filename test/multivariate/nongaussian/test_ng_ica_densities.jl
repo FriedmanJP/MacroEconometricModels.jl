@@ -480,9 +480,12 @@ const MEM = MacroEconometricModels
         ll = MEM._garch11_loglik(params, eps_sq)
         @test isfinite(ll)
 
-        params_bad = [log(0.01), 5.0, 5.0]
-        ll_bad = MEM._garch11_loglik(params_bad, eps_sq)
-        @test isinf(ll_bad)
+        # Smooth strictly-stationary parameterization maps extreme inputs into α + β < 0.995
+        params_ext = [log(0.01), 5.0, 5.0]
+        om_e, al_e, be_e = MEM._garch_unpack_shock(params_ext)
+        @test om_e > 0 && al_e > 0 && be_e > 0 && (al_e + be_e) < 0.995
+        ll_ext = MEM._garch11_loglik(params_ext, eps_sq)
+        @test isfinite(ll_ext)
     end
 
     @testset "Estimate GARCH(1,1)" begin
@@ -556,7 +559,8 @@ const MEM = MacroEconometricModels
         stat, pval, df = MEM._cross_correlation_test(shocks, 5)
         @test stat >= 0
         @test 0 <= pval <= 1
-        @test df == 3 * (3 - 1) ÷ 2 * (5 + 1)
+        # M-4: symmetric lead-lag cross-correlations (±1..±lags, excluding lag 0)
+        @test df == 3 * (3 - 1) ÷ 2 * 2 * 5
     end
 
     @testset "dCov independence test" begin

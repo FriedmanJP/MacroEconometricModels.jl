@@ -207,18 +207,39 @@ const MEM = MacroEconometricModels
                 end
                 ll
             end
-            x_or = vcat(p_al, p_La)
-            H_or_joint = MEM.ForwardDiff.hessian(x -> begin
-                Tx = eltype(x)
-                phi_x = view(x, 1:n2_a)
-                Lp_x = MEM._unpack_lower(view(x, (n2_a + 1):(n2_a + 6)), 3)
-                Zp_x = transpose(LowerTriangular(Lp_x) \ transpose(md_a.U))
-                ld_x = -sum(i -> log(max(abs(Lp_x[i, i]), Tx(1e-16))), 1:3)
-                -sum(t -> obs_oracle(phi_x, @view(Zp_x[t, :]), ld_x), 1:size(Zp_x, 1))
-            end, x_or)
+            sum_ll_or = (phi, Zmat, ld_v) -> -sum(t -> obs_oracle(phi, @view(Zmat[t, :]), ld_v), 1:size(Zmat, 1))
+            h4_or = eps(Float64)^(1 / 5)
+            H22_or = zeros(n2_a, n2_a)
+            for j in 1:n2_a
+                hj = h4_or * max(0.25, abs(p_al[j]))
+                pp1 = copy(p_al); pm1 = copy(p_al); pp2 = copy(p_al); pm2 = copy(p_al)
+                pp1[j] += hj; pm1[j] -= hj; pp2[j] += 2hj; pm2[j] -= 2hj
+                g1 = MEM.ForwardDiff.gradient(p -> sum_ll_or(p, Z_a, ld_a), pp1)
+                g2 = MEM.ForwardDiff.gradient(p -> sum_ll_or(p, Z_a, ld_a), pm1)
+                g3 = MEM.ForwardDiff.gradient(p -> sum_ll_or(p, Z_a, ld_a), pp2)
+                g4 = MEM.ForwardDiff.gradient(p -> sum_ll_or(p, Z_a, ld_a), pm2)
+                H22_or[:, j] .= (-g3 .+ 8 .* g1 .- 8 .* g2 .+ g4) ./ (12 * hj)
+            end
+            H22_or = 0.5 .* (H22_or .+ transpose(H22_or))
+            Ua_t = Matrix{Float64}(transpose(md_a.U))
+            rms_La = max(norm(p_La) / sqrt(6.0), 1.0)
+            H21_or = zeros(n2_a, 6)
+            grad_pl_or = plv -> begin
+                Lp_x = MEM._unpack_lower(plv, 3)
+                Zp_x = Matrix{Float64}(transpose(LowerTriangular(Lp_x) \ Ua_t))
+                ld_x = -sum(i -> log(max(abs(Lp_x[i, i]), 1e-16)), 1:3)
+                MEM.ForwardDiff.gradient(p -> sum_ll_or(p, Zp_x, ld_x), p_al)
+            end
+            for j in 1:6
+                aj = abs(p_La[j])
+                hj = aj > 0 ? min(h4_or * aj, 0.05 * aj) : h4_or * rms_La
+                pp1 = copy(p_La); pm1 = copy(p_La); pp2 = copy(p_La); pm2 = copy(p_La)
+                pp1[j] += hj; pm1[j] -= hj; pp2[j] += 2hj; pm2[j] -= 2hj
+                H21_or[:, j] .= (-grad_pl_or(pp2) .+ 8 .* grad_pl_or(pp1) .-
+                                 8 .* grad_pl_or(pm1) .+ grad_pl_or(pm2)) ./ (12 * hj)
+            end
             G_or = reduce(vcat, [MEM.ForwardDiff.gradient(p -> obs_oracle(p, @view(Z_a[t, :]), ld_a), p_al)' for t in 1:size(Z_a, 1)])
-            vcov_or = MEM._twostep_ml_joint_vcov(
-                Delta1_a, G_or, H_or_joint[1:n2_a, 1:n2_a], H_or_joint[1:n2_a, (n2_a + 1):end], :sandwich)
+            vcov_or = MEM._twostep_ml_joint_vcov(Delta1_a, G_or, H22_or, H21_or, :sandwich)
             k_flip = dist === :pml ? 3 + 5 : 3 + 8
             @test maximum(abs.(rs_asym.vcov[1:3, k_flip])) > 1e-4
             @test maximum(abs.(rs_asym.vcov - vcov_or)) < 1e-10

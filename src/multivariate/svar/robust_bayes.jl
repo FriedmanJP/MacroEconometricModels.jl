@@ -581,7 +581,8 @@ function _gk_ineq_slack(sr::NarrativeShockRestriction, k::Int, irf, A0, Aplus, f
 end
 function _gk_ineq_slack(sr::NarrativeContributionRestriction, k::Int, irf, A0, Aplus, fevd, shocks=nothing)
     shocks === nothing && return 1.0
-    H = historical_shock_contribution(irf, shocks, sr.variable, sr.window)
+    H = _narrative_window_contributions(irf, shocks, sr.variable, sr.window)
+    H === nothing && return 1.0
     abs_j = abs(Float64(H[sr.shock]))
     if sr.kind === :overwhelming
         others = 0.0

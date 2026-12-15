@@ -275,10 +275,12 @@ end
     @testset "Weight variability with zero restrictions" begin
         rng = Xoshiro(42424)
         T_obs, n, p = 200, 3, 1
-        Y = randn(rng, T_obs, n)
+        B_corr = [1.0 0.0 0.0; 0.6 0.8 0.0; -0.3 0.5 0.9]
+        Y = randn(rng, T_obs, n) * B_corr'
         model = estimate_var(Y, p)
 
-        zrs = [zero_restriction(2, 1), zero_restriction(3, 1)]
+        # Split zeros across shocks 1 & 2 so q_1 varies on S^1 -> genuine draw-dependent weights
+        zrs = [zero_restriction(2, 1), zero_restriction(3, 2)]
         signs = [sign_restriction(1, 1, :positive)]
         restrictions = SVARRestrictions(n; zeros=zrs, signs=signs)
 
@@ -287,6 +289,13 @@ end
         @test unique_weights > 1
         @test all(w -> w > 0, result.weights)
         @test abs(sum(result.weights) - 1.0) < 1e-10
+
+        # Exact O(2) symmetry (MV2-C01): two impact zeros on shock 1 uniquely fix q_1 up to sign,
+        # so rotations of (q_2, q_3) are isometries with identical volume-element weights.
+        r_pin = SVARRestrictions(n; zeros=[zero_restriction(2, 1), zero_restriction(3, 1)],
+                                 signs=[sign_restriction(1, 1, :positive)])
+        res_pin = identify_arias(model, r_pin, 10; n_draws=10, n_rotations=100, rng=Xoshiro(42425))
+        @test all(w -> isapprox(w, 0.1; atol=1e-8), res_pin.weights)
     end
 
     @testset "Pure sign restrictions give unit weights" begin
@@ -490,12 +499,17 @@ end
         J = ForwardDiff.jacobian(ff_h, structpara)
         @test all(isfinite, J)
         @test size(J) == (22, 21)
-        @test rank(J) == length(structpara)
+        # MV2-C01: with exact orthogonal Q_rf = L_rf' * A0, w ∈ S^0 × S^1 × S^0 has 1 tangent dim,
+        # so dim(B)=12 + dim(Σ)=6 + dim(w)=1 = 19 == length(structpara) - length(zrs),
+        # and the restriction-manifold projection J * nullspace(Dh) has full rank 19.
+        @test rank(J) == length(structpara) - length(zrs)
         @test !any(isnan, J)
 
         zero_fn = MacroEconometricModels._build_zero_restrictions_fn(restrictions, n, m_size, p, max_h, Float64)
         # MV2-C01: zero_fn must vanish on the zero-restricted structural parameters
         @test norm(zero_fn(structpara)) < 1e-12
+        Ns_z = nullspace(ForwardDiff.jacobian(zero_fn, structpara))
+        @test rank(J * Ns_z) == size(Ns_z, 2)
         lve = MacroEconometricModels._log_volume_element(ff_h, structpara, zero_fn)
         lve_fd = MacroEconometricModels._log_volume_element_fd(ff_h, structpara, zero_fn)
         @test lve ≈ lve_fd rtol = 1e-6

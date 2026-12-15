@@ -2194,7 +2194,7 @@ function test_restrictions(result::GARCHSVARResult{T}, restrictions) where {T<:A
     p0_u = vcat(vec(B_init), ab0)
     obj_u = p -> _garch_free_nll(p, U, all_free, n * n, n)
     res_u = _minimize_unconstrained(obj_u, p0_u; method=:lbfgs, ad=:forward,
-                                    iterations=200, g_tol=T(1e-8),
+                                    iterations=300, g_tol=T(1e-10), f_reltol=T(1e-13),
                                     allow_f_increases=true)
     p_u = Vector{T}(res_u.minimizer)
     ℓ_u = -T(min(res_u.minimum, obj_u(p0_u)))
@@ -2207,7 +2207,7 @@ function test_restrictions(result::GARCHSVARResult{T}, restrictions) where {T<:A
     p0_r = vcat(B_r0[free], ab_u)
     obj_r = p -> _garch_free_nll(p, U, free, n_free, n)
     res_r = _minimize_unconstrained(obj_r, p0_r; method=:lbfgs, ad=:forward,
-                                    iterations=200, g_tol=T(1e-8),
+                                    iterations=300, g_tol=T(1e-10), f_reltol=T(1e-13),
                                     allow_f_increases=true)
     ℓ_r = -T(min(res_r.minimum, obj_r(p0_r)))
     _restriction_lr(ℓ_u, ℓ_r, q)

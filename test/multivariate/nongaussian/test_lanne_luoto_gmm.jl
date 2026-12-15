@@ -480,12 +480,16 @@ end
         @test res_a_lab.W != res_a.W
         @test isapprox(dot(res_a_lab.g_bar, res_a_lab.W * res_a_lab.g_bar),
                        dot(res_a.g_bar, res_a.W * res_a.g_bar); rtol=1e-10)
-        h_rec = recursiveness_hypothesis(size(res_a.B0, 1))
-        ht_w1 = test_svar_hypothesis(res_a, h_rec; method=:wald)
-        ht_w2 = test_svar_hypothesis(res_a_lab, h_rec; method=:wald)
+        # Test the SAME structural zero restriction before & after column permutation
+        n_a = size(res_a.B0, 1)
+        inv_pa = invperm(perm_a)
+        h_z1 = impact_zero_hypothesis(n_a, [(1, n_a)])
+        h_z2 = impact_zero_hypothesis(n_a, [(1, inv_pa[n_a])])
+        ht_w1 = test_svar_hypothesis(res_a, h_z1; method=:wald)
+        ht_w2 = test_svar_hypothesis(res_a_lab, h_z2; method=:wald)
         @test isapprox(ht_w1.statistic, ht_w2.statistic; rtol=1e-6, atol=1e-6)
-        ht_lr1 = test_svar_hypothesis(res_a, h_rec; method=:gmm_lr)
-        ht_lr2 = test_svar_hypothesis(res_a_lab, h_rec; method=:gmm_lr)
+        ht_lr1 = test_svar_hypothesis(res_a, h_z1; method=:gmm_lr)
+        ht_lr2 = test_svar_hypothesis(res_a_lab, h_z2; method=:gmm_lr)
         @test ht_lr1.statistic >= 0 && ht_lr2.statistic >= 0
         @test isapprox(ht_lr1.statistic, ht_lr2.statistic; rtol=1e-4, atol=1e-4)
     end

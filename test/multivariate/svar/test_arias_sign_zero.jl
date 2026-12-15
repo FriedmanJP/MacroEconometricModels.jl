@@ -163,7 +163,7 @@ using MacroEconometricModels
             @test size(mt_b.irf) == (4, 2, 2)
             mm_b = modal_model(b_hi)
             @test size(mm_b.irf) == (4, 2, 2)
-            jlo, jhi = joint_band(b_hi; level=0.68, loss=:quadratic)
+            jlo, jhi = joint_band(b_hi; conf_level=0.68, loss=:quadratic)
             @test all(jlo .<= jhi)
             jlo_a, jhi_a = joint_band(b_hi; conf_level=0.68, loss=:absolute)
             @test all(jlo_a .<= jhi_a)

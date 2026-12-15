@@ -299,6 +299,89 @@ function _twostep_gmm_joint_vcov(theta::AbstractVector{T}, W::AbstractMatrix{T},
 end
 
 """
+Symmetric Hessian via 4-point central Richardson finite differences of an exact
+1st-order `ForwardDiff.gradient`. Eliminates nested `Dual{Dual}` compile/runtime
+overhead while retaining O(ε^{4/5}) precision (~1e-13 in Float64, ~1e-6 in Float32).
+"""
+function _fd_hessian_from_grad(f::F, x::AbstractVector{T}) where {F,T<:AbstractFloat}
+    xv = Vector{T}(x)
+    m = length(xv)
+    H = zeros(T, m, m)
+    m == 0 && return H
+    cfg = ForwardDiff.GradientConfig(f, xv)
+    h4 = eps(T)^(one(T) / T(5))
+    xp1 = copy(xv)
+    xm1 = copy(xv)
+    xp2 = copy(xv)
+    xm2 = copy(xv)
+    gp1 = Vector{T}(undef, m)
+    gm1 = Vector{T}(undef, m)
+    gp2 = Vector{T}(undef, m)
+    gm2 = Vector{T}(undef, m)
+    @inbounds for j in 1:m
+        hj = h4 * max(T(0.25), abs(xv[j]))
+        xp1[j] = xv[j] + hj
+        xm1[j] = xv[j] - hj
+        xp2[j] = xv[j] + T(2) * hj
+        xm2[j] = xv[j] - T(2) * hj
+        ForwardDiff.gradient!(gp1, f, xp1, cfg)
+        ForwardDiff.gradient!(gm1, f, xm1, cfg)
+        ForwardDiff.gradient!(gp2, f, xp2, cfg)
+        ForwardDiff.gradient!(gm2, f, xm2, cfg)
+        inv12h = one(T) / (T(12) * hj)
+        for i in 1:m
+            H[i, j] = (-gp2[i] + T(8) * gp1[i] - T(8) * gm1[i] + gm2[i]) * inv12h
+        end
+        xp1[j] = xv[j]
+        xm1[j] = xv[j]
+        xp2[j] = xv[j]
+        xm2[j] = xv[j]
+    end
+    Matrix{T}((H .+ transpose(H)) .* T(0.5))
+end
+
+"""
+Cross-Hessian `H_21 = ∂²f / (∂phi ∂pl)` via 4-point central Richardson finite
+differences in `pl` of the exact 1st-order `ForwardDiff.gradient` w.r.t. `phi`.
+Keeps `LowerTriangular(Lp) \\ U'` in plain BLAS arithmetic (zero nested `Dual{Dual}`)
+and scales steps relative to `pl` so positive diagonal entries of `L` stay strictly positive.
+"""
+function _fd_cross_hessian_from_grad(grad_phi_at_pl::G, p_L::AbstractVector{T},
+                                     n_2::Int) where {G,T<:AbstractFloat}
+    plv = Vector{T}(p_L)
+    n_L = length(plv)
+    H_21 = zeros(T, n_2, n_L)
+    (n_2 == 0 || n_L == 0) && return H_21
+    h4 = eps(T)^(one(T) / T(5))
+    rms = max(norm(plv) / sqrt(T(n_L)), one(T))
+    plp1 = copy(plv)
+    plm1 = copy(plv)
+    plp2 = copy(plv)
+    plm2 = copy(plv)
+    @inbounds for j in 1:n_L
+        aj = abs(plv[j])
+        hj = aj > zero(T) ? min(h4 * aj, T(0.05) * aj) : h4 * rms
+        plp1[j] = plv[j] + hj
+        plm1[j] = plv[j] - hj
+        plp2[j] = plv[j] + T(2) * hj
+        plm2[j] = plv[j] - T(2) * hj
+        gp1 = grad_phi_at_pl(plp1)
+        gm1 = grad_phi_at_pl(plm1)
+        gp2 = grad_phi_at_pl(plp2)
+        gm2 = grad_phi_at_pl(plm2)
+        inv12h = one(T) / (T(12) * hj)
+        for i in 1:n_2
+            H_21[i, j] = (-gp2[i] + T(8) * gp1[i] - T(8) * gm1[i] + gm2[i]) * inv12h
+        end
+        plp1[j] = plv[j]
+        plm1[j] = plv[j]
+        plp2[j] = plv[j]
+        plm2[j] = plv[j]
+    end
+    H_21
+end
+
+"""
 Build the unconditional orthogonal rotation `Q_u` (`Q_u' Q_u = I`) consistent with
 heteroskedastic regime-1 impact `B₀` and sample-average shock variances `lambda_bar`.
 

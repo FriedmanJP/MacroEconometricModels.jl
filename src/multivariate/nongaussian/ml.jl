@@ -642,22 +642,20 @@ function _nongaussian_vcov(params::AbstractVector{T},
     p_L, Delta1 = _stage1_cholesky_influence(U, L_mat)
     x_joint = vcat(p_vec, p_L)
 
-    neg_ll_joint = x -> begin
-        Tx = eltype(x)
-        phi = view(x, 1:n_total)
-        pl = view(x, (n_total + 1):(n_total + n_L))
-        Lp = _unpack_lower(pl, n)
-        ld_inv = -sum(i -> log(max(abs(Lp[i, i]), Tx(1e-16))), 1:n)
-        Zp = transpose(LowerTriangular(Lp) \ transpose(U))
-        -_nongaussian_loglik_from_whitened(phi, Zp, ld_inv, n, distribution)
-    end
-
+    nll_fixed_L = phi -> -_nongaussian_loglik_from_whitened(phi, Z_chol, logdet_inv, n, distribution)
     obs_vec_fn = p -> _nongaussian_obs_loglik_vec(p, Z_chol, logdet_inv, n, distribution)
 
     vcov_full = try
-        H_joint = Matrix{T}(ForwardDiff.hessian(neg_ll_joint, x_joint))
-        H_22 = Matrix{T}(H_joint[1:n_total, 1:n_total])
-        H_21 = Matrix{T}(H_joint[1:n_total, (n_total + 1):(n_total + n_L)])
+        H_22 = _fd_hessian_from_grad(nll_fixed_L, p_vec)
+        U_t = Matrix{T}(transpose(U))
+        H_21 = _fd_cross_hessian_from_grad(pl -> begin
+            Lp = _unpack_lower(pl, n)
+            ld = -sum(i -> log(max(abs(Lp[i, i]), T(1e-16))), 1:n)
+            Zp = Matrix{T}(transpose(LowerTriangular(Lp) \ U_t))
+            ForwardDiff.gradient(
+                phi -> -_nongaussian_loglik_from_whitened(phi, Zp, ld, n, distribution),
+                p_vec)
+        end, p_L, n_total)
         G_t = Matrix{T}(ForwardDiff.jacobian(obs_vec_fn, p_vec))
         _twostep_ml_joint_vcov(Delta1, G_t, H_22, H_21, eff_type)
     catch

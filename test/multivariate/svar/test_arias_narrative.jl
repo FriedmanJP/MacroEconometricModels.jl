@@ -42,14 +42,17 @@ using MacroEconometricModels
 
     rng = Xoshiro(7)
     n_v, p_v, T_v = 3, 2, 150
-    Yb = randn(rng, T_v, n_v)
+    B_corr = [1.0 0.0 0.0; 0.6 0.8 0.0; -0.3 0.5 0.9]
+    Yb = randn(rng, T_v, n_v) * B_corr'
     for t in 3:T_v
-        Yb[t, :] .= 0.5 .* Yb[t-1, :] .- 0.15 .* Yb[t-2, :] .+ 0.6 .* randn(rng, n_v)
+        Yb[t, :] .= 0.5 .* Yb[t-1, :] .- 0.15 .* Yb[t-2, :] .+ 0.6 .* (B_corr * randn(rng, n_v))
     end
     model_b = estimate_var(Yb, p_v)
+    # One zero restriction on shock 1 and one on shock 2: shock 1 varies along S^1 so
+    # Arias Prop. 4 volume-element weights genuinely depend on Q (not O(2)-invariant).
     restr_zs = SVARRestrictions(n_v;
-        zeros=[ZeroRestriction(1, 1, 0), ZeroRestriction(2, 1, 0)],
-        signs=[SignRestriction(3, 1, 0, 1)])
+        zeros=[ZeroRestriction(2, 1, 0), ZeroRestriction(3, 2, 0)],
+        signs=[SignRestriction(1, 1, 0, 1)])
 
     @testset "identify_arias populates ess / ess_fraction" begin
         nd = 120
@@ -62,6 +65,15 @@ using MacroEconometricModels
         @test !all(≈(r.weights[1]), r.weights)
         @test r.ess < nd
         @test sum(r.weights) ≈ 1.0
+
+        # Exact O(2) symmetry check (MV2-C01): when n-1=2 impact zeros pin shock 1 uniquely
+        # and shocks 2–3 are unrestricted, true Arias weights are invariant across O(2) rotations.
+        restr_pin = SVARRestrictions(n_v;
+            zeros=[ZeroRestriction(1, 1, 0), ZeroRestriction(2, 1, 0)],
+            signs=[SignRestriction(3, 1, 0, 1)])
+        r_pin = identify_arias(model_b, restr_pin, 6; n_draws=20, n_rotations=200,
+                               rng=Random.Xoshiro(43))
+        @test r_pin.ess ≈ 20.0 atol = 1e-6
 
         r_raw = identify_arias(model_b, restr_zs, 6; n_draws=nd, n_rotations=300,
                                normalize_weights=false, rng=Random.Xoshiro(42))
