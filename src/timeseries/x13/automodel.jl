@@ -6,41 +6,128 @@
 
 # Automatic ARIMA model identification (TRAMO-style search)
 
+"""
+    _x13_common_aicc(resid, n_common, k) -> Float64
+
+Score a candidate regARIMA model on the trailing `n_common` filtered residuals so AICc is
+strictly comparable (and scale-invariant) across models with different `(p, d, q, P, D, Q)`.
+"""
+function _x13_common_aicc(resid::Vector{Float64}, n_common::Int, k::Int)
+    (n_common <= k + 1 || length(resid) < n_common) && return Inf
+    r = @view resid[(end - n_common + 1):end]
+    s2 = sum(abs2, r) / n_common
+    (!isfinite(s2) || s2 <= 0.0) && return Inf
+    ll = -0.5 * n_common * (log(2π * s2) + 1.0)
+    aic = -2.0 * ll + 2.0 * k
+    return aic + 2.0 * k * (k + 1.0) / (n_common - k - 1.0)
+end
+
 function _x13_auto_model(y::Vector{Float64}, frequency::Int;
+                         X::Matrix{Float64}=Matrix{Float64}(undef, length(y), 0),
+                         outliers::Bool=false,
+                         outlier_types::Vector{_X13OutlierType}=_X13OutlierType[_X13_AO, _X13_LS, _X13_TC],
+                         critical_value::Float64=0.0,
                          maxorder::Tuple{Int,Int}=(3, 2),
                          maxdiff::Tuple{Int,Int}=(2, 1))
-    n = length(y); X = Matrix{Float64}(undef, n, 0)
+    n = length(y)
+    X_base = size(X, 1) == n ? X : Matrix{Float64}(undef, n, 0)
     max_pq, max_PQ = maxorder; max_d, max_D = maxdiff
     frequency <= 1 && (max_D = 0; max_PQ = 0)
-    best_d = min(1, max_d); best_D = frequency > 1 ? min(1, max_D) : 0
-    best_aicc = Inf; best_model = nothing
+
+    # TRAMO step 1: when outliers=true, pre-screen outliers with the default Airline model
+    # so large spikes do not distort differencing or ARMA order identification.
+    X_sel = copy(X_base)
+    if outliers
+        d0 = min(1, max_d); D0 = frequency > 1 ? min(1, max_D) : 0
+        q0 = min(1, max_pq); Q0 = frequency > 1 ? min(1, max_PQ) : 0
+        if n - (d0 + D0 * frequency) >= max(10, 2 * frequency)
+            pre_model = _X13ARIMAModel(_X13ARIMASpec(0, d0, q0, 0, D0, Q0, frequency))
+            pre_otls = try
+                _x13_detect_outliers!(pre_model, y, X_base;
+                                      types=outlier_types, critical_value=critical_value)
+            catch
+                _X13Outlier[]
+            end
+            for o in pre_otls
+                X_sel = hcat(X_sel, _x13_make_outlier_regressor(o.type, o.position, n))
+            end
+        end
+    end
+    ncx_sel = size(X_sel, 2)
+
+    # Step 2: Select differencing orders (d, D) on a COMMON trailing residual window
+    diff_fits = Tuple{Int, Int, _X13ARIMAModel, Vector{Float64}, Int}[]
     for d in 0:max_d, D in 0:max_D
         lost = d + D * frequency
         n - lost < max(10, 2 * frequency) && continue
         q = min(1, max_pq); Q = (frequency > 1 && D >= 0) ? min(1, max_PQ) : 0
         spec = _X13ARIMASpec(0, d, q, 0, D, Q, frequency)
         model = _X13ARIMAModel(spec)
-        success = _x13_try_estimate!(model, y, X)
-        if success && isfinite(model.aicc) && model.aicc < best_aicc
-            best_aicc = model.aicc; best_d = d; best_D = D
-            best_model = _x13_copy_model(model)
+        if _x13_try_estimate!(model, y, X_sel)
+            resid, _, _ = _x13_filtered_gls(model, y, X_sel; drop_ma=true)
+            isempty(resid) && continue
+            k_par = q + Q + ncx_sel + 1
+            push!(diff_fits, (d, D, _x13_copy_model(model), resid, k_par))
         end
     end
+
+    best_d = min(1, max_d); best_D = frequency > 1 ? min(1, max_D) : 0
+    best_model = nothing
+    if !isempty(diff_fits)
+        n_common_diff = minimum(length(f[4]) for f in diff_fits)
+        best_aicc_diff = Inf
+        for (d, D, m, resid, k_par) in diff_fits
+            sc = _x13_common_aicc(resid, n_common_diff, k_par)
+            if isfinite(sc) && sc < best_aicc_diff
+                best_aicc_diff = sc; best_d = d; best_D = D; best_model = m
+            end
+        end
+    end
+
+    # Step 3: Select (p, q, P, Q) for fixed (best_d, best_D) on a COMMON trailing residual window
     d = best_d; D = best_D
     candidates = _x13_build_candidates(d, D, frequency, max_pq, max_PQ)
+    arma_fits = Tuple{_X13ARIMAModel, Vector{Float64}, Int}[]
     for (p, q, P, Q) in candidates
         p + q > max_pq && continue; P + Q > max_PQ && continue
         lost = d + D * frequency; nparams = p + q + P + Q
-        n - lost < max(10, nparams + 5) && continue
+        n - lost < max(10, nparams + ncx_sel + 5) && continue
         spec = _X13ARIMASpec(p, d, q, P, D, Q, frequency)
         model = _X13ARIMAModel(spec)
-        success = _x13_try_estimate!(model, y, X)
-        if success && isfinite(model.aicc) && model.aicc < best_aicc
-            best_aicc = model.aicc; best_model = _x13_copy_model(model)
+        if _x13_try_estimate!(model, y, X_sel)
+            resid, _, _ = _x13_filtered_gls(model, y, X_sel; drop_ma=true)
+            isempty(resid) && continue
+            k_par = nparams + ncx_sel + 1
+            push!(arma_fits, (_x13_copy_model(model), resid, k_par))
         end
     end
-    best_model === nothing && (best_model = _x13_fallback_model(y, frequency, n, X))
-    return (best_model, _X13Outlier[])
+
+    if !isempty(arma_fits)
+        n_common_arma = minimum(length(f[2]) for f in arma_fits)
+        best_aicc = Inf
+        for (m, resid, k_par) in arma_fits
+            sc = _x13_common_aicc(resid, n_common_arma, k_par)
+            if isfinite(sc) && sc < best_aicc
+                best_aicc = sc; best_model = m
+            end
+        end
+    end
+
+    best_model === nothing && (best_model = _x13_fallback_model(y, frequency, n, X_base))
+
+    # Step 4: Final outlier detection & estimation using the selected model on (y, X_base)
+    detected_outliers = _X13Outlier[]
+    if outliers
+        detected_outliers = try
+            _x13_detect_outliers!(best_model, y, X_base;
+                                  types=outlier_types, critical_value=critical_value)
+        catch
+            _X13Outlier[]
+        end
+    else
+        _x13_try_estimate!(best_model, y, X_base)
+    end
+    return (best_model, detected_outliers)
 end
 
 function _x13_build_candidates(d::Int, D::Int, frequency::Int, max_pq::Int, max_PQ::Int)

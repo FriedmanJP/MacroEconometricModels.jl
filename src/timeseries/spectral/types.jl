@@ -108,7 +108,7 @@ Result from transfer function (frequency response) analysis of a filter.
 - `freq::Vector{T}` — frequency grid [0, π]
 - `gain::Vector{T}` — gain (amplitude) at each frequency
 - `phase::Vector{T}` — phase shift (radians) at each frequency
-- `filter::Symbol` — filter type (:hp, :bk, :hamilton, :ideal_bandpass)
+- `filter::Symbol` — filter type (`:hp`, `:baxter_king`, `:hamilton`)
 """
 struct TransferFunctionResult{T<:AbstractFloat} <: AbstractAnalysisResult
     freq::Vector{T}

@@ -185,14 +185,14 @@ end
             end
         end
 
-        # Check invertibility
+        # Check invertibility: 1 + θ₁z + ... + θ_q z^q has companion first row -θ (TS1-C1)
         if model.q > 0
             q = model.q
             if q == 1
                 @test abs(model.theta[1]) < 1.0
             else
                 F = zeros(q, q)
-                F[1, :] = model.theta
+                F[1, :] = -model.theta
                 F[2:q, 1:q-1] = I(q-1)
                 @test maximum(abs.(eigvals(F))) < 1.0
             end
@@ -456,10 +456,135 @@ end
     @test count(r -> occursin("did not converge", r.message), tl.logs) == 5
 
     # Stationary estimation stays silent; near-unit AR/MA triggers boundary warning
-    y_stat = dgp_arima(Xoshiro(98211); phi=[0.5], T=200).y
+    rng = Xoshiro(98211)
+    y_stat = dgp_arima(rng; phi=[0.5], T=200).y
     @test_nowarn estimate_ar(y_stat, 1; method=:ols)
     @test_logs (:warn, r"near the unit circle|boundary") MacroEconometricModels._check_arima_boundary_roots(
         "estimate_ar", [0.9995], Float64[])
     @test_logs (:warn, r"near the unit circle|boundary") MacroEconometricModels._check_arima_boundary_roots(
         "estimate_ma", Float64[], [0.9995])
+end
+
+@testset "Wave 2 Econometric Rigor: Invertibility, MLE Hessian/vcov & Intercept Hygiene" begin
+    M = MacroEconometricModels
+
+    @testset "TS1-C1: Double-sided MA(2) invertibility & truncation sign" begin
+        # Invertible triangle for 1 + θ₁z + θ₂z² = 0: |θ₂| < 1, θ₂ + θ₁ > -1, θ₂ - θ₁ > -1.
+        # θ = [0.6, 0.6]: roots at (-0.6 ± i√2.04)/1.2 -> |z| = √(1/0.6) > 1 (INVERTIBLE)
+        @test M._is_invertible([0.6, 0.6]) == true
+        # θ = [0.6, -0.6]: 1 + 0.6z - 0.6z² has root z ≈ -0.884 inside unit circle (NON-INVERTIBLE)
+        @test M._is_invertible([0.6, -0.6]) == false
+        @test M._is_invertible([-0.6, -0.6]) == false
+        @test M._is_invertible([0.6, 0.6]) != M._is_invertible([0.6, -0.6])
+        @test M._is_invertible([NaN, 0.2]) == false
+        @test M._is_invertible([Inf, 0.2]) == false
+
+        # _truncate_to_invertible leaves invertible vectors untouched and projects non-invertible ones
+        @test M._truncate_to_invertible([0.6, 0.6]) ≈ [0.6, 0.6] atol=1e-12
+        trunc_bad = M._truncate_to_invertible([0.6, -0.6])
+        @test M._is_invertible(trunc_bad)
+        F_bad = [-trunc_bad[1] -trunc_bad[2]; 1.0 0.0]
+        @test maximum(abs, eigvals(F_bad)) < 1.0
+
+        # End-to-end MA(2) MLE recovery at θ = [0.6, 0.6] (previously rejected by TS1-C1!)
+        rng = Xoshiro(20261)
+        y_ma2 = dgp_arima(rng; theta=[0.6, 0.6], sigma=1.0, T=800).y
+        m_ma2 = estimate_ma(y_ma2, 2; method=:css_mle)
+        @test m_ma2.converged
+        @test M._is_invertible(m_ma2.theta)
+        @test m_ma2.theta[1] ≈ 0.6 atol=0.12
+        @test m_ma2.theta[2] ≈ 0.6 atol=0.12
+    end
+
+    @testset "TS1-C4: Non-zero mean AR(1) & ARMA(1,1) MLE vcov/stderror vs FD Hessian & OLS" begin
+        # Non-zero mean AR(1): y_t = 15 + 0.85 y_{t-1} + ε_t (unconditional mean μ = 100)
+        rng = Xoshiro(20262)
+        y_hi = dgp_arima(rng; phi=[0.85], c=15.0, sigma=1.0, T=500).y
+        m_mle = estimate_ar(y_hi, 1; method=:mle)
+        m_ols = estimate_ar(y_hi, 1; method=:ols)
+        se_mle = stderror(m_mle)
+        se_ols = stderror(m_ols)
+        V_mle = vcov(m_mle)
+        V_ols = vcov(m_ols)
+
+        @test all(isfinite, se_mle) && all(se_mle .> 0)
+        @test isapprox(se_mle, se_ols; rtol=0.15)
+        @test size(V_mle) == (2, 2)
+        @test V_mle ≈ V_mle' atol=1e-12
+        @test isposdef(Symmetric(V_mle))
+        @test sqrt.(diag(V_mle)) ≈ se_mle atol=1e-12
+        # Off-diagonal Cov(ĉ, φ̂) must be strictly non-zero (negative when μ > 0)
+        @test V_mle[1, 2] < -0.05
+        @test isapprox(V_mle[1, 2], V_ols[1, 2]; rtol=0.2)
+
+        # Direct finite-difference Hessian oracle in (μ, φ, log σ²) + delta-method Jacobian
+        mu_hat = m_mle.c / (1 - m_mle.phi[1])
+        p_opt = [mu_hat, m_mle.phi[1], log(m_mle.sigma2)]
+        f_nll = p -> M._arma_negloglik(p, y_hi, 1, 0; include_intercept=true)
+        h_fd = 1e-5
+        H_fd = zeros(3, 3)
+        for i in 1:3, j in i:3
+            ei = zeros(3); ei[i] = h_fd
+            ej = zeros(3); ej[j] = h_fd
+            val = (f_nll(p_opt + ei + ej) - f_nll(p_opt + ei - ej) -
+                   f_nll(p_opt - ei + ej) + f_nll(p_opt - ei - ej)) / (4 * h_fd^2)
+            H_fd[i, j] = H_fd[j, i] = val
+        end
+        C_fd = inv(H_fd)[1:2, 1:2]
+        J = [1 - m_mle.phi[1]  -mu_hat; 0.0  1.0]
+        V_fd = J * C_fd * J'
+        @test V_mle ≈ V_fd rtol=1e-2
+
+        # Non-zero mean ARMA(1,1) MLE vcov & stderror
+        rng = Xoshiro(20263)
+        y_arma = dgp_arima(rng; phi=[0.7], theta=[0.4], c=6.0, sigma=1.0, T=400).y
+        m_arma = estimate_arma(y_arma, 1, 1; method=:css_mle)
+        V_arma = vcov(m_arma)
+        se_arma = stderror(m_arma)
+        @test size(V_arma) == (3, 3)
+        @test V_arma ≈ V_arma' atol=1e-12
+        @test all(isfinite, se_arma) && all(se_arma .> 0)
+        @test abs(V_arma[1, 2]) > 1e-4  # full non-diagonal covariance (TS1-H11)
+    end
+
+    @testset "TS1-H11 & L5: ARMA(0,0) no-intercept σ², dof/coef hygiene & constant-series guard" begin
+        rng = Xoshiro(20264)
+        y_shift = 10.0 .+ randn(rng, 400)
+        m_wn0 = estimate_arma(y_shift, 0, 0; include_intercept=false)
+        @test m_wn0.c == 0.0
+        @test m_wn0.sigma2 ≈ mean(abs2, y_shift) atol=1e-10
+        @test m_wn0.sigma2 > 90.0   # must NOT demean around sample mean when include_intercept=false
+        @test isempty(coef(m_wn0))
+        @test isempty(stderror(m_wn0))
+        @test size(vcov(m_wn0)) == (0, 0)
+        @test dof(m_wn0) == 1       # σ² only
+        @test aic(m_wn0) ≈ -2 * loglikelihood(m_wn0) + 2 * dof(m_wn0) atol=1e-8
+
+        # AR(1) and ARMA(1,1) without intercept omit fixed-zero c from coef/stderror/vcov/dof
+        rng = Xoshiro(20265)
+        y_ar = dgp_arima(rng; phi=[0.6], T=300).y
+        for meth in (:ols, :mle)
+            m_ni = estimate_ar(y_ar, 1; method=meth, include_intercept=false)
+            @test m_ni.c == 0.0
+            @test length(coef(m_ni)) == 1
+            @test coef(m_ni)[1] == m_ni.phi[1]
+            @test length(stderror(m_ni)) == 1
+            @test size(vcov(m_ni)) == (1, 1)
+            @test dof(m_ni) == 2
+            @test aic(m_ni) ≈ -2 * loglikelihood(m_ni) + 2 * dof(m_ni) atol=1e-8
+            @test !occursin("Constant", sprint(show, m_ni))
+        end
+
+        # ARIMA(0,1,0) random walk r2 is computed on y_diff (near 0, not ~0.99 on levels)
+        rng = Xoshiro(20266)
+        y_rw = cumsum(randn(rng, 300))
+        m_rw = estimate_arima(y_rw, 0, 1, 0; include_intercept=false)
+        @test r2(m_rw) < 0.05
+
+        # _innovations_algorithm on constant series returns finite zeros (no NaN)
+        theta_const = M._innovations_algorithm(fill(5.0, 100), 2)
+        @test length(theta_const) == 2
+        @test all(isfinite, theta_const)
+        @test all(iszero, theta_const)
+    end
 end

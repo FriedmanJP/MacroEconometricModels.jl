@@ -50,7 +50,7 @@ function periodogram(y::AbstractVector{T}; window::Symbol=:rectangular,
     # FFT
     Y = FFTW.fft(yw)
     n_freq = div(n, 2) + 1
-    freq = T[π * (k - 1) / (n_freq - 1) for k in 1:n_freq]
+    freq = T[2π * (k - 1) / n for k in 1:n_freq]
 
     # Periodogram: |Y(f)|^2 / (2π n U)
     density = zeros(T, n_freq)
@@ -87,7 +87,7 @@ Estimate the spectral density of `y`.
 - `method::Symbol=:welch` — estimator: `:welch` (Welch's averaged modified periodogram, default),
   `:smoothed` (kernel-smoothed periodogram with Daniell kernel), or `:ar` (AR parametric spectrum via Burg's method)
 - `var=nothing` — variable name or index to extract when calling on `TimeSeriesData` or `PanelData`
-- `window::Symbol=:hann` — data window (`:welch` and `:smoothed`)
+- `window::Symbol` — data window (`:hann` default for `:welch`, `:rectangular` default for `:smoothed`)
 - `conf_level::Real=DEFAULT_CI_MACRO` — confidence level (default `0.68`)
 - `segment_length::Int=0` — segment length for `:welch` (`0` uses `max(16, n ÷ 4)`)
 - `overlap::Real=0.5` — fraction overlap in `[0, 1)` for `:welch`
@@ -122,6 +122,8 @@ function _spectral_welch(y::AbstractVector{T};
     lv = _validate_conf_level(conf_level)
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
+    (zero(T) <= T(overlap) < one(T)) ||
+        throw(ArgumentError("overlap must be in [0, 1), got $overlap"))
 
     seg_len = segment_length > 0 ? segment_length : max(16, n ÷ 4)
     seg_len = min(seg_len, n)
@@ -132,7 +134,7 @@ function _spectral_welch(y::AbstractVector{T};
     U = sum(w .^ 2) / seg_len
 
     n_freq = div(seg_len, 2) + 1
-    freq = T[π * (k - 1) / (n_freq - 1) for k in 1:n_freq]
+    freq = T[2π * (k - 1) / seg_len for k in 1:n_freq]
     density_sum = zeros(T, n_freq)
     n_segments = 0
 
@@ -155,13 +157,26 @@ function _spectral_welch(y::AbstractVector{T};
     n_segments == 0 && throw(ArgumentError("No complete segments; reduce segment_length"))
     density = density_sum ./ n_segments
 
-    # CI with equivalent degrees of freedom
-    nu = T(2 * n_segments)
+    # Welch (1967) / Percival & Walden (1993) overlap-adjusted equivalent DOF
+    w_energy = sum(abs2, w)
+    overlap_sum = zero(T)
+    for m_off in 1:(n_segments - 1)
+        shift = m_off * step
+        shift >= seg_len && break
+        c_m = zero(T)
+        @inbounds for t in 1:(seg_len - shift)
+            c_m += w[t] * w[t + shift]
+        end
+        c_m /= w_energy
+        overlap_sum += (one(T) - T(m_off) / T(n_segments)) * c_m^2
+    end
+    nu = max(T(2), T(2 * n_segments) / (one(T) + T(2) * overlap_sum))
     alpha = T(1 - lv)
     ci_lower = density .* (nu / T(quantile(Chisq(nu), 1 - alpha / 2)))
     ci_upper = density .* (nu / T(quantile(Chisq(nu), alpha / 2)))
 
-    bw = T(2π / seg_len) * n_segments  # effective bandwidth
+    # Effective equivalent noise bandwidth of the tapered segment (radians, strictly ≤ π)
+    bw = min(T(π), T(2π) * w_energy / max(sum(w)^2, eps(T)))
 
     SpectralDensityResult{T}(freq, density, ci_lower, ci_upper, :welch, bw, n)
 end
@@ -185,7 +200,7 @@ function _spectral_smoothed(y::AbstractVector{T};
 
     Y = FFTW.fft(yw)
     n_freq = div(n, 2) + 1
-    freq = T[π * (k - 1) / (n_freq - 1) for k in 1:n_freq]
+    freq = T[2π * (k - 1) / n for k in 1:n_freq]
 
     raw = zeros(T, n_freq)
     scale = T(2π) * n * U
@@ -280,9 +295,10 @@ function _burg_coefficients(y::AbstractVector{T}, p::Int) where {T<:AbstractFloa
         sigma2 *= (1 - rc^2)
 
         ef_old = copy(ef)
-        for t in (k+1):n
-            ef[t] = ef_old[t] + rc * eb[t-1]
-            eb[t] = eb[t-1] + rc * ef_old[t]
+        eb_old = copy(eb)
+        @inbounds for t in (k+1):n
+            ef[t] = ef_old[t] + rc * eb_old[t-1]
+            eb[t] = eb_old[t-1] + rc * ef_old[t]
         end
     end
 
@@ -314,8 +330,8 @@ function _spectral_ar(y::AbstractVector{T};
         density[k] = sigma2 / (T(2π) * abs2(denom))
     end
 
-    # AR spectrum CI (chi2 with 2 DOF equivalent, following Priestley 1981)
-    nu = T(2 * n / p)  # equivalent DOF
+    # AR spectrum CI (Berk 1974 Thm. 6; Priestley 1981 §7.8: Var(f̂) ≈ (2p/n) f² ⇒ ν = n/p)
+    nu = max(T(2), T(n) / T(p))
     alpha = T(1 - lv)
     ci_lower = density .* (nu / T(quantile(Chisq(nu), 1 - alpha / 2)))
     ci_upper = density .* (nu / T(quantile(Chisq(nu), alpha / 2)))

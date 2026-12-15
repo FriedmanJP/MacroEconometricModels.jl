@@ -69,6 +69,7 @@ function filter_x13(y::AbstractVector{T};
                     outliers::Bool=true,
                     critical_value::Float64=0.0,
                     dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     n = length(y)
     n < 3 * frequency && throw(ArgumentError(
         "filter_x13 requires at least 3 × frequency = $(3 * frequency) observations, got $n"))
@@ -78,6 +79,14 @@ function filter_x13(y::AbstractVector{T};
         "method must be :seats or :x11, got :$method"))
     transform ∉ (:auto, :none, :log) && throw(ArgumentError(
         "transform must be :auto, :none, or :log, got :$transform"))
+    transform == :log && any(v -> v <= zero(T), y) && throw(ArgumentError(
+        "transform=:log requires strictly positive data"))
+    easter_window < 1 && throw(ArgumentError(
+        "easter_window must be ≥ 1, got $easter_window"))
+    critical_value < 0 && throw(ArgumentError(
+        "critical_value must be non-negative, got $critical_value"))
+    dates !== nothing && length(dates) != n && throw(ArgumentError(
+        "dates length ($(length(dates))) must equal series length ($n)"))
     if model isa Symbol
         model === :auto || throw(ArgumentError(
             "model must be :auto or a 6-tuple (p,d,q,P,D,Q), got :$model"))
@@ -152,7 +161,9 @@ seasonal(r::X13FilterResult) = r.seasonal
 """
     adjusted(r::X13FilterResult) -> Vector
 
-Extract the seasonally adjusted series (trend plus irregular) from an [`X13FilterResult`](@ref).
+Extract the seasonally adjusted series (`trend + irregular = y - seasonal` under additive
+`:none` mode, or `trend .* irregular = y ./ seasonal` under multiplicative `:log` mode)
+from an [`X13FilterResult`](@ref).
 
 # Arguments
 - `r::X13FilterResult`: Seasonal adjustment result from [`filter_x13`](@ref).

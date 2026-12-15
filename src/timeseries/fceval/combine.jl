@@ -58,16 +58,28 @@ function combine_forecasts(actual::AbstractVector{<:Real}, F::AbstractMatrix{<:R
         inv_mse = one(T) ./ mse
         inv_mse ./ sum(inv_mse)
     elseif method === :granger_ramanathan
-        # min ‖a − F w‖²  s.t. 1'w = 1. KKT:  [F'F  1; 1'  0][w; λ] = [F'a; 1].
-        # Closed form: w = Σ⁻¹c + Σ⁻¹1 (1 − 1'Σ⁻¹c)/(1'Σ⁻¹1), Σ=F'F, c=F'a.
-        Sigma = Fm' * Fm
-        c = Fm' * a
-        Sinv = robust_inv(Matrix{T}(Sigma))
-        ones_M = ones(T, M)
-        Sinv_c = Sinv * c
-        Sinv_1 = Sinv * ones_M
-        denom = dot(ones_M, Sinv_1)
-        Sinv_c .+ Sinv_1 .* ((one(T) - dot(ones_M, Sinv_c)) / denom)
+        # min ‖a − F w‖²  s.t. 1'w = 1 via exact nullspace parameterization:
+        # write w = w₀ + Z u where w₀ = (1/M)1 and columns of Z span 1⊥, so 1'w = 1
+        # identically and u = pinv(F * Z) * (a - F * w₀) handles zero or collinear
+        # forecast matrices cleanly with minimum-norm finite weights (zero NaN/Inf).
+        if M == 1
+            T[one(T)]
+        else
+            w0 = fill(one(T) / T(M), M)
+            # Explicit orthonormal Helmert basis Z (M × (M-1)) spanning 1⊥ (1'Z = 0, Z'Z = I)
+            Z = zeros(T, M, M - 1)
+            @inbounds for j in 1:(M - 1)
+                s = sqrt(T(j * (j + 1)))
+                for i in 1:j
+                    Z[i, j] = one(T) / s
+                end
+                Z[j + 1, j] = -T(j) / s
+            end
+            FZ = Fm * Z
+            tol_fz = T(max(size(Fm)...)) * eps(T) * T(16) * norm(Fm)
+            u = pinv(FZ; atol=tol_fz) * (a .- Fm * w0)
+            w0 .+ Z * u
+        end
     else
         throw(ArgumentError("method must be :equal, :bates_granger, or :granger_ramanathan; got :$method"))
     end

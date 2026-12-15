@@ -339,7 +339,7 @@ function forecast(model::ARFIMAModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MAC
     fd = _frac_diff_weights(d, K)
     pi_w = _arfima_poly_ratio(_arfima_polymul(fd, a), b, K)     # π₀=1, π₁, …
 
-    mu = mean(model.y)
+    mu = model.c
     x = model.y .- mu
     x_ext = vcat(x, zeros(T, h))
     @inbounds for k in 1:h

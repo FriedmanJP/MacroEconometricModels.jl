@@ -230,12 +230,13 @@ function _estimate_sarima_internal(y::Vector{T}, p::Int, q::Int, P::Int, Q::Int,
         throw(ArgumentError("Unknown method: $method. Use :css, :mle, or :css_mle."))
 
     n = length(y)
-    c_init = include_intercept ? mean(y) : zero(T)
     # Start seasonal terms at zero and non-seasonal terms at the usual moment estimates;
     # a zero seasonal start is inside the stationary/invertible region by construction.
     phi_init = _yule_walker(y, p)
     theta_init = _innovations_algorithm(y, q)
     Phi_init = zeros(T, P); Theta_init = zeros(T, Q)
+    # CSS parameterizes the AR intercept c = μ(1 - Σφᵢ); MLE parameterizes process mean μ
+    c_init = include_intercept ? (method === :mle ? mean(y) : mean(y) * (one(T) - sum(phi_init))) : zero(T)
 
     if p == 0 && q == 0 && P == 0 && Q == 0
         c, sigma2, loglik, residuals, fitted = _white_noise_fit(y; include_intercept=include_intercept)
@@ -266,26 +267,33 @@ function _estimate_sarima_internal(y::Vector{T}, p::Int, q::Int, P::Int, Q::Int,
         residuals = _compute_arma_residuals(y, c_init, phi_e, theta_e)
         fitted = y .- residuals
         m = max(length(phi_e), length(theta_e))
-        sigma2 = var(view(residuals, m+1:n); corrected=false)
         n_eff = n - m
-        loglik = -T(n_eff / 2) * log(T(2π)) - T(n_eff / 2) * log(sigma2) -
-                 sum(abs2, view(residuals, m+1:n)) / (2 * sigma2)
+        ss = sum(abs2, view(residuals, m+1:n))
+        sigma2 = ss / n_eff
+        sigma2_safe = max(sigma2, floatmin(T))
+        loglik = -T(n_eff / 2) * log(T(2π)) - T(n_eff / 2) * log(sigma2_safe) -
+                 ss / (2 * sigma2_safe)
         return c_init, phi_init, theta_init, Phi_init, Theta_init, sigma2, loglik,
                residuals, fitted, converged, iterations
     end
 
     # ── MLE stage ────────────────────────────────────────────────────────
+    mu_init = c_init
     sigma2_init = if method === :css_mle
         phi_e = _expand_ar(phi_init, Phi_init, s)
         theta_e = _expand_ma(theta_init, Theta_init, s)
         r0 = _compute_arma_residuals(y, c_init, phi_e, theta_e)
         m0 = max(length(phi_e), length(theta_e))
-        m0 < n ? var(view(r0, m0+1:n); corrected=false) : var(y; corrected=false)
+        # Convert CSS AR intercept c = μ(1 - Σφ_e) into MLE process mean μ
+        denom_init = one(T) - sum(phi_e)
+        mu_init = include_intercept ? (abs(denom_init) > T(1e-8) ? c_init / denom_init : mean(y)) : zero(T)
+        m0 < n ? sum(abs2, view(r0, m0+1:n)) / (n - m0) :
+                 (include_intercept ? var(y; corrected=false) : sum(abs2, y) / n)
     else
-        var(y; corrected=false)
+        include_intercept ? var(y; corrected=false) : sum(abs2, y) / n
     end
 
-    params0 = _pack_sarima(c_init, phi_init, theta_init, Phi_init, Theta_init;
+    params0 = _pack_sarima(mu_init, phi_init, theta_init, Phi_init, Theta_init;
                            include_intercept=include_intercept,
                            log_sigma2=log(max(sigma2_init, T(1e-10))))
     obj = params -> _sarima_negloglik(params, y, p, q, P, Q, s;
@@ -409,27 +417,79 @@ StatsAPI.fit(::Type{SARIMAModel}, y::AbstractVector, p::Int, d::Int, q::Int,
 # =============================================================================
 
 """
+    _sarima_mle_vcov(m::SARIMAModel) -> Matrix
+
+Full MLE covariance matrix from the numerical Hessian of the seasonal negative
+log-likelihood evaluated at the process-mean optimum `μ = c / ((1 - Σφ)(1 - ΣΦ))`,
+mapped back to `coef(m)` via the exact delta-method Jacobian.
+"""
+function _sarima_mle_vcov(m::SARIMAModel)
+    T_f = eltype(m.y)
+    has_int = _has_intercept(m)
+    n_coef = (has_int ? 1 : 0) + m.p + m.q + m.P + m.Q
+    n_coef == 0 && return zeros(T_f, 0, 0)
+
+    s_phi = one(T_f) - sum(m.phi)
+    s_Phi = one(T_f) - sum(m.Phi)
+    denom = s_phi * s_Phi
+    mu = if has_int
+        abs(denom) > T_f(1e-10) ? m.c / denom : mean(m.y_diff)
+    else
+        zero(T_f)
+    end
+
+    params = _pack_sarima(mu, m.phi, m.theta, m.Phi, m.Theta;
+                          include_intercept=has_int,
+                          log_sigma2=log(max(m.sigma2, T_f(1e-10))))
+    obj = par -> _sarima_negloglik(par, m.y_diff, m.p, m.q, m.P, m.Q, m.s;
+                                   include_intercept=has_int)
+    H = _numerical_hessian(obj, params)
+    C_opt = try
+        H_sym = T_f(0.5) .* (H .+ H')
+        if isposdef(Symmetric(H_sym))
+            Matrix{T_f}(inv(Symmetric(H_sym))[1:n_coef, 1:n_coef])
+        else
+            H_coef = T_f(0.5) .* (H[1:n_coef, 1:n_coef] .+ H[1:n_coef, 1:n_coef]')
+            Matrix{T_f}(robust_inv(H_coef))
+        end
+    catch
+        try
+            Matrix{T_f}(robust_inv(H[1:n_coef, 1:n_coef]))
+        catch
+            return fill(T_f(NaN), n_coef, n_coef)
+        end
+    end
+
+    # Delta-method Jacobian from (μ, φ, θ, Φ, Θ) to (c, φ, θ, Φ, Θ), where c = μ(1-Σφ)(1-ΣΦ)
+    if has_int && (m.p > 0 || m.P > 0)
+        J = Matrix{T_f}(I, n_coef, n_coef)
+        J[1, 1] = denom
+        @inbounds for i in 1:m.p
+            J[1, 1 + i] = -mu * s_Phi
+        end
+        @inbounds for k in 1:m.P
+            J[1, 1 + m.p + m.q + k] = -mu * s_phi
+        end
+        V = J * C_opt * J'
+        return T_f(0.5) .* (V .+ V')
+    end
+    return T_f(0.5) .* (C_opt .+ C_opt')
+end
+
+"""
     _sarima_mle_stderror(m::SARIMAModel) -> Vector
 
-MLE standard errors from the numerical Hessian of the seasonal negative log-likelihood,
-matching `coef(m) = [c, φ, θ, Φ, Θ]`.
+MLE standard errors from the numerical Hessian of the seasonal negative log-likelihood
+and delta method from process mean `μ` back to AR intercept `c`.
 """
 function _sarima_mle_stderror(m::SARIMAModel)
     T_f = eltype(m.y)
-    n_coef = 1 + m.p + m.q + m.P + m.Q
-    params = _pack_sarima(m.c, m.phi, m.theta, m.Phi, m.Theta;
-                          include_intercept=true,
-                          log_sigma2=log(max(m.sigma2, T_f(1e-10))))
-    obj = par -> _sarima_negloglik(par, m.y_diff, m.p, m.q, m.P, m.Q, m.s;
-                                   include_intercept=true)
-    H = _numerical_hessian(obj, params)
-    try
-        C = robust_inv(H[1:n_coef, 1:n_coef])
-        return sqrt.(max.(diag(C), zero(T_f)))
-    catch
-        return fill(T_f(NaN), n_coef)
-    end
+    V = _sarima_mle_vcov(m)
+    return sqrt.(max.(diag(V), zero(T_f)))
 end
+
+"""Full covariance matrix of the SARIMA MLE coefficients."""
+StatsAPI.vcov(m::SARIMAModel) = _sarima_mle_vcov(m)
 
 """
     stderror(m::SARIMAModel) -> Vector
@@ -525,12 +585,47 @@ end
 # =============================================================================
 
 """
+    _sarima_css_ic(model::SARIMAModel, m_max, criterion, include_intercept) -> ic
+
+Evaluate a SARIMA CSS information criterion (`:aic`, `:aicc`, or `:bic`) on a COMMON
+conditioning window `t = m_max + 1 … n` so candidate orders with different expanded lag
+lengths `max(p + Ps, q + Qs)` are scored on the exact same sample size.
+"""
+function _sarima_css_ic(model::SARIMAModel, m_max::Int, criterion::Symbol, include_intercept::Bool)
+    res = model.residuals
+    T = eltype(res)
+    n = length(res)
+    k = model.p + model.q + model.P + model.Q + (include_intercept ? 1 : 0) + 1
+    if m_max + 1 > n
+        if criterion === :aic
+            return T(model.aic)
+        elseif criterion === :bic
+            return T(model.bic)
+        else
+            return n > k + 1 ? T(model.aic) + T(2 * k * (k + 1)) / T(n - k - 1) : T(Inf)
+        end
+    end
+    r = @view res[(m_max + 1):end]
+    N = length(r)
+    sigma2 = sum(abs2, r) / N
+    sigma2 <= zero(T) && return T(Inf)
+    loglik = -T(N) / 2 * (log(T(2π) * sigma2) + one(T))
+    if criterion === :aic
+        return -2 * loglik + 2 * k
+    elseif criterion === :aicc
+        return N > k + 1 ? (-2 * loglik + 2 * k + T(2 * k * (k + 1)) / T(N - k - 1)) : T(Inf)
+    else
+        return -2 * loglik + k * log(T(N))
+    end
+end
+
+"""
     auto_sarima(y, s; d=nothing, D=nothing, max_p=2, max_q=2, max_P=1, max_Q=1,
                 criterion=:aic, method=:css_mle, include_intercept=true,
                 dates=nothing) -> SARIMAModel
 
 Search seasonal and non-seasonal orders for a SARIMA model at period `s`, returning the
-best-fitting [`SARIMAModel`](@ref) by `criterion` (`:aic` or `:bic`).
+best-fitting [`SARIMAModel`](@ref) by `criterion` (`:aic`, `:aicc`, or `:bic`).
 
 Differencing orders are chosen first and held fixed while the ARMA orders are searched —
 the Hyndman & Khandakar (2008) convention, since information criteria are not comparable
@@ -542,13 +637,14 @@ seasonal unit root cannot be rejected at 5%), which requires `s ∈ {4, 12}` and
 explicitly. `d` is then selected by [`test_kpss`](@ref) on the seasonally differenced
 series (`d = 1` when level stationarity is rejected at 5%). Both are capped at 1.
 
-The ARMA order search runs with `method=:css` for speed — the Hyndman–Khandakar
-convention — and the winning orders are refit with `method` before being returned.
+The ARMA order search runs with `method=:css` scored on a common conditioning window
+across all feasible candidates so sample-size differences do not bias lag selection, and
+the winning orders are refit with `method` before being returned.
 
 # Keyword Arguments
 - `d::Union{Nothing,Int}=nothing`, `D::Union{Nothing,Int}=nothing` — fix the differencing orders instead of selecting them
 - `max_p::Int=2`, `max_q::Int=2`, `max_P::Int=1`, `max_Q::Int=1` — search bounds on the ARMA orders
-- `criterion::Symbol=:aic` — `:aic` or `:bic`
+- `criterion::Symbol=:aic` — `:aic`, `:aicc`, or `:bic`
 - `method::Symbol=:css_mle`, `include_intercept::Bool=true` — used for the final refit and passed to
   [`estimate_sarima`](@ref)
 - `dates::Union{Nothing,Vector{String}}=nothing` — optional date labels matching `length(y)`
@@ -563,34 +659,45 @@ function auto_sarima(y::AbstractVector{T}, s::Int;
                      criterion::Symbol=:aic, method::Symbol=:css_mle,
                      include_intercept::Bool=true,
                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
-    criterion in (:aic, :bic) ||
-        throw(ArgumentError("criterion must be :aic or :bic, got :$criterion"))
+    criterion in (:aic, :aicc, :bic) ||
+        throw(ArgumentError("criterion must be :aic, :aicc, or :bic, got :$criterion"))
     s >= 1 || throw(ArgumentError("seasonal period s must be ≥ 1, got $s"))
     y_vec = Vector{T}(y)
 
     D_use = D === nothing ? _auto_seasonal_diff(y_vec, s) : D
     d_use = d === nothing ? _auto_regular_diff(_seasonal_difference(y_vec, D_use, s)) : d
 
-    best_orders = nothing
-    best_ic = T(Inf)
+    candidates = Tuple{NTuple{4,Int}, SARIMAModel{T}}[]
     for pp in 0:max_p, qq in 0:max_q, PP in 0:max_P, QQ in 0:max_Q
         model = try
-            estimate_sarima(y_vec, pp, d_use, qq, PP, D_use, QQ, s;
-                            method=:css, include_intercept=include_intercept)
+            _suppress_warnings() do
+                estimate_sarima(y_vec, pp, d_use, qq, PP, D_use, QQ, s;
+                                method=:css, include_intercept=include_intercept)
+            end
         catch err
             # Order combinations that are infeasible for this sample length are skipped;
             # anything else is a genuine failure and must surface.
             err isa ArgumentError && continue
             rethrow(err)
         end
-        ic = criterion === :aic ? model.aic : model.bic
+        push!(candidates, ((pp, qq, PP, QQ), model))
+    end
+    isempty(candidates) && throw(ConvergenceError(
+        "auto_sarima: no candidate SARIMA model could be estimated on this series (length=$(length(y))) — relax search bounds or inspect series stationarity."))
+
+    # Score every feasible candidate on the same conditioning window t = m_max + 1 : n_diff
+    m_max = maximum(max(length(m.phi_expanded), length(m.theta_expanded)) for (_, m) in candidates)
+    best_orders = nothing
+    best_ic = T(Inf)
+    for (orders, model) in candidates
+        ic = _sarima_css_ic(model, m_max, criterion, include_intercept)
         if isfinite(ic) && ic < best_ic
             best_ic = ic
-            best_orders = (pp, qq, PP, QQ)
+            best_orders = orders
         end
     end
     best_orders === nothing && throw(ConvergenceError(
-        "auto_sarima: no candidate SARIMA model could be estimated on this series (length=$(length(y))) — relax search bounds or inspect series stationarity."))
+        "auto_sarima: no candidate SARIMA model produced a finite $criterion on this series (length=$(length(y)))."))
 
     pp, qq, PP, QQ = best_orders
     return estimate_sarima(y_vec, pp, d_use, qq, PP, D_use, QQ, s;

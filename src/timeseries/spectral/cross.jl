@@ -45,6 +45,8 @@ function cross_spectrum(x::AbstractVector{T}, y::AbstractVector{T};
     n = length(x)
     n == length(y) || throw(DimensionMismatch("x and y must have the same length"))
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
+    (zero(T) <= T(overlap) < one(T)) ||
+        throw(ArgumentError("overlap must be in [0, 1), got $overlap"))
 
     seg_len = segment_length > 0 ? segment_length : max(16, n ÷ 4)
     seg_len = min(seg_len, n)
@@ -54,7 +56,7 @@ function cross_spectrum(x::AbstractVector{T}, y::AbstractVector{T};
     U = sum(w .^ 2) / seg_len
 
     n_freq = div(seg_len, 2) + 1
-    freq = T[π * (k - 1) / (n_freq - 1) for k in 1:n_freq]
+    freq = T[2π * (k - 1) / seg_len for k in 1:n_freq]
 
     # Accumulators for auto- and cross-spectra
     Sxx = zeros(T, n_freq)

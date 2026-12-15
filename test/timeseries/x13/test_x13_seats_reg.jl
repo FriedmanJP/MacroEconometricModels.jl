@@ -44,10 +44,13 @@ const M_SEATS = MacroEconometricModels.X13
         @test M_SEATS._x13_poly_mod2([1.0, -1.0], 0.0) ≈ 0.0
         @test M_SEATS._x13_poly_mod2([1.0, -1.0], Float64(π)) ≈ 4.0 atol=1e-10
 
-        t, s, irr = M_SEATS._x13_partial_fractions(ones(50), [1.0, -1.0], [1.0, 0.0, 0.0, -1.0], 1.0)
-        @test length(t) == 50 && length(s) == 50 && length(irr) == 50
-        @test all(isfinite, t) && all(isfinite, irr)
-        @test all(t .>= 0) && all(irr .> 0)
+        # Coprime trend (1-B) and seasonal S(B) = 1+B+B²+B³ partial-fraction canonical split (TS1-C5)
+        t_pf, s_pf, irr_pf = M_SEATS._x13_partial_fractions(ones(50), [1.0, -1.0], [1.0, 1.0, 1.0, 1.0], 1.0)
+        @test length(t_pf) == 50 && length(s_pf) == 50 && length(irr_pf) == 50
+        @test all(isfinite, t_pf) && all(isfinite, s_pf) && all(isfinite, irr_pf)
+        @test all(t_pf .>= 0) && all(s_pf .>= 0) && all(irr_pf .> 0)
+        # Exact canonical irregular white noise = (3/32) * σ²/(2π) for constant numerator 1
+        @test all(v -> isapprox(v, (3.0 / 32.0) / (2π); rtol=1e-6), irr_pf)
     end
 
     @testset "Spectral density" begin
@@ -183,7 +186,18 @@ const M_SEATS = MacroEconometricModels.X13
         @test isfinite(best.aicc)
         air = M_SEATS._X13ARIMAModel(M_SEATS._X13ARIMASpec(0, 1, 1, 0, 1, 1, 12))
         M_SEATS._x13_estimate!(air, copy(y_monthly), Matrix{Float64}(undef, n, 0))
-        @test best.aicc < air.aicc
+        # Common-window AICc comparison (TS1-C7): auto-selected model ≤ (0,d,1)(0,D,1) baseline on common window
+        base_spec = M_SEATS._X13ARIMASpec(0, best.spec.d, 1, 0, best.spec.D, 1, 12)
+        base_m = M_SEATS._X13ARIMAModel(base_spec)
+        X_empty = Matrix{Float64}(undef, n, 0)
+        M_SEATS._x13_estimate!(base_m, copy(y_monthly), X_empty)
+        res_best, _, _ = M_SEATS._x13_filtered_gls(best, y_monthly, X_empty; drop_ma=true)
+        res_base, _, _ = M_SEATS._x13_filtered_gls(base_m, y_monthly, X_empty; drop_ma=true)
+        n_common = min(length(res_best), length(res_base))
+        k_best = best.spec.p + best.spec.q + best.spec.P + best.spec.Q + 1
+        k_base = base_spec.p + base_spec.q + base_spec.P + base_spec.Q + 1
+        @test M_SEATS._x13_common_aicc(res_best, n_common, k_best) <=
+              M_SEATS._x13_common_aicc(res_base, n_common, k_base) + 1e-6
 
         best_q, _ = M_SEATS._x13_auto_model(copy(y_quarterly), 4)
         @test best_q.spec.frequency == 4
@@ -271,7 +285,9 @@ const M_SEATS = MacroEconometricModels.X13
         outliers = M_SEATS._x13_detect_outliers!(model, copy(y_ol), X;
             types=[M_SEATS._X13_AO, M_SEATS._X13_LS], critical_value=3.0)
         @test outliers isa Vector{M_SEATS._X13Outlier}
-        @test length(outliers) >= 0
+        @test length(outliers) >= 2
+        @test any(o -> o.type == M_SEATS._X13_AO && o.position == 30, outliers)
+        @test any(o -> o.type == M_SEATS._X13_AO && o.position == 60, outliers)
     end
 
     @testset "Forecast and backcast" begin
@@ -339,5 +355,106 @@ const M_SEATS = MacroEconometricModels.X13
 
         r_qtd = filter_x13(y_quarterly; frequency=4, trading_day=true, easter=true)
         @test r_qtd isa X13FilterResult{Float64}
+    end
+
+    @testset "Wave 2 Econometric Rigor: TS1-C5, C6, C7 & H7" begin
+        @testset "TS1-C5: SEATS canonical decomposition (MA/SMA sensitivity & zero DC leak)" begin
+            # 1. Changing MA/SMA parameters (-0.8 vs +0.8) MUST substantially alter SEATS trend & seasonal
+            spec4 = M_SEATS._X13ARIMASpec(0, 1, 1, 0, 1, 1, 4)
+            m_pos = M_SEATS._X13ARIMAModel(spec4); m_pos.ma .= 0.8; m_pos.sma .= 0.8; m_pos.sigma2 = 1.0
+            m_neg = M_SEATS._X13ARIMAModel(spec4); m_neg.ma .= -0.8; m_neg.sma .= -0.8; m_neg.sigma2 = 1.0
+            s_pos = M_SEATS._x13_seats(m_pos, copy(y_quarterly), 4, M_SEATS._X13SEATSSpec())
+            s_neg = M_SEATS._x13_seats(m_neg, copy(y_quarterly), 4, M_SEATS._X13SEATSSpec())
+            @test maximum(abs, s_pos.trend .- s_neg.trend) > 1.0
+            @test maximum(abs, s_pos.seasonal .- s_neg.seasonal) > 0.5
+            @test s_pos.trend .+ s_pos.seasonal .+ s_pos.irregular ≈ y_quarterly atol=1e-10
+            @test s_neg.trend .+ s_neg.seasonal .+ s_neg.irregular ≈ y_quarterly atol=1e-10
+
+            # 2. Exact Wiener-Kolmogorov pole limits: W_T(0) = 1, W_S(0) = 0, W_S(π) = 1
+            _, ma_p = M_SEATS._x13_build_full_polynomials(m_pos, 4)
+            td, sd = M_SEATS._x13_build_component_denominators(m_pos, 4)
+            freqs = range(0.0, Float64(π), length=241)
+            _, _, _, w_t, w_s = M_SEATS._x13_canonical_decomposition(ma_p, td, sd, 1.0, freqs)
+            @test w_t[1] == 1.0 && w_s[1] == 0.0
+            @test w_t[end] == 0.0 && w_s[end] == 1.0
+
+            # 3. Zero DC leak on constant series y ≡ 100 under BOTH d=0,D=1 and d=1,D=1
+            y_const = fill(100.0, 80)
+            for (d_ord, D_ord) in ((0, 1), (1, 1))
+                sp_c = M_SEATS._X13ARIMASpec(0, d_ord, 1, 0, D_ord, 1, 4)
+                mc = M_SEATS._X13ARIMAModel(sp_c); mc.ma .= 0.4; mc.sma .= 0.5; mc.sigma2 = 1.0
+                sc = M_SEATS._x13_seats(mc, copy(y_const), 4, M_SEATS._X13SEATSSpec())
+                @test maximum(abs, sc.trend .- 100.0) < 1e-8
+                @test maximum(abs, sc.seasonal) < 1e-8
+                @test maximum(abs, sc.irregular) < 1e-8
+            end
+        end
+
+        @testset "TS1-C6 & H7: Auto-model outlier linearization & calendar regressors" begin
+            # Inject massive +500 AO at t=50; model=:auto with outliers=true must detect & linearize
+            y_spike = copy(y_monthly)
+            y_spike[50] += 500.0
+            r_clean = filter_x13(y_monthly; frequency=12, method=:seats, transform=:none, outliers=false)
+            r_with = filter_x13(y_spike; frequency=12, method=:seats, transform=:none, outliers=true)
+            r_without = filter_x13(y_spike; frequency=12, method=:seats, transform=:none, outliers=false)
+
+            @test r_with.n_outliers >= 1
+            @test r_without.n_outliers == 0
+            # Linearized trend & seasonal at t=50 stay uncorrupted; irregular absorbs the +500 AO
+            @test abs(r_with.trend[50] - r_clean.trend[50]) < 15.0
+            @test abs(r_with.seasonal[50] - r_clean.seasonal[50]) < 15.0
+            @test r_with.irregular[50] > 400.0
+            @test r_with.trend .+ r_with.seasonal .+ r_with.irregular ≈ y_spike atol=1e-8
+            # Without outlier detection, the +500 spike heavily corrupts trend and/or seasonal
+            @test abs(r_with.trend[50] - r_without.trend[50]) > 20.0 ||
+                  abs(r_with.adjusted[50] - r_without.adjusted[50]) > 20.0
+
+            # Calendar effects (trading_day & easter) visibly alter adjusted series & populate reg_coefs
+            res_cal = M_SEATS._x13_run(copy(y_monthly); frequency=12, start=(2010, 1),
+                                       transform=:none, trading_day=true, easter=true, outliers=false)
+            res_nocal = M_SEATS._x13_run(copy(y_monthly); frequency=12, start=(2010, 1),
+                                         transform=:none, trading_day=false, easter=false, outliers=false)
+            @test haskey(res_cal.regression_coefficients, "TD1")
+            @test haskey(res_cal.regression_coefficients, "Easter")
+            @test maximum(abs, res_cal.seats.seasonal .- res_nocal.seats.seasonal) > 1e-3
+
+            # TS1-H7: Filtered outlier detection on 48-month series with +500 AO at t=35 and LS at t=30
+            y48 = copy(y_monthly[1:48]); y48[35] += 500.0
+            m48 = M_SEATS._X13ARIMAModel(M_SEATS._X13ARIMASpec(0, 1, 1, 0, 1, 1, 12))
+            M_SEATS._x13_estimate!(m48, copy(y48), Matrix{Float64}(undef, 48, 0))
+            o48 = M_SEATS._x13_detect_outliers!(m48, copy(y48), Matrix{Float64}(undef, 48, 0);
+                                                types=[M_SEATS._X13_AO, M_SEATS._X13_LS])
+            @test any(o -> o.type == M_SEATS._X13_AO && o.position == 35, o48)
+
+            y_ls = copy(y_monthly); y_ls[65:end] .+= 80.0
+            m_ls = M_SEATS._X13ARIMAModel(M_SEATS._X13ARIMASpec(0, 1, 1, 0, 1, 1, 12))
+            M_SEATS._x13_estimate!(m_ls, copy(y_ls), Matrix{Float64}(undef, n, 0))
+            o_ls = M_SEATS._x13_detect_outliers!(m_ls, copy(y_ls), Matrix{Float64}(undef, n, 0);
+                                                 types=[M_SEATS._X13_AO, M_SEATS._X13_LS])
+            @test any(o -> o.type == M_SEATS._X13_LS && o.position == 65, o_ls)
+        end
+
+        @testset "TS1-C7: Forecast MA/SMA innovations, root check & common-window auto-model" begin
+            # _x13_forecast must depend on MA and SMA coefficients (previously ignored!)
+            sp_f = M_SEATS._X13ARIMASpec(0, 1, 1, 0, 1, 1, 4)
+            mf1 = M_SEATS._X13ARIMAModel(sp_f); mf1.ma .= 0.8; mf1.sma .= 0.8
+            mf2 = M_SEATS._X13ARIMAModel(sp_f); mf2.ma .= -0.8; mf2.sma .= -0.8
+            fc1 = M_SEATS._x13_forecast(mf1, y_quarterly, 8)
+            fc2 = M_SEATS._x13_forecast(mf2, y_quarterly, 8)
+            @test maximum(abs, fc1 .- fc2) > 0.5
+
+            # _x13_armafl! invokes _x13_check_roots and rejects non-invertible MA/non-stationary AR
+            m_bad = M_SEATS._X13ARIMAModel(M_SEATS._X13ARIMASpec(0, 0, 1, 0, 0, 0, 4))
+            m_bad.ma .= 1.5
+            _, _, _, _, info_bad = M_SEATS._x13_armafl!(copy(y_quarterly), m_bad, Matrix{Float64}(undef, nq, 0))
+            @test info_bad != 0
+            @test M_SEATS._x13_check_roots([NaN], :ma) == false
+
+            # Pillar 3: scale invariance of _x13_auto_model order selection
+            b1, _ = M_SEATS._x13_auto_model(copy(y_quarterly), 4; outliers=false)
+            b2, _ = M_SEATS._x13_auto_model(100.0 .* copy(y_quarterly), 4; outliers=false)
+            @test (b1.spec.p, b1.spec.d, b1.spec.q, b1.spec.P, b1.spec.D, b1.spec.Q) ==
+                  (b2.spec.p, b2.spec.d, b2.spec.q, b2.spec.P, b2.spec.D, b2.spec.Q)
+        end
     end
 end

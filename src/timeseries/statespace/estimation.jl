@@ -44,7 +44,8 @@ function _ss_loglik(Z::AbstractMatrix, Hobs::AbstractMatrix, Tt::AbstractMatrix,
     cvec = all(iszero, c) ? nothing : Vector{S}(c)
     G_kern = G === nothing ? nothing : Matrix{S}(Rm * Matrix{S}(G))
     return _kalman_filter!(nothing, ykern, Zm, Tm, RQR, Hm;
-                           d=dvec, b=cvec, a0=Vector{S}(a1), P0=Matrix{S}(P1), G=G_kern)
+                           d=dvec, b=cvec, a0=Vector{S}(a1), P0=Matrix{S}(P1),
+                           predict_first=false, G=G_kern)
 end
 
 # Build system matrices from builder θ (supporting ForwardDiff.Dual without constructing
@@ -90,7 +91,8 @@ function _ss_loglik_from_build(build::Function, θ::AbstractVector, ykern::Matri
         _kalman_init(init_mode, Tm, RQR, n_state; kappa=kappa)
     end
     return _kalman_filter!(nothing, ykern, Zm, Tm, RQR, Hm;
-                           d=dvec, b=cvec, a0=a_init, P0=P_init, G=G_kern)
+                           d=dvec, b=cvec, a0=a_init, P0=P_init,
+                           predict_first=false, G=G_kern)
 end
 
 # -----------------------------------------------------------------------------
@@ -108,7 +110,8 @@ function _ss_filter_smooth(spec::StateSpaceModel{T}, y::Matrix{T}) where {T<:Abs
     G_kern = spec.G === nothing ? nothing : Matrix{T}(spec.R * spec.G)
     store = KalmanFilterStore{T}(n_state, T_obs; innovations=true)
     ll = _kalman_filter!(store, ykern, spec.Z, spec.Tt, RQR, Hh;
-                         d=dvec, b=cvec, a0=spec.a1, P0=spec.P1, G=G_kern)
+                         d=dvec, b=cvec, a0=spec.a1, P0=spec.P1,
+                         predict_first=false, G=G_kern)
     a_smooth, P_smooth, _ = _rts_smoother(store, spec.Tt; G=G_kern, y=ykern)
 
     filtered_state = Matrix{T}(permutedims(store.a_filt))   # T_obs × n_state
@@ -121,14 +124,16 @@ function _ss_filter_smooth(spec::StateSpaceModel{T}, y::Matrix{T}) where {T<:Abs
     for t in 1:T_obs
         (store.v === nothing || !isassigned(store.v, t)) && continue
         v = store.v[t]; F = store.F[t]
-        length(v) == n_obs || continue                      # skip partially-missing rows
-        innov[t, :] = v
-        if n_obs == 1
+        obs_idx = findall(!isnan, @view(y[t, :]))
+        isempty(obs_idx) && continue
+        length(v) == length(obs_idx) || continue
+        innov[t, obs_idx] = v
+        if length(obs_idx) == 1
             f = F[1, 1]
-            stdres[t, 1] = f > 0 ? v[1] / sqrt(f) : T(NaN)
+            stdres[t, obs_idx[1]] = f > 0 ? v[1] / sqrt(f) : T(NaN)
         else
             L = safe_cholesky(Hermitian(Matrix{T}(F)))
-            stdres[t, :] = L \ v
+            stdres[t, obs_idx] = L \ v
         end
     end
     return (loglik=ll, filtered_state=filtered_state, filtered_cov=filtered_cov,
@@ -305,13 +310,17 @@ function estimate_tvp_reg(y, X::AbstractMatrix; include_intercept::Bool=true,
     Tt = Matrix{Float64}(I, k, k)
     Rr = Matrix{Float64}(I, k, k)
 
-    # TVP has a time-varying Z_t = X_t, so filter/smooth via a bespoke time-varying
-    # driver that still routes each step through the kernel's per-obs update — no
-    # sixth filter. The estimator maximizes the summed one-step log-likelihood.
-    v0 = max(var(vec(ydat[:, 1])), 1.0)
+    # Validate init_mode upfront (note: :stationary is invalid for random-walk T = I)
+    _kalman_init(init_mode, Tt, Matrix{Float64}(I, k, k), k; kappa=kappa)
+
+    # Filter out NaN observations when seeding initial variance (supports arbitrary missing y_t)
+    y_col = vec(ydat[:, 1])
+    y_valid = y_col[.!isnan.(y_col)]
+    isempty(y_valid) && throw(DataValidationError("estimate_tvp_reg: y contains no non-NaN observations"))
+    v0 = max(length(y_valid) > 1 ? var(y_valid) : 1.0, 1.0)
     θ0 = vcat(log(v0), fill(log(v0 / (100 * k)), k))   # [log σ²_ε, log σ²_η(1..k)]
 
-    ll_of = θ -> _tvp_loglik(ydat[:, 1], Xf, θ, Tt, Rr; kappa=kappa)
+    ll_of = θ -> _tvp_loglik(y_col, Xf, θ, Tt, Rr; init_mode=init_mode, kappa=kappa)
     nll = θ -> -ll_of(θ)
     res = _suppress_warnings() do
         _minimize_unconstrained(nll, θ0;
@@ -320,10 +329,11 @@ function estimate_tvp_reg(y, X::AbstractMatrix; include_intercept::Bool=true,
     θ̂ = res.minimizer
     converged = res.converged
 
-    fit = _tvp_filter_smooth(ydat[:, 1], Xf, θ̂, Tt, Rr; kappa=kappa)
+    fit = _tvp_filter_smooth(y_col, Xf, θ̂, Tt, Rr; init_mode=init_mode, kappa=kappa)
     Hh = reshape([exp(θ̂[1])], 1, 1)
     Qq = Matrix(Diagonal(exp.(θ̂[2:end])))
-    spec = StateSpaceModel(Xf[1:1, :], Hh, Tt, Qq; R=Rr, init_mode=init_mode, kappa=kappa)
+    # Store most recent covariate row X[end:end, :] so forecast(ss, h) holds latest X_T constant
+    spec = StateSpaceModel(Xf[end:end, :], Hh, Tt, Qq; R=Rr, init_mode=init_mode, kappa=kappa)
     θ_disp = exp.(θ̂)
     names = vcat("σ²_ε", ["σ²_η[$(j)]" for j in 1:k])
     converged || _warn_nonconvergence("estimate_tvp_reg", res.iterations, max_iter;
@@ -334,7 +344,8 @@ end
 # Time-varying-Z Kalman: type-generic in θ (supporting ForwardDiff.Dual for exact AD)
 # with pre-allocated buffers and O(k^2) exact Joseph covariance updates.
 function _tvp_loglik(y::AbstractVector{T}, X::Matrix{T}, θ::AbstractVector{S},
-                     Tt::Matrix{T}, R::Matrix{T}; kappa::Real) where {T<:AbstractFloat,S<:Real}
+                     Tt::Matrix{T}, R::Matrix{T};
+                     init_mode::Symbol=:kappa, kappa::Real=1e6) where {T<:AbstractFloat,S<:Real}
     W = promote_type(T, float(S))
     k = size(X, 2)
     H = exp(W(θ[1]))
@@ -346,9 +357,12 @@ function _tvp_loglik(y::AbstractVector{T}, X::Matrix{T}, θ::AbstractVector{S},
     Rm = Matrix{W}(R)
     RQR = Matrix{W}(Rm * Diagonal(Qd) * Rm')
     _symmetrize!(RQR)
-    a = zeros(W, k)
+    a1_init, P1_init = _suppress_warnings() do
+        _kalman_init(init_mode, Tm, RQR, k; kappa=W(kappa))
+    end
+    a = Vector{W}(a1_init)
     a_pred = Vector{W}(undef, k)
-    P = Matrix{W}(W(kappa) * Matrix{W}(I, k, k))
+    P = Matrix{W}(P1_init)
     P_pred = Matrix{W}(undef, k, k)
     P_tmp = Matrix{W}(undef, k, k)
     PZ = Vector{W}(undef, k)
@@ -359,13 +373,19 @@ function _tvp_loglik(y::AbstractVector{T}, X::Matrix{T}, θ::AbstractVector{S},
     log2pi = W(log(2π))
     eps_W = W(_kalman_eps(W))
     for t in 1:length(y)
-        mul!(a_pred, Tm, a)
-        mul!(P_tmp, Tm, P)
-        mul!(P_pred, P_tmp, Tm')
-        @inbounds for i in eachindex(P_pred, RQR)
-            P_pred[i] += RQR[i]
+        if t == 1
+            copyto!(a_pred, a)
+            copyto!(P_pred, P)
+            _symmetrize!(P_pred)
+        else
+            mul!(a_pred, Tm, a)
+            mul!(P_tmp, Tm, P)
+            mul!(P_pred, P_tmp, Tm')
+            @inbounds for i in eachindex(P_pred, RQR)
+                P_pred[i] += RQR[i]
+            end
+            _symmetrize!(P_pred)
         end
-        _symmetrize!(P_pred)
         yt = @inbounds y[t]
         if isnan(yt)
             copyto!(a, a_pred)
@@ -405,7 +425,8 @@ function _tvp_loglik(y::AbstractVector{T}, X::Matrix{T}, θ::AbstractVector{S},
 end
 
 function _tvp_filter_smooth(y::AbstractVector{T}, X::Matrix{T}, θ::AbstractVector,
-                            Tt::Matrix{T}, R::Matrix{T}; kappa::Real) where {T<:AbstractFloat}
+                            Tt::Matrix{T}, R::Matrix{T};
+                            init_mode::Symbol=:kappa, kappa::Real=1e6) where {T<:AbstractFloat}
     k = size(X, 2); n = length(y)
     H = exp(T(θ[1]))
     Qd = exp.(T.(θ[2:end]))
@@ -413,10 +434,17 @@ function _tvp_filter_smooth(y::AbstractVector{T}, X::Matrix{T}, θ::AbstractVect
     a_pred = zeros(T, k, n); P_pred = zeros(T, k, k, n)
     a_filt = zeros(T, k, n); P_filt = zeros(T, k, k, n)
     innov = fill(T(NaN), n, 1); stdres = fill(T(NaN), n, 1)
-    a = zeros(T, k); P = Matrix{T}(T(kappa) * Matrix{T}(I, k, k))
+    a1_init, P1_init = _suppress_warnings() do
+        _kalman_init(init_mode, Tt, RQR, k; kappa=T(kappa))
+    end
+    a = Vector{T}(a1_init); P = Matrix{T}(P1_init)
     ll = zero(T); log2pi = T(log(2π))
     @inbounds for t in 1:n
-        ap = Tt * a; Pp = Tt * P * Tt' + RQR; Pp = (Pp + Pp') / 2
+        if t == 1
+            ap = copy(a); Pp = (P + P') / 2
+        else
+            ap = Tt * a; Pp = Tt * P * Tt' + RQR; Pp = (Pp + Pp') / 2
+        end
         a_pred[:, t] = ap; P_pred[:, :, t] = Pp
         yt = y[t]
         if isnan(yt)

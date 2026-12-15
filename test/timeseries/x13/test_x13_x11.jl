@@ -277,4 +277,66 @@ const M_X13 = MacroEconometricModels.X13
         res7 = M_X13._x13_run(yp; frequency=12, model=spec, transform=:log)
         @test res7.transform == M_X13._X13_LOG
     end
+
+    @testset "Wave 2 Econometric Rigor: TS1-H7, H8 & L1" begin
+        @testset "TS1-H8: X-11 honors transform=:none (additive) vs :log (multiplicative)" begin
+            # Strictly positive series with transform=:none MUST run additive X-11 (not multiplicative!)
+            r_add = filter_x13(y_pos; frequency=12, method=:x11, transform=:none)
+            @test r_add.transform == :none
+            @test r_add.trend .+ r_add.seasonal .+ r_add.irregular ≈ y_pos atol=1e-8
+            @test r_add.trend .+ r_add.irregular ≈ r_add.adjusted atol=1e-8
+            # Additive seasonal oscillates around 0 (NOT around 1 like multiplicative factors)
+            @test abs(mean(r_add.seasonal)) < 1.0
+
+            # transform=:log runs multiplicative X-11 with factors around 1.0
+            r_mul = filter_x13(y_pos; frequency=12, method=:x11, transform=:log)
+            @test r_mul.transform == :log
+            @test r_mul.trend .* r_mul.seasonal .* r_mul.irregular ≈ y_pos atol=1e-8
+            @test r_mul.trend .* r_mul.irregular ≈ r_mul.adjusted atol=1e-8
+            @test isapprox(mean(r_mul.seasonal), 1.0; atol=0.1)
+
+            # Wired seasonal_filter (:s3x3 vs :stable) and sigma_lower alter X-11 output
+            rng = Xoshiro(20330)
+            y_evo = [100.0 + (8.0 + 0.08 * t) * sin(2π * t / 12) + 0.5 * randn(rng) for t in 1:120]
+            y_evo[45] += 25.0
+            fc0 = fill(y_evo[end], 12); bc0 = fill(y_evo[1], 12)
+            r_s3x3 = M_X13._x13_x11(y_evo, 12, M_X13._X13X11Spec(mode=:additive, seasonal_filter=:s3x3);
+                                    forecasts=fc0, backcasts=bc0)
+            r_stab = M_X13._x13_x11(y_evo, 12, M_X13._X13X11Spec(mode=:additive, seasonal_filter=:stable);
+                                    forecasts=fc0, backcasts=bc0)
+            @test maximum(abs, r_s3x3.seasonal .- r_stab.seasonal) > 0.2
+            @test r_s3x3.trend .+ r_s3x3.seasonal .+ r_s3x3.irregular ≈ y_evo atol=1e-8
+
+            r_sig_lo = M_X13._x13_x11(y_evo, 12, M_X13._X13X11Spec(mode=:additive, sigma_lower=0.5, sigma_upper=2.5);
+                                      forecasts=fc0, backcasts=bc0)
+            r_sig_hi = M_X13._x13_x11(y_evo, 12, M_X13._X13X11Spec(mode=:additive, sigma_lower=2.4, sigma_upper=2.5);
+                                      forecasts=fc0, backcasts=bc0)
+            @test maximum(abs, r_sig_lo.seasonal .- r_sig_hi.seasonal) > 1e-4
+        end
+
+        @testset "TS1-H7: Auto-transform log-Jacobian sample consistency & scale invariance" begin
+            # Strongly multiplicative series (large level + proportional seasonal amplitude) => :log
+            rng = Xoshiro(20331)
+            t_m = collect(1:120)
+            y_mult = 1000.0 .* exp.(0.02 .* t_m .+ 0.25 .* sin.(2π .* t_m ./ 12) .+ 0.02 .* randn(rng, 120))
+            tr1, _ = M_X13._x13_auto_transform(y_mult, 12)
+            tr2, _ = M_X13._x13_auto_transform(100.0 .* y_mult, 12)
+            @test tr1 == M_X13._X13_LOG
+            @test tr2 == tr1   # Pillar 3: exact scale invariance of log-vs-level choice!
+
+            # Purely additive series => :none (not biased toward :log by mismatched Jacobian length)
+            y_add = 1000.0 .+ 5.0 .* t_m .+ 30.0 .* sin.(2π .* t_m ./ 12) .+ 2.0 .* randn(rng, 120)
+            tr_add, _ = M_X13._x13_auto_transform(y_add, 12)
+            @test tr_add == M_X13._X13_NONE
+        end
+
+        @testset "TS1-L1: Strict input validation in filter_x13" begin
+            y_neg = copy(y); y_neg[5] = -2.0
+            @test_throws ArgumentError filter_x13(y_neg; frequency=12, transform=:log)
+            @test_throws ArgumentError filter_x13(y; frequency=12, transform=:bogus)
+            @test_throws ArgumentError filter_x13(y; frequency=12, easter_window=0)
+            @test_throws ArgumentError filter_x13(y; frequency=12, critical_value=-1.0)
+            @test_throws ArgumentError filter_x13(y; frequency=12, model=:bogus)
+        end
+    end
 end

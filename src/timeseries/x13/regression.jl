@@ -47,6 +47,7 @@ function _x13_trading_day_matrix(start::Tuple{Int,Int}, nobs::Int, frequency::In
 end
 
 function _x13_easter_regressor(start::Tuple{Int,Int}, nobs::Int, window::Int, frequency::Int)
+    window >= 1 || throw(ArgumentError("easter_window must be ≥ 1, got $window"))
     e = zeros(nobs)
     for t in 1:nobs
         d1, d2 = _x13_period_to_daterange(start, t, frequency)

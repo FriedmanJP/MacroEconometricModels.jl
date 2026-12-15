@@ -47,8 +47,13 @@ function _extract_component(r::AbstractFilterResult, component::Symbol)
         return cycle(r)
     elseif component == :trend
         return trend(r)
+    elseif component == :adjusted && r isa X13FilterResult
+        return adjusted(r)
+    elseif component == :seasonal && r isa X13FilterResult
+        return seasonal(r)
     else
-        throw(ArgumentError("component must be :cycle or :trend, got :$component"))
+        allowed = r isa X13FilterResult ? ":cycle, :trend, :adjusted, or :seasonal" : ":cycle or :trend"
+        throw(ArgumentError("component must be $allowed, got :$component"))
     end
 end
 

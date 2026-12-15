@@ -68,6 +68,7 @@ result = filter_beveridge_nelson(y; method=:statespace, cycle_order=1)
 """
 function filter_beveridge_nelson(y::AbstractVector{T}; method::Symbol=:arima, p=:auto, q=:auto,
                                  max_terms::Int=500, cycle_order::Int=2) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     T_obs = length(y)
     T_obs < 10 && throw(ArgumentError("BN decomposition requires at least 10 observations, got $T_obs"))
 

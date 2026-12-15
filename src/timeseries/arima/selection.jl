@@ -49,7 +49,7 @@ function select_arima_order(y::AbstractVector{T}, max_p::Int, max_q::Int;
     max_p < 0 && throw(ArgumentError("max_p must be non-negative"))
     max_q < 0 && throw(ArgumentError("max_q must be non-negative"))
     d < 0 && throw(ArgumentError("d must be non-negative"))
-    criterion ∉ (:aic, :bic) && throw(ArgumentError("criterion must be :aic or :bic"))
+    criterion ∉ (:aic, :aicc, :bic) && throw(ArgumentError("criterion must be :aic, :aicc, or :bic, got :$criterion"))
 
     y_vec = Vector{T}(y)
     n = length(y_vec)
@@ -141,12 +141,37 @@ function _css_ic(model::AbstractARIMAModel, m_max::Int, criterion::Symbol, inclu
     T = eltype(res)
     n = length(res)
     k = _count_params(model.p, model.q; include_intercept=include_intercept)
-    (m_max + 1 > n) && return criterion == :aic ? T(model.aic) : T(model.bic)
+    if m_max + 1 > n
+        return _arima_ic(model, criterion)
+    end
     r = @view res[(m_max + 1):end]
     N = length(r)
     sigma2 = sum(abs2, r) / N
+    sigma2 <= zero(T) && return T(Inf)
     loglik = -T(N) / 2 * (log(T(2π) * sigma2) + one(T))
-    criterion == :aic ? (-2loglik + 2k) : (-2loglik + k * log(T(N)))
+    if criterion === :aic
+        return -2 * loglik + 2 * k
+    elseif criterion === :aicc
+        return N > k + 1 ? (-2 * loglik + 2 * k + T(2 * k * (k + 1)) / T(N - k - 1)) : T(Inf)
+    else
+        return -2 * loglik + k * log(T(N))
+    end
+end
+
+"""Evaluate `:aic`, `:aicc`, or `:bic` for an already-estimated ARIMA model."""
+function _arima_ic(model::AbstractARIMAModel, criterion::Symbol)
+    T = eltype(model.residuals)
+    if criterion === :aic
+        return T(model.aic)
+    elseif criterion === :bic
+        return T(model.bic)
+    elseif criterion === :aicc
+        k = dof(model)
+        N = length(model.residuals)
+        return N > k + 1 ? T(model.aic) + T(2 * k * (k + 1)) / T(N - k - 1) : T(Inf)
+    else
+        throw(ArgumentError("criterion must be :aic, :aicc, or :bic, got :$criterion"))
+    end
 end
 
 # =============================================================================
@@ -192,6 +217,11 @@ println(model)
 function auto_arima(y::AbstractVector{T}; max_p::Int=5, max_q::Int=5, max_d::Int=2,
                     criterion::Symbol=:bic, method::Symbol=:css_mle,
                     include_intercept::Bool=true, stepwise::Bool=true) where {T<:AbstractFloat}
+    max_p < 0 && throw(ArgumentError("max_p must be non-negative"))
+    max_q < 0 && throw(ArgumentError("max_q must be non-negative"))
+    max_d < 0 && throw(ArgumentError("max_d must be non-negative"))
+    criterion in (:aic, :aicc, :bic) ||
+        throw(ArgumentError("criterion must be :aic, :aicc, or :bic, got :$criterion"))
     y_vec = Vector{T}(y)
 
     # Simple heuristic for d: difference until series appears stationary
@@ -204,6 +234,32 @@ function auto_arima(y::AbstractVector{T}; max_p::Int=5, max_q::Int=5, max_d::Int
     end
 
     # Exhaustive grid search fallback
+    if criterion === :aicc
+        y_work = d_best > 0 ? _difference(y_vec, d_best) : y_vec
+        m_max = max(max_p, max_q)
+        best_ic = T(Inf)
+        best_model = nothing
+        for p in 0:max_p, q in 0:max_q
+            model = try
+                _suppress_warnings() do
+                    d_best == 0 ?
+                        estimate_arma(y_work, p, q; method=method, include_intercept=include_intercept) :
+                        estimate_arima(y_vec, p, d_best, q; method=method, include_intercept=include_intercept)
+                end
+            catch
+                continue
+            end
+            ic = method == :css ? _css_ic(model, m_max, :aicc, include_intercept) : _arima_ic(model, :aicc)
+            if isfinite(ic) && ic < best_ic
+                best_ic = ic
+                best_model = model
+            end
+        end
+        best_model === nothing && throw(ArgumentError(
+            "All ARMA(p,q) fits failed for p ∈ 0:$max_p, q ∈ 0:$max_q."))
+        return best_model
+    end
+
     result = select_arima_order(y_vec, max_p, max_q; criterion=criterion, d=d_best,
                                 method=method, include_intercept=include_intercept)
 
@@ -247,7 +303,7 @@ function _stepwise_arima(y::Vector{T}, max_p::Int, max_q::Int, d::Int;
                 end
             end
             ic = method == :css ? _css_ic(model, m_max, criterion, include_intercept) :
-                                  (criterion == :aic ? model.aic : model.bic)
+                                  _arima_ic(model, criterion)
             cache[(p, q)] = (ic, model)
             return (ic, model)
         catch

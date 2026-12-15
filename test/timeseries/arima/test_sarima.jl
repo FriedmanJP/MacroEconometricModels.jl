@@ -306,4 +306,96 @@ end
     @test _M._auto_regular_diff(randn(rng, 5)) == 0
 end
 
+@testset "Wave 2 Rigor: SARIMA MLE vcov/delta-method, Common-Window auto_sarima & StatsAPI" begin
+    @testset "TS1-C4: Non-zero mean SARIMA MLE vcov/stderror vs FD Hessian & OLS" begin
+        # Non-zero mean seasonal AR(1,0,0)(1,0,0)_4 with large mean μ = 50
+        rng = Xoshiro(20290)
+        n = 360
+        e = randn(rng, n + 60)
+        y = zeros(n + 60)
+        mu = 50.0
+        phi1, Phi1 = 0.5, 0.6
+        c_true = mu * (1 - phi1) * (1 - Phi1)
+        for t in 6:(n + 60)
+            y[t] = c_true + phi1 * y[t-1] + Phi1 * y[t-4] - phi1 * Phi1 * y[t-5] + e[t]
+        end
+        y_s = y[61:end]
+
+        m = estimate_sarima(y_s, 1, 0, 0, 1, 0, 0, 4; method=:mle)
+        se = stderror(m)
+        V = vcov(m)
+        @test length(se) == 3
+        @test all(isfinite, se) && all(se .> 0)
+        @test size(V) == (3, 3)
+        @test V ≈ V' atol=1e-12
+        @test isposdef(Symmetric(V))
+        @test sqrt.(diag(V)) ≈ se atol=1e-12
+        # Off-diagonal Cov(ĉ, φ̂) and Cov(ĉ, Φ̂) must be strictly non-zero
+        @test abs(V[1, 2]) > 0.05
+        @test abs(V[1, 3]) > 0.05
+
+        # Exact finite-difference Hessian oracle in (μ, φ, Φ, log σ²) + delta-method Jacobian
+        s_phi = 1 - m.phi[1]
+        s_Phi = 1 - m.Phi[1]
+        mu_hat = m.c / (s_phi * s_Phi)
+        p_opt = [mu_hat, m.phi[1], m.Phi[1], log(m.sigma2)]
+        f_nll = p -> _M._sarima_negloglik(p, m.y_diff, 1, 0, 1, 0, 4; include_intercept=true)
+        h_fd = 1e-5
+        H_fd = zeros(4, 4)
+        for i in 1:4, j in i:4
+            ei = zeros(4); ei[i] = h_fd
+            ej = zeros(4); ej[j] = h_fd
+            val = (f_nll(p_opt + ei + ej) - f_nll(p_opt + ei - ej) -
+                   f_nll(p_opt - ei + ej) + f_nll(p_opt - ei - ej)) / (4 * h_fd^2)
+            H_fd[i, j] = H_fd[j, i] = val
+        end
+        C_fd = inv(H_fd)[1:3, 1:3]
+        J = [s_phi * s_Phi  -mu_hat * s_Phi  -mu_hat * s_phi;
+             0.0             1.0              0.0;
+             0.0             0.0              1.0]
+        V_fd = J * C_fd * J'
+        @test V ≈ V_fd rtol=2e-2
+    end
+
+    @testset "TS1-H2 & M2: auto_sarima common conditioning window, :aicc & scale invariance" begin
+        # On pure white noise with s=12, old unaligned CSS BIC picked P=1/Q=1 because
+        # seasonal lags dropped 12 observations from the log-likelihood sum.
+        rng = Xoshiro(20291)
+        y_wn = 2.0 .* randn(rng, 160)
+        best_wn = auto_sarima(y_wn, 12; d=0, D=0, max_p=1, max_q=1, max_P=1, max_Q=1,
+                              criterion=:bic)
+        @test (best_wn.p, best_wn.q, best_wn.P, best_wn.Q) == (0, 0, 0, 0)
+
+        # Native :aicc criterion works cleanly
+        best_aicc = auto_sarima(y_wn, 4; d=0, D=0, max_p=1, max_q=1, max_P=1, max_Q=1,
+                                criterion=:aicc)
+        @test best_aicc isa SARIMAModel{Float64}
+        @test (best_aicc.p, best_aicc.q, best_aicc.P, best_aicc.Q) == (0, 0, 0, 0)
+
+        # Pillar 3: Scale invariance under y -> 100 * y
+        y_wn_100 = 100.0 .* y_wn
+        best_wn_100 = auto_sarima(y_wn_100, 12; d=0, D=0, max_p=1, max_q=1, max_P=1, max_Q=1,
+                                  criterion=:bic)
+        @test (best_wn_100.p, best_wn_100.q, best_wn_100.P, best_wn_100.Q) ==
+              (best_wn.p, best_wn.q, best_wn.P, best_wn.Q)
+        @test best_wn_100.sigma2 ≈ 10000.0 * best_wn.sigma2 rtol=1e-4
+    end
+
+    @testset "TS1-H11 & M7: SARIMA include_intercept=false StatsAPI & differenced r2" begin
+        y_air = _airline_series(200, 4, -0.5, -0.4; seed=19)
+        m_ni = estimate_sarima(y_air, 0, 1, 1, 0, 1, 1, 4; include_intercept=false)
+        @test m_ni.c == 0.0
+        @test length(coef(m_ni)) == 2
+        @test coef(m_ni) ≈ [m_ni.theta[1], m_ni.Theta[1]] atol=1e-12
+        @test length(stderror(m_ni)) == 2
+        @test size(vcov(m_ni)) == (2, 2)
+        @test dof(m_ni) == 3
+        @test aic(m_ni) ≈ -2 * loglikelihood(m_ni) + 2 * dof(m_ni) atol=1e-8
+        @test !occursin("Constant", sprint(show, m_ni))
+        # Pure seasonal random walk (0,1,0)(0,1,0)_4 has r2 ≈ 0 on y_diff
+        m_srw = estimate_sarima(y_air, 0, 1, 0, 0, 1, 0, 4; include_intercept=false)
+        @test 0.0 <= r2(m_srw) <= 1.0
+    end
+end
+
 end  # @testset "SARIMA"
