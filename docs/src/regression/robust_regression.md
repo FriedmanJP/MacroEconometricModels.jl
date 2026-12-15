@@ -157,16 +157,19 @@ For `method = :mm`, [`estimate_robust`](@ref) implements the Salibian-Barrera an
 
 ### Huber–Ronchetti Sandwich Covariance
 
-Inference uses the finite-sample corrected sandwich covariance of [huber_ronchetti2009](@cite):
+Inference uses the high-breakdown finite-sample corrected sandwich covariance of [huber_ronchetti2009](@cite):
 
 ```math
-\widehat{\operatorname{Var}}(\hat{\beta}) = \hat{s}^2 \cdot \frac{n}{n - p} \cdot \frac{\frac{1}{n}\sum_{i=1}^{n} \psi(u_i)^2}{\left[\frac{1}{n}\sum_{i=1}^{n} \psi'(u_i)\right]^2} \, \kappa_{\text{HR}}^2 \, (X' X)^{-1}, \qquad
+\widehat{\operatorname{Var}}(\hat{\beta}) = \hat{s}^2 \cdot \frac{n}{n - p} \cdot \kappa_{\text{HR}}^2 \, J^{-1} M J^{-1}, \qquad
+M = \sum_{i=1}^{n} \psi(u_i)^2 x_i x_i', \qquad
+J = \sum_{i=1}^{n} \psi'(u_i)\, x_i x_i', \qquad
 \kappa_{\text{HR}} = 1 + \frac{p}{n} \frac{\operatorname{Var}(\psi'(u))}{\left[\operatorname{mean}(\psi'(u))\right]^2}
 ```
 
 where:
 - ``u_i = (y_i - x_i' \hat{\beta}) / \hat{s}`` are the standardized residuals at convergence,
 - ``\psi'(u_i)`` is the derivative of the influence function (``\mathbf{1}\{|u_i| \le k\}`` for Huber; ``(1 - (u_i/c)^2)(1 - 5(u_i/c)^2)\mathbf{1}\{|u_i| < c\}`` for Tukey bisquare),
+- if redescending ``\psi'`` renders ``J`` indefinite, ``J`` falls back to the symmetric positive-definite IRLS weighted bread ``(\operatorname{mean}(\psi') / \operatorname{mean}(w)) \sum_{i=1}^{n} w_i x_i x_i'``, ensuring zero-weight leverage outliers cannot collapse standard errors,
 - ``\kappa_{\text{HR}}`` is the finite-sample curvature correction preventing anti-conservative standard errors in small samples such as Brownlee's ``n = 21`` plant dataset.
 
 ### Error Diagnostics

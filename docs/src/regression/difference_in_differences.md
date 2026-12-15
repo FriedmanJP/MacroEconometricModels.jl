@@ -138,7 +138,7 @@ The `breakdown_value` summarizes robustness in a single threshold: the smallest 
 | `method` | `Symbol` | `:twfe` | Estimator: `:twfe`, `:callaway_santanna`, `:sun_abraham`, `:bjs`, or `:did_multiplegt`. |
 | `leads` | `Int` | `0` | Number of pre-treatment event-time leads included before ``e = 0``. |
 | `horizon` | `Int` | `5` | Maximum post-treatment event-time horizon ``e \ge 0``. |
-| `covariates` | `AbstractVector` | `String[]` | Additional control column names (used in `:twfe`). |
+| `covariates` | `AbstractVector` | `String[]` | Additional control column names (used in `:twfe` and doubly robust `:callaway_santanna`). |
 | `control_group` | `Symbol` | `:never_treated` | Comparison pool: `:never_treated` or `:not_yet_treated`. |
 | `cluster` | `Symbol` | `:unit` | Standard error clustering: `:unit`, `:time`, or `:twoway` ([cameron_gelbach_miller2011](@cite)). |
 | `conf_level` | `Real` | `0.90` | Confidence interval coverage probability (`DEFAULT_CI_MICRO`). |
@@ -195,7 +195,7 @@ W_{\mathrm{pre}} = \hat{\beta}_{\mathrm{pre}}'\,\hat{\Sigma}_{\mathrm{pre}}^{-1}
 where:
 - ``\hat{\beta}_{\mathrm{pre}}`` and ``\hat{\Sigma}_{\mathrm{pre}}`` are the pre-treatment event-study estimates and their ``K_{\mathrm{pre}} \times K_{\mathrm{pre}}`` covariance submatrix extracted from `att_vcov`.
 - ``\delta`` is the vector of differential trend deviations across pre- and post-treatment horizons.
-- Under `:rm`, identified-set endpoints are computed in closed form and widened with delta-method standard errors (`method=:delta_id`); under `:sd`, optimal affine weights produce Armstrong–Kolesár fixed-length confidence intervals (`method=:flci`; [armstrong_kolesar2018](@cite)), and bisection determines `breakdown_value`.
+- Under `:rm`, identified-set endpoints are computed in closed form (matching the union-of-polyhedra LP bounds) and widened with delta-method standard errors (`method=:delta_id`), serving as a documented pointwise-coverage interim approximation to the Andrews–Roth–Pakes conditional moment-inequality confidence set; under `:sd`, optimal affine weights produce exact Armstrong–Kolesár fixed-length confidence intervals (`method=:flci`; [armstrong_kolesar2018](@cite)), and bisection determines `breakdown_value`.
 
 ### Error Diagnostics
 

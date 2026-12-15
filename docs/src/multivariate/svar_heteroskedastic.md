@@ -1,6 +1,6 @@
 # [Heteroskedasticity-Based SVAR](@id svar_heteroskedastic)
 
-Heteroskedasticity-based structural VAR identification exploits independent changes in structural shock variances across volatility regimes, GARCH dynamics, smooth transitions, or stochastic volatility to point-identify ``B_0`` even when innovations are conditionally Gaussian [rigobon2003, sentana_fiorentini2001, lanne_lutkepohl2008, lewis2021, bertsche_braun2022](@cite). This entry documents external-regime (`identify_external_volatility`), Markov-switching (`identify_markov_switching`), GARCH (`identify_garch`), smooth-transition (`identify_smooth_transition`), model-free time-varying volatility GMM (`identify_lewis_tvv`), and stochastic-volatility EM (`identify_sv_svar`, `estimate_sv_svar`) estimators alongside variance-distinctness and restriction tests.
+Heteroskedasticity-based structural VAR identification exploits independent changes in structural shock variances across volatility regimes, GARCH dynamics, smooth transitions, or stochastic volatility to point-identify ``B_0`` even when innovations are conditionally Gaussian [rigobon2003, sentana_fiorentini2001, lanne_lutkepohl2008, lewis2021, bertsche_braun2022](@cite). This entry documents external-regime (`identify_external_volatility`), Markov-switching (`identify_markov_switching`), GARCH (`identify_garch`), smooth-transition (`identify_smooth_transition`), model-free time-varying volatility GMM (`identify_lewis_tvv`), and frequentist stochastic-volatility Monte Carlo EM (`identify_sv_svar`, `estimate_sv_svar`) estimators alongside variance-distinctness and restriction tests.
 
 ## Syntax
 
@@ -84,7 +84,7 @@ where:
 - global identification up to signed column permutations holds whenever the relative variance ratios ``\lambda_{j,k}`` are pairwise distinct across at least one regime or volatility transition (``\lambda_{i,k} \neq \lambda_{j,k}`` for every pair ``i \neq j``),
 - **External regimes** (`identify_external_volatility` [rigobon2003, lanne_lutkepohl2008](@cite)) and **Markov switching** (`identify_markov_switching` [lanne_lutkepohl2010](@cite)) diagonalize regime covariances with observed or latent Hamilton-filtered states ``s_t \in \{1, \ldots, K\}``,
 - **GARCH** (`identify_garch` [normandin_phaneuf2004](@cite)) and **smooth transition** (`identify_smooth_transition` [lutkepohl_netsunajev2017](@cite)) specify ``\lambda_{j,t}`` via GARCH(1, 1) recursions or a logistic transition ``G(s_t) = [1 + \exp(-\gamma(s_t - c) / \sigma_s)]^{-1}``,
-- **Time-varying volatility GMM** (`identify_lewis_tvv` [lewis2021](@cite)) requires no parametric variance law, exploiting cross-autocovariances of squared shocks ``\mathbb{E}[(\varepsilon_{i,t}^2 - 1)(\varepsilon_{j,t-k}^2 - 1)] = 0`` (``i \neq j``), while **SV-SVAR** (`identify_sv_svar` [bertsche_braun2022](@cite)) jointly estimates ``(B_0, A, h_{1:T})`` via KSC-mixture EM.
+- **Time-varying volatility GMM** (`identify_lewis_tvv` [lewis2021](@cite)) requires no parametric variance law, exploiting lagged volatility-weighted shock cross-moments ``\mathbb{E}[\varepsilon_{i,t}\varepsilon_{j,t}(\varepsilon_{i,t-k}^2 - 1)] = 0`` (``i \neq j``), while **SV-SVAR** (`identify_sv_svar`, `estimate_sv_svar` [bertsche_braun2022](@cite)) computes frequentist point maximum-likelihood estimates of ``(B_0, A, h_{1:T})`` via Monte Carlo EM with a KSC-mixture Gibbs E-step (rather than a Bayesian posterior sampler over structural parameters).
 
 ## Empirical Usage
 
@@ -121,7 +121,7 @@ report(gar_res)
 
 ### Time-Varying Volatility GMM
 
-As a distribution-free alternative requiring no parametric volatility law, `identify_lewis_tvv` exploits lagged squared-shock cross-covariances alongside an explicit weak-identification diagnostic [lewis2021](@cite):
+As a distribution-free alternative requiring no parametric volatility law, `identify_lewis_tvv` exploits lagged volatility-weighted shock cross-moments alongside an explicit weak-identification diagnostic [lewis2021](@cite):
 
 ```@example svar_het_page
 tvv_res = identify_lewis_tvv(var_ms; K=4, n_starts=4, max_iter=100, rng=rng)
@@ -148,7 +148,7 @@ report(st_res)
 | `max_iter` | `Int` | `500` | Maximum EM or quasi-ML iterations (`500` in Markov, GARCH, smooth-transition, and SV-SVAR; `100` in `identify_lewis_tvv`). |
 | `tol` | `Real` | `1e-6` | Convergence tolerance (`1e-6` in Markov/GARCH/smooth-transition, `1e-3` in SV-SVAR). |
 | `n_starts` | `Int` | `5` | Multi-start initializations in `identify_markov_switching` (`10` in `identify_lewis_tvv`). |
-| `K` | `Int` | `5` | Default lag horizon (`lags = 1:K`) for squared-shock cross-autocovariances in `identify_lewis_tvv`. |
+| `K` | `Int` | `5` | Default lag horizon (`lags = 1:K`) for time-varying volatility cross-moments in `identify_lewis_tvv`. |
 | `weighting` | `Symbol` | `:two_step` | GMM weighting matrix in `identify_lewis_tvv` (`:one_step`, `:two_step`, or `:cue`). |
 | `hac` | `Bool` | `true` | Apply Newey–West HAC variance weighting in `identify_lewis_tvv`. |
 | `bandwidth` | `Int` | `0` | HAC lag truncation in `identify_lewis_tvv` (`0` selects automatically). |
@@ -179,7 +179,7 @@ report(st_res)
 
 ### Joint Covariance Diagonalization
 
-In two-regime external volatility models, ``B_0`` is obtained directly from the generalized eigendecomposition of ``\hat{\Sigma}_2`` with respect to ``\hat{\Sigma}_1`` [rigobon2003](@cite), while ``K \ge 3`` regimes and Markov-switching models iterate quasi-Newton/EM updates enforcing positive diagonal variance ratios ``\Lambda_k`` sorted in canonical order [lanne_lutkepohl2010](@cite). For stochastic volatility, `identify_sv_svar` (`estimate_sv_svar`) runs an exact 10-component KSC-mixture FFBS E-step (`smoother=:ksc`) coupled with Givens rotation optimization and equation-by-equation WLS VAR slope updates [bertsche_braun2022](@cite).
+In two-regime external volatility models, ``B_0`` is obtained directly from the generalized eigendecomposition of ``\hat{\Sigma}_2`` with respect to ``\hat{\Sigma}_1`` [rigobon2003](@cite), while ``K \ge 3`` regimes and Markov-switching models iterate quasi-Newton/EM updates enforcing positive diagonal variance ratios ``\Lambda_k`` sorted in canonical order [lanne_lutkepohl2010](@cite). For stochastic volatility, `identify_sv_svar` (`estimate_sv_svar`) runs a frequentist Monte Carlo EM algorithm combining an exact 10-component KSC-mixture FFBS Gibbs E-step (`smoother=:ksc`) with Givens rotation optimization and equation-by-equation WLS VAR slope updates [bertsche_braun2022](@cite).
 
 ### Error Diagnostics
 

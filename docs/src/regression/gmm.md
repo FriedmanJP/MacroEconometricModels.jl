@@ -202,6 +202,7 @@ where:
 - ``D`` is the ``q \times k`` moment Jacobian evaluated at ``\hat{\theta}``.
 - ``W`` is the final weighting matrix; under efficient weighting ``W = \hat{\Omega}^{-1}``, the sandwich simplifies to ``n^{-1}(D' \hat{\Omega}^{-1} D)^{-1}``.
 - ``J`` tests ``H_0: \mathbb{E}[g(w_t, \theta_0)] = 0`` with ``q - k`` overidentifying degrees of freedom; under `weighting=:identity`, `J_pvalue` is recorded as `NaN` because ``n \bar{g}_n'\bar{g}_n`` is not ``\chi^2_{q-k}``.
+- General nonlinear `estimate_gmm` uses the standard asymptotic sandwich covariance above; Windmeijer (2005) finite-sample two-step variance correction is implemented specifically for linear dynamic panel GMM ([Dynamic Panel GMM](@ref dynamic_panel_gmm)) and [Dynamic Panel VAR](@ref panel_var) (`estimate_pvar`).
 
 ### Continuous Updating
 

@@ -7,7 +7,8 @@ Factor-Augmented Vector Autoregressions (FAVARs) embed latent factors extracted 
 ```julia
 # Two-step and Bayesian Gibbs FAVAR (pass key column indices or separate matrix Y_key)
 favar  = estimate_favar(X, key_indices, r, p;
-                        method=:two_step, panel_varnames=nothing)
+                        method=:two_step, panel_varnames=nothing,
+                        slow_indices=nothing)
 bfavar = estimate_favar(X, key_indices, r, p;
                         method=:bayesian, panel_varnames=nothing,
                         n_draws=5000, burnin=1000,
@@ -93,7 +94,7 @@ where:
 
 ### Two-Step Panel Impulse Responses
 
-In the two-step estimator (`method=:two_step`), initial principal components ``\hat{C}_t`` are extracted from `X_fav` [bai_ng2002](@cite), regressed on `Y_key` to isolate purged factors ``\tilde{F}_t = \hat{C}_t - \hat{B}_y Y_{\text{key},t}``, and stacked ahead of `Y_key` in the VAR so slow-moving factors respond to policy rate innovations with a one-period lag.
+In the two-step estimator (`method=:two_step`), initial principal components ``\hat{C}_t`` are extracted from `X_fav` [bai_ng2002](@cite), slow-moving factors ``\hat{F}_{\text{slow},t}`` are extracted from `slow_indices` (defaulting to all non-key panel columns), ``\hat{C}_t`` is regressed on ``[1, \hat{F}_{\text{slow},t}, Y_{\text{key},t}]`` to isolate purged factors ``\tilde{F}_t = \hat{C}_t - \hat{B}_y (Y_{\text{key},t} - \bar{Y}_{\text{key}})``, and ``\tilde{F}_t`` is stacked ahead of `Y_key` in the VAR so slow-moving factors respond to policy rate innovations with a one-period lag.
 
 ![Extracted latent factors in a Factor-Augmented VAR](../assets/plots/favar_factors.svg)
 ![Extracted latent factors in a Factor-Augmented VAR (dark)](../assets/plots/favar_factors_dark.svg)
@@ -148,6 +149,7 @@ Setting `tau_profile=0.10` traces shock propagation through the left tail of the
 |---|---|---|---|
 | `method` | `Symbol` | `:two_step` | Estimator variant: `:two_step` or `:bayesian` in `estimate_favar`; `:two_step` or `:vb` in `estimate_qfavar`. |
 | `panel_varnames` | `Union{Nothing,Vector{String}}` | `nothing` | Labels for the ``N`` columns of the information panel `X`. |
+| `slow_indices` | `Union{Nothing,AbstractVector{Int}}` | `nothing` | Optional column indices of slow-moving variables for BBE purging in two-step `estimate_favar` (`nothing` uses all non-key columns). |
 | `key_names` | `Union{Nothing,Vector{String}}` | `nothing` | Labels for observed key series in `estimate_qfavar`. |
 | `n_draws` | `Int` | `5000` | Retained Gibbs draws in Bayesian FAVAR (`200` variational draws in QFAVAR `:vb`). |
 | `burnin` | `Int` | `1000` | Discarded Gibbs burn-in sweeps in `estimate_favar(..., method=:bayesian)`. |

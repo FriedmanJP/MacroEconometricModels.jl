@@ -86,7 +86,7 @@ This decision-table guide routes an empirical or structural research question to
 | Identify news or business-cycle shocks maximizing FEVD share | `identify_max_share` | [Max-Share FEVD Identification](@ref svar_max_share) |
 | Identify SVARs from independent non-Gaussian innovations | `identify_fastica`, `identify_jade`, `identify_student_t`, `estimate_lms_svar`, `identify_gmm_moments` | [Non-Gaussian SVAR](@ref svar_nongaussian) |
 | Identify SVARs from variance regimes or time-varying volatility | `identify_markov_switching`, `identify_garch`, `identify_smooth_transition`, `estimate_sv_svar` | [Heteroskedasticity-Based SVAR](@ref svar_heteroskedastic) |
-| Estimate non-causal or non-invertible structural VARMA systems | `estimate_svarma`, `blaschke_representations`, `test_fundamentalness` | [Non-Fundamental SVARMA](@ref svarma) |
+| Estimate causal invertible or non-invertible (non-fundamental) SVARMA systems | `estimate_svarma`, `blaschke_representations`, `test_fundamentalness` | [Non-Fundamental SVARMA](@ref svarma) |
 | Compute dynamic impulse responses across multivariate models | `irf`, `joint_band` | [Impulse Response Analysis](@ref impulse_responses) |
 | Compute forecast error variance shares across models | `fevd`, `generalized_fevd` | [Forecast Error Variance Decomposition](@ref variance_decomposition) |
 | Attribute historical realizations to identified shocks | `historical_decomposition`, `contribution`, `verify_decomposition` | [Historical Shock Decomposition](@ref historical_decomposition) |
@@ -116,7 +116,7 @@ This decision-table guide routes an empirical or structural research question to
 | Fit 2SLS/LIML/Fuller IV with weak-instrument inference | `estimate_iv`, `test_anderson_rubin` | [Instrumental Variables Regression](@ref instrumental_variables) |
 | Estimate conditional quantile slopes across multiple ``\tau`` | `estimate_qreg` | [Quantile Regression](@ref quantile_regression) |
 | Fit ridge, lasso, elastic-net, or automated variable selection | `estimate_ridge`, `estimate_lasso`, `estimate_elastic_net`, `select_variables` | [Penalized Regression](@ref penalized_regression) |
-| Fit M, MM, or LMS outlier-resistant linear regressions | `estimate_robust` | [Outlier-Robust Regression](@ref robust_regression) |
+| Fit M (Huber, Tukey bisquare) or fast-S MM outlier-resistant linear regressions | `estimate_robust` | [Outlier-Robust Regression](@ref robust_regression) |
 | Estimate multi-equation SUR and 3SLS linear systems | `estimate_sur`, `estimate_3sls` | [Simultaneous Equation Systems](@ref equation_systems) |
 | Model binary outcomes with logit, probit, and marginal effects | `estimate_logit`, `estimate_probit`, `marginal_effects`, `odds_ratio` | [Binary Choice Models](@ref binary_choice) |
 | Model ordered categorical outcomes and parallel-lines tests | `estimate_ologit`, `estimate_oprobit`, `test_brant` | [Ordered Choice Models](@ref ordered_choice) |
@@ -135,10 +135,10 @@ This decision-table guide routes an empirical or structural research question to
 | Estimate sharp and fuzzy regression discontinuity treatment effects | `estimate_rdd` | [Regression Discontinuity Designs](@ref regression_discontinuity) |
 | Estimate nonlinear models from analytic moment conditions | `estimate_gmm`, `gmm_objective`, `test_hansen_j` | [Generalized Method of Moments](@ref gmm) |
 | Estimate structural parameters by simulated moment matching | `estimate_smm` | [Simulated Method of Moments](@ref smm) |
-| Construct covariate-adjusted canonical binscatter regressions | `binscatter` | [Covariate-Adjusted Binscatter](@ref binscatter) |
+| Construct covariate-adjusted canonical binscatter regressions | `plot_result` (`view=:binscatter`) | [Covariate-Adjusted Binscatter](@ref binscatter) |
 | Estimate univariate kernel densities with automatic bandwidths | `estimate_kde` | [Kernel Density Estimation](@ref kernel_density) |
 | Estimate nonparametric Nadaraya–Watson, local linear, or LOWESS curves | `estimate_kernel_reg`, `estimate_lowess` | [Local Polynomial Regression](@ref local_polynomial_regression) |
-| Estimate B-spline and penalized series regressions | `bspline_basis` | [Spline Series Regression](@ref spline_regression) |
+| Build clamped B-spline basis matrices for series regressions | `bspline_basis`, `estimate_reg` | [Spline Series Regression](@ref spline_regression) |
 
 ## Hypothesis Testing
 
@@ -205,7 +205,7 @@ This decision-table guide routes an empirical or structural research question to
 | Build Baqaee–Farhi production networks and Domar-weight aggregation | `production_network`, `domar_weights`, `baqaee_farhi` | [Macroeconomic Production Networks](@ref baqaee_farhi_aggregation) |
 | Solve exact nonlinear CES production-network equilibria | `bf_equilibrium`, `bf_elasticities`, `bf_quadratic` | [Nonlinear Network Equilibrium](@ref nonlinear_network_equilibrium) |
 | Decompose markup wedges and allocative efficiency losses | `bf_wedge_decomp`, `bf_misallocation` | [Distorted Network Misallocation](@ref network_misallocation) |
-| Download and parse official OECD ICIO, WIOD, EXIOBASE, and GLORIA tables | `list_io_sources`, `download_io`, `parse_io`, `parse_icio`, `parse_wiod` | [Official Input-Output Databases](@ref official_io_databases) |
+| Download OECD ICIO, WIOD, EXIOBASE 3, and GLORIA archives and parse ICIO, WIOD, or generic tables | `list_io_sources`, `download_io`, `parse_io`, `parse_icio`, `parse_wiod` | [Official Input-Output Databases](@ref official_io_databases) |
 | Balance positive or signed transaction matrices via RAS and GRAS | `ras`, `gras`, `io_balance` | [Biproportional Matrix Balancing](@ref matrix_balancing) |
 
 ## Runtime Infrastructure
@@ -221,4 +221,4 @@ This decision-table guide routes an empirical or structural research question to
 | Audit bit-for-bit reproducibility via `ReproManifest` v2 | `manifest`, `has_manifest`, `export_manifest`, `diff_manifests`, `repro_script`, `reproduce` | [Reproducibility Provenance](@ref reproducibility_provenance) |
 | Catch typed `MacroModelError` diagnostics and scope log levels | `MacroModelError`, `ConvergenceError`, `DataValidationError`, `get_log_level`, `set_log_level`, `with_log_level` | [Error Taxonomy](@ref error_diagnostics) |
 | Call Kalman, HAC/LRV covariance, and dual-safe matrix utilities | `lrvar`, `lrcov`, `varhac`, `newey_west`, `driscoll_kraay`, `white_vcov`, `robust_inv`, `safe_cholesky` | [Linear Algebra Kernels](@ref linear_kalman_kernels) |
-| Call Dogleg root-finding, optimization, and quadrature kernels | `ParameterTransform`, `gauss_hermite`, `gauss_legendre` | [Nonlinear Numerical Solvers](@ref nonlinear_optimization_quadrature) |
+| Reparameterize bounded parameters and inspect nonlinear solver kernels | `ParameterTransform`, `to_unconstrained`, `to_constrained`, `transform_jacobian`, `log_jacobian` | [Nonlinear Numerical Solvers](@ref nonlinear_optimization_quadrature) |

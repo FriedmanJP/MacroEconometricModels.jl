@@ -1,6 +1,6 @@
 # [Forecast Calibration](@id forecast_calibration)
 
-Regression-based forecast calibration diagnostics test whether point forecasts are unbiased, weakly efficient, and informationally complete relative to competing forecasts. This page covers the Mincer–Zarnowitz efficiency regression (`test_mincer_zarnowitz`) and the Harvey–Leybourne–Newbold forecast encompassing test (`test_encompassing`) with heteroskedasticity- and autocorrelation-consistent inference.
+Regression-based forecast calibration diagnostics test whether point forecasts are unbiased, weakly efficient, and informationally complete relative to competing forecasts. This page covers the Mincer–Zarnowitz efficiency regression (`test_mincer_zarnowitz`) and the Harvey–Leybourne–Newbold forecast encompassing test (`test_encompassing`) with heteroskedasticity- and autocorrelation-consistent inference; probabilistic density calibration (CRPS and PIT histograms) is provided via `growth_at_risk` in [Quantile Factor Models](@ref quantile_factors).
 
 ```@setup fccal
 using MacroEconometricModels, Random, Statistics

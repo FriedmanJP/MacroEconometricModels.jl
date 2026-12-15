@@ -1,11 +1,11 @@
 # [Simulated Method of Moments](@id smm)
 
-Simulated Method of Moments (SMM) estimates structural parameters when analytical moment formulas are unavailable by matching empirical data moments to moments computed from model-simulated trajectories under common random numbers. `MacroEconometricModels.jl` implements one-step (`:identity`) and two-step HAC-optimal (`:two_step`) SMM in [`estimate_smm`](@ref), paired with variance-autocovariance moment builders ([`autocovariance_moments`](@ref), [`autocovariance_moment_contributions`](@ref)), bijective parameter constraints ([`ParameterTransform`](@ref)), and Hansen overidentification testing ([`test_hansen_j`](@ref)).
+Simulated Method of Moments (SMM) estimates structural parameters when analytical moment formulas are unavailable by matching empirical data moments to moments computed from model-simulated trajectories under common random numbers. `MacroEconometricModels.jl` implements one-step (`:identity`), two-step HAC-optimal (`:two_step`), and iterated (`:iterated`) SMM in [`estimate_smm`](@ref), paired with variance-autocovariance moment builders ([`autocovariance_moments`](@ref), [`autocovariance_moment_contributions`](@ref)), bijective parameter constraints ([`ParameterTransform`](@ref)), and Hansen overidentification testing ([`test_hansen_j`](@ref)).
 
 ## Syntax
 
 ```julia
-# Simulated Method of Moments (weighting ∈ {:identity, :two_step})
+# Simulated Method of Moments (weighting ∈ {:identity, :two_step, :iterated})
 smm = estimate_smm(simulator_fn, moments_fn, theta0, data;
                    sim_ratio=5, burn=100, weighting=:two_step,
                    contributions_fn=nothing, bounds=nothing,
@@ -75,7 +75,7 @@ where:
 - ``\hat{m}_n`` is evaluated once on `data` via `moments_fn(data)`.
 - ``\tilde{m}_{\tau n}(\theta)`` is evaluated using fixed common random draws (`copy(rng)`) across candidate ``\theta`` values so the objective surface is smooth and deterministic during numerical optimization.
 - ``\tau = \text{sim\_ratio} \ge 1`` controls the simulation-to-sample length ratio; larger ``\tau`` shrinks simulation noise at rate ``1/\tau``.
-- ``W \in \mathbb{R}^{q \times q}`` is the weighting matrix: ``I_q`` under `:identity`, or ``\hat{\Omega}^{-1}`` estimated from the Bartlett-HAC long-run covariance of per-observation moment contributions `contributions_fn(data)` under `:two_step`.
+- ``W \in \mathbb{R}^{q \times q}`` is the weighting matrix: ``I_q`` under `:identity`, ``\hat{\Omega}^{-1}`` estimated from the Bartlett-HAC long-run covariance of per-observation moment contributions `contributions_fn(data)` under `:two_step`, or iteratively updated model-implied ``\hat{\Omega}(\hat{\theta}^{(k-1)})^{-1}`` under `:iterated`.
 
 ## Empirical Usage
 
@@ -189,7 +189,7 @@ report(test_hansen_j(m_corr))
 |:--------|:-----|:--------|:------------|
 | `sim_ratio` | `Int` | `5` | Simulation-to-data length ratio ``\tau = T_{\mathrm{sim}} / n \ge 1``. |
 | `burn` | `Int` | `100` | Initial burn-in periods discarded by `simulator_fn`. |
-| `weighting` | `Symbol` | `:two_step` | Weighting scheme: `:identity` or `:two_step` (optimal HAC inverse covariance). |
+| `weighting` | `Symbol` | `:two_step` | Weighting scheme: `:identity`, `:two_step` (optimal HAC inverse covariance), or `:iterated`. |
 | `contributions_fn` | `Union{Nothing,Function}` | `nothing` | Function returning ``n \times q`` per-observation moment contributions for `:two_step` HAC weighting and valid ``J``-tests. |
 | `bounds` | `Union{Nothing,ParameterTransform}` | `nothing` | Optional bijective parameter bounds (`nothing` optimizes unconstrained). |
 | `hac` | `Bool` | `true` | Use Bartlett-HAC long-run covariance on moment contributions (`false` uses i.i.d. covariance). |
@@ -243,7 +243,7 @@ Each evaluation of `simulator_fn` receives `copy(rng)` so identical innovation d
 - `IdentificationError`: thrown when `n_moments < n_params`.
 - `DimensionMismatch`: thrown by `SMMModel` if `theta`, `vcov`, `W`, or `g_bar` dimensions are inconsistent.
 - `ArgumentError`: thrown for `sim_ratio < 1`, unknown `weighting` tokens, non-positive `max_iter` or `tol`, or invalid `ParameterTransform` bounds.
-- Missing `contributions_fn` warning: calling `estimate_smm` with `weighting=:two_step` and `contributions_fn=nothing` emits a warning, falls back to `:identity` weighting, and sets `J_pvalue = NaN`.
+- Missing `contributions_fn` warning: calling `estimate_smm` with `weighting=:two_step` or `:iterated` and `contributions_fn=nothing` emits a warning, falls back to `:identity` weighting, and sets `J_pvalue = NaN`.
 
 ## References
 

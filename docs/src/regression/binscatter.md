@@ -1,6 +1,6 @@
 # [Covariate-Adjusted Binscatter](@id binscatter)
 
-Covariate-adjusted binscatter summarizes conditional expectations in large cross-sectional, panel, and time-series datasets by partialling out control variables via Frisch–Waugh–Lovell projection, grouping the residualized running covariate into equal-count quantile bins, and plotting conditional bin means alongside parametric regression overlays. `MacroEconometricModels.jl` provides native canonical binscatter through `plot_result(data; view=:binscatter, ...)` on [`CrossSectionData`](@ref cross_section_data), [`PanelData`](@ref panel_data), and [`TimeSeriesData`](@ref time_series_data) containers, following the statistical framework of [cattaneo_etal2024](@citet).
+Covariate-adjusted binscatter summarizes conditional expectations in large cross-sectional, panel, and time-series datasets by partitioning the un-residualized running covariate into equal-count quantile bins, estimating bin indicators jointly with additive linear controls via semi-linear least squares, and plotting covariate-adjusted bin means alongside parametric regression overlays. `MacroEconometricModels.jl` provides native canonical binscatter through `plot_result(data; view=:binscatter, ...)` on [`CrossSectionData`](@ref cross_section_data), [`PanelData`](@ref panel_data), and [`TimeSeriesData`](@ref time_series_data) containers, following the statistical framework of [cattaneo_etal2024](@citet).
 
 ## Syntax
 
@@ -46,22 +46,21 @@ report(m_fwl)
 
 ## Model Specification
 
-Given observations ``\{(y_i, x_i, w_i)\}_{i=1}^n`` with scalar outcome ``y_i``, running covariate ``x_i``, and control vector ``w_i \in \mathbb{R}^q``, residualized binscatter projects out the linear span of ``[1, w_i']`` (plus unit indicators when `demean=:within` on a `PanelData`), restores the sample means ``(\bar{x}, \bar{y})``, and averages within ``J`` equal-count quantile bins ([cattaneo_etal2024](@cite)):
+Given observations ``\{(y_i, x_i, w_i)\}_{i=1}^n`` with scalar outcome ``y_i``, running covariate ``x_i``, and control vector ``w_i \in \mathbb{R}^q`` (entity-demeaned first when `demean=:within` on a `PanelData`), canonical semi-linear binscatter partitions the un-residualized ``x_i`` into ``J`` equal-count quantile bins, jointly estimates bin effects ``\gamma`` and control slopes ``\delta`` by OLS, and evaluates the binned conditional expectation at the sample control mean ``\bar{w}`` ([cattaneo_etal2024](@cite)):
 
 ```math
-\tilde{y}_i = \hat{y}_i^{\perp W} + \bar{y}, \qquad
-\tilde{x}_i = \hat{x}_i^{\perp W} + \bar{x}, \qquad
-\bar{y}_j = \frac{1}{n_j}\sum_{i \in \mathcal{B}_j} \tilde{y}_i, \qquad
-\bar{x}_j = \frac{1}{n_j}\sum_{i \in \mathcal{B}_j} \tilde{x}_i
+y_i = \sum_{j=1}^{J} \mathbf{1}\{x_i \in \mathcal{B}_j\}\,\gamma_j + w_i'\delta + \varepsilon_i, \qquad
+\bar{y}_j = \hat{\gamma}_j + \bar{w}'\hat{\delta}, \qquad
+\bar{x}_j = \frac{1}{n_j}\sum_{i \in \mathcal{B}_j} x_i
 ```
 
 where:
-- ``\hat{y}_i^{\perp W} = (M_W y)_i`` and ``\hat{x}_i^{\perp W} = (M_W x)_i`` are Frisch–Waugh–Lovell residuals after applying ``M_W = I - W(W'W)^{-1}W'`` with ``W = [\mathbf{1}, w]`` (and entity-demeaned first under `demean=:within`).
-- ``\bar{y}`` and ``\bar{x}`` recenter the residualized series onto the original measurement scales.
-- ``\mathcal{B}_1, \dots, \mathcal{B}_J`` partition the sample into ``J`` equal-count quantile bins ordered by ``\tilde{x}_i`` (`n_bins=0` defaults to ``J = 20``).
+- ``\mathcal{B}_1, \dots, \mathcal{B}_J`` partition the sample into ``J`` equal-count quantile bins ordered by the un-residualized ``x_i`` (`n_bins=0` defaults to ``J = 20``),
+- ``(\hat{\gamma}, \hat{\delta})`` solve the semi-linear least-squares regression via within-bin demeaning, avoiding the bias induced by pre-residualizing ``x_i`` when ``\mathbb{E}[y \mid x, w] = \mu(x) + w'\delta`` is nonlinear in ``x``,
+- ``\bar{y}_j`` evaluates the fitted bin conditional mean at the sample average control vector ``\bar{w}`` (and ``\tilde{y}_i = y_i - (w_i - \bar{w})'\hat{\delta}`` aligns the parametric overlay with ``(\bar{x}_j, \bar{y}_j)``),
 - ``n_j = |\mathcal{B}_j|`` is the observation count in bin ``j``.
 
-By the Frisch–Waugh–Lovell theorem ([greene2018](@cite)), regressing ``\tilde{y}_i`` on ``[1, \tilde{x}_i]`` yields the exact partial slope ``\hat{\beta}_x`` from the full multivariate regression ``y_i = \alpha + \beta_x x_i + w_i'\gamma + \varepsilon_i``.
+Alongside the binned means, the linear slope reported by `fit=:ols` equals the exact partial slope ``\hat{\beta}_x`` from the full multivariate regression ``y_i = \alpha + \beta_x x_i + w_i'\gamma + \varepsilon_i`` by the Frisch–Waugh–Lovell theorem ([greene2018](@cite)).
 
 ## Empirical Usage
 
@@ -117,9 +116,9 @@ Because `demean=:within` removes country fixed effects before partialling out `h
 | `view` | `Symbol` | `:hist` (`:lines` on `PanelData`) | Set `view=:binscatter` to invoke quantile-binned conditional mean plotting. |
 | `x` | `Union{String,Symbol,Int,Nothing}` | `nothing` | Running covariate selector (required for `view=:binscatter`). |
 | `y` | `Union{String,Symbol,Int,Nothing}` | `nothing` | Outcome variable selector (required for `view=:binscatter`). |
-| `controls` | `Union{AbstractVector,Nothing}` | `nothing` | Control variable selectors partialled out via Frisch–Waugh–Lovell prior to binning. |
+| `controls` | `Union{AbstractVector,Nothing}` | `nothing` | Additive control variable selectors estimated jointly with bin indicators via semi-linear OLS. |
 | `n_bins` | `Int` | `0` | Number of equal-count quantile bins (`0` defaults to `20`). |
-| `fit` | `Symbol` | `:ols` | Parametric overlay on residualized data: `:ols` (or `:linear`), `:quadratic`, or `:none`. |
+| `fit` | `Symbol` | `:ols` | Parametric overlay on covariate-adjusted data: `:ols` (or `:linear`), `:quadratic`, or `:none`. |
 | `demean` | `Symbol` | `:none` | Panel entity transform (`PanelData` only): `:none` or `:within`. |
 | `title` | `String` | `""` | Custom figure title (`""` generates an automatic descriptive title). |
 | `ncols` | `Int` | `0` | Subplot grid columns (`0` uses automatic layout). |
@@ -136,9 +135,9 @@ Because `demean=:within` removes country fixed effects before partialling out `h
 
 ## Methodology
 
-### Residualized Binning Semantics
+### Semi-Linear Binning Semantics
 
-Residualized binscatter estimates the partially linear conditional expectation ``\mathbb{E}[y \mid x, w] = \mu(x) + w'\gamma`` accurately whenever the control effect ``w'\gamma`` enters additively and linearly ([cattaneo_etal2024](@cite)). Complete-case filtering drops rows containing `NaN` across `x`, `y`, and `controls`, after which QR-based Frisch–Waugh–Lovell projection avoids forming ill-conditioned normal equations. Equal-count quantile binning allocates ``\lfloor n/J \rfloor`` or ``\lceil n/J \rceil`` observations to each bin so every plotted bin mean carries comparable sampling precision. When strong nonlinear interactions between ``x`` and ``w`` are suspected, cross-check `fit=:quadratic` against direct [`estimate_kernel_reg`](@ref) or spline series regression ([`bspline_basis`](@ref)).
+Canonical semi-linear binscatter estimates the partially linear conditional expectation ``\mathbb{E}[y \mid x, w] = \mu(x) + w'\delta`` accurately even when ``\mu(x)`` is nonlinear and ``x`` correlates with ``w``, because quantile bins are formed on the un-residualized ``x`` before partialling out ``w`` within bins ([cattaneo_etal2024](@cite)). Complete-case filtering drops rows containing `NaN` across `x`, `y`, and `controls`, and within-bin demeaning solves for ``\hat{\delta}`` without forming ill-conditioned dummy normal equations. Equal-count quantile binning allocates ``\lfloor n/J \rfloor`` or ``\lceil n/J \rceil`` observations to each bin so every plotted bin mean carries comparable sampling precision. When strong nonlinear interactions between ``x`` and ``w`` are suspected, cross-check `fit=:quadratic` against direct [`estimate_kernel_reg`](@ref) or spline series regression ([`bspline_basis`](@ref)).
 
 ### Error Diagnostics
 

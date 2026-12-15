@@ -139,7 +139,7 @@ For structural singular block-VAR models without finite static-rank assumptions,
 | `bandwidth` | `Int` | `0` | Lag-window truncation `M` (`0` selects `max(3, round(0.5 * sqrt(T)))`; `nothing` in `test_onatski_q`). |
 | `kernel` | `Symbol` | `:bartlett` | Spectral lag-window kernel (`:bartlett`, `:parzen`, `:tukey`; `:tukey_hanning` also in `test_onatski_q`). |
 | `r` | `Int` | `0` | Number of generalized one-sided static factors (`0` selects automatically). |
-| `spectral` | `Symbol` | `:lag_window` | Spectral density estimator (`:lag_window` or `:smoothed_periodogram`). |
+| `spectral` | `Symbol` | `:lag_window` | Spectral density estimator (`:lag_window`, FHLR lag-window estimator). |
 | `allow_missing` | `Bool` | `false` | Impute `NaN` entries via cross-sectional EM-PCA and spectral EM iteration. |
 | `em_max_iter` | `Int` | `50` | Maximum EM iterations when `allow_missing=true`. |
 | `em_tol` | `Real` | `1e-4` | Convergence tolerance for missing-data spectral EM. |
@@ -165,7 +165,7 @@ For structural singular block-VAR models without finite static-rank assumptions,
 
 `estimate_gdfm` computes lag-window spectral densities ``\hat{\Sigma}_X(\omega_m)`` on an equispaced grid of ``2M + 1`` frequencies in ``[-\pi, \pi]``, retains the ``q`` leading Hermitian eigenpairs at every frequency to construct ``\hat{\Sigma}_\chi(\omega_m)`` and ``\hat{\Sigma}_\xi(\omega_m) = \hat{\Sigma}_X(\omega_m) - \hat{\Sigma}_\chi(\omega_m)``, and inverse-Fourier transforms both spectra back to the time domain to recover autocovariances ``\hat{\Gamma}_\chi(k)`` and ``\hat{\Gamma}_\xi(k)`` [forni_hallin_lippi_reichlin2005](@cite). Generalized eigenvectors solving ``\hat{\Gamma}_\chi(0) z = \mu \hat{\Gamma}_\xi(0) z`` produce one-sided contemporaneous projection weights `Z` that avoid the end-of-sample truncation bias of two-sided filters.
 
-In [`test_onatski_q`](@ref), the median across interior frequency blocks of the maximum eigenvalue spacing ratio ``\hat{R}_b(k_0, k_1) = \max_{k_0 < i \le k_1} (\hat{\lambda}_{i,b} - \hat{\lambda}_{i+1,b}) / (\hat{\lambda}_{i+1,b} - \hat{\lambda}_{i+2,b})`` is evaluated against tabulated complex Tracy–Widom ``\mathrm{TW}_2`` spacing-ratio quantiles (or seeded Dumitriu–Edelman GUE draws when ``k_1 - k_0 > 15``) [onatski2009](@cite).
+In [`test_onatski_q`](@ref), the maximum eigenvalue spacing ratio ``\hat{R}(k_0, k_1) = \max_{k_0 < i \le k_1} (\hat{\lambda}_i - \hat{\lambda}_{i+1}) / (\hat{\lambda}_{i+1} - \hat{\lambda}_{i+2})`` is evaluated by default at interior frequency ``\omega = \pi / 2`` against tabulated complex Tracy–Widom ``\mathrm{TW}_2`` quantiles (or simulated via Dumitriu–Edelman GUE draws when ``k_1 - k_0 > 15`` or when explicit multi-block `n_blocks > 1` medians are requested) [onatski2009](@cite).
 
 ### Error Diagnostics
 

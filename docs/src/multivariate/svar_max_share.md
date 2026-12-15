@@ -64,10 +64,11 @@ ms_freq = identify_max_share(var_fit; target="ygap",
 report(ms_freq)
 ```
 
-Passing `ms_freq.Q` to `irf` traces out the co-movement of output gap, inflation, and the federal funds rate induced by the main business-cycle shock:
+Passing `method=:max_share` with the same `target` and `band` to `irf` traces out the co-movement of output gap, inflation, and the federal funds rate induced by the main business-cycle shock (for point impulse arrays from a precomputed rotation matrix, call `compute_irf(var_fit, ms_freq.Q, 12)`):
 
 ```@example svar_maxshare_page
-ir_mbc = irf(var_fit, 12; Q=ms_freq.Q, shock_names=ms_freq.shock_names)
+ir_mbc = irf(var_fit, 12; method=:max_share, target="ygap",
+             band=(2pi / 32, 2pi / 6), shock_names=ms_freq.shock_names)
 report(ir_mbc)
 ```
 
