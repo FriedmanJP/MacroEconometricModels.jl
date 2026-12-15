@@ -405,9 +405,11 @@ const M_SEATS = MacroEconometricModels.X13
             @test abs(r_with.seasonal[50] - r_clean.seasonal[50]) < 15.0
             @test r_with.irregular[50] > 400.0
             @test r_with.trend .+ r_with.seasonal .+ r_with.irregular ≈ y_spike atol=1e-8
-            # Without outlier detection, the +500 spike heavily corrupts trend and/or seasonal
-            @test abs(r_with.trend[50] - r_without.trend[50]) > 20.0 ||
-                  abs(r_with.adjusted[50] - r_without.adjusted[50]) > 20.0
+            # Without outlier linearization, the +500 spike massively inflates innovation variance
+            # and distorts the estimated decomposition across the series
+            @test r_without.sigma2 > 50.0 * r_with.sigma2
+            @test maximum(abs, r_with.trend .- r_without.trend) > 1.0 ||
+                  maximum(abs, r_with.seasonal .- r_without.seasonal) > 1.0
 
             # Calendar effects (trading_day & easter) visibly alter adjusted series & populate reg_coefs
             res_cal = M_SEATS._x13_run(copy(y_monthly); frequency=12, start=(2010, 1),

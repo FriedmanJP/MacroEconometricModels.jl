@@ -646,7 +646,7 @@ using SparseArrays
             t_grid = collect(1:n)
             y1 = 100.0 .+ 5.0 .* sin.(2π .* t_grid ./ 4) .+ 0.5 .* randn(rng, n)
             y2 = 50.0 .+ 3.0 .* cos.(2π .* t_grid ./ 8) .+ 0.5 .* randn(rng, n)
-            ts = TimeSeriesData(hcat(y1, y2); varname=["y1", "y2"])
+            ts = TimeSeriesData(hcat(y1, y2); varnames=["y1", "y2"])
 
             # :bandpass with default kwargs and explicit f_low/f_high (previously MethodError!)
             ts_bp_def = apply_filter(ts, :bandpass)

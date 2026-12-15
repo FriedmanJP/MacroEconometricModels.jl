@@ -356,7 +356,7 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics
                 test_diebold_mariano(e_a, e_b; h=1, loss=:se).pvalue < 0.05 && (rej_dm_h0 += 1)
                 f_opt = randn(rng, T_mc)
                 y_opt = f_opt .+ randn(rng, T_mc)
-                test_mincer_zarnowitz(y_opt, f_opt; lags=0).pvalue < 0.05 && (rej_mz_h0 += 1)
+                test_mincer_zarnowitz(y_opt, f_opt; lags=0).pvalue_wald < 0.05 && (rej_mz_h0 += 1)
                 # Under H₀ (f1 encompasses f2): f2 = f1 + pure noise
                 f_noisy = f_opt .+ 0.8 .* randn(rng, T_mc)
                 test_encompassing(y_opt, f_opt, f_noisy; lags=0).pvalue < 0.05 && (rej_enc_h0 += 1)
@@ -374,7 +374,7 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics
                 test_diebold_mariano(e_good, e_bad; h=1, loss=:se).pvalue < 0.05 && (rej_dm_h1 += 1)
                 f_bias = randn(rng, T_mc)
                 y_bias = 0.6 .+ 1.4 .* f_bias .+ randn(rng, T_mc)
-                test_mincer_zarnowitz(y_bias, f_bias; lags=0).pvalue < 0.05 && (rej_mz_h1 += 1)
+                test_mincer_zarnowitz(y_bias, f_bias; lags=0).pvalue_wald < 0.05 && (rej_mz_h1 += 1)
             end
             @test rej_dm_h1 / 40 >= 0.90
             @test rej_mz_h1 / 40 >= 0.90

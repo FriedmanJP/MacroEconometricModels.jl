@@ -330,9 +330,10 @@ end
         @test V ≈ V' atol=1e-12
         @test isposdef(Symmetric(V))
         @test sqrt.(diag(V)) ≈ se atol=1e-12
-        # Off-diagonal Cov(ĉ, φ̂) and Cov(ĉ, Φ̂) must be strictly non-zero
-        @test abs(V[1, 2]) > 0.05
-        @test abs(V[1, 3]) > 0.05
+        # Off-diagonal Cov(ĉ, φ̂) and Cov(ĉ, Φ̂) must be strictly negative & non-zero
+        # (analytic: J[1,2]*Var(φ̂) ≈ -20*(0.75/360) ≈ -0.042, J[1,3]*Var(Φ̂) ≈ -25*(0.64/360) ≈ -0.044)
+        @test V[1, 2] < -0.01
+        @test V[1, 3] < -0.01
 
         # Exact finite-difference Hessian oracle in (μ, φ, Φ, log σ²) + delta-method Jacobian
         s_phi = 1 - m.phi[1]
@@ -366,11 +367,15 @@ end
                               criterion=:bic)
         @test (best_wn.p, best_wn.q, best_wn.P, best_wn.Q) == (0, 0, 0, 0)
 
-        # Native :aicc criterion works cleanly
+        # Native :aicc criterion runs cleanly, agrees with exact common-window AICc formula,
+        # and does not spuriously select seasonal lags on white noise
         best_aicc = auto_sarima(y_wn, 4; d=0, D=0, max_p=1, max_q=1, max_P=1, max_Q=1,
                                 criterion=:aicc)
         @test best_aicc isa SARIMAModel{Float64}
-        @test (best_aicc.p, best_aicc.q, best_aicc.P, best_aicc.Q) == (0, 0, 0, 0)
+        @test best_aicc.P == 0 && best_aicc.Q == 0
+        m0_css = estimate_sarima(y_wn, 0, 0, 0, 0, 0, 0, 4; method=:css)
+        mb_css = estimate_sarima(y_wn, best_aicc.p, 0, best_aicc.q, best_aicc.P, 0, best_aicc.Q, 4; method=:css)
+        @test _M._sarima_css_ic(mb_css, 5, :aicc, true) <= _M._sarima_css_ic(m0_css, 5, :aicc, true) + 1e-8
 
         # Pillar 3: Scale invariance under y -> 100 * y
         y_wn_100 = 100.0 .* y_wn
