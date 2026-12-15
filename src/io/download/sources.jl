@@ -41,7 +41,7 @@ const OECD_URLS = Dict(
 )
 
 const WIOD_VIEW = "https://www.wiod.org/database/wiots13"
-const WIOD_REGEX = r"https://www\.wiod\.org/protected3/data13/\S+?wiot\d\d\S+?xlsx"
+const WIOD_REGEX = r"https://www\.wiod\.org/protected3/data13/[^\"\s<>]*?wiot\d\d[^\"\s<>]+?xlsx"
 const EXIO3_ZENODO = "https://zenodo.org/records/5589597"    # EXIOBASE 3.8.2 record
 const EXIO3_REGEX = r"https://zenodo\.org/records?/\d+/files/IOT_\d{4}_[ip]x[ip]\.zip"
 # Representative GLORIA release-053 MRIO zip URLs (subset transcribed from pymrio;
@@ -117,6 +117,7 @@ function download_icio(folder::AbstractString; version::AbstractString="v2023", 
         _match_year(key, years) || continue
         fn = "ICIO_$(version)_$(key).zip"
         dest = joinpath(folder, fn)
+        mkpath(dirname(dest))
         fetch(url, dest; overwrite=overwrite)
         verify && _verify_download(url, dest)
         _log_download!(meta, url, fn)
@@ -157,6 +158,7 @@ function download_wiod(folder::AbstractString; years=nothing, overwrite::Bool=fa
             (yr !== nothing && _match_year(string(yr), years)) || continue
         end
         dest = joinpath(folder, fn)
+        mkpath(dirname(dest))
         fetch(url, dest; overwrite=overwrite)
         verify && _verify_download(url, dest)
         _log_download!(meta, url, fn)
@@ -204,6 +206,7 @@ function download_exiobase3(folder::AbstractString; years=nothing, system::Symbo
         (m === nothing || _match_year(m.captures[1], years)) || continue
         fn = _url_filename(url)
         dest = joinpath(folder, fn)
+        mkpath(dirname(dest))
         fetch(url, dest; overwrite=overwrite)
         verify && _verify_download(url, dest)
         _log_download!(meta, url, fn)
@@ -242,6 +245,7 @@ function download_gloria(folder::AbstractString; years=nothing, overwrite::Bool=
             (m !== nothing && _match_year(m.captures[1], years)) || continue
         end
         dest = joinpath(folder, fn)
+        mkpath(dirname(dest))
         fetch(url, dest; overwrite=overwrite)
         verify && _verify_download(url, dest)
         _log_download!(meta, url, fn)

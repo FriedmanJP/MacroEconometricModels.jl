@@ -140,7 +140,8 @@ end
             end
 
             io = parse_wiod(xp; year=2010, last_interind_code="c2", check=true)
-            @test nregions(io) == 2 && io.x ≈ [38.0, 45.0, 48.0, 36.0] atol=1e-12
+            @test nregions(io) == 2
+            @test io.x ≈ [38.0, 45.0, 48.0, 36.0] atol=1e-12
 
             # M-5: String sheet name supported (no MethodError!)
             io_str = parse_wiod(xp; year=2010, sheet="WIOT", last_interind_code="c2", check=true)

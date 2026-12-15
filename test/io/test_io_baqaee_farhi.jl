@@ -155,7 +155,8 @@ using Test, MacroEconometricModels, LinearAlgebra, SparseArrays
             Λ = net.lambda[(net.M + 2):end]
             for dA in ([0.5, -0.5], [-0.5, -0.3], [0.0, 0.0])
                 eq = bf_equilibrium(net; dlogA=dA)
-                @test eq.converged && eq.dlogY ≈ dot(λ_out, dA) atol=1e-10
+                @test eq.converged
+                @test eq.dlogY ≈ dot(λ_out, dA) atol=1e-10
             end
             dL = fill(0.2, net.F)
             @test bf_equilibrium(net; dlogL=dL).dlogY ≈ dot(Λ, dL) atol=1e-10
@@ -177,7 +178,8 @@ using Test, MacroEconometricModels, LinearAlgebra, SparseArrays
             net_r = production_network(io1; theta=θ, sigma=1.0)
             for dA in (-0.3, 0.0, 0.1, 0.5)
                 eq = bf_equilibrium(net_r; dlogA=[dA])
-                @test eq.converged && eq.dlogY ≈ _roundabout_closed(dA, θ, 0.4) atol=1e-10
+                @test eq.converged
+                @test eq.dlogY ≈ _roundabout_closed(dA, θ, 0.4) atol=1e-10
             end
         end
 
@@ -197,7 +199,9 @@ using Test, MacroEconometricModels, LinearAlgebra, SparseArrays
         @test c_ext ≈ -20.0 + log(2.0) / 49.0 atol=1e-12
         oc = Int[]; ov = Float64[]
         MacroEconometricModels._bf_cost_share_row!(oc, ov, [2, 3], [0.5, 0.5], lp_ext, 50.0)
-        @test all(isfinite, ov) && sum(ov) ≈ 1.0 atol=1e-12 && ov[1] ≈ 1.0 atol=1e-12
+        @test all(isfinite, ov)
+        @test sum(ov) ≈ 1.0 atol=1e-12
+        @test ov[1] ≈ 1.0 atol=1e-12
 
         # High elasticity large shock converges cleanly without NaN
         net_hi = production_network(io_wiot; theta=10.0, sigma=5.0)

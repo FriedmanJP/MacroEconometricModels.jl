@@ -45,7 +45,8 @@ using Test, MacroEconometricModels, LinearAlgebra
         # Fixed point of balanced signed matrix
         As = [-1.0 2.0; 3.0 -1.0]
         rs0 = gras(As, [1.0, 2.0], [2.0, 1.0])
-        @test rs0.converged && rs0.method === :gras && rs0.X ≈ As atol=1e-12
+        @test rs0.converged && rs0.method === :gras
+        @test rs0.X ≈ As atol=1e-12
 
         # Mixed-sign J&O-style prior: exact margins + sign & zero preservation
         A0 = [7.0  3.0  5.0  -3.0;
@@ -107,7 +108,8 @@ using Test, MacroEconometricModels, LinearAlgebra
     @testset "3. io_balance: RAS/GRAS repair & midpoint gap (2e-6, 1e-4] (M-6)" begin
         # Fixed point on balanced :wiot
         b = io_balance(io0; method=:ras)
-        @test b.Z ≈ io0.Z atol=1e-10 && b.x ≈ io0.x atol=1e-10
+        @test b.Z ≈ io0.Z atol=1e-10
+        @test b.x ≈ io0.x atol=1e-10
 
         # Perturbed Z repaired while holding published x, Y, va
         Zb = copy(io0.Z); Zb[1, 1] += 50.0
@@ -156,7 +158,8 @@ using Test, MacroEconometricModels, LinearAlgebra
         r = sda(io0, io1; method=:additive)
         dx = io1.x .- io0.x
         @test r.effects[:technology] .+ r.effects[:final_demand] ≈ dx atol=1e-10
-        @test maximum(abs, r.residual) < 1e-10 && r.total ≈ dx atol=1e-10
+        @test maximum(abs, r.residual) < 1e-10
+        @test r.total ≈ dx atol=1e-10
         @test r.on === :output && r.factors == [:technology, :final_demand]
         r_named = sda(io0, io1; factors=[:technology, :final_demand])
         @test r_named.effects[:technology] ≈ r.effects[:technology] rtol=1e-12
@@ -210,7 +213,8 @@ using Test, MacroEconometricModels, LinearAlgebra
         re = sda(io0e, io1e; on="CO2")
         e0 = vec(intensities(io0e, "CO2") * leontief_inverse(io0e) * vec(sum(io0e.Y; dims=2)))
         e1 = vec(intensities(io1e, "CO2") * leontief_inverse(io1e) * vec(sum(io1e.Y; dims=2)))
-        @test re.total ≈ e1 .- e0 atol=1e-10 && maximum(abs, re.residual) < 1e-10
+        @test re.total ≈ e1 .- e0 atol=1e-10
+        @test maximum(abs, re.residual) < 1e-10
         @test sda(io0e, io1e; on=:CO2).total ≈ re.total atol=1e-12
 
         # M-8: duplicate alias rejection & zero-sum mixed-sign FD guard

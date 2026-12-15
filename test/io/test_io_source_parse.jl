@@ -89,7 +89,8 @@ const FIX = joinpath(@__DIR__, "fixtures")
         @test io_cn.fd_cats == ["USA_HFCE", "CHN_HFCE"] && io_cn.Y ≈ [20.0 4.0; 3.0 30.0]
         ed = export_decomposition(io_cn, "USA")
         @test ed.gross_exports ≈ 7.0 atol=1e-10
-        @test ed.dva + ed.rdv + ed.fva + ed.pdc ≈ 7.0 atol=1e-10 && ed.terms[1] > 0.0
+        @test ed.dva + ed.rdv + ed.fva + ed.pdc ≈ 7.0 atol=1e-10
+        @test ed.terms[1] > 0.0
         @test nregions(parse_icio(joinpath(FIX, "icio_cnmx_2010.csv"); aggregate_cn_mx=false)) == 3
     end
 
@@ -114,9 +115,11 @@ const FIX = joinpath(@__DIR__, "fixtures")
         @test io_v18.fd_cats == ["USA_HFCE", "CHN_HFCE", "ALL_DISC"]
         # M-7 parity: DISC column must NOT zero out bilateral final exports or KWW term 1!
         bt = bilateral_trade(io_v18, "USA", "CHN")
-        @test bt.intermediate ≈ 2.0 atol=1e-12 && bt.final ≈ 3.0 atol=1e-12
+        @test bt.intermediate ≈ 2.0 atol=1e-12
+        @test bt.final ≈ 3.0 atol=1e-12
         ed = export_decomposition(io_v18, "USA")
-        @test ed.gross_exports ≈ 5.0 atol=1e-10 && ed.terms[1] > 0.0
+        @test ed.gross_exports ≈ 5.0 atol=1e-10
+        @test ed.terms[1] > 0.0
         @test vec(sum(ed.by_sector; dims=2)) ≈ gross_exports(io_v18, "USA") atol=1e-10
 
         # Missing VA row derives single VA row from column balance
@@ -127,7 +130,8 @@ const FIX = joinpath(@__DIR__, "fixtures")
         OUT,40,50,61,151
         """
         io_nv = _parse_icio_csv_text(csv_nova; check=true)
-        @test io_nv.va_cats == ["VA"] && io_nv.va ≈ [26.0 35.0] atol=1e-12
+        @test io_nv.va_cats == ["VA"]
+        @test io_nv.va ≈ [26.0 35.0] atol=1e-12
 
         # Year inference & directory selection + errors
         @test MacroEconometricModels._icio_year_from_name("ICIO2023_2016.csv") == 2016
@@ -159,7 +163,8 @@ const FIX = joinpath(@__DIR__, "fixtures")
         # Missing VA row fallback
         io_nv = _parse_wiod_matrix(_wiod_toy_matrix(; drop_va=true); year=2010,
                                    last_interind_code="c2", check=true)
-        @test io_nv.va_cats == ["VA"] && io_nv.va ≈ [24.0 24.0 32.0 21.0] atol=1e-12
+        @test io_nv.va_cats == ["VA"]
+        @test io_nv.va ≈ [24.0 24.0 32.0 21.0] atol=1e-12
 
         @test_throws ArgumentError _parse_wiod_matrix(A; last_interind_code="c2", names=:bogus)
         @test_throws ArgumentError _parse_wiod_matrix(A; last_interind_code="c99")

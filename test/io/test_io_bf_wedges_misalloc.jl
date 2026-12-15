@@ -59,7 +59,8 @@ using Test, MacroEconometricModels, LinearAlgebra, SparseArrays
         @test cost_based_domar(net0) ≈ revenue_based_domar(net0) atol=1e-14
         eq0 = bf_equilibrium(net0; dlogA=[0.1, -0.05])
         eq1 = bf_equilibrium(net1; dlogA=[0.1, -0.05])
-        @test eq1.dlogY ≈ eq0.dlogY atol=1e-14 && eq0.profit_share ≈ 0.0 atol=1e-12
+        @test eq1.dlogY ≈ eq0.dlogY atol=1e-14
+        @test eq0.profit_share ≈ 0.0 atol=1e-12
         @test abs(eq0.allocative) < 1e-8
 
         # μ > 1: cost vs revenue Domar & profit share identity
@@ -67,7 +68,8 @@ using Test, MacroEconometricModels, LinearAlgebra, SparseArrays
         net = production_network(io_wiot; mu=μ)
         Λr = net.lambda_rev[(net.M + 2):end]
         Λc = net.lambda[(net.M + 2):end]
-        @test sum(Λc) ≈ 1.0 atol=1e-12 && sum(Λr) < 1.0 - 1e-6
+        @test sum(Λc) ≈ 1.0 atol=1e-12
+        @test sum(Λr) < 1.0 - 1e-6
         eq_zero = bf_equilibrium(net)
         @test eq_zero.converged && abs(eq_zero.dlogY) < 1e-10
         @test eq_zero.profit_share ≈ 1.0 - sum(Λr) atol=1e-10
@@ -108,7 +110,8 @@ using Test, MacroEconometricModels, LinearAlgebra, SparseArrays
         @test w.allocative ≈ w.allocative_mu + w.allocative_factor atol=1e-14
 
         wL = bf_wedge_decomp(production_network(io_wiot; theta=1.0, sigma=1.0); dlogL=[0.05])
-        @test wL.dlogY ≈ wL.factor_supply atol=1e-10 && wL.technology == 0.0
+        @test wL.dlogY ≈ wL.factor_supply atol=1e-10
+        @test wL.technology == 0.0
 
         # Cobb-Douglas + wedges: pure A-shock has near-zero first-order AE
         net_cdw = production_network(io_wiot; theta=1.0, sigma=1.0, mu=[1.3, 1.1])
@@ -187,14 +190,16 @@ using Test, MacroEconometricModels, LinearAlgebra, SparseArrays
         net_h = production_network(io_horiz; sigma=2.0, theta=1.0, mu=μ)
         m_h = bf_misallocation(net_h; point=:efficient)
         L_hk = 0.5 * 2.0 * sum(λ .* (v .- dot(λ, v)).^2)
-        @test m_h.second_order ≈ L_hk atol=1e-12 && m_h.first_order == 0.0
+        @test m_h.second_order ≈ L_hk atol=1e-12
+        @test m_h.first_order == 0.0
         @test m_h.second_order ≈ -0.5 * dot(v, m_h.H_mu * v) atol=1e-12
 
         # μ ≡ 1 => L = 0; Leontief (all θ = σ = 0) => H_μ = 0 and L = 0
         m_unit = bf_misallocation(production_network(io_wiot; theta=0.5, sigma=0.9))
         @test m_unit.distance == 0.0 && m_unit.second_order == 0.0
         m_leo = bf_misallocation(production_network(io_wiot; theta=0.0, sigma=0.0, mu=[1.3, 1.1]))
-        @test maximum(abs, m_leo.H_mu) < 1e-12 && m_leo.second_order ≈ 0.0 atol=1e-12
+        @test maximum(abs, m_leo.H_mu) < 1e-12
+        @test m_leo.second_order ≈ 0.0 atol=1e-12
         m_cor2 = bf_misallocation(production_network(io_horiz; sigma=0.0, theta=1.0, mu=[1.4, 1.8]))
         @test abs(m_cor2.distance) < 1e-10 && abs(m_cor2.second_order) < 1e-10
 
@@ -214,7 +219,8 @@ using Test, MacroEconometricModels, LinearAlgebra, SparseArrays
         net_q = production_network(io_3s2f; theta=0.5, sigma=0.9, factors=:va_cats, mu=[1.1, 1.2, 1.0])
         m_full = bf_misallocation(net_q; point=:efficient, hessian=:full)
         m_none = bf_misallocation(net_q; point=:efficient, hessian=:none)
-        @test isempty(m_none.H_mu) && m_none.second_order ≈ m_full.second_order atol=1e-12
+        @test isempty(m_none.H_mu)
+        @test m_none.second_order ≈ m_full.second_order atol=1e-12
         v3 = [0.1, -0.05, 0.02]
         @test bf_wedge_quadratic(net_q, v3; point=:efficient) ≈ dot(v3, m_full.H_mu * v3) atol=1e-12
 

@@ -221,7 +221,8 @@ using MacroEconometricModels: nsectors, nregions
         # Single-region closed economy: production == consumption, zero exports
         wiot = load_example(:wiot)
         fp1 = io_footprint(wiot, "CO2"; by=:region)
-        @test size(fp1.production, 2) == 1 && sum(fp1.production) ≈ sum(fp1.consumption) atol=1e-10
+        @test size(fp1.production, 2) == 1
+        @test sum(fp1.production) ≈ sum(fp1.consumption) atol=1e-10
         ed1 = export_decomposition(wiot)
         @test ed1.gross_exports == 0.0 && ed1.dva == 0.0 && ed1.sectors == wiot.sectors
         @test vertical_specialization(wiot).vs == 0.0

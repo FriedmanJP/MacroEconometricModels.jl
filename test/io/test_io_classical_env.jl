@@ -192,7 +192,8 @@ using MacroEconometricModels: nsectors, nregions, _invdiag, _classify, _househol
         r_ref = io_price_model(io_wiot; dva=[0.10, 0.0])
         @test io_price_model(io_wiot; dva=Dict("Agriculture" => 0.10)).dp ≈ r_ref.dp atol=1e-12
         rtax = io_price_model(io_wiot; dva=[0.05, 0.0], dtax=[0.05, 0.0])
-        @test rtax.dv ≈ [0.10, 0.0] && rtax.dp ≈ r_ref.dp atol=1e-12
+        @test rtax.dv ≈ [0.10, 0.0]
+        @test rtax.dp ≈ r_ref.dp atol=1e-12
         @test_throws ArgumentError io_price_model(io_wiot; mode=:bogus)
         @test_throws ArgumentError io_price_model(io_wiot; dva=[1.0])
     end
@@ -232,7 +233,8 @@ using MacroEconometricModels: nsectors, nregions, _invdiag, _classify, _househol
         @test hypothetical_extraction(io_wiot, 1; mode=:partial, share=1.0).total_loss ≈ rc.total_loss atol=1e-10
         @test hypothetical_extraction(io_wiot, "Agriculture").total_loss ≈ rc.total_loss atol=1e-10
         rall = hypothetical_extraction(io_wiot, ["Agriculture", "Manufacturing"])
-        @test rall.extracted == [1, 2] && rall.total_loss ≈ sum(io_wiot.x) atol=1e-8
+        @test rall.extracted == [1, 2]
+        @test rall.total_loss ≈ sum(io_wiot.x) atol=1e-8
 
         # Whole-MRIO region extraction
         Z4 = [10.0 4.0 1.0 0.0; 3.0 12.0 0.0 2.0; 1.0 0.0 8.0 3.0; 0.0 2.0 2.0 10.0]
@@ -257,8 +259,10 @@ using MacroEconometricModels: nsectors, nregions, _invdiag, _classify, _househol
     @testset "6. Impact API (open, closed, mixed, VA vs income parity)" begin
         L = leontief_inverse(io_wiot)
         r = io_impact(io_wiot, [1.0, 0.0]; kind=:output)
-        @test r isa ImpactResult{Float64} && r.by_sector ≈ L[:, 1] atol=1e-12
-        @test r.total ≈ sum(L[:, 1]) atol=1e-12 && r.type === :open && isempty(r.fixed)
+        @test r isa ImpactResult{Float64}
+        @test r.by_sector ≈ L[:, 1] atol=1e-12
+        @test r.total ≈ sum(L[:, 1]) atol=1e-12
+        @test r.type === :open && isempty(r.fixed)
         @test io_impact(io_wiot, Dict("Agriculture" => 1.0); kind=:output).by_sector ≈ r.by_sector atol=1e-12
 
         # :va = total value added (== 1 on unit FD); :income = row 1 labor compensation
@@ -324,7 +328,8 @@ using MacroEconometricModels: nsectors, nregions, _invdiag, _classify, _househol
             @test ns.apl[i, j] ≈ (abs(denom) > 1e-14 ? H[i, j] / denom : 0.0) atol=1e-10
         end
         ns_chain = io_network_stats(io_chain)
-        @test ns_chain.apl[2, 1] == 0.0 && ns_chain.apl[1, 2] ≈ 1.0 atol=1e-12
+        @test ns_chain.apl[2, 1] == 0.0
+        @test ns_chain.apl[1, 2] ≈ 1.0 atol=1e-12
 
         # Linkages & key_sectors(; forward=...)
         lk_g = io_linkages(io_wiot; forward=:ghosh)
