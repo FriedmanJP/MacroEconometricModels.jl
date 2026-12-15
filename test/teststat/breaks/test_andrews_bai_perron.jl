@@ -228,10 +228,10 @@ end
         end
 
         # M-06: Exact LM(tb) == n * (SSR_full - SSR_split) / SSR_full identity
-        rng_lm = Random.Xoshiro(18006)
+        rng = Random.Xoshiro(18006)
         n_lm = 100
-        X_lm = hcat(ones(n_lm), randn(rng_lm, n_lm))
-        y_lm = X_lm * [1.0, -0.5] + randn(rng_lm, n_lm) * 0.5
+        X_lm = hcat(ones(n_lm), randn(rng, n_lm))
+        y_lm = X_lm * [1.0, -0.5] + randn(rng, n_lm) * 0.5
         y_lm[51:end] .+= X_lm[51:end, 2] .* 2.0
         r_lm = test_andrews(y_lm, X_lm; test=:suplm, trimming=0.15)
         u_full = y_lm - X_lm * (X_lm \ y_lm)
@@ -410,12 +410,12 @@ end
         @test MEM._bai_picard_quantile(0.99) ≈ 19.767 atol=0.03
 
         # Compact MC 95% break-date CI coverage (old buggy z^2=3.841 gave ~71.5%)
-        rng_ci = Random.Xoshiro(18803)
+        rng = Random.Xoshiro(18803)
         covered = 0
         R_ci = 100
         X1 = ones(120, 1)
         for _ in 1:R_ci
-            yc = vcat(zeros(60), fill(1.2, 60)) .+ randn(rng_ci, 120)
+            yc = vcat(zeros(60), fill(1.2, 60)) .+ randn(rng, 120)
             rc = test_bai_perron(yc, X1; max_breaks=1, trimming=0.15, conf_level=0.95)
             if rc.n_breaks == 1
                 lo, hi = rc.break_cis[1]

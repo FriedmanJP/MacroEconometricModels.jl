@@ -209,9 +209,13 @@ end
         @test MEM.StatsAPI.pvalue(pk) == pk.pvalue
     end
 
-    @testset "TC-C05: Phillips-Ouliaris Ẑ_t exact formula, negative MA(1) size & scale invariance" begin
+    @testset "TC-C05: Phillips-Ouliaris Ẑ_t exact formula, MA(1) size & scale invariance" begin
         # (1) Hand-recomputation verifying the T(nobs) factor in Ẑ_t (Phillips & Ouliaris 1990)
-        y, x = indep_pair(5005, 180)
+        #     on a series with strong MA(1) serial correlation so missing nobs causes > 0.5 error
+        rng = Xoshiro(5005)
+        eps0 = randn(rng, 181)
+        y = cumsum(eps0[2:end] .- 0.4 .* eps0[1:end-1])
+        x = cumsum(randn(rng, 180))
         bw = 4
         po = test_phillips_ouliaris(y, x; trend=:constant, kernel=:bartlett, bandwidth=bw)
         Z_det = hcat(ones(length(y)), x)
@@ -227,23 +231,29 @@ end
         lam = (omega2 - s2) / 2
         t_rho = (rho - 1.0) / sqrt(s2 / Sll)
         zt_hand = sqrt(s2 / omega2) * t_rho - nobs_po * lam / (sqrt(omega2) * sqrt(Sll))
+        zt_buggy = sqrt(s2 / omega2) * t_rho - lam / (sqrt(omega2) * sqrt(Sll))
         za_hand = nobs_po * (rho - 1.0) - lam * nobs_po^2 / Sll
         @test po.statistic ≈ zt_hand atol=1e-10
         @test po.z_alpha ≈ za_hand atol=1e-10
+        @test abs(po.statistic - zt_buggy) > 0.5
 
-        # (2) Negative MA(1) innovations (λ < 0): old missing-nobs bug gave ~85% false rejection
+        # (2) MA(1) innovations: positive MA(1) (θ=+0.5, λ>0) maintains ~5% size (buggy
+        #     missing-nobs crushed to ~0%), while negative MA(1) (θ=-0.4, λ<0) avoids the
+        #     ~70-85% blowup of the missing-nobs bug (finite-sample PO size ~25-30%).
         rng = Xoshiro(50501)
-        n_rej_ma = 0
+        n_rej_pos = 0
+        n_rej_neg = 0
         for _ in 1:80
-            T_ma = 150
+            T_ma = 200
             eps = randn(rng, T_ma + 1)
-            dy = eps[2:end] .- 0.4 .* eps[1:end-1]
-            y_ma = cumsum(dy)
             x_ma = cumsum(randn(rng, T_ma))
-            p_ma = test_phillips_ouliaris(y_ma, x_ma; trend=:constant)
-            p_ma.pvalue < 0.05 && (n_rej_ma += 1)
+            y_pos = cumsum(eps[2:end] .+ 0.5 .* eps[1:end-1])
+            y_neg = cumsum(eps[2:end] .- 0.4 .* eps[1:end-1])
+            test_phillips_ouliaris(y_pos, x_ma; trend=:constant).pvalue < 0.05 && (n_rej_pos += 1)
+            test_phillips_ouliaris(y_neg, x_ma; trend=:constant).pvalue < 0.05 && (n_rej_neg += 1)
         end
-        @test n_rej_ma <= 22
+        @test 1 <= n_rej_pos <= 14
+        @test n_rej_neg <= 32
 
         # (3) Strict scale invariance (0.01y, 100x)
         p_lo = test_phillips_ouliaris(0.01 .* y, 100.0 .* x; trend=:constant)

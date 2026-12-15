@@ -187,18 +187,18 @@ end
         @test gw.pvalue > 0.0                        # L-03: (count+1)/(n_sim+1) guard
 
         # TC-H01 Pillar 3: time-aligned wild bootstrap preserves heteroskedasticity timing
-        # (reversing a 5x volatility jump must shift the time-varying cv_seq profile!)
+        # (a 10x late upward volatility jump strongly inflates late-window CVs vs an early
+        # downward drop, whereas shuffled residuals destroy timing and collapse both profiles!)
         rng = Xoshiro(202604)
         eps = randn(rng, 99)
-        vol_late = vcat(ones(60), fill(5.0, 39))
+        vol_late = vcat(ones(55), fill(10.0, 44))
         vol_early = reverse(vol_late)
         y_late = vcat(0.0, cumsum(eps .* vol_late))
         y_early = vcat(0.0, cumsum(eps .* vol_early))
-        g_late = test_gsadf(y_late; n_sim=199, seed=42, cv=:wildboot)
-        g_early = test_gsadf(y_early; n_sim=199, seed=42, cv=:wildboot)
-        # Early high-volatility jump produces strictly different early-window CVs vs late jump
-        @test !isapprox(g_early.cv_seq, g_late.cv_seq; rtol=0.05)
-        @test abs(mean(g_early.cv_seq[1:25]) - mean(g_late.cv_seq[1:25])) > 0.15
+        s_late = test_sadf(y_late; n_sim=199, seed=42, cv=:wildboot)
+        s_early = test_sadf(y_early; n_sim=199, seed=42, cv=:wildboot)
+        @test !isapprox(s_early.cv_seq, s_late.cv_seq; rtol=0.05)
+        @test mean(s_late.cv_seq[end-25:end]) - mean(s_early.cv_seq[end-25:end]) > 0.5
 
         # TC-H01 with lags > 0: AR null dynamics + feasible swindow0
         g_lag2 = test_gsadf(y_late; lags=2, n_sim=99, seed=42, cv=:wildboot)

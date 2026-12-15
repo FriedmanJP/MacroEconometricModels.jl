@@ -145,14 +145,26 @@ function _standardize_residuals(Uc::Matrix{T}, Sigma::Matrix{T}) where {T<:Abstr
     return Uc * W
 end
 
+"""Rescale demeaned `U` and covariance `Sigma` into correlation space so quadratic forms
+`uᵢ' Σ⁻¹ uⱼ = (uᵢ ⊘ s)' C⁻¹ (uⱼ ⊘ s)` are strictly invariant to column scaling even across
+many orders of magnitude (avoiding false ill-conditioning in `robust_inv`)."""
+function _corr_standardize(U::Matrix{T}, Sigma::Matrix{T}) where {T<:AbstractFloat}
+    s_diag = max.(diag(Sigma), eps(T))
+    inv_sd = one(T) ./ sqrt.(s_diag)
+    Us = U .* inv_sd'
+    C = (inv_sd .* Sigma) .* inv_sd'
+    return Us, Matrix{T}(Symmetric((C + C') / 2))
+end
+
 """Compute Mahalanobis distances: d²ᵢ = uᵢ' Σ⁻¹ uᵢ (expects demeaned Uc)."""
 function _mahalanobis_distances(U::Matrix{T}, Sigma::Matrix{T}) where {T<:AbstractFloat}
-    Sigma_inv = robust_inv(Sigma)
-    n = size(U, 1)
+    Us, C = _corr_standardize(U, Sigma)
+    C_inv = robust_inv(C)
+    n = size(Us, 1)
     d = Vector{T}(undef, n)
     @inbounds for i in 1:n
-        u = @view U[i, :]
-        d[i] = dot(u, Sigma_inv * u)
+        u = @view Us[i, :]
+        d[i] = dot(u, C_inv * u)
     end
     d
 end
@@ -160,9 +172,10 @@ end
 """Multivariate skewness: b₁,ₖ = (1/T²) Σᵢⱼ (uᵢ' Σ⁻¹ uⱼ)³ (expects demeaned Uc)."""
 function _multivariate_skewness(U::Matrix{T}, Sigma::Matrix{T}) where {T<:AbstractFloat}
     n = size(U, 1)
-    Sigma_inv = robust_inv(Sigma)
-    V = U * Sigma_inv  # T × k
-    G = V * U'         # T × T: G[i,j] = uᵢ' Σ⁻¹ uⱼ
+    Us, C = _corr_standardize(U, Sigma)
+    C_inv = robust_inv(C)
+    V = Us * C_inv     # T × k
+    G = V * Us'        # T × T: G[i,j] = uᵢ' Σ⁻¹ uⱼ
     sum(G .^ 3) / n^2
 end
 

@@ -232,8 +232,8 @@ end
 @testset "TC-H16: DoF-adjusted Granger Wald identity, MC size & causal power" begin
     # (1) Small-T / high-k VAR(5, p=4, T=60): T_eff = 56, k_reg = 21, dof = 35.
     #     Before TC-H16 fix, ML model.Sigma inflated Wald by 56/35 = 1.60x!
-    rng_h = Random.Xoshiro(16060)
-    Y_small = randn(rng_h, 60, 5)
+    rng = Random.Xoshiro(16060)
+    Y_small = randn(rng, 60, 5)
     m_small = estimate_var(Y_small, 4; check_stability=false)
     g_pair = test_granger(m_small, 1, 2)
     g_all = test_granger_all(m_small)
@@ -254,24 +254,24 @@ end
     @test W_ml / g_pair.statistic ≈ T_eff / (T_eff - k_reg) atol=1e-10
 
     # (2) Compact MC null size calibration on VAR(4, p=3, T=80)
-    rng_mc = Random.Xoshiro(16080)
+    rng = Random.Xoshiro(16080)
     rej_null = 0
     for _ in 1:100
-        Yn = randn(rng_mc, 80, 4)
+        Yn = randn(rng, 80, 4)
         mn = estimate_var(Yn, 3; check_stability=false)
         test_granger(mn, 1, 2).pvalue < 0.05 && (rej_null += 1)
     end
     @test 1 <= rej_null <= 15
 
     # (3) Power on causal VAR(2): var 1 Granger-causes var 2, but not vice versa
-    rng_pw = Random.Xoshiro(16090)
+    rng = Random.Xoshiro(16090)
     pow_12 = 0
     size_21 = 0
     for _ in 1:30
         Yc = zeros(120, 2)
         for t in 2:120
-            Yc[t, 1] = 0.4 * Yc[t-1, 1] + randn(rng_pw)
-            Yc[t, 2] = 0.45 * Yc[t-1, 1] + 0.3 * Yc[t-1, 2] + randn(rng_pw)
+            Yc[t, 1] = 0.4 * Yc[t-1, 1] + randn(rng)
+            Yc[t, 2] = 0.45 * Yc[t-1, 1] + 0.3 * Yc[t-1, 2] + randn(rng)
         end
         mc = estimate_var(Yc, 2)
         test_granger(mc, 1, 2).pvalue < 0.05 && (pow_12 += 1)
@@ -282,8 +282,8 @@ end
 end
 
 @testset "L-08 & L-09: ARCH-LM & portmanteau edge/input guards" begin
-    rng_g = Random.Xoshiro(18009)
-    y_v = randn(rng_g, 80)
+    rng = Random.Xoshiro(18009)
+    y_v = randn(rng, 80)
     am = estimate_arch(y_v, 1)
     @test_throws ArgumentError test_arch_lm(am, 0)
     @test_throws ArgumentError test_arch_lm(am, 79)

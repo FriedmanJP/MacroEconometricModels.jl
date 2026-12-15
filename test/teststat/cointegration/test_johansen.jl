@@ -178,41 +178,41 @@ end
     @testset "TC-C07 & M-12: Case 1 (:none) CVs, m=6 table & singular leading block" begin
         # (1) Case 1 (:none) trace & max-eigen CVs match Osterwald-Lenum (1992) Table 0 /
         #     MacKinnon-Haug-Michelis (1999) — NOT Case 3's 15.41 / 14.07!
-        @test MEM.JOHANSEN_TRACE_CV_NONE[2, :] ≈ [10.47, 12.32, 16.36] atol=0.25
-        @test MEM.JOHANSEN_MAX_CV_NONE[2, :] ≈ [9.47, 11.22, 15.09] atol=0.25
-        @test MEM.JOHANSEN_TRACE_CV_NONE[2, 2] < 13.0
-        @test MEM.JOHANSEN_MAX_CV_NONE[2, 2] < 12.0
+        @test MEM.JOHANSEN_TRACE_CV_NONE[2] ≈ [10.47, 12.32, 16.36] atol=0.25
+        @test MEM.JOHANSEN_MAX_CV_NONE[2] ≈ [9.47, 11.22, 15.09] atol=0.25
+        @test MEM.JOHANSEN_TRACE_CV_NONE[2][2] < 13.0
+        @test MEM.JOHANSEN_MAX_CV_NONE[2][2] < 12.0
 
         # Consistency between Case 1 CVs and Doornik p-values across m = 1..6
         for m in 1:6
             for (col, target_p, tol) in ((1, 0.10, 0.02), (2, 0.05, 0.015), (3, 0.01, 0.008))
-                pt = MEM._johansen_pvalue(MEM.JOHANSEN_TRACE_CV_NONE[m, col], m, :none, :trace)
-                pm = MEM._johansen_pvalue(MEM.JOHANSEN_MAX_CV_NONE[m, col], m, :none, :max)
+                pt = MEM._johansen_pvalue(MEM.JOHANSEN_TRACE_CV_NONE[m][col], m, :none, :trace)
+                pm = MEM._johansen_pvalue(MEM.JOHANSEN_MAX_CV_NONE[m][col], m, :none, :max)
                 @test abs(pt - target_p) <= tol
                 @test abs(pm - target_p) <= tol
             end
         end
 
         # Case 3 (:constant) m=6 row matches Osterwald-Lenum Table 1 ([89.48, 94.15, 103.18])
-        @test MEM.JOHANSEN_TRACE_CV_CONST[6, 1] < MEM.JOHANSEN_TRACE_CV_CONST[6, 2] < MEM.JOHANSEN_TRACE_CV_CONST[6, 3]
-        @test MEM.JOHANSEN_TRACE_CV_CONST[6, 2] ≈ 94.15 atol=0.5
+        @test MEM.JOHANSEN_TRACE_CV_CONST[6][1] < MEM.JOHANSEN_TRACE_CV_CONST[6][2] < MEM.JOHANSEN_TRACE_CV_CONST[6][3]
+        @test MEM.JOHANSEN_TRACE_CV_CONST[6][2] ≈ 94.15 atol=0.5
 
         # Rank selection on :none uses Case 1 CVs consistent with Doornik p-values
         rng = Random.Xoshiro(70007)
         x = cumsum(randn(rng, 200))
         Y2 = hcat(x, x .+ 0.25 .* randn(rng, 200))
         rn = test_johansen(Y2, 2; trend=:none)
-        @test rn.critical_values_trace[1, 2] ≈ MEM.JOHANSEN_TRACE_CV_NONE[2, 2] atol=1e-10
-        @test rn.critical_values_max[1, 2] ≈ MEM.JOHANSEN_MAX_CV_NONE[2, 2] atol=1e-10
+        @test rn.critical_values_trace[1, 2] ≈ MEM.JOHANSEN_TRACE_CV_NONE[2][2] atol=1e-10
+        @test rn.critical_values_max[1, 2] ≈ MEM.JOHANSEN_MAX_CV_NONE[2][2] atol=1e-10
         @test rn.rank == 1
 
         # M-12: Singular leading block in Phillips normalization — variable 1 is an
         # independent I(1) walk (β₁ ≈ 0), while vars 2 and 3 are cointegrated.
-        rng2 = Random.Xoshiro(70012)
+        rng = Random.Xoshiro(70012)
         T_s = 250
-        w_ind = cumsum(randn(rng2, T_s))
-        x_co = cumsum(randn(rng2, T_s))
-        y_co = 2.0 .* x_co .+ 0.2 .* randn(rng2, T_s)
+        w_ind = cumsum(randn(rng, T_s))
+        x_co = cumsum(randn(rng, T_s))
+        y_co = 2.0 .* x_co .+ 0.2 .* randn(rng, T_s)
         Y_sing = hcat(w_ind, x_co, y_co)
         rs = test_johansen(Y_sing, 2; trend=:constant)
         @test rs.rank == 1

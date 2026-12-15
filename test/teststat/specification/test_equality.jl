@@ -336,7 +336,8 @@ _yg2() = (vcat(G1, G2), vcat(fill(1, 6), fill(2, 5)))
         # Paired test_t respects mu
         pa = [12.0, 15, 14, 10, 13, 16, 11]; pb = [10.0, 14, 13, 12, 11, 15, 9]
         rp_zero = test_t(pa, pb; paired=true, mu=mean(pa .- pb))
-        @test abs(rp_zero.statistic) < 1e-12 && rp_zero.pvalue ≈ 1.0 atol=1e-12
+        @test abs(rp_zero.statistic) < 1e-12
+        @test rp_zero.pvalue ≈ 1.0 atol=1e-12
         # Mann-Whitney and Wilcoxon signed-rank respect mu
         rmw_mu = test_equality(y2, g2v; test=:mann_whitney, mu=-0.5)
         rmw_sh = test_equality(vcat(G1 .+ 0.5, G2), g2v; test=:mann_whitney, mu=0.0)

@@ -533,9 +533,9 @@ end
     @test lm_gjr.statistic > 3.84 && lm_gjr.pvalue < 0.05
 
     # ARCH(1) -> ARCH(3) LM power on ARCH(3) DGP
-    rng_a = Random.Xoshiro(10802)
+    rng = Random.Xoshiro(10802)
     T_a = 800
-    e_a = randn(rng_a, T_a + 100)
+    e_a = randn(rng, T_a + 100)
     y_a = zeros(T_a + 100)
     for t in 4:(T_a + 100)
         h_t = 0.05 + 0.05 * y_a[t-1]^2 + 0.25 * y_a[t-2]^2 + 0.25 * y_a[t-3]^2

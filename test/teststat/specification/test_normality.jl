@@ -202,9 +202,9 @@ using StatsAPI: pvalue
 
     @testset "TC-C09: Exact invariances, MC null calibration (zero & non-zero mean) & guards" begin
         # (1) Pillar 2: Strict shift, positive-scale, and column-permutation invariance
-        rng_inv = Random.Xoshiro(90901)
+        rng = Random.Xoshiro(90901)
         A = [1.0 0.5 -0.3; 0.5 2.0 0.4; -0.3 0.4 1.5]
-        U0 = randn(rng_inv, 180, 3) * cholesky(Symmetric(A)).U
+        U0 = randn(rng, 180, 3) * cholesky(Symmetric(A)).U
         U_shift = U0 .+ [12.0 -7.5 4.2]
         U_scale = U0 .* [0.01 10.0 100.0]
         U_perm = U0[:, [3, 1, 2]]
@@ -239,11 +239,11 @@ using StatsAPI: pvalue
         #     (Before TC-C09 fix: DH blew up O(sqrt(n)), HZ had si2 < 0 / degenerate p,
         #      JB mixed Mardia b1/b2 with df=2k, and none demeaned raw matrices!)
         for (mu_val, k_mc, seed_mc) in ((0.0, 5, 90902), (5.0, 3, 90903))
-            rng_mc = Random.Xoshiro(seed_mc)
+            rng = Random.Xoshiro(seed_mc)
             R = 150
             rej = Dict(:jb => 0, :jbc => 0, :ms => 0, :mk => 0, :mb => 0, :dh => 0, :hz => 0)
             for _ in 1:R
-                U = randn(rng_mc, 150, k_mc) .+ mu_val
+                U = randn(rng, 150, k_mc) .+ mu_val
                 r_jb = test_jarque_bera(U; method=:multivariate)
                 r_jc = test_jarque_bera(U; method=:component)
                 r_ms = test_mardia(U; type=:skewness)
@@ -272,7 +272,7 @@ using StatsAPI: pvalue
         @test_throws DataValidationError test_mardia(U_nan)
         @test_throws DataValidationError test_doornik_hansen(U_nan)
         @test_throws DataValidationError test_henze_zirkler(U_nan)
-        @test_throws ArgumentError test_jarque_bera(randn(rng_inv, 3, 3))
+        @test_throws ArgumentError test_jarque_bera(randn(Random.Xoshiro(90909), 3, 3))
         @test_throws ArgumentError test_jarque_bera(U0; method=:bogus)
         @test_throws ArgumentError test_mardia(U0; type=:bogus)
     end
