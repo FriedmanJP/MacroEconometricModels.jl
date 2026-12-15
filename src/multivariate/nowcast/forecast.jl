@@ -33,22 +33,27 @@ function nowcast(model::NowcastDFM{T}; target_var::Union{Int,Nothing}=nothing) w
     N = size(model.X_sm, 2)
     T_obs = size(model.X_sm, 1)
     tv = something(target_var, N)
+    1 <= tv <= N || throw(ArgumentError("target_var ($tv) out of range 1:$N"))
 
-    # Current-quarter nowcast: last observation of smoothed data
-    now_val = model.X_sm[T_obs, tv]
+    # Align current-quarter nowcast and next-quarter forecast to quarter-end months
+    # when targeting a quarterly variable on an incomplete current quarter (T_obs % 3 != 0).
+    rem = mod(T_obs, 3)
+    steps_to_qend = (tv > model.nM && rem != 0) ? (3 - rem) : 0
 
-    # Next-quarter forecast: use state-space to project forward
-    state_dim = size(model.A, 1)
-    x_smooth_final = zeros(T, state_dim)
-
-    # Run final smoother to get last state
     y_t = ((model.data .- model.Mx') ./ model.Wx')'
     x_sm, _, _, _ = _kalman_smoother_missing(y_t, model.A, model.C, model.Q, model.R,
                                               model.Z_0, model.V_0)
     x_last = x_sm[:, T_obs]
 
-    # 3-step ahead forecast (one quarter = 3 months)
-    x_fc = copy(x_last)
+    x_now = copy(x_last)
+    for _ in 1:steps_to_qend
+        x_now = model.A * x_now
+    end
+    now_val = steps_to_qend == 0 ? model.X_sm[T_obs, tv] :
+              dot(model.C[tv, :], x_now) * model.Wx[tv] + model.Mx[tv]
+
+    # Next-quarter forecast: 3 months after current quarter-end
+    x_fc = copy(x_now)
     for _ in 1:3
         x_fc = model.A * x_fc
     end
@@ -62,21 +67,15 @@ function nowcast(model::NowcastBVAR{T}; target_var::Union{Int,Nothing}=nothing) 
     N = size(model.X_sm, 2)
     T_obs = size(model.X_sm, 1)
     tv = something(target_var, N)
+    1 <= tv <= N || throw(ArgumentError("target_var ($tv) out of range 1:$N"))
 
-    now_val = model.X_sm[T_obs, tv]
-
-    # Forecast using VAR equation
-    x_lag = ones(T, 1)
-    for lag in 1:model.lags
-        t_lag = T_obs - lag + 1
-        if t_lag >= 1
-            x_lag = vcat(x_lag, model.X_sm[t_lag, :])
-        else
-            x_lag = vcat(x_lag, zeros(T, N))
-        end
-    end
-    y_fc = model.beta' * x_lag
-    fc_val = y_fc[tv]
+    # Quarter-end alignment: current-quarter nowcast at quarter-end (steps_to_qend months
+    # ahead, 0 if T_obs % 3 == 0), next-quarter forecast 3 months later (steps_to_qend + 3).
+    rem = mod(T_obs, 3)
+    steps_to_qend = (tv > model.nM && rem != 0) ? (3 - rem) : 0
+    fc_res = forecast(model, steps_to_qend + 3; target_var=tv)
+    now_val = steps_to_qend == 0 ? model.X_sm[T_obs, tv] : fc_res.values[steps_to_qend]
+    fc_val = fc_res.values[steps_to_qend + 3]
 
     dts = model.dates === nothing ? nothing : copy(model.dates)
     NowcastResult{T}(model, model.X_sm, tv, now_val, fc_val, :bvar, dts)
@@ -154,20 +153,60 @@ function forecast(model::NowcastBVAR{T}, h::Int;
     h >= 1 || throw(ArgumentError("h must be >= 1"))
     N = size(model.data, 2)
     T_obs = size(model.X_sm, 1)
+    target_var === nothing || (1 <= target_var <= N) ||
+        throw(ArgumentError("target_var ($target_var) out of range 1:$N"))
 
     fc = zeros(T, h, N)
-    # Use X_sm for lagged values
-    X_ext = vcat(model.X_sm, fc)
+    use_mf = _bvar_use_mf_aggregation(model.data, model.nM, model.nQ)
 
-    for step in 1:h
-        t = T_obs + step
-        x_lag = ones(T, 1)
-        for lag in 1:model.lags
-            t_lag = t - lag
-            x_lag = vcat(x_lag, X_ext[t_lag, :])
+    if use_mf
+        # Recover smoothed latent monthly states, iterate the monthly VAR forward, and
+        # map quarterly columns through the normalized Mariano-Murasawa [1,2,3,2,1]/9 filter.
+        A, C, Q, R, x0, P0, mu = _bvar_companion_statespace(
+            Matrix{T}(model.data), Matrix{T}(model.beta), Matrix{T}(model.sigma),
+            model.lags; nM=model.nM, nQ=model.nQ)
+        Yc = Matrix{T}(model.data) .- mu'
+        x_sm, _, _, _ = _kalman_smoother_missing(Matrix{T}(Yc'), A, C, Q, R, x0, P0)
+        Y_lat_hist = Matrix{T}(x_sm[1:N, :]') .+ mu'
+        Y_lat_ext = vcat(Y_lat_hist, zeros(T, h, N))
+        w_mm = T[1, 2, 3, 2, 1] ./ T(9)
+
+        for step in 1:h
+            t = T_obs + step
+            x_lag = ones(T, 1)
+            for lag in 1:model.lags
+                t_lag = max(t - lag, 1)
+                x_lag = vcat(x_lag, Y_lat_ext[t_lag, :])
+            end
+            Y_lat_ext[t, :] = (model.beta' * x_lag)'
+            for j in 1:model.nM
+                fc[step, j] = Y_lat_ext[t, j]
+            end
+            for j in (model.nM + 1):N
+                acc = zero(T)
+                for k in 0:4
+                    acc += w_mm[k + 1] * Y_lat_ext[max(t - k, 1), j]
+                end
+                fc[step, j] = acc
+            end
         end
-        X_ext[t, :] = (model.beta' * x_lag)'
-        fc[step, :] = X_ext[t, :]
+    else
+        # Pure monthly (or dense) VAR: iterate directly on model.X_sm
+        X_ext = vcat(model.X_sm, fc)
+        for step in 1:h
+            t = T_obs + step
+            x_lag = ones(T, 1)
+            for lag in 1:model.lags
+                t_lag = t - lag
+                if t_lag >= 1
+                    x_lag = vcat(x_lag, X_ext[t_lag, :])
+                else
+                    x_lag = vcat(x_lag, zeros(T, N))
+                end
+            end
+            X_ext[t, :] = (model.beta' * x_lag)'
+            fc[step, :] = X_ext[t, :]
+        end
     end
 
     if target_var !== nothing
@@ -207,8 +246,15 @@ function forecast(model::NowcastBridge{T}, h::Int;
     else
         now_val
     end
-    fc = repeat(model.X_sm[end:end, :], h, 1)
-    fc[:, N] .= fc_val
+    last_row = copy(model.X_sm[end, :])
+    for j in 1:(N - 1)
+        if isnan(last_row[j])
+            s = findlast(!isnan, @view(model.X_sm[:, j]))
+            last_row[j] = s === nothing ? zero(T) : model.X_sm[s, j]
+        end
+    end
+    last_row[N] = fc_val
+    fc = repeat(last_row', h, 1)
     if target_var !== nothing
         return NowcastForecast{T}(Vector{T}(fc[:, target_var]), h, target_var, nothing)
     end

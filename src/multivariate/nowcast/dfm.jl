@@ -122,8 +122,9 @@ function estimate_nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
     y_t = xNaN'  # N × T_obs
     x_smooth, _, _, _ = _kalman_smoother_missing(y_t, A, C, Q, R, Z_0, V_0)
 
-    # Extract factors (first r*p states are factors)
-    F = x_smooth[1:min(r * p, state_dim), :]'  # T_obs × r*p
+    # Extract contemporaneous smoothed factors across all blocks (T_obs × n_f)
+    n_f = min(r * n_blocks, N)
+    F = Matrix{Tf}(x_smooth[1:min(n_f, state_dim), :]')  # T_obs × n_f
 
     # Reconstruct smoothed data: X_sm = C * x_smooth (in standardized space)
     X_sm_std = (C * x_smooth)'  # T_obs × N
@@ -214,36 +215,63 @@ function _dfm_init_cond(xNaN::Matrix{T}, r::Int, p::Int, blocks::Matrix{Int},
     # State transition matrix
     A = zeros(T, state_dim, state_dim)
 
-    # Factor VAR: estimate from initial factors
+    # Factor VAR: estimate block-diagonally from initial factors (Bańbura & Modugno 2014)
     if n_eig >= 1
         if T_obs > p + 1
-            # Simple VAR(p) on initial factors
-            Y_f = F0[(p + 1):end, 1:n_f]
-            X_f = ones(T, size(Y_f, 1), 1)
-            for lag in 1:p
-                X_f = hcat(X_f, F0[(p + 1 - lag):(end - lag), 1:n_f])
-            end
-            rtol_f = T === Float64 ? 1e-10 : Float64(max(T(1e-10), T(100) * eps(T)))
-            sv_f = svdvals(Matrix{Float64}(X_f))
-            if size(X_f, 1) < size(X_f, 2) || isempty(sv_f) || sv_f[1] == 0.0 ||
-               !isfinite(sv_f[1]) || sv_f[end] <= rtol_f * sv_f[1]
-                c_f = (size(X_f, 1) < size(X_f, 2) || isempty(sv_f) || sv_f[end] == 0.0) ? Inf : sv_f[1] / sv_f[end]
-                throw(SingularSystemError(
-                    "nowcast_dfm: initial factor VAR design matrix X_f is rank-deficient or singular";
-                    cond=c_f,
-                ))
-            end
-            XtX_f = X_f' * X_f
-            B_f = _singular_guard(
-                () -> XtX_f \ (X_f' * Y_f),
-                XtX_f,
-                "nowcast_dfm",
-                "initial factor VAR design matrix X_f'X_f is singular",
-            )
-            for lag in 1:p
-                row_start = (lag - 1) * n_f + 1
-                row_end = lag * n_f
-                A[1:n_f, row_start:row_end] = B_f[(1 + (lag - 1) * n_f + 1):(1 + lag * n_f), :]'
+            if n_blocks == 1
+                # Single-block VAR(p) on initial factors with full rank check
+                Y_f = F0[(p + 1):end, 1:n_f]
+                X_f = ones(T, size(Y_f, 1), 1)
+                for lag in 1:p
+                    X_f = hcat(X_f, F0[(p + 1 - lag):(end - lag), 1:n_f])
+                end
+                rtol_f = T === Float64 ? 1e-10 : Float64(max(T(1e-10), T(100) * eps(T)))
+                sv_f = svdvals(Matrix{Float64}(X_f))
+                if size(X_f, 1) < size(X_f, 2) || isempty(sv_f) || sv_f[1] == 0.0 ||
+                   !isfinite(sv_f[1]) || sv_f[end] <= rtol_f * sv_f[1]
+                    c_f = (size(X_f, 1) < size(X_f, 2) || isempty(sv_f) || sv_f[end] == 0.0) ? Inf : sv_f[1] / sv_f[end]
+                    throw(SingularSystemError(
+                        "nowcast_dfm: initial factor VAR design matrix X_f is rank-deficient or singular";
+                        cond=c_f,
+                    ))
+                end
+                XtX_f = X_f' * X_f
+                B_f = _singular_guard(
+                    () -> XtX_f \ (X_f' * Y_f),
+                    XtX_f,
+                    "nowcast_dfm",
+                    "initial factor VAR design matrix X_f'X_f is singular",
+                )
+                for lag in 1:p
+                    row_start = (lag - 1) * n_f + 1
+                    row_end = lag * n_f
+                    A[1:n_f, row_start:row_end] = B_f[(1 + (lag - 1) * n_f + 1):(1 + lag * n_f), :]'
+                end
+            else
+                # Multi-block: estimate each block's VAR(p) independently (block-diagonal A)
+                for b in 1:n_blocks
+                    f_start = (b - 1) * r + 1
+                    f_end = min(b * r, n_f)
+                    f_start > f_end && continue
+                    fb = f_start:f_end
+                    rb = length(fb)
+                    Y_fb = F0[(p + 1):end, fb]
+                    X_fb = ones(T, size(Y_fb, 1), 1)
+                    for lag in 1:p
+                        X_fb = hcat(X_fb, F0[(p + 1 - lag):(end - lag), fb])
+                    end
+                    XtX_fb = X_fb' * X_fb
+                    B_fb = try
+                        (XtX_fb + T(1e-8) * I(size(X_fb, 2))) \ (X_fb' * Y_fb)
+                    catch
+                        zeros(T, size(X_fb, 2), rb)
+                    end
+                    for lag in 1:p
+                        lag_cols = ((lag - 1) * n_f) .+ fb
+                        b_rows = (1 + (lag - 1) * rb + 1):(1 + lag * rb)
+                        A[fb, lag_cols] = B_fb[b_rows, :]'
+                    end
+                end
             end
             # Companion form for all lagged factors (p_eff lags for temporal aggregation)
             if p_eff > 1
@@ -268,11 +296,14 @@ function _dfm_init_cond(xNaN::Matrix{T}, r::Int, p::Int, blocks::Matrix{Int},
         end
     end
 
-    # Quarterly idiosyncratic: 5-state companion for [1 2 3 2 1] aggregation
+    # Quarterly idiosyncratic: 5-state companion for normalized Mariano-Murasawa aggregation
     for q in 1:nQ
         base = factor_block_end + n_idio_M + (q - 1) * 5
+        if base + 1 <= state_dim && idio == :ar1
+            A[base + 1, base + 1] = T(0.3)
+        end
         # Shift register for temporal aggregation
-        if base + 4 <= state_dim
+        if base + 5 <= state_dim
             for s in 2:5
                 A[base + s, base + s - 1] = one(T)
             end
@@ -295,14 +326,14 @@ function _dfm_init_cond(xNaN::Matrix{T}, r::Int, p::Int, blocks::Matrix{Int},
                 end
             end
         end
-        # Idiosyncratic loading
+        # Idiosyncratic loading (fixed at 1.0 under :ar1 for identification)
         if idio == :ar1
             C[i, factor_block_end + i] = one(T)
         end
     end
 
-    # Quarterly loadings with [1 2 3 2 1] Mariano-Murasawa temporal aggregation
-    mw_weights = T[1, 2, 3, 2, 1]
+    # Quarterly loadings with normalized [1, 2, 3, 2, 1] / 3 Mariano-Murasawa weights
+    mw_weights = T[1, 2, 3, 2, 1] ./ T(3)
     for q in 1:nQ
         i = nM + q
         base = factor_block_end + n_idio_M + (q - 1) * 5
@@ -315,7 +346,7 @@ function _dfm_init_cond(xNaN::Matrix{T}, r::Int, p::Int, blocks::Matrix{Int},
                 if col_start <= n_f
                     for c in col_start:col_end
                         load = Lambda0[i, c]
-                        # Apply [1,2,3,2,1] weights to f_t, f_{t-1}, ..., f_{t-4}
+                        # Apply [1,2,3,2,1]/3 weights to f_t, f_{t-1}, ..., f_{t-4}
                         for k in 0:4
                             state_idx = k * n_f + c
                             if state_idx <= n_f * p_eff
@@ -327,13 +358,11 @@ function _dfm_init_cond(xNaN::Matrix{T}, r::Int, p::Int, blocks::Matrix{Int},
             end
         end
 
-        # Quarterly idiosyncratic with [1 2 3 2 1] weights
-        if base + 4 <= state_dim
-            C[i, base + 1] = one(T)
-            C[i, base + 2] = T(2)
-            C[i, base + 3] = T(3)
-            C[i, base + 4] = T(2)
-            C[i, base + 5] = one(T)
+        # Quarterly idiosyncratic with normalized [1, 2, 3, 2, 1] / 3 weights
+        if base + 5 <= state_dim
+            for k in 0:4
+                C[i, base + k + 1] = mw_weights[k + 1]
+            end
         end
     end
 
@@ -356,8 +385,14 @@ function _dfm_init_cond(xNaN::Matrix{T}, r::Int, p::Int, blocks::Matrix{Int},
         end
     end
 
-    # Observation noise covariance (diagonal)
-    R_mat = Matrix{T}(T(0.5) * I(N))
+    # Observation noise covariance (diagonal; fixed tiny ridge when idiosyncratic state absorbs noise)
+    R_mat = zeros(T, N, N)
+    for i in 1:nM
+        R_mat[i, i] = idio == :ar1 ? T(1e-4) : T(0.5)
+    end
+    for i in (nM + 1):N
+        R_mat[i, i] = T(1e-4)
+    end
 
     # Initial state
     Z_0 = zeros(T, state_dim)
@@ -392,84 +427,80 @@ function _dfm_em_step(xNaN::Matrix{T}, A::Matrix{T}, C::Matrix{T},
     n_f = min(r * n_blocks, N)
     p_eff = nQ > 0 ? max(p, 5) : p
 
-    # E-step: Kalman smoother
+    # E-step: exact Shumway-Stoffer Kalman smoother (t = 0..T_obs)
     y_t = xNaN'  # N × T_obs
-    x_smooth, P_smooth, PP_smooth, loglik = _kalman_smoother_missing(
+    x_smooth, P_smooth, PP_smooth, x0_smooth, P0_smooth, loglik = _kalman_smoother_missing_em(
         y_t, A, C, Q, R, Z_0, V_0)
 
-    # Sufficient statistics
-    # EZZ = sum_t E[z_t z_t']  (state × state)
-    # EZZ_lag = sum_t E[z_t z_{t-1}']
-    EZZ = zeros(T, state_dim, state_dim)
+    A_new = copy(A)
+    C_new = copy(C)
+    Q_new_mat = copy(Q)
+    R_new = copy(R)
+
+    # Exact aligned sufficient statistics over all transition steps t = 1..T_obs:
+    #   EZZ_curr = sum_{t=1}^T E[z_t z_t']
+    #   EZZ_lag  = sum_{t=1}^T E[z_t z_{t-1}']
+    #   EZZ_prev = sum_{t=1}^T E[z_{t-1} z_{t-1}']
+    EZZ_curr = zeros(T, state_dim, state_dim)
     EZZ_lag = zeros(T, state_dim, state_dim)
-    EZZ_prev = zeros(T, state_dim, state_dim)
+    EZZ_prev = P0_smooth + x0_smooth * x0_smooth'
 
     for t in 1:T_obs
-        EZZ += @view(P_smooth[:, :, t]) + @view(x_smooth[:, t]) * @view(x_smooth[:, t])'
-        if t > 1
-            EZZ_lag += @view(PP_smooth[:, :, t])
-            EZZ_prev += @view(P_smooth[:, :, t - 1]) + @view(x_smooth[:, t - 1]) * @view(x_smooth[:, t - 1])'
+        xt = @view(x_smooth[:, t])
+        EZZ_curr += @view(P_smooth[:, :, t]) + xt * xt'
+        EZZ_lag += @view(PP_smooth[:, :, t])
+        if t < T_obs
+            EZZ_prev += @view(P_smooth[:, :, t]) + xt * xt'
         end
     end
 
-    # M-step: Update transition matrix A for factor block (VAR(p) coefficients only)
-    if n_f >= 1 && T_obs > 1
-        factor_var_end = n_f * p  # VAR(p) uses p lags (not p_eff)
-        if factor_var_end <= state_dim
-            # Update factor VAR coefficients
-            fi = 1:n_f
-            fi_var = 1:factor_var_end
-            EZZ_lag_f = EZZ_lag[fi, fi_var]
-            EZZ_prev_f = EZZ_prev[fi_var, fi_var]
-            EZZ_prev_reg = EZZ_prev_f + T(1e-8) * I(length(fi_var))
-            A_new_f = _singular_guard(
-                () -> EZZ_lag_f / EZZ_prev_reg,
-                EZZ_prev_reg,
-                "_dfm_em_step",
-                "factor VAR covariance matrix EZZ_prev is singular",
-            )
-            A[fi, fi_var] = A_new_f
-        end
-    end
-
-    # M-step: Update idiosyncratic AR(1) coefficients
-    n_idio_M = idio == :ar1 ? nM : 0
-    factor_block_end = n_f * p_eff  # Full factor block includes temporal aggregation lags
-    if idio == :ar1
-        for i in 1:nM
-            idx = factor_block_end + i
-            if idx <= state_dim
-                num = EZZ_lag[idx, idx]
-                den = EZZ_prev[idx, idx] + T(1e-10)
-                A[idx, idx] = clamp(num / den, T(-0.99), T(0.99))
-            end
-        end
-    end
-
-    # M-step: Update factor noise covariance Q
-    if n_f >= 1
-        fi = 1:n_f
+    # M-step: Block-diagonal update of factor VAR transition A and innovation covariance Q
+    if n_f >= 1 && T_obs >= 1
         factor_var_end = n_f * p
-        Q_new = (EZZ[fi, fi] - A[fi, 1:factor_var_end] * EZZ_lag[fi, 1:factor_var_end]') / T(T_obs)
-        Q_new = (Q_new + Q_new') / T(2)  # Symmetrize
-        for i in fi
-            Q[i, i] = max(Q_new[i, i], T(1e-6))
-        end
-        # Off-diagonal
-        for i in fi, j in fi
-            if i != j
-                Q[i, j] = Q_new[i, j]
+        if factor_var_end <= state_dim
+            A_new[1:n_f, 1:factor_var_end] .= zero(T)
+            Q_new_mat[1:n_f, 1:n_f] .= zero(T)
+            for b in 1:n_blocks
+                f_start = (b - 1) * r + 1
+                f_end = min(b * r, n_f)
+                f_start > f_end && continue
+                fb = collect(f_start:f_end)
+                fb_lags = Int[(lag - 1) * n_f + c for lag in 1:p for c in fb]
+                EZZ_lag_b = EZZ_lag[fb, fb_lags]
+                EZZ_prev_b = EZZ_prev[fb_lags, fb_lags]
+                EZZ_curr_b = EZZ_curr[fb, fb]
+                EZZ_prev_reg = EZZ_prev_b + T(1e-10) * I(length(fb_lags))
+                A_b = _singular_guard(
+                    () -> EZZ_lag_b / EZZ_prev_reg,
+                    EZZ_prev_reg,
+                    "_dfm_em_step",
+                    "factor VAR covariance matrix EZZ_prev is singular",
+                )
+                A_new[fb, fb_lags] = A_b
+
+                # Exact PSD quadratic form Q_b = (S_11 - A_b S_10' - S_10 A_b' + A_b S_00 A_b') / T_obs
+                Q_b = (EZZ_curr_b - A_b * EZZ_lag_b' - EZZ_lag_b * A_b' + A_b * EZZ_prev_b * A_b') / T(T_obs)
+                Q_b = T(0.5) * (Q_b + Q_b')
+                eig_qb = eigen(Symmetric(Q_b))
+                vals_qb = max.(eig_qb.values, T(1e-6))
+                Q_b_pd = eig_qb.vectors * Diagonal(vals_qb) * eig_qb.vectors'
+                Q_new_mat[fb, fb] = T(0.5) * (Q_b_pd + Q_b_pd')
             end
         end
     end
 
-    # Update idiosyncratic noise in Q
+    # M-step: Update monthly and quarterly idiosyncratic AR(1) coefficients and innovation variances
+    n_idio_M = idio == :ar1 ? nM : 0
+    factor_block_end = n_f * p_eff
     if idio == :ar1
         for i in 1:nM
             idx = factor_block_end + i
             if idx <= state_dim
-                q_idio = (EZZ[idx, idx] - A[idx, idx]^2 * EZZ_prev[idx, idx]) / T(T_obs)
-                Q[idx, idx] = max(q_idio, T(1e-6))
+                rho_m = clamp(EZZ_lag[idx, idx] / max(EZZ_prev[idx, idx], T(1e-10)), T(-0.99), T(0.99))
+                A_new[idx, idx] = rho_m
+                q_idio = (EZZ_curr[idx, idx] - T(2) * rho_m * EZZ_lag[idx, idx] +
+                          rho_m^2 * EZZ_prev[idx, idx]) / T(T_obs)
+                Q_new_mat[idx, idx] = max(q_idio, T(1e-6))
             end
         end
     end
@@ -477,49 +508,60 @@ function _dfm_em_step(xNaN::Matrix{T}, A::Matrix{T}, C::Matrix{T},
         base = factor_block_end + n_idio_M + (q_idx - 1) * 5
         idx = base + 1
         if idx <= state_dim
-            Q[idx, idx] = max(EZZ[idx, idx] / T(T_obs), T(1e-6))
+            if idio == :ar1
+                rho_q = clamp(EZZ_lag[idx, idx] / max(EZZ_prev[idx, idx], T(1e-10)), T(-0.99), T(0.99))
+                A_new[idx, idx] = rho_q
+                q_val = (EZZ_curr[idx, idx] - T(2) * rho_q * EZZ_lag[idx, idx] +
+                         rho_q^2 * EZZ_prev[idx, idx]) / T(T_obs)
+                Q_new_mat[idx, idx] = max(q_val, T(1e-6))
+            else
+                A_new[idx, idx] = zero(T)
+                Q_new_mat[idx, idx] = max(EZZ_curr[idx, idx] / T(T_obs), T(1e-6))
+            end
         end
     end
 
-    # M-step: Update observation loadings C (per-variable OLS)
+    # M-step: Update observation loadings C (keeping idiosyncratic loadings fixed at identified values)
+    mw_w = T[1, 2, 3, 2, 1] ./ T(3)
     for i in 1:N
-        # Find observed time points for variable i
         obs_t = findall(!isnan, xNaN[:, i])
         isempty(obs_t) && continue
 
         if i <= nM
-            # Monthly variable: C[i,:] loads on factor block + idio
-            # Determine which states this variable loads on
+            # Monthly variable: load on assigned factor block(s); keep idio loading fixed at 1.0 under :ar1
             load_idx = Int[]
             for b in 1:n_blocks
                 if blocks[i, b] == 1
                     append!(load_idx, ((b - 1) * r + 1):min(b * r, n_f))
                 end
             end
-            if idio == :ar1
-                push!(load_idx, factor_block_end + i)
-            end
             isempty(load_idx) && continue
 
-            # OLS: C[i, load_idx] = (sum x*z') / (sum z*z')
+            idio_idx = factor_block_end + i
             xz = zeros(T, length(load_idx))
             zz = zeros(T, length(load_idx), length(load_idx))
             for t in obs_t
-                z_t = x_smooth[load_idx, t]
+                z_t = @view(x_smooth[load_idx, t])
                 xz += xNaN[t, i] * z_t
-                zz += P_smooth[load_idx, load_idx, t] + z_t * z_t'
+                if idio == :ar1 && idio_idx <= state_dim
+                    xz -= @view(P_smooth[load_idx, idio_idx, t]) + z_t * x_smooth[idio_idx, t]
+                end
+                zz += @view(P_smooth[load_idx, load_idx, t]) + z_t * z_t'
             end
             zz_reg = zz + T(1e-8) * I(length(load_idx))
-            C[i, load_idx] = _singular_guard(
+            C_new[i, load_idx] = _singular_guard(
                 () -> zz_reg \ xz,
                 zz_reg,
                 "_dfm_em_step",
                 "monthly loading normal-equation matrix is singular",
             )
+            if idio == :ar1 && idio_idx <= state_dim
+                C_new[i, idio_idx] = one(T)
+            end
         else
-            # Quarterly variable: Mariano-Murasawa [1,2,3,2,1] constrained loadings
-            # Estimate base loading Lambda_i via OLS on aggregated factor
-            mw_w = T[1, 2, 3, 2, 1]
+            # Quarterly variable: normalized Mariano-Murasawa [1, 2, 3, 2, 1]/3 constrained loadings
+            q_idx = i - nM
+            base = factor_block_end + n_idio_M + (q_idx - 1) * 5
             load_idx = Int[]
             for b in 1:n_blocks
                 if blocks[i, b] == 1
@@ -529,11 +571,10 @@ function _dfm_em_step(xNaN::Matrix{T}, A::Matrix{T}, C::Matrix{T},
             isempty(load_idx) && continue
 
             n_load = length(load_idx)
-            # Compute aggregated factor: z_agg[c] = sum_k w_k * f_{t-k}[c]
             xz = zeros(T, n_load)
             zz = zeros(T, n_load, n_load)
+            has_q_idio = base + 5 <= state_dim
             for t in obs_t
-                # Aggregated smoothed factor mean
                 z_agg = zeros(T, n_load)
                 for (ci, c) in enumerate(load_idx)
                     for k in 0:4
@@ -543,7 +584,6 @@ function _dfm_em_step(xNaN::Matrix{T}, A::Matrix{T}, C::Matrix{T},
                         end
                     end
                 end
-                # Aggregated covariance
                 P_agg = zeros(T, n_load, n_load)
                 for (ci1, c1) in enumerate(load_idx)
                     for (ci2, c2) in enumerate(load_idx)
@@ -557,6 +597,27 @@ function _dfm_em_step(xNaN::Matrix{T}, A::Matrix{T}, C::Matrix{T},
                     end
                 end
                 xz += xNaN[t, i] * z_agg
+                # Subtract E[z_agg_t * e_{q,t}^Q | Y] where e_{q,t}^Q = sum_{k=0}^4 w_k e_{q,t-k}
+                if has_q_idio
+                    e_q_mean = zero(T)
+                    for k2 in 0:4
+                        e_q_mean += mw_w[k2 + 1] * x_smooth[base + k2 + 1, t]
+                    end
+                    cov_ze = zeros(T, n_load)
+                    for (ci, c) in enumerate(load_idx)
+                        acc = zero(T)
+                        for k1 in 0:4
+                            s1 = k1 * n_f + c
+                            s1 > state_dim && continue
+                            w1 = mw_w[k1 + 1]
+                            for k2 in 0:4
+                                acc += w1 * mw_w[k2 + 1] * P_smooth[s1, base + k2 + 1, t]
+                            end
+                        end
+                        cov_ze[ci] = acc
+                    end
+                    xz -= cov_ze + z_agg * e_q_mean
+                end
                 zz += P_agg + z_agg * z_agg'
             end
             zz_reg = zz + T(1e-8) * I(n_load)
@@ -567,39 +628,43 @@ function _dfm_em_step(xNaN::Matrix{T}, A::Matrix{T}, C::Matrix{T},
                 "quarterly loading normal-equation matrix is singular",
             )
 
-            # Write structured loadings: C[i, k*n_f + c] = w_k * Lambda_i[c]
-            # First clear old factor loadings
             for k in 0:4
                 for (ci, c) in enumerate(load_idx)
                     s_idx = k * n_f + c
                     if s_idx <= state_dim
-                        C[i, s_idx] = mw_w[k + 1] * Lambda_i[ci]
+                        C_new[i, s_idx] = mw_w[k + 1] * Lambda_i[ci]
                     end
+                end
+            end
+            if has_q_idio
+                for k in 0:4
+                    C_new[i, base + k + 1] = mw_w[k + 1]
                 end
             end
         end
     end
 
-    # M-step: Update observation noise R (diagonal)
+    # M-step: Update observation noise R (diagonal) for IID monthly series; keep tiny ridge
+    # fixed when the idiosyncratic state component already absorbs observation noise.
     for i in 1:N
-        obs_t = findall(!isnan, xNaN[:, i])
-        isempty(obs_t) && continue
-
-        sse = zero(T)
-        for t in obs_t
-            resid = xNaN[t, i] - dot(C[i, :], x_smooth[:, t])
-            sse += resid^2 + dot(C[i, :], P_smooth[:, :, t] * C[i, :])
+        if i <= nM && idio == :iid
+            obs_t = findall(!isnan, xNaN[:, i])
+            isempty(obs_t) && continue
+            ci_vec = C_new[i, :]
+            sse = zero(T)
+            for t in obs_t
+                resid = xNaN[t, i] - dot(ci_vec, @view(x_smooth[:, t]))
+                sse += resid^2 + dot(ci_vec, @view(P_smooth[:, :, t]) * ci_vec)
+            end
+            R_new[i, i] = max(sse / T(length(obs_t)), T(1e-4))
+        else
+            R_new[i, i] = T(1e-4)
         end
-        R[i, i] = max(sse / T(length(obs_t)), T(1e-4))
     end
 
-    # Update initial conditions
-    Z_0_new = x_smooth[:, 1]
-    V_0_new = P_smooth[:, :, 1]
-    V_0_new = (V_0_new + V_0_new') / T(2)
-    for i in 1:state_dim
-        V_0_new[i, i] = max(V_0_new[i, i], T(1e-6))
-    end
+    # Update initial state mean at t = 0 (exact Shumway-Stoffer x_{0|T}); keep V_0 fixed PD
+    Z_0_new = x0_smooth
+    V_0_new = copy(V_0)
 
-    return A, C, Q, R, Z_0_new, V_0_new, loglik
+    return A_new, C_new, Q_new_mat, R_new, Z_0_new, V_0_new, loglik
 end

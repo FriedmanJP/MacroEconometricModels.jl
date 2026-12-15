@@ -1106,14 +1106,17 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
     std_flag = m1.standardized
     X_proc = std_flag ? _qfm_standardize(X_orig, true)[1] : X_orig
 
-    # Precompute PCA decomposition for wild-panel bootstrap (single assignment -> zero Core.Box)
-    M_pca, E_pca = if bootstrap === :wild
-        r_pca = min(max(r1, r2), min(T_obs, N))
+    # Precompute PCA null decomposition for wild-panel bootstrap (single assignment -> zero Core.Box).
+    # Impose H0: constant loading space across quantiles using shared rank min(r1, r2),
+    # and resample column residuals independently with Rademacher wild weights so neither
+    # skewness nor cross-sectional common volatility/scale factors leak into X_b.
+    M_pca, E_pca, F_pca_ref = if bootstrap === :wild
+        r_pca = min(min(r1, r2), min(T_obs, N))
         pca_ref = estimate_factors(X_proc, r_pca; standardize=false)
         m_mat = pca_ref.factors * pca_ref.loadings'
-        (m_mat, X_proc - m_mat)
+        (m_mat, X_proc - m_mat, pca_ref.factors)
     else
-        (Matrix{T}(undef, 0, 0), Matrix{T}(undef, 0, 0))
+        (Matrix{T}(undef, 0, 0), Matrix{T}(undef, 0, 0), Matrix{T}(undef, 0, 0))
     end
 
     method_b = m1.method
@@ -1125,7 +1128,8 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
     boot_stats = Vector{T}(undef, n_boot)
 
     function _run_boot!(b::Int, X_b::Matrix{T}, X_bt::Matrix{T},
-                        idx::Vector{Int}, F1_init::Matrix{T}, F2_init::Matrix{T})
+                        idx::Vector{Int}, idx_e::Vector{Int},
+                        F1_init::Matrix{T}, F2_init::Matrix{T})
         local_rng = Random.Xoshiro(boot_seeds[b])
         _qfm_grid_block_indices!(idx, local_rng, T_obs, ell)
 
@@ -1137,15 +1141,30 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
                 X_b_std, _, _ = _qfm_standardize(X_b, true)
                 copyto!(X_b, X_b_std)
             end
+            copyto!(F1_init, sqrt_T .* Matrix(qr(@view(F1[idx, :])).Q))
+            copyto!(F2_init, sqrt_T .* Matrix(qr(@view(F2[idx, :])).Q))
         else
-            @inbounds for j in 1:N, t in 1:T_obs
-                w = rand(local_rng, Bool) ? one(T) : -one(T)
-                X_b[t, j] = M_pca[idx[t], j] + w * E_pca[idx[t], j]
+            # Impose H0 cleanly: resample shared location component by idx, and draw
+            # independent per-column block indices + Rademacher signs for residuals so
+            # both asymmetric tail factors and common scale factors are annihilated under H0.
+            @inbounds for j in 1:N
+                _qfm_grid_block_indices!(idx_e, local_rng, T_obs, ell)
+                for t in 1:T_obs
+                    w = rand(local_rng, Bool) ? one(T) : -one(T)
+                    X_b[t, j] = M_pca[idx[t], j] + w * E_pca[idx_e[t], j]
+                end
+            end
+            if size(F_pca_ref, 2) >= r1
+                copyto!(F1_init, sqrt_T .* Matrix(qr(@view(F_pca_ref[idx, 1:r1])).Q))
+            else
+                copyto!(F1_init, sqrt_T .* Matrix(qr(@view(F1[idx, :])).Q))
+            end
+            if size(F_pca_ref, 2) >= r2
+                copyto!(F2_init, sqrt_T .* Matrix(qr(@view(F_pca_ref[idx, 1:r2])).Q))
+            else
+                copyto!(F2_init, sqrt_T .* Matrix(qr(@view(F2[idx, :])).Q))
             end
         end
-
-        copyto!(F1_init, sqrt_T .* Matrix(qr(@view(F1[idx, :])).Q))
-        copyto!(F2_init, sqrt_T .* Matrix(qr(@view(F2[idx, :])).Q))
 
         if method_b === :iqr
             transpose!(X_bt, X_b)
@@ -1156,12 +1175,20 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
             res2 = _qfm_smooth_single(X_b, F2_init, tau2, h_b, :gaussian, max_iter, tol_eff)
         end
 
-        Rb = if swap
-            L2_al = _qfm_grid_procrustes_align(res2.loadings, L2)
-            _qfm_grid_proj_resid(L2_al, res1.loadings) .- R_obs
+        # For :block bootstrap, X_b preserves H1 so recentering by .- R_obs is required.
+        # For :wild bootstrap, X_b already imposes H0 (constant loading subspace), so
+        # do NOT subtract R_obs (which previously double-centered and killed asymmetry power).
+        Rb = if bootstrap === :block
+            if swap
+                L2_al = _qfm_grid_procrustes_align(res2.loadings, L2)
+                _qfm_grid_proj_resid(L2_al, res1.loadings) .- R_obs
+            else
+                L1_al = _qfm_grid_procrustes_align(res1.loadings, L1)
+                _qfm_grid_proj_resid(L1_al, res2.loadings) .- R_obs
+            end
         else
-            L1_al = _qfm_grid_procrustes_align(res1.loadings, L1)
-            _qfm_grid_proj_resid(L1_al, res2.loadings) .- R_obs
+            swap ? _qfm_grid_proj_resid(res2.loadings, res1.loadings) :
+                   _qfm_grid_proj_resid(res1.loadings, res2.loadings)
         end
         boot_stats[b] = T(sum(abs2, Rb))
         return nothing
@@ -1172,6 +1199,7 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
         X_pool = [Matrix{T}(undef, T_obs, N) for _ in 1:n_workers]
         Xt_pool = [Matrix{T}(undef, N, T_obs) for _ in 1:n_workers]
         idx_pool = [Vector{Int}(undef, T_obs) for _ in 1:n_workers]
+        idxe_pool = [Vector{Int}(undef, T_obs) for _ in 1:n_workers]
         F1_pool = [Matrix{T}(undef, T_obs, r1) for _ in 1:n_workers]
         F2_pool = [Matrix{T}(undef, T_obs, r2) for _ in 1:n_workers]
         base, rem = divrem(n_boot, n_workers)
@@ -1180,7 +1208,7 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
                 start_b = (c - 1) * base + min(c - 1, rem) + 1
                 len_b = base + (c <= rem ? 1 : 0)
                 for b in start_b:(start_b + len_b - 1)
-                    _run_boot!(b, X_pool[c], Xt_pool[c], idx_pool[c], F1_pool[c], F2_pool[c])
+                    _run_boot!(b, X_pool[c], Xt_pool[c], idx_pool[c], idxe_pool[c], F1_pool[c], F2_pool[c])
                 end
             end
         end
@@ -1188,10 +1216,11 @@ function _qfm_grid_constancy_core(m1::QuantileFactorModel{T}, m2::QuantileFactor
         X_b_ser = Matrix{T}(undef, T_obs, N)
         X_bt_ser = Matrix{T}(undef, N, T_obs)
         idx_ser = Vector{Int}(undef, T_obs)
+        idxe_ser = Vector{Int}(undef, T_obs)
         F1_init_ser = Matrix{T}(undef, T_obs, r1)
         F2_init_ser = Matrix{T}(undef, T_obs, r2)
         for b in 1:n_boot
-            _run_boot!(b, X_b_ser, X_bt_ser, idx_ser, F1_init_ser, F2_init_ser)
+            _run_boot!(b, X_b_ser, X_bt_ser, idx_ser, idxe_ser, F1_init_ser, F2_init_ser)
         end
     end
 

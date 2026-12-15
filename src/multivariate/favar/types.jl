@@ -140,6 +140,12 @@ ncoefs(m::FAVARModel) = 1 + nvars(m) * m.p
 effective_nobs(m::FAVARModel) = size(m.Y, 1) - m.p
 varnames(m::FAVARModel) = m.varnames
 
+nvars(m::BayesianFAVARPosterior) = m.n
+nlags(m::BayesianFAVARPosterior) = m.p
+ncoefs(m::BayesianFAVARPosterior) = 1 + m.n * m.p
+effective_nobs(m::BayesianFAVARPosterior) = size(m.data, 1) - m.p
+varnames(m::BayesianFAVARPosterior) = m.varnames
+
 # =============================================================================
 # to_var — Convert FAVAR to VARModel for structural analysis dispatch
 # =============================================================================

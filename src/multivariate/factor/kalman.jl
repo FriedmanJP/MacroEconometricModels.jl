@@ -118,7 +118,11 @@ Where:
 Returns smoothed state estimates, covariances, and log-likelihood.
 """
 function _kalman_smoother_dfm(Y::AbstractMatrix{T}, Λ::AbstractMatrix{T}, A::Vector{Matrix{T}},
-    Sigma_eta::AbstractMatrix{T}, Sigma_e::AbstractMatrix{T}, r::Int, p::Int
+    Sigma_eta::AbstractMatrix{T}, Sigma_e::AbstractMatrix{T}, r::Int, p::Int;
+    c::Union{Nothing, AbstractVector{T}}=nothing,
+    a0::Union{Nothing, AbstractVector{T}}=nothing,
+    P0::Union{Nothing, AbstractMatrix{T}}=nothing,
+    predict_first::Bool=true
 ) where {T<:AbstractFloat}
 
     T_obs, N = size(Y)
@@ -134,21 +138,26 @@ function _kalman_smoother_dfm(Y::AbstractMatrix{T}, Λ::AbstractMatrix{T}, A::Ve
 
     Q = zeros(T, state_dim, state_dim); Q[1:r, 1:r] = Sigma_eta
     H = Sigma_e
+    b_vec = if c === nothing
+        nothing
+    else
+        bv = zeros(T, state_dim)
+        bv[1:r] = c
+        bv
+    end
 
-    # Initialize from unconditional distribution
-    a0, P0 = zeros(T, state_dim), _compute_unconditional_covariance(T_mat, Q, state_dim)
+    # Initialize from caller-provided prior or unconditional distribution
+    a0_use = a0 === nothing ? zeros(T, state_dim) : Vector{T}(a0)
+    P0_use = P0 === nothing ? _compute_unconditional_covariance(T_mat, Q, state_dim) : Matrix{T}(P0)
 
     # Forward filter (kernel, multivariate) + RTS smoother with lag-1 cross-covariance
-    # (T147/#246). The DFM predicts-at-top with a0 = 0 (a_{0|0}); the existing unconditional
-    # init is kept, so smoothed states / loglik are byte-stable vs the pre-#246 filter (Joseph
-    # replaces the (I-KZ)P shorthand; safe_cholesky + triangular solves replace robust_inv;
-    # always-add replaces the det_F>0 gate — all agree on the well-conditioned stationary path).
-    # Kernel outputs are time-last [:,:,t]; transpose them back to the EM's time-first [t,:,:]
-    # layout at the wrapper boundary so `_em_mstep` is unchanged.
+    # (T147/#246). Kernel outputs are time-last [:,:,t]; transpose them back to the EM's
+    # time-first [t,:,:] layout at the wrapper boundary so `_em_mstep` is unchanged.
     store = KalmanFilterStore{T}(state_dim, T_obs)
     H_arg = H isa Diagonal ? H : Matrix{T}(H)
     loglik = _kalman_filter!(store, permutedims(Y), Z, T_mat, Q, H_arg;
-                             a0=a0, P0=P0, scalar=false)
+                             b=b_vec, a0=a0_use, P0=P0_use, scalar=false,
+                             predict_first=predict_first)
     a_sm, P_sm, Plag = _rts_smoother(store, T_mat; nlag=1)
 
     a_smooth = permutedims(a_sm)                    # state_dim×T_obs → T_obs×state_dim
@@ -259,11 +268,13 @@ Returns (f_lo, f_hi, o_lo, o_hi, f_se, o_se).
 function _factor_forecast_bootstrap(F_last::Vector{Vector{T}}, A::Vector{<:AbstractMatrix{T}},
     resids::AbstractMatrix{T}, Sigma_e::AbstractMatrix{T}, Lambda::AbstractMatrix{T},
     h::Int, r::Int, p::Int, n_boot::Int, conf_level::T,
-    rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+    rng::AbstractRNG=Random.default_rng();
+    c::Union{Nothing, AbstractVector{T}}=nothing) where {T<:AbstractFloat}
 
     N = size(Lambda, 1)
     T_resid = size(resids, 1)
     L_e = safe_cholesky(Sigma_e)
+    c_vec = c === nothing ? nothing : Vector{T}(c)
 
     F_boot = zeros(T, n_boot, h, r)
     X_boot = zeros(T, n_boot, h, N)
@@ -272,8 +283,11 @@ function _factor_forecast_bootstrap(F_last::Vector{Vector{T}}, A::Vector{<:Abstr
     _parallel_for(n_boot) do b
         local_rng = Random.Xoshiro(boot_seeds[b])
         for step in 1:h
-            # VAR forecast with resampled innovation
-            F_h = sum(A[lag] * (step - lag >= 1 ? F_boot[b, step - lag, :] : F_last[lag - step + 1]) for lag in 1:p)
+            # VAR forecast with optional intercept and resampled innovation
+            F_h = c_vec === nothing ? zeros(T, r) : copy(c_vec)
+            for lag in 1:p
+                F_h .+= A[lag] * (step - lag >= 1 ? F_boot[b, step - lag, :] : F_last[lag - step + 1])
+            end
             boot_idx = rand(local_rng, 1:T_resid)
             F_boot[b, step, :] = F_h + resids[boot_idx, :]
             X_boot[b, step, :] = Lambda * F_boot[b, step, :] + L_e * randn(local_rng, T, N)

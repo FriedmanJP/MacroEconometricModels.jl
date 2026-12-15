@@ -97,49 +97,33 @@ function estimate_nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
     tol_eff = tol === nothing ? max(Tf(1e-6), default_abstol(Tf)) : Tf(tol)
     Ymat = Matrix{Tf}(Y)
 
+    use_mf = _bvar_use_mf_aggregation(Ymat, nM, nQ)
+
     # Find the last complete row (no NaN)
     t_complete = T_obs
     while t_complete > 0 && any(isnan, Ymat[t_complete, :])
         t_complete -= 1
     end
 
-    # Need at least lags+1 complete rows for VAR construction
+    # Need at least lags+2 rows for VAR construction
     if t_complete < lags + 2
         t_complete = T_obs
     end
 
-    # Fill NaN in balanced panel (quarterly columns have NaN at non-quarter months)
-    Ybal = copy(Ymat[1:t_complete, :])
-    for j in 1:N
-        col = Ybal[:, j]
-        valid_mask = .!isnan.(col)
-        if any(valid_mask) && !all(valid_mask)
-            m = mean(col[valid_mask])
-            for i in 1:t_complete
-                if isnan(Ybal[i, j])
-                    Ybal[i, j] = m
-                end
-            end
-        elseif !any(valid_mask)
-            Ybal[:, j] .= zero(Tf)
-        end
+    # Estimation cutoff: for mixed-frequency panels use up to the last observed quarterly
+    # month so trailing unobserved ragged-edge months do not dilute estimation.
+    t_est = t_complete
+    if use_mf
+        t_q_last = maximum(j -> something(findlast(t -> !isnan(Ymat[t, j]), 1:T_obs), 0),
+                           (nM + 1):N)
+        t_est = t_q_last >= lags + 2 ? t_q_last : T_obs
     end
 
-    # Compute AR(1) residual standard deviations for prior scaling
-    sigma_ar = zeros(Tf, N)
-    for j in 1:N
-        col = Ybal[:, j]
-        valid = filter(!isnan, col)
-        if length(valid) > 2
-            y_dep = valid[2:end]
-            y_lag = valid[1:end-1]
-            b = dot(y_lag, y_dep) / max(dot(y_lag, y_lag), Tf(1e-10))
-            resid_j = y_dep - b * y_lag
-            sigma_ar[j] = max(std(resid_j), Tf(1e-6))
-        else
-            sigma_ar[j] = one(Tf)
-        end
-    end
+    # Smooth initial latent monthly panel via linear interpolation (no sawtooth mean fill)
+    Ybal = _bvar_interpolate_panel(Ymat[1:t_est, :])
+
+    # Compute shift-invariant AR(1) (with intercept) residual SDs for prior scaling
+    sigma_ar = _bvar_sigma_ar(Ybal)
 
     # Optimize hyperparameters via marginal log-likelihood. The Litterman path carries a
     # fifth coordinate, log(theta_cross) — the knob the conjugate prior cannot express.
@@ -151,16 +135,58 @@ function estimate_nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
     end
 
     log_ml = prior == :litterman ? _litterman_log_ml : _bvar_log_ml
+    iters = max_iter === nothing ? (prior == :litterman ? 2000 : 200) : max_iter
+
+    if use_mf
+        # Mixed-frequency EM-Kalman refinement (Cimadomo et al. 2022):
+        # iterate between Kalman smoothing with Mariano-Murasawa temporal aggregation C_mf
+        # and monthly BVAR posterior estimation on the smoothed latent monthly panel Y_lat.
+        iters_init = min(iters, prior == :litterman ? 400 : 100)
+        obj_init = par -> begin
+            val = -log_ml(par, Ybal, lags, sigma_ar)
+            isfinite(val) ? val : Tf(1e10)
+        end
+        res_init = _minimize_unconstrained(obj_init, par0; method=:nelder_mead,
+                                           iterations=iters_init, f_reltol=tol_eff)
+        par_cur = clamp.(res_init.minimizer, -Tf(4.9), Tf(4.9))
+        lam_c = exp(par_cur[1])
+        th_c = exp(par_cur[2])
+        tc_c = prior == :litterman ? exp(par_cur[3]) : Tf(NaN)
+        miu_c = exp(par_cur[prior == :litterman ? 4 : 3])
+        alp_c = exp(par_cur[prior == :litterman ? 5 : 4])
+
+        beta_c, sigma_c, _ = prior == :litterman ?
+            _litterman_estimate(Ybal, lags, sigma_ar, lam_c, th_c, tc_c, miu_c, alp_c) :
+            _bvar_estimate(Ybal, lags, sigma_ar, lam_c, th_c, miu_c, alp_c)
+
+        for _ in 1:4
+            A_mf, C_mf, Q_mf, R_mf, x0_mf, P0_mf, mu_mf = _bvar_companion_statespace(
+                Ymat, beta_c, sigma_c, lags; nM=nM, nQ=nQ)
+            Yc_mf = Ymat .- mu_mf'
+            x_sm_mf, _, _, _ = _kalman_smoother_missing(
+                Matrix{Tf}(Yc_mf'), A_mf, C_mf, Q_mf, R_mf, x0_mf, P0_mf)
+            Y_lat_new = Matrix{Tf}(x_sm_mf[1:N, 1:t_est]') .+ mu_mf'
+            # Preserve exact observed monthly entries
+            @inbounds for t in 1:t_est, j in 1:nM
+                isnan(Ymat[t, j]) || (Y_lat_new[t, j] = Ymat[t, j])
+            end
+            all(isfinite, Y_lat_new) || break
+            rel_diff = norm(Y_lat_new - Ybal) / max(norm(Ybal), Tf(1e-10))
+            Ybal = Y_lat_new
+            sigma_ar = _bvar_sigma_ar(Ybal)
+            beta_c, sigma_c, _ = prior == :litterman ?
+                _litterman_estimate(Ybal, lags, sigma_ar, lam_c, th_c, tc_c, miu_c, alp_c) :
+                _bvar_estimate(Ybal, lags, sigma_ar, lam_c, th_c, miu_c, alp_c)
+            rel_diff < Tf(1e-3) && break
+        end
+        par0 = par_cur
+    end
+
     obj = par -> begin
         val = -log_ml(par, Ybal, lags, sigma_ar)
         isfinite(val) ? val : Tf(1e10)
     end
 
-    # The Litterman search carries a fifth coordinate and needs roughly 1000 Nelder-Mead
-    # iterations on a typical macro panel; 200 stops it well short of a stationary point
-    # (and the box-edge `converged` flag would not catch that). The conjugate default is
-    # left at 200 so existing fits are bit-identical.
-    iters = max_iter === nothing ? (prior == :litterman ? 2000 : 200) : max_iter
     result = _minimize_unconstrained(obj, par0; method=:nelder_mead,
                                      iterations=iters, f_reltol=tol_eff)
 
@@ -173,8 +199,7 @@ function estimate_nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
 
     # The log-hyperparameter box is |par| ≤ 5; a hit at the corner (λ = exp(5) ≈ 148.4)
     # means the marginal-likelihood optimizer diverged to the boundary rather than an
-    # interior optimum — flag it (the box is the documented cause and is NOT altered, which
-    # would perturb the whole nowcast pipeline). (B4/T173)
+    # interior optimum — flag it. (B4/T173)
     converged = !any(x -> abs(x) >= Tf(5) - Tf(1e-3), par_opt)
 
     # Estimate BVAR with optimal hyperparameters
@@ -183,8 +208,8 @@ function estimate_nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
                             theta_cross_opt, miu_opt, alpha_opt) :
         _bvar_estimate(Ybal, lags, sigma_ar, lambda_opt, theta_opt, miu_opt, alpha_opt)
 
-    # Use Kalman smoother to fill missing data
-    X_sm = _bvar_smooth_missing(Ymat, beta, sigma, lags, t_complete)
+    # Use mixed-frequency Kalman smoother to fill missing data and ragged edge
+    X_sm = _bvar_smooth_missing(Ymat, beta, sigma, lags, t_complete; nM=nM, nQ=nQ)
 
     (!converged || !result.converged) && _warn_nonconvergence(
         "nowcast_bvar", result.iterations, iters; metric=ml)
@@ -249,18 +274,28 @@ function _bvar_estimate(Y::Matrix{T}, lags::Int, sigma_ar::Vector{T},
         return zeros(T, k, N), Matrix{T}(I(N)), -T(1e10)
     end
 
-    # OLS on augmented system (= posterior mode of Normal-IW)
-    XtX = X_star' * X_star
-    XtX_reg = XtX + T(1e-6) * I(k)
-    beta = XtX_reg \ (X_star' * Y_star)
+    # Column-equilibrated QR posterior mode of Normal-IW (exact match to K_post = X_star'X_star),
+    # with lightly ridged normal-equation fallback for numerically near-singular designs.
+    col_scale_s = [max(norm(@view X_star[:, j]), eps(T)) for j in 1:k]
+    beta = try
+        ((X_star ./ col_scale_s') \ Y_star) ./ col_scale_s
+    catch
+        fill(T(NaN), k, N)
+    end
+    if !all(isfinite, beta)
+        XtX = X_star' * X_star
+        XtX_reg = XtX + T(1e-6) * I(k)
+        beta = XtX_reg \ (X_star' * Y_star)
+    end
 
     if !all(isfinite, beta)
         return zeros(T, k, N), Matrix{T}(I(N)), -T(1e10)
     end
 
-    # Residuals and posterior sigma (on the augmented system)
+    # Residuals and posterior mode of Sigma ~ IW(nu_post, S_post): S_post / (nu_post + N + 1)
     resid = Y_star - X_star * beta
-    sigma = (resid' * resid) / T(size(Y_star, 1) - k)
+    nu_post_mode = max(size(Y_star, 1) - k, 1) + N + 1
+    sigma = (resid' * resid) / T(nu_post_mode)
     sigma = (sigma + sigma') / T(2)
 
     # Full Normal-Inverse-Wishart closed-form log marginal likelihood (#571).
@@ -387,9 +422,12 @@ function _bvar_dummy_obs(Y0::AbstractMatrix{T}, lags::Int, sigma_ar::Vector{T},
     end
 
     # 4. Inverse-Wishart scale prior (Sims varprior / GLP): X = 0, so it constrains Σ only.
-    # Blocks 1-3 are all satisfied exactly by the random-walk B, so this block is what keeps
-    # the prior SSR (and hence the NIW marginal likelihood) nonsingular (#571).
-    dummy_Y = vcat(dummy_Y, diagm(sigma_ar))
+    # Scale by sqrt(max(nu_prior - N - 1, 1)) so that E[Σ] = S_prior / (nu_prior - N - 1)
+    # equals diag(sigma_ar.^2) regardless of dimension N (Giannone, Lenza & Primiceri 2015).
+    n_rows_prior = size(dummy_Y, 1) + N
+    nu_prior_iw = n_rows_prior - k
+    iw_scale = sqrt(T(max(nu_prior_iw - N - 1, 1)))
+    dummy_Y = vcat(dummy_Y, iw_scale .* diagm(sigma_ar))
     dummy_X = vcat(dummy_X, zeros(T, N, k))
 
     return dummy_Y, dummy_X
@@ -441,37 +479,41 @@ function _litterman_prior_rows(m::Int, N::Int, lags::Int, sigma_ar::Vector{T},
     c = zeros(T, n_mn + n_soc + n_cop)
 
     # --- Minnesota block: one row per coefficient, weight = 1/prior SD ---
-    A[1, 1] = one(T) / (lambda * T(_LITTERMAN_INTERCEPT_SCALE))     # intercept, mean 0
+    # Scaling by 1/sigma_ar[m] keeps intercept, SoC, and co-persistence priors invariant to
+    # arbitrary unit rescalings of the series (since the likelihood precision is X'X / sigma_m^2).
+    sm = max(sigma_ar[m], eps(T))
+    A[1, 1] = one(T) / (lambda * T(_LITTERMAN_INTERCEPT_SCALE) * sm)     # intercept, mean 0
     row = 1
     for lag in 1:lags, j in 1:N
         row += 1
         col = 1 + (lag - 1) * N + j
         sd = j == m ? lambda / T(lag)^theta :
-                      lambda * theta_cross * sigma_ar[m] / (T(lag)^theta * sigma_ar[j])
+                      lambda * theta_cross * sm / (T(lag)^theta * max(sigma_ar[j], eps(T)))
         w = one(T) / max(sd, eps(T))
         A[row, col] = w
         (j == m && lag == 1) && (c[row] = w)                        # random-walk prior mean
     end
 
-    # --- Sum-of-coefficients: own lags of variable i sum to 1 (target ȳ_m if i == m) ---
+    # --- Sum-of-coefficients: own lags of variable i sum to 1 (scaled by 1/sigma_m) ---
     if miu > 0
         for i in 1:N
             r = n_mn + i
+            w_soc = y_bar[i] / (miu * sm)
             for lag in 1:lags
-                A[r, 1 + (lag - 1) * N + i] = y_bar[i] / miu
+                A[r, 1 + (lag - 1) * N + i] = w_soc
             end
-            i == m && (c[r] = y_bar[i] / miu)
+            i == m && (c[r] = w_soc)
         end
     end
 
-    # --- Co-persistence: a single common stochastic trend ---
+    # --- Co-persistence: a single common stochastic trend (scaled by 1/sigma_m) ---
     if alpha > 0
         r = n_mn + n_soc + 1
-        A[r, 1] = one(T) / alpha
+        A[r, 1] = one(T) / (alpha * sm)
         for lag in 1:lags, j in 1:N
-            A[r, 1 + (lag - 1) * N + j] = y_bar[j] / alpha
+            A[r, 1 + (lag - 1) * N + j] = y_bar[j] / (alpha * sm)
         end
-        c[r] = y_bar[m] / alpha
+        c[r] = y_bar[m] / (alpha * sm)
     end
 
     return A, c
@@ -560,7 +602,20 @@ function _litterman_estimate(Y::Matrix{T}, lags::Int, sigma_ar::Vector{T},
     if !all(isfinite, beta) || !isfinite(logml)
         return zeros(T, k, N), Matrix{T}(Diagonal(sigma_ar .^ 2)), -T(1e10)
     end
-    return beta, sigma, logml
+
+    # Estimate full non-diagonal residual covariance so contemporaneous ragged-edge smoothing
+    # and nowcast_news propagate cross-variable releases (while keeping per-equation logml exact).
+    U_res = Y_dep - X_reg * beta
+    sigma_full = (U_res' * U_res) / T(max(T_eff, 1))
+    sigma_full = T(0.5) * (sigma_full + sigma_full')
+    eig_s = eigen(Symmetric(sigma_full))
+    s_floor = max(T(1e-8) * minimum(sigma_ar .^ 2), T(1e-10))
+    if minimum(eig_s.values) < s_floor
+        vals_s = max.(eig_s.values, s_floor)
+        sigma_full = eig_s.vectors * Diagonal(vals_s) * eig_s.vectors'
+        sigma_full = T(0.5) * (sigma_full + sigma_full')
+    end
+    return beta, sigma_full, logml
 end
 
 """Log marginal likelihood of the Litterman prior at log-hyperparameters `par`
@@ -575,24 +630,100 @@ function _litterman_log_ml(par::AbstractVector{T}, Y::Matrix{T}, lags::Int,
 end
 
 # =============================================================================
-# Kalman Smoother for Ragged Edge
+# Mixed-Frequency Helpers & Kalman Smoother for Ragged Edge
 # =============================================================================
 
+"""Detect whether quarterly columns `(nM+1):N` carry genuine mixed-frequency missingness."""
+function _bvar_use_mf_aggregation(Y::AbstractMatrix, nM::Int, nQ::Int)
+    nQ <= 0 && return false
+    T_obs, N = size(Y)
+    T_obs < 6 && return false
+    for j in (nM + 1):min(nM + nQ, N)
+        last_obs = findlast(t -> !isnan(Y[t, j]), 1:T_obs)
+        last_obs === nothing && continue
+        n_obs_j = count(t -> !isnan(Y[t, j]), 1:last_obs)
+        n_miss_j = last_obs - n_obs_j
+        if n_obs_j >= 2 && n_miss_j >= n_obs_j
+            return true
+        end
+    end
+    return false
+end
+
+"""Fill missing entries smoothly via linear interpolation + edge carry (no sawtooth mean fill)."""
+function _bvar_interpolate_panel(Y::Matrix{T}) where {T<:AbstractFloat}
+    T_obs, N = size(Y)
+    X = copy(Y)
+    for j in 1:N
+        col = @view(Y[:, j])
+        obs = findall(!isnan, col)
+        if isempty(obs)
+            X[:, j] .= zero(T)
+            continue
+        end
+        length(obs) == T_obs && continue
+        first_i, last_i = obs[1], obs[end]
+        for t in 1:(first_i - 1)
+            X[t, j] = col[first_i]
+        end
+        for t in (last_i + 1):T_obs
+            X[t, j] = col[last_i]
+        end
+        for k in 1:(length(obs) - 1)
+            lo, hi = obs[k], obs[k + 1]
+            if hi > lo + 1
+                v_lo, v_hi = col[lo], col[hi]
+                span = T(hi - lo)
+                for t in (lo + 1):(hi - 1)
+                    X[t, j] = v_lo + (v_hi - v_lo) * T(t - lo) / span
+                end
+            end
+        end
+    end
+    return X
+end
+
+"""Shift-invariant univariate AR(1) (with intercept) residual SDs for Minnesota prior scaling."""
+function _bvar_sigma_ar(Y::Matrix{T}) where {T<:AbstractFloat}
+    _, N = size(Y)
+    sigma_ar = zeros(T, N)
+    for j in 1:N
+        valid = filter(!isnan, @view(Y[:, j]))
+        if length(valid) > 2
+            y_dep = @view(valid[2:end])
+            y_lag = @view(valid[1:(end - 1)])
+            dy_dep = y_dep .- mean(y_dep)
+            dy_lag = y_lag .- mean(y_lag)
+            denom = dot(dy_lag, dy_lag)
+            b = denom > T(1e-10) ? dot(dy_lag, dy_dep) / denom : zero(T)
+            resid_j = dy_dep .- b .* dy_lag
+            sigma_ar[j] = max(std(resid_j), T(1e-6))
+        else
+            sigma_ar[j] = one(T)
+        end
+    end
+    return sigma_ar
+end
+
 """
-    _bvar_companion_statespace(Y, beta, sigma, lags) -> (A, C, Q, R, x0, P0, mu)
+    _bvar_companion_statespace(Y, beta, sigma, lags; nM=size(Y, 2), nQ=0)
+        -> (A, C, Q, R, x0, P0, mu)
 
 Companion state-space form of an estimated BVAR for Kalman-smoother consumers
-(the ragged-edge fill and the news decomposition share this construction).
-State `[y_t; …; y_{t-lags+1}]`, transition from the lag blocks of `beta`,
-state-noise `sigma`, observation `C = [I 0]`, tiny measurement ridge; the
-centring mean `mu` is the steady-state mean with an empirical fallback from
-`Y`. News callers must pass the model's fixed estimation panel (never a
-vintage) so all smoother passes share one centre.
+(the ragged-edge fill, mixed-frequency EM refinement, forecasting, and news
+decomposition share this construction). When `nQ > 0` and quarterly columns exhibit
+mixed-frequency missingness, the state spans `max(lags, 5)` monthly lags and
+quarterly observation rows apply normalized Mariano–Murasawa temporal aggregation
+weights `[1, 2, 3, 2, 1] / 9` (summing to 1 so steady-state means align across
+frequencies).
 """
 function _bvar_companion_statespace(Y::Matrix{T}, beta::Matrix{T}, sigma::Matrix{T},
-                                    lags::Int) where {T<:AbstractFloat}
+                                    lags::Int; nM::Int=size(Y, 2),
+                                    nQ::Int=0) where {T<:AbstractFloat}
     N = size(Y, 2)
-    sd = N * lags
+    use_mf = _bvar_use_mf_aggregation(Y, nM, nQ)
+    p_eff = use_mf ? max(lags, 5) : lags
+    sd = N * p_eff
 
     # Companion state-space form of the BVAR. beta is (1 + N*lags) × N (row 1 = intercept,
     # then lag blocks); B[i][j,m] = coefficient of y_{t-i}[m] in equation j.
@@ -602,9 +733,23 @@ function _bvar_companion_statespace(Y::Matrix{T}, beta::Matrix{T}, sigma::Matrix
     for i in 1:lags
         A[1:N, ((i - 1) * N + 1):(i * N)] = B[i]
     end
-    lags > 1 && (A[(N + 1):sd, 1:(sd - N)] = Matrix{T}(I, sd - N, sd - N))
+    p_eff > 1 && (A[(N + 1):sd, 1:(sd - N)] = Matrix{T}(I, sd - N, sd - N))
     Q = zeros(T, sd, sd); Q[1:N, 1:N] = T(0.5) * (sigma + sigma')
-    C = zeros(T, N, sd); C[1:N, 1:N] = Matrix{T}(I, N, N)
+
+    C = zeros(T, N, sd)
+    if use_mf
+        for j in 1:nM
+            C[j, j] = one(T)
+        end
+        w_mm = T[1, 2, 3, 2, 1] ./ T(9)
+        for j in (nM + 1):N
+            for k in 0:4
+                C[j, k * N + j] = w_mm[k + 1]
+            end
+        end
+    else
+        C[1:N, 1:N] = Matrix{T}(I, N, N)
+    end
     R = Matrix{T}(I, N, N) * T(1e-8)  # observed series measured (nearly) exactly
 
     # Centre by the steady-state mean so the centred VAR is intercept-free (mean-zero);
@@ -622,36 +767,33 @@ function _bvar_companion_statespace(Y::Matrix{T}, beta::Matrix{T}, sigma::Matrix
 
     x0 = zeros(T, sd)
     P0 = _compute_unconditional_covariance(A, Q, sd)
-    all(isfinite, P0) || (P0 = Matrix{T}(I, sd, sd) * T(1e6))
+    if !all(isfinite, P0) || maximum(abs, P0) > T(1e8)
+        P0 = Matrix{T}(I, sd, sd) * T(1e4)
+    end
     return A, C, Q, R, x0, P0, mu
 end
 
 """
-    _bvar_smooth_missing(Y, beta, sigma, lags, t_complete) -> Matrix
+    _bvar_smooth_missing(Y, beta, sigma, lags, t_complete; nM=size(Y, 2), nQ=0) -> Matrix
 
-Fill the missing entries of the panel `Y` (interior NaNs and the ragged edge) with a genuine
-Kalman smoother. The estimated BVAR(`lags`) is cast in companion state-space form (state
-`[y_t; …; y_{t-lags+1}]`, transition from the lag blocks of `beta`, state-noise `sigma`,
-observation `C = [I 0]`, tiny measurement ridge) and the missing-data filter/RTS smoother
-from `kalman_missing.jl` is run on the mean-centred panel. Because that smoother drops only
-the missing rows each period, contemporaneously OBSERVED variables update the unobserved
-states through the state covariance — so a released series informs the fill of an unreleased
-one, which the previous interpolation + deterministic-projection routine ignored.
-`t_complete` is retained for signature compatibility; the smoother fills every missing entry
-uniformly.
+Fill the missing entries of the panel `Y` (interior NaNs, inter-quarter gaps, and the
+ragged edge) with a genuine Kalman smoother using `_bvar_companion_statespace`.
+`t_complete` is retained for signature compatibility.
 """
 function _bvar_smooth_missing(Y::Matrix{T}, beta::Matrix{T}, sigma::Matrix{T},
-                              lags::Int, t_complete::Int) where {T<:AbstractFloat}
+                              lags::Int, t_complete::Int;
+                              nM::Int=size(Y, 2), nQ::Int=0) where {T<:AbstractFloat}
     T_obs, N = size(Y)
-    A, C, Q, R, x0, P0, mu = _bvar_companion_statespace(Y, beta, sigma, lags)
+    A, C, Q, R, x0, P0, mu = _bvar_companion_statespace(Y, beta, sigma, lags; nM=nM, nQ=nQ)
 
     Yc = Y .- mu'  # NaN stays NaN → dropped per period by _miss_data
     x_smooth, _, _, _ = _kalman_smoother_missing(Matrix{T}(Yc'), A, C, Q, R, x0, P0)
 
-    # Fill only the missing entries with the (un-centred) smoothed current-period state.
+    # Reconstruct in observation space (C * x_smooth) so quarterly cols reflect MM aggregation
+    Y_hat = (C * x_smooth)' .+ mu'
     X_sm = copy(Y)
     @inbounds for t in 1:T_obs, j in 1:N
-        isnan(Y[t, j]) && (X_sm[t, j] = mu[j] + x_smooth[j, t])
+        isnan(Y[t, j]) && (X_sm[t, j] = Y_hat[t, j])
     end
     return X_sm
 end

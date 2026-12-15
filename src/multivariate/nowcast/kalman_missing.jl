@@ -129,6 +129,42 @@ function _kalman_smoother_missing(y::AbstractMatrix{T}, A::AbstractMatrix{T},
     return x_smooth, P_smooth, PP_smooth, loglik
 end
 
+"""
+    _kalman_smoother_missing_em(y, A, C, Q, R, x0, P0) -> (x_smooth, P_smooth, PP_smooth, x0_smooth, P0_smooth, loglik)
+
+Exact Shumway-Stoffer EM E-step smoother for predict-at-top state-space models
+(`x_1 = A x_0 + η_1`, `x_0 ~ N(x0, P0)`). Computes the exact smoothed initial state
+`(x0_smooth, P0_smooth)` at `t = 0` and exact lag-1 cross-moment
+`PP_smooth[:, :, 1] = P_smooth[:, :, 1] * J_0' + x_smooth[:, 1] * x0_smooth'`.
+"""
+function _kalman_smoother_missing_em(y::AbstractMatrix{T}, A::AbstractMatrix{T},
+                                     C::AbstractMatrix{T}, Q::AbstractMatrix{T},
+                                     R::AbstractMatrix{T}, x0::AbstractVector{T},
+                                     P0::AbstractMatrix{T}) where {T<:AbstractFloat}
+    _, T_obs = size(y)
+    state_dim = length(x0)
+
+    store = KalmanFilterStore{T}(state_dim, T_obs)
+    R_arg = R isa Diagonal ? R : Matrix{T}(R)
+    loglik = _kalman_filter!(store, y, C, A, Q, R_arg;
+                             a0=x0, P0=Matrix{T}(P0), scalar=false)
+    x_smooth, P_smooth, Plag = _rts_smoother(store, A; nlag=1)
+
+    P0_mat = Matrix{T}(P0)
+    J_0 = _rts_smoother_gain(P0_mat, A, @view(store.P_pred[:, :, 1]))
+    x0_smooth = Vector{T}(x0) + J_0 * (@view(x_smooth[:, 1]) - @view(store.a_pred[:, 1]))
+    P0_smooth = P0_mat + J_0 * (@view(P_smooth[:, :, 1]) - @view(store.P_pred[:, :, 1])) * J_0'
+    P0_smooth = T(0.5) * (P0_smooth + P0_smooth')
+
+    PP_smooth = zeros(T, state_dim, state_dim, T_obs)
+    for t in 2:T_obs
+        PP_smooth[:, :, t] = Plag[1][:, :, t] + @view(x_smooth[:, t]) * @view(x_smooth[:, t - 1])'
+    end
+    PP_smooth[:, :, 1] = @view(P_smooth[:, :, 1]) * J_0' + @view(x_smooth[:, 1]) * x0_smooth'
+
+    return x_smooth, P_smooth, PP_smooth, x0_smooth, P0_smooth, loglik
+end
+
 # =============================================================================
 # Kalman Smoother with Lagged Cross-Covariances
 # =============================================================================

@@ -273,6 +273,15 @@ end
                                                 init=:quantile_svd, n_boot=49,
                                                 bootstrap=:wild, seed=77)
             @test StatsAPI.pvalue(ct_mat) < 0.05
+
+            # MV4-H6: :wild bootstrap preserves power under pure skewness/asymmetry alternative
+            # (previously double-centered by .- R_obs, killing power with p ~ 0.83)
+            dq_sk = dgp_quantile_factors(Xoshiro(42); T=150, N=40,
+                                         location_factors=1, scale_factors=0, asym_factors=1)
+            ct_wild_sk = test_qfm_loading_constancy(dq_sk.X, 0.1, 0.9; r=2,
+                                                    init=:quantile_svd, n_boot=49,
+                                                    bootstrap=:wild, seed=77)
+            @test StatsAPI.pvalue(ct_wild_sk) < 0.05
         end
 
         @testset "Vector rank specification, smoothed grid, constructors, display & Float32" begin

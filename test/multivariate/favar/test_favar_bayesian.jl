@@ -50,6 +50,11 @@ using MacroEconometricModels
         @test size(bf.X_panel) == (150, 20) && size(bf.data) == (150, 4)
         @test length(bf.varnames) == 4 && length(bf.panel_varnames) == 20 && bf.Y_key_indices == [1, 5]
 
+        # MV5-MED-09: documented accessors & exact zero key-column loading leakage
+        @test nvars(bf) == 4 && nlags(bf) == 1 && ncoefs(bf) == 5 && effective_nobs(bf) == 149
+        @test varnames(bf) == bf.varnames
+        @test maximum(abs, bf.loadings_draws[:, bf.Y_key_indices, :]) == 0.0
+
         # Finite values, non-degeneracy, column indices, matrix Y_key, display, default burnin, _to_bvar_posterior
         X15, _ = make_favar_data(T_obs=100, N=15)
         bf15 = estimate_favar(X15, [1, 3], 2, 1; method=:bayesian, n_draws=30, burnin=10)
@@ -132,21 +137,47 @@ using MacroEconometricModels
             end
         end
 
-        # Non-key loadings mapping: Λ·factor_irf + Λ_y·y_irf (#525 -> #528)
+        # MV5-H01 & MV5-C04: per-draw loadings propagation in raw panel units (σ_X)
         Lambda_mean = dropdims(mean(bfavar.loadings_draws, dims=1), dims=1)
         Lambda_y_mean = dropdims(mean(bfavar.lambda_y_draws, dims=1), dims=1)
+        σ_Xb = max.(vec(std(Xb; dims=1)), 1e-10)
         key_set = Set(bfavar.Y_key_indices)
         @test size(bfavar.lambda_y_draws) == (size(bfavar.loadings_draws, 1), 20, n_key)
-        for i in 1:20
-            i in key_set && continue
+        @test irf_aug._draws !== nothing
+        n_rep = size(irf_aug._draws, 1)
+        n_ld = size(bfavar.loadings_draws, 1)
+        nonkey = setdiff(1:20, collect(key_set))
+        for i in nonkey
             for h in 1:10, j in 1:4
-                expected = dot(Lambda_mean[i, :], irf_aug.point_estimate[h, 1:r, j]) +
-                           dot(Lambda_y_mean[i, :], irf_aug.point_estimate[h, (r+1):n_aug, j])
-                @test isapprox(panel_irf.point_estimate[h, i, j], expected; atol=1e-10)
+                vals_draw = [σ_Xb[i] * (
+                    dot(bfavar.loadings_draws[mod1(s, n_ld), i, :], irf_aug._draws[s, h, 1:r, j]) +
+                    dot(bfavar.lambda_y_draws[mod1(s, n_ld), i, :], irf_aug._draws[s, h, (r+1):n_aug, j]))
+                    for s in 1:n_rep]
+                @test isapprox(panel_irf.point_estimate[h, i, j], median(vals_draw); atol=1e-10)
             end
         end
-        nonkey = setdiff(1:20, collect(key_set))
+        # Per-draw credible bands capture loading uncertainty (strictly wider than mean-loading plug-in)
+        free_nonanchor = nonkey[3:end]
+        q_lo_idx, q_hi_idx = 1, length(panel_irf.quantile_levels)
+        width_joint = mean(panel_irf.quantiles[:, free_nonanchor, :, q_hi_idx] .-
+                           panel_irf.quantiles[:, free_nonanchor, :, q_lo_idx])
+        widths_fixed = Float64[]
+        for i in free_nonanchor, h in 1:10, j in 1:4
+            v_fix = [σ_Xb[i] * (
+                dot(Lambda_mean[i, :], irf_aug._draws[s, h, 1:r, j]) +
+                dot(Lambda_y_mean[i, :], irf_aug._draws[s, h, (r+1):n_aug, j]))
+                for s in 1:n_rep]
+            push!(widths_fixed, quantile(v_fix, panel_irf.quantile_levels[q_hi_idx]) -
+                                quantile(v_fix, panel_irf.quantile_levels[q_lo_idx]))
+        end
+        @test width_joint > mean(widths_fixed)
         @test any(abs.(Lambda_y_mean[nonkey, :]) .> 1e-3)
+
+        # MV5-C04: rescaling a non-key panel series scales its Bayesian panel IRF proportionally
+        Xb_sc = copy(Xb); Xb_sc[:, 6] .*= 50.0
+        bf_sc = estimate_favar(Xb_sc, [1, 5], 2, 1; method=:bayesian, n_draws=60, burnin=20, seed=320)
+        pir_sc = irf(bf_sc, 6; space=:panel)
+        @test pir_sc.point_estimate[1:6, 6, :] ≈ 50.0 .* panel_irf.point_estimate[1:6, 6, :] rtol=1e-5
     end
 
     @testset "Bayesian FAVAR randn! shock buffers (#210 box D)" begin
@@ -222,5 +253,22 @@ using MacroEconometricModels
         @test opnorm((I - QA * QA') * QB) < 0.1
         @test abs(Lymean[5, 1] - ly[4] / Xs[5]) < 0.05
         @test maximum(abs, Lymean[setdiff(nonkey, [5]), 1]) < 0.075
+    end
+
+    @testset "Joint Block-3 FFBS uses Y_key VAR likelihood (A_YF & Sigma_FY) (MV5-C06)" begin
+        rng = Xoshiro(9906)
+        T_obs = 150
+        F = zeros(T_obs); Yk = zeros(T_obs)
+        for t in 2:T_obs
+            eta = randn(rng)
+            F[t] = 0.5 * F[t - 1] + eta
+            Yk[t] = 0.9 * F[t - 1] + 0.9 * eta + 0.05 * randn(rng)
+        end
+        # Very noisy panel (sd=2.0), while Y_key carries near-exact signal of F via A_YF & Sigma_FY
+        X = hcat(F .+ 2.0 .* randn(rng, T_obs, 4), Yk)
+        bf = estimate_favar(X, [5], 1, 1; method=:bayesian, n_draws=200, burnin=150, seed=1)
+        F_post = dropdims(mean(bf.factor_draws; dims=1); dims=1)[:, 1]
+        @test abs(cor(F_post, F)) > 0.80
+        @test all(isfinite, bf.B_draws) && all(isfinite, bf.Sigma_draws)
     end
 end

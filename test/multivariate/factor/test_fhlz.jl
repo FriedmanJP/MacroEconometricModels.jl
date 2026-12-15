@@ -489,4 +489,15 @@ using MacroEconometricModels
         @test err isa SingularSystemError
         @test err.cond !== nothing
     end
+
+    @testset "MV4-M7: No Nyquist lag aliasing in _fhlz_lag_window_spectrum at M_bw == min_grid" begin
+        rng = Xoshiro(40707)
+        T_al = 300
+        u = randn(rng, T_al)
+        # Pure asymmetric lag-5 lead-lag relation between col 1 and col 2
+        X_al = hcat(u, vcat(zeros(5), u[1:(end - 5)]), randn(rng, T_al, 4))
+        freq, Sx = MacroEconometricModels._fhlz_lag_window_spectrum(X_al, 5, :bartlett, 5)
+        G5 = MacroEconometricModels._gamma_from_spectrum(Sx, freq, 5)
+        @test norm(G5 - G5') > 0.05
+    end
 end

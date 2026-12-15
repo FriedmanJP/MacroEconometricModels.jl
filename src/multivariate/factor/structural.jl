@@ -447,10 +447,31 @@ function estimate_structural_dfm(gdfm::GeneralizedDynamicFactorModel{T};
             transition_var, regime_indicator, vn, sn, rng, std_use,
             instrument, normalize, id_kwargs)
     end
-    return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("identification" => String(identification),
-                                  "max_draws" => max_draws, "H" => H,
-                                  "method" => String(method))))
+    manifest_settings = Dict{String,Any}(
+        "identification" => String(identification),
+        "max_draws" => max_draws, "H" => H,
+        "method" => String(method),
+        "standardized" => std_use,
+    )
+    if identification === :proxy
+        i_norm_s, nval_s = _sdfm_proxy_normalize(normalize, vn, N)
+        manifest_settings["normalize_var"] = i_norm_s
+        manifest_settings["normalize_val"] = Float64(nval_s)
+    elseif identification === :long_run
+        tv_idx = _sdfm_resolve_targets(target_vars, vn, N, q)
+        manifest_settings["target_vars"] = collect(Int, tv_idx)
+    elseif identification === :max_share
+        tgt_spec_s = something(target, get(id_kwargs, :target,
+            (target_vars !== nothing && !isempty(target_vars)) ? target_vars[1] : 1))
+        manifest_settings["max_share_target"] = _maxshare_resolve_target(tgt_spec_s, vn, N)
+        ms_h = get(id_kwargs, :horizons, nothing)
+        ms_h !== nothing && (manifest_settings["max_share_horizons"] = collect(Int, ms_h))
+        ms_b = get(id_kwargs, :band, nothing)
+        ms_b !== nothing && (manifest_settings["max_share_band"] = Float64[Float64(ms_b[1]), Float64(ms_b[2])])
+        manifest_settings["max_share_cumulative"] = Bool(get(id_kwargs, :cumulative, false))
+        manifest_settings["max_share_n_shocks"] = Int(get(id_kwargs, :n_shocks, 1))
+    end
+    return _with_manifest(result, capture_manifest(; seed=seed, settings=manifest_settings))
 end
 
 # =============================================================================
@@ -563,7 +584,9 @@ function _fglr_identify_H(Lambda::AbstractMatrix{T}, K::AbstractMatrix{T},
     end
 
     if identification === :proxy
-        Hpr, z_store, Fstat = _sdfm_proxy_H(Lambda, K, factor_var, instrument, normalize, vn)
+        scale_proxy = (standardize && units === :raw && X !== nothing) ?
+            max.(vec(std(X; dims=1)), T(1e-10)) : nothing
+        Hpr, z_store, Fstat = _sdfm_proxy_H(Lambda, K, factor_var, instrument, normalize, vn; scale=scale_proxy)
         return Hpr, nothing, one(T), false, z_store, Fstat
     end
 
@@ -625,13 +648,15 @@ function _fglr_identify_H(Lambda::AbstractMatrix{T}, K::AbstractMatrix{T},
     return Matrix{T}(Q), nothing, one(T), true, nothing, nanF
 end
 
-"""Panel-space proxy rotation: first column of `K H` ∝ Cov(û, z), unit-effect normalised."""
+"""Panel-space proxy rotation: first column of `K H` ∝ Cov(û, z), unit-effect normalised in requested `units`."""
 function _sdfm_proxy_H(Lambda::AbstractMatrix{T}, K::AbstractMatrix{T},
-    factor_var::VARModel{T}, instrument, normalize, vn::Vector{String}) where {T<:AbstractFloat}
+    factor_var::VARModel{T}, instrument, normalize, vn::Vector{String};
+    scale::Union{Nothing,AbstractVector{T}}=nothing) where {T<:AbstractFloat}
     instrument === nothing && throw(ArgumentError("identification=:proxy requires `instrument`"))
     N = size(Lambda, 1)
     q = size(K, 2)
     i_norm, nval = _sdfm_proxy_normalize(normalize, vn, N)
+    sc_unit = scale === nothing ? one(T) : scale[i_norm]
     U = factor_var.U
     T_eff = size(U, 1)
     z_eff = _align_instrument(instrument, size(factor_var.Y, 1), factor_var.p, T_eff)
@@ -644,10 +669,10 @@ function _sdfm_proxy_H(Lambda::AbstractMatrix{T}, K::AbstractMatrix{T},
     nobs = length(zz)
     Suz = vec(Uc' * zc) / T(nobs - 1)
     k_raw = K * _singular_guard(() -> K \ Suz, K, "_sdfm_proxy_H", "factor impact matrix K is singular")
-    scale = dot(Lambda[i_norm, :], k_raw)
-    abs(scale) < T(1e-12) && throw(ArgumentError(
+    raw_imp = dot(Lambda[i_norm, :], k_raw) * sc_unit
+    abs(raw_imp) < T(1e-12) && throw(ArgumentError(
         "proxy impact on the normalising observable is numerically zero"))
-    k1 = k_raw ./ scale .* T(nval)
+    k1 = k_raw ./ raw_imp .* T(nval)
     h1 = _singular_guard(() -> K \ k1, K, "_sdfm_proxy_H", "factor impact matrix K is singular")
     H = Matrix{T}(I, q, q)
     H[:, 1] = h1
@@ -656,7 +681,7 @@ function _sdfm_proxy_H(Lambda::AbstractMatrix{T}, K::AbstractMatrix{T},
     s = [Fq.R[i, i] < zero(T) ? -one(T) : one(T) for i in 1:q]
     H = H * Diagonal(s)
     impact = Lambda * (K * H)
-    sc = impact[i_norm, 1]
+    sc = impact[i_norm, 1] * sc_unit
     abs(sc) < T(1e-12) && throw(ArgumentError("proxy impact on the normalising observable is zero"))
     H[:, 1] .*= T(nval) / sc
     y = Uc * (Suz ./ (norm(Suz) + T(1e-12)))

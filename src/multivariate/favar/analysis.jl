@@ -155,16 +155,21 @@ function _favar_panel_irf(favar::FAVARModel{T}, irf_result::ImpulseResponse{T}) 
     n_shocks == n_aug || throw(ArgumentError(
         "IRF has $n_shocks shocks but FAVAR has $n_aug VAR variables"))
 
-    # Map factor IRFs to panel variables (point estimate)
+    # Raw panel standard deviations to map standardized loadings back to original X_panel units
+    σ_X = max.(vec(std(favar.X_panel; dims=1)), T(1e-10))
+    Lambda_raw = Lambda .* σ_X       # N x r in original panel units
+    Lambda_y_raw = Lambda_y .* σ_X   # N x n_key in original panel units
+
+    # Map factor IRFs to panel variables (point estimate, original panel units)
     panel_values = zeros(T, H, N, n_shocks)
     for h in 1:H, j in 1:n_shocks
         factor_irfs_h = @view irf_result.values[h, 1:r, j]
         y_irfs_h = @view irf_result.values[h, (r + 1):(r + n_key), j]
-        panel_values[h, :, j] = Lambda * factor_irfs_h + Lambda_y * y_irfs_h
+        panel_values[h, :, j] = Lambda_raw * factor_irfs_h + Lambda_y_raw * y_irfs_h
     end
     _favar_override_key_irf!(panel_values, irf_result.values, favar.Y_key_indices, r, N)
 
-    # Confidence intervals: push DRAWS through Λ and take quantiles in panel space (#524).
+    # Confidence intervals: push DRAWS through Λ_raw and take quantiles in panel space (#524).
     # Never map interval endpoints — a linear map with negative loadings inverts bounds.
     has_ci = irf_result.ci_type != :none
     panel_draws = nothing
@@ -176,7 +181,7 @@ function _favar_panel_irf(favar::FAVARModel{T}, irf_result::ImpulseResponse{T}) 
             for h in 1:H, j in 1:n_shocks
                 factor_d = @view draws[rep, h, 1:r, j]
                 y_d = @view draws[rep, h, (r + 1):(r + n_key), j]
-                panel_draws[rep, h, :, j] = Lambda * factor_d + Lambda_y * y_d
+                panel_draws[rep, h, :, j] = Lambda_raw * factor_d + Lambda_y_raw * y_d
             end
         end
         _favar_override_key_draws!(panel_draws, draws, favar.Y_key_indices, r, N)
@@ -189,22 +194,33 @@ function _favar_panel_irf(favar::FAVARModel{T}, irf_result::ImpulseResponse{T}) 
             panel_ci_upper[h, v, s] = quantile(d, one(T) - alpha)
         end
     elseif has_ci
-        # Fallback when raw draws are unavailable: map endpoints then order with min/max
-        # so inverted intervals cannot leak into the result. This is an APPROXIMATION —
-        # it assumes the augmented components are comonotonic, which understates the
-        # band whenever loadings mix components of opposite sign. The bootstrap path
-        # above (ci_type=:bootstrap keeps raw draws) is the supported route (#524);
-        # the IRF coefficient covariance needed for an exact analytic mapping is not
-        # retained on ImpulseResponse.
+        # Sign-aware quadrature propagation when raw draws are unavailable (prevents
+        # zero-width cancellation when loadings on different components have opposite signs).
+        Lambda_aug_raw = hcat(Lambda_raw, Lambda_y_raw)  # N x n_aug
         panel_ci_lower = zeros(T, H, N, n_shocks)
         panel_ci_upper = zeros(T, H, N, n_shocks)
         for h in 1:H, j in 1:n_shocks
-            a = Lambda * (@view irf_result.ci_lower[h, 1:r, j]) +
-                Lambda_y * (@view irf_result.ci_lower[h, (r + 1):(r + n_key), j])
-            b = Lambda * (@view irf_result.ci_upper[h, 1:r, j]) +
-                Lambda_y * (@view irf_result.ci_upper[h, (r + 1):(r + n_key), j])
-            panel_ci_lower[h, :, j] = min.(a, b)
-            panel_ci_upper[h, :, j] = max.(a, b)
+            vals_h = @view irf_result.values[h, :, j]
+            lo_h = @view irf_result.ci_lower[h, :, j]
+            hi_h = @view irf_result.ci_upper[h, :, j]
+            @inbounds for i in 1:N
+                s_lo2 = zero(T)
+                s_hi2 = zero(T)
+                for k in 1:n_aug
+                    lik = Lambda_aug_raw[i, k]
+                    dl = max(vals_h[k] - lo_h[k], zero(T))
+                    du = max(hi_h[k] - vals_h[k], zero(T))
+                    if lik >= zero(T)
+                        s_lo2 += (lik * dl)^2
+                        s_hi2 += (lik * du)^2
+                    else
+                        s_lo2 += (lik * du)^2
+                        s_hi2 += (lik * dl)^2
+                    end
+                end
+                panel_ci_lower[h, i, j] = panel_values[h, i, j] - sqrt(s_lo2)
+                panel_ci_upper[h, i, j] = panel_values[h, i, j] + sqrt(s_hi2)
+            end
         end
         _favar_override_key_irf!(panel_ci_lower, irf_result.ci_lower, favar.Y_key_indices, r, N)
         _favar_override_key_irf!(panel_ci_upper, irf_result.ci_upper, favar.Y_key_indices, r, N)
@@ -292,36 +308,43 @@ function _favar_panel_irf(bfavar::BayesianFAVARPosterior{T}, irf_result::Bayesia
     H = irf_result.horizon
     n_q = length(irf_result.quantile_levels)
 
-    # Posterior mean loadings (common factors + direct key-variable channel, #528)
-    Lambda = dropdims(mean(bfavar.loadings_draws, dims=1), dims=1)     # N x r
-    Lambda_y = dropdims(mean(bfavar.lambda_y_draws, dims=1), dims=1)   # N x n_key
+    # Raw panel standard deviations to unstandardize back to original X_panel units
+    σ_X = max.(vec(std(bfavar.X_panel; dims=1)), T(1e-10))
+
+    # Posterior mean loadings in original panel units (used for point estimate / fallback)
+    Lambda_raw = dropdims(mean(bfavar.loadings_draws, dims=1), dims=1) .* σ_X       # N x r
+    Lambda_y_raw = dropdims(mean(bfavar.lambda_y_draws, dims=1), dims=1) .* σ_X     # N x n_key
 
     # Validate dimensions
     n_shocks = size(irf_result.point_estimate, 3)
     n_shocks == n_aug || throw(ArgumentError(
         "IRF has $n_shocks shocks but Bayesian FAVAR has $n_aug VAR variables"))
 
-    # Map point estimate through the factor loadings + the direct Λ_y channel
+    # Map point estimate through posterior mean loadings in original panel units
     panel_pe = zeros(T, H, N, n_shocks)
     for h in 1:H, j in 1:n_shocks
         factor_irfs_h = @view irf_result.point_estimate[h, 1:r, j]
         y_irfs_h = @view irf_result.point_estimate[h, (r+1):n_aug, j]
-        panel_pe[h, :, j] = Lambda * factor_irfs_h + Lambda_y * y_irfs_h
+        panel_pe[h, :, j] = Lambda_raw * factor_irfs_h + Lambda_y_raw * y_irfs_h
     end
     _favar_override_key_irf!(panel_pe, irf_result.point_estimate, bfavar.Y_key_indices, r, N)
 
     panel_draws = nothing
     panel_q = zeros(T, H, N, n_shocks, n_q)
     if irf_result._draws !== nothing
-        # Push draws through loadings; recompute quantiles in panel space (#524)
+        # Push each IRF draw through its paired posterior loading draw (propagating loading uncertainty!)
         draws = irf_result._draws  # (samples, H, n_aug, n_shocks)
         n_reps = size(draws, 1)
+        n_load = size(bfavar.loadings_draws, 1)
         panel_draws = zeros(T, n_reps, H, N, n_shocks)
         _parallel_for(n_reps; threaded=(n_reps >= 32)) do rep
+            d_idx = mod1(rep, n_load)
+            L_d = @view bfavar.loadings_draws[d_idx, :, :]
+            Ly_d = @view bfavar.lambda_y_draws[d_idx, :, :]
             for h in 1:H, j in 1:n_shocks
                 factor_d = @view draws[rep, h, 1:r, j]
                 y_d = @view draws[rep, h, (r+1):n_aug, j]
-                panel_draws[rep, h, :, j] = Lambda * factor_d + Lambda_y * y_d
+                panel_draws[rep, h, :, j] = σ_X .* (L_d * factor_d + Ly_d * y_d)
             end
         end
         _favar_override_key_draws!(panel_draws, draws, bfavar.Y_key_indices, r, N)
@@ -329,12 +352,17 @@ function _favar_panel_irf(bfavar::BayesianFAVARPosterior{T}, irf_result::Bayesia
             panel_q[h, v, s, qi] = quantile(@view(panel_draws[:, h, v, s]),
                                             irf_result.quantile_levels[qi])
         end
+        # Point estimate as posterior median/mean consistent with draw-by-draw panel distribution
+        @inbounds for h in 1:H, v in 1:N, s in 1:n_shocks
+            panel_pe[h, v, s] = median(@view(panel_draws[:, h, v, s]))
+        end
+        _favar_override_key_irf!(panel_pe, irf_result.point_estimate, bfavar.Y_key_indices, r, N)
     else
-        # Fallback: map quantile endpoints then order (cannot invert without draws)
+        # Fallback: map quantiles in original panel units then sort across all n_q levels
         for qi in 1:n_q, h in 1:H, j in 1:n_shocks
             factor_q_h = @view irf_result.quantiles[h, 1:r, j, qi]
             y_q_h = @view irf_result.quantiles[h, (r+1):n_aug, j, qi]
-            panel_q[h, :, j, qi] = Lambda * factor_q_h + Lambda_y * y_q_h
+            panel_q[h, :, j, qi] = Lambda_raw * factor_q_h + Lambda_y_raw * y_q_h
         end
         if !isempty(bfavar.Y_key_indices)
             for (k_idx, panel_idx) in enumerate(bfavar.Y_key_indices)
@@ -345,14 +373,9 @@ function _favar_panel_irf(bfavar::BayesianFAVARPosterior{T}, irf_result::Bayesia
                 end
             end
         end
-        # Ensure lower ≤ upper across quantile levels for each (h,v,s)
         if n_q >= 2
             @inbounds for h in 1:H, v in 1:N, s in 1:n_shocks
-                lo, hi = panel_q[h, v, s, 1], panel_q[h, v, s, n_q]
-                if lo > hi
-                    panel_q[h, v, s, 1] = hi
-                    panel_q[h, v, s, n_q] = lo
-                end
+                sort!(@view panel_q[h, v, s, :])
             end
         end
     end
@@ -395,18 +418,28 @@ function _favar_panel_forecast(favar::FAVARModel{T}, fc::VARForecast{T}) where {
     n_key = favar.n_key
     N = size(favar.X_panel, 2)
     h = fc.horizon
-    Lambda = favar.loadings  # N x r
+    Lambda = favar.loadings  # N x r (standardized panel units)
     Lambda_y = favar.Lambda_y
 
-    # Map factor forecasts to panel (point)
+    # Unstandardization parameters and sample means of [F_tilde, Y_key] so that
+    # X_fc = μ_X + σ_X .* (Λ (F_fc - F̄) + Λ_y (Y_fc - Ȳ)) recovers original panel units
+    # without permanent +Λ_y Ȳ drift.
+    μ_X = vec(mean(favar.X_panel; dims=1))
+    σ_X = max.(vec(std(favar.X_panel; dims=1)), T(1e-10))
+    F_mean = vec(mean(@view(favar.Y[:, 1:r]); dims=1))
+    Y_mean = vec(mean(@view(favar.Y[:, (r + 1):(r + n_key)]); dims=1))
+    Lambda_raw = Lambda .* σ_X
+    Lambda_y_raw = Lambda_y .* σ_X
+
+    # Map factor forecasts to panel in original raw panel units (point)
     panel_fc = zeros(T, h, N)
     for step in 1:h
-        factor_fc = @view fc.forecast[step, 1:r]
-        y_fc = @view fc.forecast[step, (r + 1):(r + n_key)]
-        panel_fc[step, :] = Lambda * factor_fc + Lambda_y * y_fc
+        factor_fc = @view(fc.forecast[step, 1:r]) .- F_mean
+        y_fc = @view(fc.forecast[step, (r + 1):(r + n_key)]) .- Y_mean
+        panel_fc[step, :] = μ_X .+ Lambda_raw * factor_fc .+ Lambda_y_raw * y_fc
     end
 
-    # CI: push bootstrap draws through Λ when available (#524); else order mapped endpoints.
+    # CI: push bootstrap draws through raw panel map when available (#524); else analytic MSE.
     panel_lo = zeros(T, h, N)
     panel_hi = zeros(T, h, N)
     panel_draws = nothing
@@ -416,9 +449,9 @@ function _favar_panel_forecast(favar::FAVARModel{T}, fc::VARForecast{T}) where {
         panel_draws = zeros(T, n_reps, h, N)
         _parallel_for(n_reps; threaded=(n_reps >= 32)) do rep
             for step in 1:h
-                factor_d = @view draws[rep, step, 1:r]
-                y_d = @view draws[rep, step, (r + 1):(r + n_key)]
-                panel_draws[rep, step, :] = Lambda * factor_d + Lambda_y * y_d
+                factor_d = @view(draws[rep, step, 1:r]) .- F_mean
+                y_d = @view(draws[rep, step, (r + 1):(r + n_key)]) .- Y_mean
+                panel_draws[rep, step, :] = μ_X .+ Lambda_raw * factor_d .+ Lambda_y_raw * y_d
             end
         end
         # Override key variables with direct forecast draws
@@ -438,12 +471,8 @@ function _favar_panel_forecast(favar::FAVARModel{T}, fc::VARForecast{T}) where {
             panel_hi[step, j] = quantile(d, one(T) - alpha)
         end
     elseif fc.ci_method != :none
-        # Analytic panel bands (#524). Mapping interval ENDPOINTS through Λ
-        # assumes the augmented variables are comonotonic and produces invalid
-        # (sometimes near-zero-width) bands. The correct band uses the full
-        # forecast-error covariance of the augmented VAR:
-        #   Var(x̂_i(h)) = [Λ_aug · MSE(h) · Λ_aug']_{ii},
-        # with MSE(h) = Σ_{s<h} Φ_s Σ Φ_s' (Lütkepohl §3.5) and Λ_aug = [Λ Λ_y].
+        # Analytic panel bands in original raw panel units (#524):
+        #   Var(x̂_i(h)) = [Λ_aug_raw · MSE(h) · Λ_aug_raw']_{ii}
         n_aug = r + n_key
         A = extract_ar_coefficients(favar.B, n_aug, favar.p)
         Phi = Vector{Matrix{T}}(undef, h)
@@ -455,12 +484,12 @@ function _favar_panel_forecast(favar::FAVARModel{T}, fc::VARForecast{T}) where {
             end
             Phi[i + 1] = acc
         end
-        Lambda_aug = hcat(Lambda, Lambda_y)          # N × n_aug
+        Lambda_aug_raw = hcat(Lambda_raw, Lambda_y_raw)  # N × n_aug in raw panel units
         z = T(quantile(Normal(), 1 - (1 - fc.conf_level) / 2))
         mse = zeros(T, n_aug, n_aug)
         for step in 1:h
             mse .+= Phi[step] * favar.Sigma * Phi[step]'
-            pv = Lambda_aug * mse * Lambda_aug'
+            pv = Lambda_aug_raw * mse * Lambda_aug_raw'
             for j in 1:N
                 se = sqrt(max(pv[j, j], zero(T)))
                 panel_lo[step, j] = panel_fc[step, j] - z * se
@@ -500,6 +529,12 @@ end
 # =============================================================================
 # Structural DFM — IRF and FEVD Dispatch
 # =============================================================================
+
+"""Effective standardization flag for a StructuralDFM (honoring estimation override)."""
+@inline function _sdfm_is_standardized(sdfm::StructuralDFM)
+    m = sdfm.manifest
+    (m !== nothing && haskey(m.settings, "standardized")) ? Bool(m.settings["standardized"]) : sdfm.gdfm.standardized
+end
 
 """Reject identification-method keywords: the rotation is fixed at estimation (#697 / SDFM-01)."""
 function _reject_sdfm_ident_kwargs(kwargs, fn::AbstractString)
@@ -629,13 +664,13 @@ function _sdfm_bootstrap_irf(sdfm::StructuralDFM{T}, horizon::Int;
             local_rng = Random.Xoshiro(batch_seeds[k])
             panel = _suppress_warnings(() -> _sdfm_one_boot_irf(
                 sdfm, fv, U, F_init, p, T_eff, Lambda, q, N, order,
-                horizon, bootstrap, block_length, wild_dist, local_rng))
-            if stationary_only
-                # modulus of the re-estimated VAR is checked inside; skip NaNs
-                any(!isfinite, panel) && return nothing
-            end
+                horizon, bootstrap, block_length, wild_dist, local_rng;
+                stationary_only=stationary_only))
+            (panel === nothing || any(!isfinite, panel)) && return nothing
             for j in 1:q
-                if panel[1, i_star, j] * point.values[1, i_star, j] < 0
+                # Proxy shock 1 is already sign- and unit-normalized; align other shocks by inner product
+                (j == 1 && sdfm.identification === :proxy) && continue
+                if dot(vec(@view(panel[:, :, j])), vec(@view(point.values[:, :, j]))) < zero(T)
                     panel[:, :, j] .*= -one(T)
                 end
             end
@@ -690,7 +725,10 @@ function _fhlz_panel_irf_values(sdfm::StructuralDFM{T}, H::Int) where {T<:Abstra
 end
 
 function _sdfm_one_boot_irf(sdfm::StructuralDFM{T}, fv::VARModel{T}, U, F_init, p, T_eff,
-    Lambda, q, N, order, horizon, bootstrap, block_length, wild_dist, rng) where {T<:AbstractFloat}
+    Lambda, q, N, order, horizon, bootstrap, block_length, wild_dist, rng;
+    stationary_only::Bool=false) where {T<:AbstractFloat}
+    settings = sdfm.manifest === nothing ? Dict{String,Any}() : sdfm.manifest.settings
+    std_flag = _sdfm_is_standardized(sdfm)
     z = sdfm.instrument
     if z !== nothing && sdfm.identification === :proxy
         U_boot, z_boot = _resample_residuals_with_z(U, z, bootstrap, rng;
@@ -702,6 +740,7 @@ function _sdfm_one_boot_irf(sdfm::StructuralDFM{T}, fv::VARModel{T}, U, F_init, 
     if sdfm.method === :fhlz
         T_eff <= 2 + q && return _fhlz_panel_irf_values(sdfm, horizon)
         mstar = estimate_var(U_boot, 1; check_stability=false)
+        stationary_only && _factor_var_modulus(mstar) >= one(T) - T(1e-12) && return nothing
         Phi_u = _ma_array(mstar, horizon)
         L_u = safe_cholesky(mstar.Sigma; silent=true)
         B_panel = _fhlz_unrotated_irf(sdfm, horizon)
@@ -714,7 +753,9 @@ function _sdfm_one_boot_irf(sdfm::StructuralDFM{T}, fv::VARModel{T}, U, F_init, 
             mul!(@view(B_boot[h, :, :]), @view(B_panel[s, :, :]), @view(PL[h - s + 1, :, :]), one(T), one(T))
         end
         Hstar = if z_boot !== nothing
-            _sdfm_proxy_H(B_boot[1, :, :], Matrix{T}(I, q, q), mstar, z_boot, (order[1], 1.0), sdfm.varnames)[1]
+            norm_var = Int(get(settings, "normalize_var", order[1]))
+            norm_val = Float64(get(settings, "normalize_val", 1.0))
+            _sdfm_proxy_H(B_boot[1, :, :], Matrix{T}(I, q, q), mstar, z_boot, (norm_var, norm_val), sdfm.varnames)[1]
         elseif sdfm.identification === :cholesky
             P = B_boot[1, order, :]
             L_b = safe_cholesky(P * P'; silent=true)
@@ -723,14 +764,16 @@ function _sdfm_one_boot_irf(sdfm::StructuralDFM{T}, fv::VARModel{T}, U, F_init, 
                 "bootstrap impact submatrix P is singular",
             ))
         elseif sdfm.identification === :long_run
+            tv_raw = get(settings, "target_vars", order)
+            tv = tv_raw isa AbstractVector ? Int.(tv_raw) : order
             C_lr = dropdims(sum(B_boot; dims=1); dims=1)
-            P = C_lr[order, :]
+            P = C_lr[tv, :]
             L_b = safe_cholesky(P * P'; silent=true)
             Hlr = Matrix{T}(_sdfm_solve_guarded(
                 P, L_b, "_sdfm_one_boot_irf",
                 "bootstrap long-run submatrix P is singular",
             ))
-            (C_lr * Hlr)[order[1], 1] < zero(T) && (Hlr[:, 1] .*= -one(T))
+            (C_lr * Hlr)[tv[1], 1] < zero(T) && (Hlr[:, 1] .*= -one(T))
             Hlr
         else
             sdfm.Q
@@ -743,12 +786,18 @@ function _sdfm_one_boot_irf(sdfm::StructuralDFM{T}, fv::VARModel{T}, U, F_init, 
     end
     F_boot = _simulate_var(F_init, fv.B, U_boot, T_eff + p)
     mstar = estimate_var(F_boot, p; check_stability=false)
+    stationary_only && _factor_var_modulus(mstar) >= one(T) - T(1e-12) && return nothing
     if sdfm.method === :fglr
         Kstar, _ = _rank_q_reduction(mstar.Sigma, q)
-        if z_boot !== nothing
-            Hstar, _, _ = _sdfm_proxy_H(Lambda, Kstar, mstar, z_boot, (order[1], 1.0), sdfm.varnames)
-            B0star = Kstar * Hstar
-        else
+        scale_proxy = (std_flag && sdfm.units === :raw) ?
+            max.(vec(std(sdfm.gdfm.X; dims=1)), T(1e-10)) : nothing
+        B0star = if sdfm.identification === :proxy && z_boot !== nothing
+            norm_var = Int(get(settings, "normalize_var", order[1]))
+            norm_val = Float64(get(settings, "normalize_val", 1.0))
+            Hstar, _, _ = _sdfm_proxy_H(Lambda, Kstar, mstar, z_boot, (norm_var, norm_val), sdfm.varnames;
+                                        scale=scale_proxy)
+            Kstar * Hstar
+        elseif sdfm.identification === :cholesky
             C0 = Lambda * Kstar
             P = C0[order, :]
             L_b = safe_cholesky(P * P')
@@ -756,10 +805,41 @@ function _sdfm_one_boot_irf(sdfm::StructuralDFM{T}, fv::VARModel{T}, U, F_init, 
                 P, L_b, "_sdfm_one_boot_irf",
                 "bootstrap impact submatrix P is singular",
             ))
-            B0star = Kstar * Hstar
+            Kstar * Hstar
+        elseif sdfm.identification === :long_run
+            tv_raw = get(settings, "target_vars", order)
+            tv = tv_raw isa AbstractVector ? Int.(tv_raw) : order
+            Hstar = _sdfm_long_run_H(Lambda, Kstar, mstar, tv, sdfm.varnames, q)
+            Kstar * Hstar
+        elseif sdfm.identification === :max_share
+            ms_tgt = Int(get(settings, "max_share_target", order[1]))
+            ms_h_raw = get(settings, "max_share_horizons", nothing)
+            ms_b_raw = get(settings, "max_share_band", nothing)
+            id_kw = (
+                horizons = ms_h_raw === nothing ? nothing : Int.(ms_h_raw),
+                band = ms_b_raw === nothing ? nothing : (Float64(ms_b_raw[1]), Float64(ms_b_raw[2])),
+                cumulative = Bool(get(settings, "max_share_cumulative", false)),
+                n_shocks = Int(get(settings, "max_share_n_shocks", 1)),
+            )
+            H_ms = id_kw.horizons !== nothing && !isempty(id_kw.horizons) ?
+                max(horizon, maximum(id_kw.horizons) + 1) : max(horizon, 21)
+            B_panel_b = _fglr_panel_irf(mstar, Lambda, Kstar, H_ms;
+                X=sdfm.gdfm.X, standardized=std_flag, units=sdfm.units)
+            Hstar = _sdfm_panel_max_share_H(B_panel_b, sdfm.varnames, ms_tgt, id_kw, T)
+            Kstar * Hstar
+        elseif sdfm.identification in _SDFM_COMPUTE_Q_METHODS && size(Kstar, 1) == q
+            Qstar = try
+                Matrix{T}(compute_Q(mstar, sdfm.identification; horizon=horizon, rng=rng))
+            catch
+                Matrix{T}(sdfm.Q)
+            end
+            Matrix{T}(safe_cholesky(mstar.Sigma) * Qstar)
+        else
+            # Set-identified methods (:sign, :arias, :uhlig, :narrative): hold stored Q fixed
+            Kstar * sdfm.Q
         end
         return _fglr_panel_irf(mstar, Lambda, B0star, horizon;
-            X=sdfm.gdfm.X, standardized=sdfm.gdfm.standardized, units=sdfm.units)
+            X=sdfm.gdfm.X, standardized=std_flag, units=sdfm.units)
     end
     Qstar = sdfm.identification === :cholesky ? Matrix{T}(I, q, q) : sdfm.Q
     firf = compute_irf(mstar, Qstar, horizon)
@@ -809,7 +889,7 @@ function _sdfm_panel_from_Q(sdfm::StructuralDFM{T}, Q::AbstractMatrix{T}, horizo
     if sdfm.method === :fglr
         B0 = sdfm.K * Q
         return _fglr_panel_irf(sdfm.factor_var, sdfm.loadings_static, B0, horizon;
-                               X=sdfm.gdfm.X, standardized=sdfm.gdfm.standardized,
+                               X=sdfm.gdfm.X, standardized=_sdfm_is_standardized(sdfm),
                                units=sdfm.units)
     end
     factor_irf = compute_irf(sdfm.factor_var, Q, horizon)
@@ -876,25 +956,34 @@ function fevd(sdfm::StructuralDFM{T}, horizon::Int;
         return FEVD{T}(decomp_c, props_c, copy(sdfm.varnames), copy(sdfm.shock_names))
     end
     ξ = residuals(sdfm)
+    # Align idiosyncratic residuals with panel IRF units (residuals(sdfm) is always in raw X units,
+    # whereas panel is standardized when standardized && units === :standardized).
+    if _sdfm_is_standardized(sdfm) && sdfm.units === :standardized
+        σ = max.(vec(std(sdfm.gdfm.X; dims=1)), T(1e-10))
+        ξ = ξ ./ σ'
+    end
     idio_var = vec(var(ξ; dims=1))
     n_s = q + 1
     decomp = zeros(T, N, n_s, horizon)
     props = zeros(T, N, n_s, horizon)
-    ρ = idio_model === :ar1 ? [_ar1_coef(@view ξ[:, i]) for i in 1:N] : fill(zero(T), N)
+    ρ = idio_model === :ar1 ? [clamp(_ar1_coef(@view ξ[:, i]), -T(0.9999), T(0.9999)) for i in 1:N] : fill(zero(T), N)
     @inbounds for h in 1:horizon
         for i in 1:N
             decomp[i, 1:q, h] = decomp_c[i, :, h]
             if idio_model === :white
                 decomp[i, n_s, h] = idio_var[i]
             else
-                acc = zero(T)
+                # Stationary AR(1) h-step forecast error variance:
+                #   σ²_η * Σ_{k=0}^{h-1} ρ^{2k} = (1 - ρ²) * var(ξ) * (1 - ρ^{2h}) / (1 - ρ²) = var(ξ) * (1 - ρ^{2h})
                 ρ2 = ρ[i]^2
+                innov_var = (one(T) - ρ2) * idio_var[i]
+                acc = zero(T)
                 term = one(T)
                 for _ in 1:h
                     acc += term
                     term *= ρ2
                 end
-                decomp[i, n_s, h] = idio_var[i] * acc
+                decomp[i, n_s, h] = innov_var * acc
             end
             tot = sum(@view decomp[i, :, h])
             tot > 0 && (props[i, :, h] = decomp[i, :, h] ./ tot)
@@ -1021,16 +1110,21 @@ function _project_hd_to_panel(sdfm::StructuralDFM{T}, contrib_f::Array{T,3},
     init = init_f * Lambda'
     X = sdfm.gdfm.X
     p = sdfm.p_var
+    std_flag = _sdfm_is_standardized(sdfm)
     actual = X[(p + 1):(p + T_hd), :]
     F_eff = sdfm.factor_var.Y[(p + 1):(p + T_hd), :]
     fitted = F_eff * Lambda'                 # T × N in the PCA/GDFM factor scale
-    if sdfm.method === :fglr && sdfm.gdfm.standardized && sdfm.units === :raw
+    if sdfm.method === :fglr && std_flag
         σ = max.(vec(std(X; dims=1)), T(1e-10))
         μ = vec(mean(X; dims=1))
-        contrib .*= reshape(σ, 1, N, 1)
-        init .*= σ'
-        init .+= μ'
-        fitted = fitted .* σ' .+ μ'
+        if sdfm.units === :raw
+            contrib .*= reshape(σ, 1, N, 1)
+            init .*= σ'
+            init .+= μ'
+            fitted = fitted .* σ' .+ μ'
+        else
+            actual = (actual .- μ') ./ σ'
+        end
     end
     sn = copy(sdfm.shock_names)
     if include_idiosyncratic
@@ -1099,7 +1193,7 @@ function forecast(sdfm::StructuralDFM{T}, h::Int;
             X_se[hi, j] = std(d)
         end
     end
-    if sdfm.gdfm.standardized && sdfm.units === :raw
+    if _sdfm_is_standardized(sdfm) && sdfm.units === :raw
         X = sdfm.gdfm.X
         μ = vec(mean(X; dims=1))
         σ = max.(vec(std(X; dims=1)), T(1e-10))
@@ -1293,8 +1387,8 @@ function _sdfm_project_irf(sdfm::StructuralDFM{T}, factor_irf::AbstractArray{T,3
     scale = nothing
     if sdfm.method === :fglr && sdfm.units === :raw
         X = sdfm.gdfm.X
-        # PCA loadings are on standardized data when gdfm.standardized; scale to raw
-        if sdfm.gdfm.standardized
+        # PCA loadings are on standardized data when standardized; scale to raw
+        if _sdfm_is_standardized(sdfm)
             scale = max.(vec(std(X; dims=1)), T(1e-10))
             panel_values .*= reshape(scale, 1, N, 1)
         end

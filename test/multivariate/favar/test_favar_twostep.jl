@@ -84,11 +84,29 @@ using MacroEconometricModels
         f_vn = estimate_favar(X20, [1, 2], 2, 1; panel_varnames=pvn)
         @test f_vn.panel_varnames == pvn && f_vn.varnames[3:4] == ["macro_1", "macro_2"]
 
-        # Double-counting removal: slow factors roughly orthogonal to Y_key
-        f_dc = estimate_favar(X, [1, 2], 2, 2)
-        Y_key = X[:, [1, 2]]
-        for j in 1:f_dc.n_factors, k in 1:size(Y_key, 2)
-            @test abs(cor(f_dc.factors[:, j], Y_key[:, k])) < 0.3
+        # MV5-C03: BBE (2005) slow-moving purging preserves endogenous Cov(F_slow, Y_key)
+        # and avoids spurious h=0 monetary policy impact on pure slow-moving series
+        let rng = Xoshiro(2025)
+            T_bbe, N_bbe = 300, 30
+            F_bbe = zeros(T_bbe); Y_mp = zeros(T_bbe)
+            for t in 2:T_bbe
+                F_bbe[t] = 0.7 * F_bbe[t - 1] + randn(rng)
+                Y_mp[t] = 0.8 * F_bbe[t] + 0.5 * Y_mp[t - 1] + 0.5 * randn(rng)
+            end
+            Lam_bbe = ones(N_bbe - 1) .+ 0.2 .* randn(rng, N_bbe - 1)
+            X_bbe = hcat(F_bbe * Lam_bbe' .+ 0.2 .* randn(rng, T_bbe, N_bbe - 1), Y_mp)
+            fav_bbe = estimate_favar(X_bbe, [N_bbe], 1, 2; method=:two_step)
+            pir_bbe = irf(fav_bbe, 6; method=:cholesky, space=:panel)
+            @test mean(abs, fav_bbe.Lambda_y[1:(N_bbe - 1), 1]) < 0.08
+            @test mean(abs, pir_bbe.values[1, 1:(N_bbe - 1), 2]) < 0.08
+            @test abs(cor(fav_bbe.factors[:, 1], F_bbe)) > 0.95
+
+            # Explicit slow_indices imposes exact Lambda_y[slow, :] == 0 and h=0 impact == 0
+            fav_slow = estimate_favar(X_bbe, [N_bbe], 1, 2; method=:two_step,
+                                      slow_indices=1:(N_bbe - 1))
+            pir_slow = irf(fav_slow, 6; method=:cholesky, space=:panel)
+            @test all(==(0.0), fav_slow.Lambda_y[1:(N_bbe - 1), 1])
+            @test maximum(abs, pir_slow.values[1, 1:(N_bbe - 1), 2]) < 1e-10
         end
 
         # Float fallback (Integer matrix)
@@ -166,16 +184,17 @@ using MacroEconometricModels
                 @test panel_irf.values[h, panel_idx, j] == irf_aug.values[h, var_idx, j]
             end
         end
+        σ_X = max.(vec(std(X; dims=1)), 1e-10)
         for i in 1:30
             i in key_set && continue
             for h in 1:10, j in 1:4
-                expected = dot(favar.loadings[i, :], irf_aug.values[h, 1:r, j]) +
-                           dot(favar.Lambda_y[i, :], irf_aug.values[h, (r+1):(r+n_key), j])
+                expected = σ_X[i] * (dot(favar.loadings[i, :], irf_aug.values[h, 1:r, j]) +
+                           dot(favar.Lambda_y[i, :], irf_aug.values[h, (r+1):(r+n_key), j]))
                 @test isapprox(panel_irf.values[h, i, j], expected; atol=1e-10)
             end
         end
 
-        # Direct Y-channel verification (T099 #198)
+        # Direct Y-channel verification (T099 #198) in raw panel units (MV5-C04)
         rng = Random.Xoshiro(909)
         T_f, N_f, r_true = 300, 8, 2
         F = zeros(T_f, r_true)
@@ -194,14 +213,47 @@ using MacroEconometricModels
         ir_ch = irf(f_ch, 8)
         pan_ch = irf(f_ch, ir_ch)
         nonkey = setdiff(1:N_f, f_ch.Y_key_indices)
+        σ_ch = max.(vec(std(X_ch; dims=1)), 1e-10)
         for h in 1:8
             fj = ir_ch.values[h, 1:r_true, r_true+1]
             yj = ir_ch.values[h, (r_true+1):(r_true+1), r_true+1]
-            @test pan_ch.values[h, nonkey, r_true+1] ≈ (f_ch.loadings * fj .+ f_ch.Lambda_y * yj)[nonkey] atol=1e-8
+            @test pan_ch.values[h, nonkey, r_true+1] ≈
+                  σ_ch[nonkey] .* (f_ch.loadings * fj .+ f_ch.Lambda_y * yj)[nonkey] atol=1e-8
         end
         fj0 = ir_ch.values[1, 1:r_true, r_true+1]
         yj0 = ir_ch.values[1, (r_true+1):(r_true+1), r_true+1]
         @test !isapprox((f_ch.loadings * fj0)[1], (f_ch.loadings * fj0 .+ f_ch.Lambda_y * yj0)[1]; atol=1e-6)
+
+        # MV5-C04: Raw-unit panel forecast & IRF equivariance with non-zero (μ_X, σ_X, Ȳ_key)
+        let rng = Xoshiro(7704)
+            d_u = dgp_dynamic_factors(rng; A=[0.6 0.0; 0.0 0.5], N=10, T=200, idio_sd=0.2)
+            X_u = copy(d_u.X)
+            X_u[:, 1] .= 100.0 .+ 10.0 .* X_u[:, 1]
+            X_u[:, 10] .= 5.0 .+ 2.0 .* X_u[:, 10]
+            fav_u = estimate_favar(X_u, [10], 2, 1)
+            fc_u = forecast(fav_u, 6; space=:panel, ci_method=:none)
+            @test abs(mean(fc_u.forecast[:, 1]) - mean(X_u[:, 1])) < 8.0
+            @test abs(mean(fc_u.forecast[:, 10]) - mean(X_u[:, 10])) < 3.0
+
+            # Zero-mean col 1 + mean-5 key col: long-horizon forecast stays near 0 (no +Λ_y Ȳ drift)
+            X_d = copy(d_u.X); X_d[:, 10] .= 5.0 .+ X_d[:, 10]
+            fav_d = estimate_favar(X_d, [10], 2, 1)
+            fc_d = forecast(fav_d, 20; space=:panel, ci_method=:none)
+            @test abs(fc_d.forecast[20, 1]) < 0.5
+
+            # Exact 100× scale equivariance on panel IRF
+            X_100 = 100.0 .* d_u.X
+            fav_1 = estimate_favar(d_u.X, [10], 2, 1)
+            fav_100 = estimate_favar(X_100, [10], 2, 1)
+            pir_1 = irf(fav_1, 6; space=:panel)
+            pir_100 = irf(fav_100, 6; space=:panel)
+            @test abs.(pir_100.values[:, :, 3]) ≈ 100.0 .* abs.(pir_1.values[:, :, 3]) rtol=1e-6
+
+            # MED-02: non-draw CI fallback stays non-degenerate under opposite-sign loadings
+            ir_th = irf(fav_1, 5; ci_method=:theoretical, space=:panel)
+            @test all(ir_th.ci_lower .<= ir_th.ci_upper)
+            @test any(ir_th.ci_upper .> ir_th.ci_lower)
+        end
 
         # Panel IRF & forecast with bootstrap CI + non-inverted CI check (#524)
         irf_ci = irf(favar, 10; ci_method=:bootstrap, n_boot=20)

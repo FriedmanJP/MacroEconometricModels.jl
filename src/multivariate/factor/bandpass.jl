@@ -454,7 +454,7 @@ function bandpass_gdfm(
     ΓX0 = _gamma_from_spectrum(gdfm.spectral_density_X, gdfm.frequencies, 0)
     Γξ0 = ΓX0 - Γχ0
 
-    Z_use = (r == gdfm.r && size(gdfm.Z, 2) == r) ? gdfm.Z : _onesided_Z(Γχ0, Γξ0, r)
+    Z_use = (r == gdfm.r && size(gdfm.Z, 1) == N && size(gdfm.Z, 2) == r) ? gdfm.Z : _onesided_Z(Γχ0, Γξ0, r)
     Gz = Z_use' * ΓX0 * Z_use
     Gz_sym = Matrix{T}((Gz + Gz') / T(2))
     W_band = Γχ_band * Z_use * robust_inv(Gz_sym; silent=true)

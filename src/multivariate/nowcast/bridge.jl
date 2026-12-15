@@ -49,6 +49,8 @@ function estimate_nowcast_bridge(Y::AbstractMatrix, nM::Int, nQ::Int;
     N == nM + nQ || throw(ArgumentError("nM ($nM) + nQ ($nQ) must equal N ($N)"))
     nQ >= 1 || throw(ArgumentError("nQ must be >= 1"))
     lagM >= 0 || throw(ArgumentError("lagM must be >= 0"))
+    lagQ >= 0 || throw(ArgumentError("lagQ must be >= 0"))
+    lagY >= 0 || throw(ArgumentError("lagY must be >= 0"))
 
     Tf = eltype(Y) <: AbstractFloat ? eltype(Y) : Float64
     Ymat = Matrix{Tf}(Y)
@@ -62,12 +64,21 @@ function estimate_nowcast_bridge(Y::AbstractMatrix, nM::Int, nQ::Int;
     n_quarters = cld(T_obs, 3)
     Xm_q = _bridge_m2q(X_sm[:, 1:nM], n_quarters)  # n_quarters × nM
 
-    # Quarterly variables (sampled at the quarter-end month, or the last available for a
-    # partial final quarter).
-    Xq = zeros(Tf, n_quarters, nQ)
+    # Quarterly variables: extract observed value within each quarter (typically the
+    # quarter-end month 3q), preserving NaN whenever a quarter has not yet been released.
+    Xq = fill(Tf(NaN), n_quarters, nQ)
     for q in 1:n_quarters
-        t_end = min(q * 3, T_obs)
-        Xq[q, :] = X_sm[t_end, (nM + 1):N]
+        t_s = (q - 1) * 3 + 1
+        t_e = min(q * 3, T_obs)
+        for j in 1:nQ
+            col_idx = nM + j
+            for t in t_e:-1:t_s
+                if !isnan(X_sm[t, col_idx])
+                    Xq[q, j] = X_sm[t, col_idx]
+                    break
+                end
+            end
+        end
     end
 
     # Target variable: last quarterly variable
@@ -115,13 +126,19 @@ function estimate_nowcast_bridge(Y::AbstractMatrix, nM::Int, nQ::Int;
         end
         coefficients[eq] = b
 
-        # In-sample and out-of-sample predictions
+        # In-sample and out-of-sample predictions (allow NaN target for unreleased quarters,
+        # falling back iteratively to prior predictions when multi-quarter trailing targets are NaN)
+        y_pred_hist = copy(Y_target)
         for q in t_start:n_quarters
             X_q_pred, _, _ = _bridge_build_equation(
                 Xm_q, Xq, Y_target, m1, m2, nQ, lagM, lagQ, lagY,
-                q, q)
-            if !isempty(X_q_pred) && size(X_q_pred, 2) == length(b)
-                Y_individual[q, eq] = dot(X_q_pred[1, :], b)
+                q, q; require_target=false, Y_target_pred=y_pred_hist)
+            if !isempty(X_q_pred) && size(X_q_pred, 2) == length(b) && all(isfinite, X_q_pred)
+                pred_q = dot(X_q_pred[1, :], b)
+                Y_individual[q, eq] = pred_q
+                if isnan(y_pred_hist[q])
+                    y_pred_hist[q] = pred_q
+                end
             end
         end
     end
@@ -142,14 +159,14 @@ end
 # Helpers
 # =============================================================================
 
-"""Fill missing monthly values via forward-fill and linear interpolation."""
+"""Fill missing monthly values (columns `1:nM` only) via linear interpolation and forward/backward fill."""
 function _bridge_fill_monthly(Y::Matrix{T}, nM::Int) where {T<:AbstractFloat}
     X = copy(Y)
     N = size(Y, 2)
     T_obs = size(Y, 1)
 
-    for j in 1:N
-        # Linear interpolation for interior gaps
+    for j in 1:min(nM, N)
+        # Linear interpolation for interior gaps; never touch quarterly columns (nM+1):N
         for i in 1:T_obs
             if isnan(X[i, j])
                 lo = i - 1
@@ -189,7 +206,7 @@ function _bridge_m2q(Xm::Matrix{T}, n_quarters::Int) where {T<:AbstractFloat}
     return Xq
 end
 
-"""Generate bridge equation combinations: all pairs of monthly indicators."""
+"""Generate bridge equation combinations: all `binomial(nM, 2)` pairs plus `nM` univariate equations (`nM*(nM+1)÷2` total)."""
 function _bridge_combinations(nM::Int, nQ_other::Int)
     combos = Matrix{Int}(undef, 0, 2)
     # All pairs of monthly indicators
@@ -209,14 +226,21 @@ end
 function _bridge_build_equation(Xm_q::Matrix{T}, Xq::Matrix{T}, Y_target::Vector{T},
                                  m1::Int, m2::Int, nQ::Int,
                                  lagM::Int, lagQ::Int, lagY::Int,
-                                 t_start::Int, t_end::Int) where {T<:AbstractFloat}
+                                 t_start::Int, t_end::Int;
+                                 require_target::Bool=true,
+                                 Y_target_pred::Union{Nothing,AbstractVector{T}}=nothing) where {T<:AbstractFloat}
     n_quarters = length(Y_target)
-    valid = collect(t_start:t_end)
+    t_start > t_end && return Matrix{T}(undef, 0, 0), T[], Int[]
+    valid = collect(t_start:min(t_end, n_quarters))
 
-    # Filter out quarters with NaN target
-    valid = filter(t -> t <= n_quarters && !isnan(Y_target[t]), valid)
+    # Filter out quarters with NaN target during OLS estimation only; out-of-sample
+    # nowcast quarters have NaN target by construction.
+    if require_target
+        valid = filter(t -> !isnan(Y_target[t]), valid)
+    end
     isempty(valid) && return Matrix{T}(undef, 0, 0), T[], Int[]
 
+    y_src = Y_target_pred === nothing ? Y_target : Y_target_pred
     n_obs = length(valid)
     regressors = ones(T, n_obs, 1)  # intercept
 
@@ -226,7 +250,7 @@ function _bridge_build_equation(Xm_q::Matrix{T}, Xq::Matrix{T}, Y_target::Vector
     for lag in 0:lagM
         for m in unique((m1, m2))
             if m <= nM_cols
-                col = zeros(T, n_obs)
+                col = fill(T(NaN), n_obs)
                 for (i, t) in enumerate(valid)
                     t_lag = t - lag
                     if 1 <= t_lag <= size(Xm_q, 1)
@@ -242,11 +266,17 @@ function _bridge_build_equation(Xm_q::Matrix{T}, Xq::Matrix{T}, Y_target::Vector
     nQ_other = nQ - 1
     for lag in 1:lagQ
         for q in 1:nQ_other
-            col = zeros(T, n_obs)
+            col = fill(T(NaN), n_obs)
             for (i, t) in enumerate(valid)
                 t_lag = t - lag
                 if 1 <= t_lag <= size(Xq, 1)
-                    col[i] = Xq[t_lag, q]
+                    v = Xq[t_lag, q]
+                    if isnan(v) && !require_target
+                        # Out-of-sample fallback to most recent observed quarter for regressor q
+                        s = findlast(idx -> !isnan(Xq[idx, q]), 1:t_lag)
+                        v = s === nothing ? zero(T) : Xq[s, q]
+                    end
+                    col[i] = v
                 end
             end
             regressors = hcat(regressors, col)
@@ -255,14 +285,29 @@ function _bridge_build_equation(Xm_q::Matrix{T}, Xq::Matrix{T}, Y_target::Vector
 
     # Autoregressive lags
     for lag in 1:lagY
-        col = zeros(T, n_obs)
+        col = fill(T(NaN), n_obs)
         for (i, t) in enumerate(valid)
             t_lag = t - lag
-            if 1 <= t_lag <= n_quarters && !isnan(Y_target[t_lag])
-                col[i] = Y_target[t_lag]
+            if 1 <= t_lag <= n_quarters
+                v = y_src[t_lag]
+                if isnan(v) && !require_target
+                    s = findlast(idx -> !isnan(y_src[idx]), 1:t_lag)
+                    v = s === nothing ? zero(T) : y_src[s]
+                end
+                col[i] = v
             end
         end
         regressors = hcat(regressors, col)
+    end
+
+    # During estimation, drop rows with any missing lagged regressor rather than substituting 0
+    if require_target
+        keep = [all(isfinite, @view(regressors[i, :])) for i in 1:n_obs]
+        if !all(keep)
+            regressors = regressors[keep, :]
+            valid = valid[keep]
+            isempty(valid) && return Matrix{T}(undef, 0, 0), T[], Int[]
+        end
     end
 
     y = T[Y_target[t] for t in valid]
