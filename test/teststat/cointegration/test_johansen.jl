@@ -193,9 +193,9 @@ end
             end
         end
 
-        # Case 3 (:constant) m=6 row matches Osterwald-Lenum Table 1 ([89.48, 94.15, 103.18])
-        @test MEM.JOHANSEN_TRACE_CV_CONST[6][1] < MEM.JOHANSEN_TRACE_CV_CONST[6][2] < MEM.JOHANSEN_TRACE_CV_CONST[6][3]
-        @test MEM.JOHANSEN_TRACE_CV_CONST[6][2] ≈ 94.15 atol=0.5
+        # Case 3 (:unrestricted_constant) m=6 row matches Osterwald-Lenum Table 1 ([89.48, 94.15, 103.18])
+        @test MEM._JOHANSEN_TRACE_CV_CASE3[6][1] < MEM._JOHANSEN_TRACE_CV_CASE3[6][2] < MEM._JOHANSEN_TRACE_CV_CASE3[6][3]
+        @test MEM._JOHANSEN_TRACE_CV_CASE3[6][2] ≈ 94.15 atol=0.5
 
         # Rank selection on :none uses Case 1 CVs consistent with Doornik p-values
         rng = Random.Xoshiro(70007)
