@@ -86,6 +86,18 @@ const _MEM_BL = MacroEconometricModels
 
         # Genuine collinearity still warns even after equilibration
         @test_logs (:warn, r"near-singular") _MEM_BL.robust_inv(B)
+
+        # (6) Rank-deficient projected Gram matrix with O(eps * amax) null-row round-off noise
+        # must NOT scale up noise rows in equilibration; must fall back cleanly to pinv
+        let rng = Xoshiro(50021)
+            W_p = hcat(ones(200), randn(rng, 200))
+            Z_p = hcat(W_p, randn(rng, 200, 2))
+            Zt_p = Z_p - W_p * ((W_p' * W_p) \ (W_p' * Z_p))
+            G_p = Zt_p' * Zt_p
+            Gi_p = _MEM_BL.robust_inv(G_p; silent=true)
+            @test Gi_p ≈ pinv(G_p; rtol=eps(Float64)^(3/4)) atol = 1e-12
+            @test maximum(abs, Gi_p[1:2, :]) < 1e-12
+        end
     end
 
     # ==========================================================================

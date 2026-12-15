@@ -768,9 +768,17 @@ function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T};
             new_shock_path[1:size(shock_path, 1), :] .= shock_path
             shock_path = new_shock_path
             linear_path = _simulate_linear(P, Q, init, shock_path, nperiods)
-            pw_path, regime_history, converged, iterations =
+            ext_res = try
                 _guess_verify_one(ref_regime, alt_regime, d_ref, d_alt, P, Q,
                                   spec, constraint, shock_path, nperiods; maxiter=max_iter)
+            catch e
+                e isa ConvergenceError ? nothing : rethrow(e)
+            end
+            if ext_res === nothing
+                converged = false
+                break
+            end
+            pw_path, regime_history, converged, iterations = ext_res
             if !converged
                 break
             end
@@ -874,9 +882,17 @@ function occbin_solve(spec::_CompiledSpec{T}, constraint::OccBinConstraint{T},
             new_shock_path[1:size(shock_path, 1), :] .= shock_path
             shock_path = new_shock_path
             linear_path = _simulate_linear(P, Q, init, shock_path, nperiods)
-            pw_path, regime_history, converged, iterations =
+            ext_res = try
                 _guess_verify_one(ref_regime, alt_regime, d_ref, d_alt, P, Q,
                                   spec, constraint, shock_path, nperiods; maxiter=max_iter)
+            catch e
+                e isa ConvergenceError ? nothing : rethrow(e)
+            end
+            if ext_res === nothing
+                converged = false
+                break
+            end
+            pw_path, regime_history, converged, iterations = ext_res
             if !converged
                 break
             end
@@ -1242,11 +1258,19 @@ function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBi
             new_shock_path[1:size(shock_path, 1), :] .= shock_path
             shock_path = new_shock_path
             linear_path = _simulate_linear(P, Q, init, shock_path, nperiods)
-            pw_path, regime_history, converged, iterations =
+            ext_res = try
                 _guess_verify_two(ref_regime, alt1_regime, alt2_regime, alt12_regime,
                                   d_ref, d_alt1, d_alt2, d_alt12,
                                   P, Q, spec, c1, c2, shock_path, nperiods;
                                   maxiter=max_iter, curb_retrench=curb_retrench)
+            catch e
+                e isa ConvergenceError ? nothing : rethrow(e)
+            end
+            if ext_res === nothing
+                converged = false
+                break
+            end
+            pw_path, regime_history, converged, iterations = ext_res
             if !converged
                 break
             end
@@ -1359,11 +1383,19 @@ function occbin_solve(spec::_CompiledSpec{T}, c1::OccBinConstraint{T}, c2::OccBi
             new_shock_path[1:size(shock_path, 1), :] .= shock_path
             shock_path = new_shock_path
             linear_path = _simulate_linear(P, Q, init, shock_path, nperiods)
-            pw_path, regime_history, converged, iterations =
+            ext_res = try
                 _guess_verify_two(ref_regime, alt1_regime, alt2_regime, alt12_regime,
                                   d_ref, d_alt1, d_alt2, d_alt12,
                                   P, Q, spec, c1, c2, shock_path, nperiods;
                                   maxiter=max_iter, curb_retrench=curb_retrench)
+            catch e
+                e isa ConvergenceError ? nothing : rethrow(e)
+            end
+            if ext_res === nothing
+                converged = false
+                break
+            end
+            pw_path, regime_history, converged, iterations = ext_res
             if !converged
                 break
             end

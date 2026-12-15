@@ -123,6 +123,15 @@ end
 function _equilibrate_inv(A::AbstractMatrix{T}, rt::T) where {T<:AbstractFloat}
     n = size(A, 1)
     (n > 0 && size(A, 2) == n) || return (nothing, T(Inf))
+    amax = zero(T)
+    @inbounds for j in 1:n, i in 1:n
+        v = abs(A[i, j])
+        v > amax && (amax = v)
+    end
+    (amax > zero(T) && isfinite(amax)) || return (nothing, T(Inf))
+    # Never scale up rows/columns that are floating-point round-off noise (e.g. projected
+    # rank-deficient Gram matrices Zt'Zt where null columns have O(eps * amax) entries).
+    noise_floor = T(100) * eps(T) * amax
     if A isa Symmetric || A isa Hermitian
         d = Vector{T}(undef, n)
         @inbounds for i in 1:n
@@ -131,7 +140,7 @@ function _equilibrate_inv(A::AbstractMatrix{T}, rt::T) where {T<:AbstractFloat}
                 v = abs(A[j, i])
                 v > cmax && (cmax = v)
             end
-            (cmax > zero(T) && isfinite(cmax)) || return (nothing, T(Inf))
+            (cmax > noise_floor && isfinite(cmax)) || return (nothing, T(Inf))
             d[i] = one(T) / sqrt(cmax)
         end
         A_eq = Matrix{T}(undef, n, n)
@@ -164,20 +173,21 @@ function _equilibrate_inv(A::AbstractMatrix{T}, rt::T) where {T<:AbstractFloat}
                 v = abs(A[i, j])
                 v > rmax && (rmax = v)
             end
-            (rmax > zero(T) && isfinite(rmax)) || return (nothing, T(Inf))
+            (rmax > noise_floor && isfinite(rmax)) || return (nothing, T(Inf))
             dr[i] = one(T) / rmax
         end
         A_r = Matrix{T}(undef, n, n)
         @inbounds for j in 1:n, i in 1:n
             A_r[i, j] = dr[i] * A[i, j]
         end
+        col_floor = T(100) * eps(T)
         @inbounds for j in 1:n
             cmax = zero(T)
             for i in 1:n
                 v = abs(A_r[i, j])
                 v > cmax && (cmax = v)
             end
-            (cmax > zero(T) && isfinite(cmax)) || return (nothing, T(Inf))
+            (cmax > col_floor && isfinite(cmax)) || return (nothing, T(Inf))
             dc[j] = one(T) / cmax
         end
         A_eq = Matrix{T}(undef, n, n)
