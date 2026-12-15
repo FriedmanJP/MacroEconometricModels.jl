@@ -28,26 +28,26 @@ report(lp_dem)</code></pre><pre class="documenter-example-output"><code class="n
 
                                Dynamic Treatment Effects
 
-                   Coef.   Std.Err.         z    P&gt;|z|   90% CI Low   90% CI High
+                 Coef.   Std.Err.         z     P&gt;|z|   90% CI Low   90% CI High
 
-  h=-4            2.4389     1.3212    1.8460   0.0649       0.2658        4.6121   *
-  h=-3            1.7152     0.6704    2.5585   0.0105       0.6125        2.8179   **
-  h=-2         -3.49e-12    4.2e-13         —        —            —             —
-  h=-1 (ref)           —          —         —        —            —             —
-  h=0            -0.3190     0.6908   -0.4618   0.6442      -1.4552        0.8172
-  h=1             0.8602     1.2048    0.7140   0.4752      -1.1215        2.8419
-  h=2             1.4187     1.7230    0.8234   0.4103      -1.4154        4.2528
-  h=3             1.5708     2.1026    0.7471   0.4550      -1.8878        5.0293
-  h=4             1.4821     2.3994    0.6177   0.5368      -2.4646        5.4288
-  h=5             0.9357     2.6416    0.3542   0.7232      -3.4093        5.2807
-  h=6             1.3724     2.9433    0.4663   0.6410      -3.4688        6.2137
+  h=-4          6.0121     1.6684    3.6036    0.0003       3.2679        8.7563   ***
+  h=-3          4.8870     1.2347    3.9579   &lt;0.0001       2.8560        6.9180   ***
+  h=-2          2.3218     0.8521    2.7249    0.0064       0.9203        3.7233   ***
+  h=-1 (ref)         —          —         —         —            —             —
+  h=0          -0.3190     0.6961   -0.4583    0.6467      -1.4640        0.8259
+  h=1           0.8602     1.2142    0.7085    0.4786      -1.1369        2.8574
+  h=2           1.4187     1.7366    0.8170    0.4140      -1.4377        4.2752
+  h=3           1.5708     2.1195    0.7411    0.4586      -1.9155        5.0571
+  h=4           1.4821     2.4190    0.6127    0.5401      -2.4969        5.4611
+  h=5           0.9357     2.6636    0.3513    0.7254      -3.4455        5.3169
+  h=6           1.3724     2.9683    0.4624    0.6438      -3.5099        6.2548
 
 
                                  Pooled Estimates
 
                  Coef.   Std.Err.        z    P&gt;|z|   90% CI Low   90% CI High
 
-  Post-pooled   1.0421     1.9510   0.5342   0.5932      -2.1669        4.2512
+  Post-pooled   1.0084     1.9618   0.5140   0.6072      -2.2185        4.2353
 
 Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Estimate the companion event-study local projection with four lagged outcome controls via <a href="../../api/regression/#MacroEconometricModels.estimate_did_event_study-Union{Tuple{T}, Tuple{PanelData{T}, Union{String, Symbol}, Union{String, Symbol}}} where T&lt;:AbstractFloat"><code>estimate_did_event_study</code></a> and inspect the joint pre-trend diagnostic:</p><pre><code class="language-julia hljs">es_dem = estimate_did_event_study(ddcg, :y, :dem;
                                   leads=4, horizon=6, lags=4)
@@ -62,19 +62,19 @@ report(test_pretrend(es_dem))</code></pre><pre class="documenter-example-output"
 
                               Dynamic Treatment Effects
 
-                   Coef.   Std.Err.        z    P&gt;|z|   90% CI Low   90% CI High
+                Coef.   Std.Err.        z     P&gt;|z|   90% CI Low   90% CI High
 
-  h=-4          1.76e-12   2.76e-13        —        —            —             —
-  h=-3         -1.11e-12   1.65e-13        —        —            —             —
-  h=-2         -9.01e-13    2.8e-13        —        —            —             —
-  h=-1 (ref)           —          —        —        —            —             —
-  h=0             0.3604     0.6454   0.5584   0.5766      -0.7012        1.4219
-  h=1             1.9528     1.0473   1.8647   0.0622       0.2302        3.6754   *
-  h=2             2.7074     1.4635   1.8499   0.0643       0.3002        5.1146   *
-  h=3             3.3174     1.7632   1.8815   0.0599       0.4172        6.2175   *
-  h=4             3.3941     2.0198   1.6804   0.0929       0.0717        6.7164   *
-  h=5             3.1584     2.2211   1.4220   0.1550      -0.4951        6.8118
-  h=6             3.4323     2.5212   1.3614   0.1734      -0.7146        7.5793
+  h=-4         6.4146     1.6834   3.8104    0.0001       3.6455        9.1836   ***
+  h=-3         5.1198     1.2425   4.1205   &lt;0.0001       3.0760        7.1636   ***
+  h=-2         2.3907     0.8517   2.8068    0.0050       0.9897        3.7917   ***
+  h=-1 (ref)        —          —        —         —            —             —
+  h=0          0.3604     0.6505   0.5540    0.5796      -0.7095        1.4303
+  h=1          1.9529     1.1098   1.7596    0.0785       0.1274        3.7784   *
+  h=2          2.6296     1.6042   1.6392    0.1012      -0.0091        5.2682
+  h=3          2.9340     1.9729   1.4872    0.1370      -0.3111        6.1791
+  h=4          2.6030     2.2543   1.1547    0.2482      -1.1049        6.3110
+  h=5          1.8632     2.5033   0.7443    0.4567      -2.2544        5.9808
+  h=6          1.9612     2.8918   0.6782    0.4976      -2.7953        6.7178
 
 Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10
                                    Pre-Trend Test
@@ -86,7 +86,7 @@ Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10
 
                           Results
 
-  Wald χ² statistic                           96.6085 ***
+  Wald χ² statistic                           39.3758 ***
   Distribution                                      χ²(3)
   P-value                                         &lt;0.0001
   Degrees of freedom                                    3
@@ -109,25 +109,25 @@ report(lp_rw)</code></pre><pre class="documenter-example-output"><code class="no
 
                                Dynamic Treatment Effects
 
-                  Coef.   Std.Err.         z    P&gt;|z|   90% CI Low   90% CI High
+                 Coef.   Std.Err.         z     P&gt;|z|   90% CI Low   90% CI High
 
-  h=-3           1.9215     0.6345    3.0282   0.0025       0.8778        2.9652   ***
-  h=-2         7.86e-12   8.57e-13         —        —            —             —
-  h=-1 (ref)          —          —         —        —            —             —
-  h=0           -0.1672     0.4767   -0.3507   0.7258      -0.9514        0.6170
-  h=1            1.0414     0.7491    1.3903   0.1645      -0.1907        2.2734
-  h=2            1.1433     1.0891    1.0498   0.2938      -0.6481        2.9347
-  h=3            1.5603     1.4074    1.1086   0.2676      -0.7547        3.8753
-  h=4            1.8106     1.6823    1.0762   0.2818      -0.9566        4.5777
-  h=5            1.5406     2.0570    0.7489   0.4539      -1.8429        4.9240
+  h=-3          5.9685     1.4240    4.1914   &lt;0.0001       3.6263        8.3108   ***
+  h=-2          3.0646     0.9123    3.3590    0.0008       1.5639        4.5653   ***
+  h=-1 (ref)         —          —         —         —            —             —
+  h=0          -0.6867     0.7670   -0.8953    0.3706      -1.9483        0.5749
+  h=1           0.0644     1.3021    0.0494    0.9606      -2.0774        2.2061
+  h=2           0.6896     1.8151    0.3799    0.7040      -2.2961        3.6752
+  h=3           0.9271     2.1529    0.4306    0.6667      -2.6141        4.4683
+  h=4           0.5853     2.4122    0.2426    0.8083      -3.3825        4.5531
+  h=5          -0.0429     2.6388   -0.0163    0.9870      -4.3833        4.2974
 
 
-                                 Pooled Estimates
+                                   Pooled Estimates
 
-                 Coef.   Std.Err.        z    P&gt;|z|   90% CI Low   90% CI High
+                 Coef.   Std.Err.        z     P&gt;|z|   90% CI Low   90% CI High
 
-  Pre-pooled       NaN          —        —        —            —             —
-  Post-pooled   1.1712     1.1783   0.9940   0.3202      -0.7669        3.1092
+  Pre-pooled    4.5111     1.1332   3.9809   &lt;0.0001       2.6472        6.3749   ***
+  Post-pooled   0.2256     1.7700   0.1275    0.8986      -2.6858        3.1371
 
 Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Calling <code>plot_result</code> on an <code>EventStudyLP</code> or <code>LPDiDResult</code> draws the dynamic pre- and post-treatment impulse path with horizon-by-horizon confidence bands:</p><p><img src="../../assets/plots/eslp_event_study.svg" alt="Event-study local projection impulse path across pre- and post-treatment horizons"/> <img src="../../assets/plots/eslp_event_study_dark.svg" alt="Event-study local projection impulse path across pre- and post-treatment horizons (dark)"/></p><h3 id="Non-Absorbing-Transitions"><a class="docs-heading-anchor" href="#Non-Absorbing-Transitions">Non-Absorbing Transitions</a><a id="Non-Absorbing-Transitions-1"></a><a class="docs-heading-anchor-permalink" href="#Non-Absorbing-Transitions" title="Permalink"></a></h3><p>In long macroeconomic panels where countries can transition into and out of democracy, <code>treatment_type=:non_absorbing</code> with <code>stabilization_window=L</code> restricts clean controls and treated switchers to units whose treatment status remained stable for at least <span>$L$</span> pre-event periods. Setting <code>pre_mean_diff=3</code> averages <span>$Y_{i,t-3}, Y_{i,t-2}, Y_{i,t-1}$</span> as the pre-treatment baseline to reduce transitory noise at <span>$t - 1$</span>:</p><pre><code class="language-julia hljs">lp_na = estimate_did_lp(ddcg, :y, :dem;
                         leads=3, horizon=5,
@@ -149,22 +149,22 @@ report(lp_na)</code></pre><pre class="documenter-example-output"><code class="no
 
                  Coef.   Std.Err.         z     P&gt;|z|   90% CI Low   90% CI High
 
-  h=-3          4.0428     0.6899    5.8597   &lt;0.0001       2.9080        5.1777   ***
-  h=-2         -0.0920     0.3588   -0.2564    0.7976      -0.6822        0.4982
+  h=-3          4.0267     0.7019    5.7367   &lt;0.0001       2.8721        5.1812   ***
+  h=-2         -0.1042     0.3649   -0.2855    0.7753      -0.7043        0.4960
   h=-1 (ref)         —          —         —         —            —             —
-  h=0          -6.2191     1.0924   -5.6928   &lt;0.0001      -8.0160       -4.4222   ***
-  h=1          -7.1474     1.5687   -4.5563   &lt;0.0001      -9.7276       -4.5671   ***
-  h=2          -7.7039     2.0170   -3.8195    0.0001     -11.0215       -4.3862   ***
-  h=3          -8.3478     2.3556   -3.5437    0.0004     -12.2225       -4.4731   ***
-  h=4          -8.7678     2.6327   -3.3304    0.0009     -13.0981       -4.4374   ***
-  h=5          -7.5584     2.8984   -2.6078    0.0091     -12.3259       -2.7909   ***
+  h=0          -6.2284     1.1091   -5.6156   &lt;0.0001      -8.0527       -4.4041   ***
+  h=1          -7.1380     1.5943   -4.4773   &lt;0.0001      -9.7603       -4.5156   ***
+  h=2          -7.7442     2.0513   -3.7754    0.0002     -11.1183       -4.3702   ***
+  h=3          -8.3902     2.4009   -3.4946    0.0005     -12.3393       -4.4411   ***
+  h=4          -8.7812     2.6851   -3.2703    0.0011     -13.1979       -4.3646   ***
+  h=5          -7.6645     2.9584   -2.5908    0.0096     -12.5306       -2.7985   ***
 
 
                                     Pooled Estimates
 
                   Coef.   Std.Err.         z    P&gt;|z|   90% CI Low   90% CI High
 
-  Post-pooled   -7.2856     2.3489   -3.1017   0.0019     -11.1491       -3.4220   ***
+  Post-pooled   -7.8319     2.4611   -3.1823   0.0015     -11.8801       -3.7838   ***
 
 Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><h3 id="Lagged-Outcome-Controls"><a class="docs-heading-anchor" href="#Lagged-Outcome-Controls">Lagged Outcome Controls</a><a id="Lagged-Outcome-Controls-1"></a><a class="docs-heading-anchor-permalink" href="#Lagged-Outcome-Controls" title="Permalink"></a></h3><p>Comparing specifications with outcome-level lags (<code>y_lags</code>) versus first-difference lags (<code>dy_lags</code>) diagnoses whether pre-treatment dips (Ashenfelter-style dynamics prior to regime transitions; (<a href="../../bibliography/#acemoglu_naidu_restrepo_robinson2019" id="acemoglu_naidu_restrepo_robinson2019-cite-6">Acemoglu et al. 2019</a>)) drive the estimated long-run effect of democratization on GDP per capita:</p><pre><code class="language-julia hljs">lp_dyn = estimate_did_lp(ddcg, :y, :dem;
                          leads=4, horizon=6,
@@ -184,27 +184,27 @@ report(lp_dyn)</code></pre><pre class="documenter-example-output"><code class="n
 
                               Dynamic Treatment Effects
 
-                   Coef.   Std.Err.        z    P&gt;|z|   90% CI Low   90% CI High
+                Coef.   Std.Err.        z    P&gt;|z|   90% CI Low   90% CI High
 
-  h=-4            0.1352     0.6955   0.1944   0.8458      -1.0088        1.2793
-  h=-3         -1.11e-14   1.56e-15        —        —            —             —
-  h=-2          7.35e-15    9.9e-16        —        —            —             —
-  h=-1 (ref)           —          —        —        —            —             —
-  h=0             0.3162     0.6454   0.4899   0.6242      -0.7455        1.3778
-  h=1             2.0921     1.1051   1.8931   0.0583       0.2743        3.9098   *
-  h=2             2.9731     1.5863   1.8743   0.0609       0.3639        5.5823   *
-  h=3             3.4673     1.9497   1.7784   0.0753       0.2604        6.6742   *
-  h=4             3.2150     2.2366   1.4374   0.1506      -0.4639        6.8939
-  h=5             2.6462     2.4724   1.0703   0.2845      -1.4205        6.7130
-  h=6             2.7784     2.8573   0.9724   0.3309      -1.9214        7.4781
+  h=-4         3.0896     1.9499   1.5845   0.1131      -0.1177        6.2969
+  h=-3         2.7382     1.5425   1.7751   0.0759       0.2010        5.2755   *
+  h=-2         0.9344     1.0055   0.9293   0.3527      -0.7195        2.5882
+  h=-1 (ref)        —          —        —        —            —             —
+  h=0          1.2875     0.7798   1.6509   0.0988       0.0047        2.5702   *
+  h=1          4.2507     1.5109   2.8133   0.0049       1.7654        6.7360   ***
+  h=2          6.2998     2.3073   2.7304   0.0063       2.5047       10.0950   ***
+  h=3          7.0909     2.7429   2.5852   0.0097       2.5792       11.6026   ***
+  h=4          6.7797     3.0187   2.2459   0.0247       1.8144       11.7449   **
+  h=5          6.0078     3.2888   1.8267   0.0677       0.5981       11.4174   *
+  h=6          6.8966     3.8658   1.7840   0.0744       0.5379       13.2553   *
 
 
-                                 Pooled Estimates
+                                  Pooled Estimates
 
                  Coef.   Std.Err.        z    P&gt;|z|   90% CI Low   90% CI High
 
-  Post-pooled   2.5201     1.7822   1.4140   0.1574      -0.4114        5.4516
+  Post-pooled   4.7410     2.3238   2.0402   0.0413       0.9187        8.5632   **
 
 Significance: *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Controlling for pre-transition GDP levels and growth dynamics attenuates pre-event leads toward zero while preserving the gradual positive growth trajectory following democratization.</p><h2 id="Options"><a class="docs-heading-anchor" href="#Options">Options</a><a id="Options-1"></a><a class="docs-heading-anchor-permalink" href="#Options" title="Permalink"></a></h2><h3 id="estimate_did_event_study-Keywords"><a class="docs-heading-anchor" href="#estimate_did_event_study-Keywords"><code>estimate_did_event_study</code> Keywords</a><a id="estimate_did_event_study-Keywords-1"></a><a class="docs-heading-anchor-permalink" href="#estimate_did_event_study-Keywords" title="Permalink"></a></h3><table><tr><th style="text-align: left">Keyword</th><th style="text-align: left">Type</th><th style="text-align: left">Default</th><th style="text-align: left">Description</th></tr><tr><td style="text-align: left"><code>horizon</code></td><td style="text-align: left"><code>Int</code></td><td style="text-align: left"><code>5</code></td><td style="text-align: left">Maximum post-treatment impulse horizon <span>$H \ge 0$</span>.</td></tr><tr><td style="text-align: left"><code>leads</code></td><td style="text-align: left"><code>Int</code></td><td style="text-align: left"><code>3</code></td><td style="text-align: left">Number of pre-treatment leads included before <span>$h = 0$</span>.</td></tr><tr><td style="text-align: left"><code>lags</code></td><td style="text-align: left"><code>Int</code></td><td style="text-align: left"><code>4</code></td><td style="text-align: left">Number of lagged outcome controls <span>$Y_{i,t-1}, \dots, Y_{i,t-\ell}$</span>.</td></tr><tr><td style="text-align: left"><code>covariates</code></td><td style="text-align: left"><code>AbstractVector</code></td><td style="text-align: left"><code>String[]</code></td><td style="text-align: left">Additional covariate column names in <code>pd</code>.</td></tr><tr><td style="text-align: left"><code>cluster</code></td><td style="text-align: left"><code>Symbol</code></td><td style="text-align: left"><code>:unit</code></td><td style="text-align: left">Standard-error clustering level: <code>:unit</code>, <code>:time</code>, or <code>:twoway</code> ((<a href="../../bibliography/#cameron_gelbach_miller2011" id="cameron_gelbach_miller2011-cite-5">Cameron, Gelbach, and Miller 2011</a>)).</td></tr><tr><td style="text-align: left"><code>conf_level</code></td><td style="text-align: left"><code>Real</code></td><td style="text-align: left"><code>0.90</code></td><td style="text-align: left">Confidence interval coverage probability (<code>DEFAULT_CI_MICRO</code>).</td></tr></table><h3 id="estimate_did_lp-Keywords"><a class="docs-heading-anchor" href="#estimate_did_lp-Keywords"><code>estimate_did_lp</code> Keywords</a><a id="estimate_did_lp-Keywords-1"></a><a class="docs-heading-anchor-permalink" href="#estimate_did_lp-Keywords" title="Permalink"></a></h3><table><tr><th style="text-align: left">Keyword</th><th style="text-align: left">Type</th><th style="text-align: left">Default</th><th style="text-align: left">Description</th></tr><tr><td style="text-align: left"><code>horizon</code></td><td style="text-align: left"><code>Int</code></td><td style="text-align: left"><code>5</code></td><td style="text-align: left">Maximum post-treatment horizon <span>$H \ge 0$</span>.</td></tr><tr><td style="text-align: left"><code>leads</code></td><td style="text-align: left"><code>Int</code></td><td style="text-align: left"><code>3</code></td><td style="text-align: left">Number of pre-treatment leads included for pre-trend diagnostics.</td></tr><tr><td style="text-align: left"><code>y_lags</code></td><td style="text-align: left"><code>Int</code></td><td style="text-align: left"><code>0</code></td><td style="text-align: left">Number of lagged outcome level controls <span>$Y_{i,t-\ell}$</span>.</td></tr><tr><td style="text-align: left"><code>dy_lags</code></td><td style="text-align: left"><code>Int</code></td><td style="text-align: left"><code>0</code></td><td style="text-align: left">Number of lagged outcome difference controls <span>$\Delta Y_{i,t-\ell}$</span>.</td></tr><tr><td style="text-align: left"><code>covariates</code></td><td style="text-align: left"><code>AbstractVector</code></td><td style="text-align: left"><code>String[]</code></td><td style="text-align: left">Additional covariate column names included at each horizon.</td></tr><tr><td style="text-align: left"><code>control_group</code></td><td style="text-align: left"><code>Symbol</code></td><td style="text-align: left"><code>:all</code></td><td style="text-align: left">Clean control pool: <code>:all</code>, <code>:never_treated</code>, or <code>:not_yet_treated</code>.</td></tr><tr><td style="text-align: left"><code>treatment_type</code></td><td style="text-align: left"><code>Symbol</code></td><td style="text-align: left"><code>:absorbing</code></td><td style="text-align: left">Treatment regime: <code>:absorbing</code>, <code>:non_absorbing</code>, or <code>:one_off</code>.</td></tr><tr><td style="text-align: left"><code>stabilization_window</code></td><td style="text-align: left"><code>Union{Nothing,Int}</code></td><td style="text-align: left"><code>nothing</code></td><td style="text-align: left">Pre-treatment stabilization length <span>$L \ge 1$</span> (required for <code>:non_absorbing</code> and <code>:one_off</code>).</td></tr><tr><td style="text-align: left"><code>first_treat_only</code></td><td style="text-align: left"><code>Bool</code></td><td style="text-align: left"><code>false</code></td><td style="text-align: left">Restrict treated events to each unit&#39;s initial adoption episode.</td></tr><tr><td style="text-align: left"><code>pre_mean_diff</code></td><td style="text-align: left"><code>Union{Nothing,Symbol,Int}</code></td><td style="text-align: left"><code>nothing</code></td><td style="text-align: left">Pre-mean differencing baseline: <code>nothing</code> (<span>$Y_{i,t-1}$</span>), <code>:max</code>, or integer window <code>k</code>.</td></tr><tr><td style="text-align: left"><code>reweight</code></td><td style="text-align: left"><code>Bool</code></td><td style="text-align: left"><code>false</code></td><td style="text-align: left">Apply inverse-propensity reweighting for equally weighted ATT aggregation.</td></tr><tr><td style="text-align: left"><code>balanced_composition</code></td><td style="text-align: left"><code>Bool</code></td><td style="text-align: left"><code>false</code></td><td style="text-align: left">Hold the estimation sample constant across all horizons.</td></tr><tr><td style="text-align: left"><code>cluster</code></td><td style="text-align: left"><code>Symbol</code></td><td style="text-align: left"><code>:unit</code></td><td style="text-align: left">Standard-error clustering level: <code>:unit</code>, <code>:time</code>, or <code>:twoway</code>.</td></tr><tr><td style="text-align: left"><code>conf_level</code></td><td style="text-align: left"><code>Real</code></td><td style="text-align: left"><code>0.90</code></td><td style="text-align: left">Confidence interval coverage probability (<code>DEFAULT_CI_MICRO</code>).</td></tr><tr><td style="text-align: left"><code>output</code></td><td style="text-align: left"><code>Symbol</code></td><td style="text-align: left"><code>:both</code></td><td style="text-align: left">Compute <code>:both</code> event-study and pooled estimates, <code>:event</code> only, or <code>:pooled</code> only.</td></tr><tr><td style="text-align: left"><code>post_pooled</code></td><td style="text-align: left"><code>Union{Nothing,Tuple{Int,Int}}</code></td><td style="text-align: left"><code>nothing</code></td><td style="text-align: left">Post-treatment horizon window <code>(h_start, h_end)</code> for pooled average estimation.</td></tr><tr><td style="text-align: left"><code>pre_pooled</code></td><td style="text-align: left"><code>Union{Nothing,Tuple{Int,Int}}</code></td><td style="text-align: left"><code>nothing</code></td><td style="text-align: left">Pre-treatment window <code>(k_start, k_end)</code> for pooled pre-trend estimation.</td></tr></table><h2 id="Stored-Results"><a class="docs-heading-anchor" href="#Stored-Results">Stored Results</a><a id="Stored-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Stored-Results" title="Permalink"></a></h2><p>Both <code>EventStudyLP{T}</code> and <code>LPDiDResult{T}</code> subtype <code>AbstractFrequentistResult</code>, support <code>coef</code>, <code>stderror</code>, <code>confint</code>, <code>nobs</code>, <code>report</code>, and <code>plot_result</code>, and default to 90% confidence intervals (<code>DEFAULT_CI_MICRO</code>). <code>EventStudyLP{T}</code> also supports <code>test_pretrend</code> and <code>sensitivity_honest_did</code>.</p><table><tr><th style="text-align: left">Struct</th><th style="text-align: left">Key Fields</th><th style="text-align: left">Description</th></tr><tr><td style="text-align: left"><code>EventStudyLP{T}</code></td><td style="text-align: left"><code>coefficients</code>, <code>se</code>, <code>ci_lower</code>, <code>ci_upper</code>, <code>event_times</code>, <code>reference_period</code></td><td style="text-align: left">Dynamic impulse coefficients, standard errors, intervals, and horizon index.</td></tr><tr><td style="text-align: left"><code>EventStudyLP{T}</code></td><td style="text-align: left"><code>B</code>, <code>residuals_per_h</code>, <code>vcov</code>, <code>T_eff</code>, <code>lags</code>, <code>leads</code>, <code>horizon</code>, <code>clean_controls</code></td><td style="text-align: left">Per-horizon regression vectors, residuals, covariances, and effective observation counts.</td></tr><tr><td style="text-align: left"><code>LPDiDResult{T}</code></td><td style="text-align: left"><code>coefficients</code>, <code>se</code>, <code>ci_lower</code>, <code>ci_upper</code>, <code>event_times</code>, <code>reference_period</code>, <code>nobs_per_horizon</code></td><td style="text-align: left">Event-study impulse path, standard errors, confidence bounds, and per-horizon sample sizes.</td></tr><tr><td style="text-align: left"><code>LPDiDResult{T}</code></td><td style="text-align: left"><code>pooled_post</code>, <code>pooled_pre</code>, <code>vcov</code>, <code>specification</code>, <code>pmd</code>, <code>reweight</code>, <code>nocomp</code>, <code>ylags</code>, <code>dylags</code></td><td style="text-align: left">Pooled window summaries (<code>NamedTuple</code> with <code>coef</code>, <code>se</code>, <code>ci_lower</code>, <code>ci_upper</code>, <code>nobs</code>) and specification flags.</td></tr></table><h2 id="Methodology"><a class="docs-heading-anchor" href="#Methodology">Methodology</a><a id="Methodology-1"></a><a class="docs-heading-anchor-permalink" href="#Methodology" title="Permalink"></a></h2><h3 id="Clean-Control-Identification"><a class="docs-heading-anchor" href="#Clean-Control-Identification">Clean Control Identification</a><a id="Clean-Control-Identification-1"></a><a class="docs-heading-anchor-permalink" href="#Clean-Control-Identification" title="Permalink"></a></h3><p>For absorbing staggered adoption, an observation <span>$(i, t)$</span> belongs to the clean control sample <span>$\mathrm{CCS}_h$</span> at horizon <span>$h \ge 0$</span> if unit <span>$i$</span> either transitions into treatment at date <span>$t$</span> (<span>$\Delta D_{it} = 1$</span>) or remains strictly untreated throughout <span>$[t, t + h]$</span> (<span>$D_{i, t+h} = 0$</span>), excluding all previously treated units from entering as controls ((<a href="../../bibliography/#dube_girardi_jorda_taylor2023" id="dube_girardi_jorda_taylor2023-cite-5">Dube et al. 2025</a>)). For pooled post-treatment estimation over window <span>$[h_1, h_2]$</span>, LP-DiD replaces the single-horizon dependent variable with the window average:</p><p class="math-container">\[\bar{Y}_{i, t + [h_1, h_2]} - Y_{i, t-1}
 = \frac{1}{h_2 - h_1 + 1}\sum_{h=h_1}^{h_2} Y_{i, t+h} - Y_{i, t-1}
-= \gamma_t^{\mathrm{pool}} + \beta_{\mathrm{pool}}\,\Delta D_{it} + X_{it}&#39;\delta^{\mathrm{pool}} + u_{it}\]</p><p>where:</p><ul><li><span>$\bar{Y}_{i, t + [h_1, h_2]}$</span> averages the outcome over horizons <span>$h_1 \le h \le h_2$</span> within the clean control sample for <span>$h_2$</span>.</li><li><span>$\beta_{\mathrm{pool}}$</span> estimates the average dynamic treatment effect across the post-treatment window with a single clustered regression, avoiding cross-horizon covariance approximation.</li><li>When <code>reweight=true</code>, each treated observation receives weight <span>$w_{it} = 1$</span> and each clean control receives <span>$w_{it} = \hat{p}_t / (1 - \hat{p}_t)$</span> based on the period-<span>$t$</span> empirical switching propensity <span>$\hat{p}_t$</span>, matching equally weighted ATT aggregation across cohorts.</li></ul><h3 id="Clustered-Inference"><a class="docs-heading-anchor" href="#Clustered-Inference">Clustered Inference</a><a id="Clustered-Inference-1"></a><a class="docs-heading-anchor-permalink" href="#Clustered-Inference" title="Permalink"></a></h3><p>Because horizon-<span>$h$</span> long differences overlap across consecutive dates within the same entity, standard errors default to entity-level clustering (<code>cluster=:unit</code>), with optional time clustering (<code>:time</code>) or Cameron–Gelbach–Miller two-way clustering (<code>:twoway</code>; (<a href="../../bibliography/#cameron_gelbach_miller2011" id="cameron_gelbach_miller2011-cite-6">Cameron, Gelbach, and Miller 2011</a>)).</p><h3 id="Error-Diagnostics"><a class="docs-heading-anchor" href="#Error-Diagnostics">Error Diagnostics</a><a id="Error-Diagnostics-1"></a><a class="docs-heading-anchor-permalink" href="#Error-Diagnostics" title="Permalink"></a></h3><ul><li><code>ArgumentError</code>: thrown for negative <code>horizon</code>, <code>leads</code>, <code>lags</code>, <code>y_lags</code>, or <code>dy_lags</code>; invalid <code>control_group</code>, <code>treatment_type</code>, <code>output</code>, or <code>cluster</code> symbols; setting <code>stabilization_window</code> under <code>treatment_type=:absorbing</code> or omitting <code>stabilization_window &gt;= 1</code> under <code>:non_absorbing</code> or <code>:one_off</code>; or referencing missing column names in <code>pd</code>.</li></ul><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#acemoglu_naidu_restrepo_robinson2019">Acemoglu, Daron, Suresh Naidu, Pascual Restrepo, and James A. Robinson. 2019.</a> &quot;Democracy Does Cause Growth.&quot; <a href="https://doi.org/10.1086/700936"><em>Journal of Political Economy</em> 127 (1): 47–100</a>.</div></li><li><div><a href="../../bibliography/#cameron_gelbach_miller2011">Cameron, A. Colin, Jonah B. Gelbach, and Douglas L. Miller. 2011.</a> &quot;Robust Inference with Multiway Clustering.&quot; <a href="https://doi.org/10.1198/jbes.2010.07136"><em>Journal of Business &amp; Economic Statistics</em> 29 (2): 238–249</a>.</div></li><li><div><a href="../../bibliography/#dube_girardi_jorda_taylor2023">Dube, Arindrajit, Daniele Girardi, Òscar Jordà, and Alan M. Taylor. 2025.</a> &quot;A Local Projections Approach to Difference-in-Differences.&quot; <a href="https://doi.org/10.1002/jae.3117"><em>Journal of Applied Econometrics</em></a>.</div></li><li><div><a href="../../bibliography/#jorda2005">Jordà, Òscar. 2005.</a> &quot;Estimation and Inference of Impulse Responses by Local Projections.&quot; <a href="https://doi.org/10.1257/0002828053828518"><em>American Economic Review</em> 95 (1): 161–182</a>.</div></li></ul></div><p><strong>See also:</strong> <a href="../difference_in_differences/#difference_in_differences">Staggered Difference-in-Differences</a>, <a href="../regression_discontinuity/#regression_discontinuity">Regression Discontinuity Designs</a>, <a href="../static_panel/#static_panel">Static Linear Panel Models</a>, <a href="../../api/regression/#api_regression">Regression Econometrics API</a>, <a href="../../api/#api_page">API Reference</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../difference_in_differences/">« Staggered Difference-in-Differences</a><a class="docs-footer-nextpage" href="../regression_discontinuity/">Regression Discontinuity Designs »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Monday 14 December 2026 15:04">Monday 14 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+= \gamma_t^{\mathrm{pool}} + \beta_{\mathrm{pool}}\,\Delta D_{it} + X_{it}&#39;\delta^{\mathrm{pool}} + u_{it}\]</p><p>where:</p><ul><li><span>$\bar{Y}_{i, t + [h_1, h_2]}$</span> averages the outcome over horizons <span>$h_1 \le h \le h_2$</span> within the clean control sample for <span>$h_2$</span>.</li><li><span>$\beta_{\mathrm{pool}}$</span> estimates the average dynamic treatment effect across the post-treatment window with a single clustered regression, avoiding cross-horizon covariance approximation.</li><li>When <code>reweight=true</code>, each treated observation receives weight <span>$w_{it} = 1$</span> and each clean control receives <span>$w_{it} = \hat{p}_t / (1 - \hat{p}_t)$</span> based on the period-<span>$t$</span> empirical switching propensity <span>$\hat{p}_t$</span>, matching equally weighted ATT aggregation across cohorts.</li></ul><h3 id="Clustered-Inference"><a class="docs-heading-anchor" href="#Clustered-Inference">Clustered Inference</a><a id="Clustered-Inference-1"></a><a class="docs-heading-anchor-permalink" href="#Clustered-Inference" title="Permalink"></a></h3><p>Because horizon-<span>$h$</span> long differences overlap across consecutive dates within the same entity, standard errors default to entity-level clustering (<code>cluster=:unit</code>), with optional time clustering (<code>:time</code>) or Cameron–Gelbach–Miller two-way clustering (<code>:twoway</code>; (<a href="../../bibliography/#cameron_gelbach_miller2011" id="cameron_gelbach_miller2011-cite-6">Cameron, Gelbach, and Miller 2011</a>)).</p><h3 id="Error-Diagnostics"><a class="docs-heading-anchor" href="#Error-Diagnostics">Error Diagnostics</a><a id="Error-Diagnostics-1"></a><a class="docs-heading-anchor-permalink" href="#Error-Diagnostics" title="Permalink"></a></h3><ul><li><code>ArgumentError</code>: thrown for negative <code>horizon</code>, <code>leads</code>, <code>lags</code>, <code>y_lags</code>, or <code>dy_lags</code>; invalid <code>control_group</code>, <code>treatment_type</code>, <code>output</code>, or <code>cluster</code> symbols; setting <code>stabilization_window</code> under <code>treatment_type=:absorbing</code> or omitting <code>stabilization_window &gt;= 1</code> under <code>:non_absorbing</code> or <code>:one_off</code>; or referencing missing column names in <code>pd</code>.</li></ul><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#acemoglu_naidu_restrepo_robinson2019">Acemoglu, Daron, Suresh Naidu, Pascual Restrepo, and James A. Robinson. 2019.</a> &quot;Democracy Does Cause Growth.&quot; <a href="https://doi.org/10.1086/700936"><em>Journal of Political Economy</em> 127 (1): 47–100</a>.</div></li><li><div><a href="../../bibliography/#cameron_gelbach_miller2011">Cameron, A. Colin, Jonah B. Gelbach, and Douglas L. Miller. 2011.</a> &quot;Robust Inference with Multiway Clustering.&quot; <a href="https://doi.org/10.1198/jbes.2010.07136"><em>Journal of Business &amp; Economic Statistics</em> 29 (2): 238–249</a>.</div></li><li><div><a href="../../bibliography/#dube_girardi_jorda_taylor2023">Dube, Arindrajit, Daniele Girardi, Òscar Jordà, and Alan M. Taylor. 2025.</a> &quot;A Local Projections Approach to Difference-in-Differences.&quot; <a href="https://doi.org/10.1002/jae.3117"><em>Journal of Applied Econometrics</em></a>.</div></li><li><div><a href="../../bibliography/#jorda2005">Jordà, Òscar. 2005.</a> &quot;Estimation and Inference of Impulse Responses by Local Projections.&quot; <a href="https://doi.org/10.1257/0002828053828518"><em>American Economic Review</em> 95 (1): 161–182</a>.</div></li></ul></div><p><strong>See also:</strong> <a href="../difference_in_differences/#difference_in_differences">Staggered Difference-in-Differences</a>, <a href="../regression_discontinuity/#regression_discontinuity">Regression Discontinuity Designs</a>, <a href="../static_panel/#static_panel">Static Linear Panel Models</a>, <a href="../../api/regression/#api_regression">Regression Econometrics API</a>, <a href="../../api/#api_page">API Reference</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../difference_in_differences/">« Staggered Difference-in-Differences</a><a class="docs-footer-nextpage" href="../regression_discontinuity/">Regression Discontinuity Designs »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Tuesday 15 December 2026 13:23">Tuesday 15 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
