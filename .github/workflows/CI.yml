@@ -49,9 +49,9 @@ jobs:
             jobs: '1'
             max_rss_mb: '3000'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: julia-actions/setup-julia@v3
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         with:
           version: '1'
           arch: ${{ matrix.arch }}
@@ -69,14 +69,14 @@ jobs:
       # Shared core depot cache keyed by (OS, Julia, arch, CPU SKU, Project.toml).
       # include-matrix: false shares compiled pkgimages across unit, all 4
       # integration shards, and slow (#1022).
-      - uses: julia-actions/cache@v3
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
         with:
           include-matrix: false
           cache-name: julia-cache;workflow=${{ github.workflow }};julia=1;arch=${{ matrix.arch }};cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml') }}
 
-      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-buildpkg@e3eb439fad4f9aba7da2667e7510e4a46ebc46e1 # v1.7.0
 
-      - uses: julia-actions/julia-runtest@v1
+      - uses: julia-actions/julia-runtest@e89ac6c957d7c4d7e0cb3162f12d8290a008f9d1 # v1.13.0
         with:
           coverage: false
           check_bounds: 'yes'
@@ -140,9 +140,9 @@ jobs:
             check_bounds: 'auto'
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: julia-actions/setup-julia@v3
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         with:
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
@@ -161,18 +161,18 @@ jobs:
 
       # Shared depot cache per (OS, Julia, arch, CPU SKU, Project.toml hash):
       # include-matrix: false shares compiled pkgimages across all 4 pillar shards (#1022).
-      - uses: julia-actions/cache@v3
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
         with:
           include-matrix: false
           cache-artifacts: ${{ matrix.os != 'windows-latest' }}
           cache-name: julia-cache;workflow=${{ github.workflow }};julia=${{ matrix.version }};arch=${{ matrix.arch }};cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml') }}
 
-      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-buildpkg@e3eb439fad4f9aba7da2667e7510e4a46ebc46e1 # v1.7.0
 
       # Coverage instrumentation (--code-coverage=user) is disabled on GitHub Actions
       # runners to keep CI fast and within runner RAM limits; LCOV reports are uploaded
       # externally to Codecov per pillar flag (see codecov.yml).
-      - uses: julia-actions/julia-runtest@v1
+      - uses: julia-actions/julia-runtest@e89ac6c957d7c4d7e0cb3162f12d8290a008f9d1 # v1.13.0
         with:
           coverage: false
           # Julia 1.13 Pkg.test() inherits --check-bounds=auto; explicitly pin
@@ -196,9 +196,9 @@ jobs:
       actions: write
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: julia-actions/setup-julia@v3
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         with:
           version: '1'
           arch: x64
@@ -214,7 +214,7 @@ jobs:
           echo "Julia CPU_NAME=${cpu}"
 
       # Dedicated cache for test/ext so optional weakdep JLLs never pollute core cache.
-      - uses: julia-actions/cache@v3
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
         with:
           include-matrix: false
           cache-name: julia-ext-cache;workflow=${{ github.workflow }};julia=1;arch=x64;cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml', 'test/ext/Project.toml', 'test/ext/LocalPreferences.toml') }}
@@ -246,9 +246,9 @@ jobs:
       actions: write
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: julia-actions/setup-julia@v3
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         with:
           version: '1'
           arch: x64
@@ -263,14 +263,14 @@ jobs:
           echo "name=${cpu}" >> "$GITHUB_OUTPUT"
           echo "Julia CPU_NAME=${cpu}"
 
-      - uses: julia-actions/cache@v3
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
         with:
           include-matrix: false
           cache-name: julia-cache;workflow=${{ github.workflow }};julia=1;arch=x64;cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml') }}
 
-      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-buildpkg@e3eb439fad4f9aba7da2667e7510e4a46ebc46e1 # v1.7.0
 
-      - uses: julia-actions/julia-runtest@v1
+      - uses: julia-actions/julia-runtest@e89ac6c957d7c4d7e0cb3162f12d8290a008f9d1 # v1.13.0
         with:
           coverage: false
           check_bounds: 'yes'
@@ -286,7 +286,7 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Ban bare rand/randn on the global RNG in src/
         run: |
           # Docstring-aware: skips content inside """...""" blocks and # comment lines, so
@@ -326,8 +326,8 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: julia-actions/setup-julia@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         with:
           version: '1'
       - name: Static source & dataset license checks

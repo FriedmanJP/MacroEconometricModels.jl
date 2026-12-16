@@ -2,7 +2,7 @@
 
 # MacroEconometricModels.jl
 
-[![CI](https://github.com/FriedmanJP/MacroEconometricModels.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/FriedmanJP/MacroEconometricModels.jl/actions/workflows/CI.yml)
+[![CI](https://github.com/FriedmanJP/MacroEconometricModels.jl/actions/workflows/CI.yml/badge.svg?branch=main&event=push)](https://github.com/FriedmanJP/MacroEconometricModels.jl/actions/workflows/CI.yml)
 [![codecov](https://codecov.io/gh/FriedmanJP/MacroEconometricModels.jl/graph/badge.svg)](https://codecov.io/gh/FriedmanJP/MacroEconometricModels.jl)
 [![](https://img.shields.io/badge/docs-stable-blue.svg)](https://api.friedman.jp/MacroEconometricModels.jl/stable/)
 [![Aqua QA](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
