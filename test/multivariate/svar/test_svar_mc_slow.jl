@@ -106,12 +106,16 @@ end
             @test occursin("weak identification", rh.message)
         end
 
-        @testset "proportional-shift control fails loud (J rejects)" begin
+        @testset "proportional-shift control fails loud (weak flag)" begin
+            # Under proportional volatility Σ_t = c_t Σ, E[e_it e_jt | F_{t-1}] ≡ 0 for every Q:
+            # the model is unidentified (not misspecified), so _tvv_strength flags weak_id = true
+            # while Hansen's J does not falsely reject.
             Yp, _ = simulate_two_regime(B_rec, A2, [2.0, 2.0]; Tobs=2000,
                                         rng=Xoshiro(120))
             rp = identify_lewis_tvv(estimate_var(Yp, 1); n_starts=5, rng=Xoshiro(121))
-            @test rp.weak_id == false
-            @test rp.J_pvalue < 0.05
+            @test rp.weak_id == true
+            @test occursin("weak identification", rp.message)
+            @test rp.J_pvalue > 0.05
         end
     end
 

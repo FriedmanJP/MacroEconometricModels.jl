@@ -169,6 +169,28 @@ end
             r_prop = identify_lewis_tvv(m_prop; n_starts=2, rng=Xoshiro(88305))
             @test r_prop.weak_id == true
         end
+
+        # Global identification at π/4 under symmetric marginal variance dynamics (γ₁(k) ≡ γ₂(k)):
+        # cross-product autocovariances E[e_it e_jt e_{i,t-k} e_{j,t-k}] eliminate the spurious
+        # 45° root where E[e_it e_jt (e_{i,t-k}^2 - 1)] vanishes identically, and k = 0 omits m^(2).
+        let rng = Xoshiro(88306)
+            Y_sym, B0_sym, Q0_sym, _ = generate_sv_var(; n=2, Tobs=8000, rng=rng,
+                rhos=[0.96, 0.96], sigmas=[0.30, 0.30])
+            m_sym = estimate_var(Y_sym, 1)
+            L_sym = Matrix{Float64}(MEM.safe_cholesky(m_sym.Sigma))
+            E_true = Matrix{Float64}((m_sym.U / L_sym') * Q0_sym)
+            data_sym = (Z=E_true, n=2, lags=collect(1:5))
+            @test MEM._lewis_n_moments(2, [0, 1, 2]) == 2 * 3 + 1 * 2
+            M_0  = MEM._lewis_tvv_moments([0.0], data_sym)
+            M_45 = MEM._lewis_tvv_moments([π / 4], data_sym)
+            @test norm(vec(mean(M_45; dims=1))) > 0.25
+            @test norm(vec(mean(M_0; dims=1))) < 0.25 * norm(vec(mean(M_45; dims=1)))
+
+            r_sym = identify_lewis_tvv(m_sym; n_starts=5, rng=Xoshiro(88307))
+            @test r_sym.weak_id == false
+            @test MEM.q_distance(r_sym.Q, Q0_sym) < 0.20
+            @test MEM._procrustes_distance(r_sym.B0, B0_sym) < 0.25
+        end
     end
 
 end

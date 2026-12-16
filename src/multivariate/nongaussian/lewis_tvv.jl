@@ -8,12 +8,14 @@
 Identification of SVAR shocks via time-varying volatility (Lewis 2021).
 
 Parameterises ``B₀ = L Q(θ)`` with Givens angles (as in `identify_gmm_moments`)
-and estimates ``θ`` from the autocovariance structure of squared shocks —
-``E[(e²_it − 1)(e²_{j,t−k} − 1)] = 0`` for ``i ≠ j`` — using the package GMM
-kernel. No variance law is assumed: the squared candidate shocks serve as their
-own volatility proxy. Identification requires persistent, shock-specific
-volatility dynamics; a portmanteau diagnostic on squared whitened residuals
-flags weak identification instead of returning a silent wrong ``B₀``.
+and estimates ``θ`` from Lewis (2021, *REStud*, §2.2) time-varying volatility
+cross-moments — ``E[e_{it} e_{jt} (e²_{i,t−k} − 1)] = 0`` for ordered ``i ≠ j``
+together with ``E[e_{it} e_{jt} e_{i,t−k} e_{j,t−k}] = 0`` for ``i < j, k ≥ 1`` —
+using the package GMM kernel. No variance law is assumed: squared and cross-product
+candidate shocks serve as their own volatility proxies. Identification requires
+persistent, non-proportional shock-specific volatility dynamics; a rotation-invariant
+differential-volatility portmanteau diagnostic flags weak identification (homoskedastic
+or proportional variances) instead of returning a silent wrong ``B₀``.
 
 References:
 - Lewis, D. J. (2021). "Identifying Shocks via Time-Varying Volatility."
@@ -97,18 +99,24 @@ end
 # TVV moment conditions (Lewis 2021)
 # =============================================================================
 
-"""Number of TVV moment conditions: ordered `i ≠ j` pairs × lags."""
-_lewis_n_moments(n::Int, lags) = n * (n - 1) * length(lags)
+"""Number of TVV moment conditions: ordered `i ≠ j` × all lags plus unordered `i < j` × positive lags."""
+function _lewis_n_moments(n::Int, lags)
+    n_pos = count(>(0), lags)
+    return n * (n - 1) * length(lags) + (n * (n - 1) ÷ 2) * n_pos
+end
 
 """
 Per-observation Lewis (2021, *REStud*, §2.2) TVV moments.
 
-For candidate shocks `E = Z Q(θ)`, row `t` holds `E[t, i] * E[t, j] * (E[t − k, i]² − 1)`
-for every ordered `i ≠ j` and every lag `k`. Rows `1:Lmax` are dropped so every entry
-is well-defined. Under independent shocks with non-proportional time-varying variances,
-the moment vector equals zero at the true rotation even when shock variances co-move
-across regimes, and its population Jacobian at `θ = 0` is non-zero whenever shock
-variance dynamics are non-proportional.
+For candidate shocks `E = Z Q(θ)`, stacks two orthogonal blocks for each lag `k ∈ lags`:
+1. Ordered cross-product × lagged squared shock `E[t, i] * E[t, j] * (E[t − k, i]² − 1)`
+   for `i ≠ j` — provides first-order local identification at `θ = 0` even when shock
+   variances co-move across regimes.
+2. Unordered cross-product autocovariance `E[t, i] * E[t, j] * E[t − k, i] * E[t − k, j]`
+   for `i < j` and `k ≥ 1` — eliminates the spurious `45°` (`π/4`) zero of block (1) when
+   two shocks share equal marginal variance autocovariances (`γᵢ(k) ≈ γⱼ(k)`), while
+   remaining identically zero at `θ = 0` and under proportional volatility (`Σₜ = cₜ Σ`).
+Rows `1:Lmax` are dropped so every entry is well-defined.
 """
 function _lewis_tvv_moments(theta::AbstractVector{Tθ}, data) where {Tθ<:Real}
     Z = data.Z
@@ -123,12 +131,22 @@ function _lewis_tvv_moments(theta::AbstractVector{Tθ}, data) where {Tθ<:Real}
     rows = (Lmax + 1):Tobs
     M = Matrix{Tacc}(undef, length(rows), _lewis_n_moments(n, lags))
     col = 1
-    for k in lags, i in 1:n, j in 1:n
-        i == j && continue
-        @inbounds for (r, t) in enumerate(rows)
-            M[r, col] = E[t, i] * E[t, j] * S[t - k, i]
+    for k in lags
+        for i in 1:n, j in 1:n
+            i == j && continue
+            @inbounds for (r, t) in enumerate(rows)
+                M[r, col] = E[t, i] * E[t, j] * S[t - k, i]
+            end
+            col += 1
         end
-        col += 1
+        if k >= 1
+            for i in 1:(n - 1), j in (i + 1):n
+                @inbounds for (r, t) in enumerate(rows)
+                    M[r, col] = E[t, i] * E[t, j] * E[t - k, i] * E[t - k, j]
+                end
+                col += 1
+            end
+        end
     end
     M
 end
@@ -223,7 +241,9 @@ assuming any variance law.
 
 The GMM moment block uses Lewis (2021, *REStud*, §2.2) cross-product moments:
 `E[e_{it} e_{jt} (e²_{i,t−k} − 1)] = 0` for all ordered `i ≠ j` and `k ∈ lags`,
-estimated through the `estimate_gmm` kernel (`:one_step` → identity weighting,
+stacked with `E[e_{it} e_{jt} e_{i,t−k} e_{j,t−k}] = 0` for `i < j` and `k ≥ 1`
+(which eliminates spurious `π/4` rotations when shocks have equal marginal variance
+autocovariances), estimated through the `estimate_gmm` kernel (`:one_step` → identity weighting,
 `:two_step` → Hansen two-step, `:cue` → continuous updating estimator). Q-space is
 non-convex, so estimation multi-starts (`n_starts`, first start at `θ = 0`) and keeps
 the lowest J-statistic. `lags` overrides `K` when given explicitly.
