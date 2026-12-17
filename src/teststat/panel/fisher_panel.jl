@@ -81,13 +81,30 @@ function test_fisher_panel(X::AbstractMatrix{T};
     N < 1 && throw(ArgumentError("Fisher test needs N ≥ 1 unit, got N=$N"))
     any(!isfinite, Xw) && throw(ArgumentError("Fisher panel test does not allow NaN or Inf values"))
 
+    if base === :adf
+        if lags isa Symbol
+            lags in (:auto, :aic, :bic, :hqic) || throw(ArgumentError(
+                "For base=:adf, lags must be a non-negative Int or :auto/:aic/:bic/:hqic; got :$lags"))
+        else
+            lags >= 0 || throw(ArgumentError("lags must be non-negative; got $lags"))
+        end
+    else  # base === :pp
+        if lags isa Symbol
+            lags === :auto || throw(ArgumentError(
+                "For base=:pp, lags must be :auto or a non-negative Int bandwidth; got :$lags"))
+        else
+            lags >= 0 || throw(ArgumentError("lags (bandwidth) must be non-negative; got $lags"))
+        end
+    end
+
     pv = Vector{T}(undef, N)
     lags_adf = lags === :auto ? :aic : lags
+    bw_pp = lags === :auto ? :auto : lags
     for i in 1:N
         y = collect(@view Xw[:, i])
         r = base === :adf ?
             test_adf(y; lags=lags_adf, trend=deterministic) :
-            test_pp(y; trend=deterministic)
+            test_pp(y; trend=deterministic, bandwidth=bw_pp)
         # Guard the log/Φ⁻¹ transforms against exact 0/1 p-values.
         pv[i] = clamp(r.pvalue, T(1e-12), one(T) - T(1e-12))
     end

@@ -410,9 +410,12 @@ end
         pr = test_pedroni(pd, :y, :x1)
         @test StatsAPI.nobs(pr) == 55
         @test StatsAPI.dof(pr) == 10
-        @test StatsAPI.pvalue(pr) == minimum(pr.pvalues)
+        # W4 (C8): StatsAPI.pvalue aligns with primary displayed statistic (not minimum across correlated tests)
+        @test StatsAPI.pvalue(pr) == pr.pvalues[4]   # panel-ADF
         kr = test_kao(pd, :y, :x1)
-        @test StatsAPI.pvalue(kr) == minimum(kr.pvalues)
+        @test StatsAPI.pvalue(kr) == kr.pvalues[end] # ADF
+        wr_acc = test_westerlund(pd, :y, :x1)
+        @test StatsAPI.pvalue(wr_acc) == wr_acc.pvalues[1]  # Gt
         fj = test_fisher_johansen(_fj_panel(rng, 55, 8; coint = true), :a, :b; lags = 2)
         @test StatsAPI.dof(fj) == 2 * fj.n_units
         @test StatsAPI.pvalue(fj) == fj.trace_pvalues[1]

@@ -429,4 +429,45 @@ end
         @test_throws DataValidationError test_bai_perron(y_nan, X4)
         @test_throws ArgumentError test_bai_perron(y4, X4; trimming=0.55)
     end
+
+    @testset "W4 (C2, C7, I7): HANSEN_ANDREWS_CV p=2..10, continuous BP p-values & Givens-QR exactness" begin
+        MEM = MacroEconometricModels
+        # C2: HANSEN_ANDREWS_CV matches Andrews (1993/2003, π₀=0.15) & is strictly increasing in p
+        for p in 1:10
+            cv_p = MEM.HANSEN_ANDREWS_CV[p]
+            @test cv_p[10] < cv_p[5] < cv_p[1]
+            if p >= 2
+                @test cv_p[5] > MEM.HANSEN_ANDREWS_CV[p - 1][5]
+                @test isapprox(MEM._andrews_pvalue(cv_p[5], p, :sup, Float64; trimming=0.15), 0.05; atol=0.005)
+                @test isapprox(MEM._andrews_pvalue(cv_p[1], p, :sup, Float64; trimming=0.15), 0.01; atol=0.003)
+                @test isapprox(MEM._andrews_pvalue(cv_p[10], p, :sup, Float64; trimming=0.15), 0.10; atol=0.008)
+            end
+        end
+
+        # C7: Continuous _baiperron_pvalue (no 0.01 -> 0.001 jump or flat 0.20 ceiling)
+        supf15 = MEM.BAIPERRON_SUPF_CV_Q[0.15]
+        c1 = supf15[0.01][1, 1]
+        c10 = supf15[0.10][1, 1]
+        @test 0.0 < MEM._baiperron_pvalue(c1 + 1.0, 1, 1, 0.15, :supf) < 0.01
+        @test MEM._baiperron_pvalue(c1 + 0.01, 1, 1, 0.15, :supf) > 0.005
+        @test MEM._baiperron_pvalue(0.0, 1, 1, 0.15, :supf) == 1.0
+        @test MEM._baiperron_pvalue(c10 * 0.2, 1, 1, 0.15, :supf) > 0.50
+        bp_ps = [MEM._baiperron_pvalue(s, 1, 1, 0.15, :supf) for s in 0.0:0.5:(c1 + 3.0)]
+        @test all(diff(bp_ps) .< 0)
+
+        # I7: O(n^2 k^2) Givens-QR segment SSR matches naive OLS segment-by-segment to machine precision
+        rng = Xoshiro(18999)
+        n_qr, k_qr = 60, 4
+        X_qr = hcat(ones(n_qr), randn(rng, n_qr, k_qr - 1))
+        y_qr = X_qr * [1.0, -0.5, 0.3, 0.8] + 0.4 * randn(rng, n_qr)
+        h_qr = 8
+        S_qr = MEM._compute_segment_ssr(y_qr, X_qr, n_qr, k_qr, h_qr)
+        max_err = 0.0
+        for i in 1:(n_qr - h_qr + 1), j in (i + h_qr - 1):n_qr
+            Xs = X_qr[i:j, :]; ys = y_qr[i:j]
+            ssr_naive = sum(abs2, ys - Xs * (Xs \ ys))
+            max_err = max(max_err, abs(S_qr[i, j] - ssr_naive))
+        end
+        @test max_err < 1e-10
+    end
 end

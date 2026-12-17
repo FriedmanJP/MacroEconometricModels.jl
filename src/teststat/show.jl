@@ -246,7 +246,8 @@ function Base.show(io::IO, r::JohansenResult)
         "Cointegration (rank > r)",
         Pair{String,Any}[
             "Deterministic terms" => _johansen_det_name(r.deterministic),
-            "Lags in VECM" => r.lags,
+            "VAR lags (levels)" => r.lags,
+            "VECM diff lags" => r.lags - 1,
             "Observations" => r.nobs,
             "Number of variables" => n,
         ])

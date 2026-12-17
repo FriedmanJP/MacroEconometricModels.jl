@@ -182,6 +182,8 @@ function test_cor(x::AbstractVector{<:Real}, y::AbstractVector{<:Real};
     lv = conf_level === nothing ? _validate_conf_level(1 - (alpha isa Bool ? alpha : Float64(alpha))) :
                                   _validate_conf_level(conf_level)
     xf = float.(collect(x)); yf = float.(collect(y))
+    _validate_data(xf, "x")
+    _validate_data(yf, "y")
     T = eltype(xf)
 
     if method == :pearson
@@ -197,6 +199,8 @@ end
 
 function _pearson_cor(x::Vector{T}, y::Vector{T}, conf_level::T) where {T<:AbstractFloat}
     n = length(x)
+    (var(x) > zero(T) && var(y) > zero(T)) ||
+        throw(ArgumentError("Pearson correlation is undefined for a constant vector"))
     r = cor(x, y)
     r = clamp(r, -one(T), one(T))
     df = T(n - 2)
@@ -217,6 +221,8 @@ end
 
 function _spearman_cor(x::Vector{T}, y::Vector{T}, conf_level::T=T(0.95)) where {T<:AbstractFloat}
     n = length(x)
+    (var(x) > zero(T) && var(y) > zero(T)) ||
+        throw(ArgumentError("Spearman correlation is undefined for a constant vector"))
     rx = T.(_tiedrank(x)); ry = T.(_tiedrank(y))
     rho = clamp(cor(rx, ry), -one(T), one(T))
     S = (one(T) - rho) * (T(n)^3 - T(n)) / 6           # Σ dᵢ² form

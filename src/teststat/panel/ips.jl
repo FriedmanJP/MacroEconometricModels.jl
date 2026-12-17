@@ -82,9 +82,13 @@ end
 
 """Interpolate an IPS Table-3 moment (`:mean`/`:var`) in T for given lag & case,
 skipping `NaN` grid entries."""
-function _ips_moment(moment::Symbol, T_obs::Real, lag::Int, deterministic::Symbol)
+function _ips_moment(moment::Symbol, T_obs::Real, lag::Int, deterministic::Symbol;
+                     warn_clamp::Bool=true)
     haskey(_IPS_MOMENTS, (deterministic, moment)) || throw(ArgumentError(
         "IPS moments available only for :constant or :trend"))
+    if warn_clamp && lag > 8
+        @warn "IPS (2003) Table 3 moments are tabulated only for lags <= 8; clamping lag=$lag to 8"
+    end
     row = clamp(lag, 0, 8) + 1
     vals = @view _IPS_MOMENTS[(deterministic, moment)][row, :]
     # Keep only non-NaN (T, value) pairs for this lag row.
@@ -155,6 +159,7 @@ function test_ips(X::AbstractMatrix{T};
     E_i = Vector{T}(undef, N)
     V_i = Vector{T}(undef, N)
 
+    warned_lag = false
     for i in 1:N
         y = collect(@view Xw[:, i])
         r = if lags === :auto
@@ -164,8 +169,12 @@ function test_ips(X::AbstractMatrix{T};
         end
         t_i[i] = r.statistic
         p_i[i] = r.lags
-        E_i[i] = T(_ips_moment(:mean, T_obs, r.lags, deterministic))
-        V_i[i] = T(_ips_moment(:var, T_obs, r.lags, deterministic))
+        if r.lags > 8 && !warned_lag
+            @warn "IPS (2003) Table 3 moments are tabulated only for lags <= 8; clamping lag=$(r.lags) to 8"
+            warned_lag = true
+        end
+        E_i[i] = T(_ips_moment(:mean, T_obs, r.lags, deterministic; warn_clamp=false))
+        V_i[i] = T(_ips_moment(:var, T_obs, r.lags, deterministic; warn_clamp=false))
     end
 
     tbar = mean(t_i)

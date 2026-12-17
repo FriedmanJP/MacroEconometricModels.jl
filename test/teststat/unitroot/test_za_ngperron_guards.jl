@@ -63,12 +63,19 @@ using StatsAPI
         r_both = test_za(y_both; trend=:both)
         @test r_both isa ZAResult && r_both.regression == :both && 1 <= r_both.break_index <= 100
 
-        # za_pvalue: all 4 branches
+        # W4 (C1, C7): ZA 1% :trend CV erratum fix & continuous za_pvalue
+        @test MacroEconometricModels.ZA_CRITICAL_VALUES[:trend][1] == -4.93
         za_cv = MacroEconometricModels.ZA_CRITICAL_VALUES[:constant]
-        @test MacroEconometricModels.za_pvalue(-10.0, :constant) == 0.01
+        @test 0.0 <= MacroEconometricModels.za_pvalue(-10.0, :constant) < 0.01
+        @test 0.0 < MacroEconometricModels.za_pvalue(za_cv[1] - 0.5, :constant) < 0.01
+        @test MacroEconometricModels.za_pvalue(za_cv[1], :constant) ≈ 0.01 atol=1e-12
+        @test MacroEconometricModels.za_pvalue(za_cv[5], :constant) ≈ 0.05 atol=1e-12
+        @test MacroEconometricModels.za_pvalue(za_cv[10], :constant) ≈ 0.10 atol=1e-12
         @test 0.01 < MacroEconometricModels.za_pvalue((za_cv[1] + za_cv[5]) / 2, :constant) < 0.05
         @test 0.05 < MacroEconometricModels.za_pvalue((za_cv[5] + za_cv[10]) / 2, :constant) < 0.10
-        @test 0.10 < MacroEconometricModels.za_pvalue(0.0, :constant) <= 1.0
+        @test MacroEconometricModels.za_pvalue(0.0, :constant) > 0.50
+        za_ps = [MacroEconometricModels.za_pvalue(s, :trend) for s in -7.0:0.25:0.0]
+        @test all(diff(za_ps) .> 0)
 
         # ZA StatsAPI
         y_ur = cumsum(randn(Xoshiro(7010), 200))
@@ -147,22 +154,28 @@ using StatsAPI
         @test isfinite(r_nt.MSB) && r_nt.MSB > 0
         @test isfinite(r_nt.MPT) && r_nt.MPT > 0
 
-        # _ngperron_pvalue: MZa/MZt and MSB/MPT all 4 branches
+        # _ngperron_pvalue: continuous strictly-monotone over (0, 1) (W4 C7)
         for test_sym in (:MZa, :MZt)
             ng_cv = MacroEconometricModels.NGPERRON_CRITICAL_VALUES[:constant][test_sym]
-            @test MacroEconometricModels._ngperron_pvalue(-999.0, :constant, test_sym) == 0.01
+            @test 0.0 <= MacroEconometricModels._ngperron_pvalue(-999.0, :constant, test_sym) < 0.01
+            @test 0.0 < MacroEconometricModels._ngperron_pvalue(ng_cv[1] - 0.5 * (ng_cv[5] - ng_cv[1]), :constant, test_sym) < 0.01
+            @test MacroEconometricModels._ngperron_pvalue(ng_cv[1], :constant, test_sym) ≈ 0.01 atol=1e-12
+            @test MacroEconometricModels._ngperron_pvalue(ng_cv[5], :constant, test_sym) ≈ 0.05 atol=1e-12
+            @test MacroEconometricModels._ngperron_pvalue(ng_cv[10], :constant, test_sym) ≈ 0.10 atol=1e-12
             @test 0.01 < MacroEconometricModels._ngperron_pvalue((ng_cv[1] + ng_cv[5]) / 2, :constant, test_sym) < 0.05
             @test 0.05 < MacroEconometricModels._ngperron_pvalue((ng_cv[5] + ng_cv[10]) / 2, :constant, test_sym) < 0.10
-            @test MacroEconometricModels._ngperron_pvalue(0.0, :constant, test_sym) > 0.10
+            @test MacroEconometricModels._ngperron_pvalue(0.0, :constant, test_sym) > 0.50
         end
         for test_sym in (:MSB, :MPT)
             ng_cv = MacroEconometricModels.NGPERRON_CRITICAL_VALUES[:constant][test_sym]
-            @test MacroEconometricModels._ngperron_pvalue(-999.0, :constant, test_sym) == 0.01
+            @test 0.0 <= MacroEconometricModels._ngperron_pvalue(-999.0, :constant, test_sym) < 0.01
+            @test 0.0 < MacroEconometricModels._ngperron_pvalue(ng_cv[1] - 0.5 * (ng_cv[5] - ng_cv[1]), :constant, test_sym) < 0.01
+            @test MacroEconometricModels._ngperron_pvalue(ng_cv[1], :constant, test_sym) ≈ 0.01 atol=1e-12
             @test 0.01 < MacroEconometricModels._ngperron_pvalue((ng_cv[1] + ng_cv[5]) / 2, :constant, test_sym) < 0.05
             @test 0.05 < MacroEconometricModels._ngperron_pvalue((ng_cv[5] + ng_cv[10]) / 2, :constant, test_sym) < 0.10
-            @test MacroEconometricModels._ngperron_pvalue(999.0, :constant, test_sym) > 0.10
+            @test MacroEconometricModels._ngperron_pvalue(999.0, :constant, test_sym) > 0.50
         end
-        @test MacroEconometricModels._ngperron_pvalue(-999.0, :trend, :MZa) == 0.01
+        @test 0.0 <= MacroEconometricModels._ngperron_pvalue(-999.0, :trend, :MZa) < 0.01
 
         # NgPerron StatsAPI
         y_s = randn(Xoshiro(7010), 200)
@@ -177,10 +190,12 @@ using StatsAPI
         @test occursin("Ng-Perron", s_np) && occursin("MZ", s_np)
         @test occursin("Fail to reject", s_np) || occursin("non-stationary", s_np) || occursin("Weak", s_np)
 
-        # TC-C03 / M-03: Exact Ng & Perron (2001) Eq. (7) MPT hand-recomputation + scale invariance
+        # TC-C03 / M-03 / W4 (A18): Exact Ng & Perron (2001) Eq. (6)–(7) s²_AR (including y_d[t-1])
+        # & MPT hand-recomputation + MAIC/lags/criterion kwargs + scale invariance
         y_np = cumsum(randn(Random.Xoshiro(16003), 140))
         for reg in (:constant, :trend)
-            r_np = test_ng_perron(y_np; trend=reg)
+            k_fix = 2
+            r_np_k = test_ng_perron(y_np; trend=reg, lags=k_fix)
             n = length(y_np)
             c_bar = reg == :constant ? -7.0 : -13.5
             alpha = 1.0 + c_bar / n
@@ -194,25 +209,26 @@ using StatsAPI
                 Z_qd = hcat(z1, z2); Z_orig = hcat(ones(n), collect(Float64, 1:n))
             end
             y_d = y_np - Z_orig * (Z_qd \ y_qd)
-            k_ar = floor(Int, 4 * (n / 100)^(2 / 9))
             dy_d = diff(y_d)
-            Y_ar = dy_d[(k_ar+1):end]
-            X_ar = hcat([dy_d[(k_ar+1-j):(end-j)] for j in 1:k_ar]...)
-            rho_ar = X_ar \ Y_ar
-            resid_ar = Y_ar - X_ar * rho_ar
-            s2_ar = (sum(abs2, resid_ar) / (length(Y_ar) - k_ar)) / (1.0 - sum(rho_ar))^2
+            Y_ar = dy_d[(k_fix+1):end]
+            X_ar = hcat(y_d[(k_fix+1):(end-1)], [dy_d[(k_fix+1-j):(end-j)] for j in 1:k_fix]...)
+            b_ar = X_ar \ Y_ar
+            resid_ar = Y_ar - X_ar * b_ar
+            s2_ar = (sum(abs2, resid_ar) / (length(Y_ar) - (k_fix + 1))) / (1.0 - sum(b_ar[2:end]))^2
             sum_yd2 = sum(abs2, y_d[1:end-1]) / n^2
             T_term = y_d[end]^2 / n
             mpt_expected = reg == :constant ?
                 (c_bar^2 * sum_yd2 - c_bar * T_term) / s2_ar :
                 (c_bar^2 * sum_yd2 + (1.0 - c_bar) * T_term) / s2_ar
-            @test r_np.MPT ≈ mpt_expected atol=1e-10
+            @test r_np_k.MPT ≈ mpt_expected atol=1e-10
             if reg == :constant
-                # Old buggy formula omitted -c_bar * T_term
                 mpt_buggy = (c_bar^2 * sum_yd2) / s2_ar
-                @test r_np.MPT > mpt_buggy + 0.1
+                @test r_np_k.MPT > mpt_buggy + 0.1
             end
-            # Scale invariance
+            # Default lags=:maic, criterion=:aic, and explicit lags all work & are scale invariant
+            r_maic = test_ng_perron(y_np; trend=reg)
+            r_aic = test_ng_perron(y_np; trend=reg, criterion=:aic)
+            @test isfinite(r_maic.MZa) && isfinite(r_aic.MZa)
             r_lo = test_ng_perron(0.01 .* y_np; trend=reg)
             r_hi = test_ng_perron(100.0 .* y_np; trend=reg)
             @test r_lo.MZa ≈ r_hi.MZa atol=1e-9
@@ -220,6 +236,17 @@ using StatsAPI
             @test r_lo.MSB ≈ r_hi.MSB atol=1e-9
             @test r_lo.MPT ≈ r_hi.MPT atol=1e-9
         end
+        # A18 Pillar 4: Stationary AR(1) power without s²_AR collapse under H₁
+        rng_np = Xoshiro(16018)
+        np_pow = 0
+        for _ in 1:40
+            y_h1 = _gen_stationary(150; rho=0.5, rng=rng_np)
+            r_h1 = test_ng_perron(y_h1; trend=:constant)
+            r_h1.MZt < r_h1.critical_values[:MZt][5] && (np_pow += 1)
+        end
+        @test np_pow / 40 >= 0.80
+        @test_throws ArgumentError test_ng_perron(y_np; lags=:bogus)
+        @test_throws ArgumentError test_ng_perron(y_np; lags=-1)
     end
 
     # ==========================================================================

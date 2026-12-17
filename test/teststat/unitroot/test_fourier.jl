@@ -94,6 +94,42 @@ using Test, MacroEconometricModels, Random, StatsAPI
         # StatsAPI interface
         @test StatsAPI.nobs(result) == result.nobs
         @test StatsAPI.pvalue(result) == result.pvalue
+        @test StatsAPI.dof(result) == result.lags + 4
+        @test StatsAPI.dof(result_t) == result_t.lags + 5
+    end
+
+    @testset "W4 (D7, H3, C7, C8): Fourier IC freq selection, trim, fmax>3 warn & continuous p-values" begin
+        M = MacroEconometricModels
+        # D7: IC-based frequency selection recovers k=1 on clean sinusoidal series under :aic/:bic
+        for crit in (:aic, :bic)
+            r_ic = test_fourier_adf(y_smooth; trend=:constant, fmax=3, lags=crit)
+            @test r_ic.frequency == 1
+        end
+        # H3: trim > 0 trims endpoints and reduces nobs; invalid trim throws ArgumentError
+        r_t0 = test_fourier_adf(y_stat; trend=:constant, lags=1, trim=0.0)
+        r_t10 = test_fourier_adf(y_stat; trend=:constant, lags=1, trim=0.1)
+        @test r_t0.nobs - r_t10.nobs == 2 * floor(Int, 0.1 * length(y_stat))
+        @test_throws ArgumentError test_fourier_adf(y_stat; trim=-0.05)
+        @test_throws ArgumentError test_fourier_adf(y_stat; trim=0.5)
+        # C8: Fourier KPSS warns instead of silently clamping when fmax > 3
+        r_fk4 = @test_logs (:warn, r"fmax") test_fourier_kpss(y_stat; fmax=4)
+        @test r_fk4 isa FourierKPSSResult
+        # C7: Continuous Fourier ADF & KPSS p-values (no 0.01 floor or 0.50 cap)
+        cv_fa = r_t0.critical_values
+        @test 0.0 < M._interp_fourier_adf_pvalue(cv_fa[1] - 0.5, cv_fa) < 0.01
+        @test M._interp_fourier_adf_pvalue(cv_fa[1], cv_fa) ≈ 0.01 atol=1e-12
+        @test M._interp_fourier_adf_pvalue(cv_fa[5], cv_fa) ≈ 0.05 atol=1e-12
+        @test M._interp_fourier_adf_pvalue(0.0, cv_fa) > 0.50
+        r_fk = test_fourier_kpss(y_stat; trend=:constant)
+        r_fk_rw = test_fourier_kpss(cumsum(ones(200)) .+ y_stat; trend=:constant)
+        @test 0.0 <= r_fk_rw.pvalue < 0.01
+        cv_fk = r_fk.critical_values
+        @test 0.0 < M._interp_cv_pvalue_right(cv_fk[1] + 0.5, (Float64(cv_fk[10]), Float64(cv_fk[5]), Float64(cv_fk[1])), (0.10, 0.05, 0.01); nonnegative=true) < 0.01
+        @test M._interp_cv_pvalue_right(0.0, (Float64(cv_fk[10]), Float64(cv_fk[5]), Float64(cv_fk[1])), (0.10, 0.05, 0.01); nonnegative=true) == 1.0
+        cv_ff = r_fk.f_critical_values
+        @test 0.0 < M._interp_f_pvalue(cv_ff[1] + 2.0, cv_ff) < 0.01
+        @test M._interp_f_pvalue(cv_ff[5], cv_ff) ≈ 0.05 atol=1e-12
+        @test M._interp_f_pvalue(0.0, cv_ff) == 1.0
     end
 
     @testset "Fourier KPSS Test" begin
@@ -158,6 +194,8 @@ using Test, MacroEconometricModels, Random, StatsAPI
         # StatsAPI interface
         @test StatsAPI.nobs(result) == result.nobs
         @test StatsAPI.pvalue(result) == result.pvalue
+        @test StatsAPI.dof(result) == 3
+        @test StatsAPI.dof(result_t) == 4
     end
 
     @testset "Pillar 4: Fourier ADF/KPSS compact power" begin

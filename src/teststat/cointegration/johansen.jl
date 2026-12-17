@@ -151,6 +151,52 @@ function _johansen_moments(Y::AbstractMatrix{T}, p::Int,
     return (; S00, S11, S01, Y_lag, Y_lag_aug, dY_lags, dY_eff, T_eff, R0, R1, Z, case)
 end
 
+function _johansen_gamma(m::Int, case::Int, test::Symbol)
+    x = (Float64(m)^2, Float64(m), 1.0,
+         m == 1 ? 1.0 : 0.0, m == 2 ? 1.0 : 0.0, sqrt(Float64(m)))
+    local mn::Float64, vr::Float64
+    if test === :trace
+        mn = sum(x[i] * JOHANSEN_TRACE_M_COEF[case, i] for i in 1:6)
+        vr = sum(x[i] * JOHANSEN_TRACE_V_COEF[case, i] for i in 1:6)
+    else
+        mn = sum(x[i+1] * JOHANSEN_MAXEV_M_COEF[case, i] for i in 1:5)
+        vr = sum(x[i+1] * JOHANSEN_MAXEV_V_COEF[case, i] for i in 1:5)
+    end
+    return Gamma(mn^2 / vr, vr / mn)
+end
+
+_johansen_gamma(m::Int, deterministic::Symbol, test::Symbol) =
+    _johansen_gamma(m, first(_parse_deterministic(deterministic)), test)
+
+"""
+    _johansen_critical_values(m, deterministic, test; cv_source=:mackinnon) -> Vector{Float64}
+
+Return `[cv_10%, cv_5%, cv_1%]` critical values for the Johansen trace or max-eigenvalue
+test with `m = n - r` common trends using either MacKinnon–Haug–Michelis (1999) /
+Doornik (1998) Gamma quantiles (`:mackinnon`, default) or legacy Osterwald-Lenum tables
+(`:osterwald_lenum`, Gamma fallback for `m > 10`).
+"""
+function _johansen_critical_values(m::Int, deterministic::Union{Symbol,Int}, test::Symbol;
+                                   cv_source::Symbol=:mackinnon)
+    case, _ = _parse_deterministic(deterministic)
+    if cv_source === :osterwald_lenum
+        tbl = if test === :trace
+            case == 1 ? JOHANSEN_TRACE_CV_NONE :
+            case == 2 ? JOHANSEN_TRACE_CV_CONSTANT :
+            case == 3 ? _JOHANSEN_TRACE_CV_CASE3 :
+            case == 4 ? JOHANSEN_TRACE_CV_TREND : _JOHANSEN_TRACE_CV_CASE5
+        else
+            case == 1 ? JOHANSEN_MAX_CV_NONE :
+            case == 2 ? JOHANSEN_MAX_CV_CONSTANT :
+            case == 3 ? _JOHANSEN_MAX_CV_CASE3 :
+            case == 4 ? JOHANSEN_MAX_CV_TREND : _JOHANSEN_MAX_CV_CASE5
+        end
+        haskey(tbl, m) && return Float64.(tbl[m])
+    end
+    g = _johansen_gamma(m, case, test)
+    return Float64[quantile(g, 0.90), quantile(g, 0.95), quantile(g, 0.99)]
+end
+
 """
     _johansen_pvalue(stat, m, deterministic, test) -> p
 
@@ -160,40 +206,27 @@ the Doornik (1998) gamma approximation: the asymptotic distribution for
 `Gamma(mean^2/var, var/mean)` with `mean` and `var` from case-specific response
 surfaces, reproducing the MacKinnon-Haug-Michelis (1999) numerical
 distributions to simulation accuracy.
-
-Deterministic cases map to Doornik (1998) rows: `:none` -> no constant,
-`:constant` -> restricted constant, `:trend` -> restricted trend (matching the
-Osterwald-Lenum critical-value tables used for the rank decision).
 """
 function _johansen_pvalue(stat::T, m::Int, deterministic::Union{Symbol,Int},
                           test::Symbol) where {T<:AbstractFloat}
     case, _ = _parse_deterministic(deterministic)
-    x = (Float64(m)^2, Float64(m), 1.0,
-         m == 1 ? 1.0 : 0.0, m == 2 ? 1.0 : 0.0, sqrt(Float64(m)))
-    local mn::Float64, vr::Float64
-    if test == :trace
-        mn = sum(x[i] * JOHANSEN_TRACE_M_COEF[case, i] for i in 1:6)
-        vr = sum(x[i] * JOHANSEN_TRACE_V_COEF[case, i] for i in 1:6)
-    else
-        mn = sum(x[i+1] * JOHANSEN_MAXEV_M_COEF[case, i] for i in 1:5)
-        vr = sum(x[i+1] * JOHANSEN_MAXEV_V_COEF[case, i] for i in 1:5)
-    end
     (isfinite(stat) && stat > zero(T)) || return one(T)
-    p = 1.0 - cdf(Gamma(mn^2 / vr, vr / mn), Float64(stat))
+    p = ccdf(_johansen_gamma(m, case, test), Float64(stat))
     return clamp(T(p), zero(T), one(T))
 end
 
 """
-    test_johansen(Y, p; trend=:constant, alpha=0.05) -> JohansenResult
+    test_johansen(Y, p; trend=:constant, alpha=0.05, cv_source=:mackinnon) -> JohansenResult
 
-Johansen cointegration test for VAR system.
+Johansen cointegration test for a VAR(`p`) system in levels (corresponding to a VECM with
+`p - 1` lagged difference terms).
 
 Tests for the number of cointegrating relationships among variables using
 trace and maximum eigenvalue tests.
 
 # Arguments
 - `Y::AbstractMatrix`: Data matrix (T × n)
-- `p::Int`: Number of lags in the VECM representation
+- `p::Int`: Number of VAR lags in levels (`p >= 1`; VECM uses `p - 1` differenced lags)
 
 # Keyword Arguments
 - `trend::Union{Symbol,Int}=:constant`: Specification for deterministic terms (or integer case `1`–`5`):
@@ -202,7 +235,12 @@ trace and maximum eigenvalue tests.
   - `:unrestricted_constant` (`3`) — Unrestricted constant in differences (Case 3)
   - `:trend` (`4`) — Linear trend in cointegrating relation (Case 4)
   - `:unrestricted_trend` (`5`) — Unrestricted linear trend in differences (Case 5)
-- `alpha::Real=0.05`: Significance level used to determine estimated cointegration rank
+- `alpha::Real=0.05`: Significance level in `(0, 1)` used to determine estimated cointegration rank
+- `cv_source::Symbol=:mackinnon`: Critical-value source:
+  - `:mackinnon` (default) — MacKinnon–Haug–Michelis (1999) / Doornik (1998) Gamma quantiles
+    across all `m = n - r` (guarantees exact parity between `statistic > cv[α]`, `pvalue < α`,
+    and rank selection at any `alpha ∈ (0, 1)`)
+  - `:osterwald_lenum` — Legacy Osterwald-Lenum (1992) tables for `m <= 10` (Gamma fallback for `m > 10`)
 
 # Returns
 `JohansenResult` containing trace and max-eigenvalue statistics, cointegrating
@@ -210,15 +248,22 @@ vectors, adjustment coefficients, and estimated rank.
 """
 function test_johansen(Y::AbstractMatrix{T}, p::Int;
                        trend::Union{Symbol,Int}=:constant,
-                       alpha::Real=0.05) where {T<:AbstractFloat}
+                       alpha::Real=0.05,
+                       cv_source::Symbol=:mackinnon) where {T<:AbstractFloat}
     case, det_sym = _parse_deterministic(trend)
-    significance = alpha
+    (zero(Float64) < Float64(alpha) < one(Float64)) || throw(ArgumentError(
+        "alpha must be strictly in (0, 1); got $alpha"))
+    cv_source in (:mackinnon, :osterwald_lenum) || throw(ArgumentError(
+        "cv_source must be :mackinnon or :osterwald_lenum; got :$cv_source"))
+    significance = Float64(alpha)
 
     T_obs, n = size(Y)
-    T_obs < n + p + 10 && throw(ArgumentError(
-        "Not enough observations for Johansen test"
+    p < 1 && throw(ArgumentError("Number of VAR lags p must be at least 1"))
+    n_z = n * (p - 1) + (case in (3, 4) ? 1 : case == 5 ? 2 : 0)
+    T_eff_req = T_obs - p
+    (T_obs < n + p + 10 || T_eff_req <= n_z + n) && throw(ArgumentError(
+        "Not enough observations for Johansen test (T=$T_obs, n=$n, p=$p; need T - p > $(n_z + n) and T >= $(n + p + 10))"
     ))
-    p < 1 && throw(ArgumentError("Number of lags p must be at least 1"))
     _validate_data(Y, "Y")
 
     # Compute concentrated moments matching Johansen (1991, 1995) cases
@@ -273,41 +318,13 @@ function test_johansen(Y::AbstractMatrix{T}, p::Int;
         max_eigen_stats[r+1] = -T_eff * log(1 - eigenvalues[r+1])
     end
 
-    # Select critical values based on deterministic specification
-    cv_trace_tbl, cv_max_tbl = if case == 1
-        JOHANSEN_TRACE_CV_NONE, JOHANSEN_MAX_CV_NONE
-    elseif case == 2
-        JOHANSEN_TRACE_CV_CONSTANT, JOHANSEN_MAX_CV_CONSTANT
-    elseif case == 3
-        _JOHANSEN_TRACE_CV_CASE3, _JOHANSEN_MAX_CV_CASE3
-    elseif case == 4
-        JOHANSEN_TRACE_CV_TREND, JOHANSEN_MAX_CV_TREND
-    else  # case == 5
-        _JOHANSEN_TRACE_CV_CASE5, _JOHANSEN_MAX_CV_CASE5
-    end
-
     cv_trace = Matrix{T}(undef, n, 3)
     cv_max = Matrix{T}(undef, n, 3)
 
     for r in 0:(n-1)
-        n_minus_r = n - r
-        if haskey(cv_trace_tbl, n_minus_r)
-            cv_trace[r+1, :] = T.(cv_trace_tbl[n_minus_r])
-            cv_max[r+1, :] = T.(cv_max_tbl[n_minus_r])
-        else
-            m_ct = n_minus_r
-            x = (Float64(m_ct)^2, Float64(m_ct), 1.0,
-                 m_ct == 1 ? 1.0 : 0.0, m_ct == 2 ? 1.0 : 0.0, sqrt(Float64(m_ct)))
-            mn_tr = sum(x[i] * JOHANSEN_TRACE_M_COEF[case, i] for i in 1:6)
-            vr_tr = sum(x[i] * JOHANSEN_TRACE_V_COEF[case, i] for i in 1:6)
-            g_tr = Gamma(mn_tr^2 / vr_tr, vr_tr / mn_tr)
-            cv_trace[r+1, :] = T.(quantile(g_tr, [0.90, 0.95, 0.99]))
-
-            mn_mx = sum(x[i+1] * JOHANSEN_MAXEV_M_COEF[case, i] for i in 1:5)
-            vr_mx = sum(x[i+1] * JOHANSEN_MAXEV_V_COEF[case, i] for i in 1:5)
-            g_mx = Gamma(mn_mx^2 / vr_mx, vr_mx / mn_mx)
-            cv_max[r+1, :] = T.(quantile(g_mx, [0.90, 0.95, 0.99]))
-        end
+        m_ct = n - r
+        cv_trace[r+1, :] = T.(_johansen_critical_values(m_ct, case, :trace; cv_source=cv_source))
+        cv_max[r+1, :] = T.(_johansen_critical_values(m_ct, case, :max; cv_source=cv_source))
     end
 
     trace_pvalues = Vector{T}(undef, n)
@@ -319,7 +336,11 @@ function test_johansen(Y::AbstractMatrix{T}, p::Int;
         max_pvalues[r] = _johansen_pvalue(max_eigen_stats[r], m_ct, det_sym, :max)
     end
 
-    rank = _rank_from_trace(trace_stats, cv_trace, significance)
+    rank = if cv_source === :mackinnon
+        _rank_from_pvalues(trace_pvalues, significance)
+    else
+        _rank_from_trace(trace_stats, cv_trace, significance)
+    end
 
     r_eff = max(1, rank)
     beta_aug = eigenvectors_all[:, 1:r_eff]
@@ -361,6 +382,18 @@ end
 
 test_johansen(Y::AbstractMatrix, p::Int; kwargs...) = test_johansen(Float64.(Y), p; kwargs...)
 
+function _rank_from_pvalues(trace_pvalues::AbstractVector, significance::Real)
+    r = 0
+    for i in eachindex(trace_pvalues)
+        if trace_pvalues[i] < significance
+            r = i
+        else
+            break
+        end
+    end
+    r
+end
+
 # Estimated cointegration rank = number of leading trace-test rejections (B1/T171).
 # Rejecting H₀: rank ≤ r (trace stat > CV) implies rank ≥ r+1. Single source shared by
 # johansen_test and estimate_vecm(rank=:auto) so the reported rank never disagrees.
@@ -377,5 +410,10 @@ function _rank_from_trace(trace_stats::AbstractVector, cv_trace::AbstractMatrix,
     r
 end
 
-_select_rank_trace(joh::JohansenResult, significance::Real) =
-    _rank_from_trace(joh.trace_stats, joh.critical_values_trace, significance)
+function _select_rank_trace(joh::JohansenResult, significance::Real)
+    sig = Float64(significance)
+    if sig == 0.01 || sig == 0.05 || sig == 0.10
+        return _rank_from_trace(joh.trace_stats, joh.critical_values_trace, sig)
+    end
+    return _rank_from_pvalues(joh.trace_pvalues, sig)
+end

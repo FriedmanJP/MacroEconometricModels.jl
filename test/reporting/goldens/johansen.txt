@@ -3,7 +3,8 @@ Johansen Cointegration Test
 Null hypothesis (H₀) No cointegration (rank ≤ r)
 Alternative (H₁) Cointegration (rank > r)
 Deterministic terms Constant in cointegrating equation
-Lags in VECM N
+VAR lags (levels) N
+VECM diff lags N
 Observations N
 Number of variables N
 

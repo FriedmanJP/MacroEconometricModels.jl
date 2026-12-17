@@ -298,13 +298,16 @@ function test_variance_ratio(y::AbstractVector;
     nlev = length(yv)
     nlev >= 4 || throw(ArgumentError("need at least 4 level observations, got $nlev"))
     _validate_data(yv, "y")
+    _validate_nonconstant_series(yv, "test_variance_ratio")
     qvec = sort(unique(Int.(collect(q))))
+    isempty(qvec) && throw(ArgumentError("q must be non-empty"))
     all(qi -> qi >= 2, qvec) || throw(ArgumentError("every q must be ≥ 2"))
     N = nlev - 1                                    # number of returns
     maximum(qvec) < N ||
         throw(ArgumentError("every q must be < number of returns ($N); got q=$qvec"))
 
     x = diff(yv)                                    # returns, length N
+    _validate_nonconstant_series(x, "test_variance_ratio (returns)")
     nq = length(qvec)
 
     vr = Vector{T}(undef, nq)

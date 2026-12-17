@@ -400,5 +400,16 @@ _stat_panel(rng, T=60, N=20) = randn(rng, T, N)
         end
         ri_long = test_ips(X_long; lags = :auto, trend = :constant)
         @test all(ri_long.lags .<= 8)
+
+        # W4 (C8): IPS warns when explicit lag > 8 (exceeds Table 3 tabulated range)
+        @test_logs (:warn, r"lag") test_ips(X_long; lags = 10, trend = :constant)
+
+        # W4 (H3): test_fisher_panel validates lags for base=:pp and forwards integer lags as bandwidth
+        X_rw_pp = cumsum(randn(rng, 100, 8); dims = 1)
+        rf_pp0 = test_fisher_panel(X_rw_pp; base = :pp, lags = 0)
+        rf_pp6 = test_fisher_panel(X_rw_pp; base = :pp, lags = 6)
+        @test rf_pp0.statistic != rf_pp6.statistic
+        @test_throws ArgumentError test_fisher_panel(X_rw_pp; base = :pp, lags = :bogus)
+        @test_throws ArgumentError test_fisher_panel(X_rw_pp; base = :pp, lags = -1)
     end
 end

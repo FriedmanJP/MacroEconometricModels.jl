@@ -92,11 +92,26 @@ using StatsAPI
 
     @testset "MacKinnon ADF p-values (T078)" begin
         ap = MacroEconometricModels.adf_pvalue
-        @test isapprox(ap(-3.4335, :constant, 200, 0), 0.0100; atol=0.003)
-        @test isapprox(ap(-2.8621, :constant, 200, 0), 0.0500; atol=0.003)
-        @test isapprox(ap(-2.5671, :constant, 200, 0), 0.0999; atol=0.003)
-        @test isapprox(ap(-2.0,    :constant, 200, 0), 0.2866; atol=0.003)
-        @test isapprox(ap(-1.61,   :constant, 200, 0), 0.478;  atol=0.003)
+        @test isapprox(ap(-3.4335, :constant, 200, 0), 0.0100; atol=0.005)
+        @test isapprox(ap(-2.8621, :constant, 200, 0), 0.0500; atol=0.005)
+        @test isapprox(ap(-2.5671, :constant, 200, 0), 0.0999; atol=0.005)
+        @test isapprox(ap(-2.0,    :constant, 200, 0), 0.2866; atol=0.006)
+        @test isapprox(ap(-1.61,   :constant, 200, 0), 0.478;  atol=0.006)
+        # Asymptotic convergence to MacKinnon (1996) surface at large T
+        @test isapprox(ap(-3.4335, :constant, 100_000, 0), 0.0100; atol=0.001)
+        @test isapprox(ap(-2.8621, :constant, 100_000, 0), 0.0500; atol=0.001)
+        @test isapprox(ap(-2.5671, :constant, 100_000, 0), 0.0999; atol=0.001)
+        @test isapprox(ap(-2.0,    :constant, 100_000, 0), 0.2866; atol=0.001)
+        @test isapprox(ap(-1.61,   :constant, 100_000, 0), 0.478;  atol=0.002)
+        # W4 (C5): Exact finite-sample CV / p-value parity across (reg, nobs, lags, α)
+        for reg in (:none, :constant, :trend), n_cv in (30, 100, 200, 1000), l_cv in (0, 4, 8)
+            cv_fs = MacroEconometricModels.adf_critical_values(reg, n_cv, l_cv)
+            for (lvl, alpha) in ((1, 0.01), (5, 0.05), (10, 0.10))
+                @test ap(cv_fs[lvl], reg, n_cv, l_cv) ≈ alpha atol=1e-12
+                @test ap(cv_fs[lvl] - 1e-6, reg, n_cv, l_cv) < alpha
+                @test ap(cv_fs[lvl] + 1e-6, reg, n_cv, l_cv) > alpha
+            end
+        end
         for (cvs, reg) in (((-2.5658, -1.9393, -1.6156), :none),
                            ((-3.9638, -3.4126, -3.1279), :trend))
             @test isapprox(ap(cvs[1], reg, 200, 0), 0.01; atol=0.006)
@@ -146,7 +161,7 @@ using StatsAPI
         y[1:15] .+= 8.0
         dy = diff(y)
 
-        # (a) Identity oracle: independent fixed-sample IC
+        # (a) Identity oracle: independent fixed-sample MLE IC (2k AIC penalty, D1)
         Yfix = dy[(max_p+1):end]; Nfix = n - 1 - max_p
         fixed_ic = function (p, crit)
             Xf = A._build_adf_matrix(y, dy, p, :constant)
@@ -154,27 +169,33 @@ using StatsAPI
             k = size(X, 2)
             B = X \ Yfix
             r = Yfix - X * B
-            s2 = sum(abs2, r) / (Nfix - k)
+            s2 = sum(abs2, r) / Nfix
             ll = -Nfix / 2 * (log(2π) + log(s2) + 1)
-            crit == :aic ? -2ll + 2k : -2ll + k * log(Nfix)
+            crit == :aic ? -2ll + 2k : crit == :bic ? -2ll + k * log(Nfix) : -2ll + 2k * log(log(Nfix))
         end
         exp_aic = argmin([fixed_ic(p, :aic) for p in 0:max_p]) - 1
         exp_bic = argmin([fixed_ic(p, :bic) for p in 0:max_p]) - 1
+        exp_hqic = argmin([fixed_ic(p, :hqic) for p in 0:max_p]) - 1
         @test A.adf_select_lags(y, max_p, :constant, :aic) == exp_aic
         @test A.adf_select_lags(y, max_p, :constant, :bic) == exp_bic
+        @test A.adf_select_lags(y, max_p, :constant, :hqic) == exp_hqic
 
         # (b) Bug exposure: variable-sample argmin picks a different lag
         var_ic = function (p, crit)
             Xf = A._build_adf_matrix(y, dy, p, :constant)
             Yv = dy[(p+1):end]; m = length(Yv); k = size(Xf, 2)
-            B = Xf \ Yv; r = Yv - Xf * B; s2 = sum(abs2, r) / (m - k)
+            B = Xf \ Yv; r = Yv - Xf * B; s2 = sum(abs2, r) / m
             ll = -m / 2 * (log(2π) + log(s2) + 1)
             crit == :aic ? -2ll + 2k : -2ll + k * log(m)
         end
         var_aic = argmin([var_ic(p, :aic) for p in 0:max_p]) - 1
         @test exp_aic != var_aic
 
-        # (c) Sanity on a pure AR(1)
+        # (c) D1: Scale-invariant QR rank check (no det(XtX) underflow at 1e-16) & criterion validation
+        @test A.adf_select_lags(1e-16 .* y, 12, :constant, :aic) == A.adf_select_lags(y, 12, :constant, :aic)
+        @test_throws ArgumentError A.adf_select_lags(y, 5, :constant, :bogus)
+
+        # (d) Sanity on a pure AR(1)
         ys = _gen_stationary(200; rho=0.5, rng=Random.Xoshiro(778))
         lag = A.adf_select_lags(ys, 12, :constant, :aic)
         @test 0 <= lag <= 3
@@ -352,14 +373,21 @@ using StatsAPI
         @test MacroEconometricModels.adf_pvalue(5.0, :constant, 100) == 1.0
         @test MacroEconometricModels.adf_pvalue(-30.0, :trend, 100) == 0.0
 
-        # kpss_pvalue all 4 branches
-        @test MacroEconometricModels.kpss_pvalue(5.0, :constant) == 0.01
-        @test MacroEconometricModels.kpss_pvalue(2.0, :trend) == 0.01
+        # kpss_pvalue: continuous strictly-monotone over (0, 1) (W4 C7)
         kpss_cv = MacroEconometricModels.KPSS_CRITICAL_VALUES[:constant]
+        @test 0.0 <= MacroEconometricModels.kpss_pvalue(5.0, :constant) < 0.01
+        @test 0.0 < MacroEconometricModels.kpss_pvalue(kpss_cv[1] + 0.1, :constant) < 0.01
+        @test 0.0 <= MacroEconometricModels.kpss_pvalue(2.0, :trend) < 0.01
+        @test MacroEconometricModels.kpss_pvalue(kpss_cv[1], :constant) ≈ 0.01 atol=1e-12
+        @test MacroEconometricModels.kpss_pvalue(kpss_cv[5], :constant) ≈ 0.05 atol=1e-12
+        @test MacroEconometricModels.kpss_pvalue(kpss_cv[10], :constant) ≈ 0.10 atol=1e-12
         @test 0.01 < MacroEconometricModels.kpss_pvalue((kpss_cv[1] + kpss_cv[5]) / 2, :constant) < 0.05
         @test 0.05 < MacroEconometricModels.kpss_pvalue((kpss_cv[5] + kpss_cv[10]) / 2, :constant) < 0.10
-        @test MacroEconometricModels.kpss_pvalue(0.001, :constant) > 0.10
-        @test MacroEconometricModels.kpss_pvalue(0.001, :trend) > 0.10
+        @test MacroEconometricModels.kpss_pvalue(0.001, :constant) > 0.50
+        @test MacroEconometricModels.kpss_pvalue(0.0, :constant) == 1.0
+        @test MacroEconometricModels.kpss_pvalue(0.001, :trend) > 0.50
+        kpss_ps = [MacroEconometricModels.kpss_pvalue(s, :constant) for s in 0.0:0.05:1.2]
+        @test all(diff(kpss_ps) .< 0)
 
         # adf_select_lags all criteria
         rng = Random.Xoshiro(4242)

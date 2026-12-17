@@ -207,6 +207,7 @@ near 0 indicates positive autocorrelation; near 4 indicates negative.
 function test_durbin_watson(resid::AbstractVector{T}) where {T<:AbstractFloat}
     n = length(resid)
     n < 3 && throw(ArgumentError("Need at least 3 observations"))
+    _validate_data(resid, "resid")
 
     num = sum((resid[t] - resid[t-1])^2 for t in 2:n)
     den = sum(resid[t]^2 for t in 1:n)

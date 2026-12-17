@@ -10,18 +10,26 @@ Ng-Perron unit root tests with GLS detrending (MZα, MZt, MSB, MPT).
 
 
 """
-    test_ng_perron(y; trend=:constant) -> NgPerronResult
+    test_ng_perron(y; trend=:constant, lags=:maic, max_lags=nothing, criterion=nothing) -> NgPerronResult
 
 Ng-Perron unit root tests with GLS detrending (MZα, MZt, MSB, MPT).
 
 Tests H₀: y has a unit root against H₁: y is stationary.
-These tests have better size properties than ADF/PP in small samples.
+Computes the autoregressive spectral density at frequency zero `s²_AR = σ̂²_k / (1 - Σ b̂_j)²`
+from the GLS-ADF regression `Δỹ_t = b_0 ỹ_{t-1} + Σ_{j=1}^k b_j Δỹ_{t-j} + e_t` at the
+MAIC-selected (or user-supplied) lag order `k` (Ng & Perron 2001, eqs. 6 & 9).
 
 # Arguments
 - `y::AbstractVector`: Time series vector
 
 # Keyword Arguments
 - `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`)
+- `lags::Union{Int,Symbol}=:maic`: Fixed integer lag order `k >= 0`, or automatic selection
+  criterion (`:maic`, `:aic`, `:bic`, `:hqic`; default `:maic`)
+- `max_lags::Union{Int,Nothing}=nothing`: Maximum lag order for IC selection
+  (default `floor(12 * (n/100)^0.25)`)
+- `criterion::Union{Nothing,Symbol}=nothing`: Optional alias overriding the automatic
+  selection criterion (`:maic`, `:aic`, `:bic`, `:hqic`) when `lags` is a `Symbol`
 
 # Returns
 `NgPerronResult` containing MZα, MZt, MSB, MPT statistics and critical values.
@@ -39,7 +47,10 @@ result.MZt < result.critical_values[:MZt][5]
   unit root tests with good size and power. Econometrica, 69(6), 1519-1554.
 """
 function test_ng_perron(y::AbstractVector{T};
-                        trend::Symbol=:constant) where {T<:AbstractFloat}
+                        trend::Symbol=:constant,
+                        lags::Union{Int,Symbol}=:maic,
+                        max_lags::Union{Int,Nothing}=nothing,
+                        criterion::Union{Nothing,Symbol}=nothing) where {T<:AbstractFloat}
 
     trend ∈ (:constant, :trend) ||
         throw(ArgumentError("trend must be :constant or :trend; got :$trend"))
@@ -49,6 +60,22 @@ function test_ng_perron(y::AbstractVector{T};
     n < 20 && throw(ArgumentError("Time series too short (n=$n), need at least 20 observations"))
     _validate_data(y, "y")
     _validate_nonconstant_series(y, "ng_perron_test")
+
+    if !isnothing(criterion)
+        criterion ∈ (:aic, :bic, :hqic, :maic) ||
+            throw(ArgumentError("criterion must be :maic, :aic, :bic, or :hqic; got :$criterion"))
+    end
+    lags_spec = (lags isa Symbol && !isnothing(criterion)) ? criterion : lags
+    if lags_spec isa Symbol
+        lags_spec ∈ (:aic, :bic, :hqic, :maic) ||
+            throw(ArgumentError("lags must be a non-negative integer or :maic/:aic/:bic/:hqic; got :$lags_spec"))
+    else
+        (0 <= lags_spec <= n - 6) ||
+            throw(ArgumentError("lags must satisfy 0 <= lags <= n - 6; got $lags_spec"))
+    end
+    if !isnothing(max_lags)
+        max_lags >= 0 || throw(ArgumentError("max_lags must be non-negative; got $max_lags"))
+    end
 
     # GLS detrending parameter
     c_bar = regression == :constant ? T(-7.0) : T(-13.5)
@@ -79,24 +106,13 @@ function test_ng_perron(y::AbstractVector{T};
     delta = Z_qd \ y_qd
     y_d = y - Z_orig_mat * delta
 
-    # Compute statistics
-    # Autoregressive spectral density estimate at frequency zero
-    # Ng & Perron (2001, Table 1): fit AR(k) to FIRST DIFFERENCES of GLS-detrended series
-    k = floor(Int, 4 * (n / 100)^(2/9))  # MAIC bandwidth
-
-    # AR(k) regression on first differences of detrended series for spectral density
-    dy_d = diff(y_d)
-    if k > 0 && length(dy_d) > k + 5
-        Y_ar = dy_d[(k+1):end]
-        X_ar = hcat([dy_d[(k+1-j):(end-j)] for j in 1:k]...)
-        rho_ar = X_ar \ Y_ar
-        resid_ar = Y_ar - X_ar * rho_ar
-        s2 = dot(resid_ar, resid_ar) / (length(Y_ar) - k)
-        ar_sum = 1 - sum(rho_ar)
-        s2_ar = s2 / ar_sum^2
-    else
-        s2_ar = dot(dy_d, dy_d) / length(dy_d)
-    end
+    # Select lag order k (Perron & Qu 2007 OLS-detrended MAIC default) and compute s²_AR
+    # from the GLS-ADF regression including lagged level ỹ_{t-1}
+    max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
+    y_ols = y - Z_orig_mat * (Z_orig_mat \ y)
+    k = lags_spec isa Int ? lags_spec :
+        _gls_adf_select_lags(y_d, max_p, lags_spec; caller="ng_perron_test", y_ols=y_ols)
+    s2_ar = _ar_spectral_lrv(y_d, k)
 
     # Components for statistics
     sum_yd2 = sum(y_d[1:end-1].^2) / n^2

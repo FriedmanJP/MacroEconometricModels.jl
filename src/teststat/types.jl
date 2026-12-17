@@ -167,14 +167,14 @@ Johansen cointegration test result.
 - `trace_pvalues::Vector{T}`: P-values for trace tests
 - `max_eigen_stats::Vector{T}`: Maximum eigenvalue test statistics
 - `max_eigen_pvalues::Vector{T}`: P-values for max eigenvalue tests
-- `rank::Int`: Estimated cointegration rank (at 5% level)
+- `rank::Int`: Estimated cointegration rank (at the requested significance level `alpha`)
 - `eigenvectors::Matrix{T}`: Cointegrating vectors (β), columns are vectors
 - `adjustment::Matrix{T}`: Adjustment coefficients (α)
 - `eigenvalues::Vector{T}`: Eigenvalues from reduced rank regression
 - `critical_values_trace::Matrix{T}`: Critical values for trace test (rows: ranks, cols: 10%, 5%, 1%)
 - `critical_values_max::Matrix{T}`: Critical values for max eigenvalue test
 - `deterministic::Symbol`: Deterministic specification
-- `lags::Int`: Number of lags in VECM
+- `lags::Int`: Number of VAR lags in levels (VECM uses `p - 1` differenced lags)
 - `nobs::Int`: Effective number of observations
 """
 struct JohansenResult{T<:AbstractFloat} <: AbstractUnitRootTest
@@ -735,11 +735,13 @@ StatsAPI.nobs(r::LMUnitRootResult) = r.nobs
 StatsAPI.nobs(r::ADF2BreakResult) = r.nobs
 StatsAPI.nobs(r::GregoryHansenResult) = r.nobs
 
-StatsAPI.dof(r::FourierADFResult) = r.lags + 2 + (r.regression == :trend ? 1 : 0)
+StatsAPI.dof(r::FourierADFResult) = r.lags + 4 + (r.regression == :trend ? 1 : 0)
 StatsAPI.dof(r::FourierKPSSResult) = r.regression == :constant ? 3 : 4
-StatsAPI.dof(r::DFGLSResult) = r.lags + (r.regression == :constant ? 1 : 2)
-StatsAPI.dof(r::LMUnitRootResult) = r.lags + r.breaks * 2
-StatsAPI.dof(r::ADF2BreakResult) = r.lags + (r.model == :level ? 4 : 8)
+StatsAPI.dof(r::DFGLSResult) = r.lags + 1 + (r.regression == :constant ? 1 : 2)
+StatsAPI.dof(r::LMUnitRootResult) = r.lags + 1 +
+    (r.breaks == 0 && r.regression == :level ? 0 : 1) +
+    r.breaks * (r.regression == :both ? 2 : 1)
+StatsAPI.dof(r::ADF2BreakResult) = r.lags + (r.model == :level ? 5 : 7)
 StatsAPI.dof(r::GregoryHansenResult) = r.n_regressors
 
 StatsAPI.pvalue(r::FourierADFResult) = r.pvalue
@@ -1155,10 +1157,11 @@ StatsAPI.dof(r::PedroniResult) = r.n_units
 StatsAPI.dof(r::KaoResult) = r.n_units
 StatsAPI.dof(r::WesterlundResult) = r.n_units
 StatsAPI.dof(r::FisherJohansenResult) = 2 * r.n_units
-# Primary p-value: the most significant (smallest) across the reported statistics.
-StatsAPI.pvalue(r::PedroniResult) = minimum(r.pvalues)
-StatsAPI.pvalue(r::KaoResult) = minimum(r.pvalues)
-StatsAPI.pvalue(r::WesterlundResult) = minimum(r.pvalues)
+# Primary p-value aligned with the primary statistic displayed in show(r):
+# Pedroni -> panel-ADF (index 4); Kao -> ADF (index end); Westerlund -> Gt (index 1).
+StatsAPI.pvalue(r::PedroniResult) = r.pvalues[4]
+StatsAPI.pvalue(r::KaoResult) = r.pvalues[end]
+StatsAPI.pvalue(r::WesterlundResult) = r.pvalues[1]
 StatsAPI.pvalue(r::FisherJohansenResult) = r.trace_pvalues[1]
 
 # =============================================================================
@@ -1646,7 +1649,20 @@ end
 StatsAPI.nobs(r::HEGYResult) = r.nobs
 # Primary p-value: interpolate the zero-frequency t on its own CVs (left tail).
 StatsAPI.pvalue(r::HEGYResult) = _ers_pt_pvalue(r.t_zero, r.t_zero_cv)
-StatsAPI.dof(r::HEGYResult) = r.lags + length(r.pi_coefs)
+function StatsAPI.dof(r::HEGYResult)
+    n_det = if r.deterministic === :none
+        0
+    elseif r.deterministic === :const
+        1
+    elseif r.deterministic === :const_trend
+        2
+    elseif r.deterministic === :const_seas
+        r.frequency
+    else  # :const_trend_seas
+        r.frequency + 1
+    end
+    return n_det + length(r.pi_coefs) + r.lags
+end
 StatsAPI.nobs(r::ERSResult) = r.nobs
 StatsAPI.pvalue(r::ERSResult) = r.pvalue
 StatsAPI.dof(r::ERSResult) = r.regression == :constant ? 1 : 2

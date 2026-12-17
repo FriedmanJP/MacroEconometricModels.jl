@@ -312,17 +312,61 @@ end
 """
     _compute_segment_ssr(y, X, n, k, h)
 
-Compute the segment SSR matrix using triangular recursion.
-`ssr_matrix[i, j]` = SSR from regressing y[i:j] on X[i:j, :].
-Only entries where j - i + 1 >= h are computed.
+Compute the segment SSR matrix in O(n² k²) using incremental Givens-QR triangular recursion
+(Bai & Perron 2003, §3). `ssr_matrix[i, j]` = SSR from regressing `y[i:j]` on `X[i:j, :]`
+for all segments with `j - i + 1 >= h`. Falls back to `_compute_ssr_segment` only on
+rank-deficient segments.
 """
 function _compute_segment_ssr(y::AbstractVector{T}, X::AbstractMatrix{T},
                               n::Int, k::Int, h::Int) where {T<:AbstractFloat}
     ssr_matrix = fill(T(Inf), n, n)
+    R = Matrix{T}(undef, k, k)
+    rhs = Vector{T}(undef, k)
+    row = Vector{T}(undef, k)
+    tol_scale = max(T(1e-12), T(100) * eps(T))
 
-    for i in 1:n
-        for j in (i + h - 1):n
-            ssr_matrix[i, j] = _compute_ssr_segment(y, X, i, j)
+    for i in 1:(n - h + 1)
+        fill!(R, zero(T))
+        fill!(rhs, zero(T))
+        ssr = zero(T)
+        for j in i:n
+            @inbounds for col in 1:k
+                row[col] = X[j, col]
+            end
+            ry = y[j]
+            @inbounds for col in 1:k
+                xv = row[col]
+                xv == zero(T) && continue
+                rv = R[col, col]
+                hyp = hypot(rv, xv)
+                c = rv / hyp
+                s = xv / hyp
+                R[col, col] = hyp
+                for m in (col + 1):k
+                    rcm = R[col, m]
+                    rm = row[m]
+                    R[col, m] = c * rcm + s * rm
+                    row[m] = -s * rcm + c * rm
+                end
+                rhsc = rhs[col]
+                rhs[col] = c * rhsc + s * ry
+                ry = -s * rhsc + c * ry
+            end
+            ssr += ry * ry
+            if j - i + 1 >= h
+                max_d = zero(T)
+                min_d = T(Inf)
+                @inbounds for col in 1:k
+                    d = abs(R[col, col])
+                    d > max_d && (max_d = d)
+                    d < min_d && (min_d = d)
+                end
+                if max_d > zero(T) && min_d > tol_scale * max_d
+                    ssr_matrix[i, j] = ssr
+                else
+                    ssr_matrix[i, j] = _compute_ssr_segment(y, X, i, j)
+                end
+            end
         end
     end
 
@@ -509,24 +553,14 @@ function _baiperron_pvalue(stat::T, l::Int, q::Int, trimming::T,
     tbl = tbl_by_eps[eps_used]
     (1 <= l <= size(tbl[0.05], 2)) || return T(NaN)
 
-    cv10 = T(tbl[0.10][q, l])
-    cv5 = T(tbl[0.05][q, l])
-    cv25 = T(tbl[0.025][q, l])
-    cv1 = T(tbl[0.01][q, l])
+    cv10 = Float64(tbl[0.10][q, l])
+    cv5  = Float64(tbl[0.05][q, l])
+    cv25 = Float64(tbl[0.025][q, l])
+    cv1  = Float64(tbl[0.01][q, l])
 
-    # Larger stat = more evidence for breaks (reject H₀)
-    if stat > cv1
-        return T(0.001)
-    elseif stat >= cv25
-        return T(0.01 + 0.015 * (cv1 - stat) / (cv1 - cv25))
-    elseif stat >= cv5
-        return T(0.025 + 0.025 * (cv25 - stat) / (cv25 - cv5))
-    elseif stat >= cv10
-        return T(0.05 + 0.05 * (cv5 - stat) / (cv5 - cv10))
-    else
-        # Below the 10% critical value
-        return T(min(1.0, 0.10 + 0.90 * max(zero(T), (cv10 - stat) / cv10)))
-    end
+    # Continuous strictly-decreasing probit p-value (larger stat => stronger evidence for breaks)
+    return _interp_cv_pvalue_right(stat, (cv10, cv5, cv25, cv1), (0.10, 0.05, 0.025, 0.01);
+                                   nonnegative=true)
 end
 
 # =============================================================================

@@ -87,10 +87,12 @@ using Test, MacroEconometricModels, Random, StatsAPI
     end
 
     @testset "StatsAPI interface" begin
-        result = test_dfgls(y_stat)
+        result = test_dfgls(y_stat; trend=:constant)
         @test StatsAPI.nobs(result) == result.nobs
         @test StatsAPI.pvalue(result) == result.pvalue
-        @test StatsAPI.dof(result) >= 1
+        @test StatsAPI.dof(result) == result.lags + 2
+        res_tr = test_dfgls(y_stat; trend=:trend)
+        @test StatsAPI.dof(res_tr) == res_tr.lags + 3
     end
 
     @testset "Integer input" begin
@@ -120,10 +122,11 @@ using Test, MacroEconometricModels, Random, StatsAPI
         cv100_8 = M._dfgls_critical_values(:constant, 100, 8, Float64)
         @test cv100_8[5] > cv100_0[5]
 
-        # Pillar 1 (TC-C03): exact Ng & Perron (2001) eq. (7) MPT with -c_bar = +7 for :constant
+        # Pillar 1 (TC-C03 / W4 A18): exact Ng & Perron (2001) eq. (6)-(7) s²_AR & MPT parity
+        # across test_dfgls, test_ng_perron, and test_ers for both explicit lags=0 and default :maic
         r_df = test_dfgls(y_rw; trend=:constant, lags=0)
-        r_np = test_ng_perron(y_rw; trend=:constant)
-        ers = M._ers_pt_statistic(y_rw, :constant)
+        r_np = test_ng_perron(y_rw; trend=:constant, lags=0)
+        ers = M._ers_pt_statistic(y_rw, :constant; k=0)
         n = length(y_rw)
         sum_yd2 = sum(ers.y_d[1:end-1] .^ 2) / n^2
         T_term = ers.y_d[end]^2 / n
@@ -132,6 +135,33 @@ using Test, MacroEconometricModels, Random, StatsAPI
         @test r_np.MPT ≈ mpt_exact atol=1e-10
         @test r_df.MZa ≈ r_np.MZa atol=1e-10
         @test r_df.MZt ≈ r_np.MZt atol=1e-10
+        for reg in (:constant, :trend)
+            r_df_m = test_dfgls(y_rw; trend=reg)
+            r_np_m = test_ng_perron(y_rw; trend=reg)
+            r_ers_m = test_ers(y_rw; trend=reg)
+            @test r_df_m.MPT ≈ r_np_m.MPT atol=1e-10
+            @test r_df_m.MZa ≈ r_np_m.MZa atol=1e-10
+            @test r_df_m.MZt ≈ r_np_m.MZt atol=1e-10
+            @test r_df_m.pt_statistic ≈ r_ers_m.P_T atol=1e-10
+        end
+
+        # W4 (C3): Small-T monotonicity guard for DFGLS_RSF_COEFS[:trend]
+        for T_s in (10, 20, 30, 50, 100, 200), l_s in (0, 2, 4)
+            cv_t = M._dfgls_critical_values(:trend, T_s, l_s, Float64)
+            @test cv_t[1] < cv_t[5] < cv_t[10]
+        end
+
+        # W4 (C7): Continuous strictly-monotone ERS Pt / DF-GLS p-values over (0, 1)
+        pt_cv = M._ers_pt_critical_values(:constant, 200, Float64)
+        @test 0.0 < M._ers_pt_pvalue(pt_cv[1] - 0.5, pt_cv) < 0.01
+        @test M._ers_pt_pvalue(pt_cv[1], pt_cv) ≈ 0.01 atol=1e-12
+        @test M._ers_pt_pvalue(pt_cv[5], pt_cv) ≈ 0.05 atol=1e-12
+        @test M._ers_pt_pvalue(pt_cv[10], pt_cv) ≈ 0.10 atol=1e-12
+        @test M._ers_pt_pvalue(20.0, pt_cv) > 0.50
+        # Negative CV tables (e.g., HEGY t_zero) stay strictly monotone and reach > 0.50 at 0
+        neg_cv = Dict(1 => -3.5, 5 => -2.9, 10 => -2.6)
+        @test 0.0 < M._ers_pt_pvalue(-4.5, neg_cv) < 0.01
+        @test M._ers_pt_pvalue(0.0, neg_cv) > 0.50
 
         # Pillar 2 (M-02): scale invariance under IC lag selection + :hqic / :maic support
         for crit in (:aic, :bic, :hqic, :maic)

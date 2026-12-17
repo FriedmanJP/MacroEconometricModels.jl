@@ -215,9 +215,12 @@ end
 
     @testset "HEGY quarterly deterministic cases + fixed lags" begin
         y = _seasonal_rw(200, 4; seed=303)
+        expected_ndet = Dict(:none => 0, :constant => 1, :const_trend => 2,
+                             :const_seas => 4, :const_trend_seas => 5)
         for det in (:none, :constant, :const_seas, :const_trend, :const_trend_seas)
             r = test_hegy(y; frequency=4, trend=det)
             @test r.deterministic == (det === :constant ? :const : det)
+            @test StatsAPI.dof(r) == expected_ndet[det] + length(r.pi_coefs) + r.lags
             # T159: seasonal RW fails to reject under every deterministic spec.
             @test isfinite(r.t_zero) && r.t_zero > r.t_zero_cv[5]
         end

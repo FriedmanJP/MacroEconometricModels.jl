@@ -116,16 +116,11 @@ Bracketing p-value for Hansen's `L_c` from the Monte-Carlo `HANSEN_LC_CV` critic
 right-tailed (large ⇒ reject), so p decreases as `L_c` grows.
 """
 function _hansen_lc_pvalue(Lc::T, regression::Symbol, k::Int) where {T<:AbstractFloat}
+    if k > 5
+        @warn "Hansen (1992) Lc critical values are tabulated for k <= 5 regressors; clamping k=$k to 5"
+    end
     kc = clamp(k, 1, 5)
     cv = HANSEN_LC_CV[regression][kc]                # (cv10, cv5, cv1), ascending
-    cv10, cv5, cv1 = T(cv[1]), T(cv[2]), T(cv[3])
-    if Lc >= cv1
-        return T(0.01)
-    elseif Lc >= cv5
-        return T(0.01) + (cv1 - Lc) / (cv1 - cv5) * T(0.04)
-    elseif Lc >= cv10
-        return T(0.05) + (cv5 - Lc) / (cv5 - cv10) * T(0.05)
-    else
-        return min(one(T), T(0.10) + (cv10 - Lc) / cv10 * T(0.40))
-    end
+    _interp_cv_pvalue_right(Lc, (Float64(cv[1]), Float64(cv[2]), Float64(cv[3])),
+                            (0.10, 0.05, 0.01); nonnegative=true)
 end

@@ -83,7 +83,9 @@ using Test, MacroEconometricModels, Random, StatsAPI
         result = result_A
         @test nobs(result) == result.nobs
         @test StatsAPI.pvalue(result) == result.pvalue
-        @test dof(result) == result.lags + 4
+        @test dof(result) == result.lags + 5
+        res_both = test_adf_2break(y_short; trend=:both, lags=1)
+        @test dof(res_both) == res_both.lags + 7
     end
 
     @testset "Float type promotion" begin

@@ -62,49 +62,38 @@ function _ers_gls_detrend(y::AbstractVector{T}, regression::Symbol) where {T<:Ab
 end
 
 """
-    _ers_lrv(y_d, n) -> f00
+    _ers_lrv(y_d, n; k=nothing) -> f00
 
-Long-run variance at the zero frequency of `Δ(y_d)` via an autoregressive
-(AR) spectral estimate with `k = ⌊4(n/100)^{2/9}⌋` lags. This is the SAME
-estimate DF-GLS/Ng-Perron use, reused verbatim so the ERS Pt matches the
-value embedded in `DFGLSResult`. Internal helper (not exported).
+Autoregressive spectral density estimate `s²_AR` at frequency zero from the GLS-ADF
+regression `Δỹ_t = b_0 ỹ_{t-1} + Σ_{j=1}^k b_j Δỹ_{t-j} + e_t` (Ng & Perron 2001, eq. 6).
+When `k === nothing`, selects `k` by MAIC (`_gls_adf_select_lags`). Shared by `test_dfgls`,
+`test_ers`, and `test_ng_perron`. Internal helper (not exported).
 """
-function _ers_lrv(y_d::AbstractVector{T}, n::Int) where {T<:AbstractFloat}
-    k_ar = floor(Int, 4 * (n / 100)^(2 / 9))
-    dy_d_full = diff(y_d)
-
-    if k_ar > 0 && length(dy_d_full) > k_ar + 5
-        Y_ar = dy_d_full[(k_ar+1):end]
-        X_ar = hcat([dy_d_full[(k_ar+1-j):(end-j)] for j in 1:k_ar]...)
-        rho_ar = _singular_guard(() -> X_ar \ Y_ar, X_ar, "_ers_lrv",
-                                 "AR spectral regression matrix is singular")
-        resid_ar = Y_ar - X_ar * rho_ar
-        s2 = dot(resid_ar, resid_ar) / (length(Y_ar) - k_ar)
-        ar_sum = 1 - sum(rho_ar)
-        return s2 / ar_sum^2
+function _ers_lrv(y_d::AbstractVector{T}, n::Int; k::Union{Int,Nothing}=nothing,
+                  y_ols::Union{Nothing,AbstractVector{T}}=nothing) where {T<:AbstractFloat}
+    k_use = if isnothing(k)
+        max_p = floor(Int, 12 * (n / 100)^0.25)
+        _gls_adf_select_lags(y_d, max_p, :maic; caller="_ers_lrv", y_ols=y_ols)
     else
-        return dot(dy_d_full, dy_d_full) / length(dy_d_full)
+        k
     end
+    return _ar_spectral_lrv(y_d, k_use)
 end
 
 """
-    _ers_pt_statistic(y, regression) -> NamedTuple
+    _ers_pt_statistic(y, regression; k=nothing) -> NamedTuple
 
 ERS (1996) feasible point-optimal statistic
 `Pt = (S(c̄) − ᾱ·S(1)) / ω̂²`, where `S(c̄)` is the SSR of the GLS quasi-
 differenced regression at `ᾱ = 1 + c̄/T` and `S(1)` the SSR of the a=1
 (unit-root) quasi-differenced regression, and
-`ω̂²` the long-run variance from [`_ers_lrv`](@ref). Returns `pt_stat`, `f00`,
-the detrended series `y_d`, `delta`, `c_bar`, `alpha`, and `n`. Shared by
-`test_dfgls` and `test_ers`. Internal helper (not exported).
+`ω̂²` the AR spectral density from [`_ers_lrv`](@ref) at lag order `k` (MAIC when
+`k === nothing`). Shared by `test_dfgls` and `test_ers`. Internal helper (not exported).
 """
-function _ers_pt_statistic(y::AbstractVector{T}, regression::Symbol) where {T<:AbstractFloat}
+function _ers_pt_statistic(y::AbstractVector{T}, regression::Symbol;
+                           k::Union{Int,Nothing}=nothing) where {T<:AbstractFloat}
     d = _ers_gls_detrend(y, regression)
     ssr_qd = sum((d.y_qd - d.Z_qd * d.delta) .^ 2)
-    # S(1): SSR of the a=1 (unit-root) quasi-differenced regression, per ERS (1996).
-    # The a=1 quasi-difference of a series x is (x₁, x₂−x₁, …, x_T−x_{T-1}); apply it
-    # to y and to each column of Z_orig. (Using the OLS-detrended LEVELS SSR here is
-    # O(T²), inverts the sign of Pt, and spuriously rejects the unit-root null.)
     y_q1 = copy(y)
     y_q1[2:end] = y[2:end] - y[1:end-1]
     Z_q1 = copy(d.Z_orig)
@@ -112,34 +101,35 @@ function _ers_pt_statistic(y::AbstractVector{T}, regression::Symbol) where {T<:A
     beta_q1 = _singular_guard(() -> Z_q1 \ y_q1, Z_q1, "_ers_pt_statistic",
                               "unit-root quasi-differenced design matrix is singular")
     ssr_1 = sum((y_q1 - Z_q1 * beta_q1) .^ 2)
-    f00 = _ers_lrv(d.y_d, d.n)
+    y_ols = k === nothing ? (y - d.Z_orig * (d.Z_orig \ y)) : nothing
+    f00 = _ers_lrv(d.y_d, d.n; k=k, y_ols=y_ols)
     pt_stat = (ssr_qd - d.alpha * ssr_1) / f00
     return (; pt_stat, f00, y_d = d.y_d, delta = d.delta, c_bar = d.c_bar, alpha = d.alpha, n = d.n)
 end
 
-# Piecewise-linear p-value for a left-tailed statistic against (1%,5%,10%) CVs.
+# Continuous probit-interpolated p-value for a left-tailed statistic against (1%,5%,10%) CVs.
+# Automatically handles both positive-support (ERS P_T) and signed (HEGY t_zero) statistics.
 function _ers_pt_pvalue(stat::T, cv::Dict{Int,T}) where {T<:AbstractFloat}
-    if stat <= cv[1]; T(0.001)
-    elseif stat <= cv[5]; T(0.01) + (stat - cv[1]) / (cv[5] - cv[1]) * T(0.04)
-    elseif stat <= cv[10]; T(0.05) + (stat - cv[5]) / (cv[10] - cv[5]) * T(0.05)
-    else; T(0.20)
-    end
+    _interp_cv_pvalue_left(stat, (Float64(cv[1]), Float64(cv[5]), Float64(cv[10])),
+                           (0.01, 0.05, 0.10); nonnegative=(cv[1] > zero(T)))
 end
 
 """
-    test_dfgls(y; trend=:constant, lags=:aic, max_lags=nothing) -> DFGLSResult
+    test_dfgls(y; trend=:constant, lags=:maic, max_lags=nothing) -> DFGLSResult
 
 DF-GLS unit root test (Elliott, Rothenberg & Stock 1996).
 
 Tests H₀: unit root against H₁: stationary using GLS-detrended data.
-Reports DF-GLS τ statistic, ERS Pt statistic, and MGLS statistics.
+Reports DF-GLS τ statistic, ERS Pt statistic, and MGLS statistics using the selected lag
+order `best_p` consistently in both the DF-GLS regression and the Ng–Perron (2001) AR
+spectral density `s²_AR`.
 
 # Arguments
 - `y::AbstractVector`: Time series vector
 
 # Keyword Arguments
 - `trend::Symbol=:constant`: Deterministic specification (`:constant` or `:trend`)
-- `lags::Union{Int,Symbol}=:aic`: Number of lags, or `:aic`/`:bic`/`:hqic`/`:maic` for automatic selection
+- `lags::Union{Int,Symbol}=:maic`: Number of lags, or `:maic`/`:aic`/`:bic`/`:hqic` for automatic selection (default `:maic`)
 - `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for IC selection
 
 # References
@@ -150,7 +140,7 @@ Reports DF-GLS τ statistic, ERS Pt statistic, and MGLS statistics.
 """
 function test_dfgls(y::AbstractVector{T};
                     trend::Symbol=:constant,
-                    lags::Union{Int,Symbol}=:aic,
+                    lags::Union{Int,Symbol}=:maic,
                     max_lags::Union{Int,Nothing}=nothing) where {T<:AbstractFloat}
     trend ∈ (:constant, :trend) ||
         throw(ArgumentError("trend must be :constant or :trend; got :$trend"))
@@ -162,7 +152,7 @@ function test_dfgls(y::AbstractVector{T};
 
     if lags isa Symbol
         lags ∈ (:aic, :bic, :hqic, :maic) ||
-            throw(ArgumentError("lags must be a non-negative integer or :aic/:bic/:hqic/:maic; got :$lags"))
+            throw(ArgumentError("lags must be a non-negative integer or :maic/:aic/:bic/:hqic; got :$lags"))
     else
         (0 <= lags <= n - 12) ||
             throw(ArgumentError("lags must satisfy 0 <= lags <= n - 12; got $lags"))
@@ -174,66 +164,19 @@ function test_dfgls(y::AbstractVector{T};
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
     max_p = min(max_p, max(0, n - 12))
 
-    # GLS detrending + ERS point-optimal Pt (shared helper — EV-29).
-    ers = _ers_pt_statistic(y, regression)
-    y_d = ers.y_d
+    # GLS detrending, Perron-Qu (2007) OLS-detrended lag selection, and ERS Pt using best_p
+    d = _ers_gls_detrend(y, regression)
+    y_d = d.y_d
+    dy_d = diff(y_d)
+    y_ols = y - d.Z_orig * (d.Z_orig \ y)
+
+    best_p = lags isa Int ? lags :
+        _gls_adf_select_lags(y_d, max_p, lags; caller="dfgls_test", y_ols=y_ols)
+
+    ers = _ers_pt_statistic(y, regression; k=best_p)
     f00 = ers.f00
     pt_stat = ers.pt_stat
     c_bar = ers.c_bar
-
-    # ADF on detrended series (no deterministic terms)
-    dy_d = diff(y_d)
-
-    # Select lag order on a fixed common sample (nobs_ic = n - 1 - max_p) so IC comparisons
-    # are scale-invariant and evaluated over identical observations.
-    best_p = if lags isa Int
-        lags
-    else
-        nobs_ic = n - 1 - max_p
-        Y_ic = dy_d[(max_p+1):end]
-        ylag_ic = y_d[(max_p+1):(n-1)]
-        sum_ylag2 = dot(ylag_ic, ylag_ic)
-        best_ic = T(Inf)
-        sel_p = 0
-        any_ic = false
-        for p in 0:max_p
-            k_params = 1 + p
-            nobs_ic <= k_params && continue
-            X_ic = Matrix{T}(undef, nobs_ic, k_params)
-            X_ic[:, 1] = ylag_ic
-            for j in 1:p
-                X_ic[:, 1+j] = dy_d[(max_p+1-j):(n-1-j)]
-            end
-            F = qr(X_ic)
-            r_diag = abs.(diag(F.R))
-            (isempty(r_diag) || minimum(r_diag) <= eps(T) * maximum(r_diag) * max(nobs_ic, k_params)) && continue
-            B_ic = F \ Y_ic
-            resid_ic = Y_ic .- X_ic * B_ic
-            ssr_ic = dot(resid_ic, resid_ic)
-            ssr_ic > zero(T) || continue
-            sigma2_ml = ssr_ic / T(nobs_ic)
-            log_ssr = log(sigma2_ml)
-            ic = if lags === :aic
-                log_ssr + T(2) * T(k_params) / T(nobs_ic)
-            elseif lags === :bic
-                log_ssr + log(T(nobs_ic)) * T(k_params) / T(nobs_ic)
-            elseif lags === :hqic
-                log_ssr + T(2) * log(log(T(nobs_ic))) * T(k_params) / T(nobs_ic)
-            else  # :maic (Ng & Perron 2001, eq. 9)
-                tau_t = (B_ic[1]^2 * sum_ylag2) / sigma2_ml
-                log_ssr + T(2) * (tau_t + T(p)) / T(nobs_ic)
-            end
-            if ic < best_ic
-                best_ic = ic
-                sel_p = p
-                any_ic = true
-            end
-        end
-        any_ic || throw(SingularSystemError(
-            "dfgls_test: all candidate lag regressions produced singular design matrices";
-            cond=Inf))
-        sel_p
-    end
 
     # Fit final DF-GLS regression at best_p via QR OLS (scale-invariant, avoids X'X conditioning)
     nobs = n - 1 - best_p
@@ -275,12 +218,9 @@ function test_dfgls(y::AbstractVector{T};
     mgls_cv[:MSB] = Dict{Int,T}(k => T(v) for (k, v) in np_cv[:MSB])
     mgls_cv[:MPT] = Dict{Int,T}(k => T(v) for (k, v) in np_cv[:MPT])
 
-    # P-value for DF-GLS (reject when stat is very negative)
-    pval = if best_stat <= cv[1]; T(0.001)
-    elseif best_stat <= cv[5]; T(0.01) + (best_stat - cv[1]) / (cv[5] - cv[1]) * T(0.04)
-    elseif best_stat <= cv[10]; T(0.05) + (best_stat - cv[5]) / (cv[10] - cv[5]) * T(0.05)
-    else; T(0.20)
-    end
+    # Continuous strictly-monotone probit p-value for DF-GLS (left-tailed)
+    pval = _interp_cv_pvalue_left(best_stat, (Float64(cv[1]), Float64(cv[5]), Float64(cv[10])),
+                                  (0.01, 0.05, 0.10); nonnegative=false)
 
     # Pt p-value (reject when Pt is small) — shared helper (EV-29)
     pt_pval = _ers_pt_pvalue(pt_stat, pt_cv)
@@ -296,15 +236,15 @@ test_dfgls(y::AbstractVector; kwargs...) = test_dfgls(Float64.(y); kwargs...)
 # =============================================================================
 
 """
-    test_ers(y; trend=:constant) -> ERSResult
+    test_ers(y; trend=:constant, lags=:maic, max_lags=nothing) -> ERSResult
 
 Elliott-Rothenberg-Stock (1996) feasible **point-optimal** unit root test `P_T`.
 
 Tests H₀: unit root against H₁: stationary. Reuses the SAME GLS quasi-
-differencing and point-optimal statistic as [`test_dfgls`](@ref) via the shared
-internal helper `_ers_pt_statistic` — so
+differencing, MAIC/IC lag selection, and point-optimal statistic as [`test_dfgls`](@ref)
+via `_ers_pt_statistic` — so
 `test_ers(y; trend=:constant).P_T == test_dfgls(y; trend=:constant).pt_statistic`.
-The long-run variance `ω̂²` is the AR-spectral estimate of DF-GLS/Ng-Perron.
+The long-run variance `ω̂²` is the GLS-ADF AR-spectral estimate `s²_AR` of Ng & Perron (2001).
 
 Small values of `P_T` reject the unit-root null. Critical values are from
 Elliott et al. (1996, Table 1), hard-coded by `trend`.
@@ -314,12 +254,18 @@ Elliott et al. (1996, Table 1), hard-coded by `trend`.
 
 # Keyword Arguments
 - `trend::Symbol=:constant`: Deterministic specification — `:constant` (GLS demeaning, ``\\bar{c} = -7``) or `:trend` (GLS detrending, ``\\bar{c} = -13.5``)
+- `lags::Union{Int,Symbol}=:maic`: Fixed integer lag order `k >= 0`, or `:maic`/`:aic`/`:bic`/`:hqic` for automatic selection (default `:maic`)
+- `max_lags::Union{Int,Nothing}=nothing`: Maximum lag order for IC selection
 
 # References
 - Elliott, G., Rothenberg, T. J., & Stock, J. H. (1996). Efficient tests for an
   autoregressive unit root. Econometrica, 64(4), 813-836.
+- Ng, S., & Perron, P. (2001). Lag length selection and the construction of
+  unit root tests with good size and power. Econometrica, 69(6), 1519-1554.
 """
-function test_ers(y::AbstractVector{T}; trend::Symbol=:constant) where {T<:AbstractFloat}
+function test_ers(y::AbstractVector{T}; trend::Symbol=:constant,
+                  lags::Union{Int,Symbol}=:maic,
+                  max_lags::Union{Int,Nothing}=nothing) where {T<:AbstractFloat}
     trend ∈ (:constant, :trend) ||
         throw(ArgumentError("trend must be :constant or :trend; got :$trend"))
     n = length(y)
@@ -328,7 +274,28 @@ function test_ers(y::AbstractVector{T}; trend::Symbol=:constant) where {T<:Abstr
     _validate_nonconstant_series(y, "test_ers")
     regression = trend
 
-    ers = _ers_pt_statistic(y, regression)
+    if lags isa Symbol
+        lags ∈ (:aic, :bic, :hqic, :maic) ||
+            throw(ArgumentError("lags must be a non-negative integer or :maic/:aic/:bic/:hqic; got :$lags"))
+    else
+        (0 <= lags <= n - 12) ||
+            throw(ArgumentError("lags must satisfy 0 <= lags <= n - 12; got $lags"))
+    end
+    if !isnothing(max_lags)
+        max_lags >= 0 || throw(ArgumentError("max_lags must be non-negative; got $max_lags"))
+    end
+
+    k_use = if lags isa Int
+        lags
+    else
+        d = _ers_gls_detrend(y, regression)
+        y_ols = y - d.Z_orig * (d.Z_orig \ y)
+        max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
+        max_p = min(max_p, max(0, n - 12))
+        _gls_adf_select_lags(d.y_d, max_p, lags; caller="test_ers", y_ols=y_ols)
+    end
+
+    ers = _ers_pt_statistic(y, regression; k=k_use)
     pt_cv = _ers_pt_critical_values(regression, n, T)
     pval = _ers_pt_pvalue(ers.pt_stat, pt_cv)
 

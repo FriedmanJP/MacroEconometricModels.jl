@@ -255,5 +255,18 @@ using Statistics
         @test_throws DataValidationError test_factor_break(X_nan; method=:chen_dolado_gonzalo)
         @test_throws ArgumentError test_factor_break(X_tr, 2; method=:han_inoue, trimming=0.6)
         @test_throws ArgumentError test_factor_break(X_tr, 2; method=:chen_dolado_gonzalo, trimming=0.0)
+
+        # (5) W4 (H3): Han-Inoue honors explicit nsim / nboot / seed reproducibly
+        r_hi_an = test_factor_break(X_tr, 2; method=:han_inoue)
+        r_hi_s1 = test_factor_break(X_tr, 2; method=:han_inoue, nsim=200, seed=42)
+        r_hi_s2 = test_factor_break(X_tr, 2; method=:han_inoue, nsim=200, seed=42)
+        r_hi_s3 = test_factor_break(X_tr, 2; method=:han_inoue, nsim=200, seed=99)
+        r_hi_nb = test_factor_break(X_tr, 2; method=:han_inoue, nboot=200, seed=42)
+        @test r_hi_s1.statistic ≈ r_hi_an.statistic atol=1e-12
+        @test r_hi_s1.pvalue == r_hi_s2.pvalue
+        @test r_hi_nb.pvalue == r_hi_s1.pvalue
+        @test 0.0 < r_hi_s1.pvalue <= 1.0 && 0.0 < r_hi_s3.pvalue <= 1.0
+        @test r_hi_s1.pvalue != r_hi_an.pvalue || r_hi_s3.pvalue != r_hi_an.pvalue
+        @test_throws ArgumentError test_factor_break(X_tr, 2; method=:han_inoue, nsim=0)
     end
 end

@@ -116,14 +116,25 @@ _tie_factor(counts) = sum(c^3 - c for c in counts)   # Σ(t³−t)
 """Two-sample t-test on groups `a`,`b` for `H₀: μ₁ − μ₂ = mu0`; `equal_var` toggles pooled vs Welch."""
 function _two_sample_t(a::Vector{T}, b::Vector{T}, equal_var::Bool, mu0::T=zero(T)) where {T<:AbstractFloat}
     n1 = length(a); n2 = length(b)
+    (n1 >= 1 && n2 >= 1) || throw(ArgumentError("both groups must be non-empty"))
     m1 = mean(a); m2 = mean(b)
-    v1 = var(a); v2 = var(b)
     if equal_var
-        sp2 = ((n1 - 1) * v1 + (n2 - 1) * v2) / (n1 + n2 - 2)
+        n1 + n2 >= 3 || throw(ArgumentError(
+            "pooled two-sample t-test requires at least 3 total observations (got n1=$n1, n2=$n2)"))
+        ss1 = sum(x -> (x - m1)^2, a)
+        ss2 = sum(x -> (x - m2)^2, b)
+        sp2 = (ss1 + ss2) / (n1 + n2 - 2)
+        sp2 > zero(T) || throw(ArgumentError(
+            "pooled two-sample t-test is undefined when pooled within-group variance is zero"))
         se = sqrt(sp2 * (one(T) / n1 + one(T) / n2))
         df = T(n1 + n2 - 2)
         name = :two_sample_t; detail = "pooled variance"
     else
+        (n1 >= 2 && n2 >= 2) || throw(ArgumentError(
+            "Welch two-sample t-test requires at least 2 observations in each group (got n1=$n1, n2=$n2)"))
+        v1 = var(a); v2 = var(b)
+        (v1 > zero(T) || v2 > zero(T)) || throw(ArgumentError(
+            "Welch two-sample t-test is undefined when both groups have zero variance"))
         se = sqrt(v1 / n1 + v2 / n2)
         # Welch–Satterthwaite fractional df
         df = (v1 / n1 + v2 / n2)^2 /
@@ -138,8 +149,11 @@ end
 """One-sample t-test of `H₀: mean(a) = μ₀`."""
 function _one_sample_t(a::Vector{T}, mu0::T) where {T<:AbstractFloat}
     n = length(a)
+    n >= 2 || throw(ArgumentError("one-sample t-test requires at least 2 observations (got n=$n)"))
+    s = std(a)
+    s > zero(T) || throw(ArgumentError("one-sample t-test is undefined for a zero-variance sample"))
     df = T(n - 1)
-    t = (mean(a) - mu0) / (std(a) / sqrt(T(n)))
+    t = (mean(a) - mu0) / (s / sqrt(T(n)))
     pval = T(2 * ccdf(TDist(df), abs(t)))
     EqualityTestResult{T}(:one_sample_t, t, pval, df, T(NaN), 1, [n], true,
                           "one-sample (μ₀ = $(mu0))")
@@ -150,8 +164,11 @@ function _paired_t(a::Vector{T}, b::Vector{T}, mu0::T=zero(T)) where {T<:Abstrac
     length(a) == length(b) || throw(ArgumentError("paired t requires equal group sizes"))
     d = (a .- b) .- mu0
     n = length(d)
+    n >= 2 || throw(ArgumentError("paired t-test requires at least 2 pairs (got n=$n)"))
+    s = std(d)
+    s > zero(T) || throw(ArgumentError("paired t-test is undefined for zero-variance differences"))
     df = T(n - 1)
-    t = mean(d) / (std(d) / sqrt(T(n)))
+    t = mean(d) / (s / sqrt(T(n)))
     pval = T(2 * ccdf(TDist(df), abs(t)))
     EqualityTestResult{T}(:paired_t, t, pval, df, T(NaN), 2, [n, n], true, "paired differences")
 end
@@ -161,9 +178,13 @@ function _anova_classic(groups::Vector{Vector{T}}) where {T<:AbstractFloat}
     k = length(groups)
     ns = length.(groups)
     N = sum(ns)
+    N > k || throw(ArgumentError(
+        "classic ANOVA requires total observations N > number of groups k (got N=$N, k=$k)"))
     grand = mean(vcat(groups...))
     ssb = sum(ns[j] * (mean(groups[j]) - grand)^2 for j in 1:k)
     ssw = sum(sum((x - mean(groups[j]))^2 for x in groups[j]) for j in 1:k)
+    ssw > zero(T) || throw(ArgumentError(
+        "ANOVA is undefined when within-group sum of squares is zero"))
     df1 = T(k - 1); df2 = T(N - k)
     F = (ssb / df1) / (ssw / df2)
     pval = T(ccdf(FDist(df1, df2), F))
@@ -174,8 +195,12 @@ end
 function _anova_welch(groups::Vector{Vector{T}}) where {T<:AbstractFloat}
     k = length(groups)
     ns = length.(groups)
+    all(nj -> nj >= 2, ns) || throw(ArgumentError(
+        "Welch ANOVA requires at least 2 observations in every group (got group sizes $ns)"))
     ms = mean.(groups)
     vs = var.(groups)
+    all(v -> v > zero(T), vs) || throw(ArgumentError(
+        "Welch ANOVA requires positive variance in every group"))
     w = T[ns[j] / vs[j] for j in 1:k]
     W = sum(w)
     xbar = sum(w[j] * ms[j] for j in 1:k) / W
@@ -209,7 +234,12 @@ function _mann_whitney(a::Vector{T}, b::Vector{T}, mu0::T=zero(T)) where {T<:Abs
     else
         N = n1 + n2
         tie = _tie_factor(values(counts))
-        sigma = sqrt((n1 * n2 / 12) * ((N + 1) - tie / (N * (N - 1))))
+        var_u = (n1 * n2 / 12) * ((N + 1) - tie / (N * (N - 1)))
+        if var_u <= 0.0
+            return EqualityTestResult{T}(:mann_whitney, T(U), one(T), T(n1), T(n2), 2, [n1, n2],
+                                         false, "normal approx (continuity + tie corrected)")
+        end
+        sigma = sqrt(var_u)
         z0 = U - n1 * n2 / 2
         cc = sign(z0) * 0.5
         z = (z0 - cc) / sigma
@@ -240,7 +270,13 @@ function _signed_rank(a::Vector{T}, b::Vector{T}, mu0::T=zero(T)) where {T<:Abst
                                      [length(a), length(b)], true, "exact null")
     else
         tie = _tie_factor(values(counts))
-        sigma = sqrt(n * (n + 1) * (2n + 1) / 24 - tie / 48)
+        var_v = n * (n + 1) * (2n + 1) / 24 - tie / 48
+        if var_v <= 0.0
+            return EqualityTestResult{T}(:wilcoxon_signed_rank, T(V), one(T), T(n), T(NaN), 2,
+                                         [length(a), length(b)], false,
+                                         "normal approx (continuity + tie corrected)")
+        end
+        sigma = sqrt(var_v)
         z0 = V - n * (n + 1) / 4
         cc = sign(z0) * 0.5
         z = (z0 - cc) / sigma
@@ -284,6 +320,11 @@ function _van_der_waerden(groups::Vector{Vector{T}}) where {T<:AbstractFloat}
     r = _tiedrank(pooled)
     A = T[quantile(Normal(), ri / (N + 1)) for ri in r]
     s2 = sum(a^2 for a in A) / (N - 1)
+    df = T(k - 1)
+    if s2 <= zero(T)
+        return EqualityTestResult{T}(:van_der_waerden, zero(T), one(T), df, T(NaN), k, ns,
+                                     false, "normal scores")
+    end
     stat = zero(T)
     off = 0
     for j in 1:k
@@ -292,7 +333,6 @@ function _van_der_waerden(groups::Vector{Vector{T}}) where {T<:AbstractFloat}
         off += ns[j]
     end
     stat /= s2
-    df = T(k - 1)
     pval = T(ccdf(Chisq(df), stat))
     EqualityTestResult{T}(:van_der_waerden, stat, pval, df, T(NaN), k, ns, false, "normal scores")
 end
@@ -325,7 +365,12 @@ end
 """Two-group variance-ratio F test."""
 function _var_f_test(a::Vector{T}, b::Vector{T}) where {T<:AbstractFloat}
     n1 = length(a); n2 = length(b)
-    F = var(a) / var(b)
+    (n1 >= 2 && n2 >= 2) || throw(ArgumentError(
+        "variance F-test requires at least 2 observations in each group (got n1=$n1, n2=$n2)"))
+    va = var(a); vb = var(b)
+    (va > zero(T) && vb > zero(T)) || throw(ArgumentError(
+        "variance F-test requires positive variance in both groups"))
+    F = va / vb
     df1 = T(n1 - 1); df2 = T(n2 - 1)
     lower = cdf(FDist(df1, df2), F)
     pval = T(min(2 * min(lower, 1 - lower), 1.0))
@@ -336,8 +381,12 @@ end
 function _bartlett(groups::Vector{Vector{T}}) where {T<:AbstractFloat}
     k = length(groups)
     ns = length.(groups)
+    all(nj -> nj >= 2, ns) || throw(ArgumentError(
+        "Bartlett test requires at least 2 observations in every group (got group sizes $ns)"))
     N = sum(ns)
     vs = var.(groups)
+    all(v -> v > zero(T), vs) || throw(ArgumentError(
+        "Bartlett test requires positive variance in every group"))
     sp2 = sum((ns[j] - 1) * vs[j] for j in 1:k) / (N - k)
     num = (N - k) * log(sp2) - sum((ns[j] - 1) * log(vs[j]) for j in 1:k)
     C = one(T) + (sum(one(T) / (ns[j] - 1) for j in 1:k) - one(T) / (N - k)) / (3 * (k - 1))
@@ -489,6 +538,7 @@ test_equality(y, g; test=:brown_forsythe)
 function test_equality(y::AbstractVector{<:Real}, g::AbstractVector;
                        test::Symbol, equal_var::Bool=true, mu::Real=0.0, alpha::Real=0.05)
     (0 < alpha < 1) || throw(ArgumentError("alpha must lie in (0, 1); got $alpha"))
+    _validate_data(float.(collect(y)), "y")
     labels, groups = _split_groups(y, g)
     k = length(groups)
     k >= 2 || throw(ArgumentError("need at least 2 groups, got $k"))
@@ -556,12 +606,15 @@ Welch otherwise) test. See also [`test_equality`](@ref).
 """
 function test_t(x::AbstractVector{<:Real}; mu::Real=0.0)
     xf = float.(collect(x))
+    _validate_data(xf, "x")
     _one_sample_t(xf, Float64(mu))
 end
 
 function test_t(x::AbstractVector{<:Real}, y::AbstractVector{<:Real};
                paired::Bool=false, equal_var::Bool=true, mu::Real=0.0)
     xf = float.(collect(x)); yf = float.(collect(y))
+    _validate_data(xf, "x")
+    _validate_data(yf, "y")
     mu0 = Float64(mu)
     paired ? _paired_t(xf, yf, mu0) : _two_sample_t(xf, yf, equal_var, mu0)
 end

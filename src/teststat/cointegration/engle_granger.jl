@@ -79,6 +79,9 @@ The Normal CDF is the response-surface LINK, not a Gaussian tail on the raw stat
 function _mackinnon_coint_pvalue(stat::T, regression::Symbol, N::Int) where {T<:AbstractFloat}
     haskey(MACKINNON_COINT_SMALLP, regression) ||
         throw(ArgumentError("regression must be :none, :constant, or :trend; got :$regression"))
+    if N > 6
+        @warn "MacKinnon (1996/2010) cointegration p-value surface is tabulated for N <= 6 series; clamping N=$N to 6"
+    end
     Nc = clamp(N, 1, 6)
     stat > MACKINNON_COINT_TAUMAX[regression][Nc] && return one(T)
     stat < MACKINNON_COINT_TAUMIN[regression][Nc] && return zero(T)
