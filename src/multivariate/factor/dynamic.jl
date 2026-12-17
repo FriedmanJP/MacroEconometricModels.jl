@@ -451,7 +451,7 @@ function _compute_dfm_loglikelihood(X::AbstractMatrix{T}, F::AbstractMatrix{T},
     e = Y - F * Λ'
 
     Sigma_sym = Symmetric(Sigma_e)
-    Sigma_inv = try inv(Sigma_sym) catch; pinv(Sigma_sym) end
+    Sigma_inv = try inv(Sigma_sym) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); pinv(Sigma_sym) end
 
     ll = -0.5 * T_obs * N * log(2π) - 0.5 * T_obs * logdet(Sigma_sym)
     ll - 0.5 * sum(e[t, :]' * Sigma_inv * e[t, :] for t in 1:T_obs)
@@ -673,7 +673,7 @@ function select_dynamic_factors(X::AbstractMatrix{T}, max_r::Int, max_p::Int;
             m = _suppress_warnings(() -> estimate_dynamic_factors(X, r, p; method, standardize))
             AIC_mat[r, p], BIC_mat[r, p] = aic(m), bic(m)
             any_ok = true
-        catch; continue; end
+        catch _err; (_is_numerical_fallback_error(_err) || _err isa ArgumentError || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); continue; end
     end
     any_ok || throw(ArgumentError(
         "No feasible (r, p) candidate in 1:$max_r × 1:$max_p for T=$T_obs, N=$N"))

@@ -19,6 +19,4 @@ function steady_state end
 function report end
 function plot_result end
 function reproduce end
-function save_result end
-function load_result end
 function refs end

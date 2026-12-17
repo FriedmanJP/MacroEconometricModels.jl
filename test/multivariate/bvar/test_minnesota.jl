@@ -23,7 +23,7 @@ rng = Xoshiro(42)  # DGP-03: explicit rng
 
     # 1. Test Dummy Generation
     hyper = MinnesotaHyperparameters(tau=1.0, lambda=1.0, mu=1.0)
-    Y_d, X_d = gen_dummy_obs(Y, p, hyper)
+    Y_d, X_d = MacroEconometricModels.gen_dummy_obs(Y, p, hyper)
 
     # Check dimensions
     # n=2, p=1

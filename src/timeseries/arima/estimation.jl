@@ -275,7 +275,8 @@ function _estimate_css(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=tru
     result = try
         _minimize_unconstrained(obj, params_init; method=:lbfgs,
                                 iterations=max_iter, g_tol=g_tight)
-    catch
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
         _OptResult{T}(copy(params_init), T(Inf), false, 0)
     end
     if !result.converged || !isfinite(result.minimum)
@@ -286,7 +287,8 @@ function _estimate_css(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=tru
             res_pol = try
                 _minimize_unconstrained(obj, result.minimizer; method=:lbfgs,
                                         iterations=max_iter, g_tol=g_tight)
-            catch
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
                 result
             end
             if isfinite(res_pol.minimum) && res_pol.minimum <= result.minimum
@@ -777,10 +779,12 @@ function _arima_mle_vcov(m::AbstractARIMAModel)
             H_coef = T_f(0.5) .* (H[1:n_coef, 1:n_coef] .+ H[1:n_coef, 1:n_coef]')
             Matrix{T_f}(robust_inv(H_coef))
         end
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         try
             Matrix{T_f}(robust_inv(H[1:n_coef, 1:n_coef]))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T_f(NaN), n_coef, n_coef)
         end
     end
@@ -844,10 +848,12 @@ function _arima_css_vcov(m::AbstractARIMAModel)
         else
             Matrix{T_f}(robust_inv(H_sym))
         end
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         try
             Matrix{T_f}(robust_inv(H))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T_f(NaN), n_coef, n_coef)
         end
     end

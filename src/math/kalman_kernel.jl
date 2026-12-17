@@ -656,7 +656,8 @@ function steady_state_kalman(Z::AbstractMatrix, H::AbstractMatrix,
         try
             cf = cholesky(Hermitian(F_innov))
             Matrix{T}((cf.L' \ (cf.L \ (Zm * P_pred')))')
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             luF = lu(F_innov; check=false)
             if issuccess(luF)
                 Matrix{T}((luF \ (Zm * P_pred'))')
@@ -1778,12 +1779,14 @@ function _simulation_smoother(rng::AbstractRNG, y::AbstractMatrix{T}, Z::Abstrac
     if !use_corr
         Lq = try
             Matrix{T}(cholesky(Symmetric(Matrix{T}((RQRm + RQRm') / 2))).L)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             _psd_sqrt(RQRm)
         end
         Lh = try
             Matrix{T}(cholesky(Symmetric(Matrix{T}((Hm + Hm') / 2))).L)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             _psd_sqrt(Hm)
         end
         # --- 1. unconditional forward simulation from the same prior (predict_first=true) ---

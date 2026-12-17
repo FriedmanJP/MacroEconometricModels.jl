@@ -299,6 +299,9 @@ Cases 4 and 5 (`deterministic=:trend` or `:unrestricted_trend`), `A₁..Aₚ`, r
 and `Sigma` (and hence IRF/FEVD) remain exact, while the linear trend vector `vecm.trend`
 cannot be stored in `VARModel.B`; use `forecast(vecm, h)` directly for trend-preserving
 forecasts.
+
+# Keyword Arguments
+- `warn_trend::Bool=true`: emit a warning when converting a trend-bearing VECM (Cases 4–5) whose linear trend term cannot be represented in `VARModel.B`.
 """
 function to_var(vecm::VECMModel{T}; warn_trend::Bool=true) where {T}
     n = nvars(vecm)
@@ -455,7 +458,7 @@ function _vecm_johansen_guarded(
            e isa LinearAlgebra.PosDefException ||
            e isa LinearAlgebra.LAPACKException
             mom_err = _johansen_moments(Y, p, det_sym)
-            c = try Float64(cond(mom_err.S11)) catch; Inf end
+            c = try Float64(cond(mom_err.S11)) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); Inf end
             throw(SingularSystemError("$caller: Johansen moment matrix S11 is singular"; cond=c))
         end
         rethrow(e)

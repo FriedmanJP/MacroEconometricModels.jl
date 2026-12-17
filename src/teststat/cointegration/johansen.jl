@@ -280,7 +280,7 @@ function test_johansen(Y::AbstractMatrix{T}, p::Int;
     sv0 = svdvals(mom.R0)
     tol0 = max(T(1e-12), T(100) * eps(T)) * (isempty(sv0) ? zero(T) : first(sv0))
     if isempty(sv0) || first(sv0) == zero(T) || last(sv0) <= tol0
-        c0 = try Float64(cond(S00)) catch; Inf end
+        c0 = try Float64(cond(S00)) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); Inf end
         throw(SingularSystemError(
             "johansen_test: residual covariance matrix S00 is singular or rank-deficient";
             cond=c0))
@@ -288,7 +288,7 @@ function test_johansen(Y::AbstractMatrix{T}, p::Int;
     sv1 = svdvals(mom.R1)
     tol1 = max(T(1e-12), T(100) * eps(T)) * (isempty(sv1) ? zero(T) : first(sv1))
     if isempty(sv1) || first(sv1) == zero(T) || last(sv1) <= tol1
-        c1 = try Float64(cond(S11)) catch; Inf end
+        c1 = try Float64(cond(S11)) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); Inf end
         throw(SingularSystemError(
             "johansen_test: lagged level moment matrix S11 is singular or rank-deficient";
             cond=c1))

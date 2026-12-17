@@ -658,7 +658,8 @@ function _nongaussian_vcov(params::AbstractVector{T},
         end, p_L, n_total)
         G_t = Matrix{T}(ForwardDiff.jacobian(obs_vec_fn, p_vec))
         _twostep_ml_joint_vcov(Delta1, G_t, H_22, H_21, eff_type)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         zeros(T, n_total + n_L, n_total + n_L)
     end
 
@@ -743,7 +744,8 @@ function _estimate_nongaussian_ml(model::VARModel{T}, distribution::Symbol;
         angle_starts[2] = if n >= 2
             try
                 _q_to_so_givens(identify_jade(model).Q, n)
-            catch
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
                 _q_to_so_givens(generate_Q(n, T; rng=rng), n)
             end
         else
@@ -754,7 +756,8 @@ function _estimate_nongaussian_ml(model::VARModel{T}, distribution::Symbol;
         angle_starts[3] = if n >= 2
             try
                 _q_to_so_givens(identify_fastica(model; rng=rng).Q, n)
-            catch
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
                 _q_to_so_givens(generate_Q(n, T; rng=rng), n)
             end
         else
@@ -791,11 +794,13 @@ function _estimate_nongaussian_ml(model::VARModel{T}, distribution::Symbol;
                                     iterations=max_iter, g_tol=tol_T,
                                     f_reltol=(tol_T < T(1e-6) ? zero(T) : T(1e-12)),
                                     allow_f_increases=true)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             try
                 _minimize_unconstrained(neg_ll, p0; method=:nelder_mead,
                                         iterations=max_iter, g_tol=tol_T)
-            catch
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
                 nothing
             end
         end

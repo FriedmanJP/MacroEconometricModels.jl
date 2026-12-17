@@ -235,7 +235,8 @@ function _lm_second_stage(S::AbstractVector{T}, dZ::AbstractMatrix{T},
     sigma2 = dot(resid_vec, resid_vec) / T(dof)
     R_inv = try
         inv(R)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return (T(Inf), best_p)
     end
     se1 = sqrt(max(sigma2 * sum(abs2, @view(R_inv[1, :])), zero(T)))

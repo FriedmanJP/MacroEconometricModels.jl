@@ -98,6 +98,12 @@ With `share < 1`, every mode scales the affected entries toward zero by
 Reports losses in levels, as a share of baseline gross output, and as a share
 of baseline GDP (total value added).
 
+# Keyword Arguments
+- `mode::Symbol=:complete`: extraction pattern (`:complete`, `:backward`, `:forward`, or `:partial`).
+- `share::Real=1.0`: extraction fraction in `(0, 1]`.
+- `region::Union{Nothing,AbstractString}=nothing`: optional MRIO region name to extract as a whole.
+- `check_productive::Bool=true`: validate Hawkins–Simon productivity (spectral radius `< 1`) on the extracted technical-coefficients matrix before inverting `(I - A)`.
+
 # Orientation
 Column orientation: ``A = Z\\hat{x}^{-1}``, ``x = (I - A)^{-1} y``.
 

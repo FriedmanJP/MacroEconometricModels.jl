@@ -1,0 +1,90 @@
+name: Coverage
+
+on:
+  schedule:
+    # Weekly Tuesday 03:00 JST (Monday 18:00 UTC) public coverage audit across all 4 integration shards.
+    - cron: '0 18 * * 1'
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Publicly verifiable code coverage across all 4 balanced Ubuntu :integration
+  # pillar shards (structural-ra, structural-ha, multivariate, econometrics)
+  # with --check-bounds=yes and --code-coverage=user. Uploads LCOV reports as
+  # public workflow artifacts and publishes per-pillar flags to Codecov.
+  coverage:
+    name: Coverage - ubuntu-latest - ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+    permissions:
+      actions: write
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - structural-ra
+          - structural-ha
+          - multivariate
+          - econometrics
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        with:
+          version: '1'
+          arch: x64
+
+      - name: Detect Julia CPU name
+        id: cpu
+        shell: bash
+        run: |
+          cpu=$(julia --startup-file=no -e 'print(Sys.CPU_NAME)')
+          cpu=${cpu:-unknown}
+          cpu=${cpu//[^-a-zA-Z0-9_.]/_}
+          echo "name=${cpu}" >> "$GITHUB_OUTPUT"
+          echo "Julia CPU_NAME=${cpu}"
+
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+        with:
+          include-matrix: false
+          cache-name: julia-coverage-cache;workflow=${{ github.workflow }};julia=1;arch=x64;cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml') }}
+
+      - uses: julia-actions/julia-buildpkg@e3eb439fad4f9aba7da2667e7510e4a46ebc46e1 # v1.7.0
+
+      - uses: julia-actions/julia-runtest@e89ac6c957d7c4d7e0cb3162f12d8290a008f9d1 # v1.13.0
+        with:
+          coverage: true
+          check_bounds: 'yes'
+          test_args: --suite=${{ matrix.suite }} --jobs=2
+        env:
+          JULIA_NUM_THREADS: auto
+          OPENBLAS_NUM_THREADS: "1"
+
+      - uses: julia-actions/julia-processcoverage@03114f09f119417c3242a9fb6e0b722676aedf38 # v1.2.2
+        with:
+          directories: src
+
+      - name: Upload LCOV coverage artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lcov-${{ matrix.suite }}
+          path: lcov.info
+          retention-days: 90
+          if-no-files-found: error
+
+      - name: Upload LCOV report to Codecov
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          files: lcov.info
+          flags: ${{ matrix.suite }}
+          disable_search: true
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false

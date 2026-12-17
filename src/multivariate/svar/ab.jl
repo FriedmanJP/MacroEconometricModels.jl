@@ -379,7 +379,8 @@ function _ab_concentrated_nll(A::AbstractMatrix{S}, B::AbstractMatrix{S},
     (!isfinite(ldA) || !isfinite(ldB) || sA == 0 || sB == 0) && return S(Inf)
     K = try
         B \ A
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return S(Inf)
     end
     any(!isfinite, K) && return S(Inf)
@@ -396,7 +397,8 @@ function _ab_lr_penalty(A::AbstractMatrix{S}, B::AbstractMatrix{S},
                         C1::AbstractMatrix, lr::AbstractMatrix) where {S}
     B0 = try
         A \ B
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return S(Inf)
     end
     any(!isfinite, B0) && return S(Inf)
@@ -451,7 +453,8 @@ function _ab_jacobian_rank(θ::AbstractVector{T}, pattern::SVARPattern,
     isempty(θ) && return 0
     J = try
         ForwardDiff.jacobian(x -> _ab_mapping(x, pattern, C1), θ)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return 0
     end
     any(!isfinite, J) && return 0
@@ -666,7 +669,8 @@ function _ab_se(θ::Vector{T}, pattern::SVARPattern{T}, Sigma::Matrix{T},
     obj_unpen = x -> _ab_nll_theta(x, pattern, Sigma, Tobs, nothing, zero(T))
     H = try
         ForwardDiff.hessian(obj_unpen, θ)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return nothing, nothing
     end
     any(!isfinite, H) && return nothing, nothing
@@ -674,7 +678,8 @@ function _ab_se(θ::Vector{T}, pattern::SVARPattern{T}, Sigma::Matrix{T},
     V = if pattern.long_run !== nothing && C1 !== nothing
         G = try
             ForwardDiff.jacobian(x -> _ab_lr_constraints(x, pattern, C1), θ)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return nothing, nothing
         end
         any(!isfinite, G) && return nothing, nothing
@@ -683,14 +688,16 @@ function _ab_se(θ::Vector{T}, pattern::SVARPattern{T}, Sigma::Matrix{T},
         Hn = Matrix{T}(Symmetric(transpose(N) * H * N))
         Vn = try
             Matrix{T}(robust_inv(Hermitian(Hn); silent=true))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return nothing, nothing
         end
         Matrix{T}(Symmetric(N * Vn * transpose(N)))
     else
         try
             Matrix{T}(robust_inv(Hermitian(H); silent=true))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return nothing, nothing
         end
     end

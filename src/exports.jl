@@ -99,21 +99,16 @@ export has_capability
 export block_name, block_ports, block_parameters, block_capabilities
 export block_steady_state, block_transition, validate_block_dag
 export ExpectationNode, SymExpr
-export sym_const, sym_var, sym_shock, sym_param, sym_ident, sym_ref, sym_call, sym_expect
-export parse_symexpr, to_expr
 export ParameterDecl, VariableDecl, ShockDecl, InformationDecl
 export EquationIR, ConstraintIR, CalibrationTargetIR, OptimizeIR, EpsteinZin, EpsteinZinIR, AgentStateDecl
 export BlockIR, AgentBlockIR, EconomyIR
 export EquationBlock, AgentBlock, Economy
-export AbstractResidualKernel, TapeOp, TapeKernel, PackedKernel
+export AbstractResidualKernel
 export ParameterPartition, StructuralSparsity, CompiledEconomy
-export ScopePortCheckPass, ExpectationLiftPass, LogScaleTransformPass
-export CanonicalLagLeadPass, DependencyAndSparsityPass
-export default_passes, compile, residual, residual!
-export kernel_jacobians, kernel_hessian
+export compile, residual, residual!
 export economy_steady_state, economy_ssj_jacobian
 # Pillar 8 Structural DSL Macros, Symbolic FOCs & Unified Solvers (DSL-02, #998)
-export @block, @model, sym_diff, OptimizeFOCPass
+export @block, @model
 export EconomySteadyState, steady_state, steady_state_sensitivity
 export StochasticSteadyState, stochastic_steady_state
 export AssetPricingMoments, asset_pricing_moments
@@ -128,7 +123,7 @@ export DiscreteHAAgentBlock, ContinuousTimeAgentBlock, LifeCycleAgentBlock
 export DCEGMAgentBlock, LumpyFirmAgentBlock, IntermediaryAgentBlock
 export EGM, TwoAssetEGM, DCEGM, HowardVFI, UpwindHJB, LifeCycleEGM
 export SSJ, Reiter, KrusellSmith, Perturbation, Projection, PFI, VFI, RationalInattention
-export StickyInfo, StickyInfoSolution, solve_sticky_info, lower_sticky_truncation, whittle_loglikelihood, autocovariance
+export StickyInfo, StickyInfoSolution, solve_sticky_info, whittle_loglikelihood, autocovariance
 export DispersedInfo, GERISolution, DispersedInfoSolution, solve_ge_ri, solve_dispersed_info
 export AbstractEndogenousProcess, TwoStateEmployment, MarkovTransition, evaluate_transition
 export EndogenousMarkovHAAgentBlock
@@ -221,7 +216,7 @@ export distribution_irf, inequality_irf, simulate_panel, test_den_haan
 # Sequence-space block composition (DAG) + second-order SSJ
 export AbstractSSJBlock, SimpleBlock, HetBlock, SSJModel
 export SSJGEJacobian, SSJImpulseResponse
-export combine_blocks, block_jacobian, ssj_jacobian, ssj_irf, ssj_arg_order
+export combine_blocks, block_jacobian, ssj_jacobian, ssj_irf
 # DCEGM — discrete-continuous choice (Iskhakov et al. 2017)
 export DCEGMProblem, DCEGMSolution, DCEGMDistribution
 export DCEGMUtility, DCEGMIncome
@@ -419,7 +414,6 @@ export DSGEVARPrior, DSGEVARLambdaProfile, DSGEVARPosterior, dsge_var_prior, sel
 # Exports - Prior Functions
 # =============================================================================
 
-export gen_dummy_obs
 export log_marginal_likelihood
 export optimize_hyperparameters
 export optimize_hyperparameters_full
@@ -552,11 +546,6 @@ export QuantileFactorPanelModel, estimate_panel_qfm
 
 export get_log_level, set_log_level, with_log_level  # structured-logging facade (#348, #1012, #1024)
 export AbstractStateSpaceModel, ReproFieldDiff       # API-02 (#1024)
-export robust_inv
-export safe_cholesky
-export safe_cholesky_jitter
-export construct_var_matrices
-export extract_ar_coefficients
 export companion_matrix
 
 # Type accessor functions
@@ -608,9 +597,9 @@ export estimate_doubly_robust_lp, propensity_diagnostics
 
 export estimate_gmm, gmm_objective, gmm_summary
 export optimal_weighting_matrix, identity_weighting
-export test_hansen_j, numerical_gradient
+export test_hansen_j
 export estimate_lp_gmm, lp_gmm_moments
-export linear_gmm_solve, gmm_sandwich_vcov, andrews_lu_mmsc
+export andrews_lu_mmsc
 export ParameterTransform, to_unconstrained, to_constrained, transform_jacobian, log_jacobian
 export SMMModel, estimate_smm, autocovariance_moments, autocovariance_moment_contributions
 
@@ -718,7 +707,7 @@ export identify_dcov, identify_hsic, identify_cvm
 # Non-Gaussian ML SVAR
 export identify_student_t, identify_mixture_normal
 export identify_pml, identify_skew_normal, identify_nongaussian_ml
-export LMSSVARResult, estimate_lms_svar, lms_project_B
+export LMSSVARResult, estimate_lms_svar
 export SVARHypothesisTest, NonGaussianDiagnostics
 export recursiveness_hypothesis, impact_zero_hypothesis, impact_linear_hypothesis
 export long_run_hypothesis, horizon_irf_hypothesis, mixed_svar_hypothesis
@@ -747,7 +736,7 @@ export test_lambda_distinct, test_restrictions
 export test_gaussian_shock_count
 
 # Non-fundamental Strong SVARMA core & estimation (NGID-05 #905, NGID-06 #906, NGID-07 #907)
-export SVARMAModel, ssvarma_filter_shocks, fundamentalness_regime, blaschke_representations
+export SVARMAModel, fundamentalness_regime, blaschke_representations
 export estimate_svarma
 export FundamentalnessTestResult, SufficientInformationTestResult
 export test_fundamentalness, test_sufficient_information

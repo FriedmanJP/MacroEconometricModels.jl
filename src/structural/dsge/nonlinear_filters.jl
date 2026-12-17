@@ -687,26 +687,6 @@ function _gauss_eta2_cov(::Type{T}, n_eps::Int) where {T<:AbstractFloat}
     return Sig
 end
 
-"""
-    quadratic_kalman_loglik(nlss::NonlinearStateSpace{T}, data::AbstractMatrix;
-                            filter::QuadraticKalmanFilter=QuadraticKalmanFilter()) -> T
-    quadratic_kalman_loglik(sol::PerturbationSolution{T}, data::AbstractMatrix,
-                            observables::Vector{Symbol};
-                            measurement_error=nothing,
-                            filter::QuadraticKalmanFilter=QuadraticKalmanFilter()) -> T
-
-Compute the deterministic log-likelihood of a 2nd-order pruned perturbation
-model via the Quadratic Kalman Filter (Gaussian closure on the compressed
-augmented state `z_t = [x_f; x_s; vech(x_f x_f')]`).
-
-Supports zero or positive measurement error `H`, handles `NaN` missing
-observations, and collapses identically to the exact linear Gaussian Kalman
-filter when second-order terms vanish.
-
-# Keyword Arguments
-- `filter::QuadraticKalmanFilter=QuadraticKalmanFilter()`: quadratic Kalman filter initialization and jitter configuration.
-- `measurement_error=nothing`: optional observation measurement-error specification (scalar, standard-deviation vector, or covariance matrix) for solution dispatches.
-"""
 # Exact Koopman–Durbin (2003) correlated diffuse update step for QKF/CKF (A17)
 function _nl_diffuse_correlated_step(z_cur::Vector{T}, P_star::Matrix{T}, P_inf::Matrix{T},
                                      c_z::Vector{T}, A_z::Matrix{T},
@@ -815,6 +795,29 @@ function _nl_diffuse_correlated_step(z_cur::Vector{T}, P_star::Matrix{T}, P_inf:
     return ll_t, z_next, _enforce_psd(Ps_next, zero(T)), Pi_next
 end
 
+"""
+    quadratic_kalman_loglik(nlss::NonlinearStateSpace{T}, data::AbstractMatrix;
+                            filter::QuadraticKalmanFilter=QuadraticKalmanFilter(),
+                            kappa::Real=1e6) -> T
+    quadratic_kalman_loglik(sol::PerturbationSolution{T}, data::AbstractMatrix,
+                            observables::Vector{Symbol};
+                            measurement_error=nothing,
+                            filter::QuadraticKalmanFilter=QuadraticKalmanFilter(),
+                            kappa::Real=1e6) -> T
+
+Compute the deterministic log-likelihood of a 2nd-order pruned perturbation
+model via the Quadratic Kalman Filter (Gaussian closure on the compressed
+augmented state `z_t = [x_f; x_s; vech(x_f x_f')]`).
+
+Supports zero or positive measurement error `H`, handles `NaN` missing
+observations, and collapses identically to the exact linear Gaussian Kalman
+filter when second-order terms vanish.
+
+# Keyword Arguments
+- `filter::QuadraticKalmanFilter=QuadraticKalmanFilter()`: quadratic Kalman filter initialization and jitter configuration.
+- `measurement_error=nothing`: optional observation measurement-error specification (scalar, standard-deviation vector, or covariance matrix) for solution dispatches.
+- `kappa::Real=1e6`: diffuse prior variance scale when `filter.init === :diffuse`.
+"""
 function quadratic_kalman_loglik(nlss::NonlinearStateSpace{T},
                                  data::AbstractMatrix;
                                  filter::QuadraticKalmanFilter=QuadraticKalmanFilter(),
@@ -1400,6 +1403,7 @@ when `nlss.order <= 2`.
 # Keyword Arguments
 - `filter::CubicKalmanFilter=CubicKalmanFilter()`: cubic Kalman filter initialization, quadrature order, and jitter configuration.
 - `measurement_error=nothing`: optional observation measurement-error specification for solution dispatches.
+- `kappa::Real=1e6`: diffuse prior variance scale when `filter.init === :diffuse`.
 """
 function cubic_kalman_loglik(nlss::NonlinearStateSpace{T},
                              data::AbstractMatrix;

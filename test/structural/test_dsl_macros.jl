@@ -173,10 +173,10 @@ using MacroEconometricModels
     # =========================================================================
     @testset "@optimize auto-FOCs reproduce hand-derived RBC & labor supply" begin
         # 2a. Symbolic differentiation unit checks (CRRA, habit, adjustment cost)
-        c0 = sym_var(:C, 0)
-        σp = sym_param(:σ)
+        c0 = MacroEconometricModels.sym_var(:C, 0)
+        σp = MacroEconometricModels.sym_param(:σ)
         u_crra = (c0^(1.0 - σp)) / (1.0 - σp)
-        du = sym_diff(u_crra, c0)
+        du = MacroEconometricModels.sym_diff(u_crra, c0)
         # Evaluate du at C=2.0, σ=2.0 -> 2^(-2) = 0.25
         k_du = MacroEconometricModels.compile_tape(
             [du], Dict(:C => 1), Dict{Symbol,Int}(), Dict(:σ => 1);

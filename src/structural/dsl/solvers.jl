@@ -3461,7 +3461,7 @@ via the Implicit Function Theorem:
 \\frac{\\partial y_{\\text{ss}}}{\\partial \\theta} = -(J_{\\text{lag}} + J_{\\text{cur}} + J_{\\text{lead}})^{-1} J_\\theta
 ```
 
-using single-pass `ForwardDiff` [`kernel_jacobians`](@ref).
+using single-pass `ForwardDiff` `MacroEconometricModels.kernel_jacobians`.
 """
 function steady_state_sensitivity(
     econ::Economy,
@@ -3836,7 +3836,7 @@ end
     linearize(econ::Economy; ss=nothing) -> LinearDSGE{Float64}
 
 Linearize `econ` around its steady state in a single `ForwardDiff` pass over
-its compiled [`TapeKernel`](@ref), propagating non-unit and correlated
+its compiled `MacroEconometricModels.TapeKernel`, propagating non-unit and correlated
 `@shocks` covariance ``\\Sigma_\\varepsilon`` into `Psi`.
 
 # Arguments

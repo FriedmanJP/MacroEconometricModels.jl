@@ -176,7 +176,7 @@ using MacroEconometricModels
         model = estimate_var(Y, p)
 
         Phi = MacroEconometricModels._compute_ma_coefficients(model, 5)
-        L = safe_cholesky(model.Sigma)
+        L = MacroEconometricModels.safe_cholesky(model.Sigma)
         Q = MacroEconometricModels.generate_Q(n, Float64)
 
         restrictions_no_zeros = SVARRestrictions(ZeroRestriction[], SignRestriction[], n, n)
@@ -209,7 +209,7 @@ using MacroEconometricModels
         model = estimate_var(Y, p)
 
         Phi = MacroEconometricModels._compute_ma_coefficients(model, 5)
-        L = safe_cholesky(model.Sigma)
+        L = MacroEconometricModels.safe_cholesky(model.Sigma)
         restrictions = SVARRestrictions([ZeroRestriction(2, 1, 0)], SignRestriction[], n, n)
 
         constraints = MacroEconometricModels._build_zero_constraint_matrix(restrictions, 1, Phi, L)
@@ -228,7 +228,7 @@ using MacroEconometricModels
 
         horizon = 5
         Phi = MacroEconometricModels._compute_ma_coefficients(model, horizon)
-        L = safe_cholesky(model.Sigma)
+        L = MacroEconometricModels.safe_cholesky(model.Sigma)
         Q = MacroEconometricModels.generate_Q(n, Float64)
 
         irf_arr = MacroEconometricModels._compute_irf_for_Q(model, Q, Phi, L, horizon)
@@ -244,7 +244,7 @@ using MacroEconometricModels
         Y = randn(rng, 100, 2)
         model = estimate_var(Y, 1)
         Phi = MacroEconometricModels._compute_ma_coefficients(model, 5)
-        Lm = safe_cholesky(model.Sigma)
+        Lm = MacroEconometricModels.safe_cholesky(model.Sigma)
         La = LowerTriangular(Matrix(Matrix(Lm)')')
         @test La isa LowerTriangular{Float64,Adjoint{Float64,Matrix{Float64}}}
         Q = Matrix{Float64}(I, 2, 2)
@@ -259,7 +259,7 @@ using MacroEconometricModels
         model = estimate_var(Y, p)
 
         Phi = MacroEconometricModels._compute_ma_coefficients(model, 5)
-        L = safe_cholesky(model.Sigma)
+        L = MacroEconometricModels.safe_cholesky(model.Sigma)
         zeros_r = [ZeroRestriction(2, 1, 0), ZeroRestriction(3, 1, 0), ZeroRestriction(3, 2, 0)]
         restrictions = SVARRestrictions(zeros_r, SignRestriction[], n, n)
 
@@ -329,7 +329,7 @@ end
         Y = randn(rng, T_obs, n) * B_corr'
         model = estimate_var(Y, p)
 
-        L = safe_cholesky(model.Sigma)
+        L = MacroEconometricModels.safe_cholesky(model.Sigma)
         Q = MacroEconometricModels.generate_Q(n, Float64; rng=rng)
 
         A0, Aplus = MacroEconometricModels._rf_to_struct(model.B, L, Q)
@@ -337,7 +337,7 @@ end
         @test isapprox(B_rec, model.B, atol=1e-10)
         @test isapprox(Sigma_rec, model.Sigma, atol=1e-12)
 
-        L_rec = safe_cholesky(Sigma_rec)
+        L_rec = MacroEconometricModels.safe_cholesky(Sigma_rec)
         Q_rec = Matrix{Float64}(L_rec') * A0
         @test norm(Q_rec' * Q_rec - I(n)) < 1e-12
         @test isapprox(Q_rec, Q, atol=1e-10)
@@ -354,7 +354,7 @@ end
 
         restrictions = SVARRestrictions(n; zeros=[zero_restriction(2, 1)])
         Phi = MacroEconometricModels._compute_ma_coefficients(model, 1)
-        L = safe_cholesky(model.Sigma)
+        L = MacroEconometricModels.safe_cholesky(model.Sigma)
         setup = MacroEconometricModels._AriasSVARSetup(restrictions, n, Float64)
 
         Q_orig = MacroEconometricModels._draw_Q_with_zero_restrictions(restrictions, Phi, L)
@@ -375,7 +375,7 @@ end
 
         result = identify_arias(model, restrictions, 10; n_draws=10, n_rotations=100, rng=rng)
         Phi = MacroEconometricModels._compute_ma_coefficients(model, 10)
-        L = safe_cholesky(model.Sigma)
+        L = MacroEconometricModels.safe_cholesky(model.Sigma)
         setup = MacroEconometricModels._AriasSVARSetup(restrictions, n, Float64)
 
         for Q in result.Q_draws
@@ -459,7 +459,7 @@ end
 
         restrictions = SVARRestrictions(n; zeros=[zero_restriction(2, 1)])
         Phi = MacroEconometricModels._compute_ma_coefficients(model, 1)
-        L = safe_cholesky(model.Sigma)
+        L = MacroEconometricModels.safe_cholesky(model.Sigma)
         setup = MacroEconometricModels._AriasSVARSetup(restrictions, n, Float64)
 
         Q = MacroEconometricModels._draw_Q_with_zero_restrictions(restrictions, Phi, L)
@@ -485,7 +485,7 @@ end
         restrictions = SVARRestrictions(n; zeros=zrs)
 
         Phi = MacroEconometricModels._compute_ma_coefficients(model, 1)
-        L = safe_cholesky(model.Sigma)
+        L = MacroEconometricModels.safe_cholesky(model.Sigma)
         setup = MacroEconometricModels._AriasSVARSetup(restrictions, n, Float64)
         Q = MacroEconometricModels._draw_Q_with_zero_restrictions(restrictions, Phi, L)
 
@@ -544,7 +544,7 @@ end
             signs=[sign_restriction(1, 1, :positive)])
         rng = Xoshiro(75601)
         Phi = MEM._compute_ma_coefficients(model, 10)
-        L = safe_cholesky(model.Sigma)
+        L = MacroEconometricModels.safe_cholesky(model.Sigma)
         setup = MEM._AriasSVARSetup(restrictions, 3, Float64; rng=Xoshiro(75602))
         ws_ad = Float64[]
         ws_fd = Float64[]

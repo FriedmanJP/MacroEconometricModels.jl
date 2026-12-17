@@ -271,7 +271,8 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
                 res = _suppress_warnings(() -> _minimize_unconstrained(
                     f, u0; method=:lbfgs, grad! = g!,
                     iterations=max_iter, g_tol=1e-8))
-            catch
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
                 continue
             end
             ssr_st = res.minimum

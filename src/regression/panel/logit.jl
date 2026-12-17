@@ -342,7 +342,8 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         (any(isnan, info) || any(isinf, info)) && break
         step = try
             info \ grad
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             break
         end
         # Backtrack if the full Newton step does not improve the likelihood (guards
@@ -395,7 +396,8 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
         else
             bread
         end
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         zeros(T, k_act, k_act)
     end
     vcov_mat = zeros(T, k, k)
@@ -832,7 +834,8 @@ function _agh_newton_polish(nll::F, theta::Vector{T}) where {F,T<:AbstractFloat}
         H = ForwardDiff.hessian(nll, theta)
         step = try
             -(Hermitian((H .+ H') ./ 2) \ g)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             break
         end
         all(isfinite, step) || break
@@ -894,7 +897,8 @@ function _re_logit_null_loglik(y::Vector{T}, unique_groups::Vector{Int},
             iterations=min(maxiter, 500), f_reltol=tol)
         th_null, _ = _agh_newton_polish(nll_null, res_null.minimizer)
         _re_logit_agh_loglik(th_null, y, X_null, unique_groups, group_obs, nodes, weights)
-    catch
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
         ll_pooled
     end
     isfinite(ll_re) ? max(ll_re, ll_pooled) : ll_pooled

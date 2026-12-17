@@ -107,12 +107,12 @@ abstract type AbstractEstimator end
 Abstract supertype for composable compiler passes transforming [`EconomyIR`](@ref)
 during [`compile`](@ref).
 
-Built-in passes are assembled by [`default_passes`](@ref) and execute sequentially
+Built-in passes are assembled by `MacroEconometricModels.default_passes` and execute sequentially
 to validate ports, lift expectations, transform log-scaled variables, augment
 lags/leads, and compute structural sparsity.
 
 # See Also
-[`compile`](@ref), [`default_passes`](@ref), [`EconomyIR`](@ref)
+[`compile`](@ref), `MacroEconometricModels.default_passes`, [`EconomyIR`](@ref)
 """
 abstract type AbstractIRPass end
 
@@ -140,7 +140,7 @@ abstract type AbstractBlockCapability end
 Capability trait indicating that a block exposes flat algebraic residual
 equations ``F(y_t, y_{t-1}, y_{t+1}, \\varepsilon_t, \\theta) = 0``.
 
-Blocks advertising `HasFlatResiduals` can be lowered into [`TapeKernel`](@ref)
+Blocks advertising `HasFlatResiduals` can be lowered into `MacroEconometricModels.TapeKernel`
 residual evaluators during [`compile`](@ref).
 
 # See Also

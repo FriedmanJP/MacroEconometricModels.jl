@@ -19,10 +19,10 @@ ll_nile = estimate_local_level(nile)
 ## Syntax
 
 ```julia
-# Hardened matrix inversion and scale-relative Cholesky factorization (Dual-preserving)
-Ainv         = robust_inv(A; silent=false, rcond_tol=sqrt(eps(T)))
-L            = safe_cholesky(A; rel_jitter=1e-10, silent=false)
-L, jitter    = safe_cholesky_jitter(A; rel_jitter=1e-10, silent=false)
+# Hardened internal matrix inversion and scale-relative Cholesky factorization (Dual-preserving)
+Ainv         = MacroEconometricModels.robust_inv(A; silent=false, rcond_tol=sqrt(eps(T)))
+L            = MacroEconometricModels.safe_cholesky(A; rel_jitter=1e-10, silent=false)
+L, jitter    = MacroEconometricModels.safe_cholesky_jitter(A; rel_jitter=1e-10, silent=false)
 
 # Steady-state Kalman filter via discrete algebraic Riccati equation (DARE)
 ssk          = steady_state_kalman(Z, H, Tt, RQR; G=nothing)
@@ -52,9 +52,9 @@ report(ssk)
 Factor a strictly positive-definite matrix and a rank-1 positive semi-definite covariance matrix via `safe_cholesky_jitter`, and invert a near-singular system safely via `robust_inv`:
 
 ```@example inf_kalman
-L_pd, j_pd   = safe_cholesky_jitter(S_pd; silent=true)
-L_psd, j_psd = safe_cholesky_jitter(S_psd; silent=true)
-A_pinv       = robust_inv(A_ill; silent=true)
+L_pd, j_pd   = MacroEconometricModels.safe_cholesky_jitter(S_pd; silent=true)
+L_psd, j_psd = MacroEconometricModels.safe_cholesky_jitter(S_psd; silent=true)
+A_pinv       = MacroEconometricModels.robust_inv(A_ill; silent=true)
 DataFrame(Operation = ["safe_cholesky_jitter(S_pd)",
                        "safe_cholesky_jitter(S_psd)",
                        "robust_inv(A_ill) Moore-Penrose check"],
@@ -100,9 +100,9 @@ where:
 Both `robust_inv` and `safe_cholesky` / `safe_cholesky_jitter` accept arbitrary `Real` tolerances on `Float32`, `Float64`, `BigFloat`, integer, and `ForwardDiff.Dual` matrices—preserving exact automatic-differentiation partial derivatives while rejecting genuinely indefinite matrices with `SingularSystemError`:
 
 ```@example inf_kalman
-L_f32, j_f32 = safe_cholesky_jitter(Float32.(S_pd); rel_jitter=1e-10, silent=true)
+L_f32, j_f32 = MacroEconometricModels.safe_cholesky_jitter(Float32.(S_pd); rel_jitter=1e-10, silent=true)
 indef_err = try
-    safe_cholesky([1.0 0.0; 0.0 -5.0]; silent=true)
+    MacroEconometricModels.safe_cholesky([1.0 0.0; 0.0 -5.0]; silent=true)
     nothing
 catch e
     e

@@ -2491,6 +2491,7 @@ Compute the maximum absolute Euler equation residual across random test points w
 
 # Keyword Arguments
 - `n_test::Int=1000`: number of uniformly sampled state-space test points.
+- `next_state::Symbol=:nonlinear`: transition law used for next-period states (`:nonlinear` policy evaluation or `:linear`).
 - `rng=Random.default_rng()`: random number generator for test-point sampling.
 - `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 

@@ -74,7 +74,8 @@ const _BUBBLE_CV_CACHE_CAP = 64
     sigma2 = dot(resid, resid) / T(dof)
     R_inv = try
         inv(R)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return T(-Inf)
     end
     xtx_inv_22 = sum(abs2, @view(R_inv[2, :]))

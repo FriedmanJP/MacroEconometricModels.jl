@@ -15,6 +15,12 @@ binary response models.
 # Variance Inflation Factors
 # =============================================================================
 
+function _require_ols_wls(m::RegModel, fname::AbstractString)
+    (m.method === :iv || m.Z !== nothing) && throw(ArgumentError(
+        "$fname is defined for OLS/WLS RegModel fits only (got method=:$(m.method))"))
+    return nothing
+end
+
 """
     vif(m::RegModel{T}) -> Vector{T}
 
@@ -42,12 +48,6 @@ v = vif(m)  # VIF for x1, x2
   Wiley.
 - Greene, W. H. (2018). *Econometric Analysis*. 8th ed. Pearson, ch. 4.
 """
-function _require_ols_wls(m::RegModel, fname::AbstractString)
-    (m.method === :iv || m.Z !== nothing) && throw(ArgumentError(
-        "$fname is defined for OLS/WLS RegModel fits only (got method=:$(m.method))"))
-    return nothing
-end
-
 function vif(m::RegModel{T}) where {T<:AbstractFloat}
     _require_ols_wls(m, "vif")
     X = m.X

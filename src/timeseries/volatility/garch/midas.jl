@@ -288,7 +288,8 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
         H = _numerical_hessian(obj, p_opt)
         S = ForwardDiff.jacobian(θ_ -> _garch_midas_loglik_contribs(θ_, r_ret, Z, K), p_opt)
         Matrix{Float64}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(NaN, 6, 6)
     end
 
@@ -345,7 +346,8 @@ function StatsAPI.vcov(m::GARCHMIDASModel{T}; cov_type::Symbol=:robust) where {T
             else
                 _hessian_cov_inv(H)
             end
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T(NaN), 6, 6)
         end
     end
@@ -451,7 +453,8 @@ StatsAPI.predict(m::GARCHMIDASModel, h::Int) = forecast(m, h).forecast
 function _show_garch_midas(io::IO, m::GARCHMIDASModel{T}) where {T}
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T(NaN), 6)
     end
     # short-run block: μ, α, β

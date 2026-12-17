@@ -110,53 +110,6 @@ end
 # Public estimator
 # =============================================================================
 
-"""
-    estimate_pmg(pd::PanelData, y::Symbol, xs::Symbol...;
-                 p=1, q=1, method=:pmg, trend=:constant, max_iter=100, tol=default_abstol(T))
-    estimate_pmg(y, X, id, time; xnames=nothing, yname="y", kwargs...)
-
-Estimate a dynamic heterogeneous-panel ARDL(`p`, `q`) in error-correction form.
-`method` selects the estimator:
-
-- `:pmg` — Pooled Mean Group (common long-run `θ`, heterogeneous short-run + `φ_i`).
-- `:mg`  — Mean Group (per-unit unrestricted ARDL, averaged).
-- `:dfe` — Dynamic Fixed Effects (pooled, unit intercepts, clustered SEs).
-
-# Arguments
-- `pd::PanelData` — panel from [`xtset`](@ref); `y` is the dependent variable symbol and
-  `xs...` the long-run regressor symbols. Alternatively pass `y::AbstractVector`,
-  `X::AbstractMatrix`, `id`, and `time` vectors directly.
-
-# Keyword Arguments
-- `p::Int=1` — autoregressive order (`≥ 1`).
-- `q::Int=1` — distributed-lag order (`≥ 0`).
-- `method::Symbol=:pmg` — estimator (`:pmg`, `:mg`, or `:dfe`).
-- `trend::Symbol=:constant` — deterministic specification (`:none`, `:constant`, or `:trend`).
-- `max_iter::Int=100` — maximum PMG outer-loop iterations.
-- `tol::Real=default_abstol(T)` — convergence tolerance for the PMG outer loop.
-- `xnames::Union{Nothing,Vector{String}}=nothing` — regressor labels for the `(y, X, id, time)` method.
-- `yname::AbstractString="y"` — dependent-variable label for the `(y, X, id, time)` method.
-
-# Returns
-`PMGModel{T}` with the long-run block (`theta`/`theta_se`/`theta_vcov`), per-unit
-error-correction speeds `phi_i`, the averaged short-run block, per-unit variances, the
-log-likelihood, and convergence diagnostics.
-
-# Notes on the PMG algorithm
-The concentrated (profile) likelihood is maximised by **block coordinate ascent**: given
-`θ`, each unit's `(φ_i, short-run, σ²_i)` is a closed-form OLS update; given the unit
-parameters, `θ` is a closed-form pooled-GLS update
-`θ = [Σ_i (φ_i²/σ²_i) Xlag_i'Xlag_i]⁻¹ Σ_i (−φ_i/σ²_i) Xlag_i'r_i` with
-`r_i = Δy_i − W_iγ_i − φ_i y_{i,-1}`. The two steps alternate until `‖Δθ‖∞ < tol`. (An
-`Optim.optimize` outer step on `θ` with forward-diff gradients is an equivalent
-alternative; the closed-form GLS update is used here because it yields the inverse-
-information covariance of `θ` directly.)
-
-# References
-- Pesaran, M. H., Shin, Y. & Smith, R. P. (1999). *JASA* 94(446), 621–634.
-- Pesaran, M. H. & Smith, R. (1995). *Journal of Econometrics* 68(1), 79–113.
-- Blackburne, E. F. & Frank, M. W. (2007). *Stata Journal* 7(2), 197–208.
-"""
 # Validate per-unit sorted calendar timestamps for duplicate periods or interior gaps.
 function _panel_calendar_step(all_times::AbstractVector)
     length(all_times) <= 1 && return nothing
@@ -219,6 +172,53 @@ function _validate_panel_contiguous_time(t_sorted::AbstractVector, step, unit_la
     return nothing
 end
 
+"""
+    estimate_pmg(pd::PanelData, y::Symbol, xs::Symbol...;
+                 p=1, q=1, method=:pmg, trend=:constant, max_iter=100, tol=default_abstol(T))
+    estimate_pmg(y, X, id, time; xnames=nothing, yname="y", kwargs...)
+
+Estimate a dynamic heterogeneous-panel ARDL(`p`, `q`) in error-correction form.
+`method` selects the estimator:
+
+- `:pmg` — Pooled Mean Group (common long-run `θ`, heterogeneous short-run + `φ_i`).
+- `:mg`  — Mean Group (per-unit unrestricted ARDL, averaged).
+- `:dfe` — Dynamic Fixed Effects (pooled, unit intercepts, clustered SEs).
+
+# Arguments
+- `pd::PanelData` — panel from [`xtset`](@ref); `y` is the dependent variable symbol and
+  `xs...` the long-run regressor symbols. Alternatively pass `y::AbstractVector`,
+  `X::AbstractMatrix`, `id`, and `time` vectors directly.
+
+# Keyword Arguments
+- `p::Int=1` — autoregressive order (`≥ 1`).
+- `q::Int=1` — distributed-lag order (`≥ 0`).
+- `method::Symbol=:pmg` — estimator (`:pmg`, `:mg`, or `:dfe`).
+- `trend::Symbol=:constant` — deterministic specification (`:none`, `:constant`, or `:trend`).
+- `max_iter::Int=100` — maximum PMG outer-loop iterations.
+- `tol::Real=default_abstol(T)` — convergence tolerance for the PMG outer loop.
+- `xnames::Union{Nothing,Vector{String}}=nothing` — regressor labels for the `(y, X, id, time)` method.
+- `yname::AbstractString="y"` — dependent-variable label for the `(y, X, id, time)` method.
+
+# Returns
+`PMGModel{T}` with the long-run block (`theta`/`theta_se`/`theta_vcov`), per-unit
+error-correction speeds `phi_i`, the averaged short-run block, per-unit variances, the
+log-likelihood, and convergence diagnostics.
+
+# Notes on the PMG algorithm
+The concentrated (profile) likelihood is maximised by **block coordinate ascent**: given
+`θ`, each unit's `(φ_i, short-run, σ²_i)` is a closed-form OLS update; given the unit
+parameters, `θ` is a closed-form pooled-GLS update
+`θ = [Σ_i (φ_i²/σ²_i) Xlag_i'Xlag_i]⁻¹ Σ_i (−φ_i/σ²_i) Xlag_i'r_i` with
+`r_i = Δy_i − W_iγ_i − φ_i y_{i,-1}`. The two steps alternate until `‖Δθ‖∞ < tol`. (An
+`Optim.optimize` outer step on `θ` with forward-diff gradients is an equivalent
+alternative; the closed-form GLS update is used here because it yields the inverse-
+information covariance of `θ` directly.)
+
+# References
+- Pesaran, M. H., Shin, Y. & Smith, R. P. (1999). *JASA* 94(446), 621–634.
+- Pesaran, M. H. & Smith, R. (1995). *Journal of Econometrics* 68(1), 79–113.
+- Blackburne, E. F. & Frank, M. W. (2007). *Stata Journal* 7(2), 197–208.
+"""
 function estimate_pmg(pd::PanelData{T}, y::Symbol, xs::Symbol...;
                       p::Int=1, q::Int=1, method::Symbol=:pmg,
                       trend::Symbol=:constant, max_iter::Int=100,

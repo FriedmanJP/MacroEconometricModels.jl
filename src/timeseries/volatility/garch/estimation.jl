@@ -331,7 +331,8 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
         S = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, y_vec, p, q; dist=dist),
                                  params_cache)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, k)
     end
 
@@ -344,7 +345,8 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
             score = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, y_vec, p, q; dist=dist),
                                          params_cache)
             norm(vec(sum(score; dims=1))) < T(1e-3)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             false
         end
     end
@@ -392,7 +394,8 @@ function StatsAPI.vcov(m::GARCHModel{T}; cov_type::Symbol=:robust) where {T}
             else
                 _hessian_cov_inv(H)
             end
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T(NaN), n_params, n_params)
         end
     end
@@ -498,7 +501,8 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
         H = _numerical_hessian(obj, params_cache)
         S = ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, y_vec, p, q; dist=dist), params_cache)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, k)
     end
 
@@ -543,7 +547,8 @@ function StatsAPI.vcov(m::EGARCHModel{T}; cov_type::Symbol=:robust) where {T}
             else
                 _hessian_cov_inv(H)
             end
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T(NaN), n_params, n_params)
         end
     end
@@ -648,7 +653,8 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
         H = _numerical_hessian(obj, params_cache)
         S = ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, y_vec, p, q; dist=dist), params_cache)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, k)
     end
 
@@ -696,7 +702,8 @@ function StatsAPI.vcov(m::GJRGARCHModel{T}; cov_type::Symbol=:robust) where {T}
             else
                 _hessian_cov_inv(H)
             end
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T(NaN), n_params, n_params)
         end
     end
@@ -851,7 +858,8 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
         H = _numerical_hessian(obj, params_opt)
         S = ForwardDiff.jacobian(θ -> _igarch_loglik_contribs(θ, y_vec, p, q), params_opt)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, k)
     end
 
@@ -922,13 +930,15 @@ function _volatility_delta_vcov(m, ncoef::Int, cov_type::Symbol,
             else
                 _hessian_cov_inv(H)
             end
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T(NaN), ncoef, ncoef)
         end
     end
     J = try
         ForwardDiff.jacobian(coef_map, free)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return fill(T(NaN), ncoef, ncoef)
     end
     C = J * V * J'
@@ -1080,7 +1090,8 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::In
         H = _numerical_hessian(obj, params_opt)
         S = ForwardDiff.jacobian(θ -> _cgarch_loglik_contribs(θ, y_vec), params_opt)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, k)
     end
 
@@ -1321,7 +1332,8 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
         H = _numerical_hessian(obj, params_opt)
         S = ForwardDiff.jacobian(θ -> _aparch_loglik_contribs(θ, y_vec, lay), params_opt)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), n_params, n_params)
     end
 

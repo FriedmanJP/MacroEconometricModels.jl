@@ -304,41 +304,49 @@ function _build_panel_unit_root_summary(X::AbstractMatrix; r::Union{Int,Symbol}=
     try
         panic = test_panic(X; r=r, method=:pooled)
     catch e
+        (_is_numerical_fallback_error(e) || e isa ArgumentError || e isa DataValidationError || e isa SpecificationError) || rethrow(e)
         push!(errors, "PANIC test failed: " * sprint(showerror, e))
     end
     try
         cips = test_pesaran_cips(X; lags=lags, trend=:constant)
     catch e
+        (_is_numerical_fallback_error(e) || e isa ArgumentError || e isa DataValidationError || e isa SpecificationError) || rethrow(e)
         push!(errors, "Pesaran CIPS test failed: " * sprint(showerror, e))
     end
     try
         mp = test_moon_perron(X; r=r)
     catch e
+        (_is_numerical_fallback_error(e) || e isa ArgumentError || e isa DataValidationError || e isa SpecificationError) || rethrow(e)
         push!(errors, "Moon-Perron test failed: " * sprint(showerror, e))
     end
     try
         llc = test_llc(X; lags=lags, trend=:constant)
     catch e
+        (_is_numerical_fallback_error(e) || e isa ArgumentError || e isa DataValidationError || e isa SpecificationError) || rethrow(e)
         push!(errors, "Levin-Lin-Chu test failed: " * sprint(showerror, e))
     end
     try
         ips = test_ips(X; lags=lags, trend=:constant)
     catch e
+        (_is_numerical_fallback_error(e) || e isa ArgumentError || e isa DataValidationError || e isa SpecificationError) || rethrow(e)
         push!(errors, "Im-Pesaran-Shin test failed: " * sprint(showerror, e))
     end
     try
         breit = test_breitung(X; trend=:constant)
     catch e
+        (_is_numerical_fallback_error(e) || e isa ArgumentError || e isa DataValidationError || e isa SpecificationError) || rethrow(e)
         push!(errors, "Breitung test failed: " * sprint(showerror, e))
     end
     try
         fish = test_fisher_panel(X; base=:adf, combine=:mw, lags=lags, trend=:constant)
     catch e
+        (_is_numerical_fallback_error(e) || e isa ArgumentError || e isa DataValidationError || e isa SpecificationError) || rethrow(e)
         push!(errors, "Fisher test failed: " * sprint(showerror, e))
     end
     try
         had = test_hadri(X; trend=:constant)
     catch e
+        (_is_numerical_fallback_error(e) || e isa ArgumentError || e isa DataValidationError || e isa SpecificationError) || rethrow(e)
         push!(errors, "Hadri test failed: " * sprint(showerror, e))
     end
     return PanelUnitRootSummary(panic, cips, mp, llc, ips, breit, fish, had, errors)

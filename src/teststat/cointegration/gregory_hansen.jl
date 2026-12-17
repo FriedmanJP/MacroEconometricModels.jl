@@ -214,7 +214,8 @@ function _gh_adf_on_residuals(resid_vec::AbstractVector{T}, n::Int, max_p::Int,
     sigma2 = dot(e, e) / T(nobs - size(X, 2))
     R_inv = try
         inv(R)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return (T(Inf), best_p)
     end
     se1 = sqrt(max(sigma2 * sum(abs2, @view(R_inv[1, :])), zero(T)))

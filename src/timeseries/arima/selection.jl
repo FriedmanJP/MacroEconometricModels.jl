@@ -95,6 +95,7 @@ function select_arima_order(y::AbstractVector{T}, max_p::Int, max_q::Int;
                 models[(p, q)] = model
 
             catch e
+                (_is_optimizer_fallback_error(e) || e isa DataValidationError || e isa SpecificationError) || rethrow(e)
                 # Model failed to fit - leave as Inf
                 @debug "Failed to fit ARMA($p,$q): $e"
                 continue
@@ -300,7 +301,8 @@ function _stepwise_arima(y::Vector{T}, max_p::Int, max_q::Int, d::Int;
                                   _arima_ic(model, criterion)
             cache[(p, q)] = (ic, model)
             return (ic, model)
-        catch
+        catch _err
+            (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err)
             return nothing
         end
     end
@@ -373,7 +375,8 @@ function _select_d_heuristic(y::Vector{T}, max_d::Int) where {T<:AbstractFloat}
         length(y_curr) < 20 && return d          # too short for a reliable ADF test
         has_unit_root = try
             test_adf(y_curr; trend=:constant).pvalue > T(0.05)
-        catch
+        catch _err
+            (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err)
             # Degenerate series → variance rule: a unit root shrinks the variance.
             var(diff(y_curr)) < T(0.9) * var(y_curr)
         end

@@ -266,7 +266,7 @@ end
 
 ## Custom Compiler Passes
 
-`compile(econ; passes=...)` executes an ordered vector of `AbstractIRPass` instances over the mutable compiler state (`st.parameters`, `st.variables`, `st.shocks`, `st.equations`, `st.constraints`, `st.information`, `st.steady_state_exprs`, `st.calibrations`) before lowering to `TapeKernel`. External packages can implement static lint checks, domain-specific normalizations, or equation-tagging passes by subtyping `AbstractIRPass`, defining `MacroEconometricModels.run_pass(pass::MyPass, st)` returning `st`, and splicing the pass into `default_passes(econ.ir)`. If a custom pass vector omits `DependencyAndSparsityPass()`, `compile` runs it before bytecode generation so sparsity and parameter partitions remain valid:
+`compile(econ; passes=...)` executes an ordered vector of `AbstractIRPass` instances over the mutable compiler state (`st.parameters`, `st.variables`, `st.shocks`, `st.equations`, `st.constraints`, `st.information`, `st.steady_state_exprs`, `st.calibrations`) before lowering to the internal `TapeKernel`. External packages can implement static lint checks, domain-specific normalizations, or equation-tagging passes by subtyping `AbstractIRPass`, defining `MacroEconometricModels.run_pass(pass::MyPass, st)` returning `st`, and splicing the pass into `MacroEconometricModels.default_passes(econ.ir)`. If a custom pass vector omits `MacroEconometricModels.DependencyAndSparsityPass()`, `compile` runs it before bytecode generation so sparsity and parameter partitions remain valid:
 
 ```@example ext
 struct EquationLabelAuditPass <: AbstractIRPass
@@ -305,7 +305,7 @@ mini_nk = @model MiniNK begin
 end
 
 audit = EquationLabelAuditPass([:is, :pc, :tr], Symbol[])
-base_passes = default_passes(mini_nk.ir)
+base_passes = MacroEconometricModels.default_passes(mini_nk.ir)
 custom_passes = AbstractIRPass[base_passes[1], audit, base_passes[2:end]...]
 ce_custom = compile(mini_nk; passes=custom_passes)
 report(ce_custom)

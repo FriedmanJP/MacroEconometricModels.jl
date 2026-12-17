@@ -294,7 +294,8 @@ function estimate_figarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4
         H = _numerical_hessian(obj, p_opt)
         S = _fd_jacobian(θ -> _figarch_loglik_contribs(θ, y, p, q, K), p_opt)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, k)
     end
 
@@ -338,7 +339,8 @@ function StatsAPI.vcov(m::FIGARCHModel{T}; cov_type::Symbol=:robust) where {T}
             else
                 _hessian_cov_inv(H)
             end
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T(NaN), k, k)
         end
     end
@@ -567,7 +569,8 @@ function estimate_fiegarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.
         H = _numerical_hessian(obj, p_opt)
         S = _fd_jacobian(θ -> _fiegarch_loglik_contribs(θ, y, p, q, K), p_opt)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, k)
     end
 
@@ -611,7 +614,8 @@ function StatsAPI.vcov(m::FIEGARCHModel{T}; cov_type::Symbol=:robust) where {T}
             else
                 _hessian_cov_inv(H)
             end
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T(NaN), k, k)
         end
     end
@@ -778,7 +782,8 @@ end
 function _show_figarch(io::IO, m::FIGARCHModel{T}) where {T}
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T(NaN), 3 + m.q + m.p)
     end
     names = String["μ (mean)", "ω (intercept)"]
@@ -808,7 +813,8 @@ end
 function _show_fiegarch(io::IO, m::FIEGARCHModel{T}) where {T}
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T(NaN), 5 + m.q + m.p)
     end
     names = String["μ (mean)", "ω (intercept)", "θ (sign)", "γ (magnitude)"]

@@ -250,14 +250,14 @@ end
 
         m2 = estimate_vecm(Y, 2; rank=1)
         v2 = to_var(m2)
-        A2 = extract_ar_coefficients(v2.B, n, 2)
+        A2 = MacroEconometricModels.extract_ar_coefficients(v2.B, n, 2)
         @test A2[1] ≈ m2.Pi + In + m2.Gamma[1] atol=1e-10
         @test A2[2] ≈ -m2.Gamma[1] atol=1e-10
         @test v2.B[1, :] ≈ m2.mu atol=1e-10
 
         m3 = estimate_vecm(Y, 3; rank=1)
         v3 = to_var(m3)
-        A3 = extract_ar_coefficients(v3.B, n, 3)
+        A3 = MacroEconometricModels.extract_ar_coefficients(v3.B, n, 3)
         @test A3[1] ≈ m3.Pi + In + m3.Gamma[1] atol=1e-10
         @test A3[2] ≈ m3.Gamma[2] - m3.Gamma[1] atol=1e-10
         @test A3[3] ≈ -m3.Gamma[2] atol=1e-10

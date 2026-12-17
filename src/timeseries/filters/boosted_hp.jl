@@ -343,7 +343,8 @@ function _adf_pvalue(cyc::Vector{T}) where {T<:AbstractFloat}
     try
         result = test_adf(cyc; trend=:trend, lags=lag_count)
         return T(result.pvalue)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError || _err isa DataValidationError) || rethrow(_err)
         return one(T)  # if test fails, assume non-stationary
     end
 end

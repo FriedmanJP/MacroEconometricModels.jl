@@ -1,6 +1,6 @@
 # [Generalized Method of Moments](@id gmm)
 
-Generalized Method of Moments (GMM) estimates structural parameters directly from population orthogonality conditions without specifying a complete parametric likelihood. `MacroEconometricModels.jl` implements one-step (`:identity`), fixed-optimal (`:optimal`), two-step (`:two_step`), iterated (`:iterated`), and Continuously Updated (`:cue`) GMM in [`estimate_gmm`](@ref), together with Bartlett-HAC optimal weighting ([`optimal_weighting_matrix`](@ref)), bijective parameter bounds ([`ParameterTransform`](@ref)), Hansen overidentification testing ([`test_hansen_j`](@ref)), Andrews–Lu moment selection ([`andrews_lu_mmsc`](@ref)), and low-level linear GMM solvers ([`linear_gmm_solve`](@ref), [`gmm_sandwich_vcov`](@ref)).
+Generalized Method of Moments (GMM) estimates structural parameters directly from population orthogonality conditions without specifying a complete parametric likelihood. `MacroEconometricModels.jl` implements one-step (`:identity`), fixed-optimal (`:optimal`), two-step (`:two_step`), iterated (`:iterated`), and Continuously Updated (`:cue`) GMM in [`estimate_gmm`](@ref), together with Bartlett-HAC optimal weighting ([`optimal_weighting_matrix`](@ref)), bijective parameter bounds ([`ParameterTransform`](@ref)), Hansen overidentification testing ([`test_hansen_j`](@ref)), Andrews–Lu moment selection ([`andrews_lu_mmsc`](@ref)), and internal linear GMM helpers (`MacroEconometricModels.linear_gmm_solve`, `MacroEconometricModels.gmm_sandwich_vcov`).
 
 ## Syntax
 
@@ -16,12 +16,12 @@ m = estimate_gmm(moment_fn, theta0, data;
 W_id  = identity_weighting(n_moments, Float64)
 W_opt = optimal_weighting_matrix(moment_fn, theta, data; hac=true, bandwidth=0)
 qval  = gmm_objective(moment_fn, theta, data, W_opt)
-G_jac = numerical_gradient(f, x; step=1e-7)
+G_jac = MacroEconometricModels.numerical_gradient(f, x; step=1e-7)
 jres  = test_hansen_j(m)
 summ  = gmm_summary(m)
 mmsc  = andrews_lu_mmsc(m.J_stat, m.n_moments, m.n_params, m.n_obs; hq_criterion=2.1)
-beta  = linear_gmm_solve(S_ZX, S_Zy, W_opt)
-V_sw  = gmm_sandwich_vcov(S_ZX, W_opt, D_e)
+beta  = MacroEconometricModels.linear_gmm_solve(S_ZX, S_Zy, W_opt)
+V_sw  = MacroEconometricModels.gmm_sandwich_vcov(S_ZX, W_opt, D_e)
 
 # Bijective parameter transformations for bounded optimization
 pt  = ParameterTransform(lower, upper)
@@ -124,7 +124,7 @@ Optimizing in unconstrained ``\phi``-space keeps every L-BFGS trial point inside
 
 ### Linear Moment Solvers
 
-For pre-aggregated linear IV cross-products ``S_{ZX} = Z'X`` and ``S_{Zy} = Z'y``, [`optimal_weighting_matrix`](@ref), [`linear_gmm_solve`](@ref), [`gmm_sandwich_vcov`](@ref), and [`gmm_objective`](@ref) expose the underlying linear GMM building blocks directly, while [`andrews_lu_mmsc`](@ref) compares competing overidentified instrument sets ([andrews_lu2001](@cite)):
+For pre-aggregated linear IV cross-products ``S_{ZX} = Z'X`` and ``S_{Zy} = Z'y``, [`optimal_weighting_matrix`](@ref), `MacroEconometricModels.linear_gmm_solve`, `MacroEconometricModels.gmm_sandwich_vcov`, and [`gmm_objective`](@ref) expose the underlying linear GMM building blocks directly, while [`andrews_lu_mmsc`](@ref) compares competing overidentified instrument sets ([andrews_lu2001](@cite)):
 
 ```@example gmm_est
 # Compare full 4-instrument specification against a 3-instrument subset via MMSC
@@ -137,10 +137,10 @@ mmsc_sub  = andrews_lu_mmsc(m_sub.J_stat, m_sub.n_moments, m_sub.n_params, m_sub
 W_opt = optimal_weighting_matrix(iv_moments, coef(m_id), iv; hac=false)
 S_ZX = iv.Z' * iv.X ./ size(iv.X, 1)
 S_Zy = iv.Z' * iv.y ./ size(iv.X, 1)
-beta_lin = linear_gmm_solve(S_ZX, S_Zy, W_opt)
+beta_lin = MacroEconometricModels.linear_gmm_solve(S_ZX, S_Zy, W_opt)
 G_res = iv_moments(beta_lin, iv)
 D_e = (G_res' * G_res) ./ size(iv.X, 1)
-V_lin = gmm_sandwich_vcov(S_ZX, W_opt, D_e) ./ size(iv.X, 1)
+V_lin = MacroEconometricModels.gmm_sandwich_vcov(S_ZX, W_opt, D_e) ./ size(iv.X, 1)
 q_val = gmm_objective(iv_moments, beta_lin, iv, W_opt)
 
 m_best = mmsc_full.bic <= mmsc_sub.bic ? m_2s : m_sub
@@ -190,7 +190,7 @@ Lower MMSC-BIC selects the full valid instrument set (`m_2s`), and `beta_lin` wi
 
 ### Asymptotic Covariance
 
-Let ``D = \partial \bar{g}_n(\hat{\theta}) / \partial \theta' \in \mathbb{R}^{q \times k}`` be the central-difference Jacobian ([`numerical_gradient`](@ref)) and ``\hat{\Omega}`` the demeaned moment covariance estimated with Bartlett weights ([newey_west1987](@cite)) and Andrews automatic lag selection ([andrews1991](@cite); [newey_west1994](@cite)) when `hac=true`. The asymptotic sandwich covariance and Hansen ``J`` statistic are ([hansen1982](@cite)):
+Let ``D = \partial \bar{g}_n(\hat{\theta}) / \partial \theta' \in \mathbb{R}^{q \times k}`` be the central-difference Jacobian (`MacroEconometricModels.numerical_gradient`) and ``\hat{\Omega}`` the demeaned moment covariance estimated with Bartlett weights ([newey_west1987](@cite)) and Andrews automatic lag selection ([andrews1991](@cite); [newey_west1994](@cite)) when `hac=true`. The asymptotic sandwich covariance and Hansen ``J`` statistic are ([hansen1982](@cite)):
 
 ```math
 \hat{V}_{\mathrm{GMM}} = \frac{1}{n}(D' W D)^{-1}\, D' W \hat{\Omega} W D\, (D' W D)^{-1},

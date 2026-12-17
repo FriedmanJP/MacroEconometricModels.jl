@@ -890,7 +890,8 @@ function _sdfm_one_boot_irf(sdfm::StructuralDFM{T}, fv::VARModel{T}, U, F_init, 
         elseif sdfm.identification in _SDFM_COMPUTE_Q_METHODS && size(Kstar, 1) == q
             Qstar = try
                 Matrix{T}(compute_Q(mstar, sdfm.identification; horizon=horizon, rng=rng))
-            catch
+            catch _err
+                (_is_recoverable_draw_error(_err) || _err isa ArgumentError) || rethrow(_err)
                 Matrix{T}(sdfm.Q)
             end
             Matrix{T}(safe_cholesky(mstar.Sigma) * Qstar)

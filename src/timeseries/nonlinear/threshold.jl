@@ -226,6 +226,7 @@ concentrated SSR `S(γ) = SSR₁(γ) + SSR₂(γ)`; each regime is then fit by O
 - `p::Int=0`: autoregressive order metadata (`0` for generic threshold regression; set by [`estimate_setar`](@ref)).
 - `d::Int=0`: threshold delay metadata (`0` for generic threshold regression; set by [`estimate_setar`](@ref)).
 - `is_setar::Bool=false`: whether this model represents a SETAR specification.
+- `y_history::AbstractVector=Float64[]`: optional full unlagged dependent series retained for SETAR multi-step forecasting.
 
 Returns a [`ThresholdModel`](@ref).
 """

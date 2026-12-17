@@ -157,7 +157,8 @@ function _equilibrate_inv(A::AbstractMatrix{T}, rt::T) where {T<:AbstractFloat}
         A_eq_wrap = A isa Hermitian ? Hermitian(A_eq_sym) : Symmetric(A_eq_sym)
         Ai_eq = try
             inv(A_eq_wrap)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return (nothing, T(Inf))
         end
         kappa_eq = opnorm(A_eq_wrap, 1) * opnorm(Ai_eq, 1)
@@ -202,7 +203,8 @@ function _equilibrate_inv(A::AbstractMatrix{T}, rt::T) where {T<:AbstractFloat}
         end
         Ai_eq = try
             inv(A_eq)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return (nothing, T(Inf))
         end
         kappa_eq = opnorm(A_eq, 1) * opnorm(Ai_eq, 1)
@@ -285,7 +287,8 @@ function safe_cholesky_jitter(A::AbstractMatrix{T}; rel_jitter::Real=1e-10,
     rj = T(rel_jitter)
     try
         return cholesky(Hermitian(A)).L, zero(T)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         n = size(A, 1)
         s = tr(A) / n                                   # mean diagonal = matrix scale
         base = s > zero(T) ? rj * s : rj
@@ -298,11 +301,12 @@ function safe_cholesky_jitter(A::AbstractMatrix{T}; rel_jitter::Real=1e-10,
                 L = cholesky(Hermitian(A + applied * I)).L
                 silent || @warn "Covariance matrix required jitter (absolute=$(applied), relative=$(applied / s_ref), mean diagonal=$(s)) for Cholesky decomposition. Results may be affected by near-collinearity."
                 return L, applied
-            catch
+            catch _err
+                _is_numerical_fallback_error(_err) || rethrow(_err)
                 continue
             end
         end
-        c = try Float64(cond(A)) catch; Inf end
+        c = try Float64(cond(A)) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); Inf end
         throw(SingularSystemError("safe_cholesky_jitter: Cholesky decomposition failed even with scale-relative regularization (max_jitter=$(T(100_000) * base))."; cond=c))
     end
 end
@@ -310,7 +314,7 @@ safe_cholesky_jitter(A::AbstractMatrix; kwargs...) = safe_cholesky_jitter(float.
 
 """Cholesky decomposition with automatic scale-relative jitter for numerical stability.
 Returns the lower factor `L`; the `rel_jitter` kwarg is the relative coefficient (∝ tr(A)/n).
-Use [`safe_cholesky_jitter`](@ref) to also obtain the applied jitter. Pass `silent=true`
+Use `MacroEconometricModels.safe_cholesky_jitter` to also obtain the applied jitter. Pass `silent=true`
 to suppress the warning."""
 function safe_cholesky(A::AbstractMatrix{T}; rel_jitter::Real=1e-10, silent::Bool=false) where {T<:AbstractFloat}
     L, _ = safe_cholesky_jitter(A; rel_jitter=rel_jitter, silent=silent)
@@ -322,7 +326,8 @@ function safe_cholesky(A::AbstractMatrix{D}; rel_jitter::Union{Nothing,Real}=not
                        silent::Bool=false) where {D<:ForwardDiff.Dual}
     try
         return cholesky(Symmetric(A)).L
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         n = size(A, 1)
         A_val = ForwardDiff.value.(A)
         T_val = float(eltype(A_val))
@@ -336,11 +341,12 @@ function safe_cholesky(A::AbstractMatrix{D}; rel_jitter::Union{Nothing,Real}=not
                 L = cholesky(Symmetric(A + applied * I)).L
                 silent || @warn "Covariance matrix required jitter (absolute=$(applied), relative=$(applied / s_ref), mean diagonal=$(s)) for Cholesky decomposition. Results may be affected by near-collinearity."
                 return L
-            catch
+            catch _err
+                _is_numerical_fallback_error(_err) || rethrow(_err)
                 continue
             end
         end
-        c = try Float64(cond(A_val)) catch; Inf end
+        c = try Float64(cond(A_val)) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); Inf end
         throw(SingularSystemError(
             "safe_cholesky (Dual): Cholesky decomposition failed even with scale-relative regularization (max_jitter=$(T_val(1_000_000) * base)).";
             cond=c))
@@ -382,7 +388,8 @@ function _singular_guard(f, A, caller::AbstractString, msg::AbstractString)
             c = try
                 A_num = eltype(A) <: ForwardDiff.Dual ? ForwardDiff.value.(A) : A
                 Float64(cond(A_num))
-            catch
+            catch _err
+                _is_numerical_fallback_error(_err) || rethrow(_err)
                 Inf
             end
             throw(SingularSystemError("$caller: $msg"; cond=c))
@@ -395,7 +402,8 @@ end
 function logdet_safe(A::AbstractMatrix{T}) where {T<:AbstractFloat}
     try
         logdet(A)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         @warn "logdet_safe: matrix not positive-definite; returning pseudo-logdet (sum of logs of positive eigenvalues only); downstream likelihood values are approximate."
         eigenvals = eigvals(Hermitian(A))
         pos = filter(x -> x > zero(T), eigenvals)
@@ -586,7 +594,8 @@ function _detect_apple_pcores()::Union{Nothing,Int}
         if ret == 0 && val[] >= 1
             return Int(val[])
         end
-    catch
+    catch _err
+        (_err isa SystemError || _err isa ErrorException) || rethrow(_err)
     end
     return nothing
 end

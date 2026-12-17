@@ -193,9 +193,9 @@ end
     @testset "Gate 6: Matrix utility Float32 + Float64 tolerance probe (U3)" begin
         A32 = Float32[2 0; 0 2]
         probes = (
-            (:robust_inv, () -> robust_inv(A32; rcond_tol=1e-6)),
-            (:safe_cholesky, () -> safe_cholesky(A32; rel_jitter=1e-6)),
-            (:safe_cholesky_jitter, () -> safe_cholesky_jitter(A32; rel_jitter=1e-6)),
+            (:robust_inv, () -> _API_MEM.robust_inv(A32; rcond_tol=1e-6)),
+            (:safe_cholesky, () -> _API_MEM.safe_cholesky(A32; rel_jitter=1e-6)),
+            (:safe_cholesky_jitter, () -> _API_MEM.safe_cholesky_jitter(A32; rel_jitter=1e-6)),
         )
         for (_, probe) in probes
             res = probe()
@@ -267,5 +267,41 @@ end
             end
         end
         @test isempty(dups)
+    end
+
+    # =========================================================================
+    # Gate 10: Export-Surface Hygiene — Zero Internal Compiler/Plumbing Leaks (ADR-01)
+    # =========================================================================
+    @testset "Gate 10: Zero leaked internal compiler/plumbing exports (ADR-01)" begin
+        pruned_internals = Set([
+            # Symbolic AST constructors & parser/unparser
+            :sym_const, :sym_var, :sym_shock, :sym_param, :sym_ident,
+            :sym_ref, :sym_call, :sym_expect, :sym_diff, :parse_symexpr, :to_expr,
+            # Compiler bytecode kernels, concrete IR passes & lowering helpers
+            :TapeOp, :TapeKernel, :PackedKernel, :OptimizeFOCPass,
+            :ScopePortCheckPass, :ExpectationLiftPass, :LogScaleTransformPass,
+            :CanonicalLagLeadPass, :DependencyAndSparsityPass,
+            :default_passes, :kernel_jacobians, :kernel_hessian,
+            :lower_sticky_truncation, :ssj_arg_order,
+            # Low-level linear algebra & numerical plumbing
+            :robust_inv, :safe_cholesky, :safe_cholesky_jitter, :numerical_gradient,
+            # Estimator-internal plumbing
+            :construct_var_matrices, :extract_ar_coefficients, :gen_dummy_obs,
+            :gmm_sandwich_vcov, :linear_gmm_solve, :lms_project_B,
+            :ssvarma_filter_shocks,
+        ])
+        leaked = intersect(exports, pruned_internals)
+        @test isempty(leaked)
+
+        # Every pruned internal helper remains defined inside MacroEconometricModels
+        missing_internals = [s for s in pruned_internals if !isdefined(_API_MEM, s)]
+        @test isempty(missing_internals)
+
+        # Pattern ratchet: no symbolic AST constructors, bytecode Tape* types, or
+        # concrete *Pass compiler stages may re-enter the public export surface.
+        @test isempty([s for s in exports if startswith(string(s), "sym_")])
+        @test isempty([s for s in exports if startswith(string(s), "Tape")])
+        @test isempty([s for s in exports if endswith(string(s), "Pass") && s !== :AbstractIRPass])
+        @test !(:PackedKernel in exports)
     end
 end

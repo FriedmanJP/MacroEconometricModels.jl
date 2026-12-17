@@ -795,7 +795,8 @@ function _reg_wald_chi2(beta::AbstractVector{T}, V::AbstractMatrix{T},
     end
     stat = try
         max(T(dot(b_s, robust_inv(Symmetric(Matrix{T}(V_s)); silent=true) * b_s)), zero(T))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         T(NaN)
     end
     pval = isfinite(stat) ? T(ccdf(Chisq(df_m), stat)) : T(NaN)

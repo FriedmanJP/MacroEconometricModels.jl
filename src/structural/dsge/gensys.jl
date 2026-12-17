@@ -33,6 +33,7 @@ Solve the linear rational expectations system via generalized Schur (QZ) decompo
 - `cluster_tol::Real=1e-6`: tolerance for separating eigenvalues clustered near the unit circle.
 - `rank_rtol::Real=1e-8`: relative singular-value tolerance for the Sims (2002) existence and uniqueness rank/span conditions.
 - `f_lead::Union{Nothing,AbstractMatrix{T}}=nothing`: optional lead Jacobian matrix added back to ``\\Gamma_0 - \\Gamma_1`` when computing the steady-state constant `C_sol`.
+- `warn_cluster::Bool=true`: emit a warning when generalized eigenvalues cluster near the unit circle within `cluster_tol`.
 
 # Returns
 - `NamedTuple`: `(G1, impact, C_sol, eu, eigenvalues)` where `eu = [exist, unique]` reports the Sims (2002) rank conditions (`1` = yes, `0` = no): existence checks `col span(Q₂Ψ) ⊆ col span(Q₂Π)` and uniqueness checks `row span(Q₁Π) ⊆ row span(Q₂Π)`.

@@ -211,7 +211,8 @@ function _qreg_solve_normal!(out::AbstractVector{T}, ws::_QRegWorkspace{T},
             copyto!(out, sol)
             return nothing
         end
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
     end
     Ainv = Matrix{T}(robust_inv(Symmetric(ws.A); silent=true))
     if out === ws.dbeta || (out isa StridedVector && stride(out, 1) == 1)

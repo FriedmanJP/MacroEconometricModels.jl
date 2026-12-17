@@ -76,7 +76,7 @@ const _MEM_PERF = MacroEconometricModels
         # (b) Standard λ = 0.25 matches high-order CSE truncation (< 1e-8)
         mr_std = Presets.mankiw_reis_2002(; lambda=0.25, alpha=0.1, rho_m=0.5, sigma_m=0.01)
         sol_si = solve(mr_std, StickyInfo(; max_lag=250))
-        sol_tr = solve(lower_sticky_truncation(mr_std; trunc=60); method=:gensys)
+        sol_tr = solve(MacroEconometricModels.lower_sticky_truncation(mr_std; trunc=60); method=:gensys)
         irf_si = irf(sol_si, 25)
         irf_tr = irf(sol_tr, 25)
         for v in ("pi", "y", "dm")

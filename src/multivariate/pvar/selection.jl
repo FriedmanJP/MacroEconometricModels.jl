@@ -86,7 +86,8 @@ function select_pvar_lags(d::PanelData{T}, max_p::Int;
             criteria[p_try, 1] = mmsc.bic
             criteria[p_try, 2] = mmsc.aic
             criteria[p_try, 3] = mmsc.hqic
-        catch
+        catch _err
+            (_is_numerical_fallback_error(_err) || _err isa ArgumentError || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err)
             # Estimation failed for this lag — leave criteria at Inf / model nothing
         end
     end

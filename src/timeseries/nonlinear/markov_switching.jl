@@ -173,7 +173,8 @@ function _ms_ergodic(P::AbstractMatrix)
     b = vcat(zeros(S, K), one(S))
     xi = try
         (permutedims(A) * A) \ (permutedims(A) * b)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(one(S) / K, K)
     end
     xi = max.(xi, zero(S))

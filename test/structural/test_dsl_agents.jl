@@ -521,7 +521,7 @@ end
         ha_nk_econ = Economy(bridge, ha_hh, nk_agg;
                              name=:ha_nk_zlb,
                              constraints=[ConstraintIR(:zlb, :complementarity,
-                                                       sym_var(:i, 0), :>=, sym_const(0.0);
+                                                       MacroEconometricModels.sym_var(:i, 0), :>=, MacroEconometricModels.sym_const(0.0);
                                                        target_eq=:taylor_res)],
                              metadata=Pair{Symbol,Any}[
                                  :ge_unknowns => [:i],
@@ -558,7 +558,7 @@ end
             clearing2_blk;
             name=:ha_nk_zlb2,
             constraints=[ConstraintIR(:zlb, :complementarity,
-                                      sym_var(:i, 0), :>=, sym_const(0.0);
+                                      MacroEconometricModels.sym_var(:i, 0), :>=, MacroEconometricModels.sym_const(0.0);
                                       target_eq=:taylor_res)],
             metadata=Pair{Symbol,Any}[
                 :ge_unknowns => [:Y, :i],

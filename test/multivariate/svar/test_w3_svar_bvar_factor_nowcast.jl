@@ -42,7 +42,7 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
         # D7: Minnesota hyper.mu == 0 retains full-rank diffuse intercept dummy & finite LML
         Y_mu = dgp_var(Xoshiro(33107); A=[0.5 0.1; 0.0 0.4], B0=Matrix{Float64}(I, 2, 2), T=60).Y
         hyp0 = MinnesotaHyperparameters(; tau=0.2, decay=1.0, lambda=1.0, mu=0.0, omega=1.0)
-        Y_d, X_d = gen_dummy_obs(Y_mu, 2, hyp0)
+        Y_d, X_d = MacroEconometricModels.gen_dummy_obs(Y_mu, 2, hyp0)
         @test rank(X_d) == size(X_d, 2)
         lml0 = log_marginal_likelihood(Y_mu, 2, hyp0)
         @test isfinite(lml0)

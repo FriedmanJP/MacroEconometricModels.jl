@@ -618,7 +618,8 @@ function _onesided_Z(Γχ0::AbstractMatrix{T}, Γξ0::AbstractMatrix{T}, r::Int)
         try
             E = eigen(A, B)
             break
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             continue
         end
     end
@@ -843,7 +844,8 @@ function _gdfm_wk_project(
     Σ_sym = Matrix{T}((Σ_obs + Σ_obs') / T(2))
     L_cov = try
         safe_cholesky(Σ_sym; silent=true)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         nothing
     end
     if L_cov !== nothing

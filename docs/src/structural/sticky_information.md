@@ -22,8 +22,8 @@ sol = solve(econ::Economy, StickyInfo(; method=:exact_ma, max_lag=250,
             ss=nothing)
 sol = solve_sticky_info(econ::Economy, solver::StickyInfo=StickyInfo(); ss=nothing)
 
-# CSE-deduplicated finite-truncation lowering to a standard Economy
-econ_tr = lower_sticky_truncation(econ::Economy; trunc=40, ss=nothing)
+# CSE-deduplicated finite-truncation lowering to a standard Economy (internal helper)
+econ_tr = MacroEconometricModels.lower_sticky_truncation(econ::Economy; trunc=40, ss=nothing)
 
 # Post-solution diagnostics, state-space conversion, and Whittle likelihood
 ir  = irf(sol::StickyInfoSolution, horizon=40; shock_size=1.0, ci_method=:none)
@@ -105,7 +105,7 @@ report(fv_mr07)
 
 ### Sticky Information in a Habit New Keynesian Model
 
-[`Presets.trabandt_2007`](@ref) embeds the Sticky-Information Phillips Curve inside a habit-augmented New Keynesian IS curve and inertial Taylor rule. Compare exact MA(``\infty``) dynamics against CSE-deduplicated finite truncation via [`lower_sticky_truncation`](@ref):
+[`Presets.trabandt_2007`](@ref) embeds the Sticky-Information Phillips Curve inside a habit-augmented New Keynesian IS curve and inertial Taylor rule. Solve exact MA(``\infty``) dynamics (or compare against finite truncation via `StickyInfo(; method=:truncated)` / internal `MacroEconometricModels.lower_sticky_truncation`):
 
 ```@example sticky_info_doc
 e_tr = Presets.trabandt_2007(; lambda_p=0.25, h=0.65)

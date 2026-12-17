@@ -605,6 +605,8 @@ Virtual property `total_accepted` returns `size(irf_draws, 1)`.
 - `acceptance_rates::Vector{T}`: per-posterior-draw rotation acceptance rates.
 - `ess_fraction::T`: ratio `ess / length(weights)`.
 - `n_narrative_sims::Int`: Monte Carlo size used for ADRR ``\\hat{\\omega}`` (`0` when narrative restrictions are absent).
+- `_draw_indices::Vector{Int}`: internal reduced-form posterior draw index paired with each accepted rotation.
+- `_post::Any`: optional internal reference to the parent `BVARPosterior` for downstream historical decomposition.
 
 # See Also
 [`identify_arias_bayesian`](@ref), [`AriasSVARResult`](@ref)

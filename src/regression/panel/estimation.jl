@@ -605,7 +605,8 @@ function _estimate_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
 
     f_stat = try
         T(dot(beta_red, robust_inv(vcov_red) * beta_red) / k_eff)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         zero(T)
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
@@ -796,7 +797,8 @@ function _estimate_fe_hdfe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
 
     f_stat = try
         T(dot(beta_red, robust_inv(vcov_red) * beta_red) / k_eff)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         zero(T)
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
@@ -994,7 +996,8 @@ function _estimate_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     else
         try
             T(dot(beta[keep_slopes], robust_inv(vcov_mat[keep_slopes, keep_slopes]) * beta[keep_slopes]) / k_eff)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             zero(T)
         end
     end
@@ -1145,7 +1148,8 @@ function _estimate_fd(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     else
         try
             T(dot(beta[keep_slopes], robust_inv(vcov_mat[keep_slopes, keep_slopes]) * beta[keep_slopes]) / k_eff)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             zero(T)
         end
     end
@@ -1249,7 +1253,8 @@ function _estimate_between(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     else
         try
             T(dot(beta[keep_slopes], robust_inv(vcov_mat[keep_slopes, keep_slopes]) * beta[keep_slopes]) / k_eff)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             zero(T)
         end
     end
@@ -1442,7 +1447,8 @@ function _estimate_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     else
         try
             T(dot(beta_all[keep_slopes], robust_inv(vcov_mat[keep_slopes, keep_slopes]) * beta_all[keep_slopes]) / k_eff)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             zero(T)
         end
     end
@@ -1631,7 +1637,8 @@ function _estimate_dynamic_panel(pd::PanelData{T}, depvar::Symbol, indepvars::Ve
     slope_vcov = vcov_mat_dense[1:slope_k, 1:slope_k]
     f_stat = try
         T(dot(slope_beta, robust_inv(slope_vcov) * slope_beta) / slope_k)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         zero(T)
     end
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
@@ -1648,7 +1655,8 @@ function _estimate_dynamic_panel(pd::PanelData{T}, depvar::Symbol, indepvars::Ve
     ar = _pvar_ar_stats(m_pvar)
     hj = try
         test_hansen_j(m_pvar)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         nothing
     end
     if m_pvar.n_instruments > N

@@ -230,7 +230,8 @@ function _show_volatility_model(io::IO, header::String, m;
     # Compute standard errors
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T_float(NaN), length(param_vals))
     end
     while length(se) < length(param_vals)

@@ -533,7 +533,7 @@ function _assert_full_rank_qr(X::AbstractMatrix{T}, caller::AbstractString) wher
     tol_r = max(T(1e-12), T(100) * eps(T))
     if isempty(Rdiag) || maximum(Rdiag) == zero(T) ||
        any(j -> col_norms[j] == zero(T) || Rdiag[j] <= tol_r * col_norms[j], 1:k)
-        c = try Float64(cond(X)) catch; Inf end
+        c = try Float64(cond(X)) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); Inf end
         throw(SingularSystemError(
             "$caller: design matrix is singular or rank-deficient"; cond=c))
     end

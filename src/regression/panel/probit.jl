@@ -459,7 +459,8 @@ function _re_probit_null_loglik(y::Vector{T}, unique_groups::Vector{Int},
             iterations=min(maxiter, 500), f_reltol=tol)
         th_null, _ = maxiter > 1 ? _agh_newton_polish(nll_null, res_null.minimizer) : (res_null.minimizer, zero(theta0))
         _re_probit_agh_loglik(th_null, y, X_null, unique_groups, group_obs, nodes, weights)
-    catch
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
         ll_pooled
     end
     isfinite(ll_re) ? max(ll_re, ll_pooled) : ll_pooled

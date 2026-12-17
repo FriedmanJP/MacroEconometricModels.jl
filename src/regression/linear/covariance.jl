@@ -371,7 +371,8 @@ function _conley_vcov(X::Matrix{T}, resid::Vector{T}, XtXinv::Matrix{T},
                 # compact support of the Bartlett kernel.
                 lag_i = try
                     Int(lag)
-                catch
+                catch _err
+                    _err isa InexactError || rethrow(_err)
                     time_cutoff + 1
                 end
                 wt = lag_i == 0 ? one(T) :

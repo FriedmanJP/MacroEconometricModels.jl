@@ -1396,7 +1396,7 @@ function _invoke_custom_compute_fn(fn::Function, model::VARModel{T};
     accepts_any_kw = false
     accepted_syms = Set{Symbol}()
     for m in methods(fn, Tuple{typeof(model)})
-        kws = try Base.kwarg_decl(m) catch; Symbol[] end
+        kws = try Base.kwarg_decl(m) catch _err; (_err isa ArgumentError || _err isa ErrorException) || rethrow(_err); Symbol[] end
         for k in kws
             if endswith(String(k), "...")
                 accepts_any_kw = true

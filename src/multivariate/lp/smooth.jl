@@ -468,7 +468,8 @@ function _smooth_lp_cv_errors(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int
                 end
                 fold_mse[i, k] = mean((beta_test .- pred) .^ 2)
             end
-        catch
+        catch _err
+            (_is_numerical_fallback_error(_err) || _err isa ArgumentError || _err isa DataValidationError) || rethrow(_err)
             continue
         end
     end

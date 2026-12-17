@@ -290,7 +290,8 @@ function StatsAPI.vcov(m::ARCHModel{T}; cov_type::Symbol=:robust) where {T}
         else
             _hessian_cov_inv(H)
         end
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return fill(T(NaN), k, k)
     end
 

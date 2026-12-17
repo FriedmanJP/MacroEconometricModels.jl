@@ -314,7 +314,8 @@ function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
     if d0 === nothing
         dstart = try
             clamp(T(test_gph(y_vec).d), T(-0.45), T(0.45))
-        catch
+        catch _err
+            (_is_numerical_fallback_error(_err) || _err isa ArgumentError || _err isa DataValidationError) || rethrow(_err)
             T(0.1)
         end
     else
@@ -378,7 +379,8 @@ function _arfima_dse(pv::Vector{T}, y::Vector{T}, p::Int, q::Int, method::Symbol
         C = isposdef(Symmetric(H_sym)) ? Matrix{T}(inv(Symmetric(H_sym))) : Matrix{T}(robust_inv(H_sym))
         se_xi = sqrt(max(C[1, 1], zero(T)))
         abs(_arfima_ddxi(d)) * se_xi
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         T(NaN)
     end
 end
@@ -400,7 +402,8 @@ function _arfima_vcov(m::ARFIMAModel)
         H = _numerical_hessian(obj, pv)
         H_sym = T(0.5) .* (H .+ H')
         isposdef(Symmetric(H_sym)) ? Matrix{T}(inv(Symmetric(H_sym))) : Matrix{T}(robust_inv(H_sym))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return fill(T(NaN), k, k)
     end
     J = zeros(T, k, k)

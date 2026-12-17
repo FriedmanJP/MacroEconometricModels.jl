@@ -265,7 +265,8 @@ function _estimate_sarima_internal(y::Vector{T}, p::Int, q::Int, P::Int, Q::Int,
         res = try
             _minimize_unconstrained(obj, params0; method=:lbfgs,
                                     iterations=max_iter, g_tol=g_tight)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             _OptResult{T}(copy(params0), T(Inf), false, 0)
         end
         if !res.converged || !isfinite(res.minimum)
@@ -276,7 +277,8 @@ function _estimate_sarima_internal(y::Vector{T}, p::Int, q::Int, P::Int, Q::Int,
                 res_pol = try
                     _minimize_unconstrained(obj, res.minimizer; method=:lbfgs,
                                             iterations=max_iter, g_tol=g_tight)
-                catch
+                catch _err
+                    _is_optimizer_fallback_error(_err) || rethrow(_err)
                     res
                 end
                 if isfinite(res_pol.minimum) && res_pol.minimum <= res.minimum
@@ -486,10 +488,12 @@ function _sarima_mle_vcov(m::SARIMAModel)
             H_coef = T_f(0.5) .* (H[1:n_coef, 1:n_coef] .+ H[1:n_coef, 1:n_coef]')
             Matrix{T_f}(robust_inv(H_coef))
         end
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         try
             Matrix{T_f}(robust_inv(H[1:n_coef, 1:n_coef]))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T_f(NaN), n_coef, n_coef)
         end
     end
@@ -555,10 +559,12 @@ function _sarima_css_vcov(m::SARIMAModel)
         else
             Matrix{T_f}(robust_inv(H_sym))
         end
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         try
             Matrix{T_f}(robust_inv(H))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T_f(NaN), n_coef, n_coef)
         end
     end

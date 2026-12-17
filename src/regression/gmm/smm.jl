@@ -578,7 +578,8 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
                 try
                     Wc = smm_weighting_matrix(sim_mat, contributions_fn; hac=hac, bandwidth=bw)
                     all(isfinite, Wc) ? Wc : W_data
-                catch
+                catch _err
+                    (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
                     W_data
                 end
             else

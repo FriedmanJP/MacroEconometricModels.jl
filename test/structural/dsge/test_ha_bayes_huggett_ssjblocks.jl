@@ -389,8 +389,8 @@ end
                        ss_inputs=Dict(:u => 0.0, :y => 0.0), name=:two)
 
     # Argument order: inputs in declaration order, lags ascending within an input.
-    @test ssj_arg_order(blk1) == [(:u, 0), (:z, 0)]
-    @test ssj_arg_order(blk2) == [(:u, 1), (:y, -1), (:y, 0)]
+    @test MacroEconometricModels.ssj_arg_order(blk1) == [(:u, 0), (:z, 0)]
+    @test MacroEconometricModels.ssj_arg_order(blk2) == [(:u, 1), (:y, -1), (:y, 0)]
     @test blk1.ss_outputs[:y] == 0.0
 
     J1 = block_jacobian(blk1, Th)

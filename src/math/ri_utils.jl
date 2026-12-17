@@ -427,7 +427,8 @@ function _solve_control_dare(
     # Exact zero-cost tracking shortcut: when Q_x - N R⁻¹ N' == 0 AND A - B_u R⁻¹ N' is stable, P = 0 is exact.
     F0 = try
         -(Rm \ Nm')
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         nothing
     end
     if F0 !== nothing && all(isfinite, F0)
@@ -455,7 +456,8 @@ function _solve_control_dare(
                 P_sol = P_cand
             end
         end
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         P_sol = nothing
     end
 

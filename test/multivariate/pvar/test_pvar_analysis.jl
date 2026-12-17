@@ -37,7 +37,7 @@ end
         @test size(oirf.values) == (H + 1, 3, 3)
 
         oirf0 = irf(model, 0; method=:oirf)
-        P = safe_cholesky(model.Sigma)
+        P = MacroEconometricModels.safe_cholesky(model.Sigma)
         @test oirf0.values[1, :, :] ≈ Matrix(P) atol=1e-10
 
         girf = irf(model, H; method=:girf)

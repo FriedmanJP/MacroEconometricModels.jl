@@ -65,7 +65,8 @@ function _x13_auto_model(y::Vector{Float64}, frequency::Int;
             pre_otls = try
                 _x13_detect_outliers!(pre_model, y, X_base;
                                       types=outlier_types, critical_value=critical_value)
-            catch
+            catch _err
+                (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err)
                 _X13Outlier[]
             end
             for o in pre_otls
@@ -152,7 +153,8 @@ function _x13_auto_model(y::Vector{Float64}, frequency::Int;
         detected_outliers = try
             _x13_detect_outliers!(best_model, y, X_final;
                                   types=outlier_types, critical_value=critical_value)
-        catch
+        catch _err
+            (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err)
             _X13Outlier[]
         end
     else
@@ -179,7 +181,7 @@ end
 
 function _x13_try_estimate!(model::_X13ARIMAModel, y::Vector{Float64}, X::Matrix{Float64})
     try _x13_estimate!(model, y, X); return model.converged
-    catch; return false; end
+    catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); return false; end
 end
 
 function _x13_copy_model(model::_X13ARIMAModel)

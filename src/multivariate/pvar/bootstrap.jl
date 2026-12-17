@@ -141,7 +141,8 @@ function _pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
                     valid_mask[b] = true
                 end
             end
-        catch
+        catch _err
+            (_is_recoverable_draw_error(_err) || _err isa ArgumentError || _err isa DataValidationError) || rethrow(_err)
             # Leave valid_mask[b] = false so failed replications are excluded rather than
             # anti-conservatively collapsing CIs toward irf_point
         end

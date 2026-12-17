@@ -582,7 +582,8 @@ function _west_bootstrap(Y::Matrix{T}, X::Array{T,3}, trend, p, q, lrwindow,
 
         gt, ga, pt, pa = try
             _west_raw_stats(Yb, Xb, trend, p, q, lrwindow)
-        catch
+        catch _err
+            (_is_recoverable_draw_error(_err) || _err isa ArgumentError || _err isa DataValidationError) || rethrow(_err)
             (T(NaN), T(NaN), T(NaN), T(NaN))
         end
         sb = (gt, ga, pt, pa)

@@ -313,7 +313,8 @@ function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar,
         obj = theta -> _bekk_negloglik(_bekk_scalar_ab(theta), resid, Sigbar, :scalar, n)
         res = try
             _minimize_unconstrained(obj, theta0; method=:lbfgs, ad=:forward, iterations=iters)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             _OptResult{T}(copy(theta0), T(Inf), false, 0)
         end
         if !res.converged || !isfinite(res.minimum)
@@ -332,7 +333,8 @@ function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar,
         obj = theta -> _bekk_negloglik(_bekk_diag_ab(theta, n), resid, Sigbar, :diagonal, n)
         res = try
             _minimize_unconstrained(obj, theta0; method=:lbfgs, ad=:forward, iterations=iters)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             _OptResult{T}(copy(theta0), T(Inf), false, 0)
         end
         if !res.converged || !isfinite(res.minimum)
@@ -365,7 +367,8 @@ function estimate_bekk(Y::AbstractMatrix{T}; kind::Symbol=:scalar,
         J = ForwardDiff.jacobian(map_fn, th_opt)
         V = Matrix{T}(J * V_th * J')
         (V + V') ./ 2
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), length(natural), length(natural))
     end
 

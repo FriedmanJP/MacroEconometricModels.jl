@@ -53,6 +53,7 @@ re-estimation.
 - `n_instruments::Int` — number of moment conditions
 - `data::PanelData{T}` — original panel data
 - `coef_vcov::Vector{Matrix{T}}` — full per-equation `K × K` GMM/FE coefficient covariance matrices
+- `weighting_matrices::Vector{Matrix{T}}=Matrix{T}[]` — per-equation GMM weighting matrices (`m` entries for GMM, empty for FE-OLS; also a constructor keyword)
 - `boot_irf::Union{Nothing,Array{T,3}}=nothing` — optional cached bootstrap IRF point estimates (also a constructor keyword)
 - `boot_lower::Union{Nothing,Array{T,3}}=nothing` — optional cached bootstrap IRF lower confidence bounds (also a constructor keyword)
 - `boot_upper::Union{Nothing,Array{T,3}}=nothing` — optional cached bootstrap IRF upper confidence bounds (also a constructor keyword)

@@ -363,7 +363,8 @@ function _dfm_init_cond(xNaN::Matrix{T}, r::Int, p::Int, blocks::Matrix{Int},
                     X_fb = hcat([F0[(p + 1 - lag):(end - lag), fb] for lag in 1:p]...)
                     B_fb = try
                         (X_fb' * X_fb + T(1e-8) * I(size(X_fb, 2))) \ (X_fb' * Y_fb)
-                    catch
+                    catch _err
+                        _is_numerical_fallback_error(_err) || rethrow(_err)
                         zeros(T, size(X_fb, 2), rb)
                     end
                     res_fb = Y_fb - X_fb * B_fb
@@ -377,7 +378,8 @@ function _dfm_init_cond(xNaN::Matrix{T}, r::Int, p::Int, blocks::Matrix{Int},
                     X_fb2 = hcat([F0[(p + 1 - lag):(end - lag), fb] for lag in 1:p]...)
                     B_fb2 = try
                         (X_fb2' * X_fb2 + T(1e-8) * I(size(X_fb2, 2))) \ (X_fb2' * Y_fb2)
-                    catch
+                    catch _err
+                        _is_numerical_fallback_error(_err) || rethrow(_err)
                         zeros(T, size(X_fb2, 2), rb)
                     end
                     for lag in 1:p

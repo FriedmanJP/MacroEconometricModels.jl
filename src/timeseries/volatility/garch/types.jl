@@ -780,7 +780,8 @@ function _show_garch_midas_header(io::IO, m::GARCHMIDASModel{T}) where {T}
 
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T(NaN), 6)
     end
     sr_names = String["μ (mean)", "α (ARCH)", "β (GARCH)"]
@@ -864,7 +865,8 @@ function _show_figarch_header(io::IO, m::FIGARCHModel{T}) where {T}
 
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T(NaN), 3 + m.q + m.p)
     end
     names = String["μ (mean)", "ω (intercept)"]
@@ -899,7 +901,8 @@ function _show_fiegarch_header(io::IO, m::FIEGARCHModel{T}) where {T}
 
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T(NaN), 5 + m.q + m.p)
     end
     names = String["μ (mean)", "ω (intercept)", "θ (sign)", "γ (magnitude)"]
@@ -1253,7 +1256,8 @@ function _show_cgarch(io::IO, m::CGARCHModel{T}) where {T}
 
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T(NaN), 6)
     end
     names = String["μ (mean)", "ω (long-run σ²)", "ρ (perm. persist.)",
@@ -1294,7 +1298,8 @@ function _show_aparch(io::IO, m::APARCHModel{T}) where {T}
 
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T(NaN), 3 + 2m.q + m.p)
     end
     names = String["μ (mean)", "ω (intercept)"]

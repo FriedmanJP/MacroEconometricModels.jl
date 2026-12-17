@@ -59,7 +59,8 @@ function _ols_f_test(beta::Vector{T}, XtXinv::Matrix{T},
     f_stat = if all(isfinite, R_beta) && all(isfinite, R_V_R)
         try
             max(T(dot(R_beta, robust_inv(R_V_R) * R_beta) / T(q)), zero(T))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             zero(T)
         end
     else

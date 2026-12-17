@@ -529,7 +529,8 @@ function _panel_iv_f_stat(m::PanelIVModel{T}) where {T}
     k == 0 && return (0, df2, zero(T), one(T))
     f_stat = try
         T(dot(m.beta, robust_inv(m.vcov_mat) * m.beta) / k)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         T(NaN)
     end
     if isfinite(f_stat)
@@ -555,7 +556,8 @@ function _panel_binary_joint_test(m::Union{PanelLogitModel{T},PanelProbitModel{T
         V_s = m.vcov_mat[slope_idx, slope_idx]
         chi2 = try
             T(dot(b_s, robust_inv(V_s) * b_s))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             T(NaN)
         end
         if isfinite(chi2)

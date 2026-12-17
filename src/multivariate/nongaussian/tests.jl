@@ -382,7 +382,8 @@ function test_label_stability(model::VARModel{T}; method::Symbol=:fastica,
             perm, _ = _match_columns(B0_ref, Matrix{T}(boot.B0))
             n_ok += 1
             perm == 1:n && (n_id += 1)
-        catch
+        catch _err
+            (_is_recoverable_draw_error(_err) || _err isa ArgumentError || _err isa DataValidationError) || rethrow(_err)
             continue
         end
     end
@@ -640,7 +641,8 @@ function _wald_rvr(b::AbstractVector{T}, V::AbstractMatrix{T}) where {T<:Abstrac
     _vcov_wald_ok(V) || return nothing
     W = try
         T(dot(b, Matrix{T}(robust_inv(Hermitian(V); silent=true)) * b))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return nothing
     end
     isfinite(W) || return nothing
@@ -699,7 +701,8 @@ function _givens_vec_B0_vcov(θ::Vector{T}, Vθ::AbstractMatrix{T}, Lmat::Abstra
         end
         _, VBm = _delta_B0_se(θ, Vθ, B0_fn, n)
         VBm
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return nothing
     end
     size(VB) == (n * n, n * n) && _vcov_wald_ok(VB) ? Matrix{T}(VB) : nothing
@@ -734,7 +737,8 @@ function _givens_L_vec_B0_vcov(θ::Vector{T}, V_joint::AbstractMatrix{T},
         end
         _, VBm = _delta_B0_se(x_sub, V_sub, B0_fn, n)
         VBm
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return nothing
     end
     size(VB) == (n * n, n * n) && _vcov_wald_ok(VB) ? Matrix{T}(VB) : nothing
@@ -750,7 +754,8 @@ function _vec_B0_vcov(result::NonGaussianMLResult{T},
     Lmat = Matrix{T}(safe_cholesky(model.Sigma))
     k_dp = try
         _n_dist_params(result.distribution)
-    catch
+    catch _err
+        _err isa ArgumentError || rethrow(_err)
         0
     end
     n_2 = n_angles + n * k_dp
@@ -865,7 +870,8 @@ function _vec_B0_vcov(result::SmoothTransitionSVARResult{T}, ::Any) where {T<:Ab
     VB = try
         _, VBm = _delta_B0_se(p, Matrix{T}(V), B0_fn, n)
         VBm
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return nothing
     end
     size(VB) == (n * n, n * n) && _vcov_wald_ok(VB) ? Matrix{T}(VB) : nothing
@@ -885,7 +891,8 @@ function _vec_B0_vcov(result::SVARModel{T}, ::Any) where {T<:AbstractFloat}
     VB = try
         _, VBm = _delta_B0_se(θ, result.vcov, B0_fn, n)
         VBm
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return nothing
     end
     size(VB) == (n * n, n * n) && _vcov_wald_ok(VB) ? Matrix{T}(VB) : nothing
@@ -1034,11 +1041,13 @@ function _solve_cayley_for_zeros(Lmat::AbstractMatrix{T}, mask::BitMatrix,
             _minimize_unconstrained(obj, k0; method=:lbfgs, ad=:forward,
                                     iterations=200, g_tol=eps(T),
                                     f_reltol=zero(T), allow_f_increases=true)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             try
                 _minimize_unconstrained(obj, k0; method=:nelder_mead,
                                         iterations=400, g_tol=T(1e-12))
-            catch
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
                 nothing
             end
         end
@@ -1205,12 +1214,14 @@ function _optimize_dp_fixed_Q(Z_chol::Matrix{T}, logdet_inv::T, n::Int, dist::Sy
                 _minimize_unconstrained(obj_j, dp0_j; method=:lbfgs, ad=:forward,
                                         iterations=400, g_tol=max(T(1e-10), eps(T)),
                                         f_reltol=zero(T), allow_f_increases=true)
-            catch
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
                 try
                     _minimize_unconstrained(obj_j, dp0_j; method=:nelder_mead,
                                             iterations=400, g_tol=T(1e-8),
                                             allow_f_increases=true)
-                catch
+                catch _err
+                    _is_optimizer_fallback_error(_err) || rethrow(_err)
                     nothing
                 end
             end
@@ -1326,7 +1337,8 @@ function _nongaussian_cayley_slsqp_zeros(Z_chol::Matrix{T}, logdet_inv::T,
             _, xopt, ret = NLopt.optimize(opt, p0)
             opt_ret = ret
             Vector{Float64}(xopt)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             break
         end
         had_opt = true
@@ -1413,7 +1425,8 @@ function _nongaussian_auglag_zeros(Z_chol::Matrix{T}, logdet_inv::T,
             _minimize_unconstrained(obj_aug, p0; method=:lbfgs, ad=:forward,
                                     iterations=250, g_tol=1e-9,
                                     f_reltol=0.0, allow_f_increases=true)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             nothing
         end
         res === nothing && break
@@ -2236,7 +2249,8 @@ function _givens_chart_jacobian(θ_old::AbstractVector{<:Real}, M::AbstractMatri
         ForwardDiff.jacobian(
             θ -> _orthogonal_to_givens(_givens_to_orthogonal(θ, n) * M, n),
             Vector{T}(θ_old))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), n_angles, n_angles)
     end
     if size(J) == (n_angles, n_angles) && all(isfinite, J)
@@ -2256,7 +2270,8 @@ function _transform_statid_vcov(result::NonGaussianMLResult{T}, perm::Vector{Int
     n_L = n * (n + 1) ÷ 2
     k_dp = try
         _n_dist_params(result.distribution)
-    catch
+    catch _err
+        _err isa ArgumentError || rethrow(_err)
         return V
     end
     n_2 = n_angles + n * k_dp

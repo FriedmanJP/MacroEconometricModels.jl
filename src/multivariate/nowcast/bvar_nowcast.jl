@@ -291,7 +291,8 @@ function _bvar_estimate(Y::Matrix{T}, lags::Int, sigma_ar::Vector{T},
     col_scale_s = [max(norm(@view X_star[:, j]), eps(T)) for j in 1:k]
     beta = try
         ((X_star ./ col_scale_s') \ Y_star) ./ col_scale_s
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, N)
     end
     if !all(isfinite, beta)
@@ -339,7 +340,8 @@ function _bvar_estimate(Y::Matrix{T}, lags::Int, sigma_ar::Vector{T},
             T(0.5) * T_eff * N * log(T(π)) +
             logmvgamma(T(nu_post) / 2) - logmvgamma(T(nu_prior) / 2)
         end
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         -T(1e10)
     end
 
@@ -590,7 +592,8 @@ function _litterman_estimate(Y::Matrix{T}, lags::Int, sigma_ar::Vector{T},
         P = (P + P') / T(2)
         b = try
             A \ c                                  # least-squares prior mean; P b = A'c
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return beta, sigma, -T(1e10)
         end
 
@@ -601,7 +604,8 @@ function _litterman_estimate(Y::Matrix{T}, lags::Int, sigma_ar::Vector{T},
 
         L_M = try
             safe_cholesky(Hermitian(M))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return beta, sigma, -T(1e10)
         end
         bm = L_M' \ (L_M \ g)
@@ -609,7 +613,8 @@ function _litterman_estimate(Y::Matrix{T}, lags::Int, sigma_ar::Vector{T},
 
         L_P = try
             safe_cholesky(Hermitian(P))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return beta, sigma, -T(1e10)
         end
         quad = dot(y_m, y_m) / s2 + dot(b, P * b) - dot(g, bm)
@@ -780,7 +785,7 @@ function _bvar_companion_statespace(Y::Matrix{T}, beta::Matrix{T}, sigma::Matrix
         end for j in 1:N
     ]
     Imb = Matrix{T}(I, N, N) - sum(B)
-    mu = let ss = try Imb \ c catch; fill(T(Inf), N) end
+    mu = let ss = try Imb \ c catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); fill(T(Inf), N) end
         (all(isfinite, ss) && maximum(abs, ss) < T(1e6)) ? ss : mu_emp
     end
 

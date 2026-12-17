@@ -123,7 +123,8 @@ function estimate_nowcast_bridge(Y::AbstractMatrix, nM::Int, nQ::Int;
         b = try
             XtX_reg = XtX + Tf(1e-6) * I(size(X_eq, 2))
             XtX_reg \ (X_eq' * y_eq)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             # Fall back to robust_inv for numerically difficult cases
             robust_inv(XtX + Tf(1e-4) * I(size(X_eq, 2))) * (X_eq' * y_eq)
         end

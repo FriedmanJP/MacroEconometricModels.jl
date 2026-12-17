@@ -228,7 +228,8 @@ function _llgmm_logdet_V(V_asymp::AbstractMatrix{T}) where {T<:AbstractFloat}
     Vs = Matrix{T}((V_asymp + transpose(V_asymp)) .* T(0.5))
     L = try
         cholesky(Hermitian(Vs)).L
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return T(Inf)
     end
     d = diag(L)
@@ -884,7 +885,8 @@ function _signed_perm_result(result::LanneLuotoGMMResult{T}, perm::Vector{Int},
         end
         J_s = try
             Matrix{T}(ForwardDiff.jacobian(s_map, s_old_vec))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             Matrix{T}(I, n * n, n * n)
         end
         J_theta[(n_pi + 1):end, (n_pi + 1):end] .= J_s
@@ -1246,7 +1248,8 @@ function _llgmm_solve_linear_restricted(theta_init::Vector{T}, R::Matrix{T}, r::
         end
         res_opt = try
             _llgmm_lbfgs_fg(fg_red!, gamma, max(max_iter, 200), gn_tol)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             nothing
         end
         if res_opt !== nothing
@@ -1311,7 +1314,8 @@ function _llgmm_solve_auglag_restricted(theta_init::Vector{T}, g_fn, q_r::Int,
 
         res_opt = try
             _llgmm_lbfgs_fg(fg_aug!, theta_curr, inner_iters, g_inner)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             nothing
         end
         res_opt === nothing && break

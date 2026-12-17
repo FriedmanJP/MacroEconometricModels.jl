@@ -91,7 +91,7 @@ end
         # B_in[:, perm_true[j]] = B_canon[:, j] * scale_true[j]
         B_in = B_canon * Diagonal(scale_true) * transpose(P_true)
 
-        proj = lms_project_B(B_in)
+        proj = MacroEconometricModels.lms_project_B(B_in)
         @test diag(proj.B) == ones(4)
         @test proj.B ≈ B_canon atol = 1e-12
         @test proj.sigma ≈ abs.(scale_true) atol = 1e-12
@@ -103,7 +103,7 @@ end
         @test vec(proj.B) ≈ H_lms * proj.beta + vec(Matrix{Float64}(I, 4, 4)) atol = 1e-12
 
         # Idempotence on canonical representative
-        proj2 = lms_project_B(proj.B)
+        proj2 = MacroEconometricModels.lms_project_B(proj.B)
         @test proj2.B ≈ proj.B atol = 1e-14
         @test proj2.perm == [1, 2, 3, 4]
         @test proj2.signs == [1, 1, 1, 1]
@@ -120,7 +120,7 @@ end
         ]
         # Rescale columns so raw magnitudes wouldn't match unit-norm magnitudes
         B_seq = C_seq * Diagonal([5.0, 2.0, -0.5, 4.0])
-        p_seq = lms_project_B(B_seq)
+        p_seq = MacroEconometricModels.lms_project_B(B_seq)
         @test p_seq.perm == [3, 1, 2, 4]
         @test p_seq.signs == [-1, 1, 1, 1]
         @test diag(p_seq.B) == ones(4)
@@ -130,30 +130,30 @@ end
         # B1: nonzero tie in row 1 after column unit-norm scaling
         B1 = [1.0 1.0 0.2; 1.0 -1.0 0.1; 0.1 0.1 1.0]
         @test abs(det(B1)) > 0.1
-        @test_throws IdentificationError lms_project_B(B1)
+        @test_throws IdentificationError MacroEconometricModels.lms_project_B(B1)
 
         # B2: zero tie in row 2 over remaining columns {1, 2}
         B2 = [0.1 0.1 1.0; 0.0 0.0 0.2; 1.0 -1.0 0.1]
         @test abs(det(B2)) > 0.01
-        @test_throws IdentificationError lms_project_B(B2)
+        @test_throws IdentificationError MacroEconometricModels.lms_project_B(B2)
 
         # B3: nonsingular with unique maxima in rows 1..n-1, but zero at (n, perm[n])
         B3 = [0.9 0.1 0.8; 0.1 0.9 0.6; 0.42 0.42 0.0]
         @test abs(det(B3)) > 0.1
-        @test_throws IdentificationError lms_project_B(B3)
+        @test_throws IdentificationError MacroEconometricModels.lms_project_B(B3)
 
         # Singular / non-square validation
-        @test_throws IdentificationError lms_project_B([1.0 2.0; 2.0 4.0])
-        @test_throws ArgumentError lms_project_B([1.0 2.0 3.0; 4.0 5.0 6.0])
+        @test_throws IdentificationError MacroEconometricModels.lms_project_B([1.0 2.0; 2.0 4.0])
+        @test_throws ArgumentError MacroEconometricModels.lms_project_B([1.0 2.0 3.0; 4.0 5.0 6.0])
 
         # n = 1 and Float32
-        p1 = lms_project_B([-3.5;;])
+        p1 = MacroEconometricModels.lms_project_B([-3.5;;])
         @test p1.B == [1.0;;]
         @test p1.beta == Float64[]
         @test p1.sigma == [3.5]
         @test p1.signs == [-1]
 
-        p32 = lms_project_B(Float32[1.0 0.2; -0.3 1.0])
+        p32 = MacroEconometricModels.lms_project_B(Float32[1.0 0.2; -0.3 1.0])
         @test p32.B isa Matrix{Float32}
         @test p32.sigma isa Vector{Float32}
     end

@@ -273,7 +273,8 @@ function _svarma_gmm_scaled_inv(A::AbstractMatrix{T}) where {T<:AbstractFloat}
     if !isposdef(Symmetric(A_inv))
         lam_min = try
             eigmin(Symmetric(A_inv))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             zero(T)
         end
         scale = max(maximum(abs, diag(A_inv)), one(T))
@@ -458,7 +459,8 @@ function _svarma_gmm_ica_rotations(shocks::Matrix{T}, rng::AbstractRNG) where {T
         cum_mats = _jade_cumulant_matrices(Z_w)
         V_jade, _ = _joint_diagonalization(cum_mats; max_iter=100, tol=T(1e-6))
         push!(rots, Matrix{T}(V_jade))
-    catch
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
     end
 
     # 2. FastICA symmetric (:logcosh) rotation
@@ -466,7 +468,8 @@ function _svarma_gmm_ica_rotations(shocks::Matrix{T}, rng::AbstractRNG) where {T
         W_ica, _ = _fastica_symmetric(Z_w, n; contrast=:logcosh, max_iter=200,
                                       tol=T(1e-6), rng=rng)
         push!(rots, Matrix{T}(transpose(W_ica)))
-    catch
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
     end
 
     return rots
@@ -596,7 +599,8 @@ function _svarma_gmm_estimate(Y::Matrix{T}, p::Int, q::Int;
         C_cand0 = L_fund * R_rot
         reps = try
             blaschke_representations(Theta_fund, C_cand0; tol=1e-6)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             [(Theta=Theta_fund, C=C_cand0)]
         end
         # Cap total Blaschke enumerations to avoid combinatorial explosion on huge n*q
@@ -608,7 +612,8 @@ function _svarma_gmm_estimate(Y::Matrix{T}, p::Int, q::Int;
             # Filter candidate shocks to initialize κ₃, κ₄
             sh_s = try
                 ssvarma_filter_shocks(Z_all, Th_s, C0_s; tol=1e-7).shocks
-            catch
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
                 continue
             end
             k3_s = T[mean(@view(sh_s[:, j]) .^ 3) for j in 1:n]
@@ -648,7 +653,8 @@ function _svarma_gmm_estimate(Y::Matrix{T}, p::Int, q::Int;
                 f1, th0; method=:lbfgs, ad=:forward,
                 iterations=max_iter, g_tol=tol_T, f_reltol=T(1e-12),
                 allow_f_increases=true))
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             nothing
         end
         res === nothing && continue
@@ -725,7 +731,8 @@ function _svarma_gmm_estimate(Y::Matrix{T}, p::Int, q::Int;
                 f2, th1; method=:lbfgs, ad=:forward,
                 iterations=max_iter, g_tol=tol_T, f_reltol=T(1e-12),
                 allow_f_increases=true))
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             nothing
         end
         th2 = res2 === nothing ? th1 : Vector{T}(res2.minimizer)

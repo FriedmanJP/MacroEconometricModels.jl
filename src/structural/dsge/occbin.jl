@@ -18,22 +18,6 @@ References:
 # Constraint Parsing
 # =============================================================================
 
-"""
-    parse_constraint(expr::Expr, spec::_CompiledSpec{T}) → OccBinConstraint{T}
-
-Parse a constraint expression of the form `:(var[t] >= bound)` or `:(var[t] <= bound)`.
-
-# Arguments
-- `expr` — constraint expression, e.g. `:(i[t] >= 0)` or `:(y[t] <= 1.0)`
-- `spec` — DSGE model specification (used to validate variable names)
-
-# Returns
-An `OccBinConstraint{T}` with extracted variable, bound, and direction.
-
-# Throws
-- `ArgumentError` if the variable is not found in `spec.endog`
-- `ArgumentError` if the expression is not a valid constraint format
-"""
 function _is_log_scaled_var(spec::_CompiledSpec, var::Symbol)::Bool
     ce = spec.compiled
     if ce isa CompiledEconomy
@@ -66,6 +50,22 @@ function _transform_occbin_bound(var::Symbol, bound_val::T, is_log::Bool) where 
     return bound_val
 end
 
+"""
+    parse_constraint(expr::Expr, spec::_CompiledSpec{T}) → OccBinConstraint{T}
+
+Parse a constraint expression of the form `:(var[t] >= bound)` or `:(var[t] <= bound)`.
+
+# Arguments
+- `expr` — constraint expression, e.g. `:(i[t] >= 0)` or `:(y[t] <= 1.0)`
+- `spec` — DSGE model specification (used to validate variable names)
+
+# Returns
+An `OccBinConstraint{T}` with extracted variable, bound, and direction.
+
+# Throws
+- `ArgumentError` if the variable is not found in `spec.endog`
+- `ArgumentError` if the expression is not a valid constraint format
+"""
 function parse_constraint(expr::Expr, spec::_CompiledSpec{T}) where {T<:AbstractFloat}
     # Parse the constraint expression (allowing model parameter names on the RHS)
     variable, bound_raw, direction = _parse_constraint_expr(expr, T, spec.param_values)
@@ -1857,6 +1857,13 @@ end
 
 Compute OccBin IRF from a solved OccBin model. Uses the constraint(s), explicit alternative
 regimes (if any), or HA sequence-space solver retained in `sol`. Preferred over `occbin_irf`.
+
+# Keyword Arguments
+- `shock::Union{Int,Symbol,String}=1`: shock index or name.
+- `shock_size::Real=one(T)`: initial shock impulse size in standard deviations.
+- `max_iter::Int=100`: maximum OccBin guess-and-verify regime iterations.
+- `curb_retrench::Bool=false`: slow regime retrenchment by one period per iteration to prevent cycling.
+- `anticipated::Bool=false`: whether future shocks along a multi-period path are anticipated at `t = 1`.
 """
 function irf(sol::OccBinSolution{T}, horizon::Int;
              shock::Union{Int,Symbol,String}=1, shock_size::Real=one(T),

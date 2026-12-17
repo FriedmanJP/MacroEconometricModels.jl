@@ -20,7 +20,8 @@ function _svarma_check_C_nonsingular(C::AbstractMatrix)
     det_C = det(C)
     nrm = try
         opnorm(C)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         one(T_r)
     end
     scale_ref = isfinite(nrm) ? max(nrm^n, one(T_r)) : one(T_r)

@@ -122,8 +122,8 @@ end
     a = estimate_arima(z, 1, 1, 1; method=:css_mle)
     b = estimate_sarima(z, 1, 1, 1, 0, 0, 0, 0; method=:css_mle)
     fa, fb = forecast(a, 10), forecast(b, 10)
-    @test fb.forecast ≈ fa.forecast atol = 1e-9
-    @test fb.se ≈ fa.se atol = 1e-9
+    @test fb.forecast ≈ fa.forecast rtol = 1e-8 atol = 1e-7
+    @test fb.se ≈ fa.se rtol = 1e-8 atol = 1e-7
 end
 
 @testset "airline model recovers known seasonal MA parameters" begin

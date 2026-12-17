@@ -293,7 +293,7 @@ const _suppress_warnings = MEM._suppress_warnings
             m_sv = estimate_svarma(sim_sv_ma.Y, 1, 1; method=:pml, distribution=:pearson_iv,
                                     cov_type=:opg, n_starts=1, max_iter=40, seed=11)
             @test length(blaschke_representations(m_sv.Theta, m_sv.C)) >= 1
-            @test size(ssvarma_filter_shocks(m_sv).shocks) == (size(sim_sv_ma.Y, 1) - 1, 2)
+            @test size(MacroEconometricModels.ssvarma_filter_shocks(m_sv).shocks) == (size(sim_sv_ma.Y, 1) - 1, 2)
             @test test_fundamentalness(m_sv; max_lag=2, n_boot=9, seed=11) isa FundamentalnessTestResult
         end
     end

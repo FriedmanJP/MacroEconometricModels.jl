@@ -610,7 +610,8 @@ function _show_arima_model(io::IO, header::String, m::AbstractARIMAModel;
     T_float = eltype(m.y)
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T_float(NaN), length(param_vals))
     end
     # Pad SE if shorter (shouldn't happen, but defensive)
@@ -811,7 +812,8 @@ function Base.show(io::IO, m::ARFIMAModel)
     end
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T(NaN), length(param_vals))
     end
     while length(se) < length(param_vals)

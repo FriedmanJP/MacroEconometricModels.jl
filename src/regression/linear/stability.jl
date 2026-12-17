@@ -105,6 +105,15 @@ function _recursive_residuals(y::AbstractVector{T}, X::AbstractMatrix{T}) where 
     w
 end
 
+function _stability_design(m::RegModel{T}, fname::AbstractString) where {T<:AbstractFloat}
+    _require_ols_wls(m, fname)
+    if m.weights !== nothing
+        sw = sqrt.(m.weights)
+        return sw .* m.y, sw .* Matrix{T}(m.X), sw .* m.residuals
+    end
+    return Vector{T}(m.y), Matrix{T}(m.X), Vector{T}(m.residuals)
+end
+
 """
     recursive_residuals(m::RegModel{T}) -> Vector{T}
 
@@ -126,15 +135,6 @@ formulae, not recomputed each step. See [`test_cusum`](@ref), [`test_cusumsq`](@
 # References
 - Brown, R. L., Durbin, J. & Evans, J. M. (1975). *JRSS-B* 37(2), 149–192.
 """
-function _stability_design(m::RegModel{T}, fname::AbstractString) where {T<:AbstractFloat}
-    _require_ols_wls(m, fname)
-    if m.weights !== nothing
-        sw = sqrt.(m.weights)
-        return sw .* m.y, sw .* Matrix{T}(m.X), sw .* m.residuals
-    end
-    return Vector{T}(m.y), Matrix{T}(m.X), Vector{T}(m.residuals)
-end
-
 function recursive_residuals(m::RegModel{T}) where {T<:AbstractFloat}
     y, X, _ = _stability_design(m, "recursive_residuals")
     _recursive_residuals(y, X)

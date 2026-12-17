@@ -243,7 +243,8 @@ function _vecm_bootstrap_forecast!(sim_forecasts::Matrix{T},
         Y_boot = _vecm_simulate_sample(vecm, U_boot)
         m_star = try
             _suppress_warnings(() -> _vecm_boot_refit(Y_boot, vecm))
-        catch
+        catch _err
+            (_is_recoverable_draw_error(_err) || _err isa ArgumentError || _err isa DataValidationError) || rethrow(_err)
             vecm
         end
         future = U_c[rand(local_rng, 1:T_eff, h), :]

@@ -230,7 +230,8 @@ function _ica_cvm_finalize_result(B0::AbstractMatrix{T}, W_full::AbstractMatrix{
     S_m = Matrix{T}(shocks)
     vcov_B0, se_B0 = try
         _ica_cvm_sandwich_vcov(B0_m, U, method)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         n = size(B0_m, 1)
         zeros(T, 0, 0), fill(T(NaN), n, n)
     end
@@ -1041,13 +1042,15 @@ function identify_cvm(model::VARModel{T};
     try
         W_f, _ = _fastica_symmetric(Z, n; contrast=:logcosh, max_iter=150, tol=T(1e-6), rng=rng_eff)
         push!(starts, Float64.(_q_to_so_givens(Matrix{T}(transpose(W_f)), n)))
-    catch
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
     end
     try
         cum_mats = _jade_cumulant_matrices(Z)
         V_j, _ = _joint_diagonalization(cum_mats; max_iter=100, tol=T(1e-6))
         push!(starts, Float64.(_q_to_so_givens(Matrix{T}(V_j), n)))
-    catch
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
     end
 
     # 3. Random SO(n) starts

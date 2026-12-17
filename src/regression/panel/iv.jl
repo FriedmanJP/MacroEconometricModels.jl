@@ -79,7 +79,8 @@ function _panel_weak_iv_diagnostics(X::Matrix{T}, Z::Matrix{T}, endogenous::Vect
     cd = try
         v = _cragg_donald_f(X, Z, endogenous; df_absorb=df_absorb)
         isfinite(v) ? v : nothing
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         nothing
     end
     # kp_cov selects the small-sample factor only: the KP meat is heteroskedasticity-robust
@@ -89,7 +90,8 @@ function _panel_weak_iv_diagnostics(X::Matrix{T}, Z::Matrix{T}, endogenous::Vect
     kp = try
         v = _kleibergen_paap_f(X, Z, endogenous; cov_type=kp_cov, df_absorb=df_absorb)
         isfinite(v) ? v : nothing
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         nothing
     end
     q = size(Z, 2) - (size(X, 2) - length(endogenous))
@@ -97,7 +99,8 @@ function _panel_weak_iv_diagnostics(X::Matrix{T}, Z::Matrix{T}, endogenous::Vect
         let cv = _stock_yogo_cv(length(endogenous), q)
             cv === nothing ? nothing : T(cv)
         end
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         nothing
     end
     (cd, kp, sy)
