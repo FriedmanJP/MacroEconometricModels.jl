@@ -464,4 +464,16 @@ end
             @test occursin("interpolateRdBu", p.html)
         end
     end
+
+    @testset "Wave 5B E2: ImpulseResponse :identified_set honest title & note" begin
+        vals = ones(8, 2, 1)
+        ir_set = ImpulseResponse{Float64}(vals, vals .- 0.3, vals .+ 0.3, 8,
+                                          ["GDP", "CPI"], ["MP"], :identified_set)
+        p_set = plot_result(ir_set)
+        check_plot(p_set)
+        assert_all_json_valid(p_set)
+        @test occursin("Impulse Response Functions (Identified-Set Rotation Bands)", p_set.html)
+        @test !occursin("identified_set CI", p_set.html)
+        @test occursin("Rotation quantiles at OLS point estimate; no sampling uncertainty.", p_set.html)
+    end
 end

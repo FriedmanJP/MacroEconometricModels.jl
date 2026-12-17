@@ -311,18 +311,25 @@ end
 
 """
     _coef_table(io, title, names, coefs, se; dist=:z, dof_r=0, level=DEFAULT_CI_MICRO,
-                ref_rows=nothing, omitted_rows=nothing, coef_label="Coef.")
+                ref_rows=nothing, omitted_rows=nothing, coef_label="Coef.",
+                ci_lower=nothing, ci_upper=nothing)
 
 Publication-quality 7-column coefficient table.
 
 Columns: Name | Coef. | Std.Err. | z/t | P>|z/t| | <pct>% CI Low | <pct>% CI High | stars
+
+When `ci_lower` and `ci_upper` are provided (e.g. Callaway–Sant'Anna simultaneous
+uniform confidence bands), those stored bounds are printed verbatim in place of
+pointwise `est ± z·se`.
 """
 function _coef_table(io::IO, title::String, names::Vector{String},
                      coefs::Vector{T}, se::Vector{T};
                      dist::Symbol=:z, dof_r::Int=0, level::Real=DEFAULT_CI_MICRO,
                      ref_rows::Union{Nothing,AbstractVector{Int}}=nothing,
                      omitted_rows::Union{Nothing,AbstractVector{Int}}=nothing,
-                     coef_label::String="Coef.") where {T}
+                     coef_label::String="Coef.",
+                     ci_lower::Union{Nothing,AbstractVector}=nothing,
+                     ci_upper::Union{Nothing,AbstractVector}=nothing) where {T}
     lv = _validate_conf_level(level)
     n = length(names)
     alpha = 1 - lv
@@ -330,6 +337,8 @@ function _coef_table(io::IO, title::String, names::Vector{String},
                           T(quantile(TDist(dof_r), 1 - alpha / 2))
     stat_label = dist == :z ? "z" : "t"
     tol = sqrt(eps(T))
+    has_custom_ci = ci_lower !== nothing && ci_upper !== nothing &&
+                    length(ci_lower) == n && length(ci_upper) == n
 
     data = Matrix{Any}(undef, n, 8)
     for i in 1:n
@@ -360,13 +369,15 @@ function _coef_table(io::IO, title::String, names::Vector{String},
             stat = est / se_i
             pval = dist == :z ? T(2) * (one(T) - cdf(Normal(), abs(stat))) :
                                 T(2) * (one(T) - cdf(TDist(dof_r), abs(stat)))
+            lo_val = has_custom_ci ? T(ci_lower[i]) : (est - z_crit * se_i)
+            hi_val = has_custom_ci ? T(ci_upper[i]) : (est + z_crit * se_i)
             data[i, 1] = names[i]
             data[i, 2] = _fmt(est)
             data[i, 3] = _fmt(se_i)
             data[i, 4] = string(_fmt(stat))
             data[i, 5] = _format_pvalue(pval)
-            data[i, 6] = _fmt(est - z_crit * se_i)
-            data[i, 7] = _fmt(est + z_crit * se_i)
+            data[i, 6] = isfinite(lo_val) ? _fmt(lo_val) : "—"
+            data[i, 7] = isfinite(hi_val) ? _fmt(hi_val) : "—"
             data[i, 8] = _significance_stars(pval)
         end
     end

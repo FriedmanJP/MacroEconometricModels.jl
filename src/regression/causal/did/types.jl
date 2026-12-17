@@ -471,9 +471,18 @@ function Base.show(io::IO, r::DIDResult{T}; conf_level::Real=r.conf_level) where
     evt_names = ["e=" * string(e) for e in r.event_times]
     ref_rows = r.base_period == :varying ? Int[] :
                findall(==(r.reference_period), r.event_times)
+    use_simult_ci = (r.method === :callaway_santanna) &&
+                    isapprox(lv, Float64(r.conf_level); atol=1e-12) &&
+                    length(r.ci_lower) == length(r.att) &&
+                    length(r.ci_upper) == length(r.att)
     _coef_table(io, "Event-Study Coefficients", evt_names,
                 T.(r.att), T.(r.se); dist=:z, level=lv, ref_rows=ref_rows,
-                omitted_rows=isempty(r.omitted) ? nothing : findall(r.omitted))
+                omitted_rows=isempty(r.omitted) ? nothing : findall(r.omitted),
+                ci_lower=use_simult_ci ? T.(r.ci_lower) : nothing,
+                ci_upper=use_simult_ci ? T.(r.ci_upper) : nothing)
+    if use_simult_ci
+        _show_note(io, "Note: Event-study CIs are simultaneous uniform confidence bands (Callaway & Sant'Anna 2021 multiplier bootstrap).")
+    end
 
     # Overall ATT
     println(io)

@@ -23,7 +23,7 @@ const _OPP_POLARITY_NOTE = "60/75/90% credible bands; rejection at LOWER levels 
 
 function report(io::IO, ce::PolicyCausalEffects{T}; repro::Bool=false) where {T}
     spec = Any["Source" string(ce.source);
-               "Horizon H" ce.H;
+               "Horizon H" (ce.H > 0 ? "$(ce.H) (h = 0..$(ce.H - 1))" : "0");
                "Shock columns n_s" n_shocks(ce);
                "Menu shape" (is_square(ce) ? "square (full news menu)" : "thin (identified subset)");
                "Draws" n_draws(ce)]
@@ -40,7 +40,7 @@ function report(io::IO, ce::PolicyCausalEffects{T}; repro::Bool=false) where {T}
         end
     end
     note = n_show < n_shocks(ce) ? " (first $n_show of $(n_shocks(ce)))" : ""
-    _pretty_table(io, data; title="Impact responses (h = 1)$note",
+    _pretty_table(io, data; title="Impact responses (h = 0)$note",
                   column_labels=vcat(["Variable"], [ce.shock_labels[k] for k in 1:n_show]),
                   alignment=vcat([:l], fill(:r, n_show)))
     _manifest_footer(IOContext(io, :repro => repro), ce.manifest)

@@ -5,6 +5,7 @@
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
 using DataFrames
+using Dates
 using MacroEconometricModels
 using Random
 using Test
@@ -295,5 +296,37 @@ using Test
         withenv("MEMS_DATA_DIR" => joinpath(tempdir(), "mems_nonexistent_data_dir_1044")) do
             @test_throws DataValidationError MacroEconometricModels._data_dir()
         end
+    end
+
+    @testset "Wave 5B J5: bundled calendar dates & mpdta cohort_id" begin
+        md = load_example(:fred_md)
+        @test dates(md) isa Vector{Date}
+        @test length(dates(md)) == nobs(md)
+        @test first(dates(md)) == Date(1959, 1, 1) && last(dates(md)) == Date(2025, 12, 1)
+
+        qd = load_example(:fred_qd)
+        @test dates(qd) isa Vector{Date} && length(dates(qd)) == nobs(qd)
+        @test first(dates(qd)) == Date(1959, 3, 1) && last(dates(qd)) == Date(2025, 12, 1)
+
+        nile = load_example(:nile)
+        @test dates(nile) isa Vector{Date} && length(dates(nile)) == 100
+        @test first(dates(nile)) == Date(1871, 1, 1) && last(dates(nile)) == Date(1970, 1, 1)
+
+        den = load_example(:denmark)
+        @test dates(den) isa Vector{Date} && length(dates(den)) == 55
+        @test first(dates(den)) == Date(1974, 1, 1) && last(dates(den)) == Date(1987, 7, 1)
+
+        gnp = load_example(:gnp_hamilton)
+        @test dates(gnp) isa Vector{Date} && length(dates(gnp)) == 135
+        @test first(dates(gnp)) == Date(1951, 4, 1) && last(dates(gnp)) == Date(1984, 10, 1)
+
+        mps = load_example(:mp_shocks)
+        @test dates(mps) isa Vector{Date} && length(dates(mps)) == 240
+        @test first(dates(mps)) == Date(1960, 1, 1) && last(dates(mps)) == Date(2019, 10, 1)
+
+        mp = load_example(:mpdta)
+        @test mp.cohort_id !== nothing
+        @test length(mp.cohort_id) == nobs(mp)
+        @test sort(unique(mp.cohort_id)) == [0, 2004, 2006, 2007]
     end
 end

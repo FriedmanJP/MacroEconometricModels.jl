@@ -350,7 +350,8 @@ function _estimate_qfavar_twostep(X_mat::Matrix{T}, Y_key_mat::Matrix{T},
     Y_aug_ref = hcat(factors_list[idx_ref], Y_key_mat)
     mani = capture_manifest(; seed=seed, settings=Dict{String,Any}(
         "method" => "twostep", "r" => r, "p" => p, "taus" => Float64.(taus_T),
-        "standardize" => standardize, "se" => String(se)))
+        "standardize" => standardize, "cov_type" => String(se), "se" => String(se),
+        "n_draws" => n_boot))
     qvar = QuantileVARModel{T}(A0_list, B_list, resid_list, se_list,
                                taus_T, ord, Y_aug_ref, p, aug_varnames, mani)
     _qfavar_check_boundary_roots("estimate_qfavar", qvar)

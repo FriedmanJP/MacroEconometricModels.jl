@@ -433,4 +433,144 @@ end
                                  vb_maxiter=15, n_draws=10, seed=114)
         @test reproduce(vbqfav).matched === true
     end
+
+    @testset "Wave 5B J2: full reproduce() parity & settings preservation (#1112)" begin
+        rng = Xoshiro(111202)
+
+        # 1. QuantileRegModel preserves conf_level = 1 - m.alpha (e.g. 0.95, not 0.05!)
+        Xq = hcat(ones(60), randn(rng, 60, 2))
+        yq = Xq * [1.0, 0.6, -0.4] .+ 0.35 .* randn(rng, 60)
+        qreg95 = estimate_qreg(yq, Xq, [0.25, 0.5]; cov_type=:bootstrap, n_boot=12,
+                               conf_level=0.95, seed=511)
+        @test reproduce(qreg95).matched === true
+
+        # 2. ImpulseResponse: normalize/shock_size & set-ID/callable reports
+        Y2 = randn(rng, 90, 2)
+        for t in 2:90
+            Y2[t, :] .+= 0.3 .* Y2[t - 1, :]
+        end
+        vm2 = estimate_var(Y2, 1; varnames=["y1", "y2"])
+        ir_ue = irf(vm2, 6; method=:cholesky, ci_method=:bootstrap, n_boot=15,
+                    normalize=:unit_effect, shock_size=("y1" => 1.0), seed=512)
+        @test reproduce(ir_ue, vm2).matched === true
+
+        chk_sign = arr -> arr[1, 1, 1] > 0
+        ir_sign = irf(vm2, 6; method=:sign, check_func=chk_sign, max_draws=80, seed=513)
+        rep_sign_nocall = reproduce(ir_sign, vm2)
+        @test rep_sign_nocall.matched === missing
+        @test occursin("check_func", rep_sign_nocall.note)
+        @test reproduce(ir_sign, vm2; check_func=chk_sign).matched === true
+
+        rest = SVARRestrictions(2; signs=[sign_restriction(1, 1, :positive; horizons=0:0)])
+        ir_ar = irf(vm2, 6; method=:arias, restrictions=rest, max_draws=40,
+                    compute_weights=false, seed=514)
+        @test reproduce(ir_ar, vm2).matched === missing
+        @test reproduce(ir_ar, vm2; restrictions=rest).matched === true
+
+        # 3. CointegratedGDFM :sign callable report & reproduction with sign_check
+        X_i1 = cumsum(randn(rng, 65, 8); dims=1)
+        chk_i1 = arr -> arr[1, 1, 1] >= 0
+        cg_sign = estimate_gdfm_i1(X_i1, 2; p_max=2, n_perm=4, irf_horizon=6,
+                                   identification=:sign, sign_check=chk_i1,
+                                   max_draws=80, seed=515)
+        rep_cg_nc = reproduce(cg_sign)
+        @test rep_cg_nc.matched === missing && occursin("sign_check", rep_cg_nc.note)
+        @test reproduce(cg_sign; sign_check=chk_i1).matched === true
+
+        # 4. Five data-retaining structs: 1-arg reproduce() bit-for-bit
+        Xp = randn(rng, 65, 8)
+        qgrid = estimate_qfm(Xp, 2, [0.25, 0.75]; n_starts=2, max_iter=25, seed=516)
+        @test reproduce(qgrid).matched === true
+
+        sdfm = estimate_structural_dfm(Xp, 2; r=2, p=1, H=6, identification=:cholesky, seed=517)
+        @test reproduce(sdfm).matched === true
+
+        slp = estimate_structural_lp(Y2, 4; method=:cholesky, lags=2, var_lags=1,
+                                     ci_method=:bootstrap, n_boot=10, seed=518)
+        @test reproduce(slp).matched === true
+
+        # Heavy-tailed non-Gaussian data for LMS & Lanne-Luoto GMM
+        U_ng = rand(rng, TDist(5), 140, 2)
+        Y_ng = zeros(140, 2)
+        for t in 2:140
+            Y_ng[t, :] = 0.25 .* Y_ng[t - 1, :] .+ [1.0 0.3; 0.2 1.0] * U_ng[t, :]
+        end
+        vm_ng = estimate_var(Y_ng, 1)
+        lms = estimate_lms_svar(vm_ng; distributions=[:student_t, :ged],
+                                n_starts=2, max_iter=80, seed=519)
+        @test reproduce(lms).matched === true
+
+        llg = estimate_lanne_luoto_gmm(vm_ng; moment_selection=:none,
+                                       asym_pairs=[(1, 2), (2, 1)],
+                                       sym_pairs=[(1, 2)],
+                                       n_starts=2, max_iter=40, tol=1e-6,
+                                       seed=520)
+        @test llg.manifest.settings["n_starts"] == 2
+        @test llg.manifest.settings["max_iter"] == 40
+        @test llg.manifest.settings["tol"] ≈ 1e-6
+        @test reproduce(llg).matched === true
+
+        # 5. Four missing manifest types: QFMICResult, SovereignMoments/EventStudy, GMMMomentSelectionResult
+        ic = select_qfm_factors(Xp, 2, 0.5; n_starts=2, max_iter=20, warn_boundary=false, seed=521)
+        @test ic.manifest isa ReproManifest
+        @test reproduce(ic).matched === missing
+        @test reproduce(ic, Xp).matched === true
+        @test reproduce(ic, Xp .+ 1.0).matched === false
+
+        sel_gmm = select_gmm_moments(vm_ng; method=:rmsc_seq, n_starts=2, max_iter=30, seed=522)
+        @test :manifest in fieldnames(GMMMomentSelectionResult)
+        @test fieldnames(GMMMomentSelectionResult)[end] === :manifest
+        @test sel_gmm.manifest isa ReproManifest
+        @test sel_gmm.manifest.seed == 522
+        @test reproduce(sel_gmm).matched === missing
+        @test reproduce(sel_gmm, vm_ng).matched === true
+        @test (sprint(io -> report(io, sel_gmm; repro=true)); true)
+
+        sb = EndogenousPricingBlock(; name=:sov_repro, n_b=21, b_min=-0.4, b_max=0.05, n_y=5,
+                                    max_iter=40, tol=1e-4, howard_steps=5)
+        sol_sov = solve(sb)
+        smom = sovereign_moments(sol_sov; T_sim=400, burnin=50, n_paths=1, seed=523)
+        @test reproduce(smom).matched === missing
+        @test reproduce(smom, sol_sov).matched === true
+        sev = default_event_study(sol_sov; pre_window=4, post_window=4, T_sim=600, burnin=50, seed=524)
+        @test reproduce(sev).matched === missing
+        @test reproduce(sev, sol_sov).matched === true
+
+        # 6. Settings preservation: MFVARPosterior hyper, FHLZModel missing, RILogitModel, QuantileFAVAR.qvar
+        Y_mf = randn(rng, 48, 2)
+        for t in 1:48
+            mod(t, 3) != 0 && (Y_mf[t, 2] = NaN)
+        end
+        hp_custom = MinnesotaHyperparameters(; tau=1.5, decay=0.8, lambda=3.0, mu=1.5, omega=1.0)
+        mf = estimate_mfvar(Y_mf, 1; low_freq=[2], freq_ratio=3, n_draws=10, burnin=5,
+                            hyper=hp_custom, seed=525)
+        @test reproduce(mf).matched === true
+
+        X_nan = copy(Xp)
+        X_nan[10, 2] = NaN
+        X_nan[end, 4] = NaN
+        fhlz_m = estimate_gdfm_fhlz(X_nan, 2; p_max=2, n_perm=4, irf_horizon=6,
+                                    allow_missing=true, em_max_iter=8, em_tol=1e-3, seed=526)
+        @test reproduce(fhlz_m).matched === missing
+        @test reproduce(fhlz_m, X_nan).matched === true
+        X_nan_bad = copy(X_nan); X_nan_bad[1, 1] += 1.0
+        @test reproduce(fhlz_m, X_nan_bad).matched === false
+
+        # RILogitModel preserves tol & max_iter in manifest
+        J_ri, S_ri, K_ri, M_ri = 3, 2, 2, 1
+        attrs = randn(rng, J_ri, S_ri, K_ri, M_ri)
+        ch_ri = rand(rng, 1:J_ri, 60)
+        env_ri = ones(Int, 60)
+        ri_m = estimate_ri_logit(ch_ri, attrs, env_ri; tol=1e-6, max_iter=120)
+        @test ri_m.manifest isa ReproManifest
+        @test ri_m.manifest.settings["tol"] ≈ 1e-6
+        @test ri_m.manifest.settings["max_iter"] == 120
+        @test reproduce(ri_m).matched === true
+
+        # QuantileFAVAR preserves n_draws for bootstrap SEs & guards embedded qvar
+        qf_boot = estimate_qfavar(Xp, [1], 1, 1, [0.25, 0.5]; method=:two_step,
+                                  cov_type=:bootstrap, n_draws=10, seed=527)
+        @test reproduce(qf_boot).matched === true
+        @test reproduce(qf_boot.qvar).matched === missing
+    end
 end

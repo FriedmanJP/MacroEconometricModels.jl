@@ -342,6 +342,17 @@ end
         @test occursin("reproduce(res)", scr)
         @test occursin("seed=11", scr)
         @test_throws ArgumentError repro_script(42)
+
+        # J2: source-dependent types emit valid 2-arg reproduce(res, source) templates
+        vm_s = estimate_var(Y, 1)
+        ir_s = irf(vm_s, 4; ci_method=:bootstrap, n_boot=10, seed=13)
+        scr_ir = repro_script(ir_s; path="irf_out.jld2")
+        @test occursin("reproduce(res, model)", scr_ir)
+        @test !occursin("reproduce(res)\n", scr_ir)
+
+        ic_s = select_qfm_factors(randn(rng, 40, 8), 2, 0.5; n_starts=1, max_iter=20, seed=14)
+        scr_ic = repro_script(ic_s; path="qfm_ic.jld2")
+        @test occursin("reproduce(res, X)", scr_ic)
     end
 
     @testset "Universal report(; repro=true) & symmetric (rng, seed) reflection gates" begin

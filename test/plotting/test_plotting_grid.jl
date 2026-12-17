@@ -162,11 +162,14 @@ const MEM = MacroEconometricModels
             "shock",
         )
 
-        # 3 variables default to min(3, 3) = 3 columns
+        # 3 variables default to min(3, 3) = 3 columns; 0-based horizons h = 0..H-1 (#127)
         p_oirf = plot_result(oirf)
         check_plot(p_oirf)
         @test occursin("--mem-panel-width: 33%", p_oirf.html)
         @test length(panel_titles(p_oirf.html)) == 3
+        @test occursin("\"h\":0", p_oirf.html)
+        @test occursin("\"h\":14", p_oirf.html)
+        @test !occursin("\"h\":15", p_oirf.html)
 
         # 2 variables default to 2 columns
         p_oirf_2v = plot_result(oirf; var=["output", "inflation"])

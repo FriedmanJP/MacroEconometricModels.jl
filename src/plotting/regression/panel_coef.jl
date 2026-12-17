@@ -97,7 +97,7 @@ function plot_result(m::PanelRegModel{T};
                      save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     if view === :coef
-        z = _conf_z(conf_level)
+        z = _plot_t_crit(conf_level, dof_residual(m))
         panel = _coef_panel("preg_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
                             z=z, ptitle="Coefficients ($(m.method), $(_ci_pct(conf_level))% CI)")
         ftitle = isempty(title) ? "Panel Regression Coefficients" : title
@@ -128,7 +128,7 @@ function plot_result(m::PanelIVModel{T};
                      save_path::Union{AbstractString,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
     if view === :coef
-        z = _conf_z(conf_level)
+        z = _plot_t_crit(conf_level, dof_residual(m))
         panel = _coef_panel("piv_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
                             z=z, ptitle="Coefficients ($(m.method), $(_ci_pct(conf_level))% CI)")
         ftitle = isempty(title) ? "Panel IV Coefficients" : title
@@ -418,17 +418,18 @@ end
 # SUR / 3SLS — one coefficient panel per equation
 # =============================================================================
 
-# Shared per-equation coef figure for the system estimators.
+# Shared per-equation coef figure for the system estimators (Student-t critical value per equation, matching report()/confint()).
 function _system_coef_plot(eqnames::Vector{String}, varnames::Vector{Vector{String}},
                            betas::Vector{Vector{T}}, ses::Vector{Vector{T}},
-                           label::String, title::String,
+                           nobs_val::Int, label::String, title::String,
                            save_path::Union{String,Nothing}, ncols::Int,
                            conf_level::Real=DEFAULT_CI_MICRO) where {T}
-    z = _conf_z(conf_level)
     panels = _PanelSpec[]
     for j in eachindex(eqnames)
+        df_j = max(nobs_val - length(betas[j]), 1)
+        z_j = _plot_t_crit(conf_level, df_j)
         panel = _coef_panel("sys_coef", varnames[j], betas[j], ses[j];
-                            z=z, ptitle="$(eqnames[j]) ($(_ci_pct(conf_level))% CI)")
+                            z=z_j, ptitle="$(eqnames[j]) ($(_ci_pct(conf_level))% CI)")
         push!(panels, panel)
     end
     ftitle = isempty(title) ? label : title
@@ -442,24 +443,26 @@ end
 
 One horizontal coefficient panel per equation of a seemingly-unrelated-regression
 system (`betas`/`ses`/`varnames` per equation); intercepts omitted. Whiskers use
-confidence level `conf_level` (default `0.90`, `DEFAULT_CI_MICRO`).
+per-equation Student-``t`` critical values at confidence level `conf_level`
+(default `0.90`, `DEFAULT_CI_MICRO`), matching `report()` and `confint()`.
 """
 plot_result(m::SURModel{T}; ncols::Int=0, title::String="",
             save_path::Union{String,Nothing}=nothing,
             conf_level::Real=DEFAULT_CI_MICRO) where {T} =
-    _system_coef_plot(m.eqnames, m.varnames, m.betas, m.ses,
+    _system_coef_plot(m.eqnames, m.varnames, m.betas, m.ses, m.nobs,
                       "SUR System Coefficients", title, save_path, ncols, conf_level)
 
 """
     plot_result(m::ThreeSLSModel; ncols=0, title="", save_path=nothing, conf_level=DEFAULT_CI_MICRO)
 
 One horizontal coefficient panel per equation of a three-stage-least-squares system.
-Whiskers use confidence level `conf_level` (default `0.90`, `DEFAULT_CI_MICRO`).
+Whiskers use per-equation Student-``t`` critical values at confidence level `conf_level`
+(default `0.90`, `DEFAULT_CI_MICRO`), matching `report()` and `confint()`.
 """
 plot_result(m::ThreeSLSModel{T}; ncols::Int=0, title::String="",
             save_path::Union{String,Nothing}=nothing,
             conf_level::Real=DEFAULT_CI_MICRO) where {T} =
-    _system_coef_plot(m.eqnames, m.varnames, m.betas, m.ses,
+    _system_coef_plot(m.eqnames, m.varnames, m.betas, m.ses, m.nobs,
                       "3SLS System Coefficients", title, save_path, ncols, conf_level)
 
 # =============================================================================

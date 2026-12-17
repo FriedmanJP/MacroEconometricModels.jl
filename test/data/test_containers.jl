@@ -102,6 +102,17 @@ const _MEM_C = MacroEconometricModels
             @test dates(ts_rt) == dts
             @test ts_rt.data == ts_df.data
             @test varnames(ts_rt) == varnames(ts_df)
+
+            # Wave 5B J5: Bool columns are excluded from numeric auto-detection
+            df_bool = DataFrame(x=randn(rng, 10), flag=trues(10),
+                                mflag=Union{Missing,Bool}[true, missing, false, true, false,
+                                                          true, false, true, false, true])
+            ts_b = TimeSeriesData(df_bool)
+            @test varnames(ts_b) == ["x"] && nvars(ts_b) == 1
+            cs_b = CrossSectionData(df_bool)
+            @test varnames(cs_b) == ["x"] && nvars(cs_b) == 1
+            @test_throws DataValidationError TimeSeriesData(DataFrame(flag=[true, false, true]))
+            @test_throws DataValidationError CrossSectionData(DataFrame(flag=[true, false, true]))
         end
 
         @testset "Construction validation" begin

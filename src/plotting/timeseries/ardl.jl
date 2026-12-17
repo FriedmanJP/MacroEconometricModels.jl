@@ -69,21 +69,25 @@ function plot_result(mm::NARDLMultipliers{T}; view::Symbol=:multipliers,
 end
 
 """
-    plot_result(m::NARDLModel; view=:multipliers, H=24, bootstrap=false, title="",
-                save_path=nothing, kwargs...)
+    plot_result(m::NARDLModel; view=:multipliers, horizon=24,
+                bootstrap=false, lags=0, title="", save_path=nothing, kwargs...)
 
 Convenience: compute the cumulative dynamic multipliers of a fitted
-[`NARDLModel`](@ref) out to horizon `H` and plot them. Defaults to `bootstrap=false`
-for a fast preview; pass `bootstrap=true` (and an `rng`) for percentile bands.
+[`NARDLModel`](@ref) out to `horizon` (default `24`) and plot them. Defaults to
+`bootstrap=false` for a fast preview; pass `bootstrap=true` (and optional `n_boot`,
+`conf_level`, `seed`, `rng`) for percentile bands.
 
 - `view=:multipliers` (default) — the cumulative dynamic multipliers.
 - `view=:diagnostics` — the shared four-panel residual diagnostics of the underlying
-  ARDL fit (PLT-24).
+  ARDL fit (PLT-24; accepts `lags` for residual ACF).
+
+Unknown keyword arguments throw `ArgumentError`.
 """
 function plot_result(m::NARDLModel{T}; view::Symbol=:multipliers, horizon::Int=24,
                      bootstrap::Bool=false, lags::Int=0, title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing, kwargs...) where {T}
     if view === :diagnostics
+        _check_unknown_kwargs("plot_result(::NARDLModel; view=:diagnostics)", kwargs, ())
         resid = Float64[Float64(v) for v in residuals(m.ardl)]
         fitted = Float64[Float64(v) for v in m.ardl.fitted]
         panels = _residual_diagnostics_panels(resid, fitted; varname=m.yname, acf_lags=lags)
@@ -94,6 +98,8 @@ function plot_result(m::NARDLModel{T}; view::Symbol=:multipliers, horizon::Int=2
     end
     view == :multipliers ||
         throw(ArgumentError("view must be :multipliers or :diagnostics for NARDLModel; got :$view"))
+    _check_unknown_kwargs("plot_result(::NARDLModel; view=:multipliers)", kwargs,
+                          (:n_boot, :conf_level, :seed, :rng))
     mm = dynamic_multipliers(m, horizon; bootstrap=bootstrap, kwargs...)
     plot_result(mm; view=:multipliers, title=title, save_path=save_path)
 end

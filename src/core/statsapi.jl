@@ -215,16 +215,16 @@ StatsAPI.stderror(m::NARDLModel) = stderror(m.ardl)
 StatsAPI.dof_residual(m::NARDLModel) = dof_residual(m.ardl)
 StatsAPI.islinear(::NARDLModel) = true
 
-# --- Nonlinear TS models: explicit stderror & vcov matching coef() ---
+# --- Nonlinear TS models: explicit stderror & true joint vcov matching coef() (ADR-02) ---
 function StatsAPI.stderror(m::ThresholdModel{T}) where {T}
     return vcat(m.se1, m.se2)
 end
-StatsAPI.vcov(m::ThresholdModel) = Matrix(Diagonal(stderror(m) .^ 2))
+StatsAPI.vcov(m::ThresholdModel) = _threshold_vcov(m)
 
 function StatsAPI.stderror(m::STARModel{T}) where {T}
     return vcat(m.se_phi1, m.se_phi2, T(m.se_gamma), m.se_c)
 end
-StatsAPI.vcov(m::STARModel) = Matrix(Diagonal(stderror(m) .^ 2))
+StatsAPI.vcov(m::STARModel) = _star_vcov(m)
 
 function StatsAPI.stderror(m::MSModel{T}) where {T}
     if m.model_type === :ms_ar
@@ -233,7 +233,7 @@ function StatsAPI.stderror(m::MSModel{T}) where {T}
         return vec(m.se_coefs)
     end
 end
-StatsAPI.vcov(m::MSModel) = Matrix(Diagonal(stderror(m) .^ 2))
+StatsAPI.vcov(m::MSModel) = _ms_vcov(m)
 
 # --- FAVARModel ---
 StatsAPI.coef(m::FAVARModel) = m.B
@@ -325,8 +325,15 @@ end
 function StatsAPI.stderror(m::TVPVARPosterior)
     return vec(std(m.B_draws; dims=1))
 end
-function StatsAPI.vcov(m::TVPVARPosterior)
-    return Matrix(Diagonal(stderror(m) .^ 2))
+function StatsAPI.vcov(m::TVPVARPosterior{T}) where {T}
+    nd = size(m.B_draws, 1)
+    M = reshape(m.B_draws, nd, :)
+    n_params = size(M, 2)
+    if n_params > 2000
+        @warn "vcov(::TVPVARPosterior): forming $(n_params)×$(n_params) joint posterior covariance matrix; use stderror(m) for marginal posterior standard deviations on high-dimensional TVP-VARs."
+    end
+    V = Matrix{T}(cov(M; dims=1))
+    return T(0.5) .* (V .+ V')
 end
 function StatsAPI.confint(m::TVPVARPosterior{T}; level::Real=DEFAULT_CI_MACRO) where {T}
     nd = size(m.B_draws, 1)
@@ -366,7 +373,7 @@ StatsAPI.nobs(m::BayesianDSGE) = size(m.data, 2)
 StatsAPI.vcov(m::BayesianDSGE) = cov(m.theta_draws)
 StatsAPI.confint(m::BayesianDSGE; level::Real=DEFAULT_CI_MACRO) =
     _posterior_stats_from_draws(m.theta_draws, level)
-StatsAPI.nobs(m::DSGEEstimation) = length(m.theta)
+StatsAPI.nobs(m::DSGEEstimation) = m.n_obs
 
 # --- QuantileFAVAR & VBQuantileFAVARPosterior ---
 StatsAPI.coef(m::QuantileFAVAR) = reduce(vcat, (vec(L) for L in m.loadings_list))
@@ -380,7 +387,6 @@ StatsAPI.loglikelihood(m::SVARModel) = m.loglik
 # --- Factor Models & Nowcast Models ---
 StatsAPI.coef(m::FactorModel) = vec(m.loadings)
 StatsAPI.coef(m::DynamicFactorModel) = vec(m.loadings)
-StatsAPI.coef(m::GeneralizedDynamicFactorModel) = copy(m.variance_explained)
 StatsAPI.vcov(m::StructuralDFM) = vcov(m.factor_var)
 StatsAPI.stderror(m::StructuralDFM) = stderror(m.factor_var)
 StatsAPI.confint(m::StructuralDFM; level::Real=DEFAULT_CI_MACRO) = confint(m.factor_var; level=level)
@@ -390,14 +396,31 @@ StatsAPI.coef(m::NowcastDFM) = vec(m.C)
 StatsAPI.coef(m::NowcastBVAR) = vec(m.beta)
 StatsAPI.coef(m::NowcastBridge) = reduce(vcat, (vec(c) for c in m.coefficients); init=Float64[])
 
-# --- RDDResult, DIDResult, EventStudyLP, LPDiDResult ---
+# --- RDDResult, DIDResult, EventStudyLP, LPDiDResult (ADR-02: never fabricate diagonal vcov) ---
 StatsAPI.coef(r::RDDResult{T}) where {T} = T[r.tau_conventional, r.tau_bias_corrected]
 StatsAPI.stderror(r::RDDResult{T}) where {T} = T[r.se_conventional, r.se_robust]
-StatsAPI.vcov(r::RDDResult) = Matrix(Diagonal(stderror(r) .^ 2))
+function StatsAPI.vcov(::RDDResult)
+    throw(ArgumentError(
+        "vcov(::RDDResult) is unavailable: conventional and bias-corrected RDD estimators " *
+        "do not have an estimated joint cross-estimator covariance (refusing to fabricate a " *
+        "zero-off-diagonal matrix). Use stderror(r) for marginal standard errors."))
+end
 StatsAPI.nobs(r::RDDResult) = r.n_left + r.n_right
 
-StatsAPI.vcov(r::EventStudyLP) = Matrix(Diagonal(r.se .^ 2))
-StatsAPI.vcov(r::LPDiDResult) = Matrix(Diagonal(r.se .^ 2))
+function StatsAPI.vcov(::EventStudyLP)
+    throw(ArgumentError(
+        "vcov(::EventStudyLP) is unavailable: event-study local projections are estimated via " *
+        "separate per-horizon regressions without a joint cross-horizon covariance (refusing " *
+        "to fabricate a zero-off-diagonal matrix). Use stderror(r) for marginal standard " *
+        "errors, or r.vcov[h] for within-horizon covariance at horizon index h."))
+end
+function StatsAPI.vcov(::LPDiDResult)
+    throw(ArgumentError(
+        "vcov(::LPDiDResult) is unavailable: LP-DiD horizons are estimated via separate " *
+        "per-horizon regressions without a joint cross-horizon covariance (refusing to " *
+        "fabricate a zero-off-diagonal matrix). Use stderror(r) for marginal standard errors, " *
+        "or r.vcov[h] for within-horizon covariance at horizon index h."))
+end
 
 # --- Input-Output Models ---
 StatsAPI.nobs(m::LeontiefModel) = length(m.x)
@@ -530,11 +553,14 @@ function StatsAPI.coefnames(m::SVARMAModel)
     return nms
 end
 
-StatsAPI.coefnames(m::ARModel) = vcat(["const"], ["ar$i" for i in 1:m.p])
-StatsAPI.coefnames(m::MAModel) = vcat(["const"], ["ma$i" for i in 1:m.q])
-StatsAPI.coefnames(m::ARMAModel) = vcat(["const"], ["ar$i" for i in 1:m.p], ["ma$i" for i in 1:m.q])
-StatsAPI.coefnames(m::ARIMAModel) = vcat(["const"], ["ar$i" for i in 1:m.p], ["ma$i" for i in 1:m.q])
-StatsAPI.coefnames(m::SARIMAModel) = vcat(["const"], ["ar$i" for i in 1:m.p], ["ma$i" for i in 1:m.q],
+StatsAPI.coefnames(m::ARModel) = vcat(_has_intercept(m) ? ["const"] : String[], ["ar$i" for i in 1:m.p])
+StatsAPI.coefnames(m::MAModel) = vcat(_has_intercept(m) ? ["const"] : String[], ["ma$i" for i in 1:m.q])
+StatsAPI.coefnames(m::ARMAModel) = vcat(_has_intercept(m) ? ["const"] : String[],
+                                        ["ar$i" for i in 1:m.p], ["ma$i" for i in 1:m.q])
+StatsAPI.coefnames(m::ARIMAModel) = vcat(_has_intercept(m) ? ["const"] : String[],
+                                         ["ar$i" for i in 1:m.p], ["ma$i" for i in 1:m.q])
+StatsAPI.coefnames(m::SARIMAModel) = vcat(_has_intercept(m) ? ["const"] : String[],
+                                          ["ar$i" for i in 1:m.p], ["ma$i" for i in 1:m.q],
                                           ["sar$i" for i in 1:m.P], ["sma$i" for i in 1:m.Q])
 StatsAPI.coefnames(m::ARFIMAModel) = vcat(["const", "d"], ["ar$i" for i in 1:m.p], ["ma$i" for i in 1:m.q])
 
@@ -606,7 +632,6 @@ StatsAPI.coefnames(m::SVARModel) = String["B0[$(i),$(j)]" for j in 1:size(m.A, 2
 StatsAPI.coefnames(m::FactorModel) = String["$(_safe_labels(m.varnames, size(m.loadings,1), "var")[i]):f$k" for k in 1:size(m.loadings,2) for i in 1:size(m.loadings,1)]
 StatsAPI.coefnames(m::DynamicFactorModel) = String["var_$i:f$k" for k in 1:size(m.loadings,2) for i in 1:size(m.loadings,1)]
 StatsAPI.coefnames(m::QuantileFactorModel) = String["$(_safe_labels(m.varnames, size(m.loadings,1), "var")[i]):f$k" for k in 1:size(m.loadings,2) for i in 1:size(m.loadings,1)]
-StatsAPI.coefnames(m::GeneralizedDynamicFactorModel) = String["shock_$i" for i in eachindex(m.variance_explained)]
 StatsAPI.coefnames(m::LeontiefModel) = String["A[$(m.io.sectors[i]),$(m.io.sectors[j])]" for j in 1:length(m.x) for i in 1:length(m.x)]
 StatsAPI.coefnames(m::GhoshModel) = String["B[$(m.io.sectors[i]),$(m.io.sectors[j])]" for j in 1:length(m.x) for i in 1:length(m.x)]
 StatsAPI.coefnames(m::NowcastDFM) = String["C[$i,$j]" for j in 1:size(m.C,2) for i in 1:size(m.C,1)]
@@ -699,7 +724,6 @@ end
 StatsAPI.weights(m::RegModel) = m.weights
 StatsAPI.weights(m::RobustRegModel) = m.weights
 StatsAPI.weights(m::PropensityLPModel) = m.ipw_weights
-StatsAPI.weights(m::MIDASModel) = m.w
 
 # ─────────────────────────────────────────────────────────────────────────────
 # 6. Universal StatsAPI.fit(ModelType, ...) delegation

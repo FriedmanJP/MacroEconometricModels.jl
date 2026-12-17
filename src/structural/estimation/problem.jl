@@ -3877,7 +3877,8 @@ function _estimate_frequentist_gmm(prob::EstimationProblem,
     end
     return DSGEEstimation{Float64}(
         th_hat, vcov_mat, copy(prob.param_names), method_sym,
-        J_stat, J_pval, sol_dsge, res.converged, sol_dsge.spec)
+        J_stat, J_pval, sol_dsge, res.converged, sol_dsge.spec,
+        size(prob.data, 2))
 end
 
 function _validate_moments_vcov(mvcov::Union{Nothing,Matrix{Float64}}, n_mom::Int, caller::String)

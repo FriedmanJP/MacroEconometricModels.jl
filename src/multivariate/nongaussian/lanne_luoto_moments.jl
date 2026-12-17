@@ -51,6 +51,7 @@ co-kurtosis moment selection for Lanne–Luoto (2021) non-Gaussian SVAR GMM.
 - `bandwidth::Int` — Newey–West HAC bandwidth ``b_T`` used in RMSC
 - `method::Symbol` — selection strategy (`:msc_rmsc` or `:rmsc_seq`)
 - `candidates::Vector{NamedTuple}` — evaluated candidate moment sets and diagnostics
+- `manifest::Union{ReproManifest,Nothing}` — reproducibility manifest
 """
 struct GMMMomentSelectionResult{T<:AbstractFloat}
     asym_pairs::Vector{Tuple{Int,Int}}
@@ -68,6 +69,7 @@ struct GMMMomentSelectionResult{T<:AbstractFloat}
     method::Symbol
     candidates::Vector{NamedTuple{(:asym_pairs, :sym_pairs, :n_moments, :df, :J_stat, :J_pvalue, :msc, :rmsc, :rank_ok),
                                   Tuple{Vector{Tuple{Int,Int}}, Vector{Tuple{Int,Int}}, Int, Int, T, T, T, T, Bool}}}
+    manifest::Union{ReproManifest,Nothing}
 
     function GMMMomentSelectionResult{T}(
         asym_pairs::AbstractVector,
@@ -84,6 +86,7 @@ struct GMMMomentSelectionResult{T<:AbstractFloat}
         bandwidth::Integer,
         method::Symbol,
         candidates::AbstractVector,
+        manifest::Union{ReproManifest,Nothing}=nothing,
     ) where {T<:AbstractFloat}
         ap = Tuple{Int,Int}[(Int(a[1]), Int(a[2])) for a in asym_pairs]
         sp = Tuple{Int,Int}[(Int(a[1]), Int(a[2])) for a in sym_pairs]
@@ -105,7 +108,7 @@ struct GMMMomentSelectionResult{T<:AbstractFloat}
             ) for c in candidates
         ]
         new{T}(ap, sp, map_p, msp_p, T(msc_score), T(rmsc_score), T(J_stat), T(J_pvalue),
-               Int(df), Int(n_moments), Int(n_params), Int(bandwidth), method, cands)
+               Int(df), Int(n_moments), Int(n_params), Int(bandwidth), method, cands, manifest)
     end
 end
 
@@ -141,10 +144,12 @@ function Base.show(io::IO, r::GMMMomentSelectionResult{T}) where {T}
         column_labels = ["Block", "Pairs"],
         alignment = [:l, :l],
     )
+    _manifest_footer(io, r.manifest)
 end
 
-report(io::IO, r::GMMMomentSelectionResult) = (show(io, r); nothing)
-report(r::GMMMomentSelectionResult) = report(stdout, r)
+report(io::IO, r::GMMMomentSelectionResult; repro::Bool=false) =
+    (show(IOContext(io, :repro => repro), r); nothing)
+report(r::GMMMomentSelectionResult; repro::Bool=false) = report(stdout, r; repro=repro)
 
 """
     LanneLuotoGMMResult{T<:AbstractFloat} <: AbstractNonGaussianSVAR

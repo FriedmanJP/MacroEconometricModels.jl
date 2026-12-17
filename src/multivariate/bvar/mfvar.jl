@@ -617,9 +617,16 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
 
     result = MFVARPosterior{T}(B_out, S_out, Z_out, dm, p, n, T_hf,
                               copy(low_freq), freq_ratio, aggs, vn)
-    return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin,
-                                  "prior" => String(prior), "freq_ratio" => freq_ratio)))
+    mf_settings = Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin,
+                                   "prior" => String(prior), "freq_ratio" => freq_ratio)
+    if hyper !== nothing
+        mf_settings["hyper_tau"] = Float64(hyper.tau)
+        mf_settings["hyper_decay"] = Float64(hyper.decay)
+        mf_settings["hyper_lambda"] = Float64(hyper.lambda)
+        mf_settings["hyper_mu"] = Float64(hyper.mu)
+        mf_settings["hyper_omega"] = Float64(hyper.omega)
+    end
+    return _with_manifest(result, capture_manifest(; seed=seed, settings=mf_settings))
 end
 
 estimate_mfvar(data::AbstractMatrix, p::Int; kwargs...) =

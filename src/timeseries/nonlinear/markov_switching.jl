@@ -1043,7 +1043,26 @@ function _ms_vcov(m::MSModel{T}) where {T<:AbstractFloat}
         nll = θ -> _ms_reg_nll(θ, m.y, m.X, K, nσ, kx)
     end
     H = ForwardDiff.hessian(nll, theta_hat)
+    if !all(isfinite, H)
+        return fill(T(NaN), n_coef, n_coef)
+    end
     cov_t = Matrix{T}(robust_inv(Hermitian(H); silent=true))
     V = Matrix{T}(@view cov_t[1:n_coef, 1:n_coef])
-    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+    V_sym = Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+    # Guard against indefinite / non-PD Hessian at boundary or unidentified saddle points:
+    # never return negative variances or an indefinite covariance block.
+    if !all(isfinite, V_sym)
+        return fill(T(NaN), n_coef, n_coef)
+    end
+    dV = diag(V_sym)
+    tol_neg = sqrt(eps(T)) * max(one(T), maximum(abs, dV))
+    if any(d -> d < -tol_neg, dV) || minimum(eigvals(Symmetric(V_sym))) < -tol_neg
+        return fill(T(NaN), n_coef, n_coef)
+    end
+    for i in 1:n_coef
+        if V_sym[i, i] < zero(T)
+            V_sym[i, i] = zero(T)
+        end
+    end
+    return V_sym
 end

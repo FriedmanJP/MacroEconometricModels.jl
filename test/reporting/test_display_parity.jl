@@ -322,4 +322,102 @@ const _TRADEMARK_PATTERN = Regex("\\b(?:" * join([
             @test sprint(io -> report(io, hug2)) == s_txt
         end
     end
+
+    @testset "Wave 5B E1/E2/E6: 0-based IRF horizons, identified-set/zero-width honesty & CS bands" begin
+        rng = Xoshiro(111203)
+
+        # E1 + E2: ImpulseResponse 0-based horizons & zero-width CI suppression
+        vals = zeros(13, 2, 1)
+        vals[:, 1, 1] .= 1.25
+        vals[:, 2, 1] .= -0.75
+        lo = copy(vals) .- 0.2
+        hi = copy(vals) .+ 0.2
+        ir_sig = ImpulseResponse{Float64}(vals, lo, hi, 13, ["y1", "y2"], ["s1"], :analytical)
+        s_sig = sprint(show, ir_sig)
+        @test occursin("13 (h = 0..12)", s_sig)
+        @test occursin("h=0", s_sig) && occursin("h=12", s_sig) && !occursin("h=13", s_sig)
+        @test occursin("1.2500*", s_sig)
+
+        ir_zw = ImpulseResponse{Float64}(vals, copy(vals), copy(vals), 13,
+                                         ["y1", "y2"], ["s1"], :analytical)
+        s_zw = sprint(show, ir_zw)
+        @test occursin("13 (h = 0..12)", s_zw)
+        @test occursin("h=0", s_zw) && !occursin("h=13", s_zw)
+        @test !occursin("1.2500*", s_zw) && !occursin("-0.7500*", s_zw)
+
+        # E2: :identified_set honest label, no frequentist stars, explicit note
+        ir_set = ImpulseResponse{Float64}(vals, lo, hi, 13, ["y1", "y2"], ["s1"], :identified_set)
+        s_set = sprint(show, ir_set)
+        @test occursin("Identified set (rotation quantiles)", s_set)
+        @test occursin("Rotation quantiles at OLS point estimate; no sampling uncertainty", s_set)
+        @test !occursin("* CI excludes zero", s_set)
+        @test !occursin("1.2500*", s_set)
+
+        # E1 + E2: BayesianImpulseResponse 0-based horizons & zero-width suppression
+        q_zw = cat(vals, vals, vals; dims=4)
+        bir_zw = BayesianImpulseResponse{Float64}(
+            q_zw, vals, 13, ["y1", "y2"], ["s1"], [0.16, 0.50, 0.84], nothing, 100, 100, 0)
+        s_bir = sprint(show, bir_zw)
+        @test occursin("13 (h = 0..12)", s_bir)
+        @test occursin("h=0", s_bir) && occursin("h=12", s_bir) && !occursin("h=13", s_bir)
+        @test !occursin("1.2500*", s_bir)
+
+        # E1: StructuralLP 0-based horizons (horizon=6 -> 7 rows -> h=0..h=6, never h=7)
+        Y_lp = randn(rng, 100, 2)
+        slp = estimate_structural_lp(Y_lp, 6; method=:cholesky, lags=2, var_lags=1)
+        s_slp = sprint(show, slp)
+        @test occursin("7 (h = 0..6)", s_slp)
+        @test occursin("h=0", s_slp) && occursin("h=6", s_slp) && !occursin("h=7", s_slp)
+
+        # #121/#127: Cross-pillar 0-based IRF headers & canonical anchors
+        oirf_d = OccBinIRF{Float64}(zeros(16, 2), zeros(16, 2), zeros(Int, 16, 1), ["y", "i"], "eps")
+        @test occursin("16 (h = 0..15)", sprint(show, oirf_d))
+
+        pce_d = PolicyCausalEffects(outcomes=[:y], Theta_x=[ones(6, 1)])
+        s_pce = sprint(io -> report(io, pce_d))
+        @test occursin("6 (h = 0..5)", s_pce)
+        @test occursin("Impact responses (h = 0)", s_pce)
+        @test !occursin("Impact responses (h = 1)", s_pce)
+
+        mw_d = solve_mw_attention((; rho=0.85, sigma=0.01, units=:nats),
+                                  (; rho=0.75, sigma=0.10, process=:growth, units=:nats);
+                                  capacity=2.0, strategic_complementarity=0.5, horizon=13)
+        s_mw = sprint(io -> report(io, mw_d))
+        @test occursin("13 (h = 0..12)", s_mw)
+        @test !occursin("(h = 13)", s_mw)
+
+        qirf_d = QuantileImpulseResponse{Float64}(
+            vals, lo, hi, 13, fill(0.5, 13), 0.5, 1.0, :analytical, :bootstrap, 0.90, ["y1", "y2"], ["s1"])
+        s_qirf = sprint(show, qirf_d)
+        @test occursin("13 (h = 0..12)", s_qirf)
+        @test occursin("h=0", s_qirf) && occursin("h=1", s_qirf) && occursin("h=4", s_qirf)
+        @test occursin("h=8", s_qirf) && occursin("h=12", s_qirf) && !occursin("h=3", s_qirf)
+
+        zeros13 = zeros(13, 1, 1)
+        aud_d = DSGEVARIRFAudit{Float64}(
+            zeros13, zeros13, zeros13, zeros13,
+            0.0, 0.0, 0.0, 0.0,
+            zeros(13), zeros(13), zeros(13), zeros(13),
+            ones(1, 1), ones(1, 1), ones(1, 1),
+            2, 13, :cholesky, true, ["y1"], ["e1"])
+        s_aud = sprint(io -> report(io, aud_d))
+        @test occursin("13 (h = 0..12)", s_aud)
+        @test occursin(r"(?m)^\s*[│|]?\s*0\s+[│|]?", s_aud)
+        @test occursin(r"(?m)^\s*[│|]?\s*1\s+[│|]?", s_aud)
+        @test occursin(r"(?m)^\s*[│|]?\s*12\s+[│|]?", s_aud)
+        @test !occursin(r"(?m)^\s*[│|]?\s*11\s+[│|]?", s_aud)
+
+        # E6: Callaway-Sant'Anna DIDResult show prints stored simultaneous uniform bands
+        mp = load_example(:mpdta)
+        did_cs = estimate_did(mp, :lemp, :first_treat; method=:callaway_santanna,
+                              leads=1, horizon=2, n_boot=80, conf_level=0.95, seed=111204)
+        s_cs = sprint(show, did_cs)
+        @test occursin("simultaneous uniform confidence bands", s_cs)
+        idx_nz = findfirst(i -> isfinite(did_cs.se[i]) && did_cs.se[i] > 1e-6 &&
+                                isfinite(did_cs.ci_lower[i]), eachindex(did_cs.att))
+        @test idx_nz !== nothing
+        # Confirm exact stored simultaneous CI lower/upper strings appear in table output
+        @test occursin(MacroEconometricModels._fmt(did_cs.ci_lower[idx_nz]), s_cs)
+        @test occursin(MacroEconometricModels._fmt(did_cs.ci_upper[idx_nz]), s_cs)
+    end
 end

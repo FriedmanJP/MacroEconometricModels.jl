@@ -181,12 +181,25 @@ function irf(model::VARModel{T}, horizon::Int;
                     med, lo, hi, draws = _scale_setid_irf(med, lo, hi, draws, specs;
                                                           conf_level=conf_level, weights=s.weights)
                 end
+                _norm_s = user_norm === nothing ? nothing : String(user_norm)
+                _ss_var = shock_size === nothing ? nothing :
+                    (first(shock_size) isa Integer ? Int(first(shock_size)) : String(first(shock_size)))
+                _ss_val = shock_size === nothing ? nothing : Float64(last(shock_size))
+                _arias_set = Dict{String,Any}(
+                    "method" => String(method), "ci_type" => "identified_set",
+                    "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate,
+                    "set_inference" => String(set_inference),
+                    "normalize" => _norm_s, "shock_size_var" => _ss_var, "shock_size_val" => _ss_val)
+                for _ak in (:compute_weights, :normalize_weights, :n_rotations, :n_draws, :n_narrative_sims)
+                    if haskey(kwargs, _ak) && kwargs[_ak] !== nothing
+                        _av = kwargs[_ak]
+                        _arias_set[String(_ak)] = _av isa Symbol ? String(_av) : _av
+                    end
+                end
                 return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
                                           :identified_set, draws, T(conf_level);
                                           _weights=copy(s.weights),
-                                          manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
-                                              "method" => String(method), "ci_type" => "identified_set",
-                                              "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate)))
+                                          manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=_arias_set))
             end
             haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
                 "irf: cannot supply both custom rotation Q and method=:$method"))
@@ -207,11 +220,18 @@ function irf(model::VARModel{T}, horizon::Int;
                 med, lo, hi, draws = _scale_setid_irf(med, lo, hi, draws, specs;
                                                       conf_level=conf_level)
             end
+            _norm_s = user_norm === nothing ? nothing : String(user_norm)
+            _ss_var = shock_size === nothing ? nothing :
+                (first(shock_size) isa Integer ? Int(first(shock_size)) : String(first(shock_size)))
+            _ss_val = shock_size === nothing ? nothing : Float64(last(shock_size))
             return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
                                       :identified_set, draws, T(conf_level);
                                       manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
                                           "method" => String(method), "ci_type" => "identified_set",
-                                          "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate)))
+                                          "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate,
+                                          "set_inference" => String(set_inference),
+                                          "normalize" => _norm_s, "shock_size_var" => _ss_var,
+                                          "shock_size_val" => _ss_val)))
         end
     end
     if ci_method === :theoretical && _needs_residuals(method)
@@ -308,13 +328,20 @@ function irf(model::VARModel{T}, horizon::Int;
     end
     cl = ci_method == :none ? zero(T) : T(conf_level)
     # Attach a reproducibility manifest whenever the bands consume randomness.
+    _norm_s = user_norm === nothing ? nothing : String(user_norm)
+    _ss_var = shock_size === nothing ? nothing :
+        (first(shock_size) isa Integer ? Int(first(shock_size)) : String(first(shock_size)))
+    _ss_val = shock_size === nothing ? nothing : Float64(last(shock_size))
     manifest = ci_method == :none ? nothing :
         capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
             "method" => String(method), "ci_method" => String(ci_method),
             "n_boot" => n_boot, "stationary_only" => stationary_only,
             "bootstrap" => String(bootstrap), "block_length" => block_length,
             "wild_dist" => String(wild_dist), "bias_correct" => bias_correct,
-            "bias_reps" => bias_reps, "relabeled_fraction" => relabeled_frac))
+            "bias_reps" => bias_reps, "relabeled_fraction" => relabeled_frac,
+            "max_draws" => max_draws, "set_inference" => String(set_inference),
+            "normalize" => _norm_s, "shock_size_var" => _ss_var,
+            "shock_size_val" => _ss_val))
     ImpulseResponse{T}(point_irf, ci_lower, ci_upper, horizon,
                        model.varnames, snames, ci_method, sim_irfs, cl; manifest=manifest)
 end
@@ -1175,13 +1202,20 @@ end
 # =============================================================================
 
 """
-    reproduce(ir::ImpulseResponse, model::VARModel) -> ReproReport
+    reproduce(ir::ImpulseResponse, model::VARModel;
+              restrictions=nothing, check_func=nothing, narrative_check=nothing,
+              instruments=nothing, transition_var=nothing, regime_indicator=nothing,
+              kwargs...) -> ReproReport
 
-Re-run the bootstrap that produced `ir`'s confidence bands from the manifest's
-recorded seed and settings and check the point IRF and bands match bit-for-bit.
-The source `model` is passed explicitly — a large object deliberately not retained
-on the IRF result. Requires `ir` to have been produced by
-`irf(model, H; ci_method=:bootstrap, seed=N)`.
+Re-run the bootstrap or set-identification computation that produced `ir` from its
+manifest's recorded seed and settings (including `normalize`, `shock_size`, and
+`max_draws`) and check the point IRF and bands match bit-for-bit. The source `model`
+is passed explicitly (not retained on the IRF result). For methods that depend on
+non-serializable callables, structured restrictions, or external series, re-supply
+`restrictions` (`:arias`), `check_func` (`:sign`/`:narrative`), `narrative_check`
+(`:narrative`), `instruments` (`:proxy`), `transition_var` (`:smooth_transition`), or
+`regime_indicator` (`:external_volatility`); omitting a required callable returns a
+`ReproReport` with `matched === missing` explaining which keyword to supply.
 
 ```julia
 model = estimate_var(Y, 2)
@@ -1189,25 +1223,80 @@ ir = irf(model, 20; ci_method=:bootstrap, n_boot=200, seed=20260717)
 reproduce(ir, model)   # ReproReport: PASS
 ```
 """
-function reproduce(ir::ImpulseResponse, model::VARModel)
+function reproduce(ir::ImpulseResponse, model::VARModel;
+                   restrictions=nothing, check_func=nothing, narrative_check=nothing,
+                   instruments=nothing, transition_var=nothing, regime_indicator=nothing,
+                   kwargs...)
     m = ir.manifest
     m === nothing && return _no_manifest_report("ImpulseResponse")
     m.seed === nothing && return _no_seed_report(m, "irf(model, H; ci_method=:bootstrap, seed=N)")
     hchk = _verify_repro_source_hash(m, model, "VARModel")
     hchk !== nothing && return hchk
     s = m.settings
+    meth = Symbol(get(s, "method", "cholesky"))
+    ci_raw = Symbol(get(s, "ci_method", get(s, "ci_type", "bootstrap")))
+    ci_m = ci_raw === :identified_set ? :none : ci_raw
+
+    # Non-serializable callables, restrictions, or external series must be re-supplied
+    if meth === :sign && check_func === nothing
+        return _needs_callable_report("ImpulseResponse (method=:sign)",
+            "reproduce(ir, model; check_func=...)")
+    elseif meth === :narrative && (check_func === nothing || narrative_check === nothing)
+        return _needs_callable_report("ImpulseResponse (method=:narrative)",
+            "reproduce(ir, model; check_func=..., narrative_check=...)")
+    elseif meth === :arias && restrictions === nothing
+        return _needs_callable_report("ImpulseResponse (method=:arias)",
+            "reproduce(ir, model; restrictions=...)")
+    elseif meth === :proxy && instruments === nothing
+        return _needs_callable_report("ImpulseResponse (method=:proxy)",
+            "reproduce(ir, model; instruments=...)")
+    elseif meth === :smooth_transition && transition_var === nothing
+        return _needs_callable_report("ImpulseResponse (method=:smooth_transition)",
+            "reproduce(ir, model; transition_var=...)")
+    elseif meth === :external_volatility && regime_indicator === nothing
+        return _needs_callable_report("ImpulseResponse (method=:external_volatility)",
+            "reproduce(ir, model; regime_indicator=...)")
+    end
+
+    norm_raw = get(s, "normalize", nothing)
+    norm_kw = norm_raw === nothing ? nothing : Symbol(norm_raw)
+    ss_var = get(s, "shock_size_var", nothing)
+    ss_val = get(s, "shock_size_val", nothing)
+    ss_kw = (ss_var === nothing || ss_val === nothing) ? nothing : (ss_var => Float64(ss_val))
+
+    extra = Dict{Symbol,Any}(pairs(kwargs))
+    instruments !== nothing && (extra[:instruments] = instruments)
+    if meth === :arias
+        for _ak in (:compute_weights, :normalize_weights, :n_rotations, :n_draws, :n_narrative_sims)
+            if haskey(s, String(_ak)) && !haskey(extra, _ak)
+                extra[_ak] = s[String(_ak)]
+            end
+        end
+    end
+
     fresh = irf(model, ir.horizon;
-                method = Symbol(get(s, "method", "cholesky")),
-                ci_method = Symbol(get(s, "ci_method", get(s, "ci_type", "bootstrap"))),
+                method = meth,
+                ci_method = ci_m,
                 n_boot = Int(get(s, "n_boot", get(s, "reps", ir._draws === nothing ? 0 : size(ir._draws, 1)))),
-                conf_level = ir._conf_level,
+                conf_level = ir._conf_level > 0 ? ir._conf_level : DEFAULT_CI_MACRO,
                 stationary_only = Bool(get(s, "stationary_only", false)),
                 bootstrap = Symbol(get(s, "bootstrap", "iid")),
                 block_length = Int(get(s, "block_length", 0)),
                 wild_dist = Symbol(get(s, "wild_dist", "rademacher")),
                 bias_correct = Bool(get(s, "bias_correct", false)),
                 bias_reps = Int(get(s, "bias_reps", 0)),
-                seed = m.seed)
+                shock_names = ir.shocks,
+                restrictions = restrictions,
+                check_func = check_func,
+                narrative_check = narrative_check,
+                transition_var = transition_var,
+                regime_indicator = regime_indicator,
+                max_draws = Int(get(s, "max_draws", 1000)),
+                set_inference = Symbol(get(s, "set_inference", "none")),
+                normalize = norm_kw,
+                shock_size = ss_kw,
+                seed = m.seed,
+                extra...)
     diffs = [_repro_field_diff("values", ir.values, fresh.values),
              _repro_field_diff("ci_lower", ir.ci_lower, fresh.ci_lower),
              _repro_field_diff("ci_upper", ir.ci_upper, fresh.ci_upper)]

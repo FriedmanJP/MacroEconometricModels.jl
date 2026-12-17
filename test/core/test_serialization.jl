@@ -231,12 +231,42 @@ end
             @test_throws SerializationError load_model(bp, "nonexistent")
             @test_throws SerializationError load_model(bp)
 
-            # Vector bundle keyed "1", "2"
+            # Vector bundle preserves Vector type and numeric index order (J3)
             vp = joinpath(dir, "vec.jld2")
             save_model([vm, ir], vp; compress=true)
             vb = load_model(vp)
-            @test Set(keys(vb)) == Set(["1", "2"])
-            @test _deep_equal(vb["1"], vm) && _deep_equal(vb["2"], ir)
+            @test vb isa Vector
+            @test length(vb) == 2
+            @test _deep_equal(vb[1], vm) && _deep_equal(vb[2], ir)
+            @test model_info(vp)["bundle_kind"] == "vector"
+            @test _deep_equal(load_model(vp, "1"), vm)
+            @test _deep_equal(load_model(vp, "2"), ir)
+
+            # 12-element Vector bundle preserves numeric order 1..12 (never lexicographic "1","10",...)
+            vp12 = joinpath(dir, "vec12.jld2")
+            objs12 = [estimate_var(randn(Xoshiro(750 + i), 60, 2), 1) for i in 1:12]
+            save_model(objs12, vp12)
+            @test list_bundle_keys(vp12) == string.(1:12)
+            vb12 = load_model(vp12)
+            @test vb12 isa Vector && length(vb12) == 12
+            for i in 1:12
+                @test _deep_equal(vb12[i], objs12[i])
+            end
+
+            # Special Dict keys "", ".", "..", and "%" / "/" sanitize cleanly in _bundle_slot (J3)
+            sp_keys = joinpath(dir, "special_keys.jld2")
+            d_spec = Dict("" => vm, "." => ir, ".." => post, "a/b%c" => vm)
+            save_model(d_spec, sp_keys)
+            loaded_spec = load_model(sp_keys)
+            @test loaded_spec isa Dict{String,Any}
+            @test Set(keys(loaded_spec)) == Set(keys(d_spec))
+            @test _deep_equal(loaded_spec[""], vm)
+            @test _deep_equal(loaded_spec["."], ir)
+            @test _deep_equal(loaded_spec[".."], post)
+            @test _deep_equal(loaded_spec["a/b%c"], vm)
+            @test _deep_equal(load_model(sp_keys, ""), vm)
+            @test _deep_equal(load_model(sp_keys, "."), ir)
+            @test _deep_equal(load_model(sp_keys, ".."), post)
 
             # Single-object file rejects bundle APIs; bad member fails before writing
             sp = joinpath(dir, "single.jld2")

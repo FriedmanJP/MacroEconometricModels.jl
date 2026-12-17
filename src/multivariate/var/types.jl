@@ -460,7 +460,7 @@ function Base.show(io::IO, s::SignIdentifiedSet{T}) where {T}
     ]
     if s.n_accepted > 0
         H = size(s.irf_draws, 2)
-        spec = vcat(spec, Any["IRF horizon" H])
+        spec = vcat(spec, Any["IRF horizon" (H > 0 ? "$H (h = 0..$(H - 1))" : "0")])
     end
     _pretty_table(io, spec;
         title="Sign-Identified Set",

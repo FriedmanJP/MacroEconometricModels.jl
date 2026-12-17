@@ -918,7 +918,7 @@ end
 # row horizon=1; label f.horizon instead and carry the prediction se. (#867)
 function long_table(f::MIDASForecast)
     n = length(f.forecast)
-    horizon = fill(Int(f.horizon), n)
+    horizon = n == 1 ? [Int(f.horizon)] : collect(1:n)
     variable = fill("y1", n)
     value = Float64.(collect(f.forecast))
     se = Float64.(collect(f.se))

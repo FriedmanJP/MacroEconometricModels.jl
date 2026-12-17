@@ -64,3 +64,13 @@ end
     check_plot(p)
     assert_all_json_valid(p)
 end
+
+@testset "Wave 5B E4: RASResult non-converged subtitle honesty" begin
+    r_nc = RASResult{Float64}([1.0 2.0; 3.0 4.0], [1.0, 1.0], [1.0, 1.0],
+                              50, false, :ras, [0.1, 0.2], [0.1, 0.2])
+    p_nc = plot_result(r_nc)
+    check_plot(p_nc)
+    assert_all_json_valid(p_nc)
+    @test occursin("did NOT converge after 50 iterations", p_nc.html)
+    @test !occursin("converged in 50 iterations", p_nc.html)
+end

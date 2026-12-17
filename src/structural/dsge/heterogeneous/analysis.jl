@@ -199,8 +199,8 @@ Impulse responses of the **aggregate outputs** of a linearized HA-DSGE solution.
 
 The Ho-Kalman/Reiter reduced system is `x_{t+1} = A x_t + B ε_t`, `y_t = C_obs x_t
 + D_obs ε_t` (`x_0 = 0`). The reported aggregate response reproduces the realized
-IRF sequence `h[k]` of the output: the impact (`h=1`) is the direct feed-through
-`D_obs = h[0]`, and horizon `h ≥ 2` is `C_obs · A^(h-2) · B = h[h-1]` — i.e. in
+IRF sequence `h[k]` of the output: the impact (`h=0`, row 1) is the direct feed-through
+`D_obs = h[0]`, and horizon `h ≥ 1` (row `h + 1`) is `C_obs · A^(h-1) · B = h[h]` — i.e. in
 `(K, r, Y, …)` coordinates, not the abstract reduced state `x_1..x_n` the raw
 `linear_solution` would return.
 """

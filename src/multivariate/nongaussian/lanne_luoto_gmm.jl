@@ -592,6 +592,25 @@ function select_gmm_moments(model::VARModel{T};
 
     reported_method = (n >= 4 && method === :msc_rmsc) ? :rmsc_seq : method
 
+    sel_settings = Dict{String,Any}(
+        "form"      => String(form),
+        "weighting" => String(weighting),
+        "method"    => String(method),
+        "kernel"    => String(kernel),
+        "bandwidth" => bandwidth isa Symbol ? String(bandwidth) : Int(bandwidth),
+        "alpha"     => Float64(alpha),
+        "max_iter"  => max_iter,
+        "tol"       => Float64(tol),
+        "n_starts"  => n_starts,
+    )
+    if fixed_sym_pairs !== nothing
+        sel_settings["fixed_sym_pairs"] = [[p[1], p[2]] for p in fixed_sym_pairs]
+    end
+    if fixed_asym_pairs !== nothing
+        sel_settings["fixed_asym_pairs"] = [[p[1], p[2]] for p in fixed_asym_pairs]
+    end
+    sel_manifest = capture_manifest(; seed=seed, rng=rng, data=model, settings=sel_settings)
+
     GMMMomentSelectionResult{T}(
         final_eval.asym,
         final_eval.sym,
@@ -607,6 +626,7 @@ function select_gmm_moments(model::VARModel{T};
         b_T,
         reported_method,
         cand_list,
+        sel_manifest,
     )
 end
 
@@ -755,6 +775,9 @@ function estimate_lanne_luoto_gmm(model::VARModel{T};
             "moment_selection" => String(moment_selection),
             "kernel"           => String(ki),
             "bandwidth"        => bandwidth isa Symbol ? String(bandwidth) : Int(bandwidth),
+            "max_iter"         => max_iter,
+            "tol"              => Float64(tol),
+            "n_starts"         => n_starts,
             "n_moments"        => est.n_moments,
             "n_params"         => est.n_params,
         ))

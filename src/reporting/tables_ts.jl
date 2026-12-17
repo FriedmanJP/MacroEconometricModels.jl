@@ -755,7 +755,7 @@ function _coef_nt(oirf::OccBinIRF)
     linear = Float64[]
     piecewise = Float64[]
     for h in 1:H, v in 1:nv
-        push!(horizon, h)
+        push!(horizon, h - 1)
         push!(variable, oirf.varnames[v])
         push!(shock, oirf.shock_name)
         push!(linear, Float64(oirf.linear[h, v]))

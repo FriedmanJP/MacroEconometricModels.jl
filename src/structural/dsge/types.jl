@@ -522,6 +522,7 @@ DSGE model estimated via GMM (IRF matching or Euler equation moments).
 - `solution::Union{DSGESolution{T}, PerturbationSolution{T}}` — solution at estimated parameters
 - `converged::Bool` — optimization convergence
 - `spec::_CompiledSpec{T,_NoAgents}` — model specification
+- `n_obs::Int` — number of sample time observations (`T_obs`) used in estimation
 """
 struct DSGEEstimation{T<:AbstractFloat} <: AbstractDSGEModel
     theta::Vector{T}
@@ -533,16 +534,19 @@ struct DSGEEstimation{T<:AbstractFloat} <: AbstractDSGEModel
     solution::Union{DSGESolution{T}, PerturbationSolution{T}, ProjectionSolution{T}}
     converged::Bool
     spec::_CompiledSpec{T,_NoAgents}
+    n_obs::Int
 
     function DSGEEstimation{T}(theta, vcov, param_names, method, J_stat, J_pvalue,
-                                solution, converged, spec) where {T<:AbstractFloat}
+                                solution, converged, spec, n_obs::Int=0) where {T<:AbstractFloat}
         length(theta) == length(param_names) || throw(DimensionMismatch(
             "DSGEEstimation: theta length ($(length(theta))) must match param_names length ($(length(param_names))) — pass one parameter estimate per parameter name."))
         size(vcov) == (length(theta), length(theta)) || throw(DimensionMismatch(
             "DSGEEstimation: vcov must be $(length(theta))×$(length(theta)), got $(size(vcov)) — ensure covariance matrix matches parameter vector length."))
         method ∈ (:irf_matching, :euler_gmm, :smm, :analytical_gmm) || throw(ArgumentError(
             "DSGEEstimation: unknown estimation method :$method — use :irf_matching, :euler_gmm, :smm, or :analytical_gmm."))
-        new{T}(theta, vcov, param_names, method, J_stat, J_pvalue, solution, converged, spec)
+        n_obs >= 0 || throw(ArgumentError(
+            "DSGEEstimation: n_obs must be non-negative, got $n_obs."))
+        new{T}(theta, vcov, param_names, method, J_stat, J_pvalue, solution, converged, spec, n_obs)
     end
 end
 
@@ -692,12 +696,13 @@ struct OccBinIRF{T<:AbstractFloat} <: AbstractImpulseResponse
 end
 
 function Base.show(io::IO, oirf::OccBinIRF{T}) where {T}
+    H = size(oirf.piecewise, 1)
     binding_periods = sum(oirf.regime_history .> 0)
     max_dev = maximum(abs.(oirf.piecewise .- oirf.linear))
     spec_data = Any[
         "Shock"           oirf.shock_name;
         "Variables"       size(oirf.piecewise, 2);
-        "Horizon"         size(oirf.piecewise, 1);
+        "Horizon"         (H > 0 ? "$H (h = 0..$(H - 1))" : "0");
         "Binding periods" binding_periods;
         "Max deviation"   round(max_dev; digits=6);
     ]

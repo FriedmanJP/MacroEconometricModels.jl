@@ -219,7 +219,7 @@ register_contract!(:structural_dsl_ra, "KalmanSmootherResult", () -> begin
     smoother(ss, Matrix(Matrix{Float64}(sim' .- sol.spec.steady_state)'))
 end; plot_kwargs=(var_labels=["y"],))
 register_contract!(:structural_dsl_ra, "DSGEEstimation", () -> DSGEEstimation{Float64}(
-    [0.9], [0.01;;], [:ρ], :irf_matching, 0.0, 1.0, _CAT_AR1_SOL(), true, _CAT_AR1_SOL().spec))
+    [0.9], [0.01;;], [:ρ], :irf_matching, 0.0, 1.0, _CAT_AR1_SOL(), true, _CAT_AR1_SOL().spec, 100))
 register_contract!(:structural_dsl_ra, "OccBinConstraint", _CAT_OCC_CON)
 register_contract!(:structural_dsl_ra, "OccBinRegime", () -> OccBinRegime{Float64}(
     [1.0 0.0; 0.0 1.0], [0.5 0.1; 0.2 0.6], [0.3 0.0; 0.0 0.4], [1.0 0.0; 0.0 1.0]))

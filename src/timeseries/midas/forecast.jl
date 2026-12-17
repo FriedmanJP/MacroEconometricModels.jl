@@ -84,8 +84,9 @@ end
 
 function Base.show(io::IO, f::MIDASForecast{T}) where {T}
     hz = length(f.forecast)
+    hs = hz == 1 ? Int[f.horizon] : collect(1:hz)
     _forecast_horizon_table(io, "MIDAS Forecast (direct h=$(f.horizon))",
-                            1:hz, f.forecast;
+                            hs, f.forecast;
                             se = f.se,
                             lower = f.ci_lower,
                             upper = f.ci_upper,

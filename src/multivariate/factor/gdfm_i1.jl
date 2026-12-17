@@ -340,21 +340,31 @@ function estimate_gdfm_i1(
         B0, shocks, trend_coef, p_blocks, q, n_perm_use, n_perm, M_bw,
         kernel, trend, identification, irf_horizon, vn, default_sn, nothing,
     )
-    return _with_manifest(model, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}(
-            "q" => q,
-            "n_permanent" => n_perm_use,
-            "p_max" => p_max_use,
-            "n_perm" => n_perm,
-            "bandwidth" => M_bw,
-            "kernel" => String(kernel),
-            "trend" => String(trend),
-            "irf_horizon" => irf_horizon,
-            "identification" => String(identification),
-            "lag_criterion" => String(lag_criterion),
-            "standardize" => standardize,
-            "threaded" => threaded,
-        )))
+    gdfm_i1_settings = Dict{String,Any}(
+        "q" => q,
+        "n_permanent" => n_perm_use,
+        "p_max" => p_max_use,
+        "n_perm" => n_perm,
+        "bandwidth" => M_bw,
+        "kernel" => String(kernel),
+        "trend" => String(trend),
+        "irf_horizon" => irf_horizon,
+        "identification" => String(identification),
+        "lag_criterion" => String(lag_criterion),
+        "standardize" => standardize,
+        "threaded" => threaded,
+        "max_draws" => max_draws,
+    )
+    order !== nothing && (gdfm_i1_settings["order"] = collect(Int, order))
+    if target_vars !== nothing
+        gdfm_i1_settings["target_vars"] = eltype(target_vars) <: Integer ?
+            collect(Int, target_vars) : String[string(v) for v in target_vars]
+    end
+    if normalize !== nothing
+        gdfm_i1_settings["normalize_var"] = normalize[1] isa Integer ? Int(normalize[1]) : String(normalize[1])
+        gdfm_i1_settings["normalize_val"] = Float64(normalize[2])
+    end
+    return _with_manifest(model, capture_manifest(; seed=seed, settings=gdfm_i1_settings))
 end
 
 @float_fallback estimate_gdfm_i1 X_levels
@@ -959,6 +969,10 @@ end
 Decompose observed panel levels into structural common shock contributions, the
 idiosyncratic remainder (when `include_idiosyncratic=true`), and initial conditions
 plus deterministic trends.
+
+Note: Bootstrap uncertainty keywords on reduced-form VAR/SVAR `historical_decomposition`
+methods (`ci_method`, `n_boot`, `bootstrap`, `block_length`, `wild_dist`,
+`stationary_only`) do not apply to `CointegratedGDFM` point decompositions.
 """
 function historical_decomposition(
     m::CointegratedGDFM{T},

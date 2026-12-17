@@ -1450,7 +1450,7 @@ report(r::SSJImpulseResponse) = report(stdout, r)
 function report(io::IO, r::SSJImpulseResponse{T}) where {T}
     head = Any[
         "Order"           r.order;
-        "Horizon T"       r.T_horizon;
+        "Horizon T"       (r.T_horizon > 0 ? "$(r.T_horizon) (h = 0..$(r.T_horizon - 1))" : "0");
         "Unknowns"        join(string.(r.unknowns), ", ");
         "Targets"         join(string.(r.targets), ", ")
     ]

@@ -35,7 +35,17 @@ const _CAT_TS_STAR = Base.OncePerProcess() do
     estimate_star(randn(Xoshiro(414), 120), 1; d=1, type=:auto, n_gamma=6, n_c=6)
 end
 const _CAT_TS_MS = Base.OncePerProcess() do
-    estimate_ms_ar(randn(Xoshiro(415), 90), 1; k_regimes=2)
+    rng = Xoshiro(415)
+    n = 160
+    y = zeros(n)
+    s = 1
+    P = [0.9 0.1; 0.15 0.85]
+    mu = (-1.2, 1.5)
+    for t in 1:n
+        s = rand(rng) < P[s, 1] ? 1 : 2
+        y[t] = mu[s] + 0.45 * (t == 1 ? 0.0 : y[t - 1]) + 0.4 * randn(rng)
+    end
+    estimate_ms_ar(y, 1; k_regimes=2)
 end
 const _CAT_TS_THR = Base.OncePerProcess() do
     rng = Xoshiro(5)
@@ -107,8 +117,16 @@ register_contract!(:timeseries, "ARModel", _CAT_TS_AR;
 register_contract!(:timeseries, "MAModel", () -> estimate_ma(randn(Xoshiro(11), 160), 1))
 register_contract!(:timeseries, "ARMAModel", () -> estimate_arma(randn(Xoshiro(11), 160), 1, 1))
 register_contract!(:timeseries, "ARIMAModel", () -> estimate_arima(randn(Xoshiro(11), 160), 1, 0, 1))
-register_contract!(:timeseries, "SARIMAModel", () -> estimate_sarima(
-    randn(Xoshiro(11), 160), 1, 0, 1, 0, 0, 0, 4; method=:css))
+register_contract!(:timeseries, "SARIMAModel", () -> begin
+    rng = Xoshiro(1104)
+    n = 160
+    eps = randn(rng, n + 4)
+    y = zeros(n)
+    for t in 1:n
+        y[t] = (t > 1 ? 0.6 * y[t - 1] : 0.0) + eps[t + 4] + 0.5 * eps[t]
+    end
+    estimate_sarima(y, 1, 0, 0, 0, 0, 1, 4; method=:css)
+end)
 register_contract!(:timeseries, "ARFIMAModel", () -> estimate_arfima(randn(Xoshiro(11), 160), 1, 0; method=:css))
 register_contract!(:timeseries, "ARIMAOrderSelection", () -> select_arima_order(
     randn(Xoshiro(11), 160), 1, 1; d=0, method=:css))

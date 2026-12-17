@@ -153,6 +153,8 @@ function fix(d::TimeSeriesData{T}; method::Symbol=:listwise) where {T}
 
     if method == :listwise
         good_rows = [!any(isnan, @view(mat[i, :])) for i in 1:T_obs]
+        any(good_rows) || throw(DataValidationError(
+            "No complete observations remaining after listwise deletion"))
         n_dropped = count(!, good_rows)
         if n_dropped > 0
             @info "Note: $n_dropped observations with missing values excluded (effective sample N = $(T_obs - n_dropped))."

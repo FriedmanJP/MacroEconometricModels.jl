@@ -2745,7 +2745,7 @@ function sovereign_moments(
         m = SovereignMoments{Float64}(
             def_rate_ann, NaN, NaN, NaN, NaN, NaN, NaN, NaN,
             n_aut / n_tot, T_sim, n_paths,
-            capture_manifest(; seed=seed, rng=rng,
+            capture_manifest(; seed=seed, rng=rng, data=sol,
                              settings=Dict{String,Any}("T_sim" => T_sim, "burnin" => burnin, "n_paths" => n_paths)),
         )
         return m
@@ -2765,7 +2765,7 @@ function sovereign_moments(
     c_tb_y = std(tby_g) > 1e-14 && std(ly_g) > 1e-14 ? cor(tby_g, ly_g) : 0.0
     rel_c_y = std(ly_g) > 1e-14 ? std(lc_g) / std(ly_g) : NaN
 
-    man = capture_manifest(; seed=seed, rng=rng,
+    man = capture_manifest(; seed=seed, rng=rng, data=sol,
                            settings=Dict{String,Any}(
                                "mode" => String(sol.block.mode),
                                "T_sim" => T_sim, "burnin" => burnin, "n_paths" => n_paths))
@@ -2897,7 +2897,7 @@ function default_event_study(
         fill!(y_acc, NaN); fill!(c_acc, NaN); fill!(dy_acc, NaN); fill!(tb_acc, NaN)
     end
     sp_out = Float64[sp_cnt[k] > 0 ? sp_acc[k] / sp_cnt[k] : NaN for k in 1:L]
-    man = capture_manifest(; seed=seed, rng=rng,
+    man = capture_manifest(; seed=seed, rng=rng, data=sol,
                            settings=Dict{String,Any}(
                                "pre_window" => pre_window, "post_window" => post_window,
                                "T_sim" => T_sim, "burnin" => burnin))

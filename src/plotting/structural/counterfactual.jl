@@ -525,10 +525,10 @@ function plot_result(ce::PolicyCausalEffects{T}; kind::Symbol=:outcomes,
 end
 
 function _cf_series_panels(prefix::String, items::Vector{Tuple{String,Vector{T},Union{Nothing,Matrix{T}}}},
-                           H::Int, conf_level::Real) where {T}
+                           H::Int, conf_level::Real; xstart::Int=1) where {T}
     0.0 < conf_level < 1.0 ||
         throw(ArgumentError("conf_level must be in (0, 1), got $conf_level"))
-    xs = collect(0:(H - 1))
+    xs = collect(xstart:(xstart + H - 1))
     lo_q = 0.5 * (1.0 - Float64(conf_level))
     hi_q = 1.0 - lo_q
     s_json = _series_json(["Path"], [_PLOT_SERIES[1]]; keys=["val"])

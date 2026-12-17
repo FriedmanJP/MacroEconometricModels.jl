@@ -364,7 +364,7 @@ function _estimate_irf_matching(spec::_CompiledSpec{T}, data::Matrix{T},
     DSGEEstimation{T}(
         theta_hat, vcov_hat, param_names,
         :irf_matching, J_stat, J_pvalue,
-        final_sol, converged, final_spec
+        final_sol, converged, final_spec, size(data, 1)
     )
 end
 
@@ -543,7 +543,7 @@ function _estimate_euler_gmm(spec::_CompiledSpec{T}, data::Matrix{T},
     DSGEEstimation{T}(
         gmm_result.theta, gmm_result.vcov, param_names,
         :euler_gmm, gmm_result.J_stat, gmm_result.J_pvalue,
-        final_sol, gmm_result.converged, final_spec
+        final_sol, gmm_result.converged, final_spec, size(data, 1)
     )
 end
 
@@ -633,7 +633,7 @@ function _estimate_dsge_smm(spec::_CompiledSpec{T}, data::Matrix{T},
     DSGEEstimation{T}(
         smm_result.theta, smm_result.vcov, param_names,
         :smm, smm_result.J_stat, smm_result.J_pvalue,
-        final_sol, smm_result.converged, final_spec
+        final_sol, smm_result.converged, final_spec, size(data, 1)
     )
 end
 
@@ -845,6 +845,6 @@ function _estimate_dsge_analytical_gmm(
     DSGEEstimation{T}(
         gmm_result.theta, vcov_cmd, param_names,
         :analytical_gmm, gmm_result.J_stat, gmm_result.J_pvalue,
-        final_sol, gmm_result.converged, final_spec
+        final_sol, gmm_result.converged, final_spec, size(data_obs, 1)
     )
 end

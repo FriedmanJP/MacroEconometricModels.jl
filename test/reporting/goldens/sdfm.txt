@@ -7,7 +7,7 @@ Static factors (r) N
 Panel variables (N) N
 Observations (T) N
 VAR lags (p) N
-IRF horizon (H) N
+IRF horizon (H) N (h = N..N)
 Method fglr
 Identification cholesky
 Kernel bartlett

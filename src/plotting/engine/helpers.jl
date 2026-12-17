@@ -217,9 +217,12 @@ function _forecast_data_json(fc::AbstractVector, ci_lo::AbstractVector,
                              ci_up::AbstractVector;
                              history::Union{AbstractVector,Nothing}=nothing,
                              n_history::Int=50,
-                             extra::Union{AbstractVector,Nothing}=nothing)
+                             extra::Union{AbstractVector,Nothing}=nothing,
+                             horizons::Union{Nothing,AbstractVector{Int}}=nothing)
     extra === nothing || length(extra) == length(fc) || throw(ArgumentError(
         "extra series has length $(length(extra)); expected $(length(fc)) to match the forecast"))
+    horizons === nothing || length(horizons) == length(fc) || throw(ArgumentError(
+        "horizons has length $(length(horizons)); expected $(length(fc)) to match the forecast"))
     rows = Vector{Pair{String,String}}[]
     start_idx = 0
 
@@ -241,8 +244,9 @@ function _forecast_data_json(fc::AbstractVector, ci_lo::AbstractVector,
     end
 
     for i in 1:length(fc)
+        h_x = horizons === nothing ? i : horizons[i]
         row = [
-            "x" => _json(i),
+            "x" => _json(h_x),
             "hist" => "null",
             "fc" => _json(fc[i]),
             "ci_lo" => _json(ci_lo[i]),
@@ -1101,4 +1105,11 @@ function _finite_minmax(arrays...)::Tuple{Float64,Float64}
         end
     end
     return (lo, hi)
+end
+
+"""Student-t critical value at `conf_level` with `df` residual degrees of freedom, falling back to Normal when `df` is non-positive or non-finite."""
+function _plot_t_crit(conf_level::Real, df::Real)::Float64
+    lv = _validate_conf_level(conf_level)
+    df_f = Float64(df)
+    (isfinite(df_f) && df_f > 0.0) ? quantile(TDist(df_f), 1.0 - (1.0 - lv) / 2.0) : _conf_z(lv)
 end

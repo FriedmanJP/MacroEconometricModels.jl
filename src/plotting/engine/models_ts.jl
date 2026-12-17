@@ -587,12 +587,12 @@ function plot_result(oirf::OccBinIRF{T};
         id = _next_plot_id("oirf")
         ptitle = oirf.varnames[j]
 
-        # Build data JSON: {h, lin, pw, bind}
+        # Build data JSON: {h, lin, pw, bind} (0-based impact h = 0..H-1)
         binding = vec(any(oirf.regime_history .> 0; dims=2))
         rows = Vector{Pair{String,String}}[]
         for h in 1:H
             push!(rows, [
-                "h" => _json(h),
+                "h" => _json(h - 1),
                 "lin" => _json(oirf.linear[h, j]),
                 "pw" => _json(oirf.piecewise[h, j]),
                 "bind" => _json(binding[h] ? 1 : 0),
