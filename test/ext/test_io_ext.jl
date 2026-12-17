@@ -65,6 +65,10 @@ end
     @testset "Core _parse_zip_io & _parse_xlsx_io + zip-bomb guard (#254)" begin
         ext_zip = Base.get_extension(MacroEconometricModels, :MacroEconometricModelsZipFileExt)
         @test ext_zip !== nothing
+        # L-05: Empty generic hooks registered by extension (zero method overwrites)
+        @test hasmethod(MacroEconometricModels._parse_zip_io_ext, Tuple{AbstractString})
+        @test hasmethod(MacroEconometricModels._zip_member_text_ext, Tuple{AbstractString})
+        @test hasmethod(MacroEconometricModels._zip_member_names_ext, Tuple{AbstractString})
         mktempdir() do dir
             zp = joinpath(dir, "t.zip")
             w = ZipFile.Writer(zp)
@@ -85,6 +89,8 @@ end
 
         ext_xlsx = Base.get_extension(MacroEconometricModels, :MacroEconometricModelsXLSXExt)
         @test ext_xlsx !== nothing
+        @test hasmethod(MacroEconometricModels._parse_xlsx_io_ext, Tuple{AbstractString})
+        @test hasmethod(MacroEconometricModels._xlsx_sheet_matrix_ext, Tuple{AbstractString})
         mktempdir() do dir
             xp = joinpath(dir, "t.xlsx")
             XLSX.openxlsx(xp, mode="w") do xf

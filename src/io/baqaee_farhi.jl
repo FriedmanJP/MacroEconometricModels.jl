@@ -22,4 +22,9 @@ sector in an Input-Output table, where ``\\text{GDP} = \\sum \\text{va}``.
 # See Also
 [`cost_based_domar`](@ref), [`revenue_based_domar`](@ref), [`production_network`](@ref)
 """
-domar_weights(io::IOData) = io.x ./ sum(io.va)
+function domar_weights(io::IOData{T}) where {T<:AbstractFloat}
+    gdp = sum(io.va)
+    (isfinite(gdp) && gdp > zero(T)) || throw(ArgumentError(
+        "domar_weights requires positive total value added (GDP = sum(io.va) > 0); got $gdp"))
+    return Vector{T}(io.x ./ gdp)
+end

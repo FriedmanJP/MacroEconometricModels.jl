@@ -94,23 +94,49 @@ function _parse_csv_io(path::AbstractString; n_sectors::Int=0, n_fd::Int=1,
            sectors=sectors, source=String(source), year=year, check=false)
 end
 
-# Extension entry points — real methods live in ext/ and override these.
-_parse_zip_io(path; kwargs...) =
-    throw(ArgumentError("parse_io: parsing zipped IO archives requires the ZipFile package — run `]add ZipFile` and `using ZipFile`."))
-_parse_xlsx_io(path; kwargs...) =
-    throw(ArgumentError("parse_io: parsing Excel IO tables requires the XLSX package — run `]add XLSX` and `using XLSX`."))
+# Empty generic extension hooks implemented by `ext/MacroEconometricModelsZipFileExt.jl`
+# and `ext/MacroEconometricModelsXLSXExt.jl` (zero method overwrites during precompilation;
+# matches Distributed/NonlinearSolve/Ipopt/PATH extensions).
+function _parse_zip_io_ext end
+function _zip_member_text_ext end
+function _zip_member_names_ext end
+function _parse_xlsx_io_ext end
+function _xlsx_sheet_matrix_ext end
 
-# Read a zip member as text (ICIO labeled CSVs). Overridden by ZipFile extension.
-_zip_member_text(path; member::AbstractString="", max_uncompressed::Integer=1_000_000_000) =
-    throw(ArgumentError("parse_io: reading zip members requires the ZipFile package — run `]add ZipFile` and `using ZipFile`."))
+function _parse_zip_io(path::AbstractString; kwargs...)
+    hasmethod(_parse_zip_io_ext, Tuple{AbstractString}) || throw(ArgumentError(
+        "parse_io: parsing zipped IO archives requires the ZipFile package — run `]add ZipFile` and `using ZipFile`."))
+    return Base.invokelatest(_parse_zip_io_ext, path; kwargs...)
+end
 
-# List member names in a zip archive. Overridden by ZipFile extension.
-_zip_member_names(path) =
-    throw(ArgumentError("parse_io: listing zip members requires the ZipFile package — run `]add ZipFile` and `using ZipFile`."))
+function _parse_xlsx_io(path::AbstractString; kwargs...)
+    hasmethod(_parse_xlsx_io_ext, Tuple{AbstractString}) || throw(ArgumentError(
+        "parse_io: parsing Excel IO tables requires the XLSX package — run `]add XLSX` and `using XLSX`."))
+    return Base.invokelatest(_parse_xlsx_io_ext, path; kwargs...)
+end
 
-# Raw used-range matrix from an Excel sheet (mixed Any cells). Overridden by XLSX.
-_xlsx_sheet_matrix(path; sheet=1) =
-    throw(ArgumentError("parse_io: reading Excel sheets requires the XLSX package — run `]add XLSX` and `using XLSX`."))
+# Read a zip member as text (ICIO labeled CSVs).
+function _zip_member_text(path::AbstractString; member::AbstractString="",
+                          max_uncompressed::Integer=1_000_000_000)
+    hasmethod(_zip_member_text_ext, Tuple{AbstractString}) || throw(ArgumentError(
+        "parse_io: reading zip members requires the ZipFile package — run `]add ZipFile` and `using ZipFile`."))
+    return Base.invokelatest(_zip_member_text_ext, path;
+                             member=member, max_uncompressed=max_uncompressed)
+end
+
+# List member names in a zip archive.
+function _zip_member_names(path::AbstractString)
+    hasmethod(_zip_member_names_ext, Tuple{AbstractString}) || throw(ArgumentError(
+        "parse_io: listing zip members requires the ZipFile package — run `]add ZipFile` and `using ZipFile`."))
+    return Base.invokelatest(_zip_member_names_ext, path)
+end
+
+# Raw used-range matrix from an Excel sheet (mixed Any cells).
+function _xlsx_sheet_matrix(path::AbstractString; sheet=1)
+    hasmethod(_xlsx_sheet_matrix_ext, Tuple{AbstractString}) || throw(ArgumentError(
+        "parse_io: reading Excel sheets requires the XLSX package — run `]add XLSX` and `using XLSX`."))
+    return Base.invokelatest(_xlsx_sheet_matrix_ext, path; sheet=sheet)
+end
 
 
 # ══════════════════════════════════════════════════════════════════════════════

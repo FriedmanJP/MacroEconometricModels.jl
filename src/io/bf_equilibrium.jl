@@ -356,13 +356,25 @@ function _bf_cost_share_row!(out_cols::Vector{Int}, out_vals::Vector{T},
     end
 end
 
-"""Pre-extract nonzero pattern of each household+producer row of Ω̃."""
+"""Pre-extract nonzero pattern of each household+producer row of Ω̃ in O(N + nnz(Ω̃))."""
 function _bf_preextract_rows(Ω̃::SparseMatrixCSC{T,Int}, M::Int) where {T}
-    # nodes 1:M+1
-    col_list = Vector{Vector{Int}}(undef, M + 1)
-    val_list = Vector{Vector{T}}(undef, M + 1)
-    for g in 1:(M + 1)
-        col_list[g], val_list[g] = _bf_row_nz(Ω̃, g)
+    n_rows = M + 1
+    col_list = [Int[] for _ in 1:n_rows]
+    val_list = [T[] for _ in 1:n_rows]
+    rows = rowvals(Ω̃)
+    vals = nonzeros(Ω̃)
+    N = size(Ω̃, 2)
+    @inbounds for j in 1:N
+        for ptr in nzrange(Ω̃, j)
+            g = rows[ptr]
+            if g <= n_rows
+                v = vals[ptr]
+                if v != zero(T)
+                    push!(col_list[g], j)
+                    push!(val_list[g], v)
+                end
+            end
+        end
     end
     return col_list, val_list
 end

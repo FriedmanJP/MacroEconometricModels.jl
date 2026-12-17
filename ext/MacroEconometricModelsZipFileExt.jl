@@ -7,16 +7,18 @@
 module MacroEconometricModelsZipFileExt
 
 using MacroEconometricModels, ZipFile
-import MacroEconometricModels: _parse_zip_io, _zip_member_text, _zip_member_names, IOData
+import MacroEconometricModels: IOData
 
 # Parse a zipped delimited IO block. `member` selects the file inside the
 # archive (defaults to the first); the first `n_sectors` columns are Z and the
 # next `n_fd` are final demand.
-function _parse_zip_io(path::AbstractString; source=nothing, year=nothing,
-                       member::AbstractString="", n_sectors::Int=0, n_fd::Int=1,
-                       sectors=String[], delim::AbstractChar=',',
-                       max_uncompressed::Integer=1_000_000_000, kwargs...)
-    content = _zip_member_text(path; member=member, max_uncompressed=max_uncompressed)
+function MacroEconometricModels._parse_zip_io_ext(
+        path::AbstractString; source=nothing, year=nothing,
+        member::AbstractString="", n_sectors::Int=0, n_fd::Int=1,
+        sectors=String[], delim::AbstractChar=',',
+        max_uncompressed::Integer=1_000_000_000, kwargs...)
+    content = MacroEconometricModels._zip_member_text_ext(
+        path; member=member, max_uncompressed=max_uncompressed)
     rows = Vector{Vector{Float64}}()
     for line in split(strip(content), '\n')
         s = strip(line)
@@ -32,7 +34,7 @@ function _parse_zip_io(path::AbstractString; source=nothing, year=nothing,
                   sectors=sectors, source=src, year=year, check=false)
 end
 
-function _zip_member_names(path::AbstractString)
+function MacroEconometricModels._zip_member_names_ext(path::AbstractString)
     r = ZipFile.Reader(path)
     try
         return String[f.name for f in r.files]
@@ -41,8 +43,9 @@ function _zip_member_names(path::AbstractString)
     end
 end
 
-function _zip_member_text(path::AbstractString; member::AbstractString="",
-                          max_uncompressed::Integer=1_000_000_000)
+function MacroEconometricModels._zip_member_text_ext(
+        path::AbstractString; member::AbstractString="",
+        max_uncompressed::Integer=1_000_000_000)
     r = ZipFile.Reader(path)
     try
         target = if isempty(member)

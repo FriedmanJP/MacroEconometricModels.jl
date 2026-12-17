@@ -93,6 +93,63 @@ using MacroEconometricModels: nsectors, nregions, _invdiag, _classify, _househol
         @test leontief_inverse(io100) ≈ L atol=1e-12
         @test allocation_coefficients(io100) ≈ B atol=1e-12
         @test ghosh_inverse(io100) ≈ G atol=1e-12
+
+        # G7: Hawkins-Simon productivity validation (ρ(A) < 1, no silent pinv/negative L)
+        io_nonprod = IOData([150.0 0.0; 0.0 50.0], reshape([-50.0, 50.0], 2, 1),
+                            [100.0, 100.0]; sectors=["Over", "Ok"])
+        io_sing = IOData([100.0 0.0; 0.0 50.0], reshape([0.0, 50.0], 2, 1),
+                         [100.0, 100.0]; sectors=["Unit", "Ok"])
+        io_coupled_bad = IOData([60.0 50.0; 50.0 60.0], reshape([-10.0, -10.0], 2, 1),
+                                [100.0, 100.0]; sectors=["C1", "C2"])
+        io_near_sing = IOData([100.0 - 1e-11 0.0; 0.0 50.0], reshape([1e-11, 50.0], 2, 1),
+                              [100.0, 100.0]; sectors=["Near", "Ok"])
+        io_neg_bad = IOData([-150.0 0.0; 0.0 50.0], reshape([250.0, 50.0], 2, 1),
+                            [100.0, 100.0]; sectors=["Neg", "Ok"])
+
+        for bad_io in (io_nonprod, io_sing, io_coupled_bad, io_near_sing, io_neg_bad)
+            @test_throws ArgumentError leontief_inverse(bad_io)
+            @test_throws ArgumentError leontief(bad_io)
+            @test_throws ArgumentError ghosh_inverse(bad_io)
+            @test_throws ArgumentError ghosh(bad_io)
+            @test_throws ArgumentError io_price_model(bad_io; dva=[0.1, 0.0], mode=:leontief)
+            @test_throws ArgumentError io_price_model(bad_io; dva=[0.1, 0.0], mode=:ghosh)
+            @test_throws ArgumentError io_impact(bad_io, [1.0, 0.0])
+            @test_throws ArgumentError hypothetical_extraction(bad_io, 1)
+        end
+        # Mixed model checks productivity of A_UU without silent pinv fallback
+        @test_throws ArgumentError io_impact(io_nonprod, [1.0, 0.0]; fix=Dict(2 => 100.0))
+        @test_throws ArgumentError io_impact(io_sing, [1.0, 0.0]; fix=Dict(2 => 100.0))
+
+        # Double-sided boundary (Pillar 5): ‖A‖₁ >= 1 yet ρ(A) < 1 MUST be accepted
+        io_nilp = IOData([0.0 500.0; 0.0 0.0], reshape([-400.0, 100.0], 2, 1),
+                         [100.0, 100.0]; sectors=["Up", "Dn"])
+        @test leontief_inverse(io_nilp) ≈ [1.0 5.0; 0.0 1.0] atol=1e-12
+        io_col1 = IOData([50.0 50.0; 0.0 0.0], reshape([0.0, 50.0], 2, 1),
+                         [100.0, 50.0]; sectors=["S1", "S2"])
+        @test leontief_inverse(io_col1) ≈ [2.0 2.0; 0.0 1.0] atol=1e-12
+        # Signed productive table (ρ(A) < 1) succeeds
+        io_signed_ok = IOData([10.0 -2.0; 4.0 8.0], reshape([12.0, 10.0], 2, 1),
+                              reshape([6.0, 16.0], 1, 2); sectors=["A", "B"])
+        @test leontief_inverse(io_signed_ok) * (I - technical_coefficients(io_signed_ok)) ≈ I atol=1e-12
+
+        # Explicit check_productive=false bypasses productivity on invertible non-productive
+        # matrices, yet STILL throws ArgumentError on strictly singular (I - A) (never pinv!)
+        @test leontief_inverse(io_nonprod; check_productive=false) ≈ [-2.0 0.0; 0.0 2.0] atol=1e-12
+        @test ghosh_inverse(io_nonprod; check_productive=false) ≈ [-2.0 0.0; 0.0 2.0] atol=1e-12
+        @test leontief(io_nonprod; check_productive=false).L ≈ [-2.0 0.0; 0.0 2.0] atol=1e-12
+        @test ghosh(io_nonprod; check_productive=false).G ≈ [-2.0 0.0; 0.0 2.0] atol=1e-12
+        @test io_price_model(io_nonprod; dva=[0.1, 0.2], check_productive=false).dp ≈ [-0.2, 0.4] atol=1e-12
+        @test_throws ArgumentError leontief_inverse(io_sing; check_productive=false)
+        @test_throws ArgumentError ghosh_inverse(io_sing; check_productive=false)
+        @test_throws ArgumentError io_price_model(io_sing; dva=[0.1, 0.0], mode=:leontief, check_productive=false)
+        @test_throws ArgumentError io_price_model(io_sing; dva=[0.1, 0.0], mode=:ghosh, check_productive=false)
+        @test_throws ArgumentError io_impact(io_sing, [1.0, 0.0]; fix=Dict(2 => 100.0), check_productive=false)
+        @test_throws ArgumentError hypothetical_extraction(io_sing, 1; check_productive=false)
+
+        # Non-finite entries rejected cleanly
+        io_nan = IOData([NaN 0.0; 0.0 10.0], reshape([10.0, 90.0], 2, 1),
+                        [100.0, 100.0]; check=false)
+        @test_throws ArgumentError leontief_inverse(io_nan)
     end
 
     @testset "3. Multipliers: Type I vs Type II & 1-VA-row guard (IO-H1)" begin
@@ -294,6 +351,29 @@ using MacroEconometricModels: nsectors, nregions, _invdiag, _classify, _househol
         rm_all = io_impact(io_wiot, [0.0, 0.0]; fix=Dict(1 => 1010.0, 2 => 2000.0))
         @test rm_all.by_sector ≈ [10.0, 0.0] atol=1e-12
 
+        # M-03: Household-closed mixed model (closed=true + fix) exact analytical oracles
+        rcm = io_impact(io_wiot, [10.0, 0.0]; kind=:output, closed=true, fix=Dict(2 => io_wiot.x[2]))
+        @test rcm.type === :closed_mixed && rcm.fixed == [2]
+        @test abs(rcm.by_sector[2]) < 1e-10
+        # Exact Schur-closed mixed: det(I - Abar_UU) = 0.85 - 0.30*(7/41) = 32.75/41
+        @test rcm.by_sector[1] ≈ 410.0 / 32.75 atol=1e-10
+        @test rcm.total > rm.total + 0.5   # induced household consumption strictly amplifies impact
+
+        # Exogenous expansion of fixed sector 2 feeds back via household compensation
+        rcm_ex = io_impact(io_wiot, [0.0, 0.0]; kind=:output, closed=true, fix=Dict(2 => 2010.0))
+        rm_ex = io_impact(io_wiot, [0.0, 0.0]; kind=:output, closed=false, fix=Dict(2 => 2010.0))
+        @test rcm_ex.by_sector[2] ≈ 10.0 atol=1e-12
+        @test rcm_ex.by_sector[1] ≈ 137.5 / 32.75 atol=1e-10
+        @test rcm_ex.by_sector[1] > rm_ex.by_sector[1] + 1.0
+        rcm_inc = io_impact(io_wiot, [0.0, 0.0]; kind=:income, closed=true, fix=Dict(2 => 2010.0))
+        @test rcm_inc.total ≈ 205.0 / 32.75 atol=1e-10
+
+        # Closed mixed with all sectors fixed & 1-VA-row rejection
+        rcm_all = io_impact(io_wiot, [0.0, 0.0]; closed=true, fix=Dict(1 => 1010.0, 2 => 2000.0))
+        @test rcm_all.type === :closed_mixed
+        @test rcm_all.by_sector ≈ [10.0, 0.0] atol=1e-12
+        @test_throws ArgumentError io_impact(io_1va, [10.0, 0.0]; closed=true, fix=Dict(2 => io_1va.x[2]))
+
         @test_throws ArgumentError io_impact(io_wiot, [1.0]; kind=:output)
         @test_throws ArgumentError io_impact(io_wiot, [1.0, 0.0]; kind=:bogus)
         @test_throws ArgumentError io_impact(io_wiot, [1.0, 0.0]; fix=[1])
@@ -307,6 +387,13 @@ using MacroEconometricModels: nsectors, nregions, _invdiag, _classify, _househol
 
         @test ns.domar ≈ domar_weights(io_wiot) atol=1e-12
         @test ns.herfindahl ≈ sum(abs2, ns.domar) atol=1e-12
+
+        # M-03: domar_weights rejects zero or negative total value added (GDP <= 0)
+        io_va0 = IOData(io_wiot.Z, io_wiot.Y, zeros(1, 2); check=false)
+        io_vaneg = IOData(io_wiot.Z, io_wiot.Y, [-10.0 5.0]; check=false)
+        @test_throws ArgumentError domar_weights(io_va0)
+        @test_throws ArgumentError domar_weights(io_vaneg)
+        @test_throws ArgumentError io_network_stats(io_va0)
         @test ns.multipliers ≈ vec(sum(L; dims=1)) atol=1e-12
         @test ns.multiplier_dispersion ≈ std(ns.multipliers; corrected=true) atol=1e-12
         @test ns.downstreamness ≈ ns.multipliers atol=1e-12

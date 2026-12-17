@@ -76,7 +76,7 @@ end
 # ── main API ─────────────────────────────────────────────────────────────────
 
 """
-    hypothetical_extraction(io, sectors; mode=:complete, share=1.0, region=nothing)
+    hypothetical_extraction(io, sectors; mode=:complete, share=1.0, region=nothing, check_productive=true)
         -> ExtractionResult
 
 Total-output loss from hypothetically removing (or partially removing)
@@ -108,7 +108,8 @@ extraction exactly.
 function hypothetical_extraction(io::IOData{T}, sectors;
                                  mode::Symbol=:complete,
                                  share::Real=1.0,
-                                 region=nothing) where {T<:AbstractFloat}
+                                 region=nothing,
+                                 check_productive::Bool=true) where {T<:AbstractFloat}
     (0.0 < share <= 1.0 + 1e-15) || throw(ArgumentError(
         "share must be in (0, 1]; got $share"))
     share_T = T(min(share, 1.0))
@@ -119,10 +120,12 @@ function hypothetical_extraction(io::IOData{T}, sectors;
 
     A = technical_coefficients(io)
     y = vec(sum(io.Y, dims=2))
-    x_base = (I - A) \ y
+    L_base = _checked_io_inverse(A, "A"; check_productive=check_productive)
+    x_base = L_base * y
 
     Ae, ye = _extract_coefficients(A, y, idx, mode, share_T)
-    x_red = (I - Ae) \ ye
+    L_red = _checked_io_inverse(Ae, "A_extracted"; check_productive=check_productive)
+    x_red = L_red * ye
     loss = Vector{T}(x_base .- x_red)
     total = T(sum(loss))
     go = T(sum(x_base))
