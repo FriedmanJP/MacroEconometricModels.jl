@@ -34,6 +34,8 @@ jobs:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
       OPENBLAS_NUM_THREADS: "1"
       JULIA_NUM_THREADS: auto
+      JULIA_NUM_PRECOMPILE_TASKS: "4"
+      JULIA_IMAGE_THREADS: "4"
     permissions:
       actions: write
       contents: write
