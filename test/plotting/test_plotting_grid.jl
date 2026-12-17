@@ -197,7 +197,7 @@ const MEM = MacroEconometricModels
         osol_spec = MacroEconometricModels._CompiledSpec{Float64,MacroEconometricModels._NoAgents}(
             osol_syms, Symbol[], Symbol[], Dict{Symbol,Float64}(),
             2, 0, 0,
-            MacroEconometricModels._NamedEquation[], Function[],
+            MacroEconometricModels._NamedEquation[],
             0, Int[],
             osol_syms, MacroEconometricModels._NamedEquation[],
             2, 0,
