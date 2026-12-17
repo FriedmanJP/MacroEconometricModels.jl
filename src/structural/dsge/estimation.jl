@@ -228,7 +228,7 @@ function _estimate_irf_matching(spec::_CompiledSpec{T}, data::Matrix{T},
                     "to a common set of shocks/variables."))
             end
         catch e
-            e isa DimensionMismatch && rethrow(e)
+            (_benign_solve_error(e) || e isa DomainError || e isa SpecificationError) || rethrow(e)
             # Unsolvable at θ₀ — leave the in-loop penalty path to handle it.
         end
     end
@@ -257,7 +257,7 @@ function _estimate_irf_matching(spec::_CompiledSpec{T}, data::Matrix{T},
             end
             model_vec .- target_vec
         catch e
-            e isa DimensionMismatch && rethrow(e)
+            (_benign_solve_error(e) || e isa DomainError || e isa SpecificationError) || rethrow(e)
             fill(T(1e6), n_moments)
         end
     end
@@ -610,7 +610,8 @@ function _estimate_dsge_smm(spec::_CompiledSpec{T}, data::Matrix{T},
             end
             sim_full = simulate(sol, T_periods + dsge_burn; rng=rng)
             sim_full[(dsge_burn+1):end, :]
-        catch
+        catch e
+            (_benign_solve_error(e) || e isa DomainError || e isa SpecificationError) || rethrow(e)
             _get_smm_penalty(T_periods)
         end
     end
@@ -794,8 +795,7 @@ function _estimate_dsge_analytical_gmm(
             g = reshape(m_data .- m_model, 1, n_moments)
             return g
         catch e
-            e isa DimensionMismatch && rethrow(e)
-            e isa BoundsError && rethrow(e)
+            (_benign_solve_error(e) || e isa DomainError || e isa SpecificationError) || rethrow(e)
             return fill(T(1e6), 1, n_moments)
         end
     end

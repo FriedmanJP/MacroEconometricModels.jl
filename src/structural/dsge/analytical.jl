@@ -79,7 +79,8 @@ diffuse recursion is deferred to the consolidated Kalman kernel, [T147]); it rep
 the old scale-dependent `P0 = 10*I` fallback and emits a one-time warning.
 """
 function _diffuse_initial_covariance(G1::AbstractMatrix{T}, RQR::AbstractMatrix{T};
-                                      kappa::T=T(1e6), tol::T=T(1e-6)) where {T<:AbstractFloat}
+                                      kappa::T=T(1e6), tol::T=T(1e-6),
+                                      warn::Bool=false) where {T<:AbstractFloat}
     n = size(G1, 1)
     n == 0 && return zeros(T, 0, 0)
     Sch = schur(Matrix{T}(G1))
@@ -88,9 +89,9 @@ function _diffuse_initial_covariance(G1::AbstractMatrix{T}, RQR::AbstractMatrix{
     if d == 0
         return _lyapunov_from_cov(G1, RQR)
     end
-    @warn "Diffuse Kalman init: $d nonstationary direction(s) (|eig|≥1); κ=$(kappa) diffuse " *
-          "prior on that subspace (P0=10*I removed; exact diffuse à la Durbin-Koopman 2012 " *
-          "ch.5 deferred to [T147])."
+    if warn
+        @warn "Diffuse Kalman init: $d nonstationary direction(s) (|eig|≥1); κ=$(kappa) diffuse prior on that subspace."
+    end
     ordschur!(Sch, nonstat)           # nonstationary block first
     U = Sch.Z
     Qrot = U' * RQR * U

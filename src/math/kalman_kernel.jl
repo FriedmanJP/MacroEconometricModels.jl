@@ -98,7 +98,7 @@ function _kalman_init(mode::Symbol, Tt::AbstractMatrix{T}, RQR::AbstractMatrix{T
             return a_init, Matrix{T}(_dlyap(Matrix{T}(Tt), Matrix{T}(RQR);
                                             warn_label="Kalman :stationary init"))
         elseif mode === :diffuse
-            return a_init, Matrix{T}(_diffuse_initial_covariance(Tt, RQR; kappa=T(kappa), tol=T(stationary_tol)))
+            return a_init, Matrix{T}(_diffuse_initial_covariance(Tt, RQR; kappa=T(kappa), tol=T(stationary_tol), warn=false))
         end
     else
         V = _kalman_valtype(T)
@@ -137,6 +137,417 @@ function _kalman_init(mode::Symbol, Tt::AbstractMatrix{T}, RQR::AbstractMatrix{T
     end
     throw(ArgumentError("Unknown Kalman init mode :$mode " *
         "(expected :explicit, :stationary, :diffuse, or :kappa)"))
+end
+
+# =============================================================================
+# Exact Koopman–Durbin (2003) / Durbin–Koopman (2012, Ch. 5) Diffuse Kalman
+# =============================================================================
+
+"""
+    _diffuse_partition(G1, RQR; tol=1e-6) -> (d::Int, P_inf::Matrix{T}, P_star::Matrix{T})
+
+Ordered real-Schur decomposition of initial state covariance `P_0(κ) = P_* + κ P_∞`
+into the rank-`d` diffuse projector `P_∞ = U_1 U_1'` (nonstationary eigenvalues
+`|λ| ≥ 1 - tol`) and stationary Lyapunov covariance `P_* = U_2 P_22 U_2'` on the
+orthogonal complement (Durbin & Koopman 2012, Ch. 5). Generic over `AbstractFloat`
+and `ForwardDiff.Dual` (including exact Sylvester invariant-subspace derivatives),
+with zero per-draw `@warn` emissions (A17).
+"""
+function _diffuse_partition(G1::AbstractMatrix{T}, RQR::AbstractMatrix{T};
+                            tol::Real=1e-6) where {T<:Real}
+    n = size(G1, 1)
+    n == 0 && return 0, zeros(T, 0, 0), zeros(T, 0, 0)
+    V = _kalman_valtype(T)
+    G1_val = Matrix{V}(_kalman_val.(G1))
+    Sch = schur(G1_val)
+    nonstat = abs.(Sch.values) .>= (one(V) - V(tol))
+    d = count(nonstat)
+    if d == 0
+        P_star = T <: AbstractFloat ?
+            Matrix{T}(_dlyap(Matrix{T}(G1), Matrix{T}(RQR))) :
+            Matrix{T}(_dlyap_generic(Matrix{T}(G1), Matrix{T}(RQR)))
+        _symmetrize!(P_star)
+        return 0, zeros(T, n, n), P_star
+    end
+    ordschur!(Sch, nonstat)
+    U = Matrix{V}(Sch.Z)
+    U1_v = Matrix{V}(@view U[:, 1:d])
+    if d == n
+        P_inf = Matrix{T}(I, n, n)
+        return d, P_inf, zeros(T, n, n)
+    end
+    U2_v = Matrix{V}(@view U[:, (d + 1):n])
+    if T <: AbstractFloat
+        P_inf = Matrix{T}(U1_v * U1_v')
+        _symmetrize!(P_inf)
+        S22 = Matrix{T}(U2_v' * G1 * U2_v)
+        Q22 = Matrix{T}(U2_v' * RQR * U2_v)
+        _symmetrize!(Q22)
+        P22 = Matrix{T}(_dlyap(S22, Q22))
+        P_star = Matrix{T}(U2_v * P22 * U2_v')
+        _symmetrize!(P_star)
+        return d, P_inf, P_star
+    end
+
+    # ForwardDiff.Dual path: propagate exact invariant-subspace rotation δU via Sylvester
+    # S22 * X - X * S11 = -U2' * δG1 * U1 whenever U2' * δG1 * U1 ≠ 0.
+    m = n - d
+    S11_v = Matrix{V}(@view Sch.T[1:d, 1:d])
+    S22_v = Matrix{V}(@view Sch.T[(d + 1):n, (d + 1):n])
+    N_p = ForwardDiff.npartials(first(G1))
+    Tag = ForwardDiff.tagtype(T)
+    K_syl = kron(Matrix{V}(I, d, d), S22_v) - kron(Matrix{V}(S11_v'), Matrix{V}(I, m, m))
+    K_lu = lu(K_syl; check=false)
+    dU1 = Vector{Matrix{V}}(undef, N_p)
+    dU2 = Vector{Matrix{V}}(undef, N_p)
+    for k in 1:N_p
+        dG1_k = Matrix{V}(ForwardDiff.partials.(G1, k))
+        rhs = -(U2_v' * dG1_k * U1_v)
+        if !all(iszero, rhs) && issuccess(K_lu)
+            Xk = reshape(K_lu \ vec(rhs), m, d)
+            dU1[k] = U2_v * Xk
+            dU2[k] = -(U1_v * Xk')
+        else
+            dU1[k] = zeros(V, n, d)
+            dU2[k] = zeros(V, n, m)
+        end
+    end
+    U1_d = Matrix{T}(undef, n, d)
+    @inbounds for j in 1:d, i in 1:n
+        pt = ForwardDiff.Partials{N_p,V}(ntuple(k -> dU1[k][i, j], Val(N_p)))
+        U1_d[i, j] = ForwardDiff.Dual{Tag}(U1_v[i, j], pt)
+    end
+    U2_d = Matrix{T}(undef, n, m)
+    @inbounds for j in 1:m, i in 1:n
+        pt = ForwardDiff.Partials{N_p,V}(ntuple(k -> dU2[k][i, j], Val(N_p)))
+        U2_d[i, j] = ForwardDiff.Dual{Tag}(U2_v[i, j], pt)
+    end
+    P_inf = Matrix{T}(U1_d * U1_d')
+    _symmetrize!(P_inf)
+    S22 = Matrix{T}(U2_d' * G1 * U2_d)
+    Q22 = Matrix{T}(U2_d' * RQR * U2_d)
+    _symmetrize!(Q22)
+    P22 = Matrix{T}(_dlyap_generic(S22, Q22))
+    P_star = Matrix{T}(U2_d * P22 * U2_d')
+    _symmetrize!(P_star)
+    return d, P_inf, P_star
+end
+
+function _diffuse_partition_full(G1::AbstractMatrix{T}, RQR::AbstractMatrix{T};
+                                 tol::Real=1e-6) where {T<:AbstractFloat}
+    n = size(G1, 1)
+    n == 0 && return (d=0, P_inf=zeros(T, 0, 0), P_star=zeros(T, 0, 0),
+                      U1=zeros(T, 0, 0), U2=zeros(T, 0, 0),
+                      S11=zeros(T, 0, 0), S12=zeros(T, 0, 0),
+                      S22=zeros(T, 0, 0), P22=zeros(T, 0, 0))
+    Sch = schur(Matrix{T}(G1))
+    nonstat = abs.(Sch.values) .>= (one(T) - T(tol))
+    d = count(nonstat)
+    if d == 0
+        P_star = Matrix{T}(_dlyap(Matrix{T}(G1), Matrix{T}(RQR)))
+        _symmetrize!(P_star)
+        return (d=0, P_inf=zeros(T, n, n), P_star=P_star,
+                U1=zeros(T, n, 0), U2=Matrix{T}(I, n, n),
+                S11=zeros(T, 0, 0), S12=zeros(T, 0, n),
+                S22=Matrix{T}(G1), P22=P_star)
+    end
+    ordschur!(Sch, nonstat)
+    U = Matrix{T}(Sch.Z)
+    U1 = Matrix{T}(@view U[:, 1:d])
+    U2 = Matrix{T}(@view U[:, (d + 1):n])
+    S11 = Matrix{T}(@view Sch.T[1:d, 1:d])
+    S12 = Matrix{T}(@view Sch.T[1:d, (d + 1):n])
+    S22 = Matrix{T}(@view Sch.T[(d + 1):n, (d + 1):n])
+    P_inf = d == n ? Matrix{T}(I, n, n) : Matrix{T}(U1 * U1')
+    _symmetrize!(P_inf)
+    P22 = if d < n
+        Q22 = Matrix{T}(U2' * RQR * U2)
+        _symmetrize!(Q22)
+        Matrix{T}(_dlyap(S22, Q22))
+    else
+        zeros(T, 0, 0)
+    end
+    P_star = d < n ? Matrix{T}(U2 * P22 * U2') : zeros(T, n, n)
+    _symmetrize!(P_star)
+    return (d=d, P_inf=P_inf, P_star=P_star, U1=U1, U2=U2,
+            S11=S11, S12=S12, S22=S22, P22=P22)
+end
+
+function _kalman_init_diffuse(Tt::AbstractMatrix{T}, RQR::AbstractMatrix{T},
+                              n_state::Integer; a0=nothing,
+                              stationary_tol::Real=1e-6) where {T<:Real}
+    a_init = a0 === nothing ? zeros(T, n_state) : Vector{T}(a0)
+    d, P_inf, P_star = _diffuse_partition(Tt, RQR; tol=stationary_tol)
+    return a_init, P_star, P_inf, d
+end
+
+# Generic in-place lower Cholesky for small Dual matrices inside diffuse whitening
+function _diffuse_small_chol(H::Matrix{T}) where {T<:Real}
+    k = size(H, 1)
+    L = zeros(T, k, k)
+    V = _kalman_valtype(T)
+    @inbounds for j in 1:k
+        s = H[j, j]
+        for p in 1:(j - 1)
+            s -= L[j, p] * L[j, p]
+        end
+        sv = _kalman_val(s)
+        (sv > zero(V) && isfinite(sv)) || return L, false
+        Ljj = sqrt(s)
+        L[j, j] = Ljj
+        inv_Ljj = one(T) / Ljj
+        for i in (j + 1):k
+            s2 = H[i, j]
+            for p in 1:(j - 1)
+                s2 -= L[i, p] * L[j, p]
+            end
+            L[i, j] = s2 * inv_Ljj
+        end
+    end
+    return L, true
+end
+
+"""
+    _kalman_exact_diffuse_prefix!(store, y, Z, Tt, RQR, Hobs, d, b,
+                                  a0, P_star0, P_inf0;
+                                  predict_first=true, G=nothing, kappa=1e6)
+        -> (ll::T, x_out::Vector{T}, P_out::Matrix{T}, t_next::Int)
+
+Exact Koopman–Durbin (2003) / Durbin–Koopman (2012, Ch. 5) sequential diffuse
+Kalman filter prefix. Advances `(a, P_*, P_∞)` period-by-period until `P_∞ ≈ 0`
+(or `t > T_obs`), accumulating the exact `κ`-invariant diffuse log-likelihood
+`lim_{κ→∞} [log L(κ) + (d_obs/2) log κ]` without any finite-`κ` approximation
+error or per-iteration warnings (A17). Supports missing `NaN` entries, diagonal
+and non-diagonal `Hobs`, optional correlated state-measurement noise `G`,
+optional `KalmanFilterStore` recording, and `ForwardDiff.Dual` arithmetic.
+"""
+function _kalman_exact_diffuse_prefix!(store, y::AbstractMatrix,
+                                       Zm::Matrix{T}, Tm::Matrix{T},
+                                       RQRm::Matrix{T}, Hm::Matrix{T},
+                                       d_vec, b_vec,
+                                       a0::Vector{T}, P_star0::Matrix{T},
+                                       P_inf0::Matrix{T};
+                                       predict_first::Bool=true,
+                                       G::Union{Nothing,Matrix{T}}=nothing,
+                                       kappa::Real=1e6) where {T<:Real}
+    n_obs, T_obs = size(y)
+    n_state = length(a0)
+    V = _kalman_valtype(T)
+    log2pi = T(log(2 * pi))
+    half_T = T(0.5)
+    tol_inf = V(1e-10)
+
+    x = copy(a0)
+    P_star = copy(P_star0)
+    P_inf = copy(P_inf0)
+    _symmetrize!(P_star)
+    _symmetrize!(P_inf)
+
+    # For correlated G, follow _kalman_filter_impl! convention: carry (x_pred, P_pred) across steps
+    x_pred_corr = Vector{T}(undef, n_state)
+    Ps_pred_corr = Matrix{T}(undef, n_state, n_state)
+    Pi_pred_corr = Matrix{T}(undef, n_state, n_state)
+    if G !== nothing
+        if predict_first
+            x_pred_corr = Tm * x
+            if b_vec !== nothing
+                x_pred_corr .+= b_vec
+            end
+            Pi_pred_corr = Tm * P_inf * Tm'
+            Ps_pred_corr = Tm * P_star * Tm' .+ RQRm
+            _symmetrize!(Pi_pred_corr)
+            _symmetrize!(Ps_pred_corr)
+        else
+            copyto!(x_pred_corr, x)
+            copyto!(Ps_pred_corr, P_star)
+            copyto!(Pi_pred_corr, P_inf)
+        end
+    end
+
+    ll = zero(T)
+    t_next = 1
+    keep_innov = store !== nothing && store.v !== nothing
+
+    for t in 1:T_obs
+        Pi_check = G === nothing ? P_inf : Pi_pred_corr
+        max_inf = maximum(abs, _kalman_val.(Pi_check); init=zero(V))
+        if max_inf <= tol_inf
+            break
+        end
+        t_next = t + 1
+
+        local x_pred::Vector{T}, Pi_pred::Matrix{T}, Ps_pred::Matrix{T}
+        if G === nothing
+            if t == 1 && !predict_first
+                x_pred = copy(x)
+                Pi_pred = copy(P_inf)
+                Ps_pred = copy(P_star)
+            else
+                x_pred = Tm * x
+                if b_vec !== nothing
+                    x_pred .+= b_vec
+                end
+                Pi_pred = Tm * P_inf * Tm'
+                Ps_pred = Tm * P_star * Tm' .+ RQRm
+            end
+            _symmetrize!(Pi_pred)
+            _symmetrize!(Ps_pred)
+        else
+            x_pred = copy(x_pred_corr)
+            Pi_pred = copy(Pi_pred_corr)
+            Ps_pred = copy(Ps_pred_corr)
+        end
+
+        obs_idx = Int[]
+        @inbounds for i in 1:n_obs
+            !isnan(_kalman_val(y[i, t])) && push!(obs_idx, i)
+        end
+        k = length(obs_idx)
+
+        a = copy(x_pred)
+        Pi = copy(Pi_pred)
+        Ps = copy(Ps_pred)
+
+        # Correlated-noise accumulators for t -> t+1 prediction
+        x_eta_shift = G === nothing ? Vector{T}(undef, 0) : zeros(T, n_state)
+        RQR_rem = G === nothing ? Matrix{T}(undef, 0, 0) : copy(RQRm)
+        C_cov = G === nothing ? Matrix{T}(undef, 0, 0) : zeros(T, n_state, n_state)
+
+        if k > 0
+            Z_t = Zm[obs_idx, :]
+            y_t = T[T(y[i, t]) - (d_vec === nothing ? zero(T) : d_vec[i]) for i in obs_idx]
+            H_t = Hm[obs_idx, obs_idx]
+            G_t = G === nothing ? nothing : G[:, obs_idx]
+
+            local Z_tilde::Matrix{T}, y_tilde::Vector{T}, h_tilde::Vector{T}
+            local G_tilde::Union{Nothing,Matrix{T}}
+            if _is_diag_matrix(H_t)
+                Z_tilde = Z_t
+                y_tilde = y_t
+                h_tilde = T[H_t[i, i] for i in 1:k]
+                G_tilde = G_t
+            elseif T <: AbstractFloat
+                H_sym = Matrix{T}(half_T .* (H_t .+ H_t'))
+                E_h = eigen(Symmetric(H_sym))
+                U_H = Matrix{T}(E_h.vectors)
+                Z_tilde = U_H' * Z_t
+                y_tilde = U_H' * y_t
+                h_tilde = T[max(ev, zero(T)) for ev in E_h.values]
+                G_tilde = G_t === nothing ? nothing : G_t * U_H
+            else
+                H_sym = Matrix{T}(half_T .* (H_t .+ H_t'))
+                L_H, ok_h = _diffuse_small_chol(H_sym)
+                if ok_h
+                    Z_tilde = LowerTriangular(L_H) \ Z_t
+                    y_tilde = LowerTriangular(L_H) \ y_t
+                    h_tilde = ones(T, k)
+                    G_tilde = G_t === nothing ? nothing : Matrix{T}((LowerTriangular(L_H) \ G_t')')
+                    for i in 1:k
+                        ll -= log(L_H[i, i])
+                    end
+                else
+                    H_val = Matrix{V}(_kalman_val.(H_sym))
+                    E_h = eigen(Symmetric(H_val))
+                    U_H = Matrix{T}(E_h.vectors)
+                    Z_tilde = U_H' * Z_t
+                    y_tilde = U_H' * y_t
+                    H_rot = U_H' * H_sym * U_H
+                    h_tilde = T[H_rot[i, i] for i in 1:k]
+                    G_tilde = G_t === nothing ? nothing : G_t * U_H
+                end
+            end
+
+            pi_scale_period = maximum(abs, _kalman_val.(Pi); init=zero(V))
+            for i in 1:k
+                z_i = Vector{T}(@view Z_tilde[i, :])
+                h_i = h_tilde[i]
+                v_i = y_tilde[i] - dot(z_i, a)
+                M_inf = Pi * z_i
+                F_inf = dot(z_i, M_inf)
+                M_star = Ps * z_i
+                F_star = dot(z_i, M_star) + h_i
+                z_norm2 = dot(_kalman_val.(z_i), _kalman_val.(z_i))
+                tol_F = max(V(1e-12) * max(pi_scale_period, one(V)) * max(z_norm2, one(V)), V(1e-14))
+
+                if _kalman_val(F_inf) > tol_F
+                    K0 = M_inf ./ F_inf
+                    if G_tilde !== nothing
+                        c_i = C_cov * z_i .+ Vector{T}(@view G_tilde[:, i])
+                        C_cov = C_cov .- c_i * K0'
+                    end
+                    a = a .+ K0 .* v_i
+                    Pi = Pi .- K0 * M_inf'
+                    _symmetrize!(Pi)
+                    Ps = Ps .- K0 * M_star' .- M_star * K0' .+ F_star .* (K0 * K0')
+                    _symmetrize!(Ps)
+                    ll += -half_T * (log2pi + log(F_inf))
+                else
+                    if _kalman_val(F_star) <= zero(V)
+                        F_star = max(F_star, T(1e-8))
+                    end
+                    K_r = M_star ./ F_star
+                    if G_tilde !== nothing
+                        c_i = C_cov * z_i .+ Vector{T}(@view G_tilde[:, i])
+                        L_i = c_i ./ F_star
+                        x_eta_shift = x_eta_shift .+ L_i .* v_i
+                        RQR_rem = RQR_rem .- L_i * c_i'
+                        _symmetrize!(RQR_rem)
+                        C_cov = C_cov .- c_i * K_r'
+                    end
+                    a = a .+ K_r .* v_i
+                    A_j = Ps .- K_r * M_star'
+                    w_j = A_j * z_i
+                    Ps = A_j .- half_T .* (w_j * K_r' .+ K_r * w_j') .+ h_i .* (K_r * K_r')
+                    _symmetrize!(Ps)
+                    ll += -half_T * (log2pi + log(F_star) + (v_i * v_i) / F_star)
+                end
+            end
+
+            # Zero numerical noise in P_inf once diffuse subspace has collapsed
+            rem_inf = maximum(abs, _kalman_val.(Pi); init=zero(V))
+            if rem_inf <= V(1e-10) * max(pi_scale_period, one(V)) && rem_inf <= V(1e-8)
+                fill!(Pi, zero(T))
+            end
+        end
+
+        if store !== nothing
+            @inbounds store.a_pred[:, t] = _kalman_val.(x_pred)
+            @inbounds store.P_pred[:, :, t] = _kalman_val.(Ps_pred .+ T(kappa) .* Pi_pred)
+            @inbounds store.a_filt[:, t] = _kalman_val.(a)
+            @inbounds store.P_filt[:, :, t] = _kalman_val.(Ps .+ T(kappa) .* Pi)
+            if keep_innov
+                store.v[t] = zeros(V, k)
+                store.F[t] = zeros(V, k, k)
+                store.K[t] = zeros(V, n_state, k)
+            end
+        end
+
+        if G === nothing
+            x = a
+            P_inf = Pi
+            P_star = Ps
+        else
+            x = a
+            P_inf = Pi
+            P_star = Ps
+            if t < T_obs
+                x_pred_corr = Tm * a .+ x_eta_shift
+                if b_vec !== nothing
+                    x_pred_corr .+= b_vec
+                end
+                Pi_pred_corr = Tm * Pi * Tm'
+                Ps_pred_corr = Tm * Ps * Tm' .+ RQR_rem .+ Tm * C_cov' .+ C_cov * Tm'
+                _symmetrize!(Pi_pred_corr)
+                _symmetrize!(Ps_pred_corr)
+            end
+        end
+    end
+
+    if G === nothing
+        return ll, x, P_star, t_next
+    else
+        return ll, x_pred_corr, Ps_pred_corr, t_next
+    end
 end
 
 """
@@ -282,12 +693,64 @@ function _kalman_filter!(store, y::AbstractMatrix{<:Real}, Z::AbstractMatrix{<:R
                          d=nothing, b=nothing, a0::AbstractVector{<:Real}, P0::AbstractMatrix{<:Real},
                          scalar::Bool=(size(y, 1) == 1),
                          predict_first::Bool=true,
-                         G::Union{Nothing,AbstractMatrix}=nothing)
+                         G::Union{Nothing,AbstractMatrix}=nothing,
+                         P_inf::Union{Nothing,AbstractMatrix{<:Real}}=nothing,
+                         init_mode::Union{Nothing,Symbol}=nothing,
+                         kappa::Real=1e6,
+                         diffuse_kappa::Union{Nothing,Real}=nothing)
     T = float(promote_type(eltype(y), eltype(Z), eltype(Tt), eltype(RQR), eltype(Hobs),
                            eltype(a0), eltype(P0),
                            d === nothing ? Bool : eltype(d),
                            b === nothing ? Bool : eltype(b),
-                           G === nothing ? Bool : eltype(G)))
+                           G === nothing ? Bool : eltype(G),
+                           P_inf === nothing ? Bool : eltype(P_inf)))
+    if P_inf !== nothing || init_mode === :diffuse || diffuse_kappa !== nothing
+        n_obs, T_obs = size(y)
+        n_obs == 0 && return zero(T)
+        n_state = length(a0)
+        Zm = Matrix{T}(Z)
+        Tm = Matrix{T}(Tt)
+        RQRm = Matrix{T}(RQR)
+        Hm = Matrix{T}(Hobs)
+        d_vec = d === nothing ? nothing : Vector{T}(d)
+        b_vec = b === nothing ? nothing : Vector{T}(b)
+        Gm = G === nothing ? nothing : Matrix{T}(G)
+        local P_star0::Matrix{T}, P_inf0::Matrix{T}
+        if P_inf !== nothing
+            P_star0 = Matrix{T}(P0)
+            P_inf0 = Matrix{T}(P_inf)
+        else
+            _, P_inf0, P_star0 = _diffuse_partition(Tm, RQRm; tol=1e-6)
+        end
+        k_eff = diffuse_kappa === nothing ? kappa : diffuse_kappa
+        ll_d, x_after, P_after, t_next = _kalman_exact_diffuse_prefix!(
+            store, y, Zm, Tm, RQRm, Hm, d_vec, b_vec,
+            Vector{T}(a0), P_star0, P_inf0;
+            predict_first=predict_first, G=Gm, kappa=k_eff)
+        t_next > T_obs && return ll_d
+        rem_len = T_obs - t_next + 1
+        V = _kalman_valtype(T)
+        keep_innov = store !== nothing && store.v !== nothing
+        sub_store = store === nothing ? nothing : KalmanFilterStore{V}(n_state, rem_len; innovations=keep_innov)
+        predict_rem = (G === nothing) ? (t_next > 1 || predict_first) : false
+        ll_rem = _kalman_filter_impl!(sub_store, @view(y[:, t_next:T_obs]), Z, Tt, RQR, Hobs,
+                                      d, b, x_after, P_after, scalar, predict_rem, G, T)
+        if store !== nothing
+            @inbounds for j in 1:rem_len
+                tt = t_next + j - 1
+                store.a_pred[:, tt] = sub_store.a_pred[:, j]
+                store.P_pred[:, :, tt] = sub_store.P_pred[:, :, j]
+                store.a_filt[:, tt] = sub_store.a_filt[:, j]
+                store.P_filt[:, :, tt] = sub_store.P_filt[:, :, j]
+                if keep_innov
+                    store.v[tt] = sub_store.v[j]
+                    store.F[tt] = sub_store.F[j]
+                    store.K[tt] = sub_store.K[j]
+                end
+            end
+        end
+        return ll_d + ll_rem
+    end
     return _kalman_filter_impl!(store, y, Z, Tt, RQR, Hobs, d, b, a0, P0,
                                 scalar, predict_first, G, T)
 end

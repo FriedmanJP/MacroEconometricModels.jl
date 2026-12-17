@@ -233,9 +233,9 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=200, tol=5e-4)
         @test ha_sol isa HADSGESolution{Float64}
         @test all(isfinite, ha_sol.linear_solution.G1)
 
-        # No candidate solves (unsupported method ⇒ no HADSGESolution) ⇒ loud error, never a
-        # silent original-spec substitution.
-        @test_throws ConvergenceError MacroEconometricModels._build_ha_result_solution(
+        # Invalid solver method propagates ArgumentError directly rather than being
+        # swallowed by a bare catch and rewrapped into ConvergenceError (H6).
+        @test_throws ArgumentError MacroEconometricModels._build_ha_result_solution(
             spec, [:alpha], reshape([0.36], 1, 1), [0.0], [:K], nothing,
             :badmethod, NamedTuple())
     end

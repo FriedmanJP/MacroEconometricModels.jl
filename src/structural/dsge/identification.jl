@@ -108,7 +108,8 @@ function _identification_moments(spec::_CompiledSpec{T}, param_names::Vector{Sym
             append!(m, vec(Sh))
         end
         return m
-    catch
+    catch e
+        (_benign_solve_error(e) || e isa DomainError || e isa SpecificationError) || rethrow(e)
         return nothing
     end
 end
@@ -182,7 +183,8 @@ function identification_diagnostics(spec::_CompiledSpec{T}, param_names::Vector{
     end
     J = try
         ForwardDiff.jacobian(moment_map, theta_v)
-    catch
+    catch e
+        (e isa MethodError || e isa DomainError || _benign_solve_error(e)) || rethrow(e)
         step = T(1e-6) * max(one(T), maximum(abs, theta_v))
         numerical_gradient(moment_map, theta_v; step=step)
     end

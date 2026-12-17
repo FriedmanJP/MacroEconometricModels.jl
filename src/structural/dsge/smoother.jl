@@ -128,7 +128,8 @@ function smoother(sol::DSGESolution{T}, data::AbstractMatrix,
     return _dsge_smoother_core(ss, data_levels)
 end
 
-function _dsge_smoother_core(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T<:AbstractFloat}
+function _dsge_smoother_core(ss::DSGEStateSpace{T}, data::Matrix{T};
+                             kappa::Real=1e6) where {T<:AbstractFloat}
     n_obs, T_obs = size(data)
     n_states = size(ss.G1, 1)
     n_shocks = size(ss.impact, 2)
@@ -139,10 +140,11 @@ function _dsge_smoother_core(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T<:A
     x = zeros(T, n_states)  # initial state mean (deviation from SS = 0)
 
     # Stationary covariance via Lyapunov equation; eigenvalue-partitioned diffuse
-    # initialization for unit roots (never a silent P0=10I; non-stability errors propagate).
+    # initialization for unit roots (exact κ-invariant diffuse log-likelihood; A17).
     RQR = ss.impact * ss.Q * ss.impact'
-    P = if maximum(abs, eigvals(ss.G1)) >= one(T) - T(1e-6)
-        _diffuse_initial_covariance(ss.G1, RQR)
+    is_diffuse = n_states > 0 && maximum(abs, eigvals(ss.G1)) >= one(T) - T(1e-6)
+    P = if is_diffuse
+        _diffuse_initial_covariance(ss.G1, RQR; kappa=T(kappa), warn=false)
     else
         _dlyap(ss.G1, RQR)
     end
@@ -465,11 +467,14 @@ function _dsge_smoother_core(ss::DSGEStateSpace{T}, data::Matrix{T}) where {T<:A
         end
     end
 
+    ll_out = is_diffuse ?
+        _kalman_loglikelihood(ss, data; is_stationary=false, kappa=kappa) : ll
+
     return KalmanSmootherResult{T}(
         x_smooth, P_smooth, smoothed_shocks,
         x_filt_store, P_filt_store,
         x_pred_store, P_pred_store,
-        ll
+        ll_out
     )
 end
 
@@ -691,6 +696,10 @@ function _dsge_particle_smoother_core(nss::NonlinearStateSpace{T}, data::Matrix{
                                       rng::AbstractRNG=Random.default_rng(),
                                       seed::Union{Integer,Nothing}=nothing,
                                       threaded::Bool=true) where {T<:AbstractFloat}
+    n_particles >= 1 || throw(ArgumentError(
+        "particle_smoother: n_particles must be >= 1, got $n_particles."))
+    n_back >= 1 || throw(ArgumentError(
+        "particle_smoother: n_back must be >= 1, got $n_back."))
     N = n_particles
     N_back = n_back
     rng = _resolve_repro_rng(rng, seed)
@@ -748,12 +757,34 @@ function _dsge_particle_smoother_core(nss::NonlinearStateSpace{T}, data::Matrix{
     log_lik = zero(T)
     log_N = log(T(N))
 
+    # Genuine 1-step-ahead predictive moments E[x_t | y_{1:t-1}] & Cov(x_t | y_{1:t-1}) (H4)
+    predicted_states = zeros(T, n_endog, T_obs)
+    predicted_cov = zeros(T, n_endog, n_endog, T_obs)
+    pred_diff = zeros(T, n_endog)
+
     @inbounds for t in 1:T_obs
         # Draw shocks
         randn!(rng, ws.shocks)
 
-        # Propagate through pruned nonlinear transition
+        # Propagate through pruned nonlinear transition (x_{t|t-1}^{(k)})
         _pf_transition_pruned!(ws, nss)
+
+        # Record genuine 1-step-ahead predictive mean & covariance using pre-update weights w_{t-1}
+        for k in 1:N
+            wk = ws.weights[k]
+            for s in 1:n_endog
+                predicted_states[s, t] += wk * ws.particles[s, k]
+            end
+        end
+        for k in 1:N
+            wk = ws.weights[k]
+            for s in 1:n_endog
+                pred_diff[s] = ws.particles[s, k] - predicted_states[s, t]
+            end
+            for j in 1:n_endog, i in 1:n_endog
+                predicted_cov[i, j, t] += wk * pred_diff[i] * pred_diff[j]
+            end
+        end
 
         # Compute log weights into scratch buffer so carried non-uniform weights are preserved (#128 / #949)
         y_t = @view data[:, t]
@@ -1003,21 +1034,21 @@ function _dsge_particle_smoother_core(nss::NonlinearStateSpace{T}, data::Matrix{
     # Compute covariances from particle approximation
     # =====================================================================
     smoothed_cov = zeros(T, n_endog, n_endog, T_obs)
-    for t in 1:T_obs
-        for b in 1:N_back
-            diff = back_states[:, b, t] - smoothed_states[:, t]
-            for j in 1:n_endog, i in 1:n_endog
-                smoothed_cov[i, j, t] += diff[i] * diff[j]
+    if N_back > 1
+        for t in 1:T_obs
+            for b in 1:N_back
+                diff = back_states[:, b, t] - smoothed_states[:, t]
+                for j in 1:n_endog, i in 1:n_endog
+                    smoothed_cov[i, j, t] += diff[i] * diff[j]
+                end
             end
+            smoothed_cov[:, :, t] ./= (N_back - 1)
         end
-        smoothed_cov[:, :, t] ./= (N_back - 1)
     end
 
-    # Use weighted forward filter means as filtered/predicted quantities
+    # Use weighted forward filter means as filtered quantities (predicted already computed pre-update)
     filtered_states = zeros(T, n_endog, T_obs)
     filtered_cov = zeros(T, n_endog, n_endog, T_obs)
-    predicted_states = zeros(T, n_endog, T_obs)
-    predicted_cov = zeros(T, n_endog, n_endog, T_obs)
 
     for t in 1:T_obs
         for k in 1:N
@@ -1037,10 +1068,6 @@ function _dsge_particle_smoother_core(nss::NonlinearStateSpace{T}, data::Matrix{
             end
         end
     end
-
-    # Predicted = filtered from previous step propagated (approximate: use filtered)
-    copyto!(predicted_states, filtered_states)
-    copyto!(predicted_cov, filtered_cov)
 
     return KalmanSmootherResult{T}(
         smoothed_states, smoothed_cov, smoothed_shocks,

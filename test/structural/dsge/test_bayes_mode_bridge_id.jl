@@ -188,10 +188,8 @@ end
         estimate_mode(spec, data, [0.5]; priors=priors, observables=[:y])
     end
     @test isnan(pm.laplace_log_ml)
-    # Diagonal fallback proposal is still usable
-    # T159: kept — the > 0 pin below guards the fallback.
-    @test isfinite(pm.inv_hessian[1, 1])
-    @test pm.inv_hessian[1, 1] > 0
+    # Non-positive / flat curvature diagonal variance is NaN (never fabricated 1.0; A16)
+    @test isnan(pm.inv_hessian[1, 1])
     end
 end
 

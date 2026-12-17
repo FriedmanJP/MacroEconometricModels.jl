@@ -144,7 +144,9 @@ function _ha_solve(spec::_CompiledSpec{T}; method::Symbol=:ssj,
         ks_manifest = capture_manifest(; seed=Int(seed), settings=Dict{String,Any}(
             "method" => "krusell_smith", "T_sim" => Int(T_sim), "T_burn" => Int(T_burn),
             "max_outer" => Int(max_outer), "rho_z" => Float64(rho_z),
-            "sigma_z" => Float64(sigma_z), "z_channel" => String(z_channel)))
+            "sigma_z" => Float64(sigma_z), "z_channel" => String(z_channel),
+            "rho_e" => Float64(rho_e), "sigma_e" => Float64(sigma_e),
+            "n_z" => Int(n_z), "n_K" => Int(n_K)))
         return KrusellSmithSolution{T}(ss, raw.plm_coefficients, raw.r_squared,
                                         spec, raw.converged, raw.iterations;
                                         manifest=ks_manifest)

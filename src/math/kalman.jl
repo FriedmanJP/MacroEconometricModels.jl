@@ -45,13 +45,9 @@ function _solve_discrete_lyapunov(T_mat::AbstractMatrix{T}, Q::AbstractMatrix{T}
     Qm = Matrix{T}(Q)
     rho = maximum(abs, eigvals(Tm))
     if rho >= one(T)
-        @warn "Discrete Lyapunov: transition matrix not stable (spectral radius $(rho) ≥ 1); P = T·P·T'+Q has no finite stationary solution. Consider diffuse initialization."
-        P = Matrix{T}(I, n, n)
-        for _ in 1:min(max_iter, 10)
-            P = Tm * P * Tm' + Qm
-            P = T(0.5) * (P + P')
-        end
-        return Hermitian(P)
+        throw(ArgumentError(
+            "Discrete Lyapunov: transition matrix is not stable (spectral radius $(rho) ≥ 1); " *
+            "P = T·P·T' + Q has no finite stationary solution — use diffuse initialization."))
     end
     P = Matrix{T}(_dlyap(Tm, Qm; tol=tol, warn_label="_solve_discrete_lyapunov"))
     P = T(0.5) * (P + P')

@@ -405,7 +405,12 @@ const M = MacroEconometricModels
         @test res_gmm isa DSGEEstimation{Float64}
         @test all(isfinite, res_gmm.theta)
 
-        res_irf = estimate(prob_ar, IRFMatching(; horizon=4, max_iter=60))
+        @test_throws ArgumentError estimate(prob_ar, IRFMatching(; horizon=4, max_iter=60))
+        sol_ar0 = solve(ar_e, Perturbation(; order=1))
+        irf_ar_tgt = irf(sol_ar0, 4)
+        prob_ar_irf = EstimationProblem(ar_e, obs_ar, reshape(ys, :, 1);
+                                        priors=pr_ar, moments=irf_ar_tgt)
+        res_irf = estimate(prob_ar_irf, IRFMatching(; horizon=4, max_iter=60))
         @test res_irf isa DSGEEstimation{Float64}
 
         res_smm = estimate(prob_ar, SMM(; n_sim=3, T_sim=60, n_lags=1, max_iter=40); rng=Random.Xoshiro(45))

@@ -922,11 +922,12 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
             acc_g = mean(ca)
         end
 
-        theta_mean_g = vec(mean(draws_g; dims=1))
+        post_draws_g, post_lp_g = _post_burnin_slice(draws_g, lp_g, n_chains, burnin, keep_burnin)
+        theta_mean_g = vec(mean(post_draws_g; dims=1))
         sol_g, ss_g, solved_at_g = _build_solution_mean_or_hpd(
-            spec, param_names, theta_mean_g, draws_g, lp_g,
+            spec, param_names, theta_mean_g, post_draws_g, post_lp_g,
             observables, measurement_error, eff_slv, eff_kw)
-        log_ml_g = _geweke_mhm(draws_g, lp_g)
+        log_ml_g = _geweke_mhm(post_draws_g, post_lp_g)
         res_obj = BayesianDSGE{T}(
             draws_g, lp_g, param_names, prior,
             log_ml_g, method, acc_g,
@@ -935,7 +936,7 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
             lik_failures[], lik_evals[], solved_at_g,
             data_mat, observables, measurement_error, eff_slv, eff_kw,
             prefilter_spec, trends_record; n_chains=n_chains, manifest=manifest)
-        _check_mcmc_health(draws_g, "estimate_dsge_bayes"; n_chains=n_chains)
+        _check_mcmc_health(post_draws_g, "estimate_dsge_bayes"; n_chains=n_chains)
         return res_obj
 
     else  # :rwmh
@@ -955,7 +956,16 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                                solver=solver, solver_kwargs=solver_kwargs,
                                trends=trends)
             c2 = T(2.38)^2 / T(length(param_names))
-            init_proposal_cov = c2 .* pm.inv_hessian
+            inv_H_prop = copy(pm.inv_hessian)
+            if !all(isfinite, inv_H_prop)
+                d_pm = length(param_names)
+                inv_H_prop = zeros(T, d_pm, d_pm)
+                for i in 1:d_pm
+                    v_i = pm.inv_hessian[i, i]
+                    inv_H_prop[i, i] = (isfinite(v_i) && v_i > zero(T)) ? v_i : T(0.05)^2
+                end
+            end
+            init_proposal_cov = c2 .* inv_H_prop
             theta_init = pm.mode
             if transform
                 # The walk runs in y-space: map the θ-space covariance through
@@ -982,14 +992,16 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                 draws = draws[keep+1:end, :]
                 log_posterior = log_posterior[keep+1:end]
             end
+            post_draws_1, post_lp_1 = _post_burnin_slice(draws, log_posterior, 1, burnin, keep_burnin)
             res_obj = _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
                                            prior, param_names, spec,
                                            observables, measurement_error,
                                            eff_slv_rwmh, eff_kw_rwmh,
                                            _mh_diag.n_failed, _mh_diag.n_evals, data_mat,
                                            prefilter_spec, trends_record;
-                                           n_chains=1, manifest=manifest)
-            _check_mcmc_health(draws, "estimate_dsge_bayes"; n_chains=1)
+                                           n_chains=1, manifest=manifest,
+                                           post_draws=post_draws_1, post_log_posterior=post_lp_1)
+            _check_mcmc_health(post_draws_1, "estimate_dsge_bayes"; n_chains=1)
             return res_obj
         else
             # Multi-chain parallel RWMH with deterministic per-chain seeding (#948)
@@ -1045,17 +1057,164 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
             draws = reduce(vcat, chain_draws)
             log_posterior = reduce(vcat, chain_lps)
             acceptance_rate = mean(chain_accs)
+            post_draws_mc, post_lp_mc = _post_burnin_slice(draws, log_posterior, n_chains, burnin, keep_burnin)
             res_obj = _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
                                            prior, param_names, spec,
                                            observables, measurement_error,
                                            eff_slv_rwmh, eff_kw_rwmh,
                                            sum(chain_fails), sum(chain_evals), data_mat,
                                            prefilter_spec, trends_record;
-                                           n_chains=n_chains, manifest=manifest)
-            _check_mcmc_health(draws, "estimate_dsge_bayes"; n_chains=n_chains)
+                                           n_chains=n_chains, manifest=manifest,
+                                           post_draws=post_draws_mc, post_log_posterior=post_lp_mc)
+            _check_mcmc_health(post_draws_mc, "estimate_dsge_bayes"; n_chains=n_chains)
             return res_obj
         end
     end
+end
+
+# =============================================================================
+# Post-burn-in slicing & bound-clamped numerical Hessian helpers (A16, A17)
+# =============================================================================
+
+function _post_burnin_slice(draws::Matrix{T}, log_post::Vector{T},
+                            n_chains::Int, burnin::Int, keep_burnin::Bool) where {T<:AbstractFloat}
+    if !keep_burnin || burnin <= 0
+        return draws, log_post
+    end
+    n_tot = size(draws, 1)
+    nc = max(n_chains, 1)
+    per_chain = div(n_tot, nc)
+    if per_chain * nc != n_tot || burnin >= per_chain
+        return draws, log_post
+    end
+    keep_idx = Int[]
+    sizehint!(keep_idx, nc * (per_chain - burnin))
+    for c in 1:nc
+        base = (c - 1) * per_chain
+        for r in (burnin + 1):per_chain
+            push!(keep_idx, base + r)
+        end
+    end
+    return draws[keep_idx, :], log_post[keep_idx]
+end
+
+"""
+    _bounded_numerical_hessian(f, x, lb, ub; eps_step=1e-4, threaded=true) -> Matrix{T}
+
+Compute a finite-difference Hessian of `f` at `x` while clamping every step
+strictly inside `(lb, ub)`. Near a parameter boundary (e.g., small shock or
+measurement-error SD `σ ≈ 1e-4` with `lb = 0`), steps shrink to `<= 0.25` of
+the remaining clearance so points never cross into `-Inf` / `1e10` penalty walls;
+at an active boundary, an inward 3-point one-sided stencil is used (A16).
+"""
+function _bounded_numerical_hessian(f::Function, x::Vector{T},
+                                    lb::AbstractVector, ub::AbstractVector;
+                                    eps_step::Real=T(1e-4),
+                                    threaded::Bool=true) where {T<:AbstractFloat}
+    n = length(x)
+    H = zeros(T, n, n)
+    f0 = T(f(x))
+    h = Vector{T}(undef, n)
+    dir = zeros(Int, n) # 0 = centered, +1 = inward forward, -1 = inward backward
+    for i in 1:n
+        lo = T(lb[i])
+        hi = T(ub[i])
+        dist_lo = isfinite(lo) ? max(x[i] - lo, zero(T)) : T(Inf)
+        dist_hi = isfinite(hi) ? max(hi - x[i], zero(T)) : T(Inf)
+        h_base = T(eps_step) * max(abs(x[i]), one(T))
+        h_lim = min(dist_lo, dist_hi)
+        if !isfinite(h_lim)
+            h[i] = h_base
+            dir[i] = 0
+        elseif h_lim > T(1e-12)
+            h[i] = min(h_base, T(0.25) * h_lim)
+            dir[i] = 0
+        else
+            # Sitting on a bound: step strictly inward
+            dir[i] = dist_hi >= dist_lo ? 1 : -1
+            inward_lim = max(dist_lo, dist_hi)
+            h[i] = isfinite(inward_lim) ? min(h_base, T(0.25) * max(inward_lim, T(1e-10))) : h_base
+        end
+    end
+
+    # Diagonal elements (shrink step up to 3× if stepping across an interior indeterminacy wall)
+    diag_vals = Vector{T}(undef, n)
+    use_thr = threaded && _should_thread() && n >= 2
+    _eval_diag = i -> begin
+        hi_cur = h[i]
+        di_cur = dir[i]
+        val = T(NaN)
+        for _ in 1:4
+            if di_cur == 0
+                xp = copy(x); xp[i] += hi_cur
+                xm = copy(x); xm[i] -= hi_cur
+                fp = T(f(xp)); fm = T(f(xm))
+                if isfinite(fp) && isfinite(fm) && (abs(f0) >= T(1e7) || (abs(fp - f0) < T(1e8) && abs(fm - f0) < T(1e8)))
+                    val = (fp - T(2) * f0 + fm) / (hi_cur * hi_cur)
+                    break
+                end
+            else
+                x1 = copy(x); x1[i] += di_cur * hi_cur
+                x2 = copy(x); x2[i] += T(2) * di_cur * hi_cur
+                f1 = T(f(x1)); f2 = T(f(x2))
+                if isfinite(f1) && isfinite(f2) && (abs(f0) >= T(1e7) || (abs(f1 - f0) < T(1e8) && abs(f2 - f0) < T(1e8)))
+                    val = (f0 - T(2) * f1 + f2) / (hi_cur * hi_cur)
+                    break
+                end
+            end
+            hi_cur *= T(0.5)
+        end
+        h[i] = hi_cur
+        diag_vals[i] = val
+    end
+    if use_thr
+        _parallel_for(_eval_diag, n)
+    else
+        for i in 1:n
+            _eval_diag(i)
+        end
+    end
+    for i in 1:n
+        H[i, i] = diag_vals[i]
+    end
+
+    # Off-diagonal pairs
+    pairs = Tuple{Int,Int}[]
+    sizehint!(pairs, div(n * (n - 1), 2))
+    for i in 1:n, j in (i + 1):n
+        push!(pairs, (i, j))
+    end
+    off_vals = Vector{T}(undef, length(pairs))
+    _eval_off = k -> begin
+        i, j = pairs[k]
+        hi_v = h[i]; hj_v = h[j]
+        if dir[i] == 0 && dir[j] == 0
+            xpp = copy(x); xpp[i] += hi_v; xpp[j] += hj_v
+            xpm = copy(x); xpm[i] += hi_v; xpm[j] -= hj_v
+            xmp = copy(x); xmp[i] -= hi_v; xmp[j] += hj_v
+            xmm = copy(x); xmm[i] -= hi_v; xmm[j] -= hj_v
+            off_vals[k] = (T(f(xpp)) - T(f(xpm)) - T(f(xmp)) + T(f(xmm))) / (T(4) * hi_v * hj_v)
+        else
+            si = dir[i] == 0 ? 1 : dir[i]
+            sj = dir[j] == 0 ? 1 : dir[j]
+            xij = copy(x); xij[i] += si * hi_v; xij[j] += sj * hj_v
+            xi = copy(x); xi[i] += si * hi_v
+            xj = copy(x); xj[j] += sj * hj_v
+            off_vals[k] = (T(f(xij)) - T(f(xi)) - T(f(xj)) + f0) / (T(si * sj) * hi_v * hj_v)
+        end
+    end
+    if use_thr && !isempty(pairs)
+        _parallel_for(_eval_off, length(pairs))
+    else
+        for k in eachindex(pairs)
+            _eval_off(k)
+        end
+    end
+    for (k, (i, j)) in enumerate(pairs)
+        H[i, j] = off_vals[k]
+        H[j, i] = off_vals[k]
+    end
+    return H
 end
 
 # =============================================================================
@@ -1202,12 +1361,14 @@ function estimate_mode(spec::_CompiledSpec{T}, data::AbstractMatrix,
 
     # Hessian of the NEGATIVE log posterior at the mode, in the natural space.
     # ForwardDiff first (fast if the likelihood path is Dual-compatible), falling
-    # back to central finite differences (the QZ-based solvers are not).
+    # back to bound-clamped finite differences (the QZ-based solvers are not; A16).
     negpost = theta -> -logpost(Vector{T}(theta))
     H = try
         ForwardDiff.hessian(negpost, theta_star)
-    catch
-        _numerical_hessian(negpost, theta_star; eps_step=T(1e-4), threaded=true)
+    catch e
+        (e isa MethodError || e isa DomainError || _benign_solve_error(e)) || rethrow(e)
+        _bounded_numerical_hessian(negpost, theta_star, prior.lower, prior.upper;
+                                   eps_step=T(1e-4), threaded=true)
     end
     H = Matrix{T}((H + H') / 2)
 
@@ -1219,11 +1380,11 @@ function estimate_mode(spec::_CompiledSpec{T}, data::AbstractMatrix,
         laplace_log_ml = lpost_star + T(d) / 2 * log(T(2) * T(pi)) - logdet_safe(H) / 2
     else
         @warn "estimate_mode: Hessian at the mode is not finite positive definite; " *
-              "Laplace log-ML set to NaN and inv_hessian falls back to a diagonal matrix"
-        diag_fallback = ones(T, d)
+              "Laplace log-ML set to NaN and non-positive/unidentified diagonal variances set to NaN"
+        diag_fallback = fill(T(NaN), d)
         for i in 1:d
             hii = H[i, i]
-            if isfinite(hii) && hii > 0
+            if isfinite(hii) && hii > zero(T)
                 diag_fallback[i] = one(T) / hii
             end
         end
@@ -1259,7 +1420,8 @@ function Base.show(io::IO, pm::PosteriorMode{T}) where {T}
     _estimation_header(io, "DSGE Posterior Mode (Laplace)", left_pairs, right_pairs;
                        banner_warning=banner)
 
-    sds = [pm.inv_hessian[i, i] > 0 ? sqrt(pm.inv_hessian[i, i]) : T(NaN) for i in 1:d]
+    sds = [(isfinite(pm.inv_hessian[i, i]) && pm.inv_hessian[i, i] > zero(T)) ?
+           sqrt(pm.inv_hessian[i, i]) : T(NaN) for i in 1:d]
     mode_data = Matrix{Any}(undef, d, 3)
     for i in 1:d
         mode_data[i, 1] = string(pm.param_names[i])
@@ -1438,21 +1600,23 @@ function _mh_to_bayesian_dsge(draws::Matrix{T}, log_posterior::Vector{T},
                                 prefilter=nothing,
                                 trends=nothing;
                                 n_chains::Int=1,
-                                manifest=nothing) where {T<:AbstractFloat}
-    # Posterior mean from draws
-    theta_mean = vec(mean(draws; dims=1))
+                                manifest=nothing,
+                                post_draws::Matrix{T}=draws,
+                                post_log_posterior::Vector{T}=log_posterior) where {T<:AbstractFloat}
+    # Posterior mean from post-burn-in draws (excludes warmup when keep_burnin=true; A17)
+    theta_mean = vec(mean(post_draws; dims=1))
 
     sol, ss, solved_at = _build_solution_mean_or_hpd(spec, param_names, theta_mean,
-                                                      draws, log_posterior,
+                                                      post_draws, post_log_posterior,
                                                       observables, measurement_error,
                                                       solver, solver_kwargs)
 
-    # Log marginal likelihood via Geweke (1999) modified harmonic mean (E-04 / #130).
-    # `log_posterior` stores the per-draw kernel log L(θ) + log π(θ), on the same
+    # Log marginal likelihood via Geweke (1999) modified harmonic mean (E-04 / #130, A17).
+    # `post_log_posterior` stores post-burn-in kernel log L(θ) + log π(θ), on the same
     # additive scale as the SMC tempering-path estimator, so :mh and :smc marginal
     # likelihoods (and Bayes factors between them) are comparable. Returns NaN + @warn
     # when the post-burn-in chain is too short.
-    log_ml = _geweke_mhm(draws, log_posterior)
+    log_ml = _geweke_mhm(post_draws, post_log_posterior)
 
     BayesianDSGE{T}(
         draws, log_posterior, param_names, prior,
@@ -1509,12 +1673,15 @@ function _build_solution_at_theta(spec::_CompiledSpec{T}, param_names::Vector{Sy
 
     # Build observation equation and state space
     Z, d, H = _build_observation_equation(new_spec, observables, measurement_error)
+    d = _effective_obs_offset(d, new_spec, sol, observables)
 
     # Dispatch on solution type for state space construction
     if sol isa PerturbationSolution
         ss = _build_nonlinear_state_space(sol, Z, d, H)
     elseif sol isa ProjectionSolution
-        ss = _build_projection_state_space(sol, Z, zeros(T, length(observables)), H)
+        # ProjectionStateSpace particles already carry steady_state in levels; retain only extra intercept (A13)
+        d_proj = Vector{T}(d) .- Z * sol.steady_state
+        ss = _build_projection_state_space(sol, Z, d_proj, H)
     else
         ss = _build_state_space(sol, Z, d, H)
     end
@@ -2899,7 +3066,7 @@ function reproduce(result::BayesianDSGE)
     adapt_delta = adapt_delta_raw === nothing ? nothing : Float64(adapt_delta_raw)
     max_tree_depth = Int(get(s, "max_tree_depth", 10))
     mass_matrix = Symbol(get(s, "mass_matrix", "diagonal"))
-    fresh = if !(result.spec isa _CompiledSpec)
+    fresh = if haskey(result.solver_kwargs, :estimation_problem) || !(result.spec isa _CompiledSpec)
         _reproduce_estimation_result(result)
     elseif _spec_has_household(result.spec)
         estimate_dsge_bayes(result.spec, result.data, theta0;

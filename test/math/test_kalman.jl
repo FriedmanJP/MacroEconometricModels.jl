@@ -109,14 +109,16 @@ using Statistics
         @test tr(P_upd) < tr(P_pred)  # and uncertainty shrinks
     end
 
-    @testset "Lyapunov stability & convergence warns (T062 C-12)" begin
+    @testset "Lyapunov stability & nonstationary rejection (T062 C-12, A17)" begin
         # Analytic converged value: diagonal Lyapunov P = Q/(1−0.5²) = (1/0.75)·I.
         P = MacroEconometricModels._solve_discrete_lyapunov(
             0.5 * Matrix{Float64}(I, 2, 2), Matrix{Float64}(I, 2, 2))
         @test Matrix(P) ≈ (1 / 0.75) * Matrix{Float64}(I, 2, 2) atol = 1e-8
-        # Unstable transition (ρ=1.01 ≥ 1) ⇒ spectral-radius warning.
-        @test_logs (:warn,) match_mode = :any MacroEconometricModels._solve_discrete_lyapunov(
+        # Unstable (ρ=1.01) and unit-root (ρ=1.0) transitions reject cleanly without explosive iteration.
+        @test_throws ArgumentError MacroEconometricModels._solve_discrete_lyapunov(
             1.01 * Matrix{Float64}(I, 2, 2), Matrix{Float64}(I, 2, 2); max_iter=5)
+        @test_throws ArgumentError MacroEconometricModels._solve_discrete_lyapunov(
+            1.0 * Matrix{Float64}(I, 2, 2), Matrix{Float64}(I, 2, 2))
     end
 
     @testset "Joseph-form measurement update (T058)" begin
@@ -742,5 +744,27 @@ using Statistics
         mc_cov3 = cov(draws3; dims=2)
         @test maximum(abs, mc_mean3 - mu_post3) < 0.12
         @test maximum(abs, mc_cov3 - P_post3) < 0.15
+    end
+
+    @testset "Exact Koopman–Durbin diffuse log-likelihood κ-invariance (A17)" begin
+        MEM = MacroEconometricModels
+        rng = Xoshiro(9170)
+        Tt_d = [1.0 0.25; 0.0 0.65]
+        RQR_d = [0.4 0.05; 0.05 0.3]
+        Z_d = [1.2 0.4; -0.3 0.9]
+        H_d = [0.2 0.04; 0.04 0.15]
+        y_d = cumsum(0.5 .* randn(rng, 2, 40); dims=2)
+        ll_1e5 = @test_logs MEM._kalman_filter!(
+            nothing, y_d, Z_d, Tt_d, RQR_d, H_d;
+            a0=zeros(2), P0=zeros(2, 2), init_mode=:diffuse, kappa=1e5)
+        ll_1e7 = @test_logs MEM._kalman_filter!(
+            nothing, y_d, Z_d, Tt_d, RQR_d, H_d;
+            a0=zeros(2), P0=zeros(2, 2), init_mode=:diffuse, kappa=1e7)
+        @test isfinite(ll_1e5) && isfinite(ll_1e7)
+        @test abs(ll_1e5 - ll_1e7) < 1e-12
+        # Asymptotic oracle: lim_{κ→∞} (ll_finite(κ) + 0.5*d*log(κ))
+        a0_big, P0_big = MEM._kalman_init(:diffuse, Tt_d, RQR_d, 2; kappa=1e9)
+        ll_big = MEM._kalman_filter!(nothing, y_d, Z_d, Tt_d, RQR_d, H_d; a0=a0_big, P0=P0_big)
+        @test abs(ll_1e5 - (ll_big + 0.5 * log(1e9))) < 1e-5
     end
 end
