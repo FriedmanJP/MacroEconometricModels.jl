@@ -38,24 +38,30 @@ struct _Opt1DResult{T<:AbstractFloat}
     iterations::Int
 end
 
+_opt_lbfgs(m) = m === nothing ? Optim.LBFGS() : Optim.LBFGS(m=m)
+_opt_bfgs(_) = Optim.BFGS()
+_opt_nelder_mead(_) = Optim.NelderMead()
+_opt_lbfgsb(m) = m === nothing ? Optim.LBFGSB() : Optim.LBFGSB(m=m)
+_opt_fminbox_lbfgs(m) = Optim.Fminbox(m === nothing ? Optim.LBFGS() : Optim.LBFGS(m=m))
+_opt_fminbox_nm(_) = Optim.Fminbox(Optim.NelderMead())
+
+# Read-only compiler barrier: returns abstract Optim.AbstractOptimizer so callers do not
+# specialize a 6-way optimizer union per objective closure.
+const _OPTIMIZER_RESOLVERS = Dict{Symbol,Function}(
+    :lbfgs         => _opt_lbfgs,
+    :bfgs          => _opt_bfgs,
+    :nelder_mead   => _opt_nelder_mead,
+    :lbfgsb        => _opt_lbfgsb,
+    :fminbox_lbfgs => _opt_fminbox_lbfgs,
+    :fminbox_nm    => _opt_fminbox_nm,
+)
+
 """Resolve a Symbol or `Optim.AbstractOptimizer` into a concrete optimizer algorithm."""
-function _resolve_optimizer(method::Symbol; m::Union{Nothing,Int}=nothing)
-    if method === :lbfgs
-        return m === nothing ? Optim.LBFGS() : Optim.LBFGS(m=m)
-    elseif method === :bfgs
-        return Optim.BFGS()
-    elseif method === :nelder_mead
-        return Optim.NelderMead()
-    elseif method === :lbfgsb
-        return m === nothing ? Optim.LBFGSB() : Optim.LBFGSB(m=m)
-    elseif method === :fminbox_lbfgs
-        return Optim.Fminbox(m === nothing ? Optim.LBFGS() : Optim.LBFGS(m=m))
-    elseif method === :fminbox_nm
-        return Optim.Fminbox(Optim.NelderMead())
-    else
-        throw(ArgumentError(
-            "Unknown optimizer :$method. Valid options: :lbfgs, :bfgs, :nelder_mead, :lbfgsb, :fminbox_lbfgs, :fminbox_nm."))
-    end
+function _resolve_optimizer(method::Symbol; m::Union{Nothing,Int}=nothing)::Optim.AbstractOptimizer
+    fn = get(_OPTIMIZER_RESOLVERS, method, nothing)
+    fn === nothing && throw(ArgumentError(
+        "Unknown optimizer :$method. Valid options: :lbfgs, :bfgs, :nelder_mead, :lbfgsb, :fminbox_lbfgs, :fminbox_nm."))
+    return (fn(m))::Optim.AbstractOptimizer
 end
 _resolve_optimizer(alg::Optim.AbstractOptimizer; m::Union{Nothing,Int}=nothing) = alg
 
@@ -141,6 +147,110 @@ function _probe_forwarddiff(f::F, x0::Vector{T}) where {F,T<:AbstractFloat}
     return ok, dr, cfg
 end
 
+"""Concrete-algorithm function barriers for unconstrained optimization."""
+function _optimize_with_alg(alg::Optim.ZerothOrderOptimizer, f::F, x0_vec::Vector{T},
+        opts, grad!, fg!, ::Symbol) where {F,T<:AbstractFloat}
+    res = if fg! !== nothing
+        Optim.optimize(Optim.NLSolversBase.only_fg!(fg!), x0_vec, alg, opts)
+    elseif grad! !== nothing
+        Optim.optimize(f, grad!, x0_vec, alg, opts)
+    else
+        Optim.optimize(f, x0_vec, alg, opts)
+    end
+    return _OptResult{T}(
+        Vector{T}(Optim.minimizer(res)),
+        T(Optim.minimum(res)),
+        Bool(Optim.converged(res)),
+        Int(Optim.iterations(res)),
+    )
+end
+
+function _optimize_with_alg(alg::Optim.AbstractOptimizer, f::F, x0_vec::Vector{T},
+        opts, grad!, fg!, ad::Symbol) where {F,T<:AbstractFloat}
+    res = if fg! !== nothing
+        Optim.optimize(Optim.NLSolversBase.only_fg!(fg!), x0_vec, alg, opts)
+    elseif grad! !== nothing
+        Optim.optimize(f, grad!, x0_vec, alg, opts)
+    elseif _is_gradient_optimizer(alg) && ad === :forward
+        dr = ForwardDiff.DiffResults.GradientResult(copy(x0_vec))
+        cfg = ForwardDiff.GradientConfig(f, x0_vec)
+        ad_fg! = _make_diffresults_fg(f, x0_vec, dr, cfg)
+        Optim.optimize(Optim.NLSolversBase.only_fg!(ad_fg!), x0_vec, alg, opts)
+    elseif _is_gradient_optimizer(alg) && ad === :auto
+        ok, dr, cfg = _probe_forwarddiff(f, x0_vec)
+        if ok
+            ad_fg! = _make_diffresults_fg(f, x0_vec, dr, cfg)
+            Optim.optimize(Optim.NLSolversBase.only_fg!(ad_fg!), x0_vec, alg, opts)
+        else
+            Optim.optimize(f, x0_vec, alg, opts)
+        end
+    else
+        Optim.optimize(f, x0_vec, alg, opts)
+    end
+    return _OptResult{T}(
+        Vector{T}(Optim.minimizer(res)),
+        T(Optim.minimum(res)),
+        Bool(Optim.converged(res)),
+        Int(Optim.iterations(res)),
+    )
+end
+
+"""Concrete-algorithm function barriers for box-constrained optimization."""
+function _optimize_box_derivative_free(alg, f::F, lo_vec::Vector{T}, hi_vec::Vector{T},
+        x0_vec::Vector{T}, opts, grad!, fg!) where {F,T<:AbstractFloat}
+    res = if fg! !== nothing
+        Optim.optimize(Optim.NLSolversBase.only_fg!(fg!), lo_vec, hi_vec, x0_vec, alg, opts)
+    elseif grad! !== nothing
+        Optim.optimize(f, grad!, lo_vec, hi_vec, x0_vec, alg, opts)
+    else
+        Optim.optimize(f, lo_vec, hi_vec, x0_vec, alg, opts)
+    end
+    return _OptResult{T}(
+        Vector{T}(Optim.minimizer(res)),
+        T(Optim.minimum(res)),
+        Bool(Optim.converged(res)),
+        Int(Optim.iterations(res)),
+    )
+end
+
+_optimize_box_with_alg(alg::Optim.ZerothOrderOptimizer, f::F, lo_vec::Vector{T},
+        hi_vec::Vector{T}, x0_vec::Vector{T}, opts, grad!, fg!, ::Symbol) where {F,T<:AbstractFloat} =
+    _optimize_box_derivative_free(alg, f, lo_vec, hi_vec, x0_vec, opts, grad!, fg!)
+
+_optimize_box_with_alg(alg::Optim.Fminbox{<:Optim.ZerothOrderOptimizer}, f::F, lo_vec::Vector{T},
+        hi_vec::Vector{T}, x0_vec::Vector{T}, opts, grad!, fg!, ::Symbol) where {F,T<:AbstractFloat} =
+    _optimize_box_derivative_free(alg, f, lo_vec, hi_vec, x0_vec, opts, grad!, fg!)
+
+function _optimize_box_with_alg(alg::Optim.AbstractOptimizer, f::F, lo_vec::Vector{T},
+        hi_vec::Vector{T}, x0_vec::Vector{T}, opts, grad!, fg!, ad::Symbol) where {F,T<:AbstractFloat}
+    res = if fg! !== nothing
+        Optim.optimize(Optim.NLSolversBase.only_fg!(fg!), lo_vec, hi_vec, x0_vec, alg, opts)
+    elseif grad! !== nothing
+        Optim.optimize(f, grad!, lo_vec, hi_vec, x0_vec, alg, opts)
+    elseif _is_gradient_optimizer(alg) && ad === :forward
+        dr = ForwardDiff.DiffResults.GradientResult(copy(x0_vec))
+        cfg = ForwardDiff.GradientConfig(f, x0_vec)
+        ad_fg! = _make_diffresults_fg(f, x0_vec, dr, cfg)
+        Optim.optimize(Optim.NLSolversBase.only_fg!(ad_fg!), lo_vec, hi_vec, x0_vec, alg, opts)
+    elseif _is_gradient_optimizer(alg) && ad === :auto
+        ok, dr, cfg = _probe_forwarddiff(f, x0_vec)
+        if ok
+            ad_fg! = _make_diffresults_fg(f, x0_vec, dr, cfg)
+            Optim.optimize(Optim.NLSolversBase.only_fg!(ad_fg!), lo_vec, hi_vec, x0_vec, alg, opts)
+        else
+            Optim.optimize(f, lo_vec, hi_vec, x0_vec, alg, opts)
+        end
+    else
+        Optim.optimize(f, lo_vec, hi_vec, x0_vec, alg, opts)
+    end
+    return _OptResult{T}(
+        Vector{T}(Optim.minimizer(res)),
+        T(Optim.minimum(res)),
+        Bool(Optim.converged(res)),
+        Int(Optim.iterations(res)),
+    )
+end
+
 """
     _minimize_unconstrained(f, x0; method=:lbfgs, grad!=nothing, fg!=nothing,
                             ad=:auto, iterations=1000, g_tol=nothing,
@@ -180,34 +290,7 @@ function _minimize_unconstrained(f::F, x0::AbstractVector;
         f_abstol=eff_f_abstol, x_abstol=x_abstol, x_reltol=x_reltol,
         allow_f_increases=allow_f_increases, show_trace=show_trace,
         store_trace=store_trace, time_limit=time_limit)
-
-    res = if fg! !== nothing
-        Optim.optimize(Optim.NLSolversBase.only_fg!(fg!), x0_vec, alg, opts)
-    elseif grad! !== nothing
-        Optim.optimize(f, grad!, x0_vec, alg, opts)
-    elseif _is_gradient_optimizer(alg) && ad === :forward
-        dr = ForwardDiff.DiffResults.GradientResult(copy(x0_vec))
-        cfg = ForwardDiff.GradientConfig(f, x0_vec)
-        ad_fg! = _make_diffresults_fg(f, x0_vec, dr, cfg)
-        Optim.optimize(Optim.NLSolversBase.only_fg!(ad_fg!), x0_vec, alg, opts)
-    elseif _is_gradient_optimizer(alg) && ad === :auto
-        ok, dr, cfg = _probe_forwarddiff(f, x0_vec)
-        if ok
-            ad_fg! = _make_diffresults_fg(f, x0_vec, dr, cfg)
-            Optim.optimize(Optim.NLSolversBase.only_fg!(ad_fg!), x0_vec, alg, opts)
-        else
-            Optim.optimize(f, x0_vec, alg, opts)
-        end
-    else
-        Optim.optimize(f, x0_vec, alg, opts)
-    end
-
-    return _OptResult{T}(
-        Vector{T}(Optim.minimizer(res)),
-        T(Optim.minimum(res)),
-        Bool(Optim.converged(res)),
-        Int(Optim.iterations(res)),
-    )
+    return (_optimize_with_alg(alg, f, x0_vec, opts, grad!, fg!, ad))::_OptResult{T}
 end
 
 """
@@ -246,34 +329,7 @@ function _minimize_box(f::F, lower::AbstractVector, upper::AbstractVector,
         iterations=iterations, g_tol=eff_g_tol, f_reltol=f_reltol,
         f_abstol=eff_f_abstol, x_abstol=x_abstol, x_reltol=x_reltol,
         allow_f_increases=allow_f_increases, show_trace=show_trace)
-
-    res = if fg! !== nothing
-        Optim.optimize(Optim.NLSolversBase.only_fg!(fg!), lo_vec, hi_vec, x0_vec, alg, opts)
-    elseif grad! !== nothing
-        Optim.optimize(f, grad!, lo_vec, hi_vec, x0_vec, alg, opts)
-    elseif _is_gradient_optimizer(alg) && ad === :forward
-        dr = ForwardDiff.DiffResults.GradientResult(copy(x0_vec))
-        cfg = ForwardDiff.GradientConfig(f, x0_vec)
-        ad_fg! = _make_diffresults_fg(f, x0_vec, dr, cfg)
-        Optim.optimize(Optim.NLSolversBase.only_fg!(ad_fg!), lo_vec, hi_vec, x0_vec, alg, opts)
-    elseif _is_gradient_optimizer(alg) && ad === :auto
-        ok, dr, cfg = _probe_forwarddiff(f, x0_vec)
-        if ok
-            ad_fg! = _make_diffresults_fg(f, x0_vec, dr, cfg)
-            Optim.optimize(Optim.NLSolversBase.only_fg!(ad_fg!), lo_vec, hi_vec, x0_vec, alg, opts)
-        else
-            Optim.optimize(f, lo_vec, hi_vec, x0_vec, alg, opts)
-        end
-    else
-        Optim.optimize(f, lo_vec, hi_vec, x0_vec, alg, opts)
-    end
-
-    return _OptResult{T}(
-        Vector{T}(Optim.minimizer(res)),
-        T(Optim.minimum(res)),
-        Bool(Optim.converged(res)),
-        Int(Optim.iterations(res)),
-    )
+    return (_optimize_box_with_alg(alg, f, lo_vec, hi_vec, x0_vec, opts, grad!, fg!, ad))::_OptResult{T}
 end
 
 """

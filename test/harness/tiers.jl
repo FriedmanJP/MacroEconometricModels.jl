@@ -91,14 +91,72 @@ function ci_suite(name::AbstractString)
     if startswith(name, "structural/dsge/test_bayes_") ||
        startswith(name, "structural/dsge/test_ha_") ||
        name == "harness/test_contracts_structural_ha" ||
-       startswith(name, "plotting/")
+       startswith(name, "plotting/") ||
+       startswith(name, "multivariate/var/") ||
+       startswith(name, "multivariate/bvar/") ||
+       startswith(name, "multivariate/nowcast/") ||
+       startswith(name, "multivariate/mgarch/")
         return "structural-ha"
     elseif startswith(name, "structural/") ||
-           name == "harness/test_contracts_structural_ra"
+           name == "harness/test_contracts_structural_ra" ||
+           startswith(name, "reporting/") ||
+           startswith(name, "multivariate/svarma/") ||
+           startswith(name, "multivariate/favar/")
         return "structural-ra"
     elseif startswith(name, "multivariate/") ||
-           name == "harness/test_contracts_multivariate"
+           startswith(name, "harness/test_contracts_multivariate")
         return "multivariate"
     end
     return "econometrics"
 end
+
+# Cold-start LPT duration priors (seconds, Ubuntu x64 --check-bounds=yes).
+# Seeded into PTR TestHistory only when no history file exists yet so heavy
+# 150-650 s tests always launch at t = 0 instead of straggling at the tail.
+const HEAVY_TEST_PRIORS = Dict{String,Float64}(
+    "harness/test_contracts_structural_ra"                   => 646.0,
+    "multivariate/svarma/test_ssvarma_estimation"            => 619.0,
+    "harness/test_contracts_data_ts"                         => 590.0,
+    "structural/dsge/test_bayes_hmc_nuts_nlfilters"          => 530.0,
+    "harness/test_contracts_multivariate"                    => 500.0,
+    "harness/test_contracts_multivariate_svar"               => 500.0,
+    "structural/dsge/test_ha_winberry_twoasset_ge"           => 495.0,
+    "multivariate/nongaussian/test_nongaussian_mc_slow"      => 490.0,
+    "reporting/test_tables_tests_containers"                 => 472.0,
+    "harness/test_contracts_reg_teststat_io"                 => 444.0,
+    "multivariate/nongaussian/test_ng_identification"        => 405.0,
+    "multivariate/nongaussian/test_ng_vcov_overid_reg"       => 395.0,
+    "core/test_repro_models"                                 => 378.0,
+    "multivariate/nongaussian/test_lms_svar"                 => 363.0,
+    "harness/test_contracts_structural_ha"                   => 349.0,
+    "data/test_convert"                                      => 342.0,
+    "multivariate/factor/test_qfm_selection_grid"            => 341.0,
+    "structural/dsge/test_ha_bayes_huggett_ssjblocks"        => 328.0,
+    "structural/test_dsl_estimation"                         => 320.0,
+    "timeseries/nonlinear/test_markov_switching"             => 290.0,
+    "multivariate/favar/test_qfavar"                         => 282.0,
+    "multivariate/nongaussian/test_ng_vcov_charts"           => 257.0,
+    "multivariate/nongaussian/test_lanne_luoto_gmm"          => 241.0,
+    "plotting/test_ngid_plots"                               => 240.0,
+    "plotting/test_timeseries_plots"                         => 238.0,
+    "multivariate/nongaussian/test_ng_identifiability_kregime" => 229.0,
+    "structural/dsge/test_ha_winberry_ct_dcegm_fixes"        => 220.0,
+    "multivariate/nongaussian/test_ng_lms_mc_slow"           => 205.0,
+    "structural/dsge/test_ha_search_matching"                => 195.0,
+    "structural/dsge/test_ha_ssj_reiter_ks_fixes"            => 194.0,
+    "multivariate/factor/test_structural_dfm"                => 184.0,
+    "multivariate/svar/test_ab_proxy_maxshare"               => 182.0,
+    "multivariate/nongaussian/test_lms_hypothesis"           => 178.0,
+    "multivariate/nongaussian/test_ng_tests_gmm"             => 176.0,
+    "timeseries/test_kalman_ffbs_mgarch_bvar_fixes"          => 174.0,
+    "structural/dsge/test_abcd_system"                       => 169.0,
+    "plotting/test_factor_plots"                             => 169.0,
+    "plotting/test_ri_plots"                                 => 160.0,
+    "core/test_perf_core_filters_struct"                     => 160.0,
+    "structural/dsge/test_ha_ss_ks_ssj_reiter"               => 159.0,
+    "reporting/test_display_parity"                          => 154.0,
+    "multivariate/svar/test_svar_mc_slow"                    => 85.0,
+    "harness/test_contracts_smoke"                           => 50.0,
+    "core/test_diagnostic_lint"                              => 36.0,
+    "structural/test_dsl_ir"                                 => 30.0,
+)

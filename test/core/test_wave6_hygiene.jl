@@ -304,29 +304,64 @@ Base.getindex(A::_W6FaultyMatrix, i::Int, j::Int) = throw(A.err)
     end
 
     # =========================================================================
-    # 4. J7: Lean Precompile Workload Hygiene
+    # 4. J7: Balanced Precompile Workload, Dispatch Firewalls & Lazy Harness
     # =========================================================================
-    @testset "J7: src/precompile.jl omits heavy Optim/ForwardDiff/DataFrames/@model pipelines" begin
-        pc_path = joinpath(_w6_repo_root(), "src", "precompile.jl")
+    @testset "J7: Balanced precompile workload, monolith dispatch firewalls & lazy test fixtures" begin
+        repo_root = _w6_repo_root()
+        pc_path = joinpath(repo_root, "src", "precompile.jl")
         @test isfile(pc_path)
         pc_txt = read(pc_path, String)
-        # Valid Julia AST
         @test Meta.parseall(pc_txt; filename=pc_path) isa Expr
-        # Strip comment lines so explanatory header comments do not trigger dropped-call checks
         pc_code = join([first(split(l, '#'; limit=2)) for l in split(pc_txt, '\n')], '\n')
-        # Keeps lean core TTFX entry points without pulling in compute_Q's 25-branch SVAR monolith
-        for kept in ("@compile_workload", "estimate_var", "compute_irf", "identify_cholesky",
-                     "estimate_reg", "filter_hp")
+
+        # Curated cross-pillar TTFX entry points present
+        for kept in ("@compile_workload", "Random.Xoshiro", "estimate_var", "compute_irf",
+                     "identify_cholesky", "irf", "fevd", "estimate_bvar", "estimate_lp",
+                     "estimate_reg", "estimate_logit", "xtset", "estimate_panel_reg",
+                     "DataFrame", "report", "filter_hp", "test_adf", "test_johansen",
+                     "@model", "solve")
             @test occursin(kept, pc_code)
         end
-        # Drops heavy compile-time RSS drivers (including compute_Q-dispatching `irf`/`fevd`)
-        for dropped in ("@model", "DataFrame", "xtset", "estimate_panel_reg",
-                        "estimate_garch", "estimate_bvar", "estimate_lp",
-                        "test_johansen", "estimate_logit", "estimate_iv")
-            @test !occursin(dropped, pc_code)
+
+        # Ban heavy plotting, disk I/O, HA/MCMC/MadNLP, and non-Gaussian SVAR in precompile.jl
+        for banned in ("plot_result", "render_svg", "save_model", "load_model", "write_csv",
+                       "estimate_dsge_bayes", "estimate_svar", "identify_arias", "identify_fastica",
+                       "estimate_tvpvar", "estimate_mfvar", "perturbation_solver",
+                       "collocation_solver", "occbin_solve", "MadNLPCore", "mktemp")
+            @test !occursin(banned, pc_code)
         end
-        @test !occursin(r"\birf\s*\(", pc_code)
-        @test !occursin(r"\bfevd\s*\(", pc_code)
+
+        # Structural firewall checks: prevent regression back to static SVAR / DSGE / Optim monoliths
+        @test occursin("_BUILTIN_Q_DISPATCH",
+            read(joinpath(repo_root, "src", "multivariate", "svar", "identification.jl"), String))
+        @test occursin("_IRF_SETID_DISPATCH",
+            read(joinpath(repo_root, "src", "multivariate", "innovation", "irf.jl"), String))
+        @test occursin("_FEVD_SETID_DISPATCH",
+            read(joinpath(repo_root, "src", "multivariate", "innovation", "fevd.jl"), String))
+        @test occursin("_ECON_SOLVE_DISPATCH",
+            read(joinpath(repo_root, "src", "structural", "dsl", "solvers.jl"), String))
+        @test occursin("_COMPILED_SOLVE_DISPATCH",
+            read(joinpath(repo_root, "src", "structural", "dsge", "gensys.jl"), String))
+        @test occursin("_optimize_with_alg",
+            read(joinpath(repo_root, "src", "math", "optimize.jl"), String))
+
+        # Worker-startup hygiene: zero eager top-level @model/@observe/@priors and zero
+        # untyped Base.OncePerProcess(...) (which triggers eager Base.promote_op inference)
+        for hrel in ("test/harness/fixtures.jl", "test/harness/catalog_structural_dsl_ra.jl")
+            htxt = read(joinpath(repo_root, hrel), String)
+            @test !occursin(r"^\s*const\s+\w+\s*=\s*@(?:model|observe|priors)\b"m, htxt)
+        end
+        for hrel in ("test/harness/fixtures.jl",
+                     "test/harness/catalog_data_ts.jl",
+                     "test/harness/catalog_multivariate.jl",
+                     "test/harness/catalog_reg_teststat_io.jl",
+                     "test/harness/catalog_structural_dsl_ra.jl",
+                     "test/harness/catalog_structural_ha.jl")
+            htxt = read(joinpath(repo_root, hrel), String)
+            @test !occursin("Base.OncePerProcess(", htxt)
+        end
+        fix_txt = read(joinpath(repo_root, "test", "harness", "fixtures.jl"), String)
+        @test !occursin(r"^\s*include\s*\([^)]*catalog_"m, fix_txt)
     end
 
     # =========================================================================
@@ -337,11 +372,13 @@ Base.getindex(A::_W6FaultyMatrix, i::Int, j::Int) = throw(A.err)
         @test isfile(cov_path)
         txt = read(cov_path, String)
 
-        # Required triggers & coverage configuration (Tuesday 03:00 JST = Monday 18:00 UTC)
+        # Required triggers & coverage configuration (strictly scheduled + manual dispatch)
         @test occursin("schedule:", txt)
         @test occursin("cron: '0 18 * * 1'", txt)
         @test occursin("workflow_dispatch:", txt)
-        @test occursin("tags: ['v*']", txt)
+        @test !occursin(r"^\s*push:"m, txt)
+        @test !occursin(r"^\s*pull_request:"m, txt)
+        @test !occursin(r"^\s*release:"m, txt)
         @test occursin("coverage: true", txt)
         @test occursin("check_bounds: 'yes'", txt)
         @test occursin("FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true", txt)

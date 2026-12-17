@@ -3144,80 +3144,18 @@ function _exec_ss_plan(
     return nothing
 end
 
-"""
-    steady_state(econ::Economy; initial_guess=nothing, solver=nothing,
-                 constraints=nothing, algorithm=nothing, validate=true,
-                 tol=1e-10, kwargs...) -> EconomySteadyState
+# Read-only compiler firewall for steady_state(::Economy): keeps pre-linearized
+# zero-SS fast path decoupled from multi-block HA and nonlinear root-finding / MadNLP.
+function _econ_ss_multi_block(econ::Economy, initial_guess, solver, tol::Real, kwargs)
+    return _multi_block_steady_state(econ;
+        initial_guess=initial_guess, solver=solver, tol=tol, kwargs...)
+end
 
-Compute and validate the deterministic steady state of `econ`.
-
-Supports analytical `@steady_state` overrides validated against `SS_RESIDUAL_TOL`,
-joint `@calibrate` parameter targeting, unified `@constraints` via built-in
-`MadNLPCore` / `Optim` / `NLopt`, multi-block heterogeneous-agent DAG closing,
-and pure-Julia Powell Dogleg Trust-Region with exact `ForwardDiff` Jacobians.
-
-# Arguments
-- `econ::Economy`: Compiled structural economy specification.
-
-# Keyword Arguments
-- `initial_guess::Union{Nothing,AbstractVector{<:Real}}=nothing`: Optional initial steady-state guess.
-- `solver::Union{Nothing,Symbol,AbstractSolver}=nothing`: Solver backend (`:native`, `:madnlp`, `:optim`, `:nlopt`, `:ipopt`, `:path`, `:nonlinearsolve`, or multi-block solver object).
-- `constraints=nothing`: Optional additional equilibrium constraints.
-- `algorithm=nothing`: Optional solver-specific algorithm forwarded to an extension backend.
-- `validate::Bool=true`: Validate analytical or solved steady-state residuals against `tol`.
-- `tol::Real=1e-10`: Residual convergence tolerance.
-
-# Returns
-- `EconomySteadyState` (or `HASteadyState` for heterogeneous-agent economies): Converged deterministic steady state.
-
-# Throws
-- `SpecificationError`: If the equation count does not match the endogenous variable count.
-- `DSGESolveError`: If analytical steady-state validation or root finding fails.
-
-# See Also
-[`solve`](@ref), [`transition`](@ref), [`Economy`](@ref)
-"""
-function steady_state(
-    econ::Economy;
-    initial_guess::Union{Nothing,AbstractVector{<:Real}}=nothing,
-    solver::Union{Nothing,Symbol,AbstractSolver}=nothing,
-    constraints=nothing,
-    algorithm=nothing,
-    validate::Bool=true,
-    tol::Real=1e-10,
-    kwargs...,
+function _econ_ss_nonlinear(
+    econ::Economy, ce, ny::Int, ne::Int, θ_free, θ_full, cals,
+    has_noncomp_cons::Bool, has_explicit_solver::Bool,
+    initial_guess, solver_sym, constraints, algorithm, validate::Bool, tol::Real,
 )
-    if _economy_is_multi_block_dag(econ)
-        return _multi_block_steady_state(econ;
-            initial_guess=initial_guess, solver=solver, tol=tol, kwargs...)
-    end
-    solver_sym = solver isa Symbol || solver === nothing ? solver :
-        throw(ArgumentError("steady_state: RA residual model expects Symbol solver (:native, :madnlp, :optim, :nlopt, :ipopt, :path, :nonlinearsolve), got $(typeof(solver))."))
-    ce = _ensure_compiled(econ)
-    ny = length(ce.endog)
-    n_eq = length(ce.lowered_ir.blocks[1].equations)
-    n_eq == ny || throw(SpecificationError(
-        "steady_state: equation count ($n_eq) does not match endogenous variable count ($ny) for `:$(econ.name)`.";
-        context="steady_state"))
-    ne = length(ce.exog)
-    n_free = length(ce.partition.free_params)
-    θ_free = ce.param_values[1:n_free]
-    θ_full = length(ce.param_values) == length(ce.partition.all_params) ?
-             ce.param_values : Float64.(_build_full_params(ce, θ_free))
-
-    cals = ce.lowered_ir.blocks[1].calibrations
-    cons_ir = ce.lowered_ir.blocks[1].constraints
-    has_noncomp_cons = !isempty(cons_ir) && any(c -> c.kind !== :complementarity, cons_ir)
-    has_explicit_solver = (constraints !== nothing && !isempty(constraints)) ||
-                          algorithm !== nothing ||
-                          (solver_sym !== nothing && solver_sym !== :native)
-
-    # Case 0: Pre-linearized model (`@model Name linear=true`) with no explicit @steady_state, @calibrate, or constrained solver
-    if _is_linear_economy(econ) && isempty(cals) && ce.ss_override_kernel === nothing && initial_guess === nothing && !has_explicit_solver && !has_noncomp_cons
-        y_ss = zeros(Float64, ny)
-        return EconomySteadyState(y_ss, _extract_original_levels(ce, y_ss), θ_free, 0.0, true, econ)
-    end
-
     # Case 1: Analytical @steady_state override covering all original variables (and no @calibrate or constrained solver)
     if isempty(cals) && !has_explicit_solver && !has_noncomp_cons && _ss_override_covers_originals(ce)
         ε0 = zeros(Float64, ne)
@@ -3442,6 +3380,91 @@ function steady_state(
             "steady_state: numerical solve did not converge for `:$(econ.name)` (‖F‖∞ = $rnorm > $(SS_RESIDUAL_TOL))."))
     end
     return EconomySteadyState(y_ss, _extract_original_levels(plan, ce, y_ss), θ_free, rnorm, converged, econ)
+end
+
+const _ECON_SS_DISPATCH = Dict{Symbol,Function}(
+    :multi_block => _econ_ss_multi_block,
+    :nonlinear   => _econ_ss_nonlinear,
+)
+
+"""
+    steady_state(econ::Economy; initial_guess=nothing, solver=nothing,
+                 constraints=nothing, algorithm=nothing, validate=true,
+                 tol=1e-10, kwargs...) -> EconomySteadyState
+
+Compute and validate the deterministic steady state of `econ`.
+
+Supports analytical `@steady_state` overrides validated against `SS_RESIDUAL_TOL`,
+joint `@calibrate` parameter targeting, unified `@constraints` via built-in
+`MadNLPCore` / `Optim` / `NLopt`, multi-block heterogeneous-agent DAG closing,
+and pure-Julia Powell Dogleg Trust-Region with exact `ForwardDiff` Jacobians.
+
+# Arguments
+- `econ::Economy`: Compiled structural economy specification.
+
+# Keyword Arguments
+- `initial_guess::Union{Nothing,AbstractVector{<:Real}}=nothing`: Optional initial steady-state guess.
+- `solver::Union{Nothing,Symbol,AbstractSolver}=nothing`: Solver backend (`:native`, `:madnlp`, `:optim`, `:nlopt`, `:ipopt`, `:path`, `:nonlinearsolve`, or multi-block solver object).
+- `constraints=nothing`: Optional additional equilibrium constraints.
+- `algorithm=nothing`: Optional solver-specific algorithm forwarded to an extension backend.
+- `validate::Bool=true`: Validate analytical or solved steady-state residuals against `tol`.
+- `tol::Real=1e-10`: Residual convergence tolerance.
+
+# Returns
+- `EconomySteadyState` (or `HASteadyState` for heterogeneous-agent economies): Converged deterministic steady state.
+
+# Throws
+- `SpecificationError`: If the equation count does not match the endogenous variable count.
+- `DSGESolveError`: If analytical steady-state validation or root finding fails.
+
+# See Also
+[`solve`](@ref), [`transition`](@ref), [`Economy`](@ref)
+"""
+function steady_state(
+    econ::Economy;
+    initial_guess::Union{Nothing,AbstractVector{<:Real}}=nothing,
+    solver::Union{Nothing,Symbol,AbstractSolver}=nothing,
+    constraints=nothing,
+    algorithm=nothing,
+    validate::Bool=true,
+    tol::Real=1e-10,
+    kwargs...,
+)
+    if _economy_is_multi_block_dag(econ)
+        return _ECON_SS_DISPATCH[:multi_block](econ, initial_guess, solver, tol, kwargs)
+    end
+    solver_sym = solver isa Symbol || solver === nothing ? solver :
+        throw(ArgumentError("steady_state: RA residual model expects Symbol solver (:native, :madnlp, :optim, :nlopt, :ipopt, :path, :nonlinearsolve), got $(typeof(solver))."))
+    ce = _ensure_compiled(econ)
+    ny = length(ce.endog)
+    n_eq = length(ce.lowered_ir.blocks[1].equations)
+    n_eq == ny || throw(SpecificationError(
+        "steady_state: equation count ($n_eq) does not match endogenous variable count ($ny) for `:$(econ.name)`.";
+        context="steady_state"))
+    ne = length(ce.exog)
+    n_free = length(ce.partition.free_params)
+    θ_free = ce.param_values[1:n_free]
+    θ_full = length(ce.param_values) == length(ce.partition.all_params) ?
+             ce.param_values : Float64.(_build_full_params(ce, θ_free))
+
+    cals = ce.lowered_ir.blocks[1].calibrations
+    cons_ir = ce.lowered_ir.blocks[1].constraints
+    has_noncomp_cons = !isempty(cons_ir) && any(c -> c.kind !== :complementarity, cons_ir)
+    has_explicit_solver = (constraints !== nothing && !isempty(constraints)) ||
+                          algorithm !== nothing ||
+                          (solver_sym !== nothing && solver_sym !== :native)
+
+    # Case 0: Pre-linearized model (`@model Name linear=true`) with no explicit @steady_state, @calibrate, or constrained solver
+    if _is_linear_economy(econ) && isempty(cals) && ce.ss_override_kernel === nothing && initial_guess === nothing && !has_explicit_solver && !has_noncomp_cons
+        y_ss = zeros(Float64, ny)
+        return EconomySteadyState(y_ss, _extract_original_levels(ce, y_ss), θ_free, 0.0, true, econ)
+    end
+
+    return (_ECON_SS_DISPATCH[:nonlinear](
+        econ, ce, ny, ne, θ_free, θ_full, cals,
+        has_noncomp_cons, has_explicit_solver,
+        initial_guess, solver_sym, constraints, algorithm, validate, tol,
+    ))::EconomySteadyState
 end
 
 compute_steady_state(econ::Economy; kwargs...) = steady_state(econ; kwargs...)
@@ -4088,6 +4111,65 @@ end
 # Unified Solver Verbs on Economy: solve, transition, occbin_solve, vfi_solver
 # =============================================================================
 
+# Read-only compiler firewall for solve(::Economy): keeps default RA linear/gensys
+# path direct while decoupling multi-block HA, sticky/dispersed/RI, VFI, and perturbation.
+_econ_solve_multi_block(econ::Economy, method::Symbol, _order::Int, ss, _sc::Real, _horizon::Int, kwargs) =
+    _multi_block_solve(econ; method=method, ss=ss, kwargs...)
+
+function _econ_solve_sticky_info(econ::Economy, _method::Symbol, order::Int, ss, _sc::Real, _horizon::Int, kwargs)
+    if order > 1
+        econ_tr = lower_sticky_truncation(econ; trunc=40)
+        return solve(econ_tr; method=:perturbation, order=order, kwargs...)
+    end
+    return solve_sticky_info(econ, StickyInfo(); ss=ss)
+end
+
+_econ_solve_ge_ri(econ::Economy, _method::Symbol, _order::Int, ss, sc::Real, horizon::Int, _kwargs) =
+    solve_ge_ri(econ, RationalInattention(; strategic_complementarity=sc, horizon=horizon); ss=ss)
+
+_econ_solve_dispersed_info(econ::Economy, _method::Symbol, _order::Int, ss, _sc::Real, _horizon::Int, _kwargs) =
+    solve_dispersed_info(econ, DispersedInfo(); ss=ss)
+
+function _econ_solve_ri(econ::Economy, _method::Symbol, _order::Int, ss, sc::Real, horizon::Int, kwargs)
+    ri = extract_lqg_ri(econ; ss=ss)
+    if ri.kind === :single_lqg
+        return solve_ri_kalman(ri.problem; kwargs...)
+    else
+        length(ri.blocks) >= 2 || throw(SpecificationError(
+            "solve: multi-block RI requires at least 2 blocks, got $(length(ri.blocks)).";
+            context="solve"))
+        block_pairs = Pair{Symbol,RationalInattentionProblem{Float64}}[
+            b.name => RationalInattentionProblem(
+                b.A, b.B, b.H;
+                M=b.M, beta=b.beta, omega=1.0, units=b.units,
+                action_names=[string("p_", b.name)],
+            ) for b in ri.blocks
+        ]
+        mb_prob = MultiBlockRIProblem(
+            block_pairs;
+            capacity=ri.channel.capacity,
+            omega=ri.channel.cost,
+            units=ri.channel.units,
+            strategic_complementarity=sc,
+            horizon=horizon,
+        )
+        return solve(mb_prob; kwargs...)
+    end
+end
+
+_econ_solve_vfi(econ::Economy, ss_use, kwargs) = vfi_solver(econ; ss=ss_use, kwargs...)
+_econ_solve_perturbation(spec::_CompiledSpec, order::Int, kwargs) = perturbation_solver(spec; order=order, kwargs...)
+
+const _ECON_SOLVE_DISPATCH = Dict{Symbol,Function}(
+    :multi_block    => _econ_solve_multi_block,
+    :sticky_info    => _econ_solve_sticky_info,
+    :ge_ri          => _econ_solve_ge_ri,
+    :dispersed_info => _econ_solve_dispersed_info,
+    :ri             => _econ_solve_ri,
+    :vfi            => _econ_solve_vfi,
+    :perturbation   => _econ_solve_perturbation,
+)
+
 """
     solve(econ::Economy;
           method=:auto, order=1, ss=nothing,
@@ -4126,60 +4208,32 @@ function solve(
     horizon::Int=40,
     kwargs...,
 )
-    if _economy_is_multi_block_dag(econ)
-        return _multi_block_solve(econ; method=method, ss=ss, kwargs...)
+    special = if _economy_is_multi_block_dag(econ)
+        :multi_block
+    elseif (method === :auto || method === :sticky_info) && _has_sticky_info_spec(econ)
+        :sticky_info
+    elseif (method === :auto || method === :ri) && _has_ge_ri_spec(econ)
+        :ge_ri
+    elseif (method === :auto || method === :dispersed_info) && _has_dispersed_info_spec(econ)
+        :dispersed_info
+    elseif (method === :auto || method === :ri) && _has_ri_spec(econ)
+        :ri
+    else
+        :none
     end
-    # Automatic sticky-information, GE RI, and dispersed-information dispatch
-    if (method === :auto || method === :sticky_info) && _has_sticky_info_spec(econ)
-        if order > 1
-            econ_tr = lower_sticky_truncation(econ; trunc=40)
-            return solve(econ_tr; method=:perturbation, order=order, kwargs...)
-        end
-        return solve_sticky_info(econ, StickyInfo(); ss=ss)
-    end
-    if (method === :auto || method === :ri) && _has_ge_ri_spec(econ)
-        return solve_ge_ri(econ, RationalInattention(; strategic_complementarity=strategic_complementarity,
-                                                     horizon=horizon); ss=ss)
-    end
-    if (method === :auto || method === :dispersed_info) && _has_dispersed_info_spec(econ)
-        return solve_dispersed_info(econ, DispersedInfo(); ss=ss)
-    end
-    # Automatic LQG RI dispatch when @optimize + @information Shannon or multi-block Shannon is present
-    if (method === :auto || method === :ri) && _has_ri_spec(econ)
-        ri = extract_lqg_ri(econ; ss=ss)
-        if ri.kind === :single_lqg
-            return solve_ri_kalman(ri.problem; kwargs...)
-        else
-            length(ri.blocks) >= 2 || throw(SpecificationError(
-                "solve: multi-block RI requires at least 2 blocks, got $(length(ri.blocks)).";
-                context="solve"))
-            block_pairs = Pair{Symbol,RationalInattentionProblem{Float64}}[
-                b.name => RationalInattentionProblem(
-                    b.A, b.B, b.H;
-                    M=b.M, beta=b.beta, omega=1.0, units=b.units,
-                    action_names=[string("p_", b.name)],
-                ) for b in ri.blocks
-            ]
-            mb_prob = MultiBlockRIProblem(
-                block_pairs;
-                capacity=ri.channel.capacity,
-                omega=ri.channel.cost,
-                units=ri.channel.units,
-                strategic_complementarity=strategic_complementarity,
-                horizon=horizon,
-            )
-            return solve(mb_prob; kwargs...)
-        end
+    if special !== :none
+        return _ECON_SOLVE_DISPATCH[special](
+            econ, method, order, ss, strategic_complementarity, horizon, kwargs)
     end
 
     ss_use = ss === nothing ? steady_state(econ) : ss
     if method === :vfi
-        return vfi_solver(econ; ss=ss_use, kwargs...)
+        return _ECON_SOLVE_DISPATCH[:vfi](econ, ss_use, kwargs)
     end
     spec = _economy_to_compiled_spec(econ, ss_use)
     eff_method = method === :auto ? (order > 1 ? :perturbation : :gensys) : method
     if eff_method === :perturbation
-        return perturbation_solver(spec; order=order, kwargs...)
+        return _ECON_SOLVE_DISPATCH[:perturbation](spec, order, kwargs)
     end
     return solve(spec; method=eff_method, kwargs...)
 end

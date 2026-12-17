@@ -43,7 +43,9 @@ Solve the linear rational expectations system via generalized Schur (QZ) decompo
 """
 function gensys(Gamma0::AbstractMatrix{T}, Gamma1::AbstractMatrix{T},
                 C::AbstractVector{T}, Psi::AbstractMatrix{T}, Pi::AbstractMatrix{T};
-                div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6, rank_rtol::Real=1e-8,
+                div::Real=_qz_default_div(T),
+                cluster_tol::Real=_qz_default_cluster_tol(T),
+                rank_rtol::Real=_qz_default_rank_rtol(T),
                 f_lead::Union{Nothing,AbstractMatrix{T}}=nothing,
                 warn_cluster::Bool=true) where {T<:AbstractFloat}
     n = size(Gamma0, 1)
@@ -160,7 +162,8 @@ The iteration G1_{k+1} = -(f₀ + f_lead·G1_k)⁻¹·f₁ converges to the uniq
 solution. This method is robust to models with many static variables.
 """
 function _solve_undetermined_coefficients(spec::_CompiledSpec{T};
-        maxiter::Int=10000, tol::Real=1e-13,
+        maxiter::Int=10000,
+        tol::Real=(T === Float64 ? 1e-13 : max(T(1e-13), T(100) * eps(T))),
         f_0::Union{Nothing,AbstractMatrix{T}}=nothing,
         f_1::Union{Nothing,AbstractMatrix{T}}=nothing,
         f_lead::Union{Nothing,AbstractMatrix{T}}=nothing,
@@ -196,6 +199,62 @@ function _solve_undetermined_coefficients(spec::_CompiledSpec{T};
     (G1=G1, impact=impact, eigenvalues=ev, converged=converged)
 end
 
+# Read-only compiler firewall for solve(::_CompiledSpec): keeps the default RA
+# linear :gensys path direct while decoupling HA, nonlinear SS, MadNLP perfect
+# foresight, higher-order perturbation, projection, PFI, and VFI solvers.
+function _compiled_solve_ha(spec::_CompiledSpec, method::Symbol, kwargs)
+    ha_method = method === :gensys ? :ssj : method
+    return _ha_solve(spec; method=ha_method, kwargs...)
+end
+_compiled_solve_compute_ss(spec::_CompiledSpec) = compute_steady_state(spec)
+function _compiled_solve_blanchard_kahn(spec::_CompiledSpec{T}, kwargs) where {T<:AbstractFloat}
+    ld, f_lead = _linearize_with_lead(spec)
+    return blanchard_kahn(ld, spec; div=get(kwargs, :div, _qz_default_div(T)),
+                          cluster_tol=get(kwargs, :cluster_tol, _qz_default_cluster_tol(T)),
+                          rank_rtol=get(kwargs, :rank_rtol, _qz_default_rank_rtol(T)),
+                          sparse=get(kwargs, :sparse, :auto),
+                          warn_cluster=Bool(get(kwargs, :warn_cluster, true)),
+                          f_lead=f_lead)
+end
+_compiled_solve_perfect_foresight(spec::_CompiledSpec, kwargs) = perfect_foresight(spec; kwargs...)
+function _compiled_solve_klein(spec::_CompiledSpec{T}, kwargs) where {T<:AbstractFloat}
+    ld, f_lead = _linearize_with_lead(spec)
+    return klein(ld, spec; div=get(kwargs, :div, _qz_default_div(T)),
+                 cluster_tol=get(kwargs, :cluster_tol, _qz_default_cluster_tol(T)),
+                 rank_rtol=get(kwargs, :rank_rtol, _qz_default_rank_rtol(T)),
+                 sparse=get(kwargs, :sparse, :auto),
+                 warn_cluster=Bool(get(kwargs, :warn_cluster, true)),
+                 f_lead=f_lead)
+end
+function _compiled_solve_perturbation(spec::_CompiledSpec{T}, kwargs) where {T<:AbstractFloat}
+    # Forward the Sylvester-solver knobs and determinacy guard too.
+    return perturbation_solver(spec;
+        order=get(kwargs, :order, 2),
+        gmres_tol=T(get(kwargs, :gmres_tol, default_abstol(T))),
+        gmres_max_outer=get(kwargs, :gmres_max_outer, 20),
+        sylvester_method=get(kwargs, :sylvester_method, :auto),
+        sylvester_tol=T(get(kwargs, :sylvester_tol, default_abstol(T))),
+        allow_indeterminate=Bool(get(kwargs, :allow_indeterminate, false)))
+end
+_compiled_solve_projection(spec::_CompiledSpec, kwargs) = collocation_solver(spec; kwargs...)
+_compiled_solve_pfi(spec::_CompiledSpec, kwargs) = pfi_solver(spec; kwargs...)
+_compiled_solve_vfi(spec::_CompiledSpec, kwargs) = vfi_solver(spec; kwargs...)
+
+const _COMPILED_SOLVE_HOOKS = Dict{Symbol,Function}(
+    :ha         => _compiled_solve_ha,
+    :compute_ss => _compiled_solve_compute_ss,
+)
+
+const _COMPILED_SOLVE_DISPATCH = Dict{Symbol,Function}(
+    :blanchard_kahn    => _compiled_solve_blanchard_kahn,
+    :perfect_foresight => _compiled_solve_perfect_foresight,
+    :klein             => _compiled_solve_klein,
+    :perturbation      => _compiled_solve_perturbation,
+    :projection        => _compiled_solve_projection,
+    :pfi               => _compiled_solve_pfi,
+    :vfi               => _compiled_solve_vfi,
+)
+
 function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where {T<:AbstractFloat}
     if _spec_has_household(spec)
         if any(a -> !(a isa HouseholdSystem), values(spec.agents))
@@ -204,8 +263,7 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
                 join(string.(keys(spec.agents)), ", ") *
                 ") should be composed in a multi-block Economy."))
         end
-        ha_method = method === :gensys ? :ssj : method
-        return _ha_solve(spec; method=ha_method, kwargs...)
+        return _COMPILED_SOLVE_HOOKS[:ha](spec, method, kwargs)
     end
     if !isempty(spec.agents)
         throw(ArgumentError(
@@ -217,32 +275,34 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
             # Linear models: steady state is all zeros (variables are deviations)
             spec = _update_steady_state(spec, zeros(T, spec.n_endog))
         else
-            spec = compute_steady_state(spec)
+            spec = (_COMPILED_SOLVE_HOOKS[:compute_ss](spec))::_CompiledSpec{T}
         end
     end
 
-    if method == :gensys
+    if method === :gensys
         # Compute f_0, f_1, f_lead, f_ε exactly once and reuse across QZ + UC (#947).
         ld, f_lead = _linearize_with_lead(spec)
 
         f_0, f_1, f_ε, C_raw = _extract_raw_jacobians(ld)
 
-        div = T(get(kwargs, :div, 1 + 1e-8))
-        cluster_tol = T(get(kwargs, :cluster_tol, 1e-6))
+        div = T(get(kwargs, :div, _qz_default_div(T)))
+        cluster_tol = T(get(kwargs, :cluster_tol, _qz_default_cluster_tol(T)))
+        rank_rtol = get(kwargs, :rank_rtol, _qz_default_rank_rtol(T))
         warn_cluster = Bool(get(kwargs, :warn_cluster, true))
 
         # QZ core supplies determinacy and the primary stable solvent (#1054).
         qz_core = _solve_qz_quadratic(f_0, f_1, f_lead, f_ε; div=div, cluster_tol=cluster_tol,
-                                      rank_rtol=get(kwargs, :rank_rtol, 1e-8),
+                                      rank_rtol=rank_rtol,
                                       sparse=get(kwargs, :sparse, :auto),
                                       warn_cluster=warn_cluster)
 
         scale = max(norm(f_0, Inf), norm(f_1, Inf), norm(f_lead, Inf), one(T))
+        resid_tol = default_abstol(T)
         g_finite = all(isfinite, qz_core.G)
         ev_qz = g_finite ? Vector{ComplexF64}(eigvals(qz_core.G)) :
                            fill(ComplexF64(NaN), spec.n_endog)
         qz_ok = g_finite && all(isfinite, qz_core.impact) &&
-                qz_core.residual < T(1e-8) * scale &&
+                qz_core.residual < resid_tol * scale &&
                 maximum(abs, ev_qz; init=zero(T)) < div
 
         # Undetermined coefficients fallback ONLY when QZ fails to certify a determinate
@@ -255,7 +315,7 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
                 uc_result = _solve_undetermined_coefficients(spec; f_0=f_0, f_1=f_1,
                                                              f_lead=f_lead, f_eps=f_ε)
                 resid = (f_0 + f_lead * uc_result.G1) * uc_result.G1 + f_1
-                uc_ok = maximum(abs.(resid); init=zero(T)) < T(1e-8) * scale && uc_result.converged &&
+                uc_ok = maximum(abs.(resid); init=zero(T)) < resid_tol * scale && uc_result.converged &&
                         maximum(abs.(uc_result.eigenvalues); init=zero(T)) < div
             catch
                 # UC failed (SingularException or non-convergence) — fall through to qz_core
@@ -278,40 +338,10 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
             G1, impact, Vector{T}(C_sol), qz_core.eu,
             :gensys, eigenvalues, spec, ld
         )
-    elseif method == :blanchard_kahn
-        ld, f_lead = _linearize_with_lead(spec)
-        return blanchard_kahn(ld, spec; div=get(kwargs, :div, 1.0 + 1e-8),
-                              cluster_tol=get(kwargs, :cluster_tol, 1e-6),
-                              rank_rtol=get(kwargs, :rank_rtol, 1e-8),
-                              sparse=get(kwargs, :sparse, :auto),
-                              warn_cluster=Bool(get(kwargs, :warn_cluster, true)),
-                              f_lead=f_lead)
-    elseif method == :perfect_foresight
-        return perfect_foresight(spec; kwargs...)
-    elseif method == :klein
-        ld, f_lead = _linearize_with_lead(spec)
-        return klein(ld, spec; div=get(kwargs, :div, 1.0 + 1e-8),
-                     cluster_tol=get(kwargs, :cluster_tol, 1e-6),
-                     rank_rtol=get(kwargs, :rank_rtol, 1e-8),
-                     sparse=get(kwargs, :sparse, :auto),
-                     warn_cluster=Bool(get(kwargs, :warn_cluster, true)),
-                     f_lead=f_lead)
-    elseif method == :perturbation
-        # Forward the Sylvester-solver knobs and determinacy guard too.
-        return perturbation_solver(spec;
-            order=get(kwargs, :order, 2),
-            gmres_tol=T(get(kwargs, :gmres_tol, 1e-8)),
-            gmres_max_outer=get(kwargs, :gmres_max_outer, 20),
-            sylvester_method=get(kwargs, :sylvester_method, :auto),
-            sylvester_tol=T(get(kwargs, :sylvester_tol, 1e-8)),
-            allow_indeterminate=Bool(get(kwargs, :allow_indeterminate, false)))
-    elseif method == :projection
-        return collocation_solver(spec; kwargs...)
-    elseif method == :pfi
-        return pfi_solver(spec; kwargs...)
-    elseif method == :vfi
-        return vfi_solver(spec; kwargs...)
     else
-        throw(ArgumentError("method must be :gensys, :blanchard_kahn, :klein, :perturbation, :projection, :pfi, :vfi, or :perfect_foresight"))
+        handler = get(_COMPILED_SOLVE_DISPATCH, method, nothing)
+        handler === nothing && throw(ArgumentError(
+            "method must be :gensys, :blanchard_kahn, :klein, :perturbation, :projection, :pfi, :vfi, or :perfect_foresight"))
+        return handler(spec, kwargs)
     end
 end

@@ -63,6 +63,95 @@ function structural_irf(Phi::Vector{<:AbstractMatrix{T}}, L::AbstractMatrix{T},
 end
 
 # =============================================================================
+# Frequentist IRF — decoupled set-identified dispatch firewall
+# =============================================================================
+
+function _irf_setid_arias(model::VARModel{T}, horizon::Int, method::Symbol,
+                          snames::Vector{String}, _check_func, _narrative_check,
+                          restrictions, max_draws::Int, conf_level::Real,
+                          set_inference::Symbol, apply_unit_effect::Bool,
+                          user_norm, shock_size, seed, rng::AbstractRNG, kwargs) where {T<:AbstractFloat}
+    isnothing(restrictions) && throw(ArgumentError("arias requires restrictions"))
+    haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
+        "irf: cannot supply both custom rotation Q and method=:arias"))
+    s = identify_arias(model, restrictions, horizon;
+                       _arias_freq_kwargs(max_draws; rng=rng, kwargs...)...)
+    alpha = (1 - T(conf_level)) / 2
+    pct = irf_percentiles(s; quantiles=Float64[alpha, 0.5, 1 - alpha])
+    med = pct[:, :, :, 2]
+    lo, hi = pct[:, :, :, 1], pct[:, :, :, 3]
+    draws = s.irf_draws
+    if apply_unit_effect
+        specs = _unit_effect_specs_from_irf(med, model, shock_size)
+        med, lo, hi, draws = _scale_setid_irf(med, lo, hi, draws, specs;
+                                              conf_level=conf_level, weights=s.weights)
+    end
+    _norm_s = user_norm === nothing ? nothing : String(user_norm)
+    _ss_var = shock_size === nothing ? nothing :
+        (first(shock_size) isa Integer ? Int(first(shock_size)) : String(first(shock_size)))
+    _ss_val = shock_size === nothing ? nothing : Float64(last(shock_size))
+    _arias_set = Dict{String,Any}(
+        "method" => String(method), "ci_type" => "identified_set",
+        "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate,
+        "set_inference" => String(set_inference),
+        "normalize" => _norm_s, "shock_size_var" => _ss_var, "shock_size_val" => _ss_val)
+    for _ak in (:compute_weights, :normalize_weights, :n_rotations, :n_draws, :n_narrative_sims)
+        if haskey(kwargs, _ak) && kwargs[_ak] !== nothing
+            _av = kwargs[_ak]
+            _arias_set[String(_ak)] = _av isa Symbol ? String(_av) : _av
+        end
+    end
+    return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
+                              :identified_set, draws, T(conf_level);
+                              _weights=copy(s.weights),
+                              manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=_arias_set))
+end
+
+function _irf_setid_sign_or_narrative(model::VARModel{T}, horizon::Int, method::Symbol,
+                                      snames::Vector{String}, check_func, narrative_check,
+                                      _restrictions, max_draws::Int, conf_level::Real,
+                                      set_inference::Symbol, apply_unit_effect::Bool,
+                                      user_norm, shock_size, seed, rng::AbstractRNG, kwargs) where {T<:AbstractFloat}
+    haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
+        "irf: cannot supply both custom rotation Q and method=:$method"))
+    _check_unknown_kwargs("irf(method=:$method)", kwargs, ())
+    isnothing(check_func) && throw(ArgumentError(
+        method === :narrative ? "Need check_func and narrative_check for narrative" :
+                                "Need check_func for sign"))
+    method === :narrative && isnothing(narrative_check) &&
+        throw(ArgumentError("Need check_func and narrative_check for narrative"))
+    s = method === :sign ?
+        identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
+        identify_narrative(model, check_func, narrative_check, horizon; max_draws=max_draws, store_all=true, rng=rng)
+    med = irf_median(s)
+    lo, hi = irf_bounds(s; quantiles=((1 - conf_level)/2, 1 - (1 - conf_level)/2))
+    draws = s.irf_draws
+    if apply_unit_effect
+        specs = _unit_effect_specs_from_irf(med, model, shock_size)
+        med, lo, hi, draws = _scale_setid_irf(med, lo, hi, draws, specs;
+                                              conf_level=conf_level)
+    end
+    _norm_s = user_norm === nothing ? nothing : String(user_norm)
+    _ss_var = shock_size === nothing ? nothing :
+        (first(shock_size) isa Integer ? Int(first(shock_size)) : String(first(shock_size)))
+    _ss_val = shock_size === nothing ? nothing : Float64(last(shock_size))
+    return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
+                              :identified_set, draws, T(conf_level);
+                              manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
+                                  "method" => String(method), "ci_type" => "identified_set",
+                                  "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate,
+                                  "set_inference" => String(set_inference),
+                                  "normalize" => _norm_s, "shock_size_var" => _ss_var,
+                                  "shock_size_val" => _ss_val)))
+end
+
+const _IRF_SETID_DISPATCH = Dict{Symbol,Function}(
+    :arias     => _irf_setid_arias,
+    :sign      => _irf_setid_sign_or_narrative,
+    :narrative => _irf_setid_sign_or_narrative,
+)
+
+# =============================================================================
 # Frequentist IRF
 # =============================================================================
 
@@ -165,73 +254,11 @@ function irf(model::VARModel{T}, horizon::Int;
             else
                 _default_shock_names(nvars(model))
             end
-            if method === :arias
-                isnothing(restrictions) && throw(ArgumentError("arias requires restrictions"))
-                haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
-                    "irf: cannot supply both custom rotation Q and method=:arias"))
-                s = identify_arias(model, restrictions, horizon;
-                                   _arias_freq_kwargs(max_draws; rng=rng, kwargs...)...)
-                alpha = (1 - T(conf_level)) / 2
-                pct = irf_percentiles(s; quantiles=Float64[alpha, 0.5, 1 - alpha])
-                med = pct[:, :, :, 2]
-                lo, hi = pct[:, :, :, 1], pct[:, :, :, 3]
-                draws = s.irf_draws
-                if apply_unit_effect
-                    specs = _unit_effect_specs_from_irf(med, model, shock_size)
-                    med, lo, hi, draws = _scale_setid_irf(med, lo, hi, draws, specs;
-                                                          conf_level=conf_level, weights=s.weights)
-                end
-                _norm_s = user_norm === nothing ? nothing : String(user_norm)
-                _ss_var = shock_size === nothing ? nothing :
-                    (first(shock_size) isa Integer ? Int(first(shock_size)) : String(first(shock_size)))
-                _ss_val = shock_size === nothing ? nothing : Float64(last(shock_size))
-                _arias_set = Dict{String,Any}(
-                    "method" => String(method), "ci_type" => "identified_set",
-                    "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate,
-                    "set_inference" => String(set_inference),
-                    "normalize" => _norm_s, "shock_size_var" => _ss_var, "shock_size_val" => _ss_val)
-                for _ak in (:compute_weights, :normalize_weights, :n_rotations, :n_draws, :n_narrative_sims)
-                    if haskey(kwargs, _ak) && kwargs[_ak] !== nothing
-                        _av = kwargs[_ak]
-                        _arias_set[String(_ak)] = _av isa Symbol ? String(_av) : _av
-                    end
-                end
-                return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
-                                          :identified_set, draws, T(conf_level);
-                                          _weights=copy(s.weights),
-                                          manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=_arias_set))
-            end
-            haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
-                "irf: cannot supply both custom rotation Q and method=:$method"))
-            _check_unknown_kwargs("irf(method=:$method)", kwargs, ())
-            isnothing(check_func) && throw(ArgumentError(
-                method === :narrative ? "Need check_func and narrative_check for narrative" :
-                                        "Need check_func for sign"))
-            method === :narrative && isnothing(narrative_check) &&
-                throw(ArgumentError("Need check_func and narrative_check for narrative"))
-            s = method === :sign ?
-                identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
-                identify_narrative(model, check_func, narrative_check, horizon; max_draws=max_draws, store_all=true, rng=rng)
-            med = irf_median(s)
-            lo, hi = irf_bounds(s; quantiles=((1 - conf_level)/2, 1 - (1 - conf_level)/2))
-            draws = s.irf_draws
-            if apply_unit_effect
-                specs = _unit_effect_specs_from_irf(med, model, shock_size)
-                med, lo, hi, draws = _scale_setid_irf(med, lo, hi, draws, specs;
-                                                      conf_level=conf_level)
-            end
-            _norm_s = user_norm === nothing ? nothing : String(user_norm)
-            _ss_var = shock_size === nothing ? nothing :
-                (first(shock_size) isa Integer ? Int(first(shock_size)) : String(first(shock_size)))
-            _ss_val = shock_size === nothing ? nothing : Float64(last(shock_size))
-            return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
-                                      :identified_set, draws, T(conf_level);
-                                      manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
-                                          "method" => String(method), "ci_type" => "identified_set",
-                                          "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate,
-                                          "set_inference" => String(set_inference),
-                                          "normalize" => _norm_s, "shock_size_var" => _ss_var,
-                                          "shock_size_val" => _ss_val)))
+            handler = get(_IRF_SETID_DISPATCH, method, nothing)
+            handler === nothing && throw(ArgumentError("Unsupported set-identified IRF method: :$method"))
+            return (handler(model, horizon, method, snames, check_func, narrative_check,
+                            restrictions, max_draws, conf_level, set_inference,
+                            apply_unit_effect, user_norm, shock_size, seed, rng, kwargs))::ImpulseResponse{T}
         end
     end
     if ci_method === :theoretical && _needs_residuals(method)

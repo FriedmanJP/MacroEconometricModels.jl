@@ -364,7 +364,8 @@ end
             income_process=IncomeProcess{Float64}(ones(1, 1), [1.0], [1.0], :income)))
 
         # Malicious SymExpr payload rejection & same-world-age parallel solve
-        c_nk = _MEM._build_container(FIXTURE_NK_ECON)
+        nk_econ = fixture_nk_econ()
+        c_nk = _MEM._build_container(nk_econ)
         @test_throws SerializationError _MEM._reconstruct_from_container(_ser_patch_symexpr(c_nk; kind=:evil_node))
         for bad_op in (:eval, :ccall, :include, :run)
             @test_throws SerializationError _MEM._reconstruct_from_container(
@@ -372,9 +373,9 @@ end
         end
         mktempdir() do dir
             p = joinpath(dir, "nk.jld2")
-            save_model(FIXTURE_NK_ECON, p)
+            save_model(nk_econ, p)
             @test is_determined(_ser_load_and_solve(p))
-            @test _ser_load_and_ss(p).values == steady_state(FIXTURE_NK_ECON).values
+            @test _ser_load_and_ss(p).values == steady_state(nk_econ).values
             econs = [load_model(p) for _ in 1:2]
             res = Vector{Any}(undef, 2)
             Threads.@threads for i in 1:2

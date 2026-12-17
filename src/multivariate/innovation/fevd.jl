@@ -10,6 +10,68 @@ Forecast Error Variance Decomposition for frequentist and Bayesian VAR models.
 
 
 # =============================================================================
+# Frequentist FEVD — decoupled set-identified dispatch firewall
+# =============================================================================
+
+function _fevd_from_setid_draws(model::VARModel{T}, horizon::Int, method::Symbol,
+                                snames::Vector{String}, irf_draws, n_acc::Int, wts) where {T<:AbstractFloat}
+    n = nvars(model)
+    _check_fevd_orthogonality(@view(irf_draws[1, 1, :, :]), model.Sigma; method=method)
+    decomp_draws = zeros(T, n_acc, n, n, horizon)
+    props_draws = zeros(T, n_acc, n, n, horizon)
+    for i in 1:n_acc
+        d, p = _compute_fevd(irf_draws[i, :, :, :], n, horizon)
+        decomp_draws[i, :, :, :] = d
+        props_draws[i, :, :, :] = p
+    end
+    decomp = zeros(T, n, n, horizon)
+    props = zeros(T, n, n, horizon)
+    @inbounds for v in 1:n, sh in 1:n, h in 1:horizon
+        if wts === nothing
+            decomp[v, sh, h] = quantile(@view(decomp_draws[:, v, sh, h]), T(0.5))
+            props[v, sh, h] = quantile(@view(props_draws[:, v, sh, h]), T(0.5))
+        else
+            decomp[v, sh, h] = _weighted_quantile(decomp_draws[:, v, sh, h], wts, T(0.5))
+            props[v, sh, h] = _weighted_quantile(props_draws[:, v, sh, h], wts, T(0.5))
+        end
+    end
+    return FEVD{T}(decomp, props, model.varnames, snames, n_acc)
+end
+
+function _fevd_setid_arias(model::VARModel{T}, horizon::Int, method::Symbol,
+                           snames::Vector{String}, _check_func, _narrative_check,
+                           restrictions, max_draws::Int, rng::AbstractRNG, kwargs) where {T<:AbstractFloat}
+    isnothing(restrictions) && throw(ArgumentError("arias requires restrictions"))
+    s = identify_arias(model, restrictions, horizon;
+                       _arias_freq_kwargs(max_draws; rng=rng, kwargs...)...)
+    return _fevd_from_setid_draws(model, horizon, method, snames, s.irf_draws, length(s.Q_draws), s.weights)
+end
+
+function _fevd_setid_sign_or_narrative(model::VARModel{T}, horizon::Int, method::Symbol,
+                                       snames::Vector{String}, check_func, narrative_check,
+                                       _restrictions, max_draws::Int, rng::AbstractRNG, kwargs) where {T<:AbstractFloat}
+    haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
+        "fevd: cannot supply both custom rotation Q and method=:$method"))
+    _check_unknown_kwargs("fevd(method=:$method)", kwargs, ())
+    isnothing(check_func) && throw(ArgumentError(
+        method === :narrative ? "Need check_func and narrative_check for narrative" :
+                                "Need check_func for sign"))
+    method === :narrative && isnothing(narrative_check) &&
+        throw(ArgumentError("Need check_func and narrative_check for narrative"))
+    s = method === :sign ?
+        identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
+        identify_narrative(model, check_func, narrative_check, horizon;
+                           max_draws=max_draws, store_all=true, rng=rng)
+    return _fevd_from_setid_draws(model, horizon, method, snames, s.irf_draws, s.n_accepted, nothing)
+end
+
+const _FEVD_SETID_DISPATCH = Dict{Symbol,Function}(
+    :arias     => _fevd_setid_arias,
+    :sign      => _fevd_setid_sign_or_narrative,
+    :narrative => _fevd_setid_sign_or_narrative,
+)
+
+# =============================================================================
 # Frequentist FEVD
 # =============================================================================
 
@@ -84,47 +146,10 @@ function fevd(model::VARModel{T}, horizon::Int;
     # SID-05/19: FEVD of each accepted rotation, then pointwise median. The median
     # IRF is not Σ-orthonormal, so this is not FEVD-of-the-median-IRF.
     if _is_set_identified(method)
-        irf_draws, n_acc, wts = if method === :arias
-            isnothing(restrictions) && throw(ArgumentError("arias requires restrictions"))
-            s = identify_arias(model, restrictions, horizon;
-                               _arias_freq_kwargs(max_draws; rng=rng, kwargs...)...)
-            s.irf_draws, length(s.Q_draws), s.weights
-        else
-            haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
-                "fevd: cannot supply both custom rotation Q and method=:$method"))
-            _check_unknown_kwargs("fevd(method=:$method)", kwargs, ())
-            isnothing(check_func) && throw(ArgumentError(
-                method === :narrative ? "Need check_func and narrative_check for narrative" :
-                                        "Need check_func for sign"))
-            method === :narrative && isnothing(narrative_check) &&
-                throw(ArgumentError("Need check_func and narrative_check for narrative"))
-            s = method === :sign ?
-                identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
-                identify_narrative(model, check_func, narrative_check, horizon;
-                                   max_draws=max_draws, store_all=true, rng=rng)
-            s.irf_draws, s.n_accepted, nothing
-        end
-        n = nvars(model)
-        _check_fevd_orthogonality(@view(irf_draws[1, 1, :, :]), model.Sigma; method=method)
-        decomp_draws = zeros(T, n_acc, n, n, horizon)
-        props_draws = zeros(T, n_acc, n, n, horizon)
-        for i in 1:n_acc
-            d, p = _compute_fevd(irf_draws[i, :, :, :], n, horizon)
-            decomp_draws[i, :, :, :] = d
-            props_draws[i, :, :, :] = p
-        end
-        decomp = zeros(T, n, n, horizon)
-        props = zeros(T, n, n, horizon)
-        @inbounds for v in 1:n, sh in 1:n, h in 1:horizon
-            if wts === nothing
-                decomp[v, sh, h] = quantile(@view(decomp_draws[:, v, sh, h]), T(0.5))
-                props[v, sh, h] = quantile(@view(props_draws[:, v, sh, h]), T(0.5))
-            else
-                decomp[v, sh, h] = _weighted_quantile(decomp_draws[:, v, sh, h], wts, T(0.5))
-                props[v, sh, h] = _weighted_quantile(props_draws[:, v, sh, h], wts, T(0.5))
-            end
-        end
-        return FEVD{T}(decomp, props, model.varnames, snames, n_acc)
+        handler = get(_FEVD_SETID_DISPATCH, method, nothing)
+        handler === nothing && throw(ArgumentError("Unsupported set-identified FEVD method: :$method"))
+        return (handler(model, horizon, method, snames, check_func, narrative_check,
+                        restrictions, max_draws, rng, kwargs))::FEVD{T}
     end
     # Orthogonal FEVD shares are strictly invariant to scalar shock rescaling
     # (rescaling shock j by c multiplies Θ_{h,·j}² by c² and Var(ε_j) by c⁻²);

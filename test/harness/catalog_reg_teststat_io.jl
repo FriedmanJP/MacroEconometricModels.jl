@@ -8,32 +8,32 @@
 # (120 serializable types + LeontiefModel / GhoshModel non-serial contract entries).
 # Included inside `module TestFixtures`; lazy closures only.
 
-const _CAT_REG_XY = Base.OncePerProcess() do
+const _CAT_REG_XY = Base.OncePerProcess{Any}() do
     rng = Xoshiro(779)
     n = 60
     X = hcat(ones(n), randn(rng, n), randn(rng, n))
     y = X * [1.0, 0.6, -0.4] .+ 0.4 .* randn(rng, n)
     (y=y, X=X, vn=["const", "x1", "x2"])
 end
-const _CAT_REG_OLS = Base.OncePerProcess(() -> begin
+const _CAT_REG_OLS = Base.OncePerProcess{Any}(() -> begin
     d = _CAT_REG_XY()
     estimate_reg(d.y, d.X; varnames=d.vn)
 end)
-const _CAT_REG_LOGIT = Base.OncePerProcess() do
+const _CAT_REG_LOGIT = Base.OncePerProcess{Any}() do
     rng = Xoshiro(7794)
     n = 120
     Xl = hcat(ones(n), randn(rng, n), randn(rng, n))
     yb = Float64.((Xl * [0.0, 0.6, -0.5] .+ randn(rng, n)) .> 0)
     estimate_logit(yb, Xl; varnames=["const", "x1", "x2"])
 end
-const _CAT_REG_PROBIT = Base.OncePerProcess() do
+const _CAT_REG_PROBIT = Base.OncePerProcess{Any}() do
     rng = Xoshiro(7794)
     n = 120
     Xl = hcat(ones(n), randn(rng, n), randn(rng, n))
     yb = Float64.((Xl * [0.0, 0.6, -0.5] .+ randn(rng, n)) .> 0)
     estimate_probit(yb, Xl; varnames=["const", "x1", "x2"])
 end
-const _CAT_REG_MLOGIT = Base.OncePerProcess() do
+const _CAT_REG_MLOGIT = Base.OncePerProcess{Any}() do
     rng = Xoshiro(7795)
     n = 150
     Xm = hcat(ones(n), randn(rng, n), randn(rng, n))
@@ -50,17 +50,17 @@ const _CAT_REG_MLOGIT = Base.OncePerProcess() do
     end
     estimate_mlogit(y, Xm; varnames=["const", "x1", "x2"])
 end
-const _CAT_REG_COUNT = Base.OncePerProcess() do
+const _CAT_REG_COUNT = Base.OncePerProcess{Any}() do
     d = readdlm(joinpath(dirname(@__DIR__), "fixtures_data", "regression", "count_oracle.csv"), ',', Float64)
     n = size(d, 1)
     Xc = hcat(ones(n), d[:, 4], d[:, 5])
     (y_pois=d[:, 1], y_nb=d[:, 2], X=Xc, vn=["const", "x1", "x2"])
 end
-const _CAT_REG_POISSON = Base.OncePerProcess(() -> begin
+const _CAT_REG_POISSON = Base.OncePerProcess{Any}(() -> begin
     d = _CAT_REG_COUNT()
     estimate_poisson(d.y_pois, d.X; varnames=d.vn, cov_type=:mle)
 end)
-const _CAT_REG_IV = Base.OncePerProcess() do
+const _CAT_REG_IV = Base.OncePerProcess{Any}() do
     rng = Xoshiro(7796)
     n = 180
     z = randn(rng, n); vv = randn(rng, n)
@@ -69,7 +69,7 @@ const _CAT_REG_IV = Base.OncePerProcess() do
     estimate_iv(1.0 .* xen .+ u, hcat(ones(n), xen), hcat(ones(n), z);
                 endogenous=[2], varnames=["const", "x"], cov_type=:ols)
 end
-const _CAT_REG_PANEL_PD = Base.OncePerProcess() do
+const _CAT_REG_PANEL_PD = Base.OncePerProcess{Any}() do
     rng = Xoshiro(7798)
     Ng, Tp = 16, 10; N = Ng * Tp
     alpha = repeat(randn(rng, Ng), inner=Tp)
@@ -83,9 +83,9 @@ const _CAT_REG_PANEL_PD = Base.OncePerProcess() do
                    y=yp, x1=x1, x2=x2, xen=xen, z1=z1, z2=z2, yb=yb)
     xtset(df, :id, :t)
 end
-const _CAT_REG_FE = Base.OncePerProcess(() -> estimate_panel_reg(_CAT_REG_PANEL_PD(), :y, [:x1, :x2]; model=:fe))
-const _CAT_REG_RE = Base.OncePerProcess(() -> estimate_panel_reg(_CAT_REG_PANEL_PD(), :y, [:x1, :x2]; model=:re))
-const _CAT_REG_DID_PD = Base.OncePerProcess() do
+const _CAT_REG_FE = Base.OncePerProcess{Any}(() -> estimate_panel_reg(_CAT_REG_PANEL_PD(), :y, [:x1, :x2]; model=:fe))
+const _CAT_REG_RE = Base.OncePerProcess{Any}(() -> estimate_panel_reg(_CAT_REG_PANEL_PD(), :y, [:x1, :x2]; model=:re))
+const _CAT_REG_DID_PD = Base.OncePerProcess{Any}() do
     rng = Xoshiro(780)
     n_u, n_t = 30, 14
     treat_times = zeros(Int, n_u)
@@ -110,7 +110,7 @@ const _CAT_REG_DID_PD = Base.OncePerProcess() do
     xtset(DataFrame(id=id, t=t, y=y, treat_time=tt, treat=tr, cohort=co),
           :id, :t; cohort=:cohort, frequency=Quarterly)
 end
-const _CAT_REG_DID = Base.OncePerProcess() do
+const _CAT_REG_DID = Base.OncePerProcess{Any}() do
     estimate_did(_CAT_REG_DID_PD(), :y, :treat_time;
                  method=:callaway_santanna, leads=2, horizon=3, base_period=:universal)
 end
@@ -269,7 +269,7 @@ register_contract!(:regression, "NegativeWeightResult", () -> test_negative_weig
 register_contract!(:regression, "HonestDiDResult", () -> sensitivity_honest_did(_CAT_REG_DID(); Mbar=1.0))
 
 # ── :teststat (48) ───────────────────────────────────────────────────────────
-const _CAT_TS_STAT = Base.OncePerProcess() do
+const _CAT_TS_STAT = Base.OncePerProcess{Any}() do
     cv = Dict(1 => -3.43, 5 => -2.86, 10 => -2.57)
     cv_ers = Dict(1 => 1.9, 5 => 3.2, 10 => 4.0)
     npcv = Dict(:MZa => Dict(1 => -13.8, 5 => -8.1, 10 => -5.7),
@@ -375,9 +375,9 @@ for _nm in ("JohansenResult", "ADF2BreakResult", "ADFResult", "AndrewsResult", "
 end
 
 # ── :io (22 serializable + LeontiefModel / GhoshModel non-serial) ────────────
-const _CAT_IO = Base.OncePerProcess(() -> load_example(:wiot))
-const _CAT_IO_NET = Base.OncePerProcess(() -> production_network(_CAT_IO()))
-const _CAT_IO_BFLOC = Base.OncePerProcess(() -> baqaee_farhi(_CAT_IO_NET()))
+const _CAT_IO = Base.OncePerProcess{Any}(() -> load_example(:wiot))
+const _CAT_IO_NET = Base.OncePerProcess{Any}(() -> production_network(_CAT_IO()))
+const _CAT_IO_BFLOC = Base.OncePerProcess{Any}(() -> baqaee_farhi(_CAT_IO_NET()))
 
 register_contract!(:io, "IOData", _CAT_IO; serial_mode=:full)
 register_contract!(:io, "IOMetadata", () -> _CAT_IO().meta)

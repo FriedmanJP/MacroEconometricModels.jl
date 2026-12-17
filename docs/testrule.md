@@ -180,13 +180,13 @@ sandbox. Treat cached fixture returns as **read-only** (never mutate in place).
   `fixture_pwt()`.
 - **Worker-cached canonical models** (`Base.OncePerProcess`):
   `fixture_var()`, `fixture_bvar()`, `fixture_reg()`, `fixture_panel()`,
-  `FIXTURE_NK_ECON`, `fixture_dsge_nk()`, `fixture_ha_huggett()`, `fixture_ha_ss()`.
+  `fixture_nk_econ()`, `fixture_dsge_nk()`, `fixture_ha_huggett()`, `fixture_ha_ss()`.
 - **Declarative contract catalog (`register_contract!`)**:
   All 5 pillar catalogs (`catalog_data_ts.jl`, `catalog_multivariate.jl`,
   `catalog_reg_teststat_io.jl`, `catalog_structural_dsl_ra.jl`,
-  `catalog_structural_ha.jl`) register lazy `ContractEntry` builders via
-  `register_contract!`, exposed through `all_contract_entries()` and
-  `contract_entries(pillars...)`.
+  `catalog_structural_ha.jl`) load lazily per pillar on first access via
+  `all_contract_entries()` or `contract_entries(pillars...)`, registering lazy
+  `ContractEntry` builders via `register_contract!`.
 
 ---
 

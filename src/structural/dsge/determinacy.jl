@@ -418,7 +418,7 @@ function determinacy_region(spec::_CompiledSpec{T},
                             theta_base::AbstractDict{Symbol,<:Real}=spec.param_values;
                             params,
                             grids,
-                            div::Real=1.0 + 1e-8,
+                            div::Real=_qz_default_div(T),
                             rank_rtol::Real=default_abstol(T),
                             method::Symbol=:gensys,
                             threaded::Bool=true,

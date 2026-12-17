@@ -49,8 +49,9 @@ and uniqueness), differing only in the recorded `method` metadata. Accepts both 
 - `DSGESolution{T}`: first-order solution with `method=:blanchard_kahn`; `eu=[1,1]` signals determinacy.
 """
 function blanchard_kahn(ld::LinearDSGE{T}, spec::_CompiledSpec{T};
-                        div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6,
-                        rank_rtol::Real=1e-8,
+                        div::Real=_qz_default_div(T),
+                        cluster_tol::Real=_qz_default_cluster_tol(T),
+                        rank_rtol::Real=_qz_default_rank_rtol(T),
                         sparse::Union{Bool,Symbol}=:auto,
                         warn_cluster::Bool=true,
                         f_lead::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}

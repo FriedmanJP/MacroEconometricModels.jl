@@ -7,34 +7,34 @@
 # Contract catalog for :data, :math, and :timeseries pillars (75 serializable types).
 # Included inside `module TestFixtures`; lazy closures only (zero cost at include time).
 
-const _CAT_TS_Y = Base.OncePerProcess() do
+const _CAT_TS_Y = Base.OncePerProcess{Any}() do
     rng = Xoshiro(781)
     t = collect(1:80)
     0.02 .* t .+ 1.5 .* sin.(2π .* t ./ 16) .+ 0.3 .* randn(rng, 80)
 end
 
-const _CAT_TS_SEASONAL = Base.OncePerProcess() do
+const _CAT_TS_SEASONAL = Base.OncePerProcess{Any}() do
     rng = Xoshiro(7812)
     t = collect(1:96)
     100.0 .+ 0.05 .* t .+ 8.0 .* sin.(2π .* t ./ 12) .+ 0.4 .* randn(rng, 96)
 end
 
-const _CAT_TS_AR = Base.OncePerProcess(() -> estimate_ar(randn(Xoshiro(11), 160), 2))
-const _CAT_TS_ARDL = Base.OncePerProcess() do
+const _CAT_TS_AR = Base.OncePerProcess{Any}(() -> estimate_ar(randn(Xoshiro(11), 160), 2))
+const _CAT_TS_ARDL = Base.OncePerProcess{Any}() do
     estimate_ardl(randn(Xoshiro(11), 160), reshape(cumsum(randn(Xoshiro(41), 160)), :, 1); p=1, q=1, case=3)
 end
-const _CAT_TS_NARDL = Base.OncePerProcess() do
+const _CAT_TS_NARDL = Base.OncePerProcess{Any}() do
     estimate_nardl(randn(Xoshiro(11), 160), reshape(cumsum(randn(Xoshiro(41), 160)), :, 1); p=1, q=1)
 end
-const _CAT_TS_GARCH = Base.OncePerProcess(() -> estimate_garch(randn(Xoshiro(7), 250), 1, 1))
-const _CAT_TS_GMIDAS = Base.OncePerProcess() do
+const _CAT_TS_GARCH = Base.OncePerProcess{Any}(() -> estimate_garch(randn(Xoshiro(7), 250), 1, 1))
+const _CAT_TS_GMIDAS = Base.OncePerProcess{Any}() do
     estimate_garch_midas(randn(Xoshiro(38), 400), randn(Xoshiro(39), 400); K=12, m=22)
 end
-const _CAT_TS_MGARCH = Base.OncePerProcess(() -> estimate_dcc(randn(Xoshiro(40), 220, 2)))
-const _CAT_TS_STAR = Base.OncePerProcess() do
+const _CAT_TS_MGARCH = Base.OncePerProcess{Any}(() -> estimate_dcc(randn(Xoshiro(40), 220, 2)))
+const _CAT_TS_STAR = Base.OncePerProcess{Any}() do
     estimate_star(randn(Xoshiro(414), 120), 1; d=1, type=:auto, n_gamma=6, n_c=6)
 end
-const _CAT_TS_MS = Base.OncePerProcess() do
+const _CAT_TS_MS = Base.OncePerProcess{Any}() do
     rng = Xoshiro(415)
     n = 160
     y = zeros(n)
@@ -47,7 +47,7 @@ const _CAT_TS_MS = Base.OncePerProcess() do
     end
     estimate_ms_ar(y, 1; k_regimes=2)
 end
-const _CAT_TS_THR = Base.OncePerProcess() do
+const _CAT_TS_THR = Base.OncePerProcess{Any}() do
     rng = Xoshiro(5)
     y = zeros(120)
     for t in 2:120
@@ -55,25 +55,25 @@ const _CAT_TS_THR = Base.OncePerProcess() do
     end
     estimate_setar(y, 1; d=1, linearity=false)
 end
-const _CAT_TS_MIDAS = Base.OncePerProcess() do
+const _CAT_TS_MIDAS = Base.OncePerProcess{Any}() do
     rng = Xoshiro(409)
     estimate_midas(randn(rng, 40), randn(rng, 120); m=3, K=4, weights=:umidas, p_ar=0)
 end
-const _CAT_TS_SSM = Base.OncePerProcess() do
+const _CAT_TS_SSM = Base.OncePerProcess{Any}() do
     estimate_local_level(cumsum(randn(Xoshiro(23), 70)))
 end
-const _CAT_TS_TSD = Base.OncePerProcess() do
+const _CAT_TS_TSD = Base.OncePerProcess{Any}() do
     TimeSeriesData(hcat(_CAT_TS_Y(), randn(Xoshiro(7815), 80));
                    varnames=["y", "x"], frequency=Quarterly,
                    vardesc=Dict("y" => "target"))
 end
-const _CAT_TS_PANEL = Base.OncePerProcess() do
+const _CAT_TS_PANEL = Base.OncePerProcess{Any}() do
     rng = Xoshiro(416)
     df = DataFrame(id=repeat(1:6; inner=10), t=repeat(1:10, 6),
                    y=randn(rng, 60), x=randn(rng, 60))
     xtset(df, :id, :t; frequency=Quarterly)
 end
-const _CAT_TS_FCEVAL = Base.OncePerProcess() do
+const _CAT_TS_FCEVAL = Base.OncePerProcess{Any}() do
     t = collect(1.0:40.0)
     actual = 2.0 .+ 0.5 .* sin.(0.2 .* t)
     e1 = sin.(0.3 .* t)

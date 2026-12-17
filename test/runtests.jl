@@ -65,10 +65,32 @@ exeflags = ["--threads=$(_worker_threads)"]
 test_worker(name, iwc) = name in ISOLATED_TESTS ?
     ParallelTestRunner.addworker(; init_worker_code=iwc, exeflags) : nothing
 
+const _history_key = _suite !== nothing ? _suite :
+                     _unit ? "unit" : _slow_only ? "slow" : nothing
+
+# Seed LPT priors when no duration history exists yet (ephemeral/cold CI runners).
+# Missing keys default to 10.0 (never Inf, which PTR sorts ahead of known tests).
+if _args.list === nothing && length(testsuite) > 1 && isdefined(ParallelTestRunner, :TestHistory)
+    try
+        th = ParallelTestRunner.TestHistory
+        hist_durs, _ = th.load_test_history(MacroEconometricModels, _history_key)
+        if isempty(hist_durs)
+            priors = Dict{String,Float64}(
+                k => get(HEAVY_TEST_PRIORS, k, 10.0) for k in keys(testsuite)
+            )
+            th.save_test_history(MacroEconometricModels, (priors, Set{String}());
+                                 history_key=_history_key)
+        end
+    catch e
+        e isa InterruptException && rethrow()
+    end
+end
+
 println("MacroEconometricModels tests: ",
         _unit ? "unit" : _slow_only ? "slow-only" : _slow ? "all+slow" : "unit+integration",
         _suite === nothing ? "" : ", suite=$(_suite)",
         ", $(length(testsuite)) files, $(_worker_threads) threads/worker")
 
 runtests(MacroEconometricModels, _args; testsuite, init_code, init_worker_code,
-         test_worker, exeflags, history_key=_suite)
+         test_worker, exeflags, memory_per_worker=4 * Int64(2)^30,
+         history_key=_history_key)

@@ -601,7 +601,7 @@ struct ContractEntry
     plot_kwargs::NamedTuple
 end
 
-function run_contract_entry(e::ContractEntry)
+function _run_contract_entry_impl(e::ContractEntry)
     @testset "$(e.pillar)/$(e.name)" begin
         obj = _MEM._suppress_warnings() do
             e.build()
@@ -632,5 +632,7 @@ function run_contract_entry(e::ContractEntry)
         end
     end
 end
+
+run_contract_entry(e::ContractEntry) = Base.invokelatest(_run_contract_entry_impl, e)
 
 end # module TestContracts

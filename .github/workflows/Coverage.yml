@@ -4,8 +4,6 @@ on:
   schedule:
     # Weekly Tuesday 03:00 JST (Monday 18:00 UTC) public coverage audit across all 4 integration shards.
     - cron: '0 18 * * 1'
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 concurrency:
@@ -63,10 +61,13 @@ jobs:
         with:
           coverage: true
           check_bounds: 'yes'
-          test_args: --suite=${{ matrix.suite }} --jobs=2
+          test_args: --suite=${{ matrix.suite }} --jobs=2 --worker-threads=2
         env:
-          JULIA_NUM_THREADS: auto
+          JULIA_NUM_THREADS: "2"
           OPENBLAS_NUM_THREADS: "1"
+          JULIA_TEST_MAXRSS_MB: "5600"
+          JULIA_NUM_PRECOMPILE_TASKS: "4"
+          JULIA_IMAGE_THREADS: "4"
 
       - uses: julia-actions/julia-processcoverage@03114f09f119417c3242a9fb6e0b722676aedf38 # v1.2.2
         with:

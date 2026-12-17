@@ -11,107 +11,121 @@
 # Named module-level callback for FunctionConstraint (serializes via TestFixtures).
 _cat_fcon_g(δ, paths) = [1.0]
 
-const _CAT_RBC = @model CatRBC begin
-    @parameters β=0.99 α=0.36 δ=0.025 ρ=0.9 σ=0.03
-    @variables k, c, z
-    @shocks ε ~ Normal(0, 1)
-    @equations begin
-        :tfp   => z[t] = ρ * z[t - 1] + σ * ε[t]
-        :res   => k[t] = exp(z[t]) * k[t - 1]^α + (1 - δ) * k[t - 1] - c[t]
-        :euler => 1 / c[t] = β * 𝔼[(1 / c[t + 1]) * (α * exp(z[t + 1]) * k[t]^(α - 1) + 1 - δ)]
-    end
-end
-
-const _CAT_AR1 = @model CatAR1 begin
-    @parameters ρ=0.9 σ=0.01
-    @variables y
-    @shocks ε ~ Normal(0, 1)
-    @equations begin
-        :ar1 => y[t] = ρ * y[t - 1] + σ * ε[t]
-    end
-    @steady_state begin
-        y = 0.0
-    end
-end
-
-const _CAT_BELLMAN = @model CatBellman begin
-    @parameters β=0.99 α=0.36 δ=0.025 ρ=0.95 σ=0.007
-    @variables c, k, a
-    @shocks ε ~ Normal(0, 1)
-    @equations begin
-        :tfp => a[t] = ρ * a[t - 1] + σ * ε[t]
-    end
-    @optimize begin
-        @objective discount=β flow=log(c[t])
-        @choose c, k
-        @subject_to begin
-            :resource => c[t] + k[t] = exp(a[t]) * k[t - 1]^α + (1 - δ) * k[t - 1]
+const _CAT_RBC = Base.OncePerProcess{Any}() do
+    @model CatRBC begin
+        @parameters β=0.99 α=0.36 δ=0.025 ρ=0.9 σ=0.03
+        @variables k, c, z
+        @shocks ε ~ Normal(0, 1)
+        @equations begin
+            :tfp   => z[t] = ρ * z[t - 1] + σ * ε[t]
+            :res   => k[t] = exp(z[t]) * k[t - 1]^α + (1 - δ) * k[t - 1] - c[t]
+            :euler => 1 / c[t] = β * 𝔼[(1 / c[t + 1]) * (α * exp(z[t + 1]) * k[t]^(α - 1) + 1 - δ)]
         end
     end
 end
 
-const _CAT_OCC_SPEC = @model CatOccBin linear=true begin
-    @parameters rho=0.9 phi=1.5
-    @variables y, i
-    @shocks e ~ Normal(0, 1)
-    @equations begin
-        :y_eq => y[t] = rho * y[t - 1] + e[t]
-        :i_eq => i[t] = phi * y[t]
+const _CAT_AR1 = Base.OncePerProcess{Any}() do
+    @model CatAR1 begin
+        @parameters ρ=0.9 σ=0.01
+        @variables y
+        @shocks ε ~ Normal(0, 1)
+        @equations begin
+            :ar1 => y[t] = ρ * y[t - 1] + σ * ε[t]
+        end
+        @steady_state begin
+            y = 0.0
+        end
     end
 end
 
-const _CAT_NK_W5 = @model CatNKW5 linear=true begin
-    @parameters beta=0.99 kappa=0.15 psi1=1.5 psi2=0.125 rho_r=0.75 rho_d=0.80 rho_pi=0.50 sigma_r=0.01 sigma_d=0.02 sigma_pi=0.01
-    @variables y, pi, r, xd, xpi
-    @shocks begin
-        e_r ~ Normal(0, 1)
-        e_d ~ Normal(0, 1)
-        e_pi ~ Normal(0, 1)
-    end
-    @equations begin
-        :is   => y[t] = 𝔼[y[t + 1]] - (r[t] - 𝔼[pi[t + 1]]) + xd[t]
-        :nkpc => pi[t] = beta * 𝔼[pi[t + 1]] + kappa * y[t] + xpi[t]
-        :tr   => r[t] = rho_r * r[t - 1] + (1 - rho_r) * (psi1 * pi[t] + psi2 * y[t]) + sigma_r * e_r[t]
-        :xd   => xd[t] = rho_d * xd[t - 1] + sigma_d * e_d[t]
-        :xpi  => xpi[t] = rho_pi * xpi[t - 1] + sigma_pi * e_pi[t]
+const _CAT_BELLMAN = Base.OncePerProcess{Any}() do
+    @model CatBellman begin
+        @parameters β=0.99 α=0.36 δ=0.025 ρ=0.95 σ=0.007
+        @variables c, k, a
+        @shocks ε ~ Normal(0, 1)
+        @equations begin
+            :tfp => a[t] = ρ * a[t - 1] + σ * ε[t]
+        end
+        @optimize begin
+            @objective discount=β flow=log(c[t])
+            @choose c, k
+            @subject_to begin
+                :resource => c[t] + k[t] = exp(a[t]) * k[t - 1]^α + (1 - δ) * k[t - 1]
+            end
+        end
     end
 end
 
-const _CAT_OBS = @observe CatObs begin
-    @parameters begin
-        mu_y = 0.1
-        sigma_me = 0.02
+const _CAT_OCC_SPEC = Base.OncePerProcess{Any}() do
+    @model CatOccBin linear=true begin
+        @parameters rho=0.9 phi=1.5
+        @variables y, i
+        @shocks e ~ Normal(0, 1)
+        @equations begin
+            :y_eq => y[t] = rho * y[t - 1] + e[t]
+            :i_eq => i[t] = phi * y[t]
+        end
     end
-    y_obs[t] ~ y[t] + mu_y + Normal(0, sigma_me)
 end
 
-const _CAT_PRIOR = @priors begin
-    ρ ~ BetaMS(0.8, 0.1) in (0.05, 0.99)
-    (σ, sigma_me) ~ MvNormal([0.02, 0.02], [0.04 0.01; 0.01 0.04]) in (1e-4, 1.0)
+const _CAT_NK_W5 = Base.OncePerProcess{Any}() do
+    @model CatNKW5 linear=true begin
+        @parameters beta=0.99 kappa=0.15 psi1=1.5 psi2=0.125 rho_r=0.75 rho_d=0.80 rho_pi=0.50 sigma_r=0.01 sigma_d=0.02 sigma_pi=0.01
+        @variables y, pi, r, xd, xpi
+        @shocks begin
+            e_r ~ Normal(0, 1)
+            e_d ~ Normal(0, 1)
+            e_pi ~ Normal(0, 1)
+        end
+        @equations begin
+            :is   => y[t] = 𝔼[y[t + 1]] - (r[t] - 𝔼[pi[t + 1]]) + xd[t]
+            :nkpc => pi[t] = beta * 𝔼[pi[t + 1]] + kappa * y[t] + xpi[t]
+            :tr   => r[t] = rho_r * r[t - 1] + (1 - rho_r) * (psi1 * pi[t] + psi2 * y[t]) + sigma_r * e_r[t]
+            :xd   => xd[t] = rho_d * xd[t - 1] + sigma_d * e_d[t]
+            :xpi  => xpi[t] = rho_pi * xpi[t - 1] + sigma_pi * e_pi[t]
+        end
+    end
 end
 
-const _CAT_AR1_SOL = Base.OncePerProcess(() -> solve(_CAT_AR1))
-const _CAT_RBC_SOL = Base.OncePerProcess(() -> solve(_CAT_RBC))
-const _CAT_RBC_PERT2 = Base.OncePerProcess(() -> perturbation_solver(_CAT_RBC; order=2))
-const _CAT_AR1_PROJ = Base.OncePerProcess(() -> collocation_solver(_CAT_AR1; grid=:tensor, degree=3, verbose=false))
-const _CAT_NK_W5_SOL = Base.OncePerProcess(() -> solve(_CAT_NK_W5))
-const _CAT_NK_W5_Y = Base.OncePerProcess(() -> simulate(_CAT_NK_W5_SOL(), 100; seed=914)[:, 1:3])
-const _CAT_HUG_ECON = Base.OncePerProcess(() -> Presets.huggett(; n_a=25, a_max=6.0))
-const _CAT_HUG_MBSS = Base.OncePerProcess(() -> _MEM._suppress_warnings(() -> steady_state(_CAT_HUG_ECON(); tol=1e-3, max_iter=30)))
-const _CAT_OCC_CON = Base.OncePerProcess(() -> parse_constraint(:(i[t] >= 0), _CAT_OCC_SPEC))
-const _CAT_ABCD_NF = Base.OncePerProcess(() -> ABCDSystem([0.5;;], [1.0;;], [2.0;;], [1.0;;]))
-const _CAT_AR1_ZDH = Base.OncePerProcess(() -> _MEM._build_observation_equation(_CAT_AR1_SOL().spec, [:y], [0.01]))
-const _CAT_RI_PROB = Base.OncePerProcess(() -> RationalInattentionProblem(0.8, 1.0, 1.0; capacity=0.75))
-const _CAT_RI_SOL = Base.OncePerProcess(() -> solve_ri_kalman(_CAT_RI_PROB()))
-const _CAT_RI_MB_PROB = Base.OncePerProcess() do
+const _CAT_OBS = Base.OncePerProcess{Any}() do
+    @observe CatObs begin
+        @parameters begin
+            mu_y = 0.1
+            sigma_me = 0.02
+        end
+        y_obs[t] ~ y[t] + mu_y + Normal(0, sigma_me)
+    end
+end
+
+const _CAT_PRIOR = Base.OncePerProcess{Any}() do
+    @priors begin
+        ρ ~ BetaMS(0.8, 0.1) in (0.05, 0.99)
+        (σ, sigma_me) ~ MvNormal([0.02, 0.02], [0.04 0.01; 0.01 0.04]) in (1e-4, 1.0)
+    end
+end
+
+const _CAT_AR1_SOL = Base.OncePerProcess{Any}(() -> solve(_CAT_AR1()))
+const _CAT_RBC_SOL = Base.OncePerProcess{Any}(() -> solve(_CAT_RBC()))
+const _CAT_RBC_PERT2 = Base.OncePerProcess{Any}(() -> perturbation_solver(_CAT_RBC(); order=2))
+const _CAT_AR1_PROJ = Base.OncePerProcess{Any}(() -> collocation_solver(_CAT_AR1(); grid=:tensor, degree=3, verbose=false))
+const _CAT_NK_W5_SOL = Base.OncePerProcess{Any}(() -> solve(_CAT_NK_W5()))
+const _CAT_NK_W5_Y = Base.OncePerProcess{Any}(() -> simulate(_CAT_NK_W5_SOL(), 100; seed=914)[:, 1:3])
+const _CAT_HUG_ECON = Base.OncePerProcess{Any}(() -> Presets.huggett(; n_a=25, a_max=6.0))
+const _CAT_HUG_MBSS = Base.OncePerProcess{Any}(() -> _MEM._suppress_warnings(() -> steady_state(_CAT_HUG_ECON(); tol=1e-3, max_iter=30)))
+const _CAT_OCC_CON = Base.OncePerProcess{Any}(() -> parse_constraint(:(i[t] >= 0), _CAT_OCC_SPEC()))
+const _CAT_ABCD_NF = Base.OncePerProcess{Any}(() -> ABCDSystem([0.5;;], [1.0;;], [2.0;;], [1.0;;]))
+const _CAT_AR1_ZDH = Base.OncePerProcess{Any}(() -> _MEM._build_observation_equation(_CAT_AR1_SOL().spec, [:y], [0.01]))
+const _CAT_RI_PROB = Base.OncePerProcess{Any}(() -> RationalInattentionProblem(0.8, 1.0, 1.0; capacity=0.75))
+const _CAT_RI_SOL = Base.OncePerProcess{Any}(() -> solve_ri_kalman(_CAT_RI_PROB()))
+const _CAT_RI_MB_PROB = Base.OncePerProcess{Any}() do
     MultiBlockRIProblem([:agg => (; rho=0.85, sigma=0.01, weight=1.0, beta=0.99),
                          :idio => (; rho=0.80, sigma=0.10, weight=1.0, beta=0.99)];
                         capacity=2.0, horizon=15)
 end
-const _CAT_BAYES_DSGE = Base.OncePerProcess() do
+const _CAT_BAYES_DSGE = Base.OncePerProcess{Any}() do
     _MEM._suppress_warnings() do
         sim = simulate(_CAT_AR1_SOL(), 30; rng=Xoshiro(763))
-        estimate_dsge_bayes(_CAT_AR1, sim, [0.5];
+        estimate_dsge_bayes(_CAT_AR1(), sim, [0.5];
             priors=Dict(:ρ => Beta(2, 2)), method=:smc, observables=[:y],
             n_draws=24, n_mh_steps=1, ess_target=0.5, measurement_error=[0.01],
             rng=Xoshiro(7631))
@@ -119,20 +133,20 @@ const _CAT_BAYES_DSGE = Base.OncePerProcess() do
 end
 
 # ── DSL / IR / Protocols / AgentBlocks (39) ──────────────────────────────────
-register_contract!(:structural_dsl_ra, "Economy", () -> _CAT_RBC; serial_mode=:full)
-register_contract!(:structural_dsl_ra, "EconomyIR", () -> _CAT_RBC.ir)
-register_contract!(:structural_dsl_ra, "BlockIR", () -> _CAT_RBC.ir.blocks[1])
+register_contract!(:structural_dsl_ra, "Economy", _CAT_RBC; serial_mode=:full)
+register_contract!(:structural_dsl_ra, "EconomyIR", () -> _CAT_RBC().ir)
+register_contract!(:structural_dsl_ra, "BlockIR", () -> _CAT_RBC().ir.blocks[1])
 register_contract!(:structural_dsl_ra, "AgentBlockIR", () -> AgentBlockIR(:hh;
     inputs=[:r, :w], outputs=[:A], states=[AgentStateDecl(:a; bounds=(0.0, 10.0), n_points=10)]))
-register_contract!(:structural_dsl_ra, "EquationBlock", () -> EquationBlock(_CAT_RBC.ir.blocks[1]))
+register_contract!(:structural_dsl_ra, "EquationBlock", () -> EquationBlock(_CAT_RBC().ir.blocks[1]))
 register_contract!(:structural_dsl_ra, "AgentBlock", () -> AgentBlock(AgentBlockIR(:hh)))
-register_contract!(:structural_dsl_ra, "EquationIR", () -> _CAT_RBC.ir.blocks[1].equations[1])
-register_contract!(:structural_dsl_ra, "ParameterDecl", () -> _CAT_RBC.ir.blocks[1].parameters[1])
-register_contract!(:structural_dsl_ra, "VariableDecl", () -> _CAT_RBC.ir.blocks[1].variables[1])
-register_contract!(:structural_dsl_ra, "ShockDecl", () -> _CAT_RBC.ir.blocks[1].shocks[1])
-register_contract!(:structural_dsl_ra, "ConstraintIR", () -> _CAT_BELLMAN.ir.blocks[1].optimize.constraints[1])
+register_contract!(:structural_dsl_ra, "EquationIR", () -> _CAT_RBC().ir.blocks[1].equations[1])
+register_contract!(:structural_dsl_ra, "ParameterDecl", () -> _CAT_RBC().ir.blocks[1].parameters[1])
+register_contract!(:structural_dsl_ra, "VariableDecl", () -> _CAT_RBC().ir.blocks[1].variables[1])
+register_contract!(:structural_dsl_ra, "ShockDecl", () -> _CAT_RBC().ir.blocks[1].shocks[1])
+register_contract!(:structural_dsl_ra, "ConstraintIR", () -> _CAT_BELLMAN().ir.blocks[1].optimize.constraints[1])
 register_contract!(:structural_dsl_ra, "CalibrationTargetIR", () -> CalibrationTargetIR(SymExpr(:var, (:k, 0), SymExpr[]), :β))
-register_contract!(:structural_dsl_ra, "OptimizeIR", () -> _CAT_BELLMAN.ir.blocks[1].optimize)
+register_contract!(:structural_dsl_ra, "OptimizeIR", () -> _CAT_BELLMAN().ir.blocks[1].optimize)
 register_contract!(:structural_dsl_ra, "EpsteinZin", () -> EpsteinZin(0.99, 10.0, 1.5))
 register_contract!(:structural_dsl_ra, "EpsteinZinIR", () -> EpsteinZinIR(
     SymExpr(:param, :beta, SymExpr[]), SymExpr(:param, :gamma, SymExpr[]), SymExpr(:param, :psi, SymExpr[])))
@@ -149,16 +163,16 @@ register_contract!(:structural_dsl_ra, "DispersedInfoSolution", () -> solve(
     Presets.woodford_2003(; precision=50.0), DispersedInfo(; ma_trunc=18, tol=1e-7)))
 register_contract!(:structural_dsl_ra, "InformationDecl", () -> InformationDecl(
     :firms, :sticky, StickyInformation(0.25), Pair{Symbol,SymExpr}[], :common, nothing, Pair{Symbol,SymExpr}[]))
-register_contract!(:structural_dsl_ra, "SymExpr", () -> _CAT_RBC.ir.blocks[1].equations[1].lhs)
+register_contract!(:structural_dsl_ra, "SymExpr", () -> _CAT_RBC().ir.blocks[1].equations[1].lhs)
 register_contract!(:structural_dsl_ra, "ExpectationNode", () -> ExpectationNode(:full, 0, :default))
 register_contract!(:structural_dsl_ra, "AgentStateDecl", () -> AgentStateDecl(:a; bounds=(0.0, 10.0), n_points=10))
-register_contract!(:structural_dsl_ra, "ObsEquationIR", () -> _CAT_OBS.equations[1])
-register_contract!(:structural_dsl_ra, "ObservationModel", () -> _CAT_OBS)
-register_contract!(:structural_dsl_ra, "PriorSpec", () -> _CAT_PRIOR)
-register_contract!(:structural_dsl_ra, "JointPrior", () -> _CAT_PRIOR.joints[1])
+register_contract!(:structural_dsl_ra, "ObsEquationIR", () -> _CAT_OBS().equations[1])
+register_contract!(:structural_dsl_ra, "ObservationModel", _CAT_OBS)
+register_contract!(:structural_dsl_ra, "PriorSpec", _CAT_PRIOR)
+register_contract!(:structural_dsl_ra, "JointPrior", () -> _CAT_PRIOR().joints[1])
 register_contract!(:structural_dsl_ra, "EstimationProblem", () -> EstimationProblem(
-    _CAT_AR1, _CAT_OBS, simulate(_CAT_AR1_SOL(), 25; rng=Xoshiro(1001)); priors=_CAT_PRIOR))
-register_contract!(:structural_dsl_ra, "EconomySteadyState", () -> steady_state(_CAT_AR1))
+    _CAT_AR1(), _CAT_OBS(), simulate(_CAT_AR1_SOL(), 25; rng=Xoshiro(1001)); priors=_CAT_PRIOR()))
+register_contract!(:structural_dsl_ra, "EconomySteadyState", () -> steady_state(_CAT_AR1()))
 register_contract!(:structural_dsl_ra, "MultiBlockSteadyState", _CAT_HUG_MBSS)
 register_contract!(:structural_dsl_ra, "SSJEconomySolution", () -> solve(
     _CAT_HUG_ECON(); ss=_CAT_HUG_MBSS(), T_horizon=10, n_reduced=4))
@@ -176,12 +190,12 @@ register_contract!(:structural_dsl_ra, "DCEGMAgentBlock", () -> Presets.dcegm_re
 register_contract!(:structural_dsl_ra, "LumpyFirmAgentBlock", () -> Presets.khan_thomas(; n_k=8, n_eps=2).blocks[1])
 register_contract!(:structural_dsl_ra, "IntermediaryAgentBlock", () -> Presets.bewley_banks(; n_n=9, n_xi=2).blocks[1])
 register_contract!(:structural_dsl_ra, "InformationDecoratedBlock", () -> InformationDecoratedBlock(
-    EquationBlock(_CAT_RBC.ir.blocks[1]), StickyInformation(0.25)))
+    EquationBlock(_CAT_RBC().ir.blocks[1]), StickyInformation(0.25)))
 register_contract!(:structural_dsl_ra, "AgentInformationBlock", () -> AgentInformationBlock(
     _CAT_HUG_ECON().blocks[1], StickyInformation(0.25)))
 
 # ── RA DSGE / ABCD / DSGE-VAR (22) ───────────────────────────────────────────
-register_contract!(:structural_dsl_ra, "LinearDSGE", () -> linearize(_CAT_RBC))
+register_contract!(:structural_dsl_ra, "LinearDSGE", () -> linearize(_CAT_RBC()))
 register_contract!(:structural_dsl_ra, "DSGESolution", _CAT_RBC_SOL; serial_mode=:full)
 register_contract!(:structural_dsl_ra, "ABCDSystem", () -> to_abcd(_CAT_RBC_SOL()))
 register_contract!(:structural_dsl_ra, "InvertibilityResult", () -> check_invertibility(
@@ -206,11 +220,11 @@ register_contract!(:structural_dsl_ra, "PerturbationSolution", _CAT_RBC_PERT2)
 register_contract!(:structural_dsl_ra, "ProjectionSolution", _CAT_AR1_PROJ)
 register_contract!(:structural_dsl_ra, "PerfectForesightPath", () -> begin
     sh = zeros(20, 1); sh[1, 1] = 1.0
-    solve(_CAT_AR1; method=:perfect_foresight, n_periods=20, shock_path=sh)
+    solve(_CAT_AR1(); method=:perfect_foresight, n_periods=20, shock_path=sh)
 end)
 register_contract!(:structural_dsl_ra, "PrunedStateSpace", () -> pruned_state_space(_CAT_RBC_PERT2()))
 register_contract!(:structural_dsl_ra, "DeterminacyMap", () -> determinacy_region(
-    FIXTURE_NK_ECON; params=:phi_pi, grids=range(0.5, 2.0; length=5)))
+    fixture_nk_econ(); params=:phi_pi, grids=range(0.5, 2.0; length=5)))
 register_contract!(:structural_dsl_ra, "KalmanSmootherResult", () -> begin
     sol = _CAT_AR1_SOL()
     sim = simulate(sol, 30; rng=Xoshiro(762))
@@ -225,10 +239,10 @@ register_contract!(:structural_dsl_ra, "OccBinRegime", () -> OccBinRegime{Float6
     [1.0 0.0; 0.0 1.0], [0.5 0.1; 0.2 0.6], [0.3 0.0; 0.0 0.4], [1.0 0.0; 0.0 1.0]))
 register_contract!(:structural_dsl_ra, "OccBinSolution", () -> begin
     sh = zeros(16, 1); sh[1, 1] = -2.0
-    occbin_solve(_CAT_OCC_SPEC, _CAT_OCC_CON(); shock_path=sh, n_periods=16)
+    occbin_solve(_CAT_OCC_SPEC(), _CAT_OCC_CON(); shock_path=sh, n_periods=16)
 end)
 register_contract!(:structural_dsl_ra, "OccBinIRF", () -> occbin_irf(
-    _CAT_OCC_SPEC, _CAT_OCC_CON(), 1, 16; shock_size=-2.0))
+    _CAT_OCC_SPEC(), _CAT_OCC_CON(), 1, 16; shock_size=-2.0))
 
 # ── Bayesian DSGE (15) ───────────────────────────────────────────────────────
 register_contract!(:structural_dsl_ra, "DSGEPrior", () -> _MEM.DSGEPrior(Dict(
@@ -240,7 +254,7 @@ register_contract!(:structural_dsl_ra, "DSGEStateSpace", () -> begin
 end)
 register_contract!(:structural_dsl_ra, "NonlinearStateSpace", () -> begin
     Z, d, H = _CAT_AR1_ZDH()
-    _MEM._build_nonlinear_state_space(perturbation_solver(_CAT_AR1; order=2), Z, d, H)
+    _MEM._build_nonlinear_state_space(perturbation_solver(_CAT_AR1(); order=2), Z, d, H)
 end)
 register_contract!(:structural_dsl_ra, "ProjectionStateSpace", () -> begin
     Z, d, H = _CAT_AR1_ZDH()
@@ -292,7 +306,7 @@ register_contract!(:structural_dsl_ra, "RILogitModel", () -> estimate_ri_logit(
     repeat(1:4, inner=10); state_id=repeat(1:2, outer=20), max_iter=25))
 
 # ── Counterfactual / OPP (16) ────────────────────────────────────────────────
-const _CAT_CF = Base.OncePerProcess() do
+const _CAT_CF = Base.OncePerProcess{Any}() do
     rng = Xoshiro(783); H = 6
     Tx = [randn(rng, H, 2), 0.5 .* randn(rng, H, 2)]
     Tz = [randn(rng, H, 2)]
