@@ -33,8 +33,12 @@ function _normalize_eqs(eqs::AbstractVector)
             throw(ArgumentError("equation $j must be a (y, X) or (y, X, names) tuple"))
         y = Float64.(collect(e[1]))
         X = Matrix{Float64}(e[2])
+        _validate_data(y, "y (equation $j)")
+        _validate_data(X, "X (equation $j)")
         length(y) == size(X, 1) ||
             throw(ArgumentError("equation $j: length(y)=$(length(y)) ≠ rows(X)=$(size(X, 1))"))
+        size(X, 1) > size(X, 2) ||
+            throw(ArgumentError("equation $j requires T > k (got T=$(size(X, 1)), k=$(size(X, 2)))"))
         if Tn < 0
             Tn = length(y)
         else
@@ -286,8 +290,13 @@ function estimate_sur(eqs::AbstractVector; iterate::Bool=false, tol::Real=defaul
     ses = [sqrt.(max.(diag(A)[_block_range(Xs, j)], zero(T))) for j in 1:M]
     det_sigma = det(Sigma)
     mcr2 = _mcelroy_r2(resids, ys, Sinv)
-    # Gaussian system log-likelihood at Σ̂: −(MT/2)(1+ln 2π) − (T/2)ln|Σ̂|.
-    loglik = -T(M * Tn) / 2 * (one(T) + log(T(2π))) - T(Tn) / 2 * log(max(det_sigma, T(1e-300)))
+    # Exact Gaussian system log-likelihood at (β̂_FGLS, Σ̂):
+    #   ℓ(β̂, Σ̂) = -(MT/2) ln(2π) - (T/2) ln|Σ̂| - (T/2) tr(Σ̂⁻¹ S_FGLS),
+    # where S_FGLS = U(β̂)'U(β̂)/T. When Σ̂ = S_FGLS (iterated MLE / restricted),
+    # tr(Σ̂⁻¹ S_FGLS) = M and this collapses to -(MT/2)(1 + ln 2π) - (T/2) ln|Σ̂|.
+    S_fgls = _sigma_from_resids(resids, Tn)
+    loglik = -T(M * Tn) / 2 * log(T(2π)) - T(Tn) / 2 * log(max(det_sigma, T(1e-300))) -
+             T(Tn) / 2 * tr(Sinv * S_fgls)
 
     SURModel{T}(enames, vns, betablk, ses, A, Sigma, resids, fitted, Tn,
                 det_sigma, mcr2, loglik, iters, iterate, restricted)

@@ -102,11 +102,12 @@ function _kreg_cv(xs::AbstractVector{T}, ys::AbstractVector{T}, h::T,
     s = zero(T)
     @inbounds for i in 1:n
         denom = one(T) - hii[i]
-        abs(denom) < 1e-8 && return T(Inf)
+        (!isfinite(denom) || abs(denom) < T(1e-8)) && return T(Inf)
         r = (ys[i] - fitted[i]) / denom
         s += r * r
     end
-    return s / n
+    val = s / T(n)
+    return isfinite(val) ? val : T(Inf)
 end
 
 """
@@ -164,11 +165,16 @@ function estimate_kernel_reg(y::AbstractVector{<:Real}, x::AbstractVector{<:Real
             best_h = href; best_cv = T(Inf)
             for hc in grid
                 cv = _kreg_cv(xs, ys, hc, deg, kernel)
-                if cv < best_cv
+                if isfinite(cv) && cv < best_cv
                     best_cv = cv; best_h = hc
                 end
             end
-            h = best_h; bw_method = :cv
+            if isfinite(best_cv)
+                h = best_h; bw_method = :cv
+            else
+                @warn "estimate_kernel_reg: leave-one-out CV failed at all candidate bandwidths; falling back to rule-of-thumb bandwidth :rot"
+                h = href; bw_method = :rot
+            end
         else
             throw(ArgumentError("unknown bandwidth rule :$bw (use :cv, :rot, or a real value)"))
         end

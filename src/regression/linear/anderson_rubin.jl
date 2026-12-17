@@ -197,13 +197,12 @@ const _AR_VALID_COVS = (:ols, :hc0, :hc1, :hc2, :hc3, :cluster, :twoway, :drisco
 function _ar_cluster_meat(Zb::Matrix{T}, resid::Vector{T},
                           ids::AbstractVector) where {T<:AbstractFloat}
     n, q = size(Zb)
-    uc = unique(ids)
-    G = length(uc)
+    buckets = _cluster_buckets(ids)
+    G = length(buckets)
     G >= 2 || throw(ArgumentError("Need at least 2 clusters, got $G"))
     V = zeros(T, q, q)
     score = Vector{T}(undef, q)
-    for g in uc
-        idx = findall(==(g), ids)
+    for idx in buckets
         fill!(score, zero(T))
         @inbounds for i in idx
             ri = resid[i]
@@ -214,6 +213,22 @@ function _ar_cluster_meat(Zb::Matrix{T}, resid::Vector{T},
         BLAS.ger!(one(T), score, score, V)
     end
     return V, G
+end
+
+"""O(n) check whether every level of `fe_ids` maps to a single cluster in `cl`."""
+function _ar_fe_nested_in_clusters(fe_ids::AbstractVector, cl::AbstractVector)
+    seen = Dict{Any,Any}()
+    @inbounds for i in eachindex(fe_ids, cl)
+        g = fe_ids[i]
+        c = cl[i]
+        prev = get(seen, g, nothing)
+        if prev === nothing
+            seen[g] = c
+        elseif prev != c
+            return false
+        end
+    end
+    return true
 end
 
 """Row-wise projection leverages `h_i = h_absorb[i] + (P_W)_ii + ||Zb_i||^2`."""
@@ -271,7 +286,8 @@ function _ar_stat(y::Vector{T}, Xen::Matrix{T}, W::Matrix{T}, Zb::Matrix{T},
                   bandwidth::Int=0,
                   df_absorb::Int=0,
                   h_absorb::Union{Nothing,Vector{T}}=nothing,
-                  time_ids::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
+                  time_ids::Union{Nothing,AbstractVector}=nothing,
+                  entity_nested::Bool=false) where {T<:AbstractFloat}
     n, q = size(Zb)
     ytil = y .- Xen * beta0
     ytil_perp = isempty(W) ? ytil : _partial_out(ytil, W)
@@ -323,9 +339,11 @@ function _ar_stat(y::Vector{T}, Xen::Matrix{T}, W::Matrix{T}, Zb::Matrix{T},
         Vt, Gt = _ar_cluster_meat(Zb, resid, time_ids)
         pairs = [(clusters[i], time_ids[i]) for i in 1:n]
         Vet, Get = _ar_cluster_meat(Zb, resid, pairs)
-        V .= (T(Ge) / T(Ge - 1)) .* Ve .+ (T(Gt) / T(Gt - 1)) .* Vt .-
-             (T(Get) / T(Get - 1)) .* Vet
-        V .*= T(n - 1) / T(max(df2, 1))
+        df_e = max(n - m - (entity_nested ? 0 : df_absorb), 1)
+        df_nonnested = max(df2, 1)
+        V .= (T(Ge) / T(Ge - 1) * T(n - 1) / T(df_e)) .* Ve .+
+             (T(Gt) / T(Gt - 1) * T(n - 1) / T(df_nonnested)) .* Vt .-
+             (T(Get) / T(Get - 1) * T(n - 1) / T(df_nonnested)) .* Vet
         V = T(0.5) .* (V .+ V')
         F_ev = eigen(Symmetric(V))
         if any(<(zero(T)), F_ev.values)
@@ -335,14 +353,13 @@ function _ar_stat(y::Vector{T}, Xen::Matrix{T}, W::Matrix{T}, Zb::Matrix{T},
     elseif cov_type === :driscoll_kraay
         utimes = sort(unique(time_ids))
         Tu = length(utimes)
+        tpos = Dict(tval => ti for (ti, tval) in enumerate(utimes))
         St = zeros(T, Tu, q)
-        for (ti, tval) in enumerate(utimes)
-            idx = findall(==(tval), time_ids)
-            @inbounds for i in idx
-                ri = resid[i]
-                for a in 1:q
-                    St[ti, a] += Zb[i, a] * ri
-                end
+        @inbounds for i in 1:n
+            ti = tpos[time_ids[i]]
+            ri = resid[i]
+            for a in 1:q
+                St[ti, a] += Zb[i, a] * ri
             end
         end
         L_dk = bandwidth > 0 ? bandwidth : max(1, floor(Int, 4 * (Tu / 100.0)^(2 / 9)))
@@ -411,7 +428,7 @@ function _ar_unpack(m::PanelIVModel{T}) where {T<:AbstractFloat}
     orig_endog_v = Vector{Int}(orig_endog)
     groups = m.data.group_id
     times = m.data.time_id
-    ug = unique(groups)
+    g_buckets = _cluster_buckets(groups)
 
     if m.method === :fe_iv
         # Within-demean raw (y, X, Z) by entity so fixed effects are eliminated
@@ -425,8 +442,7 @@ function _ar_unpack(m::PanelIVModel{T}) where {T<:AbstractFloat}
         X_t = similar(X_raw)
         Z_t = similar(Z_raw)
         h_abs = zeros(T, n)
-        for g in ug
-            idx = findall(==(g), groups)
+        for idx in g_buckets
             invTg = one(T) / T(length(idx))
             ym = mean(@view y_raw[idx])
             xm = vec(mean(@view(X_raw[idx, :]); dims=1))
@@ -443,23 +459,40 @@ function _ar_unpack(m::PanelIVModel{T}) where {T<:AbstractFloat}
             end
         end
         return (y_t, X_t, Z_t, orig_endog_v, orig_endog_v, m.cov_type, m.varnames,
-                groups, times, length(ug), h_abs)
+                groups, times, length(g_buckets), h_abs)
     elseif m.method === :fd_iv
         # m.y, m.X, m.Z are already first-differenced without intercept; prepend constant
         n_fd = length(m.y)
         y_t = Vector{T}(m.y)
         X_t = hcat(ones(T, n_fd), Matrix{T}(m.X))
         Z_t = hcat(ones(T, n_fd), Matrix{T}(m.Z))
+        all_times = sort(unique(times))
+        time_pos = Dict(t => i for (i, t) in enumerate(all_times))
         dgroups = Int[]
         dtimes = Int[]
-        for g in ug
-            idx = findall(==(g), groups)
-            perm = sortperm(times[idx])
+        for idx in g_buckets
+            g = groups[idx[1]]
+            perm = sortperm(@view times[idx])
             t_sorted = times[idx[perm]]
             for j in 2:length(idx)
-                if t_sorted[j] == t_sorted[j - 1] + 1
+                if time_pos[t_sorted[j]] == time_pos[t_sorted[j - 1]] + 1
                     push!(dgroups, g)
                     push!(dtimes, t_sorted[j])
+                end
+            end
+        end
+        if length(dgroups) != n_fd
+            empty!(dgroups)
+            empty!(dtimes)
+            for idx in g_buckets
+                g = groups[idx[1]]
+                perm = sortperm(@view times[idx])
+                t_sorted = times[idx[perm]]
+                for j in 2:length(idx)
+                    if t_sorted[j] == t_sorted[j - 1] + 1
+                        push!(dgroups, g)
+                        push!(dtimes, t_sorted[j])
+                    end
                 end
             end
         end
@@ -482,8 +515,7 @@ function _ar_unpack(m::PanelIVModel{T}) where {T<:AbstractFloat}
         Z_qd = similar(Z_raw)
         Z_bar = m.method === :re_iv ? zeros(T, n, k_z) : Matrix{T}(undef, 0, 0)
         c_qd = Vector{T}(undef, n)
-        for g in ug
-            idx = findall(==(g), groups)
+        for idx in g_buckets
             Tg = length(idx)
             denom = T(Tg) * su2 + se2
             th = denom > zero(T) ? one(T) - sqrt(se2 / denom) : zero(T)
@@ -577,9 +609,13 @@ function test_anderson_rubin(model, beta0;
 
     Zb, W, q = _ar_excluded_basis(X, Z, endog_t)
     m_inst = _ar_inst_rank(W, q)
+    entity_nested = df_absorb > 0 && def_cl !== nothing && eff_clusters !== nothing &&
+                    length(eff_clusters) == length(def_cl) &&
+                    _ar_fe_nested_in_clusters(def_cl, eff_clusters)
     stat, df2, dist = _ar_stat(y, X[:, endog_t], W, Zb, b0, ct, m_inst;
                                clusters=eff_clusters, df_absorb=df_absorb,
-                               h_absorb=h_absorb, time_ids=time_ids)
+                               h_absorb=h_absorb, time_ids=time_ids,
+                               entity_nested=entity_nested)
     p = _ar_pvalue(stat, q, df2, dist)
     return AndersonRubinTest{T}(b0, stat, p, q, df2, dist, ct, varnames[orig_endog])
 end
@@ -637,12 +673,17 @@ function anderson_rubin_ci(model;
     Xen = X[:, endog_t]
     m_inst = _ar_inst_rank(W, q)
 
+    entity_nested = df_absorb > 0 && def_cl !== nothing && eff_clusters !== nothing &&
+                    length(eff_clusters) == length(def_cl) &&
+                    _ar_fe_nested_in_clusters(def_cl, eff_clusters)
     arstat(b0) = _ar_stat(y, Xen, W, Zb, T[b0], ct, m_inst;
                           clusters=eff_clusters, df_absorb=df_absorb,
-                          h_absorb=h_absorb, time_ids=time_ids)[1]
+                          h_absorb=h_absorb, time_ids=time_ids,
+                          entity_nested=entity_nested)[1]
     _, df2, dist = _ar_stat(y, Xen, W, Zb, T[zero(T)], ct, m_inst;
                             clusters=eff_clusters, df_absorb=df_absorb,
-                            h_absorb=h_absorb, time_ids=time_ids)
+                            h_absorb=h_absorb, time_ids=time_ids,
+                            entity_nested=entity_nested)
     crit = _ar_critical(lv, q, df2, dist, T)
 
     beta_hat = T(coef(model)[j])

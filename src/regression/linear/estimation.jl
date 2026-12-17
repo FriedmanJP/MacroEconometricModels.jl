@@ -14,17 +14,22 @@ OLS and WLS estimation for cross-sectional linear regression models.
 # =============================================================================
 
 """
-    _ols_f_test(beta, XtXinv, ssr, n, k; X=nothing) -> (f_stat, f_pval)
+    _ols_f_test(beta, XtXinv, ssr, n, k; X=nothing, vcov_mat=nothing, df2=nothing) -> (f_stat, f_pval)
 
 Joint significance F-test: `H0: β_slopes = 0` (all non-constant regressors zero).
 
-Uses the Wald form `F = (R β)' [R V R']⁻¹ (R β) / q`. When `X` is provided, any constant
-column (regardless of position) is excluded from `R`; if no constant column is present,
-all `k` regressors are tested jointly. Without `X`, defaults to columns `2:k`.
+Uses the Wald form `F = (R β)' [R V R']⁻¹ (R β) / q`. When `vcov_mat` is supplied, uses
+`V = vcov_mat` directly so the F-test honors robust (`:hc0`–`:hc3`), clustered (`:cluster`
+with `df2 = G - 1`), Conley (`:conley`), and IV k-class covariances; otherwise falls back to
+homoskedastic `V = (ssr / (n - k)) * XtXinv`. When `X` is provided, any constant column
+(regardless of position) is excluded from `R`; if no constant column is present, all `k`
+regressors are tested jointly. Without `X`, defaults to columns `2:k`.
 """
 function _ols_f_test(beta::Vector{T}, XtXinv::Matrix{T},
                      ssr::T, n::Int, k::Int;
-                     X::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
+                     X::Union{Nothing,AbstractMatrix{T}}=nothing,
+                     vcov_mat::Union{Nothing,AbstractMatrix{T}}=nothing,
+                     df2::Union{Nothing,Int}=nothing) where {T<:AbstractFloat}
     slope_idx = if X !== nothing
         idx = Int[]
         for j in 1:k
@@ -42,21 +47,29 @@ function _ols_f_test(beta::Vector{T}, XtXinv::Matrix{T},
     q = length(slope_idx)
     (q < 1 || n <= k) && return (zero(T), one(T))  # intercept-only or saturated model
 
-    sigma2 = ssr / T(n - k)
-
     R_beta = beta[slope_idx]
-    R_V_R = sigma2 .* XtXinv[slope_idx, slope_idx]
+    R_V_R = if vcov_mat !== nothing
+        V_sub = Matrix{T}(vcov_mat[slope_idx, slope_idx])
+        T(0.5) .* (V_sub .+ V_sub')
+    else
+        sigma2 = ssr / T(n - k)
+        sigma2 .* XtXinv[slope_idx, slope_idx]
+    end
 
-    f_stat = try
-        dot(R_beta, robust_inv(R_V_R) * R_beta) / T(q)
-    catch
+    f_stat = if all(isfinite, R_beta) && all(isfinite, R_V_R)
+        try
+            max(T(dot(R_beta, robust_inv(R_V_R) * R_beta) / T(q)), zero(T))
+        catch
+            zero(T)
+        end
+    else
         zero(T)
     end
 
+    df2_use = df2 === nothing ? (n - k) : df2
     f_pval = if f_stat > zero(T) && isfinite(f_stat)
         df1 = q
-        df2 = n - k
-        df2 > 0 ? T(ccdf(FDist(df1, df2), f_stat)) : one(T)
+        df2_use > 0 ? T(ccdf(FDist(df1, df2_use), f_stat)) : one(T)
     else
         one(T)
     end
@@ -217,20 +230,6 @@ function estimate_reg(y::AbstractVector{T}, X::AbstractMatrix{T};
     r2_val = one(T) - ssr / tss
     adj_r2_val = one(T) - (one(T) - r2_val) * T(n - 1) / T(n - k_eff)
 
-    # ---- F-test ----
-    f_stat, f_pval = _ols_f_test(beta_red, XtXinv_red, ssr, n, k_eff; X=X_red)
-
-    # ---- Log-likelihood, AIC, BIC ----
-    # For WLS with Var(e_i) = σ² / w_i, the exact Gaussian log-likelihood adds ½ Σ log(w_i),
-    # which is invariant to scaling all weights w -> c*w and collapses to OLS when w ≡ c.
-    sigma2_ml = max(ssr / T(n), floatmin(T))
-    loglik = -T(n) / 2 * log(T(2) * T(pi)) - T(n) / 2 * log(sigma2_ml) - T(n) / 2
-    if method == :wls
-        loglik += T(0.5) * sum(log, wv)
-    end
-    aic_val = -2 * loglik + 2 * T(k_eff + 1)   # +1 for sigma^2
-    bic_val = -2 * loglik + log(T(n)) * T(k_eff + 1)
-
     # ---- Covariance matrix ----
     # WLS is OLS on the √W-transformed data (Xw = √W·X, yw = √W·y). Routing the
     # transformed design Xw, transformed residuals √W·e, and XtXinv = (X'WX)⁻¹ through
@@ -245,6 +244,22 @@ function estimate_reg(y::AbstractVector{T}, X::AbstractMatrix{T};
                              conley_kernel=conley_kernel, conley_metric=conley_metric,
                              time=time, time_cutoff=time_cutoff, conley_psd=conley_psd)
     end
+
+    # ---- Joint slope F-test (honors cov_type via vcov_red; df2 = G - 1 for :cluster) ----
+    df2_f = cov_type == :cluster ? (length(_cluster_buckets(clusters)) - 1) : (n - k_eff)
+    f_stat, f_pval = _ols_f_test(beta_red, XtXinv_red, ssr, n, k_eff;
+                                 X=X_red, vcov_mat=vcov_red, df2=df2_f)
+
+    # ---- Log-likelihood, AIC, BIC ----
+    # For WLS with Var(e_i) = σ² / w_i, the exact Gaussian log-likelihood adds ½ Σ log(w_i),
+    # which is invariant to scaling all weights w -> c*w and collapses to OLS when w ≡ c.
+    sigma2_ml = max(ssr / T(n), floatmin(T))
+    loglik = -T(n) / 2 * log(T(2) * T(pi)) - T(n) / 2 * log(sigma2_ml) - T(n) / 2
+    if method == :wls
+        loglik += T(0.5) * sum(log, wv)
+    end
+    aic_val = -2 * loglik + 2 * T(k_eff + 1)   # +1 for sigma^2
+    bic_val = -2 * loglik + log(T(n)) * T(k_eff + 1)
 
     # ---- Embed reduced estimates into full k-width arrays ----
     beta = zeros(T, k)

@@ -832,7 +832,14 @@ function Base.show(io::IO, m::RegModel{T};
     n = nobs(m)
     k = dof(m)
     df_r = max(dof_residual(m), 1)
-    df_m = k - 1
+    keep_idx = isempty(m.omitted) ? collect(1:size(m.X, 2)) : findall(.!m.omitted)
+    df_m = count(keep_idx) do j
+        col = @view m.X[:, j]
+        isempty(col) && return false
+        cmin, cmax = extrema(col)
+        scale_c = max(one(T), abs(cmin), abs(cmax))
+        (cmax - cmin) > sqrt(eps(T)) * scale_c
+    end
     is_iv = m.method in (:iv, :tsls, :liml, :fuller, :kclass) || m.Z !== nothing
 
     est_str = if !is_iv
@@ -856,9 +863,11 @@ function Base.show(io::IO, m::RegModel{T};
         "Dependent variable" => m.depvar,
         "Estimator"          => est_str,
         "Cov. type"          => _label(m.cov_type),
-        "Log-likelihood"     => _fmt(m.loglik),
-        "AIC / BIC"          => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
     ]
+    if isfinite(m.loglik)
+        push!(left_pairs, "Log-likelihood" => _fmt(m.loglik))
+        push!(left_pairs, "AIC / BIC" => "$(_fmt(m.aic)) / $(_fmt(m.bic))")
+    end
     right_pairs = Pair{String,Any}[
         "Number of obs"      => n,
     ]
@@ -884,8 +893,9 @@ function Base.show(io::IO, m::RegModel{T};
                 end
             end
         end
-        m.sargan_stat !== nothing && push!(left_pairs, "Sargan/Hansen J" => _fmt(m.sargan_stat))
-        m.sargan_pval !== nothing && push!(left_pairs, "Sargan/Hansen J p" => _format_pvalue(m.sargan_pval))
+        overid_lbl = m.cov_type == :ols ? "Sargan" : "Hansen J"
+        m.sargan_stat !== nothing && push!(left_pairs, overid_lbl => _fmt(m.sargan_stat))
+        m.sargan_pval !== nothing && push!(left_pairs, "$overid_lbl p" => _format_pvalue(m.sargan_pval))
         m.first_stage_f !== nothing && push!(right_pairs, "First-stage F" => _fmt(m.first_stage_f))
         m.cragg_donald_f !== nothing && push!(right_pairs, "Cragg-Donald F" => _fmt(m.cragg_donald_f))
         m.kleibergen_paap_f !== nothing && push!(right_pairs, "Kleibergen-Paap F" => _fmt(m.kleibergen_paap_f))

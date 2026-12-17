@@ -118,7 +118,7 @@ end
 # =============================================================================
 
 """
-    estimate_probit(y, X; cov_type=:ols, varnames=nothing, clusters=nothing,
+    estimate_probit(y, X; cov_type=:ols, info_type=:eim, varnames=nothing, clusters=nothing,
                     max_iter=100, tol=default_abstol(T), depvar="y") -> ProbitModel{T}
 
 Estimate a binary probit regression model via maximum likelihood (IRLS/Fisher scoring).
@@ -133,7 +133,8 @@ in log-likelihood is below `tol * (|loglik| + 1)`.
 - `X::AbstractMatrix{T}` — regressor matrix (n x k), should include a constant column
 
 # Keyword Arguments
-- `cov_type::Symbol=:ols` — covariance estimator: `:ols` (information matrix), `:hc0`, `:hc1`, `:hc2`, `:hc3`, `:cluster`
+- `cov_type::Symbol=:ols` — covariance estimator: `:ols` or `:mle` (information matrix), `:hc0`, `:hc1`, `:hc2`, `:hc3`, `:cluster`
+- `info_type::Symbol=:eim` — information matrix bread: `:eim` (expected Fisher information `X' diag(φ²/(Φ(1-Φ))) X`, default) or `:oim` (observed information `-H = X' diag(s_i(s_i + η_i)) X`)
 - `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names (auto-generated if nothing)
 - `clusters::Union{Nothing,AbstractVector}=nothing` — cluster assignments (required for `:cluster`)
 - `max_iter::Int=100` — maximum IRLS iterations
@@ -163,6 +164,7 @@ report(m)
 """
 function estimate_probit(y::AbstractVector{T}, X::AbstractMatrix{T};
                          cov_type::Symbol=:ols,
+                         info_type::Symbol=:eim,
                          varnames::Union{Nothing,Vector{String}}=nothing,
                          clusters::Union{Nothing,AbstractVector}=nothing,
                          max_iter::Int=100,
@@ -182,8 +184,10 @@ function estimate_probit(y::AbstractVector{T}, X::AbstractMatrix{T};
     all(yi -> yi == zero(T) || yi == one(T), yv) ||
         throw(ArgumentError("y must be binary (0/1) for probit estimation"))
 
-    cov_type in (:ols, :hc0, :hc1, :hc2, :hc3, :cluster) ||
-        throw(ArgumentError("cov_type must be :ols, :hc0, :hc1, :hc2, :hc3, or :cluster; got :$cov_type"))
+    cov_type in (:ols, :mle, :hc0, :hc1, :hc2, :hc3, :cluster) ||
+        throw(ArgumentError("cov_type must be :ols, :mle, :hc0, :hc1, :hc2, :hc3, or :cluster; got :$cov_type"))
+    info_type in (:eim, :oim) ||
+        throw(ArgumentError("info_type must be :eim or :oim; got :$info_type"))
 
     if cov_type == :cluster
         clusters === nothing && throw(ArgumentError("clusters required for :cluster cov_type"))
@@ -219,28 +223,50 @@ function estimate_probit(y::AbstractVector{T}, X::AbstractMatrix{T};
     bic_val = -2 * loglik_val + log(T(n)) * T(k)
 
     # ---- Covariance matrix ----
-    W = Diagonal(w)
-    XtWX = Xm' * W * Xm
-    info_inv = robust_inv(XtWX)
-
-    if cov_type == :ols
-        vcov_mat = info_inv
-    else
-        # Sandwich: V = info_inv * S * info_inv. The meat must use the probit SCORE residual
-        # s_i = φ(η_i)(y_i−μ_i)/(μ_i(1−μ_i)), NOT the raw residual (y−μ). Logit's score residual
-        # reduces to y−μ, but probit's does not — the raw residual made every robust/cluster
-        # probit SE wrong (audit M-02 / #113). Match the IRLS clamps so extreme indices are safe.
+    is_mle_cov = (cov_type === :ols || cov_type === :mle)
+    eta_hat = Xm * beta
+    score_resid = if !is_mle_cov || info_type === :oim
         dist = Normal(zero(T), one(T))
-        eta_hat = Xm * beta
-        score_resid = similar(mu)
+        sr = similar(mu)
         @inbounds for i in 1:n
             ei = eta_hat[i]
             lp = T(logpdf(dist, ei))
-            score_resid[i] = yv[i] == one(T) ? exp(lp - T(logcdf(dist, ei))) :
-                                               -exp(lp - T(logccdf(dist, ei)))
+            sr[i] = yv[i] == one(T) ? exp(lp - T(logcdf(dist, ei))) :
+                                      -exp(lp - T(logccdf(dist, ei)))
         end
-        # HC2/HC3 leverage needs the Fisher-scoring weights: h_ii = w_i x_i'(X'WX)^{-1}x_i.
-        vcov_mat = _reg_vcov(Xm, score_resid, cov_type, info_inv; clusters=clusters, weights=w)
+        sr
+    else
+        nothing
+    end
+
+    w_info = if info_type === :eim
+        w
+    else
+        # Observed information weights: -ℓ_i''(η_i) = s_i * (s_i + η_i) > 0, with
+        # cancellation-free asymptotic tail expansion 1 - 1/η² + 3/η⁴ for |η| > 20.
+        wo = Vector{T}(undef, n)
+        @inbounds for i in 1:n
+            ei = eta_hat[i]
+            si = score_resid[i]
+            if (yv[i] == one(T) && ei < T(-20)) || (yv[i] == zero(T) && ei > T(20))
+                inv_e2 = one(T) / (ei * ei)
+                wo[i] = one(T) - inv_e2 + T(3) * inv_e2 * inv_e2
+            else
+                wo[i] = max(si * (si + ei), T(1e-12))
+            end
+        end
+        wo
+    end
+
+    XtWX = Xm' * Diagonal(w_info) * Xm
+    info_inv = robust_inv(XtWX)
+
+    if is_mle_cov
+        vcov_mat = info_inv
+    else
+        # Sandwich: V = info_inv * S * info_inv using the probit score residual s_i.
+        # HC2/HC3 leverage uses the active information weights: h_ii = w_i x_i'(X'WX)^{-1}x_i.
+        vcov_mat = _reg_vcov(Xm, score_resid, cov_type, info_inv; clusters=clusters, weights=w_info)
     end
 
     # ---- Deviance residuals (same formula as logit) ----

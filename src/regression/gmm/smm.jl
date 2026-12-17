@@ -174,7 +174,7 @@ function test_hansen_j(m::SMMModel{T}) where {T}
                 "J-statistic under identity weighting is not χ²-distributed; " *
                 "p-value invalid — re-estimate with efficient weighting")
     end
-    pv = T(1 - cdf(Chisq(df), m.J_stat))
+    pv = T(ccdf(Chisq(df), m.J_stat))
     HansenJTestResult{T}(m.J_stat, pv, df, pv < T(0.05), "")
 end
 
@@ -499,10 +499,11 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
         "estimate_smm: order condition fails with n_moments=$n_moments < n_params=$n_params — supply at least $n_params moment conditions.";
         rank=n_moments, required_rank=n_params))
 
-    # Set up parameter transform
+    # Set up parameter transform (validate bounds and nudge exact boundary theta0 to interior)
     has_bounds = bounds !== nothing
     if has_bounds
-        phi0 = to_unconstrained(bounds, theta0_T)
+        theta0_int = _nudge_to_interior(bounds, theta0_T, "estimate_smm")
+        phi0 = to_unconstrained(bounds, theta0_int)
     else
         phi0 = copy(theta0_T)
     end
@@ -620,44 +621,70 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
     D = _smm_safe_jacobian(sim_moments_work, work_hat, n_moments)
 
     # ------------------------------------------------------------------
-    # Variance-covariance computation
+    # Variance-covariance computation (rank-guarded; never fabricate finite SEs
+    # from a ridge on zero-column or rank-deficient Jacobians)
     # ------------------------------------------------------------------
     # Simulation correction factor: (1 + 1/tau) accounts for simulation noise
     sim_correction = one(T_type) + one(T_type) / T_type(sim_ratio)
 
+    col_norms = T_type[norm(@view D[:, j]) for j in 1:n_params]
+    d_max_norm = maximum(col_norms; init=zero(T_type))
     bread = D' * W_final * D
-    if any(!isfinite, bread)
-        for i in eachindex(bread)
-            isfinite(bread[i]) || (bread[i] = zero(T_type))
+    if !all(isfinite, bread)
+        vcov_work = fill(T_type(NaN), n_params, n_params)
+    else
+        bread_sym = Symmetric((bread .+ bread') ./ 2)
+        F_b = eigen(bread_sym)
+        b_ev = F_b.values
+        b_max = maximum(abs, b_ev; init=zero(T_type))
+        tol_b = max(b_max * sqrt(eps(T_type)), eps(T_type)^2)
+        if b_max <= eps(T_type)^2
+            vcov_work = fill(T_type(NaN), n_params, n_params)
+        else
+            inv_ev = T_type[ev > tol_b ? one(T_type) / ev : zero(T_type) for ev in b_ev]
+            bread_pinv = Matrix{T_type}(F_b.vectors * Diagonal(inv_ev) * F_b.vectors')
+            if use_optimal
+                # Efficient SMM (W = Omega^{-1}): V = (1 + 1/tau) * (D'WD)^{+} / n
+                vcov_work = sim_correction * bread_pinv / T_type(n_obs)
+            else
+                # Sandwich: V = (1 + 1/tau) * (D'WD)^{+} D'W Omega W D (D'WD)^{+} / n
+                Omega = contributions_fn !== nothing ?
+                    smm_data_covariance(data_T, contributions_fn; hac=hac, bandwidth=bw) :
+                    Matrix{T_type}(I, n_moments, n_moments)
+                meat = D' * W_final * Omega * W_final * D
+                vcov_work = sim_correction * (bread_pinv * meat * bread_pinv) / T_type(n_obs)
+            end
+            # Mark any unidentified coordinate (zero Jacobian column or non-trivial
+            # nullspace projection) with NaN rather than returning 0 or ridge-fabricated SEs.
+            if minimum(b_ev) <= tol_b
+                for j in 1:n_params
+                    zero_col = col_norms[j] <= sqrt(eps(T_type)) * max(d_max_norm, one(T_type))
+                    null_load = zero(T_type)
+                    @inbounds for k_ev in eachindex(b_ev)
+                        if b_ev[k_ev] <= tol_b
+                            null_load += F_b.vectors[j, k_ev]^2
+                        end
+                    end
+                    if zero_col || null_load > T_type(1e-6)
+                        vcov_work[j, :] .= T_type(NaN)
+                        vcov_work[:, j] .= T_type(NaN)
+                    end
+                end
+            end
         end
     end
-    bread_sym = Symmetric((bread .+ bread') ./ 2)
-    b_ev = eigvals(bread_sym)
-    b_max = maximum(abs, b_ev)
-    if minimum(b_ev) < max(b_max * sqrt(eps(T_type)), eps(T_type)^2)
-        ridge = max(b_max * T_type(1e-8), eps(T_type))
-        bread = Matrix{T_type}(bread_sym) + ridge * I
-    end
-    bread_inv = robust_inv(bread; silent=true)
 
-    if use_optimal
-        # Efficient SMM (W = Omega^{-1}): V = (1 + 1/tau) * (D'WD)^{-1} / n
-        vcov_work = sim_correction * bread_inv / T_type(n_obs)
-    else
-        # Sandwich: V = (1 + 1/tau) * (D'WD)^{-1} D'W Omega W D (D'WD)^{-1} / n
-        Omega = contributions_fn !== nothing ?
-            smm_data_covariance(data_T, contributions_fn; hac=hac, bandwidth=bw) :
-            Matrix{T_type}(I, n_moments, n_moments)
-        meat = D' * W_final * Omega * W_final * D
-        vcov_work = sim_correction * (bread_inv * meat * bread_inv) / T_type(n_obs)
-    end
-
-    # Map unconstrained covariance back to constrained parameter space via ∂θ/∂φ
+    # Map unconstrained covariance back to constrained parameter space via diagonal ∂θ/∂φ
+    # elementwise so 0.0 * NaN off-diagonals cannot pollute identified coordinates.
     vcov = if has_bounds
-        J_transform = transform_jacobian(bounds, phi_hat)
-        J_transform * vcov_work * J_transform'
+        d_jac = diag(transform_jacobian(bounds, phi_hat))
+        V_out = Matrix{T_type}(undef, n_params, n_params)
+        @inbounds for j in 1:n_params, i in 1:n_params
+            V_out[i, j] = d_jac[i] * vcov_work[i, j] * d_jac[j]
+        end
+        V_out
     else
-        vcov_work
+        copy(vcov_work)
     end
     vcov = (vcov + vcov') / 2
 
@@ -669,7 +696,7 @@ function estimate_smm(simulator_fn::Function, moments_fn::Function,
         J = (T_type(n_obs) / sim_correction) * dot(g_bar, W_final * g_bar)
         J = max(J, zero(T_type))
         df = n_moments - n_params
-        (J, use_optimal ? one(T_type) - cdf(Chisq(df), J) : T_type(NaN))
+        (J, use_optimal ? T_type(ccdf(Chisq(df), J)) : T_type(NaN))
     else
         (zero(T_type), one(T_type))
     end

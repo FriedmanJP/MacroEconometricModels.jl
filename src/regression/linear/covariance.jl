@@ -45,6 +45,64 @@ function _hat_diag(X::Matrix{T}, XtXinv::Matrix{T};
 end
 
 # =============================================================================
+# O(n) Cluster Bucketing & Score Cluster Meat Helpers
+# =============================================================================
+
+"""
+    _cluster_buckets(clusters::AbstractVector) -> Vector{Vector{Int}}
+
+Group 1-based observation indices by cluster membership in `O(n)` time, preserving
+first-occurrence cluster order.
+"""
+function _cluster_buckets(clusters::AbstractVector)
+    K = isconcretetype(eltype(clusters)) ? eltype(clusters) : Any
+    seen = Dict{K,Int}()
+    buckets = Vector{Vector{Int}}()
+    n = length(clusters)
+    @inbounds for i in 1:n
+        g = clusters[i]
+        b = get(seen, g, 0)
+        if b == 0
+            push!(buckets, Int[i])
+            seen[g] = length(buckets)
+        else
+            push!(buckets[b], i)
+        end
+    end
+    return buckets
+end
+
+"""
+    _score_cluster_meat(S_mat, clusters; df_corr=true) -> (B, G)
+
+Compute the cluster-robust score outer-product meat `B = c * Σ_g s_g s_g'` in `O(n)`
+time from an `n × P` matrix `S_mat` of per-observation scores, enforcing `G >= 2`.
+When `df_corr=true` (default), applies `c = G/(G-1) * (n-1)/max(n-P, 1)`.
+"""
+function _score_cluster_meat(S_mat::AbstractMatrix{T}, clusters::AbstractVector;
+                             df_corr::Bool=true) where {T<:AbstractFloat}
+    n, P = size(S_mat)
+    length(clusters) == n || throw(ArgumentError("clusters must have length $n (got $(length(clusters)))"))
+    buckets = _cluster_buckets(clusters)
+    G = length(buckets)
+    G >= 2 || throw(ArgumentError("Need at least 2 clusters for cluster-robust SE (got $G)"))
+    B = zeros(T, P, P)
+    sg = Vector{T}(undef, P)
+    for idx in buckets
+        fill!(sg, zero(T))
+        @inbounds for i in idx
+            for p in 1:P
+                sg[p] += S_mat[i, p]
+            end
+        end
+        BLAS.ger!(one(T), sg, sg, B)
+    end
+    corr = df_corr ? (T(G) / T(G - 1) * T(n - 1) / T(max(n - P, 1))) : (T(G) / T(G - 1))
+    B .*= corr
+    return B, G
+end
+
+# =============================================================================
 # Cluster-Robust Covariance
 # =============================================================================
 
@@ -71,18 +129,22 @@ function _cluster_vcov(X::Matrix{T}, resid::Vector{T},
     n, k = size(X)
     length(clusters) == n || throw(ArgumentError("clusters must have length n=$n"))
 
-    unique_clusters = unique(clusters)
-    G = length(unique_clusters)
+    buckets = _cluster_buckets(clusters)
+    G = length(buckets)
     G < 2 && throw(ArgumentError("Need at least 2 clusters for cluster-robust SE"))
 
-    # B = sum_g (X_g' e_g)(X_g' e_g)'
+    # B = sum_g (X_g' e_g)(X_g' e_g)' in O(n * k)
     B = zeros(T, k, k)
-    for g in unique_clusters
-        idx = findall(==(g), clusters)
-        X_g = @view X[idx, :]
-        e_g = @view resid[idx]
-        score_g = X_g' * e_g   # k x 1
-        B .+= score_g * score_g'
+    score_g = Vector{T}(undef, k)
+    for idx in buckets
+        fill!(score_g, zero(T))
+        @inbounds for i in idx
+            ei = resid[i]
+            for c in 1:k
+                score_g[c] += X[i, c] * ei
+            end
+        end
+        BLAS.ger!(one(T), score_g, score_g, B)
     end
 
     # Finite-sample correction: G/(G-1) * (n-1)/(n-k)

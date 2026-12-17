@@ -126,8 +126,19 @@ formulae, not recomputed each step. See [`test_cusum`](@ref), [`test_cusumsq`](@
 # References
 - Brown, R. L., Durbin, J. & Evans, J. M. (1975). *JRSS-B* 37(2), 149–192.
 """
-recursive_residuals(m::RegModel{T}) where {T<:AbstractFloat} =
-    _recursive_residuals(m.y, m.X)
+function _stability_design(m::RegModel{T}, fname::AbstractString) where {T<:AbstractFloat}
+    _require_ols_wls(m, fname)
+    if m.weights !== nothing
+        sw = sqrt.(m.weights)
+        return sw .* m.y, sw .* Matrix{T}(m.X), sw .* m.residuals
+    end
+    return Vector{T}(m.y), Matrix{T}(m.X), Vector{T}(m.residuals)
+end
+
+function recursive_residuals(m::RegModel{T}) where {T<:AbstractFloat}
+    y, X, _ = _stability_design(m, "recursive_residuals")
+    _recursive_residuals(y, X)
+end
 
 # =============================================================================
 # CUSUM — Brown–Durbin–Evans (1975)
@@ -174,9 +185,10 @@ sup-Wald test see [`test_andrews`](@ref).
 - Brown, R. L., Durbin, J. & Evans, J. M. (1975). *JRSS-B* 37(2), 149–192.
 """
 function test_cusum(m::RegModel{T}; alpha::Real=0.05) where {T<:AbstractFloat}
-    w = _recursive_residuals(m.y, m.X)
-    n = length(m.y)
-    k = size(m.X, 2)
+    y, X, _ = _stability_design(m, "test_cusum")
+    w = _recursive_residuals(y, X)
+    n = length(y)
+    k = size(X, 2)
     nr = length(w)
     k_eff = n - nr
     a = T(_cusum_a(alpha))
@@ -263,9 +275,10 @@ the drift-sensitive [`test_cusum`](@ref).
 - Edgerton, D. & Wells, C. (1994). *Oxford Bull. Econ. Stat.* 56(3), 355–365.
 """
 function test_cusumsq(m::RegModel{T}; alpha::Real=0.05) where {T<:AbstractFloat}
-    w = _recursive_residuals(m.y, m.X)
-    n = length(m.y)
-    k = size(m.X, 2)
+    y, X, _ = _stability_design(m, "test_cusumsq")
+    w = _recursive_residuals(y, X)
+    n = length(y)
+    k = size(X, 2)
     nr = length(w)
     k_eff = n - nr
     c0 = T(_cusumsq_c0(nr, alpha))
@@ -327,8 +340,7 @@ function test_chow(m::RegModel{T}, break_index::Union{Integer,AbstractVector{<:I
                    type::Symbol=:breakpoint, alpha::Real=0.05) where {T<:AbstractFloat}
     (zero(T) < T(alpha) < one(T)) ||
         throw(ArgumentError("alpha must be in (0, 1); got $alpha"))
-    y = m.y
-    X = Matrix{T}(m.X)
+    y, X, _ = _stability_design(m, "test_chow")
     n, k = size(X)
     breaks = sort(collect(Int, break_index isa Integer ? [break_index] : break_index))
     all(b -> 1 <= b < n, breaks) ||
@@ -415,10 +427,9 @@ For the *unknown* break-date sup-Wald test see [`test_andrews`](@ref).
 - Cook, R. D. (1977). *Technometrics* 19(1), 15–18.
 """
 function influence_stats(m::RegModel{T}) where {T<:AbstractFloat}
-    X = Matrix{T}(m.X)
+    _, X, resid = _stability_design(m, "influence_stats")
     n, k = size(X)
-    resid = m.residuals
-    ssr = m.ssr
+    ssr = dot(resid, resid)
     dfres = n - k
     dfres >= 1 || throw(ArgumentError("influence statistics need n > k (got n=$n, k=$k)"))
     sigma2 = ssr / T(dfres)

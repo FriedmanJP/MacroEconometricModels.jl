@@ -473,6 +473,8 @@ function estimate_elastic_net(y::AbstractVector{T}, X::AbstractMatrix{T};
                               tol::Real=1e-9,
                               maxit::Int=100_000,
                               depvar::String="y") where {T<:AbstractFloat}
+    _validate_data(y, "y")
+    _validate_data(X, "X")
     n, p = size(X)
     length(y) == n || throw(ArgumentError("y has length $(length(y)); X has $n rows"))
     n > 1 || throw(ArgumentError("need n > 1"))

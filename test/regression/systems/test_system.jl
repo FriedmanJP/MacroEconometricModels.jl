@@ -144,8 +144,13 @@ const TSLS_OI_SE  = [30.985759302, 0.015573021, 0.023105637, 7.356168244, 0.0144
         den = Si[1,1]*dot(yt1,yt1) + 2*Si[1,2]*dot(yt1,yt2) + Si[2,2]*dot(yt2,yt2)
         @test m.mcelroy_r2 ≈ 1 - num/den atol = 1e-8
         @test 0 < m.mcelroy_r2 < 1
-        ll = -Float64(2 * _T)/2 * (1 + log(2π)) - _T/2 * log(det(m.Sigma))
+        S_fgls = [dot(r1, r1) dot(r1, r2); dot(r2, r1) dot(r2, r2)] ./ _T
+        ll = -Float64(2 * _T) / 2 * log(2π) - _T / 2 * log(det(m.Sigma)) - _T / 2 * tr(Si * S_fgls)
         @test m.loglik ≈ ll atol = 1e-8
+        # FGLS strictly improves quadratic form over Stage-1 OLS Sigma => tr(Σ⁻¹ S_FGLS) < M
+        @test tr(Si * S_fgls) < 2.0
+        ll_old_ols_conc = -Float64(2 * _T) / 2 * (1 + log(2π)) - _T / 2 * log(det(m.Sigma))
+        @test m.loglik > ll_old_ols_conc
     end
 
     @testset "Iterated FGLS → Gaussian MLE" begin
@@ -322,5 +327,22 @@ const TSLS_OI_SE  = [30.985759302, 0.015573021, 0.023105637, 7.356168244, 0.0144
         @test !isapprox(mr_1.Sigma, mu_1.Sigma; atol=1.0)
         @test mr_1.det_sigma > mu_1.det_sigma
         @test 2.0 * (mu_1.loglik - mr_1.loglik) > 1.0
+    end
+
+    @testset "AUD-W2: SUR/3SLS underdetermined T > k, T > m & NaN validation (G5)" begin
+        # T <= k rejected in SUR and 3SLS
+        @test_throws ArgumentError estimate_sur([(y1[1:3], X1[1:3, :]), (y2[1:3], X2[1:3, :])])
+        @test_throws ArgumentError estimate_3sls(
+            [(y1[1:3], X1[1:3, :]), (y2[1:3], X2[1:3, :])],
+            hcat(ones(3), _GE.data[1:3, 3], _WH.data[1:3, 3]))
+        # T <= m (instruments >= T) rejected in 3SLS
+        Z_full5 = hcat(ones(5), _GE.data[1:5, 2], _GE.data[1:5, 3], _WH.data[1:5, 2], _WH.data[1:5, 3])
+        @test_throws ArgumentError estimate_3sls(
+            [(y1[1:5], X1[1:5, :]), (y2[1:5], X2[1:5, :])], Z_full5)
+        # NaN in y, X, or Z rejected via DataValidationError
+        y1_nan = copy(y1); y1_nan[1] = NaN
+        @test_throws DataValidationError estimate_sur([(y1_nan, X1), (y2, X2)])
+        Z_nan = hcat(ones(_T), _GE.data[:, 3], _WH.data[:, 3]); Z_nan[2, 2] = NaN
+        @test_throws DataValidationError estimate_3sls(grunfeld_eqs(), Z_nan)
     end
 end

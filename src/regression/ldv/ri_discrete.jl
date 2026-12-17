@@ -1535,6 +1535,10 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
         K >= 1 || throw(ArgumentError("Need K >= 1 menu attributes when base_payoff is nothing (got K=$K)"))
     end
 
+    npar_req = (base_payoff !== nothing || normalize === :none) ? K + 1 : K
+    N > npar_req || throw(ArgumentError(
+        "Need more observations than free parameters in estimate_ri_logit (N=$N, n_params=$npar_req)"))
+
     vn = varnames === nothing ? ["x$k" for k in 1:K] : copy(varnames)
     length(vn) == K || throw(ArgumentError("varnames must have length $K (got $(length(vn)))"))
 
@@ -1552,6 +1556,11 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
     end
     tol_w = TW(tol)
 
+    obs_by_env = [Int[] for _ in 1:M]
+    @inbounds for i in 1:N
+        push!(obs_by_env[env_vec[i]], i)
+    end
+
     priors_mat_w = Matrix{TW}(undef, S, M)
     if priors === nothing || priors === :uniform
         fill!(priors_mat_w, one(TW) / TW(S))
@@ -1559,7 +1568,7 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
         priors === :empirical || throw(ArgumentError("Symbol priors must be :uniform or :empirical, got :$priors"))
         state_vec === nothing && throw(ArgumentError("priors=:empirical requires state_id !== nothing"))
         for m in 1:M
-            idx = findall(==(m), env_vec)
+            idx = obs_by_env[m]
             n_m = length(idx)
             for s in 1:S
                 c_s = count(i -> state_vec[i] == s, idx)
@@ -1623,7 +1632,6 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
         )
     end
 
-    obs_by_env = [findall(==(m), env_vec) for m in 1:M]
     menu_flats = [reshape(menu_attrs_w[:, :, :, m], J * S, K) for m in 1:M]
     mnl = _fit_ri_mnl_benchmark(choices_vec, menu_attrs_w, env_vec, state_vec, priors_mat_w, base_arr_w)
 

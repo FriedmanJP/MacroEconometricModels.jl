@@ -437,7 +437,7 @@ Other options: `:mle` (inverse information, R's `summary(glm(...))` errors), `:h
 # Keyword Arguments
 - `offset::Union{Nothing,AbstractVector}=nothing` — added to the linear index with coefficient 1.
 - `exposure::Union{Nothing,AbstractVector}=nothing` — strictly positive exposure; enters as `offset = log(exposure)`. Supply at most one of `offset` / `exposure`.
-- `cov_type::Symbol=:hc0` — covariance estimator (`:mle`, `:hc0`, `:hc1`, `:hc2`, `:hc3`, or `:cluster`).
+- `cov_type::Symbol=:hc0` — covariance estimator (`:mle` or `:ols`, `:hc0`, `:hc1`, `:hc2`, `:hc3`, or `:cluster`).
 - `varnames::Union{Nothing,Vector{String}}=nothing` — regressor names (auto-generated if `nothing`).
 - `clusters::Union{Nothing,AbstractVector}=nothing` — cluster assignments (required when `cov_type == :cluster`).
 - `max_iter::Int=100` — maximum IRLS iterations.
@@ -473,8 +473,8 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
                           depvar::String="y") where {T<:AbstractFloat}
     yv, Xm, off, vn, n, k = _count_prepare(y, X, offset, exposure, varnames)
 
-    cov_type in (:mle, :hc0, :hc1, :hc2, :hc3, :cluster) ||
-        throw(ArgumentError("cov_type must be :mle, :hc0, :hc1, :hc2, :hc3, or :cluster; got :$cov_type"))
+    cov_type in (:mle, :ols, :hc0, :hc1, :hc2, :hc3, :cluster) ||
+        throw(ArgumentError("cov_type must be :mle, :ols, :hc0, :hc1, :hc2, :hc3, or :cluster; got :$cov_type"))
     if cov_type == :cluster
         clusters === nothing && throw(ArgumentError("clusters required for :cluster cov_type"))
         length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
@@ -497,7 +497,7 @@ function estimate_poisson(y::AbstractVector{T}, X::AbstractMatrix{T};
     bic_val = -2 * loglik_val + log(T(n)) * T(k)
 
     info_inv = Matrix{T}(robust_inv(Xm' * Diagonal(w) * Xm))
-    vcov_mat = if cov_type == :mle
+    vcov_mat = if cov_type === :mle || cov_type === :ols
         info_inv
     else
         # Score residuals y - μ with the IRLS weights (GMT pseudo-ML sandwich)
@@ -517,9 +517,57 @@ estimate_poisson(y::AbstractVector, X::AbstractMatrix; kwargs...) =
 # Negative Binomial 2
 # =============================================================================
 
+"""Exact per-observation NB2 score matrix (`n × (k+1)`) in `(β, log α)` or `(β, α)` coordinates."""
+function _nb2_score_matrix(beta::Vector{T}, alpha::T, y::Vector{T}, X::Matrix{T},
+                           off::Vector{T}; log_alpha::Bool=true) where {T<:AbstractFloat}
+    n, k = size(X)
+    S = zeros(T, n, k + 1)
+    use_direct = alpha < T(1e-3)
+    th = use_direct ? zero(T) : one(T) / alpha
+    psi_th = use_direct ? zero(T) : T(SpecialFunctions.digamma(th))
+    @inbounds for i in 1:n
+        eta = off[i]
+        for j in 1:k
+            eta += X[i, j] * beta[j]
+        end
+        mu = exp(min(eta, T(700)))
+        yi = y[i]
+        am = alpha * mu
+        denom_b = one(T) + am
+        sb = (yi - mu) / denom_b
+        for j in 1:k
+            S[i, j] = sb * X[i, j]
+        end
+        d_alpha = if use_direct
+            yi_int = round(Int, yi)
+            gderiv = zero(T)
+            if yi_int <= 2000
+                for r in 1:(yi_int - 1)
+                    gderiv += T(r) / (one(T) + T(r) * alpha)
+                end
+            else
+                a_safe = max(alpha, T(1e-12))
+                th_s = one(T) / a_safe
+                gderiv = -(T(SpecialFunctions.digamma(yi + th_s)) -
+                           T(SpecialFunctions.digamma(th_s))) / (a_safe * a_safe) + yi / a_safe
+            end
+            ratio_deriv = abs(am) < T(1e-4) ?
+                mu * mu * (T(0.5) - T(2) / T(3) * am + T(3) / T(4) * am^2 - T(4) / T(5) * am^3) :
+                (log1p(am) - am / denom_b) / (alpha * alpha)
+            gderiv - yi * mu / denom_b + ratio_deriv
+        else
+            d_th = T(SpecialFunctions.digamma(yi + th)) - psi_th - log1p(am) + (mu - yi) / (th + mu)
+            -d_th / (alpha * alpha)
+        end
+        S[i, k + 1] = log_alpha ? alpha * d_alpha : d_alpha
+    end
+    return S
+end
+
 """
-    estimate_negbin(y, X; offset=nothing, exposure=nothing, varnames=nothing,
-                    max_iter=1000, tol=default_abstol(T), depvar="y") -> NegBinModel{T}
+    estimate_negbin(y, X; offset=nothing, exposure=nothing, cov_type=:mle, clusters=nothing,
+                    varnames=nothing, max_iter=1000, tol=default_abstol(T),
+                    depvar="y") -> NegBinModel{T}
 
 Negative-Binomial-2 regression: `E[y|x] = μ = exp(x'β + offset)`, `Var[y|x] = μ + αμ²`.
 
@@ -530,6 +578,8 @@ Negative-Binomial-2 regression: `E[y|x] = μ = exp(x'β + offset)`, `Var[y|x] = 
 # Keyword Arguments
 - `offset::Union{Nothing,AbstractVector}=nothing` — offset added to the linear index with unit coefficient.
 - `exposure::Union{Nothing,AbstractVector}=nothing` — strictly positive exposure entering as `log(exposure)` (mutually exclusive with `offset`).
+- `cov_type::Symbol=:mle` — covariance estimator (`:mle`, `:ols`, `:hc0`, `:hc1`, or `:cluster`).
+- `clusters::Union{Nothing,AbstractVector}=nothing` — cluster assignments (required when `cov_type == :cluster`).
 - `varnames::Union{Nothing,Vector{String}}=nothing` — regressor names (auto-generated if `nothing`).
 - `max_iter::Int=1000` — maximum L-BFGS optimizer iterations.
 - `tol::Real=default_abstol(T)` — gradient convergence tolerance.
@@ -539,7 +589,8 @@ Negative-Binomial-2 regression: `E[y|x] = μ = exp(x'β + offset)`, `Var[y|x] = 
 The log-likelihood is maximized jointly in `(β, log α)` — the log reparameterization keeps
 `α > 0` without a constrained solver — by `Optim.LBFGS` with forward-mode autodiff, started
 from the Poisson fit for `β` and from the Cameron–Trivedi moment estimate for `α`. The
-`(β, α)` covariance is the delta-method transform of the inverse observed information.
+`(β, α)` covariance is the delta-method transform of the inverse observed information
+(or robust / cluster-robust score sandwich when `cov_type` is `:hc0`, `:hc1`, or `:cluster`).
 
 `α → 0` is the Poisson limit; on equidispersed data the optimizer drives `α` to the floor
 and the coefficients coincide with [`estimate_poisson`](@ref).
@@ -557,12 +608,20 @@ R's `MASS::glm.nb` reports `theta = 1/alpha`. Convert before comparing.
 function estimate_negbin(y::AbstractVector{T}, X::AbstractMatrix{T};
                          offset::Union{Nothing,AbstractVector}=nothing,
                          exposure::Union{Nothing,AbstractVector}=nothing,
+                         cov_type::Symbol=:mle,
+                         clusters::Union{Nothing,AbstractVector}=nothing,
                          varnames::Union{Nothing,Vector{String}}=nothing,
                          max_iter::Int=1000,
                          tol::Real=default_abstol(T),
                          depvar::String="y") where {T<:AbstractFloat}
     yv, Xm, off, vn, n, k = _count_prepare(y, X, offset, exposure, varnames)
     n > k + 1 || throw(ArgumentError("Need n > k + 1 (n=$n, k=$k; k+1 parameters including alpha)"))
+    cov_type in (:mle, :ols, :hc0, :hc1, :cluster) ||
+        throw(ArgumentError("cov_type must be :mle, :ols, :hc0, :hc1, or :cluster; got :$cov_type"))
+    if cov_type === :cluster
+        clusters === nothing && throw(ArgumentError("clusters required for :cluster cov_type"))
+        length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
+    end
     offv = off === nothing ? zeros(T, n) : off
 
     # ---- Starting values: Poisson β, Cameron–Trivedi moment α ----
@@ -586,17 +645,32 @@ function estimate_negbin(y::AbstractVector{T}, X::AbstractMatrix{T};
     # Covariance of (β, α): interior uses delta method from (β, log α); boundary α <= 1e-6
     # evaluates the smooth direct (β, α) Hessian (falling back to exact expected Fisher info
     # I(β, 0) = blkdiag(X'diag(μ)X, 0.5 Σ μ²) if the constrained boundary Hessian is not PD).
+    # Robust/clustered sandwiches replace the bread with bread * B * bread via exact scores.
+    is_mle_cov = (cov_type === :mle || cov_type === :ols)
     V = if alpha > T(1e-6)
         H = ForwardDiff.hessian(obj, p̂)
         Vp = Matrix{T}(robust_inv(H))
+        Vp_use = if is_mle_cov
+            Vp
+        else
+            S_p = _nb2_score_matrix(beta, alpha, yv, Xm, offv; log_alpha=true)
+            B_p = if cov_type === :cluster
+                _score_cluster_meat(S_p, clusters; df_corr=true)[1]
+            elseif cov_type === :hc1
+                (T(n) / T(n - k - 1)) .* (S_p' * S_p)
+            else
+                S_p' * S_p
+            end
+            Vp * B_p * Vp
+        end
         J = Matrix{T}(I, k + 1, k + 1)
         J[k+1, k+1] = alpha
-        Matrix{T}(Symmetric(J * Vp * J'))
+        Matrix{T}(Symmetric(J * Vp_use * J'))
     else
         obj_ba = q -> -_nb2_loglik(@view(q[1:k]), q[k + 1], yv, Xm, offv)
         H_ba = Matrix{T}(Symmetric(ForwardDiff.hessian(obj_ba, vcat(beta, alpha))))
         ev_ba = eigvals(Symmetric(H_ba))
-        if !isempty(ev_ba) && minimum(ev_ba) > T(1e-8) * max(maximum(ev_ba), one(T))
+        V_bread = if !isempty(ev_ba) && minimum(ev_ba) > T(1e-8) * max(maximum(ev_ba), one(T))
             Matrix{T}(Symmetric(robust_inv(Hermitian(H_ba))))
         else
             V_b = zeros(T, k + 1, k + 1)
@@ -604,6 +678,19 @@ function estimate_negbin(y::AbstractVector{T}, X::AbstractMatrix{T};
             info_a = T(0.5) * sum(abs2, mu)
             V_b[k + 1, k + 1] = info_a > zero(T) ? one(T) / info_a : T(NaN)
             V_b
+        end
+        if is_mle_cov
+            V_bread
+        else
+            S_ba = _nb2_score_matrix(beta, alpha, yv, Xm, offv; log_alpha=false)
+            B_ba = if cov_type === :cluster
+                _score_cluster_meat(S_ba, clusters; df_corr=true)[1]
+            elseif cov_type === :hc1
+                (T(n) / T(n - k - 1)) .* (S_ba' * S_ba)
+            else
+                S_ba' * S_ba
+            end
+            Matrix{T}(Symmetric(V_bread * B_ba * V_bread))
         end
     end
     alpha_se = sqrt(max(V[k+1, k+1], zero(T)))
@@ -638,7 +725,7 @@ function estimate_negbin(y::AbstractVector{T}, X::AbstractMatrix{T};
     NegBinModel{T}(yv, Xm, beta, alpha, V, alpha_se,
                    _count_dev_residuals(yv, mu, alpha), mu, off,
                    loglik_val, loglik_null, pseudo_r2, dev, null_dev,
-                   aic_val, bic_val, vn, converged, res.iterations, :mle, depvar)
+                   aic_val, bic_val, vn, converged, res.iterations, cov_type, depvar)
 end
 
 estimate_negbin(y::AbstractVector, X::AbstractMatrix; kwargs...) =

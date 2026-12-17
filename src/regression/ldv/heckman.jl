@@ -61,13 +61,38 @@ function _heckman_negll(par::AbstractVector{S}, Zsel::Matrix{T}, Xsel::Matrix{T}
     -ll
 end
 
+# Single-observation Heckman log-likelihood (unselected rows never read y_i or x_i).
+function _heckman_obs_ll(par::AbstractVector{S}, di::T, yi::T,
+                         xi::AbstractVector{T}, zi::AbstractVector{T}) where {S,T<:AbstractFloat}
+    pg = length(zi); kb = length(xi)
+    γ = @view par[1:pg]
+    N = Normal(zero(S), one(S))
+    zg = zero(S)
+    @inbounds for j in 1:pg
+        zg += zi[j] * γ[j]
+    end
+    if di == zero(T)
+        return logcdf(N, -zg)
+    end
+    β = @view par[pg+1:pg+kb]
+    s = par[pg+kb+1]; a = par[pg+kb+2]
+    σ = exp(s); ρ = tanh(a)
+    xb = zero(S)
+    @inbounds for j in 1:kb
+        xb += xi[j] * β[j]
+    end
+    u = S(yi) - xb
+    arg = (zg + (ρ / σ) * u) / sqrt(one(S) - ρ^2)
+    return logpdf(N, u / σ) - s + logcdf(N, arg)
+end
+
 # =============================================================================
 # estimate_heckman
 # =============================================================================
 
 """
-    estimate_heckman(y, X, d, Z; method=:two_step, outcome_names=nothing,
-                     select_names=nothing, max_iter=1000,
+    estimate_heckman(y, X, d, Z; method=:two_step, cov_type=:mle, clusters=nothing,
+                     outcome_names=nothing, select_names=nothing, max_iter=1000,
                      tol=default_abstol(T), depvar="y") -> HeckmanModel{T}
 
 Estimate a Heckman (1979) sample-selection model. `y` is the (full-length) outcome, observed
@@ -80,6 +105,8 @@ Mills ratio and a warning is emitted.
 
 # Keyword Arguments
 - `method::Symbol=:two_step`: `:two_step` (Heckit: probit selection followed by inverse-Mills-augmented OLS with Greene-corrected covariance) or `:mle` (full-information bivariate-normal ML started at the two-step estimates).
+- `cov_type::Symbol=:mle`: covariance estimator (`:mle` or `:ols` for classical Greene/information SEs, `:hc0`, `:hc1`, or `:cluster` for robust/clustered Murphy–Topel two-step or MLE score-sandwich SEs).
+- `clusters::Union{Nothing,AbstractVector}=nothing`: cluster assignments (length `n`, required when `cov_type == :cluster`).
 - `outcome_names::Union{Nothing,Vector{String}}=nothing`: display names for outcome-equation regressors `X`.
 - `select_names::Union{Nothing,Vector{String}}=nothing`: display names for selection-equation regressors `Z`.
 - `max_iter::Int=1000`: maximum optimizer iterations for `:mle`.
@@ -106,6 +133,8 @@ report(m)
 function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
                           d::AbstractVector, Z::AbstractMatrix{T};
                           method::Symbol=:two_step,
+                          cov_type::Symbol=:mle,
+                          clusters::Union{Nothing,AbstractVector}=nothing,
                           outcome_names::Union{Nothing,Vector{String}}=nothing,
                           select_names::Union{Nothing,Vector{String}}=nothing,
                           max_iter::Int=1000, tol::Real=default_abstol(T),
@@ -113,10 +142,16 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     method_norm = method === :twostep ? :two_step : method
     method_norm in (:two_step, :mle) ||
         throw(ArgumentError("method must be :two_step or :mle; got :$method"))
+    cov_type in (:mle, :ols, :hc0, :hc1, :cluster) ||
+        throw(ArgumentError("cov_type must be :mle, :ols, :hc0, :hc1, or :cluster; got :$cov_type"))
     n = length(y)
     size(X, 1) == n || throw(ArgumentError("X must have $n rows (got $(size(X, 1)))"))
     size(Z, 1) == n || throw(ArgumentError("Z must have $n rows (got $(size(Z, 1)))"))
     length(d) == n || throw(ArgumentError("d must have length $n (got $(length(d)))"))
+    if cov_type === :cluster
+        clusters === nothing && throw(ArgumentError("clusters required for :cluster cov_type"))
+        length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
+    end
     k = size(X, 2); p = size(Z, 2)
 
     Xm = Matrix{T}(X); Zm = Matrix{T}(Z)
@@ -143,7 +178,9 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     _warn_no_exclusion(Xs, Zs)
 
     # ---- Step 1: probit selection ----
-    probit = estimate_probit(dv, Zm; varnames=sn)
+    is_mle_cov = (cov_type === :mle || cov_type === :ols)
+    probit_cov = is_mle_cov ? :ols : cov_type
+    probit = estimate_probit(dv, Zm; cov_type=probit_cov, clusters=clusters, varnames=sn)
     γ = probit.beta
     Vγ = Matrix{T}(probit.vcov_mat)
 
@@ -170,32 +207,69 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     ρ = clamp(ρ, -one(T) + sqrt(eps(T)), one(T) - sqrt(eps(T)))
     λ = βλ
 
-    # ---- Greene corrected two-step covariance of β* ----
-    # V = σ̂²(W'W)⁻¹[ W'(I − ρ̂²Δ)W + Q ](W'W)⁻¹,  Δ = diag(δ),
-    #   Q = ρ̂² (W'Δ Z_s) V̂_γ (Z_s'Δ W)   (generated-regressor feedback from step 1).
-    # Greene's coefficient on the feedback term is ρ̂²: the feedback variance is
-    # β_λ²(W'ΔZ)V_γ(Z'ΔW) with β_λ = ρσ, so after factoring σ̂² out front it is ρ̂²
-    # (not ρ̂⁴). Under-weighting by ρ² makes two-step SEs anti-conservative at high ρ.
+    # ---- Two-step covariance of β* ----
+    # Classical Greene (1981): V = (W'W)⁻¹ [ σ² W'(I − ρ̂²Δ)W + β_λ² (W'ΔZ_s) V_γ (Z_s'ΔW) ] (W'W)⁻¹.
+    # Uses unclamped β_λ² for first-stage variance feedback Q_feedback so clamping ρ at ±1
+    # never attenuates first-stage uncertainty; robust/cluster uses the stacked Murphy-Topel
+    # per-observation influence score s̃_i = d_i w_i e_i + β_λ (W'ΔZ_s) V_{γ,bread} s_{γ,i}.
     Δ = Diagonal(δ)
     WtDW = W' * Δ * W
     WtDZ = W' * Δ * Zs                        # (k+1) × p
-    Q = (ρ^2) * (WtDZ * Vγ * WtDZ')
-    mid = Symmetric(Matrix(WtW) .- (ρ^2) .* WtDW .+ Q)
-    Vstar = Symmetric(σ2 .* (WtW_inv * mid * WtW_inv))
+    if is_mle_cov
+        Q_feedback = (βλ^2) * (WtDZ * Vγ * WtDZ')
+        mid = Symmetric(σ2 .* (Matrix(WtW) .- (ρ^2) .* WtDW) .+ Q_feedback)
+        Vstar = Symmetric(WtW_inv * mid * WtW_inv)
+    else
+        dist_n = Normal(zero(T), one(T))
+        w_probit = Vector{T}(undef, n)
+        s_probit = Vector{T}(undef, n)
+        @inbounds for i in 1:n
+            ei = zg[i]
+            lp = T(logpdf(dist_n, ei))
+            lam1 = exp(lp - T(logcdf(dist_n, ei)))
+            lam0 = exp(lp - T(logccdf(dist_n, ei)))
+            s_probit[i] = dv[i] == one(T) ? lam1 : -lam0
+            wi = lam1 * lam0
+            w_probit[i] = isfinite(wi) ? max(wi, T(1e-12)) : T(1e-12)
+        end
+        Vγ_bread = Matrix{T}(robust_inv(Symmetric(Zm' * Diagonal(w_probit) * Zm)))
+        A_mt = (βλ .* WtDZ) * Vγ_bread        # (k+1) × p
+        S_mt = zeros(T, n, k + 1)
+        @inbounds for i in 1:n
+            si = s_probit[i]
+            for r in 1:(k + 1)
+                acc = zero(T)
+                for c in 1:p
+                    acc += A_mt[r, c] * Zm[i, c]
+                end
+                S_mt[i, r] = si * acc
+            end
+        end
+        @inbounds for (s_idx, i) in enumerate(sel)
+            ri = resid[s_idx]
+            for r in 1:(k + 1)
+                S_mt[i, r] += W[s_idx, r] * ri
+            end
+        end
+        B_mt = if cov_type === :cluster
+            _score_cluster_meat(S_mt, clusters; df_corr=true)[1]
+        elseif cov_type === :hc1
+            (T(n1) / T(max(n1 - (k + 1), 1))) .* (S_mt' * S_mt)
+        else
+            S_mt' * S_mt
+        end
+        Vstar = Symmetric(WtW_inv * B_mt * WtW_inv)
+    end
     Vfull = Matrix{T}(Vstar)
     vcov_beta = Vfull[1:k, 1:k]
     λ_se = sqrt(max(Vfull[k+1, k+1], zero(T)))
 
     if method_norm === :two_step
-        par = vcat(γ, β, log(σ), atanh(ρ))
-        Zuns = Zm[dv .== zero(T), :]
-        loglik = -_heckman_negll(par, Zs, Xs, ys, Zuns)
-        npar = p + k + 2
-        aic = -2 * loglik + 2 * T(npar)
-        bic = -2 * loglik + log(T(n)) * T(npar)
+        # Two-step Heckit is a limited-information moment/OLS estimator, not MLE;
+        # leave likelihood-based diagnostics (loglik, AIC, BIC) as NaN.
         return HeckmanModel{T}(β, vcov_beta, on, γ, Vγ, sn, ρ, σ, λ,
                                T(NaN), T(NaN), λ_se, mills_s, :two_step,
-                               loglik, aic, bic, n1, n, ys, Xs, true, depvar)
+                               T(NaN), T(NaN), T(NaN), n1, n, ys, Xs, true, depvar)
     end
 
     # ---- Full-information ML, started at the two-step estimates ----
@@ -217,7 +291,29 @@ function estimate_heckman(y::AbstractVector{T}, X::AbstractMatrix{T},
     σ̂ = exp(ŝ); ρ̂ = tanh(â); λ̂ = ρ̂ * σ̂
 
     H = ForwardDiff.hessian(obj, p̂)
-    Vp = Matrix{T}(robust_inv(Symmetric(H)))
+    Vp_bread = Matrix{T}(robust_inv(Symmetric(H)))
+    Vp = if is_mle_cov
+        Vp_bread
+    else
+        npar_ml = p + k + 2
+        S_ml = Matrix{T}(undef, n, npar_ml)
+        @inbounds for i in 1:n
+            di = dv[i]
+            yi = di == one(T) ? T(y[i]) : zero(T)
+            xi = @view Xm[i, :]
+            zi = @view Zm[i, :]
+            S_ml[i, :] .= ForwardDiff.gradient(
+                par -> _heckman_obs_ll(par, di, yi, xi, zi), p̂)
+        end
+        B_ml = if cov_type === :cluster
+            _score_cluster_meat(S_ml, clusters; df_corr=true)[1]
+        elseif cov_type === :hc1
+            (T(n) / T(max(n - npar_ml, 1))) .* (S_ml' * S_ml)
+        else
+            S_ml' * S_ml
+        end
+        Matrix{T}(Symmetric(Vp_bread * B_ml * Vp_bread))
+    end
     vcov_gamma_ml = Vp[1:p, 1:p]
     vcov_beta_ml = Vp[p+1:p+k, p+1:p+k]
     # Delta-method SEs for (σ, ρ, λ) from the (s, a) block.
@@ -245,14 +341,14 @@ function estimate_heckman(y::AbstractVector, X::AbstractMatrix, d::AbstractVecto
 end
 
 # Warn when Z adds no exclusion restriction beyond X (Z ⊆ span(X)).
+# Uses O(n1 * k) matrix-free projection X * (XtX_inv * (X' * zj)) instead of dense n1 × n1 P.
 function _warn_no_exclusion(X::Matrix{T}, Z::Matrix{T}) where {T<:AbstractFloat}
     tol = sqrt(eps(T))
-    XtX_inv = robust_inv(Symmetric(X' * X); silent=true)
-    P = X * XtX_inv * X'                       # projector onto span(X)
+    XtX_inv = Matrix{T}(robust_inv(Symmetric(X' * X); silent=true))
     spanned = true
     for j in axes(Z, 2)
         zj = @view Z[:, j]
-        r = zj .- P * zj
+        r = zj .- X * (XtX_inv * (X' * zj))
         nz = norm(zj)
         if norm(r) > tol * max(nz, one(T))
             spanned = false
@@ -316,9 +412,11 @@ function Base.show(io::IO, m::HeckmanModel{T};
         "Estimator"          => meth,
         "Cov. type"          => cov_str,
         "Converged"          => _yesno(m.converged),
-        "Log-likelihood"     => _fmt(m.loglik),
-        "AIC / BIC"          => "$(_fmt(m.aic)) / $(_fmt(m.bic))",
     ]
+    if isfinite(m.loglik)
+        push!(left_pairs, "Log-likelihood" => _fmt(m.loglik))
+        push!(left_pairs, "AIC / BIC" => "$(_fmt(m.aic)) / $(_fmt(m.bic))")
+    end
     right_pairs = Pair{String,Any}[
         "Number of obs"       => m.n_total,
         "Selected / Censored" => "$(m.n_selected) / $(m.n_total - m.n_selected)",

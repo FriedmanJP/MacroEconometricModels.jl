@@ -198,7 +198,7 @@ mu = 1/(1+exp(-X*beta)). Converges when the change in log-likelihood is below
 - `X::AbstractMatrix{T}` — regressor matrix (n x k), should include a constant column
 
 # Keyword Arguments
-- `cov_type::Symbol=:ols` — covariance estimator: `:ols` (information matrix), `:hc0`, `:hc1`, `:hc2`, `:hc3`, `:cluster`
+- `cov_type::Symbol=:ols` — covariance estimator: `:ols` or `:mle` (information matrix), `:hc0`, `:hc1`, `:hc2`, `:hc3`, `:cluster`
 - `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names (auto-generated if nothing)
 - `clusters::Union{Nothing,AbstractVector}=nothing` — cluster assignments (required for `:cluster`)
 - `max_iter::Int=100` — maximum IRLS iterations
@@ -246,8 +246,8 @@ function estimate_logit(y::AbstractVector{T}, X::AbstractMatrix{T};
     all(yi -> yi == zero(T) || yi == one(T), yv) ||
         throw(ArgumentError("y must be binary (0/1) for logit estimation"))
 
-    cov_type in (:ols, :hc0, :hc1, :hc2, :hc3, :cluster) ||
-        throw(ArgumentError("cov_type must be :ols, :hc0, :hc1, :hc2, :hc3, or :cluster; got :$cov_type"))
+    cov_type in (:ols, :mle, :hc0, :hc1, :hc2, :hc3, :cluster) ||
+        throw(ArgumentError("cov_type must be :ols, :mle, :hc0, :hc1, :hc2, :hc3, or :cluster; got :$cov_type"))
 
     if cov_type == :cluster
         clusters === nothing && throw(ArgumentError("clusters required for :cluster cov_type"))
@@ -287,7 +287,7 @@ function estimate_logit(y::AbstractVector{T}, X::AbstractMatrix{T};
     XtWX = Xm' * W * Xm
     info_inv = robust_inv(XtWX)
 
-    if cov_type == :ols
+    if cov_type === :ols || cov_type === :mle
         vcov_mat = info_inv
     else
         # Sandwich: V = info_inv * S * info_inv

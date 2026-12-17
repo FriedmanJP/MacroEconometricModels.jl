@@ -557,7 +557,7 @@ X should NOT include an intercept column -- it is absorbed into cutpoints.
 - `X::AbstractMatrix{T}` -- regressor matrix (n x K, no intercept)
 
 # Keyword Arguments
-- `cov_type::Symbol=:ols` -- covariance estimator: `:ols` (MLE information), `:hc0`, `:hc1`
+- `cov_type::Symbol=:ols` -- covariance estimator: `:ols` or `:mle` (MLE information), `:hc0`, `:hc1`
   (sandwich), or `:cluster` (requires `clusters`)
 - `varnames::Union{Nothing,Vector{String}}=nothing` -- coefficient names (auto-generated if nothing)
 - `clusters::Union{Nothing,AbstractVector}=nothing` -- cluster assignments (for `:cluster`)
@@ -612,7 +612,7 @@ X should NOT include an intercept column -- it is absorbed into cutpoints.
 - `X::AbstractMatrix{T}` -- regressor matrix (n x K, no intercept)
 
 # Keyword Arguments
-- `cov_type::Symbol=:ols` -- covariance estimator (`:ols`, `:hc0`, `:hc1`, or `:cluster`)
+- `cov_type::Symbol=:ols` -- covariance estimator (`:ols`, `:mle`, `:hc0`, `:hc1`, or `:cluster`)
 - `varnames::Union{Nothing,Vector{String}}=nothing` -- regressor names (auto-generated if `nothing`)
 - `clusters::Union{Nothing,AbstractVector}=nothing` -- cluster assignments (required for `:cluster`)
 - `max_iter::Int=200` -- maximum Newton-Raphson iterations
@@ -667,10 +667,10 @@ function _estimate_ordered(y::AbstractVector, X::AbstractMatrix{T}, link::Symbol
     K = size(X, 2)
     size(X, 1) == n || throw(ArgumentError("X must have $n rows (got $(size(X, 1)))"))
 
-    cov_type in (:ols, :hc0, :hc1, :cluster) ||
-        throw(ArgumentError("cov_type must be :ols, :hc0, :hc1, or :cluster; got :$cov_type"))
+    cov_type in (:ols, :mle, :hc0, :hc1, :cluster) ||
+        throw(ArgumentError("cov_type must be :ols, :mle, :hc0, :hc1, or :cluster; got :$cov_type"))
 
-    if cov_type == :cluster
+    if cov_type === :cluster
         clusters === nothing && throw(ArgumentError("clusters required for :cluster cov_type"))
         length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
     end
@@ -689,6 +689,14 @@ function _estimate_ordered(y::AbstractVector, X::AbstractMatrix{T}, link::Symbol
     length(vn) == K || throw(ArgumentError("varnames must have length $K"))
 
     Xm = Matrix{T}(X)
+    for j in 1:K
+        col = @view Xm[:, j]
+        cmin, cmax = extrema(col)
+        if (cmax - cmin) <= sqrt(eps(T)) * max(one(T), abs(cmin), abs(cmax))
+            throw(ArgumentError(
+                "Ordered model cannot include a constant/intercept column (column $j '$(vn[j])' is constant); the intercept is absorbed into the cutpoints"))
+        end
+    end
 
     # ---- Select link functions ----
     F_cdf, F_pdf, F_dpdf = if link == :logit
@@ -715,7 +723,7 @@ function _estimate_ordered(y::AbstractVector, X::AbstractMatrix{T}, link::Symbol
     bic_val = -2 * loglik_val + log(T(n)) * T(P)
 
     # ---- Covariance matrix ----
-    if cov_type == :ols
+    if cov_type === :ols || cov_type === :mle
         # Classical MLE: V = (-H)^{-1} = observed-information inverse (OIM)
         _, _, H = _ordered_loglik_score_hessian(
             yint, Xm, beta, alpha, J, F_cdf, F_pdf, F_dpdf)
@@ -728,23 +736,13 @@ function _estimate_ordered(y::AbstractVector, X::AbstractMatrix{T}, link::Symbol
 
         S_mat = _ordered_score_matrix(yint, Xm, beta, alpha, J, F_cdf, F_pdf)
 
-        if cov_type == :cluster
-            # Cluster-robust
-            unique_clusters = unique(clusters)
-            G = length(unique_clusters)
-            B = zeros(T, P, P)
-            for g in unique_clusters
-                idx = findall(==(g), clusters)
-                sg = vec(sum(S_mat[idx, :], dims=1))
-                B .+= sg * sg'
-            end
-            correction = T(G) / T(G - 1) * T(n - 1) / T(n - P)
-            B .*= correction
+        if cov_type === :cluster
+            B, _ = _score_cluster_meat(S_mat, clusters; df_corr=true)
             vcov_mat = H_inv * B * H_inv
         else
             # HC variants
             B = S_mat' * S_mat  # outer product of scores
-            if cov_type == :hc1
+            if cov_type === :hc1
                 B .*= T(n) / T(n - P)
             end
             vcov_mat = H_inv * B * H_inv
@@ -1094,7 +1092,7 @@ categories for each variable. `conf_level` is stored on the returned struct and 
 function marginal_effects(m::OrderedLogitModel{T};
                           conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
-    _ordered_marginal_effects(m, _logistic_pdf, lv)
+    _ordered_marginal_effects(m, _logistic_cdf, _logistic_pdf, lv)
 end
 
 """
@@ -1111,18 +1109,20 @@ Same structure as `marginal_effects(::OrderedLogitModel)` using the standard nor
 function marginal_effects(m::OrderedProbitModel{T};
                           conf_level::Real=DEFAULT_CI_MICRO) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
-    _ordered_marginal_effects(m, _normal_pdf, lv)
+    _ordered_marginal_effects(m, _normal_cdf, _normal_pdf, lv)
 end
 
 """Internal: compute AME + delta-method SEs for ordered logit/probit."""
-function _ordered_marginal_effects(m, F_pdf::Function, conf_level::Real=DEFAULT_CI_MICRO)
+function _ordered_marginal_effects(m, F_cdf::Function, F_pdf::Function,
+                                   conf_level::Real=DEFAULT_CI_MICRO)
     T_type = eltype(m.beta)
     K = length(m.beta)
     J = length(m.cutpoints) + 1
     alpha = m.cutpoints
     beta = m.beta
+    kinds = _me_column_kinds(m.X)
 
-    ame = _ordered_ame_core(m.X, beta, alpha, F_pdf)
+    ame = _ordered_ame_core(m.X, beta, alpha, F_cdf, F_pdf, kinds)
 
     # Finite-difference Jacobian of vec(AME) w.r.t. θ = [β; α]
     n_theta = K + length(alpha)
@@ -1134,7 +1134,7 @@ function _ordered_marginal_effects(m, F_pdf::Function, conf_level::Real=DEFAULT_
         theta = copy(theta0)
         step = max(abs(theta[p]), one(T_type)) * h
         theta[p] += step
-        ame_p = vec(_ordered_ame_core(m.X, theta[1:K], theta[K+1:end], F_pdf))
+        ame_p = vec(_ordered_ame_core(m.X, theta[1:K], theta[K+1:end], F_cdf, F_pdf, kinds))
         G[:, p] .= (ame_p .- ame0) ./ step
     end
     V = m.vcov_mat
@@ -1150,7 +1150,8 @@ function _ordered_marginal_effects(m, F_pdf::Function, conf_level::Real=DEFAULT_
 end
 
 function _ordered_ame_core(X::Matrix{T}, beta::AbstractVector{S}, alpha::AbstractVector{S},
-                           F_pdf::Function) where {T,S}
+                           F_cdf::Function, F_pdf::Function,
+                           kinds::Union{Nothing,Vector{Symbol}}=nothing) where {T,S}
     n = size(X, 1)
     K = length(beta)
     J = length(alpha) + 1
@@ -1158,12 +1159,25 @@ function _ordered_ame_core(X::Matrix{T}, beta::AbstractVector{S}, alpha::Abstrac
     @inbounds for i in 1:n
         xi = @view X[i, :]
         xb = dot(xi, beta)
-        for j in 1:J
-            f_lower = j == 1 ? zero(S) : F_pdf(S, alpha[j-1] - xb)
-            f_upper = j == J ? zero(S) : F_pdf(S, alpha[j] - xb)
-            factor = f_lower - f_upper
-            for k in 1:K
-                ame[k, j] += factor * beta[k]
+        for k in 1:K
+            if kinds !== nothing && kinds[k] === :binary
+                xb1 = xb + (one(S) - S(xi[k])) * beta[k]
+                xb0 = xb - S(xi[k]) * beta[k]
+                F_prev1 = zero(S)
+                F_prev0 = zero(S)
+                for j in 1:J
+                    F_cur1 = j == J ? one(S) : F_cdf(S, alpha[j] - xb1)
+                    F_cur0 = j == J ? one(S) : F_cdf(S, alpha[j] - xb0)
+                    ame[k, j] += (F_cur1 - F_prev1) - (F_cur0 - F_prev0)
+                    F_prev1 = F_cur1
+                    F_prev0 = F_cur0
+                end
+            else
+                for j in 1:J
+                    f_lower = j == 1 ? zero(S) : F_pdf(S, alpha[j-1] - xb)
+                    f_upper = j == J ? zero(S) : F_pdf(S, alpha[j] - xb)
+                    ame[k, j] += (f_lower - f_upper) * beta[k]
+                end
             end
         end
     end
