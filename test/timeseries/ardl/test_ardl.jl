@@ -437,4 +437,40 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics
         @test occursin("L1.inc", s)
         @test occursin("EC1", s)
     end
+
+    @testset "Wave 4B F5, G6, D6 & L1-L2: ARDL validation, grid df guard, dof/aic & confint" begin
+        rng = Xoshiro(20416)
+        y_ok, x_ok = _ardl_ec_dgp(; T=100)
+        # D6: dof includes +1 for σ² matching aic/bic while dof_residual = n - k_eff
+        m_ok = estimate_ardl(y_ok, x_ok; p=1, q=1, case=3)
+        @test dof(m_ok) == m_ok.K + 1
+        @test MacroEconometricModels.dof_residual(m_ok) == m_ok.n - m_ok.K
+        @test aic(m_ok) ≈ -2 * loglikelihood(m_ok) + 2 * dof(m_ok) atol=1e-10
+        @test bic(m_ok) ≈ -2 * loglikelihood(m_ok) + log(nobs(m_ok)) * dof(m_ok) atol=1e-10
+
+        # L1-L2: confint uses dof_residual(m), agreeing with reference when collinear columns omitted
+        x1 = cumsum(randn(rng, 80))
+        x2 = cumsum(randn(rng, 80))
+        y_c = zeros(80)
+        for t in 2:80
+            y_c[t] = 0.4 * y_c[t - 1] + 0.7 * x1[t] - 0.3 * x2[t] + 0.3 * randn(rng)
+        end
+        m_ref = estimate_ardl(y_c, hcat(x1, x2); p=1, q=0, case=3)
+        m_col = estimate_ardl(y_c, hcat(x1, x2, x1 .+ x2); p=1, q=0, case=3)
+        @test confint(m_col; level=0.95)[1:length(coef(m_ref)), :] ≈ confint(m_ref; level=0.95) atol=1e-10
+
+        # G6: _ardl_grid skips underdetermined (p, q) cells and throws if none feasible
+        X_short = randn(rng, 14, 2)
+        y_short = randn(rng, 14)
+        m_grid = estimate_ardl(y_short, X_short; p=:auto, q=:auto, max_p=3, max_q=3, case=3)
+        @test m_grid.n > m_grid.K && isfinite(m_grid.aic)
+        @test_throws ArgumentError estimate_ardl(randn(rng, 6), randn(rng, 6, 3);
+                                                 p=:auto, q=:auto, max_p=2, max_q=2, case=3)
+
+        # F5: NaN / Inf rejected cleanly
+        y_nan = copy(y_ok); y_nan[3] = NaN
+        x_inf = copy(x_ok); x_inf[4] = Inf
+        @test_throws DataValidationError estimate_ardl(y_nan, x_ok; p=1, q=1)
+        @test_throws DataValidationError estimate_ardl(y_ok, x_inf; p=1, q=1)
+    end
 end

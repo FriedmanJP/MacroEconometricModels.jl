@@ -104,6 +104,8 @@ function test_diebold_mariano(e1::AbstractVector{<:Real}, e2::AbstractVector{<:R
                               kernel::Symbol=:rectangular, alternative::Symbol=:two_sided)
     T = float(promote_type(eltype(e1), eltype(e2)))
     length(e1) == length(e2) || throw(DimensionMismatch("e1 and e2 must have equal length"))
+    _validate_data(e1, "e1")
+    _validate_data(e2, "e2")
     n = length(e1)
     n >= 2 || throw(ArgumentError("test_diebold_mariano requires at least 2 observations, got $n"))
     h >= 1 || throw(ArgumentError("h must be ≥ 1"))
@@ -138,6 +140,9 @@ function test_diebold_mariano(actual::AbstractVector{<:Real},
     n = length(actual)
     (length(fc1) == n && length(fc2) == n) ||
         throw(DimensionMismatch("actual, fc1, fc2 must have equal length"))
+    _validate_data(actual, "actual")
+    _validate_data(fc1, "fc1")
+    _validate_data(fc2, "fc2")
     return test_diebold_mariano(actual .- fc1, actual .- fc2;
                                 h=h, loss=loss, hln=hln, kernel=kernel,
                                 alternative=alternative)
@@ -172,6 +177,8 @@ function test_clark_west(e_small::AbstractVector{<:Real}, e_big::AbstractVector{
     n = length(e_small)
     length(e_big) == n ||
         throw(DimensionMismatch("e_small and e_big must have equal length"))
+    _validate_data(e_small, "e_small")
+    _validate_data(e_big, "e_big")
     n >= 2 || throw(ArgumentError("test_clark_west requires at least 2 observations, got $n"))
     h >= 1 || throw(ArgumentError("h must be ≥ 1"))
     h < n || throw(ArgumentError("forecast horizon h ($h) must be strictly less than sample size n ($n)"))
@@ -197,6 +204,9 @@ function test_clark_west(actual::AbstractVector{<:Real},
     n = length(actual)
     (length(fc_small) == n && length(fc_big) == n) ||
         throw(DimensionMismatch("actual, fc_small, fc_big must have equal length"))
+    _validate_data(actual, "actual")
+    _validate_data(fc_small, "fc_small")
+    _validate_data(fc_big, "fc_big")
     return test_clark_west(actual .- fc_small, actual .- fc_big;
                            h=h, kernel=kernel, alternative=alternative)
 end

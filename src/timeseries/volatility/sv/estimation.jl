@@ -648,6 +648,8 @@ function estimate_sv(y::AbstractVector{T};
                      rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     _validate_data(y, "y")
+    n_draws >= 1 || throw(ArgumentError("estimate_sv: n_draws must be >= 1, got $n_draws"))
+    burnin >= 0 || throw(ArgumentError("estimate_sv: burnin must be >= 0, got $burnin"))
     dist ∈ (:normal, :student_t) || throw(ArgumentError(
         "estimate_sv: dist must be :normal or :student_t; got :$dist"))
     n = length(y)

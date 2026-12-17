@@ -236,9 +236,14 @@ function estimate_threshold(y::AbstractVector, X::AbstractMatrix, q::AbstractVec
                             seed::Union{Integer,Nothing}=nothing,
                             xnames::Union{Nothing,Vector{String}}=nothing,
                             qname::String="q",
-                            p::Int=0, d::Int=0, is_setar::Bool=false)
+                            p::Int=0, d::Int=0, is_setar::Bool=false,
+                            y_history::AbstractVector=Float64[])
     rng = _resolve_repro_rng(rng, seed)
     lv = _validate_conf_level(conf_level)
+    _validate_data(y, "y")
+    _validate_data(X, "X")
+    _validate_data(q, "q")
+    linearity && n_boot < 1 && throw(ArgumentError("n_boot must be ≥ 1; got $n_boot."))
     T = float(promote_type(eltype(y), eltype(X), eltype(q)))
     yv = Vector{T}(y)
     Xm = Matrix{T}(X)
@@ -281,9 +286,10 @@ function estimate_threshold(y::AbstractVector, X::AbstractMatrix, q::AbstractVec
     ssr = ssr1 + ssr2
     sigma2 = ssr / n
 
-    # Information criteria: npar = 2k regime coefficients + 1 threshold.
-    npar = 2 * k + 1
-    loglik = -T(n) / 2 * (log(T(2π)) + log(sigma2) + one(T))
+    # Information criteria: npar = 2k regime coefficients + 1 threshold + 1 variance σ².
+    npar = 2 * k + 2
+    sigma2_safe = max(sigma2, floatmin(T))
+    loglik = -T(n) / 2 * (log(T(2π)) + log(sigma2_safe)) - ssr / (2 * sigma2_safe)
     aic = -2 * loglik + 2 * npar
     bic = -2 * loglik + log(T(n)) * npar
 
@@ -296,10 +302,12 @@ function estimate_threshold(y::AbstractVector, X::AbstractMatrix, q::AbstractVec
         test_hansen_linearity(yv, Xm, qv; trim=T(trim), n_boot=n_boot, rng=rng) : nothing
 
     xn = xnames === nothing ? ["x$i" for i in 1:k] : xnames
+    yh = isempty(y_history) ? T[] : Vector{T}(y_history)
 
     result = ThresholdModel{T}(yv, Xm, qv, best_gamma, gamma_ci, T(lv),
         beta1, beta2, se1, se2, mask1, ssr1, ssr2, ssr, sigma2, resid,
-        n, k, n1, n2, p, d, is_setar, aic, bic, xn, qname, T(trim), lin)
+        n, k, n1, n2, p, d, is_setar, aic, bic, xn, qname, T(trim), lin;
+        y_history=yh)
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("n_boot" => n_boot, "trim" => Float64(trim),
                                   "conf_level" => Float64(lv), "het" => het)))
@@ -344,6 +352,7 @@ function estimate_setar(y::AbstractVector, p::Int; d=1,
                         rng::Random.AbstractRNG=Random.default_rng())
     rng = _resolve_repro_rng(rng, seed)
     lv = _validate_conf_level(conf_level)
+    _validate_data(y, "y")
     p >= 1 || throw(ArgumentError("SETAR order p must be ≥ 1; got $p."))
     Tf = float(eltype(y))
     yv = Vector{Tf}(y)
@@ -385,10 +394,12 @@ function estimate_setar(y::AbstractVector, p::Int; d=1,
 
     yy, XX, qq = _setar_design(yv, p, best_d, m0)
     xn = vcat("const", ["y[t-$i]" for i in 1:p])
+    hist_len = max(p, best_d)
+    y_hist = yv[(end - hist_len + 1):end]
     return estimate_threshold(yy, XX, qq; trim=trim, linearity=linearity, n_boot=n_boot,
                               conf_level=lv, het=het, rng=rng, seed=seed,
                               xnames=xn, qname="y[t-$best_d]",
-                              p=p, d=best_d, is_setar=true)
+                              p=p, d=best_d, is_setar=true, y_history=y_hist)
 end
 
 """
@@ -453,11 +464,18 @@ function test_hansen_linearity(y::AbstractVector, X::AbstractMatrix, q::Abstract
                                seed::Union{Integer,Nothing}=nothing,
                                rng::Random.AbstractRNG=Random.default_rng())
     rng = _resolve_repro_rng(rng, seed)
+    _validate_data(y, "y")
+    _validate_data(X, "X")
+    _validate_data(q, "q")
+    n_boot >= 1 || throw(ArgumentError("n_boot must be ≥ 1; got $n_boot."))
     T = float(promote_type(eltype(y), eltype(X), eltype(q)))
     yv = Vector{T}(y)
     Xm = Matrix{T}(X)
     qv = Vector{T}(q)
     n, k = size(Xm)
+    (length(yv) == n == length(qv)) ||
+        throw(DimensionMismatch("y, X rows and q must have matching length."))
+    n > k || throw(ArgumentError("Need more observations ($n) than regressors ($k)."))
 
     # Restricted (linear) fit: residuals ê and restricted SSR S₀.
     _, resid0, ssr0, XtX_inv = _ols_fit(yv, Xm)
@@ -774,11 +792,14 @@ function forecast(m::ThresholdModel{T}, h::Int; n_sim::Int=1000,
     lv = _validate_conf_level(conf_level)
 
     p = m.p; d = m.d
-    # Reconstruct the full observed series: X[:,1] is the constant, X[:,2] = y[t-1],
-    # so the initial condition for simulation is the last p observed levels plus the
-    # regressand tail. The regressand m.y already holds y over the effective sample.
-    # Build history = [ earliest lags … , m.y ].
-    hist0 = vcat(m.X[1, 2:end][end:-1:1], m.y)   # length = p + n
+    # Use retained max(p, d) history (safe even when d > p + n); fall back to X/y reconstruction.
+    hist0 = if length(m.y_history) >= max(p, d)
+        copy(m.y_history)
+    else
+        vcat(m.X[1, 2:end][end:-1:1], m.y)
+    end
+    length(hist0) >= max(p, d) || throw(ArgumentError(
+        "SETAR model lacks sufficient history ($(length(hist0)) obs) for p=$p, d=$d."))
 
     reg1_resid = m.residuals[m.regime]
     reg2_resid = m.residuals[.!m.regime]
@@ -815,4 +836,27 @@ function forecast(m::ThresholdModel{T}, h::Int; n_sim::Int=1000,
     return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=m,
         settings=Dict{String,Any}("n_sim" => n_sim, "conf_level" => Float64(lv),
                                   "h" => h)))
+end
+
+"""
+    _threshold_vcov(m::ThresholdModel{T}) -> Matrix{T}
+
+Full block-diagonal OLS covariance matrix of `coef(m) = [β₁; β₂]` preserving exact
+within-regime covariances `s²_r (X_r' X_r)⁻¹` and zero cross-regime covariance
+(regimes `q ≤ γ̂` and `q > γ̂` partition disjoint observations).
+"""
+function _threshold_vcov(m::ThresholdModel{T}) where {T<:AbstractFloat}
+    k = m.k
+    mask1 = m.regime
+    mask2 = .!mask1
+    X1 = @view m.X[mask1, :]
+    X2 = @view m.X[mask2, :]
+    s2_1 = m.ssr1 / max(m.n1 - k, 1)
+    s2_2 = m.ssr2 / max(m.n2 - k, 1)
+    V1 = Matrix{T}(robust_inv(Symmetric(X1' * X1); silent=true)) .* s2_1
+    V2 = Matrix{T}(robust_inv(Symmetric(X2' * X2); silent=true)) .* s2_2
+    V = zeros(T, 2k, 2k)
+    V[1:k, 1:k] .= T(0.5) .* (V1 .+ V1')
+    V[(k + 1):(2k), (k + 1):(2k)] .= T(0.5) .* (V2 .+ V2')
+    return V
 end

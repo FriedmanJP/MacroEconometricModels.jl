@@ -34,8 +34,11 @@ function forecast(m::ARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n_
     alpha = m.alpha
     omega = m.omega
 
-    # Last q squared residuals for initialization
-    last_eps_sq = m.residuals[end-q+1:end] .^ 2
+    # Last q squared residuals for initialization (guarded against short residual vectors)
+    n_res = length(m.residuals)
+    n_res >= 1 || throw(ArgumentError("ARCHModel has empty residuals"))
+    start_idx = max(1, n_res - q + 1)
+    last_eps_sq = m.residuals[start_idx:end] .^ 2
 
     # Simulation-based forecasting
     z_alpha = quantile(Normal{T}(zero(T), one(T)), one(T) - (one(T) - conf_level) / 2)

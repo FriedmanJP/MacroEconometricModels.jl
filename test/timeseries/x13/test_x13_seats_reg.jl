@@ -458,5 +458,31 @@ const M_SEATS = MacroEconometricModels.X13
             @test (b1.spec.p, b1.spec.d, b1.spec.q, b1.spec.P, b1.spec.D, b1.spec.Q) ==
                   (b2.spec.p, b2.spec.d, b2.spec.q, b2.spec.P, b2.spec.D, b2.spec.Q)
         end
+
+        @testset "Wave 4B G6 & D7: _x13_armafl! short-series guard & (d, D) auto-differencing intercept" begin
+            # G6: nelta <= mxlag_scaled returns (empty, 0, info=1) instead of negative Vector(undef, -3)
+            spec_big = M_SEATS._X13ARIMASpec(0, 1, 1, 0, 1, 1, 12)
+            m_big = M_SEATS._X13ARIMAModel(spec_big)
+            fy_s, fX_s, na_s, _, info_s = M_SEATS._x13_armafl!(randn(Xoshiro(20421), 5), m_big,
+                                                               Matrix{Float64}(undef, 5, 0))
+            @test isempty(fy_s) && size(fX_s, 1) == 0 && na_s == 0 && info_s == 1
+            # Also guard short series failing at AR lag stage (n=14 > 1+12, then AR(2) needs 2 > 1)
+            spec_ar = M_SEATS._X13ARIMASpec(2, 1, 0, 0, 1, 0, 12)
+            m_ar = M_SEATS._X13ARIMAModel(spec_ar); m_ar.ar .= [0.3, -0.1]
+            _, _, na_ar, _, info_ar = M_SEATS._x13_armafl!(randn(Xoshiro(20422), 14), m_ar,
+                                                           Matrix{Float64}(undef, 14, 0))
+            @test na_ar == 0 && info_ar == 1
+
+            # D7: stationary non-zero-mean series selects d == 0, D == 0 (location-invariant!)
+            rng = Xoshiro(20423)
+            y_stat = randn(rng, 120)
+            b_stat0, _ = M_SEATS._x13_auto_model(copy(y_stat), 4; outliers=false)
+            b_stat100, _ = M_SEATS._x13_auto_model(y_stat .+ 100.0, 4; outliers=false)
+            b_stat1k, _ = M_SEATS._x13_auto_model(y_stat .+ 1000.0, 4; outliers=false)
+            @test b_stat0.spec.d == 0 && b_stat0.spec.D == 0
+            @test b_stat100.spec.d == 0 && b_stat100.spec.D == 0
+            @test b_stat1k.spec.d == 0 && b_stat1k.spec.D == 0
+            @test b_stat100.sigma2 ≈ b_stat0.sigma2 rtol=1e-4
+        end
     end
 end

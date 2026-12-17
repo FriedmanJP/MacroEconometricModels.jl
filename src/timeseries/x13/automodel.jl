@@ -22,6 +22,26 @@ function _x13_common_aicc(resid::Vector{Float64}, n_common::Int, k::Int)
     return aic + 2.0 * k * (k + 1.0) / (n_common - k - 1.0)
 end
 
+"""
+    _x13_diff_intercept(n, d, D, s) -> Vector{Float64}
+
+Construct a level-space regressor column `c` whose `(d, D)`-differenced transform
+`(1 - B)^d (1 - B^s)^D c` equals the constant vector `1`, giving an intercept in
+the differenced regression without introducing a collinear all-zero column.
+"""
+function _x13_diff_intercept(n::Int, d::Int, D::Int, s::Int)
+    c = ones(Float64, n)
+    for _ in 1:d
+        cumsum!(c, c)
+    end
+    for _ in 1:D
+        @inbounds for t in (s + 1):n
+            c[t] += c[t - s]
+        end
+    end
+    return c
+end
+
 function _x13_auto_model(y::Vector{Float64}, frequency::Int;
                          X::Matrix{Float64}=Matrix{Float64}(undef, length(y), 0),
                          outliers::Bool=false,
@@ -55,7 +75,9 @@ function _x13_auto_model(y::Vector{Float64}, frequency::Int;
     end
     ncx_sel = size(X_sel, 2)
 
-    # Step 2: Select differencing orders (d, D) on a COMMON trailing residual window
+    # Step 2: Select differencing orders (d, D) on a COMMON trailing residual window,
+    # including an intercept column in the differenced space so non-zero-mean stationary
+    # or drifting series are not spuriously forced into over-differencing.
     diff_fits = Tuple{Int, Int, _X13ARIMAModel, Vector{Float64}, Int}[]
     for d in 0:max_d, D in 0:max_D
         lost = d + D * frequency
@@ -63,10 +85,12 @@ function _x13_auto_model(y::Vector{Float64}, frequency::Int;
         q = min(1, max_pq); Q = (frequency > 1 && D >= 0) ? min(1, max_PQ) : 0
         spec = _X13ARIMASpec(0, d, q, 0, D, Q, frequency)
         model = _X13ARIMAModel(spec)
-        if _x13_try_estimate!(model, y, X_sel)
-            resid, _, _ = _x13_filtered_gls(model, y, X_sel; drop_ma=true)
+        c_col = _x13_diff_intercept(n, d, D, frequency)
+        X_diff = hcat(X_sel, reshape(c_col, n, 1))
+        if _x13_try_estimate!(model, y, X_diff)
+            resid, _, _ = _x13_filtered_gls(model, y, X_diff; drop_ma=true)
             isempty(resid) && continue
-            k_par = q + Q + ncx_sel + 1
+            k_par = q + Q + ncx_sel + 2
             push!(diff_fits, (d, D, _x13_copy_model(model), resid, k_par))
         end
     end
@@ -84,20 +108,25 @@ function _x13_auto_model(y::Vector{Float64}, frequency::Int;
         end
     end
 
-    # Step 3: Select (p, q, P, Q) for fixed (best_d, best_D) on a COMMON trailing residual window
+    # Step 3: Select (p, q, P, Q) for fixed (best_d, best_D) on a COMMON trailing residual window.
+    # For undifferenced (d == 0, D == 0) models, retain an intercept column so non-zero-mean
+    # stationary series are centered consistently with Step 2.
     d = best_d; D = best_D
+    add_level_intercept = (d == 0 && D == 0)
+    X_arma = add_level_intercept ? hcat(X_sel, ones(Float64, n, 1)) : X_sel
+    ncx_arma = size(X_arma, 2)
     candidates = _x13_build_candidates(d, D, frequency, max_pq, max_PQ)
     arma_fits = Tuple{_X13ARIMAModel, Vector{Float64}, Int}[]
     for (p, q, P, Q) in candidates
         p + q > max_pq && continue; P + Q > max_PQ && continue
         lost = d + D * frequency; nparams = p + q + P + Q
-        n - lost < max(10, nparams + ncx_sel + 5) && continue
+        n - lost < max(10, nparams + ncx_arma + 5) && continue
         spec = _X13ARIMASpec(p, d, q, P, D, Q, frequency)
         model = _X13ARIMAModel(spec)
-        if _x13_try_estimate!(model, y, X_sel)
-            resid, _, _ = _x13_filtered_gls(model, y, X_sel; drop_ma=true)
+        if _x13_try_estimate!(model, y, X_arma)
+            resid, _, _ = _x13_filtered_gls(model, y, X_arma; drop_ma=true)
             isempty(resid) && continue
-            k_par = nparams + ncx_sel + 1
+            k_par = nparams + ncx_arma + 1
             push!(arma_fits, (_x13_copy_model(model), resid, k_par))
         end
     end
@@ -117,15 +146,17 @@ function _x13_auto_model(y::Vector{Float64}, frequency::Int;
 
     # Step 4: Final outlier detection & estimation using the selected model on (y, X_base)
     detected_outliers = _X13Outlier[]
+    X_final = (best_model.spec.d == 0 && best_model.spec.D == 0) ?
+        hcat(X_base, ones(Float64, n, 1)) : X_base
     if outliers
         detected_outliers = try
-            _x13_detect_outliers!(best_model, y, X_base;
+            _x13_detect_outliers!(best_model, y, X_final;
                                   types=outlier_types, critical_value=critical_value)
         catch
             _X13Outlier[]
         end
     else
-        _x13_try_estimate!(best_model, y, X_base)
+        _x13_try_estimate!(best_model, y, X_final)
     end
     return (best_model, detected_outliers)
 end

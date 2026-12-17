@@ -394,6 +394,11 @@ Result from automatic ARIMA order selection.
 - `bic_matrix::Matrix{T}`: BIC values for all (p,q) combinations
 - `best_model_aic::AbstractARIMAModel`: Fitted model with best AIC
 - `best_model_bic::AbstractARIMAModel`: Fitted model with best BIC
+- `criterion::Symbol`: Requested selection criterion (`:aic`, `:aicc`, or `:bic`)
+- `best_p::Int`: Best AR order under `criterion`
+- `best_q::Int`: Best MA order under `criterion`
+- `best_model::AbstractARIMAModel`: Fitted model selected by `criterion`
+- `aicc_matrix::Matrix{T}`: Corrected AIC (AICc) values for all (p,q) combinations
 """
 struct ARIMAOrderSelection{T<:AbstractFloat, M<:AbstractARIMAModel}
     best_p_aic::Int
@@ -404,6 +409,20 @@ struct ARIMAOrderSelection{T<:AbstractFloat, M<:AbstractARIMAModel}
     bic_matrix::Matrix{T}
     best_model_aic::M
     best_model_bic::M
+    criterion::Symbol
+    best_p::Int
+    best_q::Int
+    best_model::M
+    aicc_matrix::Matrix{T}
+end
+
+function ARIMAOrderSelection(best_p_aic::Int, best_q_aic::Int,
+                             best_p_bic::Int, best_q_bic::Int,
+                             aic_matrix::Matrix{T}, bic_matrix::Matrix{T},
+                             best_model_aic::M, best_model_bic::M) where {T<:AbstractFloat, M<:AbstractARIMAModel}
+    ARIMAOrderSelection{T,M}(best_p_aic, best_q_aic, best_p_bic, best_q_bic,
+                             aic_matrix, bic_matrix, best_model_aic, best_model_bic,
+                             :bic, best_p_bic, best_q_bic, best_model_bic, copy(aic_matrix))
 end
 
 # =============================================================================
@@ -514,24 +533,36 @@ StatsAPI.bic(m::AbstractARIMAModel) = m.bic
 StatsAPI.dof(m::AbstractARIMAModel) = ar_order(m) + ma_order(m) + (_has_intercept(m) ? 2 : 1)
 StatsAPI.dof(m::SARIMAModel) = m.p + m.q + m.P + m.Q + (_has_intercept(m) ? 2 : 1)
 
-# Residual degrees of freedom
-StatsAPI.dof_residual(m::AbstractARIMAModel) = length(m.residuals) - dof(m) + 1
+# Number of leading burn-in/conditioning slots excluded from CSS likelihood & variance
+function _arima_css_offset(m::AbstractARIMAModel)
+    m.method === :css || return 0
+    m isa SARIMAModel && return max(length(m.phi_expanded), length(m.theta_expanded))
+    return max(ar_order(m), ma_order(m))
+end
+
+# Residual degrees of freedom (aligned with effective post-conditioning residuals)
+function StatsAPI.dof_residual(m::AbstractARIMAModel)
+    n_eff = max(length(m.residuals) - _arima_css_offset(m), 0)
+    return n_eff - dof(m) + 1
+end
 
 # R-squared (proportion of variance explained on the modeled working series)
 function StatsAPI.r2(m::AbstractARIMAModel)
     y_target = (m isa ARIMAModel || m isa SARIMAModel) ? m.y_diff : m.y
-    y_eff = @view y_target[end-length(m.residuals)+1:end]
+    off = _arima_css_offset(m)
+    res_eff = off > 0 && off < length(m.residuals) ? @view(m.residuals[(off + 1):end]) : m.residuals
+    y_eff = @view y_target[(end - length(res_eff) + 1):end]
     y_centered = y_eff .- mean(y_eff)
     ss_tot = sum(abs2, y_centered)
-    ss_res = sum(abs2, m.residuals)
+    ss_res = sum(abs2, res_eff)
     ss_tot <= zero(eltype(m.residuals)) && return zero(eltype(m.residuals))
     max(1 - ss_res / ss_tot, zero(eltype(m.residuals)))
 end
 
-# Fallback variance-covariance matrix (concrete ARIMA subtypes override with full matrix)
+# Abstract fallback throws per ADR-02 (all concrete ARIMA subtypes implement full joint vcov)
 function StatsAPI.vcov(m::AbstractARIMAModel)
-    se = stderror(m)
-    Matrix(Diagonal(se .^ 2))
+    throw(ArgumentError(
+        "StatsAPI.vcov is not implemented for $(typeof(m)): no joint covariance estimator is available."))
 end
 
 # Confidence intervals
@@ -587,9 +618,9 @@ function _show_arima_model(io::IO, header::String, m::AbstractARIMAModel;
         push!(se, T_float(NaN))
     end
 
-    # Two-column specification header
+    # Two-column specification header (aligned with effective post-conditioning residuals)
     T_obs = length(m.y)
-    n_eff = length(m.residuals)
+    n_eff = max(length(m.residuals) - _arima_css_offset(m), 0)
     offset = max(T_obs - n_eff, 0)
     sample_span = if m.dates !== nothing && length(m.dates) >= T_obs && T_obs > offset
         "$(m.dates[offset + 1]) – $(m.dates[T_obs])"
@@ -650,27 +681,32 @@ end
 function Base.show(io::IO, r::ARIMAOrderSelection)
     aic_val = _fmt(r.aic_matrix[r.best_p_aic+1, r.best_q_aic+1]; digits=2)
     bic_val = _fmt(r.bic_matrix[r.best_p_bic+1, r.best_q_bic+1]; digits=2)
+    aicc_idx = argmin(r.aicc_matrix)
+    best_p_aicc, best_q_aicc = aicc_idx[1] - 1, aicc_idx[2] - 1
+    aicc_val = _fmt(r.aicc_matrix[aicc_idx]; digits=2)
     data = Any[
-        "AIC" r.best_p_aic r.best_q_aic aic_val;
-        "BIC" r.best_p_bic r.best_q_bic bic_val
+        "AIC"  r.best_p_aic  r.best_q_aic  aic_val;
+        "AICc" best_p_aicc   best_q_aicc   aicc_val;
+        "BIC"  r.best_p_bic  r.best_q_bic  bic_val
     ]
     _pretty_table(io, data;
-        title = "ARIMA Order Selection",
+        title = "ARIMA Order Selection (criterion=$(uppercase(string(r.criterion))))",
         column_labels = ["Criterion", "p", "q", "Value"],
         alignment = [:l, :r, :r, :r],
     )
-    # BIC criterion grid over (p, q) with the winning cell marked — was two rows only. (J05/T174)
-    P, Q = size(r.bic_matrix)
+    mat = r.criterion === :aic ? r.aic_matrix : (r.criterion === :aicc ? r.aicc_matrix : r.bic_matrix)
+    crit_lbl = uppercase(string(r.criterion))
+    P, Q = size(mat)
     grid = Matrix{Any}(undef, P, Q + 1)
     for p in 1:P
         grid[p, 1] = "p=$(p-1)"
         for q in 1:Q
-            v = _fmt(r.bic_matrix[p, q]; digits=2)
-            grid[p, q+1] = (p - 1 == r.best_p_bic && q - 1 == r.best_q_bic) ? "[$v]" : v
+            v = _fmt(mat[p, q]; digits=2)
+            grid[p, q+1] = (p - 1 == r.best_p && q - 1 == r.best_q) ? "[$v]" : v
         end
     end
     _pretty_table(io, grid;
-        title = "BIC grid (ARMA p×q; [·] = selected)",
+        title = "$crit_lbl grid (ARMA p×q; [·] = selected)",
         column_labels = vcat([""], ["q=$(q-1)" for q in 1:Q]),
         alignment = vcat([:l], fill(:r, Q)))
 end
@@ -705,6 +741,7 @@ fractional integration order `d ∈ (−0.5, 0.5)`:
 - `converged::Bool`: Whether optimization converged
 - `iterations::Int`: Number of iterations
 - `dates::Union{Nothing,Vector{String}}`: Optional date labels aligned with `y` (`nothing` when not supplied)
+- `trunc_lag::Int`: ψ-weight truncation lag used for exact-ML autocovariances (default `200`)
 """
 struct ARFIMAModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     y::Vector{T}
@@ -725,6 +762,7 @@ struct ARFIMAModel{T<:AbstractFloat} <: AbstractARIMAModel{T}
     converged::Bool
     iterations::Int
     dates::Union{Nothing,Vector{String}}
+    trunc_lag::Int
 end
 
 ARFIMAModel(y::Vector{T}, p::Int, d::T, q::Int, c::T, phi::Vector{T},
@@ -732,12 +770,26 @@ ARFIMAModel(y::Vector{T}, p::Int, d::T, q::Int, c::T, phi::Vector{T},
             fitted::Vector{T}, loglik::T, aic::T, bic::T, method::Symbol,
             converged::Bool, iterations::Int) where {T<:AbstractFloat} =
     ARFIMAModel{T}(y, p, d, q, c, phi, theta, sigma2, d_se, residuals,
-                   fitted, loglik, aic, bic, method, converged, iterations, nothing)
+                   fitted, loglik, aic, bic, method, converged, iterations, nothing, 200)
 
 ARFIMAModel{T}(y, p, d, q, c, phi, theta, sigma2, d_se, residuals,
                fitted, loglik, aic, bic, method, converged, iterations) where {T<:AbstractFloat} =
     ARFIMAModel{T}(y, p, d, q, c, phi, theta, sigma2, d_se, residuals,
-                   fitted, loglik, aic, bic, method, converged, iterations, nothing)
+                   fitted, loglik, aic, bic, method, converged, iterations, nothing, 200)
+
+ARFIMAModel(y::Vector{T}, p::Int, d::T, q::Int, c::T, phi::Vector{T},
+            theta::Vector{T}, sigma2::T, d_se::T, residuals::Vector{T},
+            fitted::Vector{T}, loglik::T, aic::T, bic::T, method::Symbol,
+            converged::Bool, iterations::Int,
+            dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    ARFIMAModel{T}(y, p, d, q, c, phi, theta, sigma2, d_se, residuals,
+                   fitted, loglik, aic, bic, method, converged, iterations, dates, 200)
+
+ARFIMAModel{T}(y, p, d, q, c, phi, theta, sigma2, d_se, residuals,
+               fitted, loglik, aic, bic, method, converged, iterations,
+               dates) where {T<:AbstractFloat} =
+    ARFIMAModel{T}(y, p, d, q, c, phi, theta, sigma2, d_se, residuals,
+                   fitted, loglik, aic, bic, method, converged, iterations, dates, 200)
 
 ar_order(m::ARFIMAModel) = m.p
 ma_order(m::ARFIMAModel) = m.q
@@ -767,7 +819,7 @@ function Base.show(io::IO, m::ARFIMAModel)
     end
     header = "ARFIMA($(m.p),$(round(m.d; digits=4)),$(m.q)) Model"
     T_obs = length(m.y)
-    n_eff = length(m.residuals)
+    n_eff = max(length(m.residuals) - _arima_css_offset(m), 0)
     offset = max(T_obs - n_eff, 0)
     sample_span = if m.dates !== nothing && length(m.dates) >= T_obs && T_obs > offset
         "$(m.dates[offset + 1]) – $(m.dates[T_obs])"

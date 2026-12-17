@@ -32,6 +32,7 @@ function forecast(m::MIDASModel{T}, X_new::AbstractVector;
                   conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
     lv = _validate_conf_level(conf_level)
     xn = convert(Vector{T}, collect(X_new))
+    _validate_data(xn, "X_new")
     length(xn) >= m.K || throw(ArgumentError(
         "X_new needs ≥ K=$(m.K) high-frequency observations (got $(length(xn)))"))
     xblock = xn[1:m.K]                     # most-recent-first
@@ -43,6 +44,7 @@ function forecast(m::MIDASModel{T}, X_new::AbstractVector;
             ylag = reverse(m.y[end - m.p_ar + 1:end])   # most-recent-first
         else
             yl = convert(Vector{T}, collect(y_lags))
+            _validate_data(yl, "y_lags")
             length(yl) >= m.p_ar || throw(ArgumentError("y_lags needs ≥ p_ar=$(m.p_ar) values"))
             ylag = yl[1:m.p_ar]
         end

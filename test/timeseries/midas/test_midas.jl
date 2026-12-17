@@ -318,4 +318,25 @@ import ForwardDiff
         @test occursin("L1.y", sm)
         @test occursin("$(md.dates[1]) – $(md.dates[end])", sm)
     end
+
+    @testset "Wave 4B F5 & D6: MIDAS _validate_data & noiseless floatmin log-variance floor" begin
+        rng = Xoshiro(20419)
+        m_f, K_f, T_f = 3, 4, 40
+        x_hf = randn(rng, m_f * T_f)
+        # Exact noiseless U-MIDAS target (SSR = 0) must yield finite loglik/aic/bic
+        y_exact = zeros(T_f)
+        for t in 2:T_f
+            hi = t * m_f
+            y_exact[t] = 1.0 + 0.5 * x_hf[hi] - 0.25 * x_hf[hi - 1]
+        end
+        m_ex = estimate_midas(y_exact, x_hf; m=m_f, K=K_f, weights=:umidas)
+        @test isfinite(loglikelihood(m_ex)) && isfinite(aic(m_ex)) && isfinite(bic(m_ex))
+
+        # NaN / Inf rejected in estimate_midas and forecast
+        y_nan = copy(y_exact); y_nan[5] = NaN
+        x_inf = copy(x_hf); x_inf[7] = Inf
+        @test_throws DataValidationError estimate_midas(y_nan, x_hf; m=m_f, K=K_f)
+        @test_throws DataValidationError estimate_midas(y_exact, x_inf; m=m_f, K=K_f)
+        @test_throws DataValidationError forecast(m_ex, [NaN, 1.0, 2.0, 3.0])
+    end
 end

@@ -103,9 +103,12 @@ function estimate_cointreg(y::AbstractVector, X::AbstractVecOrMat;
                            dols_se::Symbol=:lrv)
     method ∈ (:fmols, :ccr, :dols) ||
         throw(ArgumentError("method must be :fmols, :ccr, or :dols; got :$method"))
-    T = float(eltype(y))
+    T = float(promote_type(eltype(y), eltype(X)))
     yv = collect(T, y)
     Xm = X isa AbstractVector ? reshape(collect(T, X), :, 1) : Matrix{T}(X)
+    _validate_data(yv, "y")
+    _validate_data(Xm, "X")
+    size(Xm, 2) >= 1 || throw(ArgumentError("X must have at least one regressor column"))
     size(Xm, 1) == length(yv) ||
         throw(DimensionMismatch("length(y)=$(length(yv)) must equal size(X,1)=$(size(Xm,1))"))
     n = length(yv)
@@ -129,6 +132,8 @@ function _estimate_fmols(y::Vector{T}, X::Matrix{T}, trend::Symbol,
     n, k = size(X)
     D, dnames = _cointreg_deter(n, trend, T)
     d = size(D, 2)
+    n - 1 > d + k || throw(ArgumentError(
+        "FMOLS effective sample (n - 1 = $(n - 1)) must exceed #parameters (d + k = $(d + k))"))
     Z = hcat(D, X)                                   # T×(d+k) design in levels
 
     # Stage 1: OLS on levels.

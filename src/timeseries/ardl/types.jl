@@ -455,7 +455,7 @@ end
 """Confidence intervals for ARDLModel coefficients (t-distribution, default 68%)."""
 function StatsAPI.confint(m::ARDLModel{T}; level::Real=DEFAULT_CI_MACRO) where {T}
     lv = _validate_conf_level(level)
-    dof_r = max(m.n - m.K, 1)
+    dof_r = max(StatsAPI.dof_residual(m), 1)
     se = sqrt.(max.(diag(m.vcov), zero(T)))
     crit = T(quantile(TDist(dof_r), 1 - (1 - lv) / 2))
     return hcat(m.coef .- crit .* se, m.coef .+ crit .* se)

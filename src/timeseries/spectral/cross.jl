@@ -44,6 +44,8 @@ function cross_spectrum(x::AbstractVector{T}, y::AbstractVector{T};
                         overlap::Real=0.5) where {T<:AbstractFloat}
     n = length(x)
     n == length(y) || throw(DimensionMismatch("x and y must have the same length"))
+    _validate_data(x, "x")
+    _validate_data(y, "y")
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
     (zero(T) <= T(overlap) < one(T)) ||
         throw(ArgumentError("overlap must be in [0, 1), got $overlap"))

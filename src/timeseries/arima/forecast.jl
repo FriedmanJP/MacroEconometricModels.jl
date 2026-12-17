@@ -293,7 +293,7 @@ end
 # =============================================================================
 
 """Full polynomial convolution a(L)·b(L), returned as a coefficient vector."""
-function _arfima_polymul(a::Vector{T}, b::Vector{T}) where {T<:AbstractFloat}
+function _arfima_polymul(a::AbstractVector{T}, b::AbstractVector{T}) where {T<:Real}
     la, lb = length(a), length(b)
     c = zeros(T, la + lb - 1)
     @inbounds for i in 1:la, j in 1:lb
@@ -316,16 +316,18 @@ function _arfima_poly_ratio(num::Vector{T}, den::Vector{T}, K::Int) where {T<:Ab
 end
 
 """
-    forecast(model::ARFIMAModel, h; conf_level=DEFAULT_CI_MACRO, trunc_lag=200) -> ARIMAForecast
+    forecast(model::ARFIMAModel, h; conf_level=DEFAULT_CI_MACRO, trunc_lag=model.trunc_lag) -> ARIMAForecast
 
 `h`-step forecasts for an ARFIMA(p,d,q) model via the truncated AR(∞)/ψ(∞)
 representation. The AR(∞) operator π(L) = φ(L)(1−L)^d/θ(L) drives the point
 recursion on the mean-adjusted series; forecast-error variances use the MA(∞)
 ψ-weights ψ(L) = θ(L)(1−L)^{−d}/φ(L), so Var(e_{n+k}) = σ² Σ_{j=0}^{k−1} ψ_j².
-`trunc_lag` sets the AR(∞) truncation (the fractional weights decay ∝ k^{−1−d}).
+`trunc_lag` sets the AR(∞) truncation (the fractional weights decay ∝ k^{−1−d}),
+defaulting to the model's estimation `trunc_lag`.
 """
 function forecast(model::ARFIMAModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO,
-                  trunc_lag::Int=200) where {T<:AbstractFloat}
+                  trunc_lag::Int=model.trunc_lag) where {T<:AbstractFloat}
+    trunc_lag >= 1 || throw(ArgumentError("trunc_lag must be ≥ 1, got $trunc_lag"))
     conf_level = T(_validate_conf_level(conf_level))
     h < 1 && throw(ArgumentError("Forecast horizon h must be positive"))
     n = length(model.y)

@@ -465,4 +465,25 @@ end
         @test m.aic ≈ -2 * m.loglik + 2 * 4 rtol = 1e-10
         @test_throws ArgumentError estimate_garch(y, 1, 1; dist=:bogus)
     end
+
+    @testset "Wave 4B D6 & F5: test_sign_bias & test_nyblom zero-lag / floatmin guards" begin
+        rng = Xoshiro(20410)
+        y_sb = randn(rng, 200)
+        z_sb = randn(rng, 200)
+        z_nan = copy(z_sb); z_nan[5] = NaN
+        @test_throws DataValidationError test_sign_bias(z_nan)
+        # Constant-squared standardized residuals (|z| ≡ 1) -> ss_tot == 0, handled cleanly (no NaN)
+        z_pm1 = [isodd(t) ? 1.0 : -1.0 for t in 1:80]
+        sb_deg = test_sign_bias(z_pm1)
+        @test isfinite(sb_deg.joint_statistic) && isfinite(sb_deg.joint_pvalue)
+
+        # Nyblom-Hansen on a GARCH model with a zero alpha lag parameter does not produce NaN/Inf
+        m_g = estimate_garch(y_sb, 1, 1)
+        m_zero = GARCHModel(m_g.y, 1, 1, m_g.mu, m_g.omega, [0.0], [0.8],
+                            m_g.conditional_variance, m_g.standardized_residuals,
+                            m_g.residuals, m_g.fitted, m_g.loglik, m_g.aic, m_g.bic,
+                            m_g.method, true, 1, m_g.param_vcov, :normal, NaN)
+        nyb = test_nyblom(m_zero)
+        @test isfinite(nyb.joint) && all(isfinite, nyb.individual)
+    end
 end

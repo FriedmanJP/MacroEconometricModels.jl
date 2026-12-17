@@ -234,6 +234,8 @@ function estimate_figarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.4
     length(r) < 20 && throw(ArgumentError("Need at least 20 observations for volatility models, got $(length(r))"))
     p < 0 && throw(ArgumentError("GARCH order p must be ≥ 0, got $p"))
     q < 0 && throw(ArgumentError("ARCH order q must be ≥ 0, got $q"))
+    length(r) > max(p, q) + (3 + q + p) || throw(ArgumentError(
+        "Need more than max(p,q) + dof = $(max(p, q) + 3 + q + p) observations for FIGARCH($p,d,$q), got n=$(length(r))"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     dist === :normal || throw(ArgumentError("estimate_figarch only supports dist=:normal (Gaussian QMLE), got :$dist"))
     trunc_lag >= 1 || throw(ArgumentError("trunc_lag must be ≥ 1, got $trunc_lag"))
@@ -320,7 +322,10 @@ function StatsAPI.vcov(m::FIGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    p_opt = vcat(m.mu, log(m.omega), _logit.(m.phi), _logit.(m.beta), _logit(m.d))
+    lo, hi = floatmin(T), one(T) - eps(T)
+    p_opt = vcat(m.mu, log(max(m.omega, lo)),
+                 _logit.(clamp.(m.phi, lo, hi)), _logit.(clamp.(m.beta, lo, hi)),
+                 _logit(clamp(m.d, lo, hi)))
     C_opt = if cov_type === :robust && size(m.param_vcov, 1) == k && all(isfinite, m.param_vcov)
         m.param_vcov
     else
@@ -483,15 +488,16 @@ conditional variance follows the long-memory MA(∞)
 with news function `g(z) = θz + γ(|z| − E|z|)` (θ the sign/leverage term, γ the
 magnitude term) and MA(∞) weights `ψ` built from the negative-order fractional
 weights `(1-L)^{-d}` (`_frac_diff_weights(-d, ·)`). Because the log variance
-is unconstrained there is **no positivity constraint**; `d ∈ (0,1)` is
-logit-transformed and `trunc_lag` fixes the MA(∞) lag.
+is unconstrained there is **no positivity constraint**; `d ∈ (0, 0.5)` is
+logit-transformed (`d = 0.5 * logistic(ξ)`) for covariance stationarity
+(Bollerslev & Mikkelsen 1996, Prop. 1) and `trunc_lag` fixes the MA(∞) lag.
 
 # Arguments
 - `r::AbstractVector`: Return series.
 - `p::Int=1`, `q::Int=1`: `β(L)` (GARCH) and `φ(L)` (ARCH) polynomial orders.
 
 # Keyword Arguments
-- `d0::Real=0.4`: Initial value for `d ∈ (0,1)`.
+- `d0::Real=0.4`: Initial value for `d ∈ (0, 0.5)`.
 - `trunc_lag::Int=1000`: MA(∞) truncation lag `K`.
 - `dist::Symbol=:normal`: Innovation distribution — only `:normal` (Gaussian QMLE) is supported.
 - `max_iter::Int=1000`: Maximum optimizer iterations.
@@ -510,6 +516,8 @@ function estimate_fiegarch(r::AbstractVector{T}, p::Int=1, q::Int=1; d0::Real=0.
     length(r) < 20 && throw(ArgumentError("Need at least 20 observations for volatility models, got $(length(r))"))
     p < 0 && throw(ArgumentError("GARCH order p must be ≥ 0, got $p"))
     q < 0 && throw(ArgumentError("ARCH order q must be ≥ 0, got $q"))
+    length(r) > max(p, q) + (5 + q + p) || throw(ArgumentError(
+        "Need more than max(p,q) + dof = $(max(p, q) + 5 + q + p) observations for FIEGARCH($p,d,$q), got n=$(length(r))"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     dist === :normal || throw(ArgumentError("estimate_fiegarch only supports dist=:normal (Gaussian QMLE), got :$dist"))
     trunc_lag >= 1 || throw(ArgumentError("trunc_lag must be ≥ 1, got $trunc_lag"))
@@ -587,7 +595,10 @@ function StatsAPI.vcov(m::FIEGARCHModel{T}; cov_type::Symbol=:robust) where {T}
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    p_opt = vcat(m.mu, m.omega, m.theta, m.gamma, _logit.(m.phi), _logit.(m.beta), _logit(T(2) * m.d))
+    lo, hi = floatmin(T), one(T) - eps(T)
+    p_opt = vcat(m.mu, m.omega, m.theta, m.gamma,
+                 _logit.(clamp.(m.phi, lo, hi)), _logit.(clamp.(m.beta, lo, hi)),
+                 _logit(clamp(T(2) * m.d, lo, hi)))
     C_opt = if cov_type === :robust && size(m.param_vcov, 1) == k && all(isfinite, m.param_vcov)
         m.param_vcov
     else

@@ -636,8 +636,14 @@ using SparseArrays
 
             # NaN input rejected by filter_hamilton and filter_beveridge_nelson
             y_nan = randn(rng, 100); y_nan[25] = NaN
-            @test_throws DataValidationError filter_hamilton(y_nan)
-            @test_throws DataValidationError filter_beveridge_nelson(y_nan; p=1, q=0)
+            y_inf = randn(rng, 100); y_inf[25] = -Inf
+            for bad in (y_nan, y_inf)
+                @test_throws DataValidationError filter_hamilton(bad)
+                @test_throws DataValidationError filter_beveridge_nelson(bad; p=1, q=0)
+                @test_throws DataValidationError filter_hp(bad)
+                @test_throws DataValidationError filter_boosted_hp(bad)
+                @test_throws DataValidationError filter_baxter_king(bad)
+            end
         end
 
         @testset "TS1-H12 & L7: apply_filter(::TimeSeriesData, :bandpass / :x13)" begin

@@ -260,5 +260,14 @@ end
         @test_throws ArgumentError estimate_garch_midas(r, X[1:3]; K=12, m=22)
         @test_throws ArgumentError estimate_garch_midas(r, X; K=12, m=22, rv=:bogus)
         @test_throws ArgumentError estimate_garch_midas(r; K=6, m=22, span=:bogus)
+        # Wave 4B F5 & G6: NaN/Inf rejection and n_ret > dof check
+        r_nan = copy(r); r_nan[10] = NaN
+        r_inf = copy(r); r_inf[10] = Inf
+        X_nan = copy(X); X_nan[5] = NaN
+        @test_throws DataValidationError estimate_garch_midas(r_nan, X; K=12, m=22)
+        @test_throws DataValidationError estimate_garch_midas(r_inf, X; K=12, m=22)
+        @test_throws DataValidationError estimate_garch_midas(r, X_nan; K=12, m=22)
+        rng = Xoshiro(20408)
+        @test_throws ArgumentError estimate_garch_midas(randn(rng, 10), randn(rng, 5); K=2, m=2)
     end
 end

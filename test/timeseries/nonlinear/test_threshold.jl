@@ -273,10 +273,12 @@ end
     @testset "AIC/BIC and StatsAPI accessors" begin
         y = _sim_setar(; n=500, seed=13)
         m = estimate_setar(y, 1; d=1, linearity=false)
-        npar = 2 * m.k + 1
+        npar = 2 * m.k + 2
         ll = -m.n/2 * (log(2π) + log(m.sigma2) + 1)
         @test isapprox(m.aic, -2ll + 2npar; rtol=1e-10)
         @test isapprox(m.bic, -2ll + log(m.n)*npar; rtol=1e-10)
+        @test loglikelihood(m) ≈ ll rtol=1e-10
+        @test aic(m) ≈ -2 * loglikelihood(m) + 2 * dof(m) atol=1e-10
         @test nobs(m) == m.n
         @test length(residuals(m)) == m.n
         @test length(coef(m)) == 2 * m.k
@@ -328,6 +330,40 @@ end
         p2 = plot_result(m; view=:ssr)
         @test occursin("svg", p2.html)
         @test_throws ArgumentError plot_result(m; view=:bogus)
+    end
+
+    @testset "Wave 4B F5, G6, D6 & ADR-02: Threshold guards, d>p forecast, floatmin & block vcov" begin
+        rng = Xoshiro(20411)
+        y_th = _sim_setar(; n=120, seed=41)
+        # G6: d > p retains max(p, d) history so forecast never throws BoundsError
+        m_dp = estimate_setar(y_th, 1; d=6, linearity=false)
+        @test length(m_dp.y_history) == 6
+        fc_dp = forecast(m_dp, 5; n_sim=100, rng=Xoshiro(20412))
+        @test length(fc_dp.forecast) == 5 && all(isfinite, fc_dp.forecast)
+
+        # D6: noiseless exact-fit threshold regression produces finite loglik/aic/bic
+        x_ex = randn(rng, 80)
+        X_ex = hcat(ones(80), x_ex)
+        q_ex = randn(rng, 80)
+        y_ex = [q_ex[t] <= 0.0 ? (1.0 + 2.0 * x_ex[t]) : (-1.0 - 0.5 * x_ex[t]) for t in 1:80]
+        m_ex = estimate_threshold(y_ex, X_ex, q_ex; linearity=false)
+        @test isfinite(m_ex.aic) && isfinite(m_ex.bic) && isfinite(loglikelihood(m_ex))
+
+        # F5: NaN/Inf, dimension mismatch, and n_boot < 1 rejected cleanly
+        y_nan = copy(y_th); y_nan[5] = NaN
+        @test_throws DataValidationError estimate_setar(y_nan, 1; d=1, linearity=false)
+        @test_throws DataValidationError estimate_threshold(y_nan[2:end], hcat(ones(119), y_th[1:end-1]), y_th[1:end-1]; linearity=false)
+        @test_throws DataValidationError test_hansen_linearity(y_nan[2:end], hcat(ones(119), y_th[1:end-1]), y_th[1:end-1]; n_boot=10)
+        @test_throws ArgumentError test_hansen_linearity(y_th[2:end], hcat(ones(119), y_th[1:end-1]), y_th[1:end-1]; n_boot=0)
+        @test_throws DimensionMismatch test_hansen_linearity(y_th[2:end], hcat(ones(100), y_th[1:100]), y_th[1:end-1]; n_boot=10)
+
+        # ADR-02 helper: full block-diagonal OLS covariance has non-zero within-regime off-diagonals
+        V_full = MacroEconometricModels._threshold_vcov(m_dp)
+        @test size(V_full) == (2 * m_dp.k, 2 * m_dp.k)
+        @test V_full ≈ V_full' atol=1e-12
+        @test sqrt.(diag(V_full)) ≈ stderror(m_dp) rtol=1e-10
+        @test all(iszero, V_full[1:m_dp.k, (m_dp.k + 1):end])
+        @test abs(V_full[1, 2]) > 0.0
     end
 
 end

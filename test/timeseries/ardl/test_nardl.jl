@@ -377,4 +377,19 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics,
         wald_hand = dot(r2, a2.coef)^2 / dot(r2, a2.vcov * r2)
         @test st2.sr_stat[1] ≈ wald_hand rtol=1e-10
     end
+
+    @testset "Wave 4B D6 & F5: NARDL dof/aic parity & _validate_data" begin
+        rng = Xoshiro(20417)
+        x = cumsum(randn(rng, 120))
+        y = 0.5 .* x .+ randn(rng, 120)
+        m = estimate_nardl(y, x; p=1, q=1, case=3)
+        @test dof(m) == m.ardl.K + 1
+        @test aic(m) ≈ -2 * loglikelihood(m) + 2 * dof(m) atol=1e-10
+        @test bic(m) ≈ -2 * loglikelihood(m) + log(nobs(m)) * dof(m) atol=1e-10
+
+        y_nan = copy(y); y_nan[5] = NaN
+        x_inf = copy(x); x_inf[5] = Inf
+        @test_throws DataValidationError estimate_nardl(y_nan, x; p=1, q=1)
+        @test_throws DataValidationError estimate_nardl(y, x_inf; p=1, q=1)
+    end
 end

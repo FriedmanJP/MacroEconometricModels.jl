@@ -45,6 +45,7 @@ y_bc = res.cycle
 ```
 """
 function filter_bandpass(y::AbstractVector{T}, f_low::Real, f_high::Real) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
     fl, fh = T(f_low), T(f_high)

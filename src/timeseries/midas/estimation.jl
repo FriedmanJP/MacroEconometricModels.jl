@@ -192,10 +192,13 @@ function estimate_midas(y_lf::AbstractVector, X_hf::AbstractVector;
     T = float(promote_type(eltype(y_lf), eltype(X_hf), Float64))
     yv = convert(Vector{T}, collect(y_lf))
     xv = convert(Vector{T}, collect(X_hf))
+    _validate_data(yv, "y_lf")
+    _validate_data(xv, "X_hf")
     K >= 1 || throw(ArgumentError("K must be ≥ 1"))
     p_ar >= 0 || throw(ArgumentError("p_ar must be ≥ 0"))
     poly_degree >= 0 || throw(ArgumentError("poly_degree must be ≥ 0 (got $poly_degree)"))
     h >= 1 || throw(ArgumentError("h must be ≥ 1 (got h=$h)"))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be ≥ 1 (got max_iter=$max_iter)"))
     dates !== nothing && length(dates) != length(yv) && throw(ArgumentError(
         "dates length ($(length(dates))) must equal low-frequency series length ($(length(yv)))"))
     Xlags_all, retained = _align_hf(yv, xv; m=m, K=K)
@@ -365,7 +368,7 @@ function _finalize_midas(y::Vector{T}, Xlags::Matrix{T}, Wlin::Matrix{T},
     tss = sum(abs2, y .- ybar)
     r2 = tss > 0 ? one(T) - ssr / tss : zero(T)
     adj_r2 = n > p ? one(T) - (one(T) - r2) * T(n - 1) / T(n - p) : r2
-    loglik = -T(0.5) * n * (log(T(2π)) + log(ssr / n) + one(T))
+    loglik = -T(0.5) * n * (log(T(2π)) + log(max(ssr / n, floatmin(T))) + one(T))
     aic = T(2) * p - T(2) * loglik
     bic = T(log(n)) * p - T(2) * loglik
 

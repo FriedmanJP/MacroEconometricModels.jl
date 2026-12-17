@@ -11,6 +11,8 @@ using Random
 using StatsAPI
 using LinearAlgebra
 
+struct _DummyARIMAModel_W4 <: AbstractARIMAModel{Float64} end
+
 @testset "AR Model Estimation" begin
     rng = Xoshiro(42)
 
@@ -586,5 +588,73 @@ end
         @test length(theta_const) == 2
         @test all(isfinite, theta_const)
         @test all(iszero, theta_const)
+    end
+
+    @testset "Wave 4B A19 & ADR-02: CSS conditioning, equivariance, CSS vcov oracle & abstract fallback" begin
+        M = MacroEconometricModels
+        rng = Xoshiro(20401)
+        y = dgp_arima(rng; phi=[0.55], theta=[0.35], c=0.2, sigma=1.0, T=250).y
+
+        m0 = estimate_arma(y, 1, 1; method=:css)
+        m_shift = estimate_arma(y .+ 1000.0, 1, 1; method=:css)
+        m_scale = estimate_arma(50.0 .* y, 1, 1; method=:css)
+
+        # Pillar 3: Strict location & scale equivariance under CSS
+        @test m_shift.phi ≈ m0.phi atol=1e-10
+        @test m_shift.theta ≈ m0.theta atol=1e-10
+        @test m_shift.sigma2 ≈ m0.sigma2 rtol=1e-10
+        @test r2(m_shift) ≈ r2(m0) atol=1e-10
+        @test m_shift.c ≈ m0.c + 1000.0 * (1.0 - sum(m0.phi)) atol=1e-8
+
+        @test m_scale.phi ≈ m0.phi atol=1e-10
+        @test m_scale.theta ≈ m0.theta atol=1e-10
+        @test m_scale.sigma2 ≈ 2500.0 * m0.sigma2 rtol=1e-10
+        @test r2(m_scale) ≈ r2(m0) atol=1e-10
+
+        # Post-conditioning dof_residual & show included observations alignment
+        n_eff = length(y) - 1
+        @test StatsAPI.dof_residual(m0) == n_eff - dof(m0) + 1
+        @test occursin(string(n_eff), sprint(show, m0))
+
+        # Pillar 1: CSS vcov matches independent FD Hessian of S(ψ)/(2σ̂²) & shift-invariance on (φ, θ)
+        V0 = vcov(m0)
+        V_shift = vcov(m_shift)
+        @test size(V0) == (3, 3)
+        @test V0 ≈ V0' atol=1e-12
+        @test isposdef(Symmetric(V0))
+        @test sqrt.(diag(V0)) ≈ stderror(m0) atol=1e-12
+        @test V_shift[2:3, 2:3] ≈ V0[2:3, 2:3] rtol=1e-4
+
+        y_bar = mean(y)
+        y_c = y .- y_bar
+        c_c = m0.c - y_bar * (1.0 - m0.phi[1])
+        p_c = [c_c, m0.phi[1], m0.theta[1]]
+        f_css = par -> M._css_objective(par, y_c, 1, 1; include_intercept=true) / (2.0 * m0.sigma2)
+        h_fd = 1e-5
+        H_fd = zeros(3, 3)
+        for i in 1:3, j in 1:3
+            ei = zeros(3); ei[i] = h_fd
+            ej = zeros(3); ej[j] = h_fd
+            H_fd[i, j] = (f_css(p_c + ei + ej) - f_css(p_c + ei - ej) -
+                          f_css(p_c - ei + ej) + f_css(p_c - ei - ej)) / (4 * h_fd^2)
+        end
+        J_shift = [1.0 -y_bar 0.0; 0.0 1.0 0.0; 0.0 0.0 1.0]
+        V_fd = J_shift * inv(Symmetric(0.5 .* (H_fd .+ H_fd'))) * J_shift'
+        @test V0 ≈ V_fd rtol=1e-4
+
+        # Pillar 1: AR(1) via CSS matches closed-form post-conditioning OLS covariance σ²_ML (X'X)⁻¹
+        m_ar_css = estimate_arma(y, 1, 0; method=:css)
+        X_ar = hcat(ones(length(y) - 1), y[1:end-1])
+        V_ols_ml = m_ar_css.sigma2 .* inv(X_ar' * X_ar)
+        @test vcov(m_ar_css) ≈ V_ols_ml rtol=1e-4
+
+        # Noiseless exact AR(1) OLS floors log(sigma2) at floatmin (no -Inf/Inf)
+        y_exact = zeros(50); y_exact[1] = 1.0
+        for t in 2:50; y_exact[t] = 0.5 * y_exact[t - 1]; end
+        m_ex = estimate_ar(y_exact, 1; method=:ols)
+        @test isfinite(m_ex.loglik) && isfinite(m_ex.aic) && isfinite(m_ex.bic)
+
+        # ADR-02: abstract fallback throws ArgumentError
+        @test_throws ArgumentError StatsAPI.vcov(_DummyARIMAModel_W4())
     end
 end

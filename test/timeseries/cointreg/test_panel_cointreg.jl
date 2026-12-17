@@ -332,4 +332,32 @@ end
             @test S.vcov(mp)[1, 1] ≈ S.vcov(ms)[2, 2] rtol=1e-8
         end
     end
+
+    @testset "Wave 4B G8 & F5: Panel CointReg calendar time-gap detection, biennial grid & _validate_data" begin
+        # 1. Interior calendar gap (unit 1 missing t = 15) throws ArgumentError on both paths
+        keep_gap = .!((idv .== 1) .& (tv .== 15))
+        @test_throws ArgumentError estimate_panel_cointreg(yv[keep_gap], xv[keep_gap],
+                                                           idv[keep_gap], tv[keep_gap];
+                                                           method=:fmols, pooling=:group, bandwidth=bw)
+        df_gap = DataFrame(country=idv[keep_gap], year=tv[keep_gap], ly=yv[keep_gap], lx=xv[keep_gap])
+        @test_throws ArgumentError estimate_panel_cointreg(xtset(df_gap, :country, :year), :ly, :lx;
+                                                           method=:fmols, pooling=:group, bandwidth=bw)
+
+        # 2. Duplicate timestamp within a unit throws ArgumentError
+        tv_dup = copy(tv); tv_dup[10] = tv_dup[9]
+        @test_throws ArgumentError estimate_panel_cointreg(yv, xv, idv, tv_dup;
+                                                           method=:fmols, pooling=:group, bandwidth=bw)
+
+        # 3. Regular biennial grid (step = 2, no interior gaps) matches unit-step exactly
+        m_ref = estimate_panel_cointreg(yv, xv, idv, tv; method=:fmols, pooling=:group, bandwidth=bw)
+        m_bi = estimate_panel_cointreg(yv, xv, idv, 2 .* tv; method=:fmols, pooling=:group, bandwidth=bw)
+        @test S.coef(m_bi) ≈ S.coef(m_ref) atol=1e-12
+        @test S.vcov(m_bi) ≈ S.vcov(m_ref) atol=1e-12
+
+        # 4. NaN / Inf rejected via DataValidationError
+        yv_nan = copy(yv); yv_nan[5] = NaN
+        xv_inf = copy(xv); xv_inf[5] = Inf
+        @test_throws DataValidationError estimate_panel_cointreg(yv_nan, xv, idv, tv; method=:fmols)
+        @test_throws DataValidationError estimate_panel_cointreg(yv, xv_inf, idv, tv; method=:dols)
+    end
 end

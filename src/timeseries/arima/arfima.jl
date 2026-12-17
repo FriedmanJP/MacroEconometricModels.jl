@@ -16,8 +16,8 @@ Provides:
   jointly with the ARMA(p,q) parameters. CSS filters y by (1−L)^d and fits the
   ARMA conditional sum of squares; exact ML uses the Durbin–Levinson recursion over
   the Sowell (1992) / Hosking (1981) ARFIMA autocovariances (O(T²) path).
-- Semiparametric d estimators `gph_test` (Geweke & Porter-Hudak 1983 log-periodogram
-  regression) and `local_whittle` (Robinson 1995).
+- Semiparametric d estimators `test_gph` (Geweke & Porter-Hudak 1983 log-periodogram
+  regression) and `test_local_whittle` (Robinson 1995).
 
 d is parameterized by a logit ξ ↦ d = −0.5 + 1/(1+e^{−ξ}) so the optimizer stays
 strictly inside (−0.5, 0.5) (boundary d breaks the ACF and the CSS objective).
@@ -199,7 +199,8 @@ function _dl_concentrated_loglik(x::Vector{T}, r::Vector{T}) where {T<:AbstractF
         end
     end
     sigma2 = ssr / n
-    loglik = -T(0.5) * (n * log(T(2π)) + n * log(sigma2) + logdet + n)
+    sigma2_safe = max(sigma2, floatmin(T))
+    loglik = -T(0.5) * (n * log(T(2π)) + n * log(sigma2_safe) + logdet + ssr / sigma2_safe)
     (loglik, sigma2, e)
 end
 
@@ -361,7 +362,7 @@ function estimate_arfima(y::AbstractVector{T}, p::Int, q::Int;
     _check_arima_boundary_roots("estimate_arfima", phi, theta)
 
     ARFIMAModel(y_vec, p, d, q, c, phi, theta, sigma2, d_se, residuals, fitted,
-                loglik, aic, bic, method, converged, iterations, dts)
+                loglik, aic, bic, method, converged, iterations, dts, trunc)
 end
 
 estimate_arfima(y::AbstractVector, p::Int, q::Int; kwargs...) =
@@ -394,7 +395,7 @@ function _arfima_vcov(m::ARFIMAModel)
     p, q = m.p, m.q
     k = 2 + p + q
     pv = vcat(_arfima_xi(m.d), m.c, m.phi, m.theta)
-    obj = p2 -> _arfima_negloglik(p2, m.y, p, q, m.method)
+    obj = p2 -> _arfima_negloglik(p2, m.y, p, q, m.method; trunc=m.trunc_lag)
     C_pv = try
         H = _numerical_hessian(obj, pv)
         H_sym = T(0.5) .* (H .+ H')
@@ -453,6 +454,7 @@ frequencies. d̂ is the slope; asymptotic SE = π/√(6 Σ(uⱼ−ū)²).
 Tests H₀: d = 0 (no long memory) with a two-sided normal z.
 """
 function test_gph(y::AbstractVector{T}; m::Union{Symbol,Int}=:default, trim::Int=0) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     trim >= 0 || throw(ArgumentError("trim must be non-negative, got $trim"))
     yv = Vector{T}(y)
     n = length(yv)
@@ -509,6 +511,7 @@ Asymptotic SE = 1/(2√m). Tests H₀: d = 0 with a two-sided normal z.
 """
 function test_local_whittle(y::AbstractVector{T}; m::Union{Symbol,Int}=:default,
                             max_iter::Int=1000) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     yv = Vector{T}(y)
     n = length(yv)
     n < 8 && throw(ArgumentError("Series too short for local Whittle (n=$n)."))

@@ -68,6 +68,7 @@ result = filter_boosted_hp(y; stopping=:fixed, max_iter=5)
 function filter_boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
                            stopping::Symbol=:bic, max_iter::Int=100,
                            alpha::Real=T(0.05)) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     T_obs = length(y)
     T_obs < 3 && throw(ArgumentError("Boosted HP requires at least 3 observations, got $T_obs"))
     lambda < 0 && throw(ArgumentError("lambda must be non-negative, got $lambda"))

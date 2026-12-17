@@ -24,6 +24,9 @@ function _point_metrics(actual::AbstractVector{T}, fc::AbstractVector{T};
                         insample::Union{Nothing,AbstractVector{T}}=nothing) where {T<:AbstractFloat}
     n = length(actual)
     n == length(fc) || throw(DimensionMismatch("actual and fc must have equal length"))
+    _validate_data(actual, "actual")
+    _validate_data(fc, "fc")
+    insample !== nothing && _validate_data(insample, "insample")
     n >= 2 || throw(ArgumentError("need at least 2 observations"))
 
     e = actual .- fc                       # forecast error
@@ -147,6 +150,7 @@ function forecast_evaluate(actual::AbstractVector{<:Real}, fc::AbstractMatrix{<:
     T = float(promote_type(eltype(actual), eltype(fc)))
     a = collect(T, actual)
     M = size(fc, 2)
+    M >= 1 || throw(ArgumentError("fc must have at least one forecast column"))
     ins = insample === nothing ? nothing : collect(T, insample)
     K = length(_FCEVAL_METRICS)
     vals = Matrix{T}(undef, M, K)

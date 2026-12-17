@@ -9,6 +9,7 @@
 function _x13_difference!(y::AbstractVector{Float64}, lag::Int)
     n = length(y)
     newlen = n - lag
+    newlen <= 0 && return empty!(y)
     @inbounds for i in 1:newlen
         y[i] = y[i + lag] - y[i]
     end
@@ -98,18 +99,24 @@ function _x13_armafl!(y::AbstractVector{Float64},
         for j in 1:ncols; data[(i - 1) * nc + 1 + j] = X[i, j]; end
     end
     for _ in 1:spec.d
-        mxlag_scaled = nc; newlen = nelta - mxlag_scaled
+        mxlag_scaled = nc
+        nelta > mxlag_scaled || return Float64[], Matrix{Float64}(undef, 0, ncols), 0, 0.0, 1
+        newlen = nelta - mxlag_scaled
         @inbounds for i in 1:newlen; data[i] = data[i + mxlag_scaled] - data[i]; end
         nelta = newlen
     end
     for _ in 1:spec.D
-        mxlag_scaled = spec.frequency * nc; newlen = nelta - mxlag_scaled
+        mxlag_scaled = spec.frequency * nc
+        nelta > mxlag_scaled || return Float64[], Matrix{Float64}(undef, 0, ncols), 0, 0.0, 1
+        newlen = nelta - mxlag_scaled
         @inbounds for i in 1:newlen; data[i] = data[i + mxlag_scaled] - data[i]; end
         nelta = newlen
     end
     if !isempty(ar_coeffs)
         scaled_ar_lags = ar_lags .* nc
-        mxlag_scaled = maximum(scaled_ar_lags); newlen = nelta - mxlag_scaled
+        mxlag_scaled = maximum(scaled_ar_lags)
+        nelta > mxlag_scaled || return Float64[], Matrix{Float64}(undef, 0, ncols), 0, 0.0, 1
+        newlen = nelta - mxlag_scaled
         @inbounds for i in 1:newlen
             off = i + mxlag_scaled; tmp = data[off]
             for k in eachindex(ar_coeffs); tmp -= ar_coeffs[k] * data[off - scaled_ar_lags[k]]; end
@@ -137,6 +144,7 @@ function _x13_armafl!(y::AbstractVector{Float64},
         end
     end
     na = nelta ÷ nc
+    na > 0 || return Float64[], Matrix{Float64}(undef, 0, ncols), 0, 0.0, 1
     filtered_y = Vector{Float64}(undef, na)
     filtered_X = Matrix{Float64}(undef, na, ncols)
     @inbounds for i in 1:na

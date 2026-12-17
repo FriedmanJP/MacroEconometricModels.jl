@@ -342,4 +342,21 @@ end
         @test n_spurious >= 7
         @test n_coint >= 8
     end
+
+    @testset "Wave 4B G6/G8 & F5: FMOLS/CCR df guard (n - 1 > d + k) & _validate_data" begin
+        rng = Xoshiro(20418)
+        # n = 6, k = 4, trend = :const (d = 1) => n - 1 = 5 <= d + k = 5 -> ArgumentError
+        y_u = randn(rng, 6)
+        X_u = randn(rng, 6, 4)
+        @test_throws ArgumentError estimate_cointreg(y_u, X_u; method=:fmols, trend=:const)
+        @test_throws ArgumentError estimate_cointreg(y_u, X_u; method=:ccr, trend=:const)
+
+        y_ok = randn(rng, 40)
+        x_ok = cumsum(randn(rng, 40))
+        y_nan = copy(y_ok); y_nan[5] = NaN
+        x_inf = copy(x_ok); x_inf[5] = Inf
+        @test_throws DataValidationError estimate_cointreg(y_nan, x_ok; method=:fmols)
+        @test_throws DataValidationError estimate_cointreg(y_ok, x_inf; method=:ccr)
+        @test_throws DataValidationError estimate_cointreg(y_nan, x_ok; method=:dols)
+    end
 end

@@ -54,6 +54,7 @@ result = filter_baxter_king(y; pl=2, pu=8, K=6)  # annual data (2-8 years)
 """
 function filter_baxter_king(y::AbstractVector{T}; pl::Int=6, pu::Int=32,
                             K::Int=12) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     T_obs = length(y)
     pl < 2 && throw(ArgumentError("Lower period pl must be at least 2, got $pl"))
     pu <= pl && throw(ArgumentError("Upper period pu must exceed pl. Got pl=$pl, pu=$pu"))

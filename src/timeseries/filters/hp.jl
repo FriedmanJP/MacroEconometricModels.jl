@@ -192,6 +192,7 @@ result = filter_hp(y; lambda=6.25)  # annual data
 - Hodrick, R. J., & Prescott, E. C. (1997). *JMCB* 29(1): 1–16.
 """
 function filter_hp(y::AbstractVector{T}; lambda::Real=T(1600)) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     T_obs = length(y)
     T_obs < 3 && throw(ArgumentError("HP filter requires at least 3 observations, got $T_obs"))
     lambda < 0 && throw(ArgumentError("lambda must be non-negative, got $lambda"))

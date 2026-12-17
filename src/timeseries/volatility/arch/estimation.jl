@@ -17,11 +17,14 @@ reused by GARCH, EGARCH, GJR-GARCH, and SV modules.
 # =============================================================================
 
 """Validate inputs for volatility model estimation."""
-function _validate_volatility_inputs(y::AbstractVector, p::Int, q::Int)
+function _validate_volatility_inputs(y::AbstractVector, p::Int, q::Int; dof::Int=2 + p + q)
     n = length(y)
     n < 20 && throw(ArgumentError("Need at least 20 observations for volatility models, got $n"))
     q < 1 && throw(ArgumentError("ARCH order q must be ≥ 1, got $q"))
     p < 0 && throw(ArgumentError("GARCH order p must be ≥ 0, got $p"))
+    min_n = max(p, q) + dof
+    n > min_n || throw(ArgumentError(
+        "Need more than max(p,q) + dof = $min_n observations for orders (p=$p, q=$q), got n=$n"))
 end
 
 """Sanitize initial parameters for NelderMead: clamp to finite range, replace NaN."""
@@ -201,7 +204,7 @@ model = estimate_arch(y, 1)
 function estimate_arch(y::AbstractVector{T}, q::Int; method::Symbol=:mle, max_iter::Int=500) where {T<:AbstractFloat}
     method === :mle || throw(ArgumentError("estimate_arch: method must be :mle; got :$method"))
     _validate_data(y, "y")
-    _validate_volatility_inputs(y, 0, q)
+    _validate_volatility_inputs(y, 0, q; dof=2 + q)
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)

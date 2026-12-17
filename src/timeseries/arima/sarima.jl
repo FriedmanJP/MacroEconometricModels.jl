@@ -82,7 +82,7 @@ Expand the multiplicative AR operator `φ_p(L)·Φ_P(Lˢ)` into a single coeffic
 the package's recursion convention (`yₜ = Σ φᵢ yₜ₋ᵢ + …`, characteristic polynomial
 `1 - Σ φᵢ Lⁱ`). Returns a vector of length `p + P·s`.
 """
-function _expand_ar(phi::AbstractVector{T}, Phi::AbstractVector{T}, s::Int) where {T<:AbstractFloat}
+function _expand_ar(phi::AbstractVector{T}, Phi::AbstractVector{T}, s::Int) where {T<:Real}
     isempty(Phi) && return Vector{T}(phi)
     p, P = length(phi), length(Phi)
     a = zeros(T, p + 1); a[1] = one(T)
@@ -104,7 +104,7 @@ Expand the multiplicative MA operator `θ_q(L)·Θ_Q(Lˢ)` into a single coeffic
 the package's convention (`yₜ = … + εₜ + Σ θⱼ εₜ₋ⱼ`, polynomial `1 + Σ θⱼ Lʲ`).
 Returns a vector of length `q + Q·s`.
 """
-function _expand_ma(theta::AbstractVector{T}, Theta::AbstractVector{T}, s::Int) where {T<:AbstractFloat}
+function _expand_ma(theta::AbstractVector{T}, Theta::AbstractVector{T}, s::Int) where {T<:Real}
     isempty(Theta) && return Vector{T}(theta)
     q, Q = length(theta), length(Theta)
     b = zeros(T, q + 1); b[1] = one(T)
@@ -144,7 +144,7 @@ end
     _unpack_sarima(params, p, q, P, Q; include_intercept, has_log_sigma2)
         -> (c, phi, theta, Phi, Theta, sigma2_or_nothing)
 """
-function _unpack_sarima(params::Vector{T}, p::Int, q::Int, P::Int, Q::Int;
+function _unpack_sarima(params::AbstractVector{T}, p::Int, q::Int, P::Int, Q::Int;
                         include_intercept::Bool=true,
                         has_log_sigma2::Bool=false) where {T}
     idx = 1
@@ -152,10 +152,10 @@ function _unpack_sarima(params::Vector{T}, p::Int, q::Int, P::Int, Q::Int;
     if include_intercept
         c = params[idx]; idx += 1
     end
-    phi = p > 0 ? params[idx:idx+p-1] : T[]; idx += p
-    theta = q > 0 ? params[idx:idx+q-1] : T[]; idx += q
-    Phi = P > 0 ? params[idx:idx+P-1] : T[]; idx += P
-    Theta = Q > 0 ? params[idx:idx+Q-1] : T[]; idx += Q
+    phi = p > 0 ? Vector{T}(params[idx:idx+p-1]) : T[]; idx += p
+    theta = q > 0 ? Vector{T}(params[idx:idx+q-1]) : T[]; idx += q
+    Phi = P > 0 ? Vector{T}(params[idx:idx+P-1]) : T[]; idx += P
+    Theta = Q > 0 ? Vector{T}(params[idx:idx+Q-1]) : T[]; idx += Q
     sigma2 = has_log_sigma2 ? exp(params[idx]) : nothing
     return (c, phi, theta, Phi, Theta, sigma2)
 end
@@ -196,12 +196,13 @@ end
 Conditional sum of squares on the expanded ARMA, skipping the first `max(p+Ps, q+Qs)`
 residuals (which depend on unavailable pre-sample values).
 """
-function _sarima_css_objective(params::Vector{T}, y::Vector{T}, p::Int, q::Int,
+function _sarima_css_objective(params::AbstractVector{P_t}, y::AbstractVector{T}, p::Int, q::Int,
                                P::Int, Q::Int, s::Int;
-                               include_intercept::Bool=true) where {T<:AbstractFloat}
+                               include_intercept::Bool=true) where {P_t<:Real, T<:AbstractFloat}
+    R = promote_type(T, P_t)
     c, phi, theta, Phi, Theta, _ = _unpack_sarima(params, p, q, P, Q;
                                                   include_intercept=include_intercept)
-    penalty = T(1e10)
+    penalty = R(Inf)
     _sarima_ok(phi, theta, Phi, Theta) || return penalty
     phi_e = _expand_ar(phi, Phi, s)
     theta_e = _expand_ma(theta, Theta, s)
@@ -209,7 +210,7 @@ function _sarima_css_objective(params::Vector{T}, y::Vector{T}, p::Int, q::Int,
     m = max(length(phi_e), length(theta_e))
     m >= length(resid) && return penalty
     ss = sum(abs2, view(resid, m+1:length(resid)))
-    return (isnan(ss) || isinf(ss)) ? penalty : ss
+    return (isnan(ss) || isinf(ss)) ? penalty : R(ss)
 end
 
 # =============================================================================
@@ -230,13 +231,17 @@ function _estimate_sarima_internal(y::Vector{T}, p::Int, q::Int, P::Int, Q::Int,
         throw(ArgumentError("Unknown method: $method. Use :css, :mle, or :css_mle."))
 
     n = length(y)
+    # Center working series for CSS so estimation is strictly location-equivariant
+    y_shift = include_intercept ? mean(y) : zero(T)
+    y_work = include_intercept ? (y .- y_shift) : y
+
     # Start seasonal terms at zero and non-seasonal terms at the usual moment estimates;
     # a zero seasonal start is inside the stationary/invertible region by construction.
-    phi_init = _yule_walker(y, p)
-    theta_init = _innovations_algorithm(y, q)
+    phi_init = _yule_walker(y_work, p)
+    theta_init = _innovations_algorithm(y_work, q)
     Phi_init = zeros(T, P); Theta_init = zeros(T, Q)
-    # CSS parameterizes the AR intercept c = μ(1 - Σφᵢ); MLE parameterizes process mean μ
-    c_init = include_intercept ? (method === :mle ? mean(y) : mean(y) * (one(T) - sum(phi_init))) : zero(T)
+    # CSS runs on centered y_work (c_work_init = 0); MLE parameterizes process mean μ
+    c_init = include_intercept ? (method === :mle ? y_shift : zero(T)) : zero(T)
 
     if p == 0 && q == 0 && P == 0 && Q == 0
         c, sigma2, loglik, residuals, fitted = _white_noise_fit(y; include_intercept=include_intercept)
@@ -245,26 +250,54 @@ function _estimate_sarima_internal(y::Vector{T}, p::Int, q::Int, P::Int, Q::Int,
 
     converged = true
     iterations = 0
+    c_work = zero(T)
 
     # ── CSS stage ────────────────────────────────────────────────────────
     if method in (:css, :css_mle)
-        params0 = _pack_sarima(c_init, phi_init, theta_init, Phi_init, Theta_init;
+        rms = sqrt(sum(abs2, y_work) / n)
+        y_scale = rms > eps(T) ? rms : one(T)
+        y_unit = y_work ./ y_scale
+        params0 = _pack_sarima(zero(T), phi_init, theta_init, Phi_init, Theta_init;
                                include_intercept=include_intercept)
-        obj = params -> _sarima_css_objective(params, y, p, q, P, Q, s;
+        obj = params -> _sarima_css_objective(params, y_unit, p, q, P, Q, s;
                                               include_intercept=include_intercept)
-        res = _minimize_unconstrained(obj, params0; method=:nelder_mead,
-                                      iterations=max_iter, g_tol=tol)
+        g_tight = min(tol, T(1e-10))
+        res = try
+            _minimize_unconstrained(obj, params0; method=:lbfgs,
+                                    iterations=max_iter, g_tol=g_tight)
+        catch
+            _OptResult{T}(copy(params0), T(Inf), false, 0)
+        end
+        if !res.converged || !isfinite(res.minimum)
+            res_nm = _minimize_unconstrained(obj, params0; method=:nelder_mead,
+                                             iterations=max_iter, f_abstol=g_tight)
+            if isfinite(res_nm.minimum) && res_nm.minimum < res.minimum
+                res = res_nm
+                res_pol = try
+                    _minimize_unconstrained(obj, res.minimizer; method=:lbfgs,
+                                            iterations=max_iter, g_tol=g_tight)
+                catch
+                    res
+                end
+                if isfinite(res_pol.minimum) && res_pol.minimum <= res.minimum
+                    res = res_pol
+                end
+            end
+        end
         popt = res.minimizer
         converged = res.converged
         iterations = res.iterations
-        c_init, phi_init, theta_init, Phi_init, Theta_init, _ =
+        c_unit, phi_init, theta_init, Phi_init, Theta_init, _ =
             _unpack_sarima(popt, p, q, P, Q; include_intercept=include_intercept)
+        c_work = include_intercept ? (c_unit * y_scale) : zero(T)
+        phi_e_tmp = _expand_ar(phi_init, Phi_init, s)
+        c_init = include_intercept ? (c_work + y_shift * (one(T) - sum(phi_e_tmp))) : zero(T)
     end
 
     if method === :css
         phi_e = _expand_ar(phi_init, Phi_init, s)
         theta_e = _expand_ma(theta_init, Theta_init, s)
-        residuals = _compute_arma_residuals(y, c_init, phi_e, theta_e)
+        residuals = _compute_arma_residuals(y_work, c_work, phi_e, theta_e)
         fitted = y .- residuals
         m = max(length(phi_e), length(theta_e))
         n_eff = n - m
@@ -282,11 +315,11 @@ function _estimate_sarima_internal(y::Vector{T}, p::Int, q::Int, P::Int, Q::Int,
     sigma2_init = if method === :css_mle
         phi_e = _expand_ar(phi_init, Phi_init, s)
         theta_e = _expand_ma(theta_init, Theta_init, s)
-        r0 = _compute_arma_residuals(y, c_init, phi_e, theta_e)
+        r0 = _compute_arma_residuals(y_work, c_work, phi_e, theta_e)
         m0 = max(length(phi_e), length(theta_e))
         # Convert CSS AR intercept c = μ(1 - Σφ_e) into MLE process mean μ
         denom_init = one(T) - sum(phi_e)
-        mu_init = include_intercept ? (abs(denom_init) > T(1e-8) ? c_init / denom_init : mean(y)) : zero(T)
+        mu_init = include_intercept ? (abs(denom_init) > T(1e-8) ? c_work / denom_init + y_shift : y_shift) : zero(T)
         m0 < n ? sum(abs2, view(r0, m0+1:n)) / (n - m0) :
                  (include_intercept ? var(y; corrected=false) : sum(abs2, y) / n)
     else
@@ -381,10 +414,11 @@ function estimate_sarima(y::AbstractVector{T}, p::Int, d::Int, q::Int,
     y_vec = Vector{T}(y)
     y_diff = _sarima_difference(y_vec, d, D, s)
     n_diff = length(y_diff)
+    m_exp = max(p + P * s, q + Q * s)
     n_par = p + q + P + Q + (include_intercept ? 1 : 0) + 1
-    n_diff > n_par || throw(ArgumentError(
-        "differenced series has $n_diff observations but the model has $n_par parameters; " *
-        "supply a longer series or reduce the orders"))
+    n_diff > m_exp + n_par || throw(ArgumentError(
+        "differenced series has $n_diff observations but needs > $(m_exp + n_par) " *
+        "(max expanded lag $m_exp + $n_par parameters); supply a longer series or reduce the orders"))
 
     c, phi, theta, Phi, Theta, sigma2, loglik, residuals, fitted, converged, iterations =
         _estimate_sarima_internal(y_diff, p, q, P, Q, s; method=method,
@@ -488,16 +522,73 @@ function _sarima_mle_stderror(m::SARIMAModel)
     return sqrt.(max.(diag(V), zero(T_f)))
 end
 
-"""Full covariance matrix of the SARIMA MLE coefficients."""
-StatsAPI.vcov(m::SARIMAModel) = _sarima_mle_vcov(m)
+"""
+    _sarima_css_vcov(m::SARIMAModel) -> Matrix
+
+Full CSS covariance matrix from the Hessian of the seasonal conditional Gaussian
+negative log-likelihood `S(ψ) / (2σ̂²)` in centered coordinates, mapped back to stored
+`(c, φ, θ, Φ, Θ)` via the exact Jacobian of `c = c_work + ȳ(1 - Σφ)(1 - ΣΦ)`.
+"""
+function _sarima_css_vcov(m::SARIMAModel)
+    T_f = eltype(m.y)
+    has_int = _has_intercept(m)
+    n_coef = (has_int ? 1 : 0) + m.p + m.q + m.P + m.Q
+    n_coef == 0 && return zeros(T_f, 0, 0)
+
+    s_phi = one(T_f) - sum(m.phi)
+    s_Phi = one(T_f) - sum(m.Phi)
+    denom = s_phi * s_Phi
+    y_shift = has_int ? mean(m.y_diff) : zero(T_f)
+    y_work = has_int ? (m.y_diff .- y_shift) : m.y_diff
+    c_work = has_int ? (m.c - y_shift * denom) : zero(T_f)
+
+    params = _pack_sarima(c_work, m.phi, m.theta, m.Phi, m.Theta;
+                          include_intercept=has_int)
+    s2 = max(m.sigma2, floatmin(T_f))
+    obj = par -> _sarima_css_objective(par, y_work, m.p, m.q, m.P, m.Q, m.s;
+                                       include_intercept=has_int) / (2 * s2)
+    H = _numerical_hessian(obj, params)
+    C_work = try
+        H_sym = T_f(0.5) .* (H .+ H')
+        if isposdef(Symmetric(H_sym))
+            Matrix{T_f}(inv(Symmetric(H_sym)))
+        else
+            Matrix{T_f}(robust_inv(H_sym))
+        end
+    catch
+        try
+            Matrix{T_f}(robust_inv(H))
+        catch
+            return fill(T_f(NaN), n_coef, n_coef)
+        end
+    end
+
+    if has_int && (m.p > 0 || m.P > 0) && !iszero(y_shift)
+        J = Matrix{T_f}(I, n_coef, n_coef)
+        @inbounds for i in 1:m.p
+            J[1, 1 + i] = -y_shift * s_Phi
+        end
+        @inbounds for k in 1:m.P
+            J[1, 1 + m.p + m.q + k] = -y_shift * s_phi
+        end
+        V = J * C_work * J'
+        return T_f(0.5) .* (V .+ V')
+    end
+    return T_f(0.5) .* (C_work .+ C_work')
+end
+
+_sarima_css_stderror(m::SARIMAModel) = sqrt.(max.(diag(_sarima_css_vcov(m)), zero(eltype(m.y))))
+
+"""Full covariance matrix of the SARIMA coefficients."""
+StatsAPI.vcov(m::SARIMAModel) = m.method === :css ? _sarima_css_vcov(m) : _sarima_mle_vcov(m)
 
 """
     stderror(m::SARIMAModel) -> Vector
 
-Standard errors of the SARIMA MLE coefficients from the inverse observed Hessian
-(with a NaN fallback when the Hessian is not invertible).
+Standard errors of the SARIMA coefficients from the inverse observed Hessian of the
+estimation objective (CSS or exact MLE), with a NaN fallback when singular.
 """
-StatsAPI.stderror(m::SARIMAModel) = _sarima_mle_stderror(m)
+StatsAPI.stderror(m::SARIMAModel) = m.method === :css ? _sarima_css_stderror(m) : _sarima_mle_stderror(m)
 
 # =============================================================================
 # Forecasting
@@ -659,9 +750,12 @@ function auto_sarima(y::AbstractVector{T}, s::Int;
                      criterion::Symbol=:aic, method::Symbol=:css_mle,
                      include_intercept::Bool=true,
                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     criterion in (:aic, :aicc, :bic) ||
         throw(ArgumentError("criterion must be :aic, :aicc, or :bic, got :$criterion"))
     s >= 1 || throw(ArgumentError("seasonal period s must be ≥ 1, got $s"))
+    all(>=(0), (max_p, max_q, max_P, max_Q)) ||
+        throw(ArgumentError("search bounds max_p, max_q, max_P, max_Q must be non-negative"))
     y_vec = Vector{T}(y)
 
     D_use = D === nothing ? _auto_seasonal_diff(y_vec, s) : D

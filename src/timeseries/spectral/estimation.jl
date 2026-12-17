@@ -37,6 +37,7 @@ Compute the raw periodogram of `y`.
 """
 function periodogram(y::AbstractVector{T}; window::Symbol=:rectangular,
                      conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     lv = _validate_conf_level(conf_level)
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations, got $n"))
@@ -97,6 +98,7 @@ Estimate the spectral density of `y`.
 """
 function spectral_density(y::AbstractVector{T}; method::Symbol=:welch,
                           kwargs...) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     method in (:welch, :smoothed, :ar) ||
         throw(ArgumentError("method must be :welch, :smoothed, or :ar"))
 

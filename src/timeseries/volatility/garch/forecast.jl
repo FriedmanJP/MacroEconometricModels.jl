@@ -31,9 +31,12 @@ function forecast(m::GARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n
     p = m.p
     n = length(m.y)
 
-    # Initialize from the tail of the fitted model
-    last_eps_sq = m.residuals[end-max(q,p)+1:end] .^ 2
-    last_h = m.conditional_variance[end-max(q,p)+1:end]
+    # Initialize from the tail of the fitted model (guarded against short residual vectors)
+    n_res = length(m.residuals)
+    n_res >= 1 || throw(ArgumentError("GARCHModel has empty residuals"))
+    start_idx = max(1, n_res - max(q, p) + 1)
+    last_eps_sq = m.residuals[start_idx:end] .^ 2
+    last_h = m.conditional_variance[start_idx:end]
     mean_last_eps_sq = mean(last_eps_sq)
     mean_last_h = mean(last_h)
 
@@ -115,8 +118,11 @@ function forecast(m::EGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
     shape = isfinite(m.shape) ? m.shape : zero(T)
     E_abs_z = _vol_expected_abs_z(dist, shape)
 
-    last_z = m.standardized_residuals[end-max(q,p)+1:end]
-    last_log_h = log.(m.conditional_variance[end-max(q,p)+1:end])
+    n_res = length(m.standardized_residuals)
+    n_res >= 1 || throw(ArgumentError("EGARCHModel has empty standardized residuals"))
+    start_idx = max(1, n_res - max(q, p) + 1)
+    last_z = m.standardized_residuals[start_idx:end]
+    last_log_h = log.(m.conditional_variance[start_idx:end])
 
     paths = Matrix{T}(undef, n_sim, h)
     sim_seeds = rand(rng, UInt64, n_sim)
@@ -166,8 +172,11 @@ function forecast(m::GJRGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO
     q = m.q
     p = m.p
 
-    last_eps = m.residuals[end-max(q,p)+1:end]
-    last_h = m.conditional_variance[end-max(q,p)+1:end]
+    n_res = length(m.residuals)
+    n_res >= 1 || throw(ArgumentError("GJRGARCHModel has empty residuals"))
+    start_idx = max(1, n_res - max(q, p) + 1)
+    last_eps = m.residuals[start_idx:end]
+    last_h = m.conditional_variance[start_idx:end]
 
     paths = Matrix{T}(undef, n_sim, h)
     sim_seeds = rand(rng, UInt64, n_sim)
@@ -247,19 +256,26 @@ function forecast(m::IGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
     q, p = m.q, m.p
 
     # Analytic mean via E[ε²]=E[σ²] recursion, seeded with the fitted tail.
+    n_res = length(m.residuals)
+    n_res >= 1 || throw(ArgumentError("IGARCHModel has empty residuals"))
     m_lag = max(q, p)
-    eps_sq_hist = m.residuals[end-m_lag+1:end] .^ 2
-    h_hist = m.conditional_variance[end-m_lag+1:end]
+    start_idx = max(1, n_res - m_lag + 1)
+    eps_sq_hist = m.residuals[start_idx:end] .^ 2
+    h_hist = m.conditional_variance[start_idx:end]
+    mean_e2 = mean(eps_sq_hist)
+    mean_h = mean(h_hist)
     fc = Vector{T}(undef, h)
     ef = copy(eps_sq_hist)   # expected ε² buffer (history then forecasts)
     hf = copy(h_hist)        # expected σ² buffer
     for t in 1:h
         ht = m.omega
         for i in 1:q
-            ht += m.alpha[i] * ef[end-i+1]
+            idx = length(ef) - i + 1
+            ht += m.alpha[i] * (idx >= 1 ? ef[idx] : mean_e2)
         end
         for j in 1:p
-            ht += m.beta[j] * hf[end-j+1]
+            idx = length(hf) - j + 1
+            ht += m.beta[j] * (idx >= 1 ? hf[idx] : mean_h)
         end
         ht = max(ht, eps(T))
         fc[t] = ht
@@ -277,10 +293,12 @@ function forecast(m::IGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
         for t in 1:h
             ht = m.omega
             for i in 1:q
-                ht += m.alpha[i] * eps_sq_buf[end-i+1]
+                idx = length(eps_sq_buf) - i + 1
+                ht += m.alpha[i] * (idx >= 1 ? eps_sq_buf[idx] : mean_e2)
             end
             for j in 1:p
-                ht += m.beta[j] * h_buf[end-j+1]
+                idx = length(h_buf) - j + 1
+                ht += m.beta[j] * (idx >= 1 ? h_buf[idx] : mean_h)
             end
             ht = max(ht, eps(T))
             z = randn(local_rng, T)
@@ -344,9 +362,14 @@ function forecast(m::APARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
     h < 1 && throw(ArgumentError("Forecast horizon must be ≥ 1"))
     q, p = m.q, m.p
     d = m.delta
+    n_res = length(m.residuals)
+    n_res >= 1 || throw(ArgumentError("APARCHModel has empty residuals"))
     m_lag = max(q, p)
-    last_eps = m.residuals[end-m_lag+1:end]
-    last_s = m.sigma_delta[end-m_lag+1:end]
+    start_idx = max(1, n_res - m_lag + 1)
+    last_eps = m.residuals[start_idx:end]
+    last_s = m.sigma_delta[start_idx:end]
+    bc_eps = mean(abs.(last_eps) .^ d)
+    bc_s = mean(last_s)
 
     paths = Matrix{T}(undef, n_sim, h)
     sim_seeds = rand(rng, UInt64, n_sim)
@@ -357,11 +380,17 @@ function forecast(m::APARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
         for t in 1:h
             st = m.omega
             for i in 1:q
-                e = eps_buf[end-i+1]
-                st += m.alpha[i] * (abs(e) - m.gamma[i] * e)^d
+                idx = length(eps_buf) - i + 1
+                if idx >= 1
+                    e = eps_buf[idx]
+                    st += m.alpha[i] * (abs(e) - m.gamma[i] * e)^d
+                else
+                    st += m.alpha[i] * bc_eps
+                end
             end
             for j in 1:p
-                st += m.beta[j] * s_buf[end-j+1]
+                idx = length(s_buf) - j + 1
+                st += m.beta[j] * (idx >= 1 ? s_buf[idx] : bc_s)
             end
             st = max(st, eps(T))
             ht = st^(2 / d)

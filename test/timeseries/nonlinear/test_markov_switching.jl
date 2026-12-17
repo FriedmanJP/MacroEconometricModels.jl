@@ -483,4 +483,34 @@ end
         @test all(m_sp.sigma2 .>= 1e-8)
         @test isfinite(m_sp.loglik)
     end
+
+    @testset "Wave 4B F4, F5 & ADR-02: MS NaN/Inf rejection, type promotion & joint vcov" begin
+        rng = Xoshiro(20415)
+        y_ms = vcat(-2.0 .+ 0.5 .* randn(rng, 80), 2.0 .+ 0.5 .* randn(rng, 80))
+        y_nan = copy(y_ms); y_nan[1] = NaN
+        y_inf = copy(y_ms); y_inf[10] = Inf
+        X_ok = hcat(ones(length(y_ms)), randn(rng, length(y_ms)))
+        X_nan = copy(X_ok); X_nan[5, 2] = NaN
+
+        # F4/F5: never silently return converged=true with NaN coefs
+        @test_throws DataValidationError estimate_ms(y_nan; k_regimes=2)
+        @test_throws DataValidationError estimate_ms(y_inf; k_regimes=2)
+        @test_throws DataValidationError estimate_ms(y_ms, X_nan; k_regimes=2)
+        @test_throws DataValidationError estimate_ms_ar(y_nan, 1; k_regimes=2)
+        @test_throws ArgumentError estimate_ms(y_ms; k_regimes=2, max_iter=0)
+
+        # F4: mixed eltype promotion (Float32 y + Float64 X -> Float64 MSModel)
+        m_mix = estimate_ms(Float32.(y_ms), X_ok; k_regimes=2)
+        @test m_mix isa MSModel{Float64}
+        @test all(isfinite, coef(m_mix))
+
+        # ADR-02 helper: full inverse-Hessian joint vcov is symmetric and non-diagonal
+        m_ok = estimate_ms(y_ms, X_ok; k_regimes=2)
+        V_ms = MEM._ms_vcov(m_ok)
+        @test size(V_ms) == (length(coef(m_ok)), length(coef(m_ok)))
+        @test V_ms ≈ V_ms' atol=1e-10
+        @test all(isfinite, V_ms)
+        @test all(diag(V_ms) .>= 0)
+        @test maximum(abs, V_ms - Diagonal(diag(V_ms))) > 0.0
+    end
 end

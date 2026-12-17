@@ -22,6 +22,8 @@ function _estimate_ccr(y::Vector{T}, X::Matrix{T}, trend::Symbol,
     n, k = size(X)
     D, dnames = _cointreg_deter(n, trend, T)
     d = size(D, 2)
+    n - 1 > d + k || throw(ArgumentError(
+        "CCR effective sample (n - 1 = $(n - 1)) must exceed #parameters (d + k = $(d + k))"))
     Z = hcat(D, X)
 
     # Stage 1: OLS on levels.

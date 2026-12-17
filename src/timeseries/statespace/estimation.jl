@@ -192,6 +192,8 @@ function estimate_statespace(y, build::Function, θ0::AbstractVector;
                              display_names=nothing, max_iter::Int=1000,
                              tol::Union{Nothing,Real}=nothing)
     ydat = _ss_data(y)
+    any(isinf, ydat) && throw(DataValidationError(
+        "estimate_statespace: y contains Inf/-Inf values; remove or replace non-finite entries (NaN is permitted for missing observations)."))
     T = eltype(ydat)
     tol_T = tol === nothing ? default_abstol(T) : T(tol)
     ykern = Matrix{T}(permutedims(ydat))
@@ -216,6 +218,8 @@ end
 
 function estimate_statespace(y, ss::StateSpaceModel)
     ydat = _ss_data(y)
+    any(isinf, ydat) && throw(DataValidationError(
+        "estimate_statespace: y contains Inf/-Inf values; remove or replace non-finite entries (NaN is permitted for missing observations)."))
     T = eltype(ss.Z)
     ydat = Matrix{T}(ydat)
     fit = _ss_filter_smooth(ss, ydat)
@@ -242,7 +246,14 @@ series (`load_example(:nile)`) this recovers σ̂²_ε ≈ 15099, σ̂²_η ≈ 
 """
 function estimate_local_level(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
     ydat = _ss_data(y)
-    v0 = max(var(vec(ydat[.!isnan.(ydat[:, 1]), 1])), 1.0)
+    size(ydat, 2) == 1 || throw(ArgumentError(
+        "estimate_local_level requires a univariate series (got $(size(ydat, 2)) columns)"))
+    any(isinf, ydat) && throw(DataValidationError(
+        "estimate_local_level: y contains Inf/-Inf values (NaN is permitted for missing observations)."))
+    y_valid = vec(ydat[.!isnan.(ydat[:, 1]), 1])
+    length(y_valid) >= 2 || throw(DataValidationError(
+        "estimate_local_level requires at least 2 non-NaN observations (got $(length(y_valid)))."))
+    v0 = max(var(y_valid), 1.0)
     build = θ -> (Z=reshape([1.0], 1, 1), H=reshape([exp(θ[1])], 1, 1),
                   T=reshape([1.0], 1, 1), Q=reshape([exp(θ[2])], 1, 1))
     θ0 = [log(v0 / 2), log(v0 / 2)]
@@ -266,7 +277,14 @@ displays σ̂²_ε, σ̂²_ξ, σ̂²_ζ. The state is `[μₜ, βₜ]`.
 """
 function estimate_local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
     ydat = _ss_data(y)
-    v0 = max(var(vec(ydat[.!isnan.(ydat[:, 1]), 1])), 1.0)
+    size(ydat, 2) == 1 || throw(ArgumentError(
+        "estimate_local_linear_trend requires a univariate series (got $(size(ydat, 2)) columns)"))
+    any(isinf, ydat) && throw(DataValidationError(
+        "estimate_local_linear_trend: y contains Inf/-Inf values (NaN is permitted for missing observations)."))
+    y_valid = vec(ydat[.!isnan.(ydat[:, 1]), 1])
+    length(y_valid) >= 2 || throw(DataValidationError(
+        "estimate_local_linear_trend requires at least 2 non-NaN observations (got $(length(y_valid)))."))
+    v0 = max(var(y_valid), 1.0)
     build = θ -> (Z=[1.0 0.0], H=reshape([exp(θ[1])], 1, 1),
                   T=[1.0 1.0; 0.0 1.0],
                   Q=[exp(θ[2]) 0.0; 0.0 exp(θ[3])],
@@ -302,8 +320,11 @@ function estimate_tvp_reg(y, X::AbstractMatrix; include_intercept::Bool=true,
                           max_iter::Int=1000, tol::Real=default_abstol(Float64))
     ydat = _ss_data(y)
     size(ydat, 2) == 1 || throw(ArgumentError("estimate_tvp_reg requires a univariate y"))
+    any(isinf, ydat) && throw(DataValidationError(
+        "estimate_tvp_reg: y contains Inf/-Inf values (NaN is permitted for missing observations)."))
     Tn = size(ydat, 1)
     Xm = Matrix{Float64}(X)
+    _validate_data(Xm, "X")
     size(Xm, 1) == Tn || throw(ArgumentError("X must have the same number of rows as y ($Tn)"))
     Xf = include_intercept ? hcat(ones(Float64, Tn), Xm) : Xm
     k = size(Xf, 2)

@@ -379,5 +379,31 @@ using Test, MacroEconometricModels, StatsAPI, Random, LinearAlgebra, Statistics
             @test rej_dm_h1 / 40 >= 0.90
             @test rej_mz_h1 / 40 >= 0.90
         end
+
+        @testset "Wave 4B F5: FCEval _validate_data (NaN/Inf rejection)" begin
+            rng = Xoshiro(20425)
+            a_ok = randn(rng, 40)
+            f1_ok = randn(rng, 40)
+            f2_ok = randn(rng, 40)
+            bad_nan = copy(f1_ok); bad_nan[7] = NaN
+            bad_inf = copy(f1_ok); bad_inf[7] = Inf
+            F_nan = hcat(bad_nan, f2_ok)
+            F_inf = hcat(f1_ok, bad_inf)
+
+            for (bv, Fm) in ((bad_nan, F_nan), (bad_inf, F_inf))
+                @test_throws DataValidationError combine_forecasts(bv, hcat(f1_ok, f2_ok))
+                @test_throws DataValidationError combine_forecasts(a_ok, Fm)
+                @test_throws DataValidationError forecast_evaluate(bv, f1_ok)
+                @test_throws DataValidationError forecast_evaluate(a_ok, bv)
+                @test_throws DataValidationError forecast_evaluate(a_ok, Fm)
+                @test_throws DataValidationError forecast_evaluate(a_ok, f1_ok; insample=bv)
+                @test_throws DataValidationError test_diebold_mariano(bv, f2_ok)
+                @test_throws DataValidationError test_diebold_mariano(f1_ok, bv)
+                @test_throws DataValidationError test_diebold_mariano(bv, f1_ok, f2_ok)
+                @test_throws DataValidationError test_clark_west(bv, f2_ok)
+                @test_throws DataValidationError test_clark_west(f1_ok, bv)
+                @test_throws DataValidationError test_clark_west(bv, f1_ok, f2_ok)
+            end
+        end
     end
 end

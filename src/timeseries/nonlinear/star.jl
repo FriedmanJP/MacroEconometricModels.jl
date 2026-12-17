@@ -225,11 +225,18 @@ Returns a [`STARModel`](@ref).
 function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
                        type::Symbol=:auto, n_gamma::Int=15, n_c::Int=15,
                        max_iter::Int=1000)
+    _validate_data(y, "y")
+    s !== nothing && _validate_data(s, "s")
     p >= 1 || throw(ArgumentError("STAR order p must be ≥ 1; got $p."))
     d >= 1 || throw(ArgumentError("delay d must be ≥ 1; got $d."))
+    n_gamma >= 1 || throw(ArgumentError("n_gamma must be ≥ 1; got $n_gamma."))
+    n_c >= 2 || throw(ArgumentError("n_c must be ≥ 2; got $n_c."))
     max_iter >= 1 || throw(ArgumentError("max_iter must be ≥ 1; got $max_iter."))
     T = float(eltype(y))
     yv = Vector{T}(y)
+    m0_req = s === nothing ? max(p, d) : p
+    length(yv) > m0_req || throw(ArgumentError(
+        "Series too short ($(length(yv)) obs) for STAR(p=$p, d=$d); need > $m0_req observations."))
 
     y_eff, z, sv, sname, _ = _star_design(yv, p, d, s)
     n = length(y_eff)
@@ -310,21 +317,31 @@ function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
     se_gamma = gamma * se_all[2k + 1]
     se_c = se_all[(2k + 2):(2k + 1 + nc)]
 
-    # Information criteria (Gaussian log-likelihood at σ̂²ₘₗₑ = SSR/n).
+    # Information criteria (Gaussian log-likelihood at σ̂²ₘₗₑ = SSR/n; +1 for σ²).
     s2_mle = ssr / n
-    loglik = -T(n) / 2 * (log(T(2π)) + log(s2_mle) + one(T))
-    aic = -2 * loglik + 2 * npar
-    bic = -2 * loglik + log(T(n)) * npar
+    s2_safe = max(s2_mle, floatmin(T))
+    npar_ic = npar + 1
+    loglik = -T(n) / 2 * (log(T(2π)) + log(s2_safe)) - ssr / (2 * s2_safe)
+    aic = -2 * loglik + 2 * npar_ic
+    bic = -2 * loglik + log(T(n)) * npar_ic
 
-    # LM3 linearity test on the same design (χ² and F forms).
-    lm = _star_lm3(y_eff, z, sv, p; include_const=include_const)
+    # LM3 linearity test on the same design (χ² and F forms) when effective sample suffices.
+    q_int_lm = include_const ? k : (k - 1)
+    k_full_lm = k + 3 * q_int_lm
+    lm = if n > k_full_lm
+        _star_lm3(y_eff, z, sv, p; include_const=include_const)
+    else
+        (stat=T(NaN), pvalue=T(NaN), fstat=T(NaN), fpvalue=T(NaN), df=3 * q_int_lm)
+    end
 
     znames = vcat("const", ["y[t-$i]" for i in 1:p])
+    hist_len = s === nothing ? max(p, d) : p
+    y_hist = yv[(end - hist_len + 1):end]
 
     model = STARModel{T}(y_eff, z, sv, phi1, phi2, se_phi1, se_phi2, gamma, c,
         se_gamma, se_c, G, ttype, resid, ssr, sigma2, n, p, d, k, sigma_s,
         aic, bic, znames, sname, lm.stat, lm.pvalue, lm.fstat, lm.fpvalue,
-        sel_pvalues, converged)
+        sel_pvalues, converged; y_history=y_hist)
     return _with_manifest(model, capture_manifest(; seed=nothing, data=yv,
         settings=Dict{String,Any}(
             "type" => String(type),
@@ -382,18 +399,25 @@ of `G`, plus the F-form `F(df, n − k_base − df)` (better small-sample size).
 """
 function _star_lm3(y::AbstractVector{T}, z::AbstractMatrix{T}, s::AbstractVector{T},
                    p::Int; include_const::Bool=false) where {T<:AbstractFloat}
-    _, resid0, _, _ = _ols_fit(y, z)
-    ssr0, _, _, ssr3, n, k_base, q_int = _star_aux_ssr(resid0, z, s, p; include_const=include_const)
+    n = length(y)
+    k_base = size(z, 2)
+    q_int = include_const ? k_base : (k_base - 1)
     df = 3 * q_int                          # restrictions tested
     k_full = k_base + df                    # regressors in the full auxiliary regression
-    r2 = ssr0 > 0 ? (ssr0 - ssr3) / ssr0 : zero(T)
+    n > k_full || throw(ArgumentError(
+        "STAR LM3 linearity test requires more than k_full = $k_full effective observations, got $n."))
+    _, resid0, _, _ = _ols_fit(y, z)
+    ssr0, _, _, ssr3, _, _, _ = _star_aux_ssr(resid0, z, s, p; include_const=include_const)
+    r2 = ssr0 > floatmin(T) ? (ssr0 - ssr3) / ssr0 : zero(T)
     r2 = clamp(r2, zero(T), one(T))
     stat = T(n) * r2
     pvalue = T(ccdf(Chisq(df), stat))
-    df2 = max(n - k_full, 1)
-    fstat = ((ssr0 - ssr3) / df) / (ssr3 / df2)
+    df2 = n - k_full
+    num_diff = max(ssr0 - ssr3, zero(T))
+    fstat = ssr3 > floatmin(T) ? (num_diff / df) / (ssr3 / df2) :
+            (num_diff > floatmin(T) ? T(Inf) : zero(T))
     fstat = max(fstat, zero(T))
-    fpvalue = T(ccdf(FDist(df, df2), fstat))
+    fpvalue = isfinite(fstat) ? T(ccdf(FDist(df, df2), fstat)) : zero(T)
     return (stat=stat, pvalue=pvalue, fstat=fstat, fpvalue=fpvalue, df=df)
 end
 
@@ -422,10 +446,15 @@ and its F-form are returned.
 Returns a [`STARLinearityTest`](@ref) (`<: StatsAPI.HypothesisTest`).
 """
 function test_star_linearity(y::AbstractVector, p::Int; s=nothing, d::Int=1)
+    _validate_data(y, "y")
+    s !== nothing && _validate_data(s, "s")
     p >= 1 || throw(ArgumentError("AR order p must be ≥ 1; got $p."))
     d >= 1 || throw(ArgumentError("delay d must be ≥ 1; got $d."))
     T = float(eltype(y))
     yv = Vector{T}(y)
+    m0_req = s === nothing ? max(p, d) : p
+    length(yv) > m0_req || throw(ArgumentError(
+        "Series too short ($(length(yv)) obs) for STAR linearity test (p=$p, d=$d)."))
     y_eff, z, sv, _, _ = _star_design(yv, p, d, s)
     include_const = (s !== nothing) || (d > p)
     lm = _star_lm3(y_eff, z, sv, p; include_const=include_const)
@@ -454,23 +483,32 @@ smallest of the three, choose the symmetric **ESTR** transition; otherwise choos
 function _terasvirta_select(y::AbstractVector{T}, z::AbstractMatrix{T},
                             s::AbstractVector{T}, p::Int;
                             include_const::Bool=false) where {T<:AbstractFloat}
+    n = length(y)
+    k_base = size(z, 2)
+    q_int = include_const ? k_base : (k_base - 1)
+    k_full = k_base + 3 * q_int
+    n > k_full || throw(ArgumentError(
+        "Teräsvirta sequential selection requires more than k_full = $k_full effective observations, got $n."))
     _, resid0, _, _ = _ols_fit(y, z)
-    ssr0, ssr1, ssr2, ssr3, n, k_base, q_int = _star_aux_ssr(resid0, z, s, p; include_const=include_const)
+    ssr0, ssr1, ssr2, ssr3, _, _, _ = _star_aux_ssr(resid0, z, s, p; include_const=include_const)
     df = q_int                              # each interaction block has q_int terms
 
     # F₄: full [z,s,s²,s³] vs [z,s,s²].  denom dof = n − (k_base + 3*q_int).
-    d4 = max(n - (k_base + 3 * df), 1)
-    F4 = ((ssr2 - ssr3) / df) / (ssr3 / d4)
+    d4 = n - (k_base + 3 * df)
+    diff4 = max(ssr2 - ssr3, zero(T))
+    F4 = ssr3 > floatmin(T) ? (diff4 / df) / (ssr3 / d4) : (diff4 > floatmin(T) ? T(Inf) : zero(T))
     # F₃: [z,s,s²] vs [z,s]  (imposing β₃=0).  denom dof = n − (k_base + 2*q_int).
-    d3 = max(n - (k_base + 2 * df), 1)
-    F3 = ((ssr1 - ssr2) / df) / (ssr2 / d3)
+    d3 = n - (k_base + 2 * df)
+    diff3 = max(ssr1 - ssr2, zero(T))
+    F3 = ssr2 > floatmin(T) ? (diff3 / df) / (ssr2 / d3) : (diff3 > floatmin(T) ? T(Inf) : zero(T))
     # F₂: [z,s] vs [z]  (imposing β₂=β₃=0).  denom dof = n − (k_base + q_int).
-    d2 = max(n - (k_base + df), 1)
-    F2 = ((ssr0 - ssr1) / df) / (ssr1 / d2)
+    d2 = n - (k_base + df)
+    diff2 = max(ssr0 - ssr1, zero(T))
+    F2 = ssr1 > floatmin(T) ? (diff2 / df) / (ssr1 / d2) : (diff2 > floatmin(T) ? T(Inf) : zero(T))
 
-    p4 = T(ccdf(FDist(df, d4), max(F4, zero(T))))
-    p3 = T(ccdf(FDist(df, d3), max(F3, zero(T))))
-    p2 = T(ccdf(FDist(df, d2), max(F2, zero(T))))
+    p4 = isfinite(F4) ? T(ccdf(FDist(df, d4), max(F4, zero(T)))) : zero(T)
+    p3 = isfinite(F3) ? T(ccdf(FDist(df, d3), max(F3, zero(T)))) : zero(T)
+    p2 = isfinite(F2) ? T(ccdf(FDist(df, d2), max(F2, zero(T)))) : zero(T)
 
     # If H₀₃ is the most strongly rejected, the transition is symmetric ⇒ ESTR;
     # otherwise LSTR1 (Teräsvirta 1994; van Dijk et al. 2002).
@@ -505,9 +543,14 @@ function forecast(m::STARModel{T}, h::Int; n_sim::Int=1000,
     lv = _validate_conf_level(conf_level)
 
     p = m.p; d = m.d
-    # Reconstruct the observed history: z[:,1] is the constant, z[1, 2:end] are the
-    # p earliest lags (reversed) that precede m.y.
-    hist0 = vcat(m.z[1, 2:end][end:-1:1], m.y)   # length = p + n
+    # Use retained max(p, d) history (safe even when d > p + n); fall back to z/y reconstruction.
+    hist0 = if length(m.y_history) >= max(p, d)
+        copy(m.y_history)
+    else
+        vcat(m.z[1, 2:end][end:-1:1], m.y)
+    end
+    length(hist0) >= max(p, d) || throw(ArgumentError(
+        "STAR model lacks sufficient history ($(length(hist0)) obs) for p=$p, d=$d."))
     resids = m.residuals
 
     paths = Matrix{T}(undef, n_sim, h)
@@ -540,4 +583,25 @@ function forecast(m::STARModel{T}, h::Int; n_sim::Int=1000,
     return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=m,
         settings=Dict{String,Any}("n_sim" => n_sim, "conf_level" => Float64(lv),
                                   "h" => h)))
+end
+
+"""
+    _star_vcov(m::STARModel{T}) -> Matrix{T}
+
+Full Gauss–Newton delta-method covariance matrix for `coef(m) = [φ₁; φ₂; γ; c]`
+computed from the Jacobian of `_star_resid` at `[φ₁; φ₂; log γ; c]` and scaled by
+`∂(φ₁, φ₂, γ, c) / ∂(φ₁, φ₂, log γ, c)`.
+"""
+function _star_vcov(m::STARModel{T}) where {T<:AbstractFloat}
+    k = m.k
+    nc = length(m.c)
+    theta_hat = vcat(m.phi1, m.phi2, log(max(m.gamma, floatmin(T))), m.c)
+    J = ForwardDiff.jacobian(
+        th -> _star_resid(th, m.y, m.z, m.s, m.sigma_s, m.trans_type, k, nc),
+        theta_hat)
+    cov_th = Matrix{T}(robust_inv(Hermitian(J' * J); silent=true)) .* m.sigma2
+    scale = ones(T, length(theta_hat))
+    scale[2k + 1] = m.gamma
+    V = (scale .* cov_th) .* scale'
+    return Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
 end

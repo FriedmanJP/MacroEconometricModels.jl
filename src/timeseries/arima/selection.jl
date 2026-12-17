@@ -27,38 +27,40 @@ order that minimizes the specified information criterion.
 - `max_q`: Maximum MA order to consider
 
 # Keyword Arguments
-- `criterion::Symbol=:bic`: Selection criterion (`:aic` or `:bic`)
+- `criterion::Symbol=:bic`: Selection criterion (`:aic`, `:aicc`, or `:bic`)
 - `d::Int=0`: Integration order for ARIMA (`0` = ARMA)
 - `method::Symbol=:css_mle`: Estimation method (`:css`, `:mle`, or `:css_mle`)
 - `include_intercept::Bool=true`: Whether to include constant term
 
 # Returns
-`ARIMAOrderSelection` with best orders, IC matrices, and fitted models.
+`ARIMAOrderSelection` with `criterion`-selected `best_p`, `best_q`, `best_model`,
+plus AIC/AICc/BIC matrices and best AIC/BIC models.
 
 # Examples
 ```julia
 y = randn(200)
 result = select_arima_order(y, 3, 3; criterion=:bic)
-println("Best order: p=\$(result.best_p_bic), q=\$(result.best_q_bic)")
-best_model = result.best_model_bic
+println("Best order: p=\$(result.best_p), q=\$(result.best_q)")
+best_model = result.best_model
 ```
 """
 function select_arima_order(y::AbstractVector{T}, max_p::Int, max_q::Int;
                             criterion::Symbol=:bic, d::Int=0, method::Symbol=:css_mle,
                             include_intercept::Bool=true) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     max_p < 0 && throw(ArgumentError("max_p must be non-negative"))
     max_q < 0 && throw(ArgumentError("max_q must be non-negative"))
     d < 0 && throw(ArgumentError("d must be non-negative"))
     criterion ∉ (:aic, :aicc, :bic) && throw(ArgumentError("criterion must be :aic, :aicc, or :bic, got :$criterion"))
 
     y_vec = Vector{T}(y)
-    n = length(y_vec)
 
     # Difference if needed
     y_work = d > 0 ? _difference(y_vec, d) : y_vec
 
     # Initialize IC matrices with Inf
     aic_matrix = fill(T(Inf), max_p + 1, max_q + 1)
+    aicc_matrix = fill(T(Inf), max_p + 1, max_q + 1)
     bic_matrix = fill(T(Inf), max_p + 1, max_q + 1)
     m_max = max(max_p, max_q)   # common CSS conditioning bound across all candidate orders
 
@@ -83,9 +85,11 @@ function select_arima_order(y::AbstractVector{T}, max_p::Int, max_q::Int;
                     # Score every order on the common window so IC differences reflect fit +
                     # penalty only, not the order-dependent effective sample.
                     aic_matrix[p + 1, q + 1] = _css_ic(model, m_max, :aic, include_intercept)
+                    aicc_matrix[p + 1, q + 1] = _css_ic(model, m_max, :aicc, include_intercept)
                     bic_matrix[p + 1, q + 1] = _css_ic(model, m_max, :bic, include_intercept)
                 else
                     aic_matrix[p + 1, q + 1] = model.aic
+                    aicc_matrix[p + 1, q + 1] = _arima_ic(model, :aicc)
                     bic_matrix[p + 1, q + 1] = model.bic
                 end
                 models[(p, q)] = model
@@ -109,6 +113,7 @@ function select_arima_order(y::AbstractVector{T}, max_p::Int, max_q::Int;
     # Find best orders
     aic_idx = argmin(aic_matrix)
     bic_idx = argmin(bic_matrix)
+    aicc_idx = argmin(aicc_matrix)
 
     best_p_aic = aic_idx[1] - 1  # Convert back to 0-indexed
     best_q_aic = aic_idx[2] - 1
@@ -119,8 +124,22 @@ function select_arima_order(y::AbstractVector{T}, max_p::Int, max_q::Int;
     best_model_aic = models[(best_p_aic, best_q_aic)]
     best_model_bic = models[(best_p_bic, best_q_bic)]
 
+    if criterion === :aic
+        best_p, best_q, best_model = best_p_aic, best_q_aic, best_model_aic
+    elseif criterion === :aicc
+        if isinf(aicc_matrix[aicc_idx])
+            throw(ArgumentError(
+                "No candidate ARMA(p,q) model had sufficient effective observations for finite AICc."))
+        end
+        best_p, best_q = aicc_idx[1] - 1, aicc_idx[2] - 1
+        best_model = models[(best_p, best_q)]
+    else
+        best_p, best_q, best_model = best_p_bic, best_q_bic, best_model_bic
+    end
+
     ARIMAOrderSelection(best_p_aic, best_q_aic, best_p_bic, best_q_bic,
-                        aic_matrix, bic_matrix, best_model_aic, best_model_bic)
+                        aic_matrix, bic_matrix, best_model_aic, best_model_bic,
+                        criterion, best_p, best_q, best_model, aicc_matrix)
 end
 
 select_arima_order(y::AbstractVector, max_p::Int, max_q::Int; kwargs...) =
@@ -167,7 +186,7 @@ function _arima_ic(model::AbstractARIMAModel, criterion::Symbol)
         return T(model.bic)
     elseif criterion === :aicc
         k = dof(model)
-        N = length(model.residuals)
+        N = max(length(model.residuals) - _arima_css_offset(model), 0)
         return N > k + 1 ? T(model.aic) + T(2 * k * (k + 1)) / T(N - k - 1) : T(Inf)
     else
         throw(ArgumentError("criterion must be :aic, :aicc, or :bic, got :$criterion"))
@@ -194,7 +213,7 @@ For integration order d, uses unit root test heuristics.
 - `max_p::Int=5`: Maximum AR order
 - `max_q::Int=5`: Maximum MA order
 - `max_d::Int=2`: Maximum integration order
-- `criterion::Symbol=:bic`: Selection criterion (`:aic` or `:bic`)
+- `criterion::Symbol=:bic`: Selection criterion (`:aic`, `:aicc`, or `:bic`)
 - `method::Symbol=:css_mle`: Estimation method (`:css`, `:mle`, or `:css_mle`)
 - `include_intercept::Bool=true`: Whether to include a constant term
 - `stepwise::Bool=true`: If `true`, use Hyndman-Khandakar (2008) stepwise search;
@@ -217,6 +236,7 @@ println(model)
 function auto_arima(y::AbstractVector{T}; max_p::Int=5, max_q::Int=5, max_d::Int=2,
                     criterion::Symbol=:bic, method::Symbol=:css_mle,
                     include_intercept::Bool=true, stepwise::Bool=true) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     max_p < 0 && throw(ArgumentError("max_p must be non-negative"))
     max_q < 0 && throw(ArgumentError("max_q must be non-negative"))
     max_d < 0 && throw(ArgumentError("max_d must be non-negative"))
@@ -233,37 +253,11 @@ function auto_arima(y::AbstractVector{T}; max_p::Int=5, max_q::Int=5, max_d::Int
                                method=method, include_intercept=include_intercept)
     end
 
-    # Exhaustive grid search fallback
-    if criterion === :aicc
-        y_work = d_best > 0 ? _difference(y_vec, d_best) : y_vec
-        m_max = max(max_p, max_q)
-        best_ic = T(Inf)
-        best_model = nothing
-        for p in 0:max_p, q in 0:max_q
-            model = try
-                _suppress_warnings() do
-                    d_best == 0 ?
-                        estimate_arma(y_work, p, q; method=method, include_intercept=include_intercept) :
-                        estimate_arima(y_vec, p, d_best, q; method=method, include_intercept=include_intercept)
-                end
-            catch
-                continue
-            end
-            ic = method == :css ? _css_ic(model, m_max, :aicc, include_intercept) : _arima_ic(model, :aicc)
-            if isfinite(ic) && ic < best_ic
-                best_ic = ic
-                best_model = model
-            end
-        end
-        best_model === nothing && throw(ArgumentError(
-            "All ARMA(p,q) fits failed for p ∈ 0:$max_p, q ∈ 0:$max_q."))
-        return best_model
-    end
-
+    # Exhaustive grid search honors :aic, :aicc, and :bic directly via select_arima_order
     result = select_arima_order(y_vec, max_p, max_q; criterion=criterion, d=d_best,
                                 method=method, include_intercept=include_intercept)
 
-    criterion == :aic ? result.best_model_aic : result.best_model_bic
+    result.best_model
 end
 
 auto_arima(y::AbstractVector; kwargs...) = auto_arima(Float64.(y); kwargs...)
@@ -394,7 +388,7 @@ end
 # =============================================================================
 
 """
-    ic_table(result::ARIMAOrderSelection; criterion=:bic) -> String
+    ic_table(result::ARIMAOrderSelection; criterion=result.criterion) -> String
 
 Format the `(p, q)` information-criterion grid of an [`ARIMAOrderSelection`](@ref)
 result as a human-readable plain-text table.
@@ -403,16 +397,19 @@ result as a human-readable plain-text table.
 - `result::ARIMAOrderSelection`: Grid-search output from [`select_arima_order`](@ref).
 
 # Keyword Arguments
-- `criterion::Symbol=:bic`: Information criterion matrix to format (`:aic` or `:bic`).
+- `criterion::Symbol=result.criterion`: Information criterion matrix to format (`:aic`, `:aicc`, or `:bic`).
 
 # Returns
-- `String`: Formatted multi-line table of AIC or BIC values indexed by `p` (rows) and `q` (columns).
+- `String`: Formatted multi-line table of AIC, AICc, or BIC values indexed by `p` (rows) and `q` (columns).
 
 # See Also
 [`select_arima_order`](@ref), [`ARIMAOrderSelection`](@ref)
 """
-function ic_table(result::ARIMAOrderSelection{T}; criterion::Symbol=:bic) where {T}
-    matrix = criterion == :aic ? result.aic_matrix : result.bic_matrix
+function ic_table(result::ARIMAOrderSelection{T}; criterion::Symbol=result.criterion) where {T}
+    criterion in (:aic, :aicc, :bic) ||
+        throw(ArgumentError("criterion must be :aic, :aicc, or :bic, got :$criterion"))
+    matrix = criterion === :aic ? result.aic_matrix :
+             (criterion === :aicc ? result.aicc_matrix : result.bic_matrix)
     max_p, max_q = size(matrix) .- 1
 
     # Build table as string

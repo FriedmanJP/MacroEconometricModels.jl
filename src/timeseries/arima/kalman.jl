@@ -77,22 +77,23 @@ end
 Check if all eigenvalues of the companion matrix have modulus < 1.
 Used for both stationarity (AR) and invertibility (MA) checks.
 """
-function _roots_inside_unit_circle(coeffs::Vector{T}) where {T<:AbstractFloat}
+function _roots_inside_unit_circle(coeffs::AbstractVector{T}) where {T<:Real}
     isempty(coeffs) && return true
-    all(isfinite, coeffs) || return false
-    n = length(coeffs)
-    n == 1 && return abs(coeffs[1]) < one(T)
-    F = zeros(T, n, n)
-    F[1, :] = coeffs
+    vals = Float64[Float64(ForwardDiff.value(x)) for x in coeffs]
+    all(isfinite, vals) || return false
+    n = length(vals)
+    n == 1 && return abs(vals[1]) < 1.0
+    F = zeros(Float64, n, n)
+    F[1, :] = vals
     F[2:n, 1:n-1] = I(n - 1)
-    maximum(abs.(eigvals(F))) < one(T)
+    maximum(abs.(eigvals(F))) < 1.0
 end
 
 """Check if AR polynomial is stationary (all roots outside unit circle)."""
-_is_stationary(phi::Vector{<:AbstractFloat}) = _roots_inside_unit_circle(phi)
+_is_stationary(phi::AbstractVector{<:Real}) = _roots_inside_unit_circle(phi)
 
 """Check if MA polynomial `1 + Σ θ_j L^j` is invertible (all roots outside unit circle)."""
-_is_invertible(theta::Vector{<:AbstractFloat}) = _roots_inside_unit_circle(-theta)
+_is_invertible(theta::AbstractVector{<:Real}) = _roots_inside_unit_circle(-theta)
 
 """Maximum eigenvalue modulus of the companion matrix for polynomial coefficients."""
 function _max_companion_modulus(coeffs::AbstractVector{T}) where {T<:AbstractFloat}
@@ -429,7 +430,7 @@ When `has_log_sigma2=true`, the last element is treated as log(σ²) and
 the returned fourth element is `exp(log_sigma2)`. Otherwise the fourth
 element is `nothing`.
 """
-function _unpack_arma_params(params::Vector{T}, p::Int, q::Int;
+function _unpack_arma_params(params::AbstractVector{T}, p::Int, q::Int;
                               include_intercept::Bool=true,
                               has_log_sigma2::Bool=false) where {T}
     idx = 1
@@ -440,10 +441,10 @@ function _unpack_arma_params(params::Vector{T}, p::Int, q::Int;
         c = zero(T)
     end
 
-    phi = p > 0 ? params[idx:idx+p-1] : T[]
+    phi = p > 0 ? Vector{T}(params[idx:idx+p-1]) : T[]
     idx += p
 
-    theta = q > 0 ? params[idx:idx+q-1] : T[]
+    theta = q > 0 ? Vector{T}(params[idx:idx+q-1]) : T[]
     idx += q
 
     sigma2 = has_log_sigma2 ? exp(params[idx]) : nothing
@@ -488,29 +489,34 @@ end
 """
     _compute_arma_residuals(y, c, phi, theta) -> residuals
 
-Compute residuals using recursive filtering.
-εₜ = yₜ - c - Σφᵢyₜ₋ᵢ - Σθⱼεₜ₋ⱼ
+Compute conditional ARMA residuals conditioned on pre-sample observations `y₁, …, yₚ`
+with pre-sample innovations set to zero (`ε₁ = … = εₚ = 0`):
+εₜ = yₜ - c - Σᵢ₌₁ᵖ φᵢ yₜ₋ᵢ - Σⱼ₌₁^q θⱼ εₜ₋ⱼ  for t = p+1, …, n.
 
-Initializes past residuals to zero.
+Conditioning on `y₁..yₚ` guarantees exact location equivariance under level shifts
+`y ↦ y + Δ, c ↦ c + Δ(1 - Σφᵢ)`.
 """
-function _compute_arma_residuals(y::Vector{T}, c::T, phi::Vector{T}, theta::Vector{T}) where {T<:AbstractFloat}
+function _compute_arma_residuals(y::AbstractVector{T}, c::P,
+                                 phi::AbstractVector{P},
+                                 theta::AbstractVector{P}) where {T<:AbstractFloat, P<:Real}
+    R = promote_type(T, P)
     n = length(y)
     p, q = length(phi), length(theta)
-    m = max(p, q)
 
-    residuals = zeros(T, n)
+    residuals = zeros(R, n)
+    p >= n && return residuals
 
-    @inbounds for t in 1:n
-        # AR component
-        ar_part = zero(T)
-        for i in 1:min(p, t-1)
-            ar_part += phi[i] * y[t-i]
+    @inbounds for t in (p + 1):n
+        # AR component (all p lags are observed since t >= p + 1)
+        ar_part = zero(R)
+        for i in 1:p
+            ar_part += phi[i] * y[t - i]
         end
 
-        # MA component
-        ma_part = zero(T)
-        for j in 1:min(q, t-1)
-            ma_part += theta[j] * residuals[t-j]
+        # MA component (pre-sample innovations ε₁..εₚ are zero)
+        ma_part = zero(R)
+        for j in 1:min(q, t - p - 1)
+            ma_part += theta[j] * residuals[t - j]
         end
 
         residuals[t] = y[t] - c - ar_part - ma_part

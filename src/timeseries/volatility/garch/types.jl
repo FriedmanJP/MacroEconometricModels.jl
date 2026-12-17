@@ -485,7 +485,7 @@ built from `_frac_diff_weights(−d, truncation)` convolved with `φ(L)/(1−β(
 - `gamma::T`: EGARCH magnitude coefficient γ
 - `phi::Vector{T}`: `φ(L)` coefficients `[φ₁,…,φq]`
 - `beta::Vector{T}`: `β(L)` coefficients `[β₁,…,βp]`
-- `d::T`: Fractional integration order `d ∈ (0,1)`
+- `d::T`: Fractional integration order `d ∈ (0, 0.5)` (covariance-stationary regime, Bollerslev & Mikkelsen 1996 Prop. 1)
 - `psi::Vector{T}`: Truncated MA(∞) weights `[ψ₀,…,ψ_{trunc}]`
 - `conditional_variance::Vector{T}`: Fitted conditional variances σ²ₜ
 - `standardized_residuals::Vector{T}`: Standardized residuals zₜ = εₜ / σₜ
@@ -498,7 +498,7 @@ built from `_frac_diff_weights(−d, truncation)` convolved with `φ(L)/(1−β(
 - `method::Symbol`: Estimation method (`:qmle`)
 - `converged::Bool`: Whether optimization converged
 - `iterations::Int`: Number of optimizer iterations
-- `param_vcov::Matrix{T}`: Cached Bollerslev–Wooldridge QMLE sandwich covariance in optimization space, ordered `[μ, ω, θ, γ, logit φ, logit β, logit d]`
+- `param_vcov::Matrix{T}`: Cached Bollerslev–Wooldridge QMLE sandwich covariance in optimization space, ordered `[μ, ω, θ, γ, logit φ, logit β, logit(2d)]`
 
 # References
 - Bollerslev & Mikkelsen (1996). *Journal of Econometrics* 73(1), 151–184.
@@ -575,7 +575,7 @@ end
 
 function unconditional_variance(m::EGARCHModel{T}) where {T}
     # Nelson (1991) Theorem 2.1: E[σ²_t] = E[exp(log σ²_t)] accounts for Jensen's inequality.
-    sum(abs, m.beta) >= one(T) && return T(Inf)
+    !_roots_inside_unit_circle(m.beta) && return T(Inf)
     sb = sum(m.beta)
     sb >= one(T) && return T(Inf)
     mu_log = m.omega / (one(T) - sb)
@@ -1108,7 +1108,7 @@ persistence(m::CGARCHModel) = m.rho
     persistence(m::APARCHModel)
 
 Ding–Granger–Engle persistence `Σⱼ βⱼ + Σᵢ αᵢ E(|z|−γᵢz)^δ`, with the Gaussian
-moment `E(|z|−γz)^δ` evaluated by Gauss–Hermite quadrature.
+moment `E(|z|−γz)^δ` evaluated by the exact closed-form Gamma expression.
 """
 function persistence(m::APARCHModel{T}) where {T}
     s = sum(m.beta)
@@ -1276,11 +1276,14 @@ function _show_aparch(io::IO, m::APARCHModel{T}) where {T}
     left_spec = Pair[
         "Sample"           => "1 – $(n_obs)",
         "Observations"     => n_obs,
-        "Power δ"          => _fmt(m.delta),
+        "Power δ"          => (m.fixed_delta ? "$(_fmt(m.delta)) (fixed)" : _fmt(m.delta)),
         "Persistence"      => _fmt(pers),
         "Unconditional σ²" => (isfinite(uv) ? _fmt(uv) : "∞"),
         "Converged"        => _yesno(m.converged),
     ]
+    if m.fixed_gamma && !isempty(m.gamma)
+        insert!(left_spec, 4, "Leverage γ" => "$(_fmt(m.gamma[1])) (fixed)")
+    end
     right_spec = Pair[
         "Log-likelihood" => _fmt(m.loglik; digits=4),
         "AIC"            => _fmt(m.aic; digits=4),
@@ -1296,10 +1299,25 @@ function _show_aparch(io::IO, m::APARCHModel{T}) where {T}
     end
     names = String["μ (mean)", "ω (intercept)"]
     vals = T[m.mu, m.omega]
-    for i in 1:m.q; push!(names, "α[$i]"); push!(vals, m.alpha[i]); end
-    for i in 1:m.q; push!(names, "γ[$i]"); push!(vals, m.gamma[i]); end
-    for j in 1:m.p; push!(names, "β[$j]"); push!(vals, m.beta[j]); end
-    push!(names, "δ (power)"); push!(vals, m.delta)
-    _coef_table(io, "Parameter Estimates", names, vals, se; dist=:z, level=DEFAULT_CI_MACRO)
+    se_disp = T[se[1], se[2]]
+    idx = 3
+    for i in 1:m.q
+        push!(names, "α[$i]"); push!(vals, m.alpha[i]); push!(se_disp, se[idx])
+        idx += 1
+    end
+    for i in 1:m.q
+        if !m.fixed_gamma
+            push!(names, "γ[$i]"); push!(vals, m.gamma[i]); push!(se_disp, se[idx])
+        end
+        idx += 1
+    end
+    for j in 1:m.p
+        push!(names, "β[$j]"); push!(vals, m.beta[j]); push!(se_disp, se[idx])
+        idx += 1
+    end
+    if !m.fixed_delta
+        push!(names, "δ (power)"); push!(vals, m.delta); push!(se_disp, se[idx])
+    end
+    _coef_table(io, "Parameter Estimates", names, vals, se_disp; dist=:z, level=DEFAULT_CI_MACRO)
     _sig_legend(io)
 end
