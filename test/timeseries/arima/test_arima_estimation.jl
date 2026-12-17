@@ -10,6 +10,7 @@ using Statistics
 using Random
 using StatsAPI
 using LinearAlgebra
+using ForwardDiff
 
 struct _DummyARIMAModel_W4 <: AbstractARIMAModel{Float64} end
 
@@ -656,5 +657,49 @@ end
 
         # ADR-02: abstract fallback throws ArgumentError
         @test_throws ArgumentError StatsAPI.vcov(_DummyARIMAModel_W4())
+    end
+
+    @testset "Exact ForwardDiff AD through _arma_negloglik (MA(2), ARMA(1,1), ARMA(1,2) & zero-root corners)" begin
+        rng = Xoshiro(20261)
+        y_ma2 = dgp_arima(rng; theta=[0.6, 0.6], sigma=1.0, T=800).y
+        rng = Xoshiro(20262)
+        y_hi = dgp_arima(rng; phi=[0.85], c=15.0, sigma=1.0, T=500).y
+
+        function _central_fd_grad(f, x; h=1e-4)
+            g = zeros(length(x))
+            for i in eachindex(x)
+                xp1 = copy(x); xp1[i] += h
+                xm1 = copy(x); xm1[i] -= h
+                xp2 = copy(x); xp2[i] += 2 * h
+                xm2 = copy(x); xm2[i] -= 2 * h
+                g[i] = (-f(xp2) + 8 * f(xp1) - 8 * f(xm1) + f(xm2)) / (12 * h)
+            end
+            return g
+        end
+
+        for (y_case, p_ord, q_ord, p0) in (
+            (y_ma2, 0, 2, [0.05, 0.55, 0.50, 0.10]),   # pure MA(2), p == 0 closed-form P1
+            (y_ma2, 0, 2, [0.0, 0.0, 0.0, 0.0]),       # MA(2) at θ = 0 (guards Chandrasekhar freeze)
+            (y_hi,  1, 1, [98.0, 0.75, 0.25, 0.05]),   # ARMA(1,1), p >= 1 Lyapunov AD
+            (y_hi,  1, 1, [98.0, 0.0, 0.25, 0.05]),    # ARMA(1,1) at φ = 0 (guards dP/dφ ≠ 0)
+            (y_hi,  1, 2, [98.0, 0.65, 0.20, 0.15, 0.05]), # ARMA(1,2), r = 3 Lyapunov AD
+        )
+            f_nll = par -> M._arma_negloglik(par, y_case, p_ord, q_ord; include_intercept=true)
+            ok, _, _ = M._probe_forwarddiff(f_nll, p0)
+            @test ok
+            g_ad = ForwardDiff.gradient(f_nll, p0)
+            g_fd = _central_fd_grad(f_nll, p0)
+            @test all(isfinite, g_ad)
+            @test g_ad ≈ g_fd atol=1e-6
+        end
+
+        # Verify MA(2) MLE reaches true first-order optimality under exact ForwardDiff gradients
+        m_ma2 = estimate_ma(y_ma2, 2; method=:css_mle)
+        @test m_ma2.converged
+        g_opt = ForwardDiff.gradient(
+            par -> M._arma_negloglik(par, y_ma2, 0, 2; include_intercept=true),
+            [m_ma2.c, m_ma2.theta..., log(m_ma2.sigma2)],
+        )
+        @test maximum(abs, g_opt) < 1e-6
     end
 end

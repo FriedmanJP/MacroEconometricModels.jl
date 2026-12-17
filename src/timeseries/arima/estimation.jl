@@ -358,10 +358,42 @@ function _estimate_mle(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=tru
         return c, T[], T[], sigma2, loglik, residuals, fitted, true, 0
     end
 
-    # Optimize using LBFGS with numerical gradients
+    # Optimize with exact-gradient LBFGS (and safeguarded Nelder-Mead + LBFGS polish fallback)
     obj = params -> _arma_negloglik(params, y, p, q; include_intercept=include_intercept)
-    result = _minimize_unconstrained(obj, params_init; method=:lbfgs,
-                                     iterations=max_iter, g_tol=tol)
+    result = try
+        _minimize_unconstrained(obj, params_init; method=:lbfgs,
+                                iterations=max_iter, g_tol=tol)
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
+        _OptResult{T}(copy(params_init), T(Inf), false, 0)
+    end
+    if !result.converged || !isfinite(result.minimum)
+        f_init = obj(params_init)
+        start_nm = (isfinite(result.minimum) && result.minimum <= f_init) ? result.minimizer : params_init
+        res_nm = try
+            _minimize_unconstrained(obj, start_nm; method=:nelder_mead,
+                                    iterations=max_iter, f_abstol=tol)
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
+            result
+        end
+        if isfinite(res_nm.minimum) &&
+           (!isfinite(result.minimum) || res_nm.minimum < result.minimum ||
+            (res_nm.converged && res_nm.minimum <= result.minimum))
+            result = res_nm
+            res_pol = try
+                _minimize_unconstrained(obj, result.minimizer; method=:lbfgs,
+                                        iterations=max_iter, g_tol=tol)
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
+                result
+            end
+            if isfinite(res_pol.minimum) &&
+               (res_pol.minimum < result.minimum || (res_pol.converged && res_pol.minimum <= result.minimum))
+                result = res_pol
+            end
+        end
+    end
 
     params_opt = result.minimizer
     converged = result.converged

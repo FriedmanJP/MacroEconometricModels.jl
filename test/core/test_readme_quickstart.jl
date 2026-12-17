@@ -27,7 +27,7 @@ function _with_zero_warnings(f::Function)
 end
 
 function _extract_readme_text_blocks(readme_path::AbstractString)
-    txt = read(readme_path, String)
+    txt = replace(read(readme_path, String), "\r\n" => "\n")
     blocks = String[]
     for m in eachmatch(r"```text\r?\n(.*?)```"s, txt)
         push!(blocks, String(m.captures[1]))
@@ -54,6 +54,12 @@ end
     @test isfile(readme_path)
     readme_txt, text_blocks = _extract_readme_text_blocks(readme_path)
     @test length(text_blocks) >= 3
+    mktempdir() do dir
+        crlf_path = joinpath(dir, "README_crlf.md")
+        write(crlf_path, replace(readme_txt, "\n" => "\r\n"))
+        _, crlf_blocks = _extract_readme_text_blocks(crlf_path)
+        @test crlf_blocks == text_blocks && all(b -> !occursin('\r', b), crlf_blocks)
+    end
 
     # Verify all 10 light/dark README SVG assets exist and are valid SVG documents
     for stem in ("readme_uhlig_irf", "readme_occbin_zlb", "readme_lpiv_ar",
