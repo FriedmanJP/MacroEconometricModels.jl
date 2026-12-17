@@ -674,10 +674,11 @@ function _mf_as_bvar(post::MFVARPosterior{T}) where {T<:AbstractFloat}
 end
 
 """
-    irf(post::MFVARPosterior, horizon; kwargs...)
+    irf(post::MFVARPosterior, horizon; n_draws=nothing, kwargs...)
 
 Impulse responses at the **high** frequency, computed from the parameter draws exactly as
-for a conjugate BVAR (see `irf(::BVARPosterior, ...)`).
+for a conjugate BVAR (see `irf(::BVARPosterior, ...)`). Pass `n_draws` to cap the number of
+leading posterior draws processed (`1:min(n_draws, size(post.B_draws, 1))`).
 """
 irf(post::MFVARPosterior, horizon::Int; kwargs...) = irf(_mf_as_bvar(post), horizon; kwargs...)
 

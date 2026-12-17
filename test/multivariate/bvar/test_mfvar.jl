@@ -330,4 +330,81 @@ end
     @test fc_mf.forecast != fc_fixed.forecast
 end
 
+@testset "n_draws posterior subsampling on BVARPosterior and MFVARPosterior" begin
+    rng = Xoshiro(11030)
+    Z_sub = _mf_sim(rng, 120)
+    data_sub = _mf_blank(Z_sub, 2, :stock, 3)
+
+    mf_post = estimate_mfvar(data_sub, 1; low_freq=[2], aggregation=:stock,
+                             n_draws=40, burnin=40, varnames=["m", "q"],
+                             rng=Xoshiro(11031))
+    _mf_sub_15 = MFVARPosterior{Float64}(
+        mf_post.B_draws[1:15, :, :],
+        mf_post.Sigma_draws[1:15, :, :],
+        mf_post.Z_draws[1:15, :, :],
+        mf_post.data, mf_post.p, mf_post.n, mf_post.T_hf,
+        mf_post.low_freq, mf_post.freq_ratio, mf_post.aggregation,
+        mf_post.varnames, mf_post.manifest,
+    )
+
+    r_mf_15 = irf(mf_post, 12; n_draws=15, rng=Xoshiro(11032))
+    r_mf_ref = irf(_mf_sub_15, 12; rng=Xoshiro(11032))
+    r_mf_all = irf(mf_post, 12; rng=Xoshiro(11032))
+    @test r_mf_15.n_requested == 15
+    @test r_mf_15.n_effective == r_mf_ref.n_effective
+    @test r_mf_15.point_estimate == r_mf_ref.point_estimate
+    @test r_mf_15.quantiles == r_mf_ref.quantiles
+    @test r_mf_15._draws == r_mf_ref._draws
+    @test r_mf_all.n_requested == 40
+    @test r_mf_15.point_estimate != r_mf_all.point_estimate
+
+    bvar_post = estimate_bvar(Z_sub, 1; n_draws=30, varnames=["m", "q"],
+                              rng=Xoshiro(11033))
+    bvar_sub_10 = BVARPosterior{Float64}(
+        bvar_post.B_draws[1:10, :, :],
+        bvar_post.Sigma_draws[1:10, :, :],
+        10, bvar_post.p, bvar_post.n, bvar_post.data,
+        bvar_post.prior, bvar_post.sampler, bvar_post.varnames, bvar_post.manifest,
+    )
+
+    ir_10 = irf(bvar_post, 8; n_draws=10, rng=Xoshiro(11034))
+    ir_ref = irf(bvar_sub_10, 8; rng=Xoshiro(11034))
+    ir_cap = irf(bvar_post, 8; n_draws=100, rng=Xoshiro(11034))
+    ir_full = irf(bvar_post, 8; rng=Xoshiro(11034))
+    @test ir_10.n_requested == 10
+    @test ir_10.n_effective == ir_ref.n_effective
+    @test ir_10.point_estimate == ir_ref.point_estimate
+    @test ir_10.quantiles == ir_ref.quantiles
+    @test ir_10._draws == ir_ref._draws
+    @test ir_10.point_estimate != ir_full.point_estimate
+    @test ir_cap.n_requested == 30
+    @test ir_cap.point_estimate == ir_full.point_estimate
+
+    fv_10 = fevd(bvar_post, 8; n_draws=10, rng=Xoshiro(11035))
+    fv_ref = fevd(bvar_sub_10, 8; rng=Xoshiro(11035))
+    fv_full = fevd(bvar_post, 8; rng=Xoshiro(11035))
+    @test fv_10.n_requested == 10
+    @test fv_10.n_effective == fv_ref.n_effective
+    @test fv_10.point_estimate == fv_ref.point_estimate
+    @test fv_10.quantiles == fv_ref.quantiles
+    @test fv_10.point_estimate != fv_full.point_estimate
+
+    hd_10 = historical_decomposition(bvar_post, 10; n_draws=10, rng=Xoshiro(11036))
+    hd_ref = historical_decomposition(bvar_sub_10, 10; rng=Xoshiro(11036))
+    hd_full = historical_decomposition(bvar_post, 10; rng=Xoshiro(11036))
+    @test hd_10.n_requested == 10
+    @test hd_10.n_effective == hd_ref.n_effective
+    @test hd_10.point_estimate == hd_ref.point_estimate
+    @test hd_10.quantiles == hd_ref.quantiles
+    @test hd_10.initial_point_estimate == hd_ref.initial_point_estimate
+    @test hd_10.initial_quantiles == hd_ref.initial_quantiles
+    @test hd_10.shocks_point_estimate == hd_ref.shocks_point_estimate
+    @test hd_10.point_estimate != hd_full.point_estimate
+
+    @test_throws ArgumentError irf(bvar_post, 8; n_draws=0)
+    @test_throws ArgumentError fevd(bvar_post, 8; n_draws=-1)
+    @test_throws ArgumentError historical_decomposition(bvar_post, 10; n_draws=0)
+    @test_throws ArgumentError irf(mf_post, 12; n_draws=0)
+end
+
 end  # @testset "Mixed-Frequency VAR"

@@ -233,9 +233,20 @@ end
 # =============================================================================
 
 """
-    fevd(post::BVARPosterior, horizon; quantiles=[0.16, 0.5, 0.84], ...) -> BayesianFEVD
+    fevd(post::BVARPosterior, horizon; quantiles=[0.16, 0.5, 0.84], n_draws=nothing, ...) -> BayesianFEVD
 
 Compute Bayesian FEVD from posterior draws with posterior quantiles.
+
+# Arguments
+- `post::BVARPosterior`: Posterior draws from [`estimate_bvar`](@ref).
+- `horizon::Int`: Forecast horizon.
+
+# Keyword Arguments
+- `n_draws::Union{Nothing,Int}=nothing`: Optional cap on the number of posterior draws processed (`1:min(n_draws, post.n_draws)`).
+- `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Posterior quantile levels for credible bands.
+- `central::Union{Nothing,Symbol}=nothing`: Canonical central tendency summary (`:mean` or `:median`, overrides `point_estimate` when specified).
+- `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`, alias for `central`).
+- `threaded::Bool=true`: Parallelize across posterior draws when `Threads.nthreads() > 1`.
 
 # Methods
 `:cholesky`, `:sign`, `:narrative`, `:long_run`,
@@ -264,10 +275,12 @@ function fevd(post::BVARPosterior, horizon::Int;
     restrictions=nothing,
     normalize::Union{Nothing,Symbol}=nothing,
     shock_size::Union{Nothing,Pair}=nothing,
+    n_draws::Union{Nothing,Int}=nothing,
     rng::AbstractRNG=Random.default_rng(),
     seed::Union{Integer,Nothing}=nothing,
     kwargs...
 )
+    post = _subsample_bvar_posterior(post, n_draws)
     rng = _resolve_repro_rng(rng, seed)
     est_central = _resolve_bvar_central(point_estimate, central)
     use_data = isempty(data) ? post.data : data

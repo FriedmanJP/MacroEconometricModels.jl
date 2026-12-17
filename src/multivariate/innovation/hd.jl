@@ -561,6 +561,7 @@ Compute Bayesian historical decomposition from posterior draws with posterior qu
 - `restrictions=nothing`: Structured zero/sign restrictions (`SVARRestrictions`)
 - `normalize::Union{Nothing,Symbol}=nothing`: Shock normalization (`:unit_variance` or `:unit_effect`)
 - `shock_size::Union{Nothing,Pair}=nothing`: Target `(variable => value)` impact scale when `normalize=:unit_effect`
+- `n_draws::Union{Nothing,Int}=nothing`: Optional cap on the number of posterior draws processed (`1:min(n_draws, post.n_draws)`).
 - `threaded::Bool=true`: Parallelize across posterior draws
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator for stochastic identification
@@ -602,11 +603,13 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     irf_horizon::Union{Nothing,Int}=nothing,
     normalize::Union{Nothing,Symbol}=nothing,
     shock_size::Union{Nothing,Pair}=nothing,
+    n_draws::Union{Nothing,Int}=nothing,
     threaded::Bool=true,
     seed::Union{Integer,Nothing}=nothing,
     rng::AbstractRNG=Random.default_rng(),
     kwargs...
 )
+    post = _subsample_bvar_posterior(post, n_draws)
     est_central = _resolve_bvar_central(point_estimate, central)
     rng = _resolve_repro_rng(rng, seed)
     pass_kwargs = (; pairs(kwargs)...)
