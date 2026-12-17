@@ -16,7 +16,7 @@ using Ipopt
 # [weakdeps] (issue #930). Private end users may load `import Ipopt` in their
 # own Julia session (GPLv3 §2) to use `solver=:ipopt`.
 import MacroEconometricModels: _build_ss_objective, _build_ss_nlcon,
-    _build_pf_equation, _build_pf_nlcon
+    _build_pf_equation, _build_pf_nlcon, _spec_eq_callable
 
 # =============================================================================
 # Constrained Steady State via JuMP + Ipopt
@@ -59,7 +59,7 @@ function MacroEconometricModels._jump_compute_steady_state(
     end
 
     # Objective: minimize sum of squared residuals at steady state
-    ss_obj = _build_ss_objective(spec.residual_fns, n_ε, θ)
+    ss_obj = _build_ss_objective(spec)
     op_obj = JuMP.add_nonlinear_operator(model, n, ss_obj; name=:ss_objective)
     JuMP.@objective(model, Min, op_obj(x...))
 
@@ -146,7 +146,7 @@ function MacroEconometricModels._jump_perfect_foresight(
     eq_ops = Vector{Any}(undef, n)
 
     for eq in 1:n
-        wrapper = _build_pf_equation(spec.residual_fns[eq], n, n_ε, θ)
+        wrapper = _build_pf_equation(_spec_eq_callable(spec, eq), n, n_ε, θ)
         eq_ops[eq] = JuMP.add_nonlinear_operator(model, n_args, wrapper;
                           name=Symbol(:pf_eq_, eq))
     end

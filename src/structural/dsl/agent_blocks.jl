@@ -114,41 +114,222 @@ function _compile_agent_scalar_tape(se::SymExpr, var_idx::Dict{Symbol,Int},
                         n_endog=length(var_idx), n_exog=0, n_params=length(param_idx))
 end
 
-@inline function _eval_agent_tape(k::TapeKernel, v::AbstractVector{T}, θ::AbstractVector{Float64}) where {T}
-    F = Vector{T}(undef, 1)
-    empty_e = Float64[]
-    residual!(F, k, v, v, v, empty_e, θ)
-    return F[1]
+@inline function _eval_agent_tape(
+    k::TapeKernel,
+    v::Vector{Float64},
+    θ::Vector{Float64},
+    regs::Vector{Float64},
+)::Float64
+    ops = k.ops
+    consts = k.consts
+    out = 0.0
+    @inbounds for idx in eachindex(ops)
+        op = ops[idx]
+        if op.op == OP_STORE_OUT
+            out = regs[op.dst]
+        else
+            _exec_tape_op!(regs, op, consts, v, v, v, _EMPTY_FLOAT64_VEC, θ)
+        end
+    end
+    return out
 end
 
-function _agent_param_vector(ir::AgentBlockIR, params::AbstractDict)
+@inline function _eval_agent_tape(k::TapeKernel, v::AbstractVector{T}, θ::AbstractVector{Float64}) where {T}
+    F = Vector{T}(undef, 1)
+    residual!(F, k, v, v, v, _EMPTY_FLOAT64_VEC, θ)
+    return @inbounds F[1]
+end
+
+struct _CompiledAgentBlockKernels
+    pnames::Vector{Symbol}
+    pidx::Dict{Symbol,Int}
+    derived_kernels::Vector{Tuple{Int,TapeKernel}}
+    discount_kernel::Union{Nothing,TapeKernel}
+    vnames::Vector{Symbol}
+    vidx::Dict{Symbol,Int}
+    flow_kernel::Union{Nothing,TapeKernel}
+    trans_kernels::Vector{Pair{Symbol,TapeKernel}}
+    zero_trans_kernel::TapeKernel
+    ctrl_or_state_trans_kernel::Union{Nothing,TapeKernel}
+    terminal_kernel::Union{Nothing,TapeKernel}
+    agg_kernels::Vector{Pair{Symbol,TapeKernel}}
+    max_regs::Int
+end
+
+function _agent_collect_pnames(ir::AgentBlockIR, params::AbstractDict)::Vector{Symbol}
     pnames = Symbol[]
     seen = Set{Symbol}()
-    pdict = Dict{Symbol,Float64}()
     for p in ir.parameters
         if !(p.name in seen)
             push!(pnames, p.name)
             push!(seen, p.name)
         end
+    end
+    extra = Symbol[]
+    for k in keys(params)
+        sk = Symbol(k)
+        if !(sk in seen)
+            push!(extra, sk)
+            push!(seen, sk)
+        end
+    end
+    if !isempty(extra)
+        sort!(extra)
+        append!(pnames, extra)
+    end
+    return pnames
+end
+
+function _build_compiled_agent_kernels(ir::AgentBlockIR, pnames::Vector{Symbol})::_CompiledAgentBlockKernels
+    pidx = Dict{Symbol,Int}(pnames[i] => i for i in eachindex(pnames))
+    empty_vidx = Dict{Symbol,Int}()
+    max_regs = 1
+
+    derived_kernels = Tuple{Int,TapeKernel}[]
+    for p in ir.parameters
+        if p.derived_expr !== nothing
+            kd = _compile_agent_scalar_tape(p.derived_expr, empty_vidx, pidx)
+            max_regs = max(max_regs, kd.n_regs)
+            push!(derived_kernels, (pidx[p.name], kd))
+        end
+    end
+
+    discount_kernel = if ir.discount === nothing
+        nothing
+    else
+        kdisc = _compile_agent_scalar_tape(ir.discount, empty_vidx, pidx)
+        max_regs = max(max_regs, kdisc.n_regs)
+        kdisc
+    end
+
+    vnames, vidx = _agent_symbol_table(ir)
+    flow_kernel = if ir.flow === nothing
+        nothing
+    else
+        kf = _compile_agent_scalar_tape(ir.flow, vidx, pidx)
+        max_regs = max(max_regs, kf.n_regs)
+        kf
+    end
+
+    trans_kernels = Pair{Symbol,TapeKernel}[]
+    for (tname, tse) in ir.transitions
+        kt = _compile_agent_scalar_tape(tse, vidx, pidx)
+        max_regs = max(max_regs, kt.n_regs)
+        push!(trans_kernels, tname => kt)
+    end
+    zero_trans_kernel = _compile_agent_scalar_tape(sym_const(0.0), vidx, pidx)
+    max_regs = max(max_regs, zero_trans_kernel.n_regs)
+
+    cstates = [s for s in ir.states if !s.discrete]
+    ctrl_or_state_trans_kernel = if isempty(ir.transitions) && !isempty(cstates)
+        fb_se = sym_ident(isempty(ir.controls) ? cstates[1].name : ir.controls[1])
+        kcs = _compile_agent_scalar_tape(fb_se, vidx, pidx)
+        max_regs = max(max_regs, kcs.n_regs)
+        kcs
+    else
+        nothing
+    end
+
+    terminal_kernel = if ir.terminal === nothing
+        nothing
+    else
+        kterm = _compile_agent_scalar_tape(ir.terminal, vidx, pidx)
+        max_regs = max(max_regs, kterm.n_regs)
+        kterm
+    end
+
+    agg_kernels = Pair{Symbol,TapeKernel}[]
+    for (oname, agg_se) in ir.aggregates
+        ka = _compile_agent_scalar_tape(agg_se, vidx, pidx)
+        max_regs = max(max_regs, ka.n_regs)
+        push!(agg_kernels, oname => ka)
+    end
+
+    return _CompiledAgentBlockKernels(
+        pnames, pidx, derived_kernels, discount_kernel,
+        vnames, vidx, flow_kernel, trans_kernels,
+        zero_trans_kernel, ctrl_or_state_trans_kernel,
+        terminal_kernel, agg_kernels, max_regs,
+    )
+end
+
+function _get_compiled_agent_kernels(b::AgentBlock, params::AbstractDict)::_CompiledAgentBlockKernels
+    pnames = _agent_collect_pnames(b.ir, params)
+    cache = b.kernel_cache
+    c = @atomic :acquire cache.payload
+    if c !== nothing
+        ck = c::_CompiledAgentBlockKernels
+        ck.pnames == pnames && return ck
+    end
+    return lock(cache.lock) do
+        c2 = @atomic :monotonic cache.payload
+        if c2 !== nothing
+            ck2 = c2::_CompiledAgentBlockKernels
+            ck2.pnames == pnames && return ck2
+        end
+        built = _build_compiled_agent_kernels(b.ir, pnames)
+        @atomic :release cache.payload = built
+        return built
+    end
+end
+
+function _agent_eval_params(
+    ir::AgentBlockIR,
+    ck::_CompiledAgentBlockKernels,
+    params::AbstractDict,
+    regs::Vector{Float64},
+)::Vector{Float64}
+    pnames = ck.pnames
+    np = length(pnames)
+    θ = zeros(Float64, np)
+    pidx = ck.pidx
+    for p in ir.parameters
+        if p.derived_expr === nothing && !isnan(p.value)
+            θ[pidx[p.name]] = p.value
+        end
+    end
+    for (k, v) in params
+        θ[pidx[Symbol(k)]] = Float64(v)
+    end
+    for (dst_idx, kd) in ck.derived_kernels
+        θ[dst_idx] = _eval_agent_tape(kd, _EMPTY_FLOAT64_VEC, θ, regs)
+    end
+    return θ
+end
+
+function _agent_eval_discount(
+    ir::AgentBlockIR,
+    ck::_CompiledAgentBlockKernels,
+    θ::Vector{Float64},
+    regs::Vector{Float64},
+)::Float64
+    ck.discount_kernel === nothing && return ir.clock === :continuous ? 0.05 : 0.96
+    return _eval_agent_tape(ck.discount_kernel::TapeKernel, _EMPTY_FLOAT64_VEC, θ, regs)
+end
+
+function _agent_require_flow_kernel(ir::AgentBlockIR, ck::_CompiledAgentBlockKernels)::TapeKernel
+    ck.flow_kernel === nothing && throw(SpecificationError(
+        "AgentBlock `:$(ir.name)`: missing `@objective flow=...`."; context="AgentBlock"))
+    return ck.flow_kernel::TapeKernel
+end
+
+function _agent_param_vector(ir::AgentBlockIR, params::AbstractDict)
+    pnames = _agent_collect_pnames(ir, params)
+    pidx = Dict{Symbol,Int}(pnames[i] => i for i in eachindex(pnames))
+    pdict = Dict{Symbol,Float64}()
+    for p in ir.parameters
         if p.derived_expr === nothing && !isnan(p.value)
             pdict[p.name] = p.value
         end
     end
     for (k, v) in params
-        sk = Symbol(k)
-        if !(sk in seen)
-            push!(pnames, sk)
-            push!(seen, sk)
-        end
-        pdict[sk] = Float64(v)
+        pdict[Symbol(k)] = Float64(v)
     end
-    # Evaluate derived parameters in declaration order if present
-    pidx = Dict{Symbol,Int}(pnames[i] => i for i in eachindex(pnames))
     θ = Float64[get(pdict, p, 0.0) for p in pnames]
     for p in ir.parameters
         if p.derived_expr !== nothing
             k = _compile_agent_scalar_tape(p.derived_expr, Dict{Symbol,Int}(), pidx)
-            θ[pidx[p.name]] = _eval_agent_tape(k, Float64[], θ)
+            θ[pidx[p.name]] = _eval_agent_tape(k, _EMPTY_FLOAT64_VEC, θ)
             pdict[p.name] = θ[pidx[p.name]]
         end
     end
@@ -291,6 +472,7 @@ function _agent_solve_1d_bellman_step!(
     idx_e::Int,
     idx_c::Int,
     c_in_trans::Bool,
+    regs::Vector{Float64}=Vector{Float64}(undef, max(1, k_flow.n_regs, k_trans.n_regs)),
 )
     n_a, n_e = size(V_next)
     EV = V_next * Pi'   # n_a × n_e
@@ -310,9 +492,9 @@ function _agent_solve_1d_bellman_step!(
             if c_in_trans && idx_c > 0
                 # Probe affine slope of transition w.r.t. control c
                 vbuf[idx_c] = 0.0
-                t0 = _eval_agent_tape(k_trans, vbuf, θ)
+                t0 = _eval_agent_tape(k_trans, vbuf, θ, regs)
                 vbuf[idx_c] = 1.0
-                t1 = _eval_agent_tape(k_trans, vbuf, θ)
+                t1 = _eval_agent_tape(k_trans, vbuf, θ, regs)
                 slope = t1 - t0
                 if abs(slope) > 1e-12
                     for k in 1:n_a
@@ -320,7 +502,7 @@ function _agent_solve_1d_bellman_step!(
                         c_val = (ap - t0) / slope
                         c_val > 1e-10 || continue
                         vbuf[idx_c] = c_val
-                        u_val = _eval_agent_tape(k_flow, vbuf, θ)
+                        u_val = _eval_agent_tape(k_flow, vbuf, θ, regs)
                         isfinite(u_val) || continue
                         cand = u_val + beta * EV[k, j]
                         if cand > best_val
@@ -350,13 +532,13 @@ function _agent_solve_1d_bellman_step!(
                             f1 = -Inf
                             if c1 > 1e-10
                                 vbuf[idx_c] = c1
-                                u1 = _eval_agent_tape(k_flow, vbuf, θ)
+                                u1 = _eval_agent_tape(k_flow, vbuf, θ, regs)
                                 isfinite(u1) && (f1 = u1 + beta * _interp_1d_col(a_grid, EV, j, x1))
                             end
                             f2 = -Inf
                             if c2 > 1e-10
                                 vbuf[idx_c] = c2
-                                u2 = _eval_agent_tape(k_flow, vbuf, θ)
+                                u2 = _eval_agent_tape(k_flow, vbuf, θ, regs)
                                 isfinite(u2) && (f2 = u2 + beta * _interp_1d_col(a_grid, EV, j, x2))
                             end
                             for _ in 1:14
@@ -368,7 +550,7 @@ function _agent_solve_1d_bellman_step!(
                                     f2 = -Inf
                                     if c2 > 1e-10
                                         vbuf[idx_c] = c2
-                                        u2 = _eval_agent_tape(k_flow, vbuf, θ)
+                                        u2 = _eval_agent_tape(k_flow, vbuf, θ, regs)
                                         isfinite(u2) && (f2 = u2 + beta * _interp_1d_col(a_grid, EV, j, x2))
                                     end
                                 else
@@ -379,7 +561,7 @@ function _agent_solve_1d_bellman_step!(
                                     f1 = -Inf
                                     if c1 > 1e-10
                                         vbuf[idx_c] = c1
-                                        u1 = _eval_agent_tape(k_flow, vbuf, θ)
+                                        u1 = _eval_agent_tape(k_flow, vbuf, θ, regs)
                                         isfinite(u1) && (f1 = u1 + beta * _interp_1d_col(a_grid, EV, j, x1))
                                     end
                                 end
@@ -399,7 +581,7 @@ function _agent_solve_1d_bellman_step!(
                     if idx_c > 0
                         vbuf[idx_c] = ap
                     end
-                    u_val = _eval_agent_tape(k_flow, vbuf, θ)
+                    u_val = _eval_agent_tape(k_flow, vbuf, θ, regs)
                     isfinite(u_val) || continue
                     cand = u_val + beta * EV[k, j]
                     if cand > best_val
@@ -427,25 +609,23 @@ function _agent_solve_1d_bellman_step!(
 end
 
 function _agent_eval_aggregates_1d(
-    ir::AgentBlockIR,
+    agg_kernels::Vector{Pair{Symbol,TapeKernel}},
     a_grid::Vector{Float64},
     e_vals::Vector{Float64},
     a_pol::Matrix{Float64},
     c_pol::Matrix{Float64},
     D::AbstractVector{Float64},
     v_template::Vector{Float64},
-    vidx::Dict{Symbol,Int},
-    pidx::Dict{Symbol,Int},
     θ::Vector{Float64},
     idx_a::Int,
     idx_e::Int,
     idx_c::Int,
+    regs::Vector{Float64},
 )
     n_a, n_e = size(a_pol)
     out = Dict{Symbol,Float64}()
     vbuf = copy(v_template)
-    for (oname, agg_se) in ir.aggregates
-        k_agg = _compile_agent_scalar_tape(agg_se, vidx, pidx)
+    for (oname, k_agg) in agg_kernels
         acc = 0.0
         @inbounds for j in 1:n_e
             if idx_e > 0
@@ -459,7 +639,7 @@ function _agent_eval_aggregates_1d(
                 if idx_c > 0
                     vbuf[idx_c] = c_pol[i, j]
                 end
-                acc += w * _eval_agent_tape(k_agg, vbuf, θ)
+                acc += w * _eval_agent_tape(k_agg, vbuf, θ, regs)
             end
         end
         out[oname] = acc
@@ -482,14 +662,15 @@ function _agent_solve_discrete_1d_ss(b::AgentBlock, inputs::AbstractDict, params
     Pi = _eval_proc_transition(raw_proc, inputs, inc.transition)
     n_a, n_e = length(a_grid), length(e_vals)
 
-    _, pidx, θ, _ = _agent_param_vector(ir, params)
-    vnames, vidx = _agent_symbol_table(ir)
-    beta = _agent_get_discount(ir, pidx, θ)
-    ir.flow === nothing && throw(SpecificationError(
-        "AgentBlock `:$(ir.name)`: missing `@objective flow=...`."; context="AgentBlock"))
-    k_flow = _compile_agent_scalar_tape(ir.flow, vidx, pidx)
-    trans_se = isempty(ir.transitions) ? sym_ident(isempty(ir.controls) ? st.name : ir.controls[1]) : ir.transitions[1].second
-    k_trans = _compile_agent_scalar_tape(trans_se, vidx, pidx)
+    ck = _get_compiled_agent_kernels(b, params)
+    regs = Vector{Float64}(undef, max(1, ck.max_regs))
+    pidx = ck.pidx
+    vnames = ck.vnames
+    vidx = ck.vidx
+    θ = _agent_eval_params(ir, ck, params, regs)
+    beta = _agent_eval_discount(ir, ck, θ, regs)
+    k_flow = _agent_require_flow_kernel(ir, ck)
+    k_trans = !isempty(ck.trans_kernels) ? ck.trans_kernels[1].second : ck.ctrl_or_state_trans_kernel::TapeKernel
 
     v_template = zeros(Float64, length(vnames))
     for inp in ir.inputs
@@ -508,9 +689,9 @@ function _agent_solve_discrete_1d_ss(b::AgentBlock, inputs::AbstractDict, params
         v_probe[idx_a] = a_grid[cld(n_a, 2)]
         idx_e > 0 && (v_probe[idx_e] = e_vals[1])
         v_probe[idx_c] = 0.0
-        t0 = _eval_agent_tape(k_trans, v_probe, θ)
+        t0 = _eval_agent_tape(k_trans, v_probe, θ, regs)
         v_probe[idx_c] = 1.0
-        t1 = _eval_agent_tape(k_trans, v_probe, θ)
+        t1 = _eval_agent_tape(k_trans, v_probe, θ, regs)
         # If trans(c=1) - trans(c=0) ≈ -1 (standard budget), invert c; if trans(c) == c (direct next-state choice), use direct grid search
         c_in_trans = abs(t1 - t0) > 1e-12 && !(abs(t0) < 1e-12 && abs(t1 - 1.0) < 1e-12)
     end
@@ -525,7 +706,7 @@ function _agent_solve_discrete_1d_ss(b::AgentBlock, inputs::AbstractDict, params
     for iter in 1:max_iter
         _agent_solve_1d_bellman_step!(V_new, pol_idx, c_pol, a_pol, V,
                                       a_grid, e_vals, Pi, beta, k_flow, k_trans,
-                                      v_template, θ, idx_a, idx_e, idx_c, c_in_trans)
+                                      v_template, θ, idx_a, idx_e, idx_c, c_in_trans, regs)
         diff = maximum(abs, V_new .- V)
         copyto!(V, V_new)
         diff < tol && break
@@ -541,7 +722,7 @@ function _agent_solve_discrete_1d_ss(b::AgentBlock, inputs::AbstractDict, params
                 for i in 1:n_a
                     vbuf[idx_a] = a_grid[i]
                     idx_c > 0 && (vbuf[idx_c] = c_pol[i, j])
-                    u_pol[i, j] = _eval_agent_tape(k_flow, vbuf, θ)
+                    u_pol[i, j] = _eval_agent_tape(k_flow, vbuf, θ, regs)
                     ap = a_pol[i, j]
                     if ap <= a_grid[1]
                         h_lo[i, j] = 1; h_hi[i, j] = 1; h_w[i, j] = 0.0
@@ -570,12 +751,13 @@ function _agent_solve_discrete_1d_ss(b::AgentBlock, inputs::AbstractDict, params
 
     Lambda = _agent_young_matrix_1d(a_pol, a_grid, Pi)
     D, _ = _stationary_dist_young(Lambda; max_iter=10_000, tol=1e-12)
-    aggs = _agent_eval_aggregates_1d(ir, a_grid, e_vals, a_pol, c_pol, D,
-                                     v_template, vidx, pidx, θ, idx_a, idx_e, idx_c)
+    aggs = _agent_eval_aggregates_1d(ck.agg_kernels, a_grid, e_vals, a_pol, c_pol, D,
+                                     v_template, θ, idx_a, idx_e, idx_c, regs)
     return (outputs=aggs, V=V, c_pol=c_pol, a_pol=a_pol, dist=D,
             a_grid=a_grid, inc=inc, c_in_trans=c_in_trans,
             vnames=vnames, vidx=vidx, pidx=pidx, θ=θ, beta=beta,
-            k_flow=k_flow, k_trans=k_trans, idx_a=idx_a, idx_e=idx_e, idx_c=idx_c)
+            k_flow=k_flow, k_trans=k_trans, agg_kernels=ck.agg_kernels,
+            max_regs=ck.max_regs, idx_a=idx_a, idx_e=idx_e, idx_c=idx_c)
 end
 
 function _agent_solve_discrete_2d_ss(b::AgentBlock, inputs::AbstractDict, params::AbstractDict;
@@ -593,14 +775,17 @@ function _agent_solve_discrete_2d_ss(b::AgentBlock, inputs::AbstractDict, params
     Pi = inc.transition
     n_e = length(e_vals)
 
-    _, pidx, θ, _ = _agent_param_vector(ir, params)
-    vnames, vidx = _agent_symbol_table(ir)
-    beta = _agent_get_discount(ir, pidx, θ)
-    k_flow = _compile_agent_scalar_tape(ir.flow, vidx, pidx)
-    tmap = Dict{Symbol,SymExpr}(ir.transitions...)
-    k_t1 = _compile_agent_scalar_tape(get(tmap, st1.name, ir.transitions[1].second), vidx, pidx)
-    k_t2 = length(ir.transitions) >= 2 ?
-           _compile_agent_scalar_tape(get(tmap, st2.name, ir.transitions[2].second), vidx, pidx) : k_t1
+    ck = _get_compiled_agent_kernels(b, params)
+    regs = Vector{Float64}(undef, max(1, ck.max_regs))
+    pidx = ck.pidx
+    vnames = ck.vnames
+    vidx = ck.vidx
+    θ = _agent_eval_params(ir, ck, params, regs)
+    beta = _agent_eval_discount(ir, ck, θ, regs)
+    k_flow = _agent_require_flow_kernel(ir, ck)
+    tmap = Dict{Symbol,TapeKernel}(ck.trans_kernels...)
+    k_t1 = get(tmap, st1.name, ck.trans_kernels[1].second)
+    k_t2 = length(ck.trans_kernels) >= 2 ? get(tmap, st2.name, ck.trans_kernels[2].second) : k_t1
 
     v_template = zeros(Float64, length(vnames))
     for inp in ir.inputs
@@ -645,25 +830,25 @@ function _agent_solve_discrete_2d_ss(b::AgentBlock, inputs::AbstractDict, params
                     d_val = 0.0
                     if idx_d > 0
                         vbuf[idx_d] = 0.0
-                        q0 = _eval_agent_tape(k_t2, vbuf, θ)
+                        q0 = _eval_agent_tape(k_t2, vbuf, θ, regs)
                         vbuf[idx_d] = 1.0
-                        q1 = _eval_agent_tape(k_t2, vbuf, θ)
+                        q1 = _eval_agent_tape(k_t2, vbuf, θ, regs)
                         sl2 = q1 - q0
                         d_val = abs(sl2) > 1e-12 ? (g2[k2] - q0) / sl2 : 0.0
                         vbuf[idx_d] = d_val
                     end
                     if idx_c > 0
                         vbuf[idx_c] = 0.0
-                        t0 = _eval_agent_tape(k_t1, vbuf, θ)
+                        t0 = _eval_agent_tape(k_t1, vbuf, θ, regs)
                         vbuf[idx_c] = 1.0
-                        t1 = _eval_agent_tape(k_t1, vbuf, θ)
+                        t1 = _eval_agent_tape(k_t1, vbuf, θ, regs)
                         sl1 = t1 - t0
                         abs(sl1) > 1e-12 || continue
                         for k1 in 1:n1
                             c_val = (g1[k1] - t0) / sl1
                             c_val > 1e-10 || continue
                             vbuf[idx_c] = c_val
-                            u_val = _eval_agent_tape(k_flow, vbuf, θ)
+                            u_val = _eval_agent_tape(k_flow, vbuf, θ, regs)
                             isfinite(u_val) || continue
                             cand = u_val + beta * EV[k1, k2, j]
                             if cand > best_val
@@ -695,7 +880,7 @@ function _agent_solve_discrete_2d_ss(b::AgentBlock, inputs::AbstractDict, params
                     vbuf[idx_1] = g1[i1]; vbuf[idx_2] = g2[i2]
                     idx_c > 0 && (vbuf[idx_c] = c_pol[i1, i2, j])
                     idx_d > 0 && (vbuf[idx_d] = d_pol[i1, i2, j])
-                    u_pol[i1, i2, j] = _eval_agent_tape(k_flow, vbuf, θ)
+                    u_pol[i1, i2, j] = _eval_agent_tape(k_flow, vbuf, θ, regs)
                 end
             end
             for _ in 1:howard_steps
@@ -731,8 +916,7 @@ function _agent_solve_discrete_2d_ss(b::AgentBlock, inputs::AbstractDict, params
     D, _ = _stationary_dist_young(Lambda; max_iter=10_000, tol=1e-12)
 
     out = Dict{Symbol,Float64}()
-    for (oname, agg_se) in ir.aggregates
-        k_agg = _compile_agent_scalar_tape(agg_se, vidx, pidx)
+    for (oname, k_agg) in ck.agg_kernels
         acc = 0.0
         @inbounds for j in 1:n_e
             idx_e > 0 && (vbuf[idx_e] = e_vals[j])
@@ -743,7 +927,7 @@ function _agent_solve_discrete_2d_ss(b::AgentBlock, inputs::AbstractDict, params
                 vbuf[idx_2] = s2_pol[i1, i2, j]
                 idx_c > 0 && (vbuf[idx_c] = c_pol[i1, i2, j])
                 idx_d > 0 && (vbuf[idx_d] = d_pol[i1, i2, j])
-                acc += w * _eval_agent_tape(k_agg, vbuf, θ)
+                acc += w * _eval_agent_tape(k_agg, vbuf, θ, regs)
             end
         end
         out[oname] = acc
@@ -800,12 +984,15 @@ function _agent_solve_ct_hjb_ss(b::AgentBlock, inputs::AbstractDict, params::Abs
     end
     nz = length(z_vals)
 
-    _, pidx, θ, _ = _agent_param_vector(ir, params)
-    vnames, vidx = _agent_symbol_table(ir)
-    rho = _agent_get_discount(ir, pidx, θ)
-    k_flow = _compile_agent_scalar_tape(ir.flow, vidx, pidx)
-    drift_se = isempty(ir.transitions) ? sym_const(0.0) : ir.transitions[1].second
-    k_drift = _compile_agent_scalar_tape(drift_se, vidx, pidx)
+    ck = _get_compiled_agent_kernels(b, params)
+    regs = Vector{Float64}(undef, max(1, ck.max_regs))
+    pidx = ck.pidx
+    vnames = ck.vnames
+    vidx = ck.vidx
+    θ = _agent_eval_params(ir, ck, params, regs)
+    rho = _agent_eval_discount(ir, ck, θ, regs)
+    k_flow = _agent_require_flow_kernel(ir, ck)
+    k_drift = !isempty(ck.trans_kernels) ? ck.trans_kernels[1].second : ck.zero_trans_kernel
 
     v_template = zeros(Float64, length(vnames))
     for inp in ir.inputs
@@ -823,7 +1010,7 @@ function _agent_solve_ct_hjb_ss(b::AgentBlock, inputs::AbstractDict, params::Abs
         for i in 1:I
             vbuf[idx_a] = a_grid[i]
             idx_c > 0 && (vbuf[idx_c] = 0.0)
-            y_flow[i, j] = _eval_agent_tape(k_drift, vbuf, θ)
+            y_flow[i, j] = _eval_agent_tape(k_drift, vbuf, θ, regs)
         end
     end
 
@@ -857,7 +1044,7 @@ function _agent_solve_ct_hjb_ss(b::AgentBlock, inputs::AbstractDict, params::Abs
         for i in 1:I
             vbuf[idx_a] = a_grid[i]
             idx_c > 0 && (vbuf[idx_c] = max(y_flow[i, j], 1e-4))
-            v[i, j] = _eval_agent_tape(k_flow, vbuf, θ) / max(rho, 1e-4)
+            v[i, j] = _eval_agent_tape(k_flow, vbuf, θ, regs) / max(rho, 1e-4)
         end
     end
 
@@ -901,7 +1088,7 @@ function _agent_solve_ct_hjb_ss(b::AgentBlock, inputs::AbstractDict, params::Abs
 
                 vbuf[idx_c] = c_star
                 idx_flat = (j - 1) * I + i
-                u_vec[idx_flat] = _eval_agent_tape(k_flow, vbuf, θ)
+                u_vec[idx_flat] = _eval_agent_tape(k_flow, vbuf, θ, regs)
 
                 # Upwind tridiagonal entries
                 x_m = -min(sb, 0.0) / da
@@ -940,8 +1127,7 @@ function _agent_solve_ct_hjb_ss(b::AgentBlock, inputs::AbstractDict, params::Abs
     g = reshape(g_vec, I, nz)
 
     out = Dict{Symbol,Float64}()
-    for (oname, agg_se) in ir.aggregates
-        k_agg = _compile_agent_scalar_tape(agg_se, vidx, pidx)
+    for (oname, k_agg) in ck.agg_kernels
         acc = 0.0
         for j in 1:nz
             idx_e > 0 && (vbuf[idx_e] = z_vals[j])
@@ -950,7 +1136,7 @@ function _agent_solve_ct_hjb_ss(b::AgentBlock, inputs::AbstractDict, params::Abs
                 w == 0.0 && continue
                 vbuf[idx_a] = a_grid[i]
                 idx_c > 0 && (vbuf[idx_c] = c_pol[i, j])
-                acc += w * _eval_agent_tape(k_agg, vbuf, θ)
+                acc += w * _eval_agent_tape(k_agg, vbuf, θ, regs)
             end
         end
         out[oname] = acc
@@ -984,13 +1170,16 @@ function _agent_solve_finite_olg_ss(b::AgentBlock, inputs::AbstractDict, params:
     earn_raw = get(demo, :earnings, nothing)
     earnings = earn_raw isa AbstractVector ? Float64.(earn_raw) : _lifecycle_earnings(J, retire_age)
 
-    _, pidx, θ, _ = _agent_param_vector(ir, params)
-    vnames, vidx = _agent_symbol_table(ir)
-    beta = _agent_get_discount(ir, pidx, θ)
-    k_flow = _compile_agent_scalar_tape(ir.flow, vidx, pidx)
-    trans_se = isempty(ir.transitions) ? sym_const(0.0) : ir.transitions[1].second
-    k_trans = _compile_agent_scalar_tape(trans_se, vidx, pidx)
-    k_term = ir.terminal === nothing ? nothing : _compile_agent_scalar_tape(ir.terminal, vidx, pidx)
+    ck = _get_compiled_agent_kernels(b, params)
+    regs = Vector{Float64}(undef, max(1, ck.max_regs))
+    pidx = ck.pidx
+    vnames = ck.vnames
+    vidx = ck.vidx
+    θ = _agent_eval_params(ir, ck, params, regs)
+    beta = _agent_eval_discount(ir, ck, θ, regs)
+    k_flow = _agent_require_flow_kernel(ir, ck)
+    k_trans = !isempty(ck.trans_kernels) ? ck.trans_kernels[1].second : ck.zero_trans_kernel
+    k_term = ck.terminal_kernel
 
     v_template = zeros(Float64, length(vnames))
     for inp in ir.inputs
@@ -1017,7 +1206,7 @@ function _agent_solve_finite_olg_ss(b::AgentBlock, inputs::AbstractDict, params:
             idx_e > 0 && (vbuf[idx_e] = e_vals[j])
             for i in 1:n_a
                 vbuf[idx_a] = a_grid[i]
-                V_next[i, j] = _eval_agent_tape(k_term, vbuf, θ)
+                V_next[i, j] = _eval_agent_tape(k_term, vbuf, θ, regs)
             end
         end
     end
@@ -1036,7 +1225,7 @@ function _agent_solve_finite_olg_ss(b::AgentBlock, inputs::AbstractDict, params:
         a_cur = zeros(Float64, n_a, n_e)
         _agent_solve_1d_bellman_step!(V_cur, pol_idx, c_cur, a_cur, V_next,
                                       a_grid, e_vals, Pi, beta_eff, k_flow, k_trans,
-                                      v_age, θ, idx_a, idx_e, idx_c, true)
+                                      v_age, θ, idx_a, idx_e, idx_c, true, regs)
         V_age[:, :, age_j] .= V_cur
         c_age[:, :, age_j] .= c_cur
         a_age[:, :, age_j] .= a_cur
@@ -1062,8 +1251,7 @@ function _agent_solve_finite_olg_ss(b::AgentBlock, inputs::AbstractDict, params:
     end
 
     out = Dict{Symbol,Float64}()
-    for (oname, agg_se) in ir.aggregates
-        k_agg = _compile_agent_scalar_tape(agg_se, vidx, pidx)
+    for (oname, k_agg) in ck.agg_kernels
         acc = 0.0
         vbuf = copy(v_template)
         for age_j in 1:J
@@ -1080,7 +1268,7 @@ function _agent_solve_finite_olg_ss(b::AgentBlock, inputs::AbstractDict, params:
                     w == 0.0 && continue
                     vbuf[idx_a] = a_age[ia, je, age_j]
                     idx_c > 0 && (vbuf[idx_c] = c_age[ia, je, age_j])
-                    acc += w * _eval_agent_tape(k_agg, vbuf, θ)
+                    acc += w * _eval_agent_tape(k_agg, vbuf, θ, regs)
                 end
             end
         end
@@ -1110,12 +1298,15 @@ function _agent_solve_dcegm_ss(b::AgentBlock, inputs::AbstractDict, params::Abst
     absorbing_mask = Bool[o in st_d.absorbing for o in opts]
     sigma_taste = st_d.taste_scale
 
-    _, pidx, θ, _ = _agent_param_vector(ir, params)
-    vnames, vidx = _agent_symbol_table(ir)
-    beta = _agent_get_discount(ir, pidx, θ)
-    k_flow = _compile_agent_scalar_tape(ir.flow, vidx, pidx)
-    trans_se = isempty(ir.transitions) ? sym_const(0.0) : ir.transitions[1].second
-    k_trans = _compile_agent_scalar_tape(trans_se, vidx, pidx)
+    ck = _get_compiled_agent_kernels(b, params)
+    regs = Vector{Float64}(undef, max(1, ck.max_regs))
+    pidx = ck.pidx
+    vnames = ck.vnames
+    vidx = ck.vidx
+    θ = _agent_eval_params(ir, ck, params, regs)
+    beta = _agent_eval_discount(ir, ck, θ, regs)
+    k_flow = _agent_require_flow_kernel(ir, ck)
+    k_trans = !isempty(ck.trans_kernels) ? ck.trans_kernels[1].second : ck.zero_trans_kernel
 
     v_template = zeros(Float64, length(vnames))
     for inp in ir.inputs
@@ -1173,7 +1364,7 @@ function _agent_solve_dcegm_ss(b::AgentBlock, inputs::AbstractDict, params::Abst
             ac = zeros(Float64, n_a, n_e)
             _agent_solve_1d_bellman_step!(Vc, pol_idx, cc, ac, V_next_all[:, :, d_idx],
                                           a_grid, e_vals, Pi, beta, k_flow, k_trans,
-                                          v_d, θ, idx_a, idx_e, idx_c, true)
+                                          v_d, θ, idx_a, idx_e, idx_c, true, regs)
             V_choice[:, :, d_idx] .= Vc
             c_choice[:, :, d_idx] .= cc
             a_choice[:, :, d_idx] .= ac
@@ -1283,8 +1474,7 @@ function _agent_solve_dcegm_ss(b::AgentBlock, inputs::AbstractDict, params::Abst
             end
         end
         out = Dict{Symbol,Float64}()
-        for (oname, agg_se) in ir.aggregates
-            k_agg = _compile_agent_scalar_tape(agg_se, vidx, pidx)
+        for (oname, k_agg) in ck.agg_kernels
             acc = 0.0
             vbuf = copy(v_template)
             w_age = 1.0 / J
@@ -1299,7 +1489,7 @@ function _agent_solve_dcegm_ss(b::AgentBlock, inputs::AbstractDict, params::Abst
                     for k in 1:n_d; vbuf[opt_vidxs[k]] = k == dc ? 1.0 : 0.0; end
                     vbuf[idx_a] = a_all[age_j][i, j, dc]
                     idx_c > 0 && (vbuf[idx_c] = c_all[age_j][i, j, dc])
-                    acc += mass * prob * _eval_agent_tape(k_agg, vbuf, θ)
+                    acc += mass * prob * _eval_agent_tape(k_agg, vbuf, θ, regs)
                 end
             end
             out[oname] = acc
@@ -1408,8 +1598,7 @@ function _agent_solve_dcegm_ss(b::AgentBlock, inputs::AbstractDict, params::Abst
         end
         cset = Int[dc for dc in 1:n_d if prior_p[dc] > 0.0]
         out = Dict{Symbol,Float64}()
-        for (oname, agg_se) in ir.aggregates
-            k_agg = _compile_agent_scalar_tape(agg_se, vidx, pidx)
+        for (oname, k_agg) in ck.agg_kernels
             acc = 0.0
             vbuf = copy(v_template)
             for d_cur in 1:n_d, j in 1:n_e, i in 1:n_a
@@ -1423,7 +1612,7 @@ function _agent_solve_dcegm_ss(b::AgentBlock, inputs::AbstractDict, params::Abst
                     for k in 1:n_d; vbuf[opt_vidxs[k]] = k == dc ? 1.0 : 0.0; end
                     vbuf[idx_a] = a_ch[i, j, dc]
                     idx_c > 0 && (vbuf[idx_c] = c_ch[i, j, dc])
-                    acc += mass * prob * _eval_agent_tape(k_agg, vbuf, θ)
+                    acc += mass * prob * _eval_agent_tape(k_agg, vbuf, θ, regs)
                 end
             end
             out[oname] = acc
@@ -1490,6 +1679,7 @@ function block_transition(b::AgentBlock, input_paths::AbstractDict, ss,
         pol_idx = ones(Int, n_a, n_e)
         v_t = zeros(Float64, length(full_ss.vnames))
         inp_t = Dict{Symbol,Float64}()
+        regs_tr = Vector{Float64}(undef, max(1, full_ss.max_regs))
         for t in T:-1:1
             for inp in ir.inputs
                 val = haskey(input_paths, inp) ? Float64(input_paths[inp][t]) : in_ss[inp]
@@ -1504,7 +1694,7 @@ function block_transition(b::AgentBlock, input_paths::AbstractDict, ss,
                                           full_ss.a_grid, full_ss.inc.states, Pi_t,
                                           full_ss.beta, full_ss.k_flow, full_ss.k_trans,
                                           v_t, full_ss.θ, full_ss.idx_a, full_ss.idx_e, full_ss.idx_c,
-                                          full_ss.c_in_trans)
+                                          full_ss.c_in_trans, regs_tr)
             c_store[t] = c_now
             a_store[t] = a_now
             V_next = copy(V_cur)
@@ -1515,10 +1705,9 @@ function block_transition(b::AgentBlock, input_paths::AbstractDict, ss,
             for inp in ir.inputs
                 v_t[full_ss.vidx[inp]] = haskey(input_paths, inp) ? Float64(input_paths[inp][t]) : in_ss[inp]
             end
-            aggs_t = _agent_eval_aggregates_1d(ir, full_ss.a_grid, full_ss.inc.states,
-                                               a_store[t], c_store[t], D, v_t,
-                                               full_ss.vidx, full_ss.pidx, full_ss.θ,
-                                               full_ss.idx_a, full_ss.idx_e, full_ss.idx_c)
+            aggs_t = _agent_eval_aggregates_1d(full_ss.agg_kernels, full_ss.a_grid, full_ss.inc.states,
+                                               a_store[t], c_store[t], D, v_t, full_ss.θ,
+                                               full_ss.idx_a, full_ss.idx_e, full_ss.idx_c, regs_tr)
             for o in ir.outputs
                 out[o][t] = aggs_t[o]
             end

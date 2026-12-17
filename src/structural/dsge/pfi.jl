@@ -129,7 +129,7 @@ function _pfi_integrated_residual!(R_out::Vector{T},
                 if !has_lead[i]
                     static_done && continue
                     try
-                        R_out[i] = spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                        R_out[i] = _eval_spec_residual(spec, i, y_t, y_lag, y_lead_q, ε_zero, θ)
                     catch e
                         (e isa DomainError || e isa InexactError) || rethrow(e)
                         R_out[i] = T(1e10)
@@ -137,7 +137,7 @@ function _pfi_integrated_residual!(R_out::Vector{T},
                     end
                 else
                     try
-                        R_out[i] += wq * spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                        R_out[i] += wq * _eval_spec_residual(spec, i, y_t, y_lag, y_lead_q, ε_zero, θ)
                     catch e
                         (e isa DomainError || e isa InexactError) || rethrow(e)
                         R_out[i] += wq * T(1e10)

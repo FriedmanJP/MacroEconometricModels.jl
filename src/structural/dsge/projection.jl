@@ -760,7 +760,7 @@ end
         ok = true
         @inbounds for i in 1:spec.n_endog
             try
-                F[i] = spec.residual_fns[i](y_t, y_lag, y_lead, ε, θ)
+                F[i] = _eval_spec_residual(spec, i, y_t, y_lag, y_lead, ε, θ)
             catch e
                 if e isa DomainError || e isa InexactError
                     F[i] = T(1e10)
@@ -1259,14 +1259,14 @@ function _collocation_residual(coeffs_vec::AbstractVector{T},
                                 if !has_lead[i]
                                     static_done && continue
                                     try
-                                        R_j[i] = spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                                        R_j[i] = _eval_spec_residual(spec, i, y_t, y_lag, y_lead_q, ε_zero, θ)
                                     catch e
                                         (e isa DomainError || e isa InexactError) || rethrow(e)
                                         R_j[i] = T(1e10)
                                     end
                                 else
                                     try
-                                        R_j[i] += wq * spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                                        R_j[i] += wq * _eval_spec_residual(spec, i, y_t, y_lag, y_lead_q, ε_zero, θ)
                                     catch e
                                         (e isa DomainError || e isa InexactError) || rethrow(e)
                                         R_j[i] += wq * T(1e10)
@@ -2412,14 +2412,14 @@ function _euler_residuals_at(spec::_CompiledSpec{T}, coeffs::Matrix{T},
                 if !has_lead[i]
                     static_done && continue
                     try
-                        R_acc[i] = spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                        R_acc[i] = _eval_spec_residual(spec, i, y_t, y_lag, y_lead_q, ε_zero, θ)
                     catch e
                         (e isa DomainError || e isa InexactError) || rethrow(e)
                         R_acc[i] = T(1e10)
                     end
                 else
                     try
-                        R_acc[i] += wq * spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                        R_acc[i] += wq * _eval_spec_residual(spec, i, y_t, y_lag, y_lead_q, ε_zero, θ)
                     catch e
                         (e isa DomainError || e isa InexactError) || rethrow(e)
                         R_acc[i] += wq * T(1e10)

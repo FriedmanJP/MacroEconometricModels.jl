@@ -271,9 +271,6 @@ function _derive_alternative_regime(spec::_CompiledSpec{T}, constraint::OccBinCo
                                           timing=_TimingInfo(),
                                           regimes=old_eq.regimes)
 
-    new_residual_fns = copy(spec.residual_fns)
-    new_residual_fns[eq_idx] = bind_fn
-
     # #223 ([T124]): forward_indices are lead VARIABLE indices — recompute the
     # set over the new equation list (the replaced equation may hold the only
     # occurrence of some lead variable; the static bound itself has no leads).
@@ -284,7 +281,7 @@ function _derive_alternative_regime(spec::_CompiledSpec{T}, constraint::OccBinCo
     new_forward_indices = sort!(collect(new_fwd_vars))
     n_expect_new = length(new_forward_indices)
 
-    _copy_compiled_spec(spec; equations=new_equations, residual_fns=new_residual_fns,
+    _copy_compiled_spec(spec; equations=new_equations,
                      n_expect=n_expect_new, forward_indices=new_forward_indices)
 end
 
@@ -344,9 +341,7 @@ function _regime_constant(spec::_CompiledSpec{T}) where {T}
     n = spec.n_endog
 
     d = zeros(T, n)
-    for i in 1:n
-        d[i] = spec.residual_fns[i](y_ss, y_ss, y_ss, ε_zero, θ)
-    end
+    _eval_spec_residuals!(d, spec, y_ss, y_ss, y_ss, ε_zero, θ)
     return d
 end
 
@@ -869,7 +864,7 @@ function _align_alt_spec(alt_spec::_CompiledSpec{T},
     wrapped_alt_eqs = Vector{_NamedEquation}(undef, n_alt)
     for i in 1:n_alt
         eq_a = alt_spec.equations[i]
-        fn_a = alt_spec.residual_fns[i]
+        fn_a = _spec_eq_callable(alt_spec, i)
         wrapped_fn = let fn = fn_a, a2r = alt_to_ref, e2r = exog_to_ref, pv = alt_pv
             (y_t, y_lag, y_lead, eps, _theta) -> begin
                 yt_a  = [y_t[p] for p in a2r]
@@ -935,7 +930,6 @@ function _align_alt_spec(alt_spec::_CompiledSpec{T},
     end
 
     final_eqs = _NamedEquation[e::_NamedEquation for e in aligned_eqs]
-    final_fns = Function[e.residual for e in final_eqs]
     new_fwd_vars = Set{Int}()
     for eq in final_eqs
         union!(new_fwd_vars, _lead_variable_indices(eq.expr, ref_spec.endog))
@@ -943,7 +937,6 @@ function _align_alt_spec(alt_spec::_CompiledSpec{T},
     new_fwd = sort!(collect(new_fwd_vars))
     return _copy_compiled_spec(ref_spec;
         equations=final_eqs,
-        residual_fns=final_fns,
         n_expect=length(new_fwd),
         forward_indices=new_fwd,
         steady_state=copy(ref_spec.steady_state),

@@ -2073,12 +2073,17 @@ function solve(
     end
 end
 
-# Open-world Economy dispatch (zero edits to src/structural/dsl/)
-solve(econ::Economy{<:Tuple{EndogenousPricingBlock}}; kwargs...) =
-    solve(econ.blocks[1]; kwargs...)
-solve(econ::Economy{<:Tuple{EndogenousPricingBlock}}, solver::HowardVFI; kwargs...) =
-    solve(econ.blocks[1]; max_iter=solver.max_iter, tol=solver.tol,
-          howard_steps=solver.howard_steps, kwargs...)
+# Open-world Economy dispatch
+_solve_single_custom_block(blk::EndogenousPricingBlock; kwargs...) = solve(blk; kwargs...)
+function solve(econ::Economy, solver::HowardVFI; kwargs...)
+    if length(econ.blocks) == 1 && econ.blocks[1] isa EndogenousPricingBlock
+        return solve(econ.blocks[1]::EndogenousPricingBlock; max_iter=solver.max_iter, tol=solver.tol,
+                     howard_steps=solver.howard_steps, kwargs...)
+    end
+    throw(SpecificationError(
+        "solve(econ, HowardVFI()): economy `:$(econ.name)` does not contain a single `EndogenousPricingBlock`.";
+        context="solve"))
+end
 
 # Stationary ergodic distribution over (b_idx, y_idx, standing ∈ {good=1, autarky=2})
 function _sov_ergodic_dist(sol::SovereignDefaultSolution{Float64}; max_iter::Int=2000, tol::Float64=1e-10)

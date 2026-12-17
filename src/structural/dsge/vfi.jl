@@ -1413,7 +1413,7 @@ function _vfi_newton_keep_status(y_in::Vector{T}, y_lag::Vector{T}, spec::_Compi
             θ = spec.param_values
             @inbounds for (i, ieq) in enumerate(keep)
                 v = try
-                    spec.residual_fns[ieq](y_pt, y_lag, yl_pt, ε_use, θ)
+                    _eval_spec_residual(spec, ieq, y_pt, y_lag, yl_pt, ε_use, θ)
                 catch e
                     (e isa DomainError || e isa InexactError) && return false
                     rethrow(e)

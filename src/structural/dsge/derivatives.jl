@@ -61,14 +61,14 @@ generic in `eltype(v)` so it can be differentiated by (nested) ForwardDiff.
 function _stacked_residual(spec::_CompiledSpec{T}) where {T}
     n = spec.n_endog
     n_ε = spec.n_exog
-    θ = spec.param_values
-    fns = spec.residual_fns
     return function (v)
-        y_t    = v[1:n]
-        y_lag  = v[(n + 1):(2n)]
-        y_lead = v[(2n + 1):(3n)]
-        ε      = v[(3n + 1):(3n + n_ε)]
-        [fns[i](y_t, y_lag, y_lead, ε, θ) for i in 1:n]
+        y_t    = @view v[1:n]
+        y_lag  = @view v[(n + 1):(2n)]
+        y_lead = @view v[(2n + 1):(3n)]
+        ε      = @view v[(3n + 1):(3n + n_ε)]
+        F = Vector{eltype(v)}(undef, n)
+        _eval_spec_residuals!(F, spec, y_t, y_lag, y_lead, ε)
+        return F
     end
 end
 
@@ -184,29 +184,23 @@ function _per_eq_residual_evaluators(spec::_CompiledSpec{T}) where {T}
             θ_full = T[T(spec.param_values[p]) for p in ce.partition.all_params]
             Lc = spec.shock_L === nothing ? Matrix{T}(I, n_ε, n_ε) : Matrix{T}(spec.shock_L)
             is_id_L = (n_ε == 0) || (Lc == Matrix{T}(I, n_ε, n_ε))
-            np = length(θ_full)
+            slice_ks = _get_eq_slice_kernels(ce)
             evals = Vector{_TapeEqEval{T}}(undef, n)
             for i in 1:n
-                ki = compile_tape(
-                    SymExpr[residual_expr(eqs_ir[i])],
-                    ce.endog_index, ce.exog_index, ce.param_index;
-                    n_endog=n, n_exog=n_ε, n_params=np,
-                )
-                evals[i] = _TapeEqEval{T}(ki, θ_full, Lc, is_id_L, n, n_ε)
+                evals[i] = _TapeEqEval{T}(slice_ks[i], θ_full, Lc, is_id_L, n, n_ε)
             end
             return evals
         end
     end
     θ = spec.param_values
-    fns = spec.residual_fns
     return Function[
-        let f_i = fns[i], θ_loc = θ, nn = n, ne = n_ε
+        let idx = i, sp = spec, θ_loc = θ, nn = n, ne = n_ε
             function (v)
-                y_t    = v[1:nn]
-                y_lag  = v[(nn + 1):(2nn)]
-                y_lead = v[(2nn + 1):(3nn)]
-                ε      = v[(3nn + 1):(3nn + ne)]
-                return f_i(y_t, y_lag, y_lead, ε, θ_loc)
+                y_t    = @view v[1:nn]
+                y_lag  = @view v[(nn + 1):(2nn)]
+                y_lead = @view v[(2nn + 1):(3nn)]
+                ε      = @view v[(3nn + 1):(3nn + ne)]
+                return _eval_spec_residual(sp, idx, y_t, y_lag, y_lead, ε, θ_loc)
             end
         end
         for i in 1:n

@@ -262,8 +262,8 @@ end
         @test ld_lc1.C ≈ ld_lc2.C atol = 1e-12
         @test ld_lc1.C[1] ≈ 0.25 atol = 1e-12
 
-        # _copy_compiled_spec invalidates `compiled` whenever equations/residual_fns change
-        sp_mod = _M._copy_compiled_spec(spec_fast; residual_fns=copy(spec_fast.residual_fns))
+        # _copy_compiled_spec invalidates `compiled` whenever equations change
+        sp_mod = _M._copy_compiled_spec(spec_fast; equations=copy(spec_fast.equations))
         @test sp_mod.compiled === nothing
 
         # PartitionedLikelihood shock-only cache-hit parity (unit_imp = sol.impact / L_eps)

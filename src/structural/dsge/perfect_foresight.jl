@@ -970,7 +970,7 @@ function _nlopt_perfect_foresight_core(spec::_CompiledSpec{FT}, T_periods::Int,
     # Equality constraints: model equations f_i(y_t, y_{t-1}, y_{t+1}, ε_t, θ) = 0
     for t in 1:T_periods
         for i in 1:n
-            pf_eq = _build_pf_equation(spec.residual_fns[i], n, n_ε, θ)
+            pf_eq = _build_pf_equation(_spec_eq_callable(spec, i), n, n_ε, θ)
             cb = _pf_nlopt_wrap(pf_eq, t, n, n_ε, T_periods, y_init, shocks_f, y_term)
             NLopt.equality_constraint!(opt, cb, c_tol)
         end
@@ -1085,28 +1085,23 @@ function _pf_period_states(x::AbstractVector, t::Int, n::Int, Tp::Int, y_init, y
     return y_t, y_lag, y_lead
 end
 
-function _pf_eval_eqs!(F::AbstractVector, fns, y_t, y_lag, y_lead, ε_t, θ)
-    @inbounds for i in eachindex(fns)
-        F[i] = fns[i](y_t, y_lag, y_lead, ε_t, θ)
-    end
-    return F
+function _pf_eval_eqs!(F::AbstractVector, spec::_CompiledSpec, y_t, y_lag, y_lead, ε_t, θ)
+    return _eval_spec_residuals!(F, spec, y_t, y_lag, y_lead, ε_t, θ)
 end
 
 function _pf_residual_at!(F::AbstractVector, x::AbstractVector, t::Int, n::Int, Tp::Int,
-                          y_init, y_term, θ, fns, shocks::AbstractMatrix)
+                          y_init, y_term, θ, spec::_CompiledSpec, shocks::AbstractMatrix)
     y_t, y_lag, y_lead = _pf_period_states(x, t, n, Tp, y_init, y_term)
     ε_t = view(shocks, t, :)
     off = (t - 1) * n
-    @inbounds for i in 1:n
-        F[off + i] = fns[i](y_t, y_lag, y_lead, ε_t, θ)
-    end
+    _eval_spec_residuals!(view(F, (off + 1):(off + n)), spec, y_t, y_lag, y_lead, ε_t, θ)
     return nothing
 end
 
 # Backwards-compatible 9-arg helper (y_init == y_term == y_ss)
 _pf_residual_at!(F::AbstractVector, x::AbstractVector, t::Int, n::Int, Tp::Int,
-                 y_ss, θ, fns, shocks::AbstractMatrix) =
-    _pf_residual_at!(F, x, t, n, Tp, y_ss, y_ss, θ, fns, shocks)
+                 y_ss, θ, spec::_CompiledSpec, shocks::AbstractMatrix) =
+    _pf_residual_at!(F, x, t, n, Tp, y_ss, y_ss, θ, spec, shocks)
 
 """
     _pf_residual_packed!(F, x, spec, shocks, T_periods; y_init=spec.steady_state,
@@ -1136,9 +1131,8 @@ function _pf_residual_packed!(F::AbstractVector, x::AbstractVector, spec::_Compi
         return nothing
     end
     θ = spec.param_values
-    fns = spec.residual_fns
     _parallel_for(Tp; threaded=_pf_use_threads(Tp)) do t
-        _pf_residual_at!(F, x, t, n, Tp, y_init, y_term, θ, fns, shocks)
+        _pf_residual_at!(F, x, t, n, Tp, y_init, y_term, θ, spec, shocks)
     end
     return nothing
 end
@@ -1377,7 +1371,6 @@ function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
 
     n = spec.n_endog
     n_ε = spec.n_exog
-    fns = spec.residual_fns
     θ = spec.param_values
     y_ss = spec.steady_state
     if length(y_ss) != n
@@ -1418,7 +1411,7 @@ function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
 
     for y_p in probes, ε_p in ε_probes
         try
-            _pf_eval_eqs!(F0, fns, y_p, y_p, y_p, ε_p, θ)
+            _pf_eval_eqs!(F0, spec, y_p, y_p, y_p, ε_p, θ)
         catch
             fill!(pat_t, true)
             fill!(pat_lag, true)
@@ -1430,7 +1423,7 @@ function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
             copyto!(y_work, y_p)
             y_work[j] += h
             try
-                _pf_eval_eqs!(F1, fns, y_work, y_p, y_p, ε_p, θ)
+                _pf_eval_eqs!(F1, spec, y_work, y_p, y_p, ε_p, θ)
                 _pf_mark_pattern!(pat_t, F0, F1, j)
             catch
                 pat_t[:, j] .= true
@@ -1438,7 +1431,7 @@ function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
             copyto!(y_work, y_p)
             y_work[j] += h
             try
-                _pf_eval_eqs!(F1, fns, y_p, y_work, y_p, ε_p, θ)
+                _pf_eval_eqs!(F1, spec, y_p, y_work, y_p, ε_p, θ)
                 _pf_mark_pattern!(pat_lag, F0, F1, j)
             catch
                 pat_lag[:, j] .= true
@@ -1446,7 +1439,7 @@ function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
             copyto!(y_work, y_p)
             y_work[j] += h
             try
-                _pf_eval_eqs!(F1, fns, y_p, y_p, y_work, ε_p, θ)
+                _pf_eval_eqs!(F1, spec, y_p, y_p, y_work, ε_p, θ)
                 _pf_mark_pattern!(pat_lead, F0, F1, j)
             catch
                 pat_lead[:, j] .= true
@@ -1606,7 +1599,7 @@ function _pf_eval_period_ad(cache::_PFJacCache{T}, t::Int, y_t, y_lag, y_lead, �
 end
 
 function _pf_color_fd!(Jblock::AbstractMatrix{T}, groups, rows_of,
-                       y_slot, y_t, y_lag, y_lead, ε_t, fns, θ, ws::_PFThreadWS{T},
+                       y_slot, y_t, y_lag, y_lead, ε_t, spec::_CompiledSpec, θ, ws::_PFThreadWS{T},
                        which::Symbol) where {T}
     fill!(Jblock, zero(T))
     isempty(groups) && return nothing
@@ -1620,14 +1613,14 @@ function _pf_color_fd!(Jblock::AbstractMatrix{T}, groups, rows_of,
             ws.y_minus[j] -= hj
         end
         if which === :t
-            _pf_eval_eqs!(ws.F_plus, fns, ws.y_plus, y_lag, y_lead, ε_t, θ)
-            _pf_eval_eqs!(ws.F_minus, fns, ws.y_minus, y_lag, y_lead, ε_t, θ)
+            _pf_eval_eqs!(ws.F_plus, spec, ws.y_plus, y_lag, y_lead, ε_t, θ)
+            _pf_eval_eqs!(ws.F_minus, spec, ws.y_minus, y_lag, y_lead, ε_t, θ)
         elseif which === :lag
-            _pf_eval_eqs!(ws.F_plus, fns, y_t, ws.y_plus, y_lead, ε_t, θ)
-            _pf_eval_eqs!(ws.F_minus, fns, y_t, ws.y_minus, y_lead, ε_t, θ)
+            _pf_eval_eqs!(ws.F_plus, spec, y_t, ws.y_plus, y_lead, ε_t, θ)
+            _pf_eval_eqs!(ws.F_minus, spec, y_t, ws.y_minus, y_lead, ε_t, θ)
         else
-            _pf_eval_eqs!(ws.F_plus, fns, y_t, y_lag, ws.y_plus, ε_t, θ)
-            _pf_eval_eqs!(ws.F_minus, fns, y_t, y_lag, ws.y_minus, ε_t, θ)
+            _pf_eval_eqs!(ws.F_plus, spec, y_t, y_lag, ws.y_plus, ε_t, θ)
+            _pf_eval_eqs!(ws.F_minus, spec, y_t, y_lag, ws.y_minus, ε_t, θ)
         end
         for (k, j) in enumerate(group)
             inv2h = inv(2 * ws.h[k])
@@ -1693,7 +1686,6 @@ function _pf_period_blocks!(cache::_PFJacCache{T}, x::AbstractVector, t::Int,
         ad_ok && return nothing
     end
 
-    fns = spec.residual_fns
     θ = spec.param_values
     ε_t = view(shocks, t, :)
     cl_g = isempty(cache.colors_lag) ? _pf_greedy_color(cache.pat_lag) : cache.colors_lag
@@ -1701,16 +1693,16 @@ function _pf_period_blocks!(cache::_PFJacCache{T}, x::AbstractVector, t::Int,
     cf_g = isempty(cache.colors_lead) ? _pf_greedy_color(cache.pat_lead) : cache.colors_lead
 
     _pf_color_fd!(cache.A_blocks[t], ct_g, cache.rows_t,
-                  y_t, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :t)
+                  y_t, y_t, y_lag, y_lead, ε_t, spec, θ, ws, :t)
     if t >= 2
         _pf_color_fd!(cache.B_blocks[t], cl_g, cache.rows_lag,
-                      y_lag, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :lag)
+                      y_lag, y_t, y_lag, y_lead, ε_t, spec, θ, ws, :lag)
     else
         fill!(cache.B_blocks[t], zero(T))
     end
     if t <= Tp - 1
         _pf_color_fd!(cache.C_blocks[t], cf_g, cache.rows_lead,
-                      y_lead, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :lead)
+                      y_lead, y_t, y_lag, y_lead, ε_t, spec, θ, ws, :lead)
     else
         fill!(cache.C_blocks[t], zero(T))
     end
@@ -1758,7 +1750,6 @@ function _pf_fill_csc_direct!(J::SparseMatrixCSC{T,Int}, cache::_PFJacCache{T},
     end
 
     # FD fallback for large non-IR specs
-    fns = spec.residual_fns
     θ = spec.param_values
     per_csc = cache.period_csc
     nw = max(1, length(cache.workspaces))
@@ -1772,9 +1763,9 @@ function _pf_fill_csc_direct!(J::SparseMatrixCSC{T,Int}, cache::_PFJacCache{T},
         A_t = zeros(T, n, n)
         B_t = t >= 2 ? zeros(T, n, n) : zeros(T, 0, 0)
         C_t = t <= Tp - 1 ? zeros(T, n, n) : zeros(T, 0, 0)
-        _pf_color_fd!(A_t, cache.colors_t, cache.rows_t, y_t, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :t)
-        t >= 2 && _pf_color_fd!(B_t, cache.colors_lag, cache.rows_lag, y_lag, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :lag)
-        t <= Tp - 1 && _pf_color_fd!(C_t, cache.colors_lead, cache.rows_lead, y_lead, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :lead)
+        _pf_color_fd!(A_t, cache.colors_t, cache.rows_t, y_t, y_t, y_lag, y_lead, ε_t, spec, θ, ws, :t)
+        t >= 2 && _pf_color_fd!(B_t, cache.colors_lag, cache.rows_lag, y_lag, y_t, y_lag, y_lead, ε_t, spec, θ, ws, :lag)
+        t <= Tp - 1 && _pf_color_fd!(C_t, cache.colors_lead, cache.rows_lead, y_lead, y_t, y_lag, y_lead, ε_t, spec, θ, ws, :lead)
         @inbounds for (p, i, j, slot) in entries
             nz[p] = slot == 1 ? B_t[i, j] : (slot == 2 ? A_t[i, j] : C_t[i, j])
         end

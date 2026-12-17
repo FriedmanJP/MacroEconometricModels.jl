@@ -230,6 +230,12 @@ function _apply_type_params(Tw, raw_params)
     try
         return Tw{ps...}
     catch
+        for k in (length(ps) - 1):-1:1
+            try
+                return Tw{ps[1:k]...}
+            catch
+            end
+        end
         return Tw
     end
 end

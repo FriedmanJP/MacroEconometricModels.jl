@@ -1139,7 +1139,7 @@ function _block_fire_jacobian(blk::AbstractBlock, T_horizon::Int;
             shocks=blk.ir.shocks, information=InformationDecl[],
             equations=blk.ir.equations, constraints=blk.ir.constraints,
             steady_state_exprs=blk.ir.steady_state_exprs,
-            calibrations=blk.ir.calibrations, optimize=blk.ir.optimize))
+            calibrations=blk.ir.calibrations, optimize=blk.ir.optimize), blk.kernel_cache)
         return block_jacobian(b_fi, T_horizon; inputs=inputs, params=params, ss=ss, eps=eps)
     end
     return block_jacobian(blk, T_horizon; inputs=inputs, params=params, ss=ss, eps=eps)

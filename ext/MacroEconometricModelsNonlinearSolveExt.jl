@@ -12,7 +12,8 @@ using LinearAlgebra
 
 import MacroEconometricModels: _CompiledSpec, PerfectForesightPath,
     _PFStackedJac, _pf_make_cache, _pf_residual_packed!,
-    _pf_assemble_jacobian!, _original_var_indices, _pf_terminal_warn
+    _pf_assemble_jacobian!, _original_var_indices, _pf_terminal_warn,
+    _eval_spec_residuals!
 
 # =============================================================================
 # Optional NonlinearSolve.jl Steady-State Backend
@@ -34,14 +35,10 @@ function MacroEconometricModels._nonlinearsolve_steady_state(
     length(y0) == n || throw(DimensionMismatch(
         "compute_steady_state: initial_guess has length $(length(y0)), expected $n (matching endogenous variables) — supply a vector of length $n."))
 
-    θ = spec.param_values
     ε_zero = zeros(T, spec.n_exog)
-    fns = spec.residual_fns
 
     function ss_residual!(F, y, p)
-        for i in eachindex(fns)
-            F[i] = fns[i](y, y, y, ε_zero, θ)
-        end
+        _eval_spec_residuals!(F, spec, y, y, y, ε_zero)
         return nothing
     end
 

@@ -26,18 +26,22 @@ struct _DSGESSNLPModel{FObj, FCons} <: NLPModels.AbstractNLPModel{Float64, Vecto
     m::Int
 end
 
-function _build_ss_vec_objective(residual_fns, n_ε::Int, θ)
+function _build_ss_vec_objective(spec::_CompiledSpec)
+    n = spec.n_endog
+    n_ε = spec.n_exog
     function ss_obj(y::AbstractVector{S}) where {S<:Real}
         ε_z = zeros(S, n_ε)
+        F = Vector{S}(undef, n)
+        try
+            _eval_spec_residuals!(F, spec, y, y, y, ε_z)
+        catch e
+            (e isa DomainError || e isa InexactError) && return S(NaN)
+            rethrow(e)
+        end
         total = zero(S)
-        for fn in residual_fns
-            try
-                r = fn(y, y, y, ε_z, θ)
-                total += r * r
-            catch e
-                (e isa DomainError || e isa InexactError) && return S(NaN)
-                rethrow(e)
-            end
+        @inbounds for i in 1:n
+            r = F[i]
+            total += r * r
         end
         return total
     end
@@ -62,7 +66,7 @@ function _DSGESSNLPModel(spec::_CompiledSpec, constraints::Vector, x0::Vector{Fl
     n = spec.n_endog
     n_ε = spec.n_exog
     θ = spec.param_values
-    obj_fn = _build_ss_vec_objective(spec.residual_fns, n_ε, θ)
+    obj_fn = _build_ss_vec_objective(spec)
     con_fns = Function[_build_ss_vec_nlcon(c.fn, n_ε, θ)
                        for c in constraints if c isa NonlinearConstraint]
     m = length(con_fns)
@@ -529,11 +533,10 @@ function _pf_eval_period_cons(nlp::_DSGEPFNLPModel, t::Int, z::AbstractVector{S}
             (e isa DomainError || e isa InexactError) ? (out[1:n] .= S(NaN)) : rethrow(e)
         end
     else
-        fns = nlp.spec.residual_fns
         ε_t = @view nlp.shocks[t, :]
         for i in 1:n
             out[i] = try
-                S(fns[i](y_t, y_lag, y_lead, ε_t, θ))
+                S(_eval_spec_residual(nlp.spec, i, y_t, y_lag, y_lead, ε_t, θ))
             catch e
                 (e isa DomainError || e isa InexactError) ? S(NaN) : rethrow(e)
             end
@@ -591,13 +594,12 @@ function _pf_eval_period_lag(nlp::_DSGEPFNLPModel, t::Int, z::AbstractVector{S},
             acc += yi * S(r_vec[i])
         end
     else
-        fns = nlp.spec.residual_fns
         ε_t = @view nlp.shocks[t, :]
         for i in 1:n
             yi = y[eq_base + i]
             yi == 0.0 && continue
             r = try
-                S(fns[i](y_t, y_lag, y_lead, ε_t, θ))
+                S(_eval_spec_residual(nlp.spec, i, y_t, y_lag, y_lead, ε_t, θ))
             catch e
                 (e isa DomainError || e isa InexactError) && return S(NaN)
                 rethrow(e)
@@ -636,7 +638,6 @@ function NLPModels.cons!(nlp::_DSGEPFNLPModel, x::AbstractVector, c::AbstractVec
     Tp = nlp.T_periods
     θ = nlp.spec.param_values
     ce = nlp.ce
-    fns = nlp.spec.residual_fns
     _parallel_for(Tp; threaded=(Tp >= 16)) do t
         y_t = @view x[(t - 1) * n + 1 : t * n]
         y_lag = t == 1 ? nlp.y_init : @view x[(t - 2) * n + 1 : (t - 1) * n]
@@ -658,7 +659,7 @@ function NLPModels.cons!(nlp::_DSGEPFNLPModel, x::AbstractVector, c::AbstractVec
             ε_t = @view nlp.shocks[t, :]
             for i in 1:n
                 c[eq_base + i] = try
-                    Float64(fns[i](y_t, y_lag, y_lead, ε_t, θ))
+                    Float64(_eval_spec_residual(nlp.spec, i, y_t, y_lag, y_lead, ε_t, θ))
                 catch e
                     (e isa DomainError || e isa InexactError) ? NaN : rethrow(e)
                 end

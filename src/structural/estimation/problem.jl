@@ -362,7 +362,7 @@ function _economy_with_params(econ::Economy, pdict::AbstractDict)
                               derived_expr=p.derived_expr, role=p.role, description=p.description) : p
             for p in econ.ir.parameters
         ]
-        new_blocks = Tuple(_block_with_params(b, pdict) for b in econ.blocks)
+        new_blocks = AbstractBlock[_block_with_params(b, pdict) for b in econ.blocks]
         new_block_irs = BlockIR[b.ir for b in new_blocks if b isa EquationBlock]
         new_agent_irs = AgentBlockIR[b.ir for b in new_blocks if b isa AgentBlock]
         new_ir = EconomyIR(
@@ -379,7 +379,7 @@ function _economy_with_params(econ::Economy, pdict::AbstractDict)
             calibrations=econ.ir.calibrations,
             metadata=econ.ir.metadata,
         )
-        return Economy{typeof(new_blocks),Nothing}(econ.name, new_blocks, new_ir, nothing)
+        return Economy(econ.name, new_blocks, new_ir, nothing)
     end
 
     ce = _ensure_compiled(econ)
@@ -392,7 +392,7 @@ function _economy_with_params(econ::Economy, pdict::AbstractDict)
     θ_full = Float64.(_build_full_params(ce, θ_free))
 
     # Shallow copy of CompiledEconomy reusing exact TapeKernel, sparsity, & SS plan cache (ZERO recompilation!)
-    ce_new = CompiledEconomy{typeof(ce.kernel)}(
+    ce_new = CompiledEconomy{TapeKernel}(
         ce.ir, ce.lowered_ir, ce.original_endog, ce.endog, ce.exog,
         ce.is_auxiliary, ce.scale, ce.forward_indices, ce.max_lag, ce.max_lead,
         ce.partition, ce.sparsity, θ_full, ce.param_index, ce.endog_index,
@@ -400,7 +400,7 @@ function _economy_with_params(econ::Economy, pdict::AbstractDict)
         ce.derived_kernel, ce.derived_target_indices, ce.ss_override_kernel,
         ce.ss_override_var_indices, ce.optimize, ce.foc_labels,
         ce.ss_plan_cache)
-    return Economy{typeof(econ.blocks),typeof(ce_new)}(econ.name, econ.blocks, econ.ir, ce_new)
+    return Economy(econ.name, econ.blocks, econ.ir, ce_new)
 end
 
 function _block_with_params(b::EquationBlock, pdict::AbstractDict)
@@ -424,7 +424,7 @@ function _block_with_params(b::EquationBlock, pdict::AbstractDict)
         calibrations=b.ir.calibrations,
         optimize=b.ir.optimize,
     )
-    return EquationBlock(new_ir)
+    return EquationBlock(new_ir, b.kernel_cache)
 end
 
 function _block_with_params(b::DiscreteHAAgentBlock{T,I}, pdict::AbstractDict) where {T,I}
@@ -1598,7 +1598,7 @@ function (pl::PartitionedLikelihood)(theta::AbstractVector{S}; slot::Int=0) wher
             else
                 # Compute or reuse steady state
                 ss_obj = if cached_ss !== nothing
-                    EconomySteadyState{Float64,typeof(econ_eff)}(
+                    EconomySteadyState{Float64}(
                         cached_ss.values, cached_ss.original,
                         copy(ce_eff.param_values[1:length(ce_eff.partition.free_params)]), cached_ss.residual_norm,
                         cached_ss.converged, econ_eff)
@@ -2700,7 +2700,7 @@ function _smc2_eval_pf_at_theta(prob::EstimationProblem, pl::PartitionedLikeliho
                 sol = cached_sol
             else
                 ss_obj = if cached_ss !== nothing
-                    EconomySteadyState{Float64,typeof(econ_eff)}(
+                    EconomySteadyState{Float64}(
                         cached_ss.values, cached_ss.original,
                         copy(ce_eff.param_values[1:length(ce_eff.partition.free_params)]),
                         cached_ss.residual_norm, cached_ss.converged, econ_eff)
@@ -3347,7 +3347,7 @@ function _estimate_economy_dsgevar(prob::EstimationProblem, algo::DSGEVAR,
                     sol = cached_sol
                 else
                     ss_obj = if cached_ss !== nothing
-                        EconomySteadyState{Float64,typeof(econ_eff)}(
+                        EconomySteadyState{Float64}(
                             cached_ss.values, cached_ss.original,
                             copy(ce_eff.param_values[1:length(ce_eff.partition.free_params)]),
                             cached_ss.residual_norm, cached_ss.converged, econ_eff)
@@ -3866,7 +3866,7 @@ function _estimate_frequentist_gmm(prob::EstimationProblem,
             u_syms, e_syms, copy(prob.param_names),
             Dict{Symbol,Float64}(prob.param_names[i] => th_hat[i] for i in 1:d),
             _NamedEquation[_NamedEquation(u, u, :($u[t]), _zfn) for u in u_syms],
-            Function[_zfn for _ in 1:ny], 0, Int[], zeros(Float64, ny))
+            0, Int[], zeros(Float64, ny))
         lin_dummy = LinearDSGE{Float64}(
             Matrix{Float64}(I, ny, ny), Matrix{Float64}(comp_hat.G1),
             zeros(Float64, ny), Matrix{Float64}(comp_hat.impact),

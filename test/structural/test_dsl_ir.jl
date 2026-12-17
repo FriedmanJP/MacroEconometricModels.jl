@@ -660,4 +660,134 @@ const _MEM = MacroEconometricModels
         @test maximum(abs, residual(ce_n, zeros(2N), zeros(2N), zeros(2N), zeros(N))) == 0.0
     end
 
+    # =========================================================================
+    # 10. Concrete Economy, Flat Auto-NSSS, Zero-residual_fns _CompiledSpec & Block Kernel Cache (#1116)
+    # =========================================================================
+    @testset "Concrete Economy, flat Auto-NSSS workspaces, fast _respec & block TapeKernel cache (#1116)" begin
+        M = MacroEconometricModels
+        @test isconcretetype(Economy)
+        @test isconcretetype(EconomySteadyState{Float64})
+        @test fieldtype(Economy, :blocks) === Vector{AbstractBlock}
+        @test fieldtype(Economy, :compiled) === Union{Nothing,CompiledEconomy{M.TapeKernel}}
+        @test !(:residual_fns in fieldnames(M._CompiledSpec))
+
+        b_inf = EquationBlock(:inf_chk;
+            params=[:α => 0.35, :β => 0.98, :δ => 0.05, :ρ => 0.9, :σ1 => 0.02, :σ2 => 0.03, :r_bar => :(1 / β - 1 + δ)],
+            variables=[:k, :c, :z1, :z2], shocks=[:e1 => :σ1, :e2 => :σ2],
+            equations=[
+                :z1_eq => :(z1[t] = ρ * z1[t - 1] + e1[t]),
+                :z2_eq => :(z2[t] = 0.5 * z2[t - 1] + e2[t]),
+                :res   => :(k[t] = exp(z1[t]) * k[t - 1]^α * exp(0.2 * z2[t]) + (1 - δ) * k[t - 1] - c[t]),
+                :euler => :(1 / c[t] = β * 𝔼[(1 / c[t + 1]) * (α * exp(z1[t + 1]) * k[t]^(α - 1) * exp(0.2 * z2[t + 1]) + 1 - δ)]),
+            ])
+        corr_se = M.parse_symexpr(:(0.4 * ρ))
+        ec_lazy = @inferred Economy(b_inf; name=:inf_econ, shock_correlations=[(:e1, :e2, corr_se)], compile_now=false)
+        ec_comp = @inferred Economy(b_inf; name=:inf_econ, shock_correlations=[(:e1, :e2, corr_se)], compile_now=true)
+        ce_inf = @inferred M._ensure_compiled(ec_lazy)
+        @test ce_inf isa CompiledEconomy{M.TapeKernel}
+        ec_tup = @inferred Economy(ec_comp.name, Tuple(ec_comp.blocks), ec_comp.ir, ec_comp.compiled)
+        @test ec_tup.blocks == ec_comp.blocks && ec_tup.compiled === ec_comp.compiled
+        ec_upd = @inferred update_params(ec_comp, Dict(:α => 0.40, :ρ => 0.85))
+        @test ec_upd.blocks[1].kernel_cache === ec_comp.blocks[1].kernel_cache
+
+        # Parameter SymExpr TapeKernel cache hit on shock correlation expression :(0.4 * ρ)
+        Σ_u, L_u = shock_covariance(ec_upd)
+        @test length(ec_upd.compiled.ss_plan_cache.param_tapes) == 1
+        @test Σ_u[1, 2] ≈ (0.4 * 0.85) * 0.02 * 0.03 atol=1e-14
+        @test L_u * L_u' ≈ Σ_u atol=1e-14
+
+        # Coupled multi-variable nonlinear tear Auto-NSSS exact closed-form parity & zero Core.Box
+        tear_blk = EquationBlock(:tear2d; params=[:a => 0.4, :b => 0.3],
+            variables=[VariableDecl(:x; bounds=(0.0, Inf)), VariableDecl(:y; bounds=(0.0, Inf)), VariableDecl(:z; bounds=(0.0, Inf))],
+            equations=[:e1 => :(x[t] * exp(0.2 * y[t]) = 1.5 + a * y[t]),
+                       :e2 => :(y[t]^2 + b * x[t] = 2.2),
+                       :e3 => :(z[t] = x[t] + 2.0 * y[t])])
+        ec_tear = Economy(tear_blk; name=:tear2d, compile_now=true)
+        ss_tear = steady_state(ec_tear)
+        @test ss_tear.converged && ss_tear.residual_norm < 1e-11
+        xv, yv, zv = ss_tear.original
+        @test xv * exp(0.2 * yv) ≈ 1.5 + 0.4 * yv atol=1e-11
+        @test yv^2 + 0.3 * xv ≈ 2.2 atol=1e-11
+        @test zv ≈ xv + 2.0 * yv atol=1e-11
+        nd_body = Base.bodyfunction(only(methods(M._solve_ss_step_nd_typed!)))
+        ct_nd = first(code_typed(nd_body,
+            Tuple{Nothing,typeof(M._solve_ss_step_nd_typed!),Vector{Float64},Vector{Int},M.TapeKernel,
+                  Nothing,Vector{Int},BitMatrix,Vector{Int},Int,Vector{M.VarDomain},Vector{Float64},
+                  Nothing,Bool,Float64,Vector{Float64}}))[1]
+        @test !any(t -> t === Core.Box, ct_nd.slottypes)
+        s1_body = Base.bodyfunction(only(methods(M._solve_ss_step_1d_typed!)))
+        ct_1d = first(code_typed(s1_body,
+            Tuple{Nothing,typeof(M._solve_ss_step_1d_typed!),Vector{Float64},Int,M.TapeKernel,
+                  Nothing,Vector{Int},Vector{M.VarDomain},Vector{Float64},Float64,Bool,Float64,Vector{Float64}}))[1]
+        @test !any(t -> t === Core.Box, ct_1d.slottypes)
+
+        # Pure-data SymExpr equations, zero-to_expr pointer reuse in _respec_from_ir, & O(ny) residuals
+        ss_u = steady_state(ec_upd)
+        sp1 = M._economy_to_compiled_spec(ec_upd, ss_u)
+        @test all(eq -> eq.expr isa M.SymExpr, sp1.equations)
+        @test occursin("=", M._equation_to_display(sp1.equations[1], sp1.endog, sp1.exog, sp1.params; mode=:text))
+        @test occursin("=", M._equation_to_display(sp1.equations[1], sp1.endog, sp1.exog, sp1.params; mode=:latex))
+        sp2 = M._respec_from_ir(sp1, Dict(:α => 0.32, :β => 0.97, :δ => 0.06, :ρ => 0.80, :σ1 => 0.025, :σ2 => 0.035))
+        @test sp2.equations === sp1.equations && sp2.original_equations === sp1.original_equations
+        @test sp2.param_values[:r_bar] ≈ (1 / 0.97 - 1 + 0.06) atol=1e-14
+        let rng = Xoshiro(111601)
+            yt = ss_u.values .+ 0.03 .* randn(rng, sp2.n_endog)
+            yl = ss_u.values .+ 0.02 .* randn(rng, sp2.n_endog)
+            yf = ss_u.values .+ 0.02 .* randn(rng, sp2.n_endog)
+            ep = randn(rng, sp2.n_exog)
+            F_vec = zeros(sp2.n_endog)
+            M._eval_spec_residuals!(F_vec, sp2, yt, yl, yf, ep)
+            F_ref = residual(sp2.compiled.kernel, yt, yl, yf, sp2.shock_L * ep, sp2.compiled.param_values)
+            @test F_vec ≈ F_ref atol=1e-14
+            for i in 1:sp2.n_endog
+                @test M._eval_spec_residual(sp2, i, yt, yl, yf, ep) ≈ F_ref[i] atol=1e-14
+            end
+        end
+
+        # EquationBlock & AgentBlock TapeKernel cache hits across economy_ssj_jacobian + JLD2 v2 round-trip
+        hh_c = @agent CacheHH1116 begin
+            @time discrete infinite
+            @parameters beta = 0.96 gamma = 2.0
+            @inputs r, w
+            @outputs A, C
+            @states begin
+                @state a ∈ [0.0, 20.0] grid=DoubleExpGrid(20)
+            end
+            @shocks begin
+                e ~ Rouwenhorst(rho=0.8, sigma=0.2, n=3)
+            end
+            @controls c
+            @objective discount=beta flow=c^(1 - gamma) / (1 - gamma)
+            @transition a′ = (1 + r) * a + w * e - c
+            @aggregate A := ∫(a)
+            @aggregate C := ∫(c)
+        end
+        firm_c = EquationBlock(:firm_c1116; inputs=[:K, :Z], outputs=[:r, :w],
+            params=[:alpha => 0.36, :delta => 0.08], variables=[:K, :Z, :r, :w],
+            equations=[:r_eq => :(r[t] = alpha * Z[t] * K[t]^(alpha - 1) - delta),
+                       :w_eq => :(w[t] = (1 - alpha) * Z[t] * K[t]^alpha)])
+        mkt_c = EquationBlock(:mkt_c1116; inputs=[:A, :K], outputs=[:mkt], variables=[:A, :K, :mkt],
+            equations=[:m_eq => :(mkt[t] = A[t] - K[t])])
+        dag_c = Economy(firm_c, hh_c, mkt_c; name=:dag_c1116)
+        ge1 = economy_ssj_jacobian(dag_c, 8; unknowns=[:K], targets=[:mkt], shocks=[:Z], exogenous=Dict(:K => 3.0, :Z => 1.0))
+        p_firm1 = firm_c.kernel_cache.payload
+        p_hh1 = hh_c.kernel_cache.payload
+        @test p_firm1 !== nothing && p_hh1 !== nothing
+        ge2 = economy_ssj_jacobian(dag_c, 8; unknowns=[:K], targets=[:mkt], shocks=[:Z], exogenous=Dict(:K => 3.0, :Z => 1.0))
+        @test firm_c.kernel_cache.payload === p_firm1 && hh_c.kernel_cache.payload === p_hh1
+        @test ge1.G_U ≈ ge2.G_U atol=1e-13
+
+        @test M.serial_fields(EquationBlock) == (:ir,) && M.serial_fields(AgentBlock) == (:ir,)
+        mktempdir() do tmp
+            f_ec = joinpath(tmp, "econ.jld2"); save_model(dag_c, f_ec)
+            dag_l = load_model(f_ec)
+            @test dag_l isa Economy && dag_l.blocks == dag_c.blocks
+            f_ss = joinpath(tmp, "ss.jld2"); save_model(ss_tear, f_ss)
+            ss_l = load_model(f_ss)
+            @test ss_l isa EconomySteadyState{Float64} && ss_l.values == ss_tear.values
+            # Legacy 2-type-param EconomySteadyState arity reduction fallback
+            @test M._apply_type_params(EconomySteadyState, Any["Float64", Dict("kind" => "MEM", "name" => "Economy", "params" => nothing)]) === EconomySteadyState{Float64}
+        end
+    end
+
 end

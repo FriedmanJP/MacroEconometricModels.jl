@@ -514,9 +514,7 @@ function _estimate_euler_gmm(spec::_CompiledSpec{T}, data::Matrix{T},
                 y_t = @view data_cols[:, t]
                 y_lag = @view data_cols[:, t - 1]
                 y_lead = @view data_cols[:, t + 1]
-                for i in 1:n_eq
-                    resids[i] = spec.residual_fns[i](y_t, y_lag, y_lead, eps_zero, new_pv)
-                end
+                _eval_spec_residuals!(resids, spec, y_t, y_lag, y_lead, eps_zero, new_pv)
                 for i in 1:n_eq
                     ri = resids[i]
                     off = (i - 1) * n_inst

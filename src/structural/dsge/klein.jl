@@ -27,6 +27,20 @@ Linear Rational Expectations Model." Journal of Economic Dynamics and Control
 Return sorted indices of endogenous variables that appear structurally with a lag `[t-k]`
 (`k >= 1`) in `spec`'s compiled sparsity pattern or equation ASTs.
 """
+function _walk_symexpr_lags!(vars::Set{Int}, se::SymExpr, endog::Vector{Symbol})
+    if (se.kind === :var || se.kind === :ref) && se.val isa Tuple{Symbol,Int}
+        vname, offset = se.val::Tuple{Symbol,Int}
+        if offset < 0
+            idx = findfirst(==(vname), endog)
+            idx !== nothing && push!(vars, idx)
+        end
+    end
+    for a in se.args
+        _walk_symexpr_lags!(vars, a, endog)
+    end
+    return vars
+end
+
 function _lag_variable_indices(spec::_CompiledSpec)
     ce = spec.compiled
     if ce isa CompiledEconomy && length(ce.endog) == spec.n_endog
@@ -35,13 +49,16 @@ function _lag_variable_indices(spec::_CompiledSpec)
     end
     vars = Set{Int}()
     for eq in spec.equations
-        eq.expr isa Expr || continue
-        _walk_expr(eq.expr) do ex
-            if _is_time_ref(ex, spec.endog)
-                offset = _parse_time_index(ex.args[2])
-                if offset < 0
-                    idx = findfirst(==(ex.args[1]), spec.endog)
-                    idx !== nothing && push!(vars, idx)
+        if eq.expr isa SymExpr
+            _walk_symexpr_lags!(vars, eq.expr, spec.endog)
+        elseif eq.expr isa Expr
+            _walk_expr(eq.expr) do ex
+                if _is_time_ref(ex, spec.endog)
+                    offset = _parse_time_index(ex.args[2])
+                    if offset < 0
+                        idx = findfirst(==(ex.args[1]), spec.endog)
+                        idx !== nothing && push!(vars, idx)
+                    end
                 end
             end
         end

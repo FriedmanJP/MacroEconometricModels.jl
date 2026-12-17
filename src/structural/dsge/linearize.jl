@@ -344,9 +344,7 @@ function _linearize_with_lead(spec::_CompiledSpec{T}) where {T<:AbstractFloat}
             resid_ss = Vector{T}(residual(ce_k.kernel, y_ss, y_ss, y_ss, ε_zero, θ_full_k))
         else
             resid_ss = zeros(T, n)
-            for i in 1:n
-                resid_ss[i] = spec.residual_fns[i](y_ss, y_ss, y_ss, ε_zero, θ)
-            end
+            _eval_spec_residuals!(resid_ss, spec, y_ss, y_ss, y_ss, ε_zero, θ)
         end
         C_raw = -resid_ss
     else
@@ -388,16 +386,17 @@ function _dsge_jacobian(spec::_CompiledSpec{T}, y_ss::Vector{T}, which::Symbol) 
         end
     end
 
-    fns = spec.residual_fns
     try
         J_ad = ForwardDiff.jacobian(y_ss) do yv
+            F_ad = Vector{eltype(yv)}(undef, n)
             if which === :current
-                [fns[i](yv, y_ss, y_ss, ε_zero, θ) for i in 1:n]
+                _eval_spec_residuals!(F_ad, spec, yv, y_ss, y_ss, ε_zero, θ)
             elseif which === :lag
-                [fns[i](y_ss, yv, y_ss, ε_zero, θ) for i in 1:n]
+                _eval_spec_residuals!(F_ad, spec, y_ss, yv, y_ss, ε_zero, θ)
             else
-                [fns[i](y_ss, y_ss, yv, ε_zero, θ) for i in 1:n]
+                _eval_spec_residuals!(F_ad, spec, y_ss, y_ss, yv, ε_zero, θ)
             end
+            return F_ad
         end
         if all(isfinite, J_ad)
             return Matrix{T}(J_ad)
@@ -407,6 +406,8 @@ function _dsge_jacobian(spec::_CompiledSpec{T}, y_ss::Vector{T}, which::Symbol) 
     end
 
     J = zeros(T, n, n)
+    F_plus = Vector{T}(undef, n)
+    F_minus = Vector{T}(undef, n)
     for j in 1:n
         h = max(T(1e-7), T(1e-7) * abs(y_ss[j]))
         y_plus = copy(y_ss)
@@ -414,19 +415,18 @@ function _dsge_jacobian(spec::_CompiledSpec{T}, y_ss::Vector{T}, which::Symbol) 
         y_plus[j] += h
         y_minus[j] -= h
 
-        for i in 1:n
-            fn = fns[i]
-            if which == :current
-                f_plus = fn(y_plus, y_ss, y_ss, ε_zero, θ)
-                f_minus = fn(y_minus, y_ss, y_ss, ε_zero, θ)
-            elseif which == :lag
-                f_plus = fn(y_ss, y_plus, y_ss, ε_zero, θ)
-                f_minus = fn(y_ss, y_minus, y_ss, ε_zero, θ)
-            else  # :lead
-                f_plus = fn(y_ss, y_ss, y_plus, ε_zero, θ)
-                f_minus = fn(y_ss, y_ss, y_minus, ε_zero, θ)
-            end
-            J[i, j] = (f_plus - f_minus) / (2h)
+        if which == :current
+            _eval_spec_residuals!(F_plus, spec, y_plus, y_ss, y_ss, ε_zero, θ)
+            _eval_spec_residuals!(F_minus, spec, y_minus, y_ss, y_ss, ε_zero, θ)
+        elseif which == :lag
+            _eval_spec_residuals!(F_plus, spec, y_ss, y_plus, y_ss, ε_zero, θ)
+            _eval_spec_residuals!(F_minus, spec, y_ss, y_minus, y_ss, ε_zero, θ)
+        else  # :lead
+            _eval_spec_residuals!(F_plus, spec, y_ss, y_ss, y_plus, ε_zero, θ)
+            _eval_spec_residuals!(F_minus, spec, y_ss, y_ss, y_minus, ε_zero, θ)
+        end
+        @inbounds for i in 1:n
+            J[i, j] = (F_plus[i] - F_minus[i]) / (2h)
         end
     end
     J
@@ -454,10 +454,11 @@ function _dsge_jacobian_shocks(spec::_CompiledSpec{T}, y_ss::Vector{T}) where {T
         end
     end
 
-    fns = spec.residual_fns
     try
         J_ad = ForwardDiff.jacobian(ε_zero) do ev
-            [fns[i](y_ss, y_ss, y_ss, ev, θ) for i in 1:n]
+            F_ad = Vector{eltype(ev)}(undef, n)
+            _eval_spec_residuals!(F_ad, spec, y_ss, y_ss, y_ss, ev, θ)
+            return F_ad
         end
         if all(isfinite, J_ad)
             return Matrix{T}(J_ad)
@@ -467,6 +468,8 @@ function _dsge_jacobian_shocks(spec::_CompiledSpec{T}, y_ss::Vector{T}) where {T
     end
 
     J = zeros(T, n, n_ε)
+    F_plus = Vector{T}(undef, n)
+    F_minus = Vector{T}(undef, n)
     h = T(1e-7)
     for j in 1:n_ε
         ε_plus = copy(ε_zero)
@@ -474,11 +477,10 @@ function _dsge_jacobian_shocks(spec::_CompiledSpec{T}, y_ss::Vector{T}) where {T
         ε_plus[j] += h
         ε_minus[j] -= h
 
-        for i in 1:n
-            fn = fns[i]
-            f_plus = fn(y_ss, y_ss, y_ss, ε_plus, θ)
-            f_minus = fn(y_ss, y_ss, y_ss, ε_minus, θ)
-            J[i, j] = (f_plus - f_minus) / (2h)
+        _eval_spec_residuals!(F_plus, spec, y_ss, y_ss, y_ss, ε_plus, θ)
+        _eval_spec_residuals!(F_minus, spec, y_ss, y_ss, y_ss, ε_minus, θ)
+        @inbounds for i in 1:n
+            J[i, j] = (F_plus[i] - F_minus[i]) / (2h)
         end
     end
     J

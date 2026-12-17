@@ -504,10 +504,10 @@ end
 
 @testset "Parser: residual functions" begin
     spec = MacroEconometricModels._economy_to_compiled_spec(AR1_SPEC)
-    fn = spec.residual_fns[1]
-    @test fn([0.0], [0.0], [0.0], [0.0], spec.param_values) ≈ 0.0 atol=1e-12
-    @test fn([1.0], [0.0], [0.0], [0.0], spec.param_values) ≈ 1.0 atol=1e-12
-    @test fn([0.9], [1.0], [0.0], [0.0], spec.param_values) ≈ 0.0 atol=1e-12
+    @test !(:residual_fns in fieldnames(MacroEconometricModels._CompiledSpec))
+    @test MacroEconometricModels._eval_spec_residual(spec, 1, [0.0], [0.0], [0.0], [0.0], spec.param_values) ≈ 0.0 atol=1e-12
+    @test MacroEconometricModels._eval_spec_residual(spec, 1, [1.0], [0.0], [0.0], [0.0], spec.param_values) ≈ 1.0 atol=1e-12
+    @test MacroEconometricModels._eval_spec_residual(spec, 1, [0.9], [1.0], [0.0], [0.0], spec.param_values) ≈ 0.0 atol=1e-12
 end
 
 @testset "Parser: equation count mismatch" begin

@@ -1474,6 +1474,16 @@ function _norm_calibrations(items)
     return out
 end
 
+# Thread-safe transient cache for compiled EquationBlock / AgentBlock TapeKernels
+mutable struct _BlockKernelCache
+    @atomic payload::Any
+    const lock::ReentrantLock
+end
+_BlockKernelCache() = _BlockKernelCache(nothing, ReentrantLock())
+Base.:(==)(::_BlockKernelCache, ::_BlockKernelCache) = true
+Base.isequal(::_BlockKernelCache, ::_BlockKernelCache) = true
+Base.hash(::_BlockKernelCache, h::UInt) = hash(:_BlockKernelCache, h)
+
 """
     EquationBlock(ir::BlockIR) <: AbstractBlock
     EquationBlock(name::Symbol; inputs=Symbol[], outputs=Symbol[], params=ParameterDecl[], variables=VariableDecl[], shocks=ShockDecl[], information=InformationDecl[], equations=EquationIR[], constraints=ConstraintIR[], steady_state=Pair{Symbol,SymExpr}[], calibrations=CalibrationTargetIR[], optimize=nothing) -> EquationBlock
@@ -1484,6 +1494,7 @@ pure-data IR.
 
 # Fields
 - `ir::BlockIR`: underlying pure-data [`BlockIR`](@ref) specification.
+- `kernel_cache::_BlockKernelCache`: thread-safe transient cache storing compiled block `TapeKernel`s across steady-state, transition, and SSJ evaluations.
 
 # Keyword Arguments
 - `inputs::AbstractVector{Symbol}=Symbol[]`: aggregate input port symbols consumed from upstream blocks.
@@ -1503,7 +1514,13 @@ pure-data IR.
 """
 struct EquationBlock <: AbstractBlock
     ir::BlockIR
+    kernel_cache::_BlockKernelCache
 end
+
+EquationBlock(ir::BlockIR) = EquationBlock(ir, _BlockKernelCache())
+Base.:(==)(a::EquationBlock, b::EquationBlock) = a.ir == b.ir
+Base.isequal(a::EquationBlock, b::EquationBlock) = isequal(a.ir, b.ir)
+Base.hash(a::EquationBlock, h::UInt) = hash(a.ir, hash(:EquationBlock, h))
 
 function EquationBlock(
     name::Symbol;
@@ -1567,13 +1584,20 @@ declared with [`@agent`](@ref).
 
 # Fields
 - `ir::AgentBlockIR`: underlying pure-data [`AgentBlockIR`](@ref) specification.
+- `kernel_cache::_BlockKernelCache`: thread-safe transient cache storing compiled agent `TapeKernel`s across Bellman, simulation, and SSJ evaluations.
 
 # See Also
 [`AgentBlockIR`](@ref), [`@agent`](@ref), [`AbstractAgentBlock`](@ref), [`Economy`](@ref)
 """
 struct AgentBlock <: AbstractAgentBlock
     ir::AgentBlockIR
+    kernel_cache::_BlockKernelCache
 end
+
+AgentBlock(ir::AgentBlockIR) = AgentBlock(ir, _BlockKernelCache())
+Base.:(==)(a::AgentBlock, b::AgentBlock) = a.ir == b.ir
+Base.isequal(a::AgentBlock, b::AgentBlock) = isequal(a.ir, b.ir)
+Base.hash(a::AgentBlock, h::UInt) = hash(a.ir, hash(:AgentBlock, h))
 
 block_name(b::AgentBlock) = b.ir.name
 block_ports(b::AgentBlock) = (inputs=b.ir.inputs, outputs=b.ir.outputs)

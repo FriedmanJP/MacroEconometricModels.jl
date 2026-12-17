@@ -272,7 +272,7 @@ end
         # Test residual for the binding equation
         var_idx = findfirst(==(:i), spec.endog)
         y_test = [1.0, 0.0]  # [y, i]
-        resid_val = alt_spec.residual_fns[var_idx](y_test, y_test, y_test, [0.0], spec.param_values)
+        resid_val = M._eval_spec_residual(alt_spec, var_idx, y_test, y_test, y_test, [0.0], spec.param_values)
         @test resid_val ≈ 0.0  # i[t] - bound = 0 - 0 = 0
     end
 end

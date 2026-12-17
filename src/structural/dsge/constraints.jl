@@ -272,20 +272,23 @@ end
 Build a callable for the steady-state objective (sum of squared residuals).
 Takes n scalar args. Returns scalar. ForwardDiff-compatible via `S<:Real`.
 """
-function _build_ss_objective(residual_fns, n_ε, θ)
+function _build_ss_objective(spec::_CompiledSpec)
+    n = spec.n_endog
+    n_ε = spec.n_exog
     function ss_obj(args::Real...)
         S = promote_type(typeof.(args)...)
         y = S[args...]
         ε_z = zeros(S, n_ε)
+        F = Vector{S}(undef, n)
+        try
+            _eval_spec_residuals!(F, spec, y, y, y, ε_z)
+        catch e
+            (e isa DomainError || e isa InexactError) && return S(NaN)
+            rethrow(e)
+        end
         total = zero(S)
-        for fn in residual_fns
-            try
-                r = fn(y, y, y, ε_z, θ)
-                total += r^2
-            catch e
-                (e isa DomainError || e isa InexactError) && return S(NaN)
-                rethrow(e)
-            end
+        @inbounds for i in 1:n
+            total += F[i]^2
         end
         return total
     end

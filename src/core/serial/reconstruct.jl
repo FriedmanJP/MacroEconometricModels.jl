@@ -26,6 +26,8 @@ for types that omit transient caches (such as `Economy`).
 """
 serial_fields(::Type{T}) where {T} = fieldnames(T)
 serial_fields(::Type{<:Economy}) = (:name, :blocks, :ir)
+serial_fields(::Type{EquationBlock}) = (:ir,)
+serial_fields(::Type{AgentBlock}) = (:ir,)
 
 _as_symbol(x::Symbol) = x
 _as_symbol(x::AbstractString) = Symbol(x)
@@ -183,10 +185,31 @@ function serial_construct(::Type{SymExpr}, nt::NamedTuple; type_params=nothing)
 end
 
 function serial_construct(::Type{<:Economy}, nt::NamedTuple; type_params=nothing)
-    blks = Tuple(nt.blocks); ir = nt.ir
+    blks = AbstractBlock[nt.blocks...]; ir = nt.ir
     ir isa EconomyIR || throw(SerializationError("Economy.ir is not an EconomyIR"))
     ce = isempty(ir.agents) && all(b -> b isa EquationBlock, blks) ? compile(ir) : nothing
     return Economy(_as_symbol(nt.name), blks, ir, ce)
+end
+
+function serial_construct(::Type{EquationBlock}, nt::NamedTuple; type_params=nothing)
+    nt.ir isa BlockIR || throw(SerializationError("EquationBlock.ir is not a BlockIR"))
+    return EquationBlock(nt.ir)
+end
+
+function serial_construct(::Type{AgentBlock}, nt::NamedTuple; type_params=nothing)
+    nt.ir isa AgentBlockIR || throw(SerializationError("AgentBlock.ir is not an AgentBlockIR"))
+    return AgentBlock(nt.ir)
+end
+
+function serial_construct(::Type{<:EconomySteadyState}, nt::NamedTuple; type_params=nothing)
+    T = eltype(nt.values) <: AbstractFloat ? eltype(nt.values) :
+        (nt.residual_norm isa AbstractFloat ? typeof(nt.residual_norm) : Float64)
+    econ = nt.economy
+    econ isa Economy || throw(SerializationError("EconomySteadyState.economy is not an Economy"))
+    return EconomySteadyState{T}(
+        Vector{T}(nt.values), Vector{T}(nt.original), Vector{T}(nt.params),
+        T(nt.residual_norm), Bool(nt.converged), econ,
+    )
 end
 
 serial_construct(::Type{StateTransition}, nt::NamedTuple; type_params=nothing) =
@@ -312,13 +335,13 @@ function _from_serializable(::Type{<:_CompiledSpec}, p::AbstractDict, ::Int)
         T === Float64 && return s64
         return _CompiledSpec{T}(s64.endog, s64.exog, s64.params,
             Dict{Symbol,T}(k => convert(T, v) for (k, v) in s64.param_values),
-            s64.equations, s64.residual_fns, s64.n_expect, s64.forward_indices,
+            s64.equations, s64.n_expect, s64.forward_indices,
             T.(s64.steady_state), s64.ss_fn; original_endog=s64.original_endog,
             original_equations=s64.original_equations, augmented=s64.augmented,
             max_lag=s64.max_lag, max_lead=s64.max_lead, linear=s64.linear,
             bellman_utility=bu, bellman_beta=bb, bellman_consumption=bc,
             bellman_controls=bctrls, agents=agents, ir=ir, shock_L=s64.shock_L,
-            compiled=ce, varnames=varnames)
+            compiled=s64.compiled, varnames=varnames)
     end
     eqs = haskey(p, "eq_meta") ?
         _NamedEquation[_NamedEquation(_as_symbol(em["name"]),
@@ -329,7 +352,7 @@ function _from_serializable(::Type{<:_CompiledSpec}, p::AbstractDict, ::Int)
         ((!isempty(agents) && isempty(endog)) ? _NamedEquation[] :
          _NamedEquation[_NamedEquation(Symbol("eq_", i), nothing, :(0 + 0), (a, b, c, e, th) -> zero(T))
                         for i in eachindex(endog)])
-    return _CompiledSpec{T}(endog, exog, params, param_values, eqs, Function[eq.residual for eq in eqs],
+    return _CompiledSpec{T}(endog, exog, params, param_values, eqs,
         Int(p["n_expect"]), Int[Int(i) for i in _deser_field(p["forward_indices"])], steady_state, nothing;
         original_endog=Symbol[_as_symbol(s) for s in _deser_field(p["original_endog"])],
         augmented=Bool(p["augmented"]), max_lag=Int(p["max_lag"]), max_lead=Int(p["max_lead"]),

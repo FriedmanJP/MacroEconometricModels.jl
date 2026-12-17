@@ -153,7 +153,7 @@ end
     y_ss = alt_spec.steady_state
     theta = alt_spec.param_values
     eps_zero = zeros(cspec.n_exog)
-    resid = alt_spec.residual_fns[2](y_ss, y_ss, y_ss, eps_zero, theta)
+    resid = MacroEconometricModels._eval_spec_residual(alt_spec, 2, y_ss, y_ss, y_ss, eps_zero, theta)
     @test abs(resid) < 1e-10
 end
 

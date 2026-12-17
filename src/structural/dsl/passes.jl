@@ -91,12 +91,15 @@ function Base.:(==)(a::StructuralSparsity, b::StructuralSparsity)
            a.ss_scc_blocks == b.ss_scc_blocks
 end
 
-# Thread-safe lazy cache for the compiled symbolic steady-state plan (shared across parameter updates)
+# Thread-safe lazy cache for the compiled symbolic steady-state plan, 1-equation TapeKernel
+# slices, and scalar parameter SymExpr TapeKernels (shared across parameter updates)
 mutable struct _SSPlanCache
     @atomic plan::Any
+    @atomic eq_kernels::Any
+    const param_tapes::Dict{SymExpr,TapeKernel}
     const lock::ReentrantLock
 end
-_SSPlanCache() = _SSPlanCache(nothing, ReentrantLock())
+_SSPlanCache() = _SSPlanCache(nothing, nothing, Dict{SymExpr,TapeKernel}(), ReentrantLock())
 Base.:(==)(::_SSPlanCache, ::_SSPlanCache) = true
 Base.isequal(::_SSPlanCache, ::_SSPlanCache) = true
 Base.hash(::_SSPlanCache, h::UInt) = hash(:_SSPlanCache, h)
@@ -1850,7 +1853,17 @@ end
 # EquationBlock Protocol Evaluation (Steady State & Transition via TapeKernel)
 # =============================================================================
 
-function _compile_equation_block_rhs(b::EquationBlock)
+struct _CompiledEquationBlockRHS
+    kernel::TapeKernel
+    all_vars::Vector{Symbol}
+    var_idx::Dict{Symbol,Int}
+    out_names::Vector{Symbol}
+    param_names::Vector{Symbol}
+    out_var_indices::Vector{Int}
+    port_out_indices::Vector{Int}
+end
+
+function _build_compiled_equation_block_rhs(b::EquationBlock)::_CompiledEquationBlockRHS
     ir = b.ir
     ports = block_ports(b)
     all_vars = Symbol[]
@@ -1891,16 +1904,59 @@ function _compile_equation_block_rhs(b::EquationBlock)
     k = compile_tape(rhs_exprs, var_idx, Dict{Symbol,Int}(), param_idx;
                      n_endog=length(all_vars), n_exog=0, n_params=length(param_names),
                      enable_cse=false)
-    return k, all_vars, var_idx, out_names, param_names
+    out_var_indices = Int[var_idx[on] for on in out_names]
+    port_out_indices = Int[var_idx[out] for out in ir.outputs]
+    return _CompiledEquationBlockRHS(
+        k, all_vars, var_idx, out_names, param_names, out_var_indices, port_out_indices,
+    )
+end
+
+function _get_compiled_equation_block_rhs(b::EquationBlock)::_CompiledEquationBlockRHS
+    cache = b.kernel_cache
+    c = @atomic :acquire cache.payload
+    c !== nothing && return c::_CompiledEquationBlockRHS
+    return lock(cache.lock) do
+        c2 = @atomic :monotonic cache.payload
+        c2 !== nothing && return c2::_CompiledEquationBlockRHS
+        built = _build_compiled_equation_block_rhs(b)
+        @atomic :release cache.payload = built
+        return built
+    end
+end
+
+function _compile_equation_block_rhs(b::EquationBlock)
+    c = _get_compiled_equation_block_rhs(b)
+    return c.kernel, c.all_vars, c.var_idx, c.out_names, c.param_names
+end
+
+function _equation_block_param_vec(b::EquationBlock, param_names::Vector{Symbol}, params::AbstractDict)::Vector{Float64}
+    np = length(param_names)
+    θ = Vector{Float64}(undef, np)
+    ir_ps = b.ir.parameters
+    @inbounds for i in 1:np
+        pn = param_names[i]
+        if haskey(params, pn)
+            θ[i] = Float64(params[pn])
+        else
+            pd = ir_ps[i]
+            θ[i] = (pd.derived_expr === nothing && !isnan(pd.value)) ? pd.value : block_parameters(b)[pn]
+        end
+    end
+    return θ
 end
 
 function block_steady_state(b::EquationBlock, inputs::AbstractDict, params::AbstractDict)
-    k, all_vars, var_idx, out_names, param_names = _compile_equation_block_rhs(b)
-    θ = Float64[haskey(params, p) ? Float64(params[p]) : block_parameters(b)[p] for p in param_names]
-    y = zeros(Float64, length(all_vars))
-    for (v, idx) in var_idx
+    c = _get_compiled_equation_block_rhs(b)
+    k = c.kernel
+    all_vars = c.all_vars
+    out_vidx = c.out_var_indices
+    θ = _equation_block_param_vec(b, c.param_names, params)
+    nvar = length(all_vars)
+    y = zeros(Float64, nvar)
+    @inbounds for i in 1:nvar
+        v = all_vars[i]
         if haskey(inputs, v)
-            y[idx] = Float64(inputs[v])
+            y[i] = Float64(inputs[v])
         end
     end
     empty_e = Float64[]
@@ -1910,32 +1966,42 @@ function block_steady_state(b::EquationBlock, inputs::AbstractDict, params::Abst
     # Evaluate sequentially so later equations in the block can use earlier outputs
     @inbounds for op in ops
         if op.op == OP_STORE_OUT
-            y[var_idx[out_names[op.arg1]]] = regs[op.dst]
+            y[out_vidx[op.arg1]] = regs[op.dst]
         else
             _exec_tape_op!(regs, op, consts, y, y, y, empty_e, θ)
         end
     end
-    return Dict{Symbol,Float64}(out => y[var_idx[out]] for out in b.ir.outputs)
+    outs = b.ir.outputs
+    p_idx = c.port_out_indices
+    return Dict{Symbol,Float64}(outs[i] => y[p_idx[i]] for i in eachindex(outs))
 end
 
 function block_transition(b::EquationBlock, input_paths::AbstractDict, ss,
                           params::AbstractDict, T::Int)
-    k, all_vars, var_idx, out_names, param_names = _compile_equation_block_rhs(b)
-    θ = Float64[haskey(params, p) ? Float64(params[p]) : block_parameters(b)[p] for p in param_names]
+    c = _get_compiled_equation_block_rhs(b)
+    k = c.kernel
+    all_vars = c.all_vars
+    out_vidx = c.out_var_indices
+    θ = _equation_block_param_vec(b, c.param_names, params)
     nvar = length(all_vars)
-    paths = Dict{Symbol,Vector{Float64}}()
-    ss_vals = Dict{Symbol,Float64}()
-    for v in all_vars
+    path_vecs = Vector{Vector{Float64}}(undef, nvar)
+    ss_vec = Vector{Float64}(undef, nvar)
+    for i in 1:nvar
+        v = all_vars[i]
         if haskey(input_paths, v)
-            p = Float64.(input_paths[v])
-            length(p) == T || throw(DimensionMismatch(
-                "block_transition: input path `:$v` has length $(length(p)) != $T."))
-            paths[v] = p
-            ss_vals[v] = ss isa AbstractDict && haskey(ss, v) ? Float64(ss[v]) : p[end]
+            raw_p = input_paths[v]
+            length(raw_p) == T || throw(DimensionMismatch(
+                "block_transition: input path `:$v` has length $(length(raw_p)) != $T."))
+            p = Vector{Float64}(undef, T)
+            @inbounds for t in 1:T
+                p[t] = Float64(raw_p[t])
+            end
+            path_vecs[i] = p
+            ss_vec[i] = ss isa AbstractDict && haskey(ss, v) ? Float64(ss[v]) : p[end]
         else
             sval = ss isa AbstractDict && haskey(ss, v) ? Float64(ss[v]) : 0.0
-            paths[v] = fill(sval, T)
-            ss_vals[v] = sval
+            path_vecs[i] = fill(sval, T)
+            ss_vec[i] = sval
         end
     end
 
@@ -1948,30 +2014,34 @@ function block_transition(b::EquationBlock, input_paths::AbstractDict, ss,
     consts = k.consts
 
     for t in 1:T
-        @inbounds for (i, v) in enumerate(all_vars)
-            pv = paths[v]
+        @inbounds for i in 1:nvar
+            pv = path_vecs[i]
             y_cur[i] = pv[t]
-            y_lag[i] = t == 1 ? ss_vals[v] : pv[t - 1]
-            y_lead[i] = t == T ? ss_vals[v] : pv[t + 1]
+            y_lag[i] = t == 1 ? ss_vec[i] : pv[t - 1]
+            y_lead[i] = t == T ? ss_vec[i] : pv[t + 1]
         end
         @inbounds for op in ops
             if op.op == OP_STORE_OUT
-                ov = out_names[op.arg1]
+                vi = out_vidx[op.arg1]
                 val = regs[op.dst]
-                paths[ov][t] = val
-                y_cur[var_idx[ov]] = val
+                path_vecs[vi][t] = val
+                y_cur[vi] = val
             else
                 _exec_tape_op!(regs, op, consts, y_cur, y_lag, y_lead, empty_e, θ)
             end
         end
     end
-    return Dict{Symbol,Vector{Float64}}(out => paths[out] for out in b.ir.outputs)
+    outs = b.ir.outputs
+    p_idx = c.port_out_indices
+    return Dict{Symbol,Vector{Float64}}(outs[i] => path_vecs[p_idx[i]] for i in eachindex(outs))
 end
+
+const _INFO_PARAM_TAPE_CACHE = Base.Lockable(Dict{Tuple{Vector{Symbol},SymExpr},TapeKernel}())
 
 function _resolve_info_decl_runtime(inf::InformationDecl, params::AbstractDict)
     inf.kind === :full && return FullInformation()
     # Evaluate any parameter bindings against params
-    pnames = Symbol[Symbol(k) for k in keys(params)]
+    pnames = sort!(Symbol[Symbol(k) for k in keys(params)])
     pidx = Dict{Symbol,Int}(pnames[i] => i for i in eachindex(pnames))
     θ = Float64[Float64(params[p]) for p in pnames]
     eval_se = function (se::SymExpr)
@@ -1980,10 +2050,15 @@ function _resolve_info_decl_runtime(inf::InformationDecl, params::AbstractDict)
         elseif (se.kind === :ident || se.kind === :param) && haskey(pidx, se.val::Symbol)
             return θ[pidx[se.val::Symbol]]
         end
-        # Convert bare :ident nodes to :param for TapeKernel evaluation
+        # Convert bare :ident nodes to :param for cached TapeKernel evaluation
         se_p = _ident_to_param_symexpr(se, pidx)
-        k = compile_tape(SymExpr[se_p], Dict{Symbol,Int}(), Dict{Symbol,Int}(), pidx;
-                         n_endog=0, n_exog=0, n_params=length(pidx))
+        cache_key = (pnames, se_p)
+        k = lock(_INFO_PARAM_TAPE_CACHE) do d
+            get!(d, cache_key) do
+                compile_tape(SymExpr[se_p], Dict{Symbol,Int}(), Dict{Symbol,Int}(), pidx;
+                             n_endog=0, n_exog=0, n_params=length(pidx))
+            end
+        end
         F = Vector{Float64}(undef, 1)
         empty_v = Float64[]
         residual!(F, k, empty_v, empty_v, empty_v, empty_v, θ)
@@ -2070,7 +2145,7 @@ end
 # =============================================================================
 
 """
-    Economy{B<:Tuple, C<:Union{Nothing,CompiledEconomy}} <: AbstractStructuralModel
+    Economy <: AbstractStructuralModel
     Economy(blocks::AbstractBlock...; name=:economy, params=ParameterDecl[], variables=VariableDecl[], shocks=ShockDecl[], shock_correlations=Tuple{Symbol,Symbol,Any}[], info=FullInformation(), calibrate=CalibrationTargetIR[], constraints=ConstraintIR[], steady_state=Pair{Symbol,SymExpr}[], metadata=Pair{Symbol,Any}[], compile_now=false) -> Economy
 
 Top-level compositional macroeconomic model container unifying macro-defined
@@ -2079,9 +2154,9 @@ arbitrary user-defined external [`AbstractBlock`](@ref) subtypes.
 
 # Fields
 - `name::Symbol`: economy identifier.
-- `blocks::B`: concrete tuple of constituent [`AbstractBlock`](@ref)s.
+- `blocks::Vector{AbstractBlock}`: ordered vector of constituent [`AbstractBlock`](@ref)s.
 - `ir::EconomyIR`: assembled pure-data [`EconomyIR`](@ref) capturing all equation and agent blocks plus economy-level declarations.
-- `compiled::C`: optional eagerly compiled [`CompiledEconomy`](@ref) (`nothing` when `compile_now=false`).
+- `compiled::Union{Nothing,CompiledEconomy{TapeKernel}}`: optional eagerly compiled [`CompiledEconomy`](@ref) (`nothing` when `compile_now=false`).
 
 # Keyword Arguments
 - `name::Symbol=:economy`: model name symbol.
@@ -2099,12 +2174,18 @@ arbitrary user-defined external [`AbstractBlock`](@ref) subtypes.
 # See Also
 [`EconomyIR`](@ref), [`CompiledEconomy`](@ref), [`compile`](@ref), [`EquationBlock`](@ref), [`AgentBlock`](@ref)
 """
-struct Economy{B<:Tuple, C<:Union{Nothing,CompiledEconomy}} <: AbstractStructuralModel
+struct Economy <: AbstractStructuralModel
     name::Symbol
-    blocks::B
+    blocks::Vector{AbstractBlock}
     ir::EconomyIR
-    compiled::C
+    compiled::Union{Nothing,CompiledEconomy{TapeKernel}}
 end
+
+Economy(name::Symbol, blocks::Tuple, ir::EconomyIR,
+        compiled::Union{Nothing,CompiledEconomy{TapeKernel}}=nothing) =
+    Economy(name, AbstractBlock[blocks...], ir, compiled)
+Economy(name::Symbol, blocks::AbstractVector{<:AbstractBlock}, ir::EconomyIR) =
+    Economy(name, blocks isa Vector{AbstractBlock} ? blocks : AbstractBlock[blocks...], ir, nothing)
 
 function Base.show(io::IO, econ::Economy)
     n_eq = sum(length(b.equations) for b in econ.ir.blocks; init=0)
@@ -2160,8 +2241,9 @@ function Economy(
         metadata=Pair{Symbol,Any}[metadata...],
     )
 
+    blks_vec = AbstractBlock[blocks...]
     ce = compile_now ? compile(ir) : nothing
-    return Economy{typeof(blocks),typeof(ce)}(name, blocks, ir, ce)
+    return Economy(name, blks_vec, ir, ce)
 end
 
 compile(econ::Economy; passes::AbstractVector{<:AbstractIRPass}=default_passes(econ.ir)) =
@@ -2366,9 +2448,9 @@ function with_information(econ::Economy, pairs::Pair{Symbol,<:AbstractInformatio
             "with_information: block `:$k` not found in economy `:$(econ.name)` (available: $(sort!(collect(bnames)))).";
             context="with_information"))
     end
-    new_blocks = Tuple(
+    new_blocks = AbstractBlock[
         haskey(info_map, block_name(b)) ? with_information(b, info_map[block_name(b)]) : b
         for b in econ.blocks
-    )
-    return Economy{typeof(new_blocks),Nothing}(econ.name, new_blocks, econ.ir, nothing)
+    ]
+    return Economy(econ.name, new_blocks, econ.ir, nothing)
 end
