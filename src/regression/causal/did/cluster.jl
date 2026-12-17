@@ -45,19 +45,38 @@ function _cluster_vcov(X::Matrix{T}, resid::Vector{T},
                        cluster_ids::Vector{Int};
                        n_absorbed::Int=0) where {T<:AbstractFloat}
     N, K = size(X)
-    clusters = unique(cluster_ids)
-    G = length(clusters)
+    XtX_inv = Matrix{T}(robust_inv(X' * X; silent=true))
+    S = X .* resid
+    _score_cluster_vcov(S, XtX_inv, cluster_ids; n_absorbed=n_absorbed)
+end
 
-    XtX_inv = robust_inv(X' * X; silent=true)
+"""
+    _score_cluster_vcov(S::Matrix{T}, bread::Matrix{T}, cluster_ids::Vector{Int};
+                        n_absorbed::Int=0) where {T}
 
-    # Meat: sum of outer products of cluster scores
+Compute cluster-robust sandwich covariance `bread * (correction * M) * bread'` from an
+`N × K` matrix of observation-level score contributions `S` in `O(N * K^2)` time via
+pre-indexed cluster buckets (zero `O(G * N)` rescans).
+"""
+function _score_cluster_vcov(S::Matrix{T}, bread::Matrix{T},
+                             cluster_ids::Vector{Int};
+                             n_absorbed::Int=0) where {T<:AbstractFloat}
+    N, K = size(S)
+    cmap = _group_index_map(cluster_ids)
+    G = length(cmap)
+
     meat = zeros(T, K, K)
-    for g in clusters
-        mask = cluster_ids .== g
-        X_g = X[mask, :]
-        u_g = resid[mask]
-        score_g = X_g' * u_g  # K x 1
-        meat .+= score_g * score_g'
+    score_g = zeros(T, K)
+    @inbounds for idx in values(cmap)
+        fill!(score_g, zero(T))
+        for i in idx
+            for j in 1:K
+                score_g[j] += S[i, j]
+            end
+        end
+        for a in 1:K, b in 1:K
+            meat[a, b] += score_g[a] * score_g[b]
+        end
     end
 
     # Small-sample correction: G/(G-1) * (N-1)/(N-K-n_absorbed)
@@ -65,7 +84,88 @@ function _cluster_vcov(X::Matrix{T}, resid::Vector{T},
     g_fac = G > 1 ? T(G) / T(G - 1) : one(T)
     correction = g_fac * T(max(N - 1, 1)) / T(max(N - K - n_absorbed, 1))
 
-    Matrix{T}(XtX_inv * (correction .* meat) * XtX_inv)
+    V = Matrix{T}(bread * (correction .* meat) * bread')
+    Matrix{T}((V .+ V') ./ 2)
+end
+
+"""
+    _did_vcov_from_scores(S::Matrix{T}, bread::Matrix{T}, unit_ids::Vector{Int},
+                          time_ids::Vector{Int}, cluster::Symbol;
+                          n_absorbed::Int=0, n_absorbed_unit::Int=0,
+                          n_absorbed_time::Int=0) where {T}
+
+Dispatch to unit, time, or two-way (CGM 2011) clustered covariance from observation-level
+scores `S` (`N × K`) and symmetric/general bread matrix `bread` (`K × K`), preserving exact
+reghdfe-style nested FE absorbed-DoF adjustments.
+"""
+function _did_vcov_from_scores(S::Matrix{T}, bread::Matrix{T},
+                               unit_ids::Vector{Int}, time_ids::Vector{Int},
+                               cluster::Symbol;
+                               n_absorbed::Int=0,
+                               n_absorbed_unit::Int=0,
+                               n_absorbed_time::Int=0) where {T<:AbstractFloat}
+    if cluster == :unit
+        na = if n_absorbed_unit > 0 && n_absorbed_time > 0
+            max(n_absorbed_time - 1, 0)
+        elseif n_absorbed_time > 0
+            n_absorbed_time
+        else
+            n_absorbed
+        end
+        return _score_cluster_vcov(S, bread, unit_ids; n_absorbed=na)
+    elseif cluster == :time
+        na = if n_absorbed_unit > 0 && n_absorbed_time > 0
+            max(n_absorbed_unit - 1, 0)
+        elseif n_absorbed_unit > 0
+            n_absorbed_unit
+        else
+            n_absorbed
+        end
+        return _score_cluster_vcov(S, bread, time_ids; n_absorbed=na)
+    elseif cluster == :twoway
+        if n_absorbed_unit > 0 && n_absorbed_time > 0
+            abs_unit = max(n_absorbed_time - 1, 0)
+            abs_time = max(n_absorbed_unit - 1, 0)
+            abs_het = max(n_absorbed_unit + n_absorbed_time - 1, 0)
+        elseif n_absorbed_unit > 0 || n_absorbed_time > 0
+            abs_unit = n_absorbed_time
+            abs_time = n_absorbed_unit
+            abs_het = n_absorbed_unit + n_absorbed_time
+        else
+            abs_unit = n_absorbed
+            abs_time = n_absorbed
+            abs_het = n_absorbed
+        end
+        V_unit = _score_cluster_vcov(S, bread, unit_ids; n_absorbed=abs_unit)
+        V_time = _score_cluster_vcov(S, bread, time_ids; n_absorbed=abs_time)
+        N = size(S, 1)
+        # Collision-free intersection cluster on (unit, time) pairs
+        pair_map = Dict{Tuple{Int,Int},Int}()
+        inter_ids = Vector{Int}(undef, N)
+        next_id = 0
+        @inbounds for i in 1:N
+            key = (unit_ids[i], time_ids[i])
+            cid = get(pair_map, key, 0)
+            if cid == 0
+                next_id += 1
+                pair_map[key] = next_id
+                cid = next_id
+            end
+            inter_ids[i] = cid
+        end
+        V_het = _score_cluster_vcov(S, bread, inter_ids; n_absorbed=abs_het)
+        V_twoway = (V_unit .+ V_time .- V_het)
+        V_twoway = (V_twoway .+ V_twoway') ./ 2
+        ev = eigvals(Symmetric(V_twoway))
+        if any(ev .< zero(T))
+            F = eigen(Symmetric(V_twoway))
+            V_twoway = F.vectors * Diagonal(max.(F.values, zero(T))) * F.vectors'
+            V_twoway = (V_twoway .+ V_twoway') ./ 2
+        end
+        return Matrix{T}(V_twoway)
+    else
+        throw(ArgumentError("cluster must be :unit, :time, or :twoway, got :$cluster"))
+    end
 end
 
 """

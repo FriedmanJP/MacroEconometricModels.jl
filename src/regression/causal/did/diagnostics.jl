@@ -36,15 +36,7 @@ function bacon_decomposition(pd::PanelData{T}, outcome::Union{String,Symbol},
                              treatment::Union{String,Symbol}) where {T<:AbstractFloat}
     outcome_col = _resolve_varindex(pd, outcome)
     treat_col = _resolve_varindex(pd, treatment)
-    timing = _extract_treatment_timing(pd, treat_col)
-
-    # Override timing with cohort_id if present
-    if pd.cohort_id !== nothing
-        for g in 1:pd.n_groups
-            mask = pd.group_id .== g
-            timing[g] = pd.cohort_id[findfirst(mask)]
-        end
-    end
+    timing = _extract_did_timing(pd, treat_col)
 
     all_times = sort(unique(pd.time_id))
     n_times = length(all_times)
@@ -70,9 +62,17 @@ function bacon_decomposition(pd::PanelData{T}, outcome::Union{String,Symbol},
     c_i = Int[]
     c_j = Int[]
 
+    cohort_units = Dict{Int, Vector{Int}}()
+    for g_k in cohorts
+        cohort_units[g_k] = Int[]
+    end
+    for (g, t) in timing
+        haskey(cohort_units, t) && push!(cohort_units[t], g)
+    end
+
     # 2x2 comparisons
     for (idx_k, g_k) in enumerate(cohorts)
-        units_k = [g for (g, t) in timing if t == g_k]
+        units_k = cohort_units[g_k]
         n_k = length(units_k)
 
         # Treated vs Never-treated
@@ -90,7 +90,7 @@ function bacon_decomposition(pd::PanelData{T}, outcome::Union{String,Symbol},
         # Earlier vs Later and Later vs Earlier
         for (idx_l, g_l) in enumerate(cohorts)
             g_k == g_l && continue
-            units_l = [g for (g, t) in timing if t == g_l]
+            units_l = cohort_units[g_l]
             n_l = length(units_l)
 
             if g_k < g_l
@@ -401,15 +401,7 @@ all underlying ATT(g,t).
 """
 function test_negative_weights(pd::PanelData{T}, treatment::Union{String,Symbol}) where {T<:AbstractFloat}
     treat_col = _resolve_varindex(pd, treatment)
-    timing = _extract_treatment_timing(pd, treat_col)
-
-    # Override timing with cohort_id if present
-    if pd.cohort_id !== nothing
-        for g in 1:pd.n_groups
-            mask = pd.group_id .== g
-            timing[g] = pd.cohort_id[findfirst(mask)]
-        end
-    end
+    timing = _extract_did_timing(pd, treat_col)
 
     all_times = sort(unique(pd.time_id))
     cohorts = _cohort_set(timing)

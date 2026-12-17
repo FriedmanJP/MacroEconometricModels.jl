@@ -400,7 +400,7 @@ the latter via the Armstrong-Kolesár fixed-length CI.
 - `conf_level::T`
 - `restriction::Symbol` — `:rm` (relative magnitudes) or `:sd` (second differences)
 - `M::T` — smoothness bound (active when `restriction == :sd`)
-- `method::Symbol` — `:flci` (Δ^SD) or `:delta_id` (Δ^RM identified set + delta CI)
+- `method::Symbol` — `:flci` (Δ^SD) or `:arp_hybrid` (Δ^RM ARP hybrid C-LF)
 
 # References
 - Rambachan, A. & Roth, J. (2023). *RES* 90(5), 2555-2591.
@@ -657,9 +657,12 @@ function Base.show(io::IO, r::HonestDiDResult{T}) where {T}
     println(io)
     bound_label = r.restriction == :sd ? "M (Δ^SD)" : "M̄ (Δ^RM)"
     bound_value = r.restriction == :sd ? r.M : r.Mbar
+    method_lbl = r.method == :flci ? "FLCI (Armstrong-Kolesár)" :
+                 r.method == :arp_hybrid ? "ARP hybrid (C-LF)" :
+                 string(r.method)
     summary_data = Any[
         bound_label         _fmt(bound_value);
-        "Method"            (r.method == :flci ? "FLCI (Armstrong-Kolesár)" : "identified set + delta CI");
+        "Method"            method_lbl;
         "Breakdown value"   _fmt(r.breakdown_value);
         "Conf. level"       _fmt(r.conf_level);
     ]

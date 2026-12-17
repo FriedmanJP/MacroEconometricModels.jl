@@ -233,8 +233,7 @@ end
     @test abs(me_re.effects[1]) < abs(coef(m_re)[2]) && all(me_re.se .> 0)
 
     m_fe = estimate_panel_logit(pd, :y, [:x1]; model=:fe)
-    me_fe = marginal_effects(m_fe)
-    @test length(me_fe.effects) == 1 && me_fe.effects[1] > 0 && all(me_fe.se .> 0)
+    @test_throws ArgumentError marginal_effects(m_fe)
 
     me_cre = marginal_effects(m_cre)
     @test length(me_cre.effects) == 1 && !any(endswith("_mean"), me_cre.varnames)

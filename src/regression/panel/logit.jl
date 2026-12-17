@@ -27,7 +27,7 @@ Estimate a panel logistic regression model.
 
 # Keyword Arguments
 - `model::Symbol` -- `:pooled`, `:fe`, `:re`, or `:cre` (default: `:pooled`)
-- `cov_type::Symbol` -- covariance type: `:ols`, `:cluster` (default)
+- `cov_type::Symbol` -- covariance type: `:ols` / `:mle` (information inverse) or `:cluster` (default)
 - `max_iter::Int` -- maximum iterations (default 2000; FE conditional logit often needs 1000+)
 - `tol` -- convergence tolerance (default 1e-8). Under `model=:fe` it is applied to the
   sup-norm of the conditional score, floored at `1e-5`; standard errors come from the
@@ -62,8 +62,8 @@ function estimate_panel_logit(pd::PanelData{T}, depvar::Union{Symbol,AbstractStr
     indep_syms = Symbol[Symbol(v) for v in indepvars]
     model in (:pooled, :fe, :re, :cre) ||
         throw(ArgumentError("model must be :pooled, :fe, :re, or :cre; got :$model"))
-    cov_type in (:ols, :cluster) ||
-        throw(ArgumentError("cov_type must be :ols or :cluster; got :$cov_type"))
+    cov_type in (:ols, :mle, :cluster) ||
+        throw(ArgumentError("cov_type must be :ols, :mle, or :cluster; got :$cov_type"))
 
     # ---- Extract data columns ----
     y_idx = findfirst(==(String(dep_sym)), pd.varnames)
@@ -112,8 +112,13 @@ function _xtlogit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                          cov_type::Symbol, maxiter::Int, tol::T;
                          depvar_name::String="y") where {T}
     # Add intercept
-    X_c = hcat(ones(T, n), X)
     k_full = k + 1
+    n > k_full || throw(ArgumentError(
+        "estimate_panel_logit (:pooled): need n > k + 1 (n=$n, k=$k + intercept)"))
+    s_y = sum(y)
+    (s_y > zero(T) && s_y < T(n)) || throw(ArgumentError(
+        "estimate_panel_logit (:pooled): dependent variable has no variation (all 0 or all 1)"))
+    X_c = hcat(ones(T, n), X)
     vn = vcat(["_cons"], [String(v) for v in indepvars])
 
     # IRLS logit
@@ -279,11 +284,12 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     # No intercept for conditional logit (conditioned out)
     vn = [String(v) for v in indepvars]
 
-    # Identify groups to keep (must have variation in y)
+    # Identify groups to keep (must have variation in y; O(n) via _group_index_map, I6)
+    gmap_all = _group_index_map(groups)
     keep_groups = Int[]
     group_obs = Dict{Int,Vector{Int}}()
     for g in unique_groups
-        idx = findall(==(g), groups)
+        idx = gmap_all[g]
         y_g = y[idx]
         s_g = round(Int, sum(y_g))
         T_g = length(idx)
@@ -309,6 +315,9 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     end
     X_act = X[:, keep_cols]
     k_act = length(keep_cols)
+    n_cond_dof = sum(length(group_obs[g]) - 1 for g in keep_groups)
+    n_cond_dof > k_act || throw(ArgumentError(
+        "estimate_panel_logit (:fe): insufficient conditional degrees of freedom ($n_cond_dof) for $k_act active regressor(s)"))
 
     # Newton-Raphson on the conditional log-likelihood (globally concave), stepping with
     # the conditional information. Convergence is judged on ‖∇‖∞: the loglik-change rule
@@ -358,7 +367,6 @@ function _xtlogit_fe(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
 
     fitted_all = zeros(T, n)
     keep_set = Set(keep_groups)
-    gmap_all = _group_index_map(groups)
     for g in unique_groups
         idx = gmap_all[g]
         if g in keep_set
@@ -868,31 +876,51 @@ function _agh_foc_stationary(g::Vector{T}, info::Matrix{T},
     all(isfinite, step) && norm(step) <= sqrt(eps(T)) * (one(T) + norm(theta))
 end
 
-function _xtlogit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
-                     groups::Vector{Int}, unique_groups::Vector{Int},
-                     N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
-                     cov_type::Symbol, maxiter::Int, tol::T,
-                     n_quadrature::Int; depvar_name::String="y") where {T}
-    # Add intercept
-    X_c = hcat(ones(T, n), X)
-    k_full = k + 1
-    vn = vcat(["_cons"], [String(v) for v in indepvars])
-
-    # Pre-compute group obs indices
-    group_obs = Dict{Int,Vector{Int}}()
-    for g in unique_groups
-        group_obs[g] = findall(==(g), groups)
+# Fit the 2-parameter intercept + σ_u random-effects logit null model (H0: β_slopes = 0)
+# so LR χ² tests and McFadden pseudo-R² compare against the RE null rather than pooled σ_u=0 (B5).
+function _re_logit_null_loglik(y::Vector{T}, unique_groups::Vector{Int},
+                               group_obs::Dict{Int,Vector{Int}},
+                               nodes::Vector{Float64}, weights::Vector{Float64},
+                               maxiter::Int, tol::T) where {T<:AbstractFloat}
+    n = length(y)
+    p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
+    ll_pooled = T(n) * (p_bar * log(p_bar) + (one(T) - p_bar) * log(one(T) - p_bar))
+    X_null = ones(T, n, 1)
+    theta0 = T[log(p_bar / (one(T) - p_bar)), zero(T)]
+    nll_null(th) = -_re_logit_agh_loglik(th, y, X_null, unique_groups, group_obs, nodes, weights)
+    ll_re = try
+        res_null = _minimize_unconstrained(nll_null, theta0;
+            method=:lbfgs, ad=:forward, g_tol=default_abstol(T),
+            iterations=min(maxiter, 500), f_reltol=tol)
+        th_null, _ = _agh_newton_polish(nll_null, res_null.minimizer)
+        _re_logit_agh_loglik(th_null, y, X_null, unique_groups, group_obs, nodes, weights)
+    catch
+        ll_pooled
     end
+    isfinite(ll_re) ? max(ll_re, ll_pooled) : ll_pooled
+end
 
-    # GH nodes/weights
+function _xtlogit_re_core(pd::PanelData{T}, y::Vector{T}, X_c::Matrix{T},
+                          vn::Vector{String}, method::Symbol,
+                          groups::Vector{Int}, unique_groups::Vector{Int},
+                          N::Int, n::Int, cov_type::Symbol, maxiter::Int,
+                          tol::T, n_quadrature::Int, depvar_name::String) where {T}
+    k_full = size(X_c, 2)
+    n_params = k_full + 1
+    n > n_params || throw(ArgumentError(
+        "estimate_panel_logit (:$method): need n > n_params (n=$n, n_params=$n_params including intercept and log_sigma_u)"))
+    s_y = sum(y)
+    (s_y > zero(T) && s_y < T(n)) || throw(ArgumentError(
+        "estimate_panel_logit (:$method): dependent variable has no variation (all 0 or all 1)"))
+
+    group_obs = _group_index_map(groups)
     nodes, weights = _gauss_hermite_nodes_weights(n_quadrature)
 
     # Initialize: pooled logit coefficients + log(sigma_u) = log(1)
     beta_init, _, _, _, _, _ = _irls_logit(y, X_c; max_iter=50, tol=max(T(1e-6), default_abstol(T)))
     theta0 = vcat(beta_init, zero(T))  # [beta; log_sigma_u]
 
-    # Maximize the adaptive-GH marginal loglik with LBFGS on ForwardDiff gradients (replaces
-    # the ad-hoc gradient ascent whose function-value stopping rule reported false convergence).
+    # Maximize the adaptive-GH marginal loglik with LBFGS on ForwardDiff gradients
     nll(th) = -_re_logit_agh_loglik(th, y, X_c, unique_groups, group_obs, nodes, weights)
     res = _minimize_unconstrained(nll, theta0;
         method=:lbfgs, ad=:forward, g_tol=default_abstol(T), iterations=maxiter, f_reltol=tol)
@@ -905,56 +933,60 @@ function _xtlogit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
     sigma_u = exp(theta[k_full + 1])
     loglik_final = _re_logit_agh_loglik(theta, y, X_c, unique_groups, group_obs, nodes, weights)
 
-    # Louis score/information: one pass serves the honest-convergence FOC check and the
-    # covariance (bread + cluster meat) without differentiating through the mode search.
+    # Louis score/information: one pass serves the honest-convergence FOC check and the VCE
     _, info_L, group_scores = _re_logit_agh_score_info(theta, y, X_c, unique_groups,
                                                        group_obs, nodes, weights)
 
-    # Honest convergence: the true gradient norm is near zero, or the FOC holds in the
-    # information metric (stiff surfaces float the raw gradient on rounding noise > 1e-5).
     converged = isfinite(gnorm) && (gnorm < T(1e-5) ||
                                     _agh_foc_stationary(g_pol, info_L, theta))
-    converged || _warn_nonconvergence("estimate_xtlogit (:re)", iterations, maxiter; metric=gnorm)
+    converged || _warn_nonconvergence("estimate_xtlogit (:$method)", iterations, maxiter; metric=gnorm)
 
-    # Covariance: Louis observed-information bread, optionally sandwich-clustered by entity.
-    n_params = k_full + 1
     vcov_full = _re_logit_vcov(info_L, group_scores, n, cov_type)
     vcov_mat = vcov_full[1:k_full, 1:k_full]
 
     # Fitted probabilities (marginal, integrating out alpha)
     fitted = zeros(T, n)
+    n_quad = length(nodes)
     for g in unique_groups
         idx = group_obs[g]
-        X_g = X_c[idx, :]
+        X_g = @view X_c[idx, :]
         eta_g = X_g * beta
         for (j, i) in enumerate(idx)
             p = zero(T)
-            for q in 1:n_quadrature
+            for q in 1:n_quad
                 alpha = sqrt(T(2)) * sigma_u * T(nodes[q])
                 wq = T(weights[q]) / sqrt(T(pi))
-                p += wq / (one(T) + exp(-(eta_g[j] + alpha)))
+                p += wq * _agh_logistic(eta_g[j] + alpha)
             end
             fitted[i] = p
         end
     end
 
-    # Null log-likelihood
-    p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
-    loglik_null = T(n) * (p_bar * log(p_bar) + (one(T) - p_bar) * log(one(T) - p_bar))
+    # Null log-likelihood: intercept + σ_u RE null model (B5)
+    loglik_null = _re_logit_null_loglik(y, unique_groups, group_obs, nodes, weights, maxiter, tol)
 
     pseudo_r2 = one(T) - loglik_final / loglik_null
     aic_val = -2 * loglik_final + 2 * T(n_params)
     bic_val = -2 * loglik_final + log(T(n)) * T(n_params)
-
-    # rho = sigma_u^2 / (sigma_u^2 + pi^2/3)
     rho = sigma_u^2 / (sigma_u^2 + T(pi)^2 / 3)
 
     PanelLogitModel{T}(
         beta, vcov_mat, y, X_c, fitted,
         loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
         sigma_u, rho,
-        vn, :re, cov_type, converged, iterations, n, N, pd, depvar_name
+        vn, method, cov_type, converged, iterations, n, N, pd, depvar_name
     )
+end
+
+function _xtlogit_re(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
+                     groups::Vector{Int}, unique_groups::Vector{Int},
+                     N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
+                     cov_type::Symbol, maxiter::Int, tol::T,
+                     n_quadrature::Int; depvar_name::String="y") where {T}
+    X_c = hcat(ones(T, n), X)
+    vn = vcat(["_cons"], [String(v) for v in indepvars])
+    _xtlogit_re_core(pd, y, X_c, vn, :re, groups, unique_groups, N, n,
+                     cov_type, maxiter, tol, n_quadrature, depvar_name)
 end
 
 """
@@ -996,101 +1028,30 @@ function _xtlogit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                       N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
                       cov_type::Symbol, maxiter::Int, tol::T,
                       n_quadrature::Int; depvar_name::String="y") where {T}
-    # Compute group means
-    X_means = zeros(T, n, k)
-    for g in unique_groups
-        idx = findall(==(g), groups)
-        gm = vec(mean(@view(X[idx, :]); dims=1))
-        for i in idx
-            X_means[i, :] .= gm
+    # Compute group means and prune time-invariant duplicate _mean columns (G4 / I6)
+    gmap = _group_index_map(groups)
+    X_dm, X_gm = _within_demean_matrix(X, groups, unique_groups)
+    tv_cols = Int[p for p in 1:k if norm(@view X_dm[:, p]) > T(1e-12) * max(norm(@view X[:, p]), one(T))]
+
+    X_aug = if isempty(tv_cols)
+        X
+    else
+        X_means = zeros(T, n, length(tv_cols))
+        for g in unique_groups
+            idx = gmap[g]
+            gm = X_gm[g]
+            @inbounds for i in idx, (mi, p) in enumerate(tv_cols)
+                X_means[i, mi] = gm[p]
+            end
         end
+        hcat(X, X_means)
     end
 
-    # Augment X with group means
-    X_aug = hcat(X, X_means)
-
-    # Variable names
     vn_orig = [String(v) for v in indepvars]
-    vn_mean = [String(v) * "_mean" for v in indepvars]
-
-    # Create augmented PanelData-like call to RE
-    # We can reuse _xtlogit_re with augmented X
-    k_aug = 2k
-    indepvars_aug = vcat(indepvars, [Symbol(String(v) * "_mean") for v in indepvars])
-
-    # Add intercept
+    vn_mean = [String(indepvars[p]) * "_mean" for p in tv_cols]
     X_c = hcat(ones(T, n), X_aug)
-    k_full = k_aug + 1
     vn = vcat(["_cons"], vn_orig, vn_mean)
 
-    # Pre-compute group obs indices
-    group_obs = Dict{Int,Vector{Int}}()
-    for g in unique_groups
-        group_obs[g] = findall(==(g), groups)
-    end
-
-    # GH nodes/weights
-    nodes, weights = _gauss_hermite_nodes_weights(n_quadrature)
-
-    # Initialize
-    beta_init, _, _, _, _, _ = _irls_logit(y, X_c; max_iter=50, tol=max(T(1e-6), default_abstol(T)))
-    theta0 = vcat(beta_init, zero(T))
-
-    nll(th) = -_re_logit_agh_loglik(th, y, X_c, unique_groups, group_obs, nodes, weights)
-    res = _minimize_unconstrained(nll, theta0;
-        method=:lbfgs, ad=:forward, g_tol=default_abstol(T), iterations=maxiter, f_reltol=tol)
-    theta = res.minimizer
-    iterations = res.iterations
-    theta, g_pol = _agh_newton_polish(nll, theta)
-    gnorm = norm(g_pol)
-
-    beta = theta[1:k_full]
-    sigma_u = exp(theta[k_full + 1])
-    # Recompute the loglik at the optimum (the old code reused loglik_old — a stale value).
-    loglik_final = _re_logit_agh_loglik(theta, y, X_c, unique_groups, group_obs, nodes, weights)
-
-    _, info_L, group_scores = _re_logit_agh_score_info(theta, y, X_c, unique_groups,
-                                                       group_obs, nodes, weights)
-    converged = isfinite(gnorm) && (gnorm < T(1e-5) ||
-                                    _agh_foc_stationary(g_pol, info_L, theta))
-    converged || _warn_nonconvergence("estimate_xtlogit (:cre)", iterations, maxiter; metric=gnorm)
-
-    n_params = k_full + 1
-    vcov_full = _re_logit_vcov(info_L, group_scores, n, cov_type)
-    vcov_mat = vcov_full[1:k_full, 1:k_full]
-
-    # Fitted probabilities
-    fitted = zeros(T, n)
-    n_quad = length(nodes)
-    for g in unique_groups
-        idx = group_obs[g]
-        X_g = X_c[idx, :]
-        eta_g = X_g * beta
-        for (j, i) in enumerate(idx)
-            p = zero(T)
-            for q in 1:n_quad
-                alpha = sqrt(T(2)) * sigma_u * T(nodes[q])
-                wq = T(weights[q]) / sqrt(T(pi))
-                p += wq / (one(T) + exp(-(eta_g[j] + alpha)))
-            end
-            fitted[i] = p
-        end
-    end
-
-    # Null log-likelihood
-    p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
-    loglik_null = T(n) * (p_bar * log(p_bar) + (one(T) - p_bar) * log(one(T) - p_bar))
-
-    pseudo_r2 = one(T) - loglik_final / loglik_null
-    aic_val = -2 * loglik_final + 2 * T(n_params)
-    bic_val = -2 * loglik_final + log(T(n)) * T(n_params)
-
-    rho = sigma_u^2 / (sigma_u^2 + T(pi)^2 / 3)
-
-    PanelLogitModel{T}(
-        beta, vcov_mat, y, X_c, fitted,
-        loglik_final, loglik_null, pseudo_r2, aic_val, bic_val,
-        sigma_u, rho,
-        vn, :cre, cov_type, converged, iterations, n, N, pd, depvar_name
-    )
+    _xtlogit_re_core(pd, y, X_c, vn, :cre, groups, unique_groups, N, n,
+                     cov_type, maxiter, tol, n_quadrature, depvar_name)
 end

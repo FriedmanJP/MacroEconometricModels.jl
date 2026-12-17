@@ -29,7 +29,7 @@ Estimate a panel probit regression model.
 # Keyword Arguments
 - `model::Symbol` -- `:pooled`, `:re`, or `:cre` (default: `:pooled`).
   No `:fe` — the incidental parameters problem has no conditioning trick for probit.
-- `cov_type::Symbol` -- covariance type: `:ols`, `:cluster` (default)
+- `cov_type::Symbol` -- covariance type: `:ols` / `:mle` (information inverse) or `:cluster` (default)
 - `max_iter::Int` -- maximum iterations (default 200)
 - `tol` -- convergence tolerance (default 1e-8)
 - `n_quadrature::Int` -- Gauss-Hermite quadrature points for RE/CRE (default 12)
@@ -61,8 +61,8 @@ function estimate_panel_probit(pd::PanelData{T}, depvar::Union{Symbol,AbstractSt
     indep_syms = Symbol[Symbol(v) for v in indepvars]
     model in (:pooled, :re, :cre) ||
         throw(ArgumentError("model must be :pooled, :re, or :cre; got :$model (no FE probit — incidental parameters problem)"))
-    cov_type in (:ols, :cluster) ||
-        throw(ArgumentError("cov_type must be :ols or :cluster; got :$cov_type"))
+    cov_type in (:ols, :mle, :cluster) ||
+        throw(ArgumentError("cov_type must be :ols, :mle, or :cluster; got :$cov_type"))
 
     # ---- Extract data columns ----
     y_idx = findfirst(==(String(dep_sym)), pd.varnames)
@@ -106,8 +106,13 @@ function _xtprobit_pooled(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                           N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
                           cov_type::Symbol, maxiter::Int, tol::T;
                           depvar_name::String="y") where {T}
-    X_c = hcat(ones(T, n), X)
     k_full = k + 1
+    n > k_full || throw(ArgumentError(
+        "estimate_panel_probit (:pooled): need n > k + 1 (n=$n, k=$k + intercept)"))
+    s_y = sum(y)
+    (s_y > zero(T) && s_y < T(n)) || throw(ArgumentError(
+        "estimate_panel_probit (:pooled): dependent variable has no variation (all 0 or all 1)"))
+    X_c = hcat(ones(T, n), X)
     vn = vcat(["_cons"], [String(v) for v in indepvars])
 
     beta, mu, w, loglik_val, converged, iterations = _irls_probit(y, X_c; max_iter=maxiter, tol=tol)
@@ -436,12 +441,42 @@ function _re_probit_loglik(theta::Vector{T}, y::Vector{T}, X_c::Matrix{T},
     return ll, g
 end
 
+# Fit the 2-parameter intercept + σ_u random-effects probit null model (H0: β_slopes = 0)
+# so LR χ² tests and McFadden pseudo-R² compare against the RE null rather than pooled σ_u=0 (B5).
+function _re_probit_null_loglik(y::Vector{T}, unique_groups::Vector{Int},
+                                group_obs::Dict{Int,Vector{Int}},
+                                nodes::Vector{Float64}, weights::Vector{Float64},
+                                maxiter::Int, tol::T) where {T<:AbstractFloat}
+    n = length(y)
+    p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
+    ll_pooled = T(n) * (p_bar * log(p_bar) + (one(T) - p_bar) * log(one(T) - p_bar))
+    X_null = ones(T, n, 1)
+    theta0 = T[T(quantile(Normal(), Float64(p_bar))), zero(T)]
+    nll_null(th) = -_re_probit_agh_loglik(th, y, X_null, unique_groups, group_obs, nodes, weights)
+    ll_re = try
+        res_null = _minimize_unconstrained(nll_null, theta0;
+            method=:lbfgs, ad=:forward, g_tol=default_abstol(T),
+            iterations=min(maxiter, 500), f_reltol=tol)
+        th_null, _ = maxiter > 1 ? _agh_newton_polish(nll_null, res_null.minimizer) : (res_null.minimizer, zero(theta0))
+        _re_probit_agh_loglik(th_null, y, X_null, unique_groups, group_obs, nodes, weights)
+    catch
+        ll_pooled
+    end
+    isfinite(ll_re) ? max(ll_re, ll_pooled) : ll_pooled
+end
+
 function _xtprobit_re_core(pd::PanelData{T}, y::Vector{T}, X_c::Matrix{T},
                            vn::Vector{String}, method::Symbol,
                            groups::Vector{Int}, unique_groups::Vector{Int},
                            N::Int, n::Int, cov_type::Symbol, maxiter::Int,
                            tol::T, n_quadrature::Int, depvar_name::String) where {T}
     k_full = size(X_c, 2)
+    n_params = k_full + 1
+    n > n_params || throw(ArgumentError(
+        "estimate_panel_probit (:$method): need n > n_params (n=$n, n_params=$n_params including intercept and log_sigma_u)"))
+    s_y = sum(y)
+    (s_y > zero(T) && s_y < T(n)) || throw(ArgumentError(
+        "estimate_panel_probit (:$method): dependent variable has no variation (all 0 or all 1)"))
     group_obs = _group_index_map(groups)
     nodes, weights = _gauss_hermite_nodes_weights(n_quadrature)
 
@@ -485,8 +520,7 @@ function _xtprobit_re_core(pd::PanelData{T}, y::Vector{T}, X_c::Matrix{T},
     eta_all = X_c * beta
     fitted = T[T(cdf(d, eta_all[i] / denom_marg)) for i in 1:n]
 
-    p_bar = clamp(mean(y), T(1e-10), one(T) - T(1e-10))
-    loglik_null = T(n) * (p_bar * log(p_bar) + (one(T) - p_bar) * log(one(T) - p_bar))
+    loglik_null = _re_probit_null_loglik(y, unique_groups, group_obs, nodes, weights, maxiter, tol)
 
     pseudo_r2 = one(T) - loglik_final / loglik_null
     aic_val = -2 * loglik_final + 2 * T(n_params)
@@ -532,19 +566,27 @@ function _xtprobit_cre(pd::PanelData{T}, y::Vector{T}, X::Matrix{T},
                        N::Int, n::Int, k::Int, indepvars::Vector{Symbol},
                        cov_type::Symbol, maxiter::Int, tol::T,
                        n_quadrature::Int; depvar_name::String="y") where {T}
-    X_means = zeros(T, n, k)
+    # Compute group means and prune time-invariant duplicate _mean columns (G4)
     gmap = _group_index_map(groups)
-    for g in unique_groups
-        idx = gmap[g]
-        gm = vec(mean(@view(X[idx, :]); dims=1))
-        for i in idx
-            X_means[i, :] .= gm
+    X_dm, X_gm = _within_demean_matrix(X, groups, unique_groups)
+    tv_cols = Int[p for p in 1:k if norm(@view X_dm[:, p]) > T(1e-12) * max(norm(@view X[:, p]), one(T))]
+
+    X_aug = if isempty(tv_cols)
+        X
+    else
+        X_means = zeros(T, n, length(tv_cols))
+        for g in unique_groups
+            idx = gmap[g]
+            gm = X_gm[g]
+            @inbounds for i in idx, (mi, p) in enumerate(tv_cols)
+                X_means[i, mi] = gm[p]
+            end
         end
+        hcat(X, X_means)
     end
 
-    X_aug = hcat(X, X_means)
     vn_orig = [String(v) for v in indepvars]
-    vn_mean = [String(v) * "_mean" for v in indepvars]
+    vn_mean = [String(indepvars[p]) * "_mean" for p in tv_cols]
     X_c = hcat(ones(T, n), X_aug)
     vn = vcat(["_cons"], vn_orig, vn_mean)
 

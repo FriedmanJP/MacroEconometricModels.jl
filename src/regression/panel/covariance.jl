@@ -43,13 +43,12 @@ function _panel_cluster_vcov(X::Matrix{T}, resid::Vector{T},
                              XtXinv::Matrix{T}, groups::AbstractVector{Int};
                              n_absorbed::Int=0) where {T<:AbstractFloat}
     n, k = size(X)
-    unique_groups = unique(groups)
-    G = length(unique_groups)
+    gmap = _group_index_map(groups)
+    G = length(gmap)
     G < 2 && throw(ArgumentError("Need at least 2 clusters for cluster-robust SE"))
 
     B = zeros(T, k, k)
-    for g in unique_groups
-        idx = findall(==(g), groups)
+    for idx in values(gmap)
         X_g = @view X[idx, :]
         e_g = @view resid[idx]
         score_g = X_g' * e_g
@@ -87,13 +86,12 @@ function _panel_time_cluster_vcov(X::Matrix{T}, resid::Vector{T},
                                   XtXinv::Matrix{T}, time_ids::AbstractVector{Int};
                                   n_absorbed::Int=0) where {T<:AbstractFloat}
     n, k = size(X)
-    unique_times = unique(time_ids)
-    G = length(unique_times)
+    tmap = _group_index_map(time_ids)
+    G = length(tmap)
     G < 2 && throw(ArgumentError("Need at least 2 time clusters for time-cluster SE"))
 
     B = zeros(T, k, k)
-    for t in unique_times
-        idx = findall(==(t), time_ids)
+    for idx in values(tmap)
         X_t = @view X[idx, :]
         e_t = @view resid[idx]
         score_t = X_t' * e_t
@@ -135,9 +133,12 @@ HC1 heteroskedasticity-robust estimator).
 function _panel_twoway_vcov(X::Matrix{T}, resid::Vector{T},
                             XtXinv::Matrix{T}, groups::AbstractVector{Int},
                             time_ids::AbstractVector{Int};
-                            n_absorbed::Int=0) where {T<:AbstractFloat}
-    V_entity = _panel_cluster_vcov(X, resid, XtXinv, groups; n_absorbed=n_absorbed)
-    V_time = _panel_time_cluster_vcov(X, resid, XtXinv, time_ids; n_absorbed=n_absorbed)
+                            n_absorbed::Int=0,
+                            n_absorbed_entity::Int=n_absorbed,
+                            n_absorbed_time::Int=n_absorbed,
+                            n_absorbed_inter::Int=n_absorbed) where {T<:AbstractFloat}
+    V_entity = _panel_cluster_vcov(X, resid, XtXinv, groups; n_absorbed=n_absorbed_entity)
+    V_time = _panel_time_cluster_vcov(X, resid, XtXinv, time_ids; n_absorbed=n_absorbed_time)
 
     # Collision-free intersection clustering on unique (entity, time) pairs
     # (safe for zero or negative time_ids / group_ids)
@@ -155,7 +156,7 @@ function _panel_twoway_vcov(X::Matrix{T}, resid::Vector{T},
         end
         interaction[i] = cid
     end
-    V_interaction = _panel_cluster_vcov(X, resid, XtXinv, interaction; n_absorbed=n_absorbed)
+    V_interaction = _panel_cluster_vcov(X, resid, XtXinv, interaction; n_absorbed=n_absorbed_inter)
 
     V = V_entity .+ V_time .- V_interaction
 
@@ -205,17 +206,15 @@ function _panel_driscoll_kraay_vcov(X::Matrix{T}, resid::Vector{T},
     # Default bandwidth: floor(T^(1/4))
     bw = something(bandwidth, max(1, floor(Int, n_times^(1/4))))
 
-    # Cross-sectional average of moment conditions at each time period
-    # h_t = (1/N) sum_i x_{it} e_{it}  (but we use sum, not average, for sandwich)
+    # Cross-sectional sum of moment conditions at each time period (O(n) via _group_index_map)
+    tmap = _group_index_map(time_ids)
     H = zeros(T, n_times, k)
     for (j, t) in enumerate(unique_times)
-        idx = findall(==(t), time_ids)
-        X_t = @view X[idx, :]
-        e_t = @view resid[idx]
-        # Sum of x_{it} * e_{it} at time t
-        for i in eachindex(idx)
+        idx = tmap[t]
+        @inbounds for i in idx
+            ei = resid[i]
             for p in 1:k
-                H[j, p] += X_t[i, p] * e_t[i]
+                H[j, p] += X[i, p] * ei
             end
         end
     end
@@ -229,13 +228,15 @@ function _panel_driscoll_kraay_vcov(X::Matrix{T}, resid::Vector{T},
         S .+= h_t * h_t'
     end
 
-    # Lags 1..bw: Bartlett kernel w(l) = 1 - l/(bw+1), matching exact calendar separation l
+    # Lags 1..bw: Bartlett kernel w(l) = 1 - l/(bw+1), matching exact grid separation l * dt
+    dt = _panel_time_step(unique_times)
     time_to_idx = Dict{Int,Int}(t => j for (j, t) in enumerate(unique_times))
     for l in 1:bw
         weight = one(T) - T(l) / T(bw + 1)
         Gamma_l = zeros(T, k, k)
+        step_l = l * dt
         for j in 1:n_times
-            j_lag = get(time_to_idx, unique_times[j] - l, 0)
+            j_lag = get(time_to_idx, unique_times[j] - step_l, 0)
             j_lag > 0 || continue
             h_t = @view H[j, :]
             h_lag = @view H[j_lag, :]
@@ -393,6 +394,8 @@ function _panel_vcov(X::Matrix{T}, resid::Vector{T}, XtXinv::Matrix{T},
                      cov_type::Symbol;
                      bandwidth::Union{Nothing,Int}=nothing,
                      n_absorbed::Int=0,
+                     n_absorbed_time::Int=n_absorbed,
+                     n_absorbed_inter::Int=n_absorbed,
                      n_absorbed_ols::Int=n_absorbed,
                      pcse_unbalanced::Symbol=:casewise) where {T<:AbstractFloat}
     n, k = size(X)
@@ -403,7 +406,10 @@ function _panel_vcov(X::Matrix{T}, resid::Vector{T}, XtXinv::Matrix{T},
     elseif cov_type == :cluster
         return _panel_cluster_vcov(X, resid, XtXinv, groups; n_absorbed=n_absorbed)
     elseif cov_type == :twoway
-        return _panel_twoway_vcov(X, resid, XtXinv, groups, time_ids; n_absorbed=n_absorbed)
+        return _panel_twoway_vcov(X, resid, XtXinv, groups, time_ids;
+                                  n_absorbed_entity=n_absorbed,
+                                  n_absorbed_time=n_absorbed_time,
+                                  n_absorbed_inter=n_absorbed_inter)
     elseif cov_type == :driscoll_kraay
         return _panel_driscoll_kraay_vcov(X, resid, XtXinv, groups, time_ids;
                                           bandwidth=bandwidth)

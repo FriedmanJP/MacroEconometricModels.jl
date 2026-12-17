@@ -328,25 +328,33 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         cs = MacroEconometricModels._estimate_callaway_santanna(pd, 1, 2;
                  leads=0, horizon=1, control_group=:never_treated, base_period=:universal)
 
-        # Independent reconstruction: per-cell diff-in-means influence, aggregated by cohort
-        # size, then V_evt = Φ'Φ over the 6 units.
+        # Independent reconstruction: per-cell diff-in-means influence + CS (2021, Eq. 3.10)
+        # cohort-share weight-estimation influence term, aggregated by cohort size, then V_evt = Φ'Φ.
         Yd = Dict((gid[k], tid[k]) => yv[k] for k in eachindex(yv))
         controls = [1, 2, 3]
-        function cell_c(coh_units, t, base_t)         # -> Dict(unit => c_gt(i))
+        function cell_c(coh_units, t, base_t)         # -> (att_gt, Dict(unit => c_gt(i)))
             dyt = [(u, Yd[(u, t)] - Yd[(u, base_t)]) for u in coh_units]
             dyc = [(u, Yd[(u, t)] - Yd[(u, base_t)]) for u in controls]
             mt = mean(last.(dyt)); mc = mean(last.(dyc))
             d = Dict{Int,Float64}()
             for (u, v) in dyt; d[u] = get(d, u, 0.0) + (v - mt) / length(dyt); end
             for (u, v) in dyc; d[u] = get(d, u, 0.0) - (v - mc) / length(dyc); end
-            d
+            (mt - mc, d)
         end
         evt = cs.event_times                          # [0, 1]
         Phi = zeros(6, length(evt))
         function accum!(ei, cells)                    # cells :: (coh_units, t, base, size)
-            w = [c[4] for c in cells]; w ./= sum(w)
+            w_raw = [c[4] for c in cells]
+            w_tot = sum(w_raw)
+            w = w_raw ./ w_tot
+            res_cells = [cell_c(c[1], c[2], c[3]) for c in cells]
+            att_vals = [rc[1] for rc in res_cells]
+            theta_e = sum(w .* att_vals)
             for (m, c) in enumerate(cells)
-                for (u, v) in cell_c(c[1], c[2], c[3]); Phi[u, ei] += w[m] * v; end
+                for (u, v) in res_cells[m][2]; Phi[u, ei] += w[m] * v; end
+                # Eq. 3.10 weight-estimation influence for treated units in cell m
+                w_infl = (att_vals[m] - theta_e) / w_tot
+                for u in c[1]; Phi[u, ei] += w_infl; end
             end
         end
         i0 = findfirst(==(0), evt); i1 = findfirst(==(1), evt)
@@ -365,7 +373,7 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
 
         # e=0 pools two cohorts sharing controls {1,2,3} → cross-cell control covariance is
         # real; the aggregate variance is NOT the independence sum of the two cells' variances.
-        c3 = cell_c([4], 3, 2); c4 = cell_c([5, 6], 4, 3)
+        _, c3 = cell_c([4], 3, 2); _, c4 = cell_c([5, 6], 4, 3)
         indep = (1/3)^2 * sum(abs2, collect(values(c3))) + (2/3)^2 * sum(abs2, collect(values(c4)))
         @test !isapprox(Vref[i0, i0], indep; rtol=1e-6)              # shared-control covariance
 
