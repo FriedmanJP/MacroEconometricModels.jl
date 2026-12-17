@@ -836,7 +836,8 @@ function _qfm_grid_resolve_pca(X::AbstractMatrix{T}, r_pca::Union{Int,Symbol},
         validate_factor_inputs(T_obs, N, r_max; context="max PCA factors")
         validate_option(criterion, "criterion", (:ic1, :ic2, :ic3))
         ic = select_factors(X_mat, r_max; standardize=standardize)
-        criterion === :ic1 ? ic.r_IC1 : (criterion === :ic2 ? ic.r_IC2 : ic.r_IC3)
+        # Minimize over r ∈ 1:r_max so estimate_factors receives r_sel >= 1 when r_ICk == 0
+        criterion === :ic1 ? argmin(ic.IC1) : (criterion === :ic2 ? argmin(ic.IC2) : argmin(ic.IC3))
     elseif r_pca isa Int
         validate_factor_inputs(T_obs, N, r_pca; context="PCA factors")
         r_pca

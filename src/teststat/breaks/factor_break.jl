@@ -442,7 +442,7 @@ function _cdg_select_r(X::AbstractMatrix{T}) where {T<:AbstractFloat}
     T_obs, N = size(X)
     r_max = clamp(floor(Int, sqrt(min(T_obs, N))), 1, 10)
     r_max == 1 && return 1
-    return select_factors(X, r_max).r_IC2
+    return argmin(select_factors(X, r_max).IC2)
 end
 
 """
