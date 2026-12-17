@@ -60,6 +60,16 @@ package-local default set by [`set_log_level`](@ref) (default `Logging.Info`).
 """
 get_log_level() = something(_LOG_LEVEL[], _LOG_LEVEL_DEFAULT[])
 
+# Compiler firewall for `with_log_level` / `_suppress_warnings`: wrapping caller
+# `do`-block closures in a concrete non-parameterized callable keeps `with_log_level`,
+# `ScopedValues.with`, and `CoreLogging.with_logger` compiled once per process rather
+# than specializing per closure (preventing quadratic `append_edges!` inference hangs
+# when large `Economy` call graphs are wrapped under `--check-bounds=yes -g1`).
+struct _UnspecializedLogThunk <: Function
+    f::Any
+end
+@noinline (t::_UnspecializedLogThunk)() = (Base.inferencebarrier(t.f))()
+
 """
     with_log_level(f, level) -> f()
 
@@ -80,10 +90,11 @@ with_log_level(Logging.Error) do
 end
 ```
 """
-function with_log_level(f, level)
+function with_log_level(@nospecialize(f), level)
     lvl = _log_level(level)
+    t = _UnspecializedLogThunk(f)
     return with(_LOG_LEVEL => lvl) do
-        Base.CoreLogging.with_logger(f, _MinLevelLogger(Base.CoreLogging.current_logger(), lvl))
+        Base.CoreLogging.with_logger(t, _MinLevelLogger(Base.CoreLogging.current_logger(), lvl))
     end
 end
 
@@ -91,7 +102,7 @@ end
 bootstrap / Monte-Carlo loops where per-draw warnings are noise but a genuine error must
 never be hidden (T145/#244 — the old `NullLogger` swallowed errors too). Thin alias for
 `with_log_level(f, Logging.Error)`."""
-_suppress_warnings(f) = with_log_level(f, Logging.Error)
+_suppress_warnings(@nospecialize(f)) = with_log_level(f, Logging.Error)
 
 """
     set_log_level(level) -> LogLevel

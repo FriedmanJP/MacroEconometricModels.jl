@@ -3675,6 +3675,53 @@ const _ECON_SS_DISPATCH = Dict{Symbol,Function}(
     :nonlinear   => _econ_ss_nonlinear,
 )
 
+@noinline function _steady_state_economy_impl(
+    econ::Economy,
+    initial_guess,
+    solver,
+    constraints,
+    algorithm,
+    validate::Bool,
+    tol::Real,
+    kwargs,
+)
+    if _economy_is_multi_block_dag(econ)
+        return _ECON_SS_DISPATCH[:multi_block](econ, initial_guess, solver, tol, kwargs)
+    end
+    solver_sym = solver isa Symbol || solver === nothing ? solver :
+        throw(ArgumentError("steady_state: RA residual model expects Symbol solver (:native, :madnlp, :optim, :nlopt, :ipopt, :path, :nonlinearsolve), got $(typeof(solver))."))
+    ce = _ensure_compiled(econ)
+    ny = length(ce.endog)
+    n_eq = length(ce.lowered_ir.blocks[1].equations)
+    n_eq == ny || throw(SpecificationError(
+        "steady_state: equation count ($n_eq) does not match endogenous variable count ($ny) for `:$(econ.name)`.";
+        context="steady_state"))
+    ne = length(ce.exog)
+    n_free = length(ce.partition.free_params)
+    θ_free = ce.param_values[1:n_free]
+    θ_full = length(ce.param_values) == length(ce.partition.all_params) ?
+             ce.param_values : Float64.(_build_full_params(ce, θ_free))
+
+    cals = ce.lowered_ir.blocks[1].calibrations
+    cons_ir = ce.lowered_ir.blocks[1].constraints
+    has_noncomp_cons = !isempty(cons_ir) && any(c -> c.kind !== :complementarity, cons_ir)
+    has_explicit_solver = (constraints !== nothing && !isempty(constraints)) ||
+                          algorithm !== nothing ||
+                          (solver_sym !== nothing && solver_sym !== :native)
+
+    # Case 0: Pre-linearized model (`@model Name linear=true`) with no explicit @steady_state, @calibrate, or constrained solver
+    if _is_linear_economy(econ) && isempty(cals) && ce.ss_override_kernel === nothing && initial_guess === nothing && !has_explicit_solver && !has_noncomp_cons
+        y_ss = zeros(Float64, ny)
+        return EconomySteadyState(y_ss, _extract_original_levels(ce, y_ss), θ_free, 0.0, true, econ)
+    end
+
+    return (_ECON_SS_DISPATCH[:nonlinear](
+        econ, ce, ny, ne, θ_free, θ_full, cals,
+        has_noncomp_cons, has_explicit_solver,
+        initial_guess, solver_sym, constraints, algorithm, validate, tol,
+    ))::EconomySteadyState{Float64}
+end
+
 """
     steady_state(econ::Economy; initial_guess=nothing, solver=nothing,
                  constraints=nothing, algorithm=nothing, validate=true,
@@ -3718,41 +3765,9 @@ function steady_state(
     tol::Real=1e-10,
     kwargs...,
 )
-    if _economy_is_multi_block_dag(econ)
-        return _ECON_SS_DISPATCH[:multi_block](econ, initial_guess, solver, tol, kwargs)
-    end
-    solver_sym = solver isa Symbol || solver === nothing ? solver :
-        throw(ArgumentError("steady_state: RA residual model expects Symbol solver (:native, :madnlp, :optim, :nlopt, :ipopt, :path, :nonlinearsolve), got $(typeof(solver))."))
-    ce = _ensure_compiled(econ)
-    ny = length(ce.endog)
-    n_eq = length(ce.lowered_ir.blocks[1].equations)
-    n_eq == ny || throw(SpecificationError(
-        "steady_state: equation count ($n_eq) does not match endogenous variable count ($ny) for `:$(econ.name)`.";
-        context="steady_state"))
-    ne = length(ce.exog)
-    n_free = length(ce.partition.free_params)
-    θ_free = ce.param_values[1:n_free]
-    θ_full = length(ce.param_values) == length(ce.partition.all_params) ?
-             ce.param_values : Float64.(_build_full_params(ce, θ_free))
-
-    cals = ce.lowered_ir.blocks[1].calibrations
-    cons_ir = ce.lowered_ir.blocks[1].constraints
-    has_noncomp_cons = !isempty(cons_ir) && any(c -> c.kind !== :complementarity, cons_ir)
-    has_explicit_solver = (constraints !== nothing && !isempty(constraints)) ||
-                          algorithm !== nothing ||
-                          (solver_sym !== nothing && solver_sym !== :native)
-
-    # Case 0: Pre-linearized model (`@model Name linear=true`) with no explicit @steady_state, @calibrate, or constrained solver
-    if _is_linear_economy(econ) && isempty(cals) && ce.ss_override_kernel === nothing && initial_guess === nothing && !has_explicit_solver && !has_noncomp_cons
-        y_ss = zeros(Float64, ny)
-        return EconomySteadyState(y_ss, _extract_original_levels(ce, y_ss), θ_free, 0.0, true, econ)
-    end
-
-    return (_ECON_SS_DISPATCH[:nonlinear](
-        econ, ce, ny, ne, θ_free, θ_full, cals,
-        has_noncomp_cons, has_explicit_solver,
-        initial_guess, solver_sym, constraints, algorithm, validate, tol,
-    ))::EconomySteadyState
+    return (Base.inferencebarrier(_steady_state_economy_impl))(
+        econ, initial_guess, solver, constraints, algorithm, validate, tol, kwargs
+    )::Union{EconomySteadyState{Float64},MultiBlockSteadyState}
 end
 
 compute_steady_state(econ::Economy; kwargs...) = steady_state(econ; kwargs...)
@@ -4550,6 +4565,49 @@ const _ECON_SOLVE_DISPATCH = Dict{Symbol,Function}(
 
 _solve_single_custom_block(::AbstractBlock; kwargs...) = nothing
 
+@noinline function _solve_economy_impl(
+    econ::Economy,
+    method::Symbol,
+    order::Int,
+    ss,
+    strategic_complementarity::Real,
+    horizon::Int,
+    kwargs,
+)
+    if length(econ.blocks) == 1 && method === :auto && !(econ.blocks[1] isa EquationBlock)
+        custom_sol = _solve_single_custom_block(econ.blocks[1]; kwargs...)
+        custom_sol !== nothing && return custom_sol
+    end
+    special = if _economy_is_multi_block_dag(econ)
+        :multi_block
+    elseif (method === :auto || method === :sticky_info) && _has_sticky_info_spec(econ)
+        :sticky_info
+    elseif (method === :auto || method === :ri) && _has_ge_ri_spec(econ)
+        :ge_ri
+    elseif (method === :auto || method === :dispersed_info) && _has_dispersed_info_spec(econ)
+        :dispersed_info
+    elseif (method === :auto || method === :ri) && _has_ri_spec(econ)
+        :ri
+    else
+        :none
+    end
+    if special !== :none
+        return _ECON_SOLVE_DISPATCH[special](
+            econ, method, order, ss, strategic_complementarity, horizon, kwargs)
+    end
+
+    ss_use = ss === nothing ? steady_state(econ) : ss
+    if method === :vfi
+        return _ECON_SOLVE_DISPATCH[:vfi](econ, ss_use, kwargs)
+    end
+    spec = _economy_to_compiled_spec(econ, ss_use)
+    eff_method = method === :auto ? (order > 1 ? :perturbation : :gensys) : method
+    if eff_method === :perturbation
+        return _ECON_SOLVE_DISPATCH[:perturbation](spec, order, kwargs)
+    end
+    return solve(spec; method=eff_method, kwargs...)
+end
+
 """
     solve(econ::Economy;
           method=:auto, order=1, ss=nothing,
@@ -4588,38 +4646,8 @@ function solve(
     horizon::Int=40,
     kwargs...,
 )
-    if length(econ.blocks) == 1 && method === :auto && !(econ.blocks[1] isa EquationBlock)
-        custom_sol = _solve_single_custom_block(econ.blocks[1]; kwargs...)
-        custom_sol !== nothing && return custom_sol
-    end
-    special = if _economy_is_multi_block_dag(econ)
-        :multi_block
-    elseif (method === :auto || method === :sticky_info) && _has_sticky_info_spec(econ)
-        :sticky_info
-    elseif (method === :auto || method === :ri) && _has_ge_ri_spec(econ)
-        :ge_ri
-    elseif (method === :auto || method === :dispersed_info) && _has_dispersed_info_spec(econ)
-        :dispersed_info
-    elseif (method === :auto || method === :ri) && _has_ri_spec(econ)
-        :ri
-    else
-        :none
-    end
-    if special !== :none
-        return _ECON_SOLVE_DISPATCH[special](
-            econ, method, order, ss, strategic_complementarity, horizon, kwargs)
-    end
-
-    ss_use = ss === nothing ? steady_state(econ) : ss
-    if method === :vfi
-        return _ECON_SOLVE_DISPATCH[:vfi](econ, ss_use, kwargs)
-    end
-    spec = _economy_to_compiled_spec(econ, ss_use)
-    eff_method = method === :auto ? (order > 1 ? :perturbation : :gensys) : method
-    if eff_method === :perturbation
-        return _ECON_SOLVE_DISPATCH[:perturbation](spec, order, kwargs)
-    end
-    return solve(spec; method=eff_method, kwargs...)
+    return (Base.inferencebarrier(_solve_economy_impl))(
+        econ, method, order, ss, strategic_complementarity, horizon, kwargs)
 end
 
 """
@@ -5569,29 +5597,56 @@ function _require_estimable_economy(fn::Symbol, econ::Economy)
     return nothing
 end
 
-function estimate_dsge(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+@noinline function _estimate_dsge_economy_impl(econ::Economy, data::AbstractMatrix, args, kwargs)
     _require_estimable_economy(:estimate_dsge, econ)
     return estimate_dsge(_economy_to_compiled_spec(econ), data, args...; kwargs...)
 end
 
-function estimate_dsge_bayes(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+function estimate_dsge(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+    return (Base.inferencebarrier(_estimate_dsge_economy_impl))(
+        econ, data, args, kwargs)::DSGEEstimation{Float64}
+end
+
+@noinline function _estimate_dsge_bayes_economy_impl(econ::Economy, data::AbstractMatrix, args, kwargs)
     _require_estimable_economy(:estimate_dsge_bayes, econ)
     return estimate_dsge_bayes(_economy_to_compiled_spec(econ), data, args...; kwargs...)
 end
 
-function estimate_mode(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+function estimate_dsge_bayes(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+    return (Base.inferencebarrier(_estimate_dsge_bayes_economy_impl))(
+        econ, data, args, kwargs)::BayesianDSGE{Float64}
+end
+
+@noinline function _estimate_mode_economy_impl(econ::Economy, data::AbstractMatrix, args, kwargs)
     _require_estimable_economy(:estimate_mode, econ)
     return estimate_mode(_economy_to_compiled_spec(econ), data, args...; kwargs...)
 end
 
-function prior_predictive(econ::Economy, args...; kwargs...)
+function estimate_mode(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+    return (Base.inferencebarrier(_estimate_mode_economy_impl))(
+        econ, data, args, kwargs)::PosteriorMode{Float64}
+end
+
+@noinline function _prior_predictive_economy_impl(econ::Economy, args, kwargs)
     _require_estimable_economy(:prior_predictive, econ)
     return prior_predictive(_economy_to_compiled_spec(econ), args...; kwargs...)
 end
 
-function identification_diagnostics(econ::Economy, param_names::Vector{Symbol}; kwargs...)
+function prior_predictive(econ::Economy, args...; kwargs...)
+    return (Base.inferencebarrier(_prior_predictive_economy_impl))(
+        econ, args, kwargs)::PriorPredictiveResult{Float64}
+end
+
+@noinline function _identification_diagnostics_economy_impl(
+    econ::Economy, param_names::Vector{Symbol}, kwargs,
+)
     _require_estimable_economy(:identification_diagnostics, econ)
     return identification_diagnostics(_economy_to_compiled_spec(econ), param_names; kwargs...)
+end
+
+function identification_diagnostics(econ::Economy, param_names::Vector{Symbol}; kwargs...)
+    return (Base.inferencebarrier(_identification_diagnostics_economy_impl))(
+        econ, param_names, kwargs)::IdentificationDiagnostics{Float64}
 end
 
 to_abcd(econ::Economy, args...; kwargs...) = to_abcd(solve(econ), args...; kwargs...)
