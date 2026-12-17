@@ -81,7 +81,7 @@ function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
 
     _validate_data(Y, "Y")
     T_obs, n = size(Y)
-    validate_var_inputs(T_obs, n, p)
+    validate_var_inputs(T_obs, n, p; allow_underdetermined=(prior == :minnesota))
 
     # Reproducibility (T246/#345): when a `seed` is given, own the RNG so the
     # posterior can be reproduced bit-for-bit from the recorded seed.
@@ -121,6 +121,10 @@ function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
     ν_post >= n || throw(ArgumentError(
         "Insufficient observations for BVAR posterior: need T_data - k >= n " *
         "(got T_data=$T_data, k=$k, n=$n). Increase sample length or use prior=:minnesota."))
+    if prior == :diffuse && ν_post < n + 2
+        @warn "estimate_bvar(; prior=:diffuse): posterior Inverse-Wishart degrees of freedom ν_post=$ν_post < n + 2 = $(n + 2); " *
+              "posterior mean E[Σ | Y] does not exist (requires T_eff - k >= n + 2). Increase sample length or use prior=:minnesota."
+    end
 
     # Exact conjugate NIW posterior matching both:
     # - :diffuse: flat Jeffreys prior p(B, Σ) ∝ |Σ|^{-(n+1)/2} (V₀⁻¹ = 0, S₀ = 0, ν = T_eff - k)

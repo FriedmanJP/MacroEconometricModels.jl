@@ -79,10 +79,19 @@ function estimate_nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
                       theta_cross0::Union{Real,Nothing}=nothing,
                       dates::Union{Nothing,Vector{String}}=nothing)
     T_obs, N = size(Y)
+    nM >= 1 || throw(ArgumentError("nM must be >= 1, got $nM"))
+    nQ >= 0 || throw(ArgumentError("nQ must be >= 0, got $nQ"))
     if N != nM + nQ
         throw(ArgumentError("nM ($nM) + nQ ($nQ) must equal number of columns ($N)"))
     end
     lags >= 1 || throw(ArgumentError("lags must be >= 1, got $lags"))
+    T_obs > lags + 1 || throw(ArgumentError(
+        "Not enough observations (T=$T_obs) for lags=$lags (need T > $(lags + 1))"))
+    any(isinf, Y) && throw(ArgumentError("Y contains Inf/-Inf values; use NaN for missing observations"))
+    (isfinite(lambda0) && lambda0 > 0) || throw(ArgumentError("lambda0 must be finite and > 0, got $lambda0"))
+    (isfinite(theta0) && theta0 > 0) || throw(ArgumentError("theta0 must be finite and > 0, got $theta0"))
+    (isfinite(miu0) && miu0 > 0) || throw(ArgumentError("miu0 must be finite and > 0, got $miu0"))
+    (isfinite(alpha0) && alpha0 > 0) || throw(ArgumentError("alpha0 must be finite and > 0, got $alpha0"))
     prior in (:conjugate, :litterman) ||
         throw(ArgumentError("prior must be :conjugate or :litterman, got :$prior"))
     if prior == :conjugate && theta_cross0 !== nothing
@@ -91,6 +100,9 @@ function estimate_nowcast_bvar(Y::AbstractMatrix, nM::Int, nQ::Int;
             "imply Var(vec(B)) = Σ ⊗ (X_d'X_d)⁻¹, so for a given regressor the cross/own " *
             "prior SD ratio is √(Σ_mm/Σ_jj) whatever the dummy rows are. Use " *
             "prior=:litterman to make it a free hyperparameter."))
+    end
+    if theta_cross0 !== nothing && (!isfinite(theta_cross0) || theta_cross0 <= 0)
+        throw(ArgumentError("theta_cross0 must be finite and > 0, got $theta_cross0"))
     end
 
     Tf = eltype(Y) <: AbstractFloat ? eltype(Y) : Float64
@@ -409,7 +421,7 @@ function _bvar_dummy_obs(Y0::AbstractMatrix{T}, lags::Int, sigma_ar::Vector{T},
         dummy_X = vcat(dummy_X, X_d)
     end
 
-    # 3. Co-persistence prior (common stochastic trend)
+    # 3. Co-persistence prior (common stochastic trend) or diffuse proper intercept fallback
     if alpha > 0
         Y_d = y_bar' / alpha
         X_d = zeros(T, 1, k)
@@ -417,6 +429,13 @@ function _bvar_dummy_obs(Y0::AbstractMatrix{T}, lags::Int, sigma_ar::Vector{T},
         for lag in 1:lags
             X_d[1, (1 + (lag - 1) * N + 1):(1 + lag * N)] = y_bar' / alpha
         end
+        dummy_Y = vcat(dummy_Y, Y_d)
+        dummy_X = vcat(dummy_X, X_d)
+    else
+        # Keep X_d'X_d full-rank on the intercept column when co-persistence is disabled
+        Y_d = zeros(T, 1, N)
+        X_d = zeros(T, 1, k)
+        X_d[1, 1] = T(1e-4)
         dummy_Y = vcat(dummy_Y, Y_d)
         dummy_X = vcat(dummy_X, X_d)
     end

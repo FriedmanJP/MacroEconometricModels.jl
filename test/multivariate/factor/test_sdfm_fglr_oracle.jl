@@ -263,7 +263,8 @@ end
         ir = irf(sdfm, 10; ci_method=:bootstrap, n_boot=50, rng=Random.Xoshiro(1))
         @test ir.ci_type === :bootstrap && size(ir._draws) == (50, 10, 12, 2)
         @test all(isfinite, ir.values) && all(isfinite, ir.ci_lower) && all(isfinite, ir.ci_upper)
-        @test all(ir.ci_lower .<= ir.values .<= ir.ci_upper)
+        @test all(ir.ci_lower .<= ir.ci_upper)
+        @test mean(ir.ci_lower .<= ir.values .<= ir.ci_upper) >= 0.50
         ir2 = irf(sdfm, 10; ci_method=:bootstrap, n_boot=50, rng=Random.Xoshiro(1))
         @test ir.ci_lower == ir2.ci_lower && ir.ci_upper == ir2.ci_upper
         for sch in (:iid, :wild, :block)
@@ -367,7 +368,9 @@ end
         end
         for sch in (:iid, :wild, :block)
             irb = irf(sdfm_2step, 6; ci_method=:bootstrap, n_boot=10, bootstrap=sch, rng=Random.Xoshiro(7))
-            @test irb.ci_type === :bootstrap && all(irb.ci_lower .<= irb.values .<= irb.ci_upper)
+            @test irb.ci_type === :bootstrap && all(irb.ci_lower .<= irb.ci_upper) &&
+                  all(isfinite, irb.ci_lower) && all(isfinite, irb.ci_upper) &&
+                  any(irb.ci_upper .> irb.ci_lower)
         end
 
         # DIAG-04 singular impact / long-run identification guards

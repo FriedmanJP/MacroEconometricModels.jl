@@ -235,6 +235,11 @@ function _qvar_fit_single(Y_eff::Matrix{T}, X_lag::Matrix{T}, n::Int, p::Int,
             D_mat = reshape(D, k_lag * n, kept)
             V_boot = Statistics.cov(D_mat; dims=2)
             V_B .= Matrix{T}(Symmetric((V_boot + V_boot') / T(2)))
+        else
+            @warn "estimate_qvar: only $kept/$n_boot finite bootstrap replicates obtained at τ=$tau (need ≥ 2); bootstrap standard errors set to NaN."
+            fill!(se_mat, T(NaN))
+            fill!(A0_se, T(NaN))
+            fill!(V_B, T(NaN))
         end
     end
 
@@ -873,6 +878,10 @@ function irf(qvar::QuantileVARModel{T}, H::Int;
                 ci_lo[h, v, s] = T(Statistics.quantile(dv, alpha))
                 ci_hi[h, v, s] = T(Statistics.quantile(dv, one(T) - alpha))
             end
+        else
+            throw(ConvergenceError(
+                "irf(::QuantileVARModel): only $kept/$n_boot finite bootstrap QIRF replicates obtained (need at least 2).";
+                iters=n_boot))
         end
     end
 

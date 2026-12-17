@@ -31,10 +31,11 @@ For `:fod`, transformed row `s` is dated `t = p + s` (periods `p+1, ..., T-1`), 
 function _build_instruments_fd(Y_levels::Matrix{T}, p::Int, m_dim::Int;
                                min_lag::Int=2, max_lag::Int=99,
                                collapse::Bool=false,
-                               transformation::Symbol=:fd) where {T<:AbstractFloat}
+                               transformation::Symbol=:fd,
+                               skip_rows::Int=0) where {T<:AbstractFloat}
     Ti = size(Y_levels, 1)
-    # After taking p lags and first-differencing or FOD: T_eff = Ti - p - 1 rows
-    T_eff = Ti - p - 1
+    # After taking p lags and first-differencing or FOD: T_eff_full = Ti - p - 1 rows
+    T_eff = Ti - p - 1 - skip_rows
     T_eff < 1 && throw(ArgumentError("Not enough observations for FD-GMM instruments"))
 
     is_fod = (transformation == :fod)
@@ -48,7 +49,7 @@ function _build_instruments_fd(Y_levels::Matrix{T}, p::Int, m_dim::Int;
         n_inst = n_lags * m_dim
         Z = zeros(T, T_eff, n_inst)
         for s in 1:T_eff
-            t = is_fod ? (p + s) : (p + 1 + s)
+            t = is_fod ? (p + skip_rows + s) : (p + 1 + skip_rows + s)
             for lag_idx in 1:n_lags
                 lag = min_lag + lag_idx - 1
                 t_inst = t - lag
@@ -64,7 +65,7 @@ function _build_instruments_fd(Y_levels::Matrix{T}, p::Int, m_dim::Int;
     # Standard (non-collapsed) block-diagonal instruments
     inst_per_period = Vector{Int}(undef, T_eff)
     for s in 1:T_eff
-        t = is_fod ? (p + s) : (p + 1 + s)
+        t = is_fod ? (p + skip_rows + s) : (p + 1 + skip_rows + s)
         n_valid = 0
         for lag in min_lag:min(max_lag, t - 1)
             if 1 <= (t - lag) <= Ti
@@ -79,7 +80,7 @@ function _build_instruments_fd(Y_levels::Matrix{T}, p::Int, m_dim::Int;
     Z = zeros(T, T_eff, total_cols)
     col_offset = 0
     for s in 1:T_eff
-        t = is_fod ? (p + s) : (p + 1 + s)
+        t = is_fod ? (p + skip_rows + s) : (p + 1 + skip_rows + s)
         local_col = 0
         for lag in min_lag:min(max_lag, t - 1)
             t_inst = t - lag
@@ -109,9 +110,10 @@ optional constant column `1` matching the level-equation intercept.
 function _build_instruments_level(Y_levels::Matrix{T}, p::Int, m_dim::Int;
                                   include_constant::Bool=true,
                                   X_predet::Union{Nothing,Matrix{T}}=nothing,
-                                  X_exog::Union{Nothing,Matrix{T}}=nothing) where {T<:AbstractFloat}
+                                  X_exog::Union{Nothing,Matrix{T}}=nothing,
+                                  skip_rows::Int=0) where {T<:AbstractFloat}
     Ti = size(Y_levels, 1)
-    T_eff_lev = Ti - p - 1
+    T_eff_lev = Ti - p - 1 - skip_rows
     T_eff_lev < 1 && throw(ArgumentError("Not enough observations for System GMM"))
 
     n_predet = X_predet === nothing ? 0 : size(X_predet, 2)
@@ -120,7 +122,7 @@ function _build_instruments_level(Y_levels::Matrix{T}, p::Int, m_dim::Int;
 
     Z_lev = zeros(T, T_eff_lev, q_lev)
     @inbounds for s in 1:T_eff_lev
-        t = p + 1 + s
+        t = p + 1 + skip_rows + s
         col = 0
         if t - 1 >= 2
             for j in 1:m_dim

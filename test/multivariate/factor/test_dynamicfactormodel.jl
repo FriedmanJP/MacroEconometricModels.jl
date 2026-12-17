@@ -320,8 +320,8 @@ using MacroEconometricModels
         # dof
         df = dof(model)
         @test df > 0
-        # Expected: N*r + r*r*p + r*(r+1)/2 + N
-        expected_dof_approx = N * r + r * r * p + div(r * (r + 1), 2) + N
+        # Expected: N*r + r*r*p + r*(r+1)/2 + N - r^2 rotational gauge
+        expected_dof_approx = N * r + r * r * p + div(r * (r + 1), 2) + N - r^2
         @test df == expected_dof_approx
 
         # predict
@@ -433,7 +433,7 @@ using MacroEconometricModels
             m_noise = estimate_dynamic_factors(Xn, 1, 1; method=:em, max_iter=15)
             @test m_noise.explained_variance[1] < 0.4
             m_full = estimate_dynamic_factors(Xn, 2, 1; method=:em, diagonal_idio=false, max_iter=10)
-            @test dof(m_full) == 12 * 2 + 4 + 3 + div(12 * 13, 2)
+            @test dof(m_full) == 12 * 2 + 4 + 3 + div(12 * 13, 2) - 4
         end
     end
 

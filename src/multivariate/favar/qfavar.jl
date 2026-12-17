@@ -1504,7 +1504,7 @@ function _qfavar_bootstrap_aug_irf(m::Union{QuantileFAVAR{T},VBQuantileFAVARPost
                                    boot_taus, m.qvar.ordering, Y_ref_boot, m.p, m.varnames, nothing)
         aug_b = _suppress_warnings() do
             if method === :analytical
-                _qirf_analytical(qv_b, H, tau_prof, shock, shock_sz)
+                _qirf_analytical(qv_b, H, tau_prof, shock, shock_sz, base_tau)
             else
                 _qirf_simulation(qv_b, H, tau_prof, base_tau, shock, shock_sz, 60, rng_use)
             end
@@ -1598,7 +1598,8 @@ function irf(m::Union{QuantileFAVAR{T},VBQuantileFAVARPosterior{T}}, H::Int;
                 qv_d = QuantileVARModel{T}(A0_d, B_d, m.qvar.resid_list, m.qvar.se_list,
                                            m.taus, m.qvar.ordering, m.qvar.Y, m.p, m.varnames, nothing)
                 @views fac_draws[d, :, :, :] .= if method === :analytical
-                    _qirf_analytical(qv_d, H, aug_qirf.tau_profile, shock, aug_qirf.shock_size)
+                    _qirf_analytical(qv_d, H, aug_qirf.tau_profile, shock, aug_qirf.shock_size,
+                                     aug_qirf.baseline_tau)
                 else
                     _qirf_simulation(qv_d, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
                                      shock, aug_qirf.shock_size, 100, local_rng)
@@ -1627,14 +1628,15 @@ function irf(m::Union{QuantileFAVAR{T},VBQuantileFAVARPosterior{T}}, H::Int;
             n_shocks = size(aug_qirf.values, 3)
             ci_lo_f = zeros(T, H, n_aug, n_shocks)
             ci_hi_f = zeros(T, H, n_aug, n_shocks)
-            if kept >= 2
-                alpha = (one(T) - conf_T) / 2
-                d_sub = @view aug_draws[1:kept, :, :, :]
-                @inbounds for h in 1:H, v in 1:n_aug, s in 1:n_shocks
-                    dv = @view d_sub[:, h, v, s]
-                    ci_lo_f[h, v, s] = T(Statistics.quantile(dv, alpha))
-                    ci_hi_f[h, v, s] = T(Statistics.quantile(dv, one(T) - alpha))
-                end
+            kept < 2 && throw(ConvergenceError(
+                "irf(::QuantileFAVAR; ci_method=:bootstrap): only $kept/$n_boot valid bootstrap draws " *
+                "obtained (need ≥ 2)"; iters=n_boot, max_iter=n_boot))
+            alpha = (one(T) - conf_T) / 2
+            d_sub = @view aug_draws[1:kept, :, :, :]
+            @inbounds for h in 1:H, v in 1:n_aug, s in 1:n_shocks
+                dv = @view d_sub[:, h, v, s]
+                ci_lo_f[h, v, s] = T(Statistics.quantile(dv, alpha))
+                ci_hi_f[h, v, s] = T(Statistics.quantile(dv, one(T) - alpha))
             end
             return QuantileImpulseResponse{T}(
                 aug_qirf.values, ci_lo_f, ci_hi_f, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
@@ -1683,7 +1685,8 @@ function irf(m::Union{QuantileFAVAR{T},VBQuantileFAVARPosterior{T}}, H::Int;
             qv_d = QuantileVARModel{T}(A0_d, B_d, m.qvar.resid_list, m.qvar.se_list,
                                        m.taus, m.qvar.ordering, m.qvar.Y, m.p, m.varnames, nothing)
             aug_d = if method === :analytical
-                _qirf_analytical(qv_d, H, aug_qirf.tau_profile, shock, aug_qirf.shock_size)
+                _qirf_analytical(qv_d, H, aug_qirf.tau_profile, shock, aug_qirf.shock_size,
+                                 aug_qirf.baseline_tau)
             else
                 _qirf_simulation(qv_d, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
                                  shock, aug_qirf.shock_size, 100, local_rng)
@@ -1705,20 +1708,21 @@ function irf(m::Union{QuantileFAVAR{T},VBQuantileFAVARPosterior{T}}, H::Int;
             m, H, aug_qirf.tau_profile, aug_qirf.baseline_tau,
             shock, aug_qirf.shock_size, method, n_boot, rng_use
         )
-        if kept >= 2
-            panel_draws = Array{T,4}(undef, kept, H, N, n_shocks)
-            for b in 1:kept
-                @views panel_draws[b, :, :, :] .= _qfavar_map_irf_to_panel(
-                    aug_draws[b, :, :, :], load_vec, ly_vec, m.taus, aug_qirf.tau_profile,
-                    s_X, m.Y_key_indices, r, n_key, N
-                )
-            end
-            alpha = (one(T) - conf_T) / 2
-            @inbounds for h in 1:H, v in 1:N, s in 1:n_shocks
-                dv = @view panel_draws[:, h, v, s]
-                ci_lo[h, v, s] = T(Statistics.quantile(dv, alpha))
-                ci_hi[h, v, s] = T(Statistics.quantile(dv, one(T) - alpha))
-            end
+        kept < 2 && throw(ConvergenceError(
+            "irf(::QuantileFAVAR; ci_method=:bootstrap): only $kept/$n_boot valid bootstrap draws " *
+            "obtained (need ≥ 2)"; iters=n_boot, max_iter=n_boot))
+        panel_draws = Array{T,4}(undef, kept, H, N, n_shocks)
+        for b in 1:kept
+            @views panel_draws[b, :, :, :] .= _qfavar_map_irf_to_panel(
+                aug_draws[b, :, :, :], load_vec, ly_vec, m.taus, aug_qirf.tau_profile,
+                s_X, m.Y_key_indices, r, n_key, N
+            )
+        end
+        alpha = (one(T) - conf_T) / 2
+        @inbounds for h in 1:H, v in 1:N, s in 1:n_shocks
+            dv = @view panel_draws[:, h, v, s]
+            ci_lo[h, v, s] = T(Statistics.quantile(dv, alpha))
+            ci_hi[h, v, s] = T(Statistics.quantile(dv, one(T) - alpha))
         end
     end
 

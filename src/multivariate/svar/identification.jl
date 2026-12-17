@@ -1174,7 +1174,7 @@ end
 
 # Identification registry (SID-19). Flags used by SID-04/05/06 and FEVD.
 """
-    IdentificationMethod(name, needs_residuals, is_set_identified, is_partial)
+    IdentificationMethod(name, needs_residuals, is_set_identified, is_partial; compute_fn=nothing)
 
 Registry metadata entry describing a `compute_Q` / `irf` structural identification scheme.
 
@@ -1183,6 +1183,7 @@ Registry metadata entry describing a `compute_Q` / `irf` structural identificati
 - `needs_residuals::Bool`: `true` when the identification kernel reads reduced-form residuals `model.U`.
 - `is_set_identified::Bool`: `true` for set-identified schemes (sign, narrative, Arias).
 - `is_partial::Bool`: `true` for partial-identification schemes (proxy, max-share) where some columns are unidentified.
+- `compute_fn::Union{Nothing,Function}`: optional custom solver callback `(model; ...)` returning an ``n \\times n`` rotation matrix `Q` for user-registered identification schemes.
 
 # See Also
 [`register_identification!`](@ref), [`compute_Q`](@ref)
@@ -1192,7 +1193,12 @@ struct IdentificationMethod
     needs_residuals::Bool
     is_set_identified::Bool
     is_partial::Bool
+    compute_fn::Union{Nothing,Function}
 end
+
+IdentificationMethod(name::Symbol, needs_residuals::Bool, is_set_identified::Bool,
+                     is_partial::Bool; compute_fn::Union{Nothing,Function}=nothing) =
+    IdentificationMethod(name, needs_residuals, is_set_identified, is_partial, compute_fn)
 
 const IDENTIFICATION_REGISTRY = Dict{Symbol,IdentificationMethod}()
 
@@ -1308,6 +1314,133 @@ function _assert_orthogonal(Q::AbstractMatrix, method::Symbol)
     Q
 end
 
+# Allowed method-specific extra keyword arguments forwarded by `compute_Q`.
+const _COMPUTE_Q_METHOD_KWARGS = Dict{Symbol,Tuple{Vararg{Symbol}}}(
+    :cholesky            => (),
+    :long_run            => (),
+    :sign                => (),
+    :narrative           => (),
+    :arias               => (:n_draws, :n_rotations, :compute_weights, :normalize_weights,
+                             :setup, :check_id, :n_narrative_sims, :shock_names),
+    :uhlig               => (:shock_names, :n_starts, :n_refine, :max_iter_coarse,
+                             :max_iter_fine, :tol_coarse, :tol_fine, :penalty_weight, :scale),
+    :fastica             => (:contrast, :approach, :max_iter, :tol),
+    :jade                => (:max_iter, :tol),
+    :sobi                => (:lags, :max_iter, :tol),
+    :dcov                => (:max_iter, :tol),
+    :hsic                => (:kernel, :sigma, :max_iter, :tol),
+    :cvm                 => (:max_iter, :n_starts, :tol),
+    :student_t           => (:max_iter, :tol, :cov_type, :n_starts),
+    :mixture_normal      => (:n_components, :asymmetric, :max_iter, :tol, :cov_type, :n_starts),
+    :mixture_normal_asym => (:n_components, :max_iter, :tol, :cov_type, :n_starts),
+    :pml                 => (:max_iter, :tol, :cov_type, :n_starts),
+    :skew_normal         => (:max_iter, :tol, :cov_type, :n_starts),
+    :nongaussian_ml      => (:distribution, :asymmetric, :max_iter, :tol, :cov_type, :n_starts),
+    :lms                 => (:distributions, :lms_method, :cov_type, :n_starts, :max_iter, :tol, :shock_names),
+    :gmm_moments         => (:moments, :weighting, :cov_type, :hac, :bandwidth, :max_iter, :tol, :n_starts),
+    :lewis_tvv           => (:K, :lags, :weighting, :hac, :bandwidth, :n_starts, :max_iter, :tol),
+    :sv_em               => (:varnames, :shock_names, :hetero, :smoother, :max_iter, :tol,
+                             :b_iter, :gibbs_burn, :gibbs_draws, :init, :phi_init, :s_init,
+                             :theta_grid, :c),
+    :markov_switching    => (:n_regimes, :max_iter, :tol, :n_starts),
+    :garch               => (:max_iter, :tol),
+    :smooth_transition   => (:max_iter, :tol),
+    :external_volatility => (:regimes,),
+    :proxy               => (:instruments, :instrument, :shocks, :normalize, :align,
+                             :normalize_var, :normalize_value, :instrument_names, :shock_names),
+    :ab                  => (:pattern, :n_starts, :max_iter, :long_run_matrix, :shock_names),
+    :svar                => (:_svar_Q,),
+    :max_share           => (:target, :horizons, :band, :cumulative, :n_shocks,
+                             :previous, :n_quad, :shock_names),
+    :svec                => (:_svec_Q,),
+)
+
+# Common `compute_Q` named arguments that callers (`irf`, `fevd`, `historical_decomposition`,
+# `process_posterior_samples`) may pass through `kwargs...`.
+const _COMPUTE_Q_COMMON_KWARGS = (
+    :Q, :horizon, :restrictions, :check_func, :narrative_check, :max_draws,
+    :transition_var, :regime_indicator, :rng, :seed,
+)
+
+function _check_unknown_kwargs(caller::AbstractString, kwargs, allowed::Tuple{Vararg{Symbol}})
+    isempty(kwargs) && return nothing
+    bad = Symbol[k for k in keys(kwargs) if !(k in allowed)]
+    isempty(bad) && return nothing
+    throw(ArgumentError("$caller: unknown keyword argument(s): $(join(bad, ", "))"))
+end
+
+function _validate_compute_Q_kwargs(method::Symbol, kwargs;
+                                    caller::AbstractString="compute_Q(:$method)",
+                                    include_common::Bool=true)
+    entry = _identification_method(method)
+    # Custom registered methods validate kwargs against their own callback signature.
+    entry.compute_fn !== nothing && return nothing
+    isempty(kwargs) && return nothing
+    allowed = get(_COMPUTE_Q_METHOD_KWARGS, method, ())
+    bad = Symbol[]
+    for k in keys(kwargs)
+        if !(k in allowed) && !(include_common && (k in _COMPUTE_Q_COMMON_KWARGS))
+            push!(bad, k)
+        end
+    end
+    isempty(bad) || throw(ArgumentError(
+        "$caller: unknown keyword argument(s) for method=:$method: $(join(bad, ", "))"))
+    nothing
+end
+
+function _invoke_custom_compute_fn(fn::Function, model::VARModel{T};
+                                   horizon::Int=1,
+                                   rng::AbstractRNG=Random.default_rng(),
+                                   kwargs...) where {T<:AbstractFloat}
+    user_kw = (; pairs(kwargs)...)
+    accepts_any_kw = false
+    accepted_syms = Set{Symbol}()
+    for m in methods(fn, Tuple{typeof(model)})
+        kws = try Base.kwarg_decl(m) catch; Symbol[] end
+        for k in kws
+            if endswith(String(k), "...")
+                accepts_any_kw = true
+            else
+                push!(accepted_syms, k)
+            end
+        end
+    end
+    Q_raw = if accepts_any_kw
+        fn(model; horizon=horizon, rng=rng, user_kw...)
+    elseif !isempty(accepted_syms)
+        pass = Pair{Symbol,Any}[]
+        :horizon in accepted_syms && push!(pass, :horizon => horizon)
+        :rng in accepted_syms && push!(pass, :rng => rng)
+        for (k, v) in pairs(user_kw)
+            k in accepted_syms || throw(ArgumentError(
+                "Custom identification callback does not accept keyword argument :$k"))
+            push!(pass, k => v)
+        end
+        fn(model; pass...)
+    else
+        isempty(user_kw) || throw(ArgumentError(
+            "Custom identification callback does not accept keyword argument(s): $(join(keys(user_kw), ", "))"))
+        fn(model)
+    end
+    return Matrix{T}(Q_raw)
+end
+
+function _importance_resample_index(weights::AbstractVector{T}, rng::AbstractRNG) where {T<:AbstractFloat}
+    n = length(weights)
+    n <= 1 && return 1
+    wsum = sum(weights)
+    if !(wsum > zero(T)) || !isfinite(wsum)
+        return rand(rng, 1:n)
+    end
+    u = rand(rng, T) * wsum
+    acc = zero(T)
+    @inbounds for i in 1:n
+        acc += weights[i]
+        acc >= u && return i
+    end
+    return n
+end
+
 """
     compute_Q(model, method; horizon=1, restrictions=nothing, check_func=nothing,
               narrative_check=nothing, max_draws=1000, rng, ...)
@@ -1376,6 +1509,7 @@ function compute_Q(model::VARModel{T}, method::Symbol;
     if Q !== nothing
         method === :cholesky || throw(ArgumentError(
             "compute_Q: cannot supply both custom rotation Q and method=:$method"))
+        _check_unknown_kwargs("compute_Q(Q=...)", kwargs, ())
         size(Q) == (n, n) || throw(DimensionMismatch(
             "compute_Q: custom Q must be $n × $n, got $(size(Q))"))
         Qm = Matrix{T}(Q)
@@ -1384,7 +1518,13 @@ function compute_Q(model::VARModel{T}, method::Symbol;
             "compute_Q(Q=...): custom Q must be orthogonal (‖Q'Q−I‖=$d)"))
         return Qm
     end
-    haskey(IDENTIFICATION_REGISTRY, method) || throw(ArgumentError("Unknown method: $method"))
+    entry = _identification_method(method)
+    if entry.compute_fn !== nothing
+        Q_custom = _invoke_custom_compute_fn(entry.compute_fn, model;
+                                             horizon=horizon, rng=rng, kwargs...)
+        return _assert_orthogonal(Q_custom, method)
+    end
+    _validate_compute_Q_kwargs(method, kwargs; caller="compute_Q", include_common=false)
     Q_out = if method == :cholesky
         identify_cholesky(model)
     elseif method == :sign
@@ -1398,41 +1538,47 @@ function compute_Q(model::VARModel{T}, method::Symbol;
         identify_long_run(model)
     elseif method == :arias
         isnothing(restrictions) && throw(ArgumentError("arias requires restrictions"))
-        identify_arias(model, restrictions, horizon;
-                       _arias_freq_kwargs(max_draws; default_n_draws=1, rng=rng, kwargs...)...).Q_draws[1]
+        needs_imp = !isempty(restrictions.zeros) || _has_narrative(restrictions)
+        default_nd = needs_imp ? min(max(max_draws, 1), 32) : 1
+        s = identify_arias(model, restrictions, horizon;
+                           _arias_freq_kwargs(max_draws; default_n_draws=default_nd, rng=rng, kwargs...)...)
+        idx = _importance_resample_index(s.weights, rng)
+        s.Q_draws[idx]
     elseif method == :uhlig
         isnothing(restrictions) && throw(ArgumentError("uhlig requires restrictions"))
         identify_uhlig(model, restrictions, horizon; rng=rng, kwargs...).Q
     # Non-Gaussian ICA methods (defined in nongaussian_ica.jl, loaded after this file)
-    # :fastica is the only statistical-identification method that draws (random init);
-    # jade/sobi/dcov/hsic + all ML/heteroskedastic methods are deterministic (#243).
     elseif method == :fastica
-        identify_fastica(model; rng=rng).Q
+        identify_fastica(model; rng=rng, kwargs...).Q
     elseif method == :jade
-        identify_jade(model).Q
+        identify_jade(model; kwargs...).Q
     elseif method == :sobi
-        identify_sobi(model).Q
+        identify_sobi(model; kwargs...).Q
     elseif method == :dcov
-        identify_dcov(model).Q
+        identify_dcov(model; kwargs...).Q
     elseif method == :hsic
-        identify_hsic(model; rng=rng).Q
+        identify_hsic(model; rng=rng, kwargs...).Q
     elseif method == :cvm
-        identify_cvm(model; rng=rng).Q
+        identify_cvm(model; rng=rng, kwargs...).Q
     # Non-Gaussian ML methods (defined in nongaussian_ml.jl)
     elseif method == :student_t
-        identify_student_t(model; rng=rng).Q
+        identify_student_t(model; rng=rng, kwargs...).Q
     elseif method == :mixture_normal
-        identify_mixture_normal(model; rng=rng).Q
+        identify_mixture_normal(model; rng=rng, kwargs...).Q
     elseif method == :mixture_normal_asym
-        identify_mixture_normal(model; asymmetric=true, rng=rng).Q
+        identify_mixture_normal(model; asymmetric=true, rng=rng, kwargs...).Q
     elseif method == :pml
-        identify_pml(model; rng=rng).Q
+        identify_pml(model; rng=rng, kwargs...).Q
     elseif method == :skew_normal
-        identify_skew_normal(model; rng=rng).Q
+        identify_skew_normal(model; rng=rng, kwargs...).Q
     elseif method == :nongaussian_ml
-        identify_nongaussian_ml(model; rng=rng).Q
+        identify_nongaussian_ml(model; rng=rng, kwargs...).Q
     elseif method == :lms
-        estimate_lms_svar(model; rng=rng, kwargs...).Q
+        lms_kw = Pair{Symbol,Any}[]
+        for (k, v) in pairs(kwargs)
+            push!(lms_kw, (k === :lms_method ? :method : k) => v)
+        end
+        estimate_lms_svar(model; rng=rng, lms_kw...).Q
     elseif method == :gmm_moments
         identify_gmm_moments(model; rng=rng, kwargs...).Q
     elseif method == :lewis_tvv
@@ -1444,22 +1590,20 @@ function compute_Q(model::VARModel{T}, method::Symbol;
         Matrix{T}(Matrix{T}(safe_cholesky(model.Sigma)) \ B_sv)
     # Heteroskedasticity methods (defined in heteroskedastic.jl; Q is unconditional orthogonal)
     elseif method == :markov_switching
-        identify_markov_switching(model; rng=rng).Q
+        identify_markov_switching(model; rng=rng, kwargs...).Q
     elseif method == :garch
-        identify_garch(model).Q
+        identify_garch(model; kwargs...).Q
     elseif method == :smooth_transition
         isnothing(transition_var) &&
             throw(ArgumentError("smooth_transition requires transition_var kwarg"))
-        res_st = identify_smooth_transition(model, transition_var)
+        res_st = identify_smooth_transition(model, transition_var; kwargs...)
         G_bar = mean(res_st.G_values)
         lambda_bar = (one(T) - G_bar) .* res_st.Lambda[1] .+ G_bar .* res_st.Lambda[2]
         _heteroskedastic_uncond_Q(res_st.B0, lambda_bar)
     elseif method == :external_volatility
         isnothing(regime_indicator) &&
             throw(ArgumentError("external_volatility requires regime_indicator kwarg"))
-        haskey(kwargs, :regimes) ?
-            identify_external_volatility(model, regime_indicator; regimes=kwargs[:regimes]).Q :
-            identify_external_volatility(model, regime_indicator).Q
+        identify_external_volatility(model, regime_indicator; kwargs...).Q
     elseif method == :proxy
         inst = instruments !== nothing ? instruments : instrument
         inst === nothing && throw(ArgumentError("proxy requires instruments"))

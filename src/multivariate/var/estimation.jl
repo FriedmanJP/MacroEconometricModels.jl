@@ -274,9 +274,14 @@ function forecast(model::VARModel{T}, h::Int;
             rep += 1
             @inbounds sim[rep, :, :] = @view path[(p + 1):(p + h), :]
         end
+        if rep == 0
+            throw(ConvergenceError(
+                "forecast(::VARModel): 0/$n_boot $(stationary_only ? "stationary " : "")bootstrap forecast draws obtained after $attempts attempts — model may be explosive; disable stationary_only or inspect VAR stability.";
+                iters=attempts))
+        end
         if rep < n_boot
             @warn "Only $rep/$n_boot $(stationary_only ? "stationary " : "")bootstrap forecast draws obtained after $attempts attempts"
-            sim = sim[1:max(rep, 1), :, :]
+            sim = sim[1:rep, :, :]
         end
         sim_draws = sim  # retain for panel-space quantile mapping (#524)
 
@@ -338,13 +343,19 @@ selection toward `max_p` on short samples.
 - `Int`: Selected optimal lag order `p` in `1:max_p`.
 """
 function select_lag_order(Y::AbstractMatrix{T}, max_p::Int; criterion::Symbol=:bic) where {T<:AbstractFloat}
+    _validate_data(Y, "Y")
     max_p < 1 && throw(ArgumentError("max_p must be positive"))
-    size(Y, 1) <= max_p + 2 && throw(ArgumentError("Not enough observations"))
+    criterion in (:aic, :bic, :hqic) || throw(ArgumentError("Unknown criterion: $criterion"))
+    T_obs, n = size(Y)
+    n < 1 && throw(ArgumentError("Number of variables must be positive, got n=$n"))
+    max_feasible_p = fld(T_obs - 2, n + 1)
+    max_feasible_p < 1 && throw(ArgumentError(
+        "Not enough observations (T=$T_obs, n=$n) to estimate even VAR(1) via OLS (need T > $(n + 2))."))
+    eff_max_p = min(max_p, max_feasible_p)
 
-    ic = map(1:max_p) do p
-        m = _suppress_warnings(() -> estimate_var(@view(Y[(max_p - p + 1):end, :]), p; check_stability=false))
-        criterion == :aic ? m.aic : criterion == :bic ? m.bic :
-        criterion == :hqic ? m.hqic : throw(ArgumentError("Unknown criterion: $criterion"))
+    ic = map(1:eff_max_p) do p
+        m = _suppress_warnings(() -> estimate_var(@view(Y[(eff_max_p - p + 1):end, :]), p; check_stability=false))
+        criterion == :aic ? m.aic : criterion == :bic ? m.bic : m.hqic
     end
     argmin(ic)
 end

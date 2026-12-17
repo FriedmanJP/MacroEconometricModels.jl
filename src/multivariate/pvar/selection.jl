@@ -74,9 +74,13 @@ function select_pvar_lags(d::PanelData{T}, max_p::Int;
     models = Vector{Union{PVARModel{T}, Nothing}}(nothing, max_p)
     criteria = fill(T(Inf), max_p, 3)  # BIC, AIC, HQIC
 
+    # Evaluate every candidate p_try on the exact common transformed sample t >= max_p + 2
+    # while preserving full level history so every candidate shares the same instrument set Z
+    # (Andrews & Lu 2001 nested MMSC comparison).
     for p_try in 1:max_p
         try
-            m = estimate_pvar(d, p_try; dependent_vars=dependent_vars, kwargs...)
+            m = _estimate_pvar_impl(d, p_try; dependent_vars=dependent_vars,
+                                    common_sample_skip=max_p - p_try, kwargs...)
             models[p_try] = m
             mmsc = select_gmm_mmsc(m)
             criteria[p_try, 1] = mmsc.bic

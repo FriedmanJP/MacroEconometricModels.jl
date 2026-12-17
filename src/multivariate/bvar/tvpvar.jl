@@ -526,8 +526,9 @@ function _tvp_training_prior(Y::Matrix{T}, p::Int, n_train::Int;
     Y_tr = Matrix{T}(Y[1:n_train, :])
     y_tr, Xt_tr, T_tr, k = _tvp_design(Y_tr, p)
     m = 1 + n * p
+    use_ridge = T_tr < m + n + 1
 
-    # Pooled OLS on the training sample: stack the per-period designs
+    # Pooled OLS (or scale-equivariant ridge when T_tr < m + n + 1) on the training sample
     XtX = zeros(T, k, k)
     Xty = zeros(T, k)
     for t in 1:T_tr
@@ -535,19 +536,42 @@ function _tvp_training_prior(Y::Matrix{T}, p::Int, n_train::Int;
         XtX .+= X' * X
         Xty .+= X' * @view(y_tr[t, :])
     end
-    XtXinv = Matrix{T}(robust_inv(Symmetric(XtX)))
-    B_ols = XtXinv * Xty
+    if use_ridge
+        ZtZ = Matrix{T}(XtX[1:m, 1:m])
+        ZtZ = T(0.5) * (ZtZ + ZtZ')
+        ridge_diag = Vector{T}(undef, m)
+        @inbounds for j in 1:m
+            ridge_diag[j] = j == 1 ? T(0.1) : T(0.1) * max(ZtZ[j, j] / T(max(T_tr, 1)), eps(T))
+        end
+        ZtZ_inv = Matrix{T}(robust_inv(Symmetric(ZtZ + Diagonal(ridge_diag))))
+        ZtZ_inv = T(0.5) * (ZtZ_inv + ZtZ_inv')
+        B_ols = Vector{T}(undef, k)
+        for eq in 1:n
+            rng_eq = ((eq - 1) * m + 1):(eq * m)
+            B_ols[rng_eq] = ZtZ_inv * @view(Xty[rng_eq])
+        end
+    else
+        XtXinv = Matrix{T}(robust_inv(Symmetric(XtX)))
+        B_ols = XtXinv * Xty
+        # Exact Primiceri (2005, §4.1) OLS covariance: V(B̂_OLS) = Σ̂_OLS ⊗ (Z'Z)⁻¹
+        # where XtX = I_n ⊗ (Z'Z) has identical m×m diagonal blocks.
+        ZtZ_inv = Matrix{T}(XtXinv[1:m, 1:m])
+        ZtZ_inv = T(0.5) * (ZtZ_inv + ZtZ_inv')
+    end
 
     resid = Matrix{T}(undef, T_tr, n)
     for t in 1:T_tr
         resid[t, :] = @view(y_tr[t, :]) .- Xt_tr[t] * B_ols
     end
-    Sigma_ols = (resid' * resid) / T(max(T_tr - m, 1))
+    if use_ridge
+        Sigma_raw = (resid' * resid) / T(max(T_tr, 1))
+        Sigma_raw = T(0.5) * (Sigma_raw + Sigma_raw')
+        diag_floor = Diagonal(T[max(Sigma_raw[i, i], T(1e-2) * var(@view y_tr[:, i]), eps(T)) for i in 1:n])
+        Sigma_ols = T(0.8) * Sigma_raw + T(0.2) * diag_floor
+    else
+        Sigma_ols = (resid' * resid) / T(T_tr - m)
+    end
     Sigma_ols = T(0.5) * (Sigma_ols + Sigma_ols')
-    # Exact Primiceri (2005, §4.1) OLS covariance: V(B̂_OLS) = Σ̂_OLS ⊗ (Z'Z)⁻¹
-    # where XtX = I_n ⊗ (Z'Z) has identical m×m diagonal blocks.
-    ZtZ_inv = Matrix{T}(XtXinv[1:m, 1:m])
-    ZtZ_inv = T(0.5) * (ZtZ_inv + ZtZ_inv')
     V_B = kron(Sigma_ols, ZtZ_inv)
     V_B = T(0.5) * (V_B + V_B')
 
@@ -572,10 +596,19 @@ function _tvp_training_prior(Y::Matrix{T}, p::Int, n_train::Int;
     for i in 2:n
         Xi = -Matrix{T}(resid[:, 1:(i-1)])
         yi = Vector{T}(resid[:, i])
-        XtXi = robust_inv(Symmetric(Xi' * Xi))
+        XiTXi = Xi' * Xi
+        if use_ridge
+            @inbounds for j in 1:(i-1)
+                XiTXi[j, j] += T(1e-4) * max(XiTXi[j, j], eps(T))
+            end
+        end
+        XtXi = robust_inv(Symmetric(XiTXi))
         bi = XtXi * (Xi' * yi)
         ri = yi .- Xi * bi
         s2 = dot(ri, ri) / T(max(T_tr - (i - 1), 1))
+        if use_ridge
+            s2 = max(s2, T(1e-4) * max(Sigma_ols[i, i], eps(T)))
+        end
         V_A_blocks[i-1] = Matrix{T}(Symmetric(XtXi .* s2))
     end
     V_A = zeros(T, n_a, n_a)
@@ -658,7 +691,7 @@ Each sweep draws, in the Del Negro & Primiceri (2015) **corrected** order:
 - `n_draws::Int=2000`: Retained posterior draws.
 - `burnin::Int=1000`: Burn-in sweeps discarded prior to retention.
 - `thin::Int=1`: Keep every `thin`-th post-burn-in sweep.
-- `n_train::Int=0`: Training-sample length for the prior; `0` uses `max(4p + n + 2, T ÷ 4)`.
+- `n_train::Int=0`: Training-sample length for the prior; `0` uses `max(4p + n + 2, T ÷ 4, p + (1 + np) + n + 1)` when `T` permits (falling back to ridge-regularized training OLS when `T` is too short for full-rank unregularized OLS).
 - `k_Q::Real=0.01`: Prior scale constant for drifting-coefficient covariance `Q`.
 - `k_S::Real=0.1`: Prior scale constant for contemporaneous-coefficient covariance `S`.
 - `k_W::Real=0.01`: Prior scale constant for log-volatility innovation variances `W`.
@@ -690,11 +723,21 @@ function estimate_tvpvar(Y::AbstractMatrix{T}, p::Int;
     vn = isempty(varnames) ? ["y$i" for i in 1:n] : copy(varnames)
     length(vn) == n || throw(ArgumentError("varnames must have length $n"))
 
-    ntr = n_train > 0 ? n_train : max(4 * p + n + 2, T_obs ÷ 4)
+    min_ols_ntr = p + (1 + n * p) + n + 1
+    ntr = if n_train > 0
+        n_train
+    else
+        default_ntr = max(4 * p + n + 2, T_obs ÷ 4, min_ols_ntr)
+        default_ntr < T_obs ? default_ntr : max(p + n + 2, T_obs ÷ 2)
+    end
     ntr < T_obs || throw(ArgumentError(
         "training sample ($ntr) must be shorter than the data ($T_obs)"))
     ntr > p + n + 1 || throw(ArgumentError(
         "training sample ($ntr) is too short for $n variables and $p lags"))
+    if ntr < min_ols_ntr
+        @warn "estimate_tvpvar: training sample n_train=$ntr gives T_tr=$(ntr - p) < 1 + n*p + n + 1 = $(min_ols_ntr - p); " *
+              "using ridge-regularized training OLS to avoid a singular training covariance."
+    end
 
     pri = _tvp_training_prior(Ym, p, ntr; k_Q=k_Q, k_S=k_S, k_W=k_W)
     k, n_a = pri.k, pri.n_a

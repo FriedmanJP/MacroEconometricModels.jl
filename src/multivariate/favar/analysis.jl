@@ -82,14 +82,30 @@ Compute Bayesian IRFs for a Bayesian FAVAR by converting to BVARPosterior
 and delegating to the existing Bayesian IRF infrastructure.
 Pass `space=:panel` to map responses to all `N` panel variables via posterior loadings.
 """
-function irf(bfavar::BayesianFAVARPosterior{T}, horizon::Int; space::Symbol=:factor, kwargs...) where {T}
+function irf(bfavar::BayesianFAVARPosterior{T}, horizon::Int;
+             space::Symbol=:factor,
+             central::Union{Nothing,Symbol}=nothing,
+             point_estimate::Union{Nothing,Symbol}=nothing,
+             kwargs...) where {T}
     validate_option(space, "space", (:factor, :panel))
-    res = irf(_to_bvar_posterior(bfavar), horizon; kwargs...)
-    space === :panel ? _favar_panel_irf(bfavar, res) : res
+    est_central = if point_estimate === nothing && central === nothing
+        space === :panel ? :median : :mean
+    elseif point_estimate === nothing
+        _resolve_bvar_central(:mean, central)
+    elseif central === nothing
+        _resolve_bvar_central(point_estimate, nothing)
+    else
+        point_estimate === central || throw(ArgumentError(
+            "Conflicting central=:$central and point_estimate=:$point_estimate; pass only one."))
+        _resolve_bvar_central(point_estimate, central)
+    end
+    res = irf(_to_bvar_posterior(bfavar), horizon; central=est_central, kwargs...)
+    space === :panel ? _favar_panel_irf(bfavar, res; central=est_central) : res
 end
 
-irf(bfavar::BayesianFAVARPosterior{T}, irf_result::BayesianImpulseResponse{T}) where {T} =
-    _favar_panel_irf(bfavar, irf_result)
+irf(bfavar::BayesianFAVARPosterior{T}, irf_result::BayesianImpulseResponse{T};
+    central::Symbol=:median) where {T} =
+    _favar_panel_irf(bfavar, irf_result; central=central)
 
 """
     fevd(bfavar::BayesianFAVARPosterior, horizon; kwargs...) -> BayesianFEVD
@@ -188,11 +204,22 @@ function _favar_panel_irf(favar::FAVARModel{T}, irf_result::ImpulseResponse{T}) 
         alpha = (one(T) - irf_result._conf_level) / 2
         panel_ci_lower = zeros(T, H, N, n_shocks)
         panel_ci_upper = zeros(T, H, N, n_shocks)
+        w = _get_irf_weights(irf_result)
+        use_w = w !== nothing && length(w) == n_reps
+        is_set_id = irf_result.ci_type === :identified_set
         @inbounds for h in 1:H, v in 1:N, s in 1:n_shocks
             d = @view panel_draws[:, h, v, s]
-            panel_ci_lower[h, v, s] = quantile(d, alpha)
-            panel_ci_upper[h, v, s] = quantile(d, one(T) - alpha)
+            if use_w
+                panel_ci_lower[h, v, s] = _weighted_quantile(d, w, alpha)
+                panel_ci_upper[h, v, s] = _weighted_quantile(d, w, one(T) - alpha)
+                is_set_id && (panel_values[h, v, s] = _weighted_quantile(d, w, T(0.5)))
+            else
+                panel_ci_lower[h, v, s] = quantile(d, alpha)
+                panel_ci_upper[h, v, s] = quantile(d, one(T) - alpha)
+                is_set_id && (panel_values[h, v, s] = quantile(d, T(0.5)))
+            end
         end
+        is_set_id && _favar_override_key_irf!(panel_values, irf_result.values, favar.Y_key_indices, r, N)
     elseif has_ci
         # Sign-aware quadrature propagation when raw draws are unavailable (prevents
         # zero-width cancellation when loadings on different components have opposite signs).
@@ -229,6 +256,7 @@ function _favar_panel_irf(favar::FAVARModel{T}, irf_result::ImpulseResponse{T}) 
         panel_ci_upper = zeros(T, H, N, n_shocks)
     end
 
+    irf_w = _get_irf_weights(irf_result)
     ImpulseResponse{T}(
         panel_values,
         panel_ci_lower,
@@ -238,7 +266,9 @@ function _favar_panel_irf(favar::FAVARModel{T}, irf_result::ImpulseResponse{T}) 
         irf_result.shocks,
         irf_result.ci_type,
         panel_draws,
-        irf_result._conf_level
+        irf_result._conf_level;
+        _weights=irf_w === nothing ? nothing : copy(irf_w),
+        manifest=irf_result.manifest
     )
 end
 
@@ -300,7 +330,11 @@ panel space (#524) — never map quantile endpoints through Λ.
 # Returns
 `BayesianImpulseResponse{T}` with N panel variables as the response dimension.
 """
-function _favar_panel_irf(bfavar::BayesianFAVARPosterior{T}, irf_result::BayesianImpulseResponse{T}) where {T}
+function _favar_panel_irf(bfavar::BayesianFAVARPosterior{T},
+                          irf_result::BayesianImpulseResponse{T};
+                          central::Symbol=:median) where {T}
+    central in (:mean, :median) || throw(ArgumentError(
+        "central must be :mean or :median, got :$central"))
     r = bfavar.n_factors
     n_key = bfavar.n_key
     N = size(bfavar.X_panel, 2)
@@ -331,14 +365,21 @@ function _favar_panel_irf(bfavar::BayesianFAVARPosterior{T}, irf_result::Bayesia
 
     panel_draws = nothing
     panel_q = zeros(T, H, N, n_shocks, n_q)
+    out_weights = nothing
+    out_draw_indices = nothing
     if irf_result._draws !== nothing
-        # Push each IRF draw through its paired posterior loading draw (propagating loading uncertainty!)
+        # Push each IRF draw through its EXACT originating posterior loading draw (B8):
+        # uses `irf_result._draw_indices[rep]` whenever available so dropped non-stationary /
+        # unidentified draws or multi-rotation ARRW draws stay aligned with their MCMC state.
         draws = irf_result._draws  # (samples, H, n_aug, n_shocks)
         n_reps = size(draws, 1)
         n_load = size(bfavar.loadings_draws, 1)
+        didx = irf_result._draw_indices
+        use_didx = didx !== nothing && length(didx) == n_reps
+        out_draw_indices = use_didx ? copy(didx) : nothing
         panel_draws = zeros(T, n_reps, H, N, n_shocks)
         _parallel_for(n_reps; threaded=(n_reps >= 32)) do rep
-            d_idx = mod1(rep, n_load)
+            d_idx = use_didx ? clamp(didx[rep], 1, n_load) : mod1(rep, n_load)
             L_d = @view bfavar.loadings_draws[d_idx, :, :]
             Ly_d = @view bfavar.lambda_y_draws[d_idx, :, :]
             for h in 1:H, j in 1:n_shocks
@@ -348,13 +389,31 @@ function _favar_panel_irf(bfavar::BayesianFAVARPosterior{T}, irf_result::Bayesia
             end
         end
         _favar_override_key_draws!(panel_draws, draws, bfavar.Y_key_indices, r, N)
-        @inbounds for qi in 1:n_q, h in 1:H, v in 1:N, s in 1:n_shocks
-            panel_q[h, v, s, qi] = quantile(@view(panel_draws[:, h, v, s]),
-                                            irf_result.quantile_levels[qi])
+
+        w = _get_irf_weights(irf_result)
+        use_w = w !== nothing && length(w) == n_reps
+        w_norm = if use_w
+            ws = sum(w)
+            (ws > zero(T) && isfinite(ws)) ? Vector{T}(w ./ ws) : fill(one(T) / T(n_reps), n_reps)
+        else
+            nothing
         end
-        # Point estimate as posterior median/mean consistent with draw-by-draw panel distribution
+        out_weights = w_norm === nothing ? nothing : copy(w_norm)
+
         @inbounds for h in 1:H, v in 1:N, s in 1:n_shocks
-            panel_pe[h, v, s] = median(@view(panel_draws[:, h, v, s]))
+            d = @view panel_draws[:, h, v, s]
+            if use_w
+                panel_pe[h, v, s] = central === :median ?
+                    _weighted_quantile(d, w_norm, T(0.5)) : sum(w_norm .* d)
+                for qi in 1:n_q
+                    panel_q[h, v, s, qi] = _weighted_quantile(d, w_norm, irf_result.quantile_levels[qi])
+                end
+            else
+                panel_pe[h, v, s] = central === :median ? median(d) : mean(d)
+                for qi in 1:n_q
+                    panel_q[h, v, s, qi] = quantile(d, irf_result.quantile_levels[qi])
+                end
+            end
         end
         _favar_override_key_irf!(panel_pe, irf_result.point_estimate, bfavar.Y_key_indices, r, N)
     else
@@ -390,7 +449,9 @@ function _favar_panel_irf(bfavar::BayesianFAVARPosterior{T}, irf_result::Bayesia
         panel_draws,
         irf_result.n_requested,
         irf_result.n_effective,
-        irf_result.n_failed
+        irf_result.n_failed;
+        _weights=out_weights,
+        _draw_indices=out_draw_indices
     )
 end
 
@@ -684,22 +745,21 @@ function _sdfm_bootstrap_irf(sdfm::StructuralDFM{T}, horizon::Int;
             n_kept >= reps && break
         end
     end
+    (n_kept == 0 || (reps >= 2 && n_kept < 2)) && throw(ConvergenceError(
+        "Only $n_kept/$reps SDFM bootstrap IRF draws obtained after $attempt attempts; " *
+        "cannot form valid bootstrap confidence bands"; iters=attempt, max_iter=max_try))
     n_kept < reps && @warn "Only $n_kept/$reps SDFM bootstrap IRF draws obtained"
-    n_use = max(n_kept, 1)
-    sim = draws[1:n_use, :, :, :]
+    sim = draws[1:n_kept, :, :, :]
     alpha = (one(T) - conf_level) / 2
     lo = similar(point.values)
     hi = similar(point.values)
     @inbounds for h in 1:horizon, v in 1:N, s in 1:q
         d = @view sim[:, h, v, s]
-        qlo = quantile(d, alpha)
-        qhi = quantile(d, one(T) - alpha)
-        pv = point.values[h, v, s]
-        lo[h, v, s] = min(qlo, pv)
-        hi[h, v, s] = max(qhi, pv)
+        lo[h, v, s] = quantile(d, alpha)
+        hi[h, v, s] = quantile(d, one(T) - alpha)
     end
     manifest = capture_manifest(; seed=seed, settings=Dict{String,Any}(
-        "ci_type" => "bootstrap", "reps" => n_use,
+        "ci_type" => "bootstrap", "reps" => n_kept,
         "bootstrap" => String(bootstrap), "block_length" => block_length))
     ImpulseResponse{T}(point.values, lo, hi, horizon, copy(sdfm.varnames),
         copy(sdfm.shock_names), :bootstrap, sim, conf_level; manifest=manifest)
@@ -1024,56 +1084,65 @@ function historical_decomposition(sdfm::StructuralDFM{T},
     space in (:panel, :factor) || throw(ArgumentError("space must be :panel or :factor"))
     fv = sdfm.factor_var
     T_eff = effective_nobs(fv)
-    horizon = min(horizon, T_eff)
     horizon >= 1 || throw(ArgumentError("horizon must be >= 1"))
+    T_out = min(horizon, T_eff)
+    slice_idx = (T_eff - T_out + 1):T_eff
     shocks = _sdfm_structural_shocks(sdfm)          # T_eff × q
+    shocks_out = T_out == T_eff ? shocks : shocks[slice_idx, :]
     if sdfm.method === :fhlz
-        shocks_h = shocks[1:horizon, :]
         if space === :factor
-            Theta_f = [s == 1 ? Matrix{T}(sdfm.B0) : zeros(T, size(sdfm.B0)...) for s in 1:horizon]
-            contrib_f = _compute_hd_contributions(shocks_h, Theta_f)
-            actual_f = fv.U[1:horizon, :]
-            init_f = _compute_initial_conditions(actual_f, contrib_f)
-            return HistoricalDecomposition{T}(contrib_f, init_f, actual_f, shocks_h,
-                horizon, copy(fv.varnames), copy(sdfm.shock_names), sdfm.identification)
+            Theta_f = [s == 1 ? Matrix{T}(sdfm.B0) : zeros(T, size(sdfm.B0)...) for s in 1:T_eff]
+            contrib_f_full = _compute_hd_contributions(shocks, Theta_f)
+            actual_f_full = fv.U
+            init_f_full = _compute_initial_conditions(actual_f_full, contrib_f_full)
+            contrib_f = T_out == T_eff ? contrib_f_full : contrib_f_full[slice_idx, :, :]
+            actual_f = T_out == T_eff ? actual_f_full : actual_f_full[slice_idx, :]
+            init_f = T_out == T_eff ? init_f_full : init_f_full[slice_idx, :]
+            return HistoricalDecomposition{T}(contrib_f, init_f, actual_f, shocks_out,
+                T_out, copy(fv.varnames), copy(sdfm.shock_names), sdfm.identification)
         end
         X = sdfm.gdfm.X
         N = size(X, 2)
         q = sdfm.gdfm.q
         p = sdfm.p_var
-        actual = X[(p + 1):(p + horizon), :]
-        C_irf = _sdfm_panel_irf(sdfm, horizon).values
+        actual_full = X[(p + 1):(p + T_eff), :]
+        C_irf = _sdfm_panel_irf(sdfm, T_eff).values
         if sdfm.gdfm.standardized && sdfm.units === :standardized
             σ = max.(vec(std(X; dims=1)), T(1e-10))
             C_irf = C_irf .* reshape(σ, 1, N, 1)
         end
-        Theta_p = [Matrix{T}(C_irf[s, :, :]) for s in 1:horizon]
-        contrib_c = _compute_hd_contributions(shocks_h, Theta_p)
-        init = sdfm.gdfm.standardized ? repeat(mean(X; dims=1), horizon, 1) : zeros(T, horizon, N)
+        Theta_p = [Matrix{T}(C_irf[s, :, :]) for s in 1:T_eff]
+        contrib_c_full = _compute_hd_contributions(shocks, Theta_p)
+        init_full = sdfm.gdfm.standardized ? repeat(mean(X; dims=1), T_eff, 1) : zeros(T, T_eff, N)
         sn = copy(sdfm.shock_names)
         if include_idiosyncratic
             n_s = q + 1
-            contrib = zeros(T, horizon, N, n_s)
-            contrib[:, :, 1:q] .= contrib_c
-            contrib[:, :, n_s] = actual .- dropdims(sum(contrib_c; dims=3); dims=3) .- init
+            contrib_full = zeros(T, T_eff, N, n_s)
+            contrib_full[:, :, 1:q] .= contrib_c_full
+            contrib_full[:, :, n_s] = actual_full .- dropdims(sum(contrib_c_full; dims=3); dims=3) .- init_full
             push!(sn, "Idiosyncratic")
         else
-            contrib = contrib_c
+            contrib_full = contrib_c_full
         end
-        return HistoricalDecomposition{T}(contrib, init, actual, shocks_h, horizon,
+        contrib = T_out == T_eff ? contrib_full : contrib_full[slice_idx, :, :]
+        init = T_out == T_eff ? init_full : init_full[slice_idx, :]
+        actual = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
+        return HistoricalDecomposition{T}(contrib, init, actual, shocks_out, T_out,
             copy(sdfm.varnames), sn, sdfm.identification)
     end
-    Theta = _sdfm_structural_ma(sdfm, horizon)      # Vector of r×q
-    contrib_f = _compute_hd_contributions(shocks[1:horizon, :], Theta)
-    actual_f = fv.Y[(fv.p + 1):end, :]
-    actual_f = actual_f[1:horizon, :]
-    init_f = _compute_initial_conditions(actual_f, contrib_f)
+    Theta = _sdfm_structural_ma(sdfm, T_eff)        # Vector of r×q over full effective sample
+    contrib_f_full = _compute_hd_contributions(shocks, Theta)
+    actual_f_full = fv.Y[(fv.p + 1):end, :]
+    init_f_full = _compute_initial_conditions(actual_f_full, contrib_f_full)
+    contrib_f = T_out == T_eff ? contrib_f_full : contrib_f_full[slice_idx, :, :]
+    actual_f = T_out == T_eff ? actual_f_full : actual_f_full[slice_idx, :]
+    init_f = T_out == T_eff ? init_f_full : init_f_full[slice_idx, :]
     if space === :factor
-        return HistoricalDecomposition{T}(contrib_f, init_f, actual_f, shocks[1:horizon, :],
-            horizon, copy(fv.varnames), copy(sdfm.shock_names), sdfm.identification)
+        return HistoricalDecomposition{T}(contrib_f, init_f, actual_f, shocks_out,
+            T_out, copy(fv.varnames), copy(sdfm.shock_names), sdfm.identification)
     end
-    _project_hd_to_panel(sdfm, contrib_f, init_f, shocks[1:horizon, :], horizon,
-                         include_idiosyncratic)
+    _project_hd_to_panel(sdfm, contrib_f, init_f, shocks_out, T_out,
+                         include_idiosyncratic; slice_idx=slice_idx)
 end
 
 """Structural shocks ε_t from factor-VAR residuals and stored B0 (`T_eff × q`)."""
@@ -1098,7 +1167,8 @@ function _sdfm_structural_ma(sdfm::StructuralDFM{T}, horizon::Int) where {T<:Abs
 end
 
 function _project_hd_to_panel(sdfm::StructuralDFM{T}, contrib_f::Array{T,3},
-    init_f::Matrix{T}, shocks::Matrix{T}, T_hd::Int, include_idiosyncratic::Bool) where {T<:AbstractFloat}
+    init_f::Matrix{T}, shocks::Matrix{T}, T_hd::Int, include_idiosyncratic::Bool;
+    slice_idx::AbstractUnitRange{Int}=1:T_hd) where {T<:AbstractFloat}
     Lambda = sdfm.method === :fglr ? sdfm.loadings_static : sdfm.loadings_td
     N = size(Lambda, 1)
     q = size(contrib_f, 3)
@@ -1111,8 +1181,9 @@ function _project_hd_to_panel(sdfm::StructuralDFM{T}, contrib_f::Array{T,3},
     X = sdfm.gdfm.X
     p = sdfm.p_var
     std_flag = _sdfm_is_standardized(sdfm)
-    actual = X[(p + 1):(p + T_hd), :]
-    F_eff = sdfm.factor_var.Y[(p + 1):(p + T_hd), :]
+    obs_slice = (p + first(slice_idx)):(p + last(slice_idx))
+    actual = X[obs_slice, :]
+    F_eff = sdfm.factor_var.Y[obs_slice, :]
     fitted = F_eff * Lambda'                 # T × N in the PCA/GDFM factor scale
     if sdfm.method === :fglr && std_flag
         σ = max.(vec(std(X; dims=1)), T(1e-10))

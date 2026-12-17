@@ -114,11 +114,14 @@ function estimate_favar(X::AbstractMatrix{T}, Y_key::AbstractMatrix{T}, r::Int, 
     p >= 1 || throw(ArgumentError("VAR lag order p must be >= 1"))
 
     n_aug = r + n_key
-    T_obs > p + n_aug || throw(ArgumentError(
-        "Not enough observations (T=$T_obs) for p=$p lags with $n_aug variables"))
-
+    k_aug = 1 + n_aug * p
+    T_eff = T_obs - p
     method in (:two_step, :bayesian) || throw(ArgumentError(
         "method must be :two_step or :bayesian, got :$method"))
+    min_T_eff = method === :bayesian ? (k_aug + n_aug + 1) : (k_aug + 1)
+    T_eff >= min_T_eff || throw(ArgumentError(
+        "Not enough observations (T=$T_obs, T_eff=$T_eff) for FAVAR($p) with $n_aug augmented " *
+        "variables (k=$k_aug regressors per equation; need T_obs >= $(p + min_T_eff) for method=:$method)"))
 
     # --- Determine panel variable names ---
     pvn = something(panel_varnames, ["X$i" for i in 1:N])

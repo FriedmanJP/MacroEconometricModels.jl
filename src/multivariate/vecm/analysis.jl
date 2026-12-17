@@ -13,7 +13,7 @@ Cholesky, sign, narrative, and statistical methods route through `to_var()`.
 """
 
 const _SVEC_IDENT_KW = (:long_run_zeros, :short_run_zeros, :pattern,
-                        :n_starts, :max_iter, :rng)
+                        :n_starts, :max_iter, :rng, :seed)
 
 function _vecm_svec_ident_kwargs(kwargs)
     Pair{Symbol,Any}[k => kwargs[k] for k in _SVEC_IDENT_KW if haskey(kwargs, k)]
@@ -21,6 +21,11 @@ end
 
 function _filter_shock_names(kwargs)
     return pairs(NamedTuple(k => v for (k, v) in pairs(kwargs) if k !== :shock_names))
+end
+
+function _filter_svec_forward_kwargs(kwargs)
+    return pairs(NamedTuple(k => v for (k, v) in pairs(kwargs)
+                            if k !== :shock_names && !(k in _SVEC_IDENT_KW)))
 end
 
 function _vecm_svec_Q(vecm::VECMModel{T}; kwargs...) where {T}
@@ -58,13 +63,13 @@ function irf(
             kwargs, :shock_names,
             _svec_default_shock_names(nvars(vecm) - vecm.rank, vecm.rank),
         )
-        other_kw = _filter_shock_names(kwargs)
+        other_kw = _filter_svec_forward_kwargs(kwargs)
         return irf(
-            to_var(vecm), horizon; method=:svec, _svec_Q=Q,
+            to_var(vecm; warn_trend=false), horizon; method=:svec, _svec_Q=Q,
             shock_names=snames, other_kw...,
         )
     end
-    return irf(to_var(vecm), horizon; method=method, kwargs...)
+    return irf(to_var(vecm; warn_trend=false), horizon; method=method, kwargs...)
 end
 
 """
@@ -82,13 +87,13 @@ function fevd(
             kwargs, :shock_names,
             _svec_default_shock_names(nvars(vecm) - vecm.rank, vecm.rank),
         )
-        other_kw = _filter_shock_names(kwargs)
+        other_kw = _filter_svec_forward_kwargs(kwargs)
         return fevd(
-            to_var(vecm), horizon; method=:svec, _svec_Q=Q,
+            to_var(vecm; warn_trend=false), horizon; method=:svec, _svec_Q=Q,
             shock_names=snames, other_kw...,
         )
     end
-    return fevd(to_var(vecm), horizon; method=method, kwargs...)
+    return fevd(to_var(vecm; warn_trend=false), horizon; method=method, kwargs...)
 end
 
 """
@@ -108,13 +113,13 @@ function historical_decomposition(
             kwargs, :shock_names,
             _svec_default_shock_names(nvars(vecm) - vecm.rank, vecm.rank),
         )
-        other_kw = _filter_shock_names(kwargs)
+        other_kw = _filter_svec_forward_kwargs(kwargs)
         return historical_decomposition(
-            to_var(vecm), horizon; method=:svec, _svec_Q=Q,
+            to_var(vecm; warn_trend=false), horizon; method=:svec, _svec_Q=Q,
             shock_names=snames, other_kw...,
         )
     end
-    return historical_decomposition(to_var(vecm), horizon; method=method, kwargs...)
+    return historical_decomposition(to_var(vecm; warn_trend=false), horizon; method=method, kwargs...)
 end
 
 """
@@ -127,7 +132,7 @@ function irf(svec::SVECResult, horizon::Int; kwargs...)
     snames = get(kwargs, :shock_names, svec.shock_names)
     other_kw = _filter_shock_names(kwargs)
     return irf(
-        to_var(svec.vecm), horizon; method=:svec, _svec_Q=svec.Q,
+        to_var(svec.vecm; warn_trend=false), horizon; method=:svec, _svec_Q=svec.Q,
         shock_names=snames, other_kw...,
     )
 end
@@ -141,7 +146,7 @@ function fevd(svec::SVECResult, horizon::Int; kwargs...)
     snames = get(kwargs, :shock_names, svec.shock_names)
     other_kw = _filter_shock_names(kwargs)
     return fevd(
-        to_var(svec.vecm), horizon; method=:svec, _svec_Q=svec.Q,
+        to_var(svec.vecm; warn_trend=false), horizon; method=:svec, _svec_Q=svec.Q,
         shock_names=snames, other_kw...,
     )
 end
@@ -158,7 +163,7 @@ function historical_decomposition(
     snames = get(kwargs, :shock_names, svec.shock_names)
     other_kw = _filter_shock_names(kwargs)
     return historical_decomposition(
-        to_var(svec.vecm), horizon; method=:svec, _svec_Q=svec.Q,
+        to_var(svec.vecm; warn_trend=false), horizon; method=:svec, _svec_Q=svec.Q,
         shock_names=snames, other_kw...,
     )
 end
@@ -394,9 +399,7 @@ function _refit_vecm_from_params(
     Pi = alpha * br'
     Sigma = (U' * U) / T_eff
     log_det = logdet_safe(Sigma)
-    has_const = case ∈ (2, 3, 4, 5)
-    has_trend = case ∈ (4, 5)
-    k_total = r * n + n * n * (p - 1) + (has_const ? n : 0) + (has_trend ? n : 0)
+    k_total = _vecm_n_params(n, p, r, case)
     loglik = -T(T_eff * n / 2) * log(T(2π)) - T(T_eff / 2) * log_det - T(T_eff * n / 2)
     aic_val = log_det + 2 * k_total / T_eff
     bic_val = log_det + k_total * log(T_eff) / T_eff

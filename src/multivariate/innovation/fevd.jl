@@ -69,6 +69,7 @@ function fevd(model::VARModel{T}, horizon::Int;
     _validate_data(model.Sigma, "Sigma")
     _validate_data(model.B, "B")
     _unit_effect_requested(normalize)  # validate normalize; orthogonal FEVD is scale-invariant
+    _validate_compute_Q_kwargs(method, kwargs; caller="fevd", include_common=true)
     snames = if shock_names !== nothing
         length(shock_names) == nvars(model) || throw(ArgumentError(
             "shock_names length ($(length(shock_names))) must match " *
@@ -89,6 +90,9 @@ function fevd(model::VARModel{T}, horizon::Int;
                                _arias_freq_kwargs(max_draws; rng=rng, kwargs...)...)
             s.irf_draws, length(s.Q_draws), s.weights
         else
+            haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
+                "fevd: cannot supply both custom rotation Q and method=:$method"))
+            _check_unknown_kwargs("fevd(method=:$method)", kwargs, ())
             isnothing(check_func) && throw(ArgumentError(
                 method === :narrative ? "Need check_func and narrative_check for narrative" :
                                         "Need check_func for sign"))
@@ -235,8 +239,11 @@ function fevd(post::BVARPosterior, horizon::Int;
     restrictions=nothing,
     normalize::Union{Nothing,Symbol}=nothing,
     shock_size::Union{Nothing,Pair}=nothing,
+    rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing,
     kwargs...
 )
+    rng = _resolve_repro_rng(rng, seed)
     est_central = _resolve_bvar_central(point_estimate, central)
     use_data = isempty(data) ? post.data : data
     _validate_narrative_data(method, use_data)
@@ -247,17 +254,19 @@ function fevd(post::BVARPosterior, horizon::Int;
 
     # Weighted identified-set summary; do not fall through to compute_Q (n_draws=1, unweighted).
     if method === :arias
-        rng, n_rot, cw, n_nar = _arias_posterior_kwargs(max_draws; kwargs...)
+        rng_a, n_rot, cw, n_nar = _arias_posterior_kwargs(max_draws; rng=rng, kwargs...)
         use_data_a = isempty(data) ? nothing : data
         rset = _arias_from_bvar_posterior(post, restrictions, horizon;
             data=use_data_a, n_rotations=n_rot, quantiles=quantiles,
-            rng=rng, compute_weights=cw, n_narrative_sims=n_nar)
+            rng=rng_a, compute_weights=cw, n_narrative_sims=n_nar)
         fv = fevd(rset; quantiles=collect(quantiles), central=est_central)
         shock_names === nothing && return fv
         return BayesianFEVD{ET}(fv.quantiles, fv.point_estimate, fv.horizon,
             fv.variables, shock_names, fv.quantile_levels,
             fv.n_requested, fv.n_effective, fv.n_failed)
     end
+
+    _validate_compute_Q_kwargs(method, kwargs; caller="fevd(::BVARPosterior)", include_common=true)
 
     # Process posterior samples - compute unit-variance orthogonal FEVD proportions for each draw
     pass_kw = method === :proxy ? (; kwargs..., normalize=:unit_variance) : kwargs
@@ -271,7 +280,7 @@ function fevd(post::BVARPosterior, horizon::Int;
         check_func=check_func, narrative_check=narrative_check,
         max_draws=max_draws,
         transition_var=transition_var, regime_indicator=regime_indicator,
-        restrictions=restrictions, threaded=threaded, pass_kw...
+        restrictions=restrictions, threaded=threaded, rng=rng, pass_kw...
     )
 
     # Stack results in FEVD axis order (variable, shock, horizon) — unified with

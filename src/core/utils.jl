@@ -13,12 +13,16 @@ Utility functions for MacroEconometricModels.jl - numerical routines, matrix ope
 # Input Validation
 # =============================================================================
 
-"""Validate VAR inputs: p ≥ 1, T > p + min_obs_factor, n ≥ 1."""
-function validate_var_inputs(T_obs::Int, n::Int, p::Int; min_obs_factor::Int=1)
+"""Validate VAR inputs: p ≥ 1, n ≥ 1, T > p + min_obs_factor, and (unless `allow_underdetermined=true`) T - p > 1 + n*p."""
+function validate_var_inputs(T_obs::Int, n::Int, p::Int;
+                             min_obs_factor::Int=1,
+                             allow_underdetermined::Bool=false)
     p < 1 && throw(ArgumentError("Number of lags p must be positive, got p=$p"))
     T_obs <= p + min_obs_factor && throw(ArgumentError(
         "Not enough observations (T=$T_obs) for p=$p lags. Need T > $(p + min_obs_factor)."))
     n < 1 && throw(ArgumentError("Number of variables must be positive, got n=$n"))
+    !allow_underdetermined && (T_obs - p <= 1 + n * p) && throw(ArgumentError(
+        "Underdetermined VAR($p) system: effective observations T_eff = $(T_obs - p) must exceed parameters per equation k = 1 + n*p = $(1 + n * p) (need T > $(1 + (n + 1) * p))."))
 end
 
 """Validate factor model inputs: 1 ≤ r ≤ min(T, N)."""
@@ -34,6 +38,8 @@ function validate_dynamic_factor_inputs(T_obs::Int, N::Int, r::Int, p::Int)
     p < 1 && throw(ArgumentError("Number of lags p must be at least 1, got p=$p"))
     p >= T_obs - r && throw(ArgumentError(
         "Number of lags p must be less than T - r = $(T_obs - r), got p=$p"))
+    T_obs - p <= 1 + r * p && throw(ArgumentError(
+        "Underdetermined dynamic factor VAR($p): effective observations T_eff = $(T_obs - p) must exceed 1 + r*p = $(1 + r * p) (need T > $(1 + (r + 1) * p))."))
 end
 
 """Validate value > 0."""

@@ -107,7 +107,7 @@ end
         @test size(IR) == (8, 2, 2)
         ir = irf(m, 4; method=:lewis_tvv, n_starts=3, rng=Xoshiro(119))
         @test size(ir.values) == (4, 2, 2)
-        @test_throws MethodError MEM.compute_Q(m, :lewis_tvv; bogus_kw=1)
+        @test_throws ArgumentError MEM.compute_Q(m, :lewis_tvv; bogus_kw=1)
     end
 
     @testset "plot_result mixing heatmap / refs" begin

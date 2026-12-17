@@ -403,11 +403,11 @@ function estimate_lp(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
         "estimate_lp: control_vars=$control_vars contains indices outside 1:$n — pass variable indices within 1:$n."))
     lags >= 0 || throw(ArgumentError(
         "estimate_lp: lags must be non-negative, got lags=$lags — set lags ≥ 0."))
-    if T_obs <= lags + horizon + 1
-        T_eff_H = T_obs - lags - horizon
-        n_params_H = 2 + length(control_vars) * lags
+    T_eff_H = T_obs - lags - horizon
+    n_params_H = 2 + length(control_vars) * lags
+    if T_eff_H <= n_params_H
         throw(SpecificationError(
-            "estimate_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with lags=$lags, n_params=$n_params_H) — need T_obs > $(lags + horizon + 1); reduce horizon/lags or supply more observations.";
+            "estimate_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with lags=$lags, n_params=$n_params_H) — need T_obs - lags - horizon > n_params ($n_params_H); reduce horizon/lags or supply more observations.";
             context="estimate_lp"))
     end
 
@@ -820,7 +820,7 @@ function _structural_lp_bootstrap(Y::AbstractMatrix{T}, var_model::VARModel,
     n_fail = reps - length(valid_idx)
     isempty(valid_idx) && throw(ConvergenceError(
         "estimate_structural_lp: all $reps bootstrap replications failed";
-        context="estimate_structural_lp"))
+        iters=reps))
 
     alpha = (1 - conf_level) / 2
     ci_lower = zeros(T, n_h, n, n)

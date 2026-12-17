@@ -51,9 +51,16 @@ function estimate_nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
                      max_iter::Int=100, tol::Union{Nothing,Real}=nothing,
                      dates::Union{Nothing,Vector{String}}=nothing)
     T_obs, N = size(Y)
+    nM >= 1 || throw(ArgumentError("nM must be >= 1, got $nM"))
+    nQ >= 0 || throw(ArgumentError("nQ must be >= 0, got $nQ"))
     N == nM + nQ || throw(ArgumentError("nM ($nM) + nQ ($nQ) must equal number of columns ($N)"))
     r >= 1 || throw(ArgumentError("r must be >= 1, got $r"))
     p >= 1 || throw(ArgumentError("p must be >= 1, got $p"))
+    T_obs > p + 1 || throw(ArgumentError(
+        "Not enough observations (T=$T_obs) for p=$p lags (need T > $(p + 1))"))
+    any(isinf, Y) && throw(ArgumentError("Y contains Inf/-Inf values; use NaN for missing observations"))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
+    tol === nothing || (isfinite(tol) && tol > 0) || throw(ArgumentError("tol must be finite and > 0, got $tol"))
     idio ∈ (:ar1, :iid) || throw(ArgumentError("idio must be :ar1 or :iid, got $idio"))
 
     Tf = eltype(Y) <: AbstractFloat ? eltype(Y) : Float64

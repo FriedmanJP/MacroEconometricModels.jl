@@ -46,8 +46,11 @@ function estimate_nowcast_bridge(Y::AbstractMatrix, nM::Int, nQ::Int;
                         lagM::Int=1, lagQ::Int=1, lagY::Int=1,
                         dates::Union{Nothing,Vector{String}}=nothing)
     T_obs, N = size(Y)
+    nM >= 1 || throw(ArgumentError("nM must be >= 1, got $nM"))
+    nQ >= 1 || throw(ArgumentError("nQ must be >= 1, got $nQ"))
     N == nM + nQ || throw(ArgumentError("nM ($nM) + nQ ($nQ) must equal N ($N)"))
-    nQ >= 1 || throw(ArgumentError("nQ must be >= 1"))
+    T_obs >= 3 || throw(ArgumentError("Not enough observations (T=$T_obs); need T >= 3"))
+    any(isinf, Y) && throw(ArgumentError("Y contains Inf/-Inf values; use NaN for missing observations"))
     lagM >= 0 || throw(ArgumentError("lagM must be >= 0"))
     lagQ >= 0 || throw(ArgumentError("lagQ must be >= 0"))
     lagY >= 0 || throw(ArgumentError("lagY must be >= 0"))

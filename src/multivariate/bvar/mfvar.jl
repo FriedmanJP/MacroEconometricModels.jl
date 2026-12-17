@@ -518,6 +518,8 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
     freq_ratio >= 1 || throw(ArgumentError("freq_ratio must be ≥ 1, got $freq_ratio"))
 
     dm = Matrix{T}(data)
+    any(isinf, dm) && throw(ArgumentError(
+        "estimate_mfvar: data contains Inf or -Inf values — remove or replace non-finite entries before estimation."))
     T_hf, n = size(dm)
     n >= 1 || throw(ArgumentError("data must have at least one column"))
     all(1 .<= low_freq .<= n) || throw(ArgumentError(
@@ -575,6 +577,16 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
     end
 
     k = 1 + n * p
+    if prior === :diffuse
+        nu_diff = (T_hf - p) - k
+        nu_diff >= n || throw(ArgumentError(
+            "Insufficient observations for diffuse MF-VAR: need T_hf - p - (1 + n*p) >= n " *
+            "(got T_hf=$T_hf, p=$p, n=$n). Increase sample length or use prior=:minnesota."))
+        if nu_diff < n + 2
+            @warn "estimate_mfvar(; prior=:diffuse): posterior Inverse-Wishart degrees of freedom ν_post=$nu_diff < n + 2 = $(n + 2); " *
+                  "posterior mean E[Σ | Y] does not exist. Increase sample length or use prior=:minnesota."
+        end
+    end
     B_out = Array{T,3}(undef, n_draws, k, n)
     S_out = Array{T,3}(undef, n_draws, n, n)
     Z_out = Array{T,3}(undef, n_draws, T_hf, n)

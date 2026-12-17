@@ -350,15 +350,7 @@ function _lp_fevd_bootstrap(shock::Vector{T}, response::Vector{T},
 
     # Select VAR lag order with HQIC
     max_p = isnothing(var_lags_opt) ? min(12, max(1, floor(Int, T_obs / 10))) : var_lags_opt
-    p_var = max_p
-    if isnothing(var_lags_opt)
-        try
-            lag_info = select_lag_order(W, max_p)
-            p_var = lag_info.hqic
-        catch
-            p_var = min(4, max_p)
-        end
-    end
+    p_var = isnothing(var_lags_opt) ? select_lag_order(W, max_p; criterion=:hqic) : max(1, var_lags_opt)
     p_var = max(1, p_var)
 
     var_model = estimate_var(W, p_var)

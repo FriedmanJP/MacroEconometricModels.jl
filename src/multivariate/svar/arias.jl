@@ -623,6 +623,18 @@ struct BayesianSetIdentifiedSVAR{T<:AbstractFloat}
     acceptance_rates::Vector{T}
     ess_fraction::T
     n_narrative_sims::Int
+    _draw_indices::Vector{Int}
+    _post::Union{Nothing, BVARPosterior{T}}
+end
+
+function BayesianSetIdentifiedSVAR{T}(Q_draws, irf_draws, weights, ess, restrictions,
+        varnames, n_unidentified, n_degenerate_weights, irf_quantiles, irf_mean,
+        acceptance_rates, ess_fraction, n_narrative_sims::Int;
+        _draw_indices::Vector{Int}=Int[],
+        _post::Union{Nothing, BVARPosterior{T}}=nothing) where {T<:AbstractFloat}
+    BayesianSetIdentifiedSVAR{T}(Q_draws, irf_draws, weights, ess, restrictions,
+        varnames, n_unidentified, n_degenerate_weights, irf_quantiles, irf_mean,
+        acceptance_rates, ess_fraction, n_narrative_sims, _draw_indices, _post)
 end
 
 function BayesianSetIdentifiedSVAR{T}(Q_draws, irf_draws, weights, ess, restrictions,
@@ -630,7 +642,7 @@ function BayesianSetIdentifiedSVAR{T}(Q_draws, irf_draws, weights, ess, restrict
         acceptance_rates, ess_fraction) where {T<:AbstractFloat}
     BayesianSetIdentifiedSVAR{T}(Q_draws, irf_draws, weights, ess, restrictions,
         varnames, n_unidentified, n_degenerate_weights, irf_quantiles, irf_mean,
-        acceptance_rates, ess_fraction, 0)
+        acceptance_rates, ess_fraction, 0, Int[], nothing)
 end
 
 function Base.getproperty(r::BayesianSetIdentifiedSVAR, s::Symbol)
@@ -2035,6 +2047,7 @@ function identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrict
     n_samples = size(b_vecs, 1)
     all_irfs, all_weights = Vector{Array{T,3}}(), T[]
     all_Qs = Matrix{T}[]
+    all_draw_indices = Int[]
     acc_rates = zeros(T, n_samples)
     n_unidentified = 0
     n_degenerate = 0
@@ -2244,6 +2257,7 @@ function identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrict
             push!(all_irfs, slot_irfs[s][idx])
             push!(all_weights, slot_ws[s][idx])
             push!(all_Qs, slot_Qs[s][idx])
+            push!(all_draw_indices, s)
         end
     end
 
@@ -2276,28 +2290,39 @@ function identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrict
 
     vnames = copy(post.varnames)
     n_nar = _has_narrative(restrictions) ? n_narrative_sims : 0
+    post_ref = post isa BVARPosterior{T} ? post : nothing
     BayesianSetIdentifiedSVAR{T}(all_Qs, irf_array, Vector{T}(w_norm), ess, restrictions,
                                  vnames, n_unidentified, n_degenerate,
-                                 irf_q, irf_m, acc_rates, ess_frac, n_nar)
+                                 irf_q, irf_m, acc_rates, ess_frac, n_nar,
+                                 all_draw_indices, post_ref)
 end
 
-"""Parse Arias kwargs from `irf`/`fevd` on `BVARPosterior` (extra keys ignored)."""
+const _ARIAS_FREQ_ALLOWED_KW = (
+    :compute_weights, :normalize_weights, :setup, :check_id, :n_narrative_sims, :shock_names,
+)
+
+"""Parse Arias kwargs from `irf`/`fevd` on `BVARPosterior` (rejects unrecognized keys)."""
 function _arias_posterior_kwargs(max_draws::Int; rng::AbstractRNG=Random.default_rng(),
+                                 seed::Union{Integer,Nothing}=nothing,
                                  n_rotations::Union{Nothing,Integer}=nothing,
                                  compute_weights::Bool=true,
                                  n_narrative_sims::Int=1000, kwargs...)
+    _check_unknown_kwargs("method=:arias (Bayesian)", kwargs, ())
+    rng = _resolve_repro_rng(rng, seed)
     (rng, Int(something(n_rotations, max_draws)), compute_weights, Int(n_narrative_sims))
 end
 
 """Peel `n_draws`/`n_rotations` before splatting into `identify_arias` (frequentist `irf`/`fevd`/`hd`/`compute_Q`).
 
-`default_n_draws` is used when the caller does not pass `n_draws` (`compute_Q` wants 1).
+`default_n_draws` is used when the caller does not pass `n_draws` (`compute_Q` uses a weighted pool).
+Rejects unrecognized keyword arguments with `ArgumentError`.
 """
 function _arias_freq_kwargs(max_draws::Int; rng::AbstractRNG=Random.default_rng(),
                             n_rotations::Union{Nothing,Integer}=nothing,
                             n_draws::Union{Nothing,Integer}=nothing,
                             default_n_draws::Integer=max_draws,
                             kwargs...)
+    _check_unknown_kwargs("method=:arias", kwargs, _ARIAS_FREQ_ALLOWED_KW)
     (; n_draws=Int(something(n_draws, default_n_draws)),
        n_rotations=Int(something(n_rotations, max_draws)),
        rng, kwargs...)

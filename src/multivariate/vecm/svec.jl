@@ -355,7 +355,7 @@ function identify_svec(vecm::VECMModel{T};
 
     pat = _svec_resolve_pattern(n, n_perm, pattern, long_run_zeros,
                                 short_run_zeros, T)
-    var = to_var(vecm)
+    var = to_var(vecm; warn_trend=false)
     svar = estimate_svar(var, pat; n_starts=n_starts, max_iter=max_iter,
                          rng=rng, long_run_matrix=Xi)
     B0 = _singular_guard(
