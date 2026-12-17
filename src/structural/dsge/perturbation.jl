@@ -75,7 +75,8 @@ function perturbation_solver(spec::_CompiledSpec{T};
                               gmres_tol::T=T(1e-8),
                               gmres_max_outer::Int=20,
                               sylvester_method::Symbol=:auto,
-                              sylvester_tol::T=T(1e-8)) where {T<:AbstractFloat}
+                              sylvester_tol::T=T(1e-8),
+                              allow_indeterminate::Bool=false) where {T<:AbstractFloat}
     order in (1, 2, 3) || throw(ArgumentError("order must be 1, 2, or 3; got $order"))
     isempty(spec.steady_state) &&
         throw(ArgumentError("Must compute steady state first (call compute_steady_state)"))
@@ -88,9 +89,7 @@ function perturbation_solver(spec::_CompiledSpec{T};
     ld, f_lead = _linearize_with_lead(spec)
 
     # Reuse first-order Jacobians computed once in _linearize_with_lead (#998)
-    f_0 = ld.Gamma0
-    f_1 = -ld.Gamma1
-    f_eps = -ld.Psi
+    f_0, f_1, f_eps, _ = _extract_raw_jacobians(ld)
     qz_result = _solve_qz_quadratic(f_0, f_1, f_lead, f_eps)
 
     scale = max(norm(f_0, Inf), norm(f_1, Inf), norm(f_lead, Inf), one(T))
@@ -119,6 +118,18 @@ function perturbation_solver(spec::_CompiledSpec{T};
     G1 = uc_ok ? uc_result.G1 : qz_result.G
     impact = uc_ok ? uc_result.impact : qz_result.impact
     eu = qz_result.eu
+
+    if !allow_indeterminate && (eu[1] != 1 || eu[2] != 1)
+        reason = eu[1] == 0 ? "no stable equilibrium exists (eu=$(eu))" :
+                              "equilibrium is indeterminate / non-unique (eu=$(eu))"
+        throw(DSGESolveError(
+            "perturbation_solver: first-order model is not determinate — $reason. " *
+            "Check Blanchard–Kahn / Sims determinacy conditions (or pass allow_indeterminate=true to override)."))
+    end
+    if !all(isfinite, G1) || !all(isfinite, impact)
+        throw(DSGESolveError(
+            "perturbation_solver: first-order solution produced non-finite policy matrices (eu=$(eu))."))
+    end
 
     n = spec.n_endog
     n_eps = spec.n_exog

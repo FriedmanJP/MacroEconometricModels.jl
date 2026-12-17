@@ -912,58 +912,79 @@ end
 # Constrained Perfect Foresight via MadNLP
 # =============================================================================
 
-function _madnlp_perfect_foresight(
+function _madnlp_perfect_foresight_core(
         spec::_CompiledSpec{FT},
         T_periods::Int,
         shocks::Matrix{FT},
-        constraints::Vector;
+        constraints::Vector,
+        y_init::Vector{FT},
+        y_term::Vector{FT},
+        x_start::Vector{FT};
         linear_solver=MadNLPCore.UmfpackSolver,
-        initial_state::Union{Nothing,AbstractVector}=nothing,
-        terminal_state::Union{Nothing,AbstractVector}=nothing,
-        initial_path::Union{Nothing,AbstractMatrix}=nothing) where {FT}
+        max_iter::Int=100,
+        tol::Real=default_abstol(Float64),
+        abstol::Real=tol,
+        emit_warn::Bool=true,
+        warn_terminal::Bool=false) where {FT}
+
+    max_iter >= 1 || throw(ArgumentError(
+        "perfect_foresight (MadNLP): max_iter must be >= 1, got $max_iter."))
+    eff_tol = Float64(abstol)
+    (isfinite(eff_tol) && eff_tol > 0.0) || throw(ArgumentError(
+        "perfect_foresight (MadNLP): abstol must be finite and > 0, got $abstol."))
 
     n = spec.n_endog
-    y_ss = spec.steady_state
-    y_term = terminal_state === nothing ? y_ss : FT.(terminal_state)
     shocks_f = Matrix{Float64}(shocks)
+    init_path_mat = Matrix{FT}(reshape(copy(x_start), n, T_periods)')
+    acc_tol = eff_tol < 1e-6 ? min(1e-6, eff_tol * 100.0) : eff_tol
 
     nlp = _DSGEPFNLPModel(spec, T_periods, shocks_f, constraints;
-                          initial_state=initial_state, terminal_state=terminal_state,
-                          initial_path=initial_path)
+                          initial_state=y_init, terminal_state=y_term,
+                          initial_path=init_path_mat)
     stats = _with_single_blas_thread() do
         MadNLPCore.madnlp(nlp;
             linear_solver=linear_solver,
             print_level=MadNLPCore.ERROR,
-            max_iter=3000,
-            tol=1e-8,
-            acceptable_tol=1e-6,
+            max_iter=max_iter,
+            tol=eff_tol,
+            acceptable_tol=acc_tol,
             rethrow_error=false,
         )
     end
 
     converged = (stats.status == MadNLPCore.SOLVE_SUCCEEDED ||
                  stats.status == MadNLPCore.SOLVED_TO_ACCEPTABLE_LEVEL)
-    if !converged
+    if !converged && emit_warn
         @warn "Constrained perfect foresight (MadNLP): solver status = $(stats.status)"
     end
 
-    # Extract solution path (reshape n × T_periods -> T_periods × n)
-    sol_vec = stats.solution
-    path_full = Matrix{FT}(undef, T_periods, n)
-    @inbounds for t in 1:T_periods, i in 1:n
-        path_full[t, i] = FT(sol_vec[(t - 1) * n + i])
-    end
-    deviations_full = path_full .- y_term'
-
-    if spec.augmented
-        orig_idx = _original_var_indices(spec)
-        path = Matrix{FT}(path_full[:, orig_idx])
-        deviations = Matrix{FT}(deviations_full[:, orig_idx])
-    else
-        path = Matrix{FT}(path_full)
-        deviations = Matrix{FT}(deviations_full)
-    end
-
+    x_sol = Vector{FT}(stats.solution)
     iter = Int(stats.iter)
-    return PerfectForesightPath{FT}(path, deviations, converged, iter, spec)
+    pf = _pf_unpack_result(x_sol, spec, T_periods, y_term, converged, iter, tol;
+                           warn_terminal=warn_terminal)
+    return pf, x_sol
+end
+
+function _madnlp_perfect_foresight(
+        spec::_CompiledSpec{FT},
+        T_periods::Int,
+        shocks::Matrix{FT},
+        constraints::Vector;
+        linear_solver=MadNLPCore.UmfpackSolver,
+        max_iter::Int=100,
+        tol::Real=default_abstol(Float64),
+        abstol::Real=tol,
+        initial_state::Union{Nothing,AbstractVector}=nothing,
+        terminal_state::Union{Nothing,AbstractVector}=nothing,
+        initial_path::Union{Nothing,AbstractMatrix}=nothing) where {FT}
+    y_init = _pf_resolve_state(spec, initial_state, "initial_state")
+    y_term = _pf_resolve_state(spec, terminal_state, "terminal_state")
+    x0 = _pf_build_initial_x(spec, T_periods, shocks, y_init, y_term;
+                             initial_path=initial_path, warm_start=:auto)
+    pf, _ = _madnlp_perfect_foresight_core(spec, T_periods, shocks, constraints,
+                                           y_init, y_term, x0;
+                                           linear_solver=linear_solver,
+                                           max_iter=max_iter, tol=tol, abstol=abstol,
+                                           emit_warn=true, warn_terminal=false)
+    return pf
 end

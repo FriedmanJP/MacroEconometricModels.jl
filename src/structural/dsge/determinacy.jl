@@ -276,7 +276,8 @@ function _determinacy_eval_point(st, idx::Int)
                 n_swept == 2 && (pv[pnames[2]] = gaxes[2][j])
                 sp_pt = _update_steady_state(_respec(spec, pv), copy(y_ss))
                 ld, f_lead = _linearize_with_lead(sp_pt)
-                e = _solve_qz_eu_only(ld.Gamma0, -ld.Gamma1, f_lead, -ld.Psi;
+                f_0_pt, f_1_pt, f_ε_pt, _ = _extract_raw_jacobians(ld)
+                e = _solve_qz_eu_only(f_0_pt, f_1_pt, f_lead, f_ε_pt;
                                       div=st.div, cluster_tol=1e-6, rank_rtol=st.rank_rtol)
             end
         else
@@ -300,7 +301,8 @@ function _determinacy_eval_point(st, idx::Int)
                 sp_pt = compute_steady_state(sp_pt)
             end
             ld, f_lead = _linearize_with_lead(sp_pt)
-            e = _solve_qz_eu_only(ld.Gamma0, -ld.Gamma1, f_lead, -ld.Psi;
+            f_0_pt, f_1_pt, f_ε_pt, _ = _extract_raw_jacobians(ld)
+            e = _solve_qz_eu_only(f_0_pt, f_1_pt, f_lead, f_ε_pt;
                                   div=st.div, cluster_tol=T(1e-6), rank_rtol=st.rank_rtol)
         end
 

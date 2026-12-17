@@ -41,24 +41,28 @@ struct LinearDSGE{T<:AbstractFloat}
 
     function LinearDSGE{T}(Gamma0, Gamma1, C, Psi, Pi, spec) where {T<:AbstractFloat}
         n = spec.n_endog
-        size(Gamma0) == (n, n) || throw(DimensionMismatch(
-            "LinearDSGE: Gamma0 must be $(n)×$(n), got $(size(Gamma0)) — ensure linearized matrix dimensions match spec.n_endog = $n."))
-        size(Gamma1) == (n, n) || throw(DimensionMismatch(
-            "LinearDSGE: Gamma1 must be $(n)×$(n), got $(size(Gamma1)) — ensure linearized matrix dimensions match spec.n_endog = $n."))
-        length(C) == n || throw(DimensionMismatch(
-            "LinearDSGE: C must have length $n, got $(length(C)) — ensure constant vector length matches spec.n_endog = $n."))
-        size(Psi, 1) == n || throw(DimensionMismatch(
-            "LinearDSGE: Psi must have $n rows, got $(size(Psi, 1)) — ensure shock loading matrix rows match spec.n_endog = $n."))
-        size(Pi, 1) == n || throw(DimensionMismatch(
-            "LinearDSGE: Pi must have $n rows, got $(size(Pi, 1)) — ensure expectational error matrix rows match spec.n_endog = $n."))
+        k = size(Pi, 2)
+        m = size(Gamma0, 1)
+        (m == n || m == n + k) || throw(DimensionMismatch(
+            "LinearDSGE: Gamma0 row dimension ($m) must match spec.n_endog ($n) or Sims state-expanded dimension $(n + k)."))
+        size(Gamma0) == (m, m) || throw(DimensionMismatch(
+            "LinearDSGE: Gamma0 must be $(m)×$(m), got $(size(Gamma0))."))
+        size(Gamma1) == (m, m) || throw(DimensionMismatch(
+            "LinearDSGE: Gamma1 must be $(m)×$(m), got $(size(Gamma1))."))
+        length(C) == m || throw(DimensionMismatch(
+            "LinearDSGE: C must have length $m, got $(length(C))."))
+        size(Psi, 1) == m || throw(DimensionMismatch(
+            "LinearDSGE: Psi must have $m rows, got $(size(Psi, 1))."))
+        size(Pi, 1) == m || throw(DimensionMismatch(
+            "LinearDSGE: Pi must have $m rows, got $(size(Pi, 1))."))
         new{T}(Gamma0, Gamma1, C, Psi, Pi, spec)
     end
 end
 
 function Base.show(io::IO, ld::LinearDSGE{T}) where {T}
-    n = ld.spec.n_endog
+    m = size(ld.Gamma0, 1)
     spec_data = Any[
-        "State dimension"   n;
+        "State dimension"   m;
         "Shocks"            size(ld.Psi, 2);
         "Expectation errors" size(ld.Pi, 2);
         "rank(Γ₀)"         rank(ld.Gamma0);
@@ -450,7 +454,11 @@ nvars(sol::ProjectionSolution) = sol.spec.n_endog
 nshocks(sol::ProjectionSolution) = sol.spec.n_exog
 nstates(sol::ProjectionSolution) = length(sol.state_indices)
 ncontrols(sol::ProjectionSolution) = length(sol.control_indices)
-is_determined(sol::ProjectionSolution) = sol.converged
+function is_determined(sol::ProjectionSolution)
+    sol.converged || return false
+    isempty(sol.spec.steady_state) && return true
+    return _gensys_qz(sol.spec, sol.linear; warn_cluster=false).eu == [1, 1]
+end
 is_stable(sol::ProjectionSolution) = sol.converged
 
 function Base.show(io::IO, sol::ProjectionSolution{T}) where {T}

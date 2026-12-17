@@ -23,13 +23,15 @@ Difference Models under Rational Expectations." Econometrica 48 (5): 1305-1311.
 
 """
     blanchard_kahn(ld::LinearDSGE{T}, spec::_CompiledSpec{T}; div=1.0+1e-8,
-                   cluster_tol=1e-6, sparse=:auto, f_lead=nothing) -> DSGESolution{T}
+                   cluster_tol=1e-6, rank_rtol=1e-8, sparse=:auto,
+                   warn_cluster=true, f_lead=nothing) -> DSGESolution{T}
 
-Solve the linearized DSGE model via the Blanchard-Kahn method.
+Solve the linearized DSGE model via the companion-QZ quadratic solver (`_solve_qz_quadratic`).
 
-Uses the companion-QZ quadratic matrix equation approach via `_solve_qz_quadratic`,
-which correctly counts stable roots from the 2n companion pencil (including
-forward-looking roots). `eu=[1,1]` signals existence and uniqueness (determinacy).
+`:blanchard_kahn` and `:klein` are companion-QZ aliases that share the same reduced
+generalized-Schur solver and Sims (2002) rank conditions (`eu = [1, 1]` signals existence
+and uniqueness), differing only in the recorded `method` metadata. Accepts both legacy
+`n × n` and Sims state-expanded `(n + k) × (n + k)` [`LinearDSGE`](@ref) inputs.
 
 # Arguments
 - `ld::LinearDSGE{T}`: linearized model matrices from `linearize(spec)`.
@@ -38,7 +40,9 @@ forward-looking roots). `eu=[1,1]` signals existence and uniqueness (determinacy
 # Keyword Arguments
 - `div::Real=1.0 + 1e-8`: stable/unstable boundary for eigenvalue sorting.
 - `cluster_tol::Real=1e-6`: relative tolerance for clustering eigenvalues near the unit circle.
+- `rank_rtol::Real=1e-8`: relative singular-value tolerance for the Sims (2002) rank conditions.
 - `sparse::Union{Bool,Symbol}=:auto`: sparse pencil mode (`:auto`, `true`, or `false`).
+- `warn_cluster::Bool=true`: emit warning when multiple eigenvalues cluster near `|λ| = 1`.
 - `f_lead::Union{Nothing,AbstractMatrix{T}}=nothing`: optional precomputed lead Jacobian matrix.
 
 # Returns
@@ -46,24 +50,23 @@ forward-looking roots). `eu=[1,1]` signals existence and uniqueness (determinacy
 """
 function blanchard_kahn(ld::LinearDSGE{T}, spec::_CompiledSpec{T};
                         div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6,
+                        rank_rtol::Real=1e-8,
                         sparse::Union{Bool,Symbol}=:auto,
+                        warn_cluster::Bool=true,
                         f_lead::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
     n = spec.n_endog
 
-    f_0 = ld.Gamma0
-    f_1 = -ld.Gamma1
-    f_ε = -ld.Psi
+    f_0, f_1, f_ε, C_raw = _extract_raw_jacobians(ld)
     f_lead_mat = f_lead === nothing ? _dsge_jacobian(spec, spec.steady_state, :lead) : Matrix{T}(f_lead)
 
     res = _solve_qz_quadratic(f_0, f_1, f_lead_mat, f_ε; div=div, cluster_tol=cluster_tol,
-                              sparse=sparse)
+                              rank_rtol=rank_rtol, sparse=sparse, warn_cluster=warn_cluster)
     G1 = res.G
     impact = res.impact
 
-    # y_ss = (f₀+f₁+f_lead)⁻¹·C — include the lead block (Γ0-Γ1 = f₀+f₁ omits it), else the
-    # SS is wrong for forward-looking models with a constant (audit S-06 / #114).
-    C_sol = if norm(ld.C) > eps(T)
-        y_bar = real(Vector{T}(complex(f_0 + f_1 + f_lead_mat) \ complex(ld.C)))
+    # y_ss = (f₀+f₁+f_lead)⁻¹·C_raw — include the lead block (audit S-06 / #114).
+    C_sol = if norm(C_raw) > eps(T)
+        y_bar = real(Vector{T}(complex(f_0 + f_1 + f_lead_mat) \ complex(C_raw)))
         Vector{T}((I - G1) * y_bar)
     else
         zeros(T, n)

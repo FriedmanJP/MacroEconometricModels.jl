@@ -3570,7 +3570,7 @@ function _compiled_spec_from_ir(
                 vidx = ce.endog_index[vname]
                 bval_raw = _eval_param_symexpr(cc.rhs, ce, θ_full)
                 is_log_v = cc.lhs.kind === :call && cc.lhs.val === :exp
-                bval = is_log_v ? log(bval_raw) : bval_raw
+                bval = _transform_occbin_bound(vname, Float64(bval_raw), is_log_v)
                 bind_fn = (y_t, y_lag, y_lead, ε, _θ) -> y_t[vidx] - bval
                 bind_ex = Expr(:(=), Expr(:ref, vname, :t), bval)
                 regimes[:binding] = _NamedEquation(eq_i.label, vname, bind_ex, bind_fn)
@@ -3819,18 +3819,17 @@ function _linearize_with_lead(econ::Economy; ss::Union{Nothing,EconomySteadyStat
     θ_full = Float64.(_build_full_params(ce, ss_use.params))
     jacs = kernel_jacobians(ce, ss_use.values, ε0, ss_use.params)
 
-    Gamma0 = Matrix{Float64}(jacs.J_cur)
-    Gamma1 = Matrix{Float64}(-jacs.J_lag)
+    f_0 = Matrix{Float64}(jacs.J_cur)
+    f_1 = Matrix{Float64}(jacs.J_lag)
     f_lead = Matrix{Float64}(jacs.J_lead)
-    Psi = isempty(L_ε) ? zeros(Float64, length(ce.endog), 0) : Matrix{Float64}(-jacs.J_shock * L_ε)
-    C = if _is_linear_economy(econ)
+    f_ε = isempty(L_ε) ? zeros(Float64, length(ce.endog), 0) : Matrix{Float64}(jacs.J_shock * L_ε)
+    C_raw = if _is_linear_economy(econ)
         -Float64.(residual(ce.kernel, ss_use.values, ss_use.values, ss_use.values, ε0, θ_full))
     else
         zeros(Float64, length(ce.endog))
     end
-    fwd_idx = _forward_variable_indices(spec, f_lead)
-    Pi = isempty(fwd_idx) ? zeros(Float64, length(ce.endog), 0) : Matrix{Float64}(-f_lead[:, fwd_idx])
-    return LinearDSGE{Float64}(Gamma0, Gamma1, C, Psi, Pi, spec), f_lead
+    ld = _build_sims_linear_dsge(f_0, f_1, f_lead, f_ε, C_raw, spec)
+    return ld, f_lead
 end
 
 """
@@ -4307,8 +4306,8 @@ function occbin_solve(
                 context="occbin_solve"))
         end
         bval_raw = _eval_param_symexpr(c.rhs, ce, θ_full)
-        is_log_v = c.lhs.kind === :call && c.lhs.val === :exp
-        bval = is_log_v ? log(bval_raw) : bval_raw
+        is_log_v = (c.lhs.kind === :call && c.lhs.val === :exp) || _is_log_scaled_var(spec, vname)
+        bval = _transform_occbin_bound(vname, Float64(bval_raw), is_log_v)
         dir = c.op === :>= ? :geq : :leq
         ex = Expr(:call, c.op, Expr(:ref, vname, :t), bval)
         bind_ex = Expr(:(=), Expr(:ref, vname, :t), bval)
@@ -4317,9 +4316,9 @@ function occbin_solve(
 
     sp = shock_path isa AbstractVector ? reshape(Float64.(shock_path), :, 1) : Matrix{Float64}(shock_path)
     if length(ob_cons) == 1
-        return occbin_solve(spec, ob_cons[1]; shock_path=sp, n_periods=n_periods, max_iter=max_iter)
+        return occbin_solve(spec, ob_cons[1]; shock_path=sp, n_periods=n_periods, max_iter=max_iter, kwargs...)
     end
-    return occbin_solve(spec, ob_cons[1], ob_cons[2]; shock_path=sp, n_periods=n_periods, max_iter=max_iter)
+    return occbin_solve(spec, ob_cons[1], ob_cons[2]; shock_path=sp, n_periods=n_periods, max_iter=max_iter, kwargs...)
 end
 
 """
@@ -4841,7 +4840,8 @@ end
 
 function _alt_economy_to_compiled_spec(alt_econ::Economy, ss_ref::EconomySteadyState)
     ce_alt = _ensure_compiled(alt_econ)
-    ref_endog = _ensure_compiled(ss_ref.economy).endog
+    ref_spec = _economy_to_compiled_spec(ss_ref.economy, ss_ref)
+    ref_endog = ref_spec.endog
     # Match alternative regime steady-state vector to the reference steady state
     # (OccBin linearizes the binding regime around the reference steady state so d_alt != 0)
     y_ss_alt = if ce_alt.endog == ref_endog
@@ -4850,11 +4850,14 @@ function _alt_economy_to_compiled_spec(alt_econ::Economy, ss_ref::EconomySteadyS
         val_map = Dict{Symbol,Float64}(zip(ref_endog, ss_ref.values))
         Float64[get(val_map, v, 0.0) for v in ce_alt.endog]
     end
-    return _compiled_spec_from_ir(
+    alt_spec_raw = _compiled_spec_from_ir(
         alt_econ.ir, ce_alt, ce_alt.param_values, y_ss_alt;
         linear=_is_linear_economy(alt_econ),
         include_steady_state=true,
     )
+    # Align alt_econ onto ref_spec.endog (permuting variables/shocks and restoring any
+    # lead/lag >= 2 auxiliary state equations dropped by alt_econ).
+    return _align_alt_spec(alt_spec_raw, ref_spec)
 end
 
 occbin_solve(econ::Economy, constraint::OccBinConstraint;

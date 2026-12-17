@@ -1931,6 +1931,7 @@ function collocation_solver(spec::_CompiledSpec{T};
                             max_nodes::Int=1000,
                             max_refinements::Int=10,
                             n_euler_test::Int=200,
+                            allow_indeterminate::Bool=false,
                             rng=Random.default_rng(),
                             seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     next_state in (:linear, :policy, :nonlinear) || throw(ArgumentError(
@@ -1971,6 +1972,17 @@ function collocation_solver(spec::_CompiledSpec{T};
 
     # First-order QZ solve computed ONCE and shared with _compute_state_bounds (#1059)
     result_1st = _gensys_qz(spec, ld)
+    if !allow_indeterminate && (result_1st.eu[1] != 1 || result_1st.eu[2] != 1)
+        reason = result_1st.eu[1] == 0 ? "no stable equilibrium exists (eu=$(result_1st.eu))" :
+                                         "equilibrium is indeterminate / non-unique (eu=$(result_1st.eu))"
+        throw(DSGESolveError(
+            "collocation_solver: first-order model is not determinate — $reason. " *
+            "Check Blanchard–Kahn / Sims determinacy conditions (or pass allow_indeterminate=true to override)."))
+    end
+    if !all(isfinite, result_1st.G) || !all(isfinite, result_1st.impact)
+        throw(DSGESolveError(
+            "collocation_solver: first-order solution produced non-finite policy matrices (eu=$(result_1st.eu))."))
+    end
     G1 = result_1st.G
     impact_mat = result_1st.impact
     ctx = _build_dsge_kernel_ctx(spec)
@@ -2037,7 +2049,9 @@ function collocation_solver(spec::_CompiledSpec{T};
         coeffs = if warm_mi !== nothing
             # The refined basis is a superset of the previous one: pad exactly.
             _pad_coefficients(warm_coeffs, warm_mi, multi_indices)
-        elseif warm_coeffs !== nothing && size(warm_coeffs) == (n_vars, n_basis)
+        elseif warm_coeffs !== nothing
+            size(warm_coeffs) == (n_vars, n_basis) || throw(DimensionMismatch(
+                "collocation_solver: initial_coeffs has size $(size(warm_coeffs)), expected ($n_vars, $n_basis)."))
             copy(warm_coeffs)
         else
             Y_init = Matrix{T}(undef, n_nodes, n_vars)
@@ -2068,10 +2082,10 @@ function collocation_solver(spec::_CompiledSpec{T};
             break
         end
 
-        # Step 8: Achieved accuracy on the fixed test set
+        # Step 8: Achieved accuracy on the fixed test set (respecting caller's next_state)
         euler_err = _max_euler_error_at(spec, coeffs_final, multi_indices, state_bounds_T,
                                         state_idx, ss, euler_qn, euler_qw, impact_mat,
-                                        test_points; ctx=ctx)
+                                        test_points; ctx=ctx, next_state=next_state)
         if verbose
             @info "Refinement round $refine_round: $(size(nodes_unit, 1)) nodes, " *
                   "max Euler error = $euler_err"
@@ -2101,7 +2115,7 @@ function collocation_solver(spec::_CompiledSpec{T};
                 x_phys = Vector{T}(_scale_from_unit(Vector{T}(p), state_bounds))
                 r = _euler_residuals_at(spec, coeffs_final, multi_indices, state_bounds_T,
                                         state_idx, ss, euler_qn, euler_qw, impact_mat, x_phys;
-                                        ctx=ctx)
+                                        ctx=ctx, next_state=next_state)
                 score = max(score, maximum(r))
             end
             if score > best_score
@@ -2301,7 +2315,8 @@ function _euler_residuals_at(spec::_CompiledSpec{T}, coeffs::Matrix{T},
                              state_idx::Vector{Int}, steady_state::Vector{T},
                              quad_nodes::Matrix{T}, quad_weights::Vector{T},
                              impact::Matrix{T}, x_level::AbstractVector{T};
-                             ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing) where {T}
+                             ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing,
+                             next_state::Symbol=:nonlinear) where {T}
     n_eq = spec.n_endog
     n_eps = spec.n_exog
     nx = length(state_idx)
@@ -2345,12 +2360,22 @@ function _euler_residuals_at(spec::_CompiledSpec{T}, coeffs::Matrix{T},
     _proj_eval!(y_lead0, b_buf, t_buf, z_buf, coeffs, multi_indices,
                 state_bounds, steady_state, x_next, max_deg)
 
+    if next_state === :policy
+        _eval_residual_ctx!(F_buf, ctx_use, spec, y_t, y_lag, y_lead0, ε_zero, regs)
+        out = Vector{T}(undef, n_eq)
+        @inbounds for i in 1:n_eq
+            v = abs(F_buf[i])
+            out[i] = isfinite(v) ? v : T(1e10)
+        end
+        return out
+    end
+
     R_acc = zeros(T, n_eq)
     y_lead_q = Vector{T}(undef, n_eq)
     has_lead = ctx_use.has_lead
     static_done = false
     θ = spec.param_values
-    Y_leads_nl = n_eps > 0 ?
+    Y_leads_nl = (next_state === :nonlinear && n_eps > 0) ?
                  _pfi_nonlinear_leads(y_t, coeffs, state_idx, spec,
                                       quad_nodes, quad_weights, state_bounds,
                                       multi_indices, steady_state, impact,
@@ -2420,13 +2445,15 @@ function _max_euler_error_at(spec::_CompiledSpec{T}, coeffs::Matrix{T},
                              state_idx::Vector{Int}, steady_state::Vector{T},
                              quad_nodes::Matrix{T}, quad_weights::Vector{T},
                              impact::Matrix{T}, points::AbstractMatrix{T};
-                             ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing) where {T}
+                             ctx::Union{Nothing,_DSGEKernelCtx{T}}=nothing,
+                             next_state::Symbol=:nonlinear) where {T}
     ctx_use = ctx === nothing ? _build_dsge_kernel_ctx(spec) : ctx
     max_err = zero(T)
     for j in 1:size(points, 1)
         r = _euler_residuals_at(spec, coeffs, multi_indices, state_bounds, state_idx,
                                 steady_state, quad_nodes, quad_weights, impact,
-                                Vector{T}(@view points[j, :]); ctx=ctx_use)
+                                Vector{T}(@view points[j, :]); ctx=ctx_use,
+                                next_state=next_state)
         max_err = max(max_err, maximum(r))
     end
     return max_err
@@ -2474,8 +2501,11 @@ Compute the maximum absolute Euler equation residual across random test points w
 [`ProjectionSolution`](@ref), [`collocation_solver`](@ref), [`pfi_solver`](@ref), [`vfi_solver`](@ref)
 """
 function max_euler_error(sol::ProjectionSolution{T}; n_test::Int=1000,
+                          next_state::Symbol=:nonlinear,
                           rng=Random.default_rng(),
                           seed::Union{Integer,Nothing}=nothing) where {T}
+    next_state in (:linear, :policy, :nonlinear) || throw(ArgumentError(
+        "max_euler_error: next_state must be :linear, :policy, or :nonlinear, got :$next_state"))
     rng = _resolve_repro_rng(rng, seed)
     quad_nodes, quad_weights = _euler_quadrature(T, sol.quadrature, nshocks(sol))
 
@@ -2486,5 +2516,6 @@ function max_euler_error(sol::ProjectionSolution{T}; n_test::Int=1000,
     points = _random_state_points(sol.state_bounds, n_test, rng)
     return _max_euler_error_at(sol.spec, sol.coefficients, sol.multi_indices,
                                sol.state_bounds, sol.state_indices, sol.steady_state,
-                               quad_nodes, quad_weights, impact_mat, points)
+                               quad_nodes, quad_weights, impact_mat, points;
+                               next_state=next_state)
 end

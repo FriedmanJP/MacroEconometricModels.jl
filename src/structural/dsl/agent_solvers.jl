@@ -1843,12 +1843,72 @@ end
 # True Sequence-Space OccBin on Heterogeneous-Agent Economies (Zero Stripping!)
 # =============================================================================
 
+function _eval_symexpr_params(se::SymExpr, params::AbstractDict{Symbol,<:Real})::Float64
+    if se.kind === :const
+        return Float64(se.val)
+    elseif se.kind === :param || se.kind === :ident
+        sym = se.val::Symbol
+        haskey(params, sym) || throw(SpecificationError(
+            "occbin_solve: unknown parameter `:$sym` in constraint bound expression.";
+            context="occbin_solve"))
+        return Float64(params[sym])
+    elseif se.kind === :call
+        op = se.val::Symbol
+        vals = Float64[_eval_symexpr_params(a, params) for a in se.args]
+        if op === :+
+            length(vals) == 1 && return +vals[1]
+            return sum(vals)
+        elseif op === :-
+            length(vals) == 1 && return -vals[1]
+            length(vals) == 2 && return vals[1] - vals[2]
+        elseif op === :*
+            return prod(vals)
+        elseif op === :/ && length(vals) == 2
+            return vals[1] / vals[2]
+        elseif op === :^ && length(vals) == 2
+            return vals[1] ^ vals[2]
+        elseif op === :exp && length(vals) == 1
+            return exp(vals[1])
+        elseif op === :log && length(vals) == 1
+            return log(vals[1])
+        elseif op === :sqrt && length(vals) == 1
+            return sqrt(vals[1])
+        elseif op === :abs && length(vals) == 1
+            return abs(vals[1])
+        elseif op === :min && !isempty(vals)
+            return minimum(vals)
+        elseif op === :max && !isempty(vals)
+            return maximum(vals)
+        end
+        throw(SpecificationError(
+            "occbin_solve: unsupported operator `:$op` in constraint bound expression.";
+            context="occbin_solve"))
+    end
+    throw(SpecificationError(
+        "occbin_solve: cannot evaluate constraint bound expression of kind `:$(se.kind)`.";
+        context="occbin_solve"))
+end
+
+function _extract_ha_constraint_var(lhs::SymExpr)::Symbol
+    if lhs.kind === :var || lhs.kind === :ref
+        return (lhs.val::Tuple{Symbol,Int})[1]
+    elseif lhs.kind === :ident
+        return lhs.val::Symbol
+    elseif lhs.kind === :call && lhs.val === :exp && !isempty(lhs.args)
+        return _extract_ha_constraint_var(lhs.args[1])
+    end
+    throw(SpecificationError(
+        "occbin_solve: cannot infer constrained variable from $lhs.";
+        context="occbin_solve"))
+end
+
 function _multi_block_occbin_solve(
     econ::Economy,
     shock_path::AbstractVecOrMat{<:Real};
     ss::Union{Nothing,MultiBlockSteadyState}=nothing,
     n_periods::Int=size(shock_path, 1),
     max_iter::Int=100,
+    curb_retrench::Bool=false,
     unknowns=nothing,
     targets=nothing,
     shocks=nothing,
@@ -1863,13 +1923,35 @@ function _multi_block_occbin_solve(
     ss_use = ss === nothing ? steady_state(econ; unknowns=ge.unknowns, targets=ge.targets,
                                            exogenous=ge.exogenous) : ss
     all_p = _econ_all_params(econ)
+    eval_env = Dict{Symbol,Float64}()
+    for (k, v) in ss_use.aggregates
+        eval_env[Symbol(k, "_ss")] = Float64(v)
+    end
+    for (k, v) in all_p
+        eval_env[k] = Float64(v)
+    end
 
-    # Extract constraint from economy @constraints or explicit keyword arguments
-    cvar = constrained_var
-    bval = bound === nothing ? 0.0 : Float64(bound)
-    dir = direction
-    teq = target_eq
-    if cvar === nothing
+    U = ge.unknowns
+    G = ge.targets
+    Z = ge.shocks
+
+    # Extract one or more constraints from explicit keywords or economy @constraints
+    con_specs = NamedTuple{(:cvar, :u_idx, :t_idx, :bval, :dx_bound, :dir, :x_ss),
+                           Tuple{Symbol,Int,Int,Float64,Float64,Symbol,Float64}}[]
+    if constrained_var !== nothing
+        cvar = constrained_var
+        bval = bound === nothing ? 0.0 : Float64(bound)
+        dir = direction
+        u_idx = findfirst(==(cvar), U)
+        u_idx === nothing && throw(SpecificationError(
+            "occbin_solve(::Economy): constrained variable `:$cvar` must be among GE unknowns `$U`.";
+            context="occbin_solve"))
+        t_idx = target_eq !== nothing ? findfirst(==(target_eq), G) : u_idx
+        t_idx === nothing && (t_idx = u_idx)
+        x_ss = get(ss_use.aggregates, cvar, 0.0)
+        push!(con_specs, (cvar=cvar, u_idx=u_idx, t_idx=t_idx, bval=bval,
+                          dx_bound=bval - x_ss, dir=dir, x_ss=x_ss))
+    else
         all_cons = ConstraintIR[econ.ir.constraints...]
         for blk in econ.ir.blocks
             append!(all_cons, blk.constraints)
@@ -1877,28 +1959,26 @@ function _multi_block_occbin_solve(
         isempty(all_cons) && throw(SpecificationError(
             "occbin_solve(::Economy): no `@constraints` found on economy `:$(econ.name)` and no `constrained_var` keyword supplied.";
             context="occbin_solve"))
-        c = all_cons[1]
-        cvar = c.lhs.kind === :var ? (c.lhs.val::Tuple{Symbol,Int})[1] :
-               (c.lhs.kind === :ref ? (c.lhs.val::Tuple{Symbol,Int})[1] :
-                (c.lhs.kind === :ident ? c.lhs.val::Symbol :
-                 throw(SpecificationError("occbin_solve: cannot infer constrained variable from $(c.lhs)."; context="occbin_solve"))))
-        bval = c.rhs.kind === :const ? Float64(c.rhs.val) :
-               Float64(get(all_p, c.rhs.val::Symbol, 0.0))
-        dir = c.op === :>= ? :geq : :leq
-        teq = c.target_eq
+        for c in all_cons
+            cvar = _extract_ha_constraint_var(c.lhs)
+            bval_raw = _eval_symexpr_params(c.rhs, eval_env)
+            is_log_v = c.lhs.kind === :call && c.lhs.val === :exp
+            bval = _transform_occbin_bound(cvar, bval_raw, is_log_v)
+            dir = c.op === :>= ? :geq : :leq
+            u_idx = findfirst(==(cvar), U)
+            u_idx === nothing && throw(SpecificationError(
+                "occbin_solve(::Economy): constrained variable `:$cvar` must be among GE unknowns `$U`.";
+                context="occbin_solve"))
+            t_idx = c.target_eq !== nothing ? findfirst(==(c.target_eq), G) : u_idx
+            t_idx === nothing && (t_idx = u_idx)
+            x_ss = get(ss_use.aggregates, cvar, 0.0)
+            push!(con_specs, (cvar=cvar, u_idx=u_idx, t_idx=t_idx, bval=bval,
+                              dx_bound=bval - x_ss, dir=dir, x_ss=x_ss))
+        end
     end
 
-    U = ge.unknowns
-    G = ge.targets
-    Z = ge.shocks
-    u_idx = findfirst(==(cvar), U)
-    u_idx === nothing && throw(SpecificationError(
-        "occbin_solve(::Economy): constrained variable `:$cvar` must be among GE unknowns `$U`.";
-        context="occbin_solve"))
-    t_idx = teq !== nothing ? findfirst(==(teq), G) : u_idx
-    t_idx === nothing && (t_idx = u_idx)
-
     Th = n_periods
+    nc = length(con_specs)
     exog_ss = copy(ge.exogenous)
     for u in U
         exog_ss[u] = get(ss_use.aggregates, u, 0.0)
@@ -1920,52 +2000,65 @@ function _multi_block_occbin_solve(
 
     # Reference (unconstrained) linear path
     dU_lin = -(ssj_res.H_U \ (ssj_res.H_Z * dZ))
-    x_ss = get(ss_use.aggregates, cvar, 0.0)
-    dx_bound = bval - x_ss
 
-    # Sequence-space OccBin regime fixed-point iteration
-    bind = fill(false, Th)
+    # Sequence-space OccBin regime fixed-point iteration supporting 1 or multiple constraints
+    bind = falses(Th, nc)
     dU_pw = copy(dU_lin)
     converged = false
     iters = 0
+    seen = BitMatrix[]
     for iter in 1:max_iter
         iters = iter
-        # Build piecewise linear system replacing binding target rows with d(cvar)_t = dx_bound
+        push!(seen, BitMatrix(bind))
         H_eff = copy(ssj_res.H_U)
         rhs = -(ssj_res.H_Z * dZ)
-        for t in 1:Th
-            if bind[t]
-                row = (t_idx - 1) * Th + t
-                col = (u_idx - 1) * Th + t
-                H_eff[row, :] .= 0.0
-                H_eff[row, col] = 1.0
-                rhs[row] = dx_bound
+        for m in 1:nc
+            cs = con_specs[m]
+            for t in 1:Th
+                if bind[t, m]
+                    row = (cs.t_idx - 1) * Th + t
+                    col = (cs.u_idx - 1) * Th + t
+                    H_eff[row, :] .= 0.0
+                    H_eff[row, col] = 1.0
+                    rhs[row] = cs.dx_bound
+                end
             end
         end
         dU_pw = H_eff \ rhs
 
-        # Evaluate unconstrained implied target residual and constrained variable level
-        x_level = x_ss .+ dU_pw[((u_idx - 1) * Th + 1):(u_idx * Th)]
-        # Also evaluate what the unconstrained equation would imply at dU_pw
-        r_uncon = (ssj_res.H_U * dU_pw .+ ssj_res.H_Z * dZ)[((t_idx - 1) * Th + 1):(t_idx * Th)]
-
+        r_full_uncon = ssj_res.H_U * dU_pw .+ ssj_res.H_Z * dZ
         new_bind = copy(bind)
-        for t in 1:Th
-            if !bind[t]
-                viol = dir === :geq ? (x_level[t] < bval - 1e-10) : (x_level[t] > bval + 1e-10)
-                viol && (new_bind[t] = true)
-            else
-                # Release if unconstrained equation no longer pushes past the bound
-                # Sign of ∂target/∂cvar on diagonal determines direction
-                diag_s = ssj_res.H_U[(t_idx - 1) * Th + t, (u_idx - 1) * Th + t]
-                implied_dx = abs(diag_s) > 1e-12 ? (dx_bound - r_uncon[t] / diag_s) : dx_bound
-                implied_x = x_ss + implied_dx
-                still_viol = dir === :geq ? (implied_x < bval - 1e-10) : (implied_x > bval + 1e-10)
-                !still_viol && (new_bind[t] = false)
+        for m in 1:nc
+            cs = con_specs[m]
+            x_level = cs.x_ss .+ @view(dU_pw[((cs.u_idx - 1) * Th + 1):(cs.u_idx * Th)])
+            r_uncon = @view(r_full_uncon[((cs.t_idx - 1) * Th + 1):(cs.t_idx * Th)])
+            tol_m = 1e-10 * max(1.0, abs(cs.bval))
+            for t in 1:Th
+                if !bind[t, m]
+                    viol = cs.dir === :geq ? (x_level[t] < cs.bval - tol_m) : (x_level[t] > cs.bval + tol_m)
+                    viol && (new_bind[t, m] = true)
+                else
+                    diag_s = ssj_res.H_U[(cs.t_idx - 1) * Th + t, (cs.u_idx - 1) * Th + t]
+                    implied_dx = abs(diag_s) > 1e-12 ? (cs.dx_bound - r_uncon[t] / diag_s) : cs.dx_bound
+                    implied_x = cs.x_ss + implied_dx
+                    still_viol = cs.dir === :geq ? (implied_x < cs.bval - tol_m) : (implied_x > cs.bval + tol_m)
+                    !still_viol && (new_bind[t, m] = false)
+                end
+            end
+            if curb_retrench
+                col_new = BitVector(new_bind[:, m])
+                _apply_curb_retrench!(col_new, BitVector(bind[:, m]))
+                new_bind[:, m] = col_new
             end
         end
         if new_bind == bind
             converged = true
+            break
+        end
+        if any(v -> v == new_bind, seen)
+            @warn "OccBin sequence-space guess-and-verify is oscillating; stopping without convergence."
+            bind = new_bind
+            converged = false
             break
         end
         bind = new_bind
@@ -1980,19 +2073,42 @@ function _multi_block_occbin_solve(
         lin_mat[:, iu] .= dU_lin[sl]
         pw_mat[:, iu] .= dU_pw[sl]
     end
-    reg_hist = reshape(Int.(bind), Th, 1)
+    reg_hist = Matrix{Int}(bind)
     varnames = [string(u) for u in U]
     _zero_res = (yt, yl, yle, eps, p) -> zero(Float64)
     occ_eqs = _NamedEquation[_NamedEquation(u, u, :($u[t]), _zero_res) for u in U]
     occ_fns = Function[_zero_res for _ in U]
-    occ_spec = _CompiledSpec{Float64}(
+    occ_spec_base = _CompiledSpec{Float64}(
         U, Z, collect(Symbol, keys(all_p)), all_p,
         occ_eqs, occ_fns, 0, Int[], ss_vec)
-    op_sym = dir === :geq ? :(>=) : :(<=)
+
+    # Attach HA sequence-space IRF solver callback so irf(ha_sol, H) reproduces exact HA responses
+    ha_irf_cb = let econ_c = econ, ss_c = ss_use, U_c = U, G_c = G, Z_c = Z,
+                    sp_base = occ_spec_base, cv_c = constrained_var, bv_c = bound,
+                    dir_c = direction, teq_c = target_eq
+        (horizon::Int, shock, shock_size::Real, mi::Int, cr::Bool, _ant::Bool) -> begin
+            s_idx = _resolve_occbin_shock(shock, sp_base, "irf")
+            sp_irf = zeros(Float64, horizon, length(Z_c))
+            horizon >= 1 && (sp_irf[1, s_idx] = Float64(shock_size))
+            sol_irf = _multi_block_occbin_solve(
+                econ_c, sp_irf;
+                ss=ss_c, n_periods=horizon, max_iter=mi, curb_retrench=cr,
+                unknowns=U_c, targets=G_c, shocks=Z_c,
+                constrained_var=cv_c, bound=bv_c, direction=dir_c, target_eq=teq_c)
+            OccBinIRF{Float64}(
+                sol_irf.linear_path, sol_irf.piecewise_path, sol_irf.regime_history,
+                sol_irf.varnames, string(Z_c[s_idx]))
+        end
+    end
+    occ_spec = _attach_occbin_irf_callback(occ_spec_base, ha_irf_cb)
+
     occ_cons = OccBinConstraint{Float64}[
-        OccBinConstraint{Float64}(
-            Expr(:call, op_sym, :($cvar[t]), bval),
-            cvar, bval, dir, :($cvar[t] = $bval))
+        let op_sym = cs.dir === :geq ? :(>=) : :(<=)
+            OccBinConstraint{Float64}(
+                Expr(:call, op_sym, :($(cs.cvar)[t]), cs.bval),
+                cs.cvar, cs.bval, cs.dir, :($(cs.cvar)[t] = $(cs.bval)))
+        end
+        for cs in con_specs
     ]
     return OccBinSolution{Float64}(
         lin_mat, pw_mat, ss_vec, reg_hist, converged, iters, occ_spec, varnames, occ_cons)

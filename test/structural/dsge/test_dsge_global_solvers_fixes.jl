@@ -500,9 +500,10 @@ end
           evaluate_policy(sol_exp, [k_ss, 0.0])[1] < 0.05
 
     # VFI simulate/irf respect post-shock timing (deterministic h = 1, uncorrupted k_0)
+    # and return original declared variables (excluding lowered @optimize auxiliaries; A11)
     rng = Random.Xoshiro(1060)
     Y_vfi = simulate(sol_exp, 25; rng=rng)
-    @test size(Y_vfi) == (25, length(ss_opt.values)) && all(isfinite, Y_vfi) && all(Y_vfi[:, 1] .> 0)
+    @test size(Y_vfi) == (25, length(ss_opt.original)) && all(isfinite, Y_vfi) && all(Y_vfi[:, 1] .> 0)
     rng = Random.Xoshiro(10601)
     ir_v1 = irf(sol_exp, 6; n_sim=12, rng=rng)
     rng = Random.Xoshiro(98765)

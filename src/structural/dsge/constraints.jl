@@ -420,8 +420,8 @@ function _resolve_mcp_pairing(spec::_CompiledSpec{T}, constraints::Vector,
     y_eval = length(y_ref) == n ? Vector{T}(y_ref) : ones(T, n)
     J0 = try
         _dsge_jacobian(spec, y_eval, :current)
-    catch
-        zeros(T, n, n)
+    catch e
+        (_benign_solve_error(e) || e isa InexactError) ? zeros(T, n, n) : rethrow(e)
     end
     J_lag = nothing
     J_lead = nothing
@@ -480,12 +480,24 @@ function _resolve_mcp_pairing(spec::_CompiledSpec{T}, constraints::Vector,
         # Sign orientation & scale from ∂F_{eq_i}/∂x_j (checking lag/lead if contemporaneous slope is 0)
         dF = Float64(J0[eq_i, j])
         if !(isfinite(dF) && abs(dF) > 1e-12)
-            J_lag === nothing && (J_lag = try _dsge_jacobian(spec, y_eval, :lag) catch; zeros(T, n, n) end)
+            if J_lag === nothing
+                J_lag = try
+                    _dsge_jacobian(spec, y_eval, :lag)
+                catch e
+                    (_benign_solve_error(e) || e isa InexactError) ? zeros(T, n, n) : rethrow(e)
+                end
+            end
             dF_l = Float64(J_lag[eq_i, j])
             if isfinite(dF_l) && abs(dF_l) > 1e-12
                 dF = dF_l
             else
-                J_lead === nothing && (J_lead = try _dsge_jacobian(spec, y_eval, :lead) catch; zeros(T, n, n) end)
+                if J_lead === nothing
+                    J_lead = try
+                        _dsge_jacobian(spec, y_eval, :lead)
+                    catch e
+                        (_benign_solve_error(e) || e isa InexactError) ? zeros(T, n, n) : rethrow(e)
+                    end
+                end
                 dF_f = Float64(J_lead[eq_i, j])
                 if isfinite(dF_f) && abs(dF_f) > 1e-12
                     dF = dF_f

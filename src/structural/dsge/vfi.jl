@@ -172,6 +172,7 @@ function vfi_solver(spec::_CompiledSpec{T};
                     howard_steps::Int=20,
                     threaded::Bool=true,
                     verbose::Bool=false,
+                    allow_indeterminate::Bool=false,
                     initial_coeffs::Union{Nothing,AbstractMatrix{<:Real}}=nothing) where {T<:AbstractFloat}
 
     utility === nothing && spec.bellman_utility !== nothing &&
@@ -193,6 +194,8 @@ function vfi_solver(spec::_CompiledSpec{T};
     n_grid >= 3 || throw(ArgumentError("n_grid must be ≥ 3, got $n_grid"))
     howard_steps >= 0 || throw(ArgumentError("howard_steps must be ≥ 0"))
     anderson_m >= 0 || throw(ArgumentError("anderson_m must be ≥ 0"))
+    (zero(T) < T(damping) <= one(T)) || throw(ArgumentError(
+        "vfi_solver: damping must lie in (0, 1], got $damping"))
 
     grid in (:auto, :tensor, :smolyak) || throw(ArgumentError(
         "grid must be :tensor, :smolyak, or :auto, got :$grid"))
@@ -210,6 +213,17 @@ function vfi_solver(spec::_CompiledSpec{T};
 
     # Single _gensys_qz solve shared across state bounds, transition, and control bounds (#1059)
     result_1st = _gensys_qz(spec, ld)
+    if !allow_indeterminate && (result_1st.eu[1] != 1 || result_1st.eu[2] != 1)
+        reason = result_1st.eu[1] == 0 ? "no stable equilibrium exists (eu=$(result_1st.eu))" :
+                                         "equilibrium is indeterminate / non-unique (eu=$(result_1st.eu))"
+        throw(DSGESolveError(
+            "vfi_solver: first-order model is not determinate — $reason. " *
+            "Check Blanchard–Kahn / Sims determinacy conditions (or pass allow_indeterminate=true to override)."))
+    end
+    if !all(isfinite, result_1st.G) || !all(isfinite, result_1st.impact)
+        throw(DSGESolveError(
+            "vfi_solver: first-order solution produced non-finite policy matrices (eu=$(result_1st.eu))."))
+    end
     G1 = result_1st.G
     impact = result_1st.impact
     part = _partition_state_indices(spec, ld, state_idx)
@@ -331,7 +345,11 @@ function vfi_solver(spec::_CompiledSpec{T};
 
     # Wire initial_coeffs to warm-start a_pol (fallback to first-order linear policy; #1060)
     a_pol = zeros(T, n_nodes, n_ctrl)
-    use_init_coeffs = initial_coeffs !== nothing && size(initial_coeffs) == (n_eq, n_basis)
+    if initial_coeffs !== nothing
+        size(initial_coeffs) == (n_eq, n_basis) || throw(DimensionMismatch(
+            "vfi_solver: initial_coeffs has size $(size(initial_coeffs)), expected ($n_eq, $n_basis)."))
+    end
+    use_init_coeffs = initial_coeffs !== nothing
     init_c_mat = use_init_coeffs ? Matrix{T}(initial_coeffs) : Matrix{T}(undef, 0, 0)
     max_deg_init = isempty(multi_indices) ? 0 : maximum(multi_indices)
     b_init_buf = Vector{T}(undef, n_basis)
@@ -512,11 +530,14 @@ function vfi_solver(spec::_CompiledSpec{T};
             copyto!(V_raw, V_new)
         end
 
+        # Measure true undamped Bellman residual ||T(V) - V||_∞ BEFORE damping (A12)
+        sup_norm = _vfi_sup_diff(V_new, V)
+
         if eff_damp < one(T)
             @. V_new = (one(T) - eff_damp) * V + eff_damp * V_new
         end
 
-        sup_norm = _vfi_sup_diff(V_new, V)
+        sup_damped = _vfi_sup_diff(V_new, V)
 
         # Smolyak Lebesgue non-contraction safeguard: automatic damping backoff on sustained growth (#1060)
         if use_smolyak && k > 2 && isfinite(sup_norm) && isfinite(prev_sup_norm)
@@ -525,7 +546,7 @@ function vfi_solver(spec::_CompiledSpec{T};
                 if consecutive_grow >= 2
                     eff_damp = max(T(0.25), T(0.5) * eff_damp)
                     @. V_new = (one(T) - eff_damp) * V + eff_damp * V_raw
-                    sup_norm = _vfi_sup_diff(V_new, V)
+                    sup_damped = _vfi_sup_diff(V_new, V)
                     consecutive_grow = 0
                     if aa_history !== nothing
                         empty!(aa_history)
@@ -546,9 +567,8 @@ function vfi_solver(spec::_CompiledSpec{T};
             if length(aa_history) >= 2
                 v_mix = _anderson_step(aa_history, aa_residuals, anderson_m)
                 if all(isfinite, v_mix) &&
-                   maximum(abs, v_mix .- v_old_vec) <= T(10) * max(sup_norm, tol_T)
+                   maximum(abs, v_mix .- v_old_vec) <= T(10) * max(sup_damped, tol_T)
                     copyto!(vec(V_new), v_mix)
-                    sup_norm = _vfi_sup_diff(V_new, V)
                 else
                     empty!(aa_history)
                     empty!(aa_residuals)

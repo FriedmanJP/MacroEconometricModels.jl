@@ -258,7 +258,9 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         end
         spec = compute_steady_state(spec)
 
-        sol2 = solve(spec; method=:perturbation, order=2)
+        # Default perturbation_solver rejects indeterminate double-unit-root specs (A9)
+        @test_throws DSGESolveError solve(spec; method=:perturbation, order=2)
+        sol2 = solve(spec; method=:perturbation, order=2, allow_indeterminate=true)
         @test sol2 isa MacroEconometricModels.PerturbationSolution
         @test sol2.order == 2
         # NOT determinate, and it never was. The characteristic polynomial of this model is

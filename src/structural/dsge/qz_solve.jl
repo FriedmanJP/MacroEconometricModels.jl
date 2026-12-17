@@ -22,13 +22,14 @@ warning to know when it matters.
 This is the SINGLE boundary helper shared by `gensys()` and `_solve_qz_quadratic`, so every
 determinacy path agrees on the threshold and the warning.
 """
-function _place_divhat(mags::AbstractVector{<:Real}, div::Real, cluster_tol::Real)
+function _place_divhat(mags::AbstractVector{<:Real}, div::Real, cluster_tol::Real;
+                       warn_cluster::Bool=true)
     Tf = float(promote_type(eltype(mags), typeof(div), typeof(cluster_tol)))
     dv = Tf(div)
     finite = filter(isfinite, mags)
     isempty(finite) && return dv
     near_unit = count(m -> abs(m - one(Tf)) <= Tf(cluster_tol), finite)
-    near_unit >= 2 && @warn "DSGE determinacy: $near_unit generalized eigenvalues cluster " *
+    warn_cluster && near_unit >= 2 && @warn "DSGE determinacy: $near_unit generalized eigenvalues cluster " *
         "within cluster_tol=$cluster_tol of |λ|=1; the stable/unstable split is numerically " *
         "delicate — pass an explicit `div` to force a deterministic classification."
     dv
@@ -485,7 +486,8 @@ diagnostics. `residual = ‖f_lead·G² + f_0·G + f_1‖∞` self-certifies the
 function _solve_qz_quadratic(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
         f_lead::AbstractMatrix{T}, f_ε::AbstractMatrix{T};
         div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6,
-        rank_rtol::Real=1e-8, sparse::Union{Bool,Symbol}=:auto) where {T<:AbstractFloat}
+        rank_rtol::Real=1e-8, sparse::Union{Bool,Symbol}=:auto,
+        warn_cluster::Bool=true) where {T<:AbstractFloat}
     f0 = Matrix{T}(f_0); f1 = Matrix{T}(f_1); flead = Matrix{T}(f_lead); fε = Matrix{T}(f_ε)
     n = size(f0, 1)
     n_ε = size(fε, 2)
@@ -501,7 +503,7 @@ function _solve_qz_quadratic(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
         G_sp, sp_info = _newton_solvent(f0, f1, flead; div=div)
         if G_sp !== nothing
             return _qz_quadratic_finish(f0, f1, flead, fε, G_sp, div, cluster_tol,
-                                        rank_rtol, sp_info)
+                                        rank_rtol, sp_info; warn_cluster=warn_cluster)
         end
         sparse === true && @warn "Sparse Klein did not certify ($(sp_info.reason), relative " *
             "residual $(sp_info.residual)); falling back to the dense QZ core."
@@ -532,7 +534,7 @@ function _solve_qz_quadratic(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
 
         # Purely static model (f_1 == 0, f_lead == 0): direct triangular solve, zero QZ.
         if n_d == 0
-            divhat = _place_divhat(zeros(T, n_s), div, cluster_tol)
+            divhat = _place_divhat(zeros(T, n_s), div, cluster_tol; warn_cluster=warn_cluster)
             n_stable = zero(T) < T(divhat) ? n_s : 0
             eu_count = n_stable == n ? [1, 1] : [0, 0]
             sims = (eu=copy(eu_count), n_loose=0, rank_Q2Pi=0, rank_Q1Pi=0,
@@ -554,7 +556,7 @@ function _solve_qz_quadratic(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
             elim.f0_d, elim.f1_d, elim.fl_d, elim.fε_d)
         F = LinearAlgebra.schur(Matrix{T}(Gamma1_d), Matrix{T}(Gamma0_d))
         mags = abs.(F.values)
-        divhat = _place_divhat(mags, div, cluster_tol)
+        divhat = _place_divhat(mags, div, cluster_tol; warn_cluster=warn_cluster)
 
         stable_red = BitVector(mags .< T(divhat))
         nstab_red = count(stable_red)
@@ -650,9 +652,9 @@ and `eu_count` is the Blanchard-Kahn reading of that.
 """
 function _qz_quadratic_finish(f0::Matrix{T}, f1::Matrix{T}, flead::Matrix{T}, fε::Matrix{T},
                               G::Matrix{T}, div::Real, cluster_tol::Real, rank_rtol::Real,
-                              sparse_info) where {T<:AbstractFloat}
+                              sparse_info; warn_cluster::Bool=true) where {T<:AbstractFloat}
     n = size(f0, 1)
-    divhat = _place_divhat(abs.(eigvals(G)), div, cluster_tol)
+    divhat = _place_divhat(abs.(eigvals(G)), div, cluster_tol; warn_cluster=warn_cluster)
     sims = _sims_existence_uniqueness(f0, f1, flead, fε; divhat=divhat, rank_rtol=rank_rtol)
 
     A = f0 + flead * G
@@ -704,7 +706,7 @@ quadratic residual evaluation, `eigvals(G1)`, and UC fallback (#1085).
 function _solve_qz_eu_only(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
                            f_lead::AbstractMatrix{T}, f_ε::AbstractMatrix{T};
                            div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6,
-                           rank_rtol::Real=1e-8) where {T<:AbstractFloat}
+                           rank_rtol::Real=1e-8, warn_cluster::Bool=false) where {T<:AbstractFloat}
     f0 = Matrix{T}(f_0); f1 = Matrix{T}(f_1); flead = Matrix{T}(f_lead); fε = Matrix{T}(f_ε)
     n = size(f0, 1)
     n == 0 && return [1, 1]
@@ -714,7 +716,7 @@ function _solve_qz_eu_only(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
     n_d = length(elim.D)
 
     if n_d == 0
-        divhat = _place_divhat(zeros(T, n_s), div, cluster_tol)
+        divhat = _place_divhat(zeros(T, n_s), div, cluster_tol; warn_cluster=warn_cluster)
         n_stable = zero(T) < T(divhat) ? n_s : 0
         return n_stable == n ? [1, 1] : [0, 0]
     end
@@ -723,7 +725,7 @@ function _solve_qz_eu_only(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
         elim.f0_d, elim.f1_d, elim.fl_d, elim.fε_d)
     F = LinearAlgebra.schur(Matrix{T}(Gamma1_d), Matrix{T}(Gamma0_d))
     mags = abs.(F.values)
-    divhat = _place_divhat(mags, div, cluster_tol)
+    divhat = _place_divhat(mags, div, cluster_tol; warn_cluster=warn_cluster)
 
     stable_red = BitVector(mags .< T(divhat))
     nstab_red = count(stable_red)
@@ -757,5 +759,12 @@ Jacobians (`f_0 = Γ0`, `f_1 = -Γ1`, `f_lead` directly from `spec`, `f_ε = -Ψ
 correct companion pencil — mirroring the split already used in `solve(:gensys)`. Use `.G` (not
 `.G1`), `.impact`, `.eu`.
 """
-_gensys_qz(spec, ld) = _solve_qz_quadratic(ld.Gamma0, -ld.Gamma1,
-    _dsge_jacobian(spec, spec.steady_state, :lead), -ld.Psi)
+function _gensys_qz(spec::_CompiledSpec{T}, ld::LinearDSGE{T};
+                    div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6,
+                    rank_rtol::Real=1e-8, warn_cluster::Bool=true) where {T<:AbstractFloat}
+    f_0, f_1, f_ε, _ = _extract_raw_jacobians(ld)
+    f_lead = _dsge_jacobian(spec, spec.steady_state, :lead)
+    return _solve_qz_quadratic(f_0, f_1, f_lead, f_ε;
+                               div=div, cluster_tol=cluster_tol,
+                               rank_rtol=rank_rtol, warn_cluster=warn_cluster)
+end
