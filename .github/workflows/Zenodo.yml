@@ -61,6 +61,7 @@ jobs:
           import re
           import sys
           import time
+          import urllib.parse
           from markdown_it import MarkdownIt
           import requests
           import yaml
@@ -330,26 +331,49 @@ jobs:
               draft_id = str(draft["id"])
               print(f"Using Zenodo draft id={draft_id} under concept={concept_id}")
 
-              # 4. Delete files auto-imported from the previous published version
-              existing_files = require_ok(
-                  session.get(f"{API}/deposit/depositions/{draft_id}/files", timeout=TIMEOUT),
-                  f"list draft {draft_id} files",
-              )
-              for fobj in existing_files or []:
-                  fid = fobj["id"]
-                  fname = fobj.get("filename", fid)
-                  print(f"Removing inherited file {fname} ({fid}) from draft {draft_id}")
-                  require_ok(
-                      session.delete(
-                          f"{API}/deposit/depositions/{draft_id}/files/{fid}",
-                          timeout=TIMEOUT,
-                      ),
-                      f"delete inherited file {fname}",
+              # 4. Delete files auto-imported from previous version (or orphaned "pending" v2 entries)
+              # Use InvenioRDM v2 /records/{id}/draft/files first: legacy /deposit/depositions/{id}/files
+              # crashes with HTTP 500 if a prior interrupted v2 upload left a "pending" entry (file=None).
+              rdm_list = session.get(f"{API}/records/{draft_id}/draft/files", timeout=TIMEOUT)
+              if rdm_list.ok:
+                  for entry in rdm_list.json().get("entries", []) or []:
+                      fkey = entry["key"]
+                      fstatus = entry.get("status", "unknown")
+                      print(f"Removing existing draft file {fkey} (status={fstatus}) from draft {draft_id}")
+                      qkey = urllib.parse.quote(fkey, safe="")
+                      require_ok(
+                          session.delete(
+                              f"{API}/records/{draft_id}/draft/files/{qkey}",
+                              timeout=TIMEOUT,
+                          ),
+                          f"delete RDM draft file {fkey}",
+                      )
+              else:
+                  existing_files = require_ok(
+                      session.get(f"{API}/deposit/depositions/{draft_id}/files", timeout=TIMEOUT),
+                      f"list draft {draft_id} files",
                   )
+                  for fobj in existing_files or []:
+                      fid = fobj["id"]
+                      fname = fobj.get("filename", fid)
+                      print(f"Removing inherited file {fname} ({fid}) from draft {draft_id}")
+                      require_ok(
+                          session.delete(
+                              f"{API}/deposit/depositions/{draft_id}/files/{fid}",
+                              timeout=TIMEOUT,
+                          ),
+                          f"delete inherited file {fname}",
+                      )
 
               # 5. Upload the new release zip archive via streaming Bucket API
               # (legacy multipart POST /depositions/{id}/files fails with nginx HTTP 500 > 10 MB)
               zip_name = os.path.basename(archive_path)
+              qzip = urllib.parse.quote(zip_name, safe="")
+              archive_size = str(os.path.getsize(archive_path))
+              stream_headers = {
+                  "Content-Type": "application/octet-stream",
+                  "Content-Length": archive_size,
+              }
               draft_fresh = require_ok(
                   session.get(f"{API}/deposit/depositions/{draft_id}", timeout=TIMEOUT),
                   f"refresh draft {draft_id}",
@@ -357,18 +381,19 @@ jobs:
               bucket_url = draft_fresh.get("links", {}).get("bucket")
               uploaded_ok = False
               if bucket_url:
-                  print(f"Uploading {zip_name} to draft {draft_id} bucket ({bucket_url})...")
+                  print(f"Uploading {zip_name} ({archive_size} B) to draft {draft_id} bucket ({bucket_url})...")
                   for attempt in range(1, 4):
                       with open(archive_path, "rb") as fp:
                           put_resp = session.put(
-                              f"{bucket_url}/{zip_name}",
+                              f"{bucket_url}/{qzip}",
                               data=fp,
+                              headers=stream_headers,
                               timeout=300,
                           )
                       if put_resp.status_code in (200, 201):
                           uploaded_ok = True
                           break
-                      print(f"Bucket PUT attempt {attempt} returned HTTP {put_resp.status_code}")
+                      print(f"Bucket PUT attempt {attempt} returned HTTP {put_resp.status_code}: {put_resp.text[:200]}")
                       if attempt < 3 and put_resp.status_code >= 500:
                           time.sleep(5 * attempt)
                       else:
@@ -383,23 +408,38 @@ jobs:
                       ),
                       f"init RDM file {zip_name}",
                   )
-                  with open(archive_path, "rb") as fp:
+                  try:
+                      content_ok = False
+                      last_resp = None
+                      for attempt in range(1, 4):
+                          with open(archive_path, "rb") as fp:
+                              last_resp = session.put(
+                                  f"{API}/records/{draft_id}/draft/files/{qzip}/content",
+                                  data=fp,
+                                  headers=stream_headers,
+                                  timeout=300,
+                              )
+                          if 200 <= last_resp.status_code < 300:
+                              content_ok = True
+                              break
+                          print(f"RDM content PUT attempt {attempt} returned HTTP {last_resp.status_code}")
+                          if attempt < 3 and last_resp.status_code >= 500:
+                              time.sleep(5 * attempt)
+                          else:
+                              break
+                      if not content_ok:
+                          require_ok(last_resp, f"stream RDM file {zip_name}")
                       require_ok(
-                          session.put(
-                              f"{API}/records/{draft_id}/draft/files/{zip_name}/content",
-                              data=fp,
-                              headers={"Content-Type": "application/octet-stream"},
-                              timeout=300,
+                          session.post(
+                              f"{API}/records/{draft_id}/draft/files/{qzip}/commit",
+                              timeout=TIMEOUT,
                           ),
-                          f"stream RDM file {zip_name}",
+                          f"commit RDM file {zip_name}",
                       )
-                  require_ok(
-                      session.post(
-                          f"{API}/records/{draft_id}/draft/files/{zip_name}/commit",
-                          timeout=TIMEOUT,
-                      ),
-                      f"commit RDM file {zip_name}",
-                  )
+                  except Exception:
+                      # Never leave an uncommitted "pending" entry behind on failure
+                      session.delete(f"{API}/records/{draft_id}/draft/files/{qzip}", timeout=TIMEOUT)
+                      raise
 
               # 6. Update draft metadata from CITATION.cff
               metadata = build_metadata("CITATION.cff", tag, repo, latest.get("metadata", {}))
