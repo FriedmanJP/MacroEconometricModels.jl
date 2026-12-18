@@ -155,7 +155,7 @@ using Test
             @test !isdefined(MEM, :_DATA_DIR)
             @test MEM._data_dir() == joinpath(pkgdir(MEM), "data")
             @test isdir(MEM._data_dir())
-            @test length(MEM._EXAMPLE_DATASETS) == 13
+            @test length(MEM._EXAMPLE_DATASETS) == 23
             nile = load_example(:nile)
             @test nile isa TimeSeriesData{Float64}
             @test nobs(nile) == 100

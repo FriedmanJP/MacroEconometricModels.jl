@@ -50,6 +50,17 @@ const _EXAMPLE_DATASETS = Dict{Symbol, Tuple{String, Symbol}}(
     :denmark => ("denmark.toml", :timeseries),
     # CF-20 (#400): US monetary panel + published policy-shock series
     :mp_shocks => ("mp_shocks.toml", :timeseries),
+    # V22-W5 (#1122): Public-domain (17 U.S.C. § 105) & CC-BY-4.0 empirical benchmarks
+    :bea_io => ("bea_io.toml", :io),
+    :bea_io_2017 => ("bea_io.toml", :io),
+    :bea_io_2022 => ("bea_io.toml", :io),
+    :wiod_mrio => ("wiod_mrio.toml", :io),
+    :frb_daily => ("frb_daily.toml", :timeseries),
+    :us_nsa => ("us_nsa.toml", :timeseries),
+    :us_nsa_q => ("us_nsa.toml", :timeseries),
+    :head_start_rd => ("head_start_rd.toml", :crosssection),
+    :us_counties => ("us_counties.toml", :crosssection),
+    :nls_wages => ("nls_wages.toml", :panel),
 )
 
 # Parse frequency string to Frequency enum
@@ -61,25 +72,79 @@ function _parse_frequency(s::String)
     return Other
 end
 
-"""
-    load_example(name::Symbol) -> AbstractMacroData
+function _normalize_frequency_kw(f)
+    f === nothing && return nothing
+    f isa Frequency && return f
+    if f isa Symbol || f isa AbstractString
+        s = lowercase(strip(String(f)))
+        s in ("monthly", "m")           && return Monthly
+        s in ("quarterly", "q")         && return Quarterly
+        s in ("yearly", "annual", "y")  && return Yearly
+        s in ("daily", "d")             && return Daily
+    end
+    throw(ArgumentError(
+        "Unsupported frequency keyword $(repr(f)). Expected :monthly or :quarterly (or Monthly / Quarterly)."))
+end
 
-Load a built-in example dataset.
+"""
+    load_example(name::Symbol; year=nothing, frequency=nothing) -> AbstractMacroData
+
+Load a built-in empirical or textbook benchmark dataset.
+
+# Keyword Arguments
+- `year::Union{Integer,Nothing}=nothing` — select a reference year for multi-year Input-Output
+  datasets (`:bea_io` supports `year=2017` and `year=2022`, defaulting to `2022`).
+- `frequency::Union{Symbol,Frequency,Nothing}=nothing` — select a sampling frequency for
+  multi-frequency seasonal datasets (`:us_nsa` defaults to `:monthly` and supports
+  `frequency=:quarterly`).
 
 # Available Datasets
 - `:fred_md` — FRED-MD Monthly Database, January 2026 vintage (US federal public-domain subset:
   114 variables × 804 months; commercial third-party series excluded, see `DATA_LICENSES.md`) → `TimeSeriesData`
 - `:fred_qd` — FRED-QD Quarterly Database, January 2026 vintage (US federal public-domain subset:
   226 variables × 268 quarters; commercial third-party series excluded, see `DATA_LICENSES.md`) → `TimeSeriesData`
+- `:frb_daily` — Federal Reserve Board H.10 daily spot FX rates (`DEXUSEU`, `DEXJPUS`, `DEXUSUK`,
+  `DEXSZUS`) and H.15 daily Constant Maturity US Treasury yields (`DGS3MO`, `DGS2`, `DGS10`),
+  2019–2025 (1,743 trading days, `Daily`, ISO `"YYYY-MM-DD"` dates; 17 U.S.C. § 105) → `TimeSeriesData`
+- `:us_nsa` / `:us_nsa_q` — US Federal Not-Seasonally-Adjusted seasonal benchmark (17 U.S.C. § 105):
+  `load_example(:us_nsa)` (or `frequency=:monthly`) returns US Census monthly NSA Retail Sales
+  (`RSXFSN`) and NSA Housing Starts (`HOUSTNSA`), 1992M01–2025M12 (408 months) → `TimeSeriesData`;
+  `load_example(:us_nsa; frequency=:quarterly)` and `load_example(:us_nsa_q)` return BEA NIPA
+  Table 8.1.6 quarterly NSA Real GDP (`ND000334Q`), 2002Q1–2025Q4 (96 quarters) → `TimeSeriesData`
+- `:bea_io` / `:bea_io_2017` / `:bea_io_2022` — Primary single-country Input-Output benchmark:
+  US Bureau of Economic Analysis 15-Sector Industry-by-Industry IO Accounts for `2017` and `2022`
+  (3 value-added components: `Compensation`, `Net Production Taxes`, `Gross Operating Surplus`;
+  6 final-demand categories including naturally signed `Change in Private Inventories` for GRAS;
+  paired with BLS sectoral `employment` and EPA sectoral `CO2` satellite accounts; 17 U.S.C. § 105).
+  `load_example(:bea_io)` returns `2022` by default; pass `year=2017` or `year=2022` (or use
+  `:bea_io_2017` / `:bea_io_2022`) → `IOData`
+- `:wiod_mrio` — Primary global Multi-Regional Input-Output (MRIO) benchmark: World Input-Output
+  Database (Timmer et al. 2015, CC-BY-4.0) 5-region (`USA`, `CHN`, `EUR`, `JPN`, `ROW`) × 6-sector
+  table (`30 × 30` `Z`, `30 × 15` destination-blocked `Y`, `2 × 30` `Labor`/`Capital` `va`, plus
+  `CO2` and `employment` satellite accounts) for GVC / Koopman–Wang–Wei export decomposition and
+  regional environmental footprints → `IOData`
+- `:wiot` — Pedagogical two-sector hypothetical input-output table (Miller & Blair 2009,
+  Table 2.3), retained for textbook unit examples (`:bea_io` and `:wiod_mrio` are the primary
+  empirical IO/MRIO benchmarks) → `IOData`. See [`IOData`](@ref).
 - `:pwt` — Penn World Table 10.01 (CC-BY-4.0), 38 OECD countries
   (42 variables × 74 years, 1950–2023) → `PanelData`
 - `:ddcg` — Acemoglu et al. (2019) Democracy-GDP Panel
   (2 variables × 9,384 obs, 184 countries × 51 years) → `PanelData`
 - `:mpdta` — Callaway & Sant'Anna (2021) Minimum Wage Panel
   (3 variables × 2,500 obs, 500 counties × 5 years) → `PanelData`
-- `:wiot` — Hypothetical two-sector input-output table (Miller & Blair 2009,
-  Table 2.3), with `employment` and `CO2` satellite accounts attached → `IOData`.
-  See [`IOData`](@ref).
+- `:nls_wages` — US Bureau of Labor Statistics National Longitudinal Survey of Young Women
+  public-use wage panel (320 individuals × 6 post-schooling waves = 1,920 obs, 1980–1988;
+  time-varying `lwage`, `exper`, `tenure`, `union`, `hours`, `south`, `married`, `age` plus
+  time-invariant `educ` and `black` for Hausman–Taylor and FE/RE panel IV; 17 U.S.C. § 105) → `PanelData`
+- `:head_start_rd` — Ludwig & Miller (2007, *QJE*) US County Head Start Regression Discontinuity
+  benchmark (639 complete-case counties around the `59.1984%` 1960 Census poverty cutoff; NCHS
+  post-Head-Start child mortality `mort_hs`, injury & pre-program placebos `mort_injury` / `mort_pre`,
+  sharp OEO eligibility `assist`, and NARA OEO Head Start funding/participation `hs_spend_68` /
+  `hs_part_72` supporting both sharp and fuzzy RD; 17 U.S.C. § 105) → `CrossSectionData`
+- `:us_counties` — US County Business, Spatial & Labor-Market Cross-Section, 2022 (238 counties
+  across 48 contiguous states + DC; Census CBP `establishments` and `mfg_plants`, BEA `population`
+  exposure and `log_pc_income`, BLS LAUS `unemp_rate`, Census Gazetteer centroid `lat`/`lon` for
+  Haversine `conley_se`, and `state_fips` clusters for `wild_cluster_bootstrap`; 17 U.S.C. § 105) → `CrossSectionData`
 - `:nile` — Annual flow of the river Nile at Aswan, 1871–1970
   (100 obs, 10^8 m^3) → `TimeSeriesData`
 - `:mroz` — Mroz (1987) female labor-supply extract (753 obs × 22 vars;
@@ -116,7 +181,7 @@ For time series datasets, the returned `TimeSeriesData` includes variable names,
 transformation codes, frequency, per-variable descriptions (via `vardesc`),
 dataset description (via `desc`), and bibliographic references (via `refs`).
 
-For panel datasets, the returned `PanelData` includes country identifiers as
+For panel datasets, the returned `PanelData` includes entity/country identifiers as
 groups, year identifiers as time index, variable descriptions, and references.
 
 # Examples
@@ -129,24 +194,22 @@ desc(md)       # "FRED-MD Monthly Database, January 2026 Vintage (McCracken & Ng
 vardesc(md, "INDPRO")  # "IP Index"
 refs(md)       # McCracken & Ng (2016)
 
-# Apply recommended transformations
-md_transformed = apply_tcode(md, md.tcode)
+# Load US BEA 15-Sector IO Accounts (2022 default, or 2017) & WIOD Global MRIO
+io22 = load_example(:bea_io)
+io17 = load_example(:bea_io; year=2017)
+mrio = load_example(:wiod_mrio)
 
-# Load FRED-QD
-qd = load_example(:fred_qd)
+# Load US NSA Monthly Retail/Housing and Quarterly Real GDP
+nsa_m = load_example(:us_nsa)
+nsa_q = load_example(:us_nsa; frequency=:quarterly)
 
 # Load Penn World Table (panel data)
 pwt = load_example(:pwt)
-nobs(pwt)         # 2812 (38 countries × 74 years)
-nvars(pwt)        # 42
-ngroups(pwt)      # 38
-groups(pwt)       # ["AUS", "AUT", ..., "USA"]
-isbalanced(pwt)   # true
-g = group_data(pwt, "USA")  # extract single country as TimeSeriesData
-refs(pwt)         # Feenstra, Inklaar & Timmer (2015)
 ```
 """
-function load_example(name::Symbol)
+function load_example(name::Symbol;
+                      year::Union{Integer,Nothing}=nothing,
+                      frequency=nothing)
     haskey(_EXAMPLE_DATASETS, name) || throw(ArgumentError(
         "Unknown dataset :$name. Available: $(sort(collect(keys(_EXAMPLE_DATASETS))))"))
 
@@ -156,15 +219,58 @@ function load_example(name::Symbol)
         "load_example: dataset file not found at '$toml_file'."))
 
     d = TOML.parsefile(toml_file)
+    freq_req = _normalize_frequency_kw(frequency)
+
+    if dtype == :io
+        freq_req === nothing || throw(ArgumentError(
+            "Keyword `frequency` is not supported for Input-Output dataset :$name."))
+        yr_eff = if name == :bea_io_2017
+            (year === nothing || Int(year) == 2017) || throw(ArgumentError(
+                "Dataset :bea_io_2017 fixes year=2017; call load_example(:bea_io; year=$year) instead."))
+            2017
+        elseif name == :bea_io_2022
+            (year === nothing || Int(year) == 2022) || throw(ArgumentError(
+                "Dataset :bea_io_2022 fixes year=2022; call load_example(:bea_io; year=$year) instead."))
+            2022
+        else
+            year === nothing ? nothing : Int(year)
+        end
+        return _load_io_example(d; year=yr_eff)
+    end
+
+    year === nothing || throw(ArgumentError(
+        "Keyword `year` is only supported for multi-year Input-Output datasets (e.g. :bea_io); got :$name."))
 
     if dtype == :panel
+        freq_req === nothing || throw(ArgumentError(
+            "Keyword `frequency` is not supported for panel dataset :$name."))
         return _load_panel_example(d)
-    elseif dtype == :io
-        return _load_io_example(d)
     elseif dtype == :crosssection
+        freq_req === nothing || throw(ArgumentError(
+            "Keyword `frequency` is not supported for cross-sectional dataset :$name."))
         return _load_crosssection_example(d)
     else
-        return _load_timeseries_example(d)
+        if name == :us_nsa_q
+            (freq_req === nothing || freq_req == Quarterly) || throw(ArgumentError(
+                "Dataset :us_nsa_q fixes frequency=:quarterly; call load_example(:us_nsa; frequency=$(repr(frequency))) instead."))
+            return _load_timeseries_example(d["quarterly"])
+        elseif name == :us_nsa
+            if freq_req === nothing || freq_req == Monthly
+                return _load_timeseries_example(d)
+            elseif freq_req == Quarterly
+                return _load_timeseries_example(d["quarterly"])
+            else
+                throw(ArgumentError(
+                    "Dataset :us_nsa supports frequency=:monthly or :quarterly; got $(repr(frequency))."))
+            end
+        else
+            if freq_req !== nothing
+                native_freq = _parse_frequency(String(d["metadata"]["frequency"]))
+                freq_req == native_freq || throw(ArgumentError(
+                    "Dataset :$name only provides $(d["metadata"]["frequency"]) data; got frequency=$(repr(frequency))."))
+            end
+            return _load_timeseries_example(d)
+        end
     end
 end
 
@@ -177,24 +283,48 @@ function _toml_matrix(rows, r::Int, c::Int)
     return M
 end
 
-# Load an Input-Output example (:wiot). Builds an `IOData` with value added,
-# final demand, and any satellite extensions declared in the TOML.
-function _load_io_example(d::Dict)
-    meta = d["metadata"]; dims = d["dims"]; flows = d["flows"]
+# Load an Input-Output example (:bea_io, :wiod_mrio, :wiot). Builds an `IOData`
+# with value added, final demand, metadata, and any satellite extensions declared in the TOML.
+function _load_io_example(d::Dict; year::Union{Integer,Nothing}=nothing)
+    meta = d["metadata"]
+    dims = d["dims"]
+    sub = if haskey(d, "years")
+        yr_int = year === nothing ? Int(get(meta, "default_year", get(meta, "year", 0))) : Int(year)
+        yr_key = string(yr_int)
+        haskey(d["years"], yr_key) || throw(ArgumentError(
+            "Dataset :$(get(meta, "name", "io")) does not contain year=$yr_int. " *
+            "Available years: $(sort(parse.(Int, collect(keys(d["years"])))))"))
+        d["years"][yr_key]
+    else
+        tbl_yr = get(meta, "year", nothing)
+        if year !== nothing && tbl_yr !== nothing && Int(year) != Int(tbl_yr)
+            throw(ArgumentError(
+                "Dataset :$(get(meta, "name", "io")) only provides year=$tbl_yr; got year=$(Int(year))."))
+        end
+        d
+    end
+    flows = sub["flows"]
+    exts = get(sub, "extensions", get(d, "extensions", Any[]))
+    yr_val = get(sub, "year", get(meta, "year", nothing))
     secs = String.(dims["sectors"])
     n = length(secs)
     Z = _toml_matrix(flows["Z"], n, n)
     Y = _toml_matrix(flows["Y"], n, length(dims["fd_cats"]))
     va = _toml_matrix(flows["va"], length(dims["va_cats"]), n)
+    src_str = get(meta, "source", "")
+    io_meta = IOMetadata(; source=src_str, version=yr_val === nothing ? "" : string(yr_val))
+    if haskey(meta, "license")
+        push!(io_meta.history, "license: $(meta["license"])")
+    end
     io = IOData(Z, Y, va;
                 sectors=secs, regions=String.(dims["regions"]),
                 fd_cats=String.(dims["fd_cats"]), va_cats=String.(dims["va_cats"]),
-                unit=get(meta, "unit", ""), year=get(meta, "year", nothing),
-                source=get(meta, "source", ""))
+                unit=get(meta, "unit", ""), year=yr_val,
+                source=src_str, meta=io_meta)
     # Build IOExtension structs directly (avoids depending on add_extension!,
     # which is defined in a later-included file).
     T = eltype(io.x)
-    for ext in get(d, "extensions", Any[])
+    for ext in exts
         F = Matrix{T}(_toml_matrix(ext["F"], length(ext["stressors"]), n))
         S = F * Diagonal(_invdiag(io.x))
         io.extensions[String(ext["name"])] = IOExtension{T}(
@@ -329,7 +459,7 @@ function _load_panel_example(d::Dict)
     varnames = String.(vars["names"])
     n_vars = length(varnames)
     country_codes = String.(countries["codes"])
-    country_names_raw = String.(countries["names"])
+    country_names_raw = String.(get(countries, "names", country_codes))
     n_countries = meta["n_countries"]
     n_years = meta["n_years"]
     years = Int.(meta["years"])

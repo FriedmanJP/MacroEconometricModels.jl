@@ -6265,6 +6265,136 @@ title = "Sovereign Debt Restructurings"
 volume = "13"
 year = 2021
 
+[references.bea_io2024]
+authors = "{U.S. Bureau of Economic Analysis}"
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "Industry Economic Accounts"
+pages = ""
+publisher = "U.S. Department of Commerce, Bureau of Economic Analysis"
+title = "Input-Output Accounts Data: Make and Use Tables, 1997--2023"
+volume = ""
+year = 2024
+
+[references.bls_nls_yw]
+authors = "{U.S. Bureau of Labor Statistics}"
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "National Longitudinal Surveys Public-Use Data"
+pages = ""
+publisher = "U.S. Department of Labor, Bureau of Labor Statistics"
+title = "National Longitudinal Survey of Young Women, 1968--1988 Cohort"
+volume = ""
+year = 1988
+
+[references.calonico_cattaneo_titiunik2014]
+authors = "Calonico, Sebastian and Cattaneo, Matias D. and Titiunik, Rocio"
+doi = "10.3982/ECTA11757"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "Econometrica"
+pages = "2295--2326"
+publisher = ""
+title = "Robust Nonparametric Confidence Intervals for Regression-Discontinuity Designs"
+volume = "82"
+year = 2014
+
+[references.cameron_gelbach_miller2008]
+authors = "Cameron, A. Colin and Gelbach, Jonah B. and Miller, Douglas L."
+doi = "10.1162/rest.90.3.414"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Review of Economics and Statistics"
+pages = "414--427"
+publisher = ""
+title = "Bootstrap-Based Improvements for Inference with Clustered Errors"
+volume = "90"
+year = 2008
+
+[references.census_bea_nsa]
+authors = "{U.S. Census Bureau} and {U.S. Bureau of Economic Analysis}"
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "Economic Indicators and National Income and Product Accounts Table 8.1.6"
+pages = ""
+publisher = "U.S. Department of Commerce"
+title = "Advance Monthly Retail Trade, New Residential Construction, and Not Seasonally Adjusted Quarterly Real GDP"
+volume = ""
+year = 2026
+
+[references.census_cbp_bea_bls]
+authors = "{U.S. Census Bureau} and {U.S. Bureau of Economic Analysis} and {U.S. Bureau of Labor Statistics}"
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "Regional and County Economic Statistics"
+pages = ""
+publisher = "U.S. Department of Commerce and U.S. Department of Labor"
+title = "County Business Patterns, U.S. Gazetteer Files, CAINC1 County Personal Income, and Local Area Unemployment Statistics"
+volume = ""
+year = 2024
+
+[references.conley1999]
+authors = "Conley, Timothy G."
+doi = "10.1016/S0304-4076(98)00084-0"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "1--45"
+publisher = ""
+title = "GMM Estimation with Cross Sectional Dependence"
+volume = "92"
+year = 1999
+
+[references.frb_h10_h15]
+authors = "{Board of Governors of the Federal Reserve System}"
+doi = ""
+entry_type = "techreport"
+isbn = ""
+issue = ""
+journal = "Statistical Releases H.10 and H.15"
+pages = ""
+publisher = "Board of Governors of the Federal Reserve System"
+title = "Foreign Exchange Rates (H.10) and Selected Interest Rates (H.15)"
+volume = ""
+year = 2026
+
+[references.ludwig_miller2007]
+authors = "Ludwig, Jens and Miller, Douglas L."
+doi = "10.1162/qjec.122.1.159"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "The Quarterly Journal of Economics"
+pages = "159--208"
+publisher = ""
+title = "Does Head Start Improve Children's Life Chances? Evidence from a Regression Discontinuity Design"
+volume = "122"
+year = 2007
+
+[references.timmer_etal2015]
+authors = "Timmer, Marcel P. and Dietzenbacher, Erik and Los, Bart and Stehrer, Robert and de Vries, Gaaitzen J."
+doi = "10.1111/roie.12178"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Review of International Economics"
+pages = "575--605"
+publisher = ""
+title = "An Illustrated User Guide to the World Input-Output Database: the Case of Global Automotive Production"
+volume = "23"
+year = 2015
+
 [type_refs]
 AssetPricingMoments = ["epstein_zin1989", "bansal_yaron2004", "rudebusch_swanson2012", "basu_bundick2017"]
 DebtLafferCurve = ["arellano2008", "chatterjee_eyigungor2012"]
@@ -6823,3 +6953,13 @@ white = ["white1980"]
 windmeijer = ["windmeijer2005"]
 x13_filter = ["dagum_bianconcini2016", "findley1998", "gomez_maravall1996"]
 za = ["zivot_andrews1992"]
+bea_io = ["bea_io2024", "miller_blair_2009", "leontief1936"]
+bea_io_2017 = ["bea_io2024", "miller_blair_2009", "leontief1936"]
+bea_io_2022 = ["bea_io2024", "miller_blair_2009", "leontief1936"]
+wiod_mrio = ["timmer_etal2015", "koopman_wang_wei2014"]
+frb_daily = ["frb_h10_h15", "baillie_bollerslev_mikkelsen1996", "bollerslev1986"]
+us_nsa = ["census_bea_nsa", "findley1998", "dagum_bianconcini2016"]
+us_nsa_q = ["census_bea_nsa", "hegy1990", "beaulieu_miron1993"]
+head_start_rd = ["ludwig_miller2007", "calonico_cattaneo_titiunik2014"]
+us_counties = ["census_cbp_bea_bls", "conley1999", "cameron_gelbach_miller2008", "cameron_trivedi1986"]
+nls_wages = ["bls_nls_yw", "hausman_taylor1981"]
