@@ -435,15 +435,16 @@ end
 """
     plot_result(m::RobustRegModel; title="", save_path=nothing, conf_level=DEFAULT_CI_MICRO)
 
-Robust regression: coefficient dot-and-whisker (`β ± z·SE` at `conf_level`,
-default `0.90`, `DEFAULT_CI_MICRO`) plus the estimation-weight profile over observations
+Robust regression: coefficient dot-and-whisker (`β ± t·SE` using Student-``t`` critical
+values with `dof_residual(m)` at `conf_level`, default `0.90`, `DEFAULT_CI_MICRO`,
+matching `report()`/`confint()`) plus the estimation-weight profile over observations
 (downweighted points sit near zero). ψ function, method, and robust R² are
 stated in the coefficient subtitle.
 """
 function plot_result(m::RobustRegModel{T}; title::String="",
                      save_path::Union{String,Nothing}=nothing,
                      conf_level::Real=DEFAULT_CI_MICRO) where {T}
-    z = _conf_z(conf_level)
+    z = _plot_t_crit(conf_level, dof_residual(m))
     p1 = _coef_panel("rob_coef", m.varnames, m.beta, _diag_se(m.vcov_mat);
                      z=z, ptitle="Coefficients ($(m.psi)/$(m.method), " *
                      "$(_ci_pct(conf_level))% CI, R²=$(_fmt(m.robust_r2; digits=3)))")

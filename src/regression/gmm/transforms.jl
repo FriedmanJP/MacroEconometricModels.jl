@@ -58,30 +58,68 @@ space using identity, shifted-log, or logit bijections determined by `pt.lower` 
 - `Vector{T}`: transformed unconstrained parameter vector `phi`.
 """
 function to_unconstrained(pt::ParameterTransform{T}, theta::AbstractVector) where {T}
+    length(theta) == length(pt.lower) || throw(DimensionMismatch(
+        "to_unconstrained: length(theta)=$(length(theta)) must equal length(pt.lower)=$(length(pt.lower))."))
     phi = similar(theta, T)
     for i in eachindex(theta)
+        th = T(theta[i])
         lo, hi = pt.lower[i], pt.upper[i]
+        (isfinite(th) && lo < th < hi) || throw(ArgumentError(
+            "to_unconstrained: theta[$i]=$th must lie strictly inside ($lo, $hi)."))
         if isinf(lo) && isinf(hi)
             # Identity
-            phi[i] = theta[i]
+            phi[i] = th
         elseif isinf(hi) && lo == zero(T)
             # (0, Inf) → log
-            phi[i] = log(theta[i])
+            phi[i] = log(th)
         elseif isinf(hi) && isfinite(lo)
             # (a, Inf) → log(theta - a)
-            phi[i] = log(theta[i] - lo)
+            phi[i] = log(th - lo)
         elseif isinf(lo) && hi == zero(T)
             # (-Inf, 0) → log(-theta)
-            phi[i] = log(-theta[i])
+            phi[i] = log(-th)
         elseif isinf(lo) && isfinite(hi)
             # (-Inf, b) → log(b - theta)
-            phi[i] = log(hi - theta[i])
+            phi[i] = log(hi - th)
         else
             # (a, b) → logit: log((theta - a) / (b - theta))
-            phi[i] = log((theta[i] - lo) / (hi - theta[i]))
+            phi[i] = log((th - lo) / (hi - th))
         end
     end
     phi
+end
+
+"""
+    _nudge_to_interior(pt::ParameterTransform{T}, theta::AbstractVector, caller::AbstractString) -> Vector{T}
+
+Validate that every coordinate of `theta` is finite and lies in `[pt.lower[i], pt.upper[i]]`,
+throwing `ArgumentError` if strictly out of bounds, and nudging exact boundary values
+(`theta[i] == lower[i]` or `theta[i] == upper[i]`) strictly into the interior so
+`to_unconstrained(pt, ...)` produces finite starting values.
+"""
+function _nudge_to_interior(pt::ParameterTransform{T}, theta::AbstractVector,
+                            caller::AbstractString) where {T<:AbstractFloat}
+    length(theta) == length(pt.lower) || throw(DimensionMismatch(
+        "$caller: length(theta0)=$(length(theta)) must equal length(bounds.lower)=$(length(pt.lower))."))
+    out = Vector{T}(undef, length(theta))
+    eps_nudge = T(1e-6)
+    @inbounds for i in eachindex(theta)
+        th = T(theta[i])
+        lo, hi = pt.lower[i], pt.upper[i]
+        isfinite(th) || throw(ArgumentError("$caller: theta0[$i]=$th must be finite."))
+        (lo <= th <= hi) || throw(ArgumentError(
+            "$caller: theta0[$i]=$th lies outside bounds [$lo, $hi]."))
+        if th == lo
+            out[i] = isfinite(hi) ? lo + eps_nudge * (hi - lo) :
+                                    lo + eps_nudge * max(abs(lo), one(T))
+        elseif th == hi
+            out[i] = isfinite(lo) ? hi - eps_nudge * (hi - lo) :
+                                    hi - eps_nudge * max(abs(hi), one(T))
+        else
+            out[i] = th
+        end
+    end
+    return out
 end
 
 """

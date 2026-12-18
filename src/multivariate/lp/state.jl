@@ -333,8 +333,10 @@ function estimate_state_lp(Y::AbstractMatrix{T}, shock_var::Int, state_var::Abst
         "estimate_state_lp: horizon must be non-negative, got horizon=$horizon."))
     lags >= 0 || throw(ArgumentError(
         "estimate_state_lp: lags must be non-negative, got lags=$lags."))
-    T_obs > lags + horizon + 2 || throw(SpecificationError(
-        "estimate_state_lp: insufficient observations (T_obs=$T_obs) for horizon=$horizon with lags=$lags — need T_obs > $(lags + horizon + 2).";
+    k_total_req = 2 * (2 + n * lags)
+    T_eff_H = (T_obs - horizon) - max(lags + 1, 2) + 1
+    T_eff_H > k_total_req || throw(SpecificationError(
+        "estimate_state_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with lags=$lags, k_total=$k_total_req) — need T_eff > $k_total_req; reduce horizon/lags or supply more observations.";
         context="estimate_state_lp"))
 
     if gamma isa Symbol

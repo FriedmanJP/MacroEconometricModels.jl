@@ -438,8 +438,8 @@ function plot_result(b::LPIVARBand{T}; var=nothing, vars=nothing,
     vshow = vidxs[1:shown]
     cap_note = _cap_note("responses", shown, length(vidxs), "var")
 
-    H = b.horizon
-    xs = collect(0:(H - 1))
+    H1 = size(b.point, 1)
+    xs = collect(0:(H1 - 1))
     pct = round(Int, 100 * b.level)
     n_unbounded = 0
 
@@ -449,7 +449,7 @@ function plot_result(b::LPIVARBand{T}; var=nothing, vars=nothing,
 
     for (ri, vi) in enumerate(vshow)
         fin_vals = Float64[0.0]
-        for h in 1:H
+        for h in 1:H1
             for v in (b.point[h, vi], b.wald_lower[h, vi], b.wald_upper[h, vi],
                       b.lower[h, vi], b.upper[h, vi])
                 isfinite(v) && push!(fin_vals, Float64(v))
@@ -460,9 +460,9 @@ function plot_result(b::LPIVARBand{T}; var=nothing, vars=nothing,
         clip_lo = dlo - pad
         clip_hi = dhi + pad
 
-        lov = Vector{Float64}(undef, H)
-        hiv = Vector{Float64}(undef, H)
-        for h in 1:H
+        lov = Vector{Float64}(undef, H1)
+        hiv = Vector{Float64}(undef, H1)
+        for h in 1:H1
             if b.is_empty[h, vi]
                 lov[h] = NaN; hiv[h] = NaN
             else
@@ -475,9 +475,9 @@ function plot_result(b::LPIVARBand{T}; var=nothing, vars=nothing,
         end
         fin_lo_vec[vi] = lov
         fin_hi_vec[vi] = hiv
-        pt = @view(b.point[1:H, vi])
-        wlo = @view(b.wald_lower[1:H, vi])
-        whi = @view(b.wald_upper[1:H, vi])
+        pt = @view(b.point[1:H1, vi])
+        wlo = @view(b.wald_lower[1:H1, vi])
+        whi = @view(b.wald_upper[1:H1, vi])
         ext[ri, 1] = show_wald ? _finite_minmax(pt, lov, hiv, wlo, whi) :
                                  _finite_minmax(pt, lov, hiv)
     end
@@ -498,7 +498,7 @@ function plot_result(b::LPIVARBand{T}; var=nothing, vars=nothing,
         lov = fin_lo_vec[vi]
         hiv = fin_hi_vec[vi]
         rows = Vector{Pair{String,String}}[]
-        for h in 1:H
+        for h in 1:H1
             row = Pair{String,String}[
                 "x" => _json(xs[h]),
                 "pt" => _json(b.point[h, vi]),

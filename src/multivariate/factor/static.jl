@@ -414,6 +414,7 @@ function select_factors(X::AbstractMatrix{T}, max_factors::Int;
     end
     isempty(kwargs) || throw(ArgumentError(
         "select_factors(method=:bai_ng) does not accept extra keyword arguments: $(collect(keys(kwargs)))"))
+    _validate_data(X, "X")
     T_obs, N = size(X)
     eff_rank = min(standardize ? T_obs - 1 : T_obs, N)
     max_allowed = eff_rank - 1
@@ -425,6 +426,8 @@ function select_factors(X::AbstractMatrix{T}, max_factors::Int;
     X_ref = standardize ? _standardize(X) : X
     V_0 = sum(abs2, X_ref) / NT
     V_floor = max(T(1e-24) * V_0, floatmin(T))
+    # Bai & Ng (2002) null-factor (r = 0) criterion: penalty vanishes at r = 0
+    IC0 = log(max(V_0, V_floor))
 
     for r in 1:max_factors
         resid = residuals(estimate_factors(X, r; standardize))
@@ -437,7 +440,11 @@ function select_factors(X::AbstractMatrix{T}, max_factors::Int;
         IC3[r] = logV + r * log(minNT) / minNT
     end
 
-    (IC1=IC1, IC2=IC2, IC3=IC3, r_IC1=argmin(IC1), r_IC2=argmin(IC2), r_IC3=argmin(IC3))
+    i1, i2, i3 = argmin(IC1), argmin(IC2), argmin(IC3)
+    r_IC1 = IC0 <= IC1[i1] ? 0 : i1
+    r_IC2 = IC0 <= IC2[i2] ? 0 : i2
+    r_IC3 = IC0 <= IC3[i3] ? 0 : i3
+    (IC1=IC1, IC2=IC2, IC3=IC3, IC0=IC0, r_IC1=r_IC1, r_IC2=r_IC2, r_IC3=r_IC3)
 end
 
 @float_fallback select_factors X

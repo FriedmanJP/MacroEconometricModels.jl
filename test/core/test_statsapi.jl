@@ -212,7 +212,7 @@ end
         full_models = (
             m_reg, m_rob, m_log, m_prb, m_ml, m_poi, m_nb, m_tob, m_qr,
             m_xt, m_xtl, m_xtp, m_sur, m_var, m_bvar, m_fav, m_ardl, m_nardl,
-            m_garch, m_coint, m_th, m_rdd,
+            m_garch, m_coint, m_th,
         )
         for m in full_models
             b = coef(m)
@@ -270,6 +270,130 @@ end
         @test point_estimate(m_rdd) == coef(m_rdd)
         @test has_uncertainty(m_rdd)
         @test uncertainty_bounds(m_rdd) !== nothing
+        # ADR-02: RDDResult has no cross-estimator covariance -> vcov throws ArgumentError
+        @test_throws ArgumentError vcov(m_rdd)
+        @test length(stderror(m_rdd)) == length(coef(m_rdd)) == 2
+        @test size(confint(m_rdd)) == (2, 2)
+    end
+
+    # =========================================================================
+    # 5. ADR-02 StatsAPI Honesty (Wave 5B B9/J1)
+    # =========================================================================
+    @testset "ADR-02 StatsAPI honesty: true vcov, DSGE nobs, ARIMA coefnames, removals" begin
+        rng = Xoshiro(111201)
+
+        # Nonlinear TS true joint vcov (non-zero off-diagonals, symmetric, matches coef length)
+        y_nl = zeros(120)
+        for t in 2:120
+            y_nl[t] = (y_nl[t - 1] <= 0.0 ? 0.55 : -0.35) * y_nl[t - 1] + 0.5 * randn(rng)
+        end
+        m_th = estimate_setar(y_nl, 1; d=1, n_boot=10, seed=11)
+        V_th = vcov(m_th)
+        @test size(V_th) == (length(coef(m_th)), length(coef(m_th)))
+        @test issymmetric(V_th)
+        @test maximum(abs, V_th .- Diagonal(diag(V_th))) > 1e-8
+
+        m_st = _MEM._suppress_warnings() do
+            estimate_star(y_nl, 1; type=:lstr1, n_gamma=5, n_c=5, max_iter=50)
+        end
+        V_st = vcov(m_st)
+        @test size(V_st) == (length(coef(m_st)), length(coef(m_st)))
+        @test issymmetric(V_st)
+        @test maximum(abs, V_st .- Diagonal(diag(V_st))) > 1e-8
+
+        # Genuine 2-regime MS-AR(1) DGP -> positive-definite joint vcov with non-zero off-diagonals
+        y_ms = zeros(180)
+        s_ms = 1
+        for t in 2:180
+            s_ms = rand(rng) < (s_ms == 1 ? 0.90 : 0.12) ? 1 : 2
+            y_ms[t] = (s_ms == 1 ? -1.4 : 1.4) + 0.35 * y_ms[t - 1] + 0.35 * randn(rng)
+        end
+        m_ms = estimate_ms_ar(y_ms, 1; k_regimes=2)
+        V_ms = vcov(m_ms)
+        @test size(V_ms) == (length(coef(m_ms)), length(coef(m_ms)))
+        @test issymmetric(V_ms)
+        @test all(isfinite, V_ms)
+        @test minimum(eigvals(Symmetric(V_ms))) > 0
+        @test diag(V_ms) ≈ stderror(m_ms) .^ 2 atol=1e-10
+        @test maximum(abs, V_ms .- Diagonal(diag(V_ms))) > 1e-8
+        # Unidentified 1-regime white noise never yields negative variances (honest NaN at saddle)
+        m_ms_wn = estimate_ms_ar(randn(rng, 100), 1; k_regimes=2)
+        V_ms_wn = vcov(m_ms_wn)
+        @test all(v -> isnan(v) || v >= 0.0, diag(V_ms_wn))
+
+        # TVPVARPosterior: exact joint posterior covariance across draws
+        Y_tvp = randn(rng, 45, 2)
+        tvp = estimate_tvpvar(Y_tvp, 1; tvp=true, sv=false, n_draws=12, burnin=6,
+                              n_train=10, seed=12)
+        V_tvp = vcov(tvp)
+        M_draws = reshape(tvp.B_draws, size(tvp.B_draws, 1), :)
+        V_ref = cov(M_draws; dims=1)
+        @test size(V_tvp) == (length(coef(tvp)), length(coef(tvp)))
+        @test issymmetric(V_tvp)
+        @test V_tvp ≈ 0.5 .* (V_ref .+ V_ref') atol=1e-12
+        @test diag(V_tvp) ≈ stderror(tvp) .^ 2 atol=1e-12
+        @test maximum(abs, V_tvp .- Diagonal(diag(V_tvp))) > 1e-8
+
+        # EventStudyLP & LPDiDResult throw ArgumentError on vcov()
+        n_u, n_t = 12, 10
+        df_did = DataFrame(id=Int[], t=Int[], y=Float64[], treat_time=Float64[], treat=Float64[])
+        for u in 1:n_u
+            tt = u <= 4 ? 5.0 : (u <= 8 ? 7.0 : 0.0)
+            a_u = randn(rng)
+            for t in 1:n_t
+                tr = (tt > 0 && t >= tt) ? 1.0 : 0.0
+                push!(df_did, (u, t, a_u + 0.1 * t + 1.2 * tr + 0.3 * randn(rng), tt, tr))
+            end
+        end
+        pd_did = xtset(df_did, :id, :t)
+        es_lp = estimate_did_event_study(pd_did, :y, :treat_time; horizon=2, leads=1, lags=1)
+        @test_throws ArgumentError vcov(es_lp)
+        @test length(stderror(es_lp)) == length(coef(es_lp))
+        lp_did = estimate_did_lp(pd_did, :y, :treat; horizon=2, leads=1, y_lags=1)
+        @test_throws ArgumentError vcov(lp_did)
+        @test length(stderror(lp_did)) == length(coef(lp_did))
+
+        # DSGEEstimation nobs() returns stored T_obs, not length(theta)
+        spec_ar = @model StatsApiAR1 begin
+            @parameters ρ = 0.8 σ = 0.05
+            @variables y
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t - 1] + σ * ε[t]
+            end
+            @steady_state begin
+                y = 0.0
+            end
+        end
+        sol_ar = solve(spec_ar)
+        est_dsge = DSGEEstimation{Float64}(
+            [0.8], [0.002;;], [:ρ], :irf_matching, 0.0, 1.0, sol_ar, true, sol_ar.spec, 156)
+        @test nobs(est_dsge) == 156
+        @test nobs(est_dsge) != length(coef(est_dsge))
+
+        # ARIMA family coefnames gate "const" by _has_intercept(m)
+        y_ar = randn(rng, 120)
+        for m_ni in (
+            estimate_ar(y_ar, 2; include_intercept=false),
+            estimate_ma(y_ar, 1; include_intercept=false),
+            estimate_arma(y_ar, 1, 1; include_intercept=false),
+            estimate_arima(cumsum(y_ar), 1, 1, 1; include_intercept=false),
+        )
+            @test length(coefnames(m_ni)) == length(coef(m_ni))
+            @test !("const" in coefnames(m_ni))
+        end
+        m_sar_ni = estimate_sarima(y_ar, 1, 0, 0, 1, 0, 0, 4; include_intercept=false)
+        @test length(coefnames(m_sar_ni)) == length(coef(m_sar_ni))
+        @test !("const" in coefnames(m_sar_ni))
+
+        # Removed mis-dispatches: weights(::MIDASModel) & coef/coefnames(::GeneralizedDynamicFactorModel)
+        gdfm = estimate_gdfm(randn(rng, 60, 8), 2)
+        @test_throws MethodError coef(gdfm)
+        @test_throws MethodError coefnames(gdfm)
+        y_lf = randn(rng, 40)
+        x_hf = randn(rng, 120)
+        m_mid = estimate_midas(y_lf, x_hf; m=3, K=6, weights=:expalmon)
+        @test_throws MethodError weights(m_mid)
     end
 
     # =========================================================================

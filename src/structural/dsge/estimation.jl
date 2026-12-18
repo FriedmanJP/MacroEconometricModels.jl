@@ -228,7 +228,7 @@ function _estimate_irf_matching(spec::_CompiledSpec{T}, data::Matrix{T},
                     "to a common set of shocks/variables."))
             end
         catch e
-            e isa DimensionMismatch && rethrow(e)
+            (_benign_solve_error(e) || e isa DomainError || e isa SpecificationError) || rethrow(e)
             # Unsolvable at θ₀ — leave the in-loop penalty path to handle it.
         end
     end
@@ -257,7 +257,7 @@ function _estimate_irf_matching(spec::_CompiledSpec{T}, data::Matrix{T},
             end
             model_vec .- target_vec
         catch e
-            e isa DimensionMismatch && rethrow(e)
+            (_benign_solve_error(e) || e isa DomainError || e isa SpecificationError) || rethrow(e)
             fill(T(1e6), n_moments)
         end
     end
@@ -364,7 +364,7 @@ function _estimate_irf_matching(spec::_CompiledSpec{T}, data::Matrix{T},
     DSGEEstimation{T}(
         theta_hat, vcov_hat, param_names,
         :irf_matching, J_stat, J_pvalue,
-        final_sol, converged, final_spec
+        final_sol, converged, final_spec, size(data, 1)
     )
 end
 
@@ -514,9 +514,7 @@ function _estimate_euler_gmm(spec::_CompiledSpec{T}, data::Matrix{T},
                 y_t = @view data_cols[:, t]
                 y_lag = @view data_cols[:, t - 1]
                 y_lead = @view data_cols[:, t + 1]
-                for i in 1:n_eq
-                    resids[i] = spec.residual_fns[i](y_t, y_lag, y_lead, eps_zero, new_pv)
-                end
+                _eval_spec_residuals!(resids, spec, y_t, y_lag, y_lead, eps_zero, new_pv)
                 for i in 1:n_eq
                     ri = resids[i]
                     off = (i - 1) * n_inst
@@ -543,7 +541,7 @@ function _estimate_euler_gmm(spec::_CompiledSpec{T}, data::Matrix{T},
     DSGEEstimation{T}(
         gmm_result.theta, gmm_result.vcov, param_names,
         :euler_gmm, gmm_result.J_stat, gmm_result.J_pvalue,
-        final_sol, gmm_result.converged, final_spec
+        final_sol, gmm_result.converged, final_spec, size(data, 1)
     )
 end
 
@@ -610,7 +608,8 @@ function _estimate_dsge_smm(spec::_CompiledSpec{T}, data::Matrix{T},
             end
             sim_full = simulate(sol, T_periods + dsge_burn; rng=rng)
             sim_full[(dsge_burn+1):end, :]
-        catch
+        catch e
+            (_benign_solve_error(e) || e isa DomainError || e isa SpecificationError) || rethrow(e)
             _get_smm_penalty(T_periods)
         end
     end
@@ -632,7 +631,7 @@ function _estimate_dsge_smm(spec::_CompiledSpec{T}, data::Matrix{T},
     DSGEEstimation{T}(
         smm_result.theta, smm_result.vcov, param_names,
         :smm, smm_result.J_stat, smm_result.J_pvalue,
-        final_sol, smm_result.converged, final_spec
+        final_sol, smm_result.converged, final_spec, size(data, 1)
     )
 end
 
@@ -794,8 +793,7 @@ function _estimate_dsge_analytical_gmm(
             g = reshape(m_data .- m_model, 1, n_moments)
             return g
         catch e
-            e isa DimensionMismatch && rethrow(e)
-            e isa BoundsError && rethrow(e)
+            (_benign_solve_error(e) || e isa DomainError || e isa SpecificationError) || rethrow(e)
             return fill(T(1e6), 1, n_moments)
         end
     end
@@ -845,6 +843,6 @@ function _estimate_dsge_analytical_gmm(
     DSGEEstimation{T}(
         gmm_result.theta, vcov_cmd, param_names,
         :analytical_gmm, gmm_result.J_stat, gmm_result.J_pvalue,
-        final_sol, gmm_result.converged, final_spec
+        final_sol, gmm_result.converged, final_spec, size(data_obs, 1)
     )
 end

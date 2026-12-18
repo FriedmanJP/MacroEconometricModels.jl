@@ -365,6 +365,15 @@ const _MEM_TF = MacroEconometricModels
 
             pd_pv = apply_filter(pd, [:hp, nothing]; component=:cycle)
             @test nvars(pd_pv) == 2 && nobs(pd_pv) == 300
+
+            # Wave 5B J5: apply_filter preserves unbalanced flag on equal-count disjoint periods
+            df_disj = DataFrame(id=vcat(fill(1, 20), fill(2, 20)),
+                                t=vcat(collect(1:20), collect(101:120)),
+                                x=cumsum(randn(rng, 40)))
+            pd_disj = xtset(df_disj, :id, :t)
+            @test !isbalanced(pd_disj)
+            pd_disj_hp = apply_filter(pd_disj, :hp; component=:cycle)
+            @test !isbalanced(pd_disj_hp)
         end
 
         @testset "_filter_valid_range dispatches" begin

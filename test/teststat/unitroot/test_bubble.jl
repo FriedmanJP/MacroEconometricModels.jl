@@ -235,6 +235,23 @@ end
         g2 = test_gsadf(y_rw; n_sim=99, seed=777)  # identical key ⇒ cache hit
         @test g1.critical_values[5] == g2.critical_values[5]
         @test lock(length, MacroEconometricModels._BUBBLE_CV_CACHE) == n_after_first
+
+        # W4 (C8): Discrete order-statistic CVs align cleanly with (count+1)/(n_sim+1) p-values
+        # with zero boundary ties whenever α * (n_sim + 1) > 1 (all 3 levels at n_sim = 999)
+        M = MacroEconometricModels
+        for (ns, levels) in ((99, ((10, 0.10), (5, 0.05))),
+                             (999, ((10, 0.10), (5, 0.05), (1, 0.01))))
+            r_b = test_sadf(y_rw; n_sim=ns, seed=777)
+            sup_s, _, _ = M._bubble_null_arrays(:sadf, length(y_rw), r_b.r2_index[1], 0,
+                                                ns, 777, :asymptotic, Float64.(y_rw))
+            for (lvl, alpha) in levels
+                cv_lvl = r_b.critical_values[lvl]
+                p_above = (count(>=(cv_lvl + 1e-12), sup_s) + 1) / (ns + 1)
+                p_at = (count(>=(cv_lvl), sup_s) + 1) / (ns + 1)
+                @test p_above < alpha
+                @test p_at >= alpha - 1e-12
+            end
+        end
     end
 
     @testset "Concurrent thread-safe cache access (#1048)" begin

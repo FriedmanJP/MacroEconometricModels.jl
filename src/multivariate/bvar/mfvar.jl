@@ -518,6 +518,8 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
     freq_ratio >= 1 || throw(ArgumentError("freq_ratio must be ≥ 1, got $freq_ratio"))
 
     dm = Matrix{T}(data)
+    any(isinf, dm) && throw(ArgumentError(
+        "estimate_mfvar: data contains Inf or -Inf values — remove or replace non-finite entries before estimation."))
     T_hf, n = size(dm)
     n >= 1 || throw(ArgumentError("data must have at least one column"))
     all(1 .<= low_freq .<= n) || throw(ArgumentError(
@@ -575,6 +577,16 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
     end
 
     k = 1 + n * p
+    if prior === :diffuse
+        nu_diff = (T_hf - p) - k
+        nu_diff >= n || throw(ArgumentError(
+            "Insufficient observations for diffuse MF-VAR: need T_hf - p - (1 + n*p) >= n " *
+            "(got T_hf=$T_hf, p=$p, n=$n). Increase sample length or use prior=:minnesota."))
+        if nu_diff < n + 2
+            @warn "estimate_mfvar(; prior=:diffuse): posterior Inverse-Wishart degrees of freedom ν_post=$nu_diff < n + 2 = $(n + 2); " *
+                  "posterior mean E[Σ | Y] does not exist. Increase sample length or use prior=:minnesota."
+        end
+    end
     B_out = Array{T,3}(undef, n_draws, k, n)
     S_out = Array{T,3}(undef, n_draws, n, n)
     Z_out = Array{T,3}(undef, n_draws, T_hf, n)
@@ -605,9 +617,16 @@ function estimate_mfvar(data::AbstractMatrix{T}, p::Int;
 
     result = MFVARPosterior{T}(B_out, S_out, Z_out, dm, p, n, T_hf,
                               copy(low_freq), freq_ratio, aggs, vn)
-    return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin,
-                                  "prior" => String(prior), "freq_ratio" => freq_ratio)))
+    mf_settings = Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin,
+                                   "prior" => String(prior), "freq_ratio" => freq_ratio)
+    if hyper !== nothing
+        mf_settings["hyper_tau"] = Float64(hyper.tau)
+        mf_settings["hyper_decay"] = Float64(hyper.decay)
+        mf_settings["hyper_lambda"] = Float64(hyper.lambda)
+        mf_settings["hyper_mu"] = Float64(hyper.mu)
+        mf_settings["hyper_omega"] = Float64(hyper.omega)
+    end
+    return _with_manifest(result, capture_manifest(; seed=seed, settings=mf_settings))
 end
 
 estimate_mfvar(data::AbstractMatrix, p::Int; kwargs...) =
@@ -655,10 +674,11 @@ function _mf_as_bvar(post::MFVARPosterior{T}) where {T<:AbstractFloat}
 end
 
 """
-    irf(post::MFVARPosterior, horizon; kwargs...)
+    irf(post::MFVARPosterior, horizon; n_draws=nothing, kwargs...)
 
 Impulse responses at the **high** frequency, computed from the parameter draws exactly as
-for a conjugate BVAR (see `irf(::BVARPosterior, ...)`).
+for a conjugate BVAR (see `irf(::BVARPosterior, ...)`). Pass `n_draws` to cap the number of
+leading posterior draws processed (`1:min(n_draws, size(post.B_draws, 1))`).
 """
 irf(post::MFVARPosterior, horizon::Int; kwargs...) = irf(_mf_as_bvar(post), horizon; kwargs...)
 

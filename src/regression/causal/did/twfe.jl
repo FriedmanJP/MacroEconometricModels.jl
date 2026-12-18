@@ -37,21 +37,59 @@ unit, or a sentinel value (0, -1, or NaN/Inf) for never-treated units.
 Returns a Dict mapping group_id -> treatment_time (0 for never-treated).
 """
 function _extract_treatment_timing(pd::PanelData{T}, treat_col::Int) where {T<:AbstractFloat}
+    gmap = _group_index_map(pd.group_id)
     timing = Dict{Int, Int}()
-    for g in 1:pd.n_groups
-        mask = pd.group_id .== g
-        vals = pd.data[mask, treat_col]
-        # Use the first non-NaN value as treatment time
+    @inbounds for g in 1:pd.n_groups
+        idx = get(gmap, g, nothing)
         treat_time = 0
-        for v in vals
-            if !isnan(v) && !isinf(v) && v > 0
-                treat_time = round(Int, v)
-                break
+        if idx !== nothing
+            for i in idx
+                v = pd.data[i, treat_col]
+                if isfinite(v) && v > zero(T)
+                    treat_time = round(Int, v)
+                    break
+                end
             end
         end
         timing[g] = treat_time
     end
     timing
+end
+
+"""
+    _extract_did_timing(pd::PanelData{T}, treat_col::Int) -> Dict{Int, Int}
+
+Extract treatment timing per panel group in a single O(n) pass, honoring `pd.cohort_id`
+when present and mapping `0`, `-1`, `NaN`, or `Inf` in `treat_col` cleanly to never-treated (`0`).
+"""
+function _extract_did_timing(pd::PanelData{T}, treat_col::Int) where {T<:AbstractFloat}
+    timing = _extract_treatment_timing(pd, treat_col)
+    if pd.cohort_id !== nothing
+        gmap = _group_index_map(pd.group_id)
+        @inbounds for g in 1:pd.n_groups
+            idx = get(gmap, g, nothing)
+            idx !== nothing && !isempty(idx) && (timing[g] = pd.cohort_id[idx[1]])
+        end
+    end
+    timing
+end
+
+"""
+    _panel_time_step(sorted_times::AbstractVector{Int}) -> Int
+
+Infer the regular calendar grid step `dt` from a sorted vector of unique `time_id` values
+via `gcd` of consecutive positive differences (`1` for annual/unit-step panels, `2` for
+biennial panels `[2000, 2002, ...]`, `5` for 5-year panels), preserving interior gap
+detection whenever a unit skips a period (e.g. `[1, 2, 3, 5, 6]` has `gcd = 1`).
+"""
+function _panel_time_step(sorted_times::AbstractVector{Int})
+    length(sorted_times) < 2 && return 1
+    dt = 0
+    @inbounds for j in 2:length(sorted_times)
+        d = sorted_times[j] - sorted_times[j - 1]
+        d > 0 && (dt = dt == 0 ? d : gcd(dt, d))
+    end
+    dt > 0 ? dt : 1
 end
 
 """
@@ -113,21 +151,24 @@ function _estimate_twfe(pd::PanelData{T}, outcome_col::Int, treat_col::Int;
                         collinearity::Symbol=:omit) where {T<:AbstractFloat}
     _validate_conf_level(conf_level)
     N_obs = pd.T_obs
-    timing = _extract_treatment_timing(pd, treat_col)
+    timing = _extract_did_timing(pd, treat_col)
 
-    # Override timing with cohort_id if present
-    if pd.cohort_id !== nothing
-        for g in 1:pd.n_groups
-            mask = pd.group_id .== g
-            timing[g] = pd.cohort_id[findfirst(mask)]
-        end
-    end
-
-    # Identify treated/control groups
+    # Identify treated/control groups and require at least one treated cohort (H3)
+    cohorts = _cohort_set(timing)
+    _require_cohorts(cohorts, "TWFE")
     treated_groups = [g for (g, t) in timing if t != 0]
     control_groups = [g for (g, t) in timing if t == 0]
     n_treated = length(treated_groups)
     n_control = length(control_groups)
+
+    if control_group == :not_yet_treated
+        @warn "TWFE event-study regression uses all panel units as implicit controls; " *
+              "control_group=:not_yet_treated does not restrict the comparison group. " *
+              "Use :callaway_santanna, :sun_abraham, or :did_multiplegt to restrict controls."
+    elseif control_group == :never_treated && n_control == 0
+        @warn "TWFE event-study regression found no never-treated units (control_group=:never_treated); " *
+              "identifying event-time effects from staggered timing comparisons across treated cohorts."
+    end
 
     # Event-time grid: [-leads, ..., -1, 0, 1, ..., horizon]
     # Reference period = -1 (omitted)
@@ -279,31 +320,51 @@ end
 function _double_demean_impl(y::Vector{T}, group_id::Vector{Int},
                              time_id::Vector{Int}; max_iter::Int=100,
                              tol::Real=1e-10) where {T<:AbstractFloat}
+    n = length(y)
     y_dm = copy(y)
-    groups = unique(group_id)
-    times = unique(time_id)
+    y_prev = similar(y_dm)
+    g_buckets = collect(values(_group_index_map(group_id)))
+    t_buckets = collect(values(_group_index_map(time_id)))
 
     converged = false
     iters = 0
     delta = T(Inf)
-    for iter in 1:max_iter
+    @inbounds for iter in 1:max_iter
         iters = iter
-        y_prev = copy(y_dm)
+        copyto!(y_prev, y_dm)
 
-        # Demean by unit
-        for g in groups
-            mask = group_id .== g
-            y_dm[mask] .-= mean(y_dm[mask])
+        # Demean by unit (O(n) pre-indexed buckets)
+        for idx in g_buckets
+            m = length(idx)
+            s = zero(T)
+            for i in idx
+                s += y_dm[i]
+            end
+            mu = s / T(m)
+            for i in idx
+                y_dm[i] -= mu
+            end
         end
 
-        # Demean by time
-        for t in times
-            mask = time_id .== t
-            y_dm[mask] .-= mean(y_dm[mask])
+        # Demean by time (O(n) pre-indexed buckets)
+        for idx in t_buckets
+            m = length(idx)
+            s = zero(T)
+            for i in idx
+                s += y_dm[i]
+            end
+            mu = s / T(m)
+            for i in idx
+                y_dm[i] -= mu
+            end
         end
 
         # Check convergence
-        delta = maximum(abs.(y_dm .- y_prev))
+        delta = zero(T)
+        for i in 1:n
+            d = abs(y_dm[i] - y_prev[i])
+            d > delta && (delta = d)
+        end
         if delta < tol
             converged = true
             break

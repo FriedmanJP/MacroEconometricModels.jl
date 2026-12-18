@@ -83,6 +83,7 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
         panel_idx[g][t] = i
     end
     all_times = sort(unique(pd.time_id))
+    dt = _panel_time_step(all_times)
 
     # Build treatment info using the LP-DiD infrastructure (honoring pd.cohort_id when set)
     treat_binary, switching, first_treat_time = _lpdid_build_treatment(
@@ -127,9 +128,9 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
             haskey(switching, g) || continue
 
             for t in all_times
-                # Need Y at t+h and Y at t-1
-                haskey(panel_idx[g], t + h) || continue
-                haskey(panel_idx[g], t - 1) || continue
+                # Need Y at t+h*dt and Y at t-dt
+                haskey(panel_idx[g], t + h * dt) || continue
+                haskey(panel_idx[g], t - dt) || continue
 
                 # Get switching indicator
                 Δ = get(switching[g], t, T(NaN))
@@ -140,17 +141,17 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
                     continue
                 end
                 # Clean-control check: a control unit (ΔD=0) must remain untreated
-                # at t AND throughout t+1..t+h (for h >= 0) or t+h..t (for h < 0).
+                # at t AND throughout t+dt..t+h*dt (for h >= 0) or t+h*dt..t (for h < 0).
                 if Δ == 0
                     tb_g = get(treat_binary, g, Dict{Int,T}())
                     clean_ctrl = true
                     if h >= 0
-                        d_end = get(tb_g, t + h, T(NaN))
+                        d_end = get(tb_g, t + h * dt, T(NaN))
                         if isnan(d_end) || d_end != zero(T)
                             clean_ctrl = false
                         else
                             for s in 0:h
-                                d_s = get(tb_g, t + s, T(NaN))
+                                d_s = get(tb_g, t + s * dt, T(NaN))
                                 if !isnan(d_s) && d_s != zero(T)
                                     clean_ctrl = false
                                     break
@@ -163,7 +164,7 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
                             clean_ctrl = false
                         else
                             for s in h:0
-                                d_s = get(tb_g, t + s, T(NaN))
+                                d_s = get(tb_g, t + s * dt, T(NaN))
                                 if !isnan(d_s) && d_s != zero(T)
                                     clean_ctrl = false
                                     break
@@ -174,8 +175,8 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
                     clean_ctrl || continue
                 end
 
-                row_h = panel_idx[g][t + h]
-                row_base = panel_idx[g][t - 1]
+                row_h = panel_idx[g][t + h * dt]
+                row_base = panel_idx[g][t - dt]
 
                 y_fwd = pd.data[row_h, outcome_col]
                 y_base = pd.data[row_base, outcome_col]
@@ -183,12 +184,12 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
 
                 dy = y_fwd - y_base
 
-                # Control lags: Y_{i,t-l} (post-treatment horizons only)
+                # Control lags: Y_{i,t-l*dt} (post-treatment horizons only)
                 x_row = T[]
                 valid_lags = true
                 for l in 1:eff_lags
-                    if haskey(panel_idx[g], t - l)
-                        val = pd.data[panel_idx[g][t - l], outcome_col]
+                    if haskey(panel_idx[g], t - l * dt)
+                        val = pd.data[panel_idx[g][t - l * dt], outcome_col]
                         isnan(val) && (valid_lags = false; break)
                         push!(x_row, val)
                     else
@@ -219,18 +220,19 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
         end
 
         N_h = length(y_h)
-        if N_h < 3
+        K_ctrl = isempty(X_h_rows) || isempty(X_h_rows[1]) ? 0 : length(X_h_rows[1])
+        n_t_abs = N_h > 0 ? length(unique(time_ids_h)) : 0
+        if N_h < 3 || N_h <= 1 + K_ctrl + n_t_abs
             coefficients[hi] = T(NaN)
             se_vec[hi] = T(NaN)
-            B_all[hi] = zeros(T, 1, 1)
+            B_all[hi] = zeros(T, 1 + K_ctrl, 1)
             resid_all[hi] = zeros(T, 0, 1)
-            vcov_all[hi] = zeros(T, 1, 1)
+            vcov_all[hi] = zeros(T, 1 + K_ctrl, 1 + K_ctrl)
             T_eff_all[hi] = N_h
             continue
         end
 
         # Assemble X: [ΔD, controls]
-        K_ctrl = isempty(X_h_rows) || isempty(X_h_rows[1]) ? 0 : length(X_h_rows[1])
         X_full = Matrix{T}(undef, N_h, 1 + K_ctrl)
         for i in 1:N_h
             X_full[i, 1] = D_h[i]
@@ -267,7 +269,6 @@ function estimate_did_event_study(pd::PanelData{T}, outcome::Union{String,Symbol
         resid = y_dm - X_dm * beta
 
         # Clustered SEs with absorbed time-FE degrees-of-freedom adjustment
-        n_t_abs = length(unique(time_ids_h))
         V = _did_vcov(X_dm, resid, unit_ids_h, time_ids_h, cluster; n_absorbed_time=n_t_abs)
 
         coefficients[hi] = beta[1]

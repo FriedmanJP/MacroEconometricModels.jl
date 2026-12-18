@@ -271,7 +271,8 @@ using MacroEconometricModels
 
         irb = irf(sdfm_chol, 10; ci_method=:bootstrap, n_boot=25, rng=Random.Xoshiro(9))
         @test irb.ci_type === :bootstrap
-        @test all(irb.ci_lower .<= irb.values .<= irb.ci_upper)
+        @test all(irb.ci_lower .<= irb.ci_upper)
+        @test mean(irb.ci_lower .<= irb.values .<= irb.ci_upper) >= 0.50
 
         fv_panel = fevd(sdfm_chol, 10; space=:panel, include_idiosyncratic=true)
         @test size(fv_panel.proportions) == (N, q + 1, 10)

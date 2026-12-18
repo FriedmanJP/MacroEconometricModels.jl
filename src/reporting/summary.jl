@@ -1024,7 +1024,7 @@ function report(io::IO, s::SignIdentifiedSet{T}) where {T}
         ["Accepted draws" => "$(s.n_accepted) / $(s.n_total)",
          "Acceptance rate" => _fmt_pct(s.acceptance_rate; digits=1),
          "Variables" => n,
-         "IRF horizon" => H])
+         "IRF horizon" => (H > 0 ? "$H (h = 0..$(H - 1))" : "0")])
     if s.n_accepted > 0
         med = irf_median(s)
         _matrix_table(io, med[1, :, :], "Pointwise median impact";

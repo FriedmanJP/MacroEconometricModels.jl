@@ -85,8 +85,8 @@ All pillars share one canonical keyword vocabulary (extending `#1012` / `INFRA-0
 
 ### Pillar 1 — `core`
 - Logging uses the symmetric triad `get_log_level()` / `set_log_level(level)` / `with_log_level(f, level)` backed by `ScopedValue` (never mutating `Logging.global_logger()`).
-- Matrix utilities (`robust_inv`, `safe_cholesky`, `safe_cholesky_jitter`) accept `::Real` tolerance keywords (never `::T`), unify jitter onto `rel_jitter::Real`, and support `AbstractMatrix{<:Integer}` and `ForwardDiff.Dual`.
-- `AbstractStateSpaceModel` and `ReproFieldDiff` are exported; VAR matrix helpers (`construct_var_matrices`, `extract_ar_coefficients`, `companion_matrix`) live in `src/multivariate/var/`, not `src/core/utils.jl`.
+- Internal matrix utilities (`MacroEconometricModels.robust_inv`, `safe_cholesky`, `safe_cholesky_jitter`) are unexported module internals that accept `::Real` tolerance keywords (never `::T`), unify jitter onto `rel_jitter::Real`, and support `AbstractMatrix{<:Integer}` and `ForwardDiff.Dual`.
+- `AbstractStateSpaceModel` and `ReproFieldDiff` are exported; `companion_matrix` stays exported while internal VAR matrix plumbing helpers (`construct_var_matrices`, `extract_ar_coefficients`) remain unexported internals in `src/multivariate/var/`, not `src/core/utils.jl`.
 
 ### Pillar 2 — `math`
 - Long-run variance/covariance consolidates onto `lrvar` and `lrcov` with `bandwidth::Union{Symbol,Real}=:andrews` (`0` means lag zero, never automatic selection), retiring triplicate `long_run_variance`/`long_run_covariance` wrappers.
@@ -152,15 +152,17 @@ All pillars share one canonical keyword vocabulary (extending `#1012` / `INFRA-0
 
 ## 3. Automated Enforcement (`test/harness/api_lint.jl`) & Wave Ratchet
 
-`test/harness/api_lint.jl` enforces 8 deterministic method-table, reflection, and boundary gates in CI:
+`test/harness/api_lint.jl` enforces 10 deterministic method-table, reflection, export-hygiene, and boundary gates in CI:
 
-1. **Gate 1 — Strict `INFRA-05` Banned Kwargs**: Zero legacy kwargs (`maxiter`, `ci_type`, `quantile_levels`, `vcov_type`, `n_samples`, `nreps`, `reps`, `thresh`, `quiet`, `n_burn`, `T_burn`, `ci_level`, `se`) and zero `level=` outside `StatsAPI.confint`/`coeftable` (with `plot_result` ratcheted for `API-06`).
+1. **Gate 1 — Strict `INFRA-05` Banned Kwargs**: Zero legacy kwargs (`maxiter`, `ci_type`, `quantile_levels`, `vcov_type`, `n_samples`, `nreps`, `reps`, `thresh`, `quiet`, `n_burn`, `T_burn`, `ci_level`, `se`) and zero `level=` outside `StatsAPI.confint`/`coeftable`.
 2. **Gate 2 — Verb-First Export Naming**: Zero new `*_test`, `*_filter` (except `apply_filter`), bare filters, `estimate_xt*`, or bespoke Pillar-5 IRF/FEVD/forecast wrappers.
 3. **Gate 3 — Extended API-Track Banned Kwargs**: Zero new `nperiods`, `adflag`, `sig_p`, `m_freq`, `shock_idx`, `shock_index`, `magnitude`, `dampen`, `relax`, `T_periods`, `T_path`, `n_smc`, `mc_reps`.
 4. **Gate 4 — Abstract Type Integrity (U5)**: Every `Abstract*` type exported; every exported abstract type named `Abstract*` (save documented domain/exception bases).
 5. **Gate 5 — `report(x)` ↔ `report(io, x)` Symmetry (Strict)**: Zero keyword asymmetries between 1-arg and 2-arg `report` methods.
-6. **Gate 6 — Matrix Utility `::Real` Tolerance Probe**: Verifies `Float32` matrices accept `Float64` tolerance keywords (`robust_inv`, `safe_cholesky`, `safe_cholesky_jitter`).
+6. **Gate 6 — Matrix Utility `::Real` Tolerance Probe**: Verifies `Float32` matrices accept `Float64` tolerance keywords on internal matrix kernels (`MacroEconometricModels.robust_inv`, `safe_cholesky`, `safe_cholesky_jitter`).
 7. **Gate 7 — Plotting Module Boundary (U5)**: Zero model/solution struct constructors inside `src/plotting/`.
 8. **Gate 8 — Constitution & Trademark Hygiene**: Verifies `docs/apirule.md` presence, U1–U5 and 11-pillar coverage, and zero proprietary software trademarks.
+9. **Gate 9 — Zero Duplicate Exports**: Verifies `src/exports.jl` contains zero duplicate export identifiers.
+10. **Gate 10 — Export-Surface Hygiene (ADR-01)**: Verifies internal symbolic AST constructors (`sym_*`, `parse_symexpr`, `to_expr`), bytecode kernels (`TapeOp`, `TapeKernel`, `PackedKernel`), concrete compiler passes (`*Pass`, `default_passes`, `kernel_jacobians`, `kernel_hessian`, `lower_sticky_truncation`, `ssj_arg_order`), and low-level numerical/estimator plumbing helpers (`robust_inv`, `safe_cholesky`, `safe_cholesky_jitter`, `numerical_gradient`, `construct_var_matrices`, `extract_ar_coefficients`, `gen_dummy_obs`, `gmm_sandwich_vcov`, `linear_gmm_solve`, `lms_project_B`, `ssvarma_filter_shocks`) remain unexported module internals rather than polluting `names(MacroEconometricModels)`.
 
 Pending pre-overhaul violations are tracked in bidirectional wave-bucketed ratchet sets (`_API02_PENDING_*` through `_API06_PENDING_*`): any new violation fails immediately, and every wave `API-02` through `API-06` empties its bucket until zero allowlist entries remain in `v2.0.0`.

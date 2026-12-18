@@ -305,6 +305,10 @@ function simulate(sol::ProjectionSolution{T}, T_periods::Int;
                 end
             end
         end
+        if sol.spec.augmented
+            orig_idx = _original_var_indices(sol.spec)
+            return levels[:, orig_idx]
+        end
         return levels
     end
 
@@ -325,6 +329,10 @@ function simulate(sol::ProjectionSolution{T}, T_periods::Int;
         end
     end
 
+    if sol.spec.augmented
+        orig_idx = _original_var_indices(sol.spec)
+        return levels[:, orig_idx]
+    end
     return levels
 end
 
@@ -496,10 +504,18 @@ function irf(sol::ProjectionSolution{T}, horizon::Int;
         end
     end
 
-    var_names = sol.spec.varnames
+    if sol.spec.augmented
+        orig_idx = _original_var_indices(sol.spec)
+        point_irf = point_irf[:, orig_idx, :]
+        var_names = [string(s) for s in sol.spec.original_endog]
+        n_out = length(orig_idx)
+    else
+        var_names = sol.spec.varnames
+        n_out = n
+    end
     shock_names = [string(s) for s in sol.spec.exog]
-    ci_lower = zeros(T, horizon, n, n_eps)
-    ci_upper = zeros(T, horizon, n, n_eps)
+    ci_lower = zeros(T, horizon, n_out, n_eps)
+    ci_upper = zeros(T, horizon, n_out, n_eps)
 
     ImpulseResponse{T}(point_irf, ci_lower, ci_upper, horizon,
                         var_names, shock_names, ci_method)

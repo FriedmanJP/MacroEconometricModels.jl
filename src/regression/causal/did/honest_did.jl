@@ -251,8 +251,20 @@ function _flci_delta_sd(betahat::Vector{T}, sigma::Matrix{T}, p::Int, q::Int;
 end
 
 # =============================================================================
-# Delta^RM(Mbar) — identified set and delta-method robust CI
+# Delta^RM(Mbar) — identified set and ARP hybrid (C-LF) uniform CI
 # =============================================================================
+
+# Pre-treatment first-difference matrix D_pre (p × p) mapping beta_pre -> Δbeta_pre
+# (relative to the trailing normalized reference period 0: last row is -beta_pre[p]).
+function _deltarm_pre_diff_matrix(p::Int, ::Type{T}) where {T<:AbstractFloat}
+    D = zeros(T, p, p)
+    @inbounds for r in 1:(p - 1)
+        D[r, r] = -one(T)
+        D[r, r + 1] = one(T)
+    end
+    @inbounds D[p, p] = -one(T)
+    D
+end
 
 # Pre-treatment first differences of [beta_pre; 0] (the trailing 0 is the
 # normalized reference period): p differences, the last being 0 - beta_pre[p].
@@ -285,52 +297,381 @@ function _deltarm_identified_set(betahat::Vector{T}, p::Int, q::Int;
     (theta - Mbar * c * G, theta + Mbar * c * G)
 end
 
-"""
-    _deltarm_robust_ci(betahat, sigma, p, q; Mbar, l_vec, alpha) -> NamedTuple
-
-Robust CI for `theta` under `Delta^RM(Mbar)`: the identified-set bounds widened
-by delta-method standard errors of each bound function (the bound is
-`l'beta_post ± Mbar·G·c(beta_pre)` with `c` the max absolute pre-period first
-difference — piecewise smooth, differentiated at the argmax).
-
-This is a documented interim for the ARP (Andrews-Roth-Pakes) conditional
-moment-inequality confidence set used by the R package's C-LF method: it is
-pre-period-dependent and scale-covariant with `Mbar` dimensionless, but its
-coverage is pointwise rather than uniform.
-"""
-function _deltarm_robust_ci(betahat::Vector{T}, sigma::Matrix{T}, p::Int, q::Int;
-                            Mbar::T=one(T),
-                            l_vec::Vector{T}=_basis_vector(1, q, T),
-                            alpha::T=T(0.05)) where {T<:AbstractFloat}
-    d = _deltarm_pre_diffs(betahat[1:p])
-    rstar = argmax(abs.(d))
-    sgn = d[rstar] >= zero(T) ? one(T) : -one(T)
-    c = abs(d[rstar])
-    G = sum(abs(sum(@view l_vec[i:q])) for i in 1:q)
-    theta = dot(l_vec, betahat[(p+1):(p+q)])
-
-    # Gradient of c(beta_pre) at the argmax first difference
-    gc = zeros(T, p + q)
-    if rstar < p
-        gc[rstar] = -sgn
-        gc[rstar+1] = sgn
+# Log-space numerically stable upper-tail truncated-normal p-value:
+#   P(Z > eta | v_lo <= Z <= c_lf) = (Φ(c_lf) - Φ(eta)) / (Φ(c_lf) - Φ(v_lo))
+# for Z ~ N(0, 1). Avoids 0/0 catastrophic cancellation deep in either tail.
+function _truncnorm_upper_pval(eta::T, v_lo::T, c_lf::T) where {T<:AbstractFloat}
+    eta >= c_lf && return zero(T)
+    eta <= v_lo && return one(T)
+    c_lf <= v_lo + eps(T) * max(one(T), abs(c_lf)) && return zero(T)
+    d = Normal()
+    if v_lo > zero(T)
+        # Upper tail: express via survival function logccdf
+        lcc_c = logccdf(d, Float64(c_lf))
+        lcc_e = logccdf(d, Float64(eta))
+        lcc_v = logccdf(d, Float64(v_lo))
+        d_num = lcc_c - lcc_e
+        d_den = lcc_c - lcc_v
+        (d_num >= 0.0 || d_den >= 0.0) && return zero(T)
+        log_p = (lcc_e - lcc_v) + log(-expm1(d_num)) - log(-expm1(d_den))
+        return T(clamp(exp(log_p), 0.0, 1.0))
+    elseif c_lf < zero(T)
+        # Lower tail: express via logcdf
+        lc_c = logcdf(d, Float64(c_lf))
+        lc_e = logcdf(d, Float64(eta))
+        lc_v = logcdf(d, Float64(v_lo))
+        d_num = lc_e - lc_c
+        d_den = lc_v - lc_c
+        (d_num >= 0.0 || d_den >= 0.0) && return one(T)
+        p_val = (-expm1(d_num)) / (-expm1(d_den))
+        return T(clamp(p_val, 0.0, 1.0))
     else
-        gc[p] = -sgn
+        # Straddles 0: Φ(c_lf) - Φ(v_lo) >= 0.5, direct CDF is cancellation-free
+        cdf_c = cdf(d, Float64(c_lf))
+        cdf_e = cdf(d, Float64(eta))
+        cdf_v = cdf(d, Float64(v_lo))
+        den = cdf_c - cdf_v
+        den <= 0.0 && return zero(T)
+        return T(clamp((cdf_c - cdf_e) / den, 0.0, 1.0))
+    end
+end
+
+# Precompute scale-canonical sufficient-statistic reduction for Delta^RM(Mbar):
+#   Y(θ) = [beta_pre; l_vec' beta_post - θ] ~ N(μ, Σ_Y)  in R^{p+1},
+# along with PSD square-root C_Y (Sigma_Y = C_Y * C_Y') and antithetic standard normal draws
+# Z_std ((p+1) × N_sim) so LF critical values are deterministic and exactly scale-covariant.
+function _deltarm_arp_prep(sigma::Matrix{T}, p::Int, q::Int,
+                           l_vec::Vector{T}; n_sim::Int=2000) where {T<:AbstractFloat}
+    L = zeros(T, p + 1, p + q)
+    @inbounds for i in 1:p
+        L[i, i] = one(T)
+    end
+    @inbounds for j in 1:q
+        L[p + 1, p + j] = l_vec[j]
+    end
+    Sigma_Y = L * sigma * L'
+    Sigma_Y = Matrix{T}((Sigma_Y .+ Sigma_Y') ./ 2)
+
+    # Scale-canonical eigendecomposition (exact scale covariance under sigma -> s^2 sigma)
+    tr_scale = max(tr(Sigma_Y) / T(p + 1), floatmin(T))
+    S_norm = Sigma_Y ./ tr_scale
+    F = eigen(Symmetric(S_norm))
+    vals = max.(F.values, zero(T))
+    vecs = copy(F.vectors)
+    # Canonicalize eigenvector signs so largest-magnitude entry is positive
+    @inbounds for k in 1:(p + 1)
+        best_idx = 1
+        best_val = abs(vecs[1, k])
+        for i in 2:(p + 1)
+            av = abs(vecs[i, k])
+            if av > best_val
+                best_val = av
+                best_idx = i
+            end
+        end
+        if vecs[best_idx, k] < zero(T)
+            for i in 1:(p + 1)
+                vecs[i, k] = -vecs[i, k]
+            end
+        end
+    end
+    C_Y = vecs * Diagonal(sqrt.(vals .* tr_scale))
+
+    # Deterministic antithetic standard-normal draws for LF quantile simulation
+    n_half = max(div(n_sim, 2), 1)
+    rng_arp = Random.Xoshiro(0x525241525001)
+    Z_half = randn(rng_arp, T, p + 1, n_half)
+    Z_std = hcat(Z_half, -Z_half)
+
+    D_pre = _deltarm_pre_diff_matrix(p, T)
+    G = sum(abs(sum(@view l_vec[i:q])) for i in 1:q)
+    return (Sigma_Y=Sigma_Y, C_Y=C_Y, Z_std=Z_std, D_pre=D_pre, G=G)
+end
+
+# Evaluate ARP hybrid (C-LF) acceptance predicate for a single cone (r, s) at candidate θ:
+# Given rows 1..m of standardized moments T(θ) where:
+#   row 1 (optional): T_1(θ) = a_1 - θ / σ_1   (x - Mbar*G*v'δ_pre <= 0)
+#   row 2 (optional): T_2(θ) = a_2 + θ / σ_2   (-x - Mbar*G*v'δ_pre <= 0)
+#   rows >= 3:        T_j(θ) = t_pre[j]        (independent of θ)
+function _arp_cone_accepts(theta_cand::T, a1::T, inv_s1::T, a2::T, inv_s2::T,
+                           t_fixed::Vector{T}, R::Matrix{T},
+                           c_lf::T, alpha_tilde::T,
+                           T_buf::Vector{T}) where {T<:AbstractFloat}
+    m = length(T_buf)
+    @inbounds begin
+        T_buf[1] = a1 - theta_cand * inv_s1
+        T_buf[2] = a2 + theta_cand * inv_s2
+        for j in 3:m
+            T_buf[j] = t_fixed[j - 2]
+        end
+    end
+    # Find argmax_j T_j
+    jstar = 1
+    eta = T_buf[1]
+    @inbounds for j in 2:m
+        if T_buf[j] > eta
+            eta = T_buf[j]
+            jstar = j
+        end
+    end
+    # Step 1 (LF pre-test at size κ): reject if η > c_LF(κ)
+    eta > c_lf && return false
+
+    # Step 2 (Conditional truncated-normal test given j* and S = T - R[:, j*] * T[j*])
+    v_lo = T(-Inf)
+    @inbounds for j in 1:m
+        j == jstar && continue
+        rho = R[j, jstar]
+        denom = one(T) - rho
+        if denom > T(1e-10)
+            cand = (T_buf[j] - rho * eta) / denom
+            cand > v_lo && (v_lo = cand)
+        end
+    end
+    p_hyb = _truncnorm_upper_pval(eta, v_lo, c_lf)
+    return p_hyb >= alpha_tilde
+end
+
+"""
+    _deltarm_arp_hybrid_ci(betahat, sigma, p, q; Mbar, l_vec, alpha, prep) -> NamedTuple
+
+Uniformly valid Andrews-Roth-Pakes (2023) / Rambachan-Roth (2023) conditional-hybrid
+(C-LF) confidence set for `theta = l_vec'tau_post` under `Delta^RM(Mbar)`.
+
+Expresses `Delta^RM(Mbar)` as the union of `2p` convex cones (indexed by the maximizing
+pre-period first difference `r ∈ 1:p` and sign `s ∈ {-1, +1}`), reduces each cone by exact
+Fourier-Motzkin projection onto the `(p+1)`-dimensional sufficient statistic
+`Y(θ) = (β̂_pre, l'β̂_post - θ)`, inverts the ARP hybrid test (`κ = α/10`,
+`α̃ = (α - κ)/(1 - κ)`) per cone, and takes the union across all `2p` cones.
+
+At `Mbar == 0`, collapses exactly to the conventional normal confidence interval.
+"""
+function _deltarm_arp_hybrid_ci(betahat::Vector{T}, sigma::Matrix{T}, p::Int, q::Int;
+                                Mbar::T=one(T),
+                                l_vec::Vector{T}=_basis_vector(1, q, T),
+                                alpha::T=T(0.05),
+                                prep=nothing) where {T<:AbstractFloat}
+    id_lb, id_ub = _deltarm_identified_set(betahat, p, q; Mbar=Mbar, l_vec=l_vec)
+    theta = dot(l_vec, betahat[(p + 1):(p + q)])
+    sd_conv = sqrt(max(dot(l_vec, sigma[(p + 1):(p + q), (p + 1):(p + q)] * l_vec), zero(T)))
+
+    # Exact conventional CI at Mbar == 0 (Δ^RM(0) sets δ_post = 0 with δ_pre unrestricted)
+    if Mbar == zero(T)
+        z = T(quantile(Normal(), 1 - alpha / 2))
+        return (ci_lower = theta - z * sd_conv, ci_upper = theta + z * sd_conv,
+                id_lb = theta, id_ub = theta, theta = theta)
     end
 
-    # Gradient of the upper/lower bound functions
-    g_theta = vcat(zeros(T, p), l_vec)
-    g_ub = g_theta .+ (Mbar * G) .* gc
-    g_lb = g_theta .- (Mbar * G) .* gc
+    # Degenerate zero-variance fallback
+    if sd_conv <= T(1e-12)
+        return (ci_lower = id_lb, ci_upper = id_ub, id_lb = id_lb, id_ub = id_ub, theta = theta)
+    end
 
-    se_ub = sqrt(max(dot(g_ub, sigma * g_ub), zero(T)))
-    se_lb = sqrt(max(dot(g_lb, sigma * g_lb), zero(T)))
-    z = T(quantile(Normal(), 1 - alpha / 2))
+    pr = prep === nothing ? _deltarm_arp_prep(sigma, p, q, l_vec) : prep
+    Sigma_Y = pr.Sigma_Y
+    C_Y = pr.C_Y
+    Z_std = pr.Z_std
+    D_pre = pr.D_pre
+    G = pr.G
+    n_sim = size(Z_std, 2)
 
-    (ci_lower = theta - Mbar * c * G - z * se_lb,
-     ci_upper = theta + Mbar * c * G + z * se_ub,
-     id_lb = theta - Mbar * c * G, id_ub = theta + Mbar * c * G, theta = theta)
+    beta_pre = betahat[1:p]
+    kappa = alpha / T(10)
+    alpha_tilde = (alpha - kappa) / (one(T) - kappa)
+    m_full = 2p + 1
+    A_full = zeros(T, m_full, p + 1)
+    max_draws = Vector{T}(undef, n_sim)
+
+    ci_lo = T(Inf)
+    ci_hi = T(-Inf)
+    mg = Mbar * G
+
+    for r in 1:p, sgn in (one(T), -one(T))
+        # Build (2p+1) × (p+1) constraint matrix Ã_{r, s} for cone (r, s):
+        #   Row 1: [ -Mbar*G*v', +1 ]  (x - Mbar*G*v'δ_pre <= 0)
+        #   Row 2: [ -Mbar*G*v', -1 ]  (-x - Mbar*G*v'δ_pre <= 0)
+        #   Row 3: [ -v',         0 ]  (-v'δ_pre <= 0)
+        #   Rows 4..2p+1: [ (±D_pre[r',:] - v)', 0 ] for r' != r
+        fill!(A_full, zero(T))
+        @inbounds for c in 1:p
+            vc = sgn * D_pre[r, c]
+            A_full[1, c] = -mg * vc
+            A_full[2, c] = -mg * vc
+            A_full[3, c] = -vc
+        end
+        A_full[1, p + 1] = one(T)
+        A_full[2, p + 1] = -one(T)
+        row_idx = 3
+        @inbounds for rp in 1:p
+            rp == r && continue
+            row_idx += 1
+            for c in 1:p
+                vc = sgn * D_pre[r, c]
+                A_full[row_idx, c] = D_pre[rp, c] - vc
+            end
+            row_idx += 1
+            for c in 1:p
+                vc = sgn * D_pre[r, c]
+                A_full[row_idx, c] = -D_pre[rp, c] - vc
+            end
+        end
+
+        # Row variances σ_j = sqrt((A_full * Σ_Y * A_full')[j, j])
+        F_raw = A_full * C_Y                          # m_full × (p + 1)
+        sig_raw = Vector{T}(undef, m_full)
+        @inbounds for j in 1:m_full
+            s2 = zero(T)
+            for c in 1:(p + 1)
+                s2 += F_raw[j, c]^2
+            end
+            sig_raw[j] = sqrt(max(s2, zero(T)))
+        end
+        s_scale = max(maximum(sig_raw), floatmin(T))
+        tol_s = T(1e-12) * s_scale
+
+        # Rows 1 and 2 must have positive variance (guaranteed when sd_conv > 0)
+        (sig_raw[1] > tol_s && sig_raw[2] > tol_s) || continue
+
+        # Keep active non-degenerate rows (always keeping rows 1 and 2 at positions 1, 2)
+        keep = Int[1, 2]
+        for j in 3:m_full
+            if sig_raw[j] > tol_s
+                push!(keep, j)
+            end
+        end
+        m = length(keep)
+        F_norm = Matrix{T}(undef, m, p + 1)
+        @inbounds for (ki, j) in enumerate(keep)
+            inv_s = one(T) / sig_raw[j]
+            for c in 1:(p + 1)
+                F_norm[ki, c] = F_raw[j, c] * inv_s
+            end
+        end
+        R = F_norm * F_norm'
+        @inbounds for j in 1:m
+            R[j, j] = one(T)
+            for k in (j + 1):m
+                rk = clamp((R[j, k] + R[k, j]) / 2, -one(T), one(T))
+                R[j, k] = rk
+                R[k, j] = rk
+            end
+        end
+
+        # Least-favorable (1 - κ) quantile c_LF(κ) of max_j (F_norm * Z)_j
+        Z_cone = F_norm * Z_std                       # m × n_sim
+        @inbounds for s_i in 1:n_sim
+            mx = Z_cone[1, s_i]
+            for j in 2:m
+                v = Z_cone[j, s_i]
+                v > mx && (mx = v)
+            end
+            max_draws[s_i] = mx
+        end
+        c_lf = T(quantile(max_draws, 1 - Float64(kappa)))
+
+        # Standardized pre-period moments T_j (j >= 3, independent of θ)
+        t_fixed = Vector{T}(undef, m - 2)
+        t_pre_max = T(-Inf)
+        @inbounds for ki in 3:m
+            j = keep[ki]
+            val = zero(T)
+            for c in 1:p
+                val += A_full[j, c] * beta_pre[c]
+            end
+            tj = val / sig_raw[j]
+            t_fixed[ki - 2] = tj
+            tj > t_pre_max && (t_pre_max = tj)
+        end
+        # Early exit: pre-period inequalities alone exceed c_LF(κ) => empty cone
+        t_pre_max > c_lf && continue
+
+        # Standardized θ-dependent rows: T_1(θ) = a1 - θ/σ_1, T_2(θ) = a2 + θ/σ_2
+        inv_s1 = one(T) / sig_raw[1]
+        inv_s2 = one(T) / sig_raw[2]
+        v_dot = zero(T)
+        @inbounds for c in 1:p
+            v_dot += (sgn * D_pre[r, c]) * beta_pre[c]
+        end
+        a1 = (theta - mg * v_dot) * inv_s1
+        a2 = (-theta - mg * v_dot) * inv_s2
+
+        # Exact LF bounding box where both T_1(θ) <= c_lf and T_2(θ) <= c_lf
+        th_lf_lo = (a1 - c_lf) * sig_raw[1]
+        th_lf_hi = (c_lf - a2) * sig_raw[2]
+        th_lf_lo <= th_lf_hi || continue
+
+        # Evaluate hybrid acceptance across a grid inside [th_lf_lo, th_lf_hi] + center
+        T_buf = Vector{T}(undef, m)
+        th_mid = clamp((a1 - a2) / (inv_s1 + inv_s2), th_lf_lo, th_lf_hi)
+        n_grid = 65
+        grid = Vector{T}(undef, n_grid + 1)
+        @inbounds for gi in 1:n_grid
+            frac = T(gi - 1) / T(n_grid - 1)
+            grid[gi] = th_lf_lo + frac * (th_lf_hi - th_lf_lo)
+        end
+        grid[n_grid + 1] = th_mid
+        sort!(grid)
+
+        first_acc = 0
+        last_acc = 0
+        for (gi, th) in enumerate(grid)
+            if _arp_cone_accepts(th, a1, inv_s1, a2, inv_s2, t_fixed, R, c_lf, alpha_tilde, T_buf)
+                first_acc == 0 && (first_acc = gi)
+                last_acc = gi
+            end
+        end
+        first_acc == 0 && continue
+
+        # Refine lower endpoint via bisection
+        cone_lo = grid[first_acc]
+        if first_acc > 1
+            lo_rej = grid[first_acc - 1]
+            hi_acc = cone_lo
+            for _ in 1:36
+                mid = (lo_rej + hi_acc) / 2
+                if _arp_cone_accepts(mid, a1, inv_s1, a2, inv_s2, t_fixed, R, c_lf, alpha_tilde, T_buf)
+                    hi_acc = mid
+                else
+                    lo_rej = mid
+                end
+            end
+            cone_lo = hi_acc
+        end
+
+        # Refine upper endpoint via bisection
+        cone_hi = grid[last_acc]
+        if last_acc < length(grid)
+            lo_acc = cone_hi
+            hi_rej = grid[last_acc + 1]
+            for _ in 1:36
+                mid = (lo_acc + hi_rej) / 2
+                if _arp_cone_accepts(mid, a1, inv_s1, a2, inv_s2, t_fixed, R, c_lf, alpha_tilde, T_buf)
+                    lo_acc = mid
+                else
+                    hi_rej = mid
+                end
+            end
+            cone_hi = lo_acc
+        end
+
+        cone_lo < ci_lo && (ci_lo = cone_lo)
+        cone_hi > ci_hi && (ci_hi = cone_hi)
+    end
+
+    # Safety guard (the maximizing cone (r*, s*) always accepts the sample identified set)
+    if !isfinite(ci_lo) || !isfinite(ci_hi)
+        ci_lo, ci_hi = id_lb, id_ub
+    end
+
+    (ci_lower = ci_lo, ci_upper = ci_hi,
+     id_lb = id_lb, id_ub = id_ub, theta = theta)
 end
+
+# Retained alias for internal callers
+_deltarm_robust_ci(betahat::Vector{T}, sigma::Matrix{T}, p::Int, q::Int;
+                   Mbar::T=one(T), l_vec::Vector{T}=_basis_vector(1, q, T),
+                   alpha::T=T(0.05)) where {T<:AbstractFloat} =
+    _deltarm_arp_hybrid_ci(betahat, sigma, p, q; Mbar=Mbar, l_vec=l_vec, alpha=alpha)
 
 # =============================================================================
 # Breakdown values
@@ -393,12 +734,11 @@ omitted) with joint covariance `sigma`.
 NamedTuple with `ci_lower`, `ci_upper`, `theta` (point estimate of the target),
 `original_ci_lower/upper` (conventional CI ignoring trend violations),
 `breakdown` (smallest bound at which the robust CI covers 0), `restriction`,
-and `method` (`:flci` for `:sd`, `:delta_id` for `:rm`).
+and `method` (`:flci` for `:sd`, `:arp_hybrid` for `:rm`).
 
-For `:rm` the CI is the closed-form identified set (matching the R package's
-LP union exactly) widened by delta-method standard errors — a documented
-interim for the ARP conditional confidence set. For `:sd` it is the
-Armstrong-Kolesár FLCI, matching the R package's `findOptimalFLCI`.
+For `:rm` the CI uses the uniformly valid Andrews-Roth-Pakes (2023) conditional-hybrid
+(C-LF) moment-inequality confidence set across the union of relative-magnitude cones.
+For `:sd` it is the Armstrong-Kolesár FLCI, matching the R package's `findOptimalFLCI`.
 
 # References
 - Rambachan, A. & Roth, J. (2023). *Review of Economic Studies* 90(5), 2555-2591.
@@ -439,15 +779,16 @@ function sensitivity_honest_did(betahat::AbstractVector{<:Real}, sigma::Abstract
     orig_hi = theta + z * sd_conv
 
     if restriction == :rm
-        r = _deltarm_robust_ci(b, S, p, q; Mbar=T(Mbar), l_vec=lv, alpha=alpha)
+        prep = _deltarm_arp_prep(S, p, q, lv)
+        r = _deltarm_arp_hybrid_ci(b, S, p, q; Mbar=T(Mbar), l_vec=lv, alpha=alpha, prep=prep)
         bd = _honest_breakdown(T) do m
-            rr = _deltarm_robust_ci(b, S, p, q; Mbar=m, l_vec=lv, alpha=alpha)
+            rr = _deltarm_arp_hybrid_ci(b, S, p, q; Mbar=m, l_vec=lv, alpha=alpha, prep=prep)
             (rr.ci_lower, rr.ci_upper)
         end
         return (ci_lower = r.ci_lower, ci_upper = r.ci_upper, theta = theta,
                 original_ci_lower = orig_lo, original_ci_upper = orig_hi,
                 breakdown = bd, restriction = :rm, Mbar = T(Mbar), M = T(M),
-                method = :delta_id)
+                method = :arp_hybrid)
     else
         r = _flci_delta_sd(b, S, p, q; M=T(M), l_vec=lv, alpha=alpha)
         bd = _honest_breakdown(T) do m
@@ -521,7 +862,7 @@ function _honest_did_eventstudy(att::Vector{T}, se::Vector{T}, event_times::Vect
     HonestDiDResult{T}(
         Mbar, robust_lo, robust_hi, orig_lo, orig_hi,
         breakdown, post_times, post_att, conf_level,
-        restriction, M, restriction == :sd ? :flci : :delta_id
+        restriction, M, restriction == :sd ? :flci : :arp_hybrid
     )
 end
 

@@ -85,6 +85,11 @@ function nowcast(model::NowcastBridge{T}; target_var::Union{Int,Nothing}=nothing
     n_quarters = length(model.Y_nowcast)
     N = size(model.X_sm, 2)
     tv = something(target_var, N)
+    1 <= tv <= N || throw(ArgumentError("target_var ($tv) out of range 1:$N"))
+    tv == N || throw(ArgumentError(
+        "nowcast(::NowcastBridge): bridge equations are fitted exclusively for the last " *
+        "quarterly column (target_var=$N), got target_var=$tv. Reorder columns so the " *
+        "target is column $N or use estimate_nowcast_dfm / estimate_nowcast_bvar."))
 
     now_val = model.Y_nowcast[n_quarters]
     # A bridge equation maps *observed* monthly indicators onto the quarterly target, so it
@@ -126,6 +131,8 @@ function forecast(model::NowcastDFM{T}, h::Int;
     h >= 1 || throw(ArgumentError("h must be >= 1"))
     N = size(model.data, 2)
     T_obs = size(model.data, 1)
+    target_var === nothing || (1 <= target_var <= N) ||
+        throw(ArgumentError("target_var ($target_var) out of range 1:$N"))
     state_dim = size(model.A, 1)
 
     # Get last smoothed state
@@ -238,6 +245,8 @@ function forecast(model::NowcastBridge{T}, h::Int;
                   target_var::Union{Int,Nothing}=nothing) where {T}
     h >= 1 || throw(ArgumentError("h must be >= 1"))
     N = size(model.X_sm, 2)
+    target_var === nothing || (1 <= target_var <= N) ||
+        throw(ArgumentError("target_var ($target_var) out of range 1:$N"))
     n_quarters = length(model.Y_nowcast)
     now_val = model.Y_nowcast[n_quarters]
     fc_val = if isnan(now_val)

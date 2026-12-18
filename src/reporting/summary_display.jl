@@ -32,24 +32,36 @@ end
 # Base.show Methods for Result Types
 # =============================================================================
 
+# True iff a finite, non-degenerate confidence/credible band excludes zero (E2).
+@inline function _irf_band_excludes_zero(lo::T, up::T) where {T<:AbstractFloat}
+    isfinite(lo) && isfinite(up) && abs(up - lo) > eps(T) && (lo > zero(T) || up < zero(T))
+end
+
 function Base.show(io::IO, irf::ImpulseResponse{T}) where {T}
     n_vars, n_shocks = length(irf.variables), length(irf.shocks)
     H = irf.horizon
+    is_setid = irf.ci_type === :identified_set
 
-    ci_str = irf.ci_type == :none ? "None" : string(irf.ci_type)
+    band_pair = if is_setid
+        "Bands" => "Identified set (rotation quantiles)"
+    else
+        "CI" => (irf.ci_type == :none ? "None" : string(irf.ci_type))
+    end
     _show_spec_table(io, "Impulse Response Functions",
-        ["Variables" => n_vars, "Shocks" => n_shocks, "Horizon" => H, "CI" => ci_str])
+        ["Variables" => n_vars, "Shocks" => n_shocks,
+         "Horizon" => (H > 0 ? "$H (h = 0..$(H - 1))" : "0"), band_pair])
 
-    horizons_show = _select_horizons(H)
+    horizons_show = H > 0 ? _irf_horizons(H - 1) : Int[]
     for j in 1:n_shocks
         data = Matrix{Any}(undef, n_vars, length(horizons_show) + 1)
         for v in 1:n_vars
             data[v, 1] = irf.variables[v]
             for (hi, h) in enumerate(horizons_show)
-                val = irf.values[h, v, j]
-                if irf.ci_type != :none
-                    lo, up = irf.ci_lower[h, v, j], irf.ci_upper[h, v, j]
-                    sig = (lo > 0 || up < 0) ? "*" : ""
+                idx = h + 1
+                val = irf.values[idx, v, j]
+                if irf.ci_type != :none && !is_setid
+                    lo, up = irf.ci_lower[idx, v, j], irf.ci_upper[idx, v, j]
+                    sig = _irf_band_excludes_zero(lo, up) ? "*" : ""
                     data[v, hi + 1] = string(_fmt(val), sig)
                 else
                     data[v, hi + 1] = _fmt(val)
@@ -64,7 +76,9 @@ function Base.show(io::IO, irf::ImpulseResponse{T}) where {T}
         )
     end
 
-    if irf.ci_type != :none
+    if is_setid
+        _show_note(io, "Rotation quantiles at OLS point estimate; no sampling uncertainty")
+    elseif irf.ci_type != :none
         _show_note(io, "* CI excludes zero")
     end
 
@@ -78,13 +92,14 @@ function Base.show(io::IO, irf::BayesianImpulseResponse{T}) where {T}
 
     q_str = join([_fmt_pct(q; digits=0) for q in irf.quantile_levels], ", ")
     spec_pairs = Pair{String,Any}[
-        "Variables" => n_vars, "Shocks" => n_shocks, "Horizon" => H, "Quantiles" => q_str]
+        "Variables" => n_vars, "Shocks" => n_shocks,
+        "Horizon" => (H > 0 ? "$H (h = 0..$(H - 1))" : "0"), "Quantiles" => q_str]
     if irf.n_requested > 0 && irf.n_failed > 0   # MC honesty (#244)
         push!(spec_pairs, "Effective draws" => "$(irf.n_effective)/$(irf.n_requested) ($(irf.n_failed) dropped)")
     end
     _show_spec_table(io, "Bayesian Impulse Response Functions", spec_pairs)
 
-    horizons_show = _select_horizons(H)
+    horizons_show = H > 0 ? _irf_horizons(H - 1) : Int[]
     # Honour the requested point estimate (mean/median stored in point_estimate),
     # not the middle quantile level (#563).
     pe_label = "Point"
@@ -94,9 +109,10 @@ function Base.show(io::IO, irf::BayesianImpulseResponse{T}) where {T}
         for v in 1:n_vars
             data[v, 1] = irf.variables[v]
             for (hi, h) in enumerate(horizons_show)
-                pe = irf.point_estimate[h, v, j]
-                lo, up = irf.quantiles[h, v, j, 1], irf.quantiles[h, v, j, nq]
-                sig = (lo > 0 || up < 0) ? "*" : ""
+                idx = h + 1
+                pe = irf.point_estimate[idx, v, j]
+                lo, up = irf.quantiles[idx, v, j, 1], irf.quantiles[idx, v, j, nq]
+                sig = _irf_band_excludes_zero(lo, up) ? "*" : ""
                 data[v, hi + 1] = string(_fmt(pe), sig)
             end
         end
@@ -171,19 +187,24 @@ end
 function Base.show(io::IO, slp::StructuralLP{T}) where {T}
     n = nvars(slp)
     H = size(slp.irf.values, 1)
+    is_setid = slp.irf.ci_type === :identified_set
 
-    ci_str = slp.irf.ci_type == :none ? "None" : string(slp.irf.ci_type)
+    band_pair = if is_setid
+        "Bands" => "Identified set (rotation quantiles)"
+    else
+        "CI" => (slp.irf.ci_type == :none ? "None" : string(slp.irf.ci_type))
+    end
     spec_pairs = Pair{String,Any}[
         "Identification" => string(slp.method), "Variables" => n,
-        "IRF horizon" => H, "LP lags" => slp.lags,
-        "HAC estimator" => string(slp.cov_type), "CI" => ci_str]
+        "IRF horizon" => (H > 0 ? "$H (h = 0..$(H - 1))" : "0"), "LP lags" => slp.lags,
+        "HAC estimator" => string(slp.cov_type), band_pair]
     if slp.n_requested > 0 && slp.n_failed > 0   # MC honesty (#244)
         push!(spec_pairs, "Effective draws" => "$(slp.n_effective)/$(slp.n_requested) ($(slp.n_failed) dropped)")
     end
     _show_spec_table(io, "Structural Local Projections", spec_pairs; left_label="Specification")
 
-    # Show IRF summary at selected horizons
-    horizons_show = _select_horizons(H)
+    # Show IRF summary at selected 0-based horizons (row 1 is impact h = 0)
+    horizons_show = H > 0 ? _irf_horizons(H - 1) : Int[]
     has_ci = slp.irf.ci_type != :none
     z_fallback = _conf_z(DEFAULT_CI_MACRO)
     for j in 1:n
@@ -191,12 +212,15 @@ function Base.show(io::IO, slp::StructuralLP{T}) where {T}
         for v in 1:n
             data[v, 1] = slp.irf.variables[v]
             for (hi, h) in enumerate(horizons_show)
-                val = slp.irf.values[h, v, j]
-                se_val = slp.se[h, v, j]
-                sig = if has_ci
-                    (slp.irf.ci_lower[h, v, j] > zero(T) || slp.irf.ci_upper[h, v, j] < zero(T)) ? "*" : ""
+                idx = h + 1
+                val = slp.irf.values[idx, v, j]
+                se_val = slp.se[idx, v, j]
+                sig = if is_setid
+                    ""
+                elseif has_ci
+                    _irf_band_excludes_zero(slp.irf.ci_lower[idx, v, j], slp.irf.ci_upper[idx, v, j]) ? "*" : ""
                 else
-                    abs(val) > z_fallback * se_val ? "*" : ""
+                    (isfinite(se_val) && se_val > eps(T) && abs(val) > z_fallback * se_val) ? "*" : ""
                 end
                 data[v, hi + 1] = string(_fmt(val), sig)
             end
@@ -209,7 +233,11 @@ function Base.show(io::IO, slp::StructuralLP{T}) where {T}
         )
     end
 
-    _show_note(io, has_ci ? "* CI excludes zero" : _lp_irf_note())
+    if is_setid
+        _show_note(io, "Rotation quantiles at OLS point estimate; no sampling uncertainty")
+    else
+        _show_note(io, has_ci ? "* CI excludes zero" : _lp_irf_note())
+    end
     _manifest_footer(io, slp.manifest)
 end
 
@@ -506,7 +534,7 @@ function Base.show(io::IO, r::UhligSVARResult)
     n = r.restrictions.n_vars
     horizon = size(r.irf, 1)
     _show_spec_table(io, "Mountford-Uhlig (2009) SVAR Result",
-        ["Variables" => n, "Horizon" => horizon,
+        ["Variables" => n, "Horizon" => (horizon > 0 ? "$horizon (h = 0..$(horizon - 1))" : "0"),
          "Zero restrictions" => n_zeros, "Sign restrictions" => n_signs,
          "Penalty" => _fmt(r.penalty; digits=4),
          "Converged" => (r.converged ? "Yes" : "No")])

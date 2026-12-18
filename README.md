@@ -2,7 +2,7 @@
 
 # MacroEconometricModels.jl
 
-[![CI](https://github.com/FriedmanJP/MacroEconometricModels.jl/actions/workflows/CI.yml/badge.svg)](https://github.com/FriedmanJP/MacroEconometricModels.jl/actions/workflows/CI.yml)
+[![CI](https://github.com/FriedmanJP/MacroEconometricModels.jl/actions/workflows/CI.yml/badge.svg?branch=main&event=push)](https://github.com/FriedmanJP/MacroEconometricModels.jl/actions/workflows/CI.yml)
 [![codecov](https://codecov.io/gh/FriedmanJP/MacroEconometricModels.jl/graph/badge.svg)](https://codecov.io/gh/FriedmanJP/MacroEconometricModels.jl)
 [![](https://img.shields.io/badge/docs-stable-blue.svg)](https://api.friedman.jp/MacroEconometricModels.jl/stable/)
 [![Aqua QA](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
@@ -25,7 +25,7 @@
 
 ## Installation
 
-**MacroEconometricModels.jl** `v2.1.3` requires **Julia 1.13** or newer. Install from the Julia General registry:
+**MacroEconometricModels.jl** `v2.1.4` requires **Julia 1.13** or newer. Install from the Julia General registry:
 
 ```julia
 using Pkg
@@ -98,22 +98,22 @@ save_plot(plot_result(res_irf; shock="Monetary Policy", ncols=2), "uhlig_monetar
 ```
 
 ```text
-   Bayesian Impulse Response Functions
+    Bayesian Impulse Response Functions
 
-  Variables                           4
-  Shocks                              4
-  Horizon                            20
-  Quantiles               16%, 50%, 84%
-  Effective draws   291/300 (9 dropped)
+  Variables                             4
+  Shocks                                4
+  Horizon                  20 (h = 0..19)
+  Quantiles                 16%, 50%, 84%
+  Effective draws   1128/1137 (9 dropped)
 
-                    Shock: Monetary Policy (Point)
+                          Shock: Monetary Policy (Point)
 
-                      h=1        h=4        h=8       h=12       h=20
+                      h=0        h=1        h=4        h=8       h=12       h=19
 
-  Real GDP        0.2601*     0.1807     0.0544     0.0308     0.0401
-  GDP Deflator   -0.0834*   -0.2175*   -0.3622*   -0.4847*   -0.6022*
-  Commodity      -1.2382*   -1.8842*   -2.2429*   -2.0263*   -1.0411*
-  Fed Funds       0.3783*    0.2055*    -0.0036    -0.1083    -0.0908
+  Real GDP         0.2620     0.2619     0.1551     0.0315     0.0227     0.0352
+  GDP Deflator   -0.0880*   -0.1284*   -0.2708*   -0.4236*   -0.5518*   -0.6617*
+  Commodity      -1.3824*   -1.9448*   -2.1611*   -2.4609*   -2.0541*   -1.1627*
+  Fed Funds       0.4109*    0.3972*    0.1920*    -0.0455    -0.1248    -0.0995
 
   ... (Unidentified 1–3 omitted)
 
@@ -191,13 +191,13 @@ OccBin Piecewise-Linear Solution
   i     1.000000
   r_n   0.000000
 
-    OccBin IRF Comparison
+       OccBin IRF Comparison
 
-  Shock                 ε_r
-  Variables               4
-  Horizon                16
-  Binding periods         5
-  Max deviation     4.75805
+  Shock                        ε_r
+  Variables                      4
+  Horizon           16 (h = 0..15)
+  Binding periods                5
+  Max deviation            4.75805
 ```
 
 <picture>
@@ -281,9 +281,10 @@ ir_emp   = irf(lp_iv)
 data_us  = TimeSeriesData(Y_us[:, 1:3]; varnames=["ygap", "infl", "ffr"])
 prob_irf = EstimationProblem(
     hybrid_nk, obs_us, data_us;
-    priors=bounds_pr, moments=reshape(ir_emp.values, 13, 3, 1),
+    priors=bounds_pr, moments=ir_emp,
     theta0=[0.75, 0.65, 0.03, 0.82, 0.25, 0.25])
-fit_dsge = estimate(prob_irf, IRFMatching(; horizon=13, optimizer=:lbfgs, max_iter=400))
+fit_dsge = estimate(prob_irf, IRFMatching(; horizon=13, weighting=:two_step,
+                                          optimizer=:lbfgs, max_iter=400))
 report(fit_dsge)
 save_plot(plot_result(fit_dsge), "hybrid_nk_irf_matching_params.svg")
 
@@ -318,7 +319,7 @@ save_plot(plot_result(ir_comp), "us_lp_iv_vs_dsge_irf.svg")
                    h=0       h=1       h=4        h=8       h=12
 
   Output Gap   0.2842*   0.3618*   -0.0296   -0.4015*   -0.1320*
-  Inflation    0.1252*    0.0571   -0.1890   -0.4814*   -0.6257*
+  Inflation     0.1252    0.0571   -0.1890   -0.4814*   -0.6257*
   Fed Funds    1.0000*   1.6417*   0.5999*     0.0298    -0.3110
 
 * 68% CI excludes zero (|IRF/SE| > 0.99)
@@ -337,8 +338,8 @@ save_plot(plot_result(ir_comp), "us_lp_iv_vs_dsge_irf.svg")
 
   Parameters               6
   Method        irf_matching
-  J-statistic       248.2777
-  J p-value          <0.0001
+  J-statistic        39.5587
+  J p-value           0.1682
   Converged              Yes
   Determined             Yes
 
@@ -346,12 +347,12 @@ save_plot(plot_result(ir_comp), "us_lp_iv_vs_dsge_irf.svg")
 
          Coef.   Std.Err.          z     P>|z|   68% CI Low   68% CI High
 
-  h     0.9759     0.0038   259.5351   <0.0001       0.9722        0.9797   ***
-  γ_p   1.0000     0.0548    18.2614   <0.0001       0.9455        1.0545   ***
-  κ     0.0096     0.0014     7.1021   <0.0001       0.0082        0.0109   ***
-  ρ_i   0.8807     0.0083   106.6379   <0.0001       0.8725        0.8889   ***
-  ρ_m   0.2392     0.0668     3.5827    0.0003       0.1728        0.3056   ***
-  σ_m   0.2857     0.0187    15.3113   <0.0001       0.2672        0.3043   ***
+  h     0.9816     0.0084   116.3229   <0.0001       0.9732        0.9900   ***
+  γ_p   1.0000     0.1891     5.2882   <0.0001       0.8119        1.1881   ***
+  κ     0.0093     0.0043     2.1773    0.0295       0.0050        0.0135   **
+  ρ_i   0.8677     0.0310    28.0323   <0.0001       0.8369        0.8985   ***
+  ρ_m   0.2868     0.1334     2.1501    0.0315       0.1541        0.4194   **
+  σ_m   0.3083     0.0223    13.8309   <0.0001       0.2862        0.3305   ***
 
 Significance: *** p<0.01, ** p<0.05, * p<0.10
 
@@ -364,7 +365,7 @@ Significance: *** p<0.01, ** p<0.05, * p<0.10
   Uniqueness                Yes
   Stable eigenvalues          4
   Unstable eigenvalues        0
-  Max |eigenvalue(G1)|   0.9497
+  Max |eigenvalue(G1)|   0.9490
 
   Steady State
 
@@ -373,28 +374,28 @@ Significance: *** p<0.01, ** p<0.05, * p<0.10
   i   0.000000
   m   0.000000
 
-Impulse Response Functions
+  Impulse Response Functions
 
-  Variables            3
-  Shocks               2
-  Horizon             13
-  CI          analytical
+  Variables                3
+  Shocks                   2
+  Horizon     13 (h = 0..12)
+  CI              analytical
 
                Shock: Empirical LP-IV (Romer–Romer)
 
-                   h=1       h=4        h=8       h=12       h=13
+                   h=0       h=1       h=4        h=8       h=12
 
-  Output Gap   0.2842*   -0.0901   -0.1949*   -0.2337*   -0.1320*
-  Inflation    0.1252*   -0.1741   -0.2168*   -0.6134*   -0.6257*
-  Fed Funds    1.0000*   0.8436*     0.2142    -0.3593    -0.3110
+  Output Gap   0.2842*   0.3618*   -0.0296   -0.4015*   -0.1320*
+  Inflation     0.1252    0.0571   -0.1890   -0.4814*   -0.6257*
+  Fed Funds    1.0000*   1.6417*   0.5999*     0.0298    -0.3110
 
-                    Shock: Fitted Hybrid NK DSGE
+                  Shock: Fitted Hybrid NK DSGE
 
-                    h=1        h=4        h=8       h=12       h=13
+                   h=0       h=1       h=4       h=8      h=12
 
-  Output Gap   -0.0502*   -0.1688*   -0.2103*   -0.1685*   -0.1511*
-  Inflation    -0.0666*   -0.2516*   -0.4143*   -0.4553*   -0.4481*
-  Fed Funds     1.1274*    0.9352*    0.2970*   -0.1350*   -0.2099*
+  Output Gap   -0.0409   -0.0807   -0.1570   -0.1725   -0.1327
+  Inflation    -0.0575   -0.1140   -0.2640   -0.3883   -0.4151
+  Fed Funds     1.2186    1.3821    0.8690    0.2198   -0.1821
 
 * CI excludes zero
 ```

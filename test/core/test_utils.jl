@@ -36,8 +36,10 @@ const _MEM_U = MacroEconometricModels
         @test_throws ArgumentError _MEM_U.validate_var_inputs(100, 0, 2)
         @test_throws ArgumentError _MEM_U.validate_var_inputs(100, -1, 2)
 
-        # Edge case: minimum valid
-        @test _MEM_U.validate_var_inputs(4, 1, 2; min_obs_factor=1) == false
+        # Edge case: exact underdetermined boundary T - p > 1 + n*p (T_eff = 4 > 3 for n=1, p=2)
+        @test_throws ArgumentError _MEM_U.validate_var_inputs(5, 1, 2; min_obs_factor=1)
+        @test _MEM_U.validate_var_inputs(6, 1, 2; min_obs_factor=1) == false
+        @test _MEM_U.validate_var_inputs(4, 1, 2; min_obs_factor=1, allow_underdetermined=true) == false
     end
 
     @testset "Factor Model Input Validation" begin

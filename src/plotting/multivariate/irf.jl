@@ -91,12 +91,15 @@ function plot_result(r::ImpulseResponse{T};
         end
     end
 
+    is_setid = r.ci_type === :identified_set
     if isempty(title)
         title = r.ci_type == :none ? "Impulse Response Functions" :
+                is_setid ? "Impulse Response Functions (Identified-Set Rotation Bands)" :
                 "Impulse Response Functions ($(r.ci_type) CI)"
     end
 
-    p = _make_plot(panels; title=title, ncols=ncols, share_y=share_y)
+    note_str = is_setid ? "Rotation quantiles at OLS point estimate; no sampling uncertainty." : ""
+    p = _make_plot(panels; title=title, note=note_str, ncols=ncols, share_y=share_y)
     save_path !== nothing && save_plot(p, save_path)
     return p
 end

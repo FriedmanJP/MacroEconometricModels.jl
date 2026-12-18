@@ -26,18 +26,22 @@ struct _DSGESSNLPModel{FObj, FCons} <: NLPModels.AbstractNLPModel{Float64, Vecto
     m::Int
 end
 
-function _build_ss_vec_objective(residual_fns, n_ε::Int, θ)
+function _build_ss_vec_objective(spec::_CompiledSpec)
+    n = spec.n_endog
+    n_ε = spec.n_exog
     function ss_obj(y::AbstractVector{S}) where {S<:Real}
         ε_z = zeros(S, n_ε)
+        F = Vector{S}(undef, n)
+        try
+            _eval_spec_residuals!(F, spec, y, y, y, ε_z)
+        catch e
+            (e isa DomainError || e isa InexactError) && return S(NaN)
+            rethrow(e)
+        end
         total = zero(S)
-        for fn in residual_fns
-            try
-                r = fn(y, y, y, ε_z, θ)
-                total += r * r
-            catch e
-                (e isa DomainError || e isa InexactError) && return S(NaN)
-                rethrow(e)
-            end
+        @inbounds for i in 1:n
+            r = F[i]
+            total += r * r
         end
         return total
     end
@@ -62,7 +66,7 @@ function _DSGESSNLPModel(spec::_CompiledSpec, constraints::Vector, x0::Vector{Fl
     n = spec.n_endog
     n_ε = spec.n_exog
     θ = spec.param_values
-    obj_fn = _build_ss_vec_objective(spec.residual_fns, n_ε, θ)
+    obj_fn = _build_ss_vec_objective(spec)
     con_fns = Function[_build_ss_vec_nlcon(c.fn, n_ε, θ)
                        for c in constraints if c isa NonlinearConstraint]
     m = length(con_fns)
@@ -529,11 +533,10 @@ function _pf_eval_period_cons(nlp::_DSGEPFNLPModel, t::Int, z::AbstractVector{S}
             (e isa DomainError || e isa InexactError) ? (out[1:n] .= S(NaN)) : rethrow(e)
         end
     else
-        fns = nlp.spec.residual_fns
         ε_t = @view nlp.shocks[t, :]
         for i in 1:n
             out[i] = try
-                S(fns[i](y_t, y_lag, y_lead, ε_t, θ))
+                S(_eval_spec_residual(nlp.spec, i, y_t, y_lag, y_lead, ε_t, θ))
             catch e
                 (e isa DomainError || e isa InexactError) ? S(NaN) : rethrow(e)
             end
@@ -591,13 +594,12 @@ function _pf_eval_period_lag(nlp::_DSGEPFNLPModel, t::Int, z::AbstractVector{S},
             acc += yi * S(r_vec[i])
         end
     else
-        fns = nlp.spec.residual_fns
         ε_t = @view nlp.shocks[t, :]
         for i in 1:n
             yi = y[eq_base + i]
             yi == 0.0 && continue
             r = try
-                S(fns[i](y_t, y_lag, y_lead, ε_t, θ))
+                S(_eval_spec_residual(nlp.spec, i, y_t, y_lag, y_lead, ε_t, θ))
             catch e
                 (e isa DomainError || e isa InexactError) && return S(NaN)
                 rethrow(e)
@@ -636,7 +638,6 @@ function NLPModels.cons!(nlp::_DSGEPFNLPModel, x::AbstractVector, c::AbstractVec
     Tp = nlp.T_periods
     θ = nlp.spec.param_values
     ce = nlp.ce
-    fns = nlp.spec.residual_fns
     _parallel_for(Tp; threaded=(Tp >= 16)) do t
         y_t = @view x[(t - 1) * n + 1 : t * n]
         y_lag = t == 1 ? nlp.y_init : @view x[(t - 2) * n + 1 : (t - 1) * n]
@@ -658,7 +659,7 @@ function NLPModels.cons!(nlp::_DSGEPFNLPModel, x::AbstractVector, c::AbstractVec
             ε_t = @view nlp.shocks[t, :]
             for i in 1:n
                 c[eq_base + i] = try
-                    Float64(fns[i](y_t, y_lag, y_lead, ε_t, θ))
+                    Float64(_eval_spec_residual(nlp.spec, i, y_t, y_lag, y_lead, ε_t, θ))
                 catch e
                     (e isa DomainError || e isa InexactError) ? NaN : rethrow(e)
                 end
@@ -912,58 +913,79 @@ end
 # Constrained Perfect Foresight via MadNLP
 # =============================================================================
 
-function _madnlp_perfect_foresight(
+function _madnlp_perfect_foresight_core(
         spec::_CompiledSpec{FT},
         T_periods::Int,
         shocks::Matrix{FT},
-        constraints::Vector;
+        constraints::Vector,
+        y_init::Vector{FT},
+        y_term::Vector{FT},
+        x_start::Vector{FT};
         linear_solver=MadNLPCore.UmfpackSolver,
-        initial_state::Union{Nothing,AbstractVector}=nothing,
-        terminal_state::Union{Nothing,AbstractVector}=nothing,
-        initial_path::Union{Nothing,AbstractMatrix}=nothing) where {FT}
+        max_iter::Int=100,
+        tol::Real=default_abstol(Float64),
+        abstol::Real=tol,
+        emit_warn::Bool=true,
+        warn_terminal::Bool=false) where {FT}
+
+    max_iter >= 1 || throw(ArgumentError(
+        "perfect_foresight (MadNLP): max_iter must be >= 1, got $max_iter."))
+    eff_tol = Float64(abstol)
+    (isfinite(eff_tol) && eff_tol > 0.0) || throw(ArgumentError(
+        "perfect_foresight (MadNLP): abstol must be finite and > 0, got $abstol."))
 
     n = spec.n_endog
-    y_ss = spec.steady_state
-    y_term = terminal_state === nothing ? y_ss : FT.(terminal_state)
     shocks_f = Matrix{Float64}(shocks)
+    init_path_mat = Matrix{FT}(reshape(copy(x_start), n, T_periods)')
+    acc_tol = eff_tol < 1e-6 ? min(1e-6, eff_tol * 100.0) : eff_tol
 
     nlp = _DSGEPFNLPModel(spec, T_periods, shocks_f, constraints;
-                          initial_state=initial_state, terminal_state=terminal_state,
-                          initial_path=initial_path)
+                          initial_state=y_init, terminal_state=y_term,
+                          initial_path=init_path_mat)
     stats = _with_single_blas_thread() do
         MadNLPCore.madnlp(nlp;
             linear_solver=linear_solver,
             print_level=MadNLPCore.ERROR,
-            max_iter=3000,
-            tol=1e-8,
-            acceptable_tol=1e-6,
+            max_iter=max_iter,
+            tol=eff_tol,
+            acceptable_tol=acc_tol,
             rethrow_error=false,
         )
     end
 
     converged = (stats.status == MadNLPCore.SOLVE_SUCCEEDED ||
                  stats.status == MadNLPCore.SOLVED_TO_ACCEPTABLE_LEVEL)
-    if !converged
+    if !converged && emit_warn
         @warn "Constrained perfect foresight (MadNLP): solver status = $(stats.status)"
     end
 
-    # Extract solution path (reshape n × T_periods -> T_periods × n)
-    sol_vec = stats.solution
-    path_full = Matrix{FT}(undef, T_periods, n)
-    @inbounds for t in 1:T_periods, i in 1:n
-        path_full[t, i] = FT(sol_vec[(t - 1) * n + i])
-    end
-    deviations_full = path_full .- y_term'
-
-    if spec.augmented
-        orig_idx = _original_var_indices(spec)
-        path = Matrix{FT}(path_full[:, orig_idx])
-        deviations = Matrix{FT}(deviations_full[:, orig_idx])
-    else
-        path = Matrix{FT}(path_full)
-        deviations = Matrix{FT}(deviations_full)
-    end
-
+    x_sol = Vector{FT}(stats.solution)
     iter = Int(stats.iter)
-    return PerfectForesightPath{FT}(path, deviations, converged, iter, spec)
+    pf = _pf_unpack_result(x_sol, spec, T_periods, y_term, converged, iter, tol;
+                           warn_terminal=warn_terminal)
+    return pf, x_sol
+end
+
+function _madnlp_perfect_foresight(
+        spec::_CompiledSpec{FT},
+        T_periods::Int,
+        shocks::Matrix{FT},
+        constraints::Vector;
+        linear_solver=MadNLPCore.UmfpackSolver,
+        max_iter::Int=100,
+        tol::Real=default_abstol(Float64),
+        abstol::Real=tol,
+        initial_state::Union{Nothing,AbstractVector}=nothing,
+        terminal_state::Union{Nothing,AbstractVector}=nothing,
+        initial_path::Union{Nothing,AbstractMatrix}=nothing) where {FT}
+    y_init = _pf_resolve_state(spec, initial_state, "initial_state")
+    y_term = _pf_resolve_state(spec, terminal_state, "terminal_state")
+    x0 = _pf_build_initial_x(spec, T_periods, shocks, y_init, y_term;
+                             initial_path=initial_path, warm_start=:auto)
+    pf, _ = _madnlp_perfect_foresight_core(spec, T_periods, shocks, constraints,
+                                           y_init, y_term, x0;
+                                           linear_solver=linear_solver,
+                                           max_iter=max_iter, tol=tol, abstol=abstol,
+                                           emit_warn=true, warn_terminal=false)
+    return pf
 end

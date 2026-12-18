@@ -356,7 +356,24 @@ StatsAPI.vcov(m::PanelRegModel) = m.vcov_mat
 StatsAPI.residuals(m::PanelRegModel) = m.residuals
 StatsAPI.predict(m::PanelRegModel) = m.fitted
 StatsAPI.nobs(m::PanelRegModel) = m.n_obs
-StatsAPI.dof(m::PanelRegModel) = isempty(m.omitted) ? length(m.beta) : count(.!m.omitted)
+function StatsAPI.dof(m::PanelRegModel)
+    k_eff = isempty(m.omitted) ? length(m.beta) : count(.!m.omitted)
+    if m.method == :fe
+        n_abs = if m.hdfe !== nothing
+            m.hdfe.n_absorbed
+        elseif m.twoway
+            n_t = isempty(m.data.time_id) ? 0 : length(unique(m.data.time_id))
+            m.n_groups + max(n_t - 1, 0)
+        else
+            m.n_groups
+        end
+        return k_eff + n_abs
+    elseif m.method in (:re, :cre, :fd, :between)
+        return k_eff + 1
+    else
+        return k_eff
+    end
+end
 StatsAPI.loglikelihood(m::PanelRegModel) = m.loglik
 StatsAPI.aic(m::PanelRegModel) = m.aic
 StatsAPI.bic(m::PanelRegModel) = m.bic
@@ -368,11 +385,7 @@ function StatsAPI.r2(m::PanelRegModel)
 end
 
 function StatsAPI.dof_residual(m::PanelRegModel)
-    # HDFE absorption reports the exact rank of the dummy design (one-way: G;
-    # two-way: G₁+G₂−components), which subsumes the `n_groups` shortcut.
-    k_eff = StatsAPI.dof(m)
-    m.hdfe !== nothing && return m.n_obs - k_eff - m.hdfe.n_absorbed
-    m.n_obs - k_eff - (m.method == :fe ? m.n_groups : 0)
+    m.n_obs - StatsAPI.dof(m)
 end
 
 function StatsAPI.stderror(m::PanelRegModel{T}) where {T}
@@ -402,7 +415,7 @@ StatsAPI.islinear(::PanelIVModel) = true
 StatsAPI.r2(m::PanelIVModel) = m.r2_within
 
 function StatsAPI.dof_residual(m::PanelIVModel)
-    m.n_obs - length(m.beta) - (m.method == :fe_iv ? m.n_groups : 0)
+    m.n_obs - length(m.beta) - (m.method == :fe_iv ? m.n_groups : 1)
 end
 
 function StatsAPI.stderror(m::PanelIVModel{T}) where {T}
@@ -426,8 +439,17 @@ StatsAPI.coef(m::PanelLogitModel) = m.beta
 StatsAPI.vcov(m::PanelLogitModel) = m.vcov_mat
 StatsAPI.predict(m::PanelLogitModel) = m.fitted
 StatsAPI.nobs(m::PanelLogitModel) = m.n_obs
-StatsAPI.dof(m::PanelLogitModel) = length(m.beta)
-StatsAPI.dof_residual(m::PanelLogitModel) = m.n_obs - length(m.beta)
+function StatsAPI.dof(m::PanelLogitModel)
+    if m.method in (:re, :cre)
+        return length(m.beta) + 1
+    elseif m.method == :fe
+        k_act = count(j -> m.beta[j] != 0 || m.vcov_mat[j, j] > 0, eachindex(m.beta))
+        return k_act > 0 ? k_act : length(m.beta)
+    else
+        return length(m.beta)
+    end
+end
+StatsAPI.dof_residual(m::PanelLogitModel) = m.n_obs - StatsAPI.dof(m)
 StatsAPI.loglikelihood(m::PanelLogitModel) = m.loglik
 StatsAPI.aic(m::PanelLogitModel) = m.aic
 StatsAPI.bic(m::PanelLogitModel) = m.bic
@@ -453,8 +475,8 @@ StatsAPI.coef(m::PanelProbitModel) = m.beta
 StatsAPI.vcov(m::PanelProbitModel) = m.vcov_mat
 StatsAPI.predict(m::PanelProbitModel) = m.fitted
 StatsAPI.nobs(m::PanelProbitModel) = m.n_obs
-StatsAPI.dof(m::PanelProbitModel) = length(m.beta)
-StatsAPI.dof_residual(m::PanelProbitModel) = m.n_obs - length(m.beta)
+StatsAPI.dof(m::PanelProbitModel) = m.method in (:re, :cre) ? length(m.beta) + 1 : length(m.beta)
+StatsAPI.dof_residual(m::PanelProbitModel) = m.n_obs - StatsAPI.dof(m)
 StatsAPI.loglikelihood(m::PanelProbitModel) = m.loglik
 StatsAPI.aic(m::PanelProbitModel) = m.aic
 StatsAPI.bic(m::PanelProbitModel) = m.bic
@@ -507,7 +529,8 @@ function _panel_iv_f_stat(m::PanelIVModel{T}) where {T}
     k == 0 && return (0, df2, zero(T), one(T))
     f_stat = try
         T(dot(m.beta, robust_inv(m.vcov_mat) * m.beta) / k)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         T(NaN)
     end
     if isfinite(f_stat)
@@ -524,7 +547,7 @@ function _panel_binary_joint_test(m::Union{PanelLogitModel{T},PanelProbitModel{T
     df_chi = length(slope_idx)
     if df_chi == 0
         return ("Wald χ²(0)", zero(T), one(T))
-    elseif m.cov_type == :ols && isfinite(m.loglik) && isfinite(m.loglik_null)
+    elseif m.cov_type in (:ols, :mle) && isfinite(m.loglik) && isfinite(m.loglik_null)
         chi2 = max(T(2) * (m.loglik - m.loglik_null), zero(T))
         pval = T(ccdf(Chisq(df_chi), chi2))
         return ("LR χ²($df_chi)", chi2, pval)
@@ -533,7 +556,8 @@ function _panel_binary_joint_test(m::Union{PanelLogitModel{T},PanelProbitModel{T
         V_s = m.vcov_mat[slope_idx, slope_idx]
         chi2 = try
             T(dot(b_s, robust_inv(V_s) * b_s))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             T(NaN)
         end
         if isfinite(chi2)
@@ -639,9 +663,10 @@ function Base.show(io::IO, m::PanelRegModel{T}; conf_level::Real=DEFAULT_CI_MICR
         push!(left, "AR(2) z (p)" => "$(_fmt(d.ar2; digits=3)) ($(_format_pvalue(d.ar2_p)))")
     end
 
-    df1 = StatsAPI.dof(m)
+    k_active = isempty(m.omitted) ? length(m.beta) : count(.!m.omitted)
+    df1 = (m.method == :bb && !isempty(m.varnames) && m.varnames[end] == _INTERCEPT_LABEL) ? max(k_active - 1, 1) : k_active
     df2 = if m.method == :between
-        max(m.n_groups - df1 - 1, 1)
+        max(dof_residual(m), 1)
     elseif m.cov_type == :ols
         max(dof_residual(m), 1)
     else

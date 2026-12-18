@@ -281,7 +281,7 @@ function _r2_on_shock_leads(f_hat::Vector{T}, shock::Vector{T},
 
     # OLS
     ZtZ = Z' * Z
-    ZtZ_inv = try; robust_inv(ZtZ); catch; return zero(T); end
+    ZtZ_inv = try; robust_inv(ZtZ); catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); return zero(T); end
     β = ZtZ_inv * (Z' * f_hat)
     f_fitted = Z * β
 
@@ -315,7 +315,7 @@ function _r2_residual_variance(f_hat::Vector{T}, shock::Vector{T},
         end
     end
 
-    ZtZ_inv = try; robust_inv(Z' * Z); catch; return var(f_hat); end
+    ZtZ_inv = try; robust_inv(Z' * Z); catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); return var(f_hat); end
     β = ZtZ_inv * (Z' * f_hat)
     vtilde = f_hat - Z * β
 
@@ -350,15 +350,7 @@ function _lp_fevd_bootstrap(shock::Vector{T}, response::Vector{T},
 
     # Select VAR lag order with HQIC
     max_p = isnothing(var_lags_opt) ? min(12, max(1, floor(Int, T_obs / 10))) : var_lags_opt
-    p_var = max_p
-    if isnothing(var_lags_opt)
-        try
-            lag_info = select_lag_order(W, max_p)
-            p_var = lag_info.hqic
-        catch
-            p_var = min(4, max_p)
-        end
-    end
+    p_var = isnothing(var_lags_opt) ? select_lag_order(W, max_p; criterion=:hqic) : max(1, var_lags_opt)
     p_var = max(1, p_var)
 
     var_model = estimate_var(W, p_var)
@@ -510,7 +502,7 @@ function _scalar_reduced_form_fe(z::Vector{T}, y::Vector{T},
         end
     end
 
-    XtX_inv = try; robust_inv(X' * X); catch; return T[]; end
+    XtX_inv = try; robust_inv(X' * X); catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); return T[]; end
     B_rf = XtX_inv * (X' * Y_h)
     return Y_h - X * B_rf
 end
@@ -548,7 +540,7 @@ function _scalar_lp_fevd_path(z::Vector{T}, y::Vector{T},
                         X_lp[row, 2 + lags + l] = y[t - l]
                     end
                 end
-                XtX_inv = try; robust_inv(X_lp' * X_lp); catch; nothing; end
+                XtX_inv = try; robust_inv(X_lp' * X_lp); catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); nothing; end
                 if XtX_inv !== nothing
                     B_lp = XtX_inv * (X_lp' * Y_i)
                     beta_i = B_lp[2]

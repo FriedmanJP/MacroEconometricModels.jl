@@ -379,7 +379,8 @@ function _ab_concentrated_nll(A::AbstractMatrix{S}, B::AbstractMatrix{S},
     (!isfinite(ldA) || !isfinite(ldB) || sA == 0 || sB == 0) && return S(Inf)
     K = try
         B \ A
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return S(Inf)
     end
     any(!isfinite, K) && return S(Inf)
@@ -396,7 +397,8 @@ function _ab_lr_penalty(A::AbstractMatrix{S}, B::AbstractMatrix{S},
                         C1::AbstractMatrix, lr::AbstractMatrix) where {S}
     B0 = try
         A \ B
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return S(Inf)
     end
     any(!isfinite, B0) && return S(Inf)
@@ -451,7 +453,8 @@ function _ab_jacobian_rank(θ::AbstractVector{T}, pattern::SVARPattern,
     isempty(θ) && return 0
     J = try
         ForwardDiff.jacobian(x -> _ab_mapping(x, pattern, C1), θ)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return 0
     end
     any(!isfinite, J) && return 0
@@ -666,7 +669,8 @@ function _ab_se(θ::Vector{T}, pattern::SVARPattern{T}, Sigma::Matrix{T},
     obj_unpen = x -> _ab_nll_theta(x, pattern, Sigma, Tobs, nothing, zero(T))
     H = try
         ForwardDiff.hessian(obj_unpen, θ)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return nothing, nothing
     end
     any(!isfinite, H) && return nothing, nothing
@@ -674,7 +678,8 @@ function _ab_se(θ::Vector{T}, pattern::SVARPattern{T}, Sigma::Matrix{T},
     V = if pattern.long_run !== nothing && C1 !== nothing
         G = try
             ForwardDiff.jacobian(x -> _ab_lr_constraints(x, pattern, C1), θ)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return nothing, nothing
         end
         any(!isfinite, G) && return nothing, nothing
@@ -683,14 +688,16 @@ function _ab_se(θ::Vector{T}, pattern::SVARPattern{T}, Sigma::Matrix{T},
         Hn = Matrix{T}(Symmetric(transpose(N) * H * N))
         Vn = try
             Matrix{T}(robust_inv(Hermitian(Hn); silent=true))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return nothing, nothing
         end
         Matrix{T}(Symmetric(N * Vn * transpose(N)))
     else
         try
             Matrix{T}(robust_inv(Hermitian(H); silent=true))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return nothing, nothing
         end
     end
@@ -956,16 +963,144 @@ end
 
 function historical_decomposition(svar::SVARModel{T},
                                   horizon::Int=effective_nobs(svar.model);
+                                  ci_method::Symbol=:none,
+                                  n_boot::Int=200,
+                                  quantiles::AbstractVector{<:Real}=[0.16, 0.5, 0.84],
+                                  central::Symbol=:mean,
+                                  bootstrap::Symbol=:iid,
+                                  block_length::Int=0,
+                                  wild_dist::Symbol=:rademacher,
+                                  stationary_only::Bool=false,
+                                  seed::Union{Integer,Nothing}=nothing,
+                                  rng::AbstractRNG=Random.default_rng(),
+                                  shock_names::Union{Nothing,Vector{String}}=nothing,
+                                  normalize::Union{Nothing,Symbol}=nothing,
+                                  shock_size::Union{Nothing,Pair}=nothing,
                                   kwargs...) where {T}
     svar.model === nothing && throw(ArgumentError(
         "historical_decomposition(svar): SVARModel was constructed without " *
         "an underlying VARModel",
     ))
-    kw = Dict{Symbol,Any}(pairs(kwargs))
-    if !haskey(kw, :shock_names) || kw[:shock_names] === nothing
-        kw[:shock_names] = svar.shock_names
+    snames = shock_names === nothing ? copy(svar.shock_names) : Vector{String}(shock_names)
+    if ci_method === :none
+        return historical_decomposition(
+            svar.model, horizon; method=:svar, _svar_Q=svar.Q,
+            shock_names=snames, normalize=normalize, shock_size=shock_size,
+            seed=seed, rng=rng, kwargs...,
+        )
     end
-    return historical_decomposition(
-        svar.model, horizon; method=:svar, _svar_Q=svar.Q, kw...,
+    ci_method === :bootstrap || throw(ArgumentError(
+        "historical_decomposition(::SVARModel): ci_method must be :none or :bootstrap, got :$ci_method"))
+    central in (:mean, :median) || throw(ArgumentError(
+        "central must be :mean or :median, got :$central"))
+    bootstrap in (:iid, :wild, :block) || throw(ArgumentError(
+        "bootstrap must be :iid, :wild, or :block, got :$bootstrap"))
+    wild_dist in (:rademacher, :mammen) || throw(ArgumentError(
+        "wild_dist must be :rademacher or :mammen, got :$wild_dist"))
+    n_boot >= 1 || throw(ArgumentError("n_boot must be ≥ 1, got $n_boot"))
+    horizon >= 1 || throw(ArgumentError("horizon must be positive, got $horizon"))
+    _validate_compute_Q_kwargs(:ab, kwargs; caller="historical_decomposition(::SVARModel)", include_common=false)
+
+    model = svar.model
+    n, p = nvars(model), model.p
+    length(snames) == n || throw(ArgumentError(
+        "shock_names length ($(length(snames))) must match n ($n)"))
+    T_eff = effective_nobs(model)
+    T_out = min(horizon, T_eff)
+    slice_idx = (T_eff - T_out + 1):T_eff
+    Y_eff, X_obs = construct_var_matrices(model.Y, p)
+    actual_full = model.Y[(p + 1):end, :]
+    actual_out = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
+    hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
+        copy(model.dates[(p + slice_idx[1]):(p + slice_idx[end])]) : nothing
+    Y_init = model.Y[1:p, :]
+    U = model.U
+    apply_ue = _unit_effect_requested(normalize)
+    rng = _resolve_repro_rng(rng, seed)
+    seeds = rand(rng, UInt64, n_boot)
+    ab_kw = (; pairs(kwargs)...)
+
+    all_contributions = zeros(T, n_boot, T_out, n, n)
+    all_initial = zeros(T, n_boot, T_out, n)
+    all_shocks = zeros(T, n_boot, T_out, n)
+    passed = fill(false, n_boot)
+
+    _parallel_for(n_boot; greedy=true) do r
+        local_rng = Random.Xoshiro(seeds[r])
+        _suppress_warnings() do
+            U_boot = _resample_residuals(U, bootstrap, local_rng;
+                                         block_length=block_length, wild_dist=wild_dist)
+            Y_boot = _simulate_var(Y_init, model.B, U_boot, T_eff + p)
+            m_boot = estimate_var(Y_boot, p; check_stability=false)
+            if stationary_only && !is_stationary(m_boot)
+                return nothing
+            end
+            try
+                # Re-estimate AB pattern on every bootstrap draw (not freezing point svar.Q).
+                Q_boot = compute_Q(m_boot, :ab; pattern=svar.pattern, rng=local_rng, ab_kw...)
+                if apply_ue
+                    Q_boot = _apply_irf_scale(Q_boot, m_boot, _unit_effect_specs(Q_boot, m_boot, shock_size))
+                end
+                # Evaluate structural decomposition on observed historical data with (B*, Σ*, Q*).
+                U_eval = Y_eff - X_obs * m_boot.B
+                m_eval = VARModel(model.Y, p, m_boot.B, U_eval, m_boot.Sigma,
+                                  zero(T), zero(T), zero(T), model.varnames)
+                contrib, init, shk = _hd_from_Q(m_eval, Q_boot, T_out, actual_full)
+                all_contributions[r, :, :, :] = contrib
+                all_initial[r, :, :] = init
+                all_shocks[r, :, :] = shk
+                passed[r] = true
+            catch e
+                (e isa IdentificationError || e isa ConvergenceError) && return nothing
+                rethrow(e)
+            end
+        end
+        return nothing
+    end
+
+    valid_idx = findall(passed)
+    valid_count = length(valid_idx)
+    valid_count == 0 && throw(ConvergenceError(
+        "historical_decomposition(::SVARModel): all $n_boot bootstrap draws failed " *
+        "AB re-estimation or stationarity filtering"; iters=n_boot, max_iter=n_boot))
+    valid_count < n_boot && @warn "Only $valid_count/$n_boot :ab bootstrap HD draws succeeded"
+
+    @inbounds for (k, r) in enumerate(valid_idx)
+        if k != r
+            all_contributions[k, :, :, :] = @view all_contributions[r, :, :, :]
+            all_initial[k, :, :] = @view all_initial[r, :, :]
+            all_shocks[k, :, :] = @view all_shocks[r, :, :]
+        end
+    end
+
+    q_vec = T.(quantiles)
+    nq = length(q_vec)
+    contrib_q = zeros(T, T_out, n, n, nq)
+    contrib_m = zeros(T, T_out, n, n)
+    initial_q = zeros(T, T_out, n, nq)
+    initial_m = zeros(T, T_out, n)
+    shocks_m = zeros(T, T_out, n)
+    _central = central === :median ? median : mean
+    @inbounds for t in 1:T_out, i in 1:n
+        d_init = @view all_initial[1:valid_count, t, i]
+        initial_q[t, i, :] = quantile(d_init, q_vec)
+        initial_m[t, i] = _central(d_init)
+        d_shock = @view all_shocks[1:valid_count, t, i]
+        shocks_m[t, i] = _central(d_shock)
+        for j in 1:n
+            d = @view all_contributions[1:valid_count, t, i, j]
+            contrib_q[t, i, j, :] = quantile(d, q_vec)
+            contrib_m[t, i, j] = _central(d)
+        end
+    end
+
+    result = BayesianHistoricalDecomposition{T}(
+        contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual_out, T_out,
+        copy(model.varnames), snames, q_vec, :ab,
+        n_boot, valid_count, n_boot - valid_count;
+        dates=hd_dates
     )
+    return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=model,
+        settings=Dict{String,Any}("method" => "ab", "ci_method" => "bootstrap",
+                                  "n_boot" => n_boot, "bootstrap" => String(bootstrap))))
 end

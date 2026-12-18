@@ -383,7 +383,8 @@ function _svarma_ml_fit_1d_dist(shocks::AbstractMatrix{T}, dist::Symbol) where {
                 _minimize_unconstrained(nll_1d, d0;
                     method=:lbfgs, ad=:forward, iterations=80,
                     g_tol=T(1e-6), allow_f_increases=true)
-            catch
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
                 nothing
             end
             res === nothing && continue
@@ -502,7 +503,8 @@ function _svarma_ml_neg_loglik(params::AbstractVector{Tθ}, Y::Matrix{T},
         F_0 = _svarma_companion(Array{typeof(Theta_0[1]),3}(Theta_0))
         eigs_0 = try
             eigvals(F_0)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return Tθ(Inf)
         end
         if any(z -> !isfinite(abs(z)) || abs(abs(z) - 1.0) <= 1e-4, eigs_0)
@@ -516,7 +518,8 @@ function _svarma_ml_neg_loglik(params::AbstractVector{Tθ}, Y::Matrix{T},
 
     ell = try
         _svarma_ml_obs_loglik(params, Y, n, p, q, dist)
-    catch
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
         return Tθ(Inf)
     end
     total_ll = sum(ell)
@@ -560,7 +563,8 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
         _suppress_warnings(() -> _svarma_gmm_estimate(
             Y, p, q; k_iv=k_iv_eff, max_iter=min(max_iter, 300),
             tol=max(tol_T, T(1e-6)), rng=rng).model)
-    catch
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
         nothing
     end
 
@@ -590,7 +594,8 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
     function add_blaschke_family!(mu_s, Phi_s, Th_s, C_s)
         reps = try
             blaschke_representations(Th_s, C_s; tol=1e-6)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             [(Theta=Th_s, C=C_s)]
         end
         n_keep = min(length(reps), 32)
@@ -644,7 +649,8 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
         target_m2 = q == 0 ? 0 : count(z -> abs(z) > 1.0, eigvals(_svarma_companion(Th0)))
         sh0 = try
             _svarma_ml_filter(_svarma_ml_ar_residuals(Y, mu0, Phi0), Th0, C0; tol=1e-6).shocks
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             return nothing
         end
         dp0 = _svarma_ml_fit_1d_dist(sh0, dist_canon)
@@ -653,7 +659,8 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
         neg_ll_fn = p_vec -> _svarma_ml_neg_loglik(p_vec, Y, n, p, q, dist_canon, target_m2)
         v0 = try
             T(neg_ll_fn(p0))
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             T(Inf)
         end
         isfinite(v0) || return nothing
@@ -662,7 +669,8 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
             _suppress_warnings(() -> _minimize_unconstrained(neg_ll_fn, p0;
                 method=:lbfgs, ad=:forward, iterations=max_iter,
                 g_tol=tol_T, f_reltol=T(1e-12), allow_f_increases=true))
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             nothing
         end
         if res !== nothing
@@ -731,7 +739,8 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
             neg_sum_fn = p_vec -> -sum(obs_fn(p_vec))
             h_cfg = ForwardDiff.HessianConfig(neg_sum_fn, p_norm, ch_se)
             ForwardDiff.hessian(neg_sum_fn, p_norm, h_cfg)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             H_ok = false
             fill(T(NaN), d_total, d_total)
         end
@@ -750,7 +759,8 @@ function _svarma_ml_estimate(Y::Matrix{T}, p::Int, q::Int;
         G_t = try
             j_cfg = ForwardDiff.JacobianConfig(obs_fn, p_norm, ch_se)
             ForwardDiff.jacobian(obs_fn, p_norm, j_cfg)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             J_ok = false
             fill(T(NaN), T_eff, d_total)
         end

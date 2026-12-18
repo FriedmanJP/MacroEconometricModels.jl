@@ -50,7 +50,7 @@ _vecm_drift(rng::AbstractRNG, T::Int=400) =
 
         nn, pp = nvars(m), m.p
         Teff = size(Y, 1) - pp
-        kk = m.rank * nn + nn^2 * (pp - 1) + nn
+        kk = (2 * nn * m.rank - m.rank^2) + nn^2 * (pp - 1) + m.rank
         ld = logdet(m.Sigma)
         @test isfinite(m.loglik) && m.loglik < 0
         @test m.loglik ≈ -(Teff * nn / 2) * log(2pi) - (Teff / 2) * ld - Teff * nn / 2 atol = 1e-8
@@ -131,10 +131,11 @@ _vecm_drift(rng::AbstractRNG, T::Int=400) =
             @test length(m.mu) == nvars(m)
             @test m.rank == m.johansen_result.rank
             extra_det = det === :unrestricted_trend ? 2 : 1
-            @test dof(m) == nvars(m) * (m.rank + nvars(m) * (m.p - 1) + extra_det)
+            nn_d = nvars(m)
+            @test dof(m) == (2 * nn_d * m.rank - m.rank^2) + nn_d^2 * (m.p - 1) + extra_det * nn_d
             m0 = estimate_vecm(Y, 2; rank=0, deterministic=det)
             @test m0.rank == 0
-            @test dof(m0) == nvars(m0) * (nvars(m0) * (m0.p - 1) + extra_det)
+            @test dof(m0) == nvars(m0)^2 * (m0.p - 1) + extra_det * nvars(m0)
             @test length(m0.mu) == nvars(m0)
         end
 
@@ -210,7 +211,7 @@ end
     @test m.Pi ≈ zeros(3, 3) atol=1e-15
     @test m isa VECMModel{Float64}
     @test isfinite(m.aic)
-    @test m.aic ≈ logdet(m.Sigma) + 2 * (m.rank * 3 + 9 + 3) / (size(Y, 1) - 2) atol = 1e-10
+    @test m.aic ≈ logdet(m.Sigma) + 2 * (9) / (size(Y, 1) - 2) atol = 1e-10
 
     Y0 = _vecm_rw(Xoshiro(12), 400)
     m0 = estimate_vecm(Y0, 2; rank=0)
@@ -249,14 +250,14 @@ end
 
         m2 = estimate_vecm(Y, 2; rank=1)
         v2 = to_var(m2)
-        A2 = extract_ar_coefficients(v2.B, n, 2)
+        A2 = MacroEconometricModels.extract_ar_coefficients(v2.B, n, 2)
         @test A2[1] ≈ m2.Pi + In + m2.Gamma[1] atol=1e-10
         @test A2[2] ≈ -m2.Gamma[1] atol=1e-10
         @test v2.B[1, :] ≈ m2.mu atol=1e-10
 
         m3 = estimate_vecm(Y, 3; rank=1)
         v3 = to_var(m3)
-        A3 = extract_ar_coefficients(v3.B, n, 3)
+        A3 = MacroEconometricModels.extract_ar_coefficients(v3.B, n, 3)
         @test A3[1] ≈ m3.Pi + In + m3.Gamma[1] atol=1e-10
         @test A3[2] ≈ m3.Gamma[2] - m3.Gamma[1] atol=1e-10
         @test A3[3] ≈ -m3.Gamma[2] atol=1e-10

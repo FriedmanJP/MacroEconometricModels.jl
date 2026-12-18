@@ -27,7 +27,7 @@ struct PriceModelResult{T<:AbstractFloat} <: AbstractIOResult
 end
 
 """
-    io_price_model(io; dva=nothing, dtax=nothing, mode=:leontief) -> PriceModelResult{T}
+    io_price_model(io; dva=nothing, dtax=nothing, mode=:leontief, check_productive=true) -> PriceModelResult{T}
 
 Leontief **cost-push price model** (column orientation): pass-through of
 primary-cost shocks into sectoral prices
@@ -48,6 +48,8 @@ table satisfy ``p = (I - A')^{-1} v = \\mathbf{1}`` with
 - `mode` — `:leontief` (default) uses ``(I - A')^{-1}``; `:ghosh` uses the
   Dietzenbacher (1997) Ghosh price dual ``\\hat{x}^{-1} (I - B')^{-1} \\hat{x}``
   (see note below).
+- `check_productive::Bool=true` — validate Hawkins–Simon productivity (``\\rho(A) < 1``
+  or ``\\rho(B) < 1``) and throw `ArgumentError` on singular or non-productive systems.
 
 # Orientation
 Column orientation: ``A_{ij}`` = input of ``i`` per unit output of ``j``.
@@ -63,18 +65,19 @@ The dual multiplies on the left by ``(I - A')^{-1} = L'``.
     (Only the *quantity* interpretation of Ghosh is critiqued by Oosterhaven 1988.)
 """
 function io_price_model(io::IOData{T};
-                        dva=nothing, dtax=nothing, mode::Symbol=:leontief) where {T<:AbstractFloat}
+                        dva=nothing, dtax=nothing, mode::Symbol=:leontief,
+                        check_productive::Bool=true) where {T<:AbstractFloat}
     n = length(io.x)
     dv = _price_shock_vector(io, dva, n) .+ _price_shock_vector(io, dtax, n)
     if mode === :leontief
         A = technical_coefficients(io)
-        # Δp = (I − A')⁻¹ Δv  = L' Δv  (column dual)
-        M = Matrix{T}(robust_inv(Matrix{T}(I - A')))
-        dp = M * dv
+        # Δp = (I − A')⁻¹ Δv = L' Δv (column dual); validate Hawkins-Simon without pinv fallback
+        L = _checked_io_inverse(A, "A"; check_productive=check_productive)
+        dp = L' * dv
     elseif mode === :ghosh
         B = allocation_coefficients(io)
         # Dietzenbacher (1997) Ghosh price dual: x̂ Δp = G' (x̂ Δv) ⇒ Δp = x̂⁻¹ G' x̂ Δv = L' Δv
-        G = Matrix{T}(robust_inv(Matrix{T}(I - B)))
+        G = _checked_io_inverse(B, "B"; check_productive=check_productive)
         invx = _invdiag(io.x)
         dp = invx .* (G' * (io.x .* dv))
         # Guard zero-output sectors where x_i == 0 ⇒ Δp_i = Δv_i (matching L' Δv)

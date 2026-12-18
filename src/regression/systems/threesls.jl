@@ -86,6 +86,7 @@ function estimate_3sls(eqs::AbstractVector, Z;
         instruments == :common || throw(ArgumentError(
             "instruments=:perequation requires Z to be a vector of matrices"))
         Zc = Matrix{T}(Z)
+        _validate_data(Zc, "Z")
         size(Zc, 1) == Tn || throw(ArgumentError("Z must have $Tn rows; got $(size(Zc, 1))"))
         for j in 1:M
             Zs[j] = Zc
@@ -95,6 +96,7 @@ function estimate_3sls(eqs::AbstractVector, Z;
             "per-equation Z must have $M instrument matrices; got $(length(Z))"))
         for j in 1:M
             Zj = Matrix{T}(Z[j])
+            _validate_data(Zj, "Z[$j]")
             size(Zj, 1) == Tn || throw(ArgumentError("Z[$j] must have $Tn rows; got $(size(Zj, 1))"))
             Zs[j] = Zj
         end
@@ -103,6 +105,8 @@ function estimate_3sls(eqs::AbstractVector, Z;
     end
 
     for j in 1:M
+        Tn > size(Zs[j], 2) || throw(ArgumentError(
+            "equation $j requires T > number of instruments (got T=$Tn, m=$(size(Zs[j], 2)))"))
         size(Zs[j], 2) >= size(Xs[j], 2) || throw(ArgumentError(
             "equation $j order condition violated: $(size(Zs[j], 2)) instruments < $(size(Xs[j], 2)) regressors"))
     end

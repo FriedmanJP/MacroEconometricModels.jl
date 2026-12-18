@@ -199,7 +199,8 @@ Cluster-robust `t` denominator: the standard error of coefficient `j` under the 
 `_cluster_vcov`. `cluster_idx` is the precomputed per-cluster row-index vector.
 """
 function _wcb_cluster_se(X::Matrix{T}, resid::Vector{T}, XtXinv::Matrix{T},
-                         cluster_idx::Vector{Vector{Int}}, j::Int) where {T<:AbstractFloat}
+                         cluster_idx::Vector{Vector{Int}}, j::Int;
+                         n_absorbed::Int=0) where {T<:AbstractFloat}
     n, k = size(X)
     G = length(cluster_idx)
     B = zeros(T, k, k)
@@ -214,7 +215,7 @@ function _wcb_cluster_se(X::Matrix{T}, resid::Vector{T}, XtXinv::Matrix{T},
         end
         BLAS.ger!(one(T), score, score, B)
     end
-    B .*= T(G) / T(G - 1) * T(n - 1) / T(n - k)
+    B .*= T(G) / T(G - 1) * T(n - 1) / T(max(n - k - n_absorbed, 1))
     v = dot(@view(XtXinv[j, :]), B * @view(XtXinv[:, j]))
     return sqrt(max(v, zero(T)))
 end
@@ -234,7 +235,7 @@ of `O(nk)` products; no factorization is repeated.
 """
 function _wcb_run(y::Vector{T}, X::Matrix{T}, cluster_idx::Vector{Vector{Int}},
                   j::Int, r0::T, V::Matrix{T};
-                  imposenull::Bool=true) where {T<:AbstractFloat}
+                  imposenull::Bool=true, n_absorbed::Int=0) where {T<:AbstractFloat}
     n, k = size(X)
     XtX = X' * X
     # robust_inv(Symmetric(...)) returns a Symmetric wrapper; the kernels take Matrix{T}
@@ -243,7 +244,7 @@ function _wcb_run(y::Vector{T}, X::Matrix{T}, cluster_idx::Vector{Vector{Int}},
     beta = A * y
     resid = y .- X * beta
 
-    t_obs = (beta[j] - r0) / _wcb_cluster_se(X, resid, XtXinv, cluster_idx, j)
+    t_obs = (beta[j] - r0) / _wcb_cluster_se(X, resid, XtXinv, cluster_idx, j; n_absorbed=n_absorbed)
 
     # Restricted least squares: β̃ = β̂ − (X'X)⁻¹Rᵀ[R(X'X)⁻¹Rᵀ]⁻¹(Rβ̂ − r), R = eⱼᵀ
     beta_dgp = copy(beta)
@@ -278,7 +279,7 @@ function _wcb_run(y::Vector{T}, X::Matrix{T}, cluster_idx::Vector{Vector{Int}},
         @inbounds for i in 1:n
             rstar[i] = ystar[i] - rstar[i]
         end
-        se_b = _wcb_cluster_se(X, rstar, XtXinv, cluster_idx, j)
+        se_b = _wcb_cluster_se(X, rstar, XtXinv, cluster_idx, j; n_absorbed=n_absorbed)
         # Under WCR the bootstrap DGP satisfies βⱼ = r0, so the bootstrap statistic is
         # centered at r0. Under WCU it must be recentered on the sample estimate.
         t_boot[b] = se_b > 0 ? (bstar[j] - center) / se_b : T(NaN)
@@ -337,10 +338,12 @@ function _wcb_invert(y::Vector{T}, X::Matrix{T}, cluster_idx::Vector{Vector{Int}
                      j::Int, V::Matrix{T}, level::T;
                      imposenull::Bool, gridpoints::Int,
                      se_hat::T, beta_hat::T,
-                     enumerated::Bool=false) where {T<:AbstractFloat}
+                     enumerated::Bool=false,
+                     n_absorbed::Int=0) where {T<:AbstractFloat}
     alpha = one(T) - level
     pfun = r0 -> begin
-        t_obs, t_boot = _wcb_run(y, X, cluster_idx, j, r0, V; imposenull=imposenull)
+        t_obs, t_boot = _wcb_run(y, X, cluster_idx, j, r0, V;
+                                 imposenull=imposenull, n_absorbed=n_absorbed)
         _wcb_pvalues(t_obs, t_boot; enumerated=enumerated)[1]
     end
 
@@ -494,8 +497,26 @@ function wild_cluster_bootstrap(model::PanelRegModel{T}, coefficient, null_value
         "wild_cluster_bootstrap on a PanelRegModel currently supports model=:fe " *
         "(the within estimator), got :$(model.method). For other panel estimators, run " *
         "the bootstrap on the corresponding cross-sectional RegModel."))
+    k_full = size(model.X, 2)
+    j_full = _wcb_resolve_coef(coefficient, model.varnames, k_full)
+    if length(model.omitted) == k_full && any(model.omitted)
+        model.omitted[j_full] && throw(ArgumentError(
+            "coefficient '$(model.varnames[j_full])' was omitted due to collinearity"))
+        keep_idx = findall(.!model.omitted)
+        j_eff = findfirst(==(j_full), keep_idx)
+        X_raw = Matrix{T}(model.X[:, keep_idx])
+        vnames_use = model.varnames[keep_idx]
+    else
+        j_eff = j_full
+        X_raw = Matrix{T}(model.X)
+        vnames_use = model.varnames
+    end
     groups = model.data.group_id
+    cl = clusters === nothing ? groups : clusters
+    length(cl) == length(model.y) || throw(ArgumentError(
+        "clusters must have length $(length(model.y)), got $(length(cl))"))
     unique_groups = sort(unique(groups))
+    n_absorbed = 0
     if model.hdfe !== nothing
         # HDFE (T272, #371): re-absorb with the same dimensions and tolerance the
         # fit used, so the bootstrap design matches the estimated one exactly.
@@ -505,23 +526,37 @@ function wild_cluster_bootstrap(model::PanelRegModel{T}, coefficient, null_value
         # the bootstrap must then reproduce the same truncated design, not a
         # better-converged one.
         ab = _suppress_warnings() do
-            absorb_fe(Vector{T}(model.y), Matrix{T}(model.X), fe_ids;
-                      tol=h.tol, max_iter=max(h.iterations, 1), accel=h.accel)
+            absorb_fe(Vector{T}(model.y), X_raw, fe_ids;
+                      tol=h.tol, max_iter=max(h.iterations, 1), accel=h.accel,
+                      drop_singletons=false)
         end
         y_dm, X_dm = ab.y, ab.X
+        n_absorbed = _hdfe_cluster_absorbed(fe_ids, ab.marginal, cl)
+    elseif model.twoway
+        times = model.data.time_id
+        unique_times = sort(unique(times))
+        y_dm = similar(Vector{T}(model.y))
+        X_dm = similar(X_raw)
+        _twoway_demean!(y_dm, X_dm, Vector{T}(model.y), X_raw,
+                        groups, times, unique_groups, unique_times)
+        fe_ids = AbstractVector[groups, times]
+        c1, g1 = _hdfe_codes(groups)
+        c2, g2 = _hdfe_codes(times)
+        dof_tw = _hdfe_dof([c1, c2], [g1, g2])
+        n_absorbed = _hdfe_cluster_absorbed(fe_ids, dof_tw.marginal, cl)
+    elseif model.ar1_rho !== nothing
+        times = model.data.time_id
+        d_pw = _prais_winsten_fe_weights(groups, times, unique_groups, model.ar1_rho)
+        y_dm, _ = _weighted_within_demean(Vector{T}(model.y), d_pw, groups, unique_groups)
+        X_dm, _ = _weighted_within_demean_matrix(X_raw, d_pw, groups, unique_groups)
+        n_absorbed = _hdfe_cluster_absorbed(AbstractVector[groups], [length(unique_groups)], cl)
     else
         y_dm, _ = _within_demean(Vector{T}(model.y), groups, unique_groups)
-        X_dm, _ = _within_demean_matrix(Matrix{T}(model.X), groups, unique_groups)
-        if model.twoway
-            times = model.data.time_id
-            unique_times = sort(unique(times))
-            _twoway_demean!(y_dm, X_dm, Vector{T}(model.y), Matrix{T}(model.X),
-                            groups, times, unique_groups, unique_times)
-        end
+        X_dm, _ = _within_demean_matrix(X_raw, groups, unique_groups)
+        n_absorbed = _hdfe_cluster_absorbed(AbstractVector[groups], [length(unique_groups)], cl)
     end
-    cl = clusters === nothing ? groups : clusters
-    return _wild_cluster_bootstrap(y_dm, X_dm, model.varnames, cl, coefficient,
-                                   T(null_value); kwargs...)
+    return _wild_cluster_bootstrap(y_dm, X_dm, vnames_use, cl, j_eff,
+                                   T(null_value); n_absorbed=n_absorbed, kwargs...)
 end
 
 """Resolve a coefficient selector (index / name) against the design's variable names."""
@@ -547,11 +582,14 @@ function _wild_cluster_bootstrap(y::Vector{T}, X::Matrix{T}, varnames::Vector{St
                                  conf_level::Real=DEFAULT_CI_MICRO,
                                  ci_gridpoints::Int=25,
                                  enumerate::Union{Nothing,Bool}=nothing,
+                                 n_absorbed::Int=0,
                                  seed::Union{Integer,Nothing}=nothing,
                                  rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     n, k = size(X)
     length(y) == n || throw(ArgumentError("y and X must have the same number of rows"))
+    n > k + n_absorbed || throw(ArgumentError(
+        "Need n > k + n_absorbed for wild cluster bootstrap (n=$n, k=$k, n_absorbed=$n_absorbed)"))
     length(clusters) == n || throw(ArgumentError(
         "clusters must have length $n, got $(length(clusters))"))
     weights in (:rademacher, :webb) ||
@@ -561,14 +599,14 @@ function _wild_cluster_bootstrap(y::Vector{T}, X::Matrix{T}, varnames::Vector{St
 
     j = _wcb_resolve_coef(coefficient, varnames, k)
 
-    uc = unique(clusters)
-    G = length(uc)
+    cluster_idx = _cluster_buckets(clusters)
+    G = length(cluster_idx)
     G >= 2 || throw(ArgumentError("Need at least 2 clusters, got $G"))
-    cluster_idx = [findall(==(g), clusters) for g in uc]
 
     V, enumerated = _wcb_weight_matrix(G, n_boot, weights, rng, T; enumerate=enumerate)
 
-    t_obs, t_boot = _wcb_run(y, X, cluster_idx, j, null_value, V; imposenull=imposenull)
+    t_obs, t_boot = _wcb_run(y, X, cluster_idx, j, null_value, V;
+                             imposenull=imposenull, n_absorbed=n_absorbed)
     p_sym, p_et = _wcb_pvalues(t_obs, t_boot; enumerated=enumerated)
 
     # Reference asymptotic p-value from the same cluster-robust t
@@ -577,12 +615,13 @@ function _wild_cluster_bootstrap(y::Vector{T}, X::Matrix{T}, varnames::Vector{St
     XtXinv = Matrix{T}(robust_inv(Symmetric(X' * X)))
     beta = XtXinv * (X' * y)
     resid = y .- X * beta
-    se_hat = _wcb_cluster_se(X, resid, XtXinv, cluster_idx, j)
+    se_hat = _wcb_cluster_se(X, resid, XtXinv, cluster_idx, j; n_absorbed=n_absorbed)
 
     lo, hi = if ci
         _wcb_invert(y, X, cluster_idx, j, V, T(conf_level);
                     imposenull=imposenull, gridpoints=ci_gridpoints,
-                    se_hat=se_hat, beta_hat=beta[j], enumerated=enumerated)
+                    se_hat=se_hat, beta_hat=beta[j], enumerated=enumerated,
+                    n_absorbed=n_absorbed)
     else
         (T(NaN), T(NaN))
     end

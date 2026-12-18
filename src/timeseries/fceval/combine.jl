@@ -48,6 +48,8 @@ function combine_forecasts(actual::AbstractVector{<:Real}, F::AbstractMatrix{<:R
     M >= 1 || throw(ArgumentError("need at least one forecast"))
     Fm = Matrix{T}(F)
     a = collect(T, actual)
+    _validate_data(a, "actual")
+    _validate_data(Fm, "F")
 
     mse = T[mean(abs2, a .- @view Fm[:, j]) for j in 1:M]
 

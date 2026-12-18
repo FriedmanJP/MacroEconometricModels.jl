@@ -159,8 +159,8 @@ function _egarch_negloglik(params::AbstractVector{S}, y::AbstractVector, p::Int,
     gamma = params[3+q:2+2q]
     beta = params[3+2q:2+2q+p]
 
-    # Stationarity of log-variance check
-    sum(abs.(beta)) >= one(S) && return S(1e10)
+    # Exact stationarity of log-variance AR(p): companion spectral radius < 1 (Nelson 1991)
+    !_roots_inside_unit_circle(beta) && return S(1e10)
 
     shape = _vol_shape_transform(params[end], dist)
     E_abs_z = _vol_expected_abs_z(dist, shape)
@@ -270,7 +270,7 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
     method === :mle || throw(ArgumentError("estimate_garch: method must be :mle; got :$method"))
     _vol_dist_check(dist)
     _validate_data(y, "y")
-    _validate_volatility_inputs(y, p, q)
+    _validate_volatility_inputs(y, p, q; dof=2 + q + p + _vol_dist_nparams(dist))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
@@ -331,7 +331,8 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
         S = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, y_vec, p, q; dist=dist),
                                  params_cache)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, k)
     end
 
@@ -344,7 +345,8 @@ function estimate_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbol
             score = ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, y_vec, p, q; dist=dist),
                                          params_cache)
             norm(vec(sum(score; dims=1))) < T(1e-3)
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             false
         end
     end
@@ -392,7 +394,8 @@ function StatsAPI.vcov(m::GARCHModel{T}; cov_type::Symbol=:robust) where {T}
             else
                 _hessian_cov_inv(H)
             end
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T(NaN), n_params, n_params)
         end
     end
@@ -442,7 +445,7 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
     method === :mle || throw(ArgumentError("estimate_egarch: method must be :mle; got :$method"))
     _vol_dist_check(dist)
     _validate_data(y, "y")
-    _validate_volatility_inputs(y, p, q)
+    _validate_volatility_inputs(y, p, q; dof=2 + 2q + p + _vol_dist_nparams(dist))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
@@ -498,11 +501,12 @@ function estimate_egarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
         H = _numerical_hessian(obj, params_cache)
         S = ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, y_vec, p, q; dist=dist), params_cache)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, k)
     end
 
-    if !isfinite(negll) || negll >= T(1e9) || sum(abs, beta) >= one(T)
+    if !isfinite(negll) || negll >= T(1e9) || !_roots_inside_unit_circle(beta)
         converged = false
     end
     converged || _warn_nonconvergence("estimate_egarch", iters, max_iter; metric=loglik)
@@ -543,7 +547,8 @@ function StatsAPI.vcov(m::EGARCHModel{T}; cov_type::Symbol=:robust) where {T}
             else
                 _hessian_cov_inv(H)
             end
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T(NaN), n_params, n_params)
         end
     end
@@ -591,7 +596,7 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
     method === :mle || throw(ArgumentError("estimate_gjr_garch: method must be :mle; got :$method"))
     _vol_dist_check(dist)
     _validate_data(y, "y")
-    _validate_volatility_inputs(y, p, q)
+    _validate_volatility_inputs(y, p, q; dof=2 + 2q + p + _vol_dist_nparams(dist))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
@@ -648,7 +653,8 @@ function estimate_gjr_garch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Sy
         H = _numerical_hessian(obj, params_cache)
         S = ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, y_vec, p, q; dist=dist), params_cache)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, k)
     end
 
@@ -696,7 +702,8 @@ function StatsAPI.vcov(m::GJRGARCHModel{T}; cov_type::Symbol=:robust) where {T}
             else
                 _hessian_cov_inv(H)
             end
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T(NaN), n_params, n_params)
         end
     end
@@ -800,7 +807,7 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
                          max_iter::Int=1000) where {T<:AbstractFloat}
     method === :mle || throw(ArgumentError("estimate_igarch: method must be :mle; got :$method"))
     _validate_data(y, "y")
-    _validate_volatility_inputs(y, p, q)
+    _validate_volatility_inputs(y, p, q; dof=1 + q + p)
     p < 1 && throw(ArgumentError("IGARCH requires GARCH order p ≥ 1, got $p"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
@@ -851,7 +858,8 @@ function estimate_igarch(y::AbstractVector{T}, p::Int=1, q::Int=1; method::Symbo
         H = _numerical_hessian(obj, params_opt)
         S = ForwardDiff.jacobian(θ -> _igarch_loglik_contribs(θ, y_vec, p, q), params_opt)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, k)
     end
 
@@ -890,9 +898,10 @@ end
 
 # reconstruct the free-param vector from stored fields (inverse simplex)
 function _igarch_reconstruct_free(m::IGARCHModel{T}) where {T}
-    w = vcat(m.alpha, m.beta)
+    lo = sqrt(floatmin(T))
+    w = max.(vcat(m.alpha, m.beta), lo)
     theta = [log(w[i] / w[end]) for i in 1:(m.q + m.p - 1)]
-    vcat(m.mu, log(m.omega), theta)
+    vcat(m.mu, log(max(m.omega, lo)), theta)
 end
 
 # =============================================================================
@@ -921,13 +930,15 @@ function _volatility_delta_vcov(m, ncoef::Int, cov_type::Symbol,
             else
                 _hessian_cov_inv(H)
             end
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T(NaN), ncoef, ncoef)
         end
     end
     J = try
         ForwardDiff.jacobian(coef_map, free)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return fill(T(NaN), ncoef, ncoef)
     end
     C = J * V * J'
@@ -1030,7 +1041,7 @@ comp = component_variances(m)   # (permanent, transitory, total)
 function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::Int=1000) where {T<:AbstractFloat}
     method === :mle || throw(ArgumentError("estimate_cgarch: method must be :mle; got :$method"))
     _validate_data(y, "y")
-    _validate_volatility_inputs(y, 1, 1)
+    _validate_volatility_inputs(y, 1, 1; dof=6)
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     y_vec = Vector{T}(y)
     n = length(y_vec)
@@ -1079,7 +1090,8 @@ function estimate_cgarch(y::AbstractVector{T}; method::Symbol=:mle, max_iter::In
         H = _numerical_hessian(obj, params_opt)
         S = ForwardDiff.jacobian(θ -> _cgarch_loglik_contribs(θ, y_vec), params_opt)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), k, k)
     end
 
@@ -1106,8 +1118,12 @@ function StatsAPI.stderror(m::CGARCHModel{T}; cov_type::Symbol=:robust) where {T
     return T[sqrt(max(V[i, i], zero(T))) for i in 1:size(V, 1)]
 end
 
-_cgarch_reconstruct_free(m::CGARCHModel{T}) where {T} =
-    T[m.mu, log(m.omega), log(m.rho / (one(T) - m.rho)), log(m.phi), log(m.alpha), log(m.beta)]
+function _cgarch_reconstruct_free(m::CGARCHModel{T}) where {T}
+    lo = sqrt(floatmin(T))
+    rho_c = clamp(m.rho, lo, one(T) - eps(T))
+    T[m.mu, log(max(m.omega, lo)), log(rho_c / (one(T) - rho_c)),
+      log(max(m.phi, lo)), log(max(m.alpha, lo)), log(max(m.beta, lo))]
+end
 
 # =============================================================================
 # APARCH (Ding–Granger–Engle 1993)
@@ -1253,7 +1269,8 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
                          max_iter::Int=1500) where {T<:AbstractFloat}
     method === :mle || throw(ArgumentError("estimate_aparch: method must be :mle; got :$method"))
     _validate_data(y, "y")
-    _validate_volatility_inputs(y, p, q)
+    ap_dof = 2 + q + (fix_gamma === nothing ? q : 0) + p + (fix_delta === nothing ? 1 : 0)
+    _validate_volatility_inputs(y, p, q; dof=ap_dof)
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     fix_delta !== nothing && fix_delta <= 0 && throw(ArgumentError("fix_delta must be > 0"))
     fix_gamma !== nothing && abs(fix_gamma) >= 1 && throw(ArgumentError("fix_gamma must be in (-1, 1)"))
@@ -1315,7 +1332,8 @@ function estimate_aparch(y::AbstractVector{T}, p::Int=1, q::Int=1;
         H = _numerical_hessian(obj, params_opt)
         S = ForwardDiff.jacobian(θ -> _aparch_loglik_contribs(θ, y_vec, lay), params_opt)
         Matrix{T}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), n_params, n_params)
     end
 
@@ -1347,10 +1365,11 @@ function StatsAPI.stderror(m::APARCHModel{T}; cov_type::Symbol=:robust) where {T
 end
 
 function _aparch_reconstruct_free(m::APARCHModel{T}, lay::_APARCHLayout) where {T}
-    v = T[m.mu, log(m.omega)]
-    append!(v, log.(m.alpha))
-    lay.fix_gamma === nothing && append!(v, atanh.(m.gamma))
-    append!(v, log.(m.beta))
-    lay.fix_delta === nothing && push!(v, log(m.delta))
+    lo = sqrt(floatmin(T))
+    v = T[m.mu, log(max(m.omega, lo))]
+    append!(v, log.(max.(m.alpha, lo)))
+    lay.fix_gamma === nothing && append!(v, atanh.(clamp.(m.gamma, -(one(T) - eps(T)), one(T) - eps(T))))
+    append!(v, log.(max.(m.beta, lo)))
+    lay.fix_delta === nothing && push!(v, log(max(m.delta, lo)))
     v
 end

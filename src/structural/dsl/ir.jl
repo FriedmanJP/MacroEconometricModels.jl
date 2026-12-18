@@ -53,7 +53,7 @@ end
     SymExpr(kind::Symbol, val::Any, args::Vector{SymExpr})
 
 Pure-data, immutable symbolic expression tree used across compiler passes,
-symbolic FOC differentiation, and zero-`eval` [`TapeKernel`](@ref) lowering.
+symbolic FOC differentiation, and zero-`eval` `MacroEconometricModels.TapeKernel` lowering.
 
 # Fields
 - `kind::Symbol`: canonical node tag in `{:const, :var, :shock, :param, :ident, :ref, :call, :expect}`.
@@ -61,7 +61,7 @@ symbolic FOC differentiation, and zero-`eval` [`TapeKernel`](@ref) lowering.
 - `args::Vector{SymExpr}`: child operand subexpressions (empty for leaf nodes, operator arguments for `:call`, `[inner]` for `:expect`).
 
 # See Also
-[`ExpectationNode`](@ref), [`parse_symexpr`](@ref), [`to_expr`](@ref), [`sym_diff`](@ref)
+[`ExpectationNode`](@ref), `MacroEconometricModels.parse_symexpr`, `MacroEconometricModels.to_expr`, `MacroEconometricModels.sym_diff`
 """
 struct SymExpr
     kind::Symbol
@@ -81,7 +81,7 @@ Construct a numeric constant [`SymExpr`](@ref) leaf node.
 - `SymExpr`: `:const` expression node storing `Float64(x)`.
 
 # See Also
-[`SymExpr`](@ref), [`sym_param`](@ref), [`sym_call`](@ref)
+[`SymExpr`](@ref), `MacroEconometricModels.sym_param`, `MacroEconometricModels.sym_call`
 """
 sym_const(x::Real) = SymExpr(:const, Float64(x), SymExpr[])
 
@@ -98,7 +98,7 @@ Construct a resolved endogenous variable reference `name[t + offset]`.
 - `SymExpr`: `:var` expression node storing `(name, offset)`.
 
 # See Also
-[`SymExpr`](@ref), [`sym_ref`](@ref), [`sym_shock`](@ref)
+[`SymExpr`](@ref), `MacroEconometricModels.sym_ref`, `MacroEconometricModels.sym_shock`
 """
 sym_var(name::Symbol, offset::Int=0) = SymExpr(:var, (name, offset), SymExpr[])
 
@@ -115,7 +115,7 @@ Construct a resolved exogenous shock reference `name[t + offset]`.
 - `SymExpr`: `:shock` expression node storing `(name, offset)`.
 
 # See Also
-[`SymExpr`](@ref), [`sym_var`](@ref), [`ShockDecl`](@ref)
+[`SymExpr`](@ref), `MacroEconometricModels.sym_var`, [`ShockDecl`](@ref)
 """
 sym_shock(name::Symbol, offset::Int=0) = SymExpr(:shock, (name, offset), SymExpr[])
 
@@ -131,7 +131,7 @@ Construct a resolved parameter reference [`SymExpr`](@ref).
 - `SymExpr`: `:param` expression node storing `name`.
 
 # See Also
-[`SymExpr`](@ref), [`ParameterDecl`](@ref), [`sym_ident`](@ref)
+[`SymExpr`](@ref), [`ParameterDecl`](@ref), `MacroEconometricModels.sym_ident`
 """
 sym_param(name::Symbol) = SymExpr(:param, name, SymExpr[])
 
@@ -139,7 +139,7 @@ sym_param(name::Symbol) = SymExpr(:param, name, SymExpr[])
     sym_ident(name::Symbol) -> SymExpr
 
 Construct an unresolved bare identifier [`SymExpr`](@ref) prior to scope
-resolution in [`ScopePortCheckPass`](@ref).
+resolution in `MacroEconometricModels.ScopePortCheckPass`.
 
 # Arguments
 - `name::Symbol`: bare identifier symbol.
@@ -148,7 +148,7 @@ resolution in [`ScopePortCheckPass`](@ref).
 - `SymExpr`: `:ident` expression node storing `name`.
 
 # See Also
-[`SymExpr`](@ref), [`sym_param`](@ref), [`ScopePortCheckPass`](@ref)
+[`SymExpr`](@ref), `MacroEconometricModels.sym_param`, `MacroEconometricModels.ScopePortCheckPass`
 """
 sym_ident(name::Symbol) = SymExpr(:ident, name, SymExpr[])
 
@@ -156,7 +156,7 @@ sym_ident(name::Symbol) = SymExpr(:ident, name, SymExpr[])
     sym_ref(name::Symbol, offset::Int=0) -> SymExpr
 
 Construct an unresolved time-indexed variable or shock reference
-`name[t + offset]` prior to [`ScopePortCheckPass`](@ref).
+`name[t + offset]` prior to `MacroEconometricModels.ScopePortCheckPass`.
 
 # Arguments
 - `name::Symbol`: referenced variable or shock identifier.
@@ -166,7 +166,7 @@ Construct an unresolved time-indexed variable or shock reference
 - `SymExpr`: `:ref` expression node storing `(name, offset)`.
 
 # See Also
-[`SymExpr`](@ref), [`sym_var`](@ref), [`sym_shock`](@ref)
+[`SymExpr`](@ref), `MacroEconometricModels.sym_var`, `MacroEconometricModels.sym_shock`
 """
 sym_ref(name::Symbol, offset::Int=0) = SymExpr(:ref, (name, offset), SymExpr[])
 
@@ -184,7 +184,7 @@ Construct a pure mathematical function or operator call node in [`SymExpr`](@ref
 - `SymExpr`: `:call` expression node applying `op` to `args`.
 
 # See Also
-[`SymExpr`](@ref), [`sym_const`](@ref), [`sym_diff`](@ref)
+[`SymExpr`](@ref), `MacroEconometricModels.sym_const`, `MacroEconometricModels.sym_diff`
 """
 sym_call(op::Symbol, args::SymExpr...) = SymExpr(:call, op, SymExpr[args...])
 sym_call(op::Symbol, args::Vector{SymExpr}) = SymExpr(:call, op, args)
@@ -212,7 +212,7 @@ in [`SymExpr`](@ref).
 - `SpecificationError`: if `vintage > 0` or `mode` is not in `(:default, :consensus, :individual)`.
 
 # See Also
-[`ExpectationNode`](@ref), [`ExpectationLiftPass`](@ref), [`InformationDecl`](@ref)
+[`ExpectationNode`](@ref), `MacroEconometricModels.ExpectationLiftPass`, [`InformationDecl`](@ref)
 """
 sym_expect(inner::SymExpr; info::Symbol=:full, vintage::Int=0, mode::Symbol=:default) =
     SymExpr(:expect, ExpectationNode(info, vintage, mode), SymExpr[inner])
@@ -466,7 +466,7 @@ Convert a pure-data [`SymExpr`](@ref) back into a standard Julia expression
 - `SpecificationError`: if `se.kind` is not a recognized canonical node kind.
 
 # See Also
-[`SymExpr`](@ref), [`parse_symexpr`](@ref)
+[`SymExpr`](@ref), `MacroEconometricModels.parse_symexpr`
 """
 function to_expr(se::SymExpr)
     k = se.kind
@@ -562,7 +562,7 @@ Pure-data endogenous variable declaration inside [`BlockIR`](@ref) /
 [`EconomyIR`](@ref).
 
 Set `scale = :log` for automatic log-level substitution
-``x_t \\mapsto \\exp(\\tilde{x}_t)`` during [`LogScaleTransformPass`](@ref).
+``x_t \\mapsto \\exp(\\tilde{x}_t)`` during `MacroEconometricModels.LogScaleTransformPass`.
 
 # Fields
 - `name::Symbol`: endogenous variable identifier.
@@ -573,7 +573,7 @@ Set `scale = :log` for automatic log-level substitution
 - `description::String`: optional human-readable description.
 
 # See Also
-[`LogScaleTransformPass`](@ref), [`BlockIR`](@ref), [`EconomyIR`](@ref)
+`MacroEconometricModels.LogScaleTransformPass`, [`BlockIR`](@ref), [`EconomyIR`](@ref)
 """
 struct VariableDecl
     name::Symbol
@@ -674,7 +674,7 @@ without recompiling the IR and classify them strictly into `θ_dyn`.
 - `blocks::Vector{Pair{Symbol,SymExpr}}=Pair{Symbol,SymExpr}[]`: optional multi-block attention allocation weights.
 
 # See Also
-[`ExpectationNode`](@ref), [`ExpectationLiftPass`](@ref), [`HasInformationFriction`](@ref)
+[`ExpectationNode`](@ref), `MacroEconometricModels.ExpectationLiftPass`, [`HasInformationFriction`](@ref)
 """
 struct InformationDecl
     name::Symbol
@@ -891,7 +891,7 @@ overflow-free log-normalized certainty-equivalent equations.
 - `ce::Union{Nothing,Symbol}=nothing`: optional variable name bound to ``\\mu_t``.
 
 # See Also
-[`EpsteinZinIR`](@ref), [`OptimizeIR`](@ref), [`OptimizeFOCPass`](@ref)
+[`EpsteinZinIR`](@ref), [`OptimizeIR`](@ref), `MacroEconometricModels.OptimizeFOCPass`
 """
 struct EpsteinZin{T<:AbstractFloat}
     beta::T
@@ -951,7 +951,7 @@ inside [`OptimizeIR`](@ref).
 - `ce_var::Union{Nothing,Symbol}`: optional model variable name bound to ``\\mu_t``.
 
 # See Also
-[`EpsteinZin`](@ref), [`OptimizeIR`](@ref), [`OptimizeFOCPass`](@ref)
+[`EpsteinZin`](@ref), [`OptimizeIR`](@ref), `MacroEconometricModels.OptimizeFOCPass`
 """
 struct EpsteinZinIR
     discount::SymExpr
@@ -976,7 +976,7 @@ end
 
 Pure-data representation of an intertemporal optimization problem (`@optimize`)
 for automatic symbolic first-order condition derivation via
-[`OptimizeFOCPass`](@ref) and direct Bellman or LQG rational-inattention
+`MacroEconometricModels.OptimizeFOCPass` and direct Bellman or LQG rational-inattention
 lowering.
 
 # Fields
@@ -988,7 +988,7 @@ lowering.
 - `recursive::Union{Nothing,EpsteinZinIR}`: optional recursive preference specification (`nothing` for standard time-additive expected utility).
 
 # See Also
-[`OptimizeFOCPass`](@ref), [`EpsteinZinIR`](@ref), [`BlockIR`](@ref), [`extract_lqg_ri`](@ref)
+`MacroEconometricModels.OptimizeFOCPass`, [`EpsteinZinIR`](@ref), [`BlockIR`](@ref), [`extract_lqg_ri`](@ref)
 """
 struct OptimizeIR
     discount::SymExpr
@@ -1097,7 +1097,7 @@ produced by [`@block`](@ref), [`@model`](@ref), or [`EquationBlock`](@ref).
 - `constraints::Vector{ConstraintIR}`: box, inequality, equality, and complementarity constraints.
 - `steady_state_exprs::Vector{Pair{Symbol,SymExpr}}`: optional analytical steady-state override formulas keyed by variable symbol.
 - `calibrations::Vector{CalibrationTargetIR}`: steady-state parameter calibration targets.
-- `optimize::Union{Nothing,OptimizeIR}`: optional `@optimize` specification lowered by [`OptimizeFOCPass`](@ref).
+- `optimize::Union{Nothing,OptimizeIR}`: optional `@optimize` specification lowered by `MacroEconometricModels.OptimizeFOCPass`.
 
 # See Also
 [`EquationBlock`](@ref), [`EconomyIR`](@ref), [`@block`](@ref)
@@ -1474,6 +1474,16 @@ function _norm_calibrations(items)
     return out
 end
 
+# Thread-safe transient cache for compiled EquationBlock / AgentBlock TapeKernels
+mutable struct _BlockKernelCache
+    @atomic payload::Any
+    const lock::ReentrantLock
+end
+_BlockKernelCache() = _BlockKernelCache(nothing, ReentrantLock())
+Base.:(==)(::_BlockKernelCache, ::_BlockKernelCache) = true
+Base.isequal(::_BlockKernelCache, ::_BlockKernelCache) = true
+Base.hash(::_BlockKernelCache, h::UInt) = hash(:_BlockKernelCache, h)
+
 """
     EquationBlock(ir::BlockIR) <: AbstractBlock
     EquationBlock(name::Symbol; inputs=Symbol[], outputs=Symbol[], params=ParameterDecl[], variables=VariableDecl[], shocks=ShockDecl[], information=InformationDecl[], equations=EquationIR[], constraints=ConstraintIR[], steady_state=Pair{Symbol,SymExpr}[], calibrations=CalibrationTargetIR[], optimize=nothing) -> EquationBlock
@@ -1484,6 +1494,7 @@ pure-data IR.
 
 # Fields
 - `ir::BlockIR`: underlying pure-data [`BlockIR`](@ref) specification.
+- `kernel_cache::_BlockKernelCache`: thread-safe transient cache storing compiled block `TapeKernel`s across steady-state, transition, and SSJ evaluations.
 
 # Keyword Arguments
 - `inputs::AbstractVector{Symbol}=Symbol[]`: aggregate input port symbols consumed from upstream blocks.
@@ -1503,7 +1514,13 @@ pure-data IR.
 """
 struct EquationBlock <: AbstractBlock
     ir::BlockIR
+    kernel_cache::_BlockKernelCache
 end
+
+EquationBlock(ir::BlockIR) = EquationBlock(ir, _BlockKernelCache())
+Base.:(==)(a::EquationBlock, b::EquationBlock) = a.ir == b.ir
+Base.isequal(a::EquationBlock, b::EquationBlock) = isequal(a.ir, b.ir)
+Base.hash(a::EquationBlock, h::UInt) = hash(a.ir, hash(:EquationBlock, h))
 
 function EquationBlock(
     name::Symbol;
@@ -1567,13 +1584,20 @@ declared with [`@agent`](@ref).
 
 # Fields
 - `ir::AgentBlockIR`: underlying pure-data [`AgentBlockIR`](@ref) specification.
+- `kernel_cache::_BlockKernelCache`: thread-safe transient cache storing compiled agent `TapeKernel`s across Bellman, simulation, and SSJ evaluations.
 
 # See Also
 [`AgentBlockIR`](@ref), [`@agent`](@ref), [`AbstractAgentBlock`](@ref), [`Economy`](@ref)
 """
 struct AgentBlock <: AbstractAgentBlock
     ir::AgentBlockIR
+    kernel_cache::_BlockKernelCache
 end
+
+AgentBlock(ir::AgentBlockIR) = AgentBlock(ir, _BlockKernelCache())
+Base.:(==)(a::AgentBlock, b::AgentBlock) = a.ir == b.ir
+Base.isequal(a::AgentBlock, b::AgentBlock) = isequal(a.ir, b.ir)
+Base.hash(a::AgentBlock, h::UInt) = hash(a.ir, hash(:AgentBlock, h))
 
 block_name(b::AgentBlock) = b.ir.name
 block_ports(b::AgentBlock) = (inputs=b.ir.inputs, outputs=b.ir.outputs)

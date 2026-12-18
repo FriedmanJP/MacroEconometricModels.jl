@@ -161,7 +161,7 @@ end
         Theta_fund = [-0.45 0.1; -0.15 0.35]
         sim_f = dgp_ssvarma(; T=400, Phi=Phi_true, Theta=Theta_fund, C=C_true,
                             dist=:student_t, nu=5.0, seed=9052)
-        res_f = ssvarma_filter_shocks(sim_f.Y, sim_f.mu, sim_f.Phi, sim_f.Theta, sim_f.C)
+        res_f = MacroEconometricModels.ssvarma_filter_shocks(sim_f.Y, sim_f.mu, sim_f.Phi, sim_f.Theta, sim_f.C)
         @test res_f.n_fundamental == 2 && res_f.n_nonfundamental == 0
         @test maximum(abs, res_f.shocks[40:end, :] .- sim_f.eta[41:end, :]) < 1e-10
 
@@ -169,7 +169,7 @@ end
         Theta_mix = [-0.5 0.0; 1.0 -2.0]
         sim_m = dgp_ssvarma(; T=400, Phi=Phi_true, Theta=Theta_mix, C=C_true,
                             dist=:laplace, seed=9053)
-        res_m = ssvarma_filter_shocks(sim_m.Y, sim_m.mu, sim_m.Phi, sim_m.Theta, sim_m.C)
+        res_m = MacroEconometricModels.ssvarma_filter_shocks(sim_m.Y, sim_m.mu, sim_m.Phi, sim_m.Theta, sim_m.C)
         @test res_m.n_fundamental == 1 && res_m.n_nonfundamental == 1
         # At boundary gap ≥ 40, |2.0|^{-40} < 1e-12; also check stronger roots for 20:380
         @test maximum(abs, res_m.shocks[40:360, :] .- sim_m.eta[41:361, :]) < 1e-10
@@ -177,14 +177,14 @@ end
         Theta_mix_strong = [-0.25 0.0; 1.0 -4.0]
         sim_ms = dgp_ssvarma(; T=400, Phi=nothing, Theta=Theta_mix_strong, C=C_true,
                              dist=:student_t, nu=5.0, seed=9054)
-        res_ms = ssvarma_filter_shocks(sim_ms.Y, sim_ms.Theta, sim_ms.C)
+        res_ms = MacroEconometricModels.ssvarma_filter_shocks(sim_ms.Y, sim_ms.Theta, sim_ms.C)
         @test maximum(abs, res_ms.shocks[20:380, :] .- sim_ms.eta[20:380, :]) < 1e-10
 
         # (c) Purely non-fundamental (both |λ| > 1)
         Theta_pure = [-2.0 0.2; -0.4 -2.5]
         sim_p = dgp_ssvarma(; T=400, Phi=Phi_true, Theta=Theta_pure, C=C_true,
                             dist=:mixture_normal_asym, seed=9055)
-        res_p = ssvarma_filter_shocks(sim_p.Y, sim_p.mu, sim_p.Phi, sim_p.Theta, sim_p.C)
+        res_p = MacroEconometricModels.ssvarma_filter_shocks(sim_p.Y, sim_p.mu, sim_p.Phi, sim_p.Theta, sim_p.C)
         @test res_p.n_fundamental == 0 && res_p.n_nonfundamental == 2
         @test maximum(abs, res_p.shocks[40:360, :] .- sim_p.eta[41:361, :]) < 1e-10
 
@@ -193,7 +193,7 @@ end
         Theta_cplx = [-1.6 -1.2; 1.2 -1.6]
         sim_c = dgp_ssvarma(; T=400, Phi=Phi_true, Theta=Theta_cplx, C=C_true,
                             dist=:skew, seed=9056)
-        res_c = ssvarma_filter_shocks(sim_c.Y, sim_c.mu, sim_c.Phi, sim_c.Theta, sim_c.C)
+        res_c = MacroEconometricModels.ssvarma_filter_shocks(sim_c.Y, sim_c.mu, sim_c.Phi, sim_c.Theta, sim_c.C)
         @test res_c.n_fundamental == 0 && res_c.n_nonfundamental == 2
         @test maximum(abs, res_c.shocks[40:360, :] .- sim_c.eta[41:361, :]) < 1e-10
 
@@ -203,21 +203,21 @@ end
         Theta_q2 = [-(R1 + R2), R1 * R2]
         sim_q2 = dgp_ssvarma(; T=400, Phi=Phi_true, Theta=Theta_q2, C=C_true,
                              dist=:student_t, nu=5.0, seed=9057)
-        res_q2 = ssvarma_filter_shocks(sim_q2.Y, sim_q2.mu, sim_q2.Phi, sim_q2.Theta, sim_q2.C)
+        res_q2 = MacroEconometricModels.ssvarma_filter_shocks(sim_q2.Y, sim_q2.mu, sim_q2.Phi, sim_q2.Theta, sim_q2.C)
         @test res_q2.n_fundamental == 3 && res_q2.n_nonfundamental == 1
         @test maximum(abs, res_q2.shocks[40:360, :] .- sim_q2.eta[41:361, :]) < 1e-10
 
         # (f) Pure SVAR (q = 0)
         sim_q0 = dgp_ssvarma(; T=100, Phi=Phi_true, Theta=nothing, C=C_true, seed=9058)
-        res_q0 = ssvarma_filter_shocks(sim_q0.Y, sim_q0.mu, sim_q0.Phi, sim_q0.Theta, sim_q0.C)
+        res_q0 = MacroEconometricModels.ssvarma_filter_shocks(sim_q0.Y, sim_q0.mu, sim_q0.Phi, sim_q0.Theta, sim_q0.C)
         @test maximum(abs, res_q0.shocks .- sim_q0.eta[2:end, :]) < 1e-12
 
         # (g) Unit-root and singular-C guards
         rng = Xoshiro(90581)
         U_bad1 = randn(rng, 30, 2)
         U_bad2 = randn(rng, 30, 2)
-        @test_throws IdentificationError ssvarma_filter_shocks(U_bad1, [-1.0 0.0; 0.0 -0.5], C_true)
-        @test_throws SingularSystemError ssvarma_filter_shocks(U_bad2, Theta_mix, [1.0 2.0; 2.0 4.0])
+        @test_throws IdentificationError MacroEconometricModels.ssvarma_filter_shocks(U_bad1, [-1.0 0.0; 0.0 -0.5], C_true)
+        @test_throws SingularSystemError MacroEconometricModels.ssvarma_filter_shocks(U_bad2, Theta_mix, [1.0 2.0; 2.0 4.0])
     end
 
     @testset "4. Exact Finite-Sample Log-Jacobian vs ForwardDiff (< 1e-12)" begin
@@ -230,8 +230,8 @@ end
         # (a) Fundamental q = 1 and q = 2: direct ForwardDiff on U -> shocks
         for Th in (reshape([-0.4 0.1; -0.1 0.3], 2, 2, 1),
                    cat([-0.6 0.0; 0.1 -0.5], [0.08 0.0; -0.02 0.06]; dims=3))
-            res = ssvarma_filter_shocks(U0, Th, C_mat)
-            J_fd = ForwardDiff.jacobian(u -> vec(ssvarma_filter_shocks(reshape(u, T_small, n), Th, C_mat).shocks),
+            res = MacroEconometricModels.ssvarma_filter_shocks(U0, Th, C_mat)
+            J_fd = ForwardDiff.jacobian(u -> vec(MacroEconometricModels.ssvarma_filter_shocks(reshape(u, T_small, n), Th, C_mat).shocks),
                                         vec(U0))
             logjac_fd = -first(logabsdet(J_fd)) / T_small
             @test isapprox(res.log_jacobian, logjac_fd; atol=1e-12)
@@ -247,7 +247,7 @@ end
                               [0.4 0.1; -0.1 0.3] * [0.5 0.0; 0.3 2.0]; dims=3)),
         ]
         for (label, Th) in cases_nf
-            res = ssvarma_filter_shocks(U0, Th, C_mat)
+            res = MacroEconometricModels.ssvarma_filter_shocks(U0, Th, C_mat)
             m1 = res.n_fundamental
             m2 = res.n_nonfundamental
             x0 = vcat(zeros(m1), vec(U0), zeros(m2))
@@ -455,7 +455,7 @@ end
         sim32_b = dgp_ssvarma(; T=160, Phi=Phi32, Theta=Theta32, C=C32, seed=9061)
         @test sim32.Y == sim32_b.Y && sim32.eta == sim32_b.eta
 
-        res32 = ssvarma_filter_shocks(sim32.Y, sim32.mu, sim32.Phi, sim32.Theta, sim32.C)
+        res32 = MacroEconometricModels.ssvarma_filter_shocks(sim32.Y, sim32.mu, sim32.Phi, sim32.Theta, sim32.C)
         @test eltype(res32.shocks) == Float32
         @test res32.log_jacobian isa Float32
         @test maximum(abs, res32.shocks[30:130, :] .- sim32.eta[31:131, :]) < 1f-4

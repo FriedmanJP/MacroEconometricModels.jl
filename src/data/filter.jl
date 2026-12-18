@@ -326,9 +326,8 @@ function apply_filter(d::PanelData{T}, spec;
         row += nr
     end
 
-    # Detect balanced
-    obs_per_group = [nobs(gd) for gd in group_datas]
-    balanced = all(==(obs_per_group[1]), obs_per_group)
+    # Detect balanced using exact aligned time-period sets across all groups
+    balanced = _panel_is_balanced(new_group_id, new_time_id, d.n_groups)
 
     new_cohort_id = if d.cohort_id !== nothing
         group_cohort = Dict{Int, Int}()

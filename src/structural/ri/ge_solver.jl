@@ -347,6 +347,7 @@ function _ge_ri_realize_ma(irfs::Vector{Matrix{Float64}}; max_rank::Int=10,
     evs = eigvals(A_sys)
     rho_a = isempty(evs) ? 0.0 : maximum(abs, evs)
     if rho_a >= 0.9995
+        @warn "GE RI minimal realization detected near-unit-root eigenvalue (ρ(A) = $(round(rho_a; digits=6)) >= 0.9995); damping A by $(round(0.999 / rho_a; digits=6)) for Lyapunov/DARE stability."
         A_sys .*= 0.999 / rho_a
     end
 

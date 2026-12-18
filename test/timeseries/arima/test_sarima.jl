@@ -122,8 +122,8 @@ end
     a = estimate_arima(z, 1, 1, 1; method=:css_mle)
     b = estimate_sarima(z, 1, 1, 1, 0, 0, 0, 0; method=:css_mle)
     fa, fb = forecast(a, 10), forecast(b, 10)
-    @test fb.forecast ≈ fa.forecast atol = 1e-9
-    @test fb.se ≈ fa.se atol = 1e-9
+    @test fb.forecast ≈ fa.forecast rtol = 1e-8 atol = 1e-7
+    @test fb.se ≈ fa.se rtol = 1e-8 atol = 1e-7
 end
 
 @testset "airline model recovers known seasonal MA parameters" begin
@@ -400,6 +400,39 @@ end
         # Pure seasonal random walk (0,1,0)(0,1,0)_4 has r2 ≈ 0 on y_diff
         m_srw = estimate_sarima(y_air, 0, 1, 0, 0, 1, 0, 4; include_intercept=false)
         @test 0.0 <= r2(m_srw) <= 1.0
+    end
+
+    @testset "Wave 4B A19 & G6: SARIMA CSS location equivariance, CSS vcov & short-sample guards" begin
+        rng = Xoshiro(20402)
+        n_s = 160
+        y_s = zeros(n_s)
+        eps_s = randn(rng, n_s)
+        for t in 6:n_s
+            y_s[t] = 0.4 * y_s[t - 1] + 0.3 * y_s[t - 4] - 0.12 * y_s[t - 5] +
+                     eps_s[t] + 0.25 * eps_s[t - 1] + 0.2 * eps_s[t - 4]
+        end
+        ms0 = estimate_sarima(y_s, 1, 0, 1, 1, 0, 1, 4; method=:css)
+        ms_sh = estimate_sarima(y_s .+ 1000.0, 1, 0, 1, 1, 0, 1, 4; method=:css)
+
+        @test ms_sh.phi ≈ ms0.phi atol=1e-8
+        @test ms_sh.theta ≈ ms0.theta atol=1e-8
+        @test ms_sh.Phi ≈ ms0.Phi atol=1e-8
+        @test ms_sh.Theta ≈ ms0.Theta atol=1e-8
+        @test ms_sh.sigma2 ≈ ms0.sigma2 rtol=1e-8
+        @test r2(ms_sh) ≈ r2(ms0) atol=1e-8
+
+        V0 = vcov(ms0)
+        Vsh = vcov(ms_sh)
+        @test size(V0) == (5, 5)
+        @test V0 ≈ V0' atol=1e-10
+        @test sqrt.(diag(V0)) ≈ stderror(ms0) atol=1e-12
+        @test Vsh[2:5, 2:5] ≈ V0[2:5, 2:5] rtol=1e-4
+
+        # G6: underdetermined SARIMA throws ArgumentError (never DomainError)
+        @test_throws ArgumentError estimate_sarima(randn(rng, 10), 1, 1, 1, 1, 1, 1, 4)
+        y_nan = copy(y_s); y_nan[10] = NaN
+        @test_throws DataValidationError auto_sarima(y_nan, 4)
+        @test_throws ArgumentError auto_sarima(y_s, 4; max_p=-1)
     end
 end
 

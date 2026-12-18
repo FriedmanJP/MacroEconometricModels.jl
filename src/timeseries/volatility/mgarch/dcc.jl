@@ -332,7 +332,8 @@ function estimate_dcc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1;
     theta0 = _dcc_theta0(T(0.03), T(0.95))
     res = try
         _minimize_unconstrained(obj, theta0; method=:lbfgs, ad=:forward, iterations=max_iter)
-    catch
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
         _OptResult{T}(copy(theta0), T(Inf), false, 0)
     end
     if !res.converged || !isfinite(res.minimum)
@@ -370,7 +371,8 @@ function estimate_dcc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1;
         end, th_opt)
         V = Matrix{T}(J * V_th * J')
         (V + V') ./ 2
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(T(NaN), 2, 2)
     end
 

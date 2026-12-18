@@ -382,5 +382,10 @@ using Test
         @test groups(pd_sub) == ["2"]
         @test_throws BoundsError pd[0, 1]
         @test_throws ArgumentError pd[1, true]
+
+        # Wave 5B J5: pd[rows, cols] uses _panel_is_balanced (equal counts != aligned periods)
+        pd_disj_sub = pd[[1, 2, 8, 9], [:a, :b]]   # group 1 has t=[1,2], group 2 has t=[3,4]
+        @test ngroups(pd_disj_sub) == 2 && nobs(pd_disj_sub) == 4
+        @test !isbalanced(pd_disj_sub)
     end
 end

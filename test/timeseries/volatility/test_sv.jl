@@ -248,4 +248,17 @@ using StatsAPI
         @test isequal(m1.h_draws, m2.h_draws)
         @test isequal(m1.volatility_mean, m2.volatility_mean)
     end
+
+    @testset "Wave 4B F2: estimate_sv burnin & n_draws validation" begin
+        rng = Xoshiro(20405)
+        y_sv = 0.05 .* randn(rng, 80)
+        @test_throws ArgumentError estimate_sv(y_sv; n_draws=20, burnin=-1, rng=rng)
+        @test_throws ArgumentError estimate_sv(y_sv; n_draws=0, burnin=5, rng=rng)
+        @test_throws ArgumentError estimate_sv(y_sv; n_draws=-5, burnin=5, rng=rng)
+        # burnin = 0 is valid and produces finite posterior draws with zero undef entries
+        m0 = estimate_sv(y_sv; n_draws=10, burnin=0, rng=Xoshiro(20406))
+        @test size(m0.h_draws) == (10, 80)
+        @test all(isfinite, m0.h_draws)
+        @test all(isfinite, m0.mu_post) && all(isfinite, m0.phi_post) && all(isfinite, m0.sigma_eta_post)
+    end
 end

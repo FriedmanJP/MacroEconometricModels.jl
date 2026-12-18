@@ -214,9 +214,15 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
                               K::Int=12, m::Int,
                               rv::Symbol=:macro, span::Symbol=:fixed,
                               max_iter::Int=1000)
+    _validate_data(r, "r")
     K >= 2 || throw(ArgumentError("K must be ≥ 2 (Beta MIDAS weights), got K=$K"))
     m >= 1 || throw(ArgumentError("m must be ≥ 1, got $m"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
+    span in (:fixed, :rolling) || throw(ArgumentError("span must be :fixed or :rolling, got :$span"))
+    rv in (:macro, :realized) || throw(ArgumentError("rv must be :macro or :realized, got :$rv"))
+    if span === :fixed && rv === :macro
+        _validate_data(x_lf, "x_lf")
+    end
     r_full = Vector{Float64}(r)
     x_full = Vector{Float64}(x_lf)
     length(r_full) >= 20 || throw(ArgumentError("need at least 20 observations, got $(length(r_full))"))
@@ -224,6 +230,8 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
     Z, ret_idx, n_blocks = _garch_midas_design(r_full, x_full, K, m, rv, span)
     r_ret = r_full[ret_idx]
     n_ret = length(r_ret)
+    n_ret > 6 || throw(ArgumentError(
+        "GARCH-MIDAS retained sample ($n_ret) must exceed parameter count (6); supply more observations or smaller K/m"))
 
     # --- initial parameters (optimization space) --------------------------------
     mu0 = mean(r_ret)
@@ -280,7 +288,8 @@ function estimate_garch_midas(r::AbstractVector, x_lf::AbstractVector;
         H = _numerical_hessian(obj, p_opt)
         S = ForwardDiff.jacobian(θ_ -> _garch_midas_loglik_contribs(θ_, r_ret, Z, K), p_opt)
         Matrix{Float64}(_qmle_sandwich_cov(H, S))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(NaN, 6, 6)
     end
 
@@ -319,7 +328,8 @@ function StatsAPI.vcov(m::GARCHMIDASModel{T}; cov_type::Symbol=:robust) where {T
     cov_type in (:robust, :hessian) ||
         throw(ArgumentError("cov_type must be :robust or :hessian, got :$cov_type"))
 
-    p_opt = [m.mu, log(m.alpha), log(m.beta), m.m_const, m.theta, log(m.w - one(T))]
+    lo = floatmin(T)
+    p_opt = [m.mu, log(max(m.alpha, lo)), log(max(m.beta, lo)), m.m_const, m.theta, log(max(m.w - one(T), lo))]
 
     C_opt = if cov_type === :robust && size(m.param_vcov, 1) == 6 && all(isfinite, m.param_vcov)
         m.param_vcov
@@ -336,7 +346,8 @@ function StatsAPI.vcov(m::GARCHMIDASModel{T}; cov_type::Symbol=:robust) where {T
             else
                 _hessian_cov_inv(H)
             end
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T(NaN), 6, 6)
         end
     end
@@ -442,7 +453,8 @@ StatsAPI.predict(m::GARCHMIDASModel, h::Int) = forecast(m, h).forecast
 function _show_garch_midas(io::IO, m::GARCHMIDASModel{T}) where {T}
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T(NaN), 6)
     end
     # short-run block: μ, α, β

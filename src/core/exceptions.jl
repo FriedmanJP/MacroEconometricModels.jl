@@ -337,3 +337,45 @@ _is_recoverable_draw_error(e) =
     e isa LinearAlgebra.PosDefException ||
     e isa LinearAlgebra.LAPACKException ||
     e isa DomainError
+
+"""
+    _is_numerical_fallback_error(e) -> Bool
+
+True for genuine numerical, linear-algebra, or domain failures that warrant a
+fallback (such as jitter escalation, pseudo-inverse, NaN covariance/SE reporting,
+or retrying an alternate solver): `SingularException`, `PosDefException`,
+`LAPACKException`, `ZeroPivotException`, `DomainError`, `InexactError`,
+`OverflowError`, `DivideError`, `ConvergenceError`, `SingularSystemError`,
+`IdentificationError`, and `DSGESolveError`. Programming errors (`MethodError`,
+`UndefVarError`, `BoundsError`, `TypeError`, `FieldError`, `DimensionMismatch`,
+`InterruptException`, `StackOverflowError`) always return `false` and propagate.
+"""
+_is_numerical_fallback_error(e) =
+    e isa LinearAlgebra.SingularException ||
+    e isa LinearAlgebra.PosDefException ||
+    e isa LinearAlgebra.LAPACKException ||
+    e isa LinearAlgebra.ZeroPivotException ||
+    e isa DomainError ||
+    e isa InexactError ||
+    e isa OverflowError ||
+    e isa DivideError ||
+    e isa ConvergenceError ||
+    e isa SingularSystemError ||
+    e isa IdentificationError ||
+    e isa DSGESolveError ||
+    (e isa ArgumentError && (occursin("Infs or NaNs", e.msg) || occursin("LAPACK", e.msg)))
+
+"""
+    _is_optimizer_fallback_error(e) -> Bool
+
+True for expected numerical/domain failures (`_is_numerical_fallback_error`) plus
+`ArgumentError` and `ErrorException` emitted by external numerical optimizers
+(`Optim`, `LineSearches`, `NLopt`) on ill-posed multi-start trials. Programming
+errors (`MethodError`, `UndefVarError`, `BoundsError`, `TypeError`, `FieldError`,
+`DimensionMismatch`, `InterruptException`, `StackOverflowError`) return `false`
+and always propagate immediately.
+"""
+_is_optimizer_fallback_error(e) =
+    _is_numerical_fallback_error(e) ||
+    e isa ArgumentError ||
+    e isa ErrorException

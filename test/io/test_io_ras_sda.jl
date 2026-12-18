@@ -29,11 +29,13 @@ using Test, MacroEconometricModels, LinearAlgebra
         @test vec(sum(rz.X; dims=2)) ≈ [2.0, 4.0] atol=1e-11
         @test vec(sum(rz.X; dims=1)) ≈ [2.5, 3.5] atol=1e-11
 
-        # Convergence honesty at max_iter=1 (Pillar 5)
-        r1 = ras([2.0 1.0; 1.0 2.0], [4.0, 5.0], [3.0, 6.0]; tol=1e-12, max_iter=1)
+        # Convergence honesty + standardized _warn_nonconvergence at max_iter=1 (Pillar 5 / E4)
+        r1 = @test_logs (:warn, r"did not converge") ras([2.0 1.0; 1.0 2.0], [4.0, 5.0], [3.0, 6.0];
+                                                         tol=1e-12, max_iter=1)
         @test !r1.converged && r1.iterations == 1
 
         # Validation & infeasibility errors
+        @test_throws ArgumentError ras([2.0 1.0; 1.0 2.0], [4.0, 5.0], [3.0, 6.0]; max_iter=0)
         @test_throws ArgumentError ras([-1.0 2.0; 1.0 1.0], [1.0, 2.0], [0.0, 3.0])
         @test_throws ArgumentError ras([1.0 1.0; 1.0 1.0], [-1.0, 3.0], [1.0, 1.0])
         @test_throws ArgumentError ras([1.0 1.0; 1.0 1.0], [3.0, 3.0], [2.0, 2.0])
@@ -79,7 +81,9 @@ using Test, MacroEconometricModels, LinearAlgebra
         A_big = 1e9 .* A0
         u_big = 1e9 .* u
         v_big = 1e9 .* v
-        rb = gras(A_big, u_big, v_big; tol=1e-10)
+        rb = with_log_level(:error) do
+            gras(A_big, u_big, v_big; tol=1e-10)
+        end
         @test maximum(abs, rb.residual_u) < 1e-4
         @test maximum(abs, rb.residual_v) < 1e-4
         if rb.converged
@@ -100,9 +104,10 @@ using Test, MacroEconometricModels, LinearAlgebra
         @test r_ext ≈ 1e-12 rtol=1e-12
         @test (1.0 * r_ext - 1e-4 / r_ext) ≈ -1e8 rtol=1e-12
 
-        # Convergence honesty at max_iter=1
-        rg1 = gras(A0, u, v; tol=1e-12, max_iter=1)
+        # Convergence honesty + standardized _warn_nonconvergence at max_iter=1 (E4)
+        rg1 = @test_logs (:warn, r"did not converge") gras(A0, u, v; tol=1e-12, max_iter=1)
         @test !rg1.converged && rg1.iterations == 1
+        @test_throws ArgumentError gras(As, [1.0, 2.0], [2.0, 1.0]; max_iter=0)
     end
 
     @testset "3. io_balance: RAS/GRAS repair & midpoint gap (2e-6, 1e-4] (M-6)" begin
@@ -239,6 +244,21 @@ using Test, MacroEconometricModels, LinearAlgebra
         @test_throws ArgumentError sda(io0, io0; on=123)
         @test_throws ArgumentError sda(io0, io0; method=:multiplicative,
                                        factors=[:technology, :fd_level, :fd_mix])
+
+        # M-02: Multiplicative SDA rejects zero/negative base, target, or counterfactual outputs
+        io_zero_sec = IOData([10.0 0.0; 0.0 0.0], reshape([90.0, 0.0], 2, 1),
+                             reshape([90.0, 0.0], 1, 2); sectors=io0.sectors)
+        @test_throws ArgumentError sda(io_zero_sec, io0; method=:multiplicative)
+        @test_throws ArgumentError sda(io0, io_zero_sec; method=:multiplicative)
+        # Adversarial counterfactual corner: BOTH x0 > 0 and x1 > 0, yet L0 * y1 has entry < 0
+        io_cf_neg = IOData([10.0 50.0; 0.0 10.0], reshape([-30.0, 100.0], 2, 1),
+                           [30.0, 110.0]; sectors=io0.sectors, check=true)
+        @test all(io_cf_neg.x .> 0)
+        @test_throws ArgumentError sda(io0, io_cf_neg; method=:multiplicative)
+        @test_throws ArgumentError sda(io_cf_neg, io0; method=:multiplicative)
+        # Additive SDA still handles zero-output sectors cleanly
+        ra_z = sda(io_zero_sec, io0; method=:additive)
+        @test ra_z.total ≈ io0.x .- io_zero_sec.x atol=1e-10
     end
 
     @testset "5. Tri-backend display (RPT-05 #975), show & refs" begin
@@ -253,9 +273,28 @@ using Test, MacroEconometricModels, LinearAlgebra
         net_mu = production_network(io0; mu=[1.2, 1.0])
         loc = baqaee_farhi(net_eff; elasticities=true)
 
-        # Multiplicative SDA show displays "Mean" (not "Sum" of ratios, L-6)
-        s_mult = sprint(show, sda(io0, io0; method=:multiplicative))
-        @test occursin("Mean", s_mult) && !occursin("Sum", s_mult)
+        # Multiplicative SDA show displays "Geo. Mean" (not "Sum" of ratios, L-6 / M-02)
+        # and uses distinct columns (no duplicate "Mean" header) for n > 8
+        rm_disp = sda(io0, IOData(io0.Z .* 1.1, io0.Y .* 1.2, [330.0 1100.0; 385.0 440.0];
+                                  sectors=io0.sectors, check=false); method=:multiplicative)
+        s_mult = sprint(show, rm_disp)
+        @test occursin("Geo. Mean", s_mult) && !occursin("Sum", s_mult)
+        @test occursin("—", s_mult)   # residual row has no positive-ratio geometric mean
+        Z10_0 = 0.05 .* ones(10, 10)
+        Y10_0 = reshape(collect(10.0:10.0:100.0), 10, 1)
+        x10_0 = vec(sum(Z10_0; dims=2)) .+ vec(Y10_0)
+        io10_0 = IOData(Z10_0, Y10_0, reshape(x10_0 .- vec(sum(Z10_0; dims=1)), 1, 10))
+        Z10_1 = 0.06 .* ones(10, 10)
+        Y10_1 = 1.15 .* Y10_0
+        x10_1 = vec(sum(Z10_1; dims=2)) .+ vec(Y10_1)
+        io10_1 = IOData(Z10_1, Y10_1, reshape(x10_1 .- vec(sum(Z10_1; dims=1)), 1, 10))
+        s_mult10 = sprint(show, sda(io10_0, io10_1; method=:multiplicative))
+        @test occursin("Geo. Mean", s_mult10) && occursin("Mean", s_mult10) && !occursin(r"\bSum\b", s_mult10)
+        @test occursin("Multiplicative Ratios", s_mult10)
+        # Ensure header does not duplicate "Mean" twice (one "Geo. Mean" + one "Mean")
+        hdr10 = first(filter(l -> occursin("Geo. Mean", l), split(s_mult10, '\n')))
+        @test length(collect(eachmatch(r"Geo\. Mean", hdr10))) == 1
+        @test length(collect(eachmatch(r"(?<!Geo\. )\bMean\b", hdr10))) == 1
 
         objs = Any[
             io0, leontief(io0), ghosh(io0), io_multipliers(io0), io_linkages(io0),
@@ -263,6 +302,7 @@ using Test, MacroEconometricModels, LinearAlgebra
             hypothetical_extraction(io0, 1),
             io_price_model(io0; dva=[0.1, 0.0]),
             io_impact(io0, [1.0, 0.0]),
+            io_impact(io0, [10.0, 0.0]; closed=true, fix=Dict(2 => io0.x[2])),
             io_network_stats(io0),
             io_footprint(io0, "CO2"),
             io_footprint(io2, "co2"; by=:region),

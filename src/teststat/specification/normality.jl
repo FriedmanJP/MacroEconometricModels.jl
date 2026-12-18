@@ -169,14 +169,34 @@ function _mahalanobis_distances(U::Matrix{T}, Sigma::Matrix{T}) where {T<:Abstra
     d
 end
 
-"""Multivariate skewness: b₁,ₖ = (1/T²) Σᵢⱼ (uᵢ' Σ⁻¹ uⱼ)³ (expects demeaned Uc)."""
+"""Multivariate skewness: b₁,ₖ = (1/T²) Σᵢⱼ (uᵢ' Σ⁻¹ uⱼ)³ computed in O(T k³) time and
+O(T k) memory via whitened symmetric third-moment tensor contraction (expects demeaned Uc)."""
 function _multivariate_skewness(U::Matrix{T}, Sigma::Matrix{T}) where {T<:AbstractFloat}
-    n = size(U, 1)
+    n, k = size(U)
     Us, C = _corr_standardize(U, Sigma)
-    C_inv = robust_inv(C)
-    V = Us * C_inv     # T × k
-    G = V * Us'        # T × T: G[i,j] = uᵢ' Σ⁻¹ uⱼ
-    sum(G .^ 3) / n^2
+    E = eigen(Symmetric(C))
+    max_ev = isempty(E.values) ? zero(T) : maximum(E.values)
+    max_ev <= zero(T) && return zero(T)
+    tol = max(T(1e-12), eps(T) * T(k)) * max(max_ev, one(T))
+    keep = findall(v -> v > tol, E.values)
+    isempty(keep) && return zero(T)
+    inv_sqrt = T[one(T) / sqrt(E.values[idx]) for idx in keep]
+    Z = Us * (E.vectors[:, keep] .* inv_sqrt')   # T × r whitened matrix: Z * Z' = Us * C⁺ * Us'
+    r = size(Z, 2)
+    acc = zero(T)
+    @inbounds for a in 1:r
+        for b in a:r
+            for c in b:r
+                s = zero(T)
+                @simd for i in 1:n
+                    s += Z[i, a] * Z[i, b] * Z[i, c]
+                end
+                mult = (a == b && b == c) ? one(T) : ((a == b || b == c) ? T(3) : T(6))
+                acc += mult * s * s
+            end
+        end
+    end
+    acc / T(n)^2
 end
 
 """Multivariate kurtosis: b₂,ₖ = (1/T) Σᵢ (uᵢ' Σ⁻¹ uᵢ)² (expects demeaned Uc)."""

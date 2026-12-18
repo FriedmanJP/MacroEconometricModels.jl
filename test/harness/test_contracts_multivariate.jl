@@ -4,8 +4,10 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
-@testset "Contracts: Multivariate" begin
-    for e in contract_entries(:multivariate)
+@testset "Contracts: Multivariate (Part 1: VAR/LP/Factor)" begin
+    entries = contract_entries(:multivariate)
+    mid = cld(length(entries), 2)
+    for e in entries[1:mid]
         run_contract_entry(e)
     end
 end

@@ -131,11 +131,45 @@ using Test, MacroEconometricModels, LinearAlgebra, SparseArrays
         H_nl = baqaee_farhi(net_near_l).second_order
         @test maximum(abs.(H_nl .- _fd_hessian(net_near_l; ε=1e-5))) < 1e-4
 
-        # bf_quadratic matches v' H v on both 2-factor and 1-factor networks
+        # bf_quadratic matches v' H v on 1-factor, 2-factor, and two-nest networks + FD check
         v3 = [0.1, -0.05, 0.02]
         @test bf_quadratic(net_b, v3) ≈ dot(v3, Hb * v3) atol=1e-12
         v2 = [0.1, -0.2]
         @test bf_quadratic(net_a, v2) ≈ dot(v2, Ha * v2) atol=1e-12
+        @test bf_quadratic(net_inv, v2) ≈ dot(v2, bf_inv.second_order * v2) atol=1e-12
+
+        # Directional central FD match of 0.5 * bf_quadratic(net, v) against bf_equilibrium
+        ε_d = 1e-4
+        eq_p = bf_equilibrium(net_b; dlogA=ε_d .* v3, tol=1e-13).dlogY
+        eq_m = bf_equilibrium(net_b; dlogA=-ε_d .* v3, tol=1e-13).dlogY
+        fd_quad_b = (eq_p + eq_m) / (ε_d^2)
+        @test bf_quadratic(net_b, v3) ≈ fd_quad_b atol=1e-6
+
+        # I3: True sparse O(N + nnz(Ω)) memory & parity on banded two-nest multi-factor network
+        let n_sp = 250
+            Z_sp = zeros(n_sp, n_sp)
+            for i in 1:n_sp
+                Z_sp[i, i] = 10.0
+                Z_sp[i, mod1(i + 1, n_sp)] = 5.0
+            end
+            Y_sp = reshape(fill(50.0, n_sp), n_sp, 1)
+            x_sp = vec(sum(Z_sp; dims=2)) .+ vec(Y_sp)
+            va_tot = x_sp .- vec(sum(Z_sp; dims=1))
+            alpha_sp = [isodd(i) ? 0.75 : 0.25 for i in 1:n_sp]
+            va_sp = vcat((alpha_sp .* va_tot)', ((1.0 .- alpha_sp) .* va_tot)')
+            io_sp = IOData(Z_sp, Y_sp, va_sp; va_cats=["L", "K"])
+            net_sp = production_network(io_sp; nests=:two, factors=:va_cats,
+                                        theta=0.6, epsilon=0.8, eta=1.3, sigma=1.1)
+            N_sp = 1 + net_sp.M + net_sp.F   # 1 + 750 + 2 = 753; dense N×N = 4.54 MB
+            v_sp = [sin(Float64(i)) * 0.05 for i in 1:n_sp]
+            bf_none = baqaee_farhi(net_sp; hessian=:none, elasticities=false)
+            @test isempty(bf_none.second_order) && bf_none.elasticities === nothing
+            q_warm = bf_quadratic(net_sp, v_sp)
+            alloc_q = @allocated bf_quadratic(net_sp, v_sp)
+            @test isfinite(q_warm) && abs(q_warm) > 1e-8
+            # Must stay strictly below half a single dense N×N Float64 matrix (proves zero N×N!)
+            @test alloc_q < (N_sp * N_sp * sizeof(Float64)) ÷ 2
+        end
 
         # Options & warnings
         bf0 = baqaee_farhi(net_a; hessian=:none, elasticities=false)

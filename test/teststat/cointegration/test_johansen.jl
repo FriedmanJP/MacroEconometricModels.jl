@@ -197,14 +197,18 @@ end
         @test MEM._JOHANSEN_TRACE_CV_CASE3[6][1] < MEM._JOHANSEN_TRACE_CV_CASE3[6][2] < MEM._JOHANSEN_TRACE_CV_CASE3[6][3]
         @test MEM._JOHANSEN_TRACE_CV_CASE3[6][2] ≈ 94.15 atol=0.5
 
-        # Rank selection on :none uses Case 1 CVs consistent with Doornik p-values
+        # Rank selection on :none uses MacKinnon/Doornik Gamma CVs by default (W4 C4)
         rng = Random.Xoshiro(70007)
         x = cumsum(randn(rng, 200))
         Y2 = hcat(x, x .+ 0.25 .* randn(rng, 200))
         rn = test_johansen(Y2, 2; trend=:none)
-        @test rn.critical_values_trace[1, 2] ≈ MEM.JOHANSEN_TRACE_CV_NONE[2][2] atol=1e-10
-        @test rn.critical_values_max[1, 2] ≈ MEM.JOHANSEN_MAX_CV_NONE[2][2] atol=1e-10
+        @test rn.critical_values_trace[1, 2] ≈ quantile(MEM._johansen_gamma(2, :none, :trace), 0.95) atol=1e-10
+        @test rn.critical_values_max[1, 2] ≈ quantile(MEM._johansen_gamma(2, :none, :max), 0.95) atol=1e-10
         @test rn.rank == 1
+        # Legacy Osterwald-Lenum CVs remain selectable via cv_source=:osterwald_lenum
+        rn_ol = test_johansen(Y2, 2; trend=:none, cv_source=:osterwald_lenum)
+        @test rn_ol.critical_values_trace[1, 2] ≈ MEM.JOHANSEN_TRACE_CV_NONE[2][2] atol=1e-10
+        @test rn_ol.critical_values_max[1, 2] ≈ MEM.JOHANSEN_MAX_CV_NONE[2][2] atol=1e-10
 
         # M-12: Singular leading block in Phillips normalization — variable 1 is an
         # independent I(1) walk (β₁ ≈ 0), while vars 2 and 3 are cointegrated.
@@ -219,5 +223,54 @@ end
         @test all(isfinite, rs.eigenvectors)
         @test all(isfinite, rs.adjustment)
         @test maximum(abs, rs.eigenvectors) < 1e4
+    end
+
+    @testset "W4 (C2, C4, E3): Johansen MacKinnon parity, alpha, show labels, underdetermined guard & Narayan F4" begin
+        # Exact MacKinnon/Doornik CV/p-value parity across all 5 cases & m = 1..12 (no m=10/11 jump)
+        for det in (:none, :constant, :unrestricted_constant, :trend, :unrestricted_trend)
+            for stat_type in (:trace, :max), m in 1:12
+                cvs = MEM._johansen_critical_values(m, det, stat_type; cv_source=:mackinnon)
+                @test cvs[1] < cvs[2] < cvs[3]
+                for (col, p_target) in ((1, 0.10), (2, 0.05), (3, 0.01))
+                    @test MEM._johansen_pvalue(cvs[col], m, det, stat_type) ≈ p_target atol=1e-10
+                    @test MEM._johansen_pvalue(cvs[col] + 1e-6, m, det, stat_type) < p_target
+                    @test MEM._johansen_pvalue(cvs[col] - 1e-6, m, det, stat_type) > p_target
+                end
+            end
+        end
+
+        # Arbitrary alpha in (0, 1) uses p-values cleanly; invalid alpha / cv_source throws
+        rng = Random.Xoshiro(70044)
+        x = cumsum(randn(rng, 200))
+        Y_a = hcat(x, x .+ 0.3 .* randn(rng, 200))
+        for a in (0.02, 0.025, 0.05, 0.10, 0.20)
+            ra = test_johansen(Y_a, 2; alpha=a)
+            expected_rank = 0
+            for i in 1:2
+                ra.trace_pvalues[i] < a ? (expected_rank += 1) : break
+            end
+            @test ra.rank == expected_rank
+        end
+        @test_throws ArgumentError test_johansen(Y_a, 2; alpha=0.0)
+        @test_throws ArgumentError test_johansen(Y_a, 2; alpha=1.0)
+        @test_throws ArgumentError test_johansen(Y_a, 2; cv_source=:bogus)
+
+        # E3: show prints "VAR lags (levels)" and "VECM diff lags", never "Lags in VECM"
+        s_joh = sprint(show, test_johansen(Y_a, 2))
+        @test occursin("VAR lags (levels)", s_joh)
+        @test occursin("VECM diff lags", s_joh)
+        @test !occursin("Lags in VECM", s_joh)
+
+        # E3: Underdetermined sample guard T_obs - p <= size(Z, 2) + n
+        @test_throws ArgumentError test_johansen(randn(Xoshiro(70099), 12, 3), 3; trend=:trend)
+        @test_throws ArgumentError test_johansen(randn(Xoshiro(70098), 10, 3), 3; trend=:none)
+
+        # C2: Narayan (2005) Case IV 1% n=35 errata monotonicity (k=6, 7 I(1) bounds)
+        f4_01 = MEM._NARAYAN_F4_01
+        @test f4_01[2, 12] > f4_01[3, 12]   # k=6 I(1): n=35 > n=40
+        @test f4_01[2, 14] > f4_01[3, 14]   # k=7 I(1): n=35 > n=40
+        @test f4_01[1, 12] > f4_01[2, 12] > f4_01[3, 12]
+        @test f4_01[1, 14] > f4_01[2, 14] > f4_01[3, 14]
+        @test f4_01[2, 10] > f4_01[2, 12] > f4_01[2, 14]  # decreasing in k
     end
 end

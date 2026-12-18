@@ -250,6 +250,14 @@ end
         @test lt.value == [1.5]
         @test lt.se == [0.15]
         @test (lt.lower, lt.upper) == ([1.2], [1.8])
+        # Base.show also prints horizon 4, never 1 (#127)
+        s_mid = sprint(show, f)
+        @test occursin("direct h=4", s_mid)
+        @test occursin(r"(?m)^\s*[│|]?\s*4\s+[│|]?\s*1\.5000\b", s_mid)
+        @test !occursin(r"(?m)^\s*[│|]?\s*1\s+[│|]?\s*1\.5000\b", s_mid)
+        # Multi-step fixture labels 1:n rather than repeating f.horizon
+        f_multi = MEM.MIDASForecast{Float64}([1.0, 1.2], [0.8, 0.9], [1.2, 1.5], [0.1, 0.15], 2, 0.95)
+        @test long_table(f_multi).horizon == [1, 2]
     end
 
     # ── TIDY coefficient families (v1.0.2, #853 series) ─────────────────────────
@@ -652,6 +660,7 @@ end
             [0 0; 1 0], ["x", "y"], "eps")
         doi = DataFrame(oi)
         @test names(doi) == ["horizon", "variable", "shock", "linear", "piecewise"]
+        @test doi.horizon == [0, 0, 1, 1]
         @test doi.shock == fill("eps", 4)
         @test doi.linear ≈ [0.5, 0.2, 0.3, 0.1]
     end

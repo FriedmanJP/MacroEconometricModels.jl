@@ -303,4 +303,28 @@ end
         @test_throws ArgumentError estimate_pmg(y_tiny, X_tiny, id_tiny, tm_tiny;
                                                 p=1, q=1, method=:pmg, trend=:trend)
     end
+
+    @testset "Wave 4B G8 & F5: PMG calendar time-gap detection, biennial grid & _validate_data" begin
+        # 1. Interior calendar gap (unit 1 missing t = 10) throws ArgumentError on both paths
+        keep_gap = .!((id .== 1) .& (tm .== 10))
+        @test_throws ArgumentError estimate_pmg(yv[keep_gap], Xv[keep_gap, :], id[keep_gap], tm[keep_gap];
+                                                p=1, q=1, method=:pmg, xnames=["x"])
+        df_gap = DataFrame(id=id[keep_gap], time=tm[keep_gap], y=yv[keep_gap], x=Xv[keep_gap, 1])
+        @test_throws ArgumentError estimate_pmg(xtset(df_gap, :id, :time), :y, :x; p=1, q=1, method=:pmg)
+
+        # 2. Duplicate timestamp within a unit throws ArgumentError
+        tm_dup = copy(tm); tm_dup[5] = tm_dup[4]
+        @test_throws ArgumentError estimate_pmg(yv, Xv, id, tm_dup; p=1, q=1, method=:pmg, xnames=["x"])
+
+        # 3. Regular biennial grid (step = 2, no interior gaps) matches unit-step exactly
+        pmg_bi = estimate_pmg(yv, Xv, id, 2 .* tm; p=1, q=1, method=:pmg, xnames=["x"])
+        @test pmg_bi.theta ≈ pmg.theta atol=1e-12
+        @test pmg_bi.phi ≈ pmg.phi atol=1e-12
+
+        # 4. NaN / Inf rejected via DataValidationError
+        yv_nan = copy(yv); yv_nan[3] = NaN
+        Xv_inf = copy(Xv); Xv_inf[4, 1] = Inf
+        @test_throws DataValidationError estimate_pmg(yv_nan, Xv, id, tm; p=1, q=1, xnames=["x"])
+        @test_throws DataValidationError estimate_pmg(yv, Xv_inf, id, tm; p=1, q=1, xnames=["x"])
+    end
 end

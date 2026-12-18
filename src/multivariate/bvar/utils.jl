@@ -35,62 +35,7 @@ const _PARALLEL_SAFE_BVAR_ID_METHODS = (
 
 @inline _is_parallel_safe_bvar_id_method(method::Symbol) = method in _PARALLEL_SAFE_BVAR_ID_METHODS
 
-"""
-    process_posterior_samples(post::BVARPosterior, compute_func::Function;
-                              data, method, horizon, check_func, narrative_check,
-                              max_draws, transition_var, regime_indicator,
-                              threaded=true, rng=Random.default_rng()) -> (Vector, Int)
-
-Generic framework for processing posterior samples from BVARPosterior.
-
-# Process
-1. Extract chain parameters using `extract_chain_parameters`
-2. Loop over samples (in parallel via `Threads.@threads :dynamic` with pre-generated
-   per-draw `Xoshiro` seeds when `threaded=true && Threads.nthreads() > 1` and `method`
-   is parallel-safe, producing bit-identical results across thread counts)
-3. Skip non-stationary draws (counted separately from identification failures)
-4. Compute identification matrix Q using specified method
-5. Apply `compute_func(model, Q, horizon)` to get result for each sample
-6. Catch [`IdentificationError`](@ref) per draw (skip + count); throw only if every draw fails
-
-# Arguments
-- `post::BVARPosterior`: Posterior draws from `estimate_bvar`
-- `compute_func::Function`: Function taking (model, Q, horizon) -> result
-
-# Keyword Arguments
-- `data::AbstractMatrix`: Override data (defaults to post.data)
-- `method::Symbol`: Identification method (see `compute_Q` for full list)
-- `horizon::Int`: IRF/computation horizon
-- `check_func`: Sign restriction check function (for method=:sign or :narrative)
-- `narrative_check`: Narrative restriction check function (for method=:narrative)
-- `max_draws::Int`: Maximum draws for sign/narrative identification
-- `transition_var`: Transition variable (for method=:smooth_transition)
-- `regime_indicator`: Regime indicator (for method=:external_volatility)
-- `threaded::Bool=true`: Parallelize across posterior draws when `Threads.nthreads() > 1`
-  and `method` is thread-safe. For optimal multi-core scaling on small `n × n` matrix loops,
-  pair `Threads.nthreads() > 1` with `BLAS.set_num_threads(1)` (or `OPENBLAS_NUM_THREADS=1`);
-  this routine also scopes single-thread BLAS automatically around its parallel region.
-- `rng::AbstractRNG=Random.default_rng()`: RNG used to generate thread-count-invariant
-  per-draw `Xoshiro` seeds
-
-# Returns
-- `results::Vector`: Vector of results from `compute_func` for each valid sample; the element type is
-  the concrete type returned by `compute_func` (inferred from the first valid draw, not `Any`)
-- `n_samples::Int`: Number of valid samples (`n_requested - n_unidentified - n_nonstationary`).
-  `n_failed` on IRF/FEVD/HD is this gap — unidentified and non-stationary are counted separately
-  in the all-fail error and in the unidentified-fraction warning.
-
-# Examples
-```julia
-# Compute IRF for each posterior sample
-post = estimate_bvar(Y, 2; n_draws=500)
-results, n_samples = process_posterior_samples(post,
-    (m, Q, h) -> compute_irf(m, Q, h);
-    horizon=20, method=:cholesky
-)
-```
-"""
-function process_posterior_samples(post::BVARPosterior, compute_func::Function;
+function _process_posterior_samples_indexed(post::BVARPosterior, compute_func::Function;
     data::AbstractMatrix=Matrix{Float64}(undef, 0, 0),
     method::Symbol=:cholesky, horizon::Int=20,
     check_func=nothing, narrative_check=nothing, max_draws::Int=5000,
@@ -100,8 +45,11 @@ function process_posterior_samples(post::BVARPosterior, compute_func::Function;
     normalize=nothing, shock_size=nothing,  # peeled: never forwarded to compute_Q
     threaded::Bool=true,
     rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing,
     kwargs...
 )
+    rng = _resolve_repro_rng(rng, seed)
+    _validate_compute_Q_kwargs(method, kwargs; caller="process_posterior_samples", include_common=true)
     use_data = isempty(data) ? post.data : data
     method == :narrative && isempty(use_data) &&
         throw(ArgumentError("Narrative method requires data"))
@@ -211,7 +159,23 @@ function process_posterior_samples(post::BVARPosterior, compute_func::Function;
         results[k] = slots[s]
     end
 
-    results, valid_count
+    results, valid_count, valid_idx
+end
+
+"""
+    process_posterior_samples(post::BVARPosterior, compute_func::Function;
+                              data, method, horizon, check_func, narrative_check,
+                              max_draws, transition_var, regime_indicator,
+                              threaded=true, rng=Random.default_rng(), seed=nothing) -> (Vector, Int)
+
+Generic framework for processing posterior samples from `BVARPosterior`.
+Extracts chain parameters, skips non-stationary and unidentified draws, runs `compute_func(model, Q, horizon)`
+with thread-count-invariant per-draw `Xoshiro` seeds (seeded from `_resolve_repro_rng(rng, seed)`),
+and returns `(results, valid_count)`.
+"""
+function process_posterior_samples(post::BVARPosterior, compute_func::Function; kwargs...)
+    results, valid_count, _ = _process_posterior_samples_indexed(post, compute_func; kwargs...)
+    return results, valid_count
 end
 
 # =============================================================================

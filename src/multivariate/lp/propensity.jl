@@ -177,13 +177,24 @@ function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{
         "estimate_propensity_lp: treatment length ($(length(treatment))) must equal Y row count (T_obs=$T_obs) — align treatment with Y."))
     size(covariates, 1) == T_obs || throw(DimensionMismatch(
         "estimate_propensity_lp: covariates row count ($(size(covariates, 1))) must equal Y row count (T_obs=$T_obs) — align covariates with Y."))
+    all(1 .<= response_vars .<= n) || throw(ArgumentError(
+        "estimate_propensity_lp: response_vars=$response_vars contains indices outside 1:$n."))
+    horizon >= 0 || throw(ArgumentError(
+        "estimate_propensity_lp: horizon must be non-negative, got horizon=$horizon."))
+    lags >= 0 || throw(ArgumentError(
+        "estimate_propensity_lp: lags must be non-negative, got lags=$lags."))
+    n_cov = size(covariates, 2)
+    k_req = 2 + n * lags + n_cov
+    T_eff_H = T_obs - lags - horizon
+    T_eff_H > k_req || throw(SpecificationError(
+        "estimate_propensity_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with lags=$lags, k=$k_req) — need T_obs - lags - horizon > $k_req.";
+        context="estimate_propensity_lp"))
 
     propensity = estimate_propensity_score(treatment, covariates; method=ps_method)
     ipw_weights = inverse_propensity_weights(treatment, propensity; trimming=trimming)
     config = PropensityScoreConfig{T}(ps_method, trimming, true)
     cov_estimator = create_cov_estimator(cov_type, T; bandwidth=bandwidth)
     n_response = length(response_vars)
-    n_cov = size(covariates, 2)
 
     B = Vector{Matrix{T}}(undef, horizon + 1)
     residuals_store = Vector{Matrix{T}}(undef, horizon + 1)
@@ -199,6 +210,8 @@ function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{
 
         Y_h = build_response_matrix(Y, h, t_start, t_end, response_vars)
         D_h = treatment[t_start:t_end]
+        (any(D_h) && any(.!D_h)) || throw(ArgumentError(
+            "estimate_propensity_lp: horizon h=$h trimming leaves zero $(any(D_h) ? "control" : "treated") observations in D_h; reduce horizon/lags or supply data with both treatment arms present."))
         w_h = ipw_weights[t_start:t_end]
 
         # Build regressor matrix: [1, D, lagged_Y, covariates]
@@ -251,7 +264,7 @@ function estimate_propensity_lp(Y::AbstractMatrix{T}, treatment::AbstractVector{
         vcov_vec[h + 1] = V_h
 
         for (j, _) in enumerate(response_vars)
-            ate_se[h + 1, j] = sqrt(V_h[(j - 1) * k + 2, (j - 1) * k + 2])
+            ate_se[h + 1, j] = sqrt(max(V_h[(j - 1) * k + 2, (j - 1) * k + 2], zero(T)))
         end
     end
 
@@ -306,8 +319,19 @@ function estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVect
         "estimate_doubly_robust_lp: treatment length ($(length(treatment))) must equal Y row count (T_obs=$T_obs) — align treatment with Y."))
     size(covariates, 1) == T_obs || throw(DimensionMismatch(
         "estimate_doubly_robust_lp: covariates row count ($(size(covariates, 1))) must equal Y row count (T_obs=$T_obs) — align covariates with Y."))
+    all(1 .<= response_vars .<= n) || throw(ArgumentError(
+        "estimate_doubly_robust_lp: response_vars=$response_vars contains indices outside 1:$n."))
+    horizon >= 0 || throw(ArgumentError(
+        "estimate_doubly_robust_lp: horizon must be non-negative, got horizon=$horizon."))
+    lags >= 0 || throw(ArgumentError(
+        "estimate_doubly_robust_lp: lags must be non-negative, got lags=$lags."))
     n_response = length(response_vars)
     n_cov = size(covariates, 2)
+    k_req = 2 + n * lags + n_cov
+    T_eff_H = T_obs - lags - horizon
+    T_eff_H > k_req || throw(SpecificationError(
+        "estimate_doubly_robust_lp: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with lags=$lags, k=$k_req) — need T_obs - lags - horizon > $k_req.";
+        context="estimate_doubly_robust_lp"))
 
     propensity = estimate_propensity_score(treatment, covariates; method=ps_method)
     p_trimmed = clamp.(propensity, trimming[1], trimming[2])
@@ -349,6 +373,8 @@ function estimate_doubly_robust_lp(Y::AbstractMatrix{T}, treatment::AbstractVect
 
         treated_idx = findall(D_h)
         control_idx = findall(.!D_h)
+        (!isempty(treated_idx) && !isempty(control_idx)) || throw(ArgumentError(
+            "estimate_doubly_robust_lp: horizon h=$h trimming leaves zero $(isempty(treated_idx) ? "treated" : "control") observations in D_h; reduce horizon/lags or supply data with both treatment arms present."))
 
         ate_dr = Vector{T}(undef, n_response)
         ate_se_h = Vector{T}(undef, n_response)

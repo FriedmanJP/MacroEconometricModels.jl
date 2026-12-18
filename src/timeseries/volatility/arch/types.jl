@@ -186,10 +186,10 @@ StatsAPI.dof_residual(m::ARCHModel) = length(m.residuals) - dof(m)
 # Shared StatsAPI methods for all volatility models
 # =============================================================================
 
-"""Variance-covariance matrix (fallback diagonal from stderror; concrete models return full matrix)."""
+"""Abstract fallback throws per ADR-02 (all concrete volatility subtypes implement full joint vcov)."""
 function StatsAPI.vcov(m::AbstractVolatilityModel)
-    se = stderror(m)
-    Matrix(Diagonal(se .^ 2))
+    throw(ArgumentError(
+        "StatsAPI.vcov is not implemented for $(typeof(m)): no joint covariance estimator is available."))
 end
 
 """Confidence intervals for volatility model parameters."""
@@ -230,7 +230,8 @@ function _show_volatility_model(io::IO, header::String, m;
     # Compute standard errors
     se = try
         stderror(m)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         fill(T_float(NaN), length(param_vals))
     end
     while length(se) < length(param_vals)

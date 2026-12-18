@@ -230,21 +230,45 @@ struct ImpulseResponse{T<:AbstractFloat} <: AbstractImpulseResponse
     _draws::Union{Nothing, Array{T,4}}
     _conf_level::T
     # Reproducibility manifest (T246/#345): populated by the bootstrap-IRF path,
-    # `nothing` for deterministic/analytic IRFs. Optional trailing field so every
-    # existing positional call site is unchanged.
+    # `nothing` for deterministic/analytic IRFs. Kept last for `_with_manifest`
+    # and v2 `.jld2` binary fixture compatibility.
     manifest::Union{ReproManifest,Nothing}
 end
 
-# Backward-compatible constructors. The 9-arg form defaults the manifest to
-# `nothing` (covers every existing positional call site); the 7-arg form
-# additionally defaults draws/conf-level. Only the bootstrap path (core/irf.jl)
-# passes `manifest=`.
-ImpulseResponse{T}(values, ci_lower, ci_upper, horizon, variables, shocks, ci_type,
-                   _draws, _conf_level; manifest=nothing) where {T} =
-    ImpulseResponse{T}(values, ci_lower, ci_upper, horizon, variables, shocks, ci_type,
-                       _draws, _conf_level, manifest)
+# Thread-safe side-table mapping mutable `_draws::Array{T,4}` buffers to ARRW/narrative
+# importance weights without altering `ImpulseResponse`'s 10-field v2 binary schema.
+const _IRF_WEIGHTS_LOCK = ReentrantLock()
+const _IRF_DRAW_WEIGHTS = WeakKeyDict{Any, Any}()
+
+function _attach_irf_weights!(ir::ImpulseResponse{T}, w::Union{Nothing,AbstractVector}) where {T}
+    if w !== nothing && ir._draws !== nothing
+        wv = Vector{T}(w)
+        lock(_IRF_WEIGHTS_LOCK) do
+            _IRF_DRAW_WEIGHTS[ir._draws] = wv
+        end
+    end
+    ir
+end
+
+function _get_irf_weights(ir::ImpulseResponse{T}) where {T}
+    ir._draws === nothing && return nothing
+    lock(_IRF_WEIGHTS_LOCK) do
+        get(_IRF_DRAW_WEIGHTS, ir._draws, nothing)
+    end
+end
+
+# Backward-compatible constructors. The 9-arg form defaults `manifest` and optional
+# importance `_weights` to `nothing` (attaching `_weights` to `_draws` when supplied);
+# the 7-arg form additionally defaults draws/conf-level.
+function ImpulseResponse{T}(values, ci_lower, ci_upper, horizon, variables, shocks, ci_type,
+                            _draws, _conf_level; _weights=nothing, manifest=nothing) where {T}
+    ir = ImpulseResponse{T}(values, ci_lower, ci_upper, horizon, variables, shocks, ci_type,
+                            _draws, _conf_level, manifest)
+    _attach_irf_weights!(ir, _weights)
+end
 ImpulseResponse{T}(values, ci_lower, ci_upper, horizon, variables, shocks, ci_type) where {T} =
-    ImpulseResponse{T}(values, ci_lower, ci_upper, horizon, variables, shocks, ci_type, nothing, zero(T))
+    ImpulseResponse{T}(values, ci_lower, ci_upper, horizon, variables, shocks, ci_type,
+                       nothing, zero(T), nothing)
 
 """
     BayesianImpulseResponse{T} <: AbstractImpulseResponse
@@ -262,6 +286,8 @@ Bayesian impulse response function container storing posterior point estimates a
 - `n_requested::Int`: Number of posterior or rotation draws requested.
 - `n_effective::Int`: Number of usable draws retained after stationarity and identification filtering.
 - `n_failed::Int`: Number of dropped draws.
+- `_weights::Union{Nothing,Vector{T}}`: Optional importance weights aligned with `_draws` (populated by set-identified ARRW/narrative paths).
+- `_draw_indices::Union{Nothing,Vector{Int}}`: Optional originating reduced-form posterior draw indices aligned with `_draws` (for exact loading pairing in FAVAR panel projections).
 """
 struct BayesianImpulseResponse{T<:AbstractFloat} <: AbstractImpulseResponse
     quantiles::Array{T,4}
@@ -276,7 +302,18 @@ struct BayesianImpulseResponse{T<:AbstractFloat} <: AbstractImpulseResponse
     n_requested::Int
     n_effective::Int
     n_failed::Int
+    _weights::Union{Nothing, Vector{T}}
+    _draw_indices::Union{Nothing, Vector{Int}}
 end
+
+BayesianImpulseResponse{T}(quantiles, point_estimate, horizon, variables, shocks,
+                           quantile_levels, _draws, n_requested, n_effective, n_failed;
+                           _weights=nothing, _draw_indices=nothing) where {T<:AbstractFloat} =
+    BayesianImpulseResponse{T}(quantiles, point_estimate, horizon, variables, shocks,
+                               quantile_levels, _draws, n_requested, n_effective, n_failed,
+                               _weights, _draw_indices)
+
+_get_irf_weights(ir::BayesianImpulseResponse) = ir._weights
 
 # =============================================================================
 # FEVD
@@ -423,7 +460,7 @@ function Base.show(io::IO, s::SignIdentifiedSet{T}) where {T}
     ]
     if s.n_accepted > 0
         H = size(s.irf_draws, 2)
-        spec = vcat(spec, Any["IRF horizon" H])
+        spec = vcat(spec, Any["IRF horizon" (H > 0 ? "$H (h = 0..$(H - 1))" : "0")])
     end
     _pretty_table(io, spec;
         title="Sign-Identified Set",

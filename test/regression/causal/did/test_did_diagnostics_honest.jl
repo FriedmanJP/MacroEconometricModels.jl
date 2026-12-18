@@ -269,7 +269,7 @@ include(joinpath(@__DIR__, "did_helpers.jl"))
         @test hd.Mbar == 1.0
         @test hd.conf_level == 0.95
         @test hd.restriction == :rm
-        @test hd.method == :delta_id
+        @test hd.method == :arp_hybrid
         @test hd.breakdown_value >= 0
 
         # Post-event times should be non-negative

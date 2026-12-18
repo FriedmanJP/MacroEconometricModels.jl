@@ -301,7 +301,7 @@ using LinearAlgebra, Statistics, Random, Distributions, DataFrames
         @test occursin("First-stage F", output)
     end
 
-    @testset "IV — AIC/BIC/loglik finite" begin
+    @testset "IV — non-MLE loglik/AIC/BIC are NaN and omitted in show (D6)" begin
         rng = Xoshiro(5007)
         n = 200
         z1 = randn(rng, n)
@@ -314,10 +314,12 @@ using LinearAlgebra, Statistics, Random, Distributions, DataFrames
         Z = hcat(ones(n), z1)
 
         m = estimate_iv(y, X, Z; endogenous=[2])
-        ll_iv = loglikelihood(m)
-        @test isfinite(ll_iv) && ll_iv < 0
-        @test aic(m) ≈ -2 * ll_iv + 2 * (dof(m) + 1) atol = 1e-8
-        @test bic(m) ≈ -2 * ll_iv + log(n) * (dof(m) + 1) atol = 1e-8
+        @test isnan(loglikelihood(m))
+        @test isnan(aic(m))
+        @test isnan(bic(m))
+        out = sprint(show, m)
+        @test !occursin("Log-likelihood", out)
+        @test !occursin("AIC / BIC", out)
     end
 
     @testset "IV via CrossSectionData and RPT-02 display" begin
@@ -353,9 +355,15 @@ using LinearAlgebra, Statistics, Random, Distributions, DataFrames
         s_iv = sprint(show, m_iv_cs)
         @test occursin("lwage", s_iv)
         @test occursin("First-stage F", s_iv)
-        @test occursin("Sargan/Hansen J p", s_iv)
+        @test occursin("Hansen J p", s_iv)
+        @test !occursin("Sargan/Hansen", s_iv)
         @test occursin("Cragg-Donald F", s_iv)
         @test occursin("Kleibergen-Paap F", s_iv)
+
+        m_iv_ols = estimate_iv(d_iv, :lwage, [:educ], [:x_end], [:z1, :z2]; cov_type=:ols)
+        s_iv_ols = sprint(show, m_iv_ols)
+        @test occursin("Sargan p", s_iv_ols)
+        @test !occursin("Hansen J", s_iv_ols)
     end
 
     @testset "DIAG-03 (#980) IV rank check & DIAG-05 (#982) weak-IV warning" begin
@@ -386,6 +394,71 @@ using LinearAlgebra, Statistics, Random, Distributions, DataFrames
         y_w = 1.0 .+ 2.0 .* x_end .+ randn(rng, nw)
         m_w = @test_logs (:warn, r"weak instruments"i) estimate_iv(y_w, X_w, Z_w; endogenous=[2])
         @test m_w.first_stage_f < 10.0
+    end
+
+    @testset "AUD-W2: IV cluster SEs, Hansen J, KP F, matrix-free I1, n > m guard" begin
+        rng = Xoshiro(110901)
+        G = 25
+        n_per = 12
+        n = G * n_per
+        cl = repeat(1:G, inner=n_per)
+        z_cl = repeat(randn(rng, G), inner=n_per)
+        z1 = 0.8 .* z_cl .+ 0.6 .* randn(rng, n)
+        z2 = randn(rng, n)
+        g_shock = repeat(randn(rng, G), inner=n_per)
+        v = 0.5 .* g_shock .+ randn(rng, n)
+        u = 0.6 .* v .+ 1.2 .* g_shock .+ randn(rng, n)
+        x_e = 0.8 .* z1 .+ 0.6 .* z2 .+ v
+        y = 1.0 .+ 2.0 .* x_e .+ u
+        X = hcat(ones(n), x_e)
+        Z = hcat(ones(n), z1, z2)
+
+        m_cl = estimate_iv(y, X, Z; endogenous=[2], cov_type=:cluster, clusters=cl)
+        m_hc1 = estimate_iv(y, X, Z; endogenous=[2], cov_type=:hc1)
+        @test m_cl.cov_type === :cluster
+        @test coef(m_cl) ≈ coef(m_hc1) atol=1e-12
+
+        # Exact hand-computed cluster-robust 2SLS sandwich & cluster F-test (df2 = G - 1)
+        X_hat = Z * (inv(Z' * Z) * (Z' * X))
+        XhXinv = inv(X_hat' * X_hat)
+        e = y .- X * coef(m_cl)
+        B_cl = zeros(2, 2)
+        for g in 1:G
+            idx = findall(==(g), cl)
+            sg = X_hat[idx, :]' * e[idx]
+            B_cl .+= sg * sg'
+        end
+        B_cl .*= (G / (G - 1)) * ((n - 1) / (n - 2))
+        V_cl_hand = XhXinv * B_cl * XhXinv
+        @test vcov(m_cl) ≈ V_cl_hand rtol=1e-10
+        @test stderror(m_cl)[2] > stderror(m_hc1)[2]
+        f_hand = coef(m_cl)[2]^2 / V_cl_hand[2, 2]
+        @test m_cl.f_stat ≈ f_hand rtol=1e-10
+        @test m_cl.f_pval ≈ ccdf(FDist(1, G - 1), f_hand) atol=1e-12
+        @test m_cl.sargan_stat !== nothing && isfinite(m_cl.sargan_stat) && m_cl.sargan_stat >= 0
+        @test m_cl.kleibergen_paap_f !== nothing && isfinite(m_cl.kleibergen_paap_f) && m_cl.kleibergen_paap_f > 0
+
+        # Validation guards: missing clusters, G < 2, and underdetermined n <= m (G5)
+        @test_throws ArgumentError estimate_iv(y, X, Z; endogenous=[2], cov_type=:cluster)
+        @test_throws ArgumentError estimate_iv(y, X, Z; endogenous=[2], cov_type=:cluster, clusters=ones(Int, n))
+        @test_throws ArgumentError estimate_iv(y[1:3], X[1:3, :], Z[1:3, :]; endogenous=[2])
+        @test_throws ArgumentError estimate_iv(y[1:3], X[1:3, :], Z[1:3, :]; endogenous=[2], method=:fuller)
+
+        # I1: Matrix-free O(n m k) projection avoids dense n×n P_Z (~32 MB at n = 2000)
+        rng = Xoshiro(110902)
+        n_big = 2000
+        z1b = randn(rng, n_big); z2b = randn(rng, n_big); x2b = randn(rng, n_big)
+        vb = randn(rng, n_big)
+        xeb = 0.7 .* z1b .+ 0.5 .* z2b .+ vb
+        yb = 1.0 .+ 1.5 .* xeb .- 0.5 .* x2b .+ 0.4 .* vb .+ randn(rng, n_big)
+        Xb = hcat(ones(n_big), x2b, xeb)
+        Zb = hcat(ones(n_big), x2b, z1b, z2b)
+        # Warm up once then measure allocations
+        m_big = estimate_iv(yb, Xb, Zb; endogenous=[3], cov_type=:hc1)
+        alloc_bytes = @allocated estimate_iv(yb, Xb, Zb; endogenous=[3], cov_type=:hc1)
+        @test alloc_bytes < 10_000_000   # Dense n×n P_Z alone would exceed 32 MB
+        Xh_ref = Zb * (inv(Zb' * Zb) * (Zb' * Xb))
+        @test coef(m_big) ≈ (Xh_ref' * Xh_ref) \ (Xh_ref' * yb) rtol=1e-10
     end
 
 end

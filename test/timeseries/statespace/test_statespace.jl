@@ -559,5 +559,25 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, Statistics, Distribut
             @test isnan(f2.std_residuals[9, 1]) && isfinite(f2.std_residuals[9, 2])
             @test all(isnan, f2.innovations[12, :]) && all(isnan, f2.std_residuals[12, :])
         end
+
+        @testset "Wave 4B F5: local_level & local_linear_trend univariate, Inf & >=2 non-NaN guards" begin
+            rng = Xoshiro(20420)
+            y_ok = cumsum(randn(rng, 40))
+            Y_2col = randn(rng, 40, 2)
+            y_inf = copy(y_ok); y_inf[5] = Inf
+            y_1obs = fill(NaN, 20); y_1obs[10] = 1.5
+
+            for fn in (estimate_local_level, estimate_local_linear_trend)
+                @test_throws ArgumentError fn(Y_2col)
+                @test_throws DataValidationError fn(y_inf)
+                @test_throws DataValidationError fn(y_1obs)
+                @test_throws DataValidationError fn(fill(NaN, 20))
+            end
+
+            # Interior NaN (missing obs) remains supported on valid univariate series
+            y_miss = copy(y_ok); y_miss[10] = NaN; y_miss[25] = NaN
+            m_ll = estimate_local_level(y_miss)
+            @test m_ll isa StateSpaceModel && isfinite(m_ll.loglik)
+        end
     end
 end

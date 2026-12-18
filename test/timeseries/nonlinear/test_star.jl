@@ -243,11 +243,13 @@ end
         @test occursin("Teräsvirta", rstr)
         @test occursin("Luukkonen", rstr)
 
-        # StatsAPI (incl. M-01 full vcov & stderror)
+        # StatsAPI (incl. M-01 full vcov & stderror, D6 dof/+1 for σ²)
         @test MacroEconometricModels.StatsAPI.nobs(m) == m.n
         @test length(MacroEconometricModels.StatsAPI.residuals(m)) == m.n
         @test length(MacroEconometricModels.StatsAPI.coef(m)) == 2 * m.k + 1 + length(m.c)
-        @test MacroEconometricModels.StatsAPI.dof(m) == 2 * m.k + 1 + length(m.c)
+        @test MacroEconometricModels.StatsAPI.dof(m) == 2 * m.k + 2 + length(m.c)
+        @test m.aic ≈ -2 * MacroEconometricModels.StatsAPI.loglikelihood(m) +
+                      2 * MacroEconometricModels.StatsAPI.dof(m) atol=1e-10
         se = stderror(m)
         V = vcov(m)
         @test length(se) == length(coef(m))
@@ -394,5 +396,35 @@ end
         @test occursin("68% Lower", sprint(show, f_st))
         f_th = forecast(mt, 4; n_sim=40, rng=rng)
         @test occursin("68% Lower", sprint(show, f_th))
+    end
+
+    @testset "Wave 4B F5, G6, D6 & ADR-02: STAR guards, d>p forecast, LM3 df & joint vcov" begin
+        rng = Xoshiro(20413)
+        y_st = _sim_lstar(n=200, gamma=6.0, seed=43)
+        # G6: d > p retains max(p, d) history so forecast never throws BoundsError
+        m_dp = estimate_star(y_st, 1; d=5, type=:lstr1)
+        @test length(m_dp.y_history) == 5
+        fc_dp = forecast(m_dp, 4; n_sim=50, rng=Xoshiro(20414))
+        @test length(fc_dp.forecast) == 4 && all(isfinite, fc_dp.forecast)
+
+        # G6: underdetermined LM3 throws ArgumentError (n_eff <= k_full)
+        @test_throws ArgumentError test_star_linearity(randn(rng, 10), 3)
+        @test_throws ArgumentError estimate_star(randn(rng, 10), 3; type=:auto)
+
+        # F5: NaN / Inf rejected in estimate_star and test_star_linearity
+        y_nan = copy(y_st); y_nan[8] = NaN
+        s_inf = randn(rng, length(y_st)); s_inf[4] = Inf
+        @test_throws DataValidationError estimate_star(y_nan, 1; type=:lstr1)
+        @test_throws DataValidationError estimate_star(y_st, 1; s=s_inf, type=:lstr1)
+        @test_throws DataValidationError test_star_linearity(y_nan, 1)
+        @test_throws DataValidationError test_star_linearity(y_st, 1; s=s_inf)
+
+        # ADR-02 helper: full Gauss-Newton joint covariance matches stderror with non-zero off-diagonals
+        V_gn = MacroEconometricModels._star_vcov(m_dp)
+        n_par = length(coef(m_dp))
+        @test size(V_gn) == (n_par, n_par)
+        @test V_gn ≈ V_gn' atol=1e-10
+        @test sqrt.(diag(V_gn)) ≈ stderror(m_dp) rtol=1e-8
+        @test maximum(abs, V_gn - Diagonal(diag(V_gn))) > 0.0
     end
 end

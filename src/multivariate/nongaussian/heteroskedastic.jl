@@ -529,7 +529,8 @@ function _k_regime_unpack(params::AbstractVector, n::Int, K::Int)
     try
         L = cholesky(Hermitian(B * B')).L
         Q = Matrix(L) \ B
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
     end
     B, Q, Lambdas
 end
@@ -567,7 +568,8 @@ function _k_regime_ml(Sigma_hats::Vector{Matrix{T}}, Tks::AbstractVector;
     obj = p -> begin
         v = try
             _k_regime_nll(p, n, K, Tks_T, Sigma_hats)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             T(1e20)
         end
         isfinite(v) ? v : T(1e20)
@@ -663,7 +665,8 @@ function _external_vcov(p::Vector{T}, U, regimes, n::Int, K::Int) where {T<:Abst
     Hinv = _spd_inv(H)
     meat = try
         _sandwich_meat(p, U, regimes, n, K)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return Hinv
     end
     V = Hinv * meat * Hinv
@@ -844,7 +847,8 @@ function _ms_observed_nll(params, U, P::AbstractMatrix, n::Int, K::Int)
     b = [zeros(Float64, K); 1.0]
     xi_0_f = try
         (transpose(A) * A) \ (transpose(A) * b)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(1.0 / K, K)
     end
     xi_0_f = max.(xi_0_f, 1e-12)
@@ -933,7 +937,8 @@ function _hamilton_filter(U::Matrix{T}, Sigma_regimes::Vector{Matrix{T}},
     b = [zeros(T, K); one(T)]
     xi_0 = try
         (A' * A) \ (A' * b)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(one(T) / K, K)
     end
     xi_0 = max.(xi_0, floatmin(T))
@@ -1273,7 +1278,8 @@ function identify_markov_switching(model::VARModel{T}; n_regimes::Int=2,
         nll_obs = θ -> _ms_observed_nll(θ, model.U, P, n, K)
         V = _spd_inv(_fd_hessian_from_grad(nll_obs, p))
         se, _ = _delta_B0_se(p, V, θ -> _k_regime_B0(θ, n), n)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         se = fill(T(NaN), n, n)
         V = zeros(T, 0, 0)
     end
@@ -1592,7 +1598,8 @@ function identify_garch(model::VARModel{T}; max_iter::Int=500,
                 _minimize_unconstrained(nll_joint_fn, p0; method=:lbfgs, ad=:forward,
                                         iterations=rem_iters, g_tol=min(tol, T(1e-7)),
                                         f_reltol=T(1e-12), allow_f_increases=true)
-            catch
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
                 nothing
             end
             res_j === nothing && continue
@@ -1677,7 +1684,8 @@ function identify_garch(model::VARModel{T}; max_iter::Int=500,
                  _givens_to_orthogonal(view(x, 1:n_angles), n) * S_last
             Lp * Qθ
         end, n)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         se = fill(T(NaN), n, n)
         V = zeros(T, 0, 0)
     end
@@ -1927,7 +1935,8 @@ function identify_smooth_transition(model::VARModel{T}, transition_var::Abstract
             Lp * Qp_p
         end
         se, _ = _delta_B0_se(p_canon, V, B0_fn, n)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         se = fill(T(NaN), n, n)
         V = zeros(T, 0, 0)
     end
@@ -2009,7 +2018,8 @@ function identify_external_volatility(model::VARModel{T},
     try
         V = _external_vcov(p, model.U, reg_aligned, n, K)
         se, _ = _delta_B0_se(p, V, θ -> _k_regime_B0(θ, n), n)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         se = fill(T(NaN), n, n)
         V = zeros(T, 0, 0)
     end

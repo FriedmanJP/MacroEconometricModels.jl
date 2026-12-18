@@ -235,6 +235,11 @@ function _qvar_fit_single(Y_eff::Matrix{T}, X_lag::Matrix{T}, n::Int, p::Int,
             D_mat = reshape(D, k_lag * n, kept)
             V_boot = Statistics.cov(D_mat; dims=2)
             V_B .= Matrix{T}(Symmetric((V_boot + V_boot') / T(2)))
+        else
+            @warn "estimate_qvar: only $kept/$n_boot finite bootstrap replicates obtained at τ=$tau (need ≥ 2); bootstrap standard errors set to NaN."
+            fill!(se_mat, T(NaN))
+            fill!(A0_se, T(NaN))
+            fill!(V_B, T(NaN))
         end
     end
 
@@ -873,6 +878,10 @@ function irf(qvar::QuantileVARModel{T}, H::Int;
                 ci_lo[h, v, s] = T(Statistics.quantile(dv, alpha))
                 ci_hi[h, v, s] = T(Statistics.quantile(dv, one(T) - alpha))
             end
+        else
+            throw(ConvergenceError(
+                "irf(::QuantileVARModel): only $kept/$n_boot finite bootstrap QIRF replicates obtained (need at least 2).";
+                iters=n_boot))
         end
     end
 
@@ -949,7 +958,7 @@ function Base.show(io::IO, r::QuantileImpulseResponse{T}) where {T}
     spec = Any[
         "Variables"    n_vars;
         "Shocks"       n_shocks;
-        "Horizon"      H;
+        "Horizon"      (H > 0 ? "$H (h = 0..$(H - 1))" : "0");
         "τ profile"    tp_str;
         "Baseline τ"   _fmt(r.baseline_tau; digits=2);
         "Shock size"   _fmt(r.shock_size; digits=2);
@@ -962,17 +971,18 @@ function Base.show(io::IO, r::QuantileImpulseResponse{T}) where {T}
         alignment = [:l, :r],
     )
 
-    hs = _select_horizons(H)
+    hs = H > 0 ? _irf_horizons(H - 1) : Int[]
     n_show = min(n_vars, 8)
     for j in 1:n_shocks
         data = Matrix{Any}(undef, n_show, length(hs) + 1)
         for v in 1:n_show
             data[v, 1] = r.variables[v]
             for (hi, h) in enumerate(hs)
-                val = r.values[h, v, j]
+                idx = h + 1
+                val = r.values[idx, v, j]
                 if r.ci_type != :none
-                    lo, up = r.ci_lower[h, v, j], r.ci_upper[h, v, j]
-                    star = (lo > zero(T) || up < zero(T)) ? "*" : ""
+                    lo, up = r.ci_lower[idx, v, j], r.ci_upper[idx, v, j]
+                    star = _irf_band_excludes_zero(lo, up) ? "*" : ""
                     data[v, hi + 1] = string(_fmt(val), star)
                 else
                     data[v, hi + 1] = _fmt(val)
@@ -981,7 +991,7 @@ function Base.show(io::IO, r::QuantileImpulseResponse{T}) where {T}
         end
         _pretty_table(io, data;
             title = "Shock: $(r.shocks[j])" * (n_vars > n_show ? " (first $n_show of $n_vars vars)" : ""),
-            column_labels = vcat([""], ["h=$(h - 1)" for h in hs]),
+            column_labels = vcat([""], ["h=$h" for h in hs]),
             alignment = vcat([:l], fill(:r, length(hs))),
         )
     end

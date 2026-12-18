@@ -261,6 +261,55 @@ end
         @test M._edf_ad_pvalue_normal_est(M._EDF_AD_N3[5]) ≈ 0.05 atol=0.005
     end
 
+    @testset "W4 (C6, C7): EDF exact CV/p-value parity & continuous table tails" begin
+        M = MacroEconometricModels
+        rng = Xoshiro(20260801)
+        for n_e in (15, 40, 120)
+            y_e = randn(rng, n_e)
+            # Specified KS: exact finite-sample Marsaglia CDF inversion
+            r_ks = test_edf(y_e; dist=:normal, test=:ks, params=:specified, theta=(0.0, 1.0))
+            for (lvl, alpha) in ((1, 0.01), (5, 0.05), (10, 0.10))
+                @test M._edf_ks_pvalue(r_ks.critical_values[lvl], n_e) ≈ alpha atol=1e-6
+            end
+            # Specified AD: exact Marsaglia-Marsaglia CDF inversion
+            r_ad_s = test_edf(y_e; dist=:normal, test=:ad, params=:specified, theta=(0.0, 1.0))
+            for (lvl, alpha) in ((1, 0.01), (5, 0.05), (10, 0.10))
+                @test M._edf_ad_pvalue(r_ad_s.critical_values[lvl]) ≈ alpha atol=1e-6
+            end
+            # Lilliefors: exact Dallal-Wilkinson CDF inversion
+            r_lil = test_edf(y_e; dist=:normal, test=:lilliefors, params=:estimate)
+            for (lvl, alpha) in ((1, 0.01), (5, 0.05), (10, 0.10))
+                @test M._edf_lilliefors_pvalue(r_lil.critical_values[lvl], n_e) ≈ alpha atol=1e-6
+            end
+            # Normal estimated AD & CvM: exact Stephens inversion
+            r_ad_e = test_edf(y_e; dist=:normal, test=:ad, params=:estimate)
+            r_cvm_e = test_edf(y_e; dist=:normal, test=:cvm, params=:estimate)
+            for (lvl, alpha) in ((1, 0.01), (5, 0.05), (10, 0.10))
+                @test M._edf_ad_pvalue_normal_est(r_ad_e.critical_values[lvl]) ≈ alpha atol=1e-6
+                @test M._edf_cvm_pvalue_normal_est(r_cvm_e.critical_values[lvl]) ≈ alpha atol=1e-6
+            end
+            # Decision parity: stat > cv[α] iff pvalue < α on the actual sample
+            for r in (r_ks, r_ad_s, r_lil, r_ad_e, r_cvm_e)
+                for (lvl, alpha) in ((1, 0.01), (5, 0.05), (10, 0.10))
+                    if abs(r.statistic - r.critical_values[lvl]) > 1e-6
+                        @test (r.statistic > r.critical_values[lvl]) == (r.pvalue < alpha)
+                    end
+                end
+            end
+        end
+
+        # C7: _edf_pval_interp is continuous, strictly decreasing over (0, 1) with no 0.01 floor
+        tbl = M._EDF_AD_N3
+        @test M._edf_pval_interp(tbl[1], tbl) ≈ 0.01 atol=1e-12
+        @test M._edf_pval_interp(tbl[5], tbl) ≈ 0.05 atol=1e-12
+        @test M._edf_pval_interp(tbl[10], tbl) ≈ 0.10 atol=1e-12
+        @test 0.0 < M._edf_pval_interp(tbl[1] + 0.5, tbl) < 0.01
+        @test M._edf_pval_interp(0.0, tbl) == 1.0
+        @test M._edf_pval_interp(0.05, tbl) > 0.50
+        ps_interp = [M._edf_pval_interp(x, tbl) for x in 0.0:0.1:2.0]
+        @test all(diff(ps_interp) .< 0)
+    end
+
     @testset "Degenerate / invalid input errors cleanly" begin
         @test_throws ArgumentError test_edf(fill(3.0, 25))                 # constant
         @test_throws ArgumentError test_edf(randn(Xoshiro(1), 3))  # n < 5

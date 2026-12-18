@@ -33,6 +33,7 @@ Solve the linear rational expectations system via generalized Schur (QZ) decompo
 - `cluster_tol::Real=1e-6`: tolerance for separating eigenvalues clustered near the unit circle.
 - `rank_rtol::Real=1e-8`: relative singular-value tolerance for the Sims (2002) existence and uniqueness rank/span conditions.
 - `f_lead::Union{Nothing,AbstractMatrix{T}}=nothing`: optional lead Jacobian matrix added back to ``\\Gamma_0 - \\Gamma_1`` when computing the steady-state constant `C_sol`.
+- `warn_cluster::Bool=true`: emit a warning when generalized eigenvalues cluster near the unit circle within `cluster_tol`.
 
 # Returns
 - `NamedTuple`: `(G1, impact, C_sol, eu, eigenvalues)` where `eu = [exist, unique]` reports the Sims (2002) rank conditions (`1` = yes, `0` = no): existence checks `col span(Q₂Ψ) ⊆ col span(Q₂Π)` and uniqueness checks `row span(Q₁Π) ⊆ row span(Q₂Π)`.
@@ -42,8 +43,11 @@ Solve the linear rational expectations system via generalized Schur (QZ) decompo
 """
 function gensys(Gamma0::AbstractMatrix{T}, Gamma1::AbstractMatrix{T},
                 C::AbstractVector{T}, Psi::AbstractMatrix{T}, Pi::AbstractMatrix{T};
-                div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6, rank_rtol::Real=1e-8,
-                f_lead::Union{Nothing,AbstractMatrix{T}}=nothing) where {T<:AbstractFloat}
+                div::Real=_qz_default_div(T),
+                cluster_tol::Real=_qz_default_cluster_tol(T),
+                rank_rtol::Real=_qz_default_rank_rtol(T),
+                f_lead::Union{Nothing,AbstractMatrix{T}}=nothing,
+                warn_cluster::Bool=true) where {T<:AbstractFloat}
     n = size(Gamma0, 1)
 
     # QZ (generalized Schur) decomposition for eigenvalue analysis
@@ -55,7 +59,7 @@ function gensys(Gamma0::AbstractMatrix{T}, Gamma1::AbstractMatrix{T},
         gev_mag[i] = abs(S[i,i]) > eps(T) ? abs(TT[i,i] / S[i,i]) : Inf
     end
 
-    divhat = _place_divhat(gev_mag, div, cluster_tol)   # exact |λ|=1 → unstable (shared with QZ core)
+    divhat = _place_divhat(gev_mag, div, cluster_tol; warn_cluster=warn_cluster)
     stable_select = BitVector(gev_mag .< divhat)
     F_ordered = ordschur(F, stable_select)
     S = F_ordered.S; TT = F_ordered.T
@@ -70,33 +74,34 @@ function gensys(Gamma0::AbstractMatrix{T}, Gamma1::AbstractMatrix{T},
 
     Qp = Q'
 
-    # Existence/uniqueness via the Sims (2002) rank conditions ([T267]). This replaces the
-    # former mixture of a span check for eu[1] with a Blanchard-Kahn root count
-    # (`n_finite_unstable == n_fwd`) for eu[2] — the count is not Sims's uniqueness condition
-    # and disagrees with it whenever an expectational error is redundant or unconstrained.
+    # Existence/uniqueness via the Sims (2002) rank conditions ([T267]).
     sims = _sims_rank_eu(Qp, nstab, complex(Psi), complex(Pi); rank_rtol=rank_rtol)
     eu = copy(sims.eu)
     n_fwd = size(Pi, 2)
 
-    # Build solution via QZ stable block
+    # Build solution via QZ stable block following Sims (2002) Eq. (45):
+    #   G1     = Z1 * S11^{-1} * (Q1 - Φ Q2) * Γ1
+    #   impact = Z1 * S11^{-1} * (Q1 - Φ Q2) * Ψ
+    # where Φ = (Q1 Π)(Q2 Π)^+. Including the (T12 - Φ T22) block makes auxiliary
+    # expectation-state columns vanish identically on Sims-expanded systems so
+    # G1[1:n_endog, 1:n_endog] and impact[1:n_endog, :] match solve(:gensys) to < 1e-12.
     if nstab > 0
         Z1 = Z[:, 1:nstab]
         S11 = S[1:nstab, 1:nstab]
-        T11 = TT[1:nstab, 1:nstab]
         Q1 = Qp[1:nstab, :]
-
-        G1_c = Z1 * (S11 \ T11) * Z1'
 
         if nunstab > 0 && n_fwd > 0
             Q2 = Qp[nstab+1:n, :]
             Q2Pi = Q2 * complex(Pi)
             Q1Pi = Q1 * complex(Pi)
-            Q2Pi_pinv = pinv(Q2Pi)
+            Q2Pi_pinv = pinv(Q2Pi; rtol=rank_rtol)
             Q1_adj = Q1 - Q1Pi * Q2Pi_pinv * Q2
-            impact_c = Z1 * (S11 \ (Q1_adj * complex(Psi)))
         else
-            impact_c = Z1 * (S11 \ (Q1 * complex(Psi)))
+            Q1_adj = Q1
         end
+
+        G1_c = Z1 * (S11 \ (Q1_adj * complex(Gamma1)))
+        impact_c = Z1 * (S11 \ (Q1_adj * complex(Psi)))
 
         G1 = Matrix{T}(real(G1_c))
         impact = Matrix{T}(real(impact_c))
@@ -105,13 +110,13 @@ function gensys(Gamma0::AbstractMatrix{T}, Gamma1::AbstractMatrix{T},
         impact = zeros(T, n, size(Psi, 2))
     end
 
-    # Compute solution constant: y_t = G1*y_{t-1} + impact*eps + C_sol
-    # Static SS relation is (f₀+f₁+f_lead)·y = C. In the pencil Γ₀-Γ₁ = f₀+f₁; f_lead was
-    # folded into Π, so add it back when supplied (audit S-06 / #114) — without it the SS
-    # constant is wrong for forward-looking models with a constant.
+    # Compute solution constant: y_t = G1*y_{t-1} + impact*eps + C_sol.
+    # For Sims state-expanded LinearDSGE, (Γ0 - Γ1) already contains the lead block via
+    # ξ_t = E_t[y_{t+1,fwd}]; for legacy unaugmented n×n calls, f_lead adds it back.
     if norm(C) > eps(T)
-        A_ss = f_lead === nothing ? (complex(Gamma0) - complex(Gamma1)) :
-                                    (complex(Gamma0) - complex(Gamma1) + complex(f_lead))
+        A_ss = (f_lead !== nothing && size(f_lead) == size(Gamma0)) ?
+               (complex(Gamma0) - complex(Gamma1) + complex(f_lead)) :
+               (complex(Gamma0) - complex(Gamma1))
         y_bar = real(Vector{T}(A_ss \ complex(C)))
         C_sol = (I - G1) * y_bar
     else
@@ -119,6 +124,27 @@ function gensys(Gamma0::AbstractMatrix{T}, Gamma1::AbstractMatrix{T},
     end
 
     (G1=G1, impact=impact, C_sol=C_sol, eu=eu, eigenvalues=eigenvalues)
+end
+
+"""
+    gensys(ld::LinearDSGE{T}; kwargs...) -> NamedTuple
+
+Solve a [`LinearDSGE`](@ref) via Sims (2002) `gensys`, slicing the Sims state-expanded
+solution back to the `spec.n_endog` model variables.
+"""
+function gensys(ld::LinearDSGE{T}; kwargs...) where {T<:AbstractFloat}
+    res = gensys(ld.Gamma0, ld.Gamma1, ld.C, ld.Psi, ld.Pi; kwargs...)
+    n = ld.spec.n_endog
+    G1_n = Matrix{T}(res.G1[1:n, 1:n])
+    impact_n = Matrix{T}(res.impact[1:n, :])
+    C_sol_n = Vector{T}(res.C_sol[1:n])
+    ev_n = all(isfinite, G1_n) ? Vector{ComplexF64}(eigvals(G1_n)) : fill(ComplexF64(NaN), n)
+    return (G1=G1_n, impact=impact_n, C_sol=C_sol_n, eu=res.eu, eigenvalues=ev_n)
+end
+
+function gensys(ld::LinearDSGE{T}, spec::_CompiledSpec{T}; kwargs...) where {T<:AbstractFloat}
+    res = gensys(ld; kwargs...)
+    return DSGESolution{T}(res.G1, res.impact, res.C_sol, res.eu, :gensys, res.eigenvalues, spec, ld)
 end
 
 """
@@ -136,7 +162,8 @@ The iteration G1_{k+1} = -(f₀ + f_lead·G1_k)⁻¹·f₁ converges to the uniq
 solution. This method is robust to models with many static variables.
 """
 function _solve_undetermined_coefficients(spec::_CompiledSpec{T};
-        maxiter::Int=10000, tol::Real=1e-13,
+        maxiter::Int=10000,
+        tol::Real=(T === Float64 ? 1e-13 : max(T(1e-13), T(100) * eps(T))),
         f_0::Union{Nothing,AbstractMatrix{T}}=nothing,
         f_1::Union{Nothing,AbstractMatrix{T}}=nothing,
         f_lead::Union{Nothing,AbstractMatrix{T}}=nothing,
@@ -172,6 +199,62 @@ function _solve_undetermined_coefficients(spec::_CompiledSpec{T};
     (G1=G1, impact=impact, eigenvalues=ev, converged=converged)
 end
 
+# Read-only compiler firewall for solve(::_CompiledSpec): keeps the default RA
+# linear :gensys path direct while decoupling HA, nonlinear SS, MadNLP perfect
+# foresight, higher-order perturbation, projection, PFI, and VFI solvers.
+function _compiled_solve_ha(spec::_CompiledSpec, method::Symbol, kwargs)
+    ha_method = method === :gensys ? :ssj : method
+    return _ha_solve(spec; method=ha_method, kwargs...)
+end
+_compiled_solve_compute_ss(spec::_CompiledSpec) = compute_steady_state(spec)
+function _compiled_solve_blanchard_kahn(spec::_CompiledSpec{T}, kwargs) where {T<:AbstractFloat}
+    ld, f_lead = _linearize_with_lead(spec)
+    return blanchard_kahn(ld, spec; div=get(kwargs, :div, _qz_default_div(T)),
+                          cluster_tol=get(kwargs, :cluster_tol, _qz_default_cluster_tol(T)),
+                          rank_rtol=get(kwargs, :rank_rtol, _qz_default_rank_rtol(T)),
+                          sparse=get(kwargs, :sparse, :auto),
+                          warn_cluster=Bool(get(kwargs, :warn_cluster, true)),
+                          f_lead=f_lead)
+end
+_compiled_solve_perfect_foresight(spec::_CompiledSpec, kwargs) = perfect_foresight(spec; kwargs...)
+function _compiled_solve_klein(spec::_CompiledSpec{T}, kwargs) where {T<:AbstractFloat}
+    ld, f_lead = _linearize_with_lead(spec)
+    return klein(ld, spec; div=get(kwargs, :div, _qz_default_div(T)),
+                 cluster_tol=get(kwargs, :cluster_tol, _qz_default_cluster_tol(T)),
+                 rank_rtol=get(kwargs, :rank_rtol, _qz_default_rank_rtol(T)),
+                 sparse=get(kwargs, :sparse, :auto),
+                 warn_cluster=Bool(get(kwargs, :warn_cluster, true)),
+                 f_lead=f_lead)
+end
+function _compiled_solve_perturbation(spec::_CompiledSpec{T}, kwargs) where {T<:AbstractFloat}
+    # Forward the Sylvester-solver knobs and determinacy guard too.
+    return perturbation_solver(spec;
+        order=get(kwargs, :order, 2),
+        gmres_tol=T(get(kwargs, :gmres_tol, default_abstol(T))),
+        gmres_max_outer=get(kwargs, :gmres_max_outer, 20),
+        sylvester_method=get(kwargs, :sylvester_method, :auto),
+        sylvester_tol=T(get(kwargs, :sylvester_tol, default_abstol(T))),
+        allow_indeterminate=Bool(get(kwargs, :allow_indeterminate, false)))
+end
+_compiled_solve_projection(spec::_CompiledSpec, kwargs) = collocation_solver(spec; kwargs...)
+_compiled_solve_pfi(spec::_CompiledSpec, kwargs) = pfi_solver(spec; kwargs...)
+_compiled_solve_vfi(spec::_CompiledSpec, kwargs) = vfi_solver(spec; kwargs...)
+
+const _COMPILED_SOLVE_HOOKS = Dict{Symbol,Function}(
+    :ha         => _compiled_solve_ha,
+    :compute_ss => _compiled_solve_compute_ss,
+)
+
+const _COMPILED_SOLVE_DISPATCH = Dict{Symbol,Function}(
+    :blanchard_kahn    => _compiled_solve_blanchard_kahn,
+    :perfect_foresight => _compiled_solve_perfect_foresight,
+    :klein             => _compiled_solve_klein,
+    :perturbation      => _compiled_solve_perturbation,
+    :projection        => _compiled_solve_projection,
+    :pfi               => _compiled_solve_pfi,
+    :vfi               => _compiled_solve_vfi,
+)
+
 function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where {T<:AbstractFloat}
     if _spec_has_household(spec)
         if any(a -> !(a isa HouseholdSystem), values(spec.agents))
@@ -180,8 +263,7 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
                 join(string.(keys(spec.agents)), ", ") *
                 ") should be composed in a multi-block Economy."))
         end
-        ha_method = method === :gensys ? :ssj : method
-        return _ha_solve(spec; method=ha_method, kwargs...)
+        return _COMPILED_SOLVE_HOOKS[:ha](spec, method, kwargs)
     end
     if !isempty(spec.agents)
         throw(ArgumentError(
@@ -193,32 +275,34 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
             # Linear models: steady state is all zeros (variables are deviations)
             spec = _update_steady_state(spec, zeros(T, spec.n_endog))
         else
-            spec = compute_steady_state(spec)
+            spec = (_COMPILED_SOLVE_HOOKS[:compute_ss](spec))::_CompiledSpec{T}
         end
     end
 
-    if method == :gensys
+    if method === :gensys
         # Compute f_0, f_1, f_lead, f_ε exactly once and reuse across QZ + UC (#947).
         ld, f_lead = _linearize_with_lead(spec)
 
-        f_0 = ld.Gamma0
-        f_1 = -ld.Gamma1
-        f_ε = -ld.Psi
+        f_0, f_1, f_ε, C_raw = _extract_raw_jacobians(ld)
 
-        div = T(get(kwargs, :div, 1 + 1e-8))
-        cluster_tol = T(get(kwargs, :cluster_tol, 1e-6))
+        div = T(get(kwargs, :div, _qz_default_div(T)))
+        cluster_tol = T(get(kwargs, :cluster_tol, _qz_default_cluster_tol(T)))
+        rank_rtol = get(kwargs, :rank_rtol, _qz_default_rank_rtol(T))
+        warn_cluster = Bool(get(kwargs, :warn_cluster, true))
 
         # QZ core supplies determinacy and the primary stable solvent (#1054).
         qz_core = _solve_qz_quadratic(f_0, f_1, f_lead, f_ε; div=div, cluster_tol=cluster_tol,
-                                      rank_rtol=get(kwargs, :rank_rtol, 1e-8),
-                                      sparse=get(kwargs, :sparse, :auto))
+                                      rank_rtol=rank_rtol,
+                                      sparse=get(kwargs, :sparse, :auto),
+                                      warn_cluster=warn_cluster)
 
         scale = max(norm(f_0, Inf), norm(f_1, Inf), norm(f_lead, Inf), one(T))
+        resid_tol = default_abstol(T)
         g_finite = all(isfinite, qz_core.G)
         ev_qz = g_finite ? Vector{ComplexF64}(eigvals(qz_core.G)) :
                            fill(ComplexF64(NaN), spec.n_endog)
         qz_ok = g_finite && all(isfinite, qz_core.impact) &&
-                qz_core.residual < T(1e-8) * scale &&
+                qz_core.residual < resid_tol * scale &&
                 maximum(abs, ev_qz; init=zero(T)) < div
 
         # Undetermined coefficients fallback ONLY when QZ fails to certify a determinate
@@ -231,7 +315,7 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
                 uc_result = _solve_undetermined_coefficients(spec; f_0=f_0, f_1=f_1,
                                                              f_lead=f_lead, f_eps=f_ε)
                 resid = (f_0 + f_lead * uc_result.G1) * uc_result.G1 + f_1
-                uc_ok = maximum(abs.(resid); init=zero(T)) < T(1e-8) * scale && uc_result.converged &&
+                uc_ok = maximum(abs.(resid); init=zero(T)) < resid_tol * scale && uc_result.converged &&
                         maximum(abs.(uc_result.eigenvalues); init=zero(T)) < div
             catch
                 # UC failed (SingularException or non-convergence) — fall through to qz_core
@@ -242,10 +326,9 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
         impact = uc_ok ? uc_result.impact : qz_core.impact
         eigenvalues = uc_ok ? Vector{ComplexF64}(uc_result.eigenvalues) : ev_qz
 
-        # Constants: C_sol = (I - G1)·y_ss, y_ss = (f₀+f₁+f_lead)⁻¹·C. Include the lead
-        # block (Γ0-Γ1 = f₀+f₁ omits it) or the SS is wrong for forward models (S-06 / #114).
-        if norm(ld.C) > eps(T)
-            y_bar = real(Vector{T}(complex(f_0 + f_1 + f_lead) \ complex(ld.C)))
+        # Constants: C_sol = (I - G1)·y_ss, y_ss = (f₀+f₁+f_lead)⁻¹·C_raw.
+        if norm(C_raw) > eps(T)
+            y_bar = real(Vector{T}(complex(f_0 + f_1 + f_lead) \ complex(C_raw)))
             C_sol = (I - G1) * y_bar
         else
             C_sol = zeros(T, spec.n_endog)
@@ -255,36 +338,10 @@ function solve(spec::_CompiledSpec{T}; method::Symbol=:gensys, kwargs...) where 
             G1, impact, Vector{T}(C_sol), qz_core.eu,
             :gensys, eigenvalues, spec, ld
         )
-    elseif method == :blanchard_kahn
-        ld, f_lead = _linearize_with_lead(spec)
-        return blanchard_kahn(ld, spec; div=get(kwargs, :div, 1.0 + 1e-8),
-                              cluster_tol=get(kwargs, :cluster_tol, 1e-6),
-                              sparse=get(kwargs, :sparse, :auto),
-                              f_lead=f_lead)
-    elseif method == :perfect_foresight
-        return perfect_foresight(spec; kwargs...)
-    elseif method == :klein
-        ld, f_lead = _linearize_with_lead(spec)
-        return klein(ld, spec; div=get(kwargs, :div, 1.0 + 1e-8),
-                     cluster_tol=get(kwargs, :cluster_tol, 1e-6),
-                     sparse=get(kwargs, :sparse, :auto),
-                     f_lead=f_lead)
-    elseif method == :perturbation
-        # Forward the Sylvester-solver knobs too; before [T266] every kwarg but `order` was
-        # silently dropped here, so `solve(spec; method=:perturbation, gmres_tol=…)` was a no-op.
-        return perturbation_solver(spec;
-            order=get(kwargs, :order, 2),
-            gmres_tol=T(get(kwargs, :gmres_tol, 1e-8)),
-            gmres_max_outer=get(kwargs, :gmres_max_outer, 20),
-            sylvester_method=get(kwargs, :sylvester_method, :auto),
-            sylvester_tol=T(get(kwargs, :sylvester_tol, 1e-8)))
-    elseif method == :projection
-        return collocation_solver(spec; kwargs...)
-    elseif method == :pfi
-        return pfi_solver(spec; kwargs...)
-    elseif method == :vfi
-        return vfi_solver(spec; kwargs...)
     else
-        throw(ArgumentError("method must be :gensys, :blanchard_kahn, :klein, :perturbation, :projection, :pfi, :vfi, or :perfect_foresight"))
+        handler = get(_COMPILED_SOLVE_DISPATCH, method, nothing)
+        handler === nothing && throw(ArgumentError(
+            "method must be :gensys, :blanchard_kahn, :klein, :perturbation, :projection, :pfi, :vfi, or :perfect_foresight"))
+        return handler(spec, kwargs)
     end
 end

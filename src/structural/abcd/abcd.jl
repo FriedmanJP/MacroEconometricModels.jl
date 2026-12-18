@@ -202,7 +202,7 @@ is_stable(sys::ABCDSystem{T}) where {T} =
     irf(sys::ABCDSystem{T}, horizon::Int; ci_method::Symbol=:none) -> ImpulseResponse{T}
 
 Compute analytical impulse responses from an [`ABCDSystem`](@ref):
-``\\Theta_1 = D`` at impact (``h = 1``), and ``\\Theta_h = C A^{h - 2} B`` for ``h \\ge 2``.
+``\\Theta_0 = D`` at impact (``h = 0``, row 1), and ``\\Theta_h = C A^{h - 1} B`` for ``h \\ge 1`` (row ``h + 1``).
 
 # Arguments
 - `sys::ABCDSystem{T}`: canonical linear state-space system.

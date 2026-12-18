@@ -212,7 +212,9 @@ using Random
 
         @test_throws Exception estimate_var(Y_val, 0)
 
-        model_large_p = estimate_var(Y_val, 40)
+        @test_throws ArgumentError estimate_var(Y_val, 40)
+
+        model_large_p = estimate_var(Y_val, 32)
         @test model_large_p isa VARModel
 
         @test_throws Exception estimate_var(zeros(0, 2), 1)

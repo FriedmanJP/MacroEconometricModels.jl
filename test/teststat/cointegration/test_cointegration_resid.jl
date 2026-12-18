@@ -337,4 +337,28 @@ end
         mc = estimate_cointreg(y, x; method=:fmols, trend=:const)
         @test_throws ArgumentError test_park_added(mc; q_add=0)
     end
+
+    @testset "W4 (C7, C8): Continuous PO/Hansen p-values & out-of-table clamp warnings" begin
+        MEM = MacroEconometricModels
+        # C7: Continuous _po_za_pvalue & _hansen_lc_pvalue (no 0.01 floor or 0.50 cap)
+        po_cv = MEM.PO_ZA_CV[:constant][2]   # (cv1, cv5, cv10)
+        @test 0.0 < MEM._po_za_pvalue(po_cv[1] - 5.0, :constant, 2) < 0.01
+        @test MEM._po_za_pvalue(po_cv[1], :constant, 2) ≈ 0.01 atol=1e-12
+        @test MEM._po_za_pvalue(po_cv[2], :constant, 2) ≈ 0.05 atol=1e-12
+        @test MEM._po_za_pvalue(po_cv[3], :constant, 2) ≈ 0.10 atol=1e-12
+        @test MEM._po_za_pvalue(0.0, :constant, 2) > 0.50
+
+        hl_cv = MEM.HANSEN_LC_CV[:constant][1]  # (cv10, cv5, cv1)
+        @test 0.0 < MEM._hansen_lc_pvalue(hl_cv[3] + 0.5, :constant, 1) < 0.01
+        @test MEM._hansen_lc_pvalue(hl_cv[3], :constant, 1) ≈ 0.01 atol=1e-12
+        @test MEM._hansen_lc_pvalue(hl_cv[2], :constant, 1) ≈ 0.05 atol=1e-12
+        @test MEM._hansen_lc_pvalue(hl_cv[1], :constant, 1) ≈ 0.10 atol=1e-12
+        @test MEM._hansen_lc_pvalue(0.0, :constant, 1) == 1.0
+        @test MEM._hansen_lc_pvalue(0.02, :constant, 1) > 0.50
+
+        # C8: Out-of-table N > 6 (EG/PO) and k > 5 (Hansen Lc) warn instead of silent clamping
+        @test_logs (:warn, r"N=7") MEM._mackinnon_coint_pvalue(-4.0, :constant, 7)
+        @test_logs (:warn, r"N=7") MEM._po_za_pvalue(-30.0, :constant, 7)
+        @test_logs (:warn, r"k=6") MEM._hansen_lc_pvalue(0.5, :constant, 6)
+    end
 end

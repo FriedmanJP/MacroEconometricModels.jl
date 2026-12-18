@@ -62,15 +62,23 @@ function _dcdh_point_estimate(panel::Dict{Int, Dict{Int, V}},
 
     cohort_unit_map = Dict{Int, Vector{Int}}()
     for g_time in cohorts
-        cohort_unit_map[g_time] = [g for (g, t) in timing if t == g_time]
+        cohort_unit_map[g_time] = Int[]
     end
+    for (g, t) in timing
+        haskey(cohort_unit_map, t) && push!(cohort_unit_map[t], g)
+    end
+
+    dt = _panel_time_step(all_times)
+    t_min = minimum(all_times)
+    t_max = maximum(all_times)
 
     for (ci, g_time) in enumerate(cohorts)
         cohort_units = cohort_unit_map[g_time]
-        base_t = g_time - 1
+        cohort_set = Set(cohort_units)
+        base_t = g_time - dt
 
         # Skip if base period is before available data
-        base_t < minimum(all_times) && continue
+        base_t < t_min && continue
 
         for (ei, e) in enumerate(event_times_all)
             if e == reference_period
@@ -78,9 +86,9 @@ function _dcdh_point_estimate(panel::Dict{Int, Dict{Int, V}},
                 continue
             end
 
-            t_target = g_time + e
-            t_target < minimum(all_times) && continue
-            t_target > maximum(all_times) && continue
+            t_target = g_time + e * dt
+            t_target < t_min && continue
+            t_target > t_max && continue
 
             # Treated group: change in outcome
             dy_treat = T_type[]
@@ -101,8 +109,7 @@ function _dcdh_point_estimate(panel::Dict{Int, Dict{Int, V}},
                 ctrl_units = never_treated
             else  # :not_yet_treated
                 ctrl_threshold = max(t_target, g_time)
-                ctrl_units = [u for (u, ut) in timing if (ut == 0 || ut > ctrl_threshold)]
-                ctrl_units = filter(u -> !(u in cohort_units), ctrl_units)
+                ctrl_units = [u for (u, ut) in timing if (ut == 0 || ut > ctrl_threshold) && !(u in cohort_set)]
             end
             isempty(ctrl_units) && continue
 
@@ -202,15 +209,7 @@ function _estimate_did_multiplegt(pd::PanelData{T}, outcome_col::Int, treat_col:
               "cluster=:$cluster is treated as unit-level."
     end
 
-    timing = _extract_treatment_timing(pd, treat_col)
-
-    # Override timing with cohort_id if present
-    if pd.cohort_id !== nothing
-        for g in 1:pd.n_groups
-            mask = pd.group_id .== g
-            timing[g] = pd.cohort_id[findfirst(mask)]
-        end
-    end
+    timing = _extract_did_timing(pd, treat_col)
 
     all_times = sort(unique(pd.time_id))
 

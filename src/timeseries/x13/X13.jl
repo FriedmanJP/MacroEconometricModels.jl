@@ -22,6 +22,7 @@ using LinearAlgebra
 using Statistics
 using Dates
 using StatsAPI
+import .._is_optimizer_fallback_error, ..DataValidationError, ..SpecificationError
 
 include("types.jl")
 include("linalg.jl")

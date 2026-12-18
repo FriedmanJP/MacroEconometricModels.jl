@@ -265,6 +265,8 @@ Handles arithmetic operators, time-indexed variables, and operator precedence.
 """
 _expr_to_text(ex::_NamedEquation, endog::Vector{Symbol}, exog::Vector{Symbol}, params::Vector{Symbol}) =
     _expr_to_text(ex.expr, endog, exog, params)
+_expr_to_text(se::SymExpr, endog::Vector{Symbol}, exog::Vector{Symbol}, params::Vector{Symbol}) =
+    _expr_to_text(to_expr(se), endog, exog, params)
 
 function _expr_to_text(ex, endog::Vector{Symbol}, exog::Vector{Symbol}, params::Vector{Symbol})
     str, _ = _expr_to_text_impl(ex, endog, exog, params)
@@ -405,6 +407,8 @@ fractions, and operator precedence.
 """
 _expr_to_latex(ex::_NamedEquation, endog::Vector{Symbol}, exog::Vector{Symbol}, params::Vector{Symbol}) =
     _expr_to_latex(ex.expr, endog, exog, params)
+_expr_to_latex(se::SymExpr, endog::Vector{Symbol}, exog::Vector{Symbol}, params::Vector{Symbol}) =
+    _expr_to_latex(to_expr(se), endog, exog, params)
 
 function _expr_to_latex(ex, endog::Vector{Symbol}, exog::Vector{Symbol}, params::Vector{Symbol})
     str, _ = _expr_to_latex_impl(ex, endog, exog, params)
@@ -547,6 +551,17 @@ as `A = B`. Otherwise, the full expression is shown as `expr = 0`.
 _equation_to_display(eq::_NamedEquation, endog, exog, params; mode::Symbol=:text) =
     _equation_to_display(eq.expr, endog, exog, params; mode=mode)
 _equation_to_display(::Nothing, endog, exog, params; mode::Symbol=:text) = "0 = 0"
+
+function _equation_to_display(se::SymExpr, endog::Vector{Symbol}, exog::Vector{Symbol},
+                               params::Vector{Symbol}; mode::Symbol=:text)
+    if se.kind === :call && se.val === :(-) && length(se.args) == 2
+        converter = mode == :latex ? _expr_to_latex : _expr_to_text
+        lhs_str = converter(se.args[1], endog, exog, params)
+        rhs_str = converter(se.args[2], endog, exog, params)
+        return lhs_str * " = " * rhs_str
+    end
+    return _equation_to_display(to_expr(se), endog, exog, params; mode=mode)
+end
 
 function _equation_to_display(eq::Expr, endog::Vector{Symbol}, exog::Vector{Symbol},
                                params::Vector{Symbol}; mode::Symbol=:text)

@@ -53,6 +53,8 @@ function _cf_register_residual(n_old::Int, i::Int, max_news::Int, nu_pos::Int)
 end
 
 # Display-only Expr rewrite: ε_pol[...] -> (ε_pol[...] + q₁[t−1]).
+_cf_subst_policy_expr(se::SymExpr, policy_shock::Symbol, addend::Expr) =
+    _cf_subst_policy_expr(to_expr(se), policy_shock, addend)
 function _cf_subst_policy_expr(ex, policy_shock::Symbol, addend::Expr)
     ex isa Expr || return ex
     if ex.head == :ref && ex.args[1] == policy_shock
@@ -92,8 +94,8 @@ function _augment_policy_news(spec::_CompiledSpec{T}, policy_shock::Symbol, max_
     new_exog = vcat(spec.exog, nu_syms)
     nu_pos = Dict{Int,Int}(i => ex_old + r for (r, i) in enumerate(active))
 
-    new_fns = Function[_cf_wrap_policy_residual(fn, n_old, ex_old, pol_idx)
-                       for fn in spec.residual_fns]
+    new_fns = Function[_cf_wrap_policy_residual(_spec_eq_callable(spec, i), n_old, ex_old, pol_idx)
+                       for i in 1:n_old]
     for i in 1:max_news
         push!(new_fns, _cf_register_residual(n_old, i, max_news, get(nu_pos, i, 0)))
     end
@@ -121,7 +123,7 @@ function _augment_policy_news(spec::_CompiledSpec{T}, policy_shock::Symbol, max_
                 (theta -> vcat(old_ss_fn(theta), zeros(max_news)))
 
     _copy_compiled_spec(spec; endog=new_endog, exog=new_exog, equations=new_eqs,
-                     residual_fns=new_fns, steady_state=ss, ss_fn=new_ss_fn,
+                     steady_state=ss, ss_fn=new_ss_fn,
                      original_endog=(spec.augmented ? spec.original_endog : spec.endog),
                      augmented=true)
 end

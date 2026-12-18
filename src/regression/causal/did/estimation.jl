@@ -101,8 +101,9 @@ function estimate_did(pd::PanelData{T}, outcome::Union{String,Symbol},
     leads >= 0 || throw(ArgumentError("leads must be non-negative"))
     n_boot >= 1 || throw(ArgumentError("n_boot must be >= 1, got $n_boot"))
 
-    # Automatic listwise NaN exclusion (#980)
-    pd_clean, _ = _panel_listwise_filter(pd, unique(vcat([outcome_col, treat_col], cov_cols));
+    # Automatic listwise NaN exclusion (#980; F3: exclude treat_col so NaN/Inf-coded
+    # never-treated units are preserved identically to 0-coded controls)
+    pd_clean, _ = _panel_listwise_filter(pd, unique(vcat([outcome_col], cov_cols));
                                          caller="estimate_did")
 
     result = if method == :twfe

@@ -71,7 +71,7 @@ end
 function Base.show(io::IO, r::RobustBayesResult{T}) where {T}
     H, n, _ = size(r.lower)
     _show_spec_table(io, "Giacomini–Kitagawa Robust Bayes",
-        ["Horizon" => H,
+        ["Horizon" => (H > 0 ? "$H (h = 0..$(H - 1))" : "0"),
          "Variables" => n,
          "Level" => _fmt(r.level; digits=2),
          "Empty-set prob" => _fmt(r.empty_set_prob; digits=4),

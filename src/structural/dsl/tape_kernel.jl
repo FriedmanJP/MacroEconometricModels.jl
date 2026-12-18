@@ -6,7 +6,7 @@
 
 """
 Tier 3 zero-`eval` packed and Dual-safe bytecode residual kernels
-([`TapeKernel`](@ref), [`PackedKernel`](@ref)) for the v2.0 structural macro
+(`MacroEconometricModels.TapeKernel`, `MacroEconometricModels.PackedKernel`) for the v2.0 structural macro
 compiler (`DSL-01`, #997).
 
 Both kernels execute with zero `Core.eval`, zero `Base.invokelatest`, zero
@@ -30,7 +30,7 @@ Concrete subtypes evaluate dynamic equilibrium residual systems
 `eval`, zero dynamic dispatch, and full `ForwardDiff.Dual` compatibility.
 
 # See Also
-[`TapeKernel`](@ref), [`PackedKernel`](@ref), [`residual!`](@ref), [`residual`](@ref)
+`MacroEconometricModels.TapeKernel`, `MacroEconometricModels.PackedKernel`, [`residual!`](@ref), [`residual`](@ref)
 """
 abstract type AbstractResidualKernel end
 
@@ -109,7 +109,7 @@ const _SUPPORTED_TERNARY_OPS = Dict{Symbol,UInt8}(
 """
     TapeOp(op::UInt8, dst::Int32, arg1::Int32, arg2::Int32, arg3::Int32)
 
-Compact `isbits` register-bytecode instruction stored inside a [`TapeKernel`](@ref).
+Compact `isbits` register-bytecode instruction stored inside a `MacroEconometricModels.TapeKernel`.
 
 # Fields
 - `op::UInt8`: numeric opcode identifying the load, arithmetic, transcendental, comparison, conditional, or store operation.
@@ -119,7 +119,7 @@ Compact `isbits` register-bytecode instruction stored inside a [`TapeKernel`](@r
 - `arg3::Int32`: third operand register index for ternary operations such as `ifelse` and `clamp` (`0` when unused).
 
 # See Also
-[`TapeKernel`](@ref), [`residual!`](@ref)
+`MacroEconometricModels.TapeKernel`, [`residual!`](@ref)
 """
 struct TapeOp
     op::UInt8
@@ -144,7 +144,7 @@ compiled directly from [`SymExpr`](@ref) trees with common subexpression
 elimination and zero `Core.eval` or `Base.invokelatest`.
 
 # Fields
-- `ops::Vector{TapeOp}`: flat sequence of [`TapeOp`](@ref) bytecode instructions executed in linear order.
+- `ops::Vector{TapeOp}`: flat sequence of `MacroEconometricModels.TapeOp` bytecode instructions executed in linear order.
 - `consts::Vector{Float64}`: deduplicated floating-point literal constant pool indexed by load instructions.
 - `n_regs::Int`: number of temporary scalar registers required during evaluation.
 - `n_out::Int`: number of residual equations produced by the kernel.
@@ -153,7 +153,7 @@ elimination and zero `Core.eval` or `Base.invokelatest`.
 - `n_params::Int`: number of full parameter entries expected in `θ`.
 
 # See Also
-[`AbstractResidualKernel`](@ref), [`TapeOp`](@ref), [`PackedKernel`](@ref), [`residual!`](@ref)
+[`AbstractResidualKernel`](@ref), `MacroEconometricModels.TapeOp`, `MacroEconometricModels.PackedKernel`, [`residual!`](@ref)
 """
 struct TapeKernel <: AbstractResidualKernel
     ops::Vector{TapeOp}
@@ -186,7 +186,7 @@ state vectors with zero dynamic dispatch and zero `Dict` lookups.
 - `n_params::Int`: number of parameters expected in `θ`.
 
 # See Also
-[`AbstractResidualKernel`](@ref), [`TapeKernel`](@ref), [`residual!`](@ref)
+[`AbstractResidualKernel`](@ref), `MacroEconometricModels.TapeKernel`, [`residual!`](@ref)
 """
 struct PackedKernel{F} <: AbstractResidualKernel
     fn!::F
@@ -342,7 +342,7 @@ end
                  n_params=length(param_idx), enable_cse=true) -> TapeKernel
 
 Lower a vector of resolved, canonically augmented [`SymExpr`](@ref) trees into
-a flat, zero-`eval` [`TapeKernel`](@ref).
+a flat, zero-`eval` `MacroEconometricModels.TapeKernel`.
 """
 function compile_tape(
     exprs::AbstractVector{SymExpr},
@@ -482,7 +482,7 @@ across states, shocks, and parameters.
 
 # Arguments
 - `F::AbstractVector{T}`: preallocated output buffer of length `>= kernel.n_out`.
-- `kernel::AbstractResidualKernel`: compiled [`TapeKernel`](@ref) or [`PackedKernel`](@ref).
+- `kernel::AbstractResidualKernel`: compiled `MacroEconometricModels.TapeKernel` or `MacroEconometricModels.PackedKernel`.
 - `y_t::AbstractVector`: contemporaneous endogenous variable vector of length `>= kernel.n_endog`.
 - `y_lag::AbstractVector`: lagged endogenous variable vector of length `>= kernel.n_endog`.
 - `y_lead::AbstractVector`: lead endogenous variable vector of length `>= kernel.n_endog`.
@@ -490,7 +490,7 @@ across states, shocks, and parameters.
 - `θ::AbstractVector`: full parameter vector of length `>= kernel.n_params`.
 
 # Keyword Arguments
-- `regs::AbstractVector{T}=Vector{T}(undef, k.n_regs)`: optional caller-supplied register scratch workspace of length `>= k.n_regs` for zero-allocation [`TapeKernel`](@ref) evaluation.
+- `regs::AbstractVector{T}=Vector{T}(undef, k.n_regs)`: optional caller-supplied register scratch workspace of length `>= k.n_regs` for zero-allocation `MacroEconometricModels.TapeKernel` evaluation.
 
 # Returns
 - `F`: the mutated residual vector.
@@ -499,7 +499,7 @@ across states, shocks, and parameters.
 - `DimensionMismatch`: if `F`, `y_t`, `y_lag`, `y_lead`, `ε`, `θ`, or `regs` is shorter than the kernel dimensions.
 
 # See Also
-[`residual`](@ref), [`TapeKernel`](@ref), [`PackedKernel`](@ref)
+[`residual`](@ref), `MacroEconometricModels.TapeKernel`, `MacroEconometricModels.PackedKernel`
 """
 function residual!(
     F::AbstractVector{T},

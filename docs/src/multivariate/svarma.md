@@ -12,7 +12,7 @@ svarma = estimate_svarma(Y, p, q=1; method=:pml, distribution=:student_t,
                          rng=Random.default_rng(), seed=nothing)
 svarma = estimate_svarma(d::TimeSeriesData, p, q=1; kwargs...)
 
-filt   = ssvarma_filter_shocks(svarma; tol=1e-8)
+filt   = MacroEconometricModels.ssvarma_filter_shocks(svarma; tol=1e-8)
 reg    = fundamentalness_regime(svarma.Theta, svarma.C; tol=1e-8)
 bl_all = blaschke_representations(svarma.Theta, svarma.C; tol=1e-8)
 

@@ -648,6 +648,14 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         )
         sol32 = solve(spec32; method=:gensys)
         psol32 = perturbation_solver(spec32; order=1)
+        sol32_kl = solve(spec32; method=:klein)
+        sol32_bk = solve(spec32; method=:blanchard_kahn)
+        @test sol32.eu == [1, 1]
+        @test psol32.eu == [1, 1]
+        @test sol32_kl.eu == [1, 1]
+        @test sol32_bk.eu == [1, 1]
+        @test sol32_kl.G1 ≈ sol32.G1 atol=1f-5
+        @test sol32_bk.G1 ≈ sol32.G1 atol=1f-5
         abcd_d32 = to_abcd(sol32)
         abcd_p32 = to_abcd(psol32)
         @test abcd_d32 isa ABCDSystem{Float32}

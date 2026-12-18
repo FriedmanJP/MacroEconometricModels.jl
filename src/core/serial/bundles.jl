@@ -8,10 +8,18 @@
 # Bundles, selective entry loading & O(1) header inspection (INFRA-01 / #1008)
 # ─────────────────────────────────────────────────────────────────────────────
 
-_bundle_slot(k::AbstractString) = replace(String(k), "%" => "%25", "/" => "%2F")
+function _bundle_slot(k::AbstractString)::String
+    s = String(k)
+    s == ""   && return "%00"
+    s == "."  && return "%2E"
+    s == ".." && return "%2E%2E"
+    return replace(s, "%" => "%25", "/" => "%2F")
+end
 
-function save_model(objs::AbstractDict{String,<:Any}, path::AbstractString;
-                    note::AbstractString="", compress::Bool=false)
+function _save_model_bundle(objs::AbstractDict{String,<:Any}, path::AbstractString;
+                            note::AbstractString="", compress::Bool=false,
+                            bundle_kind::String="dict",
+                            bundle_length::Union{Nothing,Int}=nothing)
     entries = Dict{String,Any}()
     for (k, v) in objs
         try
@@ -24,20 +32,28 @@ function save_model(objs::AbstractDict{String,<:Any}, path::AbstractString;
     container = Dict{String,Any}(
         "format_version"  => SERIALIZATION_FORMAT_VERSION,
         "bundle"          => true,
+        "bundle_kind"     => bundle_kind,
         "note"            => String(note),
         "package_version" => _repro_package_version(),
         "julia_version"   => string(VERSION),
         "created"         => _repro_timestamp(),
         "entries"         => entries,
     )
+    bundle_length !== nothing && (container["bundle_length"] = bundle_length)
     _write_model_container(String(path), container; compress=compress)
     return path
 end
 
+function save_model(objs::AbstractDict{String,<:Any}, path::AbstractString;
+                    note::AbstractString="", compress::Bool=false)
+    return _save_model_bundle(objs, path; note=note, compress=compress, bundle_kind="dict")
+end
+
 function save_model(objs::AbstractVector, path::AbstractString;
                     note::AbstractString="", compress::Bool=false)
-    save_model(Dict(string(i) => objs[i] for i in eachindex(objs)), path;
-               note=note, compress=compress)
+    dict_objs = Dict{String,Any}(string(i) => v for (i, v) in enumerate(objs))
+    return _save_model_bundle(dict_objs, path; note=note, compress=compress,
+                              bundle_kind="vector", bundle_length=length(objs))
 end
 
 function _load_bundle_entry_jld2(f, header::AbstractDict, key::String; verify_integrity::Bool=true)
@@ -60,6 +76,11 @@ end
 function _load_bundle_jld2(f, header::AbstractDict; verify_integrity::Bool=true)
     src = get(header, "entries", nothing)
     src isa AbstractDict || throw(SerializationError("serialized bundle has no entries dict"))
+    if get(header, "bundle_kind", "dict") == "vector"
+        n = haskey(header, "bundle_length") ? Int(header["bundle_length"]) : length(src)
+        return Any[_load_bundle_entry_jld2(f, header, string(i); verify_integrity=verify_integrity)
+                   for i in 1:n]
+    end
     out = Dict{String,Any}()
     for k in keys(src)
         key = String(k)
@@ -72,6 +93,23 @@ function _load_bundle(container::AbstractDict; verify_integrity::Bool=false)
     _validate_format_version(container)
     src = get(container, "entries", nothing)
     src isa AbstractDict || throw(SerializationError("serialized bundle has no entries dict"))
+    if get(container, "bundle_kind", "dict") == "vector"
+        n = haskey(container, "bundle_length") ? Int(container["bundle_length"]) : length(src)
+        out_v = Vector{Any}(undef, n)
+        for i in 1:n
+            key = string(i)
+            try
+                haskey(src, key) || throw(SerializationError("missing vector entry '$key'"))
+                v = src[key]
+                v isa AbstractDict || throw(SerializationError("entry is not a model container"))
+                out_v[i] = _reconstruct_from_container(v; verify_integrity=verify_integrity)
+            catch e
+                e isa SerializationError && throw(SerializationError("bundle key '$key': $(e.msg)"))
+                rethrow()
+            end
+        end
+        return out_v
+    end
     out = Dict{String,Any}()
     for (k, v) in src
         key = string(k)
@@ -116,7 +154,11 @@ function list_bundle_keys(path::AbstractString)::Vector{String}
             "file '$path' is not a bundle file"))
         entries = get(header, "entries", nothing)
         entries isa AbstractDict || throw(SerializationError("serialized bundle has no entries dict"))
-        return sort!(String[string(k) for k in keys(entries)])
+        ks = String[string(k) for k in keys(entries)]
+        if get(header, "bundle_kind", "dict") == "vector"
+            return sort!(ks; by=k -> something(tryparse(Int, k), typemax(Int)))
+        end
+        return sort!(ks)
     end
 end
 
@@ -133,6 +175,8 @@ function _container_header(c::AbstractDict; top::Bool=true)
     is_bundle = haskey(c, "bundle") && c["bundle"] === true
     info["bundle"] = is_bundle
     is_bundle || return info
+    haskey(c, "bundle_kind") && (info["bundle_kind"] = String(c["bundle_kind"]))
+    haskey(c, "bundle_length") && (info["bundle_length"] = Int(c["bundle_length"]))
     src = get(c, "entries", nothing)
     entries = Dict{String,Any}()
     if src isa AbstractDict

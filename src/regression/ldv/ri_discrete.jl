@@ -100,6 +100,7 @@ likelihood across `M` choice environments.
 - `converged::Bool`: optimizer convergence flag.
 - `iterations::Int`: optimizer iterations completed.
 - `n_obs::Int`: total number of choice observations.
+- `manifest::Union{ReproManifest,Nothing}`: reproducibility provenance manifest.
 """
 struct RILogitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     choices::Vector{Int}
@@ -125,7 +126,17 @@ struct RILogitModel{T<:AbstractFloat} <: StatsAPI.RegressionModel
     converged::Bool
     iterations::Int
     n_obs::Int
+    manifest::Union{ReproManifest,Nothing}
 end
+
+RILogitModel{T}(choices, menu_attributes, base_payoff, normalize, env_id, state_id,
+                priors, beta, omega, vcov_mat, solutions, loglik, loglik_mnl,
+                lr_vs_mnl, lr_pval, aic, bic, pseudo_r2, cov_type, varnames,
+                converged, iterations, n_obs) where {T<:AbstractFloat} =
+    RILogitModel{T}(choices, menu_attributes, base_payoff, normalize, env_id, state_id,
+                    priors, beta, omega, vcov_mat, solutions, loglik, loglik_mnl,
+                    lr_vs_mnl, lr_pval, aic, bic, pseudo_r2, cov_type, varnames,
+                    converged, iterations, n_obs, nothing)
 
 # =============================================================================
 # Internal Solver Helpers (Discrete Choice RI)
@@ -1535,6 +1546,10 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
         K >= 1 || throw(ArgumentError("Need K >= 1 menu attributes when base_payoff is nothing (got K=$K)"))
     end
 
+    npar_req = (base_payoff !== nothing || normalize === :none) ? K + 1 : K
+    N > npar_req || throw(ArgumentError(
+        "Need more observations than free parameters in estimate_ri_logit (N=$N, n_params=$npar_req)"))
+
     vn = varnames === nothing ? ["x$k" for k in 1:K] : copy(varnames)
     length(vn) == K || throw(ArgumentError("varnames must have length $K (got $(length(vn)))"))
 
@@ -1552,6 +1567,11 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
     end
     tol_w = TW(tol)
 
+    obs_by_env = [Int[] for _ in 1:M]
+    @inbounds for i in 1:N
+        push!(obs_by_env[env_vec[i]], i)
+    end
+
     priors_mat_w = Matrix{TW}(undef, S, M)
     if priors === nothing || priors === :uniform
         fill!(priors_mat_w, one(TW) / TW(S))
@@ -1559,7 +1579,7 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
         priors === :empirical || throw(ArgumentError("Symbol priors must be :uniform or :empirical, got :$priors"))
         state_vec === nothing && throw(ArgumentError("priors=:empirical requires state_id !== nothing"))
         for m in 1:M
-            idx = findall(==(m), env_vec)
+            idx = obs_by_env[m]
             n_m = length(idx)
             for s in 1:S
                 c_s = count(i -> state_vec[i] == s, idx)
@@ -1612,6 +1632,9 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
         lr_stat, lr_pval = _ri_mnl_comparison(
             ll_obs_sub, mnl.ll_obs_mnl, TW(m_sub.loglik), mnl.loglik_mnl, npar, mnl.n_params, M)
 
+        ri_man = capture_manifest(; settings=Dict{String,Any}(
+            "tol" => Float64(tol), "max_iter" => max_iter,
+            "normalize" => "first_coef", "cov_type" => String(cov_type)))
         return RILogitModel{T}(
             choices_vec, Array{T,4}(menu_attrs_w), nothing, :first_coef,
             env_vec, state_vec, Matrix{T}(priors_mat_w),
@@ -1619,11 +1642,10 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
             [_cast_dc_solution(T, s) for s in m_sub.solutions],
             T(m_sub.loglik), T(mnl.loglik_mnl), T(lr_stat), T(lr_pval),
             T(aic_val), T(bic_val), T(pseudo_r2), cov_type, vn,
-            m_sub.converged, m_sub.iterations, N
+            m_sub.converged, m_sub.iterations, N, ri_man
         )
     end
 
-    obs_by_env = [findall(==(m), env_vec) for m in 1:M]
     menu_flats = [reshape(menu_attrs_w[:, :, :, m], J * S, K) for m in 1:M]
     mnl = _fit_ri_mnl_benchmark(choices_vec, menu_attrs_w, env_vec, state_vec, priors_mat_w, base_arr_w)
 
@@ -1712,6 +1734,9 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
     lr_stat, lr_pval = _ri_mnl_comparison(
         ll_obs_ri, mnl.ll_obs_mnl, ll_exact, mnl.loglik_mnl, npar, mnl.n_params, M)
 
+    ri_man = capture_manifest(; settings=Dict{String,Any}(
+        "tol" => Float64(tol), "max_iter" => max_iter,
+        "normalize" => String(normalize), "cov_type" => String(cov_type)))
     RILogitModel{T}(
         choices_vec, Array{T,4}(menu_attrs_w),
         base_arr_w === nothing ? nothing : Array{T,3}(base_arr_w),
@@ -1719,7 +1744,7 @@ function estimate_ri_logit(choices::AbstractVector{<:Integer},
         Vector{T}(beta_hat), T(omega_hat), Matrix{T}(vcov_mat), solutions,
         T(ll_exact), T(mnl.loglik_mnl), T(lr_stat), T(lr_pval),
         T(aic_val), T(bic_val), T(pseudo_r2), cov_type, vn,
-        res_opt.converged, res_opt.iterations, N
+        res_opt.converged, res_opt.iterations, N, ri_man
     )
 end
 
@@ -2007,7 +2032,9 @@ function Base.show(io::IO, m::RILogitModel{T}) where {T}
                 pnames, coef(m), stderror(m); dist=:z)
     _degenerate_fit_banner(io, coef(m))
     _sig_legend(io)
+    _manifest_footer(io, m.manifest)
 end
 
-report(m::RILogitModel) = show(stdout, m)
-report(io::IO, m::RILogitModel) = show(io, m)
+report(m::RILogitModel; repro::Bool=false) = report(stdout, m; repro=repro)
+report(io::IO, m::RILogitModel; repro::Bool=false) =
+    (show(IOContext(io, :repro => repro), m); nothing)

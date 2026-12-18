@@ -78,7 +78,7 @@ end
         beta_true = [1.0, -2.0, 0.5]
         y = X * beta_true + 0.01 * randn(rng, 100)
         Z = hcat(X, randn(rng, 100, q - k))
-        beta_hat = linear_gmm_solve(Z' * X, Z' * y, inv(Z' * Z / 100))
+        beta_hat = MacroEconometricModels.linear_gmm_solve(Z' * X, Z' * y, inv(Z' * Z / 100))
         @test length(beta_hat) == k
         @test isapprox(beta_hat, beta_true, atol=0.1)
     end
@@ -89,8 +89,8 @@ end
         S_Zy_vec = randn(rng, 4)
         S_Zy_mat = reshape(S_Zy_vec, :, 1)
         W = Matrix(1.0I, 4, 4)
-        @test isapprox(linear_gmm_solve(S_ZX, S_Zy_vec, W),
-                       linear_gmm_solve(S_ZX, S_Zy_mat, W), atol=1e-12)
+        @test isapprox(MacroEconometricModels.linear_gmm_solve(S_ZX, S_Zy_vec, W),
+                       MacroEconometricModels.linear_gmm_solve(S_ZX, S_Zy_mat, W), atol=1e-12)
     end
 
     @testset "gmm_sandwich_vcov dimensions" begin
@@ -100,7 +100,7 @@ end
         W = Matrix(1.0I, q, q)
         D_e = randn(rng, q, q)
         D_e = D_e' * D_e
-        V = gmm_sandwich_vcov(S_ZX, W, D_e)
+        V = MacroEconometricModels.gmm_sandwich_vcov(S_ZX, W, D_e)
         @test size(V) == (k, k)
         @test all(diag(V) .>= 0)
     end

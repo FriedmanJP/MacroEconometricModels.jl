@@ -552,7 +552,9 @@ function plot_result(r::RASResult; title::String="",
                             xlabel="Column", ylabel="Row",
                             scale=hscale, color_domain=cdom)
     fttl = isempty(title) ? "RAS/GRAS Balanced Matrix" : title
-    sub = "Method: $(r.method), converged in $(r.iterations) iterations ($(m)×$(n))"
+    conv_str = r.converged ? "converged in $(r.iterations) iterations" :
+                             "did NOT converge after $(r.iterations) iterations"
+    sub = "Method: $(r.method), $(conv_str) ($(m)×$(n))"
     panel = _PanelSpec(id, "", js)
     p = _make_plot([panel]; title=fttl, subtitle=sub, ncols=1, profile=:cross_section)
     save_path !== nothing && save_plot(p, save_path)

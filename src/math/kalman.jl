@@ -45,13 +45,9 @@ function _solve_discrete_lyapunov(T_mat::AbstractMatrix{T}, Q::AbstractMatrix{T}
     Qm = Matrix{T}(Q)
     rho = maximum(abs, eigvals(Tm))
     if rho >= one(T)
-        @warn "Discrete Lyapunov: transition matrix not stable (spectral radius $(rho) ≥ 1); P = T·P·T'+Q has no finite stationary solution. Consider diffuse initialization."
-        P = Matrix{T}(I, n, n)
-        for _ in 1:min(max_iter, 10)
-            P = Tm * P * Tm' + Qm
-            P = T(0.5) * (P + P')
-        end
-        return Hermitian(P)
+        throw(ArgumentError(
+            "Discrete Lyapunov: transition matrix is not stable (spectral radius $(rho) ≥ 1); " *
+            "P = T·P·T' + Q has no finite stationary solution — use diffuse initialization."))
     end
     P = Matrix{T}(_dlyap(Tm, Qm; tol=tol, warn_label="_solve_discrete_lyapunov"))
     P = T(0.5) * (P + P')
@@ -170,7 +166,8 @@ function _dare_eval(P::Matrix{T}, Am::Matrix{T}, Qm::Matrix{T},
     K = try
         cf = cholesky(Hermitian(F_innov))
         Matrix{T}((cf \ APC_S')')
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         Matrix{T}(APC_S * Matrix{T}(robust_inv(Hermitian(F_innov); silent=true)))
     end
     R_mat = P - (Am * P * Am' + Qm - K * F_innov * K')
@@ -417,7 +414,8 @@ function _solve_dare(A::AbstractMatrix, Q::AbstractMatrix,
                 P_r, K_r = try
                     p_tmp, k_tmp, _, _ = _solve_dare(Am, Qm, Cm_r, Rm_r; S=Sm_r, rcond_tol=rcond_tol)
                     p_tmp, k_tmp
-                catch
+                catch _err
+                    (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
                     nothing, nothing
                 end
                 if P_r !== nothing

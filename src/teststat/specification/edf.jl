@@ -366,19 +366,38 @@ function _edf_cvm_pvalue_normal_est(w2s::T) where {T<:AbstractFloat}
     return clamp(p, zero(T), one(T))
 end
 
-"""Piecewise-linear upper-tail p-value from a `{1,5,10} => cv` table (house
-convention, cf. `kpss_pvalue`); large statistic ⇒ small p."""
+"""Continuous strictly-decreasing probit p-value from a `{1,5,10} => cv` table
+(large statistic ⇒ small p)."""
 function _edf_pval_interp(stat::T, cv::Dict) where {T<:AbstractFloat}
-    c1 = T(cv[1]); c5 = T(cv[5]); c10 = T(cv[10])
-    if stat >= c1
-        return T(0.01)
-    elseif stat >= c5
-        return T(0.01) + T(0.04) * (c1 - stat) / (c1 - c5)
-    elseif stat >= c10
-        return T(0.05) + T(0.05) * (c5 - stat) / (c5 - c10)
-    else
-        return clamp(T(0.10) + T(0.40) * (c10 - stat) / c10, zero(T), one(T))
+    _interp_cv_pvalue_right(stat, (Float64(cv[10]), Float64(cv[5]), Float64(cv[1])),
+                            (0.10, 0.05, 0.01); nonnegative=true)
+end
+
+"""Invert a strictly decreasing survival function `sf(x) ∈ [0, 1]` at `alpha ∈ (0, 1)` on
+`[lo, hi]` (expanding `hi` if needed), guaranteeing `stat > cv[α] ⟺ sf(stat) < α`."""
+function _edf_invert_sf(sf, alpha::Float64, lo::Float64, hi::Float64)
+    a = lo
+    b = hi
+    while sf(b) > alpha && b < 1e6
+        b *= 2.0
     end
+    for _ in 1:64
+        mid = 0.5 * (a + b)
+        if sf(mid) > alpha
+            a = mid
+        else
+            b = mid
+        end
+    end
+    return 0.5 * (a + b)
+end
+
+function _edf_inverted_cv(sf, lo::Float64, hi::Float64, ::Type{T}) where {T<:AbstractFloat}
+    Dict{Int,T}(
+        10 => T(_edf_invert_sf(sf, 0.10, lo, hi)),
+        5  => T(_edf_invert_sf(sf, 0.05, lo, hi)),
+        1  => T(_edf_invert_sf(sf, 0.01, lo, hi)),
+    )
 end
 
 # =============================================================================
@@ -396,16 +415,18 @@ function _edf_resolve(test::Symbol, dist::Symbol, params::Symbol,
     empty_cv = Dict{Int,T}()
 
     if params == :specified
-        # Case 0 — distribution-free asymptotics.
+        # Case 0 — distribution-free asymptotics / exact MTW inversion.
         if test == :ks
-            return (d, d, _edf_ks_pvalue(d, n), _edf_scale_cv(_EDF_KS_C0, n, T),
+            cv = _edf_inverted_cv(x -> _edf_ks_pvalue(x, n), 0.0, 1.0, T)
+            return (d, d, _edf_ks_pvalue(d, n), cv,
                     "Case 0 (fully specified) — KS exact/asymptotic")
         elseif test == :cvm
             cv = _edf_copy_cv(_EDF_CVM_C0, T)
             return (w2, w2, _edf_pval_interp(w2, cv), cv,
                     "Case 0 (fully specified) — CvM asymptotic table")
         elseif test == :ad
-            return (a2, a2, _edf_ad_pvalue(a2), _edf_copy_cv(_EDF_AD_C0, T),
+            cv = _edf_inverted_cv(_edf_ad_pvalue, 0.0, 15.0, T)
+            return (a2, a2, _edf_ad_pvalue(a2), cv,
                     "Case 0 (fully specified) — AD asymptotic (ADinf)")
         elseif test == :watson
             cv = _edf_copy_cv(_EDF_WATSON_C0, T)
@@ -419,16 +440,23 @@ function _edf_resolve(test::Symbol, dist::Symbol, params::Symbol,
     # params == :estimate ---------------------------------------------------
     if dist == :normal
         if test == :ks || test == :lilliefors
-            cv = _edf_scale_cv(_EDF_LILLIE_N, n, T)
+            # Dallal–Wilkinson quadratic exponent peaks at dd_peak where p > 1 (clamped to 1);
+            # inverting on [d_peak, 1.0] is strictly monotone for all n >= 5.
+            nn = min(n, 100)
+            dd_peak = 2.99587 / (2.0 * 7.01256 * sqrt(Float64(nn) + 2.78019))
+            d_peak = n > 100 ? dd_peak / (Float64(n) / 100.0)^0.49 : dd_peak
+            cv = _edf_inverted_cv(x -> _edf_lilliefors_pvalue(x, n), d_peak, 1.0, T)
             return (d, d, _edf_lilliefors_pvalue(d, n), cv,
                     "Case 3 (μ,σ estimated) — Lilliefors / Dallal–Wilkinson")
         elseif test == :ad
             a2s = a2 * (one(T) + T(0.75) / n + T(2.25) / n^2)
-            return (a2s, a2, _edf_ad_pvalue_normal_est(a2s), _edf_copy_cv(_EDF_AD_N3, T),
+            cv = _edf_inverted_cv(_edf_ad_pvalue_normal_est, 0.0, 10.0, T)
+            return (a2s, a2, _edf_ad_pvalue_normal_est(a2s), cv,
                     "Case 3 (μ,σ estimated) — Stephens A²* / D'Agostino–Stephens")
         elseif test == :cvm
             w2s = w2 * (one(T) + T(0.5) / n)
-            return (w2s, w2, _edf_cvm_pvalue_normal_est(w2s), _edf_copy_cv(_EDF_CVM_N3, T),
+            cv = _edf_inverted_cv(_edf_cvm_pvalue_normal_est, 0.0, 2.0, T)
+            return (w2s, w2, _edf_cvm_pvalue_normal_est(w2s), cv,
                     "Case 3 (μ,σ estimated) — Stephens W²* / D'Agostino–Stephens")
         elseif test == :watson
             u2s = u2 * (one(T) + T(0.5) / n)

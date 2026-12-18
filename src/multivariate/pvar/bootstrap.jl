@@ -141,7 +141,8 @@ function _pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
                     valid_mask[b] = true
                 end
             end
-        catch
+        catch _err
+            (_is_recoverable_draw_error(_err) || _err isa ArgumentError || _err isa DataValidationError) || rethrow(_err)
             # Leave valid_mask[b] = false so failed replications are excluded rather than
             # anti-conservatively collapsing CIs toward irf_point
         end
@@ -177,7 +178,8 @@ function _pvar_bootstrap_irf(model::PVARModel{T}, H::Int;
         model.n_groups, model.n_periods, model.n_obs, model.obs_per_group,
         model.instruments, model.residuals_transformed, model.weighting_matrix,
         model.n_instruments, model.data, model.coef_vcov;
+        weighting_matrices=model.weighting_matrices,
         boot_irf=irf_point, boot_lower=lower, boot_upper=upper, boot_draws=valid_draws,
-        manifest=manifest)
+        dates=model.dates, manifest=manifest)
     (irf=irf_point, lower=lower, upper=upper, draws=valid_draws, model=updated, manifest=manifest)
 end

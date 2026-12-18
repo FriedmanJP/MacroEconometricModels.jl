@@ -618,7 +618,8 @@ function _onesided_Z(Γχ0::AbstractMatrix{T}, Γξ0::AbstractMatrix{T}, r::Int)
         try
             E = eigen(A, B)
             break
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             continue
         end
     end
@@ -843,7 +844,8 @@ function _gdfm_wk_project(
     Σ_sym = Matrix{T}((Σ_obs + Σ_obs') / T(2))
     L_cov = try
         safe_cholesky(Σ_sym; silent=true)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         nothing
     end
     if L_cov !== nothing
@@ -1487,8 +1489,12 @@ end
 function bai_ng_q(F::AbstractMatrix{T}, N::Int, T_obs::Int;
     p::Int=1, δ::Real=0.1, m::Real=1,
 ) where {T<:AbstractFloat}
+    _validate_data(F, "F")
     Tf, r = size(F)
-    Tf < p + 2 && throw(ArgumentError("factor sample is too short for VAR($p)"))
+    p >= 1 || throw(ArgumentError("p must be ≥ 1"))
+    k_var = 1 + r * p
+    Tf - p > k_var || throw(ArgumentError(
+        "factor sample is too short for VAR($p) with r=$r factors (T_eff=$(Tf - p) <= k=$k_var; need T > $(p + k_var))"))
     var_m = estimate_var(F, p)
     Σ = var_m.Sigma
     evals = reverse(real.(eigvals(Symmetric((Σ + Σ') / 2))))
@@ -1535,10 +1541,14 @@ Bai–Ng (2002) information criteria to the resulting residuals (using ``IC_2`` 
 function amengual_watson_q(X::AbstractMatrix{T}, r::Int;
     p::Int=1, standardize::Bool=true,
 ) where {T<:AbstractFloat}
+    _validate_data(X, "X")
     T_obs, N = size(X)
     (r < 1 || r > min(T_obs, N)) && throw(ArgumentError("r must be in [1, min(T,N)]"))
     p < 1 && throw(ArgumentError("p must be ≥ 1"))
-    T_obs > p + r + 2 || throw(ArgumentError("sample too short for Amengual–Watson with r=$r, p=$p"))
+    T_eff = T_obs - p
+    k_proj = r * p
+    T_eff > max(k_proj, 1) || throw(ArgumentError(
+        "sample too short for Amengual–Watson with r=$r, p=$p (T_eff=$T_eff <= r*p=$k_proj; need T > $(p + max(k_proj, 1)))"))
     fm = estimate_factors(X, r; standardize=standardize)
     F = fm.factors
     X_use = standardize ? _standardize(X) : X

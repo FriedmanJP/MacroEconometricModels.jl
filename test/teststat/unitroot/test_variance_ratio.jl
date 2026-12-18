@@ -341,8 +341,12 @@ _pop_vr(ρ::Function, q::Int) = 1 + 2 * sum((1 - k / q) * ρ(k) for k in 1:(q-1)
         @test_throws DataValidationError test_variance_ratio(y_nan)
         y_inf = copy(y); y_inf[5] = Inf
         @test_throws DataValidationError test_variance_ratio(y_inf)
+        # W4 (H3): constant series, linear ramp (constant returns), and empty q rejected
+        @test_throws DataValidationError test_variance_ratio(ones(50))
+        @test_throws DataValidationError test_variance_ratio(collect(1.0:50.0))
+        @test_throws ArgumentError test_variance_ratio(y; q=Int[])
         # accepts integer / range inputs and non-Float vectors
-        r = test_variance_ratio(collect(1:120) .+ 0.0; q=2:2:8)
+        r = test_variance_ratio(round.(Int, 10 .* y); q=2:2:8)
         @test r.q == [2, 4, 6, 8]
     end
 

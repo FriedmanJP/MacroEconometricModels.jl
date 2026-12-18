@@ -36,6 +36,7 @@ function _prais_winsten_rho(resid::AbstractVector{T}, groups::AbstractVector{Int
                             ar1::Symbol) where {T<:AbstractFloat}
     N = length(unique_groups)
     gmap = _group_index_map(groups)
+    dt = _panel_time_step(sort(unique(time_ids)))
 
     _clamp(r) = clamp(r, T(-0.999), T(0.999))
 
@@ -48,7 +49,7 @@ function _prais_winsten_rho(resid::AbstractVector{T}, groups::AbstractVector{Int
             is = idx[perm]
             ts = time_ids[idx][perm]
             for j in 2:length(is)
-                if ts[j] == ts[j-1] + 1
+                if ts[j] == ts[j-1] + dt
                     num += resid[is[j]] * resid[is[j-1]]
                     den += resid[is[j-1]]^2
                 end
@@ -66,7 +67,7 @@ function _prais_winsten_rho(resid::AbstractVector{T}, groups::AbstractVector{Int
             num = zero(T)
             den = zero(T)
             for j in 2:length(is)
-                if ts[j] == ts[j-1] + 1
+                if ts[j] == ts[j-1] + dt
                     num += resid[is[j]] * resid[is[j-1]]
                     den += resid[is[j-1]]^2
                 end
@@ -114,6 +115,7 @@ function _prais_winsten_transform(y::AbstractVector{T}, X::AbstractMatrix{T},
     y_pw = Vector{T}(copy(y))
     X_pw = Matrix{T}(copy(X))
     gmap = _group_index_map(groups)
+    dt = _panel_time_step(sort(unique(time_ids)))
 
     for g in unique_groups
         idx = gmap[g]
@@ -130,7 +132,7 @@ function _prais_winsten_transform(y::AbstractVector{T}, X::AbstractMatrix{T},
         end
 
         for j in 2:length(is)
-            if ts[j] == ts[j-1] + 1
+            if ts[j] == ts[j-1] + dt
                 # Consecutive: quasi-difference.
                 y_pw[is[j]] = y[is[j]] - r * y[is[j-1]]
                 @inbounds for p in 1:k
@@ -168,6 +170,7 @@ function _prais_winsten_fe_weights(groups::AbstractVector{Int},
     n = length(groups)
     d_pw = ones(T, n)
     gmap = _group_index_map(groups)
+    dt = _panel_time_step(sort(unique(time_ids)))
     for (gi, g) in enumerate(unique_groups)
         r = ar1_rho isa AbstractVector ? ar1_rho[gi] : ar1_rho
         w1 = sqrt(max(one(T) - r^2, zero(T)))
@@ -178,7 +181,7 @@ function _prais_winsten_fe_weights(groups::AbstractVector{Int},
         ts = time_ids[idx][perm]
         d_pw[is[1]] = w1
         @inbounds for j in 2:length(is)
-            d_pw[is[j]] = (ts[j] == ts[j - 1] + 1) ? w2 : w1
+            d_pw[is[j]] = (ts[j] == ts[j - 1] + dt) ? w2 : w1
         end
     end
     return d_pw

@@ -362,7 +362,8 @@ function identify_lewis_tvv(model::VARModel{T};
             Lp * Qp
         end, n)
         (V_joint, se_j)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         se_fb, _ = _delta_B0_se(theta, best.vcov, ϑ -> L * _givens_to_orthogonal(ϑ, n) * D_s, n)
         (Matrix{T}(best.vcov), se_fb)
     end

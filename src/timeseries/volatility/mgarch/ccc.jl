@@ -17,13 +17,14 @@ normalization, and the joint multivariate-Gaussian quasi log-likelihood.
 """
     _mgarch_validate(Y) -> (Ymat, T, n)
 
-Coerce and validate a multivariate return matrix (T×n, T ≥ 2, n ≥ 2, finite).
+Coerce and validate a multivariate return matrix (T×n, n ≥ 2, T > n, finite).
 """
 function _mgarch_validate(Y::AbstractMatrix{T}) where {T<:AbstractFloat}
     Ymat = Matrix{T}(Y)
     Tn, n = size(Ymat)
     n >= 2 || throw(ArgumentError("multivariate GARCH requires at least 2 series (got n=$n)"))
-    Tn >= 2 || throw(ArgumentError("need at least 2 observations (got T=$Tn)"))
+    Tn > n || throw(ArgumentError(
+        "multivariate GARCH requires T > n so sample covariance is full rank (got T=$Tn, n=$n)"))
     all(isfinite, Ymat) || throw(ArgumentError("Y contains non-finite values"))
     Ymat, Tn, n
 end

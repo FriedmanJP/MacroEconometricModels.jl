@@ -6,6 +6,32 @@ output, not just documentation.
 
 ---
 
+## v2.1.4
+
+Full-stack structural, empirical, compiler, and architecture release resolving 118 audited defects across all 11 package pillars (`#1108`–`#1114`), paired with a concrete non-parametric `Economy` and DSGE compiler overhaul (`#1116`), decoupled compiler dispatch firewalls, Julia 1.13 parallel pkgimage precompilation, and rebalanced CI shards.
+
+- **Structural Solvers, OccBin, Perturbation, Estimation, Kalman, and DSL Compiler (`#1108`, `#1116`)**:
+  - Updated `occbin_solve` to Guerrieri and Iacoviello (2015) sequential unanticipated multi-shock simulation by default (`anticipated = false`), checked structural-equation slackness before relaxing binding regimes, transformed `:log`-scaled OccBin bounds, and removed positive-bound clipping in heterogeneous-agent OccBin and IRFs.
+  - Added state-expanded multi-lead `gensys`, `Float32`-aware QZ determinacy and rank tolerances, strict Blanchard–Kahn determinacy guards (`allow_indeterminate = false`) on higher-order perturbation and global PFI, VFI, and collocation solvers, and pre-damping convergence residuals in PFI and VFI.
+  - Fixed representative-agent `SMC2` routing and terminal importance-weight resampling, deep-parameter DSGE-VAR MCMC sampling (`theta_draws`), `LPImpulseResponse` and `moments_vcov` forwarding in `IRFMatching`, bound-clamped `NaN` standard errors in `estimate_mode`, `kappa`-invariant Koopman–Durbin exact diffuse Kalman likelihoods, and truncated `JointPrior` log-normalizers.
+  - Refactored `Economy` into a concrete non-parametric container (`isconcretetype(Economy) == true`) and `EconomySteadyState{T}`, flattened Auto-NSSS block tear solvers into closure-free top-level workspaces (`_SSTearWorkspace`, `_SSScalar1DWorkspace`), retired `_CompiledSpec.residual_fns` in favor of single-pass `O(n_y)` `TapeKernel` evaluation and zero-`to_expr` `_respec_from_ir` (84x faster residual passes and 30x faster MCMC/SMC parameter updates on Smets–Wouters 2007), and added thread-safe transient `TapeKernel` caches on `EquationBlock` and `AgentBlock`.
+- **Causal Inference, Panel, Linear/IV, LDV, and GMM/SMM (`#1109`)**:
+  - Replaced dense `O(N_0^3)` Borusyak–Jaravel–Spiess projection inverses with matrix-free Schur-complement conjugate-gradient FE and cluster standard errors, added first-step propensity and outcome influence terms in Callaway–Sant'Anna, Sun–Abraham, and LP-DiD, implemented Andrews–Roth–Pakes hybrid conditional least-favorable HonestDiD intervals, and adjusted two-way cluster degrees of freedom for nested fixed effects.
+  - Replaced `N x N` projection matrices in `estimate_iv` and `estimate_heckman` with `O(n m k)` factorizations, aligned joint Wald `F`-statistics with `cov_type`, added genuine two-step and iterated `estimate_gmm` and `estimate_smm` weighting updates with boundary `NaN` standard errors, and added `:cluster` standard errors plus exact finite-difference discrete `{0, 1}` marginal effects across LDV and panel discrete-choice models.
+- **Multivariate Time Series, PVAR, VECM, SVAR, BVAR, Factors, and Nowcasting (`#1110`)**:
+  - Fixed centered two-step Windmeijer-aligned Panel VAR Hansen `J`-tests and common-sample MMSC criteria, corrected VECM reduced-rank parameter counts (`2 n r - r^2` plus trend terms), propagated Arias–Rubio-Ramirez–Waggoner (2018) importance weights into Bayesian IRF and FEVD quantiles and means, routed `identify_svar` dynamically through `SVAR_METHODS` with strict keyword validation, and enforced `T_eff > k` guards across VAR, BVAR, FAVAR, and DFM estimators.
+- **Hypothesis Testing and Univariate Time Series (`#1111`)**:
+  - Replaced coarse asymptotic Johansen, ADF, Phillips–Perron, and EDF critical-value and p-value approximations with MacKinnon, Haug, and Michelis (1999), MacKinnon (1994, 2010), and Marsaglia / Stephens continuous distribution routines, switched DF-GLS and Ng–Perron spectral density estimation to autoregressively detrended `s^2_AR` with Perron–Qu (2007) MAIC lag selection, corrected Zivot–Andrews, Narayan, and Andrews table values, and fixed ARIMA conditional-sum-of-squares location equivariance and Hessian covariance scaling.
+- **Input-Output, `StatsAPI.vcov`, Reporting, Horizon Clarity, and Reproducibility (`#1112`)**:
+  - Enforced Hawkins–Simon spectral-radius productivity checks (`rho(A) < 1`, `rho(B) < 1`), sparse `O(nnz)` linear solves across Baqaee–Farhi network routines, signed RAS and GRAS balancing guards, and complete multi-factor structural decomposition terms.
+  - Implemented joint parameter covariance matrices for `ThresholdModel`, `STARModel`, `MSModel`, and `TVPVARPosterior` while throwing `ArgumentError` where cross-horizon covariances are not jointly estimated (`RDDResult`, `EventStudyLP`, `LPDiDResult`).
+  - Clarified 0-based `H`-row impulse-response headers (`"H (h = 0..H-1)"`) and aligned horizon axes across `OccBinIRF`, `LPIVARBand`, `MultiBlockRISolution`, `PolicyCausalEffects`, `BaselinePath`, `PolicyForecast`, and direct-`h` `MIDASForecast`, fixed `reproduce()` and vector JLD2 bundle reconstruction, and refreshed `README.md` Quick Start outputs and light/dark SVG figures.
+- **API Surface Hygiene, Compiler Firewalls, Precompile Diet, and CI (`#1113`)**:
+  - Unexported 36 internal compiler, IR, and plumbing symbols from `MacroEconometricModels` (enforced via `api_lint.jl`), narrowed 222 unfiltered `catch` blocks to concrete exception types, converted `ZipFile` and `XLSX` bridges to zero-overwrite empty extension hooks, and added a weekly scheduled `.github/workflows/Coverage.yml` workflow.
+  - Decoupled SVAR, DSGE, and optimizer union-inference hubs via dictionary dispatch firewalls, typed `Base.OncePerProcess{Any}` test-harness caches to skip eager `Base.promote_op` inference, balanced `src/precompile.jl` with Julia 1.13 parallel `JULIA_IMAGE_THREADS` pkgimage emission (cutting peak precompile RSS by more than 50% and accelerating `--unit` test shards by 7.2x), and rebalanced the four Ubuntu CI shards to within 1.05x wall-time parity.
+
+---
+
 ## v2.1.3
 
 Major empirical correctness and verification release addressing every verified issue surfaced across a complete audit of all non-structural empirical suites (`#1097`–`#1105`), paired with a six-pillar econometric test-rigor overhaul across time series, multivariate, regression, panel, hypothesis testing, causal inference, and input-output modules.

@@ -34,15 +34,17 @@ jobs:
       FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
       OPENBLAS_NUM_THREADS: "1"
       JULIA_NUM_THREADS: auto
+      JULIA_NUM_PRECOMPILE_TASKS: "4"
+      JULIA_IMAGE_THREADS: "4"
     permissions:
       actions: write
       contents: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: julia-actions/setup-julia@v3
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         with:
           version: '1'
           arch: x64
@@ -56,13 +58,13 @@ jobs:
           cpu=${cpu//[^-a-zA-Z0-9_.]/_}
           echo "name=${cpu}" >> "$GITHUB_OUTPUT"
 
-      - uses: julia-actions/cache@v3
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
         with:
           include-matrix: false
           cache-name: julia-docs-depot;os=ubuntu-latest;julia=1;arch=x64;cpu=${{ steps.cpu.outputs.name }};proj=${{ hashFiles('Project.toml', 'docs/Project.toml') }}
 
       - name: Restore content-hashed docs block cache (.doccache)
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: docs/.doccache
           key: doccache-v2-${{ runner.os }}-${{ hashFiles('src/**', 'data/**') }}-${{ hashFiles('docs/src/**') }}

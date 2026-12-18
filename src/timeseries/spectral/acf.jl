@@ -140,6 +140,7 @@ result.q_pvalues    # Ljung-Box p-values
 ```
 """
 function acf(y::AbstractVector{T}; lags::Int=0, conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     lv = _validate_conf_level(conf_level)
     n = length(y)
     n < 3 && throw(ArgumentError("Need at least 3 observations, got $n"))
@@ -194,6 +195,7 @@ Compute the sample partial autocorrelation function.
 """
 function pacf(y::AbstractVector{T}; lags::Int=0, method::Symbol=:levinson,
               conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     lv = _validate_conf_level(conf_level)
     n = length(y)
     n < 3 && throw(ArgumentError("Need at least 3 observations, got $n"))
@@ -252,6 +254,7 @@ Compute both ACF and PACF in a single pass.
 """
 function acf_pacf(y::AbstractVector{T}; lags::Int=0, method::Symbol=:levinson,
                   conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     lv = _validate_conf_level(conf_level)
     n = length(y)
     n < 3 && throw(ArgumentError("Need at least 3 observations, got $n"))
@@ -312,6 +315,8 @@ Negative lags mean `x` leads `y` (`y_t` correlates with past `x_{t-|k|}`); posit
 """
 function ccf(x::AbstractVector{T}, y::AbstractVector{T};
              lags::Int=0, conf_level::Real=DEFAULT_CI_MACRO) where {T<:AbstractFloat}
+    _validate_data(x, "x")
+    _validate_data(y, "y")
     lv = _validate_conf_level(conf_level)
     n = length(x)
     n == length(y) || throw(DimensionMismatch("x and y must have the same length"))

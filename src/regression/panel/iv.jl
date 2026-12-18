@@ -79,7 +79,8 @@ function _panel_weak_iv_diagnostics(X::Matrix{T}, Z::Matrix{T}, endogenous::Vect
     cd = try
         v = _cragg_donald_f(X, Z, endogenous; df_absorb=df_absorb)
         isfinite(v) ? v : nothing
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         nothing
     end
     # kp_cov selects the small-sample factor only: the KP meat is heteroskedasticity-robust
@@ -89,7 +90,8 @@ function _panel_weak_iv_diagnostics(X::Matrix{T}, Z::Matrix{T}, endogenous::Vect
     kp = try
         v = _kleibergen_paap_f(X, Z, endogenous; cov_type=kp_cov, df_absorb=df_absorb)
         isfinite(v) ? v : nothing
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         nothing
     end
     q = size(Z, 2) - (size(X, 2) - length(endogenous))
@@ -97,7 +99,8 @@ function _panel_weak_iv_diagnostics(X::Matrix{T}, Z::Matrix{T}, endogenous::Vect
         let cv = _stock_yogo_cv(length(endogenous), q)
             cv === nothing ? nothing : T(cv)
         end
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         nothing
     end
     (cd, kp, sy)
@@ -208,6 +211,9 @@ function _estimate_fe_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     X_full = hcat(X_exog, X_endog)
     Z_full = hcat(X_exog, Z_excl)
     k = size(X_full, 2)
+    m_inst = size(Z_full, 2)
+    n > N + m_inst || throw(ArgumentError(
+        "estimate_panel_iv (:fe): need n > N + n_instruments (n=$n, N=$N, m=$m_inst)"))
 
     # Within-demean everything
     y_dm, _ = _within_demean(y, groups, unique_groups)
@@ -272,9 +278,11 @@ function _estimate_fe_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     total_var = sigma_u2 + sigma_e2
     rho = total_var > zero(T) ? sigma_u2 / total_var : zero(T)
 
-    # Covariance matrix — use projected X_hat for bread; subtract N absorbed FEs for :ols (RP-H1)
+    # Covariance matrix — use projected X_hat for bread; entity FE is nested in entity
+    # clusters (0) but NOT in time / (entity, time) / OLS (N) (B4).
     vcov_mat = _panel_vcov(X_hat, resid_dm, XhXinv, groups, time_ids, cov_type;
-                           n_absorbed_ols=N)
+                           n_absorbed=0, n_absorbed_time=N,
+                           n_absorbed_inter=N, n_absorbed_ols=N)
 
     # Variable names
     vn = vcat([String(v) for v in exog_names], [String(v) for v in endog_names])
@@ -319,15 +327,17 @@ function _estimate_fd_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     dgroups = Int[]
     dtimes = Int[]
 
+    gmap = _group_index_map(groups)
+    dt = _panel_time_step(sort(unique(time_ids)))
     for g in unique_groups
-        idx = findall(==(g), groups)
+        idx = gmap[g]
         t_g = time_ids[idx]
         perm = sortperm(t_g)
         idx_sorted = idx[perm]
         t_sorted = t_g[perm]
 
         for j in 2:length(idx_sorted)
-            if t_sorted[j] == t_sorted[j-1] + 1
+            if t_sorted[j] == t_sorted[j-1] + dt
                 push!(dy_list, y[idx_sorted[j]] - y[idx_sorted[j-1]])
                 dx = Vector{T}(undef, k)
                 for p in 1:k
@@ -354,7 +364,9 @@ function _estimate_fd_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     end
 
     n_fd = length(dy_list)
-    n_fd > k + 1 || throw(ArgumentError("Too few observations after first differencing (n_fd=$n_fd, k=$k)"))
+    m_inst = size(Z_full, 2)
+    n_fd > m_inst + 1 || throw(ArgumentError(
+        "Too few observations after first differencing (n_fd=$n_fd, n_instruments=$m_inst + intercept)"))
 
     dy = Vector{T}(dy_list)
     dX = zeros(T, n_fd, k)
@@ -439,6 +451,10 @@ function _estimate_re_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     X_full = hcat(X_exog, X_endog)
     Z_full = hcat(X_exog, Z_excl)
     k = size(X_full, 2)
+    n > N || throw(ArgumentError(
+        "estimate_panel_iv (:re): need n > N to identify within variance (n=$n, N=$N)"))
+    N > k + 1 || throw(ArgumentError(
+        "estimate_panel_iv (:re): need N > k + 1 groups for between-2SLS (N=$N, k=$k)"))
 
     # Step 1: Run FE-IV internally on time-varying columns to get sigma_e^2
     # (filtering out zero-within-variance columns so time-invariant controls are supported)
@@ -521,6 +537,8 @@ function _estimate_re_iv(pd::PanelData{T}, y::Vector{T}, X_exog::Matrix{T},
     Z_ec2sls_c = isempty(tv_z) ? hcat(c_qd, Z_qd) : hcat(c_qd, Z_qd, Z_bar_qd_full[:, tv_z])
     X_qd_c = hcat(c_qd, X_qd)
     k_full = k + 1
+    n > size(Z_ec2sls_c, 2) || throw(ArgumentError(
+        "estimate_panel_iv (:re): need n > n_instruments (n=$n, m=$(size(Z_ec2sls_c, 2)))"))
 
     # Strict rank condition check on user-supplied G2SLS instruments [c_qd, Z_qd] (#980):
     # supports time-invariant X_exog while ensuring excluded instruments Z_excl actually identify X_endog.
@@ -601,6 +619,10 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
     k_tv = k_tv_exog + k_tv_endog
     k_ti = k_ti_exog + k_ti_endog
     k = k_tv + k_ti
+    n > N + k_tv || throw(ArgumentError(
+        "estimate_panel_iv (:hausman_taylor): need n > N + k_tv (n=$n, N=$N, k_tv=$k_tv)"))
+    N > k_ti + 1 || throw(ArgumentError(
+        "estimate_panel_iv (:hausman_taylor): need N > k_ti + 1 groups (N=$N, k_ti=$k_ti)"))
 
     # ---- Step 1: Within estimation for sigma_e^2 ----
     y_dm, y_gm = _within_demean(y, groups, unique_groups)
@@ -617,14 +639,14 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
     # ---- Step 2: Estimate sigma_u^2 ----
     # From within residuals, compute sigma_u^2 via between variation
     # Use full residuals from within step: d_i = y_bar_i - x_tv_bar_i' * delta_w
+    gmap = _group_index_map(groups)
     T_i = zeros(T, N)
     for (j, g) in enumerate(unique_groups)
-        T_i[j] = T(count(==(g), groups))
+        T_i[j] = T(length(gmap[g]))
     end
     T_bar_harmonic = T(N) / sum(one(T) ./ T_i)
 
     # Validate time-invariance of X_ti within every group (M-7)
-    gmap = _group_index_map(groups)
     if k_ti > 0
         ti_all_names = vcat(ti_exog_names, ti_endog_names)
         for p in 1:k_ti
@@ -684,17 +706,17 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
         end
     end
 
-    # Compute group means for quasi-demeaning
+    # Compute group means for quasi-demeaning (O(n) via gmap, I6)
     X_full_gm = Dict{Int,Vector{T}}()
     for g in unique_groups
-        idx = findall(==(g), groups)
+        idx = gmap[g]
         X_full_gm[g] = vec(mean(@view(X_full[idx, :]); dims=1))
     end
 
     y_qd = copy(y)
     X_full_qd = copy(X_full)
     for (j, g) in enumerate(unique_groups)
-        idx = findall(==(g), groups)
+        idx = gmap[g]
         th = theta_vec[j]
         ym = y_gm[g]
         xm = X_full_gm[g]
@@ -714,8 +736,8 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
     X_tv_all_dm, _ = _within_demean_matrix(X_tv, groups, unique_groups)
 
     tv_exog_bar_expanded = zeros(T, n, k_tv_exog)
-    for (j, g) in enumerate(unique_groups)
-        idx = findall(==(g), groups)
+    for g in unique_groups
+        idx = gmap[g]
         xm = vec(mean(@view(X_tv_exog[idx, :]); dims=1))
         for i in idx
             tv_exog_bar_expanded[i, :] .= xm
@@ -727,7 +749,7 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
     # Quasi-demean Z
     Z_ht_gm = Dict{Int,Vector{T}}()
     for g in unique_groups
-        idx = findall(==(g), groups)
+        idx = gmap[g]
         Z_ht_gm[g] = vec(mean(@view(Z_ht[idx, :]); dims=1))
     end
 
@@ -750,6 +772,8 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
     X_qd_c = hcat(c_qd, X_full_qd)
     Z_qd_c = hcat(c_qd, Z_ht_qd)
     k_full = k + 1
+    n > size(Z_qd_c, 2) || throw(ArgumentError(
+        "estimate_panel_iv (:hausman_taylor): need n > n_instruments (n=$n, m=$(size(Z_qd_c, 2)))"))
 
     # Strict rank condition check (#980)
     k_tv_ex = length(tv_exog_names); k_tv_en = length(tv_endog_names)
@@ -771,7 +795,7 @@ function _estimate_hausman_taylor(pd::PanelData{T}, y::Vector{T},
     X_endog_all = hcat(X_tv_endog, X_ti_endog)
     X_endog_qd = copy(X_endog_all)
     for (j, g) in enumerate(unique_groups)
-        idx = findall(==(g), groups)
+        idx = gmap[g]
         th = theta_vec[j]
         em = vec(mean(@view(X_endog_all[idx, :]); dims=1))
         for i in idx

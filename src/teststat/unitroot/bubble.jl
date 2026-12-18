@@ -74,7 +74,8 @@ const _BUBBLE_CV_CACHE_CAP = 64
     sigma2 = dot(resid, resid) / T(dof)
     R_inv = try
         inv(R)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return T(-Inf)
     end
     xtx_inv_22 = sum(abs2, @view(R_inv[2, :]))
@@ -300,14 +301,21 @@ function _bubble_core(y::AbstractVector{T}, kind::Symbol;
     stat = kind == :sadf ? maximum(adf0_seq) : maximum(bsadf_seq)
     seq_for_stamp = kind == :sadf ? adf0_seq : bsadf_seq
 
-    # Null simulation → sup CVs, per-r2 CV sequence, p-value.
+    # Null simulation → discrete order-statistic CVs aligned with (count+1)/(n_sim+1) so
+    # stat > cv[α] ⟺ pval < α without boundary ties (for all α*(n_sim+1) > 1).
     y64 = Vector{Float64}(collect(float.(y)))
     sup_stats, bsadf_mat, adf0_mat = _bubble_null_arrays(kind, Tn, swindow0, lags,
                                                          n_sim, seed, cv, y64; cache=cache)
+    sup_sorted = sort(sup_stats)
+    _order_cv(sorted_v::AbstractVector{Float64}, alpha::Float64) = begin
+        ns = length(sorted_v)
+        k_max = max(0, ceil(Int, alpha * (ns + 1) - 1e-12) - 2)
+        sorted_v[clamp(ns - k_max, 1, ns)]
+    end
     cvals = Dict{Int,T}(
-        10 => T(quantile(sup_stats, 0.90)),
-        5  => T(quantile(sup_stats, 0.95)),
-        1  => T(quantile(sup_stats, 0.99)),
+        10 => T(_order_cv(sup_sorted, 0.10)),
+        5  => T(_order_cv(sup_sorted, 0.05)),
+        1  => T(_order_cv(sup_sorted, 0.01)),
     )
     # Date-stamp against the matching null sequence: SADF stamps adf0 against
     # its own per-r2 quantiles (PWY 2011); GSADF stamps BSADF against BSADF CVs

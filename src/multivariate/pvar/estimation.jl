@@ -16,16 +16,16 @@ GMM with Windmeijer (2005) finite-sample corrected standard errors.
 # =============================================================================
 
 """
-    _ab_h_matrix(T, r) -> Matrix{T}
+    _ab_h_matrix(T, r) -> SymTridiagonal{T,Vector{T}}
 
 Arellano-Bond (1991) band matrix for one-step first-difference GMM weighting: an `r × r`
-matrix with `2` on the main diagonal and `-1` on the first off-diagonals — the covariance
-structure (up to scale) of the MA(1) errors induced by first differencing. Used to form
-the efficient one-step weight `W₁ = (Σ_i Z_i' H Z_i)^{-1}`.
+symmetric tridiagonal matrix with `2` on the main diagonal and `-1` on the first off-diagonals
+— the covariance structure (up to scale) of the MA(1) errors induced by first differencing.
+Returned as a structured `SymTridiagonal` to avoid dense `O(r²)` materialization.
 """
 function _ab_h_matrix(::Type{T}, r::Int) where {T<:AbstractFloat}
-    r <= 0 && return zeros(T, 0, 0)
-    Matrix(SymTridiagonal(fill(T(2), r), fill(T(-1), max(r - 1, 0))))
+    r <= 0 && return SymTridiagonal(T[], T[])
+    SymTridiagonal(fill(T(2), r), fill(T(-1), max(r - 1, 0)))
 end
 
 """
@@ -81,8 +81,35 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                        pca_instruments::Bool=false,
                        pca_max_components::Int=0,
                        max_iter::Int=100) where {T<:AbstractFloat}
+    _estimate_pvar_impl(d, p;
+                        dependent_vars=dependent_vars, predet_vars=predet_vars,
+                        exog_vars=exog_vars, transformation=transformation,
+                        steps=steps, system_instruments=system_instruments,
+                        system_constant=system_constant, min_lag_endo=min_lag_endo,
+                        max_lag_endo=max_lag_endo, collapse=collapse,
+                        pca_instruments=pca_instruments,
+                        pca_max_components=pca_max_components, max_iter=max_iter,
+                        common_sample_skip=0)
+end
+
+function _estimate_pvar_impl(d::PanelData{T}, p::Int;
+                             dependent_vars::Union{Vector{String},Nothing}=nothing,
+                             predet_vars::Vector{String}=String[],
+                             exog_vars::Vector{String}=String[],
+                             transformation::Symbol=:fd,
+                             steps::Symbol=:two_step,
+                             system_instruments::Bool=false,
+                             system_constant::Bool=true,
+                             min_lag_endo::Int=2,
+                             max_lag_endo::Int=99,
+                             collapse::Bool=false,
+                             pca_instruments::Bool=false,
+                             pca_max_components::Int=0,
+                             max_iter::Int=100,
+                             common_sample_skip::Int=0) where {T<:AbstractFloat}
     # Validate inputs
     p < 1 && throw(ArgumentError("Number of lags p must be positive, got p=$p"))
+    common_sample_skip < 0 && throw(ArgumentError("common_sample_skip must be non-negative, got $common_sample_skip"))
     transformation ∈ (:fd, :fod) || throw(ArgumentError("transformation must be :fd or :fod"))
     validate_option(steps, "steps", (:one_step, :two_step, :m_step))
 
@@ -114,29 +141,41 @@ function estimate_pvar(d::PanelData{T}, p::Int;
 
     method = system_instruments ? :system_gmm : :fd_gmm
 
-    # Extract per-group data
-    N = ngroups(d)
-    group_Y_levels = Vector{Matrix{T}}(undef, N)
-    group_X_predet = Vector{Matrix{T}}(undef, N)
-    group_X_exog = Vector{Matrix{T}}(undef, N)
+    # Extract per-group data, validating finiteness and filtering groups with Ti < p + 2
+    N_raw = ngroups(d)
+    group_Y_levels = Matrix{T}[]
+    group_X_predet = Matrix{T}[]
+    group_X_exog = Matrix{T}[]
     obs_counts = Int[]
+    n_dropped_short = 0
 
-    for g in 1:N
+    for g in 1:N_raw
         gd = group_data(d, g)
         Y_g = Matrix{T}(gd.data[:, dep_idx])
-        group_Y_levels[g] = Y_g
-        if n_predet > 0
-            group_X_predet[g] = Matrix{T}(gd.data[:, predet_idx])
-        else
-            group_X_predet[g] = Matrix{T}(undef, size(Y_g, 1), 0)
+        all(isfinite, Y_g) || throw(ArgumentError(
+            "estimate_pvar: dependent variables contain NaN or Inf in group $g"))
+        Xp_g = n_predet > 0 ? Matrix{T}(gd.data[:, predet_idx]) : Matrix{T}(undef, size(Y_g, 1), 0)
+        n_predet > 0 && (all(isfinite, Xp_g) || throw(ArgumentError(
+            "estimate_pvar: predetermined variables contain NaN or Inf in group $g")))
+        Xe_g = n_exog > 0 ? Matrix{T}(gd.data[:, exog_idx]) : Matrix{T}(undef, size(Y_g, 1), 0)
+        n_exog > 0 && (all(isfinite, Xe_g) || throw(ArgumentError(
+            "estimate_pvar: exogenous variables contain NaN or Inf in group $g")))
+        Ti = size(Y_g, 1)
+        min_Ti = p + 2 + common_sample_skip
+        if Ti < min_Ti
+            n_dropped_short += 1
+            continue
         end
-        if n_exog > 0
-            group_X_exog[g] = Matrix{T}(gd.data[:, exog_idx])
-        else
-            group_X_exog[g] = Matrix{T}(undef, size(Y_g, 1), 0)
-        end
-        push!(obs_counts, size(Y_g, 1))
+        push!(group_Y_levels, Y_g)
+        push!(group_X_predet, Xp_g)
+        push!(group_X_exog, Xe_g)
+        push!(obs_counts, Ti)
     end
+    N = length(group_Y_levels)
+    min_Ti = p + 2 + common_sample_skip
+    N >= 2 || throw(ArgumentError(
+        "estimate_pvar: need at least 2 groups with ≥ $min_Ti observations (got $N active of $N_raw groups)."))
+    n_dropped_short > 0 && @warn "estimate_pvar: dropped $n_dropped_short group(s) with fewer than $min_Ti observations."
 
     # Build per-group transformed data and separate instrument blocks (aligned across groups below)
     group_Y_trans = Vector{Matrix{T}}(undef, N)
@@ -162,13 +201,17 @@ function estimate_pvar(d::PanelData{T}, p::Int;
             X_full = hcat(X_full, group_X_exog[g][(p+1):end, :])
         end
 
-        # Apply transformation (:fd or :fod)
+        # Apply transformation (:fd or :fod), then align to common sample when skipping leading rows
         if transformation == :fd
             Y_trans = _panel_first_difference(Y_eff)
             X_trans = _panel_first_difference(X_full)
         else  # :fod
             Y_trans = _panel_fod(Y_eff)
             X_trans = _panel_fod(X_full)
+        end
+        if common_sample_skip > 0
+            Y_trans = Y_trans[(common_sample_skip + 1):end, :]
+            X_trans = X_trans[(common_sample_skip + 1):end, :]
         end
         T_fd_g = size(Y_trans, 1)
         group_T_fd[g] = T_fd_g
@@ -181,14 +224,16 @@ function estimate_pvar(d::PanelData{T}, p::Int;
         Z_fd_endo[g] = _build_instruments_fd(Y_g, p, m_dim;
                                              min_lag=min_lag_endo, max_lag=max_lag_endo,
                                              collapse=collapse_gmm,
-                                             transformation=transformation)
+                                             transformation=transformation,
+                                             skip_rows=common_sample_skip)
         # Predetermined GMM instruments: lags >= 1 for :fd, lags >= 0 for :fod
         if n_predet > 0
             min_lag_pre = transformation == :fod ? 0 : 1
             Z_fd_predet[g] = _build_instruments_fd(group_X_predet[g], p, n_predet;
                                                    min_lag=min_lag_pre, max_lag=max_lag_endo,
                                                    collapse=collapse_gmm,
-                                                   transformation=transformation)
+                                                   transformation=transformation,
+                                                   skip_rows=common_sample_skip)
         end
         # Strictly exogenous IV-style instruments: transformed exog columns directly
         if n_exog > 0
@@ -197,9 +242,9 @@ function estimate_pvar(d::PanelData{T}, p::Int;
         end
 
         if system_instruments
-            # Level equations: Y_lev = X_lev * Phi + e_lev (matched T_fd_g rows: t = p+2..Ti)
-            Y_lev = Y_eff[2:end, :]
-            X_lev = X_full[2:end, :]
+            # Level equations: Y_lev = X_lev * Phi + e_lev (matched T_fd_g rows)
+            Y_lev = Y_eff[(2 + common_sample_skip):end, :]
+            X_lev = X_full[(2 + common_sample_skip):end, :]
             T_lev_g = size(Y_lev, 1)
             if has_sys_const
                 # Constant annihilated in FD/FOD block (0), active in level block (1)
@@ -212,7 +257,8 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                 Y_g, p, m_dim;
                 include_constant=system_constant,
                 X_predet=(n_predet > 0 ? group_X_predet[g] : nothing),
-                X_exog=(n_exog > 0 ? group_X_exog[g] : nothing))
+                X_exog=(n_exog > 0 ? group_X_exog[g] : nothing),
+                skip_rows=common_sample_skip)
         else
             group_Y_trans[g] = Y_trans
             group_X_trans[g] = X_trans
@@ -272,6 +318,8 @@ function estimate_pvar(d::PanelData{T}, p::Int;
     end
 
     n_inst = size(group_Z[1], 2)
+    n_inst >= K || throw(ArgumentError(
+        "Underidentified PVAR GMM: number of instruments n_inst=$n_inst must be at least number of parameters per equation K=$K."))
 
     if n_inst > N
         @warn "Too many instruments: PVAR GMM has n_inst=$(n_inst) moment conditions > N=$(N) groups (ratio $(round(n_inst / N, digits=2))). Instrument proliferation overfits the endogenous regressors, biases the two-step weighting matrix toward singularity, and pushes the Hansen J-test toward non-rejection (Roodman 2009, OBES 71(1):135-158). Consider collapse=true or a smaller max_lag_endo."
@@ -309,6 +357,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
     SE = Matrix{T}(undef, m_dim, K)
     PVAL = Matrix{T}(undef, m_dim, K)
     group_resid_trans = Vector{Matrix{T}}(undef, N)
+    W_eq = Vector{Matrix{T}}(undef, m_dim)
     W_final = Matrix{T}(undef, 0, 0)
 
     # One-step GMM weighting matrix W1 = (1/N Σ_g Z_g' H_g Z_g)^{-1} (Arellano-Bond 1991,
@@ -366,17 +415,25 @@ function estimate_pvar(d::PanelData{T}, p::Int;
             Phi[eq, :] = phi1
             se_eq = sqrt.(max.(diag(V), zero(T)))
             SE[eq, :] = se_eq
+            W_eq[eq] = W1
             W_final = W1
         else
-            # Two-step (or iterated): use previous-step residuals for optimal weighting
+            # Two-step (or iterated): use standard uncentered Arellano-Bond / Windmeijer
+            # weighting for estimation and SEs, while storing per-equation centered 1st-step
+            # (or iterated fixed-point) moment covariance inverses in `W_eq` for `test_hansen_j`
+            # so Hansen J is free of the uncentered Sherman-Morrison `J <= N` cap.
             phi_curr = phi1
             V1 = Matrix{T}(undef, 0, 0)  # first-step variance (for two-step Windmeijer)
+            denom_cov = T(max(N - 1, 1))
+            g_mat = Matrix{T}(undef, n_inst, N)
 
             n_steps = steps == :m_step ? max_iter : 1
             iters_done = 0
+            W_curr = W1
+            W_j_eq = W1
             for step in 1:n_steps
                 iters_done = step
-                # Compute residuals and optimal weighting matrix
+                # Compute residuals and optimal weighting matrix (uncentered for estimation)
                 D_e = zeros(T, n_inst, n_inst)
                 for g in 1:N
                     Z_g = group_Z[g]
@@ -388,6 +445,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                     e_g = Y_g[:, eq] - X_g * phi_curr
                     Ze = Z_g' * e_g
                     D_e .+= Ze * Ze'
+                    g_mat[:, g] = Ze
                 end
                 D_e ./= N
 
@@ -396,18 +454,28 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                 # Solve step
                 phi_new = linear_gmm_solve(S_ZX, s_zy_eq, W2)
 
-                # For first iteration, save first-step variance for two-step Windmeijer
+                # Save first-step variance for two-step Windmeijer and centered 1st-step weight for Hansen J.
+                # When n_inst >= N (rank-deficient centered S_c), add scale-equivariant diagonal ridge
+                # D_c + diag(D_c) so Hansen J avoids Marchenko–Pastur pole blow-up under H0 while
+                # remaining strictly centered and unbounded above N under H1.
                 if step == 1
                     V1 = gmm_sandwich_vcov(S_ZX, W1, D_e * N)
+                    g_mean = vec(mean(g_mat; dims=2))
+                    G_c = g_mat .- g_mean
+                    D_c = (G_c * G_c') / denom_cov
+                    D_c_sym = (D_c + D_c') / 2
+                    if n_inst >= N
+                        D_c_sym = D_c_sym + Diagonal(max.(diag(D_c_sym), eps(T)))
+                    end
+                    W_j_eq = Matrix{T}(robust_inv(Hermitian(D_c_sym); silent=true))
                 end
 
+                W_curr = W2
                 if steps == :m_step && norm(phi_new - phi_curr) < T(1e-8)
                     phi_curr = phi_new
-                    W_final = W2
                     break
                 end
                 phi_curr = phi_new
-                W_final = W2
             end
 
             if steps == :m_step && iters_done > 1
@@ -422,21 +490,32 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                     e_g = group_Y_trans[g][:, eq] - X_g * phi_curr
                     Ze = Z_g' * e_g
                     D_fp .+= Ze * Ze'
+                    g_mat[:, g] = Ze
                 end
                 D_fp ./= N
-                W_final = Matrix{T}(robust_inv(Hermitian((D_fp + D_fp') / 2); silent=true))
-                bread_inv = robust_inv(S_ZX' * W_final * S_ZX; silent=true)
+                W_curr = Matrix{T}(robust_inv(Hermitian((D_fp + D_fp') / 2); silent=true))
+                g_mean = vec(mean(g_mat; dims=2))
+                G_c = g_mat .- g_mean
+                D_fp_c = (G_c * G_c') / denom_cov
+                D_fp_sym = (D_fp_c + D_fp_c') / 2
+                if n_inst >= N
+                    D_fp_sym = D_fp_sym + Diagonal(max.(diag(D_fp_sym), eps(T)))
+                end
+                W_j_eq = Matrix{T}(robust_inv(Hermitian(D_fp_sym); silent=true))
+                bread_inv = robust_inv(S_ZX' * W_curr * S_ZX; silent=true)
                 V_corrected = _windmeijer_correct_iterated(
-                    S_ZX, W_final, group_Z, group_X_trans,
+                    S_ZX, W_curr, group_Z, group_X_trans,
                     group_Y_trans, phi_curr, eq, K, N, bread_inv)
             else
                 # Two-step Windmeijer (2005) finite-sample correction evaluated at phi1
-                bread_inv = robust_inv(S_ZX' * W_final * S_ZX; silent=true)
+                bread_inv = robust_inv(S_ZX' * W_curr * S_ZX; silent=true)
                 V_corrected = _windmeijer_correct(
-                    S_ZX, W_final, group_Z, group_X_trans,
+                    S_ZX, W_curr, group_Z, group_X_trans,
                     group_Y_trans, phi1, phi_curr, eq, K, N, V1, bread_inv)
             end
 
+            W_eq[eq] = W_j_eq
+            W_final = W_curr
             coef_vcov[eq] = V_corrected
             Phi[eq, :] = phi_curr
             se_eq = sqrt.(max.(diag(V_corrected), zero(T)))
@@ -484,7 +563,8 @@ function estimate_pvar(d::PanelData{T}, p::Int;
         N, n_periods_max, total_obs,
         (min=min_obs, avg=avg_obs, max=max_obs),
         group_Z, group_resid_trans, W_final, n_inst,
-        d, coef_vcov
+        d, coef_vcov;
+        weighting_matrices=W_eq
     )
 end
 
@@ -727,6 +807,8 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
     for g in 1:N
         gd = group_data(d, g)
         Y_g = Matrix{T}(gd.data[:, dep_idx])
+        all(isfinite, Y_g) || throw(ArgumentError(
+            "estimate_pvar_feols: dependent variables contain NaN or Inf in group $g"))
         Ti = size(Y_g, 1)
         push!(obs_counts, Ti)
 
@@ -737,10 +819,16 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
 
         X_full = X_lag
         if n_predet > 0
-            X_full = hcat(X_full, gd.data[(p+1):end, predet_idx])
+            Xp_g = gd.data[(p+1):end, predet_idx]
+            all(isfinite, Xp_g) || throw(ArgumentError(
+                "estimate_pvar_feols: predetermined variables contain NaN or Inf in group $g"))
+            X_full = hcat(X_full, Xp_g)
         end
         if n_exog > 0
-            X_full = hcat(X_full, gd.data[(p+1):end, exog_idx])
+            Xe_g = gd.data[(p+1):end, exog_idx]
+            all(isfinite, Xe_g) || throw(ArgumentError(
+                "estimate_pvar_feols: exogenous variables contain NaN or Inf in group $g"))
+            X_full = hcat(X_full, Xe_g)
         end
 
         # Demean
@@ -755,7 +843,11 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
     end
 
     total_obs = size(Y_pool, 1)
-    total_obs < K && throw(ArgumentError("Not enough observations ($total_obs) for $K parameters"))
+    n_active_groups = count(g -> isassigned(group_ranges, g), 1:N)
+    n_active_groups >= 2 || throw(ArgumentError(
+        "estimate_pvar_feols: requires at least 2 active groups with > $p observations (got $n_active_groups)."))
+    total_obs > n_active_groups + K || throw(ArgumentError(
+        "Not enough observations for PVAR FE-OLS: total_obs=$total_obs must exceed n_active_groups + K = $(n_active_groups + K)."))
 
     # Pooled OLS equation by equation
     Phi = Matrix{T}(undef, m_dim, K)
@@ -779,9 +871,9 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
                 meat .+= Xe * Xe'
             end
         end
-        # Small-sample correction: N/(N-1) * (n-1)/(n-K)
+        # Small-sample correction: G/(G-1) * (n-1)/(n-K) using active group count G
         n_eff = total_obs
-        correction = T(N) / T(N - 1) * T(n_eff - 1) / T(n_eff - K)
+        correction = T(n_active_groups) / T(n_active_groups - 1) * T(n_eff - 1) / T(n_eff - K)
         V_cluster = correction * XtX_inv * meat * XtX_inv
         coef_vcov[eq] = V_cluster
 
@@ -796,8 +888,7 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
     # Sigma from WITHIN residuals with absorbed-FE degrees-of-freedom adjustment
     # (within-demeaning consumes n_active_groups intercepts plus K slope params per eq).
     E_pool = Y_pool - X_pool * Phi'
-    n_active_groups = count(g -> isassigned(group_ranges, g), 1:N)
-    dof_fe = max(total_obs - n_active_groups - K, 1)
+    dof_fe = total_obs - n_active_groups - K
     Sigma = (E_pool' * E_pool) ./ T(dof_fe)
 
     eff_obs = [length(group_ranges[g]) for g in 1:N if isassigned(group_ranges, g)]

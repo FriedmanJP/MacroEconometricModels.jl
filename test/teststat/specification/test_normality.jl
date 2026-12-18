@@ -275,5 +275,18 @@ using StatsAPI: pvalue
         @test_throws ArgumentError test_jarque_bera(randn(Random.Xoshiro(90909), 3, 3))
         @test_throws ArgumentError test_jarque_bera(U0; method=:bogus)
         @test_throws ArgumentError test_mardia(U0; type=:bogus)
+
+        # (4) W4 (I7): O(T k^3) symmetric tensor skewness matches naive O(T^2) G^3 oracle exactly
+        rng = Xoshiro(90977)
+        for k_sk in (1, 3, 5)
+            T_sk = 65
+            U_sk = randn(rng, T_sk, k_sk) .+ 0.35 .* (randn(rng, T_sk, k_sk) .^ 2)
+            r_sk = test_mardia(U_sk; type=:skewness)
+            Uc = U_sk .- mean(U_sk; dims=1)
+            S_ml = (Uc' * Uc) / T_sk
+            G_mat = Uc * (S_ml \ Uc')
+            b1_naive = sum(x -> x^3, G_mat) / (T_sk^2)
+            @test r_sk.statistic ≈ (T_sk * b1_naive / 6.0) atol=1e-10
+        end
     end
 end

@@ -77,7 +77,7 @@ where:
 
 - **`@block Name begin ... end`** constructs a reusable `EquationBlock` wrapping `BlockIR`. Declare aggregate ports via `@inputs` and `@outputs` so blocks compose into larger economies. For programmatic or loop-generated multi-sector models (``i = 1, \dots, N``), construct the identical Tier 1 representation directly via `EquationBlock(name; inputs, outputs, params, variables, shocks, information, equations, constraints, steady_state, calibrations, optimize)`.
 - **`@model Name [linear=true] begin ... end`** is shorthand for a single-block representative-agent `Economy` compiled immediately (`compile_now=true`). Passing `linear=true` marks a pre-linearized deviation system whose constant intercepts are preserved in ``C`` during `linearize` and whose default steady state is identically zero.
-- **`Economy(blocks...; name, params, variables, shocks, shock_correlations, info, calibrate, constraints, steady_state, metadata, compile_now)`** assembles any mixture of `EquationBlock`, `AgentBlock`, and external user-defined `AbstractBlock` subtypes.
+- **`Economy(blocks...; name, params, variables, shocks, shock_correlations, info, calibrate, constraints, steady_state, metadata, compile_now)`** assembles any mixture of `EquationBlock`, `AgentBlock`, and external user-defined `AbstractBlock` subtypes into a concrete non-parametric `Economy` container (`blocks::Vector{AbstractBlock}`, `compiled::Union{Nothing,CompiledEconomy{TapeKernel}}`).
 - **DAG validation.** `validate_block_dag(blocks)` enforces unique block names, unique output producers across blocks, absence of self-loops, and graph acyclicity using deterministic Kahn topological sorting with declaration-order tie-breaking. For lower-level `AbstractSSJBlock` (`SimpleBlock`, `HetBlock`) sequence-space models, `combine_blocks(blocks...; name, ss_tol)` performs the analogous topological assembly into `SSJModel` [auclert_etal2021](@cite).
 
 ### Parameter Specifications
@@ -149,7 +149,7 @@ Compilation separates specification from execution across three deterministic ti
 
 ### Intermediate Representation
 
-`SymExpr`, `ExpectationNode`, `ParameterDecl`, `VariableDecl`, `ShockDecl`, `InformationDecl`, `EquationIR`, `ConstraintIR`, `CalibrationTargetIR`, `OptimizeIR`, `AgentStateDecl`, `BlockIR`, `AgentBlockIR`, and `EconomyIR` form immutable, closure-free pure-data structs that round-trip losslessly through JLD2.
+`SymExpr`, `ExpectationNode`, `ParameterDecl`, `VariableDecl`, `ShockDecl`, `InformationDecl`, `EquationIR`, `ConstraintIR`, `CalibrationTargetIR`, `OptimizeIR`, `AgentStateDecl`, `BlockIR`, `AgentBlockIR`, and `EconomyIR` form immutable, closure-free pure-data structs that round-trip losslessly through JLD2 (`EquationBlock` and `AgentBlock` cache compiled `TapeKernel` evaluators transiently and serialize only `(:ir,)`).
 
 ### Compiler Transformation Passes
 

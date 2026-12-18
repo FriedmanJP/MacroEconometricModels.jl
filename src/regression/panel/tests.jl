@@ -351,6 +351,7 @@ function test_pesaran_cd(m::PanelRegModel{T}) where {T}
         time_orig = pd.time_id
         ug_orig = sort(unique(groups_orig))
         gmap = _group_index_map(groups_orig)
+        dt = _panel_time_step(sort(unique(time_orig)))
         pos = 0
         for g in ug_orig
             idx = gmap[g]
@@ -358,7 +359,7 @@ function test_pesaran_cd(m::PanelRegModel{T}) where {T}
             perm = sortperm(t_g)
             t_sorted = t_g[perm]
             for j in 2:length(t_sorted)
-                if t_sorted[j] == t_sorted[j - 1] + 1
+                if t_sorted[j] == t_sorted[j - 1] + dt
                     pos += 1
                     pos <= length(m.residuals) || throw(ArgumentError(
                         "test_pesaran_cd: residual length mismatch for :fd model"))
@@ -479,6 +480,7 @@ function test_wooldridge_ar(fe::PanelRegModel{T}) where {T}
     de_lag = T[]    # Delta e_i,t-1
     de_groups = Int[]
     gmap = _group_index_map(groups)
+    dt = _panel_time_step(sort(unique(time_ids)))
 
     for g in unique_groups
         idx = gmap[g]
@@ -487,19 +489,19 @@ function test_wooldridge_ar(fe::PanelRegModel{T}) where {T}
         idx_sorted = idx[perm]
         t_sorted = t_g[perm]
 
-        # First-differences of residuals (consecutive calendar periods only)
+        # First-differences of residuals (consecutive grid periods only)
         de_g = T[]
         t_de_g = Int[]
         for j in 2:length(idx_sorted)
-            if t_sorted[j] == t_sorted[j - 1] + 1
+            if t_sorted[j] == t_sorted[j - 1] + dt
                 push!(de_g, fe.residuals[idx_sorted[j]] - fe.residuals[idx_sorted[j - 1]])
                 push!(t_de_g, t_sorted[j])
             end
         end
 
-        # Pair (Δe_t, Δe_{t-1}) ONLY when timestamps are strictly consecutive (never across gaps!)
+        # Pair (Δe_t, Δe_{t-dt}) ONLY when timestamps are strictly consecutive (never across gaps!)
         for j in 2:length(de_g)
-            if t_de_g[j] == t_de_g[j - 1] + 1
+            if t_de_g[j] == t_de_g[j - 1] + dt
                 push!(de_curr, de_g[j])
                 push!(de_lag, de_g[j - 1])
                 push!(de_groups, g)

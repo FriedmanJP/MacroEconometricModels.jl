@@ -204,7 +204,56 @@ function _load_io_example(d::Dict)
     return io
 end
 
-# Load a time series example (FRED-MD, FRED-QD)
+# Parse calendar dates for bundled TimeSeriesData TOML files (J5).
+function _parse_example_dates(d::Dict, n_obs::Int, freq::Frequency)
+    if haskey(d, "dates") && d["dates"] isa AbstractDict && haskey(d["dates"], "values")
+        raw = d["dates"]["values"]
+        if length(raw) == n_obs
+            dts = Vector{Dates.Date}(undef, n_obs)
+            ok = true
+            for i in 1:n_obs
+                s = strip(String(raw[i]))
+                parts = split(s, '/')
+                if length(parts) == 3
+                    m_i = tryparse(Int, parts[1])
+                    d_i = tryparse(Int, parts[2])
+                    y_i = tryparse(Int, parts[3])
+                    if m_i !== nothing && d_i !== nothing && y_i !== nothing
+                        dts[i] = Dates.Date(y_i, m_i, d_i)
+                        continue
+                    end
+                end
+                dt_iso = tryparse(Dates.Date, s)
+                if dt_iso !== nothing
+                    dts[i] = dt_iso
+                else
+                    ok = false
+                    break
+                end
+            end
+            return ok ? dts : String[String(x) for x in raw]
+        end
+    end
+    meta = d["metadata"]
+    sy = get(meta, "start_year", nothing)
+    sy isa Integer || return nothing
+    if freq == Yearly
+        return Dates.Date[Dates.Date(Int(sy) + i - 1, 1, 1) for i in 1:n_obs]
+    elseif freq == Quarterly
+        ds = String(get(meta, "desc", ""))
+        m_q = match(r"(\d{4})Q([1-4])", ds)
+        start_y, start_q = m_q !== nothing ?
+            (parse(Int, m_q.captures[1]), parse(Int, m_q.captures[2])) : (Int(sy), 1)
+        start_dt = Dates.Date(start_y, 3 * (start_q - 1) + 1, 1)
+        return Dates.Date[start_dt + Dates.Month(3 * (i - 1)) for i in 1:n_obs]
+    elseif freq == Monthly
+        start_dt = Dates.Date(Int(sy), 1, 1)
+        return Dates.Date[start_dt + Dates.Month(i - 1) for i in 1:n_obs]
+    end
+    return nothing
+end
+
+# Load a time series example (FRED-MD, FRED-QD, Nile, Denmark, Hamilton GNP, MP Shocks)
 function _load_timeseries_example(d::Dict)
     meta = d["metadata"]
     vars = d["variables"]
@@ -229,6 +278,7 @@ function _load_timeseries_example(d::Dict)
     sr = Symbol.(get(meta, "source_refs", String[]))
     vardesc_dict = Dict{String,String}(String(k) => String(v) for (k, v) in descs)
     ds = get(meta, "desc", "")
+    dts = _parse_example_dates(d, n_obs, freq)
 
     return TimeSeriesData(mat;
                           varnames=varnames,
@@ -236,7 +286,8 @@ function _load_timeseries_example(d::Dict)
                           tcode=tcodes,
                           desc=ds,
                           vardesc=vardesc_dict,
-                          source_refs=sr)
+                          source_refs=sr,
+                          dates=dts)
 end
 
 # Load a cross-sectional example (:mroz). Returns CrossSectionData; columns with
@@ -309,9 +360,15 @@ function _load_panel_example(d::Dict)
     sr = Symbol.(get(meta, "source_refs", String[]))
     vardesc_dict = Dict{String,String}(String(k) => String(v) for (k, v) in descs)
     ds = get(meta, "desc", "")
+    cohort_id = if "first_treat" in varnames
+        ft_col = data_dict["first_treat"]
+        Int[round(Int, Float64(ft_col[i])) for i in 1:n_total]
+    else
+        nothing
+    end
 
     return PanelData{Float64}(mat, varnames, freq, ones(Int, n_vars),
-                              group_id, time_id, nothing, country_codes,
+                              group_id, time_id, cohort_id, country_codes,
                               n_countries, n_vars, n_total, true,
                               ds, vardesc_dict, sr, nothing)
 end

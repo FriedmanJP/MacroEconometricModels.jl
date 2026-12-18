@@ -825,12 +825,18 @@ function diff_manifests(x1, x2; include_timestamp::Bool=false)
     return diffs
 end
 
+# Per-type overrides for source-dependent results live in `src/core/repro_methods.jl`.
+_repro_script_body(x, m::ReproManifest, path::AbstractString) =
+    "res = load_model($(repr(String(path))))\nrep = reproduce(res)"
+
 """
     repro_script(x; path::AbstractString="model.jld2") -> String
 
 Generate a standalone, runnable Julia script that loads a saved result from
 `path`, checks environment provenance, and verifies bit-for-bit reproduction via
-[`reproduce`](@ref).
+[`reproduce`](@ref). For source-dependent result types (e.g., `ImpulseResponse`,
+`DIDResult`, `MSForecast`, `SovereignMoments`, `QFMICResult`), emits a valid
+multi-argument `reproduce(res, source)` template.
 """
 function repro_script(x; path::AbstractString="model.jld2")
     m = manifest(x)
@@ -852,8 +858,7 @@ function repro_script(x; path::AbstractString="model.jld2")
     println(buf)
     println(buf, "using MacroEconometricModels")
     println(buf)
-    println(buf, "res = load_model(", repr(String(path)), ")")
-    println(buf, "rep = reproduce(res)")
+    println(buf, _repro_script_body(x, m, path))
     println(buf, "report(rep)")
     println(buf, "@assert rep.matched === true \"Reproduction failed: \$(rep.note)\"")
     return String(take!(buf))
@@ -912,7 +917,7 @@ struct ReproReport
 end
 
 function _repro_field_diff(name::AbstractString, a, b)
-    if a isa AbstractArray && b isa AbstractArray && size(a) == size(b)
+    if a isa AbstractArray{<:Real} && b isa AbstractArray{<:Real} && size(a) == size(b)
         d = isempty(a) ? 0.0 : Float64(maximum(abs.(Float64.(a) .- Float64.(b))))
         return ReproFieldDiff(String(name), isequal(a, b), d)
     end
@@ -956,20 +961,29 @@ _needs_source_report(what::AbstractString, howto::AbstractString) =
         "reproducing a $what needs its source model, which is not retained on the result; " *
         "call `$howto`.")
 
+_needs_callable_report(what::AbstractString, howto::AbstractString) =
+    ReproReport(missing, ReproFieldDiff[], nothing, 0, Threads.nthreads(),
+        "reproducing a $what requires a non-serializable callable, restriction, or external " *
+        "series that is not retained on the result; pass it explicitly via `$howto`.")
+
 """
-    reproduce(result) -> ReproReport
+    reproduce(result[, source...]; kwargs...) -> ReproReport
 
 Re-run the randomized computation that produced `result` from its stored
 reproducibility manifest (same seed) and check the output matches bit-for-bit.
 This is the "did my published number actually come from this code" check.
 
 Supported: [`BVARPosterior`](@ref) (self-contained), [`BayesianDSGE`](@ref),
-[`KrusellSmithSolution`](@ref), a bootstrap [`ImpulseResponse`](@ref) via the
-two-argument `reproduce(ir, model)` (the source `VARModel` is not retained on
-the IRF result), and the randomized estimators that store a [`ReproManifest`](@ref)
-(SV, TVP-VAR, PVAR bootstrap, DiD bootstrap SEs, MS/STAR/threshold forecasts,
-OPP, …). Returns a [`ReproReport`](@ref); `matched` is `missing` when
-reproduction cannot be attempted.
+[`KrusellSmithSolution`](@ref), [`ImpulseResponse`](@ref) via `reproduce(ir, model)`,
+[`QuantileFactorGrid`](@ref), [`StructuralDFM`](@ref), [`StructuralLP`](@ref),
+[`LMSSVARResult`](@ref), [`LanneLuotoGMMResult`](@ref), [`SovereignMoments`](@ref),
+[`SovereignEventStudy`](@ref), [`QFMICResult`](@ref), [`GMMMomentSelectionResult`](@ref),
+and all other randomized estimators that record a [`ReproManifest`](@ref).
+When a result used non-serializable callables, structured restrictions, or external
+series, pass `check_func`, `narrative_check`, `restrictions`, `sign_check`,
+`sign_restrictions`, `instruments`, `instrument`, `transition_var`, or
+`regime_indicator` as keywords. Returns a [`ReproReport`](@ref); `matched` is
+`missing` when reproduction cannot be attempted.
 """
 reproduce(x) = ReproReport(missing, ReproFieldDiff[], nothing, 0, Threads.nthreads(),
     "reproduce() is not implemented for $(typeof(x)); supported: BVARPosterior, " *

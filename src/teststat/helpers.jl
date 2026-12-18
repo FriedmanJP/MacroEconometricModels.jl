@@ -13,13 +13,20 @@ Helper functions for unit root tests: critical values, p-values, bandwidth, regr
 # Critical Value & P-value Functions
 # =============================================================================
 
-"""Compute ADF critical values using response surface (Cheung & Lai 1995)."""
-function adf_critical_values(regression::Symbol, nobs::Int, lags::Int=0, ::Type{TF}=Float64) where {TF<:AbstractFloat}
-    coefs = MACKINNON_ADF_COEFS[regression]
-    Dict{Int,TF}(
-        level => TF(c[1] + c[2]/nobs + c[3]/nobs^2 + c[4]*(lags/nobs) + c[5]*(lags/nobs)^2)
-        for (level, c) in coefs
-    )
+# Exact asymptotic MacKinnon (1996) quantiles obtained by inverting `_mackinnon_pvalue`
+# at α ∈ (0.01, 0.05, 0.10), computed once at load time for exact CV/p-value parity.
+function _mackinnon_invert_alpha(regression::Symbol, alpha::Float64)
+    lo = MACKINNON_PVAL_TAUMIN[regression] + 1e-6
+    hi = isfinite(MACKINNON_PVAL_TAUMAX[regression]) ? MACKINNON_PVAL_TAUMAX[regression] - 1e-6 : 5.0
+    for _ in 1:80
+        mid = 0.5 * (lo + hi)
+        if _mackinnon_pvalue(mid, regression) < alpha
+            lo = mid
+        else
+            hi = mid
+        end
+    end
+    return 0.5 * (lo + hi)
 end
 
 """
@@ -46,71 +53,165 @@ function _mackinnon_pvalue(stat::T, regression::Symbol) where {T<:AbstractFloat}
     T(cdf(Normal(), poly))
 end
 
-"""MacKinnon (1996) response-surface asymptotic p-value for the ADF/DF τ statistic
-(also used by Phillips-Perron — same limiting distribution). `nobs`/`lags` are accepted
-for call-site compatibility but unused: the surface is asymptotic (N=1)."""
-function adf_pvalue(stat::T, regression::Symbol, nobs::Int, lags::Int=0) where {T<:AbstractFloat}
-    _mackinnon_pvalue(stat, regression)
+const _MACKINNON_ADF_ASYMP_CV = Dict{Symbol,Dict{Int,Float64}}(
+    reg => Dict{Int,Float64}(
+        1  => _mackinnon_invert_alpha(reg, 0.01),
+        5  => _mackinnon_invert_alpha(reg, 0.05),
+        10 => _mackinnon_invert_alpha(reg, 0.10),
+    ) for reg in (:none, :constant, :trend)
+)
+
+"""
+    adf_critical_values(regression, nobs, lags=0, TF=Float64) -> Dict{Int,TF}
+
+Compute finite-sample, lag-adjusted ADF/PP critical values anchored to the MacKinnon (1996)
+asymptotic response-surface quantiles with Cheung & Lai (1995) finite-sample `(1/T, p/T)`
+adjustments. Aligned identically with [`adf_pvalue`](@ref) so `stat < cv[α] ⟺ pvalue < α`
+at every `(nobs, lags, regression, α)`.
+"""
+function adf_critical_values(regression::Symbol, nobs::Int, lags::Int=0, ::Type{TF}=Float64) where {TF<:AbstractFloat}
+    haskey(MACKINNON_ADF_COEFS, regression) ||
+        throw(ArgumentError("regression must be :none, :constant, or :trend; got :$regression"))
+    coefs = MACKINNON_ADF_COEFS[regression]
+    asymp = _MACKINNON_ADF_ASYMP_CV[regression]
+    n_eff = max(nobs, 10)
+    ratio = clamp(lags / n_eff, 0.0, 0.5)
+    Dict{Int,TF}(
+        level => TF(asymp[level] + c[2] / n_eff + c[3] / n_eff^2 + c[4] * ratio + c[5] * ratio^2)
+        for (level, c) in coefs
+    )
 end
 
-"""Approximate p-value for KPSS test."""
+"""
+    adf_pvalue(stat, regression, nobs, lags=0) -> T
+
+Finite-sample MacKinnon (1996) / Cheung–Lai (1995) response-surface p-value for the
+ADF and Phillips–Perron τ statistics. Maps finite-sample critical values monotonically onto
+the asymptotic MacKinnon response surface so `stat < adf_critical_values(...)[α]` holds if
+and only if `adf_pvalue(stat, ...) < α` at every `(nobs, lags, regression, α)` and converges
+identically to `_mackinnon_pvalue(stat, regression)` as `nobs → ∞`.
+"""
+function adf_pvalue(stat::T, regression::Symbol, nobs::Int, lags::Int=0) where {T<:AbstractFloat}
+    haskey(_MACKINNON_ADF_ASYMP_CV, regression) ||
+        throw(ArgumentError("regression must be :none, :constant, or :trend; got :$regression"))
+    isnan(stat) && return T(NaN)
+    cv = adf_critical_values(regression, nobs, lags, Float64)
+    asymp = _MACKINNON_ADF_ASYMP_CV[regression]
+    q1, q5, q10 = cv[1], cv[5], cv[10]
+    a1, a5, a10 = asymp[1], asymp[5], asymp[10]
+    s = Float64(stat)
+    tau_eff = if s <= q5
+        a1 + ((a5 - a1) / max(q5 - q1, eps(Float64))) * (s - q1)
+    elseif s <= q10
+        a5 + ((a10 - a5) / max(q10 - q5, eps(Float64))) * (s - q5)
+    else
+        a10 + (s - q10)
+    end
+    T(_mackinnon_pvalue(tau_eff, regression))
+end
+
+# =============================================================================
+# Continuous Strictly-Monotone Probit CV-Table P-Value Interpolation
+# =============================================================================
+
+"""
+    _interp_cv_pvalue_left(stat, cvs, probs; nonnegative=false) -> T
+
+Continuous, strictly increasing p-value over `(0, 1)` for a left-tailed statistic
+(`cvs[1] < cvs[2] < ... < cvs[K]`, `probs[1] < ... < probs[K]`) using probit-space
+piecewise-linear interpolation anchored identically at all tabulated quantiles and smooth
+probit tail extrapolation beyond `cvs[1]` and `cvs[K]`.
+"""
+function _interp_cv_pvalue_left(stat::T, cvs::NTuple{K,Float64}, probs::NTuple{K,Float64};
+                                nonnegative::Bool=false) where {T<:AbstractFloat, K}
+    isnan(stat) && return T(NaN)
+    s = Float64(stat)
+    zs = ntuple(i -> quantile(Normal(), probs[i]), K)
+    if s <= cvs[1]
+        slope_lo = (zs[2] - zs[1]) / max(cvs[2] - cvs[1], eps(Float64))
+        z = zs[1] + slope_lo * (s - cvs[1])
+        return T(cdf(Normal(), z))
+    elseif s >= cvs[K]
+        slope_hi = (zs[K] - zs[K - 1]) / max(cvs[K] - cvs[K - 1], eps(Float64))
+        if !nonnegative && cvs[K] < 0.0
+            # Ensure smooth non-rejection tail reaches > 0.50 at stat == 0
+            slope_hi = max(slope_hi, (0.5 - zs[K]) / (-cvs[K]))
+        end
+        z = zs[K] + slope_hi * (s - cvs[K])
+        return T(cdf(Normal(), z))
+    else
+        @inbounds for i in 1:(K - 1)
+            if s <= cvs[i + 1]
+                w = (s - cvs[i]) / max(cvs[i + 1] - cvs[i], eps(Float64))
+                z = zs[i] + w * (zs[i + 1] - zs[i])
+                return T(cdf(Normal(), z))
+            end
+        end
+        return T(probs[K])
+    end
+end
+
+"""
+    _interp_cv_pvalue_right(stat, cvs, probs; nonnegative=true) -> T
+
+Continuous, strictly decreasing p-value over `(0, 1)` for a right-tailed statistic
+(`cvs[1] < cvs[2] < ... < cvs[K]`, `probs[1] > ... > probs[K]`) using probit-space
+piecewise-linear interpolation anchored identically at all tabulated quantiles. When
+`nonnegative=true` and `cvs[1] > 0`, the lower tail `0 < stat < cvs[1]` uses a C¹-matched
+log-probit decay approaching `1.0` smoothly as `stat → 0⁺`.
+"""
+function _interp_cv_pvalue_right(stat::T, cvs::NTuple{K,Float64}, probs::NTuple{K,Float64};
+                                 nonnegative::Bool=true) where {T<:AbstractFloat, K}
+    isnan(stat) && return T(NaN)
+    s = Float64(stat)
+    zs = ntuple(i -> quantile(Normal(), 1.0 - probs[i]), K)
+    if s >= cvs[K]
+        slope_hi = (zs[K] - zs[K - 1]) / max(cvs[K] - cvs[K - 1], eps(Float64))
+        z = zs[K] + slope_hi * (s - cvs[K])
+        return T(ccdf(Normal(), z))
+    elseif s <= cvs[1]
+        slope_lo = (zs[2] - zs[1]) / max(cvs[2] - cvs[1], eps(Float64))
+        if nonnegative && cvs[1] > 0.0
+            s <= 0.0 && return one(T)
+            s_log = cvs[1] * slope_lo
+            z = zs[1] + s_log * log(s / cvs[1])
+            return T(ccdf(Normal(), z))
+        else
+            z = zs[1] + slope_lo * (s - cvs[1])
+            return T(ccdf(Normal(), z))
+        end
+    else
+        @inbounds for i in 1:(K - 1)
+            if s <= cvs[i + 1]
+                w = (s - cvs[i]) / max(cvs[i + 1] - cvs[i], eps(Float64))
+                z = zs[i] + w * (zs[i + 1] - zs[i])
+                return T(ccdf(Normal(), z))
+            end
+        end
+        return T(probs[K])
+    end
+end
+
+"""Continuous strictly-monotone p-value for KPSS test (right-tailed)."""
 function kpss_pvalue(stat::T, regression::Symbol) where {T<:AbstractFloat}
     cv = KPSS_CRITICAL_VALUES[regression]
-
-    if stat >= cv[1]
-        return T(0.01)
-    elseif stat >= cv[5]
-        return T(0.01 + 0.04 * (cv[1] - stat) / (cv[1] - cv[5]))
-    elseif stat >= cv[10]
-        return T(0.05 + 0.05 * (cv[5] - stat) / (cv[5] - cv[10]))
-    else
-        return T(0.10 + 0.40 * (cv[10] - stat) / cv[10])
-    end
+    _interp_cv_pvalue_right(stat, (Float64(cv[10]), Float64(cv[5]), Float64(cv[1])),
+                            (0.10, 0.05, 0.01); nonnegative=true)
 end
 
-"""Approximate p-value for Zivot-Andrews test."""
+"""Continuous strictly-monotone p-value for Zivot-Andrews test (left-tailed)."""
 function za_pvalue(stat::T, regression::Symbol) where {T<:AbstractFloat}
     cv = ZA_CRITICAL_VALUES[regression]
-
-    if stat <= cv[1]
-        return T(0.01)
-    elseif stat <= cv[5]
-        return T(0.01 + 0.04 * (stat - cv[1]) / (cv[5] - cv[1]))
-    elseif stat <= cv[10]
-        return T(0.05 + 0.05 * (stat - cv[5]) / (cv[10] - cv[5]))
-    else
-        return T(min(1.0, 0.10 + 0.30 * (stat - cv[10]) / abs(cv[10])))
-    end
+    _interp_cv_pvalue_left(stat, (Float64(cv[1]), Float64(cv[5]), Float64(cv[10])),
+                           (0.01, 0.05, 0.10); nonnegative=false)
 end
 
-"""Approximate p-value for Ng-Perron tests."""
+"""Continuous strictly-monotone p-value for Ng-Perron tests (left-tailed)."""
 function _ngperron_pvalue(stat::T, regression::Symbol, test::Symbol) where {T<:AbstractFloat}
     cv = NGPERRON_CRITICAL_VALUES[regression][test]
-
-    # For MZa, MZt: more negative = reject
-    # For MSB: smaller = reject
-    # For MPT: smaller = reject
-    if test in (:MZa, :MZt)
-        if stat <= cv[1]
-            return T(0.01)
-        elseif stat <= cv[5]
-            return T(0.01 + 0.04 * (stat - cv[1]) / (cv[5] - cv[1]))
-        elseif stat <= cv[10]
-            return T(0.05 + 0.05 * (stat - cv[5]) / (cv[10] - cv[5]))
-        else
-            return T(min(1.0, 0.10 + 0.30 * (stat - cv[10]) / abs(cv[10])))
-        end
-    else  # MSB, MPT
-        if stat <= cv[1]
-            return T(0.01)
-        elseif stat <= cv[5]
-            return T(0.01 + 0.04 * (stat - cv[1]) / (cv[5] - cv[1]))
-        elseif stat <= cv[10]
-            return T(0.05 + 0.05 * (stat - cv[5]) / (cv[10] - cv[5]))
-        else
-            return T(min(1.0, 0.10 + 0.30 * (stat - cv[10]) / cv[10]))
-        end
-    end
+    nonneg = !(test in (:MZa, :MZt))
+    _interp_cv_pvalue_left(stat, (Float64(cv[1]), Float64(cv[5]), Float64(cv[10])),
+                           (0.01, 0.05, 0.10); nonnegative=nonneg)
 end
 
 # =============================================================================
@@ -129,6 +230,8 @@ is then computed by `adf_test` on the selected lag's natural sample (statsmodels
 """
 function adf_select_lags(y::AbstractVector{T}, max_lags::Int, regression::Symbol,
                          criterion::Symbol) where {T<:AbstractFloat}
+    criterion in (:aic, :bic, :hqic) || throw(ArgumentError(
+        "criterion must be :aic, :bic, or :hqic; got :$criterion"))
     n = length(y)
     dy = diff(y)
 
@@ -153,25 +256,37 @@ function adf_select_lags(y::AbstractVector{T}, max_lags::Int, regression::Symbol
         # (max_lags-p) rows so every candidate uses the same time span as Y.
         Xfull = _build_adf_matrix(y, dy, p, regression)
         ndrop = max_lags - p
-        X = @view Xfull[(ndrop+1):end, :]
+        X = Matrix{T}(@view Xfull[(ndrop+1):end, :])
 
         k = size(X, 2)
-        XtX = X'X
-        det(XtX) ≈ 0 && continue
-        B = _singular_guard(() -> XtX \ (X'Y), XtX, "adf_select_lags",
-                            "Gram matrix is singular in ADF lag selection")
-        resid = Y - X * B
+        # Column-normalize before QR so mixed-scale columns (e.g. intercept 1 vs 1e-16 series)
+        # remain strictly scale-invariant without false rank-deficiency rejection.
+        col_norms = T[norm(@view X[:, j]) for j in 1:k]
+        any(==(zero(T)), col_norms) && continue
+        Xn = Matrix{T}(undef, nobs_fixed, k)
+        @inbounds for j in 1:k
+            inv_c = one(T) / col_norms[j]
+            for i in 1:nobs_fixed
+                Xn[i, j] = X[i, j] * inv_c
+            end
+        end
+        F = qr(Xn)
+        r_diag = abs.(diag(F.R))
+        (isempty(r_diag) || minimum(r_diag) <= eps(T) * max(nobs_fixed, k)) && continue
+        B_n = F \ Y
+        resid = Y - Xn * B_n
         sse = sum(abs2, resid)
-        sigma2 = sse / (nobs_fixed - k)
+        # MLE residual variance σ̂² = SSE / N so -2ll + 2k penalizes k by 2k (not 3k)
+        sigma2 = sse / T(nobs_fixed)
         (!isfinite(sigma2) || sigma2 <= zero(T)) && continue
 
-        ll = -nobs_fixed / 2 * (log(2π) + log(sigma2) + 1)
-        ic = if criterion == :aic
-            -2ll + 2k
-        elseif criterion == :bic
-            -2ll + k * log(nobs_fixed)
+        ll = -T(nobs_fixed) / T(2) * (log(T(2π)) + log(sigma2) + one(T))
+        ic = if criterion === :aic
+            -T(2) * ll + T(2) * T(k)
+        elseif criterion === :bic
+            -T(2) * ll + T(k) * log(T(nobs_fixed))
         else  # :hqic
-            -2ll + 2k * log(log(nobs_fixed))
+            -T(2) * ll + T(2) * T(k) * log(log(T(nobs_fixed)))
         end
 
         if ic < best_ic
@@ -282,11 +397,14 @@ end
 # Critical Value Helpers for New Tests
 # =============================================================================
 
-"""Compute DF-GLS critical values via response surface."""
+"""Compute DF-GLS critical values via response surface (guarded against small-T turning points)."""
 function _dfgls_critical_values(regression::Symbol, nobs::Int, lags::Int, ::Type{TF}=Float64) where {TF<:AbstractFloat}
     coefs = DFGLS_RSF_COEFS[regression]
-    invT = 1.0 / nobs
-    pT = lags / nobs
+    # ERS (1996) Table 1 starts at T = 50; DFGLS_RSF_COEFS[:trend] has positive 1/T² terms
+    # whose quadratic vertices lie at T ≈ 21–46, so clamp T >= 50 for :trend (T >= 20 for :constant).
+    n_rsf = regression === :trend ? max(nobs, 50) : max(nobs, 20)
+    invT = 1.0 / n_rsf
+    pT = clamp(lags / n_rsf, 0.0, 0.5)
     Dict{Int,TF}(
         level => TF(c[1] + c[2]*invT + c[3]*invT^2 + c[4]*invT^3 + c[5]*invT^4 +
                      c[6]*pT + c[7]*pT^2 + c[8]*pT^3 + c[9]*pT^4)
@@ -342,19 +460,11 @@ _lm_unitroot_critical_values(breaks::Int, n::Int, regression::Symbol=:level,
 """
     _break_test_pvalue(stat, row) -> T
 
-Piecewise-linear p-value for a minimised break-search statistic from its
-simulated (1%, 2.5%, 5%, 10%) quantile row. Only the left tail is tabulated, so
-the result saturates at 0.001 below the 1% point and is reported as 0.20 above
-the 10% point.
+Continuous, strictly increasing probit-interpolated p-value over `(0, 1)` for a minimised
+break-search statistic from its simulated `(1%, 2.5%, 5%, 10%)` quantile row.
 """
 function _break_test_pvalue(stat::T, row::NTuple{4,Float64}) where {T<:AbstractFloat}
-    c1, c25, c5, c10 = T(row[1]), T(row[2]), T(row[3]), T(row[4])
-    seg(lo, hi, plo, phi) = plo + (stat - lo) / max(hi - lo, eps(T)) * (phi - plo)
-    stat <= c1 && return T(0.001)
-    stat <= c25 && return seg(c1, c25, T(0.01), T(0.025))
-    stat <= c5 && return seg(c25, c5, T(0.025), T(0.05))
-    stat <= c10 && return seg(c5, c10, T(0.05), T(0.10))
-    return T(0.20)
+    _interp_cv_pvalue_left(stat, row, (0.01, 0.025, 0.05, 0.10); nonnegative=false)
 end
 
 """Get sample bracket for Fourier critical values."""
@@ -423,7 +533,7 @@ function _assert_full_rank_qr(X::AbstractMatrix{T}, caller::AbstractString) wher
     tol_r = max(T(1e-12), T(100) * eps(T))
     if isempty(Rdiag) || maximum(Rdiag) == zero(T) ||
        any(j -> col_norms[j] == zero(T) || Rdiag[j] <= tol_r * col_norms[j], 1:k)
-        c = try Float64(cond(X)) catch; Inf end
+        c = try Float64(cond(X)) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); Inf end
         throw(SingularSystemError(
             "$caller: design matrix is singular or rank-deficient"; cond=c))
     end
@@ -445,4 +555,112 @@ function _guarded_qr_ols(X::AbstractMatrix{T}, Y::AbstractVector{T},
                            "upper triangular QR factor is singular")
     XtX_inv = Rinv * Rinv'
     return B, XtX_inv
+end
+
+# =============================================================================
+# Shared GLS-ADF Lag Selection (MAIC/AIC/BIC/HQIC) & AR Spectral Density s²_AR
+# (Ng & Perron 2001, Econometrica 69(6), eqs. 6 & 9; Perron & Ng 1998)
+# =============================================================================
+
+"""
+    _gls_adf_select_lags(y_d, max_p, criterion; caller="gls_adf", y_ols=nothing) -> Int
+
+Select augmenting lag order `p ∈ 0:max_p` on a fixed common sample `(max_p+1):(n-1)` from
+the detrended ADF regression `Δỹ_t = b_0 ỹ_{t-1} + Σ_{j=1}^p b_j Δỹ_{t-j} + e_t` using
+`:maic` (Ng & Perron 2001, eq. 9; Perron & Qu 2007 OLS-detrended modification when `y_ols`
+is supplied), `:aic`, `:bic`, or `:hqic`.
+"""
+function _gls_adf_select_lags(y_d::AbstractVector{T}, max_p::Int, criterion::Symbol;
+                              caller::AbstractString="gls_adf",
+                              y_ols::Union{Nothing,AbstractVector{T}}=nothing) where {T<:AbstractFloat}
+    criterion in (:aic, :bic, :hqic, :maic) || throw(ArgumentError(
+        "criterion must be :aic, :bic, :hqic, or :maic; got :$criterion"))
+    y_sel = y_ols === nothing ? y_d : y_ols
+    n = length(y_sel)
+    dy_sel = diff(y_sel)
+    mp = min(max(max_p, 0), max(0, n - 12))
+    nobs_ic = n - 1 - mp
+    nobs_ic < 4 && return 0
+
+    Y_ic = dy_sel[(mp+1):end]
+    ylag_ic = y_sel[(mp+1):(n-1)]
+    sum_ylag2 = dot(ylag_ic, ylag_ic)
+    best_ic = T(Inf)
+    sel_p = 0
+    any_ic = false
+    for p in 0:mp
+        k_params = 1 + p
+        nobs_ic <= k_params && continue
+        X_ic = Matrix{T}(undef, nobs_ic, k_params)
+        X_ic[:, 1] = ylag_ic
+        for j in 1:p
+            X_ic[:, 1+j] = dy_sel[(mp+1-j):(n-1-j)]
+        end
+        col_norms = T[norm(@view X_ic[:, j]) for j in 1:k_params]
+        any(==(zero(T)), col_norms) && continue
+        Xn = Matrix{T}(undef, nobs_ic, k_params)
+        @inbounds for j in 1:k_params
+            inv_c = one(T) / col_norms[j]
+            for i in 1:nobs_ic
+                Xn[i, j] = X_ic[i, j] * inv_c
+            end
+        end
+        F = qr(Xn)
+        r_diag = abs.(diag(F.R))
+        (isempty(r_diag) || minimum(r_diag) <= eps(T) * max(nobs_ic, k_params)) && continue
+        B_n = F \ Y_ic
+        b0_orig = B_n[1] / col_norms[1]
+        resid_ic = Y_ic .- Xn * B_n
+        ssr_ic = dot(resid_ic, resid_ic)
+        ssr_ic > zero(T) || continue
+        sigma2_ml = ssr_ic / T(nobs_ic)
+        log_ssr = log(sigma2_ml)
+        ic = if criterion === :aic
+            log_ssr + T(2) * T(k_params) / T(nobs_ic)
+        elseif criterion === :bic
+            log_ssr + log(T(nobs_ic)) * T(k_params) / T(nobs_ic)
+        elseif criterion === :hqic
+            log_ssr + T(2) * log(log(T(nobs_ic))) * T(k_params) / T(nobs_ic)
+        else  # :maic (Ng & Perron 2001 eq. 9 / Perron & Qu 2007 eq. 5)
+            tau_t = (b0_orig^2 * sum_ylag2) / sigma2_ml
+            log_ssr + T(2) * (tau_t + T(p)) / T(nobs_ic)
+        end
+        if ic < best_ic
+            best_ic = ic
+            sel_p = p
+            any_ic = true
+        end
+    end
+    any_ic || throw(SingularSystemError(
+        "$caller: all candidate lag regressions produced singular design matrices";
+        cond=Inf))
+    return sel_p
+end
+
+"""
+    _ar_spectral_lrv(y_d, k) -> s2_ar
+
+Autoregressive spectral density estimator at frequency zero from the GLS-ADF regression
+`Δỹ_t = b_0 ỹ_{t-1} + Σ_{j=1}^k b_j Δỹ_{t-j} + e_t` (Ng & Perron 2001, eq. 6;
+Perron & Ng 1998): `s²_AR = σ̂²_k / (1 - Σ_{j=1}^k b̂_j)²`. Including the lagged level
+`ỹ_{t-1}` prevents over-differencing collapse of `s²_AR → 0` under stationary alternatives.
+"""
+function _ar_spectral_lrv(y_d::AbstractVector{T}, k::Int) where {T<:AbstractFloat}
+    n = length(y_d)
+    dy_d = diff(y_d)
+    k_eff = min(max(k, 0), max(0, length(dy_d) - 4))
+    n_eff = n - 1 - k_eff
+    Y_ar = dy_d[(k_eff+1):end]
+    X_ar = Matrix{T}(undef, n_eff, 1 + k_eff)
+    X_ar[:, 1] = y_d[(k_eff+1):(n-1)]
+    for j in 1:k_eff
+        X_ar[:, 1+j] = dy_d[(k_eff+1-j):(n-1-j)]
+    end
+    B_ar = _singular_guard(() -> X_ar \ Y_ar, X_ar, "_ar_spectral_lrv",
+                           "GLS-ADF spectral regression matrix is singular")
+    resid_ar = Y_ar .- X_ar * B_ar
+    dof_r = max(1, n_eff - (1 + k_eff))
+    s2 = dot(resid_ar, resid_ar) / T(dof_r)
+    ar_sum = one(T) - (k_eff > 0 ? sum(@view(B_ar[2:end])) : zero(T))
+    return s2 / max(ar_sum^2, eps(T))
 end

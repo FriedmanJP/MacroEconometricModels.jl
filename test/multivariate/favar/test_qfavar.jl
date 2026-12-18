@@ -90,7 +90,7 @@ const M_QF = MacroEconometricModels
         @test StatsAPI.confint(qv_f32) isa Matrix{Float32}
 
         # Exact structural equation identity: Y_eff * A0' - X_lag * B ≈ resid
-        Y_eff, X_lag = construct_var_matrices(Y, p)
+        Y_eff, X_lag = MacroEconometricModels.construct_var_matrices(Y, p)
         for m in 1:3
             @test Y_eff * qv.A0_list[m]' - X_lag * qv.B_list[m] ≈ qv.resid_list[m] atol=1e-11
             @test diag(qv.A0_list[m]) ≈ ones(n)

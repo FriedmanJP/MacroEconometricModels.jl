@@ -76,10 +76,9 @@ function io_multipliers(io::IOData{T}; kind::Symbol=:output, closed::Bool=false)
     IOMultipliers{T}(Vector{T}(vals), kind, type_sym, copy(io.sectors))
 end
 
-# Close the model w.r.t. households: append a household-income row (the first
-# value-added category, i.e. compensation, so the model retains leakage) and a
-# household-consumption column (final-demand shares) to A, then invert.
-function _closed_leontief(io::IOData{T}) where {T<:AbstractFloat}
+# Build the household-closed (n+1)×(n+1) coefficient matrix Abar and validate
+# both open productivity (ρ(A) < 1) and Schur-complement leakage (hinc' L hc < 1).
+function _closed_Abar(io::IOData{T}; check_productive::Bool=true) where {T<:AbstractFloat}
     size(io.va, 1) >= 2 || throw(ArgumentError(
         "closed household Leontief model requires at least 2 value-added rows " *
         "(row 1 = household compensation, remaining rows = non-household leakage); " *
@@ -95,17 +94,20 @@ function _closed_leontief(io::IOData{T}) where {T<:AbstractFloat}
     hc = y ./ ysum                           # household consumption column shares
     # Schur-complement productivity check: det(I - Abar) = det(I - A) * (1 - hinc' L hc).
     # Non-household leakage requires feedback s = hinc' L hc < 1 strictly.
-    L = Matrix{T}(inv(I - A))
+    L = _checked_io_inverse(A, "A"; check_productive=check_productive)
     s = dot(hinc, L * hc)
     tol_s = T === Float64 ? T(1e-10) : T(1e-5)
     (isfinite(s) && s < one(T) - tol_s) || throw(ArgumentError(
         "closed household Leontief matrix (I - Abar) is singular or non-productive " *
         "(household feedback hinc' L hc = $(Float64(s)) >= 1); ensure row 1 of io.va " *
         "is strictly smaller than total value added to preserve non-household leakage"))
-    Abar = [A hc; reshape(Vector{T}(hinc), 1, n) zero(T)]
-    F = lu(Matrix{T}(I - Abar); check=false)
-    issuccess(F) || throw(ArgumentError(
-        "closed household Leontief matrix (I - Abar) is singular; ensure non-household " *
-        "value-added leakage is strictly positive"))
-    Matrix{T}(inv(F))
+    return Matrix{T}([A hc; reshape(Vector{T}(hinc), 1, n) zero(T)])
+end
+
+# Close the model w.r.t. households: append a household-income row (the first
+# value-added category, i.e. compensation, so the model retains leakage) and a
+# household-consumption column (final-demand shares) to A, then invert.
+function _closed_leontief(io::IOData{T}; check_productive::Bool=true) where {T<:AbstractFloat}
+    Abar = _closed_Abar(io; check_productive=check_productive)
+    _checked_io_inverse(Abar, "Abar"; check_productive=check_productive)
 end

@@ -267,6 +267,25 @@ end
 # Frequentist Historical Decomposition
 # =============================================================================
 
+# Resolve the IRF horizon used for identification inside `historical_decomposition`.
+# Decouples the restriction/identification IRF horizon (`irf_horizon`) from the HD sample window
+# `T_out` so short HD windows do not truncate multi-horizon sign/zero restrictions and long HD
+# windows do not compute unnecessarily long IRFs on every rotation attempt.
+function _resolve_hd_irf_horizon(T_out::Int, restrictions, irf_horizon::Union{Nothing,Int})
+    if irf_horizon !== nothing
+        irf_horizon >= 1 || throw(ArgumentError("irf_horizon must be positive, got $irf_horizon"))
+        return irf_horizon
+    end
+    if restrictions isa SVARRestrictions
+        h_z = isempty(restrictions.zeros) ? 1 :
+              maximum(_restriction_horizon(zr) for zr in restrictions.zeros) + 1
+        h_s = isempty(restrictions.signs) ? 1 :
+              maximum(_restriction_horizon(sr) for sr in restrictions.signs) + 1
+        return max(1, h_z, h_s)
+    end
+    return T_out
+end
+
 """
     historical_decomposition(model::VARModel, horizon; method=:cholesky, ...) -> HistoricalDecomposition
 
@@ -287,6 +306,7 @@ Decomposes observed data into contributions from each structural shock plus init
 - `transition_var=nothing`: Transition variable (for method=:smooth_transition)
 - `regime_indicator=nothing`: Regime indicator (for method=:external_volatility)
 - `restrictions=nothing`: Structured zero/sign restrictions (`SVARRestrictions`) for `method=:arias`
+- `irf_horizon::Union{Nothing,Int}=nothing`: Optional IRF horizon for identification (defaults to covering all restriction horizons or `T_out`)
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator for stochastic identification
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`
 - `normalize::Union{Nothing,Symbol}=nothing`: Shock normalization (`:unit_variance` or `:unit_effect`)
@@ -337,6 +357,7 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
     transition_var::Union{Nothing,AbstractVector}=nothing,
     regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing,
     restrictions=nothing,
+    irf_horizon::Union{Nothing,Int}=nothing,
     rng::AbstractRNG=Random.default_rng(),
     seed::Union{Integer,Nothing}=nothing,
     normalize::Union{Nothing,Symbol}=nothing,
@@ -347,12 +368,14 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
 
     _validate_data(model.Sigma, "Sigma")
     _validate_data(model.B, "B")
+    _validate_compute_Q_kwargs(method, kwargs; caller="historical_decomposition", include_common=true)
     horizon >= 1 || throw(ArgumentError("horizon must be positive, got $horizon"))
     n = nvars(model)
     T_eff = effective_nobs(model)
 
     # Compute full-sample shock convolutions before slicing to the final T_out periods
     T_out = min(horizon, T_eff)
+    id_h = _resolve_hd_irf_horizon(T_out, restrictions, irf_horizon)
     slice_idx = (T_eff - T_out + 1):T_eff
 
     actual_full = model.Y[(model.p + 1):end, :]
@@ -379,18 +402,23 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
     if _is_set_identified(method)
         Qs, n_acc, wts = if method === :arias
             isnothing(restrictions) && throw(ArgumentError("arias requires restrictions"))
-            s = identify_arias(model, restrictions, T_out;
+            haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
+                "historical_decomposition: cannot supply both custom rotation Q and method=:arias"))
+            s = identify_arias(model, restrictions, id_h;
                                _arias_freq_kwargs(max_draws; rng=rng, kwargs...)...)
             s.Q_draws, length(s.Q_draws), s.weights
         else
+            haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
+                "historical_decomposition: cannot supply both custom rotation Q and method=:$method"))
+            _check_unknown_kwargs("historical_decomposition(method=:$method)", kwargs, ())
             isnothing(check_func) && throw(ArgumentError(
                 method === :narrative ? "Need check_func and narrative_check for narrative" :
                                         "Need check_func for sign"))
             method === :narrative && isnothing(narrative_check) &&
                 throw(ArgumentError("Need check_func and narrative_check for narrative"))
             s = method === :sign ?
-                identify_sign(model, check_func, T_out; max_draws=max_draws, store_all=true, rng=rng) :
-                identify_narrative(model, check_func, narrative_check, T_out;
+                identify_sign(model, check_func, id_h; max_draws=max_draws, store_all=true, rng=rng) :
+                identify_narrative(model, check_func, narrative_check, id_h;
                                    max_draws=max_draws, store_all=true, rng=rng)
             s.Q_draws, s.n_accepted, nothing
         end
@@ -428,13 +456,13 @@ function historical_decomposition(model::VARModel{T}, horizon::Int=effective_nob
     end
 
     Q = if method === :proxy && normalize !== nothing
-        compute_Q(model, method; horizon=T_out, check_func=check_func,
+        compute_Q(model, method; horizon=id_h, check_func=check_func,
                   narrative_check=narrative_check, restrictions=restrictions,
                   max_draws=max_draws, transition_var=transition_var,
                   regime_indicator=regime_indicator, rng=rng, kwargs...,
                   normalize=normalize)
     else
-        compute_Q(model, method; horizon=T_out, check_func=check_func,
+        compute_Q(model, method; horizon=id_h, check_func=check_func,
                   narrative_check=narrative_check, restrictions=restrictions,
                   max_draws=max_draws, transition_var=transition_var,
                   regime_indicator=regime_indicator, rng=rng, kwargs...)
@@ -533,6 +561,7 @@ Compute Bayesian historical decomposition from posterior draws with posterior qu
 - `restrictions=nothing`: Structured zero/sign restrictions (`SVARRestrictions`)
 - `normalize::Union{Nothing,Symbol}=nothing`: Shock normalization (`:unit_variance` or `:unit_effect`)
 - `shock_size::Union{Nothing,Pair}=nothing`: Target `(variable => value)` impact scale when `normalize=:unit_effect`
+- `n_draws::Union{Nothing,Int}=nothing`: Optional cap on the number of posterior draws processed (`1:min(n_draws, post.n_draws)`).
 - `threaded::Bool=true`: Parallelize across posterior draws
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator for stochastic identification
@@ -571,13 +600,16 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     transition_var::Union{Nothing,AbstractVector}=nothing,
     regime_indicator::Union{Nothing,AbstractVector{Int}}=nothing,
     restrictions=nothing,
+    irf_horizon::Union{Nothing,Int}=nothing,
     normalize::Union{Nothing,Symbol}=nothing,
     shock_size::Union{Nothing,Pair}=nothing,
+    n_draws::Union{Nothing,Int}=nothing,
     threaded::Bool=true,
     seed::Union{Integer,Nothing}=nothing,
     rng::AbstractRNG=Random.default_rng(),
     kwargs...
 )
+    post = _subsample_bvar_posterior(post, n_draws)
     est_central = _resolve_bvar_central(point_estimate, central)
     rng = _resolve_repro_rng(rng, seed)
     pass_kwargs = (; pairs(kwargs)...)
@@ -586,8 +618,9 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     _validate_narrative_data(method, use_data)
     method === :arias && throw(ArgumentError(
         "historical_decomposition(BVARPosterior; method=:arias) uses a single unweighted " *
-        "rotation per draw; call identify_arias_bayesian(post, restrictions, horizon) " *
+        "rotation per draw; call historical_decomposition(identify_arias_bayesian(post, restrictions, irf_horizon), horizon) " *
         "for the weighted posterior identified-set summary"))
+    _validate_compute_Q_kwargs(method, kwargs; caller="historical_decomposition(::BVARPosterior)", include_common=true)
 
     p, n = post.p, post.n
     horizon >= 0 || throw(ArgumentError("horizon must be non-negative (0 for full sample), got $horizon"))
@@ -595,6 +628,7 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     ET = eltype(use_data)
     T_eff = size(use_data, 1) - p
     T_out = horizon == 0 ? T_eff : min(horizon, T_eff)
+    id_h = _resolve_hd_irf_horizon(T_out, restrictions, irf_horizon)
     slice_idx = (T_eff - T_out + 1):T_eff
     actual_full = ET.(use_data[(p + 1):end, :])
     actual_out = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
@@ -614,7 +648,7 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     if match_columns
         m_mean = posterior_mean_model(post; data=use_data)
         try
-            Q_mean = compute_Q(m_mean, method; horizon=T_out, check_func=check_func,
+            Q_mean = compute_Q(m_mean, method; horizon=id_h, check_func=check_func,
                                narrative_check=narrative_check, restrictions=restrictions,
                                max_draws=max_draws, transition_var=transition_var,
                                regime_indicator=regime_indicator, rng=rng, pass_kwargs...)
@@ -633,48 +667,68 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
                    _is_parallel_safe_bvar_id_method(method) &&
                    !(match_columns && P_ref === nothing)
 
-    function _run_hd_draw!(s::Int)
-        local_rng = Random.Xoshiro(seeds[s])
-        m = parameters_to_model(b_vecs[s, :], sigmas[s, :], p, n, use_data;
-                                varnames=post.varnames)
-        if !is_stationary(m)
-            statuses[s] = Int8(1)
-            return nothing
-        end
-        try
-            Q = compute_Q(m, method; horizon=T_out, check_func=check_func,
-                          narrative_check=narrative_check, restrictions=restrictions,
-                          max_draws=max_draws, transition_var=transition_var,
-                          regime_indicator=regime_indicator, rng=local_rng, pass_kwargs...)
-            if P_ref === nothing && match_columns
-                P_ref = Matrix{ET}(safe_cholesky(m.Sigma) * Q)
-            end
-            Q, _ = _maybe_match_Q(Q, m, P_ref)
-            if apply_ue
-                Q = _apply_irf_scale(Q, m, _unit_effect_specs(Q, m, shock_size))
-            end
-            contributions, initial_cond, shocks = _hd_from_Q(m, Q, T_out, actual_full)
-
-            all_contributions[s, :, :, :] = contributions
-            all_initial[s, :, :] = initial_cond
-            all_shocks[s, :, :] = shocks
-            statuses[s] = Int8(0)
-        catch e
-            e isa IdentificationError && (statuses[s] = Int8(2); return nothing)
-            rethrow(e)
-        end
-        return nothing
-    end
-
     if use_parallel && _should_thread()
+        P_ref_fixed = P_ref
         _with_parallel_region() do
             Threads.@threads :dynamic for s in 1:samples
-                _run_hd_draw!(s)
+                local_rng = Random.Xoshiro(seeds[s])
+                m = parameters_to_model(b_vecs[s, :], sigmas[s, :], p, n, use_data;
+                                        varnames=post.varnames)
+                if !is_stationary(m)
+                    statuses[s] = Int8(1)
+                    continue
+                end
+                try
+                    Q = compute_Q(m, method; horizon=id_h, check_func=check_func,
+                                  narrative_check=narrative_check, restrictions=restrictions,
+                                  max_draws=max_draws, transition_var=transition_var,
+                                  regime_indicator=regime_indicator, rng=local_rng, pass_kwargs...)
+                    Q, _ = _maybe_match_Q(Q, m, P_ref_fixed)
+                    if apply_ue
+                        Q = _apply_irf_scale(Q, m, _unit_effect_specs(Q, m, shock_size))
+                    end
+                    contributions, initial_cond, shocks = _hd_from_Q(m, Q, T_out, actual_full)
+                    all_contributions[s, :, :, :] = contributions
+                    all_initial[s, :, :] = initial_cond
+                    all_shocks[s, :, :] = shocks
+                    statuses[s] = Int8(0)
+                catch e
+                    e isa IdentificationError || rethrow(e)
+                    statuses[s] = Int8(2)
+                end
             end
         end
     else
+        P_ref_cur = P_ref
         for s in 1:samples
-            _run_hd_draw!(s)
+            local_rng = Random.Xoshiro(seeds[s])
+            m = parameters_to_model(b_vecs[s, :], sigmas[s, :], p, n, use_data;
+                                    varnames=post.varnames)
+            if !is_stationary(m)
+                statuses[s] = Int8(1)
+                continue
+            end
+            try
+                Q = compute_Q(m, method; horizon=id_h, check_func=check_func,
+                              narrative_check=narrative_check, restrictions=restrictions,
+                              max_draws=max_draws, transition_var=transition_var,
+                              regime_indicator=regime_indicator, rng=local_rng, pass_kwargs...)
+                if P_ref_cur === nothing && match_columns
+                    P_ref_cur = Matrix{ET}(safe_cholesky(m.Sigma) * Q)
+                end
+                Q, _ = _maybe_match_Q(Q, m, P_ref_cur)
+                if apply_ue
+                    Q = _apply_irf_scale(Q, m, _unit_effect_specs(Q, m, shock_size))
+                end
+                contributions, initial_cond, shocks = _hd_from_Q(m, Q, T_out, actual_full)
+                all_contributions[s, :, :, :] = contributions
+                all_initial[s, :, :] = initial_cond
+                all_shocks[s, :, :] = shocks
+                statuses[s] = Int8(0)
+            catch e
+                e isa IdentificationError || rethrow(e)
+                statuses[s] = Int8(2)
+            end
         end
     end
 
@@ -805,6 +859,7 @@ hd = historical_decomposition(model, r, 198; n_draws=500)
 """
 function historical_decomposition(model::VARModel{T}, restrictions::SVARRestrictions, horizon::Int=effective_nobs(model);
     n_draws::Int=1000, n_rotations::Int=1000,
+    irf_horizon::Union{Nothing,Int}=nothing,
     quantiles::Vector{<:Real}=[0.16, 0.5, 0.84],
     shock_names::Union{Nothing,Vector{String}}=nothing,
     rng::AbstractRNG=Random.default_rng(),
@@ -820,12 +875,13 @@ function historical_decomposition(model::VARModel{T}, restrictions::SVARRestrict
     horizon >= 1 || throw(ArgumentError("horizon must be positive, got $horizon"))
     T_eff = effective_nobs(model)
     T_out = min(horizon, T_eff)
+    id_h = _resolve_hd_irf_horizon(T_out, restrictions, irf_horizon)
     slice_idx = (T_eff - T_out + 1):T_eff
     actual_full = model.Y[(model.p + 1):end, :]
     actual_out = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
 
     # Use identify_arias to get valid Q draws with weights
-    arias_result = identify_arias(model, restrictions, T_out; n_draws=n_draws, n_rotations=n_rotations,
+    arias_result = identify_arias(model, restrictions, id_h; n_draws=n_draws, n_rotations=n_rotations,
                                  rng=rng, n_narrative_sims=n_narrative_sims)
 
     n_acc = length(arias_result.Q_draws)
@@ -981,6 +1037,111 @@ function historical_decomposition(
     return _bayesian_hd_from_Qs(
         model, s.Q_draws, s.weights, horizon, s.varnames, snames, :arias,
         n_acc, 0; quantiles=quantiles, uniform_unweighted=false,
+    )
+end
+
+"""
+    historical_decomposition(r::BayesianSetIdentifiedSVAR, horizon=0;
+                             post=nothing, data=Matrix{Float64}(undef, 0, 0),
+                             quantiles=[0.16, 0.5, 0.84], central=:mean,
+                             shock_names=nothing) -> BayesianHistoricalDecomposition
+
+Importance-weighted posterior historical decomposition from a [`BayesianSetIdentifiedSVAR`](@ref)
+returned by [`identify_arias_bayesian`](@ref). Pairs each accepted rotation `r.Q_draws[k]` with
+its exact originating reduced-form posterior draw `(B^(s), Σ^(s))` (`s = r._draw_indices[k]`)
+and aggregates contributions, initial conditions, and structural shocks using `r.weights`.
+"""
+function historical_decomposition(
+    r::BayesianSetIdentifiedSVAR{T}, horizon::Int=0;
+    post::Union{Nothing,BVARPosterior}=nothing,
+    data::AbstractMatrix=Matrix{Float64}(undef, 0, 0),
+    quantiles::AbstractVector{<:Real}=[0.16, 0.5, 0.84],
+    central::Symbol=:mean,
+    shock_names::Union{Nothing,Vector{String}}=nothing,
+) where {T<:AbstractFloat}
+    central in (:mean, :median) ||
+        throw(ArgumentError("central must be :mean or :median, got :$central"))
+    horizon >= 0 || throw(ArgumentError("horizon must be non-negative (0 for full sample), got $horizon"))
+    use_post = post !== nothing ? post : r._post
+    use_post === nothing && throw(ArgumentError(
+        "historical_decomposition(::BayesianSetIdentifiedSVAR) requires the originating " *
+        "BVARPosterior (pass `post=...`) when `r._post` is not stored"))
+    use_data = isempty(data) ? use_post.data : data
+    isempty(use_data) && throw(ArgumentError("Data required for historical decomposition"))
+
+    n_acc = length(r.Q_draws)
+    n_acc >= 1 || throw(ArgumentError("BayesianSetIdentifiedSVAR has no accepted draws"))
+    p, n = use_post.p, use_post.n
+    T_eff = size(use_data, 1) - p
+    T_eff >= 1 || throw(ArgumentError("Data has too few rows ($(size(use_data, 1))) for lag order p=$p"))
+    T_out = horizon == 0 ? T_eff : min(horizon, T_eff)
+    slice_idx = (T_eff - T_out + 1):T_eff
+    actual_full = T.(use_data[(p + 1):end, :])
+    actual_out = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
+
+    draw_indices = if length(r._draw_indices) == n_acc
+        r._draw_indices
+    elseif isempty(r._draw_indices) && use_post.n_draws == n_acc
+        collect(1:n_acc)
+    else
+        throw(ArgumentError(
+            "BayesianSetIdentifiedSVAR lacks matching posterior draw indices " *
+            "(got $(length(r._draw_indices)) for $n_acc accepted draws and $(use_post.n_draws) posterior draws)"))
+    end
+
+    b_vecs, sigmas = extract_chain_parameters(use_post)
+    all_contributions = zeros(T, n_acc, T_out, n, n)
+    all_initial = zeros(T, n_acc, T_out, n)
+    all_shocks = zeros(T, n_acc, T_out, n)
+    _parallel_for(n_acc) do idx
+        s = draw_indices[idx]
+        m = parameters_to_model(b_vecs[s, :], sigmas[s, :], p, n, use_data; varnames=r.varnames)
+        contrib, init, shk = _hd_from_Q(m, r.Q_draws[idx], T_out, actual_full)
+        all_contributions[idx, :, :, :] = contrib
+        all_initial[idx, :, :] = init
+        all_shocks[idx, :, :] = shk
+    end
+
+    w_raw = T.(r.weights)
+    wsum = sum(w_raw)
+    w = (wsum > zero(T) && isfinite(wsum)) ? (w_raw ./ wsum) : fill(one(T) / T(n_acc), n_acc)
+    q_vec = T.(quantiles)
+    nq = length(q_vec)
+    contrib_q = zeros(T, T_out, n, n, nq)
+    contrib_m = zeros(T, T_out, n, n)
+    initial_q = zeros(T, T_out, n, nq)
+    initial_m = zeros(T, T_out, n)
+    shocks_m = zeros(T, T_out, n)
+
+    @inbounds for t in 1:T_out, i in 1:n
+        d_init = @view all_initial[:, t, i]
+        initial_m[t, i] = central === :median ? _weighted_quantile(d_init, w, T(0.5)) : sum(w .* d_init)
+        for (qi, q) in enumerate(q_vec)
+            initial_q[t, i, qi] = _weighted_quantile(d_init, w, q)
+        end
+        d_shock = @view all_shocks[:, t, i]
+        shocks_m[t, i] = central === :median ? _weighted_quantile(d_shock, w, T(0.5)) : sum(w .* d_shock)
+        for j in 1:n
+            d = @view all_contributions[:, t, i, j]
+            contrib_m[t, i, j] = central === :median ? _weighted_quantile(d, w, T(0.5)) : sum(w .* d)
+            for (qi, q) in enumerate(q_vec)
+                contrib_q[t, i, j, qi] = _weighted_quantile(d, w, q)
+            end
+        end
+    end
+
+    snames = if shock_names !== nothing
+        length(shock_names) == n || throw(ArgumentError(
+            "shock_names length ($(length(shock_names))) must match n ($n)"))
+        Vector{String}(shock_names)
+    else
+        copy(r.varnames)
+    end
+    n_req = n_acc + r.n_unidentified
+    return BayesianHistoricalDecomposition{T}(
+        contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual_out, T_out,
+        copy(r.varnames), snames, q_vec, :arias,
+        n_req, n_acc, r.n_unidentified
     )
 end
 

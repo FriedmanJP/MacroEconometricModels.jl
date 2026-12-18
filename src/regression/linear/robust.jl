@@ -124,7 +124,8 @@ function _fast_s(X::AbstractMatrix{T}, y::AbstractVector{T};
         Xs = X[idx, :]; ys = y[idx]
         beta = try
             Xs \ ys
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             continue
         end
         all(isfinite, beta) || continue

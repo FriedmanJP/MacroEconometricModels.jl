@@ -144,7 +144,9 @@ function _ha_solve(spec::_CompiledSpec{T}; method::Symbol=:ssj,
         ks_manifest = capture_manifest(; seed=Int(seed), settings=Dict{String,Any}(
             "method" => "krusell_smith", "T_sim" => Int(T_sim), "T_burn" => Int(T_burn),
             "max_outer" => Int(max_outer), "rho_z" => Float64(rho_z),
-            "sigma_z" => Float64(sigma_z), "z_channel" => String(z_channel)))
+            "sigma_z" => Float64(sigma_z), "z_channel" => String(z_channel),
+            "rho_e" => Float64(rho_e), "sigma_e" => Float64(sigma_e),
+            "n_z" => Int(n_z), "n_K" => Int(n_K)))
         return KrusellSmithSolution{T}(ss, raw.plm_coefficients, raw.r_squared,
                                         spec, raw.converged, raw.iterations;
                                         manifest=ks_manifest)
@@ -197,8 +199,8 @@ Impulse responses of the **aggregate outputs** of a linearized HA-DSGE solution.
 
 The Ho-Kalman/Reiter reduced system is `x_{t+1} = A x_t + B ε_t`, `y_t = C_obs x_t
 + D_obs ε_t` (`x_0 = 0`). The reported aggregate response reproduces the realized
-IRF sequence `h[k]` of the output: the impact (`h=1`) is the direct feed-through
-`D_obs = h[0]`, and horizon `h ≥ 2` is `C_obs · A^(h-2) · B = h[h-1]` — i.e. in
+IRF sequence `h[k]` of the output: the impact (`h=0`, row 1) is the direct feed-through
+`D_obs = h[0]`, and horizon `h ≥ 1` (row `h + 1`) is `C_obs · A^(h-1) · B = h[h]` — i.e. in
 `(K, r, Y, …)` coordinates, not the abstract reduced state `x_1..x_n` the raw
 `linear_solution` would return.
 """

@@ -381,15 +381,26 @@ function _sda_multiplicative_output(::Type{T}, io0::IOData, io1::IOData,
                                     facs::Vector{Symbol}=[:technology, :final_demand]) where {T<:AbstractFloat}
     L0 = Matrix{T}(leontief_inverse(io0)); L1 = Matrix{T}(leontief_inverse(io1))
     y0 = Vector{T}(_sda_y(io0)); y1 = Vector{T}(_sda_y(io1))
-    x0 = L0 * y0; x1 = L1 * y1
-    epsT = eps(T)
-    ratio = x1 ./ max.(x0, epsT)
-    L_p1 = (L1 * y0) ./ max.(x0, epsT)
-    Y_p1 = (L0 * y1) ./ max.(x0, epsT)
-    L_p2 = (L1 * y1) ./ max.(L0 * y1, epsT)
-    Y_p2 = (L1 * y1) ./ max.(L1 * y0, epsT)
-    L_eff = sqrt.(max.(L_p1 .* L_p2, zero(T)))
-    Y_eff = sqrt.(max.(Y_p1 .* Y_p2, zero(T)))
+    x0 = L0 * y0
+    x1 = L1 * y1
+    x10 = L1 * y0
+    x01 = L0 * y1
+    for (label, v) in (("base output L0*y0", x0),
+                       ("target output L1*y1", x1),
+                       ("counterfactual output L1*y0", x10),
+                       ("counterfactual output L0*y1", x01))
+        bad = findfirst(val -> !(isfinite(val) && val > zero(T)), v)
+        bad === nothing || throw(ArgumentError(
+            "sda(; method=:multiplicative) requires strictly positive sectoral outputs; " *
+            "$label[$bad] = $(v[bad]) <= 0. Use method=:additive for tables with zero or non-positive outputs."))
+    end
+    ratio = x1 ./ x0
+    L_p1 = x10 ./ x0
+    Y_p1 = x01 ./ x0
+    L_p2 = x1 ./ x01
+    Y_p2 = x1 ./ x10
+    L_eff = sqrt.(L_p1 .* L_p2)
+    Y_eff = sqrt.(Y_p1 .* Y_p2)
     fd_key = first(filter(f -> f in _SDA_FD_TOTAL, facs))
     eff = Dict{Symbol,Vector{T}}(:technology => Vector{T}(L_eff),
                                  fd_key => Vector{T}(Y_eff))

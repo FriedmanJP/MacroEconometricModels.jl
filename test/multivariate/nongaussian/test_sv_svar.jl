@@ -87,7 +87,7 @@ end
         @test size(IR) == (8, 2, 2)
         ir = irf(m, 4; method=:sv_em, max_iter=5, rng=Xoshiro(71))
         @test size(ir.values) == (4, 2, 2)
-        @test_throws MethodError MEM.compute_Q(m, :sv_em; bogus_kw=1)
+        @test_throws ArgumentError MEM.compute_Q(m, :sv_em; bogus_kw=1)
         @test_throws ArgumentError MEM.compute_Q(m, :sv_em; smoother=:ekf)
     end
 

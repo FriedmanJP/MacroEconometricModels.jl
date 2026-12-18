@@ -141,7 +141,7 @@ using MacroEconometricModels
             y_nz[t, :] = C_nz * s_prev + D_nz * shocks_nz[t, :] + d_nz
         end
         Y_sample = y_nz[501:end, :]
-        Y_eff_s, X_s = construct_var_matrices(Y_sample, 2)
+        Y_eff_s, X_s = MacroEconometricModels.construct_var_matrices(Y_sample, 2)
         T_s = size(Y_eff_s, 1)
 
         prior_nz = dsge_var_prior(abcd_nz, 2, 1.0, 200; include_intercept=true)
@@ -217,7 +217,7 @@ using MacroEconometricModels
             @test transpose(X_d) * X_d ≈ T_d * prior.Gamma_xx rtol=1e-11 atol=1e-12
 
             # Direct dummy-observation NIW marginal likelihood formula
-            Y_raw_eff, X_raw_full = construct_var_matrices(Y_true, p)
+            Y_raw_eff, X_raw_full = MacroEconometricModels.construct_var_matrices(Y_true, p)
             X_raw = inc_int ? X_raw_full : X_raw_full[:, 2:end]
 
             Y_tot = vcat(Y_d, Y_raw_eff)

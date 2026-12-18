@@ -622,10 +622,14 @@ function _build_block_proposals(proposal_cov::Matrix{T}, n_blocks::Int,
         end
         L_b = try
             cholesky(Hermitian(Σ_cond)).L
-        catch
+        catch e
+            (e isa LinearAlgebra.PosDefException || e isa LinearAlgebra.LAPACKException ||
+             e isa LinearAlgebra.SingularException || e isa DomainError) || rethrow(e)
             try
                 cholesky(Hermitian(Σ_cond + T(1e-6) * I)).L
-            catch
+            catch e2
+                (e2 isa LinearAlgebra.PosDefException || e2 isa LinearAlgebra.LAPACKException ||
+                 e2 isa LinearAlgebra.SingularException || e2 isa DomainError) || rethrow(e2)
                 LowerTriangular(Matrix{T}(safe_cholesky(Hermitian(Σ_cond); silent=true)))
             end
         end
@@ -826,7 +830,9 @@ function _smc_mutation_grad!(state::SMCState{T}, phi::T, ll_fn, prior::DSGEPrior
     end
     L_u = try
         cholesky(Hermitian(Sigma_u_sym)).L
-    catch
+    catch e
+        (e isa LinearAlgebra.PosDefException || e isa LinearAlgebra.LAPACKException ||
+         e isa LinearAlgebra.SingularException || e isa DomainError) || rethrow(e)
         LowerTriangular(Matrix{T}(safe_cholesky(Hermitian(Sigma_u_sym + T(1e-6) * I); silent=true)))
     end
     Sigma_u_pd = Matrix{T}(L_u * L_u')
@@ -969,10 +975,12 @@ function _smc_mutation!(state::SMCState{T}, phi::T, ll_fn, prior::DSGEPrior{T},
         # Compute Cholesky of proposal covariance
         L_full = try
             cholesky(Hermitian(state.proposal_cov)).L
-        catch
+        catch e
+            (e isa LinearAlgebra.PosDefException || e isa LinearAlgebra.LAPACKException ||
+             e isa LinearAlgebra.SingularException || e isa DomainError) || rethrow(e)
             # Add jitter if not positive definite
             cov_jittered = state.proposal_cov + T(1e-6) * I
-            cholesky(Hermitian(cov_jittered)).L
+            LowerTriangular(Matrix{T}(safe_cholesky(Hermitian(cov_jittered); silent=true)))
         end
         (L_full, Vector{Vector{Int}}(), Vector{LowerTriangular{T,Matrix{T}}}())
     end
@@ -1483,38 +1491,50 @@ function _mh_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
     to_nat = transform ? (x -> to_constrained(pt, x)) : identity
     ljac = transform ? (x -> log_jacobian(pt, x)) : (x -> zero(T))
 
-    # Initialize (θ-space first, then map into the sampling space)
-    theta_current = copy(theta0)
-    if transform
-        # Nudge strictly inside the support so the transform is finite
-        for i in 1:n_params
+    # Interior-clamping helper so transformed/untransformed proposals stay strictly inside bounds (A17)
+    function _clamp_mh_interior!(v::Vector{T})
+        @inbounds for i in 1:n_params
             lo, hi = prior.lower[i], prior.upper[i]
             span = isfinite(lo) && isfinite(hi) ? hi - lo : one(T)
             margin = T(1e-8) * span
-            isfinite(lo) && theta_current[i] <= lo && (theta_current[i] = lo + margin)
-            isfinite(hi) && theta_current[i] >= hi && (theta_current[i] = hi - margin)
+            isfinite(lo) && v[i] <= lo && (v[i] = lo + margin)
+            isfinite(hi) && v[i] >= hi && (v[i] = hi - margin)
         end
+        return v
+    end
+
+    # Initialize (θ-space first, then map into the sampling space)
+    theta_current = copy(theta0)
+    if transform
+        _clamp_mh_interior!(theta_current)
     end
     ll_current = ll_fn(theta_current)
     lp_current = _log_prior(theta_current, prior)
 
-    # If initial point has -Inf likelihood, try perturbing
+    # If initial point has non-finite posterior, perturb strictly inside bounds then fall back to prior draws (A17)
     if !isfinite(ll_current) || !isfinite(lp_current)
-        for attempt in 1:50
-            theta_try = theta_current + T(0.01) * randn(rng, T, n_params)
-            # Clip to bounds
-            for i in 1:n_params
-                theta_try[i] = clamp(theta_try[i], prior.lower[i], prior.upper[i])
+        found_init = false
+        for attempt in 1:100
+            theta_try = if attempt <= 50
+                theta_current + T(0.01) * randn(rng, T, n_params)
+            else
+                T[T(rand(rng, prior.distributions[i])) for i in 1:n_params]
             end
-            ll_try = ll_fn(theta_try)
+            _clamp_mh_interior!(theta_try)
             lp_try = _log_prior(theta_try, prior)
-            if isfinite(ll_try) && isfinite(lp_try)
+            isfinite(lp_try) || continue
+            ll_try = ll_fn(theta_try)
+            if isfinite(ll_try)
                 theta_current = theta_try
                 ll_current = ll_try
                 lp_current = lp_try
+                found_init = true
                 break
             end
         end
+        found_init || throw(ConvergenceError(
+            "_mh_sample: initial parameter point and 100 perturbed/prior candidates all produced non-finite log-posterior — check theta0, model determinacy, and prior support.";
+            iters=0))
     end
 
     x_current = transform ? to_unconstrained(pt, theta_current) : theta_current
@@ -1535,8 +1555,10 @@ function _mh_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
     # Cholesky of proposal
     proposal_L = try
         cholesky(Hermitian(proposal_cov)).L
-    catch
-        cholesky(Hermitian(proposal_cov + T(1e-8) * I)).L
+    catch e
+        (e isa LinearAlgebra.PosDefException || e isa LinearAlgebra.LAPACKException ||
+         e isa LinearAlgebra.SingularException || e isa DomainError) || rethrow(e)
+        LowerTriangular(Matrix{T}(safe_cholesky(Hermitian(proposal_cov + T(1e-8) * I); silent=true)))
     end
 
     total_accepted = 0
@@ -1613,9 +1635,11 @@ function _mh_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
                     proposal_cov = c2 * sample_cov
                     proposal_L_try = try
                         cholesky(Hermitian(proposal_cov)).L
-                    catch
+                    catch e
+                        (e isa LinearAlgebra.PosDefException || e isa LinearAlgebra.LAPACKException ||
+                         e isa LinearAlgebra.SingularException || e isa DomainError) || rethrow(e)
                         proposal_cov += T(1e-6) * I
-                        cholesky(Hermitian(proposal_cov)).L
+                        LowerTriangular(Matrix{T}(safe_cholesky(Hermitian(proposal_cov); silent=true)))
                     end
                     proposal_L = proposal_L_try
                 end
@@ -1884,8 +1908,9 @@ function _solve_and_build_state_space(spec::_CompiledSpec{T}, param_names::Vecto
         if sol isa PerturbationSolution
             ss = _build_nonlinear_state_space(sol, Z, d_vec, H_mat)
         elseif sol isa ProjectionSolution
-            # ProjectionStateSpace particles already carry steady_state in levels
-            ss = _build_projection_state_space(sol, Z, zeros(T, length(observables)), H_mat)
+            # ProjectionStateSpace particles already carry steady_state in levels; retain only extra intercept (A13)
+            d_proj = Vector{T}(d_vec) .- Z * sol.steady_state
+            ss = _build_projection_state_space(sol, Z, d_proj, H_mat)
         else
             ss = _build_state_space(sol, Z, d_vec, H_mat)
         end
@@ -2242,7 +2267,8 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
                 pf_nv = pf_nx + n_shocks
                 pf_order = trial_sol.order
             end
-        catch
+        catch e
+            (_benign_solve_error(e) || e isa DomainError || e isa SpecificationError) || rethrow(e)
             # If trial solve fails, estimate nx from spec
             pf_nx = n_states
             pf_nv = pf_nx + n_shocks
@@ -2257,7 +2283,8 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
                 pf_proj_max_degree = maximum(trial_sol.multi_indices)
                 pf_proj_n_vars = length(trial_sol.steady_state)
             end
-        catch
+        catch e
+            (_benign_solve_error(e) || e isa DomainError || e isa SpecificationError) || rethrow(e)
             # Fallback: will be allocated at first likelihood evaluation
             pf_proj_nx = n_states
             pf_proj_n_basis = 0
@@ -2464,9 +2491,11 @@ function _smc2_sample(spec::_CompiledSpec{T}, data::AbstractMatrix,
         else
             L_full = try
                 cholesky(Hermitian(state.proposal_cov)).L
-            catch
+            catch e
+                (e isa LinearAlgebra.PosDefException || e isa LinearAlgebra.LAPACKException ||
+                 e isa LinearAlgebra.SingularException || e isa DomainError) || rethrow(e)
                 cov_jittered = state.proposal_cov + T(1e-6) * I
-                cholesky(Hermitian(cov_jittered)).L
+                LowerTriangular(Matrix{T}(safe_cholesky(Hermitian(cov_jittered); silent=true)))
             end
             (L_full, Vector{Vector{Int}}(), Vector{LowerTriangular{T,Matrix{T}}}())
         end

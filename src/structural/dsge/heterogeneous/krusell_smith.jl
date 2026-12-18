@@ -1680,7 +1680,11 @@ function reproduce(ks::KrusellSmithSolution)
                   max_outer=Int(get(s, "max_outer", 20)),
                   rho_z=get(s, "rho_z", 0.95),
                   sigma_z=get(s, "sigma_z", 0.007),
-                  z_channel=Symbol(get(s, "z_channel", "tfp")))
+                  z_channel=Symbol(get(s, "z_channel", "tfp")),
+                  rho_e=get(s, "rho_e", 0.9),
+                  sigma_e=get(s, "sigma_e", 0.2),
+                  n_z=Int(get(s, "n_z", 5)),
+                  n_K=Int(get(s, "n_K", 4)))
     diffs = ReproFieldDiff[]
     keys_u = sort(collect(union(keys(ks.plm_coefficients), keys(fresh.plm_coefficients))))
     for k in keys_u

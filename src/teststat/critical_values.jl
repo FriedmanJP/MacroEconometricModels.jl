@@ -64,10 +64,10 @@ const KPSS_CRITICAL_VALUES = Dict(
     :trend    => Dict(1 => 0.216, 5 => 0.146, 10 => 0.119)
 )
 
-# Zivot-Andrews critical values (Zivot & Andrews 1992, Table 4)
+# Zivot-Andrews critical values (Zivot & Andrews 1992, Tables 2–4)
 const ZA_CRITICAL_VALUES = Dict(
     :constant => Dict(1 => -5.34, 5 => -4.80, 10 => -4.58),
-    :trend    => Dict(1 => -4.80, 5 => -4.42, 10 => -4.11),
+    :trend    => Dict(1 => -4.93, 5 => -4.42, 10 => -4.11),
     :both     => Dict(1 => -5.57, 5 => -5.08, 10 => -4.82)
 )
 

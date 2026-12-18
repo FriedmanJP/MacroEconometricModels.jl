@@ -219,7 +219,7 @@ The sweep locates the Taylor-principle determinacy threshold near ``\phi_\pi \ap
 
 | Type | Key Fields | Accessors and Reporting |
 |---|---|---|
-| `EconomySteadyState{T,E}` | `values::Vector{T}`, `original::Vector{T}`, `params::Vector{T}`, `residual_norm::T`, `converged::Bool`, `economy::E` | `report`, `linearize(ss)`, `solve(ss)` |
+| `EconomySteadyState{T}` | `values::Vector{T}`, `original::Vector{T}`, `params::Vector{T}`, `residual_norm::T`, `converged::Bool`, `economy::Economy` | `report`, `linearize(ss)`, `solve(ss)` |
 | `LinearDSGE{T}` | `Gamma0::Matrix{T}`, `Gamma1::Matrix{T}`, `C::Vector{T}`, `Psi::Matrix{T}`, `Pi::Matrix{T}`, `spec` | `report`, `blanchard_kahn`, `klein` |
 | `DSGESolution{T}` | `G1::Matrix{T}`, `impact::Matrix{T}`, `C_sol::Vector{T}`, `eu::Vector{Int}`, `method::Symbol`, `eigenvalues::Vector{ComplexF64}`, `linear::LinearDSGE{T}` | `report`, `sol.Sigma`, `nvars`, `nshocks`, `is_determined`, `is_stable`, `irf`, `fevd`, `simulate`, `historical_decomposition`, `to_abcd` |
 | `DeterminacyMap{T}` | `params::Vector{Symbol}`, `axes::Vector{Vector{T}}`, `verdict::Matrix{Int}`, `eu::Array{Int,3}`, `failures::Dict`, `div::Float64`, `method::Symbol` | `report`, `determinacy_boundary`, `determinacy_label`, `DETERMINACY_CODES` |

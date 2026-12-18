@@ -13,7 +13,7 @@ Fourier ADF and Fourier KPSS unit root tests with flexible Fourier form.
 # =============================================================================
 
 """
-    test_fourier_adf(y; trend=:constant, fmax=3, lags=:aic, max_lags=nothing, trim=0.15) -> FourierADFResult
+    test_fourier_adf(y; trend=:constant, fmax=3, lags=:aic, max_lags=nothing, trim=0.0) -> FourierADFResult
 
 Fourier ADF unit root test with flexible Fourier form (Enders & Lee 2012).
 
@@ -28,7 +28,7 @@ captured by low-frequency Fourier components.
 - `fmax::Int=3`: Maximum Fourier frequency (1 to 5)
 - `lags::Union{Int,Symbol}=:aic`: Number of augmenting lags, or `:aic`/`:bic`/`:hqic` for automatic selection
 - `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for IC selection (default `floor(12*(T/100)^0.25)`)
-- `trim::Real=0.15`: Trimming fraction in `(0, 0.5)`
+- `trim::Real=0.0`: Symmetric sample-edge trimming fraction in `[0, 0.5)` (default `0.0`, full Enders & Lee 2012 sample)
 
 # References
 - Enders, W., & Lee, J. (2012). A unit root test using a Fourier series to
@@ -39,18 +39,22 @@ function test_fourier_adf(y::AbstractVector{T};
                           fmax::Int=3,
                           lags::Union{Int,Symbol}=:aic,
                           max_lags::Union{Int,Nothing}=nothing,
-                          trim::Real=0.15) where {T<:AbstractFloat}
+                          trim::Real=0.0) where {T<:AbstractFloat}
     trend in (:constant, :trend) || throw(ArgumentError("trend must be :constant or :trend; got :$trend"))
     regression = trend
     1 <= fmax <= 5 || throw(ArgumentError("fmax must be between 1 and 5"))
-    # `trim` is accepted for API symmetry with break-search tests but is unused:
-    # Fourier-ADF selects frequency by min SSR over the full sample (Enders-Lee).
-    (0 < trim < 0.5) || throw(ArgumentError("trim must lie in (0, 0.5), got $trim"))
+    (0 <= trim < 0.5) || throw(ArgumentError("trim must lie in [0, 0.5), got $trim"))
 
-    n = length(y)
-    n < 50 && throw(ArgumentError("Need at least 50 observations, got $n"))
+    n_raw = length(y)
+    n_raw < 50 && throw(ArgumentError("Need at least 50 observations, got $n_raw"))
     _validate_data(y, "y")
-    _validate_nonconstant_series(y, "fourier_adf_test")
+
+    k_trim = floor(Int, Float64(trim) * n_raw)
+    y_eff = k_trim > 0 ? y[(k_trim + 1):(n_raw - k_trim)] : y
+    n = length(y_eff)
+    n < 50 && throw(ArgumentError(
+        "Need at least 50 observations after trimming (trim=$trim leaves n=$n)"))
+    _validate_nonconstant_series(y_eff, "fourier_adf_test")
 
     if lags isa Symbol
         lags ∈ (:aic, :bic, :hqic) ||
@@ -65,27 +69,33 @@ function test_fourier_adf(y::AbstractVector{T};
 
     max_p = isnothing(max_lags) ? floor(Int, 12 * (n / 100)^0.25) : max_lags
     max_p = min(max_p, max(0, n - 15))
-    dy = diff(y)
+    dy = diff(y_eff)
 
-    # Select optimal Fourier frequency k in 1:fmax on common sample for scale invariance
+    # Select optimal Fourier frequency k in 1:fmax on a common sample:
+    # - When lags is an IC Symbol, minimize IC across (k, p_k) so different lag lengths
+    #   are penalized consistently (avoiding unpenalized SSR bias toward larger p_k).
+    # - When lags is a fixed Int, all k share identical regressor count so min SSR ≡ min IC.
     best_k = 1
-    best_cmp_ssr = T(Inf)
+    best_score = T(Inf)
     best_p = 0
 
     for k in 1:fmax
-        p_k = lags isa Int ? lags : _select_fourier_adf_lags(y, dy, n, max_p, lags, regression, k, T)
-        p_start = lags isa Int ? lags : max_p
-        ssr_cmp, _ = _fourier_adf_fit_on_sample(y, dy, n, p_k, p_start, regression, k, T)
-        if ssr_cmp < best_cmp_ssr
-            best_cmp_ssr = ssr_cmp
+        if lags isa Int
+            p_k = lags
+            score_k, _ = _fourier_adf_fit_on_sample(y_eff, dy, n, p_k, p_k, regression, k, T)
+        else
+            p_k, score_k = _select_fourier_adf_lags(y_eff, dy, n, max_p, lags, regression, k, T)
+        end
+        if score_k < best_score
+            best_score = score_k
             best_k = k
             best_p = p_k
         end
     end
 
     # Fit unrestricted (k = best_k) and restricted (k = 0) on the IDENTICAL sample and lag best_p
-    best_ssr, best_stat = _fourier_adf_fit_on_sample(y, dy, n, best_p, best_p, regression, best_k, T)
-    ssr_no_fourier, _ = _fourier_adf_fit_on_sample(y, dy, n, best_p, best_p, regression, 0, T)
+    best_ssr, best_stat = _fourier_adf_fit_on_sample(y_eff, dy, n, best_p, best_p, regression, best_k, T)
+    ssr_no_fourier, _ = _fourier_adf_fit_on_sample(y_eff, dy, n, best_p, best_p, regression, 0, T)
 
     # Effective sample size and number of regressors
     nobs = n - 1 - best_p
@@ -163,7 +173,7 @@ function _select_fourier_adf_lags(y::AbstractVector, dy::AbstractVector, n::Int,
         end
     end
 
-    best_p
+    (best_p, best_ic)
 end
 
 """Build design matrix for Fourier ADF regression with `p` lags on rows `(p_start+1):(n-1)`."""
@@ -234,6 +244,9 @@ function test_fourier_kpss(y::AbstractVector{T};
         (0 <= bandwidth < n) || throw(ArgumentError("bandwidth must satisfy 0 <= bandwidth < n; got $bandwidth"))
         bandwidth
     end
+    if fmax > 3
+        @warn "Becker, Enders & Lee (2006) Fourier KPSS critical values are tabulated only for fmax <= 3; clamping fmax=$fmax to 3"
+    end
     fmax_use = min(fmax, 3)  # KPSS tables only go to k=3
 
     # Baseline SSR without Fourier terms
@@ -300,12 +313,9 @@ function test_fourier_kpss(y::AbstractVector{T};
     cv = Dict{Int,T}(level => T(v) for (level, v) in cv_table[best_k_cv])
     f_cv = Dict{Int,T}(level => T(v) for (level, v) in FOURIER_KPSS_F_CV[regression][bracket])
 
-    # P-value (KPSS: reject when stat is LARGE)
-    pval = if kpss_stat >= cv[1]; T(0.001)
-    elseif kpss_stat >= cv[5]; T(0.01) + (cv[1] - kpss_stat) / (cv[1] - cv[5]) * T(0.04)
-    elseif kpss_stat >= cv[10]; T(0.05) + (cv[5] - kpss_stat) / (cv[5] - cv[10]) * T(0.05)
-    else; T(0.20)
-    end
+    # Continuous strictly-monotone probit p-value (KPSS: reject when stat is LARGE)
+    pval = _interp_cv_pvalue_right(kpss_stat, (Float64(cv[10]), Float64(cv[5]), Float64(cv[1])),
+                                   (0.10, 0.05, 0.01); nonnegative=true)
 
     f_pval = _interp_f_pvalue(f_stat, f_cv)
 
@@ -317,19 +327,13 @@ end
 # =============================================================================
 
 function _interp_fourier_adf_pvalue(stat::T, cv::Dict{Int,T}) where {T}
-    if stat <= cv[1]; return T(0.001)
-    elseif stat <= cv[5]; return T(0.01) + (stat - cv[1]) / (cv[5] - cv[1]) * T(0.04)
-    elseif stat <= cv[10]; return T(0.05) + (stat - cv[5]) / (cv[10] - cv[5]) * T(0.05)
-    else; return T(0.20)
-    end
+    _interp_cv_pvalue_left(stat, (Float64(cv[1]), Float64(cv[5]), Float64(cv[10])),
+                           (0.01, 0.05, 0.10); nonnegative=false)
 end
 
 function _interp_f_pvalue(stat::T, cv::Dict{Int,T}) where {T}
-    if stat >= cv[1]; return T(0.001)
-    elseif stat >= cv[5]; return T(0.01) + (cv[1] - stat) / (cv[1] - cv[5]) * T(0.04)
-    elseif stat >= cv[10]; return T(0.05) + (cv[5] - stat) / (cv[5] - cv[10]) * T(0.05)
-    else; return T(0.20)
-    end
+    _interp_cv_pvalue_right(stat, (Float64(cv[10]), Float64(cv[5]), Float64(cv[1])),
+                            (0.10, 0.05, 0.01); nonnegative=true)
 end
 
 # =============================================================================

@@ -54,29 +54,94 @@ function _bw_silverman(x::AbstractVector{T}) where {T<:AbstractFloat}
 end
 
 # --- Sheather–Jones plug-in (solve-the-equation) ----------------------------
-# Exact pairwise evaluation of the density-derivative functionals φ4, φ6 used by
-# the SJ-STE bandwidth (mirrors R `bw.SJ(method="ste")`; R bins onto 1000 cells,
-# here we sum pairs exactly — with these sample sizes the difference is < 1e-3).
+# Exact pairwise evaluation (exploiting i <-> j symmetry) for small samples (n <= 512),
+# and linear-binned O(n + nb^2) lag-weight evaluation (nb = 1000, matching R `bw.SJ`)
+# for larger samples so each bisection iteration runs in O(nb) instead of O(n^2).
 function _phi4(x::AbstractVector{T}, h::T) where {T<:AbstractFloat}
     n = length(x)
-    s = zero(T)
-    @inbounds for i in 1:n, j in 1:n
-        δ = (x[i] - x[j]) / h
-        δ2 = δ * δ
-        s += exp(-δ2 / 2) * (δ2 * δ2 - 6 * δ2 + 3)   # K^(4); diagonal ⇒ 3
+    s = T(3) * T(n)     # diagonal i == j terms: K^(4)(0) = 3
+    inv_h = one(T) / h
+    @inbounds for i in 1:(n - 1)
+        xi = x[i]
+        for j in (i + 1):n
+            δ = (xi - x[j]) * inv_h
+            δ2 = δ * δ
+            s += T(2) * exp(-δ2 / 2) * (δ2 * δ2 - 6 * δ2 + 3)
+        end
     end
-    return s / (n * (n - 1) * h^5 * sqrt(T(2π)))
+    return s / (T(n) * T(n - 1) * h^5 * sqrt(T(2π)))
 end
 
 function _phi6(x::AbstractVector{T}, h::T) where {T<:AbstractFloat}
     n = length(x)
-    s = zero(T)
-    @inbounds for i in 1:n, j in 1:n
-        δ = (x[i] - x[j]) / h
-        δ2 = δ * δ
-        s += exp(-δ2 / 2) * (δ2 * δ2 * δ2 - 15 * δ2 * δ2 + 45 * δ2 - 15)  # K^(6); diag ⇒ -15
+    s = T(-15) * T(n)   # diagonal i == j terms: K^(6)(0) = -15
+    inv_h = one(T) / h
+    @inbounds for i in 1:(n - 1)
+        xi = x[i]
+        for j in (i + 1):n
+            δ = (xi - x[j]) * inv_h
+            δ2 = δ * δ
+            s += T(2) * exp(-δ2 / 2) * (δ2 * δ2 * δ2 - 15 * δ2 * δ2 + 45 * δ2 - 15)
+        end
     end
-    return s / (n * (n - 1) * h^7 * sqrt(T(2π)))
+    return s / (T(n) * T(n - 1) * h^7 * sqrt(T(2π)))
+end
+
+function _sj_bin_lag_weights(x::AbstractVector{T}, nb::Int=1000) where {T<:AbstractFloat}
+    xmin, xmax = extrema(x)
+    span = xmax - xmin
+    d = span / T(nb - 1)
+    cnt = zeros(T, nb)
+    inv_d = one(T) / d
+    @inbounds for xi in x
+        pos = (xi - xmin) * inv_d
+        k = clamp(floor(Int, pos) + 1, 1, nb - 1)
+        frac = clamp(pos - T(k - 1), zero(T), one(T))
+        cnt[k] += one(T) - frac
+        cnt[k + 1] += frac
+    end
+    W_lag = zeros(T, nb)
+    s0 = zero(T)
+    @inbounds for p in 1:nb
+        s0 += cnt[p] * cnt[p]
+    end
+    W_lag[1] = s0
+    @inbounds for m in 1:(nb - 1)
+        acc = zero(T)
+        for p in 1:(nb - m)
+            acc += cnt[p] * cnt[p + m]
+        end
+        W_lag[m + 1] = T(2) * acc
+    end
+    return W_lag, d
+end
+
+function _phi4_binned(W_lag::Vector{T}, d::T, n::Int, h::T) where {T<:AbstractFloat}
+    s = T(3) * W_lag[1]
+    inv_h = one(T) / h
+    @inbounds for m in 1:(length(W_lag) - 1)
+        wm = W_lag[m + 1]
+        wm == zero(T) && continue
+        δ = (T(m) * d) * inv_h
+        δ > T(12) && break
+        δ2 = δ * δ
+        s += wm * exp(-δ2 / 2) * (δ2 * δ2 - 6 * δ2 + 3)
+    end
+    return s / (T(n) * T(n - 1) * h^5 * sqrt(T(2π)))
+end
+
+function _phi6_binned(W_lag::Vector{T}, d::T, n::Int, h::T) where {T<:AbstractFloat}
+    s = T(-15) * W_lag[1]
+    inv_h = one(T) / h
+    @inbounds for m in 1:(length(W_lag) - 1)
+        wm = W_lag[m + 1]
+        wm == zero(T) && continue
+        δ = (T(m) * d) * inv_h
+        δ > T(12) && break
+        δ2 = δ * δ
+        s += wm * exp(-δ2 / 2) * (δ2 * δ2 * δ2 - 15 * δ2 * δ2 + 45 * δ2 - 15)
+    end
+    return s / (T(n) * T(n - 1) * h^7 * sqrt(T(2π)))
 end
 
 """
@@ -97,15 +162,20 @@ function _bw_sj(x::AbstractVector{T}) where {T<:AbstractFloat}
         @warn "Sheather–Jones bandwidth: degenerate scale; falling back to Silverman rule"
         return _bw_silverman(x)
     end
+    use_binned = n > 512 && (maximum(x) > minimum(x))
+    W_lag, d_bin = use_binned ? _sj_bin_lag_weights(x, 1000) : (T[], zero(T))
+    eval_phi4(h_val::T) = use_binned ? _phi4_binned(W_lag, d_bin, n, h_val) : _phi4(x, h_val)
+    eval_phi6(h_val::T) = use_binned ? _phi6_binned(W_lag, d_bin, n, h_val) : _phi6(x, h_val)
+
     a = T(1.24) * scale * T(n)^(-T(1) / 7)
     b = T(1.23) * scale * T(n)^(-T(1) / 9)
     c1 = 1 / (2 * sqrt(T(π)) * n)
-    TD = -_phi6(x, b)
+    TD = -eval_phi6(b)
     if !isfinite(TD) || TD <= 0
         @warn "Sheather–Jones bandwidth: non-positive pilot functional; falling back to Silverman rule"
         return _bw_silverman(x)
     end
-    SDa = _phi4(x, a)
+    SDa = eval_phi4(a)
     if !isfinite(SDa) || SDa == 0
         @warn "Sheather–Jones bandwidth: degenerate pilot φ4; falling back to Silverman rule"
         return _bw_silverman(x)
@@ -114,7 +184,7 @@ function _bw_sj(x::AbstractVector{T}) where {T<:AbstractFloat}
     function fSD(h::T)
         a2 = alph2(h)
         (!isfinite(a2) || a2 <= zero(T)) && return T(NaN)
-        p4 = _phi4(x, a2)
+        p4 = eval_phi4(a2)
         (!isfinite(p4) || p4 <= zero(T)) && return T(NaN)
         return (c1 / p4)^(T(1) / 5) - h
     end

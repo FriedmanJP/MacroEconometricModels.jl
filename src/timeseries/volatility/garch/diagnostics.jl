@@ -78,7 +78,7 @@ function news_impact_curve(m::EGARCHModel{T}; range::Tuple{Real,Real}=(-3.0,3.0)
     E_abs_z = _vol_expected_abs_z(m.dist, isfinite(m.shape) ? m.shape : zero(T))
 
     sb = sum(m.beta)
-    log_h_bar = (sum(abs, m.beta) < one(T) && sb < one(T)) ? m.omega / (one(T) - sb) : log(h_bar)
+    log_h_bar = (_roots_inside_unit_circle(m.beta) && sb < one(T)) ? m.omega / (one(T) - sb) : log(h_bar)
 
     variance = map(shocks) do e
         z = e / sigma
@@ -275,6 +275,7 @@ statistic is `(n−1)·R² ~ χ²(3)` under H₀ (no remaining asymmetry). Indiv
 - Engle & Ng (1993). *Journal of Finance* 48(5), 1749–1778.
 """
 function test_sign_bias(z::AbstractVector{T}) where {T<:AbstractFloat}
+    _validate_data(z, "z")
     n = length(z)
     n < 10 && throw(ArgumentError("Need at least 10 observations for sign-bias test"))
     zsq = z .^ 2
@@ -290,18 +291,27 @@ function test_sign_bias(z::AbstractVector{T}) where {T<:AbstractFloat}
     resid = y .- X * b
     ss_res = sum(abs2, resid)
     ss_tot = sum(abs2, y .- mean(y))
-    r2 = one(T) - ss_res / ss_tot
+    r2 = ss_tot <= floatmin(T) ? zero(T) : clamp(one(T) - ss_res / ss_tot, zero(T), one(T))
 
-    joint = T(neff) * r2
+    joint = max(T(neff) * r2, zero(T))
     pj = one(T) - cdf(Chisq(3), joint)
 
     kX = size(X, 2)
-    sigma2 = ss_res / (neff - kX)
+    sigma2 = max(ss_res / (neff - kX), zero(T))
     V = sigma2 * XtX_inv
     se = sqrt.(max.(diag(V), zero(T)))
-    tstat = b ./ se
     tdist = TDist(neff - kX)
-    pind = [2 * (one(T) - cdf(tdist, abs(tstat[i]))) for i in 1:kX]
+    tstat = Vector{T}(undef, kX)
+    pind = Vector{T}(undef, kX)
+    for i in 1:kX
+        if se[i] > floatmin(T)
+            tstat[i] = b[i] / se[i]
+            pind[i] = T(2 * (one(T) - cdf(tdist, abs(tstat[i]))))
+        else
+            tstat[i] = zero(T)
+            pind[i] = one(T)
+        end
+    end
 
     SignBiasTestResult{T}(b[2], tstat[2], pind[2],
                           tstat[3], pind[3],
@@ -321,15 +331,25 @@ test_sign_bias(z::AbstractVector) = test_sign_bias(Float64.(z))
 const _NYBLOM_JOINT_CV5 = (0.470, 0.749, 1.01, 1.24, 1.47, 1.68, 1.90, 2.11, 2.32,
                            2.54, 2.75, 2.96, 3.15, 3.34, 3.54, 3.75, 3.95, 4.14,
                            4.33, 4.52)
-_nyblom_joint_cv5(k::Int) = _NYBLOM_JOINT_CV5[clamp(k, 1, length(_NYBLOM_JOINT_CV5))]
+function _nyblom_joint_cv5(k::Int)
+    if k > length(_NYBLOM_JOINT_CV5)
+        @warn "test_nyblom: joint parameter count k=$k exceeds Hansen (1992) Table 1 maximum ($(length(_NYBLOM_JOINT_CV5))); clamping critical value to k=$(length(_NYBLOM_JOINT_CV5))."
+    end
+    return _NYBLOM_JOINT_CV5[clamp(k, 1, length(_NYBLOM_JOINT_CV5))]
+end
 
 # Per-observation score matrix (n×k) at the MLE, in each model's free transform space.
-function _volatility_nyblom_scores(m::ARCHModel)
-    free = vcat(m.mu, log(m.omega), log.(m.alpha))
+# Clamp zero/boundary lags at sqrt(floatmin(T)) before log/logit so ForwardDiff scores stay
+# normal (non-subnormal) and scale cleanly under column normalization in `test_nyblom`.
+function _volatility_nyblom_scores(m::ARCHModel{T}) where {T}
+    lo = sqrt(floatmin(T))
+    free = vcat(m.mu, log(max(m.omega, lo)), log.(max.(m.alpha, lo)))
     ForwardDiff.jacobian(θ -> _arch_loglik_contribs(θ, m.y, m.q), free)
 end
-function _volatility_nyblom_scores(m::GARCHModel)
-    free = vcat(m.mu, log(m.omega), log.(m.alpha), log.(m.beta))
+function _volatility_nyblom_scores(m::GARCHModel{T}) where {T}
+    lo = sqrt(floatmin(T))
+    free = vcat(m.mu, log(max(m.omega, lo)),
+                log.(max.(m.alpha, lo)), log.(max.(m.beta, lo)))
     m.dist === :normal || (free = vcat(free, _vol_shape_inverse(m.shape, m.dist)))
     ForwardDiff.jacobian(θ -> _garch_loglik_contribs(θ, m.y, m.p, m.q; dist=m.dist), free)
 end
@@ -338,8 +358,10 @@ function _volatility_nyblom_scores(m::EGARCHModel)
     m.dist === :normal || (free = vcat(free, _vol_shape_inverse(m.shape, m.dist)))
     ForwardDiff.jacobian(θ -> _egarch_loglik_contribs(θ, m.y, m.p, m.q; dist=m.dist), free)
 end
-function _volatility_nyblom_scores(m::GJRGARCHModel)
-    free = vcat(m.mu, log(m.omega), log.(m.alpha), m.gamma, log.(m.beta))
+function _volatility_nyblom_scores(m::GJRGARCHModel{T}) where {T}
+    lo = sqrt(floatmin(T))
+    free = vcat(m.mu, log(max(m.omega, lo)),
+                log.(max.(m.alpha, lo)), m.gamma, log.(max.(m.beta, lo)))
     m.dist === :normal || (free = vcat(free, _vol_shape_inverse(m.shape, m.dist)))
     ForwardDiff.jacobian(θ -> _gjr_loglik_contribs(θ, m.y, m.p, m.q; dist=m.dist), free)
 end
@@ -358,19 +380,27 @@ function _volatility_nyblom_scores(m::APARCHModel)
     free = _aparch_reconstruct_free(m, lay)
     ForwardDiff.jacobian(θ -> _aparch_loglik_contribs(θ, m.y, lay), free)
 end
-function _volatility_nyblom_scores(m::FIGARCHModel)
-    free = vcat(m.mu, log(m.omega), _logit.(m.phi), _logit.(m.beta), _logit(m.d))
+function _volatility_nyblom_scores(m::FIGARCHModel{T}) where {T}
+    lo, hi = sqrt(floatmin(T)), one(T) - eps(T)
+    free = vcat(m.mu, log(max(m.omega, lo)),
+                _logit.(clamp.(m.phi, lo, hi)), _logit.(clamp.(m.beta, lo, hi)),
+                _logit(clamp(m.d, lo, hi)))
     _fd_jacobian(θ -> _figarch_loglik_contribs(θ, m.y, m.p, m.q, m.truncation), free)
 end
-function _volatility_nyblom_scores(m::FIEGARCHModel)
-    free = vcat(m.mu, m.omega, m.theta, m.gamma, _logit.(m.phi), _logit.(m.beta), _logit(2 * m.d))
+function _volatility_nyblom_scores(m::FIEGARCHModel{T}) where {T}
+    lo, hi = sqrt(floatmin(T)), one(T) - eps(T)
+    free = vcat(m.mu, m.omega, m.theta, m.gamma,
+                _logit.(clamp.(m.phi, lo, hi)), _logit.(clamp.(m.beta, lo, hi)),
+                _logit(clamp(T(2) * m.d, lo, hi)))
     _fd_jacobian(θ -> _fiegarch_loglik_contribs(θ, m.y, m.p, m.q, m.truncation), free)
 end
-function _volatility_nyblom_scores(m::GARCHMIDASModel)
+function _volatility_nyblom_scores(m::GARCHMIDASModel{T}) where {T}
     Z, ret_idx, _ = _garch_midas_design(Vector{Float64}(m.y), Vector{Float64}(m.x_lf),
                                          m.K, m.m, m.rv, m.span)
     r_ret = Vector{Float64}(m.y[ret_idx])
-    free = [m.mu, log(m.alpha), log(m.beta), m.m_const, m.theta, log(m.w - one(eltype(m.y)))]
+    lo = sqrt(floatmin(T))
+    free = [m.mu, log(max(m.alpha, lo)), log(max(m.beta, lo)),
+            m.m_const, m.theta, log(max(m.w - one(T), lo))]
     ForwardDiff.jacobian(θ -> _garch_midas_loglik_contribs(θ, r_ret, Z, m.K), free)
 end
 
@@ -402,22 +432,40 @@ function test_nyblom(m::AbstractVolatilityModel)
     S = Matrix{T}(S)
     n, k = size(S)
     Sc = S .- (sum(S, dims=1) ./ n)         # center the scores
-    V = Sc' * Sc                             # k×k outer-product information
-    cum = cumsum(Sc, dims=1)                 # n×k cumulative scores
+    # Column-normalize scores by Euclidean norm (using scaled `norm`, immune to underflow
+    # when boundary parameters like α = 0 rescale log-space scores by sqrt(floatmin)).
+    # Both Lᵢ and L_C are strictly invariant to positive column rescaling D:
+    #   S̃_t' (S̃'S̃)⁻¹ S̃_t = (D⁻¹S̃_t)' (U'U)⁻¹ (D⁻¹S̃_t).
+    col_norms = T[norm(@view Sc[:, i]) for i in 1:k]
+    U = zeros(T, n, k)
+    active = Int[]
+    for i in 1:k
+        ni = col_norms[i]
+        if isfinite(ni) && ni > zero(T)
+            @views U[:, i] .= Sc[:, i] ./ ni
+            push!(active, i)
+        end
+    end
+    cumU = cumsum(U, dims=1)                 # n×k normalized cumulative scores
 
     Li = Vector{T}(undef, k)
     for i in 1:k
-        vii = V[i, i]
-        Li[i] = vii > zero(T) ? sum(abs2, @view cum[:, i]) / (T(n) * vii) : T(NaN)
+        Li[i] = (isfinite(col_norms[i]) && col_norms[i] > zero(T)) ?
+                sum(abs2, @view cumU[:, i]) / T(n) : zero(T)
     end
 
-    Vinv = _hessian_cov_inv(V)
     Lc = zero(T)
-    @inbounds for t in 1:n
-        ct = @view cum[t, :]
-        Lc += dot(ct, Vinv * ct)
+    if !isempty(active)
+        U_act = @view U[:, active]
+        R = Matrix{T}(U_act' * U_act)
+        Rinv = _hessian_cov_inv(R)
+        cum_act = @view cumU[:, active]
+        @inbounds for t in 1:n
+            ct = @view cum_act[t, :]
+            Lc += dot(ct, Rinv * ct)
+        end
+        Lc /= T(n)
     end
-    Lc /= T(n)
 
     param_names = _volatility_param_names(m)
     NyblomTestResult{T}(Li, Lc, k, T(0.470), T(_nyblom_joint_cv5(k)), param_names)

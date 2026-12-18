@@ -801,17 +801,19 @@ function _wrap_ha_spec(hh::HouseholdSystem{T};
                        n_expect::Int=0,
                        forward_indices::Vector{Int}=Int[],
                        agent_name::Symbol=:household) where {T<:AbstractFloat}
-    if equations === nothing || residual_fns === nothing
+    if equations === nothing
         (endog == [:Y, :K, :r, :w, :Z] && exog == [:eps_Z]) || throw(ArgumentError(
             "HA model: aggregate endogenous variables were declared but no " *
             "aggregate equations were written. Either write the equations, " *
             "or use the default naming Y, K, r, w, Z (in that order) to get " *
             "the built-in Cobb–Douglas block."))
-        equations, residual_fns = _default_cd_agg_equations(T)
+        equations = _default_cd_agg_equations(T)
+    elseif residual_fns !== nothing
+        equations = _coerce_named_equations(equations, residual_fns)
     end
     _CompiledSpec{T}(
         endog, exog, params, param_values,
-        equations, residual_fns,
+        equations,
         n_expect, forward_indices, T[], nothing;
         agents=NamedTuple{(agent_name,)}((hh,)),
     )
@@ -836,8 +838,7 @@ function _default_cd_agg_equations(::Type{T}) where {T<:AbstractFloat}
         :(Z[t] - rho_z * Z[t-1] - sigma_z * eps_Z[t]),
     ]
     names = (:Y, :r, :w, :K, :Z)
-    eqs = _NamedEquation[_NamedEquation(names[i], names[i], exprs[i], fns[i]) for i in 1:5]
-    return eqs, fns
+    return _NamedEquation[_NamedEquation(names[i], names[i], exprs[i], fns[i]) for i in 1:5]
 end
 
 # =============================================================================

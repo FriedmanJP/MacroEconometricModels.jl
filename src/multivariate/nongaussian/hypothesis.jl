@@ -1322,7 +1322,8 @@ function _lmshyp_eval_stat(hyp::_SVARHypothesisSpec, theta_u::Vector{T}, ll_u::T
         I_obs = -sh.hessian
         lmin_H = try
             eigmin(Symmetric(I_obs))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             T(-1)
         end
         I_inv, V_G = if vcov_mode === :opg
@@ -1680,7 +1681,8 @@ function diagnose_nongaussian_svar(res::LMSSVARResult{T}; lags::Int=4) where {T<
         bds_res = _suppress_warnings() do
             try
                 test_bds(s_bds; m=[2], eps_frac=T(0.7))
-            catch
+            catch _err
+                (_is_numerical_fallback_error(_err) || _err isa ArgumentError || _err isa DataValidationError) || rethrow(_err)
                 nothing
             end
         end

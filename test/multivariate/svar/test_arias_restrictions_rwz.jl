@@ -364,7 +364,7 @@ end
             zero_restriction(3, 2),
         ])
         Phi = MacroEconometricModels.ma_coefficients(model0, 2)
-        L = safe_cholesky(model0.Sigma)
+        L = MacroEconometricModels.safe_cholesky(model0.Sigma)
         C1 = MacroEconometricModels._C1_from_B(model0.B, n, p)
         Z1 = MacroEconometricModels._compute_ZF(r_lr, Phi, L, 1; B=model0.B, C1=C1)
         @test size(Z1, 1) == 2

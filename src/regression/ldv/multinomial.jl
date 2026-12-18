@@ -212,49 +212,99 @@ end
 # Newton-Raphson Estimation
 # =============================================================================
 
-"""
-    _nr_mlogit(y, X, J; maxiter=200, tol=1e-8)
+"""Lightweight log-likelihood evaluator for multinomial logit backtracking line search."""
+function _mlogit_loglik_only(y::Vector{Int}, X::Matrix{T}, beta::Matrix{T},
+                             J::Int) where {T<:AbstractFloat}
+    n = length(y)
+    ll = zero(T)
+    @inbounds for i in 1:n
+        probs = _mlogit_probs(@view(X[i, :]), beta, J)
+        ll += log(probs[y[i]])
+    end
+    return ll
+end
 
-Newton-Raphson optimization for multinomial logit.
-Returns (beta, loglik, converged, iterations).
+"""
+    _nr_mlogit(y, X, J; max_iter=200, tol=default_abstol(T))
+
+Safeguarded damped backtracking Newton-Raphson optimization for multinomial logit.
+Uses Levenberg-Marquardt positive-definiteness damping on `-H` and monotone
+step-halving backtracking line search, synchronizing `loglik` with final `beta`.
+Returns `(beta, loglik, converged, iterations)`.
 """
 function _nr_mlogit(y::Vector{Int}, X::Matrix{T}, J::Int;
                     max_iter::Int=200, tol::Real=default_abstol(T)) where {T<:AbstractFloat}
     n, K = size(X)
     Jm1 = J - 1
     P = K * Jm1
+    tolT = T(tol)
 
     # Initialize beta at zero
     beta = zeros(T, K, Jm1)
-
-    loglik_old = T(-Inf)
+    loglik_cur = _mlogit_loglik_only(y, X, beta, J)
     converged = false
     iter = 0
 
     for it in 1:max_iter
         iter = it
-        loglik_val, score, H = _mlogit_loglik_score_hessian(y, X, beta, J)
+        ll_val, score, H = _mlogit_loglik_score_hessian(y, X, beta, J)
+        loglik_cur = ll_val
 
-        # Check convergence
-        if abs(loglik_val - loglik_old) < tol * (abs(loglik_old) + one(T))
-            converged = true
-            loglik_old = loglik_val
+        # Negative Hessian A = -H (PSD for MNL); apply LM damping if near-singular
+        A = -T(0.5) .* (H .+ H')
+        ev = eigvals(Symmetric(A))
+        ev_min = minimum(ev)
+        ev_max = max(maximum(ev), one(T))
+        if ev_min <= T(1e-8) * ev_max
+            damp = max(T(1e-6), -ev_min + T(1e-6) * ev_max)
+            @inbounds for d in 1:P
+                A[d, d] += damp
+            end
+        end
+        delta = Matrix{T}(robust_inv(Hermitian(A))) * score
+        if dot(score, delta) <= zero(T)
+            delta = copy(score)
+        end
+        dnorm = norm(delta)
+        if dnorm > T(50)
+            delta .*= T(50) / dnorm
+        end
+        delta_mat = reshape(delta, K, Jm1)
+
+        # Backtracking step-halving line search for monotone log-likelihood ascent
+        s = one(T)
+        accepted = false
+        beta_try = similar(beta)
+        ll_try = T(-Inf)
+        for _ in 1:30
+            @. beta_try = beta + s * delta_mat
+            ll_try = _mlogit_loglik_only(y, X, beta_try, J)
+            if isfinite(ll_try) && ll_try >= ll_val - T(1e-12) * (abs(ll_val) + one(T))
+                accepted = true
+                break
+            end
+            s *= T(0.5)
+        end
+
+        if accepted
+            delta_ll = abs(ll_try - ll_val)
+            delta_th = s * norm(delta)
+            beta .= beta_try
+            loglik_cur = ll_try
+            if delta_ll < tolT * (abs(ll_val) + one(T)) &&
+               (delta_th < sqrt(tolT) || maximum(abs, score) < sqrt(tolT) * max(one(T), T(n)))
+                converged = true
+                break
+            end
+        else
+            if maximum(abs, score) <= T(1e-4) * max(one(T), T(n))
+                converged = true
+            end
             break
         end
-        loglik_old = loglik_val
-
-        # Newton step: theta_new = theta_old - H^{-1} * score
-        # H is negative semi-definite, so -H is PSD
-        H_inv = Matrix{T}(robust_inv(Hermitian(-H)))
-        delta = H_inv * score
-
-        # Update: beta_vec += delta (since H is negative, -H^{-1} * score = H_inv * score)
-        beta_vec = vec(beta)
-        beta_vec .+= delta
-        beta .= reshape(beta_vec, K, Jm1)
     end
 
-    (beta, loglik_old, converged, iter)
+    (beta, loglik_cur, converged, iter)
 end
 
 # =============================================================================
@@ -290,7 +340,7 @@ with beta_1 = 0 (base category).
 - `X::AbstractMatrix{T}` -- regressor matrix (n x K)
 
 # Keyword Arguments
-- `cov_type::Symbol=:ols` -- covariance estimator: `:ols` (MLE), `:hc0`, `:hc1` (sandwich), `:cluster`
+- `cov_type::Symbol=:ols` -- covariance estimator: `:ols` or `:mle` (MLE), `:hc0`, `:hc1` (sandwich), `:cluster`
 - `varnames::Union{Nothing,Vector{String}}=nothing` -- coefficient names (auto-generated if nothing)
 - `clusters::Union{Nothing,AbstractVector}=nothing` -- cluster assignments (for `:cluster`)
 - `max_iter::Int=200` -- maximum Newton-Raphson iterations
@@ -332,8 +382,8 @@ function estimate_mlogit(y::AbstractVector, X::AbstractMatrix{T};
     K = size(X, 2)
     size(X, 1) == n || throw(ArgumentError("X must have $n rows (got $(size(X, 1)))"))
 
-    cov_type in (:ols, :hc0, :hc1, :cluster) ||
-        throw(ArgumentError("cov_type must be :ols, :hc0, :hc1, or :cluster; got :$cov_type"))
+    cov_type in (:ols, :mle, :hc0, :hc1, :cluster) ||
+        throw(ArgumentError("cov_type must be :ols, :mle, :hc0, :hc1, or :cluster; got :$cov_type"))
 
     if cov_type == :cluster
         clusters === nothing && throw(ArgumentError("clusters required for :cluster cov_type"))
@@ -375,7 +425,7 @@ function estimate_mlogit(y::AbstractVector, X::AbstractMatrix{T};
     # ---- Covariance matrix ----
     _, _, H = _mlogit_loglik_score_hessian(yint, Xm, beta, J)
 
-    if cov_type == :ols
+    if cov_type === :ols || cov_type === :mle
         # Classical MLE: V = (-H)^{-1}
         vcov_mat = Matrix{T}(robust_inv(Hermitian(-H)))
     else
@@ -384,22 +434,13 @@ function estimate_mlogit(y::AbstractVector, X::AbstractMatrix{T};
 
         S_mat = _mlogit_score_matrix(yint, Xm, beta, J)
 
-        if cov_type == :cluster
-            unique_clusters = unique(clusters)
-            G = length(unique_clusters)
-            B = zeros(T, P, P)
-            for g in unique_clusters
-                idx = findall(==(g), clusters)
-                sg = vec(sum(S_mat[idx, :], dims=1))
-                B .+= sg * sg'
-            end
-            correction = T(G) / T(G - 1) * T(n - 1) / T(n - P)
-            B .*= correction
+        if cov_type === :cluster
+            B, _ = _score_cluster_meat(S_mat, clusters; df_corr=true)
             vcov_mat = H_inv * B * H_inv
         else
             # HC variants
             B = S_mat' * S_mat
-            if cov_type == :hc1
+            if cov_type === :hc1
                 B .*= T(n) / T(n - P)
             end
             vcov_mat = H_inv * B * H_inv
@@ -529,7 +570,8 @@ function Base.show(io::IO, m::MultinomialLogitModel{T};
         else
             try
                 max(T(dot(b_s, robust_inv(Symmetric(Matrix{T}(V_s)); silent=true) * b_s)), zero(T))
-            catch
+            catch _err
+                _is_numerical_fallback_error(_err) || rethrow(_err)
                 T(NaN)
             end
         end
@@ -616,15 +658,17 @@ function marginal_effects(m::MultinomialLogitModel{T};
     isempty(keep) && (keep = collect(1:K))
     Kk = length(keep)
 
-    ame = _mlogit_ame(m.beta, m.X, keep, J)
-    se = _mlogit_ame_se(m, keep, ame)
+    ame = _mlogit_ame(m.beta, m.X, keep, J, kinds)
+    se = _mlogit_ame_se(m, keep, ame, kinds)
 
     MultinomialMarginalEffects{T}(ame, se, m.varnames[keep], string.(m.categories), T(lv))
 end
 
-"""Average marginal effects for non-intercept columns `keep` of an mlogit."""
-function _mlogit_ame(beta::Matrix{T}, X::Matrix{T}, keep::Vector{Int}, J::Int) where {T}
-    n = size(X, 1)
+"""Average marginal effects for non-intercept columns `keep` of an mlogit.
+Binary `{0,1}` regressors use discrete probability differences `P(y=j|x_k=1) - P(y=j|x_k=0)`."""
+function _mlogit_ame(beta::Matrix{T}, X::Matrix{T}, keep::Vector{Int}, J::Int,
+                     kinds::Union{Nothing,Vector{Symbol}}=nothing) where {T}
+    n, K = size(X)
     Kk = length(keep)
     Jm1 = J - 1
     beta_full = zeros(T, Kk, J)
@@ -632,16 +676,29 @@ function _mlogit_ame(beta::Matrix{T}, X::Matrix{T}, keep::Vector{Int}, J::Int) w
         beta_full[:, j+1] = beta[keep, j]
     end
     ame = zeros(T, Kk, J)
+    x_buf = Vector{T}(undef, K)
     @inbounds for i in 1:n
         xi = @view X[i, :]
         probs = _mlogit_probs(xi, beta, J)
         for kk in 1:Kk
-            beta_bar_k = zero(T)
-            for jj in 1:J
-                beta_bar_k += probs[jj] * beta_full[kk, jj]
-            end
-            for j in 1:J
-                ame[kk, j] += probs[j] * (beta_full[kk, j] - beta_bar_k)
+            k_orig = keep[kk]
+            if kinds !== nothing && kinds[k_orig] === :binary
+                copyto!(x_buf, xi)
+                x_buf[k_orig] = one(T)
+                p1 = _mlogit_probs(x_buf, beta, J)
+                x_buf[k_orig] = zero(T)
+                p0 = _mlogit_probs(x_buf, beta, J)
+                for j in 1:J
+                    ame[kk, j] += p1[j] - p0[j]
+                end
+            else
+                beta_bar_k = zero(T)
+                for jj in 1:J
+                    beta_bar_k += probs[jj] * beta_full[kk, jj]
+                end
+                for j in 1:J
+                    ame[kk, j] += probs[j] * (beta_full[kk, j] - beta_bar_k)
+                end
             end
         end
     end
@@ -651,7 +708,8 @@ end
 
 """Delta-method SEs for mlogit AME via finite-difference Jacobian of AME(θ)."""
 function _mlogit_ame_se(m::MultinomialLogitModel{T}, keep::Vector{Int},
-                        ame::Matrix{T}) where {T}
+                        ame::Matrix{T},
+                        kinds::Union{Nothing,Vector{Symbol}}=nothing) where {T}
     K = size(m.X, 2)
     J = size(ame, 2)
     Jm1 = J - 1
@@ -672,7 +730,7 @@ function _mlogit_ame_se(m::MultinomialLogitModel{T}, keep::Vector{Int},
         β = copy(beta0)
         step = max(abs(β[k, ℓ]), one(T)) * h
         β[k, ℓ] += step
-        ame_p = vec(_mlogit_ame(β, m.X, keep, J))
+        ame_p = vec(_mlogit_ame(β, m.X, keep, J, kinds))
         G[:, p] .= (ame_p .- ame0) ./ step
     end
     V_ame = G * m.vcov_mat * G'
@@ -889,10 +947,10 @@ function test_hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int,
     beta_r_vec = vec(beta_r_mat)
     d = beta_r_vec .- beta_f_vec
 
-    # Classical Hausman V_r - V_f when cov_type == :ols and strictly PD; otherwise exact PSD SUEST
+    # Classical Hausman V_r - V_f when cov_type is :ols/:mle and strictly PD; otherwise exact PSD SUEST
     use_classical = false
     V_use = zeros(T, n_params, n_params)
-    if m.cov_type === :ols
+    if m.cov_type === :ols || m.cov_type === :mle
         V_f = A_map * m.vcov_mat * A_map'
         V_diff = T(0.5) .* ((V_r .- V_f) .+ (V_r .- V_f)')
         ev = eigvals(Symmetric(V_diff))
@@ -917,16 +975,7 @@ function test_hausman_iia(m::MultinomialLogitModel{T}; omit_category::Int,
 
         Delta = Psi_r .- Psi_f
         if m.cov_type === :cluster
-            uc = unique(clusters)
-            G = length(uc)
-            G >= 2 || throw(ArgumentError("Need at least 2 clusters for cluster-robust IIA test"))
-            V_suest = zeros(T, n_params, n_params)
-            for g in uc
-                idx_g = findall(==(g), clusters)
-                sg = vec(sum(@view(Delta[idx_g, :]); dims=1))
-                V_suest .+= sg * sg'
-            end
-            V_suest .*= T(G) / T(G - 1) * T(n - 1) / T(max(n - n_params, 1))
+            V_suest, _ = _score_cluster_meat(Delta, clusters; df_corr=true)
         else
             V_suest = Matrix{T}(Delta' * Delta)
             m.cov_type === :hc1 && (V_suest .*= T(n) / T(max(n - n_params, 1)))

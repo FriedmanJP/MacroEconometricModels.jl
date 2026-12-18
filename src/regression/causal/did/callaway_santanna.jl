@@ -234,15 +234,7 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
     base_period in (:varying, :universal) ||
         throw(ArgumentError("base_period must be :varying or :universal, got :$base_period"))
 
-    timing = _extract_treatment_timing(pd, treat_col)
-
-    # Override timing with cohort_id if present
-    if pd.cohort_id !== nothing
-        for g in 1:pd.n_groups
-            mask = pd.group_id .== g
-            timing[g] = pd.cohort_id[findfirst(mask)]
-        end
-    end
+    timing = _extract_did_timing(pd, treat_col)
 
     all_times = sort(unique(pd.time_id))
     n_times = length(all_times)
@@ -409,13 +401,22 @@ function _estimate_callaway_santanna(pd::PanelData{T}, outcome_col::Int, treat_c
 
         if !isempty(att_vals)
             has_est[ei] = true
-            w_norm = weights_e ./ sum(weights_e)
+            w_total = sum(weights_e)
+            w_norm = weights_e ./ w_total
             att_agg[ei] = sum(w_norm .* att_vals)
             @inbounds for (m, cell) in enumerate(cells_e)
                 us, vs = cell_infl[cell]
                 a = w_norm[m]
                 for (u, v) in zip(us, vs)
                     Phi[u, ei] += a * v
+                end
+                # Cohort-share weight-estimation influence term (Callaway & Sant'Anna 2021, Eq. 3.10):
+                # ψ^w_{i,e} = (ATT(g, g+e) - θ_es(e)) / N_e for treated units i ∈ T_{g,e}
+                # (us[1:n_gt] are the cell's treated units since infl_units = vcat(t_units, c_units)).
+                n_g_cell = cell_ng[cell]
+                w_infl_g = (att_vals[m] - att_agg[ei]) / w_total
+                for j in 1:n_g_cell
+                    Phi[us[j], ei] += w_infl_g
                 end
             end
         end

@@ -86,8 +86,9 @@ function _pf_build_initial_x(spec::_CompiledSpec{FT}, T_periods::Int, shocks::Ma
     if warm_start === :linear
         try
             spec_lin = _copy_compiled_spec(spec; steady_state=y_term)
-            ld, f_lead = _linearize_with_lead(spec_lin)
-            qz = _solve_qz_quadratic(ld.Gamma0, -ld.Gamma1, f_lead, -ld.Psi)
+            ld, _ = _linearize_with_lead(spec_lin)
+            f_cur, f_lag, f_lead, f_eps = _extract_raw_jacobians(ld)
+            qz = _solve_qz_quadratic(f_cur, f_lag, f_lead, f_eps; warn_cluster=false)
             if qz.eu[1] == 1 && all(isfinite, qz.G) && all(isfinite, qz.impact) &&
                qz.residual < FT(1e-6)
                 x = Vector{FT}(undef, N)
@@ -247,6 +248,10 @@ function perfect_foresight(spec::_CompiledSpec{FT};
         "perfect_foresight: warm_start must be :auto, :linear, or :flat, got :$warm_start"))
     homotopy in (false, true, :auto) || throw(ArgumentError(
         "perfect_foresight: homotopy must be false, true, or :auto, got $homotopy"))
+    max_iter >= 1 || throw(ArgumentError(
+        "perfect_foresight: max_iter must be >= 1, got $max_iter."))
+    (isfinite(abstol) && abstol > 0) || throw(ArgumentError(
+        "perfect_foresight: abstol must be finite and > 0, got $abstol."))
     T_periods = n_periods
 
     n = spec.n_endog
@@ -383,14 +388,68 @@ function perfect_foresight(spec::_CompiledSpec{FT};
             homotopy === :auto && pf_pn.converged && _pf_terminal_warn(pf_pn.deviations, tol)
             return pf_pn
         elseif chosen == :nlopt
-            return _nlopt_perfect_foresight(spec, T_periods, shocks, constraints;
-                        algorithm=algorithm, initial_state=y_init, terminal_state=y_term,
-                        initial_path=init_path_mat)
+            if homotopy === true
+                _, x_h, ok_h, it_h = _pf_homotopy_continue(
+                    T_periods, n, shocks, y_init, y_term) do sh_λ, yi_λ, x_prev
+                        _nlopt_perfect_foresight_core(spec, T_periods, sh_λ, constraints,
+                            yi_λ, y_term, x_prev; algorithm=algorithm, max_iter=max_iter,
+                            tol=tol, abstol=abstol, emit_warn=false, warn_terminal=false)
+                    end
+                if !ok_h
+                    @warn "Perfect foresight NLopt homotopy did not reach λ = 1 after $it_h evaluations."
+                end
+                return _pf_unpack_result(x_h, spec, T_periods, y_term, ok_h, it_h, tol)
+            end
+            pf_nl, _ = _nlopt_perfect_foresight_core(spec, T_periods, shocks, constraints,
+                y_init, y_term, x0; algorithm=algorithm, max_iter=max_iter,
+                tol=tol, abstol=abstol,
+                emit_warn=(homotopy === false), warn_terminal=(homotopy === false))
+            if !pf_nl.converged && homotopy === :auto
+                _, x_h, ok_h, it_h = _pf_homotopy_continue(
+                    T_periods, n, shocks, y_init, y_term) do sh_λ, yi_λ, x_prev
+                        _nlopt_perfect_foresight_core(spec, T_periods, sh_λ, constraints,
+                            yi_λ, y_term, x_prev; algorithm=algorithm, max_iter=max_iter,
+                            tol=tol, abstol=abstol, emit_warn=false, warn_terminal=false)
+                    end
+                if !ok_h
+                    @warn "Perfect foresight NLopt (with :auto homotopy fallback) did not converge after $(pf_nl.iterations + it_h) evaluations."
+                end
+                return _pf_unpack_result(x_h, spec, T_periods, y_term, ok_h, pf_nl.iterations + it_h, tol)
+            end
+            homotopy === :auto && pf_nl.converged && _pf_terminal_warn(pf_nl.deviations, tol)
+            return pf_nl
         elseif chosen == :madnlp
             ls = linear_solver === nothing ? MadNLPCore.UmfpackSolver : linear_solver
-            return _madnlp_perfect_foresight(spec, T_periods, shocks, constraints;
-                        linear_solver=ls, initial_state=y_init, terminal_state=y_term,
-                        initial_path=init_path_mat)
+            if homotopy === true
+                _, x_h, ok_h, it_h = _pf_homotopy_continue(
+                    T_periods, n, shocks, y_init, y_term) do sh_λ, yi_λ, x_prev
+                        _madnlp_perfect_foresight_core(spec, T_periods, sh_λ, constraints,
+                            yi_λ, y_term, x_prev; linear_solver=ls, max_iter=max_iter,
+                            tol=tol, abstol=abstol, emit_warn=false, warn_terminal=false)
+                    end
+                if !ok_h
+                    @warn "Constrained perfect foresight (MadNLP) homotopy did not reach λ = 1 after $it_h iterations."
+                end
+                return _pf_unpack_result(x_h, spec, T_periods, y_term, ok_h, it_h, tol;
+                                         warn_terminal=false)
+            end
+            pf_m, _ = _madnlp_perfect_foresight_core(spec, T_periods, shocks, constraints,
+                y_init, y_term, x0; linear_solver=ls, max_iter=max_iter,
+                tol=tol, abstol=abstol, emit_warn=(homotopy === false), warn_terminal=false)
+            if !pf_m.converged && homotopy === :auto
+                _, x_h, ok_h, it_h = _pf_homotopy_continue(
+                    T_periods, n, shocks, y_init, y_term) do sh_λ, yi_λ, x_prev
+                        _madnlp_perfect_foresight_core(spec, T_periods, sh_λ, constraints,
+                            yi_λ, y_term, x_prev; linear_solver=ls, max_iter=max_iter,
+                            tol=tol, abstol=abstol, emit_warn=false, warn_terminal=false)
+                    end
+                if !ok_h
+                    @warn "Constrained perfect foresight (MadNLP with :auto homotopy fallback) did not converge after $(pf_m.iterations + it_h) iterations."
+                end
+                return _pf_unpack_result(x_h, spec, T_periods, y_term, ok_h, pf_m.iterations + it_h, tol;
+                                         warn_terminal=false)
+            end
+            return pf_m
         elseif chosen == :path
             _check_path_loaded()
             any(c -> c isa NonlinearConstraint, constraints) &&
@@ -855,8 +914,126 @@ end
 # NLopt solver for nonlinear-constrained perfect foresight
 # =============================================================================
 
+function _nlopt_perfect_foresight_core(spec::_CompiledSpec{FT}, T_periods::Int,
+        shocks::Matrix{FT}, constraints::Vector,
+        y_init_ft::Vector{FT}, y_term_ft::Vector{FT}, x_start::Vector{FT};
+        algorithm=nothing,
+        max_iter::Int=100,
+        tol::Real=default_abstol(Float64),
+        abstol::Real=tol,
+        emit_warn::Bool=true,
+        warn_terminal::Bool=true) where {FT<:AbstractFloat}
+
+    max_iter >= 1 || throw(ArgumentError(
+        "perfect_foresight (NLopt): max_iter must be >= 1, got $max_iter."))
+    eff_tol = Float64(abstol)
+    (isfinite(eff_tol) && eff_tol > 0.0) || throw(ArgumentError(
+        "perfect_foresight (NLopt): abstol must be finite and > 0, got $abstol."))
+
+    n = spec.n_endog
+    n_ε = spec.n_exog
+    N = T_periods * n
+    θ = spec.param_values
+    y_init = Float64.(y_init_ft)
+    y_term = Float64.(y_term_ft)
+    shocks_f = Float64.(shocks)
+
+    # Warn for large problems
+    if N > 1000 && emit_warn
+        @warn "NLopt PF with $N decision variables may be slow. " *
+              "Consider solver=:madnlp for large-scale sparse interior-point NLP."
+    end
+
+    alg_sym = algorithm !== nothing ? algorithm : :LD_SLSQP
+    opt = NLopt.Opt(alg_sym, N)
+
+    # Objective: constant zero (feasibility problem) with evaluation counter
+    eval_count = Ref(0)
+    NLopt.min_objective!(opt, (x, grad) -> begin
+        eval_count[] += 1
+        if length(grad) > 0
+            fill!(grad, 0.0)
+        end
+        return 0.0
+    end)
+
+    # Box bounds: stack per-variable bounds across all periods
+    lower, upper = _extract_bounds(spec, constraints)
+    lo_stacked = repeat(Float64.(lower), T_periods)
+    hi_stacked = repeat(Float64.(upper), T_periods)
+    NLopt.lower_bounds!(opt, lo_stacked)
+    NLopt.upper_bounds!(opt, hi_stacked)
+
+    # Constraint tolerances scaled strictly inside abstol so L∞ check passes on convergence
+    c_tol = max(eff_tol * 0.5, eps(Float64))
+
+    # Equality constraints: model equations f_i(y_t, y_{t-1}, y_{t+1}, ε_t, θ) = 0
+    for t in 1:T_periods
+        for i in 1:n
+            pf_eq = _build_pf_equation(_spec_eq_callable(spec, i), n, n_ε, θ)
+            cb = _pf_nlopt_wrap(pf_eq, t, n, n_ε, T_periods, y_init, shocks_f, y_term)
+            NLopt.equality_constraint!(opt, cb, c_tol)
+        end
+    end
+
+    # Inequality constraints: NonlinearConstraint fn(...) <= 0
+    for c in constraints
+        if c isa NonlinearConstraint
+            for t in 1:T_periods
+                pf_nlcon = _build_pf_nlcon(c.fn, n, n_ε, θ)
+                cb = _pf_nlopt_wrap(pf_nlcon, t, n, n_ε, T_periods, y_init, shocks_f, y_term)
+                NLopt.inequality_constraint!(opt, cb, c_tol)
+            end
+        end
+    end
+
+    # Tolerances and evaluation cap forwarded from (max_iter, abstol)
+    rel_tol = min(1e-10, eff_tol * 1e-2)
+    NLopt.xtol_rel!(opt, rel_tol)
+    NLopt.ftol_rel!(opt, rel_tol)
+    NLopt.maxeval!(opt, max_iter)
+
+    # Initial guess clamped to bounds
+    x0 = clamp.(Float64.(x_start), lo_stacked, hi_stacked)
+
+    (_, min_x, ret) = NLopt.optimize(opt, x0)
+
+    # Check solution quality: verify both equilibrium residuals and nonlinear inequalities <= abstol
+    x_sol = Vector{FT}(min_x)
+    F_check = zeros(FT, N)
+    _pf_residual_packed!(F_check, x_sol, spec, shocks, T_periods;
+                         y_init=y_init_ft, y_term=y_term_ft)
+    max_viol = isempty(F_check) ? zero(FT) : maximum(abs, F_check)
+    for c in constraints
+        if c isa NonlinearConstraint
+            for t in 1:T_periods
+                y_t, y_lag, y_lead = _pf_period_states(x_sol, t, n, T_periods, y_init_ft, y_term_ft)
+                ε_t = view(shocks, t, :)
+                g_val = c.fn(y_t, y_lag, y_lead, ε_t, θ)
+                if !isfinite(g_val)
+                    max_viol = FT(Inf)
+                elseif FT(g_val) > max_viol
+                    max_viol = FT(g_val)
+                end
+            end
+        end
+    end
+
+    ok_ret = ret ∈ (:SUCCESS, :FTOL_REACHED, :XTOL_REACHED, :STOPVAL_REACHED,
+                    :MAXEVAL_REACHED, :ROUNDOFF_LIMITED)
+    converged = ok_ret && isfinite(max_viol) && max_viol <= FT(abstol)
+    if !converged && emit_warn
+        @warn "Perfect foresight NLopt solver did not converge (status = :$ret, max violation = $max_viol > abstol = $abstol) — check initial guess/constraints or try solver=:madnlp."
+    end
+
+    pf = _pf_unpack_result(x_sol, spec, T_periods, y_term_ft, converged, eval_count[], tol;
+                           warn_terminal=warn_terminal)
+    return pf, x_sol
+end
+
 """
     _nlopt_perfect_foresight(spec, T_periods, shocks, constraints; algorithm=nothing,
+                             max_iter=100, tol=default_abstol(Float64), abstol=tol,
                              initial_state=nothing, terminal_state=nothing, initial_path=nothing)
 
 Perfect foresight with nonlinear inequality constraints via NLopt LD_SLSQP.
@@ -867,89 +1044,22 @@ and inequality constraints (NonlinearConstraint). Box bounds from VariableBound.
 function _nlopt_perfect_foresight(spec::_CompiledSpec{FT}, T_periods::Int,
         shocks::Matrix{FT}, constraints::Vector;
         algorithm=nothing,
+        max_iter::Int=100,
+        tol::Real=default_abstol(Float64),
+        abstol::Real=tol,
         initial_state::Union{Nothing,AbstractVector}=nothing,
         terminal_state::Union{Nothing,AbstractVector}=nothing,
         initial_path::Union{Nothing,AbstractMatrix}=nothing) where {FT<:AbstractFloat}
-
-    n = spec.n_endog
-    n_ε = spec.n_exog
-    N = T_periods * n
-    θ = spec.param_values
-    y_init = Float64.(_pf_resolve_state(spec, initial_state, "initial_state"))
-    y_term = Float64.(_pf_resolve_state(spec, terminal_state, "terminal_state"))
-    shocks_f = Float64.(shocks)
-
-    # Warn for large problems
-    if N > 1000
-        @warn "NLopt PF with $N decision variables may be slow. " *
-              "Consider solver=:madnlp for large-scale sparse interior-point NLP."
-    end
-
-    alg_sym = algorithm !== nothing ? algorithm : :LD_SLSQP
-    opt = NLopt.Opt(alg_sym, N)
-
-    # Objective: constant zero (feasibility problem)
-    NLopt.min_objective!(opt, (x, grad) -> begin
-        if length(grad) > 0
-            fill!(grad, 0.0)
-        end
-        return 0.0
-    end)
-
-    # Box bounds: stack per-variable bounds across all periods
-    lower, upper = _extract_bounds(spec, constraints)
-    NLopt.lower_bounds!(opt, repeat(Float64.(lower), T_periods))
-    NLopt.upper_bounds!(opt, repeat(Float64.(upper), T_periods))
-
-    # Equality constraints: model equations f_i(y_t, y_{t-1}, y_{t+1}, ε_t, θ) = 0
-    for t in 1:T_periods
-        for i in 1:n
-            pf_eq = _build_pf_equation(spec.residual_fns[i], n, n_ε, θ)
-            cb = _pf_nlopt_wrap(pf_eq, t, n, n_ε, T_periods, y_init, shocks_f, y_term)
-            NLopt.equality_constraint!(opt, cb, 1e-8)
-        end
-    end
-
-    # Inequality constraints: NonlinearConstraint fn(...) <= 0
-    for c in constraints
-        if c isa NonlinearConstraint
-            for t in 1:T_periods
-                pf_nlcon = _build_pf_nlcon(c.fn, n, n_ε, θ)
-                cb = _pf_nlopt_wrap(pf_nlcon, t, n, n_ε, T_periods, y_init, shocks_f, y_term)
-                NLopt.inequality_constraint!(opt, cb, 1e-8)
-            end
-        end
-    end
-
-    # Tolerances
-    NLopt.xtol_rel!(opt, 1e-10)
-    NLopt.ftol_rel!(opt, 1e-10)
-    NLopt.maxeval!(opt, 10000)
-
-    # Initial guess clamped to bounds
-    x0 = Float64.(_pf_build_initial_x(spec, T_periods, shocks, FT.(y_init), FT.(y_term);
-                                      initial_path=initial_path, warm_start=:auto))
-    lo_stacked = repeat(Float64.(lower), T_periods)
-    hi_stacked = repeat(Float64.(upper), T_periods)
-    x0 .= clamp.(x0, lo_stacked, hi_stacked)
-
-    (min_val, min_x, ret) = NLopt.optimize(opt, x0)
-
-    # Check solution quality: evaluate residual and verify equations are satisfied
-    x_sol = Vector{FT}(min_x)
-    F_check = zeros(FT, N)
-    _pf_residual_packed!(F_check, x_sol, spec, shocks, T_periods;
-                         y_init=FT.(y_init), y_term=FT.(y_term))
-    max_resid = maximum(abs, F_check)
-
-    ok_ret = ret ∈ (:SUCCESS, :FTOL_REACHED, :XTOL_REACHED, :STOPVAL_REACHED,
-                    :MAXEVAL_REACHED, :ROUNDOFF_LIMITED)
-    converged = ok_ret && isfinite(max_resid) && max_resid < FT(1e-6)
-    if !converged
-        @warn "Perfect foresight NLopt solver did not converge (status = :$ret, max |F| = $max_resid) — check initial guess/constraints or try solver=:madnlp."
-    end
-
-    return _pf_unpack_result(x_sol, spec, T_periods, FT.(y_term), converged, 0, FT(1e-6))
+    y_init = _pf_resolve_state(spec, initial_state, "initial_state")
+    y_term = _pf_resolve_state(spec, terminal_state, "terminal_state")
+    x0 = _pf_build_initial_x(spec, T_periods, shocks, y_init, y_term;
+                             initial_path=initial_path, warm_start=:auto)
+    pf, _ = _nlopt_perfect_foresight_core(spec, T_periods, shocks, constraints,
+                                          y_init, y_term, x0;
+                                          algorithm=algorithm, max_iter=max_iter,
+                                          tol=tol, abstol=abstol,
+                                          emit_warn=true, warn_terminal=true)
+    return pf
 end
 
 # =============================================================================
@@ -975,28 +1085,23 @@ function _pf_period_states(x::AbstractVector, t::Int, n::Int, Tp::Int, y_init, y
     return y_t, y_lag, y_lead
 end
 
-function _pf_eval_eqs!(F::AbstractVector, fns, y_t, y_lag, y_lead, ε_t, θ)
-    @inbounds for i in eachindex(fns)
-        F[i] = fns[i](y_t, y_lag, y_lead, ε_t, θ)
-    end
-    return F
+function _pf_eval_eqs!(F::AbstractVector, spec::_CompiledSpec, y_t, y_lag, y_lead, ε_t, θ)
+    return _eval_spec_residuals!(F, spec, y_t, y_lag, y_lead, ε_t, θ)
 end
 
 function _pf_residual_at!(F::AbstractVector, x::AbstractVector, t::Int, n::Int, Tp::Int,
-                          y_init, y_term, θ, fns, shocks::AbstractMatrix)
+                          y_init, y_term, θ, spec::_CompiledSpec, shocks::AbstractMatrix)
     y_t, y_lag, y_lead = _pf_period_states(x, t, n, Tp, y_init, y_term)
     ε_t = view(shocks, t, :)
     off = (t - 1) * n
-    @inbounds for i in 1:n
-        F[off + i] = fns[i](y_t, y_lag, y_lead, ε_t, θ)
-    end
+    _eval_spec_residuals!(view(F, (off + 1):(off + n)), spec, y_t, y_lag, y_lead, ε_t, θ)
     return nothing
 end
 
 # Backwards-compatible 9-arg helper (y_init == y_term == y_ss)
 _pf_residual_at!(F::AbstractVector, x::AbstractVector, t::Int, n::Int, Tp::Int,
-                 y_ss, θ, fns, shocks::AbstractMatrix) =
-    _pf_residual_at!(F, x, t, n, Tp, y_ss, y_ss, θ, fns, shocks)
+                 y_ss, θ, spec::_CompiledSpec, shocks::AbstractMatrix) =
+    _pf_residual_at!(F, x, t, n, Tp, y_ss, y_ss, θ, spec, shocks)
 
 """
     _pf_residual_packed!(F, x, spec, shocks, T_periods; y_init=spec.steady_state,
@@ -1026,9 +1131,8 @@ function _pf_residual_packed!(F::AbstractVector, x::AbstractVector, spec::_Compi
         return nothing
     end
     θ = spec.param_values
-    fns = spec.residual_fns
     _parallel_for(Tp; threaded=_pf_use_threads(Tp)) do t
-        _pf_residual_at!(F, x, t, n, Tp, y_init, y_term, θ, fns, shocks)
+        _pf_residual_at!(F, x, t, n, Tp, y_init, y_term, θ, spec, shocks)
     end
     return nothing
 end
@@ -1267,7 +1371,6 @@ function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
 
     n = spec.n_endog
     n_ε = spec.n_exog
-    fns = spec.residual_fns
     θ = spec.param_values
     y_ss = spec.steady_state
     if length(y_ss) != n
@@ -1308,7 +1411,7 @@ function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
 
     for y_p in probes, ε_p in ε_probes
         try
-            _pf_eval_eqs!(F0, fns, y_p, y_p, y_p, ε_p, θ)
+            _pf_eval_eqs!(F0, spec, y_p, y_p, y_p, ε_p, θ)
         catch
             fill!(pat_t, true)
             fill!(pat_lag, true)
@@ -1320,7 +1423,7 @@ function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
             copyto!(y_work, y_p)
             y_work[j] += h
             try
-                _pf_eval_eqs!(F1, fns, y_work, y_p, y_p, ε_p, θ)
+                _pf_eval_eqs!(F1, spec, y_work, y_p, y_p, ε_p, θ)
                 _pf_mark_pattern!(pat_t, F0, F1, j)
             catch
                 pat_t[:, j] .= true
@@ -1328,7 +1431,7 @@ function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
             copyto!(y_work, y_p)
             y_work[j] += h
             try
-                _pf_eval_eqs!(F1, fns, y_p, y_work, y_p, ε_p, θ)
+                _pf_eval_eqs!(F1, spec, y_p, y_work, y_p, ε_p, θ)
                 _pf_mark_pattern!(pat_lag, F0, F1, j)
             catch
                 pat_lag[:, j] .= true
@@ -1336,7 +1439,7 @@ function _pf_detect_sparsity(spec::_CompiledSpec{T}) where {T}
             copyto!(y_work, y_p)
             y_work[j] += h
             try
-                _pf_eval_eqs!(F1, fns, y_p, y_p, y_work, ε_p, θ)
+                _pf_eval_eqs!(F1, spec, y_p, y_p, y_work, ε_p, θ)
                 _pf_mark_pattern!(pat_lead, F0, F1, j)
             catch
                 pat_lead[:, j] .= true
@@ -1496,7 +1599,7 @@ function _pf_eval_period_ad(cache::_PFJacCache{T}, t::Int, y_t, y_lag, y_lead, �
 end
 
 function _pf_color_fd!(Jblock::AbstractMatrix{T}, groups, rows_of,
-                       y_slot, y_t, y_lag, y_lead, ε_t, fns, θ, ws::_PFThreadWS{T},
+                       y_slot, y_t, y_lag, y_lead, ε_t, spec::_CompiledSpec, θ, ws::_PFThreadWS{T},
                        which::Symbol) where {T}
     fill!(Jblock, zero(T))
     isempty(groups) && return nothing
@@ -1510,14 +1613,14 @@ function _pf_color_fd!(Jblock::AbstractMatrix{T}, groups, rows_of,
             ws.y_minus[j] -= hj
         end
         if which === :t
-            _pf_eval_eqs!(ws.F_plus, fns, ws.y_plus, y_lag, y_lead, ε_t, θ)
-            _pf_eval_eqs!(ws.F_minus, fns, ws.y_minus, y_lag, y_lead, ε_t, θ)
+            _pf_eval_eqs!(ws.F_plus, spec, ws.y_plus, y_lag, y_lead, ε_t, θ)
+            _pf_eval_eqs!(ws.F_minus, spec, ws.y_minus, y_lag, y_lead, ε_t, θ)
         elseif which === :lag
-            _pf_eval_eqs!(ws.F_plus, fns, y_t, ws.y_plus, y_lead, ε_t, θ)
-            _pf_eval_eqs!(ws.F_minus, fns, y_t, ws.y_minus, y_lead, ε_t, θ)
+            _pf_eval_eqs!(ws.F_plus, spec, y_t, ws.y_plus, y_lead, ε_t, θ)
+            _pf_eval_eqs!(ws.F_minus, spec, y_t, ws.y_minus, y_lead, ε_t, θ)
         else
-            _pf_eval_eqs!(ws.F_plus, fns, y_t, y_lag, ws.y_plus, ε_t, θ)
-            _pf_eval_eqs!(ws.F_minus, fns, y_t, y_lag, ws.y_minus, ε_t, θ)
+            _pf_eval_eqs!(ws.F_plus, spec, y_t, y_lag, ws.y_plus, ε_t, θ)
+            _pf_eval_eqs!(ws.F_minus, spec, y_t, y_lag, ws.y_minus, ε_t, θ)
         end
         for (k, j) in enumerate(group)
             inv2h = inv(2 * ws.h[k])
@@ -1583,7 +1686,6 @@ function _pf_period_blocks!(cache::_PFJacCache{T}, x::AbstractVector, t::Int,
         ad_ok && return nothing
     end
 
-    fns = spec.residual_fns
     θ = spec.param_values
     ε_t = view(shocks, t, :)
     cl_g = isempty(cache.colors_lag) ? _pf_greedy_color(cache.pat_lag) : cache.colors_lag
@@ -1591,16 +1693,16 @@ function _pf_period_blocks!(cache::_PFJacCache{T}, x::AbstractVector, t::Int,
     cf_g = isempty(cache.colors_lead) ? _pf_greedy_color(cache.pat_lead) : cache.colors_lead
 
     _pf_color_fd!(cache.A_blocks[t], ct_g, cache.rows_t,
-                  y_t, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :t)
+                  y_t, y_t, y_lag, y_lead, ε_t, spec, θ, ws, :t)
     if t >= 2
         _pf_color_fd!(cache.B_blocks[t], cl_g, cache.rows_lag,
-                      y_lag, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :lag)
+                      y_lag, y_t, y_lag, y_lead, ε_t, spec, θ, ws, :lag)
     else
         fill!(cache.B_blocks[t], zero(T))
     end
     if t <= Tp - 1
         _pf_color_fd!(cache.C_blocks[t], cf_g, cache.rows_lead,
-                      y_lead, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :lead)
+                      y_lead, y_t, y_lag, y_lead, ε_t, spec, θ, ws, :lead)
     else
         fill!(cache.C_blocks[t], zero(T))
     end
@@ -1648,7 +1750,6 @@ function _pf_fill_csc_direct!(J::SparseMatrixCSC{T,Int}, cache::_PFJacCache{T},
     end
 
     # FD fallback for large non-IR specs
-    fns = spec.residual_fns
     θ = spec.param_values
     per_csc = cache.period_csc
     nw = max(1, length(cache.workspaces))
@@ -1662,9 +1763,9 @@ function _pf_fill_csc_direct!(J::SparseMatrixCSC{T,Int}, cache::_PFJacCache{T},
         A_t = zeros(T, n, n)
         B_t = t >= 2 ? zeros(T, n, n) : zeros(T, 0, 0)
         C_t = t <= Tp - 1 ? zeros(T, n, n) : zeros(T, 0, 0)
-        _pf_color_fd!(A_t, cache.colors_t, cache.rows_t, y_t, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :t)
-        t >= 2 && _pf_color_fd!(B_t, cache.colors_lag, cache.rows_lag, y_lag, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :lag)
-        t <= Tp - 1 && _pf_color_fd!(C_t, cache.colors_lead, cache.rows_lead, y_lead, y_t, y_lag, y_lead, ε_t, fns, θ, ws, :lead)
+        _pf_color_fd!(A_t, cache.colors_t, cache.rows_t, y_t, y_t, y_lag, y_lead, ε_t, spec, θ, ws, :t)
+        t >= 2 && _pf_color_fd!(B_t, cache.colors_lag, cache.rows_lag, y_lag, y_t, y_lag, y_lead, ε_t, spec, θ, ws, :lag)
+        t <= Tp - 1 && _pf_color_fd!(C_t, cache.colors_lead, cache.rows_lead, y_lead, y_t, y_lag, y_lead, ε_t, spec, θ, ws, :lead)
         @inbounds for (p, i, j, slot) in entries
             nz[p] = slot == 1 ? B_t[i, j] : (slot == 2 ? A_t[i, j] : C_t[i, j])
         end

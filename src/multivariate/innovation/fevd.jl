@@ -10,6 +10,68 @@ Forecast Error Variance Decomposition for frequentist and Bayesian VAR models.
 
 
 # =============================================================================
+# Frequentist FEVD — decoupled set-identified dispatch firewall
+# =============================================================================
+
+function _fevd_from_setid_draws(model::VARModel{T}, horizon::Int, method::Symbol,
+                                snames::Vector{String}, irf_draws, n_acc::Int, wts) where {T<:AbstractFloat}
+    n = nvars(model)
+    _check_fevd_orthogonality(@view(irf_draws[1, 1, :, :]), model.Sigma; method=method)
+    decomp_draws = zeros(T, n_acc, n, n, horizon)
+    props_draws = zeros(T, n_acc, n, n, horizon)
+    for i in 1:n_acc
+        d, p = _compute_fevd(irf_draws[i, :, :, :], n, horizon)
+        decomp_draws[i, :, :, :] = d
+        props_draws[i, :, :, :] = p
+    end
+    decomp = zeros(T, n, n, horizon)
+    props = zeros(T, n, n, horizon)
+    @inbounds for v in 1:n, sh in 1:n, h in 1:horizon
+        if wts === nothing
+            decomp[v, sh, h] = quantile(@view(decomp_draws[:, v, sh, h]), T(0.5))
+            props[v, sh, h] = quantile(@view(props_draws[:, v, sh, h]), T(0.5))
+        else
+            decomp[v, sh, h] = _weighted_quantile(decomp_draws[:, v, sh, h], wts, T(0.5))
+            props[v, sh, h] = _weighted_quantile(props_draws[:, v, sh, h], wts, T(0.5))
+        end
+    end
+    return FEVD{T}(decomp, props, model.varnames, snames, n_acc)
+end
+
+function _fevd_setid_arias(model::VARModel{T}, horizon::Int, method::Symbol,
+                           snames::Vector{String}, _check_func, _narrative_check,
+                           restrictions, max_draws::Int, rng::AbstractRNG, kwargs) where {T<:AbstractFloat}
+    isnothing(restrictions) && throw(ArgumentError("arias requires restrictions"))
+    s = identify_arias(model, restrictions, horizon;
+                       _arias_freq_kwargs(max_draws; rng=rng, kwargs...)...)
+    return _fevd_from_setid_draws(model, horizon, method, snames, s.irf_draws, length(s.Q_draws), s.weights)
+end
+
+function _fevd_setid_sign_or_narrative(model::VARModel{T}, horizon::Int, method::Symbol,
+                                       snames::Vector{String}, check_func, narrative_check,
+                                       _restrictions, max_draws::Int, rng::AbstractRNG, kwargs) where {T<:AbstractFloat}
+    haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
+        "fevd: cannot supply both custom rotation Q and method=:$method"))
+    _check_unknown_kwargs("fevd(method=:$method)", kwargs, ())
+    isnothing(check_func) && throw(ArgumentError(
+        method === :narrative ? "Need check_func and narrative_check for narrative" :
+                                "Need check_func for sign"))
+    method === :narrative && isnothing(narrative_check) &&
+        throw(ArgumentError("Need check_func and narrative_check for narrative"))
+    s = method === :sign ?
+        identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
+        identify_narrative(model, check_func, narrative_check, horizon;
+                           max_draws=max_draws, store_all=true, rng=rng)
+    return _fevd_from_setid_draws(model, horizon, method, snames, s.irf_draws, s.n_accepted, nothing)
+end
+
+const _FEVD_SETID_DISPATCH = Dict{Symbol,Function}(
+    :arias     => _fevd_setid_arias,
+    :sign      => _fevd_setid_sign_or_narrative,
+    :narrative => _fevd_setid_sign_or_narrative,
+)
+
+# =============================================================================
 # Frequentist FEVD
 # =============================================================================
 
@@ -69,6 +131,7 @@ function fevd(model::VARModel{T}, horizon::Int;
     _validate_data(model.Sigma, "Sigma")
     _validate_data(model.B, "B")
     _unit_effect_requested(normalize)  # validate normalize; orthogonal FEVD is scale-invariant
+    _validate_compute_Q_kwargs(method, kwargs; caller="fevd", include_common=true)
     snames = if shock_names !== nothing
         length(shock_names) == nvars(model) || throw(ArgumentError(
             "shock_names length ($(length(shock_names))) must match " *
@@ -83,44 +146,10 @@ function fevd(model::VARModel{T}, horizon::Int;
     # SID-05/19: FEVD of each accepted rotation, then pointwise median. The median
     # IRF is not Σ-orthonormal, so this is not FEVD-of-the-median-IRF.
     if _is_set_identified(method)
-        irf_draws, n_acc, wts = if method === :arias
-            isnothing(restrictions) && throw(ArgumentError("arias requires restrictions"))
-            s = identify_arias(model, restrictions, horizon;
-                               _arias_freq_kwargs(max_draws; rng=rng, kwargs...)...)
-            s.irf_draws, length(s.Q_draws), s.weights
-        else
-            isnothing(check_func) && throw(ArgumentError(
-                method === :narrative ? "Need check_func and narrative_check for narrative" :
-                                        "Need check_func for sign"))
-            method === :narrative && isnothing(narrative_check) &&
-                throw(ArgumentError("Need check_func and narrative_check for narrative"))
-            s = method === :sign ?
-                identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
-                identify_narrative(model, check_func, narrative_check, horizon;
-                                   max_draws=max_draws, store_all=true, rng=rng)
-            s.irf_draws, s.n_accepted, nothing
-        end
-        n = nvars(model)
-        _check_fevd_orthogonality(@view(irf_draws[1, 1, :, :]), model.Sigma; method=method)
-        decomp_draws = zeros(T, n_acc, n, n, horizon)
-        props_draws = zeros(T, n_acc, n, n, horizon)
-        for i in 1:n_acc
-            d, p = _compute_fevd(irf_draws[i, :, :, :], n, horizon)
-            decomp_draws[i, :, :, :] = d
-            props_draws[i, :, :, :] = p
-        end
-        decomp = zeros(T, n, n, horizon)
-        props = zeros(T, n, n, horizon)
-        @inbounds for v in 1:n, sh in 1:n, h in 1:horizon
-            if wts === nothing
-                decomp[v, sh, h] = quantile(@view(decomp_draws[:, v, sh, h]), T(0.5))
-                props[v, sh, h] = quantile(@view(props_draws[:, v, sh, h]), T(0.5))
-            else
-                decomp[v, sh, h] = _weighted_quantile(decomp_draws[:, v, sh, h], wts, T(0.5))
-                props[v, sh, h] = _weighted_quantile(props_draws[:, v, sh, h], wts, T(0.5))
-            end
-        end
-        return FEVD{T}(decomp, props, model.varnames, snames, n_acc)
+        handler = get(_FEVD_SETID_DISPATCH, method, nothing)
+        handler === nothing && throw(ArgumentError("Unsupported set-identified FEVD method: :$method"))
+        return (handler(model, horizon, method, snames, check_func, narrative_check,
+                        restrictions, max_draws, rng, kwargs))::FEVD{T}
     end
     # Orthogonal FEVD shares are strictly invariant to scalar shock rescaling
     # (rescaling shock j by c multiplies Θ_{h,·j}² by c² and Var(ε_j) by c⁻²);
@@ -204,9 +233,20 @@ end
 # =============================================================================
 
 """
-    fevd(post::BVARPosterior, horizon; quantiles=[0.16, 0.5, 0.84], ...) -> BayesianFEVD
+    fevd(post::BVARPosterior, horizon; quantiles=[0.16, 0.5, 0.84], n_draws=nothing, ...) -> BayesianFEVD
 
 Compute Bayesian FEVD from posterior draws with posterior quantiles.
+
+# Arguments
+- `post::BVARPosterior`: Posterior draws from [`estimate_bvar`](@ref).
+- `horizon::Int`: Forecast horizon.
+
+# Keyword Arguments
+- `n_draws::Union{Nothing,Int}=nothing`: Optional cap on the number of posterior draws processed (`1:min(n_draws, post.n_draws)`).
+- `quantiles::Vector{<:Real}=[0.16, 0.5, 0.84]`: Posterior quantile levels for credible bands.
+- `central::Union{Nothing,Symbol}=nothing`: Canonical central tendency summary (`:mean` or `:median`, overrides `point_estimate` when specified).
+- `point_estimate::Symbol=:mean`: Central tendency summary (`:mean` or `:median`, alias for `central`).
+- `threaded::Bool=true`: Parallelize across posterior draws when `Threads.nthreads() > 1`.
 
 # Methods
 `:cholesky`, `:sign`, `:narrative`, `:long_run`,
@@ -235,8 +275,13 @@ function fevd(post::BVARPosterior, horizon::Int;
     restrictions=nothing,
     normalize::Union{Nothing,Symbol}=nothing,
     shock_size::Union{Nothing,Pair}=nothing,
+    n_draws::Union{Nothing,Int}=nothing,
+    rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing,
     kwargs...
 )
+    post = _subsample_bvar_posterior(post, n_draws)
+    rng = _resolve_repro_rng(rng, seed)
     est_central = _resolve_bvar_central(point_estimate, central)
     use_data = isempty(data) ? post.data : data
     _validate_narrative_data(method, use_data)
@@ -247,17 +292,19 @@ function fevd(post::BVARPosterior, horizon::Int;
 
     # Weighted identified-set summary; do not fall through to compute_Q (n_draws=1, unweighted).
     if method === :arias
-        rng, n_rot, cw, n_nar = _arias_posterior_kwargs(max_draws; kwargs...)
+        rng_a, n_rot, cw, n_nar = _arias_posterior_kwargs(max_draws; rng=rng, kwargs...)
         use_data_a = isempty(data) ? nothing : data
         rset = _arias_from_bvar_posterior(post, restrictions, horizon;
             data=use_data_a, n_rotations=n_rot, quantiles=quantiles,
-            rng=rng, compute_weights=cw, n_narrative_sims=n_nar)
+            rng=rng_a, compute_weights=cw, n_narrative_sims=n_nar)
         fv = fevd(rset; quantiles=collect(quantiles), central=est_central)
         shock_names === nothing && return fv
         return BayesianFEVD{ET}(fv.quantiles, fv.point_estimate, fv.horizon,
             fv.variables, shock_names, fv.quantile_levels,
             fv.n_requested, fv.n_effective, fv.n_failed)
     end
+
+    _validate_compute_Q_kwargs(method, kwargs; caller="fevd(::BVARPosterior)", include_common=true)
 
     # Process posterior samples - compute unit-variance orthogonal FEVD proportions for each draw
     pass_kw = method === :proxy ? (; kwargs..., normalize=:unit_variance) : kwargs
@@ -271,7 +318,7 @@ function fevd(post::BVARPosterior, horizon::Int;
         check_func=check_func, narrative_check=narrative_check,
         max_draws=max_draws,
         transition_var=transition_var, regime_indicator=regime_indicator,
-        restrictions=restrictions, threaded=threaded, pass_kw...
+        restrictions=restrictions, threaded=threaded, rng=rng, pass_kw...
     )
 
     # Stack results in FEVD axis order (variable, shock, horizon) — unified with

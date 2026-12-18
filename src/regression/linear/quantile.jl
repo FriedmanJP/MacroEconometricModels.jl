@@ -211,7 +211,8 @@ function _qreg_solve_normal!(out::AbstractVector{T}, ws::_QRegWorkspace{T},
             copyto!(out, sol)
             return nothing
         end
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
     end
     Ainv = Matrix{T}(robust_inv(Symmetric(ws.A); silent=true))
     if out === ws.dbeta || (out isa StridedVector && stride(out, 1) == 1)
@@ -801,8 +802,8 @@ the upper tail. `tau` may be a scalar or a vector; one fit is returned per quant
 - `tau` — quantile(s) in `(0, 1)`; default `0.5` (median regression, i.e. LAD)
 
 # Keyword Arguments
-- `cov_type::Symbol=:iid` — `:iid` (Koenker sparsity), `:sandwich`
-  (Powell kernel sandwich), or `:bootstrap` (xy-pair bootstrap)
+- `cov_type::Symbol=:iid` — `:iid` (Koenker sparsity), `:sandwich` (or `:robust`;
+  Powell kernel sandwich), or `:bootstrap` (xy-pair bootstrap)
 - `solver::Symbol=:ipm` — `:ipm` (Portnoy & Koenker 1997 Frisch–Newton primal–dual
   interior-point method) or `:irls` (annealed iteratively reweighted least squares)
 - `n_boot::Int=500` — bootstrap replications when `cov_type == :bootstrap`
@@ -850,8 +851,9 @@ function estimate_qreg(y::AbstractVector{T}, X::AbstractMatrix{T},
     k = size(X, 2)
     size(X, 1) == n || throw(ArgumentError("X must have $n rows (got $(size(X, 1)))"))
     n > k || throw(ArgumentError("Need n > k (n=$n, k=$k)"))
+    cov_type === :robust && (cov_type = :sandwich)
     cov_type in (:iid, :sandwich, :bootstrap) ||
-        throw(ArgumentError("cov_type must be :iid, :sandwich, or :bootstrap; got :$cov_type"))
+        throw(ArgumentError("cov_type must be :iid, :sandwich (or :robust), or :bootstrap; got :$cov_type"))
     solver in (:ipm, :irls) ||
         throw(ArgumentError("solver must be :ipm or :irls; got :$solver"))
     n_boot > 0 || throw(ArgumentError("n_boot must be positive, got $n_boot"))

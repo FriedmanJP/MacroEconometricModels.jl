@@ -26,6 +26,9 @@ function first_stage_regression(endog::AbstractVector{T}, instruments::AbstractM
 
     X = hcat(ones(T, n), instruments, controls)
     k = size(X, 2)
+    n > k || throw(SpecificationError(
+        "first_stage_regression: insufficient observations (n=$n) for k=$k first-stage regressors — need n > k.";
+        context="first_stage_regression"))
 
     XtX_inv = _equilibrated_gram_inv(X' * X)
     beta = XtX_inv * (X' * endog)
@@ -124,6 +127,11 @@ function estimate_lp_iv(Y::AbstractMatrix{T}, shock_var::Int, instruments::Abstr
         "estimate_lp_iv: horizon must be non-negative, got horizon=$horizon — set horizon ≥ 0."))
     lags >= 0 || throw(ArgumentError(
         "estimate_lp_iv: lags must be non-negative, got lags=$lags — set lags ≥ 0."))
+    T_eff_H = T_obs - lags - horizon
+    k_req = max(1 + n_inst + n * lags, 2 + n * lags)
+    T_eff_H > k_req || throw(SpecificationError(
+        "estimate_lp_iv: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with lags=$lags, k=$k_req) — need T_obs - lags - horizon > $k_req; reduce horizon/lags or supply more observations.";
+        context="estimate_lp_iv"))
 
     cov_estimator = create_cov_estimator(cov_type, T; bandwidth=bandwidth)
     n_response = length(response_vars)

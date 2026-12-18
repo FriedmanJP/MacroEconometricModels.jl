@@ -452,7 +452,14 @@ function estimate_structural_dfm(gdfm::GeneralizedDynamicFactorModel{T};
         "max_draws" => max_draws, "H" => H,
         "method" => String(method),
         "standardized" => std_use,
+        "p" => p isa Symbol ? String(p) : Int(p),
+        "p_max" => p_max,
+        "check_stability" => check_stability,
+        "n_perm" => n_perm,
+        "restriction_space" => String(restriction_space),
+        "store_all" => store_all,
     )
+    order !== nothing && (manifest_settings["order"] = collect(Int, order))
     if identification === :proxy
         i_norm_s, nval_s = _sdfm_proxy_normalize(normalize, vn, N)
         manifest_settings["normalize_var"] = i_norm_s
@@ -1248,7 +1255,7 @@ function Base.show(io::IO, m::StructuralDFM{T}) where {T}
         "Panel variables (N)"   N;
         "Observations (T)"      T_obs;
         "VAR lags (p)"          m.p_var;
-        "IRF horizon (H)"       H;
+        "IRF horizon (H)"       (H > 0 ? "$H (h = 0..$(H - 1))" : "0");
         "Method"                string(m.method);
         "Identification"        string(m.identification);
         "Kernel"                string(m.gdfm.kernel);

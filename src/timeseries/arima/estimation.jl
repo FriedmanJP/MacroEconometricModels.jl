@@ -72,14 +72,17 @@ end
 # =============================================================================
 
 """Validate ARIMA inputs."""
-function _validate_arima_inputs(y::Vector{T}, p::Int, d::Int, q::Int) where {T}
+function _validate_arima_inputs(y::AbstractVector{T}, p::Int, d::Int, q::Int;
+                                include_intercept::Bool=true) where {T}
     n = length(y)
     n < 10 && throw(ArgumentError("Time series too short (n=$n). Need at least 10 observations."))
     p < 0 && throw(ArgumentError("AR order p must be non-negative, got p=$p"))
     d < 0 && throw(ArgumentError("Integration order d must be non-negative, got d=$d"))
     q < 0 && throw(ArgumentError("MA order q must be non-negative, got q=$q"))
-    n - d <= max(p, q) + 2 && throw(ArgumentError(
-        "Not enough observations after differencing ($(n-d)) for p=$p, q=$q"))
+    n_par = _count_params(p, q; include_intercept=include_intercept)
+    min_req = max(max(p, q) + 2, max(p, q) + n_par)
+    n - d <= min_req && throw(ArgumentError(
+        "Not enough observations after differencing ($(n-d)) for p=$p, q=$q (need > $min_req)"))
 end
 
 # =============================================================================
@@ -215,27 +218,33 @@ _truncate_to_invertible(theta::Vector{T}; kw...) where {T<:AbstractFloat} = -_tr
 
 Conditional Sum of Squares objective function.
 """
-function _css_objective(params::Vector{T}, y::Vector{T}, p::Int, q::Int; include_intercept::Bool=true) where {T<:AbstractFloat}
+function _css_objective(params::AbstractVector{P}, y::AbstractVector{T}, p::Int, q::Int;
+                        include_intercept::Bool=true) where {P<:Real, T<:AbstractFloat}
+    R = promote_type(T, P)
     c, phi, theta, _ = _unpack_arma_params(params, p, q; include_intercept=include_intercept)
 
     # Check stationarity/invertibility
-    !_is_stationary(phi) && return T(1e10)
-    !_is_invertible(theta) && return T(1e10)
+    !_is_stationary(phi) && return R(Inf)
+    !_is_invertible(theta) && return R(Inf)
 
-    # Compute residuals
+    # Compute conditional residuals (conditioned on y_1..y_p)
     residuals = _compute_arma_residuals(y, c, phi, theta)
 
     # Skip initial residuals for conditioning
     m = max(p, q)
-    valid_residuals = residuals[m+1:end]
+    m >= length(residuals) && return R(Inf)
+    valid_residuals = @view residuals[(m + 1):end]
 
-    sum(abs2, valid_residuals)
+    ss = sum(abs2, valid_residuals)
+    (isnan(ss) || isinf(ss)) ? R(Inf) : R(ss)
 end
 
 """
     _estimate_css(y, p, q; ...) -> (c, phi, theta, sigma2, loglik, residuals, fitted, converged, iterations)
 
 Estimate ARMA parameters via Conditional Sum of Squares.
+Centers `y` when `include_intercept=true` so optimization is strictly location-equivariant
+under arbitrary level shifts `y ↦ y + Δ`.
 Returns the same 9-tuple as `_estimate_mle` for pipeline consistency.
 """
 function _estimate_css(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=true, max_iter::Int=500, tol::T=default_abstol(T)) where {T<:AbstractFloat}
@@ -247,33 +256,66 @@ function _estimate_css(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=tru
         return c, T[], T[], sigma2, loglik, residuals, fitted, true, 0
     end
 
-    # Initial guess (CSS uses AR intercept c = μ(1 - Σφᵢ))
-    phi_init = _yule_walker(y, p)
-    theta_init = _innovations_algorithm(y, q)
-    c_init = include_intercept ? mean(y) * (one(T) - sum(phi_init)) : zero(T)
-    params_init = _pack_arma_params(c_init, phi_init, theta_init; include_intercept=include_intercept)
+    # Center and unit-scale working series for exact location & scale equivariance
+    y_shift = include_intercept ? mean(y) : zero(T)
+    y_work = include_intercept ? (y .- y_shift) : y
+    rms = sqrt(sum(abs2, y_work) / n)
+    y_scale = rms > eps(T) ? rms : one(T)
+    y_unit = y_work ./ y_scale
 
-    # Optimize
-    obj = params -> _css_objective(params, y, p, q; include_intercept=include_intercept)
-    result = _minimize_unconstrained(obj, params_init; method=:nelder_mead,
-                                     iterations=max_iter, g_tol=tol)
+    # Initial guess on centered, unit-scaled series (c_unit_init = 0 when include_intercept=true)
+    phi_init = _yule_walker(y_unit, p)
+    theta_init = _innovations_algorithm(y_unit, q)
+    c_unit_init = zero(T)
+    params_init = _pack_arma_params(c_unit_init, phi_init, theta_init; include_intercept=include_intercept)
+
+    # Optimize with exact-gradient LBFGS (and Nelder-Mead fallback + LBFGS polish)
+    obj = params -> _css_objective(params, y_unit, p, q; include_intercept=include_intercept)
+    g_tight = min(tol, T(1e-10))
+    result = try
+        _minimize_unconstrained(obj, params_init; method=:lbfgs,
+                                iterations=max_iter, g_tol=g_tight)
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
+        _OptResult{T}(copy(params_init), T(Inf), false, 0)
+    end
+    if !result.converged || !isfinite(result.minimum)
+        res_nm = _minimize_unconstrained(obj, params_init; method=:nelder_mead,
+                                         iterations=max_iter, f_abstol=g_tight)
+        if isfinite(res_nm.minimum) && res_nm.minimum < result.minimum
+            result = res_nm
+            res_pol = try
+                _minimize_unconstrained(obj, result.minimizer; method=:lbfgs,
+                                        iterations=max_iter, g_tol=g_tight)
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
+                result
+            end
+            if isfinite(res_pol.minimum) && res_pol.minimum <= result.minimum
+                result = res_pol
+            end
+        end
+    end
 
     params_opt = result.minimizer
     converged = result.converged
     iterations = result.iterations
 
-    c, phi, theta, _ = _unpack_arma_params(params_opt, p, q; include_intercept=include_intercept)
+    c_unit, phi, theta, _ = _unpack_arma_params(params_opt, p, q; include_intercept=include_intercept)
+    c_work = include_intercept ? (c_unit * y_scale) : zero(T)
+    c = include_intercept ? (c_work + y_shift * (one(T) - sum(phi))) : zero(T)
 
-    residuals = _compute_arma_residuals(y, c, phi, theta)
-    fitted = y - residuals
+    # Evaluate residuals in centered coordinates to prevent catastrophic cancellation on large shifts
+    residuals = _compute_arma_residuals(y_work, c_work, phi, theta)
+    fitted = y .- residuals
     m = max(p, q)
     n_eff = n - m
-    ss = sum(abs2, @view(residuals[m+1:end]))
+    ss = sum(abs2, @view(residuals[(m + 1):end]))
     sigma2 = ss / n_eff
 
     # Approximate log-likelihood (conditional)
     sigma2_safe = max(sigma2, floatmin(T))
-    loglik = -T(n_eff/2) * log(T(2π)) - T(n_eff/2) * log(sigma2_safe) -
+    loglik = -T(n_eff / 2) * log(T(2π)) - T(n_eff / 2) * log(sigma2_safe) -
              ss / (2 * sigma2_safe)
 
     c, phi, theta, sigma2, loglik, residuals, fitted, converged, iterations
@@ -316,10 +358,42 @@ function _estimate_mle(y::Vector{T}, p::Int, q::Int; include_intercept::Bool=tru
         return c, T[], T[], sigma2, loglik, residuals, fitted, true, 0
     end
 
-    # Optimize using LBFGS with numerical gradients
+    # Optimize with exact-gradient LBFGS (and safeguarded Nelder-Mead + LBFGS polish fallback)
     obj = params -> _arma_negloglik(params, y, p, q; include_intercept=include_intercept)
-    result = _minimize_unconstrained(obj, params_init; method=:lbfgs,
-                                     iterations=max_iter, g_tol=tol)
+    result = try
+        _minimize_unconstrained(obj, params_init; method=:lbfgs,
+                                iterations=max_iter, g_tol=tol)
+    catch _err
+        _is_optimizer_fallback_error(_err) || rethrow(_err)
+        _OptResult{T}(copy(params_init), T(Inf), false, 0)
+    end
+    if !result.converged || !isfinite(result.minimum)
+        f_init = obj(params_init)
+        start_nm = (isfinite(result.minimum) && result.minimum <= f_init) ? result.minimizer : params_init
+        res_nm = try
+            _minimize_unconstrained(obj, start_nm; method=:nelder_mead,
+                                    iterations=max_iter, f_abstol=tol)
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
+            result
+        end
+        if isfinite(res_nm.minimum) &&
+           (!isfinite(result.minimum) || res_nm.minimum < result.minimum ||
+            (res_nm.converged && res_nm.minimum <= result.minimum))
+            result = res_nm
+            res_pol = try
+                _minimize_unconstrained(obj, result.minimizer; method=:lbfgs,
+                                        iterations=max_iter, g_tol=tol)
+            catch _err
+                _is_optimizer_fallback_error(_err) || rethrow(_err)
+                result
+            end
+            if isfinite(res_pol.minimum) &&
+               (res_pol.minimum < result.minimum || (res_pol.converged && res_pol.minimum <= result.minimum))
+                result = res_pol
+            end
+        end
+    end
 
     params_opt = result.minimizer
     converged = result.converged
@@ -405,7 +479,7 @@ println(model.phi)  # AR coefficients
 function estimate_ar(y::AbstractVector{T}, p::Int; method::Symbol=:ols, include_intercept::Bool=true, max_iter::Int=500,
                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
-    _validate_arima_inputs(y, p, 0, 0)
+    _validate_arima_inputs(y, p, 0, 0; include_intercept=include_intercept)
     dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
         "dates length ($(length(dates))) must equal series length ($(length(y)))"))
     dts = dates === nothing ? nothing : copy(dates)
@@ -453,22 +527,30 @@ function _estimate_ar_ols(y::Vector{T}, p::Int; include_intercept::Bool=true,
     y_eff = y[p+1:n]
 
     # OLS estimation
-    XtX = X' * X
-    XtX_inv = robust_inv(XtX)
-    beta = XtX_inv * (X' * y_eff)
-
-    # Extract coefficients
-    c = include_intercept ? beta[1] : zero(T)
-    phi = include_intercept ? beta[2:end] : beta
+    if size(X, 2) == 0
+        beta = T[]
+        c = zero(T)
+        phi = T[]
+        fitted = zeros(T, n_eff)
+        residuals = copy(y_eff)
+    else
+        XtX = X' * X
+        XtX_inv = robust_inv(XtX)
+        beta = XtX_inv * (X' * y_eff)
+        c = include_intercept ? beta[1] : zero(T)
+        phi = include_intercept ? beta[2:end] : beta
+        fitted = X * beta
+        residuals = y_eff - fitted
+    end
 
     # Residuals and variance
-    fitted = X * beta
-    residuals = y_eff - fitted
-    sigma2 = sum(abs2, residuals) / (n_eff - length(beta))
+    ss = sum(abs2, residuals)
+    sigma2 = ss / (n_eff - length(beta))
 
-    # Log-likelihood (using MLE estimate of sigma2 for consistency)
-    sigma2_ml = sum(abs2, residuals) / n_eff
-    loglik = -T(n_eff/2) * log(T(2π)) - T(n_eff/2) * log(sigma2_ml) - T(n_eff/2)
+    # Log-likelihood (using MLE estimate of sigma2 floored at floatmin for noiseless stability)
+    sigma2_ml = ss / n_eff
+    sigma2_safe = max(sigma2_ml, floatmin(T))
+    loglik = -T(n_eff / 2) * log(T(2π)) - T(n_eff / 2) * log(sigma2_safe) - ss / (2 * sigma2_safe)
 
     # Information criteria
     k = _count_params(p, 0; include_intercept=include_intercept)
@@ -509,7 +591,7 @@ println(model.theta)  # MA coefficient
 function estimate_ma(y::AbstractVector{T}, q::Int; method::Symbol=:css_mle, include_intercept::Bool=true, max_iter::Int=500,
                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
-    _validate_arima_inputs(y, 0, 0, q)
+    _validate_arima_inputs(y, 0, 0, q; include_intercept=include_intercept)
     dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
         "dates length ($(length(dates))) must equal series length ($(length(y)))"))
     dts = dates === nothing ? nothing : copy(dates)
@@ -561,7 +643,7 @@ println("AR: ", model.phi, " MA: ", model.theta)
 function estimate_arma(y::AbstractVector{T}, p::Int, q::Int; method::Symbol=:css_mle, include_intercept::Bool=true, max_iter::Int=500,
                        dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
-    _validate_arima_inputs(y, p, 0, q)
+    _validate_arima_inputs(y, p, 0, q; include_intercept=include_intercept)
     dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
         "dates length ($(length(dates))) must equal series length ($(length(y)))"))
     dts = dates === nothing ? nothing : copy(dates)
@@ -614,7 +696,7 @@ function estimate_arima(y::AbstractVector{T}, p::Int, d::Int, q::Int;
                         max_iter::Int=500,
                         dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
-    _validate_arima_inputs(y, p, d, q)
+    _validate_arima_inputs(y, p, d, q; include_intercept=include_intercept)
     dates !== nothing && length(dates) != length(y) && throw(ArgumentError(
         "dates length ($(length(dates))) must equal series length ($(length(y)))"))
     dts = dates === nothing ? nothing : copy(dates)
@@ -729,10 +811,12 @@ function _arima_mle_vcov(m::AbstractARIMAModel)
             H_coef = T_f(0.5) .* (H[1:n_coef, 1:n_coef] .+ H[1:n_coef, 1:n_coef]')
             Matrix{T_f}(robust_inv(H_coef))
         end
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         try
             Matrix{T_f}(robust_inv(H[1:n_coef, 1:n_coef]))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             return fill(T_f(NaN), n_coef, n_coef)
         end
     end
@@ -762,11 +846,72 @@ function _arima_mle_stderror(m::AbstractARIMAModel)
     return sqrt.(max.(diag(V), zero(T_f)))
 end
 
+"""
+    _arima_css_vcov(m::AbstractARIMAModel) -> Matrix
+
+Full CSS covariance matrix from the Hessian of the conditional Gaussian negative
+log-likelihood `S(ψ) / (2σ̂²)` evaluated in centered coordinates at the CSS optimum
+and mapped back to stored `(c, φ, θ)` via the exact linear Jacobian.
+"""
+function _arima_css_vcov(m::AbstractARIMAModel)
+    T_f = eltype(m.y)
+    p_order = ar_order(m)
+    q_order = ma_order(m)
+    has_int = _has_intercept(m)
+    n_coef = (has_int ? 1 : 0) + p_order + q_order
+    n_coef == 0 && return zeros(T_f, 0, 0)
+
+    y_raw = m isa ARIMAModel ? m.y_diff : m.y
+    phi = p_order > 0 ? (hasproperty(m, :phi) ? m.phi : T_f[]) : T_f[]
+    theta = q_order > 0 ? (hasproperty(m, :theta) ? m.theta : T_f[]) : T_f[]
+
+    y_shift = has_int ? mean(y_raw) : zero(T_f)
+    y_work = has_int ? (y_raw .- y_shift) : y_raw
+    c_work = has_int ? (m.c - y_shift * (one(T_f) - sum(phi))) : zero(T_f)
+    params_opt = _pack_arma_params(c_work, phi, theta; include_intercept=has_int)
+
+    s2 = max(m.sigma2, floatmin(T_f))
+    obj = par -> _css_objective(par, y_work, p_order, q_order; include_intercept=has_int) / (2 * s2)
+    H = _numerical_hessian(obj, params_opt)
+    C_work = try
+        H_sym = T_f(0.5) .* (H .+ H')
+        if isposdef(Symmetric(H_sym))
+            Matrix{T_f}(inv(Symmetric(H_sym)))
+        else
+            Matrix{T_f}(robust_inv(H_sym))
+        end
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
+        try
+            Matrix{T_f}(robust_inv(H))
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
+            return fill(T_f(NaN), n_coef, n_coef)
+        end
+    end
+
+    if has_int && p_order > 0 && !iszero(y_shift)
+        J = Matrix{T_f}(I, n_coef, n_coef)
+        @inbounds for i in 1:p_order
+            J[1, 1 + i] = -y_shift
+        end
+        V = J * C_work * J'
+        return T_f(0.5) .* (V .+ V')
+    end
+    return T_f(0.5) .* (C_work .+ C_work')
+end
+
+function _arima_css_stderror(m::AbstractARIMAModel)
+    T_f = eltype(m.y)
+    V = _arima_css_vcov(m)
+    return sqrt.(max.(diag(V), zero(T_f)))
+end
+
 """Full covariance matrix for AR, MA, ARMA, and ARIMA model coefficients."""
 StatsAPI.vcov(m::ARModel) = m.method == :ols ? _arima_ols_vcov(m) : _arima_mle_vcov(m)
-StatsAPI.vcov(m::MAModel) = _arima_mle_vcov(m)
-StatsAPI.vcov(m::ARMAModel) = _arima_mle_vcov(m)
-StatsAPI.vcov(m::ARIMAModel) = _arima_mle_vcov(m)
+StatsAPI.vcov(m::MAModel) = m.method == :css ? _arima_css_vcov(m) : _arima_mle_vcov(m)
+StatsAPI.vcov(m::ARMAModel) = m.method == :css ? _arima_css_vcov(m) : _arima_mle_vcov(m)
+StatsAPI.vcov(m::ARIMAModel) = m.method == :css ? _arima_css_vcov(m) : _arima_mle_vcov(m)
 
 """Standard errors for AR model coefficients."""
 function StatsAPI.stderror(m::ARModel)
@@ -774,13 +919,13 @@ function StatsAPI.stderror(m::ARModel)
 end
 
 """Standard errors for MA model coefficients."""
-StatsAPI.stderror(m::MAModel) = _arima_mle_stderror(m)
+StatsAPI.stderror(m::MAModel) = m.method == :css ? _arima_css_stderror(m) : _arima_mle_stderror(m)
 
 """Standard errors for ARMA model coefficients."""
-StatsAPI.stderror(m::ARMAModel) = _arima_mle_stderror(m)
+StatsAPI.stderror(m::ARMAModel) = m.method == :css ? _arima_css_stderror(m) : _arima_mle_stderror(m)
 
 """Standard errors for ARIMA model coefficients."""
-StatsAPI.stderror(m::ARIMAModel) = _arima_mle_stderror(m)
+StatsAPI.stderror(m::ARIMAModel) = m.method == :css ? _arima_css_stderror(m) : _arima_mle_stderror(m)
 
 # =============================================================================
 # StatsAPI fit Interface

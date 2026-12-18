@@ -126,6 +126,8 @@ function irf(sol::PerturbationSolution{T}, horizon::Int;
              irf_type::Symbol=:analytical, from::Symbol=:deterministic_ss,
              sss_method::Symbol=:pruned, n_draws::Int=500,
              shock_size::Real=1.0, ci_method::Symbol=:none,
+             rng=Random.default_rng(),
+             seed::Union{Integer,Nothing}=nothing,
              kwargs...) where {T<:AbstractFloat}
     irf_type in (:analytical, :girf, :stochastic_ss) ||
         throw(ArgumentError("irf_type must be :analytical, :stochastic_ss, or :girf; got :$irf_type"))
@@ -138,7 +140,8 @@ function irf(sol::PerturbationSolution{T}, horizon::Int;
     end
 
     if irf_type == :girf
-        return _girf(sol, horizon; n_draws=n_draws, shock_size=T(shock_size))
+        return _girf(sol, horizon; n_draws=n_draws, shock_size=T(shock_size),
+                     rng=rng, seed=seed)
     end
 
     # Analytical first-order IRFs
@@ -224,17 +227,19 @@ GIRF = E[y_{t+h} | eps_t = shock] - E[y_{t+h} | eps_t = 0], averaged over
 `n_draws` random draws of future shocks.
 """
 function _girf(sol::PerturbationSolution{T}, horizon::Int;
-               n_draws::Int=500, shock_size::T=one(T)) where {T<:AbstractFloat}
+               n_draws::Int=500, shock_size::T=one(T),
+               rng=Random.default_rng(),
+               seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
     n = nvars(sol)
     n_eps = nshocks(sol)
+    rng_eff = _resolve_repro_rng(rng, seed)
+    base_seed = rand(rng_eff, UInt64)
 
-    # Determine output variable count
+    # Determine output variable count (simulate(::PerturbationSolution) already slices to original_endog)
     if sol.spec.augmented
-        orig_idx = _original_var_indices(sol.spec)
         var_names = [string(s) for s in sol.spec.original_endog]
-        n_out = length(orig_idx)
+        n_out = length(sol.spec.original_endog)
     else
-        orig_idx = collect(1:n)
         var_names = sol.spec.varnames
         n_out = n
     end
@@ -246,9 +251,9 @@ function _girf(sol::PerturbationSolution{T}, horizon::Int;
         # Compute Monte Carlo GIRF differences in parallel, then reduce in deterministic order
         diffs = Vector{Matrix{T}}(undef, n_draws)
 
-        let j = j
+        let j = j, base_seed = base_seed
             _parallel_for(n_draws) do d
-                rng_draw = Random.Xoshiro(d * 31 + j * 17)
+                rng_draw = Random.Xoshiro(hash((j, d, base_seed)))
 
                 # Common future shocks for both shocked and baseline
                 future_shocks = randn(rng_draw, T, horizon, n_eps)
@@ -260,13 +265,12 @@ function _girf(sol::PerturbationSolution{T}, horizon::Int;
                 # Baseline path: no impulse
                 baseline_shocks = copy(future_shocks)
 
-                # Simulate both paths
+                # Simulate both paths (already sliced to original_endog when sol.spec.augmented)
                 sim_shocked  = simulate(sol, horizon; shock_draws=shocked_shocks)
                 sim_baseline = simulate(sol, horizon; shock_draws=baseline_shocks)
 
                 # Difference
-                diff = sim_shocked .- sim_baseline
-                diffs[d] = diff[:, orig_idx]
+                diffs[d] = sim_shocked .- sim_baseline
             end
         end
 
@@ -391,11 +395,10 @@ function _fevd_unconditional(sol::PerturbationSolution{T}) where {T}
         orig_idx = _original_var_indices(sol.spec)
         decomp = decomp[orig_idx, :, :]
         props = props[orig_idx, :, :]
-        n = length(orig_idx)
+        var_names = [string(s) for s in sol.spec.original_endog]
+    else
+        var_names = sol.spec.varnames
     end
-
-    var_names = [string(sol.spec.endog[i]) for i in 1:(sol.spec.augmented ?
-                 length(_original_var_indices(sol.spec)) : n)]
     shock_names = [string(s) for s in sol.spec.exog]
 
     FEVD{T}(decomp, props, var_names, shock_names)

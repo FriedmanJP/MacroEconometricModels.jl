@@ -190,18 +190,22 @@ end
 # LM Test — ARIMA Family
 # =============================================================================
 
-"""Extract optimization parameters from an ARIMA-class model."""
+"""Extract optimization parameters from an ARIMA-class model (converting stored AR intercept
+`c = μ(1 - Σφᵢ)` into the process mean `μ` expected by `_arma_negloglik`)."""
 function _arima_to_optim_params(m::AbstractARIMAModel; include_intercept::Bool=true)
     T = eltype(m.y)
     phi = m isa ARModel ? m.phi : (m isa MAModel ? T[] : m.phi)
     theta = m isa ARModel ? T[] : (m isa MAModel ? m.theta : m.theta)
-    _pack_arma_params(m.c, phi, theta; include_intercept=include_intercept, log_sigma2=log(m.sigma2))
+    y_work = m isa ARIMAModel ? m.y_diff : m.y
+    denom = one(T) - sum(phi)
+    mu = include_intercept ? (abs(denom) > T(1e-10) ? m.c / denom : mean(y_work)) : zero(T)
+    _pack_arma_params(mu, phi, theta; include_intercept=include_intercept, log_sigma2=log(m.sigma2))
 end
 
 """Embed restricted ARIMA parameters into unrestricted parameter space (zero-pad)."""
 function _embed_arima_params(theta_R::Vector{T}, p_R::Int, q_R::Int, p_U::Int, q_U::Int;
                              include_intercept::Bool=true) where {T}
-    # Layout: ([c], φ₁..φ_pR, θ₁..θ_qR, log(σ²))
+    # Layout: ([μ], φ₁..φ_pR, θ₁..θ_qR, log(σ²))
     off = include_intercept ? 1 : 0
     phi_R = theta_R[(1 + off):(off + p_R)]
     theta_R_ma = theta_R[(1 + off + p_R):(off + p_R + q_R)]
@@ -218,8 +222,72 @@ function _embed_arima_params(theta_R::Vector{T}, p_R::Int, q_R::Int, p_U::Int, q
     end
 end
 
+"""LM test for SARIMA model pairs using the full multiplicative seasonal log-likelihood."""
+function _lm_sarima(m_R::SARIMAModel{T}, m_U::SARIMAModel{T}) where {T}
+    (m_R.d == m_U.d && m_R.D == m_U.D && m_R.s == m_U.s) ||
+        throw(ArgumentError(
+            "SARIMA models must share identical (d, D, s); got ($(m_R.d),$(m_R.D),$(m_R.s)) vs ($(m_U.d),$(m_U.D),$(m_U.s))"))
+    p_R, q_R, P_R, Q_R = m_R.p, m_R.q, m_R.P, m_R.Q
+    p_U, q_U, P_U, Q_U = m_U.p, m_U.q, m_U.P, m_U.Q
+    (p_U >= p_R && q_U >= q_R && P_U >= P_R && Q_U >= Q_R &&
+        (p_U > p_R || q_U > q_R || P_U > P_R || Q_U > Q_R)) ||
+        throw(ArgumentError(
+            "SARIMA models are not nested: restricted (p=$p_R,q=$q_R,P=$P_R,Q=$Q_R) vs unrestricted (p=$p_U,q=$q_U,P=$P_U,Q=$Q_U)"))
+
+    y = m_R.y_diff
+    length(y) == length(m_U.y_diff) && y == m_U.y_diff ||
+        throw(ArgumentError("SARIMA models must be estimated on the same data"))
+
+    has_int = !(m_R.c == zero(T) && m_U.c == zero(T))
+    phi_e_R = _expand_ar(m_R.phi, m_R.Phi, m_R.s)
+    denom = one(T) - sum(phi_e_R)
+    mu_R = has_int ? (abs(denom) > T(1e-10) ? m_R.c / denom : mean(y)) : zero(T)
+
+    phi_U = vcat(m_R.phi, zeros(T, p_U - p_R))
+    theta_U = vcat(m_R.theta, zeros(T, q_U - q_R))
+    Phi_U = vcat(m_R.Phi, zeros(T, P_U - P_R))
+    Theta_U = vcat(m_R.Theta, zeros(T, Q_U - Q_R))
+    theta_embedded = _pack_sarima(mu_R, phi_U, theta_U, Phi_U, Theta_U;
+                                  include_intercept=has_int, log_sigma2=log(m_R.sigma2))
+    negloglik = params -> _sarima_negloglik(params, y, p_U, q_U, P_U, Q_U, m_U.s;
+                                            include_intercept=has_int)
+    df = dof(m_U) - dof(m_R)
+    _lm_test_core(negloglik, theta_embedded, df, length(y))
+end
+
+"""LM test for ARFIMA model pairs using the full fractional log-likelihood."""
+function _lm_arfima(m_R::ARFIMAModel{T}, m_U::ARFIMAModel{T}) where {T}
+    m_R.method == m_U.method ||
+        throw(ArgumentError("ARFIMA models must use the same estimation method (got :$(m_R.method) vs :$(m_U.method))"))
+    p_R, q_R = m_R.p, m_R.q
+    p_U, q_U = m_U.p, m_U.q
+    (p_U >= p_R && q_U >= q_R && (p_U > p_R || q_U > q_R)) ||
+        throw(ArgumentError(
+            "ARFIMA models are not nested: restricted (p=$p_R,q=$q_R) vs unrestricted (p=$p_U,q=$q_U)"))
+    length(m_R.y) == length(m_U.y) && m_R.y == m_U.y ||
+        throw(ArgumentError("ARFIMA models must be estimated on the same data"))
+
+    phi_U = vcat(m_R.phi, zeros(T, p_U - p_R))
+    theta_U = vcat(m_R.theta, zeros(T, q_U - q_R))
+    pv_embedded = vcat(_arfima_xi(m_R.d), m_R.c, phi_U, theta_U)
+    negloglik = pv -> _arfima_negloglik(pv, m_R.y, p_U, q_U, m_R.method)
+    df = dof(m_U) - dof(m_R)
+    _lm_test_core(negloglik, pv_embedded, df, length(m_R.y))
+end
+
 """LM test for ARIMA-class model pairs."""
 function _lm_arima(m_R::AbstractARIMAModel, m_U::AbstractARIMAModel)
+    if (m_R isa ARFIMAModel) || (m_U isa ARFIMAModel)
+        (m_R isa ARFIMAModel && m_U isa ARFIMAModel) ||
+            throw(ArgumentError("Cannot run LM test comparing ARFIMAModel with $(typeof(m_R isa ARFIMAModel ? m_U : m_R)); estimate both with estimate_arfima"))
+        return _lm_arfima(m_R, m_U)
+    end
+    if (m_R isa SARIMAModel) || (m_U isa SARIMAModel)
+        (m_R isa SARIMAModel && m_U isa SARIMAModel) ||
+            throw(ArgumentError("Cannot run LM test comparing SARIMAModel with $(typeof(m_R isa SARIMAModel ? m_U : m_R)); estimate both with estimate_sarima"))
+        return _lm_sarima(m_R, m_U)
+    end
+
     T = eltype(m_R.y)
     p_R, q_R = ar_order(m_R), ma_order(m_R)
     p_U, q_U = ar_order(m_U), ma_order(m_U)

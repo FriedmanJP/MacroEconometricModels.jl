@@ -172,19 +172,28 @@ const FIX = joinpath(@__DIR__, "fixtures")
         @test MacroEconometricModels._wiod_year_from_name("wiot09_row_apr12.xlsx") == 2009
         @test MacroEconometricModels._wiod_year_from_name("wiot95_row_apr12.xlsx") == 1995
 
-        # Extension-absent stubs + string sheet= accepted without MethodError (M-5) + .xls error
+        # Extension-absent empty generic hooks (L-05) + string sheet= accepted without MethodError (M-5) + .xls error
         @test Base.get_extension(MacroEconometricModels, :MacroEconometricModelsZipFileExt) === nothing
         @test Base.get_extension(MacroEconometricModels, :MacroEconometricModelsXLSXExt) === nothing
+        @test isempty(methods(MacroEconometricModels._parse_zip_io_ext))
+        @test isempty(methods(MacroEconometricModels._zip_member_text_ext))
+        @test isempty(methods(MacroEconometricModels._zip_member_names_ext))
+        @test isempty(methods(MacroEconometricModels._parse_xlsx_io_ext))
+        @test isempty(methods(MacroEconometricModels._xlsx_sheet_matrix_ext))
         mktempdir() do dir
             zp = joinpath(dir, "t.zip"); touch(zp)
             e_z = try parse_icio(zp); nothing catch e; e end
             @test e_z isa ArgumentError && occursin("ZipFile", sprint(showerror, e_z))
+            e_zg = try parse_io(zp); nothing catch e; e end
+            @test e_zg isa ArgumentError && occursin("ZipFile", sprint(showerror, e_zg))
 
             xp = joinpath(dir, "t.xlsx"); touch(xp)
             e_x1 = try parse_wiod(xp); nothing catch e; e end
             @test e_x1 isa ArgumentError && occursin("XLSX", sprint(showerror, e_x1))
             e_x2 = try parse_wiod(xp; sheet="WIOT"); nothing catch e; e end
             @test e_x2 isa ArgumentError && occursin("XLSX", sprint(showerror, e_x2))
+            e_xg = try parse_io(xp); nothing catch e; e end
+            @test e_xg isa ArgumentError && occursin("XLSX", sprint(showerror, e_xg))
 
             xls = joinpath(dir, "old.xls"); touch(xls)
             e_xls = try parse_wiod(xls); nothing catch e; e end

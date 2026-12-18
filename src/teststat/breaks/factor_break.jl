@@ -52,14 +52,16 @@ Test for structural breaks in factor models.
 
 # Keyword Arguments
 - `method::Symbol=:breitung_eickmeier`: Test method (`:breitung_eickmeier`, `:chen_dolado_gonzalo`, or `:han_inoue`; default `:chen_dolado_gonzalo` when `r` is omitted)
-- `nsim`, `nboot`, `seed`: control the simulated null reference of the two pooled
-  statistics, `:breitung_eickmeier` and `:han_inoue` (`nsim = 0` picks
-  `clamp(100N, 2000, 20000)` draws). Ignored by `:chen_dolado_gonzalo`. The
-  default seeds make the p-values reproducible across calls.
+- `nsim`, `nboot`, `seed`: control the simulated null reference. For `:breitung_eickmeier`,
+  `nsim = 0` picks `clamp(100N, 2000, 20000)` per-series draws and `nboot` controls pooled
+  bootstrap draws. For `:han_inoue`, default `nsim = 0` uses the analytic Andrews (1993)
+  sup-Wald distribution, while setting `nsim > 0` (or non-default `nboot`/`seed`) simulates
+  the finite-sample discrete-grid Brownian-bridge null using `seed`. Ignored by
+  `:chen_dolado_gonzalo`. The default seeds make p-values reproducible across calls.
 
 # Returns
 `FactorBreakResult{T}` with test statistic, p-value, estimated break date, and
-method. For the two pooled methods, `series_statistics` and `series_break_dates`
+method. For `:breitung_eickmeier`, `series_statistics` and `series_break_dates`
 carry each series' own sup statistic and maximizing date; `report`/`show`
 list the largest ones. They identify the breaking series when a modest subset of
 the panel breaks — a break large enough to rotate the estimated factor space
@@ -440,7 +442,7 @@ function _cdg_select_r(X::AbstractMatrix{T}) where {T<:AbstractFloat}
     T_obs, N = size(X)
     r_max = clamp(floor(Int, sqrt(min(T_obs, N))), 1, 10)
     r_max == 1 && return 1
-    return select_factors(X, r_max).r_IC2
+    return argmin(select_factors(X, r_max).IC2)
 end
 
 """
@@ -542,12 +544,12 @@ function _han_inoue_test(X::AbstractMatrix{T}, r::Int;
                          trimming::Real=0.15,
                          kernel::Symbol=:bartlett,
                          bandwidth=:nw94,
-                         nsim::Int=0, nboot::Int=2000,
+                         nsim::Union{Int,Nothing}=nothing, nboot::Int=2000,
                          seed::Integer=_HI_NULL_SEED) where {T<:AbstractFloat}
     T_obs, N = size(X)
     validate_factor_inputs(T_obs, N, r)
     (zero(T) < T(trimming) < T(0.5)) || throw(ArgumentError("trimming must be in (0, 0.5); got $trimming"))
-    nsim >= 0 || throw(ArgumentError("nsim must be non-negative; got $nsim"))
+    (nsim === nothing || nsim > 0) || throw(ArgumentError("nsim must be positive; got $nsim"))
     nboot > 0 || throw(ArgumentError("nboot must be positive; got $nboot"))
 
     # Estimate full-sample PCA factors; normalized so F̂'F̂ / T = I_r
@@ -597,7 +599,47 @@ function _han_inoue_test(X::AbstractMatrix{T}, r::Int;
     end
 
     stat = max(stat, zero(T))
-    pval = _andrews_pvalue(stat, q, :sup, T; trimming=T(trimming))
+    use_sim = (nsim !== nothing) || (nboot != 2000) || (seed != _HI_NULL_SEED)
+    pval = if use_sim
+        n_draws = nsim !== nothing ? nsim : nboot
+        rng = Random.Xoshiro(UInt64(seed))
+        Z = Matrix{Float64}(undef, T_obs, q)
+        Sb = Vector{Float64}(undef, q)
+        inv_sqrt_T = 1.0 / sqrt(Float64(T_obs))
+        exceed = 0
+        stat64 = Float64(stat)
+        for _ in 1:n_draws
+            randn!(rng, Z)
+            # Bridge centering: demean each column so cumulative sum ends at 0
+            @inbounds for j in 1:q
+                m_j = 0.0
+                for t in 1:T_obs
+                    m_j += Z[t, j]
+                end
+                m_j /= Float64(T_obs)
+                for t in 1:T_obs
+                    Z[t, j] -= m_j
+                end
+            end
+            fill!(Sb, 0.0)
+            sup_b = 0.0
+            @inbounds for t in 1:t_end
+                s2 = 0.0
+                for j in 1:q
+                    Sb[j] += Z[t, j] * inv_sqrt_T
+                    s2 += Sb[j] * Sb[j]
+                end
+                t < t_start && continue
+                pi_t = Float64(t) / Float64(T_obs)
+                w_b = s2 / (pi_t * (1.0 - pi_t))
+                w_b > sup_b && (sup_b = w_b)
+            end
+            sup_b >= stat64 && (exceed += 1)
+        end
+        T((exceed + 1) / (n_draws + 1))
+    else
+        _andrews_pvalue(stat, q, :sup, T; trimming=T(trimming))
+    end
 
     FactorBreakResult{T}(stat, pval, break_date, :han_inoue, r, T_obs, N)
 end

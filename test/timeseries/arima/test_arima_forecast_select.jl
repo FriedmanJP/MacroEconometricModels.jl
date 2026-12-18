@@ -470,4 +470,40 @@ end
         @test fc_scal.forecast ≈ 100.0 .* fc_base.forecast rtol=1e-3
         @test fc_scal.se ≈ 100.0 .* fc_base.se rtol=1e-3
     end
+
+    @testset "Wave 4B H3 & F5: select_arima_order honors criterion (:aic/:aicc/:bic) & _validate_data" begin
+        rng = Xoshiro(20403)
+        y = dgp_arima(rng; phi=[0.5, -0.25], T=90).y
+
+        for crit in (:aic, :aicc, :bic)
+            sel = select_arima_order(y, 2, 2; criterion=crit)
+            @test sel.criterion === crit
+            mat = crit === :aic ? sel.aic_matrix : (crit === :aicc ? sel.aicc_matrix : sel.bic_matrix)
+            @test size(sel.aicc_matrix) == size(sel.aic_matrix)
+            idx = argmin(mat)
+            @test sel.best_p == idx[1] - 1
+            @test sel.best_q == idx[2] - 1
+            @test ar_order(sel.best_model) == sel.best_p
+            @test ma_order(sel.best_model) == sel.best_q
+            # ic_table defaults to sel.criterion and supports :aicc
+            tbl = ic_table(sel)
+            @test occursin(uppercase(string(crit)), tbl)
+            @test occursin(uppercase(string(crit)), sprint(show, sel))
+        end
+
+        # auto_arima(stepwise=false) agrees with select_arima_order.best_model
+        for crit in (:aic, :aicc, :bic)
+            sel = select_arima_order(y, 2, 1; criterion=crit)
+            ma = auto_arima(y; max_p=2, max_q=1, max_d=0, criterion=crit, stepwise=false)
+            @test ar_order(ma) == sel.best_p
+            @test ma_order(ma) == sel.best_q
+        end
+
+        # F5: NaN / Inf rejected cleanly
+        y_nan = copy(y); y_nan[5] = NaN
+        y_inf = copy(y); y_inf[5] = Inf
+        @test_throws DataValidationError select_arima_order(y_nan, 1, 1)
+        @test_throws DataValidationError select_arima_order(y_inf, 1, 1)
+        @test_throws DataValidationError auto_arima(y_nan; max_p=1, max_q=1, max_d=0)
+    end
 end

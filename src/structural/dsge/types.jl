@@ -41,24 +41,28 @@ struct LinearDSGE{T<:AbstractFloat}
 
     function LinearDSGE{T}(Gamma0, Gamma1, C, Psi, Pi, spec) where {T<:AbstractFloat}
         n = spec.n_endog
-        size(Gamma0) == (n, n) || throw(DimensionMismatch(
-            "LinearDSGE: Gamma0 must be $(n)×$(n), got $(size(Gamma0)) — ensure linearized matrix dimensions match spec.n_endog = $n."))
-        size(Gamma1) == (n, n) || throw(DimensionMismatch(
-            "LinearDSGE: Gamma1 must be $(n)×$(n), got $(size(Gamma1)) — ensure linearized matrix dimensions match spec.n_endog = $n."))
-        length(C) == n || throw(DimensionMismatch(
-            "LinearDSGE: C must have length $n, got $(length(C)) — ensure constant vector length matches spec.n_endog = $n."))
-        size(Psi, 1) == n || throw(DimensionMismatch(
-            "LinearDSGE: Psi must have $n rows, got $(size(Psi, 1)) — ensure shock loading matrix rows match spec.n_endog = $n."))
-        size(Pi, 1) == n || throw(DimensionMismatch(
-            "LinearDSGE: Pi must have $n rows, got $(size(Pi, 1)) — ensure expectational error matrix rows match spec.n_endog = $n."))
+        k = size(Pi, 2)
+        m = size(Gamma0, 1)
+        (m == n || m == n + k) || throw(DimensionMismatch(
+            "LinearDSGE: Gamma0 row dimension ($m) must match spec.n_endog ($n) or Sims state-expanded dimension $(n + k)."))
+        size(Gamma0) == (m, m) || throw(DimensionMismatch(
+            "LinearDSGE: Gamma0 must be $(m)×$(m), got $(size(Gamma0))."))
+        size(Gamma1) == (m, m) || throw(DimensionMismatch(
+            "LinearDSGE: Gamma1 must be $(m)×$(m), got $(size(Gamma1))."))
+        length(C) == m || throw(DimensionMismatch(
+            "LinearDSGE: C must have length $m, got $(length(C))."))
+        size(Psi, 1) == m || throw(DimensionMismatch(
+            "LinearDSGE: Psi must have $m rows, got $(size(Psi, 1))."))
+        size(Pi, 1) == m || throw(DimensionMismatch(
+            "LinearDSGE: Pi must have $m rows, got $(size(Pi, 1))."))
         new{T}(Gamma0, Gamma1, C, Psi, Pi, spec)
     end
 end
 
 function Base.show(io::IO, ld::LinearDSGE{T}) where {T}
-    n = ld.spec.n_endog
+    m = size(ld.Gamma0, 1)
     spec_data = Any[
-        "State dimension"   n;
+        "State dimension"   m;
         "Shocks"            size(ld.Psi, 2);
         "Expectation errors" size(ld.Pi, 2);
         "rank(Γ₀)"         rank(ld.Gamma0);
@@ -450,7 +454,11 @@ nvars(sol::ProjectionSolution) = sol.spec.n_endog
 nshocks(sol::ProjectionSolution) = sol.spec.n_exog
 nstates(sol::ProjectionSolution) = length(sol.state_indices)
 ncontrols(sol::ProjectionSolution) = length(sol.control_indices)
-is_determined(sol::ProjectionSolution) = sol.converged
+function is_determined(sol::ProjectionSolution)
+    sol.converged || return false
+    isempty(sol.spec.steady_state) && return true
+    return _gensys_qz(sol.spec, sol.linear; warn_cluster=false).eu == [1, 1]
+end
 is_stable(sol::ProjectionSolution) = sol.converged
 
 function Base.show(io::IO, sol::ProjectionSolution{T}) where {T}
@@ -514,6 +522,7 @@ DSGE model estimated via GMM (IRF matching or Euler equation moments).
 - `solution::Union{DSGESolution{T}, PerturbationSolution{T}}` — solution at estimated parameters
 - `converged::Bool` — optimization convergence
 - `spec::_CompiledSpec{T,_NoAgents}` — model specification
+- `n_obs::Int` — number of sample time observations (`T_obs`) used in estimation
 """
 struct DSGEEstimation{T<:AbstractFloat} <: AbstractDSGEModel
     theta::Vector{T}
@@ -525,16 +534,19 @@ struct DSGEEstimation{T<:AbstractFloat} <: AbstractDSGEModel
     solution::Union{DSGESolution{T}, PerturbationSolution{T}, ProjectionSolution{T}}
     converged::Bool
     spec::_CompiledSpec{T,_NoAgents}
+    n_obs::Int
 
     function DSGEEstimation{T}(theta, vcov, param_names, method, J_stat, J_pvalue,
-                                solution, converged, spec) where {T<:AbstractFloat}
+                                solution, converged, spec, n_obs::Int=0) where {T<:AbstractFloat}
         length(theta) == length(param_names) || throw(DimensionMismatch(
             "DSGEEstimation: theta length ($(length(theta))) must match param_names length ($(length(param_names))) — pass one parameter estimate per parameter name."))
         size(vcov) == (length(theta), length(theta)) || throw(DimensionMismatch(
             "DSGEEstimation: vcov must be $(length(theta))×$(length(theta)), got $(size(vcov)) — ensure covariance matrix matches parameter vector length."))
         method ∈ (:irf_matching, :euler_gmm, :smm, :analytical_gmm) || throw(ArgumentError(
             "DSGEEstimation: unknown estimation method :$method — use :irf_matching, :euler_gmm, :smm, or :analytical_gmm."))
-        new{T}(theta, vcov, param_names, method, J_stat, J_pvalue, solution, converged, spec)
+        n_obs >= 0 || throw(ArgumentError(
+            "DSGEEstimation: n_obs must be non-negative, got $n_obs."))
+        new{T}(theta, vcov, param_names, method, J_stat, J_pvalue, solution, converged, spec, n_obs)
     end
 end
 
@@ -684,12 +696,13 @@ struct OccBinIRF{T<:AbstractFloat} <: AbstractImpulseResponse
 end
 
 function Base.show(io::IO, oirf::OccBinIRF{T}) where {T}
+    H = size(oirf.piecewise, 1)
     binding_periods = sum(oirf.regime_history .> 0)
     max_dev = maximum(abs.(oirf.piecewise .- oirf.linear))
     spec_data = Any[
         "Shock"           oirf.shock_name;
         "Variables"       size(oirf.piecewise, 2);
-        "Horizon"         size(oirf.piecewise, 1);
+        "Horizon"         (H > 0 ? "$H (h = 0..$(H - 1))" : "0");
         "Binding periods" binding_periods;
         "Max deviation"   round(max_dev; digits=6);
     ]

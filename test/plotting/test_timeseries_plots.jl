@@ -489,6 +489,16 @@ end
         @test occursin("2024Q1", p_mfc.html)
         @test occursin("var(--mem-forecast-tint)", p_mfc.html)
 
+        # Direct h-step (1-element) MIDASForecast plots at x = fc.horizon (4), not x = 1 (#127)
+        mfc_dir = MIDASForecast{Float64}([1.5], [1.2], [1.8], [0.15], 4, 0.95)
+        p_mfc_dir = plot_result(mfc_dir)
+        _check_ts_svg(p_mfc_dir; expect_single=true)
+        @test occursin("\"x\":4", p_mfc_dir.html)
+        @test !occursin("\"x\":1", p_mfc_dir.html)
+        p_mfc_dir_h = plot_result(mfc_dir; history=hist_u, n_history=6, dates=qdates)
+        _check_ts_svg(p_mfc_dir_h; expect_single=true)
+        @test occursin("\"x\":4", p_mfc_dir_h.html) && occursin("2024Q4", p_mfc_dir_h.html)
+
         tfc = ThresholdForecast{Float64}([0.5, 0.7, 0.8], [0.2, 0.3, 0.3],
                                          [0.8, 1.1, 1.3], [0.15, 0.2, 0.25], 3, 0.90, 200)
         _check_ts_svg(plot_result(tfc; history=hist_u, n_history=10); expect_single=true)
@@ -502,5 +512,21 @@ end
                            expect_single=true)
         nfc_mat = NowcastForecast{Float64}(randn(rng, 4, 2), 4, nothing, ["GDP", HOSTILE_NAME])
         _check_ts_svg(plot_result(nfc_mat; vars=["GDP", HOSTILE_NAME]))
+    end
+
+    @testset "Wave 5B H3: plot_result(::NARDLModel) canonical horizon & strict kwarg guard" begin
+        rng = Xoshiro(111206)
+        x_n = cumsum(randn(rng, 100))
+        y_n = 0.4 .* x_n .+ randn(rng, 100) .* 0.5
+        m_n = estimate_nardl(y_n, reshape(x_n, :, 1); p=1, q=1)
+        p_h = plot_result(m_n; horizon=8)
+        check_plot(p_h); assert_all_json_valid(p_h)
+        p_b = plot_result(m_n; horizon=6, bootstrap=true, n_boot=10, seed=42)
+        check_plot(p_b)
+        p_d = plot_result(m_n; view=:diagnostics, lags=8)
+        check_plot(p_d)
+        @test_throws ArgumentError plot_result(m_n; view=:multipliers, H=8)
+        @test_throws ArgumentError plot_result(m_n; view=:multipliers, bogus_kw=123)
+        @test_throws ArgumentError plot_result(m_n; view=:diagnostics, bogus_kw=123)
     end
 end

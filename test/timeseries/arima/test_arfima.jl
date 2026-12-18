@@ -452,4 +452,22 @@ end
         @test rej_lw_h1 / 20 >= 0.85
     end
 
+    @testset "Wave 4B L1-L2 & F5: ARFIMA trunc_lag parity & GPH/Local Whittle _validate_data" begin
+        x = _sim_arfima(404, 300, 0.25, 0.3)
+        m30 = estimate_arfima(x, 1, 0; method=:mle, trunc_lag=30)
+        @test m30.trunc_lag == 30
+        @test StatsAPI.stderror(m30)[2] ≈ m30.d_se atol=1e-12
+        fc30 = forecast(m30, 5)
+        fc30_exp = forecast(m30, 5; trunc_lag=30)
+        @test fc30.forecast ≈ fc30_exp.forecast atol=1e-12
+        @test_throws ArgumentError forecast(m30, 5; trunc_lag=0)
+
+        x_nan = copy(x); x_nan[12] = NaN
+        x_inf = copy(x); x_inf[12] = -Inf
+        @test_throws DataValidationError test_gph(x_nan)
+        @test_throws DataValidationError test_gph(x_inf)
+        @test_throws DataValidationError test_local_whittle(x_nan)
+        @test_throws DataValidationError test_local_whittle(x_inf)
+    end
+
 end

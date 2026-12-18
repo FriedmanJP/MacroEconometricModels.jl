@@ -68,6 +68,7 @@ result = filter_boosted_hp(y; stopping=:fixed, max_iter=5)
 function filter_boosted_hp(y::AbstractVector{T}; lambda::Real=T(1600),
                            stopping::Symbol=:bic, max_iter::Int=100,
                            alpha::Real=T(0.05)) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     T_obs = length(y)
     T_obs < 3 && throw(ArgumentError("Boosted HP requires at least 3 observations, got $T_obs"))
     lambda < 0 && throw(ArgumentError("lambda must be non-negative, got $lambda"))
@@ -342,7 +343,8 @@ function _adf_pvalue(cyc::Vector{T}) where {T<:AbstractFloat}
     try
         result = test_adf(cyc; trend=:trend, lags=lag_count)
         return T(result.pvalue)
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError || _err isa DataValidationError) || rethrow(_err)
         return one(T)  # if test fails, assume non-stationary
     end
 end

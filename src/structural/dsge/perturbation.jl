@@ -72,10 +72,11 @@ A `PerturbationSolution{T}` containing the policy function coefficients:
 function perturbation_solver(spec::_CompiledSpec{T};
                               order::Int=2,
                               method::Symbol=:gensys,
-                              gmres_tol::T=T(1e-8),
+                              gmres_tol::T=default_abstol(T),
                               gmres_max_outer::Int=20,
                               sylvester_method::Symbol=:auto,
-                              sylvester_tol::T=T(1e-8)) where {T<:AbstractFloat}
+                              sylvester_tol::T=default_abstol(T),
+                              allow_indeterminate::Bool=false) where {T<:AbstractFloat}
     order in (1, 2, 3) || throw(ArgumentError("order must be 1, 2, or 3; got $order"))
     isempty(spec.steady_state) &&
         throw(ArgumentError("Must compute steady state first (call compute_steady_state)"))
@@ -88,16 +89,15 @@ function perturbation_solver(spec::_CompiledSpec{T};
     ld, f_lead = _linearize_with_lead(spec)
 
     # Reuse first-order Jacobians computed once in _linearize_with_lead (#998)
-    f_0 = ld.Gamma0
-    f_1 = -ld.Gamma1
-    f_eps = -ld.Psi
+    f_0, f_1, f_eps, _ = _extract_raw_jacobians(ld)
     qz_result = _solve_qz_quadratic(f_0, f_1, f_lead, f_eps)
 
     scale = max(norm(f_0, Inf), norm(f_1, Inf), norm(f_lead, Inf), one(T))
-    div_pert = T(1) + T(1e-8)
+    div_pert = _qz_default_div(T)
+    resid_tol = default_abstol(T)
     g_finite = all(isfinite, qz_result.G)
     qz_ok = g_finite && all(isfinite, qz_result.impact) &&
-            qz_result.residual < T(1e-8) * scale &&
+            qz_result.residual < resid_tol * scale &&
             maximum(abs, eigvals(qz_result.G); init=zero(T)) < div_pert
 
     uc_ok = false
@@ -110,7 +110,7 @@ function perturbation_solver(spec::_CompiledSpec{T};
             resid_uc = (f_0 + f_lead * uc_result.G1) * uc_result.G1 + f_1
             # Accept the UC solvent only if it is also stable — a converged-but-explosive G1
             # must fall back to the stable QZ solvent (#213).
-            uc_ok = maximum(abs.(resid_uc); init=zero(T)) < T(1e-8) * scale && uc_result.converged &&
+            uc_ok = maximum(abs.(resid_uc); init=zero(T)) < resid_tol * scale && uc_result.converged &&
                     maximum(abs.(uc_result.eigenvalues); init=zero(T)) < div_pert
         catch
         end
@@ -119,6 +119,18 @@ function perturbation_solver(spec::_CompiledSpec{T};
     G1 = uc_ok ? uc_result.G1 : qz_result.G
     impact = uc_ok ? uc_result.impact : qz_result.impact
     eu = qz_result.eu
+
+    if !allow_indeterminate && (eu[1] != 1 || eu[2] != 1)
+        reason = eu[1] == 0 ? "no stable equilibrium exists (eu=$(eu))" :
+                              "equilibrium is indeterminate / non-unique (eu=$(eu))"
+        throw(DSGESolveError(
+            "perturbation_solver: first-order model is not determinate — $reason. " *
+            "Check Blanchard–Kahn / Sims determinacy conditions (or pass allow_indeterminate=true to override)."))
+    end
+    if !all(isfinite, G1) || !all(isfinite, impact)
+        throw(DSGESolveError(
+            "perturbation_solver: first-order solution produced non-finite policy matrices (eu=$(eu))."))
+    end
 
     n = spec.n_endog
     n_eps = spec.n_exog
@@ -1430,7 +1442,7 @@ exhausted before reaching `gmres_tol`, it recomputes the true relative residual 
 `@warn`s rather than silently returning an inaccurate iterate.
 """
 function _gmres_solve!(matvec!, rhs::AbstractVector{T}, total::Int;
-        gmres_tol::T=T(1e-8), gmres_max_outer::Int=20) where {T<:AbstractFloat}
+        gmres_tol::T=default_abstol(T), gmres_max_outer::Int=20) where {T<:AbstractFloat}
     rhs_norm = norm(rhs)
     rhs_norm == 0 && return zeros(T, total)   # trivial RHS; avoids the r./beta = 0/0 → NaN below
 
@@ -1550,8 +1562,8 @@ general-operator method above build the identical `LHS`, so those two are bit-id
 """
 function _solve_kronecker_sylvester(f_c::Matrix{T}, f_f::Matrix{T},
         M::Matrix{T}, RHS::Matrix{T}, n::Int, nvd::Int, order::Int;
-        gmres_tol::T=T(1e-8), gmres_max_outer::Int=20,
-        sylvester_method::Symbol=:auto, sylvester_tol::T=T(1e-8)) where {T<:AbstractFloat}
+        gmres_tol::T=default_abstol(T), gmres_max_outer::Int=20,
+        sylvester_method::Symbol=:auto, sylvester_tol::T=default_abstol(T)) where {T<:AbstractFloat}
     sylvester_method in (:auto, :kamenik, :dense, :gmres) || throw(ArgumentError(
         "sylvester_method must be :auto, :kamenik, :dense, or :gmres; got :$sylvester_method"))
     total = n * nvd

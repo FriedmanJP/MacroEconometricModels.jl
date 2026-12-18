@@ -86,7 +86,10 @@ function estimate_nardl(y::AbstractVector{T}, X::AbstractMatrix{T};
                         case::Int=3,
                         xnames::Union{Nothing,Vector{String}}=nothing,
                         yname::AbstractString="y") where {T<:AbstractFloat}
+    _validate_data(y, "y")
+    _validate_data(X, "X")
     N, k0 = size(X)
+    k0 >= 1 || throw(ArgumentError("X must have at least one regressor column"))
     length(y) == N || throw(ArgumentError("y has length $(length(y)); X has $N rows"))
     vnames = xnames === nothing ? ["x$j" for j in 1:k0] : xnames
     length(vnames) == k0 || throw(ArgumentError("xnames must have length $k0"))
@@ -464,7 +467,7 @@ function Base.show(io::IO, m::NARDLModel{T}) where {T}
         "Case"           get(_ARDL_CASE_DESC, a.case, string(a.case));
         "Selection"      a.selected ? uppercase(string(a.ic)) * " grid" : "fixed";
         "Observations"   a.n;
-        "Coefficients"   dof(a);
+        "Coefficients"   (isempty(a.omitted) ? a.K : count(.!a.omitted));
         "σ̂²"             _fmt(a.sigma2);
         "AIC"            _fmt(a.aic; digits=2);
         "BIC"            _fmt(a.bic; digits=2)

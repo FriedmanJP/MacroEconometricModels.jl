@@ -17,7 +17,8 @@ scenario through the Leontief inverse (optionally household-closed or mixed).
 - `by_sector` — ``n \\times 1`` impact by producing sector
 - `dy` — ``n \\times 1`` final-demand change used
 - `kind` — quantity impacted (`:output`, `:va`, `:income`, `:employment`, or an extension name)
-- `type` — `:open`, `:closed` (household-closed), or `:mixed` (when `fix` is nonempty)
+- `type` — `:open`, `:closed` (household-closed), `:mixed` (open mixed when `fix` is nonempty),
+  or `:closed_mixed` (household-closed mixed when `closed=true` and `fix` is nonempty)
 - `sectors` — sector labels
 - `fixed` — indices of output-exogenous sectors (mixed model); empty for the pure demand model
 """
@@ -32,7 +33,7 @@ struct ImpactResult{T<:AbstractFloat} <: AbstractIOResult
 end
 
 """
-    io_impact(io, dy; kind=:output, closed=false, fix=Dict()) -> ImpactResult{T}
+    io_impact(io, dy; kind=:output, closed=false, fix=Dict(), check_productive=true) -> ImpactResult{T}
 
 Scenario wrapper for classical impact analysis (column orientation).
 
@@ -53,18 +54,23 @@ when `closed=true`).
   matching [`io_multipliers`](@ref)), `:employment` (needs an `employment`
   extension), or a `Symbol`/`String` naming any satellite extension (uses the
   first stressor row as the intensity)
-- `closed` — `false` (open model, default) or `true` (household-closed). Ignored when
-  `fix` is nonempty.
+- `closed` — `false` (open model, default) or `true` (household-closed). When combined
+  with a nonempty `fix`, solves the household-closed mixed endogenous/exogenous model
+  (returning `type === :closed_mixed`).
 - `fix` — `Dict(sector => x̄)` of **exogenous outputs** for the mixed model
-  (Miller & Blair ch. 13). Endogenous sectors still respond to demand; exogenous
-  sectors' outputs are held at `x̄` and their residual final demand is implied.
+  (Miller & Blair ch. 13). Endogenous sectors (and households when `closed=true`) still
+  respond to demand; exogenous sectors' outputs are held at `x̄` and their residual final
+  demand is implied.
+- `check_productive::Bool=true` — validate Hawkins–Simon productivity (`ρ(A) < 1`) before
+  inverting the Leontief or mixed-model system.
 
 # Orientation
 Column orientation: ``A = Z\\hat{x}^{-1}``, ``x = L y``, ``A_{ij}`` = input of
 ``i`` per unit output of ``j``.
 """
 function io_impact(io::IOData{T}, dy;
-                   kind=:output, closed::Bool=false, fix=Dict()) where {T<:AbstractFloat}
+                   kind=:output, closed::Bool=false, fix=Dict(),
+                   check_productive::Bool=true) where {T<:AbstractFloat}
     n = length(io.x)
     dyv = _impact_dy(io, dy, n)
     kind_sym = kind isa Symbol ? kind : Symbol(kind)
@@ -79,19 +85,21 @@ function io_impact(io::IOData{T}, dy;
     end
 
     if !isempty(fixed_idx)
-        x_new = _mixed_model_output(io, dyv, fix)
+        x_new = _mixed_model_output(io, dyv, fix;
+                                    closed=closed, check_productive=check_productive)
         dx = x_new .- io.x
         by_sec, total = _impact_from_dx(io, dx, kind_sym)
-        return ImpactResult{T}(total, by_sec, dyv, kind_sym, :mixed,
+        type_sym = closed ? :closed_mixed : :mixed
+        return ImpactResult{T}(total, by_sec, dyv, kind_sym, type_sym,
                                copy(io.sectors), fixed_idx)
     end
 
     if !closed
-        L = leontief_inverse(io)
+        L = leontief_inverse(io; check_productive=check_productive)
         dx = L * dyv
         type_sym = :open
     else
-        L2 = _closed_leontief(io)
+        L2 = _closed_leontief(io; check_productive=check_productive)
         # Household-closed: augment dy with a zero household-exogenous entry and take
         # the production block of the response.
         dy2 = vcat(dyv, zero(T))
@@ -155,12 +163,13 @@ function _impact_coeffs(io::IOData{T}, kind::Symbol) where {T<:AbstractFloat}
     end
 end
 
-# Miller & Blair ch. 13 mixed endogenous/exogenous model.
-# Sectors in `fix` have exogenous gross output; remaining sectors are demand-driven.
-# Returns the full output vector x under the scenario.
-function _mixed_model_output(io::IOData{T}, dy::AbstractVector, fix::AbstractDict) where {T<:AbstractFloat}
+# Miller & Blair ch. 13 mixed endogenous/exogenous model (open or household-closed).
+# Sectors in `fix` have exogenous gross output; remaining sectors (and households when
+# `closed=true`) are demand-driven. Returns the full output vector x under the scenario.
+function _mixed_model_output(io::IOData{T}, dy::AbstractVector, fix::AbstractDict;
+                             closed::Bool=false,
+                             check_productive::Bool=true) where {T<:AbstractFloat}
     n = length(io.x)
-    A = technical_coefficients(io)
     y0 = vec(sum(io.Y, dims=2))
     y = y0 .+ dy
 
@@ -176,17 +185,41 @@ function _mixed_model_output(io::IOData{T}, dy::AbstractVector, fix::AbstractDic
     end
     unique!(sort!(fixed))
     endo = setdiff(collect(1:n), fixed)
+
+    if !closed
+        isempty(endo) && return Vector{T}(x_fix)
+        A = technical_coefficients(io)
+        # Partition: x_U = (I − A_UU)⁻¹ (y_U + A_UK x_K)
+        A_UU = A[endo, endo]
+        A_UK = isempty(fixed) ? zeros(T, length(endo), 0) : A[endo, fixed]
+        x_K = x_fix[fixed]
+        rhs = y[endo] .+ A_UK * x_K
+        L_UU = _checked_io_inverse(A_UU, "A_UU"; check_productive=check_productive)
+        x_U = L_UU * rhs
+
+        x = zeros(T, n)
+        x[endo] = x_U
+        x[fixed] = x_K
+        return x
+    end
+
+    # Household-closed mixed model: validate household closure (requires >=2 VA rows and
+    # household feedback < 1), then treat endogenous production sectors + household (n+1)
+    # jointly in changes: Δx_Ũ = (I − Abar_ŨŨ)⁻¹ ([Δy_U; 0] + Abar_ŨK Δx_K).
+    Abar = _closed_Abar(io; check_productive=check_productive)
     isempty(endo) && return Vector{T}(x_fix)
 
-    # Partition: x_U = (I − A_UU)⁻¹ (y_U + A_UK x_K)
-    A_UU = A[endo, endo]
-    A_UK = isempty(fixed) ? zeros(T, length(endo), 0) : A[endo, fixed]
-    x_K = x_fix[fixed]
-    rhs = y[endo] .+ A_UK * x_K
-    x_U = Matrix{T}(robust_inv(Matrix{T}(I - A_UU))) * rhs
+    endo_aug = vcat(endo, n + 1)
+    dx_K = x_fix[fixed] .- io.x[fixed]
+    Abar_UU = Abar[endo_aug, endo_aug]
+    Abar_UK = Abar[endo_aug, fixed]
+    dy_aug = vcat(Vector{T}(dy[endo]), zero(T))
+    rhs_aug = dy_aug .+ Abar_UK * dx_K
+    Lbar_UU = _checked_io_inverse(Abar_UU, "Abar_UU"; check_productive=check_productive)
+    dx_aug = Lbar_UU * rhs_aug
 
-    x = zeros(T, n)
-    x[endo] = x_U
-    x[fixed] = x_K
+    x = copy(io.x)
+    x[endo] .+= dx_aug[1:length(endo)]
+    x[fixed] = x_fix[fixed]
     return x
 end

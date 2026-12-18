@@ -229,6 +229,69 @@ function _colored_kernel_jacobian_block(
     return J
 end
 
+"""
+    _build_sims_linear_dsge(f_0, f_1, f_lead, f_ε, C_raw, spec) -> LinearDSGE{T}
+
+Assemble the Sims (2002) canonical form `Γ₀·s_t = Γ₁·s_{t-1} + C + Ψ·ε_t + Π·η_t` from
+first-order dynamic Jacobians `f_lead·E_t[y_{t+1}] + f_0·y_t + f_1·y_{t-1} + f_ε·ε_t = C_raw`.
+
+When the model has `k > 0` distinct forward-looking variables (`fwd`), augments the state
+vector to `s_t = [y_t; ξ_t]` with `ξ_t = E_t[y_{t+1,fwd}]` and appends the `k` expectation-error
+identities `y_t[fwd] - ξ_{t-1} = η_t` so calling `gensys(ld.Gamma0, ld.Gamma1, ld.C, ld.Psi, ld.Pi)`
+directly reproduces `solve(spec; method=:gensys)` to machine precision.
+"""
+function _build_sims_linear_dsge(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
+                                 f_lead::AbstractMatrix{T}, f_ε::AbstractMatrix{T},
+                                 C_raw::AbstractVector{T},
+                                 spec::_CompiledSpec{T}) where {T<:AbstractFloat}
+    n = spec.n_endog
+    n_ε = size(f_ε, 2)
+    fwd_var_indices = _forward_variable_indices(spec, f_lead)
+    k = length(fwd_var_indices)
+
+    if k == 0
+        Gamma0 = Matrix{T}(f_0)
+        Gamma1 = Matrix{T}(-f_1)
+        C = Vector{T}(C_raw)
+        Psi = Matrix{T}(-f_ε)
+        Pi = zeros(T, n, 0)
+    else
+        m = n + k
+        Gamma0 = zeros(T, m, m)
+        Gamma0[1:n, 1:n] .= f_0
+        Gamma1 = zeros(T, m, m)
+        Gamma1[1:n, 1:n] .= -f_1
+        C = zeros(T, m)
+        C[1:n] .= C_raw
+        Psi = zeros(T, m, n_ε)
+        Psi[1:n, :] .= -f_ε
+        Pi = zeros(T, m, k)
+        @inbounds for (i, j) in enumerate(fwd_var_indices)
+            Gamma0[1:n, n + i] .= @view f_lead[:, j]
+            Gamma0[n + i, j] = one(T)     # y_t[j] - ξ_{t-1}[i] = η_t[i]
+            Gamma1[n + i, n + i] = one(T)
+            Pi[n + i, i] = one(T)
+        end
+    end
+
+    return LinearDSGE{T}(Gamma0, Gamma1, C, Psi, Pi, spec)
+end
+
+"""
+    _extract_raw_jacobians(ld::LinearDSGE{T}) -> (f_0, f_1, f_ε, C_raw)
+
+Extract the `n × n` structural first-order blocks `(f_0, f_1, f_ε, C_raw)` from either a
+legacy `n × n` or a Sims state-expanded `(n + k) × (n + k)` `LinearDSGE`.
+"""
+function _extract_raw_jacobians(ld::LinearDSGE{T}) where {T<:AbstractFloat}
+    n = ld.spec.n_endog
+    f_0 = Matrix{T}(@view ld.Gamma0[1:n, 1:n])
+    f_1 = Matrix{T}(-@view(ld.Gamma1[1:n, 1:n]))
+    f_ε = Matrix{T}(-@view(ld.Psi[1:n, :]))
+    C_raw = Vector{T}(@view ld.C[1:n])
+    return (f_0, f_1, f_ε, C_raw)
+end
+
 """Internal helper: linearize `spec` and also return the lead Jacobian `f_lead` to avoid recomputing it."""
 function _linearize_with_lead(spec::_CompiledSpec{T}) where {T<:AbstractFloat}
     isempty(spec.steady_state) &&
@@ -236,7 +299,6 @@ function _linearize_with_lead(spec::_CompiledSpec{T}) where {T<:AbstractFloat}
 
     n = spec.n_endog
     n_ε = spec.n_exog
-    n_η = spec.n_expect  # #223 ([T124]): distinct lead variables == #η shocks == size(Π, 2)
     y_ss = spec.steady_state
     θ = spec.param_values
     ε_zero = zeros(T, n_ε)
@@ -277,33 +339,20 @@ function _linearize_with_lead(spec::_CompiledSpec{T}) where {T<:AbstractFloat}
         f_ε = _dsge_jacobian_shocks(spec, y_ss)         # n × n_ε
     end
 
-    Gamma0 = f_0                            # n × n
-    Gamma1 = -f_1                           # n × n
-    Psi = -f_ε                              # n × n_ε
-
     if spec.linear
         if used_kernel
             resid_ss = Vector{T}(residual(ce_k.kernel, y_ss, y_ss, y_ss, ε_zero, θ_full_k))
         else
             resid_ss = zeros(T, n)
-            for i in 1:n
-                resid_ss[i] = spec.residual_fns[i](y_ss, y_ss, y_ss, ε_zero, θ)
-            end
+            _eval_spec_residuals!(resid_ss, spec, y_ss, y_ss, y_ss, ε_zero, θ)
         end
-        C = -resid_ss
+        C_raw = -resid_ss
     else
-        C = zeros(T, n)
+        C_raw = zeros(T, n)
     end
 
-    # Π: select columns of -f_lead corresponding to forward-looking variables (reusing f_lead; #947)
-    if n_η > 0
-        fwd_var_indices = _forward_variable_indices(spec, f_lead)
-        Pi = -f_lead[:, fwd_var_indices]    # n × n_η
-    else
-        Pi = zeros(T, n, 0)
-    end
-
-    return LinearDSGE{T}(Gamma0, Gamma1, C, Psi, Pi, spec), f_lead
+    ld = _build_sims_linear_dsge(f_0, f_1, f_lead, f_ε, C_raw, spec)
+    return ld, f_lead
 end
 
 """
@@ -337,16 +386,17 @@ function _dsge_jacobian(spec::_CompiledSpec{T}, y_ss::Vector{T}, which::Symbol) 
         end
     end
 
-    fns = spec.residual_fns
     try
         J_ad = ForwardDiff.jacobian(y_ss) do yv
+            F_ad = Vector{eltype(yv)}(undef, n)
             if which === :current
-                [fns[i](yv, y_ss, y_ss, ε_zero, θ) for i in 1:n]
+                _eval_spec_residuals!(F_ad, spec, yv, y_ss, y_ss, ε_zero, θ)
             elseif which === :lag
-                [fns[i](y_ss, yv, y_ss, ε_zero, θ) for i in 1:n]
+                _eval_spec_residuals!(F_ad, spec, y_ss, yv, y_ss, ε_zero, θ)
             else
-                [fns[i](y_ss, y_ss, yv, ε_zero, θ) for i in 1:n]
+                _eval_spec_residuals!(F_ad, spec, y_ss, y_ss, yv, ε_zero, θ)
             end
+            return F_ad
         end
         if all(isfinite, J_ad)
             return Matrix{T}(J_ad)
@@ -356,6 +406,8 @@ function _dsge_jacobian(spec::_CompiledSpec{T}, y_ss::Vector{T}, which::Symbol) 
     end
 
     J = zeros(T, n, n)
+    F_plus = Vector{T}(undef, n)
+    F_minus = Vector{T}(undef, n)
     for j in 1:n
         h = max(T(1e-7), T(1e-7) * abs(y_ss[j]))
         y_plus = copy(y_ss)
@@ -363,19 +415,18 @@ function _dsge_jacobian(spec::_CompiledSpec{T}, y_ss::Vector{T}, which::Symbol) 
         y_plus[j] += h
         y_minus[j] -= h
 
-        for i in 1:n
-            fn = fns[i]
-            if which == :current
-                f_plus = fn(y_plus, y_ss, y_ss, ε_zero, θ)
-                f_minus = fn(y_minus, y_ss, y_ss, ε_zero, θ)
-            elseif which == :lag
-                f_plus = fn(y_ss, y_plus, y_ss, ε_zero, θ)
-                f_minus = fn(y_ss, y_minus, y_ss, ε_zero, θ)
-            else  # :lead
-                f_plus = fn(y_ss, y_ss, y_plus, ε_zero, θ)
-                f_minus = fn(y_ss, y_ss, y_minus, ε_zero, θ)
-            end
-            J[i, j] = (f_plus - f_minus) / (2h)
+        if which == :current
+            _eval_spec_residuals!(F_plus, spec, y_plus, y_ss, y_ss, ε_zero, θ)
+            _eval_spec_residuals!(F_minus, spec, y_minus, y_ss, y_ss, ε_zero, θ)
+        elseif which == :lag
+            _eval_spec_residuals!(F_plus, spec, y_ss, y_plus, y_ss, ε_zero, θ)
+            _eval_spec_residuals!(F_minus, spec, y_ss, y_minus, y_ss, ε_zero, θ)
+        else  # :lead
+            _eval_spec_residuals!(F_plus, spec, y_ss, y_ss, y_plus, ε_zero, θ)
+            _eval_spec_residuals!(F_minus, spec, y_ss, y_ss, y_minus, ε_zero, θ)
+        end
+        @inbounds for i in 1:n
+            J[i, j] = (F_plus[i] - F_minus[i]) / (2h)
         end
     end
     J
@@ -403,10 +454,11 @@ function _dsge_jacobian_shocks(spec::_CompiledSpec{T}, y_ss::Vector{T}) where {T
         end
     end
 
-    fns = spec.residual_fns
     try
         J_ad = ForwardDiff.jacobian(ε_zero) do ev
-            [fns[i](y_ss, y_ss, y_ss, ev, θ) for i in 1:n]
+            F_ad = Vector{eltype(ev)}(undef, n)
+            _eval_spec_residuals!(F_ad, spec, y_ss, y_ss, y_ss, ev, θ)
+            return F_ad
         end
         if all(isfinite, J_ad)
             return Matrix{T}(J_ad)
@@ -416,6 +468,8 @@ function _dsge_jacobian_shocks(spec::_CompiledSpec{T}, y_ss::Vector{T}) where {T
     end
 
     J = zeros(T, n, n_ε)
+    F_plus = Vector{T}(undef, n)
+    F_minus = Vector{T}(undef, n)
     h = T(1e-7)
     for j in 1:n_ε
         ε_plus = copy(ε_zero)
@@ -423,11 +477,10 @@ function _dsge_jacobian_shocks(spec::_CompiledSpec{T}, y_ss::Vector{T}) where {T
         ε_plus[j] += h
         ε_minus[j] -= h
 
-        for i in 1:n
-            fn = fns[i]
-            f_plus = fn(y_ss, y_ss, y_ss, ε_plus, θ)
-            f_minus = fn(y_ss, y_ss, y_ss, ε_minus, θ)
-            J[i, j] = (f_plus - f_minus) / (2h)
+        _eval_spec_residuals!(F_plus, spec, y_ss, y_ss, y_ss, ε_plus, θ)
+        _eval_spec_residuals!(F_minus, spec, y_ss, y_ss, y_ss, ε_minus, θ)
+        @inbounds for i in 1:n
+            J[i, j] = (F_plus[i] - F_minus[i]) / (2h)
         end
     end
     J

@@ -56,7 +56,7 @@ end
 @testset "G-17: two named HouseholdSystems clear via solve(:ssj) (#651)" begin
     spec = _two_huggett_spec()
     @test spec.n_endog == 0
-    @test isempty(spec.residual_fns)
+    @test isempty(spec.equations)
     @test all(a -> a isa HouseholdSystem, values(spec.agents))
 
     sol = solve(spec; method=:ssj, T_horizon=12, n_reduced=6,

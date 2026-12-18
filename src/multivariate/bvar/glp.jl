@@ -263,13 +263,15 @@ function optimize_hyperparameters_glp(Y::AbstractMatrix{T}, p::Int;
     hyper = MinnesotaHyperparameters(; tau=tau, decay=dec, lambda=lambda, mu=mu, omega=om)
     log_ml = try
         T(log_marginal_likelihood(Ym, p, hyper))
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         T(-Inf)
     end
     log_post = converged || isfinite(best_f) ? -best_f : T(-Inf)
     log_ml_default = try
         T(log_marginal_likelihood(Ym, p, MinnesotaHyperparameters(; decay=dec, omega=om)))
-    catch
+    catch _err
+        (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
         T(-Inf)
     end
 

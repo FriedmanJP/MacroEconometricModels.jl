@@ -810,10 +810,11 @@ function Base.show(io::IO, r::MultiBlockRISolution{T}) where {T}
         push!(rows, ["  Block :$(r.block_names[k]) ($(_fmt(sh; digits=1))%)", _fmt(r.block_capacities[k])])
     end
     peak_val, peak_idx = findmax(abs, r.real_output_irf)
+    H = size(r.price_irfs[1], 1)
     push!(rows, ["Common shadow cost ω (/nat)", _fmt(r.omega)])
     push!(rows, ["Strategic complementarity r", join([_fmt(x; digits=2) for x in r.strategic_complementarities], ", ")])
-    push!(rows, ["Peak |real output IRF|", "$(_fmt(peak_val)) (h = $(peak_idx))"])
-    push!(rows, ["Horizon", size(r.price_irfs[1], 1)])
+    push!(rows, ["Peak |real output IRF|", "$(_fmt(peak_val)) (h = $(peak_idx - 1))"])
+    push!(rows, ["Horizon", H > 0 ? "$H (h = 0..$(H - 1))" : "0"])
     push!(rows, ["Converged", "$(_yesno(r.converged)) ($(r.iterations) iters)"])
     push!(rows, ["Precision", string(T)])
 
@@ -833,13 +834,14 @@ end
 function report(io::IO, r::MultiBlockRISolution{T}) where {T}
     show(io, r)
     H = size(r.price_irfs[1], 1)
-    h_idx = _select_horizons(H)
-    tbl = Matrix{Any}(undef, length(h_idx), 4)
-    for (row, h) in enumerate(h_idx)
+    hs = H > 0 ? _irf_horizons(H - 1) : Int[]
+    tbl = Matrix{Any}(undef, length(hs), 4)
+    for (row, h) in enumerate(hs)
+        idx = h + 1
         tbl[row, 1] = h
-        tbl[row, 2] = _fmt(r.agg_price_irf[h])
-        tbl[row, 3] = _fmt(r.real_output_irf[h])
-        tbl[row, 4] = _fmt(r.idio_price_irf[h])
+        tbl[row, 2] = _fmt(r.agg_price_irf[idx])
+        tbl[row, 3] = _fmt(r.real_output_irf[idx])
+        tbl[row, 4] = _fmt(r.idio_price_irf[idx])
     end
     println(io)
     _pretty_table(io, tbl;

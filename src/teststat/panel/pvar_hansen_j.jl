@@ -56,35 +56,56 @@ function test_hansen_j(model::PVARModel{T}) where {T}
     K = size(model.Phi, 2)
     n_inst = model.n_instruments
 
-    # Compute J-statistic per equation using optimal weighting from residuals
-    # J_eq = g_bar' W_opt g_bar where W_opt = inv(D_e/N), D_e = Σ_i (Z_i e_i)(Z_i e_i)'
+    # Compute J-statistic per equation using stored per-equation two-step/iterated
+    # centered first-step optimal weighting (or centered residual moment covariance
+    # fallback for one-step / legacy models), avoiding the uncentered Sherman–Morrison
+    # J <= N cap. When S_c is full-rank (n_inst < n_valid), apply exact finite-sample
+    # Hotelling/Wishart degrees-of-freedom scaling ((N - d_eq) / (N - 1)) and F-reference
+    # calibration so empirical null size matches nominal levels at moderate q / N while
+    # remaining linear and unconstrained above N under H1.
     J_total = zero(T)
     n_eq_valid = 0
+    d_eq = max(n_inst - K, 0)
+    n_valid_min = typemax(Int)
+    use_hotelling_f = d_eq > 0
+    has_stored_W = model.steps != :one_step && length(model.weighting_matrices) >= m_dim
 
     for eq in 1:m_dim
-        g_bar = zeros(T, n_inst)
-        D_e = zeros(T, n_inst, n_inst)
-        n_valid = 0
+        g_cols = Vector{Vector{T}}()
         for g in 1:N
             Z_g = model.instruments[g]
             E_g = model.residuals_transformed[g]
             if size(E_g, 2) >= eq && size(Z_g, 1) == size(E_g, 1) && size(Z_g, 2) == n_inst
-                Ze = Z_g' * E_g[:, eq]
-                g_bar .+= Ze
-                D_e .+= Ze * Ze'
-                n_valid += 1
+                push!(g_cols, Z_g' * E_g[:, eq])
             end
         end
+        n_valid = length(g_cols)
         n_valid == 0 && continue
+        n_valid_min = min(n_valid_min, n_valid)
 
-        # Average
-        g_bar ./= n_valid
-        D_e ./= n_valid
+        g_mat = reduce(hcat, g_cols)
+        g_bar = vec(mean(g_mat; dims=2))
 
-        # Optimal weighting for J-test: W = inv(D_e)
-        W_opt = Matrix{T}(robust_inv(Hermitian((D_e + D_e') / 2); silent=true))
-        J_eq = n_valid * (g_bar' * W_opt * g_bar)
-        J_total += max(J_eq, zero(T))  # ensure non-negative
+        W_opt = if has_stored_W && size(model.weighting_matrices[eq]) == (n_inst, n_inst)
+            model.weighting_matrices[eq]
+        else
+            G_c = g_mat .- g_bar
+            D_e = (G_c * G_c') / T(max(n_valid - 1, 1))
+            D_sym = (D_e + D_e') / 2
+            if n_inst >= n_valid
+                D_sym = D_sym + Diagonal(max.(diag(D_sym), eps(T)))
+            end
+            Matrix{T}(robust_inv(Hermitian(D_sym); silent=true))
+        end
+
+        J_raw = max(n_valid * (g_bar' * W_opt * g_bar), zero(T))
+        if d_eq > 0 && n_inst < n_valid
+            J_eq = T(n_valid - n_inst) / T(n_valid - 1) * J_raw
+        else
+            use_hotelling_f = false
+            J_eq = J_raw
+        end
+        J_total += J_eq
         n_eq_valid += 1
     end
 
@@ -96,7 +117,19 @@ function test_hansen_j(model::PVARModel{T}) where {T}
     n_params_system = K * n_eq
     df = max(n_eq_valid * (n_inst - K), 0)
 
-    pval = df > 0 ? T(ccdf(Chisq(df), J_total)) : one(T)
+    pval = if df > 0
+        if use_hotelling_f && n_eq_valid > 0 && n_valid_min > n_inst
+            # All m equations share the same N cross-sectional clusters, so the Wishart
+            # denominator df is (N - n_inst) (exact Hotelling F for m = 1, cluster-df F
+            # converging to χ²(df) as N -> ∞ for m >= 1).
+            df_denom = n_valid_min - n_inst
+            T(ccdf(FDist(df, df_denom), J_total / T(df)))
+        else
+            T(ccdf(Chisq(df), J_total))
+        end
+    else
+        one(T)
+    end
 
     PVARTestResult{T}("Hansen J-test", J_total, pval, df, n_inst_system, n_params_system)
 end

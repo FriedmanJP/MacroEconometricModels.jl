@@ -277,7 +277,8 @@ function _show_mgarch(io::IO, m::MGARCHModel{T}) where {T}
         for (i, g) in enumerate(m.margins)
             gse = try
                 stderror(g)
-            catch
+            catch _err
+                (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
                 fill(T(NaN), 2 + g.q + g.p)
             end
             push!(mnames, "series $i: α₁"); push!(mvals, g.alpha[1]); push!(mse, gse[3])
@@ -293,7 +294,8 @@ function _show_mgarch(io::IO, m::MGARCHModel{T}) where {T}
     if !isempty(m.params)
         se = try
             stderror(m)
-        catch
+        catch _err
+            (_is_numerical_fallback_error(_err) || _err isa ArgumentError) || rethrow(_err)
             fill(T(NaN), length(m.params))
         end
         _coef_table(io, "Dynamics", m.param_names, m.params, se;

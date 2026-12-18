@@ -7,17 +7,17 @@
 # Contract catalog for :multivariate pillar (102 serializable types).
 # Included inside `module TestFixtures`; lazy closures only.
 
-const _CAT_MV_Y2 = Base.OncePerProcess() do
+const _CAT_MV_Y2 = Base.OncePerProcess{Any}() do
     dgp_var(Xoshiro(776); A=[0.5 0.1; 0.2 0.4], B0=Matrix{Float64}(I, 2, 2), T=80).Y
 end
-const _CAT_MV_VAR2 = Base.OncePerProcess(() -> estimate_var(_CAT_MV_Y2(), 2))
-const _CAT_MV_BVAR = Base.OncePerProcess(() -> estimate_bvar(_CAT_MV_Y2(), 2; n_draws=24, seed=776))
-const _CAT_MV_VECM = Base.OncePerProcess() do
+const _CAT_MV_VAR2 = Base.OncePerProcess{Any}(() -> estimate_var(_CAT_MV_Y2(), 2))
+const _CAT_MV_BVAR = Base.OncePerProcess{Any}(() -> estimate_bvar(_CAT_MV_Y2(), 2; n_draws=24, seed=776))
+const _CAT_MV_VECM = Base.OncePerProcess{Any}() do
     Y = dgp_vecm(Xoshiro(777); alpha=[-0.3, 0.1], beta=[1.0, -1.0],
                  Gamma=Matrix(0.2 * I, 2, 2), T=80).Y
     estimate_vecm(Y, 2; rank=1)
 end
-const _CAT_MV_PVAR = Base.OncePerProcess() do
+const _CAT_MV_PVAR = Base.OncePerProcess{Any}() do
     rng = Xoshiro(7763)
     N, Tp = 20, 10
     df = DataFrame(randn(rng, N * Tp, 2), ["y1", "y2"])
@@ -25,14 +25,14 @@ const _CAT_MV_PVAR = Base.OncePerProcess() do
     df.time = repeat(1:Tp, outer=N)
     estimate_pvar(xtset(df, :id, :time), 1; steps=:two_step, collapse=true)
 end
-const _CAT_MV_QVAR = Base.OncePerProcess() do
+const _CAT_MV_QVAR = Base.OncePerProcess{Any}() do
     estimate_qvar(randn(Xoshiro(890), 80, 2), 1, [0.10, 0.50, 0.90]; cov_type=:none, seed=2)
 end
-const _CAT_MV_LP = Base.OncePerProcess(() -> estimate_lp(_CAT_MV_Y2(), 1, 5; lags=1))
-const _CAT_MV_SLP = Base.OncePerProcess() do
+const _CAT_MV_LP = Base.OncePerProcess{Any}(() -> estimate_lp(_CAT_MV_Y2(), 1, 5; lags=1))
+const _CAT_MV_SLP = Base.OncePerProcess{Any}() do
     estimate_structural_lp(_CAT_MV_Y2(), 5; method=:cholesky, lags=1, var_lags=2)
 end
-const _CAT_MV_LPIV = Base.OncePerProcess() do
+const _CAT_MV_LPIV = Base.OncePerProcess{Any}() do
     rng = Xoshiro(784)
     T_obs = 140
     z = randn(rng, T_obs); v = randn(rng, T_obs)
@@ -44,33 +44,33 @@ const _CAT_MV_LPIV = Base.OncePerProcess() do
     end
     estimate_lp_iv(hcat(s, y, x2), 1, reshape(z, :, 1), 3; lags=1, varnames=["s", "y", "x2"])
 end
-const _CAT_MV_SMOOTH_LP = Base.OncePerProcess() do
+const _CAT_MV_SMOOTH_LP = Base.OncePerProcess{Any}() do
     estimate_smooth_lp(_CAT_MV_Y2(), 1, 6; degree=3, n_knots=4, lambda=1.0, lags=1)
 end
-const _CAT_MV_XFAC = Base.OncePerProcess(() -> dgp_dynamic_factors(Xoshiro(77701); N=10, T=80).X)
-const _CAT_MV_FAC = Base.OncePerProcess(() -> estimate_factors(_CAT_MV_XFAC(), 2))
-const _CAT_MV_GDFM = Base.OncePerProcess(() -> estimate_gdfm(_CAT_MV_XFAC(), 2; r=3, spectral=:lag_window, bandwidth=6))
-const _CAT_MV_SDFM = Base.OncePerProcess(() -> estimate_structural_dfm(_CAT_MV_GDFM(); method=:fglr, r=3, p=2, H=10))
-const _CAT_MV_QFM_GRID = Base.OncePerProcess() do
+const _CAT_MV_XFAC = Base.OncePerProcess{Any}(() -> dgp_dynamic_factors(Xoshiro(77701); N=10, T=80).X)
+const _CAT_MV_FAC = Base.OncePerProcess{Any}(() -> estimate_factors(_CAT_MV_XFAC(), 2))
+const _CAT_MV_GDFM = Base.OncePerProcess{Any}(() -> estimate_gdfm(_CAT_MV_XFAC(), 2; r=3, spectral=:lag_window, bandwidth=6))
+const _CAT_MV_SDFM = Base.OncePerProcess{Any}(() -> estimate_structural_dfm(_CAT_MV_GDFM(); method=:fglr, r=3, p=2, H=10))
+const _CAT_MV_QFM_GRID = Base.OncePerProcess{Any}() do
     estimate_qfm(randn(Xoshiro(887), 60, 12), 2, [0.25, 0.75]; max_iter=15, seed=1)
 end
-const _CAT_MV_NC_Y = Base.OncePerProcess() do
+const _CAT_MV_NC_Y = Base.OncePerProcess{Any}() do
     dgp_mixed_frequency_panel(Xoshiro(778); A=reshape([0.7], 1, 1), nM=4, nQ=1, T=60).Y
 end
-const _CAT_MV_NC_DFM = Base.OncePerProcess() do
+const _CAT_MV_NC_DFM = Base.OncePerProcess{Any}() do
     estimate_nowcast_dfm(_CAT_MV_NC_Y(), 4, 1; r=1, p=1, max_iter=10, tol=1e-2)
 end
-const _CAT_MV_NG_VAR = Base.OncePerProcess() do
+const _CAT_MV_NG_VAR = Base.OncePerProcess{Any}() do
     sim = dgp_ssvarma(Xoshiro(904); Phi=[0.4 0.1; -0.1 0.3], Theta=zeros(2, 2, 0),
                       dist=:mixture_normal_asym, T=120)
     estimate_var(sim.Y, 1)
 end
-const _CAT_MV_LMS = Base.OncePerProcess() do
+const _CAT_MV_LMS = Base.OncePerProcess{Any}() do
     estimate_lms_svar(randn(Xoshiro(902), 80, 2), 1;
                       distributions=:student_t, method=:three_step, n_starts=2, seed=1)
 end
 
-const _CAT_MV_SID = Base.OncePerProcess() do
+const _CAT_MV_SID = Base.OncePerProcess{Any}() do
     T = Float64; n = 2
     B0 = T[1.2 0.3; 0.1 0.9]; Q = Matrix{T}(I, n, n)
     shocks = randn(Xoshiro(7531), 12, n)

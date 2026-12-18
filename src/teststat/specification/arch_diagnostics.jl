@@ -37,8 +37,11 @@ println("p-value: ", result.pvalue)
 """
 function test_arch_lm(y::AbstractVector{T}, q::Int=5) where {T<:AbstractFloat}
     q < 1 && throw(ArgumentError("Number of lags q must be ≥ 1"))
+    _validate_data(y, "y")
     n = length(y)
-    n < q + 2 && throw(ArgumentError("Need at least q+2 observations"))
+    # Auxiliary regression has n_eff = n - q observations and q + 1 regressors; need n_eff > q + 1
+    n < 2 * q + 2 && throw(ArgumentError(
+        "Need at least 2q + 2 = $(2 * q + 2) observations for ARCH-LM($q) (got n=$n; n_eff = n - q must exceed q + 1)"))
 
     eps_sq = (y .- mean(y)) .^ 2
     _arch_lm_core(eps_sq, q)
@@ -46,8 +49,10 @@ end
 
 function test_arch_lm(m::AbstractVolatilityModel, q::Int=5)
     q < 1 && throw(ArgumentError("Number of lags q must be ≥ 1"))
-    length(m.standardized_residuals) < q + 2 &&
-        throw(ArgumentError("Need at least q+2 observations"))
+    _validate_data(m.standardized_residuals, "standardized_residuals")
+    n = length(m.standardized_residuals)
+    n < 2 * q + 2 && throw(ArgumentError(
+        "Need at least 2q + 2 = $(2 * q + 2) observations for ARCH-LM($q) (got n=$n; n_eff = n - q must exceed q + 1)"))
     _arch_lm_core(m.standardized_residuals .^ 2, q)
 end
 
@@ -114,6 +119,7 @@ Named tuple `(statistic, pvalue, lags)`.
 """
 function test_ljung_box_squared(z::AbstractVector{T}; lags::Int=10) where {T<:AbstractFloat}
     lags < 1 && throw(ArgumentError("Number of lags must be ≥ 1, got $lags"))
+    _validate_data(z, "z")
     n = length(z)
     n < lags + 2 && throw(ArgumentError("Need at least lags+2 observations"))
 

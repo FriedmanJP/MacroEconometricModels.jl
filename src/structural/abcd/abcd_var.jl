@@ -845,7 +845,7 @@ is_invertible(a::DSGEVARIRFAudit) = a.is_invertible
 function Base.show(io::IO, audit::DSGEVARIRFAudit{T}) where {T}
     spec_data = Any[
         "VAR lag order (p)"            audit.p;
-        "IRF horizon (H)"              audit.horizon;
+        "IRF horizon (H)"              (audit.horizon > 0 ? "$(audit.horizon) (h = 0..$(audit.horizon - 1))" : "0");
         "Identification"               string(audit.identification);
         "Invertible"                   _yesno(audit.is_invertible);
         "Non-invertibility wedge"      _fmt(audit.noninvertibility_wedge; digits=6);
@@ -872,14 +872,15 @@ RMSE distortion wedges and a horizon-by-horizon error profile.
 function report(io::IO, audit::DSGEVARIRFAudit{T}) where {T}
     show(io, audit)
     println(io)
-    hs = _select_horizons(audit.horizon)
+    hs = audit.horizon > 0 ? _irf_horizons(audit.horizon - 1) : Int[]
     tbl = Matrix{Any}(undef, length(hs), 5)
     for (idx, h) in enumerate(hs)
-        tbl[idx, 1] = h - 1
-        tbl[idx, 2] = _fmt(audit.noninv_by_horizon[h]; digits=6)
-        tbl[idx, 3] = _fmt(audit.trunc_by_horizon[h]; digits=6)
-        tbl[idx, 4] = _fmt(audit.id_by_horizon[h]; digits=6)
-        tbl[idx, 5] = _fmt(audit.rmse_by_horizon[h]; digits=6)
+        row_i = h + 1
+        tbl[idx, 1] = h
+        tbl[idx, 2] = _fmt(audit.noninv_by_horizon[row_i]; digits=6)
+        tbl[idx, 3] = _fmt(audit.trunc_by_horizon[row_i]; digits=6)
+        tbl[idx, 4] = _fmt(audit.id_by_horizon[row_i]; digits=6)
+        tbl[idx, 5] = _fmt(audit.rmse_by_horizon[row_i]; digits=6)
     end
     _pretty_table(io, tbl;
         title = "IRF Distortion Wedges by Horizon (RMSE)",

@@ -117,8 +117,9 @@ function estimate_lp_gmm(Y::AbstractMatrix{T}, shock_var::Int, horizon::Int;
     bandwidth >= 0 || throw(ArgumentError(
         "estimate_lp_gmm: bandwidth must be non-negative, got bandwidth=$bandwidth."))
     k = 2 + n * lags
-    T_obs > lags + horizon + 1 || throw(SpecificationError(
-        "estimate_lp_gmm: insufficient observations (T_obs=$T_obs) for horizon=$horizon and lags=$lags — need T_obs > $(lags + horizon + 1).";
+    T_eff_H = T_obs - lags - horizon
+    T_eff_H > k || throw(SpecificationError(
+        "estimate_lp_gmm: insufficient effective observations (T_obs=$T_obs, T_eff=$T_eff_H at horizon=$horizon with lags=$lags, k=$k) — need T_obs - lags - horizon > $k.";
         context="estimate_lp_gmm"))
 
     models = Vector{GMMModel{T}}(undef, horizon + 1)

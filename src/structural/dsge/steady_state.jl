@@ -19,9 +19,12 @@ Evaluate the steady-state residual `F[i] = f_i(y_ss, y_ss, y_ss, 0, θ)` and ret
 norm `‖F‖∞` together with the indices of equations whose residual exceeds `SS_RESIDUAL_TOL`.
 """
 function _ss_residual_norm(spec::_CompiledSpec{T}, y_ss::AbstractVector{T}) where {T<:AbstractFloat}
-    θ = spec.param_values
     ε0 = zeros(T, spec.n_exog)
-    res = T[abs(T(spec.residual_fns[i](y_ss, y_ss, y_ss, ε0, θ))) for i in eachindex(spec.residual_fns)]
+    res = Vector{T}(undef, spec.n_endog)
+    _eval_spec_residuals!(res, spec, y_ss, y_ss, y_ss, ε0)
+    @inbounds for i in eachindex(res)
+        res[i] = abs(res[i])
+    end
     resnorm = isempty(res) ? zero(T) : maximum(res)
     (resnorm, findall(r -> r > T(SS_RESIDUAL_TOL), res))
 end
@@ -224,14 +227,10 @@ function _native_steady_state(spec::_CompiledSpec{T}, lower::Vector{T}, upper::V
         end
     end
 
-    θ = spec.param_values
     ε_zero = zeros(T, spec.n_exog)
-    fns = spec.residual_fns
 
     function ss_residual!(F, y)
-        @inbounds for i in eachindex(fns)
-            F[i] = fns[i](y, y, y, ε_zero, θ)
-        end
+        _eval_spec_residuals!(F, spec, y, y, y, ε_zero)
         return nothing
     end
 
@@ -274,7 +273,7 @@ function _optim_steady_state(spec::_CompiledSpec{T}, lower::Vector{T}, upper::Ve
     end
 
     # Build objective: sum of squared residuals (vector interface via _vec_wrap)
-    ss_obj_splat = _build_ss_objective(spec.residual_fns, spec.n_exog, spec.param_values)
+    ss_obj_splat = _build_ss_objective(spec)
     obj = _vec_wrap(ss_obj_splat)
 
     alg = algorithm !== nothing ? algorithm : :lbfgsb
@@ -322,7 +321,7 @@ function _nlopt_steady_state(spec::_CompiledSpec{T}, constraints::Vector;
         "compute_steady_state: initial_guess has length $(length(y0)), expected $n (matching endogenous variables) — supply a vector of length $n."))
 
     # Build objective: sum of squared residuals
-    ss_obj_splat = _build_ss_objective(spec.residual_fns, spec.n_exog, spec.param_values)
+    ss_obj_splat = _build_ss_objective(spec)
     nlopt_obj = _nlopt_wrap(ss_obj_splat)
 
     # Choose algorithm

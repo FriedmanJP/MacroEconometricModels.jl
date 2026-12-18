@@ -233,9 +233,9 @@ const _HUG_SS_M2 = compute_steady_state(_HUG_SPEC_M2; max_iter=200, tol=5e-4)
         @test ha_sol isa HADSGESolution{Float64}
         @test all(isfinite, ha_sol.linear_solution.G1)
 
-        # No candidate solves (unsupported method ⇒ no HADSGESolution) ⇒ loud error, never a
-        # silent original-spec substitution.
-        @test_throws ConvergenceError MacroEconometricModels._build_ha_result_solution(
+        # Invalid solver method propagates ArgumentError directly rather than being
+        # swallowed by a bare catch and rewrapped into ConvergenceError (H6).
+        @test_throws ArgumentError MacroEconometricModels._build_ha_result_solution(
             spec, [:alpha], reshape([0.36], 1, 1), [0.0], [:K], nothing,
             :badmethod, NamedTuple())
     end
@@ -389,8 +389,8 @@ end
                        ss_inputs=Dict(:u => 0.0, :y => 0.0), name=:two)
 
     # Argument order: inputs in declaration order, lags ascending within an input.
-    @test ssj_arg_order(blk1) == [(:u, 0), (:z, 0)]
-    @test ssj_arg_order(blk2) == [(:u, 1), (:y, -1), (:y, 0)]
+    @test MacroEconometricModels.ssj_arg_order(blk1) == [(:u, 0), (:z, 0)]
+    @test MacroEconometricModels.ssj_arg_order(blk2) == [(:u, 1), (:y, -1), (:y, 0)]
     @test blk1.ss_outputs[:y] == 0.0
 
     J1 = block_jacobian(blk1, Th)

@@ -55,18 +55,26 @@ function _news_kernel(y_new::Matrix{T}, y_old::Matrix{T}, y_base::Matrix{T},
         unscale::T, level_shift::T) where {T<:AbstractFloat}
     T_obs, N = size(y_new)
 
-    # Baseline (revised-old) smoother WITH lagged cross-covariances (needed for the joint
-    # news system); the other vintages only need the smoothed target.
-    release_times = [idx[1] for idx in i_new]
-    all_times = vcat(target_period, release_times)
-    kmax = max(min(maximum(all_times) - minimum(all_times), T_obs - 1), 1)
-    x_smooth_base, P_smooth_base, Plag_base, _ = _kalman_smoother_lag(
-        y_base', A, C, Q, R, x0, P0, kmax,
-    )
+    # Baseline (revised-old) smoother: lagged cross-covariances are only needed when
+    # there are new releases (n_releases > 0).
+    n_releases = length(i_new)
+    if n_releases > 0
+        release_times = [idx[1] for idx in i_new]
+        all_times = vcat(target_period, release_times)
+        kmax = max(min(maximum(all_times) - minimum(all_times), T_obs - 1), 1)
+        x_smooth_base, P_smooth_base, Plag_base, _ = _kalman_smoother_lag(
+            y_base', A, C, Q, R, x0, P0, kmax,
+        )
+    else
+        release_times = Int[]
+        x_smooth_base, _, _, _ = _kalman_smoother_missing(y_base', A, C, Q, R, x0, P0)
+        P_smooth_base = nothing
+        Plag_base = nothing
+    end
     x_smooth_new, _, _, _ = _kalman_smoother_missing(y_new', A, C, Q, R, x0, P0)
 
     # Nowcast implied by a smoothed state path (in levels)
-    _nowcast_from(xs) = dot(C[target_var, :], xs[:, target_period]) * unscale + level_shift
+    _nowcast_from(xs) = dot(@view(C[target_var, :]), @view(xs[:, target_period])) * unscale + level_shift
 
     now_base = _nowcast_from(x_smooth_base)
     now_new = _nowcast_from(x_smooth_new)
@@ -79,37 +87,58 @@ function _news_kernel(y_new::Matrix{T}, y_old::Matrix{T}, y_base::Matrix{T},
     end
     impact_revision = now_base - now_old
 
-    # Cov(state_ta, state_tb) from the lagged smoother covariances
-    function _xcov(ta::Int, tb::Int)
-        ta == tb && return P_smooth_base[:, :, ta]
-        ta > tb && return Plag_base[ta - tb][:, :, ta]
-        return permutedims(Plag_base[tb - ta][:, :, tb])
-    end
-
-    # Compute news impacts (Bańbura–Modugno joint news system)
-    n_releases = length(i_new)
+    # Compute news impacts (Bańbura–Modugno joint news system) without O(n_releases²)
+    # state-covariance matrix copies or permutedims allocations.
     impact_news = zeros(T, n_releases)
     variable_names = String[]
 
     if n_releases > 0
+        state_dim = size(C, 2)
         release_var = [idx[2] for idx in i_new]
         I_vec = zeros(T, n_releases)
         for k in 1:n_releases
             t_k, v_k = release_times[k], release_var[k]
             push!(variable_names, "Var$(v_k)_t$(t_k)")
-            I_vec[k] = y_new[t_k, v_k] - dot(C[v_k, :], x_smooth_base[:, t_k])
+            I_vec[k] = y_new[t_k, v_k] - dot(@view(C[v_k, :]), @view(x_smooth_base[:, t_k]))
         end
+        tmp = Vector{T}(undef, state_dim)
         VarI = zeros(T, n_releases, n_releases)
-        for k in 1:n_releases, l in 1:n_releases
+        @inbounds for k in 1:n_releases
             t_k, v_k = release_times[k], release_var[k]
-            t_l, v_l = release_times[l], release_var[l]
-            VarI[k, l] = C[v_k, :]' * _xcov(t_k, t_l) * C[v_l, :]
-            (t_k == t_l) && (VarI[k, l] += R[v_k, v_l])
+            ck = @view C[v_k, :]
+            for l in k:n_releases
+                t_l, v_l = release_times[l], release_var[l]
+                cl = @view C[v_l, :]
+                val = if t_k == t_l
+                    mul!(tmp, @view(P_smooth_base[:, :, t_k]), cl)
+                    dot(ck, tmp) + R[v_k, v_l]
+                elseif t_k > t_l
+                    mul!(tmp, @view(Plag_base[t_k - t_l][:, :, t_k]), cl)
+                    dot(ck, tmp)
+                else
+                    # ck' * Plag(t_l, t_k)' * cl == cl' * Plag(t_l, t_k) * ck
+                    mul!(tmp, @view(Plag_base[t_l - t_k][:, :, t_l]), ck)
+                    dot(cl, tmp)
+                end
+                VarI[k, l] = val
+                VarI[l, k] = val
+            end
         end
         CovFI = zeros(T, n_releases)
-        for k in 1:n_releases
+        c_tgt = @view C[target_var, :]
+        @inbounds for k in 1:n_releases
             t_k, v_k = release_times[k], release_var[k]
-            CovFI[k] = C[target_var, :]' * _xcov(target_period, t_k) * C[v_k, :]
+            ck = @view C[v_k, :]
+            CovFI[k] = if target_period == t_k
+                mul!(tmp, @view(P_smooth_base[:, :, target_period]), ck)
+                dot(c_tgt, tmp)
+            elseif target_period > t_k
+                mul!(tmp, @view(Plag_base[target_period - t_k][:, :, target_period]), ck)
+                dot(c_tgt, tmp)
+            else
+                mul!(tmp, @view(Plag_base[t_k - target_period][:, :, t_k]), c_tgt)
+                dot(ck, tmp)
+            end
         end
         Bw = robust_inv(Symmetric(VarI)) * CovFI
         for k in 1:n_releases
@@ -220,6 +249,8 @@ function nowcast_news(
 
     X_new_mat = Matrix{T}(X_new)
     X_old_mat = Matrix{T}(X_old)
+    (any(isinf, X_old_mat) || any(isinf, X_new_mat)) &&
+        throw(ArgumentError("X_old and X_new must not contain Inf/-Inf values; use NaN for missing observations"))
     i_new, i_rev, X_base = _news_vintage_sets(X_new_mat, X_old_mat)
 
     # Standardize with model parameters
@@ -291,6 +322,8 @@ function nowcast_news(
 
     X_new_mat = Matrix{T}(X_new)
     X_old_mat = Matrix{T}(X_old)
+    (any(isinf, X_old_mat) || any(isinf, X_new_mat)) &&
+        throw(ArgumentError("X_old and X_new must not contain Inf/-Inf values; use NaN for missing observations"))
     i_new, i_rev, X_base = _news_vintage_sets(X_new_mat, X_old_mat)
 
     A, C, Q, R, x0, P0, mu = _bvar_companion_statespace(Matrix{T}(model.data),

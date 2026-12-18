@@ -207,10 +207,10 @@ end
         x0 = [1.0, 2.0]
         analytic = [2.0 2.0; 6.0 3.0]
 
-        J_default = numerical_gradient(f, x0)
+        J_default = MacroEconometricModels.numerical_gradient(f, x0)
         @test J_default ≈ analytic atol = 1e-6
 
-        J_step = numerical_gradient(f, x0; step=1e-5)
+        J_step = MacroEconometricModels.numerical_gradient(f, x0; step=1e-5)
         @test J_step ≈ analytic atol = 1e-6
     end
 

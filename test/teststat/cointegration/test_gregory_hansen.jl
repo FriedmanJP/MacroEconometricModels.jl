@@ -160,4 +160,20 @@ using Test, MacroEconometricModels, Random, LinearAlgebra, StatsAPI
         Y_nan = copy(Y); Y_nan[10, 1] = NaN
         @test_throws DataValidationError test_gregory_hansen(Y_nan)
     end
+
+    @testset "W4 (C7, C8): Continuous _gh_pvalue & m > 4 clamp warning" begin
+        M = MacroEconometricModels
+        cv_gh = Dict{Int,Float64}(k => Float64(v) for (k, v) in M.GREGORY_HANSEN_CV[(:C, 1)][:ADF])
+        @test 0.0 < M._gh_pvalue(cv_gh[1] - 1.0, cv_gh) < 0.01
+        @test M._gh_pvalue(cv_gh[1], cv_gh) ≈ 0.01 atol=1e-12
+        @test M._gh_pvalue(cv_gh[5], cv_gh) ≈ 0.05 atol=1e-12
+        @test M._gh_pvalue(cv_gh[10], cv_gh) ≈ 0.10 atol=1e-12
+        @test M._gh_pvalue(0.0, cv_gh) > 0.50
+        gh_ps = [M._gh_pvalue(s, cv_gh) for s in -8.0:0.25:0.0]
+        @test all(diff(gh_ps) .> 0)
+        rng = Xoshiro(99008)
+        Y_m5 = cumsum(randn(rng, 70, 6); dims=1)
+        r_m5 = @test_logs (:warn, r"m=5") test_gregory_hansen(Y_m5; lags=0)
+        @test r_m5 isa GregoryHansenResult
+    end
 end

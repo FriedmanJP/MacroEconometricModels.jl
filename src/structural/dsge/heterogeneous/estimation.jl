@@ -441,7 +441,8 @@ function _build_ha_result_solution(spec::_CompiledSpec{T}, param_names::Vector{S
         # rejected. The final ConvergenceError below guarantees no silent wrong result.
         sol_c = try
             solve(_update_ha_params(spec, param_names, theta_c); method=ha_method, ha_kwargs...)
-        catch
+        catch e
+            (_benign_solve_error(e) || e isa DomainError || e isa SpecificationError) || rethrow(e)
             nothing
         end
         if sol_c isa HADSGESolution &&
@@ -563,10 +564,15 @@ function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T
     ll_current = ll_fn(theta_current)
     lp_current = _log_prior(theta_current, prior)
 
-    # If initial point has -Inf likelihood, try perturbing
+    # If initial point has non-finite posterior, perturb inside bounds then sample prior; throw ConvergenceError if none found (A17)
     if !isfinite(ll_current) || !isfinite(lp_current)
-        for _ in 1:50
-            theta_try = theta_current + T(0.01) * randn(chain_rng, T, n_params)
+        found_ha_init = false
+        for attempt in 1:100
+            theta_try = if attempt <= 50
+                theta_current + T(0.01) * randn(chain_rng, T, n_params)
+            else
+                T[T(rand(chain_rng, prior.distributions[i])) for i in 1:n_params]
+            end
             for i in 1:n_params
                 lo, hi = prior.lower[i], prior.upper[i]
                 span = isfinite(lo) && isfinite(hi) ? hi - lo : one(T)
@@ -575,15 +581,20 @@ function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T
                 hi_eff = isfinite(hi) ? hi - margin : hi
                 theta_try[i] = clamp(theta_try[i], lo_eff, hi_eff)
             end
-            ll_try = ll_fn(theta_try)
             lp_try = _log_prior(theta_try, prior)
-            if isfinite(ll_try) && isfinite(lp_try)
+            isfinite(lp_try) || continue
+            ll_try = ll_fn(theta_try)
+            if isfinite(ll_try)
                 theta_current = theta_try
                 ll_current = ll_try
                 lp_current = lp_try
+                found_ha_init = true
                 break
             end
         end
+        found_ha_init || throw(ConvergenceError(
+            "_ha_mh_single_chain: initial parameter point and 100 perturbed/prior candidates all produced non-finite log-posterior — check theta0, model determinacy, and prior support.";
+            iters=0))
     end
 
     pt = transform ? ParameterTransform(prior.lower, prior.upper) : nothing
@@ -605,7 +616,9 @@ function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T
     scale_factor = one(T)
     proposal_L = try
         cholesky(Hermitian(T(0.5) * (proposal_cov + proposal_cov'))).L
-    catch
+    catch e
+        (e isa LinearAlgebra.PosDefException || e isa LinearAlgebra.LAPACKException ||
+         e isa LinearAlgebra.SingularException || e isa DomainError) || rethrow(e)
         Matrix{T}(safe_cholesky(Hermitian(T(0.5) * (proposal_cov + proposal_cov')); silent=true))
     end
 
@@ -670,9 +683,11 @@ function _ha_mh_single_chain(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T
                     proposal_cov = c2 * sample_cov
                     proposal_L = try
                         cholesky(Hermitian(proposal_cov)).L
-                    catch
+                    catch e
+                        (e isa LinearAlgebra.PosDefException || e isa LinearAlgebra.LAPACKException ||
+                         e isa LinearAlgebra.SingularException || e isa DomainError) || rethrow(e)
                         proposal_cov += T(1e-6) * I
-                        cholesky(Hermitian(proposal_cov)).L
+                        LowerTriangular(Matrix{T}(safe_cholesky(Hermitian(proposal_cov); silent=true)))
                     end
                 end
 
@@ -737,8 +752,9 @@ function _ha_estimate_mode(ll_fn, prior::DSGEPrior{T}, theta0_sorted::Vector{T};
         theta_mode = Vector{T}(res.minimizer)
     end
 
-    # Compute threaded central-FD Hessian around mode (zero lock contention via per-task HA cache)
-    H = _numerical_hessian(neg_logpost, theta_mode; eps_step=T(1e-4), threaded=true)
+    # Compute bound-clamped threaded FD Hessian around mode (A16; zero lock contention via per-task HA cache)
+    H = _bounded_numerical_hessian(neg_logpost, theta_mode, prior.lower, prior.upper;
+                                   eps_step=T(1e-4), threaded=true)
     H = Matrix{T}(T(0.5) .* (H .+ H'))
     inv_H = if all(isfinite, H) && isposdef(Hermitian(H))
         Matrix{T}(robust_inv(Hermitian(H)))

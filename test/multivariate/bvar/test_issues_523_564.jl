@@ -40,9 +40,9 @@ const M = MacroEconometricModels
         h0 = MinnesotaHyperparameters(tau=1.0, lambda=1.0, mu=1.0, omega=0.0)
         h1 = MinnesotaHyperparameters(tau=1.0, lambda=1.0, mu=1.0, omega=1.0)
         h3 = MinnesotaHyperparameters(tau=1.0, lambda=1.0, mu=1.0, omega=3.0)
-        Y0, _ = gen_dummy_obs(Y, 1, h0)
-        Y1, _ = gen_dummy_obs(Y, 1, h1)
-        Y3, _ = gen_dummy_obs(Y, 1, h3)
+        Y0, _ = MacroEconometricModels.gen_dummy_obs(Y, 1, h0)
+        Y1, _ = MacroEconometricModels.gen_dummy_obs(Y, 1, h1)
+        Y3, _ = MacroEconometricModels.gen_dummy_obs(Y, 1, h3)
         # omega is a replication count: each copy adds n rows, all equal diag(σ̂)
         # (weight = prior dof around the SAME location — not a rescaled location).
         @test size(Y1, 1) == size(Y0, 1) + n

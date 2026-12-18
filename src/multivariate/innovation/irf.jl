@@ -63,6 +63,95 @@ function structural_irf(Phi::Vector{<:AbstractMatrix{T}}, L::AbstractMatrix{T},
 end
 
 # =============================================================================
+# Frequentist IRF — decoupled set-identified dispatch firewall
+# =============================================================================
+
+function _irf_setid_arias(model::VARModel{T}, horizon::Int, method::Symbol,
+                          snames::Vector{String}, _check_func, _narrative_check,
+                          restrictions, max_draws::Int, conf_level::Real,
+                          set_inference::Symbol, apply_unit_effect::Bool,
+                          user_norm, shock_size, seed, rng::AbstractRNG, kwargs) where {T<:AbstractFloat}
+    isnothing(restrictions) && throw(ArgumentError("arias requires restrictions"))
+    haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
+        "irf: cannot supply both custom rotation Q and method=:arias"))
+    s = identify_arias(model, restrictions, horizon;
+                       _arias_freq_kwargs(max_draws; rng=rng, kwargs...)...)
+    alpha = (1 - T(conf_level)) / 2
+    pct = irf_percentiles(s; quantiles=Float64[alpha, 0.5, 1 - alpha])
+    med = pct[:, :, :, 2]
+    lo, hi = pct[:, :, :, 1], pct[:, :, :, 3]
+    draws = s.irf_draws
+    if apply_unit_effect
+        specs = _unit_effect_specs_from_irf(med, model, shock_size)
+        med, lo, hi, draws = _scale_setid_irf(med, lo, hi, draws, specs;
+                                              conf_level=conf_level, weights=s.weights)
+    end
+    _norm_s = user_norm === nothing ? nothing : String(user_norm)
+    _ss_var = shock_size === nothing ? nothing :
+        (first(shock_size) isa Integer ? Int(first(shock_size)) : String(first(shock_size)))
+    _ss_val = shock_size === nothing ? nothing : Float64(last(shock_size))
+    _arias_set = Dict{String,Any}(
+        "method" => String(method), "ci_type" => "identified_set",
+        "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate,
+        "set_inference" => String(set_inference),
+        "normalize" => _norm_s, "shock_size_var" => _ss_var, "shock_size_val" => _ss_val)
+    for _ak in (:compute_weights, :normalize_weights, :n_rotations, :n_draws, :n_narrative_sims)
+        if haskey(kwargs, _ak) && kwargs[_ak] !== nothing
+            _av = kwargs[_ak]
+            _arias_set[String(_ak)] = _av isa Symbol ? String(_av) : _av
+        end
+    end
+    return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
+                              :identified_set, draws, T(conf_level);
+                              _weights=copy(s.weights),
+                              manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=_arias_set))
+end
+
+function _irf_setid_sign_or_narrative(model::VARModel{T}, horizon::Int, method::Symbol,
+                                      snames::Vector{String}, check_func, narrative_check,
+                                      _restrictions, max_draws::Int, conf_level::Real,
+                                      set_inference::Symbol, apply_unit_effect::Bool,
+                                      user_norm, shock_size, seed, rng::AbstractRNG, kwargs) where {T<:AbstractFloat}
+    haskey(kwargs, :Q) && kwargs[:Q] !== nothing && throw(ArgumentError(
+        "irf: cannot supply both custom rotation Q and method=:$method"))
+    _check_unknown_kwargs("irf(method=:$method)", kwargs, ())
+    isnothing(check_func) && throw(ArgumentError(
+        method === :narrative ? "Need check_func and narrative_check for narrative" :
+                                "Need check_func for sign"))
+    method === :narrative && isnothing(narrative_check) &&
+        throw(ArgumentError("Need check_func and narrative_check for narrative"))
+    s = method === :sign ?
+        identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
+        identify_narrative(model, check_func, narrative_check, horizon; max_draws=max_draws, store_all=true, rng=rng)
+    med = irf_median(s)
+    lo, hi = irf_bounds(s; quantiles=((1 - conf_level)/2, 1 - (1 - conf_level)/2))
+    draws = s.irf_draws
+    if apply_unit_effect
+        specs = _unit_effect_specs_from_irf(med, model, shock_size)
+        med, lo, hi, draws = _scale_setid_irf(med, lo, hi, draws, specs;
+                                              conf_level=conf_level)
+    end
+    _norm_s = user_norm === nothing ? nothing : String(user_norm)
+    _ss_var = shock_size === nothing ? nothing :
+        (first(shock_size) isa Integer ? Int(first(shock_size)) : String(first(shock_size)))
+    _ss_val = shock_size === nothing ? nothing : Float64(last(shock_size))
+    return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
+                              :identified_set, draws, T(conf_level);
+                              manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
+                                  "method" => String(method), "ci_type" => "identified_set",
+                                  "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate,
+                                  "set_inference" => String(set_inference),
+                                  "normalize" => _norm_s, "shock_size_var" => _ss_var,
+                                  "shock_size_val" => _ss_val)))
+end
+
+const _IRF_SETID_DISPATCH = Dict{Symbol,Function}(
+    :arias     => _irf_setid_arias,
+    :sign      => _irf_setid_sign_or_narrative,
+    :narrative => _irf_setid_sign_or_narrative,
+)
+
+# =============================================================================
 # Frequentist IRF
 # =============================================================================
 
@@ -130,6 +219,7 @@ function irf(model::VARModel{T}, horizon::Int;
     _validate_conf_level(conf_level)
     _validate_data(model.Sigma, "Sigma")
     _validate_data(model.B, "B")
+    _validate_compute_Q_kwargs(method, kwargs; caller="irf", include_common=true)
     user_norm = normalize
     eff_norm = user_norm === nothing ? :unit_variance : user_norm
     eff_norm in (:unit_variance, :unit_effect) || throw(ArgumentError(
@@ -164,45 +254,11 @@ function irf(model::VARModel{T}, horizon::Int;
             else
                 _default_shock_names(nvars(model))
             end
-            if method === :arias
-                isnothing(restrictions) && throw(ArgumentError("arias requires restrictions"))
-                s = identify_arias(model, restrictions, horizon;
-                                   _arias_freq_kwargs(max_draws; rng=rng, kwargs...)...)
-                alpha = (1 - T(conf_level)) / 2
-                pct = irf_percentiles(s; quantiles=Float64[alpha, 0.5, 1 - alpha])
-                med = pct[:, :, :, 2]
-                lo, hi = pct[:, :, :, 1], pct[:, :, :, 3]
-                draws = s.irf_draws
-                if apply_unit_effect
-                    specs = _unit_effect_specs_from_irf(med, model, shock_size)
-                    med, lo, hi, draws = _scale_setid_irf(med, lo, hi, draws, specs)
-                end
-                return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
-                                          :identified_set, draws, T(conf_level);
-                                          manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
-                                              "method" => String(method), "ci_type" => "identified_set",
-                                              "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate)))
-            end
-            isnothing(check_func) && throw(ArgumentError(
-                method === :narrative ? "Need check_func and narrative_check for narrative" :
-                                        "Need check_func for sign"))
-            method === :narrative && isnothing(narrative_check) &&
-                throw(ArgumentError("Need check_func and narrative_check for narrative"))
-            s = method === :sign ?
-                identify_sign(model, check_func, horizon; max_draws=max_draws, store_all=true, rng=rng) :
-                identify_narrative(model, check_func, narrative_check, horizon; max_draws=max_draws, store_all=true, rng=rng)
-            med = irf_median(s)
-            lo, hi = irf_bounds(s; quantiles=((1 - conf_level)/2, 1 - (1 - conf_level)/2))
-            draws = s.irf_draws
-            if apply_unit_effect
-                specs = _unit_effect_specs_from_irf(med, model, shock_size)
-                med, lo, hi, draws = _scale_setid_irf(med, lo, hi, draws, specs)
-            end
-            return ImpulseResponse{T}(med, lo, hi, horizon, model.varnames, snames,
-                                      :identified_set, draws, T(conf_level);
-                                      manifest=capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
-                                          "method" => String(method), "ci_type" => "identified_set",
-                                          "max_draws" => max_draws, "acceptance_rate" => s.acceptance_rate)))
+            handler = get(_IRF_SETID_DISPATCH, method, nothing)
+            handler === nothing && throw(ArgumentError("Unsupported set-identified IRF method: :$method"))
+            return (handler(model, horizon, method, snames, check_func, narrative_check,
+                            restrictions, max_draws, conf_level, set_inference,
+                            apply_unit_effect, user_norm, shock_size, seed, rng, kwargs))::ImpulseResponse{T}
         end
     end
     if ci_method === :theoretical && _needs_residuals(method)
@@ -299,13 +355,20 @@ function irf(model::VARModel{T}, horizon::Int;
     end
     cl = ci_method == :none ? zero(T) : T(conf_level)
     # Attach a reproducibility manifest whenever the bands consume randomness.
+    _norm_s = user_norm === nothing ? nothing : String(user_norm)
+    _ss_var = shock_size === nothing ? nothing :
+        (first(shock_size) isa Integer ? Int(first(shock_size)) : String(first(shock_size)))
+    _ss_val = shock_size === nothing ? nothing : Float64(last(shock_size))
     manifest = ci_method == :none ? nothing :
         capture_manifest(; seed=seed, rng=rng, data=model, settings=Dict{String,Any}(
             "method" => String(method), "ci_method" => String(ci_method),
             "n_boot" => n_boot, "stationary_only" => stationary_only,
             "bootstrap" => String(bootstrap), "block_length" => block_length,
             "wild_dist" => String(wild_dist), "bias_correct" => bias_correct,
-            "bias_reps" => bias_reps, "relabeled_fraction" => relabeled_frac))
+            "bias_reps" => bias_reps, "relabeled_fraction" => relabeled_frac,
+            "max_draws" => max_draws, "set_inference" => String(set_inference),
+            "normalize" => _norm_s, "shock_size_var" => _ss_var,
+            "shock_size_val" => _ss_val))
     ImpulseResponse{T}(point_irf, ci_lower, ci_upper, horizon,
                        model.varnames, snames, ci_method, sim_irfs, cl; manifest=manifest)
 end
@@ -549,7 +612,7 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
                                 batch_passed[bi] = true
                             catch e
                                 ((method === :proxy && _is_skippable_proxy_boot_error(e)) ||
-                                 (method in (:sign, :narrative) && e isa IdentificationError)) && return
+                                 (method in (:sign, :narrative, :arias) && e isa IdentificationError)) && return
                                 rethrow()
                             end
                         end
@@ -564,18 +627,21 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
                 end
                 start_idx += b_len
             end
+            n_valid == 0 && throw(ConvergenceError(
+                "No stationary bootstrap IRF draws obtained after $max_iter attempts " *
+                "(all draws had companion spectral radius ≥ 1 or failed identification); " *
+                "set stationary_only=false or re-specify a stationary VAR";
+                iters=max_iter, max_iter=max_iter))
             n_valid < reps && @warn "Only $n_valid/$reps stationary bootstrap draws obtained after $max_iter iterations"
-            if n_valid == 0
-                sim_irfs = zeros(T, 1, horizon, n, n)
-            elseif n_valid < reps
+            if n_valid < reps
                 sim_irfs = sim_irfs[1:n_valid, :, :, :]
             end
-            frac = n_valid == 0 ? zero(T) : T(n_relabeled) / T(n_valid)
+            frac = T(n_relabeled) / T(n_valid)
             return sim_irfs, frac
         else
             sim_irfs = zeros(T, reps, horizon, n, n)
             relabeled = fill(false, reps)
-            allow_id_skip = method in (:proxy, :sign, :narrative)
+            allow_id_skip = method in (:proxy, :sign, :narrative, :arias)
             passed = allow_id_skip ? fill(false, reps) : nothing
             seeds = rand(rng, UInt64, reps)
             _parallel_for(reps; greedy=true) do r
@@ -598,7 +664,7 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
                         passed !== nothing && (passed[r] = true)
                     catch e
                         ((method === :proxy && _is_skippable_proxy_boot_error(e)) ||
-                         (method in (:sign, :narrative) && e isa IdentificationError)) && return
+                         (method in (:sign, :narrative, :arias) && e isa IdentificationError)) && return
                         rethrow()
                     end
                 end
@@ -670,13 +736,16 @@ function _simulate_irfs(model::VARModel{T}, method::Symbol, horizon::Int,
                 end
                 start_idx += b_len
             end
+            n_valid == 0 && throw(ConvergenceError(
+                "No stationary theoretical IRF draws obtained after $max_iter attempts " *
+                "(all draws had companion spectral radius ≥ 1); set stationary_only=false " *
+                "or re-specify a stationary VAR";
+                iters=max_iter, max_iter=max_iter))
             n_valid < reps && @warn "Only $n_valid/$reps stationary theoretical draws obtained after $max_iter iterations"
-            if n_valid == 0
-                sim_irfs = zeros(T, 1, horizon, n, n)
-            elseif n_valid < reps
+            if n_valid < reps
                 sim_irfs = sim_irfs[1:n_valid, :, :, :]
             end
-            frac = n_valid == 0 ? zero(T) : T(n_relabeled) / T(n_valid)
+            frac = T(n_relabeled) / T(n_valid)
             return sim_irfs, frac
         else
             sim_irfs = zeros(T, reps, horizon, n, n)
@@ -756,6 +825,7 @@ Uses posterior mean as central tendency by default (pass `point_estimate=:median
 - `restrictions=nothing`: Structured zero/sign restrictions (`SVARRestrictions`) for `method=:arias`.
 - `normalize::Union{Nothing,Symbol}=nothing`: Shock normalization (`:unit_variance` or `:unit_effect`).
 - `shock_size::Union{Nothing,Pair}=nothing`: Target `(variable => value)` impact scale when `normalize=:unit_effect`.
+- `n_draws::Union{Nothing,Int}=nothing`: Optional cap on the number of posterior draws processed (`1:min(n_draws, post.n_draws)`).
 
 Uses `process_posterior_samples` and `compute_posterior_quantiles` from bayesian_utils.jl.
 """
@@ -771,8 +841,13 @@ function irf(post::BVARPosterior, horizon::Int;
     restrictions=nothing,
     normalize::Union{Nothing,Symbol}=nothing,
     shock_size::Union{Nothing,Pair}=nothing,
+    n_draws::Union{Nothing,Int}=nothing,
+    rng::AbstractRNG=Random.default_rng(),
+    seed::Union{Integer,Nothing}=nothing,
     kwargs...
 )
+    post = _subsample_bvar_posterior(post, n_draws)
+    rng = _resolve_repro_rng(rng, seed)
     est_central = _resolve_bvar_central(point_estimate, central)
     use_data = isempty(data) ? post.data : data
     _validate_narrative_data(method, use_data)
@@ -783,11 +858,11 @@ function irf(post::BVARPosterior, horizon::Int;
 
     # Weighted identified-set summary; do not fall through to compute_Q (n_draws=1, unweighted).
     if method === :arias
-        rng, n_rot, cw, n_nar = _arias_posterior_kwargs(max_draws; kwargs...)
+        rng_a, n_rot, cw, n_nar = _arias_posterior_kwargs(max_draws; rng=rng, kwargs...)
         use_data_a = isempty(data) ? nothing : data
         rset = _arias_from_bvar_posterior(post, restrictions, horizon;
             data=use_data_a, n_rotations=n_rot, quantiles=quantiles,
-            rng=rng, compute_weights=cw, n_narrative_sims=n_nar)
+            rng=rng_a, compute_weights=cw, n_narrative_sims=n_nar)
         bir = irf(rset; quantiles=collect(quantiles), central=est_central)
         snames = isnothing(shock_names) ? bir.shocks : Vector{String}(shock_names)
         if apply_ue
@@ -807,22 +882,26 @@ function irf(post::BVARPosterior, horizon::Int;
                 end
             end
             return BayesianImpulseResponse{ET}(qarr, mean_irf, H_a, bir.variables, snames,
-                q_vec, draws, bir.n_requested, bir.n_effective, bir.n_failed)
+                q_vec, draws, bir.n_requested, bir.n_effective, bir.n_failed;
+                _weights=bir._weights, _draw_indices=bir._draw_indices)
         end
         shock_names === nothing && return bir
         return BayesianImpulseResponse{ET}(bir.quantiles, bir.point_estimate, bir.horizon,
             bir.variables, snames, bir.quantile_levels, bir._draws,
-            bir.n_requested, bir.n_effective, bir.n_failed)
+            bir.n_requested, bir.n_effective, bir.n_failed;
+            _weights=bir._weights, _draw_indices=bir._draw_indices)
     end
 
-    # Process posterior samples using shared utility
-    results, samples = process_posterior_samples(post,
+    _validate_compute_Q_kwargs(method, kwargs; caller="irf(::BVARPosterior)", include_common=true)
+
+    # Process posterior samples using shared utility (retaining originating draw indices)
+    results, samples, valid_idx = _process_posterior_samples_indexed(post,
         (m, Q, h) -> compute_irf(m, Q, h);
         data=use_data, method=method, horizon=horizon,
         check_func=check_func, narrative_check=narrative_check,
         max_draws=max_draws,
         transition_var=transition_var, regime_indicator=regime_indicator,
-        restrictions=restrictions, threaded=threaded, kwargs...
+        restrictions=restrictions, threaded=threaded, rng=rng, kwargs...
     )
 
     # Stack results into single array
@@ -842,7 +921,7 @@ function irf(post::BVARPosterior, horizon::Int;
     # MC honesty (#244): process_posterior_samples drops non-stationary / unidentified draws.
     n_req = post.n_draws
     BayesianImpulseResponse{ET}(irf_q, irf_m, horizon, post.varnames, snames, q_vec, all_irfs,
-                                n_req, samples, n_req - samples)
+                                n_req, samples, n_req - samples; _draw_indices=valid_idx)
 end
 
 """
@@ -877,8 +956,10 @@ function irf(r::BayesianSetIdentifiedSVAR{T}; quantiles::Vector{<:Real}=[0.16, 0
         end
     end
     n_req = n_acc + r.n_unidentified
+    didx = isempty(r._draw_indices) ? nothing : copy(r._draw_indices)
     BayesianImpulseResponse{T}(qarr, mean_irf, H, r.varnames, r.varnames, q_vec, r.irf_draws,
-                               n_req, n_acc, r.n_unidentified)
+                               n_req, n_acc, r.n_unidentified;
+                               _weights=copy(w), _draw_indices=didx)
 end
 
 # =============================================================================
@@ -1079,16 +1160,26 @@ function cumulative_irf(irf_result::ImpulseResponse{T}) where {T<:AbstractFloat}
     cum_values = cumsum(irf_result.values, dims=1)
 
     if irf_result._draws !== nothing && irf_result._conf_level > zero(T)
-        # Correct approach: cumulate each draw, then extract quantiles
+        # Correct approach: cumulate each draw, then extract (weighted) quantiles
         cum_draws = cumsum(irf_result._draws, dims=2)
         alpha = (one(T) - irf_result._conf_level) / 2
         horizon, nv, ns = size(cum_values)
         cum_lower = zeros(T, horizon, nv, ns)
         cum_upper = zeros(T, horizon, nv, ns)
+        w = _get_irf_weights(irf_result)
+        use_w = w !== nothing && length(w) == size(cum_draws, 1)
+        is_set_id = irf_result.ci_type === :identified_set
         @inbounds for h in 1:horizon, v in 1:nv, s in 1:ns
             d = @view cum_draws[:, h, v, s]
-            cum_lower[h, v, s] = quantile(d, alpha)
-            cum_upper[h, v, s] = quantile(d, 1 - alpha)
+            if use_w
+                cum_lower[h, v, s] = _weighted_quantile(d, w, alpha)
+                cum_upper[h, v, s] = _weighted_quantile(d, w, one(T) - alpha)
+                is_set_id && (cum_values[h, v, s] = _weighted_quantile(d, w, T(0.5)))
+            else
+                cum_lower[h, v, s] = quantile(d, alpha)
+                cum_upper[h, v, s] = quantile(d, one(T) - alpha)
+                is_set_id && (cum_values[h, v, s] = quantile(d, T(0.5)))
+            end
         end
     else
         # Fallback for no-CI case (ci_lower/ci_upper are zeros)
@@ -1106,22 +1197,24 @@ end
 Compute cumulative Bayesian impulse response: Σₛ₌₀ʰ IRF_s.
 
 When raw posterior draws are available, cumulates each draw first then
-extracts quantiles — the statistically correct approach.
+extracts (importance-weighted when present) quantiles — the statistically correct approach.
 """
 function cumulative_irf(irf_result::BayesianImpulseResponse{T}) where {T<:AbstractFloat}
     cum_pe = cumsum(irf_result.point_estimate, dims=1)
 
     if irf_result._draws !== nothing
-        # Correct approach: cumulate each draw, then extract quantiles
+        # Correct approach: cumulate each draw, then extract (weighted) quantiles
         cum_draws = cumsum(irf_result._draws, dims=2)
         q_vec = irf_result.quantile_levels
         horizon, nv, ns = size(cum_pe)
         nq = length(q_vec)
         cum_quantiles = zeros(T, horizon, nv, ns, nq)
+        w = _get_irf_weights(irf_result)
+        use_w = w !== nothing && length(w) == size(cum_draws, 1)
         @inbounds for h in 1:horizon, v in 1:nv, s in 1:ns
             d = @view cum_draws[:, h, v, s]
             for (qi, q) in enumerate(q_vec)
-                cum_quantiles[h, v, s, qi] = quantile(d, q)
+                cum_quantiles[h, v, s, qi] = use_w ? _weighted_quantile(d, w, q) : quantile(d, q)
             end
         end
     else
@@ -1139,13 +1232,20 @@ end
 # =============================================================================
 
 """
-    reproduce(ir::ImpulseResponse, model::VARModel) -> ReproReport
+    reproduce(ir::ImpulseResponse, model::VARModel;
+              restrictions=nothing, check_func=nothing, narrative_check=nothing,
+              instruments=nothing, transition_var=nothing, regime_indicator=nothing,
+              kwargs...) -> ReproReport
 
-Re-run the bootstrap that produced `ir`'s confidence bands from the manifest's
-recorded seed and settings and check the point IRF and bands match bit-for-bit.
-The source `model` is passed explicitly — a large object deliberately not retained
-on the IRF result. Requires `ir` to have been produced by
-`irf(model, H; ci_method=:bootstrap, seed=N)`.
+Re-run the bootstrap or set-identification computation that produced `ir` from its
+manifest's recorded seed and settings (including `normalize`, `shock_size`, and
+`max_draws`) and check the point IRF and bands match bit-for-bit. The source `model`
+is passed explicitly (not retained on the IRF result). For methods that depend on
+non-serializable callables, structured restrictions, or external series, re-supply
+`restrictions` (`:arias`), `check_func` (`:sign`/`:narrative`), `narrative_check`
+(`:narrative`), `instruments` (`:proxy`), `transition_var` (`:smooth_transition`), or
+`regime_indicator` (`:external_volatility`); omitting a required callable returns a
+`ReproReport` with `matched === missing` explaining which keyword to supply.
 
 ```julia
 model = estimate_var(Y, 2)
@@ -1153,25 +1253,80 @@ ir = irf(model, 20; ci_method=:bootstrap, n_boot=200, seed=20260717)
 reproduce(ir, model)   # ReproReport: PASS
 ```
 """
-function reproduce(ir::ImpulseResponse, model::VARModel)
+function reproduce(ir::ImpulseResponse, model::VARModel;
+                   restrictions=nothing, check_func=nothing, narrative_check=nothing,
+                   instruments=nothing, transition_var=nothing, regime_indicator=nothing,
+                   kwargs...)
     m = ir.manifest
     m === nothing && return _no_manifest_report("ImpulseResponse")
     m.seed === nothing && return _no_seed_report(m, "irf(model, H; ci_method=:bootstrap, seed=N)")
     hchk = _verify_repro_source_hash(m, model, "VARModel")
     hchk !== nothing && return hchk
     s = m.settings
+    meth = Symbol(get(s, "method", "cholesky"))
+    ci_raw = Symbol(get(s, "ci_method", get(s, "ci_type", "bootstrap")))
+    ci_m = ci_raw === :identified_set ? :none : ci_raw
+
+    # Non-serializable callables, restrictions, or external series must be re-supplied
+    if meth === :sign && check_func === nothing
+        return _needs_callable_report("ImpulseResponse (method=:sign)",
+            "reproduce(ir, model; check_func=...)")
+    elseif meth === :narrative && (check_func === nothing || narrative_check === nothing)
+        return _needs_callable_report("ImpulseResponse (method=:narrative)",
+            "reproduce(ir, model; check_func=..., narrative_check=...)")
+    elseif meth === :arias && restrictions === nothing
+        return _needs_callable_report("ImpulseResponse (method=:arias)",
+            "reproduce(ir, model; restrictions=...)")
+    elseif meth === :proxy && instruments === nothing
+        return _needs_callable_report("ImpulseResponse (method=:proxy)",
+            "reproduce(ir, model; instruments=...)")
+    elseif meth === :smooth_transition && transition_var === nothing
+        return _needs_callable_report("ImpulseResponse (method=:smooth_transition)",
+            "reproduce(ir, model; transition_var=...)")
+    elseif meth === :external_volatility && regime_indicator === nothing
+        return _needs_callable_report("ImpulseResponse (method=:external_volatility)",
+            "reproduce(ir, model; regime_indicator=...)")
+    end
+
+    norm_raw = get(s, "normalize", nothing)
+    norm_kw = norm_raw === nothing ? nothing : Symbol(norm_raw)
+    ss_var = get(s, "shock_size_var", nothing)
+    ss_val = get(s, "shock_size_val", nothing)
+    ss_kw = (ss_var === nothing || ss_val === nothing) ? nothing : (ss_var => Float64(ss_val))
+
+    extra = Dict{Symbol,Any}(pairs(kwargs))
+    instruments !== nothing && (extra[:instruments] = instruments)
+    if meth === :arias
+        for _ak in (:compute_weights, :normalize_weights, :n_rotations, :n_draws, :n_narrative_sims)
+            if haskey(s, String(_ak)) && !haskey(extra, _ak)
+                extra[_ak] = s[String(_ak)]
+            end
+        end
+    end
+
     fresh = irf(model, ir.horizon;
-                method = Symbol(get(s, "method", "cholesky")),
-                ci_method = Symbol(get(s, "ci_method", get(s, "ci_type", "bootstrap"))),
+                method = meth,
+                ci_method = ci_m,
                 n_boot = Int(get(s, "n_boot", get(s, "reps", ir._draws === nothing ? 0 : size(ir._draws, 1)))),
-                conf_level = ir._conf_level,
+                conf_level = ir._conf_level > 0 ? ir._conf_level : DEFAULT_CI_MACRO,
                 stationary_only = Bool(get(s, "stationary_only", false)),
                 bootstrap = Symbol(get(s, "bootstrap", "iid")),
                 block_length = Int(get(s, "block_length", 0)),
                 wild_dist = Symbol(get(s, "wild_dist", "rademacher")),
                 bias_correct = Bool(get(s, "bias_correct", false)),
                 bias_reps = Int(get(s, "bias_reps", 0)),
-                seed = m.seed)
+                shock_names = ir.shocks,
+                restrictions = restrictions,
+                check_func = check_func,
+                narrative_check = narrative_check,
+                transition_var = transition_var,
+                regime_indicator = regime_indicator,
+                max_draws = Int(get(s, "max_draws", 1000)),
+                set_inference = Symbol(get(s, "set_inference", "none")),
+                normalize = norm_kw,
+                shock_size = ss_kw,
+                seed = m.seed,
+                extra...)
     diffs = [_repro_field_diff("values", ir.values, fresh.values),
              _repro_field_diff("ci_lower", ir.ci_lower, fresh.ci_lower),
              _repro_field_diff("ci_upper", ir.ci_upper, fresh.ci_upper)]

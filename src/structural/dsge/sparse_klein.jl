@@ -108,7 +108,7 @@ residuals, insufficient outer residual reduction (`> 0.7×` over a full restart 
 matvec-budget exhaustion so callers can cleanly fall back to the dense QZ core.
 """
 function _sparse_klein_gmres!(matvec!, rhs::AbstractVector{T}, total::Int;
-                              tol::T=T(1e-8), restart::Int=min(30, total),
+                              tol::T=default_abstol(T), restart::Int=min(30, total),
                               max_outer::Int=4, max_matvecs::Int=120) where {T<:AbstractFloat}
     rhs_norm = norm(rhs)
     rhs_norm == 0 && return (zeros(T, total), true, zero(T), 0)
@@ -248,8 +248,10 @@ the dense QZ core without hanging (#1055).
 """
 function _newton_solvent(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
                          f_lead::AbstractMatrix{T};
-                         div::Real=1.0 + 1e-8, tol::Real=1e-11, maxiter::Int=25,
-                         gmres_tol::Real=1e-10, max_matvecs::Int=250) where {T<:AbstractFloat}
+                         div::Real=_qz_default_div(T),
+                         tol::Real=(T === Float64 ? 1e-11 : max(T(1e-11), T(100) * eps(T))),
+                         maxiter::Int=25,
+                         gmres_tol::Real=_qz_default_lead_rtol(T), max_matvecs::Int=250) where {T<:AbstractFloat}
     n = size(f_0, 1)
     n == 0 && return (zeros(T, 0, 0),
                       (ok=true, residual=zero(T), iterations=0, spectral_radius=zero(T),

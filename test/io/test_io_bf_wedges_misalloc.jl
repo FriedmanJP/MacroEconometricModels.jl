@@ -216,14 +216,70 @@ using Test, MacroEconometricModels, LinearAlgebra, SparseArrays
             @test maximum(abs.(H .- H')) < 1e-12
         end
 
-        # bf_wedge_quadratic & hessian=:none parity
+        # bf_wedge_quadratic & hessian=:none parity at BOTH :efficient and :observed (with μ > 1)
         net_q = production_network(io_3s2f; theta=0.5, sigma=0.9, factors=:va_cats, mu=[1.1, 1.2, 1.0])
         m_full = bf_misallocation(net_q; point=:efficient, hessian=:full)
         m_none = bf_misallocation(net_q; point=:efficient, hessian=:none)
         @test isempty(m_none.H_mu)
         @test m_none.second_order ≈ m_full.second_order atol=1e-12
+        @test m_none.distance ≈ m_full.distance atol=1e-12
+        @test m_none.first_order == 0.0
         v3 = [0.1, -0.05, 0.02]
         @test bf_wedge_quadratic(net_q, v3; point=:efficient) ≈ dot(v3, m_full.H_mu * v3) atol=1e-12
+
+        # I3: Two-nest multi-factor heterogeneous-markup parity at :efficient AND :observed
+        net_2mu = production_network(io_3s2f; nests=:two, factors=:va_cats,
+                                     theta=[0.5, 1.5, 2.0], epsilon=[0.7, 1.1, 0.9],
+                                     eta=[0.8, 1.3, 0.6], sigma=1.2, mu=[1.0, 1.3, 1.5])
+        for pt in (:efficient, :observed)
+            mf = bf_misallocation(net_2mu; point=pt, hessian=:full)
+            mn = bf_misallocation(net_2mu; point=pt, hessian=:none)
+            @test isempty(mn.H_mu)
+            @test mn.second_order ≈ mf.second_order atol=1e-12
+            @test mn.first_order ≈ mf.first_order atol=1e-12
+            @test mn.distance ≈ mf.distance atol=1e-12
+            @test bf_wedge_quadratic(net_2mu, v3; point=pt) ≈ dot(v3, mf.H_mu * v3) atol=1e-12
+            D_mat = MacroEconometricModels._bf_dlogLambda_dlogmu(net_2mu, pt)
+            D_vec = MacroEconometricModels._bf_dlogLambda_dlogmu_vec(net_2mu, v3, pt)
+            @test D_vec ≈ D_mat * v3 atol=1e-12
+        end
+        # Central FD check of observed eq. 14 first_order on two-nest heterogeneous-markup network
+        _, g_2mu_fd = _fd_prop3(net_2mu; ε=1e-6)
+        @test bf_misallocation(net_2mu; point=:observed, hessian=:none).first_order ≈
+              dot(g_2mu_fd, log.([1.0, 1.3, 1.5])) atol=1e-6
+
+        # I3: Sparse memory bound (zero dense N×N) for bf_wedge_quadratic & _bf_first_order
+        let n_sp = 250
+            Z_sp = zeros(n_sp, n_sp)
+            for i in 1:n_sp
+                Z_sp[i, i] = 10.0
+                Z_sp[i, mod1(i + 1, n_sp)] = 5.0
+            end
+            Y_sp = reshape(fill(50.0, n_sp), n_sp, 1)
+            x_sp = vec(sum(Z_sp; dims=2)) .+ vec(Y_sp)
+            va_tot = x_sp .- vec(sum(Z_sp; dims=1))
+            alpha_sp = [isodd(i) ? 0.75 : 0.25 for i in 1:n_sp]
+            va_sp = vcat((alpha_sp .* va_tot)', ((1.0 .- alpha_sp) .* va_tot)')
+            io_sp = IOData(Z_sp, Y_sp, va_sp; va_cats=["L", "K"])
+            μ_sp = [1.0 + 0.25 * (i % 3) / 2.0 for i in 1:n_sp]
+            net_sp = production_network(io_sp; nests=:two, factors=:va_cats,
+                                        theta=0.6, epsilon=0.8, eta=1.3, sigma=1.1, mu=μ_sp)
+            N_sp = 1 + net_sp.M + net_sp.F   # 753; dense N×N Float64 = 4.54 MB
+            dense_bytes = N_sp * N_sp * sizeof(Float64)
+            v_sp = log.(μ_sp)
+            # Warmup then verify sub-dense allocations at both :efficient and :observed
+            qe = bf_wedge_quadratic(net_sp, v_sp; point=:efficient)
+            qo = bf_wedge_quadratic(net_sp, v_sp; point=:observed)
+            fo = MacroEconometricModels._bf_first_order(net_sp, v_sp, :observed)
+            alloc_we = @allocated bf_wedge_quadratic(net_sp, v_sp; point=:efficient)
+            alloc_wo = @allocated bf_wedge_quadratic(net_sp, v_sp; point=:observed)
+            alloc_fo = @allocated MacroEconometricModels._bf_first_order(net_sp, v_sp, :observed)
+            @test isfinite(qe) && qe < 0.0
+            @test isfinite(qo) && isfinite(fo)
+            @test alloc_we < dense_bytes ÷ 2
+            @test alloc_wo < dense_bytes
+            @test alloc_fo < dense_bytes
+        end
 
         # Zero-intermediate sector coverage branch + validation errors
         io_zi = IOData([100.0 0.0; 50.0 0.0], reshape([200.0, 300.0], 2, 1), [150.0 350.0])

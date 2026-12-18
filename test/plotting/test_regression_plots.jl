@@ -360,7 +360,10 @@ end
             [randn(rng, H_cf, 10), randn(rng, H_cf, 10)], [randn(rng, H_cf, 10)],
             H_cf, "Baseline",
         )
-        _check_reg_svg(plot_result(bp))
+        p_bp = plot_result(bp)
+        _check_reg_svg(p_bp)
+        @test occursin("\"x\":1", p_bp.html) && occursin("\"x\":$(H_cf)", p_bp.html)
+        @test !occursin("\"x\":0", p_bp.html)
         _check_reg_svg(plot_result(bp; kind=:instruments))
         @test_throws ArgumentError plot_result(bp; kind=:bogus)
 
@@ -370,7 +373,10 @@ end
             [randn(rng, H_cf, 10), randn(rng, H_cf, 10)],
             H_cf, "2024Q4",
         )
-        _check_reg_svg(plot_result(pf; var=:Y))
+        p_pf = plot_result(pf; var=:Y)
+        _check_reg_svg(p_pf)
+        @test occursin("\"x\":1", p_pf.html) && occursin("\"x\":$(H_cf)", p_pf.html)
+        @test !occursin("\"x\":0", p_pf.html)
 
         X_reg = hcat(ones(50), randn(rng, 50, 3))
         y_reg = X_reg * [1.0, 0.5, 0.0, 0.0] .+ 0.2 .* randn(rng, 50)
@@ -397,21 +403,24 @@ end
         )
         _check_reg_svg(plot_result(ar_unb); expect_single=true)
 
-        H_iv = 5
+        H_iv = 4
+        H_iv_rows = H_iv + 1
         lpiv = LPIVARBand{Float64}(
             [-0.5 0.1; -Inf 0.0; -0.4 -0.1; -0.3 -0.2; -0.2 -0.2],
             [0.8 0.9; Inf 0.8; 0.6 0.7; 0.5 0.6; 0.4 0.5],
-            Matrix{Vector{Tuple{Float64,Float64}}}(undef, H_iv, 2),
+            Matrix{Vector{Tuple{Float64,Float64}}}(undef, H_iv_rows, 2),
             Bool[true true; false true; true true; true true; true true],
-            falses(H_iv, 2),
-            fill(-0.2, H_iv, 2), fill(0.6, H_iv, 2),
+            falses(H_iv_rows, 2),
+            fill(-0.2, H_iv_rows, 2), fill(0.6, H_iv_rows, 2),
             [0.2 0.5; 0.1 0.4; 0.05 0.3; 0.02 0.2; 0.0 0.1],
-            fill(0, H_iv, 2), H_iv, 0.90, 2.71, 1,
+            fill(0, H_iv_rows, 2), H_iv, 0.90, 2.71, 1,
             ["Output", HOSTILE_NAME], "MP",
         )
         p_lpiv = plot_result(lpiv)
         svg_lpiv = _check_reg_svg(p_lpiv)
         @test occursin("unbounded", p_lpiv.html)
+        @test occursin("\"x\":0", p_lpiv.html)
+        @test occursin("\"x\":4", p_lpiv.html)
 
         # Export round-trip verification (.svg, .png, .pdf)
         mktempdir() do d
@@ -425,5 +434,73 @@ end
             @test read(fpng)[1:8] == UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
             @test startswith(String(read(fpdf)[1:8]), "%PDF-1.")
         end
+    end
+
+    @testset "Wave 5B E5: Student-t CI parity in plot_result for Panel/SUR/3SLS/Robust" begin
+        rng = Xoshiro(111205)
+        # Small sample so Student-t critical value is visibly wider than Normal z
+        n_rob = 14
+        X_rob = hcat(ones(n_rob), randn(rng, n_rob, 2))
+        y_rob = X_rob * [1.0, 2.0, -1.5] .+ 0.3 .* randn(rng, n_rob)
+        m_rob = estimate_robust(y_rob, X_rob; varnames=["const", "x1", "x2"])
+        p_rob = plot_result(m_rob; conf_level=0.95)
+        check_plot(p_rob)
+        ci_rob = confint(m_rob; level=0.95)
+        # Extract first slope CI from plot JSON and confirm exact TDist match (not Normal z)
+        m_lo = match(r"\"name\":\"x1\",\"effect\":[^,]+,\"ci_lo\":([^,]+),\"ci_hi\":([^}]+)", p_rob.html)
+        @test m_lo !== nothing
+        @test parse(Float64, m_lo.captures[1]) ≈ ci_rob[2, 1] atol=1e-6
+        @test parse(Float64, m_lo.captures[2]) ≈ ci_rob[2, 2] atol=1e-6
+
+        # PanelRegModel & PanelIVModel (small N*T so TDist(dof_residual) differs clearly from Normal)
+        df_p = DataFrame(
+            id=repeat(1:4; inner=5),
+            t=repeat(1:5, 4),
+            x=randn(rng, 20),
+            z=randn(rng, 20),
+        )
+        df_p.x_end = 0.7 .* df_p.z .+ 0.3 .* randn(rng, 20)
+        df_p.y = 1.5 .* df_p.x .+ 0.8 .* df_p.x_end .+ 0.4 .* randn(rng, 20)
+        pd_sm = xtset(df_p, :id, :t)
+        m_pr = estimate_panel_reg(pd_sm, :y, [:x]; model=:fe)
+        p_pr = plot_result(m_pr; conf_level=0.95)
+        ci_pr = confint(m_pr; level=0.95)
+        m_pr_ci = match(r"\"name\":\"x\",\"effect\":[^,]+,\"ci_lo\":([^,]+),\"ci_hi\":([^}]+)", p_pr.html)
+        @test m_pr_ci !== nothing
+        @test parse(Float64, m_pr_ci.captures[1]) ≈ ci_pr[1, 1] atol=1e-6
+        @test parse(Float64, m_pr_ci.captures[2]) ≈ ci_pr[1, 2] atol=1e-6
+
+        m_piv = estimate_panel_iv(pd_sm, :y, [:x], [:x_end], [:z]; model=:fe)
+        p_piv = plot_result(m_piv; conf_level=0.95)
+        ci_piv = confint(m_piv; level=0.95)
+        idx_end = findfirst(==("x_end"), m_piv.varnames)
+        @test idx_end !== nothing
+        m_piv_ci = match(r"\"name\":\"x_end\",\"effect\":[^,]+,\"ci_lo\":([^,]+),\"ci_hi\":([^}]+)", p_piv.html)
+        @test m_piv_ci !== nothing
+        @test parse(Float64, m_piv_ci.captures[1]) ≈ ci_piv[idx_end, 1] atol=1e-6
+        @test parse(Float64, m_piv_ci.captures[2]) ≈ ci_piv[idx_end, 2] atol=1e-6
+
+        # SURModel & ThreeSLSModel (per-equation TDist(nobs - k_j))
+        n_s = 14
+        X_s1 = hcat(ones(n_s), randn(rng, n_s))
+        X_s2 = hcat(ones(n_s), randn(rng, n_s))
+        Z_s = hcat(ones(n_s), randn(rng, n_s, 3))
+        y_s1 = X_s1 * [1.0, 0.8] .+ 0.3 .* randn(rng, n_s)
+        y_s2 = X_s2 * [-0.5, 1.2] .+ 0.3 .* randn(rng, n_s)
+        m_sur = estimate_sur([(y_s1, X_s1, ["const", "x1"]), (y_s2, X_s2, ["const", "x2"])])
+        p_sur = plot_result(m_sur; conf_level=0.95)
+        ci_sur = confint(m_sur; level=0.95)
+        m_sur_ci = match(r"\"name\":\"x1\",\"effect\":[^,]+,\"ci_lo\":([^,]+),\"ci_hi\":([^}]+)", p_sur.html)
+        @test m_sur_ci !== nothing
+        @test parse(Float64, m_sur_ci.captures[1]) ≈ ci_sur[2, 1] atol=1e-6
+        @test parse(Float64, m_sur_ci.captures[2]) ≈ ci_sur[2, 2] atol=1e-6
+
+        m_3sls = estimate_3sls([(y_s1, X_s1, ["const", "x1"]), (y_s2, X_s2, ["const", "x2"])], Z_s)
+        p_3sls = plot_result(m_3sls; conf_level=0.95)
+        ci_3sls = confint(m_3sls; level=0.95)
+        m_3sls_ci = match(r"\"name\":\"x1\",\"effect\":[^,]+,\"ci_lo\":([^,]+),\"ci_hi\":([^}]+)", p_3sls.html)
+        @test m_3sls_ci !== nothing
+        @test parse(Float64, m_3sls_ci.captures[1]) ≈ ci_3sls[2, 1] atol=1e-6
+        @test parse(Float64, m_3sls_ci.captures[2]) ≈ ci_3sls[2, 2] atol=1e-6
     end
 end

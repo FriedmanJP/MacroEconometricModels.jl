@@ -15,6 +15,12 @@ binary response models.
 # Variance Inflation Factors
 # =============================================================================
 
+function _require_ols_wls(m::RegModel, fname::AbstractString)
+    (m.method === :iv || m.Z !== nothing) && throw(ArgumentError(
+        "$fname is defined for OLS/WLS RegModel fits only (got method=:$(m.method))"))
+    return nothing
+end
+
 """
     vif(m::RegModel{T}) -> Vector{T}
 
@@ -43,10 +49,11 @@ v = vif(m)  # VIF for x1, x2
 - Greene, W. H. (2018). *Econometric Analysis*. 8th ed. Pearson, ch. 4.
 """
 function vif(m::RegModel{T}) where {T<:AbstractFloat}
+    _require_ols_wls(m, "vif")
     X = m.X
     n, k = size(X)
 
-    # Detect intercept column(s): all values equal
+    # Detect intercept column(s) on raw X: all values equal
     is_intercept = Bool[all(X[:, j] .== X[1, j]) for j in 1:k]
     has_intercept = any(is_intercept)
     non_intercept = findall(.!is_intercept)
@@ -54,11 +61,13 @@ function vif(m::RegModel{T}) where {T<:AbstractFloat}
     length(non_intercept) >= 1 ||
         throw(ArgumentError("VIF requires at least one non-intercept regressor"))
 
+    w = m.weights
+    Xw = w === nothing ? Matrix{T}(X) : sqrt.(w) .* Matrix{T}(X)
     vif_vals = Vector{T}(undef, length(non_intercept))
 
     for (idx, j) in enumerate(non_intercept)
-        # Dependent variable: column j
-        x_j = X[:, j]
+        # Dependent variable: (weighted) column j
+        x_j = Xw[:, j]
 
         # Regressors: all other columns (including intercept when present)
         other_cols = setdiff(1:k, j)
@@ -66,7 +75,7 @@ function vif(m::RegModel{T}) where {T<:AbstractFloat}
             vif_vals[idx] = one(T)
             continue
         end
-        X_other = X[:, other_cols]
+        X_other = Xw[:, other_cols]
 
         # Scale-safe QR OLS regression of x_j on independent columns of X_other
         keep_o = _indep_cols(X_other)
@@ -80,10 +89,16 @@ function vif(m::RegModel{T}) where {T<:AbstractFloat}
             x_j .- Xon * beta_n
         end
 
-        # R^2_j: centered when intercept is present, uncentered otherwise so VIF >= 1
+        # R^2_j: (weighted) centered when intercept is present, uncentered otherwise so VIF >= 1
         tss_j = if has_intercept
-            x_bar = mean(x_j)
-            sum((xi - x_bar)^2 for xi in x_j)
+            if w === nothing
+                x_bar = mean(x_j)
+                sum((xi - x_bar)^2 for xi in x_j)
+            else
+                x_raw_j = @view X[:, j]
+                x_bar_w = dot(w, x_raw_j) / sum(w)
+                sum(w[i] * (x_raw_j[i] - x_bar_w)^2 for i in 1:n)
+            end
         else
             dot(x_j, x_j)
         end
@@ -356,8 +371,11 @@ function test_white(resid::AbstractVector{T}, X::AbstractMatrix{T};
                            h0, stat, pval, df, nothing, nothing, nothing, r2, n)
 end
 
-test_white(m::RegModel{T}; cross_terms::Bool=true) where {T<:AbstractFloat} =
-    test_white(m.residuals, m.X; cross_terms=cross_terms)
+function test_white(m::RegModel{T}; cross_terms::Bool=true) where {T<:AbstractFloat}
+    _require_ols_wls(m, "test_white")
+    r = m.weights === nothing ? m.residuals : sqrt.(m.weights) .* m.residuals
+    test_white(r, m.X; cross_terms=cross_terms)
+end
 
 # =============================================================================
 # Breusch–Pagan (1979) / Koenker (1981) heteroskedasticity test
@@ -408,9 +426,12 @@ function test_breusch_pagan(resid::AbstractVector{T}, X::AbstractMatrix{T};
                            nothing, nothing, nothing, r2, n)
 end
 
-test_breusch_pagan(m::RegModel{T}; studentized::Bool=true,
-                   het_regressors::Union{Nothing,AbstractMatrix}=nothing) where {T<:AbstractFloat} =
-    test_breusch_pagan(m.residuals, m.X; studentized=studentized, het_regressors=het_regressors)
+function test_breusch_pagan(m::RegModel{T}; studentized::Bool=true,
+                            het_regressors::Union{Nothing,AbstractMatrix}=nothing) where {T<:AbstractFloat}
+    _require_ols_wls(m, "test_breusch_pagan")
+    r = m.weights === nothing ? m.residuals : sqrt.(m.weights) .* m.residuals
+    test_breusch_pagan(r, m.X; studentized=studentized, het_regressors=het_regressors)
+end
 
 # =============================================================================
 # Glejser (1969) heteroskedasticity test
@@ -444,7 +465,11 @@ function test_glejser(resid::AbstractVector{T}, X::AbstractMatrix{T}) where {T<:
                            f, pval, (df1, df2), nothing, nothing, nothing, r2, n)
 end
 
-test_glejser(m::RegModel{T}) where {T<:AbstractFloat} = test_glejser(m.residuals, m.X)
+function test_glejser(m::RegModel{T}) where {T<:AbstractFloat}
+    _require_ols_wls(m, "test_glejser")
+    r = m.weights === nothing ? m.residuals : sqrt.(m.weights) .* m.residuals
+    test_glejser(r, m.X)
+end
 
 # =============================================================================
 # Harvey (1976) multiplicative-heteroskedasticity test
@@ -474,7 +499,11 @@ function test_harvey(resid::AbstractVector{T}, X::AbstractMatrix{T}) where {T<:A
                            stat, pval, df, nothing, nothing, nothing, r2, n)
 end
 
-test_harvey(m::RegModel{T}) where {T<:AbstractFloat} = test_harvey(m.residuals, m.X)
+function test_harvey(m::RegModel{T}) where {T<:AbstractFloat}
+    _require_ols_wls(m, "test_harvey")
+    r = m.weights === nothing ? m.residuals : sqrt.(m.weights) .* m.residuals
+    test_harvey(r, m.X)
+end
 
 # =============================================================================
 # Breusch (1978) – Godfrey (1978) serial-correlation LM test
@@ -557,8 +586,14 @@ function test_breusch_godfrey(resid::AbstractVector{T}, X::AbstractMatrix{T};
                            stat, pval, df, fstat, fpval, (df, df2), r2, n)
 end
 
-test_breusch_godfrey(m::RegModel{T}; lags::Int=1) where {T<:AbstractFloat} =
+function test_breusch_godfrey(m::RegModel{T}; lags::Int=1) where {T<:AbstractFloat}
+    _require_ols_wls(m, "test_breusch_godfrey")
+    if m.weights !== nothing
+        sw = sqrt.(m.weights)
+        return test_breusch_godfrey(sw .* m.residuals, sw .* m.X; lags=lags)
+    end
     test_breusch_godfrey(m.residuals, m.X; lags=lags)
+end
 
 # =============================================================================
 # Ramsey (1969) RESET functional-form test
@@ -585,6 +620,7 @@ H₀: correct functional form (added power terms jointly zero).
 - Ramsey, J. B. (1969). *JRSS-B* 31(2), 350–371.
 """
 function test_reset(m::RegModel{T}; powers=2:4) where {T<:AbstractFloat}
+    _require_ols_wls(m, "test_reset")
     pw = collect(powers)
     (!isempty(pw) && all(p -> p >= 2, pw)) ||
         throw(ArgumentError("RESET powers must be non-empty and all ≥ 2 (got $pw)"))

@@ -360,11 +360,12 @@ const _MEM_VS = MacroEconometricModels
         @test_throws DataValidationError apply_tcode(TimeSeriesData(rand(rng, 2, 2) .+ 1.0), [3, 3])
         @test_throws DataValidationError apply_tcode(TimeSeriesData(rand(rng, 1, 1) .+ 1.0), [3])
 
-        # Interpolate / mean all-NaN column -> constant -> DataValidationError
+        # Interpolate / mean / listwise all-NaN -> DataValidationError (Wave 5B J5)
         _MEM_VS._suppress_warnings() do
             d_allnan = TimeSeriesData(fill(NaN, 20, 1))
             @test_throws DataValidationError fix(d_allnan; method=:interpolate)
             @test_throws DataValidationError fix(d_allnan; method=:mean)
+            @test_throws DataValidationError fix(d_allnan; method=:listwise)
         end
     end
 end

@@ -43,8 +43,17 @@ function gen_dummy_obs(Y::AbstractMatrix{T}, p::Int, hyper::MinnesotaHyperparame
     # Sum-of-coefficients prior
     lambda > 0 && (push!(blocks_Y, _soc_Y(n, y_bar, lambda)); push!(blocks_X, _soc_X(n, p, k, y_bar, lambda)))
 
-    # Dummy initial observation (co-persistence)
-    mu > 0 && (push!(blocks_Y, _dio_Y(n, y_bar, mu)); push!(blocks_X, _dio_X(n, p, k, y_bar, mu)))
+    # Dummy initial observation (co-persistence); when mu <= 0 add a diffuse proper
+    # intercept dummy row so column 1 of X_d is non-zero and X_d'X_d stays full-rank
+    if mu > 0
+        push!(blocks_Y, _dio_Y(n, y_bar, mu))
+        push!(blocks_X, _dio_X(n, p, k, y_bar, mu))
+    else
+        X_int = zeros(T, 1, k)
+        X_int[1, 1] = T(1e-4)
+        push!(blocks_Y, zeros(T, 1, n))
+        push!(blocks_X, X_int)
+    end
 
     # Covariance prior: omega is the REPLICATION WEIGHT of the diag(σ̂) dummy
     # block (Sims varprior / rfvar3 convention). Each copy adds n rows with

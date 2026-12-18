@@ -161,20 +161,25 @@ function _ardl_grid(y::AbstractVector{T}, X0::AbstractMatrix{T},
     best_score = T(Inf)
     best_p = first(p_range)
     best_q = Int[first(qr) for qr in q_ranges]
+    found = false
     qcombos = Iterators.product(q_ranges...)
     for p in p_range, qtup in qcombos
         q = collect(Int, qtup)
         Xd, yeff, = _ardl_design(y, X0, p, q, case; row_start=row_start,
                                  xnames=xnames, yname=yname)
+        size(Xd, 2) < n_common || continue
         _, _, _, _, ssr, = _ardl_ols(Xd, yeff)
         ll, aic, bic = _ardl_ic(ssr, n_common, size(Xd, 2))
         score = ic == :bic ? bic : aic
-        if score < best_score
+        if isfinite(score) && score < best_score
             best_score = score
             best_p = p
             best_q = q
+            found = true
         end
     end
+    found || throw(ArgumentError(
+        "no feasible (p, q) specification has effective sample n=$n_common > #parameters; reduce max_p/max_q"))
     (best_p, best_q)
 end
 
@@ -232,7 +237,10 @@ function estimate_ardl(y::AbstractVector{T}, X::AbstractMatrix{T};
                        dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     collinearity in (:omit, :error) || throw(ArgumentError(
         "estimate_ardl: collinearity must be :omit or :error, got :$collinearity."))
+    _validate_data(y, "y")
+    _validate_data(X, "X")
     N, k = size(X)
+    k >= 1 || throw(ArgumentError("X must have at least one regressor column"))
     length(y) == N || throw(ArgumentError("y has length $(length(y)); X has $N rows"))
     dates !== nothing && length(dates) != N && throw(ArgumentError(
         "dates length ($(length(dates))) must equal sample length ($N)"))
@@ -388,8 +396,8 @@ StatsAPI.vcov(m::ARDLModel) = m.vcov
 StatsAPI.residuals(m::ARDLModel) = m.residuals
 StatsAPI.predict(m::ARDLModel) = m.fitted
 StatsAPI.nobs(m::ARDLModel) = m.n
-StatsAPI.dof(m::ARDLModel) = isempty(m.omitted) ? m.K : count(.!m.omitted)
-StatsAPI.dof_residual(m::ARDLModel) = m.n - StatsAPI.dof(m)
+StatsAPI.dof(m::ARDLModel) = (isempty(m.omitted) ? m.K : count(.!m.omitted)) + 1
+StatsAPI.dof_residual(m::ARDLModel) = m.n - (isempty(m.omitted) ? m.K : count(.!m.omitted))
 StatsAPI.loglikelihood(m::ARDLModel) = m.loglik
 StatsAPI.aic(m::ARDLModel) = m.aic
 StatsAPI.bic(m::ARDLModel) = m.bic
@@ -426,7 +434,7 @@ function Base.show(io::IO, m::ARDLModel{T}) where {T}
         "Selection"             => m.selected ? uppercase(string(m.ic)) * " grid" : "fixed",
         "Sample (adjusted)"     => sample_span,
         "Included observations" => m.n,
-        "Coefficients"          => dof(m),
+        "Coefficients"          => (isempty(m.omitted) ? m.K : count(.!m.omitted)),
     ]
     right = Pair[
         "σ̂²"             => _fmt(m.sigma2),

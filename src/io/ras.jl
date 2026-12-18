@@ -71,6 +71,7 @@ flows of an [`IOData`](@ref), see [`io_balance`](@ref).
 """
 function ras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
              tol::Union{Nothing,Real}=nothing, max_iter::Integer=1000)
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1; got $max_iter"))
     T = float(promote_type(eltype(A0), eltype(u), eltype(v)))
     tol_T = tol === nothing ? (T === Float64 ? T(1e-10) : default_abstol(T)) : T(tol)
     A = Matrix{T}(A0)
@@ -115,6 +116,10 @@ function ras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
     end
     ru = uv .- vec(sum(X, dims=2))
     rv = vv .- vec(sum(X, dims=1))
+    if !converged
+        max_res = max(maximum(abs, ru; init=zero(T)), maximum(abs, rv; init=zero(T)))
+        _warn_nonconvergence("ras", iter, Int(max_iter); metric=Float64(max_res))
+    end
     return RASResult{T}(X, r_tot, s_tot, iter, converged, :ras, ru, rv)
 end
 
@@ -177,6 +182,7 @@ see [`io_balance`](@ref).
 """
 function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
               tol::Union{Nothing,Real}=nothing, max_iter::Integer=1000)
+    max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1; got $max_iter"))
     T = float(promote_type(eltype(A0), eltype(u), eltype(v)))
     tol_T = tol === nothing ? (T === Float64 ? T(1e-10) : default_abstol(T)) : T(tol)
     A = Matrix{T}(A0)
@@ -259,6 +265,10 @@ function gras(A0::AbstractMatrix, u::AbstractVector, v::AbstractVector;
     rv = vv .- vec(sum(X, dims=1))
     converged = maximum(abs, ru; init=zero(T)) ≤ tol_T &&
                 maximum(abs, rv; init=zero(T)) ≤ tol_T
+    if !converged
+        max_res = max(maximum(abs, ru; init=zero(T)), maximum(abs, rv; init=zero(T)))
+        _warn_nonconvergence("gras", iter, Int(max_iter); metric=Float64(max_res))
+    end
     return RASResult{T}(X, r, s, iter, converged, :gras, ru, rv)
 end
 
@@ -394,8 +404,6 @@ function io_balance(io::IOData{T};
     res = method === :ras ?
         ras(io.Z, u, v; tol=tol_bal, max_iter=max_iter) :
         gras(io.Z, u, v; tol=tol_bal, max_iter=max_iter)
-
-    res.converged || _warn_nonconvergence("balance ($method)", res.iterations, Int(max_iter))
 
     # Rebuild: Z meets intermediate margins of the published x, so both
     # accounting identities hold with Y_out, va_out, and x.

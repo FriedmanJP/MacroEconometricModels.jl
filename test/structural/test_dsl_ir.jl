@@ -89,68 +89,68 @@ const _MEM = MacroEconometricModels
     # =========================================================================
     @testset "SymExpr and ExpectationNode parsing" begin
         # Bare FIRE 𝔼[x[t+1]]
-        e1 = parse_symexpr(:(𝔼[x[t+1]]))
+        e1 = MacroEconometricModels.parse_symexpr(:(𝔼[x[t+1]]))
         @test e1.kind === :expect
         @test e1.val == ExpectationNode(:full, 0, :default)
-        @test e1.args[1] == sym_ref(:x, 1)
+        @test e1.args[1] == MacroEconometricModels.sym_ref(:x, 1)
 
         # Unparenthesized lagged FIRE 𝔼[p[t] | t - 2] (Julia equal-precedence | and -)
-        e2 = parse_symexpr(:(𝔼[p[t] | t - 2]))
+        e2 = MacroEconometricModels.parse_symexpr(:(𝔼[p[t] | t - 2]))
         @test e2.kind === :expect
         @test e2.val == ExpectationNode(:full, -2, :default)
-        @test e2.args[1] == sym_ref(:p, 0)
+        @test e2.args[1] == MacroEconometricModels.sym_ref(:p, 0)
 
         # Parenthesized lagged FIRE 𝔼[p[t] | (t - 2)]
-        e3 = parse_symexpr(:(𝔼[p[t] | (t - 2)]))
+        e3 = MacroEconometricModels.parse_symexpr(:(𝔼[p[t] | (t - 2)]))
         @test e3 == e2
 
         # Compound LHS before bar 𝔼[a[t] + b[t] | t - 2]
-        e3b = parse_symexpr(:(𝔼[a[t] + b[t] | t - 2]))
+        e3b = MacroEconometricModels.parse_symexpr(:(𝔼[a[t] + b[t] | t - 2]))
         @test e3b.kind === :expect
         @test e3b.val == ExpectationNode(:full, -2, :default)
-        @test e3b.args[1] == sym_call(:+, sym_ref(:a, 0), sym_ref(:b, 0))
+        @test e3b.args[1] == MacroEconometricModels.sym_call(:+, MacroEconometricModels.sym_ref(:a, 0), MacroEconometricModels.sym_ref(:b, 0))
 
         # Channel expectation 𝔼[π[t+1] | :firms]
-        e4 = parse_symexpr(:(𝔼[π[t+1] | :firms]))
+        e4 = MacroEconometricModels.parse_symexpr(:(𝔼[π[t+1] | :firms]))
         @test e4.val == ExpectationNode(:firms, 0, :default)
-        @test e4.args[1] == sym_ref(:π, 1)
+        @test e4.args[1] == MacroEconometricModels.sym_ref(:π, 1)
 
         # Lagged channel expectation 𝔼[π[t+1] | firms[t-1]]
-        e5 = parse_symexpr(:(𝔼[π[t+1] | firms[t-1]]))
+        e5 = MacroEconometricModels.parse_symexpr(:(𝔼[π[t+1] | firms[t-1]]))
         @test e5.val == ExpectationNode(:firms, -1, :default)
 
         # Lagged channel expectation 𝔼[π[t+1] | :firms, t - 2]
-        e6 = parse_symexpr(:(𝔼[π[t+1] | :firms, t - 2]))
+        e6 = MacroEconometricModels.parse_symexpr(:(𝔼[π[t+1] | :firms, t - 2]))
         @test e6.val == ExpectationNode(:firms, -2, :default)
 
         # Explicit mode overrides
-        e7 = parse_symexpr(:(𝔼[π[t+1] | :firms, :individual]))
+        e7 = MacroEconometricModels.parse_symexpr(:(𝔼[π[t+1] | :firms, :individual]))
         @test e7.val == ExpectationNode(:firms, 0, :individual)
-        e8 = parse_symexpr(:(𝔼[π[t+1] | :firms, :consensus]))
+        e8 = MacroEconometricModels.parse_symexpr(:(𝔼[π[t+1] | :firms, :consensus]))
         @test e8.val == ExpectationNode(:firms, 0, :consensus)
-        e9 = parse_symexpr(:(𝔼[π[t+1] | :firms, t - 1, :individual]))
+        e9 = MacroEconometricModels.parse_symexpr(:(𝔼[π[t+1] | :firms, t - 1, :individual]))
         @test e9.val == ExpectationNode(:firms, -1, :individual)
 
         # Nested Epstein-Zin expectation
-        e10 = parse_symexpr(:(𝔼[V[t+1]^(1 - γ)]^(1 / (1 - γ))))
+        e10 = MacroEconometricModels.parse_symexpr(:(𝔼[V[t+1]^(1 - γ)]^(1 / (1 - γ))))
         @test e10.kind === :call && e10.val === :^
         @test e10.args[1].kind === :expect
         @test e10.args[1].val == ExpectationNode(:full, 0, :default)
 
         # ASCII E is NEVER an expectation operator — free for employment/endowment!
-        e11 = parse_symexpr(:(E[t] + E[t+1]))
+        e11 = MacroEconometricModels.parse_symexpr(:(E[t] + E[t+1]))
         @test e11.kind === :call && e11.val === :+
-        @test e11.args[1] == sym_ref(:E, 0)
-        @test e11.args[2] == sym_ref(:E, 1)
+        @test e11.args[1] == MacroEconometricModels.sym_ref(:E, 0)
+        @test e11.args[2] == MacroEconometricModels.sym_ref(:E, 1)
 
         # Positive vintage rejected
-        @test_throws SpecificationError parse_symexpr(:(𝔼[p[t] | t + 1]))
+        @test_throws SpecificationError MacroEconometricModels.parse_symexpr(:(𝔼[p[t] | t + 1]))
         @test_throws SpecificationError ExpectationNode(:full, 1, :default)
         @test_throws SpecificationError ExpectationNode(:full, 0, :invalid)
 
         # Round-trip to_expr -> parse_symexpr
         for ex_se in (e1, e2, e4, e6, e7, e9, e10, e11)
-            @test parse_symexpr(to_expr(ex_se)) == ex_se
+            @test MacroEconometricModels.parse_symexpr(MacroEconometricModels.to_expr(ex_se)) == ex_se
         end
     end
 
@@ -229,7 +229,7 @@ const _MEM = MacroEconometricModels
             shocks=[:ε => :σ],
             information=[
                 InformationDecl(:firms, :shannon;
-                    param_bindings=[:capacity => sym_param(:κ)],
+                    param_bindings=[:capacity => MacroEconometricModels.sym_param(:κ)],
                     noise=:idiosyncratic),
             ],
             equations=[
@@ -278,7 +278,7 @@ const _MEM = MacroEconometricModels
             @test maximum(abs, F32) < 1e-5
 
             # Verify PackedKernel matches TapeKernel to machine precision & supports Dual AD
-            pk = PackedKernel(
+            pk = MacroEconometricModels.PackedKernel(
                 (F, yc, yl, yf, ep, th) -> begin
                     αp, βp, δp, ρp, σp = th[1], th[2], th[3], th[4], th[5]
                     Y_c, C_c, K_c, A_c = exp(yc[1]), exp(yc[2]), exp(yc[3]), exp(yc[4])
@@ -301,7 +301,7 @@ const _MEM = MacroEconometricModels
             @test maximum(abs, F_tape .- F_pack) < 1e-14
 
             # Exact ForwardDiff Jacobians w.r.t. (y_lag, y_t, y_lead, ε, θ_free) vs FD
-            jacs = kernel_jacobians(ce1, y_pert, ep)
+            jacs = MacroEconometricModels.kernel_jacobians(ce1, y_pert, ep)
             h = 1e-6
             θ_free = ce1.param_values[1:length(ce1.partition.free_params)]
             for j in 1:4
@@ -327,13 +327,13 @@ const _MEM = MacroEconometricModels
             ce_der = compile(ir_der)
             @test ce_der.param_values[ce_der.param_index[:r_ss]] ≈ 1 / 0.99 - 1 + 0.025
             @test ce_der.param_values[ce_der.param_index[:y_bar]] ≈ 2 * (1 / 0.99 - 1 + 0.025)
-            j_der = kernel_jacobians(ce_der, [0.0])
+            j_der = MacroEconometricModels.kernel_jacobians(ce_der, [0.0])
             # Residual is x[t] - 2*(1/β - 1 + δ) => ∂F/∂β = +2 / β^2, ∂F/∂δ = -2
             @test j_der.J_param[1, 1] ≈ 2.0 / 0.99^2 atol=1e-12
             @test j_der.J_param[1, 2] ≈ -2.0 atol=1e-12
 
             # Verify exact Hessian via kernel_hessian
-            H3 = kernel_hessian(ce1, 3, y_ss, ε_ss)
+            H3 = MacroEconometricModels.kernel_hessian(ce1, 3, y_ss, ε_ss)
             @test size(H3) == (13, 13)
             @test norm(H3 - H3') < 1e-12
             # Equation 3 (Euler): ∂²F₃/∂(log C_t)² = 1 / C_ss
@@ -368,7 +368,7 @@ const _MEM = MacroEconometricModels
         # Extract exact linear canonical form from AD Jacobians and solve via Klein QZ:
         # J_lead * y_{t+1} + J_cur * y_t + J_lag * y_{t-1} + J_shock * ε_t = 0
         ny = length(ce_lag.endog)
-        jacs = kernel_jacobians(ce_lag, zeros(ny), [0.0])
+        jacs = MacroEconometricModels.kernel_jacobians(ce_lag, zeros(ny), [0.0])
         # Verify Sims canonical system: Γ0 * y_t = Γ1 * y_{t-1} + Ψ * ε_t + Π * η_t
         # Build augmented state z_t = [y_t; y_{t+1|t}] or solve directly via generalized Schur
         # Here the model is linear with exact forward-looking forecast states:
@@ -429,7 +429,7 @@ const _MEM = MacroEconometricModels
 
         # Order-2 Hessian of lifted auxiliary equation (eq 3): z_t - V_{t+1}^(1 - γ) = 0
         # Exact second derivative w.r.t. V_{t+1} (index 2*3 + 1 = 7) is -(1 - γ)*(-γ) = γ*(1 - γ)
-        H_lift = kernel_hessian(ce_ez, 3, y_ez_ss, [0.0])
+        H_lift = MacroEconometricModels.kernel_hessian(ce_ez, 3, y_ez_ss, [0.0])
         @test H_lift[7, 7] ≈ -(1 - γ_ez) * (-γ_ez) atol=1e-10
         # Order-3 derivative w.r.t. V_{t+1} via nested ForwardDiff.derivative:
         # d^3/dV^3 (-V^(1-γ)) at V=1 is -(1-γ)*(-γ)*(-γ-1)
@@ -546,10 +546,10 @@ const _MEM = MacroEconometricModels
                 variables=[:Y, :C, :K, :A],
                 shocks=[:ε => :σ_z],
                 information=[
-                    InformationDecl(:firms, :shannon; param_bindings=[:capacity => sym_param(:κ_info)], noise=:idiosyncratic),
-                    InformationDecl(:banks, :shannon; param_bindings=[:cost => sym_param(:ω_info)], noise=:common),
-                    InformationDecl(:hh, :sticky; param_bindings=[:lambda => sym_param(:λ_info)], noise=:idiosyncratic),
-                    InformationDecl(:behav, :cognitive; param_bindings=[:m => sym_param(:m_info)], noise=:common),
+                    InformationDecl(:firms, :shannon; param_bindings=[:capacity => MacroEconometricModels.sym_param(:κ_info)], noise=:idiosyncratic),
+                    InformationDecl(:banks, :shannon; param_bindings=[:cost => MacroEconometricModels.sym_param(:ω_info)], noise=:common),
+                    InformationDecl(:hh, :sticky; param_bindings=[:lambda => MacroEconometricModels.sym_param(:λ_info)], noise=:idiosyncratic),
+                    InformationDecl(:behav, :cognitive; param_bindings=[:m => MacroEconometricModels.sym_param(:m_info)], noise=:common),
                 ],
                 equations=[
                     :prod => :(Y[t] = A[t] * K[t-1]^α),
@@ -658,6 +658,136 @@ const _MEM = MacroEconometricModels
         @test length(ce_n.exog) == N
         @test size(ce_n.sparsity.S_cur) == (2N, 2N)
         @test maximum(abs, residual(ce_n, zeros(2N), zeros(2N), zeros(2N), zeros(N))) == 0.0
+    end
+
+    # =========================================================================
+    # 10. Concrete Economy, Flat Auto-NSSS, Zero-residual_fns _CompiledSpec & Block Kernel Cache (#1116)
+    # =========================================================================
+    @testset "Concrete Economy, flat Auto-NSSS workspaces, fast _respec & block TapeKernel cache (#1116)" begin
+        M = MacroEconometricModels
+        @test isconcretetype(Economy)
+        @test isconcretetype(EconomySteadyState{Float64})
+        @test fieldtype(Economy, :blocks) === Vector{AbstractBlock}
+        @test fieldtype(Economy, :compiled) === Union{Nothing,CompiledEconomy{M.TapeKernel}}
+        @test !(:residual_fns in fieldnames(M._CompiledSpec))
+
+        b_inf = EquationBlock(:inf_chk;
+            params=[:α => 0.35, :β => 0.98, :δ => 0.05, :ρ => 0.9, :σ1 => 0.02, :σ2 => 0.03, :r_bar => :(1 / β - 1 + δ)],
+            variables=[:k, :c, :z1, :z2], shocks=[:e1 => :σ1, :e2 => :σ2],
+            equations=[
+                :z1_eq => :(z1[t] = ρ * z1[t - 1] + e1[t]),
+                :z2_eq => :(z2[t] = 0.5 * z2[t - 1] + e2[t]),
+                :res   => :(k[t] = exp(z1[t]) * k[t - 1]^α * exp(0.2 * z2[t]) + (1 - δ) * k[t - 1] - c[t]),
+                :euler => :(1 / c[t] = β * 𝔼[(1 / c[t + 1]) * (α * exp(z1[t + 1]) * k[t]^(α - 1) * exp(0.2 * z2[t + 1]) + 1 - δ)]),
+            ])
+        corr_se = M.parse_symexpr(:(0.4 * ρ))
+        ec_lazy = @inferred Economy(b_inf; name=:inf_econ, shock_correlations=[(:e1, :e2, corr_se)], compile_now=false)
+        ec_comp = @inferred Economy(b_inf; name=:inf_econ, shock_correlations=[(:e1, :e2, corr_se)], compile_now=true)
+        ce_inf = @inferred M._ensure_compiled(ec_lazy)
+        @test ce_inf isa CompiledEconomy{M.TapeKernel}
+        ec_tup = @inferred Economy(ec_comp.name, Tuple(ec_comp.blocks), ec_comp.ir, ec_comp.compiled)
+        @test ec_tup.blocks == ec_comp.blocks && ec_tup.compiled === ec_comp.compiled
+        ec_upd = @inferred update_params(ec_comp, Dict(:α => 0.40, :ρ => 0.85))
+        @test ec_upd.blocks[1].kernel_cache === ec_comp.blocks[1].kernel_cache
+
+        # Parameter SymExpr TapeKernel cache hit on shock correlation expression :(0.4 * ρ)
+        Σ_u, L_u = shock_covariance(ec_upd)
+        @test length(ec_upd.compiled.ss_plan_cache.param_tapes) == 1
+        @test Σ_u[1, 2] ≈ (0.4 * 0.85) * 0.02 * 0.03 atol=1e-14
+        @test L_u * L_u' ≈ Σ_u atol=1e-14
+
+        # Coupled multi-variable nonlinear tear Auto-NSSS exact closed-form parity & zero Core.Box
+        tear_blk = EquationBlock(:tear2d; params=[:a => 0.4, :b => 0.3],
+            variables=[VariableDecl(:x; bounds=(0.0, Inf)), VariableDecl(:y; bounds=(0.0, Inf)), VariableDecl(:z; bounds=(0.0, Inf))],
+            equations=[:e1 => :(x[t] * exp(0.2 * y[t]) = 1.5 + a * y[t]),
+                       :e2 => :(y[t]^2 + b * x[t] = 2.2),
+                       :e3 => :(z[t] = x[t] + 2.0 * y[t])])
+        ec_tear = Economy(tear_blk; name=:tear2d, compile_now=true)
+        ss_tear = steady_state(ec_tear)
+        @test ss_tear.converged && ss_tear.residual_norm < 1e-11
+        xv, yv, zv = ss_tear.original
+        @test xv * exp(0.2 * yv) ≈ 1.5 + 0.4 * yv atol=1e-11
+        @test yv^2 + 0.3 * xv ≈ 2.2 atol=1e-11
+        @test zv ≈ xv + 2.0 * yv atol=1e-11
+        nd_body = Base.bodyfunction(only(methods(M._solve_ss_step_nd_typed!)))
+        ct_nd = first(code_typed(nd_body,
+            Tuple{Nothing,typeof(M._solve_ss_step_nd_typed!),Vector{Float64},Vector{Int},M.TapeKernel,
+                  Nothing,Vector{Int},BitMatrix,Vector{Int},Int,Vector{M.VarDomain},Vector{Float64},
+                  Nothing,Bool,Float64,Vector{Float64}}))[1]
+        @test !any(t -> t === Core.Box, ct_nd.slottypes)
+        s1_body = Base.bodyfunction(only(methods(M._solve_ss_step_1d_typed!)))
+        ct_1d = first(code_typed(s1_body,
+            Tuple{Nothing,typeof(M._solve_ss_step_1d_typed!),Vector{Float64},Int,M.TapeKernel,
+                  Nothing,Vector{Int},Vector{M.VarDomain},Vector{Float64},Float64,Bool,Float64,Vector{Float64}}))[1]
+        @test !any(t -> t === Core.Box, ct_1d.slottypes)
+
+        # Pure-data SymExpr equations, zero-to_expr pointer reuse in _respec_from_ir, & O(ny) residuals
+        ss_u = steady_state(ec_upd)
+        sp1 = M._economy_to_compiled_spec(ec_upd, ss_u)
+        @test all(eq -> eq.expr isa M.SymExpr, sp1.equations)
+        @test occursin("=", M._equation_to_display(sp1.equations[1], sp1.endog, sp1.exog, sp1.params; mode=:text))
+        @test occursin("=", M._equation_to_display(sp1.equations[1], sp1.endog, sp1.exog, sp1.params; mode=:latex))
+        sp2 = M._respec_from_ir(sp1, Dict(:α => 0.32, :β => 0.97, :δ => 0.06, :ρ => 0.80, :σ1 => 0.025, :σ2 => 0.035))
+        @test sp2.equations === sp1.equations && sp2.original_equations === sp1.original_equations
+        @test sp2.param_values[:r_bar] ≈ (1 / 0.97 - 1 + 0.06) atol=1e-14
+        let rng = Xoshiro(111601)
+            yt = ss_u.values .+ 0.03 .* randn(rng, sp2.n_endog)
+            yl = ss_u.values .+ 0.02 .* randn(rng, sp2.n_endog)
+            yf = ss_u.values .+ 0.02 .* randn(rng, sp2.n_endog)
+            ep = randn(rng, sp2.n_exog)
+            F_vec = zeros(sp2.n_endog)
+            M._eval_spec_residuals!(F_vec, sp2, yt, yl, yf, ep)
+            F_ref = residual(sp2.compiled.kernel, yt, yl, yf, sp2.shock_L * ep, sp2.compiled.param_values)
+            @test F_vec ≈ F_ref atol=1e-14
+            for i in 1:sp2.n_endog
+                @test M._eval_spec_residual(sp2, i, yt, yl, yf, ep) ≈ F_ref[i] atol=1e-14
+            end
+        end
+
+        # EquationBlock & AgentBlock TapeKernel cache hits across economy_ssj_jacobian + JLD2 v2 round-trip
+        hh_c = @agent CacheHH1116 begin
+            @time discrete infinite
+            @parameters beta = 0.96 gamma = 2.0
+            @inputs r, w
+            @outputs A, C
+            @states begin
+                @state a ∈ [0.0, 20.0] grid=DoubleExpGrid(20)
+            end
+            @shocks begin
+                e ~ Rouwenhorst(rho=0.8, sigma=0.2, n=3)
+            end
+            @controls c
+            @objective discount=beta flow=c^(1 - gamma) / (1 - gamma)
+            @transition a′ = (1 + r) * a + w * e - c
+            @aggregate A := ∫(a)
+            @aggregate C := ∫(c)
+        end
+        firm_c = EquationBlock(:firm_c1116; inputs=[:K, :Z], outputs=[:r, :w],
+            params=[:alpha => 0.36, :delta => 0.08], variables=[:K, :Z, :r, :w],
+            equations=[:r_eq => :(r[t] = alpha * Z[t] * K[t]^(alpha - 1) - delta),
+                       :w_eq => :(w[t] = (1 - alpha) * Z[t] * K[t]^alpha)])
+        mkt_c = EquationBlock(:mkt_c1116; inputs=[:A, :K], outputs=[:mkt], variables=[:A, :K, :mkt],
+            equations=[:m_eq => :(mkt[t] = A[t] - K[t])])
+        dag_c = Economy(firm_c, hh_c, mkt_c; name=:dag_c1116)
+        ge1 = economy_ssj_jacobian(dag_c, 8; unknowns=[:K], targets=[:mkt], shocks=[:Z], exogenous=Dict(:K => 3.0, :Z => 1.0))
+        p_firm1 = firm_c.kernel_cache.payload
+        p_hh1 = hh_c.kernel_cache.payload
+        @test p_firm1 !== nothing && p_hh1 !== nothing
+        ge2 = economy_ssj_jacobian(dag_c, 8; unknowns=[:K], targets=[:mkt], shocks=[:Z], exogenous=Dict(:K => 3.0, :Z => 1.0))
+        @test firm_c.kernel_cache.payload === p_firm1 && hh_c.kernel_cache.payload === p_hh1
+        @test ge1.G_U ≈ ge2.G_U atol=1e-13
+
+        @test M.serial_fields(EquationBlock) == (:ir,) && M.serial_fields(AgentBlock) == (:ir,)
+        mktempdir() do tmp
+            f_ec = joinpath(tmp, "econ.jld2"); save_model(dag_c, f_ec)
+            dag_l = load_model(f_ec)
+            @test dag_l isa Economy && dag_l.blocks == dag_c.blocks
+            f_ss = joinpath(tmp, "ss.jld2"); save_model(ss_tear, f_ss)
+            ss_l = load_model(f_ss)
+            @test ss_l isa EconomySteadyState{Float64} && ss_l.values == ss_tear.values
+            # Legacy 2-type-param EconomySteadyState arity reduction fallback
+            @test M._apply_type_params(EconomySteadyState, Any["Float64", Dict("kind" => "MEM", "name" => "Economy", "params" => nothing)]) === EconomySteadyState{Float64}
+        end
     end
 
 end

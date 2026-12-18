@@ -206,6 +206,8 @@ end
 
 @testset "Linearize: forward-looking" begin
     # x_t = 0.5 * E_t[x_{t+1}] + ε_t
+    # Sims canonical augmented form: state = [x_t, ξ_t] with ξ_t = E_t[x_{t+1}],
+    # Γ₀ = [1 -0.5; 1 0], Γ₁ = [0 0; 0 1], Ψ = [1; 0], Π = [0; 1].
     spec = @model DSGEMod25 begin
         @parameters β = 0.5
         @variables x
@@ -216,8 +218,15 @@ end
     end
     spec = compute_steady_state(spec)
     ld = linearize(spec)
-    @test size(ld.Pi, 2) == 1  # 1 expectation error
-    @test abs(ld.Pi[1,1]) > 0.1  # non-zero Π entry
+    @test size(ld.Gamma0) == (2, 2)
+    @test size(ld.Pi) == (2, 1)  # 1 expectation error on auxiliary identity row
+    @test ld.Pi[2, 1] ≈ 1.0 atol=1e-12
+    @test ld.Gamma0[1, 2] ≈ -0.5 atol=1e-12
+    res = gensys(ld.Gamma0, ld.Gamma1, ld.C, ld.Psi, ld.Pi)
+    sol = solve(spec; method=:gensys)
+    @test res.eu == sol.eu == [1, 1]
+    @test res.G1[1:1, 1:1] ≈ sol.G1 atol=1e-12
+    @test res.impact[1:1, :] ≈ sol.impact atol=1e-12
 end
 
 @testset "LinearDSGE show from linearize" begin

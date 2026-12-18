@@ -41,6 +41,7 @@ where:
 - `r_IC1::Int` — factor count minimizing `IC1` (`0 ≤ r_IC1 ≤ r_max`)
 - `r_IC2::Int` — factor count minimizing `IC2` (`0 ≤ r_IC2 ≤ r_max`)
 - `r_IC3::Int` — factor count minimizing `IC3` (`0 ≤ r_IC3 ≤ r_max`)
+- `manifest::Union{ReproManifest,Nothing}` — reproducibility metadata
 """
 struct QFMICResult{T<:AbstractFloat}
     tau::T
@@ -55,7 +56,13 @@ struct QFMICResult{T<:AbstractFloat}
     r_IC1::Int
     r_IC2::Int
     r_IC3::Int
+    manifest::Union{ReproManifest,Nothing}
 end
+
+QFMICResult{T}(tau, r_max, sigma_sq, threshold_PNT, r_rank,
+               loss, IC1, IC2, IC3, r_IC1, r_IC2, r_IC3) where {T<:AbstractFloat} =
+    QFMICResult{T}(tau, r_max, sigma_sq, threshold_PNT, r_rank,
+                   loss, IC1, IC2, IC3, r_IC1, r_IC2, r_IC3, nothing)
 
 function Base.show(io::IO, res::QFMICResult{T}) where {T}
     summary_data = Any[
@@ -94,15 +101,17 @@ function Base.show(io::IO, res::QFMICResult{T}) where {T}
         column_labels = ["k", "σ²", "Check Loss", "IC1", "IC2", "IC3"],
         alignment = [:r, :r, :r, :r, :r, :r],
     )
+    _manifest_footer(io, res.manifest)
 end
 
 """
-    report(res::QFMICResult)
+    report(res::QFMICResult; repro=false)
 
 Print a summary table of quantile factor selection via rank-minimization and check-loss IC1–IC3.
 """
-report(res::QFMICResult) = report(stdout, res)
-report(io::IO, res::QFMICResult) = (show(io, res); nothing)
+report(res::QFMICResult; repro::Bool=false) = report(stdout, res; repro=repro)
+report(io::IO, res::QFMICResult; repro::Bool=false) =
+    (show(IOContext(io, :repro => repro), res); nothing)
 
 """Separate IC-selection kwargs from estimation kwargs so `estimate_qfm(X, :auto, ...)` forwards cleanly."""
 function _qfm_ic_split_kwargs(kwargs)
@@ -321,9 +330,25 @@ function select_qfm_factors(X::AbstractMatrix{T}, r_max::Int, tau::Real=0.5;
         @warn "QFM factor selection hit upper boundary r_max=$r_max (r_rank=$r_rank, r_IC1=$r_IC1). Consider increasing r_max."
     end
 
+    ic_seed = get(shared_kw, :seed, nothing)
+    ic_rng = get(shared_kw, :rng, nothing)
+    ic_settings = Dict{String,Any}(
+        "method" => String(method),
+        "threshold_scale" => Float64(threshold_scale),
+        "warn_boundary" => warn_boundary,
+        "r_max" => r_max,
+        "tau" => Float64(tau_T),
+    )
+    for (k_s, v_s) in shared_kw
+        (k_s === :seed || k_s === :rng) && continue
+        v_prim = v_s isa Symbol ? String(v_s) : v_s
+        _is_primitive_setting_value(v_prim) && (ic_settings[String(k_s)] = v_prim)
+    end
+    ic_man = capture_manifest(; seed=ic_seed, rng=ic_rng, data=X_orig, settings=ic_settings)
+
     return QFMICResult{T}(
         tau_T, r_max, sigma_sq, threshold_PNT, r_rank,
-        loss, IC1, IC2, IC3, r_IC1, r_IC2, r_IC3,
+        loss, IC1, IC2, IC3, r_IC1, r_IC2, r_IC3, ic_man,
     )
 end
 
@@ -581,6 +606,12 @@ function estimate_qfm(X::AbstractMatrix{T},
 
     r_spec_meta = r_or_auto isa Symbol ? String(r_or_auto) :
                   r_or_auto isa Int ? r_or_auto : Int[Int(rk) for rk in r_or_auto]
+    fwd_meta = Dict{String,Any}()
+    for (k_f, v_f) in kw_dict
+        k_f === :varnames && continue
+        v_prim = v_f isa Symbol ? String(v_f) : v_f
+        _is_primitive_setting_value(v_prim) && (fwd_meta[String(k_f)] = v_prim)
+    end
     grid = QuantileFactorGrid{T}(taus_T, models, r_by_tau, vn, nothing)
     return _with_manifest(grid, capture_manifest(; seed=seed,
         settings=Dict{String,Any}(
@@ -588,6 +619,7 @@ function estimate_qfm(X::AbstractMatrix{T},
             "r_by_tau" => r_by_tau,
             "r_spec" => r_spec_meta,
             "threaded" => threaded,
+            "fwd_kwargs" => fwd_meta,
         )))
 end
 
@@ -804,7 +836,8 @@ function _qfm_grid_resolve_pca(X::AbstractMatrix{T}, r_pca::Union{Int,Symbol},
         validate_factor_inputs(T_obs, N, r_max; context="max PCA factors")
         validate_option(criterion, "criterion", (:ic1, :ic2, :ic3))
         ic = select_factors(X_mat, r_max; standardize=standardize)
-        criterion === :ic1 ? ic.r_IC1 : (criterion === :ic2 ? ic.r_IC2 : ic.r_IC3)
+        # Minimize over r ∈ 1:r_max so estimate_factors receives r_sel >= 1 when r_ICk == 0
+        criterion === :ic1 ? argmin(ic.IC1) : (criterion === :ic2 ? argmin(ic.IC2) : argmin(ic.IC3))
     elseif r_pca isa Int
         validate_factor_inputs(T_obs, N, r_pca; context="PCA factors")
         r_pca

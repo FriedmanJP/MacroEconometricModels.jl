@@ -300,4 +300,14 @@ end
     y_nan = copy(y_v); y_nan[4] = NaN
     @test_throws DataValidationError test_ljung_box(y_nan; lags=5)
     @test_throws DataValidationError test_box_pierce(y_nan; lags=5)
+
+    # W4 (G6, H3): ARCH-LM n_eff > q + 1 (n >= 2q + 2) & NaN guards on ARCH-LM / Ljung-Box² / DW
+    @test_throws ArgumentError test_arch_lm(randn(Xoshiro(18010), 10), 5)    # n = 2q (n_eff = q)
+    @test_throws ArgumentError test_arch_lm(randn(Xoshiro(18011), 11), 5)    # n = 2q + 1 (n_eff = q + 1, exact fit)
+    r_arch_ok = test_arch_lm(randn(Xoshiro(18012), 12), 5)                   # n = 2q + 2 (n_eff = q + 2 > q + 1)
+    @test isfinite(r_arch_ok.statistic) && 0.0 <= r_arch_ok.pvalue <= 1.0
+    @test_throws ArgumentError test_arch_lm(am, 40)                          # n=80, 2*40+2 = 82 > 80
+    @test_throws DataValidationError test_arch_lm(y_nan, 5)
+    @test_throws DataValidationError test_ljung_box_squared(y_nan; lags=5)
+    @test_throws DataValidationError test_durbin_watson(y_nan)
 end

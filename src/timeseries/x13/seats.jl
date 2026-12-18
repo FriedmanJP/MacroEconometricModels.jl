@@ -37,12 +37,12 @@ function _x13_seats(model::_X13ARIMAModel, y::Vector{Float64}, frequency::Int,
     fc = if forecasts !== nothing && length(forecasts) >= nweights
         forecasts[1:nweights]
     else
-        try _x13_forecast(model, y, nweights) catch; fill(y[end], nweights) end
+        try _x13_forecast(model, y, nweights) catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); fill(y[end], nweights) end
     end
     bc = if backcasts !== nothing && length(backcasts) >= nweights
         backcasts[(end - nweights + 1):end]
     else
-        try _x13_backcast(model, y, nweights) catch; fill(y[1], nweights) end
+        try _x13_backcast(model, y, nweights) catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); fill(y[1], nweights) end
     end
     # Guard against non-finite forecasts on degenerate manual specs
     all(isfinite, fc) || (fc = fill(y[end], nweights))

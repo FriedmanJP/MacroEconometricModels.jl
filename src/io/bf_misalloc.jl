@@ -45,43 +45,18 @@ struct BFMisallocation{T<:AbstractFloat} <: AbstractIOResult
 end
 
 # ═══════════════════════════════════════════════════════════════════════════
-# K_μ / efficient-point H_μ (Prop 5; multi-factor via Prop 3)
+# Matrix-free K_μ / Prop 3 / eq. 14 / Prop 5 (O(nnz(Ω)), zero N×N allocation)
 # ═══════════════════════════════════════════════════════════════════════════
 
-"""
-Build ``K_μ = Σ_{j=1}^{M+1} λ_j θ_j (diag(ω^j) − ω^j ω^j')``.
-
-`λ_nodes` is length `N = 1+M+F`; only rows `1:M+1` are used. Not the 2019
-productivity ``K``, which weights rows by ``(θ_j − 1) λ̃_j``.
-"""
-function _bf_assemble_K_mu(θ::AbstractVector{T}, λ_nodes::AbstractVector{T},
-                           Ω::AbstractMatrix{T}, M::Int) where {T}
-    # K_μ = Σ_{j=1}^{M+1} λ_j θ_j (diag(ω^j) − ω^j ω^j')
-    # λ_nodes is length N = 1+M+F, but only rows 1:M+1 are used.
-    N = size(Ω, 1)
-    K = zeros(T, N, N)
-    @inbounds for j in 1:(M + 1)
-        coef = λ_nodes[j] * θ[j]
-        abs(coef) <= eps(T) && continue
-        ω = T[Ω[j, k] for k in 1:N]
-        for a in 1:N
-            wa = ω[a]
-            wa == 0 && continue
-            K[a, a] += coef * wa
-            ca = coef * wa
-            for b in 1:N
-                K[a, b] -= ca * ω[b]
-            end
-        end
+"""Row weights ``c_j = λ_j θ_j`` (``j = 1,…,M+1``) for ``K_μ``."""
+function _bf_K_mu_weights(θ::AbstractVector{T}, λ_nodes::AbstractVector{T},
+                          M::Int) where {T<:AbstractFloat}
+    n_rows = M + 1
+    c = Vector{T}(undef, n_rows)
+    @inbounds for j in 1:n_rows
+        c[j] = λ_nodes[j] * θ[j]
     end
-    return K
-end
-
-function _bf_assemble_K_mu(net::ProductionNetwork{T},
-                           λ::AbstractVector{T},
-                           Ω::AbstractMatrix{T},
-                           θ::AbstractVector{T}=net.theta) where {T<:AbstractFloat}
-    _bf_assemble_K_mu(θ, λ, Ω, net.M)
+    return c
 end
 
 """
@@ -103,57 +78,55 @@ end
 function _bf_leontief_columns(Ω::SparseMatrixCSC{T,Int},
                               indices::AbstractVector{Int}) where {T}
     N = size(Ω, 1)
-    IΩ = sparse(T(1) * I, N, N) - Ω
+    IΩ = sparse(one(T) * I, N, N) - Ω
     Fct = factorize(IΩ)
-    nidx = length(indices)
-    Ψ = Matrix{T}(undef, N, nidx)
-    e = zeros(T, N)
-    @inbounds for (k, j) in enumerate(indices)
-        fill!(e, zero(T))
-        e[j] = one(T)
-        Ψ[:, k] = Fct \ e
-    end
-    return Ψ
+    return _bf_solve_cols(Fct, indices, N, T)
 end
 
 """
-Prop 3 Cov-weight matrix at the distorted point:
-``K = Σ_j (λ_j^{rev}/μ_j)(θ_j-1)(diag(ω̃^j) − ω̃^j ω̃^{j'})`` on cost ``Ω̃``.
-Household row has ``μ=1``.
+Row weights ``c_j = (λ_j^{rev}/μ_j)(θ_j − 1)`` (``j = 1,…,M+1``) for the Prop 3
+observed covariance operator on cost ``Ω̃`` (household row has ``μ = 1``).
 """
-function _bf_assemble_K_prop3_observed(net::ProductionNetwork{T}) where {T<:AbstractFloat}
-    M = net.M
-    N = 1 + M + net.F
-    Ω = net.Omega
+function _bf_K_prop3_observed_weights(net::ProductionNetwork{T}) where {T<:AbstractFloat}
+    n_rows = net.M + 1
     θ = net.theta
     λr = net.lambda_rev
     μ = net.mu
-    K = zeros(T, N, N)
-    @inbounds for j in 1:(M + 1)
+    c = Vector{T}(undef, n_rows)
+    @inbounds for j in 1:n_rows
         μj = j == 1 ? one(T) : μ[j - 1]
-        coef = (λr[j] / μj) * (θ[j] - one(T))
-        abs(coef) <= eps(T) && continue
-        ω = T[Ω[j, k] for k in 1:N]
-        for a in 1:N
-            wa = ω[a]
-            wa == 0 && continue
-            K[a, a] += coef * wa
-            ca = coef * wa
-            for b in 1:N
-                K[a, b] -= ca * ω[b]
-            end
-        end
+        c[j] = (λr[j] / μj) * (θ[j] - one(T))
     end
-    return K
+    return c
+end
+
+"""
+Row weights ``c_j = (λ_j^{rev}/μ_j) θ_j`` (``j = 1,…,M+1``) for the eq. 14
+first-order gradient covariance operator ``K_{14}`` on cost ``Ω̃``.
+"""
+function _bf_K14_weights(net::ProductionNetwork{T}) where {T<:AbstractFloat}
+    n_rows = net.M + 1
+    θ = net.theta
+    λr = net.lambda_rev
+    μ = net.mu
+    c = Vector{T}(undef, n_rows)
+    @inbounds for j in 1:n_rows
+        μj = j == 1 ? one(T) : μ[j - 1]
+        c[j] = (λr[j] / μj) * θ[j]
+    end
+    return c
 end
 
 """
     _bf_dlogLambda_dlogmu(net, point=:efficient) -> Matrix{T}
 
 Proposition 3 factor-share Jacobian ``D = ∂logΛ / ∂logμ`` (``F×n``) at
-`point`. At `:efficient`, ``μ=1``, ``λ=λ̃``, ``Λ=Λ̃``, ``Ψ=Ψ̃`` and the
-Cov-block matches `_bf_local_system` (2019 ``K`` with weights
-``(θ_j-1)λ̃_j``), plus the extra ``-λ_k Ψ̃_{kf}/Λ_f`` impulse:
+`point`, computed via sparse matrix-free `K` sweeps and `F` transpose solves
+`(I − Ω̃)' \\ (K Ψ_F)` — zero dense `N × N` or `N × n` allocation.
+
+At `:efficient`, ``μ=1``, ``λ=λ̃``, ``Λ=Λ̃``, ``Ψ=Ψ̃`` and the Cov-block matches
+`_bf_local_system` (2019 ``K`` with weights ``(θ_j-1)λ̃_j``), plus the extra
+``-λ_k Ψ̃_{kf}/Λ_f`` impulse:
 
 ```
 [diag(Λ̃) + Γ] D = −X − [λ_k Ψ̃_{kf}]_{f,k}
@@ -181,33 +154,123 @@ function _bf_dlogLambda_dlogmu(net::ProductionNetwork{T},
 
     outer = net.outer_nodes
     fac_idx = collect(M + 2:N)
-    Ψ̃_P = _bf_psi_columns(net, outer)
-    Ψ̃_F = _bf_psi_columns(net, fac_idx)
+    IΩ_cost = sparse(one(T) * I, N, N) - net.Omega
+    Fct_cost = factorize(IΩ_cost)
+    Fct_cost_T = factorize(copy(transpose(IΩ_cost)))
+
     if point === :efficient
         Λ = Vector{T}(net.lambda[fac_idx])
         λ_out = T[net.lambda[g] for g in outer]
-        K = _bf_assemble_K(net)
+        c_p3 = _bf_K_weights(net)
+        Ψ̃_F = _bf_solve_cols(Fct_cost, fac_idx, N, T)
         Ψ_F = Ψ̃_F
     else
         Λ = Vector{T}(net.lambda_rev[fac_idx])
         λ_out = T[net.lambda_rev[g] for g in outer]
-        K = _bf_assemble_K_prop3_observed(net)
+        c_p3 = _bf_K_prop3_observed_weights(net)
+        Ψ̃_F = F > 1 ? _bf_solve_cols(Fct_cost, fac_idx, N, T) : zeros(T, N, 0)
         Ω_rev = _bf_revenue_omega(net.Omega, net.mu, M, F)
         Ψ_F = _bf_leontief_columns(Ω_rev, fac_idx)
     end
-    Γ = transpose(Ψ_F) * (K * Ψ̃_F)
-    X = transpose(Ψ_F) * (K * Ψ̃_P)
+
+    # X = Ψ_F' (K Ψ̃_P) = ((I − Ω̃)⁻ᵀ (K Ψ_F))[outer, :]'  (only F transpose solves!)
+    W_F = _bf_apply_K_mat(net.Omega, c_p3, Ψ_F)
+    X = Matrix{T}(undef, F, n)
+    @inbounds for f in 1:F
+        u_f = Fct_cost_T \ Vector{T}(@view(W_F[:, f]))
+        for (k, g) in enumerate(outer)
+            X[f, k] = u_f[g]
+        end
+    end
 
     # Direct markup impulse (B&F 2020 Prop. 3 eq. 12): Impulse[f,k] = λ_k Ψ_{k f}
-    # Uses revenue-based Ψ_F at :observed (and cost-based Ψ̃_F == Ψ_F at :efficient).
     impulse = transpose(Ψ_F[outer, :]) * Diagonal(λ_out)
     rhs = -X .- impulse
     # F=1 :observed: no relative factor prices; divide by revenue Λ
     if F == 1
         return rhs ./ Λ[1]
     end
-    # [diag(Λ)+Γ] D = −X − impulse  (pattern of `_bf_solve_dlogw`, different RHS)
+    K_Ψ̃F = point === :efficient ? W_F : _bf_apply_K_mat(net.Omega, c_p3, Ψ̃_F)
+    Γ = transpose(Ψ_F) * K_Ψ̃F
     return _bf_solve_dlogw(Γ, rhs, Λ)
+end
+
+"""
+Directional Proposition 3 factor-share response ``d_Λ = D v`` (length `F`) in
+`O(F · nnz(Ω) + F · sparse-solve)` time and `O(N · F)` memory — zero dense `N × N`
+or `N × n` allocation. Accepts optional pre-factorized/pre-solved objects to avoid
+redundant factorizations inside `bf_wedge_quadratic` and `_bf_first_order`.
+"""
+function _bf_dlogLambda_dlogmu_vec(net::ProductionNetwork{T},
+                                   v::AbstractVector{T},
+                                   point::Symbol;
+                                   Fct_cost=nothing,
+                                   Fct_rev=nothing,
+                                   Ψ̃_F::Union{Nothing,Matrix{T}}=nothing,
+                                   Ψ_F::Union{Nothing,Matrix{T}}=nothing,
+                                   z_cost::Union{Nothing,Vector{T}}=nothing) where {T<:AbstractFloat}
+    point in (:efficient, :observed) || throw(ArgumentError(
+        "point must be :efficient or :observed; got $point"))
+
+    n, M, F = net.n, net.M, net.F
+    N = 1 + M + F
+    if F == 0
+        return zeros(T, 0)
+    end
+    if F == 1 && point === :efficient
+        return zeros(T, 1)
+    end
+
+    outer = net.outer_nodes
+    fac_idx = collect(M + 2:N)
+    Fct_c = Fct_cost === nothing ? factorize(sparse(one(T) * I, N, N) - net.Omega) : Fct_cost
+
+    # z_cost = Ψ̃_P * v via one sparse solve
+    zc = if z_cost !== nothing
+        z_cost
+    else
+        rhs_v = zeros(T, N)
+        @inbounds for (k, g) in enumerate(outer)
+            rhs_v[g] += v[k]
+        end
+        Vector{T}(Fct_c \ rhs_v)
+    end
+
+    if point === :efficient
+        Λ = Vector{T}(net.lambda[fac_idx])
+        λ_out = T[net.lambda[g] for g in outer]
+        c_p3 = _bf_K_weights(net)
+        ΨF_c = Ψ̃_F === nothing ? _bf_solve_cols(Fct_c, fac_idx, N, T) : Ψ̃_F
+        ΨF_e = ΨF_c
+    else
+        Λ = Vector{T}(net.lambda_rev[fac_idx])
+        λ_out = T[net.lambda_rev[g] for g in outer]
+        c_p3 = _bf_K_prop3_observed_weights(net)
+        ΨF_c = if F > 1
+            Ψ̃_F === nothing ? _bf_solve_cols(Fct_c, fac_idx, N, T) : Ψ̃_F
+        else
+            zeros(T, N, 0)
+        end
+        ΨF_e = if Ψ_F !== nothing
+            Ψ_F
+        elseif Fct_rev !== nothing
+            _bf_solve_cols(Fct_rev, fac_idx, N, T)
+        else
+            Ω_rev = _bf_revenue_omega(net.Omega, net.mu, M, F)
+            _bf_leontief_columns(Ω_rev, fac_idx)
+        end
+    end
+
+    Kz = _bf_apply_K(net.Omega, c_p3, zc)
+    Xv = transpose(ΨF_e) * Kz
+    imp_v = transpose(@view(ΨF_e[outer, :])) * (λ_out .* v)
+    rhs_F = -Xv .- imp_v
+    if F == 1
+        return rhs_F ./ Λ[1]
+    end
+    K_Ψ̃F = _bf_apply_K_mat(net.Omega, c_p3, ΨF_c)
+    Γ = transpose(ΨF_e) * K_Ψ̃F
+    return vec(_bf_solve_dlogw(Γ, reshape(rhs_F, F, 1), Λ))
 end
 
 """
@@ -215,7 +278,7 @@ end
 Leading term ``H_μ = −Ψ_P' K_μ Ψ_P`` with evaluation-point ``Ψ``;
 multi-factor second line of Proposition 5 / eq. (17) adds
 ``−Ψ_P' K_μ Ψ_F D`` (then symmetrize). Single-factor skips the ``D``
-block.
+block. Uses matrix-free sparse `K_μ` sweeps (zero dense `N × N` allocation).
 
 At `:efficient`, ``K_μ`` uses cost ``λ̃, Ω̃`` and ``L ≈ −½ v' H_μ v``.
 At `:observed`, ``K_μ`` and ``Ψ`` use revenue ``λ`` and
@@ -224,18 +287,20 @@ identity.
 """
 function _bf_H_mu(net::ProductionNetwork{T},
                   point::Symbol=:efficient) where {T<:AbstractFloat}
+    N = 1 + net.M + net.F
     λ_nodes, Ω_eval = _bf_eval_lambda_omega(net, point)
-    K = _bf_assemble_K_mu(net.theta, λ_nodes, Ω_eval, net.M)
-    Ψ_P = _bf_leontief_columns(Ω_eval, net.outer_nodes)
-    # log-Y Hessian = −Ψ'KΨ (K_μ is the Var operator)
-    H_raw = -(transpose(Ψ_P) * (K * Ψ_P))
+    c_mu = _bf_K_mu_weights(net.theta, λ_nodes, net.M)
+    Fct_eval = factorize(sparse(one(T) * I, N, N) - Ω_eval)
+    Ψ_P = _bf_solve_cols(Fct_eval, net.outer_nodes, N, T)
+    K_ΨP = _bf_apply_K_mat(Ω_eval, c_mu, Ψ_P)
+    # log-Y Hessian = −Ψ'KΨ (K_μ is symmetric)
+    H_raw = -(transpose(Ψ_P) * K_ΨP)
     if net.F > 1
         D = _bf_dlogLambda_dlogmu(net, point)
-        fac_idx = collect(net.M + 2:1 + net.M + net.F)
-        Ψ_F = _bf_leontief_columns(Ω_eval, fac_idx)
-        # eq. (17) second line: L += ½ (Ψ_F D v)' K_μ (Ψ_P v)
-        # H_μ += −Ψ_P' K_μ Ψ_F D
-        H_raw = H_raw - (transpose(Ψ_P) * (K * Ψ_F) * D)
+        fac_idx = collect(net.M + 2:N)
+        Ψ_F = _bf_solve_cols(Fct_eval, fac_idx, N, T)
+        # eq. (17) second line: −Ψ_P' K_μ Ψ_F D = −(K_μ Ψ_P)' Ψ_F D
+        H_raw = H_raw - (transpose(K_ΨP) * Ψ_F) * D
     end
     asym = maximum(abs.(H_raw .- transpose(H_raw)); init=zero(T))
     # :observed mixes Prop 3 D with revenue K_μ; asymmetry is expected
@@ -247,10 +312,11 @@ end
 
 """
 Eq. 14 gradient of ``log Y`` in ``log μ`` at the observed point,
-contracted with `v`. Zero at `:efficient`.
+contracted with `v` in `O(F · nnz(Ω))` time and `O(N · F)` memory (zero dense
+`N × N` or `N × n` allocation). Zero at `:efficient`.
 
 ```
-g = (Ψ_F^{rev} (Λ̃./Λ))' K_{14} (Ψ̃_P + Ψ̃_F D)
+g' v = (Ψ_F^{rev} (Λ̃ ./ Λ))' K_{14} (Ψ̃_P v + Ψ̃_F (D v))
 ```
 
 with ``K_{14}`` weighted by ``(λ_j^{rev}/μ_j)θ_j`` on cost ``Ω̃``.
@@ -258,45 +324,34 @@ with ``K_{14}`` weighted by ``(λ_j^{rev}/μ_j)θ_j`` on cost ``Ω̃``.
 function _bf_first_order(net::ProductionNetwork{T}, v::AbstractVector{T},
                          point::Symbol) where {T<:AbstractFloat}
     point === :efficient && return zero(T)
-    n, M, F = net.n, net.M, net.F
+    M, F = net.M, net.F
+    F == 0 && return zero(T)
     N = 1 + M + F
     outer = net.outer_nodes
     fac_idx = collect(M + 2:N)
-    D = _bf_dlogLambda_dlogmu(net, :observed)
-    Ψ̃_P = _bf_psi_columns(net, outer)
-    Ψ̃_F = F > 0 ? _bf_psi_columns(net, fac_idx) : zeros(T, N, 0)
+
+    Fct_cost = factorize(sparse(one(T) * I, N, N) - net.Omega)
     Ω_rev = _bf_revenue_omega(net.Omega, net.mu, M, F)
-    Ψ_F = F > 0 ? _bf_leontief_columns(Ω_rev, fac_idx) : zeros(T, N, 0)
-    # K_14 = Σ_j (λ_j^{rev}/μ_j) θ_j (diag(ω̃^j) − ω̃^j ω̃^{j'})
-    K14 = zeros(T, N, N)
-    Ω̃ = net.Omega
-    θ = net.theta
-    λr = net.lambda_rev
-    μ = net.mu
-    @inbounds for j in 1:(M + 1)
-        μj = j == 1 ? one(T) : μ[j - 1]
-        coef = (λr[j] / μj) * θ[j]
-        abs(coef) <= eps(T) && continue
-        ω = T[Ω̃[j, k] for k in 1:N]
-        for a in 1:N
-            wa = ω[a]
-            wa == 0 && continue
-            K14[a, a] += coef * wa
-            ca = coef * wa
-            for b in 1:N
-                K14[a, b] -= ca * ω[b]
-            end
-        end
+    Fct_rev = factorize(sparse(one(T) * I, N, N) - Ω_rev)
+
+    Ψ̃_F = _bf_solve_cols(Fct_cost, fac_idx, N, T)
+    Ψ_F = _bf_solve_cols(Fct_rev, fac_idx, N, T)
+
+    rhs_v = zeros(T, N)
+    @inbounds for (k, g) in enumerate(outer)
+        rhs_v[g] += v[k]
     end
-    z = Ψ̃_P + (F > 0 ? Ψ̃_F * D : zeros(T, N, n))
-    if F == 0
-        return zero(T)
-    end
-    Λ̃ = net.lambda[fac_idx]
-    Λ = net.lambda_rev[fac_idx]
-    scale = Λ̃ ./ Λ
-    g = vec(transpose(Ψ_F * scale) * (K14 * z))
-    return dot(g, v)
+    z_cost = Vector{T}(Fct_cost \ rhs_v)
+    dv = _bf_dlogLambda_dlogmu_vec(net, v, :observed;
+                                   Fct_cost=Fct_cost, Fct_rev=Fct_rev,
+                                   Ψ̃_F=Ψ̃_F, Ψ_F=Ψ_F, z_cost=z_cost)
+    z_v = z_cost .+ Ψ̃_F * dv
+
+    c_14 = _bf_K14_weights(net)
+    K14_zv = _bf_apply_K(net.Omega, c_14, z_v)
+    scale = net.lambda[fac_idx] ./ net.lambda_rev[fac_idx]
+    s_vec = Ψ_F * scale
+    return dot(s_vec, K14_zv)
 end
 
 """Sectoral (outer-node) markups, length `n`."""
@@ -311,9 +366,8 @@ end
 """
     bf_wedge_quadratic(net, v; point=:efficient) -> Real
 
-Quadratic form ``v' H_μ v`` of the markup Hessian without forming the
-dense `n×n` matrix. One sparse solve for ``Ψ_P v`` (same trick as
-[`bf_quadratic`](@ref)).
+Quadratic form ``v' H_μ v`` of the markup Hessian without forming any dense
+`N × N` or `n × n` matrix (`O(N · F + nnz(Ω))` memory and sparse CSC sweeps).
 
 At `point=:efficient` this is the Harberger curvature
 (``L ≈ −½ v' H_μ v``). At `point=:observed` it is local curvature of
@@ -332,28 +386,30 @@ function bf_wedge_quadratic(net::ProductionNetwork{T}, v::AbstractVector;
     outer = net.outer_nodes
 
     λ_nodes, Ω_eval = _bf_eval_lambda_omega(net, point)
-    K = _bf_assemble_K_mu(net.theta, λ_nodes, Ω_eval, M)
+    c_mu = _bf_K_mu_weights(net.theta, λ_nodes, M)
 
-    # Ψ_P v via one solve at the evaluation-point Ω
-    IΩ = sparse(T(1) * I, N, N) - Ω_eval
+    # Ψ_P v via one sparse solve at the evaluation-point Ω
+    IΩ = sparse(one(T) * I, N, N) - Ω_eval
     Fct = factorize(IΩ)
     rhs = zeros(T, N)
     @inbounds for (k, g) in enumerate(outer)
         rhs[g] += vv[k]
     end
-    z = Fct \ rhs                               # z = Ψ_P v
-    q = -dot(z, K * z)
+    z = Vector{T}(Fct \ rhs)                    # z = Ψ_P v
+    Kz = _bf_apply_K(Ω_eval, c_mu, z)           # K_μ z in O(nnz(Ω_eval))
+    q = -dot(z, Kz)
     if F > 1
-        D = _bf_dlogLambda_dlogmu(net, point)
         fac_idx = collect(M + 2:N)
-        Ψ_F = Matrix{T}(undef, N, F)
-        e_col = zeros(T, N)
-        @inbounds for (k, g) in enumerate(fac_idx)
-            e_col[g] = one(T)
-            Ψ_F[:, k] = Fct \ e_col
-            e_col[g] = zero(T)
+        Ψ_F = _bf_solve_cols(Fct, fac_idx, N, T)
+        dv = if point === :efficient
+            _bf_dlogLambda_dlogmu_vec(net, vv, :efficient;
+                                      Fct_cost=Fct, Ψ̃_F=Ψ_F, z_cost=z)
+        else
+            _bf_dlogLambda_dlogmu_vec(net, vv, :observed;
+                                      Fct_rev=Fct, Ψ_F=Ψ_F)
         end
-        q -= dot(z, K * (Ψ_F * (D * vv)))
+        # K_μ is symmetric: z' K_μ (Ψ_F dv) == (K_μ z)' (Ψ_F dv)
+        q -= dot(Kz, Ψ_F * dv)
     end
     return q
 end

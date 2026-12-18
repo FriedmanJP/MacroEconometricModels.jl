@@ -100,7 +100,15 @@ the MSE-optimal bandwidth precisely because it ignores that term.
 function _rd_side_linear(x::Vector{T}, c::T, h::T, b::T, p::Int, q::Int,
                          kernel::Symbol, right::Bool, n::Int) where {T<:AbstractFloat}
     idx_p, Wp, Xp = _rd_side_weights(x, c, h, p, kernel, right)
-    length(idx_p) > p || return (zeros(T, n), zeros(T, n), false)
+    n_pos_p = count(>(zero(T)), Wp)
+    side_lbl = right ? "right (x >= c)" : "left (x < c)"
+    n_pos_p > p + 1 || throw(ArgumentError(
+        "estimate_rdd: $side_lbl side has only $n_pos_p positively-weighted observations " *
+        "inside bandwidth h=$h; require > $(p + 1) for polynomial order p=$p."))
+    n_distinct_p = length(unique(x[idx_p[r]] for r in eachindex(idx_p) if Wp[r] > zero(T)))
+    n_distinct_p > p || throw(ArgumentError(
+        "estimate_rdd: $side_lbl side has only $n_distinct_p distinct running-variable values " *
+        "with positive weight inside bandwidth h=$h; require >= $(p + 1) for polynomial order p=$p."))
 
     Gp = Matrix{T}((Xp .* Wp)' * Xp)
     Gpi = Matrix{T}(robust_inv(Symmetric(Gp)))
@@ -117,9 +125,12 @@ function _rd_side_linear(x::Vector{T}, c::T, h::T, b::T, p::Int, q::Int,
     scal = dot(Gpi[1, :], Lam)                          # e1' Γ_p^{-1} Λ_p  (a scalar)
 
     idx_q, Wq, Xq = _rd_side_weights(x, c, b, q, kernel, right)
+    n_pos_q = count(>(zero(T)), Wq)
+    n_distinct_q = n_pos_q > q + 1 ?
+        length(unique(x[idx_q[r]] for r in eachindex(idx_q) if Wq[r] > zero(T))) : 0
     w_bc = copy(w_conv)
     ok = true
-    if length(idx_q) > q
+    if n_pos_q > q + 1 && n_distinct_q > q
         Gq = Matrix{T}((Xq .* Wq)' * Xq)
         Gqi = Matrix{T}(robust_inv(Symmetric(Gq)))
         # e_{p+2}' Γ_q^{-1} X_q' W_q  — the (p+1)-th derivative coefficient, times (p+1)!
@@ -145,7 +156,7 @@ function _rd_residuals(y::Vector{T}, x::Vector{T}, c::T, h::T, p::Int,
     res = zeros(T, n)
     for right in (false, true)
         idx, W, Xd = _rd_side_weights(x, c, h, p, kernel, right)
-        length(idx) > p + 1 || continue
+        count(>(zero(T)), W) > p + 1 || continue
         ys = y[idx]
         G = Matrix{T}((Xd .* W)' * Xd)
         beta = Matrix{T}(robust_inv(Symmetric(G); silent=true)) * ((Xd .* W)' * ys)
@@ -172,7 +183,7 @@ function _rd_residuals_pilot(y::Vector{T}, x::Vector{T}, c::T, h::T, b::T,
     res = copy(e_conv)
     for right in (false, true)
         idx, W, Xd = _rd_side_weights(x, c, h_rob, q, kernel, right)
-        length(idx) > q + 1 || continue
+        count(>(zero(T)), W) > q + 1 || continue
         ys = y[idx]
         G = Matrix{T}((Xd .* W)' * Xd)
         beta = Matrix{T}(robust_inv(Symmetric(G); silent=true)) * ((Xd .* W)' * ys)
@@ -511,8 +522,11 @@ function estimate_rdd(y::AbstractVector{T}, running::AbstractVector{T};
         _validate_data(dv, "fuzzy")
         fs_conv = dot(w_conv, dv)
         fs_bc = dot(w_bc, dv)
+        abs(fs_conv) > T(1e-10) || throw(ArgumentError(
+            "fuzzy RDD: the conventional treatment jump at the cutoff is numerically zero " *
+            "($fs_conv); the local Wald ratio is not identified."))
         abs(fs_bc) > T(1e-10) || throw(ArgumentError(
-            "fuzzy RDD: the treatment jump at the cutoff is numerically zero " *
+            "fuzzy RDD: the bias-corrected treatment jump at the cutoff is numerically zero " *
             "($fs_bc); the local Wald ratio is not identified."))
         # Exact HC0 delta-method variance on the local Wald ratio using signed residuals:
         # Var(τ̂) = Σ_i w_i² (e_{y,i} - τ̂ e_{d,i})² / fs²  (preserves true Cov(e_y, e_d) sign

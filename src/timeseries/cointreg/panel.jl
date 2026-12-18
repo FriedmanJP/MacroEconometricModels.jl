@@ -54,12 +54,16 @@ function _xtcointreg_units_panel(pd::PanelData{T}, y::Union{Symbol,String},
     yc = _panel_varindex(pd, y)
     xcs = Int[_panel_varindex(pd, x) for x in xs]
     N = pd.n_groups
+    step = _panel_calendar_step(pd.time_id)
     units = Vector{Tuple{Vector{T},Matrix{T}}}(undef, N)
     for g in 1:N
         gd = group_data(pd, g)
         ord = sortperm(gd.time_index)
+        _validate_panel_contiguous_time(gd.time_index[ord], step, g, "estimate_panel_cointreg")
         yg = collect(T, gd.data[ord, yc])
         Xg = Matrix{T}(gd.data[ord, xcs])
+        _validate_data(yg, "y (unit $g)")
+        _validate_data(Xg, "X (unit $g)")
         units[g] = (yg, Xg)
     end
     xnames = String[pd.varnames[c] for c in xcs]
@@ -74,10 +78,17 @@ sorted by `time` within each unit. Returns per-unit `(yᵢ, Xᵢ)`.
 """
 function _xtcointreg_units_long(y::AbstractVector, X::AbstractMatrix,
                                 id::AbstractVector, time::AbstractVector)
-    T = float(eltype(y))
+    T = float(promote_type(eltype(y), eltype(X)))
     n = length(y)
     (size(X, 1) == n == length(id) == length(time)) ||
         throw(DimensionMismatch("y, X rows, id, and time must have equal length"))
+    yv = collect(T, y)
+    Xm = Matrix{T}(X)
+    _validate_data(yv, "y")
+    _validate_data(Xm, "X")
+    t_col = collect(time)
+    step = _panel_calendar_step(t_col)
+    rank_map = step === nothing ? Dict(t => idx for (idx, t) in enumerate(sort(unique(t_col)))) : nothing
     order = Vector{eltype(id)}()
     idx = Dict{eltype(id),Vector{Int}}()
     for i in 1:n
@@ -91,9 +102,10 @@ function _xtcointreg_units_long(y::AbstractVector, X::AbstractMatrix,
     units = Vector{Tuple{Vector{T},Matrix{T}}}(undef, length(order))
     for (u, g) in enumerate(order)
         rows = idx[g]
-        ord = sortperm(time[rows])
+        ord = sortperm(t_col[rows])
         rr = rows[ord]
-        units[u] = (collect(T, @view y[rr]), Matrix{T}(@view X[rr, :]))
+        _validate_panel_contiguous_time(t_col[rr], step, g, "estimate_panel_cointreg"; rank_map=rank_map)
+        units[u] = (collect(T, @view yv[rr]), Matrix{T}(@view Xm[rr, :]))
     end
     return units, order
 end

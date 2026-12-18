@@ -417,9 +417,7 @@ function select_variables(y::AbstractVector{T}, X::AbstractMatrix{T};
         throw(ArgumentError("method must be :forward, :backward, :bidirectional, :best_subset, or :gets; got :$method"))
     criterion in (:pvalue, :aic, :bic) ||
         throw(ArgumentError("criterion must be :pvalue, :aic, or :bic; got :$criterion"))
-    if method in (:backward, :best_subset, :gets)
-        n > k || throw(ArgumentError("method=:$method requires n > k (got n=$n, k=$k)"))
-    end
+    n > k || throw(ArgumentError("select_variables requires n > k (got n=$n, k=$k)"))
 
     ym = Vector{T}(y)
     Xm = Matrix{T}(X)

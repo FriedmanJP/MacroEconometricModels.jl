@@ -320,6 +320,81 @@ function _truncreg_negll(params::AbstractVector{S}, y::Vector{T}, X::Matrix{T},
     -ll
 end
 
+# Single-observation log-likelihoods for robust / cluster-robust score sandwiches.
+function _tobit_obs_ll_olsen(params::AbstractVector{S}, yi::T, xi::AbstractVector{T},
+                             lower::T, upper::T) where {S,T<:AbstractFloat}
+    k = length(xi)
+    delta = @view params[1:k]
+    eta = params[k + 1]
+    gamma = exp(eta)
+    N = Normal(zero(S), one(S))
+    xd = zero(S)
+    @inbounds for j in 1:k
+        xd += xi[j] * delta[j]
+    end
+    if isfinite(lower) && yi <= lower
+        return logcdf(N, gamma * S(lower) - xd)
+    elseif isfinite(upper) && yi >= upper
+        return logccdf(N, gamma * S(upper) - xd)
+    else
+        return eta + logpdf(N, gamma * S(yi) - xd)
+    end
+end
+
+function _tobit_obs_ll_direct(params::AbstractVector{S}, yi::T, xi::AbstractVector{T},
+                              lower::T, upper::T, dist::Symbol) where {S,T<:AbstractFloat}
+    k = length(xi)
+    beta = @view params[1:k]
+    sigma = exp(params[k + 1])
+    D = _tobit_stddist(dist, S)
+    xb = zero(S)
+    @inbounds for j in 1:k
+        xb += xi[j] * beta[j]
+    end
+    if isfinite(lower) && yi <= lower
+        return logcdf(D, (S(lower) - xb) / sigma)
+    elseif isfinite(upper) && yi >= upper
+        return logccdf(D, (S(upper) - xb) / sigma)
+    else
+        return logpdf(D, (S(yi) - xb) / sigma) - log(sigma)
+    end
+end
+
+function _truncreg_obs_ll(params::AbstractVector{S}, yi::T, xi::AbstractVector{T},
+                          lower::T, upper::T) where {S,T<:AbstractFloat}
+    k = length(xi)
+    beta = @view params[1:k]
+    logsig = params[k + 1]
+    sigma = exp(logsig)
+    N = Normal(zero(S), one(S))
+    xb = zero(S)
+    @inbounds for j in 1:k
+        xb += xi[j] * beta[j]
+    end
+    r = (S(yi) - xb) / sigma
+    logdenom = if !isfinite(upper)
+        logccdf(N, (S(lower) - xb) / sigma)
+    elseif !isfinite(lower)
+        logcdf(N, (S(upper) - xb) / sigma)
+    else
+        _log_norm_cdf_diff((S(lower) - xb) / sigma, (S(upper) - xb) / sigma, T)
+    end
+    return logpdf(N, r) - logsig - logdenom
+end
+
+function _mle_score_sandwich(Vp::Matrix{T}, S_mat::Matrix{T}, cov_type::Symbol,
+                             clusters::Union{Nothing,AbstractVector}) where {T<:AbstractFloat}
+    n, P = size(S_mat)
+    B = if cov_type === :cluster
+        _score_cluster_meat(S_mat, clusters; df_corr=true)[1]
+    elseif cov_type === :hc1
+        (T(n) / T(max(n - P, 1))) .* (S_mat' * S_mat)
+    else
+        S_mat' * S_mat
+    end
+    return Vp * B * Vp
+end
+
 # =============================================================================
 # estimate_tobit
 # =============================================================================
@@ -349,6 +424,8 @@ from the delta method applied to the inverse observed-information matrix. `dist=
 - `lower::Real=0.0` — left-censoring threshold (`-Inf` for no left censoring).
 - `upper::Real=Inf` — right-censoring threshold (`Inf` for no right censoring).
 - `dist::Symbol=:normal` — error distribution (`:normal`, `:logistic`, or `:extreme_value`).
+- `cov_type::Symbol=:mle` — covariance estimator (`:mle`, `:ols`, `:hc0`, `:hc1`, or `:cluster`).
+- `clusters::Union{Nothing,AbstractVector}=nothing` — cluster assignments (required when `cov_type == :cluster`).
 - `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names (auto-generated if `nothing`).
 - `max_iter::Int=1000` — maximum optimizer iterations.
 - `tol::Real=default_abstol(T)` — gradient convergence tolerance.
@@ -373,6 +450,8 @@ report(m)
 """
 function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
                         lower::Real=0.0, upper::Real=Inf, dist::Symbol=:normal,
+                        cov_type::Symbol=:mle,
+                        clusters::Union{Nothing,AbstractVector}=nothing,
                         varnames::Union{Nothing,Vector{String}}=nothing,
                         max_iter::Int=1000, tol::Real=default_abstol(T),
                         depvar::String="y") where {T<:AbstractFloat}
@@ -386,6 +465,12 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
     L < U || throw(ArgumentError("lower ($L) must be < upper ($U)"))
     dist in (:normal, :logistic, :extreme_value) ||
         throw(ArgumentError("dist must be :normal, :logistic, or :extreme_value; got :$dist"))
+    cov_type in (:mle, :ols, :hc0, :hc1, :cluster) ||
+        throw(ArgumentError("cov_type must be :mle, :ols, :hc0, :hc1, or :cluster; got :$cov_type"))
+    if cov_type === :cluster
+        clusters === nothing && throw(ArgumentError("clusters required for :cluster cov_type"))
+        length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
+    end
 
     yv = Vector{T}(y)
     Xm = Matrix{T}(X)
@@ -394,6 +479,9 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     n_left  = isfinite(L) ? count(<=(L), yv) : 0
     n_right = isfinite(U) ? count(>=(U), yv) : 0
+    n_uncensored = n - n_left - n_right
+    n_uncensored > 0 || throw(ArgumentError(
+        "Tobit estimation requires at least one uncensored observation strictly inside ($L, $U) (all $n observations are censored)"))
 
     # ---- Starting values from OLS ----
     beta0 = Xm \ yv
@@ -401,6 +489,7 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
     sigma0 = max(std(resid0), sqrt(eps(T)))
 
     # ---- Optimize ----
+    is_mle_cov = (cov_type === :mle || cov_type === :ols)
     if dist === :normal
         # Olsen space: params = [δ; η], δ = β/σ, η = log(1/σ)
         p0 = vcat(beta0 ./ sigma0, log(one(T) / sigma0))
@@ -414,6 +503,18 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
         # Observed information in (δ, η) space → covariance
         H = ForwardDiff.hessian(obj, p̂)
         Vp = Matrix{T}(robust_inv(H))
+        Vp_use = if is_mle_cov
+            Vp
+        else
+            S_mat = Matrix{T}(undef, n, k + 1)
+            @inbounds for i in 1:n
+                xi = @view Xm[i, :]
+                yi = yv[i]
+                S_mat[i, :] .= ForwardDiff.gradient(
+                    p -> _tobit_obs_ll_olsen(p, yi, xi, L, U), p̂)
+            end
+            _mle_score_sandwich(Vp, S_mat, cov_type, clusters)
+        end
         # Jacobian J = ∂(β, σ)/∂(δ, η):  β_j = δ_j e^{-η},  σ = e^{-η}
         #   ∂β_j/∂δ_l = (l==j) e^{-η} = (l==j) σ ;  ∂β_j/∂η = -δ_j e^{-η} = -β_j
         #   ∂σ/∂δ_l   = 0                          ;  ∂σ/∂η   = -e^{-η}   = -σ
@@ -423,7 +524,7 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
             J[j, k+1] = -β̂[j]
         end
         J[k+1, k+1] = -σ̂
-        V = Symmetric(J * Vp * J')
+        V = Symmetric(J * Vp_use * J')
     else
         # Direct (β, log σ) space
         p0 = vcat(beta0, log(sigma0))
@@ -434,10 +535,22 @@ function estimate_tobit(y::AbstractVector{T}, X::AbstractMatrix{T};
         β̂ = p̂[1:k]; σ̂ = exp(p̂[k+1])
         H = ForwardDiff.hessian(obj, p̂)
         Vp = Matrix{T}(robust_inv(H))
+        Vp_use = if is_mle_cov
+            Vp
+        else
+            S_mat = Matrix{T}(undef, n, k + 1)
+            @inbounds for i in 1:n
+                xi = @view Xm[i, :]
+                yi = yv[i]
+                S_mat[i, :] .= ForwardDiff.gradient(
+                    p -> _tobit_obs_ll_direct(p, yi, xi, L, U, dist), p̂)
+            end
+            _mle_score_sandwich(Vp, S_mat, cov_type, clusters)
+        end
         # J: β identity, σ = e^{logσ} ⇒ ∂σ/∂logσ = σ
         J = Matrix{T}(I, k + 1, k + 1)
         J[k+1, k+1] = σ̂
-        V = Symmetric(J * Vp * J')
+        V = Symmetric(J * Vp_use * J')
     end
 
     Vfull = Matrix{T}(V)
@@ -482,6 +595,8 @@ Optimizes `(β, log σ)` with `Optim.LBFGS` and forward-mode autodiff; delta-met
 # Keyword Arguments
 - `lower::Real=0.0` — lower truncation bound (`-Inf` for no lower truncation).
 - `upper::Real=Inf` — upper truncation bound (`Inf` for no upper truncation).
+- `cov_type::Symbol=:mle` — covariance estimator (`:mle`, `:ols`, `:hc0`, `:hc1`, or `:cluster`).
+- `clusters::Union{Nothing,AbstractVector}=nothing` — cluster assignments (required when `cov_type == :cluster`).
 - `varnames::Union{Nothing,Vector{String}}=nothing` — coefficient names (auto-generated if `nothing`).
 - `max_iter::Int=1000` — maximum optimizer iterations.
 - `tol::Real=default_abstol(T)` — gradient convergence tolerance.
@@ -501,6 +616,8 @@ report(m)
 """
 function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
                            lower::Real=0.0, upper::Real=Inf,
+                           cov_type::Symbol=:mle,
+                           clusters::Union{Nothing,AbstractVector}=nothing,
                            varnames::Union{Nothing,Vector{String}}=nothing,
                            max_iter::Int=1000, tol::Real=default_abstol(T),
                            depvar::String="y") where {T<:AbstractFloat}
@@ -512,6 +629,12 @@ function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
     n > k + 1 || throw(ArgumentError("Need n > k + 1 (n=$n, k=$k; k+1 parameters including sigma)"))
     L = T(lower); U = T(upper)
     L < U || throw(ArgumentError("lower ($L) must be < upper ($U)"))
+    cov_type in (:mle, :ols, :hc0, :hc1, :cluster) ||
+        throw(ArgumentError("cov_type must be :mle, :ols, :hc0, :hc1, or :cluster; got :$cov_type"))
+    if cov_type === :cluster
+        clusters === nothing && throw(ArgumentError("clusters required for :cluster cov_type"))
+        length(clusters) == n || throw(ArgumentError("clusters must have length $n"))
+    end
 
     yv = Vector{T}(y)
     all(yi -> L < yi < U, yv) ||
@@ -534,9 +657,21 @@ function estimate_truncreg(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     H = ForwardDiff.hessian(obj, p̂)
     Vp = Matrix{T}(robust_inv(H))
+    Vp_use = if cov_type === :mle || cov_type === :ols
+        Vp
+    else
+        S_mat = Matrix{T}(undef, n, k + 1)
+        @inbounds for i in 1:n
+            xi = @view Xm[i, :]
+            yi = yv[i]
+            S_mat[i, :] .= ForwardDiff.gradient(
+                p -> _truncreg_obs_ll(p, yi, xi, L, U), p̂)
+        end
+        _mle_score_sandwich(Vp, S_mat, cov_type, clusters)
+    end
     J = Matrix{T}(I, k + 1, k + 1)
     J[k+1, k+1] = σ̂
-    Vfull = Matrix{T}(Symmetric(J * Vp * J'))
+    Vfull = Matrix{T}(Symmetric(J * Vp_use * J'))
 
     converged = res.converged
     converged || _warn_nonconvergence("estimate_truncreg", res.iterations, max_iter)
@@ -634,23 +769,61 @@ function _mm_scale(η::S, sigma::S, L::T, U::T, which::Symbol,
     end
 end
 
+# Closed-form Tobit target level for discrete {0,1} covariate differences (ForwardDiff-safe).
+function _tobit_level(η::S, sigma::S, L::T, U::T, which::Symbol,
+                      dist::Symbol=:normal) where {S,T<:AbstractFloat}
+    D = _tobit_stddist(dist, S)
+    a = isfinite(L) ? (S(L) - η) / sigma : S(-Inf)
+    b = isfinite(U) ? (S(U) - η) / sigma : S(Inf)
+    Fa = isfinite(a) ? cdf(D, a) : zero(S)
+    Fb = isfinite(b) ? cdf(D, b) : one(S)
+    P = Fb - Fa
+    if which === :probability
+        return P
+    end
+    Ma = isfinite(a) ? _tobit_partial_m1(a, dist) : zero(S)
+    Mb = isfinite(b) ? _tobit_partial_m1(b, dist) :
+                       (dist === :extreme_value ? S(MathConstants.eulergamma) : zero(S))
+    if which === :conditional
+        Pc = max(P, S(sqrt(eps(T))))
+        return η + sigma * (Mb - Ma) / Pc
+    elseif which === :unconditional
+        term_L = isfinite(L) ? S(L) * Fa : zero(S)
+        term_U = isfinite(U) ? S(U) * (one(S) - Fb) : zero(S)
+        return term_L + term_U + η * P + sigma * (Mb - Ma)
+    else
+        throw(ArgumentError("which must be :unconditional, :conditional, or :probability; got :$which"))
+    end
+end
+
 # AME effect vector as a function of θ = [β; σ]; averaged over the sample.
+# Binary {0,1} regressors use exact discrete differences E[target|x_j=1] - E[target|x_j=0].
 function _tobit_ame(theta::AbstractVector{S}, X::Matrix{T}, L::T, U::T,
-                    which::Symbol, dist::Symbol=:normal) where {S,T<:AbstractFloat}
+                    which::Symbol, dist::Symbol=:normal,
+                    kinds::Union{Nothing,Vector{Symbol}}=nothing) where {S,T<:AbstractFloat}
     k = size(X, 2)
     beta = @view theta[1:k]
     sigma = theta[k+1]
     n = size(X, 1)
-    acc = zero(S)
+    acc = zeros(S, k)
     @inbounds for i in 1:n
         η = zero(S)
         for j in 1:k
             η += X[i, j] * beta[j]
         end
-        acc += _mm_scale(η, sigma, L, U, which, dist)
+        sc = _mm_scale(η, sigma, L, U, which, dist)
+        for j in 1:k
+            if kinds !== nothing && kinds[j] === :binary
+                η1 = η + (one(S) - S(X[i, j])) * beta[j]
+                η0 = η - S(X[i, j]) * beta[j]
+                acc[j] += _tobit_level(η1, sigma, L, U, which, dist) -
+                          _tobit_level(η0, sigma, L, U, which, dist)
+            else
+                acc[j] += sc * beta[j]
+            end
+        end
     end
-    s̄ = acc / S(n)
-    [s̄ * beta[j] for j in 1:k]
+    acc ./ S(n)
 end
 
 """
@@ -698,14 +871,14 @@ function marginal_effects(m::TobitModel{T}; type::Symbol=:ame,
         end
         xbar
     end
+    kinds = _me_column_kinds(m.X)
     theta = vcat(m.beta, m.sigma)
-    g = θ -> _tobit_ame(θ, X_eval, m.lower, m.upper, target, m.dist)
+    g = θ -> _tobit_ame(θ, X_eval, m.lower, m.upper, target, m.dist, kinds)
     me = g(theta)
     G = ForwardDiff.jacobian(g, theta)            # k × (k+1)
     var_me = G * m.vcov_mat * G'
     se = sqrt.(max.(diag(var_me), zero(T)))
 
-    kinds = _me_column_kinds(m.X)
     z_stat = Vector{T}(undef, k)
     p_values = Vector{T}(undef, k)
     @inbounds for j in 1:k

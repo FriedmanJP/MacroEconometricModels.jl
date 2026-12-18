@@ -169,10 +169,11 @@ residuals `S(γ) = SSR₁(γ) + SSR₂(γ)`. For SETAR, `q_t = y_{t−d}` and
 - `trim::T`: trimming fraction.
 - `linearity::Union{Nothing,HansenLinearityTest{T}}`: linearity-test result (if run).
 - `dates::Union{Nothing,Vector{String}}`: optional date labels aligned with the effective sample (`nothing` when not supplied).
+- `y_history::Vector{T}`: trailing `max(p, d)` observations of the original series retained for self-exciting SETAR forecasting (empty for generic threshold regressions).
 - `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest capturing RNG seed and run settings.
 
 # Constructors
-- `ThresholdModel{T}(...; dates=nothing, manifest=nothing)`: constructs a `ThresholdModel` with optional keywords `dates::Union{Nothing,Vector{String}}=nothing` and `manifest::Union{ReproManifest,Nothing}=nothing`.
+- `ThresholdModel{T}(...; dates=nothing, y_history=T[], manifest=nothing)`: constructs a `ThresholdModel` with optional keywords `dates`, `y_history`, and `manifest`.
 """
 struct ThresholdModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     y::Vector{T}
@@ -205,23 +206,25 @@ struct ThresholdModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     trim::T
     linearity::Union{Nothing,HansenLinearityTest{T}}
     dates::Union{Nothing,Vector{String}}
+    y_history::Vector{T}
     manifest::Union{ReproManifest,Nothing}
 end
 
 ThresholdModel{T}(y, X, q, gamma, gamma_ci, gamma_ci_level, beta1, beta2, se1, se2,
                   regime, ssr1, ssr2, ssr, sigma2, residuals, n, k, n1, n2, p, d,
                   is_setar, aic, bic, xnames, qname, trim, linearity;
-                  dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
+                  dates=nothing, y_history=T[], manifest=nothing) where {T<:AbstractFloat} =
     ThresholdModel{T}(y, X, q, gamma, gamma_ci, gamma_ci_level, beta1, beta2, se1, se2,
                       regime, ssr1, ssr2, ssr, sigma2, residuals, n, k, n1, n2, p, d,
-                      is_setar, aic, bic, xnames, qname, trim, linearity, dates, manifest)
+                      is_setar, aic, bic, xnames, qname, trim, linearity, dates,
+                      Vector{T}(y_history), manifest)
 
 function _with_dates(m::ThresholdModel{T}, dts::Union{Nothing,Vector{String}}) where {T}
     ThresholdModel{T}(m.y, m.X, m.q, m.gamma, m.gamma_ci, m.gamma_ci_level,
                       m.beta1, m.beta2, m.se1, m.se2, m.regime, m.ssr1, m.ssr2,
                       m.ssr, m.sigma2, m.residuals, m.n, m.k, m.n1, m.n2, m.p,
                       m.d, m.is_setar, m.aic, m.bic, m.xnames, m.qname, m.trim,
-                      m.linearity, dts, m.manifest)
+                      m.linearity, dts, m.y_history, m.manifest)
 end
 
 """
@@ -377,7 +380,12 @@ report(io::IO, f::ThresholdForecast; repro::Bool=false) = (show(IOContext(io, :r
 StatsAPI.nobs(m::ThresholdModel) = m.n
 StatsAPI.residuals(m::ThresholdModel) = m.residuals
 StatsAPI.coef(m::ThresholdModel) = vcat(m.beta1, m.beta2)
-StatsAPI.dof(m::ThresholdModel) = 2 * m.k + 1
+# 2k regime coefficients + 1 threshold γ + 1 variance σ² (aligned with AIC/BIC)
+StatsAPI.dof(m::ThresholdModel) = 2 * m.k + 2
+function StatsAPI.loglikelihood(m::ThresholdModel{T}) where {T}
+    s2 = max(m.sigma2, floatmin(T))
+    return -T(m.n) / 2 * (log(T(2π)) + log(s2)) - m.ssr / (2 * s2)
+end
 StatsAPI.aic(m::ThresholdModel) = m.aic
 StatsAPI.bic(m::ThresholdModel) = m.bic
 
@@ -441,10 +449,11 @@ the flat region of `G` (Teräsvirta 1994). The reported `γ̂` is the scaled slo
   `(H₀₄, H₀₃, H₀₂)` when `type=:auto`, else `nothing`.
 - `converged::Bool`: NLS convergence flag.
 - `dates::Union{Nothing,Vector{String}}`: optional date labels aligned with the effective sample (`nothing` when not supplied).
+- `y_history::Vector{T}`: trailing `max(p, d)` observations of the original series retained for self-exciting STAR forecasting.
 - `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest capturing RNG seed and run settings.
 
 # Constructors
-- `STARModel{T}(...; dates=nothing, manifest=nothing)`: constructs a `STARModel` with optional keywords `dates::Union{Nothing,Vector{String}}=nothing` and `manifest::Union{ReproManifest,Nothing}=nothing`.
+- `STARModel{T}(...; dates=nothing, y_history=T[], manifest=nothing)`: constructs a `STARModel` with optional keywords `dates`, `y_history`, and `manifest`.
 """
 struct STARModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     y::Vector{T}
@@ -479,24 +488,25 @@ struct STARModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
     sel_pvalues::Union{Nothing,NTuple{3,T}}
     converged::Bool
     dates::Union{Nothing,Vector{String}}
+    y_history::Vector{T}
     manifest::Union{ReproManifest,Nothing}
 end
 
 STARModel{T}(y, z, s, phi1, phi2, se_phi1, se_phi2, gamma, c, se_gamma, se_c, G,
              trans_type, residuals, ssr, sigma2, n, p, d, k, sigma_s, aic, bic,
              znames, sname, lm3_stat, lm3_pvalue, lm3_fstat, lm3_fpvalue, sel_pvalues,
-             converged; dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
+             converged; dates=nothing, y_history=T[], manifest=nothing) where {T<:AbstractFloat} =
     STARModel{T}(y, z, s, phi1, phi2, se_phi1, se_phi2, gamma, c, se_gamma, se_c, G,
                  trans_type, residuals, ssr, sigma2, n, p, d, k, sigma_s, aic, bic,
                  znames, sname, lm3_stat, lm3_pvalue, lm3_fstat, lm3_fpvalue, sel_pvalues,
-                 converged, dates, manifest)
+                 converged, dates, Vector{T}(y_history), manifest)
 
 function _with_dates(m::STARModel{T}, dts::Union{Nothing,Vector{String}}) where {T}
     STARModel{T}(m.y, m.z, m.s, m.phi1, m.phi2, m.se_phi1, m.se_phi2, m.gamma,
                  m.c, m.se_gamma, m.se_c, m.G, m.trans_type, m.residuals, m.ssr,
                  m.sigma2, m.n, m.p, m.d, m.k, m.sigma_s, m.aic, m.bic, m.znames,
                  m.sname, m.lm3_stat, m.lm3_pvalue, m.lm3_fstat, m.lm3_fpvalue,
-                 m.sel_pvalues, m.converged, dts, m.manifest)
+                 m.sel_pvalues, m.converged, dts, m.y_history, m.manifest)
 end
 
 """
@@ -684,7 +694,12 @@ report(io::IO, f::STARForecast; repro::Bool=false) = (show(IOContext(io, :repro 
 StatsAPI.nobs(m::STARModel) = m.n
 StatsAPI.residuals(m::STARModel) = m.residuals
 StatsAPI.coef(m::STARModel) = vcat(m.phi1, m.phi2, m.gamma, m.c)
-StatsAPI.dof(m::STARModel) = 2 * m.k + 1 + length(m.c)
+# 2k regime coefficients + γ + length(c) locations + 1 variance σ² (aligned with AIC/BIC)
+StatsAPI.dof(m::STARModel) = 2 * m.k + 2 + length(m.c)
+function StatsAPI.loglikelihood(m::STARModel{T}) where {T}
+    s2 = max(m.ssr / m.n, floatmin(T))
+    return -T(m.n) / 2 * (log(T(2π)) + log(s2)) - m.ssr / (2 * s2)
+end
 StatsAPI.aic(m::STARModel) = m.aic
 StatsAPI.bic(m::STARModel) = m.bic
 

@@ -228,7 +228,8 @@ function _llgmm_logdet_V(V_asymp::AbstractMatrix{T}) where {T<:AbstractFloat}
     Vs = Matrix{T}((V_asymp + transpose(V_asymp)) .* T(0.5))
     L = try
         cholesky(Hermitian(Vs)).L
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return T(Inf)
     end
     d = diag(L)
@@ -591,6 +592,25 @@ function select_gmm_moments(model::VARModel{T};
 
     reported_method = (n >= 4 && method === :msc_rmsc) ? :rmsc_seq : method
 
+    sel_settings = Dict{String,Any}(
+        "form"      => String(form),
+        "weighting" => String(weighting),
+        "method"    => String(method),
+        "kernel"    => String(kernel),
+        "bandwidth" => bandwidth isa Symbol ? String(bandwidth) : Int(bandwidth),
+        "alpha"     => Float64(alpha),
+        "max_iter"  => max_iter,
+        "tol"       => Float64(tol),
+        "n_starts"  => n_starts,
+    )
+    if fixed_sym_pairs !== nothing
+        sel_settings["fixed_sym_pairs"] = [[p[1], p[2]] for p in fixed_sym_pairs]
+    end
+    if fixed_asym_pairs !== nothing
+        sel_settings["fixed_asym_pairs"] = [[p[1], p[2]] for p in fixed_asym_pairs]
+    end
+    sel_manifest = capture_manifest(; seed=seed, rng=rng, data=model, settings=sel_settings)
+
     GMMMomentSelectionResult{T}(
         final_eval.asym,
         final_eval.sym,
@@ -606,6 +626,7 @@ function select_gmm_moments(model::VARModel{T};
         b_T,
         reported_method,
         cand_list,
+        sel_manifest,
     )
 end
 
@@ -754,6 +775,9 @@ function estimate_lanne_luoto_gmm(model::VARModel{T};
             "moment_selection" => String(moment_selection),
             "kernel"           => String(ki),
             "bandwidth"        => bandwidth isa Symbol ? String(bandwidth) : Int(bandwidth),
+            "max_iter"         => max_iter,
+            "tol"              => Float64(tol),
+            "n_starts"         => n_starts,
             "n_moments"        => est.n_moments,
             "n_params"         => est.n_params,
         ))
@@ -884,7 +908,8 @@ function _signed_perm_result(result::LanneLuotoGMMResult{T}, perm::Vector{Int},
         end
         J_s = try
             Matrix{T}(ForwardDiff.jacobian(s_map, s_old_vec))
-        catch
+        catch _err
+            _is_numerical_fallback_error(_err) || rethrow(_err)
             Matrix{T}(I, n * n, n * n)
         end
         J_theta[(n_pi + 1):end, (n_pi + 1):end] .= J_s
@@ -1246,7 +1271,8 @@ function _llgmm_solve_linear_restricted(theta_init::Vector{T}, R::Matrix{T}, r::
         end
         res_opt = try
             _llgmm_lbfgs_fg(fg_red!, gamma, max(max_iter, 200), gn_tol)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             nothing
         end
         if res_opt !== nothing
@@ -1311,7 +1337,8 @@ function _llgmm_solve_auglag_restricted(theta_init::Vector{T}, g_fn, q_r::Int,
 
         res_opt = try
             _llgmm_lbfgs_fg(fg_aug!, theta_curr, inner_iters, g_inner)
-        catch
+        catch _err
+            _is_optimizer_fallback_error(_err) || rethrow(_err)
             nothing
         end
         res_opt === nothing && break

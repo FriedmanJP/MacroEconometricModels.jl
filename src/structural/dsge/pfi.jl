@@ -129,7 +129,7 @@ function _pfi_integrated_residual!(R_out::Vector{T},
                 if !has_lead[i]
                     static_done && continue
                     try
-                        R_out[i] = spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                        R_out[i] = _eval_spec_residual(spec, i, y_t, y_lag, y_lead_q, ε_zero, θ)
                     catch e
                         (e isa DomainError || e isa InexactError) || rethrow(e)
                         R_out[i] = T(1e10)
@@ -137,7 +137,7 @@ function _pfi_integrated_residual!(R_out::Vector{T},
                     end
                 else
                     try
-                        R_out[i] += wq * spec.residual_fns[i](y_t, y_lag, y_lead_q, ε_zero, θ)
+                        R_out[i] += wq * _eval_spec_residual(spec, i, y_t, y_lag, y_lead_q, ε_zero, θ)
                     catch e
                         (e isa DomainError || e isa InexactError) || rethrow(e)
                         R_out[i] += wq * T(1e10)
@@ -209,24 +209,11 @@ function _pfi_euler_step_quad(y_guess::AbstractVector{T},
     Jl_q = Matrix{T}(undef, n_eq, n_eq)
     Jl_acc = Matrix{T}(undef, n_eq, n_eq)
 
-    function _compute_jac_and_factor(y_pt::Vector{T})
+    function _compute_jac_and_factor(y_pt::Vector{T}, Y_leads_cur::Union{Nothing,Matrix{T}})
         fill!(J_eff, zero(T))
         if !ctx.any_lead
             _eval_jac_cur_lead_ctx!(J_eff, nothing, ctx, spec, y_pt, y_lag, y_pt, ε_zero;
                                     want_lead=false)
-        elseif next_state === :nonlinear && Y_leads_nl !== nothing
-            for q in 1:length(quad_weights)
-                wq = quad_weights[q]
-                iszero(wq) && continue
-                @inbounds for v in 1:n_eq
-                    y_lead_q[v] = Y_leads_nl[v, q]
-                end
-                _eval_jac_cur_lead_ctx!(Jc_q, nothing, ctx, spec, y_pt, y_lag, y_lead_q, ε_zero;
-                                        want_lead=false)
-                @inbounds for col in 1:n_eq, row in 1:n_eq
-                    J_eff[row, col] += wq * Jc_q[row, col]
-                end
-            end
         else
             @inbounds for d in 1:nx
                 lo = state_bounds[d, 1]
@@ -258,12 +245,18 @@ function _pfi_euler_step_quad(y_guess::AbstractVector{T},
                 for q in 1:length(quad_weights)
                     wq = quad_weights[q]
                     iszero(wq) && continue
-                    @inbounds for v in 1:n_eq
-                        val = y_lead0[v]
-                        for k in 1:n_eps
-                            val += impact[v, k] * quad_nodes[q, k]
+                    if next_state === :nonlinear && Y_leads_cur !== nothing
+                        @inbounds for v in 1:n_eq
+                            y_lead_q[v] = Y_leads_cur[v, q]
                         end
-                        y_lead_q[v] = val
+                    else
+                        @inbounds for v in 1:n_eq
+                            val = y_lead0[v]
+                            for k in 1:n_eps
+                                val += impact[v, k] * quad_nodes[q, k]
+                            end
+                            y_lead_q[v] = val
+                        end
                     end
                     _eval_jac_cur_lead_ctx!(Jc_q, Jl_q, ctx, spec, y_pt, y_lag, y_lead_q, ε_zero;
                                             want_lead=true)
@@ -298,12 +291,12 @@ function _pfi_euler_step_quad(y_guess::AbstractVector{T},
     F_last = nothing
 
     if ok_r && maximum(abs, R) < newton_tol
-        need_factor && (F_last = _compute_jac_and_factor(y))
+        need_factor && (F_last = _compute_jac_and_factor(y, Y_leads_nl))
         return y, F_last
     end
 
     for _ in 1:newton_max
-        F_J = _compute_jac_and_factor(y)
+        F_J = _compute_jac_and_factor(y, Y_leads_nl)
         F_J === nothing && break
         F_last = F_J
         delta = -(F_J \ R)
@@ -315,17 +308,21 @@ function _pfi_euler_step_quad(y_guess::AbstractVector{T},
             @inbounds for i in 1:n_eq
                 y_trial[i] = y[i] + alpha * delta[i]
             end
+            Y_leads_trial = (next_state === :nonlinear && ctx.any_lead) ?
+                _pfi_nonlinear_leads(y_trial, coeffs, state_idx, spec, quad_nodes, quad_weights,
+                                     state_bounds, multi_indices, ss, impact, ctx, max_deg) : nothing
             ok_t = _pfi_integrated_residual!(R_trial, y_trial, y_lag, coeffs, state_idx, spec,
                                              quad_nodes, quad_weights, state_bounds, multi_indices,
                                              ss, impact, ctx, next_state, max_deg,
                                              b_buf, t_buf, z_buf, F_buf, regs, y_lead0, y_lead_q, ε_zero;
-                                             Y_leads_nl=Y_leads_nl)
+                                             Y_leads_nl=Y_leads_trial)
             if ok_t
                 t_norm = norm(R_trial)
                 if isfinite(t_norm) && t_norm < best_norm
                     copyto!(y, y_trial)
                     copyto!(y_best, y_trial)
                     copyto!(R, R_trial)
+                    Y_leads_nl = Y_leads_trial
                     best_norm = t_norm
                     accepted = true
                     break
@@ -338,7 +335,7 @@ function _pfi_euler_step_quad(y_guess::AbstractVector{T},
     end
 
     if need_factor && F_last === nothing
-        F_last = _compute_jac_and_factor(y_best)
+        F_last = _compute_jac_and_factor(y_best, Y_leads_nl)
     end
     return y_best, F_last
 end
@@ -391,10 +388,13 @@ function pfi_solver(spec::_CompiledSpec{T};
                     next_state::Symbol=:nonlinear,
                     threaded::Bool=true,
                     verbose::Bool=false,
+                    allow_indeterminate::Bool=false,
                     initial_coeffs::Union{Nothing,AbstractMatrix{<:Real}}=nothing) where {T<:AbstractFloat}
     next_state in (:linear, :policy, :nonlinear) || throw(ArgumentError(
         "next_state must be :linear, :policy, or :nonlinear, got :$next_state"))
     howard_steps >= 0 || throw(ArgumentError("howard_steps must be ≥ 0"))
+    (zero(T) < T(damping) <= one(T)) || throw(ArgumentError(
+        "pfi_solver: damping must lie in (0, 1], got $damping"))
 
     n_eq = spec.n_endog
     n_eps = spec.n_exog
@@ -415,6 +415,17 @@ function pfi_solver(spec::_CompiledSpec{T};
     end
 
     result_1st = _gensys_qz(spec, ld)
+    if !allow_indeterminate && (result_1st.eu[1] != 1 || result_1st.eu[2] != 1)
+        reason = result_1st.eu[1] == 0 ? "no stable equilibrium exists (eu=$(result_1st.eu))" :
+                                         "equilibrium is indeterminate / non-unique (eu=$(result_1st.eu))"
+        throw(DSGESolveError(
+            "pfi_solver: first-order model is not determinate — $reason. " *
+            "Check Blanchard–Kahn / Sims determinacy conditions (or pass allow_indeterminate=true to override)."))
+    end
+    if !all(isfinite, result_1st.G) || !all(isfinite, result_1st.impact)
+        throw(DSGESolveError(
+            "pfi_solver: first-order solution produced non-finite policy matrices (eu=$(result_1st.eu))."))
+    end
     G1 = result_1st.G
     impact = result_1st.impact
     ctx = _build_dsge_kernel_ctx(spec)
@@ -473,7 +484,9 @@ function pfi_solver(spec::_CompiledSpec{T};
     nodes_phys_T = Matrix{T}(nodes_phys)
 
     # Step 2: Initial guess from first-order perturbation (multi-RHS solve via F_basis)
-    if initial_coeffs !== nothing && size(initial_coeffs) == (n_vars, n_basis)
+    if initial_coeffs !== nothing
+        size(initial_coeffs) == (n_vars, n_basis) || throw(DimensionMismatch(
+            "pfi_solver: initial_coeffs has size $(size(initial_coeffs)), expected ($n_vars, $n_basis)."))
         coeffs = Matrix{T}(initial_coeffs)
     else
         Y_init = Matrix{T}(undef, n_nodes, n_vars)
@@ -552,6 +565,7 @@ function pfi_solver(spec::_CompiledSpec{T};
         end
 
         # (c) Refit Chebyshev coefficients in one multi-RHS solve using pre-factored F_basis
+        #     Measure TRUE undamped operator residual max|T(y_start) - y_start| BEFORE damping (A12).
         @inbounds for v in 1:n_vars
             ss_v = ss[v]
             for j in 1:n_nodes
@@ -559,6 +573,14 @@ function pfi_solver(spec::_CompiledSpec{T};
             end
         end
         transpose!(coeffs_new, F_basis \ y_dev_nodes)
+        mul!(y_updated_nodes, basis_matrix, transpose(coeffs_new))
+        @inbounds for v in 1:n_vars
+            ss_v = ss[v]
+            for j in 1:n_nodes
+                y_updated_nodes[j, v] += ss_v
+            end
+        end
+        sup_undamped = maximum(abs, y_updated_nodes .- y_start_nodes)
 
         # (d) Apply damping
         if damp < one(T)
@@ -626,22 +648,30 @@ function pfi_solver(spec::_CompiledSpec{T};
                             delta_j = -(F_j \ R_j)
                             if all(isfinite, delta_j)
                                 y_try = y_cur .+ delta_j
+                                Y_leads_try = (next_state === :nonlinear && ctx.any_lead) ?
+                                    _pfi_nonlinear_leads(y_try, coeffs_h_cur, state_idx, spec,
+                                                         quad_nodes, quad_weights, state_bounds_T,
+                                                         multi_indices, ss, impact, ctx, max_deg) : nothing
                                 ok_t = _pfi_integrated_residual!(
                                     R_try, y_try, y_lag, coeffs_h_cur, state_idx, spec,
                                     quad_nodes, quad_weights, state_bounds_T, multi_indices,
                                     ss, impact, ctx, next_state, max_deg,
                                     b_buf, t_buf, z_buf, F_buf, regs, y_lead0, y_lead_q, ε_zero;
-                                    Y_leads_nl=Y_leads_nl)
+                                    Y_leads_nl=Y_leads_try)
                                 if ok_t && norm(R_try) <= r_norm * T(1.5)
                                     y_res = y_try
                                 else
                                     y_try2 = y_cur .+ T(0.5) .* delta_j
+                                    Y_leads_try2 = (next_state === :nonlinear && ctx.any_lead) ?
+                                        _pfi_nonlinear_leads(y_try2, coeffs_h_cur, state_idx, spec,
+                                                             quad_nodes, quad_weights, state_bounds_T,
+                                                             multi_indices, ss, impact, ctx, max_deg) : nothing
                                     ok_t2 = _pfi_integrated_residual!(
                                         R_try, y_try2, y_lag, coeffs_h_cur, state_idx, spec,
                                         quad_nodes, quad_weights, state_bounds_T, multi_indices,
                                         ss, impact, ctx, next_state, max_deg,
                                         b_buf, t_buf, z_buf, F_buf, regs, y_lead0, y_lead_q, ε_zero;
-                                        Y_leads_nl=Y_leads_nl)
+                                        Y_leads_nl=Y_leads_try2)
                                     if ok_t2 && norm(R_try) <= r_norm
                                         y_res = y_try2
                                     end
@@ -722,8 +752,9 @@ function pfi_solver(spec::_CompiledSpec{T};
             end
         end
 
-        # (g) Convergence check: ALWAYS against y_start_nodes (start of outer iter; #1060)
-        sup_norm = maximum(abs, y_updated_nodes .- y_start_nodes)
+        # (g) Convergence check: use the undamped operator distance max|T(y_start) - y_start|
+        #     so small `damping` cannot artificially loosen convergence tolerance by 1/damping (A12).
+        sup_norm = sup_undamped
 
         if verbose
             @info "PFI iteration $k: sup-norm = $(sup_norm)"

@@ -173,7 +173,8 @@ function _ms_ergodic(P::AbstractMatrix)
     b = vcat(zeros(S, K), one(S))
     xi = try
         (permutedims(A) * A) \ (permutedims(A) * b)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         fill(one(S) / K, K)
     end
     xi = max.(xi, zero(S))
@@ -343,8 +344,11 @@ Returns an [`MSModel`](@ref) with `model_type = :regression`.
 function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
                      switching_variance::Bool=true, max_iter::Int=1000,
                      tol::Union{Nothing,Real}=nothing, xnames=nothing)
+    _validate_data(y, "y")
+    _validate_data(X, "X")
     k_regimes >= 2 || throw(ArgumentError("k_regimes must be ≥ 2; got $k_regimes."))
-    T = float(eltype(X))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be ≥ 1; got $max_iter."))
+    T = float(promote_type(eltype(y), eltype(X)))
     tol = tol === nothing ? default_abstol(T) : T(tol)
     yv = Vector{T}(y)
     Xm = Matrix{T}(X)
@@ -384,7 +388,8 @@ function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
         log_eta = _ms_reg_log_eta(yv, Xm, B, sig2, K)
         filtered, predicted, ll = _ms_hamilton_filter_log(log_eta, P, _ms_ergodic(P))
         smoothed = _ms_kim_smoother(filtered, predicted, P)
-        if abs(ll - ll_old) < tol * (abs(ll_old) + one(T))
+        if isfinite(ll) && all(isfinite, B) && all(isfinite, sig2) &&
+           abs(ll - ll_old) < tol * (abs(ll_old) + one(T))
             converged = true
             break
         end
@@ -590,8 +595,10 @@ report(m)
 function estimate_ms_ar(y::AbstractVector, p::Int; k_regimes::Int=2,
                         switching_variance::Bool=true, max_iter::Int=1000,
                         tol::Union{Nothing,Real}=nothing, yname::String="y")
+    _validate_data(y, "y")
     p >= 1 || throw(ArgumentError("AR order p must be ≥ 1; got $p."))
     k_regimes >= 2 || throw(ArgumentError("k_regimes must be ≥ 2; got $k_regimes."))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be ≥ 1; got $max_iter."))
     T = float(eltype(y))
     tol_T = tol === nothing ? T(1e-7) : T(tol)
     yv = Vector{T}(y)
@@ -947,6 +954,7 @@ function forecast(m::MSModel{T}, X_new::AbstractMatrix; n_sim::Int=1000,
     m.model_type === :regression || throw(ArgumentError(
         "forecast(m, X_new) is defined for switching REGRESSIONS. An :ms_ar model " *
         "projects itself — call forecast(m, h)."))
+    _validate_data(X_new, "X_new")
     Xf = Matrix{T}(X_new)
     size(Xf, 2) == size(m.coefs, 1) || throw(ArgumentError(
         "X_new must have $(size(m.coefs, 1)) columns (got $(size(Xf, 2)))."))
@@ -1005,4 +1013,56 @@ function _ms_bands(fmean::Vector{T}, paths::Matrix{T}, xi_h::Matrix{T},
     lo = T[Statistics.quantile(view(paths, :, s), alpha) for s in 1:h]
     hi = T[Statistics.quantile(view(paths, :, s), 1 - alpha) for s in 1:h]
     MSForecast{T}(fmean, lo, hi, fse, xi_h, h, T(level), reps)
+end
+
+"""
+    _ms_vcov(m::MSModel{T}) -> Matrix{T}
+
+Full inverse-Hessian MLE covariance matrix for `coef(m)` (`[μ; φ]` for `:ms_ar`,
+`vec(coefs)` for `:regression`), preserving all cross-parameter and cross-regime
+covariances.
+"""
+function _ms_vcov(m::MSModel{T}) where {T<:AbstractFloat}
+    K = m.k_regimes
+    nσ = m.switching_var ? K : 1
+    sig_u = _ms_sig2_to_unconstrained.(m.switching_var ? m.sigma2 : m.sigma2[1:1])
+    logits = _P_to_logits(m.P, K)
+    if m.model_type === :ms_ar
+        p = m.p
+        n_coef = K + p
+        y_full = (size(m.X, 2) >= p + 1 && size(m.X, 1) >= 1) ?
+                 vcat(Vector{T}(m.X[1, (p + 1):-1:2]), m.y) : copy(m.y)
+        states, allowed = _expand_states(K, p)
+        allowed_bm = BitMatrix(allowed)
+        theta_hat = vcat(m.mu, m.ar, sig_u, logits)
+        nll = θ -> _ms_ar_nll(θ, y_full, p, K, nσ, states, allowed_bm)
+    else
+        kx = size(m.coefs, 1)
+        n_coef = kx * K
+        theta_hat = vcat(vec(m.coefs), sig_u, logits)
+        nll = θ -> _ms_reg_nll(θ, m.y, m.X, K, nσ, kx)
+    end
+    H = ForwardDiff.hessian(nll, theta_hat)
+    if !all(isfinite, H)
+        return fill(T(NaN), n_coef, n_coef)
+    end
+    cov_t = Matrix{T}(robust_inv(Hermitian(H); silent=true))
+    V = Matrix{T}(@view cov_t[1:n_coef, 1:n_coef])
+    V_sym = Matrix{T}(Symmetric(T(0.5) .* (V .+ V')))
+    # Guard against indefinite / non-PD Hessian at boundary or unidentified saddle points:
+    # never return negative variances or an indefinite covariance block.
+    if !all(isfinite, V_sym)
+        return fill(T(NaN), n_coef, n_coef)
+    end
+    dV = diag(V_sym)
+    tol_neg = sqrt(eps(T)) * max(one(T), maximum(abs, dV))
+    if any(d -> d < -tol_neg, dV) || minimum(eigvals(Symmetric(V_sym))) < -tol_neg
+        return fill(T(NaN), n_coef, n_coef)
+    end
+    for i in 1:n_coef
+        if V_sym[i, i] < zero(T)
+            V_sym[i, i] = zero(T)
+        end
+    end
+    return V_sym
 end

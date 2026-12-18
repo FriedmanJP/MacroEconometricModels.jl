@@ -573,3 +573,58 @@ end
     g21_t = estimate_garch(y_vol, 2, 1; dist=:student_t)
     @test_throws ArgumentError test_lm(g11, g21_t)
 end
+
+@testset "W4 (A20): Non-zero-mean ARIMA LM equivariance/size + SARIMA & ARFIMA LM" begin
+    # (1) Pillar 2: Shift equivariance — adding +100 to an AR(1) series must leave LM invariant
+    #     (Before A20 fix, packing m_R.c instead of μ = c / (1 - Σφ) gave LM > 1e4, p ≈ 0!)
+    rng = Random.Xoshiro(20020)
+    y0 = dgp_arima(rng; phi=[0.6], T=300).y
+    y_sh = y0 .+ 100.0
+    lm_0 = test_lm(estimate_ar(y0, 1; method=:mle), estimate_ar(y0, 2; method=:mle))
+    lm_sh = test_lm(estimate_ar(y_sh, 1; method=:mle), estimate_ar(y_sh, 2; method=:mle))
+    @test lm_sh.df == 1
+    @test lm_sh.statistic ≈ lm_0.statistic atol=1e-2
+    @test lm_sh.pvalue ≈ lm_0.pvalue atol=1e-2
+
+    # (2) Pillar 4: Compact MC null size on non-zero-mean AR(1) (μ = 100, φ = 0.5, T = 200)
+    rng = Random.Xoshiro(20021)
+    n_rej = 0
+    for _ in 1:40
+        ym = dgp_arima(rng; phi=[0.5], T=200).y .+ 100.0
+        r_m = test_lm(estimate_ar(ym, 1; method=:mle), estimate_ar(ym, 2; method=:mle))
+        r_m.pvalue < 0.05 && (n_rej += 1)
+    end
+    @test n_rej <= 8
+
+    # (3) SARIMA LM: seasonal AR(1)_4 alternative detected; order invariance & cross-class guard
+    rng = Random.Xoshiro(20022)
+    T_s = 280
+    e_s = randn(rng, T_s + 40)
+    ys_full = zeros(T_s + 40)
+    for t in 6:(T_s + 40)
+        ys_full[t] = 0.35 * ys_full[t-1] + 0.55 * ys_full[t-4] - 0.35 * 0.55 * ys_full[t-5] + e_s[t]
+    end
+    y_sar = ys_full[41:end] .+ 25.0
+    sar_r = estimate_sarima(y_sar, 1, 0, 0, 0, 0, 0, 4; method=:mle)
+    sar_u = estimate_sarima(y_sar, 1, 0, 0, 1, 0, 0, 4; method=:mle)
+    lm_sar = test_lm(sar_r, sar_u)
+    lm_sar_rev = test_lm(sar_u, sar_r)
+    @test lm_sar.df == 1
+    @test lm_sar.statistic > 10.0 && lm_sar.pvalue < 0.01
+    @test lm_sar_rev.statistic ≈ lm_sar.statistic atol=1e-10
+    @test_throws ArgumentError test_lm(sar_r, estimate_ar(y_sar, 2; method=:mle))
+    @test_throws ArgumentError test_lm(sar_r, estimate_sarima(y_sar, 1, 0, 0, 1, 0, 0, 12; method=:mle))
+
+    # (4) ARFIMA LM: nested ARFIMA(0,d,0) vs ARFIMA(1,d,0), order invariance & cross-class guard
+    rng = Random.Xoshiro(20023)
+    y_arf = dgp_arima(rng; phi=[0.5], T=220).y .+ 10.0
+    arf_r = estimate_arfima(y_arf, 0, 0; method=:css)
+    arf_u = estimate_arfima(y_arf, 1, 0; method=:css)
+    lm_arf = test_lm(arf_r, arf_u)
+    lm_arf_rev = test_lm(arf_u, arf_r)
+    @test lm_arf.df == 1
+    @test isfinite(lm_arf.statistic) && lm_arf.statistic >= 0.0
+    @test 0.0 <= lm_arf.pvalue <= 1.0
+    @test lm_arf_rev.statistic ≈ lm_arf.statistic atol=1e-10
+    @test_throws ArgumentError test_lm(arf_r, estimate_ar(y_arf, 2; method=:mle))
+end

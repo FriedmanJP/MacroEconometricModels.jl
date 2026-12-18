@@ -1002,6 +1002,23 @@ function _grad_mcmc_run_single_chain(prob::EstimationProblem, ps::PriorSpec,
             end
         end
     end
+    # Ensure a finite starting posterior strictly inside prior support before HMC/NUTS warmup (A17)
+    if !isfinite(logprior(ps, th_c)) || !isfinite(pl_c(th_c; slot=1))
+        found_init = false
+        for attempt in 1:100
+            cand_th = attempt <= 40 ?
+                _clamp_interior_prior!(th_c .+ 0.02 .* randn(c_rng, d), ps) :
+                _clamp_interior_prior!(sample_prior(c_rng, ps), ps)
+            if all(isfinite, cand_th) && isfinite(logprior(ps, cand_th)) && isfinite(pl_c(cand_th; slot=1))
+                th_c = cand_th
+                found_init = true
+                break
+            end
+        end
+        found_init || throw(ConvergenceError(
+            "estimate(prob, $(is_nuts ? "NUTS" : "HMC")()): initial parameter point and 100 perturbed/prior candidates all produced non-finite log-posterior — check theta0, model determinacy, and prior support.";
+            iters=0))
+    end
 
     ll_grad_fn(th::Vector{Float64}) = kalman_loglik_gradient(pl_c, th)
     prior_grad_fn(th::Vector{Float64}) = _prior_logpdf_and_grad(ps, th)
@@ -1107,10 +1124,31 @@ function _estimate_grad_mcmc(prob::EstimationProblem, algo::Union{HMC,NUTS};
         end
     end
 
-    log_ml = _geweke_mhm(all_draws, all_lp)
+    post_draws, post_lp = _post_burnin_slice(all_draws, all_lp, algo.n_chains,
+                                             algo.burnin, algo.keep_burnin)
+    log_ml = _geweke_mhm(post_draws, post_lp)
+    grad_settings = Dict{String,Any}(
+        "method" => String(method_sym),
+        "n_draws" => algo.n_draws,
+        "burnin" => algo.burnin,
+        "n_chains" => algo.n_chains,
+        "step_size" => algo.step_size,
+        "adapt_delta" => algo.adapt_delta,
+        "mass_matrix" => String(algo.mass_matrix),
+        "keep_burnin" => algo.keep_burnin,
+    )
+    if is_nuts
+        grad_settings["max_tree_depth"] = algo.max_tree_depth
+    else
+        grad_settings["n_leapfrog"] = algo.n_leapfrog
+        grad_settings["adapt_step_size"] = algo.adapt_step_size
+    end
+    grad_manifest = capture_manifest(; seed=seed, rng=rng_eff, data=prob.data, spec=prob.model,
+                                     settings=grad_settings)
     return _build_prob_bayes_result(prob, all_draws, all_lp, log_ml, method_sym,
                                     acc_rate, Float64[], Float64[], pl_summary;
-                                    n_chains=algo.n_chains)
+                                    n_chains=algo.n_chains, manifest=grad_manifest,
+                                    post_draws=post_draws, post_log_post=post_lp)
 end
 
 function Distributions.estimate(prob::EstimationProblem, algo::HMC;

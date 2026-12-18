@@ -11,6 +11,8 @@ using Statistics
 using LinearAlgebra
 using StatsAPI
 
+struct _DummyVolModel_W4 <: AbstractVolatilityModel end
+
 # =============================================================================
 # ARCH Estimation Tests
 # =============================================================================
@@ -491,4 +493,17 @@ end
     fc_long = forecast(m_garch, 15; n_sim=500)
     s_fcl = sprint(show, fc_long)
     @test occursin("...", s_fcl) && occursin("5 more", s_fcl)
+end
+
+@testset "Wave 4B G6, G8 & ADR-02: Volatility dof guard, BEKK Tn > n & abstract vcov" begin
+    rng = Xoshiro(20409)
+    # G6: n <= max(p, q) + dof rejected cleanly
+    @test_throws ArgumentError estimate_garch(randn(rng, 5), 1, 1)
+    @test_throws ArgumentError estimate_arch(randn(rng, 4), 2)
+    # G8: MGARCH (BEKK/DCC/CCC) requires Tn > n
+    @test_throws ArgumentError estimate_bekk(randn(rng, 3, 3))
+    @test_throws ArgumentError estimate_dcc(randn(rng, 3, 3))
+    @test_throws ArgumentError estimate_ccc(randn(rng, 3, 3))
+    # ADR-02: abstract fallback throws ArgumentError
+    @test_throws ArgumentError StatsAPI.vcov(_DummyVolModel_W4())
 end

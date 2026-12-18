@@ -189,9 +189,13 @@ function estimate_gdfm_fhlz(
         "irf_horizon" => irf_horizon,
         "standardize" => standardize,
         "threaded" => threaded,
+        "allow_missing" => allow_missing,
+        "has_missing" => has_missing,
+        "em_max_iter" => em_max_iter,
+        "em_tol" => Float64(em_tol),
     )
-    allow_missing && (settings["allow_missing"] = true)
-    return _with_manifest(model, capture_manifest(; seed=seed, settings=settings))
+    raw_hash_data = has_missing ? Matrix{T}(X) : nothing
+    return _with_manifest(model, capture_manifest(; seed=seed, data=raw_hash_data, settings=settings))
 end
 
 @float_fallback estimate_gdfm_fhlz X
@@ -811,6 +815,7 @@ function Base.show(io::IO, m::FHLZModel{T}) where {T}
     p_max_used = T_obs - T_eff
     mean_p = round(mean(m.p_blocks); digits=2)
     max_p = maximum(m.p_blocks)
+    H_irf = size(m.impulse_filters, 1)
     spec = Any[
         "Dynamic factors (q)"  m.q;
         "Variables (N)"        N;
@@ -820,7 +825,7 @@ function Base.show(io::IO, m::FHLZModel{T}) where {T}
         "Block lag (mean/max)" "$mean_p / $max_p (cap $p_max_used)";
         "Kernel"               string(m.kernel);
         "Bandwidth"            m.bandwidth;
-        "IRF horizon"          size(m.impulse_filters, 1);
+        "IRF horizon"          (H_irf > 0 ? "$H_irf (h = 0..$(H_irf - 1))" : "0");
         "Standardized"         m.standardized ? "Yes" : "No"
     ]
     _pretty_table(io, spec;

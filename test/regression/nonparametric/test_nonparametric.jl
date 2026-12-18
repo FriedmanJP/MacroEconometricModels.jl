@@ -307,4 +307,32 @@ _yr() = sin.((1:50) ./ 10) .+ 0.2 .* sin.(11 .* (1:50))
         @test_throws ArgumentError estimate_lowess(yr, xr; delta=-0.1)
         @test_throws ArgumentError estimate_lowess(yr, xr; iter=-1)
     end
+
+    @testset "AUD-W2: binned _bw_sj accuracy & scaling, honest _kreg_cv fallback (I5, I6)" begin
+        # 1. Binned φ4/φ6 (nb=1000) matches exact pairwise φ4/φ6 at n=600 to < 2e-3 relative
+        rng = Xoshiro(110951)
+        x600 = randn(rng, 600)
+        W_lag, d_bin = _NP._sj_bin_lag_weights(x600, 1000)
+        h_test = 0.35
+        @test isapprox(_NP._phi4_binned(W_lag, d_bin, 600, h_test), _NP._phi4(x600, h_test); rtol=2e-3)
+        @test isapprox(_NP._phi6_binned(W_lag, d_bin, 600, h_test), _NP._phi6(x600, h_test); rtol=2e-3)
+
+        # 2. Fast binned _bw_sj scales cleanly to n=5000 and recovers AMISE Gaussian bandwidth
+        rng = Xoshiro(110952)
+        x5000 = randn(rng, 5000)
+        kd5k = estimate_kde(x5000; bw=:sj)
+        h_amise = 1.06 * std(x5000) * 5000^(-0.2)
+        @test kd5k.bw_method === :sj
+        @test isapprox(kd5k.bandwidth, h_amise; rtol=0.15)
+
+        # 3. Honest fallback when all CV candidates yield infinite LOO score (isolated outlier with compact kernel)
+        rng = Xoshiro(110953)
+        x_iso = vcat(collect(range(0.0, 1.0; length=40)), [20.0])
+        y_iso = sin.(x_iso) .+ 0.1 .* randn(rng, length(x_iso))
+        kr_fb = @test_logs (:warn, r"falling back to rule-of-thumb"i) estimate_kernel_reg(
+            y_iso, x_iso; method=:nw, bw=:cv, kernel=:uniform)
+        @test kr_fb.bw_method === :rot
+        @test isapprox(kr_fb.bandwidth, _NP._bw_silverman(sort(x_iso)); rtol=1e-12)
+        @test all(isfinite, kr_fb.fitted)
+    end
 end

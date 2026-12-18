@@ -117,7 +117,12 @@ using Test, MacroEconometricModels, Random, StatsAPI
         result = test_lm_unitroot(y_stat; breaks=0)
         @test StatsAPI.nobs(result) == result.nobs
         @test StatsAPI.pvalue(result) == result.pvalue
-        @test StatsAPI.dof(result) >= 0
+        @test StatsAPI.dof(result) == result.lags + 1
+        for (br, tr, extra) in ((0, :level, 1), (0, :both, 2), (1, :level, 3),
+                                (1, :both, 4), (2, :level, 4), (2, :both, 6))
+            rd = test_lm_unitroot(y_stat; breaks=br, trend=tr, lags=1)
+            @test StatsAPI.dof(rd) == rd.lags + extra
+        end
     end
 
     @testset "Integer input" begin
@@ -180,13 +185,15 @@ using Test, MacroEconometricModels, Random, StatsAPI
 
         @testset "p-value interpolation" begin
             row = M._lm_unitroot_cv_row(1, 200, :level)
-            @test M._break_test_pvalue(row[1] - 1.0, row) == 0.001
-            @test M._break_test_pvalue(row[2], row) ≈ 0.025
-            @test M._break_test_pvalue(row[3], row) ≈ 0.05
-            @test M._break_test_pvalue(row[4], row) ≈ 0.10
-            @test M._break_test_pvalue(row[4] + 1.0, row) == 0.20
-            ps = [M._break_test_pvalue(s, row) for s in range(row[1], row[4] + 0.5; length = 40)]
-            @test issorted(ps)
+            @test 0.0 < M._break_test_pvalue(row[1] - 1.0, row) < 0.01
+            @test M._break_test_pvalue(row[1], row) ≈ 0.01 atol=1e-12
+            @test M._break_test_pvalue(row[2], row) ≈ 0.025 atol=1e-12
+            @test M._break_test_pvalue(row[3], row) ≈ 0.05 atol=1e-12
+            @test M._break_test_pvalue(row[4], row) ≈ 0.10 atol=1e-12
+            @test M._break_test_pvalue(row[4] + 1.0, row) > 0.10
+            @test M._break_test_pvalue(0.0, row) > 0.50
+            ps = [M._break_test_pvalue(s, row) for s in range(row[1] - 1.0, 0.0; length = 40)]
+            @test all(diff(ps) .> 0)
         end
 
         @testset "size and power at 5%" begin

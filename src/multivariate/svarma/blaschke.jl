@@ -456,7 +456,7 @@ Construct an `SVARMAModel{T}` accepting `Phi` and `Theta` as `Array{<:Real,3}`,
 `Vector{<:AbstractMatrix}`, single `AbstractMatrix`, or `nothing`. Automatically
 computes MA companion eigenvalues, `regime`, `gmr_region`, and (when `shocks === nothing`
 and `Theta` has no unit roots with nonsingular `C`) recovers `shocks` via
-[`ssvarma_filter_shocks`](@ref).
+`MacroEconometricModels.ssvarma_filter_shocks`.
 
 # Keyword Arguments
 - `mu::Union{Nothing,AbstractVector}=nothing`: intercept vector of length `n` (defaults to zeros).

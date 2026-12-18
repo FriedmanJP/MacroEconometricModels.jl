@@ -40,13 +40,482 @@ Handles both full observations and `NaN` missing entries, and both stationary
 Lyapunov initialization and unit-root diffuse initialization. Returns
 `(T(-Inf), nothing)` on numerical failure (e.g., singular innovation covariance).
 """
+# Exact reverse-mode adjoint for the Koopman–Durbin (2003) diffuse Kalman filter (A17)
+function _kalman_loglikelihood_adjoint_diffuse(G1_m::Matrix{T},
+                                               R_m::Matrix{T},
+                                               Z_m::Matrix{T},
+                                               d_v::Vector{T},
+                                               H_m::Matrix{T},
+                                               Q_m::Matrix{T},
+                                               RQR::Matrix{T},
+                                               data::AbstractMatrix{T}) where {T<:AbstractFloat}
+    n_obs, T_obs = size(data)
+    n_states = size(G1_m, 1)
+    half_T = T(0.5)
+    log2pi = T(log(2 * T(pi)))
+    tol_inf = T(1e-10)
+
+    dp = _diffuse_partition_full(G1_m, RQR; tol=T(1e-6))
+    x_cur = zeros(T, n_states)
+    P_inf_cur = copy(dp.P_inf)
+    P_star_cur = copy(dp.P_star)
+
+    # Phase 1: exact Koopman–Durbin diffuse forward pass (t = 1..t_end)
+    diff_tapes = Any[]
+    ll = zero(T)
+    t_end = 0
+
+    for t in 1:T_obs
+        maximum(abs, P_inf_cur; init=zero(T)) <= tol_inf && break
+        t_end = t
+
+        x_prev = copy(x_cur)
+        Pi_prev = copy(P_inf_cur)
+        Ps_prev = copy(P_star_cur)
+
+        x_pred = G1_m * x_prev
+        Pi_pred = G1_m * Pi_prev * G1_m'
+        Ps_pred = G1_m * Ps_prev * G1_m' .+ RQR
+        _symmetrize!(Pi_pred)
+        _symmetrize!(Ps_pred)
+
+        y_t = @view data[:, t]
+        obs_idx = findall(i -> !isnan(y_t[i]), 1:n_obs)
+        k = length(obs_idx)
+
+        a = copy(x_pred)
+        Pi = copy(Pi_pred)
+        Ps = copy(Ps_pred)
+
+        steps = Any[]
+        whiten_mode = :none
+        L_H = zeros(T, 0, 0)
+        U_H = zeros(T, 0, 0)
+        eig_H = zeros(T, 0)
+        Z_tilde = zeros(T, 0, 0)
+        y_tilde = zeros(T, 0)
+
+        if k > 0
+            Z_t = Z_m[obs_idx, :]
+            y_diff = T[y_t[i] - d_v[i] for i in obs_idx]
+            H_t = H_m[obs_idx, obs_idx]
+
+            local h_tilde::Vector{T}
+            if _is_diag_matrix(H_t)
+                whiten_mode = :diag
+                Z_tilde = Z_t
+                y_tilde = y_diff
+                h_tilde = T[H_t[i, i] for i in 1:k]
+            else
+                H_sym = Matrix{T}(half_T .* (H_t .+ H_t'))
+                C_h = cholesky(Hermitian(H_sym); check=false)
+                if issuccess(C_h)
+                    whiten_mode = :chol
+                    L_H = Matrix{T}(C_h.L)
+                    Z_tilde = LowerTriangular(L_H) \ Z_t
+                    y_tilde = LowerTriangular(L_H) \ y_diff
+                    h_tilde = ones(T, k)
+                    for i in 1:k
+                        ll -= log(L_H[i, i])
+                    end
+                else
+                    whiten_mode = :eig
+                    E_h = eigen(Symmetric(H_sym))
+                    U_H = Matrix{T}(E_h.vectors)
+                    eig_H = Vector{T}(E_h.values)
+                    Z_tilde = U_H' * Z_t
+                    y_tilde = U_H' * y_diff
+                    h_tilde = T[max(ev, zero(T)) for ev in eig_H]
+                end
+            end
+
+            pi_scale = maximum(abs, Pi; init=zero(T))
+            for i in 1:k
+                z_i = Vector{T}(@view Z_tilde[i, :])
+                h_i = h_tilde[i]
+                a_in = copy(a)
+                Pi_in = copy(Pi)
+                Ps_in = copy(Ps)
+                v_i = y_tilde[i] - dot(z_i, a_in)
+                M_inf = Pi_in * z_i
+                F_inf = dot(z_i, M_inf)
+                M_star = Ps_in * z_i
+                F_star = dot(z_i, M_star) + h_i
+                tol_F = max(T(1e-12) * max(pi_scale, one(T)) * max(dot(z_i, z_i), one(T)), T(1e-14))
+
+                if F_inf > tol_F
+                    K0 = M_inf ./ F_inf
+                    a = a_in .+ K0 .* v_i
+                    Pi = Pi_in .- K0 * M_inf'
+                    _symmetrize!(Pi)
+                    Ps = Ps_in .- K0 * M_star' .- M_star * K0' .+ F_star .* (K0 * K0')
+                    _symmetrize!(Ps)
+                    ll += -half_T * (log2pi + log(F_inf))
+                    push!(steps, (is_diff=true, a_in=a_in, Pi_in=Pi_in, Ps_in=Ps_in,
+                                  z_i=z_i, v_i=v_i, M_inf=M_inf, F_inf=F_inf,
+                                  M_star=M_star, F_star=F_star, K=K0))
+                else
+                    if F_star <= zero(T)
+                        F_star = max(F_star, T(1e-8))
+                    end
+                    K_r = M_star ./ F_star
+                    a = a_in .+ K_r .* v_i
+                    Ps = Ps_in .- K_r * M_star'
+                    _symmetrize!(Ps)
+                    ll += -half_T * (log2pi + log(F_star) + (v_i * v_i) / F_star)
+                    push!(steps, (is_diff=false, a_in=a_in, Pi_in=Pi_in, Ps_in=Ps_in,
+                                  z_i=z_i, v_i=v_i, M_inf=M_inf, F_inf=F_inf,
+                                  M_star=M_star, F_star=F_star, K=K_r))
+                end
+            end
+            rem_inf = maximum(abs, Pi; init=zero(T))
+            if rem_inf <= T(1e-10) * max(pi_scale, one(T)) && rem_inf <= T(1e-8)
+                fill!(Pi, zero(T))
+            end
+        end
+
+        push!(diff_tapes, (x_prev=x_prev, Pi_prev=Pi_prev, Ps_prev=Ps_prev,
+                           obs_idx=obs_idx, whiten_mode=whiten_mode,
+                           L_H=L_H, U_H=U_H, eig_H=eig_H,
+                           Z_tilde=Z_tilde, y_tilde=y_tilde, steps=steps))
+        x_cur = a
+        P_inf_cur = Pi
+        P_star_cur = Ps
+    end
+
+    # Phase 2: standard forward pass for t = (t_end + 1)..T_obs
+    n_rem = T_obs - t_end
+    x_filt_hist = Vector{Vector{T}}(undef, n_rem + 1)
+    P_filt_hist = Vector{Matrix{T}}(undef, n_rem + 1)
+    x_pred_hist = Vector{Vector{T}}(undef, n_rem)
+    P_pred_hist = Vector{Matrix{T}}(undef, n_rem)
+    v_hist = Vector{Vector{T}}(undef, n_rem)
+    F_inv_hist = Vector{Matrix{T}}(undef, n_rem)
+    alpha_hist = Vector{Vector{T}}(undef, n_rem)
+    K_hist = Vector{Matrix{T}}(undef, n_rem)
+    obs_idx_hist = Vector{Union{Nothing,Vector{Int}}}(undef, n_rem)
+
+    P_cur = copy(P_star_cur)
+    x_filt_hist[1] = copy(x_cur)
+    P_filt_hist[1] = copy(P_cur)
+    has_nan = any(isnan, data)
+    I_obs = Matrix{T}(I, n_obs, n_obs)
+
+    @inbounds for j in 1:n_rem
+        t = t_end + j
+        x_pred = G1_m * x_cur
+        P_pred = G1_m * P_cur * G1_m' .+ RQR
+        _symmetrize!(P_pred)
+        x_pred_hist[j] = x_pred
+        P_pred_hist[j] = P_pred
+
+        y_t = @view data[:, t]
+        if has_nan && any(isnan, y_t)
+            obs_idx = findall(i -> !isnan(y_t[i]), 1:n_obs)
+            obs_idx_hist[j] = obs_idx
+            k_obs = length(obs_idx)
+            if k_obs == 0
+                v_hist[j] = zeros(T, 0)
+                F_inv_hist[j] = zeros(T, 0, 0)
+                alpha_hist[j] = zeros(T, 0)
+                K_hist[j] = zeros(T, n_states, 0)
+                x_cur = copy(x_pred)
+                P_cur = copy(P_pred)
+                x_filt_hist[j + 1] = copy(x_cur)
+                P_filt_hist[j + 1] = copy(P_cur)
+                continue
+            end
+            Z_t = Z_m[obs_idx, :]
+            d_t = d_v[obs_idx]
+            H_t = H_m[obs_idx, obs_idx]
+            y_obs = T[y_t[i] for i in obs_idx]
+            v_t = y_obs .- Z_t * x_pred .- d_t
+            F_t = Z_t * P_pred * Z_t' .+ H_t
+            _symmetrize!(F_t)
+            F_chol = cholesky(Hermitian(F_t); check=false)
+            if !issuccess(F_chol)
+                F_t = F_t + T(1e-8) * I
+                F_chol = cholesky(Hermitian(F_t); check=false)
+                issuccess(F_chol) || return T(-Inf), nothing
+            end
+            log_det_F = T(logdet(F_chol))
+            F_inv_t = Matrix{T}(F_chol \ Matrix{T}(I, k_obs, k_obs))
+            _symmetrize!(F_inv_t)
+            alpha_t = F_inv_t * v_t
+            ll += -half_T * (k_obs * log2pi + log_det_F + dot(v_t, alpha_t))
+            K_t = (P_pred * Z_t') * F_inv_t
+            x_cur = x_pred .+ K_t * v_t
+            P_cur = P_pred .- K_t * (Z_t * P_pred)
+            _symmetrize!(P_cur)
+            v_hist[j] = v_t; F_inv_hist[j] = F_inv_t; alpha_hist[j] = alpha_t; K_hist[j] = K_t
+        else
+            obs_idx_hist[j] = nothing
+            v_t = Vector{T}(y_t) .- Z_m * x_pred .- d_v
+            F_t = Z_m * P_pred * Z_m' .+ H_m
+            _symmetrize!(F_t)
+            F_chol = cholesky(Hermitian(F_t); check=false)
+            if !issuccess(F_chol)
+                F_t = F_t + T(1e-8) * I
+                F_chol = cholesky(Hermitian(F_t); check=false)
+                issuccess(F_chol) || return T(-Inf), nothing
+            end
+            log_det_F = T(logdet(F_chol))
+            F_inv_t = Matrix{T}(F_chol \ I_obs)
+            _symmetrize!(F_inv_t)
+            alpha_t = F_inv_t * v_t
+            ll += -half_T * (n_obs * log2pi + log_det_F + dot(v_t, alpha_t))
+            K_t = (P_pred * Z_m') * F_inv_t
+            x_cur = x_pred .+ K_t * v_t
+            P_cur = P_pred .- K_t * (Z_m * P_pred)
+            _symmetrize!(P_cur)
+            v_hist[j] = v_t; F_inv_hist[j] = F_inv_t; alpha_hist[j] = alpha_t; K_hist[j] = K_t
+        end
+        x_filt_hist[j + 1] = copy(x_cur)
+        P_filt_hist[j + 1] = copy(P_cur)
+    end
+
+    isfinite(ll) || return T(-Inf), nothing
+
+    # Backward adjoint pass
+    x_bar = zeros(T, n_states)
+    P_star_bar = zeros(T, n_states, n_states)
+    P_inf_bar = zeros(T, n_states, n_states)
+
+    G1_bar = zeros(T, n_states, n_states)
+    SigmaR_bar = zeros(T, n_states, n_states)
+    Z_bar = zeros(T, n_obs, n_states)
+    d_bar = zeros(T, n_obs)
+    H_bar = zeros(T, n_obs, n_obs)
+    data_bar = zeros(T, n_obs, T_obs)
+
+    # Phase 2 reverse (t = T_obs down to t_end + 1)
+    @inbounds for j in n_rem:-1:1
+        t = t_end + j
+        x_pred = x_pred_hist[j]
+        P_pred = P_pred_hist[j]
+        oidx = obs_idx_hist[j]
+
+        local x_pred_bar::Vector{T}, P_pred_bar::Matrix{T}
+        if oidx !== nothing && isempty(oidx)
+            x_pred_bar = copy(x_bar)
+            P_pred_bar = copy(P_star_bar)
+        else
+            Z_t = oidx === nothing ? Z_m : Z_m[oidx, :]
+            v_t = v_hist[j]
+            F_inv_t = F_inv_hist[j]
+            alpha_t = alpha_hist[j]
+            K_t = K_hist[j]
+
+            K_bar = x_bar * v_t' .- (P_star_bar * P_pred) * Z_t'
+            v_bar = K_t' * x_bar .- alpha_t
+            KF_bar = (K_t' * K_bar) * F_inv_t
+            F_bar = half_T .* (alpha_t * alpha_t' .- F_inv_t .- KF_bar .- KF_bar')
+            _symmetrize!(F_bar)
+            x_pred_bar = x_bar .- Z_t' * v_bar
+            M_P = (K_bar * F_inv_t .- P_star_bar * K_t) * Z_t
+            P_pred_bar = P_star_bar .+ half_T .* (M_P .+ M_P') .+ Z_t' * F_bar * Z_t
+            _symmetrize!(P_pred_bar)
+            Z_t_bar = ((-K_t' * P_star_bar) .+ F_inv_t * K_bar' .+ T(2) .* (F_bar * Z_t)) * P_pred .-
+                      v_bar * x_pred'
+
+            if oidx === nothing
+                Z_bar .+= Z_t_bar
+                d_bar .-= v_bar
+                H_bar .+= F_bar
+                data_bar[:, t] .= v_bar
+            else
+                for (a_i, ia) in enumerate(oidx)
+                    d_bar[ia] -= v_bar[a_i]
+                    data_bar[ia, t] = v_bar[a_i]
+                    for col in 1:n_states
+                        Z_bar[ia, col] += Z_t_bar[a_i, col]
+                    end
+                    for (b_i, ib) in enumerate(oidx)
+                        H_bar[ia, ib] += F_bar[a_i, b_i]
+                    end
+                end
+            end
+        end
+
+        x_prev = x_filt_hist[j]
+        P_prev = P_filt_hist[j]
+        G1_bar .+= x_pred_bar * x_prev' .+ T(2) .* (P_pred_bar * (G1_m * P_prev))
+        SigmaR_bar .+= P_pred_bar
+        x_bar = G1_m' * x_pred_bar
+        P_star_bar = G1_m' * P_pred_bar * G1_m
+        _symmetrize!(P_star_bar)
+    end
+
+    # Phase 1 reverse (t = t_end down to 1)
+    @inbounds for t in t_end:-1:1
+        tp = diff_tapes[t]
+        obs_idx = tp.obs_idx
+        k = length(obs_idx)
+        if k > 0
+            Z_tilde_bar = zeros(T, k, n_states)
+            y_tilde_bar = zeros(T, k)
+            h_tilde_bar = zeros(T, k)
+
+            for i in k:-1:1
+                st = tp.steps[i]
+                z_i = st.z_i
+                a_in = st.a_in
+                Pi_in = st.Pi_in
+                Ps_in = st.Ps_in
+                v_i = st.v_i
+                M_star = st.M_star
+                F_star = st.F_star
+                if st.is_diff
+                    K0 = st.K
+                    M_inf = st.M_inf
+                    F_inf = st.F_inf
+                    v_bar = dot(K0, x_bar)
+                    Ps_K0 = P_star_bar * K0
+                    K0_bar = x_bar .* v_i .- P_inf_bar * M_inf .-
+                             T(2) .* (P_star_bar * M_star) .+ (T(2) * F_star) .* Ps_K0
+                    F_star_bar = dot(K0, Ps_K0)
+                    M_star_bar = -T(2) .* Ps_K0 .+ F_star_bar .* z_i
+                    F_inf_bar = -half_T / F_inf - dot(K0_bar, K0) / F_inf
+                    M_inf_bar = -(P_inf_bar * K0) .+ K0_bar ./ F_inf .+ F_inf_bar .* z_i
+                    y_tilde_bar[i] = v_bar
+                    h_tilde_bar[i] = F_star_bar
+                    z_bar = (-v_bar) .* a_in .+ F_star_bar .* M_star .+ Ps_in * M_star_bar .+
+                            F_inf_bar .* M_inf .+ Pi_in * M_inf_bar
+                    for col in 1:n_states
+                        Z_tilde_bar[i, col] = z_bar[col]
+                    end
+                    x_bar = x_bar .- v_bar .* z_i
+                    P_star_bar = P_star_bar .+ half_T .* (M_star_bar * z_i' .+ z_i * M_star_bar')
+                    _symmetrize!(P_star_bar)
+                    P_inf_bar = P_inf_bar .+ half_T .* (M_inf_bar * z_i' .+ z_i * M_inf_bar')
+                    _symmetrize!(P_inf_bar)
+                else
+                    K_r = st.K
+                    v_bar = dot(K_r, x_bar) - v_i / F_star
+                    K_bar = x_bar .* v_i .- P_star_bar * M_star
+                    F_star_bar = -half_T / F_star + half_T * (v_i / F_star)^2 - dot(K_bar, K_r) / F_star
+                    M_star_bar = -(P_star_bar * K_r) .+ K_bar ./ F_star .+ F_star_bar .* z_i
+                    y_tilde_bar[i] = v_bar
+                    h_tilde_bar[i] = F_star_bar
+                    z_bar = (-v_bar) .* a_in .+ F_star_bar .* M_star .+ Ps_in * M_star_bar
+                    for col in 1:n_states
+                        Z_tilde_bar[i, col] = z_bar[col]
+                    end
+                    x_bar = x_bar .- v_bar .* z_i
+                    P_star_bar = P_star_bar .+ half_T .* (M_star_bar * z_i' .+ z_i * M_star_bar')
+                    _symmetrize!(P_star_bar)
+                end
+            end
+
+            # Pullback through whitening of H_t
+            local Z_t_bar::Matrix{T}, y_diff_bar::Vector{T}, H_t_bar::Matrix{T}
+            if tp.whiten_mode === :diag
+                Z_t_bar = Z_tilde_bar
+                y_diff_bar = y_tilde_bar
+                H_t_bar = Matrix{T}(Diagonal(h_tilde_bar))
+            elseif tp.whiten_mode === :chol
+                L_H = tp.L_H
+                Z_t_bar = LowerTriangular(L_H)' \ Z_tilde_bar
+                y_diff_bar = LowerTriangular(L_H)' \ y_tilde_bar
+                L_bar = -(Z_t_bar * tp.Z_tilde' .+ y_diff_bar * tp.y_tilde')
+                for i in 1:k
+                    L_bar[i, i] -= one(T) / L_H[i, i]
+                end
+                # Exact lower-Cholesky pullback: H_bar = sym(L^{-T} Φ(L' L_bar) L^{-1})
+                Phi = tril(L_H' * L_bar)
+                for i in 1:k
+                    Phi[i, i] *= half_T
+                end
+                G_raw = (LowerTriangular(L_H)' \ Phi) / LowerTriangular(L_H)
+                H_t_bar = half_T .* (G_raw .+ G_raw')
+            else # :eig (singular PSD non-diagonal H_t)
+                U_H = tp.U_H
+                ev = tp.eig_H
+                Z_t_bar = U_H * Z_tilde_bar
+                y_diff_bar = U_H * y_tilde_bar
+                U_bar = (Z_m[obs_idx, :] * Z_tilde_bar') .+
+                        (T[data[ia, t] - d_v[ia] for ia in obs_idx] * y_tilde_bar')
+                UtUbar = U_H' * U_bar
+                F_eig = zeros(T, k, k)
+                for b_i in 1:k, a_i in 1:k
+                    if a_i != b_i
+                        denom = ev[b_i] - ev[a_i]
+                        if abs(denom) > T(1e-12)
+                            F_eig[a_i, b_i] = UtUbar[a_i, b_i] / denom
+                        end
+                    end
+                end
+                lam_bar = T[ev[i] > zero(T) ? h_tilde_bar[i] : zero(T) for i in 1:k]
+                H_t_bar = U_H * (Diagonal(lam_bar) .+ F_eig) * U_H'
+                _symmetrize!(H_t_bar)
+            end
+
+            for (a_i, ia) in enumerate(obs_idx)
+                d_bar[ia] -= y_diff_bar[a_i]
+                data_bar[ia, t] = y_diff_bar[a_i]
+                for col in 1:n_states
+                    Z_bar[ia, col] += Z_t_bar[a_i, col]
+                end
+                for (b_i, ib) in enumerate(obs_idx)
+                    H_bar[ia, ib] += H_t_bar[a_i, b_i]
+                end
+            end
+        end
+
+        # Reverse prediction step at diffuse period t
+        G1_bar .+= x_bar * tp.x_prev' .+
+                   T(2) .* (P_star_bar * (G1_m * tp.Ps_prev)) .+
+                   T(2) .* (P_inf_bar * (G1_m * tp.Pi_prev))
+        SigmaR_bar .+= P_star_bar
+        x_bar = G1_m' * x_bar
+        P_star_bar = G1_m' * P_star_bar * G1_m
+        _symmetrize!(P_star_bar)
+        P_inf_bar = G1_m' * P_inf_bar * G1_m
+        _symmetrize!(P_inf_bar)
+    end
+
+    # Reverse Schur-partitioned diffuse initialization at t = 0
+    if dp.d > 0 && dp.d < n_states
+        U1, U2 = dp.U1, dp.U2
+        S11, S12, S22, P22 = dp.S11, dp.S12, dp.S22, dp.P22
+        m = n_states - dp.d
+        P22_bar = U2' * P_star_bar * U2
+        _symmetrize!(P22_bar)
+        Lambda22 = _dlyap(Matrix{T}(S22'), P22_bar)
+        _symmetrize!(Lambda22)
+        SigmaR_bar .+= U2 * Lambda22 * U2'
+        G1_bar .+= T(2) .* (U2 * (Lambda22 * (S22 * P22)) * U2')
+
+        # Exact invariant-subspace Sylvester pullback: S22' Y - Y S11' = -R_X
+        R_X = T(2) .* (U2' * P_inf_bar * U1 .- P22 * (U2' * P_star_bar * U1) .-
+                       Lambda22 * (U2' * RQR * U1) .- Lambda22 * (S22 * (P22 * S12')))
+        if !all(iszero, R_X)
+            K_syl = kron(Matrix{T}(I, dp.d, dp.d), Matrix{T}(S22')) -
+                    kron(S11, Matrix{T}(I, m, m))
+            K_lu = lu(K_syl; check=false)
+            if issuccess(K_lu)
+                Y_syl = reshape(K_lu \ (-vec(R_X)), m, dp.d)
+                G1_bar .+= U2 * Y_syl * U1'
+            end
+        end
+    end
+
+    _symmetrize!(SigmaR_bar)
+    impact_bar = T(2) .* (SigmaR_bar * (R_m * Q_m))
+    Q_bar = R_m' * SigmaR_bar * R_m
+    _symmetrize!(Q_bar)
+    _symmetrize!(H_bar)
+    return ll, (G1=G1_bar, impact=impact_bar, Z=Z_bar, d=d_bar, H=H_bar, Q=Q_bar, data=data_bar)
+end
+
 function _kalman_loglikelihood_adjoint(G1::AbstractMatrix{T},
                                        impact::AbstractMatrix{T},
                                        Z::AbstractMatrix{T},
                                        d::AbstractVector{T},
                                        H::AbstractMatrix{T},
                                        Q::AbstractMatrix{T},
-                                       data::AbstractMatrix{T}) where {T<:AbstractFloat}
+                                       data::AbstractMatrix{T};
+                                       kappa::Real=1e6) where {T<:AbstractFloat}
     n_obs, T_obs = size(data)
     n_states = size(G1, 1)
     n_shocks = size(impact, 2)
@@ -69,13 +538,10 @@ function _kalman_loglikelihood_adjoint(G1::AbstractMatrix{T},
     RQR = T(0.5) .* (RQR .+ RQR')
 
     is_diffuse = n_states > 0 && maximum(abs, eigvals(G1_m)) >= one(T) - T(1e-6)
-    P0 = if n_states == 0
-        zeros(T, 0, 0)
-    elseif is_diffuse
-        _diffuse_initial_covariance(G1_m, RQR)
-    else
-        _dlyap(G1_m, RQR)
+    if is_diffuse
+        return _kalman_loglikelihood_adjoint_diffuse(G1_m, R_m, Z_m, d_v, H_m, Q_m, RQR, data)
     end
+    P0 = n_states == 0 ? zeros(T, 0, 0) : _dlyap(G1_m, RQR)
     P0 = T(0.5) .* (P0 .+ P0')
 
     # Forward pass storage
@@ -281,8 +747,9 @@ function _kalman_loglikelihood_adjoint(G1::AbstractMatrix{T},
 end
 
 function _kalman_loglikelihood_adjoint(ss::DSGEStateSpace{T},
-                                       data::AbstractMatrix{T}) where {T<:AbstractFloat}
-    return _kalman_loglikelihood_adjoint(ss.G1, ss.impact, ss.Z, ss.d, ss.H, ss.Q, data)
+                                       data::AbstractMatrix{T};
+                                       kappa::Real=1e6) where {T<:AbstractFloat}
+    return _kalman_loglikelihood_adjoint(ss.G1, ss.impact, ss.Z, ss.d, ss.H, ss.Q, data; kappa=kappa)
 end
 
 # =============================================================================

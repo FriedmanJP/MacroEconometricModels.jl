@@ -35,7 +35,9 @@ where the state vector αₜ = [aₜ, aₜ₋₁, ..., aₜ₋ᵣ₊₁]' has di
 # Returns
 Tuple (Z, T, R, Q, H, state_dim) of state-space matrices and state dimension.
 """
-function _arma_state_space(c::T, phi::Vector{T}, theta::Vector{T}, sigma2::T, p::Int, q::Int) where {T<:AbstractFloat}
+function _arma_state_space(c::Real, phi::AbstractVector{<:Real}, theta::AbstractVector{<:Real},
+                           sigma2::Real, p::Int, q::Int)
+    T = float(promote_type(typeof(c), eltype(phi), eltype(theta), typeof(sigma2)))
     r = max(p, q + 1)
 
     # Observation matrix: Z = [1, θ₁, ..., θ_{r-1}]
@@ -51,7 +53,9 @@ function _arma_state_space(c::T, phi::Vector{T}, theta::Vector{T}, sigma2::T, p:
         T_mat[1, i] = phi[i]
     end
     if r > 1
-        T_mat[2:r, 1:r-1] = I(r - 1)
+        for i in 2:r
+            T_mat[i, i - 1] = one(T)
+        end
     end
 
     # Selection matrix: R = [1, 0, ..., 0]'
@@ -59,7 +63,7 @@ function _arma_state_space(c::T, phi::Vector{T}, theta::Vector{T}, sigma2::T, p:
     R[1, 1] = one(T)
 
     # State innovation variance
-    Q = fill(sigma2, 1, 1)
+    Q = fill(T(sigma2), 1, 1)
 
     # Observation noise (zero for pure ARMA)
     H = zeros(T, 1, 1)
@@ -77,22 +81,23 @@ end
 Check if all eigenvalues of the companion matrix have modulus < 1.
 Used for both stationarity (AR) and invertibility (MA) checks.
 """
-function _roots_inside_unit_circle(coeffs::Vector{T}) where {T<:AbstractFloat}
+function _roots_inside_unit_circle(coeffs::AbstractVector{T}) where {T<:Real}
     isempty(coeffs) && return true
-    all(isfinite, coeffs) || return false
-    n = length(coeffs)
-    n == 1 && return abs(coeffs[1]) < one(T)
-    F = zeros(T, n, n)
-    F[1, :] = coeffs
+    vals = Float64[Float64(ForwardDiff.value(x)) for x in coeffs]
+    all(isfinite, vals) || return false
+    n = length(vals)
+    n == 1 && return abs(vals[1]) < 1.0
+    F = zeros(Float64, n, n)
+    F[1, :] = vals
     F[2:n, 1:n-1] = I(n - 1)
-    maximum(abs.(eigvals(F))) < one(T)
+    maximum(abs.(eigvals(F))) < 1.0
 end
 
 """Check if AR polynomial is stationary (all roots outside unit circle)."""
-_is_stationary(phi::Vector{<:AbstractFloat}) = _roots_inside_unit_circle(phi)
+_is_stationary(phi::AbstractVector{<:Real}) = _roots_inside_unit_circle(phi)
 
 """Check if MA polynomial `1 + Σ θ_j L^j` is invertible (all roots outside unit circle)."""
-_is_invertible(theta::Vector{<:AbstractFloat}) = _roots_inside_unit_circle(-theta)
+_is_invertible(theta::AbstractVector{<:Real}) = _roots_inside_unit_circle(-theta)
 
 """Maximum eigenvalue modulus of the companion matrix for polynomial coefficients."""
 function _max_companion_modulus(coeffs::AbstractVector{T}) where {T<:AbstractFloat}
@@ -197,12 +202,35 @@ end
 Build the (row-matrix data, state-space, pre-formed state-noise cov, unconditional init)
 shared by the ARMA log-likelihood/residual entry points that route through the kernel.
 """
-function _arma_kernel_setup(y::Vector{T}, c::T, phi::Vector{T}, theta::Vector{T},
-                            sigma2::T, p::Int, q::Int, n::Int) where {T<:AbstractFloat}
-    Z, T_mat, R, Q, H, r = _arma_state_space(c, phi, theta, sigma2, p, q)
-    RQR = R * Q * R'
-    a0, P0 = _initialize_state(T_mat, R, Q, r, T)
+function _arma_kernel_setup(y::AbstractVector{T}, c::Real, phi::AbstractVector{<:Real},
+                            theta::AbstractVector{<:Real}, sigma2::Real,
+                            p::Int, q::Int, n::Int) where {T<:AbstractFloat}
+    R = float(promote_type(T, typeof(c), eltype(phi), eltype(theta), typeof(sigma2)))
+    Z, T_mat, R_mat, Q, H, r = _arma_state_space(R(c), Vector{R}(phi), Vector{R}(theta), R(sigma2), p, q)
+    RQR = R_mat * Q * R_mat'
+    a0, P0 = _initialize_state(T_mat, R_mat, Q, r, R)
     return reshape(y, 1, n), Z, T_mat, RQR, H, a0, P0, r
+end
+
+"""
+    _arma_dlyap(T_mat, RQR; tol=1e-12, warn_label="") -> Matrix
+
+Discrete Lyapunov solver for ARMA stationary state initialization, supporting both
+`AbstractFloat` (via `_dlyap`) and `ForwardDiff.Dual` (via exact implicit differentiation
+`_dlyap_generic`, with a Kronecker fallback for nested Duals).
+"""
+@inline function _arma_dlyap(T_mat::Matrix{T}, RQR::Matrix{T};
+                             tol::Real=1e-12, warn_label::AbstractString="") where {T<:AbstractFloat}
+    return Matrix{T}(_dlyap(T_mat, RQR; tol=T(tol), warn_label=warn_label))
+end
+
+function _arma_dlyap(T_mat::Matrix{D}, RQR::Matrix{D};
+                     tol::Real=1e-12, warn_label::AbstractString="") where {D<:ForwardDiff.Dual}
+    if ForwardDiff.valtype(D) <: AbstractFloat
+        return _dlyap_generic(T_mat, RQR)
+    end
+    r = size(T_mat, 1)
+    return reshape((Matrix{D}(I, r * r, r * r) - kron(T_mat, T_mat)) \ vec(RQR), r, r)
 end
 
 """
@@ -210,67 +238,84 @@ end
 
 Log-likelihood-only ARMA(p,q) exact Kalman filter for the MLE hot loop.
 Uses the Morf–Sidhu–Kailath / Pearlman (1980) Chandrasekhar recursion in O(n·r)
-with pre-allocated length-r vectors and `_dlyap` stationary initialization
-(closed-form `σ²·I` for pure MA), falling back to `_kalman_filter!` when
-non-stationary or containing `NaN`s.
+with pre-allocated length-r vectors and `_arma_dlyap` stationary initialization
+(closed-form `σ²·I` for pure MA), supporting both `AbstractFloat` and `ForwardDiff.Dual`
+parameters, and falling back to `_kalman_filter!` when non-stationary or containing `NaN`s.
 """
-function _arma_loglik(y::Vector{T}, c::T, phi::Vector{T}, theta::Vector{T}, sigma2::T) where {T<:AbstractFloat}
+function _arma_loglik(y::AbstractVector{T}, c::Real, phi::AbstractVector{<:Real},
+                      theta::AbstractVector{<:Real}, sigma2::Real) where {T<:AbstractFloat}
+    R = float(promote_type(T, typeof(c), eltype(phi), eltype(theta), typeof(sigma2)))
+    V = _kalman_valtype(R)
     n = length(y)
     p, q = length(phi), length(theta)
+    c_R = R(c)
+    sigma2_R = R(sigma2)
     if p == 0 && q == 0
-        ss = zero(T)
+        ss = zero(R)
         @inbounds for i in 1:n
-            ss += abs2(y[i] - c)
+            ss += abs2(y[i] - c_R)
         end
-        return -T(n / 2) * log(T(2π)) - T(n / 2) * log(sigma2) - ss / (2 * sigma2)
+        return -V(n / 2) * log(V(2π)) - V(n / 2) * log(sigma2_R) - ss / (2 * sigma2_R)
     end
-    if !(sigma2 > zero(T)) || any(isnan, y) || !_is_stationary(phi)
-        ym, Z, T_mat, RQR, H, a0, P0, _ = _arma_kernel_setup(y, c, phi, theta, sigma2, p, q, n)
-        return _kalman_filter!(nothing, ym, Z, T_mat, RQR, H; d=T[c], a0=a0, P0=P0, scalar=true)
+    sigma2_val = _kalman_val(sigma2_R)
+    if !(sigma2_val > zero(V)) || !isfinite(sigma2_val) || any(isnan, y) || !_is_stationary(phi)
+        ym, Z, T_mat, RQR, H, a0, P0, _ = _arma_kernel_setup(y, c_R, phi, theta, sigma2_R, p, q, n)
+        return _kalman_filter!(nothing, ym, Z, T_mat, RQR, H; d=R[c_R], a0=a0, P0=P0, scalar=true)
     end
 
     r = max(p, q + 1)
     # Initial stationary covariance P1 = T P1 T' + R Q R'
     # For pure MA (p == 0), T is nilpotent shift so P1 = sigma2 * I_r in closed form.
     P1_ok = true
-    m = Vector{T}(undef, r)
-    f = zero(T)
+    m = Vector{R}(undef, r)
+    f = zero(R)
     if p == 0
         # P1 = sigma2 * I_r, so P1 * Z' = sigma2 * [1, θ_1, ..., θ_{r-1}]'
         # f_1 = Z * P1 * Z' = sigma2 * (1 + ∑ θ_j^2)
         # m_1 = T * P1 * Z' = sigma2 * [0, 1, θ_1, ..., θ_{r-2}]'
-        z2 = one(T)
+        z2 = one(R)
         @inbounds for j in 1:q
-            z2 += theta[j] * theta[j]
+            tj = R(theta[j])
+            z2 += tj * tj
         end
-        f = sigma2 * z2
-        @inbounds m[1] = zero(T)
+        f = sigma2_R * z2
+        @inbounds m[1] = zero(R)
         if r >= 2
-            @inbounds m[2] = sigma2
+            @inbounds m[2] = sigma2_R
             @inbounds for j in 3:r
-                m[j] = (j - 2 <= q) ? sigma2 * theta[j - 2] : zero(T)
+                m[j] = (j - 2 <= q) ? sigma2_R * R(theta[j - 2]) : zero(R)
             end
         end
     else
-        T_mat = zeros(T, r, r)
+        T_mat = zeros(R, r, r)
         @inbounds for i in 1:p
             T_mat[1, i] = phi[i]
         end
         if r > 1
             @inbounds for i in 2:r
-                T_mat[i, i - 1] = one(T)
+                T_mat[i, i - 1] = one(R)
             end
         end
-        RQR = zeros(T, r, r)
-        @inbounds RQR[1, 1] = sigma2
-        P1 = Matrix{T}(_dlyap(T_mat, RQR; tol=T(1e-12), warn_label="_arma_loglik"))
-        # Verify Lyapunov fixed point (required for rank-1 Chandrasekhar P_2 - P_1)
-        resid_lyap = norm(T_mat * P1 * T_mat' + RQR - P1)
-        if !isfinite(resid_lyap) || resid_lyap > T(1e-9) * max(norm(P1), one(T))
+        RQR = zeros(R, r, r)
+        @inbounds RQR[1, 1] = sigma2_R
+        P1 = _arma_dlyap(T_mat, RQR; tol=V(1e-12), warn_label="_arma_loglik")
+        # Verify Lyapunov fixed point on primal values (required for rank-1 Chandrasekhar P_2 - P_1)
+        if R <: AbstractFloat
+            resid_lyap = norm(T_mat * P1 * T_mat' + RQR - P1)
+            p1_ok_val = isfinite(resid_lyap) && resid_lyap <= R(1e-9) * max(norm(P1), one(R))
+        else
+            T0 = V[_kalman_val(x) for x in T_mat]
+            P0_val = V[_kalman_val(x) for x in P1]
+            Q0 = V[_kalman_val(x) for x in RQR]
+            resid_lyap = norm(T0 * P0_val * T0' + Q0 - P0_val)
+            p1_finite = all(x -> isfinite(ForwardDiff.value(x)) && all(isfinite, ForwardDiff.partials(x)), P1)
+            p1_ok_val = p1_finite && isfinite(resid_lyap) && resid_lyap <= V(1e-9) * max(norm(P0_val), one(V))
+        end
+        if !p1_ok_val
             P1_ok = false
         else
             # Pz = P1 * Z' where Z = [1, θ_1, ..., θ_q, 0, ...]
-            Pz = Vector{T}(undef, r)
+            Pz = Vector{R}(undef, r)
             @inbounds for i in 1:r
                 s = P1[i, 1]
                 for j in 1:q
@@ -284,7 +329,7 @@ function _arma_loglik(y::Vector{T}, c::T, phi::Vector{T}, theta::Vector{T}, sigm
                 f += theta[j] * Pz[j + 1]
             end
             # m_1 = T * Pz (companion matvec)
-            m1 = zero(T)
+            m1 = zero(R)
             @inbounds for i in 1:p
                 m1 += phi[i] * Pz[i]
             end
@@ -295,17 +340,20 @@ function _arma_loglik(y::Vector{T}, c::T, phi::Vector{T}, theta::Vector{T}, sigm
         end
     end
 
-    if !P1_ok || !(f > zero(T))
-        ym, Z, T_mat, RQR, H, a0, P0, _ = _arma_kernel_setup(y, c, phi, theta, sigma2, p, q, n)
-        return _kalman_filter!(nothing, ym, Z, T_mat, RQR, H; d=T[c], a0=a0, P0=P0, scalar=true)
+    if !P1_ok || !(_kalman_val(f) > zero(V))
+        ym, Z, T_mat, RQR, H, a0, P0, _ = _arma_kernel_setup(y, c_R, phi, theta, sigma2_R, p, q, n)
+        return _kalman_filter!(nothing, ym, Z, T_mat, RQR, H; d=R[c_R], a0=a0, P0=P0, scalar=true)
     end
 
-    # Pre-allocated length-r Chandrasekhar vectors: O(n·r), zero inner allocations
-    a = zeros(T, r)
+    # Pre-allocated length-r Chandrasekhar vectors: O(n·r), zero inner allocations.
+    # Disable steady-state freezing under ForwardDiff.Dual so partials keep propagating
+    # even when primal `w` hits zero (e.g., at `phi = 0` or `theta = 0`).
+    a = zeros(R, r)
     w = copy(m)
-    log2pi = T(log(2π))
-    ll = zero(T)
-    eps_T = eps(T)
+    log2pi = V(log(2π))
+    ll = zero(R)
+    eps_V = _kalman_eps(R)
+    allow_freeze = R <: AbstractFloat
     chand_done = false
 
     @inbounds for t in 1:n
@@ -314,13 +362,13 @@ function _arma_loglik(y::Vector{T}, c::T, phi::Vector{T}, theta::Vector{T}, sigm
         for j in 1:q
             za += theta[j] * a[j + 1]
         end
-        v = y[t] - c - za
-        inv_f = one(T) / f
-        ll += -T(0.5) * (log2pi + log(f) + (v * v) * inv_f)
+        v = y[t] - c_R - za
+        inv_f = one(R) / f
+        ll += -V(0.5) * (log2pi + log(f) + (v * v) * inv_f)
 
         # State prediction: a_{t+1} = T * a_t + (v / f) * m_t
         vf = v * inv_f
-        a1_new = zero(T)
+        a1_new = zero(R)
         for i in 1:p
             a1_new += phi[i] * a[i]
         end
@@ -337,35 +385,48 @@ function _arma_loglik(y::Vector{T}, c::T, phi::Vector{T}, theta::Vector{T}, sigm
             end
             ratio = zw * inv_f
             f_next = f - ratio * zw
-            if !(f_next > eps_T)
+            if !(_kalman_val(f_next) > eps_V)
                 # Degenerate cancellation guard: fall back cleanly to exact Joseph Kalman
-                ym, Z, T_mat, RQR, H, a0, P0, _ = _arma_kernel_setup(y, c, phi, theta, sigma2, p, q, n)
-                return _kalman_filter!(nothing, ym, Z, T_mat, RQR, H; d=T[c], a0=a0, P0=P0, scalar=true)
+                ym, Z, T_mat, RQR, H, a0, P0, _ = _arma_kernel_setup(y, c_R, phi, theta, sigma2_R, p, q, n)
+                return _kalman_filter!(nothing, ym, Z, T_mat, RQR, H; d=R[c_R], a0=a0, P0=P0, scalar=true)
             end
             # Tw = T * w (companion shift); update m and w in reverse order without scratch vector
-            tw1 = zero(T)
+            tw1 = zero(R)
             for i in 1:p
                 tw1 += phi[i] * w[i]
             end
-            max_w = zero(T)
-            for j in r:-1:2
-                twj = w[j - 1]
-                mj_old = m[j]
-                m[j] = mj_old - ratio * twj
-                wj_new = twj - ratio * mj_old
-                w[j] = wj_new
-                aw = abs(wj_new)
-                aw > max_w && (max_w = aw)
-            end
-            m1_old = m[1]
-            m[1] = m1_old - ratio * tw1
-            w1_new = tw1 - ratio * m1_old
-            w[1] = w1_new
-            aw1 = abs(w1_new)
-            aw1 > max_w && (max_w = aw1)
-            f = f_next
-            if max_w <= eps_T * sqrt(f)
-                chand_done = true
+            if allow_freeze
+                max_w = zero(V)
+                for j in r:-1:2
+                    twj = w[j - 1]
+                    mj_old = m[j]
+                    m[j] = mj_old - ratio * twj
+                    wj_new = twj - ratio * mj_old
+                    w[j] = wj_new
+                    aw = abs(wj_new)
+                    aw > max_w && (max_w = aw)
+                end
+                m1_old = m[1]
+                m[1] = m1_old - ratio * tw1
+                w1_new = tw1 - ratio * m1_old
+                w[1] = w1_new
+                aw1 = abs(w1_new)
+                aw1 > max_w && (max_w = aw1)
+                f = f_next
+                if max_w <= eps_V * sqrt(f)
+                    chand_done = true
+                end
+            else
+                for j in r:-1:2
+                    twj = w[j - 1]
+                    mj_old = m[j]
+                    m[j] = mj_old - ratio * twj
+                    w[j] = twj - ratio * mj_old
+                end
+                m1_old = m[1]
+                m[1] = m1_old - ratio * tw1
+                w[1] = tw1 - ratio * m1_old
+                f = f_next
             end
         end
     end
@@ -378,28 +439,32 @@ end
 Initialize Kalman filter state using unconditional distribution.
 Falls back to diffuse initialization if system is non-stationary.
 """
-function _initialize_state(T_mat::Matrix{T}, R::Matrix{T}, Q::Matrix{T}, r::Int, ::Type{T}) where {T<:AbstractFloat}
+function _initialize_state(T_mat::Matrix{T}, R::Matrix{T}, Q::Matrix{T}, r::Int, ::Type{T}) where {T<:Real}
     # Initial state mean
     a = zeros(T, r)
 
     # Pure MA(q): top row of T_mat is identically zero, so T_mat is nilpotent shift
     # and the stationary Lyapunov solution is Q[1,1] * I_r in closed form.
-    if all(iszero, @view(T_mat[1, :]))
+    # Restrict the numerical-zero shortcut to AbstractFloat so Dual partials w.r.t.
+    # phi at phi = 0 still differentiate P = T P T' + R Q R' via _arma_dlyap.
+    if T <: AbstractFloat && all(iszero, @view(T_mat[1, :]))
         P = Matrix{T}(Q[1, 1] * I, r, r)
         return a, P
     end
 
-    # Check if stationary
-    max_eig = maximum(abs.(eigvals(T_mat)))
-    if max_eig >= one(T)
+    # Check if stationary (use primal values so Dual matrices work cleanly)
+    V = _kalman_valtype(T)
+    T_val = T <: AbstractFloat ? T_mat : V[_kalman_val(x) for x in T_mat]
+    max_eig = maximum(abs.(eigvals(T_val)))
+    if !isfinite(max_eig) || max_eig >= one(V)
         # Diffuse initialization for non-stationary
-        P = Matrix{T}(1e6 * I(r))
+        P = Matrix{T}(T(1e6) * I(r))
         return a, P
     end
 
-    # Solve discrete Lyapunov equation: P = T P T' + R Q R' via _dlyap
+    # Solve discrete Lyapunov equation: P = T P T' + R Q R'
     RQR = R * Q * R'
-    P = Matrix{T}(_dlyap(T_mat, RQR; tol=T(1e-12), warn_label="_initialize_state"))
+    P = _arma_dlyap(T_mat, RQR; tol=V(1e-12), warn_label="_initialize_state")
     P = T(0.5) * (P + P')
 
     a, P
@@ -429,7 +494,7 @@ When `has_log_sigma2=true`, the last element is treated as log(σ²) and
 the returned fourth element is `exp(log_sigma2)`. Otherwise the fourth
 element is `nothing`.
 """
-function _unpack_arma_params(params::Vector{T}, p::Int, q::Int;
+function _unpack_arma_params(params::AbstractVector{T}, p::Int, q::Int;
                               include_intercept::Bool=true,
                               has_log_sigma2::Bool=false) where {T}
     idx = 1
@@ -440,10 +505,10 @@ function _unpack_arma_params(params::Vector{T}, p::Int, q::Int;
         c = zero(T)
     end
 
-    phi = p > 0 ? params[idx:idx+p-1] : T[]
+    phi = p > 0 ? Vector{T}(params[idx:idx+p-1]) : T[]
     idx += p
 
-    theta = q > 0 ? params[idx:idx+q-1] : T[]
+    theta = q > 0 ? Vector{T}(params[idx:idx+q-1]) : T[]
     idx += q
 
     sigma2 = has_log_sigma2 ? exp(params[idx]) : nothing
@@ -461,24 +526,27 @@ Uses log(σ²) for unconstrained optimization of variance.
 
 Returns large penalty for non-stationary/non-invertible parameters.
 """
-function _arma_negloglik(params::Vector{T}, y::Vector{T}, p::Int, q::Int; include_intercept::Bool=true) where {T<:AbstractFloat}
+function _arma_negloglik(params::AbstractVector{P}, y::AbstractVector{T}, p::Int, q::Int;
+                         include_intercept::Bool=true) where {P<:Real, T<:AbstractFloat}
+    R = float(promote_type(P, T))
     c, phi, theta, sigma2 = _unpack_arma_params(params, p, q;
                                                   include_intercept=include_intercept,
                                                   has_log_sigma2=true)
 
-    # Penalty for non-stationarity or non-invertibility
-    penalty = T(1e10)
+    # Penalty for non-stationarity, non-invertibility, or degenerate variance
+    penalty = R(1e10)
     !_is_stationary(phi) && return penalty
     !_is_invertible(theta) && return penalty
+    sigma2_val = _kalman_val(sigma2)
+    (!isfinite(sigma2_val) || !(sigma2_val > zero(typeof(sigma2_val)))) && return penalty
 
     # Compute log-likelihood via the consolidated Kalman kernel (loglik-only fast path)
     loglik = _arma_loglik(y, c, phi, theta, sigma2)
 
     # Handle numerical issues
-    isnan(loglik) && return penalty
-    isinf(loglik) && return penalty
+    (isnan(loglik) || isinf(loglik)) && return penalty
 
-    -loglik
+    return R(-loglik)
 end
 
 # =============================================================================
@@ -488,29 +556,34 @@ end
 """
     _compute_arma_residuals(y, c, phi, theta) -> residuals
 
-Compute residuals using recursive filtering.
-εₜ = yₜ - c - Σφᵢyₜ₋ᵢ - Σθⱼεₜ₋ⱼ
+Compute conditional ARMA residuals conditioned on pre-sample observations `y₁, …, yₚ`
+with pre-sample innovations set to zero (`ε₁ = … = εₚ = 0`):
+εₜ = yₜ - c - Σᵢ₌₁ᵖ φᵢ yₜ₋ᵢ - Σⱼ₌₁^q θⱼ εₜ₋ⱼ  for t = p+1, …, n.
 
-Initializes past residuals to zero.
+Conditioning on `y₁..yₚ` guarantees exact location equivariance under level shifts
+`y ↦ y + Δ, c ↦ c + Δ(1 - Σφᵢ)`.
 """
-function _compute_arma_residuals(y::Vector{T}, c::T, phi::Vector{T}, theta::Vector{T}) where {T<:AbstractFloat}
+function _compute_arma_residuals(y::AbstractVector{T}, c::P,
+                                 phi::AbstractVector{P},
+                                 theta::AbstractVector{P}) where {T<:AbstractFloat, P<:Real}
+    R = promote_type(T, P)
     n = length(y)
     p, q = length(phi), length(theta)
-    m = max(p, q)
 
-    residuals = zeros(T, n)
+    residuals = zeros(R, n)
+    p >= n && return residuals
 
-    @inbounds for t in 1:n
-        # AR component
-        ar_part = zero(T)
-        for i in 1:min(p, t-1)
-            ar_part += phi[i] * y[t-i]
+    @inbounds for t in (p + 1):n
+        # AR component (all p lags are observed since t >= p + 1)
+        ar_part = zero(R)
+        for i in 1:p
+            ar_part += phi[i] * y[t - i]
         end
 
-        # MA component
-        ma_part = zero(T)
-        for j in 1:min(q, t-1)
-            ma_part += theta[j] * residuals[t-j]
+        # MA component (pre-sample innovations ε₁..εₚ are zero)
+        ma_part = zero(R)
+        for j in 1:min(q, t - p - 1)
+            ma_part += theta[j] * residuals[t - j]
         end
 
         residuals[t] = y[t] - c - ar_part - ma_part

@@ -33,7 +33,7 @@ using MacroEconometricModels
         end
 
         # Verify TapeKernel compilation and evaluation of :expm1_div
-        se = sym_call(:expm1_div, sym_var(:x, 0), sym_param(:p))
+        se = MacroEconometricModels.sym_call(:expm1_div, MacroEconometricModels.sym_var(:x, 0), MacroEconometricModels.sym_param(:p))
         k = MacroEconometricModels.compile_tape(
             SymExpr[se], Dict(:x => 1), Dict{Symbol,Int}(), Dict(:p => 1);
             n_endog=1, n_exog=0, n_params=1)

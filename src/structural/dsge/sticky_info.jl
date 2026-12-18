@@ -25,7 +25,7 @@ economies (Mankiw & Reis 2002, 2007; Meyer-Gohde 2010).
 
 # Fields
 - `method::Symbol`: `:exact_ma` (Meyer-Gohde exact infinite-horizon MA(∞) solver)
-  or `:truncated` (CSE-deduplicated finite truncation via [`lower_sticky_truncation`](@ref)).
+  or `:truncated` (CSE-deduplicated finite truncation via `MacroEconometricModels.lower_sticky_truncation`).
 - `max_lag::Int`: moving-average horizon ``M`` where sticky-information weights
   match full information and attach to the FIRE QZ saddle path (auto-extended if
   needed so ``(1 - \\lambda_{\\min})^{M+1} < 10^{-14}``).
@@ -39,7 +39,7 @@ economies (Mankiw & Reis 2002, 2007; Meyer-Gohde 2010).
 - `fire_method::Symbol`: full-information linear QZ solver (`:gensys` or `:klein`).
 
 # See Also
-[`StickyInfoSolution`](@ref), [`lower_sticky_truncation`](@ref),
+[`StickyInfoSolution`](@ref), `MacroEconometricModels.lower_sticky_truncation`,
 [`whittle_loglikelihood`](@ref), [`StickyInformation`](@ref)
 """
 struct StickyInfo <: AbstractSolver
@@ -103,7 +103,7 @@ with ``\\Theta_{M+h} = G_{1,\\text{FIRE}}^h \\Theta_M`` for ``h \\ge 1``.
 - `shock_names::Vector{String}`: structural shock names.
 
 # See Also
-[`StickyInfo`](@ref), [`lower_sticky_truncation`](@ref),
+[`StickyInfo`](@ref), `MacroEconometricModels.lower_sticky_truncation`,
 [`whittle_loglikelihood`](@ref), [`to_state_space`](@ref), [`to_abcd`](@ref)
 """
 struct StickyInfoSolution{T<:AbstractFloat} <: AbstractStructuralSolution
@@ -235,7 +235,7 @@ and `𝔼[expr | :cohort]` expectations via either:
 - [`StickyInfoSolution`](@ref) when `method === :exact_ma`, or `DSGESolution` when `method === :truncated`.
 
 # See Also
-[`StickyInfo`](@ref), [`StickyInfoSolution`](@ref), [`lower_sticky_truncation`](@ref)
+[`StickyInfo`](@ref), [`StickyInfoSolution`](@ref), `MacroEconometricModels.lower_sticky_truncation`
 """
 function solve_sticky_info(
     econ::Economy,

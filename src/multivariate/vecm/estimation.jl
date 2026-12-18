@@ -58,9 +58,7 @@ function estimate_vecm(
 
     T_obs, n = size(Y)
     p < 1 && throw(ArgumentError("Number of lags p must be at least 1"))
-    T_obs < n + p + 10 && throw(ArgumentError(
-        "Not enough observations for VECM estimation"
-    ))
+    _vecm_check_sample_size(T_obs, n, p, case, "estimate_vecm")
     dates !== nothing && length(dates) != T_obs && throw(ArgumentError(
         "dates length ($(length(dates))) must equal number of observations ($T_obs)"))
     dts = dates === nothing ? nothing : copy(dates)
@@ -213,9 +211,7 @@ function estimate_vecm(
     Pi = alpha * beta'
     Sigma = (U' * U) / T_eff
 
-    has_const = case ∈ (2, 3, 4, 5)
-    has_trend = case ∈ (4, 5)
-    k_total = r * n + n * n * (p - 1) + (has_const ? n : 0) + (has_trend ? n : 0)
+    k_total = _vecm_n_params(n, p, r, case)
 
     log_det = logdet_safe(Sigma)
     loglik = -T(T_eff * n / 2) * log(T(2π)) - T(T_eff / 2) * log_det - T(T_eff * n / 2)
@@ -264,12 +260,10 @@ function select_vecm_rank(
     criterion ∈ (:trace, :max_eigen) ||
         throw(ArgumentError("criterion must be :trace or :max_eigen"))
 
-    _, det_sym = _parse_deterministic(deterministic)
+    case, det_sym = _parse_deterministic(deterministic)
     T_obs, n = size(Y)
     p < 1 && throw(ArgumentError("Number of lags p must be at least 1"))
-    T_obs < n + p + 10 && throw(ArgumentError(
-        "Not enough observations for Johansen test"
-    ))
+    _vecm_check_sample_size(T_obs, n, p, case, "select_vecm_rank")
     _validate_data(Y, "Y")
     _vecm_validate_noncollinear(Y, ["y$i" for i in 1:n], "select_vecm_rank")
     joh = _vecm_johansen_guarded(Y, p, det_sym, significance, "select_vecm_rank")
@@ -288,7 +282,7 @@ select_vecm_rank(Y::AbstractMatrix, p::Int; kwargs...) = select_vecm_rank(Float6
 # =============================================================================
 
 """
-    to_var(vecm::VECMModel) -> VARModel
+    to_var(vecm::VECMModel; warn_trend::Bool=true) -> VARModel
 
 Convert VECM to VAR in levels representation.
 
@@ -299,10 +293,26 @@ with:
 - A₁ = Π + Iₙ + Γ₁
 - Aᵢ = Γᵢ - Γᵢ₋₁  for i = 2, ..., p-1
 - Aₚ = -Γₚ₋₁
+
+Note: `VARModel` represents trend-free systems (intercept + lags only). Under Johansen
+Cases 4 and 5 (`deterministic=:trend` or `:unrestricted_trend`), `A₁..Aₚ`, residuals `U`,
+and `Sigma` (and hence IRF/FEVD) remain exact, while the linear trend vector `vecm.trend`
+cannot be stored in `VARModel.B`; use `forecast(vecm, h)` directly for trend-preserving
+forecasts.
+
+# Keyword Arguments
+- `warn_trend::Bool=true`: emit a warning when converting a trend-bearing VECM (Cases 4–5) whose linear trend term cannot be represented in `VARModel.B`.
 """
-function to_var(vecm::VECMModel{T}) where {T}
+function to_var(vecm::VECMModel{T}; warn_trend::Bool=true) where {T}
     n = nvars(vecm)
     p = vecm.p
+    has_nonzero_trend = any(!iszero, vecm.trend)
+    if warn_trend && has_nonzero_trend
+        @warn "to_var(::VECMModel): VECM contains a non-zero linear time trend (Johansen Case 4/5). " *
+              "VARModel does not store deterministic linear trends; AR matrices A₁..Aₚ, U, and Sigma " *
+              "(and IRF/FEVD) are exact, but predict/forecast on the returned VARModel omit the linear " *
+              "trend — use forecast(vecm, h) directly."
+    end
 
     # Build A coefficient matrices
     A = Vector{Matrix{T}}(undef, p)
@@ -360,14 +370,37 @@ StatsAPI.bic(m::VECMModel) = m.bic
 StatsAPI.loglikelihood(m::VECMModel) = m.loglik
 StatsAPI.islinear(::VECMModel) = true
 
+function _vecm_n_params(n::Int, p::Int, r::Int, case::Int)
+    k_pi = 2 * n * r - r * r
+    k_gamma = n * n * (p - 1)
+    k_det = if case == 1
+        0
+    elseif case == 2
+        r
+    elseif case == 3
+        n
+    elseif case == 4
+        n + r
+    else  # case == 5
+        2 * n
+    end
+    return k_pi + k_gamma + k_det
+end
+
+function _vecm_check_sample_size(T_obs::Int, n::Int, p::Int, case::Int, caller::AbstractString)
+    T_obs < n + p + 10 && throw(ArgumentError(
+        "Not enough observations for $caller (T=$T_obs, n=$n, p=$p; need T >= $(n + p + 10))"))
+    k_Z = n * (p - 1) + (case ∈ (3, 4) ? 1 : case == 5 ? 2 : 0)
+    T_eff = T_obs - p
+    T_eff <= k_Z + n && throw(ArgumentError(
+        "Underdetermined VECM in $caller: effective observations T_eff = $T_eff must exceed " *
+        "short-run/deterministic regressors plus n (size(Z, 2) + n = $(k_Z + n); need T > $(p + k_Z + n))."))
+    return nothing
+end
+
 function StatsAPI.dof(m::VECMModel)
-    n = nvars(m)
-    r = m.rank
     case, _ = _parse_deterministic(m.deterministic)
-    has_const = case ∈ (2, 3, 4, 5)
-    has_trend = case ∈ (4, 5)
-    n_per_eq = r + n * (m.p - 1) + (has_const ? 1 : 0) + (has_trend ? 1 : 0)
-    return n * n_per_eq
+    return _vecm_n_params(nvars(m), m.p, m.rank, case)
 end
 
 function StatsAPI.predict(m::VECMModel{T}) where {T}
@@ -425,7 +458,7 @@ function _vecm_johansen_guarded(
            e isa LinearAlgebra.PosDefException ||
            e isa LinearAlgebra.LAPACKException
             mom_err = _johansen_moments(Y, p, det_sym)
-            c = try Float64(cond(mom_err.S11)) catch; Inf end
+            c = try Float64(cond(mom_err.S11)) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); Inf end
             throw(SingularSystemError("$caller: Johansen moment matrix S11 is singular"; cond=c))
         end
         rethrow(e)
@@ -474,8 +507,10 @@ function _vecm_rank_zero(
     end
     dY_eff = dY[p:end, :]
 
-    has_const = case ∈ (2, 3, 4, 5)
-    has_trend = case ∈ (4, 5)
+    # When r == 0 there is no cointegrating relation, so restricted deterministics
+    # (Case 2 restricted constant α·ρ and Case 4 restricted trend α·τ_c) vanish identically.
+    has_const = case ∈ (3, 4, 5)
+    has_trend = case == 5
 
     RHS = dY_lags
     if has_const
@@ -491,6 +526,8 @@ function _vecm_rank_zero(
         trend_vec = zeros(T, n)
         Gamma = Matrix{T}[]
     else
+        T_eff > size(RHS, 2) || throw(ArgumentError(
+            "Underdetermined rank-0 VECM: T_eff=$T_eff must exceed RHS column count $(size(RHS, 2))."))
         B_full = robust_inv(RHS'RHS) * (RHS' * dY_eff)
         U = dY_eff - RHS * B_full
 
@@ -508,7 +545,7 @@ function _vecm_rank_zero(
 
     Sigma = (U'U) / T_eff
     log_det = logdet_safe(Sigma)
-    k_total = n * n * (p - 1) + (has_const ? n : 0) + (has_trend ? n : 0)
+    k_total = _vecm_n_params(n, p, 0, case)
     loglik = -T(T_eff * n / 2) * log(T(2π)) - T(T_eff / 2) * log_det - T(T_eff * n / 2)
     aic_val = log_det + 2 * k_total / T_eff
     bic_val = log_det + k_total * log(T_eff) / T_eff
@@ -538,12 +575,20 @@ function _estimate_vecm_engle_granger(
     r = rank_input === :auto ? 1 : rank_input::Int
     r != 1 && throw(ArgumentError("Engle-Granger method only supports rank=1"))
 
-    has_const = case ∈ (2, 3, 4, 5)
-    has_trend = case ∈ (4, 5)
+    has_coint_const = case ∈ (2, 3, 4, 5)
+    has_unr_const = case ∈ (3, 4, 5)
+    has_coint_trend = case == 4
+    has_unr_trend = case == 5
 
     # Step 1: Static OLS cointegrating regression (Y₁ on Y₂,...,Yₙ)
     y_dep = Y[:, 1]
-    x_regs = has_const ? hcat(ones(T, T_obs), Y[:, 2:end]) : Matrix{T}(Y[:, 2:end])
+    x_regs = if has_coint_const && has_coint_trend
+        hcat(ones(T, T_obs), T.(1:T_obs), Y[:, 2:end])
+    elseif has_coint_const
+        hcat(ones(T, T_obs), Y[:, 2:end])
+    else
+        Matrix{T}(Y[:, 2:end])
+    end
     beta_ols = _singular_guard(
         () -> x_regs \ y_dep,
         x_regs,
@@ -551,19 +596,21 @@ function _estimate_vecm_engle_granger(
         "cointegrating regression design matrix is singular",
     )
     resid_coint = y_dep - x_regs * beta_ols
-    c0 = has_const ? beta_ols[1] : zero(T)
+    c0 = has_coint_const ? beta_ols[1] : zero(T)
+    tau0 = has_coint_trend ? beta_ols[2] : zero(T)
+    slope_start = 1 + (has_coint_const ? 1 : 0) + (has_coint_trend ? 1 : 0)
 
     # Cointegrating vector: [1, -β₂, ..., -βₙ] (normalized on first variable)
-    # Note: resid_coint = β' Y - c0.
+    # Note: resid_coint = β' Y - c0 (- tau0 * t under Case 4).
     beta = Matrix{T}(undef, n, 1)
     beta[1, 1] = one(T)
-    beta[2:end, 1] = has_const ? -beta_ols[2:end] : -beta_ols
+    beta[2:end, 1] = -beta_ols[slope_start:end]
 
     # Step 2: Estimate VECM with estimated ECM term
     dY = diff(Y; dims=1)
     T_eff = T_obs - p
 
-    ecm = resid_coint[p:end-1]  # ECM_{t-1} = β' Y_{t-1} - c0
+    ecm = resid_coint[p:end-1]  # ECM_{t-1} = β' Y_{t-1} - c0 (- tau0 * (p - 1 + t_eff))
     dY_eff = dY[p:end, :]
 
     dY_lags = if p > 1
@@ -576,13 +623,15 @@ function _estimate_vecm_engle_granger(
     if size(dY_lags, 2) > 0
         RHS = hcat(RHS, dY_lags)
     end
-    if has_const
+    if has_unr_const
         RHS = hcat(RHS, ones(T, T_eff))
     end
-    if has_trend
+    if has_unr_trend
         RHS = hcat(RHS, T.(1:T_eff))
     end
 
+    T_eff > size(RHS, 2) || throw(ArgumentError(
+        "Underdetermined Engle-Granger VECM: T_eff=$T_eff must exceed RHS column count $(size(RHS, 2))."))
     B_full = robust_inv(RHS' * RHS) * (RHS' * dY_eff)
     U = dY_eff - RHS * B_full
 
@@ -596,18 +645,25 @@ function _estimate_vecm_engle_granger(
         col += n
     end
 
-    # Preserve cointegrating intercept c0:
-    # α(β'Y_{t-1} - c0) + μ_step2 = α β' Y_{t-1} + (μ_step2 - α c0).
-    mu_step2 = has_const ? vec(B_full[col, :]) : zeros(T, n)
-    mu = mu_step2 .- vec(alpha) .* c0
-    has_const && (col += 1)
-    trend_vec = has_trend ? vec(B_full[col, :]) : zeros(T, n)
+    # Preserve cointegrating intercept c0 (and Case 4 restricted trend tau0):
+    # At row k ∈ 1:T_eff, t-1 = (p - 1) + k, so α(β'Y_{t-1} - c0 - tau0*(p-1+k)) + μ_step2
+    # = α β' Y_{t-1} + (μ_step2 - α*(c0 + tau0*(p-1))) + (-α*tau0)*k.
+    mu_step2 = has_unr_const ? vec(B_full[col, :]) : zeros(T, n)
+    mu = mu_step2 .- vec(alpha) .* (c0 + tau0 * T(p - 1))
+    has_unr_const && (col += 1)
+    trend_vec = if has_unr_trend
+        vec(B_full[col, :])
+    elseif has_coint_trend
+        -vec(alpha) .* tau0
+    else
+        zeros(T, n)
+    end
 
     Pi = alpha * beta'
     Sigma = (U' * U) / T_eff
 
     log_det = logdet_safe(Sigma)
-    k_total = n + n * n * (p - 1) + (has_const ? n : 0) + (has_trend ? n : 0)
+    k_total = _vecm_n_params(n, p, 1, case)
     loglik = -T(T_eff * n / 2) * log(T(2π)) - T(T_eff / 2) * log_det - T(T_eff * n / 2)
     aic_val = log_det + 2 * k_total / T_eff
     bic_val = log_det + k_total * log(T_eff) / T_eff

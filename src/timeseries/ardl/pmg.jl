@@ -110,6 +110,68 @@ end
 # Public estimator
 # =============================================================================
 
+# Validate per-unit sorted calendar timestamps for duplicate periods or interior gaps.
+function _panel_calendar_step(all_times::AbstractVector)
+    length(all_times) <= 1 && return nothing
+    u = sort(unique(all_times))
+    length(u) <= 1 && return nothing
+    if all(x -> x isa Integer, u)
+        return minimum(diff(Int.(u)))
+    elseif all(x -> x isa Real, u)
+        uf = float.(u)
+        all(isfinite, uf) || throw(ArgumentError("time vector must contain finite values"))
+        return minimum(diff(uf))
+    end
+    return nothing
+end
+
+function _validate_panel_contiguous_time(t_sorted::AbstractVector, step, unit_label,
+                                         caller::String;
+                                         rank_map::Union{Nothing,Dict}=nothing)
+    n = length(t_sorted)
+    n <= 1 && return nothing
+    if step !== nothing && all(x -> x isa Integer, t_sorted)
+        s = Int(step)
+        @inbounds for j in 2:n
+            d = Int(t_sorted[j]) - Int(t_sorted[j - 1])
+            d == 0 && throw(ArgumentError(
+                "$caller: unit $unit_label has duplicate timestamp $(t_sorted[j])."))
+            d == s || throw(ArgumentError(
+                "$caller: unit $unit_label has an interior calendar time gap " *
+                "between $(t_sorted[j - 1]) and $(t_sorted[j]) (expected step $s, got $d); " *
+                "contiguous regular time periods per unit are required."))
+        end
+    elseif step !== nothing && all(x -> x isa Real, t_sorted)
+        sf = float(step)
+        tol = sqrt(eps(sf)) * max(abs(sf), 1.0)
+        @inbounds for j in 2:n
+            t1 = float(t_sorted[j - 1])
+            t2 = float(t_sorted[j])
+            (isfinite(t1) && isfinite(t2)) || throw(ArgumentError(
+                "$caller: unit $unit_label has non-finite timestamp."))
+            d = t2 - t1
+            abs(d) <= tol && throw(ArgumentError(
+                "$caller: unit $unit_label has duplicate timestamp $(t_sorted[j])."))
+            abs(d - sf) <= tol || throw(ArgumentError(
+                "$caller: unit $unit_label has an interior calendar time gap " *
+                "between $(t_sorted[j - 1]) and $(t_sorted[j]) (expected step $sf, got $d); " *
+                "contiguous regular time periods per unit are required."))
+        end
+    elseif rank_map !== nothing
+        @inbounds for j in 2:n
+            r1 = rank_map[t_sorted[j - 1]]
+            r2 = rank_map[t_sorted[j]]
+            r2 == r1 && throw(ArgumentError(
+                "$caller: unit $unit_label has duplicate timestamp $(t_sorted[j])."))
+            r2 - r1 == 1 || throw(ArgumentError(
+                "$caller: unit $unit_label has an interior calendar time gap " *
+                "between $(t_sorted[j - 1]) and $(t_sorted[j]); " *
+                "contiguous regular time periods per unit are required."))
+        end
+    end
+    return nothing
+end
+
 """
     estimate_pmg(pd::PanelData, y::Symbol, xs::Symbol...;
                  p=1, q=1, method=:pmg, trend=:constant, max_iter=100, tol=default_abstol(T))
@@ -171,7 +233,8 @@ function estimate_pmg(pd::PanelData{T}, y::Symbol, xs::Symbol...;
         push!(x_idxs, idx)
     end
 
-    # Split into per-unit series, sorted within group by time.
+    # Split into per-unit series, sorted within group by time, verifying no calendar gaps.
+    step = _panel_calendar_step(pd.time_id)
     ug = sort(unique(pd.group_id))
     ys = Vector{Vector{T}}()
     Xs = Vector{Matrix{T}}()
@@ -179,8 +242,13 @@ function estimate_pmg(pd::PanelData{T}, y::Symbol, xs::Symbol...;
         gi = findall(==(g), pd.group_id)
         ord = sortperm(pd.time_id[gi])
         gi = gi[ord]
-        push!(ys, T.(pd.data[gi, y_idx]))
-        push!(Xs, T.(pd.data[gi, x_idxs]))
+        _validate_panel_contiguous_time(pd.time_id[gi], step, g, "estimate_pmg")
+        yi = T.(pd.data[gi, y_idx])
+        Xi = T.(pd.data[gi, x_idxs])
+        _validate_data(yi, "y (unit $g)")
+        _validate_data(Xi, "X (unit $g)")
+        push!(ys, yi)
+        push!(Xs, Xi)
     end
     _estimate_pmg_core(ys, Xs, String(y), [String(v) for v in xs];
                        p=p, q=q, method=method, trend=trend, max_iter=max_iter, tol=tol)
@@ -190,18 +258,26 @@ end
 function estimate_pmg(y::AbstractVector, X::AbstractMatrix, id::AbstractVector,
                       time::AbstractVector; xnames::Union{Nothing,Vector{String}}=nothing,
                       yname::AbstractString="y", kwargs...)
-    T = float(eltype(collect(y)))
+    T = float(promote_type(eltype(y), eltype(X)))
     yv = T.(collect(y)); Xm = T.(collect(X))
+    _validate_data(yv, "y")
+    _validate_data(Xm, "X")
     length(yv) == size(Xm, 1) == length(id) == length(time) ||
         throw(ArgumentError("y, X, id, time must share the same number of rows"))
     k = size(Xm, 2)
+    k >= 1 || throw(ArgumentError("X must have at least one long-run regressor column"))
     vnames = xnames === nothing ? ["x$j" for j in 1:k] : xnames
+    length(vnames) == k || throw(ArgumentError("xnames must have length $k"))
+    t_col = collect(time)
+    step = _panel_calendar_step(t_col)
+    rank_map = step === nothing ? Dict(t => idx for (idx, t) in enumerate(sort(unique(t_col)))) : nothing
     ug = sort(unique(id))
     ys = Vector{Vector{T}}(); Xs = Vector{Matrix{T}}()
     for g in ug
         gi = findall(==(g), id)
-        ord = sortperm(collect(time)[gi])
+        ord = sortperm(t_col[gi])
         gi = gi[ord]
+        _validate_panel_contiguous_time(t_col[gi], step, g, "estimate_pmg"; rank_map=rank_map)
         push!(ys, yv[gi]); push!(Xs, Xm[gi, :])
     end
     _estimate_pmg_core(ys, Xs, String(yname), vnames; kwargs...)
@@ -220,6 +296,8 @@ function _estimate_pmg_core(ys::Vector{Vector{T}}, Xs::Vector{Matrix{T}},
         throw(ArgumentError("method must be :pmg, :mg, or :dfe; got :$method"))
     p >= 1 || throw(ArgumentError("p must be ≥ 1; got $p"))
     q >= 0 || throw(ArgumentError("q must be ≥ 0; got $q"))
+    max_iter >= 1 || throw(ArgumentError("max_iter must be ≥ 1; got $max_iter"))
+    tol > 0 || throw(ArgumentError("tol must be > 0; got $tol"))
     N = length(ys)
     N >= 2 || throw(ArgumentError("need at least 2 units; got $N"))
     k = length(xnames)

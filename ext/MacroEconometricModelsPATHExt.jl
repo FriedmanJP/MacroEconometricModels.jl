@@ -14,7 +14,7 @@ using PATHSolver
 # Adds PATH-based MCP solvers for constrained SS and PF.
 # Shared helpers defined in MacroEconometricModels.src/dsge/constraints.jl.
 import MacroEconometricModels: _build_ss_residual_i, _build_pf_equation,
-    _extract_bounds, _resolve_mcp_pairing
+    _extract_bounds, _resolve_mcp_pairing, _spec_eq_callable
 
 # =============================================================================
 # MCP Steady State via JuMP + PATHSolver
@@ -55,7 +55,7 @@ function MacroEconometricModels._path_compute_steady_state(
     for eq in 1:n
         v_idx = pairing.eq_to_var[eq]
         orient = pairing.eq_orient[eq]
-        wrapper = _build_ss_residual_i(spec.residual_fns[eq], n_ε, θ)
+        wrapper = _build_ss_residual_i(_spec_eq_callable(spec, eq), n_ε, θ)
         op = JuMP.add_nonlinear_operator(model, n, wrapper;
                   name=Symbol(:mcp_ss_eq_, eq))
         if orient < 0.0
@@ -130,7 +130,7 @@ function MacroEconometricModels._path_perfect_foresight(
         for eq in 1:n
             v_idx = pairing.eq_to_var[eq]
             orient = pairing.eq_orient[eq]
-            wrapper = _build_pf_equation(spec.residual_fns[eq], n, n_ε, θ)
+            wrapper = _build_pf_equation(_spec_eq_callable(spec, eq), n, n_ε, θ)
             op = JuMP.add_nonlinear_operator(model, n_args, wrapper;
                       name=Symbol(:mcp_pf_eq_, eq, :_t, t))
 

@@ -285,6 +285,50 @@ function identity_weighting(n_moments::Int, ::Type{T}=Float64) where {T<:Abstrac
 end
 
 """
+Internal: compute optimal GMM weighting matrix `W = Ω̂⁻¹` alongside regularization flag,
+effective numerical rank of `Ω̂`, and symmetrized `Ω̂`.
+"""
+function _optimal_weighting_matrix_info(moment_fn::Function, theta::AbstractVector{T}, data;
+                                        hac::Bool=true, bandwidth::Int=0) where {T<:AbstractFloat}
+    G = moment_fn(theta, data)  # n × q
+    n, q = size(G)
+    if n <= 1
+        return (W=Matrix{T}(I, q, q), regularized=true, eff_rank=0, Omega=zeros(T, q, q))
+    end
+
+    # Demean
+    G_demean = G .- mean(G, dims=1)
+
+    if hac
+        # HAC covariance with Newey-West kernel
+        Omega = lrcov(G_demean; bandwidth=(bandwidth == 0 ? :andrews : bandwidth), kernel=:bartlett)
+    else
+        # Simple covariance (i.i.d. assumption)
+        Omega = (G_demean' * G_demean) / n
+    end
+
+    # Ensure positive definite and invert with scale-relative ridge if near-singular
+    Omega_mat = Matrix{T}(T(0.5) .* (Omega .+ Omega'))
+    eigvals_O = eigvals(Symmetric(Omega_mat))
+    max_ev = maximum(abs, eigvals_O; init=zero(T))
+    if max_ev <= zero(T)
+        return (W=Matrix{T}(I, q, q), regularized=true, eff_rank=0, Omega=Omega_mat)
+    end
+    tol_ev = max_ev * sqrt(eps(T))
+    eff_rank = count(>(tol_ev), eigvals_O)
+    if minimum(eigvals_O) < tol_ev
+        ridge = max(max_ev * T(1e-8), floatmin(T))
+        Omega_reg = Omega_mat + ridge * I
+        W_reg = Matrix{T}(robust_inv(Symmetric(Omega_reg); silent=true,
+                                     rcond_tol=T(100) * eps(T)))
+        return (W=W_reg, regularized=true, eff_rank=eff_rank, Omega=Omega_mat)
+    end
+
+    W = Matrix{T}(robust_inv(Symmetric(Omega_mat); silent=true))
+    return (W=W, regularized=false, eff_rank=q, Omega=Omega_mat)
+end
+
+"""
     optimal_weighting_matrix(moment_fn::Function, theta::AbstractVector{T}, data;
                              hac::Bool=true, bandwidth::Int=0) -> Matrix{T}
 
@@ -306,36 +350,7 @@ and i.i.d. sample covariance otherwise.
 """
 function optimal_weighting_matrix(moment_fn::Function, theta::AbstractVector{T}, data;
                                   hac::Bool=true, bandwidth::Int=0) where {T<:AbstractFloat}
-    G = moment_fn(theta, data)  # n × q
-    n, q = size(G)
-
-    # Demean
-    G_demean = G .- mean(G, dims=1)
-
-    if hac
-        # HAC covariance with Newey-West kernel
-        Omega = lrcov(G_demean; bandwidth=(bandwidth == 0 ? :andrews : bandwidth), kernel=:bartlett)
-    else
-        # Simple covariance (i.i.d. assumption)
-        Omega = (G_demean' * G_demean) / n
-    end
-
-    # Ensure positive definite and invert with scale-relative ridge if near-singular
-    Omega_sym = Hermitian((Omega + Omega') / 2)
-    eigvals_O = eigvals(Omega_sym)
-    max_ev = maximum(abs, eigvals_O)
-    if max_ev <= zero(T)
-        return Matrix{T}(I, q, q)
-    end
-    tol_ev = max_ev * sqrt(eps(T))
-    if minimum(eigvals_O) < tol_ev
-        ridge = max(max_ev * T(1e-8), floatmin(T))
-        Omega_reg = Matrix{T}(Omega_sym) + ridge * I
-        return Matrix{T}(robust_inv(Symmetric(Omega_reg); silent=true,
-                                    rcond_tol=T(100) * eps(T)))
-    end
-
-    Matrix{T}(robust_inv(Matrix(Omega_sym); silent=true))
+    _optimal_weighting_matrix_info(moment_fn, theta, data; hac=hac, bandwidth=bandwidth).W
 end
 
 # =============================================================================
@@ -543,26 +558,32 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
     n_params = length(theta0)
 
     # Get dimensions from initial moment evaluation
-    G0 = moment_fn(theta0, data)
+    has_bounds = bounds !== nothing
+    theta0_eval = has_bounds ? _nudge_to_interior(bounds, theta0, "estimate_gmm") : Vector{T}(theta0)
+    G0 = moment_fn(theta0_eval, data)
     n_obs, n_moments = size(G0)
+
+    n_obs >= 1 || throw(ArgumentError("estimate_gmm: moment function returned 0 observations."))
+    (n_obs == 1 || n_obs > n_params) || throw(ArgumentError(
+        "estimate_gmm: need n_obs > n_params (got n_obs=$n_obs, n_params=$n_params)."))
 
     n_moments >= n_params || throw(IdentificationError(
         "estimate_gmm: order condition fails with n_moments=$n_moments < n_params=$n_params — supply at least $n_params moment conditions.";
         rank=n_moments, required_rank=n_params))
 
     # Set up parameter transform
-    has_bounds = bounds !== nothing
     if has_bounds
-        working_theta0 = to_unconstrained(bounds, theta0)
+        working_theta0 = to_unconstrained(bounds, theta0_eval)
         # Wrap moment function to work in unconstrained space
         working_fn = (phi, d) -> moment_fn(to_constrained(bounds, phi), d)
     else
         working_fn = moment_fn
-        working_theta0 = theta0
+        working_theta0 = theta0_eval
     end
 
     # Weighting specification
     weighting_spec = GMMWeighting{T}(weighting, max_iter, tol_T)
+    w_regularized = false
 
     # Estimation based on weighting method
     if weighting == :identity
@@ -575,60 +596,71 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
         iterations = result.iterations
         converged || _warn_nonconvergence("estimate_gmm (:identity)", iterations, max_iter)
 
-    elseif weighting == :optimal
-        # Optimal GMM assuming consistent initial estimate available
-        W = optimal_weighting_matrix(working_fn, working_theta0, data; hac=hac, bandwidth=bandwidth)
-        result = minimize_gmm(working_fn, working_theta0, data, W; max_iter=max_iter, tol=tol, warn_nonconv=false)
-        theta_hat = result.theta
-        W_final = W
-        converged = result.converged
-        iterations = result.iterations
-        converged || _warn_nonconvergence("estimate_gmm (:optimal)", iterations, max_iter)
-
-    elseif weighting == :two_step
-        # Two-step efficient GMM
-        # Step 1: Identity weighting
+    elseif weighting == :optimal || weighting == :two_step
+        # Two-step efficient GMM: obtain consistent Step-1 identity estimate first so
+        # W2 = Ω̂(θ̂₁)⁻¹ does not depend on an arbitrary starting value theta0.
         W1 = identity_weighting(n_moments, T)
         result1 = minimize_gmm(working_fn, working_theta0, data, W1; max_iter=max_iter, tol=tol, warn_nonconv=false)
 
-        # Step 2: Optimal weighting based on step 1
-        W2 = optimal_weighting_matrix(working_fn, result1.theta, data; hac=hac, bandwidth=bandwidth)
-        result2 = minimize_gmm(working_fn, result1.theta, data, W2; max_iter=max_iter, tol=tol, warn_nonconv=false)
+        if n_obs == 1
+            theta_hat = result1.theta
+            W_final = W1
+            w_regularized = true
+            converged = result1.converged
+            iterations = result1.iterations
+            converged || _warn_nonconvergence("estimate_gmm (:$weighting)", iterations, max_iter)
+        else
+            w2_info = _optimal_weighting_matrix_info(working_fn, result1.theta, data; hac=hac, bandwidth=bandwidth)
+            W2 = w2_info.W
+            w_regularized = w2_info.regularized
+            result2 = minimize_gmm(working_fn, result1.theta, data, W2; max_iter=max_iter, tol=tol, warn_nonconv=false)
 
-        theta_hat = result2.theta
-        W_final = W2
-        converged = result2.converged
-        iterations = result1.iterations + result2.iterations
-        converged || _warn_nonconvergence("estimate_gmm (:two_step)", result2.iterations, max_iter)
-
-    elseif weighting == :iterated
-        # Iterated GMM (alternate θ and W(θ) until convergence)
-        theta_curr = copy(working_theta0)
-        converged = false
-        total_iter = 0
-        outer_iters = 0
-
-        for iter in 1:max_iter
-            outer_iters = iter
-            W_curr = optimal_weighting_matrix(working_fn, theta_curr, data; hac=hac, bandwidth=bandwidth)
-            result = minimize_gmm(working_fn, theta_curr, data, W_curr; max_iter=max_iter, tol=tol, warn_nonconv=false)
-
-            total_iter += result.iterations
-
-            if norm(result.theta - theta_curr) < tol
-                theta_curr = result.theta
-                W_final = W_curr
-                converged = true
-                break
-            end
-
-            theta_curr = result.theta
-            W_final = W_curr
+            theta_hat = result2.theta
+            W_final = W2
+            converged = result2.converged
+            iterations = result1.iterations + result2.iterations
+            converged || _warn_nonconvergence("estimate_gmm (:$weighting)", result2.iterations, max_iter)
         end
 
-        theta_hat = theta_curr
-        iterations = total_iter
-        converged || _warn_nonconvergence("estimate_gmm (:iterated)", outer_iters, max_iter)
+    elseif weighting == :iterated
+        # Iterated GMM: start from consistent 1-step identity estimate, alternate W(θ) and θ
+        # until fixed-point convergence, and evaluate final W_final at θ̂.
+        W1 = identity_weighting(n_moments, T)
+        result0 = minimize_gmm(working_fn, working_theta0, data, W1; max_iter=max_iter, tol=tol, warn_nonconv=false)
+        if n_obs == 1
+            theta_hat = result0.theta
+            W_final = W1
+            w_regularized = true
+            converged = result0.converged
+            iterations = result0.iterations
+        else
+            theta_curr = copy(result0.theta)
+            converged = false
+            total_iter = result0.iterations
+            outer_iters = 0
+
+            for iter in 1:max_iter
+                outer_iters = iter
+                w_info = _optimal_weighting_matrix_info(working_fn, theta_curr, data; hac=hac, bandwidth=bandwidth)
+                result = minimize_gmm(working_fn, theta_curr, data, w_info.W; max_iter=max_iter, tol=tol, warn_nonconv=false)
+                total_iter += result.iterations
+
+                if norm(result.theta - theta_curr) < tol
+                    theta_curr = result.theta
+                    converged = true
+                    break
+                end
+
+                theta_curr = result.theta
+            end
+
+            theta_hat = theta_curr
+            w_final_info = _optimal_weighting_matrix_info(working_fn, theta_hat, data; hac=hac, bandwidth=bandwidth)
+            W_final = w_final_info.W
+            w_regularized = w_final_info.regularized
+            iterations = total_iter
+            converged || _warn_nonconvergence("estimate_gmm (:iterated)", outer_iters, max_iter)
+        end
 
     elseif weighting == :cue
         # Continuous Updating Estimator (Hansen, Heaton & Yaron 1996):
@@ -637,8 +669,14 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
                                     hac=hac, bandwidth=bandwidth,
                                     max_iter=max_iter, tol=tol)
         theta_hat = res_cue.theta
-        W_final = n_obs <= 1 ? identity_weighting(n_moments, T) :
-            optimal_weighting_matrix(working_fn, theta_hat, data; hac=hac, bandwidth=bandwidth)
+        if n_obs <= 1
+            W_final = identity_weighting(n_moments, T)
+            w_regularized = true
+        else
+            w_cue_info = _optimal_weighting_matrix_info(working_fn, theta_hat, data; hac=hac, bandwidth=bandwidth)
+            W_final = w_cue_info.W
+            w_regularized = w_cue_info.regularized
+        end
         converged = res_cue.converged
         iterations = res_cue.iterations
         converged || _warn_nonconvergence("estimate_gmm (:cue)", iterations, max_iter)
@@ -670,24 +708,31 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
     bread = dg_dtheta' * W_final * dg_dtheta
     bread_inv = robust_inv(bread)
 
-    # For efficient GMM (W = Ω^{-1}), the variance simplifies to (G'WG)^{-1}
-    # Single-observation moments (n_obs == 1, e.g. analytical DSGE GMM matching a
-    # deterministic moment vector) make demeaned HAC Ω degenerate (#561). Treat as
-    # classical minimum-distance under the chosen W: V = (G'WG)^{-1}.
-    if n_obs == 1
-        vcov = bread_inv
-    elseif weighting in (:optimal, :two_step, :iterated, :cue)
-        vcov = bread_inv / n_obs
-    else
-        # General sandwich (respects hac=false for i.i.d. outer-product covariance)
+    # Compute Ω_final whenever needed (sandwich under :identity or regularized W, or rank-guarded J)
+    need_omega_final = (n_obs > 1) && (weighting == :identity || w_regularized)
+    Omega_final = if need_omega_final
         G_demean = G_final .- mean(G_final, dims=1)
-        Omega = if hac
+        Om = if hac
             lrcov(G_demean; bandwidth=(bandwidth == 0 ? :andrews : bandwidth),
                   kernel=:bartlett)
         else
             (G_demean' * G_demean) / n_obs
         end
-        meat = dg_dtheta' * W_final * Omega * W_final * dg_dtheta
+        Matrix{T}(T(0.5) .* (Om .+ Om'))
+    else
+        nothing
+    end
+
+    # For full-rank efficient GMM (W = Ω^{-1}), the variance simplifies to (G'WG)^{-1} / n.
+    # Whenever W was regularized (rank-deficient / collinear Ω̂) or weighting == :identity,
+    # apply the full sandwich (G'WG)^{-1} (G'W Ω̂ W G) (G'WG)^{-1} / n so ridge artifacts cancel.
+    # Single-observation moments (n_obs == 1, e.g. analytical DSGE GMM) use V = (G'WG)^{-1}.
+    if n_obs == 1
+        vcov = bread_inv
+    elseif weighting in (:optimal, :two_step, :iterated, :cue) && !w_regularized
+        vcov = bread_inv / n_obs
+    else
+        meat = dg_dtheta' * W_final * Omega_final * W_final * dg_dtheta
         vcov = (bread_inv * meat * bread_inv) / n_obs
     end
 
@@ -697,14 +742,39 @@ function estimate_gmm(moment_fn::Function, theta0::AbstractVector{T}, data;
         vcov = J_transform * vcov * J_transform'
     end
 
-    # Hansen's J-test for overidentification. The χ²(m−k) limit requires efficient
-    # weighting W = Ω̂⁻¹ (Hansen 1982); under :identity the quadratic form is a
-    # weighted sum of χ²(1) variables, so no valid p-value exists — return NaN.
+    # Hansen's J-test for overidentification. The χ²(m−k) limit requires full-rank efficient
+    # weighting W = Ω̂⁻¹ (Hansen 1982). Under :identity or n_obs == 1, p-value is NaN.
+    # When Ω̂ is rank-deficient (w_regularized), project ḡ onto the positive eigenspace of Ω̂
+    # with effective degrees of freedom eff_rank - n_params (returning NaN p-value if <= 0).
     J_stat, J_pvalue = if n_moments > n_params
-        J = n_obs * (g_bar' * W_final * g_bar)
-        df = n_moments - n_params
-        pv = weighting in (:optimal, :two_step, :iterated, :cue) ? T(1 - cdf(Chisq(df), J)) : T(NaN)
-        (J, pv)
+        if n_obs == 1 || weighting == :identity
+            J = max(T(n_obs) * T(dot(g_bar, W_final * g_bar)), zero(T))
+            (J, T(NaN))
+        elseif w_regularized
+            F_om = eigen(Symmetric(Omega_final))
+            max_ev = maximum(abs, F_om.values; init=zero(T))
+            tol_ev = max_ev * sqrt(eps(T))
+            eff_rank = 0
+            q_form = zero(T)
+            if max_ev > zero(T)
+                @inbounds for idx_ev in eachindex(F_om.values)
+                    ev_k = F_om.values[idx_ev]
+                    if ev_k > tol_ev
+                        eff_rank += 1
+                        proj = dot(@view(F_om.vectors[:, idx_ev]), g_bar)
+                        q_form += (proj * proj) / ev_k
+                    end
+                end
+            end
+            J = max(T(n_obs) * q_form, zero(T))
+            df_eff = eff_rank - n_params
+            pv = df_eff > 0 ? T(ccdf(Chisq(df_eff), J)) : T(NaN)
+            (J, pv)
+        else
+            J = max(T(n_obs) * T(dot(g_bar, W_final * g_bar)), zero(T))
+            df = n_moments - n_params
+            (J, T(ccdf(Chisq(df), J)))
+        end
     else
         (zero(T), one(T))  # Just identified
     end
@@ -800,6 +870,11 @@ function test_hansen_j(model::GMMModel{T}) where {T<:AbstractFloat}
         return HansenJTestResult{T}(model.J_stat, model.J_pvalue, df, false,
                 "J-statistic under identity weighting is not χ²-distributed; " *
                 "p-value invalid — re-estimate with :two_step/:optimal weighting")
+    end
+
+    if isnan(model.J_pvalue)
+        return HansenJTestResult{T}(model.J_stat, T(NaN), df, false,
+                "J-test p-value unavailable (rank-deficient moment covariance or single observation)")
     end
 
     HansenJTestResult{T}(model.J_stat, model.J_pvalue, df,

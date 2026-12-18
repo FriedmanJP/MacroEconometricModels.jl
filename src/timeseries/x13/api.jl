@@ -102,8 +102,8 @@ function _x13_run(y::Vector{Float64};
     residuals_vec = _x13_compute_final_residuals(est_model, working_y, X_all)
 
     h = forecast_horizon > 0 ? forecast_horizon : frequency
-    fc = try _x13_forecast(est_model, y_lin, h) catch; fill(y_lin[end], h) end
-    bc = try _x13_backcast(est_model, y_lin, h) catch; fill(y_lin[1], h) end
+    fc = try _x13_forecast(est_model, y_lin, h) catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); fill(y_lin[end], h) end
+    bc = try _x13_backcast(est_model, y_lin, h) catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); fill(y_lin[1], h) end
 
     # Resolve X-11 mode consistently with selected_transform (:none => :additive, :log => :multiplicative)
     resolved_x11_mode = x11_mode == :auto ?
@@ -135,7 +135,7 @@ function _x13_run(y::Vector{Float64};
             else
                 x11_result = raw_x11
             end
-        catch; end
+        catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); end
     end
     seats_result = nothing
     if seats
@@ -148,7 +148,7 @@ function _x13_run(y::Vector{Float64};
             ir_out = raw_seats.irregular .+ ao_effect
             seats_result = _X13SEATSResult(tr_out, se_out, ir_out,
                                            raw_seats.trend_filter, raw_seats.seasonal_filter)
-        catch; end
+        catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); end
     end
     return _X13InternalResult(ts, selected_transform, est_model, residuals_vec,
                               detected_outliers, reg_coefs, x11_result, seats_result)
@@ -171,5 +171,5 @@ function _x13_compute_final_residuals(model, y, X)
         else
             return vcat(zeros(n - length(filtered_y)), filtered_y)
         end
-    catch; return zeros(n); end
+    catch _err; (_is_optimizer_fallback_error(_err) || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); return zeros(n); end
 end

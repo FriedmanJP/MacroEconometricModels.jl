@@ -400,7 +400,7 @@ the latter via the Armstrong-Kolesár fixed-length CI.
 - `conf_level::T`
 - `restriction::Symbol` — `:rm` (relative magnitudes) or `:sd` (second differences)
 - `M::T` — smoothness bound (active when `restriction == :sd`)
-- `method::Symbol` — `:flci` (Δ^SD) or `:delta_id` (Δ^RM identified set + delta CI)
+- `method::Symbol` — `:flci` (Δ^SD) or `:arp_hybrid` (Δ^RM ARP hybrid C-LF)
 
 # References
 - Rambachan, A. & Roth, J. (2023). *RES* 90(5), 2555-2591.
@@ -471,9 +471,18 @@ function Base.show(io::IO, r::DIDResult{T}; conf_level::Real=r.conf_level) where
     evt_names = ["e=" * string(e) for e in r.event_times]
     ref_rows = r.base_period == :varying ? Int[] :
                findall(==(r.reference_period), r.event_times)
+    use_simult_ci = (r.method === :callaway_santanna) &&
+                    isapprox(lv, Float64(r.conf_level); atol=1e-12) &&
+                    length(r.ci_lower) == length(r.att) &&
+                    length(r.ci_upper) == length(r.att)
     _coef_table(io, "Event-Study Coefficients", evt_names,
                 T.(r.att), T.(r.se); dist=:z, level=lv, ref_rows=ref_rows,
-                omitted_rows=isempty(r.omitted) ? nothing : findall(r.omitted))
+                omitted_rows=isempty(r.omitted) ? nothing : findall(r.omitted),
+                ci_lower=use_simult_ci ? T.(r.ci_lower) : nothing,
+                ci_upper=use_simult_ci ? T.(r.ci_upper) : nothing)
+    if use_simult_ci
+        _show_note(io, "Note: Event-study CIs are simultaneous uniform confidence bands (Callaway & Sant'Anna 2021 multiplier bootstrap).")
+    end
 
     # Overall ATT
     println(io)
@@ -657,9 +666,12 @@ function Base.show(io::IO, r::HonestDiDResult{T}) where {T}
     println(io)
     bound_label = r.restriction == :sd ? "M (Δ^SD)" : "M̄ (Δ^RM)"
     bound_value = r.restriction == :sd ? r.M : r.Mbar
+    method_lbl = r.method == :flci ? "FLCI (Armstrong-Kolesár)" :
+                 r.method == :arp_hybrid ? "ARP hybrid (C-LF)" :
+                 string(r.method)
     summary_data = Any[
         bound_label         _fmt(bound_value);
-        "Method"            (r.method == :flci ? "FLCI (Armstrong-Kolesár)" : "identified set + delta CI");
+        "Method"            method_lbl;
         "Breakdown value"   _fmt(r.breakdown_value);
         "Conf. level"       _fmt(r.conf_level);
     ]

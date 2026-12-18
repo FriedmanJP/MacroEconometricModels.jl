@@ -355,4 +355,52 @@ end
         @test_throws ArgumentError estimate_aparch(y_sym, 1, 1; fix_gamma=1.5)
         @test_throws ArgumentError estimate_igarch(randn(Xoshiro(26), 5), 1, 1)       # too few obs
     end
+
+    @testset "Wave 4B G8, D6 & G6: EGARCH(p>=2) spectral radius, APARCH pinned display & dof guards" begin
+        rng = Xoshiro(20407)
+        y_eg = randn(rng, 200)
+        # G8: EGARCH(2,1) with β = [1.2, -0.35] has sum(|β|) = 1.55 >= 1, YET companion roots
+        # are 0.7 and 0.5 (spectral radius 0.7 < 1 -> strictly stationary!).
+        beta_stat = [1.2, -0.35]
+        beta_expl = [1.5, -0.40]   # roots ~ 1.15, 0.35 (non-stationary)
+        @test MEM._roots_inside_unit_circle(beta_stat)
+        @test !MEM._roots_inside_unit_circle(beta_expl)
+        nll_stat = MEM._egarch_negloglik([0.0, -0.1, 0.1, -0.05, beta_stat[1], beta_stat[2]], y_eg, 2, 1)
+        nll_expl = MEM._egarch_negloglik([0.0, -0.1, 0.1, -0.05, beta_expl[1], beta_expl[2]], y_eg, 2, 1)
+        @test isfinite(nll_stat) && nll_stat < 1e9
+        @test nll_expl >= 1e9
+
+        m_eg2 = EGARCHModel(y_eg, 2, 1, 0.0, -0.1, [0.1], [-0.05], beta_stat,
+                            ones(200), y_eg, y_eg, zeros(200), -200.0, 412.0, 430.0,
+                            :mle, true, 10, Matrix{Float64}(I, 6, 6), :normal, NaN)
+        uv = unconditional_variance(m_eg2)
+        exp_mu_log = exp(-0.1 / (1.0 - sum(beta_stat)))
+        @test isfinite(uv) && uv > exp_mu_log   # Nelson (1991) Thm 2.1 Jensen's inequality > exp(E[log h])
+        m_eg2_zero = EGARCHModel(y_eg, 2, 1, 0.0, -0.1, [0.0], [0.0], beta_stat,
+                                 ones(200), y_eg, y_eg, zeros(200), -200.0, 412.0, 430.0,
+                                 :mle, true, 10, Matrix{Float64}(I, 6, 6), :normal, NaN)
+        @test unconditional_variance(m_eg2_zero) ≈ exp_mu_log rtol=1e-12
+        m_eg2_expl = EGARCHModel(y_eg, 2, 1, 0.0, -0.1, [0.1], [-0.05], beta_expl,
+                                 ones(200), y_eg, y_eg, zeros(200), -200.0, 412.0, 430.0,
+                                 :mle, true, 10, Matrix{Float64}(I, 6, 6), :normal, NaN)
+        @test isinf(unconditional_variance(m_eg2_expl))
+        nic_eg2 = news_impact_curve(m_eg2; n_points=15)
+        @test all(isfinite, nic_eg2.variance) && all(nic_eg2.variance .> 0)
+
+        # D6: APARCH pinned fix_delta & fix_gamma shown as fixed, excluded from z=Inf stars
+        m_pin = estimate_aparch(y_sym, 1, 1; fix_delta=2.0, fix_gamma=0.0)
+        s_pin = sprint(show, m_pin)
+        @test occursin("(fixed)", s_pin)
+        @test !occursin("Inf", s_pin)
+        @test !occursin("δ (power)", s_pin)
+        @test !occursin("γ[1]", s_pin)
+
+        # G6: underdetermined short series rejected across GARCH/FIGARCH/FIEGARCH/APARCH
+        y_short = randn(rng, 6)
+        @test_throws ArgumentError estimate_egarch(y_short, 1, 1)
+        @test_throws ArgumentError estimate_gjr_garch(y_short, 1, 1)
+        @test_throws ArgumentError estimate_aparch(y_short, 1, 1)
+        @test_throws ArgumentError estimate_figarch(y_short, 1, 1)
+        @test_throws ArgumentError estimate_fiegarch(y_short, 1, 1)
+    end
 end

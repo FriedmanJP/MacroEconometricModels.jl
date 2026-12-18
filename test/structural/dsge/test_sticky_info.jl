@@ -157,7 +157,7 @@ using MacroEconometricModels
         errs = Float64[]
         aux_counts = Int[]
         for J in (10, 20, 40, 60)
-            econ_tr = lower_sticky_truncation(mr02; trunc=J)
+            econ_tr = MacroEconometricModels.lower_sticky_truncation(mr02; trunc=J)
             ce_tr = compile(econ_tr)
             # Verify O(J) scaling (strictly linear in J, zero deep lags!)
             @test ce_tr.max_lag <= 1
@@ -212,7 +212,7 @@ using MacroEconometricModels
             end
         end
         J_cse = 12
-        m_cse_tr = lower_sticky_truncation(m_cse; trunc=J_cse)
+        m_cse_tr = MacroEconometricModels.lower_sticky_truncation(m_cse; trunc=J_cse)
         ce_cse = compile(m_cse_tr)
         # 3 original + 1 shared forward chain (J_cse) + 2 accumulators (2*J_cse) = 3 + 3*J_cse (NOT 3 + 4*J_cse!)
         @test length(ce_cse.endog) == 3 + 3 * J_cse

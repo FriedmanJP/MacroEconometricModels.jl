@@ -161,14 +161,14 @@ const _suppress_warnings = MacroEconometricModels._suppress_warnings
         @test effective_nobs(pvar) == 500
         @test pvar.varnames == ["x1", "x2"]
 
-        Ar_est = extract_ar_coefficients(pvar.B, 2, 2)
+        Ar_est = MacroEconometricModels.extract_ar_coefficients(pvar.B, 2, 2)
         @test Ar_est[1] ≈ Phi1_true atol=1e-10
         @test norm(Ar_est[2]) < 1e-10
         @test pvar.B[1, :] ≈ c_true atol=1e-10
         @test pvar.Sigma ≈ L_true * L_true' atol=1e-10
 
         # Deterministic sample consistency: Y_eff - X * B == U and U'U/T_eff == Sigma
-        Y_eff, X = construct_var_matrices(pvar.Y, pvar.p)
+        Y_eff, X = MacroEconometricModels.construct_var_matrices(pvar.Y, pvar.p)
         @test Y_eff - X * pvar.B ≈ pvar.U atol=1e-10
         @test (pvar.U' * pvar.U) / effective_nobs(pvar) ≈ pvar.Sigma atol=1e-10
 

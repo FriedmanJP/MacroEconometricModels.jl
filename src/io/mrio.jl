@@ -774,7 +774,7 @@ function export_decomposition(io::IOData{T}, region=nothing) where {T}
     # Local Leontief L_ss = (I − A_ss)⁻¹ and local domestic VA multiplier v_L = (v_s' L_ss)'
     Ass = A[Is, Is]
     I_Ass = Matrix{T}(I - Ass)
-    Lss = Matrix{T}(inv(I_Ass))
+    Lss = _checked_io_inverse(Ass, "A_ss")
     vL = vec(vs' * Lss)                           # N-vector per unit of exporting sector
 
     # Precompute blocks
@@ -786,7 +786,7 @@ function export_decomposition(io::IOData{T}, region=nothing) where {T}
     Lrr = Vector{Matrix{T}}(undef, G)
     for r in 1:G
         Ir = _region_range(io, r)
-        Lrr[r] = Matrix{T}(inv(I - A[Ir, Ir]))
+        Lrr[r] = _checked_io_inverse(A[Ir, Ir], "A_rr")
     end
 
     # Nine terms (scalars) and consistent exporting-sector DVA/RDV/FVA/PDC attribution:

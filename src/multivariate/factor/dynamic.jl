@@ -451,7 +451,7 @@ function _compute_dfm_loglikelihood(X::AbstractMatrix{T}, F::AbstractMatrix{T},
     e = Y - F * Λ'
 
     Sigma_sym = Symmetric(Sigma_e)
-    Sigma_inv = try inv(Sigma_sym) catch; pinv(Sigma_sym) end
+    Sigma_inv = try inv(Sigma_sym) catch _err; _is_numerical_fallback_error(_err) || rethrow(_err); pinv(Sigma_sym) end
 
     ll = -0.5 * T_obs * N * log(2π) - 0.5 * T_obs * logdet(Sigma_sym)
     ll - 0.5 * sum(e[t, :]' * Sigma_inv * e[t, :] for t in 1:T_obs)
@@ -484,11 +484,12 @@ StatsAPI.nobs(m::DynamicFactorModel) = size(m.X, 1)
 """Log-likelihood of the fitted model."""
 StatsAPI.loglikelihood(m::DynamicFactorModel) = m.loglik
 
-"""Degrees of freedom: loadings + VAR dynamics + factor innovation cov + idiosyncratic cov."""
+"""Degrees of freedom: loadings + VAR dynamics + optional intercepts + factor innovation cov + idiosyncratic cov − r² rotational gauge."""
 function StatsAPI.dof(m::DynamicFactorModel)
     _, N = size(m.X)
     n_idio = isdiag(m.Sigma_e) ? N : div(N * (N + 1), 2)
-    N * m.r + m.r^2 * m.p + div(m.r * (m.r + 1), 2) + n_idio
+    n_int = m.standardized ? 0 : m.r
+    N * m.r + m.r^2 * m.p + n_int + div(m.r * (m.r + 1), 2) + n_idio - m.r^2
 end
 
 """Akaike Information Criterion."""
@@ -502,7 +503,7 @@ StatsAPI.bic(m::DynamicFactorModel) = -2m.loglik + dof(m) * log(nobs(m))
 # =============================================================================
 
 """
-    forecast(model::DynamicFactorModel, h; ci_method=:theoretical, conf_level=DEFAULT_CI_MACRO, n_boot=1000, ci=false)
+    forecast(model::DynamicFactorModel, h; ci_method=:theoretical, conf_level=DEFAULT_CI_MACRO, n_boot=1000)
 
 Forecast factors and observables h steps ahead.
 
@@ -658,18 +659,24 @@ Named tuple `(AIC, BIC, r_AIC, p_AIC, r_BIC, p_BIC)` containing information crit
 function select_dynamic_factors(X::AbstractMatrix{T}, max_r::Int, max_p::Int;
     standardize::Bool=true, method::Symbol=:two_step
 ) where {T<:AbstractFloat}
+    _validate_data(X, "X")
+    validate_option(method, "method", (:two_step, :em))
     T_obs, N = size(X)
     1 <= max_r <= min(T_obs, N) || throw(ArgumentError("Invalid max_r"))
     1 <= max_p < T_obs - max_r || throw(ArgumentError("Invalid max_p"))
 
     AIC_mat, BIC_mat = fill(T(Inf), max_r, max_p), fill(T(Inf), max_r, max_p)
+    any_ok = false
     for r in 1:max_r, p in 1:max_p
-        p >= T_obs - r - 10 && continue
+        T_obs - p > 1 + r * p || continue
         try
             m = _suppress_warnings(() -> estimate_dynamic_factors(X, r, p; method, standardize))
             AIC_mat[r, p], BIC_mat[r, p] = aic(m), bic(m)
-        catch; continue; end
+            any_ok = true
+        catch _err; (_is_numerical_fallback_error(_err) || _err isa ArgumentError || _err isa DataValidationError || _err isa SpecificationError) || rethrow(_err); continue; end
     end
+    any_ok || throw(ArgumentError(
+        "No feasible (r, p) candidate in 1:$max_r × 1:$max_p for T=$T_obs, N=$N"))
 
     aic_idx, bic_idx = argmin(AIC_mat), argmin(BIC_mat)
     (AIC=AIC_mat, BIC=BIC_mat, r_AIC=aic_idx[1], p_AIC=aic_idx[2], r_BIC=bic_idx[1], p_BIC=bic_idx[2])

@@ -78,6 +78,7 @@ a periodic component. The test statistic is g = max(I(ωⱼ)) / Σ I(ωⱼ).
 `FisherTestResult` with test statistic and p-value.
 """
 function test_fisher(y::AbstractVector{T}) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
 
@@ -160,6 +161,7 @@ a uniform distribution. The KS statistic measures the maximum deviation.
 `BartlettWhiteNoiseResult` with KS statistic and p-value.
 """
 function test_bartlett_white_noise(y::AbstractVector{T}) where {T<:AbstractFloat}
+    _validate_data(y, "y")
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
 

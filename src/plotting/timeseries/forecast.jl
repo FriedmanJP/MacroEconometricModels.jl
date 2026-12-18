@@ -46,15 +46,19 @@ function _forecast_panel_js(id::String, fc::AbstractVector, lo::AbstractVector,
                             fc_color::Union{Nothing,String}=nothing,
                             xlabel::String, ylabel::String,
                             extra_line::Union{AbstractVector,Nothing}=nothing,
-                            extra_name::String="Reference")
+                            extra_name::String="Reference",
+                            horizons::Union{Nothing,AbstractVector{Int}}=nothing)
     H = length(fc)
+    fc_xs = horizons === nothing ? collect(1:H) : Int[Int(h) for h in horizons]
+    max_h = isempty(fc_xs) ? H : maximum(fc_xs)
     data_json = _forecast_data_json(fc, lo, hi; history=history, n_history=n_history,
-                                    extra=extra_line)
-    xvals = history === nothing ? collect(1:H) : collect((1 - min(n_history, length(history))):H)
+                                    extra=extra_line, horizons=horizons)
+    xvals = history === nothing ? fc_xs : vcat(collect((1 - min(n_history, length(history))):0), fc_xs)
     dlabels = nothing
     if dates !== nothing && !isempty(dates)
         ds = String[String(d) for d in dates]
-        fut = _extrapolate_forecast_dates(ds, H)
+        fut_all = _extrapolate_forecast_dates(ds, max_h)
+        fut = horizons === nothing ? fut_all : String[fut_all[clamp(h, 1, max_h)] for h in fc_xs]
         if history === nothing
             dlabels = fut
         else
@@ -90,7 +94,7 @@ function _forecast_panel_js(id::String, fc::AbstractVector, lo::AbstractVector,
         s_json = _series_json(names, colors; keys=keys, dash=dash)
         bands = has_ci ?
             "[{\"lo_key\":\"ci_lo\",\"hi_key\":\"ci_hi\",\"color\":\"$(eff_fc_col)\",\"alpha\":$(_PLOT_CI_ALPHA)}]" : "[]"
-        origin_ref, origin_reg = _forecast_origin_json(H)
+        origin_ref, origin_reg = _forecast_origin_json(max_h)
         refs = "[" * origin_ref * "]"
         regions_json = _merge_regions_json("[" * origin_reg * "]", user_regs)
     end
@@ -780,12 +784,13 @@ function _single_forecast_plot(prefix::String, fc_vec::AbstractVector, lo::Abstr
                                n_history::Int=50,
                                dates::Union{AbstractVector,Nothing}=nothing,
                                shade::Union{AbstractVector,Nothing}=nothing,
+                               horizons::Union{Nothing,AbstractVector{Int}}=nothing,
                                title::String="", save_path::Union{String,Nothing}=nothing)
     id = _next_plot_id(prefix)
     hist_vec = history === nothing ? nothing : vec(history)
     js = _forecast_panel_js(id, fc_vec, lo, hi; has_ci=has_ci, fc_name=fc_name,
                             history=hist_vec, n_history=n_history,
-                            dates=dates, shade=shade,
+                            dates=dates, shade=shade, horizons=horizons,
                             xlabel="Horizon", ylabel="Value")
     ftitle = isempty(title) ? default_title : title
     p = _make_plot([_PanelSpec(id, "", js)]; title=ftitle, subtitle=sub)
@@ -808,11 +813,12 @@ function plot_result(fc::MIDASForecast{T};
                      shade::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{String,Nothing}=nothing) where {T}
     sub = "h = $(fc.horizon), $(round(Int, 100 * fc.conf_level))% CI"
+    hzs = length(fc.forecast) == 1 ? Int[fc.horizon] : nothing
     return _single_forecast_plot("midas_fc", fc.forecast, fc.ci_lower, fc.ci_upper;
                                  has_ci=true, fc_name="MIDAS Forecast",
                                  default_title="MIDAS Forecast", sub=sub,
                                  history=history, n_history=n_history,
-                                 dates=dates, shade=shade,
+                                 dates=dates, shade=shade, horizons=hzs,
                                  title=title, save_path=save_path)
 end
 

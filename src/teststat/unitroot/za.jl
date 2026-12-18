@@ -209,7 +209,8 @@ function _za_io_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
     sigma2 = dot(resid_vec, resid_vec) / T(nobs - size(X, 2))
     R_inv = try
         inv(R)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return (T(Inf), best_p)
     end
     se_gamma = sqrt(max(sigma2 * sum(abs2, @view(R_inv[gamma_idx, :])), zero(T)))
@@ -331,7 +332,8 @@ function _za_ao_at_break(y::AbstractVector{T}, dy::AbstractVector{T}, tb::Int, n
     sigma2 = dot(resid_vec, resid_vec) / T(nobs - size(X, 2))
     R_inv = try
         inv(R)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return (T(Inf), best_p)
     end
     se1 = sqrt(max(sigma2 * sum(abs2, @view(R_inv[1, :])), zero(T)))

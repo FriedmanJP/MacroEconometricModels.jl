@@ -85,7 +85,7 @@ residuals, budget identities, and any other equation-representable relation.
     SimpleBlock(f; inputs, outputs, ss_inputs, lags=Dict(), name=:simple)
 
 - `f` — `f(x::AbstractVector) -> AbstractVector` returning one value per element of
-  `outputs`. `x` is ordered by [`ssj_arg_order`](@ref): inputs in the order given,
+  `outputs`. `x` is ordered by `MacroEconometricModels.ssj_arg_order`: inputs in the order given,
   and within each input its lags in ascending order. `f` must be generic in the
   element type (it is differentiated with `ForwardDiff`), so annotate arguments
   with `Real`/`AbstractVector` rather than `Float64`.
@@ -1450,7 +1450,7 @@ report(r::SSJImpulseResponse) = report(stdout, r)
 function report(io::IO, r::SSJImpulseResponse{T}) where {T}
     head = Any[
         "Order"           r.order;
-        "Horizon T"       r.T_horizon;
+        "Horizon T"       (r.T_horizon > 0 ? "$(r.T_horizon) (h = 0..$(r.T_horizon - 1))" : "0");
         "Unknowns"        join(string.(r.unknowns), ", ");
         "Targets"         join(string.(r.targets), ", ")
     ]

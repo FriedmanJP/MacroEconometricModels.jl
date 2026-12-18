@@ -56,6 +56,7 @@ function _deep_equal(a, b; skip::Tuple=())
     a isa Missing && return b isa Missing
     a isa Function && return b isa Function
     a isa _MEM._SSPlanCache && return b isa _MEM._SSPlanCache
+    a isa _MEM._BlockKernelCache && return b isa _MEM._BlockKernelCache
     if a isa Expr
         b isa Expr || return false
         return Base.remove_linenums!(deepcopy(a)) == Base.remove_linenums!(deepcopy(b))
@@ -146,7 +147,10 @@ function contract_statsapi(m; check_decomp::Union{Bool,Symbol}=:auto, atol::Real
     finite_b = _all_isfinite(b)
     has_vcov = _has_own_method(StatsAPI.vcov, m)
     V_mat = false
-    if has_vcov
+    if m isa Union{RDDResult, EventStudyLP, LPDiDResult}
+        # ADR-02: models without estimated cross-parameter covariance reject vcov() honestly
+        @test_throws ArgumentError StatsAPI.vcov(m)
+    elseif has_vcov
         V = StatsAPI.vcov(m)
         if V isa AbstractMatrix
             V_mat = true
@@ -598,7 +602,7 @@ struct ContractEntry
     plot_kwargs::NamedTuple
 end
 
-function run_contract_entry(e::ContractEntry)
+function _run_contract_entry_impl(e::ContractEntry)
     @testset "$(e.pillar)/$(e.name)" begin
         obj = _MEM._suppress_warnings() do
             e.build()
@@ -629,5 +633,7 @@ function run_contract_entry(e::ContractEntry)
         end
     end
 end
+
+run_contract_entry(e::ContractEntry) = Base.invokelatest(_run_contract_entry_impl, e)
 
 end # module TestContracts

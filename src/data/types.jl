@@ -267,8 +267,10 @@ function TimeSeriesData(df::DataFrame;
                         vardesc::Union{Dict{String,String},Nothing}=nothing,
                         source_refs::Vector{Symbol}=Symbol[],
                         dates::_DateInput=nothing)
-    # Select numeric columns
-    num_cols = [n for n in names(df) if eltype(df[!, n]) <: Union{Missing, Number}]
+    # Select numeric columns (excluding Bool, since Bool <: Number in Julia)
+    num_cols = [n for n in names(df) if let et = Base.nonmissingtype(eltype(df[!, n]))
+        et <: Number && !(et <: Bool)
+    end]
     isempty(num_cols) && throw(DataValidationError("DataFrame has no numeric columns"))
 
     # Auto-detect typed Date/DateTime column (or string "date" column) when dates === nothing
@@ -459,7 +461,9 @@ function CrossSectionData(df::DataFrame;
                           desc::AbstractString="",
                           vardesc::Union{Dict{String,String},Nothing}=nothing,
                           source_refs::Vector{Symbol}=Symbol[])
-    num_cols = [n for n in names(df) if eltype(df[!, n]) <: Union{Missing, Number}]
+    num_cols = [n for n in names(df) if let et = Base.nonmissingtype(eltype(df[!, n]))
+        et <: Number && !(et <: Bool)
+    end]
     isempty(num_cols) && throw(DataValidationError("DataFrame has no numeric columns"))
     mat = Matrix{Float64}(undef, nrow(df), length(num_cols))
     for (j, col) in enumerate(num_cols)
@@ -1128,8 +1132,8 @@ function Base.getindex(
     new_gnames = String[1 <= g <= length(d.group_names) ? d.group_names[g] : string(g)
                         for g in kept_orig_groups]
     n_groups_new = length(kept_orig_groups)
-    obs_per_group = [count(==(g), new_gid) for g in 1:n_groups_new]
-    balanced = n_groups_new > 0 && all(==(obs_per_group[1]), obs_per_group)
+    new_tid = d.time_id[row_idxs]
+    balanced = _panel_is_balanced(new_gid, new_tid, n_groups_new)
     new_cid = d.cohort_id === nothing ? nothing : d.cohort_id[row_idxs]
     new_tl = d.time_labels === nothing ? nothing : d.time_labels[row_idxs]
     return PanelData{T}(
@@ -1138,7 +1142,7 @@ function Base.getindex(
         d.frequency,
         d.tcode[col_idxs],
         new_gid,
-        d.time_id[row_idxs],
+        new_tid,
         new_cid,
         new_gnames,
         n_groups_new,

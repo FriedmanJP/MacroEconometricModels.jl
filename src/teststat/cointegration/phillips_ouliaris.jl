@@ -72,19 +72,14 @@ I(1) series, linearly interpolated between the tabulated levels (mirrors
 `gregory_hansen.jl`'s `_gh_pvalue`). `Ẑ_α` has no MacKinnon response surface, so critical
 values are Monte-Carlo (see `PO_ZA_CV` provenance).
 """
-function _po_za_pvalue(za::T, regression::Symbol, N::Int) where {T<:AbstractFloat}
+function _po_za_pvalue(za::T, regression::Symbol, N::Int; warn_clamp::Bool=true) where {T<:AbstractFloat}
+    if warn_clamp && N > 6
+        @warn "Phillips-Ouliaris (1990) Ẑ_α critical-value table is tabulated for N <= 6 series; clamping N=$N to 6"
+    end
     Nc = clamp(N, 1, 6)
     cv = PO_ZA_CV[regression][Nc]                    # (cv1, cv5, cv10), all negative
-    cv1, cv5, cv10 = T(cv[1]), T(cv[2]), T(cv[3])
-    if za <= cv1
-        return T(0.01)
-    elseif za <= cv5
-        return T(0.01) + (za - cv1) / (cv5 - cv1) * T(0.04)
-    elseif za <= cv10
-        return T(0.05) + (za - cv5) / (cv10 - cv5) * T(0.05)
-    else
-        return min(one(T), T(0.10) + (za - cv10) / abs(cv10) * T(0.30))
-    end
+    _interp_cv_pvalue_left(za, (Float64(cv[1]), Float64(cv[2]), Float64(cv[3])),
+                           (0.01, 0.05, 0.10); nonnegative=false)
 end
 
 # =============================================================================
@@ -137,7 +132,7 @@ function test_phillips_ouliaris(y::AbstractVector{T}, X::AbstractMatrix{T};
 
     N = k + 1
     zt_pval = _mackinnon_coint_pvalue(zt, regression, N)
-    za_pval = _po_za_pvalue(za, regression, N)
+    za_pval = _po_za_pvalue(za, regression, N; warn_clamp=false)
 
     return PhillipsOuliarisResult(zt, zt_pval, za, za_pval, regression, kernel, T(bw),
                                   k, N, n)

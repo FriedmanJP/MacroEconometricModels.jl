@@ -389,6 +389,221 @@ function to_dsge_prior(ps::PriorSpec{T}) where {T<:AbstractFloat}
     return DSGEPrior{T}(copy(ps.param_names), dists, copy(ps.lower), copy(ps.upper))
 end
 
+# =============================================================================
+# Truncated JointPrior log-normalizing constant log P(lo <= X <= hi) (H4)
+# =============================================================================
+
+const _JOINT_TRUNC_LOGZ_LOCK = ReentrantLock()
+const _JOINT_TRUNC_LOGZ_CACHE = Dict{Any,Float64}()
+
+# Golub–Welsch Gauss–Legendre nodes & weights on [0, 1]
+function _gl_nodes_weights_01(n::Int)
+    off = Float64[i / sqrt(4.0 * i * i - 1.0) for i in 1:(n - 1)]
+    J = SymTridiagonal(zeros(Float64, n), off)
+    E = eigen(J)
+    nodes = 0.5 .* (E.values .+ 1.0)
+    weights = E.vectors[1, :] .^ 2 # sum(weights) == 1.0 on [0, 1]
+    return nodes, weights
+end
+
+const _GL64_NODES_01, _GL64_WEIGHTS_01 = _gl_nodes_weights_01(64)
+const _GL16_NODES_01, _GL16_WEIGHTS_01 = _gl_nodes_weights_01(16)
+const _HALTON_PRIMES = Int[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71]
+
+@inline function _halton_radical_inverse(idx::Int, base::Int)
+    f = 1.0
+    r = 0.0
+    i = idx
+    while i > 0
+        f /= base
+        r += f * (i % base)
+        i = div(i, base)
+    end
+    return r
+end
+
+@inline function _stdnorm_cdf_interval(a::Float64, b::Float64)
+    # Numerically stable Φ(b) - Φ(a) avoiding cancellation in deep tails
+    pa = isfinite(a) ? cdf(Normal(), a) : (a < 0.0 ? 0.0 : 1.0)
+    pb = isfinite(b) ? cdf(Normal(), b) : (b > 0.0 ? 1.0 : 0.0)
+    if a > 3.0 && b > 3.0
+        return max(ccdf(Normal(), a) - ccdf(Normal(), b), 0.0)
+    end
+    return max(pb - pa, 0.0)
+end
+
+@inline function _stdnorm_trunc_inv(a::Float64, b::Float64, u::Float64)
+    # Inverse CDF of standard normal truncated to [a, b] at u ∈ (0, 1)
+    pa = isfinite(a) ? cdf(Normal(), a) : (a < 0.0 ? 0.0 : 1.0)
+    pb = isfinite(b) ? cdf(Normal(), b) : (b > 0.0 ? 1.0 : 0.0)
+    p = clamp(pa + u * (pb - pa), 1e-15, 1.0 - 1e-15)
+    return quantile(Normal(), p)
+end
+
+function _mvnormal_box_prob(mu::Vector{Float64}, Sigma::Matrix{Float64},
+                            lo::Vector{Float64}, hi::Vector{Float64})
+    k = length(mu)
+    act = findall(i -> isfinite(lo[i]) || isfinite(hi[i]), 1:k)
+    m = length(act)
+    m == 0 && return 1.0
+
+    a = Float64[lo[i] - mu[i] for i in act]
+    b = Float64[hi[i] - mu[i] for i in act]
+    S = Matrix{Float64}(0.5 .* (Sigma[act, act] .+ Sigma[act, act]'))
+
+    # Diagonal fast path (exact closed form in any dimension)
+    max_d = maximum(abs, diag(S); init=0.0)
+    is_diag = true
+    @inbounds for j in 1:m, i in 1:m
+        if i != j && abs(S[i, j]) > 1e-14 * max(max_d, 1.0)
+            is_diag = false
+            break
+        end
+    end
+    if is_diag || m == 1
+        p = 1.0
+        for i in 1:m
+            s_i = sqrt(max(S[i, i], eps(Float64)))
+            p *= _stdnorm_cdf_interval(a[i] / s_i, b[i] / s_i)
+        end
+        return p
+    end
+
+    C = cholesky(Hermitian(S); check=false)
+    L = issuccess(C) ? Matrix{Float64}(C.L) : Matrix{Float64}(safe_cholesky(Hermitian(S); silent=true))
+
+    if m == 2
+        # Exact 1D Genz (1992) PIT transform integrated with 64-point Gauss–Legendre
+        a1 = a[1] / L[1, 1]
+        b1 = b[1] / L[1, 1]
+        e1 = _stdnorm_cdf_interval(a1, b1)
+        e1 <= 0.0 && return 0.0
+        inv_L22 = 1.0 / L[2, 2]
+        acc = 0.0
+        @inbounds for q in eachindex(_GL64_NODES_01)
+            y1 = _stdnorm_trunc_inv(a1, b1, _GL64_NODES_01[q])
+            shift = L[2, 1] * y1
+            e2 = _stdnorm_cdf_interval((a[2] - shift) * inv_L22, (b[2] - shift) * inv_L22)
+            acc += _GL64_WEIGHTS_01[q] * e2
+        end
+        return e1 * acc
+    elseif m == 3
+        # Exact 2D Genz (1992) PIT transform integrated with 16×16 Gauss–Legendre
+        a1 = a[1] / L[1, 1]
+        b1 = b[1] / L[1, 1]
+        e1 = _stdnorm_cdf_interval(a1, b1)
+        e1 <= 0.0 && return 0.0
+        inv_L22 = 1.0 / L[2, 2]
+        inv_L33 = 1.0 / L[3, 3]
+        acc = 0.0
+        @inbounds for q1 in eachindex(_GL16_NODES_01)
+            w1 = _GL16_WEIGHTS_01[q1]
+            y1 = _stdnorm_trunc_inv(a1, b1, _GL16_NODES_01[q1])
+            s2 = L[2, 1] * y1
+            a2 = (a[2] - s2) * inv_L22
+            b2 = (b[2] - s2) * inv_L22
+            e2 = _stdnorm_cdf_interval(a2, b2)
+            e2 <= 0.0 && continue
+            inner = 0.0
+            for q2 in eachindex(_GL16_NODES_01)
+                y2 = _stdnorm_trunc_inv(a2, b2, _GL16_NODES_01[q2])
+                s3 = L[3, 1] * y1 + L[3, 2] * y2
+                e3 = _stdnorm_cdf_interval((a[3] - s3) * inv_L33, (b[3] - s3) * inv_L33)
+                inner += _GL16_WEIGHTS_01[q2] * e3
+            end
+            acc += w1 * e2 * inner
+        end
+        return e1 * acc
+    else
+        # m >= 4: Genz (1992) separation-of-variables with deterministic Halton QMC
+        a1 = a[1] / L[1, 1]
+        b1 = b[1] / L[1, 1]
+        e1 = _stdnorm_cdf_interval(a1, b1)
+        e1 <= 0.0 && return 0.0
+        N_qmc = 4096
+        y_buf = Vector{Float64}(undef, m - 1)
+        acc = 0.0
+        for n_i in 1:N_qmc
+            prod_e = e1
+            u1 = _halton_radical_inverse(n_i, _HALTON_PRIMES[1])
+            y_buf[1] = _stdnorm_trunc_inv(a1, b1, clamp(u1, 1e-12, 1.0 - 1e-12))
+            for i in 2:m
+                s = 0.0
+                @inbounds for j in 1:(i - 1)
+                    s += L[i, j] * y_buf[j]
+                end
+                ai = (a[i] - s) / L[i, i]
+                bi = (b[i] - s) / L[i, i]
+                ei = _stdnorm_cdf_interval(ai, bi)
+                prod_e *= ei
+                prod_e <= 0.0 && break
+                if i < m
+                    base_i = i <= length(_HALTON_PRIMES) ? _HALTON_PRIMES[i] : (2 * i + 1)
+                    ui = _halton_radical_inverse(n_i, base_i)
+                    y_buf[i] = _stdnorm_trunc_inv(ai, bi, clamp(ui, 1e-12, 1.0 - 1e-12))
+                end
+            end
+            acc += prod_e
+        end
+        return acc / N_qmc
+    end
+end
+
+function _joint_truncation_logZ(d::MultivariateDistribution,
+                                lo::Vector{Float64},
+                                hi::Vector{Float64})
+    k = length(lo)
+    any(i -> isfinite(lo[i]) || isfinite(hi[i]), 1:k) || return 0.0
+
+    key = if d isa Distributions.AbstractMvNormal
+        (typeof(d), Tuple(Float64.(mean(d))), Tuple(Float64.(vec(Matrix(cov(d))))), Tuple(lo), Tuple(hi))
+    else
+        (typeof(d), d, Tuple(lo), Tuple(hi))
+    end
+    cached = lock(_JOINT_TRUNC_LOGZ_LOCK) do
+        get(_JOINT_TRUNC_LOGZ_CACHE, key, NaN)
+    end
+    isnan(cached) || return cached
+
+    logZ = if d isa Distributions.AbstractMvNormal
+        p = _mvnormal_box_prob(Float64.(mean(d)), Matrix{Float64}(cov(d)), lo, hi)
+        p > 0.0 ? log(p) : -Inf
+    elseif d isa Distributions.Product
+        s = 0.0
+        for i in 1:k
+            di = d.v[i]
+            pa = isfinite(lo[i]) ? cdf(di, lo[i]) : 0.0
+            pb = isfinite(hi[i]) ? cdf(di, hi[i]) : 1.0
+            pi = max(pb - pa, 0.0)
+            pi > 0.0 || (s = -Inf; break)
+            s += log(pi)
+        end
+        s
+    else
+        mc_rng = Xoshiro(0x4A017)
+        N_mc = 20000
+        hits = 0
+        for _ in 1:N_mc
+            v = rand(mc_rng, d)
+            ok = true
+            @inbounds for i in 1:k
+                if !(lo[i] <= v[i] <= hi[i])
+                    ok = false
+                    break
+                end
+            end
+            ok && (hits += 1)
+        end
+        hits > 0 ? log(hits / N_mc) : -log(Float64(N_mc + 1))
+    end
+
+    lock(_JOINT_TRUNC_LOGZ_LOCK) do
+        length(_JOINT_TRUNC_LOGZ_CACHE) >= 256 && empty!(_JOINT_TRUNC_LOGZ_CACHE)
+        _JOINT_TRUNC_LOGZ_CACHE[key] = logZ
+    end
+    return logZ
+end
+
 """
     logprior(ps::PriorSpec{T}, theta::AbstractVector) -> Real
 
@@ -424,7 +639,11 @@ function logprior(ps::PriorSpec{T}, theta::AbstractVector{S}) where {T<:Abstract
         sub = S[theta[i] for i in inds]
         val = logpdf(jp.dist, sub)
         isfinite(val) || return R(-Inf)
-        lp += val
+        lo_j = Float64[Float64(ps.lower[i]) for i in inds]
+        hi_j = Float64[Float64(ps.upper[i]) for i in inds]
+        logZ = _joint_truncation_logZ(jp.dist, lo_j, hi_j)
+        isfinite(logZ) || return R(-Inf)
+        lp += val - R(logZ)
     end
     return lp
 end
@@ -454,7 +673,7 @@ function sample_prior(rng::AbstractRNG, ps::PriorSpec{T}) where {T<:AbstractFloa
     for (jb, jp) in enumerate(ps.joints)
         inds = ps.joint_indices[jb]
         drawn = false
-        for _ in 1:500
+        for _ in 1:5000
             v = rand(rng, jp.dist)
             ok = true
             for (k, idx) in enumerate(inds)
@@ -474,7 +693,12 @@ function sample_prior(rng::AbstractRNG, ps::PriorSpec{T}) where {T<:AbstractFloa
         if !drawn
             v = rand(rng, jp.dist)
             for (k, idx) in enumerate(inds)
-                out[idx] = clamp(T(v[k]), ps.lower[idx], ps.upper[idx])
+                lo, hi = ps.lower[idx], ps.upper[idx]
+                span = isfinite(lo) && isfinite(hi) ? hi - lo : one(T)
+                margin = T(1e-6) * span
+                lo_c = isfinite(lo) ? lo + margin : lo
+                hi_c = isfinite(hi) ? hi - margin : hi
+                out[idx] = clamp(T(v[k]), lo_c, hi_c)
             end
         end
     end

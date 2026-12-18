@@ -146,10 +146,14 @@ end
         mm = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:mle)
         @test mm.method === :mle
         @test mm.converged
-        # FIML log-likelihood ≥ the two-step profile value at the two-step point
-        # (R's optim gets stuck at the two-step in this flat-rho region; our BFGS
-        #  finds a strictly higher likelihood — documented rho≈0 pathology).
-        @test mm.loglik ≥ mt.loglik - 1e-6
+        # Two-step Heckit is non-MLE ⇒ loglik/aic/bic are NaN; FIML loglik ≥ two-step profile ll.
+        @test isnan(mt.loglik) && isnan(mt.aic) && isnan(mt.bic)
+        sel_m = findall(==(1.0), s.inlf)
+        uns_m = findall(==(0.0), s.inlf)
+        par_ts = vcat(mt.gamma, mt.beta, log(mt.sigma), atanh(mt.rho))
+        ll_2step_profile = -MacroEconometricModels._heckman_negll(
+            par_ts, s.Z[sel_m, :], s.X[sel_m, :], s.lwage[sel_m], s.Z[uns_m, :])
+        @test mm.loglik ≥ ll_2step_profile - 1e-6
         @test mm.loglik ≈ -832.8851 atol=1e-2
         # Estimates stay close to the two-step (small rho ⇒ near-collinear).
         @test mm.beta ≈ mt.beta atol=0.05
@@ -218,14 +222,19 @@ end
         @test size(StatsAPI.vcov(m)) == (length(m.beta), length(m.beta))
         @test length(StatsAPI.stderror(m)) == length(m.beta)
         @test StatsAPI.nobs(m) == 428
-        @test StatsAPI.loglikelihood(m) == m.loglik
+        @test isnan(StatsAPI.loglikelihood(m)) && isnan(StatsAPI.aic(m)) && isnan(StatsAPI.bic(m))
+        @test !occursin("Log-likelihood", str)
+        @test !occursin("AIC / BIC", str)
         @test size(StatsAPI.confint(m)) == (length(m.beta), 2)
-        # MLE report shows the Wald footer.
+        # MLE report shows the Wald footer and finite loglik/AIC/BIC.
         mm = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:mle,
                              outcome_names=s.on, select_names=s.sn)
+        @test StatsAPI.loglikelihood(mm) == mm.loglik && isfinite(mm.loglik)
+        @test StatsAPI.aic(mm) ≈ -2 * mm.loglik + 2 * StatsAPI.dof(mm) atol=1e-8
         io2 = IOBuffer(); show(io2, mm); str2 = String(take!(io2))
         @test occursin("Wald", str2)
         @test occursin("Maximum likelihood", str2)
+        @test occursin("Log-likelihood", str2)
     end
 
     @testset "Input validation & Float fallback" begin
@@ -280,5 +289,72 @@ end
         X_new = s.X[1:10, :]
         @test StatsAPI.predict(m_ts, X_new) ≈ X_new * coef(m_ts) atol=1e-12
         @test_throws ArgumentError StatsAPI.predict(m_ts, ones(5, 2))
+    end
+
+    @testset "AUD-W2: Heckman I2 matrix-free, unclamped β_λ², robust/cluster covariance" begin
+        # 1. I2: Matrix-free _warn_no_exclusion allocates O(n k) instead of dense n×n (~32 MB at n=2000)
+        rng = Xoshiro(110911)
+        nb = 2000
+        Xb = hcat(ones(nb), randn(rng, nb, 2))
+        Zb = hcat(Xb, randn(rng, nb))
+        MacroEconometricModels._warn_no_exclusion(Xb, Zb)
+        alloc_ex = @allocated MacroEconometricModels._warn_no_exclusion(Xb, Zb)
+        @test alloc_ex < 2_000_000
+
+        # 2. B10: Unclamped β_λ² in two-step Q_feedback when |β_λ / σ| > 1
+        rng = Xoshiro(110912)
+        n_ex = 120
+        x_ex = randn(rng, n_ex)
+        z_ex = randn(rng, n_ex)
+        d_ex = Float64.((0.2 .+ 0.9 .* z_ex .+ 0.3 .* x_ex .+ randn(rng, n_ex)) .> 0.0)
+        X_ex = hcat(ones(n_ex), x_ex)
+        Z_ex = hcat(ones(n_ex), z_ex, x_ex)
+        pr_ex = estimate_probit(d_ex, Z_ex)
+        lam_true = MacroEconometricModels._mills.(Z_ex * pr_ex.beta)
+        # Construct outcome with large Mills slope β_λ = 5.0 and tiny noise so β_λ / σ > 1
+        sel_ex = findall(==(1.0), d_ex)
+        y_ex = fill(NaN, n_ex)
+        y_ex[sel_ex] .= 1.0 .+ 0.5 .* x_ex[sel_ex] .+ 5.0 .* lam_true[sel_ex] .+ 0.1 .* randn(rng, length(sel_ex))
+        m_hi = estimate_heckman(y_ex, X_ex, d_ex, Z_ex; method=:two_step)
+        @test abs(m_hi.lambda) > m_hi.sigma    # Triggers ρ clamping
+        # Exact Greene formula with unclamped β_λ² feedback
+        W_ex = hcat(X_ex[sel_ex, :], m_hi.mills)
+        zg_ex = Z_ex[sel_ex, :] * m_hi.gamma
+        del_ex = m_hi.mills .* (m_hi.mills .+ zg_ex)
+        WtW_inv = inv(W_ex' * W_ex)
+        WtDZ = W_ex' * Diagonal(del_ex) * Z_ex[sel_ex, :]
+        Q_unclamped = (m_hi.lambda^2) * (WtDZ * m_hi.vcov_gamma * WtDZ')
+        V_expected = WtW_inv * (m_hi.sigma^2 .* (W_ex' * W_ex .- (m_hi.rho^2) .* (W_ex' * Diagonal(del_ex) * W_ex)) .+ Q_unclamped) * WtW_inv
+        @test vcov(m_hi) ≈ V_expected[1:2, 1:2] rtol=1e-10
+        # Strictly larger than the old erroneously clamped ρ²σ² feedback
+        Q_clamped = (m_hi.rho^2 * m_hi.sigma^2) * (WtDZ * m_hi.vcov_gamma * WtDZ')
+        V_old = WtW_inv * (m_hi.sigma^2 .* (W_ex' * W_ex .- (m_hi.rho^2) .* (W_ex' * Diagonal(del_ex) * W_ex)) .+ Q_clamped) * WtW_inv
+        @test m_hi.lambda_se > sqrt(V_old[3, 3]) + 1e-4
+
+        # 3. H5: :cluster, :hc0, :hc1, :ols covariance on both :two_step and :mle
+        s = _mroz_design()
+        n_m = length(s.inlf)
+        cl_m = mod1.(1:n_m, 30)
+        mt_mle = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:two_step, cov_type=:mle)
+        mt_ols = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:two_step, cov_type=:ols)
+        mt_hc0 = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:two_step, cov_type=:hc0)
+        mt_cl  = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:two_step, cov_type=:cluster, clusters=cl_m)
+        @test vcov(mt_mle) ≈ vcov(mt_ols) atol=1e-12
+        @test !isapprox(vcov(mt_cl), vcov(mt_mle); rtol=1e-4)
+        @test all(isfinite, stderror(mt_hc0)) && all(>(0.0), stderror(mt_hc0))
+        @test all(isfinite, stderror(mt_cl)) && all(>(0.0), stderror(mt_cl))
+
+        mm_mle = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:mle, cov_type=:mle)
+        mm_hc1 = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:mle, cov_type=:hc1)
+        mm_cl  = estimate_heckman(s.lwage, s.X, s.inlf, s.Z; method=:mle, cov_type=:cluster, clusters=cl_m)
+        @test coef(mm_cl) ≈ coef(mm_mle) atol=1e-12
+        @test !isapprox(vcov(mm_cl), vcov(mm_mle); rtol=1e-4)
+        @test !isapprox(vcov(mm_hc1), vcov(mm_mle); rtol=1e-4)
+        @test isfinite(mm_cl.rho_se) && mm_cl.rho_se > 0 && isfinite(mm_cl.sigma_se) && mm_cl.sigma_se > 0
+
+        # Validation guards for :cluster
+        @test_throws ArgumentError estimate_heckman(s.lwage, s.X, s.inlf, s.Z; cov_type=:cluster)
+        @test_throws ArgumentError estimate_heckman(s.lwage, s.X, s.inlf, s.Z; cov_type=:cluster, clusters=ones(Int, n_m))
+        @test_throws ArgumentError estimate_heckman(s.lwage, s.X, s.inlf, s.Z; cov_type=:bogus)
     end
 end

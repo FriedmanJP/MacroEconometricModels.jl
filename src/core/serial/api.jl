@@ -239,6 +239,7 @@ function _write_model_container(path::AbstractString, container::AbstractDict; c
             header = Dict{String,Any}(
                 "format_version"  => get(container, "format_version", SERIALIZATION_FORMAT_VERSION),
                 "bundle"          => true,
+                "bundle_kind"     => String(get(container, "bundle_kind", "dict")),
                 "note"            => String(get(container, "note", "")),
                 "package_version" => get(container, "package_version", _repro_package_version()),
                 "julia_version"   => get(container, "julia_version", string(VERSION)),
@@ -246,6 +247,7 @@ function _write_model_container(path::AbstractString, container::AbstractDict; c
                 "entries"         => entry_headers,
                 "entry_slots"     => entry_slots,
             )
+            haskey(container, "bundle_length") && (header["bundle_length"] = Int(container["bundle_length"]))
             f["header"] = header
         else
             header, payload = _split_header_payload(container)

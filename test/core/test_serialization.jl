@@ -231,12 +231,42 @@ end
             @test_throws SerializationError load_model(bp, "nonexistent")
             @test_throws SerializationError load_model(bp)
 
-            # Vector bundle keyed "1", "2"
+            # Vector bundle preserves Vector type and numeric index order (J3)
             vp = joinpath(dir, "vec.jld2")
             save_model([vm, ir], vp; compress=true)
             vb = load_model(vp)
-            @test Set(keys(vb)) == Set(["1", "2"])
-            @test _deep_equal(vb["1"], vm) && _deep_equal(vb["2"], ir)
+            @test vb isa Vector
+            @test length(vb) == 2
+            @test _deep_equal(vb[1], vm) && _deep_equal(vb[2], ir)
+            @test model_info(vp)["bundle_kind"] == "vector"
+            @test _deep_equal(load_model(vp, "1"), vm)
+            @test _deep_equal(load_model(vp, "2"), ir)
+
+            # 12-element Vector bundle preserves numeric order 1..12 (never lexicographic "1","10",...)
+            vp12 = joinpath(dir, "vec12.jld2")
+            objs12 = [estimate_var(randn(Xoshiro(750 + i), 60, 2), 1) for i in 1:12]
+            save_model(objs12, vp12)
+            @test list_bundle_keys(vp12) == string.(1:12)
+            vb12 = load_model(vp12)
+            @test vb12 isa Vector && length(vb12) == 12
+            for i in 1:12
+                @test _deep_equal(vb12[i], objs12[i])
+            end
+
+            # Special Dict keys "", ".", "..", and "%" / "/" sanitize cleanly in _bundle_slot (J3)
+            sp_keys = joinpath(dir, "special_keys.jld2")
+            d_spec = Dict("" => vm, "." => ir, ".." => post, "a/b%c" => vm)
+            save_model(d_spec, sp_keys)
+            loaded_spec = load_model(sp_keys)
+            @test loaded_spec isa Dict{String,Any}
+            @test Set(keys(loaded_spec)) == Set(keys(d_spec))
+            @test _deep_equal(loaded_spec[""], vm)
+            @test _deep_equal(loaded_spec["."], ir)
+            @test _deep_equal(loaded_spec[".."], post)
+            @test _deep_equal(loaded_spec["a/b%c"], vm)
+            @test _deep_equal(load_model(sp_keys, ""), vm)
+            @test _deep_equal(load_model(sp_keys, "."), ir)
+            @test _deep_equal(load_model(sp_keys, ".."), post)
 
             # Single-object file rejects bundle APIs; bad member fails before writing
             sp = joinpath(dir, "single.jld2")
@@ -334,7 +364,8 @@ end
             income_process=IncomeProcess{Float64}(ones(1, 1), [1.0], [1.0], :income)))
 
         # Malicious SymExpr payload rejection & same-world-age parallel solve
-        c_nk = _MEM._build_container(FIXTURE_NK_ECON)
+        nk_econ = fixture_nk_econ()
+        c_nk = _MEM._build_container(nk_econ)
         @test_throws SerializationError _MEM._reconstruct_from_container(_ser_patch_symexpr(c_nk; kind=:evil_node))
         for bad_op in (:eval, :ccall, :include, :run)
             @test_throws SerializationError _MEM._reconstruct_from_container(
@@ -342,9 +373,9 @@ end
         end
         mktempdir() do dir
             p = joinpath(dir, "nk.jld2")
-            save_model(FIXTURE_NK_ECON, p)
+            save_model(nk_econ, p)
             @test is_determined(_ser_load_and_solve(p))
-            @test _ser_load_and_ss(p).values == steady_state(FIXTURE_NK_ECON).values
+            @test _ser_load_and_ss(p).values == steady_state(nk_econ).values
             econs = [load_model(p) for _ in 1:2]
             res = Vector{Any}(undef, 2)
             Threads.@threads for i in 1:2

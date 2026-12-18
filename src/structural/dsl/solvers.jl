@@ -15,17 +15,26 @@ Inattention extraction for [`Economy`](@ref) (`DSL-02`, #998).
 # Compiled Economy Helper & Scalar Expression Evaluator (Zero eval)
 # =============================================================================
 
-function _ensure_compiled(econ::Economy)
+function _ensure_compiled(econ::Economy)::CompiledEconomy{TapeKernel}
     return econ.compiled === nothing ? compile(econ) : econ.compiled
 end
 
 function _eval_param_symexpr(se::SymExpr, ce::CompiledEconomy, θ_full::AbstractVector{Float64})::Float64
-    k = compile_tape(SymExpr[se], Dict{Symbol,Int}(), Dict{Symbol,Int}(), ce.param_index;
-                     n_endog=0, n_exog=0, n_params=length(ce.param_index))
+    se.kind === :const && return Float64(se.val)
+    if (se.kind === :param || se.kind === :ident) && haskey(ce.param_index, se.val::Symbol)
+        return @inbounds Float64(θ_full[ce.param_index[se.val::Symbol]])
+    end
+    cache = ce.ss_plan_cache
+    k = lock(cache.lock) do
+        get!(cache.param_tapes, se) do
+            se_p = _ident_to_param_symexpr(se, ce.param_index)
+            compile_tape(SymExpr[se_p], Dict{Symbol,Int}(), Dict{Symbol,Int}(), ce.param_index;
+                         n_endog=0, n_exog=0, n_params=length(ce.param_index))
+        end
+    end
     F = Vector{Float64}(undef, 1)
-    empty_v = Float64[]
-    residual!(F, k, empty_v, empty_v, empty_v, empty_v, θ_full)
-    return F[1]
+    residual!(F, k, _EMPTY_FLOAT64_VEC, _EMPTY_FLOAT64_VEC, _EMPTY_FLOAT64_VEC, _EMPTY_FLOAT64_VEC, θ_full)
+    return @inbounds F[1]
 end
 
 # =============================================================================
@@ -111,7 +120,7 @@ end
 # =============================================================================
 
 """
-    EconomySteadyState{T<:AbstractFloat, E<:Economy} <: AbstractSteadyState
+    EconomySteadyState{T<:AbstractFloat} <: AbstractSteadyState
 
 Deterministic steady-state equilibrium of an [`Economy`](@ref), carrying both
 the full solver-scale steady state `values` (including compiler auxiliaries and
@@ -124,18 +133,18 @@ any `@calibrate`-solved free parameter values `params`.
 - `params::Vector{T}`: free parameter vector at steady state (including any `@calibrate`-solved parameters).
 - `residual_norm::T`: sup-norm of the steady-state residual system at convergence.
 - `converged::Bool`: `true` if the steady-state solver converged within tolerance.
-- `economy::E`: reference to the parent [`Economy`](@ref).
+- `economy::Economy`: reference to the parent [`Economy`](@ref).
 
 # See Also
 [`steady_state`](@ref), [`steady_state_sensitivity`](@ref), [`MultiBlockSteadyState`](@ref)
 """
-struct EconomySteadyState{T<:AbstractFloat, E<:Economy} <: AbstractSteadyState
+struct EconomySteadyState{T<:AbstractFloat} <: AbstractSteadyState
     values::Vector{T}
     original::Vector{T}
     params::Vector{T}
     residual_norm::T
     converged::Bool
-    economy::E
+    economy::Economy
 end
 
 function Base.show(io::IO, ss::EconomySteadyState)
@@ -2001,6 +2010,151 @@ function _solve_ss_linear_block!(
     end
 end
 
+const _SS_D1 = ForwardDiff.Dual{Nothing,Float64,1}
+const _SS_P0 = ForwardDiff.Partials{1,Float64}((0.0,))
+const _SS_P1 = ForwardDiff.Partials{1,Float64}((1.0,))
+
+struct _SSOrigStepChecker <: Function
+    y_chk_buf::Vector{Float64}
+    F_full_chk::Vector{Float64}
+    ce::CompiledEconomy{TapeKernel}
+    plan::CompiledSSPlan
+    sidx::Int
+    ceq::Vector{Int}
+    tail_cf_only::Bool
+    θ_full::Vector{Float64}
+    orig_tol::Float64
+    regs::Vector{Float64}
+end
+
+@inline function (chk::_SSOrigStepChecker)(yc::Vector{Float64})::Bool
+    return _verify_step_orig_eqs!(
+        yc, chk.y_chk_buf, chk.F_full_chk, chk.ce, chk.plan, chk.sidx,
+        chk.ceq, chk.tail_cf_only, chk.θ_full, chk.orig_tol, chk.regs,
+    )
+end
+
+struct _SSScalar1DWorkspace{KSLV<:Union{Nothing,TapeKernel}, OC}
+    y_work::Vector{Float64}
+    y_tmp::Vector{Float64}
+    vi::Int
+    k_res::TapeKernel
+    k_slv::KSLV
+    slave_vars::Vector{Int}
+    has_slaves::Bool
+    domains::Vector{VarDomain}
+    d::VarDomain
+    θ_full::Vector{Float64}
+    tol::Float64
+    regs::Vector{Float64}
+    F_buf::Vector{Float64}
+    yd::Vector{_SS_D1}
+    regs_d::Vector{_SS_D1}
+    F_buf_d::Vector{_SS_D1}
+    orig_checker::OC
+end
+
+function _ss_1d_eval_f(ws::_SSScalar1DWorkspace, x::Float64)::Float64
+    isfinite(x) || return NaN
+    @inbounds ws.y_tmp[ws.vi] = x
+    try
+        if ws.has_slaves
+            _eval_ssa_tape!(ws.y_tmp, ws.k_slv, ws.slave_vars, ws.θ_full;
+                            regs=ws.regs, ε0=_EMPTY_FLOAT64_VEC)
+            @inbounds for sv in ws.slave_vars
+                isfinite(ws.y_tmp[sv]) || return NaN
+            end
+        end
+        residual!(ws.F_buf, ws.k_res, ws.y_tmp, ws.y_tmp, ws.y_tmp,
+                  _EMPTY_FLOAT64_VEC, ws.θ_full; regs=ws.regs)
+        return @inbounds ws.F_buf[1]
+    catch e
+        (e isa DomainError || e isa InexactError) && return NaN
+        rethrow(e)
+    end
+end
+
+function _ss_1d_eval_f_df(ws::_SSScalar1DWorkspace, x::Float64)::Tuple{Float64,Float64}
+    isfinite(x) || return (NaN, NaN)
+    @inbounds ws.yd[ws.vi] = _SS_D1(x, _SS_P1)
+    try
+        if ws.has_slaves
+            _eval_ssa_tape!(ws.yd, ws.k_slv, ws.slave_vars, ws.θ_full;
+                            regs=ws.regs_d, ε0=_EMPTY_FLOAT64_VEC)
+        end
+        residual!(ws.F_buf_d, ws.k_res, ws.yd, ws.yd, ws.yd,
+                  _EMPTY_FLOAT64_VEC, ws.θ_full; regs=ws.regs_d)
+        r = @inbounds ws.F_buf_d[1]
+        return (ForwardDiff.value(r), ForwardDiff.partials(r, 1))
+    catch e
+        (e isa DomainError || e isa InexactError) && return (NaN, NaN)
+        rethrow(e)
+    end
+end
+
+function _ss_1d_accept_and_commit!(ws::_SSScalar1DWorkspace, x::Float64)::Bool
+    _domain_point_ok(ws.d, x) || return false
+    fx = _ss_1d_eval_f(ws, x)
+    (isfinite(fx) && abs(fx) <= ws.tol) || return false
+    if ws.has_slaves
+        @inbounds for sv in ws.slave_vars
+            _domain_point_ok(ws.domains[sv], ws.y_tmp[sv]) || return false
+        end
+    end
+    if ws.orig_checker !== nothing && !ws.orig_checker(ws.y_tmp)
+        return false
+    end
+    @inbounds ws.y_work[ws.vi] = x
+    if ws.has_slaves
+        @inbounds for sv in ws.slave_vars
+            ws.y_work[sv] = ws.y_tmp[sv]
+        end
+    end
+    return true
+end
+
+function _ss_1d_newton!(ws::_SSScalar1DWorkspace, dom::VarDomain, u0::Float64)::Tuple{Float64,Bool}
+    tol = ws.tol
+    u = u0
+    x = _u_to_x_scalar(dom, u)
+    f, df = _ss_1d_eval_f_df(ws, x)
+    (isfinite(f) && isfinite(df)) || return (x, false)
+    if abs(f) <= tol && _ss_1d_accept_and_commit!(ws, x)
+        return (x, true)
+    end
+
+    for _ in 1:60
+        gprime = df * _dx_du_scalar(dom, x)
+        if !(isfinite(gprime) && abs(gprime) > 1e-15)
+            break
+        end
+        max_step = (dom.is_log || dom.kind === :free) ? max(100.0, 10.0 * abs(u)) : 6.0
+        step_u = clamp(-f / gprime, -max_step, max_step)
+        α = 1.0
+        accepted = false
+        while α >= 2.0^(-12)
+            u_try = u + α * step_u
+            x_try = _u_to_x_scalar(dom, u_try)
+            f_try = _ss_1d_eval_f(ws, x_try)
+            if isfinite(f_try) && (abs(f_try) < abs(f) || abs(f_try) <= tol)
+                u = u_try
+                x = x_try
+                f = f_try
+                accepted = true
+                break
+            end
+            α *= 0.5
+        end
+        accepted || break
+        if abs(f) <= tol && _ss_1d_accept_and_commit!(ws, x)
+            return (x, true)
+        end
+        _, df = _ss_1d_eval_f_df(ws, x)
+        isfinite(df) || break
+    end
+    return (x, isfinite(f) && abs(f) <= tol && _ss_1d_accept_and_commit!(ws, x))
+end
+
 """Type-specialized safeguarded 1D solver handling both `:scalar_1d` and 1-tear `:torn_nonlinear`."""
 function _solve_ss_step_1d_typed!(
     y_work::Vector{Float64},
@@ -2028,72 +2182,17 @@ function _solve_ss_step_1d_typed!(
     d = domains[vi]
     y_tmp = copy(y_work)
     F_buf = Vector{Float64}(undef, 1)
-
-    D1 = ForwardDiff.Dual{Nothing,Float64,1}
-    p0 = ForwardDiff.Partials{1,Float64}((0.0,))
-    p1 = ForwardDiff.Partials{1,Float64}((1.0,))
-    yd = Vector{D1}(undef, ny)
+    yd = Vector{_SS_D1}(undef, ny)
     @inbounds for j in 1:ny
-        yd[j] = D1(y_work[j], p0)
+        yd[j] = _SS_D1(y_work[j], _SS_P0)
     end
     n_regs_d = max(k_res.n_regs, KSLV === Nothing ? 0 : k_slv.n_regs)
-    regs_d = Vector{D1}(undef, n_regs_d)
-    F_buf_d = Vector{D1}(undef, 1)
-
-    function eval_f(x::Float64)::Float64
-        isfinite(x) || return NaN
-        @inbounds y_tmp[vi] = x
-        try
-            if has_slaves
-                _eval_ssa_tape!(y_tmp, k_slv, slave_vars, θ_full; regs=regs, ε0=_EMPTY_FLOAT64_VEC)
-                @inbounds for sv in slave_vars
-                    isfinite(y_tmp[sv]) || return NaN
-                end
-            end
-            residual!(F_buf, k_res, y_tmp, y_tmp, y_tmp, _EMPTY_FLOAT64_VEC, θ_full; regs=regs)
-            return @inbounds F_buf[1]
-        catch e
-            (e isa DomainError || e isa InexactError) && return NaN
-            rethrow(e)
-        end
-    end
-
-    function eval_f_df(x::Float64)::Tuple{Float64,Float64}
-        isfinite(x) || return (NaN, NaN)
-        @inbounds yd[vi] = D1(x, p1)
-        try
-            if has_slaves
-                _eval_ssa_tape!(yd, k_slv, slave_vars, θ_full; regs=regs_d, ε0=_EMPTY_FLOAT64_VEC)
-            end
-            residual!(F_buf_d, k_res, yd, yd, yd, _EMPTY_FLOAT64_VEC, θ_full; regs=regs_d)
-            r = @inbounds F_buf_d[1]
-            return (ForwardDiff.value(r), ForwardDiff.partials(r, 1))
-        catch e
-            (e isa DomainError || e isa InexactError) && return (NaN, NaN)
-            rethrow(e)
-        end
-    end
-
-    function accept_and_commit!(x::Float64)::Bool
-        _domain_point_ok(d, x) || return false
-        fx = eval_f(x)
-        (isfinite(fx) && abs(fx) <= tol) || return false
-        if has_slaves
-            @inbounds for sv in slave_vars
-                _domain_point_ok(domains[sv], y_tmp[sv]) || return false
-            end
-        end
-        if orig_checker !== nothing && !orig_checker(y_tmp)
-            return false
-        end
-        @inbounds y_work[vi] = x
-        if has_slaves
-            @inbounds for sv in slave_vars
-                y_work[sv] = y_tmp[sv]
-            end
-        end
-        return true
-    end
+    regs_d = Vector{_SS_D1}(undef, n_regs_d)
+    F_buf_d = Vector{_SS_D1}(undef, 1)
+    ws = _SSScalar1DWorkspace{KSLV,OC}(
+        y_work, y_tmp, vi, k_res, k_slv, slave_vars, has_slaves,
+        domains, d, θ_full, tol, regs, F_buf, yd, regs_d, F_buf_d, orig_checker,
+    )
 
     # 1. Fast initial & 1-step linear check
     x_start = (prefer_initial_guess && _domain_point_ok(d, x_init_val)) ?
@@ -2109,81 +2208,40 @@ function _solve_ss_step_1d_typed!(
 
     for x0 in starts
         _domain_point_ok(d, x0) || continue
-        f0, df0 = eval_f_df(x0)
-        if isfinite(f0) && abs(f0) <= tol && accept_and_commit!(x0)
+        f0, df0 = _ss_1d_eval_f_df(ws, x0)
+        if isfinite(f0) && abs(f0) <= tol && _ss_1d_accept_and_commit!(ws, x0)
             return true
         end
         if isfinite(f0) && isfinite(df0) && abs(df0) > 1e-14
             x_lin = x0 - f0 / df0
-            if _domain_point_ok(d, x_lin) && accept_and_commit!(x_lin)
+            if _domain_point_ok(d, x_lin) && _ss_1d_accept_and_commit!(ws, x_lin)
                 return true
             end
         end
     end
 
     # 2. Safeguarded Newton in domain-transformed (or native) coordinates
-    function _newton_1d(dom::VarDomain, u0::Float64)::Tuple{Float64, Bool}
-        u = u0
-        x = _u_to_x_scalar(dom, u)
-        f, df = eval_f_df(x)
-        (isfinite(f) && isfinite(df)) || return (x, false)
-        if abs(f) <= tol && accept_and_commit!(x)
-            return (x, true)
-        end
-
-        for _ in 1:60
-            gprime = df * _dx_du_scalar(dom, x)
-            if !(isfinite(gprime) && abs(gprime) > 1e-15)
-                break
-            end
-            max_step = (dom.is_log || dom.kind === :free) ? max(100.0, 10.0 * abs(u)) : 6.0
-            step_u = clamp(-f / gprime, -max_step, max_step)
-            α = 1.0
-            accepted = false
-            while α >= 2.0^(-12)
-                u_try = u + α * step_u
-                x_try = _u_to_x_scalar(dom, u_try)
-                f_try = eval_f(x_try)
-                if isfinite(f_try) && (abs(f_try) < abs(f) || abs(f_try) <= tol)
-                    u = u_try
-                    x = x_try
-                    f = f_try
-                    accepted = true
-                    break
-                end
-                α *= 0.5
-            end
-            accepted || break
-            if abs(f) <= tol && accept_and_commit!(x)
-                return (x, true)
-            end
-            _, df = eval_f_df(x)
-            isfinite(df) || break
-        end
-        return (x, isfinite(f) && abs(f) <= tol && accept_and_commit!(x))
-    end
-
     if !d.is_log && d.kind === :unit
         u0_init = _x_to_u_scalar(d, x_start)
         for u0 in (u0_init, 0.0, -0.7, 0.7, -2.0, 2.0, -4.0, 4.0)
-            _, ok = _newton_1d(d, u0)
+            _, ok = _ss_1d_newton!(ws, d, u0)
             ok && return true
         end
     elseif !d.is_log && d.kind === :positive
         u0_init = _x_to_u_scalar(d, x_start)
         for u0 in (u0_init, 0.0, -1.0, 1.0, -2.5, 2.5, 4.5, -4.5)
-            _, ok = _newton_1d(d, u0)
+            _, ok = _ss_1d_newton!(ws, d, u0)
             ok && return true
         end
     else
         for x0 in starts
-            _, ok = _newton_1d(d, x0)
+            _, ok = _ss_1d_newton!(ws, d, x0)
             ok && return true
         end
         if !d.is_log
             d_pos = VarDomain(:positive, 0.0, Inf, false, NaN)
             for u0 in (0.0, -1.0, 1.0, 3.0)
-                _, ok = _newton_1d(d_pos, u0)
+                _, ok = _ss_1d_newton!(ws, d_pos, u0)
                 ok && return true
             end
         end
@@ -2206,9 +2264,9 @@ function _solve_ss_step_1d_typed!(
     prev_f = NaN
     for gx in grid
         _domain_point_ok(d, gx) || continue
-        gf = eval_f(gx)
+        gf = _ss_1d_eval_f(ws, gx)
         isfinite(gf) || continue
-        if abs(gf) <= tol && accept_and_commit!(gx)
+        if abs(gf) <= tol && _ss_1d_accept_and_commit!(ws, gx)
             return true
         end
         if isfinite(prev_f) && sign(gf) != sign(prev_f)
@@ -2222,13 +2280,13 @@ function _solve_ss_step_1d_typed!(
                 else
                     mid
                 end
-                fc = eval_f(c)
+                fc = _ss_1d_eval_f(ws, c)
                 if !isfinite(fc)
                     c = mid
-                    fc = eval_f(c)
+                    fc = _ss_1d_eval_f(ws, c)
                     isfinite(fc) || break
                 end
-                if abs(fc) <= tol && accept_and_commit!(c)
+                if abs(fc) <= tol && _ss_1d_accept_and_commit!(ws, c)
                     return true
                 end
                 if sign(fc) == sign(fa)
@@ -2237,7 +2295,7 @@ function _solve_ss_step_1d_typed!(
                     b, fb = c, fc
                 end
                 if abs(b - a) <= 1e-14 * (1.0 + abs(c))
-                    accept_and_commit!(c) && return true
+                    _ss_1d_accept_and_commit!(ws, c) && return true
                     break
                 end
             end
@@ -2246,6 +2304,467 @@ function _solve_ss_step_1d_typed!(
         prev_f = gf
     end
     return false
+end
+
+struct _SSTearADCore{KSLV<:Union{Nothing,TapeKernel}}
+    y_work::Vector{Float64}
+    tear_vars::Vector{Int}
+    m::Int
+    ny::Int
+    k_res::TapeKernel
+    k_slv::KSLV
+    slave_vars::Vector{Int}
+    has_slaves::Bool
+    colors::Vector{Int}
+    θ_full::Vector{Float64}
+    n_regs_blk::Int
+end
+
+function _ss_tear_eval_ad(core::_SSTearADCore, x::AbstractVector{D}) where {D<:Real}
+    ny = core.ny
+    m = core.m
+    yd = Vector{D}(undef, ny)
+    y_work = core.y_work
+    @inbounds for i in 1:ny
+        yd[i] = D(y_work[i])
+    end
+    tear_vars = core.tear_vars
+    @inbounds for j in 1:m
+        yd[tear_vars[j]] = x[j]
+    end
+    regs_d = Vector{D}(undef, core.n_regs_blk)
+    if core.has_slaves
+        _eval_ssa_tape!(yd, core.k_slv, core.slave_vars, core.θ_full;
+                        regs=regs_d, ε0=_EMPTY_FLOAT64_VEC)
+    end
+    F_d = Vector{D}(undef, m)
+    residual!(F_d, core.k_res, yd, yd, yd, _EMPTY_FLOAT64_VEC, core.θ_full; regs=regs_d)
+    return F_d
+end
+
+struct _SSTearWorkspace{KSLV<:Union{Nothing,TapeKernel}, OC}
+    ad_core::_SSTearADCore{KSLV}
+    y_work::Vector{Float64}
+    y_tmp::Vector{Float64}
+    tear_vars::Vector{Int}
+    m::Int
+    k_res::TapeKernel
+    k_slv::KSLV
+    slave_vars::Vector{Int}
+    has_slaves::Bool
+    S_sub::BitMatrix
+    colors::Vector{Int}
+    n_colors::Int
+    use_colored::Bool
+    domains::Vector{VarDomain}
+    tear_domains::Vector{VarDomain}
+    θ_full::Vector{Float64}
+    tol::Float64
+    regs_f::Vector{Float64}
+    F_chk_blk::Vector{Float64}
+    t_zeros::Vector{Float64}
+    J_comp::Matrix{Float64}
+    orig_checker::OC
+end
+
+function _ss_tear_eval!(ws::_SSTearWorkspace, F::AbstractVector{Float64}, x::AbstractVector{Float64})
+    y_tmp = ws.y_tmp
+    tear_vars = ws.tear_vars
+    @inbounds for j in 1:ws.m
+        y_tmp[tear_vars[j]] = x[j]
+    end
+    if ws.has_slaves
+        _eval_ssa_tape!(y_tmp, ws.k_slv, ws.slave_vars, ws.θ_full;
+                        regs=ws.regs_f, ε0=_EMPTY_FLOAT64_VEC)
+    end
+    residual!(F, ws.k_res, y_tmp, y_tmp, y_tmp, _EMPTY_FLOAT64_VEC, ws.θ_full; regs=ws.regs_f)
+    return F
+end
+
+function _ss_tear_accept_and_commit!(ws::_SSTearWorkspace, x_sol::Vector{Float64})::Bool
+    m = ws.m
+    tear_domains = ws.tear_domains
+    @inbounds for j in 1:m
+        _domain_point_ok(tear_domains[j], x_sol[j]) || return false
+    end
+    ok_ev = try
+        _ss_tear_eval!(ws, ws.F_chk_blk, x_sol)
+        all(isfinite, ws.F_chk_blk)
+    catch e
+        (e isa DomainError || e isa InexactError) ? false : rethrow(e)
+    end
+    ok_ev || return false
+    maximum(abs, ws.F_chk_blk) <= ws.tol || return false
+    if ws.has_slaves
+        @inbounds for sv in ws.slave_vars
+            _domain_point_ok(ws.domains[sv], ws.y_tmp[sv]) || return false
+        end
+    end
+    if ws.orig_checker !== nothing && !ws.orig_checker(ws.y_tmp)
+        return false
+    end
+    @inbounds for j in 1:m
+        ws.y_work[ws.tear_vars[j]] = x_sol[j]
+    end
+    if ws.has_slaves
+        @inbounds for sv in ws.slave_vars
+            ws.y_work[sv] = ws.y_tmp[sv]
+        end
+    end
+    return true
+end
+
+struct _SSTearNativeRes{W<:_SSTearWorkspace} <: Function
+    ws::W
+end
+@inline (f::_SSTearNativeRes)(F::AbstractVector{Float64}, x::AbstractVector{Float64}) =
+    _ss_tear_eval!(f.ws, F, x)
+
+struct _SSTearNativeCheck{W<:_SSTearWorkspace} <: Function
+    ws::W
+end
+function (chk::_SSTearNativeCheck)(xv::Vector{Float64})::Bool
+    ws = chk.ws
+    @inbounds for j in 1:ws.m
+        _domain_point_ok(ws.tear_domains[j], xv[j]) || return false
+    end
+    if ws.has_slaves
+        @inbounds for sv in ws.slave_vars
+            _domain_point_ok(ws.domains[sv], ws.y_tmp[sv]) || return false
+        end
+    end
+    return true
+end
+
+struct _SSTearNativeDenseAD{KSLV<:Union{Nothing,TapeKernel}} <: Function
+    core::_SSTearADCore{KSLV}
+end
+@inline (f::_SSTearNativeDenseAD)(x::AbstractVector) = _ss_tear_eval_ad(f.core, x)
+
+struct _SSTearNativeColoredAD{KSLV<:Union{Nothing,TapeKernel}} <: Function
+    core::_SSTearADCore{KSLV}
+    x_ad_ref::Vector{Float64}
+end
+function (f::_SSTearNativeColoredAD)(t::AbstractVector)
+    D = eltype(t)
+    m = f.core.m
+    colors = f.core.colors
+    xref = f.x_ad_ref
+    xd = Vector{D}(undef, m)
+    @inbounds for j in 1:m
+        c = colors[j]
+        xd[j] = c == 0 ? D(xref[j]) : xref[j] + t[c]
+    end
+    return _ss_tear_eval_ad(f.core, xd)
+end
+
+struct _SSTearNativeJac{W<:_SSTearWorkspace, KSLV<:Union{Nothing,TapeKernel}, CCol, CDen} <: Function
+    ws::W
+    f_col::_SSTearNativeColoredAD{KSLV}
+    f_den::_SSTearNativeDenseAD{KSLV}
+    cfg_col::CCol
+    cfg_den::CDen
+end
+function (jf::_SSTearNativeJac)(J::AbstractMatrix{Float64}, x::AbstractVector{Float64})
+    ws = jf.ws
+    if ws.use_colored && jf.cfg_col !== nothing
+        copyto!(jf.f_col.x_ad_ref, x)
+        ForwardDiff.jacobian!(ws.J_comp, jf.f_col, ws.t_zeros, jf.cfg_col)
+        fill!(J, 0.0)
+        m = ws.m
+        colors = ws.colors
+        S_sub = ws.S_sub
+        J_comp = ws.J_comp
+        @inbounds for j in 1:m
+            c = colors[j]
+            c == 0 && continue
+            for i in 1:m
+                S_sub[i, j] && (J[i, j] = J_comp[i, c])
+            end
+        end
+    elseif jf.cfg_den !== nothing
+        ForwardDiff.jacobian!(J, jf.f_den, x, jf.cfg_den)
+    end
+    return J
+end
+
+function _ss_tear_make_native_bundle(ws::_SSTearWorkspace{KSLV}) where {KSLV}
+    x_ad_ref = Vector{Float64}(undef, ws.m)
+    f_col = _SSTearNativeColoredAD{KSLV}(ws.ad_core, x_ad_ref)
+    f_den = _SSTearNativeDenseAD{KSLV}(ws.ad_core)
+    cfg_col = ws.use_colored ? ForwardDiff.JacobianConfig(f_col, ws.t_zeros) : nothing
+    cfg_den = !ws.use_colored ? ForwardDiff.JacobianConfig(f_den, x_ad_ref) : nothing
+    f_res = _SSTearNativeRes(ws)
+    j_nat = _SSTearNativeJac(ws, f_col, f_den, cfg_col, cfg_den)
+    chk_nat = _SSTearNativeCheck(ws)
+    return (f_res, j_nat, chk_nat)
+end
+
+struct _SSTearTransRes{W<:_SSTearWorkspace} <: Function
+    ws::W
+    doms::Vector{VarDomain}
+    x_buf::Vector{Float64}
+end
+function (f::_SSTearTransRes)(F::AbstractVector{Float64}, u::AbstractVector{Float64})
+    @inbounds for j in 1:f.ws.m
+        f.x_buf[j] = _u_to_x_scalar(f.doms[j], u[j])
+    end
+    return _ss_tear_eval!(f.ws, F, f.x_buf)
+end
+
+struct _SSTearTransCheck{W<:_SSTearWorkspace} <: Function
+    ws::W
+    x_buf::Vector{Float64}
+end
+function (chk::_SSTearTransCheck)(::Vector{Float64})::Bool
+    ws = chk.ws
+    @inbounds for j in 1:ws.m
+        _domain_point_ok(ws.tear_domains[j], chk.x_buf[j]) || return false
+    end
+    if ws.has_slaves
+        @inbounds for sv in ws.slave_vars
+            _domain_point_ok(ws.domains[sv], ws.y_tmp[sv]) || return false
+        end
+    end
+    return true
+end
+
+struct _SSTearTransDenseAD{KSLV<:Union{Nothing,TapeKernel}} <: Function
+    core::_SSTearADCore{KSLV}
+    doms::Vector{VarDomain}
+end
+function (f::_SSTearTransDenseAD)(uv::AbstractVector)
+    D = eltype(uv)
+    m = f.core.m
+    doms = f.doms
+    xd = Vector{D}(undef, m)
+    @inbounds for j in 1:m
+        xd[j] = _u_to_x_scalar(doms[j], uv[j])
+    end
+    return _ss_tear_eval_ad(f.core, xd)
+end
+
+struct _SSTearTransColoredAD{KSLV<:Union{Nothing,TapeKernel}} <: Function
+    core::_SSTearADCore{KSLV}
+    doms::Vector{VarDomain}
+    u_ad_ref::Vector{Float64}
+end
+function (f::_SSTearTransColoredAD)(t::AbstractVector)
+    D = eltype(t)
+    m = f.core.m
+    colors = f.core.colors
+    doms = f.doms
+    uref = f.u_ad_ref
+    xd = Vector{D}(undef, m)
+    @inbounds for j in 1:m
+        c = colors[j]
+        dj = doms[j]
+        xd[j] = c == 0 ? D(_u_to_x_scalar(dj, uref[j])) : _u_to_x_scalar(dj, uref[j] + t[c])
+    end
+    return _ss_tear_eval_ad(f.core, xd)
+end
+
+struct _SSTearTransJac{W<:_SSTearWorkspace, KSLV<:Union{Nothing,TapeKernel}, CCol, CDen} <: Function
+    ws::W
+    f_col::_SSTearTransColoredAD{KSLV}
+    f_den::_SSTearTransDenseAD{KSLV}
+    cfg_col::CCol
+    cfg_den::CDen
+end
+function (jf::_SSTearTransJac)(J::AbstractMatrix{Float64}, u::AbstractVector{Float64})
+    ws = jf.ws
+    if ws.use_colored && jf.cfg_col !== nothing
+        copyto!(jf.f_col.u_ad_ref, u)
+        ForwardDiff.jacobian!(ws.J_comp, jf.f_col, ws.t_zeros, jf.cfg_col)
+        fill!(J, 0.0)
+        m = ws.m
+        colors = ws.colors
+        S_sub = ws.S_sub
+        J_comp = ws.J_comp
+        @inbounds for j in 1:m
+            c = colors[j]
+            c == 0 && continue
+            for i in 1:m
+                S_sub[i, j] && (J[i, j] = J_comp[i, c])
+            end
+        end
+    elseif jf.cfg_den !== nothing
+        ForwardDiff.jacobian!(J, jf.f_den, u, jf.cfg_den)
+    end
+    return J
+end
+
+function _ss_tear_make_trans_bundle(ws::_SSTearWorkspace{KSLV}, doms::Vector{VarDomain}) where {KSLV}
+    x_buf = Vector{Float64}(undef, ws.m)
+    u_ad_ref = Vector{Float64}(undef, ws.m)
+    f_u = _SSTearTransRes(ws, doms, x_buf)
+    chk_u = _SSTearTransCheck(ws, x_buf)
+    f_col = _SSTearTransColoredAD{KSLV}(ws.ad_core, doms, u_ad_ref)
+    f_den = _SSTearTransDenseAD{KSLV}(ws.ad_core, doms)
+    cfg_col = ws.use_colored ? ForwardDiff.JacobianConfig(f_col, ws.t_zeros) : nothing
+    cfg_den = !ws.use_colored ? ForwardDiff.JacobianConfig(f_den, u_ad_ref) : nothing
+    j_u = _SSTearTransJac(ws, f_col, f_den, cfg_col, cfg_den)
+    return (f_u, j_u, chk_u)
+end
+
+function _ss_tear_u_to_x_vec(doms::Vector{VarDomain}, u::AbstractVector{Float64}, m::Int)::Vector{Float64}
+    xc = Vector{Float64}(undef, m)
+    @inbounds for j in 1:m
+        xc[j] = _u_to_x_scalar(doms[j], u[j])
+    end
+    return xc
+end
+
+function _ss_tear_x_to_u_vec(doms::Vector{VarDomain}, xs::Vector{Float64}, m::Int)::Vector{Float64}
+    uc = Vector{Float64}(undef, m)
+    @inbounds for j in 1:m
+        uc[j] = _x_to_u_scalar(doms[j], xs[j])
+    end
+    return uc
+end
+
+function _ss_tear_make_start(
+    tear_domains::Vector{VarDomain},
+    pos_s::Float64,
+    unit_s::Float64,
+    free_s::Float64,
+)::Vector{Float64}
+    m = length(tear_domains)
+    xs = Vector{Float64}(undef, m)
+    @inbounds for j in 1:m
+        dj = tear_domains[j]
+        xs[j] = if dj.is_log
+            log(pos_s)
+        elseif dj.kind === :unit
+            unit_s
+        elseif dj.kind === :positive
+            pos_s
+        else
+            free_s
+        end
+    end
+    return xs
+end
+
+function _ss_has_transformed_domain(doms::Vector{VarDomain})::Bool
+    @inbounds for d in doms
+        (!d.is_log && d.kind !== :free) && return true
+    end
+    return false
+end
+
+function _ss_has_free_unlogged_domain(doms::Vector{VarDomain})::Bool
+    @inbounds for d in doms
+        (!d.is_log && d.kind === :free) && return true
+    end
+    return false
+end
+
+function _ss_valid_colors(colors::Vector{Int}, n_colors::Int)::Bool
+    @inbounds for c in colors
+        (0 <= c <= n_colors) || return false
+    end
+    return true
+end
+
+function _ss_contains_vec(list::Vector{Vector{Float64}}, v::Vector{Float64})::Bool
+    for x in list
+        x == v && return true
+    end
+    return false
+end
+
+function _ss_tear_run_transformed!(
+    ws::_SSTearWorkspace,
+    doms::Vector{VarDomain},
+    bundle,
+    u_candidates::Vector{Vector{Float64}};
+    newton_only::Bool=false,
+    dogleg_only::Bool=false,
+    equilibrate::Bool=false,
+    lm_only::Bool=false,
+    dl_maxiters::Int=150,
+)
+    m = ws.m
+    tol = ws.tol
+    isempty(u_candidates) && return (false, zeros(Float64, m), Inf)
+    f_u, j_u, chk_u = bundle
+
+    best_u = u_candidates[1]
+    best_rn = Inf
+    F_probe = Vector{Float64}(undef, m)
+    for u0 in u_candidates
+        _safe_eval_residual!(f_u, F_probe, u0) || continue
+        rn0 = maximum(abs, F_probe)
+        if rn0 <= tol
+            x_cand = _ss_tear_u_to_x_vec(doms, u0, m)
+            _ss_tear_accept_and_commit!(ws, x_cand) && return (true, u0, rn0)
+        end
+
+        u_for_dl = u0
+        rn_for_dl = rn0
+        if !dogleg_only && !lm_only
+            u_nt, rn_nt, ok_nt = _solve_ss_damped_newton(
+                f_u, j_u, u0, tol;
+                maxiters=40, max_step=8.0, equilibrate=equilibrate, check_state=chk_u,
+            )
+            if ok_nt
+                x_cand = _ss_tear_u_to_x_vec(doms, u_nt, m)
+                _ss_tear_accept_and_commit!(ws, x_cand) && return (true, u_nt, rn_nt)
+            end
+            if isfinite(rn_nt) && rn_nt < best_rn
+                best_rn = rn_nt
+                best_u = u_nt
+            end
+            if isfinite(rn_nt) && rn_nt < rn_for_dl
+                u_for_dl = u_nt
+                rn_for_dl = rn_nt
+            end
+        end
+        newton_only && continue
+
+        # Row-equilibrated Marquardt LM (primary for lm_only or multi-scale m > 8)
+        if lm_only || m > 8
+            u_lm, rn_lm, ok_lm = _solve_ss_lm_polish(
+                f_u, j_u, u_for_dl, tol;
+                maxiters=55, max_step=8.0, check_state=chk_u,
+            )
+            if ok_lm
+                x_cand = _ss_tear_u_to_x_vec(doms, u_lm, m)
+                _ss_tear_accept_and_commit!(ws, x_cand) && return (true, u_lm, rn_lm)
+            end
+            if isfinite(rn_lm) && rn_lm < best_rn
+                best_rn = rn_lm
+                best_u = u_lm
+            end
+            if isfinite(rn_lm) && rn_lm < rn_for_dl
+                u_for_dl = u_lm
+                rn_for_dl = rn_lm
+            end
+            lm_only && continue
+        end
+
+        res_u = _solve_nonlinear_dogleg(f_u, u_for_dl; jac! = j_u, abstol=tol, maxiters=dl_maxiters)
+        if res_u.converged
+            x_cand = _ss_tear_u_to_x_vec(doms, res_u.u, m)
+            _ss_tear_accept_and_commit!(ws, x_cand) && return (true, res_u.u, res_u.resnorm)
+        end
+        if res_u.resnorm < best_rn
+            best_rn = res_u.resnorm
+            best_u = res_u.u
+        end
+        if isfinite(res_u.resnorm) && res_u.resnorm < 10.0
+            u_pol, _, ok_pol = _solve_ss_lm_polish(
+                f_u, j_u, res_u.u, tol;
+                maxiters=45, max_step=8.0, check_state=chk_u,
+            )
+            if ok_pol
+                x_cand = _ss_tear_u_to_x_vec(doms, u_pol, m)
+                _ss_tear_accept_and_commit!(ws, x_cand) && return (true, u_pol, 0.0)
+            end
+        end
+    end
+    return (false, best_u, best_rn)
 end
 
 """Type-specialized multi-strategy solver for coupled `:torn_nonlinear` blocks (`m >= 2`)."""
@@ -2279,10 +2798,13 @@ function _solve_ss_step_nd_typed!(
         end
     end
 
-    tear_domains = VarDomain[domains[vi] for vi in tear_vars]
-    has_transformed = any(d -> !d.is_log && d.kind !== :free, tear_domains)
+    tear_domains = Vector{VarDomain}(undef, m)
+    @inbounds for j in 1:m
+        tear_domains[j] = domains[tear_vars[j]]
+    end
+    has_transformed = _ss_has_transformed_domain(tear_domains)
     use_colored = (m > 8) && size(S_sub) == (m, m) && length(colors) == m && (0 < n_colors < m) &&
-                  all(c -> 0 <= c <= n_colors, colors)
+                  _ss_valid_colors(colors, n_colors)
 
     y_tmp = copy(y_work)
     F_chk_blk = Vector{Float64}(undef, m)
@@ -2291,253 +2813,15 @@ function _solve_ss_step_nd_typed!(
     t_zeros = use_colored ? zeros(Float64, n_colors) : _EMPTY_FLOAT64_VEC
     J_comp = use_colored ? Matrix{Float64}(undef, m, n_colors) : Matrix{Float64}(undef, 0, 0)
 
-    function eval_tear!(F::AbstractVector{Float64}, x::AbstractVector{Float64})
-        @inbounds for j in 1:m
-            y_tmp[tear_vars[j]] = x[j]
-        end
-        if has_slaves
-            _eval_ssa_tape!(y_tmp, k_slv, slave_vars, θ_full; regs=regs_f, ε0=_EMPTY_FLOAT64_VEC)
-        end
-        residual!(F, k_res, y_tmp, y_tmp, y_tmp, _EMPTY_FLOAT64_VEC, θ_full; regs=regs_f)
-        return F
-    end
-
-    function eval_tear_ad(x::AbstractVector{D}) where {D<:Real}
-        yd = Vector{D}(undef, ny)
-        @inbounds for i in 1:ny
-            yd[i] = D(y_work[i])
-        end
-        @inbounds for j in 1:m
-            yd[tear_vars[j]] = x[j]
-        end
-        regs_d = Vector{D}(undef, n_regs_blk)
-        if has_slaves
-            _eval_ssa_tape!(yd, k_slv, slave_vars, θ_full; regs=regs_d, ε0=_EMPTY_FLOAT64_VEC)
-        end
-        F_d = Vector{D}(undef, m)
-        residual!(F_d, k_res, yd, yd, yd, _EMPTY_FLOAT64_VEC, θ_full; regs=regs_d)
-        return F_d
-    end
-
-    x_ad_ref = Vector{Float64}(undef, m)
-    function _eval_colored_native(t)
-        D = eltype(t)
-        xd = Vector{D}(undef, m)
-        @inbounds for j in 1:m
-            c = colors[j]
-            xd[j] = c == 0 ? D(x_ad_ref[j]) : x_ad_ref[j] + t[c]
-        end
-        return eval_tear_ad(xd)
-    end
-    cfg_col_native = use_colored ? ForwardDiff.JacobianConfig(_eval_colored_native, t_zeros) : nothing
-    cfg_den_native = !use_colored ? ForwardDiff.JacobianConfig(eval_tear_ad, x_ad_ref) : nothing
-
-    function jac_native!(J::AbstractMatrix{Float64}, x::AbstractVector{Float64})
-        if use_colored && cfg_col_native !== nothing
-            copyto!(x_ad_ref, x)
-            ForwardDiff.jacobian!(J_comp, _eval_colored_native, t_zeros, cfg_col_native)
-            fill!(J, 0.0)
-            @inbounds for j in 1:m
-                c = colors[j]
-                c == 0 && continue
-                for i in 1:m
-                    S_sub[i, j] && (J[i, j] = J_comp[i, c])
-                end
-            end
-        elseif cfg_den_native !== nothing
-            ForwardDiff.jacobian!(J, eval_tear_ad, x, cfg_den_native)
-        end
-        return J
-    end
-
-    function _check_state_native(xv::Vector{Float64})::Bool
-        @inbounds for j in 1:m
-            _domain_point_ok(tear_domains[j], xv[j]) || return false
-        end
-        if has_slaves
-            @inbounds for sv in slave_vars
-                _domain_point_ok(domains[sv], y_tmp[sv]) || return false
-            end
-        end
-        return true
-    end
-
-    function accept_and_commit!(x_sol::Vector{Float64})::Bool
-        @inbounds for j in 1:m
-            _domain_point_ok(tear_domains[j], x_sol[j]) || return false
-        end
-        ok_ev = try
-            eval_tear!(F_chk_blk, x_sol)
-            all(isfinite, F_chk_blk)
-        catch e
-            (e isa DomainError || e isa InexactError) ? false : rethrow(e)
-        end
-        ok_ev || return false
-        maximum(abs, F_chk_blk) <= tol || return false
-        if has_slaves
-            @inbounds for sv in slave_vars
-                _domain_point_ok(domains[sv], y_tmp[sv]) || return false
-            end
-        end
-        if orig_checker !== nothing && !orig_checker(y_tmp)
-            return false
-        end
-        @inbounds for j in 1:m
-            y_work[tear_vars[j]] = x_sol[j]
-        end
-        if has_slaves
-            @inbounds for sv in slave_vars
-                y_work[sv] = y_tmp[sv]
-            end
-        end
-        return true
-    end
-
-    # Helper to run domain-transformed damped Newton + equilibrated LM + Dogleg-TR for a given domain vector
-    function _run_transformed(
-        doms::Vector{VarDomain},
-        u_candidates::Vector{Vector{Float64}};
-        newton_only::Bool=false,
-        dogleg_only::Bool=false,
-        equilibrate::Bool=false,
-        lm_only::Bool=false,
-        dl_maxiters::Int=150,
+    ad_core = _SSTearADCore{KSLV}(
+        y_work, tear_vars, m, ny, k_res, k_slv, slave_vars, has_slaves,
+        colors, θ_full, n_regs_blk,
     )
-        isempty(u_candidates) && return (false, zeros(Float64, m), Inf)
-        x_buf = Vector{Float64}(undef, m)
-        function f_u!(F::AbstractVector{Float64}, u::AbstractVector{Float64})
-            @inbounds for j in 1:m
-                x_buf[j] = _u_to_x_scalar(doms[j], u[j])
-            end
-            return eval_tear!(F, x_buf)
-        end
-        function _check_state_u(::Vector{Float64})::Bool
-            @inbounds for j in 1:m
-                _domain_point_ok(tear_domains[j], x_buf[j]) || return false
-            end
-            if has_slaves
-                @inbounds for sv in slave_vars
-                    _domain_point_ok(domains[sv], y_tmp[sv]) || return false
-                end
-            end
-            return true
-        end
-        u_ad_ref = Vector{Float64}(undef, m)
-        function _eval_colored_u(t)
-            D = eltype(t)
-            xd = Vector{D}(undef, m)
-            @inbounds for j in 1:m
-                c = colors[j]
-                dj = doms[j]
-                xd[j] = c == 0 ? D(_u_to_x_scalar(dj, u_ad_ref[j])) : _u_to_x_scalar(dj, u_ad_ref[j] + t[c])
-            end
-            return eval_tear_ad(xd)
-        end
-        function _eval_dense_u(uv)
-            D = eltype(uv)
-            xd = Vector{D}(undef, m)
-            @inbounds for j in 1:m
-                xd[j] = _u_to_x_scalar(doms[j], uv[j])
-            end
-            return eval_tear_ad(xd)
-        end
-        cfg_col_u = use_colored ? ForwardDiff.JacobianConfig(_eval_colored_u, t_zeros) : nothing
-        cfg_den_u = !use_colored ? ForwardDiff.JacobianConfig(_eval_dense_u, u_ad_ref) : nothing
-
-        function j_u!(J::AbstractMatrix{Float64}, u::AbstractVector{Float64})
-            if use_colored && cfg_col_u !== nothing
-                copyto!(u_ad_ref, u)
-                ForwardDiff.jacobian!(J_comp, _eval_colored_u, t_zeros, cfg_col_u)
-                fill!(J, 0.0)
-                @inbounds for j in 1:m
-                    c = colors[j]
-                    c == 0 && continue
-                    for i in 1:m
-                        S_sub[i, j] && (J[i, j] = J_comp[i, c])
-                    end
-                end
-            elseif cfg_den_u !== nothing
-                ForwardDiff.jacobian!(J, _eval_dense_u, u, cfg_den_u)
-            end
-            return J
-        end
-
-        best_u = u_candidates[1]
-        best_rn = Inf
-        F_probe = Vector{Float64}(undef, m)
-        for u0 in u_candidates
-            _safe_eval_residual!(f_u!, F_probe, u0) || continue
-            rn0 = maximum(abs, F_probe)
-            if rn0 <= tol
-                x_cand = Float64[_u_to_x_scalar(doms[j], u0[j]) for j in 1:m]
-                accept_and_commit!(x_cand) && return (true, u0, rn0)
-            end
-
-            u_for_dl = u0
-            rn_for_dl = rn0
-            if !dogleg_only && !lm_only
-                u_nt, rn_nt, ok_nt = _solve_ss_damped_newton(
-                    f_u!, j_u!, u0, tol;
-                    maxiters=40, max_step=8.0, equilibrate=equilibrate, check_state=_check_state_u,
-                )
-                if ok_nt
-                    x_cand = Float64[_u_to_x_scalar(doms[j], u_nt[j]) for j in 1:m]
-                    accept_and_commit!(x_cand) && return (true, u_nt, rn_nt)
-                end
-                if isfinite(rn_nt) && rn_nt < best_rn
-                    best_rn = rn_nt
-                    best_u = u_nt
-                end
-                if isfinite(rn_nt) && rn_nt < rn_for_dl
-                    u_for_dl = u_nt
-                    rn_for_dl = rn_nt
-                end
-            end
-            newton_only && continue
-
-            # Row-equilibrated Marquardt LM (primary for lm_only or multi-scale m > 8)
-            if lm_only || m > 8
-                u_lm, rn_lm, ok_lm = _solve_ss_lm_polish(
-                    f_u!, j_u!, u_for_dl, tol;
-                    maxiters=55, max_step=8.0, check_state=_check_state_u,
-                )
-                if ok_lm
-                    x_cand = Float64[_u_to_x_scalar(doms[j], u_lm[j]) for j in 1:m]
-                    accept_and_commit!(x_cand) && return (true, u_lm, rn_lm)
-                end
-                if isfinite(rn_lm) && rn_lm < best_rn
-                    best_rn = rn_lm
-                    best_u = u_lm
-                end
-                if isfinite(rn_lm) && rn_lm < rn_for_dl
-                    u_for_dl = u_lm
-                    rn_for_dl = rn_lm
-                end
-                lm_only && continue
-            end
-
-            res_u = _solve_nonlinear_dogleg(f_u!, u_for_dl; jac! = j_u!, abstol=tol, maxiters=dl_maxiters)
-            if res_u.converged
-                x_cand = Float64[_u_to_x_scalar(doms[j], res_u.u[j]) for j in 1:m]
-                accept_and_commit!(x_cand) && return (true, res_u.u, res_u.resnorm)
-            end
-            if res_u.resnorm < best_rn
-                best_rn = res_u.resnorm
-                best_u = res_u.u
-            end
-            if isfinite(res_u.resnorm) && res_u.resnorm < 10.0
-                u_pol, _, ok_pol = _solve_ss_lm_polish(
-                    f_u!, j_u!, res_u.u, tol;
-                    maxiters=45, max_step=8.0, check_state=_check_state_u,
-                )
-                if ok_pol
-                    x_cand = Float64[_u_to_x_scalar(doms[j], u_pol[j]) for j in 1:m]
-                    accept_and_commit!(x_cand) && return (true, u_pol, 0.0)
-                end
-            end
-        end
-        return (false, best_u, best_rn)
-    end
+    ws = _SSTearWorkspace{KSLV,OC}(
+        ad_core, y_work, y_tmp, tear_vars, m, k_res, k_slv, slave_vars, has_slaves,
+        S_sub, colors, n_colors, use_colored, domains, tear_domains,
+        θ_full, tol, regs_f, F_chk_blk, t_zeros, J_comp, orig_checker,
+    )
 
     # Initial domain-interior starting vector
     x_start = Vector{Float64}(undef, m)
@@ -2551,72 +2835,63 @@ function _solve_ss_step_nd_typed!(
         end
     end
 
-    # Strategy 1: Fast 1-step linear / Newton check from x_start
+    # Fast zero-AD check when x_start is already a steady state (common on warm starts / parameter sweeps)
     F_try = Vector{Float64}(undef, m)
-    J_try = Matrix{Float64}(undef, m, m)
-    try
-        eval_tear!(F_try, x_start)
-        if all(isfinite, F_try)
-            if maximum(abs, F_try) <= tol && accept_and_commit!(x_start)
-                return true
-            end
-            jac_native!(J_try, x_start)
+    start_eval_ok = try
+        _ss_tear_eval!(ws, F_try, x_start)
+        all(isfinite, F_try)
+    catch e
+        (e isa DomainError || e isa InexactError) ? false : rethrow(e)
+    end
+    if start_eval_ok && maximum(abs, F_try) <= tol && _ss_tear_accept_and_commit!(ws, x_start)
+        return true
+    end
+
+    eval_tear, jac_native, chk_native = _ss_tear_make_native_bundle(ws)
+
+    # Strategy 1: Fast 1-step linear / Newton check from x_start
+    if start_eval_ok
+        J_try = Matrix{Float64}(undef, m, m)
+        try
+            jac_native(J_try, x_start)
             if all(isfinite, J_try)
                 FJ = lu!(J_try; check=false)
                 if issuccess(FJ)
                     x_lin = x_start .- (FJ \ F_try)
-                    if all(isfinite, x_lin) && accept_and_commit!(x_lin)
+                    if all(isfinite, x_lin) && _ss_tear_accept_and_commit!(ws, x_lin)
                         return true
                     end
                 end
             end
+        catch e
+            (e isa DomainError || e isa InexactError) || rethrow(e)
         end
-    catch e
-        (e isa DomainError || e isa InexactError) || rethrow(e)
     end
 
     best_nat_x = x_start
     best_nat_rn = Inf
 
-    # Helper to construct domain-respecting positive-interior starts (including positive :free entries)
-    function _make_start(pos_s::Float64, unit_s::Float64, free_s::Float64)::Vector{Float64}
-        xs = Vector{Float64}(undef, m)
-        @inbounds for j in 1:m
-            dj = tear_domains[j]
-            xs[j] = if dj.is_log
-                log(pos_s)
-            elseif dj.kind === :unit
-                unit_s
-            elseif dj.kind === :positive
-                pos_s
-            else
-                free_s
-            end
-        end
-        return xs
-    end
-
-    x_pos1 = _make_start(1.0, 0.35, 1.0)
-    x_pos05 = _make_start(0.5, 0.35, 0.5)
-    x_pos2 = _make_start(2.0, 0.35, 2.0)
-    x_pos03 = _make_start(0.3, 0.3, 0.3)
-    x_pos01 = _make_start(0.1, 0.2, 0.1)
+    x_pos1 = _ss_tear_make_start(tear_domains, 1.0, 0.35, 1.0)
+    x_pos05 = _ss_tear_make_start(tear_domains, 0.5, 0.35, 0.5)
+    x_pos2 = _ss_tear_make_start(tear_domains, 2.0, 0.35, 2.0)
+    x_pos03 = _ss_tear_make_start(tear_domains, 0.3, 0.3, 0.3)
+    x_pos01 = _ss_tear_make_start(tear_domains, 0.1, 0.2, 0.1)
 
     # Strategy 2a: Fast native damped Newton sweep FIRST — row-equilibrated (gnss_2010 ~1.8 ms,
     # nawm_2008) followed by plain unscaled (sw07_nonlinear ~80 µs) before transformed/LM/Dogleg sweeps.
     nat_fast_starts = Vector{Float64}[x_start]
     if !prefer_initial_guess
         for xc in (x_pos1, x_pos05, x_pos2)
-            any(==(xc), nat_fast_starts) || push!(nat_fast_starts, xc)
+            _ss_contains_vec(nat_fast_starts, xc) || push!(nat_fast_starts, xc)
         end
     end
     for equil in (true, false)
         for xs_cand in nat_fast_starts
             x_nt, rn_nt, ok_nt = _solve_ss_damped_newton(
-                eval_tear!, jac_native!, xs_cand, tol;
-                maxiters=55, equilibrate=equil, check_state=_check_state_native,
+                eval_tear, jac_native, xs_cand, tol;
+                maxiters=55, equilibrate=equil, check_state=chk_native,
             )
-            ok_nt && accept_and_commit!(x_nt) && return true
+            ok_nt && _ss_tear_accept_and_commit!(ws, x_nt) && return true
             if isfinite(rn_nt) && rn_nt < best_nat_rn
                 best_nat_rn = rn_nt
                 best_nat_x = x_nt
@@ -2627,12 +2902,12 @@ function _solve_ss_step_nd_typed!(
     if !has_transformed
         if !prefer_initial_guess
             for xs_alt in (x_pos03, x_pos01, zeros(Float64, m))
-                any(==(xs_alt), nat_fast_starts) && continue
+                _ss_contains_vec(nat_fast_starts, xs_alt) && continue
                 x_na, rn_na, ok_na = _solve_ss_damped_newton(
-                    eval_tear!, jac_native!, xs_alt, tol;
-                    maxiters=35, equilibrate=false, check_state=_check_state_native,
+                    eval_tear, jac_native, xs_alt, tol;
+                    maxiters=35, equilibrate=false, check_state=chk_native,
                 )
-                ok_na && accept_and_commit!(x_na) && return true
+                ok_na && _ss_tear_accept_and_commit!(ws, x_na) && return true
                 if isfinite(rn_na) && rn_na < best_nat_rn
                     best_nat_rn = rn_na
                     best_nat_x = x_na
@@ -2641,18 +2916,18 @@ function _solve_ss_step_nd_typed!(
         end
         if m > 8
             x_lm, rn_lm, ok_lm = _solve_ss_lm_polish(
-                eval_tear!, jac_native!, isfinite(best_nat_rn) ? best_nat_x : x_start, tol;
-                maxiters=55, check_state=_check_state_native,
+                eval_tear, jac_native, isfinite(best_nat_rn) ? best_nat_x : x_start, tol;
+                maxiters=55, check_state=chk_native,
             )
-            ok_lm && accept_and_commit!(x_lm) && return true
+            ok_lm && _ss_tear_accept_and_commit!(ws, x_lm) && return true
             if isfinite(rn_lm) && rn_lm < best_nat_rn
                 best_nat_rn = rn_lm
                 best_nat_x = x_lm
             end
         end
-        res_n = _solve_nonlinear_dogleg(eval_tear!, isfinite(best_nat_rn) ? best_nat_x : x_start;
-                                        jac! = jac_native!, abstol=tol, maxiters=150)
-        if res_n.converged && accept_and_commit!(res_n.u)
+        res_n = _solve_nonlinear_dogleg(eval_tear, isfinite(best_nat_rn) ? best_nat_x : x_start;
+                                        jac! = jac_native, abstol=tol, maxiters=150)
+        if res_n.converged && _ss_tear_accept_and_commit!(ws, res_n.u)
             return true
         end
         if res_n.resnorm < best_nat_rn
@@ -2661,25 +2936,25 @@ function _solve_ss_step_nd_typed!(
         end
         if isfinite(res_n.resnorm) && res_n.resnorm < 10.0
             x_pol, _, ok_pol = _solve_ss_lm_polish(
-                eval_tear!, jac_native!, res_n.u, tol; maxiters=45, check_state=_check_state_native
+                eval_tear, jac_native, res_n.u, tol; maxiters=45, check_state=chk_native
             )
-            ok_pol && accept_and_commit!(x_pol) && return true
+            ok_pol && _ss_tear_accept_and_commit!(ws, x_pol) && return true
         end
     end
 
     if has_transformed
-        _to_u(xs::Vector{Float64}) = Float64[_x_to_u_scalar(tear_domains[j], xs[j]) for j in 1:m]
-        u0_start = _to_u(x_start)
+        trans_bundle = _ss_tear_make_trans_bundle(ws, tear_domains)
+        u0_start = _ss_tear_x_to_u_vec(tear_domains, x_start, m)
         fast_u_cands = Vector{Float64}[u0_start]
         for xs in (x_pos1, x_pos05, x_pos03, x_pos01)
-            uc = _to_u(xs)
-            any(==(uc), fast_u_cands) || push!(fast_u_cands, uc)
+            uc = _ss_tear_x_to_u_vec(tear_domains, xs, m)
+            _ss_contains_vec(fast_u_cands, uc) || push!(fast_u_cands, uc)
         end
 
         # Strategy 2b: Fast domain-transformed damped Newton across (dom_init, all_1.0, all_0.5, all_0.3, all_0.1)
         # BEFORE any expensive Dogleg/LM retries (e.g. gnss_2010 all_0.5 in ~30 iters / < 1 ms)
-        ok_tr_nt, best_u, best_u_rn = _run_transformed(
-            tear_domains, fast_u_cands; newton_only=true, equilibrate=false
+        ok_tr_nt, best_u, best_u_rn = _ss_tear_run_transformed!(
+            ws, tear_domains, trans_bundle, fast_u_cands; newton_only=true, equilibrate=false
         )
         ok_tr_nt && return true
 
@@ -2691,10 +2966,10 @@ function _solve_ss_step_nd_typed!(
             end
             for uc in fast_u_cands
                 length(eq_u_cands) >= 3 && break
-                any(==(uc), eq_u_cands) || push!(eq_u_cands, uc)
+                _ss_contains_vec(eq_u_cands, uc) || push!(eq_u_cands, uc)
             end
-            ok_eq_nt, best_u_eq, best_u_eq_rn = _run_transformed(
-                tear_domains, eq_u_cands; newton_only=true, equilibrate=true
+            ok_eq_nt, best_u_eq, best_u_eq_rn = _ss_tear_run_transformed!(
+                ws, tear_domains, trans_bundle, eq_u_cands; newton_only=true, equilibrate=true
             )
             ok_eq_nt && return true
             if best_u_eq_rn < best_u_rn
@@ -2705,10 +2980,10 @@ function _solve_ss_step_nd_typed!(
             lm_u_cands = isfinite(best_u_rn) ? Vector{Float64}[best_u] : Vector{Float64}[u0_start]
             for uc in fast_u_cands
                 length(lm_u_cands) >= 3 && break
-                any(==(uc), lm_u_cands) || push!(lm_u_cands, uc)
+                _ss_contains_vec(lm_u_cands, uc) || push!(lm_u_cands, uc)
             end
-            ok_lm, best_u_lm, best_u_lm_rn = _run_transformed(
-                tear_domains, lm_u_cands; lm_only=true
+            ok_lm, best_u_lm, best_u_lm_rn = _ss_tear_run_transformed!(
+                ws, tear_domains, trans_bundle, lm_u_cands; lm_only=true
             )
             ok_lm && return true
             if best_u_lm_rn < best_u_rn
@@ -2728,11 +3003,11 @@ function _solve_ss_step_nd_typed!(
             (0.05, 0.5, 0.05),
             (50.0, 0.35, 0.0),
         )
-            uc = _to_u(_make_start(pos_s, unit_s, free_s))
-            (any(==(uc), fast_u_cands) || any(==(uc), extra_u)) || push!(extra_u, uc)
+            uc = _ss_tear_x_to_u_vec(tear_domains, _ss_tear_make_start(tear_domains, pos_s, unit_s, free_s), m)
+            (_ss_contains_vec(fast_u_cands, uc) || _ss_contains_vec(extra_u, uc)) || push!(extra_u, uc)
         end
-        ok_ex_nt, best_u_ex, best_u_ex_rn = _run_transformed(
-            tear_domains, extra_u; newton_only=true, equilibrate=(m > 8)
+        ok_ex_nt, best_u_ex, best_u_ex_rn = _ss_tear_run_transformed!(
+            ws, tear_domains, trans_bundle, extra_u; newton_only=true, equilibrate=(m > 8)
         )
         ok_ex_nt && return true
         if best_u_ex_rn < best_u_rn
@@ -2743,13 +3018,13 @@ function _solve_ss_step_nd_typed!(
         # Strategy 3: Capped Dogleg-TR + equilibrated LM polish from best transformed & native iterates
         dl_u_cands = Vector{Float64}[]
         isfinite(best_u_rn) && push!(dl_u_cands, best_u)
-        any(==(u0_start), dl_u_cands) || push!(dl_u_cands, u0_start)
+        _ss_contains_vec(dl_u_cands, u0_start) || push!(dl_u_cands, u0_start)
         for uc in fast_u_cands
             length(dl_u_cands) >= 3 && break
-            any(==(uc), dl_u_cands) || push!(dl_u_cands, uc)
+            _ss_contains_vec(dl_u_cands, uc) || push!(dl_u_cands, uc)
         end
-        ok_tr_dl, best_u_dl, best_u_dl_rn = _run_transformed(
-            tear_domains, dl_u_cands; dogleg_only=true, dl_maxiters=150
+        ok_tr_dl, best_u_dl, best_u_dl_rn = _ss_tear_run_transformed!(
+            ws, tear_domains, trans_bundle, dl_u_cands; dogleg_only=true, dl_maxiters=150
         )
         ok_tr_dl && return true
         if best_u_dl_rn < best_u_rn
@@ -2759,18 +3034,18 @@ function _solve_ss_step_nd_typed!(
 
         if m > 8
             x_lm, rn_lm, ok_lm = _solve_ss_lm_polish(
-                eval_tear!, jac_native!, isfinite(best_nat_rn) ? best_nat_x : x_start, tol;
-                maxiters=55, check_state=_check_state_native,
+                eval_tear, jac_native, isfinite(best_nat_rn) ? best_nat_x : x_start, tol;
+                maxiters=55, check_state=chk_native,
             )
-            ok_lm && accept_and_commit!(x_lm) && return true
+            ok_lm && _ss_tear_accept_and_commit!(ws, x_lm) && return true
             if isfinite(rn_lm) && rn_lm < best_nat_rn
                 best_nat_rn = rn_lm
                 best_nat_x = x_lm
             end
         end
-        res_n = _solve_nonlinear_dogleg(eval_tear!, isfinite(best_nat_rn) ? best_nat_x : x_start;
-                                        jac! = jac_native!, abstol=tol, maxiters=150)
-        if res_n.converged && accept_and_commit!(res_n.u)
+        res_n = _solve_nonlinear_dogleg(eval_tear, isfinite(best_nat_rn) ? best_nat_x : x_start;
+                                        jac! = jac_native, abstol=tol, maxiters=150)
+        if res_n.converged && _ss_tear_accept_and_commit!(ws, res_n.u)
             return true
         end
         if res_n.resnorm < best_nat_rn
@@ -2790,29 +3065,34 @@ function _solve_ss_step_nd_typed!(
             end
             push!(pert_u, up)
         end
-        ok_pt_nt, best_pt, best_pt_rn = _run_transformed(tear_domains, pert_u; newton_only=true, equilibrate=(m > 8))
+        ok_pt_nt, best_pt, best_pt_rn = _ss_tear_run_transformed!(
+            ws, tear_domains, trans_bundle, pert_u; newton_only=true, equilibrate=(m > 8)
+        )
         ok_pt_nt && return true
         if isfinite(best_pt_rn)
-            ok_pt_dl, _, _ = _run_transformed(tear_domains, Vector{Float64}[best_pt]; dogleg_only=true, dl_maxiters=150)
+            ok_pt_dl, _, _ = _ss_tear_run_transformed!(
+                ws, tear_domains, trans_bundle, Vector{Float64}[best_pt];
+                dogleg_only=true, dl_maxiters=150,
+            )
             ok_pt_dl && return true
         end
     end
 
     # Strategy 5: Native multi-start (damped Newton + capped Dogleg-TR) + runtime domain-probe fallback
     for x_alt in (ones(Float64, m), fill(0.5, m), fill(0.3, m), fill(0.1, m), zeros(Float64, m), fill(2.0, m))
-        _safe_eval_residual!(eval_tear!, F_try, x_alt) || continue
+        _safe_eval_residual!(eval_tear, F_try, x_alt) || continue
         x_nt, rn_nt, ok_nt = _solve_ss_damped_newton(
-            eval_tear!, jac_native!, x_alt, tol;
-            maxiters=35, equilibrate=(m > 8), check_state=_check_state_native,
+            eval_tear, jac_native, x_alt, tol;
+            maxiters=35, equilibrate=(m > 8), check_state=chk_native,
         )
-        ok_nt && accept_and_commit!(x_nt) && return true
+        ok_nt && _ss_tear_accept_and_commit!(ws, x_nt) && return true
         if isfinite(rn_nt) && rn_nt < best_nat_rn
             best_nat_rn = rn_nt
             best_nat_x = x_nt
         end
         x_dl0 = (isfinite(rn_nt) && rn_nt < maximum(abs, F_try)) ? x_nt : x_alt
-        res_a = _solve_nonlinear_dogleg(eval_tear!, x_dl0; jac! = jac_native!, abstol=tol, maxiters=150)
-        if res_a.converged && accept_and_commit!(res_a.u)
+        res_a = _solve_nonlinear_dogleg(eval_tear, x_dl0; jac! = jac_native, abstol=tol, maxiters=150)
+        if res_a.converged && _ss_tear_accept_and_commit!(ws, res_a.u)
             return true
         end
         if res_a.resnorm < best_nat_rn
@@ -2823,22 +3103,22 @@ function _solve_ss_step_nd_typed!(
 
     if isfinite(best_nat_rn) && best_nat_rn < 10.0
         x_pol, _, ok_pol = _solve_ss_lm_polish(
-            eval_tear!, jac_native!, best_nat_x, tol; maxiters=50, check_state=_check_state_native
+            eval_tear, jac_native, best_nat_x, tol; maxiters=50, check_state=chk_native
         )
-        ok_pol && accept_and_commit!(x_pol) && return true
+        ok_pol && _ss_tear_accept_and_commit!(ws, x_pol) && return true
     end
 
     # Probe whether any :free tear variable actually fails at negative or >1 inputs
-    if any(d -> !d.is_log && d.kind === :free, tear_domains)
-        x_base = _make_start(0.5, 0.35, 0.5)
-        base_ok = _safe_eval_residual!(eval_tear!, F_try, x_base)
+    if _ss_has_free_unlogged_domain(tear_domains)
+        x_base = _ss_tear_make_start(tear_domains, 0.5, 0.35, 0.5)
+        base_ok = _safe_eval_residual!(eval_tear, F_try, x_base)
         if !base_ok
-            x_base = _make_start(0.3, 0.3, 0.3)
-            base_ok = _safe_eval_residual!(eval_tear!, F_try, x_base)
+            x_base = _ss_tear_make_start(tear_domains, 0.3, 0.3, 0.3)
+            base_ok = _safe_eval_residual!(eval_tear, F_try, x_base)
         end
         if !base_ok
-            x_base = _make_start(1.0, 0.35, 1.0)
-            base_ok = _safe_eval_residual!(eval_tear!, F_try, x_base)
+            x_base = _ss_tear_make_start(tear_domains, 1.0, 0.35, 1.0)
+            base_ok = _safe_eval_residual!(eval_tear, F_try, x_base)
         end
         if base_ok
             probed_doms = copy(tear_domains)
@@ -2848,9 +3128,9 @@ function _solve_ss_step_nd_typed!(
                 dj = tear_domains[j]
                 (dj.is_log || dj.kind !== :free) && continue
                 x_probe[j] = -0.5
-                neg_ok = _safe_eval_residual!(eval_tear!, F_try, x_probe)
+                neg_ok = _safe_eval_residual!(eval_tear, F_try, x_probe)
                 x_probe[j] = 1.5
-                hi_ok = _safe_eval_residual!(eval_tear!, F_try, x_probe)
+                hi_ok = _safe_eval_residual!(eval_tear, F_try, x_probe)
                 x_probe[j] = x_base[j]
                 if !neg_ok && !hi_ok
                     probed_doms[j] = VarDomain(:unit, 0.0, 1.0, false, dj.init)
@@ -2861,8 +3141,13 @@ function _solve_ss_step_nd_typed!(
                 end
             end
             if upgraded
-                u_p0 = Float64[_x_to_u_scalar(probed_doms[j], x_base[j]) for j in 1:m]
-                ok_pr, _, _ = _run_transformed(probed_doms, Vector{Float64}[u_p0, zeros(Float64, m), fill(-0.5, m), fill(-1.2, m)]; dl_maxiters=150)
+                probed_bundle = _ss_tear_make_trans_bundle(ws, probed_doms)
+                u_p0 = _ss_tear_x_to_u_vec(probed_doms, x_base, m)
+                ok_pr, _, _ = _ss_tear_run_transformed!(
+                    ws, probed_doms, probed_bundle,
+                    Vector{Float64}[u_p0, zeros(Float64, m), fill(-0.5, m), fill(-1.2, m)];
+                    dl_maxiters=150,
+                )
                 ok_pr && return true
             end
         end
@@ -2874,15 +3159,18 @@ function _solve_ss_step_nd_typed!(
         x_anc = isfinite(best_nat_rn) ? best_nat_x : x_start
         for trial in 1:6
             amp = trial <= 3 ? 0.5 : 2.0
-            xp = Float64[x_anc[j] + amp * randn(start_rng) for j in 1:m]
-            _safe_eval_residual!(eval_tear!, F_try, xp) || continue
+            xp = Vector{Float64}(undef, m)
+            @inbounds for j in 1:m
+                xp[j] = x_anc[j] + amp * randn(start_rng)
+            end
+            _safe_eval_residual!(eval_tear, F_try, xp) || continue
             x_nt, _, ok_nt = _solve_ss_damped_newton(
-                eval_tear!, jac_native!, xp, tol;
-                maxiters=35, equilibrate=(m > 8), check_state=_check_state_native,
+                eval_tear, jac_native, xp, tol;
+                maxiters=35, equilibrate=(m > 8), check_state=chk_native,
             )
-            ok_nt && accept_and_commit!(x_nt) && return true
-            res_p = _solve_nonlinear_dogleg(eval_tear!, xp; jac! = jac_native!, abstol=tol, maxiters=150)
-            if res_p.converged && accept_and_commit!(res_p.u)
+            ok_nt && _ss_tear_accept_and_commit!(ws, x_nt) && return true
+            res_p = _solve_nonlinear_dogleg(eval_tear, xp; jac! = jac_native, abstol=tol, maxiters=150)
+            if res_p.converged && _ss_tear_accept_and_commit!(ws, res_p.u)
                 return true
             end
         end
@@ -3040,10 +3328,10 @@ function _exec_ss_plan(
                     end
                     all_ready && push!(ceq, ei)
                 end
-                isempty(ceq) ? nothing : (yc -> _verify_step_orig_eqs!(
-                    yc, y_chk_buf, F_full_chk, ce, plan, sidx, ceq, tail_cf_only,
-                    θ_full, orig_tol, regs
-                ))
+                isempty(ceq) ? nothing : _SSOrigStepChecker(
+                    y_chk_buf, F_full_chk, ce, plan, sidx, ceq, tail_cf_only,
+                    θ_full, orig_tol, regs,
+                )
             else
                 nothing
             end
@@ -3144,80 +3432,18 @@ function _exec_ss_plan(
     return nothing
 end
 
-"""
-    steady_state(econ::Economy; initial_guess=nothing, solver=nothing,
-                 constraints=nothing, algorithm=nothing, validate=true,
-                 tol=1e-10, kwargs...) -> EconomySteadyState
+# Read-only compiler firewall for steady_state(::Economy): keeps pre-linearized
+# zero-SS fast path decoupled from multi-block HA and nonlinear root-finding / MadNLP.
+function _econ_ss_multi_block(econ::Economy, initial_guess, solver, tol::Real, kwargs)
+    return _multi_block_steady_state(econ;
+        initial_guess=initial_guess, solver=solver, tol=tol, kwargs...)
+end
 
-Compute and validate the deterministic steady state of `econ`.
-
-Supports analytical `@steady_state` overrides validated against `SS_RESIDUAL_TOL`,
-joint `@calibrate` parameter targeting, unified `@constraints` via built-in
-`MadNLPCore` / `Optim` / `NLopt`, multi-block heterogeneous-agent DAG closing,
-and pure-Julia Powell Dogleg Trust-Region with exact `ForwardDiff` Jacobians.
-
-# Arguments
-- `econ::Economy`: Compiled structural economy specification.
-
-# Keyword Arguments
-- `initial_guess::Union{Nothing,AbstractVector{<:Real}}=nothing`: Optional initial steady-state guess.
-- `solver::Union{Nothing,Symbol,AbstractSolver}=nothing`: Solver backend (`:native`, `:madnlp`, `:optim`, `:nlopt`, `:ipopt`, `:path`, `:nonlinearsolve`, or multi-block solver object).
-- `constraints=nothing`: Optional additional equilibrium constraints.
-- `algorithm=nothing`: Optional solver-specific algorithm forwarded to an extension backend.
-- `validate::Bool=true`: Validate analytical or solved steady-state residuals against `tol`.
-- `tol::Real=1e-10`: Residual convergence tolerance.
-
-# Returns
-- `EconomySteadyState` (or `HASteadyState` for heterogeneous-agent economies): Converged deterministic steady state.
-
-# Throws
-- `SpecificationError`: If the equation count does not match the endogenous variable count.
-- `DSGESolveError`: If analytical steady-state validation or root finding fails.
-
-# See Also
-[`solve`](@ref), [`transition`](@ref), [`Economy`](@ref)
-"""
-function steady_state(
-    econ::Economy;
-    initial_guess::Union{Nothing,AbstractVector{<:Real}}=nothing,
-    solver::Union{Nothing,Symbol,AbstractSolver}=nothing,
-    constraints=nothing,
-    algorithm=nothing,
-    validate::Bool=true,
-    tol::Real=1e-10,
-    kwargs...,
+function _econ_ss_nonlinear(
+    econ::Economy, ce, ny::Int, ne::Int, θ_free, θ_full, cals,
+    has_noncomp_cons::Bool, has_explicit_solver::Bool,
+    initial_guess, solver_sym, constraints, algorithm, validate::Bool, tol::Real,
 )
-    if _economy_is_multi_block_dag(econ)
-        return _multi_block_steady_state(econ;
-            initial_guess=initial_guess, solver=solver, tol=tol, kwargs...)
-    end
-    solver_sym = solver isa Symbol || solver === nothing ? solver :
-        throw(ArgumentError("steady_state: RA residual model expects Symbol solver (:native, :madnlp, :optim, :nlopt, :ipopt, :path, :nonlinearsolve), got $(typeof(solver))."))
-    ce = _ensure_compiled(econ)
-    ny = length(ce.endog)
-    n_eq = length(ce.lowered_ir.blocks[1].equations)
-    n_eq == ny || throw(SpecificationError(
-        "steady_state: equation count ($n_eq) does not match endogenous variable count ($ny) for `:$(econ.name)`.";
-        context="steady_state"))
-    ne = length(ce.exog)
-    n_free = length(ce.partition.free_params)
-    θ_free = ce.param_values[1:n_free]
-    θ_full = length(ce.param_values) == length(ce.partition.all_params) ?
-             ce.param_values : Float64.(_build_full_params(ce, θ_free))
-
-    cals = ce.lowered_ir.blocks[1].calibrations
-    cons_ir = ce.lowered_ir.blocks[1].constraints
-    has_noncomp_cons = !isempty(cons_ir) && any(c -> c.kind !== :complementarity, cons_ir)
-    has_explicit_solver = (constraints !== nothing && !isempty(constraints)) ||
-                          algorithm !== nothing ||
-                          (solver_sym !== nothing && solver_sym !== :native)
-
-    # Case 0: Pre-linearized model (`@model Name linear=true`) with no explicit @steady_state, @calibrate, or constrained solver
-    if _is_linear_economy(econ) && isempty(cals) && ce.ss_override_kernel === nothing && initial_guess === nothing && !has_explicit_solver && !has_noncomp_cons
-        y_ss = zeros(Float64, ny)
-        return EconomySteadyState(y_ss, _extract_original_levels(ce, y_ss), θ_free, 0.0, true, econ)
-    end
-
     # Case 1: Analytical @steady_state override covering all original variables (and no @calibrate or constrained solver)
     if isempty(cals) && !has_explicit_solver && !has_noncomp_cons && _ss_override_covers_originals(ce)
         ε0 = zeros(Float64, ne)
@@ -3444,6 +3670,106 @@ function steady_state(
     return EconomySteadyState(y_ss, _extract_original_levels(plan, ce, y_ss), θ_free, rnorm, converged, econ)
 end
 
+const _ECON_SS_DISPATCH = Dict{Symbol,Function}(
+    :multi_block => _econ_ss_multi_block,
+    :nonlinear   => _econ_ss_nonlinear,
+)
+
+@noinline function _steady_state_economy_impl(
+    econ::Economy,
+    initial_guess,
+    solver,
+    constraints,
+    algorithm,
+    validate::Bool,
+    tol::Real,
+    kwargs,
+)
+    if _economy_is_multi_block_dag(econ)
+        return _ECON_SS_DISPATCH[:multi_block](econ, initial_guess, solver, tol, kwargs)
+    end
+    solver_sym = solver isa Symbol || solver === nothing ? solver :
+        throw(ArgumentError("steady_state: RA residual model expects Symbol solver (:native, :madnlp, :optim, :nlopt, :ipopt, :path, :nonlinearsolve), got $(typeof(solver))."))
+    ce = _ensure_compiled(econ)
+    ny = length(ce.endog)
+    n_eq = length(ce.lowered_ir.blocks[1].equations)
+    n_eq == ny || throw(SpecificationError(
+        "steady_state: equation count ($n_eq) does not match endogenous variable count ($ny) for `:$(econ.name)`.";
+        context="steady_state"))
+    ne = length(ce.exog)
+    n_free = length(ce.partition.free_params)
+    θ_free = ce.param_values[1:n_free]
+    θ_full = length(ce.param_values) == length(ce.partition.all_params) ?
+             ce.param_values : Float64.(_build_full_params(ce, θ_free))
+
+    cals = ce.lowered_ir.blocks[1].calibrations
+    cons_ir = ce.lowered_ir.blocks[1].constraints
+    has_noncomp_cons = !isempty(cons_ir) && any(c -> c.kind !== :complementarity, cons_ir)
+    has_explicit_solver = (constraints !== nothing && !isempty(constraints)) ||
+                          algorithm !== nothing ||
+                          (solver_sym !== nothing && solver_sym !== :native)
+
+    # Case 0: Pre-linearized model (`@model Name linear=true`) with no explicit @steady_state, @calibrate, or constrained solver
+    if _is_linear_economy(econ) && isempty(cals) && ce.ss_override_kernel === nothing && initial_guess === nothing && !has_explicit_solver && !has_noncomp_cons
+        y_ss = zeros(Float64, ny)
+        return EconomySteadyState(y_ss, _extract_original_levels(ce, y_ss), θ_free, 0.0, true, econ)
+    end
+
+    return (_ECON_SS_DISPATCH[:nonlinear](
+        econ, ce, ny, ne, θ_free, θ_full, cals,
+        has_noncomp_cons, has_explicit_solver,
+        initial_guess, solver_sym, constraints, algorithm, validate, tol,
+    ))::EconomySteadyState{Float64}
+end
+
+"""
+    steady_state(econ::Economy; initial_guess=nothing, solver=nothing,
+                 constraints=nothing, algorithm=nothing, validate=true,
+                 tol=1e-10, kwargs...) -> EconomySteadyState
+
+Compute and validate the deterministic steady state of `econ`.
+
+Supports analytical `@steady_state` overrides validated against `SS_RESIDUAL_TOL`,
+joint `@calibrate` parameter targeting, unified `@constraints` via built-in
+`MadNLPCore` / `Optim` / `NLopt`, multi-block heterogeneous-agent DAG closing,
+and pure-Julia Powell Dogleg Trust-Region with exact `ForwardDiff` Jacobians.
+
+# Arguments
+- `econ::Economy`: Compiled structural economy specification.
+
+# Keyword Arguments
+- `initial_guess::Union{Nothing,AbstractVector{<:Real}}=nothing`: Optional initial steady-state guess.
+- `solver::Union{Nothing,Symbol,AbstractSolver}=nothing`: Solver backend (`:native`, `:madnlp`, `:optim`, `:nlopt`, `:ipopt`, `:path`, `:nonlinearsolve`, or multi-block solver object).
+- `constraints=nothing`: Optional additional equilibrium constraints.
+- `algorithm=nothing`: Optional solver-specific algorithm forwarded to an extension backend.
+- `validate::Bool=true`: Validate analytical or solved steady-state residuals against `tol`.
+- `tol::Real=1e-10`: Residual convergence tolerance.
+
+# Returns
+- `EconomySteadyState` (or `HASteadyState` for heterogeneous-agent economies): Converged deterministic steady state.
+
+# Throws
+- `SpecificationError`: If the equation count does not match the endogenous variable count.
+- `DSGESolveError`: If analytical steady-state validation or root finding fails.
+
+# See Also
+[`solve`](@ref), [`transition`](@ref), [`Economy`](@ref)
+"""
+function steady_state(
+    econ::Economy;
+    initial_guess::Union{Nothing,AbstractVector{<:Real}}=nothing,
+    solver::Union{Nothing,Symbol,AbstractSolver}=nothing,
+    constraints=nothing,
+    algorithm=nothing,
+    validate::Bool=true,
+    tol::Real=1e-10,
+    kwargs...,
+)
+    return (Base.inferencebarrier(_steady_state_economy_impl))(
+        econ, initial_guess, solver, constraints, algorithm, validate, tol, kwargs
+    )::Union{EconomySteadyState{Float64},MultiBlockSteadyState}
+end
+
 compute_steady_state(econ::Economy; kwargs...) = steady_state(econ; kwargs...)
 compute_steady_state(ss::EconomySteadyState; kwargs...) = steady_state(ss.economy; kwargs...)
 
@@ -3461,7 +3787,7 @@ via the Implicit Function Theorem:
 \\frac{\\partial y_{\\text{ss}}}{\\partial \\theta} = -(J_{\\text{lag}} + J_{\\text{cur}} + J_{\\text{lead}})^{-1} J_\\theta
 ```
 
-using single-pass `ForwardDiff` [`kernel_jacobians`](@ref).
+using single-pass `ForwardDiff` `MacroEconometricModels.kernel_jacobians`.
 """
 function steady_state_sensitivity(
     econ::Economy,
@@ -3513,9 +3839,48 @@ function _shock_covariance_from_ce(ce::CompiledEconomy, θ_full::Vector{Float64}
     return (Sigma=Sigma, L=L)
 end
 
+function _rebind_compiled_economy_params(
+    ce::CompiledEconomy{TapeKernel},
+    θ_full::Vector{Float64},
+)::CompiledEconomy{TapeKernel}
+    θ_full == ce.param_values && return ce
+    return CompiledEconomy{TapeKernel}(
+        ce.ir, ce.lowered_ir, ce.original_endog, ce.endog, ce.exog,
+        ce.is_auxiliary, ce.scale, ce.forward_indices, ce.max_lag, ce.max_lead,
+        ce.partition, ce.sparsity, θ_full, ce.param_index, ce.endog_index,
+        ce.exog_index, ce.information, ce.expectation_aux, ce.kernel,
+        ce.derived_kernel, ce.derived_target_indices, ce.ss_override_kernel,
+        ce.ss_override_var_indices, ce.optimize, ce.foc_labels,
+        ce.ss_plan_cache,
+    )
+end
+
+function _build_comp_binding_regime(
+    eq_label::Symbol,
+    cc::ConstraintIR,
+    ce::CompiledEconomy{TapeKernel},
+    θ_full::Vector{Float64},
+)::Union{Nothing,_NamedEquation}
+    vname = if cc.lhs.kind === :var
+        (cc.lhs.val::Tuple{Symbol,Int})[1]
+    elseif cc.lhs.kind === :call && cc.lhs.val === :exp && cc.lhs.args[1].kind === :var
+        (cc.lhs.args[1].val::Tuple{Symbol,Int})[1]
+    else
+        nothing
+    end
+    vname === nothing && return nothing
+    vidx = ce.endog_index[vname]
+    bval_raw = _eval_param_symexpr(cc.rhs, ce, θ_full)
+    is_log_v = cc.lhs.kind === :call && cc.lhs.val === :exp
+    bval = _transform_occbin_bound(vname, Float64(bval_raw), is_log_v)
+    bind_fn = (y_t, y_lag, y_lead, ε, _θ) -> y_t[vidx] - bval
+    bind_ex = Expr(:(=), Expr(:ref, vname, :t), bval)
+    return _NamedEquation(eq_label, vname, bind_ex, bind_fn)
+end
+
 function _compiled_spec_from_ir(
     ir::EconomyIR,
-    ce::CompiledEconomy,
+    ce::CompiledEconomy{TapeKernel},
     θ_free::AbstractVector{<:Real},
     y_ss_in::AbstractVector{<:Real};
     linear::Bool=_is_linear_ir(ir),
@@ -3527,20 +3892,17 @@ function _compiled_spec_from_ir(
     bellman_controls::AbstractVector=Symbol[],
 )
     ny = length(ce.endog)
-    ne = length(ce.exog)
     θ_free_f = Float64[Float64(x) for x in θ_free]
     θ_full = Float64.(_build_full_params(ce, θ_free_f))
-    _, L_ε = _shock_covariance_from_ce(ce, θ_full)
+    ce_bound = _rebind_compiled_economy_params(ce, θ_full)
+    _, L_ε = _shock_covariance_from_ce(ce_bound, θ_full)
     L_const = Matrix{Float64}(L_ε)
-    k = ce.kernel
-    is_identity_L = (ne == 0) || (L_const == Matrix{Float64}(I, ne, ne))
 
-    eqs_ir = ce.lowered_ir.blocks[1].equations
+    eqs_ir = ce_bound.lowered_ir.blocks[1].equations
     named_eqs = Vector{_NamedEquation}(undef, ny)
-    rfns = Vector{Function}(undef, ny)
 
     comp_by_eq = Dict{Symbol,ConstraintIR}()
-    for c in ce.lowered_ir.blocks[1].constraints
+    for c in ce_bound.lowered_ir.blocks[1].constraints
         if c.kind === :complementarity && c.target_eq !== nothing
             comp_by_eq[c.target_eq] = c
         end
@@ -3548,46 +3910,25 @@ function _compiled_spec_from_ir(
 
     for i in 1:ny
         eq_i = eqs_ir[i]
-        fn_i = let ki = k, idx = i, θc = θ_full, Lc = L_const, idL = is_identity_L
-            (y_t, y_lag, y_lead, ε, _θ) -> begin
-                ε_eff = idL ? ε : (Lc * ε)
-                residual(ki, y_t, y_lag, y_lead, ε_eff, θc)[idx]
-            end
-        end
-        rfns[i] = fn_i
+        fn_i = _CompiledEqResidual(ce_bound, i)
 
         regimes = Dict{Symbol,_NamedEquation}()
         if haskey(comp_by_eq, eq_i.label)
-            cc = comp_by_eq[eq_i.label]
-            vname = if cc.lhs.kind === :var
-                (cc.lhs.val::Tuple{Symbol,Int})[1]
-            elseif cc.lhs.kind === :call && cc.lhs.val === :exp && cc.lhs.args[1].kind === :var
-                (cc.lhs.args[1].val::Tuple{Symbol,Int})[1]
-            else
-                nothing
-            end
-            if vname !== nothing
-                vidx = ce.endog_index[vname]
-                bval_raw = _eval_param_symexpr(cc.rhs, ce, θ_full)
-                is_log_v = cc.lhs.kind === :call && cc.lhs.val === :exp
-                bval = is_log_v ? log(bval_raw) : bval_raw
-                bind_fn = (y_t, y_lag, y_lead, ε, _θ) -> y_t[vidx] - bval
-                bind_ex = Expr(:(=), Expr(:ref, vname, :t), bval)
-                regimes[:binding] = _NamedEquation(eq_i.label, vname, bind_ex, bind_fn)
-            end
+            bind_reg = _build_comp_binding_regime(eq_i.label, comp_by_eq[eq_i.label], ce_bound, θ_full)
+            bind_reg !== nothing && (regimes[:binding] = bind_reg)
         end
 
-        has_l = any(@view ce.sparsity.S_lead[i, :])
-        timing = _TimingInfo(any(@view ce.sparsity.S_lag[i, :]) ? 1 : 0, has_l ? 1 : 0, has_l)
-        ex_i = Expr(:call, :-, to_expr(eq_i.lhs), to_expr(eq_i.rhs))
+        has_l = any(@view ce_bound.sparsity.S_lead[i, :])
+        timing = _TimingInfo(any(@view ce_bound.sparsity.S_lag[i, :]) ? 1 : 0, has_l ? 1 : 0, has_l)
+        ex_i = residual_expr(eq_i)
         named_eqs[i] = _NamedEquation(eq_i.label, eq_i.defines, ex_i, fn_i;
                                       timing=timing, regimes=regimes)
     end
 
-    orig_set = Set{Int}(i for i in eachindex(ce.is_auxiliary) if !ce.is_auxiliary[i])
-    ov_set = Set{Int}(ce.ss_override_var_indices)
-    ss_fn_use = if ce.ss_override_kernel !== nothing && issubset(orig_set, ov_set)
-        let ce_c = ce
+    orig_set = Set{Int}(i for i in eachindex(ce_bound.is_auxiliary) if !ce_bound.is_auxiliary[i])
+    ov_set = Set{Int}(ce_bound.ss_override_var_indices)
+    ss_fn_use = if ce_bound.ss_override_kernel !== nothing && issubset(orig_set, ov_set)
+        let ce_c = ce_bound
             θ_dict -> begin
                 n_fr = length(ce_c.partition.free_params)
                 θ_fr = Float64[haskey(θ_dict, ce_c.partition.free_params[j]) ?
@@ -3611,7 +3952,7 @@ function _compiled_spec_from_ir(
         nothing
     end
 
-    p_dict = Dict{Symbol,Float64}(ce.partition.all_params[i] => θ_full[i] for i in eachindex(θ_full))
+    p_dict = Dict{Symbol,Float64}(ce_bound.partition.all_params[i] => θ_full[i] for i in eachindex(θ_full))
     y_ss_vec = include_steady_state ? Float64[Float64(x) for x in y_ss_in] : Float64[]
     non_aux_idx = Int[i for i in 1:ny if !eqs_ir[i].auxiliary]
     raw_eqs = (!isempty(ir.blocks) && length(ir.blocks[1].equations) == length(non_aux_idx)) ?
@@ -3619,8 +3960,7 @@ function _compiled_spec_from_ir(
     orig_eqs = if raw_eqs !== nothing
         _NamedEquation[
             let neq = named_eqs[non_aux_idx[k]], req = raw_eqs[k]
-                _NamedEquation(neq.name, neq.defines,
-                               Expr(:call, :-, to_expr(req.lhs), to_expr(req.rhs)),
+                _NamedEquation(neq.name, neq.defines, residual_expr(req),
                                neq.residual; timing=neq.timing, regimes=neq.regimes)
             end
             for k in eachindex(non_aux_idx)
@@ -3630,21 +3970,20 @@ function _compiled_spec_from_ir(
     end
 
     return _CompiledSpec{Float64}(
-        copy(ce.endog),
-        copy(ce.exog),
-        copy(ce.partition.all_params),
+        copy(ce_bound.endog),
+        copy(ce_bound.exog),
+        copy(ce_bound.partition.all_params),
         p_dict,
         named_eqs,
-        rfns,
-        length(ce.forward_indices),
-        copy(ce.forward_indices),
+        length(ce_bound.forward_indices),
+        copy(ce_bound.forward_indices),
         y_ss_vec,
         ss_fn_use;
-        original_endog=copy(ce.original_endog),
+        original_endog=copy(ce_bound.original_endog),
         original_equations=orig_eqs,
-        augmented=any(ce.is_auxiliary),
-        max_lag=max(1, ce.max_lag),
-        max_lead=max(1, ce.max_lead),
+        augmented=any(ce_bound.is_auxiliary),
+        max_lag=max(1, ce_bound.max_lag),
+        max_lead=max(1, ce_bound.max_lead),
         linear=linear,
         bellman_utility=bellman_utility,
         bellman_beta=bellman_beta,
@@ -3652,7 +3991,7 @@ function _compiled_spec_from_ir(
         bellman_controls=bellman_controls,
         ir=ir,
         shock_L=L_const,
-        compiled=ce,
+        compiled=ce_bound,
         varnames=varnames,
     )
 end
@@ -3671,25 +4010,103 @@ function _economy_to_compiled_spec(
     )
 end
 
-function _respec_from_ir(spec::_CompiledSpec{T}, new_pv) where {T<:AbstractFloat}
+function _respec_from_ir(spec::_CompiledSpec{T,A}, new_pv) where {T<:AbstractFloat,A<:NamedTuple}
     ir = spec.ir::EconomyIR
-    ce = spec.compiled === nothing ? compile(ir) : spec.compiled::CompiledEconomy
-    n_free = length(ce.partition.free_params)
-    θ_free = Float64[
-        haskey(new_pv, ce.partition.free_params[j]) ?
-            Float64(new_pv[ce.partition.free_params[j]]) :
-            ce.param_values[j]
-        for j in 1:n_free
-    ]
-    return _compiled_spec_from_ir(
-        ir, ce, θ_free, Float64[];
-        linear=spec.linear,
-        include_steady_state=false,
-        varnames=spec.varnames,
-        bellman_utility=spec.bellman_utility,
-        bellman_beta=spec.bellman_beta,
-        bellman_consumption=spec.bellman_consumption,
-        bellman_controls=spec.bellman_controls,
+    ce_opt = spec.compiled
+    if ce_opt === nothing
+        ce = compile(ir)
+        n_free = length(ce.partition.free_params)
+        θ_free = Float64[
+            haskey(new_pv, ce.partition.free_params[j]) ?
+                Float64(new_pv[ce.partition.free_params[j]]) :
+                ce.param_values[j]
+            for j in 1:n_free
+        ]
+        return _compiled_spec_from_ir(
+            ir, ce, θ_free, Float64[];
+            linear=spec.linear,
+            include_steady_state=false,
+            varnames=spec.varnames,
+            bellman_utility=spec.bellman_utility,
+            bellman_beta=spec.bellman_beta,
+            bellman_consumption=spec.bellman_consumption,
+            bellman_controls=spec.bellman_controls,
+        )
+    end
+
+    ce = ce_opt::CompiledEconomy{TapeKernel}
+    free_p = ce.partition.free_params
+    n_free = length(free_p)
+    θ_free = Vector{Float64}(undef, n_free)
+    @inbounds for j in 1:n_free
+        pn = free_p[j]
+        θ_free[j] = haskey(new_pv, pn) ? Float64(new_pv[pn]) : ce.param_values[j]
+    end
+    θ_full = Float64.(_build_full_params(ce, θ_free))
+    ce_bound = _rebind_compiled_economy_params(ce, θ_full)
+    _, L_ε = _shock_covariance_from_ce(ce_bound, θ_full)
+    L_const = Matrix{T}(L_ε)
+    all_p = ce_bound.partition.all_params
+    p_dict = Dict{Symbol,T}(all_p[i] => T(θ_full[i]) for i in eachindex(θ_full))
+
+    eqs_use = spec.equations
+    orig_eqs_use = spec.original_equations
+    cons_ir = ce_bound.lowered_ir.blocks[1].constraints
+    if !isempty(cons_ir)
+        has_comp = false
+        for c in cons_ir
+            if c.kind === :complementarity && c.target_eq !== nothing
+                has_comp = true
+                break
+            end
+        end
+        if has_comp
+            comp_by_eq = Dict{Symbol,ConstraintIR}()
+            for c in cons_ir
+                if c.kind === :complementarity && c.target_eq !== nothing
+                    comp_by_eq[c.target_eq] = c
+                end
+            end
+            eqs_use = copy(spec.equations)
+            for i in eachindex(eqs_use)
+                eq_old = eqs_use[i]
+                if haskey(comp_by_eq, eq_old.name)
+                    bind_reg = _build_comp_binding_regime(eq_old.name, comp_by_eq[eq_old.name], ce_bound, θ_full)
+                    if bind_reg !== nothing
+                        new_reg = copy(eq_old.regimes)
+                        new_reg[:binding] = bind_reg
+                        eqs_use[i] = _NamedEquation(eq_old.name, eq_old.defines, eq_old.expr,
+                                                    eq_old.residual; timing=eq_old.timing, regimes=new_reg)
+                    end
+                end
+            end
+            orig_eqs_use = copy(spec.original_equations)
+            for k in eachindex(orig_eqs_use)
+                oq_old = orig_eqs_use[k]
+                if haskey(comp_by_eq, oq_old.name)
+                    bind_reg = _build_comp_binding_regime(oq_old.name, comp_by_eq[oq_old.name], ce_bound, θ_full)
+                    if bind_reg !== nothing
+                        new_reg = copy(oq_old.regimes)
+                        new_reg[:binding] = bind_reg
+                        orig_eqs_use[k] = _NamedEquation(oq_old.name, oq_old.defines, oq_old.expr,
+                                                         oq_old.residual; timing=oq_old.timing, regimes=new_reg)
+                    end
+                end
+            end
+        end
+    end
+
+    return _CompiledSpec{T,A}(
+        spec.endog, spec.exog, spec.params, p_dict,
+        spec.n_endog, spec.n_exog, spec.n_params,
+        eqs_use, spec.n_expect, spec.forward_indices,
+        spec.original_endog, orig_eqs_use,
+        spec.n_original_endog, spec.n_original_eq,
+        spec.augmented, spec.max_lag, spec.max_lead, spec.linear,
+        spec.ss_fn, T[], spec.varnames,
+        spec.bellman_utility, spec.bellman_beta,
+        spec.bellman_consumption, spec.bellman_controls,
+        spec.agents, ir, L_const, ce_bound,
     )
 end
 
@@ -3723,7 +4140,7 @@ function update_params(econ::Economy, updates::AbstractDict{Symbol,<:Real})
                 steady_state_exprs=copy(bir.steady_state_exprs),
                 calibrations=copy(bir.calibrations), optimize=bir.optimize,
             )
-            push!(new_blocks, EquationBlock(new_bir))
+            push!(new_blocks, EquationBlock(new_bir, blk.kernel_cache))
             push!(new_blk_irs, new_bir)
         else
             push!(new_blocks, blk)
@@ -3749,7 +4166,6 @@ function update_params(econ::Economy, updates::AbstractDict{Symbol,<:Real})
         calibrations=econ.ir.calibrations,
         metadata=econ.ir.metadata,
     )
-    blks_tup = Tuple(new_blocks)
     ce_new = if isempty(econ.ir.agents) && all(b -> b isa EquationBlock, new_blocks)
         if econ.compiled !== nothing && !isempty(econ.compiled.lowered_ir.blocks)
             ce = econ.compiled
@@ -3783,7 +4199,7 @@ function update_params(econ::Economy, updates::AbstractDict{Symbol,<:Real})
                 shock_correlations=ce.lowered_ir.shock_correlations,
                 metadata=ce.lowered_ir.metadata,
             )
-            CompiledEconomy{typeof(ce.kernel)}(
+            CompiledEconomy{TapeKernel}(
                 new_ir, new_lowered_ir, ce.original_endog, ce.endog, ce.exog,
                 ce.is_auxiliary, ce.scale, ce.forward_indices, ce.max_lag, ce.max_lead,
                 ce.partition, ce.sparsity, θ_full, ce.param_index, ce.endog_index,
@@ -3798,7 +4214,7 @@ function update_params(econ::Economy, updates::AbstractDict{Symbol,<:Real})
     else
         nothing
     end
-    return Economy(econ.name, blks_tup, new_ir, ce_new)
+    return Economy(econ.name, new_blocks, new_ir, ce_new)
 end
 
 update_params(econ::Economy, pairs::Pair{Symbol,<:Real}...) =
@@ -3819,25 +4235,24 @@ function _linearize_with_lead(econ::Economy; ss::Union{Nothing,EconomySteadyStat
     θ_full = Float64.(_build_full_params(ce, ss_use.params))
     jacs = kernel_jacobians(ce, ss_use.values, ε0, ss_use.params)
 
-    Gamma0 = Matrix{Float64}(jacs.J_cur)
-    Gamma1 = Matrix{Float64}(-jacs.J_lag)
+    f_0 = Matrix{Float64}(jacs.J_cur)
+    f_1 = Matrix{Float64}(jacs.J_lag)
     f_lead = Matrix{Float64}(jacs.J_lead)
-    Psi = isempty(L_ε) ? zeros(Float64, length(ce.endog), 0) : Matrix{Float64}(-jacs.J_shock * L_ε)
-    C = if _is_linear_economy(econ)
+    f_ε = isempty(L_ε) ? zeros(Float64, length(ce.endog), 0) : Matrix{Float64}(jacs.J_shock * L_ε)
+    C_raw = if _is_linear_economy(econ)
         -Float64.(residual(ce.kernel, ss_use.values, ss_use.values, ss_use.values, ε0, θ_full))
     else
         zeros(Float64, length(ce.endog))
     end
-    fwd_idx = _forward_variable_indices(spec, f_lead)
-    Pi = isempty(fwd_idx) ? zeros(Float64, length(ce.endog), 0) : Matrix{Float64}(-f_lead[:, fwd_idx])
-    return LinearDSGE{Float64}(Gamma0, Gamma1, C, Psi, Pi, spec), f_lead
+    ld = _build_sims_linear_dsge(f_0, f_1, f_lead, f_ε, C_raw, spec)
+    return ld, f_lead
 end
 
 """
     linearize(econ::Economy; ss=nothing) -> LinearDSGE{Float64}
 
 Linearize `econ` around its steady state in a single `ForwardDiff` pass over
-its compiled [`TapeKernel`](@ref), propagating non-unit and correlated
+its compiled `MacroEconometricModels.TapeKernel`, propagating non-unit and correlated
 `@shocks` covariance ``\\Sigma_\\varepsilon`` into `Psi`.
 
 # Arguments
@@ -4089,6 +4504,110 @@ end
 # Unified Solver Verbs on Economy: solve, transition, occbin_solve, vfi_solver
 # =============================================================================
 
+# Read-only compiler firewall for solve(::Economy): keeps default RA linear/gensys
+# path direct while decoupling multi-block HA, sticky/dispersed/RI, VFI, and perturbation.
+_econ_solve_multi_block(econ::Economy, method::Symbol, _order::Int, ss, _sc::Real, _horizon::Int, kwargs) =
+    _multi_block_solve(econ; method=method, ss=ss, kwargs...)
+
+function _econ_solve_sticky_info(econ::Economy, _method::Symbol, order::Int, ss, _sc::Real, _horizon::Int, kwargs)
+    if order > 1
+        econ_tr = lower_sticky_truncation(econ; trunc=40)
+        return solve(econ_tr; method=:perturbation, order=order, kwargs...)
+    end
+    return solve_sticky_info(econ, StickyInfo(); ss=ss)
+end
+
+_econ_solve_ge_ri(econ::Economy, _method::Symbol, _order::Int, ss, sc::Real, horizon::Int, _kwargs) =
+    solve_ge_ri(econ, RationalInattention(; strategic_complementarity=sc, horizon=horizon); ss=ss)
+
+_econ_solve_dispersed_info(econ::Economy, _method::Symbol, _order::Int, ss, _sc::Real, _horizon::Int, _kwargs) =
+    solve_dispersed_info(econ, DispersedInfo(); ss=ss)
+
+function _econ_solve_ri(econ::Economy, _method::Symbol, _order::Int, ss, sc::Real, horizon::Int, kwargs)
+    ri = extract_lqg_ri(econ; ss=ss)
+    if ri.kind === :single_lqg
+        return solve_ri_kalman(ri.problem; kwargs...)
+    else
+        length(ri.blocks) >= 2 || throw(SpecificationError(
+            "solve: multi-block RI requires at least 2 blocks, got $(length(ri.blocks)).";
+            context="solve"))
+        block_pairs = Pair{Symbol,RationalInattentionProblem{Float64}}[
+            b.name => RationalInattentionProblem(
+                b.A, b.B, b.H;
+                M=b.M, beta=b.beta, omega=1.0, units=b.units,
+                action_names=[string("p_", b.name)],
+            ) for b in ri.blocks
+        ]
+        mb_prob = MultiBlockRIProblem(
+            block_pairs;
+            capacity=ri.channel.capacity,
+            omega=ri.channel.cost,
+            units=ri.channel.units,
+            strategic_complementarity=sc,
+            horizon=horizon,
+        )
+        return solve(mb_prob; kwargs...)
+    end
+end
+
+_econ_solve_vfi(econ::Economy, ss_use, kwargs) = vfi_solver(econ; ss=ss_use, kwargs...)
+_econ_solve_perturbation(spec::_CompiledSpec, order::Int, kwargs) = perturbation_solver(spec; order=order, kwargs...)
+
+const _ECON_SOLVE_DISPATCH = Dict{Symbol,Function}(
+    :multi_block    => _econ_solve_multi_block,
+    :sticky_info    => _econ_solve_sticky_info,
+    :ge_ri          => _econ_solve_ge_ri,
+    :dispersed_info => _econ_solve_dispersed_info,
+    :ri             => _econ_solve_ri,
+    :vfi            => _econ_solve_vfi,
+    :perturbation   => _econ_solve_perturbation,
+)
+
+_solve_single_custom_block(::AbstractBlock; kwargs...) = nothing
+
+@noinline function _solve_economy_impl(
+    econ::Economy,
+    method::Symbol,
+    order::Int,
+    ss,
+    strategic_complementarity::Real,
+    horizon::Int,
+    kwargs,
+)
+    if length(econ.blocks) == 1 && method === :auto && !(econ.blocks[1] isa EquationBlock)
+        custom_sol = _solve_single_custom_block(econ.blocks[1]; kwargs...)
+        custom_sol !== nothing && return custom_sol
+    end
+    special = if _economy_is_multi_block_dag(econ)
+        :multi_block
+    elseif (method === :auto || method === :sticky_info) && _has_sticky_info_spec(econ)
+        :sticky_info
+    elseif (method === :auto || method === :ri) && _has_ge_ri_spec(econ)
+        :ge_ri
+    elseif (method === :auto || method === :dispersed_info) && _has_dispersed_info_spec(econ)
+        :dispersed_info
+    elseif (method === :auto || method === :ri) && _has_ri_spec(econ)
+        :ri
+    else
+        :none
+    end
+    if special !== :none
+        return _ECON_SOLVE_DISPATCH[special](
+            econ, method, order, ss, strategic_complementarity, horizon, kwargs)
+    end
+
+    ss_use = ss === nothing ? steady_state(econ) : ss
+    if method === :vfi
+        return _ECON_SOLVE_DISPATCH[:vfi](econ, ss_use, kwargs)
+    end
+    spec = _economy_to_compiled_spec(econ, ss_use)
+    eff_method = method === :auto ? (order > 1 ? :perturbation : :gensys) : method
+    if eff_method === :perturbation
+        return _ECON_SOLVE_DISPATCH[:perturbation](spec, order, kwargs)
+    end
+    return solve(spec; method=eff_method, kwargs...)
+end
+
 """
     solve(econ::Economy;
           method=:auto, order=1, ss=nothing,
@@ -4127,62 +4646,8 @@ function solve(
     horizon::Int=40,
     kwargs...,
 )
-    if _economy_is_multi_block_dag(econ)
-        return _multi_block_solve(econ; method=method, ss=ss, kwargs...)
-    end
-    # Automatic sticky-information, GE RI, and dispersed-information dispatch
-    if (method === :auto || method === :sticky_info) && _has_sticky_info_spec(econ)
-        if order > 1
-            econ_tr = lower_sticky_truncation(econ; trunc=40)
-            return solve(econ_tr; method=:perturbation, order=order, kwargs...)
-        end
-        return solve_sticky_info(econ, StickyInfo(); ss=ss)
-    end
-    if (method === :auto || method === :ri) && _has_ge_ri_spec(econ)
-        return solve_ge_ri(econ, RationalInattention(; strategic_complementarity=strategic_complementarity,
-                                                     horizon=horizon); ss=ss)
-    end
-    if (method === :auto || method === :dispersed_info) && _has_dispersed_info_spec(econ)
-        return solve_dispersed_info(econ, DispersedInfo(); ss=ss)
-    end
-    # Automatic LQG RI dispatch when @optimize + @information Shannon or multi-block Shannon is present
-    if (method === :auto || method === :ri) && _has_ri_spec(econ)
-        ri = extract_lqg_ri(econ; ss=ss)
-        if ri.kind === :single_lqg
-            return solve_ri_kalman(ri.problem; kwargs...)
-        else
-            length(ri.blocks) >= 2 || throw(SpecificationError(
-                "solve: multi-block RI requires at least 2 blocks, got $(length(ri.blocks)).";
-                context="solve"))
-            block_pairs = Pair{Symbol,RationalInattentionProblem{Float64}}[
-                b.name => RationalInattentionProblem(
-                    b.A, b.B, b.H;
-                    M=b.M, beta=b.beta, omega=1.0, units=b.units,
-                    action_names=[string("p_", b.name)],
-                ) for b in ri.blocks
-            ]
-            mb_prob = MultiBlockRIProblem(
-                block_pairs;
-                capacity=ri.channel.capacity,
-                omega=ri.channel.cost,
-                units=ri.channel.units,
-                strategic_complementarity=strategic_complementarity,
-                horizon=horizon,
-            )
-            return solve(mb_prob; kwargs...)
-        end
-    end
-
-    ss_use = ss === nothing ? steady_state(econ) : ss
-    if method === :vfi
-        return vfi_solver(econ; ss=ss_use, kwargs...)
-    end
-    spec = _economy_to_compiled_spec(econ, ss_use)
-    eff_method = method === :auto ? (order > 1 ? :perturbation : :gensys) : method
-    if eff_method === :perturbation
-        return perturbation_solver(spec; order=order, kwargs...)
-    end
-    return solve(spec; method=eff_method, kwargs...)
+    return (Base.inferencebarrier(_solve_economy_impl))(
+        econ, method, order, ss, strategic_complementarity, horizon, kwargs)
 end
 
 """
@@ -4307,8 +4772,8 @@ function occbin_solve(
                 context="occbin_solve"))
         end
         bval_raw = _eval_param_symexpr(c.rhs, ce, θ_full)
-        is_log_v = c.lhs.kind === :call && c.lhs.val === :exp
-        bval = is_log_v ? log(bval_raw) : bval_raw
+        is_log_v = (c.lhs.kind === :call && c.lhs.val === :exp) || _is_log_scaled_var(spec, vname)
+        bval = _transform_occbin_bound(vname, Float64(bval_raw), is_log_v)
         dir = c.op === :>= ? :geq : :leq
         ex = Expr(:call, c.op, Expr(:ref, vname, :t), bval)
         bind_ex = Expr(:(=), Expr(:ref, vname, :t), bval)
@@ -4317,9 +4782,9 @@ function occbin_solve(
 
     sp = shock_path isa AbstractVector ? reshape(Float64.(shock_path), :, 1) : Matrix{Float64}(shock_path)
     if length(ob_cons) == 1
-        return occbin_solve(spec, ob_cons[1]; shock_path=sp, n_periods=n_periods, max_iter=max_iter)
+        return occbin_solve(spec, ob_cons[1]; shock_path=sp, n_periods=n_periods, max_iter=max_iter, kwargs...)
     end
-    return occbin_solve(spec, ob_cons[1], ob_cons[2]; shock_path=sp, n_periods=n_periods, max_iter=max_iter)
+    return occbin_solve(spec, ob_cons[1], ob_cons[2]; shock_path=sp, n_periods=n_periods, max_iter=max_iter, kwargs...)
 end
 
 """
@@ -4841,7 +5306,8 @@ end
 
 function _alt_economy_to_compiled_spec(alt_econ::Economy, ss_ref::EconomySteadyState)
     ce_alt = _ensure_compiled(alt_econ)
-    ref_endog = _ensure_compiled(ss_ref.economy).endog
+    ref_spec = _economy_to_compiled_spec(ss_ref.economy, ss_ref)
+    ref_endog = ref_spec.endog
     # Match alternative regime steady-state vector to the reference steady state
     # (OccBin linearizes the binding regime around the reference steady state so d_alt != 0)
     y_ss_alt = if ce_alt.endog == ref_endog
@@ -4850,11 +5316,14 @@ function _alt_economy_to_compiled_spec(alt_econ::Economy, ss_ref::EconomySteadyS
         val_map = Dict{Symbol,Float64}(zip(ref_endog, ss_ref.values))
         Float64[get(val_map, v, 0.0) for v in ce_alt.endog]
     end
-    return _compiled_spec_from_ir(
+    alt_spec_raw = _compiled_spec_from_ir(
         alt_econ.ir, ce_alt, ce_alt.param_values, y_ss_alt;
         linear=_is_linear_economy(alt_econ),
         include_steady_state=true,
     )
+    # Align alt_econ onto ref_spec.endog (permuting variables/shocks and restoring any
+    # lead/lag >= 2 auxiliary state equations dropped by alt_econ).
+    return _align_alt_spec(alt_spec_raw, ref_spec)
 end
 
 occbin_solve(econ::Economy, constraint::OccBinConstraint;
@@ -5128,29 +5597,56 @@ function _require_estimable_economy(fn::Symbol, econ::Economy)
     return nothing
 end
 
-function estimate_dsge(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+@noinline function _estimate_dsge_economy_impl(econ::Economy, data::AbstractMatrix, args, kwargs)
     _require_estimable_economy(:estimate_dsge, econ)
     return estimate_dsge(_economy_to_compiled_spec(econ), data, args...; kwargs...)
 end
 
-function estimate_dsge_bayes(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+function estimate_dsge(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+    return (Base.inferencebarrier(_estimate_dsge_economy_impl))(
+        econ, data, args, kwargs)::DSGEEstimation{Float64}
+end
+
+@noinline function _estimate_dsge_bayes_economy_impl(econ::Economy, data::AbstractMatrix, args, kwargs)
     _require_estimable_economy(:estimate_dsge_bayes, econ)
     return estimate_dsge_bayes(_economy_to_compiled_spec(econ), data, args...; kwargs...)
 end
 
-function estimate_mode(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+function estimate_dsge_bayes(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+    return (Base.inferencebarrier(_estimate_dsge_bayes_economy_impl))(
+        econ, data, args, kwargs)::BayesianDSGE{Float64}
+end
+
+@noinline function _estimate_mode_economy_impl(econ::Economy, data::AbstractMatrix, args, kwargs)
     _require_estimable_economy(:estimate_mode, econ)
     return estimate_mode(_economy_to_compiled_spec(econ), data, args...; kwargs...)
 end
 
-function prior_predictive(econ::Economy, args...; kwargs...)
+function estimate_mode(econ::Economy, data::AbstractMatrix, args...; kwargs...)
+    return (Base.inferencebarrier(_estimate_mode_economy_impl))(
+        econ, data, args, kwargs)::PosteriorMode{Float64}
+end
+
+@noinline function _prior_predictive_economy_impl(econ::Economy, args, kwargs)
     _require_estimable_economy(:prior_predictive, econ)
     return prior_predictive(_economy_to_compiled_spec(econ), args...; kwargs...)
 end
 
-function identification_diagnostics(econ::Economy, param_names::Vector{Symbol}; kwargs...)
+function prior_predictive(econ::Economy, args...; kwargs...)
+    return (Base.inferencebarrier(_prior_predictive_economy_impl))(
+        econ, args, kwargs)::PriorPredictiveResult{Float64}
+end
+
+@noinline function _identification_diagnostics_economy_impl(
+    econ::Economy, param_names::Vector{Symbol}, kwargs,
+)
     _require_estimable_economy(:identification_diagnostics, econ)
     return identification_diagnostics(_economy_to_compiled_spec(econ), param_names; kwargs...)
+end
+
+function identification_diagnostics(econ::Economy, param_names::Vector{Symbol}; kwargs...)
+    return (Base.inferencebarrier(_identification_diagnostics_economy_impl))(
+        econ, param_names, kwargs)::IdentificationDiagnostics{Float64}
 end
 
 to_abcd(econ::Economy, args...; kwargs...) = to_abcd(solve(econ), args...; kwargs...)

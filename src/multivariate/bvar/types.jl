@@ -202,3 +202,16 @@ function _resolve_bvar_central(point_estimate::Symbol, central::Union{Nothing,Sy
         throw(ArgumentError("central/point_estimate must be :mean or :median, got :$est"))
     return est
 end
+
+# Subsample leading posterior draws when an innovation-accounting caller passes `n_draws`
+# (matching `forecast(::BVARPosterior; n_draws=...)` and `irf(::TVPVARPosterior; n_draws=...)`).
+function _subsample_bvar_posterior(post::BVARPosterior{T},
+                                   n_draws::Union{Nothing,Int}) where {T<:AbstractFloat}
+    n_draws === nothing && return post
+    n_draws >= 1 || throw(ArgumentError("n_draws must be positive, got $n_draws"))
+    n_use = min(n_draws, post.n_draws)
+    n_use == post.n_draws && return post
+    return BVARPosterior{T}(post.B_draws[1:n_use, :, :], post.Sigma_draws[1:n_use, :, :],
+                            n_use, post.p, post.n, post.data, post.prior, post.sampler,
+                            post.varnames, post.manifest)
+end

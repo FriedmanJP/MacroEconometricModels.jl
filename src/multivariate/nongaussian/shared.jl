@@ -100,7 +100,8 @@ function _spd_inv(H::AbstractMatrix{T}) where {T<:AbstractFloat}
     Hs = Matrix{T}((H + H') / 2)
     λmin = try
         eigmin(Symmetric(Hs))
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         T(-1)
     end
     if !isfinite(λmin) || λmin <= T(1e-10)

@@ -471,7 +471,10 @@ function inversion_filter_loglik(nlss::NonlinearStateSpace{T},
         "inversion_filter_loglik: requires zero measurement error (H == 0)."))
 
     nx = length(nlss.state_indices)
-    xf = zeros(T, nx)
+    # Honor filter.init_state (:steady_state -> zero deviation; :zero -> physical level 0, i.e. -ss; H4)
+    xf = filter.init_state === :zero ?
+         T[-nlss.steady_state[si] for si in nlss.state_indices] :
+         zeros(T, nx)
     xs = zeros(T, nx)
     xr = zeros(T, nx)
 
@@ -567,7 +570,10 @@ function inversion_filter_loglik(pss::ProjectionStateSpace{T},
     ok_det || return T(-Inf)
 
     nx = length(pss.state_indices)
-    x_state = T[pss.steady_state[si] for si in pss.state_indices]
+    # Honor filter.init_state (:steady_state -> physical SS; :zero -> physical level 0 clamped to bounds; H4)
+    x_state = filter.init_state === :zero ?
+              T[clamp(zero(T), pss.state_bounds[ii, 1], pss.state_bounds[ii, 2]) for ii in 1:nx] :
+              T[pss.steady_state[si] for si in pss.state_indices]
     ll = zero(T)
     log2pi = T(log(2 * T(pi)))
 
@@ -601,9 +607,10 @@ function inversion_filter_loglik(sol::ProjectionSolution{T},
                                  observables::Vector{Symbol};
                                  filter::InversionFilter=InversionFilter()) where {T<:AbstractFloat}
     data_m = _orient_data(data, length(observables), T)
-    Z, _, H = _build_observation_equation(sol.spec, observables, nothing)
-    d_zero = zeros(T, length(observables))
-    pss = _build_projection_state_space(sol, Z, d_zero, H)
+    Z, d, H = _build_observation_equation(sol.spec, observables, nothing)
+    d = _effective_obs_offset(d, sol.spec, sol, observables)
+    d_proj = Vector{T}(d) .- Z * sol.steady_state
+    pss = _build_projection_state_space(sol, Z, d_proj, H)
     return inversion_filter_loglik(pss, data_m; filter=filter)
 end
 
@@ -680,13 +687,123 @@ function _gauss_eta2_cov(::Type{T}, n_eps::Int) where {T<:AbstractFloat}
     return Sig
 end
 
+# Exact Koopman–Durbin (2003) correlated diffuse update step for QKF/CKF (A17)
+function _nl_diffuse_correlated_step(z_cur::Vector{T}, P_star::Matrix{T}, P_inf::Matrix{T},
+                                     c_z::Vector{T}, A_z::Matrix{T},
+                                     d_y::Vector{T}, C_y::Matrix{T},
+                                     Q_xx::Matrix{T}, Q_yy_H::Matrix{T}, Q_xy::Matrix{T},
+                                     y_t::AbstractVector{T}, has_nan::Bool,
+                                     jitter::T) where {T<:AbstractFloat}
+    n_obs = length(y_t)
+    nz = length(z_cur)
+    half_T = T(0.5)
+    log2pi = T(log(2 * T(pi)))
+
+    obs_idx = has_nan ? findall(i -> !isnan(y_t[i]), 1:n_obs) : collect(1:n_obs)
+    k = length(obs_idx)
+    a = copy(z_cur)
+    Pi = copy(P_inf)
+    Ps = copy(P_star)
+    _symmetrize!(Pi)
+    _symmetrize!(Ps)
+
+    if k == 0
+        z_next = c_z .+ A_z * a
+        Pi_next = A_z * Pi * A_z'
+        Ps_next = A_z * Ps * A_z' .+ Q_xx
+        _symmetrize!(Pi_next)
+        _symmetrize!(Ps_next)
+        return zero(T), z_next, _enforce_psd(Ps_next, zero(T)), Pi_next
+    end
+
+    C_t = C_y[obs_idx, :]
+    y_diff = T[y_t[i] - d_y[i] for i in obs_idx]
+    R_t = Matrix{T}(half_T .* (Q_yy_H[obs_idx, obs_idx] .+ Q_yy_H[obs_idx, obs_idx]'))
+    G_t = Q_xy[:, obs_idx]
+
+    local C_tilde::Matrix{T}, y_tilde::Vector{T}, h_tilde::Vector{T}, G_tilde::Matrix{T}
+    if _is_diag_matrix(R_t)
+        C_tilde = C_t
+        y_tilde = y_diff
+        h_tilde = T[max(R_t[i, i], zero(T)) for i in 1:k]
+        G_tilde = G_t
+    else
+        E_r = eigen(Symmetric(R_t))
+        U_r = Matrix{T}(E_r.vectors)
+        C_tilde = U_r' * C_t
+        y_tilde = U_r' * y_diff
+        h_tilde = T[max(ev, zero(T)) for ev in E_r.values]
+        G_tilde = G_t * U_r
+    end
+
+    x_eta_shift = zeros(T, nz)
+    RQR_rem = copy(Q_xx)
+    C_cov = zeros(T, nz, nz)
+    ll_t = zero(T)
+    pi_scale = maximum(abs, Pi; init=zero(T))
+
+    for i in 1:k
+        z_i = Vector{T}(@view C_tilde[i, :])
+        h_i = h_tilde[i]
+        v_i = y_tilde[i] - dot(z_i, a)
+        M_inf = Pi * z_i
+        F_inf = dot(z_i, M_inf)
+        M_star = Ps * z_i
+        F_star = dot(z_i, M_star) + h_i
+        tol_F = max(T(1e-12) * max(pi_scale, one(T)) * max(dot(z_i, z_i), one(T)), T(1e-14))
+
+        if F_inf > tol_F
+            K0 = M_inf ./ F_inf
+            c_i = C_cov * z_i .+ Vector{T}(@view G_tilde[:, i])
+            C_cov = C_cov .- c_i * K0'
+            a = a .+ K0 .* v_i
+            Pi = Pi .- K0 * M_inf'
+            _symmetrize!(Pi)
+            Ps = Ps .- K0 * M_star' .- M_star * K0' .+ F_star .* (K0 * K0')
+            _symmetrize!(Ps)
+            ll_t += -half_T * (log2pi + log(F_inf))
+        else
+            if F_star <= zero(T)
+                F_star = max(F_star, max(jitter, T(1e-8)))
+            end
+            K_r = M_star ./ F_star
+            c_i = C_cov * z_i .+ Vector{T}(@view G_tilde[:, i])
+            L_i = c_i ./ F_star
+            x_eta_shift = x_eta_shift .+ L_i .* v_i
+            RQR_rem = RQR_rem .- L_i * c_i'
+            _symmetrize!(RQR_rem)
+            C_cov = C_cov .- c_i * K_r'
+            a = a .+ K_r .* v_i
+            A_j = Ps .- K_r * M_star'
+            w_j = A_j * z_i
+            Ps = A_j .- half_T .* (w_j * K_r' .+ K_r * w_j') .+ h_i .* (K_r * K_r')
+            _symmetrize!(Ps)
+            ll_t += -half_T * (log2pi + log(F_star) + (v_i * v_i) / F_star)
+        end
+    end
+
+    rem_inf = maximum(abs, Pi; init=zero(T))
+    if rem_inf <= T(1e-10) * max(pi_scale, one(T)) && rem_inf <= T(1e-8)
+        fill!(Pi, zero(T))
+    end
+
+    z_next = c_z .+ A_z * a .+ x_eta_shift
+    Pi_next = A_z * Pi * A_z'
+    Ps_next = A_z * Ps * A_z' .+ RQR_rem .+ A_z * C_cov' .+ C_cov * A_z'
+    _symmetrize!(Pi_next)
+    _symmetrize!(Ps_next)
+    return ll_t, z_next, _enforce_psd(Ps_next, zero(T)), Pi_next
+end
+
 """
     quadratic_kalman_loglik(nlss::NonlinearStateSpace{T}, data::AbstractMatrix;
-                            filter::QuadraticKalmanFilter=QuadraticKalmanFilter()) -> T
+                            filter::QuadraticKalmanFilter=QuadraticKalmanFilter(),
+                            kappa::Real=1e6) -> T
     quadratic_kalman_loglik(sol::PerturbationSolution{T}, data::AbstractMatrix,
                             observables::Vector{Symbol};
                             measurement_error=nothing,
-                            filter::QuadraticKalmanFilter=QuadraticKalmanFilter()) -> T
+                            filter::QuadraticKalmanFilter=QuadraticKalmanFilter(),
+                            kappa::Real=1e6) -> T
 
 Compute the deterministic log-likelihood of a 2nd-order pruned perturbation
 model via the Quadratic Kalman Filter (Gaussian closure on the compressed
@@ -699,10 +816,12 @@ filter when second-order terms vanish.
 # Keyword Arguments
 - `filter::QuadraticKalmanFilter=QuadraticKalmanFilter()`: quadratic Kalman filter initialization and jitter configuration.
 - `measurement_error=nothing`: optional observation measurement-error specification (scalar, standard-deviation vector, or covariance matrix) for solution dispatches.
+- `kappa::Real=1e6`: diffuse prior variance scale when `filter.init === :diffuse`.
 """
 function quadratic_kalman_loglik(nlss::NonlinearStateSpace{T},
                                  data::AbstractMatrix;
-                                 filter::QuadraticKalmanFilter=QuadraticKalmanFilter()) where {T<:AbstractFloat}
+                                 filter::QuadraticKalmanFilter=QuadraticKalmanFilter(),
+                                 kappa::Real=1e6) where {T<:AbstractFloat}
     data_m = Matrix{T}(data)
     n_obs, T_obs = size(data_m)
     size(nlss.Z, 1) == n_obs || throw(DimensionMismatch(
@@ -831,6 +950,7 @@ function quadratic_kalman_loglik(nlss::NonlinearStateSpace{T},
     # Initialization
     z_cur = zeros(T, nz)
     P_cur = zeros(T, nz, nz)
+    P_inf_cur = zeros(T, nz, nz)
     if nx > 0 && filter.init === :stationary
         is_stat = maximum(abs, eigvals(hx_state)) < one(T) - T(1e-6)
         if is_stat
@@ -847,7 +967,9 @@ function quadratic_kalman_loglik(nlss::NonlinearStateSpace{T},
             P_cur = _enforce_psd(P_cur, zero(T))
         else
             Q_0 = B_1 * B_1' .+ B2_S_B2
-            P_cur = _diffuse_initial_covariance(A_z, Q_0)
+            Q_0 = T(0.5) .* (Q_0 .+ Q_0')
+            _, P_inf_cur, P_cur = _diffuse_partition(A_z, Q_0; tol=T(1e-6))
+            P_cur = _enforce_psd(P_cur, zero(T))
         end
     end
 
@@ -871,12 +993,21 @@ function quadratic_kalman_loglik(nlss::NonlinearStateSpace{T},
         Q_yy = D_tilde * G_t * D_tilde' .+ D2_S_D2
         Q_xy = B_tilde * G_t * D_tilde' .+ B2_S_D2
 
+        y_t = @view data_m[:, t]
+        if maximum(abs, P_inf_cur; init=zero(T)) > T(1e-10)
+            ll_t, z_cur, P_cur, P_inf_cur = _nl_diffuse_correlated_step(
+                z_cur, P_cur, P_inf_cur, c_z, A_z, d_y, C_y,
+                Q_xx, Q_yy .+ nlss.H, Q_xy, y_t, has_nan, T(filter.jitter))
+            ll += ll_t
+            isfinite(ll) || return T(-Inf)
+            continue
+        end
+
         z_pred = c_z .+ A_z * z_cur
         y_pred = d_y .+ C_y * z_cur
         P_pred = A_z * P_cur * A_z' .+ Q_xx
         P_pred = T(0.5) .* (P_pred .+ P_pred')
 
-        y_t = @view data_m[:, t]
         if has_nan && any(isnan, y_t)
             obs_idx = findall(i -> !isnan(y_t[i]), 1:n_obs)
             k_obs = length(obs_idx)
@@ -928,11 +1059,12 @@ function quadratic_kalman_loglik(sol::PerturbationSolution{T},
                                  data::AbstractMatrix,
                                  observables::Vector{Symbol};
                                  measurement_error=nothing,
-                                 filter::QuadraticKalmanFilter=QuadraticKalmanFilter()) where {T<:AbstractFloat}
+                                 filter::QuadraticKalmanFilter=QuadraticKalmanFilter(),
+                                 kappa::Real=1e6) where {T<:AbstractFloat}
     data_m = _orient_data(data, length(observables), T)
     Z, d, H = _build_observation_equation(sol.spec, observables, measurement_error)
     nlss = _build_nonlinear_state_space(sol, Z, d, H)
-    return quadratic_kalman_loglik(nlss, data_m; filter=filter)
+    return quadratic_kalman_loglik(nlss, data_m; filter=filter, kappa=kappa)
 end
 
 # =============================================================================
@@ -1271,13 +1403,16 @@ when `nlss.order <= 2`.
 # Keyword Arguments
 - `filter::CubicKalmanFilter=CubicKalmanFilter()`: cubic Kalman filter initialization, quadrature order, and jitter configuration.
 - `measurement_error=nothing`: optional observation measurement-error specification for solution dispatches.
+- `kappa::Real=1e6`: diffuse prior variance scale when `filter.init === :diffuse`.
 """
 function cubic_kalman_loglik(nlss::NonlinearStateSpace{T},
                              data::AbstractMatrix;
-                             filter::CubicKalmanFilter=CubicKalmanFilter()) where {T<:AbstractFloat}
+                             filter::CubicKalmanFilter=CubicKalmanFilter(),
+                             kappa::Real=1e6) where {T<:AbstractFloat}
     if nlss.order <= 2
         return quadratic_kalman_loglik(nlss, data;
-            filter=QuadraticKalmanFilter(init=filter.init, jitter=filter.jitter))
+            filter=QuadraticKalmanFilter(init=filter.init, jitter=filter.jitter),
+            kappa=kappa)
     end
     data_m = Matrix{T}(data)
     n_obs, T_obs = size(data_m)
@@ -1333,6 +1468,7 @@ function cubic_kalman_loglik(nlss::NonlinearStateSpace{T},
     # Stationary initialization via exact fixed-point Lyapunov
     z_cur = zeros(T, nz)
     P_cur = zeros(T, nz, nz)
+    P_inf_cur = zeros(T, nz, nz)
     if nx > 0 && filter.init === :stationary
         is_stat = maximum(abs, eigvals(hx_state)) < one(T) - T(1e-6)
         if is_stat
@@ -1363,7 +1499,9 @@ function cubic_kalman_loglik(nlss::NonlinearStateSpace{T},
             for q in 1:n_q
                 Q_0 .+= weights[q] .* (dPhi_list[q] * M0 * dPhi_list[q]')
             end
-            P_cur = _diffuse_initial_covariance(A_eff, Q_0)
+            Q_0 = T(0.5) .* (Q_0 .+ Q_0')
+            _, P_inf_cur, P_cur = _diffuse_partition(A_eff, Q_0; tol=T(1e-6))
+            P_cur = _enforce_psd(P_cur, zero(T))
         end
     end
 
@@ -1392,12 +1530,21 @@ function cubic_kalman_loglik(nlss::NonlinearStateSpace{T},
             Q_xy .+= wq .* (dPhi_M * dPsi_list[q]')
         end
 
+        y_t = @view data_m[:, t]
+        if maximum(abs, P_inf_cur; init=zero(T)) > T(1e-10)
+            ll_t, z_cur, P_cur, P_inf_cur = _nl_diffuse_correlated_step(
+                z_cur, P_cur, P_inf_cur, c_eff, A_eff, d_eff, C_eff,
+                Q_xx, Q_yy .+ nlss.H, Q_xy, y_t, has_nan, T(filter.jitter))
+            ll += ll_t
+            isfinite(ll) || return T(-Inf)
+            continue
+        end
+
         z_pred = c_eff .+ A_eff * z_cur
         y_pred = d_eff .+ C_eff * z_cur
         P_pred = A_eff * P_cur * A_eff' .+ Q_xx
         P_pred = T(0.5) .* (P_pred .+ P_pred')
 
-        y_t = @view data_m[:, t]
         if has_nan && any(isnan, y_t)
             obs_idx = findall(i -> !isnan(y_t[i]), 1:n_obs)
             k_obs = length(obs_idx)
@@ -1449,11 +1596,12 @@ function cubic_kalman_loglik(sol::PerturbationSolution{T},
                              data::AbstractMatrix,
                              observables::Vector{Symbol};
                              measurement_error=nothing,
-                             filter::CubicKalmanFilter=CubicKalmanFilter()) where {T<:AbstractFloat}
+                             filter::CubicKalmanFilter=CubicKalmanFilter(),
+                             kappa::Real=1e6) where {T<:AbstractFloat}
     data_m = _orient_data(data, length(observables), T)
     Z, d, H = _build_observation_equation(sol.spec, observables, measurement_error)
     nlss = _build_nonlinear_state_space(sol, Z, d, H)
-    return cubic_kalman_loglik(nlss, data_m; filter=filter)
+    return cubic_kalman_loglik(nlss, data_m; filter=filter, kappa=kappa)
 end
 
 # =============================================================================
@@ -1860,7 +2008,8 @@ function tempered_particle_filter_loglik(sol::Union{DSGESolution{T}, Perturbatio
     ss = if sol isa PerturbationSolution
         _build_nonlinear_state_space(sol, Z, d, H)
     elseif sol isa ProjectionSolution
-        _build_projection_state_space(sol, Z, zeros(T, length(observables)), H)
+        d_proj = Vector{T}(d) .- Z * sol.steady_state
+        _build_projection_state_space(sol, Z, d_proj, H)
     else
         _build_state_space(sol, Z, d, H)
     end

@@ -382,3 +382,28 @@ end
     @test rej_bart_h1 / 50 >= 0.90
     @test rej_fish_h1 / 50 >= 0.90
 end
+
+@testset "Wave 4B F4 & F5: Spectral _validate_data (NaN/Inf rejection)" begin
+    rng = Xoshiro(20424)
+    x_ok = randn(rng, 64)
+    y_ok = randn(rng, 64)
+    y_nan = copy(y_ok); y_nan[1] = NaN
+    y_inf = copy(y_ok); y_inf[10] = Inf
+
+    for bad in (y_nan, y_inf)
+        @test_throws DataValidationError test_bartlett_white_noise(bad)
+        @test_throws DataValidationError test_fisher(bad)
+        @test_throws DataValidationError periodogram(bad)
+        @test_throws DataValidationError spectral_density(bad; method=:welch)
+        @test_throws DataValidationError spectral_density(bad; method=:smoothed)
+        @test_throws DataValidationError spectral_density(bad; method=:ar)
+        @test_throws DataValidationError acf(bad)
+        @test_throws DataValidationError pacf(bad)
+        @test_throws DataValidationError acf_pacf(bad)
+        @test_throws DataValidationError ccf(bad, x_ok)
+        @test_throws DataValidationError ccf(x_ok, bad)
+        @test_throws DataValidationError cross_spectrum(bad, x_ok)
+        @test_throws DataValidationError cross_spectrum(x_ok, bad)
+        @test_throws DataValidationError filter_bandpass(bad, 0.2, 1.5)
+    end
+end

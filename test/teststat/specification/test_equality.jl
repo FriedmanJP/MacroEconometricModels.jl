@@ -374,5 +374,43 @@ _yg2() = (vcat(G1, G2), vcat(fill(1, 6), fill(2, 5)))
         @test_throws ArgumentError test_equality(y2, g2v; test=:t, alpha=1.0)
         @test_throws ArgumentError test_cor([1.0, 2], [1.0, 2]; method=:pearson) # n<3
         @test_throws ArgumentError test_cor([1.0, 2, 3], [1.0, 2, 3]; method=:bad)
+
+        # W4 (H3): NaN/Inf, single-obs, zero-variance, and constant-group guards
+        y2_nan = copy(y2); y2_nan[1] = NaN
+        @test_throws DataValidationError test_equality(y2_nan, g2v; test=:t)
+        @test_throws DataValidationError test_t([NaN, 1.0, 2.0], [1.0, 2.0, 3.0])
+        @test_throws DataValidationError test_cor([NaN, 1.0, 2.0, 3.0], [1.0, 2.0, 3.0, 4.0])
+        # Pooled t with single observation in one group computes exact SS without NaN
+        rt_n1 = test_t([1.0], [2.0, 3.0, 4.0]; equal_var=true)
+        @test isfinite(rt_n1.statistic) && isfinite(rt_n1.pvalue) && 0.0 <= rt_n1.pvalue <= 1.0
+        # Welch t / both single-obs / zero-variance groups throw ArgumentError
+        @test_throws ArgumentError test_t([1.0], [2.0, 3.0, 4.0]; equal_var=false)
+        @test_throws ArgumentError test_t([1.0], [2.0]; equal_var=true)
+        @test_throws ArgumentError test_t([2.0, 2.0, 2.0], [3.0, 3.0, 3.0]; equal_var=true)
+        @test_throws ArgumentError test_t([2.0, 2.0, 2.0]; mu=1.0)
+        @test_throws ArgumentError test_t([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]; paired=true)
+        @test_throws ArgumentError test_equality(vcat(fill(1.0, 3), fill(2.0, 3), fill(3.0, 3)),
+                                                 vcat(fill(1, 3), fill(2, 3), fill(3, 3)); test=:anova)
+        @test_throws ArgumentError test_equality(vcat([1.0], [2.0, 3.0], [4.0, 5.0]),
+                                                 [1, 2, 2, 3, 3]; test=:welch_anova)
+        @test_throws ArgumentError test_equality(vcat([1.0, 1.0, 1.0], [2.0, 3.0, 4.0]),
+                                                 [1, 1, 1, 2, 2, 2]; test=:var_f)
+        @test_throws ArgumentError test_equality(vcat([1.0, 1.0, 1.0], [2.0, 3.0, 4.0]),
+                                                 [1, 1, 1, 2, 2, 2]; test=:bartlett)
+        # Constant identical groups in nonparametric tests: Mann-Whitney & van der Waerden give
+        # finite p = 1.0; Wilcoxon signed-rank drops zero paired diffs and throws ArgumentError
+        y_allc = fill(5.0, 8); g_allc = vcat(fill(1, 4), fill(2, 4))
+        for nt in (:mann_whitney, :van_der_waerden)
+            rn = test_equality(y_allc, g_allc; test=nt)
+            @test isfinite(rn.statistic)
+            @test rn.pvalue ≈ 1.0 atol=1e-12
+        end
+        @test_throws ArgumentError test_equality(y_allc, g_allc; test=:wilcoxon)
+        # Constant nonzero paired shift (all |d_i| tied): finite statistic & p-value (no 0/0 NaN)
+        rw_const = test_equality(vcat(fill(5.0, 6), fill(4.0, 6)), vcat(fill(1, 6), fill(2, 6)); test=:wilcoxon)
+        @test isfinite(rw_const.statistic) && isfinite(rw_const.pvalue)
+        # Constant vectors in Pearson / Spearman correlation throw ArgumentError
+        @test_throws ArgumentError test_cor(fill(1.0, 6), collect(1.0:6.0); method=:pearson)
+        @test_throws ArgumentError test_cor(fill(1.0, 6), collect(1.0:6.0); method=:spearman)
     end
 end

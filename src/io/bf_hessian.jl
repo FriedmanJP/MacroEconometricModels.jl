@@ -88,42 +88,107 @@ struct BFShockCurve{T<:AbstractFloat} <: AbstractIOResult
 end
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Analytic Hessian assembly (B&F 2019 §4)
+# Matrix-free sparse covariance operator K and Hessian assembly (B&F 2019 §4)
 # ═══════════════════════════════════════════════════════════════════════════
 
 """
-Build the covariance-weight matrix
-``K = Σ_{i=1}^{M+1} (θ_i − 1) λ̃_i (diag(ω^{(i)}) − ω^{(i)}(ω^{(i)})')``
-over household + producer nodes. Dense `N×N` (N = 1+M+F); used only for n ≤ 500
-full-Hessian paths and for `bf_quadratic`.
+Row weights ``c_i = (θ_i − 1) λ̃_i`` (``i = 1,…,M+1``) for the Baqaee–Farhi (2019)
+covariance operator ``K = Σ_i c_i (diag(ω^{(i)}) − ω^{(i)} (ω^{(i)})')``.
 """
-function _bf_assemble_K(net::ProductionNetwork{T}) where {T<:AbstractFloat}
-    M, F = net.M, net.F
-    N = 1 + M + F
-    Ω = net.Omega
+function _bf_K_weights(net::ProductionNetwork{T}) where {T<:AbstractFloat}
+    n_rows = net.M + 1
     θ = net.theta
     λ = net.lambda
-    K = zeros(T, N, N)
-    @inbounds for i in 1:(M + 1)
-        coef = (θ[i] - one(T)) * λ[i]
-        abs(coef) <= eps(T) && continue
-        # Row i of Ω̃ (cost shares of node i); factors have zero rows and are skipped.
-        ω = Vector{T}(undef, N)
-        for j in 1:N
-            ω[j] = Ω[i, j]
-        end
-        # K += coef * (diag(ω) − ω ω')
-        for a in 1:N
-            wa = ω[a]
-            wa == 0 && continue
-            K[a, a] += coef * wa
-            ca = coef * wa
-            for b in 1:N
-                K[a, b] -= ca * ω[b]
+    c = Vector{T}(undef, n_rows)
+    @inbounds for i in 1:n_rows
+        c[i] = (θ[i] - one(T)) * λ[i]
+    end
+    return c
+end
+
+"""
+Apply the rank-weighted covariance operator
+``K(Ω, c) u = Σ_{i=1}^{length(c)} c_i (diag(ω^{(i)}) − ω^{(i)} (ω^{(i)})') u``
+in `O(N + nnz(Ω))` time and `O(N)` workspace using two direct `SparseMatrixCSC`
+(`rowvals`/`nonzeros`/`nzrange`) sweeps — zero dense `N × N` allocation.
+
+Algebraically: ``(K u)_a = Σ_i c_i Ω_{ia} (u_a − (Ω u)_i)`` for any row-sum
+structure (exact for both unit-sum cost shares `Ω̃` and revenue shares `Ω_rev`).
+"""
+function _bf_apply_K!(y::Vector{T}, s::Vector{T},
+                      Ω::SparseMatrixCSC{T,Int},
+                      c::AbstractVector{T},
+                      u::AbstractVector{T}) where {T<:AbstractFloat}
+    N = size(Ω, 1)
+    n_rows = length(c)
+    fill!(s, zero(T))
+    fill!(y, zero(T))
+    rows = rowvals(Ω)
+    vals = nonzeros(Ω)
+    # Pass 1: s[i] = (Ω * u)[i] for household + producer rows 1:n_rows
+    @inbounds for j in 1:N
+        uj = u[j]
+        uj == zero(T) && continue
+        for ptr in nzrange(Ω, j)
+            i = rows[ptr]
+            if i <= n_rows
+                s[i] += vals[ptr] * uj
             end
         end
     end
-    return K
+    # Pass 2: y[a] = Σ_{i<=n_rows} c[i] * Ω[i, a] * (u[a] - s[i])
+    @inbounds for a in 1:N
+        ua = u[a]
+        acc = zero(T)
+        for ptr in nzrange(Ω, a)
+            i = rows[ptr]
+            if i <= n_rows
+                ci = c[i]
+                ci == zero(T) && continue
+                acc += ci * vals[ptr] * (ua - s[i])
+            end
+        end
+        y[a] = acc
+    end
+    return y
+end
+
+function _bf_apply_K(Ω::SparseMatrixCSC{T,Int},
+                     c::AbstractVector{T},
+                     u::AbstractVector{T}) where {T<:AbstractFloat}
+    N = size(Ω, 1)
+    y = Vector{T}(undef, N)
+    s = Vector{T}(undef, length(c))
+    return _bf_apply_K!(y, s, Ω, c, u)
+end
+
+function _bf_apply_K_mat(Ω::SparseMatrixCSC{T,Int},
+                         c::AbstractVector{T},
+                         U::AbstractMatrix{T}) where {T<:AbstractFloat}
+    N, k = size(U)
+    Y = Matrix{T}(undef, N, k)
+    k == 0 && return Y
+    y = Vector{T}(undef, N)
+    s = Vector{T}(undef, length(c))
+    @inbounds for col in 1:k
+        _bf_apply_K!(y, s, Ω, c, @view(U[:, col]))
+        Y[:, col] .= y
+    end
+    return Y
+end
+
+"""Solve selected columns of `Fct⁻¹` reusing an already-computed sparse factorization."""
+function _bf_solve_cols(Fct, indices::AbstractVector{Int}, N::Int, ::Type{T}) where {T<:AbstractFloat}
+    nidx = length(indices)
+    Ψ = Matrix{T}(undef, N, nidx)
+    nidx == 0 && return Ψ
+    e = zeros(T, N)
+    @inbounds for (k, j) in enumerate(indices)
+        e[j] = one(T)
+        Ψ[:, k] = Fct \ e
+        e[j] = zero(T)
+    end
+    return Ψ
 end
 
 """
@@ -132,18 +197,9 @@ Sparse-solve selected columns of ``Ψ̃ = (I − Ω̃)^{-1}``.
 """
 function _bf_psi_columns(net::ProductionNetwork{T}, indices::AbstractVector{Int}) where {T}
     N = 1 + net.M + net.F
-    IΩ = sparse(T(1) * I, N, N) - net.Omega
-    # UMFPACK / SparseArrays direct solve; factorize once.
+    IΩ = sparse(one(T) * I, N, N) - net.Omega
     Fct = factorize(IΩ)
-    nidx = length(indices)
-    Ψ = Matrix{T}(undef, N, nidx)
-    e = zeros(T, N)
-    @inbounds for (k, j) in enumerate(indices)
-        fill!(e, zero(T))
-        e[j] = one(T)
-        Ψ[:, k] = Fct \ e
-    end
-    return Ψ
+    return _bf_solve_cols(Fct, indices, N, T)
 end
 
 """
@@ -180,7 +236,8 @@ end
 """
     _bf_local_system(net) -> NamedTuple
 
-Core second-order objects at the base network (row orientation):
+Core second-order objects at the base network (row orientation), evaluated via the
+matrix-free sparse operator `K(Ω̃, c)` with zero dense `N × N` allocation:
 
 - `H` — `n×n` Hessian of `log Y` in real-sector `log A` (outer nodes)
 - `dlogw_dlogA` — `F×n`
@@ -196,14 +253,16 @@ function _bf_local_system(net::ProductionNetwork{T}) where {T<:AbstractFloat}
     fac_idx = collect(M + 2:N)
     Λ = net.lambda[fac_idx]
 
-    K = _bf_assemble_K(net)
-    Ψ_P = _bf_psi_columns(net, outer)          # N × n
-    Ψ_F = F > 0 ? _bf_psi_columns(net, fac_idx) : zeros(T, N, 0)
+    c = _bf_K_weights(net)
+    IΩ = sparse(one(T) * I, N, N) - net.Omega
+    Fct = factorize(IΩ)
+    Ψ_P = _bf_solve_cols(Fct, outer, N, T)     # N × n
+    Ψ_F = F > 0 ? _bf_solve_cols(Fct, fac_idx, N, T) : zeros(T, N, 0)
 
-    KP = K * Ψ_P
+    KP = _bf_apply_K_mat(net.Omega, c, Ψ_P)    # N × n via O(n · nnz(Ω)) sparse sweeps
     base = transpose(Ψ_P) * KP                 # n × n
     if F > 0
-        KF = K * Ψ_F
+        KF = _bf_apply_K_mat(net.Omega, c, Ψ_F)
         Γ = transpose(Ψ_F) * KF                # F × F
         X = transpose(Ψ_F) * KP                # F × n
     else
@@ -232,7 +291,7 @@ function _bf_local_system(net::ProductionNetwork{T}) where {T<:AbstractFloat}
 
     return (H=H, dlogw_dlogA=dlogw, dlogp_dlogA=dlogp,
             dlambda_dlogA=H, Ψ_P=Ψ_P, Ψ_F=Ψ_F,
-            base=base, Γ=Γ, X=X, K=K, Lambda=Vector{T}(Λ), asym=asym)
+            base=base, Γ=Γ, X=X, Lambda=Vector{T}(Λ), asym=asym)
 end
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -305,8 +364,9 @@ end
 """
     bf_quadratic(net::ProductionNetwork, v::AbstractVector) -> Real
 
-Quadratic form ``v' H v`` of the B&F Hessian without forming the dense `n×n`
-matrix. Uses the Cov-block identity
+Quadratic form ``v' H v`` of the B&F Hessian without forming any dense `N × N` or
+`n × n` matrix (`O(N · F + nnz(Ω))` memory and sparse CSC sweeps). Uses the
+Cov-block identity
 
 ```
 v' H v = (Ψ_P v)' K (Ψ_P v) − (X v)' (dlog w)
@@ -324,32 +384,26 @@ function bf_quadratic(net::ProductionNetwork{T}, v::AbstractVector) where {T<:Ab
     fac_idx = collect(M + 2:N)
     Λ = Vector{T}(net.lambda[fac_idx])
 
-    K = _bf_assemble_K(net)
-    # Ψ_P v via one solve: (I−Ω) z = e_outer · v  (linear combo of columns)
-    IΩ = sparse(T(1) * I, N, N) - net.Omega
+    c = _bf_K_weights(net)
+    # Ψ_P v via one sparse solve: (I−Ω) z = e_outer · v
+    IΩ = sparse(one(T) * I, N, N) - net.Omega
     Fct = factorize(IΩ)
     rhs = zeros(T, N)
     @inbounds for (k, g) in enumerate(outer)
         rhs[g] += vv[k]
     end
-    z = Fct \ rhs                               # z = Ψ_P v
-    Kz = K * z
+    z = Vector{T}(Fct \ rhs)                    # z = Ψ_P v
+    Kz = _bf_apply_K(net.Omega, c, z)           # O(nnz(Ω)) sparse CSC sweep
     base_q = dot(z, Kz)
 
     if F == 0 || F == 1
         return base_q
     end
-    Ψ_F = Matrix{T}(undef, N, F)
-    e_col = zeros(T, N)
-    @inbounds for (k, g) in enumerate(fac_idx)
-        e_col[g] = one(T)
-        Ψ_F[:, k] = Fct \ e_col
-        e_col[g] = zero(T)
-    end
+    Ψ_F = _bf_solve_cols(Fct, fac_idx, N, T)
     # X v = Ψ_F' K Ψ_P v = Ψ_F' K z
     Xv = transpose(Ψ_F) * Kz
     # Γ = Ψ_F' K Ψ_F
-    KF = K * Ψ_F
+    KF = _bf_apply_K_mat(net.Omega, c, Ψ_F)
     Γ = transpose(Ψ_F) * KF
     dw = vec(_bf_solve_dlogw(Γ, reshape(Xv, F, 1), Λ))
     return base_q - dot(Xv, dw)
@@ -403,9 +457,10 @@ function bf_shock_curve(net::ProductionNetwork{T}, sector;
     label = String(net.io.sectors[idx])
     λ_i = net.lambda[net.outer_nodes[idx]]
 
-    # Diagonal Hessian entry (only need H_ii)
-    sys = _bf_local_system(net)
-    H_ii = sys.H[idx, idx]
+    # Diagonal Hessian entry H_ii = e_i' H e_i via matrix-free sparse bf_quadratic
+    e_i = zeros(T, net.n)
+    e_i[idx] = one(T)
+    H_ii = bf_quadratic(net, e_i)
 
     shocks = collect(Base.range(lo, hi; length=n_points))
     exact = Vector{T}(undef, n_points)

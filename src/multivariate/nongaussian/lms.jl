@@ -1361,10 +1361,13 @@ function estimate_lms_svar(model::VARModel{T};
 
     manifest = capture_manifest(; seed=seed,
         settings=Dict{String,Any}(
-            "distributions" => String.(dists_curr),
-            "method"        => String(method),
-            "cov_type"      => String(cov_type),
-            "n_starts"      => n_starts,
+            "distributions"       => String.(dists_curr),
+            "input_distributions" => String.(dists),
+            "method"              => String(method),
+            "cov_type"            => String(cov_type),
+            "n_starts"            => n_starts,
+            "max_iter"            => max_iter,
+            "tol"                 => tol === nothing ? nothing : Float64(tol),
         ))
 
     LMSSVARResult{T}(

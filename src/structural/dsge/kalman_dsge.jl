@@ -597,7 +597,8 @@ Scalar log-likelihood (sum over t of log p(y_t | y_{1:t-1})).
 function _kalman_loglikelihood(ss::DSGEStateSpace{T}, data::Matrix{T};
                                is_stationary::Union{Nothing,Bool}=nothing,
                                chandrasekhar::Bool=false,
-                               reduce_state::Bool=true) where {T<:AbstractFloat}
+                               reduce_state::Bool=true,
+                               kappa::Real=1e6) where {T<:AbstractFloat}
     n_obs, T_obs = size(data)
     size(ss.Z, 1) == n_obs || throw(DimensionMismatch(
         "data has $n_obs rows, expected $(size(ss.Z, 1)) observables"))
@@ -653,14 +654,24 @@ function _kalman_loglikelihood(ss::DSGEStateSpace{T}, data::Matrix{T};
     else
         ss_eff.impact * ss_eff.Q * ss_eff.impact'
     end
-    P = if !is_stat
-        _diffuse_initial_covariance(ss_eff.G1, RQR)
-    else
-        _dlyap(ss_eff.G1, RQR)
-    end
-
     has_nan = any(isnan, data)
     log2pi = T(log(2 * T(pi)))
+    ll = zero(T)
+    t_start = 1
+
+    local P::Matrix{T}
+    if !is_stat
+        _, P_inf, P_star = _diffuse_partition(ss_eff.G1, RQR; tol=T(1e-6))
+        ll_diff, x_diff, P_diff, t_start = _kalman_exact_diffuse_prefix!(
+            nothing, data, ss_eff.Z, ss_eff.G1, RQR, ss_eff.H, ss_eff.d, nothing,
+            x, P_star, P_inf; predict_first=true, G=nothing, kappa=T(kappa))
+        ll = ll_diff
+        x = x_diff
+        P = P_diff
+        t_start > T_obs && return ll
+    else
+        P = _dlyap(ss_eff.G1, RQR)
+    end
 
     # Optional Chandrasekhar recursions (Herbst 2015, JAE): O(n_x^2 * n_obs) when n_obs < n_states
     if chandrasekhar && !has_nan && is_stat && n_obs < n_states && T_obs >= 2
@@ -689,12 +700,11 @@ function _kalman_loglikelihood(ss::DSGEStateSpace{T}, data::Matrix{T};
     Kv = zeros(T, n_states)
     KZP = zeros(T, n_states, n_states)
 
-    ll = zero(T)
     riccati_frozen = false
     frozen_log_det_F = zero(T)
     frozen_F_chol = nothing
 
-    @inbounds for t in 1:T_obs
+    @inbounds for t in t_start:T_obs
         if riccati_frozen
             # --- Steady-state Riccati fast path: O(n_states^2) per period (#1066) ---
             if use_small
@@ -853,7 +863,7 @@ function _kalman_loglikelihood(ss::DSGEStateSpace{T}, data::Matrix{T};
                 P[j, i] = avg
             end
 
-            if !has_nan && t >= 2
+            if !has_nan && t >= t_start + 1
                 tol_p = max_pabs > zero(T) ? T(1e-13) * min(one(T), max_pabs) : T(1e-13)
                 if max_pdiff <= tol_p
                     riccati_frozen = true
@@ -923,7 +933,7 @@ function _kalman_loglikelihood(ss::DSGEStateSpace{T}, data::Matrix{T};
                 P[j, i] = avg
             end
 
-            if !has_nan && t >= 2
+            if !has_nan && t >= t_start + 1
                 tol_p = max_pabs > zero(T) ? T(1e-13) * min(one(T), max_pabs) : T(1e-13)
                 if max_pdiff <= tol_p
                     riccati_frozen = true
@@ -1253,13 +1263,14 @@ function _kalman_loglikelihood_generic(G1::AbstractMatrix, impact::AbstractMatri
                                        Z::AbstractMatrix, d::AbstractVector,
                                        H::AbstractMatrix, Q::AbstractMatrix,
                                        data::AbstractMatrix;
-                                       is_stationary::Union{Nothing,Bool}=nothing)
+                                       is_stationary::Union{Nothing,Bool}=nothing,
+                                       kappa::Real=1e6)
     T = promote_type(eltype(G1), eltype(impact), eltype(Z), eltype(d),
                      eltype(H), eltype(Q), float(eltype(data)))
     if T <: AbstractFloat
         ss = DSGEStateSpace{T}(Matrix{T}(G1), Matrix{T}(impact), Matrix{T}(Z),
                                Vector{T}(d), Matrix{T}(H), Matrix{T}(Q))
-        return _kalman_loglikelihood(ss, Matrix{T}(data); is_stationary=is_stationary)
+        return _kalman_loglikelihood(ss, Matrix{T}(data); is_stationary=is_stationary, kappa=kappa)
     end
 
     # Dual / generic Real path with pre-allocated workspaces & in-place Cholesky (#1066)
@@ -1304,15 +1315,24 @@ function _kalman_loglikelihood_generic(G1::AbstractMatrix, impact::AbstractMatri
     G1_val = Matrix{Float64}(ForwardDiff.value.(G1_T))
     is_stat = is_stationary !== nothing ? is_stationary :
               (maximum(abs, eigvals(G1_val)) < 1.0 - 1e-6)
-    P = if !is_stat
-        T.(_diffuse_initial_covariance(G1_val,
-                                       Matrix{Float64}(ForwardDiff.value.(RQR))))
+    x = zeros(T, n_states)
+    ll = zero(T)
+    t_start = 1
+    local P::Matrix{T}
+    if !is_stat
+        _, P_inf, P_star = _diffuse_partition(G1_T, RQR; tol=1e-6)
+        ll_diff, x_diff, P_diff, t_start = _kalman_exact_diffuse_prefix!(
+            nothing, data, Z_T, G1_T, RQR, H_T, d_T, nothing,
+            x, P_star, P_inf; predict_first=true, G=nothing, kappa=kappa)
+        ll = ll_diff
+        x = x_diff
+        P = P_diff
+        t_start > T_obs && return ll
     else
-        _dlyap_generic(G1_T, RQR)
+        P = _dlyap_generic(G1_T, RQR)
     end
 
     # Pre-allocate Dual workspaces (zero inner-loop matrix allocations on full-obs path)
-    x = zeros(T, n_states)
     x_pred = zeros(T, n_states)
     P_pred = zeros(T, n_states, n_states)
     G1P = zeros(T, n_states, n_states)
@@ -1327,12 +1347,11 @@ function _kalman_loglikelihood_generic(G1::AbstractMatrix, impact::AbstractMatri
     Kv = zeros(T, n_states)
     KZP = zeros(T, n_states, n_states)
 
-    ll = zero(T)
     log2pi = T(log(2 * pi))
     has_nan = any(isnan, data)
     half_T = T(0.5)
 
-    @inbounds for t in 1:T_obs
+    @inbounds for t in t_start:T_obs
         _small_mul_vec!(x_pred, G1_T, x)
         _small_mul!(G1P, G1_T, P)
         _small_mul_Bt!(P_pred, G1P, G1_T)

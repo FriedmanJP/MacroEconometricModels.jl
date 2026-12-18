@@ -255,5 +255,55 @@ using Statistics
         @test_throws DataValidationError test_factor_break(X_nan; method=:chen_dolado_gonzalo)
         @test_throws ArgumentError test_factor_break(X_tr, 2; method=:han_inoue, trimming=0.6)
         @test_throws ArgumentError test_factor_break(X_tr, 2; method=:chen_dolado_gonzalo, trimming=0.0)
+
+        # (5) W4 (H3): Han-Inoue honors explicit nsim / nboot / seed reproducibly
+        r_hi_an = test_factor_break(X_tr, 2; method=:han_inoue)
+        r_hi_s1 = test_factor_break(X_tr, 2; method=:han_inoue, nsim=200, seed=42)
+        r_hi_s2 = test_factor_break(X_tr, 2; method=:han_inoue, nsim=200, seed=42)
+        r_hi_s3 = test_factor_break(X_tr, 2; method=:han_inoue, nsim=200, seed=99)
+        r_hi_nb = test_factor_break(X_tr, 2; method=:han_inoue, nboot=200, seed=42)
+        @test r_hi_s1.statistic ≈ r_hi_an.statistic atol=1e-12
+        @test r_hi_s1.pvalue == r_hi_s2.pvalue
+        @test r_hi_nb.pvalue == r_hi_s1.pvalue
+        @test 0.0 < r_hi_s1.pvalue <= 1.0 && 0.0 < r_hi_s3.pvalue <= 1.0
+        @test r_hi_s1.pvalue != r_hi_an.pvalue || r_hi_s3.pvalue != r_hi_an.pvalue
+        @test_throws ArgumentError test_factor_break(X_tr, 2; method=:han_inoue, nsim=0)
+    end
+
+    @testset "Zero-mean pure-scale panel: r_ICk == 0 guards in CDG & test_qfm_spanning" begin
+        rng = Xoshiro(111001)
+        T_obs, N = 150, 40
+        g = 0.2 .+ 1.9 .* Float64.(rand(rng, T_obs) .> 0.5)
+        lam = 0.6 .+ 0.8 .* rand(rng, N)
+        X_scale = (g * lam') .* randn(rng, T_obs, N)
+
+        # Zero conditional-mean factors => Bai-Ng selects r_ICk == 0
+        ic_std = select_factors(X_scale, 4)
+        ic_raw = select_factors(X_scale, 4; standardize=false)
+        @test ic_std.r_IC2 == 0
+        @test ic_raw.r_IC1 == 0 && ic_raw.r_IC2 == 0 && ic_raw.r_IC3 == 0
+
+        # _cdg_select_r minimizes IC2 over r >= 1 and avoids r = 0 in CDG break test
+        ic_cdg = select_factors(X_scale, clamp(floor(Int, sqrt(min(T_obs, N))), 1, 10))
+        r_cdg_sel = MacroEconometricModels._cdg_select_r(X_scale)
+        @test r_cdg_sel == argmin(ic_cdg.IC2) && 1 <= r_cdg_sel <= 6
+        r_cdg_scale = test_factor_break(X_scale; method=:chen_dolado_gonzalo)
+        @test r_cdg_scale isa FactorBreakResult{Float64} && r_cdg_scale.n_factors == r_cdg_sel
+
+        # Pure scale quantile factor at tau = 0.9 is recovered and flagged unspanned by r_pca = :auto
+        qfm = estimate_qfm(X_scale, 1, 0.9; init=:quantile_svd, n_starts=2, seed=42)
+        @test cor(vec(qfm.factors), g)^2 > 0.70
+
+        for (crit, ic_vec) in ((:ic1, ic_raw.IC1), (:ic2, ic_raw.IC2), (:ic3, ic_raw.IC3))
+            res = test_qfm_spanning(qfm, X_scale; r_pca=:auto, r_max=4, criterion=crit)
+            @test res isa QFMSpanningResult{Float64}
+            @test res.r_pca == argmin(ic_vec) && 1 <= res.r_pca <= 4
+            @test res.ols_r2[1][1] < 0.25
+            @test any(any, res.unspanned) && res.unspanned[1][1]
+        end
+
+        res_std = test_qfm_spanning(qfm, X_scale; r_pca=:auto, r_max=4, standardize=true)
+        @test res_std.r_pca == argmin(ic_std.IC2) && res_std.ols_r2[1][1] < 0.25
+        @test any(any, res_std.unspanned) && res_std.unspanned[1][1]
     end
 end

@@ -118,6 +118,9 @@ function test_gregory_hansen(Y::AbstractMatrix{T};
         "gregory_hansen_test: all candidate break/lag residual regressions are singular";
         cond=Inf))
 
+    if m > 4
+        @warn "Gregory-Hansen (1996) critical values are tabulated for m <= 4 regressors; clamping m=$m to 4"
+    end
     m_clamped = clamp(m, 1, 4)
     cv_key = (cv_model, m_clamped)
     if haskey(GREGORY_HANSEN_CV, cv_key)
@@ -211,7 +214,8 @@ function _gh_adf_on_residuals(resid_vec::AbstractVector{T}, n::Int, max_p::Int,
     sigma2 = dot(e, e) / T(nobs - size(X, 2))
     R_inv = try
         inv(R)
-    catch
+    catch _err
+        _is_numerical_fallback_error(_err) || rethrow(_err)
         return (T(Inf), best_p)
     end
     se1 = sqrt(max(sigma2 * sum(abs2, @view(R_inv[1, :])), zero(T)))
@@ -250,11 +254,8 @@ function _gh_pp_on_residuals(resid_vec::AbstractVector{T}, n::Int, ::Type{T}) wh
 end
 
 function _gh_pvalue(stat::T, cv::Dict{Int,T}) where {T}
-    if stat <= cv[1]; T(0.001)
-    elseif stat <= cv[5]; T(0.01) + (stat - cv[1]) / (cv[5] - cv[1]) * T(0.04)
-    elseif stat <= cv[10]; T(0.05) + (stat - cv[5]) / (cv[10] - cv[5]) * T(0.05)
-    else; T(0.20)
-    end
+    _interp_cv_pvalue_left(stat, (Float64(cv[1]), Float64(cv[5]), Float64(cv[10])),
+                           (0.01, 0.05, 0.10); nonnegative=false)
 end
 
 test_gregory_hansen(Y::AbstractMatrix; kwargs...) = test_gregory_hansen(Float64.(Y); kwargs...)

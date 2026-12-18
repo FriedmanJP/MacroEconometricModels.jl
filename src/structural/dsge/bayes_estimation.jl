@@ -340,6 +340,798 @@ function _dsge_bayes_manifest(; seed, method, n_particles, n_draws, n_mh_steps,
 end
 
 # =============================================================================
+# Compiler dispatch firewall for estimate_dsge_bayes(::_CompiledSpec)
+# =============================================================================
+# Decouples HA, SMC (Kalman / deterministic NL / PF), SMC² (deterministic NL / PF),
+# gradient samplers (NUTS / HMC + IFT adjoints), and RWMH (adaptive / NL / mode)
+# behind a `Dict{Symbol,Function}` firewall so a `:smc` or `:rwmh` caller only
+# infers its own sampler backend rather than the entire Bayesian estimation graph.
+
+@noinline function _bayes_dispatch_ha(
+    spec::_CompiledSpec, data::AbstractMatrix, theta0,
+    priors::Dict{Symbol,<:Distribution}, method, observables::Vector{Symbol},
+    n_draws, burnin, n_chains::Int, n_mh_steps::Int, n_blocks::Int,
+    ess_target::Float64, measurement_error, prefilter::Symbol,
+    observation_trends, keep_burnin::Bool, solver::Symbol,
+    solver_kwargs::NamedTuple, likelihood::Symbol, delayed_acceptance,
+    filter::Symbol, mutation::Symbol, proposal::Symbol, transform::Bool,
+    max_stages::Int, min_dphi::Real, rng::AbstractRNG, seed, kwargs,
+)
+    (count(a -> a isa HouseholdSystem, values(spec.agents)) == 1 &&
+     length(spec.agents) == 1) || throw(ArgumentError(
+        "estimate_dsge_bayes: estimation supports exactly one household population; " *
+        "this spec has $(length(spec.agents)) agent systems. Multi-population " *
+        "estimation is out of scope (#651)."))
+    # `method === nothing` is the omitted-keyword case: keep historical HA
+    # RWMH. An explicit `method=:smc` requests HA SMC (#649).
+    ha_method_est = method === nothing ? :rwmh : method
+    defs = _resolve_bayes_defaults(true, ha_method_est, n_draws, burnin)
+    prefilter === :none || throw(ArgumentError(
+        "estimate_dsge_bayes: `prefilter` is not supported for HA specs " *
+        "(HA likelihood is built on the reduced SS; filter the data first)."))
+    observation_trends === nothing || throw(ArgumentError(
+        "estimate_dsge_bayes: `observation_trends` is not supported for HA specs."))
+    keep_burnin && throw(ArgumentError(
+        "estimate_dsge_bayes: `keep_burnin` is not supported for HA specs."))
+    solver === :gensys || throw(ArgumentError(
+        "estimate_dsge_bayes: `solver` is not supported for HA specs."))
+    isempty(solver_kwargs) || throw(ArgumentError(
+        "estimate_dsge_bayes: `solver_kwargs` is not supported for HA specs."))
+    likelihood === :auto || throw(ArgumentError(
+        "estimate_dsge_bayes: `likelihood` is not supported for HA specs."))
+    delayed_acceptance !== false && throw(ArgumentError(
+        "estimate_dsge_bayes: `delayed_acceptance` is not supported for HA specs."))
+    filter === :auto || throw(ArgumentError(
+        "estimate_dsge_bayes: `filter` is not supported for HA specs."))
+    mutation === :rwmh || throw(ArgumentError(
+        "estimate_dsge_bayes: `mutation` is not supported for HA specs."))
+    proposal in (:adaptive, :mode) || throw(ArgumentError(
+        "estimate_dsge_bayes: `proposal` must be :adaptive or :mode for HA specs, got :$proposal."))
+    return _ha_estimate_dsge_bayes(spec, data, theta0;
+        priors=priors, method=ha_method_est, observables=observables,
+        n_draws=defs.n_draws, burnin=defs.burnin, n_chains=n_chains,
+        n_mh_steps=n_mh_steps, n_blocks=n_blocks,
+        ess_target=ess_target, measurement_error=measurement_error,
+        proposal=proposal, transform=transform,
+        max_stages=max_stages, min_dphi=min_dphi, rng=rng, seed=seed, kwargs...)
+end
+
+@noinline function _bayes_dispatch_smc_kalman(
+    spec::_CompiledSpec, param_names::Vector{Symbol}, prior::DSGEPrior,
+    theta0_sorted::AbstractVector, data_mat::AbstractMatrix, observables::Vector{Symbol},
+    measurement_error, solver::Symbol, solver_kwargs::NamedTuple, trends,
+    n_draws::Int, n_mh_steps::Int, ess_target::Float64, n_blocks::Int,
+    block_strategy::Symbol, fixed_blocks, mutation::Symbol,
+    max_stages::Int, min_dphi::Real,
+    prefilter_spec, trends_record, manifest, rng::AbstractRNG,
+)
+    state = _smc_sample(spec, data_mat, param_names, prior, theta0_sorted;
+                         n_smc=n_draws, n_mh_steps=n_mh_steps,
+                         ess_target=ess_target, n_blocks=n_blocks,
+                         block_strategy=block_strategy, fixed_blocks=fixed_blocks,
+                         mutation=mutation,
+                         observables=observables,
+                         measurement_error=measurement_error,
+                         solver=solver, solver_kwargs=solver_kwargs,
+                         trends=trends,
+                         max_stages=max_stages, min_dphi=min_dphi, rng=rng)
+    return _smc_state_to_bayesian_dsge(state, prior, param_names, spec, :smc,
+                                        observables, measurement_error,
+                                        solver, solver_kwargs, data_mat,
+                                        prefilter_spec, trends_record;
+                                        manifest=manifest)
+end
+
+@noinline function _bayes_smc_det_nl_impl(
+    method_sym::Symbol,
+    spec::_CompiledSpec, param_names::Vector{Symbol}, prior::DSGEPrior,
+    theta0_sorted::AbstractVector, data_mat::AbstractMatrix, observables::Vector{Symbol},
+    measurement_error, solver::Symbol, solver_kwargs::NamedTuple, filter::Symbol, trends,
+    n_draws::Int, n_mh_steps::Int, ess_target::Float64, n_blocks::Int,
+    block_strategy::Symbol, fixed_blocks, mutation::Symbol,
+    max_stages::Int, min_dphi::Real,
+    prefilter_spec, trends_record, manifest, rng::AbstractRNG,
+)
+    lik_failures = Threads.Atomic{Int}(0)
+    lik_evals = Threads.Atomic{Int}(0)
+    ll_nl = _build_nonlinear_likelihood_fn(spec, param_names, data_mat, observables,
+                                           measurement_error, solver, solver_kwargs, filter;
+                                           trends=trends, failures=lik_failures, evals=lik_evals)
+    state = _smc_from_likelihood(ll_nl, param_names, prior, theta0_sorted;
+                                 n_smc=n_draws, n_mh_steps=n_mh_steps,
+                                 ess_target=ess_target, n_blocks=n_blocks,
+                                 block_strategy=block_strategy, fixed_blocks=fixed_blocks,
+                                 mutation=mutation,
+                                 max_stages=max_stages, min_dphi=min_dphi, rng=rng)
+    state.n_lik_failures = lik_failures[]
+    state.n_lik_evals = lik_evals[]
+    eff_slv = solver === :gensys ? :perturbation : solver
+    eff_kw = solver === :gensys ? merge((order=(filter === :ckf ? 3 : 2),), solver_kwargs) : solver_kwargs
+    return _smc_state_to_bayesian_dsge(state, prior, param_names, spec, method_sym,
+                                        observables, measurement_error,
+                                        eff_slv, eff_kw, data_mat,
+                                        prefilter_spec, trends_record;
+                                        manifest=manifest)
+end
+
+@noinline function _bayes_dispatch_smc_det_nl(
+    spec::_CompiledSpec, param_names::Vector{Symbol}, prior::DSGEPrior,
+    theta0_sorted::AbstractVector, data_mat::AbstractMatrix, observables::Vector{Symbol},
+    measurement_error, solver::Symbol, solver_kwargs::NamedTuple, filter::Symbol, trends,
+    n_draws::Int, n_mh_steps::Int, ess_target::Float64, n_blocks::Int,
+    block_strategy::Symbol, fixed_blocks, mutation::Symbol,
+    max_stages::Int, min_dphi::Real,
+    prefilter_spec, trends_record, manifest, rng::AbstractRNG,
+)
+    return _bayes_smc_det_nl_impl(
+        :smc, spec, param_names, prior, theta0_sorted, data_mat, observables,
+        measurement_error, solver, solver_kwargs, filter, trends,
+        n_draws, n_mh_steps, ess_target, n_blocks, block_strategy,
+        fixed_blocks, mutation, max_stages, min_dphi,
+        prefilter_spec, trends_record, manifest, rng)
+end
+
+@noinline function _bayes_dispatch_smc2_det_nl(
+    spec::_CompiledSpec, param_names::Vector{Symbol}, prior::DSGEPrior,
+    theta0_sorted::AbstractVector, data_mat::AbstractMatrix, observables::Vector{Symbol},
+    measurement_error, solver::Symbol, solver_kwargs::NamedTuple, filter::Symbol, trends,
+    n_draws::Int, n_mh_steps::Int, ess_target::Float64, n_blocks::Int,
+    block_strategy::Symbol, fixed_blocks, mutation::Symbol,
+    max_stages::Int, min_dphi::Real,
+    prefilter_spec, trends_record, manifest, rng::AbstractRNG,
+)
+    return _bayes_smc_det_nl_impl(
+        :smc2, spec, param_names, prior, theta0_sorted, data_mat, observables,
+        measurement_error, solver, solver_kwargs, filter, trends,
+        n_draws, n_mh_steps, ess_target, n_blocks, block_strategy,
+        fixed_blocks, mutation, max_stages, min_dphi,
+        prefilter_spec, trends_record, manifest, rng)
+end
+
+@noinline function _bayes_dispatch_smc_pf(
+    spec::_CompiledSpec, param_names::Vector{Symbol}, prior::DSGEPrior,
+    theta0_sorted::AbstractVector, data_mat::AbstractMatrix, observables::Vector{Symbol},
+    measurement_error, solver::Symbol, solver_kwargs::NamedTuple, filter::Symbol,
+    n_draws::Int, n_particles::Int, n_mh_steps::Int, ess_target::Float64,
+    n_blocks::Int, block_strategy::Symbol, fixed_blocks,
+    delayed_acceptance, screen_method::Symbol, n_screen,
+    max_stages::Int, min_dphi::Real,
+    prefilter_spec, trends_record, manifest, rng::AbstractRNG,
+)
+    state = _smc2_sample(spec, data_mat, param_names, prior, theta0_sorted;
+                          n_smc=n_draws, n_particles=n_particles,
+                          n_mh_steps=n_mh_steps, ess_target=ess_target,
+                          n_blocks=n_blocks, block_strategy=block_strategy,
+                          fixed_blocks=fixed_blocks,
+                          observables=observables,
+                          measurement_error=measurement_error,
+                          solver=solver, solver_kwargs=solver_kwargs,
+                          delayed_acceptance=delayed_acceptance,
+                          screen_method=screen_method, n_screen=n_screen,
+                          filter=filter,
+                          max_stages=max_stages, min_dphi=min_dphi, rng=rng)
+    return _smc_state_to_bayesian_dsge(state, prior, param_names, spec, :smc2,
+                                        observables, measurement_error,
+                                        solver, solver_kwargs, data_mat,
+                                        prefilter_spec, trends_record;
+                                        manifest=manifest)
+end
+
+@noinline function _bayes_dispatch_smc2_pf(
+    spec::_CompiledSpec, param_names::Vector{Symbol}, prior::DSGEPrior,
+    theta0_sorted::AbstractVector, data_mat::AbstractMatrix, observables::Vector{Symbol},
+    measurement_error, solver::Symbol, solver_kwargs::NamedTuple, filter::Symbol,
+    n_draws::Int, n_particles::Int, n_mh_steps::Int, ess_target::Float64,
+    n_blocks::Int, block_strategy::Symbol, fixed_blocks,
+    delayed_acceptance, screen_method::Symbol, n_screen,
+    max_stages::Int, min_dphi::Real,
+    prefilter_spec, trends_record, manifest, rng::AbstractRNG,
+)
+    pf_filter = filter === :tpf ? :tpf : :bootstrap
+    state = _smc2_sample(spec, data_mat, param_names, prior, theta0_sorted;
+                          n_smc=n_draws, n_particles=n_particles,
+                          n_mh_steps=n_mh_steps, ess_target=ess_target,
+                          n_blocks=n_blocks, block_strategy=block_strategy,
+                          fixed_blocks=fixed_blocks,
+                          observables=observables,
+                          measurement_error=measurement_error,
+                          solver=solver, solver_kwargs=solver_kwargs,
+                          delayed_acceptance=delayed_acceptance,
+                          screen_method=screen_method, n_screen=n_screen,
+                          filter=pf_filter,
+                          max_stages=max_stages, min_dphi=min_dphi, rng=rng)
+    return _smc_state_to_bayesian_dsge(state, prior, param_names, spec, :smc2,
+                                        observables, measurement_error,
+                                        solver, solver_kwargs, data_mat,
+                                        prefilter_spec, trends_record;
+                                        manifest=manifest)
+end
+
+@noinline function _bayes_dispatch_grad(
+    spec::_CompiledSpec{T}, param_names::Vector{Symbol}, prior::DSGEPrior,
+    theta0_sorted::Vector{T}, data_mat::Matrix{T}, observables::Vector{Symbol},
+    measurement_error, solver::Symbol, solver_kwargs::NamedTuple,
+    filter::Symbol, is_det_nl_filter::Bool, trends,
+    method::Symbol, n_draws::Int, burnin::Int, n_chains::Int, keep_burnin::Bool,
+    step_size::Real, n_leapfrog::Int, adapt_delta, max_tree_depth::Int,
+    mass_matrix::Symbol, prefilter_spec, trends_record, manifest, rng::AbstractRNG,
+) where {T<:AbstractFloat}
+    pt = ParameterTransform(prior.lower, prior.upper)
+    lik_failures = Threads.Atomic{Int}(0)
+    lik_evals = Threads.Atomic{Int}(0)
+    ll_base = if is_det_nl_filter
+        _build_nonlinear_likelihood_fn(spec, param_names, data_mat, observables,
+                                       measurement_error, solver, solver_kwargs, filter;
+                                       trends=trends, failures=lik_failures, evals=lik_evals)
+    else
+        _build_likelihood_fn(spec, param_names, data_mat, observables,
+                             measurement_error, solver, solver_kwargs;
+                             trends=trends, failures=lik_failures, evals=lik_evals)
+    end
+    use_adjoint = !is_det_nl_filter && _can_use_compiled_kernel(spec) && !spec.linear &&
+                  trends === nothing && solver in (:gensys, :klein, :blanchard_kahn)
+    n_p = length(param_names)
+    delta_eff = adapt_delta === nothing ? (method === :nuts ? 0.8 : 0.65) : Float64(adapt_delta)
+    eff_slv = (is_det_nl_filter && solver === :gensys) ? :perturbation : solver
+    eff_kw = (is_det_nl_filter && solver === :gensys) ?
+             merge((order=(filter === :ckf ? 3 : 2),), solver_kwargs) : solver_kwargs
+
+    _run_grad_chain = let spec = spec, param_names = param_names, data_m = data_mat,
+                          observables = observables, measurement_error = measurement_error,
+                          solver = solver, solver_kwargs = solver_kwargs, trends = trends,
+                          prior = prior, pt = pt, theta0_s = theta0_sorted,
+                          ll_base = ll_base, use_adjoint = use_adjoint, n_p = n_p,
+                          lik_evals = lik_evals, lik_failures = lik_failures,
+                          meth = method, nd = n_draws, bi = burnin,
+                          step_size = step_size, n_leapfrog = n_leapfrog,
+                          delta_eff = delta_eff, max_tree_depth = max_tree_depth,
+                          mass_matrix = mass_matrix, keep_burnin = keep_burnin
+        function _spec_ll_grad(th::Vector{Float64})
+            th_T = T.(th)
+            if use_adjoint
+                try
+                    ll_a, g_a = _compiled_spec_adjoint_gradient(
+                        spec, param_names, th_T, data_m, observables,
+                        measurement_error, solver, solver_kwargs; trends=trends)
+                    if isfinite(ll_a) && length(g_a) == n_p && all(isfinite, g_a)
+                        Threads.atomic_add!(lik_evals, 1)
+                        return Float64(ll_a), Float64.(g_a)
+                    elseif ll_a == T(-Inf)
+                        Threads.atomic_add!(lik_evals, 1)
+                        Threads.atomic_add!(lik_failures, 1)
+                        return -Inf, zeros(Float64, n_p)
+                    end
+                catch e
+                    _benign_solve_error(e) || rethrow(e)
+                    Threads.atomic_add!(lik_evals, 1)
+                    Threads.atomic_add!(lik_failures, 1)
+                    return -Inf, zeros(Float64, n_p)
+                end
+            end
+            ll_fd, g_fd = _smc_eval_grad_helper(ll_base, nothing, th_T)
+            return Float64(ll_fd), Float64.(g_fd)
+        end
+        prior_grad_fn(th::Vector{Float64}) = _prior_logpdf_and_grad(prior, th)
+
+        function(c_rng::AbstractRNG, perturb::Bool)
+            th_c = Float64.(theta0_s)
+            if perturb
+                for i in 1:n_p
+                    lo, hi = Float64(prior.lower[i]), Float64(prior.upper[i])
+                    span = isfinite(lo) && isfinite(hi) ? (hi - lo) : max(abs(th_c[i]), 1.0)
+                    margin = 1e-6 * span
+                    cand = th_c[i] + 0.02 * span * randn(c_rng)
+                    isfinite(lo) && (cand = max(cand, lo + margin))
+                    isfinite(hi) && (cand = min(cand, hi - margin))
+                    th_c[i] = cand
+                end
+            end
+            d_c, lp_c, acc_c, _ = if meth === :nuts
+                _nuts_sample(_spec_ll_grad, prior_grad_fn, pt, th_c;
+                             n_draws=nd, burnin=bi, step_size=step_size,
+                             adapt_delta=delta_eff, max_tree_depth=max_tree_depth,
+                             mass_matrix=mass_matrix, rng=c_rng)
+            else
+                _hmc_sample(_spec_ll_grad, prior_grad_fn, pt, th_c;
+                            n_draws=nd, burnin=bi, step_size=step_size,
+                            n_leapfrog=n_leapfrog, adapt_delta=delta_eff,
+                            mass_matrix=mass_matrix, rng=c_rng)
+            end
+            if !keep_burnin && bi > 0
+                keep = min(bi, nd - 1)
+                d_c = d_c[(keep + 1):end, :]
+                lp_c = lp_c[(keep + 1):end]
+            end
+            return Matrix{T}(d_c), Vector{T}(lp_c), T(acc_c)
+        end
+    end
+
+    local draws_g::Matrix{T}, lp_g::Vector{T}, acc_g::T
+    if n_chains == 1
+        draws_g, lp_g, acc_g = _run_grad_chain(rng, false)
+    else
+        chain_seeds = rand(rng, UInt64, n_chains)
+        cd = Vector{Matrix{T}}(undef, n_chains)
+        cl = Vector{Vector{T}}(undef, n_chains)
+        ca = Vector{T}(undef, n_chains)
+        _with_single_blas_thread() do
+            _parallel_for(n_chains; max_threads=_default_qz_threads()) do c
+                d_c, l_c, a_c = _run_grad_chain(Random.Xoshiro(chain_seeds[c]), c > 1)
+                cd[c] = d_c
+                cl[c] = l_c
+                ca[c] = a_c
+            end
+        end
+        draws_g = reduce(vcat, cd)
+        lp_g = reduce(vcat, cl)
+        acc_g = mean(ca)
+    end
+
+    post_draws_g, post_lp_g = _post_burnin_slice(draws_g, lp_g, n_chains, burnin, keep_burnin)
+    theta_mean_g = vec(mean(post_draws_g; dims=1))
+    sol_g, ss_g, solved_at_g = _build_solution_mean_or_hpd(
+        spec, param_names, theta_mean_g, post_draws_g, post_lp_g,
+        observables, measurement_error, eff_slv, eff_kw)
+    log_ml_g = _geweke_mhm(post_draws_g, post_lp_g)
+    res_obj = BayesianDSGE{T}(
+        draws_g, lp_g, param_names, prior,
+        log_ml_g, method, acc_g,
+        T[], T[],
+        spec, sol_g, ss_g,
+        lik_failures[], lik_evals[], solved_at_g,
+        data_mat, observables, measurement_error, eff_slv, eff_kw,
+        prefilter_spec, trends_record; n_chains=n_chains, manifest=manifest)
+    _check_mcmc_health(post_draws_g, "estimate_dsge_bayes"; n_chains=n_chains)
+    return res_obj
+end
+
+@noinline function _bayes_rwmh_run_chains(
+    spec::_CompiledSpec{T}, param_names::Vector{Symbol}, prior::DSGEPrior,
+    theta_init::Vector{T}, init_proposal_cov, ll_nl_rwmh,
+    data_mat::Matrix{T}, observables::Vector{Symbol}, measurement_error,
+    eff_slv_rwmh::Symbol, eff_kw_rwmh::NamedTuple, trends,
+    n_draws::Int, burnin::Int, n_chains::Int, keep_burnin::Bool, transform::Bool,
+    prefilter_spec, trends_record, manifest, rng::AbstractRNG,
+) where {T<:AbstractFloat}
+    if n_chains == 1
+        draws, log_posterior, acceptance_rate, _mh_diag = _mh_sample(
+            spec, data_mat, param_names, prior, theta_init;
+            n_draws=n_draws, burnin=burnin,
+            observables=observables,
+            measurement_error=measurement_error,
+            solver=eff_slv_rwmh, solver_kwargs=eff_kw_rwmh, trends=trends,
+            init_proposal_cov=init_proposal_cov, transform=transform,
+            ll_fn_override=ll_nl_rwmh, rng=rng)
+        if !keep_burnin && burnin > 0
+            keep = min(burnin, n_draws - 1)          # always retain ≥1 posterior draw
+            draws = draws[keep+1:end, :]
+            log_posterior = log_posterior[keep+1:end]
+        end
+        post_draws_1, post_lp_1 = _post_burnin_slice(draws, log_posterior, 1, burnin, keep_burnin)
+        res_obj = _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
+                                       prior, param_names, spec,
+                                       observables, measurement_error,
+                                       eff_slv_rwmh, eff_kw_rwmh,
+                                       _mh_diag.n_failed, _mh_diag.n_evals, data_mat,
+                                       prefilter_spec, trends_record;
+                                       n_chains=1, manifest=manifest,
+                                       post_draws=post_draws_1, post_log_posterior=post_lp_1)
+        _check_mcmc_health(post_draws_1, "estimate_dsge_bayes"; n_chains=1)
+        return res_obj
+    else
+        # Multi-chain parallel RWMH with deterministic per-chain seeding (#948)
+        chain_seeds = rand(rng, UInt64, n_chains)
+        n_p = length(param_names)
+        chain_draws = Vector{Matrix{T}}(undef, n_chains)
+        chain_lps = Vector{Vector{T}}(undef, n_chains)
+        chain_accs = Vector{T}(undef, n_chains)
+        chain_fails = zeros(Int, n_chains)
+        chain_evals = zeros(Int, n_chains)
+
+        function _run_mh_chain!(c::Int)
+            c_rng = Random.Xoshiro(chain_seeds[c])
+            th_c = copy(theta_init)
+            if c > 1
+                for i in 1:n_p
+                    lo, hi = prior.lower[i], prior.upper[i]
+                    span = isfinite(lo) && isfinite(hi) ? (hi - lo) : max(abs(theta_init[i]), one(T))
+                    delta = T(0.02) * span * randn(c_rng, T)
+                    cand = theta_init[i] + delta
+                    margin = T(1e-6) * span
+                    if isfinite(lo)
+                        cand = max(cand, lo + margin)
+                    end
+                    if isfinite(hi)
+                        cand = min(cand, hi - margin)
+                    end
+                    th_c[i] = cand
+                end
+            end
+            d_c, lp_c, acc_c, diag_c = _mh_sample(
+                spec, data_mat, param_names, prior, th_c;
+                n_draws=n_draws, burnin=burnin,
+                observables=observables,
+                measurement_error=measurement_error,
+                solver=eff_slv_rwmh, solver_kwargs=eff_kw_rwmh, trends=trends,
+                init_proposal_cov=init_proposal_cov, transform=transform,
+                ll_fn_override=ll_nl_rwmh, rng=c_rng)
+            if !keep_burnin && burnin > 0
+                keep = min(burnin, n_draws - 1)
+                d_c = d_c[keep+1:end, :]
+                lp_c = lp_c[keep+1:end]
+            end
+            chain_draws[c] = d_c
+            chain_lps[c] = lp_c
+            chain_accs[c] = acc_c
+            chain_fails[c] = diag_c.n_failed
+            chain_evals[c] = diag_c.n_evals
+        end
+
+        _parallel_for(_run_mh_chain!, n_chains; max_threads=_default_qz_threads())
+
+        draws = reduce(vcat, chain_draws)
+        log_posterior = reduce(vcat, chain_lps)
+        acceptance_rate = mean(chain_accs)
+        post_draws_mc, post_lp_mc = _post_burnin_slice(draws, log_posterior, n_chains, burnin, keep_burnin)
+        res_obj = _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
+                                       prior, param_names, spec,
+                                       observables, measurement_error,
+                                       eff_slv_rwmh, eff_kw_rwmh,
+                                       sum(chain_fails), sum(chain_evals), data_mat,
+                                       prefilter_spec, trends_record;
+                                       n_chains=n_chains, manifest=manifest,
+                                       post_draws=post_draws_mc, post_log_posterior=post_lp_mc)
+        _check_mcmc_health(post_draws_mc, "estimate_dsge_bayes"; n_chains=n_chains)
+        return res_obj
+    end
+end
+
+@noinline function _bayes_dispatch_rwmh_adaptive(
+    spec::_CompiledSpec, param_names::Vector{Symbol}, prior::DSGEPrior,
+    theta0_sorted::AbstractVector, data_mat::AbstractMatrix, observables::Vector{Symbol},
+    measurement_error, solver::Symbol, solver_kwargs::NamedTuple, trends,
+    n_draws::Int, burnin::Int, n_chains::Int, keep_burnin::Bool, transform::Bool,
+    prefilter_spec, trends_record, manifest, rng::AbstractRNG,
+)
+    return _bayes_rwmh_run_chains(
+        spec, param_names, prior, theta0_sorted, nothing, nothing,
+        data_mat, observables, measurement_error, solver, solver_kwargs, trends,
+        n_draws, burnin, n_chains, keep_burnin, transform,
+        prefilter_spec, trends_record, manifest, rng)
+end
+
+@noinline function _bayes_dispatch_rwmh_det_nl(
+    spec::_CompiledSpec, param_names::Vector{Symbol}, prior::DSGEPrior,
+    theta0_sorted::AbstractVector, data_mat::AbstractMatrix, observables::Vector{Symbol},
+    measurement_error, solver::Symbol, solver_kwargs::NamedTuple, filter::Symbol, trends,
+    n_draws::Int, burnin::Int, n_chains::Int, keep_burnin::Bool, transform::Bool,
+    prefilter_spec, trends_record, manifest, rng::AbstractRNG,
+)
+    ll_nl_rwmh = _build_nonlinear_likelihood_fn(spec, param_names, data_mat, observables,
+                                                measurement_error, solver, solver_kwargs, filter;
+                                                trends=trends)
+    eff_slv_rwmh = solver === :gensys ? :perturbation : solver
+    eff_kw_rwmh = solver === :gensys ?
+                  merge((order=(filter === :ckf ? 3 : 2),), solver_kwargs) : solver_kwargs
+    return _bayes_rwmh_run_chains(
+        spec, param_names, prior, theta0_sorted, nothing, ll_nl_rwmh,
+        data_mat, observables, measurement_error, eff_slv_rwmh, eff_kw_rwmh, trends,
+        n_draws, burnin, n_chains, keep_burnin, transform,
+        prefilter_spec, trends_record, manifest, rng)
+end
+
+@noinline function _bayes_dispatch_rwmh_mode(
+    spec::_CompiledSpec{T}, param_names::Vector{Symbol}, prior::DSGEPrior,
+    priors::Dict{Symbol,<:Distribution}, theta0_sorted::Vector{T},
+    data_mat::Matrix{T}, observables::Vector{Symbol}, measurement_error,
+    solver::Symbol, solver_kwargs::NamedTuple, trends,
+    n_draws::Int, burnin::Int, n_chains::Int, keep_burnin::Bool, transform::Bool,
+    prefilter_spec, trends_record, manifest, rng::AbstractRNG,
+) where {T<:AbstractFloat}
+    pm = estimate_mode(spec, data_mat, theta0_sorted;
+                       priors=priors, observables=observables,
+                       measurement_error=measurement_error,
+                       solver=solver, solver_kwargs=solver_kwargs,
+                       trends=trends)
+    c2 = T(2.38)^2 / T(length(param_names))
+    inv_H_prop = copy(pm.inv_hessian)
+    if !all(isfinite, inv_H_prop)
+        d_pm = length(param_names)
+        inv_H_prop = zeros(T, d_pm, d_pm)
+        for i in 1:d_pm
+            v_i = pm.inv_hessian[i, i]
+            inv_H_prop[i, i] = (isfinite(v_i) && v_i > zero(T)) ? v_i : T(0.05)^2
+        end
+    end
+    init_proposal_cov = c2 .* inv_H_prop
+    theta_init = pm.mode
+    if transform
+        # The walk runs in y-space: map the θ-space covariance through
+        # the inverse Jacobian at the mode, Σ_y = D⁻¹ Σ_θ D⁻¹
+        pt = ParameterTransform(prior.lower, prior.upper)
+        y_mode = to_unconstrained(pt, pm.mode)
+        D = transform_jacobian(pt, y_mode)
+        Dinv = Diagonal([D[i, i] != 0 ? 1 / D[i, i] : one(T)
+                         for i in 1:size(D, 1)])
+        init_proposal_cov = Matrix{T}(Dinv * init_proposal_cov * Dinv)
+    end
+    return _bayes_rwmh_run_chains(
+        spec, param_names, prior, theta_init, init_proposal_cov, nothing,
+        data_mat, observables, measurement_error, solver, solver_kwargs, trends,
+        n_draws, burnin, n_chains, keep_burnin, transform,
+        prefilter_spec, trends_record, manifest, rng)
+end
+
+const _BAYES_SAMPLER_DISPATCH = Dict{Symbol,Function}(
+    :ha            => _bayes_dispatch_ha,
+    :smc_kalman    => _bayes_dispatch_smc_kalman,
+    :smc_det_nl    => _bayes_dispatch_smc_det_nl,
+    :smc_pf        => _bayes_dispatch_smc_pf,
+    :smc2_det_nl   => _bayes_dispatch_smc2_det_nl,
+    :smc2_pf       => _bayes_dispatch_smc2_pf,
+    :grad          => _bayes_dispatch_grad,
+    :rwmh_adaptive => _bayes_dispatch_rwmh_adaptive,
+    :rwmh_det_nl   => _bayes_dispatch_rwmh_det_nl,
+    :rwmh_mode     => _bayes_dispatch_rwmh_mode,
+)
+
+@noinline function _estimate_dsge_bayes_spec_impl(
+    spec::_CompiledSpec{T}, data::AbstractMatrix, theta0,
+    priors::Dict{Symbol,<:Distribution}, method, observables::Vector{Symbol},
+    n_particles::Int, n_mh_steps::Int, n_blocks::Int, block_strategy::Symbol,
+    fixed_blocks, mutation::Symbol, filter::Symbol, n_draws, burnin,
+    n_chains::Int, keep_burnin::Bool, ess_target::Float64, measurement_error,
+    prefilter::Symbol, hp_lambda::Real, observation_trends, warn_trends::Bool,
+    likelihood::Symbol, solver::Symbol, solver_kwargs::NamedTuple,
+    delayed_acceptance, screen_method::Symbol, n_screen,
+    max_stages::Int, min_dphi::Real, proposal::Symbol, transform::Bool,
+    step_size::Real, n_leapfrog::Int, adapt_delta, max_tree_depth::Int,
+    mass_matrix::Symbol, seed, rng::AbstractRNG, kwargs,
+) where {T<:AbstractFloat}
+    # Empty-residual / non-RA families have no gensys state space; falling
+    # through to the RA Kalman path is a silent wrong likelihood (#649 / MSR-07).
+    _require_estimable_spec(:estimate_dsge_bayes, spec)
+    n_chains >= 1 || throw(ArgumentError("n_chains must be >= 1, got $n_chains"))
+    n_blocks >= 1 || throw(ArgumentError("n_blocks must be >= 1, got $n_blocks"))
+    if n_screen !== nothing && n_screen < 1
+        throw(ArgumentError("n_screen must be >= 1, got $n_screen"))
+    end
+    rng = _resolve_repro_rng(rng, seed)
+
+    if _spec_has_household(spec)
+        return (_BAYES_SAMPLER_DISPATCH[:ha](
+            spec, data, theta0, priors, method, observables, n_draws, burnin,
+            n_chains, n_mh_steps, n_blocks, ess_target, measurement_error,
+            prefilter, observation_trends, keep_burnin, solver, solver_kwargs,
+            likelihood, delayed_acceptance, filter, mutation, proposal, transform,
+            max_stages, min_dphi, rng, seed, kwargs,
+        ))::BayesianDSGE{T}
+    end
+
+    isempty(kwargs) || throw(ArgumentError(
+        "estimate_dsge_bayes: unsupported keyword(s) for RA specs: $(join(keys(kwargs), ", "))"))
+    method = method === nothing ? :smc : method
+    defs = _resolve_bayes_defaults(false, method, n_draws, burnin)
+    n_draws = defs.n_draws
+    burnin = defs.burnin
+
+    # ── 1. Build DSGEPrior from priors dict (bounds inferred from support) ─
+    prior = _build_bayes_prior(priors)
+
+    # ── 2. Sort param_names to match DSGEPrior ordering ──────────────────
+    param_names = prior.param_names  # already sorted by DSGEPrior constructor
+
+    # Resolve theta0: Dict/NamedTuple by name (order-independent), or a positional
+    # vector in sorted prior-key order with length validation (E-12 / #136).
+    theta0_sorted = _resolve_theta0(theta0, param_names, T)
+
+    # ── 3. Handle observables ────────────────────────────────────────────
+    if isempty(observables)
+        observables = copy(spec.endog)
+    end
+    n_obs = length(observables)
+
+    # ── 4. Data handling: resolve orientation by matching n_obs (E-18 / #142) ─
+    # Public convention is T×n; Kalman/PF expect n_obs × T_obs internally.
+    data_mat = _orient_data(data, n_obs, T)
+
+    # ── 4a. Observation handling for trending data (T240 / #339) ─────────
+    # Prefilter first (it changes the sample), then build the measurement-equation
+    # trends, then warn only if the user did neither.
+    prefilter_spec = nothing
+    if prefilter !== :none
+        data_mat, prefilter_spec = apply_prefilter(data_mat, prefilter;
+                                                   observables=observables,
+                                                   lambda=hp_lambda)
+    end
+
+    trends = observation_trends === nothing ? nothing :
+             _build_observation_trends(observation_trends, observables, T)
+    _validate_trend_params(trends, spec)
+    trends_record = trends   # what the user asked for, even if pre-subtracted below
+
+    if warn_trends && prefilter === :none && trends === nothing
+        _warn_untransformed_trends(data_mat, observables)
+    end
+
+    # Resolve :auto measurement error against data variance (per-observable). (#141/T042)
+    measurement_error = _resolve_measurement_error(measurement_error, data_mat, observables)
+
+    # Stochastic-singularity guard: with no measurement error and more observables than
+    # structural shocks, the model-implied observation covariance is singular. Checked
+    # eagerly here (spec.n_exog is exact and free) because the sampler closures would
+    # otherwise swallow the builder-thrown error via their per-θ catch. (#141/T042)
+    if measurement_error === nothing && n_obs > spec.n_exog
+        throw(StochasticSingularityError(
+            "$n_obs observables exceed $(spec.n_exog) structural shocks; the model-implied " *
+            "observation covariance is singular and the likelihood is ill-defined. " *
+            "Add measurement error (measurement_error=:auto or a vector of SDs) or " *
+            "reduce the number of observables."))
+    end
+
+    # ── 5. Validate method / proposal / filter / mutation ────────────────
+    if method ∉ (:smc, :smc2, :rwmh, :nuts, :hmc)
+        throw(ArgumentError("method must be :smc, :smc2, :rwmh, :nuts, or :hmc, got :$method"))
+    end
+    if method ∉ (:rwmh, :nuts, :hmc) && n_chains > 1
+        throw(ArgumentError("n_chains > 1 is only supported for method=:rwmh, :nuts, or :hmc, got method=:$method"))
+    end
+    if method ∉ (:smc, :smc2) && n_blocks > 1
+        throw(ArgumentError("n_blocks > 1 is only supported for method=:smc and method=:smc2, got method=:$method"))
+    end
+    if proposal ∉ (:adaptive, :mode)
+        throw(ArgumentError("proposal must be :adaptive or :mode, got :$proposal"))
+    end
+    if filter ∉ (:auto, :kalman, :bootstrap, :inversion, :qkf, :ckf, :tpf)
+        throw(ArgumentError(
+            "filter must be :auto, :kalman, :bootstrap, :inversion, :qkf, :ckf, or :tpf, got :$filter"))
+    end
+    if mutation ∉ (:rwmh, :mala, :hmc)
+        throw(ArgumentError("mutation must be :rwmh, :mala, or :hmc, got :$mutation"))
+    end
+    if !(delayed_acceptance isa Bool || delayed_acceptance in (:pf, :kalman))
+        throw(ArgumentError("delayed_acceptance must be Bool, :pf, or :kalman, got :$delayed_acceptance"))
+    end
+    if screen_method ∉ (:pf, :kalman)
+        throw(ArgumentError("screen_method must be :pf or :kalman, got :$screen_method"))
+    end
+
+    # Filter-specific guards
+    is_det_nl_filter = filter in (:inversion, :qkf, :ckf)
+    is_pf_filter = (method == :smc2 && !is_det_nl_filter) || filter in (:bootstrap, :tpf)
+    if filter === :inversion
+        n_obs == spec.n_exog || throw(ArgumentError(
+            "estimate_dsge_bayes: filter=:inversion requires n_obs == n_exog (got $n_obs observables vs $(spec.n_exog) shocks)."))
+        (measurement_error === nothing || all(iszero, measurement_error)) || throw(ArgumentError(
+            "estimate_dsge_bayes: filter=:inversion requires zero measurement_error (H == 0)."))
+    end
+
+    # ── 5a. Observation trends vs. the particle-filter path ──────────────
+    # The :smc2 particle filter has no per-θ data hook; fixed (all-numeric) trends are
+    # therefore removed from the data up front, while θ-dependent trends are rejected
+    # with guidance rather than silently ignored.
+    if trends !== nothing && is_pf_filter
+        _has_estimated_terms(trends) && throw(ArgumentError(
+            "observation_trends with parameter symbols $(_trend_param_symbols(trends)) " *
+            "requires a deterministic filter (:kalman/:inversion/:qkf/:ckf); method=:$(method) " *
+            "with a particle filter cannot re-evaluate the trend per draw. Fix the coefficients " *
+            "numerically or switch method/filter."))
+        data_mat = data_mat .- _trend_matrix(trends, spec.param_values, size(data_mat, 2), T)
+        trends = nothing
+    end
+
+    # Particle filter requires strictly positive-definite H even when n_obs <= n_exog (#1000)
+    if is_pf_filter && (measurement_error === nothing || any(x -> x <= 0, measurement_error))
+        throw(ArgumentError(
+            "estimate_dsge_bayes: particle filter (method=:smc2 / filter=:bootstrap|:tpf) requires strictly " *
+            "positive measurement_error (H must be positive definite even when n_obs <= n_exog). " *
+            "Pass measurement_error=:auto or a vector of positive SDs."))
+    end
+
+    # ── 6. Dispatch to sampler via compiler firewall ─────────────────────
+    da_manifest = delayed_acceptance isa Symbol ? String(delayed_acceptance) : delayed_acceptance
+    manifest = _dsge_bayes_manifest(; seed=seed, method=method,
+        n_particles=n_particles, n_draws=n_draws,
+        n_mh_steps=n_mh_steps, burnin=burnin, ess_target=ess_target,
+        solver=solver, solver_kwargs=solver_kwargs, theta0=theta0_sorted,
+        keep_burnin=keep_burnin, transform=transform, proposal=proposal,
+        rng=rng, data=data_mat, spec=spec,
+        extra=Dict{String,Any}("n_blocks" => n_blocks,
+                               "n_chains" => n_chains,
+                               "delayed_acceptance" => da_manifest,
+                               "screen_method" => String(screen_method),
+                               "filter" => String(filter),
+                               "mutation" => String(mutation),
+                               "n_screen" => n_screen,
+                               "max_stages" => max_stages,
+                               "min_dphi" => Float64(min_dphi),
+                               "step_size" => Float64(step_size),
+                               "n_leapfrog" => n_leapfrog,
+                               "adapt_delta" => adapt_delta === nothing ? nothing : Float64(adapt_delta),
+                               "max_tree_depth" => max_tree_depth,
+                               "mass_matrix" => String(mass_matrix)))
+
+    if method === :smc
+        if is_det_nl_filter
+            return (_BAYES_SAMPLER_DISPATCH[:smc_det_nl](
+                spec, param_names, prior, theta0_sorted, data_mat, observables,
+                measurement_error, solver, solver_kwargs, filter, trends,
+                n_draws, n_mh_steps, ess_target, n_blocks, block_strategy,
+                fixed_blocks, mutation, max_stages, min_dphi,
+                prefilter_spec, trends_record, manifest, rng,
+            ))::BayesianDSGE{T}
+        elseif filter in (:bootstrap, :tpf)
+            return (_BAYES_SAMPLER_DISPATCH[:smc_pf](
+                spec, param_names, prior, theta0_sorted, data_mat, observables,
+                measurement_error, solver, solver_kwargs, filter,
+                n_draws, n_particles, n_mh_steps, ess_target, n_blocks,
+                block_strategy, fixed_blocks, delayed_acceptance, screen_method,
+                n_screen, max_stages, min_dphi,
+                prefilter_spec, trends_record, manifest, rng,
+            ))::BayesianDSGE{T}
+        else
+            return (_BAYES_SAMPLER_DISPATCH[:smc_kalman](
+                spec, param_names, prior, theta0_sorted, data_mat, observables,
+                measurement_error, solver, solver_kwargs, trends,
+                n_draws, n_mh_steps, ess_target, n_blocks, block_strategy,
+                fixed_blocks, mutation, max_stages, min_dphi,
+                prefilter_spec, trends_record, manifest, rng,
+            ))::BayesianDSGE{T}
+        end
+    elseif method === :smc2
+        if is_det_nl_filter
+            return (_BAYES_SAMPLER_DISPATCH[:smc2_det_nl](
+                spec, param_names, prior, theta0_sorted, data_mat, observables,
+                measurement_error, solver, solver_kwargs, filter, trends,
+                n_draws, n_mh_steps, ess_target, n_blocks, block_strategy,
+                fixed_blocks, mutation, max_stages, min_dphi,
+                prefilter_spec, trends_record, manifest, rng,
+            ))::BayesianDSGE{T}
+        else
+            return (_BAYES_SAMPLER_DISPATCH[:smc2_pf](
+                spec, param_names, prior, theta0_sorted, data_mat, observables,
+                measurement_error, solver, solver_kwargs, filter,
+                n_draws, n_particles, n_mh_steps, ess_target, n_blocks,
+                block_strategy, fixed_blocks, delayed_acceptance, screen_method,
+                n_screen, max_stages, min_dphi,
+                prefilter_spec, trends_record, manifest, rng,
+            ))::BayesianDSGE{T}
+        end
+    elseif method === :nuts || method === :hmc
+        return (_BAYES_SAMPLER_DISPATCH[:grad](
+            spec, param_names, prior, theta0_sorted, data_mat, observables,
+            measurement_error, solver, solver_kwargs, filter, is_det_nl_filter,
+            trends, method, n_draws, burnin, n_chains, keep_burnin,
+            step_size, n_leapfrog, adapt_delta, max_tree_depth, mass_matrix,
+            prefilter_spec, trends_record, manifest, rng,
+        ))::BayesianDSGE{T}
+    else  # :rwmh
+        if proposal === :mode && !is_det_nl_filter
+            return (_BAYES_SAMPLER_DISPATCH[:rwmh_mode](
+                spec, param_names, prior, priors, theta0_sorted, data_mat,
+                observables, measurement_error, solver, solver_kwargs, trends,
+                n_draws, burnin, n_chains, keep_burnin, transform,
+                prefilter_spec, trends_record, manifest, rng,
+            ))::BayesianDSGE{T}
+        elseif is_det_nl_filter
+            return (_BAYES_SAMPLER_DISPATCH[:rwmh_det_nl](
+                spec, param_names, prior, theta0_sorted, data_mat,
+                observables, measurement_error, solver, solver_kwargs, filter, trends,
+                n_draws, burnin, n_chains, keep_burnin, transform,
+                prefilter_spec, trends_record, manifest, rng,
+            ))::BayesianDSGE{T}
+        else
+            return (_BAYES_SAMPLER_DISPATCH[:rwmh_adaptive](
+                spec, param_names, prior, theta0_sorted, data_mat,
+                observables, measurement_error, solver, solver_kwargs, trends,
+                n_draws, burnin, n_chains, keep_burnin, transform,
+                prefilter_spec, trends_record, manifest, rng,
+            ))::BayesianDSGE{T}
+        end
+    end
+end
+
+# =============================================================================
 # Main public API
 # =============================================================================
 
@@ -518,549 +1310,284 @@ function estimate_dsge_bayes(spec::_CompiledSpec{T}, data::AbstractMatrix,
                               seed::Union{Nothing,Integer}=nothing,
                               rng::AbstractRNG=Random.default_rng(),
                               kwargs...) where {T<:AbstractFloat}
-    # Empty-residual / non-RA families have no gensys state space; falling
-    # through to the RA Kalman path is a silent wrong likelihood (#649 / MSR-07).
-    _require_estimable_spec(:estimate_dsge_bayes, spec)
-    n_chains >= 1 || throw(ArgumentError("n_chains must be >= 1, got $n_chains"))
-    n_blocks >= 1 || throw(ArgumentError("n_blocks must be >= 1, got $n_blocks"))
-    if n_screen !== nothing && n_screen < 1
-        throw(ArgumentError("n_screen must be >= 1, got $n_screen"))
+    return (Base.inferencebarrier(_estimate_dsge_bayes_spec_impl))(
+        spec, data, theta0,
+        priors, method, observables, n_particles, n_mh_steps, n_blocks,
+        block_strategy, fixed_blocks, mutation, filter, n_draws, burnin,
+        n_chains, keep_burnin, ess_target, measurement_error, prefilter,
+        hp_lambda, observation_trends, warn_trends, likelihood, solver,
+        solver_kwargs, delayed_acceptance, screen_method, n_screen,
+        max_stages, min_dphi, proposal, transform, step_size, n_leapfrog,
+        adapt_delta, max_tree_depth, mass_matrix, seed, rng, kwargs,
+    )::BayesianDSGE{T}
+end
+
+# =============================================================================
+# Post-burn-in slicing & bound-clamped numerical Hessian helpers (A16, A17)
+# =============================================================================
+
+function _post_burnin_slice(draws::Matrix{T}, log_post::Vector{T},
+                            n_chains::Int, burnin::Int, keep_burnin::Bool) where {T<:AbstractFloat}
+    if !keep_burnin || burnin <= 0
+        return draws, log_post
     end
-    rng = _resolve_repro_rng(rng, seed)
-
-    if _spec_has_household(spec)
-        (count(a -> a isa HouseholdSystem, values(spec.agents)) == 1 &&
-         length(spec.agents) == 1) || throw(ArgumentError(
-            "estimate_dsge_bayes: estimation supports exactly one household population; " *
-            "this spec has $(length(spec.agents)) agent systems. Multi-population " *
-            "estimation is out of scope (#651)."))
-        # `method === nothing` is the omitted-keyword case: keep historical HA
-        # RWMH. An explicit `method=:smc` requests HA SMC (#649).
-        ha_method_est = method === nothing ? :rwmh : method
-        defs = _resolve_bayes_defaults(true, ha_method_est, n_draws, burnin)
-        prefilter === :none || throw(ArgumentError(
-            "estimate_dsge_bayes: `prefilter` is not supported for HA specs " *
-            "(HA likelihood is built on the reduced SS; filter the data first)."))
-        observation_trends === nothing || throw(ArgumentError(
-            "estimate_dsge_bayes: `observation_trends` is not supported for HA specs."))
-        keep_burnin && throw(ArgumentError(
-            "estimate_dsge_bayes: `keep_burnin` is not supported for HA specs."))
-        solver === :gensys || throw(ArgumentError(
-            "estimate_dsge_bayes: `solver` is not supported for HA specs."))
-        isempty(solver_kwargs) || throw(ArgumentError(
-            "estimate_dsge_bayes: `solver_kwargs` is not supported for HA specs."))
-        likelihood === :auto || throw(ArgumentError(
-            "estimate_dsge_bayes: `likelihood` is not supported for HA specs."))
-        delayed_acceptance !== false && throw(ArgumentError(
-            "estimate_dsge_bayes: `delayed_acceptance` is not supported for HA specs."))
-        filter === :auto || throw(ArgumentError(
-            "estimate_dsge_bayes: `filter` is not supported for HA specs."))
-        mutation === :rwmh || throw(ArgumentError(
-            "estimate_dsge_bayes: `mutation` is not supported for HA specs."))
-        proposal in (:adaptive, :mode) || throw(ArgumentError(
-            "estimate_dsge_bayes: `proposal` must be :adaptive or :mode for HA specs, got :$proposal."))
-        return _ha_estimate_dsge_bayes(spec, data, theta0;
-            priors=priors, method=ha_method_est, observables=observables,
-            n_draws=defs.n_draws, burnin=defs.burnin, n_chains=n_chains,
-            n_mh_steps=n_mh_steps, n_blocks=n_blocks,
-            ess_target=ess_target, measurement_error=measurement_error,
-            proposal=proposal, transform=transform,
-            max_stages=max_stages, min_dphi=min_dphi, rng=rng, seed=seed, kwargs...)
+    n_tot = size(draws, 1)
+    nc = max(n_chains, 1)
+    per_chain = div(n_tot, nc)
+    if per_chain * nc != n_tot || burnin >= per_chain
+        return draws, log_post
     end
-
-    isempty(kwargs) || throw(ArgumentError(
-        "estimate_dsge_bayes: unsupported keyword(s) for RA specs: $(join(keys(kwargs), ", "))"))
-    method = method === nothing ? :smc : method
-    defs = _resolve_bayes_defaults(false, method, n_draws, burnin)
-    n_draws = defs.n_draws
-    burnin = defs.burnin
-
-    # ── 1. Build DSGEPrior from priors dict (bounds inferred from support) ─
-    prior = _build_bayes_prior(priors)
-
-    # ── 2. Sort param_names to match DSGEPrior ordering ──────────────────
-    param_names = prior.param_names  # already sorted by DSGEPrior constructor
-
-    # Resolve theta0: Dict/NamedTuple by name (order-independent), or a positional
-    # vector in sorted prior-key order with length validation (E-12 / #136).
-    theta0_sorted = _resolve_theta0(theta0, param_names, T)
-
-    # ── 3. Handle observables ────────────────────────────────────────────
-    if isempty(observables)
-        observables = copy(spec.endog)
-    end
-    n_obs = length(observables)
-
-    # ── 4. Data handling: resolve orientation by matching n_obs (E-18 / #142) ─
-    # Public convention is T×n; Kalman/PF expect n_obs × T_obs internally.
-    data_mat = _orient_data(data, n_obs, T)
-
-    # ── 4a. Observation handling for trending data (T240 / #339) ─────────
-    # Prefilter first (it changes the sample), then build the measurement-equation
-    # trends, then warn only if the user did neither.
-    prefilter_spec = nothing
-    if prefilter !== :none
-        data_mat, prefilter_spec = apply_prefilter(data_mat, prefilter;
-                                                   observables=observables,
-                                                   lambda=hp_lambda)
-    end
-
-    trends = observation_trends === nothing ? nothing :
-             _build_observation_trends(observation_trends, observables, T)
-    _validate_trend_params(trends, spec)
-    trends_record = trends   # what the user asked for, even if pre-subtracted below
-
-    if warn_trends && prefilter === :none && trends === nothing
-        _warn_untransformed_trends(data_mat, observables)
-    end
-
-    # Resolve :auto measurement error against data variance (per-observable). (#141/T042)
-    measurement_error = _resolve_measurement_error(measurement_error, data_mat, observables)
-
-    # Stochastic-singularity guard: with no measurement error and more observables than
-    # structural shocks, the model-implied observation covariance is singular. Checked
-    # eagerly here (spec.n_exog is exact and free) because the sampler closures would
-    # otherwise swallow the builder-thrown error via their per-θ catch. (#141/T042)
-    if measurement_error === nothing && n_obs > spec.n_exog
-        throw(StochasticSingularityError(
-            "$n_obs observables exceed $(spec.n_exog) structural shocks; the model-implied " *
-            "observation covariance is singular and the likelihood is ill-defined. " *
-            "Add measurement error (measurement_error=:auto or a vector of SDs) or " *
-            "reduce the number of observables."))
-    end
-
-    # ── 5. Validate method / proposal / filter / mutation ────────────────
-    if method ∉ (:smc, :smc2, :rwmh, :nuts, :hmc)
-        throw(ArgumentError("method must be :smc, :smc2, :rwmh, :nuts, or :hmc, got :$method"))
-    end
-    if method ∉ (:rwmh, :nuts, :hmc) && n_chains > 1
-        throw(ArgumentError("n_chains > 1 is only supported for method=:rwmh, :nuts, or :hmc, got method=:$method"))
-    end
-    if method ∉ (:smc, :smc2) && n_blocks > 1
-        throw(ArgumentError("n_blocks > 1 is only supported for method=:smc and method=:smc2, got method=:$method"))
-    end
-    if proposal ∉ (:adaptive, :mode)
-        throw(ArgumentError("proposal must be :adaptive or :mode, got :$proposal"))
-    end
-    if filter ∉ (:auto, :kalman, :bootstrap, :inversion, :qkf, :ckf, :tpf)
-        throw(ArgumentError(
-            "filter must be :auto, :kalman, :bootstrap, :inversion, :qkf, :ckf, or :tpf, got :$filter"))
-    end
-    if mutation ∉ (:rwmh, :mala, :hmc)
-        throw(ArgumentError("mutation must be :rwmh, :mala, or :hmc, got :$mutation"))
-    end
-    if !(delayed_acceptance isa Bool || delayed_acceptance in (:pf, :kalman))
-        throw(ArgumentError("delayed_acceptance must be Bool, :pf, or :kalman, got :$delayed_acceptance"))
-    end
-    if screen_method ∉ (:pf, :kalman)
-        throw(ArgumentError("screen_method must be :pf or :kalman, got :$screen_method"))
-    end
-
-    # Filter-specific guards
-    is_det_nl_filter = filter in (:inversion, :qkf, :ckf)
-    is_pf_filter = (method == :smc2 && !is_det_nl_filter) || filter in (:bootstrap, :tpf)
-    if filter === :inversion
-        n_obs == spec.n_exog || throw(ArgumentError(
-            "estimate_dsge_bayes: filter=:inversion requires n_obs == n_exog (got $n_obs observables vs $(spec.n_exog) shocks)."))
-        (measurement_error === nothing || all(iszero, measurement_error)) || throw(ArgumentError(
-            "estimate_dsge_bayes: filter=:inversion requires zero measurement_error (H == 0)."))
-    end
-
-    # ── 5a. Observation trends vs. the particle-filter path ──────────────
-    # The :smc2 particle filter has no per-θ data hook; fixed (all-numeric) trends are
-    # therefore removed from the data up front, while θ-dependent trends are rejected
-    # with guidance rather than silently ignored.
-    if trends !== nothing && is_pf_filter
-        _has_estimated_terms(trends) && throw(ArgumentError(
-            "observation_trends with parameter symbols $(_trend_param_symbols(trends)) " *
-            "requires a deterministic filter (:kalman/:inversion/:qkf/:ckf); method=:$(method) " *
-            "with a particle filter cannot re-evaluate the trend per draw. Fix the coefficients " *
-            "numerically or switch method/filter."))
-        data_mat = data_mat .- _trend_matrix(trends, spec.param_values, size(data_mat, 2), T)
-        trends = nothing
-    end
-
-    # Particle filter requires strictly positive-definite H even when n_obs <= n_exog (#1000)
-    if is_pf_filter && (measurement_error === nothing || any(x -> x <= 0, measurement_error))
-        throw(ArgumentError(
-            "estimate_dsge_bayes: particle filter (method=:smc2 / filter=:bootstrap|:tpf) requires strictly " *
-            "positive measurement_error (H must be positive definite even when n_obs <= n_exog). " *
-            "Pass measurement_error=:auto or a vector of positive SDs."))
-    end
-
-    # ── 6. Dispatch to sampler ───────────────────────────────────────────
-    da_manifest = delayed_acceptance isa Symbol ? String(delayed_acceptance) : delayed_acceptance
-    manifest = _dsge_bayes_manifest(; seed=seed, method=method,
-        n_particles=n_particles, n_draws=n_draws,
-        n_mh_steps=n_mh_steps, burnin=burnin, ess_target=ess_target,
-        solver=solver, solver_kwargs=solver_kwargs, theta0=theta0_sorted,
-        keep_burnin=keep_burnin, transform=transform, proposal=proposal,
-        rng=rng, data=data_mat, spec=spec,
-        extra=Dict{String,Any}("n_blocks" => n_blocks,
-                               "n_chains" => n_chains,
-                               "delayed_acceptance" => da_manifest,
-                               "screen_method" => String(screen_method),
-                               "filter" => String(filter),
-                               "mutation" => String(mutation),
-                               "n_screen" => n_screen,
-                               "max_stages" => max_stages,
-                               "min_dphi" => Float64(min_dphi),
-                               "step_size" => Float64(step_size),
-                               "n_leapfrog" => n_leapfrog,
-                               "adapt_delta" => adapt_delta === nothing ? nothing : Float64(adapt_delta),
-                               "max_tree_depth" => max_tree_depth,
-                               "mass_matrix" => String(mass_matrix)))
-
-    if method == :smc
-        if is_det_nl_filter
-            lik_failures = Threads.Atomic{Int}(0)
-            lik_evals = Threads.Atomic{Int}(0)
-            ll_nl = _build_nonlinear_likelihood_fn(spec, param_names, data_mat, observables,
-                                                   measurement_error, solver, solver_kwargs, filter;
-                                                   trends=trends, failures=lik_failures, evals=lik_evals)
-            state = _smc_from_likelihood(ll_nl, param_names, prior, theta0_sorted;
-                                         n_smc=n_draws, n_mh_steps=n_mh_steps,
-                                         ess_target=ess_target, n_blocks=n_blocks,
-                                         block_strategy=block_strategy, fixed_blocks=fixed_blocks,
-                                         mutation=mutation,
-                                         max_stages=max_stages, min_dphi=min_dphi, rng=rng)
-            state.n_lik_failures = lik_failures[]
-            state.n_lik_evals = lik_evals[]
-            eff_slv = solver === :gensys ? :perturbation : solver
-            eff_kw = solver === :gensys ? merge((order=(filter === :ckf ? 3 : 2),), solver_kwargs) : solver_kwargs
-            return _smc_state_to_bayesian_dsge(state, prior, param_names, spec, :smc,
-                                                observables, measurement_error,
-                                                eff_slv, eff_kw, data_mat,
-                                                prefilter_spec, trends_record;
-                                                manifest=manifest)
-        elseif filter in (:bootstrap, :tpf)
-            state = _smc2_sample(spec, data_mat, param_names, prior, theta0_sorted;
-                                  n_smc=n_draws, n_particles=n_particles,
-                                  n_mh_steps=n_mh_steps, ess_target=ess_target,
-                                  n_blocks=n_blocks, block_strategy=block_strategy,
-                                  fixed_blocks=fixed_blocks,
-                                  observables=observables,
-                                  measurement_error=measurement_error,
-                                  solver=solver, solver_kwargs=solver_kwargs,
-                                  delayed_acceptance=delayed_acceptance,
-                                  screen_method=screen_method, n_screen=n_screen,
-                                  filter=filter,
-                                  max_stages=max_stages, min_dphi=min_dphi, rng=rng)
-            return _smc_state_to_bayesian_dsge(state, prior, param_names, spec, :smc2,
-                                                observables, measurement_error,
-                                                solver, solver_kwargs, data_mat,
-                                                prefilter_spec, trends_record;
-                                                manifest=manifest)
+    keep_idx = Int[]
+    sizehint!(keep_idx, nc * (per_chain - burnin))
+    for c in 1:nc
+        base = (c - 1) * per_chain
+        for r in (burnin + 1):per_chain
+            push!(keep_idx, base + r)
         end
-        state = _smc_sample(spec, data_mat, param_names, prior, theta0_sorted;
-                             n_smc=n_draws, n_mh_steps=n_mh_steps,
-                             ess_target=ess_target, n_blocks=n_blocks,
-                             block_strategy=block_strategy, fixed_blocks=fixed_blocks,
-                             mutation=mutation,
-                             observables=observables,
-                             measurement_error=measurement_error,
-                             solver=solver, solver_kwargs=solver_kwargs,
-                             trends=trends,
-                             max_stages=max_stages, min_dphi=min_dphi, rng=rng)
-        return _smc_state_to_bayesian_dsge(state, prior, param_names, spec, :smc,
-                                            observables, measurement_error,
-                                            solver, solver_kwargs, data_mat,
-                                            prefilter_spec, trends_record;
-                                            manifest=manifest)
+    end
+    return draws[keep_idx, :], log_post[keep_idx]
+end
 
-    elseif method == :smc2
-        if is_det_nl_filter
-            lik_failures = Threads.Atomic{Int}(0)
-            lik_evals = Threads.Atomic{Int}(0)
-            ll_nl = _build_nonlinear_likelihood_fn(spec, param_names, data_mat, observables,
-                                                   measurement_error, solver, solver_kwargs, filter;
-                                                   trends=trends, failures=lik_failures, evals=lik_evals)
-            state = _smc_from_likelihood(ll_nl, param_names, prior, theta0_sorted;
-                                         n_smc=n_draws, n_mh_steps=n_mh_steps,
-                                         ess_target=ess_target, n_blocks=n_blocks,
-                                         block_strategy=block_strategy, fixed_blocks=fixed_blocks,
-                                         mutation=mutation,
-                                         max_stages=max_stages, min_dphi=min_dphi, rng=rng)
-            state.n_lik_failures = lik_failures[]
-            state.n_lik_evals = lik_evals[]
-            eff_slv = solver === :gensys ? :perturbation : solver
-            eff_kw = solver === :gensys ? merge((order=(filter === :ckf ? 3 : 2),), solver_kwargs) : solver_kwargs
-            return _smc_state_to_bayesian_dsge(state, prior, param_names, spec, :smc2,
-                                                observables, measurement_error,
-                                                eff_slv, eff_kw, data_mat,
-                                                prefilter_spec, trends_record;
-                                                manifest=manifest)
-        end
-        pf_filter = filter === :tpf ? :tpf : :bootstrap
-        state = _smc2_sample(spec, data_mat, param_names, prior, theta0_sorted;
-                              n_smc=n_draws, n_particles=n_particles,
-                              n_mh_steps=n_mh_steps, ess_target=ess_target,
-                              n_blocks=n_blocks, block_strategy=block_strategy,
-                              fixed_blocks=fixed_blocks,
-                              observables=observables,
-                              measurement_error=measurement_error,
-                              solver=solver, solver_kwargs=solver_kwargs,
-                              delayed_acceptance=delayed_acceptance,
-                              screen_method=screen_method, n_screen=n_screen,
-                              filter=pf_filter,
-                              max_stages=max_stages, min_dphi=min_dphi, rng=rng)
-        return _smc_state_to_bayesian_dsge(state, prior, param_names, spec, :smc2,
-                                            observables, measurement_error,
-                                            solver, solver_kwargs, data_mat,
-                                            prefilter_spec, trends_record;
-                                            manifest=manifest)
+"""
+    _bounded_numerical_hessian(f, x, lb, ub; eps_step=1e-4, threaded=true) -> Matrix{T}
 
-    elseif method in (:nuts, :hmc)
-        pt = ParameterTransform(prior.lower, prior.upper)
-        lik_failures = Threads.Atomic{Int}(0)
-        lik_evals = Threads.Atomic{Int}(0)
-        ll_base = if is_det_nl_filter
-            _build_nonlinear_likelihood_fn(spec, param_names, data_mat, observables,
-                                           measurement_error, solver, solver_kwargs, filter;
-                                           trends=trends, failures=lik_failures, evals=lik_evals)
+Compute a finite-difference Hessian of `f` at `x` while clamping every step
+strictly inside `(lb, ub)`. Near a parameter boundary (e.g., small shock or
+measurement-error SD `σ ≈ 1e-4` with `lb = 0`), steps shrink to `<= 0.25` of
+the remaining clearance so points never cross into `-Inf` / `1e10` penalty walls;
+at an active boundary, an inward 3-point one-sided stencil is used (A16).
+"""
+function _bounded_numerical_hessian(f::Function, x::Vector{T},
+                                    lb::AbstractVector, ub::AbstractVector;
+                                    eps_step::Real=T(1e-4),
+                                    threaded::Bool=true) where {T<:AbstractFloat}
+    n = length(x)
+    H = zeros(T, n, n)
+    f0 = T(f(x))
+    h = Vector{T}(undef, n)
+    dir = zeros(Int, n) # 0 = centered, +1 = inward forward, -1 = inward backward
+    for i in 1:n
+        lo = T(lb[i])
+        hi = T(ub[i])
+        dist_lo = isfinite(lo) ? max(x[i] - lo, zero(T)) : T(Inf)
+        dist_hi = isfinite(hi) ? max(hi - x[i], zero(T)) : T(Inf)
+        h_base = T(eps_step) * max(abs(x[i]), one(T))
+        h_lim = min(dist_lo, dist_hi)
+        if !isfinite(h_lim)
+            h[i] = h_base
+            dir[i] = 0
+        elseif h_lim > T(1e-12)
+            h[i] = min(h_base, T(0.25) * h_lim)
+            dir[i] = 0
         else
-            _build_likelihood_fn(spec, param_names, data_mat, observables,
-                                 measurement_error, solver, solver_kwargs;
-                                 trends=trends, failures=lik_failures, evals=lik_evals)
-        end
-        use_adjoint = !is_det_nl_filter && _can_use_compiled_kernel(spec) && !spec.linear &&
-                      trends === nothing && solver in (:gensys, :klein, :blanchard_kahn)
-        n_p = length(param_names)
-        delta_eff = adapt_delta === nothing ? (method === :nuts ? 0.8 : 0.65) : Float64(adapt_delta)
-        eff_slv = (is_det_nl_filter && solver === :gensys) ? :perturbation : solver
-        eff_kw = (is_det_nl_filter && solver === :gensys) ?
-                 merge((order=(filter === :ckf ? 3 : 2),), solver_kwargs) : solver_kwargs
-
-        _run_grad_chain = let spec = spec, param_names = param_names, data_m = data_mat,
-                              observables = observables, measurement_error = measurement_error,
-                              solver = solver, solver_kwargs = solver_kwargs, trends = trends,
-                              prior = prior, pt = pt, theta0_s = theta0_sorted,
-                              ll_base = ll_base, use_adjoint = use_adjoint, n_p = n_p,
-                              lik_evals = lik_evals, lik_failures = lik_failures,
-                              meth = method, nd = n_draws, bi = burnin,
-                              step_size = step_size, n_leapfrog = n_leapfrog,
-                              delta_eff = delta_eff, max_tree_depth = max_tree_depth,
-                              mass_matrix = mass_matrix, keep_burnin = keep_burnin
-            function _spec_ll_grad(th::Vector{Float64})
-                th_T = T.(th)
-                if use_adjoint
-                    try
-                        ll_a, g_a = _compiled_spec_adjoint_gradient(
-                            spec, param_names, th_T, data_m, observables,
-                            measurement_error, solver, solver_kwargs; trends=trends)
-                        if isfinite(ll_a) && length(g_a) == n_p && all(isfinite, g_a)
-                            Threads.atomic_add!(lik_evals, 1)
-                            return Float64(ll_a), Float64.(g_a)
-                        elseif ll_a == T(-Inf)
-                            Threads.atomic_add!(lik_evals, 1)
-                            Threads.atomic_add!(lik_failures, 1)
-                            return -Inf, zeros(Float64, n_p)
-                        end
-                    catch e
-                        _benign_solve_error(e) || rethrow(e)
-                        Threads.atomic_add!(lik_evals, 1)
-                        Threads.atomic_add!(lik_failures, 1)
-                        return -Inf, zeros(Float64, n_p)
-                    end
-                end
-                ll_fd, g_fd = _smc_eval_grad_helper(ll_base, nothing, th_T)
-                return Float64(ll_fd), Float64.(g_fd)
-            end
-            prior_grad_fn(th::Vector{Float64}) = _prior_logpdf_and_grad(prior, th)
-
-            function(c_rng::AbstractRNG, perturb::Bool)
-                th_c = Float64.(theta0_s)
-                if perturb
-                    for i in 1:n_p
-                        lo, hi = Float64(prior.lower[i]), Float64(prior.upper[i])
-                        span = isfinite(lo) && isfinite(hi) ? (hi - lo) : max(abs(th_c[i]), 1.0)
-                        margin = 1e-6 * span
-                        cand = th_c[i] + 0.02 * span * randn(c_rng)
-                        isfinite(lo) && (cand = max(cand, lo + margin))
-                        isfinite(hi) && (cand = min(cand, hi - margin))
-                        th_c[i] = cand
-                    end
-                end
-                d_c, lp_c, acc_c, _ = if meth === :nuts
-                    _nuts_sample(_spec_ll_grad, prior_grad_fn, pt, th_c;
-                                 n_draws=nd, burnin=bi, step_size=step_size,
-                                 adapt_delta=delta_eff, max_tree_depth=max_tree_depth,
-                                 mass_matrix=mass_matrix, rng=c_rng)
-                else
-                    _hmc_sample(_spec_ll_grad, prior_grad_fn, pt, th_c;
-                                n_draws=nd, burnin=bi, step_size=step_size,
-                                n_leapfrog=n_leapfrog, adapt_delta=delta_eff,
-                                mass_matrix=mass_matrix, rng=c_rng)
-                end
-                if !keep_burnin && bi > 0
-                    keep = min(bi, nd - 1)
-                    d_c = d_c[(keep + 1):end, :]
-                    lp_c = lp_c[(keep + 1):end]
-                end
-                return Matrix{T}(d_c), Vector{T}(lp_c), T(acc_c)
-            end
-        end
-
-        local draws_g::Matrix{T}, lp_g::Vector{T}, acc_g::T
-        if n_chains == 1
-            draws_g, lp_g, acc_g = _run_grad_chain(rng, false)
-        else
-            chain_seeds = rand(rng, UInt64, n_chains)
-            cd = Vector{Matrix{T}}(undef, n_chains)
-            cl = Vector{Vector{T}}(undef, n_chains)
-            ca = Vector{T}(undef, n_chains)
-            _with_single_blas_thread() do
-                _parallel_for(n_chains; max_threads=_default_qz_threads()) do c
-                    d_c, l_c, a_c = _run_grad_chain(Random.Xoshiro(chain_seeds[c]), c > 1)
-                    cd[c] = d_c
-                    cl[c] = l_c
-                    ca[c] = a_c
-                end
-            end
-            draws_g = reduce(vcat, cd)
-            lp_g = reduce(vcat, cl)
-            acc_g = mean(ca)
-        end
-
-        theta_mean_g = vec(mean(draws_g; dims=1))
-        sol_g, ss_g, solved_at_g = _build_solution_mean_or_hpd(
-            spec, param_names, theta_mean_g, draws_g, lp_g,
-            observables, measurement_error, eff_slv, eff_kw)
-        log_ml_g = _geweke_mhm(draws_g, lp_g)
-        res_obj = BayesianDSGE{T}(
-            draws_g, lp_g, param_names, prior,
-            log_ml_g, method, acc_g,
-            T[], T[],
-            spec, sol_g, ss_g,
-            lik_failures[], lik_evals[], solved_at_g,
-            data_mat, observables, measurement_error, eff_slv, eff_kw,
-            prefilter_spec, trends_record; n_chains=n_chains, manifest=manifest)
-        _check_mcmc_health(draws_g, "estimate_dsge_bayes"; n_chains=n_chains)
-        return res_obj
-
-    else  # :rwmh
-        ll_nl_rwmh = is_det_nl_filter ?
-            _build_nonlinear_likelihood_fn(spec, param_names, data_mat, observables,
-                                           measurement_error, solver, solver_kwargs, filter;
-                                           trends=trends) : nothing
-        eff_slv_rwmh = (is_det_nl_filter && solver === :gensys) ? :perturbation : solver
-        eff_kw_rwmh = (is_det_nl_filter && solver === :gensys) ?
-                      merge((order=(filter === :ckf ? 3 : 2),), solver_kwargs) : solver_kwargs
-        theta_init = theta0_sorted
-        init_proposal_cov = nothing
-        if proposal == :mode && !is_det_nl_filter
-            pm = estimate_mode(spec, data_mat, theta0_sorted;
-                               priors=priors, observables=observables,
-                               measurement_error=measurement_error,
-                               solver=solver, solver_kwargs=solver_kwargs,
-                               trends=trends)
-            c2 = T(2.38)^2 / T(length(param_names))
-            init_proposal_cov = c2 .* pm.inv_hessian
-            theta_init = pm.mode
-            if transform
-                # The walk runs in y-space: map the θ-space covariance through
-                # the inverse Jacobian at the mode, Σ_y = D⁻¹ Σ_θ D⁻¹
-                pt = ParameterTransform(prior.lower, prior.upper)
-                y_mode = to_unconstrained(pt, pm.mode)
-                D = transform_jacobian(pt, y_mode)
-                Dinv = Diagonal([D[i, i] != 0 ? 1 / D[i, i] : one(T)
-                                 for i in 1:size(D, 1)])
-                init_proposal_cov = Matrix{T}(Dinv * init_proposal_cov * Dinv)
-            end
-        end
-        if n_chains == 1
-            draws, log_posterior, acceptance_rate, _mh_diag = _mh_sample(
-                spec, data_mat, param_names, prior, theta_init;
-                n_draws=n_draws, burnin=burnin,
-                observables=observables,
-                measurement_error=measurement_error,
-                solver=eff_slv_rwmh, solver_kwargs=eff_kw_rwmh, trends=trends,
-                init_proposal_cov=init_proposal_cov, transform=transform,
-                ll_fn_override=ll_nl_rwmh, rng=rng)
-            if !keep_burnin && burnin > 0
-                keep = min(burnin, n_draws - 1)          # always retain ≥1 posterior draw
-                draws = draws[keep+1:end, :]
-                log_posterior = log_posterior[keep+1:end]
-            end
-            res_obj = _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
-                                           prior, param_names, spec,
-                                           observables, measurement_error,
-                                           eff_slv_rwmh, eff_kw_rwmh,
-                                           _mh_diag.n_failed, _mh_diag.n_evals, data_mat,
-                                           prefilter_spec, trends_record;
-                                           n_chains=1, manifest=manifest)
-            _check_mcmc_health(draws, "estimate_dsge_bayes"; n_chains=1)
-            return res_obj
-        else
-            # Multi-chain parallel RWMH with deterministic per-chain seeding (#948)
-            chain_seeds = rand(rng, UInt64, n_chains)
-            n_p = length(param_names)
-            chain_draws = Vector{Matrix{T}}(undef, n_chains)
-            chain_lps = Vector{Vector{T}}(undef, n_chains)
-            chain_accs = Vector{T}(undef, n_chains)
-            chain_fails = zeros(Int, n_chains)
-            chain_evals = zeros(Int, n_chains)
-
-            function _run_mh_chain!(c::Int)
-                c_rng = Random.Xoshiro(chain_seeds[c])
-                th_c = copy(theta_init)
-                if c > 1
-                    for i in 1:n_p
-                        lo, hi = prior.lower[i], prior.upper[i]
-                        span = isfinite(lo) && isfinite(hi) ? (hi - lo) : max(abs(theta_init[i]), one(T))
-                        delta = T(0.02) * span * randn(c_rng, T)
-                        cand = theta_init[i] + delta
-                        margin = T(1e-6) * span
-                        if isfinite(lo)
-                            cand = max(cand, lo + margin)
-                        end
-                        if isfinite(hi)
-                            cand = min(cand, hi - margin)
-                        end
-                        th_c[i] = cand
-                    end
-                end
-                d_c, lp_c, acc_c, diag_c = _mh_sample(
-                    spec, data_mat, param_names, prior, th_c;
-                    n_draws=n_draws, burnin=burnin,
-                    observables=observables,
-                    measurement_error=measurement_error,
-                    solver=eff_slv_rwmh, solver_kwargs=eff_kw_rwmh, trends=trends,
-                    init_proposal_cov=init_proposal_cov, transform=transform,
-                    ll_fn_override=ll_nl_rwmh, rng=c_rng)
-                if !keep_burnin && burnin > 0
-                    keep = min(burnin, n_draws - 1)
-                    d_c = d_c[keep+1:end, :]
-                    lp_c = lp_c[keep+1:end]
-                end
-                chain_draws[c] = d_c
-                chain_lps[c] = lp_c
-                chain_accs[c] = acc_c
-                chain_fails[c] = diag_c.n_failed
-                chain_evals[c] = diag_c.n_evals
-            end
-
-            _parallel_for(_run_mh_chain!, n_chains; max_threads=_default_qz_threads())
-
-            draws = reduce(vcat, chain_draws)
-            log_posterior = reduce(vcat, chain_lps)
-            acceptance_rate = mean(chain_accs)
-            res_obj = _mh_to_bayesian_dsge(draws, log_posterior, acceptance_rate,
-                                           prior, param_names, spec,
-                                           observables, measurement_error,
-                                           eff_slv_rwmh, eff_kw_rwmh,
-                                           sum(chain_fails), sum(chain_evals), data_mat,
-                                           prefilter_spec, trends_record;
-                                           n_chains=n_chains, manifest=manifest)
-            _check_mcmc_health(draws, "estimate_dsge_bayes"; n_chains=n_chains)
-            return res_obj
+            # Sitting on a bound: step strictly inward
+            dir[i] = dist_hi >= dist_lo ? 1 : -1
+            inward_lim = max(dist_lo, dist_hi)
+            h[i] = isfinite(inward_lim) ? min(h_base, T(0.25) * max(inward_lim, T(1e-10))) : h_base
         end
     end
+
+    # Diagonal elements (shrink step up to 3× if stepping across an interior indeterminacy wall)
+    diag_vals = Vector{T}(undef, n)
+    use_thr = threaded && _should_thread() && n >= 2
+    _eval_diag = i -> begin
+        hi_cur = h[i]
+        di_cur = dir[i]
+        val = T(NaN)
+        for _ in 1:4
+            if di_cur == 0
+                xp = copy(x); xp[i] += hi_cur
+                xm = copy(x); xm[i] -= hi_cur
+                fp = T(f(xp)); fm = T(f(xm))
+                if isfinite(fp) && isfinite(fm) && (abs(f0) >= T(1e7) || (abs(fp - f0) < T(1e8) && abs(fm - f0) < T(1e8)))
+                    val = (fp - T(2) * f0 + fm) / (hi_cur * hi_cur)
+                    break
+                end
+            else
+                x1 = copy(x); x1[i] += di_cur * hi_cur
+                x2 = copy(x); x2[i] += T(2) * di_cur * hi_cur
+                f1 = T(f(x1)); f2 = T(f(x2))
+                if isfinite(f1) && isfinite(f2) && (abs(f0) >= T(1e7) || (abs(f1 - f0) < T(1e8) && abs(f2 - f0) < T(1e8)))
+                    val = (f0 - T(2) * f1 + f2) / (hi_cur * hi_cur)
+                    break
+                end
+            end
+            hi_cur *= T(0.5)
+        end
+        h[i] = hi_cur
+        diag_vals[i] = val
+    end
+    if use_thr
+        _parallel_for(_eval_diag, n)
+    else
+        for i in 1:n
+            _eval_diag(i)
+        end
+    end
+    for i in 1:n
+        H[i, i] = diag_vals[i]
+    end
+
+    # Off-diagonal pairs
+    pairs = Tuple{Int,Int}[]
+    sizehint!(pairs, div(n * (n - 1), 2))
+    for i in 1:n, j in (i + 1):n
+        push!(pairs, (i, j))
+    end
+    off_vals = Vector{T}(undef, length(pairs))
+    _eval_off = k -> begin
+        i, j = pairs[k]
+        hi_v = h[i]; hj_v = h[j]
+        if dir[i] == 0 && dir[j] == 0
+            xpp = copy(x); xpp[i] += hi_v; xpp[j] += hj_v
+            xpm = copy(x); xpm[i] += hi_v; xpm[j] -= hj_v
+            xmp = copy(x); xmp[i] -= hi_v; xmp[j] += hj_v
+            xmm = copy(x); xmm[i] -= hi_v; xmm[j] -= hj_v
+            off_vals[k] = (T(f(xpp)) - T(f(xpm)) - T(f(xmp)) + T(f(xmm))) / (T(4) * hi_v * hj_v)
+        else
+            si = dir[i] == 0 ? 1 : dir[i]
+            sj = dir[j] == 0 ? 1 : dir[j]
+            xij = copy(x); xij[i] += si * hi_v; xij[j] += sj * hj_v
+            xi = copy(x); xi[i] += si * hi_v
+            xj = copy(x); xj[j] += sj * hj_v
+            off_vals[k] = (T(f(xij)) - T(f(xi)) - T(f(xj)) + f0) / (T(si * sj) * hi_v * hj_v)
+        end
+    end
+    if use_thr && !isempty(pairs)
+        _parallel_for(_eval_off, length(pairs))
+    else
+        for k in eachindex(pairs)
+            _eval_off(k)
+        end
+    end
+    for (k, (i, j)) in enumerate(pairs)
+        H[i, j] = off_vals[k]
+        H[j, i] = off_vals[k]
+    end
+    return H
 end
 
 # =============================================================================
 # Posterior mode finding + Laplace marginal likelihood (Dynare-style workflow)
 # =============================================================================
+
+@noinline function _estimate_mode_spec_impl(
+    spec::_CompiledSpec{T}, data::AbstractMatrix, theta0,
+    priors::Dict{Symbol,<:Distribution}, observables::Vector{Symbol},
+    measurement_error, solver::Symbol, solver_kwargs::NamedTuple,
+    trends, transform::Bool, optimizer, f_reltol::Real, max_iter::Int,
+) where {T<:AbstractFloat}
+    _require_estimable_spec(:estimate_mode, spec)
+    prior = _build_bayes_prior(priors)
+    param_names = prior.param_names
+    d = length(param_names)
+    # theta0 accepted as a Dict/NamedTuple (order-independent) or a length-validated
+    # positional vector in sorted prior-key order (#136); data resolved by matching a
+    # dimension to n_obs, never by a rows-vs-cols guess (#142).
+    theta0_resolved = _resolve_theta0(theta0, param_names, T)
+
+    if isempty(observables)
+        observables = copy(spec.endog)
+    end
+    data_mat = _orient_data(data, length(observables), T)
+
+    # Resolve measurement_error=:auto before building likelihood (#1000)
+    measurement_error = _resolve_measurement_error(measurement_error, data_mat, observables)
+    if measurement_error === nothing && length(observables) > spec.n_exog
+        throw(StochasticSingularityError(
+            "$(length(observables)) observables exceed $(spec.n_exog) structural shocks; " *
+            "add measurement_error=:auto or a vector of positive SDs, or reduce observables."))
+    end
+
+    # Same likelihood closure the samplers use, so mode and chain see identical evaluations
+    ll_fn = _build_likelihood_fn(spec, param_names, data_mat, observables,
+                                 measurement_error, solver, solver_kwargs;
+                                 trends=trends)
+
+    penalty = T(1e10)
+    function logpost(theta::Vector{T})
+        lp = _log_prior(theta, prior)
+        isfinite(lp) || return -penalty
+        ll = ll_fn(theta)
+        isfinite(ll) || return -penalty
+        return ll + lp
+    end
+
+    # Nudge θ0 strictly inside the prior support so the transform is finite
+    theta_start = copy(theta0_resolved)
+    for i in 1:d
+        lo, hi = prior.lower[i], prior.upper[i]
+        span = isfinite(lo) && isfinite(hi) ? hi - lo : one(T)
+        margin = T(1e-8) * span
+        if isfinite(lo) && theta_start[i] <= lo
+            theta_start[i] = lo + margin
+        end
+        if isfinite(hi) && theta_start[i] >= hi
+            theta_start[i] = hi - margin
+        end
+    end
+
+    local res, theta_star
+    if transform
+        pt = ParameterTransform(prior.lower, prior.upper)
+        phi0 = to_unconstrained(pt, theta_start)
+        obj_phi = phi -> -logpost(to_constrained(pt, phi))
+        res = _minimize_unconstrained(obj_phi, phi0; method=optimizer, ad=:auto,
+                                      f_reltol=T(f_reltol), iterations=max_iter)
+        theta_star = to_constrained(pt, res.minimizer)
+    else
+        obj = theta -> -logpost(Vector{T}(theta))
+        res = _minimize_unconstrained(obj, theta_start; method=optimizer, ad=:auto,
+                                      f_reltol=T(f_reltol), iterations=max_iter)
+        theta_star = Vector{T}(res.minimizer)
+    end
+
+    ll_star = ll_fn(theta_star)
+    lpost_star = logpost(theta_star)
+
+    # Hessian of the NEGATIVE log posterior at the mode, in the natural space.
+    # ForwardDiff first (fast if the likelihood path is Dual-compatible), falling
+    # back to bound-clamped finite differences (the QZ-based solvers are not; A16).
+    negpost = theta -> -logpost(Vector{T}(theta))
+    H = try
+        ForwardDiff.hessian(negpost, theta_star)
+    catch e
+        (e isa MethodError || e isa DomainError || _benign_solve_error(e)) || rethrow(e)
+        _bounded_numerical_hessian(negpost, theta_star, prior.lower, prior.upper;
+                                   eps_step=T(1e-4), threaded=true)
+    end
+    H = Matrix{T}((H + H') / 2)
+
+    Hh = Hermitian(H)
+    hessian_ok = all(isfinite, H) && isposdef(Hh)
+    local inv_H, laplace_log_ml
+    if hessian_ok
+        inv_H = Matrix{T}(robust_inv(Hh))
+        laplace_log_ml = lpost_star + T(d) / 2 * log(T(2) * T(pi)) - logdet_safe(H) / 2
+    else
+        @warn "estimate_mode: Hessian at the mode is not finite positive definite; " *
+              "Laplace log-ML set to NaN and non-positive/unidentified diagonal variances set to NaN"
+        diag_fallback = fill(T(NaN), d)
+        for i in 1:d
+            hii = H[i, i]
+            if isfinite(hii) && hii > zero(T)
+                diag_fallback[i] = one(T) / hii
+            end
+        end
+        inv_H = Matrix{T}(Diagonal(diag_fallback))
+        laplace_log_ml = T(NaN)
+    end
+
+    conv = res.converged
+    iters = res.iterations
+    if !conv
+        _warn_nonconvergence("estimate_mode", iters, max_iter; metric=res.minimum)
+    end
+
+    return PosteriorMode{T}(theta_star, inv_H, H, lpost_star, ll_star,
+                            laplace_log_ml, param_names,
+                            conv, iters)
+end
 
 """
     estimate_mode(spec, data, θ0; priors, kwargs...) → PosteriorMode
@@ -1132,114 +1659,10 @@ function estimate_mode(spec::_CompiledSpec{T}, data::AbstractMatrix,
                        optimizer=:lbfgs,
                        f_reltol::Real=default_abstol(T),
                        max_iter::Int=500) where {T<:AbstractFloat}
-    _require_estimable_spec(:estimate_mode, spec)
-    prior = _build_bayes_prior(priors)
-    param_names = prior.param_names
-    d = length(param_names)
-    # theta0 accepted as a Dict/NamedTuple (order-independent) or a length-validated
-    # positional vector in sorted prior-key order (#136); data resolved by matching a
-    # dimension to n_obs, never by a rows-vs-cols guess (#142).
-    theta0_resolved = _resolve_theta0(theta0, param_names, T)
-
-    if isempty(observables)
-        observables = copy(spec.endog)
-    end
-    data_mat = _orient_data(data, length(observables), T)
-
-    # Resolve measurement_error=:auto before building likelihood (#1000)
-    measurement_error = _resolve_measurement_error(measurement_error, data_mat, observables)
-    if measurement_error === nothing && length(observables) > spec.n_exog
-        throw(StochasticSingularityError(
-            "$(length(observables)) observables exceed $(spec.n_exog) structural shocks; " *
-            "add measurement_error=:auto or a vector of positive SDs, or reduce observables."))
-    end
-
-    # Same likelihood closure the samplers use, so mode and chain see identical evaluations
-    ll_fn = _build_likelihood_fn(spec, param_names, data_mat, observables,
-                                 measurement_error, solver, solver_kwargs;
-                                 trends=trends)
-
-    penalty = T(1e10)
-    function logpost(theta::Vector{T})
-        lp = _log_prior(theta, prior)
-        isfinite(lp) || return -penalty
-        ll = ll_fn(theta)
-        isfinite(ll) || return -penalty
-        return ll + lp
-    end
-
-    # Nudge θ0 strictly inside the prior support so the transform is finite
-    theta_start = copy(theta0_resolved)
-    for i in 1:d
-        lo, hi = prior.lower[i], prior.upper[i]
-        span = isfinite(lo) && isfinite(hi) ? hi - lo : one(T)
-        margin = T(1e-8) * span
-        if isfinite(lo) && theta_start[i] <= lo
-            theta_start[i] = lo + margin
-        end
-        if isfinite(hi) && theta_start[i] >= hi
-            theta_start[i] = hi - margin
-        end
-    end
-
-    local res, theta_star
-    if transform
-        pt = ParameterTransform(prior.lower, prior.upper)
-        phi0 = to_unconstrained(pt, theta_start)
-        obj_phi = phi -> -logpost(to_constrained(pt, phi))
-        res = _minimize_unconstrained(obj_phi, phi0; method=optimizer, ad=:auto,
-                                      f_reltol=T(f_reltol), iterations=max_iter)
-        theta_star = to_constrained(pt, res.minimizer)
-    else
-        obj = theta -> -logpost(Vector{T}(theta))
-        res = _minimize_unconstrained(obj, theta_start; method=optimizer, ad=:auto,
-                                      f_reltol=T(f_reltol), iterations=max_iter)
-        theta_star = Vector{T}(res.minimizer)
-    end
-
-    ll_star = ll_fn(theta_star)
-    lpost_star = logpost(theta_star)
-
-    # Hessian of the NEGATIVE log posterior at the mode, in the natural space.
-    # ForwardDiff first (fast if the likelihood path is Dual-compatible), falling
-    # back to central finite differences (the QZ-based solvers are not).
-    negpost = theta -> -logpost(Vector{T}(theta))
-    H = try
-        ForwardDiff.hessian(negpost, theta_star)
-    catch
-        _numerical_hessian(negpost, theta_star; eps_step=T(1e-4), threaded=true)
-    end
-    H = Matrix{T}((H + H') / 2)
-
-    Hh = Hermitian(H)
-    hessian_ok = all(isfinite, H) && isposdef(Hh)
-    local inv_H, laplace_log_ml
-    if hessian_ok
-        inv_H = Matrix{T}(robust_inv(Hh))
-        laplace_log_ml = lpost_star + T(d) / 2 * log(T(2) * T(pi)) - logdet_safe(H) / 2
-    else
-        @warn "estimate_mode: Hessian at the mode is not finite positive definite; " *
-              "Laplace log-ML set to NaN and inv_hessian falls back to a diagonal matrix"
-        diag_fallback = ones(T, d)
-        for i in 1:d
-            hii = H[i, i]
-            if isfinite(hii) && hii > 0
-                diag_fallback[i] = one(T) / hii
-            end
-        end
-        inv_H = Matrix{T}(Diagonal(diag_fallback))
-        laplace_log_ml = T(NaN)
-    end
-
-    conv = res.converged
-    iters = res.iterations
-    if !conv
-        _warn_nonconvergence("estimate_mode", iters, max_iter; metric=res.minimum)
-    end
-
-    return PosteriorMode{T}(theta_star, inv_H, H, lpost_star, ll_star,
-                            laplace_log_ml, param_names,
-                            conv, iters)
+    return (Base.inferencebarrier(_estimate_mode_spec_impl))(
+        spec, data, theta0, priors, observables, measurement_error,
+        solver, solver_kwargs, trends, transform, optimizer, f_reltol, max_iter,
+    )::PosteriorMode{T}
 end
 
 function Base.show(io::IO, pm::PosteriorMode{T}) where {T}
@@ -1259,7 +1682,8 @@ function Base.show(io::IO, pm::PosteriorMode{T}) where {T}
     _estimation_header(io, "DSGE Posterior Mode (Laplace)", left_pairs, right_pairs;
                        banner_warning=banner)
 
-    sds = [pm.inv_hessian[i, i] > 0 ? sqrt(pm.inv_hessian[i, i]) : T(NaN) for i in 1:d]
+    sds = [(isfinite(pm.inv_hessian[i, i]) && pm.inv_hessian[i, i] > zero(T)) ?
+           sqrt(pm.inv_hessian[i, i]) : T(NaN) for i in 1:d]
     mode_data = Matrix{Any}(undef, d, 3)
     for i in 1:d
         mode_data[i, 1] = string(pm.param_names[i])
@@ -1438,21 +1862,23 @@ function _mh_to_bayesian_dsge(draws::Matrix{T}, log_posterior::Vector{T},
                                 prefilter=nothing,
                                 trends=nothing;
                                 n_chains::Int=1,
-                                manifest=nothing) where {T<:AbstractFloat}
-    # Posterior mean from draws
-    theta_mean = vec(mean(draws; dims=1))
+                                manifest=nothing,
+                                post_draws::Matrix{T}=draws,
+                                post_log_posterior::Vector{T}=log_posterior) where {T<:AbstractFloat}
+    # Posterior mean from post-burn-in draws (excludes warmup when keep_burnin=true; A17)
+    theta_mean = vec(mean(post_draws; dims=1))
 
     sol, ss, solved_at = _build_solution_mean_or_hpd(spec, param_names, theta_mean,
-                                                      draws, log_posterior,
+                                                      post_draws, post_log_posterior,
                                                       observables, measurement_error,
                                                       solver, solver_kwargs)
 
-    # Log marginal likelihood via Geweke (1999) modified harmonic mean (E-04 / #130).
-    # `log_posterior` stores the per-draw kernel log L(θ) + log π(θ), on the same
+    # Log marginal likelihood via Geweke (1999) modified harmonic mean (E-04 / #130, A17).
+    # `post_log_posterior` stores post-burn-in kernel log L(θ) + log π(θ), on the same
     # additive scale as the SMC tempering-path estimator, so :mh and :smc marginal
     # likelihoods (and Bayes factors between them) are comparable. Returns NaN + @warn
     # when the post-burn-in chain is too short.
-    log_ml = _geweke_mhm(draws, log_posterior)
+    log_ml = _geweke_mhm(post_draws, post_log_posterior)
 
     BayesianDSGE{T}(
         draws, log_posterior, param_names, prior,
@@ -1509,12 +1935,15 @@ function _build_solution_at_theta(spec::_CompiledSpec{T}, param_names::Vector{Sy
 
     # Build observation equation and state space
     Z, d, H = _build_observation_equation(new_spec, observables, measurement_error)
+    d = _effective_obs_offset(d, new_spec, sol, observables)
 
     # Dispatch on solution type for state space construction
     if sol isa PerturbationSolution
         ss = _build_nonlinear_state_space(sol, Z, d, H)
     elseif sol isa ProjectionSolution
-        ss = _build_projection_state_space(sol, Z, zeros(T, length(observables)), H)
+        # ProjectionStateSpace particles already carry steady_state in levels; retain only extra intercept (A13)
+        d_proj = Vector{T}(d) .- Z * sol.steady_state
+        ss = _build_projection_state_space(sol, Z, d_proj, H)
     else
         ss = _build_state_space(sol, Z, d, H)
     end
@@ -2899,7 +3328,7 @@ function reproduce(result::BayesianDSGE)
     adapt_delta = adapt_delta_raw === nothing ? nothing : Float64(adapt_delta_raw)
     max_tree_depth = Int(get(s, "max_tree_depth", 10))
     mass_matrix = Symbol(get(s, "mass_matrix", "diagonal"))
-    fresh = if !(result.spec isa _CompiledSpec)
+    fresh = if haskey(result.solver_kwargs, :estimation_problem) || !(result.spec isa _CompiledSpec)
         _reproduce_estimation_result(result)
     elseif _spec_has_household(result.spec)
         estimate_dsge_bayes(result.spec, result.data, theta0;

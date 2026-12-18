@@ -4,6 +4,21 @@
 # This file is part of MacroEconometricModels.jl.
 # Licensed under GPL-3.0-only. See LICENSE for details.
 
+# Precision-scaled QZ / Sims determinacy defaults: exact Float64 thresholds
+# (`rank_rtol = 1e-8`, `div = 1 + 1e-8`, `cluster_tol = 1e-6`, `lead_rtol = 1e-10`)
+# are preserved identically while lower-precision types (e.g. Float32) scale above eps(T).
+@inline _qz_default_rank_rtol(::Type{T}) where {T<:Number} =
+    default_abstol(real(float(T)))
+@inline _qz_default_div(::Type{T}) where {T<:AbstractFloat} =
+    one(T) + max(T(1e-8), T(10) * eps(T))
+@inline _qz_default_div(::Type{Float64}) = 1.0 + 1e-8
+@inline _qz_default_cluster_tol(::Type{T}) where {T<:AbstractFloat} =
+    max(T(1e-6), T(100) * eps(T))
+@inline _qz_default_cluster_tol(::Type{Float64}) = 1e-6
+@inline _qz_default_lead_rtol(::Type{T}) where {T<:AbstractFloat} =
+    max(T(1e-10), T(100) * eps(T))
+@inline _qz_default_lead_rtol(::Type{Float64}) = 1e-10
+
 """
     _place_divhat(mags, div, cluster_tol) -> divhat
 
@@ -22,13 +37,14 @@ warning to know when it matters.
 This is the SINGLE boundary helper shared by `gensys()` and `_solve_qz_quadratic`, so every
 determinacy path agrees on the threshold and the warning.
 """
-function _place_divhat(mags::AbstractVector{<:Real}, div::Real, cluster_tol::Real)
+function _place_divhat(mags::AbstractVector{<:Real}, div::Real, cluster_tol::Real;
+                       warn_cluster::Bool=true)
     Tf = float(promote_type(eltype(mags), typeof(div), typeof(cluster_tol)))
     dv = Tf(div)
     finite = filter(isfinite, mags)
     isempty(finite) && return dv
     near_unit = count(m -> abs(m - one(Tf)) <= Tf(cluster_tol), finite)
-    near_unit >= 2 && @warn "DSGE determinacy: $near_unit generalized eigenvalues cluster " *
+    warn_cluster && near_unit >= 2 && @warn "DSGE determinacy: $near_unit generalized eigenvalues cluster " *
         "within cluster_tol=$cluster_tol of |λ|=1; the stable/unstable split is numerically " *
         "delicate — pass an explicit `div` to force a deterministic classification."
     dv
@@ -63,7 +79,8 @@ function _orth_basis(A::AbstractMatrix, rtol::Real)
     end
     F = svd(A)
     smax = maximum(F.S; init=zero(eltype(F.S)))
-    tol = (rtol < 0 ? maximum(size(A)) * eps(Float64) : Float64(rtol)) * smax
+    RT = real(float(eltype(A)))
+    tol = (rtol < 0 ? maximum(size(A)) * eps(RT) : RT(rtol)) * smax
     r = count(s -> s > tol, F.S)
     return (F.U[:, 1:r], F.V[:, 1:r], r)
 end
@@ -108,7 +125,9 @@ Returns `(eu, n_loose, rank_Q2Pi, rank_Q1Pi, existence_residual, full_row_rank)`
 `eu = [existence, uniqueness]` with `1 = yes`.
 """
 function _sims_rank_eu(Qp::AbstractMatrix, nstab::Int, Psi::AbstractMatrix,
-                       Pi::AbstractMatrix; rank_rtol::Real=1e-8)
+                       Pi::AbstractMatrix;
+                       rank_rtol::Real=_qz_default_rank_rtol(
+                           promote_type(eltype(Qp), eltype(Psi), eltype(Pi))))
     N = size(Qp, 1)
     nunstab = N - nstab
     Q1 = Qp[1:nstab, :]
@@ -123,7 +142,8 @@ function _sims_rank_eu(Qp::AbstractMatrix, nstab::Int, Psi::AbstractMatrix,
     # A zero `nz` means the unstable block carries no shock at all, so there is nothing to
     # offset and existence is automatic (this also covers nunstab == 0, where Q₂Ψ is empty).
     nz = norm(Q2Psi)
-    exist_resid = nz > 0 ? norm(Q2Psi - U2 * (U2' * Q2Psi)) / nz : 0.0
+    exist_resid = nz > 0 ? norm(Q2Psi - U2 * (U2' * Q2Psi)) / nz :
+                           zero(real(float(promote_type(eltype(Qp), eltype(Psi)))))
     exists = exist_resid <= rank_rtol
 
     # --- Uniqueness: is the row span of Q₁Π inside the row span of Q₂Π? ---
@@ -170,7 +190,7 @@ quadratic, since `det(Γ1 − μΓ0) = ±det(f_lead·μ² + f_0·μ + f_1)`.
 """
 function _sims_augmented_system(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
                                 f_lead::AbstractMatrix{T}, f_ε::AbstractMatrix{T};
-                                lead_rtol::Real=1e-10) where {T<:AbstractFloat}
+                                lead_rtol::Real=_qz_default_lead_rtol(T)) where {T<:AbstractFloat}
     n = size(f_0, 1)
     scale = maximum(abs, f_lead; init=zero(T))
     tol = T(lead_rtol) * max(one(T), scale)
@@ -208,7 +228,7 @@ reduction.
 """
 function _static_eliminate_qr(f0::Matrix{T}, f1::Matrix{T},
                               flead::Matrix{T}, fε::Matrix{T};
-                              lead_rtol::Real=1e-10) where {T<:AbstractFloat}
+                              lead_rtol::Real=_qz_default_lead_rtol(T)) where {T<:AbstractFloat}
     n = size(f0, 1)
     n == 0 && return (eliminated=false, S=Int[], D=Int[], F_qr=nothing,
                       Q1_f0D=zeros(T, 0, 0), Q1_f1D=zeros(T, 0, 0),
@@ -217,7 +237,7 @@ function _static_eliminate_qr(f0::Matrix{T}, f1::Matrix{T},
 
     scale_f1 = maximum(abs, f1; init=zero(T))
     scale_fl = maximum(abs, flead; init=zero(T))
-    tol_1 = T(1e-14) * max(one(T), scale_f1)
+    tol_1 = max(T(1e-14), T(10) * eps(T)) * max(one(T), scale_f1)
     tol_l = T(lead_rtol) * max(one(T), scale_fl)
 
     S = Int[]
@@ -244,7 +264,7 @@ function _static_eliminate_qr(f0::Matrix{T}, f1::Matrix{T},
     F_qr = qr(f0[:, S], ColumnNorm())
     r_max = abs(F_qr.R[1, 1])
     r_min = abs(F_qr.R[n_s, n_s])
-    if !(r_max > zero(T) && r_min > T(1e-10) * r_max)
+    if !(r_max > zero(T) && r_min > _qz_default_lead_rtol(T) * r_max)
         # Rank-deficient or ill-conditioned static block — keep full dynamic system.
         return (eliminated=false, S=Int[], D=collect(1:n), F_qr=nothing,
                 Q1_f0D=zeros(T, 0, n), Q1_f1D=zeros(T, 0, n),
@@ -372,7 +392,8 @@ function _extract_solvent_from_real_schur(Fo, f0_d::Matrix{T}, f1_d::Matrix{T},
         dZ = abs.(diag(F_Z.U))
         zmax = maximum(dZ; init=zero(T))
         zmin = minimum(dZ; init=zero(T))
-        if !(zmax > zero(T)) || (zmin <= T(1e-9) * zmax && rank(Z_sub) < n_d)
+        z_rtol = max(T(1e-9), T(100) * eps(T))
+        if !(zmax > zero(T)) || (zmin <= z_rtol * zmax && rank(Z_sub) < n_d)
             return (zeros(T, n_d, n_d), false)
         end
         H = F_T \ Matrix{T}(S_sub)
@@ -396,7 +417,8 @@ function _extract_solvent_from_real_schur(Fo, f0_d::Matrix{T}, f1_d::Matrix{T},
                                       view(Fo_sub.T, 1:n_d, 1:n_d))
         if ok
             res_d = maximum(abs.(fl_d * (G_try * G_try) + f0_d * G_try + f1_d); init=zero(T))
-            if res_d <= T(1e-6) * scale_d
+            res_tol_d = max(T(1e-6), T(10) * default_abstol(T))
+            if res_d <= res_tol_d * scale_d
                 return (G_try, true)
             end
         end
@@ -439,7 +461,8 @@ warning fires exactly once.
 """
 function _sims_existence_uniqueness(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
                                     f_lead::AbstractMatrix{T}, f_ε::AbstractMatrix{T};
-                                    divhat::Real, rank_rtol::Real=1e-8) where {T<:AbstractFloat}
+                                    divhat::Real,
+                                    rank_rtol::Real=_qz_default_rank_rtol(T)) where {T<:AbstractFloat}
     n = size(f_0, 1)
     n == 0 && return (eu=[1, 1], n_loose=0, rank_Q2Pi=0, rank_Q1Pi=0,
                       existence_residual=0.0, full_row_rank=true, nstab=0, n_expect=0)
@@ -484,8 +507,9 @@ diagnostics. `residual = ‖f_lead·G² + f_0·G + f_1‖∞` self-certifies the
 """
 function _solve_qz_quadratic(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
         f_lead::AbstractMatrix{T}, f_ε::AbstractMatrix{T};
-        div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6,
-        rank_rtol::Real=1e-8, sparse::Union{Bool,Symbol}=:auto) where {T<:AbstractFloat}
+        div::Real=_qz_default_div(T), cluster_tol::Real=_qz_default_cluster_tol(T),
+        rank_rtol::Real=_qz_default_rank_rtol(T), sparse::Union{Bool,Symbol}=:auto,
+        warn_cluster::Bool=true) where {T<:AbstractFloat}
     f0 = Matrix{T}(f_0); f1 = Matrix{T}(f_1); flead = Matrix{T}(f_lead); fε = Matrix{T}(f_ε)
     n = size(f0, 1)
     n_ε = size(fε, 2)
@@ -501,7 +525,7 @@ function _solve_qz_quadratic(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
         G_sp, sp_info = _newton_solvent(f0, f1, flead; div=div)
         if G_sp !== nothing
             return _qz_quadratic_finish(f0, f1, flead, fε, G_sp, div, cluster_tol,
-                                        rank_rtol, sp_info)
+                                        rank_rtol, sp_info; warn_cluster=warn_cluster)
         end
         sparse === true && @warn "Sparse Klein did not certify ($(sp_info.reason), relative " *
             "residual $(sp_info.residual)); falling back to the dense QZ core."
@@ -532,7 +556,7 @@ function _solve_qz_quadratic(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
 
         # Purely static model (f_1 == 0, f_lead == 0): direct triangular solve, zero QZ.
         if n_d == 0
-            divhat = _place_divhat(zeros(T, n_s), div, cluster_tol)
+            divhat = _place_divhat(zeros(T, n_s), div, cluster_tol; warn_cluster=warn_cluster)
             n_stable = zero(T) < T(divhat) ? n_s : 0
             eu_count = n_stable == n ? [1, 1] : [0, 0]
             sims = (eu=copy(eu_count), n_loose=0, rank_Q2Pi=0, rank_Q1Pi=0,
@@ -554,7 +578,7 @@ function _solve_qz_quadratic(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
             elim.f0_d, elim.f1_d, elim.fl_d, elim.fε_d)
         F = LinearAlgebra.schur(Matrix{T}(Gamma1_d), Matrix{T}(Gamma0_d))
         mags = abs.(F.values)
-        divhat = _place_divhat(mags, div, cluster_tol)
+        divhat = _place_divhat(mags, div, cluster_tol; warn_cluster=warn_cluster)
 
         stable_red = BitVector(mags .< T(divhat))
         nstab_red = count(stable_red)
@@ -623,8 +647,9 @@ function _solve_qz_quadratic(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
     res = _solve_dense_core(true)
     # Safety net: if static elimination ever degraded accuracy on an edge-case pencil, retry
     # on the unreduced (n + k) real Sims pencil.
+    res_tol = max(T(1e-6), T(10) * default_abstol(T))
     if res.n_stable >= n && res.zy_ok &&
-       (!isfinite(res.residual) || res.residual > T(1e-6) * scale)
+       (!isfinite(res.residual) || res.residual > res_tol * scale)
         res_full = _solve_dense_core(false)
         if isfinite(res_full.residual) && res_full.residual < res.residual
             res = res_full
@@ -650,9 +675,9 @@ and `eu_count` is the Blanchard-Kahn reading of that.
 """
 function _qz_quadratic_finish(f0::Matrix{T}, f1::Matrix{T}, flead::Matrix{T}, fε::Matrix{T},
                               G::Matrix{T}, div::Real, cluster_tol::Real, rank_rtol::Real,
-                              sparse_info) where {T<:AbstractFloat}
+                              sparse_info; warn_cluster::Bool=true) where {T<:AbstractFloat}
     n = size(f0, 1)
-    divhat = _place_divhat(abs.(eigvals(G)), div, cluster_tol)
+    divhat = _place_divhat(abs.(eigvals(G)), div, cluster_tol; warn_cluster=warn_cluster)
     sims = _sims_existence_uniqueness(f0, f1, flead, fε; divhat=divhat, rank_rtol=rank_rtol)
 
     A = f0 + flead * G
@@ -686,7 +711,8 @@ predicate without forming the dynamic solvent `G_d` or shock impact.
     dZ = abs.(diag(F_Z.U))
     zmax = maximum(dZ; init=zero(T))
     zmin = minimum(dZ; init=zero(T))
-    if !(zmax > zero(T)) || (zmin <= T(1e-9) * zmax && rank(Z_sub) < n_d)
+    z_rtol = max(T(1e-9), T(100) * eps(T))
+    if !(zmax > zero(T)) || (zmin <= z_rtol * zmax && rank(Z_sub) < n_d)
         return false
     end
     return true
@@ -703,8 +729,10 @@ quadratic residual evaluation, `eigvals(G1)`, and UC fallback (#1085).
 """
 function _solve_qz_eu_only(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
                            f_lead::AbstractMatrix{T}, f_ε::AbstractMatrix{T};
-                           div::Real=1.0 + 1e-8, cluster_tol::Real=1e-6,
-                           rank_rtol::Real=1e-8) where {T<:AbstractFloat}
+                           div::Real=_qz_default_div(T),
+                           cluster_tol::Real=_qz_default_cluster_tol(T),
+                           rank_rtol::Real=_qz_default_rank_rtol(T),
+                           warn_cluster::Bool=false) where {T<:AbstractFloat}
     f0 = Matrix{T}(f_0); f1 = Matrix{T}(f_1); flead = Matrix{T}(f_lead); fε = Matrix{T}(f_ε)
     n = size(f0, 1)
     n == 0 && return [1, 1]
@@ -714,7 +742,7 @@ function _solve_qz_eu_only(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
     n_d = length(elim.D)
 
     if n_d == 0
-        divhat = _place_divhat(zeros(T, n_s), div, cluster_tol)
+        divhat = _place_divhat(zeros(T, n_s), div, cluster_tol; warn_cluster=warn_cluster)
         n_stable = zero(T) < T(divhat) ? n_s : 0
         return n_stable == n ? [1, 1] : [0, 0]
     end
@@ -723,7 +751,7 @@ function _solve_qz_eu_only(f_0::AbstractMatrix{T}, f_1::AbstractMatrix{T},
         elim.f0_d, elim.f1_d, elim.fl_d, elim.fε_d)
     F = LinearAlgebra.schur(Matrix{T}(Gamma1_d), Matrix{T}(Gamma0_d))
     mags = abs.(F.values)
-    divhat = _place_divhat(mags, div, cluster_tol)
+    divhat = _place_divhat(mags, div, cluster_tol; warn_cluster=warn_cluster)
 
     stable_red = BitVector(mags .< T(divhat))
     nstab_red = count(stable_red)
@@ -757,5 +785,14 @@ Jacobians (`f_0 = Γ0`, `f_1 = -Γ1`, `f_lead` directly from `spec`, `f_ε = -Ψ
 correct companion pencil — mirroring the split already used in `solve(:gensys)`. Use `.G` (not
 `.G1`), `.impact`, `.eu`.
 """
-_gensys_qz(spec, ld) = _solve_qz_quadratic(ld.Gamma0, -ld.Gamma1,
-    _dsge_jacobian(spec, spec.steady_state, :lead), -ld.Psi)
+function _gensys_qz(spec::_CompiledSpec{T}, ld::LinearDSGE{T};
+                    div::Real=_qz_default_div(T),
+                    cluster_tol::Real=_qz_default_cluster_tol(T),
+                    rank_rtol::Real=_qz_default_rank_rtol(T),
+                    warn_cluster::Bool=true) where {T<:AbstractFloat}
+    f_0, f_1, f_ε, _ = _extract_raw_jacobians(ld)
+    f_lead = _dsge_jacobian(spec, spec.steady_state, :lead)
+    return _solve_qz_quadratic(f_0, f_1, f_lead, f_ε;
+                               div=div, cluster_tol=cluster_tol,
+                               rank_rtol=rank_rtol, warn_cluster=warn_cluster)
+end
