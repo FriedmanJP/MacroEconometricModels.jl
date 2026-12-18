@@ -104,23 +104,23 @@ report(ss)</code></pre><pre class="documenter-example-output"><code class="nohig
   asset_mkt   9.22e-09
   r           0.072039
   w           1.176100</code></pre><p>Solve the linear sequence-space general-equilibrium dynamics with <code>SSJ</code> and inspect the formatted impulse response table:</p><pre><code class="language-julia hljs">sol = solve(econ, SSJ(; T_horizon=14, n_reduced=5); ss=ss)
-report(irf(sol, 6))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Impulse Response Functions
+report(irf(sol, 6))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi"> Impulse Response Functions
 
-  Variables      6
-  Shocks         1
-  Horizon        6
-  CI          None
+  Variables              6
+  Shocks                 1
+  Horizon     6 (h = 0..5)
+  CI                  None
 
-             Shock: Z
+                            Shock: Z
 
-          h=1       h=4       h=6
+          h=0       h=1       h=2       h=3       h=4       h=5
 
-  K    0.0356    0.0247    0.0200
-  r    0.0012    0.0005    0.0004
-  w    0.0118    0.0107    0.0087
-  Y    0.0184    0.0167    0.0136
-  A    0.0356    0.0247    0.0200
-  U   -0.0003   -0.0003   -0.0002</code></pre><p>Evaluate a deterministic nonlinear MIT transition path against the exact same custom <code>Economy</code>:</p><pre><code class="language-julia hljs">z_mit = [1.0 + 0.01 * 0.9^(t - 1) for t in 1:8]
+  K    0.0356    0.0304    0.0274    0.0247    0.0222    0.0200
+  r    0.0012    0.0006    0.0006    0.0005    0.0004    0.0004
+  w    0.0118    0.0134    0.0119    0.0107    0.0096    0.0087
+  Y    0.0184    0.0209    0.0186    0.0167    0.0151    0.0136
+  A    0.0356    0.0304    0.0274    0.0247    0.0222    0.0200
+  U   -0.0003   -0.0004   -0.0003   -0.0003   -0.0003   -0.0002</code></pre><p>Evaluate a deterministic nonlinear MIT transition path against the exact same custom <code>Economy</code>:</p><pre><code class="language-julia hljs">z_mit = [1.0 + 0.01 * 0.9^(t - 1) for t in 1:8]
 tr = transition(econ, z_mit; ss=ss, tol=1e-6)
 report(tr)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">     General-Equilibrium Transition Path
 
@@ -159,23 +159,23 @@ att = TwoSpeedAttention(0.75, 0.15, 0.5, :idiosyncratic)
 econ_att = with_information(econ, :search_hh =&gt; att)
 ss_att = steady_state(econ_att; tol=1e-8)
 sol_att = solve(econ_att, SSJ(; T_horizon=14, n_reduced=5); ss=ss_att)
-report(irf(sol_att, 6))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">Impulse Response Functions
+report(irf(sol_att, 6))</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi"> Impulse Response Functions
 
-  Variables      6
-  Shocks         1
-  Horizon        6
-  CI          None
+  Variables              6
+  Shocks                 1
+  Horizon     6 (h = 0..5)
+  CI                  None
 
-             Shock: Z
+                            Shock: Z
 
-          h=1       h=4       h=6
+          h=0       h=1       h=2       h=3       h=4       h=5
 
-  K    0.0337    0.0240    0.0196
-  r    0.0012    0.0005    0.0004
-  w    0.0118    0.0106    0.0086
-  Y    0.0184    0.0166    0.0135
-  A    0.0337    0.0240    0.0196
-  U   -0.0003   -0.0003   -0.0002</code></pre><h3 id="Custom-Information-Costs"><a class="docs-heading-anchor" href="#Custom-Information-Costs">Custom Information Costs</a><a id="Custom-Information-Costs-1"></a><a class="docs-heading-anchor-permalink" href="#Custom-Information-Costs" title="Permalink"></a></h3><p><code>AbstractInformationCost</code> lets extensions parameterize non-Shannon cost functionals passed via <code>Shannon(; capacity=..., cost_fn=MyCost())</code> (default: <code>ShannonEntropy()</code>):</p><pre><code class="language-julia hljs">struct TsallisCost &lt;: AbstractInformationCost
+  K    0.0337    0.0292    0.0265    0.0240    0.0217    0.0196
+  r    0.0012    0.0006    0.0006    0.0005    0.0005    0.0004
+  w    0.0118    0.0132    0.0118    0.0106    0.0096    0.0086
+  Y    0.0184    0.0206    0.0184    0.0166    0.0150    0.0135
+  A    0.0337    0.0292    0.0265    0.0240    0.0217    0.0196
+  U   -0.0003   -0.0004   -0.0003   -0.0003   -0.0003   -0.0002</code></pre><h3 id="Custom-Information-Costs"><a class="docs-heading-anchor" href="#Custom-Information-Costs">Custom Information Costs</a><a id="Custom-Information-Costs-1"></a><a class="docs-heading-anchor-permalink" href="#Custom-Information-Costs" title="Permalink"></a></h3><p><code>AbstractInformationCost</code> lets extensions parameterize non-Shannon cost functionals passed via <code>Shannon(; capacity=..., cost_fn=MyCost())</code> (default: <code>ShannonEntropy()</code>):</p><pre><code class="language-julia hljs">struct TsallisCost &lt;: AbstractInformationCost
     q::Float64
 end
 
@@ -264,7 +264,7 @@ function MacroEconometricModels.build_grid(g::ChebyshevNodeGrid, lb::Real, ub::R
     lo, hi = Float64(lb), Float64(ub)
     mid, half = 0.5 * (lo + hi), 0.5 * (hi - lo)
     return Float64[mid - half * cos(pi * (i - 1) / (g.n - 1)) for i in 1:g.n]
-end</code></pre><h2 id="Custom-Compiler-Passes"><a class="docs-heading-anchor" href="#Custom-Compiler-Passes">Custom Compiler Passes</a><a id="Custom-Compiler-Passes-1"></a><a class="docs-heading-anchor-permalink" href="#Custom-Compiler-Passes" title="Permalink"></a></h2><p><code>compile(econ; passes=...)</code> executes an ordered vector of <code>AbstractIRPass</code> instances over the mutable compiler state (<code>st.parameters</code>, <code>st.variables</code>, <code>st.shocks</code>, <code>st.equations</code>, <code>st.constraints</code>, <code>st.information</code>, <code>st.steady_state_exprs</code>, <code>st.calibrations</code>) before lowering to <code>TapeKernel</code>. External packages can implement static lint checks, domain-specific normalizations, or equation-tagging passes by subtyping <code>AbstractIRPass</code>, defining <code>MacroEconometricModels.run_pass(pass::MyPass, st)</code> returning <code>st</code>, and splicing the pass into <code>default_passes(econ.ir)</code>. If a custom pass vector omits <code>DependencyAndSparsityPass()</code>, <code>compile</code> runs it before bytecode generation so sparsity and parameter partitions remain valid:</p><pre><code class="language-julia hljs">struct EquationLabelAuditPass &lt;: AbstractIRPass
+end</code></pre><h2 id="Custom-Compiler-Passes"><a class="docs-heading-anchor" href="#Custom-Compiler-Passes">Custom Compiler Passes</a><a id="Custom-Compiler-Passes-1"></a><a class="docs-heading-anchor-permalink" href="#Custom-Compiler-Passes" title="Permalink"></a></h2><p><code>compile(econ; passes=...)</code> executes an ordered vector of <code>AbstractIRPass</code> instances over the mutable compiler state (<code>st.parameters</code>, <code>st.variables</code>, <code>st.shocks</code>, <code>st.equations</code>, <code>st.constraints</code>, <code>st.information</code>, <code>st.steady_state_exprs</code>, <code>st.calibrations</code>) before lowering to the internal <code>TapeKernel</code>. External packages can implement static lint checks, domain-specific normalizations, or equation-tagging passes by subtyping <code>AbstractIRPass</code>, defining <code>MacroEconometricModels.run_pass(pass::MyPass, st)</code> returning <code>st</code>, and splicing the pass into <code>MacroEconometricModels.default_passes(econ.ir)</code>. If a custom pass vector omits <code>MacroEconometricModels.DependencyAndSparsityPass()</code>, <code>compile</code> runs it before bytecode generation so sparsity and parameter partitions remain valid:</p><pre><code class="language-julia hljs">struct EquationLabelAuditPass &lt;: AbstractIRPass
     required::Vector{Symbol}
     seen::Vector{Symbol}
 end
@@ -300,7 +300,7 @@ mini_nk = @model MiniNK begin
 end
 
 audit = EquationLabelAuditPass([:is, :pc, :tr], Symbol[])
-base_passes = default_passes(mini_nk.ir)
+base_passes = MacroEconometricModels.default_passes(mini_nk.ir)
 custom_passes = AbstractIRPass[base_passes[1], audit, base_passes[2:end]...]
 ce_custom = compile(mini_nk; passes=custom_passes)
 report(ce_custom)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">                  Compiled Structural Economy
@@ -315,4 +315,4 @@ report(ce_custom)</code></pre><pre class="documenter-example-output"><code class
   Derived parameters                                        0
   Expectation auxiliaries                                   0
   Steady-state SCC blocks                                   2
-  Residual kernel                                  TapeKernel</code></pre><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#achdou_etal2022">Achdou, Yves, Jiequn Han, Jean-Michel Lasry, Pierre-Louis Lions, and Benjamin Moll. 2022.</a> &quot;Income and Wealth Distribution in Macroeconomics: A Continuous-Time Approach.&quot; <a href="https://doi.org/10.1093/restud/rdab002"><em>Review of Economic Studies</em> 89 (1): 45–86</a>.</div></li><li><div><a href="../../bibliography/#auclert_etal2021">Auclert, Adrien, Bence Bardóczy, Matthew Rognlie, and Ludwig Straub. 2021.</a> &quot;Using the Sequence-Space Jacobian to Solve and Estimate Heterogeneous-Agent Models.&quot; <a href="https://doi.org/10.3982/ECTA17434"><em>Econometrica</em> 89 (5): 2375–2408</a>.</div></li><li><div><a href="../../bibliography/#auclert_rognlie_straub2020">Auclert, Adrien, Matthew Rognlie, and Ludwig Straub. 2020.</a> &quot;Micro Jumps, Macro Humps: Monetary Policy and Business Cycles in an Estimated HANK Model.&quot; <a href="https://doi.org/10.3386/w26647"><em>NBER Working Paper 26647</em></a>.</div></li><li><div><a href="../../bibliography/#gabaix2020">Gabaix, Xavier. 2020.</a> &quot;A Behavioral New Keynesian Model.&quot; <a href="https://doi.org/10.1257/aer.20162005"><em>American Economic Review</em> 110 (8): 2271–2327</a>.</div></li><li><div><a href="../../bibliography/#iskhakov_etal2017">Iskhakov, Fedor, Thomas H. Jørgensen, John Rust, and Bertel Schjerning. 2017.</a> &quot;The Endogenous Grid Method for Discrete-Continuous Dynamic Choice Models with (or without) Taste Shocks.&quot; <a href="https://doi.org/10.3982/QE643"><em>Quantitative Economics</em> 8 (2): 317–365</a>.</div></li><li><div><a href="../../bibliography/#mankiw_reis2002">Mankiw, N. Gregory and Ricardo Reis. 2002.</a> &quot;Sticky Information versus Sticky Prices: A Proposal to Replace the New Keynesian Phillips Curve.&quot; <a href="https://doi.org/10.1162/003355302320935034"><em>Quarterly Journal of Economics</em> 117 (4): 1295–1328</a>.</div></li><li><div><a href="../../bibliography/#rouwenhorst1995">Rouwenhorst, K. Geert. 1995.</a> &quot;Asset Pricing Implications of Equilibrium Business Cycle Models.&quot; In <em>Frontiers of Business Cycle Research</em>, 294–330. Princeton University Press.</div></li><li><div><a href="../../bibliography/#sims2003">Sims, Christopher A. 2003.</a> &quot;Implications of Rational Inattention.&quot; <a href="https://doi.org/10.1016/S0304-3932(03)00029-1"><em>Journal of Monetary Economics</em> 50 (3): 665–690</a>.</div></li><li><div><a href="../../bibliography/#tauchen1986">Tauchen, George. 1986.</a> &quot;Finite State Markov-Chain Approximations to Univariate and Vector Autoregressions.&quot; <a href="https://doi.org/10.1016/0165-1765(86)90168-0"><em>Economics Letters</em> 20 (2): 177–181</a>.</div></li></ul></div><p><strong>See also:</strong> <a href="../dsl_overview/#dsl_overview">Macro Modeling Language</a>, <a href="../idiosyncratic_agent_blocks/#idiosyncratic_agent_blocks">Idiosyncratic Agent Problems</a>, <a href="../sequence_space_jacobian/#sequence_space_jacobian">Sequence-Space General Equilibrium</a>, <a href="../search_matching_labor/#search_matching_labor">Labor Search Economies</a>, <a href="../sovereign_default/#sovereign_default">Sovereign Default Pricing</a>, <a href="../continuous_time_ha/#continuous_time_ha">Continuous-Time HJB-KFE Economies</a>, <a href="../lqg_rational_inattention/#lqg_rational_inattention">Linear-Quadratic-Gaussian Attention</a>, <a href="../../api/structural/#api_structural">Structural Macroeconomics API</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../dsl_overview/">« Macro Modeling Language</a><a class="docs-footer-nextpage" href="../first_order_perturbation/">First-Order Linear Perturbation »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 16 December 2026 01:59">Wednesday 16 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+  Residual kernel                                  TapeKernel</code></pre><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#achdou_etal2022">Achdou, Yves, Jiequn Han, Jean-Michel Lasry, Pierre-Louis Lions, and Benjamin Moll. 2022.</a> &quot;Income and Wealth Distribution in Macroeconomics: A Continuous-Time Approach.&quot; <a href="https://doi.org/10.1093/restud/rdab002"><em>Review of Economic Studies</em> 89 (1): 45–86</a>.</div></li><li><div><a href="../../bibliography/#auclert_etal2021">Auclert, Adrien, Bence Bardóczy, Matthew Rognlie, and Ludwig Straub. 2021.</a> &quot;Using the Sequence-Space Jacobian to Solve and Estimate Heterogeneous-Agent Models.&quot; <a href="https://doi.org/10.3982/ECTA17434"><em>Econometrica</em> 89 (5): 2375–2408</a>.</div></li><li><div><a href="../../bibliography/#auclert_rognlie_straub2020">Auclert, Adrien, Matthew Rognlie, and Ludwig Straub. 2020.</a> &quot;Micro Jumps, Macro Humps: Monetary Policy and Business Cycles in an Estimated HANK Model.&quot; <a href="https://doi.org/10.3386/w26647"><em>NBER Working Paper 26647</em></a>.</div></li><li><div><a href="../../bibliography/#gabaix2020">Gabaix, Xavier. 2020.</a> &quot;A Behavioral New Keynesian Model.&quot; <a href="https://doi.org/10.1257/aer.20162005"><em>American Economic Review</em> 110 (8): 2271–2327</a>.</div></li><li><div><a href="../../bibliography/#iskhakov_etal2017">Iskhakov, Fedor, Thomas H. Jørgensen, John Rust, and Bertel Schjerning. 2017.</a> &quot;The Endogenous Grid Method for Discrete-Continuous Dynamic Choice Models with (or without) Taste Shocks.&quot; <a href="https://doi.org/10.3982/QE643"><em>Quantitative Economics</em> 8 (2): 317–365</a>.</div></li><li><div><a href="../../bibliography/#mankiw_reis2002">Mankiw, N. Gregory and Ricardo Reis. 2002.</a> &quot;Sticky Information versus Sticky Prices: A Proposal to Replace the New Keynesian Phillips Curve.&quot; <a href="https://doi.org/10.1162/003355302320935034"><em>Quarterly Journal of Economics</em> 117 (4): 1295–1328</a>.</div></li><li><div><a href="../../bibliography/#rouwenhorst1995">Rouwenhorst, K. Geert. 1995.</a> &quot;Asset Pricing Implications of Equilibrium Business Cycle Models.&quot; In <em>Frontiers of Business Cycle Research</em>, 294–330. Princeton University Press.</div></li><li><div><a href="../../bibliography/#sims2003">Sims, Christopher A. 2003.</a> &quot;Implications of Rational Inattention.&quot; <a href="https://doi.org/10.1016/S0304-3932(03)00029-1"><em>Journal of Monetary Economics</em> 50 (3): 665–690</a>.</div></li><li><div><a href="../../bibliography/#tauchen1986">Tauchen, George. 1986.</a> &quot;Finite State Markov-Chain Approximations to Univariate and Vector Autoregressions.&quot; <a href="https://doi.org/10.1016/0165-1765(86)90168-0"><em>Economics Letters</em> 20 (2): 177–181</a>.</div></li></ul></div><p><strong>See also:</strong> <a href="../dsl_overview/#dsl_overview">Macro Modeling Language</a>, <a href="../idiosyncratic_agent_blocks/#idiosyncratic_agent_blocks">Idiosyncratic Agent Problems</a>, <a href="../sequence_space_jacobian/#sequence_space_jacobian">Sequence-Space General Equilibrium</a>, <a href="../search_matching_labor/#search_matching_labor">Labor Search Economies</a>, <a href="../sovereign_default/#sovereign_default">Sovereign Default Pricing</a>, <a href="../continuous_time_ha/#continuous_time_ha">Continuous-Time HJB-KFE Economies</a>, <a href="../lqg_rational_inattention/#lqg_rational_inattention">Linear-Quadratic-Gaussian Attention</a>, <a href="../../api/structural/#api_structural">Structural Macroeconomics API</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../dsl_overview/">« Macro Modeling Language</a><a class="docs-footer-nextpage" href="../first_order_perturbation/">First-Order Linear Perturbation »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 18 December 2026 02:07">Friday 18 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>

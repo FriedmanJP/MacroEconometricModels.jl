@@ -6,7 +6,8 @@ report(r_joh)</code></pre><pre class="documenter-example-output"><code class="no
   Null hypothesis (H₀)          No cointegration (rank ≤ r)
   Alternative (H₁)                 Cointegration (rank &gt; r)
   Deterministic terms    Constant in cointegrating equation
-  Lags in VECM                                            2
+  VAR lags (levels)                                       2
+  VECM diff lags                                          1
   Observations                                           53
   Number of variables                                     4
 
@@ -14,19 +15,19 @@ report(r_joh)</code></pre><pre class="documenter-example-output"><code class="no
 
   H₀: rank ≤ r   Statistic     1% CV     5% CV    10% CV   P-value   Decision
 
-             0   52.7109 *   60.1600   53.1200   49.6500    0.0647   Reject (10%)
-             1     19.0946   41.0700   34.9100   32.0000    0.7791   Fail to reject
-             2      8.9477   24.6000   19.9600   17.8500    0.7424   Fail to reject
-             3      2.2878   12.9700    9.2400    7.5200    0.7208   Fail to reject
+             0   52.7109 *   60.8065   53.9446   50.5018    0.0647   Reject (10%)
+             1     19.0946   40.7779   35.0704   32.2510    0.7791   Fail to reject
+             2      8.9477   24.6902   20.1637   17.9845    0.7424   Fail to reject
+             3      2.2878   12.5279    9.1424    7.6003    0.7208   Fail to reject
 
                                 Maximum Eigenvalue Test
 
   H₀: rank = r     Statistic     1% CV     5% CV    10% CV   P-value   Decision
 
-             0   33.6162 ***   33.2400   28.1400   25.5600    0.0079   Reject (1%)
-             1       10.1470   26.8100   22.0000   19.7700    0.8181   Fail to reject
-             2        6.6598   20.2000   15.6700   13.7500    0.7131   Fail to reject
-             3        2.2878   12.9700    9.2400    7.5200    0.7197   Fail to reject
+             0   33.6162 ***   33.0040   28.4050   26.1324    0.0079   Reject (1%)
+             1       10.1470   26.4726   22.1737   20.0779    0.8181   Fail to reject
+             2        6.6598   19.6934   15.7896   13.9272    0.7131   Fail to reject
+             3        2.2878   12.5337    9.1425    7.5982    0.7197   Fail to reject
 
               Eigenvalues
 
@@ -43,7 +44,8 @@ report(r_joh_c3)</code></pre><pre class="documenter-example-output"><code class=
   Null hypothesis (H₀)   No cointegration (rank ≤ r)
   Alternative (H₁)          Cointegration (rank &gt; r)
   Deterministic terms          Unrestricted constant
-  Lags in VECM                                     2
+  VAR lags (levels)                                2
+  VECM diff lags                                   1
   Observations                                    53
   Number of variables                              4
 
@@ -51,19 +53,19 @@ report(r_joh_c3)</code></pre><pre class="documenter-example-output"><code class=
 
   H₀: rank ≤ r    Statistic     1% CV     5% CV    10% CV   P-value   Decision
 
-             0   48.8037 **   54.4600   47.2100   43.9500    0.0389   Reject (5%)
-             1      17.2902   35.6500   29.6800   26.7900    0.6274   Fail to reject
-             2       7.1449   20.0400   15.4100   13.3300    0.5673   Fail to reject
-             3       0.5560    6.5100    3.8400    2.6900    0.4559   Fail to reject
+             0   48.8037 **   54.2329   47.7073   44.4471    0.0389   Reject (5%)
+             1      17.2902   35.2072   29.8044   27.1565    0.6274   Fail to reject
+             2       7.1449   19.6197   15.4082   13.4195    0.5673   Fail to reject
+             3       0.5560    6.6349    3.8415    2.7055    0.4559   Fail to reject
 
                                Maximum Eigenvalue Test
 
   H₀: rank = r    Statistic     1% CV     5% CV    10% CV   P-value   Decision
 
-             0   31.5136 **   32.2400   27.0700   24.7300    0.0120   Reject (5%)
-             1      10.1453   25.5200   20.9700   18.6000    0.7345   Fail to reject
-             2       6.5889   18.6300   14.0700   12.0700    0.5467   Fail to reject
-             3       0.5560    6.5100    3.8400    2.6900    0.4559   Fail to reject
+             0   31.5136 **   31.9938   27.3821   25.1095    0.0120   Reject (5%)
+             1      10.1453   25.3572   21.0349   18.9379    0.7345   Fail to reject
+             2       6.5889   18.1359   14.1607   12.2889    0.5467   Fail to reject
+             3       0.5560    6.6347    3.8414    2.7055    0.4559   Fail to reject
 
               Eigenvalues
 
@@ -80,7 +82,8 @@ report(r_joh_c4)</code></pre><pre class="documenter-example-output"><code class=
   Null hypothesis (H₀)              No cointegration (rank ≤ r)
   Alternative (H₁)                     Cointegration (rank &gt; r)
   Deterministic terms    Linear trend in cointegrating equation
-  Lags in VECM                                                2
+  VAR lags (levels)                                           2
+  VECM diff lags                                              1
   Observations                                               53
   Number of variables                                         4
 
@@ -88,19 +91,19 @@ report(r_joh_c4)</code></pre><pre class="documenter-example-output"><code class=
 
   H₀: rank ≤ r   Statistic     1% CV     5% CV    10% CV   P-value   Decision
 
-             0   59.5116 *   70.0500   62.9900   59.1400    0.1089   Reject (10%)
-             1     26.6358   48.4500   42.4400   39.0600    0.7039   Fail to reject
-             2     10.7534   30.4500   25.3200   22.7600    0.8833   Fail to reject
-             3      2.1302   16.3100   12.5300   10.4900    0.9457   Fail to reject
+             0     59.5116   70.9132   63.6594   59.9983    0.1089   Fail to reject
+             1     26.6358   48.8740   42.7697   39.7279    0.7039   Fail to reject
+             2     10.7534   30.6693   25.7310   23.3216    0.8833   Fail to reject
+             3      2.1302   16.2243   12.4478   10.6849    0.9457   Fail to reject
 
                                Maximum Eigenvalue Test
 
   H₀: rank = r    Statistic     1% CV     5% CV    10% CV   P-value   Decision
 
-             0   32.8758 **   36.6500   31.4600   29.1200    0.0366   Reject (5%)
-             1      15.8824   30.3400   25.5400   23.1100    0.5684   Fail to reject
-             2       8.6231   23.6500   18.9600   16.8500    0.7617   Fail to reject
-             3       2.1302   16.3100   12.5300   10.4900    0.9467   Fail to reject
+             0   32.8758 **   36.6473   31.8853   29.5193    0.0366   Reject (5%)
+             1      15.8824   30.0960   25.6293   23.4337    0.5684   Fail to reject
+             2       8.6231   23.3921   19.2385   17.2318    0.7617   Fail to reject
+             3       2.1302   16.1918   12.4327   10.6773    0.9467   Fail to reject
 
               Eigenvalues
 
@@ -109,15 +112,15 @@ report(r_joh_c4)</code></pre><pre class="documenter-example-output"><code class=
      0.4622   0.2589   0.1502   0.0394
 
 
-  Conclusion   Reject H₀ at 10% significance level (rank = 0; no cointegrating relationships)
+  Conclusion   Fail to reject H₀ at 10% significance level (rank = 0; no cointegrating relationships)
 
 *** p&lt;0.01, ** p&lt;0.05, * p&lt;0.10</code></pre><p>Across Cases 2, 3, and 4 on the Danish money-demand dataset (<a href="../../bibliography/#johansen_juselius1990" id="johansen_juselius1990-cite-9">Johansen and Juselius 1990</a>), the trace test rejects <span>$r = 0$</span> cleanly at the 5% level and identifies a stable long-run money-demand equilibrium.</p><h3 id="Cointegrating-Vector-Normalization"><a class="docs-heading-anchor" href="#Cointegrating-Vector-Normalization">Cointegrating Vector Normalization</a><a id="Cointegrating-Vector-Normalization-1"></a><a class="docs-heading-anchor-permalink" href="#Cointegrating-Vector-Normalization" title="Permalink"></a></h3><p>The <code>eigenvectors</code> matrix stores the maximum-likelihood cointegrating vectors column by column, ordered by descending eigenvalue, and <code>adjustment</code> stores the corresponding error-correction loadings <span>$\hat{\alpha}$</span>. Passing the estimated rank directly to <code>estimate_vecm</code> fits the full Vector Error Correction Model with standard errors and likelihood-ratio restriction tests (<a href="../../multivariate/vecm/#vecm">Vector Error Correction Models</a>):</p><pre><code class="language-julia hljs">vecm_den = estimate_vecm(Y_den, 2; rank=r_joh.rank, deterministic=:constant)
 report(vecm_den)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">            Vector Error Correction Model — VECM(1), Rank 0
 
-  Endogenous variables     y1, y2, y3, y4   Log-likelihood    628.9974
-  VAR order (p)                         2   AIC (per obs.)    -34.3325
-  Lagged differences                    1   BIC (per obs.)    -33.5890
-  Cointegrating rank (r)                0   HQIC (per obs.)   -34.0466
+  Endogenous variables     y1, y2, y3, y4   Log-likelihood    627.0439
+  VAR order (p)                         2   AIC (per obs.)    -34.4098
+  Lagged differences                    1   BIC (per obs.)    -33.8150
+  Cointegrating rank (r)                0   HQIC (per obs.)   -34.1810
   Sample (adjusted)                3 – 55
   Included observations                53
   Deterministic                  constant
@@ -127,36 +130,36 @@ report(vecm_den)</code></pre><pre class="documenter-example-output"><code class=
 
        L1.D.y1   L1.D.y2   L1.D.y3   L1.D.y4
 
-  y1   -0.1824    0.1481   -0.9075   -1.2665
-  y2    0.2508   -0.0282   -0.0315   -0.8058
-  y3    0.0110    0.1496    0.3715    0.0464
-  y4    0.0202    0.0286    0.3664    0.1269
+  y1   -0.1297    0.1504   -0.9028   -1.2431
+  y2    0.2591   -0.0278   -0.0307   -0.8021
+  y3    0.0015    0.1491    0.3706    0.0422
+  y4    0.0179    0.0285    0.3662    0.1259
 
     Intercept (μ)
 
-  Variable     Value
+  Variable    Value
 
-  y1          0.0076
-  y2          0.0012
-  y3         -0.0014
-  y4         -0.0003
+  y1         0.0000
+  y2         0.0000
+  y3         0.0000
+  y4         0.0000
 
                Residual Covariance (Σ)
 
               y1          y2          y3          y4
 
-  y1      0.0009      0.0003     -0.0001   -1.85e-05
-  y2      0.0003      0.0005   -1.33e-06   -1.44e-05
-  y3     -0.0001   -1.33e-06      0.0001    9.92e-06
-  y4   -1.85e-05   -1.44e-05    9.92e-06    3.05e-05
+  y1      0.0009      0.0003     -0.0001   -2.09e-05
+  y2      0.0003      0.0005   -2.89e-06   -1.48e-05
+  y3     -0.0001   -2.89e-06      0.0001    1.03e-05
+  y4   -2.09e-05   -1.48e-05    1.03e-05    3.06e-05
 
              Residual Correlation
 
             y1        y2        y3        y4
 
-  y1    1.0000    0.4724   -0.2923   -0.1137
-  y2    0.4724    1.0000   -0.0073   -0.1163
-  y3   -0.2923   -0.0073    1.0000    0.2205
-  y4   -0.1137   -0.1163    0.2205    1.0000
+  y1    1.0000    0.4702   -0.3192   -0.1240
+  y2    0.4702    1.0000   -0.0156   -0.1189
+  y3   -0.3192   -0.0156    1.0000    0.2265
+  y4   -0.1240   -0.1189    0.2265    1.0000
 
-Standard errors for α/β not available (asymptotic SEs: future release)</code></pre><p>The normalized first cointegrating relation matches the classic empirical money-demand elasticity in (<a href="../../bibliography/#johansen_juselius1990" id="johansen_juselius1990-cite-10">Johansen and Juselius 1990</a>): real money demand rises roughly one-for-one with real income and falls with the spread between bond and deposit yields.</p><h2 id="Options"><a class="docs-heading-anchor" href="#Options">Options</a><a id="Options-1"></a><a class="docs-heading-anchor-permalink" href="#Options" title="Permalink"></a></h2><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>trend</code></td><td style="text-align: right"><code>Union{Symbol,Int}</code></td><td style="text-align: right"><code>:constant</code></td><td style="text-align: right">Deterministic specification: <code>:none</code> (<code>1</code>), <code>:constant</code> (<code>2</code>), <code>:unrestricted_constant</code> (<code>3</code>), <code>:trend</code> (<code>4</code>), or <code>:unrestricted_trend</code> (<code>5</code>).</td></tr><tr><td style="text-align: right"><code>alpha</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>0.05</code></td><td style="text-align: right">Significance level (<code>0.01</code>, <code>0.05</code>, or <code>0.10</code>) applied sequentially to select <code>JohansenResult.rank</code>.</td></tr></table><h2 id="Stored-Results"><a class="docs-heading-anchor" href="#Stored-Results">Stored Results</a><a id="Stored-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Stored-Results" title="Permalink"></a></h2><table><tr><th style="text-align: right">Result Type</th><th style="text-align: right">Key Fields</th><th style="text-align: right">Accessors</th></tr><tr><td style="text-align: right"><code>JohansenResult{T}</code></td><td style="text-align: right"><code>trace_stats::Vector{T}</code>, <code>trace_pvalues::Vector{T}</code>, <code>max_eigen_stats::Vector{T}</code>, <code>max_eigen_pvalues::Vector{T}</code>, <code>rank::Int</code>, <code>eigenvectors::Matrix{T}</code>, <code>adjustment::Matrix{T}</code>, <code>eigenvalues::Vector{T}</code>, <code>critical_values_trace::Matrix{T}</code>, <code>critical_values_max::Matrix{T}</code>, <code>deterministic::Symbol</code>, <code>lags::Int</code>, <code>nobs::Int</code></td><td style="text-align: right"><code>report</code>, <code>pvalue</code> (minimum trace p-value), <code>nobs</code>, <code>dof</code>, <code>Tables.columntable</code></td></tr></table><h2 id="Methodology"><a class="docs-heading-anchor" href="#Methodology">Methodology</a><a id="Methodology-1"></a><a class="docs-heading-anchor-permalink" href="#Methodology" title="Permalink"></a></h2><h3 id="Reduced-Rank-Eigenvalue-Computation"><a class="docs-heading-anchor" href="#Reduced-Rank-Eigenvalue-Computation">Reduced-Rank Eigenvalue Computation</a><a id="Reduced-Rank-Eigenvalue-Computation-1"></a><a class="docs-heading-anchor-permalink" href="#Reduced-Rank-Eigenvalue-Computation" title="Permalink"></a></h3><p><code>test_johansen</code> solves the auxiliary regressions via QR decomposition, forms the symmetric canonical matrix <span>$S_{11}^{-1/2} S_{10} S_{00}^{-1} S_{01} S_{11}^{-1/2}$</span> via symmetric eigendecomposition of <span>$S_{11}$</span>, and recovers <span>$\hat{\beta}$</span> normalized to <span>$\hat{\beta}&#39; S_{11} \hat{\beta} = I$</span> together with <span>$\hat{\alpha} = S_{01}\hat{\beta}$</span>. Asymptotic critical values follow Osterwald-Lenum tables across Cases 1–5, and approximate p-values use the Gamma-distribution moment match to the trace and maximum-eigenvalue functional limits (<a href="../../bibliography/#johansen1995" id="johansen1995-cite-6">Johansen 1995</a>), (<a href="../../bibliography/#lutkepohl2005" id="lutkepohl2005-cite-16">Lütkepohl 2005</a>).</p><h3 id="Trace-Versus-Maximum-Eigenvalue-Inference"><a class="docs-heading-anchor" href="#Trace-Versus-Maximum-Eigenvalue-Inference">Trace Versus Maximum Eigenvalue Inference</a><a id="Trace-Versus-Maximum-Eigenvalue-Inference-1"></a><a class="docs-heading-anchor-permalink" href="#Trace-Versus-Maximum-Eigenvalue-Inference" title="Permalink"></a></h3><p>When trace and maximum-eigenvalue tests disagree in finite samples, (<a href="../../bibliography/#lutkepohl2005" id="lutkepohl2005-cite-17">Lütkepohl 2005</a>) recommends the sequential trace test for rank determination because it exhibits superior robustness to non-normal skewness and excess kurtosis while jointly testing all remaining <span>$n - r$</span> unit roots (<a href="../../bibliography/#hamilton1994" id="hamilton1994-cite-18">Hamilton 1994</a>).</p><h3 id="Error-Diagnostics"><a class="docs-heading-anchor" href="#Error-Diagnostics">Error Diagnostics</a><a id="Error-Diagnostics-1"></a><a class="docs-heading-anchor-permalink" href="#Error-Diagnostics" title="Permalink"></a></h3><ul><li><code>ArgumentError</code>: raised when <code>p &lt; 1</code>, <code>size(Y, 2) &lt; 2</code>, <code>trend</code> is not a valid Case 1–5 symbol or integer, <code>alpha</code> is outside <code>(0, 1)</code>, non-finite values appear in <code>Y</code>, or the effective sample <code>T - p</code> is too small for the number of estimated parameters.</li><li><code>SingularSystemError &lt;: MacroModelError</code>: raised when singular-value checks on <span>$R_0$</span> or <span>$R_1$</span> detect exact column collinearity or constant series, preventing spurious unit eigenvalues.</li></ul><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#hamilton1994">Hamilton, James D. 1994.</a> <em>Time Series Analysis</em>. Princeton University Press.</div></li><li><div><a href="../../bibliography/#johansen1991">Johansen, Søren. 1991.</a> &quot;Estimation and Hypothesis Testing of Cointegration Vectors in Gaussian Vector Autoregressive Models.&quot; <a href="https://doi.org/10.2307/2938278"><em>Econometrica</em> 59 (6): 1551–1580</a>.</div></li><li><div><a href="../../bibliography/#johansen1995">Johansen, Søren. 1995.</a> <a href="https://doi.org/10.1093/0198774508.001.0001"><em>Likelihood-Based Inference in Cointegrated Vector Autoregressive Models</em></a>. Oxford University Press.</div></li><li><div><a href="../../bibliography/#johansen_juselius1990">Johansen, Søren and Katarina Juselius. 1990.</a> &quot;Maximum Likelihood Estimation and Inference on Cointegration — with Applications to the Demand for Money.&quot; <a href="https://doi.org/10.1111/j.1468-0084.1990.mp52002003.x"><em>Oxford Bulletin of Economics and Statistics</em> 52 (2): 169–210</a>.</div></li><li><div><a href="../../bibliography/#lutkepohl2005">Lütkepohl, Helmut. 2005.</a> <em>New Introduction to Multiple Time Series Analysis</em>. Springer.</div></li></ul></div><p><strong>See also:</strong> <a href="../residual_cointegration/#residual_cointegration">Single-Equation Cointegration Tests</a>, <a href="../regime_shift_cointegration/#regime_shift_cointegration">Regime-Shift Cointegration Tests</a>, <a href="../panel_cointegration/#panel_cointegration">Panel Cointegration Tests</a>, <a href="../../multivariate/vecm/#vecm">Vector Error Correction Models</a>, <a href="../../api/teststat/#api_teststat">Hypothesis Testing API</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../explosive_bubbles/">« Explosive Bubble Detection</a><a class="docs-footer-nextpage" href="../residual_cointegration/">Single-Equation Cointegration Tests »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 16 December 2026 01:59">Wednesday 16 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+Standard errors for α/β not available (asymptotic SEs: future release)</code></pre><p>The normalized first cointegrating relation matches the classic empirical money-demand elasticity in (<a href="../../bibliography/#johansen_juselius1990" id="johansen_juselius1990-cite-10">Johansen and Juselius 1990</a>): real money demand rises roughly one-for-one with real income and falls with the spread between bond and deposit yields.</p><h2 id="Options"><a class="docs-heading-anchor" href="#Options">Options</a><a id="Options-1"></a><a class="docs-heading-anchor-permalink" href="#Options" title="Permalink"></a></h2><table><tr><th style="text-align: right">Keyword</th><th style="text-align: right">Type</th><th style="text-align: right">Default</th><th style="text-align: right">Description</th></tr><tr><td style="text-align: right"><code>trend</code></td><td style="text-align: right"><code>Union{Symbol,Int}</code></td><td style="text-align: right"><code>:constant</code></td><td style="text-align: right">Deterministic specification: <code>:none</code> (<code>1</code>), <code>:constant</code> (<code>2</code>), <code>:unrestricted_constant</code> (<code>3</code>), <code>:trend</code> (<code>4</code>), or <code>:unrestricted_trend</code> (<code>5</code>).</td></tr><tr><td style="text-align: right"><code>alpha</code></td><td style="text-align: right"><code>Real</code></td><td style="text-align: right"><code>0.05</code></td><td style="text-align: right">Significance level (<code>0.01</code>, <code>0.05</code>, or <code>0.10</code>) applied sequentially to select <code>JohansenResult.rank</code>.</td></tr></table><h2 id="Stored-Results"><a class="docs-heading-anchor" href="#Stored-Results">Stored Results</a><a id="Stored-Results-1"></a><a class="docs-heading-anchor-permalink" href="#Stored-Results" title="Permalink"></a></h2><table><tr><th style="text-align: right">Result Type</th><th style="text-align: right">Key Fields</th><th style="text-align: right">Accessors</th></tr><tr><td style="text-align: right"><code>JohansenResult{T}</code></td><td style="text-align: right"><code>trace_stats::Vector{T}</code>, <code>trace_pvalues::Vector{T}</code>, <code>max_eigen_stats::Vector{T}</code>, <code>max_eigen_pvalues::Vector{T}</code>, <code>rank::Int</code>, <code>eigenvectors::Matrix{T}</code>, <code>adjustment::Matrix{T}</code>, <code>eigenvalues::Vector{T}</code>, <code>critical_values_trace::Matrix{T}</code>, <code>critical_values_max::Matrix{T}</code>, <code>deterministic::Symbol</code>, <code>lags::Int</code>, <code>nobs::Int</code></td><td style="text-align: right"><code>report</code>, <code>pvalue</code> (minimum trace p-value), <code>nobs</code>, <code>dof</code>, <code>Tables.columntable</code></td></tr></table><h2 id="Methodology"><a class="docs-heading-anchor" href="#Methodology">Methodology</a><a id="Methodology-1"></a><a class="docs-heading-anchor-permalink" href="#Methodology" title="Permalink"></a></h2><h3 id="Reduced-Rank-Eigenvalue-Computation"><a class="docs-heading-anchor" href="#Reduced-Rank-Eigenvalue-Computation">Reduced-Rank Eigenvalue Computation</a><a id="Reduced-Rank-Eigenvalue-Computation-1"></a><a class="docs-heading-anchor-permalink" href="#Reduced-Rank-Eigenvalue-Computation" title="Permalink"></a></h3><p><code>test_johansen</code> solves the auxiliary regressions via QR decomposition, forms the symmetric canonical matrix <span>$S_{11}^{-1/2} S_{10} S_{00}^{-1} S_{01} S_{11}^{-1/2}$</span> via symmetric eigendecomposition of <span>$S_{11}$</span>, and recovers <span>$\hat{\beta}$</span> normalized to <span>$\hat{\beta}&#39; S_{11} \hat{\beta} = I$</span> together with <span>$\hat{\alpha} = S_{01}\hat{\beta}$</span>. Asymptotic critical values follow Osterwald-Lenum tables across Cases 1–5, and approximate p-values use the Gamma-distribution moment match to the trace and maximum-eigenvalue functional limits (<a href="../../bibliography/#johansen1995" id="johansen1995-cite-6">Johansen 1995</a>), (<a href="../../bibliography/#lutkepohl2005" id="lutkepohl2005-cite-16">Lütkepohl 2005</a>).</p><h3 id="Trace-Versus-Maximum-Eigenvalue-Inference"><a class="docs-heading-anchor" href="#Trace-Versus-Maximum-Eigenvalue-Inference">Trace Versus Maximum Eigenvalue Inference</a><a id="Trace-Versus-Maximum-Eigenvalue-Inference-1"></a><a class="docs-heading-anchor-permalink" href="#Trace-Versus-Maximum-Eigenvalue-Inference" title="Permalink"></a></h3><p>When trace and maximum-eigenvalue tests disagree in finite samples, (<a href="../../bibliography/#lutkepohl2005" id="lutkepohl2005-cite-17">Lütkepohl 2005</a>) recommends the sequential trace test for rank determination because it exhibits superior robustness to non-normal skewness and excess kurtosis while jointly testing all remaining <span>$n - r$</span> unit roots (<a href="../../bibliography/#hamilton1994" id="hamilton1994-cite-18">Hamilton 1994</a>).</p><h3 id="Error-Diagnostics"><a class="docs-heading-anchor" href="#Error-Diagnostics">Error Diagnostics</a><a id="Error-Diagnostics-1"></a><a class="docs-heading-anchor-permalink" href="#Error-Diagnostics" title="Permalink"></a></h3><ul><li><code>ArgumentError</code>: raised when <code>p &lt; 1</code>, <code>size(Y, 2) &lt; 2</code>, <code>trend</code> is not a valid Case 1–5 symbol or integer, <code>alpha</code> is outside <code>(0, 1)</code>, non-finite values appear in <code>Y</code>, or the effective sample <code>T - p</code> is too small for the number of estimated parameters.</li><li><code>SingularSystemError &lt;: MacroModelError</code>: raised when singular-value checks on <span>$R_0$</span> or <span>$R_1$</span> detect exact column collinearity or constant series, preventing spurious unit eigenvalues.</li></ul><h2 id="References"><a class="docs-heading-anchor" href="#References">References</a><a id="References-1"></a><a class="docs-heading-anchor-permalink" href="#References" title="Permalink"></a></h2><div class="citation noncanonical"><ul><li><div><a href="../../bibliography/#hamilton1994">Hamilton, James D. 1994.</a> <em>Time Series Analysis</em>. Princeton University Press.</div></li><li><div><a href="../../bibliography/#johansen1991">Johansen, Søren. 1991.</a> &quot;Estimation and Hypothesis Testing of Cointegration Vectors in Gaussian Vector Autoregressive Models.&quot; <a href="https://doi.org/10.2307/2938278"><em>Econometrica</em> 59 (6): 1551–1580</a>.</div></li><li><div><a href="../../bibliography/#johansen1995">Johansen, Søren. 1995.</a> <a href="https://doi.org/10.1093/0198774508.001.0001"><em>Likelihood-Based Inference in Cointegrated Vector Autoregressive Models</em></a>. Oxford University Press.</div></li><li><div><a href="../../bibliography/#johansen_juselius1990">Johansen, Søren and Katarina Juselius. 1990.</a> &quot;Maximum Likelihood Estimation and Inference on Cointegration — with Applications to the Demand for Money.&quot; <a href="https://doi.org/10.1111/j.1468-0084.1990.mp52002003.x"><em>Oxford Bulletin of Economics and Statistics</em> 52 (2): 169–210</a>.</div></li><li><div><a href="../../bibliography/#lutkepohl2005">Lütkepohl, Helmut. 2005.</a> <em>New Introduction to Multiple Time Series Analysis</em>. Springer.</div></li></ul></div><p><strong>See also:</strong> <a href="../residual_cointegration/#residual_cointegration">Single-Equation Cointegration Tests</a>, <a href="../regime_shift_cointegration/#regime_shift_cointegration">Regime-Shift Cointegration Tests</a>, <a href="../panel_cointegration/#panel_cointegration">Panel Cointegration Tests</a>, <a href="../../multivariate/vecm/#vecm">Vector Error Correction Models</a>, <a href="../../api/teststat/#api_teststat">Hypothesis Testing API</a>.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../explosive_bubbles/">« Explosive Bubble Detection</a><a class="docs-footer-nextpage" href="../residual_cointegration/">Single-Equation Cointegration Tests »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Friday 18 December 2026 02:07">Friday 18 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
