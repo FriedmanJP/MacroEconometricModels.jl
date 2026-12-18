@@ -1361,9 +1361,9 @@ function Base.show(io::IO, hd::HistoricalDecomposition{T}) where {T}
     for i in 1:n_vars
         summary_data[i, 1] = hd.variables[i]
         for j in 1:n_shocks
-            summary_data[i, j + 1] = round(mean(abs.(hd.contributions[:, i, j])), digits=4)
+            summary_data[i, j + 1] = _fmt(mean(abs.(hd.contributions[:, i, j])); digits=4)
         end
-        summary_data[i, end] = round(mean(abs.(hd.initial_conditions[:, i])), digits=4)
+        summary_data[i, end] = _fmt(mean(abs.(hd.initial_conditions[:, i])); digits=4)
     end
 
     col_labels = vcat(["Variable"], ["shock: " * s for s in hd.shock_names], ["Initial"])
@@ -1392,7 +1392,7 @@ function Base.show(io::IO, hd::BayesianHistoricalDecomposition{T}) where {T}
     nq = length(hd.quantile_levels)
 
     # Specification table
-    q_str = join([string(round(q * 100, digits=0), "%") for q in hd.quantile_levels], ", ")
+    q_str = join([_quantile_pct_label(q) for q in hd.quantile_levels], ", ")
     sample_span = (hd.dates !== nothing && length(hd.dates) >= hd.T_eff && hd.T_eff > 0) ?
         "$(hd.dates[1]) – $(hd.dates[hd.T_eff])" : "1 – $(hd.T_eff)"
     spec_data = Any[
@@ -1418,9 +1418,9 @@ function Base.show(io::IO, hd::BayesianHistoricalDecomposition{T}) where {T}
     for i in 1:n_vars
         summary_data[i, 1] = hd.variables[i]
         for j in 1:n_shocks
-            summary_data[i, j + 1] = round(mean(abs.(hd.point_estimate[:, i, j])), digits=4)
+            summary_data[i, j + 1] = _fmt(mean(abs.(hd.point_estimate[:, i, j])); digits=4)
         end
-        summary_data[i, end] = round(mean(abs.(hd.initial_point_estimate[:, i])), digits=4)
+        summary_data[i, end] = _fmt(mean(abs.(hd.initial_point_estimate[:, i])); digits=4)
     end
 
     col_labels = vcat(["Variable"], ["shock: " * s for s in hd.shock_names], ["Initial"])

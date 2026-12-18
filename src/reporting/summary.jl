@@ -711,7 +711,7 @@ function report(io::IO, res::VECMRestrictionTest{T}) where {T}
            "Degrees of freedom" res.df;
            "P-value" _format_pvalue(res.pvalue);
            "Cointegrating rank" res.rank;
-           "Converged" string(res.converged)]
+           "Converged" _yesno(res.converged)]
     _pretty_table(io, hdr;
         title = "VECM Restriction Test — $(res.description)",
         column_labels = ["", ""],
@@ -1712,7 +1712,7 @@ function report(io::IO, ss::EconomySteadyState{T}) where {T}
         "Economy"           => string(ss.economy.name),
         "Variables"         => n_orig,
         "Converged"         => _yesno(ss.converged),
-        "Residual sup-norm" => _fmt(ss.residual_norm; digits=6),
+        "Residual sup-norm" => _fmt_diag(ss.residual_norm),
     ]
     _show_spec_table(io, "Economy Deterministic Steady State", spec)
     if n_orig > 0
@@ -1736,7 +1736,7 @@ function report(io::IO, ss::MultiBlockSteadyState{T}) where {T}
         "Economy"       => string(ss.economy.name),
         "Blocks"        => length(ss.economy.blocks),
         "Converged"     => _yesno(ss.converged),
-        "Residual norm" => _fmt(ss.residual_norm; digits=6),
+        "Residual norm" => _fmt_diag(ss.residual_norm),
     ]
     _show_spec_table(io, "Multi-Block Stationary General Equilibrium", spec)
     pkeys = sort(collect(keys(ss.prices)); by=string)
@@ -1790,7 +1790,7 @@ function report(io::IO, tr::EconomyTransition{T}) where {T}
         "Economy"               => string(tr.economy.name),
         "Transition horizon"    => tr.T_periods,
         "Converged"             => _yesno(tr.converged),
-        "Max clearing residual" => _fmt(tr.max_residual; digits=6),
+        "Max clearing residual" => _fmt_diag(tr.max_residual),
     ]
     _show_spec_table(io, "General-Equilibrium Transition Path", spec)
     pkeys = sort(collect(keys(tr.paths)); by=string)
@@ -1811,8 +1811,8 @@ function report(io::IO, d::HAGridDiagnostics{T}) where {T}
         "Max policy a'"         => _fmt(d.max_savings; digits=4),
         "Holdings ∫a dμ"        => _fmt(d.assets_held; digits=6),
         "Policy ∫a' dμ"         => _fmt(d.assets_desired; digits=6),
-        "Clearing residual"     => _fmt(d.clearing_residual; digits=6),
-        "Relative residual"     => _fmt(d.relative_residual; digits=6),
+        "Clearing residual"     => _fmt_diag(d.clearing_residual),
+        "Relative residual"     => _fmt_diag(d.relative_residual),
         "Verdict"               => (d.adequate ? "Adequate" : "TRUNCATED"),
     ]
     _show_spec_table(io, "Heterogeneous-Agent Asset Grid Diagnostics", spec)
@@ -1828,7 +1828,7 @@ function report(io::IO, pd::ParametricDensity{T}) where {T}
         "Std. dev."       => _fmt(pd.scale; digits=6),
         "Log normalizer"  => _fmt(pd.log_norm; digits=6),
         "Iterations"      => pd.iterations,
-        "Moment residual" => _fmt(pd.residual; digits=6),
+        "Moment residual" => _fmt_diag(pd.residual),
         "Converged"       => _yesno(pd.converged),
     ]
     _show_spec_table(io, "Exponential-Family Parametric Density", spec)
@@ -1867,7 +1867,7 @@ function report(io::IO, fam::WinberryFamily{T}) where {T}
             rows[j, 2] = _fmt(fam.mass[j]; digits=4)
             rows[j, 3] = _fmt(pd.center; digits=4)
             rows[j, 4] = _fmt(pd.scale; digits=4)
-            rows[j, 5] = _fmt(pd.residual; digits=6)
+            rows[j, 5] = _fmt_diag(pd.residual)
         end
         _pretty_table(io, rows;
             title="Conditional Densities",

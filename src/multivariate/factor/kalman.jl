@@ -57,7 +57,7 @@ function Base.show(io::IO, fc::FactorForecast{T}) where {T}
     h, r = size(fc.factors)
     N = size(fc.observables, 2)
     has_ci = fc.ci_method != :none
-    ci_str = !has_ci ? "none" : "$(fc.ci_method) ($(round(100*fc.conf_level, digits=1))%)"
+    ci_str = !has_ci ? "none" : "$(fc.ci_method) ($(_ci_pct(fc.conf_level))%)"
     left_spec = Pair[
         "Horizon"     => h,
         "Factors"     => r,

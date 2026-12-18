@@ -222,6 +222,61 @@ const _TRADEMARK_PATTERN = Regex("\\b(?:" * join([
     "RA" * "TS",
 ], "|") * ")\\b")
 
+const _SCI_CELL_RE = r"\d(?:\.\d+)?[eE][-+]?\d+"
+const _NEG_ZERO_RE = r"-0\.0+(?![0-9])"
+const _FMT_DIAG_RE = r"-?\d\.\d{2}e[-+]\d{2,3}"
+const _SOLVER_DIAG_ROW_RE = Regex(
+    "(?:" * join([
+        "Residual (?:norm|sup-norm)",
+        "Fixed-Point Residual",
+        "Final Residual",
+        "DARE residual",
+        "(?:Max )?[Cc]learing residual",
+        "Relative residual",
+        "Moment residual",
+        "Max \\|(?:row|col) residual\\|",
+        "(?:rel\\.|rel_)\\s*residual",
+        "Excess (?:demand|capital supply)",
+        "Max Euler error",
+        "(?:Rank )?[Tt]olerance",
+        "Smallest sing\\. value",
+        "‖FOC‖",
+        "‖gradient‖",
+        "\\|\\|r\\|\\|=",
+        "(?:^|[│|>\\s&])Residual(?:\\s*(?:\$|[│|<&]|\\\\\\\\))",
+    ], "|") * ")"
+)
+
+function _logical_rows(s::AbstractString, backend::Symbol)
+    if backend === :html
+        trs = [m.match for m in eachmatch(r"<tr\b[^>]*>.*?</tr>"s, s)]
+        notes = [m.match for m in eachmatch(r"<(?:p|h[1-6])\b[^>]*>.*?</(?:p|h[1-6])>"s, s)]
+        return vcat(trs, notes)
+    end
+    return String.(split(s, '\n'))
+end
+
+function _assert_tier1_no_sci_or_ragged(s::AbstractString, backend::Symbol;
+                                        allow_diag_rows::Bool=false)
+    @test !occursin(_NEG_ZERO_RE, s)
+    if backend === :text
+        @test !occursin(" 0.0 ", s)
+        @test !occursin(r"(?:^|\s)-?0\.0(?:\s|$)"m, s)
+    elseif backend === :latex
+        @test !occursin(r"(?:^|&|\s)-?0\.0(?:\s|&|\\\\)"m, s)
+    else
+        @test !occursin(r">\s*-?0\.0\s*<", s)
+    end
+    if !allow_diag_rows
+        @test !occursin(_SCI_CELL_RE, s)
+    else
+        for row in _logical_rows(s, backend)
+            occursin(_SOLVER_DIAG_ROW_RE, row) && continue
+            @test !occursin(_SCI_CELL_RE, row)
+        end
+    end
+end
+
 @testset "Display & report(io, x) parity gate (RPT-06/#976)" begin
     @testset "Universal report(io::IO, x) introspection" begin
         unary_types = Any[]
@@ -241,17 +296,18 @@ const _TRADEMARK_PATTERN = Regex("\\b(?:" * join([
     @test length(matrix) == 26
 
     @testset "Tri-backend parity: $(name)" for (name, obj) in matrix
+        has_diag = name in ("IntermediarySteadyState", "PolicyCounterfactual")
         s_txt = with_display_backend(:text) do
             sprint(io -> report(io, obj))
         end
         @test !isempty(strip(s_txt))
         @test !occursin("NaN", s_txt)
-        @test !occursin(r"-0\.0+(?![0-9])", s_txt)
         @test !occursin(r"\b(?:true|false)\b", s_txt)
         @test !occursin("[90%", s_txt)
         @test !occursin("[95%", s_txt)
         @test !occursin(r"(?<!p)[<>]0\.\d{1,3}(?!\d)", s_txt)
         @test !occursin(_TRADEMARK_PATTERN, s_txt)
+        _assert_tier1_no_sci_or_ragged(s_txt, :text; allow_diag_rows=has_diag)
 
         s_tex = with_display_backend(:latex) do
             sprint(io -> report(io, obj))
@@ -263,6 +319,7 @@ const _TRADEMARK_PATTERN = Regex("\\b(?:" * join([
         s_tex_clean = replace(s_tex, r"(?m)^%.*$" => "")
         s_tex_clean = replace(s_tex_clean, r"\$[^\$]*\$" => "")
         @test !occursin(r"[<>]", s_tex_clean)
+        _assert_tier1_no_sci_or_ragged(s_tex, :latex; allow_diag_rows=has_diag)
 
         s_html = with_display_backend(:html) do
             sprint(io -> report(io, obj))
@@ -270,6 +327,7 @@ const _TRADEMARK_PATTERN = Regex("\\b(?:" * join([
         @test occursin("<table", s_html)
         @test occursin("</table>", s_html)
         @test count("<table", s_html) == count("</table>", s_html)
+        _assert_tier1_no_sci_or_ragged(s_html, :html; allow_diag_rows=has_diag)
     end
 
     @testset "Zero stdout leak from report(io, x)" begin
@@ -419,5 +477,215 @@ const _TRADEMARK_PATTERN = Regex("\\b(?:" * join([
         # Confirm exact stored simultaneous CI lower/upper strings appear in table output
         @test occursin(MacroEconometricModels._fmt(did_cs.ci_lower[idx_nz]), s_cs)
         @test occursin(MacroEconometricModels._fmt(did_cs.ci_upper[idx_nz]), s_cs)
+    end
+
+    @testset "Wave 6 (#1124): Two-Tier Fixed-Decimal vs _fmt_diag Invariants Across All 11 Pillars" begin
+        rng = Xoshiro(20261124)
+        MEM = MacroEconometricModels
+
+        # 1. Data & Summary Statistics: near-zero (-2.3e-7) mean + 1.25e6 macro aggregate
+        mat_ds = hcat(fill(-2.3e-7, 20) .+ vcat(fill(1e-6, 10), fill(-1e-6, 10)),
+                      vcat(fill(1_250_000.5, 19), [1_250_000.0]))
+        dsum = describe_data(TimeSeriesData(mat_ds; varnames=["dust", "macro_agg"], frequency=Quarterly))
+
+        # 2. Regression / Causal / Bootstrap with near-zero slopes & tiny p-values
+        X_reg = hcat(ones(80), randn(rng, 80), randn(rng, 80))
+        y_reg = X_reg * [2.5, 2.3e-7, -1.9e-8] .+ 0.05 .* randn(rng, 80)
+        reg_dust = estimate_reg(y_reg, X_reg[:, 2:3]; varnames=["x_tiny", "x_neg_tiny"])
+        qreg_dust = estimate_qreg(y_reg, X_reg, [0.25, 0.5, 0.75]; varnames=["const", "x1", "x2"])
+        cl_ids = repeat(1:10, inner=8)
+        y_wcb = 4.0 .* X_reg[:, 2] .+ 0.1 .* randn(rng, 80)
+        m_wcb = estimate_reg(y_wcb, X_reg[:, 2:2]; cov_type=:cluster, clusters=cl_ids, varnames=["x"])
+        wcb_m = wild_cluster_bootstrap(m_wcb, "x", 0.0; clusters=cl_ids, n_boot=199, seed=1124)
+        x_rdd = collect(range(-1.0, 1.0; length=120))
+        y_rdd = 0.2 .* x_rdd .+ (-2.3e-7) .* (x_rdd .>= 0.0) .+ 0.05 .* randn(rng, 120)
+        rdd_m = estimate_rdd(y_rdd, x_rdd; cutoff=0.0)
+
+        # 3. Multivariate VAR: long-horizon decayed Cholesky IRF (h=24 ~ 1e-7), FEVD, HD, Forecast
+        Y_var = zeros(120, 3)
+        A_true = [0.45 0.0 0.0; 0.05 0.35 0.0; 0.02 -0.03 0.40]
+        for t in 2:120
+            Y_var[t, :] = A_true * Y_var[t - 1, :] .+ 0.05 .* randn(rng, 3)
+        end
+        vm_decay = estimate_var(Y_var, 2; varnames=["GDPC1", "GDPCTPI", "FEDFUNDS"])
+        irf_decay = irf(vm_decay, 25; method=:cholesky)
+        fevd_decay = fevd(vm_decay, 12)
+        hd_decay = historical_decomposition(vm_decay, size(vm_decay.U, 1))
+        fc_decay = forecast(vm_decay, 6)
+        bhd_dust = BayesianHistoricalDecomposition{Float64}(
+            fill(2.3e-7, 10, 2, 2, 3), fill(-2.3e-7, 10, 2, 2),
+            fill(1.1e-8, 10, 2, 3), fill(0.0, 10, 2),
+            zeros(10, 2), zeros(10, 2), 10, ["y1", "y2"], ["s1", "s2"],
+            [0.16, 0.50, 0.84], :cholesky, 50, 50, 0,
+        )
+
+        # 4. Factor & Non-Gaussian SVAR tables
+        X_fac = make_factor_data(T=70, N=10, r=2).X
+        gdfm_m = estimate_gdfm(X_fac, 2; r=2)
+        bp_gdfm = bandpass_gdfm(gdfm_m, (0.0, π / 4))
+        hl_m = HallinLiskaResult{Float64}(2, [2, 2], [0.1, 0.2], [0.0, 0.0], (0.0, 0.25), 0.0, fill(2, 2, 2), :p1)
+        svsvar_m = estimate_sv_svar(Y_var, 2; max_iter=3, gibbs_burn=5, gibbs_draws=10, seed=1124)
+        @test occursin(_FMT_DIAG_RE, svsvar_m.message) || svsvar_m.converged
+
+        # 5. Volatility with near-boundary variance intercept ω ~ 1e-12..1e-26
+        ret_tiny = 1e-4 .* sin.(1:250) .+ 1e-5 .* randn(rng, 250)
+        garch_tiny = MEM._suppress_warnings(() -> estimate_garch(ret_tiny, 1, 1))
+
+        # 6. Structural Breaks & Panel Unit Root tables (previously raw round(..., digits=4))
+        cal_q = [string(1980 + (t - 1) ÷ 4, "Q", ((t - 1) % 4) + 1) for t in 1:80]
+        X_br = ones(80, 1)
+        y_br = vcat(zeros(40), fill(4.0, 40)) .+ 0.2 .* randn(rng, 80)
+        and_m = test_andrews(y_br, X_br; dates=cal_q)
+        bp_m = test_bai_perron(y_br, X_br; max_breaks=2, dates=cal_q)
+        mp_m = MoonPerronResult{Float64}(-2.3e-7, -3.5000, 0.5000, 0.0002, 2, 60, 12)
+        panic_m = PANICResult{Float64}([-1.2, -2.3e-7], [0.20, 0.50], -2.85, 0.0022,
+                                       zeros(8), fill(0.5, 8), 2, :pooled, 60, 8)
+        cips_m = PesaranCIPSResult{Float64}(-2.45, 0.0100, fill(-2.45, 8),
+                                            Dict(1 => -2.60, 5 => -2.30, 10 => -2.10),
+                                            1, :constant, 60, 8)
+
+        # 7. Input-Output with 1e6+ macro output flows (must NOT turn into 2.50e+06)
+        io_big = IOData(
+            [250_000.0 150_000.0; 100_000.0 300_000.0],
+            reshape([850_000.5, 850_000.0], 2, 1),
+            [1_250_000.5, 1_250_000.0];
+            sectors=["Mfg", "Serv"], fd_cats=["FD"], va_cats=["VA"], year=2022,
+        )
+        leo_big = leontief(io_big)
+
+        # 8-11. DSGE / Bayesian DSGE / OLG / CT / RI Tier-1 tables with sub-threshold dust
+        econ_ss = @model DisplayWave6Dust begin
+            @parameters ρ = 0.8 σ = 0.01
+            @variables y, π_gap
+            @shocks ε
+            @equations begin
+                y[t] = ρ * y[t - 1] + σ * ε[t]
+                π_gap[t] = 0.5 * y[t]
+            end
+        end
+        ess_base = steady_state(econ_ss)
+        vals_dust = copy(ess_base.values); vals_dust[end] = -1.53e-12
+        orig_dust = copy(ess_base.original); orig_dust[end] = -1.53e-12
+        ess_dust = MEM.EconomySteadyState(vals_dust, orig_dust, ess_base.params,
+                                          1.23e-12, ess_base.converged, econ_ss)
+        cspec_dust = MEM._economy_to_compiled_spec(econ_ss, ess_dust)
+        sol_dust = solve(cspec_dust; method=:gensys)
+        pert_dust = perturbation_solver(cspec_dust; order=2)
+        oirf_zero = OccBinIRF{Float64}(zeros(10, 2), zeros(10, 2), zeros(Int, 10, 1), ["y", "π"], "ε")
+        ppr_dust = PriorPredictiveResult{Float64}(
+            ["mean_π", "var_y"], [2.3e-7 0.01; -1.9e-7 0.02; 0.0 0.015; 1.1e-8 0.018], 4, 4, 40)
+        ppc_dust = PosteriorPredictiveCheck{Float64}(
+            ["mean_π"], [-2.3e-7], reshape([1.2e-7, -3.1e-8, 0.0, 4.5e-8], 4, 1), [1e-5], 4, 4)
+        lrc_dust = LearningRateCheck{Float64}([:ρ], [50, 200], [2.3e-7 5.8e-8], [1.0], [false], 0.2)
+        ppo_dust = PriorPosteriorOverlap{Float64}([:ρ], [0.0], [false], 0.8)
+        mcmc_dust = MCMCDiagnostics{Float64}(
+            [:ρ], [1.001], [120.0], [110.0], [-2.3e-7], [1e-5], [4.5], [1e-6], 200, :smc)
+        bl_m = BlanchardOLG(; gamma=0.98, beta=0.96, alpha=0.36, delta=0.08, Z=1.0, b=0.05)
+        bl_ss = blanchard_steady_state(bl_m)
+        bl_sol = blanchard_solve(bl_m, bl_ss)
+        ri_prob = RationalInattentionProblem([0.85;;], [1.0;;], [1.0;;]; capacity=1.0)
+        ri_sol = solve_ri_kalman(ri_prob)
+
+        tier1_catalog = [
+            ("DataSummary", dsum),
+            ("RegModel_dust", reg_dust),
+            ("QuantileRegModel", qreg_dust),
+            ("WildClusterBootstrap", wcb_m),
+            ("RDDResult", rdd_m),
+            ("ImpulseResponse_decay", irf_decay),
+            ("FEVD_decay", fevd_decay),
+            ("HistoricalDecomposition", hd_decay),
+            ("BayesianHistoricalDecomposition", bhd_dust),
+            ("VARForecast", fc_decay),
+            ("BandPassGDFMResult", bp_gdfm),
+            ("HallinLiskaResult", hl_m),
+            ("SVSVARResult", svsvar_m),
+            ("GARCHModel_tiny_omega", garch_tiny),
+            ("AndrewsResult_cal", and_m),
+            ("BaiPerronResult_cal", bp_m),
+            ("MoonPerronResult", mp_m),
+            ("PANICResult", panic_m),
+            ("PesaranCIPSResult", cips_m),
+            ("LeontiefModel_1e6", leo_big),
+            ("DSGESolution_dust", sol_dust),
+            ("PerturbationSolution_dust", pert_dust),
+            ("OccBinIRF_zero", oirf_zero),
+            ("PriorPredictiveResult", ppr_dust),
+            ("PosteriorPredictiveCheck", ppc_dust),
+            ("LearningRateCheck", lrc_dust),
+            ("PriorPosteriorOverlap", ppo_dust),
+            ("MCMCDiagnostics", mcmc_dust),
+            ("BlanchardOLGSteadyState", bl_ss),
+            ("BlanchardOLGSolution", bl_sol),
+            ("SimsKalmanSolution", ri_sol),
+        ]
+
+        @testset "Tier-1 zero-scientific & zero-ragged gate: $(tname)" for (tname, tobj) in tier1_catalog
+            for be in (:text, :latex, :html)
+                s = with_display_backend(be) do
+                    sprint(io -> report(io, tobj))
+                end
+                @test !isempty(strip(s))
+                _assert_tier1_no_sci_or_ragged(s, be; allow_diag_rows=false)
+            end
+        end
+
+        # Specific regression pins on empirical reproductions from #1124
+        s_dsum_txt = sprint(io -> report(io, dsum))
+        @test occursin("1250000.5000", s_dsum_txt) && occursin("0.0000", s_dsum_txt)
+        @test occursin("2500000.5000", sprint(io -> report(io, leo_big)))
+        @test occursin("<0.0001", sprint(io -> report(io, ppc_dust)))
+        @test occursin("<0.0001", sprint(io -> report(io, mcmc_dust)))
+        @test occursin("<0.0001", sprint(io -> report(io, wcb_m)))
+        @test occursin("(obs $(and_m.break_index))", sprint(io -> report(io, and_m)))
+
+        # Tier-2 Solver Convergence & Conditioning Diagnostic Gate across :text, :latex, :html
+        proj_sol = ProjectionSolution{Float64}(
+            zeros(1, 4), [-1.0 1.0], :tensor, 3, zeros(4, 1),
+            2.34e-9, 4, zeros(Int, 4, 1), :gauss_hermite,
+            cspec_dust, pert_dust.linear, zeros(cspec_dust.n_endog, 1), copy(cspec_dust.steady_state),
+            [1], [2], true, 8, :projection; euler_error=1.45e-7,
+        )
+        idd_diag = IdentificationDiagnostics{Float64}(
+            [:ρ], [0.8], 1, 1, 3, 2, [3.21e-14], 1.0e-10, zeros(1, 0), true)
+        ess_diag = ess_dust
+        ras_diag = ras([250_000.0 150_000.0; 100_000.0 300_000.0],
+                       [420_000.0, 380_000.0], [360_000.0, 440_000.0])
+        inv_diag = check_invertibility(ABCDSystem([0.7 0.0; 0.0 0.5], [1.0 0.0; 0.0 1.0],
+                                                  [1.0 0.3; 0.0 0.8], [1.0 0.1; 0.0 1.0]))
+        geri_diag = solve(Presets.afrouzi_yang_2021(; omega=1e-6),
+                          RationalInattention(; ma_trunc=16, tol=1e-6))
+        disp_diag = solve(Presets.woodford_2003(; precision=50.0),
+                          DispersedInfo(; ma_trunc=18, tol=1e-7))
+
+        tier2_catalog = [
+            ("ProjectionSolution", proj_sol, ["Residual norm", "Max Euler error"]),
+            ("IdentificationDiagnostics", idd_diag, ["Smallest sing. value", "Rank tolerance"]),
+            ("EconomySteadyState", ess_diag, ["Residual sup-norm"]),
+            ("GERISolution", geri_diag, ["Fixed-Point Residual"]),
+            ("DispersedInfoSolution", disp_diag, ["Fixed-Point Residual"]),
+            ("RASResult", ras_diag, ["Max |row residual|", "Max |col residual|"]),
+            ("InvertibilityResult", inv_diag, ["Tolerance"]),
+        ]
+
+        @testset "Tier-2 _fmt_diag scientific rows + clean Tier-1 rows: $(dname)" for (dname, dobj, dlabels) in tier2_catalog
+            for be in (:text, :latex, :html)
+                s = with_display_backend(be) do
+                    sprint(io -> report(io, dobj))
+                end
+                _assert_tier1_no_sci_or_ragged(s, be; allow_diag_rows=true)
+                rows = _logical_rows(s, be)
+                for lbl in dlabels
+                    matched = filter(r -> occursin(lbl, r), rows)
+                    @test !isempty(matched)
+                    @test all(r -> occursin(_FMT_DIAG_RE, r), matched)
+                end
+            end
+        end
+
+        # Compact inline Base.show checks (Tier-1 fixed-decimal vs Tier-2 _fmt_diag)
+        @test !occursin(_SCI_CELL_RE, sprint(show, rdd_m))
+        @test !occursin(_SCI_CELL_RE, sprint(show, bl_ss))
+        @test !occursin(_SCI_CELL_RE, sprint(show, geri_diag))
     end
 end

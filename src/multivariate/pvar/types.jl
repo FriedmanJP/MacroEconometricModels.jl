@@ -230,7 +230,7 @@ function Base.show(io::IO, model::PVARModel{T}) where {T}
     right_spec = Pair[
         "Sample (adjusted)"     => sample_span,
         "Groups"                => model.n_groups,
-        "Obs/group"             => "$(model.obs_per_group.min)/$(round(model.obs_per_group.avg, digits=1))/$(model.obs_per_group.max)",
+        "Obs/group"             => "$(model.obs_per_group.min)/$(_fmt(model.obs_per_group.avg; digits=1))/$(model.obs_per_group.max)",
         "Included observations" => model.n_obs,
         "Parameters"            => model.m * K,
     ]

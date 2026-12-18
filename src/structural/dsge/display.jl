@@ -594,7 +594,7 @@ function _steady_state_text(endog::Vector{Symbol}, ss::AbstractVector)
         # Unicode combining macron: char + \u0304
         ss_name = vstr * "\u0304"
         val = ss[i]
-        val_str = _format_num_display(isfinite(val) ? round(val; digits=6) : val)
+        val_str = _fmt(val)
         push!(lines, "  " * ss_name * " = " * val_str)
     end
     return join(lines, "\n")
@@ -610,7 +610,7 @@ function _steady_state_latex(endog::Vector{Symbol}, ss::AbstractVector)
     for (i, v) in enumerate(endog)
         latex_name = _sym_to_latex(v)
         val = ss[i]
-        val_str = _format_num_display(isfinite(val) ? round(val; digits=6) : val)
+        val_str = _fmt(val)
         push!(lines, "\\bar{" * latex_name * "} &= " * val_str * " \\\\")
     end
     return join(lines, "\n")

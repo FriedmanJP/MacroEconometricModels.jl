@@ -608,7 +608,7 @@ end
 function Base.show(io::IO, ssk::SteadyStateKalman{T}) where {T}
     n_state, n_obs = size(ssk.K_gain)
     rho = isempty(ssk.closed_loop_eigs) ? zero(T) : maximum(abs, ssk.closed_loop_eigs)
-    print(io, "SteadyStateKalman{$T}(n_state=$(n_state), n_obs=$(n_obs), max|eig|=$(round(rho, digits=4)))")
+    print(io, "SteadyStateKalman{$T}(n_state=$(n_state), n_obs=$(n_obs), max|eig|=$(_fmt(rho; digits=4)))")
 end
 
 """

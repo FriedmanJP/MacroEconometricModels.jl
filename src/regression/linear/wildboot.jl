@@ -106,9 +106,9 @@ function Base.show(io::IO, b::WildClusterBootstrap{T}) where {T}
     res = Any[
         "Estimate"                    _fmt(b.estimate);
         "t statistic"                 _fmt(b.t_stat);
-        "p (bootstrap, symmetric)"    _fmt(b.p_value; digits=4);
-        "p (bootstrap, equal-tail)"   _fmt(b.p_value_equaltail; digits=4);
-        "p (cluster-robust normal)"   _fmt(b.p_value_asymptotic; digits=4);
+        "p (bootstrap, symmetric)"    _format_pvalue(b.p_value);
+        "p (bootstrap, equal-tail)"   _format_pvalue(b.p_value_equaltail);
+        "p (cluster-robust normal)"   _format_pvalue(b.p_value_asymptotic);
         "$(ci_pct)% CI"               isnan(b.ci_lower) ? "—" :
                                       "[$(_fmt(b.ci_lower)), $(_fmt(b.ci_upper))]"
     ]

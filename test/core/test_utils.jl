@@ -362,27 +362,49 @@ const _MEM_U = MacroEconometricModels
     # ==========================================================================
 
     @testset "Display formatting helpers" begin
-        # _fmt returns a fixed-decimal String (S2/T163)
+        # Tier 1: _fmt returns a fixed-decimal String (S2/T163, #1124)
         @test _MEM_U._fmt(3.14159) isa String
         @test _MEM_U._fmt(3.14159) == "3.1416"
         @test _MEM_U._fmt(3.14159; digits=2) == "3.14"
-        # fixed decimals + -0.0 normalization (aligned columns, no signed zero)
+        # fixed decimals + -0.0 & sub-threshold unsigned "0.0000" normalization (#1124)
+        @test _MEM_U._fmt(0.0) == "0.0000"
         @test _MEM_U._fmt(-0.0) == "0.0000"
+        @test _MEM_U._fmt(1e-9) == "0.0000"
+        @test _MEM_U._fmt(-2.3e-7) == "0.0000"
+        @test _MEM_U._fmt(4.9e-5) == "0.0000"
+        @test _MEM_U._fmt(-4.9e-5) == "0.0000"
+        @test _MEM_U._fmt(-4.9999e-5) == "0.0000"
+        @test _MEM_U._fmt(5.0e-5) == "0.0001"
+        @test _MEM_U._fmt(-5.0e-5) == "-0.0001"
         @test _MEM_U._fmt(1.0) == "1.0000"
         @test _MEM_U._fmt(0.973) == "0.9730"
         @test _MEM_U._fmt(0.07) == "0.0700"
-        @test _MEM_U._fmt(-0.001; digits=2) == "0.00"      # signed sub-threshold zero stripped
-        # scientific fallback for tiny/huge magnitudes (never collapse to 0.0000 or a raw run)
-        @test occursin("e", _MEM_U._fmt(1e-9))
-        @test _MEM_U._fmt(1e-9) != "0.0000"
-        let bignum = _MEM_U._fmt(4.72533e114)
-            @test length(bignum) < 12 && occursin("e+11", bignum)
-            @test bignum != "4.72533e114"
-        end
-        # non-finite
+        @test _MEM_U._fmt(-0.001; digits=2) == "0.00"       # signed sub-threshold zero stripped
+        @test _MEM_U._fmt(0.4; digits=0) == "0"
+        @test _MEM_U._fmt(-0.4; digits=0) == "0"
+        @test _MEM_U._fmt(-0.5; digits=0) == "0"
+        # 1e6–1e8 macro/IO aggregates stay fixed-decimal; >= 1e9 guards layout via %.2e (#1124)
+        @test _MEM_U._fmt(1_250_000.5) == "1250000.5000"
+        @test _MEM_U._fmt(-1_250_000.5; digits=2) == "-1250000.50"
+        @test _MEM_U._fmt(1e9) == "1.00e+09"
+        @test _MEM_U._fmt(-1e9) == "-1.00e+09"
+        @test _MEM_U._fmt(4.72533e114) == "4.73e+114"
+        # non-finite & invalid digits
         @test _MEM_U._fmt(NaN) == "NaN"
         @test _MEM_U._fmt(Inf) == "Inf"
         @test _MEM_U._fmt(-Inf) == "-Inf"
+        @test_throws ArgumentError _MEM_U._fmt(1.0; digits=-1)
+
+        # Tier 2: _fmt_diag uniform scientific formatter for solver residuals & conditioning (#1124)
+        @test _MEM_U._fmt_diag(2.3e-7) == "2.30e-07"
+        @test _MEM_U._fmt_diag(-1.534e-12) == "-1.53e-12"
+        @test _MEM_U._fmt_diag(1.23456e-8; digits=3) == "1.235e-08"
+        @test _MEM_U._fmt_diag(0.0) == "0.00e+00"
+        @test _MEM_U._fmt_diag(-0.0) == "0.00e+00"
+        @test _MEM_U._fmt_diag(NaN) == "NaN"
+        @test _MEM_U._fmt_diag(Inf) == "Inf"
+        @test _MEM_U._fmt_diag(-Inf) == "-Inf"
+        @test_throws ArgumentError _MEM_U._fmt_diag(1.0; digits=-1)
 
         # _fmt_pct returns a string with %
         @test occursin("%", _MEM_U._fmt_pct(0.5))

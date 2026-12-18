@@ -58,7 +58,7 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
                          max_breaks::Int=5, trimming::Real=0.15,
                          criterion::Symbol=:bic,
                          conf_level::Real=DEFAULT_CI_MACRO,
-                         dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+                         dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
 
     # -------------------------------------------------------------------------
     # Input validation
@@ -93,7 +93,7 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
             T[], T[], T[], T[],
             [bic_0], [lwz_0],
             T(trimming), n, T(lv),
-            dates === nothing ? nothing : copy(dates)
+            dates === nothing ? nothing : String[string(dt) for dt in dates]
         )
     end
 
@@ -268,7 +268,7 @@ function test_bai_perron(y::AbstractVector{T}, X::AbstractMatrix{T};
         sequential_stats, sequential_pvalues,
         bic_values, lwz_values,
         T(trimming), n, T(lv),
-        dates === nothing ? nothing : copy(dates)
+        dates === nothing ? nothing : String[string(dt) for dt in dates]
     )
 end
 
@@ -568,11 +568,14 @@ end
 # =============================================================================
 
 function Base.show(io::IO, r::BaiPerronResult{T}) where {T}
+    _bp_idx_str(idx::Int) = (r.dates !== nothing && 1 <= idx <= length(r.dates)) ?
+        "$(r.dates[idx]) (obs $idx)" : string(idx)
+
     spec_data = Any[
         "H₀"                "No structural breaks";
         "H₁"                "Multiple structural breaks";
         "Max breaks tested"  length(r.supf_stats);
-        "Trimming fraction"  round(r.trimming, digits=2);
+        "Trimming fraction"  _fmt(r.trimming; digits=2);
         "Observations"       r.nobs
     ]
     _pretty_table(io, spec_data;
@@ -587,8 +590,9 @@ function Base.show(io::IO, r::BaiPerronResult{T}) where {T}
         supf_data = Matrix{Any}(undef, n_stats, 3)
         for i in 1:n_stats
             stars = _significance_stars(r.supf_pvalues[i])
+            st_s = _fmt(r.supf_stats[i]; digits=4)
             supf_data[i, 1] = "sup-F($i)"
-            supf_data[i, 2] = string(round(r.supf_stats[i], digits=4), " ", stars)
+            supf_data[i, 2] = isempty(stars) ? st_s : string(st_s, " ", stars)
             supf_data[i, 3] = _format_pvalue(r.supf_pvalues[i])
         end
         _pretty_table(io, supf_data;
@@ -604,8 +608,9 @@ function Base.show(io::IO, r::BaiPerronResult{T}) where {T}
         seq_data = Matrix{Any}(undef, n_seq, 3)
         for i in 1:n_seq
             stars = _significance_stars(r.sequential_pvalues[i])
+            st_s = _fmt(r.sequential_stats[i]; digits=4)
             seq_data[i, 1] = "sup-F($(i+1)|$i)"
-            seq_data[i, 2] = string(round(r.sequential_stats[i], digits=4), " ", stars)
+            seq_data[i, 2] = isempty(stars) ? st_s : string(st_s, " ", stars)
             seq_data[i, 3] = _format_pvalue(r.sequential_pvalues[i])
         end
         _pretty_table(io, seq_data;
@@ -626,8 +631,8 @@ function Base.show(io::IO, r::BaiPerronResult{T}) where {T}
             bic_marker = m == bic_best ? " *" : ""
             lwz_marker = m == lwz_best ? " *" : ""
             ic_data[i, 1] = m
-            ic_data[i, 2] = string(round(r.bic_values[i], digits=2), bic_marker)
-            ic_data[i, 3] = string(round(r.lwz_values[i], digits=2), lwz_marker)
+            ic_data[i, 2] = string(_fmt(r.bic_values[i]; digits=4), bic_marker)
+            ic_data[i, 3] = string(_fmt(r.lwz_values[i]; digits=4), lwz_marker)
         end
         _pretty_table(io, ic_data;
             title = "Information Criteria (* = selected)",
@@ -641,8 +646,9 @@ function Base.show(io::IO, r::BaiPerronResult{T}) where {T}
         bd_data = Matrix{Any}(undef, r.n_breaks, 3)
         for i in 1:r.n_breaks
             bd_data[i, 1] = i
-            bd_data[i, 2] = r.break_dates[i]
-            bd_data[i, 3] = string("[", r.break_cis[i][1], ", ", r.break_cis[i][2], "]")
+            bd_data[i, 2] = _bp_idx_str(r.break_dates[i])
+            bd_data[i, 3] = string("[", _bp_idx_str(r.break_cis[i][1]), ", ",
+                                   _bp_idx_str(r.break_cis[i][2]), "]")
         end
         _pretty_table(io, bd_data;
             title = "Estimated Break Dates",
@@ -654,6 +660,9 @@ function Base.show(io::IO, r::BaiPerronResult{T}) where {T}
     # Conclusion
     conclusion = if r.n_breaks == 0
         "No structural breaks detected"
+    elseif r.dates !== nothing && all(idx -> 1 <= idx <= length(r.dates), r.break_dates)
+        string("Estimated ", r.n_breaks, " structural break", r.n_breaks > 1 ? "s" : "",
+               " at ", join([_bp_idx_str(idx) for idx in r.break_dates], ", "))
     else
         string("Estimated ", r.n_breaks, " structural break", r.n_breaks > 1 ? "s" : "",
                " at observation", r.n_breaks > 1 ? "s " : " ",

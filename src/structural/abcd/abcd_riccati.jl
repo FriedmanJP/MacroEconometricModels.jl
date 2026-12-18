@@ -148,7 +148,7 @@ function Base.show(io::IO, innov::InnovationsRepresentation{T}) where {T}
         "Invertible"           _yesno(innov.invertible);
         "Max |eig(A - K C)|"   _fmt(max_cl; digits=6);
         "Max information loss" _fmt(max_loss; digits=6);
-        "DARE residual"        _fmt(innov.dare_residual; digits=4);
+        "DARE residual"        _fmt_diag(innov.dare_residual);
         "Observable labels"    isempty(innov.obs_names) ? "—" : join(innov.obs_names, ", ");
     ]
     _pretty_table(io, spec_data;

@@ -284,6 +284,6 @@ end
 function Base.show(io::IO, d::HAGridDiagnostics{T}) where {T}
     print(io, "HAGridDiagnostics{$T}: a ∈ [$(d.a_min), $(d.a_max)], ",
               "ceiling mass=$(_fmt(100 * d.ceiling_mass; digits=4))%, ",
-              "residual=$(_fmt(d.clearing_residual; digits=6)), ",
+              "residual=$(_fmt_diag(d.clearing_residual)), ",
               d.adequate ? "adequate" : "TRUNCATED")
 end

@@ -2796,11 +2796,11 @@ function Base.show(io::IO, ppr::PriorPredictiveResult{T}) where {T}
         col = ppr.stats[:, j]
         q = quantile(col, [0.05, 0.5, 0.95])
         data[j, 1] = ppr.stat_names[j]
-        data[j, 2] = round(mean(col); sigdigits=4)
-        data[j, 3] = round(std(col); sigdigits=4)
-        data[j, 4] = round(q[1]; sigdigits=4)
-        data[j, 5] = round(q[2]; sigdigits=4)
-        data[j, 6] = round(q[3]; sigdigits=4)
+        data[j, 2] = _fmt(mean(col); digits=4)
+        data[j, 3] = _fmt(std(col); digits=4)
+        data[j, 4] = _fmt(q[1]; digits=4)
+        data[j, 5] = _fmt(q[2]; digits=4)
+        data[j, 6] = _fmt(q[3]; digits=4)
     end
     _pretty_table(io, data;
         title="Prior Predictive Distribution of Statistics",
@@ -2825,11 +2825,11 @@ function Base.show(io::IO, ppc::PosteriorPredictiveCheck{T}) where {T}
         q = quantile(col, [0.05, 0.95])
         p = ppc.p_values[j]
         data[j, 1] = ppc.stat_names[j]
-        data[j, 2] = round(ppc.observed[j]; sigdigits=4)
-        data[j, 3] = round(mean(col); sigdigits=4)
-        data[j, 4] = round(q[1]; sigdigits=4)
-        data[j, 5] = round(q[2]; sigdigits=4)
-        data[j, 6] = string(round(p; digits=3), (p < 0.05 || p > 0.95) ? " *" : "")
+        data[j, 2] = _fmt(ppc.observed[j]; digits=4)
+        data[j, 3] = _fmt(mean(col); digits=4)
+        data[j, 4] = _fmt(q[1]; digits=4)
+        data[j, 5] = _fmt(q[2]; digits=4)
+        data[j, 6] = string(_format_pvalue(p), (p < 0.05 || p > 0.95) ? " *" : "")
     end
     _pretty_table(io, data;
         title="Observed vs Replicated (p = P(rep ≥ obs); * = extreme)",

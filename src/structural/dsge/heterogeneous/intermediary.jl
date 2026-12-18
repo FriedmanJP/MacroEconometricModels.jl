@@ -893,14 +893,14 @@ end
 function Base.show(io::IO, pe::IntermediaryPE{T}) where {T}
     print(io, "IntermediaryPE{$T}: VFI ", pe.converged ? "converged" : "not converged",
           " in ", pe.iterations, " iters, rᵏ = ",
-          round(pe.prices[:rk]; digits=4))
+          _fmt(pe.prices[:rk]; digits=4))
 end
 
 function Base.show(io::IO, ss::IntermediarySteadyState{T}) where {T}
     print(io, "IntermediarySteadyState{$T}: L = ",
-          round(ss.aggregates[:L]; digits=4),
-          ", leverage = ", round(ss.aggregates[:leverage]; digits=3),
-          ", rᵏ = ", round(ss.prices[:rk]; digits=4),
+          _fmt(ss.aggregates[:L]; digits=4),
+          ", leverage = ", _fmt(ss.aggregates[:leverage]; digits=4),
+          ", rᵏ = ", _fmt(ss.prices[:rk]; digits=4),
           ", converged = ", ss.converged)
 end
 
@@ -911,7 +911,7 @@ function report(io::IO, ss::IntermediarySteadyState{T}) where {T}
         "rᵏ"            _fmt(ss.prices[:rk]; digits=6);
         "L"             _fmt(ss.aggregates[:L]);
         "Leverage"      _fmt(get(ss.aggregates, :leverage, T(NaN)));
-        "Excess demand" _fmt(ss.excess_demand; digits=6);
+        "Excess demand" _fmt_diag(ss.excess_demand);
     ]
     _pretty_table(io, spec;
         title="Intermediary Steady State (Bewley Banks)",
@@ -923,6 +923,6 @@ report(ss::IntermediarySteadyState) = report(stdout, ss)
 
 function Base.show(io::IO, tr::IntermediaryTransition{T}) where {T}
     print(io, "IntermediaryTransition{$T}: ", length(tr.Z), " periods, method=:",
-          tr.method, ", L: ", round(tr.L[1]; digits=4), " → ",
-          round(tr.L[end]; digits=4), ", converged=", tr.converged)
+          tr.method, ", L: ", _fmt(tr.L[1]; digits=4), " → ",
+          _fmt(tr.L[end]; digits=4), ", converged=", tr.converged)
 end

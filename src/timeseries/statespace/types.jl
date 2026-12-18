@@ -319,7 +319,7 @@ function Base.show(io::IO, ss::StateSpaceModel{T}) where {T}
     if !isfitted(ss)
         print(io, "StateSpaceModel{$T} (unfitted spec: n_obs=$(ss.n_obs), n_state=$(ss.n_state))")
     else
-        print(io, "StateSpaceModel{$T} ($(ss.method): T_obs=$(ss.T_obs), n_state=$(ss.n_state), loglik=$(round(ss.loglik, digits=3)))")
+        print(io, "StateSpaceModel{$T} ($(ss.method): T_obs=$(ss.T_obs), n_state=$(ss.n_state), loglik=$(_fmt(ss.loglik; digits=4)))")
     end
 end
 

@@ -1169,7 +1169,7 @@ end
 function Base.show(io::IO, m::CointegratedGDFM{T}) where {T}
     T_obs, N = size(m.X)
     T_eff = effective_nobs(m)
-    mean_p = round(mean(m.p_blocks); digits=2)
+    mean_p = _fmt(mean(m.p_blocks); digits=2)
     max_p = maximum(m.p_blocks)
     spec = Any[
         "Dynamic shocks (q)"     m.q;

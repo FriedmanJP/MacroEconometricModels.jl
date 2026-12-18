@@ -228,9 +228,9 @@ function Base.show(io::IO, idd::IdentificationDiagnostics{T}) where {T}
         "Moments"              idd.n_moments;
         "Autocov. lags"        idd.n_lags;
         "rank(J)"              idd.rank;
-        "Smallest sing. value" round(minimum(idd.singular_values); sigdigits=4);
-        "Rank tolerance"       round(idd.tol; sigdigits=4);
-        "Locally identified"   idd.identified ? "yes" : "NO";
+        "Smallest sing. value" _fmt_diag(minimum(idd.singular_values));
+        "Rank tolerance"       _fmt_diag(idd.tol);
+        "Locally identified"   _yesno(idd.identified);
     ]
     _pretty_table(io, header;
         title="Iskrev (2010) Identification Rank Test",
@@ -244,7 +244,7 @@ function Base.show(io::IO, idd::IdentificationDiagnostics{T}) where {T}
             parts = String[]
             for i in 1:idd.n_params
                 abs(w[i]) >= thr &&
-                    push!(parts, "$(round(w[i]; digits=3))·$(idd.param_names[i])")
+                    push!(parts, "$(_fmt(w[i]; digits=4))·$(idd.param_names[i])")
             end
             println(io, "Unidentified direction $c: ", join(parts, " + "))
         end
@@ -384,9 +384,9 @@ function Base.show(io::IO, lrc::LearningRateCheck{T}) where {T}
     for i in 1:d
         data[i, 1] = string(lrc.param_names[i])
         for k in 1:length(lrc.sample_sizes)
-            data[i, 1+k] = round(lrc.post_vars[i, k]; sigdigits=4)
+            data[i, 1+k] = _fmt(lrc.post_vars[i, k]; digits=4)
         end
-        data[i, 2+length(lrc.sample_sizes)] = round(lrc.learning_rate[i]; digits=3)
+        data[i, 2+length(lrc.sample_sizes)] = _fmt(lrc.learning_rate[i]; digits=4)
         data[i, 3+length(lrc.sample_sizes)] = lrc.flagged[i] ? "WEAK" : "ok"
     end
     _pretty_table(io, data;
@@ -478,7 +478,7 @@ function Base.show(io::IO, ppo::PriorPosteriorOverlap{T}) where {T}
     data = Matrix{Any}(undef, d, 3)
     for i in 1:d
         data[i, 1] = string(ppo.param_names[i])
-        data[i, 2] = round(ppo.overlap[i]; digits=3)
+        data[i, 2] = _fmt(ppo.overlap[i]; digits=4)
         data[i, 3] = ppo.flagged[i] ? "WEAK" : "ok"
     end
     _pretty_table(io, data;

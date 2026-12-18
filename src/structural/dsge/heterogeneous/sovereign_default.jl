@@ -2919,14 +2919,14 @@ function report(io::IO, sol::SovereignDefaultSolution{T}; digits::Int=4) where {
     b = sol.block
     D_good, D_aut = _sov_ergodic_dist(sol)
     summ = _sov_port_summary(sol, D_good, D_aut)
-    mat_q = round(1.0 / b.delta; digits=1)
+    mat_q = _fmt(1.0 / b.delta; digits=1)
     data = Any[
         "Block / Mode"                "$(b.name) (:$(b.mode))";
         "Grid (n_b × n_y)"            "$(length(b.b_grid)) × $(length(b.income.states))";
         "Maturity (δ, coupon κ)"      "δ=$(_fmt(b.delta; digits=3)), κ=$(_fmt(b.coupon; digits=3)) (~$(mat_q)q)";
         "Risk-Free Rate r_f"          _fmt(_lender_rf(b.lender); digits=digits);
         "Converged (iterations)"      "$(sol.converged ? "Yes" : "No") ($(sol.iterations))";
-        "Final Residual ||Δ||∞"       _fmt(sol.residual; digits=2);
+        "Final Residual ||Δ||∞"       _fmt_diag(sol.residual);
         "Ergodic Spread (bps p.a.)"   _fmt(10_000.0 * summ[:spread]; digits=1);
         "Ergodic Debt / Qtr GDP"      _fmt(summ[:debt_to_gdp]; digits=digits);
         "Ergodic Default Hazard (%)"  _fmt(100.0 * summ[:default_prob]; digits=2);

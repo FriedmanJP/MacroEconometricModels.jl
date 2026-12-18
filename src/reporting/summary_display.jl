@@ -362,8 +362,8 @@ end
 function Base.show(io::IO, m::LPIVModel)
     cov_name = m.cov_estimator isa NeweyWestEstimator ? "Newey-West" :
                m.cov_estimator isa WhiteEstimator ? "White (HC0)" : "Driscoll-Kraay"
-    min_F = round(minimum(m.first_stage_F), digits=2)
-    max_F = round(maximum(m.first_stage_F), digits=2)
+    min_F = _fmt(minimum(m.first_stage_F); digits=2)
+    max_F = _fmt(maximum(m.first_stage_F); digits=2)
     _show_spec_table(io, "LP-IV Model (Stock & Watson 2018)",
         ["Variables" => nvars(m), "Shock variable" => m.shock_var,
          "Instruments" => n_instruments(m), "Horizon" => m.horizon,
@@ -397,14 +397,13 @@ end
 function Base.show(io::IO, m::StateLPModel)
     cov_name = m.cov_estimator isa NeweyWestEstimator ? "Newey-West" :
                m.cov_estimator isa WhiteEstimator ? "White (HC0)" : "Driscoll-Kraay"
-    pct_exp = round(mean(m.state.F_values) * 100, digits=1)
     _show_spec_table(io, "State-Dependent LP Model (Auerbach & Gorodnichenko 2013)",
         ["Variables" => size(m.Y, 2), "Shock variable" => m.shock_var,
          "Horizon" => m.horizon, "Lags" => m.lags,
          "Transition" => string(m.state.method),
          "Gamma (smoothness)" => _fmt(m.state.gamma),
          "Threshold" => _fmt(m.state.threshold),
-         "% in expansion" => string(pct_exp, "%"),
+         "% in expansion" => _fmt_pct(mean(m.state.F_values); digits=1),
          "Observations" => size(m.Y, 1), "Covariance" => cov_name])
     shock = _lp_shock_label(m); rows = _lp_resp_labels(m)
     ir_e = extract_shock_irf(m.B_expansion, m.vcov_expansion, m.response_vars, 2)
@@ -441,11 +440,10 @@ function Base.show(io::IO, m::PropensityLPModel)
 end
 
 function Base.show(io::IO, irf::LPImpulseResponse)
-    ci_pct = round(irf.conf_level * 100, digits=0)
     _show_spec_table(io, "LP Impulse Response",
         ["Shock" => irf.shock_var, "Response variables" => length(irf.response_vars),
          "Horizon" => irf.horizon, "CI type" => string(irf.cov_type),
-         "Confidence level" => string(ci_pct, "%")])
+         "Confidence level" => "$(_ci_pct(irf.conf_level))%"])
     _irf_horizon_table(io, irf.values, irf.se, irf.response_vars,
         "Impulse Responses (shock: $(irf.shock_var))")
     _show_note(io, _lp_irf_note())
@@ -459,11 +457,10 @@ function Base.show(io::IO, b::BSplineBasis)
 end
 
 function Base.show(io::IO, s::StateTransition)
-    pct_high = round(mean(s.F_values) * 100, digits=1)
     _show_spec_table(io, "State Transition Function",
         ["Transition" => string(s.method), "Gamma" => _fmt(s.gamma),
          "Threshold" => _fmt(s.threshold),
-         "% in high state" => string(pct_high, "%"),
+         "% in high state" => _fmt_pct(mean(s.F_values); digits=1),
          "Observations" => length(s.state_var)])
 end
 
@@ -492,7 +489,7 @@ function Base.show(io::IO, r::BayesianSetIdentifiedSVAR)
          "Unidentified" => r.n_unidentified,
          "Degenerate weights" => r.n_degenerate_weights,
          "Effective sample" => string(_fmt(r.ess; digits=1), " (",
-                                      round(r.ess_fraction * 100, digits=1), "%)"),
+                                      _fmt_pct(r.ess_fraction; digits=1), ")"),
          "Zero restrictions" => length(r.restrictions.zeros),
          "Sign restrictions" => length(r.restrictions.signs),
          "Narrative sims" => r.n_narrative_sims])
@@ -507,13 +504,12 @@ end
 
 function Base.show(io::IO, r::AriasSVARResult)
     n_draws = length(r.Q_draws)
-    acc_pct = round(r.acceptance_rate * 100, digits=2)
     n_zeros = length(r.restrictions.zeros)
     n_signs = length(r.restrictions.signs)
     _show_spec_table(io, "Arias et al. (2018) SVAR Result",
-        ["Accepted draws" => n_draws, "Acceptance rate" => string(acc_pct, "%"),
+        ["Accepted draws" => n_draws, "Acceptance rate" => _fmt_pct(r.acceptance_rate; digits=2),
          "Effective sample" => string(_fmt(r.ess; digits=1), " (",
-                                      round(r.ess_fraction * 100, digits=1), "%)"),
+                                      _fmt_pct(r.ess_fraction; digits=1), ")"),
          "Zero restrictions" => n_zeros, "Sign restrictions" => n_signs,
          "Narrative sims" => r.n_narrative_sims,
          "Variables" => r.restrictions.n_vars, "Shocks" => r.restrictions.n_shocks])

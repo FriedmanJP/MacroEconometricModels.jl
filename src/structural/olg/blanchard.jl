@@ -422,12 +422,12 @@ function Base.show(io::IO, m::BlanchardOLG{T}) where {T}
 end
 
 function Base.show(io::IO, ss::BlanchardOLGSteadyState{T}) where {T}
-    print(io, "BlanchardOLGSteadyState{$T}: k=$(round(ss.k; digits=4)), ",
-              "C=$(round(ss.C; digits=4)), r=$(round(ss.r; digits=5))")
+    print(io, "BlanchardOLGSteadyState{$T}: k=$(_fmt(ss.k; digits=4)), ",
+              "C=$(_fmt(ss.C; digits=4)), r=$(_fmt(ss.r; digits=4))")
 end
 
 function Base.show(io::IO, sol::BlanchardOLGSolution{T}) where {T}
-    print(io, "BlanchardOLGSolution{$T}: stable_eig=$(round(sol.stable_eig; digits=4)), ",
+    print(io, "BlanchardOLGSolution{$T}: stable_eig=$(_fmt(sol.stable_eig; digits=4)), ",
               "determinate=$(sol.determinate)")
 end
 

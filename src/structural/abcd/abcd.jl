@@ -954,8 +954,8 @@ function Base.show(io::IO, r::InvertibilityResult{T}) where {T}
         "Max |eigenvalue / zero|" _fmt(r.max_modulus; digits=6);
         "Unstable finite zeros"   r.n_unstable;
         "Infinite zeros"          r.n_infinite_zeros;
-        "Tolerance"               _fmt(r.tol; digits=4);
-        "P-value (algebraic)"     _fmt(StatsAPI.pvalue(r); digits=4);
+        "Tolerance"               _fmt_diag(r.tol);
+        "P-value (algebraic)"     _format_pvalue(StatsAPI.pvalue(r));
     ]
     _pretty_table(io, spec_data;
         title = "FVRSW Poor Man's Invertibility Test",

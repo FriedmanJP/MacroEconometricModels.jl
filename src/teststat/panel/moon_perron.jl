@@ -234,9 +234,11 @@ function Base.show(io::IO, r::MoonPerronResult{T}) where {T}
 
     stars_a = _significance_stars(r.pvalue_a)
     stars_b = _significance_stars(r.pvalue_b)
+    ta_s = _fmt(r.t_a_statistic; digits=4)
+    tb_s = _fmt(r.t_b_statistic; digits=4)
     results_data = Any[
-        "t*_a statistic" string(round(r.t_a_statistic, digits=4), " ", stars_a) _format_pvalue(r.pvalue_a);
-        "t*_b statistic" string(round(r.t_b_statistic, digits=4), " ", stars_b) _format_pvalue(r.pvalue_b)
+        "t*_a statistic" (isempty(stars_a) ? ta_s : string(ta_s, " ", stars_a)) _format_pvalue(r.pvalue_a);
+        "t*_b statistic" (isempty(stars_b) ? tb_s : string(tb_s, " ", stars_b)) _format_pvalue(r.pvalue_b)
     ]
     _pretty_table(io, results_data;
         title = "Modified t-Statistics (N(0,1) under H0)",

@@ -476,7 +476,7 @@ function Base.show(io::IO, sol::ProjectionSolution{T}) where {T}
         "Basis functions" sol.n_basis;
         "Grid points"     size(sol.collocation_nodes, 1);
         "Quadrature"      sol.quadrature;
-        "Residual norm"   string(round(sol.residual_norm; sigdigits=3));
+        "Residual norm"   _fmt_diag(sol.residual_norm);
         "Converged"       conv_str;
         "Iterations"      sol.iterations;
     ]
@@ -485,7 +485,7 @@ function Base.show(io::IO, sol::ProjectionSolution{T}) where {T}
         spec_data = vcat(spec_data, Any["Levels per state" string(lv)])
     end
     if isfinite(sol.euler_error)
-        spec_data = vcat(spec_data, Any["Max Euler error" string(round(sol.euler_error; sigdigits=3))])
+        spec_data = vcat(spec_data, Any["Max Euler error" _fmt_diag(sol.euler_error)])
     end
     if sol.refinements > 0
         spec_data = vcat(spec_data, Any["Refinements" sol.refinements])
@@ -704,7 +704,7 @@ function Base.show(io::IO, oirf::OccBinIRF{T}) where {T}
         "Variables"       size(oirf.piecewise, 2);
         "Horizon"         (H > 0 ? "$H (h = 0..$(H - 1))" : "0");
         "Binding periods" binding_periods;
-        "Max deviation"   round(max_dev; digits=6);
+        "Max deviation"   _fmt(max_dev; digits=4);
     ]
     _pretty_table(io, spec_data;
         title = "OccBin IRF Comparison",

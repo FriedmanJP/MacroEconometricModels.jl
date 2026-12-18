@@ -933,14 +933,14 @@ function Base.show(io::IO, m::CTAiyagari{T}) where {T}
 end
 
 function Base.show(io::IO, ss::CTSteadyState{T}) where {T}
-    print(io, "CTSteadyState{$T}: r=$(round(ss.r; digits=5)), K=$(round(ss.K; digits=4)), ",
+    print(io, "CTSteadyState{$T}: r=$(_fmt(ss.r; digits=4)), K=$(_fmt(ss.K; digits=4)), ",
               "converged=$(ss.converged)")
 end
 
 function Base.show(io::IO, tr::CTTransition{T}) where {T}
     print(io, "CTTransition{$T}: ", length(tr.t), " periods, ",
-              "K: $(round(tr.K[1]; digits=4)) → $(round(maximum(tr.K); digits=4)) → ",
-              "$(round(tr.K[end]; digits=4)), converged=$(tr.converged)")
+              "K: $(_fmt(tr.K[1]; digits=4)) → $(_fmt(maximum(tr.K); digits=4)) → ",
+              "$(_fmt(tr.K[end]; digits=4)), converged=$(tr.converged)")
 end
 
 # =============================================================================

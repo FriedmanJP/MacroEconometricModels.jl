@@ -1224,7 +1224,7 @@ function Base.show(io::IO, r::HallinLiskaResult)
     data = Any[
         "q̂"                  r.q;
         "Penalty"             string(r.penalty);
-        "Stability interval"  "[$(round(r.stability_interval[1]; digits=3)), $(round(r.stability_interval[2]; digits=3))]";
+        "Stability interval"  "[$(_fmt(r.stability_interval[1]; digits=4)), $(_fmt(r.stability_interval[2]; digits=4))]";
         "Var(q̂(c))"           _fmt(r.variance_of_q_by_c);
         "c grid"              length(r.c_grid);
         "Subpanels"           size(r.q_subpanel, 1)

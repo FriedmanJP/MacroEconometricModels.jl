@@ -1269,7 +1269,7 @@ end
 
 function _show_aparch(io::IO, m::APARCHModel{T}) where {T}
     tag = m.fixed_delta || m.fixed_gamma ?
-        "  [" * (m.fixed_delta ? "δ=$(round(m.delta;digits=3)) fixed" : "") *
+        "  [" * (m.fixed_delta ? "δ=$(_fmt(m.delta; digits=4)) fixed" : "") *
         (m.fixed_delta && m.fixed_gamma ? ", " : "") *
         (m.fixed_gamma ? "γ fixed" : "") * "]" : ""
     banner = m.converged ? nothing :

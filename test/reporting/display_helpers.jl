@@ -91,27 +91,21 @@ golden must survive Julia 1.10 (LTS) vs 1.12 CI without churn. In order:
   * runs of ≥2 spaces → one space (column padding tracks the masked-away widths);
   * leading AND trailing whitespace on every line stripped — PrettyTables centers a
     table's title over its body width, so the title's leading-space count tracks the
-    widest (masked-away) numeric cell. A sub-threshold steady-state value that `_fmt`
-    renders as `1e-13` (5 chars) vs `-1.53e-12` (9 chars) shifts a narrow table's title
-    by a space or two; that indentation is a width artifact, not structure, so it is
-    masked alongside the column padding. Leading/trailing blank lines trimmed too.
+    widest (masked-away) numeric cell. Leading/trailing blank lines trimmed too.
 
 What survives — and what the golden therefore LOCKS — is the environment-invariant
 text skeleton: titles, column headers, row labels, notes, legends, `%` symbols,
 `—`/`(ref)` markers, `Yes`/`No`, dialect markers, section order, row counts, and
 the overall line structure. The numeric VALUES and significance are locked instead
-by `test_display_invariants.jl` and the per-issue unit tests in
+by `test_display_invariants.jl`, `test_display_parity.jl`, and
 `test/reporting/test_display_backends.jl`.
 """
 function _canonicalize(s::AbstractString)
     out = String[]
     for raw in split(String(s), '\n')
-        # Decimals (optional exponent) OR integer-mantissa scientific. The second alternative
-        # is essential: `_fmt` prints a sub-5e-5 value with a whole-number mantissa WITHOUT a
-        # decimal point (`1e-13`, `5e-12`), which the decimal-only pattern would leave for the
-        # integer step to shred into `Ne-N` — so a steady state that rounds to `1e-13` on one
-        # platform and `-1.53e-12` on another would mask to different skeletons. Both → `N`.
-        ln = replace(String(raw), r"-?\d+\.\d+(?:[eE][-+]?\d+)?|-?\d+[eE][-+]?\d+" => "N")  # decimals/scientific
+        # Mask Tier-1 fixed-decimal cells ("0.0000") and Tier-2 _fmt_diag / overflow
+        # scientific cells ("1.23e-10", "4.73e+114") uniformly to "N" (#1124).
+        ln = replace(String(raw), r"-?\d+\.\d+(?:[eE][-+]?\d+)?|-?\d+[eE][-+]?\d+" => "N")
         ln = replace(ln, r"[<>]N" => "N")                                 # <0.001 / >0.999 threshold prefix
         ln = replace(ln, r"\d+" => "N")                                   # remaining (algorithm-path) integers
         ln = replace(ln, "*" => "")                                       # significance stars (p-value-derived)
