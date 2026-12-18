@@ -28,24 +28,86 @@ function _shift_forecast(fc::PolicyForecast{T}) where {T<:AbstractFloat}
     PolicyForecast{T}(copy(fc.outcomes), vals, nothing, fc.H, fc.origin)
 end
 
-# The linear OPP operator D = −(M)⁻¹K on the stacked loss-outcome forecast,
-# with M = ΣΘ'WΘ and K = [Θ_1'W_1 … Θ_n'W_n]. Instrument-penalty terms are
-# date-constant offsets and drop out of revision differences; the
-# decomposition is defined on the forecast part only.
-function _opp_operator(ce::PolicyCausalEffects{T}, loss::PolicyLoss{T}) where {T<:AbstractFloat}
-    H = ce.H
+function _shift_instrument_paths(ip::Union{Nothing,AbstractVector}, loss::PolicyLoss{T},
+                                 H::Int) where {T<:AbstractFloat}
+    (loss.W_z === nothing || ip === nothing) && return zeros(T, 0)
+    p_syms = Symbol[first(p) for p in ip]
+    parts = Vector{Vector{T}}(undef, length(loss.instruments))
+    for (k, s) in enumerate(loss.instruments)
+        idx = findfirst(==(s), p_syms)
+        idx === nothing && throw(ArgumentError(
+            "opp_sequence: loss instrument :$s has no announced path in instrument_paths"))
+        v = Vector{T}(last(ip[idx]))
+        length(v) == H || throw(ArgumentError(
+            "opp_sequence: instrument_paths[:$s]: expected length H = $H, got $(length(v))"))
+        parts[k] = vcat(v[2:end], zero(T))
+    end
+    return reduce(vcat, parts)
+end
+
+function _stack_loss_instruments(ip::Union{Nothing,AbstractVector}, loss::PolicyLoss{T},
+                                 H::Int) where {T<:AbstractFloat}
+    (loss.W_z === nothing || ip === nothing) && return zeros(T, 0)
+    p_syms = Symbol[first(p) for p in ip]
+    parts = Vector{Vector{T}}(undef, length(loss.instruments))
+    for (k, s) in enumerate(loss.instruments)
+        idx = findfirst(==(s), p_syms)
+        idx === nothing && throw(ArgumentError(
+            "opp_sequence: loss instrument :$s has no announced path in instrument_paths"))
+        v = Vector{T}(last(ip[idx]))
+        length(v) == H || throw(ArgumentError(
+            "opp_sequence: instrument_paths[:$s]: expected length H = $H, got $(length(v))"))
+        parts[k] = v
+    end
+    return reduce(vcat, parts)
+end
+
+# The linear OPP operator δ_t = D_{y,t}·EY_t + D_{z,t}·EP_t + d_{w,t} on the
+# stacked loss-outcome forecast EY_t and (when loss.W_z !== nothing) stacked
+# announced instrument paths EP_t, with denominator
+#     M_t = Σ_j Θ_{x,j}' W_{x,j} Θ_{x,j} + Σ_k Θ_{z,k}' W_{z,k} Θ_{z,k}.
+# Including the W_z denominator and D_z / d_w terms preserves the exact
+# three-part revision identity δ_t − δ_{t−1} = news_t + pref_t + aging_t even
+# under instrument-smoothing penalties and date-varying announced rate paths.
+function _opp_operator_full(ce::PolicyCausalEffects{T}, loss::PolicyLoss{T};
+                            z_wedge::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing) where {T<:AbstractFloat}
     n_s = n_shocks(ce)
     M = zeros(T, n_s, n_s)
-    Ks = Vector{Matrix{T}}()
+    Ky_list = Vector{Matrix{T}}(undef, length(loss.outcomes))
     for (j, sym) in enumerate(loss.outcomes)
         Th = ce.Theta_x[findfirst(==(sym), ce.outcomes)]
         TW = Th' * loss.W_x[j]
         M .+= TW * Th
-        push!(Ks, TW)
+        Ky_list[j] = TW
     end
-    K = reduce(hcat, Ks)
-    return -Matrix{T}(robust_inv(Hermitian(M))) * K
+    Kz = nothing
+    if loss.W_z !== nothing
+        Kz_list = Vector{Matrix{T}}(undef, length(loss.instruments))
+        for (k, sym) in enumerate(loss.instruments)
+            Thz = ce.Theta_z[findfirst(==(sym), ce.instruments)]
+            TWz = Thz' * loss.W_z[k]
+            M .+= TWz * Thz
+            Kz_list[k] = TWz
+        end
+        Kz = reduce(hcat, Kz_list)
+    end
+    cw = zeros(T, n_s)
+    if z_wedge !== nothing
+        for (k, sym) in enumerate(loss.instruments)
+            Thz = ce.Theta_z[findfirst(==(sym), ce.instruments)]
+            cw .+= Thz' * Vector{T}(z_wedge[k])
+        end
+    end
+    Minv = Matrix{T}(robust_inv(Hermitian((M + M') ./ T(2))))
+    Dy = -Minv * reduce(hcat, Ky_list)
+    Dz = Kz === nothing ? nothing : (-Minv * Kz)
+    dw = z_wedge === nothing ? zeros(T, n_s) : (Minv * cw)
+    return Dy, Dz, dw
 end
+
+# Legacy 2-argument helper returning D_y with the corrected W_z denominator.
+_opp_operator(ce::PolicyCausalEffects{T}, loss::PolicyLoss{T}) where {T<:AbstractFloat} =
+    _opp_operator_full(ce, loss)[1]
 
 _stack_loss_forecast(fc::PolicyForecast{T}, loss::PolicyLoss{T}) where {T} =
     reduce(vcat, (Vector{T}(fc.values[findfirst(==(s), fc.outcomes)]) for s in loss.outcomes))
@@ -103,11 +165,86 @@ function opp_sequence(forecasts::AbstractVector, ce::PolicyCausalEffects{T},
     instrument_paths === nothing || length(instrument_paths) == n_d || throw(ArgumentError(
         "instrument_paths: expected $n_d entries, got $(length(instrument_paths))"))
 
+    n_sim >= 0 || throw(ArgumentError("n_sim: expected >= 0, got $n_sim"))
+    n_sim == 1 && throw(ArgumentError("n_sim: expected 0 or >= 2, got 1"))
+    all(l -> 0 < l < 1, levels) || throw(ArgumentError(
+        "levels: expected band levels strictly between 0 and 1, got $levels"))
+    H = ce.H
+    _loss_horizon(loss) == H || throw(ArgumentError(
+        "loss H = $(_loss_horizon(loss)) does not match container H = $H"))
+    for sym in loss.outcomes
+        sym in ce.outcomes || throw(ArgumentError(
+            "loss outcome :$sym not found in container outcomes $(ce.outcomes)"))
+    end
+    use_z = loss.W_z !== nothing || z_wedge !== nothing
+    if use_z
+        isempty(loss.instruments) && throw(ArgumentError(
+            "loss has instrument penalties (W_z / z_wedge) but no instruments"))
+        z_wedge === nothing || length(z_wedge) == length(loss.instruments) || throw(ArgumentError(
+            "z_wedge: expected $(length(loss.instruments)) vectors (one per loss instrument), got $(length(z_wedge))"))
+        for w in (z_wedge === nothing ? () : z_wedge)
+            length(w) == H || throw(ArgumentError(
+                "z_wedge: expected length H = $H, got $(length(w))"))
+        end
+    end
+
     n_s = n_shocks(ce)
+    # Upfront structural validation of forecasts, ce_by_date, and instrument_paths
+    # so programmer / shape / type errors are never silently swallowed into NaN.
+    for t in 1:n_d
+        fc_t = forecasts[t]
+        if fc_t === missing || fc_t === nothing
+            continue
+        end
+        fc_t isa PolicyForecast || throw(ArgumentError(
+            "forecasts[$t]: expected PolicyForecast or missing, got $(typeof(fc_t))"))
+        fc_t.H == H || throw(ArgumentError(
+            "forecasts[$t].H = $(fc_t.H) does not match container H = $H"))
+        for sym in loss.outcomes
+            sym in fc_t.outcomes || throw(ArgumentError(
+                "forecasts[$t]: loss outcome :$sym not found in forecast outcomes $(fc_t.outcomes)"))
+        end
+        ce_t = ce_by_date === nothing ? ce : ce_by_date[t]
+        ce_t isa PolicyCausalEffects || throw(ArgumentError(
+            "ce_by_date[$t]: expected PolicyCausalEffects, got $(typeof(ce_t))"))
+        ce_t.H == H || throw(ArgumentError(
+            "ce_by_date[$t].H = $(ce_t.H) does not match H = $H"))
+        n_shocks(ce_t) == n_s || throw(ArgumentError(
+            "ce_by_date[$t]: expected n_s = $n_s shock columns, got $(n_shocks(ce_t))"))
+        for sym in loss.outcomes
+            sym in ce_t.outcomes || throw(ArgumentError(
+                "ce_by_date[$t]: loss outcome :$sym not found in outcomes $(ce_t.outcomes)"))
+        end
+        ip_t = instrument_paths === nothing ? nothing : instrument_paths[t]
+        if use_z || !isempty(constraints)
+            ip_t !== nothing || throw(ArgumentError(
+                "opp_sequence: instrument_paths[$t] is required when instrument penalties or constraints are active"))
+        end
+        if ip_t !== nothing
+            ip_t isa AbstractVector{<:Pair} || throw(ArgumentError(
+                "instrument_paths[$t]: expected AbstractVector{<:Pair}, got $(typeof(ip_t))"))
+            p_syms_t = Symbol[first(p) for p in ip_t]
+            for (s, v) in zip(p_syms_t, (last(p) for p in ip_t))
+                s in ce_t.instruments || throw(ArgumentError(
+                    "instrument_paths[$t]: :$s not found in container instruments $(ce_t.instruments)"))
+                length(v) == H || throw(ArgumentError(
+                    "instrument_paths[$t][:$s]: expected length H = $H, got $(length(v))"))
+            end
+            if use_z
+                for s in loss.instruments
+                    s in p_syms_t || throw(ArgumentError(
+                        "instrument_paths[$t]: loss instrument :$s has no announced path"))
+                    s in ce_t.instruments || throw(ArgumentError(
+                        "ce_by_date[$t]: loss instrument :$s not found in instruments $(ce_t.instruments)"))
+                end
+            end
+        end
+    end
+
     delta = fill(T(NaN), n_s, n_d)
     qlev = collect(T, levels)
     bands = n_sim > 0 ? Dict{T,Array{T,3}}(l => fill(T(NaN), n_s, 2, n_d) for l in qlev) : nothing
-    reject = n_sim > 0 ? Dict{T,Matrix{Bool}}(l => falses(n_s, n_d) for l in qlev) : nothing
+    reject = n_sim > 0 ? Dict{T,Matrix{Bool}}(l => fill(false, n_s, n_d) for l in qlev) : nothing
     n_skipped = 0
     for t in 1:n_d
         fc_t = forecasts[t]
@@ -139,39 +276,74 @@ function opp_sequence(forecasts::AbstractVector, ce::PolicyCausalEffects{T},
                     reject[l][:, t] = r.reject[l]
                 end
             end
-        catch
-            n_skipped += 1
+        catch e
+            if e isa SingularException || e isa LAPACKException || e isa PosDefException ||
+               (e isa ArgumentError && (occursin("infeasible", lowercase(e.msg)) ||
+                                        occursin("simulation draw", lowercase(e.msg))))
+                n_skipped += 1
+            else
+                rethrow(e)
+            end
         end
     end
     n_skipped > 0 && @warn "opp_sequence: $n_skipped of $n_d dates skipped (missing forecasts or failed solves) — NaN columns"
 
-    # exact three-part revision decomposition on the plug-in operator
+    # exact three-part revision decomposition on the plug-in operator, with
+    # segment-wise cumulative preference purging so δ_tc[:, t] − δ_tc[:, t−1] ==
+    # news[:, t] + aging[:, t] holds identically for all t >= 2.
     news = zeros(T, n_s, n_d)
     pref = zeros(T, n_s, n_d)
     aging = zeros(T, n_s, n_d)
-    D_prev = nothing
+    delta_tc = fill(T(NaN), n_s, n_d)
+    Dy_prev = nothing
+    Dz_prev = nothing
+    dw_prev = nothing
     fc_prev = nothing
+    ip_prev = nothing
+    cum_pref = zeros(T, n_s)
     for t in 1:n_d
         fc_t = forecasts[t]
-        if fc_t === missing || fc_t === nothing
-            D_prev = nothing
+        if fc_t === missing || fc_t === nothing || !all(isfinite, @view(delta[:, t]))
+            Dy_prev = nothing
+            Dz_prev = nothing
+            dw_prev = nothing
             fc_prev = nothing
+            ip_prev = nothing
+            fill!(cum_pref, zero(T))
             continue
         end
         ce_t = ce_by_date === nothing ? ce : ce_by_date[t]
-        D_t = _opp_operator(ce_t, loss)
-        if D_prev !== nothing
+        ip_t = instrument_paths === nothing ? nothing : instrument_paths[t]
+        Dy_t, Dz_t, dw_t = _opp_operator_full(ce_t, loss; z_wedge=z_wedge)
+        if Dy_prev !== nothing
             ey_t = _stack_loss_forecast(fc_t, loss)
             ey_prev = _stack_loss_forecast(fc_prev, loss)
             ey_shift = _stack_loss_forecast(_shift_forecast(fc_prev), loss)
-            news[:, t] = D_t * (ey_t - ey_shift)
-            pref[:, t] = (D_t - D_prev) * ey_shift
-            aging[:, t] = D_prev * (ey_shift - ey_prev)
+            news_t = Dy_t * (ey_t - ey_shift)
+            pref_t = (Dy_t - Dy_prev) * ey_shift + (dw_t - dw_prev)
+            aging_t = Dy_prev * (ey_shift - ey_prev)
+            if Dz_t !== nothing && Dz_prev !== nothing
+                ep_t = _stack_loss_instruments(ip_t, loss, H)
+                ep_prev = _stack_loss_instruments(ip_prev, loss, H)
+                ep_shift = _shift_instrument_paths(ip_prev, loss, H)
+                news_t .+= Dz_t * (ep_t - ep_shift)
+                pref_t .+= (Dz_t - Dz_prev) * ep_shift
+                aging_t .+= Dz_prev * (ep_shift - ep_prev)
+            end
+            news[:, t] = news_t
+            pref[:, t] = pref_t
+            aging[:, t] = aging_t
+            cum_pref .+= pref_t
+        else
+            fill!(cum_pref, zero(T))
         end
-        D_prev = D_t
+        delta_tc[:, t] = delta[:, t] - cum_pref
+        Dy_prev = Dy_t
+        Dz_prev = Dz_t
+        dw_prev = dw_t
         fc_prev = fc_t
+        ip_prev = ip_t
     end
-    delta_tc = delta .- pref
 
     result = OPPSequence{T}(dts, delta, delta_tc, news, pref, aging, bands, reject,
                             copy(ce.shock_labels), loss.name)

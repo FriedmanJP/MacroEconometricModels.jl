@@ -165,15 +165,16 @@ No data enters — that is the diagnostic's value (a laboratory) and its limit
 - `H::Int=40`: maximum forecast horizon over which full-information and Wold forecast-error variances are compared.
 """
 function forecast_sufficiency(sol::DSGESolution{T},
-                              observables::AbstractVector{Symbol};
+                              observables::AbstractVector;
                               H::Int=40) where {T<:AbstractFloat}
     H >= 1 || throw(ArgumentError("H: expected H >= 1, got $H"))
     spec = sol.spec
     base_vars = spec.augmented ? spec.original_endog : spec.endog
     isempty(observables) && throw(ArgumentError(
         "observables: expected at least one observable"))
+    obs_syms = Symbol[Symbol(s) for s in observables]
     idx = Int[]
-    for s in observables
+    for s in obs_syms
         i = findfirst(==(s), spec.endog)
         i === nothing && throw(ArgumentError(
             "observable :$s not found among the solution's endogenous $(base_vars)"))
@@ -232,6 +233,9 @@ function forecast_sufficiency(sol::DSGESolution{T},
     one_step = ratio[1, :]
     invertible = maximum(abs.(one_step .- 1)) < T(1e-6)
 
-    ForecastSufficiency{T}(collect(Symbol, observables), ratio, Vector{T}(one_step),
+    ForecastSufficiency{T}(obs_syms, ratio, Vector{T}(one_step),
                            invertible, H)
 end
+
+include("model_ha_v2.jl")
+include("modesty.jl")

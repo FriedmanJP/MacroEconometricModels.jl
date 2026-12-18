@@ -249,7 +249,7 @@ export hand_to_mouth, ceiling_mass, ct_two_asset_stationarity
 export PolicyCausalEffects, PolicyRule, PolicyLoss, is_square
 # Rule templates + loss builders (CF-02, #382)
 export rate_peg_rule, rate_target_rule, inflation_target_rule, output_gap_rule
-export ngdp_rule, taylor_rule, custom_rule
+export ngdp_rule, taylor_rule, custom_rule, stack_rules, n_rules
 export weight_matrix, policy_loss, ait_loss, smoothing_penalty
 # Empirical causal-effect adapters (CF-04, #384)
 export BaselinePath, WoldRepresentation
@@ -272,8 +272,8 @@ export optimal_policy, optimal_rule
 export CounterfactualMoments, counterfactual_moments
 # Barnichon-Mesters OPP (CF-13, #393; inference CF-14, #394)
 export OPPResult, opp, estimate_opp
-# Constrained OPP (CF-15, #395)
-export OPPConstraint, PathFloorConstraint, FunctionConstraint
+# Constrained OPP (CF-15, #395; #1120)
+export OPPConstraint, PathFloorConstraint, FunctionConstraint, ConstrainedOPPResult
 export constrained_opp, zlb_constraint
 # OPP sequences + time consistency (CF-16, #396)
 export OPPSequence, opp_sequence, opp_sensitivity, robust_weights
@@ -281,9 +281,9 @@ export OPPSequence, opp_sequence, opp_sensitivity, robust_weights
 export ModelBankMember, estimate_irf_matching, posterior_model_probs, model_average
 # Historical/conditional counterfactuals (CF-18, #398)
 export CounterfactualHistory, counterfactual_forecast, counterfactual_history
-# Spanning + forecast-sufficiency diagnostics (CF-19, #399)
-export SpanningDiagnostic, ForecastSufficiency
-export spanning_diagnostic, forecast_sufficiency
+# Spanning + forecast-sufficiency + modesty + Lucas-wedge diagnostics (CF-19, #399; #1120)
+export SpanningDiagnostic, ForecastSufficiency, ModestyDiagnostic, LucasWedgeDecomposition
+export spanning_diagnostic, forecast_sufficiency, test_modesty, lucas_wedge_decomposition
 
 # Rational Inattention (Pillar 8 LQG, Dynamic, Multi-Block & Diagnostics; DSL-07, #1031)
 export RationalInattentionProblem, SimsKalmanSolution, solve_ri_kalman
@@ -852,7 +852,7 @@ export fit, coef, vcov, residuals, predict, fitted
 export r2, adjr2, aic, bic, dof, dof_residual, nobs
 export loglikelihood, nullloglikelihood, deviance, nulldeviance
 export confint, stderror, islinear, coefnames, coeftable, isfitted
-export modelmatrix, response, responsename, weights
+export modelmatrix, response, responsename, weights, pvalue
 export thresholds, ModelCoefTable
 
 # =============================================================================

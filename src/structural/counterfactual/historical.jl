@@ -63,29 +63,143 @@ _cf18_p(post::BVARPosterior) = post.p
 _cf18_varnames(m::VARModel) = m.varnames
 _cf18_varnames(post::BVARPosterior) = post.varnames
 
-# Build the revision BaselinePath (+ the carry-over forecast for add-back).
-function _revision_baseline(m, data::AbstractMatrix{T}, t::Int, H::Int,
-                            outcomes, instruments, label::String) where {T<:AbstractFloat}
-    vn = _cf18_varnames(m)
-    p = _cf18_p(m)
-    B = Matrix{T}(_cf18_point_B(m))
+function _var_unconditional_mean(B::AbstractMatrix{T}, p::Int) where {T<:AbstractFloat}
+    n = size(B, 2)
+    A = extract_ar_coefficients(Matrix{T}(B), n, p)
+    c = Vector{T}(B[1, :])
+    all(iszero, c) && return zeros(T, n)
+    A_sum = zeros(T, n, n)
+    for l in 1:p
+        A_sum .+= A[l]
+    end
+    I_minus_A = Matrix{T}(I, n, n) - A_sum
+    kappa = try
+        cond(I_minus_A, 1)
+    catch
+        T(Inf)
+    end
+    if isfinite(kappa) && kappa <= T(1e8)
+        F = lu(I_minus_A; check=false)
+        issuccess(F) && return Vector{T}(F \ c)
+    end
+    return zeros(T, n)
+end
+
+function _cf18_extract_data_and_dates(::Type{T}, data, t_range::Union{Nothing,AbstractUnitRange{Int}},
+                                      dates) where {T<:AbstractFloat}
+    if data isa TimeSeriesData
+        dat = Matrix{T}(data.data)
+        vn_ts = String.(data.varnames)
+        auto_dts = if dates !== nothing
+            String[string(d) for d in dates]
+        elseif t_range !== nothing && !isempty(data.dates)
+            last(t_range) <= length(data.dates) || throw(ArgumentError(
+                "t_range exceeds TimeSeriesData length $(length(data.dates))"))
+            String[string(data.dates[t]) for t in t_range]
+        elseif t_range !== nothing
+            String[string("t", t) for t in t_range]
+        else
+            String[]
+        end
+        return dat, auto_dts, vn_ts
+    elseif data isa AbstractMatrix{<:Real}
+        dat = Matrix{T}(data)
+        dts = if dates !== nothing
+            String[string(d) for d in dates]
+        elseif t_range !== nothing
+            String[string("t", t) for t in t_range]
+        else
+            String[]
+        end
+        return dat, dts, nothing
+    else
+        throw(ArgumentError(
+            "data: expected AbstractMatrix{<:Real} or TimeSeriesData, got $(typeof(data))"))
+    end
+end
+
+function _cf18_resolve_targets(::Type{T}, targets, out_syms::Vector{Symbol},
+                               out_idx::Vector{Int}, mu_var::Vector{T}) where {T<:AbstractFloat}
+    targets === nothing && return T[mu_var[j] for j in out_idx]
+    if targets isa AbstractVector{<:Pair}
+        tmap = Dict{Symbol,T}(Symbol(first(p)) => T(last(p)) for p in targets)
+        return T[get(tmap, s, mu_var[out_idx[i]]) for (i, s) in enumerate(out_syms)]
+    elseif targets isa AbstractVector{<:Real}
+        length(targets) == length(out_syms) || throw(ArgumentError(
+            "targets: expected length $(length(out_syms)), got $(length(targets))"))
+        return Vector{T}(targets)
+    else
+        throw(ArgumentError("targets: expected nothing, Vector{<:Real}, or Vector{<:Pair}"))
+    end
+end
+
+# Residual bootstrap of VAR coefficient matrix B ((1+np) × n) using a pre-drawn local RNG.
+function _cf18_bootstrap_var_B(m::VARModel{T}, dat::Matrix{T}, local_rng::AbstractRNG) where {T<:AbstractFloat}
+    T_obs, n = size(dat)
+    p = m.p
+    T_eff = T_obs - p
+    T_eff > n * p + 1 || return Matrix{T}(m.B)
+    A = extract_ar_coefficients(m.B, n, p)
+    c = Vector{T}(m.B[1, :])
+    U = size(m.U, 1) > 0 ? m.U : begin
+        Y_dep, X_reg = construct_var_matrices(dat, p)
+        Y_dep - X_reg * m.B
+    end
+    n_u = size(U, 1)
+    all(iszero, U) && return Matrix{T}(m.B)
+    U_cent = U .- mean(U; dims=1)
+    Y_sim = Matrix{T}(undef, T_obs, n)
+    Y_sim[1:p, :] .= @view dat[1:p, :]
+    buf = Vector{T}(undef, n)
+    for t in (p + 1):T_obs
+        copyto!(buf, c)
+        for l in 1:p
+            mul!(buf, A[l], @view(Y_sim[t - l, :]), one(T), one(T))
+        end
+        idx = rand(local_rng, 1:n_u)
+        @inbounds for j in 1:n
+            Y_sim[t, j] = buf[j] + U_cent[idx, j]
+        end
+    end
+    Y_b, X_b = construct_var_matrices(Y_sim, p)
+    F = qr(X_b, ColumnNorm())
+    return Matrix{T}(F \ Y_b)
+end
+
+# Build the revision BaselinePath (+ the carry-over forecast for add-back) for explicit B.
+function _revision_baseline_B(B::AbstractMatrix{T}, vn::Vector{String}, p::Int,
+                              data::AbstractMatrix{T}, t::Int, H::Int,
+                              out_pairs, ins_pairs, label::String) where {T<:AbstractFloat}
     d = _forecast_revisions(B, data, t, p, H)
-    out_syms = Symbol[first(q) for q in outcomes]
-    out_idx = Int[_cf_resolve(last(q), vn, "variable") for q in outcomes]
-    ins_syms = Symbol[first(q) for q in instruments]
-    ins_idx = Int[_cf_resolve(last(q), vn, "variable") for q in instruments]
+    out_syms = Symbol[first(q) for q in out_pairs]
+    out_idx = Int[_cf_resolve(last(q), vn, "variable") for q in out_pairs]
+    ins_syms = Symbol[first(q) for q in ins_pairs]
+    ins_idx = Int[_cf_resolve(last(q), vn, "variable") for q in ins_pairs]
     base = BaselinePath{T}(out_syms, ins_syms,
                            [Vector{T}(d[:, j]) for j in out_idx],
                            [Vector{T}(d[:, j]) for j in ins_idx],
                            nothing, nothing, H, label)
-    carry = _var_forecast_path(B, @view(data[1:t-1, :]), p, H)   # ŷ_{t-1+r|t-1}
+    carry = _var_forecast_path(B, @view(data[1:t-1, :]), p, H)
     return base, carry, out_idx, ins_idx
 end
 
-_cf18_solve(base, ce, policy::PolicyRule; draws, z_wedge) =
-    counterfactual_rule(base, ce, policy; draws=draws)
-_cf18_solve(base, ce, policy::PolicyLoss; draws, z_wedge) =
-    optimal_policy(base, ce, policy; draws=draws, z_wedge=z_wedge)
+function _revision_baseline(m, data::AbstractMatrix{T}, t::Int, H::Int,
+                            outcomes, instruments, label::String) where {T<:AbstractFloat}
+    out_pairs = _cf_normalize_var_pairs(outcomes)
+    ins_pairs = _cf_normalize_var_pairs(instruments)
+    return _revision_baseline_B(Matrix{T}(_cf18_point_B(m)), _cf18_varnames(m),
+                                _cf18_p(m), data, t, H, out_pairs, ins_pairs, label)
+end
+
+_cf18_solve(base, ce, policy::PolicyRule; draws, z_wedge, mode=:news, floor=nothing,
+            ridge=0.0, ridge_weights=nothing, rule_weights=nothing) =
+    counterfactual_rule(base, ce, policy; draws=draws, mode=mode, floor=floor,
+                        ridge=ridge, ridge_weights=ridge_weights,
+                        rule_weights=rule_weights)
+_cf18_solve(base, ce, policy::PolicyLoss; draws, z_wedge, mode=:news, floor=nothing,
+            ridge=0.0, ridge_weights=nothing, rule_weights=nothing) =
+    optimal_policy(base, ce, policy; draws=draws, z_wedge=z_wedge, mode=mode,
+                   floor=floor, ridge=ridge, ridge_weights=ridge_weights)
 
 """
     counterfactual_forecast(m, data_through_tstar, ce, policy;
@@ -113,31 +227,85 @@ vector set (losses only).
 - `add_back::Symbol=:forecast`: whether to add the revision back onto the pre-existing forecast (`:forecast`) or return the pure revision (`:none`).
 """
 function counterfactual_forecast(m::Union{VARModel{T},BVARPosterior{T}},
-                                 data_through_tstar::AbstractMatrix{<:Real},
+                                 data_through_tstar::Union{AbstractMatrix{<:Real},TimeSeriesData},
                                  ce::PolicyCausalEffects{T},
                                  policy::Union{PolicyRule{T},PolicyLoss{T}};
-                                 outcomes::AbstractVector{<:Pair},
-                                 instruments::AbstractVector{<:Pair}=Pair{Symbol,Int}[],
+                                 outcomes::AbstractVector,
+                                 instruments::AbstractVector=Pair{Symbol,Int}[],
                                  H::Int=ce.H,
                                  wedge_init::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing,
+                                 targets=nothing,
+                                 mode::Symbol=:news,
+                                 floor=nothing,
+                                 ridge::Real=0.0,
+                                 ridge_weights=nothing,
+                                 rule_weights=nothing,
                                  draws::Symbol=:auto,
                                  add_back::Symbol=:forecast) where {T<:AbstractFloat}
     add_back in (:forecast, :none) || throw(ArgumentError(
         "add_back: expected :forecast or :none, got :$add_back"))
     H == ce.H || throw(ArgumentError(
         "H = $H must equal the container H = $(ce.H)"))
-    data = Matrix{T}(data_through_tstar)
+    out_pairs = _cf_normalize_var_pairs(outcomes)
+    ins_pairs = _cf_normalize_var_pairs(instruments)
+    data, _, _ = _cf18_extract_data_and_dates(T, data_through_tstar, nothing, nothing)
     t = size(data, 1)
-    base, carry, out_idx, ins_idx = _revision_baseline(m, data, t, H,
-                                                       outcomes, instruments,
-                                                       "forecast revision @t*=$t")
-    pc = _cf18_solve(base, ce, policy; draws=draws,
-                     z_wedge=(policy isa PolicyLoss ? wedge_init : nothing))
-    add_back == :none && return pc
+    B_pt = Matrix{T}(_cf18_point_B(m))
+    p = _cf18_p(m)
+    vn = _cf18_varnames(m)
+    base, carry, out_idx, ins_idx = _revision_baseline_B(B_pt, vn, p, data, t, H,
+                                                         out_pairs, ins_pairs,
+                                                         "forecast revision @t*=$t")
+    if add_back == :none
+        return _cf18_solve(base, ce, policy; draws=draws,
+                           z_wedge=(policy isa PolicyLoss ? wedge_init : nothing),
+                           mode=mode, floor=floor, ridge=ridge,
+                           ridge_weights=ridge_weights, rule_weights=rule_weights)
+    end
 
-    # shift baseline/counterfactual (and bands) by the pre-existing trajectory
     shift_x = [Vector{T}(carry[:, j]) for j in out_idx]
     shift_z = [Vector{T}(carry[:, j]) for j in ins_idx]
+
+    # When `policy isa PolicyLoss` with smoothing penalty (`W_z` / `wedge_init`)
+    # or `floor !== nothing`, evaluate the quadratic loss on total outcome gaps
+    # (carry_x - targets + d_x) and instrument levels (carry_z + d_z) so steady-state
+    # instrument levels cancel cleanly against `wedge_init` without compounding.
+    use_total_loss = policy isa PolicyLoss && (policy.W_z !== nothing || wedge_init !== nothing || floor !== nothing)
+    if use_total_loss
+        mu_var = _var_unconditional_mean(B_pt, p)
+        mu_x = _cf18_resolve_targets(T, targets, base.outcomes, out_idx, mu_var)
+        base_tot = BaselinePath{T}(base.outcomes, base.instruments,
+                                   [(shift_x[i] .- mu_x[i]) + base.x[i] for i in eachindex(shift_x)],
+                                   [shift_z[k] + base.z[k] for k in eachindex(shift_z)],
+                                   nothing, nothing, H, base.label)
+        pc = _cf18_solve(base_tot, ce, policy; draws=draws, z_wedge=wedge_init,
+                         mode=mode, floor=floor, ridge=ridge,
+                         ridge_weights=ridge_weights, rule_weights=rule_weights)
+        xb = [pc.x_base[i] .+ mu_x[i] for i in eachindex(shift_x)]
+        x_cf = [pc.x_cf[i] .+ mu_x[i] for i in eachindex(shift_x)]
+        xbands = pc.x_bands === nothing ? nothing :
+                 [pc.x_bands[i] .+ mu_x[i] for i in eachindex(shift_x)]
+        return PolicyCounterfactual{T}(pc.outcomes, pc.instruments, xb, pc.z_base, x_cf, pc.z_cf,
+                                       xbands, pc.z_bands, pc.nu, pc.shock_labels,
+                                       pc.error_path, pc.rel_residual, pc.rel_residual_bands,
+                                       pc.spanned, pc.rule_name, pc.H, pc.quantile_levels,
+                                       pc.n_draws_used, pc.n_draws_failed,
+                                       pc.loss_base, pc.loss_cf, pc.foc_norm)
+    end
+
+    # For PolicyRule with a level floor under add_back=:forecast, shift the floor into revision space
+    floor_rev = if floor !== nothing && policy isa PolicyRule
+        fls = _cf_normalize_floors(T, base.instruments, H, floor)
+        Pair{Symbol,Vector{T}}[nf.instrument => (nf.bound - shift_z[nf.inst_idx]) for nf in fls]
+    else
+        floor
+    end
+
+    pc = _cf18_solve(base, ce, policy; draws=draws,
+                     z_wedge=(policy isa PolicyLoss ? wedge_init : nothing),
+                     mode=mode, floor=floor_rev, ridge=ridge,
+                     ridge_weights=ridge_weights, rule_weights=rule_weights)
+
     xb = [pc.x_base[i] + shift_x[i] for i in eachindex(shift_x)]
     zb = [pc.z_base[k] + shift_z[k] for k in eachindex(shift_z)]
     x_cf = [pc.x_cf[i] + shift_x[i] for i in eachindex(shift_x)]
@@ -152,6 +320,130 @@ function counterfactual_forecast(m::Union{VARModel{T},BVARPosterior{T}},
                             pc.spanned, pc.rule_name, pc.H, pc.quantile_levels,
                             pc.n_draws_used, pc.n_draws_failed,
                             pc.loss_base, pc.loss_cf, pc.foc_norm)
+end
+
+counterfactual_forecast(m::VARModel, ce::PolicyCausalEffects, policy::Union{PolicyRule,PolicyLoss}; kwargs...) =
+    counterfactual_forecast(m, m.Y, ce, policy; kwargs...)
+counterfactual_forecast(post::BVARPosterior, ce::PolicyCausalEffects, policy::Union{PolicyRule,PolicyLoss}; kwargs...) =
+    counterfactual_forecast(post, post.data, ce, policy; kwargs...)
+
+# One pass of the historical-evolution recursion for a fixed (B_use, ce_use) pair.
+# Top-level helper (zero closure captures / zero Core.Box sharing across _parallel_for threads).
+function _cf18_run_single_history(B_use::AbstractMatrix{T},
+                                  ce_use::PolicyCausalEffects{T},
+                                  dat::Matrix{T},
+                                  t_range::AbstractUnitRange{Int},
+                                  p::Int,
+                                  H::Int,
+                                  vn::Vector{String},
+                                  out_pairs,
+                                  ins_pairs,
+                                  out_syms::Vector{Symbol},
+                                  out_idx::Vector{Int},
+                                  ins_idx::Vector{Int},
+                                  policy::Union{PolicyRule{T},PolicyLoss{T}},
+                                  wedge_builder,
+                                  targets,
+                                  floor,
+                                  ridge::Real,
+                                  ridge_weights,
+                                  rule_weights,
+                                  use_total_loss::Bool;
+                                  record::Bool=false) where {T<:AbstractFloat}
+    n_d = length(t_range)
+    n_x = length(ce_use.outcomes)
+    n_v = n_x + length(ce_use.instruments)
+    n_s = n_shocks(ce_use)
+    rolled_raw = zeros(T, H, n_v)
+    rolled_cf = zeros(T, H, n_v)
+    cf_out = Matrix{T}(undef, n_d, n_v)
+    realized_out = Matrix{T}(undef, n_d, n_v)
+    nus_out = record ? Matrix{T}(undef, n_s, n_d) : Matrix{T}(undef, 0, 0)
+    rrs_out = record ? Vector{T}(undef, n_d) : T[]
+    # Initialize z_lag from the actual pre-window realized instrument level
+    # dat[first(t_range) - 1, ins_idx[1]] (equals 0 when pre-window state is 0).
+    z_lag = (wedge_builder !== nothing && !isempty(ins_idx)) ?
+            dat[first(t_range) - 1, ins_idx[1]] : zero(T)
+    mu_var = use_total_loss ? _var_unconditional_mean(B_use, p) : T[]
+    mu_x = use_total_loss ? _cf18_resolve_targets(T, targets, out_syms, out_idx, mu_var) : T[]
+    all_idx = vcat(out_idx, ins_idx)
+
+    for (j, t) in enumerate(t_range)
+        base, carry, _, _ = _revision_baseline_B(B_use, vn, p, dat, t, H, out_pairs,
+                                                 ins_pairs, "revision @t=$t")
+        # Advance pre-date-t accumulators onto date-t's calendar BEFORE solving
+        for M_acc in (rolled_raw, rolled_cf)
+            M_acc[1:end-1, :] = M_acc[2:end, :]
+            M_acc[end, :] .= zero(T)
+        end
+
+        # Counterfactual pre-date-t carry-over forecast trajectory in levels
+        carry_cf_x = [Vector{T}(carry[:, out_idx[i]]) - rolled_raw[:, i] + rolled_cf[:, i]
+                      for i in eachindex(out_idx)]
+        carry_cf_z = [Vector{T}(carry[:, ins_idx[k]]) - rolled_raw[:, n_x + k] + rolled_cf[:, n_x + k]
+                      for k in eachindex(ins_idx)]
+
+        zw = wedge_builder === nothing ? nothing : [Vector{T}(wedge_builder(z_lag))]
+
+        local nu_t::Vector{T}
+        local rr_t::T
+        local x_rev_cf::Vector{Vector{T}}
+        local z_rev_cf::Vector{Vector{T}}
+        if use_total_loss
+            # Solve smoothing / floor loss on total counterfactual outcome gaps &
+            # instrument levels so z_lag matches instrument units without drift.
+            base_tot = BaselinePath{T}(base.outcomes, base.instruments,
+                                       [(carry_cf_x[i] .- mu_x[i]) + base.x[i] for i in eachindex(out_idx)],
+                                       [carry_cf_z[k] + base.z[k] for k in eachindex(ins_idx)],
+                                       nothing, nothing, H, base.label)
+            pc_tot = _suppress_warnings() do
+                _cf18_solve(base_tot, ce_use, policy; draws=:off, z_wedge=zw,
+                            mode=:news, floor=floor, ridge=ridge,
+                            ridge_weights=ridge_weights, rule_weights=rule_weights)
+            end
+            nu_t = pc_tot.nu
+            rr_t = pc_tot.rel_residual
+            x_rev_cf = [base.x[i] + ce_use.Theta_x[i] * nu_t for i in eachindex(ce_use.outcomes)]
+            z_rev_cf = [base.z[k] + ce_use.Theta_z[k] * nu_t for k in eachindex(ce_use.instruments)]
+        else
+            floor_rev = if floor !== nothing
+                fls = _cf_normalize_floors(T, ce_use.instruments, H, floor)
+                Pair{Symbol,Vector{T}}[nf.instrument => (nf.bound - carry_cf_z[nf.inst_idx]) for nf in fls]
+            else
+                nothing
+            end
+            pc = _suppress_warnings() do
+                _cf18_solve(base, ce_use, policy; draws=:off, z_wedge=zw,
+                            mode=:news, floor=floor_rev, ridge=ridge,
+                            ridge_weights=ridge_weights, rule_weights=rule_weights)
+            end
+            nu_t = pc.nu
+            rr_t = pc.rel_residual
+            x_rev_cf = pc.x_cf
+            z_rev_cf = pc.z_cf
+        end
+
+        for i in eachindex(ce_use.outcomes)
+            rolled_raw[:, i] .+= base.x[i]
+            rolled_cf[:, i] .+= x_rev_cf[i]
+        end
+        for k in eachindex(ce_use.instruments)
+            rolled_raw[:, n_x + k] .+= base.z[k]
+            rolled_cf[:, n_x + k] .+= z_rev_cf[k]
+        end
+        for (v, col) in enumerate(all_idx)
+            realized_out[j, v] = dat[t, col]
+            cf_out[j, v] = dat[t, col] - rolled_raw[1, v] + rolled_cf[1, v]
+        end
+        if record
+            nus_out[:, j] = nu_t
+            rrs_out[j] = rr_t
+        end
+        if wedge_builder !== nothing
+            z_lag = cf_out[j, n_x + 1]
+        end
+    end
+    return realized_out, cf_out, nus_out, rrs_out
 end
 
 """
@@ -196,27 +488,40 @@ ZLB-era wedge adjustments are a documentation-level pattern: use
 - `quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)`: quantile levels computed across counterfactual path draws.
 """
 function counterfactual_history(m::Union{VARModel{T},BVARPosterior{T}},
-                                data::AbstractMatrix{<:Real},
+                                data::Union{AbstractMatrix{<:Real},TimeSeriesData},
                                 t_range::AbstractUnitRange{Int},
                                 ce::PolicyCausalEffects{T},
                                 policy::Union{PolicyRule{T},PolicyLoss{T}};
-                                outcomes::AbstractVector{<:Pair},
-                                instruments::AbstractVector{<:Pair}=Pair{Symbol,Int}[],
+                                outcomes::AbstractVector,
+                                instruments::AbstractVector=Pair{Symbol,Int}[],
                                 H::Int=ce.H,
-                                dates::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
+                                dates::Union{Nothing,AbstractVector}=nothing,
                                 wedge_builder::Union{Nothing,Function}=nothing,
+                                targets=nothing,
+                                mode::Symbol=:news,
+                                floor=nothing,
+                                ridge::Real=0.0,
+                                ridge_weights=nothing,
+                                rule_weights=nothing,
                                 draws::Symbol=:auto,
-                                quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)) where {T<:AbstractFloat}
+                                var_boot::Int=0,
+                                quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84),
+                                seed::Union{Integer,Nothing}=nothing,
+                                rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+    rng = _resolve_repro_rng(rng, seed)
     H == ce.H || throw(ArgumentError(
         "H = $H must equal the container H = $(ce.H)"))
-    dat = Matrix{T}(data)
+    var_boot >= 0 || throw(ArgumentError("var_boot: expected >= 0, got $var_boot"))
     n_d = length(t_range)
     n_d >= 1 || throw(ArgumentError("t_range: expected at least one date"))
+    dat, dts, _ = _cf18_extract_data_and_dates(T, data, t_range, dates)
     last(t_range) <= size(dat, 1) || throw(ArgumentError(
         "t_range exceeds the data length $(size(dat, 1))"))
+    p = _cf18_p(m)
+    first(t_range) > p || throw(ArgumentError(
+        "forecast revisions need t > p (origin t = $(first(t_range)), lags p = $p)"))
     n_d <= H - 1 || throw(ArgumentError(
         "window length $(n_d) exceeds H − 1 = $(H - 1): the revision roll would truncate — increase H"))
-    dts = dates === nothing ? [string("t", t) for t in t_range] : String.(collect(dates))
     length(dts) == n_d || throw(ArgumentError(
         "dates: expected $n_d labels, got $(length(dts))"))
     wedge_builder !== nothing && !(policy isa PolicyLoss) && throw(ArgumentError(
@@ -225,79 +530,83 @@ function counterfactual_history(m::Union{VARModel{T},BVARPosterior{T}},
         "wedge_builder threading requires exactly one instrument"))
     draws in (:auto, :on, :off) || throw(ArgumentError(
         "draws: expected :auto, :on or :off, got :$draws"))
-    nd = n_draws(ce)
-    use_draws = draws == :on || (draws == :auto && nd > 0)
-    use_draws && nd == 0 && throw(ArgumentError(
-        "draws = :on requires a draws-bearing container"))
 
-    vars = vcat(ce.outcomes, ce.instruments)
+    ce_eff = _cf_mode_transform(ce, mode)
+    out_pairs = _cf_normalize_var_pairs(outcomes)
+    ins_pairs = _cf_normalize_var_pairs(instruments)
+    vn = _cf18_varnames(m)
+    out_syms = Symbol[first(q) for q in out_pairs]
+    out_idx = Int[_cf_resolve(last(q), vn, "variable") for q in out_pairs]
+    ins_syms = Symbol[first(q) for q in ins_pairs]
+    ins_idx = Int[_cf_resolve(last(q), vn, "variable") for q in ins_pairs]
+    _ = _cf_normalize_floors(T, ce_eff.instruments, H, floor)
+
+    nd_ce = n_draws(ce_eff)
+    nd_bvar = m isa BVARPosterior ? size(m.B_draws, 1) : 0
+    nd_boot = (m isa VARModel && var_boot > 0) ? var_boot : 0
+    has_any_draws = nd_ce > 0 || nd_bvar > 0 || nd_boot > 0
+    use_draws = draws == :on || (draws == :auto && has_any_draws)
+    use_draws && !has_any_draws && throw(ArgumentError(
+        "draws = :on requires a draws-bearing container, a BVARPosterior, or var_boot > 0"))
+
+    vars = vcat(ce_eff.outcomes, ce_eff.instruments)
     n_v = length(vars)
-    n_x = length(ce.outcomes)
-    n_s = n_shocks(ce)
+    n_x = length(ce_eff.outcomes)
+    n_s = n_shocks(ce_eff)
     qlev = collect(T, quantiles)
+    B_pt = Matrix{T}(_cf18_point_B(m))
 
-    # one pass of the recursion for a fixed container (point or one draw)
-    function _run(ce_use::PolicyCausalEffects{T}; record::Bool=false)
-        rolled_raw = zeros(T, H, n_v)
-        rolled_cf = zeros(T, H, n_v)
-        cf = Matrix{T}(undef, n_d, n_v)
-        realized = Matrix{T}(undef, n_d, n_v)
-        nus = record ? Matrix{T}(undef, n_s, n_d) : Matrix{T}(undef, 0, 0)
-        rrs = record ? Vector{T}(undef, n_d) : T[]
-        z_lag = zero(T)
-        out_idx = Int[]
-        ins_idx = Int[]
-        for (j, t) in enumerate(t_range)
-            base, _, oi, ii = _revision_baseline(m, dat, t, H, outcomes,
-                                                 instruments, "revision @t=$t")
-            out_idx, ins_idx = oi, ii
-            zw = wedge_builder === nothing ? nothing : [Vector{T}(wedge_builder(z_lag))]
-            pc = _suppress_warnings() do
-                _cf18_solve(base, ce_use, policy; draws=:off, z_wedge=zw)
-            end
-            # roll both accumulators forward and add this date's revisions
-            for M in (rolled_raw, rolled_cf)
-                M[1:end-1, :] = M[2:end, :]
-                M[end, :] .= zero(T)
-            end
-            for (i, _) in enumerate(ce_use.outcomes)
-                rolled_raw[:, i] .+= base.x[i]
-                rolled_cf[:, i] .+= pc.x_cf[i]
-            end
-            for (k, _) in enumerate(ce_use.instruments)
-                rolled_raw[:, n_x+k] .+= base.z[k]
-                rolled_cf[:, n_x+k] .+= pc.z_cf[k]
-            end
-            for (v, col) in enumerate(vcat(out_idx, ins_idx))
-                realized[j, v] = dat[t, col]
-                cf[j, v] = dat[t, col] - rolled_raw[1, v] + rolled_cf[1, v]
-            end
-            if record
-                nus[:, j] = pc.nu
-                rrs[j] = pc.rel_residual
-            end
-            if wedge_builder !== nothing
-                z_lag = cf[j, n_x+1]     # previous COUNTERFACTUAL instrument level
-            end
-        end
-        return realized, cf, nus, rrs
-    end
+    use_total_loss = policy isa PolicyLoss &&
+                     (wedge_builder !== nothing || policy.W_z !== nothing || floor !== nothing)
 
-    realized, cf, nus, rrs = _run(ce; record=true)
+    realized, cf, nus, rrs = _cf18_run_single_history(
+        B_pt, ce_eff, dat, t_range, p, H, vn, out_pairs, ins_pairs,
+        out_syms, out_idx, ins_idx, policy, wedge_builder, targets,
+        floor, ridge, ridge_weights, rule_weights, use_total_loss; record=true)
 
     cf_bands = nothing
     n_used = 0
     n_failed = 0
     if use_draws
-        sims = Array{T,3}(undef, n_d, n_v, nd)
-        keep = falses(nd)
-        for d in 1:nd
-            ce_d = PolicyCausalEffects{T}(ce.outcomes, ce.instruments,
-                                          [Matrix{T}(ce.Theta_x_draws[i][:, :, d]) for i in eachindex(ce.outcomes)],
-                                          [Matrix{T}(ce.Theta_z_draws[k][:, :, d]) for k in eachindex(ce.instruments)],
-                                          nothing, nothing, H, ce.shock_labels, ce.source)
+        nd_tot = nd_ce > 0 ? (nd_boot > 0 ? max(nd_ce, nd_boot) : nd_ce) :
+                 (nd_bvar > 0 ? nd_bvar : nd_boot)
+        # Pre-draw deterministic per-simulation seeds (1T == NT invariant)
+        draw_seeds = rand(rng, UInt64, nd_tot)
+        B_boot_draws = if nd_boot > 0
+            Bs = Vector{Matrix{T}}(undef, nd_boot)
+            b_seeds = rand(rng, UInt64, nd_boot)
+            _parallel_for(nd_boot) do b
+                Bs[b] = _cf18_bootstrap_var_B(m::VARModel{T}, dat, Random.Xoshiro(b_seeds[b]))
+            end
+            Bs
+        else
+            Matrix{T}[]
+        end
+
+        sims = Array{T,3}(undef, n_d, n_v, nd_tot)
+        keep = fill(false, nd_tot)
+        _parallel_for(nd_tot) do d
+            lrng = Random.Xoshiro(draw_seeds[d])
+            d_ce = nd_ce == 0 ? 0 : (nd_ce == nd_tot ? d : rand(lrng, 1:nd_ce))
+            ce_d = d_ce == 0 ? ce_eff :
+                   PolicyCausalEffects{T}(ce_eff.outcomes, ce_eff.instruments,
+                                          [Matrix{T}(@view(ce_eff.Theta_x_draws[i][:, :, d_ce])) for i in eachindex(ce_eff.outcomes)],
+                                          [Matrix{T}(@view(ce_eff.Theta_z_draws[k][:, :, d_ce])) for k in eachindex(ce_eff.instruments)],
+                                          nothing, nothing, H, ce_eff.shock_labels, ce_eff.source)
+            B_d = if nd_bvar > 0
+                d_b = nd_bvar == nd_tot ? d : rand(lrng, 1:nd_bvar)
+                Matrix{T}(@view((m::BVARPosterior{T}).B_draws[d_b, :, :]))
+            elseif nd_boot > 0
+                d_b = nd_boot == nd_tot ? d : rand(lrng, 1:nd_boot)
+                B_boot_draws[d_b]
+            else
+                B_pt
+            end
             try
-                _, cf_d, _, _ = _run(ce_d)
+                _, cf_d, _, _ = _cf18_run_single_history(
+                    B_d, ce_d, dat, t_range, p, H, vn, out_pairs, ins_pairs,
+                    out_syms, out_idx, ins_idx, policy, wedge_builder, targets,
+                    floor, ridge, ridge_weights, rule_weights, use_total_loss; record=false)
                 if all(isfinite, cf_d)
                     sims[:, :, d] = cf_d
                     keep[d] = true
@@ -308,12 +617,12 @@ function counterfactual_history(m::Union{VARModel{T},BVARPosterior{T}},
         end
         used = findall(keep)
         n_used = length(used)
-        n_failed = nd - n_used
-        n_failed > 0 && @warn "counterfactual_history: $n_failed of $nd draws failed and were dropped"
+        n_failed = nd_tot - n_used
+        n_failed > 0 && @warn "counterfactual_history: $n_failed of $nd_tot draws failed and were dropped"
         if n_used > 0
             cf_bands = Array{T,3}(undef, n_d, n_v, length(qlev))
             for j in 1:n_d, v in 1:n_v, (qi, q) in enumerate(qlev)
-                cf_bands[j, v, qi] = quantile(@view(sims[j, v, used]), q)
+                cf_bands[j, v, qi] = T(quantile(@view(sims[j, v, used]), q))
             end
         end
     end
@@ -321,3 +630,11 @@ function counterfactual_history(m::Union{VARModel{T},BVARPosterior{T}},
     CounterfactualHistory{T}(dts, vars, realized, cf, cf_bands, nus, rrs,
                              policy.name, H, qlev, n_used, n_failed)
 end
+
+counterfactual_history(m::VARModel, t_range::AbstractUnitRange{Int},
+                       ce::PolicyCausalEffects, policy::Union{PolicyRule,PolicyLoss}; kwargs...) =
+    counterfactual_history(m, m.Y, t_range, ce, policy; kwargs...)
+
+counterfactual_history(post::BVARPosterior, t_range::AbstractUnitRange{Int},
+                       ce::PolicyCausalEffects, policy::Union{PolicyRule,PolicyLoss}; kwargs...) =
+    counterfactual_history(post, post.data, t_range, ce, policy; kwargs...)

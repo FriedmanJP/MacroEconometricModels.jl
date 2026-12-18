@@ -122,15 +122,33 @@ struct ConditionalForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     shocks::Matrix{T}
     identification::Symbol
     n_draws::Int
+    driving_shocks::Vector{Int}
+    kl_divergence::T
+    kl_plausibility::T
     manifest::Union{ReproManifest,Nothing}
 end
+
+ConditionalForecast{T}(forecast, ci_lower, ci_upper, horizon, conf_level, varnames,
+                       conditions, unconditional, shocks, identification, n_draws,
+                       manifest::Union{ReproManifest,Nothing}) where {T<:AbstractFloat} =
+    ConditionalForecast{T}(forecast, ci_lower, ci_upper, horizon, conf_level, varnames,
+                           conditions, unconditional, shocks, identification, n_draws,
+                           collect(1:size(shocks, 2)), T(NaN), T(NaN), manifest)
 
 ConditionalForecast{T}(forecast, ci_lower, ci_upper, horizon, conf_level, varnames,
                        conditions, unconditional, shocks, identification, n_draws;
                        manifest=nothing) where {T<:AbstractFloat} =
     ConditionalForecast{T}(forecast, ci_lower, ci_upper, horizon, conf_level, varnames,
                            conditions, unconditional, shocks, identification, n_draws,
-                           manifest)
+                           collect(1:size(shocks, 2)), T(NaN), T(NaN), manifest)
+
+ConditionalForecast{T}(forecast, ci_lower, ci_upper, horizon, conf_level, varnames,
+                       conditions, unconditional, shocks, identification, n_draws,
+                       driving_shocks::Vector{Int}, kl_divergence::Real, kl_plausibility::Real;
+                       manifest=nothing) where {T<:AbstractFloat} =
+    ConditionalForecast{T}(forecast, ci_lower, ci_upper, horizon, conf_level, varnames,
+                           conditions, unconditional, shocks, identification, n_draws,
+                           driving_shocks, T(kl_divergence), T(kl_plausibility), manifest)
 
 function Base.show(io::IO, fc::ConditionalForecast{T}) where {T}
     n_vars = length(fc.varnames)
@@ -142,6 +160,9 @@ function Base.show(io::IO, fc::ConditionalForecast{T}) where {T}
         "Variables"      n_vars;
         "Conditions"     "$(length(fc.conditions)) ($(n_hard) hard)";
         "Identification" string(fc.identification);
+        "Driving shocks" (length(fc.driving_shocks) == n_vars ? "all ($n_vars)" : string(fc.driving_shocks));
+        "KL divergence"  (isnan(fc.kl_divergence) ? "—" : _fmt(fc.kl_divergence));
+        "KL plausibility" (isnan(fc.kl_plausibility) ? "—" : _fmt(fc.kl_plausibility));
         "Draws"          fc.n_draws;
         "Conf. level"    "$(ci_pct)%"
     ]
@@ -498,6 +519,140 @@ function _cf_shock_distribution(R::Matrix{T}, r::Vector{T},
     return mu, sqrtV
 end
 
+# Resolve optional `driving_shocks` subset (Int, String, or Symbol) against
+# `shock_names` (defaulting to `varnames`), returning sorted unique indices in `1:n`.
+function _cf_resolve_driving_shocks(driving_shocks, varnames::Vector{String},
+                                    shock_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing)
+    n = length(varnames)
+    snames = shock_names === nothing ? varnames : String.(collect(shock_names))
+    length(snames) == n || throw(ArgumentError(
+        "shock_names: expected $n names, got $(length(snames))"))
+    driving_shocks === nothing && return collect(1:n)
+    isempty(driving_shocks) && throw(ArgumentError(
+        "driving_shocks must be non-empty when specified"))
+    idxs = Int[]
+    for s in driving_shocks
+        idx = if s isa Integer
+            ii = Int(s)
+            1 <= ii <= n || throw(ArgumentError(
+                "driving_shocks index $ii out of range 1:$n"))
+            ii
+        elseif s isa AbstractString || s isa Symbol
+            nm = string(s)
+            k = findfirst(==(nm), snames)
+            k === nothing && (k = findfirst(==(nm), varnames))
+            k === nothing && throw(ArgumentError(
+                "driving_shocks '$nm' not found in shock names $snames"))
+            k
+        else
+            throw(ArgumentError(
+                "driving_shocks entries must be Int, String, or Symbol, got $(typeof(s))"))
+        end
+        idx in idxs || push!(idxs, idx)
+    end
+    sort!(idxs)
+    return idxs
+end
+
+# Pseudoinverse gain G_S = R_S' (R_S R_S' + diag(om))^+ via SVD without forming R_S R_S'.
+function _cf_gain_matrix(R_S::Matrix{T}, om::Vector{T}) where {T<:AbstractFloat}
+    m, K_S = size(R_S)
+    hard_idx = findall(iszero, om)
+    soft_idx = findall(>(zero(T)), om)
+    if isempty(soft_idx)
+        F = svd(R_S; full=true)
+        s_max = isempty(F.S) ? zero(T) : F.S[1]
+        tol = max(T(m), T(K_S)) * eps(T) * max(s_max, one(T))
+        q = count(>(tol), F.S)
+        q == 0 && return zeros(T, K_S, m)
+        return (@view F.V[:, 1:q]) * ((one(T) ./ (@view F.S[1:q])) .* (@view F.U[:, 1:q])')
+    elseif isempty(hard_idx)
+        inv_sd = one(T) ./ sqrt.(om)
+        R_tilde = inv_sd .* R_S
+        F = svd(R_tilde; full=true)
+        p = length(F.S)
+        p == 0 && return zeros(T, K_S, m)
+        s_sq_p1 = F.S .^ 2 .+ one(T)
+        G_tilde = (@view F.V[:, 1:p]) * ((F.S ./ s_sq_p1) .* (@view F.U[:, 1:p])')
+        return G_tilde .* inv_sd'
+    else
+        # Two-step hard-then-soft gain matching `_cf_shock_distribution_ll`
+        G = zeros(T, K_S, m)
+        F_H = svd(R_S[hard_idx, :]; full=true)
+        mH = length(hard_idx)
+        s_max = isempty(F_H.S) ? zero(T) : F_H.S[1]
+        tol = max(T(mH), T(K_S)) * eps(T) * max(s_max, one(T))
+        q = count(>(tol), F_H.S)
+        G_H = q == 0 ? zeros(T, K_S, mH) :
+              (@view F_H.V[:, 1:q]) * ((one(T) ./ (@view F_H.S[1:q])) .* (@view F_H.U[:, 1:q])')
+        V2 = Matrix{T}(@view F_H.V[:, (q + 1):K_S])
+        if size(V2, 2) == 0
+            G[:, hard_idx] = G_H
+            return G
+        end
+        R_S_soft = R_S[soft_idx, :]
+        G_soft_sub = _cf_gain_matrix(R_S_soft * V2, om[soft_idx])
+        G[:, soft_idx] = V2 * G_soft_sub
+        G[:, hard_idx] = G_H - (V2 * G_soft_sub) * (R_S_soft * G_H)
+        return G
+    end
+end
+
+# Structural scenario shock distribution when only `drv_shocks` actively adjust to
+# meet `conditions` while non-driving shocks retain their unconditional N(0, I) law
+# (Antolín-Díaz, Petrella & Rubio-Ramírez 2021, §2.2).
+function _cf_scenario_distribution_ll(R::Matrix{T}, r::Vector{T}, om::Vector{T},
+                                      drv_shocks::Vector{Int}, n_shocks::Int,
+                                      h::Int) where {T<:AbstractFloat}
+    K = n_shocks * h
+    if length(drv_shocks) == n_shocks
+        return _cf_shock_distribution_ll(R, r, om)
+    end
+    non_drv = setdiff(1:n_shocks, drv_shocks)
+    act_cols = Int[(j - 1) * n_shocks + q for j in 1:h for q in drv_shocks]
+    inact_cols = Int[(j - 1) * n_shocks + q for j in 1:h for q in non_drv]
+    K_S = length(act_cols)
+    K_Sc = length(inact_cols)
+
+    R_S = R[:, act_cols]
+    R_Sc = R[:, inact_cols]
+    # Include unconditional variance R_Sc * R_Sc' in marginal log-likelihood,
+    # while solving hard/soft active shock mean on R_S * mu_S = r.
+    mu_S, sqrtV_S, ll_S = _cf_shock_distribution_ll(R_S, r, om)
+    G_S = _cf_gain_matrix(R_S, om)
+
+    mu = zeros(T, K)
+    mu[act_cols] = mu_S
+
+    L_tot = zeros(T, K, K)
+    L_tot[act_cols, 1:K_S] = sqrtV_S
+    L_tot[act_cols, (K_S + 1):K] = -(G_S * R_Sc)
+    @inbounds for (idx, col) in enumerate(inact_cols)
+        L_tot[col, K_S + idx] = one(T)
+    end
+    return mu, L_tot, ll_S
+end
+
+# Analytical KL divergence D_KL(N(mu, Sigma) || N(0, I_K)) (restricted to active
+# positive-variance subspaces on hard-pinned directions per ADPRR 2021 §3.1) and
+# calibrated coin-flip plausibility q in [0.5, 1.0] (ADPRR 2021, eq. 22).
+function _cf_kl_metrics(mu::AbstractVector{T}, L_tot::AbstractMatrix{T}) where {T<:AbstractFloat}
+    K = length(mu)
+    Sigma = Symmetric(Matrix{T}(L_tot * L_tot'))
+    vals = eigvals(Sigma)
+    vmax = maximum(vals; init=zero(T))
+    tol = T(100) * eps(T) * max(one(T), vmax)
+    var_kl = zero(T)
+    @inbounds for lam in vals
+        if lam > tol
+            var_kl += lam - one(T) - log(lam)
+        end
+    end
+    kl_div = max(zero(T), T(0.5) * (dot(mu, mu) + var_kl))
+    q = T(0.5) * (one(T) + sqrt(max(zero(T), one(T) - exp(-T(2) * kl_div / T(max(K, 1))))))
+    return kl_div, clamp(q, T(0.5), one(T))
+end
+
 """
     _cf_path(uncond, Psi, shocks, h) -> Matrix
 
@@ -600,6 +755,8 @@ forecast uses the conditional mean; the bands come from `n_sim` draws.
 """
 function conditional_forecast(model::VARModel{T}, conditions, h::Int;
                               Q::Union{Nothing,AbstractMatrix}=nothing,
+                              driving_shocks::Union{Nothing,AbstractVector}=nothing,
+                              shock_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
                               n_sim::Int=1000,
                               conf_level::Real=DEFAULT_CI_MACRO,
                               seed::Union{Integer,Nothing}=nothing,
@@ -612,6 +769,7 @@ function conditional_forecast(model::VARModel{T}, conditions, h::Int;
     n, p = nvars(model), model.p
     varnames = model.varnames
     conds = _cf_normalize_conditions(conditions, varnames, h, T)
+    drv = _cf_resolve_driving_shocks(driving_shocks, varnames, shock_names)
 
     Qm, ident = _cf_validate_Q(Q, n, T)
 
@@ -623,7 +781,8 @@ function conditional_forecast(model::VARModel{T}, conditions, h::Int;
     uncond = _cf_uncond_path(intercept, A, history, h)
     Psi = _cf_structural_ma(A, P, h)
     R, r, om = _cf_build_R(conds, Psi, uncond, h, n)
-    mu, sqrtV = _cf_shock_distribution(R, r, om)
+    mu, sqrtV, _ = _cf_scenario_distribution_ll(R, r, om, drv, n, h)
+    kl_div, kl_plaus = _cf_kl_metrics(mu, sqrtV)
 
     shock_mean = _cf_reshape_shocks(mu, h, n)
     point = _cf_path(uncond, Psi, shock_mean, h)
@@ -642,9 +801,11 @@ function conditional_forecast(model::VARModel{T}, conditions, h::Int;
     lo, hi = _cf_bands(sim, conf_level)
 
     result = ConditionalForecast{T}(point, lo, hi, h, T(conf_level), varnames, conds,
-                                    uncond, shock_mean, ident, n_sim)
+                                    uncond, shock_mean, ident, n_sim,
+                                    drv, kl_div, kl_plaus, nothing)
     return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("n_sim" => n_sim, "conf_level" => Float64(conf_level))))
+        settings=Dict{String,Any}("n_sim" => n_sim, "conf_level" => Float64(conf_level),
+                                  "driving_shocks" => drv)))
 end
 
 # =============================================================================
@@ -674,6 +835,8 @@ Non-stationary posterior draws are skipped (as in `forecast(::BVARPosterior, h)`
 """
 function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
                               Q::Union{Nothing,AbstractMatrix}=nothing,
+                              driving_shocks::Union{Nothing,AbstractVector}=nothing,
+                              shock_names::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
                               n_draws::Union{Nothing,Int}=nothing,
                               conf_level::Real=DEFAULT_CI_MACRO,
                               point_estimate::Symbol=:mean,
@@ -688,6 +851,7 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
     n, p = post.n, post.p
     varnames = post.varnames
     conds = _cf_normalize_conditions(conditions, varnames, h, T)
+    drv = _cf_resolve_driving_shocks(driving_shocks, varnames, shock_names)
 
     Qm, ident = _cf_validate_Q(Q, n, T)
 
@@ -697,6 +861,7 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
     sim_all = Array{T,3}(undef, n_use, h, n)
     uncond_all = Array{T,3}(undef, n_use, h, n)
     shock_all = Array{T,3}(undef, n_use, h, n)
+    kl_all = fill(zero(T), n_use)
     logw_all = fill(T(-Inf), n_use)
     valid_flags = fill(false, n_use)
     err_slots = Vector{Union{Nothing,Exception}}(nothing, n_use)
@@ -726,7 +891,7 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
         Psi = _cf_structural_ma(A, safe_cholesky(Sigma_s) * Qm, h)
         R, r, om = _cf_build_R(conds, Psi, uncond, h, n)
         mu, sqrtV, ll = try
-            _cf_shock_distribution_ll(R, r, om)
+            _cf_scenario_distribution_ll(R, r, om, drv, n, h)
         catch e
             err_slots[s] = e
             return nothing
@@ -736,6 +901,7 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
         sim_all[s, :, :] = _cf_path(uncond, Psi, _cf_reshape_shocks(eps_draw, h, n), h)
         uncond_all[s, :, :] = uncond
         shock_all[s, :, :] = _cf_reshape_shocks(mu, h, n)
+        kl_all[s], _ = _cf_kl_metrics(mu, sqrtV)
         logw_all[s] = ll
         valid_flags[s] = true
     end
@@ -762,6 +928,10 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
     sim = sim_all[valid_idx, :, :]
     uncond_sub = uncond_all[valid_idx, :, :]
     shock_sub = shock_all[valid_idx, :, :]
+    kl_sub = kl_all[valid_idx]
+    kl_div = max(zero(T), est_central == :median ? _weighted_quantile(kl_sub, weights, T(0.5)) : sum(weights .* kl_sub))
+    K_eff = max(n * h, 1)
+    kl_plaus = clamp(T(0.5) * (one(T) + sqrt(max(zero(T), one(T) - exp(-T(2) * kl_div / T(K_eff))))), T(0.5), one(T))
 
     point = Matrix{T}(undef, h, n)
     lo = Matrix{T}(undef, h, n)
@@ -783,7 +953,9 @@ function conditional_forecast(post::BVARPosterior{T}, conditions, h::Int;
     end
 
     result = ConditionalForecast{T}(point, lo, hi, h, T(conf_level), varnames, conds,
-                                    uncond_pt, shock_pt, ident, valid)
+                                    uncond_pt, shock_pt, ident, valid,
+                                    drv, kl_div, kl_plaus, nothing)
     return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("n_draws" => valid, "conf_level" => Float64(conf_level))))
+        settings=Dict{String,Any}("n_draws" => valid, "conf_level" => Float64(conf_level),
+                                  "driving_shocks" => drv)))
 end

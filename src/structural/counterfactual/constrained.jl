@@ -218,13 +218,32 @@ function constrained_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
     if method == :projection
         any(cn isa FunctionConstraint for cn in constraints) && throw(ArgumentError(
             "method = :projection supports floor constraints only (the BM crude fallback); use :slsqp for FunctionConstraints"))
-        @warn "constrained_opp: method = :projection is the BM sequence-script fast approximation (zero negative components, re-solve on the rest) — NOT the constrained optimum"
-        keep = trues(n_s)
+        @warn "constrained_opp: method = :projection is the BM sequence-script fast approximation (drop floor-violating shock directions, re-solve on the rest) — NOT the constrained optimum"
+        keep = fill(true, n_s)
         delta_c = copy(delta_u64)
         for _ in 1:n_s
-            neg = findall(k -> keep[k] && delta_c[k] < 0, 1:n_s)
-            isempty(neg) && break
-            keep[neg] .= false
+            v_cur, _ = _violations(delta_c)
+            (isempty(v_cur) || all(v_cur .>= -1e-8)) && break
+            offenders = fill(false, n_s)
+            for cn in constraints
+                cn isa PathFloorConstraint || continue
+                k = findfirst(==(cn.instrument), p_syms)::Int
+                fl = Float64(cn.floor)
+                path_k = P0_64[k] + Rp_64[k] * delta_c
+                for h in intersect(cn.horizons, 1:H)
+                    if path_k[h] < fl - 1e-8
+                        @inbounds for j in 1:n_s
+                            if keep[j] && Rp_64[k][h, j] * delta_c[j] < -1e-12
+                                offenders[j] = true
+                            end
+                        end
+                    end
+                end
+            end
+            !any(offenders) && break
+            @inbounds for j in 1:n_s
+                offenders[j] && (keep[j] = false)
+            end
             if !any(keep)
                 delta_c = zeros(Float64, n_s)
                 break
@@ -248,7 +267,7 @@ function constrained_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
     if !isempty(v_c) && minimum(v_c) < -1e-6
         iworst = argmin(v_c)
         throw(ArgumentError(
-            "constrained_opp: no feasible solution found — most violated: $(who[iworst]) (slack $(round(v_c[iworst], sigdigits=3))). The constraint set may be infeasible (e.g. a floor above every reachable path)."))
+            "constrained_opp: no feasible solution found — most violated: $(who[iworst]) (slack $(_cf_fmt_diag(v_c[iworst]))). The constraint set may be infeasible (e.g. a floor above every reachable path)."))
     end
     binding = [who[i] for i in eachindex(v_c) if abs(v_c[i]) < 1e-6]
     gL = A64' * (A64 * delta_c + b64) .+ c64
@@ -278,8 +297,29 @@ function constrained_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
     res = _opp_package(fc, ce, loss, delta_rep, r_u.delta, r_u.gradient,
                        P0, p_syms, wz, ix_ce, ix_fc, iz_p,
                        dd, bands, reject, n_failed)
-    return (result=res, method_used=method_used, binding=binding,
-            kkt_residual=T(kkt), warm_start_feasible=warm_feasible)
+    set_d = Dict{String,Any}(
+        "method" => String(method),
+        "multistart" => multistart,
+        "n_sim" => n_sim,
+        "independent" => independent,
+        "levels" => collect(Float64, levels),
+    )
+    if delta0 !== nothing && length(delta0) <= 64
+        set_d["delta0"] = Float64.(collect(delta0))
+    end
+    if wz !== nothing && length(wz) <= 16 && sum(length, wz; init=0) <= 64
+        set_d["z_wedge_flat"] = reduce(vcat, (Float64.(w) for w in wz); init=Float64[])
+        set_d["z_wedge_n"] = length(wz)
+    end
+    if all(cn -> cn isa PathFloorConstraint, constraints) && length(constraints) <= 64
+        set_d["floor_instruments"] = String[string(cn.instrument) for cn in constraints]
+        set_d["floor_values"] = Float64[Float64(cn.floor) for cn in constraints]
+        set_d["floor_h_first"] = Int[first(cn.horizons) for cn in constraints]
+        set_d["floor_h_last"] = Int[last(cn.horizons) for cn in constraints]
+    end
+    man = capture_manifest(; seed=seed, rng=rng, data=(fc, ce, loss), settings=set_d)
+    res_man = _with_manifest(res, man)
+    return ConstrainedOPPResult{T}(res_man, method_used, binding, T(kkt), warm_feasible, man)
 end
 
 # Jacobian of the stacked constraint values (rows follow _violations order).
@@ -371,6 +411,12 @@ function _copp_slsqp(obj, grad!, _violations, constraints, p_syms, P0_64,
         end
     end
     if best === nothing
+        z0 = zeros(Float64, n_s)
+        vz, _ = _violations(z0)
+        if isempty(vz) || minimum(vz) >= -1e-6
+            any_nonconv && @warn "constrained_opp: NLopt SLSQP did not find a converged feasible solution (last status: :$last_bad_ret; maxeval=3000); falling back to feasible zero perturbation zeros($n_s)."
+            return z0
+        end
         any_nonconv && @warn "constrained_opp: NLopt SLSQP did not find a converged feasible solution (last status: :$last_bad_ret; maxeval=3000)."
         return x0
     end

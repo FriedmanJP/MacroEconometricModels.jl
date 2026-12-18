@@ -853,8 +853,11 @@ const _COEF_TABLE_TYPES = (
     NegBinModel, QuantileRegModel, RDDResult, SURModel, ThreeSLSModel, EventStudyLP,
     LPDiDResult, BaconDecomposition, MultinomialMarginalEffects, ForecastEvaluation,
     ForecastCombination, PolicyCounterfactual, CounterfactualMoments,
-    CounterfactualHistory, BaselinePath, PolicyForecast, OPPSequence,
-    ForecastSufficiency, LeontiefModel, GhoshModel, LinkageResult, IOMultipliers,
+    CounterfactualHistory, BaselinePath, OPPSequence,
+    ForecastSufficiency, OPPResult, ConstrainedOPPResult, PolicyCausalEffects,
+    ModelBankMember, SpanningDiagnostic, WoldRepresentation,
+    ModestyDiagnostic, LucasWedgeDecomposition,
+    LeontiefModel, GhoshModel, LinkageResult, IOMultipliers,
     FootprintResult, SDAResult, RegionalFootprintResult,
 )
 

@@ -582,12 +582,19 @@ function _coef_nt(pf::PolicyForecast)
     period = Int[]
     variable = String[]
     value = Float64[]
+    lower = Union{Missing,Float64}[]
+    upper = Union{Missing,Float64}[]
+    lo_m = lower_bound(pf)
+    hi_m = upper_bound(pf)
+    has_ci = lo_m !== nothing && hi_m !== nothing
     for (i, nm) in enumerate(pf.outcomes), h in eachindex(pf.values[i])
         push!(period, h)
         push!(variable, string(nm))
         push!(value, Float64(pf.values[i][h]))
+        push!(lower, has_ci ? Float64(lo_m[h, i]) : missing)
+        push!(upper, has_ci ? Float64(hi_m[h, i]) : missing)
     end
-    return (period=period, variable=variable, value=value)
+    return (period=period, variable=variable, value=value, lower=lower, upper=upper)
 end
 
 # OPP at every decision date with the news/preference/aging revision split.
@@ -631,6 +638,166 @@ function _coef_nt(fs::ForecastSufficiency)
         horizon=horizon, observable=observable, fev_ratio=fev_ratio,
         one_step_ratio=one_step_ratio,
     )
+end
+
+function _coef_nt(r::OPPResult)
+    ns = length(r.delta)
+    shock = String[r.shock_labels[k] for k in 1:ns]
+    delta = Float64[Float64(r.delta[k]) for k in 1:ns]
+    delta_plugin = Float64[Float64(r.delta_plugin[k]) for k in 1:ns]
+    gradient = Float64[Float64(r.gradient[k]) for k in 1:ns]
+    ci_lower = Union{Missing,Float64}[]
+    ci_upper = Union{Missing,Float64}[]
+    if r.bands !== nothing && !isempty(r.bands)
+        B = r.bands[maximum(keys(r.bands))]
+        for k in 1:ns
+            push!(ci_lower, Float64(B[k, 1]))
+            push!(ci_upper, Float64(B[k, 2]))
+        end
+    else
+        for _ in 1:ns
+            push!(ci_lower, missing)
+            push!(ci_upper, missing)
+        end
+    end
+    return (shock=shock, delta=delta, delta_plugin=delta_plugin,
+            gradient=gradient, ci_lower=ci_lower, ci_upper=ci_upper)
+end
+
+_coef_nt(cr::ConstrainedOPPResult) = _coef_nt(cr.result)
+
+function _coef_nt(ce::PolicyCausalEffects)
+    horizon = Int[]
+    variable = String[]
+    role = String[]
+    shock = String[]
+    value = Float64[]
+    ci_lower = Union{Missing,Float64}[]
+    ci_upper = Union{Missing,Float64}[]
+    qlo = 0.5 * (1.0 - Float64(DEFAULT_CI_MACRO))
+    qhi = 1.0 - qlo
+    ns = n_shocks(ce)
+    for (i, sym) in enumerate(ce.outcomes), s in 1:ns, h in 1:ce.H
+        push!(horizon, h - 1)
+        push!(variable, string(sym))
+        push!(role, "outcome")
+        push!(shock, ce.shock_labels[s])
+        push!(value, Float64(ce.Theta_x[i][h, s]))
+        if ce.Theta_x_draws !== nothing && size(ce.Theta_x_draws[i], 3) >= 2
+            dr = @view ce.Theta_x_draws[i][h, s, :]
+            push!(ci_lower, Float64(quantile(dr, qlo)))
+            push!(ci_upper, Float64(quantile(dr, qhi)))
+        else
+            push!(ci_lower, missing)
+            push!(ci_upper, missing)
+        end
+    end
+    for (k, sym) in enumerate(ce.instruments), s in 1:ns, h in 1:ce.H
+        push!(horizon, h - 1)
+        push!(variable, string(sym))
+        push!(role, "instrument")
+        push!(shock, ce.shock_labels[s])
+        push!(value, Float64(ce.Theta_z[k][h, s]))
+        if ce.Theta_z_draws !== nothing && size(ce.Theta_z_draws[k], 3) >= 2
+            dr = @view ce.Theta_z_draws[k][h, s, :]
+            push!(ci_lower, Float64(quantile(dr, qlo)))
+            push!(ci_upper, Float64(quantile(dr, qhi)))
+        else
+            push!(ci_lower, missing)
+            push!(ci_upper, missing)
+        end
+    end
+    return (horizon=horizon, variable=variable, role=role, shock=shock,
+            value=value, ci_lower=ci_lower, ci_upper=ci_upper)
+end
+
+function _coef_nt(mb::ModelBankMember)
+    np = length(mb.param_names)
+    parameter = String[string(mb.param_names[p]) for p in 1:np]
+    median_v = Float64[]
+    q16 = Float64[]
+    q84 = Float64[]
+    for p in 1:np
+        col = @view mb.theta_draws[:, p]
+        push!(median_v, Float64(median(col)))
+        push!(q16, Float64(quantile(col, 0.16)))
+        push!(q84, Float64(quantile(col, 0.84)))
+    end
+    return (parameter=parameter, median=median_v, ci_lower=q16, ci_upper=q84,
+            log_marglik=fill(Float64(mb.log_marglik), np))
+end
+
+function _coef_nt(sd::SpanningDiagnostic)
+    outcome = String[]
+    horizon = Int[]
+    x_cf_emp = Float64[]
+    x_cf_full = Float64[]
+    max_gap = Float64[]
+    rel_gap = Float64[]
+    for (i, sym) in enumerate(sd.outcomes), h in eachindex(sd.x_cf_emp[i])
+        push!(outcome, string(sym))
+        push!(horizon, h)
+        push!(x_cf_emp, Float64(sd.x_cf_emp[i][h]))
+        push!(x_cf_full, Float64(sd.x_cf_full[i][h]))
+        push!(max_gap, Float64(sd.gap[i]))
+        push!(rel_gap, Float64(sd.gap_rel[i]))
+    end
+    return (outcome=outcome, horizon=horizon, x_cf_emp=x_cf_emp, x_cf_full=x_cf_full,
+            max_gap=max_gap, rel_gap=rel_gap)
+end
+
+function _coef_nt(wr::WoldRepresentation)
+    H, nv, ns = size(wr.Theta)
+    horizon = Int[]
+    variable = String[]
+    innovation = String[]
+    value = Float64[]
+    for s in 1:ns, v in 1:nv, h in 1:H
+        push!(horizon, h - 1)
+        push!(variable, wr.varnames[v])
+        push!(innovation, "e_$s")
+        push!(value, Float64(wr.Theta[h, v, s]))
+    end
+    return (horizon=horizon, variable=variable, innovation=innovation, value=value)
+end
+
+function _coef_nt(md::ModestyDiagnostic)
+    horizon = Int[]
+    outcome = String[]
+    eta = Float64[]
+    forecast_se = Float64[]
+    threshold = Float64[]
+    modest = Bool[]
+    for (i, sym) in enumerate(md.varnames), h in 1:md.H
+        push!(horizon, h)
+        push!(outcome, string(sym))
+        ev = Float64(md.eta[h, i])
+        push!(eta, ev)
+        push!(forecast_se, Float64(md.forecast_se[h, i]))
+        push!(threshold, Float64(md.threshold))
+        push!(modest, abs(ev) <= Float64(md.threshold))
+    end
+    return (horizon=horizon, outcome=outcome, eta=eta, forecast_se=forecast_se,
+            threshold=threshold, modest=modest)
+end
+
+function _coef_nt(lw::LucasWedgeDecomposition)
+    horizon = Int[]
+    outcome = String[]
+    baseline = Float64[]
+    surprise = Float64[]
+    news = Float64[]
+    wedge = Float64[]
+    for (i, sym) in enumerate(lw.outcomes), h in 1:lw.H
+        push!(horizon, h)
+        push!(outcome, string(sym))
+        push!(baseline, Float64(lw.x_base[i][h]))
+        push!(surprise, Float64(lw.x_surprise[i][h]))
+        push!(news, Float64(lw.x_news[i][h]))
+        push!(wedge, Float64(lw.x_wedge[i][h]))
+    end
+    return (horizon=horizon, outcome=outcome, baseline=baseline,
+            surprise=surprise, news=news, wedge=wedge)
 end
 
 # ── Input-output (#859) ───────────────────────────────────────────────────────

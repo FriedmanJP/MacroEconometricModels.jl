@@ -63,11 +63,18 @@ function _bank_loglik(ce::PolicyCausalEffects{T}, rows, n_blocks::Int,
     return -sum(abs2, res.error_path) / 2 + const_term
 end
 
+function _bank_prior_transform(priors::AbstractVector{<:Distribution})
+    lo = Float64[Float64(minimum(pr)) for pr in priors]
+    hi = Float64[Float64(maximum(pr)) for pr in priors]
+    return ParameterTransform{Float64}(lo, hi)
+end
+
 """
     estimate_irf_matching(menu_builder, target, priors, param_names;
                           name="model", H_news=25, n_adapt=20_000, burnin=10_000,
                           n_keep=20_000, thin=20, init=nothing, proposal_scale=0.36,
-                          T_store=0, rng=Random.default_rng()) -> ModelBankMember
+                          T_store=0, transform=nothing, seed=nothing,
+                          rng=Random.default_rng()) -> ModelBankMember
 
 Estimate one model-bank member by limited-information IRF matching (CMW §4):
 
@@ -102,6 +109,7 @@ Estimate one model-bank member by limited-information IRF matching (CMW §4):
 - `init::Union{Nothing,AbstractVector{<:Real}}=nothing`: optional starting parameter vector (`nothing` starts at prior medians).
 - `proposal_scale::Real=0.36`: scaling multiplier applied to the adapted proposal covariance.
 - `T_store::Int=0`: horizon truncation applied to stored posterior menus (`0` retains the full horizon).
+- `transform::Union{Nothing,ParameterTransform}=nothing`: optional smooth bijective [`ParameterTransform`](@ref) for unconstrained RWMH proposals (defaults to prior support bounds).
 - `seed::Union{Integer,Nothing}=nothing`: optional RNG seed recorded in `manifest`.
 - `rng::AbstractRNG=Random.default_rng()`: random number generator for the RWMH sampler.
 """
@@ -115,6 +123,7 @@ function estimate_irf_matching(menu_builder::Function, target::NamedTuple,
                    init::Union{Nothing,AbstractVector{<:Real}}=nothing,
                    proposal_scale::Real=0.36,
                    T_store::Int=0,
+                   transform::Union{Nothing,ParameterTransform}=nothing,
                    seed::Union{Integer,Nothing}=nothing,
                    rng::AbstractRNG=Random.default_rng())
     rng = _resolve_repro_rng(rng, seed)
@@ -134,104 +143,137 @@ function estimate_irf_matching(menu_builder::Function, target::NamedTuple,
     btil = Cw * (-theta_hat)
     const_term = -prec.logdet / 2 - m * log(2 * T(pi)) / 2
 
+    pt = transform === nothing ? _bank_prior_transform(priors) :
+         ParameterTransform{T}(Vector{T}(transform.lower), Vector{T}(transform.upper))
+
     # probe build at the initial point: index maps + validation
-    psi0 = init === nothing ? T[quantile(pr, 0.5) for pr in priors] : Vector{T}(init)
+    psi0_raw = init === nothing ? T[quantile(pr, 0.5) for pr in priors] : Vector{T}(init)
+    psi0 = _nudge_to_interior(pt, psi0_raw, "estimate_irf_matching")
     ce0 = menu_builder(psi0)
     ce0 isa PolicyCausalEffects || throw(ArgumentError(
         "menu_builder must return a PolicyCausalEffects, got $(typeof(ce0))"))
     is_square(ce0) || throw(ArgumentError(
         "menu_builder must return a SQUARE menu (n_s = H); got n_s = $(n_shocks(ce0)) < H = $(ce0.H)"))
+    H_news <= n_shocks(ce0) || throw(ArgumentError(
+        "H_news = $H_news exceeds the menu's news horizon count $(n_shocks(ce0))"))
     rows, n_blocks = _bank_index_maps(ce0, target.index)
 
     n_fail = Ref(0)
-    function logpost(psi::Vector{Float64})
+    function eval_logpost_and_menu(psi_vec::Vector{Float64})
         lp = zero(T)
         for i in 1:n_p
-            lp += T(logpdf(priors[i], psi[i]))
+            lp += T(logpdf(priors[i], psi_vec[i]))
         end
-        isfinite(lp) || return T(-Inf)
+        isfinite(lp) || return (T(-Inf), nothing)
         ce = try
-            menu_builder(psi)
+            menu_builder(psi_vec)
         catch e
             if e isa ArgumentError || _benign_solve_error(e)
                 n_fail[] += 1
-                return T(-Inf)
+                return (T(-Inf), nothing)
             end
             rethrow()
         end
         ll = _suppress_warnings() do
             _bank_loglik(ce, rows, n_blocks, H_news, Cw, btil, const_term)
         end
-        return ll + lp
+        return (ll + lp, ce)
     end
 
-    # --- adaptive-then-frozen RWMH ---
-    scale0 = T[(quantile(pr, 0.84) - quantile(pr, 0.16)) / 2 for pr in priors]
+    # --- adaptive-then-frozen RWMH in unconstrained ParameterTransform space ---
+    phi_lo = to_unconstrained(pt, _nudge_to_interior(pt, T[quantile(pr, 0.16) for pr in priors], "estimate_irf_matching"))
+    phi_hi = to_unconstrained(pt, _nudge_to_interior(pt, T[quantile(pr, 0.84) for pr in priors], "estimate_irf_matching"))
+    scale0 = abs.(phi_hi .- phi_lo) ./ T(2)
     prop_chol = Matrix{T}(Diagonal(max.(scale0, sqrt(eps(T))) .* sqrt(T(proposal_scale))))
+
+    phi = to_unconstrained(pt, psi0)
     psi = copy(psi0)
-    lp_cur = logpost(psi)
-    isfinite(lp_cur) || throw(ArgumentError(
+    lp_cur, ce_cur_opt = eval_logpost_and_menu(psi)
+    (isfinite(lp_cur) && ce_cur_opt !== nothing) || throw(ArgumentError(
         "estimate_irf_matching: the initial point (init/prior medians) has zero posterior mass — supply a valid init"))
-    history = Matrix{T}(undef, n_adapt, n_p)
+    ce_cur = ce_cur_opt::PolicyCausalEffects{T}
+    lt_cur = lp_cur + log_jacobian(pt, phi)
+
+    history_phi = Matrix{T}(undef, n_adapt, n_p)
     for s in 1:n_adapt
-        prop = psi + prop_chol * randn(rng, T, n_p)
-        lp_prop = logpost(prop)
-        if log(rand(rng, T)) < lp_prop - lp_cur
-            psi = prop
-            lp_cur = lp_prop
+        phi_prop = phi + prop_chol * randn(rng, T, n_p)
+        psi_prop = to_constrained(pt, phi_prop)
+        lp_prop, ce_prop = eval_logpost_and_menu(psi_prop)
+        if isfinite(lp_prop) && ce_prop !== nothing
+            lt_prop = lp_prop + log_jacobian(pt, phi_prop)
+            if log(rand(rng, T)) < lt_prop - lt_cur
+                phi = phi_prop
+                psi = psi_prop
+                lp_cur = lp_prop
+                lt_cur = lt_prop
+                ce_cur = ce_prop
+            end
         end
-        history[s, :] = psi
+        history_phi[s, :] = phi
         if s % 200 == 0 && s >= max(50, 10 * n_p)
-            S = cov(@view(history[1:s, :])) .* T(proposal_scale) +
+            S = cov(@view(history_phi[1:s, :])) .* T(proposal_scale) +
                 T(1e-10) * I
             prop_chol = Matrix{T}(safe_cholesky(Matrix{T}(S)))
         end
     end
     for _ in 1:burnin                          # frozen-proposal burn-in
-        prop = psi + prop_chol * randn(rng, T, n_p)
-        lp_prop = logpost(prop)
-        if log(rand(rng, T)) < lp_prop - lp_cur
-            psi = prop
-            lp_cur = lp_prop
+        phi_prop = phi + prop_chol * randn(rng, T, n_p)
+        psi_prop = to_constrained(pt, phi_prop)
+        lp_prop, ce_prop = eval_logpost_and_menu(psi_prop)
+        if isfinite(lp_prop) && ce_prop !== nothing
+            lt_prop = lp_prop + log_jacobian(pt, phi_prop)
+            if log(rand(rng, T)) < lt_prop - lt_cur
+                phi = phi_prop
+                psi = psi_prop
+                lp_cur = lp_prop
+                lt_cur = lt_prop
+                ce_cur = ce_prop
+            end
         end
     end
     n_kept = n_keep ÷ thin
     theta_draws = Matrix{T}(undef, n_kept, n_p)
     log_post = Vector{T}(undef, n_kept)
+    menus = Vector{PolicyCausalEffects{T}}(undef, n_kept)
     n_acc = 0
     kept = 0
     for s in 1:n_keep
-        prop = psi + prop_chol * randn(rng, T, n_p)
-        lp_prop = logpost(prop)
-        if log(rand(rng, T)) < lp_prop - lp_cur
-            psi = prop
-            lp_cur = lp_prop
-            n_acc += 1
+        phi_prop = phi + prop_chol * randn(rng, T, n_p)
+        psi_prop = to_constrained(pt, phi_prop)
+        lp_prop, ce_prop = eval_logpost_and_menu(psi_prop)
+        if isfinite(lp_prop) && ce_prop !== nothing
+            lt_prop = lp_prop + log_jacobian(pt, phi_prop)
+            if log(rand(rng, T)) < lt_prop - lt_cur
+                phi = phi_prop
+                psi = psi_prop
+                lp_cur = lp_prop
+                lt_cur = lt_prop
+                ce_cur = ce_prop
+                n_acc += 1
+            end
         end
         if s % thin == 0 && kept < n_kept
             kept += 1
             theta_draws[kept, :] = psi
+            # Store constrained-space log posterior (without log_jacobian) for Geweke MHM
             log_post[kept] = lp_cur
+            menus[kept] = (T_store > 0 && T_store < ce_cur.H) ? _bank_truncate(ce_cur, T_store) : ce_cur
         end
     end
     acc = T(n_acc) / T(n_keep)
     n_fail[] > 0 && @info "estimate_irf_matching($(name)): $(n_fail[]) menu builds failed (indeterminacy/solver errors) and scored -Inf"
 
-    lml = _geweke_mhm(theta_draws, log_post; p=0.5)
-
-    # rebuild (and optionally truncate) the stored menus at the kept draws
-    menus = Vector{PolicyCausalEffects{T}}(undef, kept)
-    for i in 1:kept
-        ce_i = menu_builder(Vector{T}(theta_draws[i, :]))
-        menus[i] = T_store > 0 && T_store < ce_i.H ? _bank_truncate(ce_i, T_store) : ce_i
-    end
+    lml = _geweke_mhm(theta_draws[1:kept, :], log_post[1:kept]; p=0.5)
 
     result = ModelBankMember{T}(String(name), collect(Symbol, param_names),
                                 theta_draws[1:kept, :], log_post[1:kept], T(lml),
-                                menus, acc, H_news)
-    return _with_manifest(result, capture_manifest(; seed=seed,
-        settings=Dict{String,Any}("n_keep" => n_keep, "thin" => thin,
-                                  "n_adapt" => n_adapt, "burnin" => burnin)))
+                                menus[1:kept], acc, H_news)
+    return _with_manifest(result, capture_manifest(; seed=seed, rng=rng,
+        settings=Dict{String,Any}("name" => String(name), "H_news" => H_news,
+                                  "n_keep" => n_keep, "thin" => thin,
+                                  "n_adapt" => n_adapt, "burnin" => burnin,
+                                  "proposal_scale" => Float64(proposal_scale),
+                                  "T_store" => T_store)))
 end
 
 # Truncate a square menu container to a T_store×T_store horizon.
@@ -342,8 +384,11 @@ function model_average(members::AbstractVector{<:ModelBankMember},
           join(("$(members[j].name): $(counts[j])" for j in idxs), ", ")
 
     med(D) = Matrix{T}([median(@view(D[h, s, :])) for h in 1:H, s in 1:H])
+    man = capture_manifest(; seed=seed, rng=rng, data=(members, probs),
+        settings=Dict{String,Any}("n_pool" => n_pool,
+                                  "subset" => (subset === nothing ? nothing : collect(Int, subset))))
     PolicyCausalEffects{T}(copy(ref.outcomes), copy(ref.instruments),
                            [med(D) for D in Dx], [med(D) for D in Dz],
                            n_x > 0 ? Dx : nothing, n_z > 0 ? Dz : nothing,
-                           H, copy(ref.shock_labels), :pooled)
+                           H, copy(ref.shock_labels), :pooled, man)
 end

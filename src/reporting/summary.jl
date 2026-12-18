@@ -441,6 +441,18 @@ point_estimate(r::ForecastSufficiency) = r.one_step_ratio
 has_uncertainty(::ForecastSufficiency) = false
 uncertainty_bounds(::ForecastSufficiency) = nothing
 
+point_estimate(cr::ConstrainedOPPResult) = point_estimate(cr.result)
+has_uncertainty(cr::ConstrainedOPPResult) = has_uncertainty(cr.result)
+uncertainty_bounds(cr::ConstrainedOPPResult) = uncertainty_bounds(cr.result)
+
+point_estimate(md::ModestyDiagnostic) = md.eta
+has_uncertainty(::ModestyDiagnostic) = false
+uncertainty_bounds(::ModestyDiagnostic) = nothing
+
+point_estimate(lw::LucasWedgeDecomposition) = lw.x_wedge
+has_uncertainty(::LucasWedgeDecomposition) = false
+uncertainty_bounds(::LucasWedgeDecomposition) = nothing
+
 # =============================================================================
 # Table Formatting
 # =============================================================================
@@ -1261,7 +1273,6 @@ for _RT in (
     :FirmSystem, :KhanThomasTransition,
     :IntermediarySystem, :IntermediaryPE, :IntermediaryTransition,
     :AbstractSSJBlock, :ObservationTrends, :PrefilterSpec,
-    :PolicyRule, :PolicyLoss,
 )
     @eval begin
         report(x::$_RT) = report(stdout, x)

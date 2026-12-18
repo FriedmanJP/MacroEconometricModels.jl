@@ -32,29 +32,85 @@ struct _PreparedProjection{T<:AbstractFloat, FE}
     mode::Symbol
     method::Symbol
     rank_rtol::T
+    ridge_rows::Int
+    ridge::T
+    C_ridge::Union{Nothing,Matrix{T}}
+end
+
+function _pp_ridge_factor(::Type{T}, n_s::Int, ridge_weights) where {T<:AbstractFloat}
+    ridge_weights === nothing && return Matrix{T}(I, n_s, n_s)
+    if ridge_weights isa Real
+        rw = T(ridge_weights)
+        (isfinite(rw) && rw >= zero(T)) || throw(ArgumentError(
+            "ridge_weights: expected finite non-negative scalar, got $ridge_weights"))
+        return Matrix{T}(sqrt(rw) * I, n_s, n_s)
+    elseif ridge_weights isa AbstractVector
+        length(ridge_weights) == n_s || throw(ArgumentError(
+            "ridge_weights: expected length $n_s, got $(length(ridge_weights))"))
+        w = Vector{T}(undef, n_s)
+        @inbounds for j in 1:n_s
+            wj = T(ridge_weights[j])
+            (isfinite(wj) && wj >= zero(T)) || throw(ArgumentError(
+                "ridge_weights[$j]: expected finite non-negative weight, got $(ridge_weights[j])"))
+            w[j] = sqrt(wj)
+        end
+        return Matrix{T}(Diagonal(w))
+    elseif ridge_weights isa AbstractMatrix
+        size(ridge_weights) == (n_s, n_s) || throw(ArgumentError(
+            "ridge_weights: expected size ($n_s, $n_s), got $(size(ridge_weights))"))
+        all(isfinite, ridge_weights) || throw(ArgumentError(
+            "ridge_weights: entries must be finite"))
+        S = Symmetric((Matrix{T}(ridge_weights) + Matrix{T}(ridge_weights)') ./ T(2))
+        F = cholesky(S; check=false)
+        issuccess(F) && return Matrix{T}(F.U)
+        E = eigen(S)
+        lmax = maximum(E.values; init=zero(T))
+        lmin = minimum(E.values; init=zero(T))
+        tol_neg = max(abs(lmax), one(T)) * n_s * T(100) * eps(T)
+        lmin < -tol_neg && throw(ArgumentError(
+            "ridge_weights: expected symmetric PSD matrix, smallest eigenvalue is $lmin"))
+        keep = findall(>(max(lmax, one(T)) * n_s * eps(T)), E.values)
+        isempty(keep) && return zeros(T, 0, n_s)
+        return Matrix{T}(Diagonal(sqrt.(E.values[keep])) * E.vectors[:, keep]')
+    else
+        throw(ArgumentError(
+            "ridge_weights: expected nothing, non-negative Real, length-$n_s Vector, or ($n_s, $n_s) PSD Matrix"))
+    end
 end
 
 """
-    _prepare_projection(M; W=nothing, method=:auto, rank_rtol=0.0, has_c=false)
+    _prepare_projection(M; W=nothing, method=:auto, rank_rtol=0.0, has_c=false,
+                        ridge=0.0, ridge_weights=nothing)
         -> _PreparedProjection
 
-Precompute the weight factor `C` (`W = C'C`) and the LU, column-pivoted QR, or
-minimum-norm SVD factorization of `A = C * M` once for reuse across multiple
-baseline vectors `b` (and optional linear terms `c`) via [`_apply_projection`](@ref).
+Precompute the weight factor `C` (`W = C'C`), optional Tikhonov ridge augmentation
+`√λ_ν C_ν` (`Ω_ν = C_ν' C_ν`), and the LU, column-pivoted QR, or minimum-norm SVD
+factorization once for reuse across multiple baseline vectors `b` via
+[`_apply_projection`](@ref).
 """
 function _prepare_projection(M::AbstractMatrix{T};
                              W::Union{Nothing,AbstractMatrix{T}}=nothing,
                              method::Symbol=:auto,
                              rank_rtol::Real=0.0,
-                             has_c::Bool=false) where {T<:AbstractFloat}
+                             has_c::Bool=false,
+                             ridge::Real=0.0,
+                             ridge_weights=nothing) where {T<:AbstractFloat}
     m, n_s = size(M)
     W === nothing || size(W) == (m, m) || throw(ArgumentError(
         "W: expected size ($m, $m), got $(size(W))"))
-    method in (:auto, :ls, :exact) || throw(ArgumentError(
-        "method: expected :auto, :ls or :exact, got :$method"))
+    method in (:auto, :ls, :exact, :minnorm) || throw(ArgumentError(
+        "method: expected :auto, :ls, :exact or :minnorm, got :$method"))
+    (isfinite(ridge) && ridge >= 0) || throw(ArgumentError(
+        "ridge: expected finite non-negative penalty λ_ν >= 0, got $ridge"))
+    ridge_T = T(ridge)
+    C_ridge = (ridge_T > zero(T) || ridge_weights !== nothing) ?
+              _pp_ridge_factor(T, n_s, ridge_weights) : nothing
+
     if method == :exact
         has_c && throw(ArgumentError(
             "method = :exact is incompatible with a linear term c (the exact solve ignores W and c); use :auto or :ls"))
+        ridge_T > zero(T) && throw(ArgumentError(
+            "method = :exact is incompatible with ridge > 0; use :auto, :ls or :minnorm"))
         m == n_s || throw(ArgumentError(
             "method = :exact requires a square M, got ($m, $n_s)"))
     end
@@ -63,7 +119,7 @@ function _prepare_projection(M::AbstractMatrix{T};
     rtol_T = T(rank_rtol)
 
     # --- exact square solve (W-independent: M ν = −b holds exactly) ---
-    if !has_c && (method == :exact || (method == :auto && m == n_s))
+    if !has_c && ridge_T == zero(T) && (method == :exact || (method == :auto && m == n_s))
         kappa = try
             cond(M_mat, 1)
         catch
@@ -75,34 +131,46 @@ function _prepare_projection(M::AbstractMatrix{T};
                 W_mat = W === nothing ? nothing : Matrix{T}(W)
                 return _PreparedProjection{T,typeof(F_ex)}(
                     M_mat, W_mat, nothing, nothing, F_ex, nothing, nothing, nothing,
-                    nothing, nothing, nothing, n_s, false, :exact, method, rtol_T)
+                    nothing, nothing, nothing, n_s, false, :exact, method, rtol_T,
+                    0, zero(T), nothing)
             end
         else
-            @warn "policy projection: square M is ill-conditioned (cond ≈ $(round(kappa, sigdigits=3)) > 1/sqrt(eps)); falling back to least squares. Consider capping the news-shock horizon (truncation-edge columns are the usual culprit)."
+            @warn "policy projection: square M is ill-conditioned (cond ≈ $(_cf_fmt_diag(kappa)) > 1/sqrt(eps)); falling back to least squares. Consider capping the news-shock horizon (truncation-edge columns are the usual culprit)."
         end
     end
 
-    # --- whiten by W = C'C ---
+    # --- whiten by W = C'C and append √ridge * C_ridge if active ---
     C = W === nothing ? nothing : _pp_weight_factor(W)
-    A = C === nothing ? M_mat : C * M_mat
+    A_base = C === nothing ? M_mat : C * M_mat
+    ridge_rows = 0
+    if ridge_T > zero(T) && C_ridge !== nothing && size(C_ridge, 1) > 0
+        R_blk = sqrt(ridge_T) .* C_ridge
+        ridge_rows = size(R_blk, 1)
+        A = vcat(A_base, R_blk)
+    else
+        A = A_base
+    end
 
     # --- rank detection via column-pivoted QR ---
-    F_qr = qr(A, ColumnNorm())   # ColumnNorm() is the pivoted form on Julia >= 1.10
+    F_qr = qr(A, ColumnNorm())
     Rdiag = abs.(diag(F_qr.R))
     dmax = isempty(Rdiag) ? zero(T) : maximum(Rdiag)
     tol = (rtol_T > 0 ? rtol_T : T(maximum(size(A))) * eps(T)) * dmax
     r = dmax == zero(T) ? 0 : count(>(tol), Rdiag)
+    m_orig = m + ridge_rows
+    full_rank = min(m_orig, n_s)
 
-    if r == n_s
+    if r == n_s && method !== :minnorm
         Q_thin = Matrix{T}(F_qr.Q)
         R_mat = Matrix{T}(F_qr.R)
         qr_p = Vector{Int}(F_qr.p)
         return _PreparedProjection{T,Nothing}(
-            M_mat, nothing, C, A, nothing, Q_thin, R_mat, qr_p,
-            nothing, nothing, nothing, n_s, false, :ls, method, rtol_T)
-    else
-        deficient_cols = sort(F_qr.p[r+1:end])
-        @warn "policy projection: M is rank-deficient (rank $r < $n_s columns; near-collinear shock columns $(deficient_cols)); returning the minimum-norm solution. Near-collinear identified shocks (e.g. two transitory policy-shock paths) are the usual cause."
+            M_mat, W === nothing ? nothing : Matrix{T}(W), C, A, nothing, Q_thin, R_mat, qr_p,
+            nothing, nothing, nothing, n_s, false, :ls, method, rtol_T,
+            ridge_rows, ridge_T, C_ridge)
+    elseif r == full_rank && (m_orig < n_s || method === :minnorm)
+        # Fat full-row-rank underdetermined system (m_eff < n_s) or explicit :minnorm:
+        # solve exact minimum-norm projection via SVD without false rank-deficiency warning.
         SV = svd(A)
         smax = isempty(SV.S) ? zero(T) : SV.S[1]
         stol = (rtol_T > 0 ? rtol_T : T(maximum(size(A))) * eps(T)) * smax
@@ -112,8 +180,24 @@ function _prepare_projection(M::AbstractMatrix{T};
         Vk = Matrix{T}(SV.V[:, keep])
         Sk = Vector{T}(SV.S[keep])
         return _PreparedProjection{T,Nothing}(
-            M_mat, nothing, C, A, nothing, nothing, nothing, nothing,
-            Uk, Vk, Sk, r_svd, true, :ls_minnorm, method, rtol_T)
+            M_mat, W === nothing ? nothing : Matrix{T}(W), C, A, nothing, nothing, nothing, nothing,
+            Uk, Vk, Sk, r_svd, false, :minnorm, method, rtol_T,
+            ridge_rows, ridge_T, C_ridge)
+    else
+        deficient_cols = sort(F_qr.p[r+1:end])
+        @warn "policy projection: M is rank-deficient (rank $r < $full_rank; near-collinear shock columns $(deficient_cols)); returning the minimum-norm solution. Near-collinear identified shocks (e.g. two transitory policy-shock paths) are the usual cause."
+        SV = svd(A)
+        smax = isempty(SV.S) ? zero(T) : SV.S[1]
+        stol = (rtol_T > 0 ? rtol_T : T(maximum(size(A))) * eps(T)) * smax
+        keep = findall(>(stol), SV.S)
+        r_svd = length(keep)
+        Uk = Matrix{T}(SV.U[:, keep])
+        Vk = Matrix{T}(SV.V[:, keep])
+        Sk = Vector{T}(SV.S[keep])
+        return _PreparedProjection{T,Nothing}(
+            M_mat, W === nothing ? nothing : Matrix{T}(W), C, A, nothing, nothing, nothing, nothing,
+            Uk, Vk, Sk, r_svd, true, :ls_minnorm, method, rtol_T,
+            ridge_rows, ridge_T, C_ridge)
     end
 end
 
@@ -148,7 +232,8 @@ function _apply_projection(prep::_PreparedProjection{T}, b::AbstractVector{T};
                 rank=prep.rank, deficient=false, method_used=:exact)
     end
 
-    btil = prep.C === nothing ? Vector{T}(b) : prep.C * b
+    btil0 = prep.C === nothing ? Vector{T}(b) : prep.C * b
+    btil = prep.ridge_rows > 0 ? vcat(btil0, zeros(T, prep.ridge_rows)) : btil0
     local nu::Vector{T}
     if prep.mode === :ls
         R_mat = prep.R_mat::Matrix{T}
@@ -243,13 +328,17 @@ function _policy_projection(M::AbstractMatrix{T}, b::AbstractVector{T};
                             W::Union{Nothing,AbstractMatrix{T}}=nothing,
                             c::Union{Nothing,AbstractVector{T}}=nothing,
                             method::Symbol=:auto,
-                            rank_rtol::Real=0.0) where {T<:AbstractFloat}
+                            rank_rtol::Real=0.0,
+                            ridge::Real=0.0,
+                            ridge_weights=nothing) where {T<:AbstractFloat}
     m, n_s = size(M)
     length(b) == m || throw(ArgumentError(
         "b: expected length $m (= rows of M), got $(length(b))"))
     c === nothing || length(c) == n_s || throw(ArgumentError(
         "c: expected length $n_s (= columns of M), got $(length(c))"))
-    prep = _prepare_projection(M; W=W, method=method, rank_rtol=rank_rtol, has_c=(c !== nothing))
+    prep = _prepare_projection(M; W=W, method=method, rank_rtol=rank_rtol,
+                               has_c=(c !== nothing), ridge=ridge,
+                               ridge_weights=ridge_weights)
     return _apply_projection(prep, b; c=c)
 end
 

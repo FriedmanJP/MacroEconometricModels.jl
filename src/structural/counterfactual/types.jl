@@ -153,7 +153,8 @@ function PolicyCausalEffects(; outcomes::AbstractVector{Symbol},
                              Theta_x_draws::Union{Nothing,AbstractVector{<:AbstractArray{<:Real,3}}}=nothing,
                              Theta_z_draws::Union{Nothing,AbstractVector{<:AbstractArray{<:Real,3}}}=nothing,
                              shock_labels::Union{Nothing,AbstractVector{<:AbstractString}}=nothing,
-                             source::Symbol=:manual)
+                             source::Symbol=:manual,
+                             manifest::Union{ReproManifest,Nothing}=nothing)
     isempty(Theta_x) && throw(ArgumentError(
         "Theta_x: expected at least 1 matrix, got 0"))
     T = _cf_promote_eltype(Theta_x, Theta_z, Theta_x_draws, Theta_z_draws)
@@ -166,7 +167,7 @@ function PolicyCausalEffects(; outcomes::AbstractVector{Symbol},
                            Theta_z === nothing ? Matrix{T}[] : [Matrix{T}(M) for M in Theta_z],
                            Theta_x_draws === nothing ? nothing : [Array{T,3}(A) for A in Theta_x_draws],
                            Theta_z_draws === nothing ? nothing : [Array{T,3}(A) for A in Theta_z_draws],
-                           H, labels, source)
+                           H, labels, source, manifest)
 end
 
 """
@@ -208,18 +209,21 @@ struct PolicyRule{T<:AbstractFloat}
             "A_z: expected $(length(instruments)) matrices (one per instrument), got $(length(A_z))"))
         (isempty(A_x) && isempty(A_z)) && throw(ArgumentError(
             "PolicyRule: expected at least one A_x or A_z matrix to derive H, got none"))
-        H = isempty(A_x) ? size(A_z[1], 1) : size(A_x[1], 1)
+        A1 = isempty(A_x) ? A_z[1] : A_x[1]
+        m, H = size(A1, 1), size(A1, 2)
         H >= 1 || throw(ArgumentError("PolicyRule: expected H >= 1, got $H"))
+        (m >= H && m % H == 0) || throw(ArgumentError(
+            "PolicyRule: expected row count m = n_r * H (multiples of H = $H with n_r >= 1), got size ($m, $H)"))
         for (i, A) in enumerate(A_x)
-            size(A) == (H, H) || throw(ArgumentError(
-                "A_x[$i]: expected square size (H, H) = ($H, $H), got $(size(A))"))
+            size(A) == (m, H) || throw(ArgumentError(
+                "A_x[$i]: expected size (m, H) = ($m, $H), got $(size(A))"))
         end
         for (k, A) in enumerate(A_z)
-            size(A) == (H, H) || throw(ArgumentError(
-                "A_z[$k]: expected square size (H, H) = ($H, $H), got $(size(A))"))
+            size(A) == (m, H) || throw(ArgumentError(
+                "A_z[$k]: expected size (m, H) = ($m, $H), got $(size(A))"))
         end
-        length(wedge) == H || throw(ArgumentError(
-            "wedge: expected length H = $H, got $(length(wedge))"))
+        length(wedge) == m || throw(ArgumentError(
+            "wedge: expected length m = $m, got $(length(wedge))"))
         new{T}(outcomes, instruments, A_x, A_z, wedge, name)
     end
 end
@@ -233,8 +237,8 @@ function PolicyRule(; outcomes::AbstractVector{Symbol},
     (isempty(A_x) && isempty(A_z)) && throw(ArgumentError(
         "PolicyRule: expected at least one A_x or A_z matrix to derive H, got none"))
     T = _cf_promote_eltype(A_x, A_z, wedge === nothing ? nothing : (wedge,))
-    H = isempty(A_x) ? size(first(A_z), 1) : size(first(A_x), 1)
-    w = wedge === nothing ? zeros(T, H) : Vector{T}(wedge)
+    m = isempty(A_x) ? size(first(A_z), 1) : size(first(A_x), 1)
+    w = wedge === nothing ? zeros(T, m) : Vector{T}(wedge)
     PolicyRule{T}(collect(Symbol, outcomes), collect(Symbol, instruments),
                   [Matrix{T}(A) for A in A_x], [Matrix{T}(A) for A in A_z],
                   w, String(name))
@@ -441,8 +445,28 @@ struct PolicyForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
 end
 
 point_forecast(pf::PolicyForecast) = reduce(hcat, pf.values)
-lower_bound(::PolicyForecast) = nothing
-upper_bound(::PolicyForecast) = nothing
+function lower_bound(pf::PolicyForecast{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T}
+    (pf.draws === nothing || isempty(pf.draws) || size(pf.draws[1], 2) == 0) && return nothing
+    lv = _validate_conf_level(conf_level)
+    q = (1.0 - Float64(lv)) / 2.0
+    n_x = length(pf.outcomes)
+    out = Matrix{T}(undef, pf.H, n_x)
+    @inbounds for j in 1:n_x, h in 1:pf.H
+        out[h, j] = T(quantile(view(pf.draws[j], h, :), q))
+    end
+    return out
+end
+function upper_bound(pf::PolicyForecast{T}; conf_level::Real=DEFAULT_CI_MACRO) where {T}
+    (pf.draws === nothing || isempty(pf.draws) || size(pf.draws[1], 2) == 0) && return nothing
+    lv = _validate_conf_level(conf_level)
+    q = (1.0 + Float64(lv)) / 2.0
+    n_x = length(pf.outcomes)
+    out = Matrix{T}(undef, pf.H, n_x)
+    @inbounds for j in 1:n_x, h in 1:pf.H
+        out[h, j] = T(quantile(view(pf.draws[j], h, :), q))
+    end
+    return out
+end
 forecast_horizon(pf::PolicyForecast) = pf.H
 
 """
@@ -802,18 +826,146 @@ struct ForecastSufficiency{T<:AbstractFloat} <: AbstractCounterfactual
     H::Int
 end
 
+"""
+    ConstrainedOPPResult{T<:AbstractFloat} <: AbstractCounterfactual
+
+Typed result of [`constrained_opp`](@ref) (Barnichon & Mesters 2023, §3.3):
+constrained Optimal Policy Perturbation under ZLB/ELB path floors or general
+nonlinear inequality constraints.
+
+# Fields
+- `result::OPPResult{T}`: underlying OPP result evaluated at the constrained optimum `δ_c*`.
+- `method_used::Symbol`: `:slsqp` or `:projection`.
+- `binding::Vector{String}`: human-readable labels for active constraints (`|g_j(δ_c*)| ≤ 1e-6`).
+- `kkt_residual::T`: stationarity/complementarity residual (`NaN` under `:projection`).
+- `warm_start_feasible::Bool`: whether the unconstrained OPP already satisfied every constraint.
+- `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest.
+"""
+struct ConstrainedOPPResult{T<:AbstractFloat} <: AbstractCounterfactual
+    result::OPPResult{T}
+    method_used::Symbol
+    binding::Vector{String}
+    kkt_residual::T
+    warm_start_feasible::Bool
+    manifest::Union{ReproManifest,Nothing}
+end
+
+ConstrainedOPPResult{T}(result, method_used, binding, kkt_residual, warm_start_feasible;
+                        manifest=nothing) where {T<:AbstractFloat} =
+    ConstrainedOPPResult{T}(result, method_used, binding, kkt_residual, warm_start_feasible, manifest)
+
+"""
+    ModestyDiagnostic{T<:AbstractFloat} <: AbstractCounterfactual
+
+Leeper & Zha (2003, JME) modesty-statistic diagnostic ([`test_modesty`](@ref))
+assessing whether a policy counterfactual remains local to the historical regime
+so linear causal effects remain valid without triggering shifts in private
+agents' expectation-formation rules.
+
+# Fields
+- `outcomes::Vector{Symbol}`, `instruments::Vector{Symbol}`, `varnames::Vector{Symbol}`.
+- `eta::Matrix{T}`: `H × n_vars` signed modesty ratios ``\\eta_{v,h} = \\Delta y_{v,h} / \\sigma_v(h)``.
+- `max_abs_eta::Vector{T}`: per-variable ``\\max_h |\\eta_{v,h}|``.
+- `overall_max_eta::T`: ``\\max_{v,h} |\\eta_{v,h}|``.
+- `threshold::T`: modesty cutoff (default `2.0`, Leeper & Zha two-SE rule).
+- `modest::Bool`: `overall_max_eta <= threshold`.
+- `nu::Vector{T}`, `shock_labels::Vector{String}`: enforcing shock vector and labels.
+- `mahalanobis::T`: joint shock-size statistic ``{\\nu^*}' \\Sigma_\\nu^{-1} \\nu^* \\sim \\chi^2_{n_s}``.
+- `mahalanobis_df::Int`, `mahalanobis_pvalue::T`: degrees of freedom and upper-tail ``\\chi^2`` p-value.
+- `forecast_se::Matrix{T}`: `H × n_vars` benchmark forecast-error standard deviations ``\\sigma_v(h)``.
+- `rule_name::String`, `H::Int`.
+- `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest.
+"""
+struct ModestyDiagnostic{T<:AbstractFloat} <: AbstractCounterfactual
+    outcomes::Vector{Symbol}
+    instruments::Vector{Symbol}
+    varnames::Vector{Symbol}
+    eta::Matrix{T}
+    max_abs_eta::Vector{T}
+    overall_max_eta::T
+    threshold::T
+    modest::Bool
+    nu::Vector{T}
+    shock_labels::Vector{String}
+    mahalanobis::T
+    mahalanobis_df::Int
+    mahalanobis_pvalue::T
+    forecast_se::Matrix{T}
+    rule_name::String
+    H::Int
+    manifest::Union{ReproManifest,Nothing}
+end
+
+ModestyDiagnostic{T}(outcomes, instruments, varnames, eta, max_abs_eta, overall_max_eta,
+                     threshold, modest, nu, shock_labels, mahalanobis, mahalanobis_df,
+                     mahalanobis_pvalue, forecast_se, rule_name, H;
+                     manifest=nothing) where {T<:AbstractFloat} =
+    ModestyDiagnostic{T}(outcomes, instruments, varnames, eta, max_abs_eta, overall_max_eta,
+                         threshold, modest, nu, shock_labels, mahalanobis, mahalanobis_df,
+                         mahalanobis_pvalue, forecast_se, rule_name, H, manifest)
+
+"""
+    LucasWedgeDecomposition{T<:AbstractFloat} <: AbstractCounterfactual
+
+Additive decomposition ([`lucas_wedge_decomposition`](@ref)) of a policy-rule
+counterfactual into the Sims & Zha (1998) / Bernanke, Gertler & Watson (1997)
+unanticipated-shock implementation (`mode=:surprise`) and the McKay & Wolf (2023)
+Lucas-critique expectations wedge (`x_news - x_surprise`).
+
+# Fields
+- `outcomes::Vector{Symbol}`, `instruments::Vector{Symbol}`.
+- `x_base::Vector{Vector{T}}`, `z_base::Vector{Vector{T}}`: baseline paths.
+- `x_news::Vector{Vector{T}}`, `z_news::Vector{Vector{T}}`: anticipated-rule (`mode=:news`) paths.
+- `x_surprise::Vector{Vector{T}}`, `z_surprise::Vector{Vector{T}}`: unanticipated (`mode=:surprise`) paths.
+- `x_wedge::Vector{Vector{T}}`, `z_wedge::Vector{Vector{T}}`: expectations wedge `news - surprise`.
+- `nu_news::Vector{T}`, `nu_surprise::Vector{T}`: enforcing shock vectors under `:news` and `:surprise`.
+- `wedge_l2_share::Vector{T}`: per-outcome `‖x_wedge[i]‖₂ / max(‖x_news[i] - x_base[i]‖₂, ε)`.
+- `rule_name::String`, `H::Int`.
+"""
+struct LucasWedgeDecomposition{T<:AbstractFloat} <: AbstractCounterfactual
+    outcomes::Vector{Symbol}
+    instruments::Vector{Symbol}
+    x_base::Vector{Vector{T}}
+    z_base::Vector{Vector{T}}
+    x_news::Vector{Vector{T}}
+    z_news::Vector{Vector{T}}
+    x_surprise::Vector{Vector{T}}
+    z_surprise::Vector{Vector{T}}
+    x_wedge::Vector{Vector{T}}
+    z_wedge::Vector{Vector{T}}
+    nu_news::Vector{T}
+    nu_surprise::Vector{T}
+    wedge_l2_share::Vector{T}
+    rule_name::String
+    H::Int
+end
+
 # ---------------------------------------------------------------------------
-# Accessors
+# Accessors & Formatting Helpers
 # ---------------------------------------------------------------------------
+
+function _cf_fmt_diag(x::Real; digits::Int=2)
+    isnan(x) && return "NaN"
+    isinf(x) && return (x > 0 ? "Inf" : "-Inf")
+    if isdefined(@__MODULE__, :_fmt_diag)
+        return _fmt_diag(x; digits=digits)
+    end
+    v = x == 0 ? 0.0 : Float64(x)
+    return Printf.format(Printf.Format("%.$(digits)e"), v)
+end
 
 """
     is_square(ce::PolicyCausalEffects) -> Bool
 
-`true` when the causal-effect container carries a full news menu (`n_s == H`,
-one shock column per announcement horizon — the model-implied case), `false`
-for a thin container of empirically identified shocks (`n_s < H`).
+`true` when the causal-effect container carries a full news menu (`n_s == H` for
+single-instrument menus, or `n_s == length(ce.instruments) * H` for multi-shock
+policy menus), `false` for a thin container of empirically identified shocks.
 """
-is_square(ce::PolicyCausalEffects) = size(ce.Theta_x[1], 2) == ce.H
+function is_square(ce::PolicyCausalEffects)
+    n_s = size(ce.Theta_x[1], 2)
+    n_z = length(ce.instruments)
+    return n_s == ce.H || (n_z > 1 && n_s == n_z * ce.H)
+end
 
 n_shocks(ce::PolicyCausalEffects) = size(ce.Theta_x[1], 2)
 
@@ -828,6 +980,9 @@ end
 Base.eltype(::Type{PolicyCausalEffects{T}}) where {T} = T
 Base.eltype(::Type{PolicyRule{T}}) where {T} = T
 Base.eltype(::Type{PolicyLoss{T}}) where {T} = T
+Base.eltype(::Type{ConstrainedOPPResult{T}}) where {T} = T
+Base.eltype(::Type{ModestyDiagnostic{T}}) where {T} = T
+Base.eltype(::Type{LucasWedgeDecomposition{T}}) where {T} = T
 
 function n_draws(bp::BaselinePath)
     bp.x_draws !== nothing && !isempty(bp.x_draws) && return size(bp.x_draws[1], 2)
@@ -842,8 +997,26 @@ Base.eltype(::Type{BaselinePath{T}}) where {T} = T
 Base.eltype(::Type{WoldRepresentation{T}}) where {T} = T
 Base.eltype(::Type{PolicyForecast{T}}) where {T} = T
 
-_rule_horizon(r::PolicyRule) = isempty(r.A_x) ? size(r.A_z[1], 1) : size(r.A_x[1], 1)
+_rule_horizon(r::PolicyRule) = isempty(r.A_x) ? size(r.A_z[1], 2) : size(r.A_x[1], 2)
+_rule_nrows(r::PolicyRule) = isempty(r.A_x) ? size(r.A_z[1], 1) : size(r.A_x[1], 1)
+n_rules(r::PolicyRule) = _rule_nrows(r) ÷ _rule_horizon(r)
 _loss_horizon(l::PolicyLoss) = size(l.W_x[1], 1)
+
+function Base.propertynames(r::OPPResult, private::Bool=false)
+    base = (fieldnames(typeof(r))..., :wald_stat, :wald_df, :pvalue)
+    return private ? base : base
+end
+
+function Base.getproperty(r::OPPResult, s::Symbol)
+    if s === :wald_stat
+        return _opp_wald(r).stat
+    elseif s === :wald_df
+        return _opp_wald(r).df
+    elseif s === :pvalue
+        return _opp_wald(r).pval
+    end
+    return getfield(r, s)
+end
 
 _cf_plural(n::Int) = n == 1 ? "" : "s"
 
@@ -861,15 +1034,17 @@ end
 function Base.show(io::IO, r::PolicyRule{T}) where {T}
     n_x = length(r.outcomes)
     n_z = length(r.instruments)
+    nr = n_rules(r)
+    eq_str = nr > 1 ? ", $(nr) stacked equations" : ""
     print(io, "PolicyRule{$T} \"$(r.name)\": $n_x outcome$(_cf_plural(n_x)), ",
-          "$n_z instrument$(_cf_plural(n_z)), H=$(_rule_horizon(r))")
+          "$n_z instrument$(_cf_plural(n_z)), H=$(_rule_horizon(r))$eq_str")
 end
 
 function Base.show(io::IO, l::PolicyLoss{T}) where {T}
     n_x = length(l.outcomes)
     n_z = length(l.instruments)
     print(io, "PolicyLoss{$T} \"$(l.name)\": $n_x outcome$(_cf_plural(n_x)), ",
-          "$n_z instrument$(_cf_plural(n_z)), H=$(_loss_horizon(l)), beta=$(l.beta)")
+          "$n_z instrument$(_cf_plural(n_z)), H=$(_loss_horizon(l)), beta=$(_fmt(l.beta; digits=4))")
 end
 
 function Base.show(io::IO, bp::BaselinePath{T}) where {T}
@@ -897,57 +1072,73 @@ end
 function Base.show(io::IO, pc::PolicyCounterfactual{T}) where {T}
     n_x = length(pc.outcomes)
     n_z = length(pc.instruments)
+    sp_str = pc.spanned ? "Yes" : "No"
     print(io, "PolicyCounterfactual{$T} \"$(pc.rule_name)\": ",
           "$n_x outcome$(_cf_plural(n_x)), $n_z instrument$(_cf_plural(n_z)), ",
-          "H=$(pc.H), spanned=$(pc.spanned) (rel_residual=$(round(pc.rel_residual, sigdigits=3))), ",
+          "H=$(pc.H), spanned=$sp_str (rel_residual=$(_cf_fmt_diag(pc.rel_residual))), ",
           "$(pc.n_draws_used) draws used ($(pc.n_draws_failed) failed)")
     if !isnan(pc.loss_cf)
-        print(io, ", loss $(round(pc.loss_base, sigdigits=4)) -> $(round(pc.loss_cf, sigdigits=4)) ",
-              "(‖FOC‖=$(round(pc.foc_norm, sigdigits=3)))")
+        print(io, ", loss $(_fmt(pc.loss_base; digits=4)) -> $(_fmt(pc.loss_cf; digits=4)) ",
+              "(‖FOC‖=$(_cf_fmt_diag(pc.foc_norm)))")
     end
 end
 
 function Base.show(io::IO, r::OPPResult{T}) where {T}
     n_s = length(r.delta)
     origin = isempty(r.origin) ? "" : ", origin=$(r.origin)"
-    print(io, "OPPResult{$T}: δ* = $(round.(r.delta, sigdigits=4)) ",
+    d_str = "[" * join((_fmt(d; digits=4) for d in r.delta), ", ") * "]"
+    w_str = r.delta_draws === nothing ? "" :
+            ", $(size(r.delta_draws, 2)) sims ($(r.n_failed) failed), Wald p=$(_format_pvalue(r.pvalue))"
+    print(io, "OPPResult{$T}: δ* = $d_str ",
           "($n_s shock direction$(_cf_plural(n_s))), loss ",
-          "$(round(r.loss_base, sigdigits=4)) -> $(round(r.loss_opp, sigdigits=4)), ",
-          "H=$(r.H)$origin",
-          r.delta_draws === nothing ? "" :
-          ", $(size(r.delta_draws, 2)) sims ($(r.n_failed) failed)")
+          "$(_fmt(r.loss_base; digits=4)) -> $(_fmt(r.loss_opp; digits=4)), ",
+          "H=$(r.H)$origin$w_str")
     get(io, :repro, false) === true && r.manifest !== nothing && println(io)
     _manifest_footer(io, r.manifest)
 end
 
+function Base.show(io::IO, cr::ConstrainedOPPResult{T}) where {T}
+    r = cr.result
+    d_str = "[" * join((_fmt(d; digits=4) for d in r.delta), ", ") * "]"
+    kkt_str = isnan(cr.kkt_residual) ? "N/A" : _cf_fmt_diag(cr.kkt_residual)
+    ws_str = cr.warm_start_feasible ? "Yes" : "No"
+    print(io, "ConstrainedOPPResult{$T} (method=:$(cr.method_used)): δ* = $d_str, ",
+          "loss $(_fmt(r.loss_base; digits=4)) -> $(_fmt(r.loss_opp; digits=4)), ",
+          "$(length(cr.binding)) binding, KKT=$kkt_str, warm_start_feasible=$ws_str")
+    get(io, :repro, false) === true && cr.manifest !== nothing && println(io)
+    _manifest_footer(io, cr.manifest)
+end
+
 function Base.show(io::IO, sd::SpanningDiagnostic{T}) where {T}
-    print(io, "SpanningDiagnostic{$T}: spanned=$(sd.spanned), ",
-          "max gap_rel = $(round(maximum(sd.gap_rel; init=zero(T)), sigdigits=3)), ",
-          "loading_inside = $(round(sd.loading_inside, sigdigits=4)), ",
-          "thin rel_residual = $(round(sd.rel_residual_emp, sigdigits=3))")
+    sp_str = sd.spanned ? "Yes" : "No"
+    print(io, "SpanningDiagnostic{$T}: spanned=$sp_str, ",
+          "max gap_rel = $(_fmt(maximum(sd.gap_rel; init=zero(T)); digits=4)), ",
+          "loading_inside = $(_fmt(sd.loading_inside; digits=4)), ",
+          "thin rel_residual = $(_cf_fmt_diag(sd.rel_residual_emp))")
     get(io, :repro, false) === true && sd.manifest !== nothing && println(io)
     _manifest_footer(io, sd.manifest)
 end
 
 function Base.show(io::IO, fs::ForecastSufficiency{T}) where {T}
+    inv_str = fs.invertible ? "Yes" : "No"
     print(io, "ForecastSufficiency{$T}: $(length(fs.observables)) observable$(_cf_plural(length(fs.observables))), ",
-          "H=$(fs.H), invertible=$(fs.invertible), ",
-          "max FEV ratio = $(round(maximum(fs.fev_ratio), sigdigits=5))")
+          "H=$(fs.H), invertible=$inv_str, ",
+          "max FEV ratio = $(_fmt(maximum(fs.fev_ratio); digits=4))")
 end
 
 function Base.show(io::IO, ch::CounterfactualHistory{T}) where {T}
     n_d, n_v = size(ch.realized)
     print(io, "CounterfactualHistory{$T} \"$(ch.policy_name)\": $n_d date$(_cf_plural(n_d)), ",
           "$n_v variable$(_cf_plural(n_v)), max rel_residual = ",
-          "$(round(maximum(ch.rel_residual; init=zero(T)), sigdigits=3)), ",
+          "$(_cf_fmt_diag(maximum(ch.rel_residual; init=zero(T)))), ",
           "$(ch.n_draws_used) draws used ($(ch.n_draws_failed) failed)")
 end
 
 function Base.show(io::IO, mb::ModelBankMember{T}) where {T}
     print(io, "ModelBankMember{$T} \"$(mb.name)\": $(size(mb.theta_draws, 1)) kept draws over ",
           "$(length(mb.param_names)) parameter$(_cf_plural(length(mb.param_names))), ",
-          "log-ML = $(round(mb.log_marglik, sigdigits=6)), ",
-          "acc = $(round(mb.acceptance_rate, sigdigits=3)), H_news = $(mb.H_news)")
+          "log-ML = $(_fmt(mb.log_marglik; digits=4)), ",
+          "acc = $(_fmt(mb.acceptance_rate; digits=4)), H_news = $(mb.H_news)")
     get(io, :repro, false) === true && mb.manifest !== nothing && println(io)
     _manifest_footer(io, mb.manifest)
 end
@@ -965,7 +1156,25 @@ end
 function Base.show(io::IO, cm::CounterfactualMoments{T}) where {T}
     n = length(cm.varnames)
     band = cm.freq_band === nothing ? "" :
-           ", band=($(round(cm.freq_band[1], sigdigits=3)), $(round(cm.freq_band[2], sigdigits=3)))"
+           ", band=($(_fmt(cm.freq_band[1]; digits=4)), $(_fmt(cm.freq_band[2]; digits=4)))"
     print(io, "CounterfactualMoments{$T} \"$(cm.policy_name)\": $n variable$(_cf_plural(n)), ",
-          "H=$(cm.H), tail_share=$(round(cm.tail_share, sigdigits=3))$band")
+          "H=$(cm.H), tail_share=$(_fmt(cm.tail_share; digits=4))$band")
+end
+
+function Base.show(io::IO, md::ModestyDiagnostic{T}) where {T}
+    mod_str = md.modest ? "Yes" : "No"
+    print(io, "ModestyDiagnostic{$T} \"$(md.rule_name)\": modest=$mod_str ",
+          "(max |η| = $(_fmt(md.overall_max_eta; digits=4)) vs $(_fmt(md.threshold; digits=4))), ",
+          "Mahalanobis χ²($(md.mahalanobis_df)) = $(_fmt(md.mahalanobis; digits=4)) ",
+          "(p = $(_format_pvalue(md.mahalanobis_pvalue)))")
+    get(io, :repro, false) === true && md.manifest !== nothing && println(io)
+    _manifest_footer(io, md.manifest)
+end
+
+function Base.show(io::IO, lw::LucasWedgeDecomposition{T}) where {T}
+    sh_str = "[" * join((_fmt(s; digits=4) for s in lw.wedge_l2_share), ", ") * "]"
+    print(io, "LucasWedgeDecomposition{$T} \"$(lw.rule_name)\": ",
+          "$(length(lw.outcomes)) outcome$(_cf_plural(length(lw.outcomes))), ",
+          "$(length(lw.instruments)) instrument$(_cf_plural(length(lw.instruments))), ",
+          "H=$(lw.H), wedge L2 share = $sh_str")
 end
