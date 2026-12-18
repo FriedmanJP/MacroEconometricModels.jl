@@ -51,6 +51,8 @@ Forecast draws are carried through (gap-transformed) when present:
 - `targets::AbstractVector{<:Pair}=Pair{Symbol,Float64}[]`: per-outcome target levels subtracted from the forecast to produce gaps.
 - `H::Int=fc.horizon`: truncation horizon (at most `fc.horizon`).
 - `origin::AbstractString=""`: optional forecast-origin label (e.g. `"2021Q4"`).
+- `ci_method`: uncertainty-draw scheme (`:none`, `:bootstrap`, or `:theoretical`).
+- `n_boot`: number of bootstrap replications (`0` disables bootstrap draws).
 """
 function policy_forecast(fc::Union{VARForecast{T},BVARForecast{T}},
                          outcomes::AbstractVector;

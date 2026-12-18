@@ -740,6 +740,7 @@ exponential-family density per income state, matching that state's first
 
 The returned family's `converged` field is `true` only if *every* income
 state's `λ` solve converged.
+- `block`: optional `Symbol` naming the target `@agent` block in a multi-agent `Economy` (`nothing` selects the unique agent block).
 """
 function estimate_winberry(distribution::AbstractArray{T}, grid::HAGrid{T};
                        n_moments::Int=3, n_quad::Int=4,

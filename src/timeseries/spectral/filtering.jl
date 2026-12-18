@@ -33,6 +33,9 @@ and zeroes everything else. Implements via FFT → zero outside band → IFFT.
 - `f_low` — lower cutoff frequency (radians)
 - `f_high` — upper cutoff frequency (radians)
 
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
 # Returns
 [`BandpassFilterResult{T}`](@ref) with `.cycle` (bandpass-filtered series) and
 `.trend` (`y - cycle`).

@@ -25,6 +25,7 @@ Result of the Hodrick-Prescott filter (Hodrick & Prescott 1997).
 - `cycle::Vector{T}`: Cyclical component y - trend (length T_obs)
 - `lambda::T`: Smoothing parameter used
 - `T_obs::Int`: Number of observations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct HPFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     trend::Vector{T}
@@ -59,6 +60,7 @@ Residuals are the cyclical component; fitted values are the trend.
 - `p::Int`: Number of lags.
 - `T_obs::Int`: Original series length.
 - `valid_range::UnitRange{Int}`: Indices into original series where results are valid.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # See Also
 [`filter_hamilton`](@ref)
@@ -99,6 +101,7 @@ and a stationary transitory (cycle) component using the ARIMA or state-space rep
 - `long_run_multiplier::T`: Long-run multiplier psi(1) = 1 + sum(psi weights)
 - `arima_order::Tuple{Int,Int,Int}`: (p, d, q) order used
 - `T_obs::Int`: Number of observations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BeveridgeNelsonFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     trend::Vector{T}
@@ -137,6 +140,7 @@ both low-frequency trend and high-frequency noise.
 - `K::Int`: Truncation length (observations lost at each end)
 - `T_obs::Int`: Original series length
 - `valid_range::UnitRange{Int}`: Indices into original series where results are valid
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BaxterKingFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     cycle::Vector{T}
@@ -177,6 +181,7 @@ criterion is met, improving trend estimation by removing remaining unit root beh
 - `bic_path::Vector{T}`: BIC value at each iteration
 - `adf_pvalues::Vector{T}`: ADF p-values at each iteration
 - `T_obs::Int`: Number of observations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BoostedHPFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     trend::Vector{T}
@@ -211,6 +216,7 @@ Result of the frequency-domain ideal (brick-wall) band-pass filter ([`filter_ban
 - `f_low::T`: Lower cutoff frequency in radians (`∈ [0, π)`)
 - `f_high::T`: Upper cutoff frequency in radians (`∈ (f_low, π]`)
 - `T_obs::Int`: Number of observations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BandpassFilterResult{T<:AbstractFloat} <: AbstractFilterResult
     trend::Vector{T}

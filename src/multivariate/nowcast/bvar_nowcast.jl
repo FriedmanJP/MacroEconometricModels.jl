@@ -52,6 +52,7 @@ quarterly (observed every 3rd month). The BVAR is estimated on the complete
 - `theta_cross0::Union{Real,Nothing}=nothing` — initial cross-variable relative tightness. `:litterman` only;
   passing it under `:conjugate` throws, because no dummy-observation prior can express it.
 - `dates::Union{Nothing,Vector{String}}=nothing` — optional observation date labels attached to the returned result.
+- `varnames`: optional variable display names overriding default column labels.
 
 # Returns
 `NowcastBVAR{T}` with smoothed data and posterior parameters.

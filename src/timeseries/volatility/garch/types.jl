@@ -39,6 +39,7 @@ GARCH(p,q) model (Bollerslev 1986):
 - `param_vcov::Matrix{T}`: Cached QMLE sandwich covariance in optimization (transform) space
 - `dist::Symbol`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
 - `shape::T`: Innovation distribution shape parameter (degrees of freedom for `:student_t`, tail shape for `:ged`, `NaN` for `:normal`)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Constructors
 - `GARCHModel{T}(...; dist=:normal, shape=T(NaN))`: constructs a `GARCHModel` with trailing keywords `dist::Symbol=:normal` and `shape::Real=T(NaN)`.
@@ -136,6 +137,7 @@ and γᵢ captures leverage effects (typically γ < 0).
 - `param_vcov::Matrix{T}`: Cached QMLE sandwich covariance in optimization space
 - `dist::Symbol`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
 - `shape::T`: Innovation distribution shape parameter (`NaN` for `:normal`)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Constructors
 - `EGARCHModel{T}(...; dist=:normal, shape=T(NaN))`: constructs an `EGARCHModel` with trailing keywords `dist::Symbol=:normal` and `shape::Real=T(NaN)`.
@@ -227,6 +229,7 @@ GJR-GARCH(p,q) model (Glosten, Jagannathan & Runkle 1993):
 - `param_vcov::Matrix{T}`: Cached QMLE sandwich covariance in optimization space
 - `dist::Symbol`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
 - `shape::T`: Innovation distribution shape parameter (`NaN` for `:normal`)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Constructors
 - `GJRGARCHModel{T}(...; dist=:normal, shape=T(NaN))`: constructs a `GJRGARCHModel` with trailing keywords `dist::Symbol=:normal` and `shape::Real=T(NaN)`.
@@ -332,6 +335,7 @@ where `i` indexes the high-frequency observation, `t` its low-frequency block,
 - `converged::Bool` / `iterations::Int`
 - `param_vcov::Matrix{T}` — 6×6 QMLE sandwich covariance in optimization space,
   ordered `[μ, log α, log β, m, θ, w̃]`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Engle, Ghysels & Sohn (2013). *Review of Economics and Statistics* 95(3), 776-797.
@@ -388,6 +392,7 @@ Out-of-sample `h`-step-ahead conditional variance forecast returned by
 - `long_run::Vector{T}`: long-run variance component `τ` (length `h`)
 - `short_run::Vector{T}`: short-run mean-reverting component `g` (length `h`)
 - `horizon::Int`: forecast horizon `h`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct GARCHMIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}
@@ -475,6 +480,7 @@ conditions) guarantees a well-defined variance process; a violation is **warned*
 - `converged::Bool` / `iterations::Int`
 - `param_vcov::Matrix{T}`: Cached Bollerslev–Wooldridge QMLE sandwich covariance in
   optimization (transform) space, ordered `[μ, log ω, logit φ, logit β, logit d]`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Baillie, Bollerslev & Mikkelsen (1996). *Journal of Econometrics* 74(1), 3–30.
@@ -553,6 +559,7 @@ built from `_frac_diff_weights(−d, truncation)` convolved with `φ(L)/(1−β(
 - `converged::Bool`: Whether optimization converged
 - `iterations::Int`: Number of optimizer iterations
 - `param_vcov::Matrix{T}`: Cached Bollerslev–Wooldridge QMLE sandwich covariance in optimization space, ordered `[μ, ω, θ, γ, logit φ, logit β, logit(2d)]`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Bollerslev & Mikkelsen (1996). *Journal of Econometrics* 73(1), 151–184.
@@ -1003,6 +1010,7 @@ free (`dof = 1 + q + p`: μ, ω, and `q+p-1` simplex logits).
 - `conditional_variance,standardized_residuals,residuals,fitted` — fitted series
 - `loglik,aic,bic,method,converged,iterations`
 - `param_vcov` — cached QMLE sandwich covariance in the free (`1+q+p`) transform space
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Engle & Bollerslev (1986). *Econometric Reviews* 5(1), 1–50.
@@ -1070,6 +1078,7 @@ transitory cycle). `unconditional_variance(m) == ω` and `persistence(m) == ρ`.
 - `conditional_variance,standardized_residuals,residuals,fitted`
 - `loglik,aic,bic,method,converged,iterations`
 - `param_vcov` — cached 6×6 QMLE sandwich covariance in transform space
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Engle & Lee (1999), in *Cointegration, Causality, and Forecasting* (Engle &
@@ -1142,6 +1151,7 @@ more). APARCH nests the standard family exactly:
 - `n_params` — number of estimated (free) parameters
 - `method,converged,iterations`
 - `param_vcov` — cached QMLE sandwich covariance in the free transform space
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Ding, Granger & Engle (1993). *Journal of Empirical Finance* 1(1), 83–106.

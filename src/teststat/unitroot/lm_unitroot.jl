@@ -31,6 +31,7 @@ Tests H₀: unit root (with breaks under H₀) against H₁: stationary.
 - `lags::Union{Int,Symbol}=:aic`: Number of augmenting lags, or `:aic`/`:bic`
 - `max_lags::Union{Int,Nothing}=nothing`: Maximum lags for IC selection
 - `trim::Real=0.15`: Trimming fraction for candidate break dates
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Critical values
 

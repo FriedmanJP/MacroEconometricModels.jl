@@ -340,6 +340,7 @@ label-switching).
 - `xnames=nothing`: regressor labels.
 
 Returns an [`MSModel`](@ref) with `model_type = :regression`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function estimate_ms(y::AbstractVector, X::AbstractMatrix; k_regimes::Int=2,
                      switching_variance::Bool=true, max_iter::Int=1000,
@@ -586,6 +587,7 @@ low-growth (recession) state and regime `K` the high-growth (expansion) state.
 - `yname::String="y"`: dependent-variable label.
 
 Returns an [`MSModel`](@ref) with `model_type = :ms_ar`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia

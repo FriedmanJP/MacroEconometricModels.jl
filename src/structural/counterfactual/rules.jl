@@ -225,6 +225,7 @@ in [`rate_peg_rule`](@ref).
 - `y_var::Symbol=:ygap`: outcome symbol representing the output gap (distinct from `pi_var`).
 - `outcomes::AbstractVector{Symbol}=[:infl, :ygap]`: outcome symbols included in the rule.
 - `instruments::AbstractVector{Symbol}=[:rate]`: single policy instrument symbol governed by the rule.
+- `instrument`: policy instrument `Symbol` name governed by the rule (default `:i`).
 """
 function taylor_rule(::Type{T}, H::Int; rho::Real=0.5, phi_pi::Real=1.5,
                      phi_y::Real=1.0, z_lag::Real=0.0,
@@ -255,6 +256,12 @@ taylor_rule(H::Int; kwargs...) = taylor_rule(Float64, H; kwargs...)
 Raw-matrix escape hatch: build a [`PolicyRule`](@ref) directly from `(n_r * H) × H`
 coefficient matrices (one per outcome / instrument, validated by the `PolicyRule`
 constructor). Rule convention `Σᵢ A_x[i]·x[i] + Σₖ A_z[k]·z[k] = wedge`.
+
+# Keyword Arguments
+- `instruments`: policy instrument variable selectors (`[:i => idx]` or `[:i]`).
+- `name`: human-readable display label for the policy rule.
+- `outcomes`: target outcome variable selectors (`[:π => idx, :y => idx]` or `[:π, :y]`).
+- `wedge`: optional additive `(H * n_r)` exogenous rule-intercept / wedge vector.
 """
 custom_rule(A_x::AbstractVector{<:AbstractMatrix}, A_z::AbstractVector{<:AbstractMatrix};
             outcomes::AbstractVector{Symbol}, instruments::AbstractVector{Symbol},
@@ -271,6 +278,9 @@ into a joint multi-equation / multi-instrument policy rule with `(Σⱼ n_{r,j} 
 rows. Outcome and instrument axes are merged in first-seen symbol order so rules
 defined on disjoint or overlapping instrument sets (e.g. a Taylor rule on `:rate`
 plus a balance-sheet rule on `:qe`) compose seamlessly.
+
+# Keyword Arguments
+- `name`: human-readable display label for the policy rule.
 """
 function stack_rules(r1::PolicyRule, rs::PolicyRule...;
                      name::Union{Nothing,AbstractString}=nothing)

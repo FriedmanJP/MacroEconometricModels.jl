@@ -184,6 +184,7 @@ Maximum-likelihood AB-model SVAR.
 - `varnames`: variable labels
 - `shock_names`: structural shock labels
 - `model`: underlying reduced-form [`VARModel`](@ref), or `nothing`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct SVARModel{T<:AbstractFloat} <: AbstractAnalysisResult
     A::Matrix{T}
@@ -772,6 +773,7 @@ The overidentification statistic is
 - `seed::Union{Integer,Nothing}=nothing`: optional integer seed overriding `rng`.
 - `long_run_matrix=nothing`: optional ``n \\times n`` long-run multiplier matrix ``C(1)`` overriding the VAR-implied value.
 - `shock_names::Union{Nothing,Vector{String}}=nothing`: optional length-`n` vector of structural shock labels.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
                        n_starts::Int=5,

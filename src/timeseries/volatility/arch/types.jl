@@ -33,6 +33,7 @@ ARCH(q) model (Engle 1982): εₜ = σₜ zₜ, σ²ₜ = ω + α₁ε²ₜ₋�
 - `method::Symbol`: Estimation method
 - `converged::Bool`: Whether optimization converged
 - `iterations::Int`: Number of iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct ARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     y::Vector{T}
@@ -81,6 +82,7 @@ Forecast result from a volatility model.
 - `horizon::Int`: Forecast horizon
 - `conf_level::T`: Confidence level (e.g., 0.95)
 - `model_type::Symbol`: Source model type (:arch, :garch, :egarch, :gjr_garch, :sv)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct VolatilityForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}

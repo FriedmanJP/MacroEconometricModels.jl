@@ -58,6 +58,10 @@ Structural Dynamic Factor Model combining GDFM with structural identification.
 - `instrument::Union{Nothing,Vector{T}}`: External instrument vector when `identification=:proxy`, otherwise `nothing`.
 - `first_stage_F::T`: First-stage F-statistic for external instrument relevance under `identification=:proxy` (`NaN` otherwise).
 - `manifest::Union{ReproManifest,Nothing}=nothing`: Optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct StructuralDFM{T<:AbstractFloat} <: AbstractFactorModel
     gdfm::GeneralizedDynamicFactorModel{T}
@@ -214,6 +218,7 @@ Forni–Hallin–Lippi–Zaffaroni (2015, 2017) block-VAR identification.
 - `instrument::Union{Nothing,AbstractVector}=nothing`: External instrument vector required when `identification=:proxy`
 - `normalize::Union{Nothing,Tuple}=nothing`: Optional `(var, scale)` normalization tuple for identified impulse responses
 - `id_kwargs::NamedTuple=NamedTuple()`: Extra keywords forwarded to `compute_Q` for statistical-ID methods
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 `StructuralDFM{T}` with identified factor IRFs mapped to all N panel variables.

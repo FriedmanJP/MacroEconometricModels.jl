@@ -65,6 +65,7 @@ Kalman filter / RTS smoother output and prediction-error-decomposition MLE resul
 
 **Dimensions**
 - `n_obs::Int`, `n_state::Int`, `T_obs::Int`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct StateSpaceModel{T<:AbstractFloat} <: AbstractStateSpaceModel{T}
     Z::Matrix{T}
@@ -276,6 +277,7 @@ Out-of-sample `h`-step-ahead forecast returned by `forecast(ss::StateSpaceModel,
 - `obs_cov::Array{T,3}`: predictive observation covariances (`n_obs × n_obs × h`)
 - `horizon::Int`: forecast horizon `h`
 - `conf_level::T`: confidence level used for `ci_lower` / `ci_upper`
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct StateSpaceForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     mean::Matrix{T}

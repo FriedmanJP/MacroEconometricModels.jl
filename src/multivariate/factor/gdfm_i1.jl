@@ -973,6 +973,9 @@ plus deterministic trends.
 Note: Bootstrap uncertainty keywords on reduced-form VAR/SVAR `historical_decomposition`
 methods (`ci_method`, `n_boot`, `bootstrap`, `block_length`, `wild_dist`,
 `stationary_only`) do not apply to `CointegratedGDFM` point decompositions.
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function historical_decomposition(
     m::CointegratedGDFM{T},

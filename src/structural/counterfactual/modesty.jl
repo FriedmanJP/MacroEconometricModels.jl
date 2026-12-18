@@ -207,6 +207,16 @@ Leeper & Zha (2003, *JME*) modesty diagnostic testing whether a policy intervent
 remains small relative to `h`-step forecast-error uncertainty (`|η_{h,v}| ≤ threshold`,
 default `2.0` standard errors) together with the joint Mahalanobis shock-magnitude
 statistic ``{\\nu^*}' \\Sigma_\\nu^{-1} \\nu^* \\sim \\chi^2_{n_s}``.
+
+# Keyword Arguments
+- `floor`: optional Hebden–Winkler sequence-space lower-bound floor (`Real` scalar or length-`H` vector, e.g. `0.0` for a ZLB/ELB) enforced via active-set LCP (`nothing` when unconstrained).
+- `mode`: expectation regime (`:news` for anticipated McKay–Wolf sequence-space policy news, or `:surprise` for Sims–Zha sequential unanticipated shocks).
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
+- `rule_weights`: optional horizon/equation weighting vector or PSD matrix `W_rule` for over-identified policy-rule matching.
+- `shock_cov`: optional `(n_s, n_s)` covariance matrix of the policy-news shock menu (defaults to `I`).
+- `threshold`: Leeper–Zha (2003) modesty threshold (default `2.0` standard deviations).
+- `var_map`: optional index or symbol mapping aligning counterfactual outcomes onto benchmark forecast columns.
 """
 function test_modesty(pc::PolicyCounterfactual{T}, benchmark;
                       threshold::Real=2.0,

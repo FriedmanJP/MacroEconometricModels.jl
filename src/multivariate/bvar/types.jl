@@ -31,6 +31,10 @@ Normal-Inverse-Wishart posterior directly.
 - `sampler::Symbol`: Sampler used (:direct or :gibbs)
 - `varnames::Vector{String}`: Variable names
 - `manifest::Union{ReproManifest,Nothing}`: Provenance record when `estimate_bvar` was called with `seed=`; `reproduce(post)` re-runs from that seed
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}       # n_draws × k × n
@@ -72,6 +76,7 @@ Bayesian VAR forecast with posterior credible intervals.
 - `point_estimate::Symbol`: Central tendency summary used (`:mean` or `:median`).
 - `varnames::Vector{String}`: Names of the forecasted variables.
 - `_draws::Union{Nothing,Array{T,3}}`: Optional raw posterior forecast draws (`n_draws × horizon × n`); populated when `forecast(...; store_draws=true)`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BVARForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Matrix{T}

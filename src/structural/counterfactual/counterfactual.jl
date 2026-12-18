@@ -189,6 +189,11 @@ case signals non-existence — it is surfaced, not crashed on.
 - `baseline_draws::Symbol=:fixed`: how baseline draws combine with causal-effect draws (`:fixed` or `:match`).
 - `quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)`: posterior/bootstrap quantiles computed across counterfactual draws.
 - `spanned_tol::Real=0.05`: threshold on `rel_residual` below which the rule is flagged as `spanned`.
+- `floor`: optional Hebden–Winkler sequence-space lower-bound floor (`Real` scalar or length-`H` vector, e.g. `0.0` for a ZLB/ELB) enforced via active-set LCP (`nothing` when unconstrained).
+- `mode`: expectation regime (`:news` for anticipated McKay–Wolf sequence-space policy news, or `:surprise` for Sims–Zha sequential unanticipated shocks).
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
+- `rule_weights`: optional horizon/equation weighting vector or PSD matrix `W_rule` for over-identified policy-rule matching.
 """
 function counterfactual_rule(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
                                rule::PolicyRule{T};

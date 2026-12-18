@@ -100,6 +100,7 @@ Estimate Local Projections with Instrumental Variables (Stock & Watson 2018) via
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
 - `varnames::Vector{String}=["y1", ..., "yn"]`: Variable names for columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `LPIVModel{T}`: Estimated LP-IV model containing 2SLS coefficients, robust covariances, and first-stage F-statistics.

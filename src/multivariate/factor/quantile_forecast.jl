@@ -1290,6 +1290,10 @@ where:
 - `n_obs::Int` — full sample length `T_obs`
 - `n_eff::Int` — effective in-sample estimation length `T_eff`
 - `manifest::Union{ReproManifest,Nothing}` — reproducibility metadata (`nothing` when `seed === nothing`)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct GrowthAtRiskResult{T<:AbstractFloat}
     y::Vector{T}
@@ -1779,6 +1783,7 @@ where:
 - `varnames::Union{Nothing,AbstractVector{<:AbstractString}} = nothing` — panel variable names (matrix method)
 - `rng::AbstractRNG = Random.default_rng()` — RNG passed to QFM estimation
 - `seed::Union{Integer,Nothing} = nothing` — integer seed recorded in `manifest` when provided
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 A [`GrowthAtRiskResult`](@ref) containing conditional quantiles, `gar`, `expected_shortfall`,

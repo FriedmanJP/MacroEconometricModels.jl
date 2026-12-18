@@ -774,6 +774,9 @@ and exists only under an adjustment cost with an **inaction region** — see `co
 Defaults put `b_threshold` at one liquid grid step and `a_threshold` at one illiquid grid
 step, i.e. "on the first grid cell". Supply explicit thresholds (e.g. a fraction of average
 income `w·E[z]`) for a calibration-based definition.
+
+# Keyword Arguments
+- `block`: optional `Symbol` naming the target `@agent` block in a multi-agent `Economy` (`nothing` selects the unique agent block).
 """
 function hand_to_mouth(s::CTTwoAssetSolution{T};
                        b_threshold::Union{Nothing,Real}=nothing,
@@ -802,6 +805,9 @@ Probability mass sitting on the top node of each asset grid. Both should be negl
 non-negligible illiquid figure usually means the calibration is on the wrong side of the
 stationarity condition (see [`ct_two_asset_stationarity`](@ref)) rather than that `a_max` is
 merely too small.
+
+# Keyword Arguments
+- `block`: optional `Symbol` naming the target `@agent` block in a multi-agent `Economy` (`nothing` selects the unique agent block).
 """
 function ceiling_mass(s::CTTwoAssetSolution{T}) where {T<:AbstractFloat}
     liq = sum(s.g[end, j, k] * s.bdelta[end] * s.adelta[j]

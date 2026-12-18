@@ -27,6 +27,7 @@ Local Projection with Instrumental Variables (Stock & Watson 2018), estimated by
 - `T_eff::Vector{Int}`: Effective sample sizes per horizon.
 - `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
 - `varnames::Vector{String}`: Variable names for columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct LPIVModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -140,6 +141,7 @@ B-spline basis functions.
 - `T_eff::Int`: Pooled observation count ``\\sum_h (T - h - p)`` across horizons.
 - `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
 - `varnames::Vector{String}`: Variable names for columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct SmoothLPModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -253,6 +255,7 @@ where ``F(z)`` is a smooth transition function separating expansion (`E`, high `
 - `T_eff::Vector{Int}`: Effective sample sizes per horizon.
 - `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
 - `varnames::Vector{String}`: Variable names for columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct StateLPModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -366,6 +369,7 @@ Local Projection with Inverse Propensity Weighting or Doubly Robust adjustment
 - `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
 - `varnames::Vector{String}`: Variable names for columns of `Y`.
 - `estimator::Symbol`: Estimator variant (`:ipw` or `:doubly_robust`).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct PropensityLPModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}

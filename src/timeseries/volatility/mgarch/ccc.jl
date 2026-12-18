@@ -165,6 +165,9 @@ correlation, so there is no second-stage optimization.
 - `Y`: T×n matrix of returns (columns are series).
 - `p::Int=1`, `q::Int=1`: GARCH / ARCH orders for every margin.
 
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
 # Examples
 ```julia
 m = estimate_ccc(Y)

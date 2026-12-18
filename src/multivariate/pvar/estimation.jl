@@ -28,45 +28,6 @@ function _ab_h_matrix(::Type{T}, r::Int) where {T<:AbstractFloat}
     SymTridiagonal(fill(T(2), r), fill(T(-1), max(r - 1, 0)))
 end
 
-"""
-    estimate_pvar(d::PanelData{T}, p::Int; kwargs...) -> PVARModel{T}
-
-Estimate Panel VAR(p) via GMM.
-
-# Arguments
-- `d::PanelData{T}` — balanced panel data (use `xtset` to construct)
-- `p::Int` — number of lags
-
-# Keyword Arguments
-- `dependent_vars::Union{Vector{String},Nothing}=nothing` — endogenous variable names (default: all)
-- `predet_vars::Vector{String}=String[]` — predetermined variable names
-- `exog_vars::Vector{String}=String[]` — strictly exogenous variable names
-- `transformation::Symbol=:fd` — `:fd` (first-difference) or `:fod` (forward orthogonal deviations)
-- `steps::Symbol=:two_step` — `:one_step`, `:two_step`, or `:m_step` (iterated)
-- `system_instruments::Bool=false` — if true, use System GMM (Blundell-Bond)
-- `system_constant::Bool=true` — include constant in level equation (System GMM)
-- `min_lag_endo::Int=2` — minimum instrument lag for endogenous variables
-- `max_lag_endo::Int=99` — maximum instrument lag (99 = all available)
-- `collapse::Bool=false` — collapse instruments to limit proliferation
-- `pca_instruments::Bool=false` — apply PCA reduction to instruments
-- `pca_max_components::Int=0` — max PCA components (0 = auto)
-- `max_iter::Int=100` — max iterations for iterated GMM
-
-# Returns
-- `PVARModel{T}` with coefficient estimates, robust standard errors, and GMM internals
-
-# References
-- Arellano, M. & Bond, S. (1991). Review of Economic Studies 58(2), 277-297.
-- Blundell, R. & Bond, S. (1998). Journal of Econometrics 87(1), 115-143.
-- Windmeijer, F. (2005). Journal of Econometrics 126(1), 25-51.
-
-# Examples
-```julia
-pd = xtset(df, :id, :time)
-model = estimate_pvar(pd, 2; steps=:two_step)
-model = estimate_pvar(pd, 1; system_instruments=true, steps=:two_step)
-```
-"""
 function _panel_unique_dates(d::PanelData)::Union{Nothing,Vector{String}}
     uniq_tids = sort(unique(d.time_id))
     isempty(uniq_tids) && return nothing
@@ -83,6 +44,39 @@ function _panel_unique_dates(d::PanelData)::Union{Nothing,Vector{String}}
     return nothing
 end
 
+"""
+    estimate_pvar(d::PanelData{T}, p::Int; kwargs...) -> PVARModel{T}
+
+Estimate Panel VAR(p) via GMM.
+
+# Arguments
+- `d::PanelData{T}`: panel data container constructed via `xtset`.
+- `p::Int`: number of autoregressive lags.
+
+# Keyword Arguments
+- `dependent_vars::Union{Vector{String},Nothing}=nothing`: endogenous variable names (default: all).
+- `predet_vars::Vector{String}=String[]`: predetermined variable names.
+- `exog_vars::Vector{String}=String[]`: strictly exogenous variable names.
+- `transformation::Symbol=:fd`: `:fd` (first-difference) or `:fod` (forward orthogonal deviations).
+- `steps::Symbol=:two_step`: `:one_step`, `:two_step`, or `:m_step` (iterated).
+- `system_instruments::Bool=false`: if `true`, use System GMM (Blundell and Bond 1998).
+- `system_constant::Bool=true`: include constant in the level equation under System GMM.
+- `min_lag_endo::Int=2`: minimum instrument lag for endogenous variables.
+- `max_lag_endo::Int=99`: maximum instrument lag (`99` = all available).
+- `collapse::Bool=false`: collapse instruments to limit proliferation.
+- `pca_instruments::Bool=false`: apply PCA reduction to instruments.
+- `pca_max_components::Int=0`: maximum PCA components (`0` = automatic).
+- `max_iter::Int=100`: maximum iterations for iterated GMM.
+- `dates::Union{Nothing,AbstractVector}=nothing`: optional calendar date labels overriding panel period labels.
+
+# Returns
+- `PVARModel{T}`: estimated Panel VAR model with coefficients, Windmeijer standard errors, and GMM internals.
+
+# References
+- Arellano, Manuel, and Stephen Bond. 1991. "Some Tests of Specification for Panel Data: Monte Carlo Evidence and an Application to Employment Equations." *Review of Economic Studies* 58 (2): 277–297.
+- Blundell, Richard, and Stephen Bond. 1998. "Initial Conditions and Moment Restrictions in Dynamic Panel Data Models." *Journal of Econometrics* 87 (1): 115–143.
+- Windmeijer, Frank. 2005. "A Finite Sample Correction for the Variance of Linear Efficient Two-Step GMM Estimators." *Journal of Econometrics* 126 (1): 25–51.
+"""
 function estimate_pvar(d::PanelData{T}, p::Int;
                        dependent_vars::Union{Vector{String},Nothing}=nothing,
                        predet_vars::Vector{String}=String[],
@@ -779,6 +773,7 @@ cluster-robust standard errors.
 - `dependent_vars::Union{Vector{String},Nothing}=nothing` — endogenous variable names
 - `predet_vars::Vector{String}=String[]` — predetermined variable names
 - `exog_vars::Vector{String}=String[]` — strictly exogenous variable names
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia

@@ -632,6 +632,7 @@ with Omori et al. (2007) 10-component mixture approximation.
 - `quantiles::Vector{<:Real}=DEFAULT_QUANTILES_MACRO`: Quantile levels for the volatility posterior (default `[0.16, 0.5, 0.84]`)
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible MCMC sampling
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator for the Gibbs sampler
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia

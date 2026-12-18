@@ -71,6 +71,7 @@ The LP regression for horizon ``h`` is
 - `T_eff::Vector{Int}`: Effective sample sizes per horizon.
 - `cov_estimator::AbstractCovarianceEstimator`: Robust covariance estimator used.
 - `varnames::Vector{String}`: Variable names for columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct LPModel{T<:AbstractFloat} <: AbstractLPModel
     Y::Matrix{T}
@@ -228,6 +229,10 @@ and using them as regressors in LP regressions (Plagborg-Møller & Wolf 2021).
 - `n_effective::Int`: Number of usable bootstrap draws retained.
 - `n_failed::Int`: Number of dropped bootstrap draws.
 - `manifest::Union{ReproManifest,Nothing}=nothing`: Optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct StructuralLP{T<:AbstractFloat} <: AbstractFrequentistResult
     irf::ImpulseResponse{T}
@@ -285,6 +290,7 @@ the causal shock-path convolution ``\\hat{y}_{T+h} = \\hat{\\alpha}_h + \\hat{\\
 - `conf_level::T`: Nominal confidence level.
 - `ci_method::Symbol`: Confidence interval method (`:analytical`, `:bootstrap`, or `:none`).
 - `varnames::Vector{String}`: Variable names.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct LPForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Matrix{T}

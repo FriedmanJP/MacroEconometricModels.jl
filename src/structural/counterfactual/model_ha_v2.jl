@@ -95,6 +95,9 @@ On an [`SSJEconomySolution`](@ref), returns the full general-equilibrium Jacobia
 when `input in sol.shocks`, or the DAG / block Jacobian otherwise. On an
 [`Economy`](@ref), evaluates the open-loop DAG Jacobian from `input` to `output`
 at `ss` (computing `steady_state(econ)` automatically when `ss` is omitted).
+
+# Keyword Arguments
+- `T_horizon`: sequence-space truncation horizon `T` used when computing Jacobians or forecast sufficiency.
 """
 function sequence_jacobian(sol::SSJEconomySolution{T}, input::Symbol, output::Symbol) where {T<:AbstractFloat}
     if input in sol.shocks

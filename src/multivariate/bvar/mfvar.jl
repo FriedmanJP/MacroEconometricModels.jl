@@ -94,6 +94,10 @@ Posterior draws from a mixed-frequency Bayesian VAR.
 - `aggregation::Vector{Symbol}` — aggregation rule per low-frequency series
 - `varnames::Vector{String}` — variable names
 - `manifest::Union{ReproManifest,Nothing}=nothing` — optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct MFVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}
@@ -500,6 +504,7 @@ the conjugate BVAR.
 - `varnames::Vector{String}=String[]`: Variable names.
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible Gibbs sampling.
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 [`MFVARPosterior`](@ref).

@@ -87,6 +87,10 @@ expected paths solves the stochastic LQ problem. Draw propagation as in
 - `draws::Symbol=:auto`: uncertainty propagation mode (`:auto`, `:on`, or `:off`).
 - `baseline_draws::Symbol=:fixed`: how baseline draws combine with causal-effect draws (`:fixed` or `:match`).
 - `quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)`: quantile levels computed across counterfactual draws.
+- `floor`: optional Hebden–Winkler sequence-space lower-bound floor (`Real` scalar or length-`H` vector, e.g. `0.0` for a ZLB/ELB) enforced via active-set LCP (`nothing` when unconstrained).
+- `mode`: expectation regime (`:news` for anticipated McKay–Wolf sequence-space policy news, or `:surprise` for Sims–Zha sequential unanticipated shocks).
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
 """
 function optimal_policy(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
                         loss::PolicyLoss{T};

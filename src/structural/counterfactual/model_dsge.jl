@@ -242,6 +242,18 @@ posterior menu draws), and `PerturbationSolution` (order 1, 2, or 3, around the
 deterministic steady state, pruned stochastic steady state, or an arbitrary `state`).
 `policy_shock` may be a single shock (`Symbol`/`String`) or a vector of policy
 shocks (`n_s = length(policy_shocks) * H`).
+
+# Keyword Arguments
+- `H`: impulse-response or policy-news horizon (`1..H`).
+- `T_horizon`: sequence-space truncation horizon `T` used when computing Jacobians or forecast sufficiency.
+- `chunk`: ForwardDiff dual chunk size used during Jacobian evaluation.
+- `from`: representation source (`:solution` or `:economy`) for extracting policy news matrices.
+- `max_draws`: maximum number of posterior parameter draws evaluated.
+- `method`: algorithm or solver selector symbol.
+- `rng`: explicit `AbstractRNG` stream used for deterministic simulation or resampling.
+- `seed`: optional integer seed overriding `rng` via `_resolve_repro_rng` for deterministic execution.
+- `solver`: linear rational-expectations solver (`:gensys`, `:klein`, or `:blanchard_kahn`).
+- `sticky_trunc`: sticky-information cohort truncation horizon.
 """
 function policy_news_matrix(spec::_CompiledSpec{T}, policy_shock,
                             outcomes::AbstractVector,

@@ -303,6 +303,7 @@ recovered structural shock `ε[t, shock]` to carry the specified `sign` on all `
 - `shock::Int`: 1-based index of the structural shock.
 - `dates::Vector{Int}`: 1-based residual-sample observation indices where the sign holds.
 - `sign::Int`: required sign (`+1` for positive, `-1` for negative).
+- `date_labels`: optional calendar date strings stored before lag-adjusted residual index resolution (`nothing` when integer indices are supplied).
 
 # See Also
 [`narrative_shock_restriction`](@ref), [`NarrativeContributionRestriction`](@ref)
@@ -2651,6 +2652,11 @@ requiring the structural shock `shock` to have `sign` at each observation index 
 - `shock::Int`: 1-based index of the structural shock.
 - `dates`: non-empty iterable of 1-based residual-sample date indices.
 - `sign::Symbol`: `:positive` or `:negative`.
+
+# Keyword Arguments
+- `dates_ref`: reference calendar date vector used to resolve string or `Date` period selectors.
+- `lags`: number of VAR lags trimmed from the start of `dates_ref` when resolving post-lag residual indices.
+- `model`: optional estimated `VARModel` or `BVARPosterior` supplying `dates` and `p` lags for calendar restriction resolution.
 
 # Returns
 - [`NarrativeShockRestriction`](@ref).

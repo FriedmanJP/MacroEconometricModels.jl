@@ -64,6 +64,10 @@ Posterior draws from a time-varying-parameter VAR with stochastic volatility.
 - `tvp::Bool` / `sv::Bool` — whether coefficients drift / volatilities drift
 - `varnames::Vector{String}` — variable names
 - `manifest::Union{ReproManifest,Nothing}=nothing` — optional reproducibility manifest (also accepted as a keyword argument in the convenience constructor)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct TVPVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}
@@ -706,6 +710,7 @@ Each sweep draws, in the Del Negro & Primiceri (2015) **corrected** order:
 - `varnames::Vector{String}=String[]`: Variable names.
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible Gibbs sampling.
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 [`TVPVARPosterior`](@ref).

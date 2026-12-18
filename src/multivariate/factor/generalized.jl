@@ -51,6 +51,7 @@ Generalized Dynamic Factor Model with frequency-dependent loadings: ``X_t = \\ch
 - `Z::Matrix{T}`: One-sided generalized principal-component weight matrix (`N(s + 1) × r`).
 - `factors_onesided::Matrix{T}`: One-sided static factor estimates (`T_obs × r`).
 - `common_component_onesided::Matrix{T}`: One-sided common component estimate (`T_obs × N`).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct GeneralizedDynamicFactorModel{T<:AbstractFloat} <: AbstractFactorModel
     X::Matrix{T}
@@ -132,6 +133,7 @@ where:
   ``\\max |\\Delta \\hat{\\chi}_{\\text{missing}}|``
 - `n_lags_proj::Int=0`: Number of past lags `s` included in the stacked FHLR one-sided
   projection (`0` uses contemporaneous weights only)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 [`GeneralizedDynamicFactorModel`](@ref) with two-sided common/idiosyncratic components

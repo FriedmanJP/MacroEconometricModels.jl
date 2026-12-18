@@ -48,6 +48,10 @@ are orthogonal to IRFs".
 - Lucas caveat: the *improvement* claim requires rule coefficients not to
   feed the non-policy block (breaks under regime-switching credibility);
   the *detection* of non-optimality is robust more broadly (BM S2).
+
+# Keyword Arguments
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
 """
 function opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T}, loss::PolicyLoss{T};
              instrument_path::Union{Nothing,AbstractVector{<:Pair}}=nothing,
@@ -223,6 +227,8 @@ invented here.
 - `n_sim::Int=2000`: number of simulation draws used when `independent=true`.
 - `seed::Union{Integer,Nothing}=nothing`: optional RNG seed recorded in `manifest`.
 - `rng::AbstractRNG=Random.default_rng()`: random number generator for resampling.
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
 """
 function estimate_opp(fc::PolicyForecast{T}, ce::PolicyCausalEffects{T},
                       loss::PolicyLoss{T};

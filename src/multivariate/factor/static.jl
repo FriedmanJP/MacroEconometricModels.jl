@@ -35,6 +35,7 @@ Static factor model estimated via PCA or block-restricted EM: ``X_t = \\Lambda F
 - `standardized::Bool`: Whether panel columns were standardized prior to estimation.
 - `block_names::Union{Vector{Symbol},Nothing}`: Block factor names when estimated with block restrictions, otherwise `nothing`.
 - `varnames::Vector{String}`: Names of the `N` panel variables.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct FactorModel{T<:AbstractFloat} <: AbstractFactorModel
     X::Matrix{T}
@@ -77,6 +78,7 @@ or via block-restricted EM when `blocks` is provided.
   factor. The number of blocks must equal `r`.
 - `varnames::Union{Nothing, Vector{String}}=nothing`: Names for the N panel variables
   (defaults to `"Var 1"`, …). Used by `report` / loadings tables.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 `FactorModel` containing factors, loadings, eigenvalues, and explained variance.

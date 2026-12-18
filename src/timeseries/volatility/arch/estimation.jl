@@ -191,6 +191,7 @@ Uses two-stage optimization: Nelder-Mead initialization followed by L-BFGS refin
 # Keyword Arguments
 - `method::Symbol=:mle`: Estimation method (must be `:mle`).
 - `max_iter::Int=500`: Maximum optimizer iterations (``\\ge 1``).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `ARCHModel{T}`: Estimated ARCH(``q``) model with conditional variances and diagnostics.

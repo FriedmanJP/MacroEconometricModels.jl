@@ -109,6 +109,9 @@ Other
 Weekly observation frequency instance of [`Frequency`](@ref).
 
 Used for weekly macroeconomic, financial, and high-frequency indicator series.
+
+# See Also
+[`Frequency`](@ref), [`Daily`](@ref), [`Monthly`](@ref)
 """
 Weekly
 
@@ -118,6 +121,9 @@ Weekly
 Semi-annual (half-yearly, `H1`/`H2`) observation frequency instance of [`Frequency`](@ref).
 
 Used for datasets sampled twice per calendar year.
+
+# See Also
+[`Frequency`](@ref), [`Quarterly`](@ref), [`Yearly`](@ref)
 """
 SemiAnnual
 

@@ -34,6 +34,10 @@ Stochastic Volatility model (Taylor 1986), estimated via Kim-Shephard-Chib (1998
 - `rho_post::Vector{T}`: Posterior draws of leverage correlation ρ (empty when `leverage=false`)
 - `nu_post::Vector{T}`: Posterior draws of Student-t degrees of freedom ν (empty when `dist=:normal`)
 - `manifest::Union{ReproManifest,Nothing}`: Provenance record when `estimate_sv` was called with `seed=`; `reproduce(m)` re-runs from that seed
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct SVModel{T<:AbstractFloat} <: AbstractVolatilityModel
     y::Vector{T}

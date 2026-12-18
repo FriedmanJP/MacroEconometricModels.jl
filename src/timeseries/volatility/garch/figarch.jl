@@ -219,6 +219,7 @@ Standard errors use the Bollerslev–Wooldridge (1992) QML sandwich with a
 delta-method back-transform. Non-negativity of the truncated λ-weights (the BBM
 inequality conditions) is checked after fitting; a violation is **warned** (never
 thrown) and the count stored in `m.n_neg_lambda`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -505,6 +506,7 @@ logit-transformed (`d = 0.5 * logistic(ξ)`) for covariance stationarity
 - `trunc_lag::Int=1000`: MA(∞) truncation lag `K`.
 - `dist::Symbol=:normal`: Innovation distribution — only `:normal` (Gaussian QMLE) is supported.
 - `max_iter::Int=1000`: Maximum optimizer iterations.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia

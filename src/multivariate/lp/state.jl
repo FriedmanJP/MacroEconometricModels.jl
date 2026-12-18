@@ -310,6 +310,7 @@ weights ``F(z_{t-1})`` and recession weights ``1 - F(z_{t-1})``.
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
 - `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `StateLPModel{T}`: Estimated two-regime local projection model with expansion, recession, and difference covariance matrices.

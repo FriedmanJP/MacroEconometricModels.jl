@@ -41,6 +41,7 @@ Result of a Kalman smoother (or particle smoother) applied to a DSGE model.
 - `predicted_states::Matrix{T}` — one-step-ahead predicted state means (n_states × T_obs)
 - `predicted_covariances::Array{T,3}` — one-step-ahead predicted state covariances (n_states × n_states × T_obs)
 - `log_likelihood::T` — log-likelihood from the forward pass (prediction error decomposition)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct KalmanSmootherResult{T<:AbstractFloat} <: AbstractAnalysisResult
     smoothed_states::Matrix{T}
@@ -87,6 +88,7 @@ optimal state estimates conditional on the full sample.
 
 # Keyword Arguments
 - `measurement_error=nothing`: optional measurement-error specification (scalar standard deviation, vector, covariance matrix, or `nothing` for zero measurement error; used by the `DSGESolution` method).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 A [`KalmanSmootherResult`](@ref) containing smoothed states, covariances, shocks,
@@ -686,6 +688,9 @@ solutions.
 - `seed` — optional integer seed for reproducibility
 - `threaded` — parallelize the backward simulation pass across threads with
   per-trajectory RNG streams (default: `true`; bit-identical to `threaded=false`)
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 A [`KalmanSmootherResult`](@ref) with smoothed states and shocks (covariances from particle

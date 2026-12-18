@@ -216,6 +216,9 @@ node, which conserves mass but destroys assets. `excess_demand` cannot see this,
 because it is measured on the already-clamped aggregate `∫ a dμ`. This function
 compares that against the aggregate the policy actually implies, `∫ a′ dμ`.
 
+# Keyword Arguments
+- `block`: optional `Symbol` naming the target `@agent` block in a multi-agent `Economy` (`nothing` selects the unique agent block).
+
 # Examples
 
 ```julia

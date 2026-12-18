@@ -58,6 +58,7 @@ Test for structural breaks in factor models.
   sup-Wald distribution, while setting `nsim > 0` (or non-default `nboot`/`seed`) simulates
   the finite-sample discrete-grid Brownian-bridge null using `seed`. Ignored by
   `:chen_dolado_gonzalo`. The default seeds make p-values reproducible across calls.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 `FactorBreakResult{T}` with test statistic, p-value, estimated break date, and

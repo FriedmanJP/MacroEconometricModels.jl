@@ -486,6 +486,13 @@ Gertler & Watson (1997) unanticipated-shock path (`mode=:surprise`) and the
 McKay & Wolf (2023) rational-expectations anticipation wedge
 `x_wedge = x_news - x_surprise` (so `x_news == x_surprise + x_wedge` holds
 identically).
+
+# Keyword Arguments
+- `floor`: optional Hebden–Winkler sequence-space lower-bound floor (`Real` scalar or length-`H` vector, e.g. `0.0` for a ZLB/ELB) enforced via active-set LCP (`nothing` when unconstrained).
+- `method`: algorithm or solver selector symbol.
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
+- `rule_weights`: optional horizon/equation weighting vector or PSD matrix `W_rule` for over-identified policy-rule matching.
 """
 function lucas_wedge_decomposition(base::BaselinePath{T}, ce::PolicyCausalEffects{T},
                                    rule::PolicyRule{T};

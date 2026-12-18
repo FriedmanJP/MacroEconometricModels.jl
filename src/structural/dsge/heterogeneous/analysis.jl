@@ -684,6 +684,7 @@ Returns an `N_agents × n_periods` matrix of asset holdings.
 - `n_periods::Int=100` — number of time periods
 - `rng=Random.default_rng()` — random number generator
 - `seed::Union{Integer,Nothing}=nothing` — optional integer seed overriding `rng`
+- `block`: optional `Symbol` naming the target `@agent` block in a multi-agent `Economy` (`nothing` selects the unique agent block).
 """
 function simulate_panel(ss::HASteadyState{T};
                          N_agents::Int=1000,

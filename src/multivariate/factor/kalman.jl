@@ -33,6 +33,7 @@ When `ci_method == :none`, confidence interval and standard error fields are zer
 - `horizon::Int`: Forecast horizon.
 - `conf_level::T`: Nominal confidence interval level.
 - `ci_method::Symbol`: Confidence interval method (`:none`, `:theoretical`, `:bootstrap`, or `:simulation`).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct FactorForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     factors::Matrix{T}            # h × r factor forecasts

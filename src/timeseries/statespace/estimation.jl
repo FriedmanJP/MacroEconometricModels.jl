@@ -198,6 +198,7 @@ prediction-error-decomposition log-likelihood.
 - `display_names=nothing`: Optional display labels overriding `param_names` in `report()`.
 - `max_iter::Int=1000`: Maximum L-BFGS optimization iterations.
 - `tol::Union{Nothing,Real}=nothing`: Gradient convergence tolerance (`nothing` uses `default_abstol(T)`).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function estimate_statespace(y, build::Function, θ0::AbstractVector;
                              init_mode::Symbol=:kappa, kappa::Real=1e6,
@@ -261,6 +262,7 @@ series (`load_example(:nile)`) this recovers σ̂²_ε ≈ 15099, σ̂²_η ≈ 
 # Keyword Arguments
 - `init_mode::Symbol=:kappa`: State initialization mode (`:kappa`, `:diffuse`, `:stationary`, or `:explicit`).
 - `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function estimate_local_level(y; init_mode::Symbol=:kappa, kappa::Real=1e6,
                               dates::Union{Nothing,AbstractVector}=nothing)
@@ -295,6 +297,7 @@ displays σ̂²_ε, σ̂²_ξ, σ̂²_ζ. The state is `[μₜ, βₜ]`.
 # Keyword Arguments
 - `init_mode::Symbol=:kappa`: State initialization mode (`:kappa`, `:diffuse`, `:stationary`, or `:explicit`).
 - `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function estimate_local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e6,
                                      dates::Union{Nothing,AbstractVector}=nothing)
@@ -338,6 +341,7 @@ them. The smoothed coefficient paths are in `smoothed_state` (columns follow `X`
 - `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
 - `max_iter::Int=1000`: Maximum L-BFGS optimization iterations.
 - `tol::Real=default_abstol(Float64)`: Gradient convergence tolerance.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function estimate_tvp_reg(y, X::AbstractMatrix; include_intercept::Bool=true,
                           init_mode::Symbol=:kappa, kappa::Real=1e6,

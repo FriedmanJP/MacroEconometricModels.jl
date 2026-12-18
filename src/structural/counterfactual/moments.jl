@@ -100,6 +100,11 @@ Second-moment counterfactual: re-solve every orthonormalized Wold column of
 - `quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)`: quantile levels reported for counterfactual standard deviations.
 - `frequencies=:none`: frequency band filter (`:none`, `:business_cycle`, or `(omega_lo, omega_hi)` tuple).
 - `warn_invertibility::Bool=true`: emit a reminder warning about the Wold invertibility / forecast-sufficiency assumption.
+- `floor`: optional Hebden–Winkler sequence-space lower-bound floor (`Real` scalar or length-`H` vector, e.g. `0.0` for a ZLB/ELB) enforced via active-set LCP (`nothing` when unconstrained).
+- `mode`: expectation regime (`:news` for anticipated McKay–Wolf sequence-space policy news, or `:surprise` for Sims–Zha sequential unanticipated shocks).
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
+- `rule_weights`: optional horizon/equation weighting vector or PSD matrix `W_rule` for over-identified policy-rule matching.
 """
 function counterfactual_moments(wold::WoldRepresentation{T}, ce::PolicyCausalEffects{T},
                                 policy::Union{PolicyRule{T},PolicyLoss{T}};

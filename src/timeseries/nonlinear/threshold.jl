@@ -229,6 +229,7 @@ concentrated SSR `S(γ) = SSR₁(γ) + SSR₂(γ)`; each regime is then fit by O
 - `y_history::AbstractVector=Float64[]`: optional full unlagged dependent series retained for SETAR multi-step forecasting.
 
 Returns a [`ThresholdModel`](@ref).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function estimate_threshold(y::AbstractVector, X::AbstractMatrix, q::AbstractVector;
                             trim::Real=0.15, linearity::Bool=true, n_boot::Int=1000,
@@ -349,6 +350,7 @@ grid; the selected `d` is stored in the returned model.
 - `rng::Random.AbstractRNG=Random.default_rng()`: random number generator for the linearity bootstrap.
 
 Returns a [`ThresholdModel`](@ref) with `is_setar = true`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function estimate_setar(y::AbstractVector, p::Int; d=1,
                         trim::Real=0.15, linearity::Bool=true, n_boot::Int=1000,

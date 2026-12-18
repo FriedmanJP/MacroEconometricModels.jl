@@ -423,6 +423,9 @@ sup-Wald loading-instability test of Han-Inoue (2015).
 - `n_vars::Int`: Number of observed variables
 - `series_statistics::Union{Vector{T},Nothing}`: Per-series sup statistics `Mᵢ = sup_τ LMᵢ(τ)` (length-N vector for the two pooled tests; `nothing` for `:chen_dolado_gonzalo`, which pools nothing)
 - `series_break_dates::Union{Vector{Int},Nothing}`: The date maximizing each series' own statistic path (same availability as `series_statistics`)
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct FactorBreakResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T
@@ -574,6 +577,7 @@ LM unit root test result (Schmidt-Phillips 1992; Lee-Strazicich 2003, 2013).
 - `regression::Symbol`: Break model specification (`:level`, `:trend`)
 - `critical_values::Dict{Int,T}`: Critical values at 1%, 5%, 10% levels
 - `nobs::Int`: Effective number of observations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct LMUnitRootResult{T<:AbstractFloat} <: AbstractUnitRootTest
     statistic::T

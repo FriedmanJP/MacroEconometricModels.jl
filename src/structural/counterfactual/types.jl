@@ -65,6 +65,9 @@ concrete `Matrix{T}`/`Array{T,3}`, derives `H` and `n_s` from `Theta_x[1]`, and
 validates every dimension (throwing a descriptive `ArgumentError` on any
 inconsistency). When `shock_labels` is omitted, labels default to
 `"shock 1", …, "shock n_s"`.
+
+# Keyword Arguments
+- `manifest`: optional `ReproManifest` recording provenance, seed, and call settings (`nothing` when uncaptured).
 """
 struct PolicyCausalEffects{T<:AbstractFloat} <: AbstractCounterfactual
     outcomes::Vector{Symbol}
@@ -999,6 +1002,20 @@ Base.eltype(::Type{PolicyForecast{T}}) where {T} = T
 
 _rule_horizon(r::PolicyRule) = isempty(r.A_x) ? size(r.A_z[1], 2) : size(r.A_x[1], 2)
 _rule_nrows(r::PolicyRule) = isempty(r.A_x) ? size(r.A_z[1], 1) : size(r.A_x[1], 1)
+"""
+    n_rules(r::PolicyRule) -> Int
+
+Return the number of stacked policy-instrument equations encoded in `r` (`1` for a single-instrument rule, `n_r >= 1` for rules built via [`stack_rules`](@ref)).
+
+# Arguments
+- `r::PolicyRule`: sequence-space policy rule specification.
+
+# Returns
+- `Int`: number of stacked policy equations per horizon.
+
+# See Also
+[`PolicyRule`](@ref), [`stack_rules`](@ref)
+"""
 n_rules(r::PolicyRule) = _rule_nrows(r) ÷ _rule_horizon(r)
 _loss_horizon(l::PolicyLoss) = size(l.W_x[1], 1)
 

@@ -177,6 +177,7 @@ Implementation uses a pure-Julia O(T) symmetric pentadiagonal `LDLᵀ` factoriza
 # Keyword Arguments
 - `lambda::Real=1600.0`: Smoothing parameter. Common values: 6.25 (annual),
   1600 (quarterly, default), 129600 (monthly)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `HPFilterResult{T}` with fields `trend`, `cycle`, `lambda`, `T_obs`

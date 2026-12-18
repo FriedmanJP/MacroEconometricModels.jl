@@ -163,6 +163,7 @@ No data enters — that is the diagnostic's value (a laboratory) and its limit
 
 # Keyword Arguments
 - `H::Int=40`: maximum forecast horizon over which full-information and Wold forecast-error variances are compared.
+- `T_horizon`: sequence-space truncation horizon `T` used when computing Jacobians or forecast sufficiency.
 """
 function forecast_sufficiency(sol::DSGESolution{T},
                               observables::AbstractVector;

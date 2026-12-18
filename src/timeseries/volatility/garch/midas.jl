@@ -202,6 +202,7 @@ GARCH(1,1) `g` on the τ-standardized return and a long-run MIDAS component
 - `rv::Symbol=:macro`: `:macro` (exogenous `x_lf`) or `:realized` (realized variance from `r`).
 - `span::Symbol=:fixed`: `:fixed` (calendar-block τ) or `:rolling` (rolling-RV τ, `rv` ignored).
 - `max_iter::Int=1000`: maximum optimizer iterations.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia

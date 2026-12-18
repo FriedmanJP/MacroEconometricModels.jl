@@ -37,6 +37,7 @@ are quarterly variables (observed every 3rd month, NaN otherwise).
 - `max_iter::Int=100` — maximum EM iterations
 - `tol::Union{Nothing,Real}=nothing` — convergence threshold (relative log-likelihood change; default `1e-4`)
 - `dates::Union{Nothing,Vector{String}}=nothing` — optional observation date labels attached to the returned result
+- `varnames`: optional variable display names overriding default column labels.
 
 # Returns
 `NowcastDFM{T}` with smoothed data, factors, and state-space parameters.

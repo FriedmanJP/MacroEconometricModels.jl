@@ -984,6 +984,10 @@ series, pass `check_func`, `narrative_check`, `restrictions`, `sign_check`,
 `sign_restrictions`, `instruments`, `instrument`, `transition_var`, or
 `regime_indicator` as keywords. Returns a [`ReproReport`](@ref); `matched` is
 `missing` when reproduction cannot be attempted.
+
+# Keyword Arguments
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
+- `z_wedge`: optional additive instrument-path wedge vector entering the counterfactual policy loss or rule.
 """
 reproduce(x) = ReproReport(missing, ReproFieldDiff[], nothing, 0, Threads.nthreads(),
     "reproduce() is not implemented for $(typeof(x)); supported: BVARPosterior, " *

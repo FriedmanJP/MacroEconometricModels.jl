@@ -148,6 +148,7 @@ overlapping LP horizons.
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects automatic bandwidth).
 - `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `SmoothLPModel{T}`: Smoothed local projection model with spline basis, coefficients, smoothed IRFs, and standard errors.

@@ -48,6 +48,7 @@ At each iteration, the cycle is decomposed again and the newly estimated
 - `stopping::Symbol=:bic`: Stopping criterion (`:adf`, `:bic`, or `:fixed`)
 - `max_iter::Int=100`: Maximum number of boosting iterations
 - `alpha::Real=0.05`: Significance level for ADF stopping criterion (`0 < alpha < 1`)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `BoostedHPFilterResult{T}` with fields `trend`, `cycle`, `lambda`, `iterations`,

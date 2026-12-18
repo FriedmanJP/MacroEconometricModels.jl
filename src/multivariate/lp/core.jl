@@ -380,6 +380,7 @@ The LP regression for horizon ``h`` is
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
 - `conf_level::Real=DEFAULT_CI_MACRO`: Nominal confidence level (default `0.68`).
 - `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `LPModel{T}`: Estimated local projection model across horizons `0:horizon`.
@@ -510,6 +511,7 @@ auxiliary `VAR(lags)` model.
 - `lags::Int=4`: Lag order for both the auxiliary VAR and LP control lags.
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator forwarded to [`estimate_lp`](@ref).
 - `kwargs...`: Additional keyword arguments forwarded to [`estimate_lp`](@ref).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `Vector{LPModel{T}}`: Vector of length `n` containing one [`LPModel`](@ref) per orthogonalized shock.
@@ -586,6 +588,7 @@ Algorithm:
 - `shock_names::Union{Nothing,Vector{String}}=nothing`: Optional names for the identified structural shocks.
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible identification and bootstrap inference.
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Methods
 `:cholesky`, `:sign`, `:narrative`, `:long_run`,

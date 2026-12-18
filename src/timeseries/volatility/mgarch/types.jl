@@ -40,6 +40,7 @@ Fitted multivariate GARCH model producing a path of conditional covariance matri
 - `bekk_kind::Symbol`: `:scalar` or `:diagonal` (only meaningful when `kind == :bekk`).
 - `converged::Bool`: Whether the second-stage optimizer converged.
 - `n::Int`: Number of series.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct MGARCHModel{T<:AbstractFloat} <: AbstractMGARCHModel
     Y::Matrix{T}

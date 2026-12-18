@@ -34,6 +34,7 @@ the target quarterly variable (last column).
 - `lagQ::Int=1` — lags for quarterly indicators
 - `lagY::Int=1` — autoregressive lags for target variable
 - `dates::Union{Nothing,Vector{String}}=nothing` — optional observation date labels attached to the returned result
+- `varnames`: optional variable display names overriding default column labels.
 
 # Returns
 `NowcastBridge{T}` with combined and individual nowcasts.

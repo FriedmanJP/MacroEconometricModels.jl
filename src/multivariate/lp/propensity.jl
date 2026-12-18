@@ -159,6 +159,7 @@ to recover average treatment effect (ATE) impulse responses across horizons `0:h
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator (`:newey_west`, `:white`, or `:driscoll_kraay`).
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
 - `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `PropensityLPModel{T}`: Estimated IPW local projection model with ATE responses, robust SEs, and weights.
@@ -304,6 +305,7 @@ weighting with separate treated and control outcome regressions (AIPW).
 - `cov_type::Symbol=:newey_west`: Robust covariance estimator for influence-function HAC standard errors.
 - `bandwidth::Int=0`: HAC lag truncation bandwidth (`0` selects horizon-aware automatic bandwidth).
 - `varnames::Vector{String}=["y1", ..., "yn"]`: Names for the columns of `Y`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `PropensityLPModel{T}`: Estimated doubly robust local projection model (`estimator == :doubly_robust`).

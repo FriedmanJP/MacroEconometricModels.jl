@@ -429,6 +429,12 @@ when `decouple=true` (the default) each outcome map is transformed in open-loop
 instrument transmission space ``\\tilde{\\Theta}_x = \\mathcal{B}(\\Theta_x \\Theta_z^{-1}) \\Theta_z``
 so McKay & Wolf (2023) baseline-rule immateriality continues to hold across
 forward-looking and inertial closure rules.
+
+# Keyword Arguments
+- `m`: cognitive discounting or behavioral attenuation parameter in `(0, 1]`.
+- `ri_gain`: Kalman signal-extraction gain in `(0, 1]` for rational-inattention expectation discounting.
+- `ri_rho`: state persistence parameter used in rational-inattention expectation discounting.
+- `theta`: sticky-expectations survival probability `θ ∈ [0, 1)` per period.
 """
 function apply_behavioral(
     ce::PolicyCausalEffects{T};

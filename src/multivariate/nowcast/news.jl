@@ -198,39 +198,6 @@ end
 # Public API
 # =============================================================================
 
-"""
-    nowcast_news(model::NowcastDFM, X_old, X_new, target_period;
-                 target_var=size(X_new,2), groups=nothing,
-                 group_names=nothing) -> NowcastNews{T}
-
-Compute news decomposition between two data vintages.
-
-Identifies new data releases (positions where `X_old` is NaN but `X_new` is
-not) and computes their individual impacts on the nowcast via Kalman gain weights.
-Cells observed in both vintages whose value changed are *revisions*, not news: their
-joint impact is the difference between the nowcast under `X_old` and the nowcast under
-`X_old` with the revised values patched in, at fixed parameters. Whatever the news and
-revision terms leave unexplained is attributed to parameter re-estimation.
-
-# Arguments
-- `model::NowcastDFM` — estimated DFM model
-- `X_old::AbstractMatrix` — old data vintage (T_obs × N, more NaN)
-- `X_new::AbstractMatrix` — new data vintage (same size)
-- `target_period::Int` — time period for which to compute nowcast
-
-# Keyword Arguments
-- `target_var::Int` — target variable index (default: last column)
-- `groups::Union{Vector{Int},Nothing}` — group assignment per variable (for aggregation)
-- `group_names::Union{Vector{String},Nothing}` — labels for each group
-  (auto-generated if omitted)
-
-# Returns
-`NowcastNews{T}` with per-release impacts and total decomposition.
-
-# References
-- Bańbura, M. & Modugno, M. (2014). Maximum Likelihood Estimation of Factor
-  Models on Datasets with Arbitrary Pattern of Missing Data.
-"""
 function _resolve_news_target_period(tp::Int, ::Union{Nothing,Vector{String}}, ::Int)
     return tp
 end
@@ -255,6 +222,39 @@ function _resolve_news_target_period(tp::Union{AbstractString,Dates.Date,Dates.D
     return idx
 end
 
+"""
+    nowcast_news(model::NowcastDFM, X_old, X_new, target_period;
+                 target_var=size(X_new,2), groups=nothing,
+                 group_names=nothing, dates=nothing, varnames=nothing) -> NowcastNews{T}
+
+Compute news decomposition between two data vintages.
+
+Identifies new data releases (positions where `X_old` is NaN but `X_new` is
+not) and computes their individual impacts on the nowcast via Kalman gain weights.
+Cells observed in both vintages whose value changed are *revisions*, not news: their
+joint impact is the difference between the nowcast under `X_old` and the nowcast under
+`X_old` with the revised values patched in, at fixed parameters. Whatever the news and
+revision terms leave unexplained is attributed to parameter re-estimation.
+
+# Arguments
+- `model::NowcastDFM`: estimated DFM model.
+- `X_old`: old data vintage (`T_obs × N` matrix or `TimeSeriesData`, with more `NaN` entries).
+- `X_new`: new data vintage (same dimensions as `X_old`).
+- `target_period`: integer period index or calendar date label/`Date` for the nowcast target.
+
+# Keyword Arguments
+- `target_var::Int=size(X_new, 2)`: target variable column index (or variable name on `TimeSeriesData`).
+- `groups::Union{Vector{Int},Nothing}=nothing`: group assignment per variable for release aggregation.
+- `group_names::Union{Vector{String},Nothing}=nothing`: labels for each group (auto-generated if omitted).
+- `dates::Union{Nothing,AbstractVector}=nothing`: optional calendar date labels overriding `model.dates`.
+- `varnames::Union{Nothing,Vector{String}}=nothing`: optional variable names overriding `model.varnames`.
+
+# Returns
+- `NowcastNews{T}`: per-release impacts and total revision decomposition.
+
+# References
+- Bańbura, Marta, and Michele Modugno. 2014. "Maximum Likelihood Estimation of Factor Models on Datasets with Arbitrary Pattern of Missing Data." *Journal of Applied Econometrics* 29 (1): 133–160.
+"""
 function nowcast_news(
     model::NowcastDFM{T},
     X_old::AbstractMatrix,

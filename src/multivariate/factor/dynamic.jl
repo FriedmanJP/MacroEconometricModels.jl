@@ -48,6 +48,7 @@ Dynamic factor model with VAR(p) factor dynamics: ``X_t = \\Lambda F_t + e_t``, 
 - `converged::Bool`: Convergence indicator (always `true` for `:two_step`).
 - `iterations::Int`: Number of iterations completed.
 - `loglik::T`: Maximized Kalman log-likelihood.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct DynamicFactorModel{T<:AbstractFloat} <: AbstractFactorModel
     X::Matrix{T}
@@ -97,6 +98,7 @@ Estimate dynamic factor model with VAR(p) factor dynamics.
 - `max_iter::Int=100`: Maximum EM iterations (if method=:em)
 - `tol::Float64=1e-6`: Convergence tolerance (if method=:em)
 - `diagonal_idio::Bool=true`: Assume diagonal idiosyncratic covariance
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 `DynamicFactorModel` with factors, loadings, VAR coefficients, and diagnostics.

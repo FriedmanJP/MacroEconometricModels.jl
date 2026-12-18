@@ -302,6 +302,7 @@ margins are held fixed inside the `(a,b)` objective — they are NOT re-estimate
   computing consistent correlation targeting `Ŝ(a, b) = corr(T⁻¹ Σ q*ₜ q*'ₜ)` inside the
   second-stage objective.
 - `max_iter::Int=2000`: Maximum optimizer iterations (ForwardDiff L-BFGS with Nelder–Mead fallback).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - [`MGARCHModel`](@ref) with `kind = :dcc`, a time-varying `R::Array{T,3}`, and

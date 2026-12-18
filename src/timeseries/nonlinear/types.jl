@@ -247,9 +247,13 @@ Bootstrap-simulation forecast from a SETAR [`ThresholdModel`](@ref).
 - `conf_level::T`: nominal band coverage (default `0.68`, `DEFAULT_CI_MACRO`).
 - `reps::Int`: number of simulated paths.
 - `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest capturing RNG seed and run settings.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Constructors
 - `ThresholdForecast{T}(...; manifest=nothing)`: constructs a `ThresholdForecast` with optional keyword `manifest::Union{ReproManifest,Nothing}=nothing`.
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct ThresholdForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}
@@ -534,9 +538,13 @@ Bootstrap-simulation forecast from a fitted [`STARModel`](@ref).
 - `conf_level::T`: nominal band coverage (default `0.68`, `DEFAULT_CI_MACRO`).
 - `reps::Int`: number of simulated paths.
 - `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest capturing RNG seed and run settings.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Constructors
 - `STARForecast{T}(...; manifest=nothing)`: constructs a `STARForecast` with optional keyword `manifest::Union{ReproManifest,Nothing}=nothing`.
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct STARForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}
@@ -576,9 +584,13 @@ has no convenient closed-form quantile.
 - `conf_level::T`: nominal band coverage.
 - `reps::Int`: number of simulated paths.
 - `manifest::Union{ReproManifest,Nothing}`: optional reproducibility manifest capturing RNG seed and run settings.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Constructors
 - `MSForecast{T}(...; manifest=nothing)`: constructs an `MSForecast` with optional keyword `manifest::Union{ReproManifest,Nothing}=nothing`.
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct MSForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Vector{T}

@@ -282,6 +282,7 @@ with time-varying implied correlations ``R_{ij,t} = H_{ij,t} / \\sqrt{H_{ii,t} H
 # Keyword Arguments
 - `kind::Symbol=:scalar`: BEKK specification (`:scalar` or `:diagonal`).
 - `max_iter::Union{Int,Nothing}=nothing`: Maximum optimizer iterations for ForwardDiff L-BFGS / Nelder–Mead fallback (`nothing` uses `3000` for `:scalar` and `5000` for `:diagonal`).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - [`MGARCHModel`](@ref) with `kind = :bekk`, time-varying implied correlations stored in `R`

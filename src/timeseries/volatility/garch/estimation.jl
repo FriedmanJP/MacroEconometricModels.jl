@@ -258,6 +258,7 @@ Estimate GARCH(p,q) model via Maximum Likelihood (Bollerslev 1986).
 - `method::Symbol=:mle`: Estimation method (currently only `:mle`)
 - `dist::Symbol=:normal`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
 - `max_iter::Int=1000`: Maximum optimizer iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -435,6 +436,7 @@ The γ parameters capture leverage effects (typically γ < 0 for equities).
 - `method::Symbol=:mle`: Estimation method (currently only `:mle`)
 - `dist::Symbol=:normal`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
 - `max_iter::Int=1000`: Maximum optimizer iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -588,6 +590,7 @@ Estimate GJR-GARCH(p,q) model via Maximum Likelihood (Glosten, Jagannathan & Run
 - `method::Symbol=:mle`: Estimation method (currently only `:mle`)
 - `dist::Symbol=:normal`: Innovation distribution (`:normal`, `:student_t`, or `:ged`)
 - `max_iter::Int=1000`: Maximum optimizer iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -802,6 +805,7 @@ Estimate an Integrated GARCH(p,q) model (Engle & Bollerslev 1986) imposing
 # Keyword Arguments
 - `method::Symbol=:mle`: Estimation method (currently only `:mle`)
 - `max_iter::Int=1000`: Maximum optimizer iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -1039,6 +1043,7 @@ requires `ρ > α+β`, enforced during optimization.
 # Keyword Arguments
 - `method::Symbol=:mle`: Estimation method (currently only `:mle`)
 - `max_iter::Int=1000`: Maximum optimizer iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia
@@ -1265,6 +1270,7 @@ with `δ > 0` and leverage `γᵢ ∈ (−1,1)`. Pin parameters to recover neste
 - `fix_gamma::Union{Nothing,Real}=nothing`: pin the leverage `γ` for all lags (`nothing` estimates freely)
 - `method::Symbol=:mle`: estimation method (currently only `:mle`)
 - `max_iter::Int=1500`: maximum optimizer iterations
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Examples
 ```julia

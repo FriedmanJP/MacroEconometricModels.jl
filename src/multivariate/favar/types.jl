@@ -48,6 +48,7 @@ factors extracted from a large panel X, and Y_key are observed key variables
 - `aic::T`: Akaike information criterion
 - `bic::T`: Bayesian information criterion
 - `loglik::T`: Log-likelihood
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct FAVARModel{T<:AbstractFloat} <: AbstractVARModel
     Y::Matrix{T}
@@ -112,6 +113,10 @@ The Gibbs measurement equation follows BBE (2005) eq. 3,
 variation. With the factors purged, panel mappings add the stored direct channel
 `Λ_y · y_irf` back so responses of `Y_key`-loading series are not understated
 (handled automatically by `irf(...; space=:panel)`).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
+
+# Keyword Arguments
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 struct BayesianFAVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     B_draws::Array{T,3}

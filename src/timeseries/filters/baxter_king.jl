@@ -37,6 +37,7 @@ Loses `K` observations at each end of the sample (2K total).
 - `pl::Int=6`: Minimum period of oscillation to pass (quarterly: 6 = 1.5 years)
 - `pu::Int=32`: Maximum period of oscillation to pass (quarterly: 32 = 8 years)
 - `K::Int=12`: Truncation length (number of leads/lags in the moving average)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `BaxterKingFilterResult{T}` with fields `cycle`, `trend`, `weights`, `pl`, `pu`,

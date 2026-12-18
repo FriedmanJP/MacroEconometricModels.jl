@@ -68,6 +68,7 @@ singular, or if fewer than `r` non-key columns are available.
 - `burnin::Int=1000`: Burn-in draws (Bayesian Gibbs path).
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible Bayesian Gibbs sampling.
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 `FAVARModel{T}` (for `:two_step`) or `BayesianFAVARPosterior{T}` (for `:bayesian`) with estimated VAR on `[F_tilde, Y_key]`, factor loadings,

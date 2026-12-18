@@ -221,6 +221,7 @@ errors are the Gauss–Newton delta-method SEs `robust_inv(Hermitian(J'J))·σ̂
 - `max_iter::Int=1000`: maximum LBFGS iterations for NLS refinement.
 
 Returns a [`STARModel`](@ref).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 """
 function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
                        type::Symbol=:auto, n_gamma::Int=15, n_c::Int=15,

@@ -53,6 +53,7 @@ Estimate Bayesian VAR via conjugate Normal-Inverse-Wishart posterior.
 - `varnames::Union{Vector{String},Nothing}=nothing`: Variable names (defaults to `["y1", ..., "yn"]`).
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed for reproducible posterior sampling.
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator used when `seed=nothing`.
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 `BVARPosterior{T}` containing coefficient and covariance draws.

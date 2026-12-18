@@ -109,6 +109,9 @@ Waggoner–Zha conditional forecast result with bands and implied structural sho
 
 The standard accessors `point_forecast`, `lower_bound`, `upper_bound` and
 `forecast_horizon` work on this type.
+- `driving_shocks`: optional subset of structural shock indices or names permitted to drive the conditional forecast path.
+- `kl_divergence`: Antolín-Díaz, Petrella, and Rubio-Ramírez (2021) Kullback–Leibler divergence of the conditional shock distribution from the unconditional Gaussian prior (`NaN` when not computed).
+- `kl_plausibility`: calibrated plausibility index in `[0.5, 1.0]` mapping `kl_divergence` onto an equivalent univariate Gaussian shift (`NaN` when not computed).
 """
 struct ConditionalForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     forecast::Matrix{T}
@@ -745,6 +748,8 @@ forecast uses the conditional mean; the bands come from `n_sim` draws.
 - `conf_level::Real=DEFAULT_CI_MACRO`: Band coverage level (default `0.68`).
 - `seed::Union{Integer,Nothing}=nothing`: Optional integer seed overriding `rng`.
 - `rng::AbstractRNG=Random.default_rng()`: Random number generator.
+- `driving_shocks`: optional subset of structural shock indices or names permitted to drive the conditional forecast path.
+- `shock_names`: optional structural shock names used to resolve `driving_shocks` and label output diagnostics.
 
 # Returns
 [`ConditionalForecast`](@ref).

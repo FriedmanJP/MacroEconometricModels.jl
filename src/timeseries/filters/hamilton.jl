@@ -35,6 +35,7 @@ The filter loses `h + p - 1` observations at the start of the sample.
 # Keyword Arguments
 - `h::Int=8`: Forecast horizon (default 8 for quarterly data = 2 years).
 - `p::Int=4`: Number of lags in the regression (default 4 for quarterly data).
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `HamiltonFilterResult{T}`: Filter result with fields `trend`, `cycle`, `beta`, `h`, `p`, `T_obs`, and `valid_range`.

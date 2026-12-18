@@ -217,6 +217,50 @@ policy_causal_effects(s::SignIdentifiedSet{T}, shocks,
     _pce_build(irf_median(s), s.irf_draws, s.variables, s.shocks,
                shocks, outcomes, instruments; H=H, normalize=normalize, source=:sign_set)
 
+"""
+    baseline_path(source, nonpolicy_shock, outcomes, instruments=[]; H=..., kwargs...) -> BaselinePath{T}
+
+Extract a baseline non-policy shock impulse trajectory (`x`, `z`, and optional uncertainty draws)
+from an empirical SVAR/BVAR/VECM/LP estimate or structural DSGE/HANK/OccBin solution for policy
+counterfactual evaluation.
+
+# Arguments
+- `source`: estimated model, impulse-response object, or structural solution (`ImpulseResponse`, `BayesianImpulseResponse`, `SignIdentifiedSet`, `AriasSVARResult`, `BayesianSetIdentifiedSVAR`, `SVARModel`, `ProxySVARResult`, `VARModel`, `BVARPosterior`, `VECMModel`, `LPModel` family, `SSJEconomySolution`, `Economy`, `DSGESolution`, `PerturbationSolution`, `BayesianDSGE`, `OccBinIRF`).
+- `nonpolicy_shock`: driving non-policy shock index, `Symbol`, or `String` name (omitted for single-shock objects such as `SSJImpulseResponse`, `LPImpulseResponse`, and `OccBinIRF`).
+- `outcomes::AbstractVector`: outcome selectors (`[:π => 1, :y => 2]` or direct `[:π, :y]`).
+- `instruments::AbstractVector=Pair{Symbol,Int}[]`: policy instrument selectors (`[:i => 3]` or `[:i]`).
+
+# Keyword Arguments
+- `H::Union{Int,Nothing}=nothing`: truncation horizon (defaults to the source horizon or `T_horizon`).
+- `T_horizon::Int=50`: sequence-space horizon when solving an `Economy` via `SSJ`.
+- `negate::Bool=false`: flip the impulse sign so contractionary/adverse shocks follow desired sign conventions.
+- `n_draws::Int=200`: number of posterior, bootstrap, or SIR draws for uncertainty bands.
+- `n_boot::Int=0`: residual bootstrap replications on frequentist `VARModel` / `VECMModel` dispatches.
+- `ci_method::Symbol=:bootstrap`: confidence-draw scheme (`:none`, `:bootstrap`, `:theoretical`).
+- `var_model::Union{VARModel,Nothing}=nothing`: companion `VARModel` when pairing standalone SVAR results.
+- `regime::Symbol=:expansion`: state-dependent LP regime (`:expansion` or `:recession`).
+- `closure::Symbol=:default`: HANK sequence-space closure (`:default`, `:administered`, or `:market`).
+- `solver::Symbol=:gensys`: linear rational-expectations solver (`:gensys`, `:klein`, `:blanchard_kahn`).
+- `method::Union{Symbol,Nothing}=nothing`: solver alias overriding `solver` when provided.
+- `dx::Union{AbstractVector,Nothing}=nothing`: initial state deviation for higher-order `PerturbationSolution`.
+- `max_draws::Int=200`: maximum posterior parameter draws evaluated on `BayesianDSGE`.
+- `outcomes::Union{AbstractVector,Nothing}=nothing`: keyword outcome selector on single-shock wrappers.
+- `instruments::AbstractVector=Symbol[]`: keyword instrument selector on single-shock wrappers.
+- `seed::Union{Integer,Nothing}=nothing`: integer seed overriding `rng` for deterministic resampling.
+- `rng::AbstractRNG=Random.default_rng()`: random number generator for bootstrap or SIR draws.
+- `from`: representation source (`:solution` or `:economy`) for extracting policy news matrices.
+- `label`: optional parameter configuration.
+- `state`: optional parameter configuration.
+
+# Returns
+- `BaselinePath{T}`: baseline outcome and instrument impulse trajectories with optional uncertainty draws.
+
+# References
+- McKay, Alisdair, and Christian K. Wolf. 2023. "What Can Time-Series Regressions Tell Us About Policy Counterfactuals?" *Econometrica* 91 (5): 1695–1725.
+
+# See Also
+[`BaselinePath`](@ref), [`policy_causal_effects`](@ref), [`counterfactual_rule`](@ref)
+"""
 baseline_path(ir::ImpulseResponse{T}, nonpolicy_shock,
               outcomes::AbstractVector,
               instruments::AbstractVector=Pair{Symbol,Int}[];
@@ -317,8 +361,21 @@ Importance-weighted set-identified SVAR adapter (Arias, Rubio-Ramírez & Waggone
 `r.weights`, and uncertainty draws are drawn via Kitagawa (1996) Systematic
 Importance Resampling (SIR) honoring `r.weights` rather than treating `r.irf_draws`
 as unweighted.
-"""
 
+# Keyword Arguments
+- `ci_method`: uncertainty-draw scheme (`:none`, `:bootstrap`, or `:theoretical`).
+- `closure`: heterogeneous-agent sequence-space policy closure (`:default`, `:administered`, or `:market`).
+- `dx`: optional initial state-vector perturbation for higher-order pruned `PerturbationSolution` impulses.
+- `instruments`: policy instrument variable selectors (`[:i => idx]` or `[:i]`).
+- `n_boot`: number of bootstrap replications (`0` disables bootstrap draws).
+- `n_draws`: number of Monte Carlo, posterior, or SIR draws retained for uncertainty bands.
+- `normalize`: shock normalization convention (`:none` or `:unit`).
+- `outcomes`: target outcome variable selectors (`[:π => idx, :y => idx]` or `[:π, :y]`).
+- `regime`: regime selector (`:expansion` or `:recession`) for state-dependent local projections.
+- `rng`: explicit `AbstractRNG` stream used for deterministic simulation or resampling.
+- `seed`: optional integer seed overriding `rng` via `_resolve_repro_rng` for deterministic execution.
+- `var_model`: optional companion `VARModel` supplying reduced-form dynamics for standalone SVAR identification results.
+"""
 function policy_causal_effects(r::AriasSVARResult{T}, shocks,
                                outcomes::AbstractVector,
                                instruments::AbstractVector=Pair{Symbol,Int}[];
@@ -1131,6 +1188,26 @@ end
 # Wold representation
 # =============================================================================
 
+"""
+    wold_representation(m; H::Int, orthogonalize::Symbol=:cholesky, max_draws::Int=...) -> WoldRepresentation{T}
+
+Compute the structural or reduced-form Wold moving-average representation up to horizon `H`
+from an estimated `VARModel` or `BVARPosterior`.
+
+# Arguments
+- `m::Union{VARModel{T},BVARPosterior{T}}`: estimated frequentist VAR or Bayesian VAR posterior.
+
+# Keyword Arguments
+- `H::Int`: number of moving-average horizons (`0..H-1`).
+- `orthogonalize::Symbol=:cholesky`: impact orthogonalization (`:cholesky` or `:none`).
+- `max_draws::Int=post.n_draws`: maximum posterior draws retained on `BVARPosterior`.
+
+# Returns
+- `WoldRepresentation{T}`: moving-average tensor `(H, n, n)` with innovation covariance and optional posterior draws.
+
+# See Also
+[`WoldRepresentation`](@ref), [`policy_causal_effects`](@ref)
+"""
 function wold_representation(m::VARModel{T}; H::Int,
                              orthogonalize::Symbol=:cholesky) where {T<:AbstractFloat}
     H >= 1 || throw(ArgumentError("H: expected H >= 1, got $H"))

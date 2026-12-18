@@ -212,6 +212,7 @@ where:
 - `acceptance_rate::T` — MCMC/SMC acceptance rate (`1` for direct/dogmatic samplers)
 - `dsge_prior::DSGEVARPrior{T}` — reference [`DSGEVARPrior`](@ref) (evaluated at fixed ``\\theta`` or posterior mean/HPD ``\\theta``)
 - `manifest::Union{ReproManifest,Nothing}` — reproducibility manifest recording seed and settings
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Del Negro, M., & Schorfheide, F. (2004). Priors from General Equilibrium Models for VARs.
@@ -1008,6 +1009,7 @@ where:
 - `step_scale::Real=0.05`: proposal step scale in unconstrained parameter space for `:rwmh` (joint mode)
 - `solver::Symbol=:gensys`: DSGE linear rational-expectations solver (`:gensys`, `:blanchard_kahn`, `:klein`, etc.; joint mode)
 - `solver_kwargs::NamedTuple=NamedTuple()`: keyword arguments forwarded to `solve` (joint mode)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # References
 - Del Negro, M., & Schorfheide, F. (2004). Priors from General Equilibrium Models for VARs.

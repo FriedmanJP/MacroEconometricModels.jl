@@ -45,6 +45,7 @@ and ``c_t`` is a stationary transitory/cycle component.
 - `q`: MA order for ARMA model of Δy (method=:arima). `:auto` uses `auto_arima`
 - `max_terms::Int=500`: Maximum ψ-weights for MA(∞) truncation (method=:arima)
 - `cycle_order::Int=2`: AR order for cyclical component (method=:statespace, 1 or 2)
+- `dates`: optional calendar date labels aligned to the effective sample or forecast horizon (`nothing` when undated).
 
 # Returns
 - `BeveridgeNelsonFilterResult{T}` with fields `trend`, `cycle`, `drift`,

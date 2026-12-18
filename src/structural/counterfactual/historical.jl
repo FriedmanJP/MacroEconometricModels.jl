@@ -225,6 +225,12 @@ vector set (losses only).
 - `wedge_init::Union{Nothing,AbstractVector{<:AbstractVector{<:Real}}}=nothing`: optional initial smoothing-penalty wedge passed to `optimal_policy`.
 - `draws::Symbol=:auto`: uncertainty propagation mode (`:auto`, `:on`, or `:off`).
 - `add_back::Symbol=:forecast`: whether to add the revision back onto the pre-existing forecast (`:forecast`) or return the pure revision (`:none`).
+- `floor`: optional Hebden–Winkler sequence-space lower-bound floor (`Real` scalar or length-`H` vector, e.g. `0.0` for a ZLB/ELB) enforced via active-set LCP (`nothing` when unconstrained).
+- `mode`: expectation regime (`:news` for anticipated McKay–Wolf sequence-space policy news, or `:surprise` for Sims–Zha sequential unanticipated shocks).
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
+- `rule_weights`: optional horizon/equation weighting vector or PSD matrix `W_rule` for over-identified policy-rule matching.
+- `targets`: optional subset of target variable names or indices included in the counterfactual evaluation.
 """
 function counterfactual_forecast(m::Union{VARModel{T},BVARPosterior{T}},
                                  data_through_tstar::Union{AbstractMatrix{<:Real},TimeSeriesData},
@@ -486,6 +492,15 @@ ZLB-era wedge adjustments are a documentation-level pattern: use
 - `wedge_builder::Union{Nothing,Function}=nothing`: closure `z_lag -> wedge_term::Vector` threading lagged counterfactual instrument levels for smoothing-penalty losses.
 - `draws::Symbol=:auto`: uncertainty propagation mode (`:auto`, `:on`, or `:off`).
 - `quantiles::Union{Tuple,AbstractVector}=(0.16, 0.5, 0.84)`: quantile levels computed across counterfactual path draws.
+- `floor`: optional Hebden–Winkler sequence-space lower-bound floor (`Real` scalar or length-`H` vector, e.g. `0.0` for a ZLB/ELB) enforced via active-set LCP (`nothing` when unconstrained).
+- `mode`: expectation regime (`:news` for anticipated McKay–Wolf sequence-space policy news, or `:surprise` for Sims–Zha sequential unanticipated shocks).
+- `ridge`: non-negative McKay–Wolf (2023) ridge penalty scalar `λ_ν >= 0` stabilizing ill-conditioned policy-shock projections.
+- `ridge_weights`: optional `(n_s, n_s)` symmetric positive-semidefinite penalty matrix `Ω_ν` weighting policy-shock ridge regularization.
+- `rng`: explicit `AbstractRNG` stream used for deterministic simulation or resampling.
+- `rule_weights`: optional horizon/equation weighting vector or PSD matrix `W_rule` for over-identified policy-rule matching.
+- `seed`: optional integer seed overriding `rng` via `_resolve_repro_rng` for deterministic execution.
+- `targets`: optional subset of target variable names or indices included in the counterfactual evaluation.
+- `var_boot`: number of residual-bootstrap draws used to construct frequentist `VARModel` historical counterfactual bands (`0` disables bands).
 """
 function counterfactual_history(m::Union{VARModel{T},BVARPosterior{T}},
                                 data::Union{AbstractMatrix{<:Real},TimeSeriesData},
