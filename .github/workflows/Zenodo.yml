@@ -56,9 +56,7 @@ jobs:
         shell: python3 {0}
         run: |
           import datetime
-          import hashlib
           import html
-          import math
           import os
           import re
           import sys
@@ -367,111 +365,81 @@ jobs:
                           f"delete inherited file {fname}",
                       )
 
-              # 5. Upload the new release zip archive via InvenioRDM MultipartTransfer ("M")
-              # Splitting into 900 KiB (< 1 MB) HTTP PUT parts bypasses Zenodo nginx proxy >1 MB
-              # client_body_temp_path HTTP 500 errors while assembling ONE single archive on EOS.
+              # 5. Upload the new release zip archive via streaming Bucket API
+              # (legacy multipart POST /depositions/{id}/files fails with nginx HTTP 500 > 10 MB)
               zip_name = os.path.basename(archive_path)
               qzip = urllib.parse.quote(zip_name, safe="")
-              archive_bytes = os.path.getsize(archive_path)
-              with open(archive_path, "rb") as fp:
-                  md5_hex = hashlib.md5(fp.read()).hexdigest()
-              part_size = 900 * 1024  # 921,600 B (< 1 MB nginx in-memory client_body_buffer_size)
-              n_parts = max(1, math.ceil(archive_bytes / part_size))
-
+              archive_size = str(os.path.getsize(archive_path))
+              stream_headers = {
+                  "Content-Type": "application/octet-stream",
+                  "Content-Length": archive_size,
+              }
+              draft_fresh = require_ok(
+                  session.get(f"{API}/deposit/depositions/{draft_id}", timeout=TIMEOUT),
+                  f"refresh draft {draft_id}",
+              )
+              bucket_url = draft_fresh.get("links", {}).get("bucket")
               uploaded_ok = False
-              print(
-                  f"Initializing InvenioRDM multipart upload for {zip_name} "
-                  f"({archive_bytes} B, md5={md5_hex}, {n_parts} parts x <= {part_size} B) on draft {draft_id}..."
-              )
-              mp_init = session.post(
-                  f"{API}/records/{draft_id}/draft/files",
-                  json=[
-                      {
-                          "key": zip_name,
-                          "size": archive_bytes,
-                          "checksum": f"md5:{md5_hex}",
-                          "transfer": {
-                              "type": "M",
-                              "parts": n_parts,
-                              "part_size": part_size,
-                          },
-                      }
-                  ],
-                  timeout=TIMEOUT,
-              )
-              if mp_init.status_code in (200, 201):
-                  try:
-                      entries = mp_init.json().get("entries", [])
-                      links_parts = (entries[0].get("links", {}).get("parts") or []) if entries else []
-                      part_urls = {int(p["part"]): p["url"] for p in links_parts if "part" in p and "url" in p}
+              if bucket_url:
+                  print(f"Uploading {zip_name} ({archive_size} B) to draft {draft_id} bucket ({bucket_url})...")
+                  for attempt in range(1, 4):
                       with open(archive_path, "rb") as fp:
-                          for part_no in range(1, n_parts + 1):
-                              chunk = fp.read(part_size)
-                              purl = part_urls.get(
-                                  part_no,
-                                  f"{API}/records/{draft_id}/draft/files/{qzip}/content/{part_no}",
+                          put_resp = session.put(
+                              f"{bucket_url}/{qzip}",
+                              data=fp,
+                              headers=stream_headers,
+                              timeout=300,
+                          )
+                      if put_resp.status_code in (200, 201):
+                          uploaded_ok = True
+                          break
+                      print(f"Bucket PUT attempt {attempt} returned HTTP {put_resp.status_code}: {put_resp.text[:200]}")
+                      if attempt < 3 and put_resp.status_code >= 500:
+                          time.sleep(5 * attempt)
+                      else:
+                          break
+              if not uploaded_ok:
+                  print(f"Falling back to InvenioRDM v2 draft files API for {zip_name} on draft {draft_id}...")
+                  require_ok(
+                      session.post(
+                          f"{API}/records/{draft_id}/draft/files",
+                          json=[{"key": zip_name}],
+                          timeout=TIMEOUT,
+                      ),
+                      f"init RDM file {zip_name}",
+                  )
+                  try:
+                      content_ok = False
+                      last_resp = None
+                      for attempt in range(1, 4):
+                          with open(archive_path, "rb") as fp:
+                              last_resp = session.put(
+                                  f"{API}/records/{draft_id}/draft/files/{qzip}/content",
+                                  data=fp,
+                                  headers=stream_headers,
+                                  timeout=300,
                               )
-                              pheaders = {
-                                  "Content-Type": "application/octet-stream",
-                                  "Content-Length": str(len(chunk)),
-                              }
-                              part_ok = False
-                              last_presp = None
-                              for attempt in range(1, 4):
-                                  last_presp = session.put(purl, data=chunk, headers=pheaders, timeout=120)
-                                  if 200 <= last_presp.status_code < 300:
-                                      part_ok = True
-                                      break
-                                  print(
-                                      f"Multipart PUT part {part_no}/{n_parts} attempt {attempt} "
-                                      f"returned HTTP {last_presp.status_code}: {last_presp.text[:160]}"
-                                  )
-                                  if attempt < 3 and last_presp.status_code >= 500:
-                                      time.sleep(3 * attempt)
-                                  else:
-                                      break
-                              if not part_ok:
-                                  require_ok(last_presp, f"upload part {part_no}/{n_parts} of {zip_name}")
-                              print(f"Uploaded part {part_no}/{n_parts} ({len(chunk)} B)")
+                          if 200 <= last_resp.status_code < 300:
+                              content_ok = True
+                              break
+                          print(f"RDM content PUT attempt {attempt} returned HTTP {last_resp.status_code}")
+                          if attempt < 3 and last_resp.status_code >= 500:
+                              time.sleep(5 * attempt)
+                          else:
+                              break
+                      if not content_ok:
+                          require_ok(last_resp, f"stream RDM file {zip_name}")
                       require_ok(
                           session.post(
                               f"{API}/records/{draft_id}/draft/files/{qzip}/commit",
                               timeout=TIMEOUT,
                           ),
-                          f"commit multipart RDM file {zip_name}",
+                          f"commit RDM file {zip_name}",
                       )
-                      uploaded_ok = True
-                      print(f"Committed multipart archive {zip_name} ({archive_bytes} B) on draft {draft_id}.")
-                  except Exception as exc:
-                      print(f"Multipart upload failed ({exc}); cleaning pending entry...")
+                  except Exception:
+                      # Never leave an uncommitted "pending" entry behind on failure
                       session.delete(f"{API}/records/{draft_id}/draft/files/{qzip}", timeout=TIMEOUT)
                       raise
-              else:
-                  print(
-                      f"Multipart init returned HTTP {mp_init.status_code} ({mp_init.text[:200]}); "
-                      f"falling back to single-stream Bucket PUT..."
-                  )
-                  draft_fresh = require_ok(
-                      session.get(f"{API}/deposit/depositions/{draft_id}", timeout=TIMEOUT),
-                      f"refresh draft {draft_id}",
-                  )
-                  bucket_url = draft_fresh.get("links", {}).get("bucket")
-                  if not bucket_url:
-                      require_ok(mp_init, f"init multipart RDM file {zip_name}")
-                  stream_headers = {
-                      "Content-Type": "application/octet-stream",
-                      "Content-Length": str(archive_bytes),
-                  }
-                  with open(archive_path, "rb") as fp:
-                      require_ok(
-                          session.put(
-                              f"{bucket_url}/{qzip}",
-                              data=fp,
-                              headers=stream_headers,
-                              timeout=300,
-                          ),
-                          f"bucket PUT {zip_name}",
-                      )
 
               # 6. Update draft metadata from CITATION.cff
               metadata = build_metadata("CITATION.cff", tag, repo, latest.get("metadata", {}))
