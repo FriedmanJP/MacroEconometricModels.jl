@@ -416,10 +416,35 @@ function check_markdown_v2_strict!(V::Vector{Violation}, rel::String,
     pt === :reference && return
     fenced = fenced_line_set(blocks)
 
-    # [LINE_CAP] (R3)
-    if !(pt === :guide && basename(rel) in LINE_CAP_EXEMPT_GUIDES) && length(lines) > 450
-        push!(V, Violation(fpath, length(lines), "LINE_CAP",
-            "page has $(length(lines)) lines (exceeds 450-line cap, R3)"))
+    # [PROSE_BUDGET], [LINE_CAP] & [EXAMPLE_BLOCK_CAP] (R3)
+    if !(pt === :guide && basename(rel) in LINE_CAP_EXEMPT_GUIDES)
+        total_cap = pt === :landing ? 400 : (pt === :method ? 800 : 1000)
+        if length(lines) > total_cap
+            push!(V, Violation(fpath, length(lines), "LINE_CAP",
+                "$(pt) page has $(length(lines)) lines (exceeds $(total_cap)-line class ceiling, R3)"))
+        end
+        prose_lines = 0
+        for (ln, l) in enumerate(lines)
+            ln in fenced && continue
+            s = strip(l)
+            (isempty(s) || startswith(s, '|') || startswith(s, '#') ||
+             startswith(s, "<!--") || startswith(s, "<div") ||
+             startswith(s, "</div") || startswith(s, "<img") ||
+             startswith(s, "![")) && continue
+            prose_lines += 1
+        end
+        if prose_lines > 350
+            push!(V, Violation(fpath, length(lines), "PROSE_BUDGET",
+                "page has $(prose_lines) narrative prose lines (exceeds 350-line prose budget, R3)"))
+        end
+        for b in blocks
+            b.kind === :example || continue
+            blen = length(b.lines)
+            if blen > 90
+                push!(V, Violation(fpath, b.startline, "EXAMPLE_BLOCK_CAP",
+                    "`@example` block has $(blen) lines (exceeds 90-line readability cap; split into focused `###` subsections, R3)"))
+            end
+        end
     end
 
     # [SKELETON_V2] (R4, R6, R7)

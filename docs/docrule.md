@@ -10,12 +10,12 @@ This constitution establishes the reference anatomy, docstring standards, and me
 
 Every page under `docs/src/` belongs to one classification and lives inside a three-level navigation hierarchy (`Chapter (Pillar) => Subchapter => Single-Theme Page`) in `docs/make.jl`:
 
-| Class | Scope | Skeleton and Line Cap |
+| Class | Scope | Skeleton and Content Budget |
 |---|---|---|
-| **Landing** | Site front page (`index.md`): 11-pillar overview table plus `@contents` tree | Bespoke; `<= 450` lines |
-| **Guide** | Single-theme onboarding, routing, migration, extensibility, or front-matter page (`installation.md`, `first_workflow.md`, `choosing_a_model.md`, `migration_v2.md`, `dsge_migration_v2.md`, `extending_blocks.md`, `notation.md`, `bibliography.md`, `changelog.md`, `citation.md`) | Focused prose/tables; `<= 450` lines (exempt: `bibliography.md`, `changelog.md`) |
-| **Method** | Dedicated page for **one** econometric estimator, filter, test, solver, input-output model, or runtime subsystem grouped under a cohesive pillar subchapter (`docs/src/<pillar>/<topic>.md`) | 8-section Method skeleton (`R6`); `<= 450` lines |
-| **Grammar** | Dedicated DSL or model-specification language reference (`docs/src/structural/dsl_overview.md`) | 6-section Grammar skeleton (`R7`); `<= 450` lines |
+| **Landing** | Site front page (`index.md`): 11-pillar overview table plus `@contents` tree | Bespoke; `<= 350` prose lines, `<= 400` total lines |
+| **Guide** | Single-theme onboarding, routing, migration, extensibility, or front-matter page (`installation.md`, `first_workflow.md`, `choosing_a_model.md`, `migration_v2.md`, `dsge_migration_v2.md`, `extending_blocks.md`, `notation.md`, `bibliography.md`, `changelog.md`, `citation.md`) | Focused prose/tables; `<= 350` prose lines, `<= 1,000` total lines (exempt: `bibliography.md`, `changelog.md`) |
+| **Method** | Dedicated page for **one** econometric estimator, filter, test, solver, input-output model, or runtime subsystem grouped under a cohesive pillar subchapter (`docs/src/<pillar>/<topic>.md`) | 8-section Method skeleton (`R6`); `<= 350` prose lines, `<= 800` total lines |
+| **Grammar** | Dedicated DSL or model-specification language reference (`docs/src/structural/dsl_overview.md`) | 6-section Grammar skeleton (`R7`); `<= 350` prose lines, `<= 1,000` total lines |
 | **Reference** | `api.md` overview plus 11 single-pillar pages `docs/src/api/<pillar>.md` | `@autodocs` / `@docs` only (`R15`) |
 
 ### R2 — Single-Theme Decomposition (Zero Ampersand Bundling)
@@ -24,11 +24,14 @@ Every page under `docs/src/` belongs to one classification and lives inside a th
 - **Decompose and deepen**: Never combine two or more distinct themes, estimators, filters, tests, or solvers into a single `.md` file, `##` section, or `###` subsection. Split each theme into its own dedicated unit and provide a deeper, self-contained treatment (full mathematical specification, dedicated `report(...)` workflow, complete keyword/result tables, and substantive interpretation).
 - **Subchapter grouping for decomposed `.md` files**: Whenever a multi-theme `.md` file is decomposed into single-theme `.md` files, group those files under a natural, single-concept **Subchapter** beneath the parent **Chapter (Pillar)** in `docs/make.jl` (e.g., `"IV. Multivariate Time Series" => ["Vector Autoregressions" => ["Reduced-Form VAR" => "multivariate/var.md", "Bayesian VAR" => "multivariate/bvar.md", ...]]`).
 
-### R3 — Heading Hierarchy, Anchors, and 450-Line Cap
+### R3 — Heading Hierarchy, Anchors, and Prose-First Content Budgets
 
 - Exactly one H1 per page carrying an explicit anchor: `# Page Title (@id slug)`.
 - Use single-theme H2 (`##`) headings for canonical sections and single-theme H3 (`###`) headings for sub-workflows or derivations; **zero `H4+` (`####`) headings** on narrative pages.
-- Every narrative page (`Landing`, `Guide`, `Method`, `Grammar`, excluding `bibliography.md` and `changelog.md`) MUST stay at or below **450 lines**, achieved through single-theme subchapter decomposition (`R2`) rather than truncating coverage.
+- Separate narrative prose from declarative code, equations, and reference tables (`bibliography.md` and `changelog.md` exempt):
+  - **Narrative prose budget (`[PROSE_BUDGET]`)**: At most **350 non-fenced, non-table prose lines** per page, keeping explanations crisp without penalizing readable multi-line `@model`/`@block`/`@agent` DSL declarations, KaTeX blocks, or complete `Options` and `Stored Results` tables.
+  - **Class-tiered total-file ceiling (`[LINE_CAP]`)**: `<= 400` total lines for `Landing`, `<= 800` for `Method`, and `<= 1,000` for `Grammar` and `Guide` — achieved via single-theme subchapter decomposition (`R2`) rather than truncating coverage.
+  - **Readable executable chunks (`[EXAMPLE_BLOCK_CAP]`)**: Each individual `@example` block MUST stay at or below **90 code lines**, splitting distinct stages into focused `###` subsections rather than one monolithic script.
 
 ### R4 — Terminal Section Discipline
 
