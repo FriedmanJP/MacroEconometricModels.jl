@@ -64,34 +64,42 @@ struct GARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     param_vcov::Matrix{T}
     dist::Symbol
     shape::T
+    dates::Union{Nothing,Vector{String}}
 
-    # `dist`/`shape` are trailing keywords with defaults, so every existing positional
+    # `dist`/`shape`/`dates` are trailing keywords with defaults, so every existing positional
     # construction site keeps working. `shape` is `NaN` under the Gaussian likelihood,
     # where there is no shape parameter to report.
     function GARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
                            standardized_residuals, residuals, fitted, loglik, aic, bic,
                            method, converged, iterations, param_vcov;
-                           dist::Symbol=:normal, shape::Real=T(NaN)) where {T<:AbstractFloat}
+                           dist::Symbol=:normal, shape::Real=T(NaN),
+                           dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
         new{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
                standardized_residuals, residuals, fitted, loglik, aic, bic,
-               method, converged, iterations, param_vcov, dist, T(shape))
+               method, converged, iterations, param_vcov, dist, T(shape), dates)
     end
 end
 
-# Full-arity positional constructor. `dist`/`shape` are keywords on the inner
-# constructor, which is what keeps older positional call sites working — but it
-# leaves NO method taking every field positionally, and the generic serializer
-# rebuilds a struct by splatting `fieldnames(T)` in order. Without this,
-# load_model on a GARCH family model throws MethodError. (#505 + T264/#363)
+GARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
+              standardized_residuals, residuals, fitted, loglik, aic, bic,
+              method, converged, iterations, param_vcov, dist::Symbol, shape::Real,
+              dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
+    GARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
+                  standardized_residuals, residuals, fitted, loglik, aic, bic,
+                  method, converged, iterations, param_vcov;
+                  dist=dist, shape=shape, dates=dates)
+
 GARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
            alpha::Vector{T}, beta::Vector{T},
            conditional_variance::Vector{T}, standardized_residuals::Vector{T},
            residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
            method::Symbol, converged::Bool, iterations::Int,
-           param_vcov::Matrix{T}, dist::Symbol, shape::T) where {T<:AbstractFloat} =
+           param_vcov::Matrix{T}, dist::Symbol, shape::T,
+           dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
     GARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
                   standardized_residuals, residuals, fitted, loglik, aic, bic,
-                  method, converged, iterations, param_vcov; dist=dist, shape=shape)
+                  method, converged, iterations, param_vcov;
+                  dist=dist, shape=shape, dates=dates)
 
 # =============================================================================
 # EGARCH Model Type
@@ -154,25 +162,36 @@ struct EGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     param_vcov::Matrix{T}
     dist::Symbol
     shape::T
+    dates::Union{Nothing,Vector{String}}
 
     # Trailing keywords with defaults, so existing positional call sites are unchanged.
     function EGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov;
-                           dist::Symbol=:normal, shape::Real=T(NaN)) where {T<:AbstractFloat}
-        new{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov, dist, T(shape))
+                           dist::Symbol=:normal, shape::Real=T(NaN),
+                           dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+        new{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov, dist, T(shape), dates)
     end
 end
 
-# Full-arity positional constructor — required by the generic serializer, which
-# splats every field in `fieldnames(T)` order. See the GARCHModel note above.
+EGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
+               standardized_residuals, residuals, fitted, loglik, aic, bic,
+               method, converged, iterations, param_vcov, dist::Symbol, shape::Real,
+               dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
+    EGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
+                   standardized_residuals, residuals, fitted, loglik, aic, bic,
+                   method, converged, iterations, param_vcov;
+                   dist=dist, shape=shape, dates=dates)
+
 EGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
             alpha::Vector{T}, gamma::Vector{T}, beta::Vector{T},
             conditional_variance::Vector{T}, standardized_residuals::Vector{T},
             residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
             method::Symbol, converged::Bool, iterations::Int,
-            param_vcov::Matrix{T}, dist::Symbol, shape::T) where {T<:AbstractFloat} =
+            param_vcov::Matrix{T}, dist::Symbol, shape::T,
+            dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
     EGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
                    standardized_residuals, residuals, fitted, loglik, aic, bic,
-                   method, converged, iterations, param_vcov; dist=dist, shape=shape)
+                   method, converged, iterations, param_vcov;
+                   dist=dist, shape=shape, dates=dates)
 
 # =============================================================================
 # GJR-GARCH Model Type
@@ -234,25 +253,36 @@ struct GJRGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     param_vcov::Matrix{T}
     dist::Symbol
     shape::T
+    dates::Union{Nothing,Vector{String}}
 
     # Trailing keywords with defaults, so existing positional call sites are unchanged.
     function GJRGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov;
-                           dist::Symbol=:normal, shape::Real=T(NaN)) where {T<:AbstractFloat}
-        new{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov, dist, T(shape))
+                           dist::Symbol=:normal, shape::Real=T(NaN),
+                           dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
+        new{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance, standardized_residuals, residuals, fitted, loglik, aic, bic, method, converged, iterations, param_vcov, dist, T(shape), dates)
     end
 end
 
-# Full-arity positional constructor — required by the generic serializer, which
-# splats every field in `fieldnames(T)` order. See the GARCHModel note above.
+GJRGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
+                 standardized_residuals, residuals, fitted, loglik, aic, bic,
+                 method, converged, iterations, param_vcov, dist::Symbol, shape::Real,
+                 dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
+    GJRGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
+                     standardized_residuals, residuals, fitted, loglik, aic, bic,
+                     method, converged, iterations, param_vcov;
+                     dist=dist, shape=shape, dates=dates)
+
 GJRGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
               alpha::Vector{T}, gamma::Vector{T}, beta::Vector{T},
               conditional_variance::Vector{T}, standardized_residuals::Vector{T},
               residuals::Vector{T}, fitted::Vector{T}, loglik::T, aic::T, bic::T,
               method::Symbol, converged::Bool, iterations::Int,
-              param_vcov::Matrix{T}, dist::Symbol, shape::T) where {T<:AbstractFloat} =
+              param_vcov::Matrix{T}, dist::Symbol, shape::T,
+              dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat} =
     GJRGARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, conditional_variance,
                      standardized_residuals, residuals, fitted, loglik, aic, bic,
-                     method, converged, iterations, param_vcov; dist=dist, shape=shape)
+                     method, converged, iterations, param_vcov;
+                     dist=dist, shape=shape, dates=dates)
 
 # =============================================================================
 # GARCH-MIDAS Model Type (EV-02, #410)
@@ -335,7 +365,17 @@ struct GARCHMIDASModel{T<:AbstractFloat} <: AbstractVolatilityModel
     converged::Bool
     iterations::Int
     param_vcov::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+GARCHMIDASModel{T}(y, x_lf, mu, alpha, beta, m_const, theta, w, weights, tau, g,
+                   conditional_variance, ret_idx, residuals, standardized_residuals,
+                   variance_ratio, K, m, n_blocks, rv, span, loglik, aic, bic,
+                   method, converged, iterations, param_vcov) where {T<:AbstractFloat} =
+    GARCHMIDASModel{T}(y, x_lf, mu, alpha, beta, m_const, theta, w, weights, tau, g,
+                       conditional_variance, ret_idx, residuals, standardized_residuals,
+                       variance_ratio, K, m, n_blocks, rv, span, loglik, aic, bic,
+                       method, converged, iterations, param_vcov, nothing)
 
 """
     GARCHMIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
@@ -354,7 +394,11 @@ struct GARCHMIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     long_run::Vector{T}
     short_run::Vector{T}
     horizon::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+GARCHMIDASForecast{T}(forecast, long_run, short_run, horizon) where {T<:AbstractFloat} =
+    GARCHMIDASForecast{T}(forecast, long_run, short_run, horizon, nothing)
 
 point_forecast(fc::GARCHMIDASForecast) = fc.forecast
 point_estimate(fc::GARCHMIDASForecast) = fc.forecast
@@ -458,7 +502,17 @@ struct FIGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     converged::Bool
     iterations::Int
     param_vcov::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+FIGARCHModel{T}(y, p, q, mu, omega, phi, beta, d, lambda, conditional_variance,
+                standardized_residuals, residuals, fitted, loglik, aic, bic,
+                truncation, n_neg_lambda, method, converged, iterations,
+                param_vcov) where {T<:AbstractFloat} =
+    FIGARCHModel{T}(y, p, q, mu, omega, phi, beta, d, lambda, conditional_variance,
+                    standardized_residuals, residuals, fitted, loglik, aic, bic,
+                    truncation, n_neg_lambda, method, converged, iterations,
+                    param_vcov, nothing)
 
 """
     FIEGARCHModel{T} <: AbstractVolatilityModel
@@ -527,7 +581,17 @@ struct FIEGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     converged::Bool
     iterations::Int
     param_vcov::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+FIEGARCHModel{T}(y, p, q, mu, omega, theta, gamma, phi, beta, d, psi,
+                 conditional_variance, standardized_residuals, residuals, fitted,
+                 loglik, aic, bic, truncation, method, converged, iterations,
+                 param_vcov) where {T<:AbstractFloat} =
+    FIEGARCHModel{T}(y, p, q, mu, omega, theta, gamma, phi, beta, d, psi,
+                     conditional_variance, standardized_residuals, residuals, fitted,
+                     loglik, aic, bic, truncation, method, converged, iterations,
+                     param_vcov, nothing)
 
 # =============================================================================
 # Type Accessors
@@ -962,7 +1026,15 @@ struct IGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     converged::Bool
     iterations::Int
     param_vcov::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+IGARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
+               standardized_residuals, residuals, fitted, loglik, aic, bic,
+               method, converged, iterations, param_vcov) where {T<:AbstractFloat} =
+    IGARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
+                   standardized_residuals, residuals, fitted, loglik, aic, bic,
+                   method, converged, iterations, param_vcov, nothing)
 
 function IGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
                      alpha::Vector{T}, beta::Vector{T},
@@ -973,7 +1045,7 @@ function IGARCHModel(y::Vector{T}, p::Int, q::Int, mu::T, omega::T,
     k = 1 + q + p
     IGARCHModel{T}(y, p, q, mu, omega, alpha, beta, conditional_variance,
                    standardized_residuals, residuals, fitted, loglik, aic, bic,
-                   method, converged, iterations, fill(T(NaN), k, k))
+                   method, converged, iterations, fill(T(NaN), k, k), nothing)
 end
 
 """
@@ -1024,7 +1096,16 @@ struct CGARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     converged::Bool
     iterations::Int
     param_vcov::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+CGARCHModel{T}(y, mu, omega, rho, phi, alpha, beta, permanent, transitory,
+               conditional_variance, standardized_residuals, residuals, fitted,
+               loglik, aic, bic, method, converged, iterations,
+               param_vcov) where {T<:AbstractFloat} =
+    CGARCHModel{T}(y, mu, omega, rho, phi, alpha, beta, permanent, transitory,
+                   conditional_variance, standardized_residuals, residuals, fitted,
+                   loglik, aic, bic, method, converged, iterations, param_vcov, nothing)
 
 function CGARCHModel(y::Vector{T}, mu::T, omega::T, rho::T, phi::T, alpha::T, beta::T,
                      permanent::Vector{T}, transitory::Vector{T},
@@ -1034,7 +1115,7 @@ function CGARCHModel(y::Vector{T}, mu::T, omega::T, rho::T, phi::T, alpha::T, be
                      method::Symbol, converged::Bool, iterations::Int) where {T<:AbstractFloat}
     CGARCHModel{T}(y, mu, omega, rho, phi, alpha, beta, permanent, transitory,
                    conditional_variance, standardized_residuals, residuals, fitted,
-                   loglik, aic, bic, method, converged, iterations, fill(T(NaN), 6, 6))
+                   loglik, aic, bic, method, converged, iterations, fill(T(NaN), 6, 6), nothing)
 end
 
 """
@@ -1090,7 +1171,17 @@ struct APARCHModel{T<:AbstractFloat} <: AbstractVolatilityModel
     converged::Bool
     iterations::Int
     param_vcov::Matrix{T}
+    dates::Union{Nothing,Vector{String}}
 end
+
+APARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, delta, sigma_delta,
+               conditional_variance, standardized_residuals, residuals, fitted,
+               loglik, aic, bic, fixed_delta, fixed_gamma, n_params,
+               method, converged, iterations, param_vcov) where {T<:AbstractFloat} =
+    APARCHModel{T}(y, p, q, mu, omega, alpha, gamma, beta, delta, sigma_delta,
+                   conditional_variance, standardized_residuals, residuals, fitted,
+                   loglik, aic, bic, fixed_delta, fixed_gamma, n_params,
+                   method, converged, iterations, param_vcov, nothing)
 
 # -----------------------------------------------------------------------------
 # Accessors

@@ -316,11 +316,13 @@ Rt = correlations(m)     # n×n×T time-varying correlations
 ```
 """
 function estimate_dcc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1;
-                      correction::Symbol=:none, max_iter::Int=2000) where {T<:AbstractFloat}
+                      correction::Symbol=:none, max_iter::Int=2000,
+                      dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     correction in (:none, :aielli) ||
         throw(ArgumentError("correction must be :none or :aielli, got :$correction"))
     max_iter >= 1 || throw(ArgumentError("max_iter must be >= 1, got $max_iter"))
     Ymat, Tn, n = _mgarch_validate(Y)
+    dts = _coerce_model_dates(dates; len=Tn)
     margins, mu, D, z, resid = _fit_margins(Ymat, p, q)
 
     Qbar = _uncentered_Q(z)
@@ -381,7 +383,7 @@ function estimate_dcc(Y::AbstractMatrix{T}, p::Int=1, q::Int=1;
 
     MGARCHModel{T}(Ymat, mu, margins, H, R, Rbar_store, ab,
                    ["a", "b"], param_vcov, loglik, aic_val, bic_val,
-                   :dcc, correction, :none, converged, n)
+                   :dcc, correction, :none, converged, n, dts)
 end
 
 estimate_dcc(Y::AbstractMatrix, p::Int=1, q::Int=1; kwargs...) = estimate_dcc(Float64.(Y), p, q; kwargs...)

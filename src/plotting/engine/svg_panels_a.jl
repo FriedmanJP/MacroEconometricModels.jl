@@ -151,45 +151,408 @@ function _svg_resolve_ci(panel_ci::Symbol, ci_override::Symbol,
     return theme.ci_style
 end
 
+struct _CalPoint
+    year::Int
+    month::Int
+    day::Int
+    quarter::Int
+    half::Int
+    kind::Symbol
+    frac::Float64
+end
+
+function _parse_calendar_point(raw::AbstractString)::Union{Nothing,_CalPoint}
+    s = strip(String(raw))
+    isempty(s) && return nothing
+    if (m = match(r"^(\d{4})$", s)) !== nothing
+        y = parse(Int, m.captures[1])
+        return _CalPoint(y, 1, 1, 1, 1, :year, Float64(y))
+    elseif (m = match(r"^(\d{4})-?Q([1-4])$"i, s)) !== nothing
+        y = parse(Int, m.captures[1])
+        q = parse(Int, m.captures[2])
+        return _CalPoint(y, (q - 1) * 3 + 1, 1, q, cld(q, 2), :quarter, y + (q - 1) / 4.0)
+    elseif (m = match(r"^(\d{4})-?H([1-2])$"i, s)) !== nothing
+        y = parse(Int, m.captures[1])
+        hf = parse(Int, m.captures[2])
+        return _CalPoint(y, (hf - 1) * 6 + 1, 1, (hf - 1) * 2 + 1, hf, :half, y + (hf - 1) / 2.0)
+    elseif (m = match(r"^(\d{4})(?:-|M)(\d{2})$"i, s)) !== nothing
+        y = parse(Int, m.captures[1])
+        mo = parse(Int, m.captures[2])
+        (1 <= mo <= 12) || return nothing
+        return _CalPoint(y, mo, 1, cld(mo, 3), cld(mo, 6), :month, y + (mo - 1) / 12.0)
+    elseif (m = match(r"^(\d{4})-(\d{2})-(\d{2})", s)) !== nothing
+        y = parse(Int, m.captures[1])
+        mo = parse(Int, m.captures[2])
+        dd = parse(Int, m.captures[3])
+        (1 <= mo <= 12 && 1 <= dd <= 31) || return nothing
+        frac = y + ((mo - 1) * 30.4375 + (dd - 1)) / 365.25
+        return _CalPoint(y, mo, dd, cld(mo, 3), cld(mo, 6), :day, frac)
+    end
+    return nothing
+end
+
+function _compact_calendar_label(pt::_CalPoint, span_years::Float64, cad::Symbol,
+                                 prev_year::Union{Nothing,Int})::String
+    if pt.kind === :year || span_years >= 8.0 ||
+       cad in (:y50, :y20, :y10, :y5, :y2, :y1)
+        return string(pt.year)
+    elseif span_years >= 2.0
+        pt.kind === :quarter && return "$(pt.year)Q$(pt.quarter)"
+        pt.kind === :half && return "$(pt.year)H$(pt.half)"
+        return Printf.@sprintf("%04d-%02d", pt.year, pt.month)
+    else
+        pt.kind === :quarter && return "$(pt.year)Q$(pt.quarter)"
+        pt.kind === :half && return "$(pt.year)H$(pt.half)"
+        if pt.kind === :month || cad in (:m1, :m2, :q1, :q2)
+            return Printf.@sprintf("%04d-%02d", pt.year, pt.month)
+        end
+        if prev_year === nothing || pt.year != prev_year
+            return Printf.@sprintf("%04d-%02d-%02d", pt.year, pt.month, pt.day)
+        end
+        return Printf.@sprintf("%02d-%02d", pt.month, pt.day)
+    end
+end
+
+struct _XTickPlacement
+    px::Float64
+    tx::Float64
+    label::String
+    anchor::String
+    left::Float64
+    right::Float64
+end
+
+struct _XAxisLayout
+    ticks::Vector{_XTickPlacement}
+    slanted::Bool
+    slant_drop::Float64
+    extra_bot::Float64
+end
+
+function _place_single_htick(px_raw::Float64, lbl_in::String, w::Float64)::_XTickPlacement
+    px = clamp(px_raw, 0.0, w)
+    lbl = lbl_in
+    lw = _measure_text_px(lbl, 10.0)
+    if lw > w && length(lbl) > 3
+        max_c = max(3, floor(Int, w / 6.4))
+        lbl = _svg_trunc_label(lbl, max_c)
+        lw = _measure_text_px(lbl, 10.0)
+    end
+    if px - 0.5 * lw < 0.0
+        tx = max(0.0, px)
+        return _XTickPlacement(px, tx, lbl, "start", tx, min(w, tx + lw))
+    elseif px + 0.5 * lw > w
+        tx = min(w, px)
+        return _XTickPlacement(px, tx, lbl, "end", max(0.0, tx - lw), tx)
+    else
+        return _XTickPlacement(px, px, lbl, "middle", px - 0.5 * lw, px + 0.5 * lw)
+    end
+end
+
+function _place_horizontal_ticks(pxs::Vector{Float64}, lbls::Vector{String}, w::Float64;
+                                 min_gap::Float64=10.0, priority_idx::Int=0)::Vector{_XTickPlacement}
+    n = min(length(pxs), length(lbls))
+    n == 0 && return _XTickPlacement[]
+    placed = _XTickPlacement[_place_single_htick(pxs[i], lbls[i], w) for i in 1:n]
+    if 1 <= priority_idx <= n
+        p = placed[priority_idx]
+        keep_l = _XTickPlacement[]
+        cur_left = p.left
+        for i in (priority_idx - 1):-1:1
+            if placed[i].right + min_gap <= cur_left
+                push!(keep_l, placed[i])
+                cur_left = placed[i].left
+            end
+        end
+        reverse!(keep_l)
+        push!(keep_l, p)
+        cur_right = p.right
+        for j in (priority_idx + 1):n
+            if placed[j].left >= cur_right + min_gap
+                push!(keep_l, placed[j])
+                cur_right = placed[j].right
+            end
+        end
+        return keep_l
+    end
+    out = _XTickPlacement[placed[1]]
+    last_r = placed[1].right
+    for k in 2:n
+        if placed[k].left >= last_r + min_gap
+            push!(out, placed[k])
+            last_r = placed[k].right
+        end
+    end
+    return out
+end
+
+function _cal_bucket(pt::_CalPoint, cad::Symbol)::Int
+    cad === :y50 && return fld(pt.year, 50)
+    cad === :y20 && return fld(pt.year, 20)
+    cad === :y10 && return fld(pt.year, 10)
+    cad === :y5  && return fld(pt.year, 5)
+    cad === :y2  && return fld(pt.year, 2)
+    cad === :y1  && return pt.year
+    cad === :q2  && return pt.year * 2 + (pt.half - 1)
+    cad === :q1  && return pt.year * 4 + (pt.quarter - 1)
+    cad === :m2  && return pt.year * 6 + fld(pt.month - 1, 2)
+    cad === :m1  && return pt.year * 12 + (pt.month - 1)
+    cad === :d7  && return fld(round(Int, pt.frac * 365.25), 7)
+    return 0
+end
+
+function _cal_clean_first(pt::_CalPoint, cad::Symbol, kind0::Symbol)::Bool
+    cad === :y50 && return mod(pt.year, 50) == 0
+    cad === :y20 && return mod(pt.year, 20) == 0
+    cad === :y10 && return mod(pt.year, 10) == 0
+    cad === :y5  && return mod(pt.year, 5) == 0
+    cad === :y2  && return mod(pt.year, 2) == 0
+    cad === :y1  && return (pt.month == 1 || pt.quarter == 1 || kind0 === :year)
+    cad === :q2  && return (pt.quarter == 1 || pt.quarter == 3)
+    cad === :q1  && return true
+    cad === :m2  && return mod(pt.month - 1, 2) == 0
+    return true
+end
+
+function _cal_valid_entry(pt::_CalPoint, cad::Symbol)::Bool
+    cad === :y50 && return mod(pt.year, 50) == 0
+    cad === :y20 && return mod(pt.year, 20) == 0
+    cad === :y10 && return mod(pt.year, 10) == 0
+    cad === :y5  && return mod(pt.year, 5) == 0
+    cad === :y2  && return mod(pt.year, 2) == 0
+    return true
+end
+
+function _select_calendar_ticks(xs::Vector{Float64}, labels::Vector{String},
+                                px_fn, w::Float64;
+                                min_gap::Float64=10.0)::Union{Nothing,Vector{_XTickPlacement}}
+    n = min(length(xs), length(labels))
+    n == 0 && return nothing
+    pts = Vector{Union{Nothing,_CalPoint}}(undef, n)
+    n_ok = 0
+    for i in 1:n
+        p = _parse_calendar_point(labels[i])
+        pts[i] = p
+        p !== nothing && (n_ok += 1)
+    end
+    (n_ok < ceil(Int, 0.85 * n) || pts[1] === nothing || pts[n] === nothing) && return nothing
+    cpts = Vector{_CalPoint}(undef, n)
+    for i in 1:n
+        pi = pts[i]
+        pi === nothing && return nothing
+        if i > 1 && pi.frac < cpts[i - 1].frac - 1e-6
+            return nothing
+        end
+        cpts[i] = pi
+    end
+    span = max(0.0, cpts[n].frac - cpts[1].frac)
+    max_cal = w >= 680.0 ? 10 : (w >= 300.0 ? 8 : 5)
+    kind0 = cpts[1].kind
+
+    anchor_orig = 0
+    if n >= 3 && xs[1] < 0.0 && xs[n] > 0.0
+        for i in 2:(n - 1)
+            if abs(xs[i]) < 1e-9
+                anchor_orig = i
+                break
+            end
+        end
+    end
+
+    all_cads = (:d1, :d7, :m1, :m2, :q1, :q2, :y1, :y2, :y5, :y10, :y20, :y50)
+    for cad in all_cads
+        span >= 12.0 && cad in (:d1, :d7, :m1, :m2, :q1, :q2) && continue
+        kind0 === :year && cad in (:d1, :d7, :m1, :m2, :q1, :q2) && continue
+        kind0 === :half && cad in (:d1, :d7, :m1, :m2, :q1) && continue
+        kind0 === :quarter && cad in (:d1, :d7, :m1, :m2) && continue
+        kind0 === :month && cad in (:d1, :d7) && continue
+
+        idxs = Int[]
+        if cad === :d1
+            append!(idxs, 1:n)
+        else
+            _cal_clean_first(cpts[1], cad, kind0) && push!(idxs, 1)
+            for j in 2:n
+                if _cal_bucket(cpts[j], cad) > _cal_bucket(cpts[j - 1], cad) &&
+                   _cal_valid_entry(cpts[j], cad)
+                    push!(idxs, j)
+                end
+            end
+        end
+        if anchor_orig > 0 && !(anchor_orig in idxs)
+            push!(idxs, anchor_orig)
+            sort!(idxs)
+        end
+        (2 <= length(idxs) <= max_cal) || continue
+
+        pxs = Float64[]
+        clbls = String[]
+        prev_y = nothing
+        for idx in idxs
+            push!(pxs, Float64(px_fn(xs[idx], idx)))
+            push!(clbls, _compact_calendar_label(cpts[idx], span, cad, prev_y))
+            prev_y = cpts[idx].year
+        end
+        p_pos = anchor_orig > 0 ? something(findfirst(==(anchor_orig), idxs), 0) : 0
+        swept = _place_horizontal_ticks(pxs, clbls, w; min_gap=min_gap, priority_idx=p_pos)
+        length(swept) == length(idxs) && return swept
+    end
+
+    fb_idxs = Int[1]
+    (anchor_orig > 1 && anchor_orig < n) && push!(fb_idxs, anchor_orig)
+    for s in 1:(max_cal - 2)
+        mid = round(Int, 1 + s * (n - 1) / max(max_cal - 1, 1))
+        (1 <= mid <= n && !(mid in fb_idxs)) && push!(fb_idxs, mid)
+    end
+    !(n in fb_idxs) && push!(fb_idxs, n)
+    sort!(fb_idxs)
+
+    fb_pxs = Float64[]
+    fb_lbls = String[]
+    prev_y2 = nothing
+    fb_cad = span >= 8.0 ? :y1 : kind0
+    for idx in fb_idxs
+        push!(fb_pxs, Float64(px_fn(xs[idx], idx)))
+        push!(fb_lbls, _compact_calendar_label(cpts[idx], span, fb_cad, prev_y2))
+        prev_y2 = cpts[idx].year
+    end
+    fb_p = anchor_orig > 0 ? something(findfirst(==(anchor_orig), fb_idxs), 0) : 0
+    return _place_horizontal_ticks(fb_pxs, fb_lbls, w; min_gap=min_gap, priority_idx=fb_p)
+end
+
 function _svg_x_ticks_for_spec(x_ticks::Vector{_TickSpec}, x0::Float64, x1::Float64,
                                w::Float64, integer_x::Bool;
                                max_int_ticks::Int=10)
+    sx_tmp = _LinearScale(x0 == x1 ? x0 - 0.5 : x0, x0 == x1 ? x1 + 0.5 : x1, 0.0, w)
+    lay = _svg_linear_x_layout(x_ticks, x0, x1, sx_tmp, w, integer_x; max_int_ticks=max_int_ticks)
+    return (Float64[tk.px for tk in lay.ticks], String[tk.label for tk in lay.ticks])
+end
+
+function _svg_linear_x_layout(x_ticks::Vector{_TickSpec}, x0::Float64, x1::Float64,
+                              sx, w::Float64, integer_x::Bool;
+                              max_int_ticks::Int=10, min_gap::Float64=10.0,
+                              logscale::Bool=false)::_XAxisLayout
     if !isempty(x_ticks)
         in_range = _TickSpec[t for t in x_ticks if isfinite(t.v) && (x0 - 1e-6 <= t.v <= x1 + 1e-6)]
         use = isempty(in_range) ? _TickSpec[t for t in x_ticks if isfinite(t.v)] : in_range
-        isempty(use) && return _svg_nice_ticks(x0, x1, 6; integer=integer_x)
-        max_lw = 32.0
-        for t in use
-            lw = _measure_text_px(t.label, 10.0)
-            lw > max_lw && (max_lw = lw)
+        if !isempty(use)
+            xs_u = Float64[t.v for t in use]
+            lbls_u = String[t.label for t in use]
+            cal = _select_calendar_ticks(xs_u, lbls_u, (v, _) -> sx(v), w; min_gap=min_gap)
+            if cal !== nothing
+                return _XAxisLayout(cal, false, 0.0, 0.0)
+            end
+            pxs_u = Float64[sx(t.v) for t in use]
+            swept = _place_horizontal_ticks(pxs_u, lbls_u, w; min_gap=min_gap)
+            return _XAxisLayout(swept, false, 0.0, 0.0)
         end
-        max_fit = max(2, floor(Int, w / (max_lw + 14.0)))
-        stride = max(1, cld(length(use), max_fit))
-        vals = Float64[]
-        lbls = String[]
-        for i in 1:stride:length(use)
-            push!(vals, use[i].v)
-            push!(lbls, use[i].label)
-        end
-        return (vals, lbls)
+    end
+    vals, lbls = if logscale
+        _svg_y_ticks_for_domain(x0, x1; logscale=true)
     elseif integer_x
         c0 = ceil(Int, x0 - 1e-9)
         f1 = floor(Int, x1 + 1e-9)
         if f1 >= c0
             span_n = f1 - c0 + 1
             stride = max(1, cld(span_n, max_int_ticks))
-            vals = Float64[]
-            lbls = String[]
-            for v in c0:stride:f1
-                push!(vals, Float64(v))
-                push!(lbls, string(v))
-            end
-            return (vals, lbls)
+            vs = Float64[Float64(v) for v in c0:stride:f1]
+            (vs, String[string(round(Int, v)) for v in vs])
+        else
+            _svg_nice_ticks(x0, x1, 6; integer=true)
         end
-        return _svg_nice_ticks(x0, x1, 6; integer=true)
     else
-        return _svg_nice_ticks(x0, x1, 7; integer=false)
+        _svg_nice_ticks(x0, x1, 7; integer=false)
     end
+    pxs = Float64[]
+    klbls = String[]
+    for i in eachindex(vals)
+        px = sx(vals[i])
+        if isfinite(px) && -1.0 <= px <= w + 1.0
+            push!(pxs, clamp(px, 0.0, w))
+            push!(klbls, i <= length(lbls) ? lbls[i] : "")
+        end
+    end
+    swept = _place_horizontal_ticks(pxs, klbls, w; min_gap=min_gap)
+    return _XAxisLayout(swept, false, 0.0, 0.0)
+end
+
+function _svg_band_x_layout(cats::Vector{String}, bs::_BandScale, w::Float64,
+                            left_m::Float64, xlabel::AbstractString)::_XAxisLayout
+    ncats = length(cats)
+    ncats == 0 && return _XAxisLayout(_XTickPlacement[], false, 0.0, 0.0)
+    xs_idx = Float64[Float64(i) for i in 1:ncats]
+    cal = _select_calendar_ticks(xs_idx, cats, (_, idx) -> _band_center(bs, cats[idx]), w; min_gap=10.0)
+    cal !== nothing && return _XAxisLayout(cal, false, 0.0, 0.0)
+
+    all_num = all(c -> occursin(r"^[+-]?\d+(?:\.\d+)?$", strip(c)), cats)
+    pxs_all = Float64[_band_center(bs, c) for c in cats]
+    lbls_h = String[_svg_trunc_label(c, 18) for c in cats]
+    swept_h = _place_horizontal_ticks(pxs_all, lbls_h, w; min_gap=(all_num ? 10.0 : 6.0))
+    if all_num || length(swept_h) == ncats
+        return _XAxisLayout(swept_h, false, 0.0, 0.0)
+    end
+
+    # Layer 4: -35 deg slanted nominal categories with dynamic bottom-margin expansion
+    min_dx = 13.0 / sind(35.0)
+    cos35 = cosd(35.0)
+    sin35 = sind(35.0)
+    slanted_ticks = _XTickPlacement[]
+    last_px = -Inf
+    max_lw = 0.0
+    for i in 1:ncats
+        px = clamp(pxs_all[i], 0.0, w)
+        if px - last_px >= min_dx
+            max_avail = max(24.0, (left_m + px - 4.0) / cos35)
+            lbl = _svg_trunc_label(cats[i], 20)
+            while length(collect(lbl)) > 4 && _measure_text_px(lbl, 10.0) > max_avail
+                chars = collect(lbl)
+                lbl = String(chars[1:(length(chars) - 2)]) * "…"
+            end
+            lw = _measure_text_px(lbl, 10.0)
+            lw > max_lw && (max_lw = lw)
+            push!(slanted_ticks, _XTickPlacement(px, px, lbl, "end", px - lw * cos35, px))
+            last_px = px
+        end
+    end
+    slant_drop = ceil(max_lw * sin35 + 10.0 * cos35)
+    has_xl = !isempty(strip(xlabel))
+    base_bot = has_xl ? 40.0 : 26.0
+    needed_bot = 11.0 + slant_drop + (has_xl ? 19.0 : 5.0)
+    extra_bot = max(0.0, needed_bot - base_bot)
+    return _XAxisLayout(slanted_ticks, true, slant_drop, extra_bot)
+end
+
+function _svg_write_x_ticks(io::IO, xlayout::_XAxisLayout, h::Float64,
+                            inward::Bool, theme::_SVGTheme)
+    for tk in xlayout.ticks
+        px_s = _svg_num(tk.px)
+        ty2 = inward ? _svg_num(h - 3.5) : _svg_num(h + 4.0)
+        write(io, "<line x1=\"", px_s, "\" y1=\"", _svg_num(h), "\" x2=\"", px_s,
+              "\" y2=\"", ty2, "\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
+        if inward
+            write(io, "<line x1=\"", px_s, "\" y1=\"0\" x2=\"", px_s,
+                  "\" y2=\"3.5\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
+        end
+        isempty(tk.label) && continue
+        if xlayout.slanted
+            write(io, "<text transform=\"translate(", px_s, ",", _svg_num(h + 11.0),
+                  ") rotate(-35)\" text-anchor=\"end\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
+                  theme.ink_muted, "\">", _esc_xml(tk.label), "</text>\n")
+        else
+            write(io, "<text x=\"", _svg_num(tk.tx), "\" y=\"", _svg_num(h + 15.0),
+                  "\" text-anchor=\"", tk.anchor, "\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
+                  theme.ink_muted, "\">", _esc_xml(tk.label), "</text>\n")
+        end
+    end
+end
+
+function _svg_write_xlabel(io::IO, xlabel::AbstractString, w::Float64, h::Float64,
+                           xlayout::_XAxisLayout, theme::_SVGTheme)
+    isempty(strip(xlabel)) && return
+    yl = xlayout.slanted ? (h + 11.0 + xlayout.slant_drop + 13.0) : (h + 33.0)
+    write(io, "<text x=\"", _svg_num(0.5 * w), "\" y=\"", _svg_num(yl),
+          "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"11\" fill=\"",
+          theme.ink_muted, "\">", _esc_xml(xlabel), "</text>\n")
 end
 
 function _svg_y_ticks_for_domain(y0::Float64, y1::Float64;
@@ -282,31 +645,14 @@ function _svg_ref_lines(io::IO, ref_lines::Vector{_RefLineSpec}, sx, sy, w::Floa
     end
 end
 
-function _svg_axes_and_frame(io::IO, xtick_vals::Vector{Float64}, xtick_lbls::Vector{String},
-                             sx, ytick_vals::Vector{Float64}, ytick_lbls::Vector{String}, sy,
+function _svg_axes_and_frame(io::IO, xlayout::_XAxisLayout,
+                             ytick_vals::Vector{Float64}, ytick_lbls::Vector{String}, sy,
                              w::Float64, h::Float64, frame::Symbol,
                              xlabel::AbstractString, ylabel::AbstractString,
                              left_m::Float64, theme::_SVGTheme)
     inward = (frame === :box)
-    # X ticks & labels
-    for i in eachindex(xtick_vals)
-        px = sx(xtick_vals[i])
-        (isfinite(px) && -1.0 <= px <= w + 1.0) || continue
-        px_s = _svg_num(clamp(px, 0.0, w))
-        ty2 = inward ? _svg_num(h - 3.5) : _svg_num(h + 4.0)
-        write(io, "<line x1=\"", px_s, "\" y1=\"", _svg_num(h), "\" x2=\"", px_s,
-              "\" y2=\"", ty2, "\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
-        if inward
-            write(io, "<line x1=\"", px_s, "\" y1=\"0\" x2=\"", px_s,
-                  "\" y2=\"3.5\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
-        end
-        lbl = i <= length(xtick_lbls) ? xtick_lbls[i] : ""
-        if !isempty(lbl)
-            write(io, "<text x=\"", px_s, "\" y=\"", _svg_num(h + 15.0),
-                  "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
-                  theme.ink_muted, "\">", _esc_xml(lbl), "</text>\n")
-        end
-    end
+    # X ticks & labels (5-layer collision-free & edge-clamped)
+    _svg_write_x_ticks(io, xlayout, h, inward, theme)
     # Y ticks & labels
     for i in eachindex(ytick_vals)
         py = sy(ytick_vals[i])
@@ -338,11 +684,7 @@ function _svg_axes_and_frame(io::IO, xtick_vals::Vector{Float64}, xtick_lbls::Ve
               "\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
     end
     # Axis titles
-    if !isempty(strip(xlabel))
-        write(io, "<text x=\"", _svg_num(0.5 * w), "\" y=\"", _svg_num(h + 33.0),
-              "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"11\" fill=\"",
-              theme.ink_muted, "\">", _esc_xml(xlabel), "</text>\n")
-    end
+    _svg_write_xlabel(io, xlabel, w, h, xlayout, theme)
     if !isempty(strip(ylabel))
         _svg_write_ylabel(io, ylabel, h, left_m, theme)
     end
@@ -439,7 +781,7 @@ function _render_line_svg(spec::_LinePanelSpec, rect::_PanelRect, theme::_SVGThe
 
     sx = _LinearScale(xlo, xhi, 0.0, w)
     sy = _LinearScale(ylo, yhi, h, 0.0)
-    xtick_vals, xtick_lbls = _svg_x_ticks_for_spec(spec.x_ticks, xlo_raw, xhi_raw, w, spec.integer_x)
+    xlayout = _svg_linear_x_layout(spec.x_ticks, xlo_raw, xhi_raw, sx, w, spec.integer_x)
     cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
 
     io = IOBuffer()
@@ -500,7 +842,7 @@ function _render_line_svg(spec::_LinePanelSpec, rect::_PanelRect, theme::_SVGThe
     end
 
     write(io, "</g>\n")
-    _svg_axes_and_frame(io, xtick_vals, xtick_lbls, sx, ytick_vals, ytick_lbls, sy,
+    _svg_axes_and_frame(io, xlayout, ytick_vals, ytick_lbls, sy,
                         w, h, eff_frame, spec.xlabel, spec.ylabel, left_m, theme)
     write(io, "</g>\n")
 
@@ -535,7 +877,7 @@ function _render_area_svg(spec::_AreaPanelSpec, rect::_PanelRect, theme::_SVGThe
 
     sx = _LinearScale(xlo, xhi, 0.0, w)
     sy = _LinearScale(0.0, 1.0, h, 0.0)
-    xtick_vals, xtick_lbls = _svg_x_ticks_for_spec(spec.x_ticks, xlo_raw, xhi_raw, w, spec.integer_x)
+    xlayout = _svg_linear_x_layout(spec.x_ticks, xlo_raw, xhi_raw, sx, w, spec.integer_x)
     cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
 
     io = IOBuffer()
@@ -565,7 +907,7 @@ function _render_area_svg(spec::_AreaPanelSpec, rect::_PanelRect, theme::_SVGThe
     end
 
     write(io, "</g>\n")
-    _svg_axes_and_frame(io, xtick_vals, xtick_lbls, sx, ytick_vals, ytick_lbls, sy,
+    _svg_axes_and_frame(io, xlayout, ytick_vals, ytick_lbls, sy,
                         w, h, eff_frame, spec.xlabel, spec.ylabel, left_m, theme)
     write(io, "</g>\n")
 
@@ -714,21 +1056,8 @@ function _render_bar_svg(spec::_BarPanelSpec, rect::_PanelRect, theme::_SVGTheme
         write(io, "</g>\n")
 
         inward = (eff_frame === :box)
-        for i in eachindex(vtick_vals)
-            px = sx(vtick_vals[i])
-            (isfinite(px) && -1.0 <= px <= w + 1.0) || continue
-            pxs = _svg_num(clamp(px, 0.0, w))
-            write(io, "<line x1=\"", pxs, "\" y1=\"", _svg_num(h), "\" x2=\"", pxs,
-                  "\" y2=\"", _svg_num(inward ? h - 3.5 : h + 4.0), "\" stroke=\"",
-                  theme.spine, "\" stroke-width=\"1\"/>\n")
-            if inward
-                write(io, "<line x1=\"", pxs, "\" y1=\"0\" x2=\"", pxs,
-                      "\" y2=\"3.5\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
-            end
-            write(io, "<text x=\"", pxs, "\" y=\"", _svg_num(h + 15.0),
-                  "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
-                  theme.ink_muted, "\">", _esc_xml(vtick_lbls[i]), "</text>\n")
-        end
+        xlayout_h = _svg_linear_x_layout(_TickSpec[], dlo, dhi, sx, w, false; logscale=spec.logscale)
+        _svg_write_x_ticks(io, xlayout_h, h, inward, theme)
         for cat in spec.categories
             py = _svg_num(_band_center(bs, cat))
             write(io, "<line x1=\"0\" y1=\"", py, "\" x2=\"", inward ? "3.5" : "-4",
@@ -764,9 +1093,11 @@ function _render_bar_svg(spec::_BarPanelSpec, rect::_PanelRect, theme::_SVGTheme
     else
         left_m = _svg_left_margin(vtick_lbls, spec.ylabel)
         w = max(rect.w - left_m - right_m, 40.0)
-        h = max(rect.h - top_m - bot_m, 40.0)
-        plot_x = left_m; plot_w = w
         bs = _BandScale(spec.categories, 0.0, w, 0.15)
+        xlayout_v = _svg_band_x_layout(spec.categories, bs, w, left_m, spec.xlabel)
+        bot_m_v = bot_m + xlayout_v.extra_bot
+        h = max(rect.h - top_m - bot_m_v, 40.0)
+        plot_x = left_m; plot_w = w
         sy = spec.logscale ? _LogScale(dlo, dhi, h, 0.0) : _LinearScale(dlo, dhi, h, 0.0)
         bw = _bandwidth(bs)
         cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
@@ -775,6 +1106,22 @@ function _render_bar_svg(spec::_BarPanelSpec, rect::_PanelRect, theme::_SVGTheme
               _svg_num(rect.y + top_m), ")\">\n")
         _svg_grid_h(io, vtick_vals, sy, w, theme)
         write(io, "<g clip-path=\"url(#", _esc_xml(cid), ")\">\n")
+
+        if !isempty(spec.regions) && ncats > 0
+            for rg in spec.regions
+                i0 = clamp(round(Int, rg.x0), 1, ncats)
+                i1 = clamp(round(Int, rg.x1), i0, ncats)
+                rx0 = clamp(bs(spec.categories[i0]), 0.0, w)
+                rx1 = clamp(bs(spec.categories[i1]) + bw, 0.0, w)
+                rw = rx1 - rx0
+                (isfinite(rw) && rw > 0.0) || continue
+                rcol = _resolve_svg_color(rg.color, theme)
+                ralp = clamp(isfinite(rg.alpha) ? rg.alpha : 0.14, 0.01, 1.0)
+                write(io, "<rect x=\"", _svg_num(rx0), "\" y=\"0\" width=\"", _svg_num(rw),
+                      "\" height=\"", _svg_num(h), "\" fill=\"", rcol, "\" fill-opacity=\"",
+                      _svg_num(ralp), "\"/>\n")
+            end
+        end
 
         ybase = spec.logscale ? h : sy(0.0)
         if spec.mode === :stacked && !spec.logscale
@@ -822,21 +1169,7 @@ function _render_bar_svg(spec::_BarPanelSpec, rect::_PanelRect, theme::_SVGTheme
         write(io, "</g>\n")
 
         inward = (eff_frame === :box)
-        stride = max(1, cld(max(ncats, 1), 8))
-        for i in 1:stride:ncats
-            cat = spec.categories[i]
-            px = _svg_num(_band_center(bs, cat))
-            write(io, "<line x1=\"", px, "\" y1=\"", _svg_num(h), "\" x2=\"", px,
-                  "\" y2=\"", _svg_num(inward ? h - 3.5 : h + 4.0), "\" stroke=\"",
-                  theme.spine, "\" stroke-width=\"1\"/>\n")
-            if inward
-                write(io, "<line x1=\"", px, "\" y1=\"0\" x2=\"", px,
-                      "\" y2=\"3.5\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
-            end
-            write(io, "<text x=\"", px, "\" y=\"", _svg_num(h + 15.0),
-                  "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
-                  theme.ink_muted, "\">", _esc_xml(_svg_trunc_label(cat, 14)), "</text>\n")
-        end
+        _svg_write_x_ticks(io, xlayout_v, h, inward, theme)
         for i in eachindex(vtick_vals)
             py = sy(vtick_vals[i])
             (isfinite(py) && -1.0 <= py <= h + 1.0) || continue
@@ -861,16 +1194,12 @@ function _render_bar_svg(spec::_BarPanelSpec, rect::_PanelRect, theme::_SVGTheme
             write(io, "<line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"", _svg_num(h),
                   "\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
         end
-        if !isempty(strip(spec.xlabel))
-            write(io, "<text x=\"", _svg_num(0.5 * w), "\" y=\"", _svg_num(h + 33.0),
-                  "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"11\" fill=\"",
-                  theme.ink_muted, "\">", _esc_xml(spec.xlabel), "</text>\n")
-        end
+        _svg_write_xlabel(io, spec.xlabel, w, h, xlayout_v, theme)
         if !isempty(strip(spec.ylabel))
             _svg_write_ylabel(io, spec.ylabel, h, left_m, theme)
         end
         write(io, "</g>\n")
-        used_h = top_m + h + bot_m
+        used_h = top_m + h + bot_m_v
     end
 
     leg = nser > 1 ? _SVGLegendItem[
@@ -904,7 +1233,7 @@ function _render_vbar_svg(spec::_VBarPanelSpec, rect::_PanelRect, theme::_SVGThe
 
     sx = _LinearScale(xlo, xhi, 0.0, w)
     sy = _LinearScale(ylo, yhi, h, 0.0)
-    xtick_vals, xtick_lbls = _svg_x_ticks_for_spec(_TickSpec[], xlo_raw, xhi_raw, w, spec.integer_x)
+    xlayout = _svg_linear_x_layout(_TickSpec[], xlo_raw, xhi_raw, sx, w, spec.integer_x)
     cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
 
     io = IOBuffer()
@@ -935,7 +1264,7 @@ function _render_vbar_svg(spec::_VBarPanelSpec, rect::_PanelRect, theme::_SVGThe
     end
 
     write(io, "</g>\n")
-    _svg_axes_and_frame(io, xtick_vals, xtick_lbls, sx, ytick_vals, ytick_lbls, sy,
+    _svg_axes_and_frame(io, xlayout, ytick_vals, ytick_lbls, sy,
                         w, h, eff_frame, spec.xlabel, spec.ylabel, left_m, theme)
     write(io, "</g>\n")
     return _RenderedPanelSVG(String(take!(io)), clip_def, _SVGLegendItem[], top_m + h + bot_m, left_m, w)
@@ -969,7 +1298,7 @@ function _render_fan_svg(spec::_FanPanelSpec, rect::_PanelRect, theme::_SVGTheme
 
     sx = _LinearScale(xlo, xhi, 0.0, w)
     sy = _LinearScale(ylo, yhi, h, 0.0)
-    xtick_vals, xtick_lbls = _svg_x_ticks_for_spec(spec.x_ticks, xlo_raw, xhi_raw, w, spec.integer_x)
+    xlayout = _svg_linear_x_layout(spec.x_ticks, xlo_raw, xhi_raw, sx, w, spec.integer_x)
     cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
 
     io = IOBuffer()
@@ -1016,7 +1345,7 @@ function _render_fan_svg(spec::_FanPanelSpec, rect::_PanelRect, theme::_SVGTheme
     end
 
     write(io, "</g>\n")
-    _svg_axes_and_frame(io, xtick_vals, xtick_lbls, sx, ytick_vals, ytick_lbls, sy,
+    _svg_axes_and_frame(io, xlayout, ytick_vals, ytick_lbls, sy,
                         w, h, eff_frame, spec.xlabel, spec.ylabel, left_m, theme)
     write(io, "</g>\n")
 
@@ -1048,7 +1377,7 @@ function _render_occbin_panel_svg(spec::_OccBinPanelSpec, rect::_PanelRect, them
 
     sx = _LinearScale(xlo, xhi, 0.0, w)
     sy = _LinearScale(ylo, yhi, h, 0.0)
-    xtick_vals, xtick_lbls = _svg_x_ticks_for_spec(_TickSpec[], xlo_raw, xhi_raw, w, spec.integer_x)
+    xlayout = _svg_linear_x_layout(_TickSpec[], xlo_raw, xhi_raw, sx, w, spec.integer_x)
     cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
 
     io = IOBuffer()
@@ -1101,7 +1430,7 @@ function _render_occbin_panel_svg(spec::_OccBinPanelSpec, rect::_PanelRect, them
     end
 
     write(io, "</g>\n")
-    _svg_axes_and_frame(io, xtick_vals, xtick_lbls, sx, ytick_vals, ytick_lbls, sy,
+    _svg_axes_and_frame(io, xlayout, ytick_vals, ytick_lbls, sy,
                         w, h, eff_frame, spec.xlabel, spec.ylabel, left_m, theme)
     write(io, "</g>\n")
 

@@ -95,6 +95,7 @@ function estimate_favar(X::AbstractMatrix{T}, Y_key::AbstractMatrix{T}, r::Int, 
     slow_indices::Union{Nothing, AbstractVector{Int}}=nothing,
     n_draws::Int=5000,
     burnin::Int=1000,
+    dates::Union{Nothing, AbstractVector}=nothing,
     seed::Union{Integer,Nothing}=nothing,
     rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
@@ -140,9 +141,11 @@ function estimate_favar(X::AbstractMatrix{T}, Y_key::AbstractMatrix{T}, r::Int, 
     end
     aug_varnames = vcat(factor_names, key_names)
 
+    dts = _coerce_model_dates(dates; len=T_obs)
+
     if method == :bayesian
         result = _estimate_favar_bayesian(Matrix{T}(X), Matrix{T}(Y_key), r, p,
-            n_draws, burnin, pvn, Y_key_indices, aug_varnames, rng)
+            n_draws, burnin, pvn, Y_key_indices, aug_varnames, rng; dates=dts)
         return _with_manifest(result, capture_manifest(; seed=seed,
             settings=Dict{String,Any}("n_draws" => n_draws, "burnin" => burnin,
                                       "method" => "bayesian")))
@@ -151,7 +154,7 @@ function estimate_favar(X::AbstractMatrix{T}, Y_key::AbstractMatrix{T}, r::Int, 
     # --- Two-Step Estimation (Bernanke, Boivin & Eliasz 2005, §III.A) ---
 
     # Step 1: Extract r principal components C_hat from full panel X (standardized)
-    fm = estimate_factors(X, r; standardize=true)
+    fm = estimate_factors(X, r; standardize=true, dates=dts)
     F_raw = fm.factors           # T_obs x r
 
     # Step 2: BBE (2005) slow-moving purging:
@@ -236,7 +239,8 @@ function estimate_favar(X::AbstractMatrix{T}, Y_key::AbstractMatrix{T}, r::Int, 
         fm,
         var_model.aic,
         var_model.bic,
-        loglik
+        loglik,
+        dts
     )
 end
 
@@ -279,8 +283,9 @@ function estimate_favar(X::AbstractMatrix{T}, key_indices::Vector{Int}, r::Int, 
             result.n,
             result.p,
             result.data,
-            result.varnames;
-            manifest=result.manifest
+            result.varnames,
+            result.dates,
+            result.manifest
         )
     end
 
@@ -303,7 +308,8 @@ function estimate_favar(X::AbstractMatrix{T}, key_indices::Vector{Int}, r::Int, 
         result.factor_model,
         result.aic,
         result.bic,
-        result.loglik
+        result.loglik,
+        result.dates
     )
 end
 
@@ -1052,7 +1058,8 @@ directly.
 function _estimate_favar_bayesian(X::Matrix{T}, Y_key::Matrix{T}, r::Int, p::Int,
     n_draws::Int, burnin::Int, pvn::Vector{String},
     Y_key_indices::Vector{Int}, aug_varnames::Vector{String},
-    rng::AbstractRNG=Random.default_rng()) where {T<:AbstractFloat}
+    rng::AbstractRNG=Random.default_rng();
+    dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
 
     T_obs, N = size(X)
     n_key = size(Y_key, 2)
@@ -1313,7 +1320,8 @@ function _estimate_favar_bayesian(X::Matrix{T}, Y_key::Matrix{T}, r::Int, p::Int
         n_var,
         p,
         data_aug,
-        aug_varnames
+        aug_varnames;
+        dates=dates
     )
 end
 

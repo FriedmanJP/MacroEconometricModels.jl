@@ -61,10 +61,6 @@ end
 # Multivariate dispatch wrappers (TimeSeriesData → Matrix)
 # =============================================================================
 
-_ts_dates(d::TimeSeriesData) =
-    isempty(d.dates) ? nothing :
-    (d.dates isa Vector{String} ? copy(d.dates) : String[string(x) for x in d.dates])
-
 # VAR
 estimate_var(d::TimeSeriesData, p::Int; kwargs...) =
     estimate_var(to_matrix(d), p; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
@@ -90,24 +86,24 @@ estimate_midas(y_lf::TimeSeriesData, X_hf::AbstractVector; kwargs...) =
 
 # BVAR
 estimate_bvar(d::TimeSeriesData, p::Int; kwargs...) =
-    estimate_bvar(to_matrix(d), p; varnames=d.varnames, kwargs...)
+    estimate_bvar(to_matrix(d), p; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 # MF-VAR & TVP-VAR
 estimate_mfvar(d::TimeSeriesData, p::Int; kwargs...) =
-    estimate_mfvar(to_matrix(d), p; varnames=d.varnames, kwargs...)
+    estimate_mfvar(to_matrix(d), p; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_tvpvar(d::TimeSeriesData, p::Int; kwargs...) =
-    estimate_tvpvar(to_matrix(d), p; varnames=d.varnames, kwargs...)
+    estimate_tvpvar(to_matrix(d), p; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 # Multivariate GARCH (BEKK, CCC, DCC)
 estimate_bekk(d::TimeSeriesData; kwargs...) =
-    estimate_bekk(to_matrix(d); kwargs...)
+    estimate_bekk(to_matrix(d); dates=_ts_dates(d), kwargs...)
 
 estimate_ccc(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
-    estimate_ccc(to_matrix(d), p, q; kwargs...)
+    estimate_ccc(to_matrix(d), p, q; dates=_ts_dates(d), kwargs...)
 
 estimate_dcc(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
-    estimate_dcc(to_matrix(d), p, q; kwargs...)
+    estimate_dcc(to_matrix(d), p, q; dates=_ts_dates(d), kwargs...)
 
 # Cointegrating regression & Nonlinear ARDL
 estimate_cointreg(y::TimeSeriesData, X::TimeSeriesData; kwargs...) =
@@ -123,13 +119,13 @@ estimate_nardl(y::TimeSeriesData, X::AbstractMatrix; kwargs...) =
 
 # Factor models (forward container names like the VAR/LP dispatches do; #538)
 estimate_factors(d::TimeSeriesData, r::Int; kwargs...) =
-    estimate_factors(to_matrix(d), r; varnames=d.varnames, kwargs...)
+    estimate_factors(to_matrix(d), r; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_dynamic_factors(d::TimeSeriesData, r::Int, p::Int; kwargs...) =
-    estimate_dynamic_factors(to_matrix(d), r, p; kwargs...)
+    estimate_dynamic_factors(to_matrix(d), r, p; dates=_ts_dates(d), kwargs...)
 
 estimate_gdfm(d::TimeSeriesData, q::Int; kwargs...) =
-    estimate_gdfm(to_matrix(d), q; varnames=d.varnames, kwargs...)
+    estimate_gdfm(to_matrix(d), q; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_qfm(d::TimeSeriesData, r::Int, tau::Real=0.5; kwargs...) =
     estimate_qfm(to_matrix(d), r, tau; varnames=d.varnames, kwargs...)
@@ -247,7 +243,7 @@ end
 growth_at_risk(d::TimeSeriesData,
                target_col::Union{Int,AbstractString,Symbol,AbstractVector{<:Real}},
                h::Int=1; kwargs...) =
-    growth_at_risk(to_matrix(d), target_col, h; varnames=d.varnames, kwargs...)
+    growth_at_risk(to_matrix(d), target_col, h; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_qvar(d::TimeSeriesData, p::Int,
               taus::AbstractVector{<:Real}=Float64[0.10, 0.50, 0.90]; kwargs...) =
@@ -278,14 +274,14 @@ marginal_likelihood(sys_or_sol::Union{ABCDSystem,DSGESolution,PerturbationSoluti
                     d::TimeSeriesData, p::Int, lambda::Real; kwargs...) =
     marginal_likelihood(sys_or_sol, to_matrix(d), p, lambda; kwargs...)
 
-smoother(ss::DSGEStateSpace, d::TimeSeriesData) =
-    smoother(ss, to_matrix(d))
+smoother(ss::DSGEStateSpace, d::TimeSeriesData; kwargs...) =
+    smoother(ss, to_matrix(d); dates=_ts_dates(d), kwargs...)
 
 smoother(sol::DSGESolution, d::TimeSeriesData, observables::Vector{Symbol}; kwargs...) =
-    smoother(sol, to_matrix(d), observables; kwargs...)
+    smoother(sol, to_matrix(d), observables; dates=_ts_dates(d), kwargs...)
 
 particle_smoother(nss::NonlinearStateSpace, d::TimeSeriesData; kwargs...) =
-    particle_smoother(nss, to_matrix(d); kwargs...)
+    particle_smoother(nss, to_matrix(d); dates=_ts_dates(d), kwargs...)
 
 select_dsge_var_lambda(sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
                        d::TimeSeriesData, p::Int; kwargs...) =
@@ -293,7 +289,7 @@ select_dsge_var_lambda(sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSol
 
 estimate_dsge_var(sol_or_sys::Union{ABCDSystem,DSGESolution,PerturbationSolution,HADSGESolution,StateSpaceModel,_CompiledSpec},
                   d::TimeSeriesData, p::Int; kwargs...) =
-    estimate_dsge_var(sol_or_sys, to_matrix(d), p; kwargs...)
+    estimate_dsge_var(sol_or_sys, to_matrix(d), p; dates=_ts_dates(d), kwargs...)
 
 bai_ng_q(d::TimeSeriesData, r::Int; kwargs...) =
     bai_ng_q(to_matrix(d), r; kwargs...)
@@ -316,35 +312,35 @@ amengual_watson_q(d::TimeSeriesData, r::Int; p::Int=1, kwargs...) =
     amengual_watson_q(to_matrix(d), r; p=p, kwargs...)
 
 estimate_structural_dfm(d::TimeSeriesData, q::Int; kwargs...) =
-    estimate_structural_dfm(to_matrix(d), q; varnames=d.varnames, kwargs...)
+    estimate_structural_dfm(to_matrix(d), q; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_structural_dfm(d::TimeSeriesData, q::Symbol; kwargs...) =
-    estimate_structural_dfm(to_matrix(d), q; varnames=d.varnames, kwargs...)
+    estimate_structural_dfm(to_matrix(d), q; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_favar(d::TimeSeriesData, key_indices::Vector{Int}, r::Int, p::Int; kwargs...) =
-    estimate_favar(to_matrix(d), key_indices, r, p; panel_varnames=d.varnames, kwargs...)
+    estimate_favar(to_matrix(d), key_indices, r, p; panel_varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_favar(d::TimeSeriesData, Y_key::AbstractMatrix, r::Int, p::Int; kwargs...) =
-    estimate_favar(to_matrix(d), Y_key, r, p; panel_varnames=d.varnames, kwargs...)
+    estimate_favar(to_matrix(d), Y_key, r, p; panel_varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 # LP
 estimate_lp(d::TimeSeriesData, shock_var::Int, horizon::Int; kwargs...) =
-    estimate_lp(to_matrix(d), shock_var, horizon; varnames=d.varnames, kwargs...)
+    estimate_lp(to_matrix(d), shock_var, horizon; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_lp_iv(d::TimeSeriesData, shock_var::Int, instruments::AbstractMatrix, horizon::Int; kwargs...) =
-    estimate_lp_iv(to_matrix(d), shock_var, instruments, horizon; varnames=d.varnames, kwargs...)
+    estimate_lp_iv(to_matrix(d), shock_var, instruments, horizon; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_smooth_lp(d::TimeSeriesData, shock_var::Int, horizon::Int; kwargs...) =
-    estimate_smooth_lp(to_matrix(d), shock_var, horizon; varnames=d.varnames, kwargs...)
+    estimate_smooth_lp(to_matrix(d), shock_var, horizon; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_state_lp(d::TimeSeriesData, shock_var::Int, state_var::AbstractVector, horizon::Int; kwargs...) =
-    estimate_state_lp(to_matrix(d), shock_var, state_var, horizon; varnames=d.varnames, kwargs...)
+    estimate_state_lp(to_matrix(d), shock_var, state_var, horizon; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_structural_lp(d::TimeSeriesData, horizon::Int; kwargs...) =
-    estimate_structural_lp(to_matrix(d), horizon; varnames=d.varnames, kwargs...)
+    estimate_structural_lp(to_matrix(d), horizon; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_lp_cholesky(d::TimeSeriesData, horizon::Int; kwargs...) =
-    estimate_lp_cholesky(to_matrix(d), horizon; varnames=d.varnames, kwargs...)
+    estimate_lp_cholesky(to_matrix(d), horizon; varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_lp_gmm(d::TimeSeriesData, shock_var::Int, horizon::Int; kwargs...) =
     estimate_lp_gmm(to_matrix(d), shock_var, horizon; kwargs...)
@@ -355,12 +351,22 @@ estimate_lp_multi(d::TimeSeriesData, shock_vars::Vector{Int}, horizon::Int; kwar
 estimate_propensity_lp(d::TimeSeriesData, treatment::AbstractVector,
                        covariates::AbstractMatrix, horizon::Int; kwargs...) =
     estimate_propensity_lp(to_matrix(d), treatment, covariates, horizon;
-                           varnames=d.varnames, kwargs...)
+                           varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 estimate_propensity_lp(d::TimeSeriesData, treatment::AbstractVector,
                        covariates::TimeSeriesData, horizon::Int; kwargs...) =
     estimate_propensity_lp(to_matrix(d), treatment, to_matrix(covariates), horizon;
-                           varnames=d.varnames, kwargs...)
+                           varnames=d.varnames, dates=_ts_dates(d), kwargs...)
+
+estimate_doubly_robust_lp(d::TimeSeriesData, treatment::AbstractVector,
+                          covariates::AbstractMatrix, horizon::Int; kwargs...) =
+    estimate_doubly_robust_lp(to_matrix(d), treatment, covariates, horizon;
+                              varnames=d.varnames, dates=_ts_dates(d), kwargs...)
+
+estimate_doubly_robust_lp(d::TimeSeriesData, treatment::AbstractVector,
+                          covariates::TimeSeriesData, horizon::Int; kwargs...) =
+    estimate_doubly_robust_lp(to_matrix(d), treatment, to_matrix(covariates), horizon;
+                              varnames=d.varnames, dates=_ts_dates(d), kwargs...)
 
 # Johansen test
 test_johansen(d::TimeSeriesData, p::Int; kwargs...) =
@@ -394,113 +400,113 @@ estimate_arfima(d::TimeSeriesData, p::Int, q::Int; kwargs...) =
 
 # Nonlinear time-series models
 function estimate_threshold(y::TimeSeriesData, X::AbstractMatrix, q::AbstractVector; kwargs...)
-    m = estimate_threshold(to_vector(y), X, q; kwargs...)
+    m = estimate_threshold(to_vector(y), X, q; dates=_ts_dates(y), kwargs...)
     dts = _ts_dates(y)
-    dts === nothing ? m : _with_dates(m, dts)
+    (m.dates === nothing && dts !== nothing) ? _with_dates(m, dts) : m
 end
 
 function estimate_threshold(y::TimeSeriesData, X::TimeSeriesData, q::TimeSeriesData; kwargs...)
     m = estimate_threshold(to_vector(y), to_matrix(X), to_vector(q);
-                           xnames=X.varnames, qname=q.varnames[1], kwargs...)
+                           xnames=X.varnames, qname=q.varnames[1], dates=_ts_dates(y), kwargs...)
     dts = _ts_dates(y)
-    dts === nothing ? m : _with_dates(m, dts)
+    (m.dates === nothing && dts !== nothing) ? _with_dates(m, dts) : m
 end
 
 function estimate_setar(d::TimeSeriesData, p::Int; kwargs...)
-    m = estimate_setar(to_vector(d), p; kwargs...)
+    m = estimate_setar(to_vector(d), p; dates=_ts_dates(d), kwargs...)
     dts = _ts_dates(d)
-    dts === nothing ? m : _with_dates(m, dts)
+    (m.dates === nothing && dts !== nothing) ? _with_dates(m, dts) : m
 end
 
 function estimate_star(d::TimeSeriesData, p::Int; kwargs...)
-    m = estimate_star(to_vector(d), p; kwargs...)
+    m = estimate_star(to_vector(d), p; dates=_ts_dates(d), kwargs...)
     dts = _ts_dates(d)
-    dts === nothing ? m : _with_dates(m, dts)
+    (m.dates === nothing && dts !== nothing) ? _with_dates(m, dts) : m
 end
 
 function estimate_ms(y::TimeSeriesData, X::AbstractMatrix; kwargs...)
-    m = estimate_ms(to_vector(y), X; kwargs...)
+    m = estimate_ms(to_vector(y), X; dates=_ts_dates(y), kwargs...)
     dts = _ts_dates(y)
-    dts === nothing ? m : _with_dates(m, dts)
+    (m.dates === nothing && dts !== nothing) ? _with_dates(m, dts) : m
 end
 
 function estimate_ms(y::TimeSeriesData, X::TimeSeriesData; kwargs...)
-    m = estimate_ms(to_vector(y), to_matrix(X); xnames=X.varnames, kwargs...)
+    m = estimate_ms(to_vector(y), to_matrix(X); xnames=X.varnames, dates=_ts_dates(y), kwargs...)
     dts = _ts_dates(y)
-    dts === nothing ? m : _with_dates(m, dts)
+    (m.dates === nothing && dts !== nothing) ? _with_dates(m, dts) : m
 end
 
 function estimate_ms(d::TimeSeriesData; kwargs...)
-    m = estimate_ms(to_vector(d); kwargs...)
+    m = estimate_ms(to_vector(d); dates=_ts_dates(d), kwargs...)
     dts = _ts_dates(d)
-    dts === nothing ? m : _with_dates(m, dts)
+    (m.dates === nothing && dts !== nothing) ? _with_dates(m, dts) : m
 end
 
 function estimate_ms_ar(d::TimeSeriesData, p::Int; kwargs...)
-    m = estimate_ms_ar(to_vector(d), p; yname=d.varnames[1], kwargs...)
+    m = estimate_ms_ar(to_vector(d), p; yname=d.varnames[1], dates=_ts_dates(d), kwargs...)
     dts = _ts_dates(d)
-    dts === nothing ? m : _with_dates(m, dts)
+    (m.dates === nothing && dts !== nothing) ? _with_dates(m, dts) : m
 end
 
 # Volatility models
 estimate_arch(d::TimeSeriesData, q::Int; kwargs...) =
-    estimate_arch(to_vector(d), q; kwargs...)
+    estimate_arch(to_vector(d), q; dates=_ts_dates(d), kwargs...)
 
 estimate_garch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
-    estimate_garch(to_vector(d), p, q; kwargs...)
+    estimate_garch(to_vector(d), p, q; dates=_ts_dates(d), kwargs...)
 
 estimate_egarch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
-    estimate_egarch(to_vector(d), p, q; kwargs...)
+    estimate_egarch(to_vector(d), p, q; dates=_ts_dates(d), kwargs...)
 
 estimate_gjr_garch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
-    estimate_gjr_garch(to_vector(d), p, q; kwargs...)
+    estimate_gjr_garch(to_vector(d), p, q; dates=_ts_dates(d), kwargs...)
 
 estimate_igarch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
-    estimate_igarch(to_vector(d), p, q; kwargs...)
+    estimate_igarch(to_vector(d), p, q; dates=_ts_dates(d), kwargs...)
 
 estimate_aparch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
-    estimate_aparch(to_vector(d), p, q; kwargs...)
+    estimate_aparch(to_vector(d), p, q; dates=_ts_dates(d), kwargs...)
 
 estimate_figarch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
-    estimate_figarch(to_vector(d), p, q; kwargs...)
+    estimate_figarch(to_vector(d), p, q; dates=_ts_dates(d), kwargs...)
 
 estimate_fiegarch(d::TimeSeriesData, p::Int=1, q::Int=1; kwargs...) =
-    estimate_fiegarch(to_vector(d), p, q; kwargs...)
+    estimate_fiegarch(to_vector(d), p, q; dates=_ts_dates(d), kwargs...)
 
 estimate_cgarch(d::TimeSeriesData; kwargs...) =
-    estimate_cgarch(to_vector(d); kwargs...)
+    estimate_cgarch(to_vector(d); dates=_ts_dates(d), kwargs...)
 
 estimate_garch_midas(r::TimeSeriesData, x_lf::TimeSeriesData; kwargs...) =
-    estimate_garch_midas(to_vector(r), to_vector(x_lf); kwargs...)
+    estimate_garch_midas(to_vector(r), to_vector(x_lf); dates=_ts_dates(r), kwargs...)
 estimate_garch_midas(r::TimeSeriesData, x_lf::AbstractVector; kwargs...) =
-    estimate_garch_midas(to_vector(r), x_lf; kwargs...)
+    estimate_garch_midas(to_vector(r), x_lf; dates=_ts_dates(r), kwargs...)
 estimate_garch_midas(r::TimeSeriesData; kwargs...) =
-    estimate_garch_midas(to_vector(r); kwargs...)
+    estimate_garch_midas(to_vector(r); dates=_ts_dates(r), kwargs...)
 
 estimate_sv(d::TimeSeriesData; kwargs...) =
-    estimate_sv(to_vector(d); kwargs...)
+    estimate_sv(to_vector(d); dates=_ts_dates(d), kwargs...)
 
 # Filters
 filter_hp(d::TimeSeriesData; kwargs...) =
-    filter_hp(to_vector(d); kwargs...)
+    filter_hp(to_vector(d); dates=_ts_dates(d), kwargs...)
 
 filter_hamilton(d::TimeSeriesData; kwargs...) =
-    filter_hamilton(to_vector(d); kwargs...)
+    filter_hamilton(to_vector(d); dates=_ts_dates(d), kwargs...)
 
 filter_beveridge_nelson(d::TimeSeriesData; kwargs...) =
-    filter_beveridge_nelson(to_vector(d); kwargs...)
+    filter_beveridge_nelson(to_vector(d); dates=_ts_dates(d), kwargs...)
 
 filter_baxter_king(d::TimeSeriesData; kwargs...) =
-    filter_baxter_king(to_vector(d); kwargs...)
+    filter_baxter_king(to_vector(d); dates=_ts_dates(d), kwargs...)
 
 filter_boosted_hp(d::TimeSeriesData; kwargs...) =
-    filter_boosted_hp(to_vector(d); kwargs...)
+    filter_boosted_hp(to_vector(d); dates=_ts_dates(d), kwargs...)
 
 filter_x13(d::TimeSeriesData; kwargs...) =
     filter_x13(to_vector(d); dates=_ts_dates(d), kwargs...)
 
 filter_bandpass(d::TimeSeriesData, f_low::Real, f_high::Real; kwargs...) =
-    filter_bandpass(to_vector(d), f_low, f_high; kwargs...)
+    filter_bandpass(to_vector(d), f_low, f_high; dates=_ts_dates(d), kwargs...)
 
 # Unit root & structural break tests
 test_adf(d::TimeSeriesData; kwargs...) =
@@ -547,11 +553,14 @@ for fn in (
     :test_bartlett_white_noise, :test_bds, :test_box_pierce, :test_dfgls,
     :test_durbin_watson, :test_edf, :test_ers, :test_fisher,
     :test_fourier_adf, :test_fourier_kpss, :test_gph, :test_local_whittle,
-    :test_hegy, :test_ljung_box, :test_ljung_box_squared, :test_lm_unitroot,
+    :test_hegy, :test_ljung_box, :test_ljung_box_squared,
     :test_sign_bias, :test_variance_ratio,
 )
     @eval $fn(d::TimeSeriesData; kwargs...) = $fn(to_vector(d); kwargs...)
 end
+
+test_lm_unitroot(d::TimeSeriesData; kwargs...) =
+    test_lm_unitroot(to_vector(d); dates=_ts_dates(d), kwargs...)
 
 test_arch_lm(d::TimeSeriesData, q::Int=5) = test_arch_lm(to_vector(d), q)
 test_star_linearity(d::TimeSeriesData, p::Int; kwargs...) =
@@ -566,9 +575,9 @@ for fn in (:test_doornik_hansen, :test_henze_zirkler, :test_jarque_bera, :test_m
 end
 
 test_factor_break(d::TimeSeriesData, r::Int; kwargs...) =
-    test_factor_break(to_matrix(d), r; kwargs...)
+    test_factor_break(to_matrix(d), r; dates=_ts_dates(d), kwargs...)
 test_factor_break(d::TimeSeriesData; kwargs...) =
-    test_factor_break(to_matrix(d); kwargs...)
+    test_factor_break(to_matrix(d); dates=_ts_dates(d), kwargs...)
 
 test_engle_granger(d::TimeSeriesData; kwargs...) =
     test_engle_granger(to_matrix(d); kwargs...)
@@ -589,13 +598,32 @@ test_phillips_ouliaris(y::TimeSeriesData, X::AbstractVecOrMat; kwargs...) =
 # =============================================================================
 
 estimate_nowcast_dfm(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
-    estimate_nowcast_dfm(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
+    estimate_nowcast_dfm(to_matrix(d), nM, nQ; dates=_ts_dates(d), varnames=d.varnames, kwargs...)
 
 estimate_nowcast_bvar(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
-    estimate_nowcast_bvar(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
+    estimate_nowcast_bvar(to_matrix(d), nM, nQ; dates=_ts_dates(d), varnames=d.varnames, kwargs...)
 
 estimate_nowcast_bridge(d::TimeSeriesData, nM::Int, nQ::Int; kwargs...) =
-    estimate_nowcast_bridge(to_matrix(d), nM, nQ; dates=_ts_dates(d), kwargs...)
+    estimate_nowcast_bridge(to_matrix(d), nM, nQ; dates=_ts_dates(d), varnames=d.varnames, kwargs...)
+
+nowcast_news(model::Union{NowcastDFM,NowcastBVAR},
+             X_old::TimeSeriesData, X_new::TimeSeriesData,
+             target_period::Union{Int,AbstractString,Dates.Date,Dates.DateTime}; kwargs...) =
+    nowcast_news(model, to_matrix(X_old), to_matrix(X_new), target_period;
+                 dates=something(_ts_dates(X_new), _ts_dates(X_old), Some(nothing)),
+                 varnames=X_new.varnames, kwargs...)
+
+nowcast_news(model::Union{NowcastDFM,NowcastBVAR},
+             X_old::TimeSeriesData, X_new::AbstractMatrix,
+             target_period::Union{Int,AbstractString,Dates.Date,Dates.DateTime}; kwargs...) =
+    nowcast_news(model, to_matrix(X_old), X_new, target_period;
+                 dates=_ts_dates(X_old), varnames=X_old.varnames, kwargs...)
+
+nowcast_news(model::Union{NowcastDFM,NowcastBVAR},
+             X_old::AbstractMatrix, X_new::TimeSeriesData,
+             target_period::Union{Int,AbstractString,Dates.Date,Dates.DateTime}; kwargs...) =
+    nowcast_news(model, X_old, to_matrix(X_new), target_period;
+                 dates=_ts_dates(X_new), varnames=X_new.varnames, kwargs...)
 
 # =============================================================================
 # DSGE / Bayesian DSGE dispatch wrappers (TimeSeriesData → Matrix)
@@ -632,6 +660,10 @@ function estimate_dsge_bayes(econ::Economy, d::TimeSeriesData,
     obs = _auto_dsge_observables(spec, d, observables)
     return estimate_dsge_bayes(spec, to_matrix(d), theta0; observables=obs, kwargs...)
 end
+
+estimate_dsge_var(spec_or_econ::Union{_CompiledSpec,Economy}, d::TimeSeriesData, p::Int,
+                  param_names::Vector{Symbol}; kwargs...) =
+    estimate_dsge_var(spec_or_econ, to_matrix(d), p, param_names; dates=_ts_dates(d), kwargs...)
 
 # =============================================================================
 # CrossSectionData dispatch wrappers (unified column selector + intercept)

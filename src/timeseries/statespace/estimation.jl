@@ -144,14 +144,27 @@ end
 # Assemble a fitted StateSpaceModel from a spec + fit NamedTuple.
 function _ss_assemble(spec::StateSpaceModel{T}, y::Matrix{T}, fit, θ::Vector{T},
                       names::Vector{String}, builder, converged::Bool,
-                      method::Symbol) where {T<:AbstractFloat}
+                      method::Symbol;
+                      dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     StateSpaceModel{T}(spec.Z, spec.H, spec.Tt, spec.Q, spec.d, spec.c, spec.R, spec.G,
                        spec.a1, spec.P1, spec.init_mode, y,
                        fit.filtered_state, fit.filtered_cov,
                        fit.smoothed_state, fit.smoothed_cov,
                        fit.innovations, fit.std_residuals, fit.loglik,
                        θ, names, builder, converged, method,
-                       spec.n_obs, spec.n_state, size(y, 1))
+                       spec.n_obs, spec.n_state, size(y, 1), dates)
+end
+
+function _ss_extract_dates(y, dates::Union{Nothing,AbstractVector}, T_obs::Int)
+    if dates !== nothing
+        return _coerce_model_dates(dates; len=T_obs)
+    elseif y isa TimeSeriesData
+        !isempty(y.dates) && return String[_format_date(x, y.frequency) for x in y.dates]
+        if !isempty(y.time_index) && all(v -> 1000 <= v <= 3000, y.time_index)
+            return String[string(v) for v in y.time_index]
+        end
+    end
+    return nothing
 end
 
 # =============================================================================
@@ -190,10 +203,12 @@ function estimate_statespace(y, build::Function, θ0::AbstractVector;
                              init_mode::Symbol=:kappa, kappa::Real=1e6,
                              param_names=nothing, theta_transform=identity,
                              display_names=nothing, max_iter::Int=1000,
-                             tol::Union{Nothing,Real}=nothing)
+                             tol::Union{Nothing,Real}=nothing,
+                             dates::Union{Nothing,AbstractVector}=nothing)
     ydat = _ss_data(y)
     any(isinf, ydat) && throw(DataValidationError(
         "estimate_statespace: y contains Inf/-Inf values; remove or replace non-finite entries (NaN is permitted for missing observations)."))
+    dts = _ss_extract_dates(y, dates, size(ydat, 1))
     T = eltype(ydat)
     tol_T = tol === nothing ? default_abstol(T) : T(tol)
     ykern = Matrix{T}(permutedims(ydat))
@@ -213,17 +228,20 @@ function estimate_statespace(y, build::Function, θ0::AbstractVector;
              ["θ$i" for i in 1:length(θ̂)])
     converged || _warn_nonconvergence("estimate_statespace", res.iterations, max_iter;
                                       metric=res.minimum)
-    return _ss_assemble(spec, ydat, fit, θ_disp, names, build, converged, :mle)
+    return _ss_assemble(spec, ydat, fit, θ_disp, names, build, converged, :mle; dates=dts)
 end
 
-function estimate_statespace(y, ss::StateSpaceModel)
+function estimate_statespace(y, ss::StateSpaceModel;
+                             dates::Union{Nothing,AbstractVector}=nothing)
     ydat = _ss_data(y)
     any(isinf, ydat) && throw(DataValidationError(
         "estimate_statespace: y contains Inf/-Inf values; remove or replace non-finite entries (NaN is permitted for missing observations)."))
+    dts = _ss_extract_dates(y, dates, size(ydat, 1))
     T = eltype(ss.Z)
     ydat = Matrix{T}(ydat)
     fit = _ss_filter_smooth(ss, ydat)
-    return _ss_assemble(ss, ydat, fit, ss.theta, ss.param_names, ss.builder, true, :filter)
+    return _ss_assemble(ss, ydat, fit, ss.theta, ss.param_names, ss.builder, true, :filter;
+                        dates=something(dts, ss.dates, Some(nothing)))
 end
 
 # =============================================================================
@@ -244,7 +262,8 @@ series (`load_example(:nile)`) this recovers σ̂²_ε ≈ 15099, σ̂²_η ≈ 
 - `init_mode::Symbol=:kappa`: State initialization mode (`:kappa`, `:diffuse`, `:stationary`, or `:explicit`).
 - `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
 """
-function estimate_local_level(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
+function estimate_local_level(y; init_mode::Symbol=:kappa, kappa::Real=1e6,
+                              dates::Union{Nothing,AbstractVector}=nothing)
     ydat = _ss_data(y)
     size(ydat, 2) == 1 || throw(ArgumentError(
         "estimate_local_level requires a univariate series (got $(size(ydat, 2)) columns)"))
@@ -257,8 +276,10 @@ function estimate_local_level(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
     build = θ -> (Z=reshape([1.0], 1, 1), H=reshape([exp(θ[1])], 1, 1),
                   T=reshape([1.0], 1, 1), Q=reshape([exp(θ[2])], 1, 1))
     θ0 = [log(v0 / 2), log(v0 / 2)]
+    dts = _ss_extract_dates(y, dates, size(ydat, 1))
     return estimate_statespace(ydat, build, θ0; init_mode=init_mode, kappa=kappa,
-                               theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_η"])
+                               theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_η"],
+                               dates=dts)
 end
 
 """
@@ -275,7 +296,8 @@ displays σ̂²_ε, σ̂²_ξ, σ̂²_ζ. The state is `[μₜ, βₜ]`.
 - `init_mode::Symbol=:kappa`: State initialization mode (`:kappa`, `:diffuse`, `:stationary`, or `:explicit`).
 - `kappa::Real=1e6`: Diffuse variance scale used when `init_mode=:kappa`.
 """
-function estimate_local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e6)
+function estimate_local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e6,
+                                     dates::Union{Nothing,AbstractVector}=nothing)
     ydat = _ss_data(y)
     size(ydat, 2) == 1 || throw(ArgumentError(
         "estimate_local_linear_trend requires a univariate series (got $(size(ydat, 2)) columns)"))
@@ -290,8 +312,10 @@ function estimate_local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e
                   Q=[exp(θ[2]) 0.0; 0.0 exp(θ[3])],
                   R=[1.0 0.0; 0.0 1.0])
     θ0 = [log(v0 / 2), log(v0 / 10), log(v0 / 100)]
+    dts = _ss_extract_dates(y, dates, size(ydat, 1))
     return estimate_statespace(ydat, build, θ0; init_mode=init_mode, kappa=kappa,
-                               theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_ξ", "σ²_ζ"])
+                               theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_ξ", "σ²_ζ"],
+                               dates=dts)
 end
 
 """
@@ -317,7 +341,8 @@ them. The smoothed coefficient paths are in `smoothed_state` (columns follow `X`
 """
 function estimate_tvp_reg(y, X::AbstractMatrix; include_intercept::Bool=true,
                           init_mode::Symbol=:kappa, kappa::Real=1e6,
-                          max_iter::Int=1000, tol::Real=default_abstol(Float64))
+                          max_iter::Int=1000, tol::Real=default_abstol(Float64),
+                          dates::Union{Nothing,AbstractVector}=nothing)
     ydat = _ss_data(y)
     size(ydat, 2) == 1 || throw(ArgumentError("estimate_tvp_reg requires a univariate y"))
     any(isinf, ydat) && throw(DataValidationError(
@@ -359,7 +384,8 @@ function estimate_tvp_reg(y, X::AbstractMatrix; include_intercept::Bool=true,
     names = vcat("σ²_ε", ["σ²_η[$(j)]" for j in 1:k])
     converged || _warn_nonconvergence("estimate_tvp_reg", res.iterations, max_iter;
                                       metric=res.minimum)
-    return _ss_assemble(spec, ydat, fit, θ_disp, names, nothing, converged, :mle)
+    dts = _ss_extract_dates(y, dates, Tn)
+    return _ss_assemble(spec, ydat, fit, θ_disp, names, nothing, converged, :mle; dates=dts)
 end
 
 # Time-varying-Z Kalman: type-generic in θ (supporting ForwardDiff.Dual for exact AD)

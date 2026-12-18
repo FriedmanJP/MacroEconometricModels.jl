@@ -121,7 +121,7 @@ function forecast(m::MGARCHModel{T}, h::Int) where {T}
                 Hf[:, :, k] .= Hn
             end
         end
-        return MGARCHForecast{T}(Hf, h, m.kind, n)
+        return MGARCHForecast{T}(Hf, h, m.kind, n, m.dates)
     end
 
     # CCC / DCC: margin variance forecasts
@@ -140,7 +140,7 @@ function forecast(m::MGARCHModel{T}, h::Int) where {T}
                 Hf[i, j, k] = Dfc[k, i] * Rc[i, j] * Dfc[k, j]
             end
         end
-        return MGARCHForecast{T}(Hf, h, m.kind, n)
+        return MGARCHForecast{T}(Hf, h, m.kind, n, m.dates)
     end
 
     # DCC / cDCC
@@ -164,5 +164,5 @@ function forecast(m::MGARCHModel{T}, h::Int) where {T}
             Hf[i, j, k] = Dfc[k, i] * Rk[i, j] * Dfc[k, j]
         end
     end
-    return MGARCHForecast{T}(Hf, h, m.kind, n)
+    return MGARCHForecast{T}(Hf, h, m.kind, n, m.dates)
 end

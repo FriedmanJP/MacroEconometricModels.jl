@@ -84,6 +84,7 @@ result = test_factor_break(X; method=:chen_dolado_gonzalo)
 """
 function test_factor_break(X::AbstractMatrix{T}, r::Int;
                            method::Symbol=:breitung_eickmeier,
+                           dates::Union{Nothing,AbstractVector}=nothing,
                            kwargs...) where {T<:AbstractFloat}
     method ∈ (:breitung_eickmeier, :chen_dolado_gonzalo, :han_inoue) ||
         throw(ArgumentError("method must be :breitung_eickmeier, :chen_dolado_gonzalo, or :han_inoue; got :$method"))
@@ -91,26 +92,30 @@ function test_factor_break(X::AbstractMatrix{T}, r::Int;
     T_obs, N = size(X)
     T_obs < 30 && throw(ArgumentError("Time series too short (T=$T_obs), need at least 30 observations"))
     _validate_data(X, "X")
+    dts = _coerce_model_dates(dates; len=T_obs)
 
-    if method == :breitung_eickmeier
-        return _breitung_eickmeier_test(X, r; kwargs...)
+    res = if method == :breitung_eickmeier
+        _breitung_eickmeier_test(X, r; kwargs...)
     elseif method == :chen_dolado_gonzalo
-        return _chen_dolado_gonzalo_test(X, r; kwargs...)
+        _chen_dolado_gonzalo_test(X, r; kwargs...)
     else  # :han_inoue
-        return _han_inoue_test(X, r; kwargs...)
+        _han_inoue_test(X, r; kwargs...)
     end
+    return dts === nothing ? res : _attach_dates(res, dts)
 end
 
 # FactorModel dispatch
 function test_factor_break(fm::FactorModel{T};
                            method::Symbol=:breitung_eickmeier,
+                           dates::Union{Nothing,AbstractVector}=fm.dates,
                            kwargs...) where {T<:AbstractFloat}
-    test_factor_break(fm.X, fm.r; method=method, kwargs...)
+    test_factor_break(fm.X, fm.r; method=method, dates=dates, kwargs...)
 end
 
 # Matrix-only dispatch (default to chen_dolado_gonzalo which doesn't need r)
 function test_factor_break(X::AbstractMatrix{T};
                            method::Symbol=:chen_dolado_gonzalo,
+                           dates::Union{Nothing,AbstractVector}=nothing,
                            kwargs...) where {T<:AbstractFloat}
     method ∈ (:breitung_eickmeier, :chen_dolado_gonzalo, :han_inoue) ||
         throw(ArgumentError("method must be :breitung_eickmeier, :chen_dolado_gonzalo, or :han_inoue; got :$method"))
@@ -122,8 +127,10 @@ function test_factor_break(X::AbstractMatrix{T};
     T_obs, N = size(X)
     T_obs < 30 && throw(ArgumentError("Time series too short (T=$T_obs), need at least 30 observations"))
     _validate_data(X, "X")
+    dts = _coerce_model_dates(dates; len=T_obs)
 
-    return _chen_dolado_gonzalo_test(X; kwargs...)
+    res = _chen_dolado_gonzalo_test(X; kwargs...)
+    return dts === nothing ? res : _attach_dates(res, dts)
 end
 
 # Float64 fallbacks
@@ -671,15 +678,20 @@ function Base.show(io::IO, r::FactorBreakResult{T}) where {T}
     )
 
     stars = _significance_stars(r.pvalue)
+    stat_str = isempty(stars) ? _fmt(r.statistic; digits=4) : string(_fmt(r.statistic; digits=4), " ", stars)
+    has_dates = r.dates !== nothing && !isempty(r.dates)
     if r.break_date !== nothing
+        bd = r.break_date
+        bd_lbl = (has_dates && 1 <= bd <= length(r.dates)) ? "Break date" : "Break date (index)"
+        bd_val = (has_dates && 1 <= bd <= length(r.dates)) ? string(r.dates[bd], " (obs ", bd, ")") : bd
         results_data = Any[
-            "Test statistic" string(round(r.statistic, digits=4), " ", stars);
+            "Test statistic" stat_str;
             "P-value" _format_pvalue(r.pvalue);
-            "Break date (index)" r.break_date
+            bd_lbl bd_val
         ]
     else
         results_data = Any[
-            "Test statistic" string(round(r.statistic, digits=4), " ", stars);
+            "Test statistic" stat_str;
             "P-value" _format_pvalue(r.pvalue)
         ]
     end
@@ -695,8 +707,10 @@ function Base.show(io::IO, r::FactorBreakResult{T}) where {T}
         series_data = Matrix{Any}(undef, k, 3)
         for (row, i) in enumerate(ord)
             series_data[row, 1] = i
-            series_data[row, 2] = round(r.series_statistics[i], digits=4)
-            series_data[row, 3] = r.series_break_dates[i]
+            series_data[row, 2] = _fmt(r.series_statistics[i]; digits=4)
+            sbd = r.series_break_dates[i]
+            series_data[row, 3] = (has_dates && 1 <= sbd <= length(r.dates)) ?
+                                  string(r.dates[sbd], " (obs ", sbd, ")") : sbd
         end
         _pretty_table(io, series_data;
             title = "Largest per-series break statistics",
@@ -707,7 +721,10 @@ function Base.show(io::IO, r::FactorBreakResult{T}) where {T}
 
     reject = r.pvalue < 0.05
     conclusion = if reject && r.break_date !== nothing
-        "Reject H₀ at 5% level: evidence of loading instability at observation $(r.break_date)"
+        bd = r.break_date
+        loc = (has_dates && 1 <= bd <= length(r.dates)) ?
+              string(r.dates[bd], " (obs ", bd, ")") : string("observation ", bd)
+        "Reject H₀ at 5% level: evidence of loading instability at $loc"
     elseif reject
         "Reject H₀ at 5% level: evidence of loading instability"
     else

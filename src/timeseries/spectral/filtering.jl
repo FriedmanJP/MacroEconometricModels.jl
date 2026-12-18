@@ -44,13 +44,15 @@ res = filter_bandpass(gdp, 2π/32, 2π/6)
 y_bc = res.cycle
 ```
 """
-function filter_bandpass(y::AbstractVector{T}, f_low::Real, f_high::Real) where {T<:AbstractFloat}
+function filter_bandpass(y::AbstractVector{T}, f_low::Real, f_high::Real;
+                         dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
     n = length(y)
     n < 4 && throw(ArgumentError("Need at least 4 observations"))
     fl, fh = T(f_low), T(f_high)
     (fl < 0 || fh > T(π) || fl >= fh) &&
         throw(ArgumentError("Require 0 ≤ f_low < f_high ≤ π"))
+    dts = _coerce_model_dates(dates; len=n)
 
     yv = Vector{T}(y)
     yd = yv .- mean(yv)
@@ -69,12 +71,12 @@ function filter_bandpass(y::AbstractVector{T}, f_low::Real, f_high::Real) where 
 
     cyc = Vector{T}(real(FFTW.ifft(Y)))
     trd = yv .- cyc
-    BandpassFilterResult{T}(trd, cyc, fl, fh, n)
+    BandpassFilterResult{T}(trd, cyc, fl, fh, n, dts)
 end
 
 # Non-Float64 fallback
-filter_bandpass(y::AbstractVector{<:Real}, f_low::Real, f_high::Real) =
-    filter_bandpass(Float64.(y), f_low, f_high)
+filter_bandpass(y::AbstractVector{<:Real}, f_low::Real, f_high::Real; kwargs...) =
+    filter_bandpass(Float64.(y), f_low, f_high; kwargs...)
 
 # Keyword convenience wrapper (used by apply_filter(d, :bandpass; f_low=..., f_high=...))
 filter_bandpass(y::AbstractVector; f_low::Real=2π/32, f_high::Real=2π/6) =

@@ -219,12 +219,19 @@ ThresholdModel{T}(y, X, q, gamma, gamma_ci, gamma_ci_level, beta1, beta2, se1, s
                       is_setar, aic, bic, xnames, qname, trim, linearity, dates,
                       Vector{T}(y_history), manifest)
 
+function _trim_nonlinear_dates(dts::Union{Nothing,Vector{String}}, n_eff::Int)
+    (dts === nothing || isempty(dts)) && return nothing
+    length(dts) == n_eff && return copy(dts)
+    length(dts) > n_eff && return copy(dts[(end - n_eff + 1):end])
+    throw(ArgumentError("dates length ($(length(dts))) is shorter than effective sample ($n_eff)"))
+end
+
 function _with_dates(m::ThresholdModel{T}, dts::Union{Nothing,Vector{String}}) where {T}
     ThresholdModel{T}(m.y, m.X, m.q, m.gamma, m.gamma_ci, m.gamma_ci_level,
                       m.beta1, m.beta2, m.se1, m.se2, m.regime, m.ssr1, m.ssr2,
                       m.ssr, m.sigma2, m.residuals, m.n, m.k, m.n1, m.n2, m.p,
                       m.d, m.is_setar, m.aic, m.bic, m.xnames, m.qname, m.trim,
-                      m.linearity, dts, m.y_history, m.manifest)
+                      m.linearity, _trim_nonlinear_dates(dts, m.n), m.y_history, m.manifest)
 end
 
 """
@@ -252,12 +259,17 @@ struct ThresholdForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     horizon::Int
     conf_level::T
     reps::Int
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
 ThresholdForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, reps;
-                     manifest=nothing) where {T<:AbstractFloat} =
-    ThresholdForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, reps, manifest)
+                     dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
+    ThresholdForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, reps, dates, manifest)
+
+ThresholdForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, reps,
+                     manifest::Union{ReproManifest,Nothing}) where {T<:AbstractFloat} =
+    ThresholdForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, reps, nothing, manifest)
 
 # =============================================================================
 # Hansen (2000) tabulated critical values for the threshold confidence interval
@@ -506,7 +518,7 @@ function _with_dates(m::STARModel{T}, dts::Union{Nothing,Vector{String}}) where 
                  m.c, m.se_gamma, m.se_c, m.G, m.trans_type, m.residuals, m.ssr,
                  m.sigma2, m.n, m.p, m.d, m.k, m.sigma_s, m.aic, m.bic, m.znames,
                  m.sname, m.lm3_stat, m.lm3_pvalue, m.lm3_fstat, m.lm3_fpvalue,
-                 m.sel_pvalues, m.converged, dts, m.y_history, m.manifest)
+                 m.sel_pvalues, m.converged, _trim_nonlinear_dates(dts, m.n), m.y_history, m.manifest)
 end
 
 """
@@ -534,12 +546,17 @@ struct STARForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     horizon::Int
     conf_level::T
     reps::Int
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
 STARForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, reps;
-                manifest=nothing) where {T<:AbstractFloat} =
-    STARForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, reps, manifest)
+                dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
+    STARForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, reps, dates, manifest)
+
+STARForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, reps,
+                manifest::Union{ReproManifest,Nothing}) where {T<:AbstractFloat} =
+    STARForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, reps, nothing, manifest)
 
 """
     MSForecast{T} <: AbstractForecastResult{T}
@@ -572,13 +589,14 @@ struct MSForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     horizon::Int
     conf_level::T
     reps::Int
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
 MSForecast{T}(forecast, ci_lower, ci_upper, se, regime_prob, horizon, conf_level, reps;
-              manifest=nothing) where {T<:AbstractFloat} =
+              dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
     MSForecast{T}(forecast, ci_lower, ci_upper, se, regime_prob, horizon, conf_level, reps,
-                  manifest)
+                  dates, manifest)
 
 function Base.show(io::IO, f::MSForecast{T}) where {T}
     n_show = min(10, f.horizon)
@@ -832,9 +850,22 @@ struct MSModel{T<:AbstractFloat} <: AbstractNonlinearTSModel
                sigma2, se_sigma2, P, ergodic, expected_durations,
                filtered_prob, smoothed_prob, residuals, loglik, aic, bic,
                n, n_params, switching_var, switching_ar, converged,
-               iterations, xnames, yname, fit, fitted_filtered, dates)
+               iterations, xnames, yname, fit, fitted_filtered, _trim_nonlinear_dates(dates, n))
     end
 end
+
+MSModel{T}(model_type, y, X, k_regimes, p, mu, coefs, se_coefs, ar, se_ar,
+           sigma2, se_sigma2, P, ergodic, expected_durations,
+           filtered_prob, smoothed_prob, residuals, loglik, aic, bic,
+           n, n_params, switching_var, switching_ar, converged,
+           iterations, xnames, yname, fitted::Vector{T}, fitted_filtered::Vector{T},
+           dates::Union{Nothing,Vector{String}}) where {T<:AbstractFloat} =
+    MSModel{T}(model_type, y, X, k_regimes, p, mu, coefs, se_coefs, ar, se_ar,
+               sigma2, se_sigma2, P, ergodic, expected_durations,
+               filtered_prob, smoothed_prob, residuals, loglik, aic, bic,
+               n, n_params, switching_var, switching_ar, converged,
+               iterations, xnames, yname;
+               fitted=fitted, fitted_filtered=fitted_filtered, dates=dates)
 
 function _with_dates(m::MSModel{T}, dts::Union{Nothing,Vector{String}}) where {T}
     MSModel{T}(m.model_type, m.y, m.X, m.k_regimes, m.p, m.mu, m.coefs,
@@ -843,7 +874,8 @@ function _with_dates(m::MSModel{T}, dts::Union{Nothing,Vector{String}}) where {T
                   m.smoothed_prob, m.residuals, m.loglik, m.aic, m.bic,
                   m.n, m.n_params, m.switching_var, m.switching_ar,
                   m.converged, m.iterations, m.xnames, m.yname;
-                  fitted=m.fitted, fitted_filtered=m.fitted_filtered, dates=dts)
+                  fitted=m.fitted, fitted_filtered=m.fitted_filtered,
+                  dates=_trim_nonlinear_dates(dts, m.n))
 end
 
 function Base.show(io::IO, m::MSModel{T}) where {T}

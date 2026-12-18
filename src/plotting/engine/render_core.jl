@@ -385,6 +385,333 @@ if (typeof window.__mem_core === 'undefined') {
                 p.gi.attr('transform','translate('+(dx + p.x)+','+p.y+')');
             });
             return cy + rowH + (y0 > 0 ? 6 : 0);
+        },
+        measureTextPx: function measureTextPx(str, fontSize) {
+            var s = str == null ? '' : String(str);
+            var fs = fontSize || 10.5;
+            var total = 0;
+            for (var i = 0; i < s.length; i++) {
+                var c = s.charCodeAt(i);
+                if (c >= 48 && c <= 57) total += 0.6362;
+                else if (c === 45 || c === 47) total += 0.3608;
+                else if (c === 32 || c === 46 || c === 44 || c === 58) total += 0.3369;
+                else if (c === 81 || c === 79 || c === 77 || c === 87) total += 0.81;
+                else if (c >= 65 && c <= 90) total += 0.69;
+                else if (c === 105 || c === 108 || c === 106 || c === 116) total += 0.34;
+                else if (c === 109 || c === 119) total += 0.88;
+                else total += 0.61;
+            }
+            return total * fs;
+        },
+        parseCalPoint: function parseCalPoint(raw) {
+            var s = raw == null ? '' : String(raw).trim();
+            var m;
+            if ((m = /^(\\d{4})\$/.exec(s))) {
+                var y0 = parseInt(m[1], 10);
+                return {year:y0, month:1, day:1, quarter:1, half:1, kind:'year', frac:y0};
+            }
+            if ((m = /^(\\d{4})-?[Qq]([1-4])\$/.exec(s))) {
+                var yq = parseInt(m[1], 10), q = parseInt(m[2], 10);
+                return {year:yq, month:(q-1)*3+1, day:1, quarter:q, half:Math.ceil(q/2), kind:'quarter', frac:yq+(q-1)/4};
+            }
+            if ((m = /^(\\d{4})-?[Hh]([1-2])\$/.exec(s))) {
+                var yh = parseInt(m[1], 10), hf = parseInt(m[2], 10);
+                return {year:yh, month:(hf-1)*6+1, day:1, quarter:(hf-1)*2+1, half:hf, kind:'half', frac:yh+(hf-1)/2};
+            }
+            if ((m = /^(\\d{4})(?:-|[Mm])(\\d{2})\$/.exec(s))) {
+                var ym = parseInt(m[1], 10), mo = parseInt(m[2], 10);
+                if (mo >= 1 && mo <= 12)
+                    return {year:ym, month:mo, day:1, quarter:Math.ceil(mo/3), half:Math.ceil(mo/6), kind:'month', frac:ym+(mo-1)/12};
+            }
+            if ((m = /^(\\d{4})-(\\d{2})-(\\d{2})/.exec(s))) {
+                var yd = parseInt(m[1], 10), md = parseInt(m[2], 10), dd = parseInt(m[3], 10);
+                if (md >= 1 && md <= 12 && dd >= 1 && dd <= 31)
+                    return {year:yd, month:md, day:dd, quarter:Math.ceil(md/3), half:Math.ceil(md/6), kind:'day', frac:yd+((md-1)*30.4375+(dd-1))/365.25};
+            }
+            return null;
+        },
+        compactCalLabel: function compactCalLabel(pt, spanYears, cad, prevYear) {
+            var pad2 = function(n) { return n < 10 ? '0' + n : String(n); };
+            if (pt.kind === 'year' || spanYears >= 8.0 ||
+                cad === 'y50' || cad === 'y20' || cad === 'y10' || cad === 'y5' || cad === 'y2' || cad === 'y1') {
+                return String(pt.year);
+            }
+            if (spanYears >= 2.0) {
+                if (pt.kind === 'quarter') return pt.year + 'Q' + pt.quarter;
+                if (pt.kind === 'half') return pt.year + 'H' + pt.half;
+                return pt.year + '-' + pad2(pt.month);
+            }
+            if (pt.kind === 'quarter') return pt.year + 'Q' + pt.quarter;
+            if (pt.kind === 'half') return pt.year + 'H' + pt.half;
+            if (pt.kind === 'month' || cad === 'm1' || cad === 'm2' || cad === 'q1' || cad === 'q2')
+                return pt.year + '-' + pad2(pt.month);
+            if (prevYear === null || pt.year !== prevYear)
+                return pt.year + '-' + pad2(pt.month) + '-' + pad2(pt.day);
+            return pad2(pt.month) + '-' + pad2(pt.day);
+        },
+        placeHorizontalTicks: function placeHorizontalTicks(cands, w, minGap, priorityIdx) {
+            var gap = (minGap == null) ? 10 : minGap;
+            var placed = cands.map(function(c) {
+                var lw = window.__mem_core.measureTextPx(c.label, 10.5);
+                var px = Math.max(0, Math.min(w, c.px));
+                var anchor = 'middle', tx = px, left = px - 0.5 * lw, right = px + 0.5 * lw;
+                if (left < 0) {
+                    anchor = 'start'; tx = Math.max(0, px); left = tx; right = tx + lw;
+                } else if (right > w) {
+                    anchor = 'end'; tx = Math.min(w, px); right = tx; left = tx - lw;
+                }
+                return {v:c.v, px:px, tx:tx, dx:tx-px, label:c.label, anchor:anchor, left:left, right:right};
+            });
+            if (!placed.length) return [];
+            if (priorityIdx != null && priorityIdx >= 0 && priorityIdx < placed.length) {
+                var keepL = [], p = placed[priorityIdx];
+                var curLeft = p.left;
+                for (var i = priorityIdx - 1; i >= 0; i--) {
+                    if (placed[i].right + gap <= curLeft) {
+                        keepL.push(placed[i]);
+                        curLeft = placed[i].left;
+                    }
+                }
+                keepL.reverse();
+                keepL.push(p);
+                var curRight = p.right;
+                for (var j = priorityIdx + 1; j < placed.length; j++) {
+                    if (placed[j].left >= curRight + gap) {
+                        keepL.push(placed[j]);
+                        curRight = placed[j].right;
+                    }
+                }
+                return keepL;
+            }
+            var out = [placed[0]];
+            var lastR = placed[0].right;
+            for (var k = 1; k < placed.length; k++) {
+                if (placed[k].left >= lastR + gap) {
+                    out.push(placed[k]);
+                    lastR = placed[k].right;
+                }
+            }
+            return out;
+        },
+        selectCalendarTicks: function selectCalendarTicks(items, pxFn, w, minGap) {
+            var n = items.length;
+            if (!n) return null;
+            var pts = new Array(n), nOk = 0;
+            for (var i = 0; i < n; i++) {
+                pts[i] = window.__mem_core.parseCalPoint(items[i].label);
+                if (pts[i]) nOk++;
+            }
+            if (nOk < Math.ceil(0.85 * n) || !pts[0] || !pts[n - 1]) return null;
+            for (var k = 1; k < n; k++) {
+                if (!pts[k] || pts[k].frac < pts[k - 1].frac - 1e-6) return null;
+            }
+            var span = Math.max(0, pts[n - 1].frac - pts[0].frac);
+            var maxCal = w >= 680 ? 10 : (w >= 300 ? 8 : 5);
+            var kind0 = pts[0].kind;
+            var anchorOrig = -1;
+            for (var a = 0; a < n; a++) {
+                if (typeof items[a].v === 'number' && Math.abs(items[a].v) < 1e-9 &&
+                    a > 0 && a < n - 1 && items[0].v < 0 && items[n - 1].v > 0) {
+                    anchorOrig = a; break;
+                }
+            }
+            var bucketOf = function(pt, cad) {
+                if (cad === 'y50') return Math.floor(pt.year / 50);
+                if (cad === 'y20') return Math.floor(pt.year / 20);
+                if (cad === 'y10') return Math.floor(pt.year / 10);
+                if (cad === 'y5') return Math.floor(pt.year / 5);
+                if (cad === 'y2') return Math.floor(pt.year / 2);
+                if (cad === 'y1') return pt.year;
+                if (cad === 'q2') return pt.year * 2 + (pt.half - 1);
+                if (cad === 'q1') return pt.year * 4 + (pt.quarter - 1);
+                if (cad === 'm2') return pt.year * 6 + Math.floor((pt.month - 1) / 2);
+                if (cad === 'm1') return pt.year * 12 + (pt.month - 1);
+                if (cad === 'd7') return Math.floor(Math.round(pt.frac * 365.25) / 7);
+                return -1;
+            };
+            var isCleanFirst = function(pt, cad) {
+                if (cad === 'y50') return pt.year % 50 === 0;
+                if (cad === 'y20') return pt.year % 20 === 0;
+                if (cad === 'y10') return pt.year % 10 === 0;
+                if (cad === 'y5') return pt.year % 5 === 0;
+                if (cad === 'y2') return pt.year % 2 === 0;
+                if (cad === 'y1') return pt.month === 1 || pt.quarter === 1 || kind0 === 'year';
+                if (cad === 'q2') return pt.quarter === 1 || pt.quarter === 3;
+                if (cad === 'q1') return true;
+                if (cad === 'm2') return (pt.month - 1) % 2 === 0;
+                return true;
+            };
+            var validEntry = function(pt, cad) {
+                if (cad === 'y50') return pt.year % 50 === 0;
+                if (cad === 'y20') return pt.year % 20 === 0;
+                if (cad === 'y10') return pt.year % 10 === 0;
+                if (cad === 'y5') return pt.year % 5 === 0;
+                if (cad === 'y2') return pt.year % 2 === 0;
+                return true;
+            };
+            var allCads = ['d1','d7','m1','m2','q1','q2','y1','y2','y5','y10','y20','y50'];
+            var cads = allCads.filter(function(c) {
+                if (span >= 12 && (c==='d1'||c==='d7'||c==='m1'||c==='m2'||c==='q1'||c==='q2')) return false;
+                if (kind0 === 'year' && (c==='d1'||c==='d7'||c==='m1'||c==='m2'||c==='q1'||c==='q2')) return false;
+                if (kind0 === 'half' && (c==='d1'||c==='d7'||c==='m1'||c==='m2'||c==='q1')) return false;
+                if (kind0 === 'quarter' && (c==='d1'||c==='d7'||c==='m1'||c==='m2')) return false;
+                if (kind0 === 'month' && (c==='d1'||c==='d7')) return false;
+                return true;
+            });
+            var gap = (minGap == null) ? 10 : minGap;
+            for (var ci = 0; ci < cads.length; ci++) {
+                var cad = cads[ci];
+                var idxs = [];
+                if (cad === 'd1') {
+                    for (var ii = 0; ii < n; ii++) idxs.push(ii);
+                } else {
+                    if (isCleanFirst(pts[0], cad)) idxs.push(0);
+                    for (var jj = 1; jj < n; jj++) {
+                        if (bucketOf(pts[jj], cad) > bucketOf(pts[jj - 1], cad) && validEntry(pts[jj], cad))
+                            idxs.push(jj);
+                    }
+                }
+                if (anchorOrig >= 0 && idxs.indexOf(anchorOrig) === -1) {
+                    idxs.push(anchorOrig);
+                    idxs.sort(function(a, b) { return a - b; });
+                }
+                if (idxs.length < 2 || idxs.length > maxCal) continue;
+                var prevY = null;
+                var cands = idxs.map(function(idx) {
+                    var lbl = window.__mem_core.compactCalLabel(pts[idx], span, cad, prevY);
+                    prevY = pts[idx].year;
+                    return {v: items[idx].v, px: pxFn(items[idx].v, idx), label: lbl};
+                });
+                var pPos = anchorOrig >= 0 ? idxs.indexOf(anchorOrig) : null;
+                var swept = window.__mem_core.placeHorizontalTicks(cands, w, gap, pPos);
+                if (swept.length === cands.length) return swept;
+            }
+            var fbIdxs = [0];
+            if (anchorOrig > 0 && anchorOrig < n - 1) fbIdxs.push(anchorOrig);
+            for (var s = 1; s <= maxCal - 2; s++) {
+                var mIdx = Math.round(s * (n - 1) / Math.max(maxCal - 1, 1));
+                if (fbIdxs.indexOf(mIdx) === -1) fbIdxs.push(mIdx);
+            }
+            if (fbIdxs.indexOf(n - 1) === -1) fbIdxs.push(n - 1);
+            fbIdxs.sort(function(a, b) { return a - b; });
+            var py2 = null;
+            var fbCands = fbIdxs.map(function(idx) {
+                var lbl = window.__mem_core.compactCalLabel(pts[idx], span, span >= 8 ? 'y1' : kind0, py2);
+                py2 = pts[idx].year;
+                return {v: items[idx].v, px: pxFn(items[idx].v, idx), label: lbl};
+            });
+            var fbP = anchorOrig >= 0 ? fbIdxs.indexOf(anchorOrig) : null;
+            return window.__mem_core.placeHorizontalTicks(fbCands, w, gap, fbP);
+        },
+        layoutXAxis: function layoutXAxis(xt, scale, w, minGap) {
+            var dom = scale.domain();
+            var lo = Math.min(dom[0], dom[1]) - 1e-6, hi = Math.max(dom[0], dom[1]) + 1e-6;
+            var use = xt.filter(function(t) { return t.v >= lo && t.v <= hi; });
+            if (!use.length) use = xt.slice();
+            var cal = window.__mem_core.selectCalendarTicks(use, function(v) { return scale(v); }, w, minGap || 10);
+            var placed = cal;
+            if (!placed) {
+                var cands = use.map(function(t) { return {v:t.v, px:scale(t.v), label:String(t.label)}; });
+                placed = window.__mem_core.placeHorizontalTicks(cands, w, minGap || 10, null);
+            }
+            var lmap = new Map(), amap = new Map(), dxmap = new Map();
+            placed.forEach(function(p) {
+                lmap.set(p.v, p.label);
+                amap.set(p.v, p.anchor);
+                dxmap.set(p.v, p.dx);
+            });
+            return {values: placed.map(function(p) { return p.v; }), labelMap: lmap, anchorMap: amap, dxMap: dxmap};
+        },
+        applyXAxisLayout: function applyXAxisLayout(axG, layout) {
+            axG.selectAll('.tick').each(function(d) {
+                var t = d3.select(this).select('text');
+                var anc = layout.anchorMap.get(d);
+                var dx = layout.dxMap.get(d) || 0;
+                if (anc) t.style('text-anchor', anc).attr('text-anchor', anc);
+                if (Math.abs(dx) > 0.25) t.attr('x', dx);
+            });
+        },
+        clampAndSweepAxis: function clampAndSweepAxis(axG, w, minGap) {
+            var gap = (minGap == null) ? 10 : minGap;
+            var lastR = -Infinity;
+            axG.selectAll('.tick').each(function() {
+                var gTick = d3.select(this);
+                var tr = gTick.attr('transform') || '';
+                var m = /translate\\(\\s*([+-]?\\d+(?:\\.\\d+)?)/.exec(tr);
+                var px = m ? parseFloat(m[1]) : 0;
+                var txt = gTick.select('text');
+                var s = txt.text() || '';
+                var lw = window.__mem_core.measureTextPx(s, 10.5);
+                try { var cl = txt.node().getComputedTextLength(); if (cl > 0) lw = cl; } catch(e) {}
+                var anc = 'middle', dx = 0, left = px - 0.5 * lw, right = px + 0.5 * lw;
+                if (left < 0) {
+                    anc = 'start'; dx = Math.max(0, px) - px; left = px + dx; right = left + lw;
+                } else if (right > w) {
+                    anc = 'end'; dx = Math.min(w, px) - px; right = px + dx; left = right - lw;
+                }
+                if (left < lastR + gap) {
+                    txt.remove();
+                } else {
+                    txt.style('text-anchor', anc).attr('text-anchor', anc);
+                    if (Math.abs(dx) > 0.25) txt.attr('x', dx);
+                    lastR = right;
+                }
+            });
+        },
+        layoutBandXAxis: function layoutBandXAxis(g, domain, scaleBand, w, h, leftM, tickSz) {
+            var items = domain.map(function(d, idx) {
+                return {v: d, idx: idx, label: String(d), px: scaleBand(d) + scaleBand.bandwidth() * 0.5};
+            });
+            var cal = window.__mem_core.selectCalendarTicks(
+                items, function(v) { return scaleBand(v) + scaleBand.bandwidth() * 0.5; }, w, 10);
+            if (cal) {
+                var lmap = new Map(), amap = new Map(), dxmap = new Map();
+                cal.forEach(function(p) { lmap.set(p.v, p.label); amap.set(p.v, p.anchor); dxmap.set(p.v, p.dx); });
+                var axCal = g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')
+                    .call(d3.axisBottom(scaleBand).tickValues(cal.map(function(p){return p.v;}))
+                        .tickFormat(function(d){ return lmap.get(d) || ''; }).tickSize(tickSz).tickSizeOuter(0));
+                window.__mem_core.applyXAxisLayout(axCal, {anchorMap:amap, dxMap:dxmap});
+                return 0;
+            }
+            var allNum = items.length > 0 && items.every(function(it) { return /^[+-]?\\d+(\\.\\d+)?\$/.test(it.label.trim()); });
+            var trunc = function(s, n) { return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+            var hCands = items.map(function(it) { return {v:it.v, px:it.px, label:trunc(it.label, 18)}; });
+            var hSwept = window.__mem_core.placeHorizontalTicks(hCands, w, allNum ? 10 : 6, null);
+            if (allNum || hSwept.length === hCands.length) {
+                var lmapH = new Map(), amapH = new Map(), dxmapH = new Map();
+                hSwept.forEach(function(p) { lmapH.set(p.v, p.label); amapH.set(p.v, p.anchor); dxmapH.set(p.v, p.dx); });
+                var axH = g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')
+                    .call(d3.axisBottom(scaleBand).tickValues(hSwept.map(function(p){return p.v;}))
+                        .tickFormat(function(d){ return lmapH.get(d) || ''; }).tickSize(tickSz).tickSizeOuter(0));
+                window.__mem_core.applyXAxisLayout(axH, {anchorMap:amapH, dxMap:dxmapH});
+                return 0;
+            }
+            var minDx = 13.0 / Math.sin(35 * Math.PI / 180);
+            var kept = [], lastPx = -Infinity, maxLw = 0;
+            var lmapS = new Map();
+            items.forEach(function(it) {
+                if (it.px - lastPx >= minDx) {
+                    var maxAvail = ((leftM || 54) + it.px - 4) / Math.cos(35 * Math.PI / 180);
+                    var lbl = trunc(it.label, 20);
+                    while (lbl.length > 4 && window.__mem_core.measureTextPx(lbl, 10.5) > maxAvail) {
+                        lbl = lbl.slice(0, lbl.length - 2) + '…';
+                    }
+                    var lw = window.__mem_core.measureTextPx(lbl, 10.5);
+                    if (lw > maxLw) maxLw = lw;
+                    kept.push(it.v);
+                    lmapS.set(it.v, lbl);
+                    lastPx = it.px;
+                }
+            });
+            var axS = g.append('g').attr('class','axis').attr('transform','translate(0,'+h+')')
+                .call(d3.axisBottom(scaleBand).tickValues(kept)
+                    .tickFormat(function(d){ return lmapS.get(d) || ''; }).tickSize(tickSz).tickSizeOuter(0));
+            axS.selectAll('text')
+                .style('text-anchor','end').attr('text-anchor','end')
+                .attr('dx','-0.35em').attr('dy','0.35em')
+                .attr('transform','rotate(-35)');
+            var slantDrop = Math.ceil(maxLw * Math.sin(35 * Math.PI / 180) + 10.5 * Math.cos(35 * Math.PI / 180));
+            return Math.max(0, slantDrop - 14);
         }
     };
 }

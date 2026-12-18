@@ -94,7 +94,17 @@ struct StateSpaceModel{T<:AbstractFloat} <: AbstractStateSpaceModel{T}
     n_obs::Int
     n_state::Int
     T_obs::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+StateSpaceModel{T}(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state,
+                   filtered_cov, smoothed_state, smoothed_cov, innovations,
+                   std_residuals, loglik, theta, param_names, builder, converged,
+                   method, n_obs, n_state, T_obs) where {T<:AbstractFloat} =
+    StateSpaceModel{T}(Z, H, Tt, Q, d, c, R, G, a1, P1, init_mode, y, filtered_state,
+                       filtered_cov, smoothed_state, smoothed_cov, innovations,
+                       std_residuals, loglik, theta, param_names, builder, converged,
+                       method, n_obs, n_state, T_obs, nothing)
 
 # -----------------------------------------------------------------------------
 # Fixed-matrix constructor — fully specifies the system (unfitted spec).
@@ -277,7 +287,13 @@ struct StateSpaceForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     obs_cov::Array{T,3}
     horizon::Int
     conf_level::T
+    dates::Union{Nothing,Vector{String}}
 end
+
+StateSpaceForecast{T}(mean, se, ci_lower, ci_upper, state, state_cov, obs_cov,
+                      horizon, conf_level) where {T<:AbstractFloat} =
+    StateSpaceForecast{T}(mean, se, ci_lower, ci_upper, state, state_cov, obs_cov,
+                          horizon, conf_level, nothing)
 
 point_forecast(fc::StateSpaceForecast) = fc.mean
 point_estimate(fc::StateSpaceForecast) = fc.mean

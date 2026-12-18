@@ -434,20 +434,30 @@ struct FactorBreakResult{T<:AbstractFloat} <: AbstractUnitRootTest
     n_vars::Int
     series_statistics::Union{Vector{T}, Nothing}
     series_break_dates::Union{Vector{Int}, Nothing}
+    dates::Union{Nothing, Vector{String}}
 end
+
+FactorBreakResult{T}(statistic, pvalue, break_date::Union{Int, Nothing},
+                     method::Symbol, n_factors::Int, nobs::Int, n_vars::Int,
+                     series_statistics::Union{Vector{T}, Nothing},
+                     series_break_dates::Union{Vector{Int}, Nothing}) where {T<:AbstractFloat} =
+    FactorBreakResult{T}(statistic, pvalue, break_date, method, n_factors, nobs,
+                         n_vars, series_statistics, series_break_dates, nothing)
 
 # 7-argument constructors predate the per-series fields (#606); methods without
 # per-series information (and user code built against the old layout) use these.
 function FactorBreakResult{T}(statistic, pvalue, break_date::Union{Int, Nothing},
                               method::Symbol, n_factors::Int, nobs::Int,
-                              n_vars::Int) where {T<:AbstractFloat}
+                              n_vars::Int;
+                              dates::Union{Nothing, Vector{String}}=nothing) where {T<:AbstractFloat}
     FactorBreakResult{T}(statistic, pvalue, break_date, method, n_factors, nobs,
-                         n_vars, nothing, nothing)
+                         n_vars, nothing, nothing, dates)
 end
 function FactorBreakResult(statistic::T, pvalue::Real, break_date::Union{Int, Nothing},
                            method::Symbol, n_factors::Int, nobs::Int,
-                           n_vars::Int) where {T<:AbstractFloat}
-    FactorBreakResult{T}(statistic, T(pvalue), break_date, method, n_factors, nobs, n_vars)
+                           n_vars::Int;
+                           dates::Union{Nothing, Vector{String}}=nothing) where {T<:AbstractFloat}
+    FactorBreakResult{T}(statistic, T(pvalue), break_date, method, n_factors, nobs, n_vars; dates=dates)
 end
 
 """
@@ -575,7 +585,19 @@ struct LMUnitRootResult{T<:AbstractFloat} <: AbstractUnitRootTest
     regression::Symbol
     critical_values::Dict{Int,T}
     nobs::Int
+    dates::Union{Nothing,Vector{String}}
 end
+
+LMUnitRootResult{T}(statistic, pvalue, breaks, break_dates, break_fractions,
+                    lags, regression, critical_values, nobs) where {T<:AbstractFloat} =
+    LMUnitRootResult{T}(statistic, pvalue, breaks, break_dates, break_fractions,
+                        lags, regression, critical_values, nobs, nothing)
+
+LMUnitRootResult(statistic::T, pvalue::T, breaks::Int, break_dates::Vector{Int},
+                 break_fractions::Vector{T}, lags::Int, regression::Symbol,
+                 critical_values::Dict{Int,T}, nobs::Int) where {T<:AbstractFloat} =
+    LMUnitRootResult{T}(statistic, pvalue, breaks, break_dates, break_fractions,
+                        lags, regression, critical_values, nobs, nothing)
 
 """
     ADF2BreakResult{T} <: AbstractUnitRootTest

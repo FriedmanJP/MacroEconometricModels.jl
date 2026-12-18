@@ -46,7 +46,15 @@ struct FactorForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     horizon::Int
     conf_level::T
     ci_method::Symbol             # :none, :theoretical, :bootstrap, :simulation
+    dates::Union{Nothing,Vector{String}}
 end
+
+FactorForecast{T}(factors, observables, factors_lower, factors_upper,
+                  observables_lower, observables_upper, factors_se, observables_se,
+                  horizon, conf_level, ci_method::Symbol) where {T<:AbstractFloat} =
+    FactorForecast{T}(factors, observables, factors_lower, factors_upper,
+                      observables_lower, observables_upper, factors_se, observables_se,
+                      horizon, conf_level, ci_method, nothing)
 
 # FactorForecast stores observables (not `.forecast`) and non-standard CI field names
 point_forecast(f::FactorForecast) = f.observables
@@ -340,7 +348,9 @@ Construct a FactorForecast from components.
 """
 function _build_factor_forecast(F_fc::Matrix{T}, X_fc::Matrix{T},
     F_lo::Matrix{T}, F_hi::Matrix{T}, X_lo::Matrix{T}, X_hi::Matrix{T},
-    F_se::Matrix{T}, X_se::Matrix{T}, h::Int, conf_level::T, ci_method::Symbol) where {T<:AbstractFloat}
+    F_se::Matrix{T}, X_se::Matrix{T}, h::Int, conf_level::T, ci_method::Symbol;
+    dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
 
-    FactorForecast{T}(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_level, ci_method)
+    FactorForecast{T}(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se, h, conf_level, ci_method,
+                      dates === nothing ? nothing : copy(dates))
 end

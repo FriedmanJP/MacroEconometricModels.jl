@@ -68,7 +68,15 @@ struct FAVARModel{T<:AbstractFloat} <: AbstractVARModel
     aic::T
     bic::T
     loglik::T
+    dates::Union{Nothing,Vector{String}}
 end
+
+FAVARModel{T}(Y, p, B, U, Sigma, varnames, X_panel, panel_varnames, Y_key_indices,
+              n_factors, n_key, factors, loadings, Lambda_y, factor_model,
+              aic, bic, loglik) where {T<:AbstractFloat} =
+    FAVARModel{T}(Y, p, B, U, Sigma, varnames, X_panel, panel_varnames, Y_key_indices,
+                  n_factors, n_key, factors, loadings, Lambda_y, factor_model,
+                  aic, bic, loglik, nothing)
 
 # =============================================================================
 # BayesianFAVARPosterior
@@ -120,15 +128,23 @@ struct BayesianFAVARPosterior{T<:AbstractFloat} <: AbstractBayesianResult
     p::Int
     data::Matrix{T}
     varnames::Vector{String}
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
 BayesianFAVARPosterior{T}(B_draws, Sigma_draws, factor_draws, loadings_draws, lambda_y_draws,
                  X_panel, panel_varnames, Y_key_indices, n_factors, n_key, n, p, data,
-                 varnames; manifest=nothing) where {T<:AbstractFloat} =
+                 varnames; dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
     BayesianFAVARPosterior{T}(B_draws, Sigma_draws, factor_draws, loadings_draws, lambda_y_draws,
                      X_panel, panel_varnames, Y_key_indices, n_factors, n_key, n, p, data,
-                     varnames, manifest)
+                     varnames, dates, manifest)
+
+BayesianFAVARPosterior{T}(B_draws, Sigma_draws, factor_draws, loadings_draws, lambda_y_draws,
+                 X_panel, panel_varnames, Y_key_indices, n_factors, n_key, n, p, data,
+                 varnames, manifest::Union{ReproManifest,Nothing}) where {T<:AbstractFloat} =
+    BayesianFAVARPosterior{T}(B_draws, Sigma_draws, factor_draws, loadings_draws, lambda_y_draws,
+                     X_panel, panel_varnames, Y_key_indices, n_factors, n_key, n, p, data,
+                     varnames, nothing, manifest)
 
 # =============================================================================
 # Accessors
@@ -179,7 +195,8 @@ function to_var(favar::FAVARModel{T}) where {T}
     bic_val = log_det + k_sys * log(T_eff) / T_eff
     hqic_val = log_det + 2 * k_sys * log(log(T_eff)) / T_eff
 
-    VARModel(Y_aug, p, B, U, Sigma, aic_val, bic_val, hqic_val, favar.varnames)
+    VARModel(Y_aug, p, B, U, Sigma, aic_val, bic_val, hqic_val, favar.varnames,
+             favar.dates === nothing ? nothing : copy(favar.dates))
 end
 
 # =============================================================================

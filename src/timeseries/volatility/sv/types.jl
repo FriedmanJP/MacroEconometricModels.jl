@@ -49,21 +49,29 @@ struct SVModel{T<:AbstractFloat} <: AbstractVolatilityModel
     n_samples::Int
     rho_post::Vector{T}
     nu_post::Vector{T}
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
 SVModel{T}(y, h_draws, mu_post, phi_post, sigma_eta_post, volatility_mean,
            volatility_quantiles, quantile_levels, dist, leverage, n_samples;
-           rho_post=T[], nu_post=T[], manifest=nothing) where {T<:AbstractFloat} =
+           rho_post=T[], nu_post=T[], dates=nothing, manifest=nothing) where {T<:AbstractFloat} =
     SVModel{T}(y, h_draws, mu_post, phi_post, sigma_eta_post, volatility_mean,
                volatility_quantiles, quantile_levels, dist, leverage, n_samples,
-               rho_post, nu_post, manifest)
+               rho_post, nu_post, dates, manifest)
+SVModel{T}(y, h_draws, mu_post, phi_post, sigma_eta_post, volatility_mean,
+           volatility_quantiles, quantile_levels, dist, leverage, n_samples,
+           rho_post::Vector{T}, nu_post::Vector{T},
+           manifest::Union{ReproManifest,Nothing}) where {T<:AbstractFloat} =
+    SVModel{T}(y, h_draws, mu_post, phi_post, sigma_eta_post, volatility_mean,
+               volatility_quantiles, quantile_levels, dist, leverage, n_samples,
+               rho_post, nu_post, nothing, manifest)
 SVModel(y, h_draws, mu_post, phi_post, sigma_eta_post, volatility_mean,
         volatility_quantiles, quantile_levels, dist, leverage, n_samples;
-        rho_post=eltype(y)[], nu_post=eltype(y)[], manifest=nothing) =
+        rho_post=eltype(y)[], nu_post=eltype(y)[], dates=nothing, manifest=nothing) =
     SVModel{eltype(y)}(y, h_draws, mu_post, phi_post, sigma_eta_post, volatility_mean,
                        volatility_quantiles, quantile_levels, dist, leverage, n_samples,
-                       rho_post, nu_post, manifest)
+                       rho_post, nu_post, dates, manifest)
 
 # Accessors needed by _show_volatility_model
 # SVModel doesn't have omega/alpha/beta, so we define mu/omega for display compatibility

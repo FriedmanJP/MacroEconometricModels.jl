@@ -70,7 +70,8 @@ function _to_bvar_posterior(bfavar::BayesianFAVARPosterior{T}) where {T}
         bfavar.data,
         :diffuse,                   # prior (placeholder)
         :gibbs,                     # sampler
-        bfavar.varnames
+        bfavar.varnames;
+        dates=bfavar.dates === nothing ? nothing : copy(bfavar.dates)
     )
 end
 
@@ -1090,6 +1091,10 @@ function historical_decomposition(sdfm::StructuralDFM{T},
     slice_idx = (T_eff - T_out + 1):T_eff
     shocks = _sdfm_structural_shocks(sdfm)          # T_eff × q
     shocks_out = T_out == T_eff ? shocks : shocks[slice_idx, :]
+    src_dates = sdfm.dates !== nothing ? sdfm.dates : sdfm.gdfm.dates
+    obs_range = (sdfm.p_var + first(slice_idx)):(sdfm.p_var + last(slice_idx))
+    hd_dts = (src_dates !== nothing && length(src_dates) >= last(obs_range)) ?
+             String[src_dates[t] for t in obs_range] : nothing
     if sdfm.method === :fhlz
         if space === :factor
             Theta_f = [s == 1 ? Matrix{T}(sdfm.B0) : zeros(T, size(sdfm.B0)...) for s in 1:T_eff]
@@ -1100,7 +1105,7 @@ function historical_decomposition(sdfm::StructuralDFM{T},
             actual_f = T_out == T_eff ? actual_f_full : actual_f_full[slice_idx, :]
             init_f = T_out == T_eff ? init_f_full : init_f_full[slice_idx, :]
             return HistoricalDecomposition{T}(contrib_f, init_f, actual_f, shocks_out,
-                T_out, copy(fv.varnames), copy(sdfm.shock_names), sdfm.identification)
+                T_out, copy(fv.varnames), copy(sdfm.shock_names), sdfm.identification; dates=hd_dts)
         end
         X = sdfm.gdfm.X
         N = size(X, 2)
@@ -1129,7 +1134,7 @@ function historical_decomposition(sdfm::StructuralDFM{T},
         init = T_out == T_eff ? init_full : init_full[slice_idx, :]
         actual = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
         return HistoricalDecomposition{T}(contrib, init, actual, shocks_out, T_out,
-            copy(sdfm.varnames), sn, sdfm.identification)
+            copy(sdfm.varnames), sn, sdfm.identification; dates=hd_dts)
     end
     Theta = _sdfm_structural_ma(sdfm, T_eff)        # Vector of r×q over full effective sample
     contrib_f_full = _compute_hd_contributions(shocks, Theta)
@@ -1140,10 +1145,10 @@ function historical_decomposition(sdfm::StructuralDFM{T},
     init_f = T_out == T_eff ? init_f_full : init_f_full[slice_idx, :]
     if space === :factor
         return HistoricalDecomposition{T}(contrib_f, init_f, actual_f, shocks_out,
-            T_out, copy(fv.varnames), copy(sdfm.shock_names), sdfm.identification)
+            T_out, copy(fv.varnames), copy(sdfm.shock_names), sdfm.identification; dates=hd_dts)
     end
     _project_hd_to_panel(sdfm, contrib_f, init_f, shocks_out, T_out,
-                         include_idiosyncratic; slice_idx=slice_idx)
+                         include_idiosyncratic; slice_idx=slice_idx, dates=hd_dts)
 end
 
 """Structural shocks ε_t from factor-VAR residuals and stored B0 (`T_eff × q`)."""
@@ -1169,7 +1174,8 @@ end
 
 function _project_hd_to_panel(sdfm::StructuralDFM{T}, contrib_f::Array{T,3},
     init_f::Matrix{T}, shocks::Matrix{T}, T_hd::Int, include_idiosyncratic::Bool;
-    slice_idx::AbstractUnitRange{Int}=1:T_hd) where {T<:AbstractFloat}
+    slice_idx::AbstractUnitRange{Int}=1:T_hd,
+    dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
     Lambda = sdfm.method === :fglr ? sdfm.loadings_static : sdfm.loadings_td
     N = size(Lambda, 1)
     q = size(contrib_f, 3)
@@ -1204,7 +1210,7 @@ function _project_hd_to_panel(sdfm::StructuralDFM{T}, contrib_f::Array{T,3},
         push!(sn, "Idiosyncratic")
     end
     HistoricalDecomposition{T}(contrib, init, actual, shocks, T_hd,
-        copy(sdfm.varnames), sn, sdfm.identification)
+        copy(sdfm.varnames), sn, sdfm.identification; dates=dates)
 end
 
 # =============================================================================
@@ -1277,7 +1283,7 @@ function forecast(sdfm::StructuralDFM{T}, h::Int;
         end
     end
     _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se,
-        h, T(conf_level), ci_method)
+        h, T(conf_level), ci_method; dates=sdfm.dates !== nothing ? sdfm.dates : sdfm.gdfm.dates)
 end
 
 function _forecast_sdfm_fhlz(sdfm::StructuralDFM{T}, h::Int;
@@ -1357,7 +1363,7 @@ function _forecast_sdfm_fhlz(sdfm::StructuralDFM{T}, h::Int;
         end
     end
     _build_factor_forecast(F_fc, X_fc, F_lo, F_hi, X_lo, X_hi, F_se, X_se,
-        h, T(conf_level), ci_method)
+        h, T(conf_level), ci_method; dates=sdfm.dates !== nothing ? sdfm.dates : sdfm.gdfm.dates)
 end
 
 # =============================================================================

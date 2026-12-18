@@ -156,6 +156,8 @@ function xtset(df::DataFrame, group_col::Union{Symbol,AbstractString},
             tlabels = Dates.Date[Dates.Date(t) for t in raw_times]
         elseif et_t <: Dates.DateTime && !any(ismissing, raw_times)
             tlabels = Dates.DateTime[Dates.DateTime(t) for t in raw_times]
+        elseif et_t <: Real && !(et_t <: Bool) && !any(ismissing, raw_times)
+            tlabels = _format_period_vector(Float64[Float64(t) for t in raw_times], frequency)
         else
             tlabels = String[string(t) for t in raw_times]
         end
@@ -315,7 +317,13 @@ function group_data(d::PanelData{T}, g::Int) where {T}
     1 <= g <= d.n_groups || throw(ArgumentError("Group index $g out of range 1:$(d.n_groups)"))
     mask = d.group_id .== g
     ti = d.time_id[mask]
-    dt = d.time_labels === nothing ? nothing : d.time_labels[mask]
+    dt = if d.time_labels !== nothing
+        d.time_labels[mask]
+    elseif !isempty(ti) && ((all(y -> 1000 <= y <= 3000, ti)) || (d.frequency == Yearly && minimum(ti) >= 100))
+        String[string(y) for y in ti]
+    else
+        nothing
+    end
     TimeSeriesData(d.data[mask, :];
                    varnames=copy(d.varnames),
                    frequency=d.frequency,

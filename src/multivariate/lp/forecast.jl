@@ -147,7 +147,8 @@ function forecast(lp::LPModel{T}, shock_path::AbstractVector{<:Real};
     end
 
     LPForecast(forecasts, ci_lower, ci_upper, se_mat, H,
-               lp.response_vars, lp.shock_var, shock_path_T, T(conf_level), ci_method, lp.varnames)
+               lp.response_vars, lp.shock_var, shock_path_T, T(conf_level), ci_method,
+               lp.varnames, lp.dates === nothing ? nothing : copy(lp.dates))
 end
 
 """Build the control vector from LP model's last observations.
@@ -303,7 +304,9 @@ function forecast(slp::StructuralLP{T}, shock_idx::Int,
         push!(mapped_names, shock_label)
         length(mapped_names)
     end
+    fc_dates = slp.dates !== nothing ? copy(slp.dates) :
+               (fc.dates === nothing ? nothing : copy(fc.dates))
     LPForecast(fc.forecast, fc.ci_lower, fc.ci_upper, fc.se, fc.horizon,
                collect(1:n), shock_pos, fc.shock_path, fc.conf_level, fc.ci_method,
-               mapped_names)
+               mapped_names, fc_dates)
 end

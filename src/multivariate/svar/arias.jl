@@ -311,7 +311,10 @@ struct NarrativeShockRestriction <: AbstractSVARRestriction
     shock::Int
     dates::Vector{Int}
     sign::Int
+    date_labels::Union{Nothing,Vector{String}}
 end
+NarrativeShockRestriction(shock::Int, dates::Vector{Int}, sign::Int) =
+    NarrativeShockRestriction(shock, dates, sign, nothing)
 
 """
     NarrativeContributionRestriction <: AbstractSVARRestriction
@@ -495,7 +498,8 @@ end
 function _validate_restriction(r::NarrativeShockRestriction, n_vars::Int)
     _check_index(r.shock, n_vars, "shock")
     r.sign in (-1, 1) || throw(ArgumentError("sign must be -1 or +1"))
-    isempty(r.dates) && throw(ArgumentError("narrative dates must be nonempty"))
+    has_lbls = r.date_labels !== nothing && !isempty(r.date_labels)
+    (isempty(r.dates) && !has_lbls) && throw(ArgumentError("narrative dates must be nonempty"))
     all(d -> d >= 1, r.dates) || throw(ArgumentError("narrative dates must be ≥ 1"))
 end
 function _validate_restriction(r::NarrativeContributionRestriction, n_vars::Int)
@@ -897,10 +901,64 @@ function _omega_hat(restrictions::SVARRestrictions, irf::AbstractArray{T,3}, n::
     T(n_ok) / T(n_sims)
 end
 
+function _resolve_narrative_date_idx(lbl::AbstractString, post_lag_dates::Vector{String})::Int
+    st = strip(lbl)
+    idx = findfirst(==(st), post_lag_dates)
+    idx !== nothing && return idx
+    dt = tryparse(Dates.Date, st)
+    if dt !== nothing
+        for freq in (Quarterly, Monthly, Yearly, SemiAnnual, Daily)
+            fmt = _format_date(dt, freq)
+            idx = findfirst(==(fmt), post_lag_dates)
+            idx !== nothing && return idx
+        end
+    else
+        for freq in (Quarterly, Monthly, Yearly, SemiAnnual)
+            idx = findfirst(d -> _format_date(d, freq) == st, post_lag_dates)
+            idx !== nothing && return idx
+        end
+    end
+    throw(ArgumentError(
+        "Narrative calendar date '$st' not found in post-lag residual sample ($(first(post_lag_dates)) – $(last(post_lag_dates)))"))
+end
+
+function _resolve_narrative_restrictions(restrictions::SVARRestrictions,
+                                         model_dates::Union{Nothing,Vector{String}},
+                                         p::Int,
+                                         T_eff::Int)::SVARRestrictions
+    needs_res = any(r -> r isa NarrativeShockRestriction && isempty(r.dates) &&
+                         r.date_labels !== nothing && !isempty(r.date_labels),
+                    restrictions.signs)
+    needs_res || return restrictions
+    (model_dates === nothing || isempty(model_dates)) && throw(ArgumentError(
+        "Cannot resolve calendar narrative restriction dates: model has no attached `dates`"))
+    post_lag = if length(model_dates) == p + T_eff
+        model_dates[(p + 1):end]
+    elseif length(model_dates) == T_eff
+        model_dates
+    elseif length(model_dates) > T_eff
+        model_dates[(end - T_eff + 1):end]
+    else
+        throw(ArgumentError(
+            "Model dates length ($(length(model_dates))) cannot cover residual sample (T_eff=$T_eff, p=$p)"))
+    end
+    new_signs = AbstractSVARRestriction[
+        if r isa NarrativeShockRestriction && isempty(r.dates) && r.date_labels !== nothing
+            idxs = Int[_resolve_narrative_date_idx(lbl, post_lag) for lbl in r.date_labels]
+            NarrativeShockRestriction(r.shock, idxs, r.sign, r.date_labels)
+        else
+            r
+        end for r in restrictions.signs
+    ]
+    return SVARRestrictions(restrictions.zeros, new_signs, restrictions.n_vars, restrictions.n_shocks)
+end
+
 function _validate_narrative_sample(restrictions::SVARRestrictions, T_eff::Int)
     T_eff >= 1 || throw(ArgumentError("narrative restrictions require VAR residuals"))
     for r in restrictions.signs
         if r isa NarrativeShockRestriction
+            isempty(r.dates) && r.date_labels !== nothing && throw(ArgumentError(
+                "Unresolved calendar narrative dates $(r.date_labels); pass a dated model with `dates`"))
             for d in r.dates
                 (1 <= d <= T_eff) || throw(ArgumentError(
                     "narrative date $d out of residual sample 1:$T_eff"))
@@ -1839,6 +1897,7 @@ function identify_arias(model::VARModel{T}, restrictions::SVARRestrictions, hori
     n_nar_sims = 0
     if has_narrative
         n_narrative_sims >= 1 || throw(ArgumentError("n_narrative_sims must be ≥ 1"))
+        restrictions = _resolve_narrative_restrictions(restrictions, model.dates, model.p, size(model.U, 1))
         _validate_narrative_sample(restrictions, size(model.U, 1))
         n_nar_sims = n_narrative_sims
     end
@@ -2077,7 +2136,10 @@ function identify_arias_bayesian(post::BVARPosterior, restrictions::SVARRestrict
     if n_samples >= 1
         m1 = parameters_to_model(b_vecs[1, :], sigmas[1, :], p, n, use_data)
         _assert_rwz_identified(restrictions, m1; rng=rng)
-        has_narrative && _validate_narrative_sample(restrictions, size(m1.U, 1))
+        if has_narrative
+            restrictions = _resolve_narrative_restrictions(restrictions, post.dates, p, size(m1.U, 1))
+            _validate_narrative_sample(restrictions, size(m1.U, 1))
+        end
     end
 
     mrow = size(b_vecs, 2) ÷ n
@@ -2593,11 +2655,40 @@ requiring the structural shock `shock` to have `sign` at each observation index 
 # Returns
 - [`NarrativeShockRestriction`](@ref).
 """
-function narrative_shock_restriction(shock::Int, dates, sign::Symbol)
-    ds = collect(Int, dates)
-    isempty(ds) && throw(ArgumentError("narrative dates must be nonempty"))
-    all(d -> d >= 1, ds) || throw(ArgumentError("narrative dates must be ≥ 1"))
-    NarrativeShockRestriction(shock, ds, _parse_sign(sign))
+function narrative_shock_restriction(shock::Int, dates, sign::Symbol;
+                                     model=nothing,
+                                     dates_ref::Union{Nothing,AbstractVector}=nothing,
+                                     lags::Int=0)
+    sgn = _parse_sign(sign)
+    items = dates isa Union{AbstractString,Dates.Date,Dates.DateTime} ? Any[dates] : collect(dates)
+    isempty(items) && throw(ArgumentError("narrative dates must be nonempty"))
+    if all(x -> x isa Integer && !(x isa Bool), items)
+        ds = Int[Int(x) for x in items]
+        all(d -> d >= 1, ds) || throw(ArgumentError("narrative dates must be ≥ 1"))
+        return NarrativeShockRestriction(shock, ds, sgn, nothing)
+    elseif all(x -> x isa Union{AbstractString,Dates.Date,Dates.DateTime}, items)
+        lbls = String[x isa Union{Dates.Date,Dates.DateTime} ? Dates.format(Dates.Date(x), "yyyy-mm-dd") : String(strip(x)) for x in items]
+        if model !== nothing
+            mdts = hasfield(typeof(model), :dates) ? getfield(model, :dates) : nothing
+            mp = hasfield(typeof(model), :p) ? getfield(model, :p) : lags
+            mTeff = hasfield(typeof(model), :U) ? size(model.U, 1) :
+                    (hasfield(typeof(model), :data) ? size(model.data, 1) - mp : length(mdts) - mp)
+            tmp = SVARRestrictions(max(shock, 1);
+                                   zeros=AbstractSVARRestriction[],
+                                   signs=AbstractSVARRestriction[NarrativeShockRestriction(shock, Int[], sgn, lbls)])
+            return _resolve_narrative_restrictions(tmp, mdts, mp, mTeff).signs[1]::NarrativeShockRestriction
+        elseif dates_ref !== nothing
+            ref_strs = _coerce_model_dates(dates_ref)
+            ref_strs === nothing && throw(ArgumentError("dates_ref must be non-empty"))
+            post_lag = lags > 0 ? ref_strs[(lags + 1):end] : ref_strs
+            ds = Int[_resolve_narrative_date_idx(lbl, post_lag) for lbl in lbls]
+            return NarrativeShockRestriction(shock, ds, sgn, lbls)
+        end
+        return NarrativeShockRestriction(shock, Int[], sgn, lbls)
+    else
+        throw(ArgumentError(
+            "narrative dates must be 1-based integer indices or calendar strings / Dates.Date values"))
+    end
 end
 
 """

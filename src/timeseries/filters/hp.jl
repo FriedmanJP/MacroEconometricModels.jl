@@ -191,24 +191,26 @@ result = filter_hp(y; lambda=6.25)  # annual data
 # References
 - Hodrick, R. J., & Prescott, E. C. (1997). *JMCB* 29(1): 1–16.
 """
-function filter_hp(y::AbstractVector{T}; lambda::Real=T(1600)) where {T<:AbstractFloat}
+function filter_hp(y::AbstractVector{T}; lambda::Real=T(1600),
+                   dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
     T_obs = length(y)
     T_obs < 3 && throw(ArgumentError("HP filter requires at least 3 observations, got $T_obs"))
     lambda < 0 && throw(ArgumentError("lambda must be non-negative, got $lambda"))
+    dts = _coerce_model_dates(dates; len=T_obs)
 
     lam = T(lambda)
 
     # Special case: lambda = 0 means no smoothing → trend = y
     if lam == zero(T)
-        return HPFilterResult(copy(Vector{T}(y)), zeros(T, T_obs), lam, T_obs)
+        return HPFilterResult(copy(Vector{T}(y)), zeros(T, T_obs), lam, T_obs, dts)
     end
 
     # Solve (I + λ D'D) τ = y via pure-Julia O(T) pentadiagonal LDLᵀ (#992)
     tau = _hp_solve_pentadiag(y, lam)
     cyc = Vector{T}(y) .- tau
 
-    HPFilterResult(tau, cyc, lam, T_obs)
+    HPFilterResult(tau, cyc, lam, T_obs, dts)
 end
 
 # Float64 fallback for non-float input

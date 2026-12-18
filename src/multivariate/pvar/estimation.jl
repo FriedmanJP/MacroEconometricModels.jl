@@ -67,6 +67,22 @@ model = estimate_pvar(pd, 2; steps=:two_step)
 model = estimate_pvar(pd, 1; system_instruments=true, steps=:two_step)
 ```
 """
+function _panel_unique_dates(d::PanelData)::Union{Nothing,Vector{String}}
+    uniq_tids = sort(unique(d.time_id))
+    isempty(uniq_tids) && return nothing
+    if d.time_labels !== nothing && length(d.time_labels) == length(d.time_id)
+        out = Vector{String}(undef, length(uniq_tids))
+        for (i, tid) in enumerate(uniq_tids)
+            idx = findfirst(==(tid), d.time_id)
+            out[i] = idx === nothing ? string(tid) : _format_date(d.time_labels[idx], d.frequency)
+        end
+        return out
+    elseif all(t -> 1000 <= t <= 3000, uniq_tids) || (d.frequency == Yearly && minimum(uniq_tids) >= 100)
+        return String[string(t) for t in uniq_tids]
+    end
+    return nothing
+end
+
 function estimate_pvar(d::PanelData{T}, p::Int;
                        dependent_vars::Union{Vector{String},Nothing}=nothing,
                        predet_vars::Vector{String}=String[],
@@ -80,7 +96,8 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                        collapse::Bool=false,
                        pca_instruments::Bool=false,
                        pca_max_components::Int=0,
-                       max_iter::Int=100) where {T<:AbstractFloat}
+                       max_iter::Int=100,
+                       dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _estimate_pvar_impl(d, p;
                         dependent_vars=dependent_vars, predet_vars=predet_vars,
                         exog_vars=exog_vars, transformation=transformation,
@@ -89,7 +106,7 @@ function estimate_pvar(d::PanelData{T}, p::Int;
                         max_lag_endo=max_lag_endo, collapse=collapse,
                         pca_instruments=pca_instruments,
                         pca_max_components=pca_max_components, max_iter=max_iter,
-                        common_sample_skip=0)
+                        common_sample_skip=0, dates=dates)
 end
 
 function _estimate_pvar_impl(d::PanelData{T}, p::Int;
@@ -106,7 +123,8 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
                              pca_instruments::Bool=false,
                              pca_max_components::Int=0,
                              max_iter::Int=100,
-                             common_sample_skip::Int=0) where {T<:AbstractFloat}
+                             common_sample_skip::Int=0,
+                             dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     # Validate inputs
     p < 1 && throw(ArgumentError("Number of lags p must be positive, got p=$p"))
     common_sample_skip < 0 && throw(ArgumentError("common_sample_skip must be non-negative, got $common_sample_skip"))
@@ -554,6 +572,7 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
 
     _pvar_check_boundary_roots("estimate_pvar", Phi, m_dim, p)
 
+    pvar_dts = dates !== nothing ? _coerce_model_dates(dates; freq=d.frequency) : _panel_unique_dates(d)
     PVARModel{T}(
         Phi, Sigma, SE, PVAL,
         m_dim, p, n_predet, n_exog,
@@ -564,7 +583,8 @@ function _estimate_pvar_impl(d::PanelData{T}, p::Int;
         (min=min_obs, avg=avg_obs, max=max_obs),
         group_Z, group_resid_trans, W_final, n_inst,
         d, coef_vcov;
-        weighting_matrices=W_eq
+        weighting_matrices=W_eq,
+        dates=pvar_dts
     )
 end
 
@@ -769,7 +789,8 @@ model = estimate_pvar_feols(pd, 2)
 function estimate_pvar_feols(d::PanelData{T}, p::Int;
                              dependent_vars::Union{Vector{String},Nothing}=nothing,
                              predet_vars::Vector{String}=String[],
-                             exog_vars::Vector{String}=String[]) where {T<:AbstractFloat}
+                             exog_vars::Vector{String}=String[],
+                             dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     p < 1 && throw(ArgumentError("Number of lags p must be positive"))
 
     dep_names = something(dependent_vars, copy(d.varnames))
@@ -898,6 +919,7 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
 
     _pvar_check_boundary_roots("estimate_pvar_feols", Phi, m_dim, p)
 
+    pvar_dts = dates !== nothing ? _coerce_model_dates(dates; freq=d.frequency) : _panel_unique_dates(d)
     PVARModel{T}(
         Phi, Sigma, SE, PVAL,
         m_dim, p, n_predet, n_exog,
@@ -907,7 +929,8 @@ function estimate_pvar_feols(d::PanelData{T}, p::Int;
         N, n_periods_max, total_obs,
         (min=minimum(eff_obs), avg=mean(eff_obs), max=maximum(eff_obs)),
         empty_Z, group_E, zeros(T, 0, 0), 0,
-        d, coef_vcov
+        d, coef_vcov;
+        dates=pvar_dts
     )
 end
 

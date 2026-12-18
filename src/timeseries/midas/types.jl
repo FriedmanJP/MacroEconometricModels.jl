@@ -168,4 +168,11 @@ struct MIDASForecast{T<:AbstractFloat} <: AbstractForecastResult{T}
     se::Vector{T}
     horizon::Int
     conf_level::T
+    dates::Union{Nothing,Vector{String}}
 end
+
+MIDASForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level) where {T<:AbstractFloat} =
+    MIDASForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, nothing)
+MIDASForecast(forecast::Vector{T}, ci_lower::Vector{T}, ci_upper::Vector{T},
+              se::Vector{T}, horizon::Int, conf_level::T) where {T<:AbstractFloat} =
+    MIDASForecast{T}(forecast, ci_lower, ci_upper, se, horizon, conf_level, nothing)

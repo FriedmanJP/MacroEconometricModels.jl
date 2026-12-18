@@ -71,6 +71,7 @@ function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
     hyper::Union{Nothing,MinnesotaHyperparameters}=nothing,
     hyperopt::Symbol=:glp,
     varnames::Union{Vector{String},Nothing}=nothing,
+    dates::Union{Nothing,AbstractVector}=nothing,
     seed::Union{Integer,Nothing}=nothing,
     rng::AbstractRNG=Random.default_rng()
 ) where {T<:AbstractFloat}
@@ -82,6 +83,7 @@ function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
     _validate_data(Y, "Y")
     T_obs, n = size(Y)
     validate_var_inputs(T_obs, n, p; allow_underdetermined=(prior == :minnesota))
+    dts = _coerce_model_dates(dates; len=T_obs)
 
     # Reproducibility (T246/#345): when a `seed` is given, own the RNG so the
     # posterior can be reproduced bit-for-bit from the recorded seed.
@@ -174,7 +176,8 @@ function estimate_bvar(Y::AbstractMatrix{T}, p::Int;
     _bvar_check_boundary_roots("estimate_bvar", post.B_draws, post.n, post.p)
 
     return BVARPosterior{T}(post.B_draws, post.Sigma_draws, post.n_draws, post.p, post.n,
-                            post.data, post.prior, post.sampler, post.varnames; manifest=manifest)
+                            post.data, post.prior, post.sampler, post.varnames;
+                            dates=dts, manifest=manifest)
 end
 
 @float_fallback estimate_bvar Y
@@ -609,7 +612,7 @@ function forecast(post::BVARPosterior{T}, h::Int;
     end
 
     BVARForecast{T}(point, ci_lower, ci_upper, h, T(conf_level), est_central, post.varnames,
-                    store_draws ? copy(sim_valid) : nothing)
+                    store_draws ? copy(sim_valid) : nothing, post.dates)
 end
 
 # =============================================================================

@@ -816,10 +816,14 @@ function historical_decomposition(post::BVARPosterior, horizon::Int=0;
     end
     # MC honesty (#244): non-stationary / unidentified posterior draws are
     # skipped (valid_count usable).
+    hd_dates = (post.dates !== nothing && length(post.dates) >= size(use_data, 1)) ?
+        copy(post.dates[(p + slice_idx[1]):(p + slice_idx[end])]) :
+        ((post.dates !== nothing && length(post.dates) == T_eff) ? copy(post.dates[slice_idx]) : nothing)
     result = BayesianHistoricalDecomposition{ET}(
         contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual_out, T_out,
         post.varnames, snames, q_vec, method,
-        samples, valid_count, samples - valid_count
+        samples, valid_count, samples - valid_count;
+        dates=hd_dates
     )
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("method" => String(method), "max_draws" => max_draws)))
@@ -1138,10 +1142,14 @@ function historical_decomposition(
         copy(r.varnames)
     end
     n_req = n_acc + r.n_unidentified
+    hd_dates = (use_post.dates !== nothing && length(use_post.dates) >= size(use_data, 1)) ?
+        copy(use_post.dates[(p + slice_idx[1]):(p + slice_idx[end])]) :
+        ((use_post.dates !== nothing && length(use_post.dates) == T_eff) ? copy(use_post.dates[slice_idx]) : nothing)
     return BayesianHistoricalDecomposition{T}(
         contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual_out, T_out,
         copy(r.varnames), snames, q_vec, :arias,
-        n_req, n_acc, r.n_unidentified
+        n_req, n_acc, r.n_unidentified;
+        dates=hd_dates
     )
 end
 

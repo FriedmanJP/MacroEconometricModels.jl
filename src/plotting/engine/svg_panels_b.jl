@@ -92,8 +92,8 @@ function _render_scatter_svg(spec::_ScatterPanelSpec, rect::_PanelRect, theme::_
 
     sx = _LinearScale(xlo, xhi, 0.0, w)
     sy = _LinearScale(ylo, yhi, h, 0.0)
-    xtick_vals, xtick_lbls = _svg_x_ticks_for_spec(_TickSpec[], xlo, xhi, w, spec.integer_x;
-                                                   max_int_ticks=10)
+    xlayout = _svg_linear_x_layout(_TickSpec[], xlo, xhi, sx, w, spec.integer_x;
+                                   max_int_ticks=10)
 
     cmap = Dict{String,String}()
     for gs in spec.group_specs
@@ -161,7 +161,7 @@ function _render_scatter_svg(spec::_ScatterPanelSpec, rect::_PanelRect, theme::_
     end
 
     write(io, "</g>\n")
-    _svg_axes_and_frame(io, xtick_vals, xtick_lbls, sx, ytick_vals, ytick_lbls, sy,
+    _svg_axes_and_frame(io, xlayout, ytick_vals, ytick_lbls, sy,
                         w, h, eff_frame, spec.xlabel, spec.ylabel, left_m, theme)
 
     if sub_n > 0
@@ -234,9 +234,12 @@ function _render_heatmap_svg(spec::_HeatmapPanelSpec, rect::_PanelRect, theme::_
     left_m = _svg_band_left_margin(spec.row_labels, spec.ylabel; min_m=64.0, max_m=130.0)
     top_m = 10.0
     right_m = _heatmap_right_margin(spec.discrete)
-    bot_m = isempty(strip(spec.xlabel)) ? 26.0 : 40.0
+    base_bot_m = isempty(strip(spec.xlabel)) ? 26.0 : 40.0
     avail_w = max(rect.w - left_m - right_m, 48.0)
     w, nat_h, xshift = _heatmap_geometry(nr, nc, avail_w)
+    bx = _BandScale(spec.col_labels, 0.0, w, 0.02)
+    xlayout_hm = _svg_band_x_layout(spec.col_labels, bx, w, left_m + xshift, spec.xlabel)
+    bot_m = base_bot_m + xlayout_hm.extra_bot
     h = max(rect.h - top_m - bot_m, nat_h)
 
     finite_vals = Float64[]
@@ -275,7 +278,6 @@ function _render_heatmap_svg(spec::_HeatmapPanelSpec, rect::_PanelRect, theme::_
         write(defs_io, "</linearGradient>\n")
     end
 
-    bx = _BandScale(spec.col_labels, 0.0, w, 0.02)
     by = _BandScale(spec.row_labels, 0.0, h, 0.02)
     cw = _bandwidth(bx)
     ch = _bandwidth(by)
@@ -340,17 +342,8 @@ function _render_heatmap_svg(spec::_HeatmapPanelSpec, rect::_PanelRect, theme::_
         end
     end
 
-    # Column and row axes (with dynamic striding on both axes)
-    c_stride = max(1, cld(max(nc, 1), 10))
-    for i in 1:c_stride:nc
-        clbl = spec.col_labels[i]
-        px = _svg_num(_band_center(bx, clbl))
-        write(io, "<line x1=\"", px, "\" y1=\"", _svg_num(h), "\" x2=\"", px,
-              "\" y2=\"", _svg_num(h + 4.0), "\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
-        write(io, "<text x=\"", px, "\" y=\"", _svg_num(h + 15.0),
-              "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
-              theme.ink_muted, "\">", _esc_xml(_svg_trunc_label(clbl, 14)), "</text>\n")
-    end
+    # Column and row axes (5-layer anti-overlap on x, dynamic striding on y)
+    _svg_write_x_ticks(io, xlayout_hm, h, false, theme)
     r_stride = max(1, cld(max(nr, 1), max(2, floor(Int, h / 14.0))))
     for i in 1:r_stride:nr
         rlbl = spec.row_labels[i]
@@ -366,11 +359,7 @@ function _render_heatmap_svg(spec::_HeatmapPanelSpec, rect::_PanelRect, theme::_
     write(io, "<line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"", _svg_num(h),
           "\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
 
-    if !isempty(strip(spec.xlabel))
-        write(io, "<text x=\"", _svg_num(0.5 * w), "\" y=\"", _svg_num(h + 33.0),
-              "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"11\" fill=\"",
-              theme.ink_muted, "\">", _esc_xml(spec.xlabel), "</text>\n")
-    end
+    _svg_write_xlabel(io, spec.xlabel, w, h, xlayout_hm, theme)
     if !isempty(strip(spec.ylabel))
         _svg_write_ylabel(io, spec.ylabel, h, left_m, theme)
     end
@@ -460,7 +449,7 @@ function _render_histogram_svg(spec::_HistogramPanelSpec, rect::_PanelRect, them
 
     sx = _LinearScale(xlo, xhi, 0.0, w)
     sy = _LinearScale(ylo, yhi, h, 0.0)
-    xtick_vals, xtick_lbls = _svg_x_ticks_for_spec(_TickSpec[], xlo, xhi, w, false)
+    xlayout = _svg_linear_x_layout(_TickSpec[], xlo, xhi, sx, w, false)
     cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
 
     io = IOBuffer()
@@ -495,7 +484,7 @@ function _render_histogram_svg(spec::_HistogramPanelSpec, rect::_PanelRect, them
 
     _svg_ref_lines(io, spec.ref_lines, sx, sy, w, h, theme)
     write(io, "</g>\n")
-    _svg_axes_and_frame(io, xtick_vals, xtick_lbls, sx, ytick_vals, ytick_lbls, sy,
+    _svg_axes_and_frame(io, xlayout, ytick_vals, ytick_lbls, sy,
                         w, h, eff_frame, spec.xlabel, spec.ylabel, left_m, theme)
     write(io, "</g>\n")
 
@@ -596,21 +585,8 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
 
         write(io, "</g>\n")
         inward = (eff_frame === :box)
-        for i in eachindex(vtick_vals)
-            px = sx(vtick_vals[i])
-            (isfinite(px) && -1.0 <= px <= w + 1.0) || continue
-            pxs = _svg_num(clamp(px, 0.0, w))
-            write(io, "<line x1=\"", pxs, "\" y1=\"", _svg_num(h), "\" x2=\"", pxs,
-                  "\" y2=\"", _svg_num(inward ? h - 3.5 : h + 4.0), "\" stroke=\"",
-                  theme.spine, "\" stroke-width=\"1\"/>\n")
-            if inward
-                write(io, "<line x1=\"", pxs, "\" y1=\"0\" x2=\"", pxs,
-                      "\" y2=\"3.5\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
-            end
-            write(io, "<text x=\"", pxs, "\" y=\"", _svg_num(h + 15.0),
-                  "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
-                  theme.ink_muted, "\">", _esc_xml(vtick_lbls[i]), "</text>\n")
-        end
+        xlayout_bxh = _svg_linear_x_layout(_TickSpec[], vlo, vhi, sx, w, false)
+        _svg_write_x_ticks(io, xlayout_bxh, h, inward, theme)
         for grp in groups
             py = _svg_num(_band_center(bs, grp))
             write(io, "<line x1=\"0\" y1=\"", py, "\" x2=\"", inward ? "3.5" : "-4",
@@ -646,9 +622,11 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
     else
         left_m = _svg_left_margin(vtick_lbls, spec.ylabel)
         w = max(rect.w - left_m - right_m, 40.0)
-        h = max(rect.h - top_m - bot_m, 40.0)
-        plot_x = left_m; plot_w = w
         bs = _BandScale(groups, 0.0, w, 0.3)
+        xlayout_bxv = _svg_band_x_layout(groups, bs, w, left_m, spec.xlabel)
+        bot_m_bxv = bot_m + xlayout_bxv.extra_bot
+        h = max(rect.h - top_m - bot_m_bxv, 40.0)
+        plot_x = left_m; plot_w = w
         sy = _LinearScale(vlo, vhi, h, 0.0)
         bw = _bandwidth(bs)
         cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
@@ -697,21 +675,7 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
 
         write(io, "</g>\n")
         inward = (eff_frame === :box)
-        stride = max(1, cld(max(length(groups), 1), 8))
-        for i in 1:stride:length(groups)
-            grp = groups[i]
-            px = _svg_num(_band_center(bs, grp))
-            write(io, "<line x1=\"", px, "\" y1=\"", _svg_num(h), "\" x2=\"", px,
-                  "\" y2=\"", _svg_num(inward ? h - 3.5 : h + 4.0), "\" stroke=\"",
-                  theme.spine, "\" stroke-width=\"1\"/>\n")
-            if inward
-                write(io, "<line x1=\"", px, "\" y1=\"0\" x2=\"", px,
-                      "\" y2=\"3.5\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
-            end
-            write(io, "<text x=\"", px, "\" y=\"", _svg_num(h + 15.0),
-                  "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
-                  theme.ink_muted, "\">", _esc_xml(_svg_trunc_label(grp, 14)), "</text>\n")
-        end
+        _svg_write_x_ticks(io, xlayout_bxv, h, inward, theme)
         for i in eachindex(vtick_vals)
             py = sy(vtick_vals[i])
             (isfinite(py) && -1.0 <= py <= h + 1.0) || continue
@@ -736,16 +700,12 @@ function _render_box_svg(spec::_BoxPanelSpec, rect::_PanelRect, theme::_SVGTheme
             write(io, "<line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"", _svg_num(h),
                   "\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
         end
-        if !isempty(strip(spec.xlabel))
-            write(io, "<text x=\"", _svg_num(0.5 * w), "\" y=\"", _svg_num(h + 33.0),
-                  "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"11\" fill=\"",
-                  theme.ink_muted, "\">", _esc_xml(spec.xlabel), "</text>\n")
-        end
+        _svg_write_xlabel(io, spec.xlabel, w, h, xlayout_bxv, theme)
         if !isempty(strip(spec.ylabel))
             _svg_write_ylabel(io, spec.ylabel, h, left_m, theme)
         end
         write(io, "</g>\n")
-        used_h = top_m + h + bot_m
+        used_h = top_m + h + bot_m_bxv
     end
 
     return _RenderedPanelSVG(String(take!(io)), clip_def, _SVGLegendItem[], used_h, plot_x, plot_w)
@@ -787,8 +747,8 @@ function _render_whisker_svg(spec::_WhiskerPanelSpec, rect::_PanelRect, theme::_
 
     sx = _LinearScale(xlo, xhi, 0.0, w)
     sy = _LinearScale(ylo, yhi, h, 0.0)
-    xtick_vals, xtick_lbls = _svg_x_ticks_for_spec(_TickSpec[], xlo_raw, xhi_raw, w, spec.integer_x;
-                                                   max_int_ticks=12)
+    xlayout = _svg_linear_x_layout(_TickSpec[], xlo_raw, xhi_raw, sx, w, spec.integer_x;
+                                   max_int_ticks=12)
 
     cid, clip_def = _svg_clip_def(id_prefix, spec.id, w, h)
 
@@ -833,7 +793,7 @@ function _render_whisker_svg(spec::_WhiskerPanelSpec, rect::_PanelRect, theme::_
     end
 
     write(io, "</g>\n")
-    _svg_axes_and_frame(io, xtick_vals, xtick_lbls, sx, ytick_vals, ytick_lbls, sy,
+    _svg_axes_and_frame(io, xlayout, ytick_vals, ytick_lbls, sy,
                         w, h, eff_frame, spec.xlabel, spec.ylabel, left_m, theme)
     write(io, "</g>\n")
     return _RenderedPanelSVG(String(take!(io)), clip_def, _SVGLegendItem[], top_m + h + bot_m, left_m, w)
@@ -925,21 +885,17 @@ function _render_coef_plot_svg(spec::_CoefPanelSpec, rect::_PanelRect, theme::_S
 
     write(io, "</g>\n")
     inward = (eff_frame === :box)
+    pxs_cf = Float64[]
+    lbls_cf = String[]
     for i in eachindex(xtick_vals)
         px = sx(xtick_vals[i])
-        (isfinite(px) && -1.0 <= px <= w + 1.0) || continue
-        pxs = _svg_num(clamp(px, 0.0, w))
-        write(io, "<line x1=\"", pxs, "\" y1=\"", _svg_num(h), "\" x2=\"", pxs,
-              "\" y2=\"", _svg_num(inward ? h - 3.5 : h + 4.0), "\" stroke=\"",
-              theme.spine, "\" stroke-width=\"1\"/>\n")
-        if inward
-            write(io, "<line x1=\"", pxs, "\" y1=\"0\" x2=\"", pxs,
-                  "\" y2=\"3.5\" stroke=\"", theme.spine, "\" stroke-width=\"1\"/>\n")
+        if isfinite(px) && -1.0 <= px <= w + 1.0
+            push!(pxs_cf, clamp(px, 0.0, w))
+            push!(lbls_cf, xtick_lbls[i])
         end
-        write(io, "<text x=\"", pxs, "\" y=\"", _svg_num(h + 15.0),
-              "\" text-anchor=\"middle\" font-family=\"DejaVu Sans\" font-size=\"10\" fill=\"",
-              theme.ink_muted, "\">", _esc_xml(xtick_lbls[i]), "</text>\n")
     end
+    xlayout_cf = _XAxisLayout(_place_horizontal_ticks(pxs_cf, lbls_cf, w; min_gap=10.0), false, 0.0, 0.0)
+    _svg_write_x_ticks(io, xlayout_cf, h, inward, theme)
     for nm in names
         py = _svg_num(_band_center(by, nm))
         write(io, "<line x1=\"0\" y1=\"", py, "\" x2=\"", inward ? "3.5" : "-4",

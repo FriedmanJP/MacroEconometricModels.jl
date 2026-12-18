@@ -93,7 +93,7 @@ function forecast(m::GARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, n
     ci_lo = vec(mapslices(x -> quantile(x, alpha_half), paths, dims=1))
     ci_hi = vec(mapslices(x -> quantile(x, one(T) - alpha_half), paths, dims=1))
     se = vec(std(paths, dims=1))
-    VolatilityForecast(fc, ci_lo, ci_hi, se, h, conf_level, :garch)
+    VolatilityForecast(fc, ci_lo, ci_hi, se, h, conf_level, :garch, m.dates)
 end
 
 # =============================================================================
@@ -150,7 +150,7 @@ function forecast(m::EGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
         end
     end
 
-    _build_volatility_forecast(paths, h, conf_level, :egarch)
+    _build_volatility_forecast(paths, h, conf_level, :egarch, m.dates)
 end
 
 # =============================================================================
@@ -213,20 +213,21 @@ function forecast(m::GJRGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO
         end
     end
 
-    _build_volatility_forecast(paths, h, conf_level, :gjr_garch)
+    _build_volatility_forecast(paths, h, conf_level, :gjr_garch, m.dates)
 end
 
 # =============================================================================
 # Shared Forecast Builder
 # =============================================================================
 
-function _build_volatility_forecast(paths::Matrix{T}, h::Int, conf_level::T, model_type::Symbol) where {T}
+function _build_volatility_forecast(paths::Matrix{T}, h::Int, conf_level::T, model_type::Symbol,
+                                    dates::Union{Nothing,Vector{String}}=nothing) where {T}
     alpha_half = (one(T) - conf_level) / 2
     fc = vec(mean(paths, dims=1))
     ci_lo = vec(mapslices(x -> quantile(x, alpha_half), paths, dims=1))
     ci_hi = vec(mapslices(x -> quantile(x, one(T) - alpha_half), paths, dims=1))
     se = vec(std(paths, dims=1))
-    VolatilityForecast(fc, ci_lo, ci_hi, se, h, conf_level, model_type)
+    VolatilityForecast(fc, ci_lo, ci_hi, se, h, conf_level, model_type, dates)
 end
 
 # StatsAPI predict wrappers
@@ -311,7 +312,7 @@ function forecast(m::IGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
     ci_lo = vec(mapslices(x -> quantile(x, alpha_half), paths, dims=1))
     ci_hi = vec(mapslices(x -> quantile(x, one(T) - alpha_half), paths, dims=1))
     se = vec(std(paths, dims=1))
-    VolatilityForecast(fc, ci_lo, ci_hi, se, h, conf_level, :igarch)
+    VolatilityForecast(fc, ci_lo, ci_hi, se, h, conf_level, :igarch, m.dates)
 end
 
 """
@@ -345,7 +346,7 @@ function forecast(m::CGARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
             paths[s, t] = ht
         end
     end
-    _build_volatility_forecast(paths, h, conf_level, :cgarch)
+    _build_volatility_forecast(paths, h, conf_level, :cgarch, m.dates)
 end
 
 """
@@ -400,7 +401,7 @@ function forecast(m::APARCHModel{T}, h::Int; conf_level::Real=DEFAULT_CI_MACRO, 
             paths[si, t] = ht
         end
     end
-    _build_volatility_forecast(paths, h, conf_level, :aparch)
+    _build_volatility_forecast(paths, h, conf_level, :aparch, m.dates)
 end
 
 StatsAPI.predict(m::IGARCHModel, h::Int; kwargs...) = forecast(m, h; kwargs...).forecast

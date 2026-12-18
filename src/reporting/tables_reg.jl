@@ -898,19 +898,25 @@ function long_table(f::AbstractForecastResult)
     lo = has_ci ? _as_mat(lower_bound(f)) : nothing
     up = has_ci ? _as_mat(upper_bound(f)) : nothing
     has_ci = has_ci && lo !== nothing && size(lo) == size(pf)
+    fc_dts = forecast_dates(f)
+    has_dt = fc_dts !== nothing && length(fc_dts) == H
     horizon = Int[]
+    date = String[]
     variable = String[]
     value = Float64[]
     lower = Union{Missing,Float64}[]
     upper = Union{Missing,Float64}[]
     for h in 1:H, v in 1:nv
         push!(horizon, h)
+        has_dt && push!(date, fc_dts[h])
         push!(variable, names[v])
         push!(value, pf[h, v])
         push!(lower, has_ci ? lo[h, v] : missing)
         push!(upper, has_ci ? up[h, v] : missing)
     end
-    return DataFrame(; horizon, variable, value, lower, upper)
+    return has_dt ?
+        DataFrame(; horizon, date, variable, value, lower, upper) :
+        DataFrame(; horizon, variable, value, lower, upper)
 end
 
 # MIDASForecast — direct h-step forecast: single-element vectors plus the TRUE direct
@@ -919,17 +925,32 @@ end
 function long_table(f::MIDASForecast)
     n = length(f.forecast)
     horizon = n == 1 ? [Int(f.horizon)] : collect(1:n)
+    fc_dts = forecast_dates(f)
     variable = fill("y1", n)
     value = Float64.(collect(f.forecast))
     se = Float64.(collect(f.se))
     lower = Float64.(collect(f.ci_lower))
     upper = Float64.(collect(f.ci_upper))
+    if fc_dts !== nothing && length(fc_dts) == n
+        return DataFrame(; horizon, date=copy(fc_dts), variable, value, se, lower, upper)
+    end
     return DataFrame(; horizon, variable, value, se, lower, upper)
 end
 
 function long_table(f::GARCHMIDASForecast)
+    horizon = collect(1:f.horizon)
+    fc_dts = forecast_dates(f)
+    if fc_dts !== nothing && length(fc_dts) == f.horizon
+        return DataFrame(
+            horizon = horizon,
+            date = copy(fc_dts),
+            forecast = Float64.(f.forecast),
+            long_run = Float64.(f.long_run),
+            short_run = Float64.(f.short_run),
+        )
+    end
     return DataFrame(
-        horizon = collect(1:f.horizon),
+        horizon = horizon,
         forecast = Float64.(f.forecast),
         long_run = Float64.(f.long_run),
         short_run = Float64.(f.short_run),
@@ -938,40 +959,51 @@ end
 
 function long_table(f::MGARCHForecast)
     H, n = f.horizon, f.n
+    fc_dts = forecast_dates(f)
+    has_dt = fc_dts !== nothing && length(fc_dts) == H
     horizon = Int[]
+    date = String[]
     var_i = Int[]
     var_j = Int[]
     value = Float64[]
     for h in 1:H, i in 1:n, j in 1:n
         push!(horizon, h)
+        has_dt && push!(date, fc_dts[h])
         push!(var_i, i)
         push!(var_j, j)
         push!(value, Float64(f.covariance[i, j, h]))
     end
-    return DataFrame(; horizon, var_i, var_j, value)
+    return has_dt ? DataFrame(; horizon, date, var_i, var_j, value) :
+                    DataFrame(; horizon, var_i, var_j, value)
 end
 
 # HistoricalDecomposition — shock contributions in the same (time, variable, shock,
 # value) long shape as FEVD. (#862)
 function long_table(hd::HistoricalDecomposition)
     Teff, nv, ns = size(hd.contributions)     # (time, variable, shock)
+    has_dt = hd.dates !== nothing && length(hd.dates) == Teff
     time = Int[]
+    date = String[]
     variable = String[]
     shock = String[]
     value = Float64[]
     for t in 1:Teff, v in 1:nv, s in 1:ns
         push!(time, t)
+        has_dt && push!(date, hd.dates[t])
         push!(variable, hd.variables[v])
         push!(shock, hd.shock_names[s])
         push!(value, hd.contributions[t, v, s])
     end
-    return DataFrame(; time, variable, shock, value)
+    return has_dt ? DataFrame(; time, date, variable, shock, value) :
+                    DataFrame(; time, variable, shock, value)
 end
 
 function long_table(hd::BayesianHistoricalDecomposition)
     Teff, nv, ns = size(hd.point_estimate)    # (time, variable, shock)
     nq = size(hd.quantiles, 4)
+    has_dt = hd.dates !== nothing && length(hd.dates) == Teff
     time = Int[]
+    date = String[]
     variable = String[]
     shock = String[]
     value = Float64[]
@@ -979,13 +1011,15 @@ function long_table(hd::BayesianHistoricalDecomposition)
     upper = Union{Missing,Float64}[]
     for t in 1:Teff, v in 1:nv, s in 1:ns
         push!(time, t)
+        has_dt && push!(date, hd.dates[t])
         push!(variable, hd.variables[v])
         push!(shock, hd.shock_names[s])
         push!(value, hd.point_estimate[t, v, s])
         push!(lower, nq > 0 ? hd.quantiles[t, v, s, 1] : missing)
         push!(upper, nq > 0 ? hd.quantiles[t, v, s, nq] : missing)
     end
-    return DataFrame(; time, variable, shock, value, lower, upper)
+    return has_dt ? DataFrame(; time, date, variable, shock, value, lower, upper) :
+                    DataFrame(; time, variable, shock, value, lower, upper)
 end
 
 # BayesianFEVD — same (horizon, variable, shock) keys as FEVD plus the outer
@@ -1080,16 +1114,21 @@ end
 function long_table(g::GrowthAtRiskResult)
     Teff, nq = size(g.fitted_quantiles)
     act = length(g.actual_target) == Teff ? g.actual_target : fill(NaN, Teff)
-    time = Int[]; tau = Float64[]; fitted_quantile = Float64[]
+    has_dt = g.dates !== nothing && length(g.dates) == Teff
+    time = Int[]; date = String[]; tau = Float64[]; fitted_quantile = Float64[]
     gar = Float64[]; expected_shortfall = Float64[]; actual = Float64[]
     for q in 1:nq, t in 1:Teff
-        push!(time, t); push!(tau, Float64(g.taus[min(q, end)]))
+        push!(time, t)
+        has_dt && push!(date, g.dates[t])
+        push!(tau, Float64(g.taus[min(q, end)]))
         push!(fitted_quantile, Float64(g.fitted_quantiles[t, q]))
         push!(gar, Float64(g.gar[t]))
         push!(expected_shortfall, Float64(g.expected_shortfall[t]))
         push!(actual, Float64(act[t]))
     end
-    return DataFrame(; time, tau, fitted_quantile, gar, expected_shortfall, actual)
+    return has_dt ?
+        DataFrame(; time, date, tau, fitted_quantile, gar, expected_shortfall, actual) :
+        DataFrame(; time, tau, fitted_quantile, gar, expected_shortfall, actual)
 end
 
 function long_table(m::QuantileFAVAR)

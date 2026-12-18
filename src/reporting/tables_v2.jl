@@ -57,7 +57,7 @@ Tables.rowaccess(::Type{<:TimeSeriesData}) = true
 
 function _ts_table_names(d::TimeSeriesData)
     vsyms = _unique_col_syms(d.varnames)
-    if isempty(d.dates)
+    if isempty(d.dates) && _ts_dates(d) === nothing
         return Tuple(vsyms), false
     end
     date_sym = (:date in vsyms) ? :_date : :date
@@ -67,7 +67,8 @@ end
 function Tables.schema(d::TimeSeriesData{T}) where {T}
     nms, has_dt = _ts_table_names(d)
     if has_dt
-        types = (eltype(d.dates), ntuple(_ -> T, d.n_vars)...)
+        dt_type = !isempty(d.dates) ? eltype(d.dates) : String
+        types = (dt_type, ntuple(_ -> T, d.n_vars)...)
     else
         types = ntuple(_ -> T, d.n_vars)
     end
@@ -77,7 +78,8 @@ end
 function Tables.columns(d::TimeSeriesData{T}) where {T}
     nms, has_dt = _ts_table_names(d)
     if has_dt
-        cols = (copy(d.dates), ntuple(j -> d.data[:, j], d.n_vars)...)
+        dt_col = !isempty(d.dates) ? copy(d.dates) : (_ts_dates(d)::Vector{String})
+        cols = (dt_col, ntuple(j -> d.data[:, j], d.n_vars)...)
     else
         cols = ntuple(j -> d.data[:, j], d.n_vars)
     end
@@ -239,25 +241,33 @@ Tables.rows(d::DataDiagnostic) = Tables.rows(Tables.columns(d))
 
 function _coef_nt(nf::NowcastForecast)
     v = nf.values
+    fc_dts = forecast_dates(nf)
     if v isa AbstractVector
         H = length(v)
         vname = (nf.varnames !== nothing && nf.target_var !== nothing &&
                  1 <= nf.target_var <= length(nf.varnames)) ?
             nf.varnames[nf.target_var] : "target"
+        if fc_dts !== nothing && length(fc_dts) == H
+            return (horizon=collect(1:H), date=copy(fc_dts), variable=fill(vname, H), value=Float64.(collect(v)))
+        end
         return (horizon=collect(1:H), variable=fill(vname, H), value=Float64.(collect(v)))
     else
         H, nv = size(v)
+        has_dt = fc_dts !== nothing && length(fc_dts) == H
         vns = (nf.varnames !== nothing && length(nf.varnames) == nv) ?
             nf.varnames : ["y$i" for i in 1:nv]
         horizon = Int[]
+        date = String[]
         variable = String[]
         value = Float64[]
         for h in 1:H, j in 1:nv
             push!(horizon, h)
+            has_dt && push!(date, fc_dts[h])
             push!(variable, vns[j])
             push!(value, Float64(v[h, j]))
         end
-        return (horizon=horizon, variable=variable, value=value)
+        return has_dt ? (horizon=horizon, date=date, variable=variable, value=value) :
+                        (horizon=horizon, variable=variable, value=value)
     end
 end
 
@@ -897,28 +907,37 @@ _coef_nt(lf::LowessFit) = (x=Float64.(collect(lf.x)), fitted=Float64.(collect(lf
 # 6. Filters & Spectral Analysis
 # ─────────────────────────────────────────────────────────────────────────────
 
+function _filter_nt(pvec::Vector{Int}, dts::Union{Nothing,Vector{String}}, trend, cycle)
+    tr = Float64.(trend)
+    cy = Float64.(cycle)
+    if dts !== nothing && length(dts) == length(pvec)
+        return (period=pvec, date=copy(dts), trend=tr, cycle=cy)
+    end
+    return (period=pvec, trend=tr, cycle=cy)
+end
+
 function _coef_nt(r::HPFilterResult)
-    return (period=collect(1:r.T_obs), trend=Float64.(r.trend), cycle=Float64.(r.cycle))
+    return _filter_nt(collect(1:r.T_obs), r.dates, r.trend, r.cycle)
 end
 
 function _coef_nt(r::HamiltonFilterResult)
-    return (period=collect(r.valid_range), trend=Float64.(r.trend), cycle=Float64.(r.cycle))
+    return _filter_nt(collect(r.valid_range), r.dates, r.trend, r.cycle)
 end
 
 function _coef_nt(r::BeveridgeNelsonFilterResult)
-    return (period=collect(1:r.T_obs), trend=Float64.(r.trend), cycle=Float64.(r.cycle))
+    return _filter_nt(collect(1:r.T_obs), r.dates, r.trend, r.cycle)
 end
 
 function _coef_nt(r::BaxterKingFilterResult)
-    return (period=collect(r.valid_range), trend=Float64.(r.trend), cycle=Float64.(r.cycle))
+    return _filter_nt(collect(r.valid_range), r.dates, r.trend, r.cycle)
 end
 
 function _coef_nt(r::BoostedHPFilterResult)
-    return (period=collect(1:r.T_obs), trend=Float64.(r.trend), cycle=Float64.(r.cycle))
+    return _filter_nt(collect(1:r.T_obs), r.dates, r.trend, r.cycle)
 end
 
 function _coef_nt(r::BandpassFilterResult)
-    return (period=collect(1:r.T_obs), trend=Float64.(r.trend), cycle=Float64.(r.cycle))
+    return _filter_nt(collect(1:r.T_obs), r.dates, r.trend, r.cycle)
 end
 
 function _coef_nt(r::SignBiasTestResult)
@@ -947,8 +966,20 @@ function _coef_nt(r::STARLinearityTest)
 end
 
 function _coef_nt(r::X13FilterResult)
+    pvec = collect(1:r.T_obs)
+    if r.dates !== nothing && length(r.dates) == r.T_obs
+        return (
+            period=pvec,
+            date=copy(r.dates),
+            original=Float64.(r.original),
+            adjusted=Float64.(r.adjusted),
+            trend=Float64.(r.trend),
+            seasonal=Float64.(r.seasonal),
+            irregular=Float64.(r.irregular),
+        )
+    end
     return (
-        period=collect(1:r.T_obs),
+        period=pvec,
         original=Float64.(r.original),
         adjusted=Float64.(r.adjusted),
         trend=Float64.(r.trend),

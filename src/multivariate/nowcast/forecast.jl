@@ -149,10 +149,13 @@ function forecast(model::NowcastDFM{T}, h::Int;
         fc[step, :] = fc_std .* model.Wx .+ model.Mx
     end
 
+    dts = model.dates === nothing ? nothing : copy(model.dates)
     if target_var !== nothing
-        return NowcastForecast{T}(fc[:, target_var], h, target_var, nothing)
+        vns = model.varnames === nothing ? nothing : String[model.varnames[target_var]]
+        return NowcastForecast{T}(fc[:, target_var], h, target_var, vns, dts, Monthly)
     end
-    return NowcastForecast{T}(fc, h, nothing, nothing)
+    vns = model.varnames === nothing ? nothing : copy(model.varnames)
+    return NowcastForecast{T}(fc, h, nothing, vns, dts, Monthly)
 end
 
 function forecast(model::NowcastBVAR{T}, h::Int;
@@ -216,10 +219,13 @@ function forecast(model::NowcastBVAR{T}, h::Int;
         end
     end
 
+    dts = model.dates === nothing ? nothing : copy(model.dates)
     if target_var !== nothing
-        return NowcastForecast{T}(fc[:, target_var], h, target_var, nothing)
+        vns = model.varnames === nothing ? nothing : String[model.varnames[target_var]]
+        return NowcastForecast{T}(fc[:, target_var], h, target_var, vns, dts, Monthly)
     end
-    return NowcastForecast{T}(fc, h, nothing, nothing)
+    vns = model.varnames === nothing ? nothing : copy(model.varnames)
+    return NowcastForecast{T}(fc, h, nothing, vns, dts, Monthly)
 end
 
 """
@@ -264,8 +270,11 @@ function forecast(model::NowcastBridge{T}, h::Int;
     end
     last_row[N] = fc_val
     fc = repeat(last_row', h, 1)
+    dts = model.dates === nothing ? nothing : copy(model.dates)
     if target_var !== nothing
-        return NowcastForecast{T}(Vector{T}(fc[:, target_var]), h, target_var, nothing)
+        vns = model.varnames === nothing ? nothing : String[model.varnames[target_var]]
+        return NowcastForecast{T}(Vector{T}(fc[:, target_var]), h, target_var, vns, dts, Quarterly)
     end
-    return NowcastForecast{T}(Matrix{T}(fc), h, nothing, nothing)
+    vns = model.varnames === nothing ? nothing : copy(model.varnames)
+    return NowcastForecast{T}(Matrix{T}(fc), h, nothing, vns, dts, Quarterly)
 end

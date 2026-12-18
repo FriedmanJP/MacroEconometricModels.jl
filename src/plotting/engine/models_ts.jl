@@ -21,29 +21,38 @@ Generate 3-panel volatility diagnostic Figure:
 """
 function _plot_volatility_diagnostics(y::AbstractVector, cond_var::AbstractVector,
                                       model_name::String; title::String="",
-                                      save_path::Union{String,Nothing}=nothing)
+                                      dates::Union{AbstractVector,Nothing}=nothing,
+                                      stored_dates::Union{AbstractVector,Nothing}=nothing,
+                                      save_path::Union{AbstractString,Nothing}=nothing)
     data_json = _volatility_data_json(y, cond_var)
+    n = length(y)
+    xs = collect(1:n)
+    dlabels = _slice_plot_dates(dates, n; stored_dates=stored_dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xs, dlabels)
+    int_x = (dlabels === nothing)
+    xlab = dlabels === nothing ? "Period" : "Date"
 
     # Panel 1: Returns
     id1 = _next_plot_id("vol_ret")
     s1 = _series_json(["Returns"], [_PLOT_SERIES[1]]; keys=["ret"])
     refs1 = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
-    js1 = _render_line_js(id1, data_json, s1; integer_x=true,
+    js1 = _render_line_js(id1, data_json, s1; integer_x=int_x, x_ticks_json=x_ticks_json,
                           ref_lines_json=refs1, xlabel="", ylabel="Returns")
     p1 = _PanelSpec(id1, "Returns", js1)
 
     # Panel 2: Conditional volatility
     id2 = _next_plot_id("vol_sig")
     s2 = _series_json(["Cond. Volatility (σ)"], [_PLOT_SERIES[2]]; keys=["vol"])
-    js2 = _render_line_js(id2, data_json, s2; integer_x=true, xlabel="", ylabel="σₜ")
+    js2 = _render_line_js(id2, data_json, s2; integer_x=int_x, x_ticks_json=x_ticks_json,
+                          xlabel="", ylabel="σₜ")
     p2 = _PanelSpec(id2, "Conditional Volatility", js2)
 
     # Panel 3: Standardized residuals
     id3 = _next_plot_id("vol_zr")
     s3 = _series_json(["Std. Residuals"], [_PLOT_SERIES[3]]; keys=["std_resid"])
     refs3 = "[{\"value\":2,\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"},{\"value\":-2,\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"},{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
-    js3 = _render_line_js(id3, data_json, s3; integer_x=true,
-                          ref_lines_json=refs3, xlabel="Period",
+    js3 = _render_line_js(id3, data_json, s3; integer_x=int_x, x_ticks_json=x_ticks_json,
+                          ref_lines_json=refs3, xlabel=xlab,
                           ylabel="zₜ = εₜ/σₜ")
     p3 = _PanelSpec(id3, "Standardized Residuals", js3)
 
@@ -117,9 +126,11 @@ Plot ARCH model diagnostics.
   residuals (PLT-24).
 """
 function plot_result(m::ARCHModel{T}; view::Symbol=:volatility,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "ARCH($(m.q))";
+                                            dates=dates, stored_dates=m.dates,
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
         return _vol_diag_plot(m, "ARCH($(m.q))"; title=title, save_path=save_path)
@@ -141,9 +152,11 @@ Plot GARCH model diagnostics.
 - `view=:news_impact` — the news-impact curve σ²ₜ(εₜ₋₁) with a vline at ε=0 (PLT-37).
 """
 function plot_result(m::GARCHModel{T}; view::Symbol=:volatility,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "GARCH($(m.p),$(m.q))";
+                                            dates=dates, stored_dates=m.dates,
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
         return _vol_diag_plot(m, "GARCH($(m.p),$(m.q))"; title=title, save_path=save_path)
@@ -165,9 +178,11 @@ the asymmetric news-impact curve (steeper negative-shock branch) is drawn by
 `view=:news_impact` (PLT-24/PLT-37).
 """
 function plot_result(m::EGARCHModel{T}; view::Symbol=:volatility,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "EGARCH($(m.p),$(m.q))";
+                                            dates=dates, stored_dates=m.dates,
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
         return _vol_diag_plot(m, "EGARCH($(m.p),$(m.q))"; title=title, save_path=save_path)
@@ -188,9 +203,11 @@ Plot GJR-GARCH model diagnostics. `view` ∈ (`:volatility`, `:diagnostics`, `:n
 — the leverage asymmetry is visible in `view=:news_impact` (PLT-24/PLT-37).
 """
 function plot_result(m::GJRGARCHModel{T}; view::Symbol=:volatility,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "GJR-GARCH($(m.p),$(m.q))";
+                                            dates=dates, stored_dates=m.dates,
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
         return _vol_diag_plot(m, "GJR-GARCH($(m.p),$(m.q))"; title=title, save_path=save_path)
@@ -210,9 +227,11 @@ end
 Plot FIGARCH conditional-volatility diagnostics. `view` ∈ (`:volatility`, `:diagnostics`).
 """
 function plot_result(m::FIGARCHModel{T}; view::Symbol=:volatility,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "FIGARCH($(m.p),d,$(m.q))";
+                                            dates=dates, stored_dates=m.dates,
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
         return _vol_diag_plot(m, "FIGARCH($(m.p),d,$(m.q))"; title=title, save_path=save_path)
@@ -226,9 +245,11 @@ end
 Plot FIEGARCH conditional-volatility diagnostics. `view` ∈ (`:volatility`, `:diagnostics`).
 """
 function plot_result(m::FIEGARCHModel{T}; view::Symbol=:volatility,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "FIEGARCH($(m.p),d,$(m.q))";
+                                            dates=dates, stored_dates=m.dates,
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
         return _vol_diag_plot(m, "FIEGARCH($(m.p),d,$(m.q))"; title=title, save_path=save_path)
@@ -247,9 +268,11 @@ Plot IGARCH conditional-volatility diagnostics. `view` ∈ (`:volatility`, `:dia
 `:news_impact`) (PLT-24/PLT-37).
 """
 function plot_result(m::IGARCHModel{T}; view::Symbol=:volatility,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "IGARCH($(m.p),$(m.q))";
+                                            dates=dates, stored_dates=m.dates,
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
         return _vol_diag_plot(m, "IGARCH($(m.p),$(m.q))"; title=title, save_path=save_path)
@@ -267,9 +290,11 @@ Plot APARCH conditional-volatility diagnostics. `view` ∈ (`:volatility`, `:dia
 (PLT-24/PLT-37).
 """
 function plot_result(m::APARCHModel{T}; view::Symbol=:volatility,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "APARCH($(m.p),$(m.q))";
+                                            dates=dates, stored_dates=m.dates,
                                             title=title, save_path=save_path)
     elseif view === :diagnostics
         return _vol_diag_plot(m, "APARCH($(m.p),$(m.q))"; title=title, save_path=save_path)
@@ -291,11 +316,13 @@ Plot a Component-GARCH(1,1) fit.
 - `view=:news_impact` — the news-impact curve σ²ₜ(εₜ₋₁) (PLT-37).
 """
 function plot_result(m::CGARCHModel{T}; view::Symbol=:components,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :components
-        p = _cgarch_components_plot(m, title)
+        p = _cgarch_components_plot(m, title; dates=dates)
     elseif view === :volatility
         return _plot_volatility_diagnostics(m.y, m.conditional_variance, "Component-GARCH(1,1)";
+                                             dates=dates, stored_dates=m.dates,
                                              title=title, save_path=save_path)
     elseif view === :diagnostics
         return _vol_diag_plot(m, "Component-GARCH(1,1)"; title=title, save_path=save_path)
@@ -308,7 +335,8 @@ function plot_result(m::CGARCHModel{T}; view::Symbol=:components,
     p
 end
 
-function _cgarch_components_plot(m::CGARCHModel{T}, title::String) where {T}
+function _cgarch_components_plot(m::CGARCHModel{T}, title::String;
+                                 dates::Union{AbstractVector,Nothing}=nothing) where {T}
     id = _next_plot_id("cg_comp")
     n = length(m.conditional_variance)
     rows = Vector{Pair{String,String}}[]
@@ -318,10 +346,14 @@ function _cgarch_components_plot(m::CGARCHModel{T}, title::String) where {T}
         push!(rows, ["x" => _json(i), "permanent" => _json(perm), "transitory" => _json(trans)])
     end
     data_json = _json_array_of_objects(rows)
+    xs = collect(1:n)
+    dlabels = _slice_plot_dates(dates, n; stored_dates=m.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xs, dlabels)
+    xlab = dlabels === nothing ? "Observation" : "Date"
     s_json = _series_json(["Permanent √q", "Transitory √(σ²−q)"],
                           [_PLOT_SERIES[1], _PLOT_SERIES[2]]; keys=["permanent", "transitory"])
-    js = _render_line_js(id, data_json, s_json; integer_x=true,
-                         xlabel="Observation", ylabel="Volatility")
+    js = _render_line_js(id, data_json, s_json; integer_x=(dlabels === nothing),
+                         x_ticks_json=x_ticks_json, xlabel=xlab, ylabel="Volatility")
     sub = "Permanent √q vs transitory √(σ² − q) conditional volatility"
     isempty(title) && (title = "Component-GARCH Volatility Decomposition")
     _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
@@ -342,9 +374,10 @@ Plot a GARCH-MIDAS fit.
 - `view=:diagnostics` — four-panel standardized-residual diagnostics (PLT-24).
 """
 function plot_result(m::GARCHMIDASModel{T}; view::Symbol=:components,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :components
-        p = _garch_midas_components_plot(m, title)
+        p = _garch_midas_components_plot(m, title; dates=dates)
     elseif view === :weights
         p = _garch_midas_weight_plot(m, title)
     elseif view === :diagnostics
@@ -356,7 +389,8 @@ function plot_result(m::GARCHMIDASModel{T}; view::Symbol=:components,
     p
 end
 
-function _garch_midas_components_plot(m::GARCHMIDASModel{T}, title::String) where {T}
+function _garch_midas_components_plot(m::GARCHMIDASModel{T}, title::String;
+                                      dates::Union{AbstractVector,Nothing}=nothing) where {T}
     id = _next_plot_id("gm_comp")
     n = length(m.conditional_variance)
     rows = Vector{Pair{String,String}}[]
@@ -368,11 +402,15 @@ function _garch_midas_components_plot(m::GARCHMIDASModel{T}, title::String) wher
         ])
     end
     data_json = _json_array_of_objects(rows)
+    xs = collect(1:n)
+    dlabels = _slice_plot_dates(dates, n; stored_dates=m.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xs, dlabels)
+    xlab = dlabels === nothing ? "Retained HF observation" : "Date"
     s_json = _series_json(["Total √σ²", "Long-run √τ"],
                           [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                           keys=["total", "longrun"], dash=["", "6,3"])
-    js = _render_line_js(id, data_json, s_json; integer_x=true,
-                         xlabel="Retained HF observation", ylabel="Volatility")
+    js = _render_line_js(id, data_json, s_json; integer_x=(dlabels === nothing),
+                         x_ticks_json=x_ticks_json, xlabel=xlab, ylabel="Volatility")
     sub = "Total conditional volatility √σ² vs low-frequency component √τ"
     isempty(title) && (title = "GARCH-MIDAS Volatility Components")
     _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
@@ -409,6 +447,7 @@ Plot SV model diagnostics.
   residuals `zₜ = yₜ/√σ̄²ₜ` (PLT-24).
 """
 function plot_result(m::SVModel{T}; view::Symbol=:volatility,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :diagnostics
         sr = Float64[Float64(m.y[i]) / sqrt(max(Float64(m.volatility_mean[i]), 1e-12))
@@ -425,12 +464,18 @@ function plot_result(m::SVModel{T}; view::Symbol=:volatility,
     data_json = _sv_data_json(m.y, m.volatility_mean, m.volatility_quantiles,
                                m.quantile_levels)
     nq = length(m.quantile_levels)
+    n = length(m.y)
+    xs = collect(1:n)
+    dlabels = _slice_plot_dates(dates, n; stored_dates=m.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xs, dlabels)
+    int_x = (dlabels === nothing)
+    xlab = dlabels === nothing ? "Period" : "Date"
 
     # Panel 1: Returns
     id1 = _next_plot_id("sv_ret")
     s1 = _series_json(["Returns"], [_PLOT_SERIES[1]]; keys=["ret"])
     refs1 = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
-    js1 = _render_line_js(id1, data_json, s1; integer_x=true,
+    js1 = _render_line_js(id1, data_json, s1; integer_x=int_x, x_ticks_json=x_ticks_json,
                           ref_lines_json=refs1, xlabel="", ylabel="Returns")
     p1 = _PanelSpec(id1, "Returns", js1)
 
@@ -439,7 +484,7 @@ function plot_result(m::SVModel{T}; view::Symbol=:volatility,
     s2 = _series_json(["Posterior mean σ"], [_PLOT_SERIES[2]]; keys=["vol_mean"])
     bands2 = nq >= 2 ?
         "[{\"lo_key\":\"q1\",\"hi_key\":\"q$(nq)\",\"color\":\"$(_PLOT_SERIES[2])\",\"alpha\":$(_PLOT_CI_ALPHA)}]" : "[]"
-    js2 = _render_line_js(id2, data_json, s2; integer_x=true,
+    js2 = _render_line_js(id2, data_json, s2; integer_x=int_x, x_ticks_json=x_ticks_json,
                           bands_json=bands2, xlabel="", ylabel="σₜ")
     p2 = _PanelSpec(id2, "Stochastic Volatility", js2)
 
@@ -447,8 +492,8 @@ function plot_result(m::SVModel{T}; view::Symbol=:volatility,
     id3 = _next_plot_id("sv_zr")
     s3 = _series_json(["Std. Residuals"], [_PLOT_SERIES[3]]; keys=["std_resid"])
     refs3 = "[{\"value\":2,\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"},{\"value\":-2,\"color\":$(_json(_PLOT_ALERT)),\"dash\":\"4,3\"},{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
-    js3 = _render_line_js(id3, data_json, s3; integer_x=true,
-                          ref_lines_json=refs3, xlabel="Period", ylabel="zₜ")
+    js3 = _render_line_js(id3, data_json, s3; integer_x=int_x, x_ticks_json=x_ticks_json,
+                          ref_lines_json=refs3, xlabel=xlab, ylabel="zₜ")
     p3 = _PanelSpec(id3, "Standardized Residuals", js3)
 
     if isempty(title)
@@ -474,6 +519,7 @@ Caps (raise to show more; the drawn count appears in the panel title, plotrule C
 """
 function plot_result(fm::FactorModel{T};
                      max_factors::Int=5, max_eigs::Int=10,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     # Panel 1: Scree plot (eigenvalues as bar chart)
     id1 = _next_plot_id("fm_scree")
@@ -496,7 +542,11 @@ function plot_result(fm::FactorModel{T};
     fac_colors = _colors_for(fac_names)
     data2 = _timeseries_data_json(fm.factors[:, 1:n_plot], fac_names)
     s2 = _series_json(fac_names, fac_colors; keys=["v$i" for i in 1:n_plot])
-    js2 = _render_line_js(id2, data2, s2; integer_x=true, xlabel="Period", ylabel="Factor Value")
+    dlabels = _slice_plot_dates(dates, T_obs; stored_dates=fm.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(collect(1:T_obs), dlabels)
+    xlab = dlabels === nothing ? "Period" : "Date"
+    js2 = _render_line_js(id2, data2, s2; integer_x=(dlabels === nothing),
+                          x_ticks_json=x_ticks_json, xlabel=xlab, ylabel="Factor Value")
     p2 = _PanelSpec(id2, _cap_title("Extracted Factors", n_plot, r), js2)
 
     if isempty(title)
@@ -522,6 +572,7 @@ Caps (raise to show more; the drawn count appears in the panel title, plotrule C
 """
 function plot_result(fm::DynamicFactorModel{T};
                      max_factors::Int=5, max_eigs::Int=10,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     # Panel 1: Scree
     id1 = _next_plot_id("dfm_scree")
@@ -543,7 +594,11 @@ function plot_result(fm::DynamicFactorModel{T};
     fac_names = ["Factor $i" for i in 1:n_plot]
     data2 = _timeseries_data_json(fm.factors[:, 1:n_plot], fac_names)
     s2 = _series_json(fac_names, _colors_for(fac_names); keys=["v$i" for i in 1:n_plot])
-    js2 = _render_line_js(id2, data2, s2; integer_x=true, xlabel="Period", ylabel="Factor Value")
+    dlabels = _slice_plot_dates(dates, T_obs; stored_dates=fm.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(collect(1:T_obs), dlabels)
+    xlab = dlabels === nothing ? "Period" : "Date"
+    js2 = _render_line_js(id2, data2, s2; integer_x=(dlabels === nothing),
+                          x_ticks_json=x_ticks_json, xlabel=xlab, ylabel="Factor Value")
     p2 = _PanelSpec(id2, _cap_title("Extracted Factors (VAR($(fm.p)))", n_plot, r), js2)
 
     if isempty(title)
@@ -692,16 +747,22 @@ truncated (plotrule C7).
 """
 function plot_result(m::FAVARModel{T};
                      max_factors::Int=5,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     r = m.n_factors
     n_plot = min(r, max_factors)
     fac_names = ["Factor $i" for i in 1:n_plot]
     fac_colors = _colors_for(fac_names)
+    T_obs = size(m.factors, 1)
     data2 = _timeseries_data_json(m.factors[:, 1:n_plot], fac_names)
     s2 = _series_json(fac_names, fac_colors; keys=["v$i" for i in 1:n_plot])
+    dlabels = _slice_plot_dates(dates, T_obs; stored_dates=m.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(collect(1:T_obs), dlabels)
+    xlab = dlabels === nothing ? "Period" : "Date"
 
     id = _next_plot_id("favar_fac")
-    js = _render_line_js(id, data2, s2; integer_x=true, xlabel="Period", ylabel="Factor Value")
+    js = _render_line_js(id, data2, s2; integer_x=(dlabels === nothing),
+                         x_ticks_json=x_ticks_json, xlabel=xlab, ylabel="Factor Value")
     p1 = _PanelSpec(id, _cap_title("Extracted Factors", n_plot, r), js)
 
     if isempty(title)
@@ -726,12 +787,17 @@ Caps `max_factors=5` factor panels; a figure note reports any truncation (C7).
 """
 function plot_result(m::BayesianFAVARPosterior{T};
                      max_factors::Int=5,
-                     title::String="", save_path::Union{String,Nothing}=nothing) where {T}
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     title::String="", save_path::Union{AbstractString,Nothing}=nothing) where {T}
     r = m.n_factors
     n_plot = min(r, max_factors)
     F_mean = dropdims(mean(m.factor_draws, dims=1), dims=1)  # T_obs x r
     F_lo = dropdims(mapslices(x -> quantile(x, 0.16), m.factor_draws; dims=1), dims=1)
     F_hi = dropdims(mapslices(x -> quantile(x, 0.84), m.factor_draws; dims=1), dims=1)
+    T_obs_all = size(F_mean, 1)
+    dlabels = _slice_plot_dates(dates, T_obs_all; stored_dates=m.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(collect(1:T_obs_all), dlabels)
+    xlab = dlabels === nothing ? "Period" : "Date"
 
     panels = _PanelSpec[]
     for j in 1:n_plot
@@ -754,8 +820,9 @@ function plot_result(m::BayesianFAVARPosterior{T};
         c = _PLOT_SERIES[mod1(j, length(_PLOT_SERIES))]
         s_json = _series_json([fname], [c]; keys=["mean"])
         bands_json = "[{\"lo_key\":\"lo\",\"hi_key\":\"hi\",\"color\":$(_json(c)),\"alpha\":$(_PLOT_CI_ALPHA)}]"
-        js = _render_line_js(id, data_json, s_json; integer_x=true,
-                             bands_json=bands_json, xlabel="Period", ylabel="")
+        js = _render_line_js(id, data_json, s_json; integer_x=(dlabels === nothing),
+                             x_ticks_json=x_ticks_json,
+                             bands_json=bands_json, xlabel=xlab, ylabel="")
         push!(panels, _PanelSpec(id, "$fname (68% CI)", js))
     end
 
@@ -791,11 +858,12 @@ Plot a fitted structural DFM.
 function plot_result(m::StructuralDFM{T};
                      view::Symbol=:irf,
                      var::Union{Nothing,Int,String}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      ncols::Int=0,
                      max_vars::Int=12,
                      max_factors::Int=5,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in _SDFM_PLOT_VIEWS || throw(ArgumentError(
         "Unknown view: :$view. Use $(_SDFM_PLOT_VIEWS)"))
     p = if view === :irf
@@ -805,9 +873,9 @@ function plot_result(m::StructuralDFM{T};
     elseif view === :fevd
         _plot_sdfm_fevd(m; var=var, ncols=ncols, title=title)
     elseif view === :factors
-        _plot_sdfm_factors(m; max_factors=max_factors, title=title)
+        _plot_sdfm_factors(m; max_factors=max_factors, dates=dates, title=title)
     elseif view === :shocks
-        _plot_sdfm_shocks(m; title=title)
+        _plot_sdfm_shocks(m; dates=dates, title=title)
     else
         _plot_sdfm_loadings(m; max_vars=max_vars, title=title)
     end
@@ -849,7 +917,8 @@ function _plot_sdfm_fevd(m::StructuralDFM; var, ncols::Int, title::String)
                 title=isempty(title) ? "Structural DFM FEVD" : title)
 end
 
-function _plot_sdfm_factors(m::StructuralDFM; max_factors::Int, title::String)
+function _plot_sdfm_factors(m::StructuralDFM; max_factors::Int, title::String,
+                            dates::Union{AbstractVector,Nothing}=nothing)
     F = factors(m)
     T_obs, r = size(F)
     n_plot = min(r, max_factors)
@@ -857,22 +926,32 @@ function _plot_sdfm_factors(m::StructuralDFM; max_factors::Int, title::String)
     id = _next_plot_id("sdfm_fac")
     data = _timeseries_data_json(F[:, 1:n_plot], names)
     s = _series_json(names, _colors_for(names); keys=["v$i" for i in 1:n_plot])
-    js = _render_line_js(id, data, s; integer_x=true, xlabel="Period", ylabel="Factor")
+    dlabels = _slice_plot_dates(dates, T_obs; stored_dates=m.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(collect(1:T_obs), dlabels)
+    xlab = dlabels === nothing ? "Period" : "Date"
+    js = _render_line_js(id, data, s; integer_x=(dlabels === nothing),
+                         x_ticks_json=x_ticks_json, xlabel=xlab, ylabel="Factor")
     ptitle = _cap_title("Factors", n_plot, r)
     fig = isempty(title) ? "Structural DFM factors" : title
     _make_plot([_PanelSpec(id, ptitle, js)]; title=fig, ncols=1,
                note=_cap_note("factors", n_plot, r, "max_factors"))
 end
 
-function _plot_sdfm_shocks(m::StructuralDFM; title::String)
+function _plot_sdfm_shocks(m::StructuralDFM; title::String,
+                           dates::Union{AbstractVector,Nothing}=nothing)
     ε = structural_shocks(m)
+    T_obs = size(ε, 1)
     names = copy(m.shock_names)
     q = length(names)
     id = _next_plot_id("sdfm_shk")
     data = _timeseries_data_json(ε, names)
     s = _series_json(names, _colors_for(names); keys=["v$i" for i in 1:q])
     refs = "[{\"value\":0,\"color\":$(_json(_PLOT_ZERO)),\"dash\":\"4,3\"}]"
-    js = _render_line_js(id, data, s; integer_x=true, xlabel="Period", ylabel="Shock",
+    dlabels = _slice_plot_dates(dates, T_obs; stored_dates=m.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(collect(1:T_obs), dlabels)
+    xlab = dlabels === nothing ? "Period" : "Date"
+    js = _render_line_js(id, data, s; integer_x=(dlabels === nothing),
+                         x_ticks_json=x_ticks_json, xlabel=xlab, ylabel="Shock",
                          ref_lines_json=refs)
     fig = isempty(title) ? "Structural DFM shocks" : title
     _make_plot([_PanelSpec(id, "Structural shocks", js)]; title=fig, ncols=1)
@@ -914,16 +993,17 @@ Plot a fitted generalized dynamic factor model.
 function plot_result(m::GeneralizedDynamicFactorModel{T};
                      view::Symbol=:eigenvalues,
                      var::Union{Nothing,Int,String}=nothing,
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      max_eigs::Int=6,
                      max_vars::Int=20,
                      title::String="",
-                     save_path::Union{String,Nothing}=nothing) where {T}
+                     save_path::Union{AbstractString,Nothing}=nothing) where {T}
     view in _GDFM_PLOT_VIEWS || throw(ArgumentError(
         "Unknown view: :$view. Use $(_GDFM_PLOT_VIEWS)"))
     p = if view === :eigenvalues
         _plot_gdfm_eigenvalues(m; max_eigs=max_eigs, title=title)
     elseif view === :common
-        _plot_gdfm_common(m; var=var, title=title)
+        _plot_gdfm_common(m; var=var, dates=dates, title=title)
     else
         _plot_gdfm_variance(m; max_vars=max_vars, title=title)
     end
@@ -958,14 +1038,20 @@ function _plot_gdfm_eigenvalues(m::GeneralizedDynamicFactorModel{T};
                note=_cap_note("eigenvalues", n_plot, n_eigs_total, "max_eigs"))
 end
 
-function _plot_gdfm_common(m::GeneralizedDynamicFactorModel; var, title::String)
+function _plot_gdfm_common(m::GeneralizedDynamicFactorModel; var, title::String,
+                           dates::Union{AbstractVector,Nothing}=nothing)
     i = _resolve_var(var, m.varnames, 1)
     names = [m.varnames[i], "Common"]
     Y = hcat(m.X[:, i], m.common_component[:, i])
+    T_obs = size(Y, 1)
     id = _next_plot_id("gdfm_com")
     data = _timeseries_data_json(Y, names)
     s = _series_json(names, [_PLOT_SERIES[1], _PLOT_SERIES[2]]; keys=["v1", "v2"])
-    js = _render_line_js(id, data, s; integer_x=true, xlabel="Period", ylabel=m.varnames[i])
+    dlabels = _slice_plot_dates(dates, T_obs; stored_dates=m.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(collect(1:T_obs), dlabels)
+    xlab = dlabels === nothing ? "Period" : "Date"
+    js = _render_line_js(id, data, s; integer_x=(dlabels === nothing),
+                         x_ticks_json=x_ticks_json, xlabel=xlab, ylabel=m.varnames[i])
     fig = isempty(title) ? "GDFM common component" : title
     _make_plot([_PanelSpec(id, names[1], js)]; title=fig, ncols=1)
 end

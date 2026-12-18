@@ -84,6 +84,7 @@ struct StructuralDFM{T<:AbstractFloat} <: AbstractFactorModel
     max_eigenvalue_modulus::T
     instrument::Union{Nothing,Vector{T}}
     first_stage_F::T
+    dates::Union{Nothing,Vector{String}}
     manifest::Union{ReproManifest,Nothing}
 end
 
@@ -91,12 +92,23 @@ StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadin
                  p_var, shock_names, varnames, K, r, method, static_factors,
                  loadings_static, shock_variance_share, units, identified_set,
                  acceptance_rate, id_order, lag_criterion, max_eigenvalue_modulus,
-                 instrument, first_stage_F; manifest=nothing) where {T} =
+                 instrument, first_stage_F; dates=nothing, manifest=nothing) where {T} =
     StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
                      p_var, shock_names, varnames, K, r, method, static_factors,
                      loadings_static, shock_variance_share, units, identified_set,
                      acceptance_rate, id_order, lag_criterion, max_eigenvalue_modulus,
-                     instrument, first_stage_F, manifest)
+                     instrument, first_stage_F, dates, manifest)
+
+StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
+                 p_var, shock_names, varnames, K, r, method, static_factors,
+                 loadings_static, shock_variance_share, units, identified_set,
+                 acceptance_rate, id_order, lag_criterion, max_eigenvalue_modulus,
+                 instrument, first_stage_F, manifest::Union{ReproManifest,Nothing}) where {T} =
+    StructuralDFM{T}(gdfm, factor_var, B0, Q, identification, structural_irf, loadings_td,
+                     p_var, shock_names, varnames, K, r, method, static_factors,
+                     loadings_static, shock_variance_share, units, identified_set,
+                     acceptance_rate, id_order, lag_criterion, max_eigenvalue_modulus,
+                     instrument, first_stage_F, nothing, manifest)
 
 """Spectral radius of the factor-VAR companion matrix."""
 function _factor_var_modulus(fv::VARModel{T}) where {T<:AbstractFloat}
@@ -250,6 +262,7 @@ function estimate_structural_dfm(X::AbstractMatrix{T}, q::Int;
     instrument::Union{Nothing,AbstractVector}=nothing,
     normalize::Union{Nothing,Tuple}=nothing,
     id_kwargs::NamedTuple=NamedTuple(),
+    dates::Union{Nothing,AbstractVector}=nothing,
 ) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
 
@@ -258,7 +271,7 @@ function estimate_structural_dfm(X::AbstractMatrix{T}, q::Int;
     r_gdfm = r_use
 
     gdfm = estimate_gdfm(X, q; standardize=standardize, bandwidth=bandwidth, kernel=kernel,
-                        varnames=varnames, r=r_gdfm, spectral=spectral)
+                        varnames=varnames, r=r_gdfm, spectral=spectral, dates=dates)
 
     estimate_structural_dfm(gdfm;
         identification=identification, p=p, p_max=p_max, check_stability=check_stability,
@@ -270,7 +283,7 @@ function estimate_structural_dfm(X::AbstractMatrix{T}, q::Int;
         target_vars=target_vars, target=target, restrictions=restrictions,
         transition_var=transition_var, regime_indicator=regime_indicator,
         varnames=varnames, shock_names=shock_names, rng=rng, seed=seed,
-        standardize=standardize, id_kwargs=id_kwargs)
+        standardize=standardize, id_kwargs=id_kwargs, dates=dates)
 end
 
 @float_fallback estimate_structural_dfm X
@@ -388,6 +401,7 @@ function estimate_structural_dfm(gdfm::GeneralizedDynamicFactorModel{T};
     instrument::Union{Nothing,AbstractVector}=nothing,
     normalize::Union{Nothing,Tuple}=nothing,
     id_kwargs::NamedTuple=NamedTuple(),
+    dates::Union{Nothing,AbstractVector}=nothing,
 ) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
 
@@ -431,13 +445,15 @@ function estimate_structural_dfm(gdfm::GeneralizedDynamicFactorModel{T};
     length(sn) == q || throw(ArgumentError(
         "shock_names has $(length(sn)) entries but q=$q"))
 
+    dts_use = dates !== nothing ? _coerce_model_dates(dates; len=T_obs) :
+              (gdfm.dates !== nothing ? copy(gdfm.dates) : nothing)
     result = if method === :fhlz
         p_fhlz, lag_crit_fhlz = _resolve_fhlz_lag(p, p_max)
         _estimate_sdfm_fhlz(gdfm, q, p_fhlz, lag_crit_fhlz, H, identification, order, units,
             n_perm, sign_check, sign_restrictions, restriction_space, store_all,
             max_draws, narrative_check, target_vars, target, restrictions,
             transition_var, regime_indicator, vn, sn, rng, std_use,
-            instrument, normalize, id_kwargs)
+            instrument, normalize, id_kwargs; dates=dts_use)
     else
         p_in = p === :auto ? 1 : p
         p_max_in = something(p_max, 8)
@@ -445,7 +461,7 @@ function estimate_structural_dfm(gdfm::GeneralizedDynamicFactorModel{T};
             sign_check, sign_restrictions, restriction_space, store_all,
             max_draws, narrative_check, target_vars, target, restrictions,
             transition_var, regime_indicator, vn, sn, rng, std_use,
-            instrument, normalize, id_kwargs)
+            instrument, normalize, id_kwargs; dates=dts_use)
     end
     manifest_settings = Dict{String,Any}(
         "identification" => String(identification),
@@ -491,7 +507,8 @@ function _estimate_sdfm_fglr(gdfm::GeneralizedDynamicFactorModel{T}, q::Int, r::
     max_draws::Int, narrative_check, target_vars, target, restrictions,
     transition_var, regime_indicator, vn::Vector{String}, sn::Vector{String},
     rng::AbstractRNG, standardize::Bool,
-    instrument, normalize, id_kwargs::NamedTuple=NamedTuple()) where {T<:AbstractFloat}
+    instrument, normalize, id_kwargs::NamedTuple=NamedTuple();
+    dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
 
     X = gdfm.X
     T_obs, N = size(X)
@@ -510,7 +527,7 @@ function _estimate_sdfm_fglr(gdfm::GeneralizedDynamicFactorModel{T}, q::Int, r::
         "Not enough observations (T=$T_obs) for VAR($p_use) with $r static factors"))
 
     factor_varnames = ["Static factor $i" for i in 1:r]
-    factor_var = estimate_var(F, p_use; check_stability=false, varnames=factor_varnames)
+    factor_var = estimate_var(F, p_use; check_stability=false, varnames=factor_varnames, dates=dates)
 
     K, share = _rank_q_reduction(factor_var.Sigma, q)
     H_id, idset, rate, from_var_Q, z_store, Fstat = _fglr_identify_H(Lambda, K, factor_var, identification, ord, H,
@@ -531,7 +548,7 @@ function _estimate_sdfm_fglr(gdfm::GeneralizedDynamicFactorModel{T}, q::Int, r::
     StructuralDFM{T}(gdfm, factor_var, B0, H_id, identification,
         structural_irf, Lambda, p_use, sn, vn,
         K, r, :fglr, F, Lambda, share, units, idset, rate,
-        collect(Int, ord), lag_crit, T(modu), z_store, Fstat)
+        collect(Int, ord), lag_crit, T(modu), z_store, Fstat; dates=dates)
 end
 
 """Leading-q eigendecomposition of Σ̂_u: K = V_q Λ_q^{1/2} (`r×q`)."""
@@ -1035,7 +1052,8 @@ function _estimate_sdfm_fhlz(gdfm::GeneralizedDynamicFactorModel{T}, q::Int,
     max_draws::Int, narrative_check, target_vars, target, restrictions,
     transition_var, regime_indicator, vn::Vector{String}, sn::Vector{String},
     rng::AbstractRNG, standardize::Bool,
-    instrument, normalize, id_kwargs::NamedTuple=NamedTuple()) where {T<:AbstractFloat}
+    instrument, normalize, id_kwargs::NamedTuple=NamedTuple();
+    dates::Union{Nothing,Vector{String}}=nothing) where {T<:AbstractFloat}
 
     X = gdfm.X
     T_obs, N = size(X)
@@ -1079,7 +1097,7 @@ function _estimate_sdfm_fhlz(gdfm::GeneralizedDynamicFactorModel{T}, q::Int,
     bic_u = log_det_u + T(k_sys_u) * log(T(T_eff)) / T(T_eff)
     hqic_u = log_det_u + T(2 * k_sys_u) * log(log(max(T(T_eff), T(3)))) / T(T_eff)
     u_varnames = ["Dynamic innovation $i" for i in 1:q]
-    u_var = VARModel(Y_u, p_eff, B_u, U, Sigma_u, aic_u, bic_u, hqic_u, u_varnames)
+    u_var = VARModel(Y_u, p_eff, B_u, U, Sigma_u, aic_u, bic_u, hqic_u, u_varnames, dates)
 
     idset = nothing
     rate = one(T)
@@ -1190,7 +1208,8 @@ function _estimate_sdfm_fhlz(gdfm::GeneralizedDynamicFactorModel{T}, q::Int,
         C_irf, impact_td, p_eff, sn, vn,
         Matrix{T}(I, q, q), q, :fhlz, Matrix{T}(U), impact_td,
         one(T), units, idset, rate,
-        collect(Int, ord), lag_crit, zero(T), z_store, Fstat,
+        collect(Int, ord), lag_crit, zero(T), z_store, Fstat;
+        dates=dates,
     )
 end
 

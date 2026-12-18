@@ -224,7 +224,8 @@ Returns a [`STARModel`](@ref).
 """
 function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
                        type::Symbol=:auto, n_gamma::Int=15, n_c::Int=15,
-                       max_iter::Int=1000)
+                       max_iter::Int=1000,
+                       dates::Union{Nothing,AbstractVector}=nothing)
     _validate_data(y, "y")
     s !== nothing && _validate_data(s, "s")
     p >= 1 || throw(ArgumentError("STAR order p must be ≥ 1; got $p."))
@@ -342,6 +343,9 @@ function estimate_star(y::AbstractVector, p::Int; s=nothing, d::Int=1,
         se_gamma, se_c, G, ttype, resid, ssr, sigma2, n, p, d, k, sigma_s,
         aic, bic, znames, sname, lm.stat, lm.pvalue, lm.fstat, lm.fpvalue,
         sel_pvalues, converged; y_history=y_hist)
+    if dates !== nothing
+        model = _with_dates(model, _coerce_model_dates(dates))
+    end
     return _with_manifest(model, capture_manifest(; seed=nothing, data=yv,
         settings=Dict{String,Any}(
             "type" => String(type),
@@ -579,7 +583,7 @@ function forecast(m::STARModel{T}, h::Int; n_sim::Int=1000,
     fse = vec(std(paths; dims=1))
     lo = T[Statistics.quantile(view(paths, :, s), alpha) for s in 1:h]
     hi = T[Statistics.quantile(view(paths, :, s), 1 - alpha) for s in 1:h]
-    result = STARForecast{T}(fmean, lo, hi, fse, h, T(lv), n_sim)
+    result = STARForecast{T}(fmean, lo, hi, fse, h, T(lv), n_sim; dates=m.dates)
     return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=m,
         settings=Dict{String,Any}("n_sim" => n_sim, "conf_level" => Float64(lv),
                                   "h" => h)))

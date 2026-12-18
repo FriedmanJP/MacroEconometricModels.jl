@@ -429,9 +429,7 @@ fallback). Uses `d.dates` when populated (via `set_dates!`); otherwise `nothing`
 dates, so the axis stays numeric rather than fabricating one.
 """
 function _date_axis_labels(d::TimeSeriesData)
-    dts = dates(d)
-    isempty(dts) && return nothing
-    dts isa Vector{String} ? dts : String[string(x) for x in dts]
+    _ts_dates(d)
 end
 
 # =============================================================================
@@ -911,12 +909,90 @@ _dsge_coef_json(names::AbstractVector, est::AbstractVector, se::AbstractVector;
     _ri_coef_data_json(String[string(nm) for nm in names], est, se, z)
 
 # =============================================================================
-# Calendar Date Extrapolation, Origin Divider & Date-Pair Shading (PDES-05)
+# Calendar Date Coercion, Extrapolation, Origin Divider & Shading (PDES-05 / #1118)
 # =============================================================================
+
+"""
+    _coerce_date_labels(dates; frequency::Frequency=Other) -> Union{Nothing,Vector{String}}
+
+Coerce any calendar date input (`Nothing`, `AbstractVector{<:AbstractString}`,
+`AbstractVector{Dates.Date}`, `AbstractVector{Dates.DateTime}`, or numeric/fractional
+period vectors) into a `Vector{String}` suitable for `plot_result`, returning `nothing`
+when `dates === nothing` or empty.
+"""
+_coerce_date_labels(::Nothing; frequency::Frequency=Other) = nothing
+
+function _coerce_date_labels(dates::AbstractVector;
+                             frequency::Frequency=Other)::Union{Nothing,Vector{String}}
+    isempty(dates) && return nothing
+    if eltype(dates) <: Real
+        return _format_period_vector(dates, frequency)
+    end
+    return String[_format_date(d, frequency) for d in dates]
+end
+
+"""
+    _slice_plot_dates(dates, target_len::Int;
+                      stored_dates=nothing, tail::Bool=true,
+                      offset::Int=0, frequency::Frequency=Other) -> Union{Nothing,Vector{String}}
+
+Resolve and slice user-supplied `dates` (or fallback `stored_dates`) to `target_len`.
+When `offset > 0`, slices `(offset + 1):(offset + target_len)`. Otherwise, when
+`length > target_len`, tail-slices `(end - target_len + 1):end` if `tail == true`
+(post-lag alignment) or head-slices `1:target_len` if `tail == false`.
+"""
+function _slice_plot_dates(dates, target_len::Int;
+                           stored_dates=nothing,
+                           tail::Bool=true,
+                           offset::Int=0,
+                           frequency::Frequency=Other)::Union{Nothing,Vector{String}}
+    target_len <= 0 && return nothing
+    if dates !== nothing
+        dvec = _coerce_date_labels(dates; frequency=frequency)
+        dvec === nothing && return nothing
+        if offset > 0
+            length(dvec) >= offset + target_len || throw(ArgumentError(
+                "dates length ($(length(dvec))) must be >= $(offset + target_len)"))
+            return dvec[(offset + 1):(offset + target_len)]
+        end
+        length(dvec) >= target_len || throw(ArgumentError(
+            "dates length ($(length(dvec))) must be >= $target_len"))
+        return tail ? dvec[(end - target_len + 1):end] : dvec[1:target_len]
+    elseif stored_dates !== nothing
+        dvec = _coerce_date_labels(stored_dates; frequency=frequency)
+        dvec === nothing && return nothing
+        if offset > 0 && length(dvec) >= offset + target_len
+            return dvec[(offset + 1):(offset + target_len)]
+        elseif length(dvec) >= target_len
+            return tail ? dvec[(end - target_len + 1):end] : dvec[1:target_len]
+        end
+    end
+    return nothing
+end
 
 function _find_shade_endpoint(ep, xvals::AbstractVector, dls::Vector{String}, is_end::Bool)
     ep isa Real && return Float64(ep)
-    s = ep isa Dates.AbstractTime ? string(ep) : String(ep)
+    s = if ep isa Union{Dates.Date, Dates.DateTime} && !isempty(dls)
+        d1 = dls[1]
+        if occursin(r"^\d{4}(-?)Q[1-4]$"i, d1)
+            sep = occursin('-', d1) ? "-" : ""
+            "$(Dates.year(ep))$(sep)Q$(cld(Dates.month(ep), 3))"
+        elseif occursin(r"^\d{4}(-?)H[1-2]$"i, d1)
+            sep = occursin('-', d1) ? "-" : ""
+            "$(Dates.year(ep))$(sep)H$(cld(Dates.month(ep), 6))"
+        elseif occursin(r"^\d{4}(-|M)\d{2}$"i, d1)
+            sep = occursin('M', uppercase(d1)) ? "M" : "-"
+            "$(Dates.year(ep))$(sep)$(lpad(Dates.month(ep), 2, '0'))"
+        elseif occursin(r"^\d{4}$", d1)
+            string(Dates.year(ep))
+        else
+            Dates.format(Dates.Date(ep), "yyyy-mm-dd")
+        end
+    elseif ep isa Dates.AbstractTime
+        string(ep)
+    else
+        String(ep)
+    end
     idx = is_end ? findlast(==(s), dls) : findfirst(==(s), dls)
     if idx === nothing
         idx = is_end ? findlast(d -> startswith(d, s), dls) : findfirst(d -> startswith(d, s), dls)
@@ -968,47 +1044,180 @@ function _resolve_shade_regions(shade, xvals::AbstractVector,
 end
 
 """
-    _extrapolate_forecast_dates(hist_dates, H) -> Vector{String}
+    _extrapolate_forecast_dates(hist_dates, H; frequency::Frequency=Other) -> Vector{String}
 
-Extrapolate `H` future period labels following `hist_dates[end]` for quarterly
-(`YYYYQ1`/`YYYY-Q1`), monthly (`YYYY-MM`/`YYYYM01`/`YYYY-MM-DD`), or annual
-(`YYYY`) strings, falling back to `"+1".."+H"` when no calendar pattern matches.
+Extrapolate `H` future period labels following `hist_dates[end]` across quarterly
+(`YYYYQ1`/`YYYY-Q1`), semi-annual (`YYYYH1`/`YYYY-H1`), monthly (`YYYY-MM`/`YYYYM01`),
+annual (`YYYY`), and ISO (`YYYY-MM-DD`) calendar labels. When `hist_dates` holds ISO
+dates (`YYYY-MM-DD` or `Dates.Date`), advances according to `frequency` or, when
+`frequency == Other`, infers the sampling cadence from the median day-delta across
+trailing observations (`>= 350d` -> `Year(h)`, `170..195d` -> `Month(6h)`, `80..100d` ->
+`Month(3h)`, `27..32d` -> `Month(h)`, `6..8d` -> `Week(h)`, `1..4d` -> `Day(h)`).
+Falls back to `"+1".."+H"` when no calendar pattern matches.
 """
-function _extrapolate_forecast_dates(hist_dates::AbstractVector{<:AbstractString}, H::Int)::Vector{String}
+function _extrapolate_forecast_dates(hist_dates::AbstractVector, H::Int;
+                                     frequency::Frequency=Other)::Vector{String}
     H <= 0 && return String[]
     isempty(hist_dates) && return String["+$h" for h in 1:H]
-    last_d = strip(String(hist_dates[end]))
+
+    # When typed Date/DateTime or numeric periods are supplied with an explicit frequency,
+    # format the trailing observation first when frequency is Quarterly/SemiAnnual/Monthly/Yearly.
+    last_raw = hist_dates[end]
+    if !(last_raw isa AbstractString) && frequency in (Quarterly, SemiAnnual, Monthly, Yearly)
+        last_d = _format_date(last_raw, frequency)
+    elseif last_raw isa Union{Dates.Date, Dates.DateTime}
+        last_d = Dates.format(Dates.Date(last_raw), "yyyy-mm-dd")
+    elseif last_raw isa Real && !(last_raw isa Bool)
+        strs = _format_period_vector(hist_dates, frequency)
+        last_d = strs[end]
+    else
+        last_d = strip(string(last_raw))
+    end
+
     m_q = match(r"^(\d{4})(-?)Q([1-4])$"i, last_d)
     if m_q !== nothing
         yr = parse(Int, m_q.captures[1])
         sep = m_q.captures[2]
         q = parse(Int, m_q.captures[3])
         return String[let total_q = (yr * 4 + (q - 1)) + h
-            "$(fld(total_q, 4))$(sep)Q$(mod1(total_q + 1, 4))"
+            "$(fld(total_q, 4))$(sep)Q$(mod(total_q, 4) + 1)"
         end for h in 1:H]
     end
+
+    m_h = match(r"^(\d{4})(-?)H([1-2])$"i, last_d)
+    if m_h !== nothing
+        yr = parse(Int, m_h.captures[1])
+        sep = m_h.captures[2]
+        half = parse(Int, m_h.captures[3])
+        return String[let total_h = (yr * 2 + (half - 1)) + h
+            "$(fld(total_h, 2))$(sep)H$(mod(total_h, 2) + 1)"
+        end for h in 1:H]
+    end
+
     m_ymd = match(r"^(\d{4})-(\d{2})-(\d{2})$", last_d)
     if m_ymd !== nothing
-        dt = Dates.Date(parse(Int, m_ymd.captures[1]),
-                        parse(Int, m_ymd.captures[2]),
-                        parse(Int, m_ymd.captures[3]))
-        return String[Dates.format(dt + Dates.Month(h), "yyyy-mm-dd") for h in 1:H]
+        dt = tryparse(Dates.Date, last_d)
+        if dt !== nothing
+            if frequency == Yearly
+                return String[string(Dates.year(dt) + h) for h in 1:H]
+            elseif frequency == Quarterly
+                return String[_format_date(dt + Dates.Month(3 * h), Quarterly) for h in 1:H]
+            elseif frequency == SemiAnnual
+                return String[_format_date(dt + Dates.Month(6 * h), SemiAnnual) for h in 1:H]
+            elseif frequency == Monthly
+                return String[_format_date(dt + Dates.Month(h), Monthly) for h in 1:H]
+            elseif frequency == Weekly
+                return String[Dates.format(dt + Dates.Week(h), "yyyy-mm-dd") for h in 1:H]
+            elseif frequency == Daily
+                return String[Dates.format(dt + Dates.Day(h), "yyyy-mm-dd") for h in 1:H]
+            else
+                # Infer cadence from median day-delta over trailing parsed ISO dates
+                n_tail = min(length(hist_dates), 16)
+                parsed_tail = Dates.Date[]
+                for k in (length(hist_dates) - n_tail + 1):length(hist_dates)
+                    vk = hist_dates[k]
+                    dk = vk isa Dates.Date ? vk :
+                         vk isa Dates.DateTime ? Dates.Date(vk) :
+                         tryparse(Dates.Date, strip(string(vk)))
+                    dk !== nothing && push!(parsed_tail, dk)
+                end
+                deltas = Float64[]
+                for k in 2:length(parsed_tail)
+                    dd = Dates.value(parsed_tail[k] - parsed_tail[k - 1])
+                    dd > 0 && push!(deltas, Float64(dd))
+                end
+                if isempty(deltas)
+                    return String[Dates.format(dt + Dates.Month(h), "yyyy-mm-dd") for h in 1:H]
+                end
+                med_d = median(deltas)
+                if med_d >= 350.0
+                    return String[Dates.format(dt + Dates.Year(h), "yyyy-mm-dd") for h in 1:H]
+                elseif 170.0 <= med_d <= 195.0
+                    return String[Dates.format(dt + Dates.Month(6 * h), "yyyy-mm-dd") for h in 1:H]
+                elseif 80.0 <= med_d <= 100.0
+                    return String[Dates.format(dt + Dates.Month(3 * h), "yyyy-mm-dd") for h in 1:H]
+                elseif 27.0 <= med_d <= 32.0
+                    return String[Dates.format(dt + Dates.Month(h), "yyyy-mm-dd") for h in 1:H]
+                elseif 6.0 <= med_d <= 8.0
+                    return String[Dates.format(dt + Dates.Week(h), "yyyy-mm-dd") for h in 1:H]
+                elseif 1.0 <= med_d <= 4.0
+                    return String[Dates.format(dt + Dates.Day(h), "yyyy-mm-dd") for h in 1:H]
+                else
+                    step_d = max(1, round(Int, med_d))
+                    return String[Dates.format(dt + Dates.Day(step_d * h), "yyyy-mm-dd") for h in 1:H]
+                end
+            end
+        end
     end
+
     m_ym = match(r"^(\d{4})(-|M)(\d{2})$"i, last_d)
     if m_ym !== nothing
         yr = parse(Int, m_ym.captures[1])
         sep = m_ym.captures[2]
         mo = parse(Int, m_ym.captures[3])
+        if frequency == Quarterly
+            return String[let total_m = (yr * 12 + (mo - 1)) + 3 * h
+                "$(fld(total_m, 12))Q$(cld(mod(total_m, 12) + 1, 3))"
+            end for h in 1:H]
+        end
         return String[let total_m = (yr * 12 + (mo - 1)) + h
-            "$(fld(total_m, 12))$(sep)$(lpad(mod1(total_m + 1, 12), 2, '0'))"
+            "$(fld(total_m, 12))$(sep)$(lpad(mod(total_m, 12) + 1, 2, '0'))"
         end for h in 1:H]
     end
+
     m_y = match(r"^(\d{4})$", last_d)
     if m_y !== nothing
         yr = parse(Int, m_y.captures[1])
         return String[string(yr + h) for h in 1:H]
     end
+
     return String["+$h" for h in 1:H]
+end
+
+"""
+    forecast_dates(fc::AbstractForecastResult) -> Union{Nothing,Vector{String}}
+
+Return the calendar date vector for out-of-sample forecast horizons `T+1 .. T+H`
+extrapolated from the historical sample dates stored on `fc` (or `nothing` when the
+forecast was produced from undated data).
+
+# Arguments
+- `fc::AbstractForecastResult`: any forecast result returned by [`forecast`](@ref) or [`policy_forecast`](@ref).
+
+# Returns
+- `Vector{String}` of calendar labels aligned with `1:forecast_horizon(fc)` (or `[h]` for direct single-horizon `MIDASForecast`), or `nothing` when undated.
+"""
+function forecast_dates(fc::AbstractForecastResult)::Union{Nothing,Vector{String}}
+    Tx = typeof(fc)
+    if hasfield(Tx, :dates)
+        dts = getfield(fc, :dates)
+        (dts === nothing || isempty(dts)) && return nothing
+        freq = hasfield(Tx, :frequency) && getfield(fc, :frequency) isa Frequency ?
+               getfield(fc, :frequency) : Other
+        H = forecast_horizon(fc)
+        ext = _extrapolate_forecast_dates(dts, H; frequency=freq)
+        return (!isempty(ext) && ext[1] == "+1") ? nothing : ext
+    end
+    return nothing
+end
+
+function forecast_dates(f::MIDASForecast)::Union{Nothing,Vector{String}}
+    (f.dates === nothing || isempty(f.dates)) && return nothing
+    n_out = length(f.forecast)
+    max_h = max(f.horizon, n_out)
+    ext = _extrapolate_forecast_dates(f.dates, max_h)
+    (!isempty(ext) && ext[1] == "+1") && return nothing
+    if n_out == 1 && f.horizon >= 1
+        return String[ext[f.horizon]]
+    end
+    return ext[1:n_out]
+end
+
+function forecast_dates(pf::PolicyForecast)::Union{Nothing,Vector{String}}
+    orig = strip(pf.origin)
+    isempty(orig) && return nothing
+    ext = _extrapolate_forecast_dates(String[orig], pf.H)
+    return (!isempty(ext) && ext[1] == "+1") ? nothing : ext
 end
 
 """

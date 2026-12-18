@@ -51,7 +51,20 @@ struct KalmanSmootherResult{T<:AbstractFloat} <: AbstractAnalysisResult
     predicted_states::Matrix{T}
     predicted_covariances::Array{T,3}
     log_likelihood::T
+    dates::Union{Nothing,Vector{String}}
 end
+
+KalmanSmootherResult{T}(
+    smoothed_states::Matrix{T}, smoothed_covariances::Array{T,3}, smoothed_shocks::Matrix{T},
+    filtered_states::Matrix{T}, filtered_covariances::Array{T,3},
+    predicted_states::Matrix{T}, predicted_covariances::Array{T,3},
+    log_likelihood::T,
+) where {T<:AbstractFloat} = KalmanSmootherResult{T}(
+    smoothed_states, smoothed_covariances, smoothed_shocks,
+    filtered_states, filtered_covariances,
+    predicted_states, predicted_covariances,
+    log_likelihood, nothing,
+)
 
 # =============================================================================
 # Smoother — Public API (T_obs × n_obs) & internal RTS kernel (n_obs × T_obs)
@@ -79,17 +92,20 @@ optimal state estimates conditional on the full sample.
 A [`KalmanSmootherResult`](@ref) containing smoothed states, covariances, shocks,
 filtered quantities, predicted quantities, and log-likelihood.
 """
-function smoother(ss::DSGEStateSpace{T}, data::AbstractMatrix) where {T<:AbstractFloat}
+function smoother(ss::DSGEStateSpace{T}, data::AbstractMatrix;
+                  dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     n_obs = size(ss.Z, 1)
     size(data, 2) == n_obs || throw(DimensionMismatch(
         "smoother: expected T_obs × n_obs data with $n_obs columns (matching ss.Z), got $(size(data))"))
     data_nt = Matrix{T}(permutedims(data))
-    return _dsge_smoother_core(ss, data_nt)
+    res = _dsge_smoother_core(ss, data_nt)
+    return _attach_dates(res, _coerce_model_dates(dates; len=size(data, 1)))
 end
 
 function smoother(sol::DSGESolution{T}, data::AbstractMatrix,
                   observables::Vector{Symbol};
-                  measurement_error=nothing) where {T<:AbstractFloat}
+                  measurement_error=nothing,
+                  dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     spec = sol.spec
     T_obs, n_cols = size(data)
     n_obs = length(observables)
@@ -125,7 +141,8 @@ function smoother(sol::DSGESolution{T}, data::AbstractMatrix,
     Z, d, H = _build_observation_equation(spec, observables, measurement_error)
     d = _effective_obs_offset(d, spec, sol, observables)
     ss = _build_state_space(sol, Z, d, H)
-    return _dsge_smoother_core(ss, data_levels)
+    res = _dsge_smoother_core(ss, data_levels)
+    return _attach_dates(res, _coerce_model_dates(dates; len=T_obs))
 end
 
 function _dsge_smoother_core(ss::DSGEStateSpace{T}, data::Matrix{T};
@@ -682,13 +699,15 @@ function particle_smoother(nss::NonlinearStateSpace{T}, data::AbstractMatrix;
                            n_particles::Int=1000, n_back::Int=100,
                            rng::AbstractRNG=Random.default_rng(),
                            seed::Union{Integer,Nothing}=nothing,
-                           threaded::Bool=true) where {T<:AbstractFloat}
+                           threaded::Bool=true,
+                           dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     n_obs = size(nss.Z, 1)
     size(data, 2) == n_obs || throw(DimensionMismatch(
         "particle_smoother: expected T_obs × n_obs data with $n_obs columns (matching nss.Z), got $(size(data))"))
     data_nt = Matrix{T}(permutedims(data))
-    return _dsge_particle_smoother_core(nss, data_nt; n_particles=n_particles, n_back=n_back,
-                                        rng=rng, seed=seed, threaded=threaded)
+    res = _dsge_particle_smoother_core(nss, data_nt; n_particles=n_particles, n_back=n_back,
+                                       rng=rng, seed=seed, threaded=threaded)
+    return _attach_dates(res, _coerce_model_dates(dates; len=size(data, 1)))
 end
 
 function _dsge_particle_smoother_core(nss::NonlinearStateSpace{T}, data::Matrix{T};

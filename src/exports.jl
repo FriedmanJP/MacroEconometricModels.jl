@@ -42,7 +42,7 @@ export io_file_digest
 export AbstractAnalysisResult, AbstractFrequentistResult, AbstractBayesianResult
 export AbstractVARModel, AbstractImpulseResponse, AbstractFEVD, AbstractPrior
 export AbstractForecastResult
-export point_forecast, lower_bound, upper_bound, forecast_horizon
+export point_forecast, lower_bound, upper_bound, forecast_horizon, forecast_dates
 
 # VAR types
 export VARModel, VARForecast
@@ -861,7 +861,7 @@ export thresholds, ModelCoefTable
 
 # Data types and frequency
 export AbstractMacroData, TimeSeriesData, PanelData, CrossSectionData
-export Frequency, Daily, Monthly, Quarterly, Yearly, Mixed, Other
+export Frequency, Daily, Weekly, Monthly, Quarterly, SemiAnnual, Yearly, Mixed, Other
 
 # Constructors and accessors
 export varnames, frequency, time_index, obs_id, rename_vars!

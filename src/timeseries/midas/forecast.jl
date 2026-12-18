@@ -75,7 +75,7 @@ function forecast(m::MIDASModel{T}, X_new::AbstractVector;
     z = T(quantile(Normal(), 1 - (1 - lv) / 2))
     lo = point - z * se
     hi = point + z * se
-    return MIDASForecast{T}([point], [lo], [hi], [se], m.h, T(lv))
+    return MIDASForecast{T}([point], [lo], [hi], [se], m.h, T(lv), m.dates)
 end
 
 # =============================================================================

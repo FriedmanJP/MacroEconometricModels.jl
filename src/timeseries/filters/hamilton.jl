@@ -53,7 +53,8 @@ result = filter_hamilton(y; h=24, p=12)     # monthly data (2-year horizon)
 # See Also
 [`HamiltonFilterResult`](@ref), [`filter_hp`](@ref)
 """
-function filter_hamilton(y::AbstractVector{T}; h::Int=8, p::Int=4) where {T<:AbstractFloat}
+function filter_hamilton(y::AbstractVector{T}; h::Int=8, p::Int=4,
+                         dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
     T_obs = length(y)
     h < 1 && throw(ArgumentError("Forecast horizon h must be positive, got $h"))
@@ -62,6 +63,7 @@ function filter_hamilton(y::AbstractVector{T}; h::Int=8, p::Int=4) where {T<:Abs
     min_obs = h + 2 * p
     T_obs < min_obs && throw(ArgumentError(
         "Not enough observations ($T_obs) for h=$h, p=$p. Need at least $min_obs (n_eff ≥ 1 + p)."))
+    dts_raw = _coerce_model_dates(dates)
 
     yv = Vector{T}(y)
 
@@ -90,8 +92,17 @@ function filter_hamilton(y::AbstractVector{T}; h::Int=8, p::Int=4) where {T<:Abs
     resid = Y_dep .- fitted
 
     valid_range = dep_start:dep_end
+    dts = if dts_raw === nothing
+        nothing
+    elseif length(dts_raw) == T_obs
+        dts_raw[valid_range]
+    elseif length(dts_raw) == length(valid_range)
+        dts_raw
+    else
+        throw(ArgumentError("dates length ($(length(dts_raw))) must match T_obs ($T_obs) or valid sample length ($(length(valid_range)))"))
+    end
 
-    HamiltonFilterResult(fitted, resid, beta, h, p, T_obs, valid_range)
+    HamiltonFilterResult(fitted, resid, beta, h, p, T_obs, valid_range, dts)
 end
 
 # Float64 fallback for non-float input

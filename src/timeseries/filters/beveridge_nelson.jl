@@ -67,15 +67,17 @@ result = filter_beveridge_nelson(y; method=:statespace, cycle_order=1)
 - Morley, J. C., Nelson, C. R., & Zivot, E. (2003). *REStat* 85(2): 235–243.
 """
 function filter_beveridge_nelson(y::AbstractVector{T}; method::Symbol=:arima, p=:auto, q=:auto,
-                                 max_terms::Int=500, cycle_order::Int=2) where {T<:AbstractFloat}
+                                 max_terms::Int=500, cycle_order::Int=2,
+                                 dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     _validate_data(y, "y")
     T_obs = length(y)
     T_obs < 10 && throw(ArgumentError("BN decomposition requires at least 10 observations, got $T_obs"))
+    dts = _coerce_model_dates(dates; len=T_obs)
 
     yv = Vector{T}(y)
 
     if method == :statespace
-        return _beveridge_nelson_statespace(yv; ar_order=cycle_order)
+        return _attach_dates(_beveridge_nelson_statespace(yv; ar_order=cycle_order), dts)
     elseif method != :arima
         throw(ArgumentError("method must be :arima or :statespace, got :$method"))
     end
@@ -102,7 +104,7 @@ function filter_beveridge_nelson(y::AbstractVector{T}; method::Symbol=:arima, p=
         permanent = copy(yv)
         transitory = zeros(T, T_obs)
         return BeveridgeNelsonFilterResult(permanent, transitory, drift, one(T),
-                                           (0, 1, 0), T_obs)
+                                           (0, 1, 0), T_obs, dts)
     end
 
     # Fit ARMA model to Δy
@@ -162,7 +164,7 @@ function filter_beveridge_nelson(y::AbstractVector{T}; method::Symbol=:arima, p=
     permanent = yv .- transitory
 
     BeveridgeNelsonFilterResult(permanent, transitory, drift, long_run,
-                           (p_use, 1, q_use), T_obs)
+                           (p_use, 1, q_use), T_obs, dts)
 end
 
 # =============================================================================

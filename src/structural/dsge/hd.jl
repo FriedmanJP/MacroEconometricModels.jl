@@ -37,11 +37,65 @@ Resolve `measurement_error=:auto` against the observable columns of `data`
 function _resolve_me_hd(measurement_error, spec::_CompiledSpec{T}, data::AbstractMatrix,
                          observables::Vector{Symbol}) where {T<:AbstractFloat}
     measurement_error isa Symbol || return measurement_error
+    n_obs = length(observables)
+    if size(data, 2) == n_obs && n_obs != spec.n_endog
+        data_obs = permutedims(Matrix{T}(T.(data)))
+        return _resolve_measurement_error(measurement_error, data_obs, observables)
+    end
     obs_indices = [findfirst(==(obs), spec.endog) for obs in observables]
     # Unknown observables fall through: _build_observation_equation raises the error
     any(isnothing, obs_indices) && return measurement_error
     data_obs = permutedims(Matrix{T}(T.(data[:, Vector{Int}(obs_indices)])))
     return _resolve_measurement_error(measurement_error, data_obs, observables)
+end
+
+function _dsge_hd_extract_ts(spec::_CompiledSpec{T}, d::TimeSeriesData,
+                             observables::Vector{Symbol}) where {T<:AbstractFloat}
+    obs_eff = if isempty(observables)
+        Symbol[Symbol(v) for v in d.varnames if Symbol(v) in spec.endog]
+    else
+        observables
+    end
+    isempty(obs_eff) && throw(ArgumentError(
+        "historical_decomposition: no observables specified and none of TimeSeriesData columns $(d.varnames) match model endogenous variables $(spec.endog)"))
+    T_obs = d.T_obs
+    mat = zeros(T, T_obs, spec.n_endog)
+    for i in 1:spec.n_endog
+        ss_val = isempty(spec.steady_state) ? zero(T) : spec.steady_state[i]
+        fill!(@view(mat[:, i]), ss_val)
+    end
+    col_names = string.(d.varnames)
+    matched_all_obs = true
+    for (j, vn) in enumerate(col_names)
+        idx = findfirst(==(Symbol(vn)), spec.endog)
+        if idx !== nothing
+            @inbounds for t in 1:T_obs
+                mat[t, idx] = T(d.data[t, j])
+            end
+        end
+    end
+    for obs in obs_eff
+        if !(string(obs) in col_names)
+            matched_all_obs = false
+            break
+        end
+    end
+    if !matched_all_obs
+        if d.n_vars == length(obs_eff)
+            for (j, obs) in enumerate(obs_eff)
+                idx = findfirst(==(obs), spec.endog)
+                idx === nothing && throw(ArgumentError(
+                    "historical_decomposition: observable :$obs not found in model endogenous variables $(spec.endog)"))
+                @inbounds for t in 1:T_obs
+                    mat[t, idx] = T(d.data[t, j])
+                end
+            end
+        else
+            throw(ArgumentError(
+                "historical_decomposition: TimeSeriesData columns $(d.varnames) do not contain requested observables $obs_eff"))
+        end
+    end
+    return mat, obs_eff
 end
 
 """
@@ -91,11 +145,13 @@ verify_decomposition(hd)
 function historical_decomposition(sol::DSGESolution{T}, data::AbstractMatrix,
                                    observables::Vector{Symbol};
                                    states::Symbol=:observables,
-                                   measurement_error=nothing) where {T<:AbstractFloat}
+                                   measurement_error=nothing,
+                                   dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     spec = sol.spec
     n_states = spec.n_endog
     n_shocks = spec.n_exog
     T_obs = size(data, 1)
+    hd_dts = _coerce_model_dates(dates; len=T_obs)
 
     states in (:observables, :all) || throw(ArgumentError(
         "states must be :observables or :all, got :$states"))
@@ -114,12 +170,22 @@ function historical_decomposition(sol::DSGESolution{T}, data::AbstractMatrix,
     # =========================================================================
     # Step 2: Convert data to deviations from steady state (n_obs × T_obs)
     # =========================================================================
-    # data is T_obs × n_endog in LEVELS; extract observable columns and subtract SS
+    # data is T_obs × n_endog (or T_obs × n_obs) in LEVELS; extract observable columns and subtract SS
+    n_cols = size(data, 2)
     data_dev = zeros(T, n_obs, T_obs)
-    for (i, idx) in enumerate(obs_indices)
-        ss_val = isempty(spec.steady_state) ? zero(T) : spec.steady_state[idx]
-        for t in 1:T_obs
-            data_dev[i, t] = T(data[t, idx]) - ss_val
+    if n_cols == n_obs && n_obs != n_states
+        for (i, idx) in enumerate(obs_indices)
+            ss_val = isempty(spec.steady_state) ? zero(T) : spec.steady_state[idx]
+            for t in 1:T_obs
+                data_dev[i, t] = T(data[t, i]) - ss_val
+            end
+        end
+    else
+        for (i, idx) in enumerate(obs_indices)
+            ss_val = isempty(spec.steady_state) ? zero(T) : spec.steady_state[idx]
+            for t in 1:T_obs
+                data_dev[i, t] = T(data[t, idx]) - ss_val
+            end
         end
     end
 
@@ -203,8 +269,16 @@ function historical_decomposition(sol::DSGESolution{T}, data::AbstractMatrix,
 
     return HistoricalDecomposition{T}(
         contributions, initial_conditions, actual, shocks_mat, T_obs,
-        var_names, shock_names, :dsge_linear
+        var_names, shock_names, :dsge_linear; dates=hd_dts
     )
+end
+
+function historical_decomposition(sol::DSGESolution{T}, d::TimeSeriesData,
+                                   observables::Vector{Symbol}=Symbol[];
+                                   dates::Union{Nothing,AbstractVector}=_ts_dates(d),
+                                   kwargs...) where {T<:AbstractFloat}
+    mat, obs_eff = _dsge_hd_extract_ts(sol.spec, d, observables)
+    return historical_decomposition(sol, mat, obs_eff; dates=dates, kwargs...)
 end
 
 # =============================================================================
@@ -252,12 +326,14 @@ function historical_decomposition(sol::PerturbationSolution{T}, data::AbstractMa
                                    n_particles::Int=1000, n_back::Int=100,
                                    rng::AbstractRNG=Random.default_rng(),
                                    seed::Union{Integer,Nothing}=nothing,
-                                   threaded::Bool=true) where {T<:AbstractFloat}
+                                   threaded::Bool=true,
+                                   dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     spec = sol.spec
     n_endog = spec.n_endog
     n_shocks = spec.n_exog
     T_obs = size(data, 1)
+    hd_dts = _coerce_model_dates(dates; len=T_obs)
 
     states in (:observables, :all) || throw(ArgumentError(
         "states must be :observables or :all, got :$states"))
@@ -276,11 +352,21 @@ function historical_decomposition(sol::PerturbationSolution{T}, data::AbstractMa
     # =========================================================================
     # Step 2: Convert data to deviations from steady state (n_obs × T_obs)
     # =========================================================================
+    n_cols = size(data, 2)
     data_dev = zeros(T, n_obs, T_obs)
-    for (i, idx) in enumerate(obs_indices)
-        ss_val = isempty(spec.steady_state) ? zero(T) : spec.steady_state[idx]
-        for t in 1:T_obs
-            data_dev[i, t] = T(data[t, idx]) - ss_val
+    if n_cols == n_obs && n_obs != n_endog
+        for (i, idx) in enumerate(obs_indices)
+            ss_val = isempty(spec.steady_state) ? zero(T) : spec.steady_state[idx]
+            for t in 1:T_obs
+                data_dev[i, t] = T(data[t, i]) - ss_val
+            end
+        end
+    else
+        for (i, idx) in enumerate(obs_indices)
+            ss_val = isempty(spec.steady_state) ? zero(T) : spec.steady_state[idx]
+            for t in 1:T_obs
+                data_dev[i, t] = T(data[t, idx]) - ss_val
+            end
         end
     end
 
@@ -361,8 +447,16 @@ function historical_decomposition(sol::PerturbationSolution{T}, data::AbstractMa
 
     return HistoricalDecomposition{T}(
         contributions, initial_conditions, actual, shocks_mat, T_obs,
-        var_names, shock_names, :dsge_nonlinear
+        var_names, shock_names, :dsge_nonlinear; dates=hd_dts
     )
+end
+
+function historical_decomposition(sol::PerturbationSolution{T}, d::TimeSeriesData,
+                                   observables::Vector{Symbol}=Symbol[];
+                                   dates::Union{Nothing,AbstractVector}=_ts_dates(d),
+                                   kwargs...) where {T<:AbstractFloat}
+    mat, obs_eff = _dsge_hd_extract_ts(sol.spec, d, observables)
+    return historical_decomposition(sol, mat, obs_eff; dates=dates, kwargs...)
 end
 
 # =============================================================================
@@ -421,8 +515,10 @@ function historical_decomposition(post::BayesianDSGE{T}, data::AbstractMatrix,
                                    states::Symbol=:observables,
                                    threaded::Bool=true,
                                    rng::AbstractRNG=Random.default_rng(),
-                                   seed::Union{Integer,Nothing}=nothing) where {T<:AbstractFloat}
+                                   seed::Union{Integer,Nothing}=nothing,
+                                   dates::Union{Nothing,AbstractVector}=nothing) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
+    hd_dts = _coerce_model_dates(dates; len=size(data, 1))
     # Resolve :auto once here so per-draw inner calls receive a plain vector
     # (and the resolver's warning fires once, not once per draw).
     measurement_error = _resolve_me_hd(measurement_error, post.spec, data, observables)
@@ -434,11 +530,12 @@ function historical_decomposition(post::BayesianDSGE{T}, data::AbstractMatrix,
         mode_sol = post.solution
         if mode_sol isa DSGESolution
             hd = historical_decomposition(mode_sol, data, observables;
-                                           states=states, measurement_error=measurement_error)
+                                           states=states, measurement_error=measurement_error,
+                                           dates=hd_dts)
         elseif mode_sol isa PerturbationSolution
             hd = historical_decomposition(mode_sol, data, observables;
                                            states=states, measurement_error=measurement_error,
-                                           rng=rng, threaded=threaded)
+                                           rng=rng, threaded=threaded, dates=hd_dts)
         else
             throw(ArgumentError(
                 "historical_decomposition: unsupported solution type $(typeof(mode_sol)) for mode_only=true — expected DSGESolution or PerturbationSolution."))
@@ -446,7 +543,7 @@ function historical_decomposition(post::BayesianDSGE{T}, data::AbstractMatrix,
         # Re-wrap with Bayesian mode method tag
         return HistoricalDecomposition{T}(
             hd.contributions, hd.initial_conditions, hd.actual, hd.shocks,
-            hd.T_eff, hd.variables, hd.shock_names, :dsge_bayes_mode
+            hd.T_eff, hd.variables, hd.shock_names, :dsge_bayes_mode; dates=hd_dts
         )
     end
 
@@ -593,6 +690,14 @@ function historical_decomposition(post::BayesianDSGE{T}, data::AbstractMatrix,
     return BayesianHistoricalDecomposition{T}(
         contrib_q, contrib_m, initial_q, initial_m, shocks_m, actual, T_obs,
         var_names, shock_names, q_vec, :dsge_bayes,
-        n_sim, n_valid, n_sim - n_valid
+        n_sim, n_valid, n_sim - n_valid; dates=hd_dts
     )
+end
+
+function historical_decomposition(post::BayesianDSGE{T}, d::TimeSeriesData,
+                                   observables::Vector{Symbol}=Symbol[];
+                                   dates::Union{Nothing,AbstractVector}=_ts_dates(d),
+                                   kwargs...) where {T<:AbstractFloat}
+    mat, obs_eff = _dsge_hd_extract_ts(post.spec, d, observables)
+    return historical_decomposition(post, mat, obs_eff; dates=dates, kwargs...)
 end

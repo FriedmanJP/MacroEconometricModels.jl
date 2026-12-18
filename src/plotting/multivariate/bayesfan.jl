@@ -243,13 +243,9 @@ function _resolve_fan_vars(var, vars, names::Vector{String})
     return Int[_resolve_var(sel, names)]
 end
 
-function _align_fan_dates(dates, shade, xs::AbstractVector{Int}, Tn::Int)
-    dlabels = nothing
-    if dates !== nothing
-        length(dates) >= Tn || throw(ArgumentError(
-            "dates length ($(length(dates))) must be >= sample length ($Tn)"))
-        dlabels = String[String(d) for d in dates[(end - Tn + 1):end]]
-    end
+function _align_fan_dates(dates, shade, xs::AbstractVector{Int}, Tn::Int;
+                          stored_dates=nothing)
+    dlabels = _slice_plot_dates(dates, Tn; stored_dates=stored_dates, tail=true)
     x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xs, dlabels)
     regions_json = _resolve_shade_regions(shade, xs, dlabels)
     return dlabels, x_ticks_json, regions_json
@@ -291,7 +287,7 @@ function plot_result(post::TVPVARPosterior{T}; view::Symbol=:volatility,
     Tn = post.T_eff
     xs = collect(1:Tn)
     central_label = stat === :mean ? "Mean" : "Median"
-    dlabels, x_ticks_json, regions_json = _align_fan_dates(dates, shade, xs, Tn)
+    dlabels, x_ticks_json, regions_json = _align_fan_dates(dates, shade, xs, Tn; stored_dates=post.dates)
     xlab = dlabels === nothing ? "Period" : "Date"
 
     panels = _PanelSpec[]
@@ -375,7 +371,7 @@ function plot_result(post::MFVARPosterior{T}; var=nothing, vars=nothing,
     Tn = post.T_hf
     xs = collect(1:Tn)
     central_label = stat === :mean ? "Mean" : "Median"
-    dlabels, x_ticks_json, regions_json = _align_fan_dates(dates, shade, xs, Tn)
+    dlabels, x_ticks_json, regions_json = _align_fan_dates(dates, shade, xs, Tn; stored_dates=post.dates)
     xlab = dlabels === nothing ? "High-Freq Period" : "Date"
 
     default_idx = isempty(post.low_freq) ? collect(1:post.n) : copy(post.low_freq)

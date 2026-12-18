@@ -23,12 +23,15 @@ Visualize a MIDAS regression.
 - `view=:diagnostics` — the shared four-panel residual diagnostics (PLT-24).
 """
 function plot_result(m::MIDASModel{T};
-                     view::Symbol=:weights, lags::Int=0, title::String="",
+                     view::Symbol=:weights, lags::Int=0,
+                     dates::Union{AbstractVector,Nothing}=nothing,
+                     shade::Union{AbstractVector,Nothing}=nothing,
+                     title::String="",
                      save_path::Union{AbstractString,Nothing}=nothing) where {T}
     if view === :weights
         p = _midas_weight_plot(m, title)
     elseif view === :fit
-        p = _midas_fit_plot(m, title)
+        p = _midas_fit_plot(m, title; dates=dates, shade=shade)
     elseif view === :diagnostics
         resid = Float64[Float64(v) for v in m.residuals]
         fitted = Float64[Float64(v) for v in m.fitted]
@@ -64,7 +67,9 @@ function _midas_weight_plot(m::MIDASModel{T}, title::String) where {T}
     _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)
 end
 
-function _midas_fit_plot(m::MIDASModel{T}, title::String) where {T}
+function _midas_fit_plot(m::MIDASModel{T}, title::String;
+                         dates::Union{AbstractVector,Nothing}=nothing,
+                         shade::Union{AbstractVector,Nothing}=nothing) where {T}
     id = _next_plot_id("midas_fit")
     n = length(m.y)
     rows = Vector{Pair{String,String}}[]
@@ -76,11 +81,17 @@ function _midas_fit_plot(m::MIDASModel{T}, title::String) where {T}
         ])
     end
     data_json = _json_array_of_objects(rows)
+    xs = collect(1:n)
+    dlabels = _slice_plot_dates(dates, n; stored_dates=m.dates, tail=true)
+    x_ticks_json = dlabels === nothing ? "null" : _x_ticks_json(xs, dlabels)
+    regions_json = _resolve_shade_regions(shade, xs, dlabels)
+    xlab = dlabels === nothing ? "Low-frequency period" : "Date"
     s_json = _series_json(["Actual", "Fitted"],
                           [_PLOT_SERIES[1], _PLOT_SERIES[2]];
                           keys=["actual", "fitted"], dash=["", "6,3"])
-    js = _render_line_js(id, data_json, s_json; integer_x=true,
-                         xlabel="Low-frequency period", ylabel="Value")
+    js = _render_line_js(id, data_json, s_json; integer_x=(dlabels === nothing),
+                         x_ticks_json=x_ticks_json, regions_json=regions_json,
+                         xlabel=xlab, ylabel="Value")
     sub = "Low-frequency observations (n = $n)"
     isempty(title) && (title = "MIDAS Actual vs Fitted")
     _make_plot([_PanelSpec(id, "", js)]; title=title, subtitle=sub)

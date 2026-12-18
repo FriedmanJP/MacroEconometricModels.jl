@@ -28,11 +28,12 @@ function plot_result(r::BubbleResult{T};
     id = _next_plot_id("bubble")
     max_idx = isempty(r.r2_index) ? r.nobs : maximum(r.r2_index)
     eff_dates = if dates !== nothing
-        length(dates) >= max_idx || throw(ArgumentError(
-            "dates length ($(length(dates))) must be >= $max_idx"))
-        String[String(d) for d in dates]
+        dvec = _coerce_date_labels(dates)
+        dvec !== nothing && length(dvec) < max_idx && throw(ArgumentError(
+            "dates length ($(length(dvec))) must be >= $max_idx"))
+        dvec
     elseif r.dates !== nothing && length(r.dates) >= max_idx
-        String[String(d) for d in r.dates]
+        _coerce_date_labels(r.dates)
     else
         nothing
     end
@@ -872,9 +873,17 @@ the p-value is the plottable quantity. Method, break date, and factor count
 are stated in the subtitle.
 """
 function plot_result(r::FactorBreakResult{T}; title::String="",
+                     dates::Union{AbstractVector,Nothing}=nothing,
                      save_path::Union{String,Nothing}=nothing,
                      alpha::Real=0.05) where {T}
-    bd = r.break_date === nothing ? "none" : string(r.break_date)
+    eff_dates = dates !== nothing ? _coerce_date_labels(dates) : r.dates
+    bd = if r.break_date === nothing
+        "none"
+    elseif eff_dates !== nothing && 1 <= r.break_date <= length(eff_dates)
+        "$(eff_dates[r.break_date]) (obs $(r.break_date))"
+    else
+        string(r.break_date)
+    end
     _pvalue_bar_plot("factorbreak", ["sup"], [r.pvalue],
         "Factor-Model Break Test",
         "$(r.method), break=$(bd), factors=$(r.n_factors), n=$(r.nobs)";

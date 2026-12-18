@@ -238,7 +238,8 @@ function estimate_threshold(y::AbstractVector, X::AbstractMatrix, q::AbstractVec
                             xnames::Union{Nothing,Vector{String}}=nothing,
                             qname::String="q",
                             p::Int=0, d::Int=0, is_setar::Bool=false,
-                            y_history::AbstractVector=Float64[])
+                            y_history::AbstractVector=Float64[],
+                            dates::Union{Nothing,AbstractVector}=nothing)
     rng = _resolve_repro_rng(rng, seed)
     lv = _validate_conf_level(conf_level)
     _validate_data(y, "y")
@@ -309,6 +310,9 @@ function estimate_threshold(y::AbstractVector, X::AbstractMatrix, q::AbstractVec
         beta1, beta2, se1, se2, mask1, ssr1, ssr2, ssr, sigma2, resid,
         n, k, n1, n2, p, d, is_setar, aic, bic, xn, qname, T(trim), lin;
         y_history=yh)
+    if dates !== nothing
+        result = _with_dates(result, _coerce_model_dates(dates))
+    end
     return _with_manifest(result, capture_manifest(; seed=seed,
         settings=Dict{String,Any}("n_boot" => n_boot, "trim" => Float64(trim),
                                   "conf_level" => Float64(lv), "het" => het)))
@@ -350,7 +354,8 @@ function estimate_setar(y::AbstractVector, p::Int; d=1,
                         trim::Real=0.15, linearity::Bool=true, n_boot::Int=1000,
                         conf_level::Real=DEFAULT_CI_MACRO, het::Bool=false,
                         seed::Union{Integer,Nothing}=nothing,
-                        rng::Random.AbstractRNG=Random.default_rng())
+                        rng::Random.AbstractRNG=Random.default_rng(),
+                        dates::Union{Nothing,AbstractVector}=nothing)
     rng = _resolve_repro_rng(rng, seed)
     lv = _validate_conf_level(conf_level)
     _validate_data(y, "y")
@@ -400,7 +405,7 @@ function estimate_setar(y::AbstractVector, p::Int; d=1,
     return estimate_threshold(yy, XX, qq; trim=trim, linearity=linearity, n_boot=n_boot,
                               conf_level=lv, het=het, rng=rng, seed=seed,
                               xnames=xn, qname="y[t-$best_d]",
-                              p=p, d=best_d, is_setar=true, y_history=y_hist)
+                              p=p, d=best_d, is_setar=true, y_history=y_hist, dates=dates)
 end
 
 """
@@ -833,7 +838,7 @@ function forecast(m::ThresholdModel{T}, h::Int; n_sim::Int=1000,
     fse = vec(std(paths; dims=1))
     lo = T[Statistics.quantile(view(paths, :, s), alpha) for s in 1:h]
     hi = T[Statistics.quantile(view(paths, :, s), 1 - alpha) for s in 1:h]
-    result = ThresholdForecast{T}(fmean, lo, hi, fse, h, T(lv), n_sim)
+    result = ThresholdForecast{T}(fmean, lo, hi, fse, h, T(lv), n_sim; dates=m.dates)
     return _with_manifest(result, capture_manifest(; seed=seed, rng=rng, data=m,
         settings=Dict{String,Any}("n_sim" => n_sim, "conf_level" => Float64(lv),
                                   "h" => h)))

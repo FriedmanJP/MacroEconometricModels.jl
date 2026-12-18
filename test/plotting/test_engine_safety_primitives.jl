@@ -544,7 +544,7 @@ end
         @test !occursin("tickFormat(d3.format('d'))", jd)
         xt = M._x_ticks_json(collect(0:5), ["a","b","c","d","e","f"])  # date map still wins
         jt = M._render_line_js("p_lit", ldj, lsj; x_ticks_json=xt, integer_x=true)
-        @test occursin("tickValues(_xtv", jt)
+        @test occursin("tickValues(_xL.values", jt)
         @test !occursin("tickFormat(d3.format('d'))", jt)
     end
 

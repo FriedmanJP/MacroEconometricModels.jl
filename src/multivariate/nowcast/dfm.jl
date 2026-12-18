@@ -49,7 +49,8 @@ function estimate_nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
                      r::Int=2, p::Int=1, idio::Symbol=:ar1,
                      blocks::Union{Matrix{Int},Nothing}=nothing,
                      max_iter::Int=100, tol::Union{Nothing,Real}=nothing,
-                     dates::Union{Nothing,Vector{String}}=nothing)
+                     dates::Union{Nothing,AbstractVector}=nothing,
+                     varnames::Union{Nothing,Vector{String}}=nothing)
     T_obs, N = size(Y)
     nM >= 1 || throw(ArgumentError("nM must be >= 1, got $nM"))
     nQ >= 0 || throw(ArgumentError("nQ must be >= 0, got $nQ"))
@@ -196,10 +197,13 @@ function estimate_nowcast_dfm(Y::AbstractMatrix, nM::Int, nQ::Int;
         end
     end
 
+    dts = _coerce_model_dates(dates; len=T_obs)
+    vns = varnames === nothing ? nothing : (length(varnames) == N ? Vector{String}(varnames) :
+          throw(ArgumentError("varnames length ($(length(varnames))) must match N ($N)")))
     converged || _warn_nonconvergence("nowcast_dfm", n_iter, max_iter; metric=loglik)
     NowcastDFM{Tf}(X_sm, F, C, A, Q, R, Mx, Wx, Z_0, V_0,
                    r, p, blocks, loglik, n_iter, nM, nQ, idio, Ymat,
-                   converged, n_iter, dates === nothing ? nothing : copy(dates))
+                   converged, n_iter, dts, vns)
 end
 
 # =============================================================================

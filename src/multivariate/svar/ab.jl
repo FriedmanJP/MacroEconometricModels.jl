@@ -200,18 +200,27 @@ struct SVARModel{T<:AbstractFloat} <: AbstractAnalysisResult
     varnames::Vector{String}
     shock_names::Vector{String}
     model::Union{Nothing,VARModel{T}}
+    dates::Union{Nothing,Vector{String}}
 end
+
+SVARModel{T}(A, B, Q, vcov, se, loglik, lr_stat, lr_df, lr_pvalue, pattern,
+             identification, varnames, shock_names,
+             model::Union{Nothing,VARModel{T}}=nothing) where {T<:AbstractFloat} =
+    SVARModel{T}(A, B, Q, vcov, se, loglik, lr_stat, lr_df, lr_pvalue, pattern,
+                 identification, varnames, shock_names, model,
+                 model === nothing ? nothing : model.dates)
 
 function SVARModel(A::AbstractMatrix{T}, B::AbstractMatrix{T}, Q::AbstractMatrix{T},
                    vcov, se, loglik::Real, lr_stat::Real, lr_df::Integer,
                    lr_pvalue::Real, pattern::SVARPattern{T},
                    identification::IdentificationStatus, varnames::Vector{String},
                    shock_names::Vector{String}=_default_shock_names(length(varnames)),
-                   model::Union{Nothing,VARModel{T}}=nothing) where {T<:AbstractFloat}
+                   model::Union{Nothing,VARModel{T}}=nothing,
+                   dates::Union{Nothing,Vector{String}}=(model === nothing ? nothing : model.dates)) where {T<:AbstractFloat}
     return SVARModel{T}(
         Matrix{T}(A), Matrix{T}(B), Matrix{T}(Q), vcov, se, T(loglik), T(lr_stat),
         Int(lr_df), T(lr_pvalue), pattern, identification, varnames, shock_names,
-        model,
+        model, dates,
     )
 end
 
@@ -771,6 +780,7 @@ function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
                        seed::Union{Integer,Nothing}=nothing,
                        long_run_matrix=nothing,
                        shock_names::Union{Nothing,Vector{String}}=nothing,
+                       dates::Union{Nothing,AbstractVector}=nothing,
                        kwargs...) where {T<:AbstractFloat}
     rng = _resolve_repro_rng(rng, seed)
     n = nvars(model)
@@ -889,9 +899,10 @@ function estimate_svar(model::VARModel{T}, pattern::SVARPattern;
         _default_shock_names(n)
     end
 
+    dts_eff = dates !== nothing ? _coerce_model_dates(dates; len=size(model.Y, 1)) : model.dates
     return SVARModel{T}(
         A, B, Matrix{T}(Q), vcov, se, T(loglik), T(lr_stat), lr_df,
-        T(lr_pvalue), pattern, st, copy(model.varnames), snames, model,
+        T(lr_pvalue), pattern, st, copy(model.varnames), snames, model, dts_eff,
     )
 end
 
@@ -982,12 +993,24 @@ function historical_decomposition(svar::SVARModel{T},
         "an underlying VARModel",
     ))
     snames = shock_names === nothing ? copy(svar.shock_names) : Vector{String}(shock_names)
+    src_dates = svar.dates !== nothing ? svar.dates : svar.model.dates
     if ci_method === :none
-        return historical_decomposition(
+        hd0 = historical_decomposition(
             svar.model, horizon; method=:svar, _svar_Q=svar.Q,
             shock_names=snames, normalize=normalize, shock_size=shock_size,
             seed=seed, rng=rng, kwargs...,
         )
+        if hd0.dates === nothing && src_dates !== nothing
+            T_eff0 = effective_nobs(svar.model)
+            T_out0 = min(horizon, T_eff0)
+            s_idx0 = (T_eff0 - T_out0 + 1):T_eff0
+            if length(src_dates) >= size(svar.model.Y, 1)
+                return _attach_dates(hd0, copy(src_dates[(svar.model.p + s_idx0[1]):(svar.model.p + s_idx0[end])]))
+            elseif length(src_dates) >= T_out0
+                return _attach_dates(hd0, copy(src_dates[(end - T_out0 + 1):end]))
+            end
+        end
+        return hd0
     end
     ci_method === :bootstrap || throw(ArgumentError(
         "historical_decomposition(::SVARModel): ci_method must be :none or :bootstrap, got :$ci_method"))
@@ -1011,8 +1034,13 @@ function historical_decomposition(svar::SVARModel{T},
     Y_eff, X_obs = construct_var_matrices(model.Y, p)
     actual_full = model.Y[(p + 1):end, :]
     actual_out = T_out == T_eff ? actual_full : actual_full[slice_idx, :]
-    hd_dates = (model.dates !== nothing && length(model.dates) >= size(model.Y, 1)) ?
-        copy(model.dates[(p + slice_idx[1]):(p + slice_idx[end])]) : nothing
+    hd_dates = if src_dates !== nothing && length(src_dates) >= size(model.Y, 1)
+        copy(src_dates[(p + slice_idx[1]):(p + slice_idx[end])])
+    elseif src_dates !== nothing && length(src_dates) >= T_out
+        copy(src_dates[(end - T_out + 1):end])
+    else
+        nothing
+    end
     Y_init = model.Y[1:p, :]
     U = model.U
     apply_ue = _unit_effect_requested(normalize)
