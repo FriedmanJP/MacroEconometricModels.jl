@@ -446,12 +446,25 @@ end
                         tol::Real=1e-10,
                         max_iter::Int=500,
                         damping::Real=0.7) where {T<:AbstractFloat} -> DynamicRISolution{T}
+    solve_ri_transition(econ::Economy,
+                        Sigma_init::AbstractMatrix{<:Real};
+                        ss=nothing,
+                        n_periods::Int=100,
+                        omega_path=nothing,
+                        capacity_path=nothing,
+                        tol::Real=1e-10,
+                        max_iter::Int=500,
+                        damping::Real=0.7) -> DynamicRISolution{Float64}
 
 Solve the finite-horizon dynamic Rational Inattention transition path (Afrouzi & Yang 2021)
 from initial prior covariance ``\\Sigma_{1|0} = \\Sigma_{\\text{init}}`` anchored at the
-terminal regime's steady state (`omega_path[end]` / `capacity_path[end]`).
+terminal regime's steady state (`omega_path[end]` / `capacity_path[end]`). When an
+[`Economy`](@ref) carrying `@optimize` + `@information Shannon(...)` is supplied,
+the underlying [`RationalInattentionProblem`](@ref) is extracted automatically via
+[`extract_lqg_ri`](@ref).
 
 # Keyword Arguments
+- `ss=nothing`: optional precomputed [`EconomySteadyState`](@ref) when solving an [`Economy`](@ref).
 - `n_periods::Int=100`: number of transition periods ``T_{\\text{path}}``.
 - `omega_path=nothing`: optional length-`n_periods` path of marginal attention shadow costs ``\\omega_t``.
 - `capacity_path=nothing`: optional length-`n_periods` path of Shannon information capacities ``\\kappa_t``.
@@ -479,6 +492,28 @@ function solve_ri_transition(
     return _solve_ri_transition_impl(
         TW, prob, Sigma_init, n_periods, omega_path, capacity_path,
         max(TW(tol), TW(10) * eps(TW)), max_iter, TW(damping),
+    )
+end
+
+function solve_ri_transition(
+    econ::Economy,
+    Sigma_init::AbstractMatrix{<:Real};
+    ss=nothing,
+    n_periods::Int=100,
+    omega_path=nothing,
+    capacity_path=nothing,
+    tol::Real=1e-10,
+    max_iter::Int=500,
+    damping::Real=0.7,
+)
+    ri = extract_lqg_ri(econ; ss=ss)
+    ri.kind === :single_lqg || throw(SpecificationError(
+        "solve_ri_transition: dynamic RI transition requires a single-channel LQG RI `@model`, got `kind = :$(ri.kind)`.";
+        context="solve_ri_transition"))
+    return solve_ri_transition(
+        ri.problem, Sigma_init;
+        n_periods=n_periods, omega_path=omega_path, capacity_path=capacity_path,
+        tol=tol, max_iter=max_iter, damping=damping,
     )
 end
 

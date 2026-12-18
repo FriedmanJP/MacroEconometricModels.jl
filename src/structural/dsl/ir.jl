@@ -1612,12 +1612,19 @@ function block_parameters(b::AgentBlock)
 end
 function block_capabilities(b::AgentBlock)
     has_disc = any(s -> s.discrete, b.ir.states)
+    n_cont = count(s -> !s.discrete, b.ir.states)
     caps = AbstractBlockCapability[HasMITTransition()]
     if !has_disc
         push!(caps, HasMitSSJ())
         if b.ir.clock === :discrete && b.ir.horizon === :infinite
             push!(caps, HasFakeNewsSSJ())
             push!(caps, HasGlobalVFI())
+            if n_cont == 1
+                push!(caps, HasReiter())
+                push!(caps, HasWinberry())
+            end
+        elseif b.ir.clock === :continuous && n_cont == 1
+            push!(caps, HasFakeNewsSSJ())
         end
     end
     if b.ir.information !== nothing && b.ir.information.kind !== :full

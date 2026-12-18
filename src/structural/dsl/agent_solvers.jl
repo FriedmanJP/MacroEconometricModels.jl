@@ -340,7 +340,7 @@ Linear-quadratic-Gaussian and general-equilibrium Rational Inattention solver
 Young 2022).
 
 # Fields
-- `strategic_complementarity::Float64`: general-equilibrium strategic complementarity parameter for standalone multi-block RI problems (`default = 0.85`).
+- `strategic_complementarity::Union{Float64,Vector{Float64}}`: scalar or length-`K` vector of general-equilibrium strategic complementarity parameters for standalone multi-block RI problems (`default = 0.85`).
 - `horizon::Int`: impulse-response truncation horizon (`default = 40`).
 - `method::Symbol`: inner RI Kalman algorithm (`:water_filling` or `:logdet_barrier`, `default = :water_filling`).
 - `ma_trunc::Int`: moving-average horizon ``L`` for multivariate general-equilibrium RI economies (`default = 40`).
@@ -353,21 +353,22 @@ Young 2022).
 [`GERISolution`](@ref), [`DispersedInfo`](@ref)
 """
 struct RationalInattention <: AbstractSolver
-    strategic_complementarity::Float64
+    strategic_complementarity::Union{Float64,Vector{Float64}}
     horizon::Int
     method::Symbol
     ma_trunc::Int
     tol::Float64
     max_iter::Int
     anderson_m::Int
-    function RationalInattention(;
-        strategic_complementarity::Real=0.85,
-        horizon::Int=40,
-        method::Symbol=:water_filling,
-        ma_trunc::Int=40,
-        tol::Real=1e-8,
-        max_iter::Int=200,
-        anderson_m::Int=5,
+
+    function RationalInattention(
+        sc::Union{Float64,Vector{Float64}},
+        horizon::Int,
+        method::Symbol,
+        ma_trunc::Int,
+        tol::Float64,
+        max_iter::Int,
+        anderson_m::Int,
     )
         method in (:water_filling, :logdet_barrier) || throw(ArgumentError(
             "RationalInattention: `method` must be :water_filling or :logdet_barrier, got :$method."))
@@ -375,8 +376,23 @@ struct RationalInattention <: AbstractSolver
         tol > 0 || throw(ArgumentError("RationalInattention: `tol` must be > 0."))
         max_iter >= 1 || throw(ArgumentError("RationalInattention: `max_iter` must be >= 1."))
         anderson_m >= 0 || throw(ArgumentError("RationalInattention: `anderson_m` must be >= 0."))
-        new(Float64(strategic_complementarity), horizon, method, ma_trunc,
-            Float64(tol), max_iter, anderson_m)
+        return new(sc, horizon, method, ma_trunc, tol, max_iter, anderson_m)
+    end
+
+    function RationalInattention(;
+        strategic_complementarity::Union{Real,AbstractVector{<:Real}}=0.85,
+        horizon::Int=40,
+        method::Symbol=:water_filling,
+        ma_trunc::Int=40,
+        tol::Real=1e-8,
+        max_iter::Int=200,
+        anderson_m::Int=5,
+    )
+        sc_val = strategic_complementarity isa Real ?
+                 Float64(strategic_complementarity) :
+                 Float64[Float64(x) for x in strategic_complementarity]
+        return RationalInattention(
+            sc_val, horizon, method, ma_trunc, Float64(tol), max_iter, anderson_m)
     end
 end
 
@@ -426,8 +442,65 @@ end
 function Base.show(io::IO, ss::MultiBlockSteadyState)
     print(io, "MultiBlockSteadyState(:", ss.economy.name,
           ", n_blocks=", length(ss.economy.blocks),
-          ", residual_norm=", round(ss.residual_norm; sigdigits=3),
+          ", residual_norm=", Printf.@sprintf("%.2e", ss.residual_norm),
           ", converged=", ss.converged, ")")
+end
+
+hand_to_mouth(ge::CTTwoAssetGE; kwargs...) = hand_to_mouth(ge.solution; kwargs...)
+ceiling_mass(ge::CTTwoAssetGE) = ceiling_mass(ge.solution)
+
+function _extract_unique_block_state(ss::MultiBlockSteadyState, ::Type{S},
+                                     block::Union{Nothing,Symbol}, fn_name::String) where {S}
+    if block !== nothing
+        haskey(ss.block_states, block) || throw(ArgumentError(
+            "$fn_name: block `:$block` not found in `ss.block_states` (keys: $(sort!(collect(keys(ss.block_states)))))."))
+        st = ss.block_states[block]
+        st isa S || throw(ArgumentError(
+            "$fn_name: `ss.block_states[:$block]` has type $(typeof(st)), expected $S."))
+        return st::S
+    end
+    matches = S[v for v in values(ss.block_states) if v isa S]
+    length(matches) == 1 && return matches[1]
+    isempty(matches) && throw(ArgumentError(
+        "$fn_name: no `$S` entry found in `ss.block_states` for economy `:$(ss.economy.name)`."))
+    throw(ArgumentError(
+        "$fn_name: multiple `$S` blocks in `ss.block_states`; pass `block=:name` to disambiguate."))
+end
+
+function ha_grid_diagnostics(ss::MultiBlockSteadyState;
+                             block::Union{Nothing,Symbol}=nothing, kwargs...)
+    ha_ss = _extract_unique_block_state(ss, HASteadyState, block, "ha_grid_diagnostics")
+    return ha_grid_diagnostics(ha_ss; kwargs...)
+end
+
+function simulate_panel(ss::MultiBlockSteadyState;
+                        block::Union{Nothing,Symbol}=nothing,
+                        N_agents::Int=1000,
+                        n_periods::Int=100,
+                        rng=Random.default_rng(),
+                        seed::Union{Integer,Nothing}=nothing)
+    ha_ss = _extract_unique_block_state(ss, HASteadyState, block, "simulate_panel")
+    return simulate_panel(ha_ss; N_agents=N_agents, n_periods=n_periods, rng=rng, seed=seed)
+end
+
+function hand_to_mouth(ss::MultiBlockSteadyState;
+                       block::Union{Nothing,Symbol}=nothing, kwargs...)
+    st = _extract_unique_block_state(
+        ss, Union{CTTwoAssetGE,CTTwoAssetSolution}, block, "hand_to_mouth")
+    return hand_to_mouth(st; kwargs...)
+end
+
+function ceiling_mass(ss::MultiBlockSteadyState;
+                      block::Union{Nothing,Symbol}=nothing)
+    st = _extract_unique_block_state(
+        ss, Union{CTTwoAssetGE,CTTwoAssetSolution}, block, "ceiling_mass")
+    return ceiling_mass(st)
+end
+
+function estimate_winberry(ss::MultiBlockSteadyState;
+                           block::Union{Nothing,Symbol}=nothing, kwargs...)
+    ha_ss = _extract_unique_block_state(ss, HASteadyState, block, "estimate_winberry")
+    return estimate_winberry(ha_ss; kwargs...)
 end
 
 """
@@ -602,7 +675,7 @@ end
 function Base.show(io::IO, tr::EconomyTransition)
     print(io, "EconomyTransition(:", tr.economy.name,
           ", T=", tr.T_periods,
-          ", max_residual=", round(tr.max_residual; sigdigits=3),
+          ", max_residual=", Printf.@sprintf("%.2e", tr.max_residual),
           ", converged=", tr.converged, ")")
 end
 
@@ -709,6 +782,9 @@ function _preset_ge_steady_state(b::DiscreteHAAgentBlock{T}, econ::Economy;
     aggs = Dict{Symbol,Float64}(Symbol(k) => Float64(v) for (k, v) in ss_ha.aggregates)
     prices = Dict{Symbol,Float64}(Symbol(k) => Float64(v) for (k, v) in ss_ha.prices)
     merge!(aggs, prices)
+    if !haskey(aggs, :C) && haskey(ss_ha.policies, :consumption)
+        aggs[:C] = Float64(dot(vec(ss_ha.policies[:consumption]), vec(ss_ha.distribution)))
+    end
     haskey(aggs, :Z) || (aggs[:Z] = Float64(get(p, :Z, one(T))))
     if b.model === :huggett
         aggs[:A] = Float64(get(ss_ha.aggregates, :A, zero(T)))
@@ -733,7 +809,8 @@ function _preset_ge_steady_state(b::ContinuousTimeAgentBlock{T,CTAiyagari{T}}, e
                                  tol::Real=1e-6, max_iter::Int=100, kwargs...) where {T<:AbstractFloat}
     meta = _econ_meta_dict(econ)
     get(meta, :preset_fast_path, false) || return nothing
-    ss_ct = ct_steady_state(b.model; tol=T(tol), max_iter=max_iter)
+    ss_ct = ct_steady_state(b.model; tol=T(tol), max_iter=max_iter,
+                            hjb_tol=min(T(1e-6), T(tol) / T(100)))
     da = ss_ct.a[2] - ss_ct.a[1]
     C_ss = Float64(sum(ss_ct.c .* ss_ct.g) * da)
     Y_ss = Float64(b.model.Z * ss_ct.K^b.model.alpha * ss_ct.L^(one(T) - b.model.alpha))
@@ -751,9 +828,11 @@ function _preset_ge_steady_state(b::ContinuousTimeAgentBlock{T,CTTwoAsset{T}}, e
                                  tol::Real=1e-4, max_iter::Int=60, kwargs...) where {T<:AbstractFloat}
     meta = _econ_meta_dict(econ)
     get(meta, :preset_fast_path, false) || return nothing
-    ge = ct_two_asset_ge(b.model; tol=T(tol), max_iter=max_iter)
+    ge = ct_two_asset_ge(b.model; tol=T(tol), max_iter=max_iter,
+                         hjb_tol=min(T(1e-6), T(tol) / T(100)))
     aggs = Dict{Symbol,Float64}(
         :K => Float64(ge.K), :A => Float64(ge.K), :B => Float64(ge.B),
+        :C => Float64(_ct2_aggregate_C(ge.solution)),
         :L => Float64(ge.L), :Y => Float64(ge.Y), :Z => Float64(b.model.Z),
         :r_a => Float64(ge.r_a), :r_b => Float64(ge.r_b), :w => Float64(ge.w),
         :tau => Float64(ge.tau), :asset_mkt => 0.0, :bond_mkt => 0.0)
@@ -761,6 +840,202 @@ function _preset_ge_steady_state(b::ContinuousTimeAgentBlock{T,CTTwoAsset{T}}, e
     return MultiBlockSteadyState{Float64,typeof(econ)}(
         aggs, prices, Dict{Symbol,Any}(b.name => ge), _econ_all_params(econ),
         0.0, ge.converged, econ)
+end
+
+function _eval_dag_with_agent_outputs(
+    econ::Economy,
+    agent_blk::AbstractBlock,
+    expected_inputs::Dict{Symbol,Float64},
+    agent_outputs::Dict{Symbol,Float64},
+    exogenous::Dict{Symbol,Float64},
+    all_p::Dict{Symbol,Float64},
+)
+    order = try
+        validate_block_dag(econ.blocks)
+    catch
+        return nothing
+    end
+    vals = Dict{Symbol,Float64}(Symbol(k) => Float64(v) for (k, v) in exogenous)
+    for idx in order
+        blk = econ.blocks[idx]
+        ports = block_ports(blk)
+        for inp in ports.inputs
+            haskey(vals, inp) || return nothing
+        end
+        if _econ_unwrap_block(blk) === agent_blk
+            for (k, v_exp) in expected_inputs
+                if k in ports.inputs && abs(vals[k] - v_exp) >= 1e-6
+                    return nothing
+                end
+            end
+            for out in ports.outputs
+                haskey(agent_outputs, out) || return nothing
+                vals[out] = agent_outputs[out]
+            end
+        else
+            inp_vals = Dict{Symbol,Float64}(inp => vals[inp] for inp in ports.inputs)
+            out_vals = try
+                block_steady_state(blk, inp_vals, all_p)
+            catch
+                return nothing
+            end
+            for out in ports.outputs
+                haskey(out_vals, out) || return nothing
+                vals[out] = Float64(out_vals[out])
+            end
+        end
+    end
+    return vals
+end
+
+function _preset_ge_steady_state(b::AgentBlock, econ::Economy;
+                                 tol::Real=1e-6, max_iter::Int=100,
+                                 r_bounds=nothing, kwargs...)
+    ir = b.ir
+    any(s -> s.discrete, ir.states) && return nothing
+    n_cont = count(s -> !s.discrete, ir.states)
+    ge = _econ_ge_defaults(econ)
+    all_p = _econ_all_params(econ)
+
+    # Bridge 2a: 1-asset `@time continuous` AgentBlock -> hoisted-LU `ct_steady_state`
+    if ir.clock === :continuous && n_cont == 1 &&
+       length(ge.unknowns) == 1 && length(ge.targets) == 1 && ge.unknowns[1] in (:K, :r)
+        probe = _agent_solve_ct_hjb_ss(b, Dict{Symbol,Float64}(:r => 0.03, :w => 1.0), all_p;
+                                       max_iter=5, tol=1e-3)
+        probe.ct_model === nothing && return nothing
+        m0 = probe.ct_model::CTAiyagari{Float64}
+        m_ct = CTAiyagari{Float64}(
+            get(all_p, :alpha, m0.alpha), m0.rho, m0.sigma,
+            get(all_p, :delta, m0.delta),
+            get(ge.exogenous, :Z, get(all_p, :Z, m0.Z)),
+            m0.income, m0.a_min, m0.a_max, m0.I,
+        )
+        hjb_tol_eff = min(1e-6, Float64(tol) / 100.0)
+        ss_ct = r_bounds === nothing ?
+                ct_steady_state(m_ct; tol=Float64(tol), max_iter=max_iter, hjb_tol=hjb_tol_eff) :
+                ct_steady_state(m_ct; r_bounds=r_bounds, tol=Float64(tol), max_iter=max_iter, hjb_tol=hjb_tol_eff)
+        ex = copy(ge.exogenous)
+        ex[ge.unknowns[1]] = ge.unknowns[1] === :r ? ss_ct.r : ss_ct.K
+        vals = try
+            economy_steady_state(econ; exogenous=ex, params=all_p)
+        catch
+            return nothing
+        end
+        res = abs(get(vals, ge.targets[1], Inf))
+        (abs(get(vals, :r, NaN) - ss_ct.r) < 1e-6 &&
+         abs(get(vals, :w, NaN) - ss_ct.w) < 1e-6 &&
+         res <= max(10.0 * Float64(tol), 1e-3)) || return nothing
+        haskey(vals, :K) || (vals[:K] = ss_ct.K)
+        haskey(vals, :L) || (vals[:L] = ss_ct.L)
+        prices = Dict{Symbol,Float64}(k => v for (k, v) in vals if k in (:r, :w, :r_a, :r_b, :rk, :R, :p, :q, :i))
+        return MultiBlockSteadyState{Float64,typeof(econ)}(
+            vals, prices, Dict{Symbol,Any}(block_name(b) => ss_ct),
+            all_p, res, ss_ct.converged, econ)
+    end
+
+    # Bridge 2b: 2-asset KMV `@time continuous` AgentBlock -> Broyden + nested-Brent `ct_two_asset_ge`
+    if ir.clock === :continuous && n_cont == 2 &&
+       length(ge.unknowns) == 2 && length(ge.targets) == 2 &&
+       Set{Symbol}(ge.unknowns) == Set{Symbol}((:K, :r_b))
+        B_sup = get(all_p, :B_supply, 1.0)
+        low = _agent_try_lower_ct_2d(
+            b, Dict{Symbol,Float64}(:r_a => 0.05, :r_b => 0.02, :w => 1.0, :tau => 0.02 * B_sup), all_p)
+        low === nothing && return nothing
+        m0 = low.model::CTTwoAsset{Float64}
+        m_ct2 = CTTwoAsset{Float64}(
+            m0.sigma, m0.rho, m0.r_a, m0.r_b, m0.chi, m0.w, m0.income,
+            m0.b_max, m0.a_max, m0.Ib, m0.Ia, m0.cost,
+            m0.chi0, m0.chi1, m0.chi2, m0.a_kink, m0.dmax,
+            m0.a_power, m0.b_power, m0.tau,
+            get(all_p, :alpha, m0.alpha), get(all_p, :delta, m0.delta),
+            get(ge.exogenous, :Z, get(all_p, :Z, m0.Z)), B_sup,
+        )
+        tol_eff = Float64(tol)
+        hjb_tol_eff = haskey(kwargs, :hjb_tol) ? Float64(kwargs[:hjb_tol]) : min(1e-6, tol_eff / 100.0)
+        ct2_kw = Pair{Symbol,Any}[
+            k => v for (k, v) in kwargs
+            if k in (:K_init, :rb_init, :relax_K, :relax_rb, :hjb_max_iter, :Delta, :verbose)
+        ]
+        ge_ct2 = ct_two_asset_ge(m_ct2; tol=tol_eff, max_iter=max_iter,
+                                 hjb_tol=hjb_tol_eff, ct2_kw...)
+        sol2 = ge_ct2.solution
+        C_agg2 = _ct2_aggregate_C(sol2)
+        agent_outs = Dict{Symbol,Float64}()
+        for (oname, _) in low.ck.agg_kernels
+            ase_idx = findfirst(p -> p.first === oname, ir.aggregates)
+            ase = ase_idx === nothing ? nothing : ir.aggregates[ase_idx].second
+            if ase !== nothing && _symexpr_is_ident(ase, low.st_b.name)
+                agent_outs[oname] = sol2.B
+            elseif ase !== nothing && _symexpr_is_ident(ase, low.st_a.name)
+                agent_outs[oname] = sol2.A
+            elseif ase !== nothing && _symexpr_is_ident(ase, low.c_sym)
+                agent_outs[oname] = C_agg2
+            else
+                return nothing
+            end
+        end
+        ex = copy(ge.exogenous)
+        ex[:K] = ge_ct2.K
+        ex[:r_b] = ge_ct2.r_b
+        exp_in = Dict{Symbol,Float64}(
+            :r_a => ge_ct2.r_a, :r => ge_ct2.r_a, :w => ge_ct2.w, :tau => ge_ct2.tau)
+        vals = _eval_dag_with_agent_outputs(econ, b, exp_in, agent_outs, ex, all_p)
+        vals === nothing && return nothing
+        g1 = get(vals, ge.targets[1], Inf)
+        g2 = get(vals, ge.targets[2], Inf)
+        dag_matches = isfinite(g1) && isfinite(g2) &&
+            ((abs(g1 - ge_ct2.resid_illiquid) < 1e-6 && abs(g2 - ge_ct2.resid_liquid) < 1e-6) ||
+             (abs(g2 - ge_ct2.resid_illiquid) < 1e-6 && abs(g1 - ge_ct2.resid_liquid) < 1e-6))
+        dag_matches || return nothing
+        res = max(abs(g1), abs(g2))
+        haskey(vals, :L) || (vals[:L] = ge_ct2.L)
+        prices = Dict{Symbol,Float64}(k => v for (k, v) in vals if k in (:r, :w, :r_a, :r_b, :rk, :R, :p, :q, :i))
+        return MultiBlockSteadyState{Float64,typeof(econ)}(
+            vals, prices, Dict{Symbol,Any}(block_name(b) => ge_ct2),
+            all_p, res, ge_ct2.converged || ge_ct2.markets_cleared, econ)
+    end
+
+    # Bridge 3: Finite-age `@time discrete ages=1:J` AgentBlock -> `lifecycle_steady_state`
+    if ir.clock === :discrete && ir.horizon === :finite && n_cont == 1 &&
+       length(ge.unknowns) == 1 && length(ge.targets) == 1 && ge.unknowns[1] in (:K, :r)
+        lc_low = _agent_try_lower_lifecycle_olg(
+            b, Dict{Symbol,Float64}(:r => 0.03, :w => 1.0), all_p)
+        lc_low === nothing && return nothing
+        (lc_low.has_replacement || lc_low.rebatable_bequest ||
+         (lc_low.tau_ss == 0.0 && lc_low.pen_ss == 0.0)) || return nothing
+        m0 = lc_low.model::LifeCycleOLG{Float64}
+        alpha_e = get(all_p, :alpha, m0.alpha)
+        delta_e = get(all_p, :delta, m0.delta)
+        Z_e = get(ge.exogenous, :Z, get(all_p, :Z, m0.Z))
+        m_lc = LifeCycleOLG{Float64}(
+            m0.J, m0.J_retire, m0.survival, m0.earnings, m0.income, m0.grid,
+            m0.beta, m0.sigma, alpha_e, delta_e, Z_e,
+            m0.n_pop, m0.replacement, m0.credit_limit, m0.annuities,
+        )
+        rb_lc = r_bounds === nothing ? (max(-delta_e + 1e-4, -0.02), 0.12) : r_bounds
+        ss_lc = lifecycle_steady_state(m_lc; r_bounds=rb_lc, tol=Float64(tol), max_iter=max_iter)
+        ex = copy(ge.exogenous)
+        ex[ge.unknowns[1]] = ge.unknowns[1] === :r ? ss_lc.r : ss_lc.K
+        vals = try
+            economy_steady_state(econ; exogenous=ex, params=all_p)
+        catch
+            return nothing
+        end
+        g1 = get(vals, ge.targets[1], Inf)
+        (isfinite(g1) &&
+         abs(get(vals, :r, NaN) - ss_lc.r) < 1e-6 &&
+         abs(get(vals, :w, NaN) - ss_lc.w) < 1e-6 &&
+         abs(g1 - ss_lc.excess_demand) < 1e-4) || return nothing
+        res = abs(g1)
+        haskey(vals, :K) || (vals[:K] = ss_lc.K)
+        haskey(vals, :L) || (vals[:L] = ss_lc.L)
+        prices = Dict{Symbol,Float64}(k => v for (k, v) in vals if k in (:r, :w, :r_a, :r_b, :rk, :R, :p, :q, :i))
+        return MultiBlockSteadyState{Float64,typeof(econ)}(
+            vals, prices, Dict{Symbol,Any}(block_name(b) => ss_lc),
+            all_p, res, ss_lc.converged, econ)
+    end
+
+    return nothing
 end
 
 function _preset_ge_steady_state(b::LifeCycleAgentBlock{T}, econ::Economy;
@@ -910,9 +1185,157 @@ function _preset_mit_transition(b::IntermediaryAgentBlock{T}, econ::Economy,
         econ, ss, paths, shocks, length(z_path), 0.0, tr.converged, tr)
 end
 
+function _preset_mit_transition(b::AgentBlock, econ::Economy,
+                                ss::MultiBlockSteadyState, shocks::Dict{Symbol,Vector{Float64}};
+                                dt::Real=0.25,
+                                tol::Union{Nothing,Real}=nothing,
+                                max_iter::Union{Nothing,Int}=nothing,
+                                damping::Union{Nothing,Real}=nothing,
+                                kwargs...)
+    (length(shocks) == 1 && haskey(shocks, :Z) && haskey(ss.block_states, block_name(b))) || return nothing
+    st = ss.block_states[block_name(b)]
+    z_path = Float64.(shocks[:Z])
+    Th = length(z_path)
+    all_p = _econ_all_params(econ)
+    ge = _econ_ge_defaults(econ)
+
+    if st isa CTSteadyState{Float64}
+        probe = _agent_solve_ct_hjb_ss(b, Dict{Symbol,Float64}(:r => st.r, :w => st.w), all_p;
+                                       max_iter=3, tol=1e-2)
+        probe.ct_model === nothing && return nothing
+        m0 = probe.ct_model::CTAiyagari{Float64}
+        m_ct = CTAiyagari{Float64}(
+            get(all_p, :alpha, m0.alpha), m0.rho, m0.sigma, get(all_p, :delta, m0.delta),
+            get(ge.exogenous, :Z, get(all_p, :Z, m0.Z)), m0.income, m0.a_min, m0.a_max, m0.I)
+        tr = ct_mit_shock(m_ct, st, z_path;
+                          dt=dt,
+                          tol=Float64(something(tol, 1e-6)),
+                          max_iter=something(max_iter, 300),
+                          damping=Float64(something(damping, 0.3)))
+        paths = Dict{Symbol,Vector{Float64}}(
+            :K => copy(tr.K), :A => copy(tr.K), :r => copy(tr.r), :w => copy(tr.w),
+            :C => copy(tr.C), :Z => copy(tr.Z),
+            :Y => Float64[z_path[t] * tr.K[t]^m_ct.alpha * st.L^(1.0 - m_ct.alpha) for t in 1:Th],
+            :asset_mkt => zeros(Float64, Th),
+        )
+        return EconomyTransition{Float64,typeof(econ)}(
+            econ, ss, paths, shocks, Th, 0.0, tr.converged, tr)
+    elseif st isa CTTwoAssetGE{Float64}
+        B_sup = get(all_p, :B_supply, 1.0)
+        low = _agent_try_lower_ct_2d(
+            b, Dict{Symbol,Float64}(:r_a => st.r_a, :r_b => st.r_b, :w => st.w, :tau => st.tau), all_p)
+        low === nothing && return nothing
+        m0 = low.model::CTTwoAsset{Float64}
+        m_ct2 = CTTwoAsset{Float64}(
+            m0.sigma, m0.rho, m0.r_a, m0.r_b, m0.chi, m0.w, m0.income,
+            m0.b_max, m0.a_max, m0.Ib, m0.Ia, m0.cost,
+            m0.chi0, m0.chi1, m0.chi2, m0.a_kink, m0.dmax,
+            m0.a_power, m0.b_power, m0.tau,
+            get(all_p, :alpha, m0.alpha), get(all_p, :delta, m0.delta),
+            get(ge.exogenous, :Z, get(all_p, :Z, m0.Z)), B_sup)
+        ct2_mit_kw = Pair{Symbol,Any}[
+            k => v for (k, v) in kwargs if k in (:relax_K, :relax_rb, :verbose)
+        ]
+        tr = ct_two_asset_mit(m_ct2, st, z_path;
+                              dt=dt,
+                              tol=Float64(something(tol, 1e-5)),
+                              max_iter=something(max_iter, 200),
+                              ct2_mit_kw...)
+        paths = Dict{Symbol,Vector{Float64}}(
+            :K => copy(tr.K), :A => copy(tr.K), :B => copy(tr.B), :C => copy(tr.C),
+            :r_a => copy(tr.r_a), :r_b => copy(tr.r_b), :w => copy(tr.w),
+            :tau => tr.r_b .* B_sup, :Z => copy(tr.Z),
+            :Y => Float64[z_path[t] * (tr.K[t]^m_ct2.alpha) * (st.L^(1.0 - m_ct2.alpha)) for t in 1:Th],
+            :asset_mkt => zeros(Float64, Th),
+            :bond_mkt => tr.B .- B_sup,
+        )
+        return EconomyTransition{Float64,typeof(econ)}(
+            econ, ss, paths, shocks, Th, 0.0, tr.converged, tr)
+    elseif st isa LifeCycleSteadyState{Float64} && Th >= 3
+        m_lc = st.spec
+        tr = lifecycle_transition(m_lc, z_path;
+                                  ss=st, k0=st.K,
+                                  tol=Float64(something(tol, 1e-5)),
+                                  max_iter=something(max_iter, 80),
+                                  damping=Float64(something(damping, 0.5)))
+        paths = Dict{Symbol,Vector{Float64}}(
+            :K => copy(tr.K), :A => copy(tr.K), :r => copy(tr.r), :w => copy(tr.w),
+            :Y => copy(tr.Y), :C => copy(tr.C), :Z => copy(tr.Z),
+            :pension => copy(tr.pension), :transfer => copy(tr.transfer),
+            :asset_mkt => zeros(Float64, Th),
+        )
+        return EconomyTransition{Float64,typeof(econ)}(
+            econ, ss, paths, shocks, Th, 0.0, tr.converged, tr)
+    end
+    return nothing
+end
+
 # =============================================================================
 # General Multi-Block Steady-State Solver (Works for ANY Custom AbstractBlock!)
 # =============================================================================
+
+function _collect_block_steady_states(
+    econ::Economy,
+    vals::Dict{Symbol,Float64},
+    all_p::Dict{Symbol,Float64},
+    ge_unknowns::Vector{Symbol}=Symbol[],
+)
+    b_states = Dict{Symbol,Any}()
+    is_huggett = (ge_unknowns == Symbol[:r]) && !haskey(vals, :K)
+    for blk_raw in econ.blocks
+        b = _econ_unwrap_block(blk_raw)
+        b isa AbstractAgentBlock || continue
+        ports = block_ports(b)
+        inp_vals = Dict{Symbol,Float64}(inp => vals[inp] for inp in ports.inputs if haskey(vals, inp))
+        if b isa AgentBlock
+            fss = _agent_full_steady_state(b, inp_vals, all_p)
+            if hasproperty(fss, :ha_ss) && fss.ha_ss !== nothing
+                ha_ss = fss.ha_ss::HASteadyState{Float64}
+                haskey(vals, :K) && (ha_ss.aggregates[:K] = vals[:K])
+                haskey(vals, :Y) && (ha_ss.aggregates[:Y] = vals[:Y])
+                haskey(vals, :L) && (ha_ss.aggregates[:L] = vals[:L])
+                is_huggett && (ha_ss.aggregates[:K_demand] = 0.0)
+                b_states[block_name(b)] = ha_ss
+            elseif hasproperty(fss, :ct_ss) && fss.ct_ss !== nothing
+                b_states[block_name(b)] = fss.ct_ss
+            elseif hasproperty(fss, :ct2_sol) && fss.ct2_sol !== nothing
+                sol2 = fss.ct2_sol::CTTwoAssetSolution{Float64}
+                if haskey(vals, :K) && haskey(vals, :r_b)
+                    B_sup = get(all_p, :B_supply, get(vals, :B, sol2.B))
+                    res_a = sol2.A - vals[:K]
+                    res_b = sol2.B - B_sup
+                    L_v = haskey(vals, :L) ? vals[:L] :
+                          (hasproperty(fss, :ct2_model) && fss.ct2_model !== nothing ?
+                           _ct2_labor(fss.ct2_model::CTTwoAsset{Float64}) : 1.0)
+                    Y_v = get(vals, :Y, vals[:K]^get(all_p, :alpha, 0.36) * L_v^(1.0 - get(all_p, :alpha, 0.36)))
+                    clr = max(abs(res_a), abs(res_b)) < 1e-3
+                    b_states[block_name(b)] = CTTwoAssetGE{Float64}(
+                        get(vals, :r_a, 0.0), vals[:r_b], get(vals, :w, 1.0),
+                        get(vals, :tau, vals[:r_b] * B_sup), vals[:K], sol2.B, L_v, Y_v,
+                        sol2, res_a, res_b, clr, clr && sol2.hjb_converged, 0,
+                    )
+                else
+                    b_states[block_name(b)] = sol2
+                end
+            elseif hasproperty(fss, :lc_ss) && fss.lc_ss !== nothing
+                b_states[block_name(b)] = fss.lc_ss
+            else
+                b_states[block_name(b)] = fss
+            end
+        elseif b isa DiscreteHAAgentBlock
+            _, s = _discrete_ha_pe(b, inp_vals)
+            haskey(vals, :K) && (s.aggregates[:K] = vals[:K])
+            haskey(vals, :Y) && (s.aggregates[:Y] = vals[:Y])
+            is_huggett && (s.aggregates[:K_demand] = 0.0)
+            b_states[b.name] = s
+        elseif b isa EndogenousMarkovHAAgentBlock
+            _, s, _ = _endo_markov_ha_pe(b, inp_vals)
+            haskey(vals, :K) && (s.aggregates[:K] = vals[:K])
+            b_states[b.name] = s
+        end
+    end
+    return b_states
+end
 
 function _multi_block_steady_state(
     econ::Economy;
@@ -927,8 +1350,8 @@ function _multi_block_steady_state(
     max_iter::Int=60,
     kwargs...,
 )
-    # Fast-path dispatch for single-agent preset economies when no custom unknowns/targets override
-    if unknowns === nothing && targets === nothing
+    # Fast-path dispatch for single-agent preset / verified-DAG economies when no custom unknowns/targets override
+    if unknowns === nothing && targets === nothing && isempty(params)
         agent_blks = [_econ_unwrap_block(b) for b in econ.blocks if b isa AbstractAgentBlock]
         if length(agent_blks) == 1
             fast = _preset_ge_steady_state(agent_blks[1], econ;
@@ -945,8 +1368,9 @@ function _multi_block_steady_state(
     if isempty(ge.unknowns)
         vals = economy_steady_state(econ; exogenous=ge.exogenous, params=all_p)
         prices = Dict{Symbol,Float64}(k => v for (k, v) in vals if k in (:r, :w, :r_a, :r_b, :rk, :R, :p, :q, :i))
+        b_states = _collect_block_steady_states(econ, vals, all_p, ge.unknowns)
         return MultiBlockSteadyState{Float64,typeof(econ)}(
-            vals, prices, Dict{Symbol,Any}(), all_p, 0.0, true, econ)
+            vals, prices, b_states, all_p, 0.0, true, econ)
     end
 
     length(ge.unknowns) == length(ge.targets) || throw(DimensionMismatch(
@@ -974,7 +1398,7 @@ function _multi_block_steady_state(
     res_norm = Inf
 
     if nU == 1
-        # 1D bisection / Brent over explicit or default bracket
+        # 1D Brent-Dekker over explicit or domain-aware default bracket
         bnds = bounds !== nothing ? bounds : ge.bounds
         lo, hi = if bnds !== nothing
             Float64(bnds[1]), Float64(bnds[2])
@@ -982,18 +1406,21 @@ function _multi_block_steady_state(
             g0 = ge.guess[1]
             span = max(abs(g0) * 0.5, 0.5)
             (g0 > 0.0 ? max(1e-4, g0 - span) : g0 - span), g0 + span
+        elseif U[1] === :r
+            beta_g = clamp(get(all_p, :beta, 0.96), 0.5, 0.9999)
+            (-0.04, 1.0 / beta_g - 1.0 - 1e-4)
         else
-            (0.25, 20.0)
+            (0.25, 40.0)
         end
-        f1(u) = res_fn(Float64[u])[1]
+        f1(u::Float64) = res_fn(Float64[u])[1]
         flo = f1(lo)
         fhi = f1(hi)
-        # Try gentle bracket expansion if same sign
+        # Gentle bracket expansion if same sign
         for _ in 1:6
             (flo * fhi <= 0.0) && break
             span = hi - lo
-            lo_try = lo > 0.0 ? max(1e-4, lo * 0.5) : lo - span
-            hi_try = hi > 0.0 ? hi * 2.0 : hi + span
+            lo_try = U[1] === :r ? (lo - 0.5 * span) : (lo > 0.0 ? max(1e-4, lo * 0.5) : lo - span)
+            hi_try = U[1] === :r ? min(hi + 0.5 * span, 0.25) : (hi > 0.0 ? hi * 2.0 : hi + span)
             flo_try = f1(lo_try)
             fhi_try = f1(hi_try)
             if flo_try * flo <= 0.0
@@ -1009,26 +1436,14 @@ function _multi_block_steady_state(
             hi, fhi = hi_try, fhi_try
         end
         if flo * fhi <= 0.0
-            a, b = lo, hi
-            fa, fb = flo, fhi
-            mid = 0.5 * (a + b)
-            fmid = f1(mid)
-            for _ in 1:max_iter
-                if abs(fmid) < tol || abs(b - a) < tol * max(1.0, abs(mid))
-                    conv = true
-                    break
-                end
-                if fa * fmid <= 0.0
-                    b, fb = mid, fmid
-                else
-                    a, fa = mid, fmid
-                end
-                mid = 0.5 * (a + b)
-                fmid = f1(mid)
-            end
-            x_sol[1] = mid
-            res_norm = abs(fmid)
-            conv = conv || res_norm < 10.0 * tol
+            tol_f = Float64(tol)
+            r_star, f_star, _ = _brent_root(f1, lo, hi, flo, fhi;
+                                            tol=min(1e-12, tol_f * 1e-3),
+                                            ftol=tol_f,
+                                            max_eval=max(max_iter, 40))
+            x_sol[1] = r_star
+            res_norm = abs(f_star)
+            conv = res_norm <= max(tol_f, 10.0 * tol_f)
         else
             # Fallback to Dogleg trust-region from best endpoint or guess
             x0 = ge.guess !== nothing ? copy(ge.guess) : Float64[abs(flo) < abs(fhi) ? lo : hi]
@@ -1049,8 +1464,9 @@ function _multi_block_steady_state(
 
     vals = eval_dag(x_sol)
     prices = Dict{Symbol,Float64}(k => v for (k, v) in vals if k in (:r, :w, :r_a, :r_b, :rk, :R, :p, :q, :i))
+    b_states = _collect_block_steady_states(econ, vals, all_p, ge.unknowns)
     return MultiBlockSteadyState{Float64,typeof(econ)}(
-        vals, prices, Dict{Symbol,Any}(), all_p, res_norm, conv, econ)
+        vals, prices, b_states, all_p, res_norm, conv, econ)
 end
 
 # =============================================================================
@@ -1130,8 +1546,8 @@ function _block_fire_jacobian(blk::AbstractBlock, T_horizon::Int;
             blk.params, blk.model, blk.distribution, FullInformation(), blk.dx)
         return block_jacobian(b_fi, T_horizon; inputs=inputs, params=params, ss=ss, eps=eps)
     elseif blk isa AgentBlock
-        return invoke(block_jacobian, Tuple{AbstractBlock,Int}, blk, T_horizon;
-                      inputs=inputs, params=params, ss=ss, eps=eps)
+        return _agent_fire_jacobian(blk, T_horizon;
+                                    inputs=inputs, params=params, ss=ss, eps=eps)
     elseif blk isa EquationBlock && !isempty(blk.ir.information)
         b_fi = EquationBlock(BlockIR(
             blk.ir.name; inputs=blk.ir.inputs, outputs=blk.ir.outputs,
@@ -1204,6 +1620,62 @@ function _assemble_ssj_from_block_jacs(
     return (H_U=H_U, H_Z=H_Z, G_U=G_U, total_J=total_J)
 end
 
+function _ssj_block_ss_arg(blk::AbstractBlock, ss_use::Union{Nothing,MultiBlockSteadyState},
+                           ss_vals::Dict{Symbol,Float64})
+    ss_use === nothing && return ss_vals
+    b_inner = _econ_unwrap_block(blk)
+    bname = block_name(b_inner)
+    haskey(ss_use.block_states, bname) || return ss_vals
+    st = ss_use.block_states[bname]
+    if b_inner isa AgentBlock || (b_inner isa ContinuousTimeAgentBlock && st isa CTTwoAssetGE)
+        return st
+    end
+    return ss_vals
+end
+
+function _ssj_ss_vals_from_ss(econ::Economy, ss_use::Union{Nothing,MultiBlockSteadyState},
+                              exogenous::AbstractDict, all_p::AbstractDict)
+    if ss_use !== nothing
+        ss_vals = Dict{Symbol,Float64}(Symbol(k) => Float64(v) for (k, v) in exogenous)
+        for (k, v) in ss_use.aggregates
+            ss_vals[Symbol(k)] = Float64(v)
+        end
+        all_ports_present = all(econ.blocks) do blk
+            ports = block_ports(blk)
+            all(p -> haskey(ss_vals, p), ports.inputs) && all(p -> haskey(ss_vals, p), ports.outputs)
+        end
+        all_ports_present && return ss_vals
+    end
+    return economy_steady_state(econ; exogenous=exogenous, params=all_p)
+end
+
+function _ssj_jacobian_from_ss(
+    econ::Economy,
+    ss_use::Union{Nothing,MultiBlockSteadyState},
+    T_horizon::Int,
+    unknowns::AbstractVector{Symbol},
+    targets::AbstractVector{Symbol},
+    shocks::AbstractVector{Symbol},
+    exogenous::AbstractDict,
+    all_p::AbstractDict,
+    eps::Real,
+)
+    order = validate_block_dag(econ.blocks)
+    ss_vals = _ssj_ss_vals_from_ss(econ, ss_use, exogenous, all_p)
+    n_blk = length(econ.blocks)
+    block_jacs = Vector{Dict{Tuple{Symbol,Symbol},Matrix{Float64}}}(undef, n_blk)
+    for idx in 1:n_blk
+        blk = econ.blocks[idx]
+        blk_ss = _ssj_block_ss_arg(blk, ss_use, ss_vals)
+        block_jacs[idx] = block_jacobian(blk, T_horizon;
+                                         inputs=ss_vals, params=all_p, ss=blk_ss, eps=eps)
+    end
+    res = _assemble_ssj_from_block_jacs(
+        econ, order, block_jacs, T_horizon,
+        Symbol[unknowns...], Symbol[targets...], Symbol[shocks...])
+    return (H_U=res.H_U, H_Z=res.H_Z, G_U=res.G_U, steady_state=ss_vals, total_J=res.total_J)
+end
+
 # Endogenous-gain HANK-RI outer GE fixed point (Auclert, Rognlie & Straub 2020; Pfäuti 2024):
 # Computes unattenuated FIRE block Jacobians ONCE, then iterates each Shannon block's
 # optimal `solve_ri_kalman` signal structure against the endogenous GE input impulse paths.
@@ -1220,9 +1692,10 @@ function _endogenous_gain_ssj_jacobian(
     sig_def::Float64,
     ri_tol::Float64,
     ri_max_iter::Int,
+    ss_use::Union{Nothing,MultiBlockSteadyState}=nothing,
 )
     order = validate_block_dag(econ.blocks)
-    ss_vals = economy_steady_state(econ; exogenous=exogenous, params=all_p)
+    ss_vals = _ssj_ss_vals_from_ss(econ, ss_use, exogenous, all_p)
     n_blk = length(econ.blocks)
     shannon_blks = Int[]
     shannon_infos = Dict{Int,Shannon}()
@@ -1239,9 +1712,10 @@ function _endogenous_gain_ssj_jacobian(
     cur_jacs = Vector{Dict{Tuple{Symbol,Symbol},Matrix{Float64}}}(undef, n_blk)
     for idx in 1:n_blk
         blk = econ.blocks[idx]
+        blk_ss = _ssj_block_ss_arg(blk, ss_use, ss_vals)
         if haskey(shannon_infos, idx)
             J_fi = _block_fire_jacobian(blk, T_horizon;
-                                        inputs=ss_vals, params=all_p, ss=ss_vals, eps=eps)
+                                        inputs=ss_vals, params=all_p, ss=blk_ss, eps=eps)
             fire_jacs[idx] = J_fi
             info = shannon_infos[idx]
             cur_jacs[idx] = Dict{Tuple{Symbol,Symbol},Matrix{Float64}}(
@@ -1249,7 +1723,7 @@ function _endogenous_gain_ssj_jacobian(
             )
         else
             J_b = block_jacobian(blk, T_horizon;
-                                 inputs=ss_vals, params=all_p, ss=ss_vals, eps=eps)
+                                 inputs=ss_vals, params=all_p, ss=blk_ss, eps=eps)
             fire_jacs[idx] = J_b
             cur_jacs[idx] = J_b
         end
@@ -1460,16 +1934,13 @@ function solve(econ::Economy, solver::SSJ;
         _endogenous_gain_ssj_jacobian(
             econ, Th, ge.unknowns, ge.targets, ge.shocks,
             exog_ss, all_p, solver.eps, rho_def, sig_def,
-            solver.ri_tol, solver.ri_max_iter,
+            solver.ri_tol, solver.ri_max_iter, ss_use,
         )
     else
-        economy_ssj_jacobian(econ, Th;
-                             unknowns=ge.unknowns,
-                             targets=ge.targets,
-                             shocks=ge.shocks,
-                             exogenous=exog_ss,
-                             params=all_p,
-                             eps=solver.eps)
+        _ssj_jacobian_from_ss(
+            econ, ss_use, Th, ge.unknowns, ge.targets, ge.shocks,
+            exog_ss, all_p, solver.eps,
+        )
     end
 
     # Determine observable list (all non-target, non-shock aggregate DAG variables in canonical order)
@@ -1555,25 +2026,99 @@ function solve(econ::Economy, solver::SSJ;
         ComplexF64.(eig), eu, ev, irf_paths)
 end
 
+function _extract_1d_discrete_ha_system(
+    b::AbstractAgentBlock,
+    econ::Economy,
+    distribution::Symbol,
+    caller::String,
+)
+    all_p = _econ_all_params(econ)
+    ge = _econ_ge_defaults(econ)
+    if b isa DiscreteHAAgentBlock
+        b.grid.n_dims == 1 || throw(SpecificationError(
+            "$caller: requires a single 1-asset discrete HA agent block.";
+            context="solve"))
+        p_hh = copy(b.params)
+        merge!(p_hh, all_p)
+        hh = HouseholdSystem{Float64}(
+            b.individual, b.income, b.grid,
+            Pair{Symbol,Function}[:K => _agg_var1],
+            p_hh; model=b.model, distribution=distribution)
+        return hh, p_hh, block_name(b)
+    elseif b isa AgentBlock
+        ir = b.ir
+        (!any(s -> s.discrete, ir.states) && ir.clock === :discrete &&
+         ir.horizon === :infinite && count(s -> !s.discrete, ir.states) == 1) ||
+            throw(SpecificationError(
+                "$caller: requires a single 1-asset discrete infinite-horizon HA `@agent` block.";
+                context="solve"))
+        raw_proc = isempty(ir.processes) ? nothing : ir.processes[1].second
+        raw_proc isa AbstractEndogenousProcess && throw(SpecificationError(
+            "$caller: endogenous-Markov `@agent` blocks require `solve(econ, SSJ())` or `transition(econ, ...)`.";
+            context="solve"))
+        st = only([s for s in ir.states if !s.discrete])
+        sname, proc_disc = _agent_discretize_shocks(ir)
+        inc = proc_disc isa IncomeProcess ? proc_disc :
+              IncomeProcess{Float64}(ones(1, 1), [1.0], [1.0], :trivial)
+        ck = _get_compiled_agent_kernels(b, all_p)
+        regs = Vector{Float64}(undef, max(1, ck.max_regs))
+        θ = _agent_eval_params(ir, ck, all_p, regs)
+        beta = _agent_eval_discount(ir, ck, θ, regs)
+        k_trans = !isempty(ck.trans_kernels) ? ck.trans_kernels[1].second : ck.ctrl_or_state_trans_kernel::TapeKernel
+        v_tmpl = zeros(Float64, length(ck.vnames))
+        for inp in ir.inputs
+            v_tmpl[ck.vidx[inp]] = inp === :w ? 1.0 : (inp === :r ? 0.02 : get(ge.exogenous, inp, 0.0))
+        end
+        idx_a = ck.vidx[st.name]
+        idx_e = sname === nothing ? 0 : get(ck.vidx, sname, 0)
+        idx_c = isempty(ir.controls) ? 0 : ck.vidx[ir.controls[1]]
+        probe_in = Dict{Symbol,Float64}(:r => 0.02, :w => 1.0)
+        merge!(probe_in, ge.exogenous)
+        egm_low = _agent_try_lower_discrete_1d_egm(
+            ir, st, ck, θ, beta, k_trans, v_tmpl, probe_in, inc.states, idx_a, idx_e, idx_c, regs)
+        egm_low === nothing && throw(SpecificationError(
+            "$caller: `@agent :$(ir.name)` does not lower to a 1-asset CRRA/log EGM household problem.";
+            context="solve"))
+        model_sym = (:r in ge.unknowns && !(:K in ge.unknowns)) ? :huggett : :aiyagari
+        rho_z = Float64(get(ge.meta, :shock_rho, get(all_p, :rho_z, get(all_p, :rho_e, 0.95))))
+        sigma_z = Float64(get(ge.meta, :shock_sigma, get(all_p, :sigma_z, get(all_p, :sigma_e, 0.007))))
+        p_hh = copy(all_p)
+        p_hh[:alpha] = get(all_p, :alpha, 0.36)
+        p_hh[:delta] = get(all_p, :delta, 0.025)
+        p_hh[:Z] = get(ge.exogenous, :Z, get(all_p, :Z, 1.0))
+        p_hh[:L] = get(all_p, :L, get(all_p, :L_bar, 1.0))
+        p_hh[:rho_z] = rho_z
+        p_hh[:sigma_z] = sigma_z
+        hh = HouseholdSystem{Float64}(
+            egm_low.ip, inc, egm_low.grid,
+            Pair{Symbol,Function}[:K => _agg_var1],
+            p_hh; model=model_sym, distribution=distribution)
+        return hh, p_hh, block_name(b)
+    end
+    throw(SpecificationError(
+        "$caller: requires a single 1-asset discrete HA agent block (`DiscreteHAAgentBlock` or `@agent`).";
+        context="solve"))
+end
+
 function solve(econ::Economy, solver::Reiter; ss=nothing, kwargs...)
     agent_blks = [_econ_unwrap_block(b) for b in econ.blocks if b isa AbstractAgentBlock]
-    (length(agent_blks) == 1 && agent_blks[1] isa DiscreteHAAgentBlock && has_capability(agent_blks[1], HasReiter)) ||
+    (length(agent_blks) == 1 && has_capability(agent_blks[1], HasReiter)) ||
         throw(SpecificationError(
             "solve(econ, Reiter()): requires a single 1-asset discrete HA agent block with `HasReiter` capability.";
             context="solve"))
-    b = agent_blks[1]::DiscreteHAAgentBlock
-    hh = HouseholdSystem{Float64}(b.individual, b.income, b.grid,
-                                  Pair{Symbol,Function}[:K => _agg_var1],
-                                  copy(b.params); model=b.model, distribution=solver.distribution)
+    hh, p_hh, bname = _extract_1d_discrete_ha_system(
+        agent_blks[1], econ, solver.distribution, "solve(econ, Reiter())")
     spec = _wrap_ha_spec(hh;
                          params=[:alpha, :delta, :rho_z, :sigma_z],
                          param_values=Dict{Symbol,Float64}(
-                             :alpha => get(b.params, :alpha, 0.36),
-                             :delta => get(b.params, :delta, 0.025),
-                             :rho_z => get(b.params, :rho_z, 0.95),
-                             :sigma_z => get(b.params, :sigma_z, 0.007)))
-    ha_ss = ss isa MultiBlockSteadyState && haskey(ss.block_states, b.name) && ss.block_states[b.name] isa HASteadyState ?
-            ss.block_states[b.name] : nothing
+                             :alpha => get(p_hh, :alpha, 0.36),
+                             :delta => get(p_hh, :delta, 0.025),
+                             :rho_z => get(p_hh, :rho_z, 0.95),
+                             :sigma_z => get(p_hh, :sigma_z, 0.007)))
+    ha_ss_raw = ss isa MultiBlockSteadyState && haskey(ss.block_states, bname) && ss.block_states[bname] isa HASteadyState ?
+                ss.block_states[bname]::HASteadyState{Float64} : nothing
+    ha_ss = (solver.distribution === :winberry && ha_ss_raw !== nothing &&
+             ha_ss_raw.parametric === nothing) ? nothing : ha_ss_raw
     return _ha_solve(spec; method=:reiter, ss=ha_ss, n_reduced=solver.n_reduced,
                      hh_solver=solver.hh_solver, n_moments=solver.n_moments,
                      n_quad=solver.n_quad, kwargs...)
@@ -1581,26 +2126,27 @@ end
 
 function solve(econ::Economy, solver::KrusellSmith; ss=nothing, kwargs...)
     agent_blks = [_econ_unwrap_block(b) for b in econ.blocks if b isa AbstractAgentBlock]
-    (length(agent_blks) == 1 && agent_blks[1] isa DiscreteHAAgentBlock && agent_blks[1].grid.n_dims == 1) ||
+    length(agent_blks) == 1 ||
         throw(SpecificationError(
             "solve(econ, KrusellSmith()): requires a single 1-asset discrete HA agent block.";
             context="solve"))
-    b = agent_blks[1]::DiscreteHAAgentBlock
-    hh = HouseholdSystem{Float64}(b.individual, b.income, b.grid,
-                                  Pair{Symbol,Function}[:K => _agg_var1],
-                                  copy(b.params); model=b.model, distribution=b.distribution)
+    dist_mode = agent_blks[1] isa DiscreteHAAgentBlock ? (agent_blks[1]::DiscreteHAAgentBlock).distribution : :young
+    hh, p_hh, bname = _extract_1d_discrete_ha_system(
+        agent_blks[1], econ, dist_mode, "solve(econ, KrusellSmith())")
     spec = _wrap_ha_spec(hh;
                          params=[:alpha, :delta, :rho_z, :sigma_z],
                          param_values=Dict{Symbol,Float64}(
-                             :alpha => get(b.params, :alpha, 0.36),
-                             :delta => get(b.params, :delta, 0.025),
-                             :rho_z => get(b.params, :rho_z, 0.95),
-                             :sigma_z => get(b.params, :sigma_z, 0.007)))
-    ha_ss = ss isa MultiBlockSteadyState && haskey(ss.block_states, b.name) && ss.block_states[b.name] isa HASteadyState ?
-            ss.block_states[b.name] : nothing
+                             :alpha => get(p_hh, :alpha, 0.36),
+                             :delta => get(p_hh, :delta, 0.025),
+                             :rho_z => get(p_hh, :rho_z, 0.95),
+                             :sigma_z => get(p_hh, :sigma_z, 0.007)))
+    ha_ss = ss isa MultiBlockSteadyState && haskey(ss.block_states, bname) && ss.block_states[bname] isa HASteadyState ?
+            ss.block_states[bname]::HASteadyState{Float64} : nothing
     return _ha_solve(spec; method=:krusell_smith, ss=ha_ss,
                      T_sim=solver.T_sim, T_burn=solver.T_burn,
-                     max_outer=solver.max_outer, seed=solver.seed, kwargs...)
+                     max_outer=solver.max_outer, seed=solver.seed,
+                     rho_z=get(p_hh, :rho_z, 0.95),
+                     sigma_z=get(p_hh, :sigma_z, 0.007), kwargs...)
 end
 
 function _multi_block_solve(econ::Economy; method::Symbol=:auto, ss=nothing, kwargs...)
@@ -1609,7 +2155,15 @@ function _multi_block_solve(econ::Economy; method::Symbol=:auto, ss=nothing, kwa
         n_r = get(kwargs, :n_reduced, 10)
         return solve(econ, SSJ(; T_horizon=T_h, n_reduced=n_r); ss=ss, kwargs...)
     elseif method === :reiter
-        return solve(econ, Reiter(; n_reduced=get(kwargs, :n_reduced, 30)); ss=ss, kwargs...)
+        return solve(econ, Reiter(; n_reduced=get(kwargs, :n_reduced, 30),
+                                  distribution=get(kwargs, :distribution, :young),
+                                  n_moments=get(kwargs, :n_moments, 3),
+                                  n_quad=get(kwargs, :n_quad, 4)); ss=ss, kwargs...)
+    elseif method === :winberry
+        return solve(econ, Reiter(; n_reduced=get(kwargs, :n_reduced, 30),
+                                  distribution=:winberry,
+                                  n_moments=get(kwargs, :n_moments, 3),
+                                  n_quad=get(kwargs, :n_quad, 4)); ss=ss, kwargs...)
     elseif method === :krusell_smith
         return solve(econ, KrusellSmith(); ss=ss, kwargs...)
     else
@@ -1633,9 +2187,9 @@ function _multi_block_transition(
     shocks=nothing,
     exogenous=nothing,
     params::AbstractDict=Dict{Symbol,Float64}(),
-    max_iter::Int=15,
-    tol::Real=1e-5,
-    damping::Real=0.7,
+    max_iter::Union{Nothing,Int}=nothing,
+    tol::Union{Nothing,Real}=nothing,
+    damping::Union{Nothing,Real}=nothing,
     kwargs...,
 )
     for b in econ.blocks
@@ -1671,10 +2225,15 @@ function _multi_block_transition(
     if unknowns === nothing && targets === nothing
         agent_blks = [_econ_unwrap_block(b) for b in econ.blocks if b isa AbstractAgentBlock]
         if length(agent_blks) == 1
-            fast = _preset_mit_transition(agent_blks[1], econ, ss_use, shock_dict; kwargs...)
+            fast = _preset_mit_transition(agent_blks[1], econ, ss_use, shock_dict;
+                                          max_iter=max_iter, tol=tol, damping=damping, kwargs...)
             fast !== nothing && return fast
         end
     end
+
+    max_iter_eff = something(max_iter, 15)
+    tol_eff = Float64(something(tol, 1e-5))
+    damping_eff = Float64(something(damping, 0.7))
 
     order = validate_block_dag(econ.blocks)
     all_p = _econ_all_params(econ, params)
@@ -1732,8 +2291,8 @@ function _multi_block_transition(
             exog_ss[z] = get(ss_use.aggregates, z, shock_dict[z][end])
         end
         shk_list = collect(Symbol, keys(shock_dict))
-        ssj_res = economy_ssj_jacobian(econ, T_use; unknowns=U, targets=G, shocks=shk_list,
-                                       exogenous=exog_ss, params=all_p, eps=1e-4)
+        ssj_res = _ssj_jacobian_from_ss(
+            econ, ss_use, T_use, U, G, shk_list, exog_ss, all_p, 1e-4)
         H_U_fact = lu(ssj_res.H_U; check=false)
         # First-order warm start
         dZ_stack = zeros(Float64, length(shk_list) * T_use)
@@ -1782,12 +2341,12 @@ function _multi_block_transition(
         r_vec[((ig - 1) * T_use + 1):(ig * T_use)] .= paths[g] .- g0
     end
     max_res = maximum(abs, r_vec)
-    conv = max_res < tol
+    conv = max_res < tol_eff
 
     if !conv && H_U_fact !== nothing && issuccess(H_U_fact)
-        for _ in 1:max_iter
+        for _ in 1:max_iter_eff
             delta = -(H_U_fact \ r_vec)
-            alpha_step = Float64(damping)
+            alpha_step = damping_eff
             accepted = false
             for _ in 1:6
                 cand_U = Dict{Symbol,Vector{Float64}}()
@@ -1824,7 +2383,7 @@ function _multi_block_transition(
                 alpha_step *= 0.5
             end
             !accepted && break
-            if max_res < tol
+            if max_res < tol_eff
                 conv = true
                 break
             end
