@@ -9,8 +9,9 @@ Estimates non-negative integer count regression models via Poisson quasi-maximum
 m_ps = estimate_poisson(y, X; offset=nothing, exposure=nothing, cov_type=:hc0,
                         varnames=nothing, clusters=nothing, max_iter=100,
                         tol=1e-8, depvar="y")
-m_nb = estimate_negbin(y, X; offset=nothing, exposure=nothing, varnames=nothing,
-                       max_iter=1000, tol=1e-8, depvar="y")
+m_nb = estimate_negbin(y, X; offset=nothing, exposure=nothing, cov_type=:mle,
+                       clusters=nothing, varnames=nothing, max_iter=1000,
+                       tol=1e-8, depvar="y")
 m_ps = estimate_poisson(cs, depvar, indepvars; intercept=true, offset=nothing,
                         exposure=nothing, cov_type=:hc0, clusters=nothing)
 m_nb = estimate_negbin(cs, depvar, indepvars; intercept=true, offset=nothing,
@@ -26,24 +27,25 @@ me   = marginal_effects(m_nb; conf_level=DEFAULT_CI_MICRO)
 
 ```@setup count_ex
 using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260513)
-d_nb = dgp_cross_section(rng; kind=:nb, beta=[0.5, 0.7, -0.4], N=350, dispersion=1.2)
+cnty = load_example(:us_counties)
+pop_cnty = cnty[:, "population"]
+mroz = load_example(:mroz)
 ```
 
-Fit a Poisson quasi-maximum likelihood model on an overdispersed count cross-section and test equidispersion with [`test_dispersion`](@ref):
+Fit a Poisson quasi-maximum likelihood model to manufacturing plant counts (`mfg_plants`) across 238 US counties [census_cbp_bea_bls](@cite) with resident population as the rate `exposure`, and test equidispersion with [`test_dispersion`](@ref):
 
 ```@example count_ex
-m_ps = estimate_poisson(d_nb.y, d_nb.X; cov_type=:hc0,
-                        varnames=["const", "x1", "x2"], depvar="counts")
+m_ps = estimate_poisson(cnty, :mfg_plants, [:log_pc_income, :unemp_rate];
+                        exposure=pop_cnty, cov_type=:hc0)
 report(m_ps)
 report(test_dispersion(m_ps))
 ```
 
-Estimate the Negative Binomial 2 model ([`estimate_negbin`](@ref)) to model overdispersion directly and inspect incidence rate ratios:
+Estimate the Negative Binomial 2 model ([`estimate_negbin`](@ref)) to capture cross-county overdispersion directly:
 
 ```@example count_ex
-m_nb = estimate_negbin(d_nb.y, d_nb.X;
-                       varnames=["const", "x1", "x2"], depvar="counts")
+m_nb = estimate_negbin(cnty, :mfg_plants, [:log_pc_income, :unemp_rate];
+                       exposure=pop_cnty)
 report(m_nb)
 ```
 
@@ -68,7 +70,7 @@ By the Poisson quasi-maximum likelihood theorem [gourieroux_monfort_trognon1984]
 
 ### Incidence Rate Ratios
 
-On the overdispersed count cross-section above, the Cameron–Trivedi regression-based test (`test_dispersion`) strongly rejects Poisson equidispersion under both NB2 (quadratic variance) and NB1 (linear variance) alternatives, and `estimate_negbin` recovers both the true slopes ``\beta = (0.5, 0.7, -0.4)`` and the overdispersion parameter ``\alpha \approx 1.2``. Inspect multiplicative incidence rate ratios and additive average marginal effects ``\operatorname{AME}_j = n^{-1}\sum_i \hat{\mu}_i \hat{\beta}_j``:
+Across the 238 US counties (where 18 rural counties report zero manufacturing plants and county plant counts span ``0`` to ``2{,}137``), the Cameron–Trivedi test (`test_dispersion`) decisively rejects Poisson equidispersion under both NB2 (quadratic variance) and NB1 (linear variance) alternatives. `estimate_negbin` captures this heterogeneity via a strictly positive dispersion parameter ``\hat{\alpha}`` while showing that higher local unemployment lowers manufacturing intensity per capita. Inspect multiplicative incidence rate ratios and additive average marginal effects ``\operatorname{AME}_j = n^{-1}\sum_i \hat{\mu}_i \hat{\beta}_j``:
 
 ```@example count_ex
 irr_nb = incidence_rate_ratio(m_nb; conf_level=0.90)
@@ -80,12 +82,27 @@ me_nb = marginal_effects(m_nb; conf_level=0.90)
 report(me_nb)
 ```
 
-### Empirical Household Fertility Counts on Mroz
+### Total Business Establishments with Population Exposure
+
+Compare manufacturing plant counts against total private nonfarm business establishments (`establishments`, zero missing or zero observations) per resident, controlling for log per-capita income, unemployment, and log county land area (`land_area`):
+
+```@example count_ex
+X_est = hcat(ones(cnty.N_obs), cnty[:, "log_pc_income"],
+             cnty[:, "unemp_rate"], log.(cnty[:, "land_area"]))
+vn_est = ["const", "log_pc_income", "unemp_rate", "log_land_area"]
+m_est_nb = estimate_negbin(cnty[:, "establishments"], X_est;
+                           exposure=pop_cnty, varnames=vn_est,
+                           depvar="establishments")
+report(m_est_nb)
+```
+
+Because `exposure = pop_cnty` enters with unit coefficient on the log scale, the slope on `log_pc_income` represents the income elasticity of total private establishments per capita (close to unity), while higher unemployment depresses establishment density.
+
+### Household Fertility Counts
 
 Apply Poisson QMLE and the Cameron–Trivedi dispersion test to total children at home (`kidslt6 + kidsge6`) in the Mroz [mroz1987](@cite) cross-section of 753 households:
 
 ```@example count_ex
-mroz = load_example(:mroz)
 n_m = mroz.N_obs
 kids_tot = mroz[:, "kidslt6"] .+ mroz[:, "kidsge6"]
 X_kids = hcat(ones(n_m), mroz[:, "age"], mroz[:, "educ"],
@@ -98,32 +115,6 @@ report(m_kids_ps)
 report(test_dispersion(m_kids_ps))
 ```
 
-### Modeling Event Rates with Exposure
-
-When counts accumulate over unequal observation windows or population bases ``E_i`` (such as patents per R&D dollar or accidents per million vehicle-miles), pass `exposure = E` so the log-exposure enters with unit slope:
-
-```@example count_ex
-n_exp = 280
-E_exp = 0.5 .+ 2.5 .* rand(rng, n_exp)
-X_exp = hcat(ones(n_exp), randn(rng, n_exp))
-mu_exp = E_exp .* exp.(X_exp * [-0.4, 0.65])
-# Draw exact Poisson counts via Knuth algorithm
-y_pois = zeros(n_exp)
-for i in 1:n_exp
-    L = exp(-mu_exp[i])
-    k = 0
-    p = 1.0
-    while p > L
-        k += 1
-        p *= rand(rng)
-    end
-    y_pois[i] = Float64(k - 1)
-end
-m_rate = estimate_poisson(y_pois, X_exp; exposure=E_exp, cov_type=:hc1,
-                          varnames=["const", "x1"], depvar="events")
-report(m_rate)
-```
-
 ## Options
 
 ### Count Estimation Keywords
@@ -132,8 +123,8 @@ report(m_rate)
 |---|---|---|---|
 | `offset` | `Union{Nothing,AbstractVector}` | `nothing` | Additive log-link offset vector entering ``x_i' \beta + o_i`` with coefficient ``1`` (mutually exclusive with `exposure`). |
 | `exposure` | `Union{Nothing,AbstractVector}` | `nothing` | Strictly positive exposure vector converted internally to `offset = log.(exposure)`. |
-| `cov_type` | `Symbol` | `:hc0` | Covariance estimator on `estimate_poisson`: `:hc0` (GMT QMLE sandwich), `:mle` (inverse Fisher information), `:hc1`, `:hc2`, `:hc3`, or `:cluster`. |
-| `clusters` | `Union{Nothing,AbstractVector}` | `nothing` | Cluster membership vector required when `cov_type = :cluster` in `estimate_poisson`. |
+| `cov_type` | `Symbol` | `:hc0` | Covariance estimator: `:hc0` default on `estimate_poisson` (GMT QMLE sandwich) and `:mle` default on `estimate_negbin`; supports `:mle`, `:ols`, `:hc0`, `:hc1`, `:cluster` (plus `:hc2`, `:hc3` on Poisson). |
+| `clusters` | `Union{Nothing,AbstractVector}` | `nothing` | Cluster membership vector required when `cov_type = :cluster`. |
 | `varnames` | `Union{Nothing,Vector{String}}` | `nothing` | Regressor labels matching the columns of `X`. |
 | `max_iter` | `Int` | `100` | Maximum optimization iterations (`100` for Poisson IRLS; `1000` for NB2 L-BFGS). |
 | `tol` | `Real` | `1e-8` | Convergence tolerance (`default_abstol(T)`). |

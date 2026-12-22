@@ -4,25 +4,24 @@ Asymmetric conditional heteroskedasticity models capture the leverage effect—t
 
 ```@setup asym_garch
 using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
 
-# Calibrated leverage-effect return series (omega=0.08, alpha=0.15, gamma=0.20, beta=0.65)
-y_lev = dgp_garch_family(rng; kind=:gjr, omega=0.08, alpha=0.15, gamma=0.20,
-                         beta=0.65, T=600, burn=100).y
-
-# Fat-tailed asymmetric return series (Student-t, nu=6.0)
-y_lev_t = dgp_garch_family(rng; kind=:gjr, omega=0.08, alpha=0.15, gamma=0.20,
-                           beta=0.65, dist=:student_t, nu=6.0, T=600, burn=100).y
+# Federal Reserve Board H.10 daily spot FX rates, 2019-01-02 to 2025-12-31
+frb = load_example(:frb_daily)
+r_dts = dates(frb)[2:end]
+r_gbp = 100.0 .* diff(log.(frb[:, "DEXUSUK"]))   # USD/GBP daily log returns (%)
+r_chf = 100.0 .* diff(log.(frb[:, "DEXSZUS"]))   # CHF/USD daily log returns (%)
 ```
 
 ## Syntax
 
 ```julia
 # Asymmetric volatility estimators
-m_gjr = estimate_gjr_garch(y, p=1, q=1; method=:mle, dist=:normal, max_iter=1000)
-m_eg  = estimate_egarch(y, p=1, q=1; method=:mle, dist=:normal, max_iter=1000)
+m_gjr = estimate_gjr_garch(y, p=1, q=1; method=:mle, dist=:normal, max_iter=1000,
+                           dates=nothing)
+m_eg  = estimate_egarch(y, p=1, q=1; method=:mle, dist=:normal, max_iter=1000,
+                        dates=nothing)
 m_ap  = estimate_aparch(y, p=1, q=1; fix_delta=nothing, fix_gamma=nothing,
-                        method=:mle, max_iter=1500)
+                        method=:mle, max_iter=1500, dates=nothing)
 
 # News impact curve, forecasting, and sign-bias diagnostic
 nic   = news_impact_curve(m_gjr; range=(-3.0, 3.0), n_points=200)
@@ -35,17 +34,17 @@ All three estimators accept real `AbstractVector` inputs or single-column [`Time
 
 ## Quick Start
 
-Estimate a `GJR-GARCH(1, 1)` model on the asymmetric return series `y_lev` and verify the positive leverage coefficient ``\hat{\gamma}_1 > 0``:
+Estimate a `GJR-GARCH(1, 1)` model on daily USD/GBP spot log returns from the Federal Reserve Board H.10 release [frb_h10_h15](@cite) and inspect the leverage coefficient ``\hat{\gamma}_1`` alongside Bollerslev-Wooldridge QML standard errors:
 
 ```@example asym_garch
-m_gjr = estimate_gjr_garch(y_lev, 1, 1)
+m_gjr = estimate_gjr_garch(r_gbp, 1, 1; dates=r_dts)
 report(m_gjr)
 ```
 
-Estimate an exponential `EGARCH(1, 1)` model on the same return series, where negative ``\hat{\gamma}_1 < 0`` captures higher volatility after negative news:
+Estimate an exponential `EGARCH(1, 1)` model on the same USD/GBP return series, where negative ``\hat{\gamma}_1 < 0`` indicates higher conditional volatility following sterling depreciations:
 
 ```@example asym_garch
-m_eg = estimate_egarch(y_lev, 1, 1)
+m_eg = estimate_egarch(r_gbp, 1, 1; dates=r_dts)
 report(m_eg)
 ```
 
@@ -71,10 +70,10 @@ where:
 
 ### Fat-Tailed Asymmetric Estimation
 
-Combining leverage with heavy-tailed conditional shocks via `dist=:student_t` (or `dist=:ged`) prevents extreme negative outliers from biasing the leverage slope upward:
+Combining leverage with heavy-tailed conditional shocks via `dist=:student_t` (or `dist=:ged`) prevents extreme safe-haven FX moves from distorting the asymmetry slope. Here we fit a Student-``t`` `GJR-GARCH(1, 1)` to daily CHF/USD returns:
 
 ```@example asym_garch
-m_gjr_t = estimate_gjr_garch(y_lev_t, 1, 1; dist=:student_t)
+m_gjr_t = estimate_gjr_garch(r_chf, 1, 1; dist=:student_t, dates=r_dts)
 report(m_gjr_t)
 ```
 
@@ -83,7 +82,7 @@ report(m_gjr_t)
 [`estimate_aparch`](@ref) estimates the power exponent ``\delta`` jointly with ``\gamma`` or pins either parameter through `fix_delta` / `fix_gamma`. Fitting threshold volatility (`fix_delta=1.0`) models conditional standard deviation directly [ding_granger_engle1993](@cite):
 
 ```@example asym_garch
-m_ap = estimate_aparch(y_lev, 1, 1; fix_delta=1.0)
+m_ap = estimate_aparch(r_gbp, 1, 1; fix_delta=1.0, dates=r_dts)
 report(m_ap)
 ```
 
@@ -123,6 +122,7 @@ report(fc_gjr)
 | `n_sim` | `Int` | `10000` | Monte Carlo simulation paths for multi-step variance forecast bands |
 | `range` | `Tuple{Real,Real}` | `(-3.0, 3.0)` | Shock range in standard-deviation units for `news_impact_curve` |
 | `n_points` | `Int` | `200` | Grid size for `news_impact_curve` |
+| `dates` | `Union{Nothing,AbstractVector}` | `nothing` | Optional calendar date labels matching `length(y)` (populated automatically for `TimeSeriesData`) |
 | `rng` / `seed` | `AbstractRNG` / `Union{Integer,Nothing}` | `Random.default_rng()` / `nothing` | Reproducible RNG controls for simulation-based `forecast` |
 
 ## Stored Results
@@ -158,4 +158,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [Standard GARCH Models](@ref arch_garch), [Long-Memory Volatility Models](@ref long_memory_garch), [GARCH-MIDAS Models](@ref garch_midas), [Stochastic Volatility Models](@ref stochastic_volatility), [Univariate Time Series API](@ref api_timeseries).
+**See also:** [Standard GARCH Models](@ref arch_garch), [Long-Memory Volatility Models](@ref long_memory_garch), [GARCH-MIDAS Models](@ref garch_midas), [Stochastic Volatility Models](@ref stochastic_volatility), [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets), [Univariate Time Series API](@ref api_timeseries).

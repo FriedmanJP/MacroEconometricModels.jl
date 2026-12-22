@@ -32,23 +32,29 @@ pqfm   = estimate_panel_qfm(pd, y, x, r=1, tau=0.5)
 
 ```@setup fac_qfm
 using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202630)
-
-# Heavy-tailed location-scale macro panel: 1 mean factor + 1 volatility factor active in tails
-sim_qfm = dgp_quantile_factors(rng; T=80, N=14, location_factors=1,
-                               scale_factors=1, nu=4.0)
-X_qfm = sim_qfm.X
+qd = load_example(:fred_qd)
+# Balanced 20-series US macro-financial panel (1970Q1 to 2019Q4, T = 200)
+qfm_vars = [
+    "GDPC1", "PCECC96", "GPDIC1", "FPIx", "INDPRO", "PAYEMS", "UNRATE",
+    "HOUST", "CPIAUCSL", "CPILFESL", "GDPCTPI", "WPSFD49207",
+    "FEDFUNDS", "TB3MS", "GS1", "GS10", "GS5", "T5YFFM", "TB3SMFFM", "M2REAL",
+]
+qd_qfm = extract_balanced(apply_tcode(qd[:, qfm_vars])["1970Q1" => "2019Q4", :])
+X_qfm = copy(to_matrix(qd_qfm))
+X_qfm[:, 1] .*= 400.0  # Annualized quarterly real GDP growth (%)
 ```
 
-Estimate a multi-quantile factor grid across five quantiles spanning the lower tail, interquartile range, median, and upper tail (`taus = [0.10, 0.25, 0.50, 0.75, 0.90]`) using convolution-smoothed iterative quantile regression:
+Estimate a multi-quantile factor grid across five quantiles spanning the lower tail, interquartile range, median, and upper tail (`taus = [0.10, 0.25, 0.50, 0.75, 0.90]`) on `FRED-QD` [mccracken_ng2020](@cite) using convolution-smoothed iterative quantile regression:
 
 ```@example fac_qfm
 qgrid = estimate_qfm(X_qfm, 2, [0.10, 0.25, 0.50, 0.75, 0.90];
-                     method=:smoothed_iqr, n_starts=1, max_iter=100, seed=11)
+                     standardize=true, robust_scale=true, method=:smoothed_iqr,
+                     n_starts=1, max_iter=300, tol=1e-5,
+                     varnames=qfm_vars, seed=11)
 report(qgrid)
 ```
 
-Test whether the quantile factors are spanned by conditional-mean PCA factors:
+Test whether the extracted tail and median quantile factors are spanned by conditional-mean PCA factors:
 
 ```@example fac_qfm
 span = test_qfm_spanning(qgrid; r_pca=1)
@@ -81,8 +87,9 @@ where:
 Passing `r = :auto` or calling [`select_qfm_factors`](@ref) evaluates both the rank-minimization threshold ``P_{NT}`` and check-loss information criteria `IC1`–`IC3` of [chen_dolado_gonzalo2021](@cite). Individual quantile fits inside a [`QuantileFactorGrid`](@ref) are retrieved by keyword indexing (`qgrid[tau=0.10]`) and inspected directly with `report`.
 
 ```@example fac_qfm
-qic = select_qfm_factors(X_qfm, 4, 0.10;
-                         method=:smoothed_iqr, n_starts=1, max_iter=100, seed=12)
+qic = select_qfm_factors(X_qfm, 5, 0.10;
+                         standardize=true, robust_scale=true,
+                         method=:smoothed_iqr, n_starts=1, max_iter=80, seed=12)
 report(qic)
 ```
 
@@ -92,11 +99,11 @@ report(qgrid[tau=0.10])
 
 ### Loading Subspace Constancy Testing
 
-Because `X_qfm` embeds a common volatility factor active in the tails but inactive at the median, `test_qfm_spanning` flags the second tail factor as `unspanned` by the single conditional-mean PCA factor (low OLS ``R^2`` and Koenker–Machado ``R^1(\tau)``). To test directly whether the loading subspace shifts across quantiles (``H_0: \mathrm{span}(\Lambda(\tau_1)) = \mathrm{span}(\Lambda(\tau_2))``), [`test_qfm_loading_constancy`](@ref) evaluates the Frobenius projection residual ``\|(I - P_{\hat{\Lambda}(\tau_2)}) \hat{\Lambda}(\tau_1)\|_F^2`` via recentered moving-block or wild-panel bootstrap:
+In macro-financial panels, lower-tail co-movement during recessions and tightening cycles often differs from conditional-mean PCA loadings, yielding low spanning ``R^2`` and Koenker–Machado ``R^1(\tau)`` in `test_qfm_spanning`. To test directly whether the loading subspace shifts across quantiles (``H_0: \mathrm{span}(\Lambda(\tau_1)) = \mathrm{span}(\Lambda(\tau_2))``), [`test_qfm_loading_constancy`](@ref) evaluates the Frobenius projection residual ``\|(I - P_{\hat{\Lambda}(\tau_2)}) \hat{\Lambda}(\tau_1)\|_F^2`` via recentered moving-block or wild-panel bootstrap:
 
 ```@example fac_qfm
 const_test = test_qfm_loading_constancy(qgrid, 0.10, 0.50;
-                                        n_boot=20, max_iter=40, seed=22)
+                                        n_boot=19, max_iter=40, seed=22)
 report(const_test)
 ```
 

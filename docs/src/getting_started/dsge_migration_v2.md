@@ -231,11 +231,18 @@ fit  = estimate(prob, SMC())
 
 ## End-to-End Structural Example
 
-The runnable example below executes the full `v2.0.0` structural pipeline—from a three-equation New Keynesian `@model` and first-order perturbation `solve` through orthogonal `@observe`, `@priors`, `EstimationProblem`, `estimate_mode`, and `report`:
+The runnable example below executes the full `v2.0.0` structural pipeline—from a three-shock, three-equation New Keynesian `@model` and first-order perturbation `solve` through orthogonal `@observe`, `@priors`, `EstimationProblem`, `estimate_mode`, and `report` on real US quarterly macro data (`:mp_shocks` [mckay_wolf2023](@cite), 1969Q1–2015Q3):
 
 ```@setup mig
-using MacroEconometricModels, Distributions, Random
-rng = Xoshiro(2026)
+using MacroEconometricModels, Dates, Statistics
+
+mp_raw = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
+mp_dates = collect(Date(1969, 1, 1):Month(3):Date(2015, 7, 1))
+Y_dm = hcat(mp_raw[:, "ygap"] .- mean(mp_raw[:, "ygap"]),
+            mp_raw[:, "infl"] .- mean(mp_raw[:, "infl"]),
+            mp_raw[:, "ffr"]  .- mean(mp_raw[:, "ffr"]))
+tsd = TimeSeriesData(Y_dm; varnames=["ygap_obs", "infl_obs", "ffr_obs"],
+                     frequency=Quarterly, dates=mp_dates)
 ```
 
 ```@example mig
@@ -245,15 +252,30 @@ nk = @model MigNK begin
         κ = 0.15
         φ_π = 1.5
         ρ_a = 0.75 ∈ (0, 1)
+        ρ_π = 0.50 ∈ (0, 1)
         σ_a = 0.01
+        σ_π = 0.005
+        σ_i = 0.005
     end
-    @variables y, π_inf, i_nom, a
-    @shocks ε_a ~ Normal(0, σ_a)
+    @variables y, π_inf, i_nom, a, u_pi
+    @shocks begin
+        ε_a ~ Normal(0, σ_a)
+        ε_π ~ Normal(0, σ_π)
+        ε_i ~ Normal(0, σ_i)
+    end
     @equations begin
         :is     => y[t] = 𝔼[y[t + 1]] - (i_nom[t] - 𝔼[π_inf[t + 1]]) + a[t]
-        :nkpc   => π_inf[t] = β * 𝔼[π_inf[t + 1]] + κ * y[t]
-        :taylor => i_nom[t] = φ_π * π_inf[t]
-        :tfp    => a[t] = ρ_a * a[t - 1] + ε_a[t]
+        :nkpc   => π_inf[t] = β * 𝔼[π_inf[t + 1]] + κ * y[t] + u_pi[t]
+        :taylor => i_nom[t] = φ_π * π_inf[t] + ε_i[t]
+        :demand => a[t] = ρ_a * a[t - 1] + ε_a[t]
+        :cost   => u_pi[t] = ρ_π * u_pi[t - 1] + ε_π[t]
+    end
+    @steady_state begin
+        y = 0.0
+        π_inf = 0.0
+        i_nom = 0.0
+        a = 0.0
+        u_pi = 0.0
     end
 end
 
@@ -262,23 +284,21 @@ report(sol)
 ```
 
 ```@example mig
-sim = simulate(sol, 120; rng=rng)
-tsd = TimeSeriesData(hcat(sim[:, 1] .+ 0.005 .* randn(rng, 120),
-                          sim[:, 2] .+ 0.005 .* randn(rng, 120));
-                     varnames=["y_obs", "pi_obs"],
-                     frequency=Quarterly)
-
 obs = @observe MigObs begin
     @parameters begin
-        sigma_me = 0.005
+        sigma_me = 0.05
     end
-    y_obs[t]  ~ y[t] + Normal(0, sigma_me)
-    pi_obs[t] ~ π_inf[t] + Normal(0, sigma_me)
+    ygap_obs[t] ~ 100.0 * y[t] + Normal(0, sigma_me)
+    infl_obs[t] ~ 400.0 * π_inf[t] + Normal(0, sigma_me)
+    ffr_obs[t]  ~ 400.0 * i_nom[t] + Normal(0, sigma_me)
 end
 
 pr = @priors begin
-    ρ_a ~ BetaMS(0.70, 0.10)
+    ρ_a ~ BetaMS(0.75, 0.10)
+    ρ_π ~ BetaMS(0.50, 0.15)
     σ_a ~ InvGamma1MS(0.01, 0.01)
+    σ_π ~ InvGamma1MS(0.005, 0.01)
+    σ_i ~ InvGamma1MS(0.005, 0.01)
 end
 
 prob = EstimationProblem(nk, obs, tsd; priors=pr)

@@ -1,40 +1,13 @@
 # [Multi-Regional Input-Output Systems](@id mrio_systems)
 
-Multi-regional input-output (MRIO) tables extend column-oriented `IOData` containers across ``G`` countries and ``N`` sectors per country, unifying domestic supply chains and cross-border intermediate and final trade in a single balanced accounting matrix [miller_blair_2009](@cite). This page documents region-major block indexing (`region_indices`, `region_block`), bilateral trade and gross export extraction (`bilateral_trade`, `gross_exports`), regional hypothetical extraction, regional environmental footprints (`io_footprint(...; by=:region)`), and flow-conserving aggregation (`io_aggregate`).
+Multi-regional input-output (MRIO) tables extend column-oriented `IOData` containers across ``G`` countries and ``N`` sectors per country, unifying domestic supply chains and cross-border intermediate and final trade in a single balanced accounting matrix [miller_blair_2009](@cite). This page documents region-major block indexing (`region_indices`, `region_block`), bilateral trade and gross export extraction (`bilateral_trade`, `gross_exports`), regional hypothetical extraction, regional environmental footprints (`io_footprint(...; by=:region)`), and flow-conserving aggregation (`io_aggregate`) on the bundled five-region World Input-Output Database (WIOD) table (`:wiod_mrio`, 2009, CC-BY-4.0) [timmer_etal2015](@cite).
 
 ```@setup io_mrio_sys
 using MacroEconometricModels, DataFrames, LinearAlgebra, Random
 rng = Xoshiro(202606)
 
-# Balanced three-country × two-sector MRIO table (USA, EUR, JPN × Goods, Services)
-Z_3r = [
-    18.0  8.0   4.0  2.0   3.0  1.0;
-     6.0 14.0   2.0  3.0   1.0  2.0;
-     3.0  2.0  16.0  7.0   4.0  2.0;
-     1.0  2.0   5.0 12.0   2.0  3.0;
-     2.0  1.0   3.0  2.0  15.0  6.0;
-     1.0  1.0   2.0  2.0   4.0 11.0
-]
-Y_3r = [
-    40.0  8.0  6.0;
-    36.0  6.0  4.0;
-     7.0 34.0  9.0;
-     5.0 30.0  6.0;
-     6.0  8.0 32.0;
-     4.0  5.0 28.0
-]
-x_3r = vec(sum(Z_3r; dims=2)) .+ vec(sum(Y_3r; dims=2))
-va_3r = reshape(x_3r .- vec(sum(Z_3r; dims=1)), 1, 6)
-io_3r = IOData(Z_3r, Y_3r, va_3r;
-               sectors=["USA_Goods", "USA_Services",
-                        "EUR_Goods", "EUR_Services",
-                        "JPN_Goods", "JPN_Services"],
-               regions=["USA", "EUR", "JPN"],
-               fd_cats=["USA_FD", "EUR_FD", "JPN_FD"],
-               va_cats=["VA"], unit="Billion USD", year=2024,
-               source="Calibrated 3-region MRIO")
-add_extension!(io_3r, "CO2", [24.0 6.0 18.0 5.0 15.0 4.0];
-               stressors=["CO2"], unit=["Mt"])
+# Bundled 5-region × 6-sector empirical WIOD MRIO table (2009, Million USD, CC-BY-4.0)
+mrio = load_example(:wiod_mrio)
 ```
 
 ## Syntax
@@ -58,29 +31,29 @@ agg = io_aggregate(io; region_map=nothing, sector_map=nothing)
 
 ## Quick Start
 
-Inspect the summary metadata of the three-country, two-sector MRIO container:
+Inspect the summary metadata of the five-region (`USA`, `CHN`, `EUR`, `JPN`, `ROW`), six-sector global MRIO table:
 
 ```@example io_mrio_sys
-report(io_3r)
+report(mrio)
 ```
 
-Collapse `EUR` and `JPN` into a single Rest-of-World (`RoW`) region while conserving global gross output and attached satellite accounts:
+Collapse `CHN` and `JPN` into an `EastAsia` block while conserving global gross output, value added, and attached satellite accounts:
 
 ```@example io_mrio_sys
-io_2r = io_aggregate(io_3r; region_map=Dict("EUR" => "RoW", "JPN" => "RoW"))
-report(io_2r)
+mrio_4r = io_aggregate(mrio; region_map=Dict("CHN" => "EastAsia", "JPN" => "EastAsia"))
+report(mrio_4r)
 ```
 
-Evaluate territorial (production-based) versus consumption-based CO2 accounts across all three regions:
+Evaluate territorial (production-based) versus consumption-based ``\mathrm{CO}_2`` accounts across all five regions:
 
 ```@example io_mrio_sys
-rfp_3r = io_footprint(io_3r, "CO2"; by=:region)
-report(rfp_3r)
+rfp_wiod = io_footprint(mrio, "CO2"; by=:region)
+report(rfp_wiod)
 ```
 
 ## Model Specification
 
-An MRIO table with ``G`` countries and ``N`` sectors per country stores ``n = G \cdot N`` producing industries in **region-major** order. When `size(Y, 2)` is divisible by ``G``, columns of the final-demand matrix ``Y`` are partitioned into ``G`` destination-region blocks of width ``n_{\text{fd}/r} = n_{\text{fd}} / G`` in the same region order [miller_blair_2009](@cite):
+An MRIO table with ``G`` countries and ``N`` sectors per country stores ``n = G \cdot N`` producing industries in **region-major** order. When final-demand columns carry destination region prefixes or partition evenly into ``G`` blocks of width ``n_{\text{fd}/r} = n_{\text{fd}} / G``, columns of the final-demand matrix ``Y`` are grouped by absorbing destination region in the same region order [miller_blair_2009](@cite):
 
 ```math
 \mathcal{I}_r = \bigl\{(r - 1)N + 1, \ldots, r N\bigr\}, \qquad \mathcal{J}_r = \bigl\{(r - 1)n_{\text{fd}/r} + 1, \ldots, r\, n_{\text{fd}/r}\bigr\}, \qquad Z^{rs} = Z_{\mathcal{I}_r, \mathcal{I}_s}
@@ -116,51 +89,68 @@ where:
 
 ### Inter-Country Blocks and Bilateral Trade Flows
 
-Extracting `region_block`, `bilateral_trade`, and `gross_exports` across partner pairs summarizes cross-border intermediate versus final trade structure:
+Extracting `bilateral_trade` across major trans-Pacific, trans-Atlantic, and East Asian partner pairs separates final-goods consumer trade from intermediate supply-chain trade (values in Million USD):
 
 ```@example io_mrio_sys
-bt_ue = bilateral_trade(io_3r, "USA", "EUR"; kind=:total)
-bt_uj = bilateral_trade(io_3r, "USA", "JPN"; kind=:total)
-bt_eu = bilateral_trade(io_3r, "EUR", "USA"; kind=:total)
-DataFrame(Route = ["USA -> EUR", "USA -> JPN", "EUR -> USA"],
-          Intermediate = [bt_ue.intermediate, bt_uj.intermediate, bt_eu.intermediate],
-          Final = [bt_ue.final, bt_uj.final, bt_eu.final],
-          Total = [bt_ue.total, bt_uj.total, bt_eu.total])
+routes = [("CHN", "USA"), ("USA", "EUR"), ("EUR", "USA"),
+          ("JPN", "CHN"), ("USA", "CHN"), ("CHN", "EUR")]
+bts = [bilateral_trade(mrio, e, m; kind=:total) for (e, m) in routes]
+DataFrame(Route = ["$e -> $m" for (e, m) in routes],
+          Intermediate = round.([b.intermediate for b in bts]; digits=1),
+          Final = round.([b.final for b in bts]; digits=1),
+          Total = round.([b.total for b in bts]; digits=1),
+          Inter_Share = round.([b.intermediate / b.total for b in bts]; digits=3))
 ```
 
-Inspecting `gross_exports` across all three economies confirms that goods exports exceed services exports across every producing region in the calibrated table:
+In 2009 WIOD flows, `CHN -> USA` shipments are weighted toward final goods (`59%` final), whereas `JPN -> CHN` (`73%` intermediate), `USA -> CHN` (`78%` intermediate), and `USA -> EUR` (`70%` intermediate) are predominantly intermediate inputs entering downstream production. Comparing `gross_exports` across all five economies highlights the concentration of merchandise trade in `Heavy_HiTech_Mfg`:
 
 ```@example io_mrio_sys
-DataFrame(Sector = ["Goods", "Services"],
-          USA_Exports = gross_exports(io_3r, "USA"),
-          EUR_Exports = gross_exports(io_3r, "EUR"),
-          JPN_Exports = gross_exports(io_3r, "JPN"))
+sec_types = ["Agriculture", "Mining_Utilities", "Light_Mfg",
+             "Heavy_HiTech_Mfg", "Trade_Transport", "Finance_Services"]
+DataFrame(Sector = sec_types,
+          USA = round.(gross_exports(mrio, "USA"); digits=1),
+          CHN = round.(gross_exports(mrio, "CHN"); digits=1),
+          EUR = round.(gross_exports(mrio, "EUR"); digits=1),
+          JPN = round.(gross_exports(mrio, "JPN"); digits=1),
+          ROW = round.(gross_exports(mrio, "ROW"); digits=1))
 ```
+
+Individual region blocks remain directly accessible for custom diagnostics via `region_indices(mrio, "CHN")` (`7:12`) and `region_block(mrio, "CHN", "USA")` (``6 \times 6`` inter-country matrix).
 
 ### Regional Hypothetical Extraction
 
-Passing `region = "EUR"` to `hypothetical_extraction` removes the entire European production block (both `EUR_Goods` and `EUR_Services`) simultaneously, measuring direct European output loss plus cross-border spillovers to `USA` and `JPN`:
+Passing `region = "CHN"` or `region = "EUR"` to `hypothetical_extraction` removes an entire country's six-sector production block simultaneously, capturing both its direct gross output and indirect cross-border demand and supply spillovers:
 
 ```@example io_mrio_sys
-ex_eur = hypothetical_extraction(io_3r, "EUR"; mode=:complete, region="EUR")
+ex_chn = hypothetical_extraction(mrio, "CHN"; mode=:complete, region="CHN")
+report(ex_chn)
+```
+
+```@example io_mrio_sys
+ex_eur = hypothetical_extraction(mrio, "EUR"; mode=:complete, region="EUR")
 report(ex_eur)
 ```
 
-Because European industries purchase intermediates from both `USA` and `JPN` and supply intermediate goods into foreign final demand, extracting the entire `EUR` block triggers gross-output contraction exceeding Europe's own standalone production.
+Because `CHN` and `EUR` purchase foreign intermediates and supply inputs embedded in trading partners' final demand, complete extraction generates global output contractions exceeding each region's standalone gross output (`15.15` trillion USD for `CHN` and `30.65` trillion USD for `EUR`).
 
 ### Flow-Conserving Region and Sector Aggregation
 
-Combining `region_map` and `sector_map` collapses an MRIO table along both dimensions in one pass while re-blocking destination final demand and re-verifying row and column accounting identities:
+Combining `region_map` and `sector_map` collapses `:wiod_mrio` into a compact four-region (`USA`, `EastAsia`, `EUR`, `ROW`), two-sector (`Goods`, `Services`) MRIO table while re-blocking destination final demand and re-verifying balance identities:
 
 ```@example io_mrio_sys
-io_collapsed = io_aggregate(io_3r;
-                            region_map=Dict("EUR" => "RoW", "JPN" => "RoW"),
-                            sector_map=Dict("USA_Goods" => "Total",
-                                            "USA_Services" => "Total"))
-report(io_collapsed)
+sec_map = Dict("Agriculture" => "Goods",
+               "Mining_Utilities" => "Goods",
+               "Light_Mfg" => "Goods",
+               "Heavy_HiTech_Mfg" => "Goods",
+               "Trade_Transport" => "Services",
+               "Finance_Services" => "Services")
+mrio_compact = io_aggregate(mrio;
+                            region_map=Dict("CHN" => "EastAsia", "JPN" => "EastAsia"),
+                            sector_map=sec_map)
+report(mrio_compact)
 ```
 
-Aggregating `EUR` and `JPN` into `RoW` internalizes bilateral `EUR ↔ JPN` trade inside the domestic `RoW` block while conserving world gross output (`sum(io_collapsed.x) == sum(io_3r.x)`) and world `CO2` emissions identically.
+Collapsing `CHN` and `JPN` into `EastAsia` internalizes bilateral `CHN ↔ JPN` trade inside the domestic `EastAsia` block while conserving world gross output (`114.16` trillion USD) and global ``\mathrm{CO}_2`` emissions (`24,870.21` Mt) exactly. Note in the Quick Start footprint table that `CHN` and `ROW` are net exporters of embodied ``\mathrm{CO}_2`` (production exceeds consumption), whereas `USA`, `EUR`, and `JPN` are net importers.
 
 ## Options
 
@@ -177,13 +167,13 @@ Aggregating `EUR` and `JPN` into `RoW` internalizes bilateral `EUR ↔ JPN` trad
 |---|---|---|
 | `IOData{T}` | `Z::Matrix{T}`, `Y::Matrix{T}`, `va::Matrix{T}`, `x::Vector{T}`, `sectors::Vector{String}`, `regions::Vector{String}`, `fd_cats::Vector{String}`, `va_cats::Vector{String}`, `extensions::Dict{String,IOExtension{T}}` | `report`, `nregions`, `nsectors`, `region_indices`, `region_block`, `Tables.jl`, `save_model` |
 | `NamedTuple` (`bilateral_trade`) | `intermediate::T`, `final::T`, `total::T`, `by_sector::Vector{T}` | Direct field access |
-| `RegionalFootprintResult{T}` | `production::Matrix{T}`, `consumption::Matrix{T}`, `stressors::Vector{String}`, `regions::Vector{String}`, `name::String` | `report`, `plot_result`, `Tables.jl`, `save_model` |
+| `RegionalFootprintResult{T}` | `production::Matrix{T}`, `consumption::Matrix{T}`, `stressors::Vector{String}`, `regions::Vector{String}`, `name::String` | `report`, `plot_result`, `save_model` |
 
 ## Methodology
 
 ### Destination-Blocked Final Demand Convention
 
-Multi-regional trade accounting requires knowing which country absorbs each final-demand delivery. Whenever `nregions(io) > 1` and `size(io.Y, 2)` is divisible by `nregions(io)`, all MRIO functions partition `Y` columns into `G` equal-width destination blocks matching `io.regions` order. If `Y` is unblocked (for instance, a single global final-demand column), MRIO routines treat each region's final demand as domestically absorbed so final-goods exports evaluate cleanly to zero without throwing errors while global output and footprint totals remain conserved.
+Multi-regional trade accounting requires knowing which country absorbs each final-demand delivery. Whenever `nregions(io) > 1`, MRIO routines first match destination labels prefixed or suffixed by region codes (such as `USA_Consumption`, `USA_Government`, `USA_Investment` in `:wiod_mrio`) and otherwise fall back to equal-width positional blocking when `size(io.Y, 2)` is divisible by `nregions(io)`. If `Y` is unblocked (for instance, a single global final-demand column), MRIO routines treat each region's final demand as domestically absorbed so final-goods exports evaluate cleanly to zero while global output and footprint totals remain conserved.
 
 ### Error Diagnostics
 

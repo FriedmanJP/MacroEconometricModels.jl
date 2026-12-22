@@ -1,30 +1,12 @@
 # [Environmentally Extended Accounts](@id environmental_accounts)
 
-Environmentally extended input-output (EEIO) tables attach physical satellite accounts—such as greenhouse gas emissions, energy use, water withdrawals, or labor hours—to column-oriented `IOData` containers to measure embodied supply-chain footprints [leontief1936](@cite), [miller_blair_2009](@cite). This page documents satellite attachment (`add_extension!`, `IOExtension`), direct stressor intensities (`intensities`), total consumption-based multipliers (`emission_multipliers`), and sector-level or regional consumption-versus-production footprints (`io_footprint`, `FootprintResult`, `RegionalFootprintResult`).
+Environmentally extended input-output (EEIO) tables attach physical satellite accounts—such as greenhouse gas emissions, energy use, water withdrawals, or labor hours—to column-oriented `IOData` containers to measure embodied supply-chain footprints [leontief1936](@cite), [miller_blair_2009](@cite). This page documents satellite attachment (`add_extension!`, `IOExtension`), direct stressor intensities (`intensities`), total consumption-based multipliers (`emission_multipliers`), and sectoral or regional production-versus-consumption footprints (`io_footprint`, `FootprintResult`, `RegionalFootprintResult`) using the bundled US BEA 2022 accounts (`:bea_io`) [bea_io2024](@cite) and the 5-region × 6-sector global WIOD 2009 MRIO table (`:wiod_mrio`) [timmer_etal2015](@cite).
 
 ```@setup io_env
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random
-rng = Xoshiro(202604)
+using MacroEconometricModels
 
-io = load_example(:wiot)
-
-# Add a two-stressor GHG account with direct household final-demand emissions
-io_ghg = deepcopy(io)
-F_ghg = [45.0 110.0;
-          8.0  14.0]
-FY_ghg = reshape([12.0, 2.0], 2, 1)
-add_extension!(io_ghg, "GHG", F_ghg;
-               stressors=["CO2", "CH4"], unit=["Mt", "Mt CO2e"], F_Y=FY_ghg)
-
-# Balanced two-region MRIO demonstrating territorial vs consumption-based carbon accounting
-Z_reg = [50.0 50.0; 0.0 0.0]
-Y_reg = [30.0 20.0; 50.0 0.0]
-va_reg = reshape([100.0, 0.0], 1, 2)
-io_reg = IOData(Z_reg, Y_reg, va_reg;
-                sectors=["A_goods", "B_goods"], regions=["A", "B"],
-                fd_cats=["A_fd", "B_fd"], va_cats=["VA"],
-                unit="Billion USD")
-add_extension!(io_reg, "CO2", [10.0 0.0]; stressors=["CO2"], unit=["kt"])
+io = load_example(:bea_io)
+mrio = load_example(:wiod_mrio)
 ```
 
 ## Syntax
@@ -39,7 +21,7 @@ M   = emission_multipliers(io, name)
 
 # Consumption-based footprints (by sector or by destination region)
 fp  = io_footprint(io, name; by=:sector)
-rfp = io_footprint(io, name; by=:region)
+rfp = io_footprint(mrio, name; by=:region)
 
 # Demand-shock impact in physical extension units
 imp = io_impact(io, dy; kind=name, closed=false)
@@ -47,24 +29,24 @@ imp = io_impact(io, dy; kind=name, closed=false)
 
 ## Quick Start
 
-Compute the consumption-based carbon footprint from the bundled `CO2` satellite account on `load_example(:wiot)`:
+Compute the consumption-based US carbon footprint from the bundled EPA `"CO2"` satellite account on `load_example(:bea_io)`:
 
 ```@example io_env
 fp_co2 = io_footprint(io, "CO2"; by=:sector)
 report(fp_co2)
 ```
 
-Compare territorial (production-based) versus consumption-based carbon accounts in the two-region trade benchmark:
+Compare territorial (production-based) versus consumption-based carbon accounts across `USA`, `CHN`, `EUR`, `JPN`, and `ROW` on `load_example(:wiod_mrio)`:
 
 ```@example io_env
-rfp_reg = io_footprint(io_reg, "CO2"; by=:region)
-report(rfp_reg)
+rfp_global = io_footprint(mrio, "CO2"; by=:region)
+report(rfp_global)
 ```
 
-Evaluate the embodied carbon impact of a 100-unit Manufacturing final-demand stimulus using `io_impact`:
+Evaluate the embodied carbon impact of a 100 billion USD (100,000 million USD) Manufacturing final-demand stimulus using `io_impact`:
 
 ```@example io_env
-imp_co2 = io_impact(io, Dict("Manufacturing" => 100.0); kind="CO2")
+imp_co2 = io_impact(io, Dict("Manufacturing" => 100_000.0); kind="CO2")
 report(imp_co2)
 ```
 
@@ -95,51 +77,53 @@ where:
 
 ## Empirical Usage
 
-### Multi-Stressor Accounts and Direct Final-Demand Flows
+### Multi-Stressor Satellite Accounts
 
-`add_extension!` accepts multi-row matrices `F` paired with per-row `stressors` and `unit` vectors (or a single string broadcast across rows), plus optional direct final-demand stressors `F_Y`:
-
-```@example io_env
-fp_ghg = io_footprint(io_ghg, "GHG"; by=:sector)
-report(fp_ghg)
-```
-
-Inspecting direct intensities ``S`` versus total multipliers ``M = S L`` reveals how much of each sector's carbon intensity arises indirectly from upstream suppliers:
+`add_extension!` accepts multi-row matrices `F` paired with per-row `stressors` and `unit` vectors (or a single string broadcast across rows), plus optional direct final-demand stressors `F_Y`. Stacking the real EPA `"CO2"` (`MMT CO2`) and BLS `"employment"` (`thousand persons`) accounts from `load_example(:bea_io)` illustrates a combined environmental-and-labor footprint analysis:
 
 ```@example io_env
-S_ghg = intensities(io_ghg, "GHG")
-M_ghg = emission_multipliers(io_ghg, "GHG")
-DataFrame(Stressor = ["CO2", "CH4"],
-          Direct_Agri = round.(S_ghg[:, 1]; digits=4),
-          Total_Agri = round.(M_ghg[:, 1]; digits=4),
-          Direct_Mfg = round.(S_ghg[:, 2]; digits=4),
-          Total_Mfg = round.(M_ghg[:, 2]; digits=4))
+io_multi = deepcopy(io)
+F_both = vcat(io.extensions["CO2"].F, io.extensions["employment"].F)
+add_extension!(io_multi, "sustainability", F_both;
+               stressors=["CO2", "jobs"],
+               unit=["MMT CO2", "thousand persons"])
+S_both = intensities(io_multi, "sustainability")
+M_both = emission_multipliers(io_multi, "sustainability")
+@assert all(M_both .>= S_both .- 1e-12)
+report(io_footprint(io_multi, "sustainability"; by=:sector))
 ```
 
-Every total multiplier strictly dominates its direct intensity whenever the sector draws positive intermediate inputs from emitting upstream suppliers.
+Total multipliers ``M`` weakly dominate direct intensities ``S`` in every industry and stressor row because ``L \ge I``. Because `F` is recorded in million metric tons (``\text{MMT CO}_2``) and gross output `x` in million USD, intensities ``S`` equal metric tons of ``\text{CO}_2`` per dollar of output: Utilities is dominated by direct combustion (``0.00189`` direct vs ``0.00207`` total), whereas Education & Health is overwhelmingly indirect (``0.0000063`` direct vs ``0.0000665`` total, over ten times its direct rate).
 
-### Regional Production Versus Consumption Footprints
+### Global Production Versus Consumption Carbon Footprints
 
-In the two-region MRIO economy `io_reg`, region A produces all intermediate and final goods and emits all 10 kt of CO2 territorially (`production = [10.0, 0.0]`). Region B exports zero carbon directly, yet its final demand absorbs goods manufactured in region A and embodied in intermediate trade:
+In the 2009 global WIOD MRIO table (`load_example(:wiod_mrio)`), `rfp_global` (displayed in Quick Start) separates territorial emissions from consumption-based footprints across five major world regions while conserving global emissions identically (``\approx 24{,}870.2\text{ Mt CO}_2``):
+
+- **Net exporters of embodied carbon**: China (`CHN`: ``6{,}213.6`` produced vs ``5{,}064.3`` consumed, ``+1{,}149.2\text{ Mt}``) and Rest of World (`ROW`: ``10{,}353.3`` vs ``9{,}181.0``, ``+1{,}172.3\text{ Mt}``) emit substantially more territorially than their domestic final demand absorbs.
+- **Net importers of embodied carbon**: the European Union (`EUR`: ``3{,}161.9`` vs ``4{,}204.3``, ``-1{,}042.4\text{ Mt}``), United States (`USA`: ``4{,}187.7`` vs ``5{,}127.3``, ``-939.5\text{ Mt}``), and Japan (`JPN`: ``953.7`` vs ``1{,}293.3``, ``-339.6\text{ Mt}``) import net embodied emissions through manufactured goods and intermediate trade.
+
+![Illustrative production-based versus consumption-based regional CO2 footprints](../assets/plots/io_regional_footprint.svg)
+![Illustrative production-based versus consumption-based regional CO2 footprints (dark)](../assets/plots/io_regional_footprint_dark.svg)
+
+We can also run `io_footprint(mrio, "employment"; by=:region)` to trace embodied global labor flows across the same destination-blocked trade network:
 
 ```@example io_env
-DataFrame(rfp_reg)
+rfp_emp = io_footprint(mrio, "employment"; by=:region)
+@assert isapprox(sum(rfp_emp.production), sum(rfp_emp.consumption); rtol=1e-8)
+report(rfp_emp)
 ```
-
-![Production-based versus consumption-based regional CO2 footprints](../assets/plots/io_regional_footprint.svg)
-![Production-based versus consumption-based regional CO2 footprints (dark)](../assets/plots/io_regional_footprint_dark.svg)
-
-Consumption-based accounting reassigns 2 kt of region A's territorial emissions to region B's consumption footprint while leaving the 10 kt global sum unchanged.
 
 ### Extension-Targeted Demand Scenarios
 
 Passing any registered satellite extension name to `io_impact(...; kind=name)` computes the physical stressor response ``\Delta e = S_1 \odot \Delta x`` (using the first stressor row of the extension) under open, household-closed, or mixed capacity-constrained scenarios:
 
 ```@example io_env
-imp_ghg_closed = io_impact(io_ghg, Dict("Agriculture" => 100.0);
-                           kind="GHG", closed=true)
-report(imp_ghg_closed)
+imp_co2_closed = io_impact(io, Dict("Manufacturing" => 100_000.0);
+                           kind="CO2", closed=true)
+report(imp_co2_closed)
 ```
+
+Endogenizing induced household consumption raises the carbon footprint of a 100 billion USD US Manufacturing stimulus from roughly ``28.9\text{ MMT CO}_2`` (open Type I) to ``42.0\text{ MMT CO}_2`` (household-closed Type II) via additional utility, transport, and retail demand triggered by labor income.
 
 ## Options
 
@@ -162,11 +146,11 @@ report(imp_ghg_closed)
 
 ### Accounting Conservation and Destination Blocking
 
-Satellite accounts attach directly to `io.extensions[name]` and are propagated automatically by flow-conserving transformations (`io_aggregate` and `io_balance`). Under `by = :region`, `io_footprint` relies on destination-blocked final demand (`size(Y, 2)` divisible by `nregions(io)` when `nregions(io) > 1`) to separate exports of final goods from domestic absorption. If an MRIO table supplies unblocked final demand, all final demand of region ``r`` is treated as absorbed domestically by ``r`` while keeping global stressor totals conserved.
+Satellite accounts attach directly to `io.extensions[name]` and are propagated automatically by flow-conserving transformations (`io_aggregate` and `io_balance`). Under `by = :region`, `io_footprint` identifies destination final-demand blocks from region-prefixed `io.fd_cats` labels (falling back to equal-width destination blocks when `size(Y, 2)` is divisible by `nregions(io)`) to separate final-goods exports from domestic absorption while conserving global stressor totals identically.
 
 ### Error Diagnostics
 
-- `add_extension!` throws `ArgumentError` if `size(F, 2) != length(io.x)`, if `stressors` length mismatches `size(F, 1)` (or a scalar string is given for a multi-row `F`), or if `unit` length mismatches `size(F, 1)`.
+- `add_extension!` throws `ArgumentError` if `size(F, 2) != length(io.x)`, if `stressors` length mismatches `size(F, 1)` (or a scalar string is given for multi-row `F`), if `unit` length mismatches `size(F, 1)`, or if `F_Y` does not match `(n_stressor, size(io.Y, 2))`.
 - `intensities`, `emission_multipliers`, and `io_footprint` throw `ArgumentError` listing available extensions if `name` is not registered on `io`.
 - `io_footprint` throws `ArgumentError` if `by` is neither `:sector` nor `:region`.
 

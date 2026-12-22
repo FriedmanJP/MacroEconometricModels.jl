@@ -3,20 +3,22 @@
 Zero-weakdep pure-Julia numerical solvers for smooth optimization, constrained parameter reparameterization, trust-region root finding, Gaussian quadrature, and fixed-point acceleration power every nonlinear estimator and structural equilibrium model in **MacroEconometricModels.jl** [nocedal_wright2006](@cite), [judd1998](@cite). This page documents `ParameterTransform` (`to_unconstrained`, `to_constrained`, `transform_jacobian`, `log_jacobian`) alongside the internal numerical engines in `src/math/`: the unified optimization facade (`optimize.jl`), Powell Dogleg Trust-Region root finder (`nonlinear_solve.jl`), Golub–Welsch and monomial quadrature (`quadrature.jl`), and Anderson fixed-point acceleration (`ri_utils.jl`).
 
 ```@setup inf_nonlin
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202622)
+using MacroEconometricModels, DataFrames, LinearAlgebra, Statistics
 
-# Calibrated overidentified linear-IV GMM problem exercising ParameterTransform + optimize.jl
-n_obs = 240
-Z_gmm = hcat(ones(n_obs), randn(rng, n_obs, 3))
-u_err = randn(rng, n_obs)
-x_endog = 0.6 .* Z_gmm[:, 2] .+ 0.5 .* Z_gmm[:, 3] .- 0.3 .* Z_gmm[:, 4] .+ 0.4 .* u_err .+ 0.5 .* randn(rng, n_obs)
-y_gmm = 1.0 .+ 1.5 .* x_endog .+ u_err
-gmm_data = (y = y_gmm, X = hcat(ones(n_obs), x_endog), Z = Z_gmm)
+# US quarterly consumption growth & real 3-month Treasury bill return (FRED-QD, 1980Q1-2007Q4)
+# Pre-ZLB window avoiding the post-2008 zero lower bound for Hansen-Singleton CRRA Euler GMM
+qd_eu = load_example(:fred_qd)[85:196, :]
+gc_raw = qd_eu[2:end, "PCECC96"] ./ qd_eu[1:(end - 1), "PCECC96"]
+pi_raw = qd_eu[2:end, "PCECTPI"] ./ qd_eu[1:(end - 1), "PCECTPI"]
+R_raw = (1.0 .+ qd_eu[1:(end - 1), "TB3MS"] ./ 400.0) ./ pi_raw
+Z_eu = hcat(ones(length(gc_raw) - 2), gc_raw[2:(end - 1)],
+            R_raw[2:(end - 1)], gc_raw[1:(end - 2)])
+euler_data = (gc_lead = gc_raw[3:end], R_lead = R_raw[3:end], Z = Z_eu)
 
-function linear_iv_moments(theta, d)
-    resid = d.y .- d.X * theta
-    return resid .* d.Z
+function euler_moments(theta, d)
+    beta, gamma = theta
+    u = 100.0 .* (beta .* (d.gc_lead .^ (-gamma)) .* d.R_lead .- 1.0)
+    return u .* d.Z
 end
 
 # Compact nonlinear RBC model exercising Powell Dogleg Trust-Region steady_state + perturbation
@@ -58,12 +60,12 @@ sol   = solve(rbc_model)
 
 ## Quick Start
 
-Estimate a bounded two-step GMM model using `ParameterTransform` and the unified `ForwardDiff` + `DiffResults` L-BFGS optimization facade (`src/math/optimize.jl`):
+Estimate a bounded Hansen–Singleton CRRA consumption Euler equation [hansen_singleton1982](@cite) with ``\beta \in (0.80, 1.0)`` and ``\gamma \in (0.0, 10.0)`` on quarterly US consumption (`PCECC96`, `PCECTPI`) and 3-month Treasury bills (`TB3MS`) from `:fred_qd` [mccracken_ng2020](@cite), exercising `ParameterTransform` and the unified `ForwardDiff` + `DiffResults` L-BFGS optimization facade (`src/math/optimize.jl`):
 
 ```@example inf_nonlin
-pt = ParameterTransform([-Inf, 0.0], [Inf, 5.0])
-gmm_fit = estimate_gmm(linear_iv_moments, [0.5, 1.0], gmm_data;
-                       weighting=:two_step, bounds=pt)
+pt_eu = ParameterTransform([0.80, 0.0], [1.0, 10.0])
+gmm_fit = estimate_gmm(euler_moments, [0.99, 0.5], euler_data;
+                       weighting=:two_step, hac=true, bounds=pt_eu, max_iter=200)
 report(gmm_fit)
 ```
 

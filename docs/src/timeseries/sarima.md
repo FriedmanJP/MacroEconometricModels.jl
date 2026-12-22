@@ -3,27 +3,17 @@
 Multiplicative seasonal autoregressive integrated moving-average models capture both short-run serial correlation and recurring within-year seasonality at quarterly or monthly frequencies. This page documents [`estimate_sarima`](@ref), automatic seasonal order identification via [`auto_sarima`](@ref), and multi-step seasonal forecasting via [`forecast`](@ref).
 
 ```@setup sarima_mod
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
+using MacroEconometricModels, Statistics
 
-# Box-Jenkins monthly international airline passengers (1949–1960, log × 100)
-airline = Float64[
-    112,118,132,129,121,135,148,148,136,119,104,118,
-    115,126,141,135,125,149,170,170,158,133,114,140,
-    145,150,178,163,172,178,199,199,184,162,146,166,
-    171,180,193,181,183,218,230,242,209,191,172,194,
-    196,196,236,235,229,243,264,272,237,211,180,201,
-    204,188,235,227,234,264,302,293,259,229,203,229,
-    242,233,267,269,270,315,364,347,312,274,237,278,
-    284,277,317,313,318,374,413,405,355,306,271,306,
-    315,301,356,348,355,422,465,467,404,347,305,336,
-    340,318,362,348,363,435,491,505,404,359,310,337,
-    360,342,406,396,420,472,548,559,463,407,362,405,
-    417,391,419,461,472,535,622,606,508,461,390,432]
-log_air = 100.0 .* log.(airline)
-
-# Quarterly stationary seasonal AR(1)(1)₄ benchmark (160 quarters)
-y_qseas = dgp_arima(rng; phi=[0.45], Phi=[0.50], s=4, sigma=0.5, T=160).y
+# US Census monthly NSA retail sales (2011M01–2025M12) and BEA quarterly NSA Real GDP (2002Q1–2025Q4)
+nsa_m     = load_example(:us_nsa)
+nsa_q     = load_example(:us_nsa_q)
+rsx_15y   = nsa_m["2011M01" => "2025M12", ["RSXFSN"]]
+log_rsx   = 100.0 .* log.(rsx_15y[:, "RSXFSN"])
+rsx_dts   = string.(dates(rsx_15y))
+gdp_q     = nsa_q[:, ["ND000334Q"]]
+log_gdp_q = 100.0 .* log.(gdp_q[:, "ND000334Q"])
+gdp_dts   = string.(dates(gdp_q))
 ```
 
 ## Syntax
@@ -48,18 +38,19 @@ Both [`estimate_sarima`](@ref) and [`auto_sarima`](@ref) accept real `AbstractVe
 
 ## Quick Start
 
-Estimate the classic Box-Jenkins multiplicative airline model ``\operatorname{SARIMA}(0, 1, 1)(0, 1, 1)_{12}`` on monthly log airline passengers (`100 * log(airline)`):
+Estimate the classic Box-Jenkins multiplicative airline model ``\operatorname{SARIMA}(0, 1, 1)(0, 1, 1)_{12}`` on US Census monthly NSA Advance Retail Sales (`100 * log(RSXFSN)`, 2011M01–2025M12) [census_bea_nsa](@cite):
 
 ```@example sarima_mod
-m_air = estimate_sarima(log_air, 0, 1, 1, 0, 1, 1, 12; include_intercept=false)
-report(m_air)
+m_ret = estimate_sarima(log_rsx, 0, 1, 1, 0, 1, 1, 12;
+                        include_intercept=false, dates=rsx_dts)
+report(m_ret)
 ```
 
-Forecast twelve monthly periods ahead, propagating both regular trend drift and the repeating 12-month seasonal wave:
+Forecast twelve monthly periods ahead, propagating both regular trend momentum and the repeating 12-month holiday retail cycle:
 
 ```@example sarima_mod
-fc_air = forecast(m_air, 12)
-report(fc_air)
+fc_ret = forecast(m_ret, 12)
+report(fc_ret)
 ```
 
 ## Model Specification
@@ -88,22 +79,23 @@ where:
 
 ## Empirical Usage
 
-### Quarterly Seasonal Autoregression
+### Quarterly Real GDP Seasonality
 
-Fitting a stationary quarterly ``\operatorname{SARIMA}(1, 0, 0)(1, 0, 0)_4`` model on `y_qseas` recovers both the quarter-to-quarter persistence ``\phi_1 \approx 0.45`` and the four-quarter seasonal persistence ``\Phi_1 \approx 0.50`` cleanly:
+Fitting a doubly differenced quarterly ``\operatorname{SARIMA}(1, 1, 0)(1, 1, 0)_4`` model to BEA NIPA Table 8.1.6 NSA Real GDP (`100 * log(ND000334Q)`, 2002Q1–2025Q4) [census_bea_nsa](@cite) captures both adjacent-quarter growth persistence and four-quarter seasonal autoregression without imposing a quadratic drift (`include_intercept=false`) or an over-parameterized seasonal moving-average unit root:
 
 ```@example sarima_mod
-m_qtr = estimate_sarima(y_qseas, 1, 0, 0, 1, 0, 0, 4)
+m_qtr = estimate_sarima(log_gdp_q, 1, 1, 0, 1, 1, 0, 4;
+                        include_intercept=false, dates=gdp_dts)
 report(m_qtr)
 ```
 
 ### Automatic Seasonal Order Selection
 
-When the appropriate regular and seasonal orders are unknown, [`auto_sarima`](@ref) tests for seasonal unit roots via the HEGY procedure [hegy1990](@cite), [beaulieu_miron1993](@cite) to choose ``D \in \{0, 1\}``, selects ``d \in \{0, 1\}`` via the KPSS stationarity test [kpss1992](@cite), screens candidate ``(p, q, P, Q)`` combinations rapidly under `:css`, and refits the information-criterion winner with `method`:
+When the appropriate regular and seasonal orders are unknown, [`auto_sarima`](@ref) tests for seasonal unit roots via the HEGY procedure [hegy1990](@cite), [beaulieu_miron1993](@cite) to choose ``D \in \{0, 1\}``, selects ``d \in \{0, 1\}`` via the KPSS stationarity test [kpss1992](@cite), screens candidate ``(p, q, P, Q)`` combinations rapidly under `:css`, and refits the information-criterion winner with `method`. On near-deterministic quarterly NSA Real GDP, fixing `D=1` and `max_Q=0` prevents seasonal MA unit-root cancellation:
 
 ```@example sarima_mod
-m_auto_q = auto_sarima(y_qseas, 4; max_p=2, max_q=1, max_P=1, max_Q=1,
-                       criterion=:bic, method=:css)
+m_auto_q = auto_sarima(log_gdp_q, 4; D=1, max_p=2, max_q=1, max_P=1, max_Q=0,
+                       criterion=:bic, method=:css, dates=gdp_dts)
 report(m_auto_q)
 ```
 
@@ -130,7 +122,7 @@ report(fc_qtr)
 | `max_q` | `Int` | `2` | Maximum non-seasonal MA order searched by `auto_sarima` |
 | `max_P` | `Int` | `1` | Maximum seasonal AR order searched by `auto_sarima` |
 | `max_Q` | `Int` | `1` | Maximum seasonal MA order searched by `auto_sarima` |
-| `criterion` | `Symbol` | `:aic` | Information criterion in `auto_sarima`: `:aic` or `:bic` |
+| `criterion` | `Symbol` | `:aic` | Information criterion in `auto_sarima`: `:aic`, `:aicc`, or `:bic` |
 | `conf_level` | `Real` | `DEFAULT_CI_MACRO` (`0.68`) | Prediction-interval coverage probability in `(0, 1)` for `forecast` |
 
 ## Stored Results
@@ -154,7 +146,7 @@ For multi-step level forecasts when ``d > 0`` or ``D > 0``, [`forecast`](@ref) e
 
 ### Error Diagnostics
 
-- `ArgumentError`: thrown if `s < 2`, any order `(p, d, q, P, D, Q)` is negative, `length(y)` is too short after regular and seasonal differencing, `method` is not `:css`, `:mle`, or `:css_mle`, `criterion` is not `:aic` or `:bic`, or `h < 1`.
+- `ArgumentError`: thrown if `s < 2`, any order `(p, d, q, P, D, Q)` is negative, `length(y)` is too short after regular and seasonal differencing, `method` is not `:css`, `:mle`, or `:css_mle`, `criterion` is not `:aic`, `:aicc`, or `:bic`, or `h < 1`.
 - `DataValidationError`: thrown if `y` contains `NaN` or `Inf` values.
 - `ConvergenceError`: thrown by [`auto_sarima`](@ref) if no candidate seasonal specification yields a finite converged fit.
 
@@ -165,4 +157,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [ARIMA Models](@ref arima), [Seasonal Adjustment](@ref seasonal_adjustment), [Fractional Integration Models](@ref arfima), [Classical Unit Root Tests](@ref classical_unit_root), [Univariate Time Series API](@ref api_timeseries).
+**See also:** [ARIMA Models](@ref arima), [Seasonal Adjustment](@ref seasonal_adjustment), [Fractional Integration Models](@ref arfima), [Classical Unit Root Tests](@ref classical_unit_root), [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets), [Univariate Time Series API](@ref api_timeseries).

@@ -16,8 +16,8 @@ grun = load_example(:grunfeld)
 grun_cs = CrossSectionData(to_matrix(grun); varnames=grun.varnames)
 reg_m = estimate_reg(grun_cs, :invest, [:value, :capital]; cov_type=:hc3)
 
-# Benchmark Input-Output table for Leontief heatmap
-io_data = load_example(:wiot)
+# US BEA 15-sector 2022 Input-Output accounts for Leontief heatmap
+io_data = load_example(:bea_io)
 leontief_m = leontief(io_data)
 ```
 

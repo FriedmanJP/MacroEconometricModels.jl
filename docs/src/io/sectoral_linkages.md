@@ -1,25 +1,11 @@
 # [Sectoral Linkage Analysis](@id sectoral_linkages)
 
-Structural linkage metrics identify economically central industries, bottleneck suppliers, and granular concentration risk in inter-industry production networks [rasmussen1956](@cite), [hirschman1958](@cite), [gabaix2011](@cite). This page documents Rasmussen backward and forward dispersion indices (`io_linkages`, `key_sectors`), the Dietzenbacher–Lahr hypothetical extraction taxonomy (`hypothetical_extraction`), and network topology diagnostics including Domar weights, Herfindahl concentration, and average propagation lengths (`io_network_stats`).
+Structural linkage metrics identify economically central industries, bottleneck suppliers, and granular concentration risk in inter-industry production networks [rasmussen1956](@cite), [hirschman1958](@cite), [gabaix2011](@cite). This page documents Rasmussen backward and forward dispersion indices (`io_linkages`, `key_sectors`), the Dietzenbacher–Lahr hypothetical extraction taxonomy (`hypothetical_extraction`), and network topology diagnostics including Domar weights, Herfindahl concentration, and average propagation lengths (`io_network_stats`) on the bundled 15-sector US Bureau of Economic Analysis (BEA) 2022 accounts [bea_io2024](@cite).
 
 ```@setup io_link
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random
-rng = Xoshiro(202603)
+using MacroEconometricModels
 
-io = load_example(:wiot)
-
-# Calibrated four-sector production network spanning key, backward, forward, and weak quadrants
-Z4 = [ 40.0  90.0  70.0  20.0;
-       30.0 160.0 130.0  50.0;
-       20.0  70.0 140.0  60.0;
-       10.0  20.0  30.0  40.0]
-Y4 = reshape([100.0, 230.0, 260.0, 200.0], 4, 1)
-x4 = vec(sum(Z4; dims=2)) .+ vec(sum(Y4; dims=2))
-va4 = reshape(x4 .- vec(sum(Z4; dims=1)), 1, 4)
-io4 = IOData(Z4, Y4, va4;
-             sectors=["Energy", "Materials", "Manufacturing", "Services"],
-             fd_cats=["FinalDemand"], va_cats=["ValueAdded"],
-             unit="Billion USD", year=2024, source="Calibrated 4-sector")
+io = load_example(:bea_io)
 ```
 
 ## Syntax
@@ -27,10 +13,11 @@ io4 = IOData(Z4, Y4, va4;
 ```julia
 # Rasmussen dispersion indices and quadrant classification
 lk = io_linkages(io; forward=:ghosh)
-ks = key_sectors(io)
+ks = key_sectors(io; forward=:ghosh)
 
 # Dietzenbacher-Lahr hypothetical extraction
-ex = hypothetical_extraction(io, sectors; mode=:complete, share=1.0, region=nothing)
+ex = hypothetical_extraction(io, sectors; mode=:complete, share=1.0,
+                             region=nothing, check_productive=true)
 
 # Network concentration, centralities, and average propagation lengths
 ns = io_network_stats(io)
@@ -38,7 +25,7 @@ ns = io_network_stats(io)
 
 ## Quick Start
 
-Classify sectors of the bundled benchmark table (`load_example(:wiot)`) into Rasmussen linkage quadrants:
+Classify all 15 US BEA industries (`load_example(:bea_io)`) into Rasmussen linkage quadrants:
 
 ```@example io_link
 lk = io_linkages(io; forward=:ghosh)
@@ -48,8 +35,8 @@ report(lk)
 Quantify the economy-wide output loss from hypothetically extracting Manufacturing:
 
 ```@example io_link
-ex = hypothetical_extraction(io, "Manufacturing"; mode=:complete)
-report(ex)
+ex_mfg = hypothetical_extraction(io, "Manufacturing"; mode=:complete)
+report(ex_mfg)
 ```
 
 Compute Domar weights, Herfindahl concentration, upstreamness, downstreamness, and weighted degrees:
@@ -88,65 +75,55 @@ where:
 
 ### Rasmussen Quadrant Classification
 
-Evaluating `io_linkages` on the calibrated four-sector network separates upstream raw-material providers from downstream assembly industries:
+Evaluating `io_linkages` on the 2022 US BEA table cleanly populates all four Rasmussen quadrants: Agriculture, Mining, Manufacturing, and Transportation appear as `:key` sectors; Construction and Arts & Hospitality register as `:backward`-oriented; Utilities, Wholesale Trade, and Professional Services are `:forward`-oriented; and consumer-facing services such as Education & Health, Retail Trade, and Government fall in `:weak`.
+
+![Illustrative Rasmussen backward versus forward dispersion quadrants](../assets/plots/io_linkages.svg)
+![Illustrative Rasmussen backward versus forward dispersion quadrants (dark)](../assets/plots/io_linkages_dark.svg)
+
+Switching to `forward = :leontief` replaces row sums of ``G`` with row sums of ``L``, shifting emphasis from sales-share dispersion toward unit-demand upstream sensitivity:
 
 ```@example io_link
-lk4 = io_linkages(io4; forward=:ghosh)
-report(lk4)
+lk_leo = io_linkages(io; forward=:leontief)
+report(lk_leo)
 ```
-
-![Rasmussen backward versus forward dispersion quadrants](../assets/plots/io_linkages.svg)
-![Rasmussen backward versus forward dispersion quadrants (dark)](../assets/plots/io_linkages_dark.svg)
-
-Industries classified as `:key` combine above-average intermediate input demand (`Ui > 1`) with above-average downstream sales dispersion (`Uj > 1`), whereas `:forward` industries such as Energy primarily supply upstream inputs and `:weak` industries such as Services rely predominantly on direct value added and final demand.
 
 ### Hypothetical Extraction Taxonomy
 
-`hypothetical_extraction` implements all four Dietzenbacher–Lahr extraction modes (`:complete`, `:backward`, `:forward`, and `:partial`) as well as fractional extraction intensities (`share < 1`). Comparing `:complete`, `:backward`, `:forward`, and `:partial` extraction of Materials highlights how severing upstream purchases versus downstream sales affects aggregate gross output:
+`hypothetical_extraction` implements all four Dietzenbacher–Lahr extraction modes (`:complete`, `:backward`, `:forward`, and `:partial`) plus fractional extraction intensities (`share < 1`). Comparing `:backward`, `:forward`, and `:partial` extraction of Utilities (or Manufacturing in Quick Start) separates upstream fuel/input purchases from downstream electricity/water sales to the rest of the US economy:
 
 ```@example io_link
-ex_comp = hypothetical_extraction(io4, "Materials"; mode=:complete)
-ex_back = hypothetical_extraction(io4, "Materials"; mode=:backward)
-ex_fwd  = hypothetical_extraction(io4, "Materials"; mode=:forward)
-ex_part = hypothetical_extraction(io4, "Materials"; mode=:partial, share=0.5)
-report(ex_comp)
+ex_back = hypothetical_extraction(io, "Utilities"; mode=:backward)
+report(ex_back)
 ```
 
 ```@example io_link
+ex_fwd = hypothetical_extraction(io, "Utilities"; mode=:forward)
+report(ex_fwd)
+```
+
+```@example io_link
+ex_part = hypothetical_extraction(io, "Utilities"; mode=:partial, share=0.5)
 report(ex_part)
 ```
 
-Notice that `ex_part` (`share = 0.5`) eliminates more than half of the complete-extraction loss because scaling technical coefficients and final demand simultaneously attenuates multi-round feedback nonlinearly through ``(I - A_e)^{-1}``.
+Complete extraction of US Manufacturing removes roughly ``22.9\%`` of gross output (``41.1\%`` of GDP). For Utilities, `:forward` extraction generates far larger economy-wide output disruption than `:backward` extraction because utilities supply essential intermediate power downstream across virtually all industries, while `share = 0.5` captures the nonlinear attenuation of multi-round feedback through ``(I - A_e)^{-1}``.
 
 ### Network Concentration and Propagation Lengths
 
-`io_network_stats` bundles Domar weights, Herfindahl concentration, multiplier dispersion, upstreamness (row sums of ``L``), downstreamness (column sums of ``L``), weighted degrees of ``A``, and the ``n \times n`` average propagation length matrix `apl`:
+In the 2022 US production network (`report(ns)` in Quick Start), the Domar-weight Herfindahl index is approximately ``0.335``, led by Finance & Real Estate (``\lambda \approx 0.332``). Upstreamness reports row sums of the Ghosh inverse ``G = (I - B)^{-1}`` (high for Mining, Utilities, and Wholesale Trade), while downstreamness reports column sums of ``L`` (matching open output multipliers). The matrix `ns.apl` stores the ``15 \times 15`` average propagation length matrix separating every supplying and using industry, with values near ``1.0`` indicating direct bilateral deliveries and higher values indicating multi-stage intermediation.
 
-```@example io_link
-ns4 = io_network_stats(io4)
-report(ns4)
-```
-
-![Sectoral Domar weights and Herfindahl concentration](../assets/plots/io_network_stats.svg)
-![Sectoral Domar weights and Herfindahl concentration (dark)](../assets/plots/io_network_stats_dark.svg)
-
-Extracting the average propagation length matrix into a labeled `DataFrame` shows the average number of production stages separating every supplier-user pair:
-
-```@example io_link
-DataFrame(hcat(ns4.sectors, round.(ns4.apl; digits=3)),
-          vcat(["Supplier"], ns4.sectors))
-```
-
-Values near `1.0` indicate predominantly direct bilateral deliveries, whereas larger entries (such as `Energy` supplying `Services` through `Materials` and `Manufacturing`) reflect longer multi-stage supply chains.
+![Illustrative sectoral Domar weights and Herfindahl concentration](../assets/plots/io_network_stats.svg)
+![Illustrative sectoral Domar weights and Herfindahl concentration (dark)](../assets/plots/io_network_stats_dark.svg)
 
 ## Options
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
-| `forward` | `Symbol` | `:ghosh` | Forward-linkage inverse in `io_linkages`: `:ghosh` (row sums of `G`) or `:leontief` (row sums of `L`). |
+| `forward` | `Symbol` | `:ghosh` | Forward-linkage inverse in `io_linkages` and `key_sectors`: `:ghosh` (row sums of `G`) or `:leontief` (row sums of `L`). |
 | `mode` | `Symbol` | `:complete` | Dietzenbacher–Lahr extraction mode in `hypothetical_extraction`: `:complete`, `:backward`, `:forward`, or `:partial`. |
 | `share` | `Real` | `1.0` | Extraction intensity in `(0, 1]` scaling severed coefficients by `1 - share` (`1.0` = full removal). |
 | `region` | `Union{AbstractString,Nothing}` | `nothing` | Extract an entire region block of an MRIO `IOData` table by region name. |
+| `check_productive` | `Bool` | `true` | Validate Hawkins–Simon productivity on baseline and extracted technical matrices before LU inversion. |
 
 ## Stored Results
 
@@ -160,14 +137,14 @@ Values near `1.0` indicate predominantly direct bilateral deliveries, whereas la
 
 ### Extraction Scaling and APL Invariance
 
-Under `:complete` and `:partial` extraction, `hypothetical_extraction` scales extracted rows and columns of ``A`` by ``(1 - s)`` while ensuring the diagonal self-input block ``A_{KK}`` is scaled exactly once by ``(1 - s)`` rather than twice by ``(1 - s)^2``, matching [dietzenbacher_lahr2013](@citet). Under `:backward`, only columns ``A_{\cdot, K}`` are attenuated (leaving final demand intact); under `:forward`, both rows ``A_{K, \cdot}`` and final demand ``y_K`` are attenuated.
+Under `:complete` and `:partial` extraction, `hypothetical_extraction` scales extracted rows and columns of ``A`` by ``(1 - s)`` while restoring the diagonal self-input block ``A_{KK}`` so it is scaled exactly once by ``(1 - s)`` rather than twice by ``(1 - s)^2`` [dietzenbacher_lahr2013](@cite). Under `:backward`, only columns ``A_{\cdot, K}`` are attenuated (leaving final demand intact); under `:forward`, both rows ``A_{K, \cdot}`` and final demand ``y_K`` are attenuated.
 
 As established by [dietzenbacher_romero_bosma2005](@citet), the average propagation length matrix ``v_{ij} = [L(L-I)]_{ij} / (L_{ij} - \delta_{ij})`` is invariant between the Leontief demand-pull representation and the Ghosh supply-push representation because ``G = \hat{x}^{-1} L \hat{x}`` cancels the diagonal scaling factors in numerator and denominator identically.
 
 ### Error Diagnostics
 
-- `io_linkages` throws `ArgumentError` if `forward` is neither `:ghosh` nor `:leontief`.
-- `hypothetical_extraction` throws `ArgumentError` if `share` lies outside `(0, 1]`, `mode` is not in `(:complete, :backward, :forward, :partial)`, `sectors` resolves to an empty or out-of-bounds index set, or a specified sector or `region` name is not found on `io`.
+- `io_linkages` and `key_sectors` throw `ArgumentError` if `forward` is neither `:ghosh` nor `:leontief`.
+- `hypothetical_extraction` throws `ArgumentError` if `share` lies outside `(0, 1]`, `mode` is not in `(:complete, :backward, :forward, :partial)`, `sectors` resolves to an empty or out-of-bounds index set, a specified sector or `region` name is not found on `io`, or either the baseline or extracted matrix violates Hawkins–Simon productivity when `check_productive = true`.
 
 ## References
 

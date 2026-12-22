@@ -29,6 +29,16 @@ mroz = load_example(:mroz)
 mroz_w = keeprows(mroz, mroz[:, "inlf"] .== 1.0)
 pred_cols = [:educ, :exper, :expersq, :age, :kidslt6, :kidsge6,
              :city, :unem, :motheduc, :fatheduc, :huseduc, :nwifeinc]
+
+# Balanced 14-series FRED-MD panel (1959-03 to 2025-05) for 1-month-ahead forecasting
+fmd = load_example(:fred_md)
+macro_cols = ["INDPRO", "UNRATE", "PAYEMS", "HOUST", "M2SL", "FEDFUNDS", "GS10",
+              "T10YFFM", "WPSFD49207", "PPICMM", "CES0600000008", "CUMFNS",
+              "AWHMAN", "EXJPUSx"]
+fmd_tr = apply_tcode(fmd[1:798, macro_cols])
+X_macro = fmd_tr.data[1:(end - 1), :]
+y_cpi = 1200.0 .* diff(log.(fmd[3:798, "CPIAUCSL"]))
+y_ip  = 100.0 .* diff(log.(fmd[3:798, "INDPRO"]))
 ```
 
 Fit a BIC-tuned LASSO wage-prediction model across 12 candidate covariates in the Mroz [mroz1987](@cite) working-women sample:
@@ -79,39 +89,29 @@ m_rid = estimate_ridge(mroz_w, :lwage, pred_cols; select=:cv, nfolds=10,
 report(m_rid)
 ```
 
-### Adaptive LASSO Support Recovery
+### Adaptive LASSO on Macroeconomic Predictors
 
-Standard LASSO shrinks large active coefficients by the same soft-threshold bias as noise variables and can include false positives under correlated designs. Setting `adaptive = true` weights each penalty by the inverse initial ridge magnitude ``|\hat{\beta}_j^{\text{ridge}}|^{-\gamma}`` to achieve oracle support recovery [zou2006](@cite), while `post = true` refits unpenalized OLS on the selected active set [belloni_chernozhukov2013](@cite).
+Standard LASSO shrinks large active coefficients by the same soft-threshold bias as noise variables and can retain weak false positives under correlated designs. Setting `adaptive = true` weights each penalty by the inverse initial ridge magnitude ``|\hat{\beta}_j^{\text{ridge}}|^{-\gamma}`` [zou2006](@cite), while `post = true` refits unpenalized OLS on the selected active set [belloni_chernozhukov2013](@cite).
 
-Evaluate adaptive post-LASSO on a calibrated sparse macroeconomic cross-section with 12 correlated predictors where only predictors 1, 3, and 7 carry non-zero structural effects (`[1.8, -1.2, 0.9]`):
+Apply BIC-tuned adaptive post-LASSO to one-month-ahead forecasting of annualized US CPI inflation using 14 stationary lagged indicators from FRED-MD (`1959-04` through `2025-06`, ``T = 795``; [mccracken_ng2016](@cite)):
 
 ```@example penalized_ex
-n_sp, p_sp = 220, 12
-Z_sp = randn(rng, n_sp, p_sp)
-X_sp = copy(Z_sp)
-for j in 2:p_sp
-    X_sp[:, j] = 0.45 .* X_sp[:, j - 1] .+ sqrt(1.0 - 0.45^2) .* Z_sp[:, j]
-end
-y_sp = 1.0 .+ 1.8 .* X_sp[:, 1] .- 1.2 .* X_sp[:, 3] .+ 0.9 .* X_sp[:, 7] .+
-       0.8 .* randn(rng, n_sp)
-vn_sp = ["x$j" for j in 1:p_sp]
-
-m_adap = estimate_lasso(y_sp, X_sp; select=:bic, nlambda=50,
+m_adap = estimate_lasso(y_cpi, X_macro; select=:bic, nlambda=50,
                         adaptive=true, adaptive_gamma=1.0, post=true,
-                        varnames=vn_sp, depvar="y")
+                        varnames=macro_cols, depvar="cpi_infl")
 report(m_adap)
 ```
 
-Adaptive post-LASSO isolates the exact active support ``\{1, 3, 7\}`` and eliminates shrinkage attenuation on the recovered slopes.
+Adaptive post-LASSO concentrates the predictive model on the strongest price, commodity, labor, and monetary indicators while setting collinear or uninformative series identically to zero and eliminating shrinkage attenuation on retained slopes.
 
 ### Non-Shuffled Time-Series Cross-Validation
 
-For ordered time-series prediction where random k-fold shuffling would leak future observations into training folds, select `cv = :timeseries` for expanding-window block validation:
+For ordered time-series forecasting where random k-fold shuffling would leak future observations into training folds, select `cv = :timeseries` for expanding-window block validation. Forecast monthly US industrial production growth one month ahead from the same 14 lagged FRED-MD indicators:
 
 ```@example penalized_ex
-m_ts = estimate_elastic_net(y_sp, X_sp; alpha=0.75, select=:cv,
+m_ts = estimate_elastic_net(y_ip, X_macro; alpha=0.75, select=:cv,
                             cv=:timeseries, nfolds=5, nlambda=40,
-                            varnames=vn_sp, depvar="y")
+                            varnames=macro_cols, depvar="ip_growth")
 report(m_ts)
 ```
 

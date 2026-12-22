@@ -1,25 +1,31 @@
 # [Nonlinear Network Equilibrium](@id nonlinear_network_equilibrium)
 
-Large sectoral productivity contractions, factor-supply disruptions, or markup shifts induce substantial expenditure-share reallocation that first-order Hulten approximations miss under non-unitary CES elasticities [baqaee_farhi_2019](@cite), [baqaee_farhi_2020](@cite). This page documents the sparse exact nonlinear general-equilibrium solver (`bf_equilibrium`, `BFEquilibrium`) and single-sector shock-response sweeps (`bf_shock_curve`, `BFShockCurve`).
+Large sectoral productivity contractions, factor-supply disruptions, or markup shifts induce substantial expenditure-share reallocation that first-order Hulten approximations miss under non-unitary CES elasticities [baqaee_farhi_2019](@cite), [baqaee_farhi_2020](@cite). This page documents the sparse exact nonlinear general-equilibrium solver (`bf_equilibrium`, `BFEquilibrium`) and single-sector shock-response sweeps (`bf_shock_curve`, `BFShockCurve`) calibrated to the 15-sector US Bureau of Economic Analysis (BEA) 2022 input-output accounts (`:bea_io`, Public Domain) [bea_io2024](@cite).
 
 ```@setup io_bf_eq
 using MacroEconometricModels, DataFrames, LinearAlgebra, Random
 rng = Xoshiro(202609)
 
-io = load_example(:wiot)
+io = load_example(:bea_io)
 
-# Multi-factor table for multi-factor equilibrium clearing
-va_tot = sum(io.va; dims=1)
-va_mf = vcat(0.65 .* va_tot, 0.35 .* va_tot)
+# Authentic two-factor split: Labor (Compensation) vs Capital (GOS + Net Prod. Taxes)
+va_mf = vcat(io.va[1:1, :], io.va[2:2, :] .+ io.va[3:3, :])
 io_mf = IOData(io.Z, io.Y, va_mf;
                sectors=io.sectors, regions=io.regions,
                fd_cats=io.fd_cats, va_cats=["Labor", "Capital"],
-               unit=io.unit)
+               unit=io.unit, year=io.year, source=io.source)
 
 net_comp = production_network(io; theta=0.5, sigma=0.9)
 net_sub  = production_network(io; theta=2.0, sigma=0.9)
 net_two  = production_network(io_mf; nests=:two, theta=0.2, epsilon=0.5,
                               eta=0.8, sigma=0.9, factors=:va_cats)
+
+# Manufacturing is sector 5 in :bea_io
+function sector_shock(idx::Int, val::Float64)
+    v = zeros(15)
+    v[idx] = val
+    return v
+end
 ```
 
 ## Syntax
@@ -35,24 +41,24 @@ sc = bf_shock_curve(net, sector; range=(-0.5, 0.5), n_points=41, kwargs...)
 
 ## Quick Start
 
-Solve the exact nonlinear equilibrium for a `-20%` Hicks-neutral productivity contraction in Agriculture under gross complements (`theta = 0.5, sigma = 0.9`):
+Solve the exact nonlinear equilibrium for a `-20%` Hicks-neutral productivity contraction in US `Manufacturing` under gross complements (`theta = 0.5, sigma = 0.9`):
 
 ```@example io_bf_eq
-eq_neg = bf_equilibrium(net_comp; dlogA=[-0.20, 0.0])
+eq_neg = bf_equilibrium(net_comp; dlogA=sector_shock(5, -0.20))
 report(eq_neg)
 ```
 
-Sweep Agriculture productivity shocks across `[-0.4, 0.4]` to compare exact nonlinear real GDP against Hulten's linear benchmark and the local second-order quadratic:
+Sweep `Manufacturing` productivity shocks across `[-0.4, 0.4]` to compare exact nonlinear real GDP against Hulten's linear benchmark and the local second-order quadratic:
 
 ```@example io_bf_eq
-sc_agri = bf_shock_curve(net_comp, "Agriculture"; range=(-0.4, 0.4), n_points=9)
-report(sc_agri)
+sc_mfg = bf_shock_curve(net_comp, "Manufacturing"; range=(-0.4, 0.4), n_points=9)
+report(sc_mfg)
 ```
 
-Solve a joint productivity and labor-supply counterfactual on the two-nest, two-factor production network:
+Solve a joint `Manufacturing` productivity contraction (`-15%`) and `Labor` supply shock (`-5%`) on the two-nest, two-factor US network:
 
 ```@example io_bf_eq
-eq_mf = bf_equilibrium(net_two; dlogA=[-0.15, 0.0], dlogL=[-0.05, 0.0])
+eq_mf = bf_equilibrium(net_two; dlogA=sector_shock(5, -0.15), dlogL=[-0.05, 0.0])
 report(eq_mf)
 ```
 
@@ -84,13 +90,13 @@ where:
 
 ### Nonlinear Amplification Under Gross Complements Versus Substitutes
 
-Comparing identical `-30%` and `+30%` Agriculture productivity shocks across `net_comp` (`theta = 0.5`) and `net_sub` (`theta = 2.0`) highlights the asymmetry of exact general equilibrium:
+Comparing identical `-30%` and `+30%` US `Manufacturing` productivity shocks (base Domar weight `0.2754`) across `net_comp` (`theta = 0.5`) and `net_sub` (`theta = 2.0`) highlights the asymmetry of exact general equilibrium:
 
 ```@example io_bf_eq
-eq_comp_neg = bf_equilibrium(net_comp; dlogA=[-0.30, 0.0])
-eq_comp_pos = bf_equilibrium(net_comp; dlogA=[ 0.30, 0.0])
-eq_sub_neg  = bf_equilibrium(net_sub;  dlogA=[-0.30, 0.0])
-eq_sub_pos  = bf_equilibrium(net_sub;  dlogA=[ 0.30, 0.0])
+eq_comp_neg = bf_equilibrium(net_comp; dlogA=sector_shock(5, -0.30))
+eq_comp_pos = bf_equilibrium(net_comp; dlogA=sector_shock(5,  0.30))
+eq_sub_neg  = bf_equilibrium(net_sub;  dlogA=sector_shock(5, -0.30))
+eq_sub_pos  = bf_equilibrium(net_sub;  dlogA=sector_shock(5,  0.30))
 DataFrame(Case = ["Complements (-30%)", "Complements (+30%)",
                   "Substitutes (-30%)", "Substitutes (+30%)"],
           Exact_dlogY = round.([eq_comp_neg.dlogY, eq_comp_pos.dlogY,
@@ -105,23 +111,23 @@ DataFrame(Case = ["Complements (-30%)", "Complements (+30%)",
                        eq_sub_neg.converged, eq_sub_pos.converged])
 ```
 
-With complementary inputs, a negative shock increases the shocked sector's expenditure share, amplifying output losses beyond Hulten's linear benchmark while muting gains from positive shocks. With gross substitutes, buyers reallocate away from negative shocks and toward positive shocks, generating convex gains.
+With complementary inputs, a `-30%` manufacturing contraction raises manufacturing's expenditure share, pulling exact real GDP down by `-0.0924` versus Hulten's `-0.0826` (`12%` amplification), whereas a `+30%` expansion delivers only `+0.0749`. With gross substitutes, buyers reallocate away from adverse shocks (`-0.0704`) and toward positive shocks (`+0.1031`).
 
 ### Benchmarking Approximations Along a Shock Curve
 
 `bf_shock_curve` solves `bf_equilibrium` across an evenly spaced grid of `n_points` shocks to one real sector and returns aligned `exact`, `hulten`, and `second_order` curves:
 
-![Nonlinear shock curve comparing exact equilibrium, Hulten first-order, and second-order Taylor approximations](../assets/plots/bf_shock_curve.svg)
-![Nonlinear shock curve comparing exact equilibrium, Hulten first-order, and second-order Taylor approximations (dark)](../assets/plots/bf_shock_curve_dark.svg)
+![Illustrative nonlinear shock curve comparing exact equilibrium, Hulten first-order, and second-order Taylor approximations](../assets/plots/bf_shock_curve.svg)
+![Illustrative nonlinear shock curve comparing exact equilibrium, Hulten first-order, and second-order Taylor approximations (dark)](../assets/plots/bf_shock_curve_dark.svg)
 
-At moderate shocks, the second-order Taylor curve tracks the exact equilibrium closely; for very large contractions (`-40%` to `-50%`), higher-order network terms become visible and justify solving the exact nonlinear system.
+At moderate shocks, the second-order Taylor curve tracks the exact US equilibrium closely; for very large contractions (`-40%` to `-50%`), higher-order network terms become visible and justify solving the exact nonlinear system.
 
 ### Inner Fixed-Point Solver Comparison
 
-Passing `method = :fixedpoint` selects damped Picard iteration instead of the default sparse Newton inner solver (`method = :newton`), confirming identical equilibrium convergence on well-conditioned networks:
+Passing `method = :fixedpoint` selects damped Picard iteration instead of the default sparse Newton inner solver (`method = :newton`), confirming identical equilibrium convergence on the 15-sector BEA network:
 
 ```@example io_bf_eq
-eq_picard = bf_equilibrium(net_comp; dlogA=[-0.20, 0.0], method=:fixedpoint)
+eq_picard = bf_equilibrium(net_comp; dlogA=sector_shock(5, -0.20), method=:fixedpoint)
 report(eq_picard)
 ```
 

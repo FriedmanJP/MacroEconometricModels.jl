@@ -3,20 +3,25 @@
 Two-regime threshold regression (`estimate_threshold`) and self-exciting threshold autoregression (`estimate_setar`) partition time series dynamics sharply across an unknown cut-point of an observable trigger variable. This page covers conditional least squares threshold estimation, Hansen's likelihood-ratio threshold confidence interval, fixed-regressor bootstrap linearity testing (`test_hansen_linearity`), and regime-dependent bootstrap forecasting (`forecast`).
 
 ```@setup targrp
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
+using MacroEconometricModels, Dates, Random, Statistics
 
-# Calibrated two-regime SETAR(2; 1, 1) capturing asymmetric business-cycle dynamics
-y_setar = dgp_regime_switching(rng; kind=:setar, phi_lo=0.75, phi_hi=-0.35,
-                               c=0.0, d=1, sigma=0.4, T=180, burn=60).y
+# US quarterly real GDP growth (FRED-QD GDPC1, 1959Q2-2025Q3, 266 quarters)
+qd = load_example(:fred_qd)
+gdpc1 = qd[1:267, "GDPC1"]
+q_dates = collect(Date(1959, 4, 1):Month(3):Date(2025, 7, 1))
+y_gdp_ts = TimeSeriesData(100.0 .* diff(log.(gdpc1));
+                          varname="GDPC1_g", frequency=Quarterly, dates=q_dates)
 
-# Two-regime threshold regression with exogenous trigger variable
-n_tar = 160
-q_tar = randn(rng, n_tar)
-x_tar = randn(rng, n_tar)
-X_tar = hcat(ones(n_tar), x_tar)
-y_tar = [q_tar[t] <= 0.0 ? 0.5 + 0.8 * x_tar[t] : -0.4 - 0.6 * x_tar[t] for t in 1:n_tar] .+
-        0.35 .* randn(rng, n_tar)
+# US quarterly monetary panel (McKay-Wolf 2023 appendix, 1969Q1-2015Q3, 187 quarters)
+mp = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
+mp_dates = collect(Date(1969, 1, 1):Month(3):Date(2015, 7, 1))
+ygap_v = mp[:, "ygap"]
+infl_v = mp[:, "infl"]
+ffr_v = mp[:, "ffr"]
+y_tay_ts = TimeSeriesData(ffr_v[2:end]; varname="ffr",
+                          frequency=Quarterly, dates=mp_dates[2:end])
+X_tay = hcat(ones(length(ffr_v) - 1), infl_v[2:end], ygap_v[2:end])
+q_tay = infl_v[1:(end - 1)]
 ```
 
 ## Syntax
@@ -46,17 +51,17 @@ Both `estimate_threshold` and `estimate_setar` accept `TimeSeriesData` container
 
 ## Quick Start
 
-Estimate a two-regime `SETAR(2; 1, 1)` model with Hansen's threshold confidence interval and bootstrap linearity test:
+Estimate Potter's (1995) two-regime `SETAR(2; 2, 2)` with delay ``d = 2`` on US quarterly real GDP growth (`GDPC1` from `:fred_qd` [mccracken_ng2020](@cite)) together with Hansen's threshold confidence interval and bootstrap linearity test:
 
 ```@example targrp
-m_setar = estimate_setar(y_setar, 1; d=1, n_boot=100, rng=Xoshiro(11))
+m_setar = estimate_setar(y_gdp_ts, 2; d=2, n_boot=150, rng=Xoshiro(11))
 report(m_setar)
 ```
 
-Compute a six-step-ahead bootstrap forecast resampling residuals within the realized regime at every horizon:
+Compute a six-quarter-ahead bootstrap forecast resampling residuals within the realized regime at every horizon:
 
 ```@example targrp
-fc_setar = forecast(m_setar, 6; n_sim=500, rng=Xoshiro(12))
+fc_setar = forecast(m_setar, 6; n_sim=400, rng=Xoshiro(12))
 report(fc_setar)
 ```
 
@@ -88,37 +93,39 @@ where:
 
 ## Empirical Usage
 
-### General Threshold Regression with Heteroskedasticity Scaling
+### Threshold Taylor Rule with Heteroskedasticity Scaling
 
-When regime shifts are triggered by an external indicator ``q_t`` rather than lagged ``y_t``, `estimate_threshold` estimates regime-specific slopes and applies Gaussian-kernel heteroskedasticity scaling (`het=true`) to the Hansen (2000) likelihood-ratio confidence interval for ``\gamma``:
+When policy regime shifts depend on an observable state variable ``q_t`` rather than lagged ``y_t``, `estimate_threshold` estimates regime-specific slopes and applies Gaussian-kernel heteroskedasticity scaling (`het=true`) to the Hansen (2000) likelihood-ratio confidence interval for ``\gamma``. Fitting a threshold Taylor rule for the federal funds rate (`ffr`) on GDP-deflator inflation (`infl`) and the output gap (`ygap`) triggered by lagged inflation `infl[t-1]` (`:mp_shocks` [mckay_wolf2023](@cite)):
 
 ```@example targrp
-m_tar = estimate_threshold(y_tar, X_tar, q_tar; het=true, n_boot=100,
-                           xnames=["const", "x"], qname="q", rng=Xoshiro(13))
-report(m_tar)
+m_taylor = estimate_threshold(y_tay_ts, X_tay, q_tay; het=true, n_boot=150,
+                              xnames=["const", "infl", "ygap"],
+                              qname="infl[t-1]", rng=Xoshiro(13))
+report(m_taylor)
 ```
 
-The estimated regime slopes cleanly separate the positive lower-regime slope from the negative upper-regime slope, while the threshold confidence interval brackets the true cut-point ``\gamma = 0``.
+The estimated inflation cut-point separates low-inflation quarters—where the funds rate responds strongly to the output gap with a muted inflation coefficient—from high-inflation quarters characterized by a steeper inflation slope and tighter intercept.
 
 ### Automatic Delay Selection
 
 Passing `d=:auto` (or a range such as `d=1:2`) to `estimate_setar` searches jointly over `(d, \gamma)` on a common effective sample ``t > \max(p, d_{\max})`` so concentrated SSRs are strictly comparable across candidate delays:
 
 ```@example targrp
-m_auto_d = estimate_setar(y_setar, 2; d=:auto, n_boot=100, rng=Xoshiro(14))
+m_auto_d = estimate_setar(y_gdp_ts, 2; d=:auto, n_boot=150, rng=Xoshiro(14))
 report(m_auto_d)
 ```
 
 ### Standalone Linearity Testing
 
-To test linearity before committing to a threshold model, call `test_hansen_linearity` directly:
+To test linearity before committing to a threshold specification, call `test_hansen_linearity` directly on the Taylor-rule regression:
 
 ```@example targrp
-lin_test = test_hansen_linearity(y_tar, X_tar, q_tar; trim=0.15, n_boot=150, rng=Xoshiro(15))
+lin_test = test_hansen_linearity(to_vector(y_tay_ts), X_tay, q_tay;
+                                 trim=0.15, n_boot=200, rng=Xoshiro(15))
 report(lin_test)
 ```
 
-Both the heteroskedasticity-robust `sup-LM` and `sup-Wald` fixed-regressor bootstrap p-values strongly reject the linear null ``H_0: \beta_1 = \beta_2``. Visualizing regime assignments and the estimated cut-point:
+Both the heteroskedasticity-robust `sup-LM` and `sup-Wald` fixed-regressor bootstrap p-values reject the linear null ``H_0: \beta_1 = \beta_2`` across lagged-inflation regimes. Visualizing regime assignments and the estimated cut-point on US real GDP growth:
 
 ```julia
 plot_result(m_setar; view=:regimes)

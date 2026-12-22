@@ -26,15 +26,18 @@ diff  = test_regime_difference(st_lp; h=nothing)
 
 ```@setup lp_state
 using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202623)
 
 mp = load_example(:mp_shocks)
-Y_us = mp.data[37:192, 1:3]
+mp_sub = mp["1969Q1" => "2007Q4", ["ygap", "infl", "ffr"]]
+Y_us = to_matrix(mp_sub)
 var_names = ["ygap", "infl", "ffr"]
 # Standardized output gap acts as the business-cycle state variable
 z_gap = (Y_us[:, 1] .- mean(Y_us[:, 1])) ./ std(Y_us[:, 1])
 
-sim_st = dgp_state_dependent_var(rng; T=180, burn=50)
+# Balanced full sample (1969Q1 to 2015Q3, T = 187) for NLLS transition estimation
+mp_bal = extract_balanced(mp[:, ["ygap", "infl", "ffr"]])
+Y_bal = to_matrix(mp_bal)
+z_bal = (Y_bal[:, 1] .- mean(Y_bal[:, 1])) ./ std(Y_bal[:, 1])
 ```
 
 Estimate expansion- and recession-regime responses of the quarterly US output gap, inflation, and federal funds rate to a federal funds rate innovation using a fixed logistic curvature ``\gamma = 1.5`` centered at zero slack:
@@ -84,12 +87,12 @@ In empirical macroeconomics, researchers frequently calibrate ``\gamma`` (for in
 
 ### Data-Driven Transition Estimation
 
-When the transition sharpness ``\gamma`` or regime cutoff ``c`` is unknown a priori, leaving `gamma=:estimate` and `threshold=:estimate` invokes nonlinear least squares ([`estimate_transition_params`](@ref)) to minimize the horizon-zero residual sum of squares before estimating the horizon-by-horizon interacted projections.
+When the transition sharpness ``\gamma`` or regime cutoff ``c`` is unknown a priori, leaving `gamma=:estimate` and `threshold=:estimate` invokes nonlinear least squares ([`estimate_transition_params`](@ref)) to minimize the horizon-zero residual sum of squares before estimating the horizon-by-horizon interacted projections on the postwar US monetary panel:
 
 ```@example lp_state
-st_nlls = estimate_state_lp(sim_st.Y, 1, sim_st.z, 8;
-                            gamma=:estimate, threshold=:estimate, lags=2,
-                            varnames=["output", "spread"])
+st_nlls = estimate_state_lp(Y_bal, 3, z_bal, 8;
+                            gamma=:estimate, threshold=:estimate, lags=1,
+                            varnames=var_names)
 report(st_nlls)
 ```
 
@@ -100,10 +103,10 @@ Passing `threshold=:median` or `threshold=:mean` anchors ``c`` to the sample med
 Extracting individual regime paths via `irf(st_nlls; regime=:both)` returns expansion, recession, and difference point estimates with analytical HAC confidence bands derived from the joint interacted regression covariance matrix. Calling [`test_regime_difference`](@ref) evaluates Wald ``t``-statistics and two-sided ``p``-values for ``H_0: \beta_h^E = \beta_h^R`` at a single horizon `h` or across all horizons `0:H` simultaneously.
 
 ```@example lp_state
-st_fixed = estimate_state_lp(sim_st.Y, 1, sim_st.z, 8;
-                             gamma=3.0, threshold=0.0, lags=2,
-                             varnames=["output", "spread"])
-report(st_fixed.state)
+st_med = estimate_state_lp(Y_us, 3, z_gap, 8;
+                           gamma=3.0, threshold=:median, lags=2,
+                           varnames=var_names)
+report(st_med.state)
 ```
 
 ## Options

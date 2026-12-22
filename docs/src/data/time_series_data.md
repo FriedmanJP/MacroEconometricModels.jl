@@ -1,15 +1,15 @@
 # [Time Series Containers](@id time_series_data)
 
-[`TimeSeriesData`](@ref) stores univariate or multivariate observation-major time series together with element precision (`Float32` or `Float64`), sampling [`Frequency`](@ref), calendar dates, integer period indices, FRED transformation codes, variable descriptions, and bibliographic source keys. Metadata travels intact across 2D slicing, date-range filtering, cleaning, and every downstream time-series or multivariate estimator.
+[`TimeSeriesData`](@ref) stores univariate or multivariate observation-major time series together with element precision (`Float32` or `Float64`), sampling [`Frequency`](@ref), calendar dates, integer period indices, FRED transformation codes, variable descriptions, and bibliographic keys. It supports inclusive `Pair` calendar interval slicing, zero-copy views, immutable column ergonomics, frequency aggregation and econometric temporal disaggregation, mixed-frequency calendar alignment, and ragged-edge inspection.
 
 ```@setup ts_cont
 using MacroEconometricModels, DataFrames, Dates, Random
 rng = Xoshiro(2026)
 
+md = load_example(:fred_md)
 qd = load_example(:fred_qd)
-macro_raw = dropna(qd[:, ["GDPC1", "GDPCTPI", "FEDFUNDS"]])
-qdates = collect(Date(1959, 1, 1):Month(3):(Date(1959, 1, 1) + Month(3 * (nobs(macro_raw) - 1))))
-macro_ts = with_dates(macro_raw, qdates)
+frb = load_example(:frb_daily)
+macro_ts = dropna(qd[:, ["GDPC1", "GDPCTPI", "FEDFUNDS"]])
 ```
 
 ## Syntax
@@ -26,33 +26,37 @@ ts = TimeSeriesData(df::DataFrame; frequency=Other, varnames=nothing, tcode=noth
                     time_index=nothing, desc="", vardesc=nothing,
                     source_refs=Symbol[], dates=nothing)
 
-# 2D indexing (4-way contract: sub-container, column vector, row vector, scalar)
-sub = ts[rows, cols]              # (collection, collection) -> TimeSeriesData{T}
-col = ts[rows, col_sel]           # (collection, single)     -> Vector{T}
-row = ts[row_sel, cols]           # (single, collection)     -> Vector{T}
-val = ts[row_sel, col_sel]        # (single, single)         -> T
+# 2D indexing, inclusive Pair calendar windowing, and zero-copy views
+sub = ts[rows, cols]                             # sub-container, vector, or scalar
+win = ts["1985Q1" => "2007Q4", [:GDPC1, :FEDFUNDS]]
+vw  = @view ts["2000Q1" => "2019Q4", :]          # zero-copy SubArray into ts.data
 
-# Metadata updates, diagnostics, and raw array access
-ts2 = with_dates(ts, dts);        set_dates!(ts, dts)
-ts3 = with_desc(ts, text);        set_desc!(ts, text)
-set_vardesc!(ts, var, text);      rename_vars!(ts, old => new)
-set_time_index!(ts, idx)
-s   = describe_data(ts);          dg = diagnose(ts)
-dc  = dropna(ts; vars=nothing);   dk = keeprows(ts, mask_or_indices)
-validate_for_model(ts, model_type::Symbol)
-M   = to_matrix(ts);              v  = to_vector(ts, var)
+# Immutable ergonomics, metadata updates, and diagnostics
+ts2 = with_vars(ts, :spread => r -> r.DGS10 - r.DGS3MO)
+ts3 = keep_vars(ts2, [:DGS10, :spread]);   ts4 = drop_vars(ts2, :DGS3MO)
+ts5 = rename_vars(ts3, :spread => :term_spread)
+ts6 = subset_data(ts, "1990Q1" => "2019Q4");   ts7 = drop_missing(ts; vars=nothing)
+s   = describe_data(ts);   dg = diagnose(ts);   validate_for_model(ts, :var)
+
+# Frequency conversion, alignment, and ragged-edge management
+ts_m = aggregate_frequency(d, Monthly; agg=:mean, complete_only=true)
+ts_h = disaggregate_frequency(d_low, Monthly; indicators=ind, method=:chow_lin, conversion=:mean)
+mf   = align_data(ts_a, ts_b; join=:outer, target_frequency=nothing, low_freq_anchor=:end)
+re   = inspect_ragged_edge(ts)
+bc   = trim_ragged_edge(ts; mode=:balanced_core, vars=nothing)
+core = extract_balanced(ts; vars=nothing);   pad = pad_horizon(ts, 4)
 ```
 
 ## Quick Start
 
-Attach typed `Dates.Date` labels to the quarterly **FRED-QD** macro block, slice the Great Moderation subsample (`1985Q1`–`2007Q4`), and report per-variable summary statistics:
+Slice the Great Moderation window directly on bundled **FRED-QD** dates using inclusive `Pair` syntax (zero type piracy on `Base.:(:)`), and report its summary statistics:
 
 ```@example ts_cont
-win = macro_ts[Date(1985, 1, 1):Month(3):Date(2007, 10, 1), [:GDPC1, :GDPCTPI, :FEDFUNDS]]
-report(describe_data(win))
+win_gm = qd["1985Q1" => "2007Q4", ["GDPC1", "GDPCTPI", "FEDFUNDS"]]
+report(describe_data(win_gm))
 ```
 
-Transform the stationary block with `apply_tcode` and dispatch the container directly into `estimate_var` without manual matrix conversion:
+Transform the stationary block with `apply_tcode` and dispatch the container directly into `estimate_var`:
 
 ```@example ts_cont
 macro_stat = apply_tcode(macro_ts)
@@ -69,42 +73,64 @@ A typed time-series container represents an ordered multivariate sample paired w
 ```
 
 where:
-- ``X`` (`data`) is the observation-major ``T \times k`` dense matrix in element type `T <: AbstractFloat` (`Float64`, `Float32`, or other IEEE floats)
-- ``\tau`` (`time_index`) is the length-``T`` integer observation index vector (default `1:T`)
-- ``\delta`` (`dates`) is an optional length-``T`` vector of `Dates.Date`, `Dates.DateTime`, or `String` calendar labels (empty `String[]` when unset)
-- ``\phi`` (`frequency`) is a [`Frequency`](@ref) enum value (`Daily`, `Monthly`, `Quarterly`, `Yearly`, `Mixed`, or `Other`)
-- ``\kappa`` (`tcode`) stores per-variable FRED stationarity transformation codes in ``\{1, \dots, 7\}`` (defaulting to all `1` = levels)
+- ``X`` (`data`) is the observation-major ``T \times k`` dense matrix in element type `T <: AbstractFloat`
+- ``\tau`` (`time_index`) is the length-``T`` integer period index vector (default `1:T`)
+- ``\delta`` (`dates`) is an optional length-``T`` vector of `Dates.Date`, `Dates.DateTime`, or `String` calendar stamps
+- ``\phi`` (`frequency`) is a [`Frequency`](@ref) enum value (`Daily`, `Weekly`, `Monthly`, `Quarterly`, `SemiAnnual`, `Yearly`, `Mixed`, or `Other`)
+- ``\kappa`` (`tcode`) stores per-variable FRED stationarity transformation codes in ``\{1, \dots, 7\}``
 
-Matrix and vector constructors preserve any `AbstractFloat` element type (`Float32` or `Float64`), while integer or mixed numeric arrays promote to `Float64`. Constructing `TimeSeriesData(df)` from a `DataFrame` extracts all numeric columns (`eltype <: Union{Missing, Number}`), maps `missing` entries to `NaN`, and automatically captures the first complete `Dates.Date`, `Dates.DateTime`, or string `"date"` column into `dates`.
+For fixed-ratio temporal disaggregation with ratio ``s`` (e.g., ``s = 3`` for quarterly to monthly), [`disaggregate_frequency`](@ref) enforces exact linear aggregation constraints ``C y_H = y_L`` while minimizing quadratic first-difference adjustments (Denton–Cholette [denton1971](@cite), [cholette1984](@cite)) or computing GLS projections under AR(1) (Chow–Lin [chow_lin1971](@cite)), random-walk (Fernández [fernandez1981](@cite)), or random-walk-Markov (Litterman [litterman1983](@cite)) disturbances.
 
 ## Empirical Usage
 
-### Date-Range Slicing
+### Calendar Interval Slicing and Immutable Ergonomics
 
-All four combinations of row and column selectors obey one uniform 2D `getindex` contract: two collections return a sliced `TimeSeriesData{T}` preserving `varnames`, `tcode`, `time_index`, `dates`, `vardesc`, and `source_refs`; one collection and one scalar return a `Vector{T}`; and two scalars return a single element of type `T`. Row selectors accept integer indices, ranges, boolean masks, or typed `Dates.Date`/`Dates.DateTime`/`String` values matching `dates(ts)`. Column selectors accept integers, `Symbol`s, or `String`s:
+Inclusive `Pair` endpoints accept quarters (`"1985Q1" => "2007Q4"`), months (`"2000-01" => "2019-12"`), half-years, years, ISO dates, `Dates.Date`, `Dates.DateTime`, or integer `time_index`. Immutable column helpers—`with_vars`, `keep_vars`, `drop_vars`, `rename_vars`, `subset_data`, and `drop_missing`—never mutate the source container:
 
 ```@example ts_cont
-post_2000 = macro_ts[Date(2000, 1, 1):Month(3):Date(2019, 10, 1), ["GDPC1", "FEDFUNDS"]]
-post_2000 = with_desc(post_2000, "US real GDP and federal funds rate, 2000Q1-2019Q4")
-rename_vars!(post_2000, :GDPC1 => :RealGDP)
-report(describe_data(post_2000))
+rates = keep_vars(frb, ["DGS3MO", "DGS2", "DGS10"])
+rates = with_vars(rates, :term_spread => r -> r.DGS10 - r.DGS3MO)
+rates = subset_data(rates, "2022-01-01" => "2025-12-31")
+rates = rename_vars(drop_vars(rates, :DGS2), :term_spread => :slope_10y_3m)
+report(describe_data(drop_missing(rates)))
 ```
 
-### Diagnostic Screening
+### Frequency Aggregation and Temporal Disaggregation
 
-Before passing a time series to estimation routines, `diagnose(ts)` audits every variable for `NaN`, `Inf`, zero variance, and short length (`T_obs < 10`), while `validate_for_model(ts, model_type)` checks dimensionality compatibility (e.g., univariate `:arima` vs. multivariate `:var`):
+`aggregate_frequency` converts business-day **FRB H.10/H.15** series (`:frb_daily`) cleanly into complete monthly averages or quarterly end-of-period observations, while `disaggregate_frequency` interpolates quarterly `GDPC1` onto monthly frequency using calendar-aligned **FRED-MD** `INDPRO` as the high-frequency indicator:
 
 ```@example ts_cont
-raw_check = qd[:, ["GDPC1", "INDPRO", "CPIAUCSL", "FEDFUNDS"]]
-report(diagnose(raw_check))
+frb_q = aggregate_frequency(frb[:, ["DGS3MO", "DGS10"]], Quarterly; agg=:last, complete_only=true)
+report(describe_data(frb_q))
 ```
 
-Filtering rows with `dropna` or `keeprows` removes incomplete observations while preserving dates, frequencies, and transformation codes:
+```@example ts_cont
+gdpc_win = qd["2000Q1" => "2019Q4", ["GDPC1"]]
+ind_win = md["2000-01" => "2019-12", ["INDPRO"]]
+gdpc_m = disaggregate_frequency(gdpc_win, Monthly; indicators=ind_win,
+                                method=:chow_lin, conversion=:mean)
+report(describe_data(gdpc_m))
+```
+
+### Mixed-Frequency Alignment and Ragged-Edge Inspection
+
+`align_data` assembles monthly **FRED-MD** and quarterly **FRED-QD** indicators onto a single monthly calendar grid in one call (`low_freq_anchor=:end` places quarterly releases in months 3, 6, 9, and 12 with `NaN` elsewhere). `inspect_ragged_edge` reports leading pre-inception spans, interior gaps, trailing lags, and the longest contiguous balanced core extracted by `extract_balanced`:
 
 ```@example ts_cont
-clean_check = dropna(raw_check)
-validate_for_model(clean_check, :var)
-report(diagnose(clean_check))
+mf = align_data(md[:, ["INDPRO", "UNRATE"]], qd[:, ["GDPC1", "PAYEMS"]];
+                join=:left, low_freq_anchor=:end)
+report(inspect_ragged_edge(mf))
+```
+
+```@example ts_cont
+qd_ragged = qd[:, ["GDPC1", "PAYEMS", "INDPRO", "UNRATE", "HOUST"]]
+report(inspect_ragged_edge(qd_ragged))
+```
+
+```@example ts_cont
+qd_bal = extract_balanced(qd_ragged)
+validate_for_model(qd_bal, :var)
+report(diagnose(qd_bal))
 ```
 
 ### Visual Inspection
@@ -126,52 +152,52 @@ plot_result(macro_stat; view=:correlations)
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
-| `varnames` | `Union{Vector{String},Nothing}` | `nothing` | Override variable names (`["x1", ...]` for arrays; numeric column names for `DataFrame`) |
-| `varname` | `String` | `"x1"` | Single variable name in the univariate `TimeSeriesData(::AbstractVector)` constructor |
-| `frequency` | `Frequency` | `Other` | Observation frequency metadata (`Daily`, `Monthly`, `Quarterly`, `Yearly`, `Mixed`, `Other`) |
-| `tcode` | `Union{Vector{Int},Nothing}` | `nothing` | Per-variable FRED transformation codes in `1:7` (defaults to all `1` = levels; scalar `1` for vectors) |
-| `time_index` | `Union{Vector{Int},Nothing}` | `nothing` | Integer period identifiers (defaults to `1:T_obs`) |
-| `dates` | `Union{AbstractVector,Nothing}` | `nothing` | `Vector{Date}`, `Vector{DateTime}`, or `Vector{String}` period labels (auto-detected from `DataFrame`) |
-| `desc` | `AbstractString` | `""` | Dataset-level description metadata (updated immutably via `with_desc` or `set_desc!`) |
-| `vardesc` | `Union{Dict{String,String},Nothing}` | `nothing` | Per-variable description dictionary keyed by variable name |
-| `source_refs` | `Vector{Symbol}` | `Symbol[]` | Citation keys from `data/references.toml` queried via `refs(ts)` |
-| `vars` | `Union{AbstractVector,Nothing}` | `nothing` | Column subset (`Int`, `Symbol`, or `String`) checked by `dropna` (default: all columns) |
+| `frequency` | `Frequency` | `Other` | Sampling frequency (`Daily`, `Weekly`, `Monthly`, `Quarterly`, `SemiAnnual`, `Yearly`, `Mixed`, `Other`) |
+| `tcode` | `Union{Vector{Int},Nothing}` | `nothing` | Per-variable FRED transformation codes in `1:7` (all `1` when omitted) |
+| `dates` | `Union{AbstractVector,Nothing}` | `nothing` | `Date`, `DateTime`, or `String` labels (auto-detected from `DataFrame`) |
+| `vars` | `Union{AbstractVector,Nothing}` | `nothing` | Column subset selector for `drop_missing`, `subset_data`, `trim_ragged_edge`, and `extract_balanced` |
+| `agg` | `Union{Symbol,AbstractDict,AbstractVector{Symbol}}` | `:mean` | Rule for `aggregate_frequency` (`:mean`, `:sum`, `:last`, `:first`, `:median`, `:min`, `:max`) |
+| `complete_only` | `Bool` | `true` | Drop incomplete boundary buckets and propagate `NaN` inside `aggregate_frequency` |
+| `indicators` | `Union{TimeSeriesData,Nothing}` | `nothing` | High-frequency indicator container aligned to `target` in `disaggregate_frequency` |
+| `method` | `Symbol` | `:denton_cholette` | Disaggregation rule (`:denton_cholette`, `:denton`, `:chow_lin`, `:fernandez`, `:litterman`) |
+| `conversion` | `Symbol` | `:sum` | Linear aggregation constraint in `disaggregate_frequency` (`:sum`, `:mean`, `:last`, `:first`) |
+| `rho` | `Union{Nothing,Real}` | `nothing` | Optional AR(1) parameter in `(-1, 1)` for `:chow_lin` / `:litterman` (ML if `nothing`) |
+| `include_intercept` | `Bool` | `true` | Include a constant regressor in GLS disaggregation methods |
+| `join` | `Symbol` | `:outer` | Row join mode in `align_data` (`:outer`, `:inner`, `:left`, `:right`) |
+| `target_frequency` | `Union{Nothing,Frequency}` | `nothing` | Output frequency in `align_data` (highest ordered input frequency if `nothing`) |
+| `low_freq_anchor` | `Symbol` | `:end` | Release placement in `align_data` (`:end` = months 3/6/9/12; `:start` = months 1/4/7/10) |
+| `rename_duplicates` | `Bool` | `true` | Disambiguate colliding variable names (`_2`, `_3`, …) in `align_data` |
+| `mode` | `Symbol` | `:balanced_core` | Trimming rule in `trim_ragged_edge` (`:balanced_core` or `:all_missing`) |
 
 ## Stored Results
 
-| Type | Fields | Accessors and Protocols |
+| Type | Key Fields | Accessors and Protocols |
 |---|---|---|
-| `TimeSeriesData{T}` | `data::Matrix{T}`, `varnames::Vector{String}`, `frequency::Frequency`, `tcode::Vector{Int}`, `time_index::Vector{Int}`, `T_obs::Int`, `n_vars::Int`, `desc::String`, `vardesc::Dict{String,String}`, `source_refs::Vector{Symbol}`, `dates` | `nobs`, `nvars`, `varnames`, `frequency`, `time_index`, `dates`, `desc`, `vardesc`, `to_matrix`, `to_vector`, `Matrix`, `Vector`, `size`, `length`, `Tables.columns`, `report`, `refs` |
-| `DataSummary` | `varnames`, `n`, `mean`, `std`, `min`, `p25`, `median`, `p75`, `max`, `skewness`, `kurtosis`, `T_obs`, `n_vars`, `frequency` | `report`, `show`, `Tables.columns`, `Tables.schema`, `DataFrame`, `write_csv` |
-| `DataDiagnostic` | `n_nan`, `n_inf`, `is_constant`, `is_short`, `varnames`, `is_clean` | `report`, `show`, `Tables.columns`, `Tables.schema`, `DataFrame`, `write_csv` |
-| `Frequency` | Enum values `Daily`, `Monthly`, `Quarterly`, `Yearly`, `Mixed`, `Other` | `frequency(ts)` |
+| `TimeSeriesData{T}` | `data`, `varnames`, `frequency`, `tcode`, `time_index`, `T_obs`, `n_vars`, `desc`, `vardesc`, `source_refs`, `dates` | `nobs`, `nvars`, `varnames`, `frequency`, `time_index`, `dates`, `to_matrix`, `to_vector`, `Tables.columns`, `report`, `refs` |
+| `RaggedEdgeSummary{T}` | `varnames`, `first_obs`, `last_obs`, `first_dates`, `last_dates`, `n_leading`, `n_trailing`, `n_interior`, `pct_observed`, `balanced_start`, `balanced_end`, `T_obs`, `frequency` | `report`, `show`, `Tables.columns`, `Tables.schema`, `DataFrame`, `write_csv` |
+| `DataSummary` | `varnames`, `n`, `mean`, `std`, `min`, `p25`, `median`, `p75`, `max`, `skewness`, `kurtosis` | `report`, `show`, `Tables.columns`, `DataFrame`, `write_csv` |
+| `DataDiagnostic` | `n_nan`, `n_inf`, `is_constant`, `is_short`, `varnames`, `is_clean` | `report`, `show`, `Tables.columns`, `DataFrame`, `write_csv` |
 
 ## Methodology
 
-### Summary Moment Computations
+### Constrained Temporal Disaggregation and Summary Moments
 
-For each variable column ``x``, `describe_data` filters to finite values ``\{x_{(1)} \le \dots \le x_{(n)}\}`` and computes the finite-sample mean ``\bar{x}``, Bessel-corrected standard deviation ``s``, linear-interpolated quantiles at position ``h = (n - 1)p + 1`` (``p \in \{0.25, 0.50, 0.75\}``), and method-of-moments skewness and excess kurtosis normalized by the population second central moment ``m_2``:
+In GLS temporal disaggregation, given low-frequency vector ``y_L \in \mathbb{R}^{T_L}``, high-frequency design matrix ``X \in \mathbb{R}^{T_H \times k}``, aggregation matrix ``C \in \mathbb{R}^{T_L \times T_H}``, and disturbance covariance ``\Sigma_H(\rho)``, the Best Linear Unbiased estimate satisfies ``C \hat{y}_H = y_L`` exactly:
 
 ```math
-m_r = \frac{1}{n}\sum_{i=1}^{n} (x_i - \bar{x})^r,
-\qquad
-\text{Skew} = \frac{m_3}{m_2^{3/2}},
-\qquad
-\text{Kurt}_{\text{excess}} = \frac{m_4}{m_2^2} - 3
+\hat{y}_H = X \hat{\beta}_{\text{GLS}} + \Sigma_H(\rho) C' \bigl(C \Sigma_H(\rho) C'\bigr)^{-1}\bigl(y_L - C X \hat{\beta}_{\text{GLS}}\bigr)
 ```
 
 where:
-- ``n`` is the number of finite (`isfinite`) observations in the column
-- ``\bar{x} = \frac{1}{n}\sum_{i=1}^{n} x_i`` is the column mean over finite entries
-- ``m_r`` (``r = 2, 3, 4``) are the population central moments sharing divisor ``n`` so skewness and excess kurtosis use one consistent scale
+- ``\hat{\beta}_{\text{GLS}} = (X_L' V_L^{-1} X_L)^{-1} X_L' V_L^{-1} y_L`` with ``X_L = C X`` and ``V_L = C \Sigma_H(\rho) C'``
+- ``\rho \in (-1, 1)`` is chosen by profiled Gaussian maximum likelihood when `rho=nothing`
+- `pad_horizon(d, h)` appends ``h`` trailing `NaN` rows with frequency-aware extrapolated calendar dates for out-of-sample forecasting
 
 ### Error Diagnostics
 
-`TimeSeriesData` construction, indexing, metadata setters, and model validation enforce invariants through typed exceptions:
-
-- `DataValidationError`: thrown when `T_obs < 1` or `n_vars < 1`; when `TimeSeriesData(df)` finds no numeric columns; when `dropna` leaves zero rows; or when `validate_for_model` detects a dimensionality mismatch (such as passing a multi-column container to `:arima` or a single column to `:var`).
-- `ArgumentError`: thrown when `varnames`, `tcode`, `time_index`, or `dates` lengths mismatch `n_vars`/`T_obs`; when any `tcode` lies outside `1:7`; when `set_dates!` receives a date vector whose element type differs from `typeof(d.dates)` (use `with_dates` to switch date types); or on unknown variable or date selectors.
-- `BoundsError`: thrown by `keeprows` when an integer index lies outside `1:T_obs`.
+- `DataValidationError`: raised when `T_obs < 1`, `n_vars < 1`, `drop_missing` or `extract_balanced` yields zero rows, disaggregation inputs contain non-finite or non-contiguous periods, or `validate_for_model` detects dimension mismatches.
+- `ArgumentError`: raised on invalid/inverted `Pair` window endpoints, unknown selectors, invalid `agg`/`method`/`join`/`low_freq_anchor`/`mode` tokens, `horizon < 0`, or `rho ∉ (-1, 1)`.
+- `SingularSystemError`: raised when a temporal disaggregation covariance matrix fails Cholesky factorization even after jitter stabilization.
 
 ## References
 

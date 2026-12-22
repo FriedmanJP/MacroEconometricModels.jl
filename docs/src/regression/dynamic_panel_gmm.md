@@ -18,42 +18,40 @@ m = estimate_panel_reg(pd, depvar, indepvars;
 ## Quick Start
 
 ```@setup dyn_panel
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260506)
+using MacroEconometricModels, DataFrames, LinearAlgebra, Statistics
 
-pd_dyn = let N_d = 100, T_d = 8, burn_d = 20, rho_d = 0.45,
-             b1 = 0.8, b2 = -0.4, su = 0.5, se = 0.8
-    T_tot = T_d + burn_d
-    ids = Int[]; ts = Int[]; ys = Float64[]; x1s = Float64[]; x2s = Float64[]
-    for i in 1:N_d
-        ai = su * randn(rng)
-        y_prev = ai / (1.0 - rho_d)
-        for s in 1:T_tot
-            x1 = randn(rng); x2 = randn(rng)
-            y_cur = rho_d * y_prev + b1 * x1 + b2 * x2 + ai + se * randn(rng)
-            if s > burn_d
-                push!(ids, i); push!(ts, s - burn_d)
-                push!(ys, y_cur); push!(x1s, x1); push!(x2s, x2)
-            end
-            y_prev = y_cur
+ddcg = load_example(:ddcg)
+pd_ddcg = let df_raw = DataFrame(id=ddcg.group_id, year=ddcg.time_id,
+                                 y=ddcg.data[:, findfirst(==("y"), ddcg.varnames)],
+                                 dem=ddcg.data[:, findfirst(==("dem"), ddcg.varnames)])
+    df_win = sort(filter(r -> 1997 <= r.year <= 2006 && !isnan(r.y) && !isnan(r.dem), df_raw),
+                  [:id, :year])
+    cnts = combine(groupby(df_win, :id), nrow => :n_t)
+    full_ids = Set(cnts.id[cnts.n_t .== 10])
+    df_10 = filter(r -> r.id in full_ids, df_win)
+    ids = Int[]; yrs = Int[]; dys = Float64[]; dems = Float64[]
+    for g in groupby(df_10, :id)
+        for j in 2:nrow(g)
+            push!(ids, g.id[j]); push!(yrs, g.year[j])
+            push!(dys, g.y[j] - g.y[j - 1]); push!(dems, g.dem[j])
         end
     end
-    xtset(DataFrame(id=ids, time=ts, y=ys, x1=x1s, x2=x2s), :id, :time)
+    xtset(DataFrame(id=ids, year=yrs, dy=dys, dem=dems), :id, :year)
 end
 ```
 
-Estimate a two-step Blundell–Bond System GMM regression on a stationary short-``T`` dynamic panel (`N = 100`, `T = 8`, true persistence ``\rho = 0.45``) with collapsed GMM instruments (`collapse=true`) to keep the instrument count well below ``N``:
+Estimate a two-step Blundell–Bond System GMM regression on annual real GDP per capita growth (`dy`, in percentage points since `y` is ``100 \times \ln(\text{GDP per capita})``) from the balanced 1998–2006 window of the Acemoglu, Naidu, Restrepo, and Robinson (2019) democracy–GDP panel (`load_example(:ddcg)`; `173` countries, `T = 9`; [acemoglu_naidu_restrepo_robinson2019](@cite)) with collapsed GMM instruments (`collapse=true`):
 
 ```@example dyn_panel
-m_bb = estimate_panel_reg(pd_dyn, :y, [:x1, :x2];
+m_bb = estimate_panel_reg(pd_ddcg, :dy, [:dem];
                           model=:bb, collapse=true, max_lag_endo=4)
 report(m_bb)
 ```
 
-Contrast System GMM against two-step Arellano–Bond Difference GMM (`model=:ab`) on the same panel:
+Contrast System GMM against two-step Arellano–Bond Difference GMM (`model=:ab`) on the same country panel:
 
 ```@example dyn_panel
-m_ab = estimate_panel_reg(pd_dyn, :y, [:x1, :x2];
+m_ab = estimate_panel_reg(pd_ddcg, :dy, [:dem];
                           model=:ab, collapse=true, max_lag_endo=4)
 report(m_ab)
 ```
@@ -78,45 +76,40 @@ First-differencing removes ``\alpha_i``, giving ``\Delta y_{it} = \rho \Delta y_
 
 ## Empirical Usage
 
-### Dynamic Output Growth Persistence
+### Dynamic Wage Persistence Across Survey Waves
 
-Estimate dynamic output growth persistence on a short-horizon balanced extract of the Acemoglu, Naidu, Restrepo, and Robinson (2019) democracy–GDP panel (`load_example(:ddcg)`; [acemoglu_naidu_restrepo_robinson2019](@cite)). Computing annual log GDP per capita growth (`dy`) over a 9-year window (1998–2006) across countries with complete observations yields a stationary large-``N``, small-``T`` panel suited for dynamic panel GMM:
+Estimate dynamic log-wage persistence on the balanced BLS National Longitudinal Survey of Young Women panel (`load_example(:nls_wages)`: `320` respondents across `6` interview waves, 1980–1988; [bls_nls_yw](@cite)). Re-indexing the six ordered survey years (`1980, 1982, 1983, 1985, 1987, 1988`) to contiguous wave numbers `1:6` lets `estimate_panel_reg` track wave-to-wave dynamics while scaling experience (`exper_10`) and tenure (`tenure_10`) in decades:
 
 ```@example dyn_panel
-ddcg = load_example(:ddcg)
-pd_ddcg = let df_raw = DataFrame(id=ddcg.group_id, year=ddcg.time_id,
-                                 y=ddcg.data[:, 1], dem=ddcg.data[:, 2])
-    df_win = sort(filter(r -> 1997 <= r.year <= 2006 && !isnan(r.y) && !isnan(r.dem), df_raw),
-                  [:id, :year])
-    cnts = combine(groupby(df_win, :id), nrow => :n_t)
-    full_ids = Set(cnts.id[cnts.n_t .== 10])
-    df_10 = filter(r -> r.id in full_ids, df_win)
-    ids = Int[]; yrs = Int[]; dys = Float64[]; dems = Float64[]
-    for g in groupby(df_10, :id)
-        for j in 2:nrow(g)
-            push!(ids, g.id[j]); push!(yrs, g.year[j])
-            push!(dys, g.y[j] - g.y[j - 1]); push!(dems, g.dem[j])
-        end
-    end
-    xtset(DataFrame(id=ids, year=yrs, dy=dys, dem=dems), :id, :year)
+nls = load_example(:nls_wages)
+pd_nls_dyn = let df_nls = DataFrame(nls.data, nls.varnames)
+    wave_map = Dict(t => i for (i, t) in enumerate(sort(unique(nls.time_id))))
+    df_nls.id = nls.group_id
+    df_nls.wave = [wave_map[t] for t in nls.time_id]
+    df_nls.exper_10 = df_nls.exper ./ 10.0
+    df_nls.tenure_10 = df_nls.tenure ./ 10.0
+    xtset(df_nls, :id, :wave)
 end
 
-m_ddcg_bb = estimate_panel_reg(pd_ddcg, :dy, [:dem];
-                               model=:bb, collapse=true, max_lag_endo=4)
-report(m_ddcg_bb)
+m_nls_bb = estimate_panel_reg(pd_nls_dyn, :lwage, [:exper_10, :tenure_10, :union];
+                              model=:bb, collapse=true, max_lag_endo=4)
+m_nls_ab = estimate_panel_reg(pd_nls_dyn, :lwage, [:exper_10, :tenure_10, :union];
+                              model=:ab, collapse=true, max_lag_endo=4)
+report(m_nls_bb)
+report(m_nls_ab)
 ```
 
-System GMM (`:bb`) delivers tight Windmeijer-corrected standard errors on `L.dy` and democracy indicator `dem` while keeping the instrument count compact (`collapse=true`) well below the country count.
+Because individual earnings exhibit strong persistence across waves alongside large unobserved ability heterogeneity ``\alpha_i``, System GMM (`:bb`) adds the lagged-difference moment conditions to sharpen identification of `L.lwage` relative to pure Difference GMM (`:ab`), while `collapse=true` keeps the moment count well below `320` workers.
 
 ### Controlling Instrument Proliferation
 
-In standard GMM instrument matrices, the number of moment conditions grows quadratically in ``T`` (Roodman 2009), overfitting endogenous variables and weakening the power of the Hansen ``J`` overidentification test. Compare three proliferation safeguards on the calibrated persistent panel: restricting lag depth (`max_lag_endo=3`), collapsing instrument columns (`collapse=true`), and extracting leading principal components of the GMM instrument matrix (`pca_instruments=true`):
+In standard GMM instrument matrices, the number of moment conditions grows quadratically in ``T`` (Roodman 2009), overfitting endogenous variables and weakening the power of the Hansen ``J`` overidentification test. Alongside the collapsed specification (`collapse=true`) in the Quick Start, compare lag-depth truncation (`max_lag_endo=3`) and principal-component compression (`pca_instruments=true`) on the 1998–2006 democracy–GDP panel:
 
 ```@example dyn_panel
-m_lag = estimate_panel_reg(pd_dyn, :y, [:x1, :x2];
+m_lag = estimate_panel_reg(pd_ddcg, :dy, [:dem];
                            model=:bb, min_lag_endo=2, max_lag_endo=3)
-m_pca = estimate_panel_reg(pd_dyn, :y, [:x1, :x2];
-                           model=:bb, pca_instruments=true, pca_max_components=6)
+m_pca = estimate_panel_reg(pd_ddcg, :dy, [:dem];
+                           model=:bb, pca_instruments=true, pca_max_components=4)
 report(m_lag)
 report(m_pca)
 ```

@@ -39,18 +39,20 @@ oid_t  = test_overidentification(model, result; restrictions=nothing, n_boot=999
 ```@setup svar_ng_page
 using MacroEconometricModels, LinearAlgebra, Random, Statistics
 rng = Xoshiro(20260415)
-A_mac = [0.55 0.12; -0.10 0.50]
-B_mac = [1.0 0.35; -0.45 1.0]
-ng_sim = dgp_nongaussian_var(rng; A=A_mac, B0=B_mac,
-                             dist=:student_t, nu=4.5, T=220, burn=60)
-var_ng = estimate_var(ng_sim.Y, 1; varnames=["Output", "Inflation"])
+md = load_example(:fred_md)
+ng_vars = ["INDPRO", "CPIAUCSL", "FEDFUNDS"]
+# Balanced Great Moderation pre-ZLB monthly monetary sample (1984-01 to 2007-12, T = 288)
+md_ng = extract_balanced(apply_tcode(md[:, ng_vars])["1984-01" => "2007-12", :])
+Y_ng = copy(to_matrix(md_ng))
+Y_ng[:, 1:2] .*= 100.0
+var_ng = estimate_var(Y_ng, 2; varnames=ng_vars, dates=string.(md_ng.dates))
 ```
 
-Identify independent heavy-tailed structural shocks on a calibrated bivariate macroeconomic VAR via Student-``t`` maximum likelihood [lanne_meitz_saikkonen2017](@cite) and inspect the estimated impact matrix, degrees of freedom, and Gaussian log-likelihood comparison:
+Identify independent heavy-tailed structural shocks on a US monthly monetary VAR (`INDPRO` growth, `CPIAUCSL` inflation acceleration, and `FEDFUNDS` changes from `FRED-MD` [mccracken_ng2016](@cite)) via Student-``t`` maximum likelihood [lanne_meitz_saikkonen2017](@cite):
 
 ```@example svar_ng_page
 ml_res = identify_nongaussian_ml(var_ng; distribution=:student_t,
-                                 n_starts=3, max_iter=200, rng=rng)
+                                 n_starts=3, max_iter=500, rng=rng)
 report(ml_res)
 ```
 
@@ -113,16 +115,17 @@ report(g_test)
 
 ### Structural Overidentification Testing
 
-Once non-Gaussianity is established, `test_overidentification` tests traditional economic zero restrictions (such as a lower-triangular Cholesky assumption) directly against the statistically identified impact matrix:
+Once non-Gaussianity is established, `test_overidentification` tests traditional economic zero restrictions (such as a lower-triangular Cholesky ordering across output, prices, and the policy rate) directly against the statistically identified impact matrix:
 
 ```@example svar_ng_page
+cholesky_mask = [NaN 0.0 0.0; NaN NaN 0.0; NaN NaN NaN]
 oid_res = test_overidentification(var_ng, ml_res;
-                                  restrictions=[NaN 0.0; NaN NaN],
+                                  restrictions=cholesky_mask,
                                   n_boot=199, rng=rng)
 report(oid_res)
 ```
 
-Because the true impact matrix ``B_0`` contains a non-zero upper-triangular entry (`0.35`), `test_overidentification` directly evaluates whether the recursive zero restriction is consistent with the non-Gaussian data.
+The test evaluates whether contemporaneous recursive zero restrictions in ``B_0`` are consistent with the heavy-tailed US monthly monetary residuals without maintaining recursiveness a priori.
 
 ## Options
 

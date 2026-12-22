@@ -3,8 +3,7 @@
 Unmodeled structural shifts, gradual regime transitions, and seasonal cycles bias classical unit-root tests toward falsely failing to reject a unit root. This page documents single-break endogenous testing (`test_za`), minimum-LM tests with zero, one, or two breaks under the null (`test_lm_unitroot`), two-break ADF testing (`test_adf_2break`), Fourier smooth-break unit-root and stationarity tests (`test_fourier_adf`, `test_fourier_kpss`), and seasonal-frequency unit-root testing (`test_hegy`).
 
 ```@setup break_unit_root
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(202612)
+using MacroEconometricModels, Statistics
 
 nile = load_example(:nile)
 y_nile = to_vector(nile)
@@ -12,16 +11,14 @@ nile_dates = [string(1870 + t) for t in 1:length(y_nile)]
 
 qd = load_example(:fred_qd)
 lgdp = log.(filter(!isnan, to_vector(qd, "GDPC1")))
+term_spread = filter(!isnan, to_vector(qd, "GS10TB3Mx"))
 
-# Smooth cyclical macroeconomic transition (T = 120)
-T_s = 120
-t_grid = collect(1:T_s)
-y_smooth = 1.6 .* sin.(2π .* t_grid ./ T_s) .+ 0.35 .* randn(rng, T_s)
+md = load_example(:fred_md)
+fx_uk = filter(!isnan, to_vector(md, "EXUSUKx"))
 
-# Quarterly series with deterministic seasonal cycle (T = 100)
-T_q = 100
-seas_pattern = [1.2, -0.6, -0.9, 0.3]
-y_seas = [seas_pattern[mod1(t, 4)] + 0.3 * randn(rng) for t in 1:T_q]
+# BEA NIPA Table 8.1.6 quarterly Not-Seasonally-Adjusted real GDP (2002Q1..2025Q4, T = 96)
+nsa_q = load_example(:us_nsa_q)
+y_gdp_nsa = log.(to_vector(nsa_q, "ND000334Q"))
 ```
 
 ## Syntax
@@ -29,11 +26,11 @@ y_seas = [seas_pattern[mod1(t, 4)] + 0.3 * randn(rng) for t in 1:T_q]
 ```julia
 # Endogenous single-break and two-break unit-root tests
 r_za   = test_za(y; trend=:both, trim=0.15, lags=:aic, max_lags=nothing, outlier=:io, dates=nothing)
-r_lm   = test_lm_unitroot(y; breaks=0, trend=:level, lags=:aic, max_lags=nothing, trim=0.15)
+r_lm   = test_lm_unitroot(y; breaks=0, trend=:level, lags=:aic, max_lags=nothing, trim=0.15, dates=nothing)
 r_2b   = test_adf_2break(y; trend=:level, lags=:aic, max_lags=nothing, trim=0.10, dates=nothing)
 
 # Fourier smooth-break unit-root and stationarity tests
-r_fadf = test_fourier_adf(y; trend=:constant, fmax=3, lags=:aic, max_lags=nothing, trim=0.15)
+r_fadf = test_fourier_adf(y; trend=:constant, fmax=3, lags=:aic, max_lags=nothing, trim=0.0)
 r_fkps = test_fourier_kpss(y; trend=:constant, fmax=3, bandwidth=nothing)
 
 # Seasonal-frequency unit-root test (quarterly or monthly)
@@ -56,10 +53,10 @@ r_lm = test_lm_unitroot(y_nile; breaks=1, trend=:level, lags=:aic)
 report(r_lm)
 ```
 
-Screen quarterly data for zero, Nyquist, and complex-conjugate seasonal unit roots with `test_hegy`:
+Screen BEA quarterly not-seasonally-adjusted log real GDP (`ND000334Q` from `:us_nsa_q` [census_bea_nsa](@cite)) for zero, Nyquist, and complex-conjugate seasonal unit roots with `test_hegy`:
 
 ```@example break_unit_root
-r_hegy = test_hegy(y_seas; frequency=4, trend=:const_trend_seas, lags=0)
+r_hegy = test_hegy(y_gdp_nsa; frequency=4, trend=:const_trend_seas, lags=:auto)
 report(r_hegy)
 ```
 
@@ -98,45 +95,57 @@ r_za_ao = test_za(y_nile; trend=:constant, lags=:aic, outlier=:ao, dates=nile_da
 report(r_za_ao)
 ```
 
-Unlike Zivot–Andrews, which excludes breaks from the null distribution, the Schmidt–Phillips (1992) and Lee–Strazicich (2003, 2013) LM procedure (`test_lm_unitroot`) allows breaks under both ``H_0`` and ``H_1``, avoiding spurious rejections caused by a break in a true unit-root process. Allowing two breaks on U.S. log real GDP (`GDPC1` from FRED-QD) via `test_adf_2break` (Narayan and Popp 2010) searches jointly over admissible pairs ``(T_{B1}, T_{B2})``:
+Unlike Zivot–Andrews, which excludes breaks from the null distribution, the Schmidt–Phillips (1992) and Lee–Strazicich (2003, 2013) LM procedure (`test_lm_unitroot`) allows breaks under both ``H_0`` and ``H_1``, avoiding spurious rejections caused by a break in a true unit-root process. Allowing two breaks on U.S. log real GDP (`GDPC1` from FRED-QD) via `test_adf_2break` (Narayan and Popp 2010) with `lags=2` searches jointly over admissible pairs ``(T_{B1}, T_{B2})`` at the default `trim=0.10`:
 
 ```@example break_unit_root
-r_2b = test_adf_2break(lgdp; trend=:both, lags=:aic, trim=0.10)
+r_2b = test_adf_2break(lgdp; trend=:both, lags=2, trim=0.10)
 report(r_2b)
 ```
 
 ### Smooth Fourier Break Testing
 
-When structural evolution is gradual, sharp-break dummy tests can misplace break dates and lose power. `test_fourier_adf` and `test_fourier_kpss` approximate unknown smooth shifts without choosing the number or location of breaks. On `y_smooth`, `test_fourier_adf` recovers ``k = 1`` with a highly significant trigonometric ``F``-statistic and rejects a unit root, while `test_fourier_kpss` confirms stationarity around the smooth cycle:
+When structural evolution is gradual, sharp-break dummy tests can misplace break dates and lose power. `test_fourier_adf` and `test_fourier_kpss` approximate unknown smooth shifts without choosing the number or location of breaks. Applying both tests to the U.S. 10-year minus 3-month Treasury term spread (`GS10TB3Mx` from `:fred_qd` [mccracken_ng2020](@cite)) checks mean reversion around low-frequency policy cycles, while testing the monthly U.S./U.K. exchange rate (`EXUSUKx` from `:fred_md` [mccracken_ng2016](@cite)) illustrates persistent nonstationary swings:
 
 ```@example break_unit_root
-r_fadf = test_fourier_adf(y_smooth; trend=:constant, fmax=3, lags=0)
+r_fadf = test_fourier_adf(term_spread; trend=:constant, fmax=3, lags=:aic)
 report(r_fadf)
 ```
 
 ```@example break_unit_root
-r_fkps = test_fourier_kpss(y_smooth; trend=:constant, fmax=3)
+r_fkps = test_fourier_kpss(term_spread; trend=:constant, fmax=3)
 report(r_fkps)
+```
+
+```@example break_unit_root
+r_fadf_fx = test_fourier_adf(fx_uk; trend=:constant, fmax=3, lags=:aic)
+report(r_fadf_fx)
 ```
 
 ### Seasonal Frequency Unit Roots
 
-For unadjusted quarterly (`frequency=4`) or monthly (`frequency=12`) series, `test_hegy` tests unit roots separately at the zero frequency (``\pi_1``), the Nyquist frequency ``\pi`` (``\pi_2``), and every complex-conjugate seasonal harmonic pair via joint ``F``-tests (`pair_F`, `F_seasonal`, and `F_all`). On `y_seas`, all zero-frequency and seasonal unit roots are strongly rejected, confirming deterministic rather than stochastic seasonality.
+For unadjusted quarterly (`frequency=4`) or monthly (`frequency=12`) series, `test_hegy` tests unit roots separately at the zero frequency (``\pi_1``), the Nyquist frequency ``\pi`` (``\pi_2``), and every complex-conjugate seasonal harmonic pair via joint ``F``-tests (`pair_F`, `F_seasonal`, and `F_all`). On quarterly log NSA real GDP (`ND000334Q`), checking the first-differenced series contrasts zero-frequency integration against seasonal-frequency dynamics:
+
+```@example break_unit_root
+r_hegy_d = test_hegy(diff(y_gdp_nsa); frequency=4, trend=:const_seas, lags=:auto)
+report(r_hegy_d)
+```
+
+When `t_zero` fails to reject in log levels but rejects after first differencing, while seasonal frequency statistics reject in levels, deterministic seasonal dummies suffice rather than seasonal differencing ``(1 - L^4)``.
 
 ## Options
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
-| `trend` | `Symbol` | `:both` (`test_za`), `:level` (`test_lm_unitroot`, `test_adf_2break`), `:constant` (Fourier), `:const_trend_seas` (`test_hegy`) | Deterministic specification matching each test's valid domain (`:constant`/`:trend`/`:both`, `:level`/`:trend`, `:level`/`:both`, or HEGY seasonal cases). |
+| `trend` | `Symbol` | `:both` (`test_za`), `:level` (`test_lm_unitroot`, `test_adf_2break`), `:constant` (Fourier), `:const_trend_seas` (`test_hegy`) | Deterministic specification matching each test's valid domain (`:constant`/`:trend`/`:both` for `test_za`, `:level`/`:both` for `test_lm_unitroot` and `test_adf_2break`, `:constant`/`:trend` for Fourier, or `:none`/`:constant`/`:const_seas`/`:const_trend`/`:const_trend_seas` for `test_hegy`). |
 | `lags` | `Union{Int,Symbol}` | `:aic` (`:auto` for `test_hegy`) | Augmenting lag order or automatic IC selection (`:aic`, `:bic`, `:hqic`, or `:auto`). |
 | `max_lags` | `Union{Int,Nothing}` | `nothing` | Ceiling for IC lag selection (defaults to ``\lfloor 12(T/100)^{1/4}\rfloor``). |
-| `trim` | `Real` | `0.15` (`0.10` for `test_adf_2break`) | Endpoint trimming fraction excluding boundary observations from break grids. |
+| `trim` | `Real` | `0.15` (`0.10` for `test_adf_2break`, `0.0` for `test_fourier_adf`) | Endpoint trimming fraction excluding boundary observations from break grids. |
 | `outlier` | `Symbol` | `:io` | Break dynamics in `test_za`: `:io` (innovational outlier) or `:ao` (two-step additive outlier). |
 | `breaks` | `Int` | `0` | Number of structural breaks permitted in `test_lm_unitroot` (`0`, `1`, or `2`). |
 | `fmax` | `Int` | `3` | Maximum integer Fourier frequency (`1..5` for `test_fourier_adf`; capped at `3` for `test_fourier_kpss`). |
 | `bandwidth` | `Union{Int,Nothing}` | `nothing` | Bartlett kernel bandwidth for `test_fourier_kpss` (`nothing` selects automatically). |
 | `frequency` | `Int` | `4` | Seasonal periodicity for `test_hegy`: `4` (quarterly) or `12` (monthly). |
-| `dates` | `Union{Nothing,Vector{String}}` | `nothing` | Optional observation date labels stored on `ZAResult` and `ADF2BreakResult`. |
+| `dates` | `Union{Nothing,Vector{String}}` | `nothing` | Optional observation date labels stored on `ZAResult`, `LMUnitRootResult`, and `ADF2BreakResult`. |
 
 ## Stored Results
 

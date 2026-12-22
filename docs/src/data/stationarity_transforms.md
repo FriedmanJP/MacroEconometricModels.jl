@@ -1,167 +1,199 @@
 # [Stationarity Transformations](@id stationarity_transforms)
 
-[`apply_tcode`](@ref) and [`inverse_tcode`](@ref) implement the seven canonical McCracken–Ng FRED stationarity transformations and their exact recursive inverses across vectors, [`TimeSeriesData`](@ref), and [`PanelData`](@ref) containers. Paired with container-level detrending via [`apply_filter`](@ref), they convert raw non-stationary levels into aligned stationary systems ready for VAR, factor, and state-space estimation while preserving calendar dates, frequencies, and panel identifiers.
+**MacroEconometricModels.jl** pairs the seven McCracken–Ng FRED stationarity codes ([`apply_tcode`](@ref), [`inverse_tcode`](@ref)) with a composable, serializable [`DataTransform`](@ref) pipeline ([`scale_data`](@ref), [`demean_data`](@ref), [`detrend_data`](@ref), [`rebase_index`](@ref), [`transform_tcode`](@ref), [`compose_transforms`](@ref), [`apply_transform`](@ref), [`invert_transform`](@ref)), gap-safe growth and rolling operators ([`compute_growth`](@ref), [`rolling_stats`](@ref), [`rolling_corr`](@ref)), and robust outlier screening and cleaning ([`detect_outliers`](@ref), [`clean_outliers`](@ref), [`winsorize_data`](@ref), [`trim_data`](@ref)).
 
 ```@setup stat_trans
 using MacroEconometricModels, Random
 rng = Xoshiro(2026)
 
 md = load_example(:fred_md)
+qd = load_example(:fred_qd)
 pwt = load_example(:pwt)
+md_core = extract_balanced(md[:, ["INDPRO", "PAYEMS", "CPIAUCSL", "UNRATE", "FEDFUNDS"]])
 ```
 
 ## Syntax
 
 ```julia
-# FRED stationarity transformation codes (1-7)
-y_t  = apply_tcode(y::AbstractVector, tcode::Int)
-d_t  = apply_tcode(d::TimeSeriesData)                         # uses stored d.tcode
-d_t  = apply_tcode(d::TimeSeriesData, tcode::Int)             # uniform code
-d_t  = apply_tcode(d::TimeSeriesData, tcodes::Vector{Int})    # per-variable codes
-pd_t = apply_tcode(pd::PanelData, tcodes)                     # group-by-group
+# FRED stationarity codes (1-7) and multi-variable detrending
+d_t  = apply_tcode(d; strict=false);            d_0 = inverse_tcode(d_t; x_prev=anchors)
+d_f  = apply_filter(d, specs; component=:cycle, vars=nothing, kwargs...)
 
-# Exact recursive inversion to original levels
-y_0  = inverse_tcode(y_t, tcode::Int; x_prev=nothing)
-d_0  = inverse_tcode(d_t, tcodes=d_t.tcode; x_prev=nothing)
-pd_0 = inverse_tcode(pd_t, tcodes=pd_t.tcode; x_prev=nothing)
+# Reversible DataTransform pipeline (levels and IRF Jacobian rescaling)
+d_sc,  t_sc  = scale_data(d; method=:zscore, vars=nothing, exclude=nothing,
+                          skip_binary=true, by_group=false, by_time=false, weights=nothing)
+d_dm,  t_dm  = demean_data(d; vars=nothing, exclude=nothing, skip_binary=true)
+d_dt,  t_dt  = detrend_data(d; degree=1, breaks=nothing, vars=nothing)
+d_idx, t_rb  = rebase_index(d, "2019Q1" => "2019Q4"; base_value=100.0, vars=nothing)
+d_tc,  t_tc  = transform_tcode(d; tcodes=nothing, strict=false)
+tr           = compose_transforms(t_tc, t_sc)
+d_new        = apply_transform(d_oos, tr)
+d_rec        = invert_transform(d_sc, tr; kind=:levels)
+ir_rec       = invert_transform(ir_sc, tr; kind=:irf)
 
-# Container-level multi-variable detrending and trend-cycle extraction
-d_f  = apply_filter(d::TimeSeriesData, spec; component=:cycle, vars=nothing, kwargs...)
-d_f  = apply_filter(d::TimeSeriesData, specs::AbstractVector; component=:cycle, kwargs...)
-pd_f = apply_filter(pd::PanelData, spec; component=:cycle, vars=nothing, kwargs...)
+# Gap-safe growth, rolling statistics, cumulation, and ratios
+g   = compute_growth(d; kind=:pct, span=nothing, scale=100.0, step=:auto, drop_na=false)
+rs  = rolling_stats(d, 12; stat=:mean, min_obs=12, align=:right, vars=nothing)
+rc  = rolling_corr(d, :INDPRO, :UNRATE, 36; min_obs=36, align=:right)
+
+# Outlier screening, cleaning, winsorization, and trimming
+od  = detect_outliers(d; method=:iqr, threshold=10.0, skip_binary=true, by_group=false, by_time=false)
+dc  = clean_outliers(d; method=:iqr, threshold=10.0, action=:nan, window=5)
+dw  = winsorize_data(d; limits=(0.01, 0.99), by_group=false, by_time=false, weights=nothing)
+dt  = trim_data(d; limits=(0.01, 0.99), drop_rows=false)
 ```
 
 ## Quick Start
 
-Load four core **FRED-MD** macroeconomic series (`INDPRO`, `CPIAUCSL`, `UNRATE`, `FEDFUNDS`), apply their stored codebook transformation codes with `apply_tcode`, and inspect the stationary sample:
+Transform the balanced **FRED-MD** core block using stored codebook transformation codes and test industrial production growth for a unit root:
 
 ```@example stat_trans
-macro4 = extract_balanced(md[:, ["INDPRO", "CPIAUCSL", "UNRATE", "FEDFUNDS"]])
-macro4_stat = apply_tcode(macro4)
-report(describe_data(macro4_stat))
+macro_stat = apply_tcode(md_core)
+report(describe_data(macro_stat))
 ```
 
-Verify stationarity of log-differenced industrial production via `test_adf`:
+```@example stat_trans
+report(test_adf(to_vector(macro_stat, :INDPRO); trend=:constant))
+```
+
+Screen the transformed **FRED-MD** block with the McCracken–Ng `10 × IQR` outlier rule [mccracken_ng2016](@cite):
 
 ```@example stat_trans
-report(test_adf(to_vector(macro4_stat, :INDPRO); trend=:constant))
+report(detect_outliers(macro_stat; method=:iqr, threshold=10.0))
 ```
 
 ## Model Specification
 
-`apply_tcode` implements all seven stationarity codes defined in the **FRED-MD** and **FRED-QD** codebooks [mccracken_ng2016](@cite):
+`apply_tcode` and `transform_tcode` implement all seven **FRED-MD** / **FRED-QD** stationarity transformations [mccracken_ng2016](@cite):
 
 ```math
 \begin{aligned}
 \text{code } 1:\;& x_t, &
-\text{code } 2:\;& \Delta x_t = x_t - x_{t-1}, &
-\text{code } 3:\;& \Delta^2 x_t = \Delta x_t - \Delta x_{t-1}, \\
+\text{code } 2:\;& \Delta x_t, &
+\text{code } 3:\;& \Delta^2 x_t, \\
 \text{code } 4:\;& \ln x_t, &
 \text{code } 5:\;& \Delta \ln x_t, &
-\text{code } 6:\;& \Delta^2 \ln x_t, \\
-\text{code } 7:\;& \Delta\!\left(\frac{x_t}{x_{t-1}} - 1\right)
+\text{code } 6:\;& \Delta^2 \ln x_t, &
+\text{code } 7:\;& \Delta(x_t / x_{t-1} - 1)
 \end{aligned}
 ```
 
 where:
-- ``x_t`` is the raw input observation at period ``t \in \{1, \dots, T\}``
-- ``\Delta z_t = z_t - z_{t-1}`` and ``\Delta^2 z_t = z_t - 2z_{t-1} + z_{t-2}`` denote first and second backward differences
-- codes `4`–`6` require strictly positive levels ``x_t > 0`` at every observation, whereas code `7` requires non-zero lagged denominators ``x_{t-1} \neq 0``
+- ``x_t`` is the raw level at period ``t`` and ``\Delta z_t = z_t - z_{t-1}`` is the backward difference
+- codes `4`–`6` require strictly positive values ``x_t > 0`` and code `7` requires ``x_{t-1} \neq 0``
 
-| Code | Transformation | Rows Lost | Domain Requirement | `x_prev` Length (`inverse_tcode`) |
-|---|---|---|---|---|
-| `1` | Level ``x_t`` | `0` | None | `0` (not required) |
-| `2` | First difference ``\Delta x_t`` | `1` | None | `1` (`[x₀]`) |
-| `3` | Second difference ``\Delta^2 x_t`` | `2` | None | `2` (`[x₀, x₁]`) |
-| `4` | Natural log ``\ln(x_t)`` | `0` | ``x_t > 0`` | `0` (not required) |
-| `5` | First log-difference ``\Delta \ln(x_t)`` | `1` | ``x_t > 0`` | `1` (`[x₀]`) |
-| `6` | Second log-difference ``\Delta^2 \ln(x_t)`` | `2` | ``x_t > 0`` | `2` (`[x₀, x₁]`) |
-| `7` | First difference of percent change ``\Delta(x_t / x_{t-1} - 1)`` | `2` | ``x_{t-1} \neq 0`` | `2` (`[x₀, x₁]`) |
+For any fitted affine scaling stage ``\tilde{x}_{t,j} = (x_{t,j} - c_j) / s_j`` stored inside [`DataTransform`](@ref), `invert_transform` switches between level reconstruction and impulse-response Jacobian rescaling:
+
+```math
+x_{t,j} = c_j + s_j \tilde{x}_{t,j} \quad (\texttt{kind=:levels}),
+\qquad
+\frac{\partial x_{t+h,j}}{\partial \varepsilon_t} = s_j \frac{\partial \tilde{x}_{t+h,j}}{\partial \varepsilon_t} \quad (\texttt{kind=:irf})
+```
+
+where:
+- ``c_j`` and ``s_j > 0`` are the stored per-variable location and dispersion parameters (or group/time matrices on panels)
+- `:tcode` stages recursively integrate impulses via cumulative sums (`cumsum`) for codes `2`/`5` and double cumulative sums for codes `3`/`6`
 
 ## Empirical Usage
 
-### Exact Level Inversion
+### Composable Reversible DataTransform Pipelines
 
-When transforming a multi-variable container, `apply_tcode` aligns every column to the trailing common sample length ``T - \max_j \ell_j`` (trimming `time_index` and `dates` identically), resets `d_t.tcode` to `1` so repeated `apply_tcode` calls are idempotent, and records the applied effective code `[tcode=...]` in `d_t.vardesc`. Supplying the leading pre-sample level rows in `x_prev` reconstructs exact original levels via `inverse_tcode`—essential for converting VAR or factor forecasts back to level units:
+`transform_tcode` captures pre-sample and end-of-sample level anchors inside `DataTransform`, composing seamlessly with `scale_data`, `demean_data`, `detrend_data`, and `rebase_index`. Inverting a fitted VAR's impulse responses with `kind=:irf` maps standardized shocks back into original macro growth and level scales automatically:
 
 ```@example stat_trans
-sub_win = macro4[end-119:end, :]
-sub_trans = apply_tcode(sub_win)
-sub_rec = inverse_tcode(sub_trans; x_prev=to_matrix(sub_win[1:2, :]))
-report(describe_data(sub_rec))
+win_m = md_core[end-179:end, :]
+d_tc, t_tc = transform_tcode(win_m)
+d_sc, t_sc = scale_data(d_tc; method=:zscore)
+tr_pipe = compose_transforms(t_tc, t_sc)
+d_rec = invert_transform(d_sc, tr_pipe; kind=:levels)
+report(tr_pipe)
 ```
 
-### Container Detrending
+```@example stat_trans
+var_sc = estimate_var(d_sc[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]], 2)
+ir_sc = irf(var_sc, 6; method=:cholesky, ci_method=:none)
+ir_lvl = invert_transform(ir_sc, compose_transforms(t_tc, t_sc); kind=:irf)
+report(ir_lvl)
+```
 
-`apply_filter` applies heterogeneous trend-cycle decompositions across columns of a `TimeSeriesData` or `PanelData` container in a single pass and trims all columns to the common valid index intersection. Each per-variable specification accepts:
+### Detrending, Index Rebasing, and Filter Alignment
 
-- A lowercase filter `Symbol`: `:hp` [hodrick_prescott1997](@cite), `:hamilton` [hamilton2018filter](@cite), `:beveridge_nelson` [beveridge_nelson1981](@cite), `:baxter_king` [baxter_king1999](@cite), `:boosted_hp` [phillips_shi2021](@cite), `:x13`, or `:bandpass`.
-- A component-override tuple `(spec, :trend)` or `(spec, :cycle)`.
-- A pre-computed `AbstractFilterResult` (ideal when mixing filters with different keyword arguments).
-- `nothing` to pass a column through unchanged on the common aligned range.
+`detrend_data` fits polynomial trends with optional structural breaks and stores basis coefficients for exact out-of-sample extrapolation, `rebase_index` sets a calendar base window average to `base_value=100.0`, and `apply_filter` aligns heterogeneous filters (`:hp` [hodrick_prescott1997](@cite), `:hamilton` [hamilton2018filter](@cite), `:beveridge_nelson` [beveridge_nelson1981](@cite), `:baxter_king` [baxter_king1999](@cite), `:boosted_hp` [phillips_shi2021](@cite)) to their valid-range intersection:
 
 ```@example stat_trans
-sub_m = extract_balanced(md[:, ["INDPRO", "UNRATE", "FEDFUNDS"]])[end-179:end, :]
+qd_win = extract_balanced(qd["2015Q1" => "2024Q4", ["GDPC1", "GDPCTPI"]])
+qd_idx, tr_rb = rebase_index(qd_win, "2019Q1" => "2019Q4"; base_value=100.0)
+qd_det, tr_dt = detrend_data(qd_idx; degree=1)
+report(describe_data(qd_idx))
+```
+
+```@example stat_trans
+sub_m = md_core[end-179:end, ["INDPRO", "UNRATE", "FEDFUNDS"]]
 hp_ind = filter_hp(log.(to_vector(sub_m, :INDPRO)); lambda=14400.0)
 sub_cyc = apply_filter(sub_m, [hp_ind, (:hamilton, :cycle), nothing])
 report(describe_data(sub_cyc))
 ```
 
-### Panel Detrending
+### Gap-Safe Growth Rates and Rolling Statistics
 
-On `PanelData`, both `apply_tcode` and `apply_filter` process each entity independently via `group_data`, preserving `group_id`, `time_id`, `cohort_id`, and `time_labels`:
+`compute_growth` detects calendar cadence gaps and panel entity boundaries automatically (never differencing across holes), supporting `:log`, `:pct`, `:ann_log`, `:ann_pct`, `:yoy_log`, and `:yoy_pct`. `rolling_stats` and `rolling_corr` operate strictly within each series or panel entity:
 
 ```@example stat_trans
-usa_pwt = dropna(group_data(pwt, "USA")[:, ["rgdpna", "emp"]])
-usa_det = apply_filter(usa_pwt, [(:hp, :cycle), (:hp, :trend)]; lambda=100.0)
-report(describe_data(usa_det))
+g_yoy = compute_growth(md_core[:, ["INDPRO", "PAYEMS", "CPIAUCSL"]]; kind=:yoy_pct, drop_na=true)
+rc_iu = rolling_corr(g_yoy, :INDPRO, :CPIAUCSL, 36; min_obs=36)
+rs_ip = rolling_stats(g_yoy, 12; stat=:std, vars=[:INDPRO])
+report(describe_data(rs_ip))
+```
+
+### Outlier Screening, Cleaning, and Winsorization
+
+In **FRED-MD**, pandemic spikes (such as April 2020) are flagged by `detect_outliers(; method=:iqr, threshold=10.0)` with zero-IQR tie protection. `clean_outliers` replaces flagged cells (`:nan`, `:clip`, `:median`, or `:local_median`), while `winsorize_data` and `trim_data` clamp or mask tail quantiles (honoring survey weights on `CrossSectionData`):
+
+```@example stat_trans
+md_clean = clean_outliers(macro_stat; method=:iqr, threshold=10.0, action=:clip)
+md_win = winsorize_data(macro_stat; limits=(0.01, 0.99))
+report(describe_data(md_win))
 ```
 
 ## Options
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
-| `x_prev` | `Union{AbstractVector,AbstractMatrix,AbstractDict,Nothing}` | `nothing` | Pre-sample level anchor(s) for `inverse_tcode` on codes `2`, `3`, `5`, `6`, `7` (`m × n_vars` matrix for `TimeSeriesData`; `Dict` by group for `PanelData`) |
-| `component` | `Symbol` | `:cycle` | Default extracted component in `apply_filter` (`:cycle` or `:trend`) |
-| `vars` | `Union{Nothing,AbstractVector}` | `nothing` | Column subset (`Int`, `Symbol`, or `String`) filtered by single-spec `apply_filter` (others pass through) |
-
-Additional keyword arguments passed to `apply_filter` (such as `lambda`, `h`, `p`, `pl`, `pu`) forward directly to the underlying filter function(s).
+| `strict` | `Bool` | `false` | Throw `DataValidationError` on domain violations instead of falling back to code `2` |
+| `method` | `Symbol` | `:zscore` / `:iqr` | `scale_data` (`:zscore`, `:demean`, `:minmax`, `:iqr`, `:mad`); `detect_outliers`/`clean_outliers` (`:iqr`, `:mad`, `:zscore`) |
+| `skip_binary` | `Bool` | `true` | Skip `{0, 1}` indicator columns in scaling, outlier detection, and winsorization |
+| `by_group` / `by_time` | `Bool` | `false` | Slice parameters by entity or period on `PanelData` |
+| `degree` / `breaks` | `Int` / `Any` | `1` / `nothing` | Polynomial trend degree and optional break positions/dates in `detrend_data` |
+| `base_value` | `Real` | `100.0` | Target base-period index level (`> 0`) in `rebase_index` |
+| `kind` | `Symbol` | `:levels` / `:pct` | Inversion mode in `invert_transform` (`:levels` or `:irf`); formula in `compute_growth` |
+| `scale` | `Real` | `100.0` | Multiplicative factor in `compute_growth` (`100.0` for percent, `1.0` for decimal) |
+| `step` | `Symbol` | `:auto` | Calendar cadence detection (`:auto` or `:unit`) in `compute_growth` |
+| `stat` / `align` | `Symbol` | `:mean` / `:right` | Summary statistic and window alignment (`:right` or `:center`) in `rolling_stats` |
+| `threshold` | `Real` | `10.0` | Dispersion multiplier cutoff in `detect_outliers` / `clean_outliers` |
+| `action` / `window` | `Symbol` / `Int` | `:nan` / `5` | Replacement rule (`:nan`, `:clip`, `:median`, `:local_median`) and span in `clean_outliers` |
+| `limits` | `Tuple{Real,Real}` | `(0.01, 0.99)` | Lower and upper quantile probabilities in `winsorize_data` and `trim_data` |
+| `drop_rows` | `Bool` | `false` | Drop trimmed rows instead of masking to `NaN` in `trim_data` |
+| `component` | `Symbol` | `:cycle` | Default extracted component (`:cycle` or `:trend`) in `apply_filter` |
 
 ## Stored Results
 
-| Operation | Returned Type | Guarantees |
-|---|---|---|
-| `apply_tcode(y, tc)` / `inverse_tcode(y, tc; x_prev)` | `Vector{T}` | Preserves floating-point `T` (promotes integer vectors to `Float64`) |
-| `apply_tcode(d, ...)` / `inverse_tcode(d, ...)` | `TimeSeriesData{T}` / `PanelData{T}` | Trailing-aligned length `T_obs - max_lost`; resets `tcode` to all `1` and records `[tcode=...]` provenance in `vardesc`; preserves metadata |
-| `apply_filter(d, ...)` | `TimeSeriesData{T}` / `PanelData{T}` | Aligned to valid-range intersection; preserves `T`, `varnames`, `frequency`, `dates`, `time_labels`, `cohort_id` |
+| Type / Function | Key Fields and Guarantees |
+|---|---|
+| `DataTransform{T}` | `varnames`, `container_kind`, `stage_kinds`, `stage_methods`, `active_masks`, `centers`, `scales`, `tcodes`, `x_prevs`, `trend_degrees`, `trend_breaks`, `trend_coefs`, `trend_meta`; supports `report`, `save_model` |
+| `OutlierDiagnostic{T}` | `varnames`, `method`, `threshold`, `n_outliers`, `pct_outliers`, `lower_bounds`, `upper_bounds`, `mask::BitMatrix`, `n_obs`; supports `report`, `Tables.columns`, `DataFrame` |
+| `compute_growth` / `rolling_stats` / `rolling_corr` | Return `TimeSeriesData{T}` or `PanelData{T}` with `tcode` reset to `1` (`cumulate_data` and `compute_ratio` follow the same contract) |
+| `clean_outliers` / `winsorize_data` / `trim_data` | Return independent container of same type preserving dates, labels, weights, and panel keys |
 
 ## Methodology
 
-### Recursive Inversion Equations
+### Zero-IQR Guard and Recursive Inversion
 
-Given transformed observations ``z_1, \dots, z_m`` and pre-sample level anchors ``x_0`` (or ``x_0, x_1``), `inverse_tcode` integrates recursively to recover original levels ``\hat{x}_t``:
-
-```math
-\begin{aligned}
-\text{code } 2:\;& \hat{x}_t = \hat{x}_{t-1} + z_t, &
-\text{code } 3:\;& \widehat{\Delta x}_t = \widehat{\Delta x}_{t-1} + z_t,\;\; \hat{x}_t = \hat{x}_{t-1} + \widehat{\Delta x}_t, \\
-\text{code } 5:\;& \hat{x}_t = \exp\!\bigl(\ln \hat{x}_{t-1} + z_t\bigr), &
-\text{code } 6:\;& \widehat{\Delta \ln x}_t = \widehat{\Delta \ln x}_{t-1} + z_t,\;\; \hat{x}_t = \exp\!\bigl(\ln \hat{x}_{t-1} + \widehat{\Delta \ln x}_t\bigr), \\
-\text{code } 7:\;& \hat{g}_t = \hat{g}_{t-1} + z_t,\;\; \hat{x}_t = \hat{x}_{t-1}(1 + \hat{g}_t)
-\end{aligned}
-```
-
-where:
-- ``\hat{x}_0 = x_0`` initializes first-order codes (`2`, `5`)
-- ``\widehat{\Delta x}_0 = x_1 - x_0``, ``\widehat{\Delta \ln x}_0 = \ln x_1 - \ln x_0``, and ``\hat{g}_0 = x_1 / x_0 - 1`` initialize second-order codes (`3`, `6`, `7`)
-- codes `1` and `4` invert point-by-point via ``\hat{x}_t = z_t`` and ``\hat{x}_t = \exp(z_t)`` without requiring `x_prev`
-
-In `apply_filter`, each filter reports a valid index range ``[a_j, b_j]`` (`1:T` for HP, Beveridge–Nelson, Boosted HP, X-13, and Bandpass; interior subranges for Hamilton and Baxter–King). Every column is sliced to ``[\max_j a_j,\, \min_j b_j]`` so multivariate models receive synchronized panels.
+In `detect_outliers`, when a variable's interquartile range, scaled MAD (`1.4826 × MAD`), or standard deviation vanishes numerically (common on sparse or heavily tied series), screening disables cleanly with bounds `(-Inf, Inf)` instead of dividing by zero or flagging finite ties. Under `compose_transforms(t_1, ..., t_m)`, `apply_transform` executes stages `1 → m` forward while `invert_transform` unwinds `m → 1` in exact reverse order, mapping both forecast confidence bands and VAR impulse responses consistently.
 
 ### Error Diagnostics
 
-- `DataValidationError`: raised by vector `apply_tcode(y, tc)` (or container `apply_tcode(d; strict=true)`) when `tc ∈ (4, 5, 6)` encounters non-positive entries or `tc == 7` encounters zero lagged denominators (when `strict=false`, container `apply_tcode` emits a warning and falls back to code `2` while adjusting the row-loss budget); raised when trimming leaves fewer than `1` observation; or raised by `apply_filter` when filter valid ranges have an empty intersection.
-- `ArgumentError`: raised on `tcode ∉ 1:7`, mismatched `tcodes` or `specs` lengths, missing or short `x_prev` in `inverse_tcode`, unknown filter symbols, or invalid `component ∉ (:cycle, :trend)`.
+- `DataValidationError`: raised under `strict=true` for non-positive log-code entries or zero code-`7` lags, zero/missing `rebase_index` base averages, empty `apply_filter` intersections, or invalid weights.
+- `ArgumentError`: raised on `tcode ∉ 1:7`, unknown `method`/`action`/`kind`/`stat`, `threshold <= 0`, `degree < 0`, `base_value <= 0`, mismatched `DataTransform` `varnames`, or `by_group`/`by_time` on non-`PanelData`.
 
 ## References
 
@@ -170,4 +202,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [Missing Data Imputation](@ref missing_data_imputation), [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets), [Hodrick-Prescott Filtering](@ref hp_filter), [Hamilton Regression Filter](@ref hamilton_filter), [Band-Pass Filtering](@ref bandpass_filters), [Seasonal Adjustment](@ref seasonal_adjustment), [Data Architecture API](@ref api_data).
+**See also:** [Missing Data Imputation](@ref missing_data_imputation), [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets), [Time Series Containers](@ref time_series_data), [Hodrick-Prescott Filtering](@ref hp_filter), [Hamilton Regression Filter](@ref hamilton_filter), [Band-Pass Filtering](@ref bandpass_filters), [Data Architecture API](@ref api_data).

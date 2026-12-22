@@ -6,13 +6,13 @@ Static vector and high-resolution raster export converts any `PlotOutput` (or ba
 using MacroEconometricModels, DataFrames, LinearAlgebra, Random
 rng = Xoshiro(202617)
 
-# Empirical US monetary VAR(2) + IRF and benchmark IO Leontief model
+# Empirical US monetary VAR(2) + IRF and US BEA 15-sector 2022 IO Leontief model
 mp = dropna(load_example(:mp_shocks)[:, ["ygap", "infl", "ffr"]])
 var_m = estimate_var(mp, 2)
 irf_res = irf(var_m, 10; ci_method=:bootstrap, n_boot=40, seed=2026)
 p_irf = plot_result(irf_res; var="infl", shock="ffr")
 
-io_data = load_example(:wiot)
+io_data = load_example(:bea_io)
 leontief_m = leontief(io_data)
 p_io = plot_result(leontief_m)
 ```

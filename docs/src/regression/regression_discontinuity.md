@@ -1,11 +1,11 @@
 # [Regression Discontinuity Designs](@id regression_discontinuity)
 
-Regression discontinuity (RD) designs identify local average treatment effects when treatment assignment jumps discontinuously at a known threshold ``c`` of a continuous running variable ``X_i``. `MacroEconometricModels.jl` implements sharp and fuzzy local-polynomial RD estimation in [`estimate_rdd`](@ref) with MSE-optimal plug-in bandwidth selection, boundary kernels (`:triangular`, `:epanechnikov`, `:uniform`), and bias-corrected robust confidence intervals following the local-polynomial framework of Calonico, Cattaneo, and Titiunik (2014) and [fan_gijbels1996](@citet).
+Regression discontinuity (RD) designs identify local average treatment effects when treatment assignment jumps discontinuously at a known threshold ``c`` of a continuous running variable ``X_i``. `MacroEconometricModels.jl` implements sharp and fuzzy local-polynomial RD estimation in [`estimate_rdd`](@ref) with MSE-optimal plug-in bandwidth selection, boundary kernels (`:triangular`, `:epanechnikov`, `:uniform`), and bias-corrected robust confidence intervals following the local-polynomial framework of [calonico_cattaneo_titiunik2014](@citet) and [fan_gijbels1996](@citet).
 
 ## Syntax
 
 ```julia
-# Sharp or fuzzy local-polynomial Regression Discontinuity Design
+# Sharp or fuzzy local-polynomial Regression Discontinuity Design (array or CrossSectionData)
 rd = estimate_rdd(y, running;
                   cutoff=0.0,
                   fuzzy=nothing,
@@ -14,37 +14,30 @@ rd = estimate_rdd(y, running;
                   h=nothing,
                   b=nothing,
                   conf_level=0.90)
+rd = estimate_rdd(cs, depvar, running_var; cutoff=0.0, fuzzy=nothing,
+                  kernel=:triangular, p=1, h=nothing, b=nothing, conf_level=0.90)
 ```
 
 ## Quick Start
 
 ```@setup rdd_local
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260511)
-
-n_rd = 800
-x_rd = 2.0 .* rand(rng, n_rd) .- 1.0
-y_sharp = 0.5 .+ 1.2 .* x_rd .- 0.6 .* x_rd .^ 2 .+ 0.3 .* x_rd .^ 3 .+
-          1.5 .* (x_rd .>= 0.0) .+ 0.4 .* randn(rng, n_rd)
-
-# Fuzzy RD: scholarship eligibility at cutoff c = 0 increases take-up by 0.55
-p_treat = clamp.(0.18 .+ 0.08 .* x_rd .+ 0.55 .* (x_rd .>= 0.0), 0.05, 0.95)
-d_fuzzy = Float64.(rand(rng, n_rd) .< p_treat)
-y_fuzzy = 0.4 .+ 0.9 .* x_rd .- 0.3 .* x_rd .^ 2 .+
-          2.0 .* d_fuzzy .+ 0.45 .* randn(rng, n_rd)
+using MacroEconometricModels, LinearAlgebra, Statistics
+hs = load_example(:head_start_rd)
+hs_cutoff = 59.1984
 ```
 
-Estimate a sharp RD treatment jump at threshold ``c = 0`` using default local-linear regression (`p=1`), triangular boundary kernel, and MSE-optimal main and pilot bandwidths ``(h, b)``:
+Estimate the sharp RD effect of federal Head Start grant-writing assistance on child mortality ages 5–9 from amenable causes (`mort_hs`) across 639 US counties around the 1960 poverty-rate threshold ``c = 59.1984\%`` ([ludwig_miller2007](@cite); [calonico_cattaneo_titiunik2014](@cite)):
 
 ```@example rdd_local
-rd_sharp = estimate_rdd(y_sharp, x_rd; cutoff=0.0)
+rd_sharp = estimate_rdd(hs, :mort_hs, :povrate60; cutoff=hs_cutoff)
 report(rd_sharp)
 ```
 
-Estimate a fuzzy RD complier local average treatment effect by supplying the realized binary treatment vector `d_fuzzy` via `fuzzy`:
+Estimate the fuzzy RD local Wald effect by supplying actual 1968 Office of Economic Opportunity Head Start outlays per four-year-old child (`hs_spend_68`) via `fuzzy`:
 
 ```@example rdd_local
-rd_fuzzy = estimate_rdd(y_fuzzy, x_rd; cutoff=0.0, fuzzy=d_fuzzy)
+rd_fuzzy = estimate_rdd(hs, :mort_hs, :povrate60;
+                        cutoff=hs_cutoff, fuzzy=hs[:, "hs_spend_68"])
 report(rd_fuzzy)
 ```
 
@@ -68,45 +61,48 @@ where:
 
 ### Local Polynomial Sensitivity
 
-Because local-polynomial boundary regression trades smoothing bias against variance near ``x = c``, empirical RD studies routinely verify stability across alternative boundary kernels (`:triangular`, `:epanechnikov`, `:uniform`) and local-quadratic specifications (`p=2`; [fan_gijbels1996](@cite)):
+Replicate the rectangular-kernel (`h = 9.0`, `kernel = :uniform`) specification of [ludwig_miller2007](@citet) alongside Epanechnikov local-linear (`p = 1`) and triangular local-quadratic (`p = 2`) regressions ([fan_gijbels1996](@cite)):
 
 ```@example rdd_local
-rd_epan = estimate_rdd(y_sharp, x_rd; cutoff=0.0, kernel=:epanechnikov, p=1)
-rd_unif = estimate_rdd(y_sharp, x_rd; cutoff=0.0, kernel=:uniform, p=1)
-rd_quad = estimate_rdd(y_sharp, x_rd; cutoff=0.0, kernel=:triangular, p=2)
-report(rd_epan)
+rd_lm   = estimate_rdd(hs, :mort_hs, :povrate60; cutoff=hs_cutoff, h=9.0, kernel=:uniform)
+rd_epan = estimate_rdd(hs, :mort_hs, :povrate60; cutoff=hs_cutoff, kernel=:epanechnikov, p=1)
+rd_quad = estimate_rdd(hs, :mort_hs, :povrate60; cutoff=hs_cutoff, kernel=:triangular, p=2)
+report(rd_lm)
 report(rd_quad)
 ```
 
-Across all three kernels and both local-linear (`p=1`) and local-quadratic (`p=2`) orders, the bias-corrected estimate `tau_bias_corrected` stays tightly centered near the true jump ``1.5`` while `ci_robust` covers ``1.5`` with nominal confidence.
+Across all kernel choices and polynomial orders, the estimated mortality discontinuity at the ``59.1984\%`` cutoff remains negative—matching the original reduction of roughly ``1.9`` deaths per ``100{,}000`` children under the uniform `h = 9` bandwidth—while the positive fuzzy first-stage funding jump confirms higher federal outlays just above the threshold.
 
 ### Bandwidth Sensitivity
 
-In addition to automatic MSE-optimal selection (`h=nothing`, `b=nothing`), supply explicit scalar bandwidths `h` and `b` to inspect stability at tighter (``0.75\,h``) and wider (``1.25\,h``) neighborhoods around the cutoff:
+In addition to automatic MSE-optimal selection (`h=nothing`, `b=nothing`), supply explicit scalar bandwidths `h` and `b` to inspect stability at tighter (``0.75\,h``) and wider (``1.25\,h``) poverty-rate windows around ``59.1984\%``:
 
 ```@example rdd_local
 h_opt = rd_sharp.h
 b_opt = rd_sharp.b
-rd_narrow = estimate_rdd(y_sharp, x_rd; cutoff=0.0, h=0.75 * h_opt, b=0.75 * b_opt)
-rd_wide   = estimate_rdd(y_sharp, x_rd; cutoff=0.0, h=1.25 * h_opt, b=1.25 * b_opt)
+rd_narrow = estimate_rdd(hs, :mort_hs, :povrate60;
+                         cutoff=hs_cutoff, h=0.75 * h_opt, b=0.75 * b_opt)
+rd_wide   = estimate_rdd(hs, :mort_hs, :povrate60;
+                         cutoff=hs_cutoff, h=1.25 * h_opt, b=1.25 * b_opt)
 report(rd_narrow)
 report(rd_wide)
 ```
 
-As ``h`` narrows, effective window counts `(n_left, n_right)` shrink and `se_robust` widens, whereas bias-corrected point estimates remain stable when the conditional mean is smooth.
+As ``h`` narrows, effective county counts `(n_left, n_right)` shrink and `se_robust` widens, whereas point estimates preserve their negative sign across windows.
 
-### Density Continuity Screening
+### Placebo Outcome and Continuity Screening
 
-RD designs with arbitrary policy thresholds (such as a passing test score ``c = 50.0``) set `cutoff` directly. Running-variable continuity across the threshold can be examined alongside the effective left and right window counts via univariate kernel density estimation ([`estimate_kde`](@ref)) or quantile binscatter ([cattaneo_etal2024](@cite)):
+Valid RD identification requires that outcomes unaffected by the program show no discontinuity at the threshold and that the running variable exhibits no suspicious bunching. Evaluate injury-related child mortality (`mort_injury`, a placebo cause not targeted by Head Start nutrition and screening) and inspect the smooth kernel density of 1960 county poverty rates ([`estimate_kde`](@ref); [cattaneo_etal2024](@cite)):
 
 ```@example rdd_local
-score = 50.0 .+ 15.0 .* x_rd
-y_pass = 2.0 .+ 0.08 .* (score .- 50.0) .+ 1.2 .* (score .>= 50.0) .+ 0.4 .* randn(rng, n_rd)
-rd_score = estimate_rdd(y_pass, score; cutoff=50.0, conf_level=0.95)
-kd_score = estimate_kde(score; kernel=:epanechnikov, bw=:sj)
-report(rd_score)
-report(kd_score)
+rd_placebo = estimate_rdd(hs, :mort_injury, :povrate60;
+                          cutoff=hs_cutoff, h=9.0, kernel=:uniform)
+kd_pov = estimate_kde(hs[:, "povrate60"]; kernel=:epanechnikov, bw=:sj)
+report(rd_placebo)
+report(kd_pov)
 ```
+
+Unlike Head-Start-amenable mortality, child injury mortality displays a small, statistically insignificant jump near zero at ``59.1984\%``.
 
 ## Options
 
@@ -139,7 +135,7 @@ report(kd_score)
 
 ### Bias-Corrected Local-Polynomial Inference
 
-At the MSE-optimal main bandwidth ``h_{\mathrm{MSE}} \propto n^{-1/(2p+3)}``, leading smoothing bias is of the same asymptotic order as the standard error, causing conventional confidence intervals centered at ``\hat{\tau}_{\mathrm{conv}}`` to under-cover. Following Calonico, Cattaneo, and Titiunik (2014), `estimate_rdd` estimates the ``(p + 1)``-th derivative of the conditional expectation on each side ``s \in \{-, +\}`` using an order-``q = p + 1`` local polynomial at pilot bandwidth ``b``, expressing the bias-corrected boundary intercept linearly in the outcomes:
+At the MSE-optimal main bandwidth ``h_{\mathrm{MSE}} \propto n^{-1/(2p+3)}``, leading smoothing bias is of the same asymptotic order as the standard error, causing conventional confidence intervals centered at ``\hat{\tau}_{\mathrm{conv}}`` to under-cover. Following [calonico_cattaneo_titiunik2014](@citet), `estimate_rdd` estimates the ``(p + 1)``-th derivative of the conditional expectation on each side ``s \in \{-, +\}`` using an order-``q = p + 1`` local polynomial at pilot bandwidth ``b``, expressing the bias-corrected boundary intercept linearly in the outcomes:
 
 ```math
 \hat{\mu}_{s,\mathrm{bc}}(c) = w_{s,\mathrm{bc}}' y,

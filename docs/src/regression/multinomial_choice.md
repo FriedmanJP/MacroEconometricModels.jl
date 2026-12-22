@@ -7,9 +7,9 @@ Estimates unordered discrete-choice models over ``J \ge 3`` alternatives by McFa
 ```julia
 # Multinomial logit and Hausman-McFadden IIA test (matrix or CrossSectionData)
 m_ml = estimate_mlogit(y, X; cov_type=:ols, varnames=nothing, clusters=nothing,
-                       max_iter=200, tol=1e-8, depvar="y")
+                       max_iter=200, tol=default_abstol(T), depvar="y")
 m_ml = estimate_mlogit(cs, depvar, indepvars; intercept=true, cov_type=:ols,
-                       clusters=nothing, max_iter=200, tol=1e-8)
+                       clusters=nothing, max_iter=200, tol=default_abstol(T))
 me   = marginal_effects(m_ml; conf_level=DEFAULT_CI_MICRO)
 iia  = test_hausman_iia(m_ml; omit_category=2)
 
@@ -28,8 +28,7 @@ m_ri = estimate_ri_logit(choices, menu_attributes, env_id; state_id=nothing,
 ## Quick Start
 
 ```@setup mlogit_ex
-using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260509)
+using MacroEconometricModels, LinearAlgebra, Statistics
 mroz = load_example(:mroz)
 n_mroz = mroz.N_obs
 supply = [h == 0 ? 1 : h < 1000 ? 2 : h < 2000 ? 3 : 4 for h in mroz[:, "hours"]]
@@ -113,32 +112,48 @@ report(iia_ri)
 
 ### Estimating Rational Inattention Logit
 
-Across ``M = 3`` choice menus with ``J = 2`` options and ``S = 2`` states, [`estimate_ri_logit`](@ref) estimates preference parameters ``\beta`` and attention cost ``\omega`` by maximum likelihood via implicit differentiation through `solve_ri_discrete`, reporting a likelihood-ratio benchmark against standard fixed-intercept multinomial logit:
+Apply [`estimate_ri_logit`](@ref) directly to binary labor-force participation (`inlf`: stay home vs. participate) in [mroz1987](@cite) across ``M = 3`` schooling environments (`educ < 12`, `educ == 12`, `educ > 12`) and ``S = 4`` household states defined by `(exper > median(exper), kidslt6 == 0)`. Within each environment, cell-average experience and negative young-children count are centered at the Laplace-smoothed empirical prior mean and scaled to unit RMS so the payoff difference between working and staying home switches sign across states:
 
 ```@example mlogit_ex
-M_ri, J_ri, S_ri, K_ri, N_ri = 3, 2, 2, 1, 240
-menu_ri = randn(rng, J_ri, S_ri, K_ri, M_ri)
-base_ri = 0.6 .* randn(rng, J_ri, S_ri, M_ri)
-mu_ri = fill(1.0 / S_ri, S_ri)
-sols_ri = [solve_ri_discrete(base_ri[:, :, m] .+ 0.9 .* menu_ri[:, :, 1, m], mu_ri; omega=0.6)
-           for m in 1:M_ri]
-ch_ri = Vector{Int}(undef, N_ri)
-env_ri = Vector{Int}(undef, N_ri)
-st_ri = Vector{Int}(undef, N_ri)
-for i in 1:N_ri
-    m = rand(rng, 1:M_ri)
-    s = rand(rng, 1:S_ri)
-    env_ri[i] = m
-    st_ri[i] = s
-    p = sols_ri[m].cond_probs[:, s]
-    ch_ri[i] = rand(rng) <= p[1] ? 1 : 2
+choices_ri = Int.(mroz[:, "inlf"]) .+ 1
+educ_v = mroz[:, "educ"]
+exper_v = mroz[:, "exper"]
+k6_v = mroz[:, "kidslt6"]
+med_exp = median(exper_v)
+
+env_ri = [e < 12 ? 1 : (e == 12 ? 2 : 3) for e in educ_v]
+st_ri = [1 + (ex > med_exp ? 1 : 0) + 2 * (k6 == 0 ? 1 : 0)
+         for (ex, k6) in zip(exper_v, k6_v)]
+
+M_ri, S_ri, J_ri, K_ri = 3, 4, 2, 2
+raw_attr = zeros(S_ri, K_ri, M_ri)
+emp_cnt = zeros(S_ri, M_ri)
+for m in 1:M_ri
+    for s in 1:S_ri
+        idx = findall(i -> env_ri[i] == m && st_ri[i] == s, 1:n_mroz)
+        emp_cnt[s, m] = length(idx)
+        raw_attr[s, 1, m] = mean(exper_v[idx])
+        raw_attr[s, 2, m] = -mean(k6_v[idx])
+    end
+    w = (emp_cnt[:, m] .+ 1.0 / S_ri) ./ (sum(emp_cnt[:, m]) + 1.0)
+    for k in 1:K_ri
+        raw_attr[:, k, m] .-= dot(w, raw_attr[:, k, m])
+    end
 end
-m_ri = estimate_ri_logit(ch_ri, menu_ri, env_ri; state_id=st_ri,
-                         base_payoff=base_ri, varnames=["attr"])
+menu_ri = zeros(J_ri, S_ri, K_ri, M_ri)
+for k in 1:K_ri
+    sd_k = sqrt(mean(raw_attr[:, k, :] .^ 2))
+    menu_ri[2, :, k, :] .= raw_attr[:, k, :] ./ sd_k
+end
+
+m_ri = estimate_ri_logit(choices_ri, menu_ri, env_ri;
+                         state_id=st_ri, priors=:empirical,
+                         normalize=:omega_one,
+                         varnames=["exper_dev", "no_kids6_dev"])
 report(m_ri)
 ```
 
-With a known baseline payoff anchor (`base_payoff`), both the attribute weight ``\beta`` and the attention shadow cost ``\omega`` are separately identified (`normalize = :none`).
+Because `base_payoff` is omitted and `normalize = :omega_one` sets the shadow cost scale ``\omega = 1``, the estimated weights measure payoffs in units of the marginal cost of attention, and `report(m_ri)` compares the RI logit fit against a standard multinomial logit benchmark across all three schooling environments.
 
 ## Options
 
@@ -146,11 +161,11 @@ With a known baseline payoff anchor (`base_payoff`), both the attribute weight `
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
-| `cov_type` | `Symbol` | `:ols` | Covariance estimator: `:ols`, `:hc0`, `:hc1`, or `:cluster`. |
+| `cov_type` | `Symbol` | `:ols` | Covariance estimator: `:ols`, `:mle`, `:hc0`, `:hc1`, or `:cluster`. |
 | `varnames` | `Union{Nothing,Vector{String}}` | `nothing` | Regressor labels matching the columns of `X`. |
 | `clusters` | `Union{Nothing,AbstractVector}` | `nothing` | Cluster membership vector required when `cov_type = :cluster`. |
 | `max_iter` | `Int` | `200` | Maximum Newton–Raphson iterations. |
-| `tol` | `Real` | `1e-8` | Convergence tolerance (`default_abstol(T)`). |
+| `tol` | `Real` | `default_abstol(T)` | Convergence tolerance for Newton–Raphson optimization. |
 | `depvar` | `String` | `"y"` | Dependent variable label displayed in `report`. |
 | `intercept` | `Bool` | `true` | Prepend a constant column when calling the `CrossSectionData` method. |
 | `omit_category` | `Int` | *(required)* | 1-based category index omitted in `test_hausman_iia`. |

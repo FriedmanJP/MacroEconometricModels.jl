@@ -24,18 +24,25 @@ me = marginal_effects(m_logit; conf_level=0.90, n_quadrature=12)
 ## Quick Start
 
 ```@setup panel_bin
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260508)
+using MacroEconometricModels, DataFrames, LinearAlgebra, Statistics
 
-bin_sim = dgp_panel(rng; N=80, T=6, beta=[1.0, -0.7], sigma_u=1.0, kind=:logit)
-pd_bin = xtset(bin_sim.df, :id, :time)
+nls = load_example(:nls_wages)
+pd_nls = let df_nls = DataFrame(nls.data, nls.varnames)
+    df_nls.id = nls.group_id
+    df_nls.year = nls.time_id
+    df_nls.tenure_10 = df_nls.tenure ./ 10.0
+    df_nls.hours_10 = df_nls.hours ./ 10.0
+    df_nls.educ_c = df_nls.educ .- 12.0
+    xtset(df_nls, :id, :year)
+end
 ```
 
-Fit Chamberlain conditional fixed-effects logit (`model=:fe`) and random-effects logit (`model=:re`) on a binary panel with unobserved entity heterogeneity, then compute average marginal effects:
+Fit Chamberlain conditional fixed-effects logit (`model=:fe`) and random-effects logit (`model=:re`) for union membership (`union`) on the balanced BLS National Longitudinal Survey of Young Women panel (`load_example(:nls_wages)`: `320` women across `6` waves, 1980–1988, `98` union switchers; [bls_nls_yw](@cite)), then compute average marginal effects:
 
 ```@example panel_bin
-m_fe = estimate_panel_logit(pd_bin, :y, [:x1, :x2]; model=:fe)
-m_re = estimate_panel_logit(pd_bin, :y, [:x1, :x2]; model=:re, n_quadrature=12)
+tv_covs = [:lwage, :tenure_10, :hours_10, :married]
+m_fe = estimate_panel_logit(pd_nls, :union, tv_covs; model=:fe)
+m_re = estimate_panel_logit(pd_nls, :union, tv_covs; model=:re, n_quadrature=12)
 me_re = marginal_effects(m_re; n_quadrature=12)
 report(m_fe)
 report(me_re)
@@ -84,33 +91,36 @@ report(m_dem_fe)
 report(m_dem_cre)
 ```
 
-In the pooled specification, cross-country differences in income correlate strongly with democracy. Moving to conditional fixed effects (`:fe`) or Mundlak CRE (`:cre`) isolates within-country transitions over time; the coefficient on `mean_y_std` inside `:cre` captures the between-country unobserved heterogeneity correlation.
+In the pooled specification, cross-country differences in income correlate strongly with democracy. Moving to conditional fixed effects (`:fe`) or Mundlak CRE (`:cre`) isolates within-country transitions over time; the coefficient on `y_std_mean` inside `:cre` captures the between-country unobserved heterogeneity correlation.
 
 ### Correlated Random-Effects Probit
 
-When unobserved heterogeneity correlates with covariates, standard random-effects probit is inconsistent while Mundlak CRE probit recovers consistent within-unit slopes and population-averaged marginal effects ([wooldridge2010](@cite)):
+When unobserved worker heterogeneity correlates with wages, tenure, or hours, standard random-effects probit confounds within-worker and between-worker effects, whereas Mundlak CRE probit absorbs entity time means while retaining time-invariant schooling (`educ_c`) and demographic (`black`) indicators ([wooldridge2010](@cite)):
 
 ```@example panel_bin
-N_cr, T_cr = 100, 6
-n_cr = N_cr * T_cr
-id_cr = repeat(1:N_cr, inner=T_cr)
-t_cr  = repeat(1:T_cr, outer=N_cr)
-z_bar = repeat(randn(rng, N_cr), inner=T_cr)
-x1_cr = z_bar .+ randn(rng, n_cr)
-x2_cr = randn(rng, n_cr)
-alpha_cr = 0.7 .* z_bar .+ 0.6 .* repeat(randn(rng, N_cr), inner=T_cr)
-y_cr = Float64.((0.2 .+ 0.9 .* x1_cr .- 0.6 .* x2_cr .+ alpha_cr .+ randn(rng, n_cr)) .> 0)
-pd_cr = xtset(DataFrame(id=id_cr, t=t_cr, y=y_cr, x1=x1_cr, x2=x2_cr), :id, :t)
-
-m_pr_re  = estimate_panel_probit(pd_cr, :y, [:x1, :x2]; model=:re, n_quadrature=12)
-m_pr_cre = estimate_panel_probit(pd_cr, :y, [:x1, :x2]; model=:cre, n_quadrature=12)
+all_covs = [:lwage, :tenure_10, :hours_10, :married, :educ_c, :black]
+m_pr_re  = estimate_panel_probit(pd_nls, :union, all_covs; model=:re, n_quadrature=12)
+m_pr_cre = estimate_panel_probit(pd_nls, :union, all_covs; model=:cre, n_quadrature=12)
 me_pr    = marginal_effects(m_pr_cre; n_quadrature=12)
 report(m_pr_re)
 report(m_pr_cre)
 report(me_pr)
 ```
 
-Because `alpha_cr` loads positively on the group component of `x1_cr`, standard `:re` probit overstates the slope on `x1`, whereas `:cre` probit absorbs the correlated entity mean `mean_x1` and recovers the true structural parameters ``(0.9, -0.6)`` alongside delta-method average marginal effects.
+Because `model=:cre` automatically appends group means only for time-varying regressors (`lwage_mean`, `tenure_10_mean`, `hours_10_mean`, `married_mean`) and prunes duplicate means for time-invariant `educ_c` and `black`, the resulting `marginal_effects(m_pr_cre)` reports population-averaged partial effects solely for the original covariates.
+
+### Explicit Mundlak Means Augmentation
+
+When you want to inspect entity time means directly or reuse identical Mundlak terms across multiple panel estimators, call [`add_mundlak_means`](@ref) before fitting `model=:re`:
+
+```@example panel_bin
+pd_nls_m = add_mundlak_means(pd_nls; vars=tv_covs)
+mun_covs = vcat(all_covs, [:mean_lwage, :mean_tenure_10, :mean_hours_10, :mean_married])
+m_pr_mun = estimate_panel_probit(pd_nls_m, :union, mun_covs; model=:re, n_quadrature=12)
+report(m_pr_mun)
+```
+
+Passing the explicit `mean_*` columns produced by `add_mundlak_means` into `model=:re` reproduces the exact likelihood and parameter estimates of `model=:cre`.
 
 ## Options
 

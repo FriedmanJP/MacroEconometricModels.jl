@@ -1,39 +1,76 @@
 # [Official Input-Output Databases](@id official_io_databases)
 
-Reproducible empirical input-output pipelines separate raw archive acquisition and cryptographic verification from structured table parsing [miller_blair_2009](@cite). This page documents the built-in MRIO source registry (`list_io_sources`, `IOSourceTable`), offline-injectable archive downloaders for four credential-free databases (`download_io`, `download_icio`, `download_wiod`, `download_exiobase3`, `download_gloria`, `IOMetadata`), SHA-256 digest verification (`io_file_digest`, `IO_CHECKSUMS`), and built-in table parsers for OECD ICIO, WIOD, and generic delimited or spreadsheet tables (`parse_io`, `parse_icio`, `parse_wiod`).
+Reproducible empirical input-output pipelines separate raw archive acquisition and cryptographic verification from structured table parsing [miller_blair_2009](@cite). This page documents the built-in MRIO source registry (`list_io_sources`, `IOSourceTable`), offline-injectable archive downloaders for four credential-free databases (`download_io`, `download_icio`, `download_wiod`, `download_exiobase3`, `download_gloria`, `IOMetadata`), SHA-256 digest verification (`io_file_digest`, `IO_CHECKSUMS`), and built-in table parsers for OECD ICIO, WIOD, and generic delimited or spreadsheet tables (`parse_io`, `parse_icio`, `parse_wiod`). For offline empirical work without external downloads, the package bundles both `:wiod_mrio` (2009 WIOD 5-region × 6-sector MRIO, CC-BY-4.0) [timmer_etal2015](@cite) and `:bea_io` (US BEA 15-sector accounts for 2017 and 2022, Public Domain) [bea_io2024](@cite).
 
 ```@setup io_db
 using MacroEconometricModels, DataFrames, LinearAlgebra, Random
 rng = Xoshiro(202611)
 
+mrio = load_example(:wiod_mrio)
+bea  = load_example(:bea_io)
 work_dir = mktempdir()
 
-# Balanced two-country × two-sector OECD ICIO CSV fixture
-icio_csv = joinpath(work_dir, "ICIO2023_2020.csv")
-write(icio_csv, """
-,USA_S1,USA_S2,CHN_S1,CHN_S2,USA_HFCE,CHN_HFCE,OUT
-USA_S1,10,5,1,0,20,2,38
-USA_S2,3,15,0,1,25,1,45
-CHN_S1,1,1,12,4,2,28,48
-CHN_S2,0,0,3,10,1,22,36
-VA,24,24,32,21,0,0,101
-OUT,38,45,48,36,48,53,268
-""")
+function write_icio_csv(path, io_tbl, fd_labels)
+    n = length(io_tbl.x)
+    x_tot = sum(io_tbl.x)
+    open(path, "w") do f
+        println(f, "," * join(vcat(io_tbl.sectors, fd_labels, ["OUT"]), ","))
+        for i in 1:n
+            vals = vcat(io_tbl.Z[i, :], io_tbl.Y[i, :], [io_tbl.x[i]])
+            println(f, io_tbl.sectors[i] * "," * join(vals, ","))
+        end
+        n_fd = size(io_tbl.Y, 2)
+        for k in 1:size(io_tbl.va, 1)
+            vrow = io_tbl.va[k, :]
+            println(f, "VALU_" * io_tbl.va_cats[k] * "," *
+                    join(vcat(vrow, zeros(n_fd), [sum(vrow)]), ","))
+        end
+        out_cols = vcat(io_tbl.x, vec(sum(io_tbl.Y; dims=1)), [x_tot])
+        println(f, "OUT," * join(out_cols, ","))
+    end
+    return path
+end
 
-# OECD ICIO fixture with CN1/CN2 sub-national processing blocks
-icio_cnmx = joinpath(work_dir, "ICIO2023_cnmx_2020.csv")
-write(icio_cnmx, """
-,USA_S1,CN1_S1,CN2_S1,USA_HFCE,CN1_HFCE,CN2_HFCE,OUT
-USA_S1,10,2,1,20,3,1,37
-CN1_S1,1,8,2,2,14,1,28
-CN2_S1,0,1,6,1,2,13,23
-VA,26,17,14,0,0,0,57
-OUT,37,28,23,23,19,15,145
-""")
+fd_map = c -> replace(replace(replace(c, "_Consumption" => "_HFCE"),
+                              "_Government" => "_GGFC"),
+                      "_Investment" => "_GFCF")
 
-# Generic rectangular [Z Y] CSV fixture (two-sector block)
-generic_csv = joinpath(work_dir, "generic_2sec.csv")
-write(generic_csv, "150.0,500.0,350.0\n200.0,100.0,1700.0\n")
+# 1. Full 30×30 WIOD 2009 table serialized to OECD ICIO CSV layout
+icio_csv = write_icio_csv(joinpath(work_dir, "ICIO2023_2009.csv"),
+                          mrio, fd_map.(mrio.fd_cats))
+
+# 2. Sub-national CN1/CN2 fixture derived by splitting WIOD CHN (60% / 40%)
+sec_2 = Dict("Agriculture" => "Goods", "Mining_Utilities" => "Goods",
+             "Light_Mfg" => "Goods", "Heavy_HiTech_Mfg" => "Goods",
+             "Trade_Transport" => "Services", "Finance_Services" => "Services")
+m3 = io_aggregate(mrio; region_map=Dict("EUR" => "ROW", "JPN" => "ROW"),
+                  sector_map=sec_2)
+idx_s = [1, 2, 3, 4, 3, 4, 5, 6]
+w_s   = [1.0, 1.0, 0.6, 0.6, 0.4, 0.4, 1.0, 1.0]
+f_s   = [1, 2, 3, 4, 5, 6, 4, 5, 6, 7, 8, 9]
+wf_s  = [1.0, 1.0, 1.0, 0.6, 0.6, 0.6, 0.4, 0.4, 0.4, 1.0, 1.0, 1.0]
+Z_cn  = (w_s .* m3.Z[idx_s, idx_s]) .* w_s'
+Y_cn  = (w_s .* m3.Y[idx_s, f_s]) .* wf_s'
+va_cn = m3.va[:, idx_s] .* w_s'
+secs_cn = ["USA_Goods", "USA_Services", "CN1_Goods", "CN1_Services",
+           "CN2_Goods", "CN2_Services", "ROW_Goods", "ROW_Services"]
+fd_cn = ["USA_HFCE", "USA_GGFC", "USA_GFCF", "CN1_HFCE", "CN1_GGFC",
+         "CN1_GFCF", "CN2_HFCE", "CN2_GGFC", "CN2_GFCF",
+         "ROW_HFCE", "ROW_GGFC", "ROW_GFCF"]
+io_cn_src = IOData(Z_cn, Y_cn, va_cn; sectors=secs_cn,
+                   regions=["USA", "CN1", "CN2", "ROW"],
+                   fd_cats=fd_cn, va_cats=m3.va_cats, unit=m3.unit, year=2009)
+icio_cnmx = write_icio_csv(joinpath(work_dir, "ICIO2023_cnmx_2009.csv"),
+                           io_cn_src, fd_cn)
+
+# 3. Real 15-sector US BEA 2022 [Z Y] block written as generic CSV
+bea_csv = joinpath(work_dir, "bea_2022_block.csv")
+open(bea_csv, "w") do f
+    M = hcat(bea.Z, bea.Y)
+    for r in 1:size(M, 1)
+        println(f, join(M[r, :], ","))
+    end
+end
 ```
 
 ## Syntax
@@ -69,19 +106,19 @@ Inspect the four credential-free MRIO databases registered in the package:
 report(list_io_sources())
 ```
 
-Parse a labeled OECD ICIO CSV table via `parse_io(...; source=:icio)` and summarize the resulting `IOData` container:
+Parse the full 30-industry OECD-ICIO-formatted WIOD table via `parse_io(...; source=:icio, check=true)` and verify its recovered dimensions and balance:
 
 ```@example io_db
 io_icio = parse_io(icio_csv; source=:icio, check=true)
 report(io_icio)
 ```
 
-Parse a generic rectangular `[Z Y]` delimited file into an `IOData` table:
+Parse the generic rectangular 15-sector US BEA 2022 `[Z Y]` CSV file into an `IOData` container:
 
 ```@example io_db
-io_gen = parse_io(generic_csv; n_sectors=2, n_fd=1,
-                  sectors=["Agriculture", "Manufacturing"])
-report(io_gen)
+io_bea = parse_io(bea_csv; n_sectors=15, n_fd=6, sectors=bea.sectors,
+                  source=:generic, year=2022)
+report(io_bea)
 ```
 
 ## Model Specification
@@ -103,34 +140,34 @@ For OECD ICIO tables containing sub-national China (`CN1`, `CN2`) and Mexico (`M
 
 ### Injectable Offline Downloaders and SHA-256 Verification
 
-Every downloader separates network transport (`fetch` and `fetch_text`) from URL resolution and checksum auditing so institutional mirrors and offline test pipelines run deterministically without external HTTP traffic. Registering an archive's SHA-256 digest in `IO_CHECKSUMS` activates strict cryptographic verification on `verify = true`:
+Every downloader separates network transport (`fetch` and `fetch_text`) from URL resolution and checksum auditing so institutional mirrors and offline pipelines run deterministically without external HTTP traffic. Registering the SHA-256 digest of the WIOD-derived ICIO file in `IO_CHECKSUMS` enables strict cryptographic verification under `verify = true`:
 
 ```@example io_db
 dl_dir = joinpath(work_dir, "dl")
-stub_fetch(url, dest; kwargs...) = (mkpath(dirname(dest)); write(dest, "local-archive-bytes"); dest)
+local_fetch(url, dest; kwargs...) = (mkpath(dirname(dest)); write(dest, read(icio_csv)); dest)
 
-meta_fetch = download_io(:icio, dl_dir; version="v2016", years=[2000],
-                         fetch=stub_fetch, verify=false)
+meta_fetch = download_io(:icio, dl_dir; version="v2016", years=[2009],
+                         fetch=local_fetch, verify=false)
 saved_file = joinpath(dl_dir, meta_fetch.files[1].second)
 digest = io_file_digest(saved_file)
-url_2000 = meta_fetch.files[1].first
+url_2009 = meta_fetch.files[1].first
 
 meta_verified = try
-    MacroEconometricModels.IO_CHECKSUMS[url_2000] = digest
-    download_icio(dl_dir; version="v2016", years=[2000],
-                  fetch=stub_fetch, verify=true)
+    MacroEconometricModels.IO_CHECKSUMS[url_2009] = digest
+    download_icio(dl_dir; version="v2016", years=[2009],
+                  fetch=local_fetch, verify=true)
 finally
-    delete!(MacroEconometricModels.IO_CHECKSUMS, url_2000)
+    delete!(MacroEconometricModels.IO_CHECKSUMS, url_2009)
 end
 report(meta_verified)
 ```
 
 ### Sub-National OECD ICIO Block Aggregation
 
-Comparing `parse_icio(...; aggregate_cn_mx=true)` against `aggregate_cn_mx = false` illustrates how sub-national `CN1`/`CN2` blocks collapse into unified `CHN` industries and destination final-demand columns (`CHN_HFCE`), enabling immediate Koopman–Wang–Wei export decomposition:
+Parsing `icio_cnmx` (constructed by proportionally splitting the `CHN` block of `:wiod_mrio` into `CN1` and `CN2` processing blocks at `60%` and `40%` while preserving exact accounting closure) with `aggregate_cn_mx = true` recovers the unified `CHN` industries and destination final-demand columns (`CHN_HFCE`, `CHN_GGFC`, `CHN_GFCF`), enabling immediate Koopman–Wang–Wei export decomposition:
 
 ```@example io_db
-io_cn = parse_icio(icio_cnmx; year=2020, aggregate_cn_mx=true, check=true)
+io_cn = parse_icio(icio_cnmx; year=2009, aggregate_cn_mx=true, check=true)
 ed_cn = export_decomposition(io_cn, "USA")
 report(ed_cn)
 ```
@@ -164,7 +201,7 @@ report(ed_cn)
 | `sheet` | `Union{Integer,AbstractString}` | `1` | Worksheet index or name in `parse_wiod` and generic `.xlsx` parsing. |
 | `last_interind_code` | `AbstractString` | `"c35"` | Final inter-industry c-code marker in `parse_wiod` (`"c35"` for standard 35-sector WIOTs). |
 | `names` | `Symbol` | `:isic` | Sector naming mode in `parse_wiod`: `:isic`, `:full`, or `:c_codes`. |
-| `n_sectors` | `Int` | — | Number of intermediate sectors (required for generic `.csv`/`.tsv`/`.txt` parsing). |
+| `n_sectors` | `Int` | `0` | Number of intermediate sectors (`0` infers `size(raw, 1)` for generic `.csv`/`.tsv`/`.txt` parsing). |
 | `n_fd` | `Int` | `1` | Number of final-demand columns following `Z` in generic delimited/ZIP/XLSX parsing. |
 | `delim` | `AbstractChar` | `','` | Field delimiter for generic delimited parsing (e.g., `'\t'` for `.tsv`). |
 | `max_uncompressed` | `Integer` | `1_000_000_000` | Declared uncompressed byte ceiling enforced by the `ZipFile` extension zip-bomb guard. |

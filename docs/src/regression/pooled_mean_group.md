@@ -23,20 +23,33 @@ ht = test_hausman(m_pmg, m_mg)
 ## Quick Start
 
 ```@setup pmg_panel
-using MacroEconometricModels, DataFrames, LinearAlgebra, Random, Statistics
-rng = Xoshiro(20260507)
+using MacroEconometricModels, DataFrames, LinearAlgebra, Statistics
 
-pmg_sim = dgp_pmg(rng; theta=1.5, N=15, T=35, homogeneous=true)
-df_pmg = DataFrame(id=pmg_sim.id, t=repeat(1:35, outer=15),
-                   y=pmg_sim.Y, x=pmg_sim.X)
-pd_pmg = xtset(df_pmg, :id, :t)
+pwt = load_example(:pwt)
+pd_oecd = let df_pwt = DataFrame(country=pwt.group_names[pwt.group_id],
+                                 year=pwt.time_id,
+                                 rconna=pwt.data[:, findfirst(==("rconna"), pwt.varnames)],
+                                 rgdpna=pwt.data[:, findfirst(==("rgdpna"), pwt.varnames)])
+    df_oecd = filter(r -> 1970 <= r.year <= 2019 &&
+                          !isnan(r.rconna) && !isnan(r.rgdpna) &&
+                          r.rconna > 0 && r.rgdpna > 0, df_pwt)
+    cnts = combine(groupby(df_oecd, :country), nrow => :n_t)
+    keep_c = Set(cnts.country[cnts.n_t .== 50])
+    df_c = filter(r -> r.country in keep_c, df_oecd)
+    df_c.ln_c = log.(df_c.rconna)
+    df_c.ln_y = log.(df_c.rgdpna)
+    transform!(groupby(df_c, :country),
+               :ln_c => (x -> x .- mean(x)) => :ln_c,
+               :ln_y => (x -> x .- mean(x)) => :ln_y)
+    xtset(df_c, :country, :year)
+end
 ```
 
-Fit Pooled Mean Group (`method=:pmg`) and Mean Group (`method=:mg`) error-correction ARDL(1, 1) models on a panel with a common long-run elasticity ``\theta = 1.5`` and unit-specific adjustment speeds ``\varphi_i``, then test long-run homogeneity with `test_hausman`:
+Fit Pooled Mean Group (`method=:pmg`) and Mean Group (`method=:mg`) error-correction ARDL(1, 1) models relating log real consumption (`ln_c`) to log real GDP (`ln_y`) across 32 OECD economies from the Penn World Table 10.01 (`load_example(:pwt)`, 1970–2019; [feenstra_etal2015](@cite)), then test long-run slope homogeneity with `test_hausman`:
 
 ```@example pmg_panel
-m_pmg = estimate_pmg(pd_pmg, :y, :x; p=1, q=1, method=:pmg)
-m_mg  = estimate_pmg(pd_pmg, :y, :x; p=1, q=1, method=:mg)
+m_pmg = estimate_pmg(pd_oecd, :ln_c, :ln_y; p=1, q=1, method=:pmg, max_iter=300)
+m_mg  = estimate_pmg(pd_oecd, :ln_c, :ln_y; p=1, q=1, method=:mg)
 report(m_pmg)
 report(test_hausman(m_pmg, m_mg))
 ```
@@ -66,57 +79,46 @@ The three estimators place progressively stricter pooling restrictions across en
 
 ## Empirical Usage
 
-### OECD Macro Consumption Panel
+### Comparing Mean Group and Dynamic Fixed Effects
 
-Estimate a macro panel error-correction relationship between log real consumption (`ln_c`) and log real GDP (`ln_y`) across OECD countries from the Penn World Table 10.01 (`load_example(:pwt)`; [feenstra_etal2015](@cite)) over 1970–2019. Restricting to countries with complete 50-year series and demeaning each country's log levels around its sample mean (which leaves all long-run and short-run slopes invariant under `trend=:constant` while orthogonalizing the alternating profile-likelihood updates) gives a well-conditioned balanced macro panel suited for comparing PMG, MG, and DFE:
+Demeaning each country's log levels around its sample mean leaves all long-run and short-run slopes invariant under `trend=:constant` while orthogonalizing the alternating profile-likelihood updates in `:pmg`. Compare the unrestricted Mean Group (`:mg`) and fully pooled Dynamic Fixed Effects (`:dfe`) estimates on the same 32-country OECD consumption panel from 1970–2019:
 
 ```@example pmg_panel
-pwt = load_example(:pwt)
-df_pwt = DataFrame(country=pwt.group_names[pwt.group_id],
-                   year=pwt.time_id,
-                   rconna=pwt.data[:, findfirst(==("rconna"), pwt.varnames)],
-                   rgdpna=pwt.data[:, findfirst(==("rgdpna"), pwt.varnames)])
-df_oecd = filter(r -> 1970 <= r.year <= 2019 &&
-                      !isnan(r.rconna) && !isnan(r.rgdpna) &&
-                      r.rconna > 0 && r.rgdpna > 0, df_pwt)
-cnts = combine(groupby(df_oecd, :country), nrow => :n_t)
-keep_c = Set(cnts.country[cnts.n_t .== 50])
-df_c = filter(r -> r.country in keep_c, df_oecd)
-df_c.ln_c = log.(df_c.rconna)
-df_c.ln_y = log.(df_c.rgdpna)
-transform!(groupby(df_c, :country),
-           :ln_c => (x -> x .- mean(x)) => :ln_c,
-           :ln_y => (x -> x .- mean(x)) => :ln_y)
-pd_oecd = xtset(df_c, :country, :year)
-
-m_oecd_pmg = estimate_pmg(pd_oecd, :ln_c, :ln_y; p=1, q=1, method=:pmg, max_iter=300)
-m_oecd_mg  = estimate_pmg(pd_oecd, :ln_c, :ln_y; p=1, q=1, method=:mg)
 m_oecd_dfe = estimate_pmg(pd_oecd, :ln_c, :ln_y; p=1, q=1, method=:dfe)
-report(m_oecd_pmg)
+report(m_mg)
 report(m_oecd_dfe)
 ```
 
-Across OECD economies, the Pooled Mean Group estimator finds a negative error-correction speed ``\hat{\varphi} < 0`` and a long-run income elasticity of consumption close to unity, reflecting permanent-income cointegration while allowing country-specific short-run adjustment paths.
+Across OECD economies, all three estimators deliver a negative error-correction speed ``\hat{\varphi} < 0`` and a long-run income elasticity of consumption close to unity, reflecting permanent-income cointegration, while `:pmg` narrows the standard error on ``\hat{\theta}`` relative to `:mg` by pooling the common long-run elasticity without restricting country-specific short-run adjustment speeds.
 
-### Testing Long-Run Slope Homogeneity
+### Output and Capital Stock Across 38 OECD Economies
 
-Under long-run slope homogeneity (``H_0: \theta_1 = \dots = \theta_N = \theta``), both `:pmg` and `:mg` are consistent while `:pmg` is asymptotically efficient; under slope heterogeneity, `:mg` remains consistent whereas `:pmg` is inconsistent ([pesaran_shin_smith1999](@cite)). Apply `test_hausman` to the OECD consumption panel and to a calibrated heterogeneous-slope panel:
+Under long-run slope homogeneity (``H_0: \theta_1 = \dots = \theta_N = \theta``), both `:pmg` and `:mg` are consistent while `:pmg` is asymptotically efficient; under slope heterogeneity, `:mg` remains consistent whereas `:pmg` is inconsistent ([pesaran_shin_smith1999](@cite)). Examine the long-run elasticity between log real GDP (`rgdpna`) and log real capital stock (`rnna`) over 1995–2019, where all 38 OECD economies—including post-transition Central and Eastern European members—have complete 25-year series:
 
 ```@example pmg_panel
-report(test_hausman(m_oecd_pmg, m_oecd_mg))
+pd_cap = let df_pwt = DataFrame(country=pwt.group_names[pwt.group_id],
+                                year=pwt.time_id,
+                                rgdpna=pwt.data[:, findfirst(==("rgdpna"), pwt.varnames)],
+                                rnna=pwt.data[:, findfirst(==("rnna"), pwt.varnames)])
+    df_sub = filter(r -> 1995 <= r.year <= 2019 &&
+                         !isnan(r.rgdpna) && !isnan(r.rnna) &&
+                         r.rgdpna > 0 && r.rnna > 0, df_pwt)
+    df_sub.ln_gdp = log.(df_sub.rgdpna)
+    df_sub.ln_k = log.(df_sub.rnna)
+    transform!(groupby(df_sub, :country),
+               :ln_gdp => (x -> x .- mean(x)) => :ln_gdp,
+               :ln_k => (x -> x .- mean(x)) => :ln_k)
+    xtset(df_sub, :country, :year)
+end
 
-het_sim = dgp_pmg(rng; theta=1.5, N=20, T=40, homogeneous=false)
-df_het = DataFrame(id=het_sim.id, t=repeat(1:40, outer=20),
-                   y=het_sim.Y, x=het_sim.X)
-pd_het = xtset(df_het, :id, :t)
-
-m_het_pmg = estimate_pmg(pd_het, :y, :x; p=1, q=1, method=:pmg, max_iter=300)
-m_het_mg  = estimate_pmg(pd_het, :y, :x; p=1, q=1, method=:mg)
-report(m_het_mg)
-report(test_hausman(m_het_pmg, m_het_mg))
+m_cap_pmg = estimate_pmg(pd_cap, :ln_gdp, :ln_k; p=1, q=1, method=:pmg, max_iter=500)
+m_cap_mg  = estimate_pmg(pd_cap, :ln_gdp, :ln_k; p=1, q=1, method=:mg)
+report(m_cap_pmg)
+report(m_cap_mg)
+report(test_hausman(m_cap_pmg, m_cap_mg))
 ```
 
-When individual long-run slopes genuinely differ (`homogeneous=false`), the Hausman test rejects pooling and directs inference toward the unrestricted Mean Group estimate.
+Comparing `m_cap_pmg` and `m_cap_mg` via `test_hausman` assesses directly whether the long-run output–capital elasticity can be pooled across mature and catching-up economies or whether diverse growth regimes call for the unrestricted Mean Group estimate.
 
 ## Options
 

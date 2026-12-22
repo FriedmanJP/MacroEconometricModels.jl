@@ -23,17 +23,27 @@ pd_bal = balance_panel(pd; method=:dfm, r=3, p=2)
 
 ```@setup nc_dfm
 using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202632)
 
-sim_mf = dgp_mixed_frequency_panel(rng; nM=6, nQ=1, T=120,
-                                   ragged=1, ragged_target=true, burn=60)
-Y_mf = sim_mf.Y
+md = load_example(:fred_md)
+qd = load_example(:fred_qd)
+m_cols = ["INDPRO", "PAYEMS", "MANEMP", "UNRATE", "RPI", "RETAILx"]
+md_tr = apply_tcode(md[:, m_cols])["1990-01" => "2019-12", :]
+qd_tr = apply_tcode(qd[:, ["GDPC1"]])["1990Q1" => "2019Q4", :]
+panel_ts = align_data(md_tr, qd_tr; join=:left, target_frequency=Monthly, low_freq_anchor=:end)
+
+# Annualized % growth units matching 400*dlog(GDPC1), with Dec 2019 ragged edge
+Y_mf = copy(to_matrix(panel_ts))
+Y_mf[:, [1, 2, 3, 5, 6]] .*= 1200.0
+Y_mf[:, 7] .*= 400.0
+Y_mf[end, 7] = NaN      # 2019Q4 real GDP not yet published
+Y_mf[end, 5:6] .= NaN   # Dec 2019 RPI and RETAILx publication lag
 ```
 
-Estimate a mixed-frequency Dynamic Factor Model with 6 monthly indicators and 1 quarterly target observed every third month (with ragged-edge missingness at the end of the sample):
+Estimate a mixed-frequency Dynamic Factor Model on 6 monthly `FRED-MD` indicators and quarterly US real GDP (`GDPC1`) from `FRED-QD` [mccracken_ng2016, mccracken_ng2020](@cite), aligned in one call via [`align_data`](@ref):
 
 ```@example nc_dfm
-m_dfm = estimate_nowcast_dfm(Y_mf, 6, 1; r=2, p=1, idio=:ar1, max_iter=100)
+m_dfm = estimate_nowcast_dfm(Y_mf, 6, 1; r=2, p=1, idio=:ar1, max_iter=200,
+                             varnames=panel_ts.varnames, dates=panel_ts.dates)
 @assert m_dfm.converged
 report(m_dfm)
 ```
@@ -84,9 +94,10 @@ Calling `nowcast(m_dfm)` returns a [`NowcastResult`](@ref) packaging the smoothe
 Real-world nowcasting panels often combine global business-cycle co-movement with sector-specific cycles (such as hard real activity versus surveys or financial indicators) [banbura_modugno2014](@cite), [foroni2015](@cite). Passing a binary `blocks` matrix restricts each block factor to load solely on its assigned subset of variables while maintaining a global factor across all series:
 
 ```@example nc_dfm
-blocks_2 = hcat(ones(Int, 7), [1, 1, 1, 0, 0, 0, 1])
+blocks_2 = hcat(ones(Int, 7), [1, 1, 1, 1, 0, 0, 1])
 m_blk = estimate_nowcast_dfm(Y_mf, 6, 1;
-                             r=1, p=1, idio=:ar1, blocks=blocks_2, max_iter=100)
+                             r=1, p=1, idio=:ar1, blocks=blocks_2, max_iter=200,
+                             varnames=panel_ts.varnames, dates=panel_ts.dates)
 @assert m_blk.converged
 report(m_blk)
 ```
@@ -105,7 +116,8 @@ report(fc_dfm)
 For upstream preprocessing of ragged-edge `TimeSeriesData` containers, [`balance_series`](@ref) invokes the DFM Kalman smoother directly to impute every interior gap and end-of-sample `NaN`:
 
 ```@example nc_dfm
-ts_m = TimeSeriesData(copy(Y_mf[:, 1:6]); varnames=["m$i" for i in 1:6])
+ts_m = TimeSeriesData(copy(Y_mf[:, 1:6]); varnames=m_cols,
+                      frequency=Monthly, dates=panel_ts.dates)
 ts_bal = balance_series(ts_m; method=:dfm, r=2, p=1)
 @assert count(isnan, ts_bal.data) == 0
 report(nowcast(m_blk))

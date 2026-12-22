@@ -39,6 +39,9 @@ using MacroEconometricModels, LinearAlgebra, Random, Statistics
 rng = Xoshiro(20260501)
 mroz = load_example(:mroz)
 mroz_w = keeprows(mroz, mroz[:, "inlf"] .== 1.0)
+cnty = load_example(:us_counties)
+state_cl = Int.(cnty[:, "state_fips"])
+coords_c = hcat(cnty[:, "lat"], cnty[:, "lon"])
 ```
 
 Fit a Mincer log-wage regression on the 428 working women in the Mroz [mroz1987](@cite) dataset with heteroskedasticity-consistent (`:hc1`) standard errors:
@@ -92,37 +95,37 @@ report(inf)
 ![Cross-sectional coefficient forest plot with confidence intervals](../assets/plots/micro_coef_forest.svg)
 ![Cross-sectional coefficient forest plot with confidence intervals (dark)](../assets/plots/micro_coef_forest_dark.svg)
 
-### Few-Cluster Wild Bootstrap Inference
+### State-Clustered Wild Bootstrap Inference
 
-Standard cluster-robust Wald tests over-reject when the number of clusters ``G`` is small [cameron_gelbach_miller2011](@cite). In a 10-cluster cross-section with intra-cluster correlation ``\rho = 0.4``, [`wild_cluster_bootstrap`](@ref) imposes the null hypothesis (WCR, `imposenull = true`) and enumerates all ``2^{10} = 1024`` Rademacher sign vectors (or draws `n_boot` bootstrap replications) to obtain finite-sample p-values and test-inverted confidence intervals:
+When observations are grouped within uneven state-level clusters, standard cluster-robust Wald tests can distort finite-sample size [cameron_gelbach_miller2008](@cite), [cameron_gelbach_miller2011](@cite). Using 238 US counties across 48 contiguous-state clusters (`state_fips`) from the merged Census, BEA, and BLS benchmark [census_cbp_bea_bls](@cite), regress log per-capita personal income on the county unemployment rate and land area with state-clustered covariance, then run the null-imposed wild cluster bootstrap (WCR, `imposenull = true`):
 
 ```@example ols_wls
-d_cl = dgp_cross_section(rng; kind=:cluster, beta=[0.5, 1.2, -0.6],
-                         N=180, G=10, cluster_rho=0.4)
-m_cl = estimate_reg(d_cl.y, d_cl.X; cov_type=:cluster, clusters=d_cl.clust,
-                    varnames=["const", "x1", "x2"])
+m_cl = estimate_reg(cnty, :log_pc_income, [:unemp_rate, :land_area];
+                    cov_type=:cluster, clusters=state_cl)
 report(m_cl)
 ```
 
 ```@example ols_wls
-wcb = wild_cluster_bootstrap(m_cl, "x1", 0.0; clusters=d_cl.clust,
-                             n_boot=256, ci=true, ci_gridpoints=15, rng=rng)
+wcb = wild_cluster_bootstrap(m_cl, "unemp_rate", 0.0; clusters=state_cl,
+                             n_boot=499, ci=true, ci_gridpoints=15, rng=rng)
 report(wcb)
 ```
 
-The wild cluster bootstrap widens the confidence interval relative to the asymptotic normal approximation while firmly rejecting ``H_0: \beta_1 = 0``.
+Because ``2^{48}`` exceeds `n_boot`, [`wild_cluster_bootstrap`](@ref) automatically draws `499` cluster-level Rademacher sign vectors (while switching to exact enumeration whenever ``2^G \le \texttt{n\_boot}``). Higher county unemployment is strongly associated with lower per-capita personal income, and the test-inverted bootstrap interval confirms the rejection of ``H_0: \beta_{\text{unemp\_rate}} = 0``.
 
 ### Spatial-HAC Standard Errors
 
-When cross-sectional residuals correlate across geographic locations within radius `cutoff`, pass `cov_type = :conley` together with coordinate matrix `coords` (`n × d`). Spatial weights follow a Bartlett or uniform kernel under `:euclidean` or great-circle `:haversine` (km) distance, with optional panel serial-correlation lags via `time` and `time_cutoff`:
+When cross-sectional residuals correlate across neighboring geographic units within radius `cutoff`, pass `cov_type = :conley` together with coordinate matrix `coords` (`n × 2`) [conley1999](@cite). Using authentic US Census Gazetteer county internal-point centroid coordinates (`lat`, `lon` in decimal degrees) [census_cbp_bea_bls](@cite), estimate the same income equation with a 250 km great-circle `:haversine` Bartlett kernel:
 
 ```@example ols_wls
-coords_sp = 10.0 .* rand(rng, size(mroz_w.data, 1), 2)
-m_conley = estimate_reg(mroz_w, :lwage, [:educ, :exper, :expersq, :city];
-                        cov_type=:conley, coords=coords_sp, cutoff=2.0,
-                        conley_kernel=:bartlett, conley_psd=true)
+m_conley = estimate_reg(cnty, :log_pc_income, [:unemp_rate, :land_area];
+                        cov_type=:conley, coords=coords_c, cutoff=250.0,
+                        conley_kernel=:bartlett, conley_metric=:haversine,
+                        conley_psd=true)
 report(m_conley)
 ```
+
+Unlike state-level clustering, which imposes zero covariance across state borders, the Haversine Conley estimator smoothly down-weights cross-county error covariance between neighboring counties within 250 km regardless of administrative boundaries.
 
 ### Automated Variable Selection
 

@@ -30,28 +30,33 @@ ir_dr = irf(dr_lp; conf_level=0.68)
 
 ```@setup lp_prop
 using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202625)
+mp = load_example(:mp_shocks)
+mp_sub = mp["1969Q1" => "2007Q4", ["ygap", "infl", "ffr", "lpcom"]]
+mp_mat = to_matrix(mp_sub)
 
-sim_ps = dgp_propensity(rng; N=220, tau=1.0, beta_ps=[0.5, 0.3], gamma_y=[0.7, -0.4])
-# Construct a bivariate macro outcome panel driven by the discrete policy treatment
-Y_ps = hcat(sim_ps.Y, 0.5 .* sim_ps.Y .+ 0.4 .* randn(rng, length(sim_ps.Y)))
-var_names = ["output_growth", "credit_growth"]
+# Discrete quarterly Fed tightening indicator: 1{Δffr_t > 0} (1969Q3 to 2007Q4, T = 154)
+Y_mp = mp_mat[3:end, 1:2]
+dffr = diff(mp_mat[:, 3])
+D_hike = dffr[2:end] .> 0.0
+# Predetermined policy-rule covariates disjoint from lagged [ygap, infl] controls
+X_cov = hcat(mp_mat[2:(end - 1), 3], dffr[1:(end - 1)], mp_mat[2:(end - 1), 4])
+var_names = ["ygap", "infl"]
 ```
 
-Estimate dynamic average treatment effects via trimmed inverse propensity weighting with a logit policy-choice model:
+Estimate dynamic average treatment effects of discrete Federal Reserve rate hikes (`1{Δffr_t > 0}`) on the US output gap and inflation [angrist_jorda_kuersteiner2018](@cite) via trimmed inverse propensity weighting with a logit policy-choice model:
 
 ```@example lp_prop
-ps_lp = estimate_propensity_lp(Y_ps, sim_ps.D, sim_ps.X, 6;
-                               ps_method=:logit, trimming=(0.02, 0.98),
+ps_lp = estimate_propensity_lp(Y_mp, D_hike, X_cov, 8;
+                               ps_method=:logit, trimming=(0.05, 0.95),
                                lags=2, varnames=var_names)
 report(ps_lp)
 ```
 
-Estimate the doubly robust AIPW local projection on the same policy intervention sample:
+Estimate the doubly robust AIPW local projection on the same Federal Reserve policy-change sample:
 
 ```@example lp_prop
-dr_lp = estimate_doubly_robust_lp(Y_ps, sim_ps.D, sim_ps.X, 6;
-                                  ps_method=:logit, trimming=(0.02, 0.98),
+dr_lp = estimate_doubly_robust_lp(Y_mp, D_hike, X_cov, 8;
+                                  ps_method=:logit, trimming=(0.05, 0.95),
                                   lags=2, varnames=var_names)
 report(dr_lp)
 ```
@@ -83,14 +88,14 @@ ir_dr = irf(dr_lp; conf_level=0.68)
 report(ir_dr)
 ```
 
-On the calibrated policy design (`tau = 1.0`), both IPW and doubly robust estimators recover the unit impact treatment effect on `output_growth`, with tighter standard errors under AIPW.
+Both IPW and doubly robust estimators trace the dynamic macroeconomic adjustment following discrete quarterly tightening cycles using predetermined funds-rate levels, lagged policy momentum, and commodity prices in the selection equation.
 
 ### Probit Propensity Link Sensitivity
 
 Switching `ps_method=:probit` replaces the logistic link with a standard normal probit link, while adjusting `trimming=(0.05, 0.95)` bounds extreme weights when covariate overlap is narrow. Calling `propensity_diagnostics(ps_lp)` returns treated and control propensity-score quantiles, common-support coverage fractions, and raw versus IPW-weighted standardized mean differences (`balance.max_weighted < balance.max_raw`) to audit covariate balance before interpreting dynamic ATEs.
 
 ```@example lp_prop
-dr_probit = estimate_doubly_robust_lp(Y_ps, sim_ps.D, sim_ps.X, 6;
+dr_probit = estimate_doubly_robust_lp(Y_mp, D_hike, X_cov, 8;
                                       ps_method=:probit, trimming=(0.05, 0.95),
                                       lags=2, varnames=var_names)
 report(dr_probit)

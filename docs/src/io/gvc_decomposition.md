@@ -1,48 +1,13 @@
 # [Global Value Chain Decomposition](@id gvc_decomposition)
 
-Global value chain (GVC) accounting traces value added across multi-stage international production networks, separating domestic value added ultimately absorbed abroad from foreign intermediate content and cross-border double counting [hummels_ishii_yi2001](@cite), [koopman_wang_wei2014](@cite). This page documents vertical specialization (`vertical_specialization`, `VerticalSpecialization`) and the exact nine-term Koopman–Wang–Wei gross-export decomposition (`export_decomposition`, `ExportDecomposition`).
+Global value chain (GVC) accounting traces value added across multi-stage international production networks, separating domestic value added ultimately absorbed abroad from foreign intermediate content and cross-border double counting [hummels_ishii_yi2001](@cite), [koopman_wang_wei2014](@cite). This page documents vertical specialization (`vertical_specialization`, `VerticalSpecialization`) and the exact nine-term Koopman–Wang–Wei gross-export decomposition (`export_decomposition`, `ExportDecomposition`) applied to the bundled five-region WIOD 2009 global MRIO table (`:wiod_mrio`, CC-BY-4.0) [timmer_etal2015](@cite).
 
 ```@setup io_gvc
 using MacroEconometricModels, DataFrames, LinearAlgebra, Random
 rng = Xoshiro(202607)
 
-# Koopman-Wang-Wei (2014) Section 2.4 benchmark: two countries × one sector
-Z_kww = [50.0 50.0;
-          0.0  0.0]
-Y_kww = [30.0 20.0;
-         50.0  0.0]
-va_kww = reshape([100.0, 0.0], 1, 2)
-io_kww = IOData(Z_kww, Y_kww, va_kww;
-                sectors=["A_goods", "B_goods"], regions=["A", "B"],
-                fd_cats=["A_fd", "B_fd"], va_cats=["VA"],
-                unit="Billion USD")
-
-# Three-country × two-sector MRIO exhibiting third-country re-exports (T3 > 0)
-Z_3r = [
-    18.0  8.0   4.0  2.0   3.0  1.0;
-     6.0 14.0   2.0  3.0   1.0  2.0;
-     3.0  2.0  16.0  7.0   4.0  2.0;
-     1.0  2.0   5.0 12.0   2.0  3.0;
-     2.0  1.0   3.0  2.0  15.0  6.0;
-     1.0  1.0   2.0  2.0   4.0 11.0
-]
-Y_3r = [
-    40.0  8.0  6.0;
-    36.0  6.0  4.0;
-     7.0 34.0  9.0;
-     5.0 30.0  6.0;
-     6.0  8.0 32.0;
-     4.0  5.0 28.0
-]
-x_3r = vec(sum(Z_3r; dims=2)) .+ vec(sum(Y_3r; dims=2))
-va_3r = reshape(x_3r .- vec(sum(Z_3r; dims=1)), 1, 6)
-io_3r = IOData(Z_3r, Y_3r, va_3r;
-               sectors=["USA_Goods", "USA_Services",
-                        "EUR_Goods", "EUR_Services",
-                        "JPN_Goods", "JPN_Services"],
-               regions=["USA", "EUR", "JPN"],
-               fd_cats=["USA_FD", "EUR_FD", "JPN_FD"],
-               va_cats=["VA"], unit="Billion USD")
+# Bundled 5-region (USA, CHN, EUR, JPN, ROW) × 6-sector WIOD 2009 MRIO table
+mrio = load_example(:wiod_mrio)
 ```
 
 ## Syntax
@@ -57,24 +22,24 @@ ed = export_decomposition(io, region=nothing)
 
 ## Quick Start
 
-Decompose Country A's gross exports in the canonical two-country Koopman–Wang–Wei benchmark into domestic value added (`DVA`), returned domestic value added (`RDV`), foreign value added (`FVA`), and pure double counting (`PDC`):
+Decompose China's gross exports (`CHN`) into domestic value added (`DVA`), returned domestic value added (`RDV`), foreign value added (`FVA`), and pure double counting (`PDC`):
 
 ```@example io_gvc
-ed_A = export_decomposition(io_kww, "A")
-report(ed_A)
+ed_chn = export_decomposition(mrio, "CHN")
+report(ed_chn)
 ```
 
-Measure Country B's vertical specialization (foreign intermediate content embodied in its exports):
+Measure China's vertical specialization (foreign intermediate content embodied in its gross exports):
 
 ```@example io_gvc
-vs_B = vertical_specialization(io_kww, "B")
-report(vs_B)
+vs_chn = vertical_specialization(mrio, "CHN")
+report(vs_chn)
 ```
 
-Compute the full nine-term decomposition for `USA` in the three-country MRIO economy:
+Compute the corresponding nine-term decomposition for the United States (`USA`):
 
 ```@example io_gvc
-ed_usa = export_decomposition(io_3r, "USA")
+ed_usa = export_decomposition(mrio, "USA")
 report(ed_usa)
 ```
 
@@ -92,7 +57,7 @@ where:
 - ``\mathrm{VS1}_s`` (`vs1`) measures region ``s``'s domestic value added embodied in trading partners' gross exports (forward GVC linkage),
 - ``\mathrm{VS}_s / (\mathbf{1}' E^{s*})`` (`vs_share`) and ``\mathrm{DC}_s / (\mathbf{1}' E^{s*})`` (`dc_share`) express foreign and domestic content as shares of gross exports.
 
-`export_decomposition` partitions total gross exports ``\mathbf{1}' E^{s*}`` exhaustively into the nine terms of equation (36) in [koopman_wang_wei2014](@citet), grouped into four economic aggregates plus the Johnson–Noguera value-added-to-gross-exports ratio (`vax_ratio`):
+`export_decomposition` partitions total gross exports ``\mathbf{1}' E^{s*}`` exhaustively into the nine terms of equation (36) in [koopman_wang_wei2014](@citet), grouped into four economic aggregates plus the value-added-to-gross-exports ratio (`vax_ratio`):
 
 ```math
 \mathbf{1}' E^{s*} = \underbrace{(T_1 + T_2 + T_3)}_{\mathrm{DVA}_s} + \underbrace{(T_4 + T_5)}_{\mathrm{RDV}_s} + \underbrace{(T_7 + T_8)}_{\mathrm{FVA}_s} + \underbrace{(T_6 + T_9)}_{\mathrm{PDC}_s}, \qquad \mathrm{VAX}_s = \frac{\mathrm{DVA}_s}{\mathbf{1}' E^{s*}}
@@ -108,52 +73,65 @@ where:
 
 ### Backward and Forward GVC Participation
 
-Comparing `vertical_specialization` across `USA`, `EUR`, and `JPN` in `io_3r` contrasts upstream intermediate suppliers (`vs1 / gross_exports`) against downstream assembly hubs (`vs_share`):
+Evaluating `vertical_specialization` across all five regions (`USA`, `CHN`, `EUR`, `JPN`, `ROW`) contrasts downstream assembly hubs (high `VS_Share`) against upstream component suppliers (high `VS1_Share`):
 
 ```@example io_gvc
-vs_usa = vertical_specialization(io_3r, "USA")
-vs_eur = vertical_specialization(io_3r, "EUR")
-vs_jpn = vertical_specialization(io_3r, "JPN")
-report(vs_usa)
+regs = ["USA", "CHN", "EUR", "JPN", "ROW"]
+vs_all = [vertical_specialization(mrio, r) for r in regs]
+report(vs_all[1])
 ```
 
 ```@example io_gvc
-DataFrame(Region = ["USA", "EUR", "JPN"],
-          Gross_Exports = round.([vs_usa.gross_exports, vs_eur.gross_exports, vs_jpn.gross_exports]; digits=2),
-          VS_Share = round.([vs_usa.vs_share, vs_eur.vs_share, vs_jpn.vs_share]; digits=4),
-          VS1_Share = round.([vs_usa.vs1 / vs_usa.gross_exports,
-                              vs_eur.vs1 / vs_eur.gross_exports,
-                              vs_jpn.vs1 / vs_jpn.gross_exports]; digits=4))
+DataFrame(Region = regs,
+          Gross_Exports = round.([v.gross_exports for v in vs_all]; digits=1),
+          VS_Share = round.([v.vs_share for v in vs_all]; digits=4),
+          VS1_Share = round.([v.vs1 / v.gross_exports for v in vs_all]; digits=4),
+          DC_Share = round.([v.dc_share for v in vs_all]; digits=4))
 ```
 
-A higher `VS_Share` reflects heavier reliance on imported intermediates per dollar of exports, whereas a higher `VS1_Share` indicates an upstream supplier whose intermediates are further processed and re-exported by trading partners.
+China records the highest backward participation (`VS_Share = 18.6%`) and lowest forward participation (`VS1_Share = 10.0%`), reflecting its downstream processing role in 2009 global supply chains. Japan shows the opposite profile (`VS1_Share = 16.4%`), supplying precision intermediates embodied in trading partners' exports.
 
 ### Nine-Term Koopman–Wang–Wei Breakdown
 
-In the two-country benchmark `io_kww`, Country A exports `50` in intermediates to Country B (which re-exports them as final goods back to Country A) and `20` in direct final goods to Country B. Thus Country A's `70` of gross exports splits into `20` of `DVA` and `50` of `RDV`, while Country B's `50` of gross exports consists entirely of foreign value added (`FVA = 50`).
+Comparing `export_decomposition` across all five regions summarizes how domestic content, returned value added, foreign content, and double counting vary across major trading blocs (Million USD):
 
-![Koopman-Wang-Wei gross export decomposition in the two-country benchmark](../assets/plots/io_kww_decomp.svg)
-![Koopman-Wang-Wei gross export decomposition in the two-country benchmark (dark)](../assets/plots/io_kww_decomp_dark.svg)
+```@example io_gvc
+ed_all = [export_decomposition(mrio, r) for r in regs]
+DataFrame(Region = regs,
+          DVA = round.([e.dva for e in ed_all]; digits=1),
+          RDV = round.([e.rdv for e in ed_all]; digits=1),
+          FVA = round.([e.fva for e in ed_all]; digits=1),
+          PDC = round.([e.pdc for e in ed_all]; digits=1),
+          VAX_Ratio = round.([e.vax_ratio for e in ed_all]; digits=4))
+```
 
-In the three-country economy `io_3r`, inspecting all nine individual terms (`ed_usa.terms`) shows strictly positive third-country re-export absorption (`T_3`) alongside domestic and foreign double counting (`T_6`, `T_9`):
+![Illustrative two-country Koopman-Wang-Wei gross export decomposition schematic](../assets/plots/io_kww_decomp.svg)
+![Illustrative two-country Koopman-Wang-Wei gross export decomposition schematic (dark)](../assets/plots/io_kww_decomp_dark.svg)
+
+Inspecting all nine individual terms side by side for `USA` and `CHN` shows strictly positive values across every route, including third-country re-exports (``T_3``) and both domestic and foreign double counting (``T_6``, ``T_9``):
 
 ```@example io_gvc
 DataFrame(Term = ["T$k" for k in 1:9],
           Aggregate = ["DVA", "DVA", "DVA", "RDV", "RDV", "PDC", "FVA", "FVA", "PDC"],
-          USA_Value = round.(ed_usa.terms; digits=4))
+          USA = round.(ed_usa.terms; digits=1),
+          CHN = round.(ed_chn.terms; digits=1))
 ```
+
+China's exports concentrate in direct final shipments (``T_1 = 532.1`` billion USD exceeds ``T_2 = 485.6`` billion USD) and carry higher foreign value added in final exports (``T_7 = 120.1`` billion USD), pushing its VAX ratio (`0.798`) below the United States (`0.830`). By contrast, US intermediate exports absorbed directly by partners (``T_2 = 746.1`` billion USD) are more than twice direct final exports, and US returned domestic value added (`49.6` billion USD) nearly triples China's (`16.9` billion USD).
 
 ### Sectoral Export Attribution
 
-`ExportDecomposition.by_sector` disaggregates `(DVA, RDV, FVA, PDC)` across each exporting sector type of the chosen country:
+`ExportDecomposition.by_sector` disaggregates `(DVA, RDV, FVA, PDC)` across the six ISIC sector groups so that each row sums identically to that sector's gross exports:
 
 ```@example io_gvc
-DataFrame(Sector = ed_usa.sectors,
-          DVA = round.(ed_usa.by_sector[:, 1]; digits=3),
-          RDV = round.(ed_usa.by_sector[:, 2]; digits=3),
-          FVA = round.(ed_usa.by_sector[:, 3]; digits=3),
-          PDC = round.(ed_usa.by_sector[:, 4]; digits=3))
+DataFrame(Sector = ed_chn.sectors,
+          DVA = round.(ed_chn.by_sector[:, 1]; digits=1),
+          RDV = round.(ed_chn.by_sector[:, 2]; digits=1),
+          FVA = round.(ed_chn.by_sector[:, 3]; digits=1),
+          PDC = round.(ed_chn.by_sector[:, 4]; digits=1))
 ```
+
+In China, `Heavy_HiTech_Mfg` and `Light_Mfg` together generate `84.5%` of gross exports and absorb the vast majority of embodied foreign value added (`FVA`) and double-counted cross-border intermediates (`PDC`).
 
 ## Options
 

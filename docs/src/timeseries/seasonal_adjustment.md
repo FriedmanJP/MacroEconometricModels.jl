@@ -3,29 +3,14 @@
 Seasonal adjustment removes recurring calendar and within-year fluctuations from monthly and quarterly macroeconomic series so underlying trend-cycle movements and irregular shocks can be interpreted cleanly. This page documents [`filter_x13`](@ref), a pure-Julia implementation of the X-13ARIMA-SEATS framework supporting automatic regARIMA modeling, outlier adjustment, calendar regressors, canonical SEATS signal extraction, and iterative X-11 moving-average decomposition.
 
 ```@setup x13_sa
-using MacroEconometricModels, Random, Statistics
-rng = Xoshiro(2026)
+using MacroEconometricModels, Statistics
 
-# Box-Jenkins monthly international airline passengers (1949–1960, 144 obs.)
-airline = Float64[
-    112,118,132,129,121,135,148,148,136,119,104,118,
-    115,126,141,135,125,149,170,170,158,133,114,140,
-    145,150,178,163,172,178,199,199,184,162,146,166,
-    171,180,193,181,183,218,230,242,209,191,172,194,
-    196,196,236,235,229,243,264,272,237,211,180,201,
-    204,188,235,227,234,264,302,293,259,229,203,229,
-    242,233,267,269,270,315,364,347,312,274,237,278,
-    284,277,317,313,318,374,413,405,355,306,271,306,
-    315,301,356,348,355,422,465,467,404,347,305,336,
-    340,318,362,348,363,435,491,505,404,359,310,337,
-    360,342,406,396,420,472,548,559,463,407,362,405,
-    417,391,419,461,472,535,622,606,508,461,390,432]
-
-# Quarterly macroeconomic series with drift, seasonal pattern, and irregular noise (120 qtrs)
-T_q = 120
-t_q = collect(1.0:T_q)
-seas_q = [-3.2, 1.4, 4.1, -2.3]
-y_qtr = 100.0 .+ 0.35 .* t_q .+ [seas_q[mod1(t, 4)] for t in 1:T_q] .+ 0.8 .* randn(rng, T_q)
+# US Census monthly NSA indicators (1992M01–2025M12) and BEA quarterly NSA Real GDP (2002Q1–2025Q4)
+nsa_m     = load_example(:us_nsa)
+nsa_q     = load_example(:us_nsa_q)
+rsx_15y   = nsa_m["2011M01" => "2025M12", ["RSXFSN"]]
+houst_15y = nsa_m["2011M01" => "2025M12", ["HOUSTNSA"]]
+gdp_q     = nsa_q[:, ["ND000334Q"]]
 ```
 
 ## Syntax
@@ -50,17 +35,17 @@ sa  = adjusted(r)    # seasonally adjusted series
 
 ## Quick Start
 
-Seasonally adjust the 144-month Box-Jenkins airline passengers series using canonical SEATS decomposition under a multiplicative log transformation:
+Seasonally adjust US Census Advance Retail Sales (`RSXFSN`, 2011M01–2025M12) [census_bea_nsa](@cite) using canonical SEATS decomposition under a multiplicative log transformation:
 
 ```@example x13_sa
-r_seats = filter_x13(airline; frequency=12, method=:seats, transform=:log)
+r_seats = filter_x13(rsx_15y; frequency=12, method=:seats, transform=:log, outliers=false)
 report(r_seats)
 ```
 
-Run the nonparametric iterative X-11 decomposition on the same monthly series:
+Run the nonparametric iterative X-11 decomposition on the same monthly retail sales series:
 
 ```@example x13_sa
-r_x11 = filter_x13(airline; frequency=12, method=:x11, transform=:log)
+r_x11 = filter_x13(rsx_15y; frequency=12, method=:x11, transform=:log, outliers=false)
 report(r_x11)
 ```
 
@@ -94,10 +79,10 @@ where:
 
 ### Automatic SEATS Signal Extraction
 
-Leaving `transform=:auto` compares level and log specifications via Jacobian-adjusted AICC, automatically selecting the multiplicative log transform on the growing-amplitude Box-Jenkins airline passengers series [box_jenkins1970](@cite) before running TRAMO-style model identification and SEATS spectral factorization:
+Leaving `transform=:auto` compares level and log specifications via Jacobian-adjusted AICC before running TRAMO-style model identification and SEATS spectral factorization. Applied to US Census monthly housing starts (`HOUSTNSA`, 2011M01–2025M12), automatic selection captures the pronounced winter trough and spring-summer building peak:
 
 ```@example x13_sa
-r_auto = filter_x13(airline; frequency=12, method=:seats, transform=:auto)
+r_auto = filter_x13(houst_15y; frequency=12, method=:seats, transform=:auto, outliers=false)
 report(r_auto)
 ```
 
@@ -106,20 +91,20 @@ report(r_auto)
 
 ### Explicit Airline Model Under X-11
 
-When institutional conventions fix the seasonal ARIMA order—such as the canonical airline model ``(0, 1, 1)(0, 1, 1)_{12}``—passing `model=(0, 1, 1, 0, 1, 1)` bypasses automatic order search while retaining outlier adjustment and iterative X-11 Henderson/seasonal moving-average filtering:
+When institutional conventions fix the seasonal ARIMA order—such as the canonical Box-Jenkins airline model ``(0, 1, 1)(0, 1, 1)_{12}`` [box_jenkins1970](@cite)—passing `model=(0, 1, 1, 0, 1, 1)` bypasses automatic order search while running iterative X-11 Henderson and seasonal moving-average filtering:
 
 ```@example x13_sa
-r_x11_fixed = filter_x13(airline; frequency=12, method=:x11,
-                         transform=:log, model=(0, 1, 1, 0, 1, 1))
+r_x11_fixed = filter_x13(rsx_15y; frequency=12, method=:x11, transform=:log,
+                         model=(0, 1, 1, 0, 1, 1), outliers=false)
 report(r_x11_fixed)
 ```
 
-### Quarterly Additive Adjustment
+### Quarterly Real GDP Adjustment
 
-For quarterly macroeconomic series with constant-amplitude seasonality (`frequency=4`), setting `transform=:none` fits an additive decomposition whose seasonal factors oscillate around zero:
+Applying [`filter_x13`](@ref) with `frequency=4` and `transform=:log` to BEA NIPA Table 8.1.6 not-seasonally-adjusted quarterly Real GDP (`ND000334Q`, 2002Q1–2025Q4) [census_bea_nsa](@cite) extracts multiplicative quarterly factors removing recurring first-quarter troughs and fourth-quarter spending surges:
 
 ```@example x13_sa
-r_qtr = filter_x13(y_qtr; frequency=4, method=:seats, transform=:none)
+r_qtr = filter_x13(gdp_q; frequency=4, method=:seats, transform=:log, outliers=false)
 report(r_qtr)
 ```
 
@@ -169,4 +154,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [Hodrick-Prescott Filtering](@ref hp_filter), [Band-Pass Filtering](@ref bandpass_filters), [Seasonal ARIMA Models](@ref sarima), [Unobserved Components Models](@ref unobserved_components), [Univariate Time Series API](@ref api_timeseries).
+**See also:** [Hodrick-Prescott Filtering](@ref hp_filter), [Band-Pass Filtering](@ref bandpass_filters), [Seasonal ARIMA Models](@ref sarima), [Unobserved Components Models](@ref unobserved_components), [Macroeconomic Benchmark Datasets](@ref macroeconomic_datasets), [Univariate Time Series API](@ref api_timeseries).

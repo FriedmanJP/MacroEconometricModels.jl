@@ -15,23 +15,33 @@ news = nowcast_news(model, X_old, X_new, target_period;
 
 ```@setup nc_news
 using MacroEconometricModels, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202635)
 
-sim_mf = dgp_mixed_frequency_panel(rng; nM=6, nQ=1, T=120,
-                                   ragged=1, ragged_target=true, burn=60)
-Y_new = copy(sim_mf.Y)
+md = load_example(:fred_md)
+qd = load_example(:fred_qd)
+m_cols = ["INDPRO", "PAYEMS", "MANEMP", "UNRATE", "RPI", "RETAILx"]
+md_tr = apply_tcode(md[:, m_cols])["1990-01" => "2019-12", :]
+qd_tr = apply_tcode(qd[:, ["GDPC1"]])["1990Q1" => "2019Q4", :]
+panel_ts = align_data(md_tr, qd_tr; join=:left, target_frequency=Monthly, low_freq_anchor=:end)
 
-# Construct earlier vintage: 6 recent releases not yet published + 1 historical revision
+# December 2019 vintage: all 6 Dec monthly releases observed; 2019Q4 GDP pending
+Y_new = copy(to_matrix(panel_ts))
+Y_new[:, [1, 2, 3, 5, 6]] .*= 1200.0
+Y_new[:, 7] .*= 400.0
+Y_new[end, 7] = NaN
+
+# Consecutive November 2019 vintage: Dec activity/labor, Nov income/sales pending + Sep PAYEMS revision
 Y_old = copy(Y_new)
-Y_old[end - 1, 1:3] .= NaN
-Y_old[end - 2, 4:6] .= NaN
-Y_old[end - 3, 1] += 0.15
+Y_old[end, 1:6] .= NaN
+Y_old[end - 1, 5:6] .= NaN
+Y_old[end - 3, 2] -= 0.25
 
-m_dfm  = estimate_nowcast_dfm(Y_new, 6, 1; r=2, p=1, idio=:ar1, max_iter=100)
-m_bvar = estimate_nowcast_bvar(Y_new, 6, 1; lags=3, prior=:conjugate, max_iter=1000, tol=1e-4)
+m_dfm = estimate_nowcast_dfm(Y_new, 6, 1; r=2, p=1, idio=:ar1, max_iter=200,
+                             varnames=panel_ts.varnames, dates=panel_ts.dates)
+m_bvar = estimate_nowcast_bvar(Y_new, 6, 1; lags=2, prior=:conjugate, max_iter=1000, tol=1e-4,
+                               varnames=panel_ts.varnames, dates=panel_ts.dates)
 ```
 
-Decompose the current-quarter target nowcast revision between `Y_old` and `Y_new` at the series level on the Dynamic Factor Model and verify the exact accounting identity:
+Decompose the 2019Q4 US real GDP (`GDPC1`) nowcast update between consecutive November and December 2019 vintages of `FRED-MD` and `FRED-QD` [mccracken_ng2016, mccracken_ng2020](@cite) on the Dynamic Factor Model and verify the exact accounting identity:
 
 ```@example nc_news
 news_ser = nowcast_news(m_dfm, Y_old, Y_new, size(Y_new, 1); target_var=7)
@@ -41,13 +51,13 @@ news_ser = nowcast_news(m_dfm, Y_old, Y_new, size(Y_new, 1); target_var=7)
 report(news_ser)
 ```
 
-Aggregate the identical data releases into thematic macroeconomic groups (`Real Activity`, `Surveys and Prices`, `GDP`):
+Aggregate the eight monthly data releases into thematic macroeconomic groups (`Production and Labor`, `Income and Sales`, `GDP`):
 
 ```@example nc_news
 news_grp = nowcast_news(m_dfm, Y_old, Y_new, size(Y_new, 1);
                         target_var=7,
-                        groups=[1, 1, 1, 2, 2, 2, 3],
-                        group_names=["Real Activity", "Surveys and Prices", "GDP"])
+                        groups=[1, 1, 1, 1, 2, 2, 3],
+                        group_names=["Production and Labor", "Income and Sales", "GDP"])
 report(news_grp)
 ```
 
@@ -90,21 +100,23 @@ The identical [`nowcast_news`](@ref) verb dispatches onto a fitted [`NowcastBVAR
 ```@example nc_news
 news_bvar = nowcast_news(m_bvar, Y_old, Y_new, size(Y_new, 1);
                          target_var=7,
-                         groups=[1, 1, 1, 2, 2, 2, 3],
-                         group_names=["Real Activity", "Surveys and Prices", "GDP"])
+                         groups=[1, 1, 1, 1, 2, 2, 3],
+                         group_names=["Production and Labor", "Income and Sales", "GDP"])
 @assert abs((news_bvar.old_nowcast + sum(news_bvar.impact_news) +
              news_bvar.impact_revision + news_bvar.impact_reestimation) -
             news_bvar.new_nowcast) < 1e-10
 report(news_bvar)
 ```
 
-Both state-space engines isolate the six new monthly releases from the single historical data revision at `t = T - 3` while satisfying the exact vintage accounting identity to machine precision.
+Both state-space engines isolate the eight newly published monthly releases from the September 2019 `PAYEMS` historical revision while satisfying the exact vintage accounting identity to machine precision.
 
 ## Options
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
 | `target_var` | `Int` | `size(X_new, 2)` | Column index of the target variable whose nowcast revision is decomposed. |
+| `dates` | `Union{Nothing,AbstractVector}` | `nothing` | Optional observation date labels overriding `model.dates`. |
+| `varnames` | `Union{Nothing,Vector{String}}` | `nothing` | Optional variable display names overriding `model.varnames`. |
 | `groups` | `Union{Vector{Int},Nothing}` | `nothing` | Integer group assignment (`1..G`) per variable (`nothing` treats each variable as its own group). |
 | `group_names` | `Union{Vector{String},Nothing}` | `nothing` | Human-readable labels aligned with `1:maximum(groups)`. |
 
