@@ -145,6 +145,7 @@ const _MEM_STAT_MODEL_UNION = Union{
     QuantileFAVAR, QuantileFactorPanelModel,
     RIEstimationResult, RILogitModel,
     LeontiefModel, GhoshModel, SVARModel,
+    MIPooledModel,
 }
 
 StatsAPI.coeftable(m::_MEM_STAT_MODEL_UNION; level::Real=default_ci_level(m)) =

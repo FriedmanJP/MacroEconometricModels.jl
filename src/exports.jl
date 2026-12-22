@@ -676,9 +676,10 @@ export select_arima_order, auto_arima, ic_table
 export estimate_arfima, ARFIMAModel
 export test_gph, test_local_whittle, GPHResult, LocalWhittleResult
 
-# State-space module (EV-37, #445): public Kalman MLE + TVP regression
+# State-space module (EV-37, #445; #1125): public Kalman MLE, TVP regression, BSM & Durbin-Koopman simulation smoother
 export StateSpaceModel, StateSpaceForecast, SteadyStateKalman, steady_state_kalman
-export estimate_statespace, estimate_tvp_reg, estimate_local_level, estimate_local_linear_trend
+export estimate_statespace, estimate_tvp_reg, estimate_local_level, estimate_local_linear_trend, estimate_basic_structural
+export kalman_simulation_smoother
 
 # =============================================================================
 # Exports - Non-Gaussian VAR Identification
@@ -863,17 +864,31 @@ export thresholds, ModelCoefTable
 export AbstractMacroData, TimeSeriesData, PanelData, CrossSectionData
 export Frequency, Daily, Weekly, Monthly, Quarterly, SemiAnnual, Yearly, Mixed, Other
 
-# Constructors and accessors
-export varnames, frequency, time_index, obs_id, rename_vars!
+# Constructors, ergonomics, cross-section & panel operators (#1119)
+export varnames, frequency, time_index, obs_id, obs_labels, with_obs_labels, with_weights, rename_vars!
 export set_time_index!, set_obs_id!, desc, vardesc, set_desc!, with_desc, set_vardesc!, dates, set_dates!, with_dates, time_labels
+export drop_missing, subset_data, with_vars, keep_vars, drop_vars, rename_vars
+export encode_dummies, add_interactions, add_polynomials, bin_quantiles
 export xtset, isbalanced, groups, ngroups, group_data, PanelSummary, panel_summary
 export panel_lag, panel_lead, panel_diff, add_panel_lag, add_panel_lead, add_panel_diff
+export cross_section_at, collapse_panel, transform_within, transform_between, transform_fod
+export add_mundlak_means, add_event_time, make_event_indicators
 
-# Validation
+# Validation, outliers, missingness diagnostics & single/multiple imputation (#1119, #1125)
 export DataDiagnostic, diagnose, fix, dropna, keeprows, validate_for_model
+export OutlierDiagnostic, detect_outliers, clean_outliers, winsorize_data, trim_data
+export MissingDiagnostic, MCARTestResult, diagnose_missing, test_mcar
+export ImputationResult, MultipleImputationData, MIPooledModel, MIWaldTestResult
+export impute_data, impute_multiple, pool_mi, test_wald_mi
 
-# Transformations
+# Transformations, reversible scaling, growth/rolling & frequency alignment (#1119)
 export apply_tcode, inverse_tcode, apply_filter
+export DataTransform, scale_data, demean_data, detrend_data, rebase_index
+export transform_tcode, compose_transforms, apply_transform, invert_transform
+export lag_data, lead_data, diff_data, compute_growth
+export rolling_stats, rolling_corr, cumulate_data, compute_ratio
+export RaggedEdgeSummary, aggregate_frequency, disaggregate_frequency, align_data
+export inspect_ragged_edge, trim_ragged_edge, extract_balanced, pad_horizon
 
 # Summary statistics
 export DataSummary, describe_data

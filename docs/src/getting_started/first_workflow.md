@@ -11,16 +11,16 @@ rng = Xoshiro(42)
 
 We construct a three-variable monthly US monetary VAR following [sims1980](@citet) using the bundled **FRED-MD** database (`114` US federal public-domain monthly series, January 2026 vintage [mccracken_ng2016](@cite)). Calling `load_example(:fred_md)` returns a [`TimeSeriesData`](@ref) container carrying variable names, monthly frequency, and official transformation codes.
 
-We slice industrial production (`INDPRO`), consumer prices (`CPIAUCSL`), and the federal funds rate (`FEDFUNDS`), drop incomplete leading rows with `dropna`, apply each series' codebook transformation via `apply_tcode`, and display the resulting summary table with `report(describe_data(d))`:
+We slice industrial production (`INDPRO`), consumer prices (`CPIAUCSL`), and the federal funds rate (`FEDFUNDS`), extract the longest contiguous hole-free balanced subperiod with `extract_balanced`, apply each series' codebook transformation via `apply_tcode`, and display the resulting summary table with `report(describe_data(d))`:
 
 ```@example first_wf
 fred = load_example(:fred_md)
-raw  = dropna(fred[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]])
+raw  = extract_balanced(fred[:, ["INDPRO", "CPIAUCSL", "FEDFUNDS"]])
 d    = apply_tcode(raw)
 report(describe_data(d))
 ```
 
-`apply_tcode` converts `INDPRO` to monthly log differences (output growth), `CPIAUCSL` to second log differences (change in monthly inflation), and `FEDFUNDS` to first differences in percentage points. Metadata travels automatically through 2D slicing, `dropna`, `apply_tcode`, and model estimators such as `estimate_var` (matrix-only utilities such as `select_lag_order` accept `to_matrix(d)`). Use `diagnose(raw)` to audit missing, non-finite, or constant columns before cleaning, and `inverse_tcode` to map transformed forecasts back to original levels (see [Time Series Containers](@ref time_series_data) and [Stationarity Transformations](@ref stationarity_transforms)).
+`apply_tcode` converts `INDPRO` to monthly log differences (output growth), `CPIAUCSL` to second log differences (change in monthly inflation), and `FEDFUNDS` to first differences in percentage points. Metadata travels automatically through 2D slicing, `extract_balanced`, `apply_tcode`, and model estimators such as `estimate_var` (matrix-only utilities such as `select_lag_order` accept `to_matrix(d)`). Use `diagnose(raw)` to audit missing, non-finite, or constant columns before cleaning, and `inverse_tcode` to map transformed forecasts back to original levels (see [Time Series Containers](@ref time_series_data) and [Stationarity Transformations](@ref stationarity_transforms)).
 
 ## Lag Selection
 

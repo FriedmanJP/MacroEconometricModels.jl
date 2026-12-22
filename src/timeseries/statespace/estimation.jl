@@ -10,8 +10,8 @@ state-space module (EV-37, #445). All filtering/smoothing is routed through the
 consolidated kernel `_kalman_filter!` / `_rts_smoother` (`src/core/kalman_kernel.jl`)
 — NO sixth filter is introduced here.
 
-The Durbin–Koopman (2002) simulation smoother (a SHOULD in the EV-37 spec, for later
-Bayesian reuse) is DEFERRED: this release ships the RTS mean/covariance smoother only.
+The exact Durbin–Koopman (2002) simulation smoother is implemented in
+`src/timeseries/statespace/sim_smoother.jl` (`kalman_simulation_smoother`).
 """
 
 # -----------------------------------------------------------------------------
@@ -319,6 +319,146 @@ function estimate_local_linear_trend(y; init_mode::Symbol=:kappa, kappa::Real=1e
     return estimate_statespace(ydat, build, θ0; init_mode=init_mode, kappa=kappa,
                                theta_transform=(θ -> exp.(θ)), display_names=["σ²_ε", "σ²_ξ", "σ²_ζ"],
                                dates=dts)
+end
+
+# -----------------------------------------------------------------------------
+# Basic Structural Model (Harvey 1989) helpers & public estimator
+# -----------------------------------------------------------------------------
+function _bsm_infer_period(y, s::Union{Nothing,Int})
+    if s !== nothing
+        s >= 2 || throw(ArgumentError(
+            "estimate_basic_structural: seasonal period s must be >= 2, got $s"))
+        return s
+    end
+    if y isa TimeSeriesData
+        f = frequency(y)
+        f === Monthly && return 12
+        f === Quarterly && return 4
+        f === SemiAnnual && return 2
+        throw(ArgumentError(
+            "estimate_basic_structural: cannot infer seasonal period s for frequency $f; pass s >= 2 explicitly."))
+    end
+    throw(ArgumentError(
+        "estimate_basic_structural: seasonal period s must be supplied for non-TimeSeriesData input (e.g. s=4 or s=12)."))
+end
+
+function _bsm_matrices(θ::AbstractVector, s::Int, seasonal::Symbol)
+    S = float(eltype(θ))
+    m = s + 1
+    Z = zeros(S, 1, m)
+    Z[1, 1] = one(S)
+    Z[1, 3] = one(S)
+    H = fill(exp(θ[1]), 1, 1)
+    Tm = zeros(S, m, m)
+    Tm[1, 1] = one(S)
+    Tm[1, 2] = one(S)
+    Tm[2, 2] = one(S)
+    if seasonal === :dummy
+        for j in 3:m
+            Tm[3, j] = -one(S)
+        end
+        for j in 4:m
+            Tm[j, j - 1] = one(S)
+        end
+        Rm = zeros(S, m, 3)
+        Rm[1, 1] = one(S)
+        Rm[2, 2] = one(S)
+        Rm[3, 3] = one(S)
+        Q = Matrix{S}(Diagonal([exp(θ[2]), exp(θ[3]), exp(θ[4])]))
+        return (Z=Z, H=H, T=Tm, Q=Q, R=Rm)
+    end
+    idx = 3
+    n_harm = div(s, 2)
+    for j in 1:n_harm
+        λ = S(2 * π * j / s)
+        if s % 2 == 0 && j == n_harm
+            Tm[idx, idx] = -one(S)
+            Z[1, idx] = one(S)
+            idx += 1
+        else
+            c_λ = cos(λ)
+            s_λ = sin(λ)
+            Tm[idx, idx] = c_λ
+            Tm[idx, idx + 1] = s_λ
+            Tm[idx + 1, idx] = -s_λ
+            Tm[idx + 1, idx + 1] = c_λ
+            Z[1, idx] = one(S)
+            idx += 2
+        end
+    end
+    qdiag = fill(exp(θ[4]), m)
+    qdiag[1] = exp(θ[2])
+    qdiag[2] = exp(θ[3])
+    Q = Matrix{S}(Diagonal(qdiag))
+    Rm = Matrix{S}(I, m, m)
+    return (Z=Z, H=H, T=Tm, Q=Q, R=Rm)
+end
+
+"""
+    estimate_basic_structural(y; s=nothing, seasonal=:dummy, init_mode=:kappa,
+                              kappa=1e6, max_iter=1000, tol=nothing, dates=nothing) -> StateSpaceModel
+
+Fit Harvey's (1989) Basic Structural Model (local linear trend plus seasonal state block)
+by prediction-error-decomposition MLE via the Kalman filter and RTS smoother:
+
+    yₜ = μₜ + γₜ + εₜ,       εₜ ~ N(0, σ²_ε)
+    μₜ₊₁ = μₜ + βₜ + ξₜ,     ξₜ ~ N(0, σ²_ξ)
+    βₜ₊₁ = βₜ + ζₜ,          ζₜ ~ N(0, σ²_ζ)
+
+where `γₜ` is an `(s - 1)`-state seasonal component of period `s` using either the
+dummy-variable specification (`seasonal=:dummy`, `γₜ₊₁ = -∑ⱼ γₜ₊₁₋ⱼ + ωₜ`) or the
+trigonometric harmonic specification (`seasonal=:trigonometric`). Missing (`NaN`)
+observations at leading, interior, or trailing positions are handled natively by the
+Kalman likelihood.
+
+# Arguments
+- `y`: univariate `AbstractVector`, single-column `AbstractMatrix`, or `TimeSeriesData`.
+
+# Keyword Arguments
+- `s::Union{Nothing,Int}=nothing`: seasonal period (`>= 2`). When `nothing`, inferred from `TimeSeriesData` frequency (`Monthly => 12`, `Quarterly => 4`, `SemiAnnual => 2`).
+- `seasonal::Symbol=:dummy`: seasonal state specification (`:dummy` or `:trigonometric`).
+- `init_mode::Symbol=:kappa`: state initialization mode (`:kappa`, `:diffuse`, or `:explicit`).
+- `kappa::Real=1e6`: diffuse variance scale used when `init_mode=:kappa`.
+- `max_iter::Int=1000`: maximum L-BFGS optimization iterations.
+- `tol::Union{Nothing,Real}=nothing`: gradient convergence tolerance (`nothing` uses `default_abstol(T)`).
+- `dates::Union{Nothing,AbstractVector}=nothing`: optional calendar date labels aligned to the sample.
+
+# Returns
+Fitted [`StateSpaceModel`](@ref) with state dimension `s + 1` (`[μₜ, βₜ, γₜ, …]`) and
+`theta = [σ̂²_ε, σ̂²_ξ, σ̂²_ζ, σ̂²_ω]`.
+
+# References
+- Harvey, A. C. (1989). *Forecasting, Structural Time Series Models and the Kalman Filter*. Cambridge University Press.
+- Durbin, J., & Koopman, S. J. (2012). *Time Series Analysis by State Space Methods* (2nd ed.). Oxford University Press.
+"""
+function estimate_basic_structural(y; s::Union{Nothing,Int}=nothing,
+                                   seasonal::Symbol=:dummy,
+                                   init_mode::Symbol=:kappa,
+                                   kappa::Real=1e6,
+                                   max_iter::Int=1000,
+                                   tol::Union{Nothing,Real}=nothing,
+                                   dates::Union{Nothing,AbstractVector}=nothing)
+    seasonal ∈ (:dummy, :trigonometric) || throw(ArgumentError(
+        "estimate_basic_structural: seasonal must be :dummy or :trigonometric, got :$seasonal"))
+    ydat = _ss_data(y)
+    size(ydat, 2) == 1 || throw(ArgumentError(
+        "estimate_basic_structural requires a univariate series (got $(size(ydat, 2)) columns)"))
+    any(isinf, ydat) && throw(DataValidationError(
+        "estimate_basic_structural: y contains Inf/-Inf values (NaN is permitted for missing observations)."))
+    s_eff = _bsm_infer_period(y, s)
+    y_valid = vec(ydat[.!isnan.(ydat[:, 1]), 1])
+    length(y_valid) >= s_eff + 1 || throw(DataValidationError(
+        "estimate_basic_structural requires at least s + 1 = $(s_eff + 1) non-NaN observations (got $(length(y_valid)))."))
+    v_raw = var(y_valid)
+    v0 = (isfinite(v_raw) && v_raw > zero(v_raw)) ? v_raw : 1.0
+    θ0 = [log(v0 / 2), log(v0 / 10), log(v0 / 100), log(v0 / 10)]
+    build = θ -> _bsm_matrices(θ, s_eff, seasonal)
+    dts = _ss_extract_dates(y, dates, size(ydat, 1))
+    return estimate_statespace(ydat, build, θ0;
+                               init_mode=init_mode, kappa=kappa,
+                               theta_transform=(θ -> exp.(θ)),
+                               display_names=["σ²_ε", "σ²_ξ", "σ²_ζ", "σ²_ω"],
+                               max_iter=max_iter, tol=tol, dates=dts)
 end
 
 """

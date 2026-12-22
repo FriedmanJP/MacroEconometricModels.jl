@@ -57,6 +57,7 @@ Pages   = [
     "src/timeseries/spectral/windows.jl",
     "src/timeseries/statespace/api.jl",
     "src/timeseries/statespace/estimation.jl",
+    "src/timeseries/statespace/sim_smoother.jl",
     "src/timeseries/statespace/types.jl",
     "src/timeseries/volatility/arch/estimation.jl",
     "src/timeseries/volatility/arch/forecast.jl",

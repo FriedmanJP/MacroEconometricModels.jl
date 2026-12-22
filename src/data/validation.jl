@@ -114,11 +114,45 @@ function diagnose(d::AbstractMacroData)
 end
 
 # =============================================================================
+# Binary column helpers (shared with src/data/outliers.jl)
+# =============================================================================
+
+"""Return `true` iff `col` has at least one finite value and all finite values lie in `{0, 1}`."""
+function _is_binary_col(col::AbstractVector{<:Real})::Bool
+    seen_finite = false
+    @inbounds for x in col
+        if isfinite(x)
+            seen_finite = true
+            if x != zero(x) && x != one(x)
+                return false
+            end
+        end
+    end
+    return seen_finite
+end
+
+"""Return the mode (`0` or `1`, breaking ties to `1`) of finite values in a binary column."""
+function _binary_mode(col::AbstractVector{T})::T where {T<:AbstractFloat}
+    n1 = 0
+    n0 = 0
+    @inbounds for x in col
+        if isfinite(x)
+            if x == one(T)
+                n1 += 1
+            else
+                n0 += 1
+            end
+        end
+    end
+    return n1 >= n0 ? one(T) : zero(T)
+end
+
+# =============================================================================
 # fix
 # =============================================================================
 
 """
-    fix(d::TimeSeriesData; method=:listwise) -> TimeSeriesData
+    fix(d::TimeSeriesData; method=:listwise, drop_constant=true, preserve_binary=true) -> TimeSeriesData
 
 Fix data issues and return a clean copy.
 
@@ -127,9 +161,17 @@ Fix data issues and return a clean copy.
 
 # Keyword Arguments
 - `method::Symbol=:listwise`: missing-value handling strategy — `:listwise` (drop rows with any `NaN` or `Inf`), `:interpolate` (linear interpolation for interior `NaN` with forward/backward-filled edges), or `:mean` (replace `NaN` with the column mean of finite values).
+- `drop_constant::Bool=true`: when `true`, drop constant (or all-`NaN`) columns with a warning; when `false`, retain all columns so column indices remain unchanged.
+- `preserve_binary::Bool=true`: when `true`, impute binary `{0, 1}` columns via mode (for `:mean`) or nearest `{0, 1}` rounding of interpolated entries (for `:interpolate`) instead of fractional values.
+
+# Returns
+- `TimeSeriesData{T}`: cleaned copy of `d` preserving metadata.
+
+# Throws
+- `ArgumentError`: if `method` is not one of `:listwise`, `:interpolate`, or `:mean`.
+- `DataValidationError`: if no rows remain after `:listwise` deletion or all columns are dropped when `drop_constant=true`.
 
 `Inf` values are always replaced with `NaN` first (then handled by the chosen method).
-Constant columns are dropped with a warning.
 
 # Examples
 ```julia
@@ -137,7 +179,10 @@ d = TimeSeriesData([1.0 NaN; 2.0 3.0; 3.0 4.0])
 d_clean = fix(d; method=:listwise)  # drops row 1
 ```
 """
-function fix(d::TimeSeriesData{T}; method::Symbol=:listwise) where {T}
+function fix(d::TimeSeriesData{T};
+             method::Symbol=:listwise,
+             drop_constant::Bool=true,
+             preserve_binary::Bool=true) where {T}
     method ∈ (:listwise, :interpolate, :mean) ||
         throw(ArgumentError("method must be :listwise, :interpolate, or :mean, got :$method"))
 
@@ -150,6 +195,8 @@ function fix(d::TimeSeriesData{T}; method::Symbol=:listwise) where {T}
             mat[i, j] = T(NaN)
         end
     end
+
+    is_bin = preserve_binary ? Bool[_is_binary_col(@view(mat[:, j])) for j in 1:n] : falses(n)
 
     if method == :listwise
         good_rows = [!any(isnan, @view(mat[i, :])) for i in 1:T_obs]
@@ -164,19 +211,32 @@ function fix(d::TimeSeriesData{T}; method::Symbol=:listwise) where {T}
         new_dates = isempty(d.dates) ? nothing : d.dates[good_rows]
     elseif method == :interpolate
         for j in 1:n
+            was_nan = is_bin[j] ? Bool[isnan(mat[i, j]) for i in 1:T_obs] : Bool[]
             _interpolate_column!(view(mat, :, j), d.time_index)
+            if is_bin[j]
+                @inbounds for i in 1:T_obs
+                    if was_nan[i] && isfinite(mat[i, j])
+                        mat[i, j] = mat[i, j] >= T(0.5) ? one(T) : zero(T)
+                    end
+                end
+            end
         end
         ti = copy(d.time_index)
         new_dates = isempty(d.dates) ? nothing : copy(d.dates)
     elseif method == :mean
         for j in 1:n
             col = @view(mat[:, j])
-            finite_vals = filter(isfinite, col)
-            if !isempty(finite_vals)
-                m = mean(finite_vals)
-                for i in 1:T_obs
-                    if isnan(col[i])
-                        col[i] = T(m)
+            if is_bin[j]
+                fill_val = _binary_mode(col)
+                @inbounds for i in 1:T_obs
+                    isnan(col[i]) && (col[i] = fill_val)
+                end
+            else
+                finite_vals = filter(isfinite, col)
+                if !isempty(finite_vals)
+                    m = T(mean(finite_vals))
+                    @inbounds for i in 1:T_obs
+                        isnan(col[i]) && (col[i] = m)
                     end
                 end
             end
@@ -185,20 +245,23 @@ function fix(d::TimeSeriesData{T}; method::Symbol=:listwise) where {T}
         new_dates = isempty(d.dates) ? nothing : copy(d.dates)
     end
 
-    # Drop constant columns
-    keep_cols = Int[]
-    for j in 1:size(mat, 2)
-        col = @view(mat[:, j])
-        finite_vals = filter(isfinite, col)
-        if length(finite_vals) > 1 && !all(x -> x == finite_vals[1], finite_vals)
-            push!(keep_cols, j)
-        else
-            @warn "Dropping constant column '$(d.varnames[j])'"
+    # Optionally drop constant columns
+    if drop_constant
+        keep_cols = Int[]
+        for j in 1:size(mat, 2)
+            col = @view(mat[:, j])
+            finite_vals = filter(isfinite, col)
+            if length(finite_vals) > 1 && !all(x -> x == finite_vals[1], finite_vals)
+                push!(keep_cols, j)
+            else
+                @warn "Dropping constant column '$(d.varnames[j])'"
+            end
         end
-    end
-
-    if isempty(keep_cols)
-        throw(DataValidationError("All columns are constant after fixing — no data remaining"))
+        if isempty(keep_cols)
+            throw(DataValidationError("All columns are constant after fixing — no data remaining"))
+        end
+    else
+        keep_cols = collect(1:size(mat, 2))
     end
 
     kept_names = d.varnames[keep_cols]
@@ -259,18 +322,31 @@ function _interpolate_column!(col::AbstractVector{T},
 end
 
 """
-    fix(d::PanelData; method=:listwise) -> PanelData
+    fix(d::PanelData; method=:listwise, drop_constant=true, preserve_binary=true) -> PanelData
 
 Fix data issues and return a clean copy.
 
-# Methods
-- `:listwise` — drop rows with any NaN or Inf (default), pruning empty groups and densely re-indexing `group_id`
-- `:interpolate` — time-aware linear interpolation within each group; if a variable is completely missing for an entity while observed in others, falls back to the global column mean with a warning
-- `:mean` — replace NaN with within-group column mean; falls back to the global column mean with a warning when an entity column is entirely NaN
+# Arguments
+- `d::PanelData`: input panel container.
 
-Inf values are replaced with NaN first. Constant (or globally all-NaN) columns are dropped with a warning.
+# Keyword Arguments
+- `method::Symbol=:listwise`: `:listwise` (drop rows with any `NaN` or `Inf`, pruning empty groups and densely re-indexing `group_id`), `:interpolate` (time-aware linear interpolation within each group with global fallback when an entity column is entirely missing), or `:mean` (within-group mean imputation with global fallback).
+- `drop_constant::Bool=true`: when `true`, drop constant (or globally all-`NaN`) columns with a warning; when `false`, retain all columns.
+- `preserve_binary::Bool=true`: when `true`, preserve binary `{0, 1}` columns using mode (for `:mean` and all-`NaN` entity fallbacks) or nearest `{0, 1}` rounding (for `:interpolate`).
+
+# Returns
+- `PanelData{T}`: cleaned copy of `d` preserving entity and time metadata.
+
+# Throws
+- `ArgumentError`: if `method` is invalid.
+- `DataValidationError`: if no rows remain after `:listwise` deletion or all columns are dropped when `drop_constant=true`.
+
+`Inf` values are replaced with `NaN` first.
 """
-function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
+function fix(d::PanelData{T};
+             method::Symbol=:listwise,
+             drop_constant::Bool=true,
+             preserve_binary::Bool=true) where {T}
     method ∈ (:listwise, :interpolate, :mean) ||
         throw(ArgumentError("method must be :listwise, :interpolate, or :mean, got :$method"))
 
@@ -281,6 +357,8 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
     for j in 1:d.n_vars, i in 1:T_obs
         isinf(mat[i, j]) && (mat[i, j] = T(NaN))
     end
+
+    is_bin = preserve_binary ? Bool[_is_binary_col(@view(mat[:, j])) for j in 1:d.n_vars] : falses(d.n_vars)
 
     if method == :listwise
         good = [all(x -> !isnan(x), @view(mat[i, :])) for i in 1:T_obs]
@@ -302,9 +380,12 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
         new_cid = d.cohort_id === nothing ? nothing : d.cohort_id[idx]
         new_tl = d.time_labels === nothing ? nothing : d.time_labels[idx]
     elseif method == :interpolate
-        # Precompute global finite column means for all-NaN entity fallback
-        global_means = Union{Nothing,T}[
-            let fv = filter(isfinite, @view(mat[:, j]))
+        # Precompute global finite column fills (mode for binary, mean otherwise)
+        global_fills = Union{Nothing,T}[
+            if is_bin[j]
+                _binary_mode(@view(mat[:, j]))
+            else
+                fv = filter(isfinite, @view(mat[:, j]))
                 isempty(fv) ? nothing : T(mean(fv))
             end
             for j in 1:d.n_vars
@@ -317,12 +398,20 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
             gtimes = @view d.time_id[gidx_s]
             for j in 1:d.n_vars
                 col = view(mat, gidx_s, j)
+                was_nan = is_bin[j] ? Bool[isnan(col[k]) for k in eachindex(col)] : Bool[]
                 _interpolate_column!(col, gtimes)
-                if any(isnan, col) && global_means[j] !== nothing
-                    gm = global_means[j]
+                if is_bin[j]
+                    @inbounds for k in eachindex(col)
+                        if was_nan[k] && isfinite(col[k])
+                            col[k] = col[k] >= T(0.5) ? one(T) : zero(T)
+                        end
+                    end
+                end
+                if any(isnan, col) && global_fills[j] !== nothing
+                    gf = global_fills[j]
                     @warn "fix(:interpolate): variable '$(d.varnames[j])' is entirely missing " *
                           "for group '$(d.group_names[g])' — falling back to global column mean."
-                    fill!(col, gm)
+                    fill!(col, gf)
                 end
             end
         end
@@ -334,8 +423,11 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
         new_cid = d.cohort_id === nothing ? nothing : copy(d.cohort_id)
         new_tl = d.time_labels === nothing ? nothing : copy(d.time_labels)
     elseif method == :mean
-        global_means = Union{Nothing,T}[
-            let fv = filter(isfinite, @view(mat[:, j]))
+        global_fills = Union{Nothing,T}[
+            if is_bin[j]
+                _binary_mode(@view(mat[:, j]))
+            else
+                fv = filter(isfinite, @view(mat[:, j]))
                 isempty(fv) ? nothing : T(mean(fv))
             end
             for j in 1:d.n_vars
@@ -347,15 +439,15 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
                 col = @view(mat[gidx, j])
                 finite_vals = filter(isfinite, col)
                 if !isempty(finite_vals)
-                    m = T(mean(finite_vals))
-                    for i in eachindex(col)
-                        isnan(col[i]) && (col[i] = m)
+                    fill_val = is_bin[j] ? _binary_mode(col) : T(mean(finite_vals))
+                    @inbounds for i in eachindex(col)
+                        isnan(col[i]) && (col[i] = fill_val)
                     end
-                elseif global_means[j] !== nothing
-                    gm = global_means[j]
+                elseif global_fills[j] !== nothing
+                    gf = global_fills[j]
                     @warn "fix(:mean): variable '$(d.varnames[j])' is entirely missing " *
                           "for group '$(d.group_names[g])' — falling back to global column mean."
-                    fill!(col, gm)
+                    fill!(col, gf)
                 end
             end
         end
@@ -368,18 +460,22 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
         new_tl = d.time_labels === nothing ? nothing : copy(d.time_labels)
     end
 
-    # Drop constant (or globally all-NaN) columns
-    keep_cols = Int[]
-    for j in 1:size(new_mat, 2)
-        col = @view(new_mat[:, j])
-        finite_vals = filter(isfinite, col)
-        if length(finite_vals) > 1 && !all(x -> x == finite_vals[1], finite_vals)
-            push!(keep_cols, j)
-        else
-            @warn "Dropping constant column '$(d.varnames[j])'"
+    # Optionally drop constant (or globally all-NaN) columns
+    if drop_constant
+        keep_cols = Int[]
+        for j in 1:size(new_mat, 2)
+            col = @view(new_mat[:, j])
+            finite_vals = filter(isfinite, col)
+            if length(finite_vals) > 1 && !all(x -> x == finite_vals[1], finite_vals)
+                push!(keep_cols, j)
+            else
+                @warn "Dropping constant column '$(d.varnames[j])'"
+            end
         end
+        isempty(keep_cols) && throw(DataValidationError("All columns constant after fixing — no data remaining"))
+    else
+        keep_cols = collect(1:size(new_mat, 2))
     end
-    isempty(keep_cols) && throw(DataValidationError("All columns constant after fixing — no data remaining"))
 
     kept_names = d.varnames[keep_cols]
     sub_vd = Dict(k => v for (k, v) in d.vardesc if k in kept_names)
@@ -393,18 +489,31 @@ function fix(d::PanelData{T}; method::Symbol=:listwise) where {T}
 end
 
 """
-    fix(d::CrossSectionData; method=:listwise) -> CrossSectionData
+    fix(d::CrossSectionData; method=:listwise, drop_constant=true, preserve_binary=true) -> CrossSectionData
 
-Fix data issues and return a clean copy.
+Fix data issues and return a clean copy while preserving `obs_labels` and `weights`.
 
-# Methods
-- `:listwise` — drop rows with any NaN or Inf (default)
-- `:mean` — replace NaN with column mean of finite values
-- `:interpolate` — same as `:mean` (no time ordering in cross-section data)
+# Arguments
+- `d::CrossSectionData`: input cross-sectional container.
 
-Inf values are replaced with NaN first. Constant columns are dropped with a warning.
+# Keyword Arguments
+- `method::Symbol=:listwise`: `:listwise` (drop rows with any `NaN` or `Inf`), `:mean` (replace `NaN` with column mean of finite values), or `:interpolate` (same as `:mean`, as cross-sections have no time ordering).
+- `drop_constant::Bool=true`: when `true`, drop constant (or all-`NaN`) columns with a warning; when `false`, retain all columns.
+- `preserve_binary::Bool=true`: when `true`, impute binary `{0, 1}` columns using the sample mode (`0` or `1`, ties broken to `1`) instead of fractional means.
+
+# Returns
+- `CrossSectionData{T}`: cleaned copy of `d` preserving `obs_labels`, `weights`, and metadata.
+
+# Throws
+- `ArgumentError`: if `method` is invalid.
+- `DataValidationError`: if no rows remain after `:listwise` deletion or all columns are dropped when `drop_constant=true`.
+
+`Inf` values are replaced with `NaN` first.
 """
-function fix(d::CrossSectionData{T}; method::Symbol=:listwise) where {T}
+function fix(d::CrossSectionData{T};
+             method::Symbol=:listwise,
+             drop_constant::Bool=true,
+             preserve_binary::Bool=true) where {T}
     method ∈ (:listwise, :interpolate, :mean) ||
         throw(ArgumentError("method must be :listwise, :interpolate, or :mean, got :$method"))
 
@@ -418,6 +527,8 @@ function fix(d::CrossSectionData{T}; method::Symbol=:listwise) where {T}
         isinf(mat[i, j]) && (mat[i, j] = T(NaN))
     end
 
+    is_bin = preserve_binary ? Bool[_is_binary_col(@view(mat[:, j])) for j in 1:d.n_vars] : falses(d.n_vars)
+
     if effective == :listwise
         good = [all(x -> !isnan(x), @view(mat[i, :])) for i in 1:N_obs]
         idx = findall(good)
@@ -428,39 +539,56 @@ function fix(d::CrossSectionData{T}; method::Symbol=:listwise) where {T}
         end
         new_mat = mat[idx, :]
         new_oid = d.obs_id[idx]
+        new_lbls = isempty(d.obs_labels) ? String[] : d.obs_labels[idx]
+        new_w = d.weights === nothing ? nothing : d.weights[idx]
     elseif effective == :mean
         for j in 1:d.n_vars
             col = @view(mat[:, j])
-            finite_vals = filter(isfinite, col)
-            if !isempty(finite_vals)
-                m = mean(finite_vals)
-                for i in 1:N_obs
-                    isnan(col[i]) && (col[i] = T(m))
+            if is_bin[j]
+                fill_val = _binary_mode(col)
+                @inbounds for i in 1:N_obs
+                    isnan(col[i]) && (col[i] = fill_val)
+                end
+            else
+                finite_vals = filter(isfinite, col)
+                if !isempty(finite_vals)
+                    m = T(mean(finite_vals))
+                    @inbounds for i in 1:N_obs
+                        isnan(col[i]) && (col[i] = m)
+                    end
                 end
             end
         end
         new_mat = mat
         new_oid = copy(d.obs_id)
+        new_lbls = copy(d.obs_labels)
+        new_w = d.weights === nothing ? nothing : copy(d.weights)
     end
 
-    # Drop constant columns
-    keep_cols = Int[]
-    for j in 1:size(new_mat, 2)
-        col = @view(new_mat[:, j])
-        finite_vals = filter(isfinite, col)
-        if length(finite_vals) > 1 && !all(x -> x == finite_vals[1], finite_vals)
-            push!(keep_cols, j)
-        else
-            @warn "Dropping constant column '$(d.varnames[j])'"
+    # Optionally drop constant columns
+    if drop_constant
+        keep_cols = Int[]
+        for j in 1:size(new_mat, 2)
+            col = @view(new_mat[:, j])
+            finite_vals = filter(isfinite, col)
+            if length(finite_vals) > 1 && !all(x -> x == finite_vals[1], finite_vals)
+                push!(keep_cols, j)
+            else
+                @warn "Dropping constant column '$(d.varnames[j])'"
+            end
         end
+        isempty(keep_cols) && throw(DataValidationError("All columns constant after fixing — no data remaining"))
+    else
+        keep_cols = collect(1:size(new_mat, 2))
     end
-    isempty(keep_cols) && throw(DataValidationError("All columns constant after fixing — no data remaining"))
 
     kept_names = d.varnames[keep_cols]
     sub_vd = Dict(k => v for (k, v) in d.vardesc if k in kept_names)
     CrossSectionData(new_mat[:, keep_cols];
                      varnames=kept_names,
                      obs_id=new_oid,
+                     obs_labels=new_lbls,
+                     weights=new_w,
                      desc=desc(d),
                      vardesc=sub_vd,
                      source_refs=copy(d.source_refs))
@@ -532,9 +660,13 @@ function dropna(d::CrossSectionData{T}; vars::Union{AbstractVector,Nothing}=noth
     end
     idx = findall(good)
     isempty(idx) && throw(DataValidationError("All rows contain NaN or Inf — no data remaining"))
+    new_lbls = isempty(d.obs_labels) ? String[] : d.obs_labels[idx]
+    new_w = d.weights === nothing ? nothing : d.weights[idx]
     CrossSectionData(mat[idx, :];
                      varnames=copy(d.varnames),
                      obs_id=d.obs_id[idx],
+                     obs_labels=new_lbls,
+                     weights=new_w,
                      desc=desc(d),
                      vardesc=copy(d.vardesc),
                      source_refs=copy(d.source_refs))
@@ -612,9 +744,13 @@ end
 function keeprows(d::CrossSectionData{T}, idx::AbstractVector{<:Integer}) where {T}
     isempty(idx) && throw(ArgumentError("No rows selected — empty result"))
     all(i -> 1 <= i <= d.N_obs, idx) || throw(BoundsError(d, idx))
+    new_lbls = isempty(d.obs_labels) ? String[] : d.obs_labels[idx]
+    new_w = d.weights === nothing ? nothing : d.weights[idx]
     CrossSectionData(d.data[idx, :];
                      varnames=copy(d.varnames),
                      obs_id=d.obs_id[idx],
+                     obs_labels=new_lbls,
+                     weights=new_w,
                      desc=desc(d),
                      vardesc=copy(d.vardesc),
                      source_refs=copy(d.source_refs))

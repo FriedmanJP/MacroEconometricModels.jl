@@ -416,14 +416,16 @@ end
 function TimeSeriesData(data::AbstractVector{T};
                         varname::String="x1",
                         frequency::Frequency=Other,
-                        tcode::Int=1,
+                        tcode::Union{Int,AbstractVector{<:Integer}}=1,
                         time_index::Union{Vector{Int},Nothing}=nothing,
                         desc::AbstractString="",
                         vardesc::Union{Dict{String,String},Nothing}=nothing,
                         source_refs::Vector{Symbol}=Symbol[],
                         dates::_DateInput=nothing) where {T<:AbstractFloat}
+    tc_vec = tcode isa Integer ? Int[Int(tcode)] : Int[Int(x) for x in tcode]
+    length(tc_vec) == 1 || throw(ArgumentError("tcode length must be 1 for univariate TimeSeriesData"))
     TimeSeriesData(reshape(data, :, 1); varnames=[varname], frequency=frequency,
-                   tcode=[tcode], time_index=time_index, desc=desc, vardesc=vardesc,
+                   tcode=tc_vec, time_index=time_index, desc=desc, vardesc=vardesc,
                    source_refs=source_refs, dates=dates)
 end
 
@@ -592,14 +594,27 @@ end
 Container for cross-sectional data (single time point, multiple observations).
 
 # Fields
-- `data::Matrix{T}` — N_obs × n_vars data matrix
-- `varnames::Vector{String}` — variable names
-- `obs_id::Vector{Int}` — observation identifiers
-- `N_obs::Int` — number of observations
-- `n_vars::Int` — number of variables
-- `desc::String` — dataset description (use [`with_desc`](@ref) to update)
-- `vardesc::Dict{String,String}` — per-variable descriptions keyed by variable name
-- `source_refs::Vector{Symbol}` — reference keys for bibliographic citations (see `refs()`)
+- `data::Matrix{T}`: `N_obs × n_vars` data matrix.
+- `varnames::Vector{String}`: variable names (`n_vars`).
+- `obs_id::Vector{Int}`: integer observation identifiers (`N_obs`).
+- `N_obs::Int`: number of observations.
+- `n_vars::Int`: number of variables.
+- `desc::String`: dataset description (use [`with_desc`](@ref) to update).
+- `vardesc::Dict{String,String}`: per-variable descriptions keyed by variable name.
+- `source_refs::Vector{Symbol}`: reference keys for bibliographic citations (see `refs()`).
+- `obs_labels::Vector{String}`: string observation labels (e.g. ISO codes, FIPS, tickers; empty when unlabelled).
+- `weights::Union{Nothing,Vector{T}}`: optional non-negative sampling/survey weights (`N_obs`).
+
+# Keyword Arguments
+- `varnames::Union{Vector{String},Nothing}=nothing`: variable names for matrix or `DataFrame` constructors.
+- `obs_id::Union{Vector{Int},Nothing}=nothing`: integer observation identifiers (defaults to `1:N_obs`).
+- `obs_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing`: optional string observation labels.
+- `weights::Union{AbstractVector{<:Real},Nothing}=nothing`: optional finite non-negative sampling/survey weights.
+- `id_col::Union{Symbol,AbstractString,Nothing}=nothing`: `DataFrame` column name extracted into `obs_labels` and excluded from numeric columns.
+- `weight_col::Union{Symbol,AbstractString,Nothing}=nothing`: `DataFrame` column name extracted into `weights` and excluded from numeric columns.
+- `desc::AbstractString=""`: dataset description.
+- `vardesc::Union{Dict{String,String},Nothing}=nothing`: per-variable descriptions keyed by variable name.
+- `source_refs::Vector{Symbol}=Symbol[]`: bibliographic citation keys.
 """
 struct CrossSectionData{T<:AbstractFloat} <: AbstractMacroData
     data::Matrix{T}
@@ -610,24 +625,56 @@ struct CrossSectionData{T<:AbstractFloat} <: AbstractMacroData
     desc::String
     vardesc::Dict{String,String}
     source_refs::Vector{Symbol}
+    obs_labels::Vector{String}
+    weights::Union{Nothing,Vector{T}}
 
     function CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars,
-                                 desc::AbstractString, vardesc,
-                                 source_refs) where {T<:AbstractFloat}
-        new{T}(data, varnames, obs_id, N_obs, n_vars, String(desc), vardesc, source_refs)
+                                 desc::AbstractString, vardesc, source_refs,
+                                 obs_labels::AbstractVector{<:AbstractString},
+                                 weights::Union{Nothing,AbstractVector}) where {T<:AbstractFloat}
+        lbls = String[String(s) for s in obs_labels]
+        (isempty(lbls) || length(lbls) == N_obs) ||
+            throw(ArgumentError("obs_labels length ($(length(lbls))) must be 0 or match N_obs ($N_obs)"))
+        w_vec = if weights === nothing
+            nothing
+        else
+            length(weights) == N_obs ||
+                throw(ArgumentError("weights length ($(length(weights))) must match N_obs ($N_obs)"))
+            wv = T[T(x) for x in weights]
+            all(x -> isfinite(x) && x >= zero(T), wv) ||
+                throw(DataValidationError("CrossSectionData weights must be finite and non-negative"))
+            sum(wv) > zero(T) ||
+                throw(DataValidationError("CrossSectionData weights must have positive sum"))
+            wv
+        end
+        new{T}(Matrix{T}(data), Vector{String}(varnames), Vector{Int}(obs_id),
+               Int(N_obs), Int(n_vars), String(desc), Dict{String,String}(vardesc),
+               Vector{Symbol}(source_refs), lbls, w_vec)
     end
 end
 
 function CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars,
-                             desc::AbstractVector{<:AbstractString}, vardesc,
-                             source_refs) where {T<:AbstractFloat}
+                             desc::AbstractVector{<:AbstractString}, vardesc, source_refs,
+                             obs_labels::AbstractVector{<:AbstractString},
+                             weights::Union{Nothing,AbstractVector}) where {T<:AbstractFloat}
     CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars,
-                        isempty(desc) ? "" : String(first(desc)), vardesc, source_refs)
+                        isempty(desc) ? "" : String(first(desc)), vardesc, source_refs,
+                        obs_labels, weights)
+end
+
+function CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars,
+                             desc::Union{AbstractString,AbstractVector{<:AbstractString}},
+                             vardesc, source_refs) where {T<:AbstractFloat}
+    d_str = desc isa AbstractString ? String(desc) : (isempty(desc) ? "" : String(first(desc)))
+    CrossSectionData{T}(data, varnames, obs_id, N_obs, n_vars, d_str, vardesc, source_refs,
+                        String[], nothing)
 end
 
 function CrossSectionData(data::AbstractMatrix{T};
                           varnames::Union{Vector{String},Nothing}=nothing,
                           obs_id::Union{Vector{Int},Nothing}=nothing,
+                          obs_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
+                          weights::Union{AbstractVector{<:Real},Nothing}=nothing,
                           desc::AbstractString="",
                           vardesc::Union{Dict{String,String},Nothing}=nothing,
                           source_refs::Vector{Symbol}=Symbol[]) where {T<:AbstractFloat}
@@ -638,8 +685,10 @@ function CrossSectionData(data::AbstractMatrix{T};
     length(vn) != n_vars && throw(ArgumentError("varnames length must match n_vars"))
     oid = something(obs_id, collect(1:N_obs))
     length(oid) != N_obs && throw(ArgumentError("obs_id length must match N_obs"))
+    lbls = obs_labels === nothing ? String[] : String[String(s) for s in obs_labels]
     vd = something(vardesc, Dict{String,String}())
-    CrossSectionData{T}(Matrix{T}(data), vn, oid, N_obs, n_vars, String(desc), vd, source_refs)
+    CrossSectionData{T}(Matrix{T}(data), vn, oid, N_obs, n_vars, String(desc), vd,
+                        source_refs, lbls, weights)
 end
 
 function CrossSectionData(data::AbstractMatrix; kwargs...)
@@ -649,10 +698,39 @@ end
 function CrossSectionData(df::DataFrame;
                           varnames::Union{Vector{String},Nothing}=nothing,
                           obs_id::Union{Vector{Int},Nothing}=nothing,
+                          obs_labels::Union{AbstractVector{<:AbstractString},Nothing}=nothing,
+                          weights::Union{AbstractVector{<:Real},Nothing}=nothing,
+                          id_col::Union{Symbol,AbstractString,Nothing}=nothing,
+                          weight_col::Union{Symbol,AbstractString,Nothing}=nothing,
                           desc::AbstractString="",
                           vardesc::Union{Dict{String,String},Nothing}=nothing,
                           source_refs::Vector{Symbol}=Symbol[])
-    num_cols = [n for n in names(df) if let et = Base.nonmissingtype(eltype(df[!, n]))
+    id_name = id_col === nothing ? nothing : String(id_col)
+    wt_name = weight_col === nothing ? nothing : String(weight_col)
+    if id_name !== nothing && !(id_name in names(df))
+        throw(ArgumentError("id_col '$id_name' not found in DataFrame columns $(names(df))"))
+    end
+    if wt_name !== nothing && !(wt_name in names(df))
+        throw(ArgumentError("weight_col '$wt_name' not found in DataFrame columns $(names(df))"))
+    end
+    lbls = if obs_labels !== nothing
+        String[String(s) for s in obs_labels]
+    elseif id_name !== nothing
+        String[ismissing(v) ? "" : string(v) for v in df[!, id_name]]
+    else
+        String[]
+    end
+    wts = if weights !== nothing
+        Float64[Float64(x) for x in weights]
+    elseif wt_name !== nothing
+        Float64[ismissing(v) ? NaN : Float64(v) for v in df[!, wt_name]]
+    else
+        nothing
+    end
+    excluded = Set{String}()
+    id_name !== nothing && push!(excluded, id_name)
+    wt_name !== nothing && push!(excluded, wt_name)
+    num_cols = [n for n in names(df) if !(n in excluded) && let et = Base.nonmissingtype(eltype(df[!, n]))
         et <: Number && !(et <: Bool)
     end]
     isempty(num_cols) && throw(DataValidationError("DataFrame has no numeric columns"))
@@ -664,8 +742,8 @@ function CrossSectionData(df::DataFrame;
         end
     end
     vn = something(varnames, num_cols)
-    CrossSectionData(mat; varnames=vn, obs_id=obs_id, desc=desc, vardesc=vardesc,
-                     source_refs=source_refs)
+    CrossSectionData(mat; varnames=vn, obs_id=obs_id, obs_labels=lbls, weights=wts,
+                     desc=desc, vardesc=vardesc, source_refs=source_refs)
 end
 
 # =============================================================================
@@ -1235,6 +1313,8 @@ function Base.getindex(
     sub_vd = Dict{String,String}(
         k => d.vardesc[k] for k in sub_varnames if haskey(d.vardesc, k)
     )
+    sub_lbls = isempty(d.obs_labels) ? String[] : d.obs_labels[row_idxs]
+    sub_wts = d.weights === nothing ? nothing : d.weights[row_idxs]
     return CrossSectionData{T}(
         d.data[row_idxs, col_idxs],
         sub_varnames,
@@ -1244,6 +1324,8 @@ function Base.getindex(
         d.desc,
         sub_vd,
         copy(d.source_refs),
+        sub_lbls,
+        sub_wts,
     )
 end
 
@@ -1482,7 +1564,7 @@ dates(d2)
 function with_dates(d::TimeSeriesData{T}, dt::_DateInput) where {T}
     new_dt = _normalize_dates(dt, d.T_obs, d.frequency)
     return TimeSeriesData{T}(
-        d.data, copy(d.varnames), d.frequency, copy(d.tcode), copy(d.time_index),
+        copy(d.data), copy(d.varnames), d.frequency, copy(d.tcode), copy(d.time_index),
         d.T_obs, d.n_vars, d.desc, copy(d.vardesc), copy(d.source_refs), new_dt,
     )
 end
@@ -1527,13 +1609,13 @@ desc(d2)  # "US macroeconomic quarterly data 1959-2024"
 ```
 """
 function with_desc(d::TimeSeriesData{T}, text::AbstractString) where {T}
-    TimeSeriesData{T}(d.data, copy(d.varnames), d.frequency, copy(d.tcode),
+    TimeSeriesData{T}(copy(d.data), copy(d.varnames), d.frequency, copy(d.tcode),
                       copy(d.time_index), d.T_obs, d.n_vars, String(text),
                       copy(d.vardesc), copy(d.source_refs), copy(d.dates))
 end
 
 function with_desc(d::PanelData{T}, text::AbstractString) where {T}
-    PanelData{T}(d.data, copy(d.varnames), d.frequency, copy(d.tcode),
+    PanelData{T}(copy(d.data), copy(d.varnames), d.frequency, copy(d.tcode),
                  copy(d.group_id), copy(d.time_id),
                  d.cohort_id === nothing ? nothing : copy(d.cohort_id),
                  copy(d.group_names), d.n_groups, d.n_vars, d.T_obs, d.balanced,
@@ -1542,8 +1624,10 @@ function with_desc(d::PanelData{T}, text::AbstractString) where {T}
 end
 
 function with_desc(d::CrossSectionData{T}, text::AbstractString) where {T}
-    CrossSectionData{T}(d.data, copy(d.varnames), copy(d.obs_id), d.N_obs, d.n_vars,
-                        String(text), copy(d.vardesc), copy(d.source_refs))
+    CrossSectionData{T}(copy(d.data), copy(d.varnames), copy(d.obs_id), d.N_obs, d.n_vars,
+                        String(text), copy(d.vardesc), copy(d.source_refs),
+                        copy(d.obs_labels),
+                        d.weights === nothing ? nothing : copy(d.weights))
 end
 
 """

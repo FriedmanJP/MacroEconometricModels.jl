@@ -177,6 +177,9 @@ function serial_field_default(::Type{T}, ::Val{:frequency}) where {T}
     return _NoSerialDefault()
 end
 
+serial_field_default(::Type{<:CrossSectionData}, ::Val{:obs_labels}) = String[]
+serial_field_default(::Type{<:CrossSectionData}, ::Val{:weights}) = nothing
+
 function _from_serializable(::Type{T}, p::AbstractDict, ::Int) where {T}
     fnames = serial_fields(T)
     vals = Vector{Any}(undef, length(fnames))

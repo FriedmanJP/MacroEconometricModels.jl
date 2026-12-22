@@ -68,7 +68,7 @@ where:
 - ``c_i`` (`cohort_id`) is an optional treatment-adoption period per row (`0` denotes never-treated control units; `nothing` when unused)
 - ``x_i'`` is the ``i``-th row of the ``N_{\text{tot}} \times k`` matrix `data` in floating-point precision `T <: AbstractFloat`
 
-The panel is flagged `balanced == true` whenever ``T_1 = T_2 = \dots = T_G``. Row slicing (`pd[rows, cols]`) and listwise filtering densely re-index surviving `group_id` values to `1:n_groups` and recompute `balanced` automatically.
+The panel is flagged `balanced == true` whenever every entity is observed over the exact same set of `time_id` periods (``\mathcal{T}_1 = \mathcal{T}_2 = \dots = \mathcal{T}_G``). Row slicing (`pd[rows, cols]`) and listwise filtering densely re-index surviving `group_id` values to `1:n_groups` and recompute `balanced` automatically.
 
 ## Empirical Usage
 

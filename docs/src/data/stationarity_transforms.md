@@ -36,7 +36,7 @@ pd_f = apply_filter(pd::PanelData, spec; component=:cycle, vars=nothing, kwargs.
 Load four core **FRED-MD** macroeconomic series (`INDPRO`, `CPIAUCSL`, `UNRATE`, `FEDFUNDS`), apply their stored codebook transformation codes with `apply_tcode`, and inspect the stationary sample:
 
 ```@example stat_trans
-macro4 = dropna(md[:, ["INDPRO", "CPIAUCSL", "UNRATE", "FEDFUNDS"]])
+macro4 = extract_balanced(md[:, ["INDPRO", "CPIAUCSL", "UNRATE", "FEDFUNDS"]])
 macro4_stat = apply_tcode(macro4)
 report(describe_data(macro4_stat))
 ```
@@ -66,23 +66,23 @@ report(test_adf(to_vector(macro4_stat, :INDPRO); trend=:constant))
 where:
 - ``x_t`` is the raw input observation at period ``t \in \{1, \dots, T\}``
 - ``\Delta z_t = z_t - z_{t-1}`` and ``\Delta^2 z_t = z_t - 2z_{t-1} + z_{t-2}`` denote first and second backward differences
-- codes `4`–`7` require strictly positive levels ``x_t > 0`` at every observation
+- codes `4`–`6` require strictly positive levels ``x_t > 0`` at every observation, whereas code `7` requires non-zero lagged denominators ``x_{t-1} \neq 0``
 
-| Code | Transformation | Rows Lost | Positivity Required | `x_prev` Length (`inverse_tcode`) |
+| Code | Transformation | Rows Lost | Domain Requirement | `x_prev` Length (`inverse_tcode`) |
 |---|---|---|---|---|
-| `1` | Level ``x_t`` | `0` | No | `0` (not required) |
-| `2` | First difference ``\Delta x_t`` | `1` | No | `1` (`[x₀]`) |
-| `3` | Second difference ``\Delta^2 x_t`` | `2` | No | `2` (`[x₀, x₁]`) |
-| `4` | Natural log ``\ln(x_t)`` | `0` | Yes | `0` (not required) |
-| `5` | First log-difference ``\Delta \ln(x_t)`` | `1` | Yes | `1` (`[x₀]`) |
-| `6` | Second log-difference ``\Delta^2 \ln(x_t)`` | `2` | Yes | `2` (`[x₀, x₁]`) |
-| `7` | First difference of percent change ``\Delta(x_t / x_{t-1} - 1)`` | `2` | Yes | `2` (`[x₀, x₁]`) |
+| `1` | Level ``x_t`` | `0` | None | `0` (not required) |
+| `2` | First difference ``\Delta x_t`` | `1` | None | `1` (`[x₀]`) |
+| `3` | Second difference ``\Delta^2 x_t`` | `2` | None | `2` (`[x₀, x₁]`) |
+| `4` | Natural log ``\ln(x_t)`` | `0` | ``x_t > 0`` | `0` (not required) |
+| `5` | First log-difference ``\Delta \ln(x_t)`` | `1` | ``x_t > 0`` | `1` (`[x₀]`) |
+| `6` | Second log-difference ``\Delta^2 \ln(x_t)`` | `2` | ``x_t > 0`` | `2` (`[x₀, x₁]`) |
+| `7` | First difference of percent change ``\Delta(x_t / x_{t-1} - 1)`` | `2` | ``x_{t-1} \neq 0`` | `2` (`[x₀, x₁]`) |
 
 ## Empirical Usage
 
 ### Exact Level Inversion
 
-When transforming a multi-variable container, `apply_tcode` aligns every column to the trailing common sample length ``T - \max_j \ell_j`` (trimming `time_index` and `dates` identically) and records effective codes in `d_t.tcode`. Supplying the leading pre-sample level rows in `x_prev` reconstructs exact original levels via `inverse_tcode`—essential for converting VAR or factor forecasts back to level units:
+When transforming a multi-variable container, `apply_tcode` aligns every column to the trailing common sample length ``T - \max_j \ell_j`` (trimming `time_index` and `dates` identically), resets `d_t.tcode` to `1` so repeated `apply_tcode` calls are idempotent, and records the applied effective code `[tcode=...]` in `d_t.vardesc`. Supplying the leading pre-sample level rows in `x_prev` reconstructs exact original levels via `inverse_tcode`—essential for converting VAR or factor forecasts back to level units:
 
 ```@example stat_trans
 sub_win = macro4[end-119:end, :]
@@ -101,7 +101,7 @@ report(describe_data(sub_rec))
 - `nothing` to pass a column through unchanged on the common aligned range.
 
 ```@example stat_trans
-sub_m = dropna(md[end-179:end, ["INDPRO", "UNRATE", "FEDFUNDS"]])
+sub_m = extract_balanced(md[:, ["INDPRO", "UNRATE", "FEDFUNDS"]])[end-179:end, :]
 hp_ind = filter_hp(log.(to_vector(sub_m, :INDPRO)); lambda=14400.0)
 sub_cyc = apply_filter(sub_m, [hp_ind, (:hamilton, :cycle), nothing])
 report(describe_data(sub_cyc))
@@ -132,7 +132,7 @@ Additional keyword arguments passed to `apply_filter` (such as `lambda`, `h`, `p
 | Operation | Returned Type | Guarantees |
 |---|---|---|
 | `apply_tcode(y, tc)` / `inverse_tcode(y, tc; x_prev)` | `Vector{T}` | Preserves floating-point `T` (promotes integer vectors to `Float64`) |
-| `apply_tcode(d, ...)` / `inverse_tcode(d, ...)` | `TimeSeriesData{T}` / `PanelData{T}` | Trailing-aligned length `T_obs - max_lost`; updates `tcode` (resets to all `1` on inverse); preserves metadata |
+| `apply_tcode(d, ...)` / `inverse_tcode(d, ...)` | `TimeSeriesData{T}` / `PanelData{T}` | Trailing-aligned length `T_obs - max_lost`; resets `tcode` to all `1` and records `[tcode=...]` provenance in `vardesc`; preserves metadata |
 | `apply_filter(d, ...)` | `TimeSeriesData{T}` / `PanelData{T}` | Aligned to valid-range intersection; preserves `T`, `varnames`, `frequency`, `dates`, `time_labels`, `cohort_id` |
 
 ## Methodology
@@ -160,7 +160,7 @@ In `apply_filter`, each filter reports a valid index range ``[a_j, b_j]`` (`1:T`
 
 ### Error Diagnostics
 
-- `DataValidationError`: raised by vector `apply_tcode(y, tc)` when `tc >= 4` encounters non-positive entries (by contrast, container `apply_tcode` emits a warning and falls back to code `2` while adjusting the row-loss budget); raised when trimming leaves fewer than `1` observation; or raised by `apply_filter` when filter valid ranges have an empty intersection.
+- `DataValidationError`: raised by vector `apply_tcode(y, tc)` (or container `apply_tcode(d; strict=true)`) when `tc ∈ (4, 5, 6)` encounters non-positive entries or `tc == 7` encounters zero lagged denominators (when `strict=false`, container `apply_tcode` emits a warning and falls back to code `2` while adjusting the row-loss budget); raised when trimming leaves fewer than `1` observation; or raised by `apply_filter` when filter valid ranges have an empty intersection.
 - `ArgumentError`: raised on `tcode ∉ 1:7`, mismatched `tcodes` or `specs` lengths, missing or short `x_prev` in `inverse_tcode`, unknown filter symbols, or invalid `component ∉ (:cycle, :trend)`.
 
 ## References

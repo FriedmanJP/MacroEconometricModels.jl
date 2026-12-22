@@ -67,10 +67,14 @@ const _MEM_TF = MacroEconometricModels
             d2 = apply_tcode(d, [5, 5, 1])
             @test nobs(d2) == 49
             @test nvars(d2) == 3
-            @test d2.tcode == [5, 5, 1]
+            @test d2.tcode == [1, 1, 1]
+            @test occursin("tcode=5", vardesc(d2, "a"))
+            @test occursin("tcode=5", vardesc(d2, "b"))
+            @test !haskey(vardesc(d2), "c")
+            @test apply_tcode(d2).data == d2.data
 
             d_u = apply_tcode(TimeSeriesData(rand(rng, 50, 2) .+ 1.0), 5)
-            @test nobs(d_u) == 49 && d_u.tcode == [5, 5]
+            @test nobs(d_u) == 49 && d_u.tcode == [1, 1]
 
             d_noop = apply_tcode(d)  # default stored tcode = [1, 1, 1]
             @test nobs(d_noop) == nobs(d)
@@ -96,7 +100,9 @@ const _MEM_TF = MacroEconometricModels
                 apply_tcode(d_dem)
             end
             @test nobs(d_dem2) == 19
-            @test d_dem2.tcode == [1, 2, 2]
+            @test d_dem2.tcode == [1, 1, 1]
+            @test occursin("tcode=4->2", vardesc(d_dem2, "b"))
+            @test occursin("tcode=4->2", vardesc(d_dem2, "c"))
             @test d_dem2.data[:, 1] ≈ X[2:end, 1]
             @test d_dem2.data[:, 2] ≈ diff(X[:, 2])
             @test all(isfinite, d_dem2.data)
@@ -104,23 +110,28 @@ const _MEM_TF = MacroEconometricModels
             d_dem3 = _MEM_TF._suppress_warnings() do
                 apply_tcode(TimeSeriesData(X; tcode=[1, 1, 1]), 4)
             end
-            @test nobs(d_dem3) == 19 && d_dem3.tcode == [4, 2, 2]
+            @test nobs(d_dem3) == 19 && d_dem3.tcode == [1, 1, 1]
+            @test occursin("tcode=4", vardesc(d_dem3, "x1"))
+            @test occursin("tcode=4->2", vardesc(d_dem3, "x2"))
             @test d_dem3.data[:, 1] ≈ log.(X[2:end, 1])
             d_dem4 = _MEM_TF._suppress_warnings() do
                 apply_tcode(TimeSeriesData(X[:, 2:3]; tcode=[1, 1]), [4, 1])
             end
-            @test nobs(d_dem4) == 19 && d_dem4.tcode == [2, 1]
+            @test nobs(d_dem4) == 19 && d_dem4.tcode == [1, 1]
+            @test occursin("tcode=4->2", vardesc(d_dem4, "x1"))
 
             # MV5-H07 on TimeSeriesData: negative tcode=7 succeeds without demotion;
             # lagged zero demotes to tcode=2; invalid tcode=8 throws ArgumentError.
             ts_neg7 = TimeSeriesData(hcat([10.0, 5.0, -2.0, -4.0, -3.0], [1.0, 2.0, 3.0, 4.0, 5.0]);
                                      varnames=["nb", "x"])
             ts_neg7_out = @test_nowarn apply_tcode(ts_neg7, [7, 1])
-            @test ts_neg7_out.tcode == [7, 1]
+            @test ts_neg7_out.tcode == [1, 1]
+            @test occursin("tcode=7", vardesc(ts_neg7_out, "nb"))
             @test ts_neg7_out.data[:, 1] ≈ [-0.9, 2.4, -1.25] atol = 1e-12
             ts_zero7 = TimeSeriesData(hcat([10.0, 0.0, 2.0, 4.0, 6.0], [1.0, 2.0, 3.0, 4.0, 5.0]))
             ts_zero7_out = @test_logs (:warn, r"falling back") apply_tcode(ts_zero7, [7, 1])
-            @test ts_zero7_out.tcode == [2, 1]
+            @test ts_zero7_out.tcode == [1, 1]
+            @test occursin("tcode=7->2", vardesc(ts_zero7_out, "x1"))
             @test_throws ArgumentError apply_tcode(ts_neg7, [8, 1])
         end
 
@@ -133,16 +144,17 @@ const _MEM_TF = MacroEconometricModels
             pd2 = apply_tcode(pd, [5, 5])
             @test pd2 isa PanelData
             @test ngroups(pd2) == 3 && nvars(pd2) == 2
-            @test pd2.tcode == [5, 5]
+            @test pd2.tcode == [1, 1]
             @test nobs(pd2) == 147 && isbalanced(pd2)
+            @test apply_tcode(pd2).data == pd2.data
 
             pd_u = apply_tcode(pd, 2)
             @test pd_u isa PanelData && nobs(pd_u) == 147
 
             pd_m = apply_tcode(pd, [5, 1])
-            @test nobs(pd_m) == 147 && pd_m.tcode == [5, 1]
+            @test nobs(pd_m) == 147 && pd_m.tcode == [1, 1]
             @test desc(pd_m) == "Test panel"
-            @test vardesc(pd_m, "x") == "X variable"
+            @test occursin("X variable", vardesc(pd_m, "x")) && occursin("tcode=5", vardesc(pd_m, "x"))
             @test vardesc(pd_m, "y") == "Y variable"
             @test groups(pd_m) == ["1", "2", "3"]
 
@@ -154,21 +166,24 @@ const _MEM_TF = MacroEconometricModels
                                x=[100.0, 110.0, 121.0, 133.1, 100.0, -10.0, 20.0, 30.0])
             pd_mix = xtset(df_mix, :id, :t)
             pd_mix_t = @test_logs (:warn, r"falling back uniformly") apply_tcode(pd_mix, [5])
-            @test pd_mix_t.tcode == [2]
+            @test pd_mix_t.tcode == [1]
+            @test occursin("tcode=5->2", vardesc(pd_mix_t, "x"))
             @test isbalanced(pd_mix_t)
             @test group_data(pd_mix_t, 1).data[:, 1] ≈ [10.0, 11.0, 12.1] atol = 1e-12
             @test group_data(pd_mix_t, 2).data[:, 1] ≈ [-110.0, 30.0, 10.0] atol = 1e-12
 
             # tcode 4 fallback on one group keeps balanced panel balanced (uniform tcode 2)
             pd_mix4 = @test_logs (:warn, r"falling back uniformly") apply_tcode(pd_mix, [4])
-            @test pd_mix4.tcode == [2] && isbalanced(pd_mix4) && nobs(pd_mix4) == 6
+            @test pd_mix4.tcode == [1] && isbalanced(pd_mix4) && nobs(pd_mix4) == 6
+            @test occursin("tcode=4->2", vardesc(pd_mix4, "x"))
 
             # tcode 7 on negative/sign-changing PanelData succeeds uniformly with zero warning
             df_p7 = DataFrame(id=[1, 1, 1, 1, 1, 2, 2, 2, 2, 2],
                               t=[1, 2, 3, 4, 5, 1, 2, 3, 4, 5],
                               x=[10.0, 5.0, -2.0, -4.0, -3.0, 20.0, 10.0, -4.0, -8.0, -6.0])
             pd_p7 = @test_nowarn apply_tcode(xtset(df_p7, :id, :t), [7])
-            @test pd_p7.tcode == [7] && isbalanced(pd_p7)
+            @test pd_p7.tcode == [1] && isbalanced(pd_p7)
+            @test occursin("tcode=7", vardesc(pd_p7, "x"))
             @test group_data(pd_p7, 1).data[:, 1] ≈ [-0.9, 2.4, -1.25] atol = 1e-12
             @test group_data(pd_p7, 2).data[:, 1] ≈ [-0.9, 2.4, -1.25] atol = 1e-12
 
@@ -200,6 +215,68 @@ const _MEM_TF = MacroEconometricModels
             @test_throws DataValidationError inverse_tcode([0.1, 0.2], 5; x_prev=[-1.0])
             @test_throws DataValidationError inverse_tcode([0.1, 0.2], 6; x_prev=[0.0, 2.0])
             @test_throws DataValidationError inverse_tcode([0.1, 0.2], 7; x_prev=[0.0, 2.0])
+
+            # Defect #74 regression: 1-arg container inverse_tcode infers effective codes from vardesc and strips tags
+            rng = Xoshiro(7401)
+            M_ts = hcat(exp.(cumsum(fill(0.02, 12))), 10.0 .+ cumsum(randn(rng, 12)), 5.0 .+ rand(rng, 12))
+            ts_in = TimeSeriesData(M_ts; varnames=["gdp", "cpi", "ffr"], tcode=[5, 2, 1],
+                                   vardesc=Dict("gdp" => "Real GDP", "cpi" => "Price index"))
+            ts_tr = apply_tcode(ts_in)
+            @test ts_tr.tcode == [1, 1, 1]
+            ts_rec = inverse_tcode(ts_tr; x_prev=to_matrix(ts_in[1:1, :]))
+            @test ts_rec.data ≈ ts_in.data[2:end, :] atol = 1e-11
+            @test vardesc(ts_rec, "gdp") == "Real GDP"
+            @test vardesc(ts_rec, "cpi") == "Price index"
+            @test inverse_tcode(ts_rec).data == ts_rec.data  # tag stripped -> idempotent no-op
+
+            # Demotion [tcode=5->2] round-trip & empty vardesc cleanup on TimeSeriesData
+            M_dem = copy(M_ts)
+            M_dem[5, 1] = -3.0
+            ts_dem_in = TimeSeriesData(M_dem; varnames=["gdp", "cpi", "ffr"], tcode=[5, 2, 1])
+            ts_dem_tr = _MEM_TF._suppress_warnings() do
+                apply_tcode(ts_dem_in)
+            end
+            @test occursin("tcode=5->2", vardesc(ts_dem_tr, "gdp"))
+            ts_dem_rec = inverse_tcode(ts_dem_tr; x_prev=M_dem[1:1, :])
+            @test ts_dem_rec.data ≈ M_dem[2:end, :] atol = 1e-11
+            @test isempty(vardesc(ts_dem_rec))
+
+            # PanelData 1-arg inverse_tcode (normal + uniform [tcode=5->2] fallback)
+            df_pi = DataFrame(id=repeat(1:2; inner=6), t=repeat(1:6, 2),
+                              y=vcat(exp.(cumsum(fill(0.03, 6))), exp.(cumsum(fill(0.05, 6)))),
+                              x=collect(1.0:12.0))
+            pd_pi = xtset(df_pi, :id, :t; tcode=[5, 2], vardesc=Dict("y" => "Output"))
+            pd_pi_tr = apply_tcode(pd_pi)
+            xp_pi = Dict("1" => group_data(pd_pi, 1).data[1:1, :],
+                         "2" => group_data(pd_pi, 2).data[1:1, :])
+            pd_pi_rec = inverse_tcode(pd_pi_tr; x_prev=xp_pi)
+            @test group_data(pd_pi_rec, 1).data ≈ group_data(pd_pi, 1).data[2:end, :] atol = 1e-11
+            @test group_data(pd_pi_rec, 2).data ≈ group_data(pd_pi, 2).data[2:end, :] atol = 1e-11
+            @test vardesc(pd_pi_rec, "y") == "Output"
+            @test !haskey(vardesc(pd_pi_rec), "x")
+
+            df_pdem = copy(df_pi)
+            df_pdem.y[9] = -2.0
+            pd_pdem = xtset(df_pdem, :id, :t; tcode=[5, 1])
+            pd_pdem_tr = _MEM_TF._suppress_warnings() do
+                apply_tcode(pd_pdem)
+            end
+            @test occursin("tcode=5->2", vardesc(pd_pdem_tr, "y"))
+            xp_pdem = Dict("1" => group_data(pd_pdem, 1).data[1:1, :],
+                           "2" => group_data(pd_pdem, 2).data[1:1, :])
+            pd_pdem_rec = inverse_tcode(pd_pdem_tr; x_prev=xp_pdem)
+            @test group_data(pd_pdem_rec, 1).data ≈ group_data(pd_pdem, 1).data[2:end, :] atol = 1e-11
+            @test group_data(pd_pdem_rec, 2).data ≈ group_data(pd_pdem, 2).data[2:end, :] atol = 1e-11
+            @test isempty(vardesc(pd_pdem_rec))
+
+            # Double-transform stack unwinds LIFO one tag at a time
+            ts_dbl = apply_tcode(apply_tcode(ts_in[:, 1:1], [5]), [2])
+            @test occursin("[tcode=5] [tcode=2]", vardesc(ts_dbl, "gdp"))
+            ts_dbl_1 = inverse_tcode(ts_dbl; x_prev=reshape([apply_tcode(M_ts[:, 1], 5)[1]], 1, 1))
+            @test occursin("[tcode=5]", vardesc(ts_dbl_1, "gdp")) && !occursin("[tcode=2]", vardesc(ts_dbl_1, "gdp"))
+            ts_dbl_2 = inverse_tcode(ts_dbl_1; x_prev=M_ts[2:2, 1:1])
+            @test ts_dbl_2.data ≈ M_ts[3:end, 1:1] atol = 1e-11
+            @test vardesc(ts_dbl_2, "gdp") == "Real GDP"
         end
 
         @testset "Float32 precision & PanelData effective_tcodes" begin
@@ -221,7 +298,8 @@ const _MEM_TF = MacroEconometricModels
                 apply_tcode(pd32, [5, 1])
             end
             @test eltype(pd32_tc.data) == Float32
-            @test pd32_tc.tcode == [2, 1]
+            @test pd32_tc.tcode == [1, 1]
+            @test occursin("tcode=5->2", vardesc(pd32_tc, "a"))
             # Verify BOTH groups received uniform tcode 2 (level diffs), not mixed log/level
             @test group_data(pd32_tc, 1).data[:, 1] ≈ diff(mat32[1:20, 1]) atol = 1f-5
             @test group_data(pd32_tc, 2).data[:, 1] ≈ diff(mat32[21:40, 1]) atol = 1f-5

@@ -33,7 +33,7 @@ pd_bal = balance_panel(pd::PanelData;       method=:dfm, r=3, p=2)
 Audit a monthly **FRED-MD** subsample containing real-time publication lags, repair interior gaps by linear interpolation via `fix`, and confirm cleanliness via `diagnose`:
 
 ```@example miss_imp
-base_m = apply_tcode(dropna(md[end-119:end, ["INDPRO", "PAYEMS", "CPIAUCSL", "UNRATE", "FEDFUNDS"]]))
+base_m = apply_tcode(extract_balanced(md[:, ["INDPRO", "PAYEMS", "CPIAUCSL", "UNRATE", "FEDFUNDS"]])[end-119:end, :])
 mat_gap = copy(to_matrix(base_m))
 mat_gap[25, 1] = NaN
 mat_gap[60, 3] = Inf
@@ -123,7 +123,7 @@ report(diagnose(pwt_bal))
 
 ### Linear Interpolation Formula
 
-Under `fix(d; method=:interpolate)`, every `±Inf` is normalized to `NaN`, leading `NaN`s before the first finite index ``i_{\min}`` are forward-filled with ``x_{i_{\min}}``, trailing `NaN`s after ``i_{\max}`` are backward-filled with ``x_{i_{\max}}``, and interior gaps spanning indices ``i_0`` to ``i_1`` are linearly interpolated:
+Under `fix(d; method=:interpolate)`, every `±Inf` is normalized to `NaN`, leading `NaN`s before the first finite index ``i_{\min}`` are backward-filled with ``x_{i_{\min}}``, trailing `NaN`s after ``i_{\max}`` are forward-filled with ``x_{i_{\max}}``, and interior gaps spanning indices ``i_0`` to ``i_1`` are linearly interpolated:
 
 ```math
 x_k = x_{i_0} + \frac{k - i_0}{i_1 - i_0}\bigl(x_{i_1} - x_{i_0}\bigr),
@@ -141,7 +141,7 @@ For `balance_series` and `balance_panel`, `estimate_nowcast_dfm` runs with `nM =
 ### Error Diagnostics
 
 - `DataValidationError`: raised when `fix` or `dropna` leaves zero valid observations or when every remaining column in `fix` is constant.
-- `ArgumentError`: raised when `fix` receives `method ∉ (:listwise, :interpolate, :mean)`, when `balance_series`/`balance_panel` receives `method != :dfm`, or when `dropna` references an unknown variable name.
+- `ArgumentError`: raised when `fix` receives `method ∉ (:listwise, :interpolate, :mean)`, when `balance_series` receives `method != :dfm`, when `balance_panel` receives `method ∉ (:dfm, :intersect, :inner, :complete_groups, :pad_nan)`, or when `dropna` references an unknown variable name.
 
 ## References
 

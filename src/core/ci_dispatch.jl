@@ -49,6 +49,7 @@ const _MICRO_CI_TYPES = (
     LPDiDResult,
     HonestDiDResult,
     PretrendTestResult,
+    MIPooledModel,
 )
 
 for MT in _MICRO_CI_TYPES
@@ -67,3 +68,4 @@ default_ci_level(m::QuantileRegModel) = Float64(1 - m.alpha)
 default_ci_level(m::ThresholdModel) = Float64(m.gamma_ci_level)
 default_ci_level(r::BaiPerronResult) = Float64(r.conf_level)
 default_ci_level(r::CorTestResult) = Float64(r.conf_level)
+default_ci_level(m::MIPooledModel) = Float64(m.conf_level)

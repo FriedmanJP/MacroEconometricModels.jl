@@ -6,3 +6,7 @@
 
 include("convert.jl")
 include("filter.jl")
+include("panel_ops.jl")
+include("missing_diagnostics.jl")
+include("imputation.jl")
+include("multiple_imputation.jl")

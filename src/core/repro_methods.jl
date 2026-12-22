@@ -1294,3 +1294,84 @@ function _repro_script_body(::FHLZModel, m::ReproManifest, path::AbstractString)
     end
     return "res = load_model($p_repr)\nrep = reproduce(res)"
 end
+
+# --- Wave Batch 2 (#1125): MultipleImputationData ---
+
+function reproduce(mi::MultipleImputationData, d::AbstractMacroData)
+    man = _reproduce_or_decline(mi, "impute_multiple(d; M=$(mi.m), method=$(repr(mi.method)), seed=N)")
+    man isa ReproReport && return man
+    hchk = _verify_repro_source_hash(man, d, string(nameof(typeof(d))))
+    hchk !== nothing && return hchk
+    s = man.settings
+    vars_kw = haskey(s, "vars") ? String[string(v) for v in s["vars"]] : nothing
+    r_kw = haskey(s, "r") ? Int(s["r"]) : nothing
+    p_kw = haskey(s, "p") ? Int(s["p"]) : nothing
+    lam_kw = haskey(s, "lambda") ? Float64(s["lambda"]) : nothing
+    mg_kw = haskey(s, "max_gap") ? Int(s["max_gap"]) : nothing
+    s_kw = haskey(s, "s") ? Int(s["s"]) : nothing
+    fresh = impute_multiple(
+        d;
+        M=Int(get(s, "M", mi.m)),
+        method=Symbol(get(s, "method", string(mi.method))),
+        vars=vars_kw,
+        max_cycles=Int(get(s, "max_cycles", 10)),
+        k_donors=Int(get(s, "k_donors", 5)),
+        continuous_method=Symbol(get(s, "continuous_method", "pmm")),
+        preserve_domain=Bool(get(s, "preserve_domain", true)),
+        r=r_kw,
+        p=p_kw,
+        lambda=lam_kw,
+        tcode_transform=Bool(get(s, "tcode_transform", true)),
+        fill_edges=Bool(get(s, "fill_edges", true)),
+        max_gap=mg_kw,
+        s=s_kw,
+        seasonal=Symbol(get(s, "seasonal", "dummy")),
+        p_ar=Int(get(s, "p_ar", 1)),
+        d_ar=Int(get(s, "d_ar", 1)),
+        q_ar=Int(get(s, "q_ar", 0)),
+        seed=man.seed,
+    )
+    same_len = length(mi.datasets) == length(fresh.datasets)
+    all_eq = same_len
+    max_diff = same_len ? 0.0 : Inf
+    if same_len
+        for m in eachindex(mi.datasets, fresh.datasets)
+            a = mi.datasets[m].data
+            b = fresh.datasets[m].data
+            if !isequal(a, b)
+                all_eq = false
+            end
+            if size(a) == size(b)
+                @inbounds for idx in eachindex(a, b)
+                    av = Float64(a[idx])
+                    bv = Float64(b[idx])
+                    if isnan(av) && isnan(bv)
+                        continue
+                    elseif isnan(av) || isnan(bv)
+                        max_diff = Inf
+                    else
+                        dv = abs(av - bv)
+                        dv > max_diff && (max_diff = dv)
+                    end
+                end
+            else
+                max_diff = Inf
+            end
+        end
+    end
+    diffs = [
+        ReproFieldDiff("datasets", all_eq, max_diff),
+        _repro_field_diff("imputed_mask", mi.imputed_mask, fresh.imputed_mask),
+        _repro_field_diff("converged", mi.converged, fresh.converged),
+    ]
+    return _finalize_repro(diffs, man)
+end
+
+function reproduce(mi::MultipleImputationData)
+    man = _reproduce_or_decline(mi, "impute_multiple(d; M=$(mi.m), method=$(repr(mi.method)), seed=N)")
+    man isa ReproReport && return man
+    isempty(mi.datasets) && return _needs_source_report(
+        "MultipleImputationData", "reproduce(mi, data)")
+    d_orig = _mi_rebuild_container(mi.datasets[1], copy(mi.original_data))
+    return reproduce(mi, d_orig)
+end

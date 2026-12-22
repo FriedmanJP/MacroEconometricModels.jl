@@ -94,15 +94,55 @@ Tables.istable(::Type{<:CrossSectionData}) = true
 Tables.columnaccess(::Type{<:CrossSectionData}) = true
 Tables.rowaccess(::Type{<:CrossSectionData}) = true
 
+function _cs_table_meta(d::CrossSectionData)
+    vsyms = _unique_col_syms(d.varnames)
+    has_labels = !isempty(d.obs_labels)
+    has_weights = d.weights !== nothing
+    if !has_labels && !has_weights
+        return Tuple(vsyms), false, false
+    end
+    used = Set(vsyms)
+    out = Symbol[]
+    if has_labels
+        lsym = (:obs_label in used) ? :_obs_label : :obs_label
+        push!(used, lsym)
+        push!(out, lsym)
+    end
+    if has_weights
+        wsym = (:weight in used) ? :_weight : :weight
+        push!(used, wsym)
+        push!(out, wsym)
+    end
+    append!(out, vsyms)
+    return Tuple(out), has_labels, has_weights
+end
+
 function Tables.schema(d::CrossSectionData{T}) where {T}
-    nms = Tuple(_unique_col_syms(d.varnames))
-    return Tables.Schema(nms, ntuple(_ -> T, d.n_vars))
+    nms, has_labels, has_weights = _cs_table_meta(d)
+    vtypes = ntuple(_ -> T, d.n_vars)
+    if has_labels && has_weights
+        return Tables.Schema(nms, (String, T, vtypes...))
+    elseif has_labels
+        return Tables.Schema(nms, (String, vtypes...))
+    elseif has_weights
+        return Tables.Schema(nms, (T, vtypes...))
+    else
+        return Tables.Schema(nms, vtypes)
+    end
 end
 
 function Tables.columns(d::CrossSectionData{T}) where {T}
-    nms = Tuple(_unique_col_syms(d.varnames))
-    cols = ntuple(j -> d.data[:, j], d.n_vars)
-    return NamedTuple{nms}(cols)
+    nms, has_labels, has_weights = _cs_table_meta(d)
+    vcols = ntuple(j -> d.data[:, j], d.n_vars)
+    if has_labels && has_weights
+        return NamedTuple{nms}((copy(d.obs_labels), copy(d.weights), vcols...))
+    elseif has_labels
+        return NamedTuple{nms}((copy(d.obs_labels), vcols...))
+    elseif has_weights
+        return NamedTuple{nms}((copy(d.weights), vcols...))
+    else
+        return NamedTuple{nms}(vcols)
+    end
 end
 
 Tables.rows(d::CrossSectionData) = Tables.rows(Tables.columns(d))
