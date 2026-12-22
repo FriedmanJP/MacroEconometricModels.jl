@@ -1,15 +1,15 @@
 # [Dynamic Rational Inattention](@id dynamic_attention)
 
-When prior uncertainty starts away from its stationary fixed point—such as after an aggregate volatility spike—or when attention costs and capacity constraints vary over time, optimal information acquisition follows a non-stationary dynamic transition [afrouzi_yang2021](@cite). In sequence-space general-equilibrium models, rational inattention and behavioral expectation frictions also attenuate private-sector anticipation Jacobians prior to market clearing [auclert_rognlie_straub2020, gabaix2020, mankiw_reis2002](@cite). `MacroEconometricModels.jl` implements finite-horizon Afrouzi–Yang dynamic attention transitions (`solve_ri_transition`, `transition`, `simulate`) alongside ``O(T^2)`` pre-GE sequence-space information decoration (`with_information`, `apply_information`, `rational_inattention_jacobian`).
+When prior uncertainty starts away from its stationary fixed point—such as after an aggregate volatility spike—or when attention costs and capacity constraints vary over time, optimal information acquisition follows a non-stationary dynamic transition [afrouzi_yang2021](@cite). In sequence-space general-equilibrium models, rational inattention and behavioral expectation frictions also attenuate private-sector anticipation Jacobians prior to market clearing [auclert_rognlie_straub2020, gabaix2020, mankiw_reis2002](@cite). `MacroEconometricModels.jl` solves finite-horizon Afrouzi–Yang dynamic attention transitions directly on `@model` / `Economy` specifications (`solve_ri_transition`, `transition`, `simulate`) alongside ``O(T^2)`` pre-GE sequence-space information decoration (`with_information`, `apply_information`, `apply_behavioral`, `rational_inattention_jacobian`).
 
 ## Syntax
 
 ```julia
-# Finite-horizon Afrouzi-Yang dynamic RI transition
-dyn = solve_ri_transition(prob, Sigma_init; n_periods=100,
+# Finite-horizon Afrouzi-Yang dynamic RI transition directly on Economy
+dyn = solve_ri_transition(econ, Sigma_init; ss=nothing, n_periods=100,
                           omega_path=nothing, capacity_path=nothing,
                           tol=1e-10, max_iter=500, damping=0.7)
-dyn = transition(prob, Sigma_init; n_periods=100,
+dyn = transition(econ, Sigma_init; ss=nothing, n_periods=100,
                  omega_path=nothing, capacity_path=nothing,
                  tol=1e-10, max_iter=500, damping=0.7)
 sim = simulate(dyn; observables=:actions, rng=rng)
@@ -21,6 +21,8 @@ J_ri    = apply_information(J, Shannon(capacity=0.5))
 J_ri2   = rational_inattention_jacobian(J, 0.5; mode=:capacity, rho_news=0.8, units=:bits)
 ```
 
+Direct matrix-level `solve_ri_transition(prob::RationalInattentionProblem, Sigma_init; ...)` remains available for programmatic workflows outside `@model`.
+
 ## Quick Start
 
 ```@setup dyn_ri
@@ -28,18 +30,30 @@ using MacroEconometricModels, LinearAlgebra, Random, Statistics
 rng = Xoshiro(202603)
 ```
 
-Solve a two-state dynamic rational inattention transition initialized at four times the stationary prior error covariance (`4.0 * Sigma_prior`), and inspect the resulting endogenous attention spike and monotonic decay:
+Declare a two-state, two-action dynamic rational inattention pricing economy with marginal attention cost ``\omega = 0.45`` nats in `@model`, then solve the transition from elevated initial prior uncertainty (`4.0 * sol_ss.Sigma_prior`) directly via `solve_ri_transition`:
 
 ```@example dyn_ri
-A2 = [0.85 0.10; 0.00 0.70]
-B2 = [1.0 0.0; 0.0 0.7]
-H2 = [1.0 0.25; 0.35 0.90]
-prob_dyn = RationalInattentionProblem(A2, B2, H2; beta=0.96, omega=0.45,
-                                      state_names=["Output", "Cost"],
-                                      action_names=["Price", "Wage"],
-                                      shock_names=["Demand", "Supply"])
-sol_ss = solve_ri_kalman(prob_dyn)
-dyn_unc = solve_ri_transition(prob_dyn, 4.0 * sol_ss.Sigma_prior;
+dyn_om = @model AfrouziYangCost begin
+    @parameters beta = 0.96 om = 0.45 sig_d = 1.0 sig_s = 0.70
+    @variables y, mc, p, w
+    @shocks begin
+        eps_d ~ Normal(0, sig_d)
+        eps_s ~ Normal(0, sig_s)
+    end
+    @equations begin
+        :output => y[t]  = 0.85 * y[t - 1] + 0.10 * mc[t - 1] + eps_d[t]
+        :cost   => mc[t] = 0.70 * mc[t - 1] + eps_s[t]
+    end
+    @optimize begin
+        @information Shannon(cost=om, units=:nats)
+        @objective discount=beta flow=(-(
+            (p[t] - (y[t] + 0.35 * mc[t]))^2 +
+            (w[t] - (0.25 * y[t] + 0.90 * mc[t]))^2))
+        @choose p, w
+    end
+end
+sol_ss = solve(dyn_om)
+dyn_unc = solve_ri_transition(dyn_om, 4.0 * sol_ss.Sigma_prior;
                               n_periods=40, tol=1e-9)
 report(dyn_unc)
 ```
@@ -48,7 +62,7 @@ Apply a temporary attention-cost surge (`omega_path`) starting from the stationa
 
 ```@example dyn_ri
 omega_surge = [t <= 6 ? 1.20 : 0.45 for t in 1:35]
-dyn_cost = transition(prob_dyn, sol_ss.Sigma_prior;
+dyn_cost = transition(dyn_om, sol_ss.Sigma_prior;
                       n_periods=35, omega_path=omega_surge, tol=1e-9)
 report(dyn_cost)
 ```
@@ -91,50 +105,65 @@ where:
 
 ### Uncertainty Shock Attention Spike
 
-In `dyn_unc` (Quick Start), starting from an elevated initial uncertainty matrix `4.0 * Sigma_prior` causes information acquisition to jump well above steady state at ``t = 1`` as the agent allocates extra signals to resolve the heightened uncertainty. Because both state uncertainty and marginal information benefits subside together, information flow decays smoothly back to its stationary bit allocation with the active signal rank settling to its terminal steady state.
+In `dyn_unc` (Quick Start), starting from an elevated initial uncertainty matrix `4.0 * sol_ss.Sigma_prior` causes information acquisition to jump well above steady state at ``t = 1`` as the agent allocates extra signals to resolve heightened uncertainty. As both state uncertainty and marginal information benefits subside together, information flow decays smoothly back to its stationary bit allocation and active signal rank.
 
 ### Time-Varying Capacity Regimes
 
-Passing `capacity_path` traces an anticipated regime shift in available processing capacity—for instance, a temporary attention bottleneck followed by a permanent capacity expansion—while automatically updating the terminal boundary condition ``\Xi_{\text{ss}}`` to match the final period's regime:
+Passing `capacity_path` on a capacity-constrained `@model` traces an anticipated regime shift—here a temporary attention bottleneck (`0.5` bits for eight periods) followed by a permanent capacity expansion (`1.4` bits)—while automatically anchoring ``\Xi_{\text{ss}}`` at the terminal regime:
 
 ```@example dyn_ri
-prob_cap = RationalInattentionProblem(A2, B2, H2; beta=0.96, capacity=1.0, units=:bits,
-                                      state_names=["Output", "Cost"],
-                                      action_names=["Price", "Wage"],
-                                      shock_names=["Demand", "Supply"])
-sol_cap_ss = solve_ri_kalman(prob_cap)
+dyn_cap_model = @model AfrouziYangCap begin
+    @parameters beta = 0.96 kap = 1.0 sig_d = 1.0 sig_s = 0.70
+    @variables y, mc, p, w
+    @shocks begin
+        eps_d ~ Normal(0, sig_d)
+        eps_s ~ Normal(0, sig_s)
+    end
+    @equations begin
+        :output => y[t]  = 0.85 * y[t - 1] + 0.10 * mc[t - 1] + eps_d[t]
+        :cost   => mc[t] = 0.70 * mc[t - 1] + eps_s[t]
+    end
+    @optimize begin
+        @information Shannon(capacity=kap, units=:bits)
+        @objective discount=beta flow=(-(
+            (p[t] - (y[t] + 0.35 * mc[t]))^2 +
+            (w[t] - (0.25 * y[t] + 0.90 * mc[t]))^2))
+        @choose p, w
+    end
+end
+sol_cap_ss = solve(dyn_cap_model)
 cap_regime = [t <= 8 ? 0.5 : 1.4 for t in 1:35]
-dyn_cap = solve_ri_transition(prob_cap, sol_cap_ss.Sigma_prior;
+dyn_cap = solve_ri_transition(dyn_cap_model, sol_cap_ss.Sigma_prior;
                               n_periods=35, capacity_path=cap_regime, tol=1e-9)
 report(dyn_cap)
 ```
 
-During the constrained periods ``t = 1, \dots, 8``, shadow attention cost ``\omega_t`` spikes sharply as posterior uncertainty accumulates; once capacity expands to `1.4` bits at ``t = 9``, the shadow cost drops below its initial steady-state level while uncertainty unwinds toward the tighter terminal posterior covariance.
+During the constrained periods ``t = 1, \dots, 8``, shadow attention cost ``\omega_t`` spikes sharply as posterior uncertainty accumulates; once capacity expands to `1.4` bits at ``t = 9``, shadow cost falls below its initial steady-state level as uncertainty unwinds toward the tighter terminal posterior covariance.
 
-### Sequence-Space Anticipation Attenuation
+### Forward-Guidance Attention Attenuation
 
 Wrapping a forward-looking structural block with [`with_information`](@ref) (or transforming a policy news menu with [`apply_behavioral`](@ref) / [`apply_information`](@ref)) leaves contemporaneous impact responses intact while attenuating forward news columns ``t < s`` in ``O(T^2)`` time prior to general-equilibrium closure:
 
 ```@example dyn_ri
 nk_dyn = @model DynRINK begin
-    @parameters β = 0.99 κ = 0.1 σ = 1.0 φπ = 1.5
-    @variables π, y, i
+    @parameters beta = 0.99 kappa = 0.10 sigma = 1.0 phi_pi = 1.5
+    @variables pi, y, i
     @shocks begin
         eps_i ~ Normal(0, 1.0)
         eps_d ~ Normal(0, 1.0)
     end
     @equations begin
-        :nkpc => π[t] = β * 𝔼[π[t + 1]] + κ * y[t]
-        :is   => y[t] = 𝔼[y[t + 1]] - σ * (i[t] - 𝔼[π[t + 1]]) + eps_d[t]
-        :tr   => i[t] = φπ * π[t] + eps_i[t]
+        :nkpc => pi[t] = beta * 𝔼[pi[t + 1]] + kappa * y[t]
+        :is   => y[t]  = 𝔼[y[t + 1]] - sigma * (i[t] - 𝔼[pi[t + 1]]) + eps_d[t]
+        :tr   => i[t]  = phi_pi * pi[t] + eps_i[t]
     end
 end
-ce_fire = policy_news_matrix(nk_dyn, :eps_i, [:infl => :π, :ygap => :y], [:rate => :i]; H=12)
+ce_fire = policy_news_matrix(nk_dyn, :eps_i, [:infl => :pi, :ygap => :y], [:rate => :i]; H=12)
 ce_ri = apply_behavioral(ce_fire, Shannon(; capacity=0.5, rho_news=0.8))
 report(ce_ri)
 ```
 
-Compare the attenuated forward news columns (`h = 1`, `s >= 2`) against the full-information news menu (`ce_fire`): unanticipated impact responses (`s = 1`) are invariant, while forward-guidance anticipation dampens monotonically with horizon distance, resolving the forward-guidance puzzle while preserving exact deterministic steady-state certainty equivalence [auclert_rognlie_straub2020](@cite).
+Compared to full-information expectations (`ce_fire`), unanticipated impact responses (`s = 1`) are invariant, while forward-guidance anticipation dampens monotonically with horizon distance—resolving the forward-guidance puzzle while preserving exact deterministic steady-state certainty equivalence [auclert_rognlie_straub2020](@cite).
 
 ## Options
 
@@ -142,6 +171,7 @@ Compare the attenuated forward news columns (`h = 1`, `s >= 2`) against the full
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
+| `ss` | `Any` | `nothing` | Optional precomputed `EconomySteadyState` when passing an `Economy`. |
 | `n_periods` | `Int` | `100` | Finite transition horizon ``T_{\text{path}} \ge 1`` in `solve_ri_transition` and `transition`. |
 | `omega_path` | `Union{Nothing,Real,AbstractVector}` | `nothing` | Optional length-`n_periods` trajectory of shadow costs ``\omega_t`` (exclusive with `capacity_path`). |
 | `capacity_path` | `Union{Nothing,Real,AbstractVector}` | `nothing` | Optional length-`n_periods` trajectory of capacities ``\kappa_t`` (exclusive with `omega_path`). |
@@ -168,7 +198,7 @@ Compare the attenuated forward news columns (`h = 1`, `s >= 2`) against the full
 
 ### Forward-Backward Shooting Algorithm
 
-[`solve_ri_transition`](@ref) first solves the terminal steady-state problem corresponding to the final-period regime (``\omega_{T_{\text{path}}}`` or ``\kappa_{T_{\text{path}}}``) using [`solve_ri_kalman`](@ref) to anchor ``\Xi_{T_{\text{path}}+1} = \Xi_{\text{ss}}`` [afrouzi_yang2021](@cite). Each outer iteration sweeps forward from ``\Sigma_{1|0} = \Sigma_{\text{init}}`` through ``t = 1, \dots, T_{\text{path}}``, applying single-period whitened water-filling [miao_wu_young2022](@cite) to compute ``\Sigma_{t|t}``, ``\Sigma_{t+1|t}``, and optimal signal matrices ``(Y_t, K_t, \Sigma_{\psi,t})``, then sweeps backward from ``t = T_{\text{path}}`` to ``1`` to update the continuation shadow values ``\{\Xi_t\}``. Safeguarded Anderson acceleration with relaxation weight `damping` converges the packed ``\{\Xi_t\}`` trajectory to sup-norm residual `< tol`.
+[`solve_ri_transition`](@ref) first solves the terminal steady-state problem corresponding to the final-period regime (``\omega_{T_{\text{path}}}`` or ``\kappa_{T_{\text{path}}}``) using [`solve_ri_kalman`](@ref) to anchor ``\Xi_{T_{\text{path}}+1} = \Xi_{\text{ss}}`` [afrouzi_yang2021](@cite). Each outer iteration sweeps forward from ``\Sigma_{1|0} = \Sigma_{\text{init}}`` through ``t = 1, \dots, T_{\text{path}}``, applying single-period whitened water-filling [miao_wu_young2022](@cite) to compute ``\Sigma_{t|t}``, ``\Sigma_{t+1|t}``, and optimal signal matrices ``(Y_t, K_t, \Sigma_{\psi,t})``, then sweeps backward from ``t = T_{\text{path}}`` to ``1`` to update the continuation shadow values ``\{\Xi_t\}``. Safeguarded Anderson acceleration with relaxation `damping` converges the coupled path to `tol`.
 
 ### Pre-GE Block Decoration
 
@@ -176,8 +206,8 @@ Compare the attenuated forward news columns (`h = 1`, `s >= 2`) against the full
 
 ### Error Diagnostics
 
-- `ArgumentError`: thrown by `solve_ri_transition` when `Sigma_init` is not square symmetric positive semidefinite matching state dimension ``n``, when both `omega_path` and `capacity_path` are supplied simultaneously, when path lengths mismatch `n_periods`, or when `damping` lies outside `(0, 1]`.
-- `ArgumentError`: thrown by `rational_inattention_jacobian` when `J` is not square, `mode` is not `:gain` or `:capacity`, `rho_news` lies outside `[0, 1]`, or `kalman_gain_or_kappa` violates domain bounds.
+- `SpecificationError`: thrown by `solve_ri_transition(::Economy, ...)` when the supplied economy is not a single-channel LQG RI `@model` (for example, a multi-block equilibrium attention economy).
+- `ArgumentError`: thrown when `Sigma_init` is not square symmetric positive semidefinite matching state dimension ``n``, when both `omega_path` and `capacity_path` are supplied simultaneously, when path lengths mismatch `n_periods`, or when `damping` lies outside `(0, 1]`; also thrown by `rational_inattention_jacobian` on non-square `J`, invalid `mode`, or out-of-bounds `rho_news`.
 
 ## References
 

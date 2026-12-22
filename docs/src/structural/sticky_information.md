@@ -1,54 +1,72 @@
 # [Sticky-Information Dynamics](@id sticky_information)
 
-In sticky-information economies, only a constant fraction ``\lambda \in (0, 1]`` of agents update their information sets each period while the remaining ``1 - \lambda`` continue to act on outdated plans [mankiw_reis2002, mankiw_reis2007](@cite). Unlike sticky-price models, sticky information produces gradual, hump-shaped inflation and output responses to monetary disturbances and generates predictable consensus forecast-error dynamics. **MacroEconometricModels.jl** declares sticky-information cohorts natively via `@information :cohort => StickyInformation(λ)` and `𝔼[expr | :cohort]` (including lagged vintages `𝔼[expr | :cohort, t - k]`), solves the exact infinite-horizon moving-average representation via Meyer-Gohde's backward Riccati recursion (`StickyInfo`), offers CSE-deduplicated finite-horizon lowering (`lower_sticky_truncation`), and provides exact frequency-domain Gaussian Whittle likelihood evaluation (`whittle_loglikelihood`).
+In sticky-information economies, only a constant fraction ``\lambda \in (0, 1]`` of agents update their information sets each period while the remaining ``1 - \lambda`` continue to act on outdated plans [mankiw_reis2002, mankiw_reis2007](@cite). Unlike sticky-price models, sticky information produces gradual, hump-shaped inflation and output responses to monetary disturbances and generates predictable consensus forecast-error dynamics. **MacroEconometricModels.jl** declares sticky-information cohorts natively via `@information :cohort => StickyInformation(lambda)` and `𝔼[expr | :cohort]` (including lagged vintages `𝔼[expr | :cohort, t - 1]`), solves the exact infinite-horizon moving-average representation via Meyer-Gohde's backward Riccati recursion (`StickyInfo`, `solve_sticky_info`), and evaluates frequency-domain Whittle log-likelihoods (`whittle_loglikelihood`).
+
+## Syntax
+
+```julia
+# Declarative sticky-information cohorts inside @model / @block
+econ = @model Name begin
+    @parameters lambda = 0.25 alpha = 0.10 rho_m = 0.50 sigma_m = 0.01
+    @variables pi, y, dm
+    @shocks eps_m ~ Normal(0, sigma_m)
+    @information :firms => StickyInformation(lambda)
+    @equations begin
+        :sipc   => (1.0 - lambda) * pi[t] = lambda * alpha * y[t] +
+                   (1.0 - lambda) * 𝔼[pi[t] + alpha * (y[t] - y[t - 1]) | :firms, t - 1]
+        :demand => y[t] - y[t - 1] = dm[t] - pi[t]
+        :money  => dm[t] = rho_m * dm[t - 1] + eps_m[t]
+    end
+end
+
+# Exact infinite-horizon MA(∞) solver (Meyer-Gohde 2010)
+sol = solve(econ, StickyInfo(; method=:exact_ma, max_lag=250,
+                             state_trunc=50, trunc=nothing,
+                             likelihood=:kalman, fire_method=:gensys);
+            ss=nothing)
+sol = solve_sticky_info(econ, StickyInfo(); ss=nothing)
+
+# Post-solution diagnostics, state-space conversion, and Whittle likelihood
+ir  = irf(sol, 40; shock_size=1.0, ci_method=:none)
+fv  = fevd(sol, 40)
+sim = simulate(sol, 200; burnin=200, rng=rng, levels=true)
+acv = autocovariance(sol; max_lag=20)
+ssm = to_state_space(sol; state_trunc=sol.state_trunc)
+ab  = to_abcd(sol; state_trunc=sol.state_trunc)
+ll  = whittle_loglikelihood(sol, obs, data; theta_obs=Dict{Symbol,Float64}(),
+                            econ=nothing)
+```
+
+Pre-packaged equivalents are also available under `Presets.mankiw_reis_2002`, `Presets.mankiw_reis_2007`, and `Presets.trabandt_2007`.
+
+## Quick Start
 
 ```@setup sticky_info_doc
 using MacroEconometricModels, LinearAlgebra, Random, Statistics
 rng = Xoshiro(2026)
 ```
 
-## Syntax
-
-```julia
-# Declarative sticky-information cohort inside @model / @block
-@information :firms => StickyInformation(λ)
-# Contemporaneous or lagged cohort expectation
-𝔼[pi[t] + α * (y[t] - y[t - 1]) | :firms, t - 1]
-
-# Exact infinite-horizon MA(∞) solver (Meyer-Gohde 2010)
-sol = solve(econ::Economy, StickyInfo(; method=:exact_ma, max_lag=250,
-                                      state_trunc=50, trunc=nothing,
-                                      likelihood=:kalman, fire_method=:gensys);
-            ss=nothing)
-sol = solve_sticky_info(econ::Economy, solver::StickyInfo=StickyInfo(); ss=nothing)
-
-# CSE-deduplicated finite-truncation lowering to a standard Economy (internal helper)
-econ_tr = MacroEconometricModels.lower_sticky_truncation(econ::Economy; trunc=40, ss=nothing)
-
-# Post-solution diagnostics, state-space conversion, and Whittle likelihood
-ir  = irf(sol::StickyInfoSolution, horizon=40; shock_size=1.0, ci_method=:none)
-fv  = fevd(sol::StickyInfoSolution, horizon=40)
-sim = simulate(sol::StickyInfoSolution, T_periods; burnin=200, rng=rng, levels=true)
-acv = autocovariance(sol::StickyInfoSolution; max_lag=20)
-ssm = to_state_space(sol::StickyInfoSolution; state_trunc=sol.state_trunc)
-ab  = to_abcd(sol::StickyInfoSolution; state_trunc=sol.state_trunc)
-ll  = whittle_loglikelihood(sol::StickyInfoSolution, obs::ObservationModel,
-                            data::AbstractMatrix; theta_obs=Dict{Symbol,Float64}(),
-                            econ=nothing)
-
-# Canonical sticky-information presets
-e_mr02 = Presets.mankiw_reis_2002(; lambda=0.25, alpha=0.1, rho_m=0.5, sigma_m=0.01)
-e_mr07 = Presets.mankiw_reis_2007(; lambda_p=0.25, lambda_w=0.25, lambda_c=0.25)
-e_tr07 = Presets.trabandt_2007(; lambda_p=0.25, h=0.65)
-```
-
-## Quick Start
-
-Solve the Mankiw–Reis (2002) Sticky-Information Phillips Curve economy using the exact Meyer-Gohde infinite-horizon MA solver and inspect cohort updating rates and implied Coibion–Gorodnichenko rigidity:
+Declare the Mankiw–Reis (2002) Sticky-Information Phillips Curve economy directly in `@model` using the smooth full-information-limit form (where `lambda = 1.0` collapses to the classical dichotomy) and solve via `StickyInfo()`:
 
 ```@example sticky_info_doc
-e_mr = Presets.mankiw_reis_2002(; lambda=0.25, alpha=0.10, rho_m=0.50, sigma_m=0.01)
-sol_mr = solve(e_mr, StickyInfo())
+mr02 = @model MankiwReis2002 begin
+    @parameters lambda = 0.25 alpha = 0.10 rho_m = 0.50 sigma_m = 0.01
+    @variables pi, y, dm
+    @shocks eps_m ~ Normal(0, sigma_m)
+    @information :firms => StickyInformation(lambda)
+    @equations begin
+        :sipc   => (1.0 - lambda) * pi[t] = lambda * alpha * y[t] +
+                   (1.0 - lambda) * 𝔼[pi[t] + alpha * (y[t] - y[t - 1]) | :firms, t - 1]
+        :demand => y[t] - y[t - 1] = dm[t] - pi[t]
+        :money  => dm[t] = rho_m * dm[t - 1] + eps_m[t]
+    end
+    @steady_state begin
+        pi = 0.0
+        y  = 0.0
+        dm = 0.0
+    end
+end
+sol_mr = solve(mr02, StickyInfo())
 report(sol_mr)
 ```
 
@@ -90,11 +108,44 @@ where:
 
 ### Pervasive Three-Sector Sticky Information
 
-[`Presets.mankiw_reis_2007`](@ref) implements the three-sector pervasive sticky-information DSGE economy in which price-setting firms (`:firms`), wage-setting unions (`:unions`), and consumption-smoothing households (`:hh`) each update information at distinct frequencies. Solve with [`StickyInfo`](@ref) and inspect the forecast error variance decomposition:
+In [mankiw_reis2007](@citet), price-setting firms (`:firms`), wage-setting unions (`:unions`), and consumption-smoothing households (`:hh`) each update information at distinct quarterly frequencies:
 
 ```@example sticky_info_doc
-e_mr07 = Presets.mankiw_reis_2007(; lambda_p=0.25, lambda_w=0.20, lambda_c=0.35)
-sol_mr07 = solve(e_mr07, StickyInfo())
+mr07 = @model MankiwReis2007 begin
+    @parameters begin
+        lambda_p = 0.25; lambda_w = 0.20; lambda_c = 0.35
+        alpha = 0.15; psi_w = 0.25; sigma_c = 1.0
+        phi_pi = 1.5; phi_y = 0.25; rho_r = 0.5
+        rho_a = 0.85; rho_m = 0.5; sigma_a = 0.01; sigma_m = 0.005
+    end
+    @variables y, c, pi, w, r_nom, a_tfp, m_shk
+    @shocks begin
+        eps_a ~ Normal(0, sigma_a)
+        eps_m ~ Normal(0, sigma_m)
+    end
+    @information begin
+        :firms  => StickyInformation(lambda_p)
+        :unions => StickyInformation(lambda_w)
+        :hh     => StickyInformation(lambda_c)
+    end
+    @equations begin
+        :goods  => y[t] = c[t]
+        :hh_is  => c[t] = 𝔼[c[t + 1] - (1.0 / sigma_c) * (r_nom[t] - pi[t + 1]) | :hh]
+        :firms  => (1.0 - lambda_p) * pi[t] =
+                   lambda_p * (alpha * y[t] + (w[t] - a_tfp[t])) +
+                   (1.0 - lambda_p) * 𝔼[pi[t] + alpha * (y[t] - y[t - 1]) +
+                       (w[t] - w[t - 1]) - (a_tfp[t] - a_tfp[t - 1]) | :firms, t - 1]
+        :unions => w[t] = 𝔼[psi_w * y[t] + (1.0 - psi_w) * a_tfp[t] | :unions]
+        :taylor => r_nom[t] = rho_r * r_nom[t - 1] +
+                   (1.0 - rho_r) * (phi_pi * pi[t] + phi_y * y[t]) + m_shk[t]
+        :tfp    => a_tfp[t] = rho_a * a_tfp[t - 1] + eps_a[t]
+        :mp     => m_shk[t] = rho_m * m_shk[t - 1] + eps_m[t]
+    end
+    @steady_state begin
+        y = 0.0; c = 0.0; pi = 0.0; w = 0.0; r_nom = 0.0; a_tfp = 0.0; m_shk = 0.0
+    end
+end
+sol_mr07 = solve(mr07, StickyInfo())
 report(sol_mr07)
 ```
 
@@ -103,17 +154,87 @@ fv_mr07 = fevd(sol_mr07, 12)
 report(fv_mr07)
 ```
 
-### Sticky Information in a Habit New Keynesian Model
+### Habit New Keynesian Sticky-Information Model
 
-[`Presets.trabandt_2007`](@ref) embeds the Sticky-Information Phillips Curve inside a habit-augmented New Keynesian IS curve and inertial Taylor rule. Solve exact MA(``\infty``) dynamics (or compare against finite truncation via `StickyInfo(; method=:truncated)` / internal `MacroEconometricModels.lower_sticky_truncation`):
+[trabandt2007](@citet) embeds the Sticky-Information Phillips Curve inside a habit-augmented New Keynesian IS curve and inertial Taylor rule, capturing both internal consumption persistence and sluggish inflation adjustment:
 
 ```@example sticky_info_doc
-e_tr = Presets.trabandt_2007(; lambda_p=0.25, h=0.65)
-sol_tr = solve(e_tr, StickyInfo())
+tr07 = @model Trabandt2007 begin
+    @parameters begin
+        lambda_p = 0.25; alpha = 0.15; sigma = 1.0; h = 0.65
+        phi_pi = 1.5; phi_y = 0.125; rho_i = 0.7
+        rho_a = 0.9; rho_m = 0.5; sigma_a = 0.01; sigma_m = 0.0025
+    end
+    @variables y, pi, i_nom, a_tfp, m_pol
+    @shocks begin
+        eps_a ~ Normal(0, sigma_a)
+        eps_m ~ Normal(0, sigma_m)
+    end
+    @information :firms => StickyInformation(lambda_p)
+    @equations begin
+        :is_curve => y[t] = (h / (1.0 + h)) * y[t - 1] + (1.0 / (1.0 + h)) * y[t + 1] -
+                     ((1.0 - h) / ((1.0 + h) * sigma)) * (i_nom[t] - pi[t + 1]) +
+                     (1.0 - rho_a) * a_tfp[t]
+        :sipc     => (1.0 - lambda_p) * pi[t] = lambda_p * alpha * y[t] +
+                     (1.0 - lambda_p) * 𝔼[pi[t] + alpha * (y[t] - y[t - 1]) | :firms, t - 1]
+        :taylor   => i_nom[t] = rho_i * i_nom[t - 1] +
+                     (1.0 - rho_i) * (phi_pi * pi[t] + phi_y * y[t]) + m_pol[t]
+        :tfp      => a_tfp[t] = rho_a * a_tfp[t - 1] + eps_a[t]
+        :mp       => m_pol[t] = rho_m * m_pol[t - 1] + eps_m[t]
+    end
+    @steady_state begin
+        y = 0.0; pi = 0.0; i_nom = 0.0; a_tfp = 0.0; m_pol = 0.0
+    end
+end
+sol_tr = solve(tr07, StickyInfo())
 report(sol_tr)
 ```
 
-For Bayesian or maximum-likelihood structural estimation, pass `StickyInfo(; likelihood=:whittle)` or evaluate [`whittle_loglikelihood`](@ref) directly against observed macroeconomic time series without state-space truncation error.
+### Frequency-Domain Whittle Evaluation on US Data
+
+[`whittle_loglikelihood`](@ref) evaluates the exact spectral log-likelihood of a `StickyInfoSolution` against observed macroeconomic time series without companion-matrix state-space truncation. Below we evaluate the Trabandt (2007) economy on demeaned quarterly US real GDP growth (`GDPC1`) and GDP deflator inflation (`GDPCTPI`) over 1984Q1–2019Q4 from `load_example(:fred_qd)` [mccracken_ng2020](@cite) and compare quarterly stickiness (`lambda_p = 0.25`) against rapid updating (`lambda_p = 0.75`):
+
+```@example sticky_info_doc
+fq = load_example(:fred_qd)
+us_sub = fq["1983Q4" => "2019Q4", ["GDPC1", "GDPCTPI"]]
+us_g = compute_growth(us_sub; kind=:log, scale=1.0, drop_na=true)
+us_dm, _ = demean_data(us_g)
+Y_us = permutedims(to_matrix(us_dm))
+obs_si = ObservationModel([:y, :pi]; measurement_error=[0.001, 0.001])
+
+tr07_fast = @model Trabandt2007Fast begin
+    @parameters begin
+        lambda_p = 0.75; alpha = 0.15; sigma = 1.0; h = 0.65
+        phi_pi = 1.5; phi_y = 0.125; rho_i = 0.7
+        rho_a = 0.9; rho_m = 0.5; sigma_a = 0.01; sigma_m = 0.0025
+    end
+    @variables y, pi, i_nom, a_tfp, m_pol
+    @shocks begin
+        eps_a ~ Normal(0, sigma_a)
+        eps_m ~ Normal(0, sigma_m)
+    end
+    @information :firms => StickyInformation(lambda_p)
+    @equations begin
+        :is_curve => y[t] = (h / (1.0 + h)) * y[t - 1] + (1.0 / (1.0 + h)) * y[t + 1] -
+                     ((1.0 - h) / ((1.0 + h) * sigma)) * (i_nom[t] - pi[t + 1]) +
+                     (1.0 - rho_a) * a_tfp[t]
+        :sipc     => (1.0 - lambda_p) * pi[t] = lambda_p * alpha * y[t] +
+                     (1.0 - lambda_p) * 𝔼[pi[t] + alpha * (y[t] - y[t - 1]) | :firms, t - 1]
+        :taylor   => i_nom[t] = rho_i * i_nom[t - 1] +
+                     (1.0 - rho_i) * (phi_pi * pi[t] + phi_y * y[t]) + m_pol[t]
+        :tfp      => a_tfp[t] = rho_a * a_tfp[t - 1] + eps_a[t]
+        :mp       => m_pol[t] = rho_m * m_pol[t - 1] + eps_m[t]
+    end
+    @steady_state begin
+        y = 0.0; pi = 0.0; i_nom = 0.0; a_tfp = 0.0; m_pol = 0.0
+    end
+end
+sol_tr_fast = solve(tr07_fast, StickyInfo())
+ll_diff = whittle_loglikelihood(sol_tr, obs_si, Y_us) -
+          whittle_loglikelihood(sol_tr_fast, obs_si, Y_us)
+```
+
+The spectral log-likelihood difference `ll_diff` contrasts the empirical fit of slower quarterly information updating (`lambda_p = 0.25`) against rapid updating (`lambda_p = 0.75`) directly inside a partitioned likelihood pipeline that skips steady-state solves whenever only ``\lambda_p`` varies.
 
 ## Options
 

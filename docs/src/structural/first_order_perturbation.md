@@ -6,47 +6,70 @@ First-order perturbation approximates the equilibrium policy functions of a nonl
 using MacroEconometricModels, LinearAlgebra, Random, Statistics
 rng = Xoshiro(2026)
 
-rbc = @model PertRBC begin
+nk_ms = @model MediumScaleNK begin
     @parameters begin
         β = 0.99
         α = 0.36
         δ = 0.025
-        ρ = 0.9
-        σ = 0.01
+        h_hab = 0.60
+        κ_i = 4.0
+        σ_c = 1.0
+        φ_l = 1.0
+        θ_p = 6.0
+        φ_p = 60.0
+        ρ_i = 0.75
+        φ_π = 1.50
+        φ_y = 0.125
+        ρ_a = 0.90
+        σ_a = 0.007
+        ρ_d = 0.80
+        σ_d = 0.020
+        ρ_p = 0.60
+        σ_p = 0.003
+        σ_r = 0.004
+        mc_ss := (θ_p - 1.0) / θ_p
+        rk_ss := 1.0 / β - 1.0 + δ
+        R_ss  := 1.0 / β
+        kl_ss := (α * mc_ss / rk_ss)^(1.0 / (1.0 - α))
+        w_ss  := (1.0 - α) * mc_ss * kl_ss^α
+        L_ss  := 1.0 / 3.0
+        K_ss  := kl_ss * L_ss
+        Y_ss  := K_ss^α * L_ss^(1.0 - α)
+        I_ss  := δ * K_ss
+        C_ss  := Y_ss - I_ss
+        χ_l   := w_ss * (C_ss * (1.0 - h_hab))^(-σ_c) * L_ss^(-φ_l)
     end
-    @variables Y, C, K, A
-    @shocks ε_A ~ Normal(0, σ)
+    @variables Y, C, I, K, L, w, rk, q, pi, R, a, d, u_p, m_pol, dY, pi_net, R_net
+    @shocks begin
+        ε_a ~ Normal(0, σ_a)
+        ε_d ~ Normal(0, σ_d)
+        ε_p ~ Normal(0, σ_p)
+        ε_r ~ Normal(0, σ_r)
+    end
     @equations begin
-        :prod  => Y[t] = A[t] * K[t - 1]^α
-        :res   => C[t] + K[t] = Y[t] + (1 - δ) * K[t - 1]
-        :euler => 1 = β * 𝔼[(C[t] / C[t + 1]) * (α * A[t + 1] * K[t]^(α - 1) + 1 - δ)]
-        :tfp   => A[t] = A[t - 1]^ρ * exp(ε_A[t])
+        :prod   => Y[t] = exp(a[t]) * K[t - 1]^α * L[t]^(1.0 - α)
+        :res    => C[t] + I[t] + 0.5 * φ_p * (pi[t] - 1.0)^2 * Y[t] = Y[t]
+        :kacc   => K[t] = (1.0 - δ) * K[t - 1] + (1.0 - 0.5 * κ_i * (I[t] / I[t - 1] - 1.0)^2) * I[t]
+        :euler  => 1.0 = β * 𝔼[(exp(d[t + 1]) / exp(d[t])) * ((C[t + 1] - h_hab * C[t]) / (C[t] - h_hab * C[t - 1]))^(-σ_c) * (R[t] / pi[t + 1])]
+        :labor  => χ_l * L[t]^φ_l = w[t] * exp(d[t]) * (C[t] - h_hab * C[t - 1])^(-σ_c)
+        :mrts   => rk[t] / w[t] = (α / (1.0 - α)) * (L[t] / K[t - 1])
+        :invfoc => q[t] * (1.0 - 0.5 * κ_i * (I[t] / I[t - 1] - 1.0)^2 - κ_i * (I[t] / I[t - 1] - 1.0) * (I[t] / I[t - 1])) + β * 𝔼[(exp(d[t + 1]) / exp(d[t])) * ((C[t + 1] - h_hab * C[t]) / (C[t] - h_hab * C[t - 1]))^(-σ_c) * q[t + 1] * κ_i * (I[t + 1] / I[t] - 1.0) * (I[t + 1] / I[t])^2] = 1.0
+        :tobinq => q[t] = β * 𝔼[(exp(d[t + 1]) / exp(d[t])) * ((C[t + 1] - h_hab * C[t]) / (C[t] - h_hab * C[t - 1]))^(-σ_c) * (rk[t + 1] + q[t + 1] * (1.0 - δ))]
+        :nkpc   => (1.0 - θ_p) + θ_p * ((rk[t] / α)^α * (w[t] / (1.0 - α))^(1.0 - α) / exp(a[t])) + φ_p * u_p[t] - φ_p * (pi[t] - 1.0) * pi[t] + φ_p * β * 𝔼[(exp(d[t + 1]) / exp(d[t])) * ((C[t + 1] - h_hab * C[t]) / (C[t] - h_hab * C[t - 1]))^(-σ_c) * (pi[t + 1] - 1.0) * pi[t + 1] * (Y[t + 1] / Y[t])] = 0.0
+        :taylor => log(R[t] / R_ss) = ρ_i * log(R[t - 1] / R_ss) + (1.0 - ρ_i) * (φ_π * log(pi[t]) + φ_y * log(Y[t] / Y_ss)) + m_pol[t]
+        :tfp    => a[t] = ρ_a * a[t - 1] + ε_a[t]
+        :demand => d[t] = ρ_d * d[t - 1] + ε_d[t]
+        :markup => u_p[t] = ρ_p * u_p[t - 1] + ε_p[t]
+        :monpol => m_pol[t] = ε_r[t]
+        :dy_obs => dY[t] = log(Y[t] / Y[t - 1])
+        :pi_obs => pi_net[t] = log(pi[t])
+        :rn_obs => R_net[t] = log(R[t] / R_ss)
     end
     @steady_state begin
-        A = 1.0
-        K = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
-        Y = K^α
-        C = Y - δ * K
-    end
-end
-
-nk = @model PertNK linear=true begin
-    @parameters begin
-        β = 0.99
-        σ_c = 1.0
-        κ = 0.3
-        φ_π = 1.5
-        φ_y = 0.5
-        ρ_d = 0.8
-        σ_d = 0.01
-    end
-    @variables y, π_inf, R, d
-    @shocks ε_d ~ Normal(0, σ_d)
-    @equations begin
-        :is   => y[t] = 𝔼[y[t + 1]] - (1 / σ_c) * (R[t] - 𝔼[π_inf[t + 1]]) + d[t]
-        :tr   => R[t] = φ_π * π_inf[t] + φ_y * y[t]
-        :nkpc => π_inf[t] = β * 𝔼[π_inf[t + 1]] + κ * y[t]
-        :dem  => d[t] = ρ_d * d[t - 1] + ε_d[t]
+        Y = Y_ss; C = C_ss; I = I_ss; K = K_ss; L = L_ss
+        w = w_ss; rk = rk_ss; q = 1.0; pi = 1.0; R = R_ss
+        a = 0.0; d = 0.0; u_p = 0.0; m_pol = 0.0
+        dY = 0.0; pi_net = 0.0; R_net = 0.0
     end
 end
 ```
@@ -81,23 +104,23 @@ dm  = determinacy_region(econ::Economy; params, grids, div=1.0 + 1e-8,
 
 ## Quick Start
 
-Solve the calibrated real business cycle `Economy` to first order via Sims's `:gensys` solver and display its equilibrium summary:
+Solve the transparent medium-scale New Keynesian `Economy` (capital accumulation, external habit formation, investment adjustment costs, Rotemberg sticky prices, and four structural shocks) to first order via Sims's `:gensys` solver and display its equilibrium summary:
 
 ```@example pert1
-sol = solve(rbc; method=:gensys)
+sol = solve(nk_ms; method=:gensys)
 report(sol)
 ```
 
-Inspect the model-implied impulse responses and forecast error variance decomposition over a 12-quarter horizon:
+Inspect the model-implied impulse responses and multi-shock forecast error variance decomposition across technology (`ε_a`), demand (`ε_d`), cost-push markup (`ε_p`), and monetary policy (`ε_r`) innovations:
 
 ```@example pert1
-ir_rbc = irf(sol, 12)
-report(ir_rbc)
+ir_nk = irf(sol, 12)
+report(ir_nk)
 ```
 
 ```@example pert1
-fv_rbc = fevd(sol, 12)
-report(fv_rbc)
+fv_nk = fevd(sol, 20)
+report(fv_nk)
 ```
 
 ## Model Specification
@@ -127,6 +150,8 @@ where:
 - ``C_{\text{sol}} \in \mathbb{R}^{n}`` is the equilibrium constant drift vector,
 - ``\Sigma_y \in \mathbb{R}^{n \times n}`` is the unconditional model covariance matrix solved via the discrete Lyapunov equation and exposed as `sol.Sigma`.
 
+In the medium-scale New Keynesian benchmark [christiano_eichenbaum_evans2005, smets_wouters2007](@cite) defined in `@setup`, every structural friction appears explicitly in `@equations`: external habit ``h_{\text{hab}} = 0.60``, quadratic investment adjustment cost ``\kappa_i = 4.0``, Rotemberg price rigidity ``\phi_p = 60.0``, interest-rate smoothing ``\rho_i = 0.75``, and four distinct structural shocks (`ε_a`, `ε_d`, `ε_p`, `ε_r`).
+
 ## Empirical Usage
 
 ### Steady-State Linearization
@@ -134,17 +159,17 @@ where:
 Evaluate the validated steady state, inspect the linearized canonical system matrices via `linearize`, and verify solver equivalence across `:gensys`, `:klein`, and `:blanchard_kahn`:
 
 ```@example pert1
-ss_rbc = steady_state(rbc)
-ld_rbc = linearize(rbc; ss=ss_rbc)
-report(ld_rbc)
+ss_nk = steady_state(nk_ms)
+ld_nk = linearize(nk_ms; ss=ss_nk)
+report(ld_nk)
 ```
 
 ```@example pert1
-sol_k = solve(rbc; ss=ss_rbc, method=:klein)
+sol_k = solve(nk_ms; ss=ss_nk, method=:klein)
 report(sol_k)
 ```
 
-All three linear rational-expectations solvers (`:gensys`, `:klein`, and `:blanchard_kahn`) recover identical transition matrices ``G_1`` and shock loadings to machine precision on determinate economies, while `steady_state_sensitivity(rbc, ss_rbc)` computes exact analytical parameter derivatives ``\partial \bar{y} / \partial \theta`` via the Implicit Function Theorem without finite differences.
+All three linear rational-expectations solvers (`:gensys`, `:klein`, and `:blanchard_kahn`) recover identical transition matrices ``G_1`` and shock loadings to machine precision on determinate economies, while `steady_state_sensitivity(nk_ms, ss_nk)` computes exact analytical parameter derivatives ``\partial \bar{y} / \partial \theta`` via the Implicit Function Theorem without finite differences. Larger pre-packaged specifications remain available as convenience library builders such as `Presets.smets_wouters_2007()`.
 
 ```julia
 plot_result(irf(sol, 40))
@@ -157,26 +182,20 @@ plot_result(fevd(sol, 40))
 ![DSGE forecast error variance decomposition](../assets/plots/dsge_fevd.svg)
 ![DSGE forecast error variance decomposition (dark)](../assets/plots/dsge_fevd_dark.svg)
 
-### Medium-Scale New Keynesian Dynamics
-
-Solve the 40-variable, 7-shock medium-scale New Keynesian benchmark of [smets_wouters2007](@citet) directly from `Presets.smets_wouters_2007()`:
-
-```@example pert1
-sw = Presets.smets_wouters_2007()
-sw_sol = solve(sw; method=:gensys)
-report(sw_sol)
-```
-
-The medium-scale economy satisfies Blanchard–Kahn existence and uniqueness cleanly across all 40 endogenous variables and 7 structural shocks, yielding a stationary state-space system ready for policy analysis, invertibility testing, and likelihood-based estimation.
-
 ### Historical Decomposition
 
-Simulate an 80-quarter sample from the RBC solution and pass the observed output series to `historical_decomposition`, which runs the exact Kalman smoother to recover structural shock realizations and decompose every observation into initial-condition and shock contributions:
+Extract quarterly postwar US real GDP (`GDPC1`), the GDP deflator (`GDPCTPI`), and the effective federal funds rate (`FEDFUNDS`) from `load_example(:fred_qd)` [mccracken_ng2020](@cite) over `1984Q1–2024Q4`. Because the four-shock economy exceeds the three observables, the Kalman smoother recovers exact structural innovations with zero measurement error and attributes each historical quarter to technology, demand, markup, and monetary policy shocks:
 
 ```@example pert1
-sim_rbc = simulate(sol, 80; rng=rng)
-hd_rbc = historical_decomposition(sol, sim_rbc, [:Y])
-report(hd_rbc)
+qd = load_example(:fred_qd)["1984Q1" => "2024Q4", ["GDPC1", "GDPCTPI", "FEDFUNDS"]]
+dy = diff(log.(qd[:, "GDPC1"]))
+dpi = diff(log.(qd[:, "GDPCTPI"]))
+rn = qd[2:end, "FEDFUNDS"] ./ 400.0
+obs_mat = hcat(dy .- mean(dy), dpi .- mean(dpi), rn .- mean(rn))
+qd_obs = TimeSeriesData(obs_mat; varnames=["dY", "pi_net", "R_net"],
+                        frequency=Quarterly, dates=qd.dates[2:end])
+hd_us = historical_decomposition(sol, qd_obs, [:dY, :pi_net, :R_net])
+report(hd_us)
 ```
 
 ![DSGE historical shock decomposition](../assets/plots/dsge_hd.svg)
@@ -184,14 +203,16 @@ report(hd_rbc)
 
 ### Determinacy Region Mapping
 
-Map equilibrium determinacy of the three-equation New Keynesian model across the inflation feedback coefficient ``\phi_\pi \in [0.4, 2.0]`` using `determinacy_region`:
+Map equilibrium determinacy across both the inflation feedback coefficient ``\phi_\pi \in [0.6, 1.8]`` and the output response coefficient ``\phi_y \in [0.0, 0.6]`` using a two-dimensional `determinacy_region` sweep:
 
 ```@example pert1
-dm = determinacy_region(nk; params=:φ_π, grids=range(0.4, 2.0; length=17))
+dm = determinacy_region(nk_ms;
+    params=[:φ_π, :φ_y],
+    grids=[range(0.6, 1.8; length=13), range(0.0, 0.6; length=7)])
 report(dm)
 ```
 
-The sweep locates the Taylor-principle determinacy threshold near ``\phi_\pi \approx 1``: values below unity yield sunspot indeterminacy (`eu == [1, 0]`), whereas active monetary policy above unity delivers a unique stable equilibrium (`eu == [1, 1]`).
+The two-dimensional grid traces the generalized Taylor-principle frontier: passive rules with ``\phi_\pi < 0.98`` and weak output feedback admit sunspot indeterminacy (`eu == [1, 0]`), whereas stronger inflation or output stabilization restores a unique bounded equilibrium (`eu == [1, 1]`).
 
 ## Options
 

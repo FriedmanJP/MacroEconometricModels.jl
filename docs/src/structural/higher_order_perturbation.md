@@ -6,27 +6,50 @@ Second- and third-order perturbation solves nonlinear dynamic stochastic general
 using MacroEconometricModels, LinearAlgebra, Random, Statistics
 rng = Xoshiro(2026)
 
-rbc = @model HighOrderRBC begin
+fvgqru = @model StochasticVolRBC begin
     @parameters begin
         β = 0.99
         α = 0.36
         δ = 0.025
-        ρ = 0.9
-        σ = 0.015
+        γ = 5.0
+        η_l = 1.0
+        g_share = 0.20
+        ρ_a = 0.95
+        σ_a_bar = 0.007
+        ρ_s = 0.85
+        σ_s = 0.25
+        ρ_g = 0.90
+        σ_g = 0.045
+        rk_ss := 1.0 / β - 1.0 + δ
+        kl_ss := (α / rk_ss)^(1.0 / (1.0 - α))
+        L_ss  := 1.0 / 3.0
+        K_ss  := kl_ss * L_ss
+        Y_ss  := K_ss^α * L_ss^(1.0 - α)
+        I_ss  := δ * K_ss
+        G_ss  := g_share * Y_ss
+        C_ss  := Y_ss - I_ss - G_ss
+        w_ss  := (1.0 - α) * Y_ss / L_ss
+        χ     := w_ss * C_ss^(-γ) * L_ss^(-η_l)
     end
-    @variables Y, C, K, A
-    @shocks ε_A ~ Normal(0, σ)
+    @variables Y, C, I, K, L, A, s_a, g
+    @shocks begin
+        ε_a
+        ε_s ~ Normal(0, σ_s)
+        ε_g ~ Normal(0, σ_g)
+    end
     @equations begin
-        :prod  => Y[t] = A[t] * K[t - 1]^α
-        :res   => C[t] + K[t] = Y[t] + (1 - δ) * K[t - 1]
-        :euler => 1 = β * 𝔼[(C[t] / C[t + 1]) * (α * A[t + 1] * K[t]^(α - 1) + 1 - δ)]
-        :tfp   => A[t] = A[t - 1]^ρ * exp(ε_A[t])
+        :prod  => Y[t] = exp(A[t]) * K[t - 1]^α * L[t]^(1.0 - α)
+        :res   => C[t] + I[t] + G_ss * exp(g[t]) = Y[t]
+        :kacc  => I[t] = K[t] - (1.0 - δ) * K[t - 1]
+        :euler => C[t]^(-γ) = β * 𝔼[C[t + 1]^(-γ) * (α * exp(A[t + 1]) * K[t]^(α - 1.0) * L[t + 1]^(1.0 - α) + 1.0 - δ)]
+        :labor => χ * L[t]^η_l * C[t]^γ = (1.0 - α) * Y[t] / L[t]
+        :tfp   => A[t] = ρ_a * A[t - 1] + σ_a_bar * exp(s_a[t - 1]) * ε_a[t]
+        :vol   => s_a[t] = ρ_s * s_a[t - 1] + ε_s[t]
+        :gov   => g[t] = ρ_g * g[t - 1] + ε_g[t]
     end
     @steady_state begin
-        A = 1.0
-        K = (α * β / (1 - β * (1 - δ)))^(1 / (1 - α))
-        Y = K^α
-        C = Y - δ * K
+        Y = Y_ss; C = C_ss; I = I_ss; K = K_ss; L = L_ss
+        A = 0.0; s_a = 0.0; g = 0.0
     end
 end
 ```
@@ -44,7 +67,7 @@ psol = perturbation_solver(econ::Economy; order=2, method=:gensys,
 # Pruned state-space extraction and post-solution analysis
 pss  = pruned_state_space(psol::PerturbationSolution)
 gir  = irf(psol::PerturbationSolution, horizon; irf_type=:analytical,
-           n_draws=500, shock_size=1.0)
+           from=:deterministic_ss, n_draws=500, shock_size=1.0)
 fv   = fevd(psol::PerturbationSolution, horizon; unconditional=false)
 mom  = analytical_moments(psol::PerturbationSolution; lags=1, format=:covariance)
 sim  = simulate(psol::PerturbationSolution, T_periods; shock_draws=nothing,
@@ -56,10 +79,10 @@ hd   = historical_decomposition(psol::PerturbationSolution, data, observables;
 
 ## Quick Start
 
-Compute a second-order perturbation approximation of the nonlinear RBC model and report its policy structure and precautionary shifts:
+Compute a second-order perturbation approximation of the three-shock stochastic-volatility real business cycle economy of [fernandez_villaverde_etal2011](@citet) (`γ = 5.0`, TFP shock `ε_a`, TFP volatility shock `ε_s`, and government spending shock `ε_g`) and report its policy structure:
 
 ```@example pert_hi
-psol2 = solve(rbc, Perturbation(; order=2))
+psol2 = solve(fvgqru, Perturbation(; order=2))
 report(psol2)
 ```
 
@@ -82,7 +105,7 @@ where:
 - ``z_t`` collects predetermined states ``x_t`` (policy tensors ``h_x, h_{xx}, h_{\sigma\sigma}, h_{xxx}, h_{\sigma\sigma x}, h_{\sigma\sigma\sigma}``) and controls ``y_t`` (policy tensors ``g_x, g_{xx}, g_{\sigma\sigma}, g_{xxx}, g_{\sigma\sigma x}, g_{\sigma\sigma\sigma}``),
 - ``v_t = [\hat{x}_{t-1}; \varepsilon_t]`` stacks lagged state deviations and unit-variance structural shocks,
 - ``f_{vv} \in \mathbb{R}^{n \times n_v^2}`` and ``f_{vvv} \in \mathbb{R}^{n \times n_v^3}`` are flattened quadratic and cubic Kronecker-product policy tensors,
-- ``f_{\sigma\sigma}`` shifts the stochastic steady state (precautionary savings and risk premia), ``f_{\sigma\sigma v}`` captures state-dependent risk adjustments at order 3, and ``f_{\sigma\sigma\sigma} = 0`` under symmetric Gaussian innovations.
+- ``f_{\sigma\sigma}`` shifts the stochastic steady state (precautionary savings and risk premia), ``f_{\sigma\sigma v}`` captures state-dependent risk adjustments at order 3 (including the direct impact of volatility shocks ``s_{a,t}``), and ``f_{\sigma\sigma\sigma} = 0`` under symmetric Gaussian innovations.
 
 Direct unpruned iteration of polynomial decision rules introduces extraneous unstable fixed points. Following [kim_kim_schaumburg_sims2008](@citet) and [andreasen_etal2018](@citet), pruning decomposes state deviations into orthogonal perturbation orders driven strictly by first-order innovations ``v_t^f = [x_{t-1}^f; \varepsilon_t]``:
 
@@ -101,18 +124,20 @@ where:
 
 ## Empirical Usage
 
-### Second-Order Precautionary Savings
+### Multi-Shock Unconditional Variance Decomposition
 
-In the nonlinear RBC economy with ``\sigma = 0.015``, second-order curvature induces precautionary capital accumulation (``h_{\sigma\sigma} > 0``) and shifts unconditional variance shares relative to the certainty-equivalent linear benchmark. Compute the asymptotic pruned forecast error variance decomposition via `fevd(...; unconditional=true)`:
+With both productivity (`ε_a`) and fiscal demand (`ε_g`) level shocks active alongside risk aversion ``\gamma = 5.0``, `fevd(...; unconditional=true)` computes the asymptotic pruned second-order variance shares across all endogenous variables via the augmented Lyapunov recursion of [andreasen_etal2018](@citet):
 
 ```@example pert_hi
 fv2 = fevd(psol2, 20; unconditional=true)
 report(fv2)
 ```
 
+In this three-shock economy, `ε_a` accounts for the bulk of output variance while `ε_g` drives substantial shares of consumption, investment, and hours fluctuations; pure volatility innovations `ε_s` enter multiplicatively through ``\exp(s_{a,t-1}) \varepsilon_{a,t}`` and transmit directly to macroeconomic quantities at third order via ``(h_{\sigma\sigma x}, g_{\sigma\sigma x})``.
+
 ### Generalized Impulse Responses
 
-Under higher-order curvature, impulse responses depend on both initial conditions and shock sign or magnitude. Evaluate Monte Carlo generalized impulse responses (`irf_type=:girf`) with pruned simulation:
+Under higher-order curvature and time-varying volatility, impulse responses depend on both initial conditions and shock sign or magnitude. Evaluate Monte Carlo generalized impulse responses (`irf_type=:girf`) with pruned simulation:
 
 ```@example pert_hi
 girf2 = irf(psol2, 16; irf_type=:girf, n_draws=60, shock_size=2.0)
@@ -126,14 +151,19 @@ plot_result(girf2)
 ![Higher-order generalized impulse responses](../assets/plots/dsge_girf.svg)
 ![Higher-order generalized impulse responses (dark)](../assets/plots/dsge_girf_dark.svg)
 
-### Third-Order Asymmetric Dynamics
+### Third-Order Uncertainty Shocks
 
-Order-3 perturbation activates the cubic tensor ``(h_{xxx}, g_{xxx})`` and the state-dependent volatility shift ``(h_{\sigma\sigma x}, g_{\sigma\sigma x})``, allowing risk premia and precautionary saving slopes to vary across the state space. Solve the RBC economy to order 3 via the generalized-Schur Kronecker-Sylvester solver (`sylvester_method=:kamenik`) and inspect its pruned state space:
+Order-3 perturbation activates the cubic tensor ``(h_{xxx}, g_{xxx})`` and the state-dependent volatility shift ``(h_{\sigma\sigma x}, g_{\sigma\sigma x})``. Solve the stochastic-volatility RBC economy to third order via the generalized-Schur Kronecker-Sylvester solver (`sylvester_method=:kamenik`), then compute deterministic impulse responses initialized at the risky steady state (`from=:stochastic_ss`) so the precautionary contraction in consumption and surge in capital following a volatility shock `ε_s` appear cleanly without Monte Carlo noise:
 
 ```@example pert_hi
-psol3 = perturbation_solver(rbc; order=3, sylvester_method=:kamenik)
+psol3 = perturbation_solver(fvgqru; order=3, sylvester_method=:kamenik)
 pss3 = pruned_state_space(psol3)
 report(pss3)
+```
+
+```@example pert_hi
+ir_sss3 = irf(psol3, 12; from=:stochastic_ss)
+report(ir_sss3)
 ```
 
 Pruned third-order simulations generated via `simulate(psol3, 200; antithetic=true, rng=rng)` inherit the stability of ``h_x^{\text{state}}`` and never explode even under prolonged sequences of multi-standard-deviation shocks.
@@ -148,7 +178,8 @@ Pruned third-order simulations generated via `simulate(psol3, 200; antithetic=tr
 | `sylvester_tol` | `Real` | `1e-8` | Relative residual certification gate for generalized-Schur Sylvester solves |
 | `gmres_tol` | `Real` | `1e-8` | Relative residual tolerance for matrix-free GMRES fallback |
 | `gmres_max_outer` | `Int` | `20` | Maximum outer GMRES restarts on the fallback path |
-| `irf_type` | `Symbol` | `:analytical` | IRF mode for `PerturbationSolution`: `:analytical` (first-order) or `:girf` (pruned Monte Carlo) |
+| `irf_type` | `Symbol` | `:analytical` | IRF mode for `PerturbationSolution`: `:analytical` (first-order), `:stochastic_ss`, or `:girf` |
+| `from` | `Symbol` | `:deterministic_ss` | Initial state for `irf`: `:deterministic_ss` or `:stochastic_ss` (risky steady state) |
 | `n_draws` | `Int` | `500` | Monte Carlo replications for pruned generalized impulse responses |
 | `shock_size` | `Real` | `1.0` | Impulse magnitude in structural shock standard deviations |
 | `unconditional` | `Bool` | `false` | Compute asymptotic pruned order-2 FEVD via augmented Lyapunov when `true` |
@@ -177,7 +208,7 @@ Collecting quadratic (``d = 2``) and cubic (``d = 3``) equilibrium conditions yi
 
 ### Error Diagnostics
 
-- **`ArgumentError`**: raised if `order` is outside `(1, 2, 3)`, if `method` is not `:gensys` or `:blanchard_kahn`, if `irf_type` is not `:analytical` or `:girf`, or if the model lacks a computed steady state.
+- **`ArgumentError`**: raised if `order` is outside `(1, 2, 3)`, if `method` is not `:gensys` or `:blanchard_kahn`, if `irf_type` is not `:analytical`, `:stochastic_ss`, or `:girf`, or if the model lacks a computed steady state.
 - **`DSGESolveError`**: raised if the underlying steady state or first-order linear equilibrium fails existence or uniqueness before higher-order tensor assembly.
 
 ## References
@@ -187,4 +218,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [First-Order Linear Perturbation](@ref first_order_perturbation), [State-Space Invertibility Diagnostics](@ref abcd_invertibility), [Spectral Projection Solvers](@ref spectral_projection), [Sequential Monte Carlo Estimation](@ref sequential_monte_carlo), [Structural Macroeconomics API](@ref api_structural).
+**See also:** [First-Order Linear Perturbation](@ref first_order_perturbation), [Recursive Preference Perturbation](@ref epstein_zin_perturbation), [State-Space Invertibility Diagnostics](@ref abcd_invertibility), [Spectral Projection Solvers](@ref spectral_projection), [Sequential Monte Carlo Estimation](@ref sequential_monte_carlo), [Structural Macroeconomics API](@ref api_structural).

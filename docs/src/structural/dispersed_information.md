@@ -1,51 +1,68 @@
 # [Dispersed-Information Equilibrium](@id dispersed_information)
 
-When dispersed agents observe noisy private or public signals about aggregate fundamentals and care about the average actions of others, higher-order beliefs ("forecasts of forecasts of others") slow aggregate adjustment and amplify real business-cycle persistence [woodford2003, nimark2008, lorenzoni2009](@cite). **MacroEconometricModels.jl** solves general-equilibrium exogenous dispersed-information economies (`DispersedInfo`, `NoisyChannel`), general-equilibrium endogenous Rational Inattention economies combining forward-looking FIRE blocks with multi-block `Shannon` water-filling (`GERISolution`, `solve_ge_ri`), endogenous-gain heterogeneous-agent attention economies (`SSJ(; endogenous_gain=true)`, `Presets.hank_ri`), and dynamic discrete-choice Rational Inattention (`DCEGMProblem(; info=Shannon(...))`).
+When dispersed agents observe noisy private or public signals about aggregate fundamentals and care about the average actions of others, higher-order beliefs ("forecasts of forecasts of others") slow aggregate adjustment and amplify real business-cycle persistence [woodford2003, nimark2008, lorenzoni2009](@cite). **MacroEconometricModels.jl** solves exogenous dispersed-information economies (`DispersedInfo`, `solve_dispersed_info`, `@information :ch => NoisyChannel(...)`) with private and common-noise public channels, general-equilibrium endogenous Rational Inattention economies coupling forward-looking FIRE blocks with `Shannon` water-filling (`GERISolution`, `solve_ge_ri`), endogenous-gain heterogeneous-agent attention economies (`SSJ(; endogenous_gain=true)`), and dynamic discrete-choice Rational Inattention (`DCEGMProblem`).
+
+## Syntax
+
+```julia
+# Declarative exogenous dispersed-information channels inside @model
+econ = @model Name begin
+    @parameters tau = 0.5 r = 0.85 rho = 0.90 sigma = 1.0
+    @variables x, p, y
+    @shocks eps_x ~ Normal(0, sigma)
+    @information :firms => NoisyChannel(precision=tau, noise=:idiosyncratic, signal=:x)
+    @equations begin
+        :demand  => x[t] = rho * x[t - 1] + eps_x[t]
+        :pricing => p[t] = (1.0 - r) * 𝔼[x[t] | :firms] + r * 𝔼[p[t] | :firms]
+        :output  => y[t] = x[t] - p[t]
+    end
+end
+
+# Exogenous dispersed information (Woodford 2003 / Lorenzoni 2009)
+sol_d = solve(econ, DispersedInfo(; ma_trunc=40, tol=1e-9,
+                                  max_iter=200, anderson_m=5,
+                                  fire_method=:gensys); ss=nothing)
+sol_d = solve_dispersed_info(econ, DispersedInfo(); ss=nothing)
+
+# Multivariate General-Equilibrium Rational Inattention (Shannon + FIRE blocks)
+sol_g = solve_ge_ri(econ_ri, RationalInattention(; ma_trunc=40, tol=1e-8); ss=nothing)
+
+# Post-solution analysis (shared across GERISolution and DispersedInfoSolution)
+ir  = irf(sol_d, 40; shock_size=1.0, ci_method=:none)
+fv  = fevd(sol_d, 40)
+sim = simulate(sol_d, 200; burnin=200, rng=rng, levels=true)
+ssm = to_state_space(sol_d)
+ab  = to_abcd(sol_d)
+cg  = implied_cg_slope(sol_d)
+```
+
+Pre-packaged equivalents are also available under `Presets.woodford_2003`, `Presets.mackowiak_wiederholt_2015`, `Presets.afrouzi_yang_2021`, and `Presets.hank_ri`.
+
+## Quick Start
 
 ```@setup disp_info_doc
 using MacroEconometricModels, LinearAlgebra, Random, Statistics
 rng = Xoshiro(2026)
 ```
 
-## Syntax
-
-```julia
-# Exogenous dispersed information (Woodford 2003 / Lorenzoni 2009)
-sol_d = solve(econ::Economy, DispersedInfo(; ma_trunc=40, tol=1e-9,
-                                           max_iter=200, anderson_m=5,
-                                           fire_method=:gensys); ss=nothing)
-sol_d = solve_dispersed_info(econ::Economy, solver::DispersedInfo=DispersedInfo();
-                             ss=nothing)
-
-# Multivariate General-Equilibrium Rational Inattention (Shannon + FIRE blocks)
-sol_g = solve_ge_ri(econ::Economy, solver::RationalInattention=RationalInattention();
-                    ss=nothing)
-
-# Post-solution analysis (shared across GERISolution and DispersedInfoSolution)
-ir  = irf(sol, horizon=40; shock_size=1.0, ci_method=:none)
-fv  = fevd(sol, horizon=40)
-sim = simulate(sol, T_periods; burnin=200, rng=rng, levels=true)
-ssm = to_state_space(sol)
-ab  = to_abcd(sol)
-cg  = implied_cg_slope(sol)
-
-# Endogenous-gain HANK-RI and dynamic discrete-choice RI
-sol_h = solve(Presets.hank_ri(; capacity=0.5), SSJ(; T_horizon=40, endogenous_gain=true))
-
-# Canonical dispersed-information and GE RI presets
-e_wd  = Presets.woodford_2003(; precision=1.0, r=0.85, rho=0.9, sigma=0.01)
-e_mw  = Presets.mackowiak_wiederholt_2015(; capacity=3.0, r=0.85)
-e_ay  = Presets.afrouzi_yang_2021(; omega=1e-6, alpha=0.15)
-e_hr  = Presets.hank_ri(; capacity=0.5, units=:bits)
-```
-
-## Quick Start
-
-Solve the Woodford (2003) dispersed-information beauty-contest economy under noisy private signals (`precision = 0.5`) and strategic complementarity (`r = 0.85`), and inspect the converged higher-order-belief equilibrium:
+Declare the [woodford2003](@citet) dispersed-information beauty-contest economy directly in `@model` under noisy private signals (`tau = 0.5`) and percentage-point nominal demand innovations (`sigma = 1.0`) with strategic complementarity (`r = 0.85`), and solve with `DispersedInfo`:
 
 ```@example disp_info_doc
-e_wd = Presets.woodford_2003(; precision=0.5, r=0.85, rho=0.90, sigma=0.01)
-sol_wd = solve(e_wd, DispersedInfo(; ma_trunc=40, tol=1e-9))
+wd03 = @model Woodford2003 begin
+    @parameters tau = 0.5 r = 0.85 rho = 0.90 sigma = 1.0
+    @variables x, p, y
+    @shocks eps_x ~ Normal(0, sigma)
+    @information :firms => NoisyChannel(precision=tau, noise=:idiosyncratic, signal=:x)
+    @equations begin
+        :demand  => x[t] = rho * x[t - 1] + eps_x[t]
+        :pricing => p[t] = (1.0 - r) * 𝔼[x[t] | :firms] + r * 𝔼[p[t] | :firms]
+        :output  => y[t] = x[t] - p[t]
+    end
+    @steady_state begin
+        x = 0.0; p = 0.0; y = 0.0
+    end
+end
+sol_wd = solve(wd03, DispersedInfo(; ma_trunc=80, tol=1e-9))
 report(sol_wd)
 ```
 
@@ -86,29 +103,109 @@ where:
 
 ## Empirical Usage
 
-### General-Equilibrium Multi-Block Rational Inattention
+### Public and Private Signals in Dispersed Information
 
-[`Presets.mackowiak_wiederholt_2015`](@ref) couples a shared-capacity multi-block `Shannon` price-setting sector (`:agg` nominal demand plus `:idio` firm productivity) with general-equilibrium price, inflation, and output equations. Solve with [`solve_ge_ri`](@ref) to observe how optimal water-filling allocates scarce bits predominantly toward the volatile idiosyncratic shock:
+Declaring both a public signal channel (`noise = :common`) and a private dispersed channel (`noise = :idiosyncratic`) within one `@model` captures the noise-driven demand-shock mechanism of [lorenzoni2009](@citet). Common errors in the public release propagate directly into `R_joint` as an additional aggregate shock column:
 
 ```@example disp_info_doc
-e_mw15 = Presets.mackowiak_wiederholt_2015(; capacity=3.0, r=0.85)
-sol_mw15 = solve_ge_ri(e_mw15)
+lor09 = @model Lorenzoni2009 begin
+    @parameters tau_pub = 0.40 tau_priv = 2.0 w_pub = 0.65 r = 0.80 rho = 0.90 sigma = 1.0
+    @variables x, p, y
+    @shocks eps_x ~ Normal(0, sigma)
+    @information begin
+        :pub  => NoisyChannel(precision=tau_pub, noise=:common, signal=:x)
+        :priv => NoisyChannel(precision=tau_priv, noise=:idiosyncratic, signal=:x)
+    end
+    @equations begin
+        :demand  => x[t] = rho * x[t - 1] + eps_x[t]
+        :pricing => p[t] = (1.0 - r) * (w_pub * 𝔼[x[t] | :pub] + (1.0 - w_pub) * 𝔼[x[t] | :priv]) +
+                           r * (w_pub * 𝔼[p[t] | :pub] + (1.0 - w_pub) * 𝔼[p[t] | :priv])
+        :output  => y[t] = x[t] - p[t]
+    end
+    @steady_state begin
+        x = 0.0; p = 0.0; y = 0.0
+    end
+end
+sol_lor = solve_dispersed_info(lor09, DispersedInfo(; ma_trunc=80, tol=1e-9))
+fv_lor = fevd(sol_lor, 10)
+report(fv_lor)
+```
+
+Because `noise = :common` prevents public signal errors from averaging out across firms, the forecast-error variance decomposition cleanly isolates the share of aggregate price and output fluctuations driven by public noise versus fundamental demand innovations.
+
+### General-Equilibrium Multi-Block Rational Inattention
+
+The [mackowiak_wiederholt2015](@citet) business-cycle economy couples a shared-capacity multi-block `Shannon` price-setting sector (`:agg` nominal demand plus `:idio` firm productivity) with general-equilibrium price, inflation, and output equations. Solving with [`solve_ge_ri`](@ref) shows how optimal water-filling allocates scarce bits predominantly toward the more volatile idiosyncratic shock:
+
+```@example disp_info_doc
+mw15 = @model MW2015GERI begin
+    @parameters begin
+        kap = 3.0; r = 0.85; beta = 0.99
+        rho_m = 0.80; sig_m = 0.30
+        rho_i = 0.60; sig_i = 0.50
+        w_agg = 1.0; w_idio = 1.0
+    end
+    @variables q_nom, p_agg, p_star_agg, y, pi, z_idio
+    @shocks begin
+        eps_m ~ Normal(0, sig_m)
+        eps_i ~ Normal(0, sig_i)
+    end
+    @information :firms begin
+        channel = Shannon(capacity=kap, units=:bits)
+        noise = :idiosyncratic
+        discount = beta
+        :agg  => track(p_star_agg[t], weight=w_agg)
+        :idio => track(z_idio[t], weight=w_idio)
+    end
+    @equations begin
+        :nom_dem   => q_nom[t] = rho_m * q_nom[t - 1] + eps_m[t]
+        :p_star    => p_star_agg[t] = (1.0 - r) * q_nom[t] + r * p_agg[t]
+        :pricing   => p_agg[t] = 𝔼[p_star_agg[t] | :firms]
+        :output    => y[t] = q_nom[t] - p_agg[t]
+        :infl      => pi[t] = p_agg[t] - p_agg[t - 1]
+        :idio_proc => z_idio[t] = rho_i * z_idio[t - 1] + eps_i[t]
+    end
+    @steady_state begin
+        q_nom = 0.0; p_agg = 0.0; p_star_agg = 0.0; y = 0.0; pi = 0.0; z_idio = 0.0
+    end
+end
+sol_mw15 = solve_ge_ri(mw15, RationalInattention(; ma_trunc=40, tol=1e-7))
 report(sol_mw15)
 ```
 
-### Dynamic RI Phillips Curve in a Three-Equation NK Economy
+### Dynamic RI Phillips Curve in a New Keynesian Economy
 
-[`Presets.afrouzi_yang_2021`](@ref) embeds a rationally inattentive price-setting sector (parameterized by marginal information cost `omega` per nat) inside a forward-looking full-information New Keynesian IS curve and inertial Taylor rule:
+[afrouzi_yang2021](@citet) embed a rationally inattentive price-setting sector (parameterized by marginal information cost `omega` per nat) inside a forward-looking full-information New Keynesian IS curve and inertial Taylor rule:
 
 ```@example disp_info_doc
-e_ay = Presets.afrouzi_yang_2021(; omega=1e-6, alpha=0.15)
-sol_ay = solve_ge_ri(e_ay)
+ay21 = @model AfrouziYangNK begin
+    @parameters begin
+        omega = 0.05; alpha = 0.15; sigma = 1.0
+        phi_pi = 1.5; phi_y = 0.125; rho_r = 0.5
+        rho_m = 0.5; sig_m = 1.0
+    end
+    @variables y, pi, p_star, i_nom, m_pol
+    @shocks eps_m ~ Normal(0, sig_m)
+    @information :firms => Shannon(cost=omega, units=:nats, noise=:idiosyncratic)
+    @equations begin
+        :is_curve => y[t] = y[t + 1] - (1.0 / sigma) * (i_nom[t] - pi[t + 1])
+        :p_target => p_star[t] = alpha * y[t] + 0.99 * pi[t + 1]
+        :ri_nkpc  => pi[t] = 𝔼[p_star[t] | :firms]
+        :taylor   => i_nom[t] = rho_r * i_nom[t - 1] +
+                     (1.0 - rho_r) * (phi_pi * pi[t] + phi_y * y[t]) + m_pol[t]
+        :mp_proc  => m_pol[t] = rho_m * m_pol[t - 1] + eps_m[t]
+    end
+    @steady_state begin
+        y = 0.0; pi = 0.0; p_star = 0.0; i_nom = 0.0; m_pol = 0.0
+    end
+end
+sol_ay = solve_ge_ri(ay21, RationalInattention(; ma_trunc=36, tol=1e-7))
 report(sol_ay)
 ```
 
-### Endogenous-Gain HANK-RI and Dynamic Discrete-Choice RI
+### Endogenous-Gain Heterogeneous-Agent and Discrete-Choice Attention
 
-When a heterogeneous-agent household block carries `Shannon(capacity=κ)` (as in [`Presets.hank_ri`](@ref)), passing `SSJ(; endogenous_gain=true)` wraps the sequence-space general-equilibrium closure in an outer fixed point that solves for the endogenous attention gain ``G(\Theta)`` jointly with equilibrium aggregate factor prices [auclert_rognlie_straub2020](@cite). For non-convex life-cycle discrete choices (such as retirement or durable adjustment under `DCEGMProblem`), supplying `info=Shannon(cost=λ)` replaces extreme-value taste shocks with endogenous Blahut–Arimoto choice probabilities [iskhakov_etal2017, matejka_mckay2015](@cite).
+When a heterogeneous-agent `@agent` household block carries `@information Shannon(capacity=kap)`, passing `SSJ(; endogenous_gain=true)` wraps sequence-space general-equilibrium closure in an outer fixed point solving for the endogenous attention gain ``G(\Theta)`` jointly with equilibrium factor prices [auclert_rognlie_straub2020](@cite) while leaving the deterministic steady state invariant. For non-convex life-cycle discrete choices under `DCEGMProblem`, supplying `information=Shannon(cost=omega, units=:nats)` replaces extreme-value taste shocks with endogenous Blahut–Arimoto choice probabilities and consideration-set pruning [iskhakov_etal2017, matejka_mckay2015](@cite).
 
 ## Options
 
@@ -122,7 +219,7 @@ When a heterogeneous-agent household block carries `Shannon(capacity=κ)` (as in
 | `anderson_m` | `Int` | `5` | Anderson acceleration mixing history depth (`>= 0`). |
 | `fire_method` | `Symbol` | `:gensys` | Underlying full-information linear QZ solver (`:gensys` or `:klein`). |
 
-### Post-Solution and Preset Keywords
+### Post-Solution Keywords
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
@@ -143,7 +240,7 @@ When a heterogeneous-agent household block carries `Shannon(capacity=κ)` (as in
 
 ### Anderson-Accelerated MA Fixed Point
 
-Both [`solve_dispersed_info`](@ref) and [`solve_ge_ri`](@ref) initialize ``\{\Theta_k\}_{k=0}^{L-1}`` from the exact full-information QZ solution (`gensys` or `klein`) and iterate on the stacked MA vector via Anderson acceleration (`anderson_m`). At each outer iteration, the solver constructs the exact state-space observation system for every information channel, computes the steady-state Kalman gain (or multi-block water-filling `Shannon` allocation), maps filtered consensus expectations back into the linearized equilibrium residuals, and updates the MA matrices until ``\|\Theta^{(m+1)} - \Theta^{(m)}\|_\infty < \text{tol}``. When signal noise vanishes (``\Sigma_v = 0``) or attention capacity is infinite (`capacity = Inf` or `omega = 0`), both solvers return the exact full-information QZ equilibrium immediately.
+Both [`solve_dispersed_info`](@ref) and [`solve_ge_ri`](@ref) initialize ``\{\Theta_k\}_{k=0}^{L-1}`` from the exact full-information QZ solution (`gensys` or `klein`) and iterate on the stacked MA vector via Anderson acceleration (`anderson_m`). At each outer iteration, the solver constructs the exact state-space observation system for every information channel, computes the steady-state Kalman gain (or multi-block water-filling `Shannon` allocation), maps filtered consensus expectations back into the linearized equilibrium residuals, and updates the MA matrices until ``\|\Theta^{(m+1)} - \Theta^{(m)}\|_\infty < \text{tol}``. When signal noise vanishes (``\Sigma_v = 0``) or attention capacity is infinite (`capacity = Inf` or `omega = 0`), both solvers return the exact FIRE solution.
 
 ### Joint State-Space and Common Noise
 

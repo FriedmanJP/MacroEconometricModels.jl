@@ -12,16 +12,20 @@ rng = Xoshiro(2026)
 ```julia
 # Declarative Epstein-Zin preference inside @model / @block
 @optimize begin
-    recursive = EpsteinZin(beta=β, gamma=γ, psi=ψ, value=:V_ez, ce=:mu_ez)
-    utility   = C[t]
-    controls  = (C, K)
-    subject_to :resource => C[t] + K[t] == exp(z[t]) * K[t - 1]^α + (1 - δ) * K[t - 1]
+    @objective recursive=EpsteinZin(beta=β, gamma=γ, psi=ψ, value=:V_ez, ce=:mu_ez) flow=C[t]
+    @choose C, K
+    @subject_to begin
+        :resource => C[t] + K[t] = exp(z[t]) * K[t - 1]^α + (1 - δ) * K[t - 1]
+    end
 end
+
+# Positional shorthand (gamma, psi) paired with discount=β, or (beta, gamma, psi)
+@objective discount=β recursive=EpsteinZin(γ, ψ) flow=C[t]
 
 # Overflow-free normalized exponential ratio inside @equations for high risk aversion
 :ez_ce => 0.0 = expm1_div(lv[t + 1] - lce[t], 1.0 - γ)
 
-# Higher-order perturbation, stochastic steady state, and SSS IRFs
+# Higher-order perturbation, stochastic steady state, and risky-SS IRFs
 sol3 = solve(econ, Perturbation(; order=3))
 sss  = stochastic_steady_state(sol3; method=:pruned, tol=1e-10, max_iter=200)
 ir_s = irf(sol3, 20; from=:stochastic_ss, shock_size=1.0)
@@ -31,20 +35,45 @@ apm  = asset_pricing_moments(sol3; sdf=nothing, risk_free=nothing,
                              equity_return=nothing, inflation=nothing,
                              leverage=1.0, maturities=1:40, annualization=4,
                              n_gh=5, n_periods=10_000, burnin=500, rng=rng)
-
-# Canonical macro-finance presets
-e_cal = Presets.caldara_ez_rbc(; beta=0.99, gamma=40.0, psi=1.5)
-e_by  = Presets.bansal_yaron_2004(; gamma=10.0, psi=1.5, stochastic_volatility=true)
-e_rs  = Presets.rudebusch_swanson_2012(; gamma=75.0, psi=0.5)
-e_bb  = Presets.basu_bundick_2017(; gamma=80.0, psi=0.95)
 ```
 
 ## Quick Start
 
-Solve the Caldara et al. (2012) recursive-preference real business cycle economy (`gamma = 40.0, psi = 1.5`) to third order and inspect the precautionary shift between deterministic and stochastic steady states:
+Author the [caldara_etal2012](@citet) recursive-preference real business cycle economy (`γ = 40.0, ψ = 1.5`) directly using `@optimize recursive=EpsteinZin(...)`, solve to third order, and report the precautionary shift between deterministic and stochastic steady states:
 
 ```@example ez_pert
-e_cal = Presets.caldara_ez_rbc(; gamma=40.0, psi=1.5)
+e_cal = @model CaldaraEZRBC begin
+    @parameters begin
+        beta = 0.99; gamma = 40.0; psi = 1.5
+        alpha = 0.36; delta = 0.025; rho_z = 0.95; sigma_z = 0.01
+        K_ss := ((1.0 / beta - 1.0 + delta) / alpha)^(1.0 / (alpha - 1.0))
+        Y_ss := K_ss^alpha
+        I_ss := delta * K_ss
+        C_ss := Y_ss - I_ss
+    end
+    @variables C, K, Y, I, z, V_ez, mu_ez, m_sdf, rf, rk
+    @shocks eps_z ~ Normal(0, sigma_z)
+    @optimize begin
+        @objective recursive=EpsteinZin(beta=beta, gamma=gamma, psi=psi, value=:V_ez, ce=:mu_ez) flow=C[t]
+        @choose C, K
+        @subject_to begin
+            :resource => C[t] + K[t] = exp(z[t]) * K[t - 1]^alpha + (1.0 - delta) * K[t - 1]
+        end
+    end
+    @equations begin
+        :prod     => Y[t] = exp(z[t]) * K[t - 1]^alpha
+        :inv_law  => I[t] = K[t] - (1.0 - delta) * K[t - 1]
+        :tfp_proc => z[t] = rho_z * z[t - 1] + eps_z[t]
+        :cap_ret  => rk[t] = alpha * exp(z[t]) * K[t - 1]^(alpha - 1.0) + 1.0 - delta
+        :sdf_def  => m_sdf[t] = log(beta) - (1.0 / psi) * (log(C[t]) - log(C[t - 1])) + (1.0 / psi - gamma) * (log(V_ez[t]) - log(mu_ez[t - 1]))
+        :rf_euler => 1.0 = exp(m_sdf[t + 1] + rf[t])
+    end
+    @steady_state begin
+        K = K_ss; Y = Y_ss; I = I_ss; C = C_ss; z = 0.0
+        V_ez = C_ss; mu_ez = C_ss; m_sdf = log(beta); rf = -log(beta); rk = 1.0 / beta
+    end
+end
+
 sol_cal = solve(e_cal, Perturbation(; order=3))
 sss_cal = stochastic_steady_state(sol_cal)
 report(sss_cal)
@@ -102,10 +131,52 @@ where:
 
 ### Nominal Term Premia in a New Keynesian Bond Economy
 
-In [rudebusch_swanson2012](@citet), high risk aversion (``\gamma = 75``, ``\psi = 0.5``) interacts with countercyclical inflation under productivity shocks so long-term nominal bonds lose value in recessions, generating positive nominal term premia. Evaluate asset-pricing moments and real/nominal yield curves with [`asset_pricing_moments`](@ref):
+In [rudebusch_swanson2012](@citet), high risk aversion (``\gamma = 75``, ``\psi = 0.5``) interacts with countercyclical inflation under productivity shocks so long-term nominal bonds lose value in recessions, generating positive nominal term premia. Declare the full sticky-price Rotemberg economy using `expm1_div`, solve at `order=2`, and report real and nominal yield curves via [`asset_pricing_moments`](@ref):
 
 ```@example ez_pert
-e_rs = Presets.rudebusch_swanson_2012(; gamma=75.0, psi=0.5)
+e_rs = @model RudebuschSwansonNK begin
+    @parameters begin
+        beta = 0.99; gamma = 75.0; psi = 0.5; alpha = 0.33; nu = 0.35
+        phi_p = 100.0; theta_p = 6.0; pi_ss = 0.005; phi_pi = 1.53; phi_y = 0.25
+        rho_i = 0.73; rho_a = 0.95; sigma_a = 0.007; sigma_i = 0.0025
+        mc_ss    := (theta_p - 1.0) / theta_p
+        lratio   := (nu / (1.0 - nu)) * (1.0 - alpha) * mc_ss
+        N_ss     := lratio / (1.0 + lratio)
+        Y_ss     := N_ss^(1.0 - alpha)
+        C_ss     := Y_ss
+        w_ss     := (1.0 - alpha) * mc_ss * Y_ss / N_ss
+        u_ss     := C_ss^nu * (1.0 - N_ss)^(1.0 - nu)
+        r_nom_ss := -log(beta) + log(1.0 + pi_ss)
+    end
+    @variables Y, C, N, w, mc, pi, u_flow, lv, lce, m_sdf, m_nom, rf, r_nom, a
+    @shocks begin
+        eps_a ~ Normal(0, sigma_a)
+        eps_i ~ Normal(0, sigma_i)
+    end
+    @equations begin
+        :prod      => Y[t] = exp(a[t]) * N[t]^(1.0 - alpha)
+        :resource  => Y[t] = C[t] + 0.5 * phi_p * (pi[t] - pi_ss)^2 * Y[t]
+        :labor_mrs => ((1.0 - nu) / nu) * (C[t] / (1.0 - N[t])) = w[t]
+        :mc_def    => mc[t] = w[t] / ((1.0 - alpha) * Y[t] / N[t])
+        :nkpc      => (1.0 - theta_p) + theta_p * mc[t] - phi_p * (pi[t] - pi_ss) * (1.0 + pi[t]) + phi_p * exp(m_sdf[t + 1]) * (pi[t + 1] - pi_ss) * (1.0 + pi[t + 1]) * (Y[t + 1] / Y[t]) = 0.0
+        :flow_def  => u_flow[t] = C[t]^nu * (1.0 - N[t])^(1.0 - nu)
+        :ez_ce     => 0.0 = expm1_div(lv[t + 1] - lce[t], 1.0 - gamma)
+        :ez_val    => 0.0 = (1.0 - beta) * expm1_div(log(u_flow[t]) - lv[t], 1.0 - 1.0 / psi) + beta * expm1_div(lce[t] - lv[t], 1.0 - 1.0 / psi)
+        :sdf_real  => m_sdf[t] = log(beta) + log(C[t - 1]) - log(C[t]) + (1.0 - 1.0 / psi) * (log(u_flow[t]) - log(u_flow[t - 1])) + (1.0 / psi - gamma) * (lv[t] - lce[t - 1])
+        :sdf_nom   => m_nom[t] = m_sdf[t] - log(1.0 + pi[t])
+        :rf_euler  => 1.0 = exp(m_sdf[t + 1] + rf[t])
+        :nom_euler => 1.0 = exp(m_nom[t + 1] + r_nom[t])
+        :taylor    => r_nom[t] = rho_i * r_nom[t - 1] + (1.0 - rho_i) * (r_nom_ss + phi_pi * (pi[t] - pi_ss) + phi_y * log(Y[t] / Y_ss)) + eps_i[t]
+        :tfp_proc  => a[t] = rho_a * a[t - 1] + eps_a[t]
+    end
+    @steady_state begin
+        Y = Y_ss; C = C_ss; N = N_ss; w = w_ss; mc = mc_ss; pi = pi_ss
+        u_flow = u_ss; lv = log(u_ss); lce = log(u_ss)
+        m_sdf = log(beta); m_nom = log(beta) - log(1.0 + pi_ss)
+        rf = -log(beta); r_nom = r_nom_ss; a = 0.0
+    end
+end
+
 sol_rs = solve(e_rs, Perturbation(; order=2))
 apm_rs = asset_pricing_moments(sol_rs; maturities=[1, 4, 20, 40],
                                n_periods=2_000, burnin=200, rng=rng)
@@ -114,19 +185,57 @@ report(apm_rs)
 
 ### Long-Run Risks Endowment Pricing
 
-[`Presets.bansal_yaron_2004`](@ref) implements the monthly long-run risks endowment economy with predictable consumption growth ``x_t`` and stochastic volatility ``\sigma_t^2``. Passing `annualization=12` computes annualized equity premia, Sharpe ratios, and the Hansen–Jagannathan bound:
+Author the monthly [bansal_yaron2004](@citet) long-run risks endowment economy with predictable consumption growth ``x_t`` and stochastic volatility ``\sigma_t^2`` directly in `@model`. Passing `annualization=12` computes annualized equity premia, Sharpe ratios, and the Hansen–Jagannathan bound:
 
 ```@example ez_pert
-e_by = Presets.bansal_yaron_2004(; gamma=10.0, psi=1.5)
+e_by = @model BansalYaronLRR begin
+    @parameters begin
+        beta = 0.998; gamma = 10.0; psi = 1.5; mu_c = 0.0015; mu_d = 0.0015
+        rho = 0.979; phi_e = 0.044; sigma_bar = 0.0078; nu_1 = 0.987
+        sigma_w = 0.23e-5; phi_d = 3.0; pi_d = 4.5
+        q_ies    := 1.0 - 1.0 / psi
+        lv_c_ss  := ifelse(abs(q_ies) < 1e-8, (beta / (1.0 - beta)) * mu_c, -(1.0 / q_ies) * log((1.0 - beta * exp(q_ies * mu_c)) / (1.0 - beta)))
+        lce_c_ss := lv_c_ss + mu_c
+        m_sdf_ss := log(beta) - mu_c / psi
+        rf_ss    := -m_sdf_ss
+        zw_ss    := log(1.0 / (exp(rf_ss - mu_c) - 1.0))
+        zd_ss    := log(1.0 / (exp(rf_ss - mu_d) - 1.0))
+    end
+    @variables dc, x, vol2, dd, lv_c, lce_c, m_sdf, rf, zw, r_c, zd, r_m
+    @shocks begin
+        eps_c
+        eps_x
+        eps_w ~ Normal(0, sigma_w)
+        eps_d
+    end
+    @equations begin
+        :c_growth  => dc[t] = mu_c + x[t - 1] + sqrt(vol2[t - 1]) * eps_c[t]
+        :lrr_state => x[t] = rho * x[t - 1] + phi_e * sqrt(vol2[t - 1]) * eps_x[t]
+        :vol_proc  => vol2[t] = (1.0 - nu_1) * sigma_bar^2 + nu_1 * vol2[t - 1] + eps_w[t]
+        :d_growth  => dd[t] = mu_d + phi_d * x[t - 1] + pi_d * sqrt(vol2[t - 1]) * eps_d[t]
+        :ez_ce     => 0.0 = expm1_div(lv_c[t + 1] + dc[t + 1] - lce_c[t], 1.0 - gamma)
+        :ez_val    => 0.0 = (1.0 - beta) * expm1_div(-lv_c[t], 1.0 - 1.0 / psi) + beta * expm1_div(lce_c[t] - lv_c[t], 1.0 - 1.0 / psi)
+        :sdf_def   => m_sdf[t] = log(beta) - (1.0 / psi) * dc[t] + (1.0 / psi - gamma) * (lv_c[t] + dc[t] - lce_c[t - 1])
+        :rf_euler  => 1.0 = exp(m_sdf[t + 1] + rf[t])
+        :wc_euler  => exp(zw[t]) = exp(m_sdf[t + 1] + dc[t + 1]) * (exp(zw[t + 1]) + 1.0)
+        :rc_def    => r_c[t] = log(exp(zw[t]) + 1.0) - zw[t - 1] + dc[t]
+        :pd_euler  => exp(zd[t]) = exp(m_sdf[t + 1] + dd[t + 1]) * (exp(zd[t + 1]) + 1.0)
+        :rm_def    => r_m[t] = log(exp(zd[t]) + 1.0) - zd[t - 1] + dd[t]
+    end
+    @steady_state begin
+        dc = mu_c; x = 0.0; vol2 = sigma_bar^2; dd = mu_d
+        lv_c = lv_c_ss; lce_c = lce_c_ss; m_sdf = m_sdf_ss; rf = rf_ss
+        zw = zw_ss; r_c = rf_ss; zd = zd_ss; r_m = rf_ss
+    end
+end
+
 sol_by = solve(e_by, Perturbation(; order=2))
 apm_by = asset_pricing_moments(sol_by; maturities=[1, 12, 60], annualization=12,
                                n_periods=2_000, burnin=200, rng=rng)
 report(apm_by)
 ```
 
-### Uncertainty Shocks Around the Risky Steady State
-
-[`Presets.basu_bundick_2017`](@ref) ships the 33-variable New Keynesian economy with recursive preferences (``\gamma = 80, \psi = 0.95``), capital utilization, investment adjustment costs, and stochastic demand volatility (`eps_vol_a`). Because uncertainty shocks act through the ``(h_{\sigma\sigma x}, g_{\sigma\sigma x})`` third-order state-volatility interaction, solving at `order=3` and evaluating `irf(sol3, 20; from=:stochastic_ss)` isolates the contractionary demand response to a one-standard-deviation uncertainty innovation directly at the risky steady state without Monte Carlo averaging.
+For larger sticky-price demand-uncertainty economies such as [basu_bundick2017](@citet) (33 variables with capital utilization, investment adjustment costs, and stochastic demand volatility `eps_vol_a`), solving at `order=3` and evaluating `irf(sol3, 20; from=:stochastic_ss)` isolates the contractionary demand response to uncertainty innovations through ``(h_{\sigma\sigma x}, g_{\sigma\sigma x})`` without Monte Carlo noise. Pre-packaged library equivalents remain available as `Presets.caldara_ez_rbc`, `Presets.rudebusch_swanson_2012`, `Presets.bansal_yaron_2004`, and `Presets.basu_bundick_2017`.
 
 ## Options
 
@@ -147,6 +256,8 @@ report(apm_by)
 | `sdf` | `Union{Nothing,Symbol}` | `nothing` | Endogenous real SDF symbol (auto-detects `:m_sdf`, `:m_real`, `:log_sdf`, `:M_sdf`, `:M`, `:sdf`). |
 | `risk_free` | `Union{Nothing,Symbol}` | `nothing` | Optional risk-free rate symbol (computed via Gauss–Hermite quadrature of ``\mathbb{E}_t[M_{t+1}]`` when `nothing`). |
 | `equity_return` | `Union{Nothing,Symbol}` | `nothing` | Optional equity return symbol (prices a synthetic levered claim when absent). |
+| `consumption_growth` | `Union{Nothing,Symbol}` | `nothing` | Optional log consumption growth symbol used for synthetic levered dividend claims. |
+| `dividend_growth` | `Union{Nothing,Symbol}` | `nothing` | Optional log dividend growth symbol overriding synthetic leveraged consumption growth. |
 | `inflation` | `Union{Nothing,Symbol}` | `nothing` | Optional inflation symbol enabling nominal yield curves and nominal term premia. |
 | `leverage` | `Real` | `1.0` | Consumption-growth leverage multiplier for synthetic equity claims. |
 | `maturities` | `AbstractVector{<:Integer}` | `1:40` | Zero-coupon bond maturities (in model periods) evaluated along the yield curve. |

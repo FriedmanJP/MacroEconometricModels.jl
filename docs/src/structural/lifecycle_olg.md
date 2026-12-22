@@ -1,64 +1,168 @@
 # [Finite-Cohort Life-Cycle OLG](@id lifecycle_olg)
 
-Finite-cohort overlapping-generations economies capture age-dependent mortality, hump-shaped life-cycle earnings, precautionary saving against idiosyncratic wage risk, and pay-as-you-go social security [auerbach_kotlikoff1987, aiyagari1994](@cite). `MacroEconometricModels.jl` solves finite-age life-cycle economies via backward age-dependent Endogenous Grid Method (EGM) policies, age-extended Young histograms, global capital-market bisection, and perfect-foresight capital-path shooting (`LifeCycleOLG`, `lifecycle_survival`, `lifecycle_income`, `lifecycle_steady_state`, `lifecycle_transition`, `Presets.lifecycle_olg`).
+Finite-cohort overlapping-generations economies capture age-dependent mortality, hump-shaped life-cycle earnings, precautionary saving against idiosyncratic wage risk, and pay-as-you-go social security [auerbach_kotlikoff1987, huggett1996, aiyagari1994](@cite). **MacroEconometricModels.jl** lowers `@time discrete ages=1:J` [`@agent`](@ref) declarations with `@demographics` directly to backward age-dependent Endogenous Grid Method (EGM) policies, age-extended Young histograms, global capital-market bisection, and perfect-foresight capital-path shooting, supporting `steady_state`, `transition`, and `solve(..., SSJ())` (`LifeCycleOLG` and `Presets.lifecycle_olg` offer pre-packaged convenience equivalents).
+
+```@setup lifecycle_olg
+using MacroEconometricModels, LinearAlgebra, Random
+rng = Xoshiro(202608)
+
+function lc_labor_supply(surv::Vector{Float64}, retire_age::Int, n_pop::Float64)
+    J = length(surv)
+    mu = zeros(Float64, J)
+    mu[1] = 1.0
+    for j in 2:J
+        mu[j] = mu[j - 1] * surv[j - 1] / (1.0 + n_pop)
+    end
+    mu ./= sum(mu)
+    n_work = min(retire_age - 1, J)
+    kappa = zeros(Float64, J)
+    for j in 1:n_work
+        x = (j - 1) / max(n_work - 1, 1)
+        kappa[j] = 1.0 + 1.6 * x - 1.8 * x^2
+    end
+    kappa[1:n_work] ./= sum(@view kappa[1:n_work]) / n_work
+    return sum(mu[j] * kappa[j] for j in 1:n_work)
+end
+```
 
 ## Syntax
 
 ```julia
-# Demographic and idiosyncratic income helpers
+# Demographic and level-normalized idiosyncratic income helpers
 surv = lifecycle_survival(60; age0=21, makeham=0.0002, gompertz=2.7e-5, growth=0.095)
-inc  = lifecycle_income(0.95, 0.2, 5; method=:rouwenhorst)
+inc  = lifecycle_income(0.95, 0.20, 5; method=:rouwenhorst)
 
-# Direct LifeCycleOLG constructor and solvers
+# Transparent @agent + @block Economy workflow
+ss_lc  = steady_state(econ_lc; r_bounds=(-0.02, 0.12), tol=1e-6, max_iter=60)
+tr_lc  = transition(econ_lc, Z_path; ss=ss_lc, tol=1e-5, max_iter=50)
+sol_lc = solve(econ_lc, SSJ(; T_horizon=14, n_reduced=4); ss=ss_lc)
+
+# Underlying direct finite-cohort solver API
 m_lc = LifeCycleOLG(; J=60, J_retire=45, survival=surv, earnings=nothing,
                       income=inc, a_max=60.0, n_a=200, beta=0.97, sigma=2.0,
                       alpha=0.36, delta=0.06, Z=1.0, n_pop=0.0, replacement=0.4,
                       credit_limit=0.0, annuities=true, grid_type=:double_exp)
 c_pol, a_pol = lifecycle_policies(m_lc, r, w; tau=0.0, pension=0.0, transfer=0.0)
 dist  = lifecycle_distribution(m_lc, a_pol)
-ss_lc = lifecycle_steady_state(m_lc; r_bounds=(-0.02, 0.10), tol=1e-6,
+ss_d  = lifecycle_steady_state(m_lc; r_bounds=(-0.02, 0.10), tol=1e-6,
                                max_iter=60, bequest_iter=50, verbose=false)
-tr_lc = lifecycle_transition(m_lc, Z_path; k0=nothing, ss=ss_lc,
+tr_d  = lifecycle_transition(m_lc, Z_path; k0=nothing, ss=ss_d,
                              tol=1e-5, max_iter=80, damping=0.5, verbose=false)
-
-# Composable Economy preset and MitBlock sequence-space adapter
-econ_lc = Presets.lifecycle_olg(; J=60, J_retire=45, survival=surv, income=inc,
-                                  annuities=true, info=FullInformation(), block_only=false)
-blk_mit = MitBlock(m_lc, ss_lc)
 ```
 
 ## Quick Start
 
-```@setup lifecycle_olg
-using MacroEconometricModels, Random
-rng = Xoshiro(202608)
-```
-
-Construct a 40-age life-cycle economy with Gompertz–Makeham mortality, Rouwenhorst level-normalized productivity shocks, and pay-as-you-go pensions, then solve and report its stationary equilibrium:
+Declare a 60-cohort Auerbach–Kotlikoff / Huggett (1996) life-cycle economy (ages 21–80) with Gompertz–Makeham mortality, Rouwenhorst level-normalized productivity shocks, actuarially fair annuities, and a 40% pay-as-you-go pension replacement ratio inside `@agent` and `@block`, then solve and report its stationary equilibrium:
 
 ```@example lifecycle_olg
-surv = lifecycle_survival(40; age0=26)
-inc = lifecycle_income(0.95, 0.2, 3; method=:rouwenhorst)
-m_ann = LifeCycleOLG(; J=40, J_retire=28, survival=surv, income=inc,
-                     a_max=60.0, n_a=35, beta=0.97, sigma=2.0,
-                     replacement=0.4, annuities=true)
-ss_ann = lifecycle_steady_state(m_ann; r_bounds=(-0.01, 0.20), tol=1e-5, max_iter=45)
-report(ss_ann)
+surv60 = lifecycle_survival(60; age0=21)
+inc60 = lifecycle_income(0.95, 0.20, 3; method=:rouwenhorst)
+L60 = lc_labor_supply(surv60, 45, 0.01)
+hh_ann = @agent cohorts begin
+    @time discrete ages=1:60
+    @inputs r, w
+    @outputs A, C
+    @parameters begin
+        beta = 0.97
+        sigma = 2.0
+    end
+    @states begin
+        @state a ∈ [0.0, 60.0] grid=DoubleExpGrid(45)
+    end
+    @shocks begin
+        e ~ inc60
+    end
+    @controls c
+    @objective discount=beta flow=(c^(1.0 - sigma) / (1.0 - sigma))
+    @transition begin
+        a' = (1.0 + r) * a + (1.0 - tau) * w * e * kappa_age * working + pension * retired - c
+    end
+    @demographics begin
+        survival = surv60
+        retire_age = 45
+        n_pop = 0.01
+        replacement = 0.4
+        annuities = true
+    end
+    @aggregate begin
+        A := ∫(a)
+        C := ∫(c)
+    end
+end
+firms60 = @block Firms60 begin
+    @inputs K, Z
+    @outputs r, w, Y
+    @parameters begin
+        alpha = 0.36
+        delta = 0.06
+        L_bar = L60
+    end
+    @equations begin
+        :r => r[t] = alpha * Z[t] * (K[t - 1] / L_bar)^(alpha - 1.0) - delta
+        :w => w[t] = (1.0 - alpha) * Z[t] * (K[t - 1] / L_bar)^alpha
+        :Y => Y[t] = Z[t] * K[t - 1]^alpha * L_bar^(1.0 - alpha)
+    end
+end
+mkt_lc = @block AssetMarket begin
+    @inputs A, K
+    @outputs asset_mkt
+    @equations begin
+        :asset_mkt => asset_mkt[t] = A[t] - K[t]
+    end
+end
+econ_ann = Economy(firms60, hh_ann, mkt_lc; name=:lifecycle_annuities,
+    metadata=Pair{Symbol,Any}[
+        :ge_unknowns => [:K], :ge_targets => [:asset_mkt], :ge_shocks => [:Z],
+        :ge_exogenous => Dict(:Z => 1.0), :shock_rho => 0.85, :shock_sigma => 0.01])
+ss_ann = steady_state(econ_ann; r_bounds=(-0.02, 0.12), tol=1e-6, max_iter=60)
+report(ss_ann.block_states[:cohorts])
 ```
 
-Toggle `annuities = false` to replace actuarially fair annuity markets with lump-sum accidental-bequest rebates, solving the inner bequest fixed point and reporting the shifted age profiles:
+Toggle `annuities = false` and add `+ transfer` to the budget constraint to replace actuarially fair annuity markets with lump-sum accidental-bequest rebates, solving the inner bequest fixed point:
 
 ```@example lifecycle_olg
-m_beq = LifeCycleOLG(; J=40, J_retire=28, survival=surv, income=inc,
-                     a_max=60.0, n_a=35, beta=0.97, sigma=2.0,
-                     replacement=0.4, annuities=false)
-ss_beq = lifecycle_steady_state(m_beq; r_bounds=(-0.01, 0.20), tol=1e-5, max_iter=45)
-report(ss_beq)
+hh_beq = @agent cohorts begin
+    @time discrete ages=1:60
+    @inputs r, w
+    @outputs A, C
+    @parameters begin
+        beta = 0.97
+        sigma = 2.0
+    end
+    @states begin
+        @state a ∈ [0.0, 60.0] grid=DoubleExpGrid(45)
+    end
+    @shocks begin
+        e ~ inc60
+    end
+    @controls c
+    @objective discount=beta flow=(c^(1.0 - sigma) / (1.0 - sigma))
+    @transition begin
+        a' = (1.0 + r) * a + (1.0 - tau) * w * e * kappa_age * working + pension * retired + transfer - c
+    end
+    @demographics begin
+        survival = surv60
+        retire_age = 45
+        n_pop = 0.01
+        replacement = 0.4
+        annuities = false
+    end
+    @aggregate begin
+        A := ∫(a)
+        C := ∫(c)
+    end
+end
+econ_beq = Economy(firms60, hh_beq, mkt_lc; name=:lifecycle_bequests,
+    metadata=Pair{Symbol,Any}[
+        :ge_unknowns => [:K], :ge_targets => [:asset_mkt], :ge_shocks => [:Z],
+        :ge_exogenous => Dict(:Z => 1.0), :shock_rho => 0.85, :shock_sigma => 0.01])
+ss_beq = steady_state(econ_beq; r_bounds=(-0.02, 0.12), tol=1e-6, max_iter=60)
+report(ss_beq.block_states[:cohorts])
 ```
 
 ## Model Specification
 
-Households live for at most ``J`` periods (ages ``j = 1, \dots, J``), facing age-specific conditional survival probabilities ``s_j \in [0, 1]`` with certain terminal death ``s_J = 0``. Each period an agent holding beginning-of-period assets ``a \ge \underline{a}`` and idiosyncratic labor efficiency ``e \in \{e_1, \dots, e_{n_e}\}`` solves the finite-horizon Bellman problem [auerbach_kotlikoff1987](@cite)
+Households live for at most ``J`` periods (ages ``j = 1, \dots, J``), facing age-specific conditional survival probabilities ``s_j \in [0, 1]`` with certain terminal death ``s_J = 0``. Each period an agent holding beginning-of-period assets ``a \ge \underline{a}`` and idiosyncratic labor efficiency ``e \in \{e_1, \dots, e_{n_e}\}`` solves the finite-horizon Bellman problem [auerbach_kotlikoff1987, huggett1996](@cite)
 
 ```math
 V_j(a, e) = \max_{c > 0,\; a' \ge \underline{a}} \left\{ \frac{c^{1-\sigma}}{1-\sigma} + \beta s_j \, \mathbb{E}\!\left[ V_{j+1}(a', e') \mid e \right] \right\},
@@ -87,38 +191,69 @@ Competitive Cobb–Douglas firms demand capital and labor so that ``r = \alpha Z
 
 ## Empirical Usage
 
-### Mortality Risk Consumption Hump
-
-Comparing `ss_ann` and `ss_beq` from Quick Start reveals how annuity completeness shapes both aggregate capital accumulation and the age profile of consumption. Under fair annuities (`annuities = true`), survival cancels from the Euler equation ``\beta s_j R_j = \beta (1 + r)`` just as in [blanchard1985](@citet), so average consumption rises monotonically through retirement whenever ``\beta (1 + r) > 1``. Removing annuities (`annuities = false`) leaves the survival-discounted Euler growth factor ``(\beta s_j (1 + r))^{1/\sigma}``, which falls below unity as late-life mortality accelerates and generates the empirical mid-to-late-life consumption hump while boosting precautionary capital supply and depressing the equilibrium interest rate.
-
 ### Social Security Crowding Out
 
-Adjusting the pay-as-you-go replacement ratio demonstrates fiscal crowding out across cohorts. Reducing `replacement` from `0.4` to `0.0` eliminates the payroll tax ``\tau`` and forces working cohorts to accumulate substantially larger private retirement balances, expanding aggregate capital ``K`` and output ``Y`` while lowering ``r``:
+Eliminating pay-as-you-go pensions (`replacement = 0.0`) removes the payroll tax ``\tau`` and forces working cohorts to accumulate larger private retirement balances, expanding aggregate capital ``K`` and output ``Y`` while depressing ``r``:
 
 ```@example lifecycle_olg
-m_nopay = LifeCycleOLG(; J=40, J_retire=28, survival=surv, income=inc,
-                       a_max=60.0, n_a=35, beta=0.97, sigma=2.0,
-                       replacement=0.0, annuities=false)
-ss_nopay = lifecycle_steady_state(m_nopay; r_bounds=(-0.01, 0.20), tol=1e-5, max_iter=45)
-report(ss_nopay)
+hh_nopay = @agent cohorts begin
+    @time discrete ages=1:60
+    @inputs r, w
+    @outputs A, C
+    @parameters begin
+        beta = 0.97
+        sigma = 2.0
+    end
+    @states begin
+        @state a ∈ [0.0, 60.0] grid=DoubleExpGrid(45)
+    end
+    @shocks begin
+        e ~ inc60
+    end
+    @controls c
+    @objective discount=beta flow=(c^(1.0 - sigma) / (1.0 - sigma))
+    @transition begin
+        a' = (1.0 + r) * a + (1.0 - tau) * w * e * kappa_age * working + pension * retired + transfer - c
+    end
+    @demographics begin
+        survival = surv60
+        retire_age = 45
+        n_pop = 0.01
+        replacement = 0.0
+        annuities = false
+    end
+    @aggregate begin
+        A := ∫(a)
+        C := ∫(c)
+    end
+end
+econ_nopay = Economy(firms60, hh_nopay, mkt_lc; name=:lifecycle_no_payg,
+    metadata=Pair{Symbol,Any}[
+        :ge_unknowns => [:K], :ge_targets => [:asset_mkt], :ge_shocks => [:Z],
+        :ge_exogenous => Dict(:Z => 1.0), :shock_rho => 0.85, :shock_sigma => 0.01])
+ss_nopay = steady_state(econ_nopay; r_bounds=(-0.02, 0.12), tol=1e-6, max_iter=60)
+report(ss_nopay.block_states[:cohorts])
 ```
 
-### Perfect-Foresight Aggregate Transition
+Comparing `ss_ann` and `ss_beq` from Quick Start also isolates the mortality-risk consumption hump: under fair annuities, survival cancels from the Euler equation ``\beta s_j R_j = \beta (1 + r)`` just as in [blanchard1985](@citet), whereas removing annuities leaves the survival-discounted factor ``(\beta s_j (1 + r))^{1/\sigma}``, bending consumption downward at advanced ages while boosting precautionary wealth.
 
-[`lifecycle_transition`](@ref) computes full nonlinear MIT-shock dynamics to a deterministic TFP path `Z_path` (or displaced initial capital stock `k0`). At each outer shooting iteration, backward age-EGM updates cohort policies from the terminal stationary equilibrium while forward Young-histogram propagation pushes the initial cross-sectional wealth distribution through all ``H`` periods:
+### Perfect-Foresight Transition and Sequence-Space Jacobian
+
+Call `transition` for exact nonlinear capital-path shooting following a transitory productivity shock, and `solve(..., SSJ())` to compute the linearized finite-cohort sequence-space impulse responses:
 
 ```@example lifecycle_olg
-m_tr = LifeCycleOLG(; J=24, J_retire=18, survival=0.99, income=inc,
-                    a_max=40.0, n_a=30, beta=0.97, sigma=2.0,
-                    replacement=0.4, annuities=true)
-ss_tr = lifecycle_steady_state(m_tr; r_bounds=(-0.01, 0.20), tol=1e-4, max_iter=40)
-Z_path = [1.0 + 0.03 * 0.75^(t - 1) for t in 1:16]
+Z_path = [1.0 + 0.02 * 0.85^(t - 1) for t in 1:16]
 Z_path[end] = 1.0
-tr_lc = lifecycle_transition(m_tr, Z_path; ss=ss_tr, tol=1e-4, max_iter=50, damping=0.5)
+tr_lc = transition(econ_ann, Z_path; ss=ss_ann, tol=1e-5, max_iter=50)
 report(tr_lc)
 ```
 
-Custom finite-cohort populations can also be declared directly inside [`@agent`](@ref) using `@time discrete ages=1:J`, `@terminal 0.0`, and `@demographics`, or composed into a multi-block sequence-space [`Economy`](@ref) via `Presets.lifecycle_olg(; block_only=true)`.
+```@example lifecycle_olg
+sol_lc = solve(econ_ann, SSJ(; T_horizon=14, n_reduced=4); ss=ss_ann)
+report(irf(sol_lc, 10))
+```
+
+At each shooting iteration, backward age-EGM updates cohort policies from the terminal steady state while forward Young-histogram propagation pushes the initial 60-cohort wealth distribution across the full transition horizon.
 
 ## Options
 
@@ -165,7 +300,9 @@ Custom finite-cohort populations can also be declared directly inside [`@agent`]
 
 | Type | Key Fields | Accessors and Reporting |
 |---|---|---|
-| `LifeCycleOLG{T}` | `J`, `J_retire`, `survival`, `earnings`, `income`, `grid`, `beta`, `sigma`, `alpha`, `delta`, `Z`, `n_pop`, `replacement`, `credit_limit`, `annuities` | `lifecycle_steady_state`, `lifecycle_policies`, `lifecycle_distribution`, `lifecycle_transition`, `irf`, `simulate` |
+| `MultiBlockSteadyState{T,E}` | `aggregates`, `prices`, `block_states`, `residual_norm`, `converged` | `report(ss)` |
+| `EconomyTransition{T,E}` | `economy`, `steady_state`, `paths`, `shocks`, `T_periods`, `max_residual`, `converged` | `report(tr)` |
+| `SSJEconomySolution{T,E}` | `unknowns`, `targets`, `T_horizon`, `H_U`, `H_Z`, `G_U`, `G1`, `impact` | `report(sol)`, `irf`, `fevd`, `simulate` |
 | `LifeCycleSteadyState{T}` | `r`, `w`, `K`, `L`, `Y`, `tau`, `pension`, `transfer`, `c_policy`, `a_policy`, `dist`, `cohort_mass`, `asset_profile`, `consumption_profile`, `income_profile`, `converged`, `iterations`, `excess_demand`, `spec` | `report(ss)`, `plot_result(ss; view=:profiles \| :distribution \| :policy)`, `MitBlock(m, ss)` |
 | `LifeCycleTransition{T}` | `K`, `r`, `w`, `Y`, `C`, `Z`, `pension`, `transfer`, `tau`, `converged`, `iterations`, `ss` | `report(tr)` |
 
@@ -173,17 +310,17 @@ Custom finite-cohort populations can also be declared directly inside [`@agent`]
 
 ### Backward Finite-Age EGM
 
-In [`lifecycle_policies`](@ref), households at terminal age ``J`` consume all available resources above ``\max(\underline{a}, 0)`` (`a_policy[:, :, J] .= max(credit_limit, 0)`). For ages ``j = J-1, \dots, 1``, expected next-period marginal utility ``\beta s_j R_{j+1} \sum_{e'} \Pi(e, e') c_{j+1}(a', e')^{-\sigma}`` is inverted analytically to recover implied current consumption and endogenous beginning-of-period assets ``a = (c + a' - y_j(e) - T) / R_j``, then interpolated back onto the fixed asset grid in a single backward sweep with zero inner fixed-point iteration.
+In [`lifecycle_policies`](@ref), households at terminal age ``J`` consume all available resources above ``\max(\underline{a}, 0)``. For ages ``j = J-1, \dots, 1``, expected next-period marginal utility ``\beta s_j R_{j+1} \sum_{e'} \Pi(e, e') c_{j+1}(a', e')^{-\sigma}`` is inverted analytically to recover implied current consumption and endogenous beginning-of-period assets ``a = (c + a' - y_j(e) - T) / R_j``, then interpolated back onto the fixed asset grid in a single backward sweep with zero inner fixed-point iteration.
 
 ### Capital-Path Shooting
 
-[`lifecycle_distribution`](@ref) initializes newborn cohorts (`j = 1`) at zero wealth across the stationary productivity distribution [rouwenhorst1995, tauchen1986](@cite) and pushes probability mass forward across ages ``j = 1, \dots, J-1`` using two-point linear lottery interpolation on the identical `HAGrid` nodes. Because excess capital supply ``K_{\text{supply}}(K/L) - (K/L) L`` is monotone decreasing in ``K/L``, [`lifecycle_steady_state`](@ref) bisects globally on the implied ``K/L`` bracket. Under `annuities = false`, an inner damped contraction updates the accidental-bequest rebate ``T`` at each candidate interest rate. For dynamic aggregate shocks, [`lifecycle_transition`](@ref) shoots on ``\{K_t, T_t\}_{t=0}^{H}`` by alternating full backward date-by-age EGM sweeps from the terminal steady-state policy with forward histogram pushes from the predetermined initial distribution.
+[`lifecycle_distribution`](@ref) initializes newborn cohorts (`j = 1`) at zero wealth across the stationary productivity distribution [rouwenhorst1995, tauchen1986](@cite) and pushes probability mass forward across ages ``j = 1, \dots, J-1`` using two-point linear lottery interpolation on the identical `HAGrid` nodes. Because excess capital supply ``K_{\text{supply}}(K/L) - (K/L) L`` is monotone decreasing in ``K/L``, the equilibrium solver bisects globally on the implied ``K/L`` bracket. Under `annuities = false`, an inner damped contraction updates the accidental-bequest rebate ``T`` at each candidate interest rate. For dynamic shocks, `transition` shoots on ``\{K_t, T_t\}_{t=0}^{H}`` by alternating full backward date-by-age EGM sweeps with forward cohort distribution updates.
 
 ### Error Diagnostics
 
-- `ArgumentError`: thrown when `income.states` contains non-positive values (for example raw log grids from `rouwenhorst` or `tauchen` instead of `lifecycle_income`), when `r_bounds` is not strictly increasing or `r_bounds[1] <= -delta`, when `survival` or `earnings` lengths mismatch `J`, or when `damping` lies outside `(0, 1]`.
-- `SpecificationError`: thrown when authoring malformed finite-age declarations in `@agent` blocks or invoking incompatible perturbation verbs on a `LifeCycleAgentBlock`.
-- Non-convergence warnings: if the asset grid upper bound `a_max` truncates the pre-retirement wealth peak or `r_bounds` misses the market-clearing root, `ss.converged` is returned as `false` with the residual recorded in `ss.excess_demand`.
+- **`ArgumentError`**: thrown when `income.states` contains non-positive values (for example raw log grids from `rouwenhorst` or `tauchen` instead of `lifecycle_income`), when `r_bounds` is not strictly increasing or `r_bounds[1] <= -delta`, when `survival` or `earnings` lengths mismatch `J`, or when `damping` lies outside `(0, 1]`.
+- **`SpecificationError`**: thrown when authoring malformed finite-age declarations in `@agent` blocks or invoking incompatible perturbation verbs on a finite-cohort `Economy`.
+- **Non-convergence diagnostics**: if the asset grid upper bound `a_max` truncates the pre-retirement wealth peak or `r_bounds` misses the market-clearing root, `converged` is returned as `false` with the residual recorded in `excess_demand`.
 
 ## References
 

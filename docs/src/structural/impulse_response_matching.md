@@ -1,6 +1,6 @@
 # [Impulse-Response Minimum-Distance Estimation](@id impulse_response_matching)
 
-Limited-information structural estimation matches selected model-implied dynamic statistics—empirical impulse responses, analytical autocovariances, simulated moments, or Euler-equation orthogonality conditions—without requiring a fully specified likelihood over every macroeconomic shock [christiano_eichenbaum_evans2005, hansen1982, hansen_singleton1982, duffie_singleton1993](@cite). `MacroEconometricModels.jl` supports limited-information estimation through both the unified [`EstimationProblem`](@ref) pipeline (`IRFMatching`, `AnalyticalGMM`, `SMM`) and the direct [`estimate_dsge`](@ref) interface (`:irf_matching`, `:analytical_gmm`, `:smm`, `:euler_gmm`), returning [`DSGEEstimation`](@ref) objects with sandwich standard errors and Hansen overidentification ``J``-tests.
+Limited-information structural estimation matches selected model-implied dynamic statistics—empirical impulse responses, analytical autocovariances, simulated moments, or Euler-equation orthogonality conditions—without requiring a fully specified likelihood over every macroeconomic shock [christiano_eichenbaum_evans2005, hansen1982, hansen_singleton1982, duffie_singleton1993](@cite). `MacroEconometricModels.jl` supports limited-information estimation through both the unified [`EstimationProblem`](@ref) pipeline (`IRFMatching`, `AnalyticalGMM`, `SMM`) and the direct [`estimate_dsge`](@ref) interface (`:irf_matching`, `:analytical_gmm`, `:smm`, `:euler_gmm`), returning [`DSGEEstimation`](@ref) objects with sandwich standard errors and Hansen overidentification tests.
 
 ## Syntax
 
@@ -10,7 +10,7 @@ fit_irf  = estimate(prob, IRFMatching(; horizon=20, weighting=:diagonal,
                                       optimizer=:lbfgs, max_iter=500))
 fit_agmm = estimate(prob, AnalyticalGMM(; n_lags=2, weighting=:identity,
                                         optimizer=:lbfgs, max_iter=500))
-fit_smm  = estimate(prob, SMM(; n_sim=5, T_sim=500, n_lags=2,
+fit_smm  = estimate(prob, SMM(; n_sim=5, T_sim=500, n_lags=2, burn=100,
                               weighting=:two_step, optimizer=:nelder_mead,
                               max_iter=500); rng=rng)
 
@@ -29,80 +29,83 @@ res_eul = estimate_dsge(spec, data, param_names; method=:euler_gmm,
 ## Quick Start
 
 ```@setup irf_match
-using MacroEconometricModels, Distributions, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202610)
+using MacroEconometricModels, Random
 
-nk_md = @model MDNK begin
+mp   = load_example(:mp_shocks)
+win  = mp["1969Q1" => "2007Q4", ["ygap", "infl", "ffr", "lpcom", "rr"]]
+Y_us = to_matrix(win[:, 1:4])
+Z_rr = reshape(win[:, "rr"], :, 1)
+
+lp_iv = estimate_lp_iv(Y_us, 3, Z_rr, 12; lags=2, response_vars=[1, 2, 3],
+                       varnames=["ygap", "infl", "ffr", "lpcom"])
+ir_emp = irf(lp_iv)
+data_us = TimeSeriesData(Y_us[:, 1:3]; varnames=["ygap", "infl", "ffr"],
+                         dates=string.(win.dates), frequency=Quarterly)
+
+hybrid_nk = @model HybridNKCEE begin
     @parameters begin
-        beta = 0.99
-        kappa = 0.15
-        phi_pi = 1.5
-        phi_y = 0.25
-        rho_d = 0.70
-        rho_u = 0.50
-        rho_i = 0.40
-        sigma_d = 0.01
-        sigma_u = 0.008
-        sigma_i = 0.005
+        β   = 0.99
+        σ   = 1.0
+        h   = 0.75
+        γ_p = 0.65
+        κ   = 0.04
+        φ_π = 1.50
+        φ_y = 0.15
+        ρ_i = 0.82
+        ρ_m = 0.25
+        σ_m = 0.25
     end
-    @variables y, pi, i, d, u, m
-    @shocks begin
-        eps_d ~ Normal(0, sigma_d)
-        eps_u ~ Normal(0, sigma_u)
-        eps_i ~ Normal(0, sigma_i)
-    end
+    @variables y, π, i, m
+    @shocks ε_m ~ Normal(0, σ_m)
     @equations begin
-        :is     => y[t] = 𝔼[y[t + 1]] - (i[t] - 𝔼[pi[t + 1]]) + d[t]
-        :nkpc   => pi[t] = beta * 𝔼[pi[t + 1]] + kappa * y[t] + u[t]
-        :taylor => i[t] = phi_pi * pi[t] + phi_y * y[t] + m[t]
-        :dem    => d[t] = rho_d * d[t - 1] + eps_d[t]
-        :cost   => u[t] = rho_u * u[t - 1] + eps_u[t]
-        :mon    => m[t] = rho_i * m[t - 1] + eps_i[t]
+        :is     => y[t] = (1.0 / (1.0 + h)) * 𝔼[y[t + 1]] + (h / (1.0 + h)) * y[t - 1] -
+                          ((1.0 - h) / (σ * (1.0 + h))) * (i[t - 1] - 𝔼[π[t]])
+        :nkpc   => π[t] = (β / (1.0 + β * γ_p)) * 𝔼[π[t + 1]] +
+                          (γ_p / (1.0 + β * γ_p)) * π[t - 1] + (κ / (1.0 + β * γ_p)) * y[t]
+        :taylor => i[t] = ρ_i * i[t - 1] + (1.0 - ρ_i) * (φ_π * π[t] + φ_y * y[t]) + m[t]
+        :mon    => m[t] = ρ_m * m[t - 1] + ε_m[t]
     end
     @steady_state begin
-        y = 0.0; pi = 0.0; i = 0.0; d = 0.0; u = 0.0; m = 0.0
+        y = 0.0; π = 0.0; i = 0.0; m = 0.0
     end
 end
 
-sol_md = solve(nk_md, Perturbation(; order=1))
-sim_md = simulate(sol_md, 160; rng=rng)
-Y_md = sim_md[:, 1:3]
-data_md = TimeSeriesData(Y_md; varnames=["y_obs", "pi_obs", "i_obs"])
-obs_md = @observe MDObs begin
-    y_obs[t]  ~ y[t]
-    pi_obs[t] ~ pi[t]
-    i_obs[t]  ~ i[t]
+obs_us = @observe USMonetaryObs begin
+    ygap[t] ~ y[t]
+    infl[t] ~ 4.0 * π[t]
+    ffr[t]  ~ 4.0 * i[t]
 end
 ```
 
-Match theoretical impulse responses of a calibrated three-equation New Keynesian [`Economy`](@ref) to a target impulse-response profile via `IRFMatching` inside [`EstimationProblem`](@ref), then report parameter estimates, standard errors, and solution stability:
+Match theoretical impulse responses of a habit-and-indexation hybrid New Keynesian [`Economy`](@ref) to empirical US monetary impulse responses identified via the Romer and Romer (2004) narrative instrument (`load_example(:mp_shocks)`, 1969Q1–2007Q4, 156 quarters) [romer_romer2004, wieland_yang2020, christiano_eichenbaum_evans2005](@cite):
 
 ```@example irf_match
-ir_target = irf(sol_md, 10)
-target_obs = ir_target.values[:, 1:3, :]
-prob_irf = EstimationProblem(nk_md, obs_md, data_md;
-                             moments=target_obs,
-                             param_names=[:kappa, :rho_d, :rho_u],
-                             theta0=[0.11, 0.62, 0.42])
-fit_irf = estimate(prob_irf, IRFMatching(; horizon=10, weighting=:diagonal,
-                                         optimizer=:lbfgs, max_iter=200))
+bounds_pr = @priors begin
+    h   ~ BetaMS(0.75, 0.10)
+    γ_p ~ BetaMS(0.65, 0.15)
+    κ   ~ GammaMS(0.04, 0.03)
+    ρ_i ~ BetaMS(0.80, 0.08)
+    ρ_m ~ BetaMS(0.30, 0.15)
+    σ_m ~ GammaMS(0.25, 0.12)
+end
+
+prob_irf = EstimationProblem(hybrid_nk, obs_us, data_us;
+                             priors=bounds_pr, moments=ir_emp,
+                             theta0=[0.75, 0.65, 0.03, 0.82, 0.25, 0.25])
+fit_irf = estimate(prob_irf, IRFMatching(; horizon=13, weighting=:two_step,
+                                         optimizer=:lbfgs, max_iter=400))
 report(fit_irf)
 ```
 
-Estimate the same structural parameters from observed sample autocovariances using exact Lyapunov moments via `AnalyticalGMM`:
+Compare the structural minimum-distance match against the underlying empirical narrative LP-IV monetary impulse response:
 
 ```@example irf_match
-prob_gmm = EstimationProblem(nk_md, obs_md, data_md;
-                             param_names=[:rho_d, :rho_u, :sigma_d],
-                             theta0=[0.62, 0.42, 0.012])
-fit_agmm = estimate(prob_gmm, AnalyticalGMM(; n_lags=2, weighting=:identity,
-                                            optimizer=:lbfgs, max_iter=200))
-report(fit_agmm)
+report(lp_iv)
 ```
 
 ## Model Specification
 
-In the impulse-response minimum-distance estimator of [christiano_eichenbaum_evans2005](@citet), let ``\hat{\Psi} \in \mathbb{R}^{q}`` denote the stacked vector of empirical impulse responses (for example from an identified structural VAR or local projection over horizons ``h = 1, \dots, H``) with sampling covariance ``\Omega = \operatorname{Var}(\hat{\Psi})``, and let ``\Psi(\theta) \in \mathbb{R}^{q}`` denote the corresponding model-implied responses at deep parameter vector ``\theta \in \mathbb{R}^{k}`` (``q \ge k``). The minimum-distance estimator minimizes the weighted quadratic criterion
+In the impulse-response minimum-distance estimator of [christiano_eichenbaum_evans2005](@citet), let ``\hat{\Psi} \in \mathbb{R}^{q}`` denote the stacked vector of empirical impulse responses (here from the Romer–Romer narrative LP-IV over horizons ``h = 0, \dots, 12``) with sampling covariance ``\Omega = \operatorname{Var}(\hat{\Psi})``, and let ``\Psi(\theta) \in \mathbb{R}^{q}`` denote the corresponding model-implied responses at deep parameter vector ``\theta \in \mathbb{R}^{k}`` (``q \ge k``). The estimator minimizes the weighted quadratic criterion
 
 ```math
 \hat{\theta} = \arg\min_{\theta \in \Theta} \; g(\theta)' W g(\theta),
@@ -113,7 +116,7 @@ g(\theta) = \Psi(\theta) - \hat{\Psi},
 where:
 - ``g(\theta)`` is the ``q \times 1`` vector of impulse-response discrepancies (or autocovariance moment gaps ``m(\theta) - \hat{m}_T`` under `AnalyticalGMM` and `SMM`),
 - ``W \succ 0`` is a ``q \times q`` symmetric weighting matrix: diagonal inverse-variance ``W = \operatorname{diag}(\hat{\Omega})^{-1}`` (`:diagonal`, following [christiano_eichenbaum_evans2005](@cite)), efficient ``W = \hat{\Omega}^{-1}`` (`:optimal` / `:two_step`), or identity ``W = I_q`` (`:identity`),
-- ``\Theta`` is the determinacy-preserving parameter domain (enforced via `ParameterTransform` bounds or penalty barriers).
+- ``\Theta`` is the determinacy-preserving parameter domain enforced via `ParameterTransform` bounds and penalty barriers.
 
 Asymptotic inference follows the classical minimum-distance sandwich covariance and Hansen overidentification test [hansen1982](@cite):
 
@@ -125,16 +128,77 @@ J = g(\hat{\theta})' \hat{\Omega}^{-1} g(\hat{\theta}) \xrightarrow{d} \chi^2(q 
 
 where:
 - ``G = \partial \Psi(\hat{\theta}) / \partial \theta'`` is the ``q \times k`` Jacobian of model-implied moments evaluated at ``\hat{\theta}``,
-- ``\hat{\Omega}`` is the empirical bootstrap covariance of ``\hat{\Psi}`` (under efficient weighting ``W = \hat{\Omega}^{-1}``, the sandwich simplifies to ``(G' \hat{\Omega}^{-1} G)^{-1}`` and ``J`` tests the ``q - k`` overidentifying restrictions).
+- ``\hat{\Omega}`` is the empirical sampling covariance of ``\hat{\Psi}`` (under efficient weighting ``W = \hat{\Omega}^{-1}``, the sandwich simplifies to ``(G' \hat{\Omega}^{-1} G)^{-1}`` and ``J`` tests the ``q - k`` overidentifying restrictions).
 
 ## Empirical Usage
 
-### Exact Moment Recovery via IRF Matching
+### Empirical Monetary Response Fit
 
-In `fit_irf` (Quick Start), starting well away from the true deep parameters `(kappa = 0.15, rho_d = 0.70, rho_u = 0.50)` at `[0.11, 0.62, 0.42]`, `IRFMatching` converges smoothly to the exact data-generating parameters while verifying Blanchard–Kahn determinacy at every optimizer step. For empirical targets estimated from a VAR with bootstrap uncertainty, passing `target_irfs = irf(var_fit, H; method=:cholesky, ci_method=:bootstrap, n_boot=200)` supplies both ``\hat{\Psi}`` and the bootstrap draws used to construct ``\hat{\Omega}`` [christiano_trabandt_walentin2010](@cite).
+In `fit_irf`, habit formation (`h`), inflation indexation (`γ_p`), the Phillips curve slope (`κ`), and policy-rule inertia (`ρ_i`) are estimated directly against the empirical hump-shaped US output-gap, inflation, and federal-funds-rate responses to a Romer–Romer tightening shock [romer_romer2004, christiano_eichenbaum_evans2005](@cite). The Hansen ``J``-test evaluates the overidentifying restrictions across all 39 stacked response moments (`13` horizons across `3` observables).
 
 ![Impulse response matching between structural model and empirical dynamics](../assets/plots/dsge_irf.svg)
 ![Impulse response matching between structural model and empirical dynamics (dark)](../assets/plots/dsge_irf_dark.svg)
+
+### Analytical Autocovariance GMM
+
+To match the full `3 × 3` sample autocovariance structure of US output gap, demeaned inflation, and demeaned federal funds rate simultaneously, augment the hybrid New Keynesian model with demand (`ε_d`) and cost-push (`ε_u`) shocks and apply `@prefilter :demean` inside [`@observe`](@ref). `AnalyticalGMM` solves the exact discrete Lyapunov equation at every candidate parameter vector without Monte Carlo simulation error:
+
+```@example irf_match
+nk_gmm = @model HybridNK3Shock begin
+    @parameters begin
+        β   = 0.99
+        σ   = 1.0
+        h   = 0.65
+        γ_p = 0.50
+        κ   = 0.05
+        φ_π = 1.50
+        φ_y = 0.15
+        ρ_i = 0.80
+        ρ_d     = 0.75
+        ρ_u     = 0.60
+        sigma_m = 0.10
+        sigma_d = 0.08
+        sigma_u = 0.08
+    end
+    @variables y, π, i, d, u
+    @shocks begin
+        ε_m ~ Normal(0, sigma_m)
+        ε_d ~ Normal(0, sigma_d)
+        ε_u ~ Normal(0, sigma_u)
+    end
+    @equations begin
+        :is     => y[t] = (1.0 / (1.0 + h)) * 𝔼[y[t + 1]] + (h / (1.0 + h)) * y[t - 1] -
+                          ((1.0 - h) / (σ * (1.0 + h))) * (i[t] - 𝔼[π[t + 1]]) + d[t]
+        :nkpc   => π[t] = (β / (1.0 + β * γ_p)) * 𝔼[π[t + 1]] +
+                          (γ_p / (1.0 + β * γ_p)) * π[t - 1] + (κ / (1.0 + β * γ_p)) * y[t] + u[t]
+        :taylor => i[t] = ρ_i * i[t - 1] + (1.0 - ρ_i) * (φ_π * π[t] + φ_y * y[t]) + ε_m[t]
+        :dem    => d[t] = ρ_d * d[t - 1] + ε_d[t]
+        :cost   => u[t] = ρ_u * u[t - 1] + ε_u[t]
+    end
+    @steady_state begin
+        y = 0.0; π = 0.0; i = 0.0; d = 0.0; u = 0.0
+    end
+end
+
+obs_gmm = @observe USMonetaryDemeanedObs begin
+    @prefilter :demean
+    ygap[t] ~ y[t]
+    infl[t] ~ 4.0 * π[t]
+    ffr[t]  ~ 4.0 * i[t]
+end
+
+pr_gmm = @priors begin
+    sigma_m ~ InvGamma1MS(0.10, 0.08)
+    sigma_d ~ InvGamma1MS(0.08, 0.05)
+    sigma_u ~ InvGamma1MS(0.08, 0.05)
+end
+prob_gmm = EstimationProblem(nk_gmm, obs_gmm, data_us;
+                             priors=pr_gmm,
+                             theta0=[0.10, 0.08, 0.08])
+fit_agmm = estimate(prob_gmm, AnalyticalGMM(; n_lags=2, weighting=:two_step,
+                                            optimizer=:nelder_mead, max_iter=300))
+report(fit_agmm)
+```
 
 ### Simulated Method of Moments with Common Random Numbers
 
@@ -143,7 +207,7 @@ When analytical Lyapunov moments are unavailable or a custom nonlinear moment ve
 ```@example irf_match
 fit_smm = estimate(prob_gmm, SMM(; n_sim=4, T_sim=250, n_lags=2,
                                  weighting=:two_step, optimizer=:nelder_mead,
-                                 max_iter=200);
+                                 max_iter=300);
                    rng=Xoshiro(606))
 report(fit_smm)
 ```
@@ -166,6 +230,7 @@ Comparing `fit_agmm` against `fit_smm` illustrates the efficiency advantage of e
 | `n_lags` | `Int` | `2` | Number of autocovariance lags included in `AnalyticalGMM` and `SMM`. |
 | `n_sim` | `Int` | `5` | Number of CRN simulation paths averaged per objective evaluation in `SMM`. |
 | `T_sim` | `Int` | `500` | Length of each simulated trajectory in `SMM`. |
+| `burn` | `Int` | `100` | Burn-in periods used in `SMM` when stationary Lyapunov initialization is unavailable. |
 
 ### Direct `estimate_dsge` Keywords
 
@@ -178,7 +243,6 @@ Comparing `fit_agmm` against `fit_smm` illustrates the efficiency advantage of e
 | `n_boot` | `Int` | `200` | Bootstrap replications used to estimate target IRF covariance ``\hat{\Omega}``. |
 | `n_lags_instruments` | `Int` | `4` | Lagged instrument horizon for `:euler_gmm` [hansen_singleton1982](@cite). |
 | `sim_ratio` | `Int` | `5` | Ratio of simulated sample size to observed sample length in `:smm`. |
-| `burn` | `Int` | `100` | Burn-in periods discarded per simulation in `:smm`. |
 | `lags` | `Int` | `1` | Autocovariance lag order in `:analytical_gmm`. |
 | `solve_method` | `Symbol` | `:gensys` | Structural solver (`:gensys` or `:perturbation`) in `:analytical_gmm`. |
 | `solve_order` | `Int` | `1` | Perturbation order (`1`, `2`, or `3`) for nonlinear analytical moments. |
@@ -193,7 +257,7 @@ Comparing `fit_agmm` against `fit_smm` illustrates the efficiency advantage of e
 
 ### Moment Computation
 
-Under `AnalyticalGMM`, [`estimate`](@ref) solves the discrete Lyapunov equation ``\Sigma = \tilde{G}_1 \Sigma \tilde{G}_1' + \tilde{B} Q \tilde{B}'`` at each candidate ``\theta`` and stacks the exact observable contemporaneous covariance ``Z \Sigma Z' + H`` together with lag-``\ell`` autocovariances ``Z \tilde{G}_1^{\ell} \Sigma Z'`` for ``\ell = 1, \dots, n_{\text{lags}}``. Under `IRFMatching`, impulse trajectories ``Z \tilde{G}_1^{h-1} \tilde{B}`` are computed directly across ``h = 1, \dots, H``. Under `SMM`, structural shock and measurement-error draws are pre-generated once from the caller's seeded `rng` (common random numbers) so the simulated moment vector varies smoothly with ``\theta`` [duffie_singleton1993](@cite). When target bootstrap covariances ``\hat{\Omega}`` are near-singular at long horizons, `:irf_matching` degrades cleanly from efficient weighting to diagonal inverse-variance weighting [christiano_eichenbaum_evans2005](@cite) while suppressing the invalid full-rank ``\chi^2`` ``J``-statistic.
+Under `AnalyticalGMM`, [`estimate`](@ref) solves the discrete Lyapunov equation ``\Sigma = \tilde{G}_1 \Sigma \tilde{G}_1' + \tilde{B} Q \tilde{B}'`` at each candidate ``\theta`` and stacks the exact observable contemporaneous covariance ``Z \Sigma Z' + H`` together with lag-``\ell`` autocovariances ``Z \tilde{G}_1^{\ell} \Sigma Z'`` for ``\ell = 1, \dots, n_{\text{lags}}``. Under `IRFMatching`, impulse trajectories ``Z \tilde{G}_1^{h-1} \tilde{B}`` are computed directly across ``h = 1, \dots, H`` [christiano_trabandt_walentin2010](@cite). Under `SMM`, structural shock and measurement-error draws are pre-generated once from the caller's seeded `rng` (common random numbers) so the simulated moment vector varies smoothly with ``\theta`` [duffie_singleton1993](@cite).
 
 ### Error Diagnostics
 

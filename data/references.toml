@@ -6395,7 +6395,276 @@ title = "An Illustrated User Guide to the World Input-Output Database: the Case 
 volume = "23"
 year = 2015
 
+[references.rubin1987]
+authors = "Rubin, Donald B."
+doi = "10.1002/9780470316696"
+entry_type = "book"
+isbn = "978-0-471-08705-2"
+issue = ""
+journal = ""
+pages = ""
+publisher = "John Wiley & Sons"
+title = "Multiple Imputation for Nonresponse in Surveys"
+volume = ""
+year = 1987
+
+[references.barnard_rubin1999]
+authors = "Barnard, John and Rubin, Donald B."
+doi = "10.1093/biomet/86.4.948"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Biometrika"
+pages = "948--955"
+publisher = ""
+title = "Small-Sample Degrees of Freedom with Multiple Imputation"
+volume = "86"
+year = 1999
+
+[references.li_raghunathan_rubin1991]
+authors = "Li, Kim-Hung and Raghunathan, Trivellore E. and Rubin, Donald B."
+doi = "10.1080/01621459.1991.10475152"
+entry_type = "article"
+isbn = ""
+issue = "416"
+journal = "Journal of the American Statistical Association"
+pages = "1065--1073"
+publisher = ""
+title = "Large-Sample Significance Levels from Multiply Imputed Data Using Moment-Based Statistics and an F Reference Distribution"
+volume = "86"
+year = 1991
+
+[references.little1988]
+authors = "Little, Roderick J. A."
+doi = "10.1080/01621459.1988.10478722"
+entry_type = "article"
+isbn = ""
+issue = "404"
+journal = "Journal of the American Statistical Association"
+pages = "1198--1202"
+publisher = ""
+title = "A Test of Missing Completely at Random for Multivariate Data with Missing Values"
+volume = "83"
+year = 1988
+
+[references.athey_etal2021]
+authors = "Athey, Susan and Bayati, Mohsen and Doudchenko, Nikolay and Imbens, Guido and Khosravi, Khashayar"
+doi = "10.1080/01621459.2021.1891924"
+entry_type = "article"
+isbn = ""
+issue = "536"
+journal = "Journal of the American Statistical Association"
+pages = "1716--1730"
+publisher = ""
+title = "Matrix Completion Methods for Causal Panel Data Models"
+volume = "116"
+year = 2021
+
+[references.chow_lin1971]
+authors = "Chow, Gregory C. and Lin, An-loh"
+doi = "10.2307/1928739"
+entry_type = "article"
+isbn = ""
+issue = "4"
+journal = "Review of Economics and Statistics"
+pages = "372--375"
+publisher = ""
+title = "Best Linear Unbiased Interpolation, Distribution, and Extrapolation of Time Series by Related Series"
+volume = "53"
+year = 1971
+
+[references.denton1971]
+authors = "Denton, Frank T."
+doi = "10.1080/01621459.1971.10482227"
+entry_type = "article"
+isbn = ""
+issue = "333"
+journal = "Journal of the American Statistical Association"
+pages = "99--102"
+publisher = ""
+title = "Adjustment of Monthly or Quarterly Series to Annual Totals: An Approach Based on Quadratic Minimization"
+volume = "66"
+year = 1971
+
+[references.cholette1984]
+authors = "Cholette, Pierre A."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Time Series Analysis: Theory and Practice"
+pages = "29--42"
+publisher = ""
+title = "Adjusting Sub-Annual Series to Yearly Benchmarks"
+volume = "5"
+year = 1984
+
+[references.fernandez1981]
+authors = "Fernandez, Roque B."
+doi = "10.2307/1924371"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Review of Economics and Statistics"
+pages = "471--476"
+publisher = ""
+title = "A Methodological Note on the Estimation of Time Series"
+volume = "63"
+year = 1981
+
+[references.litterman1983]
+authors = "Litterman, Robert B."
+doi = "10.1080/07350015.1983.10509336"
+entry_type = "article"
+isbn = ""
+issue = "2"
+journal = "Journal of Business & Economic Statistics"
+pages = "169--173"
+publisher = ""
+title = "A Random Walk, Markov Model for the Distribution of Time Series"
+volume = "1"
+year = 1983
+
+[references.durbin_koopman2002]
+authors = "Durbin, James and Koopman, Siem Jan"
+doi = "10.1093/biomet/89.3.603"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Biometrika"
+pages = "603--616"
+publisher = ""
+title = "A Simple and Efficient Simulation Smoother for State Space Time Series Analysis"
+volume = "89"
+year = 2002
+
+[references.van_buuren_groothuis_oudshoorn2011]
+authors = "van Buuren, Stef and Groothuis-Oudshoorn, Karin"
+doi = "10.18637/jss.v045.i03"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Statistical Software"
+pages = "1--67"
+publisher = ""
+title = "mice: Multivariate Imputation by Chained Equations in R"
+volume = "45"
+year = 2011
+
+[references.arellano_bover1995]
+authors = "Arellano, Manuel and Bover, Olympia"
+doi = "10.1016/0304-4076(94)01642-D"
+entry_type = "article"
+isbn = ""
+issue = "1"
+journal = "Journal of Econometrics"
+pages = "29--51"
+publisher = ""
+title = "Another Look at the Instrumental Variable Estimation of Error-Components Models"
+volume = "68"
+year = 1995
+
+[references.king_plosser_rebelo1988]
+authors = "King, Robert G. and Plosser, Charles I. and Rebelo, Sergio T."
+doi = "10.1016/0304-3932(88)90030-X"
+entry_type = "article"
+isbn = ""
+issue = "2--3"
+journal = "Journal of Monetary Economics"
+pages = "195--232"
+publisher = ""
+title = "Production, Growth and Business Cycles: I. The Basic Neoclassical Model"
+volume = "21"
+year = 1988
+
+[references.baxter_king1993]
+authors = "Baxter, Marianne and King, Robert G."
+doi = ""
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "American Economic Review"
+pages = "315--334"
+publisher = ""
+title = "Fiscal Policy in General Equilibrium"
+volume = "83"
+year = 1993
+
+[references.mendoza2010]
+authors = "Mendoza, Enrique G."
+doi = "10.1257/aer.100.5.1941"
+entry_type = "article"
+isbn = ""
+issue = "5"
+journal = "American Economic Review"
+pages = "1941--1967"
+publisher = ""
+title = "Sudden Stops, Financial Crises, and Leverage"
+volume = "100"
+year = 2010
+
+[references.bianchi2011]
+authors = "Bianchi, Javier"
+doi = "10.1257/aer.101.7.3400"
+entry_type = "article"
+isbn = ""
+issue = "7"
+journal = "American Economic Review"
+pages = "3400--3426"
+publisher = ""
+title = "Overborrowing and Systemic Externalities in the Business Cycle"
+volume = "101"
+year = 2011
+
+[references.huggett1996]
+authors = "Huggett, Mark"
+doi = "10.1016/S0304-3932(96)01291-3"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Journal of Monetary Economics"
+pages = "469--494"
+publisher = ""
+title = "Wealth Distribution in Life-Cycle Economies"
+volume = "38"
+year = 1996
+
+[references.leeper_walker_yang2013]
+authors = "Leeper, Eric M. and Walker, Todd B. and Yang, Shu-Chun Susan"
+doi = "10.3982/ECTA8337"
+entry_type = "article"
+isbn = ""
+issue = "3"
+journal = "Econometrica"
+pages = "1115--1145"
+publisher = ""
+title = "Fiscal Foresight and Information Flows"
+volume = "81"
+year = 2013
+
+[references.fernandez_villaverde_etal2011]
+authors = "Fernandez-Villaverde, Jesus and Guerron-Quintana, Pablo and Rubio-Ramirez, Juan F. and Uribe, Martin"
+doi = "10.1257/aer.101.6.2530"
+entry_type = "article"
+isbn = ""
+issue = "6"
+journal = "American Economic Review"
+pages = "2530--2561"
+publisher = ""
+title = "Risk Matters: The Real Effects of Volatility Shocks"
+volume = "101"
+year = 2011
+
 [type_refs]
+DataTransform = ["mccracken_ng2016", "mccracken_ng2020"]
+RaggedEdgeSummary = ["banbura_modugno2014", "mccracken_ng2016"]
+OutlierDiagnostic = ["mccracken_ng2016", "stock_watson2002"]
+MissingDiagnostic = ["little1988", "rubin1987"]
+MCARTestResult = ["little1988"]
+ImputationResult = ["banbura_modugno2014", "stock_watson2002", "van_buuren_groothuis_oudshoorn2011", "athey_etal2021"]
+MultipleImputationData = ["rubin1987", "van_buuren_groothuis_oudshoorn2011", "durbin_koopman2002"]
+MIPooledModel = ["rubin1987", "barnard_rubin1999"]
+MIWaldTestResult = ["li_raghunathan_rubin1991", "barnard_rubin1999"]
 AssetPricingMoments = ["epstein_zin1989", "bansal_yaron2004", "rudebusch_swanson2012", "basu_bundick2017"]
 DebtLafferCurve = ["arellano2008", "chatterjee_eyigungor2012"]
 DispersedInfoSolution = ["woodford2003", "lorenzoni2009", "nimark2008"]

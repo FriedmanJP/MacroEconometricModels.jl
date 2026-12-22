@@ -1,6 +1,6 @@
 # [Sequential Monte Carlo Estimation](@id sequential_monte_carlo)
 
-Full-information Bayesian estimation of structural macroeconomic models explores irregular, multimodal, and high-dimensional posteriors while estimating the marginal data density required for formal model comparison [an_schorfheide2007, herbst_schorfheide2014, herbst_schorfheide2015](@cite). `MacroEconometricModels.jl` provides adaptive tempered Sequential Monte Carlo (`SMC`), nonlinear particle-filter `SMC2` with single-solve delayed acceptance and post-exchange PMMH rejuvenation [chopin_jacob_papaspiliopoulos2013, christen_fox2005](@cite), multi-chain adaptive Random-Walk Metropolis–Hastings (`RWMH`), and a complete suite of Bayesian diagnostics (`marginal_likelihood`, `bayes_factor`, `prior_posterior_overlap`, `mcmc_diagnostics`, `posterior_predictive`, `posterior_predictive_check`).
+Full-information Bayesian estimation of structural macroeconomic models explores irregular, multimodal, and high-dimensional posteriors while estimating the marginal data density required for formal model comparison [an_schorfheide2007, herbst_schorfheide2014, herbst_schorfheide2015](@cite). `MacroEconometricModels.jl` provides adaptive tempered Sequential Monte Carlo (`SMC`), nonlinear particle-filter `SMC2` with single-solve delayed acceptance and post-exchange PMMH rejuvenation [chopin_jacob_papaspiliopoulos2013, christen_fox2005](@cite), multi-chain adaptive Random-Walk Metropolis–Hastings (`RWMH`), and a complete suite of Bayesian diagnostics (`marginal_likelihood`, `bayes_factor`, `prior_posterior_overlap`, `mcmc_diagnostics`, `posterior_predictive_check`, `irf`, and `forecast`).
 
 ## Syntax
 
@@ -37,73 +37,91 @@ fc_p = forecast(fit_smc, 12; n_draws=200, rng=rng)
 ## Quick Start
 
 ```@setup smc_est
-using MacroEconometricModels, Distributions, LinearAlgebra, Random, Statistics
-rng = Xoshiro(202608)
+using MacroEconometricModels, Random, Statistics
 
-nk_econ = @model SMCNK begin
+as_smc = @model AS2007SMCNK begin
     @parameters begin
-        beta = 0.99
-        kappa = 0.15
-        phi_pi = 1.5
-        rho_a = 0.80
-        sigma_a = 0.015
+        beta  = 0.99
+        tau   = 2.0
+        kappa = 0.33
+        psi1  = 1.50
+        psi2  = 0.125
+        rho_r = 0.75
+        rho_g = 0.85
+        rho_z = 0.65
+        sig_r = 0.15
+        sig_g = 0.50
+        sig_z = 0.40
     end
-    @variables y, pi, r, a
-    @shocks eps_a ~ Normal(0, sigma_a)
+    @variables y, pi, R, g, z, dy_obs, pi_obs, ffr_obs
+    @shocks begin
+        eps_r ~ Normal(0, sig_r)
+        eps_g ~ Normal(0, sig_g)
+        eps_z ~ Normal(0, sig_z)
+    end
     @equations begin
-        :is     => y[t] = 𝔼[y[t + 1]] - (r[t] - 𝔼[pi[t + 1]]) + a[t]
-        :nkpc   => pi[t] = beta * 𝔼[pi[t + 1]] + kappa * y[t]
-        :taylor => r[t] = phi_pi * pi[t]
-        :tfp    => a[t] = rho_a * a[t - 1] + eps_a[t]
+        :is     => y[t] = 𝔼[y[t + 1]] - (1.0 / tau) * (R[t] - 𝔼[pi[t + 1]] - 𝔼[z[t + 1]]) + g[t] - 𝔼[g[t + 1]]
+        :nkpc   => pi[t] = beta * 𝔼[pi[t + 1]] + kappa * (y[t] - g[t])
+        :taylor => R[t] = rho_r * R[t - 1] + (1.0 - rho_r) * (psi1 * pi[t] + psi2 * y[t]) + eps_r[t]
+        :gov    => g[t] = rho_g * g[t - 1] + eps_g[t]
+        :tech   => z[t] = rho_z * z[t - 1] + eps_z[t]
+        :obs_y  => dy_obs[t] = (y[t] - y[t - 1]) + z[t]
+        :obs_pi => pi_obs[t] = 4.0 * pi[t]
+        :obs_R  => ffr_obs[t] = 4.0 * R[t]
     end
     @steady_state begin
-        y = 0.0
-        pi = 0.0
-        r = 0.0
-        a = 0.0
+        y = 0.0; pi = 0.0; R = 0.0; g = 0.0; z = 0.0
+        dy_obs = 0.0; pi_obs = 0.0; ffr_obs = 0.0
     end
 end
 
-sol_true = solve(nk_econ, Perturbation(; order=1))
-T_sim = 50
-sim_raw = simulate(sol_true, T_sim + 1; rng=rng)
-G1_pi = sol_true.G1[2, :]
-dy_obs = [100.0 * (sim_raw[t, 1] - sim_raw[t - 1, 1]) + 0.5 + 0.60 * randn(rng) for t in 2:(T_sim + 1)]
-pi_obs = [400.0 * sim_raw[t, 2] + 0.60 * randn(rng) for t in 2:(T_sim + 1)]
-pi_exp = [400.0 * dot(G1_pi, sim_raw[t, :]) + 0.60 * randn(rng) for t in 2:(T_sim + 1)]
-data_nk = TimeSeriesData(hcat(dy_obs, pi_obs, pi_exp);
-                         varnames=["y", "pi", "r"])
+qd_all = load_example(:fred_qd)
+qd_raw = qd_all["1983Q4" => "2007Q4", ["GDPC1", "GDPCTPI", "FEDFUNDS"]]
+X_raw  = to_matrix(qd_raw)
+Y_us   = hcat(100.0 .* diff(log.(X_raw[:, 1])),
+              400.0 .* diff(log.(X_raw[:, 2])),
+              X_raw[2:end, 3])
+data_us = TimeSeriesData(Y_us;
+                         varnames=["dy_obs", "pi_obs", "ffr_obs"],
+                         dates=string.(qd_raw.dates[2:end]),
+                         frequency=Quarterly)
 
-obs_nk = @observe NKObs begin
+obs_as = @observe AnSchorfheideSMCObs begin
     @parameters begin
-        mu_y = 0.5
-        sigma_me = 0.60
+        gamma_q  = 0.80
+        pi_A     = 2.45
+        r_A      = 2.85
+        sigma_me = 0.05
     end
-    y[t]  ~ 100.0 * (y[t] - y[t - 1]) + mu_y + Normal(0, sigma_me)
-    pi[t] ~ 400.0 * pi[t] + Normal(0, sigma_me)
-    r[t]  ~ 400.0 * 𝔼[pi[t + 1]] + Normal(0, sigma_me)
+    dy_obs[t]  ~ dy_obs[t] + gamma_q + Normal(0, sigma_me)
+    pi_obs[t]  ~ pi_obs[t] + pi_A + Normal(0, sigma_me)
+    ffr_obs[t] ~ ffr_obs[t] + pi_A + r_A + Normal(0, sigma_me)
 end
 
-pr_nk = @priors begin
-    rho_a   ~ truncated(Normal(0.65, 0.15), 0.05, 0.95)
-    sigma_a ~ InvGamma1MS(0.03, 0.015)
-    mu_y    ~ NormalMS(0.20, 0.40)
+pr_as = @priors begin
+    psi1  ~ NormalMS(1.50, 0.25) in (1.15, 4.0)
+    rho_r ~ BetaMS(0.75, 0.10; lower=0.05, upper=0.95)
+    rho_g ~ BetaMS(0.80, 0.10; lower=0.05, upper=0.95)
+    rho_z ~ BetaMS(0.65, 0.12; lower=0.05, upper=0.95)
+    sig_r ~ InvGamma1MS(0.15, 0.10)
+    sig_g ~ InvGamma1MS(0.50, 0.30)
+    sig_z ~ InvGamma1MS(0.40, 0.25)
 end
 
-prob_nk = EstimationProblem(nk_econ, obs_nk, data_nk; priors=pr_nk)
+prob_as = EstimationProblem(as_smc, obs_as, data_us; priors=pr_as)
 ```
 
-Estimate the New Keynesian structural posterior using adaptive tempered Sequential Monte Carlo (`SMC`) and print the prior-to-posterior summary together with the log marginal data density:
+Estimate the three-shock An and Schorfheide (2007) New Keynesian posterior on real US quarterly data (1984Q1–2007Q4, `GDPC1` growth, `GDPCTPI` inflation, and `FEDFUNDS`) via adaptive tempered Sequential Monte Carlo (`SMC`):
 
 ```@example smc_est
-fit_smc = estimate(prob_nk, SMC(; n_smc=64, n_mh_steps=1); rng=Xoshiro(101))
+fit_smc = estimate(prob_as, SMC(; n_smc=150, n_mh_steps=1); rng=Xoshiro(101))
 report(fit_smc)
 ```
 
 Propagate posterior parameter uncertainty directly into structural impulse response credible bands via `irf(fit_smc, H)`:
 
 ```@example smc_est
-ir_smc = irf(fit_smc, 12; n_draws=48, rng=Xoshiro(202))
+ir_smc = irf(fit_smc, 12; n_draws=60, rng=Xoshiro(202))
 report(ir_smc)
 ```
 
@@ -118,7 +136,7 @@ Given a structural prior density ``p(\theta)`` and state-space likelihood ``p(Y 
 ```
 
 where:
-- ``\theta_{n-1}^{(j)}`` (`j = 1, \dots, N`) are the outer parameter particles with normalized weights ``\tilde{w}_{n-1}^{(j)}`` (equal to ``1/N`` after systematic resampling),
+- ``\theta_{n-1}^{(j)}`` (``j = 1, \dots, N``) are the outer parameter particles with normalized weights ``\tilde{w}_{n-1}^{(j)}`` (equal to ``1/N`` after systematic resampling),
 - ``\phi_n \in (\phi_{n-1}, 1]`` is chosen by bisection so that the effective sample size satisfies ``\mathrm{ESS}(\phi_n) = 1 / \sum_j (\tilde{w}_n^{(j)})^2 = \tau N`` (`ess_target`),
 - ``\log \hat{L}(\theta)`` is the exact Kalman log-likelihood in `SMC`, or the unbiased bootstrap particle-filter likelihood estimate with ``N_x`` state particles in nonlinear `SMC2` [andrieu_doucet_holenstein2010, chopin_jacob_papaspiliopoulos2013](@cite).
 
@@ -126,13 +144,71 @@ In nonlinear second- or third-order perturbation and global projection models, `
 
 ## Empirical Usage
 
-### Posterior Identification Overlap
+### Bayesian Policy-Rule Model Comparison
 
-Comparing marginal prior and posterior densities via [`prior_posterior_overlap`](@ref) diagnoses whether the observed sample sharply updates structural beliefs or leaves parameters weakly identified near their prior distributions:
+Using the unbiased tempering-path log marginal likelihoods stored on `BayesianDSGE`, [`bayes_factor`](@ref) compares the inertial Taylor rule (`as_smc`, estimating ``\rho_r``) against a non-inertial alternative (`rho_r = 0.0`) on the identical US quarterly sample:
 
 ```@example smc_est
-ppo_nk = prior_posterior_overlap(fit_smc; n_grid=40)
-report(ppo_nk)
+as_nosmooth = @model AS2007NoSmooth begin
+    @parameters begin
+        beta  = 0.99
+        tau   = 2.0
+        kappa = 0.33
+        psi1  = 1.50
+        psi2  = 0.125
+        rho_r = 0.0
+        rho_g = 0.85
+        rho_z = 0.65
+        sig_r = 0.15
+        sig_g = 0.50
+        sig_z = 0.40
+    end
+    @variables y, pi, R, g, z, dy_obs, pi_obs, ffr_obs
+    @shocks begin
+        eps_r ~ Normal(0, sig_r)
+        eps_g ~ Normal(0, sig_g)
+        eps_z ~ Normal(0, sig_z)
+    end
+    @equations begin
+        :is     => y[t] = 𝔼[y[t + 1]] - (1.0 / tau) * (R[t] - 𝔼[pi[t + 1]] - 𝔼[z[t + 1]]) + g[t] - 𝔼[g[t + 1]]
+        :nkpc   => pi[t] = beta * 𝔼[pi[t + 1]] + kappa * (y[t] - g[t])
+        :taylor => R[t] = rho_r * R[t - 1] + (1.0 - rho_r) * (psi1 * pi[t] + psi2 * y[t]) + eps_r[t]
+        :gov    => g[t] = rho_g * g[t - 1] + eps_g[t]
+        :tech   => z[t] = rho_z * z[t - 1] + eps_z[t]
+        :obs_y  => dy_obs[t] = (y[t] - y[t - 1]) + z[t]
+        :obs_pi => pi_obs[t] = 4.0 * pi[t]
+        :obs_R  => ffr_obs[t] = 4.0 * R[t]
+    end
+    @steady_state begin
+        y = 0.0; pi = 0.0; R = 0.0; g = 0.0; z = 0.0
+        dy_obs = 0.0; pi_obs = 0.0; ffr_obs = 0.0
+    end
+end
+
+pr_alt = @priors begin
+    psi1  ~ NormalMS(1.50, 0.25) in (1.15, 4.0)
+    rho_g ~ BetaMS(0.80, 0.10; lower=0.05, upper=0.95)
+    rho_z ~ BetaMS(0.65, 0.12; lower=0.05, upper=0.95)
+    sig_r ~ InvGamma1MS(0.15, 0.10)
+    sig_g ~ InvGamma1MS(0.50, 0.30)
+    sig_z ~ InvGamma1MS(0.40, 0.25)
+end
+
+prob_alt = EstimationProblem(as_nosmooth, obs_as, data_us; priors=pr_alt)
+fit_alt = estimate(prob_alt, SMC(; n_smc=150, n_mh_steps=1); rng=Xoshiro(102))
+report(fit_alt)
+log_bf = bayes_factor(fit_smc, fit_alt)
+```
+
+The large positive log Bayes factor (`log_bf = log p(Y | inertial) - log p(Y | non-inertial)`) provides decisive Kass and Raftery (1995) evidence in favor of interest-rate smoothing in postwar US monetary policy [an_schorfheide2007](@cite).
+
+### Posterior Identification Overlap
+
+Comparing marginal prior and posterior densities via [`prior_posterior_overlap`](@ref) diagnoses which parameters are sharply updated by US macroeconomic dynamics and which remain anchored near prior beliefs:
+
+```@example smc_est
+ppo_as = prior_posterior_overlap(fit_smc; n_grid=40)
+report(ppo_as)
 ```
 
 ![Prior and posterior overlap identification diagnostic across structural parameters](../assets/plots/prior_posterior.svg)
@@ -143,11 +219,22 @@ report(ppo_nk)
 
 ### Mode-Anchored Metropolis-Hastings
 
-For unimodal regular posteriors, `RWMH(; proposal=:mode)` initializes the random-walk proposal covariance directly from the `ForwardDiff` inverse Hessian at the Laplace posterior mode (`estimate_mode`), accelerating burn-in relative to uncalibrated random walks:
+For unimodal regular posteriors, `RWMH(; proposal=:mode)` initializes the random-walk proposal covariance directly from the `ForwardDiff` inverse Hessian at the Laplace posterior mode (`estimate_mode`), accelerating burn-in relative to uncalibrated random walks. Setting `adapt_interval > burnin` preserves that Laplace inverse-Hessian proposal throughout sampling; here we anchor the non-policy block at the SMC posterior mean and sample the three monetary-policy parameters (`psi1`, `rho_r`, `sig_r`):
 
 ```@example smc_est
-fit_rwmh = estimate(prob_nk, RWMH(; n_draws=5000, burnin=600, n_chains=2,
-                                    adapt_interval=50, proposal=:mode);
+as_post = update_params(
+    as_smc,
+    Pair{Symbol,Float64}[fit_smc.param_names[i] => mean(fit_smc.theta_draws[:, i])
+                         for i in eachindex(fit_smc.param_names)]...,
+)
+pr_rwmh = @priors begin
+    psi1  ~ NormalMS(1.50, 0.25) in (1.15, 4.0)
+    rho_r ~ BetaMS(0.75, 0.10; lower=0.05, upper=0.95)
+    sig_r ~ InvGamma1MS(0.15, 0.10)
+end
+prob_rwmh = EstimationProblem(as_post, obs_as, data_us; priors=pr_rwmh)
+fit_rwmh = estimate(prob_rwmh, RWMH(; n_draws=3000, burnin=200, n_chains=2,
+                                      adapt_interval=500, proposal=:mode);
                     rng=Xoshiro(303))
 report(fit_rwmh)
 ```
@@ -157,14 +244,14 @@ report(fit_rwmh)
 
 ### Posterior Predictive Fit
 
-[`posterior_predictive_check`](@ref) simulates replicated datasets across posterior draws and compares sample moments (means, standard deviations, and autocorrelations) against the observed series to flag structural misspecification:
+[`posterior_predictive_check`](@ref) simulates replicated datasets across posterior draws and compares sample moments (means, standard deviations, and autocorrelations) against the observed US series to flag structural misspecification:
 
 ```@example smc_est
-ppc_nk = posterior_predictive_check(fit_smc; n_draws=40, rng=Xoshiro(404))
-report(ppc_nk)
+ppc_as = posterior_predictive_check(fit_smc; n_draws=50, rng=Xoshiro(404))
+report(ppc_as)
 ```
 
-Posterior predictive ``p``-values near ``0.5`` indicate that the estimated New Keynesian state space accurately reproduces the empirical volatilities and persistence of output growth, inflation, and survey expectations.
+Posterior predictive ``p``-values away from the extreme tails confirm that the three-shock state space captures the empirical volatility and persistence of US output growth, inflation, and the federal funds rate.
 
 ## Options
 

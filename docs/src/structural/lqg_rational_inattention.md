@@ -1,6 +1,6 @@
 # [Linear-Quadratic-Gaussian Attention](@id lqg_rational_inattention)
 
-Rational inattention models agents who face a finite Shannon mutual-information constraint or marginal attention shadow cost when processing noisy signals about dynamic economic states [sims2003, luo2008, miao_wu_young2022](@cite). `MacroEconometricModels.jl` unifies `AbstractInformationStructure` primitives (`Shannon`, `StickyInformation`, `CognitiveDiscounting`, `NoisyChannel`, `FullInformation`), declarative `@information` and `𝔼[... | :channel]` specifications, Sims–Luo LQG Kalman filtering (`RationalInattentionProblem`, `solve_ri_kalman`, `extract_lqg_ri`), Miao–Wu–Young control-feedback separation, state-space innovation accounting (`to_state_space`, `to_abcd`, `irf`, `fevd`, `simulate`), and likelihood estimation of attention capacity (`estimate_ri`).
+Rational inattention models agents who face a finite Shannon mutual-information constraint or marginal attention shadow cost when processing noisy signals about dynamic economic states [sims2003, luo2008, miao_wu_young2022](@cite). `MacroEconometricModels.jl` unifies `AbstractInformationStructure` primitives (`Shannon`, `StickyInformation`, `CognitiveDiscounting`, `NoisyChannel`, `FullInformation`), declarative `@model`, `@optimize`, and `@information` specifications, Sims–Luo LQG Kalman filtering (`extract_lqg_ri`, `solve_ri_kalman`), Miao–Wu–Young control-feedback separation, state-space innovation accounting (`to_state_space`, `to_abcd`, `irf`, `fevd`, `simulate`), and likelihood estimation of attention capacity directly on `Economy` objects (`estimate_ri`).
 
 ## Syntax
 
@@ -13,32 +13,36 @@ StickyInformation(lambda; noise=:idiosyncratic)
 CognitiveDiscounting(m; noise=:common)
 NoisyChannel(H, Sigma_v; noise=:idiosyncratic)
 
-# Declarative DSL inside @model or @block
-@information Shannon(capacity=κ, units=:bits)
-π_exp[t] = 𝔼[π[t + 1] | :firms]
-π_lag[t] = 𝔼[π[t + 1] | :firms, t - 1]
+# Declarative LQG rational inattention inside @model
+econ = @model Name begin
+    @parameters rho = 0.90 sig = 0.87 beta = 0.99 kap = 0.50
+    @variables x, u
+    @shocks eps ~ Normal(0, sig)
+    @equations begin
+        :state => x[t] = rho * x[t - 1] + eps[t]
+    end
+    @optimize begin
+        @information Shannon(capacity=kap, units=:bits)
+        @objective discount=beta flow=(-(u[t] - x[t])^2)
+        @choose u
+    end
+end
 
-# Tracking and general LQG problem constructors
-prob = RationalInattentionProblem(A, B, H; M=nothing, B_u=nothing, beta=1.0,
-                                  capacity=nothing, omega=nothing,
-                                  channel=nothing, units=nothing,
-                                  state_names=nothing, action_names=nothing,
-                                  shock_names=nothing)
-prob_lqg = RationalInattentionProblem(A, B; Q_x, R_u, N_xu=nothing, B_u=nothing,
-                                      beta=1.0, capacity=nothing, omega=nothing,
-                                      channel=nothing, units=nothing)
-
-# Extraction, steady-state solver, state-space verbs, and estimation
+# Solving, state-space verbs, and direct Economy estimation
+sol = solve(econ)
 ri  = extract_lqg_ri(econ; ss=nothing)
 sol = solve_ri_kalman(prob; method=:water_filling, tol=1e-11, max_iter=2000,
                       warm_state=nothing)
-ss  = to_state_space(sol; observables=:actions)
+ss  = to_state_space(sol; observables=:all)
+ab  = to_abcd(sol; observables=:actions)
 ir  = irf(sol, 12; observables=:actions)
 fv  = fevd(sol, 12; observables=:actions)
 sim = simulate(sol, 200; burn=100, rng=rng)
-est = estimate_ri(prob, data; method=:mle, estimate_param=:capacity,
+est = estimate_ri(econ, data; method=:mle, estimate_param=:capacity,
                   observables=:actions, cov_type=:hessian)
 ```
+
+For programmatic matrix inputs without the DSL, `RationalInattentionProblem(A, B, H; M, B_u, beta, capacity, omega, channel, units)` and the general quadratic constructor `RationalInattentionProblem(A, B; Q_x, R_u, N_xu, B_u, beta, capacity, omega, channel, units)` expose the same solver core.
 
 ## Quick Start
 
@@ -47,28 +51,39 @@ using MacroEconometricModels, LinearAlgebra, Random, Statistics
 rng = Xoshiro(202601)
 ```
 
-Solve the scalar permanent-income tracking problem of [luo2008](@citet) using `Presets.luo_2008`, `extract_lqg_ri`, and `solve_ri_kalman`, then inspect the optimal Kalman gain, shadow cost, and expected tracking loss:
+Declare the scalar permanent-income tracking problem of [sims2003](@citet) and [luo2008](@citet) directly in `@model`, calibrating income-innovation volatility (`sig = 0.87`) to postwar US disposable personal income growth volatility, and solve via `solve`:
 
 ```@example lqg_ri
-e_luo = Presets.luo_2008(; rho=0.9, sigma=1.0, beta=0.99, capacity=0.5)
-ri_luo = extract_lqg_ri(e_luo)
-sol_luo = solve_ri_kalman(ri_luo.problem)
+luo_pi = @model LuoPermanentIncome begin
+    @parameters rho = 0.90 sig = 0.87 beta = 0.99 kap = 0.50
+    @variables y, c
+    @shocks eps_y ~ Normal(0, sig)
+    @equations begin
+        :income => y[t] = rho * y[t - 1] + eps_y[t]
+    end
+    @optimize begin
+        @information Shannon(capacity=kap, units=:bits)
+        @objective discount=beta flow=(-(c[t] - y[t])^2)
+        @choose c
+    end
+end
+sol_luo = solve(luo_pi)
 report(sol_luo)
 ```
 
-Declare a discounted LQG problem with endogenous control feedback ``B_u \neq 0`` using `@optimize` and `@information Shannon(...)` to invoke Miao–Wu–Young control-feedback separation:
+Include endogenous control feedback (``B_u \neq 0``) in the state transition to invoke the Miao–Wu–Young LQG separation theorem automatically during extraction and solving:
 
 ```@example lqg_ri
 mwy = @model MWYControl begin
-    @parameters ρ = 0.95 b_u = 0.3 σ = 1.0 β = 0.95 q = 1.0 r = 0.5 κ = 0.75
+    @parameters rho = 0.95 b_u = 0.30 sig = 1.0 beta = 0.95 q = 1.0 r = 0.50 kap = 0.75
     @variables x, u
-    @shocks ε ~ Normal(0, σ)
+    @shocks eps ~ Normal(0, sig)
     @equations begin
-        :state => x[t] = ρ * x[t - 1] + b_u * u[t - 1] + ε[t]
+        :state => x[t] = rho * x[t - 1] + b_u * u[t - 1] + eps[t]
     end
     @optimize begin
-        @information Shannon(capacity=κ, units=:bits)
-        @objective discount=β flow=(-(q * x[t]^2 + r * u[t]^2))
+        @information Shannon(capacity=kap, units=:bits)
+        @objective discount=beta flow=(-(q * x[t]^2 + r * u[t]^2))
         @choose u
     end
 end
@@ -108,50 +123,91 @@ Complementing `Shannon`, `StickyInformation` models infrequent updating with Poi
 
 ## Empirical Usage
 
-### Multivariate Attention Allocation
+### Multivariate Pricing and Endogenous Rank Collapse
 
-In a two-state macro pricing economy where output and marginal cost co-move, a firm with ``\kappa = 1.2`` bits allocates attention endogenously across principal components of the whitened benefit matrix. Calling `report` on both the problem specification and its solution reveals the optimal signal rank, endogenous signal loadings, and processing-noise variances:
+In a two-state macro pricing economy where output (`y`) and marginal cost (`mc`) co-move, a firm choosing price (`p`) and wage (`w`) allocates scarce Shannon capacity endogenously across principal components of the whitened benefit matrix. At ``\kappa = 0.50`` bits, water-filling shuts down the weaker eigenmode and collapses the optimal signal structure to rank one:
 
 ```@example lqg_ri
-A2 = [0.85 0.10; 0.00 0.70]
-B2 = [1.0 0.0; 0.0 0.7]
-H2 = [1.0 0.25; 0.35 0.90]
-prob2 = RationalInattentionProblem(A2, B2, H2; capacity=1.2, units=:bits,
-                                   state_names=["Output", "Cost"],
-                                   action_names=["Price", "Wage"],
-                                   shock_names=["Demand", "Supply"])
-sol2 = solve_ri_kalman(prob2)
-report(sol2)
+pricing_low = @model PricingLowCap begin
+    @parameters beta = 0.96 kap = 0.50 sig_d = 1.0 sig_s = 0.70
+    @variables y, mc, p, w
+    @shocks begin
+        eps_d ~ Normal(0, sig_d)
+        eps_s ~ Normal(0, sig_s)
+    end
+    @equations begin
+        :output => y[t]  = 0.85 * y[t - 1] + 0.10 * mc[t - 1] + eps_d[t]
+        :cost   => mc[t] = 0.70 * mc[t - 1] + eps_s[t]
+    end
+    @optimize begin
+        @information Shannon(capacity=kap, units=:bits)
+        @objective discount=beta flow=(-(
+            (p[t] - (y[t] + 0.35 * mc[t]))^2 +
+            (w[t] - (0.25 * y[t] + 0.90 * mc[t]))^2))
+        @choose p, w
+    end
+end
+sol_low = solve(pricing_low)
+report(sol_low)
+```
+
+Expanding the attention budget to ``\kappa = 1.20`` bits crosses the water-filling threshold for the second eigenmode, restoring full-rank two-signal attention allocation:
+
+```@example lqg_ri
+pricing_full = @model PricingFullCap begin
+    @parameters beta = 0.96 kap = 1.20 sig_d = 1.0 sig_s = 0.70
+    @variables y, mc, p, w
+    @shocks begin
+        eps_d ~ Normal(0, sig_d)
+        eps_s ~ Normal(0, sig_s)
+    end
+    @equations begin
+        :output => y[t]  = 0.85 * y[t - 1] + 0.10 * mc[t - 1] + eps_d[t]
+        :cost   => mc[t] = 0.70 * mc[t - 1] + eps_s[t]
+    end
+    @optimize begin
+        @information Shannon(capacity=kap, units=:bits)
+        @objective discount=beta flow=(-(
+            (p[t] - (y[t] + 0.35 * mc[t]))^2 +
+            (w[t] - (0.25 * y[t] + 0.90 * mc[t]))^2))
+        @choose p, w
+    end
+end
+sol_p2 = solve(pricing_full)
+report(sol_p2)
 ```
 
 ### State-Space Innovation Accounting
 
-Once solved, `to_state_space`, `to_abcd`, `irf`, `fevd`, and `simulate` form the exact ``2n``-dimensional augmented state space over ``(x_t', \hat{x}_{t|t}')'`` driven by fundamental shocks ``w_t`` alongside orthogonal endogenous processing-noise shocks ``\psi_t \sim \mathcal{N}(0, \Sigma_\psi)``:
+Once solved, `to_state_space`, `to_abcd`, `irf`, `fevd`, and `simulate` construct the exact ``2n``-dimensional augmented state space over ``(x_t', \hat{x}_{t|t}')'`` driven by fundamental shocks ``w_t`` alongside orthogonal endogenous processing-noise shocks ``\psi_t \sim \mathcal{N}(0, \Sigma_\psi)``:
 
 ```@example lqg_ri
-ir2 = irf(sol2, 10; observables=:actions)
+ir2 = irf(sol_p2, 10; observables=:actions)
 report(ir2)
 ```
 
 ```@example lqg_ri
-fv2 = fevd(sol2, 10; observables=:actions)
+fv2 = fevd(sol_p2, 10; observables=:actions)
 report(fv2)
 ```
 
-Endogenous processing noise accounts for a substantial share of short-run action variance while dampening initial price and wage responses relative to full information, producing gradual adjustment as additional noisy signals arrive.
+Endogenous processing noise accounts for a substantial share of short-run price and wage forecast-error variance while dampening initial impact responses relative to full information, producing gradual adjustment as additional noisy signals arrive.
 
-### Likelihood Estimation of Attention Capacity
+### Capacity Estimation on US Consumption
 
-[`estimate_ri`](@ref) estimates the attention capacity ``\kappa`` (or shadow cost ``\omega``) directly from observed actions or states via warm-started Kalman maximum likelihood (`method = :mle`) or adaptive Bayesian RWMH (`method = :bayes`), and reports an exact boundary-mixture ``\tfrac{1}{2}\chi^2(0) + \tfrac{1}{2}\chi^2(1)`` likelihood-ratio test against full-information rational expectations (``\kappa = \infty``):
+Passing an `Economy` and a [`TimeSeriesData`](@ref) container directly to [`estimate_ri`](@ref) extracts the LQG problem internally and runs warm-started Kalman maximum likelihood (`method = :mle`) with an exact boundary-mixture ``\tfrac{1}{2}\chi^2(0) + \tfrac{1}{2}\chi^2(1)`` likelihood-ratio test against full information (``\kappa = \infty``). Here we estimate household attention capacity on demeaned postwar US quarterly real personal consumption expenditure growth (`PCECC96`, 1959Q2–2019Q4) from the bundled FRED-QD dataset [mccracken_ng2020](@cite):
 
 ```@example lqg_ri
-sim_luo = simulate(sol_luo, 200; rng=rng)
-est_luo = estimate_ri(ri_luo.problem, sim_luo.actions; method=:mle,
+fq = load_example(:fred_qd)
+pce_q = fq["1959Q1" => "2019Q4", ["PCECC96"]]
+pce_g = compute_growth(pce_q; kind=:log, drop_na=true)
+pce_dm, _ = demean_data(pce_g)
+est_pce = estimate_ri(luo_pi, pce_dm; method=:mle,
                       estimate_param=:capacity, observables=:actions)
-report(est_luo)
+report(est_pce)
 ```
 
-Maximum likelihood accurately recovers the calibrated ``\kappa = 0.5`` bits from 200 observations of agent actions and strongly rejects the full-information null.
+Consistent with the permanent-income excess-smoothness puzzle [luo2008](@cite), quarterly consumption growth is substantially smoother than disposable personal income growth, yielding a tightly estimated finite attention capacity and a strong likelihood-ratio rejection of full-information rational expectations.
 
 ## Options
 
@@ -174,7 +230,7 @@ Maximum likelihood accurately recovers the calibrated ``\kappa = 0.5`` bits from
 | `R_u` | `Union{Nothing,Real,AbstractMatrix}` | `nothing` | Positive-definite action stage-loss matrix in general LQG mode. |
 | `beta` | `Real` | `1.0` | Discount factor in ``(0, 1]``. |
 
-### Solver Keywords
+### Solver and Estimation Keywords
 
 | Keyword | Type | Default | Description |
 |---|---|---|---|
@@ -182,6 +238,9 @@ Maximum likelihood accurately recovers the calibrated ``\kappa = 0.5`` bits from
 | `tol` | `Real` | `1e-11` | Sup-norm convergence tolerance in `solve_ri_kalman`. |
 | `max_iter` | `Int` | `2000` | Maximum outer fixed-point iterations in `solve_ri_kalman`. |
 | `warm_state` | `Any` | `nothing` | Optional warm start (`SimsKalmanSolution` or tuple) accelerating repeated solves. |
+| `ss` | `Any` | `nothing` | Optional precomputed `EconomySteadyState` on `estimate_ri(::Economy, ...)`. |
+| `vars` | `Any` | `nothing` | Optional column selector applied to a `TimeSeriesData` input in `estimate_ri`. |
+| `observables` | `Any` | `nothing` | Observable selector (`:actions`, `:actions_and_states`, `:all`, or vector of names/indices) in `estimate_ri`. |
 | `estimate_param` | `Symbol` | `:capacity` | Primary estimated attention parameter in `estimate_ri` (`:capacity` or `:omega`). |
 | `cov_type` | `Symbol` | `:hessian` | MLE covariance estimator in `estimate_ri` (`:hessian` or `:sandwich`). |
 | `n_draws` | `Int` | `1000` | Posterior RWMH draws when calling `estimate_ri(...; method=:bayes)`. |
@@ -216,7 +275,7 @@ Anderson acceleration converges the coupled ``(\Sigma_{\text{post}}, \Xi)`` fixe
 ### Error Diagnostics
 
 - `ArgumentError`: thrown by `RationalInattentionProblem` or `solve_ri_kalman` if both or neither of `capacity` and `omega` are provided, if `M`, `Q_x`, or `R_u` violates symmetry or definiteness, if an unstable eigenmode of ``A`` is undetectable through ``\Omega_{\text{base}}``, or if ``\kappa_{\text{nats}} \le \sum_{|\lambda_i(A)| > 1} \ln |\lambda_i(A)|`` (violating the Sims rate-distortion stabilizability threshold).
-- `SpecificationError`: thrown by `extract_lqg_ri` when `@information` or `@optimize` declarations are missing or non-quadratic.
+- `SpecificationError`: thrown by `extract_lqg_ri` or `estimate_ri(::Economy, ...)` when `@information` or `@optimize` declarations are missing, multi-block, or non-quadratic.
 - `DSGESolveError`: thrown if the certainty-equivalent control DARE fails to admit a stabilizing feedback matrix ``F_{\text{LQR}}``.
 
 ## References

@@ -1,52 +1,64 @@
 # [Perpetual-Youth OLG Models](@id perpetual_youth_olg)
 
-Finite planning horizons break Ricardian equivalence and introduce a generational-turnover wedge between the equilibrium real interest rate and the pure rate of time preference [blanchard1985](@cite). `MacroEconometricModels.jl` implements the discrete-time Blanchard perpetual-youth overlapping-generations (OLG) economy both as a direct typed solver (`BlanchardOLG`, `blanchard_steady_state`, `blanchard_solve`, `blanchard_transition`, `blanchard_nk_spec`) and as a compiled [`Economy`](@ref) preset (`Presets.blanchard_olg`) compatible with unified `steady_state`, `solve`, `irf`, `fevd`, and `transition` workflows.
-
-## Syntax
-
-```julia
-# Compiled Economy preset with unified structural verbs
-econ = Presets.blanchard_olg(; alpha=0.36, beta=0.96, delta=0.08, gamma=0.98,
-                               Z=1.0, b=0.0, rho_z=0.95, sigma_z=0.01)
-ss_e = steady_state(econ)
-sol_e = solve(econ, Perturbation(; order=1); ss=ss_e)
-ir_e  = irf(sol_e, 20)
-tr_e  = transition(econ, shock_path; ss=ss_e)
-
-# Direct Blanchard (1985) solver API
-m    = BlanchardOLG(; alpha=0.36, beta=0.96, delta=0.08, gamma=0.98, Z=1.0, b=0.0)
-ss   = blanchard_steady_state(m; tol=1e-10, max_iter=200)
-sol  = blanchard_solve(m, ss)
-path = blanchard_transition(m, sol, k0; H=50)
-
-# Monetary New Keynesian extension on top of Blanchard OLG
-econ_nk = blanchard_nk_spec(m; rho_z=0.9, sigma_z=0.01, kappa=0.1,
-                            phi_pi=1.5, phi_y=0.125, rho_i=0.0,
-                            sigma_i=0.0025, omega=0.0)
-```
-
-## Quick Start
+Finite planning horizons break Ricardian equivalence and introduce a generational-turnover wedge between the equilibrium real interest rate and the pure rate of time preference [blanchard1985](@cite). **MacroEconometricModels.jl** compiles discrete-time Blanchard perpetual-youth overlapping-generations (OLG) and monetary–fiscal New Keynesian OLG economies directly from transparent [`@model`](@ref) declarations compatible with unified `steady_state`, `solve`, `irf`, `fevd`, and `transition` workflows (`BlanchardOLG`, `blanchard_nk_spec`, and `Presets.blanchard_olg` offer direct typed-solver convenience equivalents).
 
 ```@setup blanchard_olg
 using MacroEconometricModels, Random
 rng = Xoshiro(202607)
 ```
 
-Build and solve a calibrated Blanchard perpetual-youth economy with positive government debt using the direct solver, then inspect the stationary equilibrium table:
+## Syntax
+
+```julia
+# Transparent @model workflow with unified structural verbs
+ss_e  = steady_state(econ)
+sol_e = solve(econ, Perturbation(; order=1); ss=ss_e)
+ir_e  = irf(sol_e, 16)
+tr_e  = transition(econ, shock_path; ss=ss_e)
+
+# Direct Blanchard (1985) analytical solver API (convenience alternative)
+m    = BlanchardOLG(; alpha=0.36, beta=0.96, delta=0.08, gamma=0.98, Z=1.0, b=0.0)
+ss   = blanchard_steady_state(m; tol=1e-10, max_iter=200)
+sol  = blanchard_solve(m, ss)
+path = blanchard_transition(m, sol, k0; H=50)
+```
+
+## Quick Start
+
+Author the discrete-time Blanchard perpetual-youth economy with positive public debt (`gamma = 0.98`, `b_debt = 0.15`) directly inside `@model`, then compute and report its stationary equilibrium:
 
 ```@example blanchard_olg
-m_debt = BlanchardOLG(; alpha=0.36, beta=0.96, delta=0.08, gamma=0.98, Z=1.0, b=0.15)
-ss_debt = blanchard_steady_state(m_debt)
+econ_debt = @model BlanchardDebtOLG begin
+    @parameters begin
+        alpha = 0.36
+        beta = 0.96
+        delta = 0.08
+        gamma = 0.98
+        Z_bar = 1.0
+        b_debt = 0.15
+        rho_z = 0.95
+        sigma_z = 0.01
+        lam_olg := (1.0 - beta * gamma) * (1.0 - gamma) / gamma
+    end
+    @variables k, C, r, w, z
+    @shocks eps_z ~ Normal(0, sigma_z)
+    @equations begin
+        :euler  => C[t + 1] = (1.0 + r[t + 1]) * (beta * C[t] - lam_olg * (k[t] + b_debt))
+        :budget => k[t] = (1.0 + r[t]) * k[t - 1] + w[t] - C[t]
+        :mpk    => r[t] = alpha * Z_bar * exp(z[t]) * k[t - 1]^(alpha - 1.0) - delta
+        :mpl    => w[t] = (1.0 - alpha) * Z_bar * exp(z[t]) * k[t - 1]^alpha
+        :tfp    => z[t] = rho_z * z[t - 1] + eps_z[t]
+    end
+end
+ss_debt = steady_state(econ_debt)
 report(ss_debt)
 ```
 
-Instantiate the matching [`Economy`](@ref) preset via `Presets.blanchard_olg`, solve its first-order perturbation policy, and display the compiled rational-expectations solution:
+Solve the first-order perturbation policy around `ss_debt` and display the Blanchard–Kahn determinacy summary:
 
 ```@example blanchard_olg
-econ_bl = Presets.blanchard_olg(; alpha=0.36, beta=0.96, delta=0.08, gamma=0.98, b=0.15)
-ss_econ = steady_state(econ_bl)
-sol_econ = solve(econ_bl, Perturbation(; order=1); ss=ss_econ)
-report(sol_econ)
+sol_debt = solve(econ_debt, Perturbation(; order=1); ss=ss_debt)
+report(sol_debt)
 ```
 
 ## Model Specification
@@ -55,14 +67,14 @@ In the discrete-time perpetual-youth economy of [blanchard1985](@citet), househo
 
 ```math
 \begin{aligned}
-C_{t+1} &= (1 + r_{t+1}) \left[ \beta C_t - \lambda \left(k_{t+1} + b\right) \right], \qquad \lambda = \frac{(1 - \beta \gamma)(1 - \gamma)}{\gamma}, \\
-k_{t+1} &= (1 + r_t)\, k_t + w_t - C_t,
+C_{t+1} &= (1 + r_{t+1}) \left[ \beta C_t - \lambda \left(k_{t} + b\right) \right], \qquad \lambda = \frac{(1 - \beta \gamma)(1 - \gamma)}{\gamma}, \\
+k_{t} &= (1 + r_t)\, k_{t-1} + w_t - C_t,
 \end{aligned}
 ```
 
 where:
-- ``k_t`` is per-capita physical capital and ``C_t`` is aggregate per-capita consumption,
-- ``r_t = \alpha Z_t k_t^{\alpha - 1} - \delta`` and ``w_t = (1 - \alpha) Z_t k_t^{\alpha}`` are competitive Cobb–Douglas factor prices under capital share ``\alpha \in (0, 1)``, depreciation rate ``\delta \in [0, 1]``, and total factor productivity ``Z_t``,
+- ``k_t`` is end-of-period per-capita physical capital and ``C_t`` is aggregate per-capita consumption,
+- ``r_t = \alpha Z_t k_{t-1}^{\alpha - 1} - \delta`` and ``w_t = (1 - \alpha) Z_t k_{t-1}^{\alpha}`` are competitive Cobb–Douglas factor prices under capital share ``\alpha \in (0, 1)``, depreciation rate ``\delta \in [0, 1]``, and total factor productivity ``Z_t = \bar{Z}\exp(z_t)``,
 - ``b \ge 0`` is constant per-capita government debt financed by lump-sum taxes ``\tau_t = r_t b`` (whose debt-service flow cancels out of the aggregate resource constraint ``C = r k + w = Z k^{\alpha} - \delta k``, while remaining net wealth to currently alive cohorts because future newborns share future tax liabilities),
 - ``\lambda \ge 0`` is the generational-turnover wedge, which vanishes identically at ``\gamma = 1`` (recovering the infinite-horizon Ramsey benchmark ``r^* = 1/\beta - 1`` and full Ricardian neutrality).
 
@@ -82,51 +94,108 @@ where:
 
 ## Empirical Usage
 
-### Non-Ricardian Debt Crowding Out
+### Ricardian Limit vs Finite-Horizon Debt Crowding Out
 
-Comparing the infinite-horizon Ramsey limit (`gamma = 1.0`, `b = 0.0`) against finite horizons without debt (`gamma = 0.98`, `b = 0.0`) and with government debt (`gamma = 0.98`, `b = 0.15`) isolates the two OLG channels. Finite survival lowers steady-state capital and lifts the equilibrium real interest rate above ``1/\beta - 1 \approx 4.17\%``; adding public debt further crowds out private capital because living generations treat government bonds as net wealth:
+Contrasting the infinite-horizon Ramsey limit (`gamma = 1.0`, `b_debt = 0.0`) against finite horizons with zero debt (`gamma = 0.98`, `b_debt = 0.0`) and positive public debt (`gamma = 0.98`, `b_debt = 0.15` in Quick Start) isolates the generational-turnover and debt crowding-out channels cleanly:
 
 ```@example blanchard_olg
-ss_ramsey = blanchard_steady_state(BlanchardOLG(; gamma=1.0, b=0.0))
+econ_ramsey = @model RamseyLimitOLG begin
+    @parameters begin
+        alpha = 0.36; beta = 0.96; delta = 0.08; gamma = 1.0
+        Z_bar = 1.0; b_debt = 0.0; rho_z = 0.95; sigma_z = 0.01
+        lam_olg := (1.0 - beta * gamma) * (1.0 - gamma) / gamma
+    end
+    @variables k, C, r, w, z
+    @shocks eps_z ~ Normal(0, sigma_z)
+    @equations begin
+        :euler  => C[t + 1] = (1.0 + r[t + 1]) * (beta * C[t] - lam_olg * (k[t] + b_debt))
+        :budget => k[t] = (1.0 + r[t]) * k[t - 1] + w[t] - C[t]
+        :mpk    => r[t] = alpha * Z_bar * exp(z[t]) * k[t - 1]^(alpha - 1.0) - delta
+        :mpl    => w[t] = (1.0 - alpha) * Z_bar * exp(z[t]) * k[t - 1]^alpha
+        :tfp    => z[t] = rho_z * z[t - 1] + eps_z[t]
+    end
+end
+ss_ramsey = steady_state(econ_ramsey)
 report(ss_ramsey)
 ```
 
 ```@example blanchard_olg
-ss_nodebt = blanchard_steady_state(BlanchardOLG(; gamma=0.98, b=0.0))
+econ_nodebt = @model FiniteNoDebtOLG begin
+    @parameters begin
+        alpha = 0.36; beta = 0.96; delta = 0.08; gamma = 0.98
+        Z_bar = 1.0; b_debt = 0.0; rho_z = 0.95; sigma_z = 0.01
+        lam_olg := (1.0 - beta * gamma) * (1.0 - gamma) / gamma
+    end
+    @variables k, C, r, w, z
+    @shocks eps_z ~ Normal(0, sigma_z)
+    @equations begin
+        :euler  => C[t + 1] = (1.0 + r[t + 1]) * (beta * C[t] - lam_olg * (k[t] + b_debt))
+        :budget => k[t] = (1.0 + r[t]) * k[t - 1] + w[t] - C[t]
+        :mpk    => r[t] = alpha * Z_bar * exp(z[t]) * k[t - 1]^(alpha - 1.0) - delta
+        :mpl    => w[t] = (1.0 - alpha) * Z_bar * exp(z[t]) * k[t - 1]^alpha
+        :tfp    => z[t] = rho_z * z[t - 1] + eps_z[t]
+    end
+end
+ss_nodebt = steady_state(econ_nodebt)
 report(ss_nodebt)
 ```
 
-Notice that shortening expected household lifespan from infinite to 50 periods (`gamma = 0.98`) raises the equilibrium real interest rate from ``4.17\%`` to ``4.65\%`` and reduces steady-state capital even at zero debt. Introducing government debt `b = 0.15` (shown in Quick Start) raises ``r^*`` further to ``4.71\%`` and depresses the capital stock, confirming non-Ricardian crowding out.
+Shortening expected lifespan from infinite (`gamma = 1.0`, ``k^* = 5.4468``, ``r^* = 4.17\%``) to 50 periods (`gamma = 0.98`, ``k^* = 5.1240``, ``r^* = 4.65\%``) raises the equilibrium real interest rate strictly above ``1/\beta - 1`` even with zero public debt. Introducing `b_debt = 0.15` (Quick Start) crowds private capital down further to ``k^* = 5.1154`` and lifts ``r^*`` to ``4.67\%``, confirming non-Ricardian crowding out.
 
 ### Saddle-Path Productivity Dynamics
 
-Calling `blanchard_solve` computes the exact local transition matrix ``M``, saddle-path eigenvalue, and consumption policy slope, while `irf` on the compiled `Presets.blanchard_olg` economy propagates persistent total factor productivity innovations through both physical capital accumulation and the generational-turnover wedge:
+Propagate persistent productivity innovations through capital accumulation and the generational-turnover wedge using `irf`:
 
 ```@example blanchard_olg
-sol_b = blanchard_solve(m_debt, ss_debt)
-report(sol_b)
+ir_debt = irf(sol_debt, 16)
+report(ir_debt)
 ```
 
-```@example blanchard_olg
-ir_bl = irf(sol_econ, 16)
-report(ir_bl)
-```
-
-The unique stable eigenvalue confirms Blanchard–Kahn determinacy, and a one-standard-deviation TFP shock expands consumption and capital gradually along the stable arm before reverting smoothly toward the stationary equilibrium.
+A one-standard-deviation TFP innovation expands consumption and capital smoothly along the stable saddle arm before reverting monotonically toward the stationary equilibrium.
 
 ### Monetary New Keynesian OLG Extension
 
-[`blanchard_nk_spec`](@ref) augments the five-equation Blanchard OLG core `(k, C, r, w, Z)` with a sticky-price New Keynesian Phillips curve, a Taylor interest-rate rule with optional smoothing, and the Fisher equation `(pi, i, rr)`. Solving the resulting eight-variable [`Economy`](@ref) with first-order perturbation yields dynamic impulse responses to both productivity (`eps_Z`) and monetary policy (`eps_i`) disturbances:
+Couple the perpetual-youth consumption Euler equation directly to the policy-determined ex-ante real interest rate `rr[t]` with bond–capital no-arbitrage (`r[t + 1] = rr[t]`), elastic labor `L[t]`, and monopolistic-competition real marginal cost `mc[t]` entering the New Keynesian Phillips curve (steady-state markup offset so `(k_bar, C_bar, r_bar)` matches `ss_debt` with `L = 1.0` and `mc = 1.0`):
 
 ```@example blanchard_olg
-econ_nk = blanchard_nk_spec(m_debt; rho_z=0.9, sigma_z=0.01, kappa=0.1,
-                            phi_pi=1.5, phi_y=0.125, rho_i=0.5, sigma_i=0.0025)
+k_b, C_b, r_b = ss_debt.original[1], ss_debt.original[2], ss_debt.original[3]
+Y_b = k_b^0.36
+chi_b = (1.0 - 0.36) * Y_b / C_b
+econ_nk = @model BlanchardNKOLG begin
+    @parameters begin
+        alpha = 0.36; beta = 0.96; delta = 0.08; gamma = 0.98
+        Z_bar = 1.0; b_debt = 0.15; rho_z = 0.90; sigma_z = 0.01
+        kappa = 0.10; phi_pi = 1.50; phi_y = 0.125; rho_i = 0.50
+        sigma_i = 0.0025; phi_L = 1.0
+        k_bar = k_b; C_bar = C_b; r_bar = r_b; Y_bar = Y_b; chi_L = chi_b
+        lam_olg := (1.0 - beta * gamma) * (1.0 - gamma) / gamma
+    end
+    @variables k, C, L, r, mc, z, pi, i, rr
+    @shocks begin
+        eps_z ~ Normal(0, sigma_z)
+        eps_i ~ Normal(0, sigma_i)
+    end
+    @equations begin
+        :euler    => C[t + 1] = (1.0 + rr[t]) * (beta * C[t] - lam_olg * (k[t] + b_debt))
+        :noarb    => r[t + 1] = rr[t]
+        :resource => k[t] = (1.0 - delta) * k[t - 1] + Z_bar * exp(z[t]) * k[t - 1]^alpha * L[t]^(1.0 - alpha) - C[t]
+        :labor    => chi_L * L[t]^(1.0 + phi_L) * C[t] = (1.0 - alpha) * mc[t] * Z_bar * exp(z[t]) * k[t - 1]^alpha * L[t]^(1.0 - alpha)
+        :mpk      => r[t] = alpha * mc[t] * Z_bar * exp(z[t]) * k[t - 1]^(alpha - 1.0) - delta
+        :phillips => pi[t] = beta * pi[t + 1] + kappa * (mc[t] - 1.0)
+        :taylor   => i[t] = rho_i * i[t - 1] + (1.0 - rho_i) * (r_bar + phi_pi * pi[t] + phi_y * (Z_bar * exp(z[t]) * k[t - 1]^alpha * L[t]^(1.0 - alpha) / Y_bar - 1.0)) + eps_i[t]
+        :fisher   => (1.0 + rr[t]) * (1.0 + pi[t + 1]) = 1.0 + i[t]
+        :tfp      => z[t] = rho_z * z[t - 1] + eps_z[t]
+    end
+    @steady_state begin
+        k = k_bar; C = C_bar; L = 1.0; r = r_bar; mc = 1.0
+        z = 0.0; pi = 0.0; i = r_bar; rr = r_bar
+    end
+end
 sol_nk = solve(econ_nk, Perturbation(; order=1))
-ir_nk = irf(sol_nk, 12)
-report(ir_nk)
+report(irf(sol_nk, 12))
 ```
 
-Because finite-horizon consumption responds directly to the wealth-turnover wedge ``\lambda(k_{t+1} + b)``, the real-rate channel of monetary policy interacts with capital decumulation and public-debt valuation across cohorts.
+Under active inflation stabilization (`phi_pi = 1.50`), the nine-variable monetary–fiscal OLG system satisfies Blanchard–Kahn determinacy. A contractionary monetary shock (`eps_i > 0`) raises the nominal rate `i` and ex-ante real rate `rr`, depressing consumption `C`, labor `L`, investment and capital `k`, real marginal cost `mc`, and inflation `pi` on impact before returning smoothly to steady state.
 
 ## Options
 
@@ -153,34 +222,35 @@ Because finite-horizon consumption responds directly to the wealth-turnover wedg
 | `kappa` | `Real` | `0.1` | New Keynesian Phillips curve slope in `blanchard_nk_spec`. |
 | `phi_pi` | `Real` | `1.5` | Taylor-rule inflation response coefficient in `blanchard_nk_spec`. |
 | `phi_y` | `Real` | `T(0.125)` | Taylor-rule activity-gap response coefficient in `blanchard_nk_spec`. |
-| `rho_i` | `Real` | `0.0` | Interest-rate smoothing coefficient in `[0, 1)` for `blanchard_nk_spec`. |
+| `rho_i` | `Real` | `0.0` | Interest-rate smoothing coefficient in ``[0, 1)`` for `blanchard_nk_spec`. |
 | `sigma_i` | `Real` | `0.0` | Standard deviation of monetary policy shock `eps_i` in `blanchard_nk_spec`. |
-| `omega` | `Real` | `0.0` | Backward-looking inflation indexation weight in `[0, 1]` for `blanchard_nk_spec`. |
+| `omega` | `Real` | `0.0` | Backward-looking inflation indexation weight in ``[0, 1]`` for `blanchard_nk_spec`. |
 
 ## Stored Results
 
 | Type | Key Fields | Accessors and Reporting |
 |---|---|---|
-| `BlanchardOLG{T}` | `alpha`, `beta`, `delta`, `gamma`, `Z`, `b` | `blanchard_steady_state`, `blanchard_solve`, `blanchard_nk_spec`, `compute_steady_state` |
+| `EconomySteadyState{T}` | `values`, `original`, `residual_norm`, `converged`, `economy` | `report(ss)` |
+| `DSGESolution{T}` | `G1`, `impact`, `C_sol`, `eu`, `method`, `eigenvalues`, `spec`, `linear` | `report(sol)`, `irf(sol, H)`, `fevd(sol, H)`, `simulate(sol, T)` |
+| `BlanchardOLG{T}` | `alpha`, `beta`, `delta`, `gamma`, `Z`, `b` | `blanchard_steady_state`, `blanchard_solve`, `blanchard_nk_spec` |
 | `BlanchardOLGSteadyState{T}` | `k`, `C`, `r`, `w`, `H`, `mpc`, `b`, `converged` | `report(ss)` |
 | `BlanchardOLGSolution{T}` | `ss`, `M`, `eigenvalues`, `stable_eig`, `policy_slope`, `determinate` | `report(sol)`, `blanchard_transition(m, sol, k0; H)`, `plot_result(sol)` |
-| `DSGESolution{T}` | `G1`, `impact`, `C_sol`, `eu`, `method`, `eigenvalues`, `spec`, `linear` | `report(sol)`, `irf(sol, H)`, `fevd(sol, H)`, `simulate(sol, T)` |
 
 ## Methodology
 
 ### Stationary Root Selection
 
-For ``\gamma < 1``, the stationary equilibrium satisfies ``C_{\text{budget}}(k) = C_{\text{euler}}(k)`` where ``C_{\text{budget}}(k) = r(k) k + w(k)`` and ``C_{\text{euler}}(k) = (1 + r(k)) \lambda (k + b) / (\beta (1 + r(k)) - 1)``. Because equilibrium capital strictly satisfies ``0 < k^* < k_{\text{Ramsey}}`` (where ``\beta (1 + r(k)) > 1``), [`blanchard_steady_state`](@ref) scans downward from ``(1 - 10^{-6}) k_{\text{Ramsey}}`` on a 400-point grid and brackets the **highest-capital sign change** before refining with bisection. Scanning downward from ``k_{\text{Ramsey}}`` guarantees selection of the economically relevant root continuously connected to the Ramsey limit even when positive debt creates a second degenerate low-capital crossing.
+For ``\gamma < 1``, the stationary equilibrium satisfies ``C_{\text{budget}}(k) = C_{\text{euler}}(k)`` where ``C_{\text{budget}}(k) = r(k) k + w(k)`` and ``C_{\text{euler}}(k) = (1 + r(k)) \lambda (k + b) / (\beta (1 + r(k)) - 1)``. Because equilibrium capital strictly satisfies ``0 < k^* < k_{\text{Ramsey}}`` (where ``\beta (1 + r(k)) > 1``), the analytical solver [`blanchard_steady_state`](@ref) scans downward from ``(1 - 10^{-6}) k_{\text{Ramsey}}`` on a 400-point grid and brackets the highest-capital sign change before bisecting, guaranteeing selection of the economically relevant root continuously connected to the Ramsey limit even when positive debt creates a degenerate low-capital crossing.
 
 ### Local Saddle-Path Linearization
 
-[`blanchard_solve`](@ref) differentiates the capital accumulation identity ``\partial [(1+r)k + w]/\partial k = 1 + r`` (competitive factor-price derivatives cancel via Euler's theorem) alongside the cohort-aggregated Euler equation to assemble the exact ``2 \times 2`` Jacobian ``M`` analytically. Calling `solve(Presets.blanchard_olg(...), Perturbation(; order=1))` solves the identical nonlinear system via automatic differentiation and QZ factorization [sims2002](@cite), recovering the same saddle-path eigenvalue while enabling multi-shock IRFs, FEVDs, and nonlinear perfect-foresight transitions.
+Solving the `@model` specification with `Perturbation(; order=1)` differentiates the nonlinear equation system via automatic differentiation and extracts the stable manifold via generalized Schur (QZ) decomposition [sims2002](@cite), recovering the identical saddle-path eigenvalue as the analytical ``2 \times 2`` Jacobian `blanchard_solve` while supporting multi-shock IRFs, FEVDs, and nonlinear perfect-foresight transitions.
 
 ### Error Diagnostics
 
-- `ArgumentError`: thrown by `BlanchardOLG` or `Presets.blanchard_olg` when `gamma` lies outside `(0, 1]`, `beta` outside `(0, 1)`, or `alpha` outside `(0, 1)`, and by `blanchard_nk_spec` when `omega` lies outside `[0, 1]` or `rho_i` outside `[0, 1)`.
-- `DSGESolveError`: thrown when solving a monetary `blanchard_nk_spec` parameterization that violates the Taylor principle (indeterminacy or non-existence of a bounded rational-expectations equilibrium).
-- `ConvergenceError`: signaled when `ss.converged == false` under extreme debt levels exceeding the economy's sustainable fiscal limit (reduce `b` or raise `gamma`).
+- **`ArgumentError`**: thrown by `BlanchardOLG` or `Presets.blanchard_olg` when `gamma` lies outside `(0, 1]`, `beta` outside `(0, 1)`, or `alpha` outside `(0, 1)`, and by `blanchard_nk_spec` when `omega` lies outside `[0, 1]` or `rho_i` outside `[0, 1)`.
+- **`DSGESolveError`**: thrown when solving a monetary parameterization that violates the Taylor principle (indeterminacy or non-existence of a bounded rational-expectations equilibrium).
+- **`ConvergenceError`**: signaled when `converged == false` under extreme debt levels exceeding the economy's sustainable fiscal limit (reduce `b_debt` or raise `gamma`).
 
 ## References
 

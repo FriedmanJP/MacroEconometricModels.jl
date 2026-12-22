@@ -33,10 +33,13 @@ con_stmt     ::= [":" Ident "=>"] "(" Expr ineq_op Expr ")" "⟂" ":" Ident
                | [":" Ident "=>"] Expr ineq_op Expr
 cal_stmt     ::= Expr "=" Expr "=>" Ident
 ss_stmt      ::= ["local"] Ident "=" Expr
-opt_dir      ::= "@objective" "discount=" Expr "flow=" Expr
+opt_dir      ::= "@objective" ("discount=" Expr | "recursive=" ez_ctor) "flow=" Expr
                | "@choose" sym_list
                | "@subject_to" "begin" (eq_stmt | con_stmt)+ "end"
                | "@information" (":" Ident | [":" Ident "=>"] info_ctor)
+ez_ctor      ::= "EpsteinZin(" [Expr ","] Expr "," Expr ["," ez_kw*] ")"
+               | "EpsteinZin(" ("beta=" | "discount=") Expr "," "gamma=" Expr "," "psi=" Expr ["," ez_kw*] ")"
+ez_kw        ::= "value=" ":" Ident | "ce=" ":" Ident
 
 agent_dir    ::= "@time" ("discrete" | "continuous" | "infinite" | "finite" | "ages=" Range)+
                | "@inputs" sym_list | "@outputs" sym_list | "@parameters" param_stmt+
@@ -112,7 +115,7 @@ where:
 
 ### Intertemporal Optimization
 
-`@optimize` declares an intertemporal optimization problem via `@objective discount=β flow=...`, `@choose C, L, K`, `@subject_to` (equality constraints generating multipliers `λ_<label>` and intertemporal Euler FOCs, plus box or inequality constraints forwarded to `@constraints`), and optional `@information Shannon(...)`. Without `@information`, `OptimizeFOCPass` derives exact symbolic FOCs via `sym_diff`, matching hand-derived Euler equations across steady states, perturbation orders 1–3, perfect foresight, and direct Bellman `vfi_solver` (which compiles `flow`, `discount`, controls, and non-FOC transitions directly without deleting Euler equations). With `@information Shannon(...)`, `extract_lqg_ri` extracts exact `ForwardDiff` LQG matrices and applies the Miao–Wu–Young control DARE separation when ``B_u \neq 0`` [miao_wu_young2022](@cite).
+`@optimize` declares an intertemporal optimization problem via `@objective discount=β flow=...` (or recursive utility `@objective recursive=EpsteinZin(beta=β, gamma=γ, psi=ψ, value=:V_ez, ce=:mu_ez) flow=...`), `@choose C, L, K`, `@subject_to` (equality constraints generating multipliers `λ_<label>` and intertemporal Euler FOCs, plus box or inequality constraints forwarded to `@constraints`), and optional `@information Shannon(...)`. Without `@information`, `OptimizeFOCPass` derives exact symbolic FOCs via `sym_diff`, matching hand-derived Euler equations across steady states, perturbation orders 1–3, perfect foresight, and direct Bellman `vfi_solver` (which compiles `flow`, `discount`, controls, and non-FOC transitions directly without deleting Euler equations). With `recursive=EpsteinZin(...)`, the compiler emits overflow-free log-normalized `expm1_div` certainty-equivalent equations [epstein_zin1989](@cite). With `@information Shannon(...)`, `extract_lqg_ri` extracts exact `ForwardDiff` LQG matrices and applies the Miao–Wu–Young control DARE separation when ``B_u \neq 0`` [miao_wu_young2022](@cite).
 
 ### Steady-State Calibration
 
@@ -131,8 +134,8 @@ Structural `Economy` definitions contain zero data, prefilters, observation equa
 ```julia
 obs = @observe USMacro begin
     @parameters mu_y = 0.4, sigma_me = 0.01
-    dy_obs[t]     ~ 100 * (y[t] - y[t-1]) + mu_y + Normal(0, sigma_me)
-    pi_exp_obs[t] ~ 𝔼[π_inf[t+1] | :firms] + Normal(0, 0.05)
+    dy_obs[t]     ~ 100 * (y[t] - y[t - 1]) + mu_y + Normal(0, sigma_me)
+    pi_exp_obs[t] ~ 𝔼[π_inf[t + 1] | :firms] + Normal(0, 0.05)
 end
 
 pri = @priors begin
@@ -210,59 +213,99 @@ using MacroEconometricModels, Random
 rng = Xoshiro(42)
 ```
 
-Define a log-scaled real business cycle economy with `@model`, derived parameters (`:=`), domain bounds, `Normal(0, σ_a)` shock scaling, explicit `𝔼[...]`, and an analytical `@steady_state`, then compile and report its `CompiledEconomy` structure and validated steady state:
+### Representative-Agent Calibrated Economy
+
+Define the 6-variable [king_plosser_rebelo1988](@citet) real business cycle model (`Y, C, I, K, L, A`) with log-scaled variables, derived `:=` parameters, `Normal(0, σ_a)` shock scaling, explicit `𝔼[...]`, a `@calibrate` labor-hours target (`L = 1 / 3 => χ`), and an analytical `@steady_state` seed, then compile and inspect its `CompiledEconomy` report:
 
 ```@example dsl
-rbc = @model CanonicalRBC begin
+kpr = @model KingPlosserRebeloRBC begin
     @parameters begin
         α = 0.36 ∈ (0, 1)
         β = 0.99 ∈ (0, 1)
         δ = 0.025
-        ρ = 0.95
-        σ_a = 0.01
+        χ = 1.72
+        ρ_a = 0.95
+        σ_a = 0.007
         r_ss := 1 / β - 1 + δ
         ky_ss := α / r_ss
+        L_target := 1 / 3
     end
     @variables begin
         @var Y > 0 scale=:log
         @var C > 0 scale=:log
+        @var I > 0 scale=:log
         @var K > 0 scale=:log
+        @var L > 0 scale=:log
         @var A > 0 scale=:log
     end
     @shocks ε_a ~ Normal(0, σ_a)
     @equations begin
-        :prod  => Y[t] = A[t] * K[t-1]^α
-        :res   => C[t] + K[t] = Y[t] + (1 - δ) * K[t-1]
-        :euler => 1 / C[t] = β * 𝔼[(1 / C[t+1]) * (α * A[t+1] * K[t]^(α - 1) + 1 - δ)]
-        :tfp   => log(A[t]) = ρ * log(A[t-1]) + ε_a[t]
+        :prod  => Y[t] = A[t] * K[t - 1]^α * L[t]^(1 - α)
+        :res   => C[t] + I[t] = Y[t]
+        :kacc  => I[t] = K[t] - (1 - δ) * K[t - 1]
+        :euler => 1 / C[t] = β * 𝔼[(1 / C[t + 1]) * (α * A[t + 1] * K[t]^(α - 1) * L[t + 1]^(1 - α) + 1 - δ)]
+        :labor => χ / (1 - L[t]) = (1 - α) * Y[t] / (L[t] * C[t])
+        :tfp   => log(A[t]) = ρ_a * log(A[t - 1]) + ε_a[t]
+    end
+    @calibrate begin
+        L = 1 / 3 => χ
     end
     @steady_state begin
         A = 1.0
-        K = ky_ss^(1 / (1 - α))
-        Y = K^α
-        C = Y - δ * K
+        L = L_target
+        K = ky_ss^(1 / (1 - α)) * L_target
+        Y = K^α * L^(1 - α)
+        I = δ * K
+        C = Y - I
     end
 end
 
-ce = compile(rbc)
+ce = compile(kpr)
 report(ce)
 ```
 
-Evaluate and validate the analytical steady state, solve the compiled `Economy` to first order, and report both equilibrium objects:
+Evaluate the jointly calibrated steady state, solve the compiled `Economy` to first order, and report both equilibrium objects:
 
 ```@example dsl
-ss = steady_state(rbc)
+ss = steady_state(kpr)
 report(ss)
 ```
 
 ```@example dsl
-sol = solve(rbc; ss=ss)
+sol = solve(kpr; ss=ss)
 report(sol)
 ```
 
-Assemble reusable `@block` components into a multi-block `Economy`, verify deterministic DAG ordering, and solve the closed two-block general equilibrium via `steady_state` and `SSJ`:
+### Incomplete-Markets Multi-Block Economy
+
+Compose an idiosyncratic-income `@agent` household [aiyagari1994, krusell_smith1998](@cite) with competitive `@block` firm and asset-market-clearing declarations inside `Economy`, then compute its stationary equilibrium and sequence-space impulse responses via `SSJ` [auclert_etal2021](@cite):
 
 ```@example dsl
+hh_aiy = @agent AiyagariHH begin
+    @time discrete infinite
+    @inputs r, w
+    @outputs A, C
+    @parameters begin
+        beta = 0.98
+        sigma = 1.0
+    end
+    @states begin
+        @state a ∈ [0.0, 600.0] grid=GeometricGrid(60)
+    end
+    @shocks begin
+        e ~ Rouwenhorst(0.90, 0.20, 5; sigma_is=:unconditional)
+    end
+    @controls c
+    @objective discount=beta flow=log(c)
+    @transition begin
+        a' = (1.0 + r) * a + w * e - c
+    end
+    @aggregate begin
+        A := ∫(a)
+        C := ∫(c)
+    end
+end
+
 firms = @block Firms begin
     @inputs K, Z
     @outputs r, w, Y
@@ -271,22 +314,9 @@ firms = @block Firms begin
         delta = 0.025
     end
     @equations begin
-        :r => r[t] = alpha * Z[t] * K[t-1]^(alpha - 1) - delta
-        :w => w[t] = (1 - alpha) * Z[t] * K[t-1]^alpha
-        :Y => Y[t] = Z[t] * K[t-1]^alpha
-    end
-end
-
-households = @block RuleOfThumbHH begin
-    @inputs r, w
-    @outputs A, C
-    @parameters begin
-        s_rate = 0.25
-        phi_r  = 450.0
-    end
-    @equations begin
-        :A => A[t] = 32.0 + phi_r * r[t]
-        :C => C[t] = (1 - s_rate) * w[t] + r[t] * A[t]
+        :r => r[t] = alpha * Z[t] * K[t - 1]^(alpha - 1.0) - delta
+        :w => w[t] = (1.0 - alpha) * Z[t] * K[t - 1]^alpha
+        :Y => Y[t] = Z[t] * K[t - 1]^alpha
     end
 end
 
@@ -298,19 +328,24 @@ clearing = @block Clearing begin
     end
 end
 
-dag_econ = Economy(firms, households, clearing;
-    name=:multi_block_dag,
+ha_econ = Economy(firms, hh_aiy, clearing;
+    name=:aiyagari_dag,
     metadata=Pair{Symbol,Any}[
         :ge_unknowns  => [:K],
         :ge_targets   => [:asset_mkt],
         :ge_shocks    => [:Z],
         :ge_exogenous => Dict(:Z => 1.0),
-        :ge_bounds    => (5.0, 60.0),
-        :shock_rho    => 0.9,
-        :shock_sigma  => 0.01,
+        :ge_bounds    => (5.0, 80.0),
+        :shock_rho    => 0.95,
+        :shock_sigma  => 0.007,
     ])
-dag_ss = steady_state(dag_econ; tol=1e-8)
-report(dag_ss)
+ha_ss = steady_state(ha_econ; tol=1e-10, max_iter=80)
+report(ha_ss)
+```
+
+```@example dsl
+ha_sol = solve(ha_econ, SSJ(; T_horizon=35, n_reduced=8); ss=ha_ss)
+report(irf(ha_sol, 12))
 ```
 
 ## References
@@ -320,4 +355,4 @@ Pages = [@__FILE__]
 Canonical = false
 ```
 
-**See also:** [Custom Model Extensions](@ref extending_blocks), [First-Order Linear Perturbation](@ref first_order_perturbation), [Higher-Order Pruned Perturbation](@ref higher_order_perturbation), [Spectral Projection Solvers](@ref spectral_projection), [Occasionally Binding Constraints](@ref occbin), [Idiosyncratic Agent Problems](@ref idiosyncratic_agent_blocks), [Sequence-Space General Equilibrium](@ref sequence_space_jacobian), [Structural Macroeconomics API](@ref api_structural).
+**See also:** [Custom Model Extensions](@ref extending_blocks), [First-Order Linear Perturbation](@ref first_order_perturbation), [Higher-Order Pruned Perturbation](@ref higher_order_perturbation), [Recursive Preference Perturbation](@ref epstein_zin_perturbation), [Spectral Projection Solvers](@ref spectral_projection), [Occasionally Binding Constraints](@ref occbin), [Idiosyncratic Agent Problems](@ref idiosyncratic_agent_blocks), [Sequence-Space General Equilibrium](@ref sequence_space_jacobian), [Structural Macroeconomics API](@ref api_structural).
